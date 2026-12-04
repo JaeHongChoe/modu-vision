@@ -1,0 +1,6 @@
+/.venv/
+/.tmp/
+/.cache/
+/runs/
+/*.log
+__pycache__/

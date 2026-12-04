@@ -1,0 +1,174 @@
+name: Windows unpackaged CPU checks
+
+"on":
+  # Windows verification is deferred by the project owner; run explicitly.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    # This is Windows Server x64; Windows 11 installation remains a separate gate.
+    runs-on: windows-2025
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: context
+            tests: >-
+              backend/tests/test_flow_class_save_validation.py
+              backend/tests/test_source_mask_annotations.py
+              backend/tests/test_service_s0_08.py
+              backend/tests/test_service_s1_01.py
+              backend/tests/test_service_s1_06.py
+              backend/tests/test_service_image_path_alias.py
+              backend/tests/test_service_ci_dependencies.py
+              backend/tests/test_service_s6_05.py
+              backend/tests/test_service_text_encoding.py
+              backend/tests/test_service_file_identity.py
+              backend/tests/test_dataset_index_stat_identity.py
+              backend/tests/test_dataset_source_status.py
+              backend/tests/test_annotation_save_source_spelling.py
+              backend/tests/test_service_s1_04.py
+              backend/tests/test_training_runtime_budget.py
+              backend/tests/test_training_status_observation.py
+              backend/tests/test_parent_selector_summary.py
+              backend/tests/test_service_s1_03.py::test_a_spent_runtime_budget_becomes_one_cancel_intent_and_the_owner_stops_the_job
+              backend/tests/test_service_s1_03.py::test_the_queue_api_shows_priority_position_budget_and_wait_reason
+              backend/tests/test_service_s1_09.py
+              backend/tests/test_service_s2_09.py
+              backend/tests/test_service_s1_10.py
+              backend/tests/test_service_s6_07.py
+              backend/tests/test_sqlite_wal.py
+              backend/tests/test_service_s1_02.py::test_an_opener_whose_wal_switch_is_refused_by_a_concurrent_switch_tries_again
+              backend/tests/test_segmentation_mask_folder_classes.py
+              backend/tests/test_annotation_source_encoding.py
+              backend/tests/test_annotation_truncated_source.py
+              backend/tests/test_source_annotation_failure_binding.py
+              backend/tests/test_source_coco_relative_paths.py
+              backend/tests/test_sqlite_schema.py
+              backend/tests/test_service_s1_10_types.py
+              backend/tests/test_service_s2_01.py
+              backend/tests/test_service_s2_05_no_branch.py
+              backend/tests/test_service_e02.py
+              backend/tests/test_service_e03.py
+              backend/tests/test_service_e04.py
+              backend/tests/test_service_e07.py
+              backend/tests/test_service_e05.py
+              backend/tests/test_e05_conflict_identity_contract.py
+              backend/tests/test_e05_training_binding_contract.py
+              backend/tests/test_e08_import_recovery.py
+              backend/tests/test_e08_backup_recovery.py
+              backend/tests/test_e08_restore_recovery.py
+              backend/tests/test_fixture_flow_integration.py
+              backend/tests/test_portable_capture_policy_runtime.py
+              backend/tests/test_training_inventory_parity.py
+              backend/tests/test_fixture_pose_json_parity.py
+              backend/tests/test_service_s1_08.py
+              backend/tests/test_offline_license_wheels.py
+              backend/tests/test_flow_batch_cli.py
+              backend/tests/test_product_delivery.py
+              backend/tests/test_flow_evaluation_folder_split.py
+              backend/tests/test_flow_truth_from_labels.py
+              backend/tests/test_anomaly_name_prefixes.py
+              backend/tests/test_anomaly_flat_name_layout.py
+              backend/tests/test_field_export_layouts.py
+              backend/tests/test_project_activation_race.py
+              backend/tests/test_beginner_errors_korean.py
+              backend/tests/test_workflow_impact.py
+              backend/tests/test_audit_data_input.py
+              backend/tests/test_audit_class_overrides.py
+              backend/tests/test_audit_decision_threshold.py
+              backend/tests/test_audit_data_changes.py
+              backend/tests/test_audit_training_setup.py
+              backend/tests/test_audit_inspection_csv.py
+              backend/tests/test_audit_flow_score_parity.py
+              scripts/tests/test_publication_audit.py
+              backend/tests/test_flow_runtime_cancellation.py::test_interruption_reaps_the_actual_owned_child
+              backend/tests/test_anomaly_folder_case.py
+              backend/tests/test_class_rename.py
+          - lane: workers
+            tests: >-
+              backend/tests/test_service_s0_06.py
+              backend/tests/test_service_s1_05.py
+          - lane: extensions
+            tests: >-
+              backend/tests/test_service_s5_09.py
+              backend/tests/test_project_archive_runtime_locks.py
+              backend/tests/test_extension_root_lane_review.py
+              backend/tests/test_service_s3_08_extensions.py
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # Retained GUI spec proofs require their public ancestor blobs.
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - name: Install locked CPU environment
+        run: >-
+          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-windows-py313-cpu.lock
+      - run: npm ci
+      - name: Type, build, and renderer checks
+        if: matrix.lane == 'context'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm run typecheck
+          npm run typecheck:e2e
+          npm run test:renderer
+          npm run build
+          npm run test:e2e:harness
+      - name: Actual Electron main and preload smoke
+        if: matrix.lane == 'context'
+        env:
+          MV_E2E_ARTIFACT_DIR: ${{ runner.temp }}/modu-e2e
+        shell: pwsh
+        run: |
+          $env:MV_E2E_PYTHON = (Get-Command python).Source
+          npm run test:e2e:electron -- --grep-invert @owned-model
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify bounded runner behavior
+        run: python -m unittest discover -s scripts/tests -p test_run_ci_pytest.py -v
+      - name: Windows selected file checks with durable diagnostics
+        if: ${{ always() && !cancelled() }}
+        run: >-
+          python scripts/run_ci_pytest.py --output-dir ci-pytest --junit ci-pytest.xml
+          --file-timeout 600 --diagnostic-timeout 120
+          ${{ matrix.tests }}
+      - name: Core defect baseline evidence
+        if: ${{ always() && !cancelled() && matrix.lane == 'context' }}
+        run: python scripts/service_baseline_evidence.py --output ci-baseline-evidence.json
+      - name: Record native evidence and inventory
+        if: always()
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/write_ci_receipt.py --output ci-receipt.json --junit ci-pytest.xml
+          python scripts/license_inventory.py --output ci-license-inventory.json
+      - name: Preserve evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-unpackaged-${{ github.sha }}-${{ matrix.lane }}
+          path: |
+            ci-receipt.json
+            ci-baseline-evidence.json
+            ci-license-inventory.json
+            ci-pytest.xml
+            ci-pytest
+            !ci-pytest/**/pytest-temp/**
+            ${{ runner.temp }}/modu-e2e
+          retention-days: 14
+          if-no-files-found: error

@@ -1,0 +1,174 @@
+import { describe, expect, it } from 'vitest';
+import { ApiError } from '../types';
+import { createFakeApi, parseFakeOptions } from './index';
+
+describe('parseFakeOptions', () => {
+  it('?fake= 쉼표 목록을 읽는다', () => {
+    expect(parseFakeOptions('?fake=import-error,slow')).toMatchObject({
+      importError: true,
+      slow: true,
+      speedUp: 1,
+      packageFail: false,
+      stalePolicy: false,
+      decidedElsewhere: false,
+    });
+    expect(parseFakeOptions('?fake=stale-policy,decided-elsewhere')).toMatchObject({
+      stalePolicy: true,
+      decidedElsewhere: true,
+    });
+    expect(parseFakeOptions('?fake=package-fail').packageFail).toBe(true);
+    expect(parseFakeOptions('?fake=fast').speedUp).toBe(10);
+    expect(parseFakeOptions('')).toMatchObject({
+      importError: false,
+      slow: false,
+      speedUp: 1,
+      packageFail: false,
+      stalePolicy: false,
+      decidedElsewhere: false,
+    });
+  });
+});
+
+describe('가짜 어댑터', () => {
+  it('샘플 프로젝트는 서버의 샘플과 같다: 양품 12 · 불량 12, 모두 이름표가 있고 경고할 것이 없다', async () => {
+    const api = createFakeApi();
+    const p = await api.createSampleProject();
+    const ds = await api.getDataset(p.id);
+    expect(ds.kind).toBe('classification');
+    if (ds.kind !== 'classification') return;
+    expect(ds.labels.map((l) => [l.name, l.photoIds.length])).toEqual([
+      ['양품', 12],
+      ['불량', 12],
+    ]);
+    expect(ds.unlabeled).toHaveLength(0);
+    expect(Object.values(ds.photos).filter((x) => x.duplicateOf)).toHaveLength(0);
+    expect((await api.getProject(p.id)).normalLabel).toBe('양품');
+    expect((await api.getSampleInfo()).photoCount).toBe(24);
+  });
+
+  it('자동 합격이 보류면 폴더 검사도 서버처럼 합격 판정을 재검으로 보낸다', async () => {
+    const api = createFakeApi({ speedUp: 100 });
+    const run = await api.startInspection('recent-screw', { kind: 'folder', folder: '2라인 입고' });
+    await new Promise((r) => setTimeout(r, 300));
+    const done = await api.getInspection('recent-screw', run.id);
+    expect(done.counts.OK ?? 0).toBe(0);
+    expect(done.policy?.automaticPassSuspended).toBe(true);
+    const open = createFakeApi({ speedUp: 100, record: ['auto-pass-open'] });
+    const run2 = await open.startInspection('recent-screw', {
+      kind: 'folder',
+      folder: '2라인 입고',
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(((await open.getInspection('recent-screw', run2.id)).counts.OK ?? 0) > 0).toBe(true);
+  });
+
+  it('이상 영역 예시: 결과와 근거의 숫자가 같고, 양품만 장면은 불량 검증 없음이다', async () => {
+    const api = createFakeApi();
+    const r = await api.getResults('sample-anomaly');
+    const p = await api.getProject('sample-anomaly');
+    expect(r.anomaly?.independent.defects).toBe(8);
+    expect(r.anomaly?.passEvidence?.defects).toBe(8);
+    expect(p.passEvidence?.modelId).toBe(r.anomaly?.modelId);
+    const only = createFakeApi({ record: ['anomaly-good-only'] });
+    expect((await only.getProject('sample-anomaly')).passEvidence?.onlyGood).toBe(true);
+  });
+
+  it('새 프로젝트는 비어 있고, 가져오면 샘플이 채워지며 진행 상황을 알린다', async () => {
+    const api = createFakeApi({ speedUp: 100 });
+    const p = await api.createProject({ task: 'kinds', name: '시험' });
+    const empty = await api.getDataset(p.id);
+    expect(empty).toMatchObject({ kind: 'classification', labels: [] });
+    const seen: number[] = [];
+    const r = await api.importPhotos(p.id, { onProgress: (x) => seen.push(x.done) });
+    expect(r.added).toBe(49);
+    expect(seen.at(-1)).toBe(49);
+    const filled = await api.getDataset(p.id);
+    expect(filled.kind === 'classification' && filled.labels.map((l) => l.name)).toEqual([
+      '나사',
+      '너트',
+      '와셔',
+    ]);
+  });
+
+  it('import-error 상태에서는 가져오기가 ApiError로 실패한다', async () => {
+    const api = createFakeApi({ importError: true, speedUp: 100 });
+    const p = await api.createProject({ task: 'goodbad', name: '시험' });
+    const err = await api.importPhotos(p.id, {}).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).code).toBe('import-failed');
+    expect((err as ApiError).details.length).toBeGreaterThan(0);
+  });
+
+  it('같은 이름의 이름표는 거절한다', async () => {
+    const api = createFakeApi();
+    const p = await api.createSampleProject();
+    await expect(api.addLabel(p.id, '양품')).rejects.toMatchObject({ code: 'duplicate-label' });
+  });
+
+  it('만들기: 시작하면 진행되다가 끝나고, 프로젝트가 완성 상태가 된다', async () => {
+    const api = createFakeApi({ speedUp: 200 });
+    const p = await api.createSampleProject();
+    const job = await api.startTraining(p.id, { speed: '보통', imageSize: '', device: '' });
+    expect(job.status).toBe('running');
+    const final = await new Promise<string>((resolve) => {
+      const stop = api.watchTrainingJob(job.id, (j) => {
+        if (j.status !== 'running') {
+          stop();
+          resolve(j.status);
+        }
+      });
+    });
+    expect(final).toBe('done');
+    expect((await api.getProject(p.id)).status).toBe('trained');
+  });
+
+  it('만들기를 멈추면 접수(중지하는 중) 뒤 확인되어야 취소 상태가 된다', async () => {
+    const api = createFakeApi({ speedUp: 10 });
+    const p = await api.createSampleProject();
+    const job = await api.startTraining(p.id, { speed: '보통', imageSize: '', device: '' });
+    const accepted = await api.cancelTrainingJob(job.id);
+    expect(accepted.status).toBe('stopping');
+    // 확인 전에는 프로젝트도 멈췄다고 하지 않는다
+    expect((await api.getProject(p.id)).status).toBe('training');
+    const seen: string[] = [];
+    const final = await new Promise<string>((resolve) => {
+      const stop = api.watchTrainingJob(job.id, (j) => {
+        seen.push(j.status);
+        if (j.status !== 'running' && j.status !== 'stopping') {
+          stop();
+          resolve(j.status);
+        }
+      });
+    });
+    expect(final).toBe('cancelled');
+    // 접수 뒤에는 running으로 돌아가지 않는다
+    expect(seen.slice(seen.indexOf('stopping')).every((s) => s !== 'running')).toBe(true);
+    expect((await api.getProject(p.id)).status).toBe('cancelled');
+  });
+
+  it('틀린 사진을 처리하면 안내 문장이 남는다', async () => {
+    const api = createFakeApi();
+    const p = await api.createSampleProject();
+    const before = await api.getResults(p.id);
+    expect(before.wrong.every((w) => !w.resolution)).toBe(true);
+    expect(before.wrong).toHaveLength(2);
+    expect(before.wrong.filter((w) => w.truth.tone === 'bad')).toHaveLength(1);
+    const after = await api.resolveWrongPhoto(p.id, 'wrong-0', 'relabel');
+    expect(after.wrong[0]?.resolution).toBe('양품으로 변경 · 다음 학습에 반영');
+  });
+
+  it('프로젝트 이름 바꾸기·정상 이름표·삭제', async () => {
+    const api = createFakeApi();
+    const p = await api.createSampleProject();
+    expect((await api.renameProject(p.id, ' 새 이름 ')).name).toBe('새 이름');
+    expect((await api.setNormalLabel(p.id, '양품')).normalLabel).toBe('양품');
+    await expect(api.setNormalLabel(p.id, '없는 이름표')).rejects.toBeInstanceOf(ApiError);
+    const r = await api.deleteProject(p.id);
+    expect(r).toMatchObject({ name: '새 이름' });
+    expect(r.photos).toBeGreaterThan(0);
+    await expect(api.getProject(p.id)).rejects.toMatchObject({ code: 'not-found' });
+    const before = (await api.listProjects()).length;
+    await api.deleteProject('recent-parts');
+    expect((await api.listProjects()).length).toBe(before - 1);
+  });
+});

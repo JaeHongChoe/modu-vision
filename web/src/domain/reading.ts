@@ -1,0 +1,270 @@
+import type { ReadingBox, Reading, TextRule } from '../api/reading';
+
+/** 문자 읽기의 순수 계산: 상자 편집, 규칙, 신뢰도, 초안 보관. */
+
+export interface RegionDraft {
+  id: string;
+  /** 참조 사진 픽셀 좌표. 자동 검출 리더에서는 null */
+  box: ReadingBox | null;
+  rule: TextRule;
+}
+
+export const MIN_SIDE = 4;
+
+export type Handle = 'nw' | 'ne' | 'sw' | 'se';
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** 끌기로 그린 두 점을 사진 안의 상자로 (거꾸로 끌어도 같다). 너무 작으면 null */
+export function boxFromDrag(
+  a: [number, number],
+  b: [number, number],
+  width: number,
+  height: number,
+): ReadingBox | null {
+  const x0 = clamp(Math.round(Math.min(a[0], b[0])), 0, width);
+  const x1 = clamp(Math.round(Math.max(a[0], b[0])), 0, width);
+  const y0 = clamp(Math.round(Math.min(a[1], b[1])), 0, height);
+  const y1 = clamp(Math.round(Math.max(a[1], b[1])), 0, height);
+  return x1 - x0 < MIN_SIDE || y1 - y0 < MIN_SIDE ? null : [x0, y0, x1, y1];
+}
+
+/** 상자를 (dx, dy)만큼 옮긴다. 사진 밖으로 나가지 않는다. */
+export function moveBox(
+  box: ReadingBox,
+  dx: number,
+  dy: number,
+  width: number,
+  height: number,
+): ReadingBox {
+  const w = box[2] - box[0];
+  const h = box[3] - box[1];
+  const x = clamp(box[0] + dx, 0, width - w);
+  const y = clamp(box[1] + dy, 0, height - h);
+  return [x, y, x + w, y + h];
+}
+
+/** 모서리를 끌어 크기를 바꾼다. 반대쪽 모서리는 그대로이고 최소 크기를 지킨다. */
+export function resizeBox(
+  box: ReadingBox,
+  handle: Handle,
+  to: [number, number],
+  width: number,
+  height: number,
+): ReadingBox {
+  let [l, t, r, b] = box;
+  const x = clamp(Math.round(to[0]), 0, width);
+  const y = clamp(Math.round(to[1]), 0, height);
+  if (handle === 'nw' || handle === 'sw') l = Math.min(x, r - MIN_SIDE);
+  else r = Math.max(x, l + MIN_SIDE);
+  if (handle === 'nw' || handle === 'ne') t = Math.min(y, b - MIN_SIDE);
+  else b = Math.max(y, t + MIN_SIDE);
+  return [l, t, r, b];
+}
+
+/** 오른쪽·아래 경계를 키보드로 늘이거나 줄인다. */
+export function growBox(
+  box: ReadingBox,
+  dw: number,
+  dh: number,
+  width: number,
+  height: number,
+): ReadingBox {
+  return [
+    box[0],
+    box[1],
+    clamp(box[2] + dw, box[0] + MIN_SIDE, width),
+    clamp(box[3] + dh, box[1] + MIN_SIDE, height),
+  ];
+}
+
+export const boxInside = (box: ReadingBox, width: number, height: number): boolean =>
+  0 <= box[0] &&
+  box[0] < box[2] &&
+  box[2] <= width &&
+  0 <= box[1] &&
+  box[1] < box[3] &&
+  box[3] <= height;
+
+/** 위쪽 → 왼쪽 순서. 자동 검출 리더는 이 순서로 규칙을 영역에 대응시킨다. */
+export function sortReadingOrder<T extends { box: ReadingBox | null }>(items: readonly T[]): T[] {
+  return [...items].sort((a, b) => {
+    const [ax, ay] = a.box ?? [0, 0];
+    const [bx, by] = b.box ?? [0, 0];
+    return ay - by || ax - bx;
+  });
+}
+
+// ----- 규칙 -----
+
+/** 규칙에 값이 하나라도 있는가 (없으면 자유 전사) */
+export const hasRule = (rule: TextRule): boolean =>
+  Boolean(rule.expected || rule.allowed || rule.pattern || rule.checksum) || (rule.length ?? 0) > 0;
+
+/** 빈 칸은 보내지 않는다 (서버는 빈 문자열을 거절한다). */
+export function cleanRule(rule: TextRule): TextRule {
+  const out: TextRule = {};
+  if (rule.expected) out.expected = rule.expected;
+  if (rule.allowed) out.allowed = rule.allowed;
+  if (rule.length && rule.length > 0) out.length = rule.length;
+  if (rule.pattern) out.pattern = rule.pattern;
+  if (rule.checksum) out.checksum = rule.checksum;
+  return out;
+}
+
+/** 서버 규칙: @는 영문 대문자 한 자, #은 숫자 한 자, 나머지는 그대로. 예 KA-###### → KA-387614 */
+export function matchesPattern(pattern: string, text: string): boolean {
+  if (pattern.length !== text.length) return false;
+  return [...pattern].every((p, i) => {
+    const c = text[i] as string;
+    return p === '@' ? /^[A-Z]$/.test(c) : p === '#' ? /^[0-9]$/.test(c) : p === c;
+  });
+}
+
+export function luhn(text: string): boolean {
+  if (!/^\d+$/.test(text)) return false;
+  let sum = 0;
+  [...text].reverse().forEach((c, i) => {
+    let d = Number(c) * (1 + (i % 2));
+    if (d > 9) d -= 9;
+    sum += d;
+  });
+  return sum % 10 === 0;
+}
+
+/** 이 글자들이 규칙을 지키는가. 규칙이 없으면 null (판단할 근거 없음) */
+export function satisfies(text: string, rule: TextRule): boolean | null {
+  if (!hasRule(rule)) return null;
+  if (rule.expected && text !== rule.expected) return false;
+  if (rule.length && text.length !== rule.length) return false;
+  if (rule.allowed && ![...text].every((c) => (rule.allowed as string).includes(c))) return false;
+  if (rule.pattern && !matchesPattern(rule.pattern, text)) return false;
+  if (rule.checksum === 'luhn' && !luhn(text)) return false;
+  return true;
+}
+
+/** 규칙 종류별 점수 하한 (docs/rebuild/ocr.md "신뢰도와 판정") */
+export function scoreFloor(rule: TextRule): number {
+  if (rule.expected || rule.checksum) return 0.5;
+  if (rule.pattern) return 0.65;
+  return hasRule(rule) ? 0.95 : 0.98;
+}
+
+// ----- 결과 -----
+
+/** 문자별 점수 중 가장 낮은 문자의 위치. 점수가 없으면 -1 */
+export function weakestIndex(scores: readonly number[]): number {
+  let at = -1;
+  scores.forEach((s, i) => {
+    if (at < 0 || s < (scores[at] as number)) at = i;
+  });
+  return at;
+}
+
+export type ConfidenceLevel = 'high' | 'mid' | 'low';
+
+/** 기준(영역의 임계값)을 넘으면 high, 기준이 없거나 못 넘으면 낮은 쪽 */
+export function confidenceLevel(score: number, threshold: number | null): ConfidenceLevel {
+  if (threshold !== null && score > threshold) return 'high';
+  return score >= 0.5 ? 'mid' : 'low';
+}
+
+export const percent = (v: number): string => `${(v * 100).toFixed(1)}%`;
+
+/** 한 사진의 읽은 글자를 영역 순서대로 이은 한 줄 */
+export const readingLine = (readings: readonly Reading[]): string =>
+  readings.map((r) => r.text || '∅').join(' · ');
+
+// ----- 초안 (리더를 만들기 전의 영역·정답) -----
+
+export interface CalibrationDraft {
+  photoId: string;
+  texts: string[];
+}
+
+export interface ReadingDraft {
+  referencePhotoId: string | null;
+  regions: RegionDraft[];
+  calibration: CalibrationDraft[];
+  detector: 'mobile' | 'server';
+  recognizer: 'mobile' | 'server';
+  enhanced: boolean;
+  automatic: boolean;
+}
+
+export const emptyDraft = (): ReadingDraft => ({
+  referencePhotoId: null,
+  regions: [],
+  calibration: [],
+  detector: 'mobile',
+  recognizer: 'mobile',
+  enhanced: true,
+  automatic: false,
+});
+
+const storageKey = (projectId: string) => `mv-reading-draft:${projectId}`;
+
+/** 영역과 정답은 리더를 만들기 전에는 서버에 없다. 화면을 오가도 남도록 이 브라우저에만 보관한다. */
+export function loadDraft(
+  projectId: string,
+  storage: Pick<Storage, 'getItem'> | null,
+): ReadingDraft {
+  try {
+    const raw = storage?.getItem(storageKey(projectId));
+    if (!raw) return emptyDraft();
+    const v = JSON.parse(raw) as Partial<ReadingDraft>;
+    return { ...emptyDraft(), ...v, regions: Array.isArray(v.regions) ? v.regions : [] };
+  } catch {
+    return emptyDraft();
+  }
+}
+
+export function saveDraft(
+  projectId: string,
+  draft: ReadingDraft,
+  storage: Pick<Storage, 'setItem'> | null,
+): void {
+  try {
+    storage?.setItem(storageKey(projectId), JSON.stringify(draft));
+  } catch {
+    /* 저장할 수 없어도 화면은 그대로 쓴다 */
+  }
+}
+
+export function browserStorage(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export type DraftProblem =
+  'no_reference' | 'no_regions' | 'box_outside' | 'no_calibration' | 'calibration_incomplete';
+
+/** 리더를 만들기 전 점검. 서버가 거절할 이유를 먼저 알려 준다. */
+export function draftProblems(
+  draft: ReadingDraft,
+  size: { width: number; height: number } | null,
+  ready: { transcriptModelId: string | null },
+): DraftProblem[] {
+  const out: DraftProblem[] = [];
+  if (!draft.referencePhotoId) out.push('no_reference');
+  if (draft.regions.length === 0) out.push('no_regions');
+  if (
+    size &&
+    !draft.automatic &&
+    draft.regions.some((r) => !r.box || !boxInside(r.box, size.width, size.height))
+  )
+    out.push('box_outside');
+  if (!ready.transcriptModelId) {
+    if (draft.calibration.length === 0) out.push('no_calibration');
+    else if (
+      draft.calibration.some(
+        (c) => c.texts.length !== draft.regions.length || c.texts.some((t) => !t),
+      )
+    )
+      out.push('calibration_incomplete');
+  }
+  return out;
+}

@@ -1,0 +1,103 @@
+"""Sources of the specific initialization weights used by the product recipes."""
+
+from functools import lru_cache
+import hashlib
+from pathlib import Path
+
+
+SOURCES = {
+    "efficientnet_b0": "https://github.com/osmr/imgclsmob/releases/download/v0.0.364/efficientnet_b0-0752-0e386130.pth.zip",
+    "efficientnet_b3": "https://download.pytorch.org/models/efficientnet_b3_rwightman-b3899882.pth",
+    "yolox_tiny": "https://storage.openvinotoolkit.org/repositories/openvino_training_extensions/models/object_detection/v2/yolox_tiny_8x8.pth",
+    "yolox_s": "https://download.openmmlab.com/mmdetection/v2.0/yolox/yolox_s_8x8_300e_coco/yolox_s_8x8_300e_coco_20211121_095711-4592a793.pth",
+    "segnext_t": "https://download.openmmlab.com/mmsegmentation/v0.5/pretrain/segnext/mscan_t_20230227-119e8c9f.pth",
+    "segnext_s": "https://github.com/Visual-Attention-Network/SegNeXt",
+    "wide_resnet50_2.racm_in1k": "https://huggingface.co/timm/wide_resnet50_2.racm_in1k",
+    "resnet18.a1_in1k": "https://huggingface.co/timm/resnet18.a1_in1k",
+    "resnet34.a1_in1k": "https://huggingface.co/timm/resnet34.a1_in1k",
+}
+
+YOLOX_TINY_SHA256 = "4ff3b67e005a6356a5794f5fbc42b133e077aa30ddcb0449b2153cfd953a0030"
+
+
+DENSE_WEIGHTS = {
+    "yolox_tiny": ("yolox_tiny_8x8.pth", YOLOX_TINY_SHA256),
+    "segnext_t": ("mscan_t_20230227-119e8c9f.pth", "119e8c9f4479cb5ed7906c26adc3c9fe722d5c5fff63651549669bff941d11c4"),
+}
+
+
+def dense_cache():
+    import os
+    data = Path(os.environ.get("VISION_AI_STUDIO_USER_DATA_DIR") or Path.home() / ".modu_vision")
+    return Path(os.environ.get("PRETRAINED_WEIGHTS_CACHE_DIR") or data / "getitune-weights")
+
+
+def _file_hash(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+@lru_cache(maxsize=16)
+def _status_hash(path, identity):
+    # Polling the administration page can reuse a hash until the file changes.
+    return _file_hash(path)
+
+
+def weight_state(model, cache=None, *, refresh=False):
+    filename, expected = DENSE_WEIGHTS[model]
+    path = (cache or dense_cache()) / filename
+    try:
+        if not path.is_file() or path.is_symlink():
+            return "missing"
+        stat = path.stat()
+        identity = stat.st_dev, stat.st_ino, stat.st_size, stat.st_ctime_ns, stat.st_mtime_ns
+        digest = _file_hash(path) if refresh else _status_hash(path, identity)
+    except FileNotFoundError:
+        return "missing"
+    except OSError:
+        return "invalid"
+    return "verified" if digest == expected else "invalid"
+
+
+def verified_dense_weights(model, cache):
+    if weight_state(model, Path(cache), refresh=True) != "verified":
+        raise ValueError("사전학습 가중치 파일과 SHA-256을 확인하십시오.")
+    return Path(cache) / DENSE_WEIGHTS[model][0]
+
+
+def dense_pretrained_status(task):
+    import os
+
+    if os.environ.get("MODU_GETITUNE_PRETRAINED") == "0":
+        return dict(used=False, reason="disabled")
+    model = {"detection": "yolox_tiny", "segmentation": "segnext_t"}[task]
+    status = weight_state(model)
+    return dict(used=status == "verified", reason={"missing": "file_missing", "invalid": "hash_mismatch",
+                                                  "verified": None}[status])
+
+
+def recorded_pretrained_status(meta):
+    if "pretrainedWeights" in meta:
+        return meta["pretrainedWeights"]
+    # Older records can establish use but did not record why weights were skipped.
+    used = meta.get("pretrained", (meta.get("trainingOptions") or {}).get("pretrained"))
+    return dict(used=used, reason=None) if isinstance(used, bool) else None
+
+
+def initialization(task, options=None):
+    import os
+    model = {"detection": "yolox_tiny", "segmentation": "segnext_t"}.get(task)
+    options = options or {}
+    if not model or options.get("model", model) != model or options.get("warmStart"):
+        return {}
+    filename, digest = DENSE_WEIGHTS[model]
+    status = weight_state(model)
+    enabled = options.get("pretrained", os.environ.get("MODU_GETITUNE_PRETRAINED") != "0")
+    if enabled and status == "verified":
+        return dict(initialization="pretrained", weightFile=filename, weightsSha256=digest)
+    reason = {"missing": "이 서버에 승인된 사전학습 파일이 없습니다.",
+              "invalid": "서버 가중치 파일의 해시가 승인된 파일과 다릅니다.",
+              "verified": "현재 설정에서 사전학습 가중치를 사용하지 않습니다."}[status]
+    return dict(initialization="scratch", weightFile=filename, initializationWarning=(
+        reason + " 적은 사진으로 처음부터 학습하면 성능이 크게 낮아질 수 있습니다. "
+        "서버 관리자는 배포 안내서(docs/deploy.md)의 ‘검출·분할 사전학습 가중치’ 절을 확인하십시오."))

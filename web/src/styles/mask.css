@@ -1,0 +1,208 @@
+/* ===== 영역 분할: 마스크 편집 ===== */
+.maskedit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.mask-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-4);
+}
+.mask-tools .seg label {
+  min-width: 0;
+  padding: var(--s-2) var(--s-3);
+}
+.mask-tools .range-field,
+.mask-tools .check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.mask-tools .zoom-value {
+  min-width: 5ch;
+  text-align: center;
+}
+.mask-view {
+  position: relative;
+  height: clamp(320px, 56vh, 620px);
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  touch-action: none;
+  user-select: none;
+}
+.mask-view:has(.mask-stage:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.mask-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  outline: none;
+  touch-action: none;
+}
+.mask-stage img,
+.mask-paint,
+.mask-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.mask-stage img {
+  object-fit: fill;
+  pointer-events: none;
+  display: block;
+}
+.mask-paint {
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.mask-svg {
+  pointer-events: none;
+  overflow: visible;
+}
+.mask-state {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--s-2);
+  text-align: center;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  color: var(--text-2);
+}
+.mask-hint {
+  margin: 0;
+  min-height: 1.4em;
+}
+.class-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.class-chip i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  display: inline-block;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+.keylist {
+  margin: 0;
+  padding-left: var(--s-4);
+  display: grid;
+  gap: var(--s-1);
+}
+
+/* 결과: 정답 마스크·놓친 영역 겹치기 */
+.mask-frame {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  container-type: size;
+}
+.mask-compare {
+  position: relative;
+  aspect-ratio: var(--ratio);
+  width: min(100cqw, calc(100cqh * var(--ratio)));
+  background: var(--surface-2);
+}
+.mask-compare img,
+.mask-compare canvas,
+.mask-compare svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.mask-compare img {
+  object-fit: fill;
+}
+.mask-compare canvas {
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.mask-compare svg {
+  pointer-events: none;
+}
+.mask-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-5);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  align-items: center;
+}
+.mask-legend label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.mask-legend .legend-line {
+  width: 22px;
+  border-top: 3px solid var(--mark-blue);
+}
+.mask-legend li.missed .legend-line {
+  border-top: 3px dashed var(--mark-amber);
+}
+.mask-legend li.false .legend-line {
+  border-top: 3px dotted var(--mark-red);
+}
+.mask-legend li.found .legend-line {
+  border-top: 3px solid var(--mark-teal);
+}
+.mask-legend li.predicted .legend-line {
+  border-top: 8px solid rgba(47, 129, 247, 0.55);
+}
+.mask-failed {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: var(--s-2);
+  background: var(--surface);
+  color: var(--text-2);
+  text-align: center;
+}
+
+.mask-flow {
+  width: 100%;
+}
+.mask-flow .mask-compare {
+  width: 100%;
+}
+.mask-tools .seg label {
+  white-space: nowrap;
+  flex: none;
+}
+.mask-tools .seg {
+  flex: none;
+  flex-wrap: nowrap;
+}
+.mask-tools .seg label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-1);
+  padding: var(--s-2) var(--s-3);
+  min-width: 0;
+}
+.tool-ico {
+  flex: none;
+}

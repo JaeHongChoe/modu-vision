@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+bundle=$1 scratch=$2 cpu_only=$3
+if ! command -v docker >/dev/null || ! docker info --format '{{.ServerVersion}}' >/dev/null 2>&1; then
+    echo "Unbuilt: Docker is unavailable to this user."
+    exit 0
+fi
+definition="$bundle/checkout/deploy/offline"
+docker compose -f "$definition/compose.yaml" config --quiet
+options=()
+[[ ! -s $bundle/profiles/enhancement.txt ]] || options+=(--enhancement)
+for device in cpu cuda; do
+    if [[ $device == cuda ]] && (( cpu_only )); then
+        continue
+    fi
+    selected=("${options[@]}")
+    if [[ $device == cuda ]]; then
+        selected+=(--anomaly --rfdetr)
+    else
+        selected+=(--ocr-training)
+    fi
+    /usr/bin/time -f "Docker $device: %e seconds" docker buildx build --platform linux/amd64 \
+        --progress plain --output "type=oci,dest=$scratch/$device.oci.tar" \
+        -f "$definition/Dockerfile" --build-arg "DEVICE=$device" \
+        --build-arg "OPTIONS=${selected[*]}" "$bundle"
+    du -h "$scratch/$device.oci.tar"
+    rm -- "$scratch/$device.oci.tar"
+done

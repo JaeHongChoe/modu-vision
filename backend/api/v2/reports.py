@@ -1,0 +1,171 @@
+"""Generate durable, downloadable evaluation and inspection reports."""
+import contextvars
+import json
+import logging
+import re
+import shutil
+import threading
+from typing import Literal
+
+from fastapi import APIRouter, Request
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+from backend.assistant.catalogue import policy
+from backend.engine.job_state import ACTIVE
+from backend.engine.job_store import UnknownJob, ledger
+from . import inspection, lifecycle, report_files, report_tables, routes, store
+from .errors import ApiV2Error, not_found
+
+router = APIRouter(prefix="/projects/{project_id}")
+_pending = set()
+_guard = threading.Lock()
+WORKERS = 2
+
+
+class ReportStatus(BaseModel):
+    id: str
+    state: Literal["accepted","running","completed","failed","interrupted"]
+    kind: Literal["model","inspection"]
+    targetId: str
+    createdAt: str | None
+    downloadUrls: dict[str,str] | None = None
+    error: str | None = None
+
+
+def directory(project):
+    root = store.v2_dir(project) / "reports"
+    if root.is_symlink():
+        raise ApiV2Error(409,"artifact_integrity","보고서 폴더를 확인하십시오.")
+    return root
+
+
+def record(project, jid):
+    if not re.fullmatch("[a-f0-9]{32}",jid):
+        raise not_found("보고서 작업")
+    with _guard:
+        try:
+            row = ledger().record(jid)
+        except UnknownJob:
+            raise not_found("보고서 작업") from None
+        if row["kind"] != "v2_report" or row["project_key"] != project["project_dir"]:
+            raise not_found("보고서 작업")
+        if row["state"] in ACTIVE and jid not in _pending:
+            ledger().transition(jid,row["revision"],"interrupt")
+            row = ledger().record(jid)
+    return row
+
+
+def view(project, row):
+    spec = json.loads(row["spec_json"])
+    jid = row["id"]
+    prefix = f"/api/v2/projects/{project['id']}/report-jobs/{jid}"
+    completed = row["state"] == "completed"
+    return ReportStatus(id=jid,state=row["state"],kind=spec["kind"],targetId=spec["targetId"],
+                        createdAt=routes._iso(row["created_ns"]),
+                        downloadUrls={"html":prefix+"/html","xlsx":prefix+"/xlsx"} if completed else None,
+                        error="보고서 생성이 중단되었습니다." if row["state"] == "interrupted" else
+                              "보고서를 생성하지 못했습니다." if row["state"] == "failed" else None)
+
+
+def generate(request, project, jid, spec):
+    book = ledger()
+    stage = published = None
+    try:
+        book.transition(jid,book.get(jid).revision,"start")
+        lifecycle.check_space(project["project_dir"])
+        stage = directory(project) / ("." + jid)
+        published = stage.with_name(jid)
+        stage.mkdir(parents=True)
+        generated = lifecycle.timestamp()
+        from . import model_manifests
+        with model_manifests.pin(project):
+            if spec["kind"] == "inspection":
+                root = inspection.receipt(project,spec["targetId"])
+                tables = report_tables.make_inspection(request,project,root,generated)
+                title = "현장 검사 보고서"
+            else:
+                tables = report_tables.make_model(request,project,spec["targetId"],generated)
+                title = "모델 결과 보고서"
+        report_files.write_html(stage/"report.html",title,tables)
+        report_files.write_xlsx(stage/"report.xlsx",tables)
+        stage.rename(published)
+        book.transition(jid,book.get(jid).revision,"complete")
+    except Exception:
+        logging.getLogger(__name__).exception("Could not generate v2 report %s",jid)
+        for path in (stage, published):
+            if path is not None:
+                shutil.rmtree(path,ignore_errors=True)
+        book.transition(jid,book.get(jid).revision,"fail")
+    finally:
+        with _guard:
+            _pending.discard(jid)
+
+
+def submit(request, project, kind, target):
+    lifecycle.check_space(project["project_dir"])
+    with store.project_lock(project):
+        if kind == "inspection":
+            inspection.receipt(project,target)
+            if ledger().get(target).state in ACTIVE:
+                raise ApiV2Error(409,"inspection_active","검사가 끝난 뒤 보고서를 생성하십시오.")
+        else:
+            entry = routes.require_model_kind(project, target, kind="inspection")
+            if not entry.get("deletedAt"):
+                routes._model(request,project,target)
+        with _guard:
+            if len(_pending) >= WORKERS:
+                raise ApiV2Error(409,"report_busy","진행 중인 보고서 생성이 끝난 뒤 다시 시도하십시오.")
+            spec = dict(kind=kind,targetId=target)
+            book = ledger()
+            job = book.submit(dict(workspace_id="local", project_id=project["id"],
+                actor_id=inspection.actor(request), mode="local"), project["project_dir"],"v2_report",spec)
+            accepted = view(project,book.record(job.id))
+            _pending.add(job.id)
+            try:
+                threading.Thread(target=contextvars.copy_context().run,
+                    args=(generate,request,project,job.id,spec),name=f"Report-{job.id}",daemon=True).start()
+            except RuntimeError as exc:
+                _pending.discard(job.id)
+                book.transition(job.id,job.revision,"fail")
+                raise ApiV2Error(503,"report_unavailable","보고서 작업을 시작할 수 없습니다.") from exc
+            return accepted
+
+
+@router.post("/models/{model_id}/reports",status_code=202,openapi_extra=policy("compute"))
+def create_model_report(project_id: str, model_id: str, request: Request) -> ReportStatus:
+    return submit(request,routes._project(request),"model",model_id)
+
+
+@router.post("/inspections/{jid}/reports",status_code=202,openapi_extra=policy("compute"))
+def create_inspection_report(project_id: str, jid: str, request: Request) -> ReportStatus:
+    return submit(request,routes._project(request),"inspection",jid)
+
+
+@router.get("/report-jobs/{job_id}",openapi_extra=policy("read"))
+def report_status(project_id: str, job_id: str, request: Request) -> ReportStatus:
+    project = routes._project(request)
+    return view(project,record(project,job_id))
+
+
+@router.get(
+    "/report-jobs/{job_id}/{format}", openapi_extra=policy("read"),
+    response_class=FileResponse,
+    responses={200: {"content": {
+        media: {"schema": {"type": "string", "format": "binary"}} for media in (
+            "text/html", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+    }}},
+)
+def download_report(project_id: str, job_id: str, format: Literal["html","xlsx"], request: Request):
+    project = routes._project(request)
+    job = record(project,job_id)
+    if job["state"] != "completed":
+        raise ApiV2Error(409,"report_not_ready","보고서 생성 상태를 확인하십시오.")
+    root = directory(project) / job_id
+    path = root / f"report.{format}"
+    if root.is_symlink() or path.is_symlink() or not path.is_file():
+        raise not_found("보고서 파일")
+    return FileResponse(path,filename=f"report-{job_id}.{format}",media_type="text/html" if format == "html"
+                        else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})

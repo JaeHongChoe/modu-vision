@@ -1,0 +1,38 @@
+x-team: &team
+  init: true
+  pull_policy: never
+  stop_grace_period: 90s
+  ports:
+    - "${MV_PORT:-8443}:8443"
+  command:
+    - --host
+    - 0.0.0.0
+    - --origin
+    - "${MV_ORIGIN:-https://localhost:8443}"
+    - --cert
+    - /data/tls/server.crt
+    - --key
+    - /data/tls/server.key
+  volumes:
+    - data:/data
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+services:
+  cpu:
+    <<: *team
+    profiles: [cpu]
+    image: "${MV_CPU_IMAGE:-modu-vision:cpu}"
+  gpu:
+    <<: *team
+    profiles: [gpu]
+    image: "${MV_GPU_IMAGE:-modu-vision:cuda}"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${MV_GPU_ID:-0}"]
+              capabilities: [gpu]
+volumes:
+  data:

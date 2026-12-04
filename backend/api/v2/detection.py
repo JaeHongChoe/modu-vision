@@ -1,0 +1,281 @@
+"""Original-pixel annotations for the location editor."""
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from backend.api.v2.errors import ApiV2Error
+
+
+from backend.engine.oriented_geometry import RotatedBox
+
+
+class Box(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    id: str = Field(min_length=1, max_length=100)
+    cls: str
+    rotated: RotatedBox | None = None
+    x: float = Field(ge=0)
+    y: float = Field(ge=0)
+    w: float = Field(gt=0)
+    h: float = Field(gt=0)
+
+
+class Annotation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=0)
+    reviewed: bool
+    boxes: list[Box] = Field(max_length=10000)
+
+
+def counts(state):
+    classes = dict.fromkeys(state.get("labels", []), 0)
+    photos = state["photos"].values()
+    reviewed = sum(p.get("reviewed", False) for p in photos)
+    for photo in photos:
+        for box in photo.get("boxes", []):
+            classes[box["cls"]] += 1
+    return dict(
+        total=len(photos),
+        reviewed=reviewed,
+        boxesPerClass=classes,
+        train=sum(p.get("reviewed") and p.get("split") == "train" for p in photos),
+        val=sum(p.get("reviewed") and p.get("split") == "val" for p in photos),
+        **readiness(state),
+    )
+
+
+def update(photo, body, classes):
+    if photo["revision"] != body.revision:
+        raise ApiV2Error(
+            409,
+            "revision_conflict",
+            "다른 편집자가 사진을 수정했습니다. 사진을 다시 여십시오.",
+        )
+    validate_boxes(photo, body.boxes, classes)
+    old = {box["id"]: box for box in photo["boxes"]}
+    saved = []
+    for box in body.boxes:
+        item = old.get(box.id, {}).copy()
+        # Legacy editors omit rotation. Keep it while its envelope is unchanged.
+        if "rotated" in box.model_fields_set or any(item.get(k) != getattr(box,k) for k in ("x","y","w","h")):
+            item.pop("rotated", None)
+        item.update(box.model_dump(exclude_none=True))
+        saved.append(item)
+    photo.update(
+        revision=body.revision + 1,
+        reviewed=body.reviewed,
+        boxes=saved,
+    )
+
+
+def validate_boxes(photo, boxes, classes):
+    if len({b.id for b in boxes}) != len(boxes):
+        raise ApiV2Error(422, "invalid_box", "박스 ID가 중복됩니다.")
+    for box in boxes:
+        if box.rotated:
+            envelope = box.rotated.envelope()
+            if any(abs(a-b) > 1e-3 for a,b in zip(envelope, (box.x,box.y,box.w,box.h))):
+                raise ApiV2Error(422, "invalid_box", "회전 박스와 외접 박스 좌표가 일치해야 합니다.")
+        if (
+            box.cls not in classes
+            or box.x + box.w > photo["width"]
+            or box.y + box.h > photo["height"]
+        ):
+            raise ApiV2Error(422, "invalid_box", "박스의 종류 또는 좌표를 확인하십시오.")
+
+
+def duplicate_split_warning(db, pid, photo):
+    return bool(photo.get("split") and db.execute(
+        "SELECT 1 FROM photos WHERE digest=? AND split<>? AND id<>? LIMIT 1",
+        (photo["sha256"], photo["split"], pid),
+    ).fetchone())
+
+
+def large_box_warnings(photo, boxes):
+    return [dict(code="large_box", boxId=box["id"], areaFraction=area)
+            for box in boxes
+            if (area := box["w"] * box["h"] / (photo["width"] * photo["height"])) >= .7]
+
+
+def readiness(state):
+    checked = [p for p in state["photos"].values() if p.get("reviewed")]
+    totals = dict.fromkeys(state.get("labels", []), 0)
+    for photo in checked:
+        for box in photo["boxes"]:
+            totals[box["cls"]] += 1
+    return readiness_counts(len(checked),totals)
+
+
+def readiness_counts(reviewed, totals):
+    code, reason = None, None
+    if reviewed < 10:
+        code, reason = (
+            "not_enough_reviewed",
+            "학습하려면 사진을 10장 이상 확인해야 합니다.",
+        )
+    elif not any(totals.values()):
+        code, reason = (
+            "no_defect_boxes",
+            "학습하려면 확인한 사진에 불량 박스가 하나 이상 필요합니다.",
+        )
+    return dict(
+        ready=code is None,
+        reason=reason,
+        code=code,
+        warnings=[dict(cls=k, count=n) for k, n in totals.items() if n < 15],
+    )
+
+
+def signature(state):
+    import hashlib
+    import json
+
+    rows = [
+        (pid, p["revision"], p["sha256"]) for pid, p in sorted(state["photos"].items())
+    ]
+    return hashlib.sha256(
+        json.dumps([rows, sorted(state.get("labels", []))]).encode()
+    ).hexdigest()
+
+
+def split_signature(assigned):
+    import hashlib
+    import json
+    return hashlib.sha256(json.dumps(assigned, sort_keys=True).encode()).hexdigest()
+
+
+def assign_splits(photos, assigned=None, *, masks=False):
+    if not photos:
+        return
+    if assigned is not None:
+        for pid, photo in photos:
+            photo["split"] = assigned[pid]
+        return
+    from .anomaly import part_groups
+
+    by_id = dict(photos)
+    groups = part_groups(by_id)
+    # Each training class needs a complete group, including byte-identical photos.
+    labels = {
+        pid: list(p["defectPixels"]) if masks else [b["cls"] for b in p["boxes"]]
+        for pid, p in photos
+    }
+    classes = [{cls for pid in ids for cls in labels[pid]} for ids in groups]
+    covered = set()
+    reserved = set()
+    for index in sorted(range(len(groups)), key=lambda n: -sum(len(labels[pid]) for pid in groups[n])):
+        if classes[index] - covered:
+            reserved.add(index)
+            covered.update(classes[index])
+    remaining = max(1, round(len(photos) * 0.25))
+    for index, ids in enumerate(groups):
+        validation = index not in reserved and remaining > 0
+        for pid in ids:
+            by_id[pid]["split"] = "val" if validation else "train"
+        if validation:
+            remaining -= len(ids)
+
+
+def training_geometry(photos):
+    images, annotations = [], []
+    for index, photo in enumerate(photos):
+        if photo.get("split") != "train":
+            continue
+        images.append(dict(id=index, width=photo["width"], height=photo["height"]))
+        annotations.extend(dict(image_id=index, bbox=[box[k] for k in ("x", "y", "w", "h")])
+                           for box in photo["boxes"])
+    return dict(images=images, annotations=annotations)
+
+
+def snapshot(project, state, assigned=None):
+    """Immutable COCO split shared by jobs with the same annotations."""
+    import json
+    import os
+    import tempfile
+    import shutil
+    from pathlib import Path
+    from PIL import Image, ImageOps
+    from backend.api.v2 import store
+
+    from .model_manifests import preserve
+
+    photos = [(pid, p) for pid, p in sorted(state["photos"].items()) if p["reviewed"]]
+    classes = sorted({b["cls"] for _, p in photos for b in p["boxes"]})
+    assign_splits(photos, assigned)
+    actual = {pid: p["split"] for pid, p in photos}
+    inputs = store.v2_dir(project) / "family-inputs"
+    inputs.mkdir(exist_ok=True)
+    root = inputs / ("detection-v3-" + signature(state) + "-" + split_signature(actual))
+    if root.is_dir():
+        return root
+    temp = Path(tempfile.mkdtemp(dir=root.parent))
+    try:
+        for split in (("train", "val", "test") if assigned else ("train", "val")):
+            folder = temp / "images" / split
+            folder.mkdir(parents=True)
+            rows, annotations = [], []
+            for pid, p in photos:
+                if p["split"] != split:
+                    continue
+                source = preserve(project, p)
+                name = pid + Path(p["file"]).suffix
+                with Image.open(source) as im:
+                    if im.getexif().get(274, 1) != 1:
+                        name = pid + ".png"
+                        ImageOps.exif_transpose(im).convert("RGB").save(folder / name)
+                        digest = store.sha256_file(folder / name)
+                    else:
+                        digest = p["sha256"]
+                        try:
+                            os.link(source, folder / name)
+                        except OSError:
+                            shutil.copyfile(source, folder / name)
+                rows.append(
+                    dict(
+                        id=len(rows) + 1,
+                        file_name=name,
+                        width=p["width"],
+                        height=p["height"],
+                        photoId=pid,
+                        originalName=p["name"],
+                        snapshotDigest=digest,
+                    )
+                )
+                for b in p["boxes"]:
+                    annotations.append(
+                        dict(
+                            id=len(annotations) + 1,
+                            image_id=len(rows),
+                            category_id=classes.index(b["cls"]) + 1,
+                            bbox=[b[k] for k in ("x", "y", "w", "h")],
+                            area=b["w"] * b["h"],
+                            iscrowd=0,
+                            **({"rotated": b["rotated"]} if b.get("rotated") else {}),
+                        )
+                    )
+            payload = dict(
+                images=rows,
+                annotations=annotations,
+                categories=[dict(id=i + 1, name=c) for i, c in enumerate(classes)],
+            )
+            (temp / f"annotations_{split}.json").write_text(
+                json.dumps(payload), encoding="utf-8"
+            )
+        os.replace(temp, root)
+    finally:
+        if temp.exists():
+            shutil.rmtree(temp)
+    return root
+
+
+
+def require_rotated_labels(photos):
+    trainable = False
+    for photo in photos:
+        for box in photo["boxes"]:
+            r = box.get("rotated")
+            if not r:
+                raise ApiV2Error(422,"missing_rotated_box","검수한 사진의 모든 박스에 회전 이름표가 필요합니다.")
+            if photo.get("split")=="train" and r["width"] > 1.05*r["height"]:
+                trainable = True
+    if not trainable:
+        raise ApiV2Error(422,"missing_axis","길쭉한 부품의 회전 이름표가 학습 분할에 필요합니다.")

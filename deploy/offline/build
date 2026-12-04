@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 022
+repo=$(git rev-parse --show-toplevel)
+usage() {
+    echo "Usage: build COMMIT OUTPUT_DIR [--weights anomaly|ocr|ocr-server|rfdetr|enhancement]... [--prove] [--cpu-only]" >&2
+    exit 2
+}
+[[ $# -ge 2 ]] || usage
+commit=$(git rev-parse --verify "$1^{commit}")
+output=$(realpath -m -- "$2")
+shift 2
+declare -A weights=()
+prove=0
+cpu_only=0
+for ((; $#; )); do
+    case "$1" in
+        --weights)
+            [[ $# -ge 2 ]] || usage
+            case "$2" in
+                anomaly) weights[MV_ENABLE_ANOMALY]=1;;
+                ocr) weights[MV_ENABLE_OCR]=1;;
+                ocr-server) weights[MV_ENABLE_OCR_SERVER]=1;;
+                rfdetr) weights[MV_ENABLE_RFDETR_OBB]=1;;
+                enhancement) weights[MV_ENABLE_ENHANCEMENT]=1;;
+                *) usage;;
+            esac
+            shift;;
+        --prove) prove=1;;
+        --cpu-only) cpu_only=1;;
+        *) usage;;
+    esac
+    shift
+done
+if (( cpu_only )) && [[ ${weights[MV_ENABLE_ANOMALY]:-0} == 1 || ${weights[MV_ENABLE_RFDETR_OBB]:-0} == 1 ]]; then
+    usage
+fi
+[[ $(uname -s):$(uname -m) == Linux:x86_64 ]] || { echo 'Build on Linux x86_64' >&2; exit 2; }
+if ! ( . /etc/os-release && [[ $ID == ubuntu && $VERSION_ID == 22.04 ]] ); then
+    echo 'Build on Ubuntu 22.04 to resolve wheels for the target glibc.' >&2
+    exit 2
+fi
+mkdir -p -- "$output"
+scratch=$(mktemp -d "$output/.build-${commit:0:12}.XXXXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+export TMPDIR="$scratch/tmp" UV_CACHE_DIR="$scratch/uv-cache" UV_NO_CONFIG=1
+export npm_config_cache="$scratch/npm-cache" npm_config_audit=false npm_config_fund=false
+export PYTHONDONTWRITEBYTECODE=1
+PIP_CACHE_DIR=$(realpath -m -- "${MV_OFFLINE_PIP_CACHE:-$scratch/pip-cache}")
+case "$PIP_CACHE_DIR/" in "$output/"*) ;; *) echo "Download cache must be inside output directory." >&2; exit 2;; esac
+export PIP_CONFIG_FILE=/dev/null PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_CACHE_DIR
+unset PIP_INDEX_URL PIP_EXTRA_INDEX_URL PIP_FIND_LINKS PIP_NO_INDEX PIP_NO_CACHE_DIR
+bundle="$scratch/modu-vision"
+mkdir -p "$TMPDIR" "$bundle"/{checkout,runtime,profiles,wheelhouse,weights,node,notices}
+git -C "$repo" archive "$commit" | tar -x -C "$bundle/checkout"
+cd "$bundle/checkout"
+cp deploy/offline/{install,inventory.py} "$bundle/"
+git -C "$repo" show -s --format=%H "$commit" > "$bundle/COMMIT"
+node_version=24.23.0
+uv_version=0.13.10
+python_version=3.13.18
+node_asset="node-v$node_version-linux-x64.tar.xz"
+node_source="https://nodejs.org/dist/v$node_version"
+uv_source="https://github.com/astral-sh/uv/releases/download/$uv_version"
+download() {
+    curl --fail --location --silent --show-error --retry 2 "$1" -o "$2"
+}
+download "$node_source/$node_asset" "$scratch/$node_asset"
+download "$node_source/SHASUMS256.txt" "$scratch/node-sha"
+(cd "$scratch" && awk -v asset="$node_asset" '$2 == asset' node-sha | sha256sum -c --strict)
+mkdir "$bundle/runtime/node"
+tar -xJf "$scratch/$node_asset" --strip-components=1 -C "$bundle/runtime/node"
+uv_asset=uv-x86_64-unknown-linux-gnu.tar.gz
+download "$uv_source/$uv_asset" "$scratch/$uv_asset"
+download "$uv_source/$uv_asset.sha256" "$scratch/uv-sha"
+(cd "$scratch" && printf '%s  %s\n' "$(awk 'NR == 1 {print $1}' uv-sha)" "$uv_asset" | sha256sum -c --strict)
+mkdir "$bundle/runtime/uv"
+tar -xzf "$scratch/$uv_asset" --strip-components=1 -C "$bundle/runtime/uv"
+for notice in LICENSE-APACHE LICENSE-MIT; do
+    download "https://raw.githubusercontent.com/astral-sh/uv/$uv_version/$notice" "$bundle/runtime/uv/$notice"
+done
+uv="$bundle/runtime/uv/uv"
+UV_PYTHON_INSTALL_DIR="$scratch/python" "$uv" python install "$python_version" --no-bin
+python_dir="$scratch/python/cpython-$python_version-linux-x86_64-gnu"
+cp -a "$python_dir" "$bundle/runtime/python"
+python="$bundle/runtime/python/bin/python3.13"
+"$uv" venv --python "$python" "$scratch/pip"
+"$uv" pip install --python "$scratch/pip/bin/python" 'pip==26.1.2'
+pip=("$scratch/pip/bin/python" -m pip)
+export PATH="$bundle/runtime/node/bin:$PATH"
+(cd web && npm ci && VITE_API=http VITE_TEAM_AUTH=1 npm run build)
+mv web/node_modules "$bundle/node/web"
+printf '%s\t%s\t%s\t%s\n' \
+    node "$node_version" MIT "$node_source/$node_asset" \
+    uv "$uv_version" 'Apache-2.0 OR MIT' "$uv_source/$uv_asset" \
+    cpython "$python_version" PSF-2.0 https://github.com/astral-sh/python-build-standalone \
+    > "$bundle/runtime/sources.tsv"
+
+make_wheels() {
+    local profile=$1 lock=$2 torch_index=${3:-} staging="$scratch/$1"
+    mkdir "$staging"
+    if [[ -n $torch_index ]]; then
+        awk '/^(torch|torchvision)==/' "$lock" > "$staging/torch.txt"
+        awk 'tolower($0) !~ /^(torch|torchvision|antlr4-python3-runtime|freia)==/' "$lock" > "$staging/main.txt"
+        "${pip[@]}" download --no-deps --only-binary=:all: -d "$staging" \
+            --index-url "https://download.pytorch.org/whl/$torch_index" -r "$staging/torch.txt"
+        lock="$staging/main.txt"
+        # These exact releases provide source archives only.
+        while read -r requirement; do
+            local pin=${requirement%% *} project=${requirement%%==*} cache
+            cache="$scratch/source-wheels/$pin"
+            if [[ ! -d $cache ]]; then
+                mkdir -p "$cache"
+                "${pip[@]}" wheel --no-deps --no-binary="$project" -w "$cache" --require-hashes -r <(printf '%s\n' "$requirement")
+            fi
+            cp "$cache"/*.whl "$staging/"
+        done < <(awk 'tolower($0) ~ /^(antlr4-python3-runtime|freia)==/ {print tolower($0)}' "$2")
+    fi
+    "${pip[@]}" download --no-deps --only-binary=:all: -d "$staging" -r "$lock"
+    "$python" deploy/offline/wheels.py "$bundle" "$profile" "$staging" "$torch_index"
+    rm -rf -- "$staging"
+}
+# The shared CI lock also serves the legacy desktop path. The offline team
+# product uses GetiTune and excludes both Ultralytics distributions and the
+# GUI OpenCV wheel (opencv-python-headless is already pinned in the same lock).
+awk '/^[^[:space:]#]/ {omit = ($0 ~ /^(ultralytics|ultralytics-thop|opencv-python)==/)} !omit' \
+    build/ci/requirements-ubuntu-py313-cpu.lock > "$scratch/backend-team.lock"
+make_wheels backend-cpu "$scratch/backend-team.lock"
+cp "$bundle/profiles/"{backend-cpu,ocr-training}.txt
+make_wheels engine-cpu deploy/engine-cpu.txt cpu
+if (( ! cpu_only )); then
+    make_wheels backend-cuda-overlay deploy/backend-cuda.lock
+    "$python" deploy/offline/wheels.py "$bundle" backend-cuda --overlay
+    make_wheels engine-cuda deploy/engine-cuda.txt cu130
+    make_wheels anomaly backend/engine/anomalib-linux-cu130.lock cu130
+    make_wheels rfdetr deploy/rfdetr-obb-cuda.txt cu130
+fi
+if [[ ${weights[MV_ENABLE_ENHANCEMENT]:-0} == 1 ]]; then
+    mkdir "$scratch/enhancement"
+    "${pip[@]}" download --no-deps --only-binary=:all: -d "$scratch/enhancement" \
+        onnx==1.23.2 safetensors==0.8.0 kornia-rs==0.2.0
+    "${pip[@]}" wheel --no-deps -w "$scratch/enhancement" \
+        'kornia @ git+https://github.com/kornia/kornia.git@7da3e218a97ac74c43b7ac42aef1b0a6f15f63a7'
+    "$python" deploy/offline/wheels.py "$bundle" enhancement-overlay "$scratch/enhancement"
+    "$python" deploy/offline/wheels.py "$bundle" enhancement --overlay
+fi
+while read -r group target hash url; do
+    [[ ${weights[$group]:-0} == 1 ]] || continue
+    mkdir -p "$bundle/weights/$(dirname "$target")"
+    download "$url" "$bundle/weights/$target"
+    printf '%s  %s\n' "$hash" "$bundle/weights/$target" | sha256sum -c --strict
+    expected=apache-2.0
+    case "$group" in
+        MV_ENABLE_RFDETR_OBB) expected=cc-by-4.0;;
+        MV_ENABLE_ENHANCEMENT) expected=bsd-3-clause;;
+    esac
+    model_card=${url/\/resolve\//\/raw\/}
+    model_card="${model_card%/*}/README.md"
+    card="$bundle/notices/weight-cards/${target}.README.md"
+    mkdir -p "$(dirname "$card")"
+    download "$model_card" "$card"
+    if ! tr -d '\r' < "$card" | grep -iFx "license: $expected" >/dev/null; then
+        echo "Upstream licence declaration changed: $model_card" >&2
+        exit 1
+    fi
+done < deploy/optional-weights.tsv
+deploy/offline/qualify "$bundle" "$scratch" "$output" "$prove" "$cpu_only"
+tar -czf "$scratch/modu-vision.tar.gz" -C "$scratch" modu-vision
+name="modu-vision-$commit"
+# Distinct selections publish to distinct filenames and never replace an existing delivery.
+selection=$(sha256sum "$bundle/manifest.json" | cut -c1-16)
+ln -- "$scratch/modu-vision.tar.gz" "$output/$name-$selection.tar.gz"
+sha256sum "$output/$name-$selection.tar.gz"

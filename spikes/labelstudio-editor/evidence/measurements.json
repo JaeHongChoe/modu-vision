@@ -1,0 +1,165 @@
+{
+  "chromium": "159.0.8154.6",
+  "runs": {
+    "1200": {
+      "imageReadyMs": 1923,
+      "exportAndDownloadMs": 162,
+      "source": [
+        1200,
+        900
+      ],
+      "rendered": [
+        915,
+        686
+      ],
+      "beforeMask": {
+        "id": "seed-mask",
+        "type": "brushlabels",
+        "label": "마스크 결함",
+        "format": "ls-rle-rgba",
+        "rleBytes": 463,
+        "rleJsonBytes": 1641,
+        "decodedRgbaBytes": 4320000,
+        "nonzeroAlphaPixels": 3456,
+        "inclusiveBounds": [
+          660,
+          594,
+          755,
+          629
+        ]
+      },
+      "afterMask": {
+        "id": "seed-mask",
+        "type": "brushlabels",
+        "label": "마스크 결함",
+        "format": "ls-rle-rgba",
+        "rleBytes": 857,
+        "rleJsonBytes": 3018,
+        "decodedRgbaBytes": 4320000,
+        "nonzeroAlphaPixels": 4937,
+        "inclusiveBounds": [
+          660,
+          594,
+          825,
+          648
+        ]
+      },
+      "actualSizeCanvasViewport": [
+        1200.421875,
+        900
+      ]
+    },
+    "4000": {
+      "imageReadyMs": 1328,
+      "exportAndDownloadMs": 715,
+      "source": [
+        4000,
+        3000
+      ],
+      "rendered": [
+        915,
+        686
+      ],
+      "beforeMask": {
+        "id": "seed-mask",
+        "type": "brushlabels",
+        "label": "마스크 결함",
+        "format": "ls-rle-rgba",
+        "rleBytes": 3190,
+        "rleJsonBytes": 11456,
+        "decodedRgbaBytes": 48000000,
+        "nonzeroAlphaPixels": 38400,
+        "inclusiveBounds": [
+          2200,
+          1980,
+          2519,
+          2099
+        ]
+      },
+      "afterMask": {
+        "id": "seed-mask",
+        "type": "brushlabels",
+        "label": "마스크 결함",
+        "format": "ls-rle-rgba",
+        "rleBytes": 4571,
+        "rleJsonBytes": 16378,
+        "decodedRgbaBytes": 48000000,
+        "nonzeroAlphaPixels": 54234,
+        "inclusiveBounds": [
+          2200,
+          1980,
+          2751,
+          2162
+        ]
+      },
+      "actualSizeCanvasViewport": [
+        4001.453125,
+        3000
+      ]
+    }
+  },
+  "css": {
+    "/": {
+      "hostBackground": "rgb(238, 241, 244)",
+      "editorButtonFont": "Figtree, sans-serif",
+      "language": "ko",
+      "englishRegions": 2
+    },
+    "/?direct": {
+      "hostBackground": "rgb(253, 253, 252)",
+      "editorButtonFont": "Georgia, serif",
+      "language": "ko",
+      "englishRegions": 2
+    }
+  },
+  "standalone": {
+    "bundles": {
+      "603.js": {
+        "bytes": 5276,
+        "gzipBytes": 2113
+      },
+      "710.js": {
+        "bytes": 128471,
+        "gzipBytes": 47981
+      },
+      "715.js": {
+        "bytes": 1928,
+        "gzipBytes": 759
+      },
+      "743.js": {
+        "bytes": 2098,
+        "gzipBytes": 941
+      },
+      "911.js": {
+        "bytes": 6188,
+        "gzipBytes": 2144
+      },
+      "main.css": {
+        "bytes": 1521562,
+        "gzipBytes": 204438
+      },
+      "main.js": {
+        "bytes": 4809873,
+        "gzipBytes": 1407801
+      }
+    },
+    "otherAssets": {
+      "txt": 295698,
+      "ttf": 81436,
+      "svg": 913034,
+      "wasm": 1214176,
+      "licenses/AUDIO-DECODER-LICENSE": 26526,
+      "licenses/EDITOR-LICENSE": 11341,
+      "licenses/HOST-bitstream-LICENSE": 11357,
+      "licenses/HOST-errors-LICENSE": 11357,
+      "licenses/HOST-react-LICENSE": 1086,
+      "licenses/HOST-react-dom-LICENSE": 1086,
+      "licenses/HOST-rle-pack-LICENSE": 11357,
+      "licenses/HOST-scheduler-LICENSE": 1086,
+      "licenses/LICENSE": 11341,
+      "licenses/NOTICE": 199,
+      "licenses/VERSION": 63
+    },
+    "distributionBytes": 9066539
+  }
+}

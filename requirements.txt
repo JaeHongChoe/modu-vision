@@ -1,0 +1,39 @@
+# Vision AI Studio - Python Backend Dependencies
+# Supports Python 3.10, 3.11, 3.12, 3.13 on Windows (CUDA/CPU) and macOS (Metal GPU)
+
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.8.0
+python-multipart>=0.0.12
+httpx>=0.27.0
+psutil>=6.0.0
+cryptography>=44.0.1
+
+# Computer Vision & Numerical Processing
+numpy>=1.26.0
+Pillow>=10.4.0
+# Ultralytics lazily imports this decoder after a Pillow open failure.
+pi-heif==1.4.0
+opencv-python-headless>=4.10.0.84
+scikit-learn>=1.5.0
+
+# Embedded candidate sampler and bounded local diagnostics (no collector service).
+optuna==5.0.0
+opentelemetry-sdk==1.45.2
+
+# Deep Learning Framework (PyTorch)
+# For Windows CUDA: pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+# For standard CPU/MPS: pip install torch torchvision
+torch>=2.4.0
+torchvision>=0.19.0
+
+# Pretrained DINOv3 feature backbones and YOLO detectors
+timm>=1.0.24
+safetensors>=0.4.0
+huggingface-hub>=0.24.0
+ultralytics>=8.4.41
+
+# Optional Inference & Export Runtime
+onnxruntime>=1.19.0
+
+onnx>=1.22.0

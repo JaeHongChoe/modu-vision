@@ -1,0 +1,179 @@
+import { expect, test, type Page } from '@playwright/test';
+import { chooseTask } from './home';
+
+// 문자 읽기: 시작, 영역과 규칙, 정답과 리더 만들기, 읽기 결과, 전사 확정, 폴더 검사. 가짜 어댑터 위에서 돈다.
+
+async function startReading(page: Page, query = 'fake=fast') {
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  await page.goto(`/?${query}`);
+  await chooseTask(page, '문자 읽기');
+  await page.getByLabel('프로젝트 이름').fill('로트 번호 읽기');
+  await page.locator('#main').getByRole('button', { name: '시작', exact: true }).click();
+  await expect(page).toHaveURL(/\/p\/[^/]+\/data$/);
+  await page.getByRole('button', { name: '폴더 선택' }).first().click();
+  await expect(page.getByText('사진 (8장)')).toBeVisible();
+}
+
+async function drag(page: Page, from: [number, number], to: [number, number]) {
+  const stage = page.getByRole('application', { name: /참조 사진 위의 영역 편집/ });
+  const box = await stage.boundingBox();
+  if (!box) throw new Error('편집 영역이 없습니다');
+  await page.mouse.move(box.x + box.width * from[0], box.y + box.height * from[1]);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * to[0], box.y + box.height * to[1], { steps: 5 });
+  await page.mouse.up();
+}
+
+test('영역을 끌어 그리고 키보드로 옮기며 규칙을 정한다', async ({ page }) => {
+  await startReading(page);
+  await expect(page.getByRole('button', { name: '다음: 학습' })).toBeDisabled();
+  await expect(page.getByText('읽을 영역이 하나 이상 있어야 합니다.')).toBeVisible();
+  await drag(page, [0.06, 0.15], [0.94, 0.52]);
+  const region = page.getByRole('button', { name: /^영역 1 왼쪽/ });
+  await expect(region).toBeVisible();
+  const before = await region.getAttribute('aria-label');
+  await region.focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Shift+ArrowDown');
+  const after = await page.getByRole('button', { name: /^영역 1 왼쪽/ }).getAttribute('aria-label');
+  expect(after).not.toBe(before);
+  await page.keyboard.press('Control+ArrowLeft');
+  // 너무 작은 영역은 만들어지지 않는다
+  await drag(page, [0.5, 0.8], [0.51, 0.81]);
+  await expect(page.getByRole('button', { name: /^영역 2 왼쪽/ })).toHaveCount(0);
+  await page.getByLabel('형식', { exact: true }).fill('KA-######');
+  await expect(page.getByText('점수 하한 0.65', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '다음: 학습' })).toBeEnabled();
+  // 지우기
+  await region.focus();
+  await page.keyboard.press('Delete');
+  await expect(page.getByRole('button', { name: /^영역 1 왼쪽/ })).toHaveCount(0);
+});
+
+test('자동 검출 제안은 채택하기 전까지 영역이 아니다', async ({ page }) => {
+  await startReading(page);
+  await page.getByRole('button', { name: '자동 검출 제안 받기' }).click();
+  await expect(page.getByRole('heading', { name: '자동 검출 제안' })).toBeVisible();
+  await expect(page.getByText('KA-387600').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /^영역 1 왼쪽/ })).toHaveCount(0);
+  await page.getByRole('button', { name: '영역으로 채택' }).first().click();
+  await expect(page.getByRole('button', { name: /^영역 1 왼쪽/ })).toBeVisible();
+});
+
+test('엔진이 설치되지 않은 서버는 이유를 말하고 리더를 만들 수 없다', async ({ page }) => {
+  await startReading(page, 'fake=fast,ocr-missing');
+  await page.getByRole('button', { name: '자동 검출 제안 받기' }).click();
+  await expect(
+    page.getByRole('alert').filter({ hasText: '서버에 문자 읽기 모델이 설치되어 있지 않아' }),
+  ).toBeVisible();
+  await drag(page, [0.06, 0.15], [0.94, 0.52]);
+  await page.getByRole('button', { name: '다음: 학습' }).click();
+  await expect(
+    page.getByRole('alert').filter({ hasText: '설치되기 전에는 리더를 만들 수 없습니다' }),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: '리더 만들기' })).toBeDisabled();
+});
+
+test('정답으로 리더를 만들고, 읽은 결과와 전사 확정, 폴더 검사까지 걷는다', async ({ page }) => {
+  await startReading(page);
+  await drag(page, [0.06, 0.15], [0.94, 0.52]);
+  await drag(page, [0.06, 0.58], [0.62, 0.86]);
+  await page.getByLabel('형식', { exact: true }).first().fill('KA-######');
+  await page.getByLabel('기대값').nth(1).fill('LOT 12');
+  await page.getByRole('button', { name: '다음: 학습' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '학습', exact: true })).toBeVisible();
+  // 정답이 없으면 만들 수 없고 이유를 말한다
+  await expect(page.getByRole('button', { name: '리더 만들기' })).toBeDisabled();
+  await expect(page.locator('.footbar .why')).toContainText('정답 사진이 없습니다');
+  for (let i = 0; i < 6; i++) {
+    await page.getByLabel('정답 사진 추가').selectOption({ index: 1 });
+  }
+  await expect(page.getByText('정답 사진 6장')).toBeVisible();
+  await expect(page.locator('.footbar .why')).toContainText('정답이 빈 영역');
+  const names = await page.locator('.region-rule .mono').allTextContents();
+  expect(names.length).toBeGreaterThanOrEqual(6);
+  for (let i = 0; i < 6; i++) {
+    await page.getByLabel(`lot-00${i}.png의 영역 1 정답`).fill(`KA-38760${i}`);
+    await page.getByLabel(`lot-00${i}.png의 영역 2 정답`).fill('LOT 12');
+  }
+  await page.getByRole('button', { name: '리더 만들기' }).click();
+  await expect(page.getByRole('heading', { name: '리더를 만들었습니다' })).toBeVisible();
+  await expect(page.getByText(/점수 0\.900 초과/).first()).toBeVisible();
+  await page.getByRole('button', { name: '확인하고 쓰기로 이동' }).click();
+
+  // 읽기: 점수가 낮은 글자가 있으면 가장 낮은 문자를 말하고 재검이다
+  await expect(page.getByText(/^확인하고 쓰기 · /)).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: '사진 고르기' }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: 'lot-weak-387601.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from('x'),
+  });
+  await expect(page.getByText(/가장 낮은 문자는 5번째/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^사진 판정/ }).locator('..')).toContainText(
+    '재검',
+  );
+  const chooser2 = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: '사진 고르기' }).click();
+  await (
+    await chooser2
+  ).setFiles({ name: 'lot-387601.png', mimeType: 'image/png', buffer: Buffer.from('x') });
+  await expect(page.getByRole('heading', { name: /^사진 판정/ }).locator('..')).toContainText(
+    '합격',
+  );
+
+  // 전사: 임시 저장 → 확정, 확정하기 전에는 확정 단추가 열리지 않는다
+  await expect(page.getByRole('button', { name: '확정', exact: true })).toBeDisabled();
+  await page.getByLabel('영역 1 전사').fill('KA-387600');
+  await page.getByLabel('영역 2 전사').fill('LOT 12');
+  await page.getByRole('button', { name: '임시 저장' }).click();
+  await expect(page.getByText('임시 저장했습니다.')).toBeVisible();
+  await page.getByRole('button', { name: '확정', exact: true }).click();
+  await expect(page.getByText('확정한 전사: KA-387600 · LOT 12')).toBeVisible();
+  // 잘못된 CSV는 전체를 거절한다
+  const csv = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'CSV 파일 고르기' }).click();
+  await (
+    await csv
+  ).setFiles({ name: 't.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\n1,2\n') });
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'photoId,region,text,revision' }),
+  ).toBeVisible();
+
+  // 같은 리더를 폴더 검사에서 쓴다: 영역별 읽은 글자와 문자별 점수
+  await page.getByRole('button', { name: '폴더 검사', exact: true }).click();
+  await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+  await page.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 30_000 });
+  await page.getByRole('button', { name: '확인 시작' }).click();
+  await expect(page.locator('.reading-text').first()).toContainText('KA-');
+  await expect(page.getByText('글자별 확신도').first()).toBeVisible();
+});
+
+test('추가 학습과 비교: 부모와 자식 리더를 같은 시험 사진으로 비교한다', async ({ page }) => {
+  await startReading(page);
+  await drag(page, [0.06, 0.15], [0.94, 0.52]);
+  await page.getByRole('button', { name: '다음: 학습' }).click();
+  for (let i = 0; i < 4; i++) await page.getByLabel('정답 사진 추가').selectOption({ index: 1 });
+  for (let i = 0; i < 4; i++)
+    await page.getByLabel(`lot-00${i}.png의 영역 1 정답`).fill(`KA-38760${i}`);
+  await page.getByRole('button', { name: '리더 만들기' }).click();
+  await page.getByRole('heading', { name: '리더를 만들었습니다' }).waitFor();
+  await page.getByRole('button', { name: '추가 학습 시작' }).click();
+  await expect(page.getByText('학습을 마쳤습니다. 리더 목록에 새 리더가 생겼습니다.')).toBeVisible({
+    timeout: 15_000,
+  });
+  // 새 리더가 생겼지만 사용 중인 리더는 그대로다
+  await expect(
+    page.getByRole('list').filter({ hasText: '사용 중' }).getByText('사용 중'),
+  ).toHaveCount(1);
+  const group = page.getByRole('group', { name: /비교할 리더/ });
+  await group.getByRole('checkbox').nth(0).check();
+  await group.getByRole('checkbox').nth(1).check();
+  await page.getByRole('button', { name: '비교', exact: true }).click();
+  await expect(page.getByRole('table', { name: '리더 비교' })).toBeVisible();
+});

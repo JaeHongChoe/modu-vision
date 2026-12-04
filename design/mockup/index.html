@@ -1,0 +1,1116 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>모두비전 클릭 목업</title>
+<style>
+/* ===== 색·글꼴·간격 토큰 (검사 꼬리표) ===== */
+:root{
+  --paper:#F5F1E8; --paper-2:#EEE8DA; --card:#FFFDF8; --card-2:#FAF6EC;
+  --ink:#1F232B; --ink-2:#4A505C; --ink-3:#6B707B;
+  --line:#E3DCCB; --line-2:#CFC6B1;
+  --marker:#FFD43B; --marker-soft:#FFF0B3; --on-marker:#1F232B;
+  --stamp-border:#1F232B; --stamp-shadow:#1F232B;
+  --ok:#2C7549; --ok-bg:#E2F0E5; --bad:#BF3B25; --bad-bg:#FBE5DF;
+  --warn:#8F5A00; --warn-bg:#FFF0C7; --info:#2A5BC8; --info-bg:#E5ECFB;
+  --focus:#2A5BC8; --scrim:rgba(31,35,43,.38);
+  --shadow:0 1px 0 rgba(31,35,43,.04), 0 6px 20px -12px rgba(31,35,43,.25);
+  --font:"Apple SD Gothic Neo","Pretendard","Malgun Gothic","맑은 고딕","Noto Sans KR","Noto Sans CJK KR","Nanum Gothic",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:ui-monospace,"SF Mono","D2Coding",Menlo,Consolas,monospace;
+  --r:12px; --r-sm:8px; --gap:24px;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --paper:#141518; --paper-2:#1B1C20; --card:#1E2024; --card-2:#24262B;
+    --ink:#F2EEE4; --ink-2:#C6C1B6; --ink-3:#A29D93;
+    --line:#32343A; --line-2:#474A52;
+    --marker:#F5C518; --marker-soft:#3A3216; --on-marker:#141518;
+    --stamp-border:#F5C518; --stamp-shadow:#000000;
+    --ok:#74C995; --ok-bg:#183024; --bad:#F2856F; --bad-bg:#3A1F19;
+    --warn:#EDBB52; --warn-bg:#352B12; --info:#8FB3FF; --info-bg:#1B2742;
+    --focus:#8FB3FF; --scrim:rgba(0,0,0,.6);
+    --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -12px rgba(0,0,0,.7);
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --paper:#141518; --paper-2:#1B1C20; --card:#1E2024; --card-2:#24262B;
+  --ink:#F2EEE4; --ink-2:#C6C1B6; --ink-3:#A29D93;
+  --line:#32343A; --line-2:#474A52;
+  --marker:#F5C518; --marker-soft:#3A3216; --on-marker:#141518;
+  --stamp-border:#F5C518; --stamp-shadow:#000000;
+  --ok:#74C995; --ok-bg:#183024; --bad:#F2856F; --bad-bg:#3A1F19;
+  --warn:#EDBB52; --warn-bg:#352B12; --info:#8FB3FF; --info-bg:#1B2742;
+  --focus:#8FB3FF; --scrim:rgba(0,0,0,.6);
+  --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -12px rgba(0,0,0,.7);
+  color-scheme:dark;
+}
+
+/* ===== 기본 ===== */
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--font);font-size:16px;line-height:1.6;word-break:keep-all;overflow-wrap:anywhere;overflow-x:hidden}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(28px,4.2vw,42px);line-height:1.22;letter-spacing:-.025em;font-weight:800}
+h2{font-size:22px;line-height:1.35;letter-spacing:-.015em;font-weight:800}
+h3{font-size:17px;line-height:1.4;font-weight:700}
+h1:focus{outline:none}
+mark{background:linear-gradient(transparent 58%,var(--marker) 58%,var(--marker) 92%,transparent 92%);color:inherit;padding:0 .08em}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px;border-radius:6px}
+.sr{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.muted{color:var(--ink-3)}
+.small{font-size:14px}
+.mono{font-family:var(--mono);font-size:.92em}
+svg{display:block}
+
+/* ===== 버튼 ===== */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:10px 18px;border-radius:10px;border:1.5px solid var(--line-2);background:var(--card);font-weight:700;font-size:15px;transition:transform .08s,box-shadow .08s,background .15s;text-decoration:none;white-space:nowrap}
+.btn:hover{background:var(--card-2)}
+.btn.primary{background:var(--marker);color:var(--on-marker);border:2px solid var(--stamp-border);box-shadow:3px 3px 0 var(--stamp-shadow);padding:12px 24px;font-size:17px;min-height:52px}
+.btn.primary:hover{transform:translate(-1px,-1px);box-shadow:4px 4px 0 var(--stamp-shadow);background:var(--marker)}
+.btn.primary:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--stamp-shadow)}
+.btn.primary.big{font-size:20px;min-height:64px;padding:14px 40px;border-radius:14px}
+.btn[disabled],.btn[aria-disabled="true"]{opacity:.45;cursor:not-allowed;transform:none!important;box-shadow:none!important}
+.btn.danger{border-color:var(--bad);color:var(--bad);background:transparent}
+.btn.danger:hover{background:var(--bad-bg)}
+.btn.ghost{border-color:transparent;background:transparent}
+.btn.ghost:hover{background:var(--paper-2)}
+.btn.sm{min-height:36px;padding:6px 12px;font-size:14px;border-radius:8px}
+.link{background:none;border:0;padding:4px 2px;color:var(--ink);font-weight:700;text-decoration:underline;text-decoration-color:var(--marker);text-decoration-thickness:3px;text-underline-offset:4px;min-height:32px}
+.link:hover{text-decoration-color:var(--ink)}
+
+/* ===== 상단 ===== */
+.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--paper) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.top-in{max-width:1180px;margin:0 auto;padding:12px 24px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;white-space:nowrap;min-width:0;font-weight:800;font-size:18px;letter-spacing:-.02em;background:none;border:0;padding:4px}
+.brand .proj{font-weight:600;font-size:14px;color:var(--ink-3);border-left:1px solid var(--line-2);padding-left:10px;max-width:22ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.journey{display:flex;gap:4px;list-style:none;margin:0 auto;padding:0;align-items:center}
+.journey li{display:flex;align-items:center}
+.journey li+li::before{content:"";width:18px;height:2px;background:var(--line-2);margin:0 4px;border-radius:2px}
+.journey li.done+li::before{background:var(--ink)}
+.journey button{border:0;background:none;padding:6px 10px;border-radius:999px;font-size:14px;font-weight:600;color:var(--ink-3);display:flex;align-items:center;gap:6px}
+.journey button .dot{width:10px;height:10px;border-radius:50%;border:2px solid var(--line-2);flex:none}
+.journey li.done button{color:var(--ink-2)}
+.journey li.done .dot{background:var(--ink);border-color:var(--ink)}
+.journey li.cur button{color:var(--on-marker);background:var(--marker);font-weight:800}
+.journey li.cur .dot{border-color:var(--on-marker);background:var(--card)}
+.journey button[disabled]{cursor:default}
+.top-tools{display:flex;gap:8px;align-items:center}
+.server{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink-2);padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--card)}
+.server i{width:8px;height:8px;border-radius:50%;background:var(--ok);display:block}
+.iconbtn{width:44px;height:44px;border-radius:10px;border:1.5px solid var(--line-2);background:var(--card);display:grid;place-items:center;padding:0}
+.iconbtn:hover{background:var(--card-2)}
+.adv-btn{min-height:44px}
+
+main{max-width:1180px;margin:0 auto;padding:40px 24px 120px}
+.screen{display:flex;flex-direction:column;gap:32px}
+.eyebrow{font-size:14px;font-weight:700;color:var(--ink-3);letter-spacing:.02em;margin-bottom:8px}
+.lead{font-size:18px;color:var(--ink-2);margin-top:12px;max-width:48ch}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
+.pad{padding:24px}
+
+/* ===== S1 ===== */
+.taskcards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;border:0;margin:0;padding:0;min-width:0}
+.taskcard{position:relative;display:flex;flex-direction:column;gap:6px;padding:20px 20px 22px;background:var(--card);border:2px solid var(--line);border-radius:16px;cursor:pointer;transition:border-color .15s,transform .15s,box-shadow .15s;min-width:0}
+.taskcard:hover{border-color:var(--line-2);transform:translateY(-2px)}
+.taskcard input{position:absolute;opacity:0;pointer-events:none}
+.taskcard:has(input:focus-visible){outline:3px solid var(--focus);outline-offset:3px}
+.taskcard:has(input:checked){border-color:var(--stamp-border);box-shadow:4px 4px 0 var(--stamp-shadow)}
+.taskcard .art{aspect-ratio:16/10;border-radius:10px;background:var(--paper-2);display:grid;place-items:center;margin-bottom:10px;overflow:hidden}
+.taskcard .art svg{width:100%;height:100%}
+.taskcard .t{font-size:21px;font-weight:800;letter-spacing:-.02em}
+.taskcard .d{color:var(--ink-2)}
+.taskcard .ex{font-size:14px;color:var(--ink-3)}
+.taskcard .check{position:absolute;top:14px;right:14px;width:30px;height:30px;border-radius:50%;background:var(--marker);color:var(--on-marker);border:2px solid var(--stamp-border);display:none;place-items:center;font-weight:900}
+.taskcard:has(input:checked) .check{display:grid}
+.startrow{display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap}
+.field{display:flex;flex-direction:column;gap:6px;flex:1;min-width:min(100%,280px)}
+.field label,.flabel{font-weight:700;font-size:15px}
+.input{min-height:52px;padding:10px 14px;border:1.5px solid var(--line-2);border-radius:10px;background:var(--card);font-size:17px;width:100%}
+.input:focus{border-color:var(--ink);outline:none;box-shadow:0 0 0 3px var(--marker-soft)}
+.hint{font-size:14px;color:var(--ink-3)}
+.s1-lower{display:grid;grid-template-columns:1.4fr 1fr;gap:24px;align-items:start}
+.recent{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column}
+.recent li+li{border-top:1px solid var(--line)}
+.recent button{width:100%;display:flex;align-items:center;gap:14px;padding:12px 8px;border:0;background:none;text-align:left;border-radius:8px}
+.recent button:hover{background:var(--paper-2)}
+.recent .mini{width:48px;height:48px;border-radius:8px;overflow:hidden;flex:none;border:1px solid var(--line)}
+.recent .meta{flex:1;min-width:0}
+.recent .nm{font-weight:700;display:block}
+.recent .st{font-size:14px;color:var(--ink-3)}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;padding:3px 10px;border-radius:999px;background:var(--paper-2);color:var(--ink-2);white-space:nowrap}
+.pill.ok{background:var(--ok-bg);color:var(--ok)}
+.pill.warn{background:var(--warn-bg);color:var(--warn)}
+.pill.bad{background:var(--bad-bg);color:var(--bad)}
+.sample{border:2px dashed var(--line-2);border-radius:var(--r);padding:24px;display:flex;flex-direction:column;gap:12px;background:transparent}
+.sample .thumbs{display:flex;gap:8px}
+.sample .thumbs span{width:56px;height:56px;border-radius:8px;overflow:hidden;border:1px solid var(--line)}
+
+/* ===== S2 ===== */
+.head-row{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}
+.drop{border:2.5px dashed var(--line-2);border-radius:20px;padding:48px 24px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:14px;background:var(--card-2);transition:background .15s,border-color .15s}
+.drop.over{border-color:var(--ink);background:var(--marker-soft)}
+.drop.compact{flex-direction:row;padding:16px 20px;text-align:left;justify-content:space-between;flex-wrap:wrap;border-radius:14px}
+.drop .big-ico{width:96px;height:96px}
+.drop h2{font-size:24px}
+.privacy{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--ink-2)}
+.tree{font-family:var(--mono);font-size:13px;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px;line-height:1.7;color:var(--ink-2)}
+.loading-bar{width:min(360px,100%);height:10px;border-radius:99px;background:var(--paper-2);overflow:hidden;border:1px solid var(--line)}
+.loading-bar i{display:block;height:100%;background:var(--ink);width:0;transition:width .2s}
+.err{border:2px solid var(--bad);background:var(--bad-bg);border-radius:16px;padding:24px;display:flex;gap:16px;align-items:flex-start}
+.err .x{width:40px;height:40px;border-radius:50%;background:var(--bad);color:var(--card);display:grid;place-items:center;font-weight:900;flex:none}
+.err ul{margin:8px 0 0;padding-left:20px;color:var(--ink-2)}
+.s2-grid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:24px;align-items:start}
+.bins{display:flex;flex-direction:column;gap:16px;min-width:0}
+.bin{background:var(--card);border:1.5px solid var(--line);border-radius:16px;padding:16px 16px 18px;transition:border-color .15s,background .15s;min-width:0}
+.bin.over{border-color:var(--ink);background:var(--marker-soft)}
+.bin.unl{background:transparent;border-style:dashed}
+.bin-head{display:flex;align-items:center;gap:12px;margin-bottom:12px;flex-wrap:wrap}
+.tag{display:inline-flex;align-items:center;gap:8px;padding:5px 14px 5px 10px;border-radius:6px 999px 999px 6px;font-weight:800;font-size:16px;background:var(--marker);color:var(--on-marker);position:relative}
+.tag::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--card);box-shadow:inset 0 0 0 1.5px var(--on-marker)}
+.tag.ok{background:var(--ok-bg);color:var(--ok)}
+.tag.ok::before{box-shadow:inset 0 0 0 1.5px var(--ok)}
+.tag.bad{background:var(--bad-bg);color:var(--bad)}
+.tag.bad::before{box-shadow:inset 0 0 0 1.5px var(--bad)}
+.tag.plain{background:var(--paper-2);color:var(--ink-2)}
+.tag.plain::before{box-shadow:inset 0 0 0 1.5px var(--ink-3)}
+.count{font-size:14px;color:var(--ink-3);font-weight:600}
+.bin-head .sp{flex:1}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(68px,1fr));gap:8px}
+.thumb{position:relative;aspect-ratio:1;border-radius:8px;overflow:hidden;border:2px solid transparent;padding:0;background:var(--paper-2)}
+.thumb svg{width:100%;height:100%}
+.thumb:hover{border-color:var(--line-2)}
+.thumb[aria-pressed="true"]{border-color:var(--ink);box-shadow:0 0 0 2px var(--marker)}
+.thumb[aria-pressed="true"]::after{content:"✓";position:absolute;top:4px;right:4px;width:20px;height:20px;border-radius:50%;background:var(--marker);color:var(--on-marker);font-size:12px;font-weight:900;display:grid;place-items:center;border:1.5px solid var(--on-marker)}
+.thumb .flag{position:absolute;left:3px;bottom:3px;font-size:11px;font-weight:800;padding:1px 6px;border-radius:4px;background:var(--warn-bg);color:var(--warn);border:1px solid currentColor}
+.thumb.more{display:grid;place-items:center;font-weight:800;font-size:14px;color:var(--ink-2);border:1.5px dashed var(--line-2);background:transparent}
+.empty-bin{padding:18px;text-align:center;color:var(--ink-3);border:1.5px dashed var(--line-2);border-radius:10px;font-size:14px}
+.addlabel{display:flex;gap:8px;flex-wrap:wrap}
+.addlabel .input{min-height:44px;font-size:16px;flex:1;min-width:160px}
+.side{display:flex;flex-direction:column;gap:16px;position:sticky;top:88px}
+.warns{display:flex;flex-direction:column;gap:12px}
+.warn{border-radius:12px;padding:14px 16px;background:var(--warn-bg);border:1px solid color-mix(in srgb,var(--warn) 35%,transparent)}
+.warn.info{background:var(--info-bg);border-color:color-mix(in srgb,var(--info) 30%,transparent)}
+.warn.okk{background:var(--ok-bg);border-color:color-mix(in srgb,var(--ok) 30%,transparent)}
+.warn b{display:block;margin-bottom:2px}
+.warn p{font-size:14px;color:var(--ink-2)}
+.warn .acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.selbar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:25;background:var(--ink);color:var(--paper);border-radius:14px;padding:10px 12px 10px 18px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;box-shadow:0 12px 30px -10px rgba(0,0,0,.5);max-width:calc(100vw - 32px)}
+.selbar .btn{background:transparent;color:var(--paper);border-color:color-mix(in srgb,var(--paper) 35%,transparent)}
+.selbar .btn:hover{background:color-mix(in srgb,var(--paper) 12%,transparent)}
+.selbar .btn.to{background:var(--marker);color:var(--on-marker);border-color:var(--marker)}
+.footbar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--line)}
+.footbar .why{color:var(--ink-2)}
+.mockctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px;color:var(--ink-3);border:1px dashed var(--line-2);border-radius:10px;padding:8px 12px;align-self:flex-start}
+.mockctl button{border:1px solid var(--line-2);background:var(--card);border-radius:6px;padding:4px 10px;font-size:13px;min-height:32px}
+.mockctl button[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+
+/* 위치 표시 */
+.det{display:grid;grid-template-columns:132px minmax(0,1fr) 300px;gap:20px;align-items:start}
+.strip{display:flex;flex-direction:column;gap:8px;max-height:620px;overflow:auto;padding:2px}
+.strip .thumb{flex:none;width:100%}
+.strip .thumb .flag{background:var(--ok-bg);color:var(--ok)}
+.stage{position:relative;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:var(--paper-2);touch-action:none;user-select:none;cursor:crosshair;aspect-ratio:1;max-height:620px;margin:0 auto;width:100%}
+.stage svg.ph{width:100%;height:100%}
+.stage .layer{position:absolute;inset:0}
+.box{position:absolute;border:2.5px solid var(--marker);background:rgba(255,212,59,.12);border-radius:3px;outline:1.5px solid rgba(0,0,0,.55);outline-offset:0;padding:0}
+.box.sel{border-color:#fff;outline:2px solid var(--focus);background:rgba(42,91,200,.12)}
+.box .bl{position:absolute;left:-2px;top:-26px;background:var(--marker);color:#1F232B;font-size:12px;font-weight:800;padding:2px 8px;border-radius:4px;white-space:nowrap}
+.box.draft{border-style:dashed}
+.boxlist{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.boxlist li{display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+.boxlist li.sel{border-color:var(--focus)}
+.boxlist li>button:first-child{flex:1;text-align:left;border:0;background:none;padding:4px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{border:1.5px solid var(--line-2);background:var(--card);border-radius:999px;padding:6px 14px;font-weight:700;min-height:38px}
+.chip[aria-pressed="true"]{background:var(--marker);border-color:var(--stamp-border);color:var(--on-marker)}
+.navrow{display:flex;gap:8px;justify-content:space-between;margin-top:12px;flex-wrap:wrap}
+.meter{height:8px;border-radius:99px;background:var(--paper-2);overflow:hidden}
+.meter i{display:block;height:100%;background:var(--ok)}
+
+/* ===== S3 ===== */
+.s3{max-width:760px;margin:0 auto;width:100%}
+.recap{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.recap div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.recap b{display:block;font-size:26px;letter-spacing:-.02em;line-height:1.2}
+.recap span{font-size:14px;color:var(--ink-2)}
+.center{display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center}
+details.adv{border:1px solid var(--line);border-radius:12px;background:var(--card)}
+details.adv summary{cursor:pointer;padding:14px 18px;font-weight:700;list-style:none;display:flex;align-items:center;gap:10px;border-radius:12px}
+details.adv summary::-webkit-details-marker{display:none}
+details.adv summary::before{content:"";width:8px;height:8px;border-right:2px solid var(--ink-2);border-bottom:2px solid var(--ink-2);transform:rotate(-45deg);transition:transform .15s}
+details.adv[open] summary::before{transform:rotate(45deg)}
+details.adv .body{padding:4px 18px 18px;display:grid;gap:18px}
+.seg{display:flex;border:1.5px solid var(--line-2);border-radius:10px;overflow:hidden;flex-wrap:wrap}
+.seg label{flex:1;min-width:90px;text-align:center;padding:10px 8px;cursor:pointer;font-weight:600;font-size:15px;border-right:1px solid var(--line)}
+.seg label:last-child{border-right:0}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg label:has(input:checked){background:var(--ink);color:var(--paper)}
+.seg label:has(input:focus-visible){outline:3px solid var(--focus);outline-offset:-3px}
+.select{min-height:44px;padding:8px 12px;border:1.5px solid var(--line-2);border-radius:10px;background:var(--card);font-size:15px;width:100%}
+.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.steps li{display:grid;grid-template-columns:40px 1fr;gap:16px;padding-bottom:22px;position:relative}
+.steps li:not(:last-child)::after{content:"";position:absolute;left:19px;top:42px;bottom:4px;width:2px;background:var(--line)}
+.steps li.done:not(:last-child)::after{background:var(--ink)}
+.steps .n{width:40px;height:40px;border-radius:50%;border:2px solid var(--line-2);display:grid;place-items:center;font-weight:800;color:var(--ink-3);background:var(--card)}
+.steps li.done .n{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+.steps li.now .n{background:var(--marker);border-color:var(--stamp-border);color:var(--on-marker);animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 7px var(--marker-soft)}}
+.steps .tx>b{display:block;font-size:18px;color:var(--ink-3);font-weight:700;padding-top:6px}
+.steps li.now .tx>b,.steps li.done .tx>b{color:var(--ink)}
+.steps .tx p{font-size:15px;color:var(--ink-2);margin-top:2px}
+.prog{height:10px;border-radius:99px;background:var(--paper-2);overflow:hidden;margin-top:10px;border:1px solid var(--line)}
+.prog i{display:block;height:100%;background:var(--ink);transition:width .3s}
+.timer{font-variant-numeric:tabular-nums;font-size:15px;color:var(--ink-2)}
+.timer b{font-size:28px;color:var(--ink);letter-spacing:-.02em;font-weight:800}
+
+/* ===== S4 ===== */
+.verdict-hero{display:grid;grid-template-columns:auto 1fr;gap:28px;align-items:center}
+.score{width:148px;height:148px;position:relative}
+.score svg{width:100%;height:100%}
+.score .lbl{position:absolute;inset:0;display:grid;place-items:center;text-align:center;line-height:1.1}
+.score .lbl b{font-size:34px;letter-spacing:-.03em;display:block}
+.score .lbl span{font-size:13px;color:var(--ink-3)}
+.facts{list-style:none;margin:14px 0 0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:17px}
+.facts li{display:flex;gap:10px;align-items:baseline}
+.facts li::before{content:"";width:10px;height:10px;border-radius:50%;flex:none;transform:translateY(-1px);background:var(--ink-3)}
+.facts li.ok::before{background:var(--ok)}
+.facts li.bad::before{background:var(--bad)}
+.advice{margin-top:16px;display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border-radius:12px;background:var(--marker-soft);border:1px solid color-mix(in srgb,var(--marker) 60%,transparent)}
+.s4-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:24px;align-items:start}
+.wrongs{display:flex;flex-direction:column;gap:14px}
+.wrong{display:grid;grid-template-columns:120px 1fr;gap:16px;padding:14px;background:var(--card);border:1px solid var(--line);border-radius:14px}
+.wrong .ph{border-radius:10px;overflow:hidden;aspect-ratio:1;border:1px solid var(--line)}
+.wrong .ph svg{width:100%;height:100%}
+.wrong .vs{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;color:var(--ink-3)}
+.wrong .why{margin:8px 0 10px;font-size:16px}
+.wrong .acts{display:flex;gap:8px;flex-wrap:wrap}
+.wrong.fixed{opacity:.6}
+.tester{display:flex;flex-direction:column;gap:14px}
+.tester .drop{padding:28px 16px}
+.samples{display:flex;gap:8px;flex-wrap:wrap}
+.samples button{width:64px;height:64px;padding:0;border-radius:8px;overflow:hidden;border:2px solid var(--line)}
+.samples button:hover{border-color:var(--ink)}
+.result{display:grid;grid-template-columns:140px 1fr;gap:16px;align-items:center;padding:14px;border-radius:14px;border:2px solid var(--line);background:var(--card)}
+.result .ph{border-radius:10px;overflow:hidden;aspect-ratio:1}
+.result .ph svg{width:100%;height:100%}
+.stampv{display:inline-block;font-size:30px;font-weight:900;letter-spacing:.04em;padding:2px 16px;border:3px solid currentColor;border-radius:8px;transform:rotate(-3deg)}
+.stampv.ok{color:var(--ok)}
+.stampv.bad{color:var(--bad)}
+.stampv.re{color:var(--warn)}
+.stampv.kind{color:var(--ink)}
+.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:6px}
+.metrics div{border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--card-2)}
+.metrics b{font-size:24px;display:block}
+.metrics span{font-size:13px;color:var(--ink-2)}
+table.cm{border-collapse:collapse;font-size:14px;margin-top:12px;width:100%;max-width:420px}
+.cm th,.cm td{border:1px solid var(--line);padding:8px 10px;text-align:center}
+.cm th{background:var(--paper-2);font-weight:700}
+.cm td.hit{background:var(--ok-bg);font-weight:800}
+.cm td.miss{background:var(--bad-bg);font-weight:800}
+.usebar{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;padding:24px;border-radius:18px;background:var(--ink);color:var(--paper)}
+.usebar p{color:color-mix(in srgb,var(--paper) 75%,transparent)}
+.usebar .btn.primary{border-color:var(--marker);box-shadow:3px 3px 0 #000}
+
+/* 레시피 */
+.recipe{display:grid;grid-template-columns:1fr 36px 1fr 36px 1fr;gap:0;align-items:stretch}
+.rstep{background:var(--card);border:1.5px solid var(--line);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.rstep .rn{display:flex;align-items:center;gap:10px}
+.rstep .rn i{font-style:normal;width:30px;height:30px;border-radius:50%;background:var(--marker);border:2px solid var(--stamp-border);color:var(--on-marker);display:grid;place-items:center;font-weight:900;font-size:14px}
+.arrow{display:grid;place-items:center;color:var(--ink-3)}
+.check{display:flex;gap:10px;align-items:flex-start;font-size:15px;cursor:pointer}
+.check input{width:20px;height:20px;margin-top:3px;accent-color:var(--ink)}
+.range{width:100%;accent-color:var(--ink)}
+.thr{font-size:16px}
+.thr b{font-size:22px;background:var(--marker);color:var(--on-marker);padding:0 6px;border-radius:4px}
+.livebox{font-size:14px;background:var(--paper-2);border-radius:10px;padding:10px 12px;color:var(--ink-2)}
+.runbox{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.runbox div{border-radius:14px;padding:16px;text-align:center}
+.runbox b{display:block;font-size:34px;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.runbox .a{background:var(--ok-bg);color:var(--ok)}
+.runbox .b{background:var(--bad-bg);color:var(--bad)}
+.runbox .c{background:var(--warn-bg);color:var(--warn)}
+
+/* ===== 서랍·대화상자·알림 ===== */
+dialog{border:0;padding:0;color:var(--ink);background:var(--card)}
+dialog::backdrop{background:var(--scrim)}
+dialog.drawer{position:fixed;inset:0 0 0 auto;margin:0;height:100%;max-height:100%;width:min(420px,100%);max-width:100%;border-left:1px solid var(--line)}
+dialog.drawer[open]{animation:slidein .2s ease-out}
+@keyframes slidein{from{transform:translateX(30px);opacity:.6}}
+.drawer-in{padding:24px;display:flex;flex-direction:column;gap:18px;height:100%;overflow:auto}
+.drawer-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.advlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.advlist li{border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:grid;grid-template-columns:40px 1fr;gap:12px;align-items:start;background:var(--card-2)}
+.advlist .ic{width:40px;height:40px;border-radius:10px;background:var(--paper-2);display:grid;place-items:center}
+.advlist p{font-size:14px;color:var(--ink-2)}
+dialog.modal{border-radius:16px;width:min(440px,calc(100% - 32px));box-shadow:0 30px 60px -20px rgba(0,0,0,.5)}
+.modal-in{padding:24px;display:flex;flex-direction:column;gap:14px}
+.modal-acts{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px}
+.toasts{position:fixed;top:84px;right:20px;z-index:40;display:flex;flex-direction:column;gap:8px;max-width:calc(100vw - 40px)}
+.toast{background:var(--ink);color:var(--paper);padding:12px 18px;border-radius:12px;font-weight:600;box-shadow:0 10px 30px -10px rgba(0,0,0,.5);animation:slidein .2s}
+
+/* ===== 반응형 ===== */
+@media (max-width:1060px){
+  .s2-grid{grid-template-columns:1fr}
+  .side{position:static}
+  .det{grid-template-columns:100px minmax(0,1fr)}
+  .det .detside{grid-column:1/-1}
+  .s4-grid{grid-template-columns:1fr}
+  .journey button .lb{display:none}
+  .journey li.cur button .lb{display:inline}
+}
+@media (max-width:860px){
+  .taskcards{grid-template-columns:1fr}
+  .taskcard{display:grid;grid-template-columns:120px 1fr;grid-template-rows:auto auto 1fr;column-gap:16px;row-gap:4px}
+  .taskcard .art{grid-row:1/4;margin:0;aspect-ratio:1;align-self:start}
+  .s1-lower{grid-template-columns:1fr}
+  .recipe{grid-template-columns:1fr;gap:0}
+  .arrow{height:36px;transform:rotate(90deg)}
+  .top-in>nav{order:3;width:100%}
+  .journey{justify-content:flex-start;margin:0}
+  .brand{flex:1}
+}
+@media (max-width:600px){
+  .top-in{padding:10px 16px;gap:10px}
+  main{padding:24px 16px 120px}
+  .server .t{display:none}
+  .brand .proj{display:none}
+  .adv-btn .lb{display:none}
+  .taskcard{grid-template-columns:84px 1fr}
+  .taskcard .t{font-size:18px}
+  .recap{grid-template-columns:1fr}
+  .verdict-hero{grid-template-columns:1fr}
+  .score{width:120px;height:120px}
+  .wrong{grid-template-columns:88px 1fr;gap:12px}
+  .result{grid-template-columns:96px 1fr}
+  .det{grid-template-columns:1fr}
+  .strip{flex-direction:row;max-height:none;overflow-x:auto}
+  .strip .thumb{width:64px}
+  .metrics{grid-template-columns:1fr}
+  .runbox b{font-size:26px}
+  .btn.primary.big{width:100%}
+  .footbar .btn.primary{width:100%}
+  .usebar .btn.primary{width:100%}
+  .journey li+li::before{width:8px;margin:0 2px}
+  .drop{padding:32px 16px}
+  .pad{padding:18px}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(58px,1fr))}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<a class="sr" href="#main">본문으로 건너뛰기</a>
+<header class="top">
+  <div class="top-in">
+    <button class="brand" data-act="home" aria-label="모두비전 처음 화면으로">
+      <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path d="M6 4h14l8 8v16H6z" fill="var(--marker)" stroke="var(--stamp-border)" stroke-width="2" stroke-linejoin="round"/><circle cx="21" cy="11" r="2.4" fill="var(--card)" stroke="var(--stamp-border)" stroke-width="1.8"/><path d="M10 20l3.5 3.5L22 15" fill="none" stroke="var(--on-marker)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>모두비전</span><span class="proj" id="projname"></span>
+    </button>
+    <nav aria-label="진행 단계"><ol class="journey" id="journey"></ol></nav>
+    <div class="top-tools">
+      <span class="server" title="사진과 AI는 이 서버 안에만 있어요"><i aria-hidden="true"></i><span class="t">사내 서버 연결됨</span></span>
+      <button class="btn adv-btn" data-act="openAdv" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="7" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="10" cy="17" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/></svg><span class="lb">고급</span></button>
+      <button class="iconbtn" data-act="theme" id="themebtn" aria-label="화면 밝기: 자동"></button>
+    </div>
+  </div>
+</header>
+<main id="main"></main>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<dialog class="drawer" id="adv" aria-labelledby="advTitle">
+  <div class="drawer-in">
+    <div class="drawer-head"><h2 id="advTitle">고급</h2><button class="iconbtn" data-act="closeAdv" aria-label="고급 닫기">✕</button></div>
+    <p class="muted">평소에는 필요 없는 기능을 여기에 모아 두었어요. 목업에서는 목록만 보여 줘요.</p>
+    <ul class="advlist">
+      <li><span class="ic" aria-hidden="true">⚖︎</span><div><h3>모델 비교</h3><p>여러 번 만든 AI를 같은 사진으로 나란히 비교해요. 정확도·속도·틀린 사진을 한 표로.</p><span class="pill">목업에서는 준비 중</span></div></li>
+      <li><span class="ic" aria-hidden="true">⇪</span><div><h3>내보내기</h3><p>만든 AI를 파일(ONNX 등)로 받아 다른 장비에서 써요.</p><span class="pill">목업에서는 준비 중</span></div></li>
+      <li><span class="ic" aria-hidden="true">▦</span><div><h3>일괄 검사</h3><p>사진 수천 장을 한꺼번에 판정하고 결과표로 받아요.</p><span class="pill">목업에서는 준비 중</span></div></li>
+      <li><span class="ic" aria-hidden="true">⚙︎</span><div><h3>학습 세부 설정 · 서버 장치</h3><p>모델 종류, 반복 횟수, 사용할 GPU를 직접 고르기.</p><span class="pill">목업에서는 준비 중</span></div></li>
+    </ul>
+    <p class="small muted">관리자 메모: 검사 흐름 편집기, 원격 학습, 도우미는 이 서랍 뒤로 옮길 후보예요.</p>
+  </div>
+</dialog>
+
+<dialog class="modal" id="confirm" aria-labelledby="cfTitle">
+  <div class="modal-in">
+    <h2 id="cfTitle">AI 만들기를 멈출까요?</h2>
+    <p>지금까지 배운 것은 저장되지 않아요. 사진과 이름표는 그대로 남아요.</p>
+    <div class="modal-acts"><button class="btn" data-act="cfNo" autofocus>계속 만들기</button><button class="btn danger" data-act="cfYes">멈추기</button></div>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+/* ---------- 유틸 ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function rng(seed){ let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const fmt = s => `${String(Math.floor(s/60)).padStart(2,'0')}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+function toast(msg){ $('#toasts').replaceChildren(); const t = document.createElement('div'); t.className='toast'; t.textContent = msg; $('#toasts').appendChild(t); setTimeout(()=>t.remove(), 3200); }
+
+/* ---------- 사진 그림 (SVG 자리표시) ---------- */
+const BGS = ['#D9DEE2','#D3D9DE','#DEE1E3','#CFD6DB','#E2E2DE','#D6D9D4'];
+function photoSVG(p, opt = {}){
+  const r = rng(p.seed); const bg = BGS[Math.floor(r()*BGS.length)];
+  const lightAng = Math.floor(r()*360);
+  let s = `<svg viewBox="0 0 100 100" ${opt.label ? `role="img" aria-label="${esc(opt.label)}"` : 'aria-hidden="true"'} preserveAspectRatio="xMidYMid slice">`;
+  s += `<rect width="100" height="100" fill="${bg}"/>`;
+  // 바닥 질감
+  s += `<path d="M0 ${70 + r()*10} Q50 ${60 + r()*10} 100 ${72 + r()*8} V100 H0Z" fill="#000" opacity=".035"/>`;
+  s += `<circle cx="${20+r()*60}" cy="${15+r()*20}" r="34" fill="#fff" opacity=".18"/>`;
+  if (p.kind === 'bolt') s += bolt(p, r, bg);
+  else if (p.kind === 'nut') s += nut(p, r, bg);
+  else if (p.kind === 'washer') s += washer(p, r, bg);
+  else if (p.kind === 'plate') s += plate(p, r, bg);
+  if (opt.overlay) s += opt.overlay;
+  return s + '</svg>';
+}
+const STK = '#2E353D';
+function rotWrap(r, inner, spread = 50){
+  const rot = Math.round(r()*spread - spread/2), dx = (r()*10-5).toFixed(1), dy = (r()*8-4).toFixed(1);
+  return `<ellipse cx="${52+ +dx}" cy="${84+ +dy}" rx="20" ry="4" fill="#000" opacity=".13"/><g transform="translate(${dx} ${dy}) rotate(${rot} 50 52)">${inner}</g>`;
+}
+function bolt(p, r, bg){
+  const d = p.defect;
+  let g = `<path d="M35 14 h30 l2 5 v10 h-34 v-10 z" fill="#98A1AA" stroke="${STK}" stroke-width="1.6" stroke-linejoin="round"/>`;
+  g += `<rect x="37" y="16" width="7" height="12" fill="#D2D8DD" opacity=".9"/><line x1="45" y1="15" x2="45" y2="29" stroke="${STK}" stroke-width=".8" opacity=".6"/><line x1="56" y1="15" x2="56" y2="29" stroke="${STK}" stroke-width=".8" opacity=".6"/>`;
+  if (d === 'chip') g += `<path d="M58 13 L68 13 L68 24 Z" fill="${bg}"/><path d="M58 14 L60 18 L64 19 L67 24" fill="none" stroke="${STK}" stroke-width="1.2"/>`;
+  g += `<path d="M43 29 h14 v51 l-3 6 h-8 l-3 -6 z" fill="#B8C0C7" stroke="${STK}" stroke-width="1.6" stroke-linejoin="round"/>`;
+  for (let y = 38; y <= 80; y += 4){ if (d === 'thread' && y > 52 && y < 68) continue; g += `<path d="M43.6 ${y} L56.4 ${y-3}" stroke="#5C656E" stroke-width="1.1"/>`; }
+  g += `<rect x="45" y="30" width="2.6" height="50" fill="#E6EAEE" opacity=".8"/>`;
+  if (d === 'thread') g += `<path d="M43.6 53 h12.8 v14 h-12.8 z" fill="#A3ABB2"/><path d="M43.6 53 l2 2 l-2 2 l2 3 l-2 2 l2 3 M56.4 53 l-2 3 l2 2 l-2 3 l2 3" fill="none" stroke="#3A3F45" stroke-width=".9"/>`;
+  if (d === 'scratch') g += `<path d="M44 40 L56 62" stroke="#F7F9FA" stroke-width="2.4"/><path d="M44.8 40.4 L56.6 62.3" stroke="#2F2823" stroke-width="1.4"/>`;
+  if (d === 'fine') g += `<path d="M47 44 L54 55" stroke="#F4F6F7" stroke-width=".9" opacity=".9"/><path d="M47.4 44.4 L54.3 55.2" stroke="#55504A" stroke-width=".45"/>`;
+  if (d === 'rust') g += `<circle cx="49" cy="64" r="5.5" fill="#9A4F28" opacity=".9"/><circle cx="54" cy="70" r="3.6" fill="#7B3B1B" opacity=".9"/><circle cx="45.5" cy="71" r="3" fill="#A85C2E" opacity=".85"/><circle cx="53" cy="58" r="2.2" fill="#8E4622"/>`;
+  if (d === 'crack') g += `<path d="M51 14 l-2.5 4 l3.5 3 l-3 4 l2.5 4 l-1 4" fill="none" stroke="#151515" stroke-width="2"/>`;
+  if (d === 'shadow') g += `<ellipse cx="50" cy="76" rx="6" ry="4" fill="#5B4636" opacity=".35"/>`;
+  return rotWrap(r, g);
+}
+function hexPts(cx, cy, R, off = 0){ let a = []; for (let i = 0; i < 6; i++){ const t = Math.PI/3*i + off; a.push(`${(cx+R*Math.cos(t)).toFixed(1)},${(cy+R*Math.sin(t)).toFixed(1)}`); } return a.join(' '); }
+function nut(p, r, bg){
+  const d = p.defect;
+  let g = `<polygon points="${hexPts(50,50,29)}" fill="#A7AFB7" stroke="${STK}" stroke-width="1.7" stroke-linejoin="round"/>`;
+  g += `<polygon points="${hexPts(50,50,22)}" fill="#BCC3CA" opacity=".9"/><path d="M36 30 L50 25 L63 30" fill="none" stroke="#E7EBEE" stroke-width="2" opacity=".9"/>`;
+  g += `<circle cx="50" cy="50" r="14" fill="#5A626A" stroke="${STK}" stroke-width="1.4"/><circle cx="50" cy="50" r="11" fill="none" stroke="#7D868E" stroke-width="1" stroke-dasharray="2 1.6"/>`;
+  if (d === 'chip') g += `<path d="M71 39 L80 50 L72 60 Z" fill="${bg}"/><path d="M72 41 l2 4 l-2 3 l3 2 l-3 6 l1 3" fill="none" stroke="${STK}" stroke-width="1.2"/>`;
+  if (d === 'crack') g += `<path d="M64 50 l4 -2 l3 3 l4 -1 l3 2" fill="none" stroke="#141414" stroke-width="1.4"/>`;
+  if (d === 'rust') g += `<circle cx="38" cy="62" r="4.5" fill="#9A4F28" opacity=".85"/><circle cx="44" cy="68" r="2.4" fill="#7B3B1B"/><circle cx="33" cy="56" r="2" fill="#A85C2E"/>`;
+  return rotWrap(r, g, 60);
+}
+function washer(p, r, bg){
+  const d = p.defect;
+  let g = `<circle cx="50" cy="50" r="28" fill="#BEC5CC" stroke="${STK}" stroke-width="1.7"/><path d="M30 40 A24 24 0 0 1 58 25" fill="none" stroke="#EEF1F3" stroke-width="3" opacity=".9"/>`;
+  g += `<circle cx="50" cy="50" r="12" fill="${bg}" stroke="${STK}" stroke-width="1.5"/>`;
+  if (d === 'crack') g += `<path d="M62 50 l4 -2 l3 3 l4 -1" fill="none" stroke="#141414" stroke-width="1.4"/>`;
+  if (d === 'rust') g += `<circle cx="40" cy="66" r="4" fill="#9A4F28" opacity=".85"/><circle cx="47" cy="71" r="2.2" fill="#7B3B1B"/>`;
+  return rotWrap(r, g, 30);
+}
+function plate(p, r, bg){
+  let g = `<ellipse cx="52" cy="82" rx="38" ry="4" fill="#000" opacity=".12"/>`;
+  g += `<rect x="12" y="22" width="76" height="56" rx="6" fill="#A9B2BA" stroke="${STK}" stroke-width="1.7"/>`;
+  g += `<rect x="15" y="25" width="70" height="7" rx="3" fill="#D5DBE0" opacity=".8"/>`;
+  [[22,32],[78,32],[22,68],[78,68]].forEach(([x,y]) => g += `<circle cx="${x}" cy="${y}" r="4.2" fill="${bg}" stroke="${STK}" stroke-width="1.3"/>`);
+  g += `<rect x="38" y="46" width="24" height="8" rx="4" fill="${bg}" stroke="${STK}" stroke-width="1.3"/>`;
+  (p.defects || []).forEach(df => {
+    const cx = df.x + df.w/2, cy = df.y + df.h/2;
+    if (df.t === '긁힘') g += `<path d="M${df.x+1} ${df.y+df.h-1} L${df.x+df.w-1} ${df.y+1}" stroke="#F3F5F6" stroke-width="1.4"/><path d="M${df.x+1.5} ${df.y+df.h-.5} L${df.x+df.w-.5} ${df.y+1.5}" stroke="#3A332D" stroke-width=".8"/>`;
+    else g += `<ellipse cx="${cx}" cy="${cy}" rx="${df.w/2-.5}" ry="${df.h/2-.5}" fill="#6E767E"/><ellipse cx="${cx-.6}" cy="${cy-.8}" rx="${df.w/2-1.6}" ry="${df.h/2-1.8}" fill="#4E555C"/><path d="M${cx-df.w/2+1} ${cy+1} A${df.w/2} ${df.h/2} 0 0 0 ${cx+df.w/2-1} ${cy+1}" fill="none" stroke="#DDE2E6" stroke-width=".8"/>`;
+  });
+  return g;
+}
+
+/* ---------- 큰 일러스트 ---------- */
+function artGoodBad(){
+  return `<svg viewBox="0 0 240 150" aria-hidden="true"><rect width="240" height="150" fill="none"/>
+  <g transform="translate(20 12)"><svg width="90" height="90" viewBox="0 0 100 100">${bolt({defect:''}, rng(3), 'transparent')}</svg></g>
+  <g transform="translate(130 12)"><svg width="90" height="90" viewBox="0 0 100 100">${bolt({defect:'rust'}, rng(8), 'transparent')}</svg></g>
+  <rect x="34" y="108" width="62" height="28" rx="6" fill="var(--ok-bg)"/><text x="65" y="127" text-anchor="middle" font-size="15" font-weight="800" fill="var(--ok)" font-family="inherit">좋음</text>
+  <rect x="144" y="108" width="62" height="28" rx="6" fill="var(--bad-bg)"/><text x="175" y="127" text-anchor="middle" font-size="15" font-weight="800" fill="var(--bad)" font-family="inherit">나쁨</text></svg>`;
+}
+function artKinds(){
+  return `<svg viewBox="0 0 240 150" aria-hidden="true">
+  <g transform="translate(6 18)"><svg width="80" height="80" viewBox="0 0 100 100">${bolt({defect:''}, rng(11), 'transparent')}</svg></g>
+  <g transform="translate(80 18)"><svg width="80" height="80" viewBox="0 0 100 100">${nut({defect:''}, rng(12), 'transparent')}</svg></g>
+  <g transform="translate(154 18)"><svg width="80" height="80" viewBox="0 0 100 100">${washer({defect:''}, rng(13), 'var(--paper-2)')}</svg></g>
+  ${['나사','너트','와셔'].map((t,i)=>`<rect x="${18+i*74}" y="108" width="56" height="28" rx="6" fill="var(--marker)"/><text x="${46+i*74}" y="127" text-anchor="middle" font-size="14" font-weight="800" fill="var(--on-marker)" font-family="inherit">${t}</text>`).join('')}</svg>`;
+}
+function artLoc(){
+  return `<svg viewBox="0 0 240 150" aria-hidden="true"><g transform="translate(55 8) scale(1.3)"><svg width="100" height="100" viewBox="0 0 100 100">${plate({defects:[{t:'찍힘',x:62,y:56,w:10,h:9},{t:'긁힘',x:26,y:36,w:14,h:9}]}, rng(1), 'var(--paper-2)')}
+  <rect x="58" y="52" width="18" height="17" fill="none" stroke="var(--marker)" stroke-width="2.2"/><rect x="58" y="52" width="18" height="17" fill="none" stroke="#000" stroke-width=".6"/>
+  <rect x="23" y="33" width="20" height="15" fill="none" stroke="var(--marker)" stroke-width="2.2"/><rect x="23" y="33" width="20" height="15" fill="none" stroke="#000" stroke-width=".6"/></svg></g></svg>`;
+}
+function icoFolder(){
+  return `<svg class="big-ico" viewBox="0 0 96 96" aria-hidden="true"><path d="M10 26a6 6 0 0 1 6-6h20l8 8h36a6 6 0 0 1 6 6v40a6 6 0 0 1-6 6H16a6 6 0 0 1-6-6z" fill="var(--marker)" stroke="var(--stamp-border)" stroke-width="2.5" stroke-linejoin="round"/><rect x="22" y="40" width="22" height="22" rx="3" fill="var(--card)" stroke="var(--stamp-border)" stroke-width="2"/><rect x="50" y="40" width="22" height="22" rx="3" fill="var(--card)" stroke="var(--stamp-border)" stroke-width="2"/><path d="M48 8v22M40 22l8 8 8-8" fill="none" stroke="var(--ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+const lockIco = `<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
+
+/* ---------- 데이터 ---------- */
+const TASKS = {
+  goodbad: { title:'좋음/나쁨 분류', desc:'멀쩡한 것과 불량을 둘로 나눠요.', ex:'예: 나사에 긁힘·녹이 있나?', art:artGoodBad, sample:'나사 양품/불량 예제' },
+  kinds:   { title:'종류 분류', desc:'사진 속 물건이 무엇인지 골라요.', ex:'예: 나사·너트·와셔 구분', art:artKinds, sample:'부품 종류 예제' },
+  location:{ title:'불량 위치 찾기', desc:'불량이 사진의 어디에 있는지 박스로 찾아요.', ex:'예: 브래킷의 찍힘·긁힘 위치', art:artLoc, sample:'브래킷 찍힘 예제' }
+};
+let pid = 0;
+function mk(kind, defect, seed, extra = {}){ pid++; const id = 'p'+pid; S.photos[id] = { id, kind, defect, seed, file:`IMG_${String(1000+pid).slice(1)}.jpg`, ...extra }; return id; }
+const S = {
+  screen:'start', visited:{start:true}, task:null, name:'', s2:'filled',
+  labels:[], unlabeled:[], photos:{}, selected:new Set(), expanded:{}, dupFixed:false, newLabel:false,
+  det:{ list:[], cur:0, done:{}, boxes:{}, sel:null, cls:'긁힘', classes:['긁힘','찍힘'] },
+  train:{ status:'idle', t0:0, elapsed:0, speed:'보통' },
+  s4:{ view:'review', test:null, fixed:{}, thr:70, recheck:true, split:true, csv:true, watch:'now', run:null },
+  theme:'auto'
+};
+function resetProject(){
+  pid = 0; S.photos = {}; S.labels = []; S.unlabeled = []; S.selected = new Set(); S.expanded = {}; S.dupFixed = false; S.newLabel = false;
+  S.det = { list:[], cur:0, done:{}, boxes:{}, sel:null, cls:'긁힘', classes:['긁힘','찍힘'] };
+  S.train = { status:'idle', t0:0, elapsed:0, speed:S.train.speed };
+  S.s4 = { view:'review', test:null, fixed:{}, thr:70, recheck:true, split:true, csv:true, watch:'now', run:null };
+}
+function fillSample(task){
+  resetProject();
+  if (task === 'goodbad'){
+    const good = []; for (let i = 0; i < 38; i++) good.push(mk('bolt', '', 100+i));
+    const d1 = mk('bolt','',100+4,{dupOf:good[4]}), d2 = mk('bolt','',100+17,{dupOf:good[17]});
+    good.splice(9,0,d1); good.splice(22,0,d2);
+    const bad = ['scratch','rust','crack','thread','chip','rust','scratch'].map((d,i) => mk('bolt', d, 300+i));
+    S.labels = [{ id:'L1', name:'좋음', tone:'ok', photos:good }, { id:'L2', name:'나쁨', tone:'bad', photos:bad }];
+    S.unlabeled = [mk('bolt','',400), mk('bolt','rust',401), mk('bolt','',402), mk('bolt','scratch',403)];
+  } else if (task === 'kinds'){
+    const a = []; for (let i = 0; i < 22; i++) a.push(mk('bolt','',500+i));
+    const b = []; for (let i = 0; i < 19; i++) b.push(mk('nut','',600+i));
+    const c = []; for (let i = 0; i < 4; i++) c.push(mk('washer','',700+i));
+    const d1 = mk('nut','',600+3,{dupOf:b[3]}); b.splice(8,0,d1);
+    S.labels = [{ id:'L1', name:'나사', photos:a }, { id:'L2', name:'너트', photos:b }, { id:'L3', name:'와셔', photos:c }];
+    S.unlabeled = [mk('washer','',800), mk('bolt','',801), mk('nut','',802)];
+  } else {
+    const r = rng(77);
+    for (let i = 0; i < 24; i++){
+      const defs = []; const n = i % 4 === 3 ? 0 : 1 + (r() < .35 ? 1 : 0);
+      for (let k = 0; k < n; k++){
+        const t = r() < .55 ? '긁힘' : '찍힘'; const w = t === '긁힘' ? 12 + Math.round(r()*8) : 7 + Math.round(r()*5); const h = t === '긁힘' ? 7 + Math.round(r()*6) : w - 1;
+        const spots = [[28,28],[60,58],[30,58],[62,30],[44,60]]; const sp = spots[(i+k*2) % spots.length];
+        defs.push({ t, x:sp[0] + Math.round(r()*4), y:sp[1] + Math.round(r()*3), w, h });
+      }
+      const id = mk('plate', '', 900+i, { defects:defs }); S.det.list.push(id);
+      if (i < 14){ S.det.done[id] = true; S.det.boxes[id] = defs.map((d,j) => ({ id:id+'b'+j, t:d.t, x:d.x-2, y:d.y-2, w:d.w+4, h:d.h+4 })); }
+    }
+    S.det.cur = 14;
+  }
+}
+function allPhotos(){ return S.task === 'location' ? S.det.list.length : S.labels.reduce((n,l) => n + l.photos.length, 0); }
+function labelOf(id){ return S.labels.find(l => l.photos.includes(id)); }
+
+/* ---------- 화면 공통 ---------- */
+const STEPS = [['start','시작'],['data','사진과 이름표'],['train','만들기'],['result','확인하고 쓰기']];
+function go(screen){ S.screen = screen; S.visited[screen] = true; S.selected.clear(); render(true); window.scrollTo({ top:0 }); }
+function renderJourney(){
+  const idx = STEPS.findIndex(s => s[0] === S.screen);
+  $('#journey').innerHTML = STEPS.map(([k,t],i) => {
+    const cls = i === idx ? 'cur' : (S.visited[k] && i < idx) || (S.visited[k] && k !== 'train') ? 'done' : '';
+    const can = S.visited[k] && i !== idx && !(k === 'train' && S.train.status === 'running') && S.task;
+    return `<li class="${cls}"><button ${can ? `data-act="nav" data-to="${k}"` : 'disabled'} ${i === idx ? 'aria-current="step"' : ''}><span class="dot" aria-hidden="true"></span><span class="lb">${t}</span></button></li>`;
+  }).join('');
+  $('#projname').textContent = S.screen === 'start' ? '' : S.name;
+}
+function render(focusHeading){
+  const keyEl = document.activeElement; const key = keyEl && keyEl.dataset && keyEl.dataset.key;
+  renderJourney();
+  const m = $('#main');
+  m.innerHTML = S.screen === 'start' ? vStart() : S.screen === 'data' ? vData() : S.screen === 'train' ? vTrain() : vResult();
+  afterRender();
+  if (focusHeading){ const h = m.querySelector('h1'); if (h){ h.setAttribute('tabindex','-1'); h.focus({ preventScroll:true }); } }
+  else if (key){ const el = m.querySelector(`[data-key="${CSS.escape(key)}"]`); if (el) el.focus({ preventScroll:true }); }
+}
+
+/* ---------- 1. 시작 ---------- */
+const RECENT = [
+  { name:'2라인 나사 검사', task:'goodbad', st:'AI 완성 · 어제', pill:'ok', pt:'사용 중', to:'result', seed:300, kind:'bolt', d:'rust' },
+  { name:'포장 부품 종류', task:'kinds', st:'사진 정리 중 · 3일 전', pill:'warn', pt:'이어서 하기', to:'data', seed:612, kind:'nut', d:'' },
+  { name:'브래킷 찍힘 찾기', task:'location', st:'박스 14/24장 · 11월 24일', pill:'warn', pt:'이어서 하기', to:'data', seed:905, kind:'plate', d:'' }
+];
+function vStart(){
+  return `<section class="screen" aria-labelledby="h1">
+  <div><p class="eyebrow">새 프로젝트</p><h1 id="h1">무엇을 <mark>가리고</mark> 싶나요?</h1>
+  <p class="lead">사진으로 가릴 일을 하나 고르세요. 모델이나 설정은 모두비전이 알아서 정해요.</p></div>
+  <fieldset class="taskcards"><legend class="sr">작업 종류</legend>
+  ${Object.entries(TASKS).map(([k,t]) => `<label class="taskcard"><input type="radio" name="task" value="${k}" ${S.task === k ? 'checked' : ''} data-key="task-${k}"><span class="check" aria-hidden="true">✓</span><span class="art">${t.art()}</span><span class="t">${t.title}</span><span class="d">${t.desc}</span><span class="ex">${t.ex}</span></label>`).join('')}
+  </fieldset>
+  <div class="startrow">
+    <div class="field"><label for="pname">프로젝트 이름</label><input id="pname" class="input" data-key="pname" value="${esc(S.name)}" placeholder="예: 2라인 나사 검사" autocomplete="off"><span class="hint" id="namehint">${nameHint()}</span></div>
+    <button class="btn primary" data-act="create" id="createbtn" ${S.task ? '' : 'disabled'}>시작하기 <span aria-hidden="true">→</span></button>
+  </div>
+  <div class="s1-lower">
+    <div class="card pad"><h2>최근 프로젝트</h2>
+      <ul class="recent">${RECENT.map((r,i) => `<li><button data-act="recent" data-i="${i}"><span class="mini">${photoSVG(r.kind === 'plate' ? { kind:'plate', seed:r.seed, defects:[{t:'찍힘',x:60,y:58,w:9,h:8}] } : { kind:r.kind, defect:r.d, seed:r.seed })}</span><span class="meta"><span class="nm">${r.name}</span><span class="st">${TASKS[r.task].title} · ${r.st}</span></span><span class="pill ${r.pill}">${r.pt}</span></button></li>`).join('')}</ul>
+    </div>
+    <div class="sample"><h2>처음이라면, 샘플로 먼저 해보기</h2>
+      <p class="muted">나사 사진 56장이 준비돼 있어요. 네 화면을 3분 안에 끝까지 가 볼 수 있어요.</p>
+      <div class="thumbs" aria-hidden="true">${[[0,''],[1,'rust'],[2,''],[3,'scratch']].map(([i,d]) => `<span>${photoSVG({ kind:'bolt', defect:d, seed:120+i })}</span>`).join('')}</div>
+      <div><button class="btn" data-act="sample">샘플로 해보기</button></div>
+    </div>
+  </div></section>`;
+}
+function nameHint(){ return S.task ? `비워 두면 '${TASKS[S.task].title} 12월 1일'로 저장돼요.` : '먼저 위에서 할 일을 고르세요.'; }
+
+/* ---------- 2. 사진과 이름표 ---------- */
+function vData(){
+  const t = TASKS[S.task];
+  const head = `<div class="head-row"><div><p class="eyebrow">${t.title}</p><h1>사진과 <mark>이름표</mark></h1>
+    <p class="lead">${S.task === 'location' ? '사진을 넣고, 불량이 있는 곳에 박스를 그려 주세요.' : '폴더째 끌어다 놓으면 폴더 이름이 이름표가 돼요. 칸 사이로 사진을 옮길 수 있어요.'}</p></div></div>`;
+  const mock = `<div class="mockctl" role="group" aria-label="목업용 상태 바꾸기"><span>목업 조작 · 이 화면 상태:</span>${[['filled','사진 있음'],['empty','비어 있음'],['error','읽기 오류']].map(([k,l]) => `<button data-act="s2state" data-v="${k}" aria-pressed="${S.s2 === k}">${l}</button>`).join('')}</div>`;
+  let body;
+  if (S.s2 === 'empty') body = vDrop(false);
+  else if (S.s2 === 'loading') body = `<div class="drop" aria-live="polite">${icoFolder()}<h2>사진을 서버로 옮기는 중…</h2><div class="loading-bar"><i id="loadbar"></i></div><p class="muted" id="loadtxt">0장</p></div>`;
+  else if (S.s2 === 'error') body = vError();
+  else body = S.task === 'location' ? vDet() : vBins();
+  return `<section class="screen">${head}${body}${mock}</section>`;
+}
+function vDrop(){
+  const tree = S.task === 'location' ? `브래킷_사진/<br>&nbsp;├ IMG_0001.jpg<br>&nbsp;└ …` : S.task === 'kinds' ? `부품_사진/<br>&nbsp;├ 나사/ &nbsp;├ 너트/ &nbsp;└ 와셔/` : `나사_사진/<br>&nbsp;├ 좋음/<br>&nbsp;└ 나쁨/`;
+  return `<div class="drop" id="dropzone" data-drop="folder">
+    ${icoFolder()}
+    <h2>사진 폴더를 여기에 끌어다 놓으세요</h2>
+    <p class="muted">JPG·PNG 사진이면 돼요. 이름표별로 폴더가 나뉘어 있으면 그대로 이름표가 돼요.</p>
+    <div class="tree" aria-label="폴더 예시">${tree}</div>
+    <button class="btn primary" data-act="pick">폴더 고르기</button>
+    <span class="privacy">${lockIco} 사진은 사내 서버에만 저장되고 회사 밖으로 나가지 않아요.</span>
+  </div>`;
+}
+function vError(){
+  return `<div class="err" role="alert"><span class="x" aria-hidden="true">!</span><div>
+    <h2>사진을 읽지 못했어요</h2>
+    <p>폴더 <span class="mono">나사_사진</span>에서 사진을 한 장도 가져오지 못했어요.</p>
+    <ul><li>폴더 안의 파일 12개가 모두 사진이 아니에요 (예: <span class="mono">작업일지.xlsx</span>, <span class="mono">설명서.pdf</span>).</li>
+    <li>HEIC 사진(아이폰)은 아직 못 읽어요. JPG로 바꿔서 넣어 주세요.</li></ul>
+    <div class="acts" style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><button class="btn primary" data-act="pick">다른 폴더 고르기</button><button class="btn" data-act="retry">다시 시도</button></div>
+  </div></div>`;
+}
+function warnings(){
+  const w = [];
+  const dups = Object.values(S.photos).filter(p => p.dupOf && labelOf(p.id));
+  if (dups.length) w.push(`<div class="warn"><b>똑같은 사진 ${dups.length}쌍이 있어요</b><p>같은 사진이 두 번 들어가면 AI가 실제보다 잘하는 것처럼 보일 수 있어요. 겹친 사진에 <b style="display:inline">중복</b> 표시를 했어요.</p><div class="acts"><button class="btn sm" data-act="dedupe">하나씩만 남기기</button></div></div>`);
+  S.labels.forEach(l => { if (l.photos.length < 20) w.push(`<div class="warn"><b>'${esc(l.name)}' 사진이 ${l.photos.length}장뿐이에요</b><p>이름표마다 20장 이상이면 더 정확해져요.${l.photos.length < 5 ? ' 5장보다 적으면 AI를 만들 수 없어요.' : ''}</p><div class="acts"><button class="btn sm" data-act="addmore" data-id="${l.id}">'${esc(l.name)}' 사진 더 넣기</button></div></div>`); });
+  if (S.unlabeled.length) w.push(`<div class="warn info"><b>이름표 없는 사진 ${S.unlabeled.length}장</b><p>이 사진들은 AI를 만들 때 쓰지 않아요. 맞는 칸으로 옮겨 주세요.</p><div class="acts"><button class="btn sm" data-act="selunl">모두 선택하기</button></div></div>`);
+  if (!w.length) w.push(`<div class="warn okk"><b>준비됐어요</b><p>사진 수와 이름표가 모두 괜찮아요.</p></div>`);
+  return w.join('');
+}
+function thumb(id, extra = ''){
+  const p = S.photos[id]; const sel = S.selected.has(id);
+  return `<button class="thumb" data-act="sel" data-id="${id}" data-key="t-${id}" draggable="true" aria-pressed="${sel}" aria-label="${p.file}${p.dupOf ? ', 중복 의심' : ''}">${photoSVG(p)}${p.dupOf ? '<span class="flag" aria-hidden="true">중복</span>' : ''}${extra}</button>`;
+}
+function binHTML(l, unl){
+  const ids = unl ? S.unlabeled : l.photos; const key = unl ? 'unl' : l.id; const max = 23; const open = S.expanded[key];
+  const shown = open ? ids : ids.slice(0, max);
+  const tone = unl ? 'plain' : (l.tone || '');
+  return `<div class="bin ${unl ? 'unl' : ''}" data-bin="${key}" id="bin-${key}">
+    <div class="bin-head"><span class="tag ${tone}">${unl ? '이름표 없음' : esc(l.name)}</span><span class="count">${ids.length}장</span><span class="sp"></span>
+    ${S.selected.size && !unl ? `<button class="btn sm" data-act="moveto" data-id="${key}">선택한 ${S.selected.size}장 여기로</button>` : ''}</div>
+    ${ids.length ? `<div class="grid">${shown.map(id => thumb(id)).join('')}${ids.length > max && !open ? `<button class="thumb more" data-act="expand" data-id="${key}">+${ids.length - max}장</button>` : ''}</div>` : `<div class="empty-bin">${unl ? '모든 사진에 이름표가 있어요.' : '사진을 이 칸으로 끌어다 놓거나, 선택한 뒤 옮겨 주세요.'}</div>`}
+  </div>`;
+}
+function vBins(){
+  const ready = S.labels.length >= 2 && S.labels.every(l => l.photos.length >= 5);
+  const why = S.labels.length < 2 ? '이름표가 2개 이상 있어야 해요.' : !ready ? `'${S.labels.find(l => l.photos.length < 5).name}' 사진을 5장 이상 넣어 주세요.` : `사진 ${allPhotos()}장 · 이름표 ${S.labels.length}개로 만들 수 있어요.`;
+  return `<div class="drop compact" id="dropzone" data-drop="more"><span style="display:flex;gap:12px;align-items:center"><svg width="36" height="36" viewBox="0 0 96 96" aria-hidden="true"><path d="M10 26a6 6 0 0 1 6-6h20l8 8h36a6 6 0 0 1 6 6v40a6 6 0 0 1-6 6H16a6 6 0 0 1-6-6z" fill="var(--marker)" stroke="var(--stamp-border)" stroke-width="5"/></svg><span><b>사진 더 넣기</b><br><span class="muted small">폴더나 사진을 여기에 끌어다 놓아도 돼요</span></span></span><span class="privacy">${lockIco} 사내 서버에만 저장</span></div>
+  <div class="s2-grid">
+    <div class="bins">
+      ${S.labels.map(l => binHTML(l)).join('')}
+      ${binHTML(null, true)}
+      ${S.newLabel ? `<form class="addlabel" data-form="label"><label class="sr" for="newlabel">새 이름표 이름</label><input class="input" id="newlabel" placeholder="예: 재검" maxlength="12" required><button class="btn" type="submit">추가</button><button class="btn ghost" type="button" data-act="cancelLabel">취소</button></form>` : `<div><button class="link" data-act="newLabel">+ 이름표 추가</button></div>`}
+    </div>
+    <aside class="side" aria-label="자동 점검"><h2 style="font-size:18px">자동 점검</h2><div class="warns" aria-live="polite">${warnings()}</div>
+      <p class="small muted">학습용·확인용으로 나누는 일은 자동으로 해요 (8:2).</p></aside>
+  </div>
+  <div class="footbar"><span class="why">${why}</span><button class="btn primary" data-act="toTrain" ${ready ? '' : 'disabled'}>다음: AI 만들기 <span aria-hidden="true">→</span></button></div>
+  ${S.selected.size ? selbar() : ''}`;
+}
+function selbar(){
+  return `<div class="selbar" role="region" aria-label="선택한 사진"><b>${S.selected.size}장 선택</b>
+    ${S.labels.map(l => `<button class="btn sm to" data-act="moveto" data-id="${l.id}">→ ${esc(l.name)}</button>`).join('')}
+    <button class="btn sm" data-act="removeSel">빼기</button><button class="btn sm" data-act="clearSel">선택 해제</button></div>`;
+}
+
+/* 위치 찾기: 박스 그리기 */
+function vDet(){
+  const d = S.det; const id = d.list[d.cur]; const p = S.photos[id]; const boxes = d.boxes[id] || [];
+  const doneN = Object.keys(d.done).length; const ready = doneN >= 10;
+  const counts = {}; Object.values(d.boxes).flat().forEach(b => counts[b.t] = (counts[b.t] || 0) + 1);
+  const warnsH = [];
+  d.classes.forEach(c => { if ((counts[c] || 0) < 15) warnsH.push(`<div class="warn"><b>'${c}' 박스가 ${counts[c] || 0}개뿐이에요</b><p>종류마다 15개 이상이면 더 잘 찾아요.</p></div>`); });
+  if (d.list.length - doneN) warnsH.push(`<div class="warn info"><b>아직 안 본 사진 ${d.list.length - doneN}장</b><p>안 본 사진은 학습에 쓰지 않아요. 불량이 없으면 '불량 없음'을 눌러 주세요.</p></div>`);
+  return `<div class="det">
+    <div class="strip" role="list" aria-label="사진 목록">${d.list.map((pid,i) => `<div role="listitem"><button class="thumb" data-act="detgo" data-i="${i}" data-key="dg-${i}" aria-pressed="${i === d.cur}" aria-label="${S.photos[pid].file}${d.done[pid] ? ', 확인함' : ''}">${photoSVG(S.photos[pid])}${d.done[pid] ? `<span class="flag" aria-hidden="true">✓ ${(d.boxes[pid]||[]).length}</span>` : ''}</button></div>`).join('')}</div>
+    <div>
+      <div class="stage" id="stage" aria-label="${p.file}. 마우스로 끌어서 박스를 그려요">${photoSVG(p)}<div class="layer" id="layer">${boxes.map(b => boxHTML(b)).join('')}</div></div>
+      <div class="navrow"><button class="btn" data-act="detprev" ${d.cur === 0 ? 'disabled' : ''}>← 이전 사진</button><span class="muted" style="align-self:center">${d.cur + 1} / ${d.list.length}</span><button class="btn" data-act="detnext" ${d.cur === d.list.length - 1 ? 'disabled' : ''}>다음 사진 →</button></div>
+    </div>
+    <div class="detside side">
+      <div class="card pad" style="display:flex;flex-direction:column;gap:12px">
+        <div><span class="flabel">그릴 불량 종류</span><div class="chips" role="group" aria-label="불량 종류" style="margin-top:6px">${d.classes.map(c => `<button class="chip" data-act="cls" data-v="${c}" aria-pressed="${d.cls === c}">${c}</button>`).join('')}</div></div>
+        <p class="small muted">사진 위에서 끌어서 박스를 그려요. 키보드: '박스 넣기' 후 화살표로 옮기고 Shift+화살표로 크기, Delete로 지워요.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-act="kbbox">+ 박스 넣기</button><button class="btn sm" data-act="nodefect">불량 없음</button></div>
+        <div><span class="flabel">이 사진의 박스 ${boxes.length}개</span>
+        <ul class="boxlist">${boxes.map((b,i) => `<li class="${d.sel === b.id ? 'sel' : ''}"><button data-act="boxsel" data-id="${b.id}" data-key="bs-${b.id}">${i+1}. ${b.t}</button><button class="btn sm ghost" data-act="boxdel" data-id="${b.id}" aria-label="${i+1}번 박스 지우기">지우기</button></li>`).join('') || '<li class="muted small" style="border-style:dashed">아직 없어요</li>'}</ul></div>
+        <div><span class="small muted">확인한 사진 ${doneN} / ${d.list.length}</span><div class="meter" style="margin-top:6px"><i style="width:${doneN/d.list.length*100}%"></i></div></div>
+      </div>
+      <div class="warns">${warnsH.join('')}</div>
+    </div>
+  </div>
+  <div class="footbar"><span class="why">${ready ? `박스를 확인한 사진 ${doneN}장으로 만들 수 있어요.` : `사진을 10장 이상 확인해 주세요 (지금 ${doneN}장).`}</span><button class="btn primary" data-act="toTrain" ${ready ? '' : 'disabled'}>다음: AI 만들기 <span aria-hidden="true">→</span></button></div>`;
+}
+function boxHTML(b){ const sel = S.det.sel === b.id; return `<button class="box ${sel ? 'sel' : ''}" data-act="boxsel" data-id="${b.id}" data-key="bx-${b.id}" style="left:${b.x}%;top:${b.y}%;width:${b.w}%;height:${b.h}%" aria-label="${b.t} 박스${sel ? ', 선택됨. 화살표로 옮기기' : ''}"><span class="bl">${b.t}</span></button>`; }
+
+/* ---------- 3. 만들기 ---------- */
+const STAGES = [
+  ['사진을 정리하고 있어요', () => `사진 ${allPhotos()}장 중 ${Math.round(allPhotos()*.8)}장은 배우는 데, ${allPhotos() - Math.round(allPhotos()*.8)}장은 확인하는 데 써요.`, 1.6],
+  ['서버의 GPU를 준비하고 있어요', () => 'GPU 1대가 비어 있어서 바로 시작해요.', 1.6],
+  ['AI가 사진을 보며 배우고 있어요', null, 7],
+  ['얼마나 잘 맞히는지 확인하고 있어요', () => `따로 떼어 둔 확인용 사진 ${allPhotos() - Math.round(allPhotos()*.8)}장으로 시험해요.`, 1.8]
+];
+const TOTAL = STAGES.reduce((a,s) => a + s[2], 0);
+function stageAt(e){ let acc = 0; for (let i = 0; i < STAGES.length; i++){ if (e < acc + STAGES[i][2]) return [i, (e-acc)/STAGES[i][2]]; acc += STAGES[i][2]; } return [4, 1]; }
+function vTrain(){
+  const n = allPhotos(); const tr = S.train; const t = TASKS[S.task];
+  const labelsN = S.task === 'location' ? S.det.classes.length : S.labels.length;
+  const recap = `<div class="recap"><div><b>${n}장</b><span>사진</span></div><div><b>${labelsN}개</b><span>${S.task === 'location' ? '불량 종류' : '이름표'}</span></div><div><b>약 4분</b><span>예상 시간 (${tr.speed})</span></div></div>`;
+  if (tr.status === 'idle') return `<section class="screen s3"><div><p class="eyebrow">${t.title}</p><h1>이제 <mark>AI를 만들</mark> 차례예요</h1><p class="lead">버튼 하나면 돼요. 설정은 사진에 맞게 자동으로 골라요.</p></div>
+    ${recap}
+    <div class="center" style="padding:16px 0"><button class="btn primary big" data-act="trainGo" data-key="trainGo">AI 만들기</button><span class="hint">만드는 동안 다른 일을 해도 돼요. 끝나면 결과 화면으로 넘어가요.</span></div>
+    <details class="adv"><summary>고급 설정 <span class="muted small" style="font-weight:500">— 바꾸지 않아도 돼요</span></summary><div class="body">
+      <div><span class="flabel">얼마나 꼼꼼하게</span><div class="seg" role="radiogroup" aria-label="얼마나 꼼꼼하게" style="margin-top:6px">${['빠르게','보통','꼼꼼하게'].map(v => `<label><input type="radio" name="speed" value="${v}" ${tr.speed === v ? 'checked' : ''}>${v}</label>`).join('')}</div><p class="hint" style="margin-top:6px">꼼꼼하게: 약 15분, 조금 더 정확해질 수 있어요.</p></div>
+      <div class="field"><label for="imgsz">사진 크기</label><select id="imgsz" class="select"><option>자동 (추천: 640)</option><option>320 — 빠름</option><option>1024 — 작은 불량용</option></select></div>
+      <div class="field"><label for="dev">사용할 장치</label><select id="dev" class="select"><option>자동 (GPU 1 · 비어 있음)</option><option>GPU 2 · 다른 사람이 사용 중</option><option>CPU — 느림</option></select></div>
+      <p class="small muted">모델 종류 선택·반복 횟수 같은 세부 설정은 오른쪽 위 '고급' 서랍에 있어요.</p>
+    </div></details></section>`;
+  if (tr.status === 'cancelled') return `<section class="screen s3"><div><p class="eyebrow">${t.title}</p><h1>만들기를 멈췄어요</h1><p class="lead">사진과 이름표는 그대로 있어요. 언제든 다시 시작할 수 있어요.</p></div>${recap}
+    <div class="center"><button class="btn primary big" data-act="trainGo" data-key="trainGo">다시 만들기</button><button class="link" data-act="nav" data-to="data">사진과 이름표로 돌아가기</button></div></section>`;
+  return `<section class="screen s3"><div><p class="eyebrow">${t.title}</p><h1 id="trainH">AI를 <mark>만들고</mark> 있어요</h1><p class="lead">끝나면 결과 화면으로 저절로 넘어가요.</p></div>
+    <div class="card pad"><ol class="steps" id="steps" aria-live="polite"></ol>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:18px">
+      <div class="timer">지난 시간 <b id="elapsed">00:00</b> <span class="muted small" id="remain"></span></div>
+      <button class="btn danger" data-act="cancelTrain" id="cancelbtn" data-key="cancel">만들기 멈추기</button></div></div>
+    <p class="hint" style="text-align:center">목업이라 실제 4분 대신 ${Math.round(TOTAL)}초 만에 끝나요.</p></section>`;
+}
+function tickTrain(){
+  const tr = S.train; if (tr.status !== 'running') return;
+  const e = (performance.now() - tr.t0) / 1000; tr.elapsed = e;
+  const [si, f] = stageAt(e);
+  const el = $('#steps'); if (!el) return;
+  el.innerHTML = STAGES.map((s,i) => {
+    const cls = i < si ? 'done' : i === si ? 'now' : '';
+    let p = '';
+    if (i === 2 && si === 2){ const round = Math.min(30, Math.floor(f*30) + 1); p = `<p>사진 전체를 <b>${round}번째</b> 보는 중이에요 (총 30번). 점점 잘 맞히고 있어요.</p><div class="prog" role="progressbar" aria-label="배우기 진행" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(f*100)}"><i style="width:${f*100}%"></i></div>`; }
+    else if (i === 2 && si > 2) p = '<p>30번 다 봤어요.</p>';
+    else if (i <= si && s[1]) p = `<p>${s[1]()}</p>`;
+    return `<li class="${cls}"><span class="n" aria-hidden="true">${i < si ? '✓' : i+1}</span><div class="tx"><b>${s[0]}${i === si ? '<span class="sr"> (진행 중)</span>' : i < si ? '<span class="sr"> (끝남)</span>' : ''}</b>${p}</div></li>`;
+  }).join('');
+  $('#elapsed').textContent = fmt(e * 20);
+  $('#remain').textContent = si < 4 ? `· 약 ${Math.max(1, Math.ceil((TOTAL - e) * 20 / 60))}분 남음` : '';
+  if (si >= 4){
+    tr.status = 'done';
+    $('#trainH').innerHTML = '<mark>다 됐어요!</mark>'; $('#cancelbtn').disabled = true;
+    $('#remain').textContent = '· 결과 화면으로 넘어가요…';
+    setTimeout(() => { if (S.screen === 'train' && S.train.status === 'done'){ go('result'); toast('AI가 완성됐어요. 결과를 확인해 보세요.'); } }, 1400);
+    return;
+  }
+  requestAnimationFrame(() => setTimeout(tickTrain, 200));
+}
+
+/* ---------- 4. 확인하고 쓰기 ---------- */
+function resultData(){
+  if (S.task === 'goodbad') return {
+    score:95, head:'확인용 사진 40장 중 <mark>38장</mark>을 맞혔어요.',
+    facts:[['ok','불량 7장 중 6장을 찾았어요.'],['bad','불량 1장을 놓쳤어요 — 아래에서 확인하세요.'],['bad','멀쩡한 33장 중 1장을 불량으로 잘못 봤어요.']],
+    advice:'시험 검사에 써 볼 만해요. 가는 긁힘 사진을 5장쯤 더 넣고 다시 만들면 놓치는 일이 줄어요.',
+    wrong:[
+      { p:{kind:'bolt',defect:'fine',seed:331}, truth:['나쁨','bad'], ai:['좋음','ok'], conf:61, why:'긁힘이 아주 가늘고 빛 반사와 겹쳐서 놓쳤어요.', mark:'<ellipse cx="50" cy="50" rx="11" ry="12" fill="none" stroke="#BF3B25" stroke-width="2" stroke-dasharray="4 3"/>', acts:[['similar','비슷한 사진 더 넣기']] },
+      { p:{kind:'bolt',defect:'shadow',seed:336}, truth:['좋음','ok'], ai:['나쁨','bad'], conf:72, why:'아래쪽 그림자를 녹으로 착각했어요. 조명이 다른 사진이에요.', mark:'', acts:[['similar','이 조명의 사진 더 넣기']] },
+      { p:{kind:'bolt',defect:'',seed:340}, truth:['나쁨','bad'], ai:['좋음','ok'], conf:99, why:'이름표가 틀렸을 수 있어요. AI는 멀쩡하다고 99% 확신해요.', mark:'', suspect:true, acts:[['relabel','좋음으로 바꾸기'],['keep','그대로 두기']] }
+    ],
+    metrics:[['95%','맞힌 비율','정확도'],['86%','불량을 찾은 비율','재현율'],['86%','불량 판정이 맞은 비율','정밀도']],
+    cm:{ rows:['좋음','나쁨'], cells:[[32,1],[1,6]] }
+  };
+  if (S.task === 'kinds') return {
+    score:93, head:'확인용 사진 45장 중 <mark>42장</mark>을 맞혔어요.',
+    facts:[['ok','나사와 너트는 거의 다 맞혀요 (41장 중 40장).'],['bad','와셔는 4장 중 2장을 너트로 봤어요.']],
+    advice:'와셔 사진이 너무 적어요. 와셔 사진을 20장쯤 더 넣으면 좋아질 거예요.',
+    wrong:[
+      { p:{kind:'washer',defect:'',seed:711}, truth:['와셔',''], ai:['너트',''], conf:58, why:'와셔 사진이 4장뿐이라 아직 잘 구별하지 못해요.', mark:'', acts:[['similar','와셔 사진 더 넣기']] },
+      { p:{kind:'washer',defect:'',seed:714}, truth:['와셔',''], ai:['너트',''], conf:54, why:'비스듬히 찍혀 가운데 구멍이 작게 보여서 헷갈렸어요.', mark:'', acts:[['similar','와셔 사진 더 넣기']] },
+      { p:{kind:'nut',defect:'',seed:622}, truth:['너트',''], ai:['나사',''], conf:51, why:'사진이 어둡고 흐려서 모양을 잘 못 봤어요.', mark:'', acts:[['similar','비슷한 사진 더 넣기']] }
+    ],
+    metrics:[['93%','맞힌 비율','정확도'],['50%','와셔를 맞힌 비율','와셔 재현율'],['98%','나사·너트를 맞힌 비율','평균 재현율']],
+    cm:{ rows:['나사','너트','와셔'], cells:[[22,0,0],[1,18,0],[0,2,2]] }
+  };
+  return {
+    score:89, head:'확인용 사진 5장에서 불량 9곳 중 <mark>8곳</mark>을 찾았어요.',
+    facts:[['ok','찍힘은 4곳 모두 찾았어요.'],['bad','긁힘 5곳 중 1곳을 놓쳤어요.'],['bad','불량이 아닌 곳 1곳을 불량이라고 했어요.']],
+    advice:'시험 검사에 써 볼 만해요. 가는 긁힘이 있는 사진을 더 넣으면 좋아져요.',
+    wrong:[
+      { p:{kind:'plate',seed:951,defects:[{t:'긁힘',x:60,y:60,w:10,h:6}]}, truth:['긁힘 1곳',''], ai:['못 찾음',''], conf:0, why:'긁힘이 사진 크기의 1%보다 작아서 놓쳤어요.', mark:'<rect x="57" y="57" width="16" height="12" fill="none" stroke="#BF3B25" stroke-width="1.8" stroke-dasharray="3 2"/>', acts:[['similar','비슷한 사진 더 넣기']] },
+      { p:{kind:'plate',seed:952,defects:[]}, truth:['불량 없음',''], ai:['긁힘 1곳',''], conf:64, why:'볼트 구멍 테두리의 반사를 긁힘으로 봤어요.', mark:'<rect x="15" y="26" width="14" height="12" fill="none" stroke="#FFD43B" stroke-width="2"/><rect x="15" y="26" width="14" height="12" fill="none" stroke="#000" stroke-width=".6"/>', acts:[['similar','비슷한 사진 더 넣기']] }
+    ],
+    metrics:[['89%','찾은 비율','재현율'],['89%','찾은 곳이 맞은 비율','정밀도'],['0.71','박스가 겹친 정도','mAP50']],
+    cm:null
+  };
+}
+function vResult(){
+  if (S.s4.view === 'recipe') return vRecipe();
+  const R = resultData(); const t = TASKS[S.task];
+  const C = 2*Math.PI*52;
+  return `<section class="screen">
+  <div class="verdict-hero">
+    <div class="score" aria-hidden="true"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" fill="none" stroke="var(--paper-2)" stroke-width="12"/><circle cx="60" cy="60" r="52" fill="none" stroke="var(--ok)" stroke-width="12" stroke-linecap="round" stroke-dasharray="${C*R.score/100} ${C}" transform="rotate(-90 60 60)"/></svg><div class="lbl"><span><b>${R.score}점</b><span>100점 만점</span></span></div></div>
+    <div><p class="eyebrow">${t.title} · ${esc(S.name)} · 방금 완성</p><h1>${R.head}</h1>
+      <ul class="facts">${R.facts.map(([c,f]) => `<li class="${c}">${f}</li>`).join('')}</ul>
+      <div class="advice"><span aria-hidden="true">💡</span><span>${R.advice}</span></div></div>
+  </div>
+  <div class="s4-grid">
+    <div><h2>틀린 사진부터 볼게요 <span class="count">${R.wrong.length}장</span></h2><p class="muted" style="margin:4px 0 14px">AI가 왜 틀렸는지 한 문장으로 적었어요.</p>
+      <div class="wrongs">${R.wrong.map((w,i) => {
+        const fixed = S.s4.fixed[i];
+        return `<article class="wrong ${fixed ? 'fixed' : ''}"><div class="ph">${photoSVG(w.p, { label:`틀린 사진 ${i+1}`, overlay:w.mark })}</div><div>
+        <div class="vs">${w.suspect ? '<span class="pill warn">이름표 의심</span>' : ''}<span>정답</span><span class="tag ${w.truth[1] || 'plain'}" style="font-size:14px">${w.truth[0]}</span><span aria-hidden="true">→</span><span>AI</span><span class="tag ${w.ai[1] || 'plain'}" style="font-size:14px">${w.ai[0]}</span>${w.conf ? `<span>(${w.conf}% 확신)</span>` : ''}</div>
+        <p class="why">${w.why}</p>
+        <div class="acts">${fixed ? `<span class="pill ok">${fixed}</span>` : w.acts.map(([a,l]) => `<button class="btn sm" data-act="wfix" data-i="${i}" data-v="${a}" data-l="${l}">${l}</button>`).join('')}</div></div></article>`; }).join('')}</div>
+      <details class="adv" style="margin-top:18px"><summary>자세한 숫자 보기</summary><div class="body">
+        <div class="metrics">${R.metrics.map(([v,a,b]) => `<div><b>${v}</b><span>${a}<br><span class="muted">(${b})</span></span></div>`).join('')}</div>
+        ${R.cm ? `<div style="overflow-x:auto"><table class="cm"><caption class="small muted" style="text-align:left;padding-bottom:6px">줄 = 정답, 칸 = AI 판정</caption><tr><th scope="col">정답 \\ AI</th>${R.cm.rows.map(r => `<th scope="col">${r}</th>`).join('')}</tr>${R.cm.cells.map((row,i) => `<tr><th scope="row">${R.cm.rows[i]}</th>${row.map((v,j) => `<td class="${i === j ? 'hit' : v ? 'miss' : ''}">${v}</td>`).join('')}</tr>`).join('')}</table></div>` : '<p class="small muted">박스가 정답과 절반 이상 겹치면 맞힌 것으로 셌어요.</p>'}
+      </div></details>
+    </div>
+    <div class="tester card pad"><h2>새 사진으로 바로 해보기</h2>
+      <div class="drop" id="testdrop" data-drop="test"><p><b>사진을 여기에 끌어다 놓으세요</b></p><p class="muted small">바로 판정해요. 이 사진은 학습에 쓰지 않아요.</p></div>
+      <div><span class="small muted">또는 예시 사진으로:</span><div class="samples" style="margin-top:6px">${testSamples().map((p,i) => `<button data-act="test" data-i="${i}" aria-label="예시 사진 ${i+1}로 판정해 보기">${photoSVG(p)}</button>`).join('')}</div></div>
+      <div id="testres" aria-live="polite">${testResultHTML()}</div>
+    </div>
+  </div>
+  <div class="usebar"><div><h2>현장에서 쓰기</h2><p>폴더를 정하면 들어오는 사진마다 판정해 결과를 저장해요.</p></div><button class="btn primary big" data-act="toRecipe">검사 시작</button></div>
+  </section>`;
+}
+function testSamples(){
+  if (S.task === 'goodbad') return [{kind:'bolt',defect:'',seed:2001},{kind:'bolt',defect:'crack',seed:2002},{kind:'bolt',defect:'scratch',seed:2003},{kind:'bolt',defect:'fine',seed:2004}];
+  if (S.task === 'kinds') return [{kind:'bolt',defect:'',seed:2101},{kind:'nut',defect:'',seed:2102},{kind:'washer',defect:'',seed:2103}];
+  return [{kind:'plate',seed:2201,defects:[{t:'찍힘',x:30,y:60,w:9,h:8}]},{kind:'plate',seed:2202,defects:[]},{kind:'plate',seed:2203,defects:[{t:'긁힘',x:60,y:30,w:16,h:9},{t:'찍힘',x:44,y:62,w:8,h:7}]}];
+}
+function judge(p){
+  if (S.task === 'goodbad'){
+    if (!p.defect) return { v:'합격', c:'ok', conf:97, why:'흠집이나 녹이 보이지 않아요.' };
+    if (p.defect === 'fine') return { v:'재검', c:'re', conf:58, why:'아주 가는 선이 보여요. 사람이 한 번 더 봐 주세요.', mark:'<ellipse cx="50" cy="50" rx="11" ry="12" fill="none" stroke="#C88A00" stroke-width="2"/>' };
+    const what = { crack:'머리 부분에 금', scratch:'몸통에 긁힘', rust:'녹', thread:'나사산 뭉개짐', chip:'머리 모서리 깨짐' }[p.defect] || '불량';
+    return { v:'불합격', c:'bad', conf:94, why:`${what}이 보여요.`, mark:'<circle cx="50" cy="48" r="16" fill="none" stroke="#BF3B25" stroke-width="2.2"/>' };
+  }
+  if (S.task === 'kinds'){ const n = { bolt:'나사', nut:'너트', washer:'와셔' }[p.kind]; const conf = p.kind === 'washer' ? 67 : 96; return { v:n, c:'kind', conf, why: conf > 80 ? '확실해요.' : '조금 헷갈려요. 와셔 사진이 적어서 그래요.' }; }
+  const ds = p.defects || []; const ov = ds.map(d => `<rect x="${d.x-2}" y="${d.y-2}" width="${d.w+4}" height="${d.h+4}" fill="none" stroke="#FFD43B" stroke-width="2"/><rect x="${d.x-2}" y="${d.y-2}" width="${d.w+4}" height="${d.h+4}" fill="none" stroke="#000" stroke-width=".6"/><rect x="${d.x-2}" y="${d.y-9}" width="${d.t.length*6+4}" height="7" fill="#FFD43B"/><text x="${d.x}" y="${d.y-3.5}" font-size="5.2" font-weight="800" fill="#1F232B">${d.t}</text>`).join('');
+  return ds.length ? { v:`불량 ${ds.length}곳`, c:'bad', conf:91, why:ds.map(d => d.t).join(', ') + '을(를) 찾았어요.', mark:ov } : { v:'불량 없음', c:'ok', conf:95, why:'찍힘이나 긁힘을 찾지 못했어요.' };
+}
+function testResultHTML(){
+  const t = S.s4.test; if (!t) return '';
+  if (t === 'wait') return `<div class="result"><div class="ph" style="background:var(--paper-2)"></div><div><b>판정하는 중…</b></div></div>`;
+  const j = judge(t.p);
+  return `<div class="result" style="border-color:var(--${j.c === 'ok' ? 'ok' : j.c === 'bad' ? 'bad' : j.c === 're' ? 'warn' : 'line-2'})"><div class="ph">${photoSVG(t.p, { label:'판정한 사진', overlay:j.mark || '' })}</div><div><span class="stampv ${j.c}">${j.v}</span><p style="margin-top:10px">${j.why}</p><p class="small muted">${j.conf >= 90 ? '확실해요' : j.conf >= 70 ? '꽤 확실해요' : '애매해요'} (${j.conf}%) · 0.2초</p></div></div>`;
+}
+function runTest(p){ S.s4.test = 'wait'; $('#testres').innerHTML = testResultHTML(); setTimeout(() => { S.s4.test = { p }; const el = $('#testres'); if (el) el.innerHTML = testResultHTML(); }, 600); }
+
+/* 검사 레시피 */
+function liveText(){
+  const t = S.s4.thr;
+  if (S.task === 'goodbad'){ const miss = t > 85 ? 2 : t > 60 ? 1 : 0; const fa = t < 45 ? 4 : t < 65 ? 2 : t < 80 ? 1 : 0; return `이 기준으로 확인용 사진을 다시 보면: 불량 7장 중 <b>${7-miss}장</b>을 잡고, 멀쩡한 사진 <b>${fa}장</b>을 불량으로 봐요.`; }
+  if (S.task === 'kinds') return `AI가 ${t}% 이상 확신할 때만 종류를 정해요. 확인용 사진 중 <b>${t > 80 ? 5 : t > 60 ? 3 : 1}장</b>이 '재검'으로 가요.`;
+  return `불량일 확률이 ${t}% 넘는 곳만 표시해요. 확인용 사진에서 9곳 중 <b>${t > 80 ? 7 : t > 50 ? 8 : 9}곳</b>을 찾고, 잘못 찾는 곳은 <b>${t > 70 ? 0 : t > 50 ? 1 : 3}곳</b>이에요.`;
+}
+function vRecipe(){
+  const r = S.s4; const run = r.run;
+  const crit = S.task === 'kinds' ? `<p class="thr">AI가 <b id="thrv">${r.thr}%</b> 이상 확신하면 그 종류로 분류</p>` : `<p class="thr">불량일 확률이 <b id="thrv">${r.thr}%</b>를 넘으면 <span class="tag bad" style="font-size:14px">불합격</span></p>`;
+  const out = S.task === 'kinds' ? '나사·너트·와셔·재검 폴더로 사진 나누기' : '합격·불합격·재검 폴더로 사진 나누기';
+  return `<section class="screen">
+  <div><button class="link" data-act="backReview">← 결과로 돌아가기</button><p class="eyebrow" style="margin-top:12px">${esc(S.name)} · 검사 레시피</p><h1>세 가지만 정하면 <mark>검사</mark>가 시작돼요</h1></div>
+  <div class="recipe">
+    <div class="rstep"><div class="rn"><i>1</i><h2 style="font-size:19px">입력 폴더</h2></div><p class="muted small">새 사진이 들어오는 서버 폴더</p>
+      <label class="sr" for="inp">입력 폴더 경로</label><input id="inp" class="input mono" value="/srv/공장사진/2라인/오늘" style="font-size:15px">
+      <div class="seg" role="radiogroup" aria-label="검사할 사진"><label><input type="radio" name="watch" value="now" ${r.watch === 'now' ? 'checked' : ''}>지금 있는 사진만</label><label><input type="radio" name="watch" value="live" ${r.watch === 'live' ? 'checked' : ''}>새 사진 계속</label></div></div>
+    <div class="arrow" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="rstep"><div class="rn"><i>2</i><h2 style="font-size:19px">판정 기준</h2></div>
+      ${crit}<label class="sr" for="thr">기준 확률</label><input id="thr" class="range" type="range" min="30" max="95" step="5" value="${r.thr}">
+      <div style="display:flex;justify-content:space-between" class="small muted"><span>더 많이 잡기</span><span>덜 깐깐하게</span></div>
+      ${S.task !== 'kinds' ? `<label class="check"><input type="checkbox" id="recheck" ${r.recheck ? 'checked' : ''}><span>애매한 사진(${Math.max(30, r.thr-20)}~${r.thr}%)은 <b>재검</b>으로 따로 모으기</span></label>` : ''}
+      <p class="livebox" id="live" aria-live="polite">${liveText()}</p></div>
+    <div class="arrow" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="rstep"><div class="rn"><i>3</i><h2 style="font-size:19px">결과 저장</h2></div><p class="muted small">판정 결과를 남길 서버 폴더</p>
+      <label class="sr" for="outp">결과 폴더 경로</label><input id="outp" class="input mono" value="/srv/공장사진/2라인/검사결과" style="font-size:15px">
+      <label class="check"><input type="checkbox" ${r.split ? 'checked' : ''} data-chk="split"><span>${out}</span></label>
+      <label class="check"><input type="checkbox" ${r.csv ? 'checked' : ''} data-chk="csv"><span>결과표(엑셀에서 열 수 있는 CSV) 저장</span></label></div>
+  </div>
+  ${run ? `<div class="card pad" aria-live="polite"><h2 id="runh">${run.done ? '검사를 마쳤어요' : `검사 중… <span class="mono" id="runn">${run.n}</span> / ${run.total}장`}</h2><div class="prog" style="margin:12px 0 16px"><i id="runbar" style="width:${run.n/run.total*100}%"></i></div>
+    <div class="runbox" id="runbox">${runBox()}</div>
+    <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap;align-items:center">${run.done ? `<span class="muted">결과를 <span class="mono">/srv/공장사진/2라인/검사결과</span>에 저장했어요.</span><button class="btn" data-act="runAgain">다시 검사</button>` : `<button class="btn danger" data-act="runStop">검사 멈추기</button>`}</div></div>` :
+  `<div class="footbar"><span class="why">사진 128장이 폴더에 있어요. 한 장에 약 0.2초 걸려요.</span><button class="btn primary big" data-act="runGo">이 레시피로 검사 시작</button></div>`}
+  </section>`;
+}
+function runBox(){
+  const r = S.s4.run; const f = r.n / r.total;
+  if (S.task === 'kinds') return `<div class="a"><b>${Math.round(58*f)}</b>나사</div><div class="b" style="background:var(--info-bg);color:var(--info)"><b>${Math.round(61*f)}</b>너트</div><div class="c"><b>${r.n - Math.round(58*f) - Math.round(61*f)}</b>와셔·재검</div>`;
+  const bad = Math.round(6*f), re = S.s4.recheck ? Math.round(3*f) : 0;
+  return `<div class="a"><b>${r.n - bad - re}</b>합격</div><div class="b"><b>${bad}</b>${S.task === 'location' ? '불량 있음' : '불합격'}</div><div class="c"><b>${re}</b>재검</div>`;
+}
+function tickRun(){
+  const r = S.s4.run; if (!r || r.done || r.stopped || S.screen !== 'result' || S.s4.view !== 'recipe') return;
+  r.n = Math.min(r.total, r.n + 3);
+  if (r.n >= r.total){ r.done = true; render(); toast('128장 검사를 마쳤어요.'); return; }
+  $('#runn').textContent = r.n; $('#runbar').style.width = (r.n/r.total*100) + '%'; $('#runbox').innerHTML = runBox();
+  setTimeout(tickRun, 120);
+}
+
+/* ---------- 이벤트 ---------- */
+function afterRender(){
+  document.querySelectorAll('[data-drop]').forEach(z => {
+    z.addEventListener('dragover', e => { e.preventDefault(); z.classList.add('over'); });
+    z.addEventListener('dragleave', () => z.classList.remove('over'));
+    z.addEventListener('drop', e => { e.preventDefault(); z.classList.remove('over'); onDropZone(z.dataset.drop, e); });
+  });
+  if (S.screen === 'data' && S.task === 'location' && S.s2 === 'filled') bindStage();
+}
+function onDropZone(kind, e){
+  if (DRAG) return; // 칸 사이 끌기는 bin에서 처리
+  const n = e.dataTransfer && e.dataTransfer.files ? e.dataTransfer.files.length : 0;
+  if (kind === 'test'){ const ss = testSamples(); runTest({ ...ss[Math.floor(Math.random()*ss.length)], seed: 3000 + Math.floor(Math.random()*999) }); return; }
+  if (kind === 'more'){ simulateMore(); return; }
+  startLoading(n);
+}
+function startLoading(n){
+  S.s2 = 'loading'; render();
+  const total = S.task === 'location' ? 24 : S.task === 'kinds' ? 49 : 53; let k = 0;
+  const step = () => { if (S.s2 !== 'loading') return; k = Math.min(total, k + 4); const b = $('#loadbar'); if (b){ b.style.width = (k/total*100)+'%'; $('#loadtxt').textContent = `${k} / ${total}장${n ? ` (끌어놓은 파일 ${n}개 — 목업은 예시 사진으로 바꿔 보여 줘요)` : ''}`; }
+    if (k >= total){ fillSample(S.task); S.s2 = 'filled'; render(); toast(`사진 ${total}장을 가져왔어요.`); } else setTimeout(step, 110); };
+  setTimeout(step, 150);
+}
+function simulateMore(){
+  const l = S.labels[0]; if (!l) return; const add = []; for (let i = 0; i < 5; i++) add.push(mk(S.photos[l.photos[0]].kind, '', 5000 + pid));
+  S.unlabeled.push(...add); render(); toast('사진 5장을 더 넣었어요. 이름표 없는 칸에 있어요.');
+}
+const ACT = {
+  home(){ if (S.train.status === 'running') return toast('AI를 만드는 중이에요. 먼저 멈추거나 끝날 때까지 기다려 주세요.'); go('start'); },
+  nav(b){ go(b.dataset.to); },
+  theme(){ S.theme = S.theme === 'auto' ? 'light' : S.theme === 'light' ? 'dark' : 'auto'; applyTheme(); },
+  openAdv(){ $('#adv').showModal(); },
+  closeAdv(){ $('#adv').close(); },
+  create(){ if (!S.task) return; resetProject(); if (!S.name.trim()) S.name = `${TASKS[S.task].title} 12월 1일`; S.s2 = 'empty'; S.visited = { start:true }; go('data'); },
+  sample(){ S.task = 'goodbad'; S.name = TASKS.goodbad.sample; fillSample('goodbad'); S.s2 = 'filled'; S.visited = { start:true }; go('data'); },
+  recent(b){ const r = RECENT[+b.dataset.i]; S.task = r.task; S.name = r.name; fillSample(r.task); S.s2 = 'filled'; S.visited = { start:true, data:true };
+    if (r.to === 'result'){ S.visited.train = true; S.train.status = 'done'; } go(r.to); },
+  s2state(b){ const v = b.dataset.v; if (v === 'filled' && !allPhotos()) fillSample(S.task); S.s2 = v; render(); },
+  pick(){ startLoading(0); },
+  retry(){ toast('같은 폴더를 다시 읽었지만 사진을 찾지 못했어요.'); },
+  sel(b){ const id = b.dataset.id; S.selected.has(id) ? S.selected.delete(id) : S.selected.add(id); render(); },
+  clearSel(){ S.selected.clear(); render(); },
+  moveto(b){ const n = S.selected.size; const l = S.labels.find(x => x.id === b.dataset.id); moveIds([...S.selected], l); S.selected.clear(); render(); toast(`${n}장을 '${l.name}'(으)로 옮겼어요.`); },
+  removeSel(){ const n = S.selected.size; moveIds([...S.selected], null, true); S.selected.clear(); render(); toast(`${n}장을 뺐어요.`); },
+  expand(b){ S.expanded[b.dataset.id] = true; render(); },
+  dedupe(){ const dups = Object.values(S.photos).filter(p => p.dupOf); moveIds(dups.map(p => p.id), null, true); render(); toast(`중복 사진 ${dups.length}장을 뺐어요.`); },
+  addmore(b){ const l = S.labels.find(x => x.id === b.dataset.id); const tmpl = S.photos[l.photos[0]]; for (let i = 0; i < 14; i++) l.photos.push(mk(tmpl.kind, l.tone === 'bad' ? ['scratch','rust','crack','thread','chip'][i % 5] : '', 6000 + pid)); render(); toast(`'${l.name}'에 사진 14장을 넣었어요.`); },
+  selunl(){ S.unlabeled.forEach(id => S.selected.add(id)); render(); },
+  newLabel(){ S.newLabel = true; render(); $('#newlabel').focus(); },
+  cancelLabel(){ S.newLabel = false; render(); },
+  toTrain(){ go('train'); },
+  /* 위치 */
+  detgo(b){ S.det.cur = +b.dataset.i; S.det.sel = null; render(); },
+  detprev(){ S.det.cur--; S.det.sel = null; render(); },
+  detnext(){ S.det.cur++; S.det.sel = null; render(); },
+  cls(b){ S.det.cls = b.dataset.v; const id = curDet(); const bx = (S.det.boxes[id] || []).find(x => x.id === S.det.sel); if (bx) bx.t = b.dataset.v; render(); },
+  kbbox(){ addBox({ x:40, y:40, w:20, h:20 }); },
+  nodefect(){ const id = curDet(); S.det.boxes[id] = []; S.det.done[id] = true; if (S.det.cur < S.det.list.length - 1) S.det.cur++; render(); toast('불량 없음으로 표시했어요.'); },
+  boxsel(b){ S.det.sel = b.dataset.id; render(); const el = document.querySelector(`[data-key="bx-${b.dataset.id}"]`); if (el) el.focus(); },
+  boxdel(b){ const id = curDet(); S.det.boxes[id] = S.det.boxes[id].filter(x => x.id !== b.dataset.id); S.det.sel = null; render(); },
+  /* 학습 */
+  trainGo(){ S.train.status = 'running'; S.train.t0 = performance.now(); render(true); tickTrain(); },
+  cancelTrain(){ $('#confirm').showModal(); },
+  cfNo(){ $('#confirm').close(); },
+  cfYes(){ $('#confirm').close(); if (S.train.status !== 'running') return; S.train.status = 'cancelled'; render(true); toast('만들기를 멈췄어요.'); },
+  /* 결과 */
+  wfix(b){ const i = +b.dataset.i; const v = b.dataset.v; S.s4.fixed[i] = v === 'relabel' ? '좋음으로 바꿨어요 · 다음 만들기에 반영' : v === 'keep' ? '그대로 둠' : '사진 넣기 대기 중 · 사진과 이름표 화면에서'; render(); },
+  test(b){ runTest(testSamples()[+b.dataset.i]); },
+  toRecipe(){ S.s4.view = 'recipe'; render(true); window.scrollTo({ top:0 }); },
+  backReview(){ S.s4.view = 'review'; S.s4.run = null; render(true); },
+  runGo(){ S.s4.run = { n:0, total:128, done:false }; render(); const h = $('#runh'); h && h.setAttribute('tabindex','-1'); h && h.focus(); setTimeout(tickRun, 150); },
+  runStop(){ S.s4.run.stopped = true; S.s4.run.done = true; render(); toast(`${S.s4.run.n}장에서 검사를 멈췄어요.`); },
+  runAgain(){ S.s4.run = null; render(); }
+};
+function moveIds(ids, label, remove){
+  ids.forEach(id => { S.labels.forEach(l => l.photos = l.photos.filter(x => x !== id)); S.unlabeled = S.unlabeled.filter(x => x !== id); });
+  if (label) label.photos.push(...ids);
+}
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-act]'); if (!t || t.disabled) return;
+  const f = ACT[t.dataset.act]; if (f){ e.preventDefault(); f(t, e); }
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.name === 'task'){ S.task = t.value; $('#createbtn').disabled = false; $('#namehint').textContent = nameHint(); }
+  if (t.name === 'speed') S.train.speed = t.value;
+  if (t.name === 'watch') S.s4.watch = t.value;
+  if (t.id === 'recheck'){ S.s4.recheck = t.checked; }
+  if (t.dataset.chk) S.s4[t.dataset.chk] = t.checked;
+});
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'pname') S.name = t.value;
+  if (t.id === 'thr'){ S.s4.thr = +t.value; $('#thrv').textContent = t.value + '%'; $('#live').innerHTML = liveText(); const rc = $('#recheck'); if (rc) rc.nextElementSibling.innerHTML = `애매한 사진(${Math.max(30, S.s4.thr-20)}~${S.s4.thr}%)은 <b>재검</b>으로 따로 모으기`; }
+});
+document.addEventListener('submit', e => {
+  if (e.target.dataset.form === 'label'){ e.preventDefault(); const v = $('#newlabel').value.trim(); if (!v) return;
+    if (S.labels.some(l => l.name === v)){ toast(`'${v}' 이름표가 이미 있어요.`); return; }
+    S.labels.push({ id:'L' + (S.labels.length + 1) + Date.now() % 1000, name:v, photos:[] }); S.newLabel = false; render(); toast(`'${v}' 이름표를 만들었어요. 사진을 옮겨 넣어 주세요.`); }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && S.selected.size && !document.querySelector('dialog[open]')){ S.selected.clear(); render(); }
+  // 박스 키보드 조작
+  if (S.screen === 'data' && S.task === 'location' && S.det.sel && e.target.closest && e.target.closest('.box,.boxlist')){
+    const id = curDet(); const b = (S.det.boxes[id] || []).find(x => x.id === S.det.sel); if (!b) return;
+    const d = { ArrowLeft:[-2,0], ArrowRight:[2,0], ArrowUp:[0,-2], ArrowDown:[0,2] }[e.key];
+    if (d){ e.preventDefault(); if (e.shiftKey){ b.w = clamp(b.w + d[0], 3, 100 - b.x); b.h = clamp(b.h + d[1], 3, 100 - b.y); } else { b.x = clamp(b.x + d[0], 0, 100 - b.w); b.y = clamp(b.y + d[1], 0, 100 - b.h); } render(); }
+    if (e.key === 'Delete' || e.key === 'Backspace'){ e.preventDefault(); S.det.boxes[id] = S.det.boxes[id].filter(x => x !== b); S.det.sel = null; render(); $('#stage') && toast('박스를 지웠어요.'); }
+  }
+});
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+/* 칸 사이 끌어 옮기기 */
+let DRAG = null;
+document.addEventListener('dragstart', e => { const t = e.target.closest && e.target.closest('.thumb[data-id]'); if (!t) return; const id = t.dataset.id; DRAG = S.selected.has(id) ? [...S.selected] : [id]; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); });
+document.addEventListener('dragend', () => { DRAG = null; document.querySelectorAll('.bin.over').forEach(b => b.classList.remove('over')); });
+document.addEventListener('dragover', e => { const b = e.target.closest && e.target.closest('.bin'); if (b && DRAG){ e.preventDefault(); document.querySelectorAll('.bin.over').forEach(x => x !== b && x.classList.remove('over')); b.classList.add('over'); } });
+document.addEventListener('drop', e => {
+  const b = e.target.closest && e.target.closest('.bin');
+  if (b && DRAG){ e.preventDefault(); const key = b.dataset.bin; const ids = DRAG; DRAG = null;
+    if (key === 'unl'){ moveIds(ids, null); S.unlabeled.push(...ids); } else { const l = S.labels.find(x => x.id === key); moveIds(ids, l); toast(`${ids.length}장을 '${l.name}'(으)로 옮겼어요.`); }
+    S.selected.clear(); render(); return; }
+  if (!e.target.closest || !e.target.closest('[data-drop]')) e.preventDefault(); // 바깥에 떨어뜨려도 파일이 열리지 않게
+});
+window.addEventListener('dragover', e => e.preventDefault());
+/* 박스 그리기 */
+function curDet(){ return S.det.list[S.det.cur]; }
+function addBox(r){ const id = curDet(); const b = { id:id + 'n' + Date.now(), t:S.det.cls, ...r }; (S.det.boxes[id] = S.det.boxes[id] || []).push(b); S.det.done[id] = true; S.det.sel = b.id; render(); const el = document.querySelector(`[data-key="bx-${b.id}"]`); if (el) el.focus(); }
+function bindStage(){
+  const st = $('#stage'); if (!st) return; let start = null, draft = null;
+  const pt = e => { const r = st.getBoundingClientRect(); return { x:clamp((e.clientX - r.left)/r.width*100, 0, 100), y:clamp((e.clientY - r.top)/r.height*100, 0, 100) }; };
+  st.addEventListener('pointerdown', e => { if (e.target.closest('.box')) return; start = pt(e); st.setPointerCapture(e.pointerId); draft = document.createElement('div'); draft.className = 'box draft'; $('#layer').appendChild(draft); });
+  st.addEventListener('pointermove', e => { if (!start) return; const p = pt(e); Object.assign(draft.style, { left:Math.min(p.x,start.x)+'%', top:Math.min(p.y,start.y)+'%', width:Math.abs(p.x-start.x)+'%', height:Math.abs(p.y-start.y)+'%' }); });
+  st.addEventListener('pointerup', e => { if (!start) return; const p = pt(e); const r = { x:Math.min(p.x,start.x), y:Math.min(p.y,start.y), w:Math.abs(p.x-start.x), h:Math.abs(p.y-start.y) }; start = null; draft.remove();
+    if (r.w > 2 && r.h > 2) addBox(r); else { S.det.sel = null; render(); } });
+}
+/* 테마 */
+function applyTheme(){
+  const root = document.documentElement; if (S.theme === 'auto') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', S.theme);
+  const lbl = { auto:'자동', light:'밝게', dark:'어둡게' }[S.theme];
+  const ico = S.theme === 'dark' ? '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" fill="currentColor"/>' : S.theme === 'light' ? '<circle cx="12" cy="12" r="4.5" fill="currentColor"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' : '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>';
+  const b = $('#themebtn'); b.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">${ico}</svg>`; b.setAttribute('aria-label', `화면 밝기: ${lbl} (누르면 바뀜)`); b.title = `화면 밝기: ${lbl}`;
+  try { localStorage.setItem('mv-mock-theme', S.theme); } catch (_) {}
+}
+try { const t = localStorage.getItem('mv-mock-theme'); if (t) S.theme = t; } catch (_) {}
+applyTheme();
+render();
+</script>
+</body>
+</html>

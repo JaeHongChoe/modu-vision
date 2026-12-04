@@ -1,0 +1,44 @@
+/* ===== 로그인 · 사용자 관리 ===== */
+.login-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: var(--s-5) var(--s-4);
+}
+.login-card {
+  width: min(100%, 400px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-weight: 700;
+}
+.login-card .btn {
+  width: 100%;
+}
+.team-add {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.team-add-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: var(--s-3);
+  align-items: end;
+}
+.team-account .input.sm {
+  width: 160px;
+  min-height: 32px;
+  padding: var(--s-1) var(--s-2);
+  font-size: var(--fs-sm);
+}
+@media (max-width: 720px) {
+  .team-add-fields {
+    grid-template-columns: 1fr;
+  }
+}

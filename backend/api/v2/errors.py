@@ -1,0 +1,82 @@
+"""Error shape of /api/v2: every failure is ``{"code": str, "message": str}`` with a meaningful HTTP status."""
+from __future__ import annotations
+
+from typing import Any, Optional
+
+from fastapi import HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+PREFIX = "/api/v2/"
+
+# Default code for a status when the old engine raised an HTTPException without a code of its own.
+_STATUS_CODES = {400: "invalid_request", 401: "unauthorized", 403: "forbidden", 404: "not_found",
+                 409: "conflict", 413: "too_large", 422: "invalid_data", 423: "project_locked",
+                 501: "not_available", 502: "engine_error", 503: "unavailable"}
+
+
+class ApiV2Error(Exception):
+    def __init__(self, status: int, code: str, message: str, *, details=None):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+        self.details = details
+
+
+def not_found(what: str = "요청한 항목") -> ApiV2Error:
+    return ApiV2Error(404, "not_found", f"{what}을(를) 이 프로젝트에서 찾을 수 없습니다.")
+
+
+def not_available(task: str) -> ApiV2Error:
+    return ApiV2Error(501, "not_available", f"{task} 프로젝트의 이 기능은 아직 제공되지 않습니다. 지금은 분류 프로젝트만 사진·학습·결과를 지원합니다.")
+
+
+def _message(detail: Any) -> str:
+    if isinstance(detail, str):
+        return detail
+    if isinstance(detail, dict):
+        for key in ("message", "detail", "details", "message_en"):
+            if isinstance(detail.get(key), str):
+                return detail[key]
+    return "요청을 처리하지 못했습니다."
+
+
+def from_http(exc: HTTPException, code: Optional[str] = None) -> ApiV2Error:
+    """Translate an HTTPException raised by an old route/engine function into the v2 shape (status kept)."""
+    status = exc.status_code if exc.status_code >= 400 else 500
+    return ApiV2Error(status, code or _STATUS_CODES.get(status, "error"), _message(exc.detail))
+
+
+def _is_v2(request: Request) -> bool:
+    return request.url.path.startswith(PREFIX) or request.url.path == PREFIX.rstrip("/")
+
+
+def install_error_handlers(app) -> None:
+    """ApiV2Error anywhere, plus request validation and HTTPException on /api/v2 paths only; other paths keep
+    FastAPI's default bodies, so the old routes answer exactly as before."""
+    from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+
+    @app.exception_handler(ApiV2Error)
+    async def _v2_error(request: Request, exc: ApiV2Error):
+        body = {"code": exc.code, "message": exc.message}
+        if exc.details is not None:
+            body["details"] = exc.details
+        return JSONResponse(body, status_code=exc.status)
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation(request: Request, exc: RequestValidationError):
+        if not _is_v2(request):
+            return await request_validation_exception_handler(request, exc)
+        first = (exc.errors() or [{}])[0]
+        where = ".".join(str(part) for part in first.get("loc", ()) if part != "body")
+        return JSONResponse({"code": "invalid_request", "message": f"{where}: {first.get('msg', '잘못된 요청')}"},
+                            status_code=422)
+
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http(request: Request, exc: StarletteHTTPException):
+        if not _is_v2(request):
+            return await http_exception_handler(request, exc)
+        error = from_http(exc) if isinstance(exc, HTTPException) else ApiV2Error(
+            exc.status_code, _STATUS_CODES.get(exc.status_code, "error"), _message(exc.detail))
+        return JSONResponse({"code": error.code, "message": error.message}, status_code=error.status)

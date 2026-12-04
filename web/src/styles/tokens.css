@@ -1,0 +1,114 @@
+/* ===== 색·글꼴·간격 토큰 ===== */
+:root {
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-2: #f1f2f5;
+  --line: #e2e4e9;
+  --line-strong: #c5c9d1;
+  --text: #15181e;
+  --text-2: #444a55;
+  --text-3: #626976;
+  --accent: #1d5fd0;
+  --accent-hover: #1a52b4;
+  --accent-soft: #e8f0fc;
+  --on-accent: #ffffff;
+  --pass: #16794a;
+  --pass-bg: #e5f4ec;
+  --fail: #b42318;
+  --fail-bg: #fce8e6;
+  --review: #8f5a07;
+  --review-bg: #fdf1d9;
+  --on-status: #ffffff;
+  --focus: #1d5fd0;
+  --scrim: rgba(21, 24, 30, 0.4);
+  --shadow: 0 1px 2px rgba(21, 24, 30, 0.05);
+  --font:
+    'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', '맑은 고딕', 'Noto Sans KR',
+    'Noto Sans CJK KR', 'Nanum Gothic', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: ui-monospace, 'SF Mono', 'D2Coding', Menlo, Consolas, monospace;
+  --r: 8px;
+  --r-sm: 6px;
+  --gap: 24px;
+  /* 간격 척도 (4px 단위). 새 규칙은 이 값만 쓴다. */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+  /* 글자 척도: 본문 15, 보조 13, 작은 글자 12, 단추·입력 14, 소제목 18, 제목 26, 요약 숫자 22·44 */
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-ui: 14px;
+  --fs-md: 15px;
+  --fs-lg: 18px;
+  --fs-num: 22px;
+  --fs-xl: 26px;
+  --fs-hero: 44px;
+  --fs-display: 28px;
+  --header-h: 65px;
+  /* 사진 위에 얹는 표시와 어두운 뷰어 바탕 (밝게·어둡게 공통) */
+  --on-photo: #ffffff;
+  --stage: #0c0e11;
+  --stage-text: #e6e8eb;
+  /* 겹쳐 보기의 선 색 (놓침·잘못·맞음·예측). 색만으로 구분하지 않고 선 모양도 다르게 쓴다. */
+  --mark-blue: #3b82f6;
+  --mark-amber: #f5a524;
+  --mark-red: #e5484d;
+  --mark-teal: #14b8a6;
+  --fail-solid: #a21d24;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #101216;
+    --surface: #181b20;
+    --surface-2: #1f2328;
+    --line: #2b3038;
+    --line-strong: #414853;
+    --text: #eceef2;
+    --text-2: #b9bec8;
+    --text-3: #939aa7;
+    --accent: #5b9bff;
+    --accent-hover: #7bb0ff;
+    --accent-soft: #17263f;
+    --on-accent: #07101f;
+    --pass: #4cc38a;
+    --pass-bg: #12301f;
+    --fail: #f2766b;
+    --fail-bg: #3a1a17;
+    --review: #e8b24a;
+    --review-bg: #352a0f;
+    --on-status: #101216;
+    --focus: #7bb0ff;
+    --scrim: rgba(0, 0, 0, 0.6);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+    color-scheme: dark;
+  }
+}
+:root[data-theme='dark'] {
+  --bg: #101216;
+  --surface: #181b20;
+  --surface-2: #1f2328;
+  --line: #2b3038;
+  --line-strong: #414853;
+  --text: #eceef2;
+  --text-2: #b9bec8;
+  --text-3: #939aa7;
+  --accent: #5b9bff;
+  --accent-hover: #7bb0ff;
+  --accent-soft: #17263f;
+  --on-accent: #07101f;
+  --pass: #4cc38a;
+  --pass-bg: #12301f;
+  --fail: #f2766b;
+  --fail-bg: #3a1a17;
+  --review: #e8b24a;
+  --review-bg: #352a0f;
+  --on-status: #101216;
+  --focus: #7bb0ff;
+  --scrim: rgba(0, 0, 0, 0.6);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  color-scheme: dark;
+}

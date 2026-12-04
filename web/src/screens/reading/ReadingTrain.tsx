@@ -1,0 +1,399 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  ApiError,
+  useCreateReader,
+  useMarkStep,
+  useReaderCatalogue,
+  useReaders,
+  useReadingPhotos,
+  type Project,
+  type ReaderRecord,
+} from '../../api';
+import { Button } from '../../components/Button';
+import { Card } from '../../components/Card';
+import { Fold } from '../../components/Fold';
+import { PageHeading } from '../../components/PageHeading';
+import { Segmented } from '../../components/Segmented';
+import { LoadingBlock } from '../../components/StateMessage';
+import { WarningBox } from '../../components/Warning';
+import { cleanRule, draftProblems, sortReadingOrder } from '../../domain/reading';
+import { common } from '../../messages';
+import { reading as M } from '../../messages.reading';
+import { usePageTitle } from '../../usePageTitle';
+import { ReaderTools } from './ReaderTools';
+import { ruleSummary } from './RuleEditor';
+import { useDraft } from './useDraft';
+
+const T = M.train;
+
+/** 3. 만들기 (문자 읽기): 읽는 방식과 정답을 정하고 리더를 만든다. 아래에 리더 목록, 추가 학습, 비교. */
+export function ReadingTrain({ project }: { project: Project }) {
+  const navigate = useNavigate();
+  usePageTitle(T.title, project.name);
+  const photos = useReadingPhotos(project.id);
+  const readers = useReaders(project.id);
+  const catalogue = useReaderCatalogue(project.id);
+  const create = useCreateReader(project.id);
+  const markStep = useMarkStep(project.id);
+  const [draft, update] = useDraft(project.id);
+  const [source, setSource] = useState<'direct' | 'transcripts'>('direct');
+  const [transcriptModel, setTranscriptModel] = useState('');
+  const [created, setCreated] = useState<ReaderRecord | null>(null);
+
+  useEffect(() => {
+    if (!project.reached.includes('train')) markStep.mutate('train');
+  }, [project.reached, markStep]);
+
+  const list = photos.data ?? [];
+  const reference = list.find((p) => p.id === draft.referencePhotoId) ?? null;
+  const regions = useMemo(() => sortReadingOrder(draft.regions), [draft.regions]);
+  const choice = catalogue.data?.models.find((m) => m.id === 'korean_PP-OCRv5_mobile_rec');
+  const engineMissing = catalogue.data
+    ? !catalogue.data.models.some((m) => m.engineAvailable)
+    : false;
+  const detectors = {
+    mobile: catalogue.data?.models.some((m) => m.detectors.mobile) ?? true,
+    server: catalogue.data?.models.some((m) => m.detectors.server) ?? true,
+  };
+  const transcriptChoices = readers.data?.items ?? [];
+  const useTranscripts = source === 'transcripts' && transcriptModel !== '';
+  const problems = draftProblems(
+    { ...draft, regions },
+    reference ? { width: reference.width, height: reference.height } : null,
+    { transcriptModelId: useTranscripts ? transcriptModel : null },
+  );
+  const error = create.error instanceof ApiError ? create.error : null;
+
+  const submit = () => {
+    if (!draft.referencePhotoId) return;
+    create.mutate(
+      {
+        referencePhotoId: draft.referencePhotoId,
+        detector: draft.detector,
+        recognizer: draft.recognizer,
+        enhanced: draft.enhanced,
+        automatic: draft.automatic,
+        regions: regions.map((r) => ({
+          box: draft.automatic ? null : r.box,
+          rule: cleanRule(r.rule),
+        })),
+        ...(useTranscripts
+          ? { transcriptModelId: transcriptModel }
+          : {
+              calibration: draft.calibration.map((c) => ({ photoId: c.photoId, texts: c.texts })),
+            }),
+      },
+      { onSuccess: (r) => setCreated(r) },
+    );
+  };
+
+  const setAnswer = (photoId: string, region: number, value: string) =>
+    update((d) => ({
+      ...d,
+      calibration: d.calibration.map((c) =>
+        c.photoId === photoId
+          ? {
+              ...c,
+              texts: Array.from({ length: regions.length }, (_, i) =>
+                i === region ? value : (c.texts[i] ?? ''),
+              ),
+            }
+          : c,
+      ),
+    }));
+  const addPhoto = (photoId: string) =>
+    update((d) =>
+      d.calibration.some((c) => c.photoId === photoId)
+        ? d
+        : { ...d, calibration: [...d.calibration, { photoId, texts: regions.map(() => '') }] },
+    );
+
+  if (photos.isPending) return <LoadingBlock text={common.loading} />;
+  if (regions.length === 0 || !reference)
+    return (
+      <section className="screen">
+        <PageHeading>{T.title}</PageHeading>
+        <p className="lead">{T.noDraft}</p>
+        <div>
+          <Button variant="primary" onClick={() => navigate(`/p/${project.id}/data`)}>
+            {T.toData}
+          </Button>
+        </div>
+        <ReaderTools project={project} />
+      </section>
+    );
+
+  return (
+    <section className="screen s3 reading-train">
+      <div>
+        <p className="eyebrow">{project.name}</p>
+        <PageHeading>{T.title}</PageHeading>
+        <p className="lead">{T.lead}</p>
+      </div>
+
+      <Card pad className="stack">
+        <h2 className="h3">{T.summary}</h2>
+        <ol className="small keylist">
+          {regions.map((r, i) => (
+            <li key={r.id}>
+              {M.data.regionLabel(i + 1)}: {ruleSummary(r.rule)}
+              {r.box && !draft.automatic && (
+                <span className="muted mono"> · {r.box.join(', ')}</span>
+              )}
+            </li>
+          ))}
+        </ol>
+        <p className="small muted">
+          {M.data.sizeNote(reference.width, reference.height)} · {reference.name}
+        </p>
+        <div>
+          <Button size="sm" onClick={() => navigate(`/p/${project.id}/data`)}>
+            {T.toData}
+          </Button>
+        </div>
+      </Card>
+
+      <Card pad className="stack">
+        <h2 className="h3">{T.optionsTitle}</h2>
+        {catalogue.isPending && <p className="muted">{T.engineChecking}</p>}
+        {engineMissing && (
+          <div role="alert">
+            <WarningBox tone="warn" title={M.train.createFailed} body={T.engineMissing} />
+          </div>
+        )}
+        <div className="field">
+          <span id="det-label">{T.detector}</span>
+          <Segmented
+            label={T.detector}
+            value={draft.detector}
+            options={[
+              {
+                value: 'mobile',
+                label: `${T.mobile}${detectors.mobile ? '' : ` · ${T.unavailable}`}`,
+              },
+              {
+                value: 'server',
+                label: `${T.server}${detectors.server ? '' : ` · ${T.unavailable}`}`,
+              },
+            ]}
+            onChange={(v) => update({ detector: v })}
+          />
+        </div>
+        <div className="field">
+          <span id="rec-label">{T.recognizer}</span>
+          <Segmented
+            label={T.recognizer}
+            value={draft.recognizer}
+            options={[
+              { value: 'mobile', label: T.mobile },
+              { value: 'server', label: T.server },
+            ]}
+            onChange={(v) => update({ recognizer: v })}
+          />
+          <span className="hint">
+            {draft.recognizer === 'mobile' ? T.mobileNote : T.serverNote}
+          </span>
+          {choice && !choice.trainable && draft.recognizer === 'mobile' && (
+            <span className="hint">{M.train.tune.unsupported}</span>
+          )}
+        </div>
+        <Fold summary={T.detailTitle} open={draft.automatic || !draft.enhanced}>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={draft.enhanced}
+              onChange={(e) => update({ enhanced: e.target.checked })}
+            />
+            {T.enhanced}
+          </label>
+          <p className="small muted">{T.enhancedNote}</p>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={draft.automatic}
+              onChange={(e) => update({ automatic: e.target.checked })}
+            />
+            {T.automatic}
+          </label>
+          <p className="small muted">{T.automaticNote}</p>
+        </Fold>
+      </Card>
+
+      <Card pad className="stack">
+        <h2 className="h3">{T.calibrationTitle}</h2>
+        <p className="small">{T.calibrationLead}</p>
+        <Segmented
+          label={T.sourceGroup}
+          value={source}
+          options={[
+            { value: 'direct', label: T.sourceDirect },
+            { value: 'transcripts', label: T.sourceTranscripts },
+          ]}
+          onChange={setSource}
+        />
+        {source === 'transcripts' ? (
+          <div className="stack">
+            {transcriptChoices.length === 0 ? (
+              <p className="muted">{T.transcriptNone}</p>
+            ) : (
+              <div className="field">
+                <label htmlFor="transcript-model">{T.transcriptModel}</label>
+                <select
+                  id="transcript-model"
+                  className="select"
+                  value={transcriptModel}
+                  onChange={(e) => setTranscriptModel(e.target.value)}
+                >
+                  <option value="">{T.pickReader}</option>
+                  {transcriptChoices.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {M.train.readers.id(m.id.slice(-6))}
+                    </option>
+                  ))}
+                </select>
+                <span className="hint">{T.transcriptNote}</span>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="stack">
+            <p className="small muted">{T.answerHint}</p>
+            <p className="small">{T.answers(draft.calibration.length)}</p>
+            {draft.calibration.map((c) => {
+              const photo = list.find((p) => p.id === c.photoId);
+              return (
+                <div key={c.photoId} className="region-rule">
+                  <div className="row between">
+                    <span className="mono">{photo?.name ?? c.photoId}</span>
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        update((d) => ({
+                          ...d,
+                          calibration: d.calibration.filter((x) => x.photoId !== c.photoId),
+                        }))
+                      }
+                    >
+                      {T.removeAnswer}
+                    </Button>
+                  </div>
+                  <div className="grid-fields">
+                    {regions.map((_, i) => (
+                      <label key={i} className="field">
+                        <span className="sr">{T.answerFor(photo?.name ?? c.photoId, i + 1)}</span>
+                        <span className="small">{M.data.regionLabel(i + 1)}</span>
+                        <input
+                          className="input mono"
+                          maxLength={256}
+                          aria-label={T.answerFor(photo?.name ?? c.photoId, i + 1)}
+                          value={c.texts[i] ?? ''}
+                          onChange={(e) => setAnswer(c.photoId, i, e.target.value)}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+            <div className="field">
+              <label htmlFor="add-answer">{T.addPhotos}</label>
+              <select
+                id="add-answer"
+                className="select"
+                value=""
+                onChange={(e) => e.target.value && addPhoto(e.target.value)}
+              >
+                <option value="">{T.pickPhoto}</option>
+                {list
+                  .filter((p) => !draft.calibration.some((c) => c.photoId === p.id))
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          </div>
+        )}
+      </Card>
+
+      {create.isError && (
+        <div role="alert">
+          <WarningBox tone="warn" title={T.createFailed} body={error?.message ?? T.createFailed} />
+        </div>
+      )}
+
+      {created && (
+        <CreatedReader record={created} onNext={() => navigate(`/p/${project.id}/result`)} />
+      )}
+
+      <div className="footbar">
+        <span className="why" role="status">
+          {problems.length > 0 ? problems.map((p) => T.problems[p]).join(' ') : T.createdLead}
+        </span>
+        <Button
+          variant="primary"
+          size="big"
+          disabled={problems.length > 0 || engineMissing || create.isPending}
+          aria-busy={create.isPending}
+          onClick={submit}
+        >
+          {create.isPending ? T.creating : T.create}
+        </Button>
+      </div>
+
+      <ReaderTools project={project} />
+    </section>
+  );
+}
+
+function CreatedReader({ record, onNext }: { record: ReaderRecord; onNext: () => void }) {
+  const C = T.calibration;
+  const allOff = record.regions.every((r) => r.threshold === null);
+  return (
+    <Card pad className="stack" aria-labelledby="created-title">
+      <h2 id="created-title" className="h3">
+        {T.createdTitle}
+      </h2>
+      <p>{T.createdLead}</p>
+      <h3 className="h4">{C.title}</h3>
+      <div className="table-scroll">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th scope="col">{C.region}</th>
+              <th scope="col">{C.threshold}</th>
+              <th scope="col">{C.fit}</th>
+              <th scope="col">{C.audit}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {record.regions.map((r, i) => {
+              const c = record.calibration?.[i];
+              return (
+                <tr key={i}>
+                  <th scope="row">{M.data.regionLabel(i + 1)}</th>
+                  <td>{r.threshold === null ? <b>{C.off}</b> : C.on(r.threshold)}</td>
+                  <td>{c?.fit ?? '–'}</td>
+                  <td>
+                    {c ? C.auditResult(c.auditPassed, c.requiredAuditPasses, c.auditWrong) : '–'}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {record.regions.some((r) => r.threshold === null) && (
+        <p role="status">{allOff ? C.allOff : C.offWhy}</p>
+      )}
+      <p className="small muted">{C.note}</p>
+      <div>
+        <Button variant="primary" onClick={onNext}>
+          {T.toResult}
+        </Button>
+      </div>
+    </Card>
+  );
+}

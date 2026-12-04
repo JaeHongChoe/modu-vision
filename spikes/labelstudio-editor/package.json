@@ -1,0 +1,22 @@
+{
+  "name": "modu-vision-labelstudio-spike",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "prepare-editor": "bash prepare-editor.sh",
+    "verify": "node verify.mjs"
+  },
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@thi.ng/rle-pack": "3.1.117",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "playwright": "1.65.1",
+    "vite": "8.4.0"
+  }
+}

@@ -1,0 +1,390 @@
+/* ===== 사진 편집기: 박스 색·겹선, 사진 띠, 키표, 저장 상태 =====
+   상호작용 검토(docs/reviews/ux-interaction-opus.md) 문제 2·3·5·6·8에 따른 규칙. data.css·site.css의 옛 박스 규칙을
+   이 파일이 덮는다(나중에 불러온다). */
+
+/* 박스: 종류별 색(--box-c, 테마와 상관없음) + 겹선 테두리
+   바깥 1 px 검정(60%) + 2 px 종류 색 + 안쪽 1 px 흰색(70%). 중간 회색 사진(#9a9a9a) 위에서 바깥 검정의 대비는 3.8:1
+   (50%이면 3.00으로 기준선에 걸린다). 선택한 박스만 채움 22%. */
+.box {
+  --box-c: var(--accent);
+  --box-ink: var(--on-photo);
+  --box-halo: rgba(0, 0, 0, 0.6);
+  border: 2px solid var(--box-c);
+  background: transparent;
+  outline: none;
+  border-radius: 1px;
+  box-shadow:
+    0 0 0 1px var(--box-halo),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.7);
+}
+.box.sel {
+  border-color: var(--box-c);
+  outline: none;
+  background: color-mix(in srgb, var(--box-c) 22%, transparent);
+  box-shadow:
+    0 0 0 1px var(--box-halo),
+    0 0 0 3px rgba(255, 255, 255, 0.9),
+    0 0 0 4px var(--box-halo),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.7);
+}
+.box:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 5px;
+}
+.stage.boxes-hidden .layer > .box {
+  visibility: hidden;
+}
+
+/* 이름표: 박스 바깥 위쪽. 사진 위쪽 끝에 닿으면(label-in) 안쪽으로 넣는다. 작은 결함을 가리지 않는다. */
+.box .bl {
+  position: absolute;
+  left: -2px;
+  top: auto;
+  bottom: calc(100% + 3px);
+  background: var(--box-c);
+  color: var(--box-ink);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 16px;
+  padding: 1px var(--s-2);
+  border: 0;
+  border-radius: 3px;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 0 0 1px var(--box-halo);
+}
+.box.label-in .bl {
+  bottom: auto;
+  top: 0;
+  left: 0;
+  border-radius: 0 0 3px 0;
+}
+.box.rotated .bl {
+  transform-origin: left bottom;
+}
+.box.rotated.label-in .bl {
+  transform-origin: left top;
+}
+.box.draft {
+  border-style: dashed;
+}
+
+/* 사전 박스: 같은 종류 색의 점선. 이름표에 "제안"과 확실/애매를 쓴다(애매는 호박색 테두리). */
+.box.proposal {
+  border-style: dashed;
+  border-width: 2px;
+  border-color: var(--box-c);
+  background: transparent;
+}
+.box.proposal.ambiguous {
+  border-color: var(--box-c);
+}
+.box.proposal .bl {
+  border: 0;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--box-c);
+}
+.box.proposal.ambiguous .bl {
+  box-shadow:
+    0 0 0 1px var(--box-c),
+    0 0 0 3px var(--review);
+}
+.box.proposal.sel {
+  background: color-mix(in srgb, var(--box-c) 12%, transparent);
+  border-color: var(--box-c);
+  outline: none;
+}
+.box.proposal.editing {
+  border-style: solid;
+}
+
+/* 크기 손잡이: 네 모서리 모두 같은 모양. 보이는 10 px, 누르는 영역 24 px(가상 테두리) */
+.corner-handle,
+.corner-handle.resize-handle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background: var(--box-c);
+  border: 1px solid var(--on-photo);
+  box-shadow: 0 0 0 1px var(--box-halo);
+  border-radius: 1px;
+}
+.corner-handle::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+.corner-handle.nw {
+  left: -6px;
+  top: -6px;
+  right: auto;
+  bottom: auto;
+  cursor: nwse-resize;
+}
+.corner-handle.ne {
+  right: -6px;
+  top: -6px;
+  left: auto;
+  bottom: auto;
+  cursor: nesw-resize;
+}
+.corner-handle.sw {
+  left: -6px;
+  bottom: -6px;
+  right: auto;
+  top: auto;
+  cursor: nesw-resize;
+}
+.corner-handle.se {
+  right: -6px;
+  bottom: -6px;
+  left: auto;
+  top: auto;
+  cursor: nwse-resize;
+}
+.rotate-handle,
+.rotate-handle::after {
+  background: var(--box-c);
+}
+.angle-badge {
+  position: absolute;
+  left: calc(50% + 12px);
+  top: -30px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 16px;
+  padding: 0 var(--s-1);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--line-strong);
+  white-space: nowrap;
+  pointer-events: none;
+  transform: rotate(calc(-1 * var(--box-angle, 0deg)));
+  transform-origin: left center;
+}
+
+/* 종류 칩·박스 목록의 색 점 */
+.class-chip i,
+.boxlist .dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  display: inline-block;
+  flex: none;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+.boxlist li > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.boxlist-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-1) var(--s-2);
+}
+.boxlist-head .flabel {
+  white-space: nowrap;
+  margin: 0;
+}
+.boxlist-head .row {
+  flex-wrap: nowrap;
+  gap: var(--s-1);
+}
+
+/* 회전 박스 각도 단추: 네 개가 한 줄에 (+15°가 줄바꿈되지 않게) */
+.angle-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-1);
+}
+.angle-steps .btn {
+  white-space: nowrap;
+  padding-inline: var(--s-1);
+  justify-content: center;
+}
+
+/* 저장 상태 한 줄: 높이가 고정이라 상태가 바뀌어도 편집기가 움직이지 않는다 */
+.save-line {
+  min-height: 2.6em;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.save-line.error {
+  font-size: var(--fs-sm);
+  color: var(--fail);
+  flex-wrap: wrap;
+}
+
+/* 키표 */
+.keytable {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: var(--fs-sm);
+}
+.keytable th,
+.keytable td {
+  text-align: left;
+  vertical-align: top;
+  padding: var(--s-1) 0;
+  border-bottom: 1px solid var(--line);
+}
+.keytable th {
+  font-weight: 400;
+  padding-right: var(--s-3);
+  white-space: nowrap;
+}
+.keytable td {
+  color: var(--text-2);
+}
+.keytable kbd,
+.detside .btn kbd,
+.navrow .btn kbd {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  padding: 0 4px;
+  background: var(--surface);
+  color: var(--text-2);
+}
+.navrow .btn kbd,
+.detside .btn kbd {
+  margin-left: var(--s-1);
+}
+
+/* 사진 띠: 높이가 고정된 칸에 보이는 부분만 그린다 (EditorStrip) */
+.det-strip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.strip-tools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.strip-tools p {
+  margin: 0;
+}
+.strip-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+}
+.strip-filter .chip {
+  flex: 1 1 auto;
+  min-height: 30px;
+  padding: 0 var(--s-2);
+  font-size: var(--fs-sm);
+}
+.strip-jump {
+  display: flex;
+  gap: var(--s-1);
+}
+.strip-jump .input {
+  min-width: 0;
+  width: 100%;
+  padding-inline: var(--s-2);
+}
+.strip {
+  --strip-axis: y;
+  display: block;
+  position: relative;
+  max-height: 560px;
+  overflow: auto;
+  padding: 0;
+}
+.strip-track {
+  position: relative;
+  width: 100%;
+}
+.strip-slot {
+  position: absolute;
+}
+.strip-slot .thumb {
+  width: 100%;
+  height: 100%;
+}
+
+/* 넓은 화면: 종류 칩은 측면에만 */
+.det-toolbar {
+  display: none;
+}
+.det-main {
+  min-width: 0;
+}
+
+@media (max-width: 1060px) {
+  /* 좁은 화면: 종류 선택만 사진 위에 두고 나머지 편집 막대는 사진 아래로.
+     종류 줄은 고정하지 않는다: 고정하면 스크롤할 때 사진 위를 덮는다. */
+  .det .detside {
+    order: 0;
+    position: static;
+  }
+  .det-toolbar {
+    display: block;
+    padding: var(--s-2) 0;
+    margin-bottom: var(--s-2);
+  }
+  .det-toolbar .chips {
+    margin: 0;
+  }
+  .det-side-classes > .chips {
+    display: none;
+  }
+}
+@media (max-width: 860px) {
+  /* 사진 띠는 사진 위의 가로 한 줄 */
+  .det {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .strip {
+    --strip-axis: x;
+    height: 72px;
+    max-height: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .strip-track {
+    width: auto;
+  }
+  .strip-tools {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .strip-jump {
+    width: 11rem;
+  }
+}
+
+/* 빈 검출 프로젝트: 박스가 있는 폴더 */
+.drop .labeled-folder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-1);
+}
+
+/* 사전 박스를 만든 뒤의 한 줄: 상태 문장과 '다시 만들기' 접힘. 펼치면 접힘이 줄 아래로 내려간다. */
+.prelabel-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2) var(--s-3);
+}
+.prelabel-bar > p {
+  margin: 0;
+}
+.prelabel-bar > details[open] {
+  flex-basis: 100%;
+}

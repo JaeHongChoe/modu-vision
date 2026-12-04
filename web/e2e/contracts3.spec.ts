@@ -1,0 +1,103 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// 최신 백엔드 계약을 화면이 그대로 읽는지 (가짜 어댑터 record=dense-*의 합성 값).
+// 검출·영역 분할 결과는 10초에 읽혀야 한다: 제목, 믿을 수 있는 것 / 믿기 어려운 것, 다음 할 일 하나.
+
+const h1 = (page: Page) => page.getByRole('heading', { level: 1 });
+const reading = (page: Page) => page.getByTestId('dense-reading');
+const reliable = (page: Page) => page.locator('.dense-col.is-reliable');
+const unreliable = (page: Page) => page.locator('.dense-col.is-unreliable');
+
+test.describe('검출 결과 (실데이터 모양)', () => {
+  test('사진 단위도 낮고 결함 대부분을 놓치고 없는 표시가 많다', async ({ page }) => {
+    await page.goto('/p/sample-detection/result?fake=fast&record=dense-poor');
+    await expect(h1(page)).toHaveText('모델이 검증 사진의 결함 62곳 중 4곳만 찾았습니다');
+    await expect(reliable(page)).toContainText('없음');
+    await expect(unreliable(page)).toContainText('검증 불량 사진 19장 중 3장');
+    await expect(unreliable(page)).toContainText('결함 62곳 중 4곳을 찾았습니다');
+    await expect(unreliable(page)).toContainText('결함이 없는 곳 148곳을 결함으로 표시해');
+    await expect(reading(page).locator('.weak-next')).toContainText('이 모델로 검사하지 마십시오');
+    await expect(reading(page)).toContainText('승인된 사전 학습 파일로 시작해 학습했습니다.');
+    await expect(page.locator('.verdict-hero.is-weak')).toBeVisible();
+  });
+
+  test('승인된 사전 학습 파일이 없어 처음부터 학습: 다음 할 일은 관리자에게 설치 요청', async ({
+    page,
+  }) => {
+    await page.goto('/p/sample-detection/result?fake=fast&record=dense-scratch');
+    await expect(h1(page)).toHaveText('모델이 검증 사진의 결함 62곳 중 하나도 찾지 못했습니다');
+    await expect(reading(page)).toContainText(
+      '승인된 사전 학습 파일이 서버에 없어 처음부터 학습했습니다.',
+    );
+    await expect(reading(page).locator('.weak-next')).toContainText(
+      '관리자에게 승인된 사전 학습 파일의 설치를 요청한 뒤 다시 학습하십시오',
+    );
+  });
+
+  test('사전 학습으로 보통 결과: 불량 사진은 믿고 위치는 사람이 확인', async ({ page }) => {
+    await page.goto('/p/sample-detection/result?fake=fast&record=dense-moderate');
+    await expect(h1(page)).toHaveText(
+      '검증 불량 사진 19장 중 16장에서 실제 결함 위치를 찾았습니다',
+    );
+    await expect(reliable(page)).toContainText('검증 불량 사진 19장 중 16장');
+    await expect(unreliable(page)).toContainText('결함 62곳 중 35곳을 찾았습니다');
+    await expect(reading(page).locator('.weak-next')).toContainText(
+      '검사에 쓸 수 있지만 표시된 위치는 사람이 확인해야 합니다',
+    );
+    await expect(page.locator('.verdict-hero.is-weak')).toHaveCount(0);
+  });
+});
+
+test.describe('영역 분할 결과 (실데이터 모양)', () => {
+  test('거의 찾지 못함, 처음부터 학습, 보통', async ({ page }) => {
+    await page.goto('/p/sample-segmentation/result?fake=fast&record=dense-poor');
+    await expect(h1(page)).toHaveText('모델이 검증 사진의 결함 19개 중 1개만 찾았습니다');
+    await expect(unreliable(page)).toContainText('검증 불량 사진 12장 중 1장');
+    await page.goto('/p/sample-segmentation/result?fake=fast&record=dense-scratch');
+    await expect(h1(page)).toHaveText('모델이 검증 사진의 결함 19개 중 하나도 찾지 못했습니다');
+    await expect(reading(page).locator('.weak-next')).toContainText('관리자에게');
+    await page.goto('/p/sample-segmentation/result?fake=fast&record=dense-moderate');
+    await expect(h1(page)).toHaveText('검증 불량 12장 중 10장에서 결함 영역을 찾았습니다');
+    await expect(unreliable(page)).toContainText('결함 19개 중 11개를 찾았습니다');
+  });
+});
+
+async function inspectFromServerFolder(page: Page, project: string, scene: string) {
+  await page.goto(`/p/${project}/result/inspect?fake=fast&record=${scene}`);
+  await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+  await page.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 30_000 });
+  await page
+    .getByRole('button', { name: /확인 시작/ })
+    .first()
+    .click();
+  await expect(page.locator('.review h2')).toBeVisible();
+}
+
+test('위치를 충분히 찾지 못한 모델(서버 사유)이면 한 장씩 확인이 사진 전체를 보라고 한다', async ({
+  page,
+}) => {
+  await inspectFromServerFolder(page, 'sample-detection', 'dense-poor');
+  await expect(page.locator('.whole-photo-note')).toHaveText(
+    '표시된 위치는 믿기 어려우니 사진 전체를 확인하십시오.',
+  );
+  await inspectFromServerFolder(page, 'sample-segmentation', 'dense-scratch');
+  await expect(page.locator('.whole-photo-note')).toBeVisible();
+  // 서버가 위치 부족이라고 하지 않은 모델은 말하지 않는다
+  await inspectFromServerFolder(page, 'sample-detection', 'dense-moderate');
+  await expect(page.locator('.whole-photo-note')).toHaveCount(0);
+});
+
+test('검출·분할 설정: 목표 미검률과 표본 비율이 보이고, 먼저 허용은 서버가 받는 사유에만', async ({
+  page,
+}) => {
+  await page.goto('/p/sample-detection/settings?fake=fast&record=dense-moderate&role=manager');
+  const card = page.getByRole('region', { name: '자동 합격 기준' });
+  await expect(card.getByRole('spinbutton', { name: '목표 미검률 (%)' })).toBeVisible();
+  await expect(card.getByRole('spinbutton', { name: '표본 확인 비율 (%)' })).toBeVisible();
+  // 근거 부족(miss_bound_exceeded)은 검출에서 먼저 허용을 받지 않는다
+  await expect(card.getByRole('button', { name: /먼저 허용/ })).toHaveCount(0);
+  await expect(card).toContainText(
+    '검출·영역 분할은 근거가 모자라다는 이유로 먼저 허용할 수 없습니다',
+  );
+});

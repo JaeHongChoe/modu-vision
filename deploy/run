@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export MODU_GETITUNE_PYTHON="$PWD/.team-engine/bin/python"
+export VISION_AI_PYTHON="$PWD/.team-backend/bin/python"
+data=$(realpath "${MV_DATA:-$HOME/.local/share/modu-team}")
+if [[ -x .team-anomaly/bin/python ]]; then
+    export MODU_ANOMALY_PYTHON="${MODU_ANOMALY_PYTHON:-$PWD/.team-anomaly/bin/python}"
+fi
+if [[ -f $data/weights/resnet18.a1.safetensors ]]; then
+    export MODU_ANOMALY_WEIGHTS="${MODU_ANOMALY_WEIGHTS:-$data/weights/resnet18.a1.safetensors}"
+fi
+if [[ -f $data/weights/ppocr-v5-ko/det.onnx || -f $data/weights/ppocr-v5-ko/server_det.onnx ]]; then
+    export MODU_OCR_WEIGHTS="${MODU_OCR_WEIGHTS:-$data/weights/ppocr-v5-ko}"
+fi
+if [[ -x .team-ocr-train/bin/python ]]; then
+    export MODU_OCR_TRAIN_PYTHON="${MODU_OCR_TRAIN_PYTHON:-$PWD/.team-ocr-train/bin/python}"
+fi
+if [[ -x .team-rfdetr-obb/bin/python ]]; then
+    export MODU_RFDETR_OBB_PYTHON="${MODU_RFDETR_OBB_PYTHON:-$PWD/.team-rfdetr-obb/bin/python}"
+fi
+if [[ -f $data/weights/rfdetr/LibreRFDETRn-obb.pt ]]; then
+    export MODU_RFDETR_OBB_WEIGHTS="${MODU_RFDETR_OBB_WEIGHTS:-$data/weights/rfdetr/LibreRFDETRn-obb.pt}"
+fi
+if [[ -x .team-enhancement/bin/python ]]; then
+    export MODU_ENHANCEMENT_PYTHON="${MODU_ENHANCEMENT_PYTHON:-$PWD/.team-enhancement/bin/python}"
+fi
+if [[ -z ${MODU_REALESRNET_ONNX:-} && -f $data/weights/realesrnet/RealESRNet.onnx &&
+      -s $data/weights/realesrnet/RealESRNet.onnx.sha256 ]]; then
+    read -r digest _ < "$data/weights/realesrnet/RealESRNet.onnx.sha256"
+    export MODU_REALESRNET_ONNX="$data/weights/realesrnet/RealESRNet.onnx"
+    export MODU_REALESRNET_ONNX_SHA256="$digest"
+fi
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$data/cache}"
+exec "$VISION_AI_PYTHON" -m backend.team_server serve --data "$data" --device "${MV_DEVICE:-cpu}" "$@"

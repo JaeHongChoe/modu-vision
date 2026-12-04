@@ -1,0 +1,519 @@
+/**
+ * 서버(/api/v2) 값 → 화면 계약(types.ts) 값. 순수 함수만 둔다 (시험 대상).
+ * 서버에 없는 사실은 만들지 않는다: 문장은 서버가 준 숫자와 이름으로만 짓는다.
+ */
+import { server as M } from '../../messages';
+import { passEvidenceFromOperating, passEvidenceFromPolicy } from '../passEvidence';
+import { UNLABELED } from '../../domain/dataset';
+import type {
+  ClassificationDataset,
+  JudgeResult,
+  Label,
+  Photo,
+  Project,
+  ProjectStatus,
+  ProjectSummary,
+  Results,
+  Speed,
+  Step,
+  TaskKind,
+  TrainingJob,
+  WrongPhoto,
+} from '../types';
+import type {
+  ServerCounts,
+  ServerEvaluation,
+  ServerJob,
+  ServerJobState,
+  ServerJudgment,
+  ServerMistake,
+  ServerPhoto,
+  ServerProject,
+} from './serverTypes';
+
+/* ---------- 아이디 ---------- */
+const JOB_SEP = '~';
+
+/** 화면은 작업 id만 들고 다니므로, 프로젝트 id를 함께 담아 둔다 (화면에는 불투명한 문자열). */
+export const composeJobId = (projectId: string, jobId: string): string =>
+  `${projectId}${JOB_SEP}${jobId}`;
+
+export function splitJobId(id: string): { projectId: string; jobId: string } | null {
+  const i = id.indexOf(JOB_SEP);
+  if (i <= 0 || i === id.length - 1) return null;
+  return { projectId: id.slice(0, i), jobId: id.slice(i + 1) };
+}
+
+/** 이름표 id = 이름 앞에 접두어를 붙인 것 (이름이 칸 이름 'unlabeled'와 겹쳐도 구분된다). */
+const LABEL_PREFIX = 'l:';
+export const labelId = (name: string): string => `${LABEL_PREFIX}${name}`;
+export const labelNameOf = (id: string): string =>
+  id.startsWith(LABEL_PREFIX) ? id.slice(LABEL_PREFIX.length) : id;
+
+/* ---------- 프로젝트 ---------- */
+export function isActive(state: ServerJobState | null | undefined): boolean {
+  return state === 'queued' || state === 'running' || state === 'stopping';
+}
+
+export function projectStatus(p: ServerProject): ProjectStatus {
+  const state = p.latestJob?.state ?? null;
+  if (isActive(state)) return 'training';
+  if (state === 'stopped') return 'cancelled';
+  if (p.latestModelId || state === 'done') return 'trained';
+  return 'draft';
+}
+
+/** 서버는 "지금까지 가 본 단계"를 모른다. 서버가 아는 진행(resume)에서 되돌려 계산한다. */
+export function reachedSteps(resume: ServerProject['resume']): Step[] {
+  if (resume === 'results') return ['start', 'data', 'train', 'result'];
+  if (resume === 'train') return ['start', 'data', 'train'];
+  return ['start', 'data'];
+}
+
+/** 서버는 분류 하나만 안다. 좋음/나쁨인지 종류 분류인지는 프로젝트의 `variant`에 담아 둔다 (비었으면 종류 분류). */
+export function taskKindOf(variant: string | null | undefined): TaskKind {
+  return variant === 'goodbad' ? 'goodbad' : 'kinds';
+}
+
+/**
+ * 서버는 분류·검출·분할 프로젝트에서 사진 쌍 복원 학습도 `latestJob`으로 알린다(작업 번호가 job_enhance_로 시작).
+ * 그것을 검사 모델의 학습으로 읽으면 만들기·여정 머리글이 복원 학습을 모델 학습인 것처럼 보이므로 복원 작업은 뺀다.
+ */
+export function withoutRestorationJob(p: ServerProject, task: TaskKind): ServerProject {
+  return task !== 'enhancement' && p.latestJob?.id.startsWith('job_enhance_')
+    ? { ...p, latestJob: null }
+    : p;
+}
+
+export function projectFromServer(
+  source: ServerProject,
+  task: TaskKind,
+  marked: readonly Step[] = [],
+): Project {
+  const p = withoutRestorationJob(source, task);
+  const reached = new Set<Step>([...reachedSteps(p.resume), ...marked]);
+  const out: Project = {
+    ...(p.access ? { access: p.access } : {}),
+    id: p.id,
+    name: p.name,
+    task,
+    status: projectStatus(p),
+    normalLabel: p.normalLabel ?? null,
+    reached: (['start', 'data', 'train', 'result'] as const).filter((s) => reached.has(s)),
+  };
+  if (p.latestJob) out.jobId = composeJobId(p.id, p.latestJob.id);
+  out.activeModelId = p.activeModelId ?? null;
+  out.latestModelId = p.latestModelId;
+  out.latestSearchId = p.latestSearchId ?? null;
+  out.latestPrelabelJobId = p.latestPrelabelJobId ?? null;
+  if (p.directionEnabled !== undefined && p.directionEnabled !== null)
+    out.directionEnabled = p.directionEnabled;
+  return out;
+}
+
+const RESUME_AT = { photos: 'data', train: 'train', results: 'result' } as const;
+
+function monthDay(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : M.monthDay(d.getMonth() + 1, d.getDate());
+}
+
+export function summaryFromServer(
+  source: ServerProject,
+  task: TaskKind,
+  cover: Photo | null,
+): ProjectSummary {
+  const p = withoutRestorationJob(source, task);
+  const status = projectStatus(p);
+  const day = monthDay(p.createdAt);
+  const made = day ? M.madeOn(day) : '';
+  let statusText: string;
+  let badge: ProjectSummary['badge'];
+  if (status === 'training') {
+    statusText = M.status.training(made);
+    badge = { tone: 'plain', text: M.status.trainingBadge };
+  } else if (status === 'trained') {
+    statusText = M.status.trained(made);
+    badge = { tone: 'plain', text: M.status.trainedBadge };
+  } else if (status === 'cancelled') {
+    statusText = M.status.cancelled(made);
+    badge = { tone: 'plain', text: M.status.resumeBadge };
+  } else {
+    statusText =
+      p.photoCount > 0 ? M.status.arranging(p.photoCount, made) : M.status.noPhotos(made);
+    badge = { tone: 'plain', text: M.status.resumeBadge };
+  }
+  return {
+    ...(p.access ? { access: p.access } : {}),
+    id: p.id,
+    name: p.name,
+    task,
+    statusText,
+    ...(p.createdBy ? { createdBy: p.createdBy } : {}),
+    ...(p.latestJob?.createdBy ? { latestTrainingBy: p.latestJob.createdBy } : {}),
+    badge,
+    resumeAt: RESUME_AT[p.resume],
+    cover,
+    ...(p.sample ? { sample: true } : {}),
+  };
+}
+
+/* ---------- 사진과 이름표 ---------- */
+/** 서버 썸네일은 ?size=32~1024를 받는다. 크게 보기는 가장 큰 썸네일을 쓴다 (분류 사진에는 원본 경로가 없다). */
+export function previewUrl(thumbnailUrl: string): string {
+  if (!thumbnailUrl.includes('/thumbnail')) return thumbnailUrl;
+  return `${thumbnailUrl}${thumbnailUrl.includes('?') ? '&' : '?'}size=1024`;
+}
+
+export function photoFromServer(p: ServerPhoto, url: string): Photo {
+  const out: Photo = { id: p.id, file: p.name, url, preview: p.previewUrl ?? previewUrl(url) };
+  if (p.duplicateOf) out.duplicateOf = p.duplicateOf;
+  return out;
+}
+
+/**
+ * 받아 둔 사진과 counts로 이름표 칸 데이터를 만든다. 이름표 순서는 counts.labels의 순서.
+ * 칸마다 서버가 센 전체 수(count)를 함께 둔다. 받아 둔 사진은 그 앞쪽 일부일 수 있다.
+ */
+export function datasetFromServer(
+  photos: readonly ServerPhoto[],
+  counts: ServerCounts,
+  urlOf: (p: ServerPhoto) => string,
+  duplicateCount?: number,
+): ClassificationDataset {
+  const byId: Record<string, Photo> = {};
+  const byLabel = new Map<string, string[]>();
+  for (const name of Object.keys(counts.labels)) byLabel.set(name, []);
+  const unlabeled: string[] = [];
+  for (const p of photos) {
+    byId[p.id] = photoFromServer(p, urlOf(p));
+    if (p.label === null) unlabeled.push(p.id);
+    else {
+      const list = byLabel.get(p.label) ?? [];
+      list.push(p.id);
+      byLabel.set(p.label, list);
+    }
+  }
+  const labels: Label[] = [...byLabel].map(([name, photoIds]) => ({
+    id: labelId(name),
+    name,
+    photoIds,
+    count: Math.max(counts.labels[name] ?? 0, photoIds.length),
+  }));
+  return {
+    kind: 'classification',
+    photos: byId,
+    labels,
+    unlabeled,
+    unlabeledCount: Math.max(counts.unlabeled, unlabeled.length),
+    ...(duplicateCount === undefined ? {} : { duplicateCount }),
+  };
+}
+
+export { UNLABELED };
+
+/* ---------- 만들기 ---------- */
+export const SERVER_SPEED: Partial<Record<Speed, 'fast' | 'precise'>> = {
+  빠르게: 'fast',
+  꼼꼼하게: 'precise',
+};
+
+export interface SplitCounts {
+  train: number;
+  validation: number;
+}
+
+export function splitCountsOf(c: ServerCounts | Pick<ServerCounts, 'train' | 'val'>): SplitCounts {
+  return { train: c.train, validation: c.val + ('test' in c ? c.test : 0) };
+}
+
+/**
+ * 서버가 멈춘 것을 확인했는가: `stopped`이고, 중지 영수증이 있으면 작업자 종료와 장치 예약 반환이 모두 참.
+ * 영수증이 없는 이전 서버는 `stopped`를 그대로 믿는다. 확인 전에는 화면이 "중지하는 중"을 유지한다.
+ */
+export function stopConfirmed(j: Pick<ServerJob, 'state' | 'cancel'>): boolean {
+  if (j.state !== 'stopped') return false;
+  if (!j.cancel) return true;
+  return j.cancel.exitConfirmed && j.cancel.reservationReleased;
+}
+
+/**
+ * 서버 작업 → 화면의 만들기 작업.
+ * - 멈추기: 서버가 멈춘 것을 확인하기 전까지는 `stopping`. `cancelled`는 서버가 `stopped`라고 한 뒤에만 나온다.
+ * - 단계와 지난 시간은 서버의 `stage`·`elapsedSeconds`. 서버가 모르는 값(남은 시간)은 만들지 않는다.
+ */
+export function trainingJobFromServer(
+  j: ServerJob,
+  split: SplitCounts = { train: 0, validation: 0 },
+): TrainingJob {
+  const epochs = j.epochs && j.epochs > 0 ? j.epochs : 0;
+  const epoch = Math.max(0, j.epoch ?? 0);
+  const status: TrainingJob['status'] =
+    j.state === 'done'
+      ? 'done'
+      : j.state === 'failed'
+        ? 'failed'
+        : j.state === 'stopped'
+          ? stopConfirmed(j)
+            ? 'cancelled'
+            : 'stopping'
+          : j.state === 'stopping'
+            ? 'stopping'
+            : 'running';
+  const queued = j.state === 'queued';
+  // 서버가 아는 단계만: 대기·시작 준비 → 2번째 칸(장치), 학습 중 → 3번째, 모델 저장 → 4번째. 멈추는 중이면 보던 곳.
+  // 접수 뒤 학습 자료 준비(기존 원본 보관 → 원본 확인 → 자료 만들기)는 첫 칸 "사진 정리"의 진행이다.
+  const preparingStage =
+    j.stage === 'transferring' || j.stage === 'verifying' || j.stage === 'preparing';
+  const preparing = status === 'running' && preparingStage;
+  // 준비 중에 멈추면 준비 칸에 머문다 (모든 단계에서 멈춤은 접수 → 확인의 두 단계다).
+  const stage =
+    status === 'done'
+      ? 4
+      : preparingStage && (status === 'running' || status === 'stopping')
+        ? 0
+        : j.stage === 'finishing'
+          ? 3
+          : j.stage === 'training' || status === 'stopping'
+            ? 2
+            : 1;
+  // 한 회차가 몇 분씩 걸리는 긴 학습에서도 막대가 움직이도록, 서버가 회차 안의 단계(step/steps)를 주면 반영한다.
+  const inEpoch = j.steps && j.steps > 0 ? Math.min(1, Math.max(0, (j.step ?? 0) / j.steps)) : 0;
+  const fraction =
+    status === 'done'
+      ? 1
+      : epochs
+        ? Math.min(1, (epoch + (epoch < epochs ? inEpoch : 0)) / epochs)
+        : 0;
+  const device = j.device ? M.deviceChosen(j.device) : M.deviceByServer;
+  const out: TrainingJob = {
+    id: composeJobId(j.projectId, j.id),
+    projectId: j.projectId,
+    status,
+    stage,
+    stageFraction: fraction,
+    round: epochs ? Math.min(epochs, epoch + 1) : epoch + 1,
+    // 0이면 서버가 아직 총 횟수를 알려 주지 않은 것 (화면은 "총 N번"을 말하지 않는다)
+    totalRounds: epochs,
+    trainCount: split.train,
+    validationCount: split.validation,
+    deviceNote: queued
+      ? ((j.waitReason ? M.waitReasons[j.waitReason] : undefined) ?? M.deviceQueued)
+      : status === 'stopping'
+        ? M.deviceStopping
+        : device,
+    // 서버가 잰 값. 남은 시간은 서버에 없다.
+    elapsedSeconds: j.elapsedSeconds ?? null,
+    minutesLeft: null,
+  };
+  if (j.createdBy) out.createdBy = j.createdBy;
+  if (j.error) out.error = j.error;
+  if (preparing) {
+    const p = j.progress ?? {};
+    out.preparation = {
+      kind: j.stage as 'transferring' | 'verifying' | 'preparing',
+      checked: typeof p.checked === 'number' ? p.checked : null,
+      total: typeof p.total === 'number' ? p.total : null,
+      seconds: typeof p.estimatedSeconds === 'number' ? p.estimatedSeconds : null,
+    };
+    if (out.preparation.total === 0) out.preparation.total = null;
+    out.stageFraction =
+      out.preparation.checked !== null && out.preparation.total
+        ? Math.min(1, out.preparation.checked / out.preparation.total)
+        : 0;
+  }
+  if (status === 'failed' && j.code)
+    out.failure = { code: j.code, photoIds: [...(j.photoIds ?? [])] };
+  if (queued && j.waitReason) out.waitReason = j.waitReason;
+  return out;
+}
+
+/* ---------- 가져오기 ---------- */
+
+export function skippedLines(skipped: readonly { name: string; reason: string }[]): string[] {
+  return skipped.map((s) =>
+    M.skipLine(s.name, M.skipReason[s.reason] ?? M.skipReason['other'] ?? ''),
+  );
+}
+
+/* ---------- 결과 ---------- */
+const pct = (n: number, d: number): number => (d > 0 ? Math.round((n / d) * 100) : 0);
+const splitWord = M.splitWord;
+
+/** 정답 줄마다 한 문장. 맞힌 수와 어느 이름표로 잘못 봤는지만 말한다. */
+export function confusionFacts(c: { labels: string[]; cells: number[][] }): Results['facts'] {
+  const out: Results['facts'] = [];
+  c.labels.forEach((name, i) => {
+    const row = c.cells[i] ?? [];
+    const n = row.reduce((a, b) => a + b, 0);
+    if (n === 0) return;
+    const hit = row[i] ?? 0;
+    if (hit === n) {
+      out.push({ tone: 'ok', text: M.confusionAll(name, n) });
+      return;
+    }
+    const wrong = row
+      .map((v, j) => ({ v, name: c.labels[j] ?? '' }))
+      .filter((x, j) => j !== i && x.v > 0)
+      .map((x) => M.confusionWrong(x.v, x.name))
+      .join(', ');
+    out.push({ tone: 'bad', text: M.confusionSome(name, n, hit, wrong) });
+  });
+  return out;
+}
+
+export function resultAdvice(
+  e: Pick<ServerEvaluation, 'total' | 'usedForSelection' | 'split'> & {
+    wrong: number;
+    stale?: boolean;
+  },
+): string {
+  const parts: string[] = [];
+  if (e.stale) parts.push(M.staleAdvice);
+  if (e.usedForSelection) parts.push(M.usedForSelection(splitWord(e.split)));
+  else parts.push(M.heldOut);
+  if (e.total > 0 && e.total < 20) parts.push(M.fewSamples(e.total));
+  parts.push(e.wrong > 0 ? M.nextWithWrong : M.nextNoWrong);
+  return parts.join(' ');
+}
+
+const BLANK_PHOTO =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#d8d8d8"/></svg>',
+  );
+
+export function wrongId(m: ServerMistake): string {
+  return m.photo?.id ?? `name:${m.name}`;
+}
+
+export function wrongFromMistake(
+  m: ServerMistake,
+  photo: Photo | undefined,
+  resolution?: string,
+): WrongPhoto {
+  const p = photo ?? { id: wrongId(m), file: m.name, url: BLANK_PHOTO };
+  const w: WrongPhoto = {
+    id: wrongId(m),
+    photo: p,
+    marks: [],
+    truth: { label: m.truth },
+    ai: { label: m.prediction },
+    confidence: m.confidence === null ? 0 : Math.round(m.confidence * 100),
+    // 서버가 정답·예측·확신도로 지은 문장 그대로. 원인(조명·흠집 등)은 말하지 않는다.
+    reason: m.summary,
+    actions: m.photo ? [{ action: 'relabel', label: M.relabelAction(m.prediction) }] : [],
+  };
+  if (resolution) w.resolution = resolution;
+  return w;
+}
+
+export function resultsFromServer(
+  e: ServerEvaluation,
+  urlOf: (p: ServerPhoto) => string,
+  resolved: Readonly<Record<string, string>> = {},
+): Results {
+  const word = splitWord(e.split);
+  const wrong = e.mistakes.map((m) =>
+    wrongFromMistake(
+      m,
+      m.photo ? photoFromServer(m.photo, urlOf(m.photo)) : undefined,
+      resolved[wrongId(m)],
+    ),
+  );
+  const empty = e.total === 0;
+  const facts = e.confusion
+    ? confusionFacts(e.confusion)
+    : empty
+      ? []
+      : [
+          {
+            tone: e.correct === e.total ? ('ok' as const) : ('bad' as const),
+            text: M.factSimple(word, e.total, e.correct),
+          },
+        ];
+  const out: Results = {
+    // 같은 사진으로 모델도 골랐다면 시험 점수처럼 보이는 100점 만점 숫자를 만들지 않는다.
+    score: e.usedForSelection || empty ? null : pct(e.correct, e.total),
+    tally: { correct: e.correct, total: e.total },
+    ...(e.stale ? { stale: true } : {}),
+    headline: empty
+      ? { before: M.noEvaluation, highlight: '', after: '' }
+      : { before: M.headline(word, e.total, e.correct), highlight: '', after: '' },
+    facts,
+    advice: resultAdvice({ ...e, wrong: e.mistakes.length, stale: e.stale ?? false }),
+    wrong,
+    metrics: [
+      {
+        value: `${pct(e.correct, e.total)}%`,
+        description: M.metricAccuracy(word),
+        term: M.metricAccuracyTerm,
+      },
+      {
+        value: `${e.correct} / ${e.total}`,
+        description: M.metricCorrectDesc,
+        term: M.metricCorrectTerm,
+      },
+      {
+        value: e.usedForSelection ? M.metricSelectionValue.yes : M.metricSelectionValue.no,
+        description: M.metricSelectionDesc,
+        term: M.metricSelectionTerm,
+      },
+    ],
+  };
+  if (e.confusion) out.confusion = e.confusion;
+  else out.metricsNote = M.noConfusion;
+  // 요청한 모델의 운영 근거(지금 목표)를 먼저 쓰고, 없는 이전 서버는 결과의 정책 기록을 쓴다.
+  const evidence =
+    e.operatingEvidence !== undefined
+      ? passEvidenceFromOperating(e.operatingEvidence)
+      : passEvidenceFromPolicy(e.validationPolicy, e.modelId);
+  if (evidence) out.passEvidence = evidence;
+  return out;
+}
+
+/* ---------- 판정 ---------- */
+/**
+ * 서버는 예측한 이름표와 확신도를 늘 주고, 정상으로 아는 이름표가 있을 때만 합격/불합격(`verdict`)을 준다.
+ * 판정이 없으면 예측한 이름표 자체를 도장으로 보여 주고 합격·불합격이라고 말하지 않는다.
+ */
+export function judgmentFromServer(
+  j: ServerJudgment,
+  photo: Photo,
+  seconds: number | null,
+): JudgeResult {
+  const confidence = j.confidence === null ? null : Math.round(j.confidence * 100);
+  const base = M.judgeBase(j.prediction, confidence);
+  if (j.verdict === null)
+    return {
+      photo,
+      marks: [],
+      verdict: j.prediction,
+      tone: 'kind',
+      confidence,
+      reason: base,
+      seconds,
+    };
+  // REVIEW: 확신도가 프로젝트의 기준보다 낮다. 불합격이 아니라 재검이다.
+  if (j.verdict === 'REVIEW')
+    return {
+      photo,
+      marks: [],
+      verdict: M.judgeVerdictReview,
+      tone: 'recheck',
+      confidence,
+      reason: `${base} ${M.judgeReview}`,
+      seconds,
+    };
+  const text = j.verdict === 'OK' ? M.judgeVerdictOk : M.judgeVerdictBad;
+  return {
+    photo,
+    marks: [],
+    verdict: text,
+    tone: j.verdict === 'OK' ? 'ok' : 'bad',
+    confidence,
+    reason: `${base} ${M.judgeNormal(j.prediction, j.verdict === 'OK', text)}`,
+    seconds,
+  };
+}

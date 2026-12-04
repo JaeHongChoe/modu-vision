@@ -1,0 +1,231 @@
+/* ===== S3 ===== */
+.s3 {
+  max-width: 760px;
+  /* 다른 단계와 본문 왼쪽 끝을 맞춘다 (가운데로 모으면 단계를 넘길 때 왼쪽 끝이 튄다) */
+  margin: 0;
+  width: 100%;
+}
+.recap {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-3);
+}
+.recap div {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: var(--s-4) var(--s-4);
+}
+.recap b {
+  display: block;
+  font-size: var(--fs-num);
+  line-height: 1.2;
+}
+.recap span {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-3);
+  text-align: center;
+}
+details.adv {
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+details.adv summary {
+  cursor: pointer;
+  padding: var(--s-4) var(--s-4);
+  font-weight: 600;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  border-radius: var(--r);
+}
+details.adv summary::-webkit-details-marker {
+  display: none;
+}
+details.adv summary::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--text-2);
+  border-bottom: 2px solid var(--text-2);
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+details.adv[open] > summary::before {
+  transform: rotate(45deg);
+}
+details.adv .body {
+  padding: var(--s-1) var(--s-4) var(--s-4);
+  display: grid;
+  gap: var(--s-4);
+}
+.seg {
+  display: flex;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  overflow: hidden;
+  flex-wrap: wrap;
+}
+.seg label {
+  flex: 1;
+  min-width: 90px;
+  text-align: center;
+  padding: var(--s-3) var(--s-2);
+  cursor: pointer;
+  font-weight: 500;
+  font-size: var(--fs-ui);
+  border-right: 1px solid var(--line);
+}
+.seg label:last-child {
+  border-right: 0;
+}
+.seg input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.seg label:has(input:checked) {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.seg label:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -3px;
+}
+select:not([class]),
+.select {
+  min-height: 40px;
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  font-size: var(--fs-ui);
+  width: 100%;
+}
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.steps li {
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  gap: var(--s-4);
+  padding-bottom: var(--s-5);
+  position: relative;
+}
+.steps li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 15px;
+  top: 36px;
+  bottom: 4px;
+  width: 2px;
+  background: var(--line);
+}
+.steps li.done:not(:last-child)::after {
+  background: var(--accent);
+}
+.steps .n {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  color: var(--text-3);
+  background: var(--surface);
+}
+.steps li.done .n {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.steps li.now .n {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.steps .tx > b {
+  display: block;
+  font-size: var(--fs-md);
+  color: var(--text-3);
+  font-weight: 600;
+  padding-top: var(--s-1);
+}
+.steps li.now .tx > b,
+.steps li.done .tx > b {
+  color: var(--text);
+}
+.steps .tx p {
+  font-size: var(--fs-ui);
+  color: var(--text-2);
+  margin-top: 2px;
+}
+.prog {
+  height: 8px;
+  border-radius: 99px;
+  background: var(--surface-2);
+  overflow: hidden;
+  margin-top: var(--s-3);
+}
+.prog i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.3s;
+}
+.timer {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-ui);
+  color: var(--text-2);
+}
+.timer b {
+  font-size: var(--fs-num);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.run-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s-4);
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  padding-top: var(--s-4);
+}
+.train-acts {
+  padding: var(--s-4) 0;
+}
+.recap span.small {
+  display: block;
+  margin-top: var(--s-1);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+/* 문자 읽기 만들기: 두 칸 선택은 전체 폭으로 늘이지 않는다 */
+.reading-train .seg {
+  display: inline-flex;
+  align-self: flex-start;
+  justify-self: start;
+  width: auto;
+  max-width: 100%;
+}
+.reading-train .seg label {
+  padding-inline: var(--s-4);
+}

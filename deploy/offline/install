@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 022
+bundle=$(cd "$(dirname "$0")" && pwd -P)
+usage() {
+    echo "Usage: install DEST cpu|cuda [--anomaly] [--ocr-training] [--rfdetr] [--enhancement] [--no-init]" >&2
+    exit 2
+}
+[[ $# -ge 2 ]] || usage
+destination=$(realpath -m -- "$1")
+device=$2
+shift 2
+case "$device" in cpu|cuda) ;; *) usage;; esac
+profiles=("backend-$device:.team-backend" "engine-$device:.team-engine")
+init=1
+for option in "$@"; do
+    case "$option" in
+        --anomaly) [[ $device == cuda ]] || usage; profiles+=("anomaly:.team-anomaly");;
+        --ocr-training) profiles+=("ocr-training:.team-ocr-train");;
+        --rfdetr) [[ $device == cuda ]] || usage; profiles+=("rfdetr:.team-rfdetr-obb");;
+        --enhancement) profiles+=("enhancement:.team-enhancement");;
+        --no-init) init=0;;
+        *) usage;;
+    esac
+done
+[[ $(uname -s):$(uname -m) == Linux:x86_64 ]] || { echo 'Linux x86_64 required' >&2; exit 2; }
+case "$destination/" in "$bundle/"*) echo 'Install outside the extracted bundle' >&2; exit 2;; esac
+[[ ! -e $destination && ! -L $destination ]] || { echo 'Destination already exists' >&2; exit 2; }
+python3 "$bundle/inventory.py" "$bundle"
+(
+    cd "$bundle"
+    for profile in "${profiles[@]}"; do
+        [[ -s profiles/${profile%%:*}.txt ]] || { echo "Missing profile: $profile" >&2; exit 2; }
+    done
+)
+mkdir -- "$destination"
+trap 'rm -rf -- "$destination"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# Environments contain absolute shebangs. Install directly at the final path.
+cp -a -- "$bundle/checkout/." "$destination/"
+cp -a -- "$bundle/runtime/python" "$destination/.offline-python"
+cp -a -- "$bundle/weights" "$destination/.offline-weights"
+mkdir -- "$destination/.offline-tmp"
+export TMPDIR="$destination/.offline-tmp"
+unset UV_CONFIG_FILE UV_PYTHON UV_PYTHON_DOWNLOADS UV_PROJECT_ENVIRONMENT PYTHONHOME PYTHONPATH VIRTUAL_ENV
+export UV_OFFLINE=1 UV_NO_CONFIG=1 UV_NO_CACHE=1 UV_PYTHON_DOWNLOADS=never
+cd "$destination"
+uv="$bundle/runtime/uv/uv"
+for profile in "${profiles[@]}"; do
+    lock="$bundle/profiles/${profile%%:*}.txt"
+    env_dir=${profile#*:}
+    "$uv" venv --python "$destination/.offline-python/bin/python3.13" "$env_dir"
+    "$uv" pip install --python "$env_dir/bin/python" --offline --no-index --no-deps \
+        --require-hashes --find-links "$bundle/wheelhouse" -r "$lock"
+    "$uv" pip check --python "$env_dir/bin/python"
+done
+if [[ -x .team-enhancement/bin/python ]]; then
+    assets=.offline-weights/realesrnet
+    OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}" OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}" \
+        .team-enhancement/bin/python -m backend.engine.enhancement_convert \
+        "$assets/RealESRNet_x4plus.safetensors" "$assets/RealESRNet.onnx"
+    (cd "$assets" && sha256sum RealESRNet.onnx > RealESRNet.onnx.sha256)
+fi
+rm -rf -- "$TMPDIR"
+unset TMPDIR
+printf '%s\n' "$device" > .offline-device
+if (( init )); then
+    deploy/offline/start --init-only
+fi
+trap - EXIT

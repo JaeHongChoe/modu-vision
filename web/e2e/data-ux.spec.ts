@@ -1,0 +1,124 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// 사진과 이름표·결과 화면의 다루기: 범위 선택, 칸 전체 선택, 크게 보기, 업로드 취소, 놓친 불량 먼저, 404.
+// 가짜 어댑터(?fake=fast) 위에서 돈다.
+
+async function sample(page: Page) {
+  await page.goto('/?fake=fast');
+  await page.getByRole('button', { name: '샘플로 시작' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+  await expect(page).toHaveTitle(/^사진과 이름표 · .+ · 모두비전$/);
+}
+
+const selbar = (page: Page) => page.getByRole('region', { name: '선택한 사진' });
+
+test('Shift로 범위를 고르고, 칸 전체를 고르고 풀 수 있다', async ({ page }) => {
+  await sample(page);
+  const good = page.locator('[id^="bin-"]', { has: page.locator('.tag', { hasText: /^양품$/ }) });
+  const thumbs = good.locator('button.thumb');
+  await thumbs.nth(1).click();
+  await thumbs.nth(5).click({ modifiers: ['Shift'] });
+  await expect(selbar(page)).toContainText('5장 선택');
+  await expect(good.locator('.count')).toContainText('5장 선택');
+
+  const n = Number(/(\d+)장/.exec((await good.locator('.count').innerText()) ?? '')?.[1]);
+  await page.getByRole('button', { name: "'양품' 칸 사진 전체 선택" }).click();
+  await expect(selbar(page)).toContainText(`${n}장 선택`);
+  await page.getByRole('button', { name: "'양품' 칸 선택 해제" }).click();
+  await expect(selbar(page)).toHaveCount(0);
+
+  // Esc로도 풀린다
+  await thumbs.first().click();
+  await page.keyboard.press('Escape');
+  await expect(selbar(page)).toHaveCount(0);
+});
+
+test('사진을 크게 보고 화살표로 넘기며, 숫자 키로 그 자리에서 이름표를 옮긴다', async ({
+  page,
+}) => {
+  await sample(page);
+  const first = page.locator('[id^="bin-"] .thumb-cell').first();
+  const name = await first.locator('button.thumb').getAttribute('aria-label');
+  await first.hover();
+  await first.getByRole('button', { name: /크게 보기$/ }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.lb-pos')).toHaveText(/^1 \/ \d+$/);
+  await page.keyboard.press('ArrowRight');
+  await expect(dialog.locator('.lb-pos')).toHaveText(/^2 \/ \d+$/);
+  await page.keyboard.press('ArrowLeft');
+  await expect(dialog.locator('.lb-pos')).toHaveText(/^1 \/ \d+$/);
+  // S: 선택 켜기
+  await page.keyboard.press('s');
+  await expect(dialog.getByRole('button', { name: /^선택/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  // 보던 사진으로 포커스가 돌아온다
+  await expect(page.locator(`button.thumb[aria-label="${name}"]`)).toBeFocused();
+  await expect(selbar(page)).toContainText('1장 선택');
+
+  // 두 번 눌러도 크게 본다. 다른 이름표의 숫자 키를 누르면 옮기고 같은 칸의 다음 사진을 보여 준다.
+  await page.keyboard.press('Escape');
+  const good = page.locator('[id^="bin-"]', { has: page.locator('.tag', { hasText: /^양품$/ }) });
+  const before = await good.locator('button.thumb').count();
+  await good.locator('button.thumb').first().dblclick();
+  await expect(dialog).toBeVisible();
+  const toBad = dialog.getByRole('button', { name: /^불량\(으\)로 이동/ });
+  await page.keyboard.press(await toBad.locator('kbd').innerText());
+  await expect(page.getByText(/1장을 '.+'\(으\)로 이동했습니다\./)).toBeVisible();
+  await expect(dialog.locator('.lb-pos')).toHaveText(new RegExp(`^1 / ${before - 1}$`));
+});
+
+test('업로드 중에는 진행과 취소가 보이고, 취소하면 무엇이 남았는지 말한다', async ({ page }) => {
+  await page.goto('/?fake=slow');
+  await page.getByText('양품/불량 분류', { exact: true }).click();
+  await page.locator('#main').getByRole('button', { name: '시작', exact: true }).click();
+  await expect(page).toHaveURL(/\/data$/);
+  await page.getByRole('button', { name: '폴더 선택' }).click();
+  const panel = page.getByRole('region', { name: '사진 업로드' });
+  await expect(panel).toContainText('사진 업로드 중');
+  await expect(panel).toContainText(/\d+ \/ \d+장/);
+  await expect(panel.getByRole('progressbar')).toBeVisible();
+  await panel.getByRole('button', { name: '업로드 취소' }).click();
+  await expect(page.getByText('업로드를 취소했습니다.')).toBeVisible();
+  await expect(page.getByText('추가된 사진은 없습니다.')).toBeVisible();
+  await page.getByRole('button', { name: '닫기' }).click();
+  await expect(page.getByText('사진 폴더를 여기에 끌어다 놓으십시오')).toBeVisible();
+});
+
+test('결과는 놓친 불량(불량을 양품으로 판정)을 먼저 보여 주고, 사진을 크게 볼 수 있다', async ({
+  page,
+}) => {
+  await sample(page);
+  await page.getByRole('button', { name: /다음: 학습/ }).click();
+  await page.getByRole('button', { name: '학습 시작', exact: true }).click();
+  await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
+  await expect(page).toHaveTitle(/^확인하고 쓰기 · /);
+  const groups = page.locator('.wrong-group');
+  await expect(groups.first()).toHaveAttribute('aria-label', '놓친 불량 (불량을 양품으로 판정)');
+  await expect(groups.first().locator('.wrong').first()).toContainText(/정답\s*불량.*모델\s*양품/);
+  await groups.first().locator('button.ph-zoom').first().click();
+  await expect(page.getByRole('dialog')).toContainText('정답');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: '사진 선택' })).toHaveCount(0); // 가짜 어댑터는 파일을 읽지 않는다
+});
+
+test('없는 주소는 404 화면과 처음 화면으로 가는 길을 보여 준다', async ({ page }) => {
+  await page.goto('/no/such/page?fake=fast');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('화면을 찾을 수 없습니다');
+  await expect(page).toHaveTitle('화면을 찾을 수 없습니다 · 모두비전');
+  await page.getByRole('link', { name: '오늘로', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('오늘');
+});
+
+test('자동 점검의 중복 사진은 어떤 파일 둘이 같은지와 이름표를 보여 준다', async ({ page }) => {
+  // 샘플은 서버의 샘플처럼 중복이 없다. 중복이 있는 예시 프로젝트로 본다.
+  await page.goto('/p/recent-screw/data?fake=fast');
+  const dups = page.getByRole('group', { name: '중복 사진 목록' });
+  await expect(dups).toBeVisible();
+  await expect(dups.getByRole('listitem')).toHaveCount(2);
+  await expect(dups.getByRole('listitem').first()).toContainText('양품');
+});

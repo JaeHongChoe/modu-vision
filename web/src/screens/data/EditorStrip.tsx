@@ -1,0 +1,240 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { Photo } from '../../api/types';
+import { PhotoThumb } from '../../components/PhotoThumb';
+import { strip as M } from '../../messages.editor';
+
+const GAP = 8;
+const PAD = 2;
+/** 가로 띠(좁은 화면)의 섬네일 한 변. responsive.css의 .strip 높이와 맞춘다. */
+const ROW_THUMB = 64;
+const OVERSCAN = 6;
+/** 이보다 적으면 모두 그린다 (찾기·보조 기술에서 모든 사진 이름이 보인다) */
+const VIRTUAL_FROM = 200;
+
+/**
+ * 편집기 왼쪽(좁은 화면에서는 위)의 사진 띠. 높이가 고정된 칸으로 보이는 부분만 그리므로 사진이 수천 장이어도
+ * 그리는 섬네일은 수십 개다. 위에는 `전체 · 미확인만` 전환과 `번호로 가기` 칸이 있다.
+ */
+export function EditorStrip({
+  list,
+  orderControl,
+  allCount,
+  total,
+  loaded,
+  currentId,
+  unreviewedOnly,
+  onFilter,
+  onPick,
+  onJump,
+  flag,
+  ariaLabel,
+  label,
+}: {
+  /** 지금 띠에 보이는 사진 (미확인만이면 거른 목록) */
+  list: Photo[];
+  /** 받아 둔 사진 수 */
+  orderControl?: ReactNode;
+  allCount: number;
+  /** 서버가 센 전체 사진 수 */
+  total: number;
+  /** 모든 쪽을 받았는가 */
+  loaded: boolean;
+  currentId: string;
+  unreviewedOnly: boolean;
+  onFilter: (unreviewedOnly: boolean) => void;
+  onPick: (id: string) => void;
+  /** 번호(1부터)로 간다. 갈 수 없으면 이유 문장 */
+  onJump: (n: number) => string | null;
+  flag: (p: Photo) => ReactNode;
+  ariaLabel: (p: Photo) => string;
+  label: string;
+}) {
+  const [jump, setJump] = useState('');
+  const [jumpError, setJumpError] = useState<string | null>(null);
+  const go = () => {
+    const n = Number(jump);
+    if (!Number.isInteger(n) || n < 1 || n > total) return setJumpError(M.jumpInvalid(total));
+    const problem = onJump(n);
+    setJumpError(problem);
+    if (!problem) setJump('');
+  };
+  return (
+    <div className="det-strip">
+      <div className="strip-tools">
+        <div className="strip-filter" role="group" aria-label={M.filter}>
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={!unreviewedOnly}
+            onClick={() => onFilter(false)}
+          >
+            {M.all}
+          </button>
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={unreviewedOnly}
+            onClick={() => onFilter(true)}
+          >
+            {M.unreviewed}
+          </button>
+        </div>
+        {orderControl}
+        <form
+          className="strip-jump"
+          onSubmit={(e) => {
+            e.preventDefault();
+            go();
+          }}
+        >
+          <input
+            id="strip-jump"
+            className="input"
+            inputMode="numeric"
+            placeholder={M.jumpHint(total)}
+            aria-label={M.jump}
+            aria-invalid={jumpError !== null}
+            aria-describedby={jumpError ? 'strip-jump-error' : undefined}
+            value={jump}
+            onChange={(e) => {
+              setJump(e.target.value.replace(/[^0-9]/g, ''));
+              setJumpError(null);
+            }}
+          />
+          <button type="submit" className="btn sm">
+            {M.jumpGo}
+          </button>
+        </form>
+        {jumpError && (
+          <p id="strip-jump-error" className="small form-error" role="alert">
+            {jumpError}
+          </p>
+        )}
+        {!loaded && (
+          <p className="small muted" role="status">
+            {M.loading(allCount, total)}
+          </p>
+        )}
+        {unreviewedOnly && list.length === 0 && <p className="small muted">{M.noneUnreviewed}</p>}
+      </div>
+      <VirtualStrip
+        list={list}
+        currentId={currentId}
+        onPick={onPick}
+        flag={flag}
+        ariaLabel={ariaLabel}
+        label={label}
+      />
+    </div>
+  );
+}
+
+function VirtualStrip({
+  list,
+  currentId,
+  onPick,
+  flag,
+  ariaLabel,
+  label,
+}: {
+  list: Photo[];
+  currentId: string;
+  onPick: (id: string) => void;
+  flag: (p: Photo) => ReactNode;
+  ariaLabel: (p: Photo) => string;
+  label: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [frame, setFrame] = useState({ row: false, width: 0, height: 0, scroll: 0 });
+
+  // 띠의 크기와 방향(좁은 화면에서는 가로)을 잰다. 방향은 CSS의 --strip-axis가 정한다.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const row = getComputedStyle(el).getPropertyValue('--strip-axis').trim() === 'x';
+      setFrame((f) => ({
+        ...f,
+        row,
+        width: el.clientWidth,
+        height: el.clientHeight,
+        scroll: row ? el.scrollLeft : el.scrollTop,
+      }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const thumb = frame.row ? ROW_THUMB : Math.max(48, frame.width - PAD * 2);
+  const step = thumb + GAP;
+  const view = (frame.row ? frame.width : frame.height) || 620;
+  const virtual = list.length >= VIRTUAL_FROM;
+  const first = virtual ? Math.max(0, Math.floor(frame.scroll / step) - OVERSCAN) : 0;
+  const last = virtual
+    ? Math.min(list.length, Math.ceil((frame.scroll + view) / step) + OVERSCAN)
+    : list.length;
+  const extent = list.length ? list.length * step - GAP + PAD * 2 : 0;
+  const index = list.findIndex((p) => p.id === currentId);
+
+  // 지금 사진이 띠에 보이게 한다 (키로 넘기거나 번호로 갈 때).
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || index < 0) return;
+    const at = PAD + index * step;
+    const pos = frame.row ? el.scrollLeft : el.scrollTop;
+    // 보이지 않으면 띠 가운데로 가져온다 (번호로 갔을 때 앞뒤 사진도 보이게)
+    if (at >= pos && at + thumb <= pos + view) return;
+    const next = Math.max(0, at - (view - thumb) / 2);
+    el.scrollTo(frame.row ? { left: next } : { top: next });
+  }, [index, step, thumb, view, frame.row]);
+
+  const items = [];
+  for (let i = first; i < last; i++) {
+    const p = list[i] as Photo;
+    const at = PAD + i * step;
+    items.push(
+      <div
+        role="listitem"
+        key={p.id}
+        aria-setsize={list.length}
+        aria-posinset={i + 1}
+        className="strip-slot"
+        style={
+          frame.row
+            ? { left: at, top: PAD, width: thumb, height: thumb }
+            : { top: at, left: PAD, width: thumb, height: thumb }
+        }
+      >
+        <PhotoThumb
+          photo={p}
+          pressed={p.id === currentId}
+          onToggle={() => onPick(p.id)}
+          flag={flag(p)}
+          ariaLabel={ariaLabel(p)}
+        />
+      </div>,
+    );
+  }
+  return (
+    <div
+      className="strip"
+      ref={ref}
+      role="list"
+      aria-label={label}
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        const scroll = frame.row ? el.scrollLeft : el.scrollTop;
+        if (scroll !== frame.scroll) setFrame((f) => ({ ...f, scroll }));
+      }}
+    >
+      <div
+        className="strip-track"
+        style={frame.row ? { width: extent, height: thumb + PAD * 2 } : { height: extent }}
+      >
+        {items}
+      </div>
+    </div>
+  );
+}

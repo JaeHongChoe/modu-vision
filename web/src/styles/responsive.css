@@ -1,0 +1,151 @@
+/* ===== 반응형 ===== */
+@media (max-width: 1100px) {
+  .brand .proj {
+    display: none;
+  }
+}
+@media (max-width: 1060px) {
+  .s2-grid {
+    grid-template-columns: 1fr;
+  }
+  .side {
+    position: static;
+    /* 좁은 화면에서는 점검(불균형 경고 등)을 사진 칸 위에 둔다. 아래에 두면 수백 장을 지나야 보인다. */
+    order: -1;
+  }
+  .det {
+    grid-template-columns: 100px minmax(0, 1fr);
+  }
+  .det .detside {
+    grid-column: 1/-1;
+  }
+  .s4-grid,
+  .verdict-hero {
+    grid-template-columns: 1fr;
+  }
+  .journey button .lb {
+    display: none;
+  }
+  .journey li.cur button .lb {
+    display: inline;
+  }
+  /* 가지 않은 단계도 짧은 이름을 남겨 네 단계 흐름이 보이게 한다 */
+  .journey li:not(.cur) button .lb-short {
+    display: inline;
+  }
+}
+@media (max-width: 860px) {
+  .account-trigger span {
+    display: none;
+  }
+  .journey button {
+    padding-inline: var(--s-2);
+  }
+  .journey li + li::before {
+    width: 10px;
+  }
+  /* 짧은 이름을 남기는 대신 지나지 않은 단계의 점은 뺀다 (머리글 한 줄 유지) */
+  .journey li:not(.cur) .dot {
+    display: none;
+  }
+
+  .s1-lower {
+    grid-template-columns: 1fr;
+  }
+  .recipe {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .arrow {
+    height: 36px;
+    transform: rotate(90deg);
+  }
+}
+@media (max-width: 680px) {
+  :root {
+    --header-h: 108px;
+  }
+  .top-in {
+    grid-template-columns: 1fr auto;
+  }
+  .top-in > nav {
+    order: 3;
+    grid-column: 1 / -1;
+  }
+  .journey {
+    justify-content: center;
+  }
+  .taskcards {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 600px) {
+  .top-in {
+    padding: var(--s-3) var(--s-4);
+    gap: var(--s-3);
+  }
+  main {
+    padding: var(--s-5) var(--s-4) 120px;
+  }
+  .brand .proj {
+    display: none;
+  }
+  .recap {
+    grid-template-columns: 1fr;
+  }
+  .verdict-hero {
+    grid-template-columns: 1fr;
+  }
+  .wrong {
+    grid-template-columns: 88px 1fr;
+    gap: var(--s-3);
+  }
+  .result {
+    grid-template-columns: 96px 1fr;
+  }
+  .det {
+    grid-template-columns: 1fr;
+  }
+  .strip {
+    flex-direction: row;
+    max-height: none;
+    overflow-x: auto;
+  }
+  .strip .thumb {
+    width: 64px;
+  }
+  .metrics {
+    grid-template-columns: 1fr;
+  }
+  .runbox b {
+    font-size: var(--fs-num);
+  }
+  .btn.primary.big {
+    width: 100%;
+  }
+  .footbar .btn.primary {
+    width: 100%;
+  }
+  .usebar .btn.primary {
+    width: 100%;
+  }
+  .journey li + li::before {
+    width: 8px;
+    margin: 0 2px;
+  }
+  .drop {
+    padding: var(--s-6) var(--s-4);
+  }
+  .pad {
+    padding: var(--s-4);
+  }
+  .grid {
+    grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

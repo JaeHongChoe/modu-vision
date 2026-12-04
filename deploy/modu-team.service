@@ -1,0 +1,19 @@
+[Unit]
+Description=Modu Vision team web server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/modu-vision
+EnvironmentFile=-%h/.config/modu-team/env
+ExecStart=%h/modu-vision/deploy/run --host 0.0.0.0 --port 8443 --origin https://vision.factory:8443 --cert %h/.local/share/modu-team/tls/server.crt --key %h/.local/share/modu-team/tls/server.key
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=85
+ExecStopPost=%h/modu-vision/deploy/check-workers
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

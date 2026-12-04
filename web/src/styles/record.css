@@ -1,0 +1,110 @@
+/*
+ * 학습 자료 기록과 다시 평가, 학습 중 편집 안내, 학습 준비, 원본 확인 실패, 샘플 안내, 맡은 확인.
+ * 모두 본문 흐름 안의 조용한 줄이다: 새 색을 만들지 않고 글자 크기·간격 토큰만 쓴다.
+ */
+.model-record {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin-top: var(--s-1);
+}
+.model-record p {
+  margin: 0;
+}
+.stack-sm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.record-actions {
+  gap: var(--s-2);
+  align-items: baseline;
+}
+.record-history .data-table td {
+  vertical-align: top;
+}
+
+/* 본문 머리 아래의 조용한 한 줄 (학습 중 편집, 샘플 안내) */
+.quiet-line {
+  margin: 0;
+  padding-left: var(--s-3);
+  border-left: 2px solid var(--line);
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+/* 자동 점검의 중복 사진 목록 */
+.dup-pairs {
+  margin-top: var(--s-2);
+  padding-left: var(--s-3);
+  border-left: 2px solid var(--line);
+}
+.dup-pairs ul {
+  margin: var(--s-2) 0;
+  padding-left: var(--s-4);
+}
+.dup-pairs .acts {
+  display: inline-flex;
+  gap: var(--s-2);
+  margin-left: var(--s-2);
+}
+.quiet-line .link {
+  margin-left: var(--s-2);
+}
+
+/* 학습 화면의 샘플 안내 */
+.guide-card {
+  border-left: 3px solid var(--accent);
+}
+.guide-card p {
+  margin: 0;
+}
+
+/* 원본 확인 실패의 사진 목록 */
+.integrity-list {
+  margin: 0;
+  padding-left: var(--s-4);
+}
+.integrity-list li {
+  overflow-wrap: anywhere;
+}
+
+/* 관리 › 저장 공간의 사진 원본 */
+.originals-line {
+  margin: 0;
+}
+
+/* 프로젝트 설정의 맡은 확인 */
+.claims-table td,
+.claims-table th {
+  vertical-align: middle;
+}
+.takeover-row td {
+  background: var(--surface-2);
+}
+.takeover-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s-2);
+}
+.takeover-form .input {
+  min-width: 14em;
+  max-width: 24em;
+}
+
+/* 고급 학습: 작은 결함용 타일 */
+.tile-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+.tile-fields .field {
+  min-width: 10em;
+}
+.result-sample {
+  margin-bottom: var(--s-4);
+}
+.tile-notes {
+  margin: 0;
+  padding-left: var(--s-4);
+}

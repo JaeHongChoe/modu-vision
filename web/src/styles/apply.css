@@ -1,0 +1,563 @@
+/* ===== 현장 적용: 폴더 검사, 모델 패키지 ===== */
+.row.between {
+  justify-content: space-between;
+}
+.rule {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: var(--s-2) 0;
+  width: 100%;
+}
+.apply-steps {
+  display: grid;
+  gap: var(--s-4);
+}
+.step-no {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  margin-right: var(--s-2);
+}
+.run-list {
+  list-style: none;
+  margin: var(--s-3) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s-2);
+}
+.run-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.run-item p {
+  margin: var(--s-1) 0 0;
+}
+.run-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  flex-wrap: wrap;
+}
+
+/* 판정별 수 */
+.run-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--s-3);
+}
+.run-counts > div {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: var(--r);
+  padding: var(--s-3) var(--s-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.run-counts b {
+  font-size: var(--fs-num);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.run-counts span {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.run-counts .a {
+  border-left-color: var(--pass);
+}
+.run-counts .b {
+  border-left-color: var(--fail);
+}
+.run-counts .c {
+  border-left-color: var(--review);
+}
+.run-counts .n {
+  border-left-color: var(--line-strong);
+}
+
+/* 결과 목록 */
+.run-table tr.pending th,
+.run-table tr.pending td {
+  background: var(--review-bg);
+}
+.run-table .row-open {
+  text-align: left;
+  max-width: 44ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.run-thumb-cell {
+  width: 72px;
+  padding-block: var(--s-1);
+}
+.run-thumb {
+  display: block;
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+.run-thumb-empty {
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+}
+.out-select {
+  width: auto;
+  min-width: 200px;
+}
+
+/* 한 장씩 확인 */
+.review {
+  display: grid;
+  gap: var(--s-3);
+  outline: none;
+}
+.review-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: var(--s-5);
+  align-items: start;
+}
+.review-image {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  min-height: 320px;
+  height: min(70vh, 720px);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.review-image .heat-frame {
+  height: 100%;
+  container-type: size;
+}
+.review-image .heat-image {
+  width: min(100cqw, calc(100cqh * var(--ratio)));
+}
+.review-side .name {
+  margin: 0;
+}
+/* 확정 단추와 방금 확정 줄은 높이가 고정이라 확정해도 제자리에 있다 */
+.review-side .name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.review-verdict {
+  min-height: 32px;
+}
+.review-decide {
+  display: grid;
+  gap: var(--s-2);
+}
+.decide-status {
+  min-height: 4.5em;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
+}
+.review-last {
+  min-height: 5.5em;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.review-last:empty {
+  background: transparent;
+}
+
+/* 모델 패키지 */
+.package-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-5);
+  align-items: start;
+}
+.package-grid > :first-child,
+.package-grid > :last-child {
+  grid-column: 1 / -1;
+}
+.facts-list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--s-2) var(--s-4);
+  margin: 0;
+  font-size: var(--fs-ui);
+}
+.facts-list dt {
+  color: var(--text-2);
+}
+.facts-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.licence {
+  margin: 0;
+  padding: var(--s-3) var(--s-4);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  max-height: 280px;
+  overflow: auto;
+}
+
+@media (max-width: 1060px) {
+  .review-grid {
+    grid-template-columns: 1fr;
+  }
+  .review-image {
+    height: min(40vh, 380px);
+    min-height: 240px;
+  }
+  .package-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 860px) {
+  .run-item {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .facts-list {
+    grid-template-columns: 1fr;
+  }
+  .facts-list dt {
+    margin-top: var(--s-2);
+  }
+}
+
+/* ===== 만들기: 고급 학습, 모델, 후보 시험 ===== */
+.adv-screen h2 {
+  font-size: var(--fs-lg);
+}
+.subnav {
+  display: flex;
+  gap: var(--s-1);
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.subnav a,
+.subnav button[role='tab'] {
+  background: none;
+  border-top: 0;
+  border-left: 0;
+  border-right: 0;
+  font-size: var(--fs-md);
+  cursor: pointer;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4);
+  color: var(--text-2);
+  font-weight: 600;
+  text-decoration: none;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px;
+  border-radius: var(--r) var(--r) 0 0;
+}
+.subnav a:hover,
+.subnav button[role='tab']:hover {
+  color: var(--text);
+}
+.subnav a[aria-current='page'],
+.subnav button[role='tab'][aria-selected='true'] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+.subnav a:focus-visible,
+.subnav button[role='tab']:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.subnav .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.adv-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  flex-wrap: wrap;
+  padding: var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+.adv-entry > div {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.adv-entry h2 {
+  font-size: var(--fs-md);
+  margin: 0;
+}
+.adv-entry p {
+  margin: var(--s-1) 0 0;
+}
+.comparison .diff {
+  font-weight: 400;
+}
+.rec-note {
+  margin: 0;
+  display: flex;
+  gap: var(--s-2);
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.model-choice {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.model-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--s-3);
+  margin-top: var(--s-2);
+}
+.model-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  padding: var(--s-3) var(--s-4);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  cursor: pointer;
+  position: relative;
+}
+.model-card.sel {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.model-card input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.model-card:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.model-card .src {
+  overflow-wrap: anywhere;
+}
+.warn-text {
+  color: var(--review);
+}
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--s-4) var(--s-5);
+}
+.settings-grid .wide {
+  grid-column: 1 / -1;
+}
+.split-cell {
+  display: inline-flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.split-cell .input {
+  width: 96px;
+}
+.form-error,
+p[role='alert']:not([class]),
+span[role='alert']:not([class]) {
+  color: var(--fail);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+.model-table tr.in-use th,
+.model-table tr.in-use td {
+  background: var(--accent-soft);
+}
+.recorded h3 {
+  font-size: var(--fs-md);
+}
+.contents {
+  display: contents;
+}
+.comparison tr.best th,
+.comparison tr.best td {
+  background: var(--pass-bg);
+}
+.budget p {
+  margin: var(--s-1) 0 0;
+}
+.candidates {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s-2);
+}
+.candidate {
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  display: grid;
+  gap: var(--s-2);
+}
+.candidate.sel {
+  border-color: var(--pass);
+  box-shadow: inset 0 0 0 1px var(--pass);
+}
+.candidate-row {
+  align-items: flex-end;
+}
+.model-note {
+  margin: var(--s-1) 0 0;
+}
+
+.model-table thead th {
+  white-space: nowrap;
+}
+
+.comparison td.num,
+.comparison .diff {
+  white-space: nowrap;
+}
+
+/* 모델 목록: 기록된 평가와 메모 */
+.metric-line {
+  display: block;
+}
+.note-line {
+  display: block;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.model-table .pill {
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+/* 검사 실행: 확인할 사진이 먼저, 나머지는 접힘 */
+.review-start {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  flex-wrap: wrap;
+}
+.run-fold > .body {
+  display: grid;
+  gap: var(--s-5);
+}
+
+/* 확정 단추: 같은 크기(46 px)의 합격·불합격, 단축키를 함께 보인다 */
+.decide-buttons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: var(--s-2);
+}
+.decide-btn {
+  min-height: 46px;
+  justify-content: center;
+  gap: var(--s-2);
+  font-weight: 700;
+}
+.decide-btn kbd {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  padding: 0 var(--s-2);
+  border: 1px solid currentColor;
+  border-radius: var(--r-sm);
+  opacity: 0.85;
+}
+.decide-btn.pass {
+  background: var(--pass);
+  border-color: var(--pass);
+  color: var(--on-status);
+}
+.decide-btn.fail {
+  background: var(--fail);
+  border-color: var(--fail);
+  color: var(--on-status);
+}
+.decide-btn:disabled {
+  opacity: 0.45;
+}
+.decide-btn.pass:hover:not(:disabled) {
+  background: var(--pass);
+  filter: brightness(1.1);
+}
+.decide-btn.fail:hover:not(:disabled) {
+  background: var(--fail);
+  filter: brightness(1.1);
+}
+.result-improve {
+  margin-top: var(--s-6);
+}
+
+.decide-buttons .decide-btn {
+  flex-direction: column;
+  height: auto;
+  padding: var(--s-2) var(--s-3);
+  white-space: normal;
+}
+.review-decide .decide-status {
+  min-height: 0;
+}
+.decide-status:empty {
+  display: none;
+}
+
+/* 한 장씩 확인 머리의 순서 표시와 자동 합격 보류 한 줄 */
+.review-notes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-5);
+}
+.review-notes p {
+  margin: 0;
+}
+/* 불량 가능성: 글자로 말하고 굵기로만 보탠다 (색만으로 구분하지 않는다) */
+.suspicion {
+  white-space: nowrap;
+  color: var(--text-2);
+}
+.suspicion.high,
+.suspicion.must {
+  font-weight: 600;
+  color: var(--text);
+}

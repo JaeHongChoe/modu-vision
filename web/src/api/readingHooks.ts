@@ -1,0 +1,163 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useApi } from './context';
+import { useSiteApi } from './siteHooks';
+import type { ReaderRequest } from './reading';
+import { keys } from './hooks';
+
+const rk = {
+  photos: (p: string) => ['readingPhotos', p] as const,
+  readers: (p: string) => ['readers', p] as const,
+  reader: (p: string, m: string) => ['reader', p, m] as const,
+  catalogue: (p: string) => ['readerCatalogue', p] as const,
+  transcript: (p: string, m: string, ph: string) => ['transcript', p, m, ph] as const,
+  tune: (p: string, j: string) => ['tune', p, j] as const,
+};
+export const readingKeys = rk;
+
+export function useReadingPhotos(projectId: string) {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: rk.photos(projectId),
+    queryFn: () => (site as NonNullable<typeof site>).listPhotos(projectId),
+    enabled: Boolean(site),
+  });
+}
+
+export function useReaders(projectId: string) {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: rk.readers(projectId),
+    queryFn: () => (site as NonNullable<typeof site>).listReaders(projectId),
+    enabled: Boolean(site),
+  });
+}
+
+export function useReader(projectId: string, modelId: string | null | undefined) {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: rk.reader(projectId, modelId ?? 'none'),
+    queryFn: () => (site as NonNullable<typeof site>).getReader(projectId, modelId as string),
+    enabled: Boolean(site && modelId),
+  });
+}
+
+export function useReaderCatalogue(projectId: string) {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: rk.catalogue(projectId),
+    queryFn: () => (site as NonNullable<typeof site>).getCatalogue(projectId),
+    enabled: Boolean(site),
+  });
+}
+
+export function useProposals(projectId: string) {
+  const site = useSiteApi();
+  return useMutation({
+    mutationFn: (v: {
+      photoId: string;
+      detector: 'mobile' | 'server';
+      recognizer: 'mobile' | 'server';
+    }) => site.getProposals(projectId, v.photoId, v.detector, v.recognizer),
+  });
+}
+
+export function useCreateReader(projectId: string) {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ReaderRequest) => site.createReader(projectId, body),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: rk.readers(projectId) });
+      void qc.invalidateQueries({ queryKey: keys.project(projectId) });
+      void qc.invalidateQueries({ queryKey: keys.models(projectId) });
+    },
+  });
+}
+
+export function useSetActiveReader(projectId: string) {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (modelId: string) => site.setActiveReader(projectId, modelId),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: rk.readers(projectId) });
+      void qc.invalidateQueries({ queryKey: keys.project(projectId) });
+    },
+  });
+}
+
+export function useReadPhoto(projectId: string, modelId: string) {
+  const site = useSiteApi();
+  return useMutation({ mutationFn: (file: File) => site.readPhoto(projectId, modelId, file) });
+}
+
+export function useTranscript(projectId: string, modelId: string, photoId: string | null) {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: rk.transcript(projectId, modelId, photoId ?? 'none'),
+    queryFn: () =>
+      (site as NonNullable<typeof site>).getTranscript(projectId, modelId, photoId as string),
+    enabled: Boolean(site && photoId),
+  });
+}
+
+export function useTranscriptActions(projectId: string, modelId: string, photoId: string) {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  const set = (t: unknown) => qc.setQueryData(rk.transcript(projectId, modelId, photoId), t);
+  const stale = () =>
+    void qc.invalidateQueries({ queryKey: rk.transcript(projectId, modelId, photoId) });
+  return {
+    save: useMutation({
+      mutationFn: (v: { texts: string[]; revision: number }) =>
+        site.saveTranscript(projectId, modelId, photoId, v.texts, v.revision),
+      onSuccess: set,
+      onError: stale,
+    }),
+    accept: useMutation({
+      mutationFn: (revision: number) =>
+        site.acceptTranscript(projectId, modelId, photoId, revision),
+      onSuccess: set,
+      onError: stale,
+    }),
+  };
+}
+
+export function useImportTranscripts(projectId: string, modelId: string) {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (csv: string) => site.importTranscripts(projectId, modelId, csv),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['transcript', projectId, modelId] }),
+  });
+}
+
+export function useStartTune(projectId: string, modelId: string) {
+  const site = useSiteApi();
+  return useMutation({
+    mutationFn: (epochs: number) => site.startTune(projectId, modelId, epochs),
+  });
+}
+
+export function useTune(projectId: string, jobId: string | null) {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: rk.tune(projectId, jobId ?? 'none'),
+    queryFn: () => (site as NonNullable<typeof site>).getTune(projectId, jobId as string),
+    enabled: Boolean(site && jobId),
+    refetchInterval: (q) =>
+      q.state.data && !['queued', 'running', 'stopping'].includes(q.state.data.state)
+        ? false
+        : 1500,
+  });
+}
+
+export function useCancelTune(projectId: string) {
+  const site = useSiteApi();
+  return useMutation({ mutationFn: (jobId: string) => site.cancelTune(projectId, jobId) });
+}
+
+export function useCompareReaders(projectId: string) {
+  const site = useSiteApi();
+  return useMutation({ mutationFn: (models: string[]) => site.compareReaders(projectId, models) });
+}

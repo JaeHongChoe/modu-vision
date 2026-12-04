@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../.."
+data=$(realpath -m "${MV_DATA:-$HOME/.local/share/modu-team}")
+export MV_DATA="$data"
+read -r MV_DEVICE < .offline-device
+export MV_DEVICE
+mkdir -p -- "$data/weights"
+# Use a verified copy of any bundled weight. Preserve identical files and refuse conflicts.
+while IFS= read -r -d '' source; do
+    target="$data/weights/${source#.offline-weights/}"
+    case "$source" in
+        .offline-weights/rfdetr/*) [[ -x .team-rfdetr-obb/bin/python ]] || continue;;
+        .offline-weights/realesrnet/*) [[ -x .team-enhancement/bin/python ]] || continue;;
+        .offline-weights/*.safetensors) [[ -x .team-anomaly/bin/python ]] || continue;;
+    esac
+    mkdir -p -- "$(dirname "$target")"
+    if [[ -e $target ]] && ! cmp -s -- "$source" "$target"; then
+        echo "Existing weight differs: $target" >&2
+        exit 1
+    fi
+    if [[ ! -e $target ]]; then
+        (
+            temporary=$(mktemp "$target.XXXXXXXX")
+            trap 'rm -f -- "$temporary"' EXIT
+            install -m 600 -- "$source" "$temporary"
+            ln -- "$temporary" "$target" || cmp -s -- "$source" "$target"
+        )
+    fi
+done < <(find .offline-weights -type f -print0)
+if [[ ${1:-} == --init-only ]]; then
+    exec .team-backend/bin/python -m backend.team_server init --data "$data" --admin "${MV_ADMIN:-admin}"
+fi
+exec deploy/run "$@"

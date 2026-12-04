@@ -1,0 +1,227 @@
+@import './styles/design-tokens.css';
+@import './styles/theme-light.css';
+@import './styles/novice-workspace.css';
+
+/* Pretendard 1.3.9 variable (SIL Open Font License 1.1, public/fonts/PRETENDARD-VARIABLE-LICENSE.txt): one face with
+   Korean and Latin glyphs on every OS, served from the app itself so an offline install looks the same as a connected
+   one and Korean text wraps the same on macOS, Windows and Linux. The earlier Pretendard Std file (Latin only) stays
+   in public/fonts with its own licence but is no longer declared. */
+@font-face {
+  font-family: 'Pretendard Variable';
+  font-weight: 45 920;
+  font-style: normal;
+  /* block: the file is local (asar or the test server's loopback), so the short block period costs nothing visible,
+     and text is never measured in a fallback face first — which is what made the same screen differ per OS. */
+  font-display: block;
+  src: local('Pretendard Variable'), url('/fonts/PretendardVariable.woff2') format('woff2-variations');
+}
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Dark Steel Charcoal Surfaces */
+    --color-chassis: #0B0E14;
+    --color-panel: #131822;
+    --color-card: #1A212E;
+    --color-border: #2B3547;
+    --color-hover: #222B3D;
+    --color-active: #2A364D;
+
+    /* Optical LED Annunciators */
+    --color-annunciator-pass: #10B981;
+    --color-annunciator-fail: #EF4444;
+    --color-annunciator-standby: #F59E0B;
+    --color-annunciator-running: #3B82F6;
+    --color-annunciator-offline: #4B5563;
+
+    /* Metrics & Telemetry Readouts */
+    --color-metric-readout: #F8FAFC;
+    --color-metric-dim: #94A3B8;
+    --color-metric-unit: #64748B;
+  }
+
+  html, body, #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #0B0E14;
+    color: #E2E8F0;
+    /* Korean faces are named explicitly so Hangul renders with the same family on every OS. */
+    font-family: "Pretendard Variable", Pretendard, Inter, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11", "tnum";
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Universal tabular-nums enforcement for digital values & tables */
+  table, pre, code, kbd, samp, input[type="number"], .tabular-nums {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+
+  /* High contrast industrial selection highlight */
+  ::selection {
+    background-color: #1E3A8A;
+    color: #FFFFFF;
+  }
+}
+
+@layer utilities {
+  /* Precision 1px Hairline Border Utilities */
+  .border-hairline {
+    border-width: 1px;
+    border-color: #2B3547;
+  }
+  .border-t-hairline {
+    border-top-width: 1px;
+    border-top-color: #2B3547;
+  }
+  .border-b-hairline {
+    border-bottom-width: 1px;
+    border-bottom-color: #2B3547;
+  }
+  .border-l-hairline {
+    border-left-width: 1px;
+    border-left-color: #2B3547;
+  }
+  .border-r-hairline {
+    border-right-width: 1px;
+    border-right-color: #2B3547;
+  }
+
+  /* Explicit tabular-nums class */
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+
+  /* Fast Tactile Transition Utilities (<100ms) */
+  .transition-tactile {
+    transition-property: background-color, border-color, color, fill, stroke, filter;
+    transition-timing-function: cubic-bezier(0, 0, 0.2, 1);
+    transition-duration: 75ms;
+  }
+
+  .btn-tactile {
+    transition: background-color 75ms ease-out, border-color 75ms ease-out, filter 75ms ease-out;
+  }
+  .btn-tactile:active {
+    filter: brightness(1.25);
+  }
+}
+
+/* Beginner floor (after the utilities so source order wins at equal specificity):
+   nothing renders below 12px, the smallest body size is 13px, and secondary text keeps AA contrast.
+   Console-style 9-11px labels across the studios are lifted here instead of at 500 call sites. */
+.text-\[7px\], .text-\[8px\], .text-\[9px\], .text-\[10px\], .text-\[11px\] { font-size: 0.75rem; line-height: 1rem; }
+.text-xs { font-size: 0.8125rem; line-height: 1.25rem; }
+/* 간단히 보기 (App writes the view on <html>): body text is 13px at least, so the smaller classes rise to the text-xs
+   size there; 모두 보기 keeps the 12px floor above until each screen replaces its own classes. */
+html[data-view="simple"] :is(.text-\[7px\], .text-\[8px\], .text-\[9px\], .text-\[10px\], .text-\[11px\]) { font-size: 0.8125rem; line-height: 1.25rem; }
+/* 간단히 보기 (design 5.4-6 e): one tone per kind of surface. The bands above a work area (label set, team, classes,
+   drafts, folded tools, data counts, filmstrip) take the panel tone, and the work surfaces beside the canvas or gallery
+   (step-1 sidebar, step-2 label list) the page tone, in either theme; 모두 보기 keeps each panel's own colour. These come
+   after theme-light (imported above) at the same weight, so they win there too. */
+html[data-view="simple"] [data-surface="bar"] { background-color: var(--color-panel); }
+html[data-view="simple"] [data-surface="page"] { background-color: var(--color-chassis); }
+.text-slate-500 { color: #8E9FB8; }
+.text-slate-600 { color: #7F90A8; }
+/* Line heights are whole pixels at the 16px root so the fixed header and footer rows have whole-pixel heights;
+   fractional rows offset every scroll area by a fraction and an element scrolled into view could stay 0.2px clipped. */
+/* Headings keep a visible hierarchy even when a studio sets them to the body size. */
+main h1 { font-size: 1.25rem; line-height: 1.625rem; }
+main h2 { font-size: 1.0625rem; line-height: 1.375rem; }
+main h3 { font-size: 0.9375rem; line-height: 1.25rem; }
+
+/* Step 2: a panel opened in the settings strip (the derived image editor, the saved review queue, the simple view's
+   label set) takes the height it needs again and the work area yields, as before the strip; closing it gives the work
+   area its basis back (LabelingStudio, labelingLayout WORK_AREA_BASIS). */
+[data-labeling-panels]:has(details[open]) ~ [data-labeling-work-area] { flex-basis: 0; }
+
+/* Step 2 in a short, narrow window: keep the editing rows in view and spend less height on chrome. The helper
+   entries share a row; their popovers, the team lock and safety messages remain outside every scroll container.
+   This does not change the viewer's focus/full-view choice or the canvas' wheel and keyboard event boundaries. */
+@media (max-width: 1439px) and (max-height: 820px) {
+  [data-labeling-layout] [data-wizard-header-row] { gap: .25rem .5rem; padding-top: .25rem; padding-bottom: .25rem; }
+  [data-labeling-layout] [data-wizard-header-row] :is(button, select) { padding-top: .25rem; padding-bottom: .25rem; font-size: .8125rem; line-height: 1rem; }
+  [data-labeling-layout] header nav button { min-height: 1.75rem; padding-left: .5rem; padding-right: .5rem; gap: .25rem; }
+  [data-labeling-layout] > nav { padding-top: .25rem; padding-bottom: .25rem; }
+  [data-labeling-layout] > nav button { padding-top: .25rem; padding-bottom: .25rem; }
+  [data-labeling-layout] > footer { padding-top: .25rem; padding-bottom: .25rem; }
+  [data-labeling-toolbar] { min-height: 2.25rem; padding: .25rem .5rem; gap: .25rem; }
+  [data-labeling-toolbar] button { padding-top: .25rem; padding-bottom: .25rem; }
+  [data-labeling-tools] { flex-wrap: wrap; gap: .25rem; }
+  [data-labeling-tools] > * { margin-left: 0; }
+  [data-labeling-tools] > button { padding-left: .375rem; padding-right: .375rem; }
+  /* Tool icons keep their names for assistive technology and their existing title/shortcut on hover. */
+  [data-labeling-tools] > button > span { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border-width: 0; }
+  [data-labeling-team] > div { padding-top: .25rem; padding-bottom: .25rem; }
+  [data-labeling-team] > div > div { gap: .25rem .5rem; }
+  [data-labeling-team] > div > div > button { padding-top: .25rem; padding-bottom: .25rem; }
+  [data-labeling-classes] > * { padding-top: .25rem; padding-bottom: .25rem; gap: .25rem .5rem; }
+  [data-labeling-review-actions] { display: flex; }
+  [data-labeling-review-actions] > div { flex: 1; min-width: 0; }
+  [data-labeling-review-actions] > div:empty { display: none; }
+  [data-labeling-review-actions] > div > div { height: 2.5rem; padding-left: .5rem; padding-right: .5rem; }
+  [data-labeling-review="image"] > div > div:first-child { height: 100%; padding: 0; gap: .5rem; }
+  [data-labeling-review="image"] > div > div:first-child > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  [data-labeling-review="image"] > div > div:first-child > button { flex-shrink: 0; }
+  [data-labeling-review="draft"] > div > div:first-child > span:last-child,
+  [data-labeling-review="model"] > div > div:first-child > span:last-child { display: none; }
+  [data-labeling-review-actions] > div > div > button { margin-left: .25rem; padding-left: .5rem; padding-right: .5rem; }
+  [data-labeling-layout] [data-labeling-filmstrip].h-20 { height: 3.5rem; }
+  [data-labeling-layout] [data-labeling-filmstrip] .h-14 { height: 2.5rem; }
+}
+
+/* Custom Industrial Dark Steel Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0B0E14;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2B3547;
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
+
+/* Shared workspace controls retain text labels and visible keyboard navigation. */
+button:focus-visible, a:focus-visible, summary:focus-visible, [role="application"]:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 3px;
+}
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 1px;
+}
+.product-workbench { font-size: 14px; line-height: 1.5; }
+.product-workbench button, .product-workbench input, .product-workbench select { min-height: 34px; }
+.product-workbench button { font-weight: 500; transition: background-color 100ms ease; }
+.product-workbench button:disabled { cursor: not-allowed; opacity: .45; }
+.product-workbench input, .product-workbench textarea, .product-workbench select { border: 1px solid #475569; }
+.product-workbench pre, .product-workbench code { user-select: text; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+/* Korean wraps between words, never one character per line in a narrow column; long paths may still break anywhere. */
+html[lang="ko"] body { word-break: keep-all; }
+
+/* Large monitors: at 1920 CSS px and wider (a 27-inch 1440p screen at 100% scaling) the rem-based type and spacing
+   grow, so the 13px body text is not read from arm's length. Test viewports are narrower and unaffected. */
+@media (min-width: 1920px) { html { font-size: 18px; } }
+@media (min-width: 2400px) { html { font-size: 20px; } }

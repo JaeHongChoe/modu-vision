@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+data=$(realpath "${MV_DATA:-$HOME/.local/share/modu-team}")
+weights="$data/weights"
+root=${MV_INSTALL_ROOT:-$PWD}
+mode=${1:-all}
+
+verified_asset() (
+    local url=$1 target=$2 hash=$3 scratch
+    mkdir -p "$(dirname "$target")"
+    if [[ -f $target ]] && printf '%s  %s\n' "$hash" "$target" | sha256sum -c --status; then
+        exit 0
+    fi
+    scratch=$(mktemp "$target.XXXXXXXX")
+    trap 'rm -f -- "$scratch"' EXIT
+    curl --fail --location --retry 3 --silent --show-error "$url" -o "$scratch"
+    printf '%s  %s\n' "$hash" "$scratch" | sha256sum -c --status
+    mv -f -- "$scratch" "$target"
+)
+
+want() {
+    [[ ${!1:-0} == 1 ]]
+}
+
+if [[ $mode == all ]]; then
+    if want MV_ENABLE_OCR_TRAIN; then
+        uv venv --allow-existing --python 3.13 "$root/.team-ocr-train"
+        uv pip install --python "$root/.team-ocr-train/bin/python" --require-hashes -r build/ci/requirements-ubuntu-py313-cpu.lock
+        uv pip check --python "$root/.team-ocr-train/bin/python"
+    fi
+    if want MV_ENABLE_RFDETR_OBB; then
+        uv venv --allow-existing --python 3.13 "$root/.team-rfdetr-obb"
+        uv pip install --python "$root/.team-rfdetr-obb/bin/python" --no-deps \
+            --index-url https://download.pytorch.org/whl/cu130 \
+            --require-hashes -r <(grep -E '^(torch|torchvision)==' deploy/rfdetr-obb-cuda.txt)
+        uv pip install --python "$root/.team-rfdetr-obb/bin/python" --no-deps --require-hashes -r <(grep -Ev '^(torch|torchvision)==' deploy/rfdetr-obb-cuda.txt)
+        uv pip check --python "$root/.team-rfdetr-obb/bin/python"
+    fi
+    if want MV_ENABLE_ENHANCEMENT; then
+        uv venv --allow-existing --python 3.13 "$root/.team-enhancement"
+        uv pip install --python "$root/.team-enhancement/bin/python" --require-hashes -r build/ci/requirements-ubuntu-py313-cpu.lock
+        uv pip install --python "$root/.team-enhancement/bin/python" onnx==1.23.2 safetensors==0.8.0 \
+            'kornia @ git+https://github.com/kornia/kornia.git@7da3e218a97ac74c43b7ac42aef1b0a6f15f63a7'
+        uv pip check --python "$root/.team-enhancement/bin/python"
+    fi
+fi
+
+while read -r group target hash url; do
+    if [[ $mode == verify ]]; then
+        printf '%s  %s\n' "$hash" "$weights/$target" | sha256sum -c -
+    elif want "$group"; then
+        verified_asset "$url" "$weights/$target" "$hash"
+    fi
+done < deploy/optional-weights.tsv
+
+if [[ $mode != verify ]] && want MV_ENABLE_ENHANCEMENT; then
+    engine=${MODU_ENHANCEMENT_PYTHON:-$root/.team-enhancement/bin/python}
+    assets="$weights/realesrnet"
+    if [[ ! -s $assets/RealESRNet.onnx || ! -s $assets/RealESRNet.onnx.sha256 ]] ||
+       ! (cd "$assets" && sha256sum -c --status RealESRNet.onnx.sha256); then
+        scratch=$(mktemp -d "$assets/.conversion.XXXXXXXX")
+        trap 'rm -rf -- "$scratch"' EXIT
+        "$engine" -m backend.engine.enhancement_convert "$assets/RealESRNet_x4plus.safetensors" "$scratch/RealESRNet.onnx"
+        (cd "$scratch" && sha256sum RealESRNet.onnx > RealESRNet.onnx.sha256)
+        mv -- "$scratch/RealESRNet.onnx" "$scratch/RealESRNet.onnx.sha256" "$assets/"
+    fi
+fi

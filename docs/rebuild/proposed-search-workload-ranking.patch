@@ -1,0 +1,33 @@
+--- a/backend/api/v2/search_jobs.py
++++ b/backend/api/v2/search_jobs.py
+@@ -175,8 +175,10 @@
+
+ def rank(candidate):
+     metrics = candidate["validation"]
+-    errors = metrics["wrong"] if metrics["missed"] is None else metrics["missed"]
+-    return errors, metrics["review"], metrics["falseRejects"] or 0
++    rejects = metrics["falseRejects"] or 0
++    if metrics["missed"] is None:
++        return metrics["wrong"], metrics["review"], rejects
++    return metrics["missed"], metrics["review"] + rejects, 0
+
+
+ def run(request, project, jid):
+--- /dev/null
++++ b/backend/tests/test_search_workload_rank.py
+@@ -0,0 +1,15 @@
++from backend.api.v2.search_jobs import rank
++
++
++def candidate(missed, reviewed, rejected, wrong=0):
++    return {"validation": {"missed": missed, "review": reviewed, "falseRejects": rejected, "wrong": wrong}}
++
++
++def test_rank_counts_all_manual_interventions_after_misses():
++    assert rank(candidate(0, 2, 1)) < rank(candidate(0, 1, 9))
++    assert rank(candidate(0, 20, 9)) < rank(candidate(1, 0, 0))
++    assert rank(candidate(0, 1, 2)) == rank(candidate(0, 2, 1))
++
++
++def test_rank_preserves_multiclass_error_order():
++    assert rank(candidate(None, 1, None, 3)) < rank(candidate(None, 0, None, 4))

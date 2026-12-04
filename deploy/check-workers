@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Check the service cgroup after systemd has stopped all service processes."""
+import os
+import sys
+from pathlib import Path
+
+group = next(line[3:] for line in Path('/proc/self/cgroup').read_text().splitlines() if line.startswith('0::'))
+directory = Path('/sys/fs/cgroup') / group.lstrip('/')
+# systemd may run control commands in their own subgroup.
+if directory.name == '.control':
+    directory = directory.parent
+remaining = {pid for file in directory.rglob('cgroup.procs') for pid in file.read_text().split()}
+remaining.discard(str(os.getpid()))
+if remaining:
+    sys.exit('Service processes still running: ' + ', '.join(sorted(remaining)))
+print('Training and server processes exited.')

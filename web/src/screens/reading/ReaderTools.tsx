@@ -1,0 +1,268 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ApiError,
+  isTuneActive,
+  useCancelTune,
+  useCompareReaders,
+  useReaders,
+  useSetActiveReader,
+  useStartTune,
+  useTune,
+  type Project,
+  type ReaderRecord,
+} from '../../api';
+import { useReader } from '../../api';
+import { Button } from '../../components/Button';
+import { FormError } from '../../components/FormError';
+import { Card } from '../../components/Card';
+import { ProgressBar } from '../../components/ProgressBar';
+import { LoadingBlock } from '../../components/StateMessage';
+import { reading as M } from '../../messages.reading';
+import { percent } from '../../domain/reading';
+
+const R = M.train.readers;
+const TU = M.train.tune;
+const CM = M.train.compare;
+
+/** 리더 목록(사용할 리더 지정), 추가 학습, 리더 비교. 리더가 없으면 아무것도 보이지 않는다. */
+export function ReaderTools({ project }: { project: Project }) {
+  const readers = useReaders(project.id);
+  const items = readers.data?.items ?? [];
+  if (readers.isPending) return <LoadingBlock text={R.loading} />;
+  if (readers.isError) return <FormError>{R.failed}</FormError>;
+  if (items.length === 0) return <p className="muted">{R.none}</p>;
+  return (
+    <>
+      <ReaderList project={project} />
+      <Tune project={project} />
+      <Compare project={project} />
+    </>
+  );
+}
+
+function ReaderRow({
+  projectId,
+  id,
+  active,
+  onUse,
+  busy,
+}: {
+  projectId: string;
+  id: string;
+  active: boolean;
+  onUse: () => void;
+  busy: boolean;
+}) {
+  const reader = useReader(projectId, id).data;
+  return (
+    <li className="row between">
+      <span>
+        <b className="mono">{R.id(id.slice(-6))}</b>{' '}
+        {active && <span className="pill ok">{R.active}</span>}
+        <span className="small muted">
+          {' '}
+          · {reader?.automatic ? R.auto : R.fixed}
+          {reader?.parent ? ` · ${R.tuned(reader.parent.slice(-6))}` : ''}
+        </span>
+      </span>
+      <Button size="sm" disabled={active || busy} onClick={onUse}>
+        {busy ? R.using : R.use}
+      </Button>
+    </li>
+  );
+}
+
+function ReaderList({ project }: { project: Project }) {
+  const readers = useReaders(project.id);
+  const set = useSetActiveReader(project.id);
+  return (
+    <Card pad className="stack" aria-labelledby="readers-title">
+      <h2 id="readers-title" className="h3">
+        {R.title}
+      </h2>
+      <p className="small muted">{R.lead}</p>
+      <ul className="stack">
+        {(readers.data?.items ?? []).map((m) => (
+          <ReaderRow
+            key={m.id}
+            projectId={project.id}
+            id={m.id}
+            active={readers.data?.activeModelId === m.id}
+            busy={set.isPending}
+            onUse={() => set.mutate(m.id)}
+          />
+        ))}
+      </ul>
+      {set.isError && (
+        <FormError>{set.error instanceof ApiError ? set.error.message : R.failed}</FormError>
+      )}
+    </Card>
+  );
+}
+
+function Tune({ project }: { project: Project }) {
+  const readers = useReaders(project.id);
+  const items = useMemo(() => readers.data?.items ?? [], [readers.data?.items]);
+  const [parent, setParent] = useState('');
+  const [epochs, setEpochs] = useState('10');
+  const [jobId, setJobId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!parent && items[0]) setParent(readers.data?.activeModelId ?? items[0].id);
+  }, [items, parent, readers.data?.activeModelId]);
+  const start = useStartTune(project.id, parent);
+  const cancel = useCancelTune(project.id);
+  const job = useTune(project.id, jobId);
+  const n = Number(epochs);
+  const valid = Number.isInteger(n) && n >= 1 && n <= 30;
+  const running = job.data ? isTuneActive(job.data.state) : false;
+  useEffect(() => {
+    if (job.data?.state === 'done') void readers.refetch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job.data?.state]);
+  const error = start.error instanceof ApiError ? start.error : null;
+  return (
+    <Card pad className="stack" aria-labelledby="tune-title">
+      <h2 id="tune-title" className="h3">
+        {TU.title}
+      </h2>
+      <p className="small">{TU.lead}</p>
+      <div className="grid-fields">
+        <div className="field">
+          <label htmlFor="tune-parent">{TU.parent}</label>
+          <select
+            id="tune-parent"
+            className="select"
+            value={parent}
+            onChange={(e) => setParent(e.target.value)}
+          >
+            {items.map((m) => (
+              <option key={m.id} value={m.id}>
+                {R.id(m.id.slice(-6))}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="tune-epochs">{TU.epochs}</label>
+          <input
+            id="tune-epochs"
+            className="input"
+            inputMode="numeric"
+            value={epochs}
+            aria-invalid={!valid}
+            onChange={(e) => setEpochs(e.target.value)}
+          />
+          <span className="hint">1 ~ 30</span>
+        </div>
+      </div>
+      <div className="row">
+        <Button
+          size="sm"
+          disabled={!valid || !parent || start.isPending || running}
+          onClick={() => start.mutate(n, { onSuccess: (j) => setJobId(j.id) })}
+        >
+          {start.isPending ? TU.starting : TU.start}
+        </Button>
+        {running && jobId && (
+          <Button
+            size="sm"
+            variant="danger"
+            disabled={cancel.isPending}
+            onClick={() => cancel.mutate(jobId)}
+          >
+            {TU.cancel}
+          </Button>
+        )}
+      </div>
+      {job.data && (
+        <div role="status" className="stack">
+          <p>{TU.states[job.data.state]}</p>
+          {running && (
+            <ProgressBar
+              value={job.data.state === 'running' ? 0.5 : 0.1}
+              label={TU.states[job.data.state]}
+            />
+          )}
+          {job.data.error && <FormError>{job.data.error}</FormError>}
+        </div>
+      )}
+      {start.isError && <FormError>{error?.message ?? TU.states.failed}</FormError>}
+      <p className="small muted">{TU.split}</p>
+      <p className="small muted">{TU.needTranscripts}</p>
+    </Card>
+  );
+}
+
+function Compare({ project }: { project: Project }) {
+  const readers = useReaders(project.id);
+  const items = readers.data?.items ?? [];
+  const [picked, setPicked] = useState<string[]>([]);
+  const compare = useCompareReaders(project.id);
+  if (items.length < 2) return null;
+  const error = compare.error instanceof ApiError ? compare.error : null;
+  return (
+    <Card pad className="stack" aria-labelledby="compare-title">
+      <h2 id="compare-title" className="h3">
+        {CM.title}
+      </h2>
+      <p className="small muted">{CM.lead}</p>
+      <fieldset className="budget-choice">
+        <legend className="small">{CM.pick}</legend>
+        {items.map((m) => (
+          <label key={m.id} className="check">
+            <input
+              type="checkbox"
+              checked={picked.includes(m.id)}
+              onChange={(e) =>
+                setPicked((p) => (e.target.checked ? [...p, m.id] : p.filter((x) => x !== m.id)))
+              }
+            />
+            {R.id(m.id.slice(-6))}
+          </label>
+        ))}
+      </fieldset>
+      <div>
+        <Button
+          size="sm"
+          disabled={picked.length < 2 || compare.isPending}
+          onClick={() => compare.mutate(picked)}
+        >
+          {CM.run}
+        </Button>
+      </div>
+      {compare.isError && <FormError>{error?.message}</FormError>}
+      {compare.data && (
+        <div className="stack">
+          <table className="data-table">
+            <caption className="sr">{CM.title}</caption>
+            <thead>
+              <tr>
+                <th scope="col">리더</th>
+                <th scope="col">{CM.crops}</th>
+                <th scope="col">{CM.exact}</th>
+                <th scope="col">{CM.charAcc}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {compare.data.models.map((m) => (
+                <tr key={m.modelId}>
+                  <th scope="row" className="mono">
+                    {R.id(m.modelId.slice(-6))}
+                  </th>
+                  <td className="num">{m.crops}</td>
+                  <td className="num">{percent(m.wholeStringAccuracy)}</td>
+                  <td className="num">{percent(m.characterAccuracy)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="small muted">
+            {CM.note} {CM.split} {compare.data.splitDigest.slice(0, 8)}
+          </p>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+export type { ReaderRecord };

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Invoked inside the qualification network namespace.
+set -euo pipefail
+cd "$1"
+export MV_DATA="$2" CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+mkdir -p "$MV_DATA/tls"
+ip link set lo up
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+    -addext subjectAltName=DNS:localhost -keyout "$MV_DATA/tls/server.key" \
+    -out "$MV_DATA/tls/server.crt" >/dev/null 2>&1
+printf '%s\n' 'Qualification-Only-Password' | deploy/offline/start --init-only
+deploy/offline/start --host 127.0.0.1 --cert "$MV_DATA/tls/server.crt" \
+    --key "$MV_DATA/tls/server.key" > "$MV_DATA/service.log" 2>&1 &
+pid=$!
+stop() {
+    kill -TERM "$pid" 2>/dev/null || true
+    wait "$pid" || [[ $? == 143 ]]
+}
+trap stop EXIT
+for ((attempt=0; attempt<60; attempt++)); do
+    if curl --noproxy '*' --cacert "$MV_DATA/tls/server.crt" --max-time 2 -fsS \
+        https://localhost:8443/ > "$MV_DATA/index.html" 2>/dev/null; then
+        break
+    fi
+    kill -0 "$pid" || { cat "$MV_DATA/service.log"; exit 1; }
+    sleep 1
+done
+cmp web/dist/index.html "$MV_DATA/index.html"
+stop
+trap - EXIT
+grep -q 'Application shutdown complete' "$MV_DATA/service.log"
+echo "HTTPS frontend, administrator initialization and SIGTERM shutdown passed in network namespace"

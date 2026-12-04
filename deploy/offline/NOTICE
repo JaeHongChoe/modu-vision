@@ -1,0 +1,16 @@
+Modu Vision third-party notices
+
+SBOM.json enumerates installed Python, Node and runtime components, upstream
+sources, wheel digests, bundled media libraries and optional weight files.
+The notices subdirectories carry the files provided by upstream distributions.
+Preserve these files, LICENSE-Modu-Vision, and WEIGHTS.md in customer copies.
+
+Also preserve any per-model attribution, original LICENSE and NOTICE files
+and identify conversions or fine-tuning. In particular keep the LibreYOLO
+LibreRFDETRn-obb LICENSE and NOTICE with the model itself. Preserve the
+CPython/Node/uv notices and the OS and system-library notices in any image.
+
+Bundled FFmpeg/Qt binaries and NVIDIA CUDA libraries carry build-specific
+terms. Apply the exact build's notices,
+corresponding-source or offer requirements where applicable, and verify
+redistributable eligibility before customer delivery.

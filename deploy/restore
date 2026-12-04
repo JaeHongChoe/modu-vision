@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# != 1 ]]; then echo "MV_DATA=/absolute/path deploy/$(basename "$0") ARCHIVE" >&2; exit 2; fi
+archive=$(realpath -m "$1")
+root=$(realpath -m "${MV_DATA:?MV_DATA를 지정하십시오.}")
+cd "$(dirname "$0")/.."
+exec "${VISION_AI_PYTHON:-.team-backend/bin/python}" -m backend.team_restore "$(basename "$0")" "$root" "$archive"

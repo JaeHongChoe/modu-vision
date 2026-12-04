@@ -1,0 +1,156 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { deflateSync } from 'node:zlib';
+
+/** 외부 라이브러리 없이 작은 RGB PNG를 만든다. */
+function crc32(buf: Buffer): number {
+  let c = ~0;
+  for (const byte of buf) {
+    c ^= byte;
+    for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1;
+  }
+  return ~c >>> 0;
+}
+
+function chunk(type: string, data: Buffer): Buffer {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(type, 4, 'ascii');
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+  return Buffer.concat([head, data, crc]);
+}
+
+export function png(
+  size: number,
+  pixel: (x: number, y: number) => [number, number, number],
+  height = size,
+): Buffer {
+  const raw = Buffer.alloc((size * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw[y * (size * 3 + 1)] = 0;
+    for (let x = 0; x < size; x++) {
+      const [r, g, b] = pixel(x, y);
+      raw.set([r, g, b], y * (size * 3 + 1) + 1 + x * 3);
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/** 시드가 다르면 바이트도 달라서 서버가 중복으로 보지 않는다. */
+function rng(seed: number) {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s ^= s << 13;
+    s >>>= 0;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    s >>>= 0;
+    return s / 0x100000000;
+  };
+}
+
+/** 정상: 밝은 바탕에 둥근 부품. 불량: 같은 모양에 어두운 긁힘이 가로지른다. */
+export function partImage(seed: number, defect: boolean): Buffer {
+  const r = rng(seed);
+  const cx = 28 + r() * 8;
+  const cy = 28 + r() * 8;
+  const noise = Array.from({ length: 64 * 64 }, () => r() * 18);
+  return png(64, (x, y) => {
+    const n = noise[y * 64 + x] ?? 0;
+    const d = Math.hypot(x - cx, y - cy);
+    let rgb: [number, number, number] = d < 20 ? [150, 155, 165] : [225, 225, 220];
+    if (defect && Math.abs(y - x - 4) < 2 && d < 24) rgb = [40, 30, 30];
+    return [Math.min(255, rgb[0] + n), Math.min(255, rgb[1] + n), Math.min(255, rgb[2] + n)];
+  });
+}
+
+/**
+ * dir/dataset/<이름표>/*.png 와 사진이 아닌 파일 하나. 반환: 올릴 폴더 경로.
+ * labels: 이름표 폴더 이름들(기본 정상·불량). duplicate: 첫 이름표의 첫 사진을 다른 이름으로 한 번 더 넣는다.
+ */
+export function writeFolder(
+  dir: string,
+  perLabel: number,
+  labels: readonly string[] = ['정상', '불량'],
+  duplicate = false,
+): string {
+  const root = join(dir, 'dataset');
+  labels.forEach((label, li) => {
+    mkdirSync(join(root, label), { recursive: true });
+    for (let i = 0; i < perLabel; i++)
+      writeFileSync(
+        join(root, label, `p${li}-${i + 1}.png`),
+        partImage(100 + li * 400 + i, li % 2 === 1),
+      );
+  });
+  if (duplicate && labels[0])
+    writeFileSync(join(root, labels[0], 'copy-of-first.png'), partImage(100, false));
+  writeFileSync(join(root, '메모.txt'), '사진이 아닌 파일 (서버가 제외해야 함)');
+  return root;
+}
+
+/**
+ * 영역 분할 시험 사진: 어두운 바탕에 붉은 사각 결함 하나, 결함 위치는 사진마다 조금씩 다르다.
+ * dir/seg/ 에 사진 count장(앞의 clean장은 결함 없음)과 같은 이름의 LabelMe JSON을 쓴다.
+ * 결함 종류는 'pit'과 'dent'를 번갈아 쓴다. 반환: 올릴 폴더 경로.
+ */
+export function writeSegmentationSet(dir: string, count: number, clean = 4): string {
+  const root = join(dir, 'seg');
+  mkdirSync(root, { recursive: true });
+  for (let i = 0; i < count; i++) {
+    const defective = i >= clean;
+    const x = 12 + (i % 14) * 2;
+    const y = 15 + (i % 10);
+    const noise = rng(500 + i);
+    const grain = Array.from({ length: 96 * 96 }, () => Math.floor(noise() * 10));
+    const image = png(96, (px, py) => {
+      const inside = defective && px >= x && px <= x + 34 && py >= y && py <= y + 34;
+      const g = grain[py * 96 + px] ?? 0;
+      return inside ? [230, 50 + g, 25] : [20 + (i % 9) + g, 25 + g, 25];
+    });
+    const name = `s${String(i).padStart(2, '0')}`;
+    writeFileSync(join(root, `${name}.png`), image);
+    const points = [
+      [x, y],
+      [x + 34, y],
+      [x + 34, y + 34],
+      [x, y + 34],
+    ];
+    writeFileSync(
+      join(root, `${name}.json`),
+      JSON.stringify({
+        version: '5.0.0',
+        flags: {},
+        imagePath: `${name}.png`,
+        imageHeight: 96,
+        imageWidth: 96,
+        shapes: defective
+          ? [{ label: i % 2 === 0 ? 'pit' : 'dent', points, shape_type: 'polygon', flags: {} }]
+          : [],
+      }),
+    );
+  }
+  return root;
+}
+
+/** 검사용 사진 폴더: 정상·불량 사진 count장과 열 수 없는 파일 하나(서버가 재검으로 남겨야 한다) */
+export function writeInspectionPhotos(dir: string, count: number, withCorrupt = true): string {
+  mkdirSync(dir, { recursive: true });
+  for (let i = 0; i < count; i++)
+    writeFileSync(
+      join(dir, `part-${String(i).padStart(3, '0')}.png`),
+      partImage(9000 + i, i % 3 === 0),
+    );
+  if (withCorrupt) writeFileSync(join(dir, 'broken.png'), 'not an image');
+  return dir;
+}

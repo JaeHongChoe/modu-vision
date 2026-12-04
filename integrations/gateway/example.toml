@@ -1,0 +1,6 @@
+mode = "modbus-server"
+host = "127.0.0.1"
+port = 1502
+inference_url = "https://inspection.example/api/v2/projects/PROJECT/models/MODEL/infer"
+certificate = "/etc/modu/site-ca.pem"
+image = "/srv/camera/parts/{trigger}.jpg"

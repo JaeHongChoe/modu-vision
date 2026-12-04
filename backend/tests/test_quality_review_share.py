@@ -1,0 +1,114 @@
+from backend.api.v2 import anomaly, verdict
+
+
+def test_good_only_risk_and_legacy_policy():
+    rows = [dict(photoId=str(i), label="good", score=i/100, split="val") for i in range(100)]
+    legacy = anomaly.assessment(rows, {}, "model")
+    policy = anomaly.assessment(rows, {}, "model", .1)
+    assert anomaly.decision(.01, legacy) == "REVIEW"
+    assert policy["defectsVerified"] is False
+    assert policy["validationOperatingCounts"]["reviewed"] == 10
+    assert [anomaly.decision(s, policy) for s in (.01, .90, .99, None, float("nan"))] == [
+        "OK", "REVIEW", "REVIEW", "REVIEW", "REVIEW"]
+    assert policy["independentParts"]["missRateUpper95"] is None
+
+
+def test_failed_calibration_or_missed_independent_defect_never_passes():
+    rows = [dict(photoId=str(i), label="good", score=i/100, split="val") for i in range(30)]
+    for extra in ([dict(photoId="a", label="good", score=None, split="val")],
+                  [dict(photoId="b", label="defect", score=.8, split="val"),
+                   dict(photoId="c", label="defect", score=.01, split="test")]):
+        assert anomaly.decision(.005, anomaly.assessment(rows+extra, {}, "m", .1)) == "REVIEW"
+
+
+def test_classification_review_share_and_invalid_scores():
+    rows = [["ok", "ok", .60 + i/100] for i in range(20)] + [["ng", "ok", .65]]
+    policy = verdict.validation_policy(rows, {"ok"}, None, .5)
+    assert policy["counts"]["missed"] == 0
+    assert policy["counts"]["reviewGood"] == 10
+    for score in [None, float("nan"), float("inf")]:
+        assert verdict.verdict("ok", score, {"ok"}) == "REVIEW"
+
+
+def test_release_bound_counts_parts_and_requires_59_independent_defects():
+    from backend.api.v2.classification_gate import policy
+    meta = {"classes": ["ok","ng"], "passGate": {"normalClass": "ok", "cutoff": .91}}
+    rows = [["ng", "ng", .95]] * 59
+    grouped = policy(rows, {"ok"}, meta, list(range(58))+[0], {}, "m")
+    assert grouped["reviewAllNormal"] and grouped["additionalZeroMissDefectsNeeded"] == 1
+    assert grouped["independentDefects"] == 58
+    released = policy(rows, {"ok"}, meta, list(range(59)), {}, "m")
+    assert not released["reviewAllNormal"] and released["missRateUpper95"] < .05
+    assert released["validationRanking"][0]["reviewed"] == 59
+    rows[0] = ["ng", "ok", .91]
+    missed = policy(rows, {"ok"}, meta, list(range(59)), {}, "m")
+    assert missed["reviewAllNormal"] and missed["independentMisses"] == 1
+    assert missed["additionalZeroMissDefectsNeeded"] > 0
+
+
+def test_override_is_specific_to_the_observed_release_evidence():
+    from backend.api.v2.classification_gate import policy
+    meta = {"classes": ["ok","ng"], "passGate": {"normalClass": "ok", "cutoff": .9}}
+    record = dict(enabled=True, modelId="m", threshold=.9, reason="miss_bound_exceeded",
+                  missRateTarget=.05, independentDefects=1, independentMisses=0)
+    rows = [["ng","ng",.99],["ng","ok",.99]]
+    state = {"autoOkOverride": record}
+    assert not policy(rows, {"ok"}, meta, ["part",None], state, "m")["reviewAllNormal"]
+    assert policy(rows, {"ok"}, meta, ["part","other"], state, "m")["reviewAllNormal"]
+
+
+def test_new_anomaly_evidence_gate_uses_independent_parts_and_keeps_good_only_mode():
+    val = [dict(photoId=str(i), label="good", score=i/100, split="val") for i in range(20)]
+    val += [dict(photoId="cal", label="defect", score=.8, split="val")]
+    held = [dict(photoId=f"d{i}", label="defect", score=.9, split="test") for i in range(59)]
+    def check(rows):
+        return anomaly.assessment(rows, {}, "m", .1, require_release=True)
+    before = check(val+held[:8])
+    assert before["reason"]=="miss_bound_exceeded" and before["independentDefects"]==8
+    assert before["additionalZeroMissDefectsNeeded"]==51 and anomaly.decision(.01,before)=="REVIEW"
+    assert before["validationRanking"][0]["defectsFound"]==1
+    assert anomaly.decision(.01,check(val+held))=="OK"
+    assert anomaly.decision(.01,check(val[:-1]))=="OK"
+    duplicate = dict(held[-1], partId="cal")
+    assert check(val+held[:-1]+[duplicate])["independentDefects"]==58
+    hidden = dict(held[-1],photoId="another",partId="d0",score=.01)
+    mixed = check(val+held+[hidden])
+    assert mixed["independentParts"]["missedDefects"] == mixed["independentMisses"] == 1
+    assert mixed["independentParts"]["missRateUpper95"] == mixed["missRateUpper95"]
+    assert mixed["reason"]=="miss_bound_exceeded"
+    assert anomaly.decision(.01,anomaly.assessment(val+held[:8], {}, "m", .1))=="OK"
+
+
+def test_crossfit_cutoff_respects_target_and_independent_training_groups():
+    from backend.engine.pass_cutoff import training_cutoff
+    scores = [.91]*100 + [1.]*8 + [.9927]*568
+    normal = [True]*100+[False]*576
+    result = training_cutoff(scores, normal, range(len(scores)), .1, .05)
+    assert result["cutoff"] == .9928 and result["allowedTrainingMisses"] == 8
+    small = training_cutoff(scores, normal, list(range(100)) + [100]*576, .1, .05)
+    assert small["cutoffMethod"]=="zero_observed" and small["cutoff"] is None
+    assert training_cutoff(scores, normal, range(len(scores)), .1, .001)["cutoff"] is None
+
+
+def test_live_operating_evidence_is_scoped_to_requested_model(monkeypatch, tmp_path):
+    from backend.api.v2 import routes
+    from backend.engine import getitune_runtime
+    target = {"missRateTarget": .3}
+    monkeypatch.setattr(routes.store, "read_state", lambda project: target)
+    monkeypatch.setattr(getitune_runtime, "classifier", lambda model_id, root: model_id)
+    def facts(model, state):
+        assert model == "designated"
+        return dict(independentDefects=12, independentMisses=0, missRateUpper95=.221,
+                    reason=None if state["missRateTarget"] >= .221 else "miss_bound_exceeded")
+    monkeypatch.setattr(routes, "_validation_policy", facts)
+    monkeypatch.setattr(routes, "_anomaly_data", lambda project, model, state: (None, [], facts(model, state)))
+    for task in ("classification", "anomaly"):
+        project = dict(task=task, models_dir=tmp_path)
+        assert routes._operating_evidence(project, "old", {})["status"] == "no_evidence"
+        stored = {"missRateUpper95": .221}
+        if task == "classification":
+            stored = {"validationPolicy": stored}
+        for value, status in ((.3, "open"), (.05, "held")):
+            target["missRateTarget"] = value
+            view = routes._operating_evidence(project, "designated", stored)
+            assert (view["modelId"], view["caught"], view["missRateTarget"], view["status"]) == ("designated",12,value,status)

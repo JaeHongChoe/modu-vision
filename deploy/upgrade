@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+if [[ $# -ne 3 || ! $3 =~ ^[[:xdigit:]]{7,64}$ ]]; then
+    echo "Usage: MV_DATA=/absolute/data/path deploy/upgrade CHECKOUT TEAMCTL COMMIT" >&2
+    exit 2
+fi
+
+checkout=$(realpath -e "$1")
+controller=$(realpath -e "$2")
+data=$(realpath -e "${MV_DATA:?Set MV_DATA to the existing team data folder.}")
+target=$3
+cd "$checkout"
+
+if [[ $(git rev-parse --show-toplevel) != "$checkout" || ! -x "$controller" ]]; then
+    echo "Specify the root of the installation checkout and an executable service controller." >&2
+    exit 2
+fi
+
+mkdir -p "$data/backups"
+exec 9>"$data/backups/upgrade.lock"
+if ! flock -n 9; then
+    echo "Another team upgrade is in progress." >&2
+    exit 1
+fi
+if [[ -n $(git status --porcelain) ]]; then
+    echo "The installation checkout has local changes." >&2
+    exit 1
+fi
+
+previous=$(git rev-parse HEAD)
+if ! next=$(git rev-parse --verify "${target}^{commit}" 2>/dev/null); then
+    git fetch origin
+    next=$(git rev-parse --verify "${target}^{commit}")
+fi
+git cat-file -e "$next:deploy/install"
+
+if [[ -n ${MV_INSTALL_ENV:-} ]]; then
+    if [[ ! -r $MV_INSTALL_ENV ]]; then
+        echo "Cannot read MV_INSTALL_ENV: $MV_INSTALL_ENV" >&2
+        exit 1
+    fi
+    source "$MV_INSTALL_ENV"
+fi
+for command in uv node npm tar mktemp; do
+    if ! command -v "$command" >/dev/null; then
+        echo "Missing $command. Set MV_INSTALL_ENV to the server toolchain script before upgrading." >&2
+        exit 1
+    fi
+done
+if ! uv --version >/dev/null || [[ $(node -p 'process.versions.node.split(".")[0]') != 24 ]] ||
+   ! npm --version >/dev/null; then
+    echo "The upgrade requires working uv, Node.js 24 and npm." >&2
+    exit 1
+fi
+
+echo "Stopping team service to upgrade $previous to $next."
+"$controller" stop
+
+stage=$(mktemp -d "$data/backups/.upgrade.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+partial="$stage/backup.tar.gz"
+archive="$data/backups/$(date -u +%Y%m%dT%H%M%SZ)-${previous:0:12}-${stage##*.}.tar.gz"
+if [[ -x deploy/backup ]]; then
+    MV_DATA="$data" deploy/backup "$partial"
+    tar -tzf "$partial" >/dev/null
+else
+    tar -C "$data" --exclude='./backups' --exclude='./tmp' --exclude='./admin-password' -czf "$partial" .
+    tar -C "$data" -dzf "$partial"
+fi
+mv -- "$partial" "$archive"
+echo "Verified pre-upgrade backup: $archive"
+
+git checkout --detach "$next"
+MV_DATA="$data" deploy/install
+if [[ -f backend/team_restore.py ]]; then
+    .team-backend/bin/python -m backend.team_restore migrate "$data"
+fi
+if [[ -f backend/webhook_transport.py ]]; then
+    .team-backend/bin/python -m backend.webhook_transport "$data"
+fi
+"$controller" start
+echo "Team service started at $next."

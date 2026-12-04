@@ -1,0 +1,355 @@
+name: Linux CPU source checks
+
+"on":
+  push:
+    branches: [main]
+  # The full regression qualifies the head that will be merged, not every pull-request update: each update gets the
+  # fast lane (ci-fast.yml), whose "full regression on this exact head" job passes only after this workflow has
+  # passed on that commit. Run it for a PR head with: gh workflow run ci.yml --ref <branch>
+  workflow_dispatch:
+
+# Public contribution runs have no deployment, signing, or GPU credentials.
+permissions:
+  contents: read
+
+concurrency:
+  group: source-${{ github.workflow }}-${{ github.ref }}
+  # Preserve running and pending exact-source qualifications across later pushes.
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    # The recorded 5098dac run exhausted 35 minutes after CPU checks passed.
+    # Both lanes retain their full selected suites and isolated workspaces.
+    # Measured on hosted runners (2026-10-20, runs 39396577197, 39381902182, 39398496681, 39407506214): setup ~3.5 min,
+    # the CPU contract step 50-71 min, the defect baseline step ~2.7 min, so up to ~77 min in all; 75 cut off the last
+    # step after the contract step had passed. 110 keeps ~40% headroom for runner speed; no selection is dropped.
+    timeout-minutes: 110
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Resolve exact inherited GUI spec blobs without rebinding their receipts.
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - name: Prepare isolated CI records
+        run: mkdir -p "${{ runner.temp }}/modu-ci-manifests"
+      - name: Install locked CPU environment
+        run: >-
+          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
+      - run: npm ci
+      - name: Type checks, renderer regressions, and build
+        run: |
+          npm run typecheck
+          npm run typecheck:e2e
+          npm run test:renderer
+          node --test scripts/e2e/fixtures/browserGateLogin.test.cjs
+          npm run build
+          npm run test:e2e:harness
+          node --test scripts/tests/release-readiness.test.cjs scripts/tests/package-license-texts.test.cjs scripts/verify-release-recovery.cjs
+      - name: Owned startup identity controls
+        env:
+          MV_CI_RECORD_DIR: ${{ runner.temp }}/modu-ci-manifests
+        run: >-
+          python -m pytest -q --junitxml="$MV_CI_RECORD_DIR/ci-startup-identity-pytest.xml"
+          backend/tests/test_runtime_deadline_identity.py
+          backend/tests/test_runtime_deadline_admission.py
+      - name: CPU contract and recovery regressions
+        env:
+          MV_CI_RECORD_DIR: ${{ runner.temp }}/modu-ci-manifests
+        run: >-
+          python -m pytest -q --junitxml="$MV_CI_RECORD_DIR/ci-pytest.xml"
+          backend/tests/test_local_location_identity.py
+          backend/tests/test_local_location_recovery.py
+          backend/tests/test_local_project_assets.py
+          backend/tests/test_browser_project_mode.py
+          backend/tests/test_local_web_app.py
+          backend/tests/test_local_web_cli.py
+          backend/tests/test_local_web_state.py
+          backend/tests/test_local_web_projects.py
+          backend/tests/test_local_web_backup_restore.py
+          backend/tests/test_local_host_client.py
+          backend/tests/test_local_host_body_limit.py
+          backend/tests/test_local_host_grants.py
+          backend/tests/test_local_host_launcher.py
+          backend/tests/test_local_host_routes.py
+          backend/tests/test_local_host_revocation.py
+          backend/tests/test_local_host_staging.py
+          backend/tests/test_local_host_selection_identity.py
+          backend/tests/test_local_host_snapshot_writer.py
+          backend/tests/test_local_host_remote.py
+          backend/tests/test_local_host_remote_assistant.py
+          backend/tests/test_local_host_linked_sources.py
+          backend/tests/test_flow_class_save_validation.py
+          backend/tests/test_detection_object_rules.py
+          backend/tests/test_source_mask_annotations.py
+          backend/tests/test_service_joint_augmentation.py
+          backend/tests/test_input_preparation.py
+          backend/tests/test_numeric_preparation.py
+          backend/tests/test_service_score_contract.py
+          backend/tests/test_dataset_index_stat_identity.py
+          backend/tests/test_dataset_source_status.py
+          backend/tests/test_dataset_import_contract.py
+          backend/tests/test_dataset_reopen_counts.py
+          backend/tests/test_dataset_summary.py
+          backend/tests/test_dataset_import_source_authority.py
+          backend/tests/test_private_qa_fixtures.py
+          backend/tests/test_test_store_isolation.py
+          backend/tests/test_split_seed_order.py
+          backend/tests/test_annotation_save_source_spelling.py
+          backend/tests/test_annotation_load_source_spelling.py
+          backend/tests/test_annotation_recovery.py
+          backend/tests/test_service_release_eligibility.py
+          backend/tests/test_service_s0_06.py
+          backend/tests/test_service_s0_08.py
+          backend/tests/test_service_s1_01.py
+          backend/tests/test_service_s1_06.py
+          backend/tests/test_service_image_path_alias.py
+          backend/tests/test_service_ci_dependencies.py
+          backend/tests/test_service_s6_01.py
+          backend/tests/test_service_s6_05.py
+          backend/tests/test_service_s1_04.py
+          backend/tests/test_training_runtime_budget.py
+          backend/tests/test_execution_recipes.py
+          backend/tests/test_core_execution_recipes.py
+          backend/tests/test_training_status_observation.py
+          backend/tests/test_service_s2_09.py
+          backend/tests/test_parent_selector_summary.py
+          backend/tests/test_service_s1_03.py::test_a_spent_runtime_budget_becomes_one_cancel_intent_and_the_owner_stops_the_job
+          backend/tests/test_service_s1_03.py::test_the_queue_api_shows_priority_position_budget_and_wait_reason
+          backend/tests/test_service_s1_09.py
+          backend/tests/test_service_s1_10.py
+          backend/tests/test_service_s6_07.py
+          backend/tests/test_sqlite_wal.py
+          backend/tests/test_flowchart_flow_contract.py
+          backend/tests/test_service_s1_02.py
+          backend/tests/test_model_lifecycle_evidence.py
+          backend/tests/test_flow_export_target_identity.py
+          backend/tests/test_evaluation_training_provenance.py
+          backend/tests/test_evaluation_archive_scope.py
+          backend/tests/test_evaluation_metadata_callsite_scope.py
+          backend/tests/test_segmentation_mask_folder_classes.py
+          backend/tests/test_annotation_source_encoding.py
+          backend/tests/test_annotation_truncated_source.py
+          backend/tests/test_source_annotation_failure_binding.py
+          backend/tests/test_source_coco_relative_paths.py
+          backend/tests/test_service_s1_05.py
+          backend/tests/test_sqlite_schema.py
+          backend/tests/test_service_s1_10_types.py
+          backend/tests/test_service_s2_01.py
+          backend/tests/test_service_s6_10.py
+          backend/tests/test_scale_acceptance.py
+          backend/tests/test_service_failure_matrix.py
+          backend/tests/test_extension_dino_finetune.py
+          backend/tests/test_extension_resume_snapshot.py
+          backend/tests/test_extension_resume_state.py
+          backend/tests/test_extension_root_lane_review.py
+          backend/tests/test_extension_search_reuse.py
+          backend/tests/test_extension_training_api.py
+          backend/tests/test_p04_training_api.py
+          backend/tests/test_service_s3_08_extensions.py
+          backend/tests/test_model_comparisons.py
+          backend/tests/test_whole_flow_evaluation.py
+          backend/tests/test_whole_flow_approval.py
+          backend/tests/test_whole_flow_runtime_review.py
+          backend/tests/test_flow_evaluation_folder_split.py
+          backend/tests/test_flow_truth_from_labels.py
+          backend/tests/test_anomaly_name_prefixes.py
+          backend/tests/test_anomaly_flat_name_layout.py
+          backend/tests/test_field_export_layouts.py
+          backend/tests/test_project_activation_race.py
+          backend/tests/test_beginner_errors_korean.py
+          backend/tests/test_beginner_metadata_export_errors.py
+          backend/tests/test_labeling_loop_composition.py
+          backend/tests/test_workflow_impact.py
+          backend/tests/test_audit_data_input.py
+          backend/tests/test_audit_class_overrides.py
+          backend/tests/test_audit_decision_threshold.py
+          backend/tests/test_audit_data_changes.py
+          backend/tests/test_audit_training_setup.py
+          backend/tests/test_audit_inspection_csv.py
+          backend/tests/test_audit_flow_score_parity.py
+          backend/tests/test_draft_adoption_undo.py
+          backend/tests/test_label_suggestions.py
+          backend/tests/test_team_data_api.py
+          backend/tests/test_compute_label_review.py
+          backend/tests/test_draft_adoption_stats.py
+          backend/tests/test_auto_selector_origin.py
+          backend/tests/test_class_rename.py
+          backend/tests/test_foundation_labeling_api.py
+          backend/tests/test_label_candidate_api.py
+          backend/tests/test_project_update_registration.py
+          backend/tests/test_openvino_runtime.py::test_openvino_service_inference_uses_owned_worker_without_a_deadline
+          backend/tests/test_flow_runtime_process.py::test_runtime_ignores_unlisted_bytecode_and_preserves_all_package_bytes
+          backend/tests/test_runtime_deadline_tree.py
+          backend/tests/test_runtime_workspace_retention.py
+          backend/tests/test_dino_flow_threshold_precision.py
+          backend/tests/test_flow_package.py
+          backend/tests/test_flow_package_raster_parity.py
+          backend/tests/test_flow_batch_cli.py
+          backend/tests/test_product_delivery.py
+          scripts/tests/test_publication_audit.py
+          backend/tests/test_flow_runtime_cancellation.py::test_interruption_reaps_the_actual_owned_child
+          backend/tests/test_mixed_comparison_truth.py
+          backend/tests/test_cross_task_comparison.py
+          backend/tests/test_comparison_durable_jobs.py
+          backend/tests/test_comparison_compute_target.py
+          backend/tests/test_comparison_metric_export.py
+          backend/tests/test_registered_cpu_member_exit.py
+          backend/tests/test_selected_core_cohort_task.py
+          backend/tests/test_version_metadata_registration.py
+          backend/tests/test_anomaly_owned_evidence_output.py
+          backend/tests/test_data_workbench_readonly_storage.py
+          backend/tests/test_flow_result_bundle.py
+          backend/tests/test_migration_writer_snapshot_order.py
+          backend/tests/test_native_compiler_optional_tool_exclusions.py
+          backend/tests/test_labelset_blank_name_boundary.py
+          backend/tests/test_automated_trials.py
+          backend/tests/test_service_s5_09.py
+          backend/tests/test_retention_preview_binding.py
+          backend/tests/test_template_checkpoint_classes.py
+          backend/tests/test_project_archive_runtime_locks.py
+          backend/tests/test_service_s2_05_no_branch.py
+          backend/tests/test_service_e02.py
+          backend/tests/test_service_e03.py
+          backend/tests/test_service_e04.py
+          backend/tests/test_service_e07.py
+          backend/tests/test_selected_flow_preflight.py
+          backend/tests/test_service_e05.py
+          backend/tests/test_e05_conflict_identity_contract.py
+          backend/tests/test_e05_training_binding_contract.py
+          backend/tests/test_e08_import_recovery.py
+          backend/tests/test_e08_backup_recovery.py
+          backend/tests/test_e08_restore_recovery.py
+          backend/tests/test_fixture_flow_integration.py
+          backend/tests/test_portable_capture_policy_runtime.py
+          backend/tests/test_training_inventory_parity.py
+          backend/tests/test_fixture_pose_json_parity.py
+          backend/tests/test_service_s1_08.py
+          backend/tests/test_local_training_process.py
+          backend/tests/test_pyinstaller_command_boundary.py
+          backend/tests/test_migration_guard_writer_ownership.py
+          backend/tests/test_packaged_license_texts.py
+          backend/tests/test_offline_license_wheels.py
+          backend/tests/test_migration_sqlite_lifetime.py
+          backend/tests/test_anomaly_folder_case.py
+          backend/tests/test_service_s4_05_calibration.py
+          backend/tests/test_training_completion_publication.py
+          backend/tests/test_runtime_budget_publication.py
+          backend/tests/test_source_ci_model_lanes.py
+          backend/tests/test_service_s4_02_legacy.py
+          backend/tests/test_service_s4_04_selection.py
+          backend/tests/test_service_s4_04_legacy.py
+          backend/tests/test_nested_detection_import.py
+          backend/tests/test_flowchart_editable_graph.py::test_branches_execute_both_models_and_only_selected_output
+          backend/tests/test_flowchart_editable_graph.py::test_existing_linear_graph_still_executes
+          backend/tests/test_service_s4_01_legacy.py
+          backend/tests/test_service_s4_01_provenance.py
+          backend/tests/test_service_s5_07.py
+      - name: Isolated flow outcome diagnostic controls
+        env:
+          MV_CI_RECORD_DIR: ${{ runner.temp }}/modu-ci-manifests
+        run: >-
+          python -m pytest -q --junitxml="$MV_CI_RECORD_DIR/ci-flow-outcome-diagnostic-pytest.xml"
+          backend/tests/test_flow_package_outcome_diagnostic.py
+      - name: Core defect baseline evidence
+        env:
+          MV_CI_RECORD_DIR: ${{ runner.temp }}/modu-ci-manifests
+        run: python scripts/service_baseline_evidence.py --output "$MV_CI_RECORD_DIR/ci-baseline-evidence.json"
+      - name: Record source, toolchain, and license inventory
+        if: always()
+        env:
+          MV_CI_RECORD_DIR: ${{ runner.temp }}/modu-ci-manifests
+        run: |
+          python scripts/write_ci_receipt.py --output "$MV_CI_RECORD_DIR/ci-receipt.json" --junit "$MV_CI_RECORD_DIR/ci-pytest.xml" --public-selection "$MV_CI_RECORD_DIR/ci-browser-selection.json" --owned-selection "$MV_CI_RECORD_DIR/ci-owned-model-selection.json" --e2e-root ${{ runner.temp }}/modu-e2e
+          python scripts/license_inventory.py --output "$MV_CI_RECORD_DIR/ci-license-inventory.json"
+      - name: Preserve evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: linux-cpu-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/modu-ci-manifests
+            ${{ runner.temp }}/modu-e2e
+            !${{ runner.temp }}/modu-e2e/**/ws/**
+          retention-days: 14
+          if-no-files-found: error
+
+  browser:
+    runs-on: ubuntu-24.04
+    # The recorded 5098dac run exhausted 35 minutes after CPU checks passed.
+    # Both lanes retain their full selected suites and isolated workspaces.
+    # Measured on hosted runners (same runs): 48-69 min in all, the browser step up to 64 min. 100 keeps ~40% headroom.
+    timeout-minutes: 100
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Resolve exact inherited GUI spec blobs without rebinding their receipts.
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - name: Prepare isolated CI records
+        run: mkdir -p "${{ runner.temp }}/modu-ci-manifests"
+      - name: Install locked CPU environment
+        run: >-
+          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
+      - run: npm ci
+      - name: Type checks, renderer regressions, and build
+        run: |
+          npm run typecheck
+          npm run typecheck:e2e
+          npm run test:renderer
+          node --test scripts/e2e/fixtures/browserGateLogin.test.cjs
+          npm run build
+          npm run test:e2e:harness
+          node --test scripts/tests/release-readiness.test.cjs scripts/tests/package-license-texts.test.cjs scripts/verify-release-recovery.cjs
+      - name: Install test browser
+        run: npx playwright install --with-deps chromium
+      - name: Short-window labeling geometry
+        run: node --test src/renderer/components/labeling/LabelingStudioSmallWindow.geometry.cjs
+      - name: Browser transport and flow checks
+        env:
+          MV_E2E_ARTIFACT_DIR: ${{ runner.temp }}/modu-e2e
+          MV_CI_RECORD_DIR: ${{ runner.temp }}/modu-ci-manifests
+        run: |
+          npx playwright test --project=browser --grep-invert @owned-model --list --reporter=json > "$MV_CI_RECORD_DIR/ci-browser-selection.json"
+          npx playwright test --project=browser --grep @owned-model --list --reporter=json > "$MV_CI_RECORD_DIR/ci-owned-model-selection.json"
+          npm run test:e2e:browser -- --grep-invert @owned-model --workers=2
+      - name: Record source, toolchain, and license inventory
+        if: always()
+        env:
+          MV_CI_RECORD_DIR: ${{ runner.temp }}/modu-ci-manifests
+        run: |
+          python scripts/write_ci_receipt.py --output "$MV_CI_RECORD_DIR/ci-receipt.json" --junit "$MV_CI_RECORD_DIR/ci-pytest.xml" --public-selection "$MV_CI_RECORD_DIR/ci-browser-selection.json" --owned-selection "$MV_CI_RECORD_DIR/ci-owned-model-selection.json" --e2e-root ${{ runner.temp }}/modu-e2e
+          python scripts/license_inventory.py --output "$MV_CI_RECORD_DIR/ci-license-inventory.json"
+      - name: Preserve evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: linux-browser-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/modu-ci-manifests
+            ${{ runner.temp }}/modu-e2e
+            !${{ runner.temp }}/modu-e2e/**/ws/**
+          retention-days: 14
+          if-no-files-found: error

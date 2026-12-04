@@ -1,0 +1,437 @@
+/* ===== S1 ===== */
+.taskcards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* 고른 카드 뒤에 붙는 이름 칸(한 줄 전체)이 생겨도 남은 카드가 앞줄을 채운다 */
+  grid-auto-flow: row dense;
+  gap: var(--s-4);
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.taskcard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-5);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+  min-width: 0;
+}
+.taskcard:hover {
+  border-color: var(--line-strong);
+}
+.taskcard input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.taskcard:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.taskcard:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: var(--accent-soft);
+}
+.taskcard .art {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r);
+  background: var(--surface-2);
+  color: var(--text-2);
+  display: grid;
+  place-items: center;
+  margin-bottom: var(--s-2);
+}
+.taskcard:has(input:checked) .art {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.taskcard .t {
+  font-size: var(--fs-md);
+  font-weight: 700;
+}
+.taskcard .d {
+  color: var(--text-2);
+}
+.taskcard .ex {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+.taskcard .check {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  display: none;
+  place-items: center;
+  font-weight: 700;
+  font-size: var(--fs-sm);
+}
+.taskcard:has(input:checked) .check {
+  display: grid;
+}
+.startrow {
+  display: flex;
+  gap: var(--s-4);
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  flex: 1;
+  min-width: min(100%, 280px);
+}
+.field label,
+.flabel {
+  font-weight: 600;
+  font-size: var(--fs-ui);
+}
+.input {
+  min-height: 40px;
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  font-size: var(--fs-md);
+  width: 100%;
+}
+.input:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.hint {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+.s1-lower {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: var(--s-5);
+  align-items: start;
+}
+.recent {
+  list-style: none;
+  margin: var(--s-3) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.recent li + li {
+  border-top: 1px solid var(--line);
+}
+.recent .recent-open {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--s-3) var(--s-2);
+  border: 0;
+  background: none;
+  text-align: left;
+  border-radius: var(--r-sm);
+}
+.recent .recent-open:hover {
+  background: var(--surface-2);
+}
+.recent .mini {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  flex: none;
+  border: 1px solid var(--line);
+}
+.recent .meta {
+  flex: 1;
+  min-width: 0;
+}
+.recent .nm {
+  font-weight: 700;
+  display: block;
+}
+.recent .st {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  padding: 2px var(--s-3);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.pill.ok {
+  background: var(--pass-bg);
+  color: var(--pass);
+}
+.pill.warn {
+  /* 경고 상자(.warn)의 여백·테두리가 붙지 않게 알약 모양을 지킨다 */
+  padding: 2px var(--s-3);
+  border: 0;
+  border-radius: 999px;
+  background: var(--review-bg);
+  color: var(--review);
+}
+.pill.bad {
+  background: var(--fail-bg);
+  color: var(--fail);
+}
+.sample {
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r);
+  padding: var(--s-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  background: transparent;
+}
+.sample .thumbs {
+  display: flex;
+  gap: var(--s-2);
+}
+.sample .thumbs span {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+
+/* 서버에 아직 없는 작업: 눌러도 선택되지 않는다 */
+.taskcard.off {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.taskcard.off:hover {
+  border-color: var(--line);
+  transform: none;
+}
+.taskcard .soon {
+  align-self: flex-start;
+}
+
+.recent-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+.recent-row .recent-open {
+  flex: 1;
+  min-width: 0;
+}
+.recent-acts {
+  display: flex;
+  gap: 2px;
+  flex: none;
+}
+.recent-rename {
+  display: flex;
+  gap: var(--s-2);
+  align-items: center;
+  width: 100%;
+  padding: var(--s-2) 0;
+}
+
+/* ===== 오늘 (첫 화면) ===== */
+.home-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.home-head h2 {
+  margin: 0;
+}
+.home-head p {
+  margin: var(--s-1) 0 0;
+}
+.review-queue {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.review-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  border-left: 4px solid var(--review);
+}
+.review-item .review-count {
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  color: var(--review);
+  white-space: nowrap;
+  min-width: 7em;
+}
+.review-item .meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.review-item .nm {
+  font-weight: 700;
+}
+.review-item .st {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+.recent .next {
+  font-size: var(--fs-sm);
+  color: var(--accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.recent-foot {
+  border-top: 1px solid var(--line);
+  padding: var(--s-2);
+}
+.home .recent {
+  margin: 0;
+  padding: 0 var(--s-2);
+}
+.task-attached {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-4) var(--s-5);
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: var(--r);
+}
+.classify-choice {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.more-tasks > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-2);
+  padding: var(--s-2) 0;
+}
+.more-tasks > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.more-tasks[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.sample-line {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+}
+.sample-line p {
+  margin: 0;
+}
+
+/* 단추 하나로 여는 메뉴 */
+.menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.menu-trigger .caret {
+  margin-left: 2px;
+}
+.menu-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  z-index: 30;
+  min-width: 200px;
+  padding: var(--s-1);
+  display: flex;
+  flex-direction: column;
+  box-shadow: var(--shadow, 0 6px 24px rgb(0 0 0 / 0.16));
+}
+.menu-list.end {
+  right: 0;
+}
+.menu-list.start {
+  left: 0;
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-height: 36px;
+  padding: var(--s-2) var(--s-3);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text);
+  text-align: left;
+  font-size: var(--fs-ui);
+  white-space: nowrap;
+}
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--surface-2);
+  outline: none;
+}
+.menu-item:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+.recent-empty {
+  margin: 0;
+  padding: var(--s-3) var(--s-4);
+}
+
+/* 오늘: 담당자에게 보이는 현장 알림 한 줄 (자동 합격이 닫히거나 열림) */
+.field-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-3);
+  border-radius: var(--r);
+  padding: var(--s-2) var(--s-3) var(--s-2) var(--s-4);
+  background: var(--review-bg);
+  border: 1px solid color-mix(in srgb, var(--review) 35%, transparent);
+}
+.field-notice.is-info {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.field-notice p {
+  flex: 1 1 40ch;
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+/* 이어하기 줄의 자동 합격 표시: 보류만 글자색으로 구분하고 낱말이 뜻을 말한다 */
+.pass-flag.held {
+  color: var(--review);
+}

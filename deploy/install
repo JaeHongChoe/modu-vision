@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+data=${MV_DATA:-"$HOME/.local/share/modu-team"}
+engine=${MV_DEVICE:-cpu}
+case "$engine" in cpu) index=cpu;; cuda) index=cu130;; *) exit 2;; esac
+if [[ ${MV_ENABLE_ANOMALY:-0} == 1 && $engine != cuda ]]; then
+    echo "The optional Anomalib environment requires MV_DEVICE=cuda." >&2
+    exit 2
+fi
+if [[ ${MV_ENABLE_RFDETR_OBB:-0} == 1 && $engine != cuda ]]; then
+    echo "The optional RF-DETR OBB environment requires MV_DEVICE=cuda." >&2
+    exit 2
+fi
+mkdir -p "$data"
+uv venv --allow-existing --python 3.13 .team-backend
+uv pip install --python .team-backend/bin/python --require-hashes -r build/ci/requirements-ubuntu-py313-cpu.lock
+if [[ $engine == cuda ]]; then
+    uv pip install --python .team-backend/bin/python --require-hashes -r deploy/backend-cuda.lock
+fi
+uv pip check --python .team-backend/bin/python
+uv venv --allow-existing --python 3.13 .team-engine
+lock="deploy/engine-$engine.txt"
+uv pip install --python .team-engine/bin/python --no-deps --require-hashes --index-url "https://download.pytorch.org/whl/$index" -r <(grep -E '^(torch|torchvision)==' "$lock")
+uv pip install --python .team-engine/bin/python --no-deps --require-hashes -r <(grep -Ev '^(torch|torchvision)==' "$lock")
+uv pip check --python .team-engine/bin/python
+if [[ ${MV_ENABLE_ANOMALY:-0} == 1 ]]; then
+    uv venv --allow-existing --python 3.13 .team-anomaly
+    anomaly_lock=backend/engine/anomalib-linux-cu130.lock
+    uv pip install --python .team-anomaly/bin/python --no-deps \
+        --require-hashes --index-url https://download.pytorch.org/whl/cu130 -r <(grep -E '^(torch|torchvision)==' "$anomaly_lock")
+    uv pip install --python .team-anomaly/bin/python --no-deps --require-hashes -r <(grep -Ev '^(torch|torchvision)==' "$anomaly_lock")
+    uv pip check --python .team-anomaly/bin/python
+fi
+MV_DATA="$data" deploy/install-optional
+(cd web && npm ci && VITE_API=http VITE_TEAM_AUTH=1 npm run build)
+.team-backend/bin/python -m backend.team_server init --data "$data" --admin "${MV_ADMIN:-admin}"

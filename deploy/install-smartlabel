@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Install into an explicit, operator-owned engine directory.
+set -euo pipefail
+root=${1:?usage: install-smartlabel ENGINE_DIR cpu-or-cuda}
+device=${2:?select cpu or cuda}
+case "$device" in
+  cpu) runtime=onnxruntime==1.24.4; acceleration=() ;;
+  cuda) runtime=onnxruntime-gpu==1.24.4
+        acceleration=(nvidia-cublas-cu12==12.9.3.13 nvidia-cuda-runtime-cu12==12.9.79 nvidia-cudnn-cu12==9.28.1.4 nvidia-cufft-cu12==11.4.1.4 nvidia-cuda-nvrtc-cu12==12.9.86 nvidia-nvjitlink-cu12==12.9.86) ;;
+  *) exit 2 ;;
+esac
+mkdir -p "$root/models" "$root/cache"
+uv venv --allow-existing --python "${VISION_AI_PYTHON:-python3.13}" "$root/venv"
+uv pip install --python "$root/venv/bin/python" "$runtime" "${acceleration[@]}" \
+  onnx==1.22.0 ml-dtypes==0.5.4 typing-extensions==4.15.0 \
+  pillow==13.0.0 opencv-python-headless==5.1.0.95 numpy==2.5.5 flatbuffers==25.12.19 \
+  packaging==26.4 protobuf==7.36.2 sympy==1.14.0 mpmath==1.3.0
+base=https://huggingface.co/akiyamanx/sam2.1-hiera-tiny-onnx/resolve/aa11669045f8d82c74e46f8f77c9b56792c90ebb
+cd "$root/models"
+for part in encoder decoder; do
+  file=sam2.1_hiera_tiny.$part.onnx
+  digest=667384d1e686de6828b841ac8a24db0fafa2b3452494225f82eeedac56141230
+  if [[ "$part" == decoder ]]; then digest=c40f5aa7d37b681cd500481a85d44839fd81c93dce1e86271a2c866470d22105; fi
+  if echo "$digest  $file" | sha256sum -c --status; then continue; fi
+  tmp=$(mktemp "./.$part.XXXXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  curl --fail --location --retry 2 "$base/$file" -o "$tmp"
+  echo "$digest  $tmp" | sha256sum -c -
+  mv "$tmp" "$file"
+  trap - EXIT
+done

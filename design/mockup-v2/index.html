@@ -1,0 +1,679 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>모두비전 디자인 시안</title>
+<style>
+/* =====================================================================
+   0. 시안 페이지 자체(스위처) 토큰 — 라이트/다크 모두 따른다
+   ===================================================================== */
+:root{
+  --ch-bg:#F4F5F7; --ch-surface:#FFFFFF; --ch-text:#15181C; --ch-text-2:#5A626D;
+  --ch-line:#D9DDE2; --ch-sel:#15181C; --ch-on-sel:#FFFFFF; --ch-focus:#2F5F8F;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --ch-bg:#0D0F12; --ch-surface:#171A1F; --ch-text:#E8EBEF; --ch-text-2:#9AA3AE;
+    --ch-line:#2C323A; --ch-sel:#E8EBEF; --ch-on-sel:#0D0F12; --ch-focus:#7FB0E0;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --ch-bg:#0D0F12; --ch-surface:#171A1F; --ch-text:#E8EBEF; --ch-text-2:#9AA3AE;
+  --ch-line:#2C323A; --ch-sel:#E8EBEF; --ch-on-sel:#0D0F12; --ch-focus:#7FB0E0;
+  color-scheme:dark;
+}
+
+/* =====================================================================
+   1. 방향별 토큰 — 이름은 셋이 같고 값만 다르다 (그대로 tokens.css로 옮길 수 있게)
+   ===================================================================== */
+
+/* ----- 방향 A · 정밀 계측기 ----- */
+.comp[data-dir="a"]{
+  --bg:#F2F3F5; --surface:#FFFFFF; --surface-2:#F7F8FA; --surface-3:#E9ECEF;
+  --line:#D8DCE1; --line-strong:#B6BDC6;
+  --text:#14181D; --text-2:#434C57; --text-3:#66707C;
+  --accent:#2E5E8E; --accent-hover:#244C74; --accent-soft:#E5EDF5; --on-accent:#FFFFFF;
+  --top-bg:#1D2731; --top-text:#E6EBF0; --top-text-2:#97A5B3; --top-line:#2C3946; --top-cur:#FFFFFF;
+  --pass:#1C7443; --pass-bg:#E2F1E8; --fail:#AE2A20; --fail-bg:#FAE6E3; --review:#8C5A00; --review-bg:#FCF0D2; --on-status:#FFFFFF;
+  --focus:#2E5E8E;
+  --font:"Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;
+  --font-num:ui-monospace,"SF Mono","D2Coding",Menlo,Consolas,monospace;
+  --fs:13.5px; --fs-sm:12px; --fs-h1:22px; --fw-h1:650; --ls-h1:-.01em; --fs-big:34px;
+  --r:4px; --r-sm:3px; --pad-x:20px; --pad-y:20px; --gap:12px; --panel-pad:14px;
+  --ctl-h:32px; --thumb:76px; --thumb-gap:6px; --top-h:44px; --max-w:1240px;
+  --shadow:none;
+}
+
+/* ----- 방향 B · 모던 프로페셔널 ----- */
+.comp[data-dir="b"]{
+  --bg:#FFFFFF; --surface:#FFFFFF; --surface-2:#F6F6F8; --surface-3:#EDEDF1;
+  --line:#E6E6EA; --line-strong:#CDCDD3;
+  --text:#0B0C0F; --text-2:#474A52; --text-3:#6E727B;
+  --accent:#3B3DD4; --accent-hover:#2F31B3; --accent-soft:#EEEEFC; --on-accent:#FFFFFF;
+  --top-bg:#FFFFFF; --top-text:#0B0C0F; --top-text-2:#6E727B; --top-line:#E6E6EA; --top-cur:#0B0C0F;
+  --pass:#16794A; --pass-bg:#E5F4EC; --fail:#B42318; --fail-bg:#FCE8E6; --review:#94600A; --review-bg:#FDF1D9; --on-status:#FFFFFF;
+  --focus:#3B3DD4;
+  --font:"Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;
+  --font-num:"Pretendard","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;
+  --fs:15px; --fs-sm:13px; --fs-h1:34px; --fw-h1:750; --ls-h1:-.03em; --fs-big:56px;
+  --r:12px; --r-sm:8px; --pad-x:40px; --pad-y:36px; --gap:24px; --panel-pad:24px;
+  --ctl-h:44px; --thumb:92px; --thumb-gap:10px; --top-h:60px; --max-w:1160px;
+  --shadow:0 1px 2px rgba(12,13,16,.04),0 1px 1px rgba(12,13,16,.03);
+}
+
+/* ----- 방향 C · 관제실 (다크 기본) ----- */
+.comp[data-dir="c"]{
+  --bg:#0E1114; --surface:#161A1F; --surface-2:#1C2127; --surface-3:#252B33;
+  --line:#29303A; --line-strong:#3B4450;
+  --text:#ECEFF3; --text-2:#B1BAC4; --text-3:#8A95A1;
+  --accent:#4BC2E6; --accent-hover:#71D0EE; --accent-soft:#11303B; --on-accent:#05141A;
+  --top-bg:#090B0E; --top-text:#ECEFF3; --top-text-2:#8A95A1; --top-line:#1F252C; --top-cur:#4BC2E6;
+  --pass:#38D488; --pass-bg:#0E3123; --fail:#FF5E57; --fail-bg:#3B1513; --review:#FFC23D; --review-bg:#392B0A; --on-status:#06090C;
+  --focus:#71D0EE;
+  --font:"Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;
+  --font-num:ui-monospace,"SF Mono","D2Coding",Menlo,Consolas,monospace;
+  --fs:15px; --fs-sm:13px; --fs-h1:26px; --fw-h1:700; --ls-h1:-.015em; --fs-big:60px;
+  --r:6px; --r-sm:4px; --pad-x:28px; --pad-y:26px; --gap:16px; --panel-pad:18px;
+  --ctl-h:46px; --thumb:86px; --thumb-gap:8px; --top-h:52px; --max-w:1280px;
+  --shadow:none;
+}
+/* ----- 방향 C · 관제실 라이트 짝 ----- */
+.comp[data-dir="c"][data-variant="light"]{
+  --bg:#E8EBEE; --surface:#FFFFFF; --surface-2:#F3F5F7; --surface-3:#E2E6EA;
+  --line:#CFD5DB; --line-strong:#AEB7C0;
+  --text:#0E1216; --text-2:#3C4651; --text-3:#5F6A76;
+  --accent:#0A7397; --accent-hover:#085E7C; --accent-soft:#E0F1F7; --on-accent:#FFFFFF;
+  --top-bg:#161B21; --top-text:#ECEFF3; --top-text-2:#8A95A1; --top-line:#262D35; --top-cur:#71D0EE;
+  --pass:#11703F; --pass-bg:#DDF1E5; --fail:#B3221B; --fail-bg:#FBE3E1; --review:#875700; --review-bg:#FBEFCF; --on-status:#FFFFFF;
+  --focus:#0A7397;
+}
+
+/* =====================================================================
+   2. 시안 페이지 틀
+   ===================================================================== */
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--ch-bg);color:var(--ch-text);font-family:"Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;font-size:14px;line-height:1.5;overflow-x:hidden;word-break:keep-all;overflow-wrap:anywhere}
+h1,h2,h3,p,figure,ol,ul,dl,dd{margin:0}
+ol,ul{padding:0;list-style:none}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--ch-focus);outline-offset:2px}
+.sr{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+.chrome{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--ch-bg) 94%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--ch-line)}
+.chrome-in{max-width:1320px;margin:0 auto;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
+.chrome-title{font-weight:700;font-size:14px;white-space:nowrap;margin-right:auto}
+.chrome-title span{color:var(--ch-text-2);font-weight:500;margin-left:6px}
+.ctl{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.ctl-l{font-size:12px;color:var(--ch-text-2)}
+.seg{display:flex;flex-wrap:wrap;border:1px solid var(--ch-line);border-radius:7px;overflow:hidden;background:var(--ch-surface)}
+.seg button{border:0;background:none;padding:6px 11px;font-size:13px;min-height:32px;border-right:1px solid var(--ch-line);white-space:nowrap}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--ch-sel);color:var(--ch-on-sel);font-weight:600}
+.seg button:focus-visible{outline-offset:-3px}
+.theme-btn{border:1px solid var(--ch-line);background:var(--ch-surface);border-radius:7px;padding:6px 11px;font-size:13px;min-height:32px}
+.caption{max-width:1320px;margin:0 auto;padding:14px 16px 4px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.caption b{font-size:15px}
+.caption p{color:var(--ch-text-2)}
+.stage{max-width:1320px;margin:0 auto;padding:10px 16px 48px;display:flex;flex-direction:column;gap:28px}
+.stage-label{font-size:12px;color:var(--ch-text-2);margin-bottom:6px}
+
+/* =====================================================================
+   3. 공용 앱 구성 요소 (토큰만 참조)
+   ===================================================================== */
+.comp{background:var(--bg);color:var(--text);font-family:var(--font);font-size:var(--fs);line-height:1.55;border:1px solid var(--ch-line);border-radius:10px;overflow:hidden;min-width:0}
+.comp :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.num{font-family:var(--font-num);font-variant-numeric:tabular-nums}
+.muted{color:var(--text-3)}
+.sm{font-size:var(--fs-sm)}
+
+/* 상단 막대 */
+.atop{display:flex;align-items:center;gap:20px;min-height:var(--top-h);padding:6px var(--pad-x);background:var(--top-bg);color:var(--top-text);border-bottom:1px solid var(--top-line);flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;white-space:nowrap;min-width:0}
+.mark{width:18px;height:18px;border-radius:var(--r-sm);background:var(--accent);position:relative;flex:none}
+.mark::after{content:"";position:absolute;inset:5px;border:2px solid var(--on-accent);border-radius:1px}
+.proj{font-weight:500;color:var(--top-text-2);border-left:1px solid var(--top-line);padding-left:10px;font-size:var(--fs-sm)}
+.jour{display:flex;align-items:center;gap:2px;margin:0 auto;flex-wrap:wrap}
+.jour li{display:flex;align-items:center;gap:7px;padding:4px 10px;font-size:var(--fs-sm);color:var(--top-text-2);white-space:nowrap}
+.jour li .n{font-family:var(--font-num);font-variant-numeric:tabular-nums;font-size:11px;min-width:20px;height:20px;display:inline-grid;place-items:center;border:1px solid var(--top-line);border-radius:var(--r-sm)}
+.jour li.done .n{background:var(--top-line);color:var(--top-text)}
+.jour li.cur{color:var(--top-cur);font-weight:650}
+.jour li.cur .n{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.jour li+li::before{content:"";width:14px;height:1px;background:var(--top-line);margin-right:8px}
+.atools{display:flex;align-items:center;gap:10px}
+.srv{display:flex;align-items:center;gap:6px;font-size:var(--fs-sm);color:var(--top-text-2);white-space:nowrap}
+.srv i{width:7px;height:7px;border-radius:50%;background:var(--pass)}
+.tbtn{border:1px solid var(--top-line);background:transparent;color:var(--top-text);border-radius:var(--r-sm);padding:0 12px;min-height:30px;font-size:var(--fs-sm)}
+
+.amain{max-width:var(--max-w);margin:0 auto;padding:var(--pad-y) var(--pad-x) calc(var(--pad-y) + 8px);display:flex;flex-direction:column;gap:var(--gap)}
+
+/* 머리말 */
+.ph{display:flex;justify-content:space-between;align-items:flex-end;gap:12px 24px;flex-wrap:wrap}
+.eyebrow{font-size:var(--fs-sm);color:var(--text-3);margin-bottom:4px}
+.ph h1{font-size:var(--fs-h1);font-weight:var(--fw-h1);letter-spacing:var(--ls-h1);line-height:1.2}
+.ph .sub{color:var(--text-2);margin-top:6px;max-width:60ch}
+.ph-acts{display:flex;gap:8px;flex-wrap:wrap}
+
+/* 버튼 */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:var(--ctl-h);padding:0 16px;border-radius:var(--r-sm);border:1px solid var(--line-strong);background:var(--surface);color:var(--text);font-weight:600;font-size:var(--fs);white-space:nowrap}
+.btn svg{width:16px;height:16px;flex:none}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);padding:0 20px}
+.btn.danger{color:var(--fail);border-color:color-mix(in srgb,var(--fail) 55%,transparent);background:transparent}
+.btn.small{min-height:calc(var(--ctl-h) - 6px);padding:0 11px;font-size:var(--fs-sm)}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+
+/* 배지 */
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:var(--fs-sm);font-weight:600;padding:1px 8px;border-radius:var(--r-sm);background:var(--surface-3);color:var(--text-2);white-space:nowrap;line-height:1.6}
+.badge.pass{background:var(--pass-bg);color:var(--pass)}
+.badge.fail{background:var(--fail-bg);color:var(--fail)}
+.badge.review{background:var(--review-bg);color:var(--review)}
+.badge.accent{background:var(--accent-soft);color:var(--accent)}
+.badge .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.lbl{display:inline-flex;align-items:center;gap:6px;font-weight:650;padding:1px 9px;border:1px solid var(--line-strong);border-radius:var(--r-sm);background:var(--surface);white-space:nowrap;font-size:var(--fs-sm)}
+
+/* 패널 */
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);min-width:0}
+.panel-h{display:flex;align-items:center;gap:10px;padding:10px var(--panel-pad);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.panel-h h2{font-size:calc(var(--fs) + 1px);font-weight:650}
+.panel-h .r{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.panel-b{padding:var(--panel-pad)}
+
+/* 요약 수치 줄 */
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);border-radius:var(--r);background:var(--surface);overflow:hidden}
+.stat{padding:10px var(--panel-pad);border-right:1px solid var(--line);min-width:0}
+.stat:last-child{border-right:0}
+.stat .k{font-size:var(--fs-sm);color:var(--text-3)}
+.stat .v{font-family:var(--font-num);font-variant-numeric:tabular-nums;font-size:calc(var(--fs) + 7px);font-weight:650;line-height:1.3}
+.stat .v small{font-size:var(--fs-sm);font-weight:500;color:var(--text-3);margin-left:3px;font-family:var(--font)}
+
+/* 사진 */
+.photo{display:block;width:100%;aspect-ratio:1;border-radius:var(--r-sm);overflow:hidden;background:#BDBDBB}
+.photo svg{width:100%;height:100%;display:block}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--thumb),1fr));gap:var(--thumb-gap)}
+.thumb{position:relative;min-width:0}
+.thumb figcaption{font-family:var(--font-num);font-size:10.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.thumb .flag{position:absolute;left:4px;top:4px;font-size:10.5px;font-weight:700;padding:0 5px;border-radius:2px;background:var(--review);color:var(--on-status);line-height:1.6}
+.more{display:grid;place-items:center;aspect-ratio:1;border:1px dashed var(--line-strong);border-radius:var(--r-sm);color:var(--text-2);font-size:var(--fs-sm);font-weight:600}
+
+/* 1. 사진과 이름표 */
+.s1{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:var(--gap);align-items:start}
+.bins{display:flex;flex-direction:column;gap:var(--gap);min-width:0}
+.ratio{display:flex;align-items:center;gap:8px;font-size:var(--fs-sm);color:var(--text-3)}
+.ratio .bar{width:90px;height:4px;background:var(--surface-3);border-radius:2px;overflow:hidden}
+.ratio .bar i{display:block;height:100%;background:var(--text-3)}
+.checks li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:10px;padding:11px var(--panel-pad);border-top:1px solid var(--line)}
+.checks li:first-child{border-top:0}
+.checks .ic{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;margin-top:1px}
+.checks .ic svg{width:12px;height:12px}
+.checks .ic.pass{background:var(--pass-bg);color:var(--pass)}
+.checks .ic.review{background:var(--review-bg);color:var(--review)}
+.checks .ic.info{background:var(--surface-3);color:var(--text-2)}
+.checks b{font-weight:650;display:block}
+.checks p{color:var(--text-2);font-size:var(--fs-sm);margin-top:1px}
+.dropline{display:flex;align-items:center;gap:12px;padding:10px var(--panel-pad);border:1px dashed var(--line-strong);border-radius:var(--r);color:var(--text-2);flex-wrap:wrap}
+.dropline svg{width:18px;height:18px;color:var(--text-3);flex:none}
+.dropline .sp{flex:1;min-width:8px}
+.actbar{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap;padding:12px var(--panel-pad);border:1px solid var(--line);border-radius:var(--r);background:var(--surface)}
+.actbar .sum{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:var(--text-2)}
+
+/* 2. 만들기 진행 */
+.s2{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:var(--gap);align-items:start}
+.prog-top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.bignum{font-family:var(--font-num);font-variant-numeric:tabular-nums;font-size:var(--fs-big);font-weight:650;line-height:1;letter-spacing:-.02em}
+.bignum small{font-size:.42em;color:var(--text-3);font-weight:500;letter-spacing:0;margin-left:2px}
+.pbar{height:8px;background:var(--surface-3);border-radius:var(--r-sm);overflow:hidden;margin:14px 0 6px}
+.pbar i{display:block;height:100%;background:var(--accent)}
+.stages{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);border-radius:var(--r-sm);margin-top:18px;overflow:hidden}
+.stages li{padding:10px 12px;border-right:1px solid var(--line);min-width:0;background:var(--surface)}
+.stages li:last-child{border-right:0}
+.stages .no{font-family:var(--font-num);font-size:11px;color:var(--text-3)}
+.stages b{display:block;font-weight:650;margin:2px 0 4px}
+.stages li.now{background:var(--accent-soft)}
+.stages li.now b{color:var(--accent)}
+.stages li.todo b{color:var(--text-3)}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0}
+.kv dt,.kv dd{padding:8px var(--panel-pad);border-top:1px solid var(--line)}
+.kv dt{color:var(--text-3);font-size:var(--fs-sm);padding-right:8px;white-space:nowrap}
+.kv dd{text-align:right;font-weight:550}
+.kv dt:first-of-type,.kv dt:first-of-type+dd{border-top:0}
+.stopbox{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap}
+.stopbox p{color:var(--text-2);font-size:var(--fs-sm);max-width:52ch}
+
+/* 3. 확인하고 쓰기 */
+.sumrow{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1.1fr);gap:0;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);overflow:hidden}
+.sumrow>div{padding:var(--panel-pad);border-right:1px solid var(--line);min-width:0}
+.sumrow>div:last-child{border-right:0}
+.score .k{font-size:var(--fs-sm);color:var(--text-3);margin-bottom:6px}
+.score .sub2{margin-top:8px;font-size:var(--fs-sm);color:var(--text-2)}
+table.cm{border-collapse:collapse;width:100%;font-size:var(--fs-sm)}
+table.cm caption{text-align:left;color:var(--text-3);font-size:var(--fs-sm);margin-bottom:6px}
+table.cm th,table.cm td{border:1px solid var(--line);padding:6px 8px;text-align:right}
+table.cm thead th{background:var(--surface-2);font-weight:600;color:var(--text-2)}
+table.cm tbody th{text-align:left;font-weight:600;background:var(--surface-2);color:var(--text-2);white-space:nowrap}
+table.cm td{font-family:var(--font-num);font-variant-numeric:tabular-nums;font-size:var(--fs)}
+table.cm td.hit{font-weight:700}
+table.cm td.miss{color:var(--fail);font-weight:700}
+.note{display:grid;grid-template-columns:18px minmax(0,1fr);gap:10px;color:var(--text-2);font-size:var(--fs-sm)}
+.note svg{width:16px;height:16px;color:var(--text-3);margin-top:2px}
+.note b{display:block;color:var(--text);font-size:var(--fs);margin-bottom:2px;font-weight:650}
+.s3{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:var(--gap);align-items:start}
+.wrong{display:grid;grid-template-columns:84px minmax(0,1fr);gap:14px;padding:12px var(--panel-pad);border-top:1px solid var(--line);align-items:start}
+.wrong:first-child{border-top:0}
+.wrong .fn{font-family:var(--font-num);font-size:var(--fs-sm);color:var(--text-2)}
+.wrong .vs{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;margin:4px 0 8px}
+.wrong .vs .k{font-size:var(--fs-sm);color:var(--text-3)}
+.wrong .vs .arrow{color:var(--text-3)}
+.conf{display:flex;align-items:center;gap:8px;font-size:var(--fs-sm);color:var(--text-2)}
+.conf .bar{width:72px;height:4px;background:var(--surface-3);border-radius:2px;overflow:hidden}
+.conf .bar i{display:block;height:100%;background:var(--text-2)}
+.wrong .acts{margin-top:8px}
+.drop{border:1px dashed var(--line-strong);border-radius:var(--r);padding:18px;text-align:center;color:var(--text-2);display:flex;flex-direction:column;align-items:center;gap:8px}
+.drop svg{width:22px;height:22px;color:var(--text-3)}
+.drop small{color:var(--text-3);font-size:var(--fs-sm)}
+.verdict{display:grid;grid-template-columns:120px minmax(0,1fr);gap:16px;margin-top:var(--panel-pad);align-items:start}
+.vword{display:inline-flex;align-items:center;gap:8px;font-size:calc(var(--fs) + 11px);font-weight:750;letter-spacing:.02em;padding:2px 14px;border-radius:var(--r-sm);border:2px solid currentColor;line-height:1.35}
+.vword.fail{color:var(--fail);background:var(--fail-bg)}
+.vkv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;margin-top:10px;font-size:var(--fs-sm)}
+.vkv dt{color:var(--text-3)}
+.vkv dd{font-weight:550}
+.legend{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:var(--fs-sm);color:var(--text-3);margin-top:var(--panel-pad);padding-top:10px;border-top:1px solid var(--line)}
+.inspect{display:flex;align-items:center;gap:12px 20px;flex-wrap:wrap;justify-content:space-between}
+.inspect h2{font-size:calc(var(--fs) + 1px);font-weight:650;display:flex;align-items:center;gap:8px}
+.inspect p{color:var(--text-2);font-size:var(--fs-sm);margin-top:2px}
+
+/* =====================================================================
+   4. 방향별 구조 차이 (토큰 밖에서 달라지는 것만)
+   ===================================================================== */
+/* A: 계측기 — 패널 머리는 회색 띠 + 작은 라벨, 사진 파일명 항상, 표 밀도 */
+.comp[data-dir="a"] .panel-h{background:var(--surface-2);padding:7px var(--panel-pad)}
+.comp[data-dir="a"] .panel-h h2{font-size:12px;font-weight:650;letter-spacing:.04em;color:var(--text-2)}
+.comp[data-dir="a"] .eyebrow{font-family:var(--font-num);font-size:11px;letter-spacing:.03em}
+.comp[data-dir="a"] .btn{font-weight:600}
+.comp[data-dir="a"] .stages li.now{box-shadow:inset 0 2px 0 var(--accent)}
+.comp[data-dir="a"] .wrong{grid-template-columns:72px minmax(0,1fr)}
+
+/* B: 모던 — 패널 머리 띠 없음, 큰 제목, 숫자도 본문 글꼴, 넉넉한 행 */
+.comp[data-dir="b"] .panel-h{border-bottom:0;padding:calc(var(--panel-pad) - 4px) var(--panel-pad) 0}
+.comp[data-dir="b"] .panel-h h2{font-size:18px;font-weight:700;letter-spacing:-.01em}
+.comp[data-dir="b"] .btn{border-radius:10px}
+.comp[data-dir="b"] .btn.primary{background:var(--text);border-color:var(--text)}
+.comp[data-dir="b"] .jour li.cur .n{background:var(--accent);border-color:var(--accent)}
+.comp[data-dir="b"] .jour li.cur{box-shadow:inset 0 -2px 0 var(--accent)}
+.comp[data-dir="b"] .jour li .n{border-radius:50%}
+.comp[data-dir="b"] .mark{border-radius:5px}
+.comp[data-dir="b"] .stats{border:0;background:transparent;gap:var(--gap)}
+.comp[data-dir="b"] .stat{border:0;padding:0;border-left:2px solid var(--line);padding-left:16px}
+.comp[data-dir="b"] .stat .v{font-size:28px;font-weight:700;letter-spacing:-.02em}
+.comp[data-dir="b"] .actbar{border:0;border-top:1px solid var(--line);border-radius:0;padding:20px 0 0;background:transparent}
+.comp[data-dir="b"] .badge{border-radius:999px;padding:1px 10px}
+.comp[data-dir="b"] .lbl{border-radius:999px;padding:2px 12px;font-size:var(--fs)}
+.comp[data-dir="b"] .bignum{font-weight:750;letter-spacing:-.04em}
+.comp[data-dir="b"] .stages{border:0;gap:8px;border-radius:0}
+.comp[data-dir="b"] .stages li{border:0;border-top:3px solid var(--line);padding:10px 2px 0;background:transparent}
+.comp[data-dir="b"] .stages li.done{border-top-color:var(--text)}
+.comp[data-dir="b"] .stages li.now{border-top-color:var(--accent);background:transparent}
+.comp[data-dir="b"] .thumb figcaption{display:none}
+.comp[data-dir="b"] .pbar{height:6px;border-radius:3px}
+.comp[data-dir="b"] .pbar i{background:var(--accent)}
+
+/* C: 관제실 — 상태는 꽉 찬 색면, 큰 숫자, 굵은 진행 막대, 터치 크기 */
+.comp[data-dir="c"] .panel-h h2{font-size:13px;font-weight:700;letter-spacing:.05em;color:var(--text-2)}
+.comp[data-dir="c"] .badge.pass{background:var(--pass);color:var(--on-status)}
+.comp[data-dir="c"] .badge.fail{background:var(--fail);color:var(--on-status)}
+.comp[data-dir="c"] .badge.review{background:var(--review);color:var(--on-status)}
+.comp[data-dir="c"] .vword.fail{background:var(--fail);color:var(--on-status);border-color:var(--fail)}
+.comp[data-dir="c"] .vword{font-size:34px;padding:4px 20px}
+.comp[data-dir="c"] .pbar{height:14px}
+.comp[data-dir="c"] .stages li.now{box-shadow:inset 3px 0 0 var(--accent)}
+.comp[data-dir="c"] .stat .v{font-size:28px}
+.comp[data-dir="c"] .checks .ic.pass{background:var(--pass);color:var(--on-status)}
+.comp[data-dir="c"] .checks .ic.review{background:var(--review);color:var(--on-status)}
+.comp[data-dir="c"] table.cm td{font-size:18px}
+.comp[data-dir="c"] .srv i{box-shadow:0 0 0 3px color-mix(in srgb,var(--pass) 25%,transparent)}
+
+/* =====================================================================
+   5. 좁은 화면
+   ===================================================================== */
+@media (max-width:1000px){
+  .s1,.s2,.s3{grid-template-columns:minmax(0,1fr)}
+  .sumrow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .sumrow>div:last-child{grid-column:1/-1;border-right:0;border-top:1px solid var(--line)}
+  .jour{margin:0;order:3;width:100%}
+}
+@media (max-width:640px){
+  .comp{--pad-x:14px;--pad-y:18px;--fs-h1:24px;--fs-big:44px;--gap:14px}
+  .stats{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .stat:nth-child(2){border-right:0}
+  .stat:nth-child(-n+2){border-bottom:1px solid var(--line)}
+  .comp[data-dir="b"] .stat:nth-child(-n+2){border-bottom:0}
+  .stages{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .stages li:nth-child(2){border-right:0}
+  .stages li:nth-child(-n+2){border-bottom:1px solid var(--line)}
+  .sumrow{grid-template-columns:minmax(0,1fr)}
+  .sumrow>div{border-right:0;border-top:1px solid var(--line)}
+  .sumrow>div:first-child{border-top:0}
+  .jour li:not(.cur) .t{display:none}
+  .jour li{padding:4px 5px}
+  .jour li+li::before{display:none}
+  .jour{flex-wrap:nowrap}
+  .proj{display:none}
+  .verdict{grid-template-columns:96px minmax(0,1fr)}
+  .wrong{grid-template-columns:64px minmax(0,1fr)!important}
+  .kv dd{text-align:left}
+}
+</style>
+</head>
+<body>
+
+<!-- 사진 자리표시용 공용 정의 (무채색 산업 사진 느낌) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="pBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#CFCFCD"/><stop offset="1" stop-color="#ABABA9"/></linearGradient>
+    <radialGradient id="pMetal" cx="50%" cy="50%" r="50%" fx="36%" fy="30%"><stop offset="0" stop-color="#F1F1F0"/><stop offset=".45" stop-color="#B9B9B8"/><stop offset=".85" stop-color="#7C7C7B"/><stop offset="1" stop-color="#5C5C5B"/></radialGradient>
+    <radialGradient id="pHole" cx="50%" cy="50%" r="50%" fx="60%" fy="62%"><stop offset="0" stop-color="#9C9C9A"/><stop offset=".8" stop-color="#6E6E6D"/><stop offset="1" stop-color="#3E3E3D"/></radialGradient>
+    <radialGradient id="pDent" cx="50%" cy="50%" r="50%" fx="62%" fy="64%"><stop offset="0" stop-color="#4A4A49" stop-opacity=".75"/><stop offset=".7" stop-color="#6A6A69" stop-opacity=".35"/><stop offset="1" stop-color="#8A8A89" stop-opacity="0"/></radialGradient>
+    <filter id="pBlur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.2"/></filter>
+    <filter id="pGrain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".95" numOctaves="2" seed="3"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="table" tableValues="0 .16"/></feComponentTransfer></filter>
+  </defs>
+</svg>
+
+<header class="chrome">
+  <div class="chrome-in">
+    <div class="chrome-title">모두비전 시안 v2<span>세 가지 방향 비교</span></div>
+    <div class="ctl" role="group" aria-label="방향">
+      <span class="ctl-l">방향</span>
+      <div class="seg" id="segDir">
+        <button type="button" data-dir="a">A 정밀 계측</button>
+        <button type="button" data-dir="b">B 모던 프로덕트</button>
+        <button type="button" data-dir="c">C 관제실</button>
+      </div>
+    </div>
+    <div class="ctl" role="group" aria-label="화면">
+      <span class="ctl-l">화면</span>
+      <div class="seg" id="segScr">
+        <button type="button" data-scr="1">사진과 이름표</button>
+        <button type="button" data-scr="2">만들기 진행</button>
+        <button type="button" data-scr="3">확인하고 쓰기</button>
+      </div>
+    </div>
+    <div class="ctl" role="group" aria-label="C 명암" id="ctlVar">
+      <span class="ctl-l">C 명암</span>
+      <div class="seg" id="segVar">
+        <button type="button" data-var="dark">다크</button>
+        <button type="button" data-var="light">라이트</button>
+      </div>
+    </div>
+    <div class="ctl" role="group" aria-label="보기">
+      <div class="seg" id="segView">
+        <button type="button" data-view="one">하나씩</button>
+        <button type="button" data-view="all">셋 모두</button>
+      </div>
+      <button type="button" class="theme-btn" id="themeBtn" title="이 시안 페이지의 바탕 명암">페이지: 자동</button>
+    </div>
+  </div>
+</header>
+
+<div class="caption" id="caption" aria-live="polite"></div>
+<main class="stage" id="stage"></main>
+
+<script>
+(function(){
+'use strict';
+
+/* ---------- 방향 설명 (한 문장) ---------- */
+const DIRS = {
+  a:{name:'A · 정밀 계측', idea:'측정·검사 소프트웨어처럼 밝은 회색 바탕에 강철 청색 하나, 고정폭 숫자와 촘촘한 표로 하루 종일 보는 사람의 밀도를 맞춘 안입니다.'},
+  b:{name:'B · 모던 프로덕트', idea:'흰 바탕과 큰 글자, 절제된 여백과 남색 강조 하나로 처음 보는 사람도 바로 읽히는 현대 업무용 제품의 안입니다.'},
+  c:{name:'C · 관제실', idea:'라인 옆 모니터를 위해 흑연색 어두운 바탕에 고대비 판정 색과 큰 숫자를 쓰고, 사무실용 라이트 짝을 함께 둔 안입니다.'}
+};
+
+/* ---------- 사진 자리표시 (무채색 와셔 사진) ---------- */
+function rng(seed){let s=seed*9301+49297;return()=>{s=(s*9301+49297)%233280;return s/233280;};}
+function photo(seed, defect, name){
+  const r=rng(seed);
+  const cx=(50+(r()-.5)*9).toFixed(1), cy=(50+(r()-.5)*9).toFixed(1), R=(29+r()*4).toFixed(1);
+  const hr=(R*.42).toFixed(1), lx=+cx-R*.55, ly=+cy-R*.2, ang=r()*180;
+  let d='';
+  if(defect==='scratch'){
+    const a=ang*Math.PI/180, L=R*.75, x1=+cx+Math.cos(a)*L*.2+R*.35, y1=+cy+Math.sin(a)*L*.2-R*.3;
+    const x2=x1+Math.cos(a)*L*.55, y2=y1+Math.sin(a)*L*.55;
+    d=`<path d="M${x1.toFixed(1)} ${y1.toFixed(1)} L${x2.toFixed(1)} ${y2.toFixed(1)}" stroke="#2E2E2D" stroke-width="1" stroke-linecap="round" opacity=".75"/><path d="M${(x1+.6).toFixed(1)} ${(y1+.8).toFixed(1)} L${(x2+.6).toFixed(1)} ${(y2+.8).toFixed(1)}" stroke="#F4F4F3" stroke-width=".6" opacity=".6"/>`;
+  }else if(defect==='dent'){
+    d=`<ellipse cx="${(+cx+R*.6).toFixed(1)}" cy="${(+cy+R*.35).toFixed(1)}" rx="5.5" ry="4" fill="url(#pDent)" transform="rotate(${ang.toFixed(0)} ${(+cx+R*.6).toFixed(1)} ${(+cy+R*.35).toFixed(1)})"/>`;
+  }else if(defect==='chip'){
+    const a=ang*Math.PI/180, ex=+cx+Math.cos(a)*R, ey=+cy+Math.sin(a)*R;
+    d=`<circle cx="${ex.toFixed(1)}" cy="${ey.toFixed(1)}" r="4.2" fill="#B9B9B7"/>`;
+  }
+  return `<svg viewBox="0 0 100 100" role="img" aria-label="${name}"><rect width="100" height="100" fill="url(#pBg)"/>`+
+    `<circle cx="${(+cx+2.5).toFixed(1)}" cy="${(+cy+3.5).toFixed(1)}" r="${R}" fill="#000" opacity=".22" filter="url(#pBlur)"/>`+
+    `<circle cx="${cx}" cy="${cy}" r="${R}" fill="url(#pMetal)"/>`+
+    `<circle cx="${cx}" cy="${cy}" r="${(R*.9).toFixed(1)}" fill="none" stroke="#FFFFFF" stroke-opacity=".28" stroke-width=".8"/>`+
+    `<circle cx="${cx}" cy="${cy}" r="${hr}" fill="url(#pHole)"/>`+
+    `<circle cx="${cx}" cy="${cy}" r="${hr}" fill="none" stroke="#2F2F2E" stroke-opacity=".55" stroke-width=".9"/>`+
+    `<ellipse cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" rx="4" ry="9" fill="#FFF" opacity=".18" transform="rotate(25 ${lx.toFixed(1)} ${ly.toFixed(1)})"/>`+
+    d+`<rect width="100" height="100" filter="url(#pGrain)"/></svg>`;
+}
+function thumb(seed, defect, name, flag){
+  return `<figure class="thumb"><span class="photo">${photo(seed,defect,name)}</span>${flag?`<span class="flag">${flag}</span>`:''}<figcaption>${name}</figcaption></figure>`;
+}
+
+/* ---------- 아이콘 (단순 선) ---------- */
+const I = {
+  check:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>',
+  alert:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M8 3.5v5.5M8 12.2v.3"/></svg>',
+  info:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M8 7v5.5M8 3.8v.3"/></svg>',
+  infoC:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6.5"/><path d="M8 7.2v4M8 4.8v.2"/></svg>',
+  folder:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2.5 5.5h5l1.5 2h8.5v8.5h-15z"/></svg>',
+  upload:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M4 15v4.5h16V15"/></svg>',
+  stop:'<svg viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1"/></svg>',
+  arrow:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"/></svg>'
+};
+
+/* ---------- 공용 상단 ---------- */
+const STEPS=['시작','사진과 이름표','만들기','확인하고 쓰기'];
+function top(cur){
+  return `<div class="atop">
+    <div class="brand"><span class="mark" aria-hidden="true"></span>모두비전<span class="proj">와셔 외관 검사</span></div>
+    <ol class="jour" aria-label="진행 단계">${STEPS.map((s,i)=>{
+      const st=i<cur?'done':i===cur?'cur':'';
+      return `<li class="${st}"${i===cur?' aria-current="step"':''}><span class="n">${String(i+1).padStart(2,'0')}</span><span class="t">${s}</span></li>`;}).join('')}</ol>
+    <div class="atools"><span class="srv"><i></i>서버 연결됨</span><button class="tbtn" type="button">고급</button></div>
+  </div>`;
+}
+
+/* ---------- 화면 1 · 사진과 이름표 ---------- */
+function screen1(){
+  const ok=[], ng=[];
+  for(let i=0;i<14;i++) ok.push(thumb(10+i,null,`W1128_${String(412+i).padStart(4,'0')}.jpg`, i===5?'중복':''));
+  const defs=['scratch','dent','chip','scratch','dent','scratch','chip','dent','scratch','chip','dent','scratch','chip','scratch'];
+  for(let i=0;i<14;i++) ng.push(thumb(60+i,defs[i],`W1128_${String(905+i).padStart(4,'0')}.jpg`, i===9?'중복':''));
+  return top(1)+`<div class="amain">
+    <div class="ph">
+      <div><div class="eyebrow">양품/불량 분류</div><h1>사진과 이름표</h1>
+      <p class="sub">폴더를 끌어다 놓으면 폴더 이름이 이름표로 지정됩니다. 사진은 사내 서버에만 저장됩니다.</p></div>
+      <div class="ph-acts"><button class="btn" type="button">${I.folder}폴더 선택</button></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="k">전체 사진</div><div class="v">174<small>장</small></div></div>
+      <div class="stat"><div class="k">이름표</div><div class="v">2<small>개</small></div></div>
+      <div class="stat"><div class="k">이름표 없음</div><div class="v">0<small>장</small></div></div>
+      <div class="stat"><div class="k">제외된 파일</div><div class="v">3<small>개</small></div></div>
+    </div>
+    <div class="s1">
+      <div class="bins">
+        <section class="panel">
+          <div class="panel-h"><span class="lbl">양품</span><span class="num">128장</span><div class="r"><span class="ratio"><span class="bar"><i style="width:74%"></i></span><span class="num">74%</span></span></div></div>
+          <div class="panel-b"><div class="thumbs">${ok.join('')}<div class="more num">+114</div></div></div>
+        </section>
+        <section class="panel">
+          <div class="panel-h"><span class="lbl">불량</span><span class="num">46장</span><div class="r"><span class="ratio"><span class="bar"><i style="width:26%"></i></span><span class="num">26%</span></span></div></div>
+          <div class="panel-b"><div class="thumbs">${ng.join('')}<div class="more num">+32</div></div></div>
+        </section>
+        <div class="dropline">${I.folder}<span>사진 추가: 폴더나 사진을 여기에 끌어다 놓습니다.</span><span class="sp"></span><span class="sm muted">JPG · PNG</span></div>
+      </div>
+      <aside class="panel" aria-label="자동 점검">
+        <div class="panel-h"><h2>자동 점검</h2><div class="r"><span class="badge pass"><span class="dot"></span>학습 가능</span></div></div>
+        <ul class="checks">
+          <li><span class="ic pass">${I.check}</span><div><b>이름표별 사진 수</b><p>양품 128장, 불량 46장. 권장 기준(이름표당 20장 이상)을 충족합니다.</p></div></li>
+          <li><span class="ic pass">${I.check}</span><div><b>이름표 없는 사진</b><p>없음.</p></div></li>
+          <li><span class="ic review">${I.alert}</span><div><b>중복 의심 2쌍</b><p>같은 사진이 학습과 검증에 함께 들어가면 정확도가 실제보다 높게 나옵니다. 사진에 ‘중복’ 표시가 있습니다.</p></div></li>
+          <li><span class="ic info">${I.info}</span><div><b>제외된 파일 3개</b><p>사진이 아닌 파일입니다. 작업일지.xlsx 외 2개.</p></div></li>
+          <li><span class="ic info">${I.info}</span><div><b>학습 / 검증 분할</b><p>서버가 자동으로 나눕니다 (75 : 25).</p></div></li>
+        </ul>
+      </aside>
+    </div>
+    <div class="actbar">
+      <div class="sum"><span class="badge pass"><span class="dot"></span>준비 완료</span><span>사진 <span class="num">174</span>장 · 이름표 <span class="num">2</span>개</span></div>
+      <button class="btn primary" type="button">다음: 학습 ${I.arrow}</button>
+    </div>
+  </div>`;
+}
+
+/* ---------- 화면 2 · 만들기 진행 ---------- */
+function screen2(){
+  const st=[['01','데이터 확인','완료','done'],['02','차례 대기','완료','done'],['03','학습','진행 중','now'],['04','검증 및 저장','대기','todo']];
+  return top(2)+`<div class="amain">
+    <div class="ph">
+      <div><div class="eyebrow">양품/불량 분류 · 빠르게</div><h1>모델 학습 중</h1>
+      <p class="sub">학습은 서버에서 진행됩니다. 창을 닫아도 중단되지 않으며, 완료되면 결과 화면으로 이동합니다.</p></div>
+      <span class="badge accent"><span class="dot"></span>진행 중</span>
+    </div>
+    <div class="s2">
+      <section class="panel">
+        <div class="panel-h"><h2>진행</h2></div>
+        <div class="panel-b">
+          <div class="prog-top">
+            <div><div class="sm muted">반복(에포크)</div><div class="bignum">18<small>/ 30</small></div></div>
+            <div class="bignum" style="font-size:calc(var(--fs-big) * .55)">60<small>%</small></div>
+          </div>
+          <div class="pbar" role="progressbar" aria-valuemin="0" aria-valuemax="30" aria-valuenow="18" aria-label="학습 진행"><i style="width:60%"></i></div>
+          <ol class="stages">${st.map(s=>`<li class="${s[3]}"><span class="no">${s[0]}</span><b>${s[1]}</b>${s[3]==='done'?`<span class="badge pass">${s[2]}</span>`:s[3]==='now'?`<span class="badge accent">${s[2]}</span>`:`<span class="badge">${s[2]}</span>`}</li>`).join('')}</ol>
+        </div>
+      </section>
+      <aside class="panel" aria-label="학습 정보">
+        <div class="panel-h"><h2>학습 정보</h2></div>
+        <dl class="kv">
+          <dt>학습 사진</dt><dd class="num">130장</dd>
+          <dt>검증 사진</dt><dd class="num">44장</dd>
+          <dt>이름표</dt><dd>양품 · 불량</dd>
+          <dt>속도</dt><dd>빠르게</dd>
+          <dt>장치</dt><dd>서버 자동 선택</dd>
+          <dt>작업 번호</dt><dd class="num">7f3a-0c21</dd>
+        </dl>
+      </aside>
+    </div>
+    <section class="panel"><div class="panel-b stopbox">
+      <p>학습을 중지하면 진행 중인 학습 결과는 저장되지 않습니다. 사진과 이름표는 유지됩니다.</p>
+      <button class="btn danger" type="button">${I.stop}학습 중지</button>
+    </div></section>
+  </div>`;
+}
+
+/* ---------- 화면 3 · 확인하고 쓰기 ---------- */
+function screen3(){
+  const wr=[
+    [71,'dent','W1128_0921.jpg','불량','양품',64],
+    [72,'scratch','W1128_0933.jpg','불량','양품',58],
+    [18,null,'W1128_0467.jpg','양품','불량',71]
+  ];
+  return top(3)+`<div class="amain">
+    <div class="ph">
+      <div><div class="eyebrow">양품/불량 분류 · 학습 완료</div><h1>결과 확인</h1>
+      <p class="sub">검증 사진에서의 결과와 오판정 사진입니다. 새 사진으로 바로 판정할 수 있습니다.</p></div>
+    </div>
+    <div class="sumrow">
+      <div class="score">
+        <div class="k">검증 사진 정답</div>
+        <div class="bignum">41<small>/ 44</small></div>
+        <div class="sub2">정확도 <span class="num">93.2%</span> · 오판정 <span class="num">3</span>장</div>
+      </div>
+      <div>
+        <table class="cm"><caption>정답(행) · 판정(열)</caption>
+          <thead><tr><th scope="col"><span class="sr">정답</span></th><th scope="col">양품</th><th scope="col">불량</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">양품</th><td class="hit">31</td><td class="miss">1</td></tr>
+            <tr><th scope="row">불량</th><td class="miss">2</td><td class="hit">10</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="note">${I.infoC}<div><b>수치 해석 시 유의</b>이 검증 사진은 모델 선택에도 사용되었습니다. 따라서 처음 보는 사진에서의 시험 점수가 아닙니다. 현장 사진으로 추가 확인을 권장합니다.</div></div>
+    </div>
+    <div class="s3">
+      <section class="panel" aria-label="오판정 사진">
+        <div class="panel-h"><h2>오판정 사진</h2><span class="num muted sm">3장</span><div class="r"><span class="sm muted">이름표가 잘못된 경우 수정합니다</span></div></div>
+        ${wr.map(w=>`<div class="wrong"><span class="photo">${photo(w[0],w[1],w[2])}</span><div>
+          <div class="fn">${w[2]}</div>
+          <div class="vs"><span class="k">정답</span><span class="lbl">${w[3]}</span><span class="arrow">→</span><span class="k">판정</span><span class="lbl">${w[4]}</span></div>
+          <div class="conf">확신도 <span class="bar"><i style="width:${w[5]}%"></i></span><span class="num">${w[5]}%</span></div>
+          <div class="acts"><button class="btn small" type="button">이름표를 ‘${w[4]}’(으)로 변경</button></div>
+        </div></div>`).join('')}
+      </section>
+      <section class="panel" aria-label="단일 사진 판정">
+        <div class="panel-h"><h2>단일 사진 판정</h2></div>
+        <div class="panel-b">
+          <div class="drop">${I.upload}<span>사진을 끌어다 놓거나 <button class="btn small" type="button">파일 선택</button></span><small>판정에 쓴 사진은 학습에 사용되지 않습니다.</small></div>
+          <div class="verdict">
+            <span class="photo">${photo(88,'scratch','LINE2_1201_0034.jpg')}</span>
+            <div>
+              <span class="vword fail">불합격</span>
+              <dl class="vkv">
+                <dt>판정 근거</dt><dd>불량 · 확신도 <span class="num">91%</span></dd>
+                <dt>처리 시간</dt><dd class="num">0.21초</dd>
+                <dt>파일</dt><dd class="num" style="overflow-wrap:anywhere">LINE2_1201_0034.jpg</dd>
+              </dl>
+            </div>
+          </div>
+          <div class="legend">판정 구분 <span class="badge pass">합격</span><span class="badge fail">불합격</span><span class="badge review">재검</span></div>
+        </div>
+      </section>
+    </div>
+    <section class="panel"><div class="panel-b inspect">
+      <div><h2>폴더 검사 <span class="badge">준비 중</span></h2><p>폴더 단위 일괄 판정은 준비 중입니다. 현재는 단일 사진 판정을 사용할 수 있습니다.</p></div>
+      <button class="btn primary" type="button" disabled>검사 시작</button>
+    </div></section>
+  </div>`;
+}
+
+/* ---------- 상태와 그리기 ---------- */
+const S={dir:'a',scr:'1',variant:'dark',view:'one',theme:'auto'};
+try{const h=(location.hash||'').slice(1).split('-');if(DIRS[h[0]])S.dir=h[0];if(['1','2','3'].includes(h[1]))S.scr=h[1];if(h[2]==='light')S.variant='light';if(h[3]==='all')S.view='all';}catch(e){}
+const SCR={'1':screen1,'2':screen2,'3':screen3};
+const SCRNAME={'1':'사진과 이름표','2':'만들기 진행','3':'확인하고 쓰기'};
+
+function comp(d){
+  return `<div class="comp" data-dir="${d}"${d==='c'?` data-variant="${S.variant}"`:''}>${SCR[S.scr]()}</div>`;
+}
+function render(){
+  const stage=document.getElementById('stage');
+  if(S.view==='all'){
+    stage.innerHTML=['a','b','c'].map(d=>`<section aria-label="${DIRS[d].name}"><div class="stage-label">${DIRS[d].name} — ${DIRS[d].idea}</div>${comp(d)}</section>`).join('');
+    document.getElementById('caption').innerHTML=`<b>${SCRNAME[S.scr]}</b><p>세 방향을 같은 내용으로 위아래에 놓았습니다.</p>`;
+  }else{
+    stage.innerHTML=comp(S.dir);
+    document.getElementById('caption').innerHTML=`<b>${DIRS[S.dir].name}</b><p>${DIRS[S.dir].idea}</p>`;
+  }
+  document.querySelectorAll('#segDir button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.dir===S.dir && S.view==='one')));
+  document.querySelectorAll('#segScr button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.scr===S.scr)));
+  document.querySelectorAll('#segVar button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.var===S.variant)));
+  document.querySelectorAll('#segView button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===S.view)));
+  document.getElementById('ctlVar').style.display=(S.dir==='c'||S.view==='all')?'':'none';
+  try{history.replaceState(null,'','#'+[S.dir,S.scr,S.variant,S.view].join('-'));}catch(e){}
+}
+document.getElementById('segDir').addEventListener('click',e=>{const b=e.target.closest('button');if(b){S.dir=b.dataset.dir;S.view='one';render();}});
+document.getElementById('segScr').addEventListener('click',e=>{const b=e.target.closest('button');if(b){S.scr=b.dataset.scr;render();}});
+document.getElementById('segVar').addEventListener('click',e=>{const b=e.target.closest('button');if(b){S.variant=b.dataset.var;render();}});
+document.getElementById('segView').addEventListener('click',e=>{const b=e.target.closest('button');if(b){S.view=b.dataset.view;render();}});
+const tb=document.getElementById('themeBtn');
+tb.addEventListener('click',()=>{
+  S.theme={auto:'light',light:'dark',dark:'auto'}[S.theme];
+  if(S.theme==='auto')document.documentElement.removeAttribute('data-theme');else document.documentElement.setAttribute('data-theme',S.theme);
+  tb.textContent='페이지: '+{auto:'자동',light:'라이트',dark:'다크'}[S.theme];
+});
+render();
+})();
+</script>
+</body>
+</html>

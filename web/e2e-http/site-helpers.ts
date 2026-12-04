@@ -1,0 +1,201 @@
+import { mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Page } from '@playwright/test';
+import { png } from './images';
+
+/** 실제 백엔드로 도는 사이트 기능 시험의 공통 도구. 사진은 모두 시험이 만든 합성 PNG다. */
+export const DOCS = resolve(fileURLToPath(new URL('../docs', import.meta.url)));
+export const backend = () => process.env.MV_E2E_BACKEND_URL as string;
+export const token = () => process.env.MV_E2E_BACKEND_TOKEN as string;
+
+export async function call<T = unknown>(
+  path: string,
+  init: RequestInit & { json?: unknown } = {},
+): Promise<{ status: number; body: T; headers: Headers }> {
+  const { json, ...rest } = init;
+  const res = await fetch(`${backend()}/api/v2${path}`, {
+    ...rest,
+    ...(json === undefined ? {} : { body: JSON.stringify(json) }),
+    headers: {
+      'X-Vision-Token': token(),
+      ...(json === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...(rest.headers as Record<string, string> | undefined),
+    },
+  });
+  const text = await res.text();
+  let body: unknown = text;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    /* 본문이 JSON이 아니다 */
+  }
+  return { status: res.status, body: body as T, headers: res.headers };
+}
+
+export async function api<T = unknown>(path: string, json?: unknown, method?: string): Promise<T> {
+  const r = await call<T>(path, {
+    ...(json === undefined ? {} : { json }),
+    ...(method ? { method } : json === undefined ? {} : { method: 'POST' }),
+  });
+  if (r.status >= 400)
+    throw new Error(
+      `${method ?? (json === undefined ? 'GET' : 'POST')} ${path} → ${r.status} ${JSON.stringify(r.body)}`,
+    );
+  return r.body;
+}
+
+export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+export async function until<T>(
+  what: string,
+  read: () => Promise<T>,
+  ok: (v: T) => boolean,
+  ms = 120_000,
+): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await read();
+    if (ok(v)) return v;
+    if (Date.now() > end)
+      throw new Error(`시간 안에 끝나지 않았습니다: ${what} ${JSON.stringify(v).slice(0, 300)}`);
+    await sleep(500);
+  }
+}
+
+/** 같은 화면을 밝게·어둡게 한 장씩 저장한다 (docs/http-<이름>-light|dark.png). 합성 데이터만 담긴다. */
+export async function shot(page: Page, name: string, fullPage = true) {
+  mkdirSync(DOCS, { recursive: true });
+  if (fullPage) await page.evaluate(() => window.scrollTo(0, 0));
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.screenshot({
+      path: join(DOCS, `http-${name}-${scheme}.png`),
+      fullPage,
+      animations: 'disabled',
+    });
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+}
+
+export async function upload(
+  projectId: string,
+  files: { name: string; buffer: Buffer; path?: string }[],
+  query = '',
+) {
+  const { id } = await api<{ id: string }>(`/projects/${projectId}/imports/reserve`, {});
+  const form = new FormData();
+  for (const f of files) form.append('files', new Blob([new Uint8Array(f.buffer)]), f.name);
+  for (const f of files) form.append('relativePaths', f.path ?? f.name);
+  const res = await fetch(
+    `${backend()}/api/v2/projects/${projectId}/imports?jobId=${encodeURIComponent(id)}${query}`,
+    { method: 'POST', headers: { 'X-Vision-Token': token() }, body: form },
+  );
+  if (!res.ok) throw new Error(`업로드 ${res.status} ${await res.text()}`);
+  const job = (await res.json()) as { id: string };
+  await until(
+    '사진 가져오기',
+    () => api<{ state: string }>(`/projects/${projectId}/jobs/${job.id}`),
+    (j) => ['done', 'failed', 'stopped'].includes(j.state),
+  );
+}
+
+/** 밝은 바탕, 둥근 부품, 불량이면 어두운 긁힘 사각형. 위치는 사진마다 조금씩 다르다. */
+export function detectionImage(i: number, defect: boolean) {
+  const w = 160;
+  const h = 96;
+  const x0 = 40 + (i % 5) * 6;
+  const y0 = 30 + (i % 4) * 4;
+  const rect = { x: x0, y: y0, w: 40, h: 14 };
+  const buffer = png(
+    w,
+    (x, y) => {
+      const n = (x * 7 + y * 11 + i * 13) % 12;
+      if (defect && x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h)
+        return [55, 43, 40];
+      return Math.hypot(x - 80, y - 48) < 40
+        ? [150 + n, 155 + n, 157 + n]
+        : [224 + n, 225 + n, 223 + n];
+    },
+    h,
+  );
+  return { buffer, rect, width: w, height: h };
+}
+
+/** 검출 프로젝트를 만들고 사진 count장(앞의 defects장은 불량 박스)을 올려 확인한 상태로 만든다. */
+export async function seedDetection(name: string, count = 160, defects = 112) {
+  const { id } = await api<{ id: string }>('/projects', { name, task: 'detection' });
+  await api(`/projects/${id}/labels`, { name: '긁힘' });
+  const items = Array.from({ length: count }, (_, i) => ({
+    name: `part-${String(i).padStart(3, '0')}.png`,
+    ...detectionImage(i, i < defects),
+    defect: i < defects,
+  }));
+  for (let s = 0; s < items.length; s += 40)
+    await upload(
+      id,
+      items.slice(s, s + 40).map((it) => ({ name: it.name, buffer: it.buffer })),
+    );
+  const page = await api<{ items: { id: string; name: string; revision: number }[] }>(
+    `/projects/${id}/photos?limit=500`,
+  );
+  const byName = new Map(page.items.map((p) => [p.name, p]));
+  for (const it of items) {
+    const photo = byName.get(it.name);
+    if (!photo) throw new Error(`올린 사진이 없습니다: ${it.name}`);
+    await api(
+      `/projects/${id}/photos/${photo.id}/annotation`,
+      {
+        revision: photo.revision,
+        reviewed: true,
+        boxes: it.defect ? [{ id: `b-${it.name}`, cls: '긁힘', ...it.rect }] : [],
+      },
+      'PUT',
+    );
+  }
+  return { id, items };
+}
+
+/** 학습을 시작하고 끝날 때까지 기다린다. 끝난 모델 id를 돌려준다. */
+export async function trainFast(projectId: string): Promise<string> {
+  const job = await api<{ id: string }>(`/projects/${projectId}/training`, { speed: 'fast' });
+  await until(
+    '학습',
+    () => api<{ state: string; error?: string }>(`/projects/${projectId}/jobs/${job.id}`),
+    (j) => ['done', 'failed', 'stopped'].includes(j.state),
+    600_000,
+  );
+  const project = await api<{ latestModelId: string | null }>(`/projects/${projectId}`);
+  if (!project.latestModelId) throw new Error('학습한 모델이 없습니다.');
+  return project.latestModelId;
+}
+
+/** 회전한 긴 막대 하나가 있는 128×128 합성 부품 사진. 막대의 정답 회전 박스를 함께 돌려준다. */
+export function barImage(i: number) {
+  const size = 128;
+  const angle = ((i * 37) % 160) - 80;
+  const cx = 56 + ((i * 7) % 16);
+  const cy = 56 + ((i * 5) % 16);
+  const width = 64 + ((i * 3) % 14);
+  const height = 14 + (i % 4);
+  const t = (angle * Math.PI) / 180;
+  const buffer = png(size, (x, y) => {
+    const dx = x + 0.5 - cx;
+    const dy = y + 0.5 - cy;
+    const u = dx * Math.cos(t) + dy * Math.sin(t);
+    const v = -dx * Math.sin(t) + dy * Math.cos(t);
+    const n = (x * 7 + y * 11 + i * 13) % 10;
+    return Math.abs(u) <= width / 2 && Math.abs(v) <= height / 2
+      ? [45 + n, 40 + n, 38 + n]
+      : [225 + n, 226 + n, 224 + n];
+  });
+  const r = { cx, cy, width, height, angle };
+  const half = (Math.abs(Math.cos(t)) * width + Math.abs(Math.sin(t)) * height) / 2;
+  const halfY = (Math.abs(Math.sin(t)) * width + Math.abs(Math.cos(t)) * height) / 2;
+  return {
+    buffer,
+    size,
+    rotated: r,
+    envelope: { x: cx - half, y: cy - halfY, w: half * 2, h: halfY * 2 },
+  };
+}

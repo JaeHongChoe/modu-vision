@@ -1,0 +1,178 @@
+/**
+ * 큰 폴더를 여러 번에 나눠 올리기 위한 계획. 서버(/api/v2 imports)의 규칙을 브라우저에서 먼저 적용한다.
+ *
+ * 서버 규칙: 각 파일 상대경로의 첫 폴더가 이름표다. 사진 파일의 경로가 모두 세 부분 이상이고 첫 폴더가 하나뿐이면
+ * 그 상위 폴더를 벗긴다. 이 판단은 요청 하나 안의 파일로만 하므로, 묶음으로 나눠 보내면 묶음마다 결과가 달라질 수 있다.
+ * 그래서 여기서 드롭 전체로 이름표를 정한 뒤 `이름표/파일명`(두 부분, 서버가 벗기지 않음) 또는 `파일명`으로 보낸다.
+ * 서버가 어차피 건너뛸 파일(숨김, 사진이 아닌 확장자, 50MB 초과)은 보내지 않고 바로 건너뜀으로 센다.
+ */
+
+/** backend/engine/dataset_loaders.py SUPPORTED_IMAGE_EXTENSIONS와 같다. */
+export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.bmp',
+  '.tiff',
+  '.tif',
+  '.webp',
+]);
+/** backend/api/v2/routes.py MAX_FILE_BYTES */
+export const MAX_FILE_BYTES = 50 * 1024 * 1024;
+/**
+ * 한 번에 보내는 파일 수와 크기의 상한. 실패하면 이 묶음만 다시 보낸다.
+ * 묶음을 작게 하면 안 된다: 서버는 요청마다 프로젝트의 사진 폴더 전체를 다시 색인하고(약 4초 + 사진당 35ms,
+ * 2026-12-01 개발 서버 실측), 색인 중에는 다음 요청을 받지 않는다. 25장씩 보내면 438장이 38초에서 294초가 됐다.
+ * 서버 한도는 요청당 5000개다.
+ */
+export const BATCH_FILES = 500;
+export const BATCH_BYTES = 512 * 1024 * 1024;
+
+export type SkipReason = 'hidden' | 'not_image' | 'too_large' | 'unpaired_json';
+
+export interface PlannedFile {
+  file: File;
+  /** 서버에 보낼 상대경로: `이름표/파일명` 또는 `파일명` */
+  path: string;
+  /** 화면에 보일 이름 (원래 상대경로) */
+  name: string;
+  size: number;
+  /** 사진에 딸린 LabelMe JSON (사진 수에는 세지 않는다) */
+  sidecar?: boolean;
+}
+
+export interface UploadPlan {
+  batches: PlannedFile[][];
+  /** 보낼 파일 수 (사진 + 짝인 JSON) */
+  files: number;
+  /** 보낼 사진 수 */
+  photos: number;
+  bytes: number;
+  skipped: { name: string; reason: SkipReason }[];
+}
+
+const extOf = (name: string) => {
+  const i = name.lastIndexOf('.');
+  return i <= 0 ? '' : name.slice(i).toLowerCase();
+};
+
+/** 서버가 거절하는 `:`과 경로 구분자를 이름에서 바꾼다 (요청 전체가 422가 되지 않게). */
+const safePart = (s: string) => s.replace(/[:\\/]/g, '_');
+
+export function relativePathOf(file: File): string {
+  return file.webkitRelativePath || file.name;
+}
+
+/**
+ * sidecars가 참이면 사진과 같은 폴더·같은 이름(확장자만 .json)의 LabelMe JSON을 함께 보낸다.
+ * 서버는 한 요청 안에서 사진과 JSON을 짝지으므로 짝은 같은 묶음에 둔다 (묶음 크기를 조금 넘을 수 있다).
+ */
+export function planUpload(
+  files: readonly File[],
+  opts: { flat?: boolean; sidecars?: boolean; batchFiles?: number; batchBytes?: number } = {},
+): UploadPlan {
+  const batchFiles = opts.batchFiles ?? BATCH_FILES;
+  const batchBytes = opts.batchBytes ?? BATCH_BYTES;
+  const skipped: UploadPlan['skipped'] = [];
+  const entries: { file: File; parts: string[]; name: string }[] = [];
+  const jsons: { file: File; parts: string[]; name: string }[] = [];
+  for (const file of files) {
+    const rel = relativePathOf(file);
+    const parts = rel.split(/[\\/]+/).filter((p) => p !== '' && p !== '.');
+    const last = parts.at(-1) ?? file.name;
+    if (last.startsWith('.')) skipped.push({ name: rel, reason: 'hidden' });
+    else if (opts.sidecars && extOf(last) === '.json' && file.size <= MAX_FILE_BYTES)
+      jsons.push({ file, parts: parts.length ? parts : [file.name], name: rel });
+    else if (!IMAGE_EXTENSIONS.has(extOf(last))) skipped.push({ name: rel, reason: 'not_image' });
+    else if (file.size > MAX_FILE_BYTES) skipped.push({ name: rel, reason: 'too_large' });
+    else entries.push({ file, parts: parts.length ? parts : [file.name], name: rel });
+  }
+  // 사진과 같은 폴더·같은 이름의 JSON만 짝으로 보낸다. 짝이 없는 JSON은 건너뛴다.
+  const stemKey = (parts: string[]) => {
+    const last = parts.at(-1) ?? '';
+    return [...parts.slice(0, -1), last.slice(0, last.length - extOf(last).length)].join('/');
+  };
+  const sidecarOf = new Map<string, (typeof jsons)[number]>();
+  for (const j of jsons) sidecarOf.set(stemKey(j.parts), j);
+  const paired = new Set<string>();
+  for (const e of entries) {
+    const k = stemKey(e.parts);
+    if (sidecarOf.has(k)) paired.add(k);
+  }
+  for (const j of jsons)
+    if (!paired.has(stemKey(j.parts))) skipped.push({ name: j.name, reason: 'unpaired_json' });
+  const strip =
+    entries.length > 0 &&
+    entries.every((e) => e.parts.length >= 3) &&
+    new Set(entries.map((e) => e.parts[0])).size === 1;
+
+  const plan = (
+    { file, parts, name }: { file: File; parts: string[]; name: string },
+    sidecar = false,
+  ): PlannedFile => {
+    const p = strip ? parts.slice(1) : parts;
+    const base = safePart(p.at(-1) ?? file.name);
+    const label = !opts.flat && p.length >= 2 ? safePart(p[0] ?? '') : '';
+    return {
+      file,
+      name,
+      size: file.size,
+      path: label ? `${label}/${base}` : base,
+      ...(sidecar ? { sidecar } : {}),
+    };
+  };
+  // 한 단위 = 사진 하나(와 짝인 JSON). 묶음은 단위 사이에서만 나눈다.
+  const units: PlannedFile[][] = entries.map((e) => {
+    const side = sidecarOf.get(stemKey(e.parts));
+    return side ? [plan(e), plan(side, true)] : [plan(e)];
+  });
+  const planned = units.flat();
+
+  const batches: PlannedFile[][] = [];
+  let cur: PlannedFile[] = [];
+  let curBytes = 0;
+  for (const unit of units) {
+    const unitBytes = unit.reduce((n, f) => n + f.size, 0);
+    if (
+      cur.length &&
+      (cur.length + unit.length > batchFiles || curBytes + unitBytes > batchBytes)
+    ) {
+      batches.push(cur);
+      cur = [];
+      curBytes = 0;
+    }
+    cur.push(...unit);
+    curBytes += unitBytes;
+  }
+  if (cur.length) batches.push(cur);
+  return {
+    batches,
+    files: planned.length,
+    photos: entries.length,
+    bytes: planned.reduce((n, f) => n + f.size, 0),
+    skipped,
+  };
+}
+
+/** 보낸 바이트 수로 지금 올라가는 파일을 찾는다 (multipart 안에서 파일은 순서대로 간다). */
+export function fileAtBytes(batch: readonly PlannedFile[], loaded: number): number {
+  let sum = 0;
+  for (let i = 0; i < batch.length; i++) {
+    sum += batch[i]?.size ?? 0;
+    if (loaded < sum) return i;
+  }
+  return Math.max(0, batch.length - 1);
+}
+
+/**
+ * 다시 보낼 파일에 이번에 정한 상대경로를 붙인다. 일부만 다시 보내도 이름표가 처음과 같게 정해진다.
+ * (`이름표/파일명`은 두 부분이라 서버도, planUpload도 벗기지 않는다.)
+ */
+export function pinPath(f: PlannedFile): File {
+  Object.defineProperty(f.file, 'webkitRelativePath', { value: f.path, configurable: true });
+  return f.file;
+}
+
+/** 묶음 안의 사진 수 (짝인 JSON은 세지 않는다) */
+export const photosIn = (batch: readonly PlannedFile[]): number =>
+  batch.reduce((n, f) => n + (f.sidecar ? 0 : 1), 0);

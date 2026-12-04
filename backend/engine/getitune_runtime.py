@@ -1,0 +1,98 @@
+"""Serve the single-image GetiTune ONNX contract in the backend."""
+from functools import cached_property
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from backend.engine.checkpoint_paths import trusted_job_dir
+
+
+def classifier(job_id, models_dir):
+    root = trusted_job_dir(job_id, project_models_dir=models_dir)
+    if root is None or root.parent != models_dir.resolve():
+        return None
+    meta = root / "model_meta.json"
+    if not (root / "classifier.onnx").is_file():
+        return None
+    if meta.is_symlink() or not meta.is_file():
+        raise ValueError("ONNX 모델 설정을 읽을 수 없습니다.")
+    return Classifier(root)
+
+
+class Classifier:
+    def __init__(self, root):
+        path = root / "classifier.onnx"
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("ONNX 모델 파일을 찾을 수 없습니다.")
+        self.root = root
+        self.metadata = json.loads((root / "model_meta.json").read_text(encoding="utf-8"))
+
+    @cached_property
+    def session(self):
+        from .inspection_session import session
+        return session(self.root / "classifier.onnx")
+
+    @cached_property
+    def cam_session(self):
+        path = self.root / "classifier-cam.onnx"
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("판정 근거를 제공하는 분류 모델이 아닙니다.")
+        from .inspection_session import session
+        import onnxruntime as ort
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        return session(path, options)
+
+    @cached_property
+    def enhancement(self):
+        from .enhancement_runtime import for_model
+        return for_model(self.root, self.metadata)
+
+    def predict(self, image):
+        if self.enhancement is not None:
+            image = self.enhancement(image)
+        from backend.engine.getitune_portable import classify
+        return classify(self.session, self.metadata, image)
+
+    def save_validation_scores(self, rows):
+        scores = []
+        for path, truth, split in rows:
+            if split == "val":
+                with Image.open(path) as image:
+                    prediction, confidence = self.predict(image)
+                scores.append([truth, prediction, round(confidence, 4)])
+        (self.root / "validation_scores.json").write_text(json.dumps(scores), encoding="utf-8")
+
+    def validation_scores(self):
+        path = self.root / "validation_scores.json"
+        if path.is_symlink() or not path.is_file():
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def evaluate(self, source):
+        manifest = self.root / "getitune-input.json"
+        if manifest.is_symlink():
+            raise ValueError("학습 분할 파일을 읽을 수 없습니다.")
+        rows = json.loads(manifest.read_text(encoding="utf-8"))["rows"]
+        split = "test" if any(row[2] == "test" for row in rows) else "val"
+        source = Path(source).resolve()
+        labels = self.metadata["classes"]
+        cells = [[0 for _ in labels] for _ in labels]
+        predictions = []
+        for name, truth, subset in rows:
+            if subset != split:
+                continue
+            path = Path(name).resolve()
+            if not path.is_relative_to(source):
+                raise ValueError("학습 분할에 프로젝트 외부 사진이 있습니다.")
+            with Image.open(path) as image:
+                prediction, confidence = self.predict(image)
+            cells[labels.index(truth)][labels.index(prediction)] += 1
+            predictions.append(dict(file_path=str(path), file_name=path.name, ground_truth=truth,
+                                    predicted_class=prediction, confidence=confidence, is_correct=prediction == truth))
+        return dict(test_predictions=predictions, confusion_matrix=dict(matrix=cells, classes=labels),
+                    evaluated_at=datetime.now(timezone.utc).isoformat(),
+                    metrics=dict(evaluated_split=split, selection_overlap=split == "val"))

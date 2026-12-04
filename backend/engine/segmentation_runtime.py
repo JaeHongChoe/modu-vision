@@ -1,0 +1,150 @@
+"""GetiTune probabilities to original pixels, connected regions and photo decisions."""
+
+from functools import cached_property
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from backend.api.v2.verdict import detection_pass_evidence, detection_verdict
+from backend.engine.segmentation_geometry import components, run_mask
+
+
+def compare(truth, pred, classes, confidence):
+    t, targets = components(truth, classes)
+    p, regions = components(pred, classes, confidence)
+    both = (p > 0) & (t > 0) & (pred == truth)
+    stride = len(regions) + 1
+    pairs, intersections = np.unique(
+        t[both].astype(np.int64) * stride + p[both], return_counts=True
+    )
+    candidates = []
+    for pair, n in zip(pairs, intersections):
+        i, j = divmod(int(pair), stride)
+        i -= 1
+        j -= 1
+        iou = n / (targets[i]["area"] + regions[j]["area"] - n)
+        if iou >= 0.1:
+            candidates.append((iou, i, j))
+    hits, used = set(), set()
+    for _, i, j in sorted(candidates, reverse=True):
+        if i not in hits and j not in used:
+            hits.add(i)
+            used.add(j)
+    missed = [r for i, r in enumerate(targets) if i not in hits]
+    false = [r for j, r in enumerate(regions) if j not in used]
+    counts = {}
+    for k, c in enumerate(classes[1:], 1):
+        counts[c] = dict(
+            found=sum(targets[i]["cls"] == c for i in hits),
+            missed=sum(r["cls"] == c for r in missed),
+            false=sum(r["cls"] == c for r in false),
+            intersection=int(((truth == k) & (pred == k)).sum()),
+            union=int(((truth == k) | (pred == k)).sum()),
+        )
+    return dict(
+        perClass=counts,
+        foundRegions=[r for j, r in enumerate(regions) if j in used],
+        missedRegions=missed,
+        falseRegions=false,
+        defective=bool(targets),
+        score=max((r["confidence"] for r in regions), default=0.0),
+    )
+
+
+class Segmenter:
+    def __init__(self, root):
+        import onnxruntime as ort
+
+        self.root = root
+        self.meta = json.loads((root / "model_meta.json").read_text(encoding="utf-8"))
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 4
+        from .inspection_session import session
+        self.session = session(root / "segmenter.onnx", options)
+
+    @cached_property
+    def enhancement(self):
+        from .enhancement_runtime import for_model
+        return for_model(self.root, self.meta)
+
+    def run(self, im):
+        if self.enhancement is not None:
+            im = self.enhancement(im)
+        return run_mask(self.session, self.meta, im)
+
+
+def overlay(mask, classes):
+    colours = np.zeros((256, 4), np.uint8)
+    for i in range(1, len(classes)):
+        colours[i] = [(i * 97) % 256, (i * 53) % 256, (i * 191) % 256, 155]
+    return Image.fromarray(colours[mask])
+
+
+def evaluate(root, recipe, cancelled, validation_only=False):
+    from backend.api.v2.image_cache import save_mask
+
+    runtime = Segmenter(root)
+    rows = []
+    for image, maskpath, split, pid, name in recipe["rows"]:
+        if cancelled.is_set():
+            return
+        if split == "train" or validation_only and split != "val":
+            continue
+        with Image.open(image) as im, Image.open(maskpath) as mask:
+            start = time.monotonic()
+            pred, confidence = runtime.run(im)
+            elapsed = time.monotonic() - start
+            row = compare(np.asarray(mask), pred, recipe["classes"], confidence)
+        project_root = Path(image).parent.parent
+        key = save_mask(project_root, root.name, overlay(pred, recipe["classes"]))
+        rows.append(dict(inferenceSeconds=elapsed, photoId=pid, name=name, split=split, width=pred.shape[1],
+                         height=pred.shape[0], maskClasses=recipe["classes"][1:],
+                         predictionKey=key, **row))
+    target = "validation-only.json" if validation_only else "segmentation-results.json"
+    (root / target).write_text(json.dumps(rows), encoding="utf-8")
+
+
+def assessment(rows, threshold, *, suspend=None):
+    val = [r["score"] for r in rows if r["defective"] and r["split"] == "val"]
+    facts = detection_pass_evidence(val, threshold)
+    for row in rows:
+        row["verdictAtThreshold"], row["verdict"] = decision(
+            row["score"], threshold, facts
+        )
+    independent = [r for r in rows if r["split"] == "test"]
+    if any(r["defective"] and r["verdictAtThreshold"] == "OK" for r in independent):
+        facts["allowAutomaticPass"] = False
+        for row in rows:
+            row["verdictAtThreshold"], row["verdict"] = decision(
+                row["score"], threshold, facts
+            )
+    if suspend is not None:
+        facts["allowAutomaticPass"] = not suspend
+        for row in rows:
+            row["verdictAtThreshold"], row["verdict"] = decision(row["score"], threshold, facts)
+    totals = {}
+    evaluation_rows = independent or [row for row in rows if row["split"] == "val"]
+    for row in evaluation_rows:
+        for c, values in row["perClass"].items():
+            sums = totals.setdefault(c, dict.fromkeys(values, 0))
+            for k, v in values.items():
+                sums[k] += v
+    for values in totals.values():
+        values["pixelIoU"] = (
+            values["intersection"] / values["union"] if values["union"] else None
+        )
+    return dict(
+        split="test" if independent else "val",
+        threshold=threshold,
+        passEvidence=facts,
+        perClass=totals,
+        photos=rows,
+    )
+
+
+def decision(score, threshold, facts):
+    raw = detection_verdict([dict(confidence=score)] if score else [], threshold)
+    return raw, "REVIEW" if raw == "OK" and not facts["allowAutomaticPass"] else raw

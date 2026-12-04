@@ -1,0 +1,11 @@
+[Unit]
+Description=Modu PLC inspection gateway
+After=network-online.target
+[Service]
+EnvironmentFile=%h/.config/modu-line/key.env
+ExecStart=%h/.local/share/modu-line/venv/bin/python %h/.local/share/modu-line/gateway/gateway.py %h/.config/modu-line/site.toml
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+[Install]
+WantedBy=default.target

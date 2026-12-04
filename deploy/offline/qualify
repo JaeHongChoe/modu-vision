@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+bundle=$1 scratch=$2 output=$3 prove=$4 cpu_only=$5
+python="$bundle/runtime/python/bin/python3.13"
+commit=$(cat "$bundle/COMMIT")
+inventory="$bundle/inventory.py"
+mkdir "$scratch/snapshots"
+guard=()
+if (( prove )); then
+    guard=(unshare --user --map-root-user --net --)
+    "${guard[@]}" "$python" -c 'import socket
+try:
+    socket.create_connection(("1.1.1.1", 443), timeout=2)
+except OSError as exc:
+    print(f"Outbound connection blocked in new network namespace: {exc}")
+else:
+    raise SystemExit("Network isolation failed")'
+fi
+"$python" "$inventory" "$bundle" --write "$commit"
+install_and_inventory() {
+    local device=$1
+    shift
+    local destination="$scratch/installed-$device"
+    /usr/bin/time -f "install $device: %e seconds elapsed; max RSS %M KiB" \
+        "${guard[@]}" "$bundle/install" "$destination" "$device" --no-init "$@"
+    du -sh "$destination"/.team-* "$bundle"/wheelhouse "$bundle"/node "$bundle"/weights
+    local env_dir profile
+    for env_dir in "$destination"/.team-*; do
+        case "${env_dir##*/}" in
+            .team-backend) profile=backend-$device;;
+            .team-engine) profile=engine-$device;;
+            .team-anomaly) profile=anomaly;;
+            .team-ocr-train) profile=ocr-training;;
+            .team-enhancement) profile=enhancement;;
+            .team-rfdetr-obb) profile=rfdetr;;
+        esac
+        "${guard[@]}" "$env_dir/bin/python" deploy/offline/sbom.py --installed > "$scratch/snapshots/$profile.json"
+    done
+    if (( prove )) && [[ $device == cpu ]]; then
+        "${guard[@]}" deploy/offline/prove-service "$destination" "$scratch/proof-data"
+    fi
+}
+cpu_options=(--ocr-training)
+[[ ! -s $bundle/profiles/enhancement.txt ]] || cpu_options+=(--enhancement)
+install_and_inventory cpu "${cpu_options[@]}"
+if (( ! cpu_only )); then
+    install_and_inventory cuda --anomaly --rfdetr
+fi
+report=$(mktemp "$output/SBOM-${commit:0:12}.XXXXXXXX.json")
+status=0
+"$python" deploy/offline/sbom.py "$bundle" "$scratch/snapshots" "$report" || status=$?
+if [[ ! -s $report ]]; then
+    rm -- "$report"
+    echo "SBOM generation failed." >&2
+    exit 3
+fi
+rm -rf -- "$scratch/installed-cpu" "$scratch/installed-cuda"
+"$python" "$inventory" "$bundle" --write "$commit"
+if (( status )); then
+    echo "Delivery blocked by licence review. No customer archive was published." >&2
+fi
+if (( prove )); then
+    deploy/offline/prove-container "$bundle" "$scratch" "$cpu_only" || exit 3
+fi
+exit "$status"

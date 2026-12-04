@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest';
+import {
+  classificationReadiness,
+  classificationWarnings,
+  labelImbalance,
+  detectionReadiness,
+  detectionWarnings,
+} from './checks';
+import { datasetWithCounts, detectionDataset, photo, smallDataset } from './testData';
+
+describe('classificationReadiness', () => {
+  it('이름표가 하나뿐이면 만들 수 없다', () => {
+    const r = classificationReadiness(datasetWithCounts({ 양품: 30 }));
+    expect(r).toEqual({ ready: false, reason: '이름표가 2개 이상 필요합니다.' });
+  });
+
+  it('5장보다 적은 이름표가 있으면 그 이름을 알려 준다', () => {
+    const r = classificationReadiness(datasetWithCounts({ 양품: 30, 불량: 4 }));
+    expect(r).toEqual({ ready: false, reason: "'불량' 사진을 5장 이상 추가하십시오." });
+  });
+
+  it('5장이면 만들 수 있고, 쓰는 사진 수를 말해 준다', () => {
+    const r = classificationReadiness(datasetWithCounts({ 양품: 5, 불량: 5 }));
+    expect(r).toEqual({ ready: true, reason: '사진 10장 · 이름표 2개로 학습할 수 있습니다.' });
+  });
+
+  it('이름표가 없는 사진은 세지 않는다', () => {
+    const ds = smallDataset();
+    expect(classificationReadiness(ds).ready).toBe(false); // 불량 2장, 양품 3장
+  });
+});
+
+describe('classificationWarnings', () => {
+  it('문제가 없으면 "준비 완료" 하나만 낸다', () => {
+    const w = classificationWarnings(datasetWithCounts({ 양품: 20, 불량: 25 }));
+    expect(w.map((x) => x.id)).toEqual(['ok']);
+    expect(w[0]?.tone).toBe('ok');
+  });
+
+  it('20장 미만이면 경고, 5장 미만이면 만들 수 없다는 말을 덧붙인다', () => {
+    const w = classificationWarnings(datasetWithCounts({ 양품: 8, 불량: 3 }));
+    expect(w).toHaveLength(2);
+    expect(w[0]?.title).toBe("'양품' 사진 8장");
+    expect(w[0]?.body).not.toContain('학습할 수 없습니다');
+    expect(w[1]?.body).toContain('5장 미만에서는 학습할 수 없습니다.');
+    expect(w[1]?.action).toEqual({ kind: 'addMore', label: "'불량' 사진 추가", labelId: 'L1' });
+  });
+
+  it('사진 수가 3배 이상 차이 나면 숫자와 함께 불균형을 먼저 알리고, 적은 쪽 추가를 권한다', () => {
+    const ds = datasetWithCounts({ 양품: 406, 불량: 32 });
+    const w = classificationWarnings(ds, '양품');
+    expect(w[0]?.id).toBe('imbalance');
+    expect(w[0]?.body).toContain("'양품' 406장, '불량' 32장으로 약 13배 차이입니다.");
+    expect(w[0]?.body).toContain('불량을 양품으로 판정하기 쉬운 모델이 됩니다');
+    expect(w[0]?.action).toEqual({ kind: 'addMore', label: "'불량' 사진 추가", labelId: 'L1' });
+    // 정상 이름표를 모르면 불량이라고 단정하지 않는다
+    expect(classificationWarnings(ds)[0]?.body).toContain("'불량'을(를) 놓치기 쉬운 모델");
+    // 적은 이름표의 "20장 미만" 경고는 같은 단추를 겹쳐 달지 않는다
+    expect(classificationWarnings(datasetWithCounts({ 양품: 60, 불량: 10 }))[1]?.action).toBe(
+      undefined,
+    );
+  });
+
+  it('차이가 3배 미만이면 불균형을 알리지 않는다', () => {
+    expect(labelImbalance(datasetWithCounts({ 양품: 50, 불량: 20 }))).toBeNull();
+    expect(labelImbalance(datasetWithCounts({ 양품: 60, 불량: 20 }))?.ratio).toBe(3);
+  });
+
+  it('중복 쌍과 이름표 없는 사진을 알린다', () => {
+    const ds = datasetWithCounts({ 양품: 25, 불량: 25 });
+    ds.photos['0-1'] = photo('0-1', { duplicateOf: '0-0' });
+    ds.photos['u'] = photo('u');
+    ds.unlabeled = ['u'];
+    const w = classificationWarnings(ds);
+    expect(w.map((x) => x.id)).toEqual(['dups', 'unlabeled']);
+    expect(w[0]?.title).toBe('중복 사진 1쌍');
+    expect(w[1]).toMatchObject({ tone: 'info', title: '이름표 없는 사진 1장' });
+  });
+});
+
+describe('위치 찾기 점검', () => {
+  it('확인한 사진이 10장이 되면 만들 수 있다', () => {
+    expect(detectionReadiness(detectionDataset(9))).toEqual({
+      ready: false,
+      reason: '사진을 10장 이상 확인하십시오 (현재 9장).',
+    });
+    expect(detectionReadiness(detectionDataset(10))).toEqual({
+      ready: true,
+      reason: '박스를 확인한 사진 10장으로 학습할 수 있습니다.',
+    });
+  });
+
+  it('종류마다 박스 15개 미만이면 경고하고, 안 본 사진 수를 알린다', () => {
+    const w = detectionWarnings(detectionDataset(10, 12, 1));
+    expect(w.map((x) => x.id)).toEqual(['boxes-긁힘', 'boxes-찍힘', 'unseen']);
+    expect(w[0]?.title).toBe("'긁힘' 박스 5개");
+    expect(w[2]?.title).toBe('미확인 사진 2장');
+  });
+
+  it('박스가 충분하고 모두 봤다면 경고가 없다', () => {
+    expect(detectionWarnings(detectionDataset(12, 12, 3))).toEqual([]);
+  });
+});

@@ -1,0 +1,151 @@
+/**
+ * 영역 분할 결과의 순수 계산. 서버(backend/engine/segmentation_runtime.py, api/v2/verdict.py)의 규칙을 그대로 따른다.
+ * 판정: 영역의 최대 확률 score가 기준 이상이면 불합격, max(0.30, 기준−0.20) 이상이면 재검, 그 밖에는 합격이다.
+ * 자동 합격 보류: 검증 불량 사진이 없거나 하나라도 재검 기준 아래이면, 또는 독립 시험의 불량 중 합격이 나오면
+ * 합격이 될 사진은 모두 재검이 된다.
+ */
+import type {
+  SegmentationPhoto,
+  SegmentationResults,
+  SegmentationVerdict,
+} from '../api/segmentation';
+
+/** 재검이 시작되는 확률 */
+export const reviewFloor = (threshold: number): number =>
+  Math.min(threshold, Math.max(0.3, threshold - 0.2));
+
+export function rawVerdict(score: number, threshold: number): SegmentationVerdict {
+  if (!score) return 'OK';
+  if (score >= threshold) return 'NG';
+  if (score >= reviewFloor(threshold)) return 'REVIEW';
+  return 'OK';
+}
+
+export type Suspension = 'noValidationDefects' | 'validationMissed' | 'independentMissed';
+
+/** 서버가 자동 합격을 보류했다면 이유를 서버가 준 숫자에서 가려낸다. 허용이면 null. */
+export function suspensionOf(facts: Pick<SegmentationResults, 'passEvidence'>): Suspension | null {
+  const e = facts.passEvidence;
+  if (e.allowAutomaticPass) return null;
+  if (e.defectiveValidationPhotos === 0) return 'noValidationDefects';
+  if (e.falsePasses > 0) return 'validationMissed';
+  return 'independentMissed';
+}
+
+export interface IndependentCounts {
+  good: number;
+  defects: number;
+  /**
+   * 놓친 불량: 판정 기준으로는 합격인 불량 사진. 자동 합격을 보류하면 실제 판정은 재검이 되지만
+   * 모델이 찾지 못한 불량이라는 사실은 그대로다.
+   */
+  missedDefects: number;
+  /** 놓친 불량 중 자동 합격 보류로 재검이 된 사진 */
+  heldDefects: number;
+  /** 불량을 실제로 합격으로 판정한 사진 (자동 합격이 허용된 경우에만 생긴다) */
+  passedDefects: number;
+  /** 불량을 불합격으로 판정 */
+  failedDefects: number;
+  /** 불량을 재검으로 판정 (놓쳐서 보류된 사진 포함) */
+  reviewDefects: number;
+  /** 양품을 합격으로 판정 */
+  passedGood: number;
+  /** 양품을 불합격으로 판정 (과검출) */
+  flaggedGood: number;
+  reviewGood: number;
+}
+
+/** 독립 시험(split=test) 사진의 판정 집계. 검증 사진은 기준을 고르는 데 쓰였으므로 세지 않는다. */
+export function independentCounts(photos: readonly SegmentationPhoto[]): IndependentCounts {
+  const c: IndependentCounts = {
+    good: 0,
+    defects: 0,
+    missedDefects: 0,
+    heldDefects: 0,
+    passedDefects: 0,
+    failedDefects: 0,
+    reviewDefects: 0,
+    passedGood: 0,
+    flaggedGood: 0,
+    reviewGood: 0,
+  };
+  for (const p of photos) {
+    if (p.split !== 'test') continue;
+    if (p.defective) {
+      c.defects += 1;
+      if (p.verdictAtThreshold === 'OK') {
+        c.missedDefects += 1;
+        if (p.verdict === 'REVIEW') c.heldDefects += 1;
+      }
+      if (p.verdict === 'OK') c.passedDefects += 1;
+      else if (p.verdict === 'NG') c.failedDefects += 1;
+      else c.reviewDefects += 1;
+    } else {
+      c.good += 1;
+      if (p.verdict === 'OK') c.passedGood += 1;
+      else if (p.verdict === 'NG') c.flaggedGood += 1;
+      else c.reviewGood += 1;
+    }
+  }
+  return c;
+}
+
+export type SegmentationGroupKind =
+  'missed' | 'review' | 'falseAlarm' | 'missedRegions' | 'correct';
+
+export interface SegmentationGroup {
+  kind: SegmentationGroupKind;
+  items: SegmentationPhoto[];
+}
+
+/** 놓친 불량(기준으로는 합격인 불량) → 재검 → 과검출 → 영역을 놓친 사진 → 맞게 판정한 사진 */
+export function groupKind(p: SegmentationPhoto): SegmentationGroupKind {
+  if (p.defective && p.verdictAtThreshold === 'OK') return 'missed';
+  if (p.verdict === 'REVIEW') return 'review';
+  if (p.verdict === 'NG' && !p.defective) return 'falseAlarm';
+  if (p.defective && p.missedRegions.length > 0) return 'missedRegions';
+  return 'correct';
+}
+
+const ORDER: SegmentationGroupKind[] = [
+  'missed',
+  'review',
+  'falseAlarm',
+  'missedRegions',
+  'correct',
+];
+
+export function groupSegmentationPhotos(photos: readonly SegmentationPhoto[]): SegmentationGroup[] {
+  const groups: SegmentationGroup[] = ORDER.map((kind) => ({ kind, items: [] }));
+  for (const p of photos) groups[ORDER.indexOf(groupKind(p))]?.items.push(p);
+  for (const g of groups)
+    g.items.sort(
+      (a, b) =>
+        // 시험 사진을 검증 사진보다 먼저, 놓친 불량은 점수가 낮은(기준에서 먼) 것부터, 나머지는 점수가 높은 것부터
+        Number(a.split === 'val') - Number(b.split === 'val') ||
+        (g.kind === 'missed' ? a.score - b.score : b.score - a.score) ||
+        a.name.localeCompare(b.name),
+    );
+  return groups.filter((g) => g.items.length > 0);
+}
+
+/**
+ * 기준을 바꿨을 때의 판정을 서버와 같은 규칙으로 다시 계산한다 (저장하기 전 미리 보기).
+ * 서버는 저장한 기준으로 모델의 기존 점수에서 다시 계산하므로 저장 뒤 숫자와 같아야 한다.
+ */
+export function reassess(photos: readonly SegmentationPhoto[], threshold: number) {
+  const floor = reviewFloor(threshold);
+  const val = photos.filter((p) => p.defective && p.split === 'val').map((p) => p.score);
+  let allow = val.length > 0 && val.every((s) => !(s === 0 || s < floor));
+  const rows = photos.map((p) => ({ ...p, verdictAtThreshold: rawVerdict(p.score, threshold) }));
+  if (rows.some((p) => p.split === 'test' && p.defective && p.verdictAtThreshold === 'OK'))
+    allow = false;
+  const decided = rows.map((p) => ({
+    ...p,
+    verdict: p.verdictAtThreshold === 'OK' && !allow ? ('REVIEW' as const) : p.verdictAtThreshold,
+  }));
+  return { photos: decided, allowAutomaticPass: allow, counts: independentCounts(decided) };
+}
+
+/** 확률(0~1)을 정수 퍼센트로 */
+export const percent = (v: number): number => Math.round(v * 100);

@@ -1,0 +1,52 @@
+"""Bounded collections under the installation's project root."""
+from itertools import islice
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import HTTPException, Query
+
+from . import store
+
+Limit = Annotated[int, Query(ge=1, le=500)]
+Offset = Annotated[int, Query(ge=0)]
+
+
+def project_page(request, offset, limit):
+    from backend.api.routes_project import _load_project_unfenced
+    from .access import visible
+    registry = request.app.state.context_registry
+    root = Path(request.app.state.project_dir).resolve()
+    actor = getattr(request.state, "team_actor", None)
+    # Existing and restored on-disk projects are registered once per listener.
+    if not getattr(registry, "_v2_directories_indexed", False):
+        for directory in root.iterdir():
+            if directory.name.startswith(".") or directory.is_symlink() or not store.is_v2_project(directory):
+                continue
+            try:
+                registry.register_project(_load_project_unfenced(directory))
+            except (ValueError, HTTPException, OSError):
+                continue
+        registry._v2_directories_indexed = True
+
+    def projects():
+        before = None
+        while True:
+            with registry._db() as db:
+                if before is None:
+                    rows = db.execute("select rowid,path from project_locations order by rowid desc limit 64").fetchall()
+                else:
+                    rows = db.execute("select rowid,path from project_locations where rowid<? order by rowid desc limit 64",
+                                      (before,)).fetchall()
+            for before, path in rows:
+                directory = root / path
+                if directory.parent != root or directory.is_symlink() or not store.is_v2_project(directory):
+                    continue
+                try:
+                    project = _load_project_unfenced(directory)
+                    if visible(project, actor):
+                        yield project
+                except (ValueError, HTTPException, OSError):
+                    continue
+            if len(rows) < 64:
+                break
+    yield from islice(projects(), offset, offset + limit)
