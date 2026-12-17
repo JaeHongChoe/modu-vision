@@ -1,5 +1,9 @@
 import { assistant as M } from '../messages';
-import type { ServerEvent } from './types';
+import { recordedModelName } from '../domain/modelNames';
+import { readableText } from '../domain/readableText';
+import { jobKind, startJobKind, type JobKind } from './jobProgress';
+import { inspectionSnapshot } from './inspectionProgress';
+import { requestedPurpose, type UploadPurpose, type RunState, type ServerEvent } from './types';
 
 /**
  * 서버 사건 → 화면의 시간순 목록. 순수 함수다 (화면·네트워크를 모른다).
@@ -9,7 +13,20 @@ import type { ServerEvent } from './types';
  */
 
 export type StepStatus = 'running' | 'done' | 'failed';
-export type Screen = 'data' | 'train' | 'result';
+export type Screen =
+  | 'data'
+  | 'train'
+  | 'result'
+  | 'operate/inspect'
+  | 'operate/records'
+  | 'operate/model'
+  | 'result/package'
+  | 'settings#pass-targets'
+  | 'settings#second-check'
+  | 'operate/drift'
+  | 'operate/trends'
+  | 'settings#project-access'
+  | 'settings#project-members';
 
 export interface Progress {
   state: string | null;
@@ -25,12 +42,15 @@ export interface StepItem {
   kind: 'step';
   id: string;
   tool: string;
+  operationTitle?: string;
   status: StepStatus;
   /** 실패했을 때의 HTTP 상태 (알 수 없으면 null) */
   httpStatus: number | null;
+  /** 오류 안내가 도착하기 전에도 서버가 확인하지 못한 결과를 구별한다. */
+  failureCode?: string;
   result: Record<string, unknown> | null;
-  /** 가져오기·학습 중 어느 작업을 기다리는 get_job인가 */
-  job: 'import' | 'training' | null;
+  /** 시작하거나 진행을 확인한 서버 작업의 종류 */
+  job: JobKind | null;
   progress: Progress | null;
   /** 이 단계가 끝났을 때 사용자를 데려갈 만한 화면 */
   link: Screen | null;
@@ -47,13 +67,14 @@ export interface QuestionItem {
   requestId: string;
   text: string;
   answer: string | null;
+  invalid?: boolean;
 }
 /** 도우미가 실행 도중 사진을 요청했다. 사용자가 첨부하면 실행이 이어진다. */
 export interface FilesItem {
   kind: 'files';
   id: string;
   requestId: string;
-  purpose: 'import_photos' | 'predict';
+  purpose: UploadPurpose | null;
   text: string;
   /** 첨부한 묶음 수. 아직이면 null */
   attached: number | null;
@@ -64,6 +85,7 @@ export interface ApprovalItem {
   requestId: string;
   text: string;
   tool: string;
+  operationTitle?: string;
   target: NonNullable<ServerEvent['target']>;
   photoCount: number | null;
   modelCount: number | null;
@@ -75,6 +97,11 @@ export interface FinalItem {
   id: string;
   text: string;
   usage: number | null;
+  usageSource?: ServerEvent['usageSource'];
+  replyKind?: ServerEvent['replyKind'];
+  invalid?: boolean;
+  /** 도구 호출을 지원하지 않는 사내 설치 모델이 도구 없이 만든 답 */
+  toolless?: boolean;
 }
 export type ErrorReason =
   'session' | 'rejected' | 'stale' | 'forbidden' | 'conflict' | 'invalid' | 'provider' | 'other';
@@ -84,6 +111,9 @@ export interface ErrorItem {
   text: string;
   status: number | null;
   reason: ErrorReason;
+  tool?: string;
+  /** 사내 설치 모델 연결의 실패 코드 (assistant_local_…) */
+  code?: string;
 }
 export type TimelineItem =
   PlanItem | StepItem | QuestionItem | FilesItem | ApprovalItem | FinalItem | ErrorItem;
@@ -114,20 +144,47 @@ export function toolOf(operationId: string | undefined): string {
   return i < 0 ? operationId : operationId.slice(0, i);
 }
 
-export const toolTitle = (tool: string): string => M.tool[tool] ?? M.unknownTool;
+export const toolTitle = (tool: string, operationTitle?: string): string =>
+  Object.hasOwn(M.tool, tool) ? M.tool[tool]! : operationTitle?.trim() || M.unknownTool;
 
-/** 단계가 끝났을 때 보여 줄 화면 링크. 일이 실제로 바뀐 단계에만 단다. */
+export function settingScreen(tool?: string): Screen | null {
+  switch (tool) {
+    case 'field_settings':
+      return 'settings#pass-targets';
+    case 'review_settings':
+      return 'settings#second-check';
+    case 'drift_thresholds':
+      return 'operate/drift';
+    default:
+      return null;
+  }
+}
+
+/** 완료한 단계의 근거와 변경 결과를 대조할 수 있는 화면. */
 function linkFor(
   tool: string,
   result: Record<string, unknown> | null,
   job: StepItem['job'],
+  approved?: ApprovalItem['target'],
 ): Screen | null {
+  const settings = settingScreen(tool);
+  if (settings) return settings;
   switch (tool) {
-    case 'create_project':
+    case 'set_access':
+      return 'settings#project-access';
+    case 'assign_role':
+      return 'settings#project-members';
     case 'patch_project':
+      return approved &&
+        (Object.hasOwn(approved, 'missRateTarget') || Object.hasOwn(approved, 'targetReviewShare'))
+        ? 'settings#pass-targets'
+        : 'data';
+    case 'create_project':
     case 'patch_photo':
+    case 'bulk_move':
     case 'delete_photo':
     case 'delete_photos':
+    case 'reindex_photos':
     case 'create_label':
     case 'rename_label':
     case 'delete_label':
@@ -135,14 +192,24 @@ function linkFor(
     case 'list_photos':
       return 'data';
     case 'import_photos':
+    case 'start_prelabel':
+    case 'import_staged_labels':
       return 'data';
+    case 'import_labels_folder':
+      return result?.applied === true ? 'data' : null;
     case 'put_mask':
     case 'get_mask':
       return 'data';
-    case 'start_training':
+    case 'search_models':
       return 'train';
+    case 'start_training':
+      return result?.state === 'done' ? 'result' : 'train';
+    case 'cancel_job':
     case 'get_job': {
-      if (job === 'import') return 'data';
+      if (job === 'import' || job === 'prelabel') return 'data';
+      if (job === 'search') return 'train';
+      if (job === 'comparison' || job === 'reevaluation') return 'result';
+      if (job !== 'training') return null;
       return result?.state === 'done' ? 'result' : 'train';
     }
     case 'anomaly_auto_ok':
@@ -150,22 +217,40 @@ function linkFor(
     case 'model_results':
     case 'mask_overlay':
     case 'predict':
+      return 'result';
     case 'inspect_folder':
     case 'inspect_uploaded':
     case 'list_inspections':
     case 'inspection_status':
     case 'inspection_results':
     case 'inspection_image':
+    case 'start_watch':
+    case 'watch_control':
+    case 'archive_inspection':
+    case 'delete_inspection':
     case 'cancel_inspection':
+    case 'review_region':
     case 'review_inspection':
     case 'copy_inspection':
     case 'inspection_csv':
-    case 'download_model_package':
     case 'undo_inspection':
-      return 'result';
+      return 'operate/inspect';
+    case 'operation_trends':
+      return 'operate/trends';
+    case 'decisions':
+    case 'search_decisions':
+    case 'confirm_line':
+      return 'operate/records';
+    case 'download_model_package':
+      return 'result/package';
+    case 'project_models':
+    case 'compare_models':
+    case 'activate_model':
+    case 'designations':
+    case 'describe_model':
+      return 'operate/model';
     case 'training_preflight':
     case 'candidate_training_estimate':
-    case 'describe_model':
       return 'train';
     case 'mask_labelme':
       return 'data';
@@ -177,13 +262,42 @@ function linkFor(
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
+export function progressTool(ev: ServerEvent) {
+  return toolOf(ev.operationId) === 'inspection_status' ? 'inspection_status' : 'get_job';
+}
+
+function inspectionProgress(result: Record<string, unknown>): Progress {
+  const { value } = inspectionSnapshot(result);
+  return {
+    state: str(result.state),
+    stage: null,
+    epoch: null,
+    epochs: null,
+    jobId: str(result.id),
+    value,
+  };
+}
+
 export function progressOf(result: Record<string, unknown>): Progress {
-  const epoch = num(result.epoch);
-  const epochs = num(result.epochs);
+  let epoch = num(result.epoch);
+  let epochs = num(result.epochs);
+  if (
+    epoch === null ||
+    epochs === null ||
+    !Number.isSafeInteger(epoch) ||
+    !Number.isSafeInteger(epochs) ||
+    epoch < 0 ||
+    epochs <= 0 ||
+    epoch > epochs
+  ) {
+    epoch = null;
+    epochs = null;
+  }
   const state = str(result.state);
   let value: number | null = null;
   if (state === 'done') value = 1;
-  else if (epoch !== null && epochs !== null && epochs > 0) value = Math.min(1, epoch / epochs);
+  else if ((state === 'queued' || state === 'running') && epoch !== null && epochs !== null)
+    value = epoch / epochs;
   return { state, stage: str(result.stage), epoch, epochs, jobId: str(result.id), value };
 }
 
@@ -211,22 +325,37 @@ function registerAliases(t: Timeline, value: unknown): void {
     }
 }
 
+/** 질문이 이름표를 묻지 않으면 종류 목록을 접어 둔다. */
+export function asksForLabel(text: string) {
+  return /이름표|라벨|불량\s*종류|label_[0-9a-f]{12}/.test(text);
+}
+
+/** 일반 답변은 그대로 보내고 직접 입력한 이름표만 별칭으로 바꾼다. */
+export function answerFor(choices: Record<string, string>, text: string) {
+  const answer = text.trim();
+  return Object.hasOwn(choices, answer) ? choices[answer]! : answer;
+}
+
 /** 사용자에게 보일 이름표: 알면 실제 이름, 모르면 순서대로 '이름표 1'. 별칭이 아니면 그대로. */
 export function labelName(t: Pick<Timeline, 'aliases' | 'aliasOrder'>, value: string): string {
-  const real = t.aliases[value];
+  const real = Object.hasOwn(t.aliases, value) ? t.aliases[value] : undefined;
   if (real !== undefined) return real;
   const i = t.aliasOrder.indexOf(value);
   return i >= 0 ? M.labelAlias(i + 1) : value;
 }
 
-/** 본문 속의 별칭(label_…)과 사진 ID(p_…)를 화면에 보일 이름으로 바꾼다. */
+/**
+ * 본문 속의 별칭(label_…), 사진 ID(p_…), 모델 ID(job_…)를 화면에 보일 이름으로 바꾼다.
+ * 모델은 서버가 준 표시 이름, 모르면 짧은 모델 번호로 부른다 (내부 식별자를 그대로 보이지 않는다).
+ */
 export function withLabels(
   t: Pick<Timeline, 'aliases' | 'aliasOrder'> & Partial<Pick<Timeline, 'names'>>,
   text: string,
 ): string {
   return text
     .replace(/label_[0-9a-f]{12}/g, (m) => labelName(t, m))
-    .replace(/p_[0-9a-f]{32}/g, (m) => t.names?.[m] ?? m);
+    .replace(/p_[0-9a-f]{32}/g, (m) => t.names?.[m] ?? m)
+    .replace(/job_(?:[a-z]+_)*[0-9a-f]{8,}/g, (m) => t.names?.[m] ?? recordedModelName(null, m));
 }
 
 /** 서버가 결과와 함께 준 표시 이름: 별칭 → 이름표, 사진 ID → 파일 이름 */
@@ -238,6 +367,14 @@ function registerNames(t: Timeline, names: Record<string, string> | undefined): 
       if (!t.aliasOrder.includes(key)) t.aliasOrder.push(key);
     } else t.names[key] = name;
   }
+}
+
+/** 이전 버전에서 저장한 잘못된 질문·응답도 나머지 기록을 가리지 않도록 한다. */
+function providerText(event: ServerEvent) {
+  const text = typeof event.text === 'string' ? event.text : '';
+  return event.reason === 'assistant_reply_format' || !readableText(text)
+    ? { text, invalid: true }
+    : { text };
 }
 
 /**
@@ -270,13 +407,20 @@ export function foldEvents(
   let lastJob: StepItem['job'] = null;
   for (const item of t.items) {
     if (item.kind === 'step') {
-      if (item.tool === 'import_photos') lastJob = 'import';
-      else if (item.tool === 'start_training') lastJob = 'training';
+      lastJob = startJobKind(item.tool) ?? lastJob;
     }
   }
 
   for (const ev of events) {
-    if (typeof ev.usage === 'number') t.usage = ev.usage;
+    const amount =
+      typeof ev.usage === 'number' &&
+      Number.isSafeInteger(ev.usage) &&
+      ev.usage >= 0 &&
+      ev.usageSource !== 'missing' &&
+      (ev.usage > 0 || ev.usageSource === 'reported')
+        ? ev.usage
+        : null;
+    if (amount !== null) t.usage = amount;
     const id = `e${t.items.length}`;
     switch (ev.type) {
       case 'plan':
@@ -289,12 +433,12 @@ export function foldEvents(
           replace(t.items.length - 1, { ...lastItem, status: 'running' });
           break;
         }
-        if (tool === 'import_photos') lastJob = 'import';
-        if (tool === 'start_training') lastJob = 'training';
+        lastJob = startJobKind(tool) ?? lastJob;
         t.items.push({
           kind: 'step',
           id,
           tool,
+          ...(ev.operationTitle ? { operationTitle: ev.operationTitle } : {}),
           status: 'running',
           httpStatus: null,
           result: null,
@@ -308,31 +452,41 @@ export function foldEvents(
         // 서버는 같은 작업의 진행을 한 줄로 갱신한다 (progressId). 처음 보는 작업이면 단계를 새로 연다.
         const result = ev.result ?? {};
         const key = ev.progressId ?? str(result.id);
+        const tool = progressTool(ev);
+        const inspection = tool === 'inspection_status';
+        if (inspection && result.mode === 'sorting') {
+          registerNames(t, ev.displayNames);
+          registerAliases(t, result.counts);
+        }
         const index = lastIndex(
-          (i) => i.kind === 'step' && i.tool === 'get_job' && i.progress?.jobId === key,
+          (i) => key !== null && i.kind === 'step' && i.tool === tool && i.progress?.jobId === key,
         );
-        const progress = progressOf(result);
-        const finished = progress.state !== null && !isLive(progress.state);
-        if (index >= 0) {
-          const step = t.items[index] as StepItem;
+        const previous = index >= 0 ? (t.items[index] as StepItem) : null;
+        const job = inspection ? null : jobKind(result, previous ? previous.job : lastJob);
+        const progress = inspection ? inspectionProgress(result) : progressOf(result);
+        progress.jobId = key;
+        // 조회가 성공했으므로 진행 중인 검사도 실제 처리 수와 해당 검사 링크를 보여 준다.
+        const finished = inspection || (progress.state !== null && !isLive(progress.state));
+        if (previous) {
           replace(index, {
-            ...step,
+            ...previous,
             status: 'done',
             result,
             progress,
-            link: linkFor('get_job', result, step.job),
+            job,
+            link: linkFor(tool, result, job),
           });
         } else
           t.items.push({
             kind: 'step',
             id,
-            tool: 'get_job',
+            tool,
             status: finished ? 'done' : 'running',
             httpStatus: null,
             result,
-            job: lastJob,
+            job,
             progress,
-            link: linkFor('get_job', result, lastJob),
+            link: linkFor(tool, result, job),
           });
         break;
       }
@@ -341,7 +495,7 @@ export function foldEvents(
           kind: 'files',
           id,
           requestId: ev.requestId ?? '',
-          purpose: ev.purpose ?? 'import_photos',
+          purpose: requestedPurpose(ev),
           text: ev.text,
           attached: null,
         });
@@ -362,18 +516,36 @@ export function foldEvents(
         const step = t.items[index] as StepItem;
         if (ev.result) {
           registerAliases(t, ev.result);
+          // 승인 직후 서버가 대상을 한 번 더 읽는다. 그 단계를 제외한 직전 카드만 사용한다.
+          const check = t.items[index - 1];
+          const previous =
+            check?.kind === 'step' && check.tool === 'get_project' && check.status === 'done'
+              ? t.items[index - 2]
+              : check;
+          const approved =
+            previous?.kind === 'approval' &&
+            previous.tool === tool &&
+            previous.decision === 'approved'
+              ? previous.target
+              : undefined;
+          const job =
+            tool === 'get_job' || tool === 'cancel_job' || startJobKind(tool)
+              ? jobKind(ev.result, step.job ?? startJobKind(tool))
+              : null;
           replace(index, {
             ...step,
             status: 'done',
             result: ev.result,
+            job,
             progress: tool === 'get_job' ? progressOf(ev.result) : null,
-            link: linkFor(tool, ev.result, step.job),
+            link: linkFor(tool, ev.result, job, approved),
           });
         } else {
           replace(index, {
             ...step,
             status: 'failed',
             httpStatus: ev.status ?? null,
+            ...(ev.reason ? { failureCode: ev.reason } : {}),
           });
         }
         break;
@@ -383,7 +555,7 @@ export function foldEvents(
           kind: 'question',
           id,
           requestId: ev.requestId ?? '',
-          text: ev.text,
+          ...providerText(ev),
           answer: null,
         });
         break;
@@ -400,6 +572,7 @@ export function foldEvents(
           requestId: ev.requestId ?? '',
           text: ev.text,
           tool: approvalTool(ev),
+          ...(ev.operationTitle ? { operationTitle: ev.operationTitle } : {}),
           target: ev.target ?? {},
           photoCount: ev.projectPhotoCount ?? null,
           modelCount: ev.projectModelCount ?? null,
@@ -423,7 +596,15 @@ export function foldEvents(
         break;
       }
       case 'final':
-        t.items.push({ kind: 'final', id, text: ev.text, usage: ev.usage ?? null });
+        t.items.push({
+          kind: 'final',
+          id,
+          ...providerText(ev),
+          ...(ev.replyKind ? { replyKind: ev.replyKind } : {}),
+          usage: amount,
+          usageSource: amount === null ? 'missing' : (ev.usageSource ?? 'legacy'),
+          ...(ev.toolless ? { toolless: true } : {}),
+        });
         break;
       case 'error': {
         const status = ev.status ?? null;
@@ -433,6 +614,8 @@ export function foldEvents(
           text: ev.text,
           status,
           reason: reasonFor(status, t.items[t.items.length - 1]),
+          ...(ev.reason ? { code: ev.reason } : {}),
+          ...(ev.tool ? { tool: ev.tool } : {}),
         });
         break;
       }
@@ -467,21 +650,38 @@ export function openApproval(t: Timeline): ApprovalItem | undefined {
   return last?.kind === 'approval' && last.decision === null ? last : undefined;
 }
 
-/** 지금 진행 중인 학습의 작업 ID (학습 중지 버튼용). 마지막 get_job/start_training 결과에서 얻는다. */
-export function runningTrainingJob(t: Timeline): string | null {
-  for (let i = t.items.length - 1; i >= 0; i--) {
-    const item = t.items[i] as TimelineItem;
-    if (item.kind !== 'step') continue;
-    if (item.tool === 'get_job' && item.job === 'training')
-      return item.status !== 'failed' && item.progress && isLive(item.progress.state)
-        ? item.progress.jobId
-        : null;
-    if (item.tool === 'start_training')
-      return item.status === 'done' && isLive(str(item.result?.state))
-        ? str(item.result?.id)
-        : null;
-  }
-  return null;
+/** 취소·만료 시에는 마지막 항목이 미응답인 채로 남을 수 있다. */
+export function pendingRequest(t: Timeline, state: RunState) {
+  if (state === 'approval') return openApproval(t);
+  if (state === 'question') return openQuestion(t);
+  if (state === 'files') return openFiles(t);
+  return undefined;
+}
+
+/** 다른 화면을 보고 있더라도 도우미가 이 프로젝트에서 접수한 학습만 중지한다. */
+export function runningTrainingJob(t: Timeline, project?: string): string | null {
+  const key = /^[A-Za-z0-9_-]{1,100}$/;
+  if (project !== undefined && !key.test(project)) return null;
+  const start = t.items.findLast((i) => i.kind === 'step' && i.tool === 'start_training');
+  if (start?.kind !== 'step' || start.status !== 'done') return null;
+  const id = str(start.result?.id);
+  if (!id || !key.test(id)) return null;
+  const matches = (r: StepItem['result']) =>
+    r?.id === id &&
+    (r.kind === undefined || r.kind === 'training') &&
+    (r.projectId === undefined || r.projectId === project) &&
+    (r.state === 'queued' || r.state === 'running') &&
+    !r.readProblem;
+  if (!matches(start.result)) return null;
+  const last = t.items.findLast((i) => i.kind === 'step');
+  if (last === start) return id;
+  return last?.tool === 'get_job' &&
+    last.job === 'training' &&
+    last.status !== 'failed' &&
+    last.progress?.jobId === id &&
+    matches(last.result)
+    ? id
+    : null;
 }
 
 const isLive = (state: string | null): boolean =>

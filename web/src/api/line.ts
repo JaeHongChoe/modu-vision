@@ -1,6 +1,7 @@
 import type {
   DecisionPage,
   DecisionRecord,
+  DecisionSummary,
   DeliveryAttempt,
   DeliveryQueued,
   KeySummary,
@@ -8,7 +9,22 @@ import type {
   WebhookConfigured,
   WebhookState,
 } from './generated';
-import type { InspectionRow, InspectionRun } from './inspection';
+import type { DecisionSearchQuery } from './trends';
+import type { InspectionChoice, InspectionRow, InspectionRun } from './inspection';
+import { ApiError } from './types';
+import { storageWarning } from './storageWarning';
+
+/** 서버가 처리했어도 응답이 끊길 수 있다. 같은 명령을 다시 보내기 전에 현재 상태를 대조한다. */
+export function lineChangeUnconfirmed(error: unknown) {
+  return (
+    error != null &&
+    (!(error instanceof ApiError) ||
+      error.code === 'unreachable' ||
+      error.code === 'line_key_unconfirmed' ||
+      error.code.startsWith('http-5') ||
+      !!storageWarning(error))
+  );
+}
 
 /**
  * 생산 라인: 폴더 감시, 단일 사진 판정용 API 키, 결정 기록과 통보.
@@ -38,13 +54,19 @@ export interface DecisionQuery {
   /** 이전 쪽의 nextCursor */
   after?: string;
   limit?: number;
+  /** 원본을 보관하는 검사에서 사람이 판정한 사진만, 최근 판정부터. */
+  reviewedOnly?: boolean;
+  /** 최신 결정 시각부터. 쪽 이동과 내보내기에도 같은 순서를 쓴다. */
+  newestFirst?: boolean;
 }
 
 export type { DecisionPage };
 
+export type DecisionExportQuery = DecisionQuery & { search?: DecisionSearchQuery };
 export type DecisionExportFormat = 'csv' | 'jsonl';
 
-/** 통보 설정과 전달 상태 (서버 선언 타입). 관리자만 읽을 수 있다. */
+/** 통보 설정과 전송 상태 (서버 선언 타입). 관리자만 읽을 수 있다. */
+export type KeySettings = { name: string; monitor: boolean };
 export type { DeliveryAttempt, DeliveryQueued, KeySummary, WebhookConfigured, WebhookState };
 
 export type RegionChoice = 'confirm' | 'dismiss';
@@ -59,25 +81,47 @@ export interface LineApi {
     decision: RegionChoice,
     evidenceHash: string,
   ): Promise<InspectionRow>;
-  /** 감시를 시작한다. 모델은 사용 중인 모델(없으면 가장 최근 학습한 모델). 등록 폴더가 아니면 ApiError('not_found') */
-  startWatch(projectId: string, options: WatchRequest): Promise<InspectionRun>;
+  /** 실시간 검사를 시작한다. 모델은 운영 모델(없으면 가장 최근 학습한 모델). 등록 폴더가 아니면 ApiError('not_found') */
+  startWatch(
+    projectId: string,
+    options: WatchRequest,
+    expected?: InspectionChoice,
+  ): Promise<InspectionRun>;
   controlWatch(projectId: string, runId: string, action: WatchAction): Promise<InspectionRun>;
-  /** 관리자 전용. 키 번호·발급자·발급 시각·마지막 사용·사용 횟수·회수 여부. 키 원문은 없다. */
+  /** 프로젝트 관리 권한 필요. 키 번호·발급자·발급 시각·마지막 사용·사용 횟수·회수 여부. 키 원문은 없다. */
   listInferenceKeys(projectId: string): Promise<KeySummary[]>;
-  /** 관리자 전용 (팀 HTTPS 서버) */
-  createInferenceKey(projectId: string): Promise<InferenceKey>;
-  revokeInferenceKey(projectId: string, keyId: string): Promise<void>;
+  /** 프로젝트 관리 권한 필요. 장비 연결에는 팀 HTTPS 서버가 필요하다. */
+  createInferenceKey(projectId: string, settings: KeySettings): Promise<InferenceKey>;
+  configureInferenceKey(
+    projectId: string,
+    keyId: string,
+    settings: KeySettings,
+    revision?: string,
+  ): Promise<void>;
+  resumeInferenceKey(projectId: string, keyId: string): Promise<void>;
+  revokeInferenceKey(projectId: string, keyId: string, revision?: string): Promise<void>;
   listDecisions(projectId: string, query: DecisionQuery): Promise<DecisionPage>;
-  /** 한 쪽(최대 1,000건)을 파일로. 다음 쪽이 있으면 nextCursor */
+  decisionSummary(
+    projectId: string,
+    range: { start: string; end: string },
+  ): Promise<DecisionSummary>;
+  /** 한 쪽(최대 1,000건, 검색하면 200건)을 파일로. 다음 쪽이 있으면 nextCursor */
   exportDecisions(
     projectId: string,
-    query: DecisionQuery,
+    query: DecisionExportQuery,
     format: DecisionExportFormat,
-  ): Promise<{ blob: Blob; filename: string; nextCursor: string | null }>;
+  ): Promise<{ blob: Blob; filename: string; nextCursor: string | null; count: number | null }>;
   /** 관리자 전용. url이 null이면 통보를 끈다. 켜면 secret을 한 번 준다. */
-  setWebhook(projectId: string, url: string | null): Promise<WebhookConfigured>;
-  /** 관리자 전용. 현재 주소, 대기 건수, 최근 전달 시도(최대 20건). */
-  getWebhook(projectId: string): Promise<WebhookState>;
+  setWebhook(
+    projectId: string,
+    url: string | null,
+    revision?: string,
+    queueRevision?: string,
+  ): Promise<WebhookConfigured>;
+  /** 관리자 전용. 현재 주소, 대기 건수, 최근 전송 시도(최대 20건). */
+  getWebhook(
+    projectId: string,
+  ): Promise<WebhookState & { revision?: string; queueRevision?: string }>;
   /** 관리자 전용. 실제 판정과 구별되는 시험 본문을 보내도록 접수한다. 통보가 꺼져 있으면 ApiError('webhook_disabled') */
-  testWebhook(projectId: string): Promise<DeliveryQueued>;
+  testWebhook(projectId: string, revision?: string): Promise<DeliveryQueued>;
 }

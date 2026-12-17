@@ -1,3 +1,5 @@
+import { settleEvaluation } from './http/evaluationHttp';
+import type { EvaluationStage } from './types';
 import type { Http } from './http/client';
 import type {
   PhotoPageResponse,
@@ -9,23 +11,36 @@ import type {
   Thresholds,
 } from './generated';
 
-export function fieldService(http: Http) {
+export function fieldService(http: Http, pollMs: number) {
   const project = (id: string) => '/projects/' + encodeURIComponent(id);
   return {
     pending: (id: string, cursor: string) =>
       http.get<PhotoPageResponse>(
         project(id) +
-          '/photos?label=&limit=12' +
+          '/photos?label=&fieldPending=true&limit=12' +
           (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
       ),
     summary: (id: string) => http.get<FieldSummary>(project(id) + '/field'),
     drift: (id: string, days = 30) => http.get<DriftReport>(project(id) + '/drift?days=' + days),
-    send: (id: string, decisionId: string, flagged = false) =>
-      http.post<FieldCandidate>(project(id) + '/field/candidates', { decisionId, flagged }),
-    freeze: (id: string, decisionIds: string[]) =>
-      http.post<HoldoutSize>(project(id) + '/field/holdout', { decisionIds }),
-    compare: (id: string, model: string) =>
-      http.post<FieldComparison>(project(id) + '/field/compare/' + encodeURIComponent(model)),
+    send: (id: string, decisionId: string, flagged: boolean, decisionRevision: number) =>
+      http.post<FieldCandidate>(project(id) + '/field/candidates', {
+        decisionId,
+        flagged,
+        decisionRevision,
+      }),
+    freeze: (id: string, decisionIds: string[], decisionRevisions: Record<string, number>) =>
+      http.post<HoldoutSize>(project(id) + '/field/holdout', { decisionIds, decisionRevisions }),
+    holdoutImage: (id: string, decisionId: string) =>
+      http.url(project(id) + '/field/holdout/' + encodeURIComponent(decisionId) + '/image'),
+    compare: (id: string, model: string, onWait?: (stage: EvaluationStage) => void) =>
+      settleEvaluation<FieldComparison>(
+        http,
+        id,
+        project(id) + '/field/compare/' + encodeURIComponent(model),
+        undefined,
+        pollMs,
+        onWait,
+      ),
     save: (id: string, thresholds: Thresholds) =>
       http.json<Thresholds>(project(id) + '/drift/thresholds', {
         method: 'PUT',

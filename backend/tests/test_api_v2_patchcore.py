@@ -27,6 +27,8 @@ def test_roles(server):
     upload(api, pid, 3)
     view = api.get(base + "/photos").json()
     assert view["counts"]["ready"] and view["counts"]["warnings"]
+    row = next(p for p in api.get("/api/v2/home").json()["items"] if p["projectId"] == pid)
+    assert (row["stage"], row["nextAction"]) == ("model", "train_model")
     for item in view["items"]:
         res = api.patch(base + "/photos/" + item["id"], json={"groupKey": "part"})
         res.raise_for_status()
@@ -80,7 +82,8 @@ def test_real_model(daemon, tmp_path):
     assert api.get(result["heatmapUrl"]).content.startswith(b"\x89PNG")
     api.put(
         model + "/auto-ok",
-        json={"enabled": True, "reason": facts["reason"], "threshold": 1},
+        headers={"If-Match": api.get(base).json()["validationPolicy"]["releaseRevision"]},
+        json={"enabled": True, "writtenReason": "평가 기록을 검토했습니다.", "reason": facts["reason"], "threshold": 1},
     ).raise_for_status()
     assert judge(files[0][1])["verdict"] == "OK"
     assert judge(("broken.png", b"bad"))["verdict"] == "REVIEW"
@@ -114,3 +117,95 @@ def test_broken_model_evidence_sends_photo_to_review(monkeypatch):
     assert result["verdict"] == "REVIEW"
     assert result["processingError"] == "processing_failed"
     assert result["reason"] == "model_evidence_unavailable"
+
+
+def test_first_allow_checks_selected_candidate_and_current_threshold(server, monkeypatch):
+    from backend.api.routes_project import _load_project_unfenced
+    from backend.api.v2 import routes, store
+
+    app, api = server
+    pid = create(api, "후보 비교", "anomaly")
+    directory, = Path(app.state.project_dir).glob(f"*-{pid}")
+    project = _load_project_unfenced(directory)
+    with store.transaction(project) as state:
+        store.add_job(state, "first", "training", searchId="search", last_state="done", created_at=1)
+        store.add_job(state, "second", "training", searchId="search", last_state="done", created_at=2)
+        store.add_job(state, "search", "search", automatic=True, selectedModelId="first",
+                      last_state="done", candidates=[{"jobId": "first"}, {"jobId": "second"}])
+
+    # Give both candidates identical evidence to isolate model selection from inference.
+    facts = dict(reason="miss_bound_exceeded", threshold=.5, missRateTarget=.05,
+                 missRateUpper95=None, independentMisses=0, independentDefects=0)
+    monkeypatch.setattr(routes, "_job_view", lambda *args: {"state": "done"})
+    monkeypatch.setattr(routes, "_anomaly_data", lambda *args: (None, [], facts))
+
+    def release(model, threshold):
+        revision = api.get(f"/api/v2/projects/{pid}").json()["validationPolicy"]["releaseRevision"]
+        return api.put(f"/api/v2/projects/{pid}/models/{model}/auto-ok", headers={"If-Match": revision},
+                       json={"enabled": True, "writtenReason": "평가 기록을 검토했습니다.", "reason": facts["reason"], "threshold": threshold})
+
+    with store.transaction(project) as state:
+        store.add_job(state, "pending", "training", last_state="running", created_at=4)
+    assert release("first", .5).status_code == 409
+    with store.transaction(project) as state:
+        del state["jobs"]["pending"]
+    assert release("second", .5).status_code == 409
+    assert release("first", .4).status_code == 409
+    assert store.read_state(project).get("autoOkOverride") is None
+    assert release("first", .5).status_code == 200
+    assert store.read_state(project)["autoOkOverride"]["modelId"] == "first"
+    with store.transaction(project) as state:
+        state["activeModelId"] = "second"
+    assert release("first", .5).status_code == 409
+    assert release("second", .5).status_code == 200
+    assert store.read_state(project)["autoOkOverride"]["modelId"] == "second"
+
+
+def test_release_checks_the_decision_and_field_counts_that_were_shown(server, monkeypatch):
+    from backend.api.routes_project import _load_project_unfenced
+    from backend.api.v2 import routes, store
+
+    app, api = server
+    pid = create(api, "예외의 근거 변경", "anomaly")
+    path = f"/api/v2/projects/{pid}"
+    directory, = Path(app.state.project_dir).glob(f"*-{pid}")
+    project = _load_project_unfenced(directory)
+    with store.transaction(project) as state:
+        store.add_job(state, "first", "training", last_state="done", created_at=1)
+    facts = dict(reason="miss_bound_exceeded", threshold=.5, missRateTarget=.05,
+                 missRateUpper95=None, independentMisses=0, independentDefects=0)
+    monkeypatch.setattr(routes, "_job_view", lambda *args: {"state": "done"})
+    monkeypatch.setattr(routes, "_anomaly_data", lambda *args: (None, [], dict(facts)))
+
+    def read():
+        response = api.get(path)
+        response.raise_for_status()
+        return response.json()["validationPolicy"]["releaseRevision"]
+
+    def change(enabled, revision):
+        return api.put(f"{path}/models/first/auto-ok", headers={"If-Match": revision},
+                       json={"enabled": enabled, "writtenReason": "평가 근거를 확인했습니다.",
+                             "reason": facts["reason"], "threshold": facts["threshold"]})
+
+    before = read()
+    missing = api.put(f"{path}/models/first/auto-ok",
+                      json={"enabled": True, "writtenReason": "이전 화면에서 확인했습니다.",
+                            "reason": facts["reason"], "threshold": facts["threshold"]})
+    assert missing.status_code == 409 and missing.json()["code"] == "limitation_changed"
+    facts.update(independentDefects=1, missRateUpper95=.99)
+    assert change(True, before).status_code == 409
+    first = read()
+    assert first != before
+    assert change(True, first).status_code == 200
+    stale = change(True, first)
+    assert stale.status_code == 409 and stale.json()["code"] == "limitation_changed"
+    accepted = read()
+    assert accepted != first
+    assert change(False, accepted).status_code == 200
+    # Even after revocation restores the same counts, a previously opened form is stale.
+    assert change(True, first).status_code == 409
+    assert change(False, accepted).status_code == 409
+    state = store.read_state(project)
+    assert state["autoOkOverride"] is None
+    assert [row["enabled"] for row in state["autoOkHistory"]] == [True, False]
+    assert change(True, read()).status_code == 200

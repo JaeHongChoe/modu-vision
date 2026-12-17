@@ -1,0 +1,10 @@
+[Unit]
+Description=Modu Vision scheduled maintenance backup
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/modu-vision
+EnvironmentFile=%h/.config/modu-team/env
+Environment=MV_BACKUP_KEEP=7
+ExecStart=%h/modu-vision/deploy/backup-scheduled
+UMask=0077

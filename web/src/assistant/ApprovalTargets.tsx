@@ -1,65 +1,78 @@
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useDataset, type Dataset, type Photo } from '../api';
+import { useDataset } from '../api';
 import { Button } from '../components/Button';
 import { approvalTargets as T } from '../messages.review';
-import type { ApprovalItem } from './timeline';
 
-/** 승인 카드가 가리키는 사진 번호. 삭제·이동처럼 사진을 대상으로 하는 도구만 있다. */
-export function targetPhotoIds(a: Pick<ApprovalItem, 'tool' | 'target'>): string[] {
-  if (a.target.ids && a.target.ids.length > 0) return a.target.ids;
-  if (a.target.photo_id) return [a.target.photo_id];
-  return [];
+type TargetPhoto = { id: string; name: string };
+
+function Thumbnail({ url }: { url: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed)
+    return (
+      <span className="small muted" role="img" aria-label={T.missingImage}>
+        {T.missingImage}
+      </span>
+    );
+  return <img src={url} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)} />;
 }
 
-function photosOf(dataset: Dataset | undefined): Map<string, Photo> {
-  const m = new Map<string, Photo>();
-  if (!dataset) return m;
-  const list = dataset.kind === 'classification' ? Object.values(dataset.photos) : dataset.photos;
-  for (const p of list) m.set(p.id, p);
-  return m;
-}
-
-/** 대상 사진의 섬네일(최대 8장)과 파일 이름, 그리고 사진과 이름표 화면에서 선택해 보여 주는 단추. */
+/** 승인 때의 파일 이름을 보존한다. 첫 쪽에 없는 사진도 서버가 확인한 번호로 미리 볼 수 있다. */
 export function ApprovalTargets({
   projectId,
-  ids,
+  photos,
   pending,
 }: {
   projectId: string;
-  ids: string[];
+  photos: TargetPhoto[];
   pending: boolean;
 }) {
   const navigate = useNavigate();
-  const dataset = useDataset(projectId);
-  const photos = photosOf(dataset.data);
-  const shown = ids.slice(0, T.max);
-  const rest = ids.length - shown.length;
+  const { data } = useDataset(projectId);
+  const loaded =
+    data?.kind === 'classification'
+      ? data.photos
+      : Object.fromEntries((data?.photos ?? []).map((photo) => [photo.id, photo]));
+  const selectable =
+    data?.kind === 'classification'
+      ? photos
+          .map((p) => p.id)
+          .filter((id) => Object.hasOwn(loaded, id))
+          .slice(0, 200)
+      : [];
+  const query = selectable.length ? `?show=${encodeURIComponent(selectable.join(','))}` : '';
+  const list = (group: TargetPhoto[]) => (
+    <ul className="ap-target-list">
+      {group.map(({ id, name }) => {
+        const local = Object.hasOwn(loaded, id) ? loaded[id] : undefined;
+        const url =
+          local?.url ??
+          `/api/v2/projects/${encodeURIComponent(projectId)}/photos/${encodeURIComponent(id)}/thumbnail`;
+        return (
+          <li key={id}>
+            {pending && <Thumbnail key={url} url={url} />}
+            <bdi className="mono small">{name || local?.file || id}</bdi>
+          </li>
+        );
+      })}
+    </ul>
+  );
   return (
     <div className="ap-targets" data-approval-targets>
-      <ul className="ap-target-list">
-        {shown.map((id) => {
-          const p = photos.get(id);
-          return (
-            <li key={id}>
-              {p ? (
-                <img src={p.url} alt="" loading="lazy" draggable={false} />
-              ) : (
-                <span aria-hidden />
-              )}
-              <span className="mono small">{p?.file ?? T.gone}</span>
-            </li>
-          );
-        })}
-      </ul>
-      {rest > 0 && <p className="small muted">{T.more(rest)}</p>}
+      {list(photos.slice(0, T.max))}
+      {photos.length > T.max && (
+        <details>
+          <summary>{T.more(photos.length, photos.length - T.max)}</summary>
+          {list(photos.slice(T.max))}
+        </details>
+      )}
       {pending && (
-        <Button
-          size="sm"
-          onClick={() =>
-            navigate(`/p/${projectId}/data?show=${encodeURIComponent(ids.slice(0, 200).join(','))}`)
-          }
-        >
-          {T.show}
+        <Button size="sm" onClick={() => navigate(`/p/${projectId}/data${query}`)}>
+          {selectable.length === photos.length
+            ? T.show
+            : selectable.length
+              ? T.partial(selectable.length)
+              : T.open}
         </Button>
       )}
     </div>

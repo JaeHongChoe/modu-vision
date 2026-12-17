@@ -1,80 +1,202 @@
-import { useState } from 'react';
-import {
-  ApiError,
-  useSetWebhook,
-  useTestWebhook,
-  useWebhook,
-  type DeliveryAttempt,
-} from '../../api';
+import { useEffect, useState } from 'react';
+import { useSetWebhook, useTestWebhook, useWebhook, type DeliveryAttempt } from '../../api';
+import { DeliveryProblem } from './DeliveryProblem';
 import { Button } from '../../components/Button';
+import { ConfirmDialog } from '../../components/Dialogs';
+import { canKeepDraft, useReviewedRevision } from './useReviewedRevision';
+import { Fold } from '../../components/Fold';
 import { Card } from '../../components/Card';
+import { useSettingsAnchor } from './useSettingsAnchor';
+import { ReadFailure } from '../StorageReadNotice';
 import { WarningBox } from '../../components/Warning';
-import { formatStamp } from '../../domain/format';
+import { accepted, attemptTime, hasNewRound, useTestReceipt } from './useTestReceipt';
+import { deliveryHistory } from '../../messages.notify';
 import { line as L, webhookRefusal as refusal } from '../../messages.line';
+import { AlertMail } from './AlertMailPanel';
+import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
 
-/** 판정 통보(webhook). 라인 연동 화면에서 API 키 다음에 둔다. */
-export function Webhook({ projectId }: { projectId: string }) {
+/** 판정 통보(webhook)와 메일 알림. 라인 연동 화면에서 API 키 다음에 둔다. */
+interface WebhookProps {
+  projectId: string;
+  projectName: string;
+}
+export function Webhook(props: WebhookProps) {
+  return (
+    <>
+      <WebhookCard {...props} />
+      <AlertMail {...props} />
+    </>
+  );
+}
+
+function WebhookCard({ projectId, projectName }: WebhookProps) {
   const save = useSetWebhook(projectId);
   const state = useWebhook(projectId);
+  useSettingsAnchor('webhook-title', !state.isPending);
   const test = useTestWebhook(projectId);
-  const [url, setUrl] = useState('');
-  const [last, setLast] = useState<{ enabled: boolean; url: string; secret?: string } | null>(null);
-  const send = (target: string | null) =>
-    save.mutate(target, {
-      onSuccess: (r) =>
-        setLast({
-          enabled: r.enabled,
-          url: target ?? '',
-          ...(r.secret ? { secret: r.secret } : {}),
-        }),
-    });
+  const [draft, setDraft] = useState<string | null>(null);
+  const url = draft ?? state.data?.url ?? '';
+  const unsaved = url.trim() !== (state.data?.url ?? '');
+  const [secret, setSecret] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{
+    url: string | null;
+    pending: number;
+    failed: number;
+    queueRevision?: string;
+  } | null>(null);
+  const revision = state.data?.revision;
+  const { stale, accept } = useReviewedRevision(revision, 'stale_webhook', save.error, test.error);
+  const changed = stale && !save.isPending;
+  const blocked = state.isError || !state.data || changed || save.isPending || test.isPending;
+  const keepDraft = canKeepDraft(state.error);
+  const review = (target: string | null) => {
+    if (state.data && !blocked)
+      setConfirm({
+        url: target,
+        pending: state.data.pendingCount,
+        failed: state.data.failedCount ?? 0,
+        queueRevision: state.data.queueRevision,
+      });
+  };
+  useEffect(() => {
+    if (state.isError || changed) setConfirm(null);
+  }, [state.isError, changed]);
+  const delivery = test.data?.deliveryId;
+  const { result, outside, unmatched } = useTestReceipt(
+    projectId,
+    revision,
+    delivery,
+    state.data?.attempts,
+  );
+  const received = result && accepted(result);
+  const reload = async () => {
+    const next = await state.refetch();
+    if (next.isError || !next.data) return;
+    setSecret(null);
+    setDraft(null);
+    test.reset();
+    save.reset();
+    accept(next.data.revision);
+  };
+  const send = (target: string | null, queueRevision?: string) => {
+    if (blocked) return;
+    test.reset();
+    save.mutate(
+      { url: target, revision, queueRevision },
+      {
+        onSuccess: (r) => {
+          accept(undefined);
+          setDraft(null);
+          setSecret(r.secret ?? null);
+        },
+      },
+    );
+  };
   return (
-    <Card pad className="stack" aria-labelledby="webhook-title">
-      <h2 id="webhook-title" className="h3">
-        {L.webhook.title}
-      </h2>
+    <Card pad className="stack" aria-labelledby="webhook-title" {...cardHelpProps('webhook')}>
+      <div className="row between">
+        <h2 id="webhook-title" className="h3" tabIndex={-1}>
+          {L.webhook.title}
+        </h2>
+        <CardHelpLink card="webhook" />
+      </div>
+      <p className="small muted">{L.keys.context(projectName)}</p>
       <p className="small">{L.webhook.lead}</p>
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (url.trim()) send(url.trim());
-        }}
-      >
-        <div className="field">
-          <label htmlFor="webhook-url">{L.webhook.url}</label>
-          <input
-            id="webhook-url"
-            className="input mono"
-            type="url"
-            inputMode="url"
-            placeholder="https://"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-          />
-          <span className="hint">{L.webhook.urlHint}</span>
-        </div>
-        <div className="row">
-          <Button
-            type="submit"
-            size="sm"
-            variant="primary"
-            disabled={!url.trim() || save.isPending}
-          >
-            {save.isPending ? L.webhook.saving : L.webhook.save}
-          </Button>
-          <Button size="sm" disabled={save.isPending} onClick={() => send(null)}>
-            {L.webhook.off}
-          </Button>
-        </div>
-      </form>
-      {save.isError && (
-        <div role="alert" className="stack">
-          {save.variables && <b>{refusal.head(save.variables)}</b>}
-          <p>{save.error instanceof ApiError ? save.error.message : L.webhook.failed}</p>
+      {changed && (
+        <div className="warn stack" role="alert">
+          <p>{L.webhook.stale}</p>
+          <div>
+            <Button size="sm" disabled={state.isFetching} onClick={() => void reload()}>
+              {L.webhook.reload}
+            </Button>
+          </div>
         </div>
       )}
-      {last?.secret && (
+      {state.isSuccess && !state.data.enabled && !changed && (
+        <>
+          {save.data?.enabled === false && draft === null && (
+            <p role="status" className="form-ok">
+              {L.webhook.savedOff}
+            </p>
+          )}
+          {state.data.pendingCount > 0 && (
+            <p className="small warn-text">{L.webhook.held(state.data.pendingCount)}</p>
+          )}
+        </>
+      )}
+      {keepDraft && (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (blocked || !url.trim()) return;
+            if (!state.data) return;
+            if (
+              state.data.enabled ||
+              state.data.pendingCount > 0 ||
+              (state.data.failedCount ?? 0) > 0
+            )
+              review(url.trim());
+            else send(url.trim(), state.data.queueRevision);
+          }}
+        >
+          <div className="field">
+            <label htmlFor="webhook-url">{L.webhook.url}</label>
+            <input
+              id="webhook-url"
+              className="input mono"
+              type="url"
+              inputMode="url"
+              placeholder="https://"
+              value={url}
+              disabled={blocked}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                test.reset();
+                if (save.isError) save.reset();
+              }}
+            />
+            <span className="hint">{L.webhook.urlHint}</span>
+            {state.isError && unsaved && (
+              <span className="small warn-text">{deliveryHistory.draft}</span>
+            )}
+          </div>
+          <div className="row">
+            <Button type="submit" size="sm" variant="primary" disabled={!url.trim() || blocked}>
+              {save.isPending ? L.webhook.saving : L.webhook.save}
+            </Button>
+            <Button
+              size="sm"
+              disabled={blocked || !state.data?.enabled}
+              onClick={() => review(null)}
+            >
+              {L.webhook.off}
+            </Button>
+            {state.data?.enabled && unsaved && (
+              <Button
+                size="sm"
+                disabled={blocked}
+                onClick={() => {
+                  setDraft(null);
+                  save.reset();
+                  test.reset();
+                }}
+              >
+                {L.webhook.undo}
+              </Button>
+            )}
+          </div>
+        </form>
+      )}
+      {keepDraft && save.isError && !changed && (
+        <div role="alert" className="stack">
+          {save.variables?.url && <b>{refusal.head(save.variables.url)}</b>}
+          <p>
+            <DeliveryProblem error={save.error} projectId={projectId} fallback={L.webhook.failed} />
+          </p>
+        </div>
+      )}
+      {keepDraft && secret && !changed && (
         <div role="alert">
           <WarningBox tone="warn" title={L.webhook.secretTitle} body={L.webhook.secretBody}>
             <label className="field">
@@ -82,58 +204,143 @@ export function Webhook({ projectId }: { projectId: string }) {
               <input
                 className="input mono"
                 readOnly
-                value={last.secret}
+                value={secret}
                 onFocus={(e) => e.currentTarget.select()}
               />
             </label>
+            <div>
+              <Button size="sm" onClick={() => setSecret(null)}>
+                {L.webhook.closeSecret}
+              </Button>
+            </div>
           </WarningBox>
         </div>
       )}
       <p className="small muted">{L.webhook.changeNote}</p>
       <p className="small muted">{L.webhook.retryNote}</p>
+      <Fold summary={L.webhook.retryGuide}>
+        <p>{L.webhook.signature}</p>
+        <p>{L.webhook.duplicate}</p>
+        <p>{L.webhook.originalSignature}</p>
+        <p>{L.webhook.decisionRetry}</p>
+        <p>{L.webhook.alertRetry}</p>
+      </Fold>
       <h3 className="h4">{L.webhook.statusTitle}</h3>
       {state.isPending && <p role="status">{L.webhook.statusLoading}</p>}
-      {state.isError && <p role="alert">{L.webhook.statusFailed}</p>}
-      {state.data && (
+      {state.isError && (
+        <ReadFailure
+          standalone
+          error={state.error}
+          projectId={projectId}
+          message={L.webhook.statusFailed}
+          onRetry={() => void state.refetch()}
+        />
+      )}
+      {state.isSuccess && (
         <>
           <dl className="facts-list">
-            <div>
-              <dt>{L.webhook.stateLabel}</dt>
-              <dd>{state.data.enabled ? L.webhook.stateOn : L.webhook.stateOff}</dd>
-            </div>
+            <dt>{L.webhook.stateLabel}</dt>
+            <dd>{state.data.enabled ? L.webhook.stateOn : L.webhook.stateOff}</dd>
             {state.data.url && (
-              <div>
+              <>
                 <dt>{L.webhook.url}</dt>
                 <dd className="mono">{state.data.url}</dd>
-              </div>
+              </>
             )}
-            <div>
-              <dt>{L.webhook.pending}</dt>
-              <dd>{L.webhook.pendingCount(state.data.pendingCount)}</dd>
-            </div>
+            <dt>{L.webhook.pending}</dt>
+            <dd>{L.webhook.pendingCount(state.data.pendingCount)}</dd>
           </dl>
+          {(state.data.failedCount ?? 0) > 0 && (
+            <p className="small warn-text">{L.webhook.failures(state.data.failedCount ?? 0)}</p>
+          )}
           {state.data.enabled && state.data.pendingCount > 0 && (
             <p className="small">{L.webhook.pendingNote}</p>
           )}
           <div className="row">
             <Button
               size="sm"
-              disabled={!state.data.enabled || test.isPending}
-              onClick={() => test.mutate()}
+              disabled={!state.data.enabled || unsaved || blocked}
+              onClick={() => test.mutate(revision)}
             >
               {test.isPending ? L.webhook.testing : L.webhook.test}
             </Button>
-            <span className="small muted">{L.webhook.testNote}</span>
+            {!changed && (
+              <span className="small muted">
+                {unsaved ? L.webhook.unsaved : L.webhook.testNote}
+              </span>
+            )}
           </div>
-          {test.isError && (
+          {test.isError && !changed && (
             <p role="alert">
-              {test.error instanceof ApiError ? test.error.message : L.webhook.testFailed}
+              <DeliveryProblem
+                error={test.error}
+                projectId={projectId}
+                fallback={L.webhook.testFailed}
+                test
+              />
             </p>
           )}
-          {test.isSuccess && <p role="status">{L.webhook.testQueued}</p>}
+          {delivery !== undefined && !changed && (
+            <p
+              role={outside || (result && !received) ? 'alert' : 'status'}
+              className={!result && !outside ? 'small' : received ? 'form-ok' : 'warn'}
+            >
+              {L.webhook.testNumber(delivery)} ·{' '}
+              {!result
+                ? outside
+                  ? L.webhook.testUnknown
+                  : L.webhook.testQueued
+                : received
+                  ? L.webhook.testReceived
+                  : L.webhook.testRefused}
+              {unmatched && ' ' + deliveryHistory.unknownTest}
+            </p>
+          )}
           <Attempts attempts={state.data.attempts} />
         </>
       )}
+      {state.isError && keepDraft && state.data && state.data.attempts.length > 0 && (
+        <Fold summary={deliveryHistory.title}>
+          <p className="small muted">{deliveryHistory.note}</p>
+          <Attempts attempts={state.data.attempts} />
+        </Fold>
+      )}
+      <ConfirmDialog
+        {...cardHelpProps('webhook')}
+        open={confirm !== null && !blocked}
+        onOpenChange={(open) => !open && setConfirm(null)}
+        title={
+          confirm?.url === null
+            ? L.webhook.confirmOff
+            : !state.data?.enabled
+              ? L.webhook.confirmResume
+              : unsaved
+                ? L.webhook.confirmChange
+                : L.webhook.confirmSame
+        }
+        body={
+          confirm
+            ? L.webhook.confirmNote(
+                projectName,
+                confirm.pending,
+                confirm.failed,
+                state.data?.url ?? null,
+                confirm.url,
+              )
+            : ''
+        }
+        keepLabel={L.webhook.keep}
+        confirmLabel={
+          confirm?.url === null
+            ? L.webhook.off
+            : state.data?.enabled
+              ? L.webhook.replace
+              : L.webhook.save
+        }
+        onConfirm={() => {
+          if (confirm) send(confirm.url, confirm.queueRevision);
+        }}
+      />
     </Card>
   );
 }
@@ -142,25 +349,36 @@ function Attempts({ attempts }: { attempts: DeliveryAttempt[] }) {
   if (attempts.length === 0) return <p className="small muted">{L.webhook.noAttempts}</p>;
   return (
     <>
-      <h4 className="h4">{L.webhook.attemptsTitle}</h4>
-      <table className="data-table">
-        <thead>
-          <tr>
-            <th scope="col">{L.webhook.attemptTime}</th>
-            <th scope="col">{L.webhook.attemptNo}</th>
-            <th scope="col">{L.webhook.attemptResult}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {attempts.map((a) => (
-            <tr key={`${a.deliveryId}-${a.attempt}-${a.attemptedAt}`}>
-              <td className="mono">{formatStamp(a.attemptedAt) ?? a.attemptedAt}</td>
-              <td>{L.webhook.attemptLabel(a.deliveryId, a.attempt)}</td>
-              <td>{L.webhook.attemptText(a.status, a.error)}</td>
+      <h4 className="h4" style={{ margin: 0 }}>
+        {L.webhook.attemptsTitle}
+      </h4>
+      {hasNewRound(attempts) && <p className="small muted">{deliveryHistory.nextRound}</p>}
+      <div className="table-scroll">
+        <table className="data-table delivery-history">
+          <thead>
+            <tr>
+              <th scope="col">
+                {L.webhook.attemptTime(Intl.DateTimeFormat().resolvedOptions().timeZone)}
+              </th>
+              <th scope="col">{L.webhook.attemptKind}</th>
+              <th scope="col">{L.webhook.attemptNo}</th>
+              <th scope="col">{L.webhook.attemptResult}</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {attempts.map((a) => (
+              <tr key={`${a.deliveryId}-${a.attempt}-${a.attemptedAt}`}>
+                <td className="mono">{attemptTime(a.attemptedAt)}</td>
+                <td>{L.webhook.attemptName(a.type)}</td>
+                <td>{L.webhook.attemptLabel(a.deliveryId, a.attempt)}</td>
+                <td className={accepted(a) ? undefined : 'warn-text'}>
+                  {L.webhook.attemptText(a.status, a.error)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </>
   );
 }

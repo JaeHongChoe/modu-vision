@@ -1,0 +1,25 @@
+import type { TrainingFailure } from '../api';
+import { trainingState as S } from '../messages.trainingState';
+
+const HANGUL = /[가-힣]/;
+/** 작업자 내부의 흔적: 예외 이름, 호출 기록, 파일 이름, 종료 코드 */
+const INTERNAL =
+  /\b[A-Z]\w*(?:Error|Exception)\b|Traceback|\b[\w.-]+\.(?:log|json|py|pt|pth|onnx|ya?ml|txt)\b|종료 코드|exit code|\bexit -?\d+/i;
+/** 제품 문장의 끝 (합니다체·하십시오체) */
+const FORMAL = /(?:니다|십시오)[.)]?$/;
+
+/**
+ * 서버가 고객에게 보이려고 한국어로 쓴 까닭 문장인가 (설정 거절, 서버 재시작 등).
+ * 작업자의 원문(예외 이름, 내부 파일 이름, "확인하세요" 같은 다른 어미)은 까닭으로 보이지 않고 관리자용 접힘에만 남긴다.
+ */
+export function serverSentence(detail: string | null | undefined): string | null {
+  const text = detail?.trim();
+  if (!text || !HANGUL.test(text) || INTERNAL.test(text) || !FORMAL.test(text)) return null;
+  return text;
+}
+
+/** 실패 까닭 한 줄: 분류하지 못한 실패는 서버가 쓴 문장이 있으면 그 문장, 아니면 까닭별 문장 */
+export function failureReason(failure: TrainingFailure | null | undefined): string {
+  const own = failure?.code === 'unknown' ? serverSentence(failure.detail) : null;
+  return own ?? S.causes[failure?.code ?? 'unknown'].reason;
+}

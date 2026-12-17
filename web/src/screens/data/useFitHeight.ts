@@ -1,0 +1,74 @@
+import { useLayoutEffect, useRef, type RefObject } from 'react';
+
+/** 편집기 아래 `다음` 막대(45px)와 그 위 간격(8px), 화면 끝 여백(3px)에 남기는 높이 */
+export const FOOTBAR_RESERVE = 56;
+
+/** 사진 칸 높이 계산: 화면 높이에서 칸의 문서 위치(스크롤 0 기준)와 아래에 남길 높이를 뺀다. */
+export function fitHeight(opts: {
+  viewport: number;
+  top: number;
+  reserve: number;
+  min: number;
+  /** 머리글 아래 화면 높이의 이 비율보다는 작아지지 않는다 (위 내용이 길어도 사진이 너무 작아지지 않게) */
+  floorRatio: number;
+  header: number;
+}): number {
+  const available = Math.floor(opts.viewport - opts.top - opts.reserve);
+  const floor = Math.floor((opts.viewport - opts.header) * opts.floorRatio);
+  return Math.max(opts.min, floor, available);
+}
+
+/**
+ * 작업 화면(편집기, 한 장씩 확인)의 사진 칸을 남은 화면 높이에 맞춘다. 결과는 요소의 CSS 변수 `--fit-h`(px)이고,
+ * CSS가 사진 칸 높이로 쓴다. 처음 열었을 때 스크롤하지 않아도 사진과 이동 단추, 아래 막대가 한 화면에 들어오게 하는 것이
+ * 목적이다. 창 크기나 위 내용이 바뀌면 다시 잰다. 위 내용이 길어 남은 높이가 너무 작으면 머리글 아래 높이의 일정 비율을
+ * 지킨다(이때는 조금 스크롤해야 한다).
+ */
+export function useFitHeight(
+  ref: RefObject<HTMLElement>,
+  opts: { reserve: number; min?: number; floorRatio?: number },
+) {
+  const { reserve, min = 320, floorRatio = 0.62 } = opts;
+  const watched = useRef<{ el: HTMLElement; stop: () => void } | null>(null);
+  // 칸 요소가 나중에 나타나거나 바뀔 수 있으므로 그릴 때마다 요소를 확인하고, 바뀌었을 때만 다시 관찰한다.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (watched.current?.el === el) return;
+    watched.current?.stop();
+    watched.current = null;
+    if (!el) return;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const r = el.getBoundingClientRect();
+      const top = r.top + window.scrollY;
+      const header = document.querySelector('.top')?.getBoundingClientRect().height ?? 0;
+      const h = fitHeight({ viewport: window.innerHeight, top, reserve, min, floorRatio, header });
+      const next = `${h}px`;
+      if (el.style.getPropertyValue('--fit-h') !== next) el.style.setProperty('--fit-h', next);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
+    measure();
+    window.addEventListener('resize', schedule);
+    // 위 내용(안내, 업로드 막대, 사전 박스 줄)이 나타나거나 사라지면 칸의 위치가 바뀐다.
+    const ro = new ResizeObserver(schedule);
+    ro.observe(el.closest('main') ?? document.body);
+    watched.current = {
+      el,
+      stop: () => {
+        window.removeEventListener('resize', schedule);
+        ro.disconnect();
+        cancelAnimationFrame(frame);
+      },
+    };
+  });
+  useLayoutEffect(
+    () => () => {
+      watched.current?.stop();
+      watched.current = null;
+    },
+    [],
+  );
+}

@@ -10,12 +10,14 @@ export function createFakeExchange(
   existing: (projectId: string) => string[],
 ): ExchangeApi {
   const preview = (projectId: string, count: number, options: LabelImportOptions): LabelPreview => {
+    const skipped = options.duplicatePolicy === 'skip' && count > 5 ? 1 : 0;
+    const eligible = count - skipped;
     const base: Record<string, number> = {
       scratch: Math.max(1, count),
       dent: Math.max(1, count - 2),
       crack: 3,
     };
-    const per: Record<string, number> = {};
+    const per: Record<string, number> = Object.create(null);
     const collisions: Record<string, string> = {};
     const names = new Map(existing(projectId).map((n) => [n.toLocaleLowerCase(), n]));
     for (const [name, n] of Object.entries(base)) {
@@ -28,6 +30,13 @@ export function createFakeExchange(
     return {
       previewToken: JSON.stringify([count, options]),
       photos: count,
+      matchedPhotos: count,
+      eligiblePhotos: eligible,
+      eligibleMatches: eligible,
+      sourceLabelsPerClass: base,
+      reviewedPhotos: options.reviewed ? Math.max(0, eligible - (count > 4 ? 1 : 0)) : 0,
+      emptyRecords: [],
+      omittedPhotos: [],
       labelsPerClass: per,
       unmatchedFiles: count > 3 ? ['extra/readme.txt'] : [],
       boxesClipped: count > 4 ? 2 : 0,
@@ -55,14 +64,15 @@ export function createFakeExchange(
     async importLabels(projectId, source, options, token, onJob, signal) {
       cancelled = false;
       onJob('import_fake');
-      if (token !== preview(projectId, countOf(source), options).previewToken)
+      const report = preview(projectId, countOf(source), options);
+      if (token !== report.previewToken)
         throw new ApiError('preview_changed', friendlyMessage('preview_changed', ''));
       for (let i = 0; i < 6; i++) {
         await sleep(250 / speedUp);
         if (signal?.aborted) throw new ApiError('aborted', '취소했습니다.');
         if (cancelled) throw new ApiError('import_cancelled', '가져오기를 중지했습니다.');
       }
-      return { state: 'done', added: countOf(source), skipped: [] };
+      return { state: 'done', added: report.eligiblePhotos ?? report.photos, skipped: [] };
     },
     async cancelLabelImport() {
       cancelled = true;

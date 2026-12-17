@@ -1,9 +1,13 @@
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, useCapabilities } from './context';
 import { keys } from './hooks';
-import { isActiveRun, type InspectionRun } from './inspection';
-import type { HomeProject } from './gpu';
+import { isOpenRun, type InspectionRun } from './inspection';
+import type { HomeOverview, HomeProject } from './gpu';
+import type { TrainingDeviceState } from './generated';
 import type { ProjectSummary } from './types';
+import { overview } from '../messages.operation';
+import { reviewQueue } from '../domain/inspection';
 import { fieldNotice, type FieldNotice } from '../domain/fieldNotice';
 
 /** 서버 요약이 없을 때 첫 화면이 재검을 묻는 프로젝트 수의 상한. 최근 프로젝트부터 본다. */
@@ -11,13 +15,16 @@ const LIMIT = 8;
 
 export interface ReviewEntry {
   project: ProjectSummary;
-  /** 확인할 사진이 남은 검사 중 가장 최근 것. 첫 화면의 "확인 시작"이 연다. */
+  /** 현장 검사를 우선한 뒤 가장 최근에 접수한 검사. 첫 화면의 "확인 시작"이 연다. */
   runId: string;
+  /** 확인 시작으로 여는 검사에 남은 재검 수. 이전 서버는 알려주지 않는다. */
+  runCount: number | null;
   /** 서버가 지은 검사 이름(방식·폴더·시각). 없으면 접수 시각 */
   runName: string | null;
   runCreatedAt: string | null;
   /** 이 프로젝트의 모든 검사에 남은 재검 수 */
   total: number;
+  trialCount: number;
   /** 재검이 남은 검사 수. 서버 요약에서는 알 수 없어 null */
   runs: number | null;
 }
@@ -28,19 +35,23 @@ export type NextAction = HomeProject['nextAction'];
 export interface HomeState {
   entries: ReviewEntry[];
   /** 프로젝트별 다음 할 일. 서버 요약이 있을 때만 있다 */
-  next: Map<string, { action: NextAction; latestRunId: string | null }>;
+  next: Map<string, { action: NextAction; latestRunId: string | null; trial?: boolean }>;
   /** 프로젝트별 자동 합격 보류 여부 (요약의 automaticPassHeld). 근거가 없는 프로젝트·이전 서버는 없다 */
   held: Map<string, boolean>;
+  rejectStops: Pick<HomeProject, 'projectId' | 'name'>[];
+  passAuthority: Map<string, NonNullable<HomeProject['passAuthority']>>;
+  passReasons: Map<string, string>;
   /** 프로젝트별 마지막 현장 알림 (요약의 latestFieldNotice)과 그 프로젝트를 관리하는가 */
   notices: { projectId: string; notice: FieldNotice; manager: boolean }[];
+  /** 설정된 GPU를 쓸 수 없어 학습을 시작할 수 없다 (서버 요약이 있을 때만) */
+  trainingDevice: TrainingDeviceState | null;
+  storageWarning?: HomeOverview['storageWarning'];
   /** 서버 요약을 읽었다 (held에 없는 프로젝트는 보류가 아니다) */
   summarized: boolean;
   loading: boolean;
   failed: boolean;
+  retry: () => void;
 }
-
-const newest = (a: InspectionRun, b: InspectionRun) =>
-  (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
 
 /**
  * 첫 화면(오늘)의 재검 대기와 프로젝트별 다음 할 일.
@@ -56,14 +67,58 @@ function useHomeSummary() {
     enabled: Boolean(site?.getHome),
     staleTime: 0,
     refetchInterval: 15_000,
+    refetchOnWindowFocus: true,
   });
 }
 
 /** 한 프로젝트의 마지막 현장 알림 (자동 합격이 다시 닫힌 날짜와 사진). 요약이 없거나 알림이 없으면 null */
 export function useFieldNotice(projectId: string): FieldNotice | null {
   const summary = useHomeSummary();
-  const item = summary.data?.find((p) => p.projectId === projectId);
+  const item = summary.data?.items.find((p) => p.projectId === projectId);
   return item ? fieldNotice(item.latestFieldNotice) : null;
+}
+
+// 오늘 요약은 15초마다 오지만 프로젝트 목록은 모든 사진의 상태를 읽으므로 매번 다시 받지 않는다.
+// 요약의 프로젝트·이름·역할·단계가 달라졌거나 진행 중인 학습을 표시할 때만 함께 갱신한다.
+function useProjectChanges(current: HomeOverview | undefined, updatedAt: number) {
+  const client = useQueryClient();
+  const last = useRef<HomeOverview>();
+  useEffect(() => {
+    if (!current) return;
+    const previous = last.current;
+    last.current = current;
+    const projects = client.getQueryData<ProjectSummary[]>(keys.projects);
+    if (!projects) return;
+    const byId = new Map(projects.map((p) => [p.id, p]));
+    const earlier = new Map(previous?.items.map((p) => [p.projectId, p]));
+    const changed =
+      current.items.length !== projects.length ||
+      current.items.some((item) => {
+        const row = byId.get(item.projectId);
+        if (!row || row.name !== item.name) return true;
+        const access = row.access;
+        if (
+          access &&
+          (access.role !== item.access.role ||
+            access.canDesignate !== item.access.canDesignate ||
+            access.canSetTeamDefault !== item.access.canSetTeamDefault ||
+            access.teamDefaultRole !== item.access.teamDefaultRole ||
+            access.actions.length !== item.access.actions.length ||
+            access.actions.some((action) => !item.access.actions.includes(action)))
+        )
+          return true;
+        const before = earlier.get(item.projectId);
+        if (before && (before.stage !== item.stage || before.nextAction !== item.nextAction))
+          return true;
+        const state = row.lastTraining?.state;
+        return state === 'queued' || state === 'running' || state === 'stopping';
+      });
+    if (changed)
+      void client.invalidateQueries(
+        { queryKey: keys.projects, exact: true },
+        { cancelRefetch: false },
+      );
+  }, [client, current, updatedAt]);
 }
 
 export function useHome(projects: ProjectSummary[] | undefined): HomeState {
@@ -71,6 +126,8 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const caps = useCapabilities();
   const site = api.site;
   const summary = useHomeSummary();
+  const current = summary.isFetchedAfterMount && summary.isSuccess ? summary.data : undefined;
+  useProjectChanges(current, summary.dataUpdatedAt);
   const fallback = !site?.getHome;
   const targets =
     fallback && caps.inspection
@@ -85,23 +142,43 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       // 첫 화면을 열 때마다 새로 읽는다 (검사 화면이 진행 중에 받아 둔 목록에는 재검 수가 아직 없다).
       staleTime: 0,
       refetchInterval: (q: { state: { data?: InspectionRun[] } }) =>
-        q.state.data?.some((r) => isActiveRun(r.state)) ? 5000 : false,
+        q.state.data?.some(isOpenRun) ? 5000 : false,
     })),
   });
 
   const byId = new Map((projects ?? []).map((p) => [p.id, p]));
   const entries: ReviewEntry[] = [];
   const next: HomeState['next'] = new Map();
+  const passAuthority: HomeState['passAuthority'] = new Map();
+  const passReasons: HomeState['passReasons'] = new Map();
   const held: HomeState['held'] = new Map();
+  const rejectStops: HomeState['rejectStops'] = [];
   const notices: HomeState['notices'] = [];
   if (!fallback) {
-    for (const item of summary.data ?? []) {
+    // 다른 사람이 판정을 마쳤을 수 있습니다. 오늘로 돌아온 뒤 받은 요약만 작업 단추로 씁니다.
+    for (const item of current?.items ?? []) {
+      const review =
+        item.reviewRun ?? (item.latestRun?.id === item.reviewRunId ? item.latestRun : null);
+      const nextRun = item.nextAction === 'review_inspection' ? review : item.latestRun;
       next.set(item.projectId, {
         action: item.nextAction,
-        latestRunId: item.latestRun?.id ?? null,
+        latestRunId: nextRun?.id ?? item.reviewRunId ?? null,
+        trial: Boolean(nextRun?.trial),
       });
+      // 보류 표지가 이미 "자동 합격 보류"라고 말하므로 보류 규칙의 이름은 되풀이하지 않는다
+      const passBasis = [
+        item.automaticPassHeld !== true && item.passCriterion && item.passCriterion.rule !== 'held'
+          ? overview.passCriterion[item.passCriterion.rule]
+          : null,
+        item.passReason ? `사유 ${item.passReason}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      if (passBasis) passReasons.set(item.projectId, passBasis);
+      if (item.passAuthority) passAuthority.set(item.projectId, item.passAuthority);
       if (typeof item.automaticPassHeld === 'boolean')
         held.set(item.projectId, item.automaticPassHeld);
+      if (item.automaticRejectHeld) rejectStops.push(item);
       const notice = fieldNotice(item.latestFieldNotice);
       if (notice)
         notices.push({
@@ -111,13 +188,14 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
         });
       const project = byId.get(item.projectId);
       if (!project || !item.reviewRunId || item.awaitingReviewCount <= 0) continue;
-      const run = item.latestRun?.id === item.reviewRunId ? item.latestRun : null;
       entries.push({
         project,
         runId: item.reviewRunId,
-        runName: run?.displayName ?? null,
-        runCreatedAt: run?.createdAt ?? null,
+        runCount: review?.reviewCount ?? null,
+        runName: review?.displayName ?? null,
+        runCreatedAt: review?.createdAt ?? null,
         total: item.awaitingReviewCount,
+        trialCount: item.trialReviewCount ?? 0,
         runs: null,
       });
     }
@@ -127,34 +205,48 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       entries,
       next,
       held,
+      rejectStops,
+      passAuthority,
+      passReasons,
       notices,
-      summarized: summary.isSuccess,
-      loading: summary.isPending,
-      failed: summary.isError,
+      trainingDevice: current?.trainingDevice ?? null,
+      storageWarning: current?.storageWarning,
+      summarized: Boolean(current),
+      loading: !summary.isFetchedAfterMount || summary.isPending,
+      failed: summary.isFetchedAfterMount && summary.isError,
+      retry: () => void summary.refetch(),
     };
   }
   targets.forEach((project, i) => {
-    const runs = (results[i]?.data ?? []).filter(
-      (r) => r.reviewCount > 0 && !r.deletedAt && !r.archivedAt,
-    );
-    const latest = [...runs].sort(newest)[0];
+    const result = results[i];
+    if (!result?.isFetchedAfterMount || !result.isSuccess) return;
+    const { first: latest, total, trialCount, runs } = reviewQueue(result.data);
     if (latest)
       entries.push({
         project,
         runId: latest.id,
+        runCount: latest.reviewCount,
         runName: null,
         runCreatedAt: latest.createdAt,
-        total: runs.reduce((n, r) => n + r.reviewCount, 0),
-        runs: runs.length,
+        total,
+        trialCount,
+        runs,
       });
   });
   return {
     entries,
     next,
     held,
+    rejectStops,
+    passAuthority,
+    passReasons,
     notices,
+    trainingDevice: null,
     summarized: false,
-    loading: results.some((r) => r.isPending),
-    failed: results.some((r) => r.isError),
+    loading: results.some((r) => !r.isFetchedAfterMount || r.isPending),
+    failed: results.some((r) => r.isFetchedAfterMount && r.isError),
+    retry: () => {
+      for (const result of results) if (result.isError) void result.refetch();
+    },
   };
 }

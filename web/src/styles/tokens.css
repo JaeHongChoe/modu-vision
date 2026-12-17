@@ -57,6 +57,9 @@
   --mark-amber: #f5a524;
   --mark-red: #e5484d;
   --mark-teal: #14b8a6;
+  /* 원본 사진 위에 그리는 두 마스크와 범례. 정답 색은 domain/mask.ts의 TRUTH_COLOR와 같다. */
+  --mask-truth: #00dcff;
+  --mask-prediction: #e100ab;
   --fail-solid: #a21d24;
   color-scheme: light;
 }

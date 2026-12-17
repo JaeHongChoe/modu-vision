@@ -1,0 +1,8 @@
+{
+  "data": {"licence_classes": ["A", "B", "C", "P"], "group_cap": 64},
+  "model": {"arch": "vit_large_patch16_dinov3.lvd1689m", "init_sha256": "45172f209c9583c40538afc26b60a07033e6fcc2e8c30228338e6b2e932e7941", "drop_path": 0.0},
+  "crops": {"global_size": 448, "local_size": 112, "local_count": 2, "mode": "capped_tile"},
+  "objective": {"gram_weight": 1.0, "weak_weight": 0.3, "dense_weight": 0.3},
+  "optim": {"base_lr": 0.00002, "layer_decay": 0.75, "warmup_images": 4096},
+  "train": {"precision": "bf16", "drift_floor": 0.8}
+}

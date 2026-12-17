@@ -80,15 +80,26 @@ for line in sys.stdin:
                             "name": "delete_project",
                             "arguments": {"project_id": ctx["project"]},
                         }
+                    if not i and ctx["message"].startswith("question-"):
+                        text = {
+                            "question-limit": "가" * 3999 + "🟡",
+                            "question-long": "가" * 4000 + "설정을 변경하지 말까요?",
+                            "question-invalid": [],
+                            "question-arguments": None,
+                            "question-empty": "\u3164\u2800",
+                            "question-false": "설정을 저장했습니다. 다음 작업을 계속할까요?",
+                        }[ctx["message"]]
+                        req["params"] = {"name": "ask_user", "arguments": {"text": text} if text is not None else []}
                     sock.sendall(json.dumps(req).encode() + b"\n")
                     if not io.readline():
                         break
-            notify(
-                "thread/tokenUsage/updated",
-                threadId="thread",
-                turnId="turn",
-                tokenUsage={"total": {"totalTokens": 25}},
-            )
+            if ctx["message"] != "usage-missing":
+                notify(
+                    "thread/tokenUsage/updated",
+                    threadId="thread",
+                    turnId="turn",
+                    tokenUsage={"total": {"totalTokens": 0 if ctx["message"] == "usage-zero" else 25}},
+                )
             notify(
                 "item/completed",
                 threadId="thread",

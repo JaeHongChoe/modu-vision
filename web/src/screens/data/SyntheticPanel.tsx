@@ -3,46 +3,21 @@ import {
   ApiError,
   useCreateSyntheticPreview,
   useTrainingCatalogue,
-  type Dataset,
+  SOURCE_PAGE_SIZE,
+  useSyntheticSources,
   type Project,
   type SyntheticPreview,
 } from '../../api';
 import { Button } from '../../components/Button';
+import { ZoomStage } from '../../components/ZoomStage';
 import { Pill } from '../../components/Tag';
 import { saveBlob } from '../../domain/download';
-import { synthesisProblem, synthesisSpec } from '../../domain/synthesis';
+import { synthesisProblem, synthesisSpec, tintChanges } from '../../domain/synthesis';
+import { common } from '../../messages';
 import { synthetic as M } from '../../messages.synthetic';
 import { SynthesisForm, type FullSynthesis } from './SynthesisForm';
 
-interface GoodPhoto {
-  id: string;
-  file: string;
-}
-
-/** 확인한 양품: 분류는 정상 이름표, 검출은 박스 없이 확인한 사진, 분할은 결함 없이 확인한 사진 */
-export function goodPhotos(dataset: Dataset, project: Project): GoodPhoto[] {
-  if (dataset.kind === 'classification') {
-    const normal = project.normalLabel;
-    const label = dataset.labels.find((l) => l.name === normal);
-    return (label?.photoIds ?? [])
-      .map((id) => dataset.photos[id])
-      .filter((p): p is NonNullable<typeof p> => Boolean(p))
-      .map((p) => ({ id: p.id, file: p.file }));
-  }
-  if (dataset.kind === 'detection')
-    return dataset.photos
-      .filter((p) => {
-        const a = dataset.annotations[p.id];
-        return a?.reviewed && a.boxes.length === 0;
-      })
-      .map((p) => ({ id: p.id, file: p.file }));
-  return dataset.photos
-    .filter((p) => {
-      const m = dataset.masks[p.id];
-      return m?.reviewed && m.classes.length === 0;
-    })
-    .map((p) => ({ id: p.id, file: p.file }));
-}
+const MAX_SEED = 2147483647;
 
 /** 합성 사진 곁에 늘 붙는 표지. 실제 사진과 헷갈리지 않게 한다. */
 export function SyntheticBadge() {
@@ -57,41 +32,55 @@ export function SyntheticBadge() {
  * 사진과 이름표의 결함 생성: 확인한 양품에 결함을 합성해 미리 본다.
  * 합성 사진은 사진 목록·이름표·내보내기 밖에 있고 어디서도 이름표로 세지 않는다.
  */
-export function SyntheticPanel({ project, dataset }: { project: Project; dataset: Dataset }) {
+export function SyntheticPanel({ project }: { project: Project }) {
   const catalogue = useTrainingCatalogue(project.id, true);
   // 패치와 분할 모델이 결함 생성을 지원한다. 카탈로그의 synthesis 설명에서 종류와 기본값을 읽는다.
   const schema = catalogue.data?.models.find((m) => m.synthesis)?.synthesis;
   const spec = useMemo(() => synthesisSpec(schema), [schema]);
-  const good = useMemo(() => goodPhotos(dataset, project), [dataset, project]);
+  const [filter, setFilter] = useState('');
+  const [{ name, offset }, setPage] = useState({ name: '', offset: 0 });
+  const sources = useSyntheticSources(project.id, name, offset);
+  const typing = filter.trim() !== name;
+  const page = typing ? undefined : sources.data;
   const create = useCreateSyntheticPreview(project.id);
   const [photoId, setPhotoId] = useState('');
   const [seed, setSeed] = useState(42);
   const [value, setValue] = useState<FullSynthesis | null>(null);
-  const [shown, setShown] = useState<SyntheticPreview | null>(null);
   const current = value ?? { ...spec.defaults };
   useEffect(() => {
-    if (!photoId && good[0]) setPhotoId(good[0].id);
-  }, [good, photoId]);
+    if (!typing) return;
+    const timer = window.setTimeout(() => setPage({ name: filter.trim(), offset: 0 }), 320);
+    return () => window.clearTimeout(timer);
+  }, [filter, typing]);
+  const selectSource = (id: string) => {
+    create.reset();
+    setPhotoId(id);
+  };
+  const changePage = (next: number) => {
+    selectSource('');
+    setPage({ name, offset: Math.max(0, next) });
+  };
   const problem = synthesisProblem(current, spec.perGoodMax);
-  const photo = good.find((p) => p.id === photoId);
-  const make = (nextSeed = seed) => {
-    if (!photoId || problem) return;
-    create.mutate(
-      {
-        photoId,
-        seed: nextSeed,
-        options: {
-          mode: 'syntheticOnly',
-          kinds: current.kinds,
-          size: current.size,
-          contrast: current.contrast,
-          blur: current.blur,
-          orientation: current.orientation,
-          roiFraction: current.roiFraction,
-        },
+  const photo = page?.items.find((p) => p.available && (!photoId || p.id === photoId));
+  const seedValid = Number.isInteger(seed) && seed >= 0 && seed <= MAX_SEED;
+  // 원본이나 설정을 바꾸면 진행 중인 요청에서도 구독을 해제한다.
+  // 늦게 도착한 이전 결과에 지금 고른 사진의 이름을 붙이지 않는다.
+  const shown = create.data;
+  const make = (nextSeed: number) => {
+    if (!photo || problem) return;
+    create.mutate({
+      photoId: photo.id,
+      seed: nextSeed,
+      options: {
+        mode: 'syntheticOnly',
+        kinds: current.kinds,
+        size: current.size,
+        contrast: current.contrast,
+        blur: current.blur,
+        orientation: current.orientation,
+        roiFraction: current.roiFraction,
       },
-      { onSuccess: setShown },
-    );
+    });
   };
   return (
     <div className="stack synthetic-panel">
@@ -99,30 +88,98 @@ export function SyntheticPanel({ project, dataset }: { project: Project; dataset
         <SyntheticBadge /> {M.panelLead}
       </p>
       <p className="small muted">{M.limits}</p>
-      {good.length === 0 ? (
+      {!page?.normalRequired && (filter || page?.good !== 0) && (
+        <div className="field">
+          <label htmlFor="synthetic-search">{M.sourceSearch}</label>
+          <input
+            id="synthetic-search"
+            className="input"
+            type="search"
+            value={filter}
+            maxLength={100}
+            placeholder={M.sourcePlaceholder}
+            onChange={(e) => {
+              selectSource('');
+              setFilter(e.target.value);
+            }}
+          />
+        </div>
+      )}
+      {typing || sources.isPending ? (
+        <p role="status">{M.sourceLoading}</p>
+      ) : sources.isError ? (
+        <div className="row">
+          <span role="alert">
+            {sources.error instanceof ApiError ? sources.error.message : M.sourceFailed}
+          </span>
+          <Button size="sm" onClick={() => void sources.refetch()}>
+            {common.retry}
+          </Button>
+        </div>
+      ) : page?.normalRequired ? (
+        <p role="status">{M.normalRequired(project.access?.actions.includes('manage') ?? true)}</p>
+      ) : !page?.good ? (
         <p role="status">{M.noGood}</p>
+      ) : !page.matched ? (
+        <p role="status">{M.sourceEmpty}</p>
       ) : (
-        <>
-          <div className="field">
-            <label htmlFor="synthetic-photo">{M.photo}</label>
-            <select
-              id="synthetic-photo"
-              className="input"
-              value={photoId}
-              onChange={(e) => setPhotoId(e.target.value)}
-            >
-              {good.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.file}
-                </option>
-              ))}
-            </select>
+        <div className="field">
+          <label htmlFor="synthetic-photo">{M.photo}</label>
+          <span className="small">
+            {M.sourceCount(page.good, page.matched, page.available, !!name)}
+          </span>
+          <select
+            id="synthetic-photo"
+            className="input"
+            value={photo?.id ?? page.items[0]?.id ?? ''}
+            disabled={!photo}
+            onChange={(e) => selectSource(e.target.value)}
+          >
+            {page.items.map((p) => (
+              <option key={p.id} value={p.id} disabled={!p.available}>
+                {p.available ? p.file : `${p.file} · ${M.sourceHeld}`}
+              </option>
+            ))}
+          </select>
+          {(offset > 0 || page.matched > SOURCE_PAGE_SIZE) && (
+            <div className="row">
+              <Button
+                size="sm"
+                disabled={offset === 0}
+                onClick={() => changePage(offset - SOURCE_PAGE_SIZE)}
+              >
+                {M.sourcePrevious}
+              </Button>
+              <span className="small">
+                {M.sourceRange(offset + 1, offset + page.items.length, page.matched)}
+              </span>
+              <Button
+                size="sm"
+                disabled={offset + page.items.length >= page.matched}
+                onClick={() => changePage(offset + SOURCE_PAGE_SIZE)}
+              >
+                {M.sourceNext}
+              </Button>
+            </div>
+          )}
+          {photo ? (
             <span className="hint">{M.goodHelp}</span>
-          </div>
+          ) : (
+            <span role="status">
+              {page.available ? M.heldPage : name ? M.heldSearch : M.heldAll}
+            </span>
+          )}
+        </div>
+      )}
+      {photo && (
+        <>
           <SynthesisForm
             idPrefix="synthetic"
             value={current}
-            onChange={setValue}
+            onChange={(next) => {
+              create.reset();
+              setValue(next);
+            }}
             kinds={spec.kinds}
             problem={problem}
           />
@@ -131,32 +188,40 @@ export function SyntheticPanel({ project, dataset }: { project: Project; dataset
             <div className="row">
               <input
                 id="synthetic-seed"
-                className="input angle-input"
+                className="input synthetic-seed"
+                aria-invalid={!seedValid}
+                aria-describedby="synthetic-seed-hint"
                 type="number"
                 min={0}
+                max={MAX_SEED}
                 step={1}
                 value={Number.isNaN(seed) ? '' : seed}
-                onChange={(e) => setSeed(e.target.value === '' ? NaN : Number(e.target.value))}
+                onChange={(e) => {
+                  create.reset();
+                  setSeed(e.target.valueAsNumber);
+                }}
               />
               <Button
                 size="sm"
                 onClick={() => {
-                  const next = (Number.isFinite(seed) ? seed : 0) + 1;
+                  const next = seedValid && seed < MAX_SEED ? seed + 1 : 0;
                   setSeed(next);
                   make(next);
                 }}
-                disabled={!photoId || Boolean(problem) || create.isPending}
+                disabled={Boolean(problem) || create.isPending}
               >
                 {M.seedNext}
               </Button>
             </div>
-            <span className="hint">{M.seedHint}</span>
+            <span id="synthetic-seed-hint" className="hint" role={seedValid ? undefined : 'alert'}>
+              {seedValid ? M.seedHint : M.seedInvalid}
+            </span>
           </div>
           <div className="row">
             <Button
               variant="primary"
-              disabled={!photoId || Boolean(problem) || !Number.isInteger(seed) || create.isPending}
-              onClick={() => make()}
+              disabled={Boolean(problem) || !seedValid || create.isPending}
+              onClick={() => make(seed)}
             >
               {create.isPending ? M.making : M.make}
             </Button>
@@ -164,7 +229,12 @@ export function SyntheticPanel({ project, dataset }: { project: Project; dataset
           {create.isError && (
             <p role="alert">{create.error instanceof ApiError ? create.error.message : M.failed}</p>
           )}
-          {shown && <Preview preview={shown} source={photo?.file ?? ''} />}
+          {shown &&
+            (shown.sourcePhotoId === photo.id && shown.seed === seed ? (
+              <Preview key={shown.id} preview={shown} source={photo.file} />
+            ) : (
+              <p role="alert">{M.failed}</p>
+            ))}
         </>
       )}
     </div>
@@ -174,93 +244,199 @@ export function SyntheticPanel({ project, dataset }: { project: Project; dataset
 /** 미리보기 PNG(SYNTHETIC 표시)와, 켜면 달라진 픽셀을 붉게 겹쳐 보이는 마스크 */
 function Preview({ preview, source }: { preview: SyntheticPreview; source: string }) {
   const [mask, setMask] = useState(false);
-  const [overlay, setOverlay] = useState<string | null>(null);
-  const [state, setState] = useState<'idle' | 'loading' | 'failed'>('idle');
+  const [overlay, setOverlay] = useState<Awaited<ReturnType<typeof paintMask>> | null>(null);
+  const [zoomed, setZoomed] = useState(false);
+  const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+  const showingMask = mask && state === 'ready';
+  const [imageState, setImageState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [fileState, setFileState] = useState<'idle' | 'loading' | 'failed'>('idle');
   useEffect(() => {
-    setMask(false);
-    setOverlay(null);
-    setState('idle');
-  }, [preview.id]);
-  useEffect(() => {
-    if (!mask || overlay) return;
+    if (!mask || overlay || imageState !== 'ready') return;
     let alive = true;
     setState('loading');
     void paintMask(preview.maskUrl).then(
-      (url) => {
+      (layer) => {
         if (!alive) return;
-        setOverlay(url);
-        setState('idle');
+        setOverlay(layer);
       },
       () => alive && setState('failed'),
     );
     return () => {
       alive = false;
     };
-  }, [mask, overlay, preview.maskUrl]);
-  const download = async (url: string, name: string) =>
-    saveBlob(await (await fetch(url)).blob(), name);
+  }, [mask, overlay, imageState, preview.maskUrl]);
+  const maskFailed = () => {
+    setZoomed(false);
+    setMask(true);
+    setState('failed');
+  };
+  const download = async (url: string, name: string) => {
+    setFileState('loading');
+    try {
+      saveBlob(await readPng(url), name);
+      setFileState('idle');
+    } catch {
+      setFileState('failed');
+    }
+  };
   return (
     <section className="stack synthetic-preview" aria-label={M.previewTitle}>
       <h3 className="h4">
         {M.previewTitle} <SyntheticBadge />
       </h3>
       <figure className="synthetic-figure">
-        <div className="synthetic-stage">
-          <img src={preview.previewUrl} alt={M.previewAlt} />
-          {mask && overlay && <img className="synthetic-mask" src={overlay} alt="" aria-hidden />}
-          <span className="synthetic-tag" aria-hidden="true">
-            {M.mark}
-          </span>
-        </div>
+        {imageState === 'failed' ? (
+          <div className="row">
+            <span role="alert">{M.imageFailed}</span>
+            <Button size="sm" onClick={() => setImageState('loading')}>
+              {common.retry}
+            </Button>
+          </div>
+        ) : zoomed && overlay?.bounds ? (
+          <div className="synthetic-zoom">
+            <ZoomStage
+              src={preview.imageUrl}
+              name={source}
+              alt={showingMask ? M.maskAlt : M.previewTitle}
+              image={overlay.size}
+              initialFrame={overlay.bounds}
+              adjustScope="synthetic"
+              fill
+              onImageError={maskFailed}
+            >
+              {showingMask && (
+                <img
+                  className="synthetic-mask"
+                  src={overlay.url}
+                  onError={maskFailed}
+                  alt=""
+                  aria-hidden
+                  draggable={false}
+                />
+              )}
+            </ZoomStage>
+          </div>
+        ) : (
+          <div className="synthetic-frame">
+            <div className="synthetic-stage">
+              <img
+                src={preview.previewUrl}
+                alt={M.previewAlt}
+                aria-hidden={showingMask}
+                onLoad={() => setImageState('ready')}
+                onError={() => setImageState('failed')}
+              />
+              {/* 표지 아래의 픽셀도 보이도록 마스크와 같은 크기의 합성 사진을 사용한다. */}
+              {mask && overlay && state !== 'failed' && (
+                <img
+                  className="synthetic-detail"
+                  src={preview.imageUrl}
+                  alt={M.maskAlt}
+                  aria-hidden={!showingMask}
+                  onLoad={({ currentTarget: img }) =>
+                    setState(
+                      img.naturalWidth === overlay.size.width &&
+                        img.naturalHeight === overlay.size.height
+                        ? 'ready'
+                        : 'failed',
+                    )
+                  }
+                  onError={() => setState('failed')}
+                />
+              )}
+              {showingMask && overlay && (
+                <img
+                  className="synthetic-mask"
+                  src={overlay.url}
+                  onError={maskFailed}
+                  alt=""
+                  aria-hidden
+                />
+              )}
+            </div>
+          </div>
+        )}
         <figcaption className="small muted">
           {source} · {preview.pasted ? M.pasted : M.notPasted}
+          {overlay && <> · {M.resolution(overlay.size.width, overlay.size.height)}</>}
         </figcaption>
       </figure>
-      <label className="check">
-        <input type="checkbox" checked={mask} onChange={(e) => setMask(e.target.checked)} />
-        {M.showMask}
-      </label>
-      {mask && <p className="small muted">{M.maskNote}</p>}
-      {state === 'loading' && <p role="status">{M.maskLoading}</p>}
-      {state === 'failed' && <p role="alert">{M.maskFailed}</p>}
+      <div className="row">
+        <label className="check">
+          <input
+            type="checkbox"
+            disabled={imageState !== 'ready'}
+            checked={mask}
+            onChange={(e) => {
+              if (!zoomed) setState(e.target.checked ? 'loading' : 'idle');
+              setMask(e.target.checked);
+            }}
+          />
+          {M.showMask}
+        </label>
+        {state === 'ready' && overlay && (
+          <>
+            <span className="small muted">{M.changed(overlay.count)}</span>
+            {overlay.bounds && (
+              <Button size="sm" onClick={() => setZoomed(!zoomed)}>
+                {zoomed ? M.showWhole : M.zoomChanged}
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+      {showingMask && overlay?.count !== 0 && <p className="small muted">{M.maskNote}</p>}
+      {mask && state === 'loading' && <p role="status">{M.maskLoading}</p>}
+      {mask && state === 'failed' && <p role="alert">{M.maskFailed}</p>}
       <div className="row">
         <Button
           size="sm"
+          disabled={fileState === 'loading'}
           onClick={() => void download(preview.imageUrl, `synthetic-${preview.id}-image.png`)}
         >
           {M.downloadImage}
         </Button>
         <Button
           size="sm"
+          disabled={fileState === 'loading'}
           onClick={() => void download(preview.maskUrl, `synthetic-${preview.id}-mask.png`)}
         >
           {M.downloadMask}
         </Button>
       </div>
+      {fileState === 'failed' && <p role="alert">{M.downloadFailed}</p>}
       <p className="small muted">{M.provenance}</p>
       <p className="small">{M.notCounted}</p>
     </section>
   );
 }
 
-/** 흰색(달라진) 픽셀만 붉은 반투명으로 칠한 PNG 주소 */
-async function paintMask(url: string): Promise<string> {
-  const blob = await (await fetch(url)).blob();
+async function readPng(url: string) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error('download');
+  const blob = await response.blob();
+  if (blob.type !== 'image/png' || blob.size === 0) throw new Error('png');
+  return blob;
+}
+
+/** 달라진 픽셀만 붉게 칠한 PNG와 원본 좌표의 확대 영역 */
+async function paintMask(url: string) {
+  const blob = await readPng(url);
   const bitmap = await createImageBitmap(blob);
   const canvas = document.createElement('canvas');
   canvas.width = bitmap.width;
   canvas.height = bitmap.height;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('canvas');
-  ctx.drawImage(bitmap, 0, 0);
-  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  for (let i = 0; i < img.data.length; i += 4) {
-    const on = (img.data[i] ?? 0) > 127;
-    img.data[i] = 229;
-    img.data[i + 1] = 72;
-    img.data[i + 2] = 77;
-    img.data[i + 3] = on ? 190 : 0;
+  try {
+    if (!ctx) throw new Error('canvas');
+    ctx.drawImage(bitmap, 0, 0);
+  } finally {
+    bitmap.close();
   }
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const changes = tintChanges(img.data, canvas.width);
   ctx.putImageData(img, 0, 0);
-  return canvas.toDataURL('image/png');
+  const urlData = canvas.toDataURL('image/png');
+  if (!urlData.startsWith('data:image/png;')) throw new Error('mask');
+  return { ...changes, size: { width: canvas.width, height: canvas.height }, url: urlData };
 }

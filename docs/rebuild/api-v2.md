@@ -41,6 +41,7 @@ type Screen = "photos" | "train" | "results"
 type Split = "train" | "val" | "test"
 
 type Project = {
+  classificationMode?: "sorting" | "inspection" | null, // 현재 운영 모델, 미지정이면 최근에 선택한 분류 모델의 검사 방식
   id: ID, name: string, task: Task, createdAt: string,
   variant: string | null,         // 클라이언트가 정한 자유 문자열(예: 좋음/나쁨인지 종류인지). 서버는 해석하지 않는다
   resume: Screen,                 // 학습 완료 모델이 있으면 results, 학습을 시작했으면 train, 아니면 photos
@@ -48,6 +49,7 @@ type Project = {
   latestJob: {id: ID, kind: "training", state: JobState | null} | null,  // 마지막으로 관찰한 상태
   latestModelId: ID | null, coverUrl: string | null,
   normalLabel: string | null,     // 정상(양품)을 뜻하는 이름표. 판정의 OK/NG/REVIEW가 이것을 먼저 쓴다
+  legacyNormalLabels?: string[] | null, // 역할을 따로 지정하지 않은 이전 프로젝트에서 사진이 있는 이름표 중 이름으로 구별한 양품. 빈 배열이면 해당 없음. 저장된 모델의 검사 방식은 classificationMode를 따른다.
   reviewThreshold: number,        // 확신도가 이보다 낮으면 REVIEW (기본 0.6, 0~1)
 }
 type Photo = {id: ID, name: string, thumbnailUrl: string, label: string | null,
@@ -82,6 +84,9 @@ type Evaluation = {modelId: ID, split: "val" | "test", usedForSelection: boolean
                    confusion: {labels: string[], cells: number[][]} | null,
                    evaluatedAt: string | null,
                    stale: boolean}       // true: 학습 뒤 사진이 바뀌어 엔진이 다시 평가하지 않음. 학습 직후 평가를 그대로 보여 준다
+// 지정 미리 보기의 classificationMode는 지정할 모델의 검사 방식이다. 이름표를 바꾸거나 모델마다 정상 역할이 다르면
+// 현재 운영 모델과 다를 수 있다. sorting은 종류 분류, inspection은 양불 판정이다. null이면 이 값으로 추정하지 않는다.
+// 이미 시작한 검사는 각각 접수 때 저장한 mode를 따른다.
 type Judgment = {modelId: ID, name: string, prediction: string, confidence: number | null,
                  verdict: "OK" | "NG" | "REVIEW" | null}   // 정상 이름표(기록 또는 이름 규칙)가 있을 때만 채운다
 type ProjectDeleted = {deleted: ID, name: string, recoverable: false, complete: boolean,
@@ -95,7 +100,7 @@ type ApiError = {code: string, message: string}
 | GET /projects | () → `{items: Project[]}` | 서버 프로젝트 폴더의 v2 프로젝트를 최근 생성순으로 |
 | POST /projects | `{name, task?, variant?, normalLabel?, reviewThreshold?}` → 201 Project | 프로젝트 폴더와 v2 상태 생성. 전역 현재 프로젝트로 활성화하지 않음 |
 | GET /projects/:p | () → Project | |
-| PATCH /projects/:p | `{name?, variant?, normalLabel?, reviewThreshold?}` → Project | 이름 바꾸기. `variant: null`은 지움. `normalLabel`은 있는 이름표만(대소문자 무시, 없으면 404), `null`은 지움. `reviewThreshold: null`은 기본값으로 |
+| PATCH /projects/:p | `{name?, variant?, normalLabel?, reviewThreshold?, missRateTarget?, targetReviewShare?, fieldSettings?}` → Project | 이름 바꾸기. `variant: null`은 지움. `normalLabel`은 있는 이름표만(대소문자 무시, 없으면 404), `null`은 지움. `reviewThreshold: null`은 기본값으로. 위치 검출 기준을 바꿀 때 새 검증 자료를 만들거나 확인하지 못하면 502 `threshold_evaluation_failed`. 함께 요청한 이름, 판정 기준과 자동 합격 예외는 기존 값으로 유지 |
 | DELETE /projects/:p | () → ProjectDeleted | 아래 “프로젝트 지우기”. 학습·가져오기 중 409 |
 | POST /projects/:p/imports | multipart `files[]`, `relativePaths[]`(같은 순서, 선택), `label`(선택), 헤더 `Idempotency-Key`(선택) → 202 `Job & {idempotentReplay: boolean}` | 아래 “가져오기” |
 | GET /projects/:p/photos | `?cursor&limit(1~500, 기본 100)` → `{items: Photo[], nextCursor: string\|null, counts: Counts, duplicateCount: number}` | 추가된 순서. cursor는 불투명 문자열 |
@@ -110,7 +115,7 @@ type ApiError = {code: string, message: string}
 | GET /projects/:p/jobs/:id | () → Job | 가져오기와 학습 모두 |
 | POST /projects/:p/jobs/:id/cancel | () → 202 Job | 아래 “중지” |
 | GET /projects/:p/models/:id/results | () → Evaluation | 기존 평가 엔진 결과에서 틀린 사진 선별 |
-| POST /projects/:p/models/:id/predict | multipart `file` → Judgment | 사진 한 장 판정. 올린 파일은 디스크에 쓰지 않음 |
+| POST /projects/:p/models/:id/predict | multipart `file` → Judgment | 사진 한 장 판정. 미리 보기 저장 여부는 아래 설명을 참조 |
 
 오류는 모두 `{code, message}`이다. 상태 코드와 대표 code는 다음과 같다.
 
@@ -152,15 +157,18 @@ type ApiError = {code: string, message: string}
 
 학습은 가져오기 때 저장한 원본을 사용한다. 외부 프로그램이 사진 폴더에서 파일을 바꾸거나 더하거나 지워도 학습 POST는 그 폴더를 검사하지 않는다. 예전의 동기 409 검사를 없애 접수 후에도 바로 편집할 수 있다. 관리자는 `POST /projects/:p/photos/verify`로 폴더와 색인의 차이를 확인하고 재색인으로 반영한다. 학습 작업자는 보존 원본의 SHA-256을 확인한다. 파일이 없거나 해시가 다르면 웹은 접수 응답 이후 작업 조회에서 `state=failed`, `code=photo_integrity`, `photoIds`를 받아 해당 사진을 안내한다.
 
-관리자가 디스크 내용을 확인한 뒤 `POST /projects/:p/photos/reindex`하면 `{indexed}`를 받는다. 위치와 바이트가 그대로인 사진은 ID와 검토 기록을 유지한다. 바뀌거나 새로 생긴 사진은 새 ID를 받고 검출 상자를 다시 검토해야 한다. 사라진 사진은 색인에서 빠진다. 서버가 읽지 못하는 이미지나 지원하지 않는 폴더 구조는 먼저 복구해야 한다.
+관리자 화면과 도우미는 `POST /projects/:p/photos/reindex-preview`로 대상과 변경 수량을 읽는다. `registered`는 현재 등록된 장수로 `unchanged + changed + missing`이다. 재색인 후의 `indexed`는 `unchanged + changed + added`다. `projectName`과 프로젝트 번호, 장수를 대조한 뒤 `revision`을 `X-Modu-Photo-Revision` 헤더로 보내 `POST /projects/:p/photos/reindex`하면 `{indexed}`를 받는다. 프로젝트와 등록 기록 또는 폴더의 경로·내용이 달라지면 412 `photo_index_changed`를 받고 처음부터 다시 확인한다. 기존의 헤더 없는 직접 호출에는 승인 대기 중 변경 대조가 적용되지 않는다.
+
+위치와 바이트가 그대로인 사진은 ID와 검토 기록을 유지한다. 바뀌거나 새로 생긴 사진은 새 ID를 받고 검출 상자를 다시 검토해야 한다. 사라진 사진은 색인에서 빠진다. 서버가 읽지 못하는 이미지나 지원하지 않는 폴더 구조는 먼저 복구해야 한다.
 
 #### 사진 화면에서 사용할 조회와 이동
 
 | 호출 | 응답과 화면 동작 |
 |---|---|
-| `GET /projects/:p/photos?label=OK&split=train&duplicate=false&limit=60` | 세 필터는 각각 선택 사항이다. 빈 label 또는 split은 미지정을 뜻한다. 검출에서 label은 상자의 종류다. 추가 시각과 사진 ID 순으로 정렬하며 다음 페이지에는 서버가 준 `nextCursor`를 보낸다. 앞쪽 사진이 지워져도 다음 사진을 건너뛰지 않는다. |
+| `GET /projects/:p/photos?label=OK&split=train&duplicate=false&limit=60` | 세 필터는 각각 선택 사항이다. `photoId`를 함께 지정하면 다른 필터에도 맞는 해당 사진 한 장만 돌려준다. 번호가 다른 프로젝트의 것이거나 사진을 제외했으면 빈 목록이다. 빈 label 또는 split은 미지정을 뜻한다. 검출에서 label은 상자의 종류다. 추가 시각과 사진 ID 순으로 정렬하며 다음 페이지에는 서버가 준 `nextCursor`를 보낸다. 앞쪽 사진이 지워져도 다음 사진을 건너뛰지 않는다. |
 | `GET /projects/:p/photos/counts` | `{counts,duplicateCount}`로 전체 집계만 받는다. 목록 응답도 같은 프로젝트 전체 집계를 준다. 분류·검출은 저장된 집계를 읽는다. 정상 참조 검사는 묶음 변경 후 첫 조회에서 부품별 집계와 분할을 갱신한다. 이때 사진 본문은 읽지 않는다. |
 | `GET /projects/:p/photos/:id/preview?size=2048` | 인증된 JPEG. 긴 변을 32~2560px로 제한하고 EXIF 방향을 적용한다. 기본 2048px다. 서버는 최근 8개를 캐시하고 ETag 재검증에 304를 준다. 목록의 `previewUrl,width,height`를 쓴다. 이전 사진은 치수가 null일 수 있다. |
+| `POST /projects/:p/photo-organize/assign?prepareUndo=true` | 팀의 프로젝트 담당자·관리자가 `{selection,person}`을 보내며, `person:null`은 맡김을 푼다. 실제로 달라진 사진이 있을 때 응답에 `undoRevision`이 추가된다. 같은 사람이 같은 주소로 `{undoRevision}`만 보내면 그때 변경한 사진을 한 번에 이전 담당자에게 되돌린다. 한 장이라도 다시 맡기거나 제외했거나 이전 담당자가 라벨링 권한을 잃으면 409 `assignment_changed`로 거절한다. 기존 호출은 `prepareUndo`를 생략하며 이전과 같은 응답을 받는다. |
 | `POST /projects/:p/photos/move` | 분류·정상 참조 프로젝트에 `{ids,label}`을 한 번 보낸다. null은 이름표 해제다. 전부 이동한 뒤 `{items,counts}`를 받는다. 없는 ID, 허용되지 않는 양품 지정, 파일 이동 오류에는 아무 사진도 옮기지 않는다. 검출의 상자는 기존 사진 주석 저장 경로로 수정한다. |
 
 #### 개발 서버 측정
@@ -202,7 +210,7 @@ type ApiError = {code: string, message: string}
 
 ### 판정
 
-모든 분류 프로젝트에서 분류기의 최상위 이름표와 확신도를 그대로 돌려준다(`backend.engine.trainer.infer`를 서버 장치로, 체크포인트는 이 프로젝트 모델 폴더에서만 찾는다). 올린 파일은 디스크에 쓰지 않는다. `verdict` 규칙은 한 곳([backend/api/v2/verdict.py](../../backend/api/v2/verdict.py))에 있다.
+모든 분류 프로젝트에서 분류기의 최상위 이름표와 확신도를 그대로 돌려준다(`backend.engine.trainer.infer`를 서버 장치로, 체크포인트는 이 프로젝트 모델 폴더에서만 찾는다). 업로드한 원본을 프로젝트 사진으로 등록하지 않는다. 전송 중 임시 파일이 생길 수 있다. 웹의 TIFF 판정은 `?explain=true`와 함께 폼 필드 `preview=inline`을 보내며, 표시용 PNG를 응답의 `originalUrl`에 데이터 URL로 받아 서버에 미리 보기 사진을 남기지 않는다. 기존 호출과 같이 `?explain=true`만 보내면 사진과 모델이 참고한 위치의 미리 보기를 모델별 캐시에 보관한다. 모델을 삭제하면 이 캐시도 지운다. 이상 영역과 분할 마스크 등 판정에서 생성한 표시용 파일은 이 설정과 별도로 저장될 수 있다. `verdict` 규칙은 한 곳([backend/api/v2/verdict.py](../../backend/api/v2/verdict.py))에 있다.
 
 1. 정상 클래스: 프로젝트에 기록된 정상 이름표(`normalLabel`, 이름을 바꾸기 전의 이름도 포함, 대소문자 무시)와 같은 모델 클래스다. 기록이 없거나 모델 클래스 중에 없으면, 모델에 기록된 클래스 역할이나 `backend/engine/class_semantics.py`의 이름 규칙(ok, good, normal, pass, 정상, 정상품, 양품, 합격 등)을 쓴다.
 2. 정상 클래스가 없으면 `null`이다(이름표가 곧 답: 기록 없는 좋음/나쁨, 나사/너트/와셔).
@@ -475,7 +483,7 @@ PASS 39.94s
 | 확인하고 쓰기 | `GET /models/{id}/results`의 photos[]는 보정(val)·시험(test) 사진의 photoId, name, label, score, verdictAtThreshold, verdict, originalUrl, thumbnailUrl, previewUrl, heatmapUrl, polygons[]를 준다. 폴리곤별 label·score·overlaps를 읽는다. 원본 좌표 비율의 투명 PNG를 사진 위에 맞춰 겹친다. PNG의 긴 변은 최대 2560이다. 파랑·청록은 기준 아래 점수의 차이, 주황·빨강은 기준 이상이다. 투명도는 사진 내 위치 확인용이고 사진 간 비교는 원점수를 쓴다. 원본을 프로젝트에서 삭제하면 originalUrl은 null이다. score가 null이면 처리 실패다. 양품 중 verdictAtThreshold가 OK가 아닌 사진, 불량 중 OK인 사진을 각각 모아 보여 준다. |
 | 기준 조절 | `PATCH /`는 프로젝트 자체 경로에 보낸다(끝의 슬래시 생략). 본문 `{"reviewThreshold":0.96}`은 수동 기준, null은 모델 보정값이다. 응답의 validationPolicy와 다시 조회한 results를 쓴다. calibration은 서버가 고른 기준의 보정 집계, calibrationAtThreshold와 independent는 현재 기준에서 자동 OK 보류 전의 양품 수·불량 수·양품 표시·불량 미검·처리 실패다. independentParts는 부품 단위 집계와 단측 95% 미검률 상한을 포함한다. 슬라이더 옆에서 이 사실과 실제 판정을 함께 표시한다. |
 | 새 사진 | `POST /models/{id}/predict`에 multipart file을 보낸다. score, verdict, threshold, reason, autoOkOverride, heatmapUrl과 원본 픽셀 좌표의 regions[{x,y,w,h,pixels}]를 읽는다. 실패하면 REVIEW와 processingError를 표시한다. 모델 근거를 읽지 못하면 reason=model_evidence_unavailable, threshold=null이다. PNG는 현재 세션으로 조회하며 스크립트는 인증 헤더를 보낸다. |
-| 자동 OK 예외 | reason이 independent_defect_missed, no_independent_defect_check 또는 calibration_defect_missed이면 각각 독립 시험 미검, 독립 실제 불량 점수 없음, 보정 불량 미검을 알린다. 기본은 기준 아래도 REVIEW다. 사용자가 제한과 기준을 확인하고 명시적으로 선택하면 `PUT /models/{id}/auto-ok`에 enabled, 현재 reason, threshold를 보낸다. 결과·새 사진 모두 autoOkOverride의 actor와 at(Unix 초)를 보여 준다. 변경·학습 후 예외 상태는 서버 응답으로 갱신한다. 도우미에서 이 작업은 사용자 승인을 거친다. |
+| 자동 OK 예외 | reason이 independent_defect_missed, no_independent_defect_check 또는 calibration_defect_missed이면 각각 독립 시험 미검, 독립 실제 불량 점수 없음, 보정 불량 미검을 알린다. 기본은 기준 아래도 REVIEW다. 사용자가 제한과 기준을 확인하고 명시적으로 선택하면 `PUT /models/{id}/auto-ok`에 enabled, 현재 reason, threshold, 검사 영역의 expectedRegionRevision과 허용 시 writtenReason을 보낸다. 허용과 해제 모두 프로젝트 상세를 읽을 때 받은 `validationPolicy.releaseRevision`을 `If-Match`에 그대로 보낸다. 확인 도중 기준·현장 근거·허용 이력이 바뀌거나 버전이 없으면 409 `limitation_changed`가 돌아온다. 창을 다시 열어 근거부터 확인한다. 결과·새 사진 모두 autoOkOverride의 actor와 at(Unix 초)를 보여 준다. 변경·학습 후 예외 상태는 서버 응답으로 갱신한다. 도우미에서 이 작업은 사용자 승인을 거친다. |
 
 ## 영역 분할 화면 계약
 
@@ -508,7 +516,7 @@ PASS 39.94s
 |---|---|
 | GET /inspection-folders | `{input:string[], output:string[]}`. 관리자가 서버 설정 파일에 등록한 이름만 표시합니다. |
 | POST /models/{model_id}/inspections/upload | multipart에서 같은 `files` 키로 여러 번 전송합니다. 202 `{id,modelId,mode}`. |
-| POST /models/{model_id}/inspections/folder | JSON `{"folder":"라인 1"}`. 등록 입력 폴더의 하위 폴더까지 일반 이미지 파일을 복사한 뒤 검사합니다. 심볼릭 링크는 건너뜁니다. 응답은 업로드와 같습니다. |
+| POST /models/{model_id}/inspections/folder | JSON `{"folder":"라인 1"}`. 등록된 폴더와 하위 폴더의 일반 이미지 파일을 한 번에 최대 5,000장, 합계 4 GiB까지 복사한 뒤 검사합니다. 심볼릭 링크는 건너뜁니다. 응답은 업로드와 같습니다. 하위 폴더나 사진을 읽지 못하거나 복사 중에 사진이 바뀌거나 한도를 넘기면 한 장도 접수하지 않고 중단합니다. 검사 상태는 `failed`, 원인과 조치는 `stopReason`에서 확인합니다. 내용을 읽었지만 사진으로 열 수 없는 파일이나 0바이트 파일은 재검에 남깁니다. |
 | GET /inspections | `{items: Run[]}`. 재접속 시 이 목록에서 이어갑니다. |
 | GET /inspections/{id} | `Run={id,modelId,mode,classes,state,total,processed,counts,reviewCount}`. 상태는 accepted/running/stopping/completed/aborted/failed입니다. 완료 뒤에도 판정을 확정하면 집계가 바뀝니다. |
 | POST /inspections/{id}/cancel | 진행 중인 한 장까지 기록한 후 중지합니다. 이미 끝난 사진은 계속 열람할 수 있습니다. |
@@ -516,22 +524,24 @@ PASS 39.94s
 | GET /inspections/{id}/photos/{pid}/image | EXIF 방향을 적용한 JPEG입니다. `size`는 긴 변의 최대 픽셀 수(32~2560, 기본 2048)입니다. `overlay=true`는 검출 박스, 분할 영역 또는 이상·패치 영역을 함께 그립니다. 손상 이미지는 422입니다. |
 | POST /inspections/{id}/photos/{pid}/decision | JSON `{"decision":"NG","revision":0,"policyRevision":"<Run.policyRevision>"}`. 분류 모드는 모델의 클래스 이름을 보냅니다. 재검 대기 행을 확정하고 갱신된 행을 반환합니다. 로그인한 사람과 UTC 확정 시각을 기록합니다. |
 | DELETE /inspections/{id}/photos/{pid}/decision | 쿼리 `revision=<decisionRevision>&policyRevision=<Run.policyRevision>`. 확정을 되돌리고 갱신된 행을 반환합니다. |
-| GET /inspections/{id}/results.csv | Excel용 UTF-8 BOM CSV. 고정 열 순서는 id,name,prediction,confidence,score,verdict,reason,decision,reviewer,reviewedAt입니다. 기계 판정과 사람의 최종 결정을 각각 보존합니다. |
+| GET /inspections/{id}/results.csv | 처리한 사진의 UTF-8 BOM CSV입니다. 첫 열부터 번호, 사진, 모델 분류, 확신도, 점수, 자동 판정, 사유, 수정 판정, 검토자, 검토 시각, 현재 판정, 재검토 사유 순입니다. 해당할 때 검사 구분, 자동 합격 기준과 예외 사유, 두 사람 확인, 구간과 모델 번호·이름을 붙입니다. 검출은 `검출 박스 수`, 분할은 `분할 영역 수`를 맨 뒤에 붙입니다. 무작위 표본 확인은 예측값을 가립니다. |
 | POST /inspections/{id}/copy | JSON `{"folder":"검사 보관"}`. 완료·중지된 검사에서 현재 판정으로 사진을 복사하고 `{folder,snapshot}`을 반환합니다. 요청마다 새 하위 폴더를 만들어 기존 사본을 보존합니다. 어시스턴트 실행에는 승인이 필요합니다. |
 
 **검사 모드 (`inspection`)** 정상 이름표가 있는 분류, 검출, 이상 탐지에 적용합니다. 화면에서 OK/NG/REVIEW를 합격/불합격/재검으로 표시합니다. counts는 최종 판정별 수, reviewCount는 남은 재검 수입니다. 복사 폴더도 이 세 이름을 사용합니다.
 
-**종류 분류 모드 (`sorting`)** 정상 클래스가 없는 분류기의 유효한 예측은 prediction과 confidence를 표시하고 verdict를 비웁니다. 확신도가 프로젝트 기준에 못 미치면 REVIEW와 low_confidence, 처리 실패는 REVIEW와 실패 사유입니다. counts는 종류별 확정 수, reviewCount는 별도의 재검 수입니다. 사람은 재검 사진에 모델 클래스 하나를 지정합니다. 복사는 클래스별 폴더와 재검 폴더를 만듭니다. 실제 클래스 이름이 ‘재검’으로 시작하면 복사 폴더에 ‘재검-’ 접두사를 붙여 재검 대기 폴더와 구별합니다.
+**종류 분류 모드 (`sorting`)** 웹에서 만든 분류 프로젝트와 양품 지정을 직접 해제한 프로젝트에서는 이름만 보고 양품을 추정하지 않습니다. ‘합격’, ‘OK’도 종류명이 될 수 있습니다. 역할을 따로 설정하지 않았던 이전 프로젝트만 모델 역할과 기본 이름 규칙을 따릅니다. 정상 클래스가 없는 분류기의 유효한 예측은 prediction과 confidence를 표시하고 verdict를 비웁니다. 확신도가 프로젝트 기준에 못 미치면 REVIEW와 low_confidence, 처리 실패는 REVIEW와 실패 사유입니다. counts는 종류별 확정 수, reviewCount는 별도의 재검 수입니다. 사람은 재검 사진에 모델 클래스 하나를 지정합니다. 복사는 클래스별 폴더와 재검 폴더를 만듭니다. 실제 클래스 이름이 ‘재검’으로 시작하면 복사 폴더에 ‘재검-’ 접두사를 붙여 재검 대기 폴더와 구별합니다.
 
 작업별 판정 기준은 접수 시점에 고정합니다. 이상 탐지 자동 합격 예외의 철회나 교체 이후에는 기존 예외를 근거로 새로 처리한 사진을 합격으로 기록하지 않습니다. 한 묶음은 최대 5,000장·4 GiB이며 사진당 판독 제한은 50 MiB입니다. 손상·크기 초과는 재검으로 기록합니다. 진행 중인 검사가 있으면 프로젝트 삭제는 409입니다. 단일 서버 프로세스 배포에서 서버 재시작 뒤 검사 목록이나 개별 검사 조회가 재개를 트리거합니다. 사진 단위로 결과를 커밋하며 미처리 사진부터 이어집니다.
+
+사진 업로드, 폴더 검사, 실시간 검사 시작 요청에는 화면에서 확인한 프로젝트의 `ETag`를 `If-Match`로 보낼 수 있습니다. 서버는 검사를 접수할 때 같은 프로젝트 잠금 안에서 모델과 판정 설정의 버전을 대조합니다. 변경 시 409 `inspection_policy_changed`로 거절하며 검사 작업을 만들지 않습니다. 브라우저는 모델과 기준을 다시 불러온 뒤 사용자가 다시 시작할 때만 제출합니다. 머리글이 없는 기존 호출은 경로에서 지정한 모델을 사용합니다.
 
 **폴더 입력 방식** 브라우저의 수동 실행은 현재 폴더 스냅샷을 처리한다. 서버에서 계속 접수하려면 아래 ‘상시 폴더 검사’ API를 사용한다. 감시 설정은 실행 원장에 저장되며 서버 시작 시 파일 잠금을 획득한 작업자가 처리한다.
 
 ### 제품 외부에서 모델 사용
 
-`GET /models/{model_id}/package`는 학습이 끝난 제품 엔진의 모델을 ZIP으로 내려줍니다. 브라우저는 다운로드로 처리합니다. 분류·검출·분할 GetiTune 및 이상 탐지 PatchCore의 실제 ONNX, metadata.json, LICENCE.txt, requirements.txt, README.txt, predict.py와 디코딩 모듈을 포함합니다. 메타데이터에는 클래스 순서, 입력 크기, 정규화, 엔진, 런타임 버전, 분할별 사진 수와 내보낸 순간의 판정 기준이 들어갑니다. 학습 사진은 포함하지 않습니다. 그래프가 없는 이전 체크포인트는 409 graph_unavailable입니다. 기존 데스크톱 체크포인트 내보내기는 ONNX 작성 패키지를 추가해 유지했습니다.
+`GET /models/{model_id}/package`는 학습이 끝난 제품 엔진의 모델을 ZIP으로 내려줍니다. 브라우저는 다운로드로 처리합니다. 분류·검출·분할 GetiTune 및 이상 탐지 PatchCore의 실제 ONNX, metadata.json, LICENCE.txt, requirements.txt, README.txt, predict.py와 디코딩 모듈을 포함합니다. 메타데이터에는 모델 표시 이름(`modelDisplayName`)과 짧은 모델 번호(`modelNumber`), 클래스 순서, 입력 크기, 정규화, 엔진, 런타임 버전, 분할별 사진 수와 내보낸 순간의 판정 기준이 들어갑니다. README.txt는 받는 사람이 제품 없이 설치·실행·결과 읽기·판정 기준·파일 목록·이용 조건을 알 수 있도록 씁니다. 파일 이름은 `model-<모델 번호>.zip`입니다. 학습 사진과 사진별 작업 이력은 포함하지 않습니다. 학습 자료의 지문은 남기되 서버의 자료 경로와 ONNX 변환 중 기록된 호출 경로는 내보내지 않습니다. 그래프가 없는 이전 체크포인트는 409 graph_unavailable입니다. 기존 데스크톱 체크포인트 내보내기는 ONNX 작성 패키지를 추가해 유지했습니다.
 
-압축을 풀고 `python -m pip install -r requirements.txt`, `python predict.py photo.jpg`를 실행하면 단일 사진 predict의 판정과 작업별 점수·클래스 또는 박스를 JSON으로 받습니다. 내보낸 뒤 서버 기준이나 자동 합격 예외를 바꾸면 패키지를 다시 내려받아야 합니다. LICENCE.txt와 metadata.json에 학습에 사용된 사전학습 가중치와 이용 허락 확인 상태를 표시합니다. 내보내기 성공은 고객의 상업 이용·재배포 권한을 확정하지 않습니다.
+압축을 풀고 `python -m pip install -r requirements.txt`, `python predict.py photo.jpg`를 실행하면 단일 사진 predict의 판정과 작업별 점수·클래스 또는 박스를 JSON으로 받습니다. 패키지는 서버의 현장 확인 기록을 조회할 수 없어 합격 후보도 재검합니다. 자동 불합격 중지 상태에서 내보낸 양품/불량 분류 모델은 `metadata.json`의 `policy.automaticRejectHeld`가 `true`입니다. 기본 실행과 가속 실행 모두 불합격 후보도 `REVIEW`로 보내며 `reason`은 `reject_suspended`입니다. 검사 영역이 있거나 학습 당시와 달라졌다면 `inspectionRegion`에 현재 영역의 별도 평가(`latestEvaluation`)와 자동 합격 보류 사유(`approvalBlockedBy`)를 함께 기록합니다. 서버 기준이나 검사 영역, 자동 판정 상태가 바뀌면 패키지를 다시 내려받아야 합니다. LICENCE.txt와 metadata.json에 학습에 사용된 사전학습 가중치와 이용 허락 확인 상태를 표시합니다. 내보내기 성공은 고객의 상업 이용·재배포 권한을 확정하지 않습니다.
 
 ### 고급 학습·탐색·모델 채택
 
@@ -559,6 +569,8 @@ type Run = {
   mode: "inspection" | "sorting"; classes: string[];
   state: "accepted" | "running" | "stopping" | "completed" | "aborted" | "failed";
   total: number; processed: number; counts: Record<string, number>; reviewCount: number;
+  // 종류 분류에서 counts.NG 중 처리 불가 사유를 남겨 불합격 마감한 장수. 실제 ‘NG’ 종류 장수는 이 값을 뺀다.
+  closedFailureCount?: number | null;
   createdAt: string | null; folder: string | null; uploadedCount: number | null;
   policyRevision: string;
   policy: {
@@ -575,15 +587,20 @@ type Run = {
 
 `GET /inspections`은 `{items:Run[]}`을 접수 최근순으로 반환합니다. `folder`는 등록 이름입니다. `createdAt`과 `modelCreatedAt`은 UTC ISO 8601입니다. 이전 검사에서 접수 시점의 기준 또는 입력 출처가 기록되지 않았으면 해당 값은 null입니다. `policy.automaticPassSuspended`는 접수 시점 기준입니다. 이후 자동 합격 예외가 철회되면 새 재검 행에 `reason:"automatic_pass_override_revoked"`를 기록합니다.
 
+`GET /inspections/{jid}/photos`에서 양품/불량 분류 행의 `appliedNormalLabel`은 그 사진을 접수한 구간에 적용한 정상 이름표입니다. 한 가지로 확인할 수 없으면 null입니다. 실시간 검사 중 모델이나 정상 이름표를 바꿔도 이전 사진의 기준은 바뀌지 않습니다. 검사 요약의 `policy`는 마지막 구간의 기록입니다. `modelSwitches`의 각 `lastPhotoNumber`까지는 변경 전 기준이 적용됩니다. 변경 사이에 사진을 접수하지 않으면 같은 번호가 이어질 수 있습니다.
+
 `GET /inspections/{jid}/photos`의 각 행에 `decisionRevision:number`, `thumbnailUrl:string`, `previewUrl:string`, `overlayPreviewUrl:string`이 들어갑니다. 후보 상자·영역은 기존 `boxes`, `regions`, `candidates`로 제공하며, 서버가 원본 좌표 비율에 맞춰 축소한 JPEG 오버레이를 별도로 제공합니다. `processingError?:string` 또는 처리 실패 `reason`이 있는 행은 재검이며, 합격으로 확정하면 422 `processing_failed`입니다. 이미지가 열리지 않으면 사진 영역에 오류를 표시하고 재검 행은 보존합니다.
 
 확정과 되돌리기는 `Run.policyRevision` 및 해당 행의 `decisionRevision`을 함께 씁니다. 성공하면 `decisionRevision`이 1 증가합니다. 되돌린 행의 `decision`, `reviewer`, `reviewedAt`은 null이며 기계 판정은 재검으로 돌아갑니다. 감사 기록은 두 작업 모두 행 ID, 변경 전후 결정, 사용자, UTC 시각과 리비전을 추가합니다. 이전 확정 기록이 있는 행도 처음 되돌릴 때 원래 사용자와 시각을 이관합니다. 409의 `policy_changed`, `revision_conflict`, `already_decided`, `no_decision`은 목록과 실행을 다시 읽고 사용자에게 최신 행으로 확인하도록 안내합니다. ID가 프로젝트에 없으면 404입니다. 구형 확정 요청은 첫 확정까지 호환됩니다.
+
+자동 합격 목표(`missRateTarget` 또는 `targetReviewShare`)와 표본 기준을 함께 편집할 때는 한 번의 프로젝트 PATCH에 `fieldSettings`를 포함합니다. 이때 프로젝트 조회 시 받은 `If-Match`용 ETag와 `GET /review/field-settings`로 읽은 `fieldSettings.expected`가 모두 필요합니다. 다른 프로젝트 변경 항목은 함께 보내지 않습니다. 둘 중 하나라도 바뀌면 409로 두 기준을 모두 유지합니다. 표본만 바꿀 때는 기존 `PUT /review/field-settings`를 사용합니다.
 
 프로젝트의 정상 이름표 또는 검토 기준을 저장할 때는 `GET /projects/{project_id}`의 `ETag`를 `PATCH`의 `If-Match`에 보냅니다. 오래된 정책 저장은 409 `policy_changed`입니다. 자동 합격 예외 설정은 `If-Match`와 기존 `reason`, `threshold`를 확인하고, 변경 시 409 `limitation_changed`를 반환합니다. 브라우저의 시작 버튼은 등록 폴더의 한 번 검사를 실행합니다.
 
 ### 분할 결과, 라벨, 패키지 (3차 13–16)
 
 - 기본 분할 모델의 `results.photos[]`에 `width:number|null`, `height:number|null`, `maskClasses:string[]|null`, `predictionUrl:string|null`, `foundRegions:Region[]|null`이 들어갑니다. `Region={cls:string,x:number,y:number,w:number,h:number,area:number,confidence:number}`이며 found는 정답과 대응된 예측 영역입니다. 투명 PNG는 긴 변 2560 이하에서 원본 비율을 유지합니다. 원본 좌표 표시는 원래 width/height에 대한 비율을 사용합니다. 이전 학습의 새 필드가 null이면 기존 `missedRegions`, `falseRegions`를 표시합니다. 실험용 패치 모델은 픽셀 단위의 클래스 마스크를 학습하지 않으므로 해당 패치 후보/히트맵 계약을 씁니다.
+- 학습 입력 기록(`manifestDigest`)이 있는 모델의 검증·시험 사진은 `GET /models/{model_id}/evidence/photos/{photo_id}/{rendition}`에서 받습니다. `thumbnail`과 `preview`는 당시 사진입니다. 분할의 `mask`는 당시 정답 인덱스 PNG입니다. 픽셀 0은 배경, 1부터는 `results.photos[].truthMaskClasses`의 순서입니다. 예측에 쓰는 `maskClasses`와 순서가 다를 수 있습니다. 검출의 `results.mistakes[].truthBoxes`는 당시 정답 박스입니다. 빈 배열(표시한 불량 없음)과 null(정답 없음)을 구분합니다. 현재 사진의 편집 결과를 섞지 않습니다.
 - 개별 라벨은 `GET /photos/{photo_id}/mask`로 원본 좌표의 인덱스 PNG를, `GET /photos/{photo_id}/mask/labelme`로 LabelMe JSON을 받습니다. 사진 응답의 `labelMeUrl`은 JSON 경로입니다. `maskClasses` 순서에서 픽셀 1부터 결함 종류를 해석하고 0은 배경입니다. LabelMe는 `{version,flags,shapes,imagePath,imageData:null,imageWidth,imageHeight}`입니다. 같은 값을 가진 연속 픽셀을 사각형으로 기록합니다. `imagePath`는 서버에 기록된 사진 파일명이며 브라우저에서 함께 보관한 이미지의 파일명과 맞춰야 합니다. 미검수 LabelMe는 409 `mask_unreviewed`입니다. 사각형이 10,000개를 넘으면 422 `labelme_too_complex`가 반환되므로 PNG와 클래스 순서를 함께 저장합니다.
 - 인덱스 PNG를 가져오거나 저장했던 마스크를 복원할 때 같은 `PUT /photos/{photo_id}/mask`에 `{revision:number,reviewed:boolean,pngBase64:string,maskClasses:string[]}`를 보냅니다. PNG는 사진과 같은 크기의 L/P 모드로 클래스 인덱스를 담습니다. Base64 문자열 상한은 32 MiB입니다. 응답은 기존 `{photo,counts}`입니다. 획 또는 `base:"current"`와 함께 보낼 수 없습니다. 크기·인덱스·형식 오류는 422 `invalid_mask`, 알 수 없거나 중복된 클래스는 422 `invalid_mask_class`, 오래된 리비전은 409 `revision_conflict`입니다.
 - LabelMe 업로드에서 인식한 JSON의 사진 짝 또는 좌표가 잘못되면 422 `invalid_labelme`의 `details:{relativePath:string}`을 표시합니다. 업로드 접수는 묶음 단위의 원자성을 유지합니다. 브라우저는 지적된 파일의 짝을 바로잡거나 그 짝을 제외하고 새 묶음을 보냅니다.
@@ -620,7 +637,17 @@ type Model = {
 
 새 제품 요청은 같은 OpenAPI 도구 카탈로그에서 읽습니다. `training_preflight`, `candidate_training_estimate`, `describe_model`, `undo_inspection`, `mask_labelme`가 추가됩니다. 이벤트의 `timestamp:number`는 유닉스 초입니다. `approval.tool:string`은 도구 ID이며 `decision.approved:boolean`은 사용자 응답입니다. 이전에 저장한 이벤트에는 새 값이 없을 수 있습니다. 공급자 지시문은 합니다체 및 화면의 양품·불량, 합격·불합격·재검, 학습·검증·시험, 확신도 용어를 사용합니다.
 
-`DELETE /api/v2/assistant/settings/key`는 관리자와 유효한 CSRF 토큰을 요구합니다. 저장한 키를 지우고 `{configured:boolean}`을 반환합니다. 서버 환경의 키가 남아 있으면 true입니다.
+`GET /api/v2/assistant/settings`의 `X-Modu-Assistant-Settings-Revision` 응답 머리글은 관리자가 확인한 공급자·키·사진 파일명 전송·실행 한도·도구 지원 상태를 나타냅니다. 키 자체는 반환하지 않습니다. 관리 화면은 설정 저장(`PUT`), 키 삭제(`DELETE`), 연결 시험(`POST /api/v2/assistant/settings/test`) 때 이 값을 같은 이름의 요청 머리글로 보냅니다. 다르면 처리 전에 412를 반환합니다. 시험 도중 설정이 바뀌면 409를 반환하고 그 결과를 새 설정에 기록하지 않습니다. 성공한 응답에는 처리 직후의 값이 있습니다. 서버를 다시 시작하면 설정을 다시 읽어야 합니다. 머리글을 생략하는 기존 직접 호출은 변경 전 대조를 받지 못합니다.
+
+`PUT /api/v2/assistant/settings`에서 사내 모델의 `local_url`을 바꿀 때 저장된 키를 새 주소에 계속 보내려면 최신 `X-Modu-Assistant-Settings-Revision`과 함께 `reuse_local_key: true`를 보내야 합니다. 확인은 해당 요청에만 유효합니다. 새 `local_key`를 입력하거나 기존 키를 먼저 지울 수도 있습니다. 키가 있는데 새 주소와 키 사용 여부를 대조하지 못하면 422(`assistant_local_key_confirm`)를 반환합니다. 확인 값이 오래되었으면 412를 반환합니다.
+
+`GET /api/v2/assistant/usage`는 토큰 수를 확인하지 못한 실행(`missingRuns`), 서버 추정치를 포함한 실행(`estimatedRuns`), 추정 여부가 남지 않은 이전 실행(`legacyRuns`)을 따로 셉니다. 미확인 실행은 실행 횟수에만 포함합니다. 모두 미확인이면 합계의 0이 실제 사용량을 의미하지 않습니다. 개별 이벤트의 `usageSource`는 각각 `missing`, `estimated`, `legacy`, 공급자가 보고한 수는 `reported`입니다. 연결 시험에서 추정한 값이 있으면 `tokensEstimated`가 참입니다.
+
+사내 모델 연결 시험은 일반 답변을 읽을 수 없으면 `assistant_local_format`을 반환합니다. 두 번째 요청에서 지정한 도구를 한 번 호출하고 인수가 요청과 일치할 때만 `toolCalling`이 참입니다. `models`는 선택 가능한 이름을 중복 없이 최대 50개 표시합니다. 목록에 지정한 모델이 있으면 표시할 이름에 포함합니다. 생략한 이름이 있으면 `modelsTotal`에 전체 개수를 돌려줍니다. 빈 목록은 `[]`, 목록을 확인하지 못한 경우는 `null`입니다.
+
+관리자만 볼 수 있는 도우미 설정 응답에서 `stored_key_status`, `environment_key_status`, `local_key_status`는 각각 저장한 회사 API 키와 서버 환경 변수의 회사 키, 사내 모델 키의 상태입니다. `missing`은 없음, `invalid`는 형식 오류, `present`는 형식에 맞는 키가 있음을 나타냅니다. 연결 성공 여부는 따로 시험합니다. 앞뒤 공백, 제어 문자, ASCII 범위 밖의 문자가 있는 키는 저장하지 않습니다. 빈 문자열을 보내면 기존 키를 유지합니다.
+
+`DELETE /api/v2/assistant/settings/key`는 관리자와 유효한 CSRF 토큰을 요구합니다. `provider=openai`(기본값)는 저장한 회사 키를 지우고, `provider=local`은 저장한 사내 모델 키를 지웁니다. `{configured:boolean}`은 지운 뒤 해당 공급자의 설정 여부입니다. 회사 키를 지워도 서버 환경 변수에 형식에 맞는 회사 키가 남아 있으면 true입니다. 개인 구독 연결과 다른 공급자의 키는 유지됩니다.
 
 ### 1차 요청의 기존 경로
 
@@ -642,17 +669,17 @@ type Model = {
 
 예산표의 `budgets[]`는 `budget,threshold,falsePerPhoto,pointingRecall,iou50Recall,medianProposals,p90Proposals,truncatedPhotos`를 담는다. threshold가 null이면 표시할 제안이 없다. 검증 사진이 20장 미만이거나 결함 사진이 5장 미만이면 표 대신 표본 부족과 실제·최소 장수를 표시한다. 학습 사진과 바이트가 같은 검증 사진은 제외한다. 정확한 고유 점수에서 같은 점수의 후보를 함께 처리해 관측 오검 평균을 예산 이하로 맞춘다. 위치 적중은 클래스 구분 없이 양의 교집합과 IoU 0.1 이상, 예측 면적 절반 이상 포함, 예측 중심 포함 중 하나를 사용한다. IoU 0.5 재현율은 점수순 일대일 매칭이다. p90은 최근접 순위다. 후보 상한에 걸린 사진 수를 함께 표시한다. 예산은 검증 표본의 관측 평균이며 새 사진의 오검 수는 달라질 수 있다. 작업의 calibration은 모델 파일 해시, 검증 명단 및 사진 해시, 보정 일시, 정책 버전과 예산표를 보관한다.
 
-batch는 `jobId,photoId,photoVersion,modelId,modelVersion,calibrationId,budget,threshold,certainThreshold,createdAt,confirmedAt,confirmedBy,truncated,proposals,warnings,counters`를 담는다. 각 proposal은 원본 픽셀 기준 `{id,cls,x,y,w,h,score,certainty,status}`이다. 예산 1의 점수 기준 이상은 `certain`(확실), 나머지는 `ambiguous`(애매)다. status는 `pending,accepted,edited,rejected`이며 결정 후에는 `decidedBy,decidedAt`, 채택 시 `labelId`가 붙는다. 기존 photo.boxes에는 사람 라벨만 표시하며 `boxAuthors[boxId]`로 사전 박스 검수에서 기록한 작성자와 시간을 읽는다.
+batch는 `jobId,photoId,photoVersion,modelId,modelVersion,calibrationId,budget,threshold,certainThreshold,createdAt,confirmedAt,confirmedBy,truncated,proposals,warnings,counters`를 담는다. 각 proposal은 원본 픽셀 기준 `{id,cls,x,y,w,h,score,certainty,status}`이다. 예산 1의 점수 기준 이상은 `certain`(우선), 나머지는 `ambiguous`(추가)다. 이 값은 검수 순서를 정한다. status는 `pending,accepted,edited,rejected`이며 결정 후에는 `decidedBy,decidedAt`, 채택 시 `labelId`가 붙는다. 기존 photo.boxes에는 사람 라벨만 표시하며 `boxAuthors[boxId]`로 사전 박스 검수에서 기록한 작성자와 시간을 읽는다.
 
 - `shown`은 화면에 제안 전체가 표시됐을 때 보낸다. `certainty`는 proposalId와 새 certainty가 필요하다.
 - `accept`와 `reject`에는 proposalId를 보낸다. `edit_accept`에는 proposalId와 편집한 Box를 보낸다. 서버는 채택 라벨 ID에 proposalId를 쓴다. `add`에는 새 ID가 포함된 Box만 보낸다.
-- `confirm`으로 빈 사진을 포함한 사진 검수를 완료한다. 박스 채택 또는 수동 추가 뒤에는 다시 확인한다. 다시 생성한 배치는 기존 라벨을 보존하고 별도의 확인 상태를 가진다. 이전 배치는 이력으로 읽는다.
+- `confirm`으로 빈 사진을 포함한 사진 검수를 완료한다. 대기 제안이 남아 있으면 409 `proposals_pending`이다. 사전 박스 배치가 있는 사진의 일반 박스 저장은 `reviewed:false`로 보낸다. `true`이면 409 `prelabel_confirmation_required`다. 박스 채택, 수정 또는 수동 추가 뒤에는 다시 확인한다. 이전 버전으로 편집하면서 확인 여부와 검수 이력이 어긋난 경우 학습 전에 409 `incomplete_prelabel_review`와 함께 다시 확인할 사진 번호를 알려 준다. 다시 생성한 배치는 기존 라벨을 보존하고 별도의 확인 상태를 가진다. 이전 배치는 이력으로 읽는다.
 - 최신 photo의 revision과 원본 바이트의 SHA-256인 photoVersion을 보낸다. 409 `prelabel_stale`이면 최신 사진과 배치를 다시 읽는다. 이미 결정된 제안의 새 동작은 409 `proposal_decided`다. 전송 재시도에는 원래 본문과 operationId를 그대로 사용한다. 같은 작업은 한 번 기록되며 다른 본문이나 작업자의 ID 재사용은 409 `operation_conflict`다.
 - counters는 `shown,accepted,edited,rejected,added,activeMs`다. accepted는 수정 후 채택을 포함한다. activeMs는 클라이언트가 이번 동작까지의 활성 검수 시간을 밀리초로 보내며 서버가 합산한다. 대기 시간은 제외한다.
 - `large_box`는 면적이 70% 이상인 박스의 ID와 면적 비율이다. 실제 긴 띠 결함의 경계도 함께 확인한다. `duplicate_across_splits`는 동일한 원본 해시가 서로 다른 분할에 있는 경우다. `possible_missing_label`은 해당 사진·원본 해시·등록된 부품을 학습에서 제외했다는 기록이 있는 서로 다른 모델이 IoU 0.5 이상으로 일치한 후보에만 표시한다. 두 모델의 ID·파일 해시·점수 기준·후보 박스와 IoU를 반환한다.
 - 보정을 시작하지 않은 모델은 생성 시 409 `calibration_required`, 검증 표본이 부족한 모델은 409 `insufficient_validation`이다. 선택 가능한 사진이 없으면 422 `no_prelabel_photos`, 지원하는 아티팩트가 없으면 422 `unsupported_detector`다.
 
-기본 검출 분할은 바이트 또는 등록된 부품이 같은 사진을 함께 배정한다. 별도로 둘 수 있는 검증 사진이 없으면 학습은 422 `no_detection_validation`을 반환한다. 기본 검출 학습은 CUDA에서 긴 변 중앙값 640 이상인 사진을 사용하고, 416 입력에서 짧은 변이 4픽셀 미만인 학습 박스가 4% 이상이면 배치 4의 GPU 가용 메모리를 확인하여 640을 선택한다. 416 또는 640 선택 근거는 모델의 `trainingOptions.inputSizePolicy`에 기록한다.
+기본 검출 분할은 바이트 또는 등록된 부품이 같은 사진을 함께 배정한다. 별도로 둘 수 있는 검증 사진이 없으면 학습은 422 `no_detection_validation`을 반환한다. 기본 검출 학습(빈 고급 설정 포함)은 `backend/engine/dense_auto.py`의 자동 설정을 쓴다. 학습 박스 짧은 변의 하위 10백분위가 입력에서 8픽셀 이상이고 4픽셀 미만 박스가 4% 미만인 첫 입력을 416, 640(CUDA), 640 입력의 1024·768·640픽셀 조각(CUDA, 사진당 64조각 이하) 순서로 고른다. 640과 YOLOX-S는 배치 4의 학습 추정치가 GPU 가용 메모리의 80% 안에 들 때만 고른다. YOLOX-S는 관리자가 승인한 사전 학습 파일이 있을 때만 쓴다. 학습 길이는 CUDA에서 3,000단계(30~150에포크)와 검증 재현율 대기 15회, CPU에서 기존 250단계다. 선택과 근거는 모델의 `automaticSetting`과 `trainingOptions.inputSizePolicy`에 기록한다. 측정은 [수백 장 기본 학습](detection-quality-defaults.md)에 있다.
 
 ### 비공개 데이터 B (부품 검출) 검증
 
@@ -667,11 +694,15 @@ batch는 `jobId,photoId,photoVersion,modelId,modelVersion,calibrationId,budget,t
 
 패치 모델의 새 평가 사진과 예측은 원본 픽셀 좌표의 `candidates[{x,y,width,height,area,peakScore}]`와 `heatmapUrl`을 제공한다. 주소는 해당 모델의 사진에 색을 입힌 JPEG이며 처리 실패 시 null이다. 이전에 저장한 평가에는 후보 기록이 없을 수 있다. 검사 사진 목록은 후보와 `overlayPreviewUrl`을 제공하고 타일 배열, 밀집 점수 PNG, 인라인 겹침 사진을 제외한다. 패치 검사 사진의 `heatmapUrl`은 검사 겹침 사진 주소다. 프로젝트의 `latestModelId`는 완료한 직접 학습과 탐색에서 선택된 모델 가운데 최근 학습을 가리킨다. 모든 후보는 모델 목록과 탐색 기록에서 조회할 수 있다.
 
+함께 쓰기에서 판정 권한이 있는 사람이 `GET /projects/{project_id}/inspections/{jid}`로 검사 상태를 읽으면 `reviewClaims`에 현재 재검 또는 다시 확인을 맡은 사진 번호별로 `mine`(본인) 또는 `other`(다른 사람)가 담깁니다. 만료되면 항목이 사라집니다. 판정과 되돌리기는 저장할 때 다시 검사합니다.
+
+한 장씩 확인하는 중에 다른 사람이 확정하거나 되돌린 사진은 `GET /inspections/{jid}/photos?changedAfter=N` 또는 `/rows`에서 읽습니다. N은 직전 검사 상태의 `decisionVersion`입니다. 그 뒤 판정 기록이 있는 사진의 최신 상태를 사진 번호 순으로 한 장씩만 반환합니다. `nextCursor`가 있으면 같은 N에 `after`로 이어 읽습니다. 판정별 조건이나 불량 가능성 정렬과 함께 사용하지 않습니다.
+
 검사 사진은 `evidenceHash`, `decisionSourceRun`, `needsReview`, `regionDecisions[]`을 반환한다. 영역 순서는 candidates, regions, boxes 중 먼저 있는 배열과 같다. 영역에는 `evidenceHash`, `decision: null | "confirm" | "dismiss"`, `sourceRun`이 있다. 직접 판정의 출처는 null이다. `PUT …/inspections/{jid}/photos/{pid}/regions/{index}/decision`에는 0부터 시작하는 위치와 본문 `{evidenceHash,decision}`을 보낸다. 증거가 달라지면 409다. 사진의 직접 판정은 이전 검사에서 가져온 판정을 바꿀 수 있다. 사진 불합격 또는 명시적으로 확인한 영역의 근거가 달라지면 재검토가 필요하다. 검사 상태의 `needsReviewCount`가 1 이상이면 추론 완료 후에도 `state:"needs_review"`이며, 사진 단위로 다시 판정해야 복사할 수 있다. 모델 판정과 원본 점수는 그대로 보존한다.
 
 이어받기는 자동 합격 보류 중에도 같다. 사진 내용 해시, 모델, 합격선, 판정 기준이 모두 같을 때만 사람이 이미 내린 판정을 이어받고, 하나라도 다르면 위와 같이 재검토를 요구한다. 이어받은 사진의 `decision`, `reviewer`, `reviewedAt`은 원래 판정자와 시각이며 `decisionSourceRun`은 원래 검사다. 결정 원장(`GET /decisions`)과 라인 결정의 `carriedDecision`은 `{sourceRun, decision, reviewer, reviewedAt}`이고, 직접 판정이면 null이다. 이어받은 판정은 새 현장 근거가 아니다. 그 근거 단위는 원래 판정 때 이미 세었거나 제외했으므로, 현장 집계와 재계산 명령은 반복 검사가 있어도 없을 때와 같은 수를 낸다. 무작위 표본(`fieldAssignment.stream:"audit"`)으로 뽑힌 사진은 이전 판정이 있어도 사람이 다시 보며, 그 판정은 이번 검사의 결정 기록에 따로 남는다.
 
-`GET /api/v2/server/gpus` returns `{devices,settings}`. Each device reports physical index, UUID, logical CUDA index (null when hidden), name, totalMiB, freeMiB, heldBy (product job IDs) and externalProcess (observed foreign compute process). Administrator `PUT /api/v2/server/gpus/settings` accepts `{allowedGpuIndices:number[]|null,maxConcurrentJobs:number}`. Null enables all visible devices. An empty list pauses GPU admissions. The saved cap is 1–64. The response from both `GET` and `PUT /api/v2/server/gpus/settings`, and the inventory’s nested `settings`, includes `gpuCount` and `defaultConcurrency`. Both are the number of physical devices reported by the server. When no cap is saved, `maxConcurrentJobs` equals that default, including zero on a server without GPUs. Each GPU admits one training job. A job waits for enough free bytes and a permitted, idle device. Its queued job view includes `waitReason` (no_free_gpu, insufficient_gpu_memory, gpu_concurrency_limit or gpu_inventory_unavailable). Settings apply on the next claim. CPU inference runs independently of the training queue. When the operator designates a CUDA device for patch inference, training leaves that device available. A pinned training device and CUDA visibility further restrict eligible devices. Restart and cancellation use the existing fenced attempt lifecycle.
+`GET /api/v2/server/gpus` returns `{devices,settings}`. Each device reports physical index, UUID, logical CUDA index (null when hidden), name, totalMiB, freeMiB, heldBy (one entry per reservation, with an empty string in place of any job ID outside the caller’s project access or this installation), heldByProjects (project IDs for visible jobs only) and externalProcess (observed foreign compute process). Administrator `PUT /api/v2/server/gpus/settings` accepts `{allowedGpuIndices:number[]|null,maxConcurrentJobs:number}`. Null enables all visible devices. An empty list pauses GPU admissions. Editors can send the previously read values as compact JSON `[allowedGpuIndices,maxConcurrentJobs]` in `X-Modu-Gpu-Previous`. The server compares them under the write lock and returns 409 `gpu_settings_changed` if they differ. The saved cap is 1–64. The response from both `GET` and `PUT /api/v2/server/gpus/settings`, and the inventory’s nested `settings`, includes `gpuCount` and `defaultConcurrency`. Both are the number of physical devices reported by the server. When no cap is saved, `maxConcurrentJobs` equals that default, including zero on a server without GPUs. Each GPU admits one training job. A job waits for enough free bytes and a permitted, idle device. Its queued job view includes `waitReason` (no_free_gpu, insufficient_gpu_memory, gpu_concurrency_limit or gpu_inventory_unavailable). Settings apply on the next claim. CPU inference runs independently of the training queue. When the operator designates a CUDA device for patch inference, training leaves that device available. A pinned training device and CUDA visibility further restrict eligible devices. Restart and cancellation use the existing fenced attempt lifecycle.
 
 웹 API 타입은 `python scripts/generate_web_api_types.py`로 서버 OpenAPI에서 생성한다. 변경 뒤 `python scripts/generate_api_types.py --check`와 `python scripts/generate_web_api_types.py --check`를 모두 실행한다. 생성 파일 `web/src/api/generated.ts`는 경로·쿼리·본문·상태 코드별 응답을 제공한다. v2와 도우미의 성공 응답에 JSON 스키마 또는 파일 형식 선언이 빠지면 생성이 실패한다. 메타데이터로 기존 응답을 선언하는 경로에서는 이전 기록 및 모델별 추가 필드도 원래 JSON으로 반환한다.
 
@@ -689,11 +720,17 @@ batch는 `jobId,photoId,photoVersion,modelId,modelVersion,calibrationId,budget,t
 
 프로젝트 경로에서 `POST /label-imports`에 multipart `files` 및 같은 순서의 `relativePaths`를 보냅니다. 쿼리 `options`는 JSON 문자열입니다. `POST /label-imports/folder`는 동일한 옵션을 JSON 본문으로 받고 `folder`에 서버 입력 폴더 등록 이름을 받습니다. 파일 경로는 상대 경로이며 등록 폴더 아래 링크는 건너뜁니다.
 
-옵션은 `{format, reviewed, mapping?, previewToken?, jobId?, folder?}`입니다. 형식은 `coco | yolo | voc | folders | labelme`입니다. `mapping`의 키는 원래 이름표, 값은 새 이름표이며 여러 이름을 같은 값으로 합칠 수 있습니다. `null`은 건너뜁니다. COCO는 폴리곤과 압축·비압축 RLE, YOLO는 `classes.txt` 또는 `data.yaml`의 이름과 박스·폴리곤을 읽습니다. 분류의 여러 이름표는 매핑으로 하나를 선택해야 합니다. 폴더의 이름표만 있는 검출·영역 표시 사진은 `importedImageLabels`에 이름을 보존하고 영역 검토를 기다립니다. 미검토 분류 이름은 `pendingLabel`에 표시되며 기존 사진 이름표 변경으로 채택할 수 있습니다.
+옵션은 `{format, reviewed, reviewEmpty?, duplicatePolicy?, mapping?, previewToken?, jobId?, folder?}`입니다. 형식은 `coco | yolo | voc | folders | labelme | dota | yolo_obb`입니다. `mapping`의 키는 원래 이름표, 값은 새 이름표이며 여러 이름을 같은 값으로 합칠 수 있습니다. `null`은 건너뜁니다. COCO는 폴리곤과 압축·비압축 RLE, YOLO는 `classes.txt` 또는 `data.yaml`의 이름과 박스·폴리곤을 읽습니다. 분류의 여러 이름표는 매핑으로 하나를 선택해야 합니다. 폴더의 이름표만 있는 검출·영역 표시 사진은 `importedImageLabels`에 이름을 보존하고 영역 검토를 기다립니다. 미검토 분류 이름은 `pendingLabel`에 표시되며 기존 사진 이름표 변경으로 채택할 수 있습니다.
 
 이름표는 앞뒤 공백을 제거한 1~100자의 텍스트이며 한글, 공백, 괄호, `/`, `+`, `#`를 허용합니다. 제어 문자나 허용 길이를 벗어난 이름은 422 `invalid_label`과 `details.label`을 반환합니다.
 
-미리보기 응답은 `{job:null, preview:{previewToken, photos, labelsPerClass, unmatchedFiles, boxesClipped, clippedFiles, boxesDropped, boxesOutsideImage, emptyLabels, duplicatePhotos, classCollisions}}`입니다. 업로드 미리보기 뒤 `POST /label-imports/apply`에 같은 옵션과 `previewToken`을 JSON으로 보내면 올려 둔 파일을 적용합니다. 파일은 프로젝트와 요청자에 묶이며 마지막 동일 미리보기부터 30분간 유효합니다. 프로젝트당 임시 업로드 총량은 256 MiB입니다. 성공한 적용은 해당 임시 파일을 정리하고, 다음 임시 저장이나 적용 시 도래한 만료를 정리합니다. 토큰이 만료되거나 해당 요청자의 임시 자료가 없으면 409 `preview_expired`입니다. 기존 multipart 재전송 및 등록 폴더의 두 단계 호출도 지원합니다.
+검출과 분할에서 `reviewed:true`는 실제 표시가 있고 누락이 없는 사진만 확인합니다. 표시가 비어 있는 기록(`emptyRecords`)은 불량이 없음을 별도로 확인한 뒤 `reviewEmpty:true`와 `reviewed:true`를 함께 보낸 경우에만 확인합니다. 기본값은 `reviewEmpty:false`입니다. 기록이 없거나 표시를 건너뛴 사진(`omittedPhotos`), 모든 표시가 사진 밖에 있거나 일부 표시가 제외된 사진은 미확인입니다. `matchedPhotos`는 원본 기록과 짝이 맞는 사진 수이며, `reviewedPhotos`는 가져온 뒤 확인 상태가 되는 사진 수입니다.
+
+브라우저는 기본적으로 `duplicatePolicy:"skip"`을 보냅니다. 이미 프로젝트에 있는 사진, 한 번에 올린 사진 사이에서 파일 내용이 같은 사진을 모두 건너뜁니다. 어느 이름표가 맞는지 파일 순서로 정하지 않습니다. 사진을 따로 추가하려면 `"add"`로 다시 미리봅니다. 옵션을 생략한 기존 연동은 `"add"`를 유지합니다. `photos`, `matchedPhotos`, `sourceLabelsPerClass`는 중복을 포함한 입력 기준이며 `eligiblePhotos`, `eligibleMatches`, `reviewedPhotos`, `labelsPerClass`는 적용 대상 기준입니다. `sourceFingerprint`는 입력 경로와 내용이 달라지면 바뀝니다.
+
+검출·분할에서 사진을 먼저 등록했다면 `canAttach:true`일 때 `"attach"`로 다시 미리보고 기존 사진에 이름표만 저장할 수 있습니다. 모든 사진이 원본 파일 이름·내용·크기가 같은 프로젝트 사진 한 장씩과 짝을 이루고, 모두 이름표 기록이 있으며 아직 편집·확인·분할하지 않은 경우만 허용합니다. 담당자·관리자 외에는 자신이 등록한 사진에만 적용합니다. 다른 사람의 검토, 사전 박스 확인, 자동 제안, 고정 평가 사진 등도 보호합니다. 적용할 때 조건을 다시 확인하며 하나라도 바뀌면 전체 적용을 거부합니다. 기존 사진의 번호를 유지하고 편집 판본을 올립니다. 새 사진이 없어 작업의 `import.added`는 0이고 `keptPhotoIds`는 빈 배열입니다.
+
+미리보기 응답은 `{job:null, preview:{previewToken, photos, matchedPhotos, eligiblePhotos, eligibleMatches, canAttach, sourceLabelsPerClass, sourceFingerprint, reviewedPhotos, emptyRecords, omittedPhotos, labelsPerClass, unmatchedFiles, boxesClipped, clippedFiles, boxesDropped, boxesOutsideImage, emptyLabels, duplicatePhotos, classCollisions}}`입니다. 업로드 미리보기 뒤 `POST /label-imports/apply`에 같은 옵션과 `previewToken`을 JSON으로 보내면 올려 둔 파일을 적용합니다. 파일은 프로젝트와 요청자에 묶이며 마지막 동일 미리보기부터 30분간 유효합니다. 프로젝트당 임시 업로드 총량은 256 MiB입니다. 성공한 적용은 해당 임시 파일을 정리하고, 다음 임시 저장이나 적용 시 도래한 만료를 정리합니다. 토큰이 만료되거나 해당 요청자의 임시 자료가 없으면 409 `preview_expired`입니다. 기존 multipart 재전송 및 등록 폴더의 두 단계 호출도 지원합니다.
 
 일부가 사진 밖에 있는 도형은 사진 경계에서 잘라 가져와 요청한 사진 확인 상태를 유지합니다. 잘라 낸 도형 수와 파일 목록은 각각 `boxesClipped`, `clippedFiles`입니다. 완전히 벗어나거나 유효한 면적이 없는 도형은 제외하고, 해당 도형 수와 파일 목록은 `boxesDropped`, `boxesOutsideImage`로 반환합니다. 제외가 발생한 사진은 확인을 기다립니다. 중복 사진은 미리보기에 표시됩니다. 자료, 옵션 또는 프로젝트가 달라지면 409 `preview_changed`입니다. 취소하려면 먼저 `POST /imports/reserve`에서 `jobId`를 받고 적용 요청에 지정한 뒤 기존 작업 취소를 호출합니다. 커밋이 시작된 뒤에는 완료됩니다.
 
@@ -701,36 +738,40 @@ batch는 `jobId,photoId,photoVersion,modelId,modelVersion,calibrationId,budget,t
 
 ### 모델·검사 보관과 디스크
 
-`DELETE /models/{model_id}`는 관리자 경로이며 `{id,deletedAt}`을 반환합니다. 활성 모델, 진행 중인 프로젝트 작업, 보관되지 않은 검사 참조는 각각 409 `model_active`, `model_job_active`, `model_inspection_reference`입니다. 모델 폴더의 가중치와 패키지 산출물, 모델 전용 파생 캐시를 정리합니다. 이후 결과 경로는 저장한 결과 요약과 `deletedAt`을 반환하고 추론과 패키지 경로는 410 `model_deleted`입니다.
+`DELETE /models/{model_id}`는 관리자 경로이며 `{id,deletedAt}`을 반환합니다. 활성 모델, 진행 중인 프로젝트 작업, 보관되지 않은 검사 참조는 각각 409 `model_active`, `model_job_active`, `model_inspection_reference`입니다. 모델 폴더의 가중치와 패키지 산출물, 모델 전용 마스크·한 장 판정 사진과 표시용 캐시를 정리합니다. 파일 정리가 남았거나 확인되지 않은 모델은 `GET /models`의 `pendingCleanup`에 모델 번호와 삭제 시각의 쌍으로 반환합니다. 이 모델은 선택 목록에 넣지 않습니다. 삭제한 모델의 `GET /models/{model_id}/results`에는 `cleanupPending`이 있습니다. `GET /trainings`는 삭제한 모델의 학습 기록에 `modelId: null`과 원래 번호 `deletedModelId`를 반환합니다. 이후 결과 경로는 저장한 결과 요약과 `deletedAt`을 반환하고 추론과 패키지 경로는 410 `model_deleted`입니다.
 
-`GET|POST /inspections/{jid}/archive`는 `{id,archivedAt,deletedAt}`입니다. 완료된 검사만 관리자가 보관할 수 있고 보관 중에도 조회할 수 있습니다. `DELETE /inspections/{jid}`는 보관된 검사 파일을 지우며 같은 응답을 반환합니다. 진행 중은 `inspection_active`, 보관 전 삭제는 `inspection_not_archived`입니다. 모델과 검사 삭제는 먼저 삭제 일시와 요약을 기록한 뒤 파일을 지웁니다. 정리 중 오류가 나면 삭제를 재요청할 수 있습니다. 관리자 `GET /artifact-audit?after=0`는 `{items,cursor}`이며 변경 종류와 시각, 작업자, 대상 ID를 보존합니다.
+`GET|POST /inspections/{jid}/archive`는 `{id,archivedAt,deletedAt,cleanupPending}`입니다. 완료된 검사만 관리자가 보관할 수 있고 보관 중에도 조회할 수 있습니다. `DELETE /inspections/{jid}`는 보관된 검사 파일을 지우며 같은 응답을 반환합니다. 진행 중은 `inspection_active`, 보관 전 삭제는 `inspection_not_archived`입니다. 삭제하지 않은 모델의 현장 근거에 필요한 재검이나 두 사람 확인이 남은 검사는 409 `inspection_evidence_pending`으로 삭제를 거절합니다. 검사 목록은 보관 후에도 현장 근거에 필요한 재검이 남은 경우 `pendingFieldReview`를 참으로 돌려줍니다. 두 사람 확인은 별도의 검토 목록에서 읽습니다. 예전 버전에서 이미 삭제한 검사의 미확인 기록이 집계를 막으면 `fieldEvidence.deletedReview`와 예상량의 `field.deletedReview`가 참입니다. 첫 화면의 현장 알림은 원본을 삭제했으면 `deletedRun`으로 표시합니다. 모델과 검사 삭제는 먼저 삭제 일시와 요약을 기록한 뒤 파일을 지웁니다. 검사 삭제 기록을 남긴 때부터 상세·사진·판정 요청은 404입니다. 파일 정리가 중단되면 `cleanupPending: true`입니다. 폴더 권한과 남은 파일을 확인한 뒤 같은 `DELETE`를 다시 요청하면 기존 삭제 시각을 유지하며 정리를 마칩니다. 운영의 결정 기록, 이미 만든 보고서와 별도 복사본은 남습니다. 관리자 `GET /artifact-audit?after=0`는 `{items,cursor}`이며 변경 종류와 시각, 작업자, 대상 ID를 보존합니다.
 
-`GET /inspections`의 목록 행에는 `archivedAt`과 `deletedAt`이 있습니다. 기본 `archive=available`은 보관 전과 보관된 검사를 함께 반환합니다. `active`는 보관 전, `archived`는 보관했고 검사 파일이 남은 기록, `deleted`는 삭제 기록만 반환합니다. `all`은 세 상태를 모두 반환합니다. `modelId`를 지정하면 해당 모델로 제한합니다.
+모델과 검사의 파일 정리 재시도는 `DELETE`에 `cleanupOf` 질의 값으로 원래 `deletedAt` 문자열을 그대로 보냅니다. 복구 등으로 대상이 달라졌거나 삭제 기록이 없으면 409 `deletion_changed`로 거절합니다. 값을 생략하면 기존 삭제 동작을 따릅니다.
 
-`GET /disk-usage` 및 관리자 `GET /server/disk-usage`는 `{bytes:{photos,models,runs,caches},totalBytes,freeBytes,minimumFreeBytes}`를 반환합니다. 서버 합계는 v2 프로젝트와 공유 썸네일 캐시를 집계하며 파일 바이트를 기준으로 같은 inode를 한 번 셉니다. 저장 볼륨의 전체·여유 용량은 운영체제 값입니다. 공간 부족 시 작업 접수는 507 `disk_nearly_full`과 `details:{freeBytes,minimumFreeBytes}`를 반환합니다.
+`GET /inspections`의 목록 행에는 `archivedAt`, `deletedAt`, `cleanupPending`이 있습니다. 기본 `archive=available`은 보관 전과 보관된 검사를 함께 반환합니다. `active`는 보관 전, `archived`는 보관했고 검사 파일이 남은 기록, `deleted`는 삭제 기록만 반환합니다. `all`은 세 상태를 모두 반환합니다. `modelId`를 지정하면 해당 모델로 제한합니다.
 
-관리자 `GET|PUT /retention`은 `{keepRecentModels:number|null}`입니다. 기본값 null에서는 자동 삭제하지 않습니다. 정수 설정은 다음 일반 학습을 접수할 때 활성 모델과 최근 N개, 현재 학습의 초기 가중치 및 보관 전 검사에서 참조 중인 모델을 보존합니다.
+`GET /disk-usage` 및 관리자 `GET /server/disk-usage`는 `{bytes:{photos,models,runs,caches},totalBytes,freeBytes,minimumFreeBytes}`를 반환합니다. 서버 합계는 v2 프로젝트와 공유 썸네일 캐시를 집계하며 파일 바이트를 기준으로 같은 inode를 한 번 셉니다. 서버 응답의 `unavailableProjects`는 프로젝트 정보를 읽을 수 없어 집계에서 제외한 프로젝트 수입니다. 이 값이 양수이면 파일 크기는 확인된 항목의 소계입니다. 저장 볼륨의 전체·여유 용량은 운영체제 값입니다. 공간 부족 시 작업 접수는 507 `disk_nearly_full`과 `details:{freeBytes,minimumFreeBytes}`를 반환합니다.
+
+관리자 `GET|PUT /retention`은 `{keepRecentModels:number|null}`입니다. 기본값 null에서는 자동 삭제하지 않습니다. 편집 시 `X-Modu-Retention-Previous`에 조회 당시의 보관 개수 또는 `null`을 보내면 서버는 저장 직전에 이전 값을 비교해 달라졌을 때 409 `retention_changed`를 반환합니다. 정수 설정은 다음 일반 학습을 접수할 때 활성 모델과 최근 N개, 현재 학습의 초기 가중치 및 보관 전 검사에서 참조 중인 모델을 보존합니다.
 
 ### 모델 결과·현장 검사 보고서
 
-`POST /models/{model_id}/reports`와 `POST /inspections/{jid}/reports`는 본문 없이 보고서 작업을 접수하고 202를 반환합니다. `GET /report-jobs/{job_id}`에서 같은 응답 형식으로 상태를 조회합니다. 응답은 `{id,state,kind,targetId,createdAt,downloadUrls,error}`입니다. `kind`는 `model | inspection`, `state`는 `accepted | running | completed | failed | interrupted`입니다. 완료 시 `downloadUrls`에 `html`, `xlsx`가 채워집니다. 나머지 상태에서는 `downloadUrls`가 null입니다. 두 파일은 `GET /report-jobs/{job_id}/{html|xlsx}`에서 첨부 파일로 내려받습니다.
+`POST /models/{model_id}/reports`와 `POST /inspections/{jid}/reports`는 본문 없이 보고서 작업을 접수하고 202를 반환합니다. `GET /report-jobs/{job_id}`에서 같은 응답 형식으로 상태를 조회합니다. 응답은 `{id,state,kind,targetId,createdAt,downloadUrls,error}`입니다. `kind`는 `model | inspection`, `state`는 `accepted | running | completed | failed | interrupted`입니다. 완료 시 `downloadUrls`에 `html`, `xlsx`가 채워집니다. 나머지 상태에서는 `downloadUrls`가 null입니다. 모델 보고서는 `csv`도 제공합니다. 각 파일은 `GET /report-jobs/{job_id}/{html|xlsx|csv}`에서 첨부 파일로 내려받습니다.
 
 실행 중인 검사에는 409 `inspection_active`, 생성 슬롯이 사용 중이면 409 `report_busy`, 완료 전 파일 요청에는 409 `report_not_ready`를 반환합니다. 모델을 삭제한 뒤에는 보관한 요약 범위로 보고서를 작성합니다. 이전 기록에 없는 검토자나 판정 집계는 빈 값으로 표시합니다.
 
 한국어 HTML은 인쇄용 스타일과 가능한 미검 사진의 썸네일을 내장합니다. XLSX는 같은 표를 제공합니다. 모델 보고서는 시험 사진과 모델 선택에도 사용한 검증 사진을 구분합니다. 보고서에 표시하는 운영 판정에는 보고서 생성 시점의 기준을 적용합니다. 현장 보고서는 검사 접수 시 저장된 기준, 사진별 자동·현재 판정 및 변경 이력을 포함합니다. 현장 미검·오탈락 집계는 기록된 판정 정정에 근거합니다. 만들어진 보고서는 프로젝트에 별도 스냅샷으로 보관됩니다.
 
+양품 이름표가 없는 종류 분류 모델은 합격과 불합격을 판정하지 않습니다. 분류 방식을 확인할 수 있는 이 모델의 평가 집계 CSV에는 `집계 구분`, `평가 사진`, `맞게 분류`, `다르게 분류`, `재검 예상`, `자동 분류 예상`, `자동 분류 중 오류`, `재검 기준`이 순서대로 들어갑니다. 재검 예상은 보고서를 만들 때의 재검 기준보다 확신도가 낮은 사진 수입니다. 자동 분류 중 오류는 나머지 사진 중 모델 분류가 정답과 다른 장수이며 자동 분류 대상이 없으면 빈칸입니다. 평가 사진별 예측 기록이 부족하면 예상 장수는 빈칸입니다. 폴더 검사 보고서는 접수 때의 분류 방식과 재검 기준을 사용하며 자동 분류, 사람 확정, 재검 대기, 처리 실패 후 불합격 마감, 미처리를 구분합니다.
+
 ### 상시 폴더 검사
 
 `POST /projects/{p}/models/{m}/inspections/watch`는 등록된 입력 폴더에서 감시를 시작하고 202와 기존 실행 영수증을 반환한다. 예시 본문은
 `{"folder":"camera","publication":"settled","quietSeconds":5,"maxAttempts":3,"temporaryPattern":"*.tmp*","copyTo":"sorted"}`이다.
-`copyTo`는 생략할 수 있으며 입력과 겹치지 않는 등록 출력 폴더다. 결과는 원본을 보존하여 합격·불합격·재검 하위 폴더로 복사한다.
-상태 조회의 `watch`는 접수 설정이며 `queueLength`는 안정화·재시도 또는 추론을 기다리는 파일 수다. `POST /inspections/{id}/watch/pause`와 `…/resume`으로 일시 정지·재개하며 기존 `…/cancel`로 종료한다.
+`copyTo`는 생략할 수 있으며 입력과 겹치지 않는 판정별 복사 폴더(등록한 서버 폴더)다. 결과는 원본을 보존하여 합격·불합격·재검 하위 폴더로 복사한다.
+상태 조회의 `watch`는 접수 설정이며 `queueLength`는 안정화·재시도 또는 추론을 기다리는 파일 수다. `marker` 방식의 `waitingForMarker`는 같은 폴더에 유효한 완료 표시가 없어 아직 접수하지 않은 파일 수다. `queueLength`에는 포함하지 않는다. 폴더를 끝까지 확인하지 못했거나 이전 버전이라면 값이 없거나 `null`이다. 이미 처리한 파일은 그대로 두고 완료 표시만 제거해도 다시 세지 않는다. 일시 정지 중에는 폴더를 다시 읽지 않아 대기 수에 새 파일이 반영되지 않는다. `POST /inspections/{id}/watch/pause`와 `…/resume`으로 일시 정지·재개하며 기존 `…/cancel`로 종료한다.
 
-모든 입력은 디렉터리 탐색으로 발견한다. settled는 크기와 변경 시간이 일정한 뒤 사진 전체를 디코딩한다. 실패하면 다음 대기 기간 후 재시도하고 마지막 실패는 재검이다. 완성된 첫 영상 뒤에 추가 프레임을 쓰는 TIFF 등은 쓰기가 멈춘 동안 유효한 중간본으로 열릴 수 있다. 생산자가 협조할 수 있는 현장은 rename 또는 marker를 사용한다. rename은 생산자가 임시 파일을 완성한 뒤 원자적으로 이름을 바꾼다는 운영 계약이다. 감시기는 임시 이름 패턴을 제외하고 최종 이름에 동일한 안정화·디코딩 검사를 한다. marker는 사진과 같은 디렉터리의 `사진이름.ready` 또는 묶음의 `.batch.ready`가 사진 이상으로 최신일 때 접수한다. NAS 및 재시작 후에도 같은 규칙이 적용된다.
+모든 입력은 디렉터리 탐색으로 발견한다. settled는 크기와 변경 시간이 일정한 뒤 사진 전체를 디코딩한다. 실패하면 다음 대기 기간 후 재시도하고 마지막 실패는 재검이다. 사진은 한 파일에 한 장씩, 채널당 8비트 흑백 또는 RGB로 저장한다. 저장 중간에도 사진이 열리는 형식은 쓰기가 잠시 멈추면 완성 전에 읽힐 수 있다. 생산자가 협조할 수 있는 현장은 rename 또는 marker를 사용한다. rename은 생산자가 임시 파일을 완성한 뒤 원자적으로 이름을 바꾼다는 운영 계약이다. 감시기는 임시 이름 패턴을 제외하고 최종 이름에 동일한 안정화·디코딩 검사를 한다. marker는 사진과 같은 디렉터리의 `사진이름.ready` 또는 묶음의 `.batch.ready`가 사진 이상으로 최신일 때 접수한다. NAS 및 재시작 후에도 같은 규칙이 적용된다.
 
 ### 생산 라인 단일 사진
 
-팀 HTTPS 서버에서 관리자가 `POST /projects/{p}/inference-keys`를 호출하면 `{id,key}`를 한 번 반환한다. 회수는 `DELETE /projects/{p}/inference-keys/{id}`다. 발급·회수·인증은 서버 감사 DB에 기록한다. 키당 분당 120회이며 지정된 프로젝트의 단일 사진 추론에만 쓴다. 쿠키와 CSRF 헤더는 필요 없다.
+팀 HTTPS 서버에서 관리자가 `POST /projects/{p}/inference-keys`에 `{name,monitor}`를 보내면 `{id,key}`를 한 번 반환한다. `name`은 필수이고 `monitor`는 기본값이 false인 사진 도착 감시 설정이다. 이름과 감시 설정은 `PUT /projects/{p}/inference-keys/{id}`에서 같은 본문으로 수정한다. 중지된 라인은 운영 모델을 확인한 뒤 `POST /projects/{p}/inference-keys/{id}/resume`으로 재개한다. 현재 모델로 다음 사진을 받을 수 있으면 오류를 해제하고 사진 도착 감시 시간을 새로 시작한다. 기존 판정과 마지막 사진 도착 시각은 보존한다. 회수는 `DELETE /projects/{p}/inference-keys/{id}`다. 발급·회수·인증은 서버 감사 DB에 기록한다. 키당 분당 120회이며 지정된 프로젝트의 단일 사진 추론에만 쓴다. 쿠키와 CSRF 헤더는 필요 없다.
 
 관리자 `GET /projects/{p}/inference-keys`의 `items`에는 `id, createdBy, createdAt, scope, lastUsedAt, useCount, revoked`가 있다. 현재 범위는 `line_inference`이며 마지막 사용 시각과 누적 횟수는 인증을 통과한 호출에서 집계한다. 사용 전에는 `lastUsedAt`이 null이다. 키 원문은 발급 응답에만 있다.
 
@@ -752,15 +793,56 @@ print(decision.verdict, decision.reasons, decision.decision_id)
 
 라인이 요청을 다시 보내거나 재시작하더라도 동일한 검사 건에는 최초 요청 번호와 같은 사진을 사용하십시오. SDK는 한 호출의 자동 재시도에 같은 요청 번호를 사용합니다. 설치와 오류 처리 방법은 [라인 PC SDK](line-gateway.md#라인-pc-sdk)를 따릅니다.
 
+URL의 모델 자리에 `operating`을 사용하면 서버가 현재 운영 모델로 판정합니다. 이전 운영 모델을 명시하면 서버는 현재 운영 모델을 적은 한국어 메시지와 `model_not_designated`(HTTP 409)를 반환하며 판정 또는 요청 키를 기록하지 않습니다. 오류 세부의 `activeModelId`와 `activeModelDisplayName`으로 현재 모델을 다시 확인한 뒤 같은 요청 키와 사진으로 재전송하십시오. 이미 확정한 요청 키에는 기존 중복 처리 규칙이 적용됩니다.
+
 응답은 decisionId, time, project, source, name, photoHash, modelId, modelVersion, policyVersion, policy, verdict, reasons, regions, overrideHistory를 포함한다. verdict는 합격·불합격·재검이다. 엔진 오류·시간 초과·사용 중·정책 미확인은 재검으로 처리한다. 전송 실패나 인증 실패로 결정 응답이 없으면 라인은 재검으로 보낸다. 추론 제한은 0초 초과 30초 이하이며 응답 기한 후 실행 중인 엔진은 종료될 때까지 슬롯을 점유한다. 단일 사진 추론은 한 번에 한 요청을 실행한다. 최근 두 프로젝트의 런타임을 보관하며 같은 프로젝트에서 모델을 바꾸면 교체한다. CPU 검사는 학습 대기열과 독립적이다. ONNX GPU 검사는 관리자가 MODU_PATCH_ORT_DEVICE=cuda:0처럼 지정하며 학습 스케줄러는 이 논리 장치를 배정 대상에서 제외한다. CUDA 실행 제공자의 메모리 할당 한도는 세션당 2 GiB이다.
+
+점수가 유효한 라인 사진을 재검으로 보낼 때는 현장 표본 기준이 없어도 원본을 저장한다. `GET /review`의 `kind=line`에서 확인할 수 있다. 표본에 배정하지 않은 사진은 현장 표본 수에 포함하지 않는다. 시간 초과, 판정 실패 등으로 점수를 얻지 못한 사진은 별도로 재검한다. 보관된 라인 사진은 조회·판정 시 결정 기록과 대조하며, 원본이 없으면 404, 해시가 다르면 409다. 사람이 확정하거나 되돌려도 같은 요청 번호로 장비가 다시 받는 최초 응답은 바뀌지 않는다.
 
 ### MES 결정 기록과 통보
 
-`GET /projects/{p}/decisions?start=2026-12-01T00:00:00Z&end=2026-12-02T00:00:00Z&limit=100`은 시작 포함·끝 제외 UTC 시간 범위를 결정 시각·ID 순서로 조회한다. JSON은 `{items,nextCursor}`이며 다음 호출에 `after={nextCursor}`를 추가한다. `format=csv`는 UTF-8 BOM CSV, `format=jsonl`은 한 줄 한 결정이며 다음 쪽은 응답 헤더 X-Next-Cursor로 전달한다. 최대 1,000건이다. `start`와 `end`에 `YYYY-MM-DD`를 보내면 해당 날짜의 UTC 자정을 사용한다. 예를 들어 12월 1일 하루는 `start=2026-12-01&end=2026-12-02`로 조회한다. 시각을 보낼 때는 초와 시간대를 포함한 ISO 8601 형식으로 보낸다. JSON, CSV, JSONL에 기존 `reasons:string[]`와 같은 순서의 `reasonDetails:{code:string,message:string}[]`가 추가된다. 검사 사진의 `reasonCode`와 `reasonMessage`가 같은 코드와 한국어 문구를 제공한다. 결정의 원본 시각과 ID는 작업자 확정·되돌림 후에도 유지한다. watch 기록의 publication은 접수 모드, discovery는 scan이다. 해시를 확보하지 못한 읽기 실패는 photoHash가 null이다.
+운영 알림 수신기는 프로젝트와 `X-Modu-Delivery-Id`의 조합으로 재전송을 중복 제거하십시오.
 
-관리자가 `PUT /projects/{p}/decision-webhook`에 `{"url":"https://mes.example/quality"}`를 보내면 `{enabled:true,secret}`를 반환한다. 수신자는 원본 UTF-8 JSON 바이트에 secret으로 HMAC-SHA256을 적용한 16진 문자열과 X-Modu-Signature를 비교한다. 결정·수정과 함께 전송 대기열을 커밋하고 별도 작업자가 전달한다. 2xx 외에는 2초부터 최대 1시간까지 간격을 늘려 재시도한다. 중복 전달될 수 있으며 수신자는 decisionId와 수정 이력을 확인한다. null URL은 통보를 끈다. 설정을 바꾸면 이전 수신처의 대기열과 암호를 폐기한다.
+`GET /projects/{p}/decision-summary?start=2026-12-01&end=2026-12-02`는 결정 기록의 시작 포함·끝 제외 범위를 한 번에 집계한다. 두 경계를 모두 보낸다. 현지 시각의 하루가 길어지는 날을 포함해 최대 25시간을 조회할 수 있다. `inspected`는 시험 검사를 제외한 `passed`(합격), `failed`(불합격), `waiting`(재검), `sorted`(종류 분류)의 합이다. `confirmed`는 그중 이번 검사에서 사람이 직접 확정한 수다. 되돌리거나 근거가 바뀌어 재검이 된 판정과 이전 검사에서 이어받기만 한 판정은 제외한다. `trial`은 제외한 시험 검사 수다. `lineLast`는 마지막 라인 접수 시각이며 없으면 null이다. `lastByWatch`에는 실시간 검사 번호별 마지막 판정 시각이 담긴다. 범위 안에서 출처·시각·모델·이력·시험 여부 등 집계에 필요한 항목을 확인할 수 없으면 부분 합계 대신 409 `decision_summary_unavailable`을 반환한다.
 
-관리자 `GET /projects/{p}/decision-webhook`은 `{enabled,url,pendingCount,attempts}`를 반환한다. 최근 최대 20건의 시도는 `deliveryId, attemptedAt, attempt, status, error`를 기록한다. HTTP 응답이 없으면 status는 null이며 오류는 `timeout` 또는 `request_failed`다. 2xx가 아닌 응답은 `http_error`다. `POST /decision-webhook/test`는 실제 판정과 구분되는 서명 본문 `{type:"test",project,time}`을 보내도록 접수하며 202와 `{deliveryId}`를 반환한다. 통보를 끈 상태에서는 409 `webhook_disabled`다. 설정을 바꾸면 이전 시도 내역도 정리한다.
+`GET /projects/{p}/decisions?start=2026-12-01T00:00:00Z&end=2026-12-02T00:00:00Z&limit=100`은 시작 포함·끝 제외 UTC 시간 범위를 결정 시각·ID 순서로 조회한다. 기본은 오래된 기록부터이며 `newestFirst=true`를 보내면 최신 기록부터 역순으로 조회한다. 정렬 순서를 바꾸면 첫 쪽부터 다시 조회한다. JSON은 `{items,nextCursor}`이며 다음 호출에 `after={nextCursor}`를 추가한다. `format=csv`는 UTF-8 BOM CSV, `format=jsonl`은 한 줄 한 결정이며 다음 쪽은 응답 헤더 X-Next-Cursor로 전달한다. 최대 1,000건이다. `start`와 `end`에 `YYYY-MM-DD`를 보내면 해당 날짜의 UTC 자정을 사용한다. 예를 들어 12월 1일 하루는 `start=2026-12-01&end=2026-12-02`로 조회한다. 시각을 보낼 때는 초와 시간대를 포함한 ISO 8601 형식으로 보낸다. JSON, CSV, JSONL에 기존 `reasons:string[]`와 같은 순서의 `reasonDetails:{code:string,message:string}[]`가 추가된다. 검사 사진의 `reasonCode`와 `reasonMessage`가 같은 코드와 한국어 문구를 제공한다. 결정의 원본 시각과 ID는 작업자 확정·되돌림 후에도 유지한다. watch 기록의 publication은 접수 모드, discovery는 scan이다. 해시를 확보하지 못한 읽기 실패는 photoHash가 null이다. 결정 목록과 검색에서 `sorting: true`는 검사 당시의 종류 분류를 뜻한다. `overrideHistory`는 수정 순서다. `event: undo`는 확정 되돌림, `closureReason`이 있는 결정은 처리 불가 사진의 불합격 마감이다. 그 밖의 종류 분류 결정은 `decision`이 `NG`나 `OK`여도 종류 이름이다.
+
+결정 목록과 검색의 `secondCheck`는 현재 판정에 적용되는 두 사람 확인 상태입니다. `pending`(대기), `agreed`(동의), `disagreed`(다른 의견), `unmatched`(대조 불가) 중 하나이며 해당 사항이 없으면 비어 있습니다. CSV에서는 `부품 번호` 바로 앞 `두 사람 확인` 열에 표시합니다. 이전 판정에 대한 의견과 시각은 검사 보고서의 두 사람 확인 이력을 참조하십시오.
+
+결정 목록과 검색의 JSON·CSV·JSONL은 무작위 표본 확인(`fieldAssignment.stream=audit`)이 끝나기 전에는 예측 이름표, 점수, 합격 후보 여부와 후보 위치를 가립니다. 해당하는 두 사람 확인은 같은 판정 차수에 두 번째 사람이 동의해야 끝납니다. 가린 값은 없거나 비어 있으므로 0이나 검출 없음으로 세지 마십시오. 원장과 이미 보낸 통보는 바뀌지 않습니다.
+
+`GET /projects/{p}/decision-search`도 `format=csv`와 `format=jsonl`을 지원한다. 검색 조건과 기간, 최신순을 그대로 적용하며 한 번에 최대 200건이다. 다음 쪽은 X-Next-Cursor 값을 `after`에 넣고 기간과 검색 조건을 유지한다. 결정 목록과 검색이 반환하는 CSV와 JSON 줄 파일의 X-Record-Count 응답 헤더는 해당 파일의 결정 건수다. 결정 목록과 검색 CSV의 끝에서 두 번째 열은 `부품 번호`다. 자동으로 붙인 모델 이름의 생성 시각도 X-Modu-Timezone에 맞춘다.
+
+서버 관리자나 프로젝트 담당자가 `PUT /projects/{p}/decision-webhook`에 HTTPS 수신 주소를 `url`로 보내면 `{enabled:true,secret}`를 반환합니다. `url`이 null이면 통보를 끕니다. 설정을 저장하면 이전 암호와 최근 전송 시도 기록, 대기 중인 결정·수정과 시험 통보를 지웁니다. 아직 전송하지 못한 운영 알림은 남아 다음 수신 주소로 전달될 수 있습니다. 도우미로 주소만 바꾸면 기존 서명 암호를 유지합니다.
+
+수신 서버는 `X-Modu-Timestamp`와 `X-Modu-Delivery-Id`를 각각 ASCII로 읽고 두 값과 JSON 원문 바이트를 마침표(.)로 연결합니다. 서명 암호로 HMAC-SHA256을 계산해 16진 문자열을 `X-Modu-Signature-V2`와 비교합니다. 기존 `X-Modu-Signature`는 JSON 원문 바이트만 서명하므로 시각과 전송 번호를 확인할 수 없습니다. 수신 시각의 허용 범위와 중복 여부를 확인하고 결정·수정 통보에서는 `decisionId`와 수정 이력도 대조하십시오. [수신 확인과 재전송 기준](../manual/administrator.md#결정-통보)을 따르십시오.
+
+같은 권한으로 `GET /projects/{p}/decision-webhook`을 호출하면 `{enabled,configuredBy,url,pendingCount,failedCount,attempts}`를 반환합니다. `attempts`에는 최근 시도부터 최대 20건의 `deliveryId, type, attemptedAt, attempt, status, error`가 있습니다. `type`은 `decision`(결정·수정), `test`(시험 통보) 또는 운영 알림의 종류입니다. 이전에 종류를 기록하지 않았거나 종류를 알 수 없으면 null입니다. 전송 본문에는 이 구분을 추가하지 않습니다. HTTP 응답이 없으면 `status`는 null이고 `error`는 시간 초과, 연결 또는 주소 확인의 실패 사유입니다. 2xx 이외의 응답은 `http_error`입니다.
+
+`POST /projects/{p}/decision-webhook/test`는 서명 본문 `{type:"test",project,time}`을 보내도록 접수하고 202와 `{deliveryId}`를 반환합니다. 통보를 껐다면 409 `webhook_disabled`입니다. 결정·수정과 시험 통보는 2초부터 최대 1시간까지 간격을 늘려 재시도합니다. 운영 알림은 한 차례에 최대 10회 시도합니다. 첫 실패부터 7일 동안 한 시간 간격으로 다시 접수할 수 있습니다. 새 회차에는 같은 전송 번호로 시도 횟수를 1부터 다시 셉니다. 실패 목록에서 수동으로 재전송을 요청하는 권한은 서버 관리자에게 있습니다.
+
+### 운영 알림 전송 상태
+
+프로젝트 읽기 권한으로 다음 두 경로에서 상태를 확인합니다. 수신 주소, 서명 암호, 메일 본문은 이 목록에 포함되지 않습니다.
+
+| 경로 | 전송 실패 | 재전송 대기 |
+| --- | --- | --- |
+| `GET /projects/{p}/operations-status` | 웹훅 `failedAlerts` | `retryingAlerts` |
+| `GET /projects/{p}/alert-mail/failures` | 메일 `failed` | `retrying` |
+
+재전송 대기 목록에는 실패 이력이 있는 운영 알림만 들어갑니다. 판정·수정과 시험 전송은 제외합니다. 각 항목의 `deliveryId`는 전송 번호, `type`은 알림 종류(미확인 시 null), `attempts`는 이번 차례의 시도 횟수입니다. 다시 접수한 직후에는 0입니다. 메일의 `partial`이 true이면 중계 서버가 이미 일부 주소를 수락했습니다.
+
+웹훅 통보를 끈 채 보류하거나 전송에 실패한 알림이 있으면 `webhookBlocked`가 true입니다. 이때 `retryingAlerts`는 비어 있고 `heldAlerts`에 첫 시도 전까지 포함한 보류 목록이 표시됩니다. 전송 실패 목록은 그대로 남습니다. 수신 주소를 설정하기 전에 서버 관리자가 `POST /projects/{p}/operations-status/alerts/{deliveryId}/retry`로 다시 전송을 요청하면 409 `webhook_disabled`를 반환합니다.
+
+메일 응답의 `blocked`가 `relay`이면 주소를 저장했으나 중계 설정이 없거나 잘못된 상태입니다. `recipients`이면 실패한 알림이 남아 있고 현재 메일 알림은 꺼져 있습니다. 그 외에는 null입니다. 서버 관리자가 `POST /projects/{p}/alert-mail/failures/{deliveryId}/retry`로 다시 보내기를 요청하면 해당 오류가 있을 때 각각 409 `mail_unavailable`, 409 `mail_disabled`를 반환하고 실패 항목을 유지합니다. 202는 접수만 확인합니다.
+
+서버 관리자의 `GET /server/admin-summary`에서 `alerts.failedAlerts`와 `alerts.retryingAlerts`는 각 경로의 실패 건수와 재전송 대기 건수를 각각 합산한 값입니다. `alerts.heldAlerts`는 웹훅 전송 보류 건수로, 실패와 재전송 대기 건수에서 제외합니다. `alerts.blockedMailProjects`는 중계 설정을 확인해야 하는 프로젝트 수입니다. 전송 실패, 재전송 대기, 중계 설정 문제가 함께 있어도 `affectedProjects`에는 한 번만 포함됩니다.
+
+### 운영 모델의 자동 불합격 중지
+
+`GET /projects/{p}/operations-status`의 `activeRejectStop`은 현재 운영 모델의 불합격 표본 판정으로 자동 불합격이 중지된 경우에만 반환합니다. 나머지는 null입니다. `modelId`와 `suspendedAt`이 `GET /projects/{p}/reject-safety`의 중지 항목과 정확히 일치하는지 확인합니다. 전자의 `samples`와 `overturned`는 중지 당시 표본 수와 그중 양품 수이고 후자의 두 값은 마지막 기준 맞춤 이후 현재까지의 집계입니다. 중지 시각이 없거나 당시 수량이 불명확하면 해당 값은 null입니다.
+
+`GET /server/admin-summary`의 `alerts.suspendedRejectProjects`는 이 중지가 유지되는 프로젝트 수입니다. 메일과 웹훅 전송 결과와 관계없이 집계합니다. 중지가 아닌 기준 맞춤 설정으로 자동 불합격을 멈춘 경우와 운영 모델이 아닌 모델의 중지는 제외합니다.
 
 ### UX 감사 6차와 7차 후속
 
@@ -769,12 +851,12 @@ print(decision.verdict, decision.reasons, decision.decision_id)
 | 6차 1–25 | 어조, 오류 코드, 역할별 사진 수, 사진 URL과 판정 시간, 모델 목록 및 비교 분모, 정책과 판정 이력, 섬네일, 사전 점검, 후보 표시와 시간 어림, 카탈로그 이름·기본값은 기존 계약대로 제공한다. 도우미 사건 및 키 삭제와 마스크 PNG 업로드·역할별 페이지는 서버에서 사용할 수 있다. 이어쓰기와 모델 삭제·검사 감시는 아래 신규 계약에도 포함된다. |
 | 6차 대조 1–4 | 패치 결과의 후보·히트맵, 검사 목록의 경량 행, 후보 전용 모델을 건너뛰는 `latestModelId`를 유지한다. 패치 새 사진의 색칠된 JPEG는 분할 마스크 PNG와 형식이 다르다. |
 | 6차 대조 5–8 | 기존 호출을 위해 정책 `If-Match`는 선택이다. 브라우저는 ETag를 보내는 것이 맞다. 일반 모델과 후보의 측정값은 기록에 있는 값만 반환한다. 검사 판정 리비전과 LabelMe 변환 한도는 기존 계약으로 유지한다. |
-| 7-1 사전 박스 | 보정·작업·검수 응답을 선언했다. 사진 확인 동작을 쓰는 기존 호출을 유지한다. 남은 제안의 채택·제외를 요구하는 것은 현재 브라우저 검수 절차다. |
+| 7-1 사전 박스 | 보정·작업·검수 응답을 선언했다. 사전 박스 검수에서는 서버와 브라우저 모두 모든 제안을 채택하거나 제외한 뒤 별도 확인을 받는다. |
 | 7-2 이름표 교환 | 같은 업로드의 미리보기와 적용, 프로젝트·옵션·요청자 범위, 만료, 취소, ZIP을 위 경로에 제공한다. 미리보기에서 다중 분류 라벨에 대한 안내와 적용 시 거절을 유지한다. |
 | 7-3 수명주기·보고서 | 삭제·보관·디스크·보고서 스키마와 검사 목록 보관 필터를 제공한다. 삭제한 모델은 모델 선택 목록에서 빠지고 저장한 결과 요약은 모델 ID로 조회한다. 프로젝트별 사용량은 프로젝트 경로에서 읽는다. 전 프로젝트 상세의 일괄 디스크 순회는 추가하지 않았다. 서버 합계와 사용자가 열어 본 프로젝트의 크기를 별도로 계산하면 한 요청의 작업량을 줄일 수 있다. |
 | 7-4 감시·키·통보 | 감시 상태, 결정 조회·CSV·JSONL, 관리자 키 목록, 통보 상태·시도를 선언했다. 통보 시험은 실제 결정 기록을 생성하지 않는다. |
 | 7-5 문자 읽기 | GetiTune은 기존 `engine_unavailable`, 문자 읽기는 `ocr_engine_unavailable`, PatchCore 계열은 `anomaly_engine_unavailable`, 실험용 패치는 `patch_engine_unavailable`을 반환한다. OCR 리더·제안·전사·추가 학습 응답과 모델 목록의 `automatic,parent,recognizer`를 선언했다. 리더 생성 전 편집은 아래 사용자별 서버 초안 API를 사용할 수 있다. |
-| 7-6 GPU와 이어받은 판정 | 관리자 `GET /api/v2/server/queue`는 설치의 스케줄러 원장에 있는 v2 작업의 `id,projectId,projectName,kind,state,gpuIndex,waitReason,position`을 반환한다. 대기 순서는 우선순위와 현재 점유에 따른 스케줄러의 조회 시점 순서다. 배정 전 GPU와 대기 외 순번은 null이다. GPU의 기존 `heldBy`와 함께 `heldByProjects`는 작업 ID를 프로젝트 ID에 연결한다. 기계 판정과 이어받은 운영자 판정의 계약을 유지한다. |
+| 7-6 GPU와 이어받은 판정 | 관리자 `GET /api/v2/server/queue`는 설치의 스케줄러 원장에 있는 v2 작업의 `id,projectId,projectName,kind,state,gpuIndex,waitReason,position`을 반환한다. 대기 순서는 우선순위와 현재 점유에 따른 스케줄러의 조회 시점 순서다. 응답의 `orderRevision`은 작업 상태가 바뀌면 달라진다. 여러 쪽의 값이 다르면 합치지 말고 첫 쪽부터 다시 읽는다. 배정 전 GPU와 대기 외 순번은 null이다. GPU의 기존 `heldBy`와 함께 `heldByProjects`는 작업 ID를 프로젝트 ID에 연결한다. 기계 판정과 이어받은 운영자 판정의 계약을 유지한다. |
 
 샘플 프로젝트 묶음과 프로젝트 전체 마스크 PNG 일괄 ZIP은 추가하지 않았다. 샘플 제공 범위는 제품 결정이 필요하고 전체 마스크는 기존 COCO RLE로 픽셀을 보존하여 교환할 수 있다.
 
@@ -817,19 +899,22 @@ RF-DETR 회전 검출기의 실행 환경이 없으면 `rfdetr_engine_unavailabl
 
 `/api/session/users`에서 관리자는 ASCII `username`과 선택적인 문자열 `display_name`으로 계정을 만들 수 있습니다. 기존 계정과 표시 이름을 생략한 새 계정은 로그인 아이디를 표시 이름으로 사용합니다. `PATCH /api/session/users/{id}`는 `display_name`과 `disabled` 중 하나 이상을 받습니다. 표시 이름은 앞뒤 공백을 제외한 1~80자로 제어 문자를 허용하지 않습니다. `GET /api/session/people`은 로그인한 화면이 이력의 로그인 아이디를 표시 이름에 연결할 수 있도록 이름표를 반환합니다. 계정 오류는 `{code,message,details}`를 반환합니다. 예를 들면 `invalid_username`, `username_taken`, `invalid_display_name`, `unknown_user`, `last_administrator`가 있습니다.
 
-프로젝트의 기본 접근 설정은 팀 전체(`team`)이며 기존 멤버 권한을 유지한다. 지정한 사람만(`assigned`)에서는 명시적 역할이 있거나 등록된 생성자만 프로젝트를 본다. 생성자는 담당자이며 관리자가 역할을 바꿀 수 있다. 서버 관리자는 모든 프로젝트에 접근한다. 담당자(`manager`)는 프로젝트 삭제와 역할 부여를 포함한 프로젝트 관리를 맡는다. 키 발급·회수, 통보 설정·시험, 보존 정책 변경은 서버 관리자 권한이다. 라벨러(`labeller`)는 사진·라벨과 제안을 편집하고 검사자(`inspector`)는 검사 판정을 검토한다. 보기 전용(`viewer`)은 조회한다.
+프로젝트의 기본 접근 설정은 팀 전체(`team`)이며 기존 멤버 권한을 유지한다. 지정한 사람만(`assigned`)에서는 명시적 역할이 있거나 등록된 생성자만 프로젝트를 본다. 생성자는 프로젝트 소유자가 되어 담당자 권한과 운영 모델 지정 권한을 얻는다. 서버 관리자는 `PUT /projects/{p}/access/owner`로 소유권을 이전할 수 있다. 새 프로젝트의 팀 전체 기본 역할은 보기 전용이다. 서버 관리자는 모든 프로젝트에 접근한다. 담당자(`manager`)는 프로젝트 삭제와 역할 부여를 포함한 프로젝트 관리를 맡는다. 키 발급·회수, 통보 설정·시험, 보존 정책 변경은 서버 관리자 권한이다. 라벨러(`labeller`)는 사진·라벨과 제안을 편집하고 검사자(`inspector`)는 검사 판정을 검토한다. 보기 전용(`viewer`)은 조회한다.
 
 다음 경로는 모두 `/api/v2/projects/{project_id}` 기준이다.
 
 - `GET /access?preview=assigned`는 현재 mode, users, 변경 시 권한을 잃는 사용자 ID losingAccess, history를 반환한다. `PUT /access`에는 mode와 미리 본 losingAccess를 보내며 대상이 달라지면 409다. `PUT /access/assignment`에는 userId와 role을 보낸다. null은 명시적 역할을 해제한다.
 - `GET /review`는 현재 사용자 역할에 맞는 items와 종류별 counts를 돌려준다. `POST /review/actions`에 item과 action(claim, release)을 보내 맡거나 반납한다. 다른 사람이 맡았으면 409다. `POST /review/flag`에 photoId와 reason을 보내 담당자에게 검토를 요청한다. 담당자는 맡은 항목에 resolve와 note를 보낸다.
+- 검사 사진에 대한 두 사람 확인에는 현재 확정한 사람 판정의 최신 리비전만 포함한다. 되돌리기 전 항목에는 동의하거나 다른 의견을 남길 수 없다. `GET /review`의 `sorting: true`인 두 사람 확인에서 `decision`은 종류명이며 `OK`와 `NG`도 합격·불합격을 뜻하지 않는다.
 - `PUT /review/settings`의 secondCheckPercent(0–100, 기본 0)는 사진·검사 결정에 대한 2인 확인 표본 비율이다. 원결정자는 자신의 표본을 맡을 수 없다. 두 번째 검토자는 맡은 뒤 agree 또는 disagree와 note를 보내며 담당자는 `GET /review/disagreements`에서 결과를 본다.
 
 ### 현장 사진 재학습
 
-- `POST /projects/{p}/field/candidates`는 {decisionId, flagged?}를 받는다. 검사 시 불합격·재검이면서 사람이 판정했거나 사람이 검토 중 표시한 원본이어야 한다. SHA-256이 같은 사진은 기존 photoId를 돌려준다. proposedLabel과 provenance에 원본 실행, 판정, 판정자, 전송자를 담는다. 새 사진은 미확정 상태이며 작업별 기존 라벨·주석 확인 경로를 사용한다.
-- `GET /projects/{p}/field`는 activeModelId, since(학습 시작 Unix 시각), byDecision, byAgreement, confirmed, suggestRetraining, reasons를 제공한다. 활성 모델 학습 후 전송한 후보 중 확인한 사진이 10장 이상이면 재학습을 제안한다.
-- `POST /projects/{p}/field/holdout`에 decisionIds를 보내 사람 판정과 사진 해시를 고정한다. 기존 프로젝트 사진이나 학습 분할 이력과 겹치면 거절한다. 이 평가 원본은 학습 폴더 밖에 보관하며 같은 사진을 다시 가져올 수 없다. 평가셋 고정 후 후보를 학습하고 `POST /projects/{p}/field/compare/{model_id}`로 두 모델의 사진별 예측과 정답 수를 확인한다. 현장 후보를 학습한 모델로 교체하려면 현재 활성 모델과 비교한 뒤 사용자가 기존 활성화 경로를 호출한다.
+- `GET /projects/{p}/decisions?reviewedOnly=true`는 폴더·실시간 검사에서 직접 판정한 사진만 최근 판정부터 돌려준다. 마지막 판정을 되돌린 사진은 제외한다. `GET /projects/{p}/photos?fieldPending=true`는 이름표를 기다리는 제안만 돌려준다. 두 조건은 페이지를 나누기 전에 적용한다. `reviewedOnly=true`인 JSON 응답의 `reservedHoldout`은 사진 해시가 이미 고정한 평가 사진과 일치하는지 알려 준다. `reservedTraining`은 같은 해시의 사진이 프로젝트에 있거나 과거 학습 분할에 포함되었는지 나타낸다. 해시를 확인할 수 없으면 두 값 모두 null이다.
+- `POST /projects/{p}/field/candidates`는 {decisionId, decisionRevision, flagged?}를 받는다. 검사 시 불합격·재검이면서 사람이 판정했거나 사람이 검토 중 표시한 원본이어야 한다. SHA-256이 같은 사진은 기존 photoId를 돌려준다. proposedLabel과 provenance에 원본 실행, 판정, 판정자, 전송자를 담는다. `pendingReview`는 이 제안이 사진의 확인 대기 목록에 있는지 알려 준다. 이미 이름표가 있거나 주석을 확인한 사진은 그대로 두고 제안 이력만 보관한다. 새 사진은 미확정 상태이며 작업별 기존 이름표·주석 확인 경로를 사용한다. 각 제안의 `trial`은 시험 검사인지, `sorting`은 합격·불합격 판정 없이 종류만 분류했는지 나타낸다. 사진 목록에서는 `pendingTrial`, `pendingSorting`으로 읽는다. 예전 제안의 출처를 확인하지 못하면 두 값은 null이다.
+- `GET /projects/{p}/field`는 activeModelId, since(학습 시작 Unix 시각), byDecision, byAgreement, confirmed, suggestRetraining, reasons를 제공한다. 고정한 평가 사진이 있으면 `holdout`에서 고정한 시각 `frozenAt`, 전체 수 `count`, 시험 검사 수 `trial`, 출처나 판정이 불분명한 수 `unverified`, 확인한 판정별 수 `byDecision`을 읽는다. 후보 사진은 같은 사진을 여러 번 전송해도 마지막 제안만 센다. 종류 이름에는 ‘분류 · ’를 붙인다. 재검으로 보류한 사진은 보류 전 모델 판정이 있을 때만 사람의 판정과 비교한다. 시험 검사는 `trial`에 별도로 집계하며 검사 출처를 확인하지 못한 사진은 `unverifiedCount`로만 센다. 운영 모델 학습 후 이름표를 확인한 현장 사진이 10장 이상이면 재학습을 제안한다.
+- 후보로 보낼 때는 `overrideHistory`의 마지막 `revision`을 `decisionRevision`으로, 평가 사진을 고정할 때는 각 `decisionId`와 그 판을 짝지은 `decisionRevisions`로 보낸다. 팀 사용자나 판정 이력이 두 번 이상인 사진은 판을 생략하면 409 `revision_required`, 판이 달라지면 409 `revision_conflict`다. `details.staleDecisionId`를 확인하고 해당 사진을 다시 읽는다. 후보가 바뀌면 검토 중인 사진의 판도 바뀐다.
+- `POST /projects/{p}/field/holdout`에 decisionIds와 decisionRevisions를 보내 사람 판정과 사진 해시를 고정한다. 기존 프로젝트 사진이나 학습 분할 이력과 겹치거나 종류만 분류했거나 처리에 실패한 사진은 거절한다. 목록을 고정할 때 서버가 다시 확인한다. 사용할 수 없는 항목은 사유와 `details.staleDecisionId`로 구분한다. 이 평가 원본은 학습 폴더 밖에 보관하며 같은 사진을 다시 가져올 수 없다. 평가셋 고정 후 후보를 학습하고 `POST /projects/{p}/field/compare/{model_id}`로 두 모델의 사진별 예측과 정답 수를 확인한다. 비교 결과에서 `items[].name`은 고정할 때의 파일 이름이다. `modelVerdicts`는 보류 전 모델 판정, `predictions`는 재검 보류를 반영한 결과다. `facts`는 판정한 불량·양품, 놓친 불량과 그중 보류한 수, 과검출, 재검, 판정 불가와 시험 검사 수를 모델별로 제공한다. 판정 가능한 불량 또는 양품이 없으면 각각 `missed` 또는 `overcalls`는 null이다. 직접 고른 평가 사진이므로 자동 합격 근거에는 포함하지 않는다. 현장 후보를 학습한 모델로 교체하려면 현재 운영 모델과 비교한 뒤 사용자가 기존 지정 경로를 호출한다. 지정 검토와 이력의 `candidateField`에 새 모델의 비교 결과를 남긴다. 고정한 사진에서 놓친 불량이 있으면 지정 사유가 필요하다.
 
 ### 현장 변화 관찰
 
@@ -864,13 +949,13 @@ type HomeProject = {
 
 ### 서버 폴더 등록
 
-관리자는 `GET /api/v2/server/inspection-folders`에서 `{roots:string[],items:RegisteredFolder[]}`를 조회한다. 항목은 `{id,name,input,output,issues}`다. `input`과 `output` 값은 서버 경로 또는 null이다. `issues`의 키는 `input` 또는 `output`이며 사용할 수 없는 이유를 한국어로 나타낸다.
+관리자는 `GET /api/v2/server/inspection-folders`에서 `{roots:string[],items:RegisteredFolder[],orderRevision:string}`를 조회한다. `orderRevision`은 등록 변경 이력과 허용 경로를 반영하며 마지막 쪽이 비어 있어도 제공한다. 경로의 일시적 연결 상태는 이 값에 포함하지 않는다. 관리 화면은 각 쪽의 `orderRevision`이 다르거나 ID가 중복되면 첫 쪽부터 한 번만 다시 읽는다. 다시 불일치하면 부분 목록을 쓰지 않고 관리자에게 다시 읽도록 안내한다. 항목은 `{id,name,input,output,outputName,issues,revision}`이다. `outputName`은 복사 폴더의 표시 이름이다. 관리 화면은 이름 변경과 등록 해제 시 마지막으로 확인한 등록의 `revision`을 `X-Modu-Folder-Revision`으로 보낸다. 다른 곳에서 등록을 변경했으면 409 `folder_changed`를 반환한다. 경로의 일시적인 연결 단절은 등록 변경으로 보지 않는다. `input`과 `output` 값은 서버 경로 또는 null이다. `issues`는 `input`과 `output`의 경로 문제, `name`과 `outputName`의 이름 문제를 한국어로 나타낸다. 한 등록에 문제가 여러 개일 수 있다. 이름은 현재 쪽 밖의 등록과도 대조한다.
 
-- `POST /api/v2/server/inspection-folders`는 `{name,input,output?}`를 받아 201과 등록 항목을 반환한다.
-- `PATCH /api/v2/server/inspection-folders/{id}`는 `{name}`을 받아 같은 ID의 이름을 바꾼다.
+- `POST /api/v2/server/inspection-folders`는 `{name,input,output?,outputName?}`를 받아 201과 등록 항목을 반환한다.
+- `PATCH /api/v2/server/inspection-folders/{id}`는 `{name,outputName?}`을 받아 같은 ID의 이름을 바꾼다.
 - `DELETE /api/v2/server/inspection-folders/{id}`는 등록을 해제하고 204를 반환한다. 실제 폴더와 파일은 유지한다.
-- 실시간 검사가 접수 또는 실행 중이거나 일시 정지 또는 종료 처리 중이면 입력과 복사 출력 모두 이름 변경과 해제가 409 `folder_in_use`로 거절된다. 중복 이름은 409 `folder_name_taken`이다.
-- `MODU_INSPECTION_ROOTS` 아래의 기존 절대경로를 사용한다. 상위 폴더 이동, 심볼릭 링크, 읽을 수 없는 입력, 쓸 수 없는 출력과 서로 포함하는 입력·출력은 422다.
+- 실시간 검사가 접수 또는 실행 중이거나 일시 정지 또는 종료 처리 중이면 입력과 복사 출력 모두 이름 변경과 해제가 409 `folder_in_use`로 거절된다. 등록 이름이 겹치면 409 `folder_name_taken`, 판정별 복사 폴더의 표시 이름이 겹치면 409 `folder_output_name_taken`이다. 복사 이름을 비워 두면 `<등록 이름> · 판정별 복사 폴더`로 대조한다. 한글 결합 방식이나 공백 종류만 다른 이름도 중복으로 본다. 새로 등록하거나 바꾸는 이름에 연속 공백이나 보이지 않는 문자가 있으면 422 `invalid_folder_name`이다. 기존 등록은 자동으로 바꾸지 않는다. 도우미는 구별할 수 없는 이름의 폴더 작업을 승인 대상으로 제시하지 않는다.
+- `MODU_INSPECTION_ROOTS` 아래의 기존 절대경로를 사용한다. 경로 앞뒤에 공백이 있으면 422 `ambiguous_folder_path`다. 실제 이름이 공백으로 끝나면 뒤에 `/`를 붙인다. 경로의 제어 문자, 상위 폴더 이동, 심볼릭 링크, 읽을 수 없는 입력, 쓸 수 없는 출력과 서로 포함하는 입력·출력은 422다.
 - `MODU_INSPECTION_FOLDERS`의 기존 이름은 최초 조회 또는 사용 시 이관한다. 별도 이름으로 등록된 예전 출력은 `input:null`로 유지된다. 이관·추가·이름 변경·해제를 시각, 사용자, 이전 값과 새 값과 함께 설치 데이터의 `inspection-folders.sqlite`에 기록한다.
 - 프로젝트의 기존 `GET /projects/{p}/inspection-folders`는 입력·출력 이름 목록만 반환한다. 검사 요청은 이전과 같이 이름을 보낸다. 같은 등록에 입력·출력이 있으면 감시 요청의 `folder`와 `copyTo`에 그 이름을 둘 다 보낼 수 있다.
 
@@ -889,7 +974,9 @@ type HomeProject = {
 ### 검토 담당자와 두 사람 확인 설정
 
 - `GET /projects/{p}/review`의 항목과 `POST /projects/{p}/review/actions` 결과는 `claimedBy`와 UTC ISO 8601 `claimedAt`을 반환한다. 맡은 사람이 없으면 둘 다 null이다. 기본 목록은 미배정 항목과 본인이 맡은 항목이다. 담당자와 관리자는 `?includeClaimed=true`로 다른 사람이 맡은 항목도 볼 수 있다. 다른 역할의 해당 조회는 403이다.
+- 이 목록에 `summary=true`를 붙이면 종류, 두 사람 확인의 대상(검사·사진), 시험 운영 여부로 묶는다. `items`는 묶음마다 먼저 열 항목을 한 건씩 담는다. 본인이 맡은 항목, 반려된 항목, 나머지 순으로 고르며 같은 순위에서는 원래 순서를 따른다. `group.total`은 해당 묶음 전체 수, `mine`은 본인이 맡은 수, `rejected`와 `firstRejection`은 반려 수와 첫 반려 정보다. 모두 검사에 속한 사진이면 먼저 열 검사의 해당 장수를 `runCount`에 담는다. 요약의 `counts`는 읽을 수 있는 전체 항목을 종류별로 센다. `limit`과 `offset`은 요약에서는 묶음에 적용한다. `kind`로 한 종류만 조회할 수 있다. 요약에 `focus`로 특정 항목 식별자(예를 들어 `line/` 뒤에 결정 번호)를 보내면 볼 수 있는 해당 항목이 아직 대기 중일 때만 그 묶음의 대표로 받는다. 응답의 `id`가 요청한 값과 다르면 해당 사진을 판정하면 안 된다. 담당자와 관리자의 `claimedOnly=true`는 다른 사람이 맡은 항목을 포함해 배정된 항목만 조회하며 다른 역할은 403이다.
 - 담당자와 관리자는 `{item,action:"takeover",note?}`로 다른 사람의 유효한 배정을 자신의 이름으로 바꾼다. 프로젝트 접근 이력에 `review_takeover`, 변경자, 항목, 이전 담당자와 배정 시각, 메모를 기록한다. 다른 역할은 403, 유효한 다른 담당자가 없으면 409다.
+- 넘겨받기와 해제에는 목록의 `claimedBy`와 `claimedAt`을 그대로 넣은 `expectedClaim` 객체를 함께 보낸다. 라인 재검의 확정과 되돌리기도 같은 객체를 받는다. 본인 배정만 확인할 때는 `expectedClaim`에 문자열 `mine`을 보낸다. 시각이나 사람이 다르거나 배정이 끝났으면 409 `review_claim_changed`다. 이전 클라이언트가 이 필드를 생략하면 기존 권한과 배정 검사는 그대로 적용되지만 과거 배정과의 비교는 하지 않는다.
 - 배정은 맡은 시각부터 30분 후 자동 해제된 것으로 처리한다. 동일한 사람이 `claim`을 반복해도 시각은 연장되지 않는다. 이전 버전에 기록된 시각 없는 배정은 만료된 것으로 처리한다. 목록과 사진·검사 변경 권한에 같은 규칙을 적용한다.
 - 담당자와 관리자의 `GET /projects/{p}/review/settings`와 `PUT`은 현재 `{secondCheckPercent}`를 반환한다. 초기값은 0이다.
 
@@ -897,6 +984,7 @@ type HomeProject = {
 
 - `GET /capabilities` returns `{sampleProject: boolean}`. The server advertises the sample when the bundled photographs and a configured GetiTune executable are present.
 - `POST /sample-project` takes no body and returns the regular project response. It creates or returns the caller’s private classification project named **샘플 · 부품 외관 분류**. The caller is the project manager. A repeat request returns the same project, including after renaming. Use the ordinary project deletion route to remove it. The next request can create a fresh project.
+- `POST /projects` and `POST /sample-project` answer 403 `project_creation_not_allowed` on a team server when every project the caller can see (sample projects aside) gives them only the inspector, labeller or viewer role. Administrators, the process token, a single-user install, and a member who sees no project yet are not limited (`docs/rebuild/auth.md`, 프로젝트 만들기).
 - The bundle contains 12 OK and 12 NG generated PNGs. Regenerate it with `python scripts/generate_sample_project.py`. The project starts without a model. Use the ordinary fast training route when the operator presses **학습 시작**. On the development server, the default GetiTune CPU training request reached a saved model in 34.98 seconds.
 
 ### 스마트 라벨링 엔진 오류
@@ -923,8 +1011,8 @@ type HomeProject = {
 
 | 항목 | 계약과 화면 처리 |
 |---|---|
-| 시작 화면 요약 | `GET /home`의 기존 `reviewRunId`에 대응하는 `reviewRun`을 `latestRun`과 같은 모양으로 준다. 프로젝트 `task`와 `coverUrl`도 제공한다. |
-| 감시 폴더 변경 이력 | 등록 해제 감사는 운영 기록에 남는다. 설치 경로와 이전 등록 정보를 일반 프로젝트 응답에 넣으면 접근 범위가 달라진다. 등록 화면에서는 현재 폴더 목록을 다시 읽고, 과거 기록이 필요한 경우 설치 관리자가 운영 기록에서 확인한다. |
+| 시작 화면 요약 | `GET /home`의 기존 `reviewRunId`에 대응하는 `reviewRun`을 `latestRun`과 같은 모양으로 준다. 두 검사의 `reviewCount`는 각각 해당 검사에서 확인할 사진 수다. 프로젝트 전체에서 확인할 사진 수는 `awaitingReviewCount`로 구별한다. 프로젝트 `task`와 `coverUrl`도 제공한다. |
+| 서버 폴더 변경 이력 | 등록 해제 감사는 운영 기록에 남는다. 설치 경로와 이전 등록 정보를 일반 프로젝트 응답에 넣으면 접근 범위가 달라진다. 등록 화면에서는 현재 폴더 목록을 다시 읽고, 과거 기록이 필요한 경우 설치 관리자가 운영 기록에서 확인한다. |
 | 변화 감지 | `passReviewed`는 해당 날짜의 사람이 확인한 모델 합격 수다. 기간 전체 합격 → 불합격률은 `sum(passToFail) / sum(passReviewed)`이며 분모가 0이면 값이 없다. 날짜와 경보는 서버의 UTC 하루를 사용한다. 조회 시각대를 바꾸면 경보와 다른 기간을 가리킬 수 있어 현재 계약에서는 날짜의 UTC 기준을 표시한다. 전체 번복률은 관측값으로 보여 주고 별도 허용선은 표시하지 않는다. |
 | 현장 학습·두 사람 확인 | `byDecisionAgreement`는 판정마다 `agree, disagree, unknown`을 센다. 기존 두 주변합도 유지한다. 새 이의 제기의 사진·검사 참조와 첫 판단은 해당 행의 `photoId, run, decision`에서 읽고, 두 번째 검토자의 `action, note`는 의견으로 표시한다. 이전 이력은 참조가 없을 수 있다. 두 사람 확인 비율과 다른 사람의 맡음 상태는 기존 `/review/settings`와 관리자·담당자용 `includeClaimed`를 사용한다. |
 | 사진 목록·편집 | 분류의 `originalUrl, width, height`를 기존 사진 행에 포함한다. 분류 이름표는 `label`, 이동은 `POST /photos/move` 계약을 쓴다. 선택 항목의 마스크는 현재 전체 PNG로 교체할 수 있고, OCR 영역은 `/ocr/region-draft`를 쓴다. 검출의 확인 여부와 위치 기반 쪽은 안정적인 서버 순서와 필터 추가가 필요하다. 현재는 커서로 이어 받고 확인 여부는 불러온 행에서 표시한다. 사전 박스는 사진별 최신 배치를 기준으로 검토하며 전체 제안의 정확한 미처리 집계를 표시하지 않는다. |
@@ -933,9 +1021,23 @@ type HomeProject = {
 | 도우미 승인 사진 이름 | 승인 카드의 ID는 실행 대상으로 검증된 값이다. 파일 이름은 브라우저가 프로젝트 사진 목록에서 가져온다. 공급자용 기록에 파일 이름을 추가하지 않는다. 삭제 후에는 남은 승인 ID로 이력을 표시한다. |
 | 교환·복원 | 프로젝트 전체 마스크 PNG ZIP은 픽셀을 보존하는 기존 COCO RLE 내보내기를 사용한다. 복원 영향 확인은 위의 동기 감사 계약을 따른다. |
 
+### 자동 합격 예외를 허용할 때 확인한 기준
+
+`GET /projects/{project_id}/operations-status`의 `passCriterion`에서 `regionRevision`과 `ruleRevision`을 읽습니다. `PUT /projects/{project_id}/pass-criterion`에서 예외를 허용하거나 최소 불량 사진 수를 낮출 때 확인한 두 값을 각각 `expectedRegionRevision`, `expectedRuleRevision`으로 보냅니다. 항목을 생략하면 판 0을 확인한 것으로 처리합니다. 이전 판을 보낸 경우 HTTP 409와 `region_changed` 또는 `policy_changed`를 반환합니다. 현재 운영 모델과 변경 사유를 확인하는 절차도 유지합니다. 예외 해제와 최솟값 상향에는 위의 두 판 번호가 필요하지 않습니다.
+
+화면에서 확인한 조건을 변경 요청과 연결하려면 `passCriterion.approvalRevision`을 따옴표까지 그대로 `If-Match` 헤더로 보내십시오. 서버는 저장 전에 운영 모델의 지정 이력과 현재 판정 기준, 최솟값, 저장 평가, 예외 결정을 다시 확인합니다. 조건을 바꿨다가 되돌린 경우도 구분합니다. 예외를 허용하거나 최솟값을 내릴 때는 프로젝트 상세의 `validationPolicy.releaseRevision`이 있으면 본문의 `expectedReleaseRevision`으로 함께 보내십시오. 현장 확인 수와 목표도 대조합니다. 조건이 다르면 변경을 기록하지 않고 HTTP 409와 `criterion_changed`를 반환합니다. 최신 상태를 확인하고 다시 입력하십시오.
+
+기존 연동에서 두 값을 모두 생략하면 최소 불량 사진 수 변경과 예외 변경을 각각의 요청으로 처리합니다. 웹 화면처럼 최솟값 변경 시 예외도 해제하려면 같은 요청에 `allowException: false`를 넣으십시오. `GET /projects/{project_id}/designations`의 `passCriterionHistory`에는 새 예외를 허용할 때 기록한 `approvalBasis`가 포함됩니다. 판정 기준값이나 현장 집계를 알 수 없는 항목은 현재 값으로 대체하지 마십시오. 업데이트하면서 만료한 예외는 `origin`이 `upgrade`입니다.
+
+양품과 불량을 구분하는 분류·이상 영역에서는 `allowException: true`가 저장 평가뿐 아니라 현장 불량 수 부족에 따른 보류도 해제할 수 있습니다. 자동 합격 중지와 재개 전 확인 조건은 유지합니다. 연동 화면은 담당자에게 현재 판정 기준·두 근거와 위험을 모두 제시하고 명시적으로 허용했을 때만 요청하십시오. 최솟값과 예외 상태가 그대로인 해제 요청은 이미 기록된 해제 이력을 늘리지 않습니다. 두 값 중 하나만 변경하면 실제 변경만 이력에 남깁니다. 사유를 다시 확인하고 허용한 기록은 별도로 남깁니다.
+
+검출과 영역 분할에서 `pass-criterion`의 `allowException`은 저장 평가 조건에만 적용합니다. 이력의 새 허용 항목은 `scope`가 `stored_evaluation`입니다. `passCriterion.rule`이 `manager_exception`이어도 현장 확인 조건을 충족하기 전에는 합격 후보를 재검합니다. 이전에 접수한 검사의 남은 사진도 같은 규칙을 적용합니다.
+
+판정 기준, 자동 합격 목표 또는 양품만으로 학습한 모델의 시작 조건을 바꾸거나 첫날 기준 맞춤을 적용·복원하면 같은 저장 단계에서 판을 올리고 예외를 해제합니다. 기준을 예전 값으로 바꾸어도 이전 판의 예외가 다시 적용되지 않습니다. 검사 중 기준이 바뀌면 이미 접수한 사진은 자동 합격시키지 않습니다. 라인 요청의 이전 합격을 같은 키로 다시 요청하면 HTTP 409와 `pass_rule_changed`를 반환합니다. 새 기준을 확인한 뒤 새 요청 키로 사진을 보내십시오.
+
 ### 모델별 자동 합격 근거와 재검 순서
 
-분류·이상 영역의 `GET /projects/{project_id}/models/{model_id}/results`는 요청한 모델의 `operatingEvidence`에 현재 프로젝트 목표를 적용한다. 화면은 `modelId`, `status`(held/open/no_evidence), `reason`, `missRateTarget`, `independentDefects`, `independentMisses`, `caught`, `missRateUpper95`, `additionalZeroMissDefectsNeeded`를 사용한다. `threshold`, `targetReviewShare`, `onlyGoodCalibration`, `autoOkOverride`, `validationReviewRanking`은 해당 정책에 기록된 경우 제공한다. 이전 모델에 근거가 없으면 상태는 `no_evidence`이며 검증 수치를 추정하지 않는다. 동결된 학습 평가와 현재 운영 근거를 별도로 반환한다.
+분류·이상 영역의 `GET /projects/{project_id}/models/{model_id}/results`는 요청한 모델의 `operatingEvidence`에 현재 프로젝트 목표를 적용한다. 화면은 `modelId`, `status`(held/open/no_evidence/manager_release/unverified_pass), `reason`, `missRateTarget`, `independentDefects`, `independentMisses`, `caught`, `missRateUpper95`, `additionalZeroMissDefectsNeeded`를 사용한다. `threshold`, `targetReviewShare`, `onlyGoodCalibration`, `autoOkOverride`, `validationReviewRanking`은 해당 정책에 기록된 경우 제공한다. 이전 모델에 근거가 없으면 상태는 `no_evidence`이며 검증 수치를 추정하지 않는다. 동결된 학습 평가와 현재 운영 근거를 별도로 반환한다.
 
 검사 사진의 `GET /projects/{project_id}/inspections/{jid}/rows`와 기존 `/photos`는 `order=defect`에서 점수가 없는 사진을 먼저 반환한 후 `defectScore` 내림차순, 사진 번호 오름차순으로 반환한다. 다음 요청은 같은 필터와 정렬에서 `after=nextCursor`를 사용한다. 기본 정렬은 사진 번호순이다. 분류의 양품 예측은 1에서 확신도를 빼고 불량 예측은 확신도를 쓴다. 이상 영역은 이상 점수를 쓴다. 처리 오류와 적용할 수 없는 작업의 점수는 null이다.
 
@@ -947,7 +1049,7 @@ type HomeProject = {
 
 모델 결과의 `operatingEvidence`는 `validationDefects, validationMisses`와 `fieldEvidence`의 `caught, missed, confirmedGood, approximateUnits`를 별도로 제공한다. 화면은 결합 상한 `missRateUpper95`, 추가 필요량 `additionalZeroMissDefectsNeeded`, 검증 여부 `verified`, 보류 재개 사유 `closedAgainReason`을 함께 표시한다. 표본 영역은 `auditBundles, auditCaught, auditMissed, auditGood, auditPending, auditUpper95`를 사용한다. 상한에 실제 반영된 적중은 `auditEligibleCaught`로 읽는다. `unsampledConfirmations, unsampledGood, unsampledDefects`는 개방 이후 표본 외 확인 수와 양품·불량 내역, `lastChange`는 마지막 확인 변경 시각이다. 홈의 지정 모델은 `automaticPassHeld`와 `latestFieldNotice`를 제공한다. 양품만 보정한 모델의 `status=open, verified=false`는 ‘불량 미검증 · 합격 허용’으로 표시한다.
 
-프로젝트의 `GET /review/field-settings`에서 표본 비율 하한 `fieldAuditPercent`와 시작 설정 `goodOnlyStartingMode`를 읽고 담당자가 같은 경로에 PUT한다. 값은 `pass_while_unverified` 또는 `hold_until_verified`다. 검사 요청에서 같은 부품 사진에 같은 `bundleId`를 보낸다. 라인·업로드는 쿼리, 폴더 검사는 본문에 넣는다. 라인 검토 대기열의 `kind=line`은 `originalUrl`로 사진을 열고 `PUT /line-decisions/{id}/confirmation`에 `revision`과 `verdict`(OK, NG 또는 되돌림 null)를 전달한다. 이미 변경된 판정은 409다. 결정 원장의 `fieldAssignment`는 당시 합격 여부, 묶음, 표본 시드와 검토 경로를 보존한다. 웹훅의 `field_pass_miss`는 개방 유지 시에도 전달된다. [계산 예와 표본 한계](field-evidence.md)
+프로젝트의 `GET /review/field-settings`에서 표본 비율 하한 `fieldAuditPercent`와 시작 설정 `goodOnlyStartingMode`를 읽고 담당자가 같은 경로에 PUT한다. 저장된 값이 없으면 `hold_until_verified`를 적용한다. 담당자가 `pass_while_unverified`를 명시적으로 선택하면 변경 이력을 남긴다. 라인 요청에서는 같은 부품 사진마다 동일한 `partId` 쿼리를 보낸다. 생략하면 `approximatePart=true`이며 요청 키는 부품 번호로 쓰지 않는다. 업로드와 폴더 요청에서는 같은 부품 사진에 같은 `bundleId`를 보낸다. 라인·업로드는 쿼리, 폴더 검사는 본문에 넣는다. 라인 검토 대기열의 `kind=line`은 `id`로 결정 번호를, `at`으로 접수 시각을 알려 준다. 부품 번호를 받은 경우에는 `partId`도 함께 준다. `originalUrl`로 사진을 열고 `PUT /line-decisions/{id}/confirmation`에 `revision`과 `verdict`(OK, NG 또는 되돌림 null)를 전달한다. 이미 변경된 판정은 409다. 결정 원장의 `fieldAssignment`는 당시 합격 여부, 묶음, 표본 시드와 검토 경로를 보존한다. 웹훅의 `field_pass_miss`는 개방 유지 시에도 전달된다. [계산 예와 표본 한계](field-evidence.md)
 
 홈의 `latestFieldNotice`와 웹훅은 현장 판정으로 자동 합격이 처음 열리거나 다시 열릴 때 `field_gate_opened`를 보낸다. 보류 전환은 `field_gate_closed`, 확인된 미검은 `field_pass_miss`다. 미검으로 보류된 경우에는 미검 알림의 `gate.reviewAllNormal`이 true다. `previousGate`와 `gate`는 변경 전후의 판단이다. 검사 사진은 `runId`와 문자열 `rowId`로 열고, 라인 결정은 `lineDecisionId`로 참조한다. 저장된 라인 사진은 `GET /projects/{project_id}/line-decisions/{lineDecisionId}/photo`에서 연다. `goodOnlyUnverified`는 알림 직전에 양품만 보정한 모델이 미검증 합격을 허용했음을 나타낸다. 첫 미검은 `goodOnlyFirstMiss`가 true다. 이 필드들이 추가되기 전에 저장된 알림은 값이 null일 수 있다.
 
@@ -956,3 +1058,17 @@ type HomeProject = {
 `GET /models` 각 항목과 `GET /models/{model_id}/results`는 검출·분할 모델에 저장된 `pretrainedWeights: {used, reason}`을 제공한다. 사전학습 사용 시 `reason`은 null이다. 승인 파일 부재는 `file_missing`, 파일 검증 실패는 `hash_mismatch`, 설정 또는 레시피에서 외부 가중치를 사용하지 않으면 `disabled`다. 사용 여부만 기록된 이전 모델은 사유가 null이며, 사용 여부도 알 수 없으면 객체가 없거나 null이다. 이후 서버의 가중치 캐시를 바꾸어도 완료 모델의 기록은 바뀌지 않는다. 분할 결과의 `trainingOptions`에도 저장된 학습 설정이 있다.
 
 `validationRecall.photo`와 `validationRecall.object`는 각각 `{hit, total, rate}`를 제공한다. `photo`는 검증 불량 사진 중 정답 위치를 한 개 이상 찾은 비율이다. `object`는 검증의 전체 정답 박스 또는 영역 중 찾은 비율이다. 검출은 평가기와 같은 클래스, IoU 0.5 이상, 평가 확신도 문턱을 사용한다. 분할은 같은 클래스의 연결 영역을 IoU 0.1 이상으로 일대일 매칭한다. 분모가 0이면 `rate`는 null이다. 검출의 예전 평가에 사진 적중 수가 없으면 `photo`는 null이다. 패치 모델은 별도 평가 계약을 사용한다. 검출에서 박스 상한에 걸린 평가의 완전성은 기존 `countsComplete`를 확인한다.
+
+현장 설정의 `fieldPendingHours`는 1~168시간, 기본 24시간이다. 부분 호환을 위해 이 필드를 생략한 PUT은 기존 기한을 유지한다. 확인 기한이 지난 표본은 `overdue_audit`, 입력 출처 미확인은 `unverifiable_inputs`로 보류한다. 현장 개방에 쓰는 `independentDefects`는 동결 이후 확인한 불량만 센다. `registeredUnits`와 `verifiedOpenedUnits`는 이 프로젝트의 등록 단위 수와 검증으로 한 번이라도 열린 단위 수다. 운영 근거 `status=open`은 통계적 개방이며 담당자 예외는 `manager_release` 또는 `unverified_pass`다. 목표 강화 후 프로젝트 상세의 담당자용 `passesBeforeTightening`은 이전 자동 합격 결정 번호를 담는다.
+
+홈의 `passAuthority`는 `verified`, `manager_release`, `unverified_pass`로 허용 근거를 구분한다. 관리자 홈의 `latestFieldNotice.type`이 `overdue_audit`면 기한을 넘긴 표본을 확인해야 하며, `good_only_default_held`는 저장된 시작 설정이 없는 프로젝트에서 새 기본값을 적용한다는 안내다. 라인 결정과 검사 원장의 `fieldAssignment`에도 당시 허용 근거와 서버가 정한 표본 기한(유닉스 초)을 보존한다.
+
+### 검사 실행 가속
+
+모델별 경로 `/projects/{project_id}/models/{model_id}/acceleration` 아래에 둔다. `GET`은 지원 여부(`supported`, `unsupportedReason`=`unsupported_task`·`no_onnx_graph`), 평가 사진 수와 분할(`evaluationPhotos`, `split`=`test`·`val`), 기준 실행과 장치(`referenceRuntime`=`cpu`·`cuda`, `referenceDevice`), 실행 방식별 설치 상태(`runtimes[].available`, `reason`=`not_installed`·`no_inspection_gpu`), 적용 기록(`applied.runtime, checkId, appliedAt, appliedBy, active, problem`), 서버 시작 뒤 실행 방식별 판정 수(`usage`), 마지막 기준 실행 전환(`lastFallback.at, reason`), 진행 중인 확인(`running`), 최근 확인 10건(`checks`)과 적용 이력(`events`)을 돌려준다. 읽기 권한이면 볼 수 있다.
+
+`POST /checks` `{runtime: "tensorrt"|"openvino"}`는 운영 권한으로 동등성 확인을 시작하고 202와 보고서를 돌려준다. 서버 전체에서 하나만 돌며, 진행 중이면 409 `acceleration_check_busy`다. 보고서 `GET /checks/{id}`의 `state`는 `running, passed, refused, failed, cancelled`다. `counts`는 `compared, same, stricter, lenient, modelLenient, labelChanged, regionCountChanged, acceleratedFailed, scoreShiftExceeded`, `maxPassShift`는 합격 쪽으로 움직인 가장 큰 불량 점수 차이, `tolerance`는 0.001이다. 허용 오차는 `tolerance × max(1, |기준 점수|, |기준값|)`로 적용한다. 거절 사유 `reasons`는 `lenient_verdict`(모델만으로 합격이 된 사진 포함), `score_shift, accelerated_failed, runtime_not_used, photos_unavailable`(읽은 평가 사진 90% 미만), `no_evaluation_photos` 또는 설치·초기화 코드(`not_installed, no_inspection_gpu, initialisation_failed`)다. 엄격해진 판정, 이름표·영역 수 변화는 보고만 한다. `examples`는 사진별 기준·가속 판정과 불량 점수(최대 30건), `reference`·`accelerated`는 한 장 처리 중앙값·95번째 백분위·추론 평균·첫 사진 준비 시간(ms), `speedup`은 중앙값 배수다. `current`는 확인 뒤 모델 파일, 실행 프로그램 버전, 장치, 판정 기준이 그대로인지 나타낸다. `POST /checks/{id}/cancel`로 멈춘다.
+
+`PUT` `{runtime, checkId}`는 관리 권한으로 통과한 확인을 적용한다. 통과하지 않은 확인은 409 `check_not_passed`, 확인 뒤 조건이 바뀌었으면 409 `check_outdated`다. 적용 기록은 모델 폴더의 `acceleration.json`에 그래프 파일 SHA-256, 실행 프로그램 버전, 장치, 판정 기준 요약을 묶어 남긴다. 검사 세션은 사진마다(최대 1초 간격) 기록을 다시 확인하고, 하나라도 다르거나 가속 실행이 실패하면 그 사진을 기준 실행으로 판정한다(`lastFallback.reason` = `model_files_changed, runtime_version_changed, device_changed, criterion_changed, run_failed` 등). `PUT {runtime: null}`은 기록을 지우고 기준 실행으로 돌아간다. 적용 기록은 판정 증거의 실행 지문(`runtime_identity`)에 포함된다.
+
+모델 패키지의 `metadata.json`에는 `acceleration: {serverRuntime, serverCheck, localCheckRequired: true, tolerance}`가 들어간다. 패키지의 `predict.py --check <runtime> <폴더>`는 같은 규칙(사진 10장 이상, 완화 0장, 합격 쪽 점수 이동 허용 오차 이하, 기준 실행과 가속 실행의 처리 실패 각 0장)으로 받은 컴퓨터에서 비교하고 통과하면 `runtime-check.json`에 그래프·metadata SHA-256, ONNX Runtime 버전과 실행 제공자, 장치 종류를 기록한다. `--runtime <runtime>`은 이 기록이 일치할 때만 가속 실행을 쓰며 결과에 `runtime`, 대체했으면 `runtimeFallback`(`not_installed, not_checked, check_outdated, run_failed, unsupported_task`)을 붙인다.

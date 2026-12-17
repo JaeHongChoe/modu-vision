@@ -53,9 +53,13 @@ def test_review_undo_is_audited_and_stale_saves_fail(server, monkeypatch):
     assert summary["uploadedCount"] == 2 and summary["counts"] == {"REVIEW": 2}
     token = summary["policyRevision"]
     first, second = api.get(run + "/photos").json()["items"]
-    thumb = api.get(first["thumbnailUrl"].replace("256", "32"))
+    # A generated project or inspection ID can contain the same digits as the size.
+    image = run + "/photos/1/image"
+    assert first["thumbnailUrl"] == image + "?size=256"
+    assert first["previewUrl"] == image + "?size=2048"
+    thumb = api.get(image, params={"size": 32})
     assert Image.open(io.BytesIO(thumb.content)).size == (32, 32)
-    assert api.get(first["previewUrl"].replace("2048", "3000")).status_code == 422
+    assert api.get(image, params={"size": 3000}).status_code == 422
     assert api.get(second["previewUrl"]).json()["code"] == "unreadable"
     path = run + "/photos/1/decision"
     payload = dict(decision="OK", policyRevision=token, revision=0)
@@ -118,6 +122,86 @@ def test_anomaly_roles_and_stale_project_policy(server):
     assert stale.status_code == 409 and stale.json()["code"] == "policy_changed"
 
 
+def test_first_folder_import_keeps_the_normal_role_revision(server):
+    from backend.tests.test_api_v2 import imported
+
+    _, api = server
+    created = api.post("/api/v2/projects", json={"name": "처음 여는 분류", "task": "classification", "variant": "goodbad"})
+    created.raise_for_status()
+    project = created.json()["id"]
+    path = "/api/v2/projects/" + project
+    original = api.get(path).headers["etag"]
+    imported(api, project, labels=("양품", "불량"), per_label=10)
+    assert api.get(path).headers["etag"] == original
+    saved = api.patch(path, json={"normalLabel": "양품"}, headers={"If-Match": original})
+    saved.raise_for_status()
+    assert saved.json()["normalLabel"] == "양품"
+    written = saved.headers["etag"]
+    assert written != original and api.get(path).headers["etag"] == written
+    stale = api.patch(path, json={"normalLabel": "불량"}, headers={"If-Match": original})
+    assert (stale.status_code, stale.json()["code"]) == (409, "policy_changed")
+    assert api.get(path).json()["normalLabel"] == "양품"
+    cleared = api.patch(path, json={"normalLabel": None}, headers={"If-Match": written})
+    cleared.raise_for_status()
+    assert cleared.headers["etag"] != written
+    assert cleared.json()["normalLabel"] is None and cleared.json()["normalLabelCleared"]
+    assert api.get(path).json()["normalLabelCleared"]
+    assert api.patch(path, json={"normalLabel": "양품"}, headers={"If-Match": original}).status_code == 409
+    assert not api.patch(path, json={"normalLabel": "불량"}).json().get("normalLabelCleared")
+
+
+def test_legacy_name_roles_are_visible_until_the_operator_chooses_explicit_sorting(server):
+    from backend.tests.test_api_v2 import imported
+
+    _, api = server
+    project = create(api, name="이전 분류 기준")
+    path = "/api/v2/projects/" + project
+    assert api.get(path).json()["legacyNormalLabels"] == []
+    api.post(path + "/labels", json={"name": "정상"}).raise_for_status()
+    imported(api, project, labels=("양품", "good", "good-ng", "불량"), per_label=3)
+    roles = api.get(path)
+    assert roles.json()["normalLabel"] is None and not roles.json()["normalLabelCleared"]
+    assert roles.json()["legacyNormalLabels"] == ["good", "양품"]
+    summary, = [p for p in api.get("/api/v2/projects").json()["items"] if p["id"] == project]
+    assert summary["legacyNormalLabels"] == roles.json()["legacyNormalLabels"]
+    api.patch(path, json={"variant": "goodbad"}).raise_for_status()
+    assert api.get(path).json()["legacyNormalLabels"] == roles.json()["legacyNormalLabels"]
+    cleared = api.patch(path, json={"normalLabel": None}, headers={"If-Match": roles.headers["etag"]})
+    cleared.raise_for_status()
+    assert cleared.json().get("legacyNormalLabels") is None
+    assert cleared.json()["normalLabelCleared"] and api.get(path).json().get("legacyNormalLabels") is None
+    explicit = api.patch(path, json={"normalLabel": "불량"})
+    assert explicit.json()["normalLabel"] == "불량" and explicit.json().get("legacyNormalLabels") is None
+    for variant in ("goodbad", "kinds"):
+        modern = api.post("/api/v2/projects", json={"name": "현재 분류 " + variant, "variant": variant})
+        assert modern.json().get("legacyNormalLabels") is None
+
+
+def test_explicit_sorting_is_distinct_from_an_unconfigured_normal_label(server):
+    _, api = server
+    for at_creation in (False, True):
+        body = {"name": "첫 기준 " + str(int(at_creation)), "task": "classification", "variant": "goodbad"}
+        if at_creation:
+            body["normalLabel"] = None
+        created = api.post("/api/v2/projects", json=body)
+        created.raise_for_status()
+        path = "/api/v2/projects/" + created.json()["id"]
+        if not at_creation:
+            assert not created.json().get("normalLabelCleared")
+            original = api.get(path).headers["etag"]
+            api.patch(path, json={"normalLabel": None}).raise_for_status()
+            assert api.get(path).headers["etag"] != original
+        assert api.get(path).json()["normalLabelCleared"]
+
+
+def test_normal_aliases_and_role_revisions_still_guard_project_changes():
+    role = dict(normal_label="양품", explicit_roles=True, jobs={})
+    initial = routes._policy_revision(role)
+    assert routes._policy_revision(dict(role, normal_aliases=[])) == initial
+    assert routes._policy_revision(dict(role, normal_aliases=["정상"])) != initial
+    assert routes._policy_revision(dict(role, normalRevision=1)) != initial
+
+
 def test_training_preview_and_estimate_never_submit(server, monkeypatch):
     _, api = server
     project = create(api)
@@ -138,3 +222,18 @@ def test_training_preview_and_estimate_never_submit(server, monkeypatch):
     assert model["displayName"] == "분류 경량형"
     assert model["defaults"]["batchSize"] == 16 and model["defaults"]["inputSize"] == 224
     assert api.patch(base + "/models/job_other", json={"name": "Other"}).status_code == 404
+
+
+def test_spatial_project_settings_show_the_saved_miss_rate_before_training(server):
+    _, api = server
+    for task in ("detection", "segmentation"):
+        key = create(api, "표면 검사", task)
+        path = "/api/v2/projects/" + key
+        initial = api.get(path)
+        assert initial.json()["missRateTarget"] == .05
+        updated = api.patch(path, headers={"If-Match": initial.headers["etag"]}, json={"missRateTarget": .01})
+        assert updated.status_code == 200 and updated.json()["missRateTarget"] == .01
+        assert api.get(path).json()["missRateTarget"] == .01
+        entry = next(row for row in api.get("/api/v2/projects").json()["items"] if row["id"] == key)
+        assert entry["missRateTarget"] == .01
+        assert "targetReviewShare" not in entry

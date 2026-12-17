@@ -1,6 +1,8 @@
 """Read attributable image/label/data/model/flow/inspection evidence together."""
 from __future__ import annotations
 
+from backend.contracts.josa import particle
+
 import hashlib
 import json
 import sqlite3
@@ -41,7 +43,7 @@ def data_changes(request: Request, job_id: str):
     root = Path(project['project_dir']).resolve()
     meta_path = Path(project['models_dir']) / job_id / 'model_meta.json'
     if not meta_path.is_file() or not _owned(root, meta_path):
-        raise HTTPException(404, f'이 프로젝트에 모델 {job_id}이(가) 없습니다.')
+        raise HTTPException(404, f'이 프로젝트에 모델 {job_id}{particle(job_id, "이/가")} 없습니다.')
     meta = _json(meta_path) or {}
     training = meta.get('training_provenance') if isinstance(meta.get('training_provenance'), dict) else None
     annotation = set_request_annotation_root(Path(project['annotations_dir']))

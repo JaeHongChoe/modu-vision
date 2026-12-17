@@ -27,12 +27,17 @@ def runtime_identity(root):
     sources = [Path(engine.__file__).parent / (name + ".py") for name in modules]
     sources.extend(Path(__file__).with_name(name + ".py") for name in ["routes", "segmentation", "verdict", "anomaly"])
     models = sorted(p for p in root.glob("**/*") if p.suffix in {".onnx", ".bin", ".xml", ".pt", ".pth", ".ckpt"}
-                    or p.name in {"model_meta.json", "patchcore-input.json"})
+                    or p.name in {"model_meta.json", "patchcore-input.json", "acceleration.json"})
     if not any(path.suffix != ".json" for path in models) or any(path.is_symlink() for path in models):
         return None
     for path in models + sources:
         with path.open("rb") as stream:
             files[str(path.relative_to(root)) if path in models else path.name] = hashlib.file_digest(stream, "sha256").hexdigest()
+    if "acceleration.json" in files:
+        # The same applied file may have been suspended by a later refusal or an interrupted recheck.
+        from backend.engine import inspection_session
+        applied = inspection_session.read_record(root)
+        files["accelerationState"] = inspection_session.record_problem(root, applied) or "active"
     versions = {}
     for name in ("onnxruntime", "onnxruntime-gpu", "numpy", "pillow", "torch", "openvino"):
         try:
@@ -51,51 +56,121 @@ def evidence(data, spec, result, runtime):
     keys = [digest([context, region]) for region in regions]
     fields = {k: v for k, v in result.items() if k not in {"name", "processingMs", "heatmapOverlay"}
               and not k.endswith("Url")}
-    return dict(pixels=pixels, fingerprint=digest([context, fields]) if runtime else None,
+    return dict(trial=bool(spec.get("trial")), pixels=pixels, fingerprint=digest([context, fields]) if runtime else None,
                 regions=[dict(evidenceHash=k, decision=None, sourceRun=None) for k in keys],
                 sourceRun=None, needsReview=False, blockOnUndo=False)
 
 
-def inherit(current, previous, jid):
+def _origin(prior, jid, region=None):
+    """Keep the photo number from the run that made the decision, never from a later copy."""
+    source = prior if region is None else region
+    copied = source.get("sourceRun")
+    origin = dict(sourceRun=copied or jid)
+    photo_id = source.get("sourcePhotoId") if copied else prior.get("photoId")
+    if type(photo_id) is int and photo_id > 0:
+        origin["sourcePhotoId"] = photo_id
+    if region is None:
+        sorting = source.get("sourceSorting") if copied else prior.get("sorting")
+        if type(sorting) is bool:
+            origin["sourceSorting"] = sorting
+    return origin
+
+
+def deleted_source(archives, source_run, regions):
+    """A copied photo or region can still name the original, now deleted, inspection."""
+    return bool(archives and (
+        archives.get(source_run, {}).get("deletedAt")
+        or any(archives.get(region.get("sourceRun"), {}).get("deletedAt") for region in regions)
+    ))
+
+
+def inherit(current, previous, jid, *, archives=None):
     """Project one previous decision snapshot onto new, immutable evidence."""
     prior, decision = previous
-    usable = current["fingerprint"] and prior["fingerprint"]
+    if archives and (archives.get(jid, {}).get("deletedAt")
+                     or deleted_source(archives, prior.get("sourceRun"), prior["regions"])):
+        current.update(needsReview=True, blockOnUndo=True)
+        return None
+    same_use = bool(current.get("trial")) == bool(prior.get("trial"))
+    usable = same_use and current["fingerprint"] and prior["fingerprint"]
     exact = usable and current["fingerprint"] == prior["fingerprint"]
     current["needsReview"] = bool(prior["needsReview"] or (decision == "NG" and not exact))
     remaining = {r["evidenceHash"]: r for r in prior["regions"] if r["decision"]}
     for region in current["regions"]:
         old = remaining.pop(region["evidenceHash"], None) if usable else None
         if old:
-            region.update(decision=old["decision"], sourceRun=old["sourceRun"] or jid)
-    if any(r["decision"] == "confirm" for r in remaining.values()):
+            region.update(decision=old["decision"], **_origin(prior, jid, old))
+    confirmed = [r for r in remaining.values() if r["decision"] == "confirm"]
+    if confirmed:
         current["needsReview"] = True
     current["blockOnUndo"] = current["needsReview"]
+    if current["needsReview"]:
+        # Name the earlier human verdict that could not be carried, so the screen can say what it was.
+        if decision:
+            current["previousDecision"] = dict(_origin(prior, jid), decision=decision)
+        elif prior.get("previousDecision"):
+            current["previousDecision"] = prior["previousDecision"]
+        elif confirmed:
+            current["previousDecision"] = dict(_origin(prior, jid, confirmed[0]), decision=None)
     if exact and decision:
-        current["sourceRun"] = prior["sourceRun"] or jid
+        current.update(_origin(prior, jid))
         return decision
     return None
 
 
-def history(root, created):
-    from .inspection import connection
+def history(root, created, *, trial=False, deleted=()):
+    from .inspection import connection, failed, photo_recipe
+    from .inspection_counts import ensure, inputs_checked, model_inputs_checked
+    from .original_input import stored_issue
     records = {}
     for previous in root.parent.iterdir():
-        if previous == root or previous.is_symlink() or previous.name.startswith(".") or not (previous / "run.sqlite").is_file():
+        if (previous == root or previous.name in deleted or previous.is_symlink() or previous.name.startswith(".")
+                or not (previous / "run.sqlite").is_file()):
             continue
         with connection(previous) as db:
-            when = json.loads(db.execute("select spec from run").fetchone()[0]).get("createdAt") or ""
+            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+            when = spec.get("createdAt") or ""
             if when >= created:
                 continue
             if db.execute("select 1 from sqlite_master where name='evidence'").fetchone():
-                rows = db.execute("""select name,decision,reviewer,reviewedAt,details from photos
+                # A new run may start before anyone has reopened the previous one.
+                if not model_inputs_checked(db):
+                    ensure(previous)
+                rows = db.execute("""select photos.id,name,decision,reviewer,reviewedAt,details from photos
                                      left join evidence on photos.id=evidence.pid where details is not null or decision='NG'""")
             else:
-                rows = db.execute("select name,decision,reviewer,reviewedAt,null as details from photos where decision='NG'")
+                # Legacy runs can predate numbered photos. Keep the hold, without a made-up comparison.
+                rows = db.execute("select null as id,name,decision,reviewer,reviewedAt,null as details from photos where decision='NG'")
+            checked = inputs_checked(db)
             for row in rows:
                 facts = (json.loads(row["details"]) if row["details"] else
                          dict(fingerprint=None, pixels=None, regions=[], sourceRun=None, needsReview=False))
+                facts["trial"] = bool(spec.get("trial"))
+                if facts.get("inputIssue") or facts.get("modelInputIssue") or (not checked and row["id"] is not None
+                        and (row["decision"] or any(r["decision"] for r in facts["regions"]))
+                        and stored_issue(previous / str(row["id"]))):
+                    # Neither a pass nor a region dismissal may be copied from invalid evidence.
+                    # Keep earlier holds and confirmed defects available for conservative review.
+                    facts["fingerprint"] = None
+                    if row["decision"] or any(r["decision"] == "confirm" for r in facts["regions"]):
+                        facts["needsReview"] = True
+                if facts["trial"] != trial and not (facts["needsReview"] or row["decision"] == "NG"
+                        or any(r["decision"] == "confirm" for r in facts["regions"])):
+                    continue
                 if not facts["fingerprint"] and not facts["needsReview"] and row["decision"] != "NG":
                     continue
+                facts["photoId"] = row["id"]
+                if row["id"] is not None and row["decision"] and not facts.get("sourceRun"):
+                    sorting = photo_recipe(db, spec, row["id"]).get("mode") == "sorting"
+                    if sorting and row["decision"] == "NG":
+                        # A human closure of an unreadable photo is a reject, not a category called NG.
+                        result = db.execute("select result from photos where id=?", (row["id"],)).fetchone()[0]
+                        sorting = not failed(json.loads(result or "{}"))
+                        if sorting and facts.get("inputIssue") and db.execute(
+                                "select 1 from sqlite_master where name='decision_notes'").fetchone():
+                            sorting = not db.execute("""select 1 from decision_notes where pid=? and revision=(
+                                    select max(revision) from decisions where pid=?)""", (row["id"], row["id"])).fetchone()
+                    facts["sorting"] = sorting
                 entry = (when, previous.name, facts, row["decision"], row["reviewer"], row["reviewedAt"])
                 for key in (("pixels", facts["pixels"]), ("name", row["name"])):
                     if key[1] is not None and (key not in records or when > records[key][0]):

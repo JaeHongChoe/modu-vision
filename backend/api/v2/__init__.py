@@ -62,6 +62,9 @@ router.include_router(review_router)
 from .field_learning import router as field_router
 router.include_router(field_router)
 
+from .designation import router as designation_router
+router.include_router(designation_router)
+
 from .drift import router as drift_router
 router.include_router(drift_router)
 from backend.api.v2.inspection_folders import router as inspection_folder_router
@@ -70,6 +73,8 @@ router.include_router(inspection_folder_router)
 from backend.api.v2.home_summary import router as home_router
 from backend.api.v2.region_drafts import router as draft_router
 router.include_router(home_router)
+from backend.api.v2.training_history import router as training_history_router
+router.include_router(training_history_router)
 router.include_router(draft_router)
 
 from backend.api.v2.smartlabel import router as smartlabel_router
@@ -81,3 +86,51 @@ router.include_router(explanation_router)
 
 from backend.api.v2.label_queue import router as label_queue_router
 router.include_router(label_queue_router)
+
+from .operations_status import router as operations_status_router
+router.include_router(operations_status_router)
+from .operation_trends import router as operation_trends_router
+router.include_router(operation_trends_router)
+from .routing_forecast import router as routing_forecast_router
+router.include_router(routing_forecast_router)
+from .calibration import router as calibration_router; router.include_router(calibration_router)
+
+
+from .evaluation_charts import router as evaluation_charts_router
+router.include_router(evaluation_charts_router)
+
+from .alert_mail import router as alert_mail_router; router.include_router(alert_mail_router)
+
+
+from .photo_tiles import router as photo_tiles_router; router.include_router(photo_tiles_router)
+
+
+from backend.api.v2.photo_tags import router as photo_tags_router
+router.include_router(photo_tags_router)
+from backend.api.v2.photo_work import router as photo_work_router
+router.include_router(photo_work_router)
+
+
+from . import defect_book, label_quality
+router.include_router(label_quality.router); router.include_router(defect_book.router)
+
+
+from .acceleration import router as acceleration_router
+router.include_router(acceleration_router)
+
+
+from .training_curves import router as training_curves_router
+router.include_router(training_curves_router)
+
+from .model_timing import router as model_timing_router
+router.include_router(model_timing_router)
+
+from .server_setup import router as server_setup_router
+router.include_router(server_setup_router)
+
+from .photo_pixels import router as photo_pixels_router; router.include_router(photo_pixels_router)
+from .anomaly_flagged import router as anomaly_flagged_router; router.include_router(anomaly_flagged_router)
+
+from .label_drafts import router as label_drafts_router; router.include_router(label_drafts_router)
+
+from .inspection_region import router as inspection_region_router; router.include_router(inspection_region_router)

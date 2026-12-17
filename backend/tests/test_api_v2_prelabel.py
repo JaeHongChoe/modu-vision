@@ -63,6 +63,16 @@ def test_default_split_keeps_duplicates_together():
     assert photos[-1][1]["split"] == "train"
 
 
+@pytest.mark.parametrize("masks", [False, True])
+def test_default_split_includes_independent_defect_in_validation(masks):
+    photos = [(f"{i:02}", dict(sha256=str(i), groupKey=str(i // 2),
+                               boxes=[{"cls": "pit"}] if i >= 8 else [],
+                               defectPixels={"pit": 1} if i >= 8 else {})) for i in range(12)]
+    detection.assign_splits(photos, masks=masks)
+    assert {p["split"] for _, p in photos if p["boxes"]} == {"train", "val"}
+    assert all(photos[i][1]["split"] == photos[i + 1][1]["split"] for i in range(0, 12, 2))
+
+
 @pytest.fixture
 def prelabel_project(server, monkeypatch):
     app, api = server
@@ -123,6 +133,9 @@ def test_prelabel_reviews_and_ground_truth_isolation(prelabel_project):
     job = wait(api, pid, jid)
     assert job["state"] == "done", job
     assert job["calibration"]["calibrationId"] == result["id"]
+    queue = api.get(base + "/review?summary=true&kind=proposal").json()
+    assert queue["counts"] == {"proposal": 2}
+    assert queue["items"][0]["jobId"] == jid
     assert api.post(base + "/jobs/" + jid + "/cancel").status_code == 409
     url = f'{base}/photos/{target["id"]}/prelabel'
     response = api.get(url).json()
@@ -180,6 +193,54 @@ def test_prelabel_reviews_and_ground_truth_isolation(prelabel_project):
     old = api.get(url, params={"jobId": jid}).json()
     assert len(old["events"]) == 7 and old["batch"]["confirmedAt"]
     assert api.post(review, json=action("shown", 4, operationId="stale")).json()["code"] == "prelabel_stale"
+
+
+def test_prelabel_saving_annotations_never_completes_review(prelabel_project):
+    api, pid, base, project, mid, target, _, _, _ = prelabel_project
+    assert wait(api, pid, submit(api, base, modelId=mid))["state"] == "done"
+    jid = submit(api, base, modelId=mid, budget=3, photoIds=[target["id"]])
+    assert wait(api, pid, jid)["state"] == "done"
+    photo = base + f'/photos/{target["id"]}'
+    review = photo + f"/prelabel/{jid}/review"
+    proposals = api.get(photo + "/prelabel").json()["batch"]["proposals"]
+    assert len(proposals) == 3
+    claim = "proposal/" + target["id"]
+    api.post(base + "/review/actions", json={"item": claim, "action": "claim"}).raise_for_status()
+
+    def act(action, revision, **kwargs):
+        return api.post(review, json=dict(action=action, revision=revision,
+                                          photoVersion=target["photoVersion"],
+                                          operationId=action + str(kwargs.get("proposalId", revision)),
+                                          **kwargs))
+
+    accepted = act("accept", 0, proposalId=proposals[0]["id"]).json()["photo"]
+    assert not accepted["reviewed"]
+    box = {k: accepted["boxes"][0][k] for k in ("id", "cls", "x", "y", "w", "h")}
+    box["w"] -= 1
+    body = dict(revision=1, reviewed=True, boxes=[box])
+    blocked = api.put(photo + "/annotation", json=body)
+    assert blocked.status_code == 409 and blocked.json()["code"] == "prelabel_confirmation_required"
+    saved = api.put(photo + "/annotation", json={**body, "reviewed": False}).json()["photo"]
+    assert not saved["reviewed"] and saved["boxes"][0]["w"] == box["w"]
+    pending = act("confirm", 2)
+    assert pending.status_code == 409 and pending.json()["code"] == "proposals_pending"
+    state = store.read_state(project)
+    assert not state["photos"][target["id"]]["reviewed"]
+    assert claim in state["reviewClaims"]
+    assert detection.counts(state)["reviewed"] == 0
+    # A photo changed by an older client must be rechecked before reuse.
+    state["photos"][target["id"]]["reviewed"] = True
+    with pytest.raises(prelabel.ApiV2Error) as caught:
+        detection.snapshot(project, state)
+    assert caught.value.code == "incomplete_prelabel_review"
+    for proposal in proposals[1:]:
+        assert act("reject", 2, proposalId=proposal["id"]).is_success
+    assert api.put(photo + "/annotation", json={**body, "revision": 2}).status_code == 409
+    done = act("confirm", 2).json()
+    assert done["photo"]["reviewed"] and done["batch"]["confirmedAt"]
+    assert detection.counts(store.read_state(project))["reviewed"] == 1
+    assert claim not in store.read_state(project)["reviewClaims"]
+    prelabel.check_training_reviews(project, store.read_state(project))
 
 
 def test_prelabel_insufficient_cancel_and_recovery(prelabel_project, monkeypatch):

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
   useReviewPrelabel,
@@ -24,14 +24,16 @@ interface Options {
   photoId: string | undefined;
   /** 이 프로젝트에 사전 박스 작업이 있는가 */
   enabled: boolean;
+  /** 원본 보기 중에는 불러온 제안을 보존하되 검수 동작과 표시 기록을 쉰다. */
+  paused: boolean;
   /** 방향 있음 프로젝트: H로 머리 방향을 뒤집을 수 있다 */
   directionEnabled?: boolean;
   notify: (message: string) => void;
   /**
    * 검수를 보내기 전에 이 사진의 박스 편집기 변경을 저장한다(같은 사진의 리비전이 어긋나지 않게).
-   * saved이면 사진의 최신 리비전을 다시 읽은 뒤 보낸다.
+   * 저장이 끝나면 그 사진의 최신 리비전을 쓴다.
    */
-  settle?: () => Promise<{ ok: boolean; saved: boolean }>;
+  settle?: () => Promise<{ ok: boolean; revision?: number }>;
   /** 화면에 그려진 사진의 크기. 수정 중 화살표 이동을 화면 1 px / 10 px로 맞춘다. */
   stagePx?: () => StagePx | null;
 }
@@ -47,61 +49,92 @@ export function useProposalReview({
   projectId,
   photoId,
   enabled,
+  paused,
   directionEnabled = false,
   notify,
   settle,
   stagePx,
 }: Options) {
   const query = usePhotoPrelabel(projectId, photoId, enabled);
-  const review = useReviewPrelabel(projectId, photoId ?? '');
+  const review = useReviewPrelabel();
   const view: PhotoPrelabel | null =
-    query.data && query.data.photo.id === photoId ? query.data : null;
+    enabled && query.data && query.data.photo.id === photoId ? query.data : null;
   const batch = view?.batch ?? null;
   const width = view?.photo.width;
   const height = view?.photo.height;
   const size = useMemo(() => (width && height ? { width, height } : null), [width, height]);
 
   const ordered = useMemo(() => proposalOrder(pendingProposals(view)), [view]);
+  const [single, setSingle] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [editBox, setEditBox] = useState<Box | null>(null);
   const timer = useRef(new ActiveTimer());
   /** 같은 동작을 다시 보낼 때 같은 요청 번호와 본문을 쓴다 (전송 실패 뒤 재시도) */
-  const retry = useRef<{ signature: string; input: ReviewInput } | null>(null);
-  const shown = useRef(new Set<string>());
-  const busy = useRef(false);
+  const retry = useRef(new Map<string, { signature: string; input: ReviewInput }>());
+  const batchKey = JSON.stringify([projectId, photoId, batch?.jobId]);
+  const shown = useRef(new Map<string, Promise<boolean> | null>());
+  const target = useRef(0);
+  const pending = useRef(new Set<string>());
+  const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());
 
   // 사진을 바꾸면 선택·수정과 활성 시간을 처음부터 시작한다.
-  useEffect(() => {
+  useLayoutEffect(() => {
     setSelected(null);
+    setSingle(false);
     setEditBox(null);
-    retry.current = null;
-    timer.current.reset();
-  }, [photoId]);
+    timer.current = new ActiveTimer();
+  }, [projectId, photoId]);
 
-  // 제안이 있으면 선택을 유지하고, 없어진 제안은 다음 것으로 옮긴다.
-  useEffect(() => {
+  // 첫 화면부터 선택 표시와 단축키가 같은 제안을 가리키도록 한다.
+  useLayoutEffect(() => {
     if (!ordered.some((p) => p.id === selected)) {
       setSelected(ordered[0]?.id ?? null);
       setEditBox(null);
     }
   }, [ordered, selected]);
 
+  // 표시 기록을 기다리는 사이에 사진·제안·수정 내용이 바뀌면 이전 입력을 적용하지 않는다.
+  useLayoutEffect(() => {
+    return () => {
+      target.current += 1;
+    };
+  }, [paused, batchKey, view?.photo.photoVersion, view?.photo.revision, selected, editBox]);
+
   const send = useCallback(
     async (
       action: ReviewInput['action'],
       extra: { proposal?: Proposal; box?: ReviewInput['box'] } = {},
     ): Promise<boolean> => {
-      if (!view || !batch || busy.current) return false;
-      busy.current = true;
+      if (paused || !view || !batch) return false;
+      const decision = action !== 'shown';
+      const clock = timer.current;
+      if (decision) {
+        if (pending.current.has(batchKey)) return false;
+        pending.current.add(batchKey);
+        setSaving(new Set(pending.current));
+      }
       try {
+        const display = shown.current.get(batchKey);
+        if (decision && display) {
+          const original = target.current;
+          if (!(await display) || original !== target.current) return false;
+        }
         let photo = view.photo;
-        if (settle && action !== 'shown') {
+        if (settle && decision) {
           const settled = await settle();
           if (!settled.ok) return false;
-          if (settled.saved) photo = (await query.refetch()).data?.photo ?? photo;
+          if (settled.revision !== undefined) photo = { ...photo, revision: settled.revision };
         }
-        const signature = JSON.stringify([action, extra.proposal?.id, extra.box, photo.revision]);
-        const reused = retry.current?.signature === signature ? retry.current.input : null;
+        if (photo.id !== view.photo.id) return false;
+        const signature = JSON.stringify([
+          batchKey,
+          action,
+          extra.proposal?.id,
+          extra.box,
+          photo.revision,
+        ]);
+        const previous = retry.current.get(batchKey);
+        const reused = previous?.signature === signature ? previous.input : null;
         const input: ReviewInput = reused ?? {
           action,
           operationId: crypto.randomUUID(),
@@ -109,35 +142,42 @@ export function useProposalReview({
           revision: photo.revision,
           ...(extra.proposal ? { proposalId: extra.proposal.id } : {}),
           ...(extra.box ? { box: extra.box } : {}),
-          activeMs: timer.current.take(),
+          activeMs: clock.take(),
         };
         try {
-          await review.mutateAsync({ jobId: batch.jobId, input });
-          retry.current = null;
+          await review.mutateAsync({ projectId, photoId: photo.id, jobId: batch.jobId, input });
+          if (decision) retry.current.delete(batchKey);
           return true;
         } catch (e: unknown) {
           const stale =
             e instanceof ApiError && (e.code === 'prelabel_stale' || e.code === 'proposal_decided');
-          retry.current = stale ? null : { signature, input };
-          setEditBox(null);
+          if (decision && stale) {
+            retry.current.delete(batchKey);
+            // 이전 사진의 응답은 지금 수정하는 제안을 취소하지 않는다.
+            if (timer.current === clock) setEditBox(null);
+          } else if (decision) retry.current.set(batchKey, { signature, input });
           notify(e instanceof ApiError ? e.message : M.reviewFailed);
           return false;
         }
       } finally {
-        busy.current = false;
+        if (decision) {
+          pending.current.delete(batchKey);
+          setSaving(new Set(pending.current));
+        }
       }
     },
-    [view, batch, review, notify, settle, query],
+    [projectId, paused, view, batch, batchKey, review, notify, settle],
   );
 
-  // 제안 전체가 화면에 나왔다고 한 번 알린다.
-  useEffect(() => {
-    if (!view || !batch || !size || batch.counters.shown > 0) return;
-    const key = `${batch.jobId}:${view.photo.id}`;
-    if (shown.current.has(key)) return;
-    shown.current.add(key);
-    void send('shown');
-  }, [view, batch, size, send]);
+  // 표시 기록은 한 번만 보낸다. 응답을 받기 전의 첫 검수도 같은 사진에서 그 뒤에 이어 보낸다.
+  useLayoutEffect(() => {
+    if (paused || !view || !batch || !size || !batch.proposals.length || batch.counters.shown > 0)
+      return;
+    if (shown.current.has(batchKey)) return;
+    const display = send('shown');
+    shown.current.set(batchKey, display);
+    void display.then(() => shown.current.set(batchKey, null));
+  }, [paused, view, batch, batchKey, size, send]);
 
   const current = ordered.find((p) => p.id === selected) ?? null;
 
@@ -149,7 +189,7 @@ export function useProposalReview({
   const commitEdit = () => {
     if (!current || !size || !editBox) return;
     void send('edit_accept', { proposal: current, box: pixelBox(editBox, size) }).then((ok) => {
-      if (ok) setEditBox(null);
+      if (ok) setEditBox((editing) => (editing === editBox ? null : editing));
     });
   };
   const next = (step: 1 | -1 = 1) => {
@@ -171,10 +211,10 @@ export function useProposalReview({
 
   // 키보드: 입력 칸에 글자를 쓰는 중에는 가로채지 않는다. 사진 넘기기([ ])·종류(1–9)·불량 없음(Shift+N)은
   // 편집기가 맡는다(모든 사진 화면에 같은 키).
-  useEffect(() => {
-    if (!enabled || !batch) return;
+  useLayoutEffect(() => {
+    if (!enabled || paused || !batch) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.repeat || isTyping(e.target)) return;
+      if (e.defaultPrevented || e.metaKey || e.repeat || isTyping(e.target)) return;
       if (editBox) {
         const stage = stagePx?.();
         const moved =
@@ -222,6 +262,9 @@ export function useProposalReview({
     batch,
     size,
     ordered,
+    single: single && ordered.length > 1,
+    setSingle,
+    number: current && batch ? batch.proposals.findIndex((p) => p.id === current.id) + 1 : null,
     selected,
     select: (id: string | null) => {
       setEditBox(null);
@@ -229,8 +272,8 @@ export function useProposalReview({
     },
     editBox,
     editProposal,
-    busy: review.isPending,
-    error: review.error,
+    busy: saving.has(batchKey),
+    paused,
     accept,
     reject,
     startEdit,

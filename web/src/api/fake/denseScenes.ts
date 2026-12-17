@@ -1,5 +1,6 @@
 import type { PassEvidence } from '../passEvidence';
-import { neededMore } from './evidence';
+import type { ValidationFacts } from '../designation';
+import { fieldNeeded } from '../../domain/sequentialGate';
 import type { SegmentationResults } from '../segmentation';
 import type { DetectionDataset } from '../types';
 import type { DetectionEvaluation } from '../http/serverTypes';
@@ -22,7 +23,10 @@ export const DENSE_SEGMENTATION_ID = 'sample-segmentation';
 interface SceneNumbers {
   photo: { hit: number; total: number };
   perClass: Record<string, { found: number; missed: number; false: number }>;
-  pretrained: { used: boolean; reason: 'file_missing' | 'hash_mismatch' | 'disabled' | null };
+  pretrained: {
+    used: boolean;
+    reason: 'file_missing' | 'hash_mismatch' | 'disabled' | 'server_disabled' | null;
+  };
 }
 
 const DETECTION: Record<DenseScene, SceneNumbers> = {
@@ -72,6 +76,19 @@ const SEGMENTATION: Record<DenseScene, SceneNumbers> = {
     pretrained: { used: true, reason: null },
   },
 };
+
+/** 사진의 판정과 정답 위치의 일치 여부는 별개입니다. 없는 위치를 잘못 표시해도 불량으로 판정할 수 있습니다. */
+export function savedDetectionFacts(scene: DenseScene) {
+  const { total, hit } = DETECTION[scene].photo;
+  return {
+    split: 'val',
+    total: 24,
+    defects: total,
+    missed: scene === 'dense-moderate' ? 0 : 1,
+    missedLocations: total - hit,
+    overcalls: null,
+  } satisfies ValidationFacts;
+}
 
 export function denseSceneOf(record: string[] | undefined): DenseScene | null {
   return DENSE_SCENES.find((s) => record?.includes(s)) ?? null;
@@ -170,6 +187,7 @@ export function denseEvidence(
   scene: DenseScene,
   target: number,
   modelId: string | null,
+  saved?: ValidationFacts,
 ): PassEvidence {
   const n = task === 'location' ? DETECTION[scene] : SEGMENTATION[scene];
   const reason = reasonOf(n);
@@ -182,11 +200,11 @@ export function denseEvidence(
     defects: 0,
     misses: 0,
     upper95: null,
-    needed: reason === 'miss_bound_exceeded' ? neededMore(0, 0, target) : null,
+    needed: reason === 'miss_bound_exceeded' ? fieldNeeded(0, 0, target) : null,
     onlyGood: false,
     targetReviewShare: null,
     reviewRanking: [],
-    validation: { defects: 0, misses: 0 },
+    validation: { defects: saved?.defects ?? 0, misses: saved?.missed ?? 0 },
     field: null,
     verified: false,
     closedAgainReason: null,

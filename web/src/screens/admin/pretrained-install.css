@@ -1,0 +1,20 @@
+/* 관리 → 사전 학습 파일: 공식 배포처 주소와 받는 절차. 색과 글자 크기는 tokens.css만 쓴다. */
+.pretrained-facts .source,
+.pretrained-facts dd a {
+  overflow-wrap: anywhere;
+}
+.pretrained-card .code-block {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pretrained-card .note-text,
+.upload-block p {
+  overflow-wrap: anywhere;
+}
+.pretrained-steps {
+  margin: 0 0 var(--s-3);
+  padding-left: var(--s-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}

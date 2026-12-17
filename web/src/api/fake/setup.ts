@@ -1,0 +1,275 @@
+import { ApiError } from '../types';
+import { pretrained as M } from '../../messages.adminSetup';
+import type {
+  AdminSummary,
+  BackupOverview,
+  BackupRecord,
+  PendingUpload,
+  PretrainedFile,
+  PretrainedFiles,
+  SetupApi,
+} from '../setup';
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const GB = 1024 ** 3;
+const MB = 1024 ** 2;
+
+/**
+ * 가짜 서버가 승인 대상으로 아는 파일의 내용. 실제 가중치가 아니라 합성 문자열이며, 시험은 이 내용으로 만든 파일을 올린다.
+ * 서버처럼 전체 SHA-256을 계산해 비교한다 (내용이 한 글자라도 다르면 거절).
+ */
+export const FAKE_PRETRAINED_CONTENT: Record<string, string> = {
+  yolox_tiny: 'modu-vision synthetic pretrained fixture: detection\n'.repeat(4000),
+  segnext_t: 'modu-vision synthetic pretrained fixture: segmentation\n'.repeat(4000),
+};
+
+async function sha256(data: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const fail = (code: string, message: string) => new ApiError(code, message);
+
+export function createFakeSetup(opts: {
+  speedUp: number;
+  noPretrained: boolean;
+  diskFull: boolean;
+  team: boolean;
+}): SetupApi {
+  const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
+  const tomorrow3 = () => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    d.setHours(3, 0, 0, 0);
+    return d.toISOString();
+  };
+  const digests: Record<string, string> = {};
+  const ready = Promise.all(
+    Object.entries(FAKE_PRETRAINED_CONTENT).map(async ([recipe, text]) => {
+      digests[recipe] = await sha256(new TextEncoder().encode(text).buffer as ArrayBuffer);
+    }),
+  );
+  const approved = (recipe: string): Partial<PretrainedFile> => ({
+    state: 'approved',
+    sizeBytes: FAKE_PRETRAINED_CONTENT[recipe]!.length,
+    licenceNote: '게시자의 Apache-2.0 표기 확인. 사내 검사 용도로 사용 승인 (예시).',
+    approvedAt: at(30),
+    approvedBy: '관리자',
+    approvedVia: 'upload',
+  });
+  const files: Record<string, Partial<PretrainedFile>> = {
+    yolox_tiny: opts.noPretrained ? { state: 'missing' } : approved('yolox_tiny'),
+    segnext_t: opts.noPretrained ? { state: 'missing' } : approved('segnext_t'),
+  };
+  const uploads = new Map<string, { meta: PendingUpload; data: Uint8Array }>();
+  const history: BackupRecord[] = [
+    {
+      result: 'succeeded',
+      kind: 'scheduled',
+      startedAt: at(5.02),
+      finishedAt: at(5),
+      durationSeconds: 17.2,
+      sizeBytes: 157 * MB,
+      archive: '20261212T030000000000000Z.tar.gz',
+      projects: 4,
+      photos: 2016,
+      models: 6,
+      decisions: 350,
+    },
+    {
+      result: 'succeeded',
+      kind: 'manual',
+      startedAt: at(26.01),
+      finishedAt: at(26),
+      durationSeconds: 15.8,
+      sizeBytes: 149 * MB,
+      archive: 'before-line2.tar.gz',
+      projects: 4,
+      photos: 1980,
+      models: 5,
+      decisions: 288,
+    },
+  ];
+
+  const view = (recipe: string, task: 'detection' | 'segmentation'): PretrainedFile => ({
+    recipe,
+    task,
+    model: task === 'detection' ? 'YOLOX-Tiny' : 'SegNeXt-T (MSCAN-T)',
+    fileName: task === 'detection' ? 'yolox_tiny_8x8.pth' : 'mscan_t_20230227-119e8c9f.pth',
+    sha256: digests[recipe] ?? '',
+    publisher: task === 'detection' ? 'OpenVINO' : 'OpenMMLab',
+    notice:
+      task === 'detection'
+        ? '원본 YOLOX Apache-2.0. 이 PyTorch 파일의 직접 재배포 고지는 확인되지 않았습니다.'
+        : 'SegNeXt 컬렉션 Apache-2.0. 백본 파일의 직접 재배포 고지는 확인되지 않았습니다.',
+    source:
+      task === 'detection'
+        ? 'https://storage.openvinotoolkit.org/repositories/openvino_training_extensions/models/object_detection/v2/yolox_tiny_8x8.pth'
+        : 'https://download.openmmlab.com/mmsegmentation/v0.5/pretrain/segnext/mscan_t_20230227-119e8c9f.pth',
+    licence:
+      task === 'detection'
+        ? '원본 YOLOX 코드 Apache-2.0. 이 파일 자체의 이용 허락은 게시되지 않았고 COCO로 학습한 파일입니다. 상업 현장에 쓰기 전에 법률 검토가 필요합니다.'
+        : 'SegNeXt 코드와 모델 모음 Apache-2.0. 백본 파일 자체의 이용 허락은 따로 게시되지 않았고 ImageNet-1K로 학습한 파일입니다. 상업 현장에 쓰기 전에 법률 검토가 필요합니다.',
+    licenceUrl:
+      task === 'detection'
+        ? 'https://github.com/Megvii-BaseDetection/YOLOX/blob/main/LICENSE'
+        : 'https://github.com/open-mmlab/mmsegmentation/blob/main/LICENSE',
+    sourcePage:
+      task === 'detection'
+        ? 'https://github.com/open-edge-platform/training_extensions'
+        : 'https://github.com/open-mmlab/mmsegmentation/tree/main/projects/segnext',
+    state: 'missing',
+    pendingUpload:
+      [...uploads.values()].reverse().find((u) => u.meta.recipe === recipe)?.meta ?? null,
+    ...files[recipe],
+  });
+  const list = async (): Promise<PretrainedFiles> => {
+    await ready;
+    return {
+      enabled: true,
+      installDir: '/srv/modu/data/state/getitune-weights',
+      items: [view('yolox_tiny', 'detection'), view('segnext_t', 'segmentation')],
+    };
+  };
+  const note = (text: string) => {
+    if (!text.trim() || text.trim().length > 1000)
+      throw fail('licence_note_required', '라이선스와 승인 근거를 1~1,000자로 입력하십시오.');
+    return text.trim();
+  };
+  const backups = (): BackupOverview => ({
+    teamInstall: opts.team,
+    lastSuccessAt: history.find((h) => h.result === 'succeeded')?.finishedAt ?? null,
+    schedule: opts.team ? 'active' : 'inactive',
+    nextRunAt: opts.team ? tomorrow3() : null,
+    scheduledFailureAt: null,
+    issues: [],
+    history: opts.team ? history : [],
+  });
+
+  return {
+    async getPretrainedFiles() {
+      await sleep(60 / opts.speedUp);
+      return list();
+    },
+    async uploadPretrained(recipe, file, onProgress, signal) {
+      await ready;
+      if (!(recipe in FAKE_PRETRAINED_CONTENT))
+        throw fail('not_found', '지원하는 레시피의 사전 학습 파일이 아닙니다.');
+      const resumable = [...uploads.values()].find(
+        (u) =>
+          u.meta.recipe === recipe &&
+          u.meta.fileName === file.name &&
+          u.meta.sizeBytes === file.size,
+      );
+      const upload = resumable ?? {
+        meta: {
+          uploadId: `u${Date.now().toString(16)}`,
+          recipe,
+          fileName: file.name,
+          sizeBytes: file.size,
+          receivedBytes: 0,
+          chunkBytes: Math.max(4096, Math.ceil(file.size / 12)),
+          startedAt: new Date().toISOString(),
+        },
+        data: new Uint8Array(file.size),
+      };
+      uploads.set(upload.meta.uploadId, upload);
+      onProgress(upload.meta);
+      while (upload.meta.receivedBytes < upload.meta.sizeBytes) {
+        if (signal?.aborted) throw new ApiError('aborted', '');
+        await sleep(180 / opts.speedUp);
+        const start = upload.meta.receivedBytes;
+        const end = Math.min(start + upload.meta.chunkBytes, file.size);
+        upload.data.set(new Uint8Array(await file.slice(start, end).arrayBuffer()), start);
+        upload.meta = { ...upload.meta, receivedBytes: end };
+        onProgress(upload.meta);
+      }
+      return upload.meta;
+    },
+    async completePretrainedUpload(uploadId, licenceNote) {
+      await sleep(200 / opts.speedUp);
+      const upload = uploads.get(uploadId);
+      if (!upload) throw fail('not_found', '업로드를 찾을 수 없습니다. 파일을 다시 선택하십시오.');
+      const text = note(licenceNote);
+      const actual = await sha256(upload.data.buffer as ArrayBuffer);
+      const expected = digests[upload.meta.recipe]!;
+      if (files[upload.meta.recipe]?.state === 'approved') {
+        uploads.delete(uploadId);
+        throw fail('approval_changed', M.approvalChanged);
+      }
+      if (actual !== expected) {
+        uploads.delete(uploadId);
+        throw fail(
+          'hash_mismatch',
+          `받은 파일의 SHA-256(${actual.slice(0, 12)}…)이 승인 대상 파일(${expected.slice(0, 12)}…)과 다릅니다. 게시자의 원본 파일인지 확인하십시오. 받은 파일은 지웠습니다.`,
+        );
+      }
+      uploads.delete(uploadId);
+      files[upload.meta.recipe] = {
+        state: 'approved',
+        sizeBytes: upload.meta.sizeBytes,
+        licenceNote: text,
+        approvedAt: new Date().toISOString(),
+        approvedBy: '관리자',
+        approvedVia: 'upload',
+      };
+      return list();
+    },
+    async cancelPretrainedUpload(uploadId) {
+      await sleep(60 / opts.speedUp);
+      uploads.delete(uploadId);
+    },
+    async approveInstalledPretrained(recipe, licenceNote) {
+      await sleep(200 / opts.speedUp);
+      const text = note(licenceNote);
+      if (files[recipe]?.state === 'approved') throw fail('approval_changed', M.approvalChanged);
+      if (files[recipe]?.state === 'missing')
+        throw fail(
+          'file_missing',
+          `설치 폴더에 ${view(recipe, recipe === 'yolox_tiny' ? 'detection' : 'segmentation').fileName} 파일이 없습니다. 파일을 복사한 뒤 다시 확인하십시오.`,
+        );
+      files[recipe] = {
+        ...files[recipe],
+        state: 'approved',
+        licenceNote: text,
+        approvedAt: new Date().toISOString(),
+        approvedBy: '관리자',
+        approvedVia: 'server_path',
+      };
+      return list();
+    },
+    async getAdminSummary(): Promise<AdminSummary> {
+      await sleep(80 / opts.speedUp);
+      const items = (await list()).items;
+      return {
+        users: opts.team
+          ? { total: 6, active: 5, administrators: 1, disabled: 1, passwordChangeRequired: 1 }
+          : null,
+        storage: {
+          totalBytes: 500 * GB,
+          freeBytes: (opts.diskFull ? 8 : 312) * GB,
+          minimumFreeBytes: 20 * GB,
+          lowSpace: opts.diskFull,
+        },
+        backup: backups(),
+        alerts: {
+          storageIssues: opts.diskFull ? ['low_disk_space'] : [],
+          failedAlerts: 0,
+          stoppedInputs: 0,
+          projectsWithIssues: 0,
+          projectsChecked: 4,
+        },
+        pretrained: {
+          enabled: true,
+          total: items.length,
+          approved: items.filter((i) => i.state === 'approved').length,
+          states: Object.fromEntries(items.map((i) => [i.task, i.state])),
+        },
+      };
+    },
+    async getBackups() {
+      await sleep(60 / opts.speedUp);
+      return backups();
+    },
+  };
+}

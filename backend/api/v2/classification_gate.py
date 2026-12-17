@@ -46,11 +46,32 @@ def ranked_capture(ranking):
     return capture
 
 
+def stricter_cutoff(training, saved):
+    """The pass cutoff in force: a project value only when it is stricter (higher) than the training cutoff.
+
+    A saved value never loosens the training cutoff, including one saved for an earlier model."""
+    if isinstance(saved, (int, float)) and not isinstance(saved, bool) and training is not None and training < saved <= 1:
+        return float(saved), "project"
+    return training, "training"
+
+
 def policy(rows, normal, meta, groups, state, model_id):
     gate = meta["passGate"]
     target = state.get("missRateTarget", .05)
-    valid = gate.get("normalClass") in normal and len(normal) == 1 and gate.get("cutoff") is not None
-    cutoff = gate.get("cutoff") if valid else 1.
+    same_role = gate.get("normalClass") in normal and len(normal) == 1
+    valid = same_role and gate.get("cutoff") is not None
+    training = gate.get("cutoff") if valid else 1.
+    # The miss evidence stays at the training cutoff it was measured for. A stricter project cutoff only removes
+    # passes, so that evidence remains an upper bound; serving, the report and the preview use the stricter one.
+    cutoff = training
+    effective, threshold_source = stricter_cutoff(training, state.get("review_threshold")) if valid else (training, "training")
+    # Day-one calibration (calibration.py) may raise the pass cut-off further and moves the reject cut-off.
+    calibrated = (state.get("calibrations") or {}).get(model_id) or {} if valid else {}
+    raised = calibrated.get("passCutoff")
+    if isinstance(raised, (int, float)) and not isinstance(raised, bool) and effective < raised <= 1:
+        effective, threshold_source = float(raised), "calibration"
+    reject = calibrated.get("rejectCutoff")
+    reject = float(reject) if isinstance(reject, (int, float)) and not isinstance(reject, bool) and .5 <= reject <= 1 else .60
     defects = defaultdict(bool)
     ranking = []
     failed_groups = set()
@@ -68,9 +89,15 @@ def policy(rows, normal, meta, groups, state, model_id):
         defects.pop(group, None)
     n, misses = len(defects), sum(defects.values())
     bound = upper95(misses, n)
-    reason = "no_training_pass_cutoff" if not valid else "miss_bound_exceeded" if bound is None or bound > target else None
-    record = state.get("autoOkOverride") or {}
-    signature = dict(modelId=model_id, threshold=cutoff, reason=reason, missRateTarget=target,
+    if not same_role:
+        reason = "normal_label_changed"
+    elif not valid:
+        reason = "no_training_pass_cutoff"
+    else:
+        reason = "miss_bound_exceeded" if bound is None or bound > target else None
+    from . import inspection_region
+    record = inspection_region.approval(state, "autoOkOverride") or {}
+    signature = dict(modelId=model_id, threshold=effective, reason=reason, missRateTarget=target,
                      independentDefects=n, independentMisses=misses)
     override = bool(valid and reason and record.get("enabled") and all(record.get(k)==v for k,v in signature.items()))
     withheld = bool(reason and not override)
@@ -79,17 +106,18 @@ def policy(rows, normal, meta, groups, state, model_id):
     for (truth, prediction, confidence), group in zip(rows, groups, strict=True):
         if group is None or confidence is None or not 0 <= confidence <= 1 or prediction not in meta.get("classes", [prediction]):
             continue
-        action = verdict(prediction, confidence, normal, cutoff if prediction in normal else .60)
+        action = verdict(prediction, confidence, normal, effective if prediction in normal else reject)
         if action == "REVIEW" or (action == "OK" and withheld):
             review_rows.append((1-confidence if prediction in normal else confidence, truth not in normal))
 
-    counts = validation_counts(rows, normal, cutoff, .60, withheld)
+    counts = validation_counts(rows, normal, effective, reject, withheld)
+    selected = validation_counts(rows, normal, training, .60, withheld)
     training_evidence = {key: gate[key] for key in ("cutoffMethod", "trainingDefectGroups", "allowedTrainingMisses",
                                                    "trainingMissBudget", "trainingMissTarget") if key in gate}
     return dict(split="val", source="training_crossfit", reason=reason, reviewAllNormal=withheld,
                 **({"trainingCutoff":training_evidence} if training_evidence else {}),
-                selectedThreshold=cutoff, effectiveThreshold=cutoff, selectedDefectThreshold=.60,
-                effectiveDefectThreshold=.60, counts=counts, selectedCounts=counts,
+                selectedThreshold=training, effectiveThreshold=effective, thresholdSource=threshold_source,
+                selectedDefectThreshold=.60, effectiveDefectThreshold=reject, counts=counts, selectedCounts=selected,
                 targetReviewShare=meta.get("targetReviewShare", .1), missRateTarget=target,
                 independentDefects=n, independentMisses=misses, missRateUpper95=bound,
                 additionalZeroMissDefectsNeeded=needed(misses,n,target) if valid else None,

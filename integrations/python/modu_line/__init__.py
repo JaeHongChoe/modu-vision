@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import ssl
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
 
@@ -34,14 +34,14 @@ class Client:
         self.context = ssl.create_default_context(cafile=certificate)
         self.key, self.timeout, self.retries = key, timeout, retries
 
-    def inspect_file(self, path: Path, *, request_id: str | None = None) -> Decision:
+    def inspect_file(self, path: Path, *, request_id: str | None = None, part_id: str | None = None) -> Decision:
         try:
-            return self.inspect_bytes(path.read_bytes(), path.name, request_id=request_id)
+            return self.inspect_bytes(path.read_bytes(), path.name, request_id=request_id, part_id=part_id)
         except OSError:
             return Decision.review("image_unavailable")
 
     def inspect_bytes(self, data: bytes, name: str = "image.jpg", *,
-                      request_id: str | None = None) -> Decision:
+                      request_id: str | None = None, part_id: str | None = None) -> Decision:
         if any(ord(c) < 32 or c in '"\\/' for c in name):
             return Decision.review("invalid_filename")
         boundary = uuid4().hex
@@ -54,7 +54,11 @@ class Client:
             conn = (HTTPSConnection(host, self.url.port, timeout=self.timeout, context=self.context)
                     if self.url.scheme == "https" else HTTPConnection(host, self.url.port, timeout=self.timeout))
             try:
-                conn.request("POST", self.url.path + ("?" + self.url.query if self.url.query else ""), body, headers)
+                query = self.url.query
+                if part_id:
+                    extra = "partId=" + quote(part_id, safe="")
+                    query = extra if not query else query + "&" + extra
+                conn.request("POST", self.url.path + ("?" + query if query else ""), body, headers)
                 response = conn.getresponse()
                 if response.status == 200:
                     payload = response.read(16 * 1024 * 1024 + 1)

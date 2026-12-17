@@ -10,7 +10,7 @@ async function stepTo(page: Page, heading: Locator, no: string) {
 // 확인과 결과 읽기를 안전하고 일정하게: 한 장씩 확인의 단추 고정·초점·되돌리기, 판정의 모양,
 // 검사 실행 화면의 순서, 결과 화면의 현장 적용 줄, 도우미 승인 카드와 시트. 가짜 어댑터 위에서 돈다.
 
-/** 샘플로 시작해 학습을 마친 결과 화면까지 (검증 사진 40장 중 38장 정답) */
+/** 샘플로 시작해 학습을 마친 결과 화면까지 (시험 사진 40장 중 38장 정답) */
 async function sampleResult(page: Page) {
   await page.goto('/?fake=fast');
   await page.getByRole('button', { name: '샘플로 시작' }).click();
@@ -20,13 +20,13 @@ async function sampleResult(page: Page) {
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
   await expect(page.getByRole('heading', { level: 1 })).toContainText(
-    '검증 사진 40장 중 38장 정답',
+    '시험 사진 40장 중 38장 정답',
   );
 }
 
 /** 자동 합격이 열린 장면에서 검사한다 (보류면 합격 후보도 모두 재검이 되어 숫자가 달라진다) */
 async function startRun(page: Page) {
-  await page.goto('/p/recent-screw/result/inspect?fake=fast&record=auto-pass-open');
+  await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=auto-pass-open');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
@@ -42,9 +42,26 @@ async function startReview(page: Page) {
   const heading = page.getByLabel('한 장씩 확인').getByRole('heading');
   await expect(heading).toContainText('No. 13');
   await stepTo(page, heading, 'No. 10');
+  await expect(page.getByRole('button', { name: '합격으로 확정', exact: true })).toBeEnabled();
 }
 
 test.describe('한 장씩 확인', () => {
+  test('화면에 맞는 사진을 볼 때 빈 여백으로 스크롤해 사진 번호와 남은 수가 사라지지 않는다', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await startReview(page);
+    const keys = page.getByLabel('한 장씩 확인').getByText(/Z 방금 확정 되돌리기.*Esc 닫기/);
+    await expect(keys).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollHeight - innerHeight))
+      .toBeLessThanOrEqual(1);
+    await page.mouse.move(12, 320);
+    await page.mouse.wheel(0, 500);
+    await expect(page.getByLabel('한 장씩 확인').getByRole('heading')).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('button', { name: '목록으로' })).toBeInViewport({ ratio: 1 });
+  });
+
   test('확정 단추는 확정 전후에 제자리에 있고, 단추로 확정해도 초점이 검토 영역에 남는다', async ({
     page,
   }) => {
@@ -60,6 +77,10 @@ test.describe('한 장씩 확인', () => {
     await expect(pass).toContainText('P');
     await expect(fail).toContainText('F');
 
+    // 모델이 불량으로 본 사진: 첫 누름은 확인을 묻고 단추는 제자리에 있다, 두 번째 누름이 기록한다
+    await pass.click();
+    await expect(page.locator('.decide-armed')).toBeVisible();
+    expect((await pass.boundingBox())?.y).toBe(before?.y);
     await pass.click();
     await expect(page.locator('.review-last')).toContainText(
       '합격으로 확정해 서버에 기록했습니다.',
@@ -69,8 +90,10 @@ test.describe('한 장씩 확인', () => {
       .boundingBox();
     expect(after?.y).toBe(before?.y);
     expect(after?.x).toBe(before?.x);
-    // 단추가 꺼져도 초점은 body가 아니라 검토 영역에 있다
-    await expect(page.getByLabel('한 장씩 확인')).toBeFocused();
+    const undo = page.getByRole('button', { name: '확정 되돌리기', exact: true });
+    await expect(undo.locator('kbd')).toHaveText('Z');
+    // 단추가 꺼져도 초점은 body가 아니라 검토 영역의 사진에 있다 (화살표·확대 키를 바로 받는다)
+    await expect(page.getByLabel('한 장씩 확인').locator('.zs-viewport')).toBeFocused();
     // 키 안내는 다음 확정도 같은 자리에서 받는다
     await page.keyboard.press('f');
     await expect(page.locator('.review-last')).toContainText(
@@ -85,6 +108,7 @@ test.describe('한 장씩 확인', () => {
 
   test('확정한 사진은 꺼진 단추와 누가·언제를 보이고, Ctrl+Z로도 되돌린다', async ({ page }) => {
     await startReview(page);
+    await page.keyboard.press('p');
     await page.keyboard.press('p');
     await expect(page.locator('.review-last')).toContainText('합격으로 확정해');
     // 확정한 사진으로 돌아가면 단추는 숨지 않고 꺼진다
@@ -101,11 +125,63 @@ test.describe('한 장씩 확인', () => {
     await expect(page.getByRole('button', { name: '불합격으로 확정' })).toBeDisabled();
     await expect(page.locator('.decide-status')).toContainText(/^확정함: 합격 · .+ · \d{2}:\d{2}/);
     // Ctrl+Z (Z만이 아니라) 도 받는다
+    const restoredNumber = await heading.locator('.mono').innerText();
     await page.keyboard.press('Control+z');
+    await expect(
+      page.getByText(`${restoredNumber} · 확정을 되돌렸습니다.`, { exact: false }),
+    ).toBeVisible();
     await expect(
       page.getByText(/확정을 되돌렸습니다\. 이 사진은 다시 재검 대기이며/).first(),
     ).toBeVisible();
     await expect(page.getByRole('button', { name: '합격으로 확정', exact: true })).toBeEnabled();
+    await page.keyboard.press('f');
+    await expect(page.locator('.review-last')).toContainText(`${restoredNumber} · 불합격으로 확정`);
+    expect(await page.locator('.toast').count()).toBe(0);
+  });
+
+  test('누르고 있는 키는 한 장만 확정하고, 저장 표시와 목록의 판정 칸이 사람의 확정을 보인다', async ({
+    page,
+  }) => {
+    await startReview(page);
+    const review = page.getByLabel('한 장씩 확인');
+    const heading = review.getByRole('heading');
+    const no = (await heading.innerText()).match(/No\. \d+/)?.[0] ?? '';
+    // 모델 판단과 재검으로 온 이유가 확정 단추 위에 있다
+    await expect(review.locator('.review-opinion')).toContainText('모델 판단');
+    const left = await review.locator('.review-remaining').innerText();
+    // 키를 누르고 있어 반복 입력이 와도 한 장만 확정한다
+    await page.keyboard.down('f');
+    await page.keyboard.down('f');
+    await page.keyboard.down('f');
+    await page.keyboard.up('f');
+    await expect(page.locator('.review-last')).toContainText(
+      '불합격으로 확정해 서버에 기록했습니다.',
+    );
+    await expect(review.locator('.review-remaining')).not.toHaveText(left);
+    await page.keyboard.press('Escape');
+    const decided = page.locator('table.run-table tbody tr', { hasText: '불합격으로 확정 ·' });
+    await expect(decided).toHaveCount(1);
+    await expect(decided).toContainText(no);
+    // 판정 칸은 사람의 확정이고, 기계 판정은 상태 칸에 따로 있다
+    await expect(decided.locator('td').nth(2)).toHaveText('불합격');
+    await expect(decided).toContainText('기계 판정 재검');
+    // 확정한 사진을 다시 열면 저장 표시가 분명하다
+    await decided.getByRole('button').click();
+    await expect(review.locator('.saved-mark')).toHaveText('저장됨');
+  });
+
+  test('불합격 단추를 두 번 누른 한 동작으로 다음 사진까지 확정하지 않는다', async ({ page }) => {
+    await startReview(page);
+    const review = page.getByLabel('한 장씩 확인');
+    const no = await review.getByRole('heading').locator('.mono').innerText();
+    const button = review.getByRole('button', { name: '불합격으로 확정' });
+    await button.dblclick({ delay: 60 });
+    await expect(button).toBeEnabled();
+    await expect(review.locator('.review-last')).toContainText(`${no} · 불합격으로 확정`);
+    await page.keyboard.press('Escape');
+    const decided = page.locator('table.run-table tbody tr', { hasText: '불합격으로 확정 ·' });
+    await expect(decided).toHaveCount(1);
+    await expect(decided).toContainText(no);
   });
 
   test('820 폭에서도 확정 단추가 스크롤 없이 보인다', async ({ page }) => {
@@ -121,7 +197,11 @@ test.describe('한 장씩 확인', () => {
 
   test('알림은 오른쪽 아래에 떠서 위쪽 숫자를 가리지 않는다', async ({ page }) => {
     await startReview(page);
-    await page.keyboard.press('p');
+    // 확정은 '방금 확정' 줄이 말하므로 알림을 띄우지 않는다. 되돌리기는 알림으로 알린다.
+    await page.keyboard.press('f');
+    await expect(page.locator('.review-last')).toContainText('확정해 서버에 기록했습니다.');
+    await expect(page.locator('.toast')).toHaveCount(0);
+    await page.keyboard.press('z');
     const toast = page.locator('.toast').first();
     await expect(toast).toBeVisible();
     const box = await toast.boundingBox();
@@ -176,26 +256,27 @@ test.describe('검사 실행 화면', () => {
 });
 
 test.describe('결과 화면', () => {
-  test('자동 합격 보류면 권하는 일은 자동 합격 블록의 불량 사진 추가 하나이고, 나머지 작업은 한 접힘에 있다', async ({
+  test('자동 합격 보류면 권하는 일은 자동 합격 블록의 검사 결과 확인 하나이고, 나머지 작업은 한 접힘에 있다', async ({
     page,
   }) => {
     await sampleResult(page);
     const bar = page.locator('.usebar');
-    await expect(bar).toContainText('자동 합격 보류 중이므로');
-    await expect(bar).toContainText(/놓친 불량이 \d+개 있습니다/);
+    await expect(bar.getByRole('status').first()).toContainText(/운영 모델|지정 전에 확인/);
+    await expect(bar.getByRole('status').first()).toContainText(/놓친 불량|운영 모델/);
+    await bar.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
     // 화면 전체에 주 단추는 하나다
     await expect(page.locator('#main .btn.primary')).toHaveCount(1);
     await expect(
-      page.getByRole('region', { name: '자동 합격' }).getByRole('link', { name: '불량 사진 추가' }),
+      page.getByRole('region', { name: '자동 합격' }).getByRole('link', { name: '검사 결과 확인' }),
     ).toHaveClass(/primary/);
     await expect(bar.getByRole('button', { name: '폴더 검사 시작' })).not.toHaveClass(/primary/);
     await expect(bar.getByRole('button', { name: '사진 추가 후 다시 학습' })).toHaveCount(0);
-    // 보고서·모델 패키지·검사 영향 확인은 접힘 안
+    // 보고서·검사 영향 확인은 접힘 안. 모델 패키지는 운영 → 모델에 있다
     const fold = bar.locator('details.other-actions');
     await expect(fold).not.toHaveAttribute('open', '');
-    await expect(bar.getByRole('button', { name: '모델 패키지' })).toBeHidden();
+    await expect(bar.getByRole('button', { name: '검사 영향 확인' })).toBeHidden();
     await fold.locator('summary').click();
-    await expect(bar.getByRole('button', { name: '모델 패키지' })).toBeVisible();
+    await expect(bar.getByRole('button', { name: '모델 패키지' })).toHaveCount(0);
     await expect(bar.getByRole('button', { name: '검사 영향 확인' })).toBeVisible();
     await expect(bar.getByRole('button', { name: /보고서/ }).first()).toBeVisible();
   });
@@ -220,6 +301,12 @@ test.describe('결과 화면', () => {
     const cm = page.locator('table.cm');
     await expect(cm.locator('td.hit .cm-tag').first()).toHaveText('정답');
     await expect(cm.locator('td.miss .cm-tag').first()).toHaveText('오판정');
+    const gaps = await cm
+      .locator('td .cm-tag')
+      .evaluateAll((tags) =>
+        tags.map((tag) => parseFloat(getComputedStyle(tag).marginInlineStart)),
+      );
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(4);
   });
 
   test('회전 박스 검출 결과의 왼쪽 열은 한 묶음이라 단일 사진 판정이 아래로 밀리지 않는다', async ({
@@ -233,7 +320,7 @@ test.describe('결과 화면', () => {
       .click();
     await page
       .locator('#main')
-      .getByRole('radio', { name: /회전 박스 탐지/ })
+      .getByRole('radio', { name: /회전 박스 검출/ })
       .check({ force: true });
     await page.locator('#main').getByRole('button', { name: '이 설정으로 학습' }).click();
     await expect(page).toHaveURL(/\/result$/, { timeout: 40_000 });

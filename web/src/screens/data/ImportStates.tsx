@@ -3,8 +3,10 @@ import { Button } from '../../components/Button';
 import { DropZone } from '../../components/DropZone';
 import { FolderIcon, LockIcon } from '../../components/icons';
 import { RichText } from '../../components/RichText';
-import { common, data as M, detection, segmentation } from '../../messages';
+import { common, data as M, detection, segmentation, upload } from '../../messages';
 import { emptyDetection as L } from '../../messages.editor';
+
+import { FileRows } from './FileRows';
 
 const TREE: Record<TaskKind, string> = {
   segmentation: segmentation.tree.join('\n'),
@@ -20,20 +22,25 @@ const TREE: Record<TaskKind, string> = {
 export function EmptyDrop({
   task,
   onImport,
+  onReadError,
   onPick,
+  onPickFolder,
   onLabeled,
 }: {
   task: TaskKind;
   onImport: (files?: File[]) => void;
+  onReadError: () => void;
   onPick: () => void;
-  /** 검출: 박스가 있는 폴더(다른 도구의 이름표)를 가져오는 입구. 형식 이름은 누른 뒤에 보인다. */
+  /** 검출: 사진 고르기 옆의 폴더 고르기 (폴더 안의 사진을 모두 가져온다) */
+  onPickFolder?: () => void;
+  /** 검출·분할: 박스나 영역이 있는 폴더(다른 도구의 이름표)를 가져오는 입구. 형식 이름은 누른 뒤에 보인다. */
   onLabeled?: () => void;
 }) {
   const realDetection = useCapabilities().readFiles && task === 'location';
   const seg = task === 'segmentation';
-  const needsPhotos = realDetection ? detection.addPhotos : M.pickFolder;
+  const needsPhotos = realDetection ? detection.pickPhotos : M.pickFolder;
   return (
-    <DropZone id="dropzone" onFiles={(f) => onImport(f)}>
+    <DropZone id="dropzone" onFiles={onImport} onReadError={onReadError}>
       <FolderIcon big />
       <h2>{realDetection ? detection.empty : seg ? segmentation.emptyTitle : M.emptyTitle}</h2>
       {!realDetection && <p className="muted">{seg ? segmentation.emptyBody : M.emptyBody}</p>}
@@ -42,13 +49,16 @@ export function EmptyDrop({
           {TREE[task]}
         </div>
       )}
-      <Button variant="primary" onClick={onPick}>
-        {needsPhotos}
-      </Button>
+      <div className="row acts">
+        <Button variant="primary" onClick={onPick}>
+          {needsPhotos}
+        </Button>
+        {realDetection && onPickFolder && <Button onClick={onPickFolder}>{M.pickFolder}</Button>}
+      </div>
       {onLabeled ? (
         <div className="labeled-folder">
-          <Button onClick={onLabeled}>{L.labeled}</Button>
-          <p className="small muted">{L.labeledNote}</p>
+          <Button onClick={onLabeled}>{seg ? L.maskFolder : L.labeled}</Button>
+          <p className="small muted">{seg ? L.maskFolderNote : L.labeledNote}</p>
         </div>
       ) : (
         realDetection && <p className="small muted">{detection.labeledFolderNote}</p>
@@ -65,12 +75,19 @@ export function ImportError({
   error,
   onPick,
   onRetry,
+  onPickPhotos,
+  onDismiss,
 }: {
   error: Error;
   onPick: () => void;
   onRetry: () => void;
+  onPickPhotos?: () => void;
+  onDismiss: () => void;
 }) {
   const details = error instanceof ApiError ? error.details : [];
+  const rows = (
+    <FileRows className="upload-list" files={details} render={(line) => <RichText text={line} />} />
+  );
   return (
     <div className="err" role="alert">
       <span className="x" aria-hidden="true">
@@ -81,21 +98,21 @@ export function ImportError({
         <p>
           <RichText text={error.message} />
         </p>
-        {details.length > 0 && (
-          <ul>
-            {details.map((d) => (
-              <li key={d}>
-                <RichText text={d} />
-              </li>
-            ))}
-          </ul>
-        )}
+        {details.length > 0 && details.length <= 5 && rows}
         <div className="row acts">
           <Button variant="primary" onClick={onPick}>
             {M.pickOther}
           </Button>
+          {onPickPhotos && <Button onClick={onPickPhotos}>{detection.pickPhotos}</Button>}
           <Button onClick={onRetry}>{common.retry}</Button>
+          <Button onClick={onDismiss}>{upload.dismiss}</Button>
         </div>
+        {details.length > 5 && (
+          <details>
+            <summary>{upload.skippedTitle(details.length)}</summary>
+            {rows}
+          </details>
+        )}
       </div>
     </div>
   );

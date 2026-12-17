@@ -1,17 +1,195 @@
-import { useCallback, useState } from 'react';
-import { browserStorage, loadDraft, saveDraft, type ReadingDraft } from '../../domain/reading';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ApiError, useApi } from '../../api';
+import type { RegionDraftBody, RegionDraftState } from '../../api/reading';
+import {
+  browserStorage,
+  cleanRule,
+  emptyDraft,
+  loadDraft,
+  saveDraft,
+  type ReadingDraft,
+} from '../../domain/reading';
 
-/** 리더를 만들기 전의 영역·정답. 화면을 오가도 남도록 이 브라우저에만 보관한다. */
+/** 바꾼 뒤 이만큼 조용하면 서버에 저장한다 */
+export const SAVE_DELAY_MS = 600;
+
+export type DraftSync =
+  | { state: 'loading' }
+  /** 서버가 초안을 받지 않는다 (팀 서버의 프로세스 토큰 등): 이 브라우저에만 둔다 */
+  | { state: 'local'; at: number | null }
+  | { state: 'saving' }
+  | { state: 'saved'; at: number | null; moved?: boolean }
+  | { state: 'failed' }
+  | { state: 'conflict' };
+
+/** 서버가 받는 모양: 빈 규칙 칸은 보내지 않는다 (서버 규칙은 빈 글자를 받지 않는다) */
+export function toServer(d: ReadingDraft): RegionDraftBody {
+  return {
+    referencePhotoId: d.referencePhotoId,
+    regions: d.regions.map((r) => ({ id: r.id, box: r.box, rule: cleanRule(r.rule) })),
+    calibration: d.calibration.filter((c) => c.texts.length > 0),
+    detector: d.detector,
+    recognizer: d.recognizer,
+    enhanced: d.enhanced,
+    automatic: d.automatic,
+  };
+}
+
+export function fromServer(d: NonNullable<RegionDraftState['draft']>): ReadingDraft {
+  const empty = emptyDraft();
+  return {
+    referencePhotoId: d.referencePhotoId ?? null,
+    regions: (d.regions ?? []).map((r) => ({
+      id: r.id,
+      box: (r.box as ReadingDraft['regions'][number]['box']) ?? null,
+      // 서버는 비운 칸을 null로 돌려준다
+      rule: cleanRule(r.rule ?? {}),
+    })),
+    calibration: d.calibration ?? [],
+    detector: d.detector ?? empty.detector,
+    recognizer: d.recognizer ?? empty.recognizer,
+    enhanced: d.enhanced ?? empty.enhanced,
+    automatic: d.automatic ?? empty.automatic,
+  };
+}
+
+/** 브라우저에만 있던 옛 초안에 옮길 내용이 있는가 */
+const hasContent = (d: ReadingDraft) =>
+  Boolean(d.referencePhotoId) || d.regions.length > 0 || d.calibration.length > 0;
+
+/**
+ * 리더를 만들기 전의 영역·정답. 서버에 사람마다 프로젝트에 하나 두어 다시 불러오거나 다른 PC에서 열어도 이어서 쓴다.
+ * 바꾸면 SAVE_DELAY_MS 뒤 서버에 저장하고(revision으로 다른 곳의 변경과 겹치지 않게), 이 브라우저에도 사본을 둔다.
+ * 서버에 없고 이 브라우저에만 있던 옛 초안은 처음 열 때 서버로 옮긴다.
+ */
 export function useDraft(projectId: string) {
+  const api = useApi().site;
   const [draft, setDraft] = useState<ReadingDraft>(() => loadDraft(projectId, browserStorage()));
+  const [sync, setSync] = useState<DraftSync>({ state: 'loading' });
+  const revision = useRef<string | null>(null);
+  const loaded = useRef(false);
+  const serverOff = useRef(false);
+  const pending = useRef<ReadingDraft | null>(null);
+  const inflight = useRef(false);
+  const timer = useRef<number | undefined>(undefined);
+  const saveRef = useRef<() => void>(() => {});
+
+  const save = useCallback(async () => {
+    window.clearTimeout(timer.current);
+    if (!api || !loaded.current || serverOff.current || inflight.current) return;
+    const body = pending.current;
+    if (!body) return;
+    pending.current = null;
+    inflight.current = true;
+    setSync({ state: 'saving' });
+    let next: DraftSync = { state: 'failed' };
+    try {
+      const res = await api.putRegionDraft(projectId, revision.current, toServer(body));
+      revision.current = res.revision;
+      next = { state: 'saved', at: Date.now() };
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'revision_conflict') {
+        // 다른 PC에서 먼저 저장했다: 그쪽을 불러와 보인다 (이 화면의 마지막 변경은 버린다)
+        try {
+          const res = await api.getRegionDraft(projectId);
+          revision.current = res.revision;
+          const d = res.draft ? fromServer(res.draft) : emptyDraft();
+          setDraft(d);
+          saveDraft(projectId, d, browserStorage());
+          next = { state: 'conflict' };
+        } catch {
+          pending.current = pending.current ?? body;
+        }
+      } else {
+        pending.current = pending.current ?? body;
+      }
+    } finally {
+      inflight.current = false;
+    }
+    setSync(next);
+    // 저장하는 동안 더 바뀌었으면 이어서 저장한다
+    if (next.state === 'saved' && pending.current)
+      timer.current = window.setTimeout(() => saveRef.current(), SAVE_DELAY_MS);
+  }, [api, projectId]);
+  saveRef.current = () => void save();
+
+  useEffect(() => {
+    let live = true;
+    loaded.current = false;
+    serverOff.current = false;
+    revision.current = null;
+    setSync({ state: 'loading' });
+    if (!api) {
+      serverOff.current = true;
+      setSync({ state: 'local', at: null });
+      return;
+    }
+    api
+      .getRegionDraft(projectId)
+      .then((res) => {
+        if (!live) return;
+        revision.current = res.revision;
+        loaded.current = true;
+        if (res.draft) {
+          // 서버 초안이 이긴다. 불러오기 전의 변경(이 브라우저의 사본 위에서 한 것)은 서버 초안을 덮지 않는다.
+          // 다른 PC에서 열면 이 브라우저의 사본은 비어 있거나 낡았다.
+          pending.current = null;
+          const d = fromServer(res.draft);
+          setDraft(d);
+          saveDraft(projectId, d, browserStorage());
+          setSync({ state: 'saved', at: null });
+          return;
+        }
+        if (pending.current) {
+          // 서버에 초안이 없고 불러오기 전에 바꾼 것이 있으면 그것을 저장한다
+          saveRef.current();
+          return;
+        }
+        const local = loadDraft(projectId, browserStorage());
+        if (hasContent(local)) {
+          pending.current = local;
+          void save().then(() => setSync((s) => (s.state === 'saved' ? { ...s, moved: true } : s)));
+        } else setSync({ state: 'saved', at: null });
+      })
+      .catch(() => {
+        if (!live) return;
+        // 서버가 초안을 받지 않으면(권한·옛 서버) 이 브라우저에만 둔다
+        serverOff.current = true;
+        setSync({ state: 'local', at: null });
+      });
+    return () => {
+      live = false;
+      window.clearTimeout(timer.current);
+    };
+  }, [api, projectId, save]);
+
+  // 화면을 떠나거나 창을 닫기 전에 남은 변경을 바로 보낸다
+  useEffect(() => {
+    const flush = () => saveRef.current();
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, []);
+
   const update = useCallback(
     (patch: Partial<ReadingDraft> | ((d: ReadingDraft) => ReadingDraft)) =>
       setDraft((d) => {
         const next = typeof patch === 'function' ? patch(d) : { ...d, ...patch };
         saveDraft(projectId, next, browserStorage());
+        pending.current = next;
+        window.clearTimeout(timer.current);
+        if (serverOff.current) setSync({ state: 'local', at: Date.now() });
+        else timer.current = window.setTimeout(() => saveRef.current(), SAVE_DELAY_MS);
         return next;
       }),
     [projectId],
   );
-  return [draft, update] as const;
+
+  const retry = useCallback(() => {
+    if (pending.current) saveRef.current();
+  }, []);
+
+  return [draft, update, { sync, retry }] as const;
 }

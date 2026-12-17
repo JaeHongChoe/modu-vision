@@ -1,4 +1,10 @@
-import type { EnhancementRecipe, EnhancementVerdictCounts } from './generated';
+import type {
+  EnhancementRecipe,
+  EnhancementAuditResponse,
+  EnhancementVerdictCounts,
+  EnhancementVerdictChange,
+  RestorationSource,
+} from './generated';
 import type { TrainingCatalogue } from './training';
 
 /**
@@ -15,6 +21,8 @@ export interface EnhancementPhoto {
   originalUrl: string;
   width: number;
   height: number;
+  split?: string | null;
+  restorationSource?: RestorationSource | null;
 }
 
 /** 서버가 확정해 프로젝트에 고정한 설정. 학습형이면 ONNX 해시가 함께 있다. */
@@ -52,7 +60,7 @@ export interface RestorationPairInput {
 
 export interface RestorationSettings {
   pairs: RestorationPairInput[];
-  /** 좋은 사진만 있을 때의 합성 열화. 실제 입력 사진이 있으면 생략한다. */
+  /** 기준 사진만 있을 때의 합성 열화. 실제 입력 사진이 있으면 생략한다. */
   degradation?: { blurSigma: number; noiseSigma: number; light: number; downscale: number };
   epochs: number;
   seed: number;
@@ -106,7 +114,10 @@ export interface RestorationResults {
 
 export type VerdictCounts = EnhancementVerdictCounts;
 
-export interface EnhancementAudit {
+export interface EnhancementAudit extends Pick<
+  EnhancementAuditResponse,
+  'warmupPerMethod' | 'device' | 'photoSize' | 'photoSizesVary'
+> {
   modelId: string;
   recipe: ResolvedRecipe;
   validation: EnhancementComparison;
@@ -122,6 +133,8 @@ export interface EnhancementComparison {
   changed: number;
   newMisses: number;
   recoveredMisses: number;
+  /** 예전 서버는 집계만 제공할 수 있다. */
+  changes?: EnhancementVerdictChange[];
 }
 
 export interface EnhancementApi {

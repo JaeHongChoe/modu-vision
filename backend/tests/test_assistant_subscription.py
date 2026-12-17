@@ -9,6 +9,7 @@ import tomllib
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from backend.assistant.subscription import subscription_rpc
@@ -30,9 +31,16 @@ def accounts(team, monkeypatch, tmp_path_factory):
     async def fake_launch(tools, home, cfg, *args, mcp_handler=None, **kwargs):
         env = {"CODEX_HOME": str(home)}
         server = None
+        handlers = set()
         if mcp_handler:
+            # As in the product launcher, a client can stop while waiting for a reply from the user.
+            def serve(reader, writer):
+                task = asyncio.create_task(mcp_handler(reader, writer))
+                handlers.add(task)
+                task.add_done_callback(handlers.discard)
+
             path = socket_dir / "mcp"
-            server = await asyncio.start_unix_server(mcp_handler, path=path)
+            server = await asyncio.start_unix_server(serve, path=path)
             env.update(
                 TEST_SOCKET=str(path),
                 TEST_TOKEN=tomllib.loads(cfg)["mcp_servers"]["modu"]["env"][
@@ -55,6 +63,9 @@ def accounts(team, monkeypatch, tmp_path_factory):
             await child.wait()
             if server:
                 server.close()
+                for task in list(handlers):
+                    task.cancel()
+                await asyncio.gather(*handlers, return_exceptions=True)
                 await server.wait_closed()
                 path.unlink(missing_ok=True)
 
@@ -84,6 +95,24 @@ def connect(c):
             return state["account"]
         time.sleep(0.025)
     pytest.fail("Sign-in did not complete")
+
+
+def test_subscription_usage_distinguishes_an_explicit_zero_from_no_count(accounts):
+    admin, member, _ = accounts
+    assert admin.put(CONN + "/admin", json={"enabled": True}).is_success
+    connect(admin)
+    for message, count in [("usage-missing", None), ("usage-zero", 0), ("who", 25)]:
+        rid = admin.post(BASE + "/runs", json={"message": message}).json()["id"]
+        events = wait(admin, rid, "done")["events"]
+        assert events[-1]["usage"] == count
+        assert events[-1]["usageSource"] == ("missing" if count is None else "reported")
+        assert events[0]["usage"] is None
+    summary = admin.get(BASE + "/usage").json()
+    for scope in ("items", "byUser", "byProject"):
+        row, = summary[scope]
+        assert row["runs"] == 3 and row["tokens"] == 25
+        assert row["missingRuns"] == 1 and not row.get("estimatedRuns")
+        assert member.get(BASE + "/usage").json()[scope] == []
 
 
 def test_per_user_accounts_and_runs(accounts):
@@ -116,6 +145,104 @@ def test_per_user_accounts_and_runs(accounts):
     assert not (rt.connections.home(aid) / "auth.json").exists()
 
 
+@pytest.mark.parametrize("message,reason", [
+    ("question-long", "assistant_reply_format"),
+    ("question-invalid", "assistant_reply_format"),
+    ("question-arguments", "assistant_reply_format"),
+    ("question-empty", "assistant_reply_format"),
+    ("question-false", "assistant_unconfirmed_action"),
+])
+def test_subscription_stops_before_answering_an_incomplete_question(accounts, message, reason):
+    admin, _, _ = accounts
+    assert admin.put(CONN + "/admin", json={"enabled": True}).is_success
+    connect(admin)
+    rid = admin.post(BASE + "/runs", json={"message": message}).json()["id"]
+    result = wait(admin, rid, "failed", "question", "done")
+    assert result["state"] == "failed"
+    events = result["events"]
+    assert events[-1]["type"] == "error" and events[-1]["reason"] == reason
+    assert not any(event["type"] in {"question", "answer", "final"} or event.get("operationId") for event in events)
+
+
+def test_subscription_keeps_the_whole_question_at_the_character_limit(accounts):
+    admin, _, _ = accounts
+    assert admin.put(CONN + "/admin", json={"enabled": True}).is_success
+    connect(admin)
+    rid = admin.post(BASE + "/runs", json={"message": "question-limit"}).json()["id"]
+    prompt = wait(admin, rid, "question")["events"][-1]
+    assert prompt["text"] == "가" * 3999 + "🟡"
+    assert admin.post(BASE + f"/runs/{rid}/answer", json={
+        "requestId": prompt["requestId"], "answer": "조회만 하십시오.",
+    }).is_success
+    events = wait(admin, rid, "done")["events"]
+    assert [e["type"] for e in events if e["type"] in {"question", "answer", "final"}] == [
+        "question", "answer", "final",
+    ]
+
+
+def test_cancelling_a_subscription_question_never_runs_a_followup(accounts):
+    admin, _, _ = accounts
+    assert admin.put(CONN + "/admin", json={"enabled": True}).is_success
+    connect(admin)
+    rid = admin.post(BASE + "/runs", json={"message": "question-limit"}).json()["id"]
+    wait(admin, rid, "question")
+    assert admin.post(BASE + f"/runs/{rid}/cancel").is_success
+    events = wait(admin, rid, "cancelled")["events"]
+    assert not any(e["type"] == "answer" or e.get("operationId") for e in events)
+
+
+def test_changed_disclosure_during_subscription_approval_can_be_refused(accounts):
+    admin, _, _ = accounts
+    assert admin.put(CONN + "/admin", json={"enabled": True}).is_success
+    connect(admin)
+    project = admin.post("/api/v2/projects", json={"name": "승인 대기"}).json()["id"]
+    status = admin.get(BASE + "/status")
+    header = "X-Modu-Assistant-Connection"
+    assert status.json()["provider"] == "subscription"
+    start = admin.post(BASE + "/runs", json={
+        "message": "remove", "project": project, "expectedConnection": status.headers[header],
+    })
+    rid = start.json()["id"]
+    path = BASE + f"/runs/{rid}/approval"
+    approval = wait(admin, rid, "approval")["events"][-1]
+    assert admin.put(BASE + "/settings", json={"allow_filenames": True}).is_success
+    assert admin.get(BASE + "/status").headers[header] != status.headers[header]
+    assert admin.post(path, json={"requestId": approval["requestId"], "approve": True}).status_code == 412
+    assert admin.post(path, json={"requestId": approval["requestId"], "approve": False}).is_success
+    events = wait(admin, rid, "failed")["events"]
+    assert any(event["type"] == "decision" for event in events)
+    assert events[-1]["reason"] == "assistant_destination_changed"
+    assert admin.get("/api/v2/projects/" + project).is_success
+
+
+@pytest.mark.parametrize("status,reason", [(409, "assistant_copy_incomplete"), (507, "disk_nearly_full")])
+def test_subscription_stops_before_a_second_call_or_success_after_a_product_error(accounts, monkeypatch, status, reason):
+    from backend.assistant import operation_preview
+
+    admin, _, rt = accounts
+    assert admin.put(CONN + "/admin", json={"enabled": True}).is_success
+    connect(admin)
+    calls = []
+    invoke = rt.invoke
+
+    async def fail_once(run, name, args):
+        if name == "list_projects":
+            calls.append(name)
+            if len(calls) == 1:
+                raise HTTPException(status, operation_preview.INCOMPLETE if status == 409 else "공간 부족")
+        return await invoke(run, name, args)
+
+    monkeypatch.setattr(rt, "invoke", fail_once)
+    # The local subscription fixture asks for two calls, then sends a final answer.
+    rid = admin.post(BASE + "/runs", json={"message": "who"}).json()["id"]
+    events = wait(admin, rid, "failed")["events"]
+    assert calls == ["list_projects"]
+    assert events[-1]["type"] == "error" and events[-1]["reason"] == reason and events[-1]["status"] == status
+    if status == 409:
+        assert events[-1]["tool"] == "list_projects"
+    assert not any(event["type"] == "final" for event in events)
+
+
 def test_qualification_and_process_limits(accounts, monkeypatch):
     admin, _, rt = accounts
     monkeypatch.setattr(rt.connections, "verify", lambda _: False)
@@ -143,6 +270,21 @@ def test_qualification_and_process_limits(accounts, monkeypatch):
         wait(admin, rid, "cancelled" if cancel else "budget")
         with pytest.raises(ProcessLookupError):
             os.kill(pid, 0)
+
+
+def test_subscription_ends_with_the_server_receipt_when_a_project_is_removed(accounts):
+    admin, _, _ = accounts
+    assert admin.put(CONN + "/admin", json={"enabled": True}).is_success
+    connect(admin)
+    project = admin.post("/api/v2/projects", json={"name": "삭제 승인 확인"}).json()["id"]
+    rid = admin.post(BASE + "/runs", json={"message": "remove", "project": project}).json()["id"]
+    approval = wait(admin, rid, "approval")["events"][-1]
+    result = admin.post(BASE + f"/runs/{rid}/approval",
+                        json={"requestId": approval["requestId"], "approve": True})
+    assert result.json() == dict(accepted=True, removal=dict(project=project, complete=True))
+    events = wait(admin, rid, "done")["events"]
+    assert events[-1]["type"] == "final" and events[-1]["text"] == "프로젝트를 삭제했습니다."
+    assert admin.get("/api/v2/projects/" + project).status_code == 404
 
 
 def test_refusal_and_post_response_budget(accounts):

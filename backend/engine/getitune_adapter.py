@@ -31,6 +31,20 @@ def dense_time_budget(photos, device):
     return max(600, 6 * photos) if device.startswith("cuda") else max(900, 10 * photos)
 
 
+def apply_automatic_setting(recipe, plan):
+    """Carry the measured one-button detection plan into the engine recipe (see dense_auto)."""
+    recipe["automaticSetting"] = plan
+    recipe["trainingBudgetSeconds"] = plan["trainingBudgetSeconds"]
+    if plan.get("patience"):
+        recipe["patience"] = plan["patience"]
+    if plan["model"] != "yolox_tiny":
+        recipe.update(model=plan["model"], pinWeights=True)
+    if plan.get("tileSize"):
+        from backend.engine.inspection_tiles import check_splits
+        check_splits(recipe["rows"], recipe.get("snapshotDigests", {}))
+        recipe.update(tileSize=plan["tileSize"], tileOverlap=plan["tileOverlap"], autoTile=True)
+
+
 def detection_input_size(train, device):
     return detection_input_policy(train, device)["inputSize"]
 
@@ -108,12 +122,20 @@ def train(spec, callback, cancelled):
         recipe["denseDefaults"] = True
         if not advanced:
             photos = sum(row[2] == "train" for row in recipe["rows"])
-            recipe["trainingBudgetSeconds"] = dense_time_budget(photos, device)
+            if spec["task"] == "segmentation":
+                from backend.engine.dense_auto import segmentation_budget
+                recipe["trainingBudgetSeconds"] = segmentation_budget(photos, device)
+            else:
+                recipe["trainingBudgetSeconds"] = dense_time_budget(photos, device)
+    automatic = options.get("automatic_setting")
+    if automatic and spec["task"] == "detection" and not advanced:
+        apply_automatic_setting(recipe, automatic)
     native_obb = advanced.get("model") == "rfdetr_nano_obb"
     if native_obb or advanced.get("model") == "oriented_yolox_tiny":
         recipe["orientedLabels"] = oriented_labels
+    if options.get("validation_only"):
+        recipe["validation_only"] = True
     if advanced:
-        recipe["validation_only"] = options.get("validation_only", False)
         recipe["advanced"] = advanced
         if anomaly:
             if "inputMode" in advanced:
@@ -205,10 +227,16 @@ def train(spec, callback, cancelled):
 
         watcher = threading.Thread(target=watch_cancel)
         watcher.start()
+        synthesis_failure = None
         try:
             for line in process.stdout:
                 if line.startswith("MODU_STEP "):
                     callback.on_step_end(*json.loads(line[10:]))
+                elif advanced.get("synthesis") and line.startswith("MODU_SYNTHESIS_FAILURE "):
+                    from backend.engine.synthetic_defects import SYNTHESIS_FAILURES
+                    synthesis_failure = SYNTHESIS_FAILURES.get(line.partition(" ")[2].strip())
+                elif line.startswith("MODU_EPOCH "):
+                    epoch_record(callback, line[11:], recipe["epochs"])
                 else:
                     print(line, end="", flush=True)
             process.wait()
@@ -219,8 +247,13 @@ def train(spec, callback, cancelled):
                 _terminate_owned(process)
     if cancelled.is_set():
         return {"status": "aborted"}
+    if process.returncode == -9:
+        raise RuntimeError("학습 엔진이 강제 종료되었습니다 (종료 코드 -9). 메모리가 부족했을 가능성이 높습니다.")
+    if process.returncode == 1 and synthesis_failure:
+        raise RuntimeError(synthesis_failure)
     if process.returncode:
-        raise RuntimeError(f"{options.get('engine', 'getitune')} 학습 실패 (종료 코드 {process.returncode}). local_worker.log를 확인하세요.")
+        raise RuntimeError(f"{options.get('engine', 'getitune')} 학습 엔진이 오류로 끝났습니다 (종료 코드 {process.returncode}). "
+                           "자세한 내용은 학습 작업 폴더의 local_worker.log에 있습니다.")
     selection_only = options.get("validation_only", False)
     if patch:
         from backend.engine.patch_runtime import evaluate
@@ -242,6 +275,22 @@ def train(spec, callback, cancelled):
         from backend.engine.getitune_runtime import Classifier
         Classifier(root).save_validation_scores(recipe["rows"])
     return {"status": "completed"}
+
+
+def epoch_record(callback, text, epochs):
+    """Pass one finished epoch from an engine script (a MODU_EPOCH line) to the status callback.
+
+    The line is JSON with epoch (1-based), epochs, trainLoss, optional valLoss and lr, and metrics (validation
+    scores). A malformed line is ignored: the training goes on and the curve simply lacks that epoch."""
+    try:
+        row = json.loads(text)
+        epoch = int(row["epoch"])
+    except (ValueError, KeyError, TypeError):
+        return
+    if epoch < 1:
+        return
+    callback.on_epoch_end(epoch - 1, int(row.get("epochs") or epochs or 0), row.get("trainLoss"), row.get("valLoss"),
+                          row.get("lr") or 0.0, row.get("metrics") if isinstance(row.get("metrics"), dict) else {})
 
 
 def anomaly_evidence(root, source, rows, cancelled, filename="anomaly-results.json"):

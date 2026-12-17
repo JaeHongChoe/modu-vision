@@ -6,6 +6,9 @@ import type { createFakeGpu } from './gpu';
 import { createFakeSynthetic } from './synthetic';
 import type { ReadingApi } from '../reading';
 import type { EnhancementApi } from '../enhancement';
+import { createFakeAlertMail } from './alertMail';
+import type { SetupApi } from '../setup';
+import type { RegionApi } from '../region';
 
 type LifecycleDeps = Parameters<typeof createFakeLifecycle>[0];
 type LineDeps = Parameters<typeof createFakeLine>[0];
@@ -20,6 +23,9 @@ export function createFakeSite(
   gpu: ReturnType<typeof createFakeGpu>,
   synthetic: Parameters<typeof createFakeSynthetic>[0],
   enhancement: EnhancementApi,
+  failedMail = false,
+  setup: SetupApi,
+  region: RegionApi,
 ): SiteApi {
   return {
     ...createFakeExchange(speedUp, labelNames),
@@ -29,5 +35,8 @@ export function createFakeSite(
     ...gpu,
     ...createFakeSynthetic(synthetic),
     ...enhancement,
+    ...createFakeAlertMail(speedUp, failedMail),
+    ...setup,
+    ...region,
   };
 }

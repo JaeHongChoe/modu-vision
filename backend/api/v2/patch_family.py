@@ -44,6 +44,28 @@ def restore_candidates(project, root, state, job, rows):
     return changed
 
 
+def evaluation_photos(project, digest, result):
+    """Use only the verified training snapshot, including for already frozen result rows."""
+    photos = model_manifests.read(project, digest)["state"]["photos"]
+    by_label = {}
+    if project["task"] == "classification":
+        # Display labels can contain a slash. Do not split path strings or match bare file names.
+        for pid, photo in photos.items():
+            key = (photo.get("label"), photo.get("file"))
+            by_label[key] = pid if key not in by_label else None
+    rows = []
+    for row in result["photos"]:
+        pid = row.get("photoId") or by_label.get((row.get("truth"), row["name"]))
+        source = photos.get(pid)
+        if not source or source.get("file") != row["name"] or (
+            project["task"] == "classification" and source.get("label") != row.get("truth")
+        ):
+            rows.append(dict(row, photoId=None))
+            continue
+        rows.append(dict(row, photoId=pid, width=source.get("width"), height=source.get("height")))
+    return dict(result, photos=rows)
+
+
 def results(project, model_id):
     from .training_options import split_digest
 

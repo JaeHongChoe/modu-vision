@@ -1,8 +1,25 @@
+import { useEffect } from 'react';
+import { ApiError } from './types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
-import { keys, useProject } from './hooks';
+import {
+  keys,
+  useProject,
+  useInspection,
+  shareInspectionData,
+  refreshInspectionPolicy,
+} from './hooks';
+import { inspectionReportRevision, modelReportRevision } from './reportRevision';
 import { useSiteApi } from './siteHooks';
-import { isActiveReport, type ReportFormat, type ReportTarget, type Retention } from './lifecycle';
+import {
+  isActiveReport,
+  type InspectionArchive,
+  type PhotoReindexPreview,
+  type ReportFormat,
+  type ReportTarget,
+  type Retention,
+  type RetentionStatus,
+} from './lifecycle';
 import { useAccount } from '../screens/TeamSession';
 
 /** 관리자 전용 동작을 보일지. 팀 로그인이 없는 구성은 서버가 판단하므로 보이고, 팀 로그인은 관리자만 본다. */
@@ -24,14 +41,16 @@ const lifeKeys = {
   report: (p: string, j: string) => ['report', p, j] as const,
 };
 
-export function useDeleteModel(projectId: string) {
+export function useDeleteModel(projectId: string, cleanupOf?: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (modelId: string) => site.deleteModel(projectId, modelId),
+    mutationFn: (modelId: string) => site.deleteModel(projectId, modelId, cleanupOf),
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: keys.models(projectId) });
-      void qc.invalidateQueries({ queryKey: keys.project(projectId) });
+      void refreshInspectionPolicy(qc, projectId);
+      void qc.invalidateQueries({ queryKey: keys.projects });
+      void qc.invalidateQueries({ queryKey: ['trainings', projectId] });
+      void qc.invalidateQueries({ queryKey: ['deleted-model', projectId] });
       void qc.invalidateQueries({ queryKey: lifeKeys.projectDisk(projectId) });
     },
   });
@@ -46,22 +65,44 @@ export function useInspectionArchive(projectId: string, runId: string) {
   });
 }
 
-export function useArchiveActions(projectId: string, runId: string) {
+/** 삭제 시각은 검사 파일과 별개로 남습니다. 다른 창에서 삭제한 경우에도 기록을 다시 읽습니다. */
+export function useInspectionRecord(projectId: string, runId: string) {
+  const site = useApi().site;
+  const archive = useInspectionArchive(projectId, runId);
+  const deleted = archive.data?.deletedAt ? archive.data : null;
+  const query = useInspection(projectId, deleted ? undefined : runId);
+  const missing = query.error instanceof ApiError && query.error.code === 'not_found';
+  const refresh = archive.refetch;
+  useEffect(() => {
+    if (site && missing) void refresh();
+  }, [site, missing, refresh, runId, projectId]);
+  return { query, deleted, checking: missing && archive.isFetching };
+}
+
+export function useArchiveActions(projectId: string, runId: string, cleanupOf?: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
-  const done = () => {
-    void qc.invalidateQueries({ queryKey: lifeKeys.archive(projectId, runId) });
+  const archiveKey = lifeKeys.archive(projectId, runId);
+  const done = (receipt: InspectionArchive | undefined) => {
+    if (receipt?.id === runId) {
+      // 삭제 전 요청이 늦게 도착해도 삭제 기록을 덮어쓰지 못하게 합니다.
+      void qc.cancelQueries({ queryKey: archiveKey });
+      qc.setQueryData(archiveKey, receipt);
+    } else {
+      // 파일 정리 실패나 응답 중단 전에 삭제 시각이 이미 기록됐을 수 있습니다.
+      void qc.invalidateQueries({ queryKey: archiveKey });
+    }
     void qc.invalidateQueries({ queryKey: lifeKeys.projectDisk(projectId) });
     void qc.invalidateQueries({ queryKey: ['inspections', projectId] });
   };
   return {
     archive: useMutation({
       mutationFn: () => site.archiveInspection(projectId, runId),
-      onSuccess: done,
+      onSettled: done,
     }),
     remove: useMutation({
-      mutationFn: () => site.deleteInspection(projectId, runId),
-      onSuccess: done,
+      mutationFn: () => site.deleteInspection(projectId, runId, cleanupOf),
+      onSettled: done,
     }),
   };
 }
@@ -91,7 +132,10 @@ export function useRetention(projectId: string | undefined) {
     queryFn: () => (site as NonNullable<typeof site>).getRetention(projectId as string),
     enabled: Boolean(site && projectId),
     // 기존 사진 원본을 옮기는 동안 진행을 다시 읽는다
-    refetchInterval: (q) => (q.state.data?.originalTransfer?.state === 'running' ? 3000 : false),
+    refetchInterval: (q) => {
+      const state = q.state.data?.originalTransfer?.state;
+      return state === 'running' || state === 'queued' ? 3000 : false;
+    },
   });
 }
 
@@ -101,15 +145,38 @@ export function useVerifyPhotos(projectId: string) {
   return useMutation({ mutationFn: () => site.verifyPhotos(projectId) });
 }
 
+export function usePreviewPhotoReindex(projectId: string) {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => site.previewPhotoReindex(projectId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.projects });
+    },
+  });
+}
+
 /** 관리자: 사진 폴더로 색인 다시 만들기 */
 export function useReindexPhotos(projectId: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => site.reindexPhotos(projectId),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['dataset', projectId] });
-      void qc.invalidateQueries({ queryKey: lifeKeys.retention(projectId) });
+    mutationFn: (plan: PhotoReindexPreview) => site.reindexPhotos(projectId, plan.revision),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: keys.projects });
+      void qc.invalidateQueries({ queryKey: lifeKeys.serverDisk });
+      for (const key of [
+        'project',
+        'dataset',
+        'results',
+        'models',
+        'organize',
+        'search',
+        'plan',
+        'disk',
+        'retention',
+      ])
+        void qc.invalidateQueries({ queryKey: [key, projectId] });
     },
   });
 }
@@ -118,14 +185,50 @@ export function useSetRetention(projectId: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (retention: Retention) => site.setRetention(projectId, retention),
-    onSuccess: (value) => qc.setQueryData(lifeKeys.retention(projectId), value),
+    mutationFn: ({ retention, previous }: { retention: Retention; previous: number | null }) =>
+      site.setRetention(projectId, retention, previous),
+    onSuccess: async (value) => {
+      // PUT returns the policy only. A transfer poll begun before the write must not undo it.
+      const queryKey = lifeKeys.retention(projectId);
+      await qc.cancelQueries({ queryKey });
+      qc.setQueryData<RetentionStatus>(queryKey, (old) => ({ ...old, ...value }));
+    },
   });
 }
 
-export function useStartReport(projectId: string) {
+/** 검사 화면이 이미 읽은 요약을 구독한다. 인쇄 직전에는 다른 담당자의 변경도 다시 확인한다. */
+export function useReportSource(projectId: string, target: ReportTarget) {
+  const api = useApi();
+  const project = useProject(projectId);
+  const runId = target.kind === 'inspection' ? target.runId : '';
+  const run = useQuery({
+    queryKey: keys.inspection(projectId, runId),
+    queryFn: () => api.getInspection(projectId, runId),
+    enabled: false,
+    structuralSharing: shareInspectionData,
+  });
+  return {
+    project: project.data,
+    revision:
+      target.kind === 'model'
+        ? modelReportRevision(project.data)
+        : inspectionReportRevision(run.data),
+    refresh: async () =>
+      target.kind === 'model'
+        ? modelReportRevision((await project.refetch({ throwOnError: true })).data)
+        : inspectionReportRevision((await run.refetch({ throwOnError: true })).data),
+  };
+}
+
+export function useStartReport(projectId: string, refresh: () => Promise<string | null>) {
   const site = useSiteApi();
-  return useMutation({ mutationFn: (target: ReportTarget) => site.startReport(projectId, target) });
+  return useMutation({
+    mutationFn: async (target: ReportTarget) => {
+      const revision = await refresh();
+      const job = await site.startReport(projectId, target);
+      return { id: job.id, revision };
+    },
+  });
 }
 
 export function useReport(projectId: string, jobId: string | null) {
@@ -138,10 +241,10 @@ export function useReport(projectId: string, jobId: string | null) {
   });
 }
 
-export function useDownloadReport(projectId: string) {
+export function useDownloadReport(projectId: string, current: () => Promise<boolean>) {
   const site = useSiteApi();
   return useMutation({
-    mutationFn: ({ jobId, format }: { jobId: string; format: ReportFormat }) =>
-      site.downloadReport(projectId, jobId, format),
+    mutationFn: async ({ jobId, format }: { jobId: string; format: ReportFormat }) =>
+      (await current()) ? site.downloadReport(projectId, jobId, format) : null,
   });
 }

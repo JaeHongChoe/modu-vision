@@ -112,3 +112,17 @@ def test_live_operating_evidence_is_scoped_to_requested_model(monkeypatch, tmp_p
             target["missRateTarget"] = value
             view = routes._operating_evidence(project, "designated", stored)
             assert (view["modelId"], view["caught"], view["missRateTarget"], view["status"]) == ("designated",12,value,status)
+
+
+def test_reassigned_good_class_holds_pass_instead_of_requesting_more_defects():
+    from backend.api.v2 import classification_gate, field_evidence
+    meta = {"classes": ["a", "b"], "passGate": {"normalClass": "a", "cutoff": .95}}
+    state = {"activeModelId": "m", "autoPassException": {"enabled": True, "modelId": "m", "reason": "시험"}}
+    rows = [["a", "a", .99]] * 80
+    changed = classification_gate.policy(rows, {"b"}, meta, list(range(80)), state, "m")
+    assert changed["reason"] == "normal_label_changed" and changed["reviewAllNormal"]
+    assert changed["additionalZeroMissDefectsNeeded"] is None and changed["autoOkOverride"] is None
+    assert field_evidence.configuration("m", changed, state) is None
+    meta["passGate"]["cutoff"] = None
+    matched = classification_gate.policy(rows, {"a"}, meta, list(range(80)), state, "m")
+    assert matched["reason"] == "no_training_pass_cutoff" and matched["reviewAllNormal"]

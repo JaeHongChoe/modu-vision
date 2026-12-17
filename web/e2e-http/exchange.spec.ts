@@ -64,9 +64,11 @@ test('YOLO 이름표를 미리보기로 점검하고 이름을 합쳐 가져온 
     await (await chooser).setFiles(dir);
     await page.getByRole('button', { name: '미리보기', exact: true }).click();
     const report = page.getByRole('group', { name: '미리보기 결과' });
-    await expect(report).toContainText('아직 아무것도 저장하지 않았습니다.', { timeout: 60_000 });
+    await expect(report).toContainText('사진과 이름표를 프로젝트에 아직 등록하지 않았습니다.', {
+      timeout: 60_000,
+    });
     await expect(report).toContainText(`사진 ${count + 0}장`);
-    // dry run: 서버에 아무것도 쓰지 않았다
+    // 원본을 임시 보관해도 프로젝트의 사진 수는 그대로다
     const before = await api<{ items: unknown[] }>(`/projects/${id}/photos?limit=500`);
     expect(before.items.length).toBe(1);
     await expect(report.getByLabel('scratch의 새 이름')).toBeVisible();
@@ -79,7 +81,9 @@ test('YOLO 이름표를 미리보기로 점검하고 이름을 합쳐 가져온 
     await expect(page.getByText(/사진 6장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
     // 미리보기 두 번(처음, 이름 합친 뒤) = 업로드 두 번, 가져오기는 업로드 없이 적용 한 번
     await expect(page.getByRole('status', { name: '가져오기를 마쳤습니다' })).toBeVisible();
-    await expect(page.getByText('아직 아무것도 저장하지 않았습니다.')).toHaveCount(0);
+    await expect(
+      page.getByText('사진과 이름표를 프로젝트에 아직 등록하지 않았습니다.'),
+    ).toHaveCount(0);
     expect(uploads).toHaveLength(2);
     expect(applies).toHaveLength(1);
     await shot(page, 'exchange-2-imported');
@@ -105,6 +109,14 @@ test('YOLO 이름표를 미리보기로 점검하고 이름을 합쳐 가져온 
     const entries = listZip(new Uint8Array(readFileSync(file))) ?? [];
     expect(entries.map((e) => e.name).sort()).toEqual(['annotations.json', 'photos.json']);
     await shot(page, 'exchange-3-exported');
+    const saved = page.getByText('‘labels-coco.zip’ 파일 내려받기를 시작했습니다.');
+    await expect(saved).toBeVisible();
+    await page.route('**/label-exports/yolo', (route) => route.abort('connectionreset'), {
+      times: 1,
+    });
+    await page.getByRole('button', { name: 'YOLO로 내보내기' }).click();
+    await expect(page.getByRole('alert')).toContainText('서버에 연결하지 못했습니다.');
+    await expect(saved).toHaveCount(0);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

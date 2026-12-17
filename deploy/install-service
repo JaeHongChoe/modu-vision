@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Registers the systemd user service and the scheduled backup for this checkout, with this checkout's
+# real paths (the files in deploy/ assume ~/modu-vision and the default data folder).
+#
+#   deploy/install-service [--port 8443] [--host 0.0.0.0] [--origin https://vision.example.internal:8443]
+#                          [--cert FILE --key FILE] [--no-start]
+#
+# Writes ~/.config/systemd/user/modu-team.service, modu-team-backup.{service,timer} and, when missing,
+# ~/.config/modu-team/env (mode 600). An existing env file is kept as it is.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+root=$PWD
+data=${MV_DATA:-"$HOME/.local/share/modu-team"}
+port=8443 host= origin= cert= key= start=1
+while (($#)); do
+    case $1 in
+        --port) port=$2; shift;;
+        --host) host=$2; shift;;
+        --origin) origin=$2; shift;;
+        --cert) cert=$2; shift;;
+        --key) key=$2; shift;;
+        --no-start) start=0;;
+        *) echo "알 수 없는 인수: $1" >&2; exit 2;;
+    esac
+    shift
+done
+[[ $port =~ ^[0-9]+$ ]] || { echo "--port는 숫자여야 합니다." >&2; exit 2; }
+origin=${origin:-https://localhost:$port}
+cert=${cert:-$data/tls/server.crt}
+key=${key:-$data/tls/server.key}
+for path in "$data" "$cert" "$key"; do
+    [[ $path == /* ]] || { echo "절대 경로가 필요합니다: $path" >&2; exit 2; }
+done
+[[ -x .team-backend/bin/python ]] || { echo "먼저 deploy/install로 설치하십시오." >&2; exit 1; }
+for path in "$cert" "$key"; do
+    [[ -r $path ]] || { echo "인증서 파일을 읽을 수 없습니다: $path (2절 HTTPS 참고)" >&2; exit 1; }
+done
+case $root$data$cert$key in *[[:space:]%\$\\]*)
+    echo "체크아웃·데이터·인증서 경로에 공백이나 %, \$, \\ 글자가 있으면 서비스 파일에 쓸 수 없습니다." >&2
+    exit 2;;
+esac
+
+units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+config=${XDG_CONFIG_HOME:-$HOME/.config}/modu-team
+mkdir -p -- "$units"
+install -d -m 700 -- "$config"
+if [[ ! -e $config/env ]]; then
+    device=${MV_DEVICE:-cpu}
+    visible=
+    if [[ $device == cuda ]]; then
+        visible=$(nvidia-smi --query-gpu=uuid --format=csv,noheader 2>/dev/null | paste -sd, - || true)
+    fi
+    cat > "$config/env" <<EOF
+MV_DATA=$data
+MV_DEVICE=$device
+CUDA_VISIBLE_DEVICES=$visible
+PRETRAINED_WEIGHTS_CACHE_DIR=$data/state/getitune-weights
+MODU_INSPECTION_COPY_RETENTION_DAYS=0
+EOF
+    chmod 600 "$config/env"
+    echo "서비스 환경 파일을 만들었습니다: $config/env"
+    [[ $device != cuda ]] || echo "  CUDA_VISIBLE_DEVICES에 이 서버의 GPU 전체를 적었습니다. 허용 범위가 다르면 고치십시오."
+else
+    echo "기존 서비스 환경 파일을 그대로 씁니다: $config/env"
+fi
+
+args="--port $port --origin $origin --cert $cert --key $key"
+# The unit makes the file system read-only (ProtectSystem=strict) except these paths: the data folder and the
+# allowed inspection roots (output folders are written). A root added later goes in with `systemctl --user edit`.
+writable=$data
+IFS=: read -r -a roots <<< "${MODU_INSPECTION_ROOTS:-}"
+for allowed in "${roots[@]}"; do
+    case $allowed in
+        /*[[:space:]%\$\\]*|"") echo "서비스 파일에 쓸 수 없는 검사 루트를 건너뜁니다: $allowed" >&2;;
+        /*) writable="$writable -$allowed";;
+    esac
+done
+[[ -z $host ]] || args="--host $host $args"
+render() {  # file in deploy/ -> unit with this checkout's paths
+    sed -e "s#%h/modu-vision#$root#g" \
+        -e "s#^EnvironmentFile=.*#EnvironmentFile=$config/env#" \
+        -e "s#^ReadWritePaths=.*#ReadWritePaths=$writable#" \
+        -e "s#^ExecStart=$root/deploy/run .*#ExecStart=$root/deploy/run $args#" "deploy/$1" > "$units/$1.tmp"
+    mv -f -- "$units/$1.tmp" "$units/$1"
+    echo "등록: $units/$1"
+}
+render modu-team.service
+render modu-team-backup.service
+render modu-team-backup.timer
+if grep -q '%h/modu-vision' "$units/modu-team.service" "$units/modu-team-backup.service"; then
+    echo "서비스 파일에 기본 경로가 남았습니다." >&2
+    exit 1
+fi
+
+if ((start)); then
+    systemctl --user daemon-reload
+    systemctl --user enable --now modu-team.service modu-team-backup.timer
+    systemctl --user --no-pager status modu-team.service | head -5 || true
+    deploy/teamctl check-boot || true
+else
+    echo "시작하려면: systemctl --user daemon-reload && systemctl --user enable --now modu-team modu-team-backup.timer"
+fi
+echo "접속 주소: $origin"

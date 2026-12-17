@@ -1,4 +1,10 @@
-import type { Reader, TextRule } from './generated';
+import type {
+  Reader,
+  ReadingRegionDraft_Input,
+  ReadingRegionDraft_Output,
+  TextRule,
+  TranscriptResponse,
+} from './generated';
 
 /**
  * 문자 읽기(PP-OCR): 참조 사진의 읽을 영역, 영역별 규칙, 보정 정답으로 리더를 만들고 사진을 읽는다.
@@ -33,6 +39,8 @@ export interface Reading {
 }
 
 export interface ReadingPrediction {
+  /** 브라우저가 직접 열 수 없는 사진의 미리 보기 주소 */
+  originalUrl?: string | null;
   verdict: ReadingVerdict;
   readings: Reading[];
   /** 재검의 이유 (region_count_changed, reference_size_changed, ocr_engine_error …) */
@@ -103,11 +111,7 @@ export interface ReaderRecord {
   splitDigest?: string;
 }
 
-export interface Transcript {
-  revision: number;
-  draft: string[] | null;
-  accepted: string[] | null;
-}
+export type Transcript = TranscriptResponse;
 
 export interface ReaderChoice {
   id: string;
@@ -176,7 +180,23 @@ export interface ReadingApi {
   getTune(projectId: string, jobId: string): Promise<TuneJob>;
   cancelTune(projectId: string, jobId: string): Promise<TuneJob>;
   compareReaders(projectId: string, models: string[]): Promise<ReaderComparison>;
+  /** 리더를 만들기 전의 영역 초안: 사람마다 프로젝트에 하나, 다른 기기에서도 이어서 쓴다 */
+  getRegionDraft(projectId: string): Promise<RegionDraftState>;
+  /** revision이 서버와 다르면 409 revision_conflict */
+  putRegionDraft(
+    projectId: string,
+    revision: string | null,
+    draft: RegionDraftBody,
+  ): Promise<RegionDraftState>;
 }
+
+/** 서버에 보관하는 영역 초안 (참조 사진, 영역과 규칙, 정답, 리더 설정) */
+export type RegionDraftBody = ReadingRegionDraft_Input;
+export type RegionDraftState = {
+  revision: string | null;
+  draft: ReadingRegionDraft_Output | null;
+  expiresAt: string | null;
+};
 
 export const isTuneActive = (s: TuneJob['state']): boolean =>
   s === 'queued' || s === 'running' || s === 'stopping';

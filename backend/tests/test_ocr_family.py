@@ -4,6 +4,13 @@ from backend.engine import ocr_runtime as engine
 from backend.tests.test_api_v2 import server, create, png
 
 
+@pytest.fixture
+def provision_ocr(monkeypatch, tmp_path):
+    for name in engine.files("mobile", "mobile"):
+        (tmp_path / name).touch()
+    monkeypatch.setenv("MODU_OCR_WEIGHTS", str(tmp_path))
+
+
 @pytest.mark.parametrize(
     "text,rule,expected",
     [
@@ -19,6 +26,50 @@ def test_rule(text, rule, expected):
     assert engine.satisfies(text, rule) is expected
 
 
+def test_recognize_drops_edge_spaces_from_blank_margin():
+    import numpy as np
+
+    alphabet = ["", " ", "A", "1"]
+    # blank, space, A, blank, space, 1, space, space(repeat) -> " A 1 " decoded; edges are blank paper
+    steps = [0, 1, 2, 0, 1, 3, 1, 1]
+    probs = np.full((1, len(steps), len(alphabet)), 0.01, dtype=np.float32)
+    for i, token in enumerate(steps):
+        probs[0, i, token] = 0.9 - 0.01 * i
+
+    class Session:
+        def run(self, _, feeds):
+            return [probs]
+
+    text, scores = engine.recognize(np.zeros((48, 160, 3), dtype=np.uint8), Session(), alphabet)
+    assert text == "A 1"
+    assert len(scores) == 3 and scores[0] == pytest.approx(0.88)
+
+
+def test_reader_made_before_edge_trimming_keeps_its_reading(monkeypatch):
+    """Upgrading must not change what an existing reader returns for the same photo."""
+    import numpy as np
+
+    alphabet = ["", " ", "A"]
+    steps = [2, 0, 1, 1]  # "A" followed by blank margin read as a space
+    probs = np.full((1, len(steps), len(alphabet)), 0.001, dtype=np.float32)
+    for i, token in enumerate(steps):
+        probs[0, i, token] = 0.99
+
+    class Session:
+        def run(self, _, feeds):
+            return [probs]
+
+    monkeypatch.setattr(engine, "load", lambda *args: (None, Session(), alphabet))
+    monkeypatch.setattr(engine, "detect", lambda *args: [[0, 0, 10, 10]])
+    recipe = dict(automatic=True, regions=[dict(rule=dict(expected="A"))], threshold=0.5, policyVersion=2)
+    before = engine.predict(png(), recipe, "")
+    assert before["readings"][0]["text"] == "A " and before["verdict"] != "OK"
+    without_version = engine.predict(png(), {k: v for k, v in recipe.items() if k != "policyVersion"}, "")
+    assert without_version["readings"][0]["text"] == "A " and without_version["verdict"] != "OK"
+    current = engine.predict(png(), dict(recipe, policyVersion=3), "")
+    assert current["readings"][0]["text"] == "A" and current["verdict"] == "OK"
+
+
 def test_no_pass_on_error_or_missing(monkeypatch):
     recipe = dict(
         automatic=True, regions=[dict(rule=dict(expected="OK"))], threshold=0.99
@@ -30,9 +81,24 @@ def test_no_pass_on_error_or_missing(monkeypatch):
     monkeypatch.setattr(engine, "detect", lambda *args: [[0, 0, 10, 10]])
     monkeypatch.setattr(engine, "recognize", lambda *args: ("OK", [0.999, 0.989]))
     assert engine.predict(png(), recipe, "")["readings"][0]["verdict"] == "REVIEW"
+    recipe.update(policyVersion=3, enhanced=True)
+    monkeypatch.setattr(engine, "recognize", lambda *args: ("0K", [0.999, 0.999]))
+    assert engine.predict(png(), recipe, "")["verdict"] == "NG"
 
 
-def test_reader_api(server, monkeypatch, tmp_path):
+def test_enhancement_can_crop_sparse_text():
+    import numpy as np
+
+    crop = np.full((104, 368, 3), 238, dtype=np.uint8)
+    crop[41:52, 155:161] = 15
+    crop[41:52, 167:173] = 15
+    assert engine.enhance(crop).shape == crop.shape
+    trimmed = engine.enhance(crop, sparse=True)
+    assert trimmed.shape[0] < 30 and trimmed.shape[1] < 30
+    assert trimmed.min() < 30
+
+
+def test_reader_api(server, monkeypatch, tmp_path, provision_ocr):
     _, api = server
     monkeypatch.setenv("MODU_OCR_WEIGHTS", str(tmp_path))
     monkeypatch.setattr(engine, "load", lambda *args: (None, None, None))
@@ -56,11 +122,15 @@ def test_reader_api(server, monkeypatch, tmp_path):
     response = api.post(prefix + "/ocr/readers", json=body)
     assert response.status_code == 201, response.text
     model = prefix + "/models/" + response.json()["modelId"]
+    history = api.get(prefix + "/designations").json()
+    assert history["items"][0]["origin"] == "reader"
+    assert history["activeModelId"] == response.json()["modelId"]
     malformed = api.post(model + "/ocr/transcripts/import", json={"csv": '"unterminated'})
     assert malformed.status_code == 422 and malformed.json()["code"] == "invalid_csv"
     transcript = model + "/photos/" + pid + "/transcript"
-    draft = api.put(transcript, json={"texts": ["A"], "revision": 0})
-    assert draft.json() == {"revision": 1, "draft": ["A"], "accepted": None}
+    assert api.get(transcript).json() == {
+        "revision": 1, "draft": ["A"], "accepted": None, "trainingTexts": ["A"],
+    }
     assert api.post(transcript + "/accept", json={"revision": 1}).json()[
         "accepted"
     ] == ["A"]
@@ -96,11 +166,14 @@ def test_reader_api(server, monkeypatch, tmp_path):
         "revision": 3,
         "accepted": ["A"],
         "draft": ["B"],
+        "trainingTexts": ["A"],
     }
     assert (
         api.post(model + "/ocr/transcripts/import", json={"csv": csv}).status_code
         == 409
     )
+    corrected = api.post(transcript + "/accept", json={"revision": 3}).json()
+    assert corrected["accepted"] == ["B"] and corrected["trainingTexts"] == ["A"]
     source = tmp_path / "camera"
     source.mkdir()
     (source / "lot.png").write_bytes(png())
@@ -122,7 +195,7 @@ def test_reader_api(server, monkeypatch, tmp_path):
     assert api.get(run + "/photos").json()["items"][0]["decision"] == "NG"
 
 
-def test_ocr_tuning_cancel_concurrent_submission_and_restart(server, monkeypatch, tmp_path):
+def test_ocr_tuning_cancel_concurrent_submission_and_restart(server, monkeypatch, tmp_path, provision_ocr):
     import sys
     import threading
     import time
@@ -194,6 +267,9 @@ def test_installed_package(server, tmp_path, monkeypatch):
     res.raise_for_status()
     with zipfile.ZipFile(io.BytesIO(res.content)) as archive:
         archive.extractall(tmp_path)
+        names = archive.namelist()
+    readme = (tmp_path / "README.txt").read_text(encoding="utf-8")
+    assert "모델 번호: " in readme and "job_" not in readme and all(name in readme for name in names)
     (tmp_path / "input.png").write_bytes(png())
     remote = api.post(model + "/predict", files={"file": ("input.png", png())}).json()
     example = subprocess.check_output(
@@ -294,3 +370,51 @@ def test_ocr_fine_tune_and_compare(server, tmp_path, monkeypatch):
     ).json()
     assert pred["reason"] is None and pred["verdict"] == "REVIEW"
     assert api.get(prefix + "/models/" + child + "/package").status_code == 200
+
+
+def test_installed_reader_inspects_new_serials(server, tmp_path, monkeypatch):
+    import io
+    import os
+    from PIL import Image, ImageDraw, ImageFont
+    from backend.tests.test_inspection_runs import terminal
+
+    assets = os.getenv("MODU_OCR_TEST_ASSETS")
+    if not assets:
+        pytest.skip("optional PP-OCRv5 weights")
+    monkeypatch.setenv("MODU_OCR_WEIGHTS", assets)
+    folder = tmp_path / "incoming"
+    folder.mkdir()
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path))
+    font = ImageFont.truetype("DejaVuSans.ttf", 44)
+
+    def marking(serial):
+        image = Image.new("RGB", (320, 80), "white")
+        ImageDraw.Draw(image).text((12, 8), serial, font=font, fill="black")
+        output = io.BytesIO()
+        image.save(output, "PNG")
+        return output.getvalue()
+
+    _, api = server
+    api.post("/api/v2/server/inspection-folders", json={"name": "일련번호", "input": str(folder)}).raise_for_status()
+    base = "/api/v2/projects/" + create(api, task="text_reading")
+    api.post(base + "/imports", files={"files": ("reference.png", marking("SN-000000"))}).raise_for_status()
+    reference, = api.get(base + "/photos").json()["items"]
+    recipe = {"referencePhotoId": reference["id"], "regions": [{"box": [0, 0, 320, 80]}]}
+    model = api.post(base + "/ocr/readers", json=recipe).json()["modelId"]
+    assert api.get(base + "/designations").json()["activeModelId"] == model
+    for i in range(12):
+        code = f"SN-{(15013 * i + 27391):06d}"
+        (folder / f"{code}.png").write_bytes(marking(code))
+    path = base + "/models/" + model
+    api.get(path + "/results").raise_for_status()
+    submitted = api.post(path + "/inspections/folder", json={"folder": "일련번호"})
+    submitted.raise_for_status()
+    run = base + "/inspections/" + submitted.json()["id"]
+    assert terminal(api, run)["processed"] == 12
+    rows = api.get(run + "/photos").json()["items"]
+    assert len(rows) == 12
+    exact = sum(row["readings"][0]["text"] == row["name"][:-4] for row in rows)
+    print(f"Serial exact match: {exact}/{len(rows)}")
+    assert exact >= 10
+    first = run + f"/photos/{rows[0]['id']}/decision"
+    assert api.post(first, json={"decision": "OK"}).json()["decision"] == "OK"

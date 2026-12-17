@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { enhancement as messages } from '../messages.enhancement';
 import type { EnhancementAudit, EnhancementComparison } from '../api/enhancement';
 import type { CatalogueModel } from '../api/training';
 import {
@@ -6,6 +7,8 @@ import {
   draftFor,
   emptyGrid,
   impactRows,
+  impactPhotos,
+  inconsistentNewMisses,
   isLearned,
   pairProblems,
   readImpact,
@@ -116,7 +119,7 @@ describe('사진 쌍', () => {
 
   it('입력 사진이 없거나 같은 사진이면 알린다', () => {
     expect(pairProblems('real', [...six.slice(0, 5), pair(5, null)]).join(' ')).toMatch(
-      /입력\(나쁜\) 사진/,
+      /복원할 사진이 필요/,
     );
     expect(
       pairProblems('real', [...six.slice(0, 5), { ...pair(5), lowPhotoId: 'high5' }]).join(' '),
@@ -166,12 +169,82 @@ const audit = (over: Partial<EnhancementAudit>): EnhancementAudit => ({
 });
 
 describe('검사 영향 확인', () => {
+  it('시간 기록이 없으면 0으로 바꾸지 않고 장치·사진 크기와 준비 판정 조건을 알린다', () => {
+    for (const value of [undefined, null, NaN, -1, Infinity])
+      expect(messages.impactMsValue(value)).toBe('기록 없음');
+    expect(messages.impactMsValue(0.021)).toBe('0.1 ms 미만');
+    expect(messages.impactMsValue(51.829)).toBe('51.8 ms');
+    expect(messages.impactMsContext({})).toBe(
+      '판정 장치 기록 없음 · 원본 사진 크기 기록 없음 · 준비 판정 기록 없음',
+    );
+    expect(
+      messages.impactMsContext({
+        device: { kind: 'cpu', provider: 'CPUExecutionProvider' },
+        photoSizesVary: true,
+        warmupPerMethod: 1,
+      }),
+    ).toBe('CPU · 원본 사진 크기가 서로 다름 · 보정 전후 각각 준비 판정 1장 제외');
+    expect(messages.impactMsContext({ photoSize: { width: 1260, height: 375 } })).toContain(
+      '원본 사진 1,260×375',
+    );
+  });
+
   it('늘어난 쪽을 나쁨, 줄어든 쪽을 좋음으로 센다', () => {
     expect(impactRows(comparison([0, 12, 1], [2, 10, 1])).map((r) => [r.id, r.direction])).toEqual([
       ['missed', 'worse'],
       ['falseRejects', 'better'],
       ['review', 'same'],
     ]);
+  });
+
+  it('장수가 비거나 같은 사진이라고 볼 수 없으면 비교와 추천을 보류한다', () => {
+    const missing = audit({});
+    delete missing.test.after.missed;
+    expect(impactRows(missing.test)).toEqual([]);
+    expect(readImpact(missing)).toEqual({
+      recommended: false,
+      why: 'incomplete',
+      contradiction: true,
+    });
+    for (const bad of [
+      { total: 16 },
+      { defects: 6 },
+      { missed: -1 },
+      { review: 0.5 },
+      { falseRejects: 13 },
+      { total: undefined },
+      { defects: undefined },
+      { review: undefined },
+      { falseRejects: undefined },
+    ]) {
+      const row = audit({});
+      Object.assign(row.validation.after, bad);
+      expect(readImpact(row)).toEqual({
+        recommended: false,
+        why: 'incomplete',
+        contradiction: true,
+      });
+    }
+    const recorded = audit({});
+    delete recorded.test.before.meanMs;
+    expect(readImpact(recorded).recommended).toBe(true);
+  });
+
+  it('검증과 시험 중 한 쪽이라도 재검이나 과검출이 늘거나 아무것도 줄지 않으면 서버의 추천을 막는다', () => {
+    for (const row of [
+      audit({ test: comparison([1, 11, 0], [1, 12, 0]) }),
+      audit({ validation: comparison([1, 12, 0], [0, 11, 1]) }),
+      audit({
+        validation: comparison([0, 12, 0], [0, 12, 0]),
+        test: comparison([1, 12, 0], [1, 12, 0]),
+      }),
+    ])
+      expect(readImpact(row)).toEqual({
+        recommended: false,
+        why: 'no_benefit',
+        contradiction: true,
+      });
+    expect(readImpact(audit({ reason: 'unknown' })).recommended).toBe(false);
   });
 
   it('모두 줄거나 같으면 서버의 추천을 그대로 받는다', () => {
@@ -198,6 +271,44 @@ describe('검사 영향 확인', () => {
       }),
     );
     expect(r).toMatchObject({ recommended: false, why: 'new_misses', contradiction: false });
+  });
+
+  it('판정이 바뀐 사진은 시험에서 새로 놓친 불량도 검증의 과검출보다 먼저 보인다', () => {
+    const row = audit({});
+    row.validation.changes = [{ photoId: 'first', before: 'OK', after: 'NG', defective: false }];
+    row.test.changes = [{ photoId: 'second', before: 'REVIEW', after: 'OK', defective: true }];
+    expect(impactPhotos(row)).toEqual([
+      { ...row.test.changes[0], split: 'test', missed: true },
+      { ...row.validation.changes[0], split: 'validation', missed: false },
+    ]);
+    expect(impactPhotos(audit({}))).toEqual([]);
+  });
+
+  it('재검으로 보낸 불량도 보정 후 처음으로 양품으로 분류했다면 먼저 알리고 추천하지 않는다', () => {
+    const row = audit({});
+    const review = { before: 'REVIEW', after: 'REVIEW', defective: true } as const;
+    row.test.changes = [
+      { ...review, photoId: 'returned', missedBefore: true, missedAfter: false },
+      { ...review, photoId: 'lost', missedBefore: false, missedAfter: true },
+      { ...review, photoId: 'released', missedBefore: true, missedAfter: true, after: 'OK' },
+    ];
+    row.test.changed = 3;
+    expect(inconsistentNewMisses(row.test)).toBe(true);
+    expect(inconsistentNewMisses({ ...row.test, newMisses: 2 })).toBe(false);
+    expect(impactPhotos(row).map((item) => [item.photoId, item.missed])).toEqual([
+      ['lost', true],
+      ['released', true],
+      ['returned', false],
+    ]);
+    expect(readImpact(row)).toEqual({ recommended: false, why: 'new_misses', contradiction: true });
+  });
+
+  it('학습형 보정은 서버가 추천하더라도 자동 판정에 쓰도록 안내하지 않는다', () => {
+    expect(readImpact(audit({ recipe: { name: '복원', method: 'restoration' } }))).toEqual({
+      recommended: false,
+      why: 'learned',
+      contradiction: true,
+    });
   });
 
   it('서버의 사유를 이유로 옮긴다: 학습형, 이득 없음', () => {

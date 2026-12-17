@@ -1,37 +1,87 @@
-import { useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
-import { useApi } from '../../api';
-import { Button } from '../../components/Button';
-export function ExpertFlag({ projectId, photoId }: { projectId: string; photoId: string }) {
+import { useCallback, useContext, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useApi, useCapabilities } from '../../api';
+import { Button, LinkButton } from '../../components/Button';
+import { FormError } from '../../components/FormError';
+import { expertCheck as M } from '../../messages.access';
+import { ExpertSlot } from './ExpertSlot';
+
+export function PhotoClaimSlot({ photoId, ready }: { photoId: string; ready: boolean }) {
+  const slot = useContext(ExpertSlot);
+  const attach = slot?.attach;
+  const host = useCallback(
+    (node: HTMLDivElement | null) => attach?.(node && { node, ready }),
+    [attach, ready],
+  );
+  return slot?.photoId === photoId ? (
+    <div ref={host} className="expert-slot" aria-busy={!ready} />
+  ) : null;
+}
+
+export function ExpertFlag({
+  projectId,
+  photoId,
+  inViewer = false,
+  ready = true,
+}: {
+  projectId: string;
+  photoId: string;
+  inViewer?: boolean;
+  ready?: boolean;
+}) {
   const api = useApi().projectAccess;
+  const shared = Boolean(useCapabilities().teamSettings);
+  const slot = useContext(ExpertSlot);
+  const cache = useQueryClient();
   const [reason, setReason] = useState('');
   const send = useMutation({
     mutationFn: () => api!.flag(projectId, { photoId, reason: reason.trim() }),
+    onSuccess: () => cache.invalidateQueries({ queryKey: ['review-queue', projectId] }),
   });
   if (!api) return null;
+  if (inViewer && slot?.kind === 'expert' && slot.photoId === photoId) return null;
   return (
-    <details>
-      <summary>전문가 확인 요청</summary>
-      <label>
-        확인이 필요한 이유{' '}
-        <input
+    <details className="expert-flag">
+      <summary>{shared ? M.title : M.localTitle}</summary>
+      {!shared && <p className="small muted">{M.localHint}</p>}
+      <label className="flabel">
+        {M.reason}
+        <textarea
+          className="input"
+          rows={2}
           maxLength={1000}
           value={reason}
+          readOnly={send.isPending || send.isSuccess}
           onChange={(e) => {
-            send.reset();
+            if (send.isError) send.reset();
             setReason(e.target.value);
           }}
         />
       </label>
-      <Button
-        disabled={!reason.trim() || send.isPending || send.isSuccess}
-        onClick={() => send.mutate()}
-      >
-        확인 요청
-      </Button>
-      <p role="status">
-        {send.error?.message ?? (send.isSuccess ? '담당자에게 확인을 요청했습니다.' : '')}
-      </p>
+      {send.isSuccess ? (
+        <div className="row">
+          <span className="small" role="status">
+            {shared ? M.sent : M.saved}
+          </span>
+          <LinkButton
+            onClick={() => {
+              send.reset();
+              setReason('');
+            }}
+          >
+            {M.next}
+          </LinkButton>
+        </div>
+      ) : (
+        <Button
+          size="sm"
+          disabled={!ready || !reason.trim() || send.isPending}
+          onClick={() => send.mutate()}
+        >
+          {shared ? M.send : M.save}
+        </Button>
+      )}
+      {send.error && <FormError>{send.error.message}</FormError>}
     </details>
   );
 }

@@ -5,7 +5,13 @@ from threading import Event
 import pytest
 
 from backend.engine.job_store import JobStore
-from backend.tests.test_api_v2 import create, imported, server, wait
+from backend.tests.test_api_v2 import (
+    create,
+    imported,
+    installed_optional_task_engines,
+    server,
+    wait,
+)
 
 
 @pytest.mark.parametrize("api_version", ["v2", "legacy"])
@@ -80,10 +86,59 @@ def test_v2_cancel_before_engine_reservation_prevents_first_attempt(server, monk
     assert ledger().record(jid)["state"] == "aborted"
 
 
+def test_read_project_while_cancelled_preparation_returns_its_slot(server, monkeypatch):
+    """A project reader needs the frozen photos until stopping has been published as stopped."""
+    import sqlite3
+
+    from backend.api.v2 import training_preparation
+    from backend.tests.test_api_v2_lifecycle import routes_project
+
+    app, api = server
+    pid = create(api, "준비 중 중지와 조회")
+    imported(api, pid, per_label=3)
+    base = f"/api/v2/projects/{pid}"
+    project = routes_project(next(app.state.project_dir.glob(f"*-{pid}")))
+    entered, go, returned, release = Event(), Event(), Event(), Event()
+    worker = training_preparation.worker
+
+    def wait_for_cancel(*args):
+        entered.set()
+        assert go.wait(15)
+        cancelled = worker(*args)
+        if cancelled:
+            returned.set()
+            assert release.wait(15)
+        return cancelled
+
+    monkeypatch.setattr(training_preparation, "worker", wait_for_cancel)
+    try:
+        receipt = api.post(base + "/training", json={})
+        assert receipt.status_code == 202 and entered.wait(10)
+        jid = receipt.json()["id"]
+        snapshot = training_preparation.path(project, receipt.json()["inputReference"])
+        assert api.post(f"{base}/jobs/{jid}/cancel").json()["state"] == "stopping"
+        go.set()
+        assert returned.wait(10)
+        view = api.get(base)
+        assert view.status_code == 200
+        assert view.json()["latestJob"]["state"] == "stopping"
+        assert any(change["modelId"] == jid and change["count"] == 0 for change in view.json()["inputChanges"])
+        assert snapshot.is_file()
+    finally:
+        go.set()
+        release.set()
+    assert wait(api, pid, jid)["state"] == "stopped"
+    assert api.get(base).json()["inputChanges"] == []
+    assert not snapshot.exists()
+    with pytest.raises(sqlite3.OperationalError):
+        training_preparation.recorded(project, receipt.json()["inputReference"])
+    assert not snapshot.exists()
+
+
 @pytest.mark.parametrize("family", [
-    "classification", "detection", "segmentation", "anomaly", "text_reading", "image_enhancement",
+    "classification", "classification_advanced", "detection", "segmentation", "anomaly", "text_reading", "image_enhancement",
 ])
-def test_cancel_during_photo_preparation(server, monkeypatch, tmp_path, family):
+def test_cancel_during_photo_preparation(server, monkeypatch, tmp_path, family, installed_optional_task_engines):
     import sys
 
     from backend.api.routes_training import training_job_manager
@@ -94,10 +149,13 @@ def test_cancel_during_photo_preparation(server, monkeypatch, tmp_path, family):
     from backend.tests.test_api_v2_segmentation import sample
 
     app, api = server
+    advanced = family == "classification_advanced"
+    if advanced:
+        family = "classification"
     pid = create(api, family, family)
     base = f"/api/v2/projects/{pid}"
     endpoint = base + "/training"
-    payload = {}
+    payload = {"advanced": {"epochs": 2}} if advanced else {}
     if family == "classification":
         imported(api, pid, per_label=3)
     else:
@@ -163,5 +221,11 @@ def test_cancel_during_photo_preparation(server, monkeypatch, tmp_path, family):
     confirmed = dict(requested=True, exitConfirmed=True, reservationReleased=True)
     assert stopped["cancel"] == api.post(cancel).json()["cancel"] == confirmed
     assert store.job_entry(project, jid)["cancel"] == confirmed
+    if family == "classification":
+        record = api.get(base + "/trainings").json()["items"][0]
+        assert record["id"] == jid
+        assert record["kind"] == ("advanced" if advanced else "quick")
+        assert record["state"] == "stopped" and record["finishedAt"]
+        assert record["durationSeconds"] >= 0
     assert not training_preparation.path(project, stopped["inputReference"]).exists()
     assert not any(row["job_id"] == jid for row in leases.list())

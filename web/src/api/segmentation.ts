@@ -1,4 +1,4 @@
-import type { PretrainedWeights, ValidationRecall } from './generated';
+import type { PretrainedWeights, ValidationFacts, ValidationRecall } from './generated';
 /** 영역 분할(결함 영역 칠하기) 화면 계약. 서버 계약은 docs/rebuild/api-v2.md "영역 분할 화면 계약". */
 import type { SynthesisCounts, SynthesisSettings } from '../domain/synthesis';
 
@@ -11,6 +11,8 @@ export interface MaskInfo {
   reviewed: boolean;
   /** 이 마스크에 쓰인 결함 종류 (순서가 픽셀 값을 정한다) */
   classes: string[];
+  /** 실제로 남은 영역만 센다. 이전 서버는 주지 않을 수 있다. */
+  defectPixels?: Record<string, number>;
   width: number;
   height: number;
   /** 단일 채널 PNG (원본과 같은 크기) */
@@ -87,7 +89,7 @@ export interface SegmentationPhoto {
   split: 'val' | 'test';
   /** 정답 마스크에 결함이 있는 사진 */
   defective: boolean;
-  /** 모델이 찾은 영역의 최대 확률 (0~1) */
+  /** 영역을 찾으면 그중 최대 확률(0~1), 없으면 판정 계산용 0 */
   score: number;
   /** 보류 전 판정 */
   verdictAtThreshold: SegmentationVerdict;
@@ -101,6 +103,9 @@ export interface SegmentationPhoto {
   /** 어댑터가 채운다 (사진 id로 만든 주소) */
   thumbnailUrl?: string;
   previewUrl?: string;
+  /** 학습 입력 기록에 보관된 정답 마스크의 종류 순서. 예측 마스크 순서와 다를 수 있다. */
+  truthMaskClasses?: string[] | null;
+  originalUrl?: string;
   /** 정답 마스크 PNG */
   maskUrl?: string;
   /** 원본 크기. 이전 학습의 결과에는 null이다. */
@@ -115,6 +120,9 @@ export interface SegmentationPhoto {
 }
 
 export interface SegmentationResults {
+  manifestDigest?: string | null;
+  legacyModel?: boolean;
+  evaluationFacts?: ValidationFacts | null;
   modelId: string;
   /** true: 학습 뒤에 사진이나 마스크가 바뀌었다. 숫자는 학습 때의 사진 기준이다. */
   stale: boolean;
@@ -134,7 +142,14 @@ export interface SegmentationResults {
   synthesisCounts?: SynthesisCounts | null;
   /** 검증 재현율 (사진 단위, 영역 단위). 이전 서버는 없다 */
   validationRecall?: ValidationRecall | null;
+  recallFirstSorting?: {
+    defects: number;
+    good: number;
+    goodSaved: number;
+    threshold: number;
+  } | null;
   /** 사전 학습 파일을 썼는지와 쓰지 못한 이유. 이전 서버는 없다 */
+  pretrainedRequired?: boolean;
   pretrainedWeights?: PretrainedWeights | null;
 }
 

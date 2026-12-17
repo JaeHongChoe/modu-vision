@@ -6,8 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 
 /**
- * 진짜 팀 서버(로그인·CSRF·HTTPS)를 두 개 띄운다. 둘 다 백엔드의 모의 공급자(FakeProvider)를 쓰며 e2e-assistant/serve.py 가
- * 장면을 고른다. 하나는 공급자가 연결된 서버, 하나는 키가 없는(도우미 미설정) 서버다.
+ * 진짜 팀 서버(로그인·CSRF·HTTPS)를 세 개 띄운다. e2e-assistant/serve.py 가 백엔드의 모의 공급자(FakeProvider)로
+ * 장면을 고른다. 하나는 공급자가 연결된 서버, 하나는 키가 없는(도우미 미설정) 서버, 하나는 사내 설치 모델 시험용으로
+ * 모의 공급자 없이 띄운 서버다. 사내 설치 모델은 이 기계의 루프백에 띄운 OpenAI 호환 시험 서버
+ * (backend/tests/openai_compatible_stub.py)이며 외부로는 연결하지 않는다.
  * 웹은 팀 로그인과 HTTP 어댑터로 빌드한다. 끝나면 프로세스와 임시 폴더를 정리한다.
  */
 const WEB = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -87,9 +89,57 @@ export default async function globalSetup() {
     await build({ root: WEB, logLevel: 'warn', build: { outDir: dist, emptyOutDir: true } });
 
     const base = Number(process.env.MV_E2E_ASSISTANT_PORT ?? 8461);
+    const stubPort = base + 3;
+    const closedPort = stubPort + 7;
+    const stubKey = 'site-model-key-e2e';
+    const stubLog = join(tmp, 'stub.jsonl');
+    const stub = spawn(
+      py,
+      [
+        '-m',
+        'backend.tests.openai_compatible_stub',
+        '--port',
+        String(stubPort),
+        '--closed-port',
+        String(closedPort),
+        '--key',
+        stubKey,
+        '--log',
+        stubLog,
+      ],
+      {
+        cwd: REPO,
+        env: {
+          ...process.env,
+          PYTHONPATH: [REPO, process.env.PYTHONPATH].filter(Boolean).join(':'),
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+    let stubOut = '';
+    stub.stderr?.on('data', (b: Buffer) => (stubOut += b.toString()));
+    children.push(stub);
+    const stubUrl = `http://127.0.0.1:${stubPort}/v1`;
+    for (let up = false, end = Date.now() + 30_000; !up;) {
+      if (Date.now() > end) throw new Error(`시험 모델 서버가 뜨지 않았습니다:\n${stubOut}`);
+      up = await fetch(`${stubUrl}/models`, {
+        headers: { Authorization: `Bearer ${stubKey}` },
+      }).then(
+        (r) => r.status === 200,
+        () => false,
+      );
+      if (!up) await sleep(200);
+    }
+    Object.assign(process.env, {
+      MV_E2E_STUB_URL: stubUrl,
+      MV_E2E_STUB_CLOSED_PORT: String(closedPort),
+      MV_E2E_STUB_KEY: stubKey,
+      MV_E2E_STUB_LOG: stubLog,
+    });
     for (const [name, port, extra] of [
       ['main', base, []],
       ['nokey', base + 1, ['--no-provider']],
+      ['local', base + 2, ['--no-provider']],
     ] as const) {
       const data = join(tmp, `data-${name}`);
       mkdirSync(data, { recursive: true });
@@ -130,7 +180,13 @@ export default async function globalSetup() {
       child.stderr?.on('data', (b: Buffer) => (log += b.toString()));
       children.push(child);
       await waitUp(origin, () => log);
-      process.env[name === 'main' ? 'MV_E2E_ASSISTANT_URL' : 'MV_E2E_NOKEY_URL'] = origin;
+      process.env[
+        name === 'main'
+          ? 'MV_E2E_ASSISTANT_URL'
+          : name === 'nokey'
+            ? 'MV_E2E_NOKEY_URL'
+            : 'MV_E2E_LOCAL_URL'
+      ] = origin;
     }
     process.env.MV_E2E_TMP = tmp;
   } catch (e) {

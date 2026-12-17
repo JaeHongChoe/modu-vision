@@ -53,22 +53,19 @@ function fillRect(r: Raster, x0: number, y0: number, x1: number, y1: number, val
 /** 지름 d의 원을 (cx, cy) 중심에 찍는다. d가 1이면 한 픽셀이다. */
 function stamp(r: Raster, cx: number, cy: number, d: number, value: number) {
   if (d <= 1) return setPixel(r, cx, cy, value);
-  const low = (d - 1) / 2;
   const radius = d / 2;
   const reach = Math.ceil(radius);
   for (let dy = -reach; dy <= reach; dy++) {
     for (let dx = -reach; dx <= reach; dx++) {
-      if (
-        (dx + (d % 2 ? 0 : 0.5)) ** 2 + (dy + (d % 2 ? 0 : 0.5)) ** 2 <=
-        radius * radius + low * 0.0 + 0.25
-      )
+      if ((dx + (d % 2 ? 0 : 0.5)) ** 2 + (dy + (d % 2 ? 0 : 0.5)) ** 2 <= radius * radius + 0.25)
         setPixel(r, cx + dx, cy + dy, value);
     }
   }
 }
 
 function brushLine(r: Raster, a: [number, number], b: [number, number], d: number, value: number) {
-  const dist = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  // 저장할 때도 같은 위치에 원을 찍는다 (mask_strokes.py).
+  const dist = Math.sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2);
   const step = Math.max(1, d / 4);
   const n = Math.max(1, Math.ceil(dist / step));
   for (let i = 0; i <= n; i++)
@@ -186,6 +183,32 @@ const hex = (c: string): [number, number, number] => [
   parseInt(c.slice(3, 5), 16),
   parseInt(c.slice(5, 7), 16),
 ];
+
+/** 정답은 단색으로 채우고 경계는 진하게 보인다. 이웃한 다른 종류와 한 픽셀 결함도 구분한다. */
+export const TRUTH_COLOR = '#00dcff';
+
+export function comparisonTruth(r: Raster): Uint8ClampedArray {
+  const [red, green, blue] = hex(TRUTH_COLOR);
+  const { width, data } = r;
+  const rgba = new Uint8ClampedArray(data.length * 4);
+  for (let i = 0; i < data.length; i++) {
+    const n = data[i];
+    if (!n) continue;
+    const x = i % width;
+    const border =
+      x === 0 ||
+      x === width - 1 ||
+      data[i - 1] !== n ||
+      data[i + 1] !== n ||
+      data[i - width] !== n ||
+      data[i + width] !== n;
+    rgba[i * 4] = red;
+    rgba[i * 4 + 1] = green;
+    rgba[i * 4 + 2] = blue;
+    rgba[i * 4 + 3] = border ? 255 : 184;
+  }
+  return rgba;
+}
 
 /** 래스터를 RGBA 바이트로 (배경은 투명). visible에 없는 종류는 그리지 않는다. */
 export function rasterToRgba(

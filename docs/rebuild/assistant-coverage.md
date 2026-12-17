@@ -28,24 +28,38 @@
 | `GET /api/v2/home` | `home_summary` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects` | `list_projects` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects` | `create_project` | write | — | 구성원 | operate | — |
-| `DELETE /api/v2/projects/{project_id}` | `delete_project` | destructive | 필수 | 관리자 | manage | — |
+| `DELETE /api/v2/projects/{project_id}` | `delete_project` | destructive | 필수 | 구성원 | manage | — |
 | `GET /api/v2/projects/{project_id}` | `get_project` | read | — | 구성원 | read | — |
-| `PATCH /api/v2/projects/{project_id}` | `patch_project` | verdict | 필수 | 구성원 | operate | missRateTarget, targetReviewShare 변경은 담당자 권한이 필요합니다. |
+| `PATCH /api/v2/projects/{project_id}` | `patch_project` | verdict | 필수 | 구성원 | operate | missRateTarget, normalLabel, reviewThreshold, targetReviewShare 변경은 담당자 권한이 필요합니다. |
 | `GET /api/v2/projects/{project_id}/access` | `project_access` | read | — | 구성원 | manage | — |
 | `PUT /api/v2/projects/{project_id}/access` | `set_access` | access | 필수 | 구성원 | manage | — |
 | `PUT /api/v2/projects/{project_id}/access/assignment` | `assign_role` | access | 필수 | 구성원 | manage | — |
+| `PUT /api/v2/projects/{project_id}/access/owner` | 직접 사용 | destructive | — | 구성원 | admin | 프로젝트 소유권은 서버 관리자가 직접 이전합니다. |
+| `GET /api/v2/projects/{project_id}/alert-mail` | `alert_mail_state` | read | — | 구성원 | manage | — |
+| `PUT /api/v2/projects/{project_id}/alert-mail` | 직접 사용 | direct | — | 구성원 | manage | 메일 알림을 받을 주소는 담당자가 화면에서 직접 정합니다. |
+| `GET /api/v2/projects/{project_id}/alert-mail/failures` | `alert_mail_failures` | read | — | 구성원 | read | — |
+| `POST /api/v2/projects/{project_id}/alert-mail/failures/{delivery_id}/retry` | 직접 사용 | direct | — | 구성원 | admin | 등록된 메일 주소로 실패한 운영 알림을 다시 보냅니다. |
+| `POST /api/v2/projects/{project_id}/alert-mail/test` | 직접 사용 | direct | — | 구성원 | manage | 등록된 메일 주소로 실제 메일을 보냅니다. |
 | `GET /api/v2/projects/{project_id}/artifact-audit` | `artifact_audit` | read | — | 관리자 | manage | — |
-| `GET /api/v2/projects/{project_id}/decision-webhook` | `webhook_state` | read | — | 관리자 | manage | — |
-| `PUT /api/v2/projects/{project_id}/decision-webhook` | `configure` | transfer | 필수 | 관리자 | admin | — |
-| `POST /api/v2/projects/{project_id}/decision-webhook/test` | 직접 사용 | direct | — | 관리자 | admin | 등록된 외부 주소에 실제 요청을 보냅니다. |
+| `GET /api/v2/projects/{project_id}/decision-search` | `search_decisions` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/decision-webhook` | `webhook_state` | read | — | 구성원 | manage | — |
+| `PUT /api/v2/projects/{project_id}/decision-webhook` | `configure` | transfer | 필수 | 구성원 | manage | — |
+| `POST /api/v2/projects/{project_id}/decision-webhook/test` | 직접 사용 | direct | — | 구성원 | manage | 등록된 외부 주소에 실제 요청을 보냅니다. |
 | `GET /api/v2/projects/{project_id}/decisions` | `decisions` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/defect-book` | `defect_book` | read | — | 구성원 | read | — |
+| `DELETE /api/v2/projects/{project_id}/defect-book/classes/{cls}` | 직접 사용 | write | — | 구성원 | manage | 불량 정의서는 담당자가 화면에서 기준 사진과 함께 직접 고칩니다. |
+| `PUT /api/v2/projects/{project_id}/defect-book/classes/{cls}` | 직접 사용 | write | — | 구성원 | manage | 불량 정의서는 담당자가 화면에서 기준 사진과 함께 직접 고칩니다. |
+| `POST /api/v2/projects/{project_id}/defect-book/classes/{cls}/references` | 직접 사용 | write | — | 구성원 | manage | 불량 정의서는 담당자가 화면에서 기준 사진과 함께 직접 고칩니다. |
+| `DELETE /api/v2/projects/{project_id}/defect-book/references/{ref}` | 직접 사용 | write | — | 구성원 | manage | 불량 정의서는 담당자가 화면에서 기준 사진과 함께 직접 고칩니다. |
+| `GET /api/v2/projects/{project_id}/defect-book/references/{ref}` | 직접 사용 | read | — | 구성원 | read | 불량 정의서의 기준 사진은 화면에서 직접 봅니다. |
+| `GET /api/v2/projects/{project_id}/designations` | `designations` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/disk-usage` | `project_disk_usage` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/drift` | `drift_report` | read | — | 구성원 | read | — |
 | `PUT /api/v2/projects/{project_id}/drift/thresholds` | `drift_thresholds` | verdict | 필수 | 구성원 | manage | — |
 | `GET /api/v2/projects/{project_id}/enhancement/catalogue` | `enhancement_catalogue` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/enhancement/preview` | `preview_enhancement` | compute | — | 구성원 | operate | — |
 | `GET /api/v2/projects/{project_id}/enhancement/recipe` | `get_enhancement_recipe` | read | — | 구성원 | read | — |
-| `PUT /api/v2/projects/{project_id}/enhancement/recipe` | `set_enhancement_recipe` | write | — | 구성원 | operate | — |
+| `PUT /api/v2/projects/{project_id}/enhancement/recipe` | `set_enhancement_recipe` | write | — | 구성원 | manage | — |
 | `POST /api/v2/projects/{project_id}/enhancement/training` | `paired_training` | compute | 필수 | 구성원 | operate | — |
 | `GET /api/v2/projects/{project_id}/field` | `field_summary` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/field/candidates` | `send_candidate` | transfer | 필수 | 구성원 | review | — |
@@ -53,10 +67,14 @@
 | `POST /api/v2/projects/{project_id}/field/holdout` | `freeze_holdout` | state | 필수 | 구성원 | operate | — |
 | `POST /api/v2/projects/{project_id}/imports` | `import_photos` | upload | — | 구성원 | label | — |
 | `POST /api/v2/projects/{project_id}/imports/reserve` | `reserve_import` | write | — | 구성원 | label | — |
-| `GET /api/v2/projects/{project_id}/inference-keys` | `list_inference_keys` | read | — | 관리자 | manage | — |
-| `POST /api/v2/projects/{project_id}/inference-keys` | 직접 사용 | direct | — | 관리자 | admin | 발급 응답에 생산 라인 비밀 키가 포함됩니다. |
-| `DELETE /api/v2/projects/{project_id}/inference-keys/{kid}` | `revoke_inference_key` | access | 필수 | 관리자 | admin | — |
+| `GET /api/v2/projects/{project_id}/inference-keys` | `list_inference_keys` | read | — | 구성원 | manage | — |
+| `POST /api/v2/projects/{project_id}/inference-keys` | 직접 사용 | direct | — | 구성원 | manage | 발급 응답에 생산 라인 비밀 키가 포함됩니다. |
+| `DELETE /api/v2/projects/{project_id}/inference-keys/{kid}` | `revoke_inference_key` | access | 필수 | 구성원 | manage | — |
+| `PUT /api/v2/projects/{project_id}/inference-keys/{kid}` | 직접 사용 | destructive | — | 구성원 | manage | 생산 라인 이름과 사진 도착 감시는 작업자가 직접 설정합니다. |
+| `POST /api/v2/projects/{project_id}/inference-keys/{kid}/resume` | 직접 사용 | direct | — | 구성원 | manage | 운영 모델을 확인한 후 담당자가 라인 입력을 재개합니다. |
 | `GET /api/v2/projects/{project_id}/inspection-folders` | `inspection_folders` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/inspection-region` | `inspection_region` | read | — | 구성원 | read | — |
+| `PUT /api/v2/projects/{project_id}/inspection-region` | 직접 사용 | direct | — | 구성원 | manage | 검사 영역과 가릴 영역은 담당자가 사진 위에 직접 그리고 사유를 적습니다. |
 | `GET /api/v2/projects/{project_id}/inspections` | `list_inspections` | read | — | 구성원 | read | — |
 | `DELETE /api/v2/projects/{project_id}/inspections/{jid}` | `delete_inspection` | destructive | 필수 | 관리자 | manage | — |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}` | `inspection_status` | read | — | 구성원 | read | — |
@@ -68,17 +86,32 @@
 | `DELETE /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/decision` | `undo_inspection` | write | 필수 | 구성원 | inspect | — |
 | `POST /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/decision` | `review_inspection` | write | 필수 | 구성원 | inspect | — |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/image` | `inspection_image` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/pixels/{bx}/{by}.png` | 직접 사용 | read | — | 구성원 | read | 작업자가 화면의 사진 보기에서 포인터 아래 픽셀 값을 읽습니다. |
 | `PUT /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/regions/{index}/decision` | `review_region` | write | 필수 | 구성원 | inspect | — |
-| `POST /api/v2/projects/{project_id}/inspections/{jid}/reports` | `create_inspection_report` | compute | — | 구성원 | operate | — |
+| `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/view` | 직접 사용 | read | — | 구성원 | read | 작업자가 화면의 사진 보기에서 확대해 확인합니다. |
+| `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/view/base.jpg` | 직접 사용 | read | — | 구성원 | read | 작업자가 화면의 사진 보기에서 확대해 확인합니다. |
+| `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/view/{level}/{col}/{row}.jpg` | 직접 사용 | read | — | 구성원 | read | 작업자가 화면의 사진 보기에서 확대해 확인합니다. |
+| `POST /api/v2/projects/{project_id}/inspections/{jid}/reports` | `create_inspection_report` | compute | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/results.csv` | `inspection_csv` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/rows` | 직접 사용 | read | — | 구성원 | read | 도우미는 같은 사진과 정렬을 inspection_results로 조회합니다. |
-| `POST /api/v2/projects/{project_id}/inspections/{jid}/watch/{action}` | `watch_control` | state | 필수 | 구성원 | operate | — |
+| `POST /api/v2/projects/{project_id}/inspections/{jid}/watch/{action}` | `watch_control` | state | 필수 | 구성원 | manage | — |
 | `GET /api/v2/projects/{project_id}/jobs/{job_id}` | `get_job` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/jobs/{job_id}/cancel` | `cancel_job` | destructive | 필수 | 구성원 | operate | — |
-| `GET /api/v2/projects/{project_id}/label-exports/{format}` | `export_labels` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/label-draft-jobs/{jid}` | 직접 사용 | direct | — | 구성원 | read | 작업자가 라벨링 화면에서 초안을 보고 직접 채택하거나 제외합니다. |
+| `POST /api/v2/projects/{project_id}/label-draft-jobs/{jid}/cancel` | 직접 사용 | direct | — | 구성원 | label | 작업자가 라벨링 화면에서 초안을 보고 직접 채택하거나 제외합니다. |
+| `GET /api/v2/projects/{project_id}/label-drafts` | 직접 사용 | direct | — | 구성원 | read | 작업자가 라벨링 화면에서 초안을 보고 직접 채택하거나 제외합니다. |
+| `POST /api/v2/projects/{project_id}/label-drafts/convert` | 직접 사용 | direct | — | 구성원 | label | 작업자가 라벨링 화면에서 초안을 보고 직접 채택하거나 제외합니다. |
+| `POST /api/v2/projects/{project_id}/label-drafts/decide` | 직접 사용 | direct | — | 구성원 | label | 작업자가 라벨링 화면에서 초안을 보고 직접 채택하거나 제외합니다. |
+| `GET /api/v2/projects/{project_id}/label-drafts/engines` | 직접 사용 | direct | — | 구성원 | read | 작업자가 라벨링 화면에서 초안을 보고 직접 채택하거나 제외합니다. |
+| `GET /api/v2/projects/{project_id}/label-drafts/examples` | 직접 사용 | direct | — | 구성원 | read | 작업자가 라벨링 화면에서 초안을 보고 직접 채택하거나 제외합니다. |
+| `POST /api/v2/projects/{project_id}/label-drafts/examples` | 직접 사용 | direct | — | 구성원 | label | 작업자가 라벨링 화면에서 초안을 보고 직접 채택하거나 제외합니다. |
+| `POST /api/v2/projects/{project_id}/label-drafts/similar` | 직접 사용 | direct | — | 구성원 | label | 작업자가 라벨링 화면에서 초안을 보고 직접 채택하거나 제외합니다. |
+| `GET /api/v2/projects/{project_id}/label-exports/{format}` | `export_labels` | read | — | 구성원 | export | — |
 | `POST /api/v2/projects/{project_id}/label-imports` | `import_labels` | upload | — | 구성원 | label | — |
 | `POST /api/v2/projects/{project_id}/label-imports/apply` | `import_staged_labels` | write | 필수 | 구성원 | label | — |
 | `POST /api/v2/projects/{project_id}/label-imports/folder` | `import_labels_folder` | write | 필수 | 구성원 | label | — |
+| `GET /api/v2/projects/{project_id}/label-quality` | `label_quality` | read | — | 구성원 | manage | — |
+| `PUT /api/v2/projects/{project_id}/label-quality/settings` | 직접 사용 | write | — | 구성원 | manage | 라벨 일치 기준은 담당자가 화면에서 직접 바꿉니다. |
 | `DELETE /api/v2/projects/{project_id}/labels` | `delete_label` | destructive | 필수 | 구성원 | operate | — |
 | `PATCH /api/v2/projects/{project_id}/labels` | `rename_label` | verdict | 필수 | 구성원 | label | — |
 | `POST /api/v2/projects/{project_id}/labels` | `create_label` | write | — | 구성원 | label | — |
@@ -90,59 +123,94 @@
 | `POST /api/v2/projects/{project_id}/models/compare` | `compare_models` | compute | 필수 | 구성원 | operate | — |
 | `DELETE /api/v2/projects/{project_id}/models/{model_id}` | `delete_model` | destructive | 필수 | 관리자 | manage | — |
 | `PATCH /api/v2/projects/{project_id}/models/{model_id}` | `describe_model` | write | — | 구성원 | operate | — |
+| `GET /api/v2/projects/{project_id}/models/{model_id}/acceleration` | `acceleration_status` | read | — | 구성원 | read | — |
+| `PUT /api/v2/projects/{project_id}/models/{model_id}/acceleration` | 직접 사용 | write | — | 구성원 | manage | 가속 실행의 적용과 해제는 프로젝트 담당자가 확인 결과를 보고 화면에서 직접 정합니다. |
+| `POST /api/v2/projects/{project_id}/models/{model_id}/acceleration/checks` | 직접 사용 | direct | — | 구성원 | operate | 동등성 확인은 서버의 처리 장치를 오래 쓰므로 작업자가 화면에서 직접 시작합니다. |
+| `GET /api/v2/projects/{project_id}/models/{model_id}/acceleration/checks/{check_id}` | `acceleration_check` | read | — | 구성원 | read | — |
+| `POST /api/v2/projects/{project_id}/models/{model_id}/acceleration/checks/{check_id}/cancel` | 직접 사용 | direct | — | 구성원 | operate | 진행 중인 동등성 확인은 작업자가 화면에서 직접 취소합니다. |
 | `PUT /api/v2/projects/{project_id}/models/{model_id}/active` | `activate_model` | verdict | 필수 | 구성원 | operate | — |
 | `POST /api/v2/projects/{project_id}/models/{model_id}/aligned-crop` | `align_part_crop` | upload | — | 구성원 | operate | — |
-| `PUT /api/v2/projects/{project_id}/models/{model_id}/auto-ok` | `anomaly_auto_ok` | verdict | 필수 | 구성원 | operate | — |
+| `PUT /api/v2/projects/{project_id}/models/{model_id}/auto-ok` | `anomaly_auto_ok` | verdict | 필수 | 구성원 | manage | — |
+| `GET /api/v2/projects/{project_id}/models/{model_id}/calibration` | `calibration_preview` | read | — | 구성원 | read | — |
+| `POST /api/v2/projects/{project_id}/models/{model_id}/calibration` | 직접 사용 | direct | — | 구성원 | operate | 운영 모델 지정 담당자가 확인한 현장 사진의 전후 비교를 보고 사유를 입력해 판정 기준을 맞춥니다. |
+| `POST /api/v2/projects/{project_id}/models/{model_id}/calibration/rollback` | 직접 사용 | direct | — | 구성원 | operate | 운영 모델 지정 담당자가 화면에서 사유를 입력하고 판정 기준 맞춤을 되돌립니다. |
+| `GET /api/v2/projects/{project_id}/models/{model_id}/designation-preview` | `designation_preview` | compute | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/models/{model_id}/enhancement/audit` | `audit_enhancement` | compute | 필수 | 구성원 | operate | — |
+| `GET /api/v2/projects/{project_id}/models/{model_id}/evaluation-charts` | `evaluation_charts` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/evaluations` | `model_evaluations` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/models/{model_id}/evaluations` | `reevaluate` | compute | 필수 | 구성원 | operate | — |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/evidence/photos/{photo_id}/{rendition}` | `model_photo` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/explanations/photos/{photo_id}` | `result_heatmap` | compute | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/explanations/uploads/{key}` | 직접 사용 | read | — | 구성원 | read | 업로드한 검사 사진의 판정 근거 이미지는 브라우저에 직접 표시합니다. |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/heatmaps/{key}` | `anomaly_heatmap` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/models/{model_id}/heatmaps/{photo_id}/flagged.png` | 직접 사용 | read | — | 구성원 | read | 작업자가 크게 보기에서 이상 영역의 원본 해상도 경계를 봅니다. |
 | `POST /api/v2/projects/{project_id}/models/{model_id}/infer` | 직접 사용 | direct | — | 구성원 | operate | 생산 장비의 전용 키가 필요하며 결정·외부 통보 기록을 생성합니다. |
 | `POST /api/v2/projects/{project_id}/models/{model_id}/inspections/folder` | `inspect_folder` | compute | 필수 | 구성원 | operate | — |
 | `POST /api/v2/projects/{project_id}/models/{model_id}/inspections/upload` | `inspect_uploaded` | upload | 필수 | 구성원 | operate | — |
-| `POST /api/v2/projects/{project_id}/models/{model_id}/inspections/watch` | `start_watch` | compute | 필수 | 구성원 | operate | — |
+| `POST /api/v2/projects/{project_id}/models/{model_id}/inspections/watch` | `start_watch` | compute | 필수 | 구성원 | manage | — |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/label-queue` | `label_queue` | compute | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/models/{model_id}/ocr/fine-tune` | `fine_tune_ocr_reader` | compute | 필수 | 구성원 | operate | — |
-| `POST /api/v2/projects/{project_id}/models/{model_id}/ocr/transcripts/import` | 직접 사용 | write | — | 구성원 | label | 문자 원문을 담은 CSV는 작업자가 직접 가져옵니다. |
+| `POST /api/v2/projects/{project_id}/models/{model_id}/ocr/transcripts/import` | 직접 사용 | write | — | 구성원 | manage | 문자 원문을 담은 CSV는 작업자가 직접 가져옵니다. |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/overlays/{key}` | `mask_overlay` | read | — | 구성원 | read | — |
-| `GET /api/v2/projects/{project_id}/models/{model_id}/package` | `download_model_package` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/models/{model_id}/package` | `download_model_package` | read | — | 구성원 | export | — |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/photos/{photo_id}/transcript` | `get_ocr_transcript_status` | read | — | 구성원 | read | — |
 | `PUT /api/v2/projects/{project_id}/models/{model_id}/photos/{photo_id}/transcript` | 직접 사용 | write | — | 구성원 | label | 원문을 공급자에게 보내지 않으므로 전사 수정은 작업자가 직접 합니다. |
 | `POST /api/v2/projects/{project_id}/models/{model_id}/photos/{photo_id}/transcript/accept` | `accept_ocr_transcript` | write | 필수 | 구성원 | label | — |
 | `POST /api/v2/projects/{project_id}/models/{model_id}/predict` | `predict` | upload | — | 구성원 | operate | — |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/prelabel-calibration` | `get_prelabel_calibration` | read | — | 구성원 | read | — |
-| `POST /api/v2/projects/{project_id}/models/{model_id}/reports` | `create_model_report` | compute | — | 구성원 | operate | — |
+| `POST /api/v2/projects/{project_id}/models/{model_id}/reports` | `create_model_report` | compute | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/results` | `model_results` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/models/{model_id}/routing-forecast` | `routing_forecast` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/models/{model_id}/timing` | `model_timing` | read | — | 구성원 | read | — |
+| `POST /api/v2/projects/{project_id}/models/{model_id}/timing` | `measure_model_timing` | compute | 필수 | 구성원 | operate | — |
 | `POST /api/v2/projects/{project_id}/ocr/readers` | `create_ocr_reader` | verdict | 필수 | 구성원 | operate | — |
 | `DELETE /api/v2/projects/{project_id}/ocr/region-draft` | `delete_region_draft` | write | 필수 | 구성원 | label | — |
 | `GET /api/v2/projects/{project_id}/ocr/region-draft` | `get_region_draft` | read | — | 구성원 | read | — |
 | `PUT /api/v2/projects/{project_id}/ocr/region-draft` | `put_region_draft` | write | — | 구성원 | label | — |
+| `GET /api/v2/projects/{project_id}/operation-trends` | `operation_trends` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/operations-status` | `operations_status` | read | — | 구성원 | read | — |
+| `POST /api/v2/projects/{project_id}/operations-status/alerts/{delivery_id}/retry` | 직접 사용 | direct | — | 구성원 | admin | 등록된 수신 주소에 실패한 운영 알림을 다시 보냅니다. |
+| `PUT /api/v2/projects/{project_id}/pass-criterion` | 직접 사용 | direct | — | 구성원 | operate | 운영 모델 지정 담당자가 화면에서 사유를 입력하고 자동 합격 기준을 변경합니다. |
+| `GET /api/v2/projects/{project_id}/photo-facets` | `photo_facets` | read | — | 구성원 | read | — |
+| `POST /api/v2/projects/{project_id}/photo-organize/apply` | `apply_photo_info` | write | — | 구성원 | label | — |
+| `POST /api/v2/projects/{project_id}/photo-organize/assign` | `assign_photos` | write | — | 구성원 | manage | — |
+| `POST /api/v2/projects/{project_id}/photo-organize/csv` | 직접 사용 | write | — | 구성원 | label | 사진 정보 CSV는 작업자가 화면에서 미리 보고 직접 적용합니다. |
+| `GET /api/v2/projects/{project_id}/photo-organize/people` | `assignable_people` | read | — | 구성원 | read | — |
+| `POST /api/v2/projects/{project_id}/photo-organize/summary` | `photo_selection_summary` | read | — | 구성원 | read | — |
+| `POST /api/v2/projects/{project_id}/photo-search` | `photo_search` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/photos` | `list_photos` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/photos/counts` | `photo_counts` | read | — | 구성원 | read | — |
-| `POST /api/v2/projects/{project_id}/photos/delete` | `delete_photos` | destructive | 필수 | 구성원 | operate | — |
+| `POST /api/v2/projects/{project_id}/photos/delete` | `delete_photos` | destructive | 필수 | 구성원 | manage | — |
+| `POST /api/v2/projects/{project_id}/photos/exclude` | `exclude_photos` | write | — | 구성원 | label | — |
+| `GET /api/v2/projects/{project_id}/photos/excluded` | `excluded_photos` | read | — | 구성원 | read | — |
+| `POST /api/v2/projects/{project_id}/photos/excluded/delete` | `purge_excluded` | destructive | 필수 | 구성원 | manage | — |
+| `GET /api/v2/projects/{project_id}/photos/excluded/{photo_id}/thumbnail` | `excluded_thumbnail` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/photos/move` | `bulk_move` | write | — | 구성원 | label | — |
 | `POST /api/v2/projects/{project_id}/photos/reindex` | `reindex_photos` | destructive | 필수 | 관리자 | manage | — |
+| `POST /api/v2/projects/{project_id}/photos/restore` | `restore_photos` | write | — | 구성원 | label | — |
 | `POST /api/v2/projects/{project_id}/photos/verify` | `verify_photos` | read | — | 관리자 | manage | — |
-| `DELETE /api/v2/projects/{project_id}/photos/{photo_id}` | `delete_photo` | destructive | 필수 | 구성원 | operate | — |
+| `DELETE /api/v2/projects/{project_id}/photos/{photo_id}` | `delete_photo` | destructive | 필수 | 구성원 | label | — |
 | `PATCH /api/v2/projects/{project_id}/photos/{photo_id}` | `patch_photo` | write | — | 구성원 | label | — |
 | `PUT /api/v2/projects/{project_id}/photos/{photo_id}/annotation` | `put_annotation` | write | — | 구성원 | label | — |
+| `GET /api/v2/projects/{project_id}/photos/{photo_id}/full.jpg` | 직접 사용 | read | — | 구성원 | read | 작업자가 화면의 사진 보기에서 확대해 확인합니다. |
+| `GET /api/v2/projects/{project_id}/photos/{photo_id}/label-drafts` | 직접 사용 | direct | — | 구성원 | read | 작업자가 라벨링 화면에서 초안을 보고 직접 채택하거나 제외합니다. |
 | `GET /api/v2/projects/{project_id}/photos/{photo_id}/mask` | `get_mask` | read | — | 구성원 | read | — |
 | `PUT /api/v2/projects/{project_id}/photos/{photo_id}/mask` | 직접 사용 | write | — | 구성원 | label | 브라우저에서 원본 위에 마스크를 그리고 직접 저장합니다. |
-| `GET /api/v2/projects/{project_id}/photos/{photo_id}/mask/labelme` | `mask_labelme` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/photos/{photo_id}/mask/labelme` | `mask_labelme` | read | — | 구성원 | export | — |
 | `GET /api/v2/projects/{project_id}/photos/{photo_id}/ocr-proposals` | `find_ocr_regions` | read | — | 구성원 | read | — |
-| `GET /api/v2/projects/{project_id}/photos/{photo_id}/original` | `detection_original` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/photos/{photo_id}/original` | `detection_original` | read | — | 구성원 | export | — |
+| `GET /api/v2/projects/{project_id}/photos/{photo_id}/pixels/{bx}/{by}.png` | 직접 사용 | read | — | 구성원 | read | 작업자가 화면의 사진 보기에서 포인터 아래 픽셀 값을 읽습니다. |
 | `GET /api/v2/projects/{project_id}/photos/{photo_id}/prelabel` | `get_prelabel_photo` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/photos/{photo_id}/prelabel/{job_id}/review` | `review_prelabel` | write | 필수 | 구성원 | label | — |
 | `GET /api/v2/projects/{project_id}/photos/{photo_id}/preview` | `photo_preview` | read | — | 구성원 | read | — |
-| `GET /api/v2/projects/{project_id}/photos/{photo_id}/rotated-boxes` | `preview_oriented_boxes` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/photos/{photo_id}/region-preview.jpg` | 직접 사용 | read | — | 구성원 | read | 담당자가 검사 영역 화면에서 모델이 보는 사진을 직접 확인합니다. |
+| `GET /api/v2/projects/{project_id}/photos/{photo_id}/rotated-boxes` | `preview_oriented_boxes` | read | — | 구성원 | export | — |
 | `GET /api/v2/projects/{project_id}/photos/{photo_id}/smart-proposal` | `get_smart_proposal` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/photos/{photo_id}/smart-proposal` | `create_smart_proposal` | compute | — | 구성원 | label | — |
 | `POST /api/v2/projects/{project_id}/photos/{photo_id}/smart-proposal/{proposal_id}` | 직접 사용 | direct | — | 구성원 | label | 원본 위에 제안 마스크를 열고 작업자가 직접 판단합니다. |
 | `GET /api/v2/projects/{project_id}/photos/{photo_id}/thumbnail` | `photo_thumbnail` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/prelabel-jobs` | `start_prelabel` | compute | 필수 | 구성원 | operate | — |
+| `GET /api/v2/projects/{project_id}/reject-safety` | `reject_safety` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/report-jobs/{job_id}` | `report_status` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/report-jobs/{job_id}/{format}` | `download_report` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/retention` | `retention_settings` | read | — | 관리자 | manage | — |
@@ -153,12 +221,19 @@
 | `GET /api/v2/projects/{project_id}/review/field-settings` | `get_field_settings` | read | — | 구성원 | read | — |
 | `PUT /api/v2/projects/{project_id}/review/field-settings` | `field_settings` | verdict | 필수 | 구성원 | manage | — |
 | `POST /api/v2/projects/{project_id}/review/flag` | `flag_expert` | state | 필수 | 구성원 | label | — |
+| `GET /api/v2/projects/{project_id}/review/label-check` | 직접 사용 | read | — | 구성원 | review | 독립 라벨은 맡은 사람이 화면에서 먼저 라벨을 보지 않고 직접 그립니다. |
+| `POST /api/v2/projects/{project_id}/review/label-check` | 직접 사용 | write | — | 구성원 | review | 독립 라벨은 맡은 사람이 화면에서 먼저 라벨을 보지 않고 직접 그립니다. |
 | `GET /api/v2/projects/{project_id}/review/settings` | `get_review_settings` | read | — | 구성원 | manage | — |
 | `PUT /api/v2/projects/{project_id}/review/settings` | `review_settings` | state | 필수 | 구성원 | manage | — |
 | `POST /api/v2/projects/{project_id}/smart-embedding-jobs` | `start_embeddings` | write | 필수 | 구성원 | label | — |
 | `GET /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}` | `embedding_status` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}/cancel` | `cancel_embeddings` | write | 필수 | 구성원 | label | — |
 | `POST /api/v2/projects/{project_id}/smart-propagation` | `propagate_smart_prompt` | compute | — | 구성원 | label | — |
+| `GET /api/v2/projects/{project_id}/snapshots` | `list_snapshots` | read | — | 구성원 | read | — |
+| `POST /api/v2/projects/{project_id}/snapshots` | `create_snapshot` | write | — | 구성원 | label | — |
+| `DELETE /api/v2/projects/{project_id}/snapshots/{snapshot_id}` | `delete_snapshot` | destructive | 필수 | 구성원 | manage | — |
+| `GET /api/v2/projects/{project_id}/snapshots/{snapshot_id}` | `snapshot_detail` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/snapshots/{snapshot_id}/export` | `export_snapshot` | read | — | 구성원 | export | — |
 | `POST /api/v2/projects/{project_id}/synthetic` | `generate_synthetic_preview` | write | — | 구성원 | operate | — |
 | `GET /api/v2/projects/{project_id}/synthetic/{sample_id}/{asset}` | `synthetic_asset` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/training` | `start_training` | compute | 필수 | 구성원 | operate | — |
@@ -167,7 +242,11 @@
 | `POST /api/v2/projects/{project_id}/training/estimate` | `candidate_training_estimate` | read | — | 구성원 | operate | — |
 | `POST /api/v2/projects/{project_id}/training/preflight` | `training_preflight` | compute | — | 구성원 | operate | — |
 | `POST /api/v2/projects/{project_id}/training/search` | `search_models` | compute | 필수 | 구성원 | operate | — |
+| `GET /api/v2/projects/{project_id}/trainings` | `training_history` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/trainings/{run_id}/curves` | `training_curves` | read | — | 구성원 | read | — |
 | `POST /api/v2/sample-project` | 직접 사용 | direct | — | 구성원 | operate | 개인 연습용 샘플 프로젝트는 시작 화면에서 사용자가 직접 만듭니다. |
+| `GET /api/v2/server/admin-summary` | 직접 사용 | direct | — | 관리자 | admin | 관리 요약은 관리 화면 첫 화면에서 확인합니다. |
+| `GET /api/v2/server/backups` | 직접 사용 | direct | — | 관리자 | admin | 백업 기록은 관리 화면의 저장 공간에서 확인합니다. |
 | `GET /api/v2/server/disk-usage` | `server_disk_usage` | read | — | 관리자 | admin | — |
 | `GET /api/v2/server/gpus` | `server_gpus` | read | — | 구성원 | read | — |
 | `GET /api/v2/server/gpus/settings` | `get_gpu_settings` | read | — | 구성원 | read | — |
@@ -178,7 +257,14 @@
 | `PATCH /api/v2/server/inspection-folders/{identifier}` | 직접 사용 | direct | — | 관리자 | admin | 다른 검사에서 참조하는 서버 경로의 이름은 관리자가 직접 변경합니다. |
 | `GET /api/v2/server/member-allowances` | 직접 사용 | direct | — | 구성원 | read | 로그인한 계정의 허용량 잔여 상태는 화면에서 직접 확인합니다. |
 | `GET /api/v2/server/original-transfers` | 직접 사용 | direct | — | 관리자 | admin | 설치 전체 프로젝트의 원본 이전 상태는 관리자 화면에서 확인합니다. |
+| `GET /api/v2/server/pretrained` | 직접 사용 | direct | — | 구성원 | read | 사전 학습 파일의 설치·승인 상태는 관리 화면과 새 검사 안내에서 확인합니다. |
+| `DELETE /api/v2/server/pretrained/uploads/{upload_id}` | 직접 사용 | direct | — | 관리자 | admin | 사전 학습 파일 업로드는 관리자가 화면에서 취소합니다. |
+| `GET /api/v2/server/pretrained/uploads/{upload_id}` | 직접 사용 | direct | — | 관리자 | admin | 사전 학습 파일 업로드는 관리자가 화면에서 이어 갑니다. |
+| `PUT /api/v2/server/pretrained/uploads/{upload_id}` | 직접 사용 | direct | — | 관리자 | admin | 사전 학습 파일 업로드는 관리자가 화면에서 이어 갑니다. |
+| `POST /api/v2/server/pretrained/uploads/{upload_id}/complete` | 직접 사용 | direct | — | 관리자 | admin | 사전 학습 파일의 승인 근거는 관리자가 직접 기록합니다. |
+| `POST /api/v2/server/pretrained/{recipe}/approval` | 직접 사용 | direct | — | 관리자 | admin | 사전 학습 파일의 승인 근거는 관리자가 직접 기록합니다. |
+| `POST /api/v2/server/pretrained/{recipe}/uploads` | 직접 사용 | direct | — | 관리자 | admin | 사용 조건을 검토한 관리자가 사전 학습 파일을 직접 올립니다. |
 | `GET /api/v2/server/queue` | `server_queue` | read | — | 관리자 | admin | — |
 
-전체 175개 중 도구 137개.
+전체 261개 중 도구 173개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

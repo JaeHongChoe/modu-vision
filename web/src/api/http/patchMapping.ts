@@ -5,7 +5,9 @@ import { countsOf } from '../../domain/synthesis';
 /** 실험용 패치 모델의 결과 응답 (docs/rebuild/patch-classification.md, backend/api/v2/patch_family.py) */
 export interface ServerPatchResults {
   family: 'patch';
+  evaluationFacts?: PatchResults['evaluationFacts'];
   modelId: string;
+  manifestDigest?: string | null;
   task: PatchResults['task'];
   split: 'val' | 'test';
   usedForSelection: boolean;
@@ -26,6 +28,10 @@ export interface ServerPatchResults {
     truth?: string;
     prediction?: string;
     photoId?: string | null;
+    width?: number | null;
+    height?: number | null;
+    heatmapUrl?: string | null;
+    candidates?: PatchCandidate[] | null;
   }[];
 }
 
@@ -35,18 +41,42 @@ export const isPatchResults = (raw: unknown): raw is ServerPatchResults =>
 
 export function patchResults(
   raw: ServerPatchResults,
-  thumbnail: (photoId: string) => string,
+  photoUrl: (photoId: string, kind: 'thumbnail' | 'original' | 'preview') => string,
+  canExport = false,
+  heatmap?: (key: string) => string,
 ): PatchResults {
-  const photos: PatchResultPhoto[] = raw.photos.map((p) => ({
-    name: p.name,
-    split: p.split,
-    defective: p.defective,
-    score: p.score,
-    verdict: p.verdict,
-    ...(p.truth !== undefined ? { truth: p.truth } : {}),
-    ...(p.prediction !== undefined ? { prediction: p.prediction } : {}),
-    ...(p.photoId ? { photoId: p.photoId, thumbnailUrl: thumbnail(p.photoId) } : {}),
-  }));
+  const photos: PatchResultPhoto[] = raw.photos.map((p) => {
+    const item: PatchResultPhoto = {
+      name: p.name,
+      split: p.split,
+      defective: p.defective,
+      score: p.score,
+      verdict: p.verdict,
+      ...(p.truth != null ? { truth: p.truth } : {}),
+      ...(p.prediction != null ? { prediction: p.prediction } : {}),
+    };
+    if (!p.photoId || (!raw.manifestDigest && raw.stale)) return item;
+    item.photoId = p.photoId;
+    item.thumbnailUrl = photoUrl(p.photoId, 'thumbnail');
+    // 위치는 당시 사진과 크기를 모두 확인할 수 있을 때만 표시한다.
+    if (!raw.manifestDigest || !p.width || !p.height || p.width < 1 || p.height < 1) return item;
+    item.evidence = {
+      id: p.photoId,
+      file: p.name,
+      url: item.thumbnailUrl,
+      preview: photoUrl(p.photoId, 'preview'),
+      original: {
+        url: photoUrl(p.photoId, canExport ? 'original' : 'preview'),
+        width: p.width,
+        height: p.height,
+      },
+    };
+    if (p.candidates) item.candidates = p.candidates;
+    const key = p.heatmapUrl?.match(/\/heatmaps\/([a-f0-9]{64})$/)?.[1];
+    // 서버 문자열을 그대로 열지 않고 조회한 프로젝트·모델의 경로만 쓴다.
+    if (key && heatmap) item.heatmapUrl = heatmap(key);
+    return item;
+  });
   return {
     modelId: raw.modelId,
     task: raw.task,
@@ -55,6 +85,7 @@ export function patchResults(
     stale: raw.stale,
     threshold: raw.threshold,
     total: raw.total,
+    evaluationFacts: raw.evaluationFacts,
     missed: raw.missed,
     falseRejects: raw.falseRejects,
     review: raw.review,

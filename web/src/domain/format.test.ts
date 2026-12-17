@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { confidenceWord, formatClock, formatDay, formatStamp, parseDay } from './format';
+import {
+  confidenceWord,
+  formatClock,
+  formatDay,
+  formatEventTime,
+  formatStamp,
+  parseDay,
+} from './format';
 import { defaultProjectName } from './tasks';
 
 describe('formatClock', () => {
@@ -37,6 +44,16 @@ describe('관리 화면의 날짜 형식', () => {
     expect(parseDay('2026-02-30')).toBeNull();
     expect(parseDay('12/02/2026')).toBeNull();
     expect(parseDay('')).toBeNull();
+  });
+  it('같은 분의 작업을 초로 구분하고 필요할 때 브라우저 시간대를 붙인다', () => {
+    const first = new Date(2026, 11, 2, 6, 1, 7, 190).toISOString();
+    const second = new Date(2026, 11, 2, 6, 1, 28).toISOString();
+    expect(formatEventTime(first)).toBe('2026-12-02 06:01:07');
+    expect(formatEventTime(second, true)).toBe(
+      '2026-12-02 06:01:28 (' + Intl.DateTimeFormat().resolvedOptions().timeZone + ')',
+    );
+    expect(formatEventTime(null, true)).toBeNull();
+    expect(formatEventTime('확인 불가')).toBeNull();
   });
   it('시각을 yyyy-mm-dd HH:MM으로 쓴다', () => {
     const d = new Date(2026, 11, 2, 6, 1);

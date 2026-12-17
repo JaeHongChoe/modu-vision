@@ -5,10 +5,14 @@ from pydantic import BaseModel, ConfigDict
 
 from backend.engine.oriented_geometry import RotatedBox
 from .access import EffectiveAccess
+from .designation import PassCriterion, ValidationFacts
 from .inspection_contract import PatchCandidate
 from .enhancement_options import ResolvedEnhancementRecipe
 from .model_kind import ModelKind
+from .model_timing import ModelTiming
+from .progress_estimate import TimeEstimate
 from .synthesis_options import Synthesis
+from .training_settings import Advanced
 
 ProjectTask = Literal["classification", "detection", "segmentation", "anomaly", "text_reading", "image_enhancement"]
 WorkflowJobKind = Literal["training", "import", "search", "prelabel", "comparison", "reevaluation"]
@@ -18,6 +22,41 @@ WorkflowJobState = Literal["queued", "running", "stopping", "done", "failed", "s
 class Extensible(BaseModel):
     """Stored and engine-specific fields may accompany the declared fields."""
     model_config = ConfigDict(extra="allow")
+
+
+FailureCode = Literal["gpu_unavailable", "out_of_memory", "disk_full", "worker_stopped", "server_restarted",
+                      "pretrained_missing", "data_changed", "setup_missing", "synthesis_empty", "synthesis_no_donor", "unknown"]
+RunKind = Literal["quick", "advanced", "automatic", "search", "unrecorded"]
+
+
+class TrainingFailure(BaseModel):
+    code: FailureCode
+    detail: str | None = None
+
+
+class TrainingRun(BaseModel):
+    id: str
+    kind: RunKind
+    state: WorkflowJobState | None
+    createdAt: str | None
+    finishedAt: str | None
+    durationSeconds: float | None
+    createdBy: str | None
+    modelId: str | None = None
+    deletedModelId: str | None = None
+    """Reference for the saved evaluation only. A deleted model cannot be selected."""
+    failure: TrainingFailure | None = None
+    candidates: int | None = None
+    failedCandidates: int | None = None
+
+
+class LastTraining(TrainingRun):
+    requestedSettings: Advanced | None = None
+    """Original input on the last interrupted advanced run, only for users allowed to train."""
+
+
+class TrainingHistory(BaseModel):
+    items: list[TrainingRun]
 
 
 class ProjectJob(BaseModel):
@@ -37,10 +76,16 @@ class InputChanges(BaseModel):
     added: list[str]
     removed: list[str]
     edited: list[str]
+    splitOnlyCount: int | None = None
     count: int
 
 
 class ProjectResponse(Extensible):
+    unlinkedInspections: int | None = None
+    blockedModelIds: list[str] | None = None
+    classificationMode: Literal["sorting", "inspection"] | None = None
+    lastTraining: LastTraining | None = None
+    passesBeforeTightening: list[str] | None = None
     supportsEvaluationPolling: bool = True
     sample: bool = False
     inputChanges: list[InputChanges] | None = None
@@ -62,6 +107,9 @@ class ProjectResponse(Extensible):
     latestModelId: str | None
     coverUrl: str | None
     normalLabel: str | None = None
+    normalLabelCleared: bool | None = None
+    normalLabelRequired: bool | None = None
+    legacyNormalLabels: list[str] | None = None
     reviewThreshold: float | None = None
     missRateTarget: float | None = None
     targetReviewShare: float | None = None
@@ -92,13 +140,28 @@ class PhotoBox(Extensible):
     rotated: RotatedBox | None = None
 
 
+class RestorationSource(BaseModel):
+    folder: str
+    name: str
+
+
+class DuplicateOriginal(BaseModel):
+    name: str
+    label: str | None
+    stamp: str
+    protected: bool
+
+
 class PhotoResponse(Extensible):
+    inputIssue: Literal["unsupported_depth", "multiple_frames"] | None = None
     id: str
     name: str
     thumbnailUrl: str
     label: str | None
     split: str | None
+    canDelete: bool | None = None
     duplicateOf: str | None = None
+    duplicateOriginal: DuplicateOriginal | None = None
     groupKey: str | None = None
     width: int | None = None
     height: int | None = None
@@ -113,11 +176,15 @@ class PhotoResponse(Extensible):
     defectPixels: dict[str, int] | None = None
     labelSource: str | None = None
     pendingLabel: str | None = None
+    pendingTrial: bool | None = None
+    pendingSorting: bool | None = None
     importedImageLabels: list[str] | None = None
+    restorationSource: RestorationSource | None = None
 
 
 class PhotoCounts(Extensible):
     total: int
+    reviewedBoxesPerClass: dict[str, int] | None = None
     labels: dict[str, int] | None = None
     roleCounts: dict[str, int] | None = None
     train: int | None = None
@@ -137,9 +204,23 @@ class PhotoPageResponse(Extensible):
     duplicateCount: int
 
 
+class InputIssueSample(BaseModel):
+    id: str
+    name: str
+    reason: Literal["unsupported_depth", "multiple_frames"]
+
+
+class InputIssues(BaseModel):
+    total: int
+    samples: list[InputIssueSample]
+    excludableCount: int
+    excludableIds: list[str]
+
+
 class PhotoCountResponse(BaseModel):
     counts: PhotoCounts
     duplicateCount: int
+    inputIssues: InputIssues | None = None
 
 
 class PhotoChanged(BaseModel):
@@ -207,6 +288,9 @@ class NamedPhoto(BaseModel):
 
 
 class JobResponse(Extensible):
+    splitCounts: dict[str, int] | None = None
+    validationOnly: bool | None = None
+    failure: TrainingFailure | None = None
     result: dict | None = None
     inputReference: str | None = None
     progress: dict | None = None
@@ -228,6 +312,8 @@ class JobResponse(Extensible):
     startedAt: str | None = None
     finishedAt: str | None = None
     elapsedSeconds: float | None = None
+    # Training and searches: elapsed and remaining time measured on the server (progress_estimate.py)
+    timeEstimate: TimeEstimate | None = None
     engineStage: str | None = None
     epoch: int | None = None
     epochs: int | None = None
@@ -236,6 +322,8 @@ class JobResponse(Extensible):
     device: str | None = None
     cancel: dict[str, bool] | None = None
     keptPhotoIds: list[str] | None = None
+    receivedPaths: list[str] | None = None
+    resendPaths: list[str] | None = None
     skipped: list[dict] | None = None
     error: str | None = None
     idempotentReplay: bool | None = None
@@ -248,8 +336,18 @@ class MemoryEstimate(BaseModel):
     fits: bool
 
 
+class TrainingDeviceState(BaseModel):
+    """The training device the server was started for (see training_device.py)."""
+    state: Literal["ok", "cpu", "unavailable", "unchecked"]
+    preference: str
+    visibleDevices: int | None = None
+    message: str | None = None
+    action: str | None = None
+
+
 class TrainingPreflightResponse(BaseModel):
     initializationWarning: str | None = None
+    initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
     device: str
     memory: MemoryEstimate | None
     status: Literal["fits", "insufficient", "cpu", "not_estimated"]
@@ -257,8 +355,16 @@ class TrainingPreflightResponse(BaseModel):
     epochs: int | None = None
 
 
+class TrainingLabelChecks(BaseModel):
+    pending: int
+    below: int
+
+
 class TrainingEstimateResponse(Extensible):
+    labelChecks: TrainingLabelChecks | None = None
     initializationWarning: str | None = None
+    initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
+    trainingDevice: TrainingDeviceState | None = None
     estimatedSeconds: float | None
     basis: dict | None
 
@@ -266,6 +372,17 @@ class TrainingEstimateResponse(Extensible):
 class PhotoVerification(BaseModel):
     verified: int
     elapsedSeconds: float
+
+
+class PhotoReindexPreview(BaseModel):
+    projectName: str
+    revision: str
+    registered: int
+    unchanged: int
+    changed: int
+    missing: int
+    added: int
+    indexed: int
 
 
 class PhotoReindex(BaseModel):
@@ -292,6 +409,7 @@ class ResultPhoto(Extensible):
     width: int | None = None
     height: int | None = None
     maskClasses: list[str] | None = None
+    truthMaskClasses: list[str] | None = None
     verdictAtThreshold: str | None = None
 
 
@@ -308,8 +426,8 @@ class RestorationSummary(BaseModel):
 
 
 class RestorationMetrics(BaseModel):
-    val: RestorationSummary
-    test: RestorationSummary
+    val: RestorationSummary | None = None
+    test: RestorationSummary | None = None
 
 
 class RestorationPhoto(BaseModel):
@@ -363,7 +481,18 @@ class ExplanationPhoto(BaseModel):
     heatmapLabel: str
 
 
+class WaitingForFieldReview(BaseModel):
+    secondCheck: bool = False
+    runId: str | None = None
+    rowId: int | str | None = None
+    decisionId: str | None = None
+
+
 class FieldEvidence(BaseModel):
+    deletedReview: bool = False
+    secondChecksPending: int = 0
+    pendingDeadline: float | None = None
+    waitingForReview: WaitingForFieldReview | None = None
     caught: int
     missed: int
     confirmedGood: int
@@ -382,14 +511,27 @@ class FieldEvidence(BaseModel):
     lastChange: str | None
 
 
+class ReentryEvidence(BaseModel):
+    since: float
+    caught: int
+    missed: int
+    confirmedGood: int
+    missRateUpper95: float | None
+    additionalZeroMissDefectsNeeded: int
+
+
 class OperatingEvidence(BaseModel):
+    passCriterion: PassCriterion | None = None
+    registeredUnits: int | None = None
+    verifiedOpenedUnits: int | None = None
     fieldEvidence: FieldEvidence | None = None
+    reentryEvidence: ReentryEvidence | None = None
     verified: bool | None = None
     validationDefects: int | None = None
     validationMisses: int | None = None
     closedAgainReason: str | None = None
     modelId: str
-    status: Literal["no_evidence", "held", "open"]
+    status: Literal["no_evidence", "held", "open", "manager_release", "unverified_pass"]
     reason: str | None
     missRateTarget: float
     independentDefects: int | None = None
@@ -406,7 +548,7 @@ class OperatingEvidence(BaseModel):
 
 class PretrainedWeights(BaseModel):
     used: bool
-    reason: Literal["file_missing", "hash_mismatch", "disabled"] | None
+    reason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None
 
 
 class RecallCount(BaseModel):
@@ -420,7 +562,27 @@ class ValidationRecall(BaseModel):
     object: RecallCount
 
 
+class RecallFirstSorting(BaseModel):
+    threshold: float
+    defects: int
+    good: int
+    goodSaved: int
+
+
+class CorrectionTarget(BaseModel):
+    """Live label for editing, independent of the immutable training answer."""
+    label: str | None
+    revision: int
+    predictionAvailable: bool
+
+
 class ModelResultsResponse(Extensible):
+    pretrainedRequired: bool = False
+    """The operating weight approval check failed, even if training used pretrained weights."""
+    inputFormatBlocked: bool = False
+    currentLabels: dict[str, CorrectionTarget | None] | None = None
+    evaluationFacts: ValidationFacts | None = None
+    recallFirstSorting: RecallFirstSorting | None = None
     validationRecall: ValidationRecall | None = None
     pretrainedWeights: PretrainedWeights | None = None
     operatingEvidence: OperatingEvidence | None = None
@@ -450,6 +612,7 @@ class ModelResultsResponse(Extensible):
     splitDigest: str | None = None
     trainingOptions: dict | None = None
     deletedAt: str | None = None
+    cleanupPending: bool = False
     validationPolicy: dict | None = None
     photos: list[ResultPhoto] | None = None
     explanationPhotos: list[ExplanationPhoto] | None = None
@@ -536,6 +699,7 @@ class CatalogueResponse(BaseModel):
 
 class ActivatedModel(BaseModel):
     activeModelId: str
+    entry: dict | None = None
 
 
 class ModelMetric(Extensible):
@@ -544,11 +708,54 @@ class ModelMetric(Extensible):
     failed: int | None = None
     wrong: int | None = None
     missed: int | None = None
+    """Defective photos the model would pass (verdict at the threshold before the automatic-pass hold)."""
+    missedLocations: int | None = None
+    """Detection and segmentation: defective photos whose marked location was not found."""
     falseRejects: int | None = None
     review: int | None = None
 
 
+class ComparedBox(BaseModel):
+    x: float
+    y: float
+    w: float
+    h: float
+    cls: str | None = None
+    confidence: float | None = None
+
+
+class ComparedPhotoResult(BaseModel):
+    """One model's call on one compared photo."""
+    photoId: str
+    verdict: Literal["OK", "NG", "REVIEW"] | None = None
+    """The verdict the model gives in operation (the automatic-pass hold applied)."""
+    modelVerdict: Literal["OK", "NG", "REVIEW"] | None = None
+    """The verdict at the threshold before the automatic-pass hold."""
+    score: float | None = None
+    """0..1: the classifier's confidence in its label, or the highest box or region score."""
+    anomalyScore: float | None = None
+    """Unscaled anomaly distance. This is not a probability."""
+    patchScore: float | None = None
+    """Patch model's photo score. A candidate's peak is a separate local measurement."""
+    patchThreshold: float | None = None
+    """Photo score at or above which this patch model rejects the photo."""
+    missed: bool | None = None
+    """Whether this call contributes to the model's missed defects, even if sent to review."""
+    prediction: str | None = None
+    boxes: list[ComparedBox] | None = None
+    regions: int | None = None
+
+
 class ModelResponse(BaseModel):
+    pretrainedRequired: bool = False
+    """The operating weight approval check failed, even if training used pretrained weights."""
+    inputFormatBlocked: bool = False
+    currentClassificationMode: Literal["sorting", "inspection"] | None = None
+    """How this model would inspect now, without scoring its held-out photos."""
+    testPhotoUses: list[Literal["comparison", "enhancement"]] | None = None
+    """Known additional uses of the test cohort. Missing records do not prove the photos have never been seen."""
+    recordedClassificationMode: Literal["sorting", "inspection"] | None = None
+    """The role used for this model's recorded metrics, unknown without a readable training manifest."""
     pretrainedWeights: PretrainedWeights | None = None
     canReevaluate: bool = False
     manifestDigest: str | None = None
@@ -574,15 +781,44 @@ class ModelResponse(BaseModel):
     automatic: bool | None = None
     parent: str | None = None
     recognizer: Literal["mobile", "server"] | None = None
+    timing: ModelTiming | None = None
 
 
 class ModelsResponse(BaseModel):
     activeModelId: str | None
+    pendingCleanup: dict[str, str] = {}
     items: list[ModelResponse]
+
+
+class ComparedPhoto(BaseModel):
+    id: str
+    name: str
+    defective: bool | None = None
+    """True when the photo's answer marks a defect (the first compared model's labels)."""
+    truth: list[str] = []
+    width: int | None = None
+    height: int | None = None
+    thumbnailUrl: str | None = None
+    previewUrl: str | None = None
+
+
+class MissedEvaluationPhoto(ComparedPhoto):
+    """Recorded answer and call for a missed defect, even when routed to review."""
+    prediction: str | None = None
+    modelVerdict: Literal["OK", "NG", "REVIEW"] | None = None
+    verdict: Literal["OK", "NG", "REVIEW"] | None = None
+
+
+class MissedEvaluationPage(BaseModel):
+    total: int
+    items: list[MissedEvaluationPhoto]
+    canExport: bool
 
 
 class ComparedModel(ModelMetric):
     modelId: str
+    photos: list[ComparedPhotoResult] | None = None
+    timing: ModelTiming | None = None
     orientedMetrics: OrientedMetrics | None = None
     photoIdsHash: str | None = None
     msPerPhoto: float | None = None
@@ -596,6 +832,8 @@ class ComparedModel(ModelMetric):
 
 
 class ComparisonResponse(BaseModel):
+    photos: list[ComparedPhoto] | None = None
+    """The compared photos in order, for the per-photo view; each model's calls are in models[].photos."""
     comparability: str | None = None
     manifestDigests: list[str] | None = None
     differentLabelPhotos: int | None = None

@@ -43,7 +43,6 @@ export function boxCss(
       width: `${(r.width / size.width) * 100}%`,
       height: `${(r.height / size.height) * 100}%`,
       transform: `rotate(${r.angle}deg)`,
-      '--box-angle': `${r.angle}deg`,
     };
   return { left: `${b.x}%`, top: `${b.y}%`, width: `${b.w}%`, height: `${b.h}%` };
 }
@@ -100,10 +99,34 @@ export function resizeBox(
   return { ...b, ...resizeFromCorner(b, corner, drag.dx, drag.dy) };
 }
 
-/** 회전 손잡이를 끈다: 중심에서 포인터 쪽으로. snap이 있으면 그 배수 각도로 맞춘다. */
-export function rotateBoxTo(b: Box, pointer: Point, size: Size, snapStep?: number): Box {
+/** 위쪽 긴 변의 손잡이가 잘리면 반대쪽 변을 쓴다. 양쪽 모두 잘리면 박스 안에 둔다. */
+export function rotationHandleSide(r: R.Rotated, size: Size, stage: StagePx) {
+  const radians = (r.angle * Math.PI) / 180;
+  // 박스 테두리에서 원 중심까지 17px, 반지름 7px에 여유를 둔다.
+  const distance = (r.height * stage.height) / (2 * size.height) + 17;
+  const fits = (sign: number) => {
+    const x = (r.cx * stage.width) / size.width + sign * distance * Math.sin(radians);
+    const y = (r.cy * stage.height) / size.height - sign * distance * Math.cos(radians);
+    return x >= 10 && y >= 10 && x <= stage.width - 10 && y <= stage.height - 10;
+  };
+  return fits(1) ? 'top' : fits(-1) ? 'bottom' : 'inside';
+}
+
+/** 반대쪽 손잡이에서는 포인터를 중심에 대칭시킨다. 머리 방향은 뒤집지 않는다. */
+export function rotateBoxTo(
+  b: Box,
+  pointer: Point,
+  size: Size,
+  snapStep?: number,
+  opposite = false,
+): Box {
   if (!b.rotated) return b;
-  const raw = R.angleFromPointer({ x: b.rotated.cx, y: b.rotated.cy }, toPixelPoint(pointer, size));
+  const { cx, cy } = b.rotated;
+  const p = toPixelPoint(pointer, size);
+  const raw = R.angleFromPointer(
+    { x: cx, y: cy },
+    opposite ? { x: 2 * cx - p.x, y: 2 * cy - p.y } : p,
+  );
   return withRotated(b, R.setAngle(b.rotated, snapStep ? R.snap(raw, snapStep) : raw, size), size);
 }
 

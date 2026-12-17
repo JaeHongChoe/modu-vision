@@ -1,7 +1,62 @@
 /* ===== 반응형 ===== */
-@media (max-width: 1100px) {
+/* 이 칸은 프로젝트 설정·도우미·단축키와 계정 이름의 폭에 따라 달라진다.
+   겹치기 전에 짧은 표지로 전환한다. 링크 이름과 키보드 초점에는 전체 이름을 남긴다. */
+.top-left {
+  container: header-name / inline-size;
+}
+@container header-name (max-width: 190px) {
   .brand .proj {
     display: none;
+  }
+}
+@container header-name (max-width: 146px) {
+  .brand-name {
+    display: none;
+  }
+}
+@media (max-width: 1200px) {
+  .journey button .lb {
+    display: none;
+  }
+  .journey li.cur button .lb {
+    display: inline;
+  }
+  /* 가지 않은 단계도 짧은 이름을 남겨 네 단계 흐름이 보이게 한다 */
+  .journey li:not(.cur) button .lb-short {
+    display: inline;
+  }
+  .journey button {
+    padding-inline: var(--s-2);
+  }
+  .journey li + li::before {
+    width: 10px;
+  }
+  .journey li.area::before {
+    width: 2px;
+    margin: 0 var(--s-2);
+  }
+  /* 짧은 이름을 남기는 대신 지나지 않은 단계의 점은 뺀다 (머리글 한 줄 유지) */
+  .journey li:not(.cur) .dot {
+    display: none;
+  }
+}
+@media (max-width: 1024px) {
+  .account-trigger span {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .top-tools .help-btn-text {
+    display: none;
+  }
+}
+@media (max-width: 800px) {
+  /* 지금 단계도 짧은 이름으로: 긴 이름이 다른 단계를 한 글자씩 접게 하지 않는다 (읽기 이름은 전체 이름) */
+  .journey li.cur button .lb {
+    display: none;
+  }
+  .journey li.cur button .lb-short {
+    display: inline;
   }
 }
 @media (max-width: 1060px) {
@@ -23,32 +78,8 @@
   .verdict-hero {
     grid-template-columns: 1fr;
   }
-  .journey button .lb {
-    display: none;
-  }
-  .journey li.cur button .lb {
-    display: inline;
-  }
-  /* 가지 않은 단계도 짧은 이름을 남겨 네 단계 흐름이 보이게 한다 */
-  .journey li:not(.cur) button .lb-short {
-    display: inline;
-  }
 }
 @media (max-width: 860px) {
-  .account-trigger span {
-    display: none;
-  }
-  .journey button {
-    padding-inline: var(--s-2);
-  }
-  .journey li + li::before {
-    width: 10px;
-  }
-  /* 짧은 이름을 남기는 대신 지나지 않은 단계의 점은 뺀다 (머리글 한 줄 유지) */
-  .journey li:not(.cur) .dot {
-    display: none;
-  }
-
   .s1-lower {
     grid-template-columns: 1fr;
   }
@@ -61,7 +92,7 @@
     transform: rotate(90deg);
   }
 }
-@media (max-width: 680px) {
+@media (max-width: 740px) {
   :root {
     --header-h: 108px;
   }
@@ -75,6 +106,8 @@
   .journey {
     justify-content: center;
   }
+}
+@media (max-width: 680px) {
   .taskcards {
     grid-template-columns: 1fr;
   }
@@ -86,9 +119,6 @@
   }
   main {
     padding: var(--s-5) var(--s-4) 120px;
-  }
-  .brand .proj {
-    display: none;
   }
   .recap {
     grid-template-columns: 1fr;
@@ -133,6 +163,10 @@
     width: 8px;
     margin: 0 2px;
   }
+  .journey li.area::before {
+    width: 2px;
+    margin: 0 var(--s-1);
+  }
   .drop {
     padding: var(--s-6) var(--s-4);
   }
@@ -141,6 +175,19 @@
   }
   .grid {
     grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  }
+}
+@media (max-width: 420px) {
+  .top-in {
+    padding-inline: var(--s-2);
+    gap: var(--s-1);
+  }
+  .top-tools,
+  .brand {
+    gap: var(--s-1);
+  }
+  .journey button {
+    padding-inline: var(--s-1);
   }
 }
 @media (prefers-reduced-motion: reduce) {

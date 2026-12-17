@@ -1,0 +1,1016 @@
+{
+  "300-41": {
+    "A": {
+      "method": "A",
+      "threshold": 0.22052644193172455,
+      "sha256": "e4def0e89f78ee8c439102af45d3d23ed1f6e8a1491a4c1a4c8d4b4e06c37261",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 236,
+        "passed_empty": 15,
+        "false_boxes": 17036,
+        "location_hit": 194,
+        "objects": 1287,
+        "matched": 625,
+        "defect": 237
+      },
+      "area": [
+        [
+          46,
+          320
+        ],
+        [
+          352,
+          523
+        ],
+        [
+          124,
+          279
+        ],
+        [
+          103,
+          165
+        ]
+      ],
+      "seconds_p50": 0.14062826777808368,
+      "seconds_p95": 0.1576507082907483,
+      "peak_reserved_bytes": 1476395008
+    },
+    "B": {
+      "method": "B",
+      "threshold": 0.35307320952415466,
+      "sha256": "f8c235fd81ff5c567129bee94690e4654816fd52df5cca3928a7e678989c6155",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 235,
+        "passed_empty": 16,
+        "location_hit": 161,
+        "objects": 1287,
+        "matched": 336,
+        "defect": 237,
+        "false_boxes": 4148
+      },
+      "area": [
+        [
+          40,
+          320
+        ],
+        [
+          215,
+          523
+        ],
+        [
+          58,
+          279
+        ],
+        [
+          23,
+          165
+        ]
+      ],
+      "seconds_p50": 1.0002225257921964,
+      "seconds_p95": 1.0216859048930929,
+      "peak_reserved_bytes": 1711276032,
+      "paired": {
+        "small_hit": [
+          16,
+          30,
+          24,
+          250
+        ],
+        "large_hit": [
+          286,
+          293,
+          10,
+          378
+        ],
+        "defect_miss": [
+          1,
+          0,
+          1,
+          235
+        ],
+        "empty_alarm": [
+          27,
+          10,
+          9,
+          6
+        ]
+      },
+      "training": {
+        "train_seconds": 399.9084532610141,
+        "peak_reserved": 2856321024
+      }
+    },
+    "D": {
+      "method": "D",
+      "threshold": 0.27582862973213196,
+      "sha256": "e4def0e89f78ee8c439102af45d3d23ed1f6e8a1491a4c1a4c8d4b4e06c37261",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 235,
+        "passed_empty": 16,
+        "location_hit": 164,
+        "objects": 1287,
+        "matched": 373,
+        "defect": 237,
+        "false_boxes": 13422
+      },
+      "area": [
+        [
+          69,
+          320
+        ],
+        [
+          197,
+          523
+        ],
+        [
+          88,
+          279
+        ],
+        [
+          19,
+          165
+        ]
+      ],
+      "seconds_p50": 0.20427649631164968,
+      "seconds_p95": 0.22044409464579073,
+      "peak_reserved_bytes": 1723858944,
+      "paired": {
+        "small_hit": [
+          24,
+          22,
+          45,
+          229
+        ],
+        "large_hit": [
+          273,
+          306,
+          31,
+          357
+        ],
+        "defect_miss": [
+          1,
+          0,
+          1,
+          235
+        ],
+        "empty_alarm": [
+          34,
+          3,
+          2,
+          13
+        ]
+      }
+    }
+  },
+  "300-42": {
+    "A": {
+      "method": "A",
+      "threshold": 0.23418182134628296,
+      "sha256": "8bbc94cf55bd38e9e6994b4be96ab1ccdf72a4df48b43eca7291f8f7ddfbe5e3",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 235,
+        "passed_empty": 14,
+        "location_hit": 198,
+        "objects": 1287,
+        "matched": 614,
+        "defect": 237,
+        "false_boxes": 13894
+      },
+      "area": [
+        [
+          43,
+          320
+        ],
+        [
+          346,
+          523
+        ],
+        [
+          134,
+          279
+        ],
+        [
+          91,
+          165
+        ]
+      ],
+      "seconds_p50": 0.14339362853206694,
+      "seconds_p95": 0.18031222443096337,
+      "peak_reserved_bytes": 1476395008
+    },
+    "B": {
+      "method": "B",
+      "threshold": 0.14575821161270142,
+      "sha256": "20c2e7ecad93e0e560a981b4c08acc2cacbf24d2124e293f85fd351fbb8be1e0",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 233,
+        "passed_empty": 14,
+        "location_hit": 174,
+        "objects": 1287,
+        "matched": 372,
+        "defect": 237,
+        "false_boxes": 20476
+      },
+      "area": [
+        [
+          51,
+          320
+        ],
+        [
+          256,
+          523
+        ],
+        [
+          53,
+          279
+        ],
+        [
+          12,
+          165
+        ]
+      ],
+      "seconds_p50": 1.0179648823104799,
+      "seconds_p95": 1.035338873229921,
+      "peak_reserved_bytes": 1711276032,
+      "paired": {
+        "small_hit": [
+          29,
+          14,
+          22,
+          255
+        ],
+        "large_hit": [
+          298,
+          273,
+          23,
+          373
+        ],
+        "defect_miss": [
+          2,
+          0,
+          2,
+          233
+        ],
+        "empty_alarm": [
+          33,
+          5,
+          5,
+          9
+        ]
+      },
+      "training": {
+        "train_seconds": 338.09999460121617,
+        "peak_reserved": 2856321024
+      }
+    },
+    "D": {
+      "method": "D",
+      "threshold": 0.3070451319217682,
+      "sha256": "8bbc94cf55bd38e9e6994b4be96ab1ccdf72a4df48b43eca7291f8f7ddfbe5e3",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 236,
+        "passed_empty": 22,
+        "location_hit": 165,
+        "objects": 1287,
+        "matched": 363,
+        "defect": 237,
+        "false_boxes": 8843
+      },
+      "area": [
+        [
+          72,
+          320
+        ],
+        [
+          194,
+          523
+        ],
+        [
+          80,
+          279
+        ],
+        [
+          17,
+          165
+        ]
+      ],
+      "seconds_p50": 0.2016066589858383,
+      "seconds_p95": 0.21299290207680316,
+      "peak_reserved_bytes": 1723858944,
+      "paired": {
+        "small_hit": [
+          32,
+          11,
+          40,
+          237
+        ],
+        "large_hit": [
+          270,
+          301,
+          21,
+          375
+        ],
+        "defect_miss": [
+          1,
+          1,
+          0,
+          235
+        ],
+        "empty_alarm": [
+          28,
+          10,
+          2,
+          12
+        ]
+      }
+    }
+  },
+  "300-43": {
+    "A": {
+      "method": "A",
+      "threshold": 0.2205161303281784,
+      "sha256": "ee160905e1dfb7836b73e70a49c1e0e4faaf5cd4156fbf2e8d3d80901c1ae7de",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 236,
+        "passed_empty": 15,
+        "location_hit": 166,
+        "objects": 1287,
+        "matched": 493,
+        "defect": 237,
+        "false_boxes": 11146
+      },
+      "area": [
+        [
+          20,
+          320
+        ],
+        [
+          259,
+          523
+        ],
+        [
+          119,
+          279
+        ],
+        [
+          95,
+          165
+        ]
+      ],
+      "seconds_p50": 0.13966559385880828,
+      "seconds_p95": 0.15336133611854164,
+      "peak_reserved_bytes": 1476395008
+    },
+    "B": {
+      "method": "B",
+      "threshold": 0.22791948914527893,
+      "sha256": "fcfad8afce34756696eb02e234f646f12eb43d68defb65a207df6d8b79257671",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 234,
+        "passed_empty": 22,
+        "location_hit": 153,
+        "objects": 1287,
+        "matched": 309,
+        "defect": 237,
+        "false_boxes": 3607
+      },
+      "area": [
+        [
+          13,
+          320
+        ],
+        [
+          198,
+          523
+        ],
+        [
+          72,
+          279
+        ],
+        [
+          26,
+          165
+        ]
+      ],
+      "seconds_p50": 1.0132546618115157,
+      "seconds_p95": 1.0328948778798803,
+      "peak_reserved_bytes": 1711276032,
+      "paired": {
+        "small_hit": [
+          7,
+          13,
+          6,
+          294
+        ],
+        "large_hit": [
+          258,
+          215,
+          38,
+          456
+        ],
+        "defect_miss": [
+          0,
+          1,
+          3,
+          233
+        ],
+        "empty_alarm": [
+          26,
+          11,
+          4,
+          11
+        ]
+      },
+      "training": {
+        "train_seconds": 344.82756296079606,
+        "peak_reserved": 2856321024
+      }
+    },
+    "D": {
+      "method": "D",
+      "threshold": 0.22884193062782288,
+      "sha256": "ee160905e1dfb7836b73e70a49c1e0e4faaf5cd4156fbf2e8d3d80901c1ae7de",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 236,
+        "passed_empty": 20,
+        "location_hit": 136,
+        "objects": 1287,
+        "matched": 251,
+        "defect": 237,
+        "false_boxes": 13714
+      },
+      "area": [
+        [
+          33,
+          320
+        ],
+        [
+          115,
+          523
+        ],
+        [
+          89,
+          279
+        ],
+        [
+          14,
+          165
+        ]
+      ],
+      "seconds_p50": 0.20007844525389373,
+      "seconds_p95": 0.20902444093953818,
+      "peak_reserved_bytes": 1723858944,
+      "paired": {
+        "small_hit": [
+          14,
+          6,
+          19,
+          281
+        ],
+        "large_hit": [
+          178,
+          295,
+          40,
+          454
+        ],
+        "defect_miss": [
+          0,
+          1,
+          1,
+          235
+        ],
+        "empty_alarm": [
+          27,
+          10,
+          5,
+          10
+        ]
+      }
+    }
+  },
+  "1000-41": {
+    "A": {
+      "method": "A",
+      "threshold": 0.2607146203517914,
+      "sha256": "691d18ad528d100e5d877b97bfb575d7e83d9f0175e6983a0caca20134f72567",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 234,
+        "passed_empty": 24,
+        "location_hit": 192,
+        "objects": 1287,
+        "matched": 653,
+        "defect": 237,
+        "false_boxes": 10152
+      },
+      "area": [
+        [
+          54,
+          320
+        ],
+        [
+          372,
+          523
+        ],
+        [
+          133,
+          279
+        ],
+        [
+          94,
+          165
+        ]
+      ],
+      "seconds_p50": 0.14058778272010386,
+      "seconds_p95": 0.15162481043953446,
+      "peak_reserved_bytes": 1476395008
+    },
+    "B": {
+      "method": "B",
+      "threshold": 0.3284657597541809,
+      "sha256": "cda7316caefec992623a5e6426db30dbf2eeecfadb6d655e2cde3b8f011af8ef",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 236,
+        "passed_empty": 17,
+        "location_hit": 169,
+        "objects": 1287,
+        "matched": 420,
+        "defect": 237,
+        "false_boxes": 5507
+      },
+      "area": [
+        [
+          26,
+          320
+        ],
+        [
+          275,
+          523
+        ],
+        [
+          85,
+          279
+        ],
+        [
+          34,
+          165
+        ]
+      ],
+      "seconds_p50": 1.0197542551904917,
+      "seconds_p95": 1.0324027023045346,
+      "peak_reserved_bytes": 1711276032,
+      "paired": {
+        "small_hit": [
+          20,
+          34,
+          6,
+          260
+        ],
+        "large_hit": [
+          351,
+          248,
+          43,
+          325
+        ],
+        "defect_miss": [
+          0,
+          3,
+          1,
+          233
+        ],
+        "empty_alarm": [
+          20,
+          8,
+          15,
+          9
+        ]
+      },
+      "training": {
+        "train_seconds": 1151.7019888260402,
+        "peak_reserved": 2856321024
+      }
+    },
+    "D": {
+      "method": "D",
+      "threshold": 0.3415467441082001,
+      "sha256": "691d18ad528d100e5d877b97bfb575d7e83d9f0175e6983a0caca20134f72567",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 232,
+        "passed_empty": 38,
+        "location_hit": 161,
+        "objects": 1287,
+        "matched": 363,
+        "defect": 237,
+        "false_boxes": 5908
+      },
+      "area": [
+        [
+          71,
+          320
+        ],
+        [
+          188,
+          523
+        ],
+        [
+          81,
+          279
+        ],
+        [
+          23,
+          165
+        ]
+      ],
+      "seconds_p50": 0.19909006427042186,
+      "seconds_p95": 0.21058870393317192,
+      "peak_reserved_bytes": 1723858944,
+      "paired": {
+        "small_hit": [
+          37,
+          17,
+          34,
+          232
+        ],
+        "large_hit": [
+          273,
+          326,
+          19,
+          349
+        ],
+        "defect_miss": [
+          2,
+          1,
+          3,
+          231
+        ],
+        "empty_alarm": [
+          14,
+          14,
+          0,
+          24
+        ]
+      }
+    }
+  },
+  "1000-42": {
+    "A": {
+      "method": "A",
+      "threshold": 0.28562313318252563,
+      "sha256": "7fc65769ff0dfe0f3440e99e1bd8d7ce57a1c384af462b8988ceac7e804295c9",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 231,
+        "passed_empty": 34,
+        "location_hit": 181,
+        "objects": 1287,
+        "matched": 605,
+        "defect": 237,
+        "false_boxes": 6864
+      },
+      "area": [
+        [
+          49,
+          320
+        ],
+        [
+          346,
+          523
+        ],
+        [
+          117,
+          279
+        ],
+        [
+          93,
+          165
+        ]
+      ],
+      "seconds_p50": 0.13725749542936683,
+      "seconds_p95": 0.14621507024858146,
+      "peak_reserved_bytes": 1476395008
+    },
+    "B": {
+      "method": "B",
+      "threshold": 0.34657523036003113,
+      "sha256": "eb21d14df43ac992cd1827fe365f93272701d79f9d67689df9777cd4619de52e",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 235,
+        "passed_empty": 18,
+        "location_hit": 195,
+        "objects": 1287,
+        "matched": 526,
+        "defect": 237,
+        "false_boxes": 6305
+      },
+      "area": [
+        [
+          65,
+          320
+        ],
+        [
+          298,
+          523
+        ],
+        [
+          105,
+          279
+        ],
+        [
+          58,
+          165
+        ]
+      ],
+      "seconds_p50": 1.0224977619946003,
+      "seconds_p95": 1.0359292075736448,
+      "peak_reserved_bytes": 1711276032,
+      "paired": {
+        "small_hit": [
+          35,
+          14,
+          30,
+          241
+        ],
+        "large_hit": [
+          387,
+          169,
+          74,
+          337
+        ],
+        "defect_miss": [
+          0,
+          6,
+          2,
+          229
+        ],
+        "empty_alarm": [
+          15,
+          3,
+          19,
+          15
+        ]
+      },
+      "training": {
+        "train_seconds": 1194.3926656399854,
+        "peak_reserved": 2856321024
+      }
+    },
+    "D": {
+      "method": "D",
+      "threshold": 0.2954694628715515,
+      "sha256": "7fc65769ff0dfe0f3440e99e1bd8d7ce57a1c384af462b8988ceac7e804295c9",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 236,
+        "passed_empty": 29,
+        "location_hit": 177,
+        "objects": 1287,
+        "matched": 423,
+        "defect": 237,
+        "false_boxes": 11024
+      },
+      "area": [
+        [
+          85,
+          320
+        ],
+        [
+          212,
+          523
+        ],
+        [
+          94,
+          279
+        ],
+        [
+          32,
+          165
+        ]
+      ],
+      "seconds_p50": 0.19904524041339755,
+      "seconds_p95": 0.20803717169910668,
+      "peak_reserved_bytes": 1723858944,
+      "paired": {
+        "small_hit": [
+          39,
+          10,
+          46,
+          225
+        ],
+        "large_hit": [
+          301,
+          255,
+          37,
+          374
+        ],
+        "defect_miss": [
+          1,
+          5,
+          0,
+          231
+        ],
+        "empty_alarm": [
+          14,
+          4,
+          9,
+          25
+        ]
+      }
+    }
+  },
+  "1000-43": {
+    "A": {
+      "method": "A",
+      "threshold": 0.28104323148727417,
+      "sha256": "7f8871f40c9735a4b9d8d2a6730f39291f5f11259018f5e9afad04196dc770db",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 236,
+        "passed_empty": 26,
+        "location_hit": 193,
+        "objects": 1287,
+        "matched": 634,
+        "defect": 237,
+        "false_boxes": 7846
+      },
+      "area": [
+        [
+          35,
+          320
+        ],
+        [
+          368,
+          523
+        ],
+        [
+          133,
+          279
+        ],
+        [
+          98,
+          165
+        ]
+      ],
+      "seconds_p50": 0.13829915085807443,
+      "seconds_p95": 0.14689983061980455,
+      "peak_reserved_bytes": 1476395008
+    },
+    "B": {
+      "method": "B",
+      "threshold": 0.31128358840942383,
+      "sha256": "1712bbbfd2f61c0aeffe8d9a26230961df308ee8ae67d6c504b03ac4d2bdad29",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 237,
+        "passed_empty": 15,
+        "location_hit": 202,
+        "objects": 1287,
+        "matched": 552,
+        "defect": 237,
+        "false_boxes": 11615
+      },
+      "area": [
+        [
+          62,
+          320
+        ],
+        [
+          307,
+          523
+        ],
+        [
+          122,
+          279
+        ],
+        [
+          61,
+          165
+        ]
+      ],
+      "seconds_p50": 1.0268370856065303,
+      "seconds_p95": 1.0943378108087927,
+      "peak_reserved_bytes": 1711276032,
+      "paired": {
+        "small_hit": [
+          30,
+          5,
+          32,
+          253
+        ],
+        "large_hit": [
+          433,
+          166,
+          57,
+          311
+        ],
+        "defect_miss": [
+          0,
+          1,
+          0,
+          236
+        ],
+        "empty_alarm": [
+          20,
+          6,
+          17,
+          9
+        ]
+      },
+      "training": {
+        "train_seconds": 1132.2421367992647,
+        "peak_reserved": 2856321024
+      }
+    },
+    "D": {
+      "method": "D",
+      "threshold": 0.30051037669181824,
+      "sha256": "7f8871f40c9735a4b9d8d2a6730f39291f5f11259018f5e9afad04196dc770db",
+      "counts": {
+        "photos": 289,
+        "empty": 52,
+        "flagged_defect": 237,
+        "passed_empty": 25,
+        "location_hit": 184,
+        "objects": 1287,
+        "matched": 484,
+        "defect": 237,
+        "false_boxes": 11657
+      },
+      "area": [
+        [
+          85,
+          320
+        ],
+        [
+          284,
+          523
+        ],
+        [
+          90,
+          279
+        ],
+        [
+          25,
+          165
+        ]
+      ],
+      "seconds_p50": 0.1980300904251635,
+      "seconds_p95": 0.2073540455661714,
+      "peak_reserved_bytes": 1723858944,
+      "paired": {
+        "small_hit": [
+          29,
+          6,
+          56,
+          229
+        ],
+        "large_hit": [
+          359,
+          240,
+          40,
+          328
+        ],
+        "defect_miss": [
+          0,
+          1,
+          0,
+          236
+        ],
+        "empty_alarm": [
+          23,
+          3,
+          4,
+          22
+        ]
+      }
+    }
+  }
+}

@@ -104,6 +104,14 @@ svg {
 .err-title {
   font-size: var(--fs-lg);
 }
+.err-details {
+  margin-top: var(--s-4);
+  overflow-wrap: anywhere;
+}
+.err-details > summary {
+  cursor: pointer;
+  color: var(--text-2);
+}
 .err-acts {
   display: flex;
   gap: var(--s-3);

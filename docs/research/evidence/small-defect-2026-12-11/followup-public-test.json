@@ -1,0 +1,234 @@
+{
+  "A": {
+    "method": "A",
+    "threshold": 0.17398005723953247,
+    "sha256": "b3fb7a7f9f8a52c6558e7b72ee98b6db82cfd23f526892e406454091c4daa704",
+    "area": [
+      [
+        1,
+        19
+      ],
+      [
+        0,
+        38
+      ],
+      [
+        0,
+        15
+      ],
+      [
+        165,
+        274
+      ]
+    ],
+    "seconds_p50": 0.1251717524137348,
+    "seconds_p95": 0.15381958696525544,
+    "peak_reserved_bytes": 1407188992,
+    "counts": {
+      "photos": 913,
+      "objects": 346,
+      "matched": 166,
+      "defect": 346,
+      "flagged_defect": 346,
+      "empty": 567,
+      "passed_empty": 2,
+      "false_boxes": 18037,
+      "location_hit": 166
+    },
+    "groups": {
+      "duct": {
+        "counts": {
+          "photos": 402,
+          "objects": 272,
+          "matched": 164,
+          "defect": 272,
+          "flagged_defect": 272,
+          "empty": 130,
+          "passed_empty": 2,
+          "false_boxes": 12461,
+          "location_hit": 164
+        },
+        "area": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            164,
+            272
+          ]
+        ]
+      },
+      "pipe": {
+        "counts": {
+          "photos": 511,
+          "objects": 74,
+          "matched": 2,
+          "defect": 74,
+          "flagged_defect": 74,
+          "empty": 437,
+          "passed_empty": 0,
+          "false_boxes": 5576,
+          "location_hit": 2
+        },
+        "area": [
+          [
+            1,
+            19
+          ],
+          [
+            0,
+            38
+          ],
+          [
+            0,
+            15
+          ],
+          [
+            1,
+            2
+          ]
+        ]
+      }
+    }
+  },
+  "T": {
+    "method": "T",
+    "threshold": 0.2133864164352417,
+    "sha256": "a478dd3262bdc44e9ce4653ee4cf67919459bd26c496efeba0d596c45710c259",
+    "area": [
+      [
+        0,
+        19
+      ],
+      [
+        0,
+        38
+      ],
+      [
+        1,
+        15
+      ],
+      [
+        167,
+        274
+      ]
+    ],
+    "seconds_p50": 0.20027139852754772,
+    "seconds_p95": 0.24218138542491938,
+    "peak_reserved_bytes": 1885339648,
+    "counts": {
+      "photos": 913,
+      "objects": 346,
+      "matched": 168,
+      "defect": 346,
+      "flagged_defect": 346,
+      "empty": 567,
+      "passed_empty": 6,
+      "false_boxes": 16029,
+      "location_hit": 168
+    },
+    "groups": {
+      "duct": {
+        "counts": {
+          "photos": 402,
+          "objects": 272,
+          "matched": 166,
+          "defect": 272,
+          "flagged_defect": 272,
+          "empty": 130,
+          "passed_empty": 6,
+          "false_boxes": 12513,
+          "location_hit": 166
+        },
+        "area": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            166,
+            272
+          ]
+        ]
+      },
+      "pipe": {
+        "counts": {
+          "photos": 511,
+          "objects": 74,
+          "matched": 2,
+          "defect": 74,
+          "flagged_defect": 74,
+          "empty": 437,
+          "passed_empty": 0,
+          "false_boxes": 3516,
+          "location_hit": 2
+        },
+        "area": [
+          [
+            0,
+            19
+          ],
+          [
+            0,
+            38
+          ],
+          [
+            1,
+            15
+          ],
+          [
+            1,
+            2
+          ]
+        ]
+      }
+    },
+    "paired": {
+      "small_hit": [
+        0,
+        1,
+        0,
+        18
+      ],
+      "large_hit": [
+        123,
+        42,
+        45,
+        117
+      ],
+      "defect_miss": [
+        0,
+        0,
+        0,
+        346
+      ],
+      "empty_alarm": [
+        560,
+        5,
+        1,
+        1
+      ]
+    },
+    "training": {
+      "train_seconds": 828.1332269222476,
+      "peak_reserved": 4026531840
+    }
+  }
+}

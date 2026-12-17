@@ -1,0 +1,175 @@
+import { type InfiniteData, QueryClient } from '@tanstack/react-query';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  patchInspectionRows,
+  settleDecision,
+  shareInspectionData,
+  shareInspectionRows,
+} from './hooks';
+import type { InspectionRow, InspectionRowPage } from './inspection';
+
+const row = (id: number, over: Partial<InspectionRow> = {}): InspectionRow => ({
+  id,
+  name: `${id}.png`,
+  verdict: 'REVIEW',
+  decision: null,
+  reviewer: null,
+  reviewedAt: null,
+  decisionRevision: 0,
+  ...over,
+});
+
+describe('새로 읽은 종류별 수', () => {
+  it.each([false, true])('진행 중 갱신해도 모든 종류를 센다 (목록 %s)', (list) => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { structuralSharing: shareInspectionData } },
+    });
+    const key = ['inspection'];
+    const run = (counts: Record<string, number>) => (list ? [{ counts }] : { counts });
+    qc.setQueryData(key, run({}));
+    const next = run({ ['__proto__']: 6, ['constructor']: 6 });
+    qc.setQueryData(key, next);
+    expect(qc.getQueryData(key)).toStrictEqual(next);
+    qc.setQueryData(key, run({ ['constructor']: 12 }));
+    expect(qc.getQueryData(key)).toStrictEqual(run({ ['constructor']: 12 }));
+  });
+});
+
+describe('확정 한 건의 목록 갱신', () => {
+  it('연속 확정 때는 검사별로 마지막 요약을 읽고 거절과 되돌리기는 바로 읽는다', () => {
+    vi.useFakeTimers();
+    try {
+      const qc = new QueryClient();
+      const request = vi.spyOn(qc, 'invalidateQueries');
+      const summaries = () =>
+        request.mock.calls.flatMap(([filters]) =>
+          filters?.queryKey?.[0] === 'inspection' && filters.refetchType !== 'none'
+            ? [filters.queryKey[2]]
+            : [],
+        );
+      const key = ['inspection', 'p', 'a'];
+      qc.setQueryData(key, { reviewCount: 220 });
+      const first = row(1, { decision: 'NG', decisionRevision: 1 });
+      settleDecision(qc, 'p', 'b', first);
+      for (let i = 1; i <= 105; i++) {
+        settleDecision(qc, 'p', 'a', { ...first, id: i });
+        vi.advanceTimersByTime(120);
+      }
+      expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(summaries()).toEqual(['b']);
+      vi.advanceTimersByTime(500);
+      expect(summaries()).toEqual(['b', 'a']);
+      settleDecision(qc, 'p', 'a', first);
+      settleDecision(qc, 'p', 'a', row(1));
+      settleDecision(qc, 'p', 'b', undefined);
+      expect(summaries()).toEqual(['b', 'a', 'a', 'b']);
+      expect(request).toHaveBeenCalledWith({ queryKey: ['inspectionRows', 'p', 'b'] });
+      vi.advanceTimersByTime(1600);
+      expect(summaries()).toEqual(['b', 'a', 'a', 'b']);
+      expect(request).toHaveBeenCalledWith({ queryKey: ['home'] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('서버가 돌려준 행으로 같은 번호만 바꾸고, 목록을 다시 읽지 않는다', () => {
+    const qc = new QueryClient();
+    const key = ['inspectionRows', 'p', 'r', { order: 'defect' }];
+    const pages: InfiniteData<InspectionRowPage> = {
+      pages: [
+        { items: [row(1), row(2)], nextCursor: 2 },
+        { items: [row(3)], nextCursor: null },
+      ],
+      pageParams: [undefined, 2],
+    };
+    qc.setQueryData(key, pages);
+    const other = ['inspectionRows', 'p', 'other'];
+    qc.setQueryData(other, pages);
+
+    const decided = row(3, { decision: 'NG', decisionRevision: 1, reviewer: 'x' });
+    patchInspectionRows(qc, 'p', 'r', decided);
+
+    const after = qc.getQueryData<InfiniteData<InspectionRowPage>>(key);
+    expect(after?.pages[1]?.items[0]).toEqual(decided);
+    expect(after?.pages[0]).toBe(pages.pages[0]);
+    expect(qc.getQueryState(key)?.isInvalidated).toBe(false);
+    // 다른 검사의 목록은 그대로다
+    expect(qc.getQueryData(other)).toBe(pages);
+  });
+
+  it('늦은 응답으로 다른 창에서 정정한 판정이나 되돌린 기록을 덮지 않는다', () => {
+    const qc = new QueryClient();
+    const key = ['inspectionRows', 'p', 'r'];
+    const items = [
+      row(3, { decision: 'NG', decisionRevision: 3 }),
+      row(4, { decisionRevision: 2 }),
+    ];
+    qc.setQueryData<InspectionRowPage>(key, { items, nextCursor: null });
+    for (const id of [3, 4])
+      patchInspectionRows(qc, 'p', 'r', row(id, { decision: 'OK', decisionRevision: 1 }));
+    expect(qc.getQueryData<InspectionRowPage>(key)?.items).toEqual(items);
+  });
+
+  it('같은 쪽에서 두 사진이 바뀌면 최신 기록만 한꺼번에 반영합니다', () => {
+    const qc = new QueryClient();
+    const key = ['inspectionRows', 'p', 'r', 'claimed', 3];
+    qc.setQueryData<InspectionRowPage>(key, { items: [row(3), row(4), row(5)], nextCursor: null });
+    const updated = row(3, { decision: 'NG', decisionRevision: 2 });
+    const undone = row(4, { decisionRevision: 3 });
+    patchInspectionRows(qc, 'p', 'r', [
+      updated,
+      undone,
+      row(4, { decision: 'OK', decisionRevision: 2 }),
+    ]);
+    expect(qc.getQueryData<InspectionRowPage>(key)?.items).toEqual([updated, undone, row(5)]);
+  });
+
+  it('이어 읽기가 늦게 도착해도 이미 확정하거나 되돌린 사진을 예전 순서에 놓지 않는다', () => {
+    const key = ['inspectionRows', 'p', 'r'];
+    const qc = new QueryClient({
+      defaultOptions: { queries: { structuralSharing: shareInspectionRows } },
+    });
+    const first = {
+      items: [row(1), row(2, { decision: 'NG', decisionRevision: 1 }), row(3), row(4)],
+      nextCursor: 4,
+    };
+    qc.setQueryData(key, { pages: [first], pageParams: [0] });
+    const decided = row(1, { decision: 'OK', decisionRevision: 1 });
+    const restored = row(2, { decisionRevision: 2 });
+    patchInspectionRows(qc, 'p', 'r', decided);
+    patchInspectionRows(qc, 'p', 'r', restored);
+    const next = { items: [row(5)], nextCursor: null };
+    const newer = row(3, { decision: 'NG', decisionRevision: 1 });
+    const late = {
+      pages: [{ ...first, items: [newer, first.items[1], first.items[0]] }, next],
+      pageParams: [0, 4],
+    };
+    qc.setQueryData(key, late);
+    expect(qc.getQueryData(key)).toEqual({
+      pages: [{ items: [newer, restored, decided], nextCursor: 4 }, next],
+      pageParams: [0, 4],
+    });
+    expect(late.pages[0]?.items[2]?.decision).toBeNull();
+  });
+
+  it('목록에 없는 번호면 캐시를 바꾸지 않는다', () => {
+    const qc = new QueryClient();
+    const key = ['inspectionRows', 'p', 'r'];
+    const pages: InfiniteData<InspectionRowPage> = {
+      pages: [{ items: [row(1)], nextCursor: null }],
+      pageParams: [undefined],
+    };
+    qc.setQueryData(key, pages);
+    patchInspectionRows(qc, 'p', 'r', row(9, { decision: 'OK' }));
+    expect(qc.getQueryData(key)).toBe(pages);
+  });
+
+  it('한 쪽만 읽은 목록(맡은 사진 한 장)도 같은 번호를 바꾸고, 오류 없이 지나간다', () => {
+    const qc = new QueryClient();
+    const key = ['inspectionRows', 'p', 'r', 'claimed', 3];
+    qc.setQueryData<InspectionRowPage>(key, { items: [row(3)], nextCursor: null });
+    const decided = row(3, { decision: 'NG', decisionRevision: 1 });
+    expect(() => patchInspectionRows(qc, 'p', 'r', decided)).not.toThrow();
+    expect(qc.getQueryData<InspectionRowPage>(key)?.items[0]).toEqual(decided);
+  });
+});

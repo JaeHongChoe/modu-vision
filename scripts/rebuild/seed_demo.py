@@ -20,7 +20,7 @@ NAMES = {
     "pooled": ("VisA 12종 양품·불량 분류", "classification"),
     "anomaly": ("전자기판 양품 기준 이상 영역", "anomaly"),
     "boxes": ("부품 불량 위치 검출", "detection"),
-    "polygons": ("세라믹 결함 영역 분할", "segmentation"),
+    "polygons": ("세라믹 불량 영역 분할", "segmentation"),
     "unfinished": ("캐슈너트 이름표 확인 연습", "classification"),
 }
 
@@ -275,6 +275,9 @@ def seed(args, api, key):
         config.update(variant="goodbad", normalLabel="OK")
     project = api.call("POST", "/api/v2/projects", json=config)
     base = "/api/v2/projects/" + project["id"]
+    if key == "anomaly":
+        api.call("PUT", base + "/review/field-settings",
+                 json=dict(fieldAuditPercent=5, goodOnlyStartingMode="hold_until_verified"))
     upload(api, base, key, train, root)
     if key == "unfinished":
         photos = api.call("GET", base + "/photos")["items"]

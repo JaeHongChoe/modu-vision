@@ -1,0 +1,177 @@
+import { settings } from '../messages.access';
+import { assistantLocal } from '../messages.assistantLocal';
+import { evidence } from '../messages.evidence';
+import { drift } from '../messages.field';
+import type { ApprovalItem } from './timeline';
+
+const M = assistantLocal.settingsChange;
+const F = evidence.settings;
+const percent = new Intl.NumberFormat('ko-KR', { style: 'percent', maximumSignificantDigits: 17 });
+
+type Values = Record<string, unknown>;
+const record = (value: unknown): value is Values =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+const sameKeys = (value: Values, keys: readonly string[]) =>
+  keys.length === Object.keys(value).length && keys.every((k) => Object.hasOwn(value, k));
+const int = (value: unknown, min: number, max: number): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && min <= value && value <= max;
+const mode = (value: unknown): value is keyof typeof F.mode =>
+  value === 'pass_while_unverified' || value === 'hold_until_verified';
+const retention = (value: unknown): value is number | null => value === null || int(value, 0, 1000);
+const amount = (value: number | null) => (value === null ? M.retainAll : M.count(value));
+const thresholdKeys = ['reviewRate', 'passToFailRate', 'inputRelativeChange'] as const;
+const threshold = (value: unknown, key: string): value is number =>
+  typeof value === 'number' &&
+  Number.isFinite(value) &&
+  value >= 0 &&
+  (key === 'inputRelativeChange' || value <= 1);
+
+function fieldChange(
+  a: Values,
+  b: Values,
+  second: unknown,
+  scope: ApprovalItem['target']['sampleScope'],
+): string[] | null {
+  const keys = ['fieldPendingHours', 'fieldAuditPercent', 'goodOnlyStartingMode'];
+  const { fieldPendingHours: h1, fieldAuditPercent: p1, goodOnlyStartingMode: m1 } = a;
+  const { fieldPendingHours: h2, fieldAuditPercent: p2, goodOnlyStartingMode: m2 } = b;
+  if (
+    !int(second, 0, 100) ||
+    !sameKeys(a, keys) ||
+    !int(h1, 1, 168) ||
+    !int(h2, 1, 168) ||
+    !int(p1, 1, 100) ||
+    !int(p2, 1, 100) ||
+    !mode(m1) ||
+    !mode(m2)
+  )
+    return null;
+  if (scope !== 'anomaly' && scope !== 'inspection' && scope !== 'sorting' && scope !== 'stored')
+    return null;
+  const lines = [
+    `${F.fieldName.audit} · ${p1}% → ${p2}%`,
+    `${F.fieldName.hours} · ${h1}${F.hoursUnit} → ${h2}${F.hoursUnit}`,
+    `${F.fieldName.mode} · ${F.mode[m1].label} → ${F.mode[m2].label}`,
+  ];
+  lines.push(
+    `${settings.second.summary} ${second}%. ${M.actual(Math.max(second, p1), Math.max(second, p2))}`,
+  );
+  if (scope === 'stored') return [...lines, F.storedSampling];
+  if (scope === 'sorting') lines.push(F.savedSampling);
+  if (scope !== 'anomaly') lines.push(F.modelSampling);
+  else if (m2 === 'pass_while_unverified') lines.push(F.mode.pass_while_unverified.cost());
+  else if (m1 !== m2) lines.push(M.hold);
+  if (p2 < p1) lines.push(M.fieldRisk);
+  if (h2 > h1) lines.push(M.deadline);
+  return lines;
+}
+
+/** 도우미에서 방금 저장한 값을 변화 감지의 반올림한 요약과 구별한다. */
+export function savedThresholds(result: Values): string[] {
+  const lines: string[] = [M.driftSaved];
+  for (const key of thresholdKeys) {
+    const after = result[key];
+    if (!threshold(after, key)) return [M.readFresh];
+    lines.push(`${drift.settings.fields[key]} · ${percent.format(after)}`);
+  }
+  return [...lines, M.readFresh];
+}
+
+function driftChange(a: Values, req: Values, b: Values, reset: unknown): string[] | null {
+  if (
+    !sameKeys(a, [...thresholdKeys, 'revision']) ||
+    !Array.isArray(reset) ||
+    reset.length !== 0 ||
+    !int(a.revision, 0, Number.MAX_SAFE_INTEGER) ||
+    req.revision !== a.revision ||
+    !thresholdKeys.some((key) => Object.hasOwn(req, key))
+  )
+    return null;
+  const lines = [];
+  let wider = false;
+  let changed = false;
+  for (const key of thresholdKeys) {
+    const before = a[key];
+    const after = b[key];
+    const requested = Object.hasOwn(req, key);
+    if (
+      !threshold(before, key) ||
+      !threshold(after, key) ||
+      after !== (requested ? req[key] : before)
+    )
+      return null;
+    if (after > before) wider = true;
+    if (after !== before) changed = true;
+    lines.push(
+      `${drift.settings.fields[key]} · ${percent.format(before)} → ${percent.format(after)}${requested ? '' : ' (' + M.unchanged + ')'}`,
+    );
+  }
+  if (!Number.isSafeInteger(b.revision) || b.revision !== a.revision + Number(changed)) return null;
+  lines.push(drift.settings.lead);
+  if (wider) lines.push(M.driftRisk);
+  return lines;
+}
+
+/** 요청에서 생략한 항목은 현재 값 그대로 남는지까지 확인한다. */
+export function settingsChange({ tool, target }: ApprovalItem): string[] | null {
+  const {
+    previousSettings: a,
+    requestedSettings: req,
+    nextSettings: b,
+    expectedSettings: expected,
+    defaultedThresholds: reset,
+  } = target;
+  if (
+    !record(a) ||
+    !record(req) ||
+    !record(b) ||
+    !sameKeys(b, Object.keys(a)) ||
+    Object.keys(req).some((k) => !Object.hasOwn(a, k))
+  )
+    return null;
+  if (tool === 'drift_thresholds')
+    return expected === undefined ? driftChange(a, req, b, reset) : null;
+  if (
+    Object.keys(a).some((k) =>
+      Object.hasOwn(req, k)
+        ? req[k] !== b[k]
+        : tool !== 'field_settings' || k !== 'fieldPendingHours' || b[k] !== a[k],
+    ) ||
+    (expected !== undefined &&
+      (tool !== 'field_settings' ||
+        !record(expected) ||
+        !sameKeys(expected, Object.keys(a)) ||
+        Object.keys(a).some((k) => a[k] !== expected[k]))) ||
+    reset !== undefined
+  )
+    return null;
+  switch (tool) {
+    case 'field_settings':
+      return fieldChange(a, b, target.otherSamplePercent, target.sampleScope);
+    case 'review_settings': {
+      const before = a.secondCheckPercent;
+      const after = b.secondCheckPercent;
+      if (!sameKeys(a, ['secondCheckPercent']) || !int(before, 0, 100) || !int(after, 0, 100))
+        return null;
+      const S = settings.second;
+      const audit = target.otherSamplePercent;
+      if (!int(audit, 1, 100)) return null;
+      return [
+        `${S.percent} · ${before === after ? S.now(before) + ' · ' + M.same : M.secondChange(before, after)}`,
+        `${F.fieldName.audit} ${audit}%. ${M.actual(Math.max(audit, before), Math.max(audit, after))}`,
+      ];
+    }
+    case 'set_retention': {
+      const before = a.keepRecentModels;
+      const after = b.keepRecentModels;
+      if (!sameKeys(a, ['keepRecentModels']) || !retention(before) || !retention(after))
+        return null;
+      const line = `${M.retention} · ${amount(before)} → ${amount(after)}`;
+      return after === null
+        ? [line, M.stopCleanup]
+        : [line, after === 0 ? M.removeAll : M.removeOlder, M.protected];
+    }
+    default:
+      return null;
+  }
+}

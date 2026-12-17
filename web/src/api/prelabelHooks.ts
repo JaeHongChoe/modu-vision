@@ -90,11 +90,19 @@ export function usePhotoPrelabel(projectId: string, photoId: string | undefined,
   });
 }
 
-export function useReviewPrelabel(projectId: string, photoId: string) {
+interface ReviewRequest {
+  projectId: string;
+  photoId: string;
+  jobId: string;
+  input: ReviewInput;
+}
+
+export function useReviewPrelabel() {
   const api = usePrelabelApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ jobId, input }: { jobId: string; input: ReviewInput }) => {
+    // 응답을 기다리다 사진을 넘겨도 요청한 사진의 기록만 갱신한다.
+    mutationFn: async ({ projectId, photoId, jobId, input }: ReviewRequest) => {
       try {
         return await api.reviewPrelabel(projectId, photoId, jobId, input);
       } catch (e) {
@@ -109,8 +117,12 @@ export function useReviewPrelabel(projectId: string, photoId: string) {
         throw e;
       }
     },
-    onSuccess: (view: PhotoPrelabel) => {
+    onSuccess: (view: PhotoPrelabel, { projectId, photoId, input }) => {
+      if (view.photo.id !== photoId) return;
       qc.setQueryData(prelabelKeys.photo(projectId, photoId), view);
+      if (input.action === 'shown') return;
+      if (input.action === 'confirm')
+        void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
       // 채택한 박스는 사람의 이름표가 된다. 그 사진의 박스·리비전은 응답으로 바로 바꾸고(편집기가 다음 저장에 새
       // 리비전을 쓴다), 박스 수·준비 상태는 목록을 다시 읽어 맞춘다.
       qc.setQueryData<Dataset>(keys.dataset(projectId), (d) =>

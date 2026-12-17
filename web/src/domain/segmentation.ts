@@ -10,6 +10,24 @@ import type {
   SegmentationVerdict,
 } from '../api/segmentation';
 
+/** 영역이 없을 때도 판정에 쓰는 점수는 0이다. 이전 결과에 표시 개수도 없으면 알 수 없다. */
+export function hasDetectedRegion(photo: SegmentationPhoto): boolean | null {
+  const counts = Object.values(photo.perClass);
+  if (
+    photo.score > 0 ||
+    photo.foundRegions?.length ||
+    photo.falseRegions.length ||
+    counts.some((c) => c.found > 0 || c.false > 0)
+  )
+    return true;
+  if (
+    photo.foundRegions?.length === 0 ||
+    (counts.length > 0 && counts.every((c) => c.found === 0 && c.false === 0))
+  )
+    return false;
+  return null;
+}
+
 /** 재검이 시작되는 확률 */
 export const reviewFloor = (threshold: number): number =>
   Math.min(threshold, Math.max(0.3, threshold - 0.2));
@@ -55,6 +73,38 @@ export interface IndependentCounts {
   reviewGood: number;
 }
 
+/** 검증용 양품만 있는 경우 과검출은 측정할 수 있습니다. 시험 사진이나 확인하지 못한 판정은 섞지 않습니다. */
+export function validationGoodOnly(
+  facts: Pick<
+    SegmentationResults,
+    'photos' | 'evaluationFacts' | 'validationRecall' | 'passEvidence'
+  >,
+) {
+  if (
+    facts.passEvidence.defectiveValidationPhotos !== 0 ||
+    facts.validationRecall?.photo?.total ||
+    facts.evaluationFacts?.defects ||
+    !facts.photos.length
+  )
+    return null;
+  let rejected = 0;
+  let review = 0;
+  for (const p of facts.photos) {
+    if (
+      p.split !== 'val' ||
+      p.defective !== false ||
+      !Number.isFinite(p.score) ||
+      p.score < 0 ||
+      p.score > 1
+    )
+      return null;
+    if (p.verdict === 'NG') rejected++;
+    else if (p.verdict === 'REVIEW') review++;
+    else if (p.verdict !== 'OK') return null;
+  }
+  return { good: facts.photos.length, rejected, review };
+}
+
 /** 독립 시험(split=test) 사진의 판정 집계. 검증 사진은 기준을 고르는 데 쓰였으므로 세지 않는다. */
 export function independentCounts(photos: readonly SegmentationPhoto[]): IndependentCounts {
   const c: IndependentCounts = {
@@ -88,6 +138,24 @@ export function independentCounts(photos: readonly SegmentationPhoto[]): Indepen
     }
   }
   return c;
+}
+
+/** 막대를 움직였을 때의 합격 후보와 과검출 수. 시험과 검증을 한 분모에 섞지 않는다. */
+export function segmentationPreview(photos: readonly SegmentationPhoto[], threshold: number) {
+  const split = photos.some((p) => p.split === 'test') ? ('test' as const) : ('val' as const);
+  const counts = { split, defects: 0, missedDefects: 0, good: 0, flaggedGood: 0 };
+  for (const p of photos) {
+    if (p.split !== split) continue;
+    const verdict = rawVerdict(p.score, threshold);
+    if (p.defective) {
+      counts.defects++;
+      if (verdict === 'OK') counts.missedDefects++;
+    } else {
+      counts.good++;
+      if (verdict === 'NG') counts.flaggedGood++;
+    }
+  }
+  return counts;
 }
 
 export type SegmentationGroupKind =

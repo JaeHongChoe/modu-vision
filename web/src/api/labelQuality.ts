@@ -1,0 +1,126 @@
+import type {
+  AgreementBox,
+  AgreementRegion,
+  DefectBookView,
+  DefectClassEntry,
+  DefectReferenceView,
+  LabelAgreementView,
+  LabelCheckView,
+  LabelClassAgreement,
+  LabelQualityView,
+  LabellerStat,
+  PhotoSearchPage,
+  SecondLabelInput,
+} from './generated';
+import type { Http } from './http/client';
+import { photoFromServer } from './http/mapping';
+import type { ServerPhoto } from './http/serverTypes';
+import type { Photo } from './types';
+
+export type {
+  AgreementBox,
+  AgreementRegion,
+  DefectBookView,
+  DefectClassEntry,
+  DefectReferenceView,
+  LabelAgreementView,
+  LabelCheckView,
+  LabelClassAgreement,
+  LabelQualityView,
+  LabellerStat,
+  SecondLabelInput,
+};
+
+/** 반려 사유 코드 (서버 label_quality.Reason과 같다) */
+export const REJECT_REASONS = [
+  'missed_defect',
+  'extra_label',
+  'wrong_class',
+  'inaccurate_region',
+  'definition_mismatch',
+  'unclear_photo',
+  'other',
+] as const;
+export type RejectReason = (typeof REJECT_REASONS)[number];
+export type ReferenceKind = DefectReferenceView['kind'];
+
+/**
+ * 라벨 품질: 두 번째 확인의 독립 라벨과 종류별 일치 점수, 라벨러별 작업량, 불량 정의서.
+ * 서버가 제공할 때만 Api.labelQuality가 있다.
+ */
+export interface LabelQualityApi {
+  /** 맡은 두 번째 확인 항목. 독립 라벨을 내기 전에는 먼저 라벨을 주지 않는다. */
+  check(projectId: string, item: string): Promise<LabelCheckView>;
+  submit(projectId: string, input: SecondLabelInput): Promise<LabelCheckView>;
+  stats(projectId: string, days: number): Promise<LabelQualityView>;
+  setThreshold(projectId: string, agreementThreshold: number): Promise<unknown>;
+  book(projectId: string): Promise<DefectBookView>;
+  referencePage(
+    projectId: string,
+    name: string,
+    cursor: string | null,
+    limit: number,
+    signal: AbortSignal,
+    tag?: string,
+  ): Promise<{ photos: Photo[]; matched: number; nextCursor: string | null }>;
+  editClass(
+    projectId: string,
+    cls: string,
+    text: { definition: string; criteria: string; expectedVersion: number },
+  ): Promise<DefectBookView>;
+  addReference(
+    projectId: string,
+    cls: string,
+    ref: { photoId: string; kind: ReferenceKind; caption: string },
+  ): Promise<DefectBookView>;
+  removeReference(projectId: string, refId: string): Promise<DefectBookView>;
+  removeClass(projectId: string, cls: string): Promise<DefectBookView>;
+}
+
+export function labelQualityHttp(http: Http): LabelQualityApi {
+  const base = (id: string) => '/projects/' + encodeURIComponent(id);
+  const put = <T>(path: string, body: unknown) =>
+    http.json<T>(path, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  return {
+    check: (id, item) =>
+      http.get(base(id) + '/review/label-check?item=' + encodeURIComponent(item)),
+    submit: (id, input) => http.post(base(id) + '/review/label-check', input),
+    stats: (id, days) => http.get(base(id) + '/label-quality?days=' + days),
+    setThreshold: (id, agreementThreshold) =>
+      put(base(id) + '/label-quality/settings', { agreementThreshold }),
+    book: (id) => http.get(base(id) + '/defect-book'),
+    async referencePage(id, name, cursor, limit, signal, tag) {
+      const page = await http.json<PhotoSearchPage>(base(id) + '/photo-search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filter: { ...(name ? { q: name } : {}), ...(tag ? { tags: [tag] } : {}) },
+          cursor,
+          limit,
+          withIds: false,
+        }),
+        signal,
+      });
+      return {
+        photos: page.items.map((raw) => {
+          const photo = raw as unknown as ServerPhoto;
+          return photoFromServer(photo, photo.thumbnailUrl);
+        }),
+        matched: page.matched,
+        nextCursor: page.nextCursor ?? null,
+      };
+    },
+    editClass: (id, cls, text) =>
+      put(base(id) + '/defect-book/classes/' + encodeURIComponent(cls), text),
+    addReference: (id, cls, ref) =>
+      http.post(base(id) + '/defect-book/classes/' + encodeURIComponent(cls) + '/references', ref),
+    removeReference: (id, refId) =>
+      http.delete(base(id) + '/defect-book/references/' + encodeURIComponent(refId)),
+    removeClass: (id, cls) =>
+      http.delete(base(id) + '/defect-book/classes/' + encodeURIComponent(cls)),
+  };
+}

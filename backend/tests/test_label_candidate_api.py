@@ -79,7 +79,7 @@ def test_a_phrase_draft_is_labelled_with_the_class_it_names_else_the_chosen_clas
 def test_a_batch_with_a_korean_phrase_the_model_cannot_read_is_refused_before_it_starts(workspace):
     client,project,source=workspace
     refused=client.post('/api/label-candidates/batches',json={'backend':'grounding_dino','image_paths':[str(source/'target.png')],'prompt':'scratch, 작은 긁힘','label':'Scratch'})
-    assert refused.status_code==422 and "'작은 긁힘'을(를) 영어로 적으세요" in refused.json()['detail']
+    assert refused.status_code==422 and "'작은 긁힘'을 영어로 적으세요" in refused.json()['detail']
     assert client.get('/api/label-candidates/batches').json()['batches']==[]
 
 

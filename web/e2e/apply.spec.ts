@@ -12,8 +12,8 @@ async function stepTo(page: Page, heading: Locator, no: string) {
 
 async function segmentationProject(page: Page) {
   await page.goto('/?fake=fast');
-  await page.getByRole('radio', { name: /^결함 영역 분할/ }).check({ force: true });
-  await page.locator('#main').getByRole('button', { name: '시작', exact: true }).click();
+  await page.getByRole('radio', { name: /^불량 영역 분할/ }).check({ force: true });
+  await page.locator('#main').getByRole('button', { name: '프로젝트 만들기', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
   await expect(
     page.getByRole('heading', { name: '사진 폴더를 여기에 끌어다 놓으십시오' }),
@@ -105,11 +105,13 @@ test('마스크 편집: 칠하고, 되돌리고, 다각형·사각형·지우개
   await page.keyboard.press('Space');
   await expect(page.getByText(/저장 전 5획/)).toBeVisible();
 
-  // 확대·맞춤
+  // 확대·맞춤 (공용 사진 보기: 배율은 원본 픽셀 기준)
+  const zoom = page.locator('.zs-zoom');
+  const fitted = await zoom.innerText();
   await page.getByRole('button', { name: '확대' }).click();
-  await expect(page.getByText('125%')).toBeVisible();
+  await expect(zoom).not.toHaveText(fitted);
   await page.getByRole('button', { name: '맞춤' }).click();
-  await expect(page.getByText('100%')).toBeVisible();
+  await expect(zoom).toHaveText(fitted);
 
   // 저장
   await page.keyboard.press('Control+s');
@@ -124,7 +126,9 @@ test('불량 없음으로 저장하고, 저장하지 않은 변경은 사진을 
   await page.getByRole('button', { name: /IMG_012/ }).click();
   await ready(page);
   await page.getByRole('button', { name: '불량 없음으로 저장' }).click();
-  await expect(page.getByText('불량 없는 사진으로 확인했습니다.')).toBeVisible();
+  await expect(
+    page.getByText('12번 사진을 불량 없음으로 표시했습니다.', { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText('확인한 사진 11 / 14장')).toBeVisible();
 
   await page.getByRole('button', { name: /IMG_014/ }).click();
@@ -137,6 +141,9 @@ test('불량 없음으로 저장하고, 저장하지 않은 변경은 사진을 
   await page.keyboard.press('PageUp');
   await expect(page.getByText('저장했습니다.')).toBeVisible();
   await expect(page.getByText('확인한 사진 12 / 14장')).toBeVisible();
+  await page.getByRole('button', { name: /다음: 학습/ }).click();
+  await expect(page).toHaveURL(/\/train$/);
+  await expect(page.locator('.toast')).toHaveCount(0, { timeout: 800 });
 });
 
 test('결과: 놓친 불량이 먼저이고 자동 합격 보류를 알리며, 정답 마스크와 놓친 영역을 겹쳐 보고 기준을 바꾼다', async ({
@@ -147,9 +154,21 @@ test('결과: 놓친 불량이 먼저이고 자동 합격 보류를 알리며, �
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await page.waitForURL(/\/result$/, { timeout: 20_000 });
   await expect(page.getByRole('heading', { level: 1 })).toContainText('시험 불량');
-  await expect(page.getByText('자동 합격 보류 중')).toBeVisible();
+  await expect(
+    page.getByRole('status').filter({ hasText: '모델 학습이 완료되었습니다.' }),
+  ).toHaveCount(1);
+  await expect(page.locator('.toast')).toHaveCount(0, { timeout: 800 });
+  await expect(page.getByText('자동 합격 보류 중', { exact: true })).toBeVisible();
   await expect(
     page.getByText(/따로 둔 시험의 불량 중 판정 기준으로는 합격인 사진이 있습니다/),
+  ).toBeVisible();
+  await page.locator('summary', { hasText: '종류별 표, 사진별 판정과 판정 기준' }).click();
+  await expect(
+    page.getByRole('heading', {
+      level: 2,
+      name: '평가 사진 8장 (시험 6장 · 검증 2장)',
+      exact: true,
+    }),
   ).toBeVisible();
   // 묶음 순서: 놓친 불량 → 재검 → 과검출
   const titles = await page.locator('.wrong-group h3').allInnerTexts();
@@ -169,9 +188,22 @@ test('결과: 놓친 불량이 먼저이고 자동 합격 보류를 알리며, �
 
   // 기준: 막대를 옮기면 미리 보기 문장이 바뀌고, 저장하면 알린다
   const slider = page.getByRole('slider', { name: '불합격 기준 (영역 확률)' });
+  await expect(page.getByText(/놓친 불량, 재검, 과검출 순서로/)).toBeVisible();
+  const criteria = page.locator('.threshold-card');
+  await slider.fill('30');
+  await expect(criteria).toContainText('30% 이상은 불합격, 30% 미만은 합격 후보입니다.');
+  await expect(criteria).not.toContainText('30% 이상은 재검');
   await slider.fill('90');
+  await expect(criteria).toContainText('70% 이상 90% 미만은 재검, 70% 미만은 합격 후보입니다.');
+  await expect(criteria).toContainText('시험 검사이면 합격 후보도 재검합니다.');
   await expect(page.getByText(/이 기준을 시험 사진에 적용하면/)).toBeVisible();
   await page.getByRole('button', { name: '기준 저장' }).click();
+  const change = page.getByRole('alertdialog', { name: '불합격 기준을 변경하시겠습니까?' });
+  await expect(change).toContainText('합격 후보 범위가 넓어져 불량을 놓칠 수 있습니다.');
+  await change.getByRole('button', { name: '취소' }).click();
+  await expect(change).toBeHidden();
+  await page.getByRole('button', { name: '기준 저장' }).click();
+  await change.getByRole('button', { name: '변경한 기준 저장' }).click();
   await expect(page.getByText('판정 기준을 저장했습니다.')).toBeVisible();
 
   // 새 사진 판정: 모델이 찾은 영역
@@ -187,19 +219,48 @@ test('결과: 놓친 불량이 먼저이고 자동 합격 보류를 알리며, �
   });
   await expect(page.locator('#testres .vbadge')).toBeVisible();
   await expect(page.locator('#testres')).toContainText('모델이 찾은 영역');
+  const single = page.locator('#testres').getByRole('button', { name: /크게 보기$/ });
+  await single.press('Enter');
+  await expect(dialog.locator('.lb-help')).toHaveText('Esc 닫기 · ? 모든 단축키');
+  await expect(dialog.locator('.lb-nav, .lb-pos')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: '100%' })).toBeVisible();
+  await page.keyboard.press('?');
+  const sheet = page.getByRole('dialog', { name: '단축키' });
+  await expect(sheet).toContainText('화면에 맞춤');
+  await expect(sheet).not.toContainText(/이전·다음 사진|처음·마지막 사진/);
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(dialog.locator(':focus')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(single).toBeFocused();
 
-  // 현장 적용: 분할 모델도 폴더 검사와 모델 패키지가 있다 (서버가 분할 좌표 모듈을 담은 패키지를 만든다)
-  await expect(page.getByRole('button', { name: '폴더 검사 시작' })).toBeVisible();
+  // 현장 적용: 이 장면의 모델은 검증 영역을 찾지 못해 제목이 검사하지 말라고 한다.
+  // 그래서 폴더 검사는 두지 않고 다음 할 일 한 문장만 둔다. 모델 패키지는 운영 → 모델에 있다
+  // (서버가 분할 좌표 모듈을 담은 패키지를 만든다).
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('하나도 찾지 못했습니다');
+  const use = page.locator('.usebar');
+  await expect(use.getByRole('status').first()).toContainText('이 모델로 검사하지 마십시오');
+  await expect(page.getByRole('button', { name: '폴더 검사 시작' })).toHaveCount(0);
+  await use.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
   await page.locator('details.other-actions > summary').click();
-  await expect(page.getByRole('button', { name: '모델 패키지' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '모델 패키지' })).toHaveCount(0);
   await expect(page.getByText(/패키지 내보내기는 아직 제공하지 않습니다/)).toHaveCount(0);
+  await page
+    .getByRole('navigation', { name: '진행 단계' })
+    .getByRole('button', { name: '운영', exact: true })
+    .click();
+  await page
+    .getByRole('navigation', { name: '운영 묶음' })
+    .getByRole('link', { name: '모델', exact: true })
+    .click();
+  await expect(page.getByRole('link', { name: '모델 패키지' })).toBeVisible();
 });
 
 test.describe('폴더 검사', () => {
   test('시작 → 끝난 뒤에도 재검이 남으면 끝났다고 하지 않고 → 재검을 한 장씩 확정하면 끝난다', async ({
     page,
   }) => {
-    await page.goto('/p/recent-screw/result/inspect?fake=fast&record=auto-pass-open');
+    await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=auto-pass-open');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('폴더 검사');
     // 판정 기준을 고르는 막대는 이 화면에 없다
     await expect(page.getByRole('slider')).toHaveCount(0);
@@ -207,7 +268,7 @@ test.describe('폴더 검사', () => {
     await expect(page.getByLabel('서버에 등록된 입력 폴더')).toHaveValue('2라인 입고');
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
-    await expect(page).toHaveURL(/\/result\/inspect\/[^/]+$/);
+    await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(
       '검사를 마쳤지만 확인할 사진이 남아 있습니다',
       { timeout: 15_000 },
@@ -223,11 +284,15 @@ test.describe('폴더 검사', () => {
     // 이 검사가 쓴 판정 기준: 서버가 접수 때 기록한 값과 출처·시각 (확인할 사진이 남아 있어 접혀 있다)
     await page.locator('details.run-fold > summary').first().click();
     await expect(page.getByRole('heading', { name: '이 검사가 쓴 판정 기준' })).toBeVisible();
-    await expect(page.getByText(/접수한 시점에 고정된 기준입니다/)).toBeVisible();
+    await expect(page.getByText(/각 사진의 자동 합격 여부는 판정 시점의 운영 모델/)).toBeVisible();
     await expect(page.getByText(/합격으로 예측한 사진: 확신도 60% 미만이면 재검/)).toBeVisible();
     // 판정으로 거르기
     await page.getByRole('radio', { name: /^불합격/ }).check({ force: true });
     await expect(page.locator('table.run-table tbody tr').first()).toContainText('불합격');
+    await page.getByRole('button', { name: '확인 시작', exact: true }).click();
+    await expect(page.locator('.review-remaining')).toHaveText('남은 재검 8장');
+    await expect(page.locator('.review h2')).toContainText('No. 13');
+    await page.keyboard.press('Escape');
     await page.getByRole('radio', { name: /^재검·불합격/ }).check({ force: true });
     // 결과 파일 (보관·보고서·결과 저장 접힘 안)
     await page.locator('details.run-fold > summary').last().click();
@@ -239,6 +304,15 @@ test.describe('폴더 검사', () => {
     // 한 장씩 확인: 첫 사진은 불량 가능성이 가장 높은 재검, 번호가 보인다
     await page.getByRole('button', { name: '확인 시작' }).click();
     const review = page.getByLabel('한 장씩 확인');
+    await expect(review.getByRole('group', { name: '사진 넘기기' })).toContainText('목록 위치');
+    await expect(review.getByLabel('처리 불가 사유')).toBeVisible();
+    await expect(review.locator('.review-side')).not.toContainText('P 합격으로 확정');
+    await page.keyboard.press('?');
+    const shortcuts = page.getByRole('dialog', { name: /단축키/ });
+    await expect(shortcuts).toContainText('이전·다음 사진');
+    await expect(shortcuts).not.toContainText('불합격으로 확정');
+    await page.keyboard.press('Escape');
+    await expect(shortcuts).toBeHidden();
     // 서버 순서(order=defect): 점수가 없는 사진(13번, 처리 실패)이 먼저, 그다음 불량 가능성이 가장 높은 10번
     await expect(review.getByRole('heading')).toContainText('No. 13');
     await stepTo(page, review.getByRole('heading'), 'No. 10');
@@ -247,7 +321,9 @@ test.describe('폴더 검사', () => {
     await expect(review.getByRole('heading')).toContainText('No. 20');
     await page.keyboard.press('ArrowLeft');
     await expect(review.getByRole('heading')).toContainText('No. 10');
-    // 확정은 누른 즉시 서버에 기록된다. 되돌리기도 기록으로 남는다.
+    await expect(review.getByRole('button', { name: '합격으로 확정', exact: true })).toBeEnabled();
+    // 확정은 누른 즉시 서버에 기록된다 (모델이 불량으로 본 사진의 합격은 두 번). 되돌리기도 기록으로 남는다.
+    await page.keyboard.press('p');
     await page.keyboard.press('p');
     await expect(page.getByText('합격으로 확정해 서버에 기록했습니다.')).toBeVisible();
     await page.keyboard.press('z');
@@ -256,27 +332,89 @@ test.describe('폴더 검사', () => {
     ).toBeVisible();
     // 확정을 연달아 누르면 다음 재검으로 넘어가며 하나씩 기록된다 (처리하지 못한 사진은 합격으로 확정할 수 없어 불합격으로 확정한다)
     for (let i = 0; i < 8; i++) {
-      await page.keyboard.press('f');
+      const reason = review.getByLabel('처리 불가 사유');
+      if (await reason.isVisible()) {
+        await reason.fill('파일이 손상되어 다시 받습니다.');
+        await review.getByRole('button', { name: '불합격으로 마감' }).click();
+      } else {
+        await expect(
+          review.getByRole('button', { name: '불합격으로 확정', exact: true }),
+        ).toBeEnabled();
+        await page.keyboard.press('f');
+      }
       await page.waitForTimeout(200);
     }
-    await expect(page.getByText(/(합격|불합격)으로 확정해 기록했습니다\./).first()).toBeVisible({
+    await expect(
+      page.getByText(/(합격|불합격)으로 확정해 서버에 기록했습니다\./).first(),
+    ).toBeVisible({
       timeout: 10_000,
     });
+    await expect(review.locator('.review-done')).toContainText('결과 파일을 내려받거나');
     await page.keyboard.press('Escape');
     // 마지막 확정까지 기록되면 비로소 끝났다고 한다
+    await expect(review).toBeHidden();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('검사를 마쳤습니다', {
       timeout: 15_000,
     });
     await expect(page.getByRole('group', { name: '판정별 사진 수' })).toContainText(
       '재검 대기 0장',
     );
+    await page.getByRole('radio', { name: '재검 0', exact: true }).check();
+    const rows = page.locator('table.run-table tbody tr');
+    await expect(page.getByText('이 판정의 사진이 없습니다.')).toBeVisible();
+    await expect(rows).toHaveCount(0);
+    const original = page.getByRole('checkbox', { name: '자동 판정으로 거르기' });
+    await original.check();
+    await expect(rows).toHaveCount(8);
+    await expect(rows.first()).toContainText('불합격으로 확정');
+    await original.uncheck();
+    const rejected = page.getByRole('radio', { name: /^불합격 / });
+    await rejected.check();
+    const count = Number((await rejected.locator('..').innerText()).replace(/[^0-9]/g, ''));
+    expect(count).toBeGreaterThanOrEqual(8);
+    await expect(rows).toHaveCount(count);
+  });
+
+  test('자동 불합격은 두 번 눌러 합격으로 번복하거나 불합격으로 확정할 수 있다', async ({
+    page,
+  }) => {
+    await page.goto('/p/sample-detection/operate/inspect?fake=fast&record=dense-moderate');
+    await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+    await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+    await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
+    await page.getByRole('radio', { name: /^불합격/ }).check({ force: true });
+    const first = page.locator('table.run-table tbody tr').first();
+    await expect(first).toContainText('자동 불합격');
+    await first.getByRole('button').first().click();
+    const review = page.getByLabel('한 장씩 확인');
+    const pass = review.getByRole('button', { name: '합격으로 확정', exact: true });
+    await pass.click();
+    await expect(review.locator('#decide-armed-note')).toBeVisible();
+    await expect(review.locator('.saved-mark')).toHaveCount(0);
+    await pass.click();
+    // 방금 확정한 사진 번호와 판정이 한 줄로 남고, 되돌리기는 그 줄에 하나만 있다 (같은 내용의 알림은 띄우지 않는다)
+    await expect(review.locator('.review-last')).toContainText(
+      /No\. \d+ · 합격으로 확정해 서버에 기록했습니다\./,
+    );
+    await expect(review.locator('.review-done')).toHaveCount(0);
+    await expect(review.getByRole('button', { name: '확정 되돌리기' })).toHaveCount(1);
+    await expect(page.locator('.toast')).toHaveCount(0);
+    await expect(review.getByText(/되돌리면 원래 자동 판정으로 돌아갑니다/)).toBeVisible();
+    await page.keyboard.press('z');
+    await expect(
+      page.getByText(/확정을 되돌렸습니다.*자동 판정으로 돌아갔으며/).first(),
+    ).toBeVisible();
+    await review.getByRole('button', { name: '목록으로' }).click();
+    await first.getByRole('button').first().click();
+    await review.getByRole('button', { name: '불합격으로 확정', exact: true }).click();
+    await expect(page.getByText('불합격으로 확정해 서버에 기록했습니다.')).toBeVisible();
   });
 
   test('중지: 확인한 뒤 멈추고, 처리하지 못한 사진을 알린다', async ({ page }) => {
-    await page.goto('/p/recent-screw/result/inspect');
+    await page.goto('/p/recent-screw/operate/inspect');
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
-    await expect(page).toHaveURL(/\/result\/inspect\/[^/]+$/);
+    await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
     await page.getByRole('button', { name: '검사 중지' }).click();
     await expect(page.getByRole('alertdialog')).toContainText('검사를 중지하시겠습니까?');
     await page.getByRole('alertdialog').getByRole('button', { name: '중지', exact: true }).click();
@@ -284,12 +422,16 @@ test.describe('폴더 검사', () => {
       timeout: 10_000,
     });
     await expect(page.getByText(/처리하지 못한 사진 \d+장/).first()).toBeVisible();
+    await expect(page.getByText(/판정과 재검 목록에 포함되지 않습니다/)).toBeVisible();
+    await expect(page.getByRole('button', { name: '새 검사 준비' })).toBeEnabled();
+    await expect(page.getByText(/처리하지 못한 사진은 합격으로 세지 않고 재검/)).toHaveCount(0);
     // 기록에 남는다
-    await page.goto('/p/recent-screw/result/inspect');
+    await page.getByRole('button', { name: '새 검사 준비' }).click();
+    await expect(page).toHaveURL(/\/operate\/inspect$/);
   });
 
   test('모델이 없는 프로젝트는 시작할 수 없고 만들기로 안내한다', async ({ page }) => {
-    await page.goto('/p/recent-parts/result/inspect?fake=fast');
+    await page.goto('/p/recent-parts/operate/inspect?fake=fast');
     await expect(page.getByText('학습을 마친 모델이 없습니다', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: '학습으로 이동' })).toBeVisible();
     await expect(page.getByRole('button', { name: '검사 시작', exact: true })).toHaveCount(0);
@@ -297,7 +439,7 @@ test.describe('폴더 검사', () => {
 
   test('태블릿 폭에서 가로로 넘치지 않는다', async ({ page }) => {
     await page.setViewportSize({ width: 820, height: 1100 });
-    await page.goto('/p/recent-screw/result/inspect?fake=fast');
+    await page.goto('/p/recent-screw/operate/inspect?fake=fast');
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1 })).toContainText('검사를 마쳤', {
@@ -314,8 +456,9 @@ test.describe('모델 패키지', () => {
   test('만들고(만드는 중 → 준비됨), 내용·입력 규격·이용 안내를 보고, zip을 내려받는다', async ({
     page,
   }) => {
-    await page.goto('/p/recent-screw/result/package?fake=fast');
+    await page.goto('/p/recent-screw/operate/model/package?fake=fast');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('모델 패키지');
+    await expect(page.getByText(/패키지를 만들 때의 판정 기준/)).toBeVisible();
     await page.getByRole('button', { name: '패키지 만들기' }).click();
     await expect(page.getByText('서버가 패키지를 만드는 중입니다…')).toBeVisible();
     await expect(page.getByRole('heading', { name: '패키지를 만들었습니다' })).toBeVisible();
@@ -325,7 +468,9 @@ test.describe('모델 패키지', () => {
     await expect(files).toContainText('LICENCE.txt');
     await expect(page.getByText('224 × 224 픽셀')).toBeVisible();
     await expect(page.getByText('0: 양품 · 1: 불량')).toBeVisible();
-    await expect(page.getByText('60% (내려받은 순간의 값)')).toBeVisible();
+    await expect(page.getByText('60% (패키지를 만들 때의 값)')).toBeVisible();
+    await expect(page.locator('.package-ready')).toContainText('‘다시 만들기’를 누르십시오.');
+    await expect(page.locator('.package')).not.toContainText('내려받은 순간의 값');
     await expect(page.locator('pre.licence')).toContainText('가중치 이용 안내');
     await expect(page.getByText(/이용 허락을 뜻하지 않습니다/)).toBeVisible();
     const [download] = await Promise.all([
@@ -333,13 +478,17 @@ test.describe('모델 패키지', () => {
       page.getByRole('link', { name: 'zip 내려받기' }).click(),
     ]);
     expect(download.suggestedFilename()).toMatch(/\.zip$/);
-    await expect(page.getByText('내려받았습니다.')).toBeVisible();
+    expect(await download.failure()).toBeNull();
+    await expect(
+      page.getByText('브라우저에 내려받기를 요청했습니다. 저장한 파일을 확인하십시오.'),
+    ).toBeVisible();
+    await expect(page.getByText('내려받았습니다.', { exact: true })).toHaveCount(0);
   });
 
   test('실패하면 서버가 알려 준 이유를 formal 문장으로 보이고 다시 시도할 수 있다', async ({
     page,
   }) => {
-    await page.goto('/p/recent-screw/result/package?fake=fast,package-fail');
+    await page.goto('/p/recent-screw/operate/model/package?fake=fast,package-fail');
     await page.getByRole('button', { name: '패키지 만들기' }).click();
     const alert = page.getByRole('alert');
     await expect(alert).toContainText('패키지를 만들지 못했습니다');
@@ -348,7 +497,7 @@ test.describe('모델 패키지', () => {
   });
 
   test('만드는 도중 취소할 수 있다', async ({ page }) => {
-    await page.goto('/p/recent-screw/result/package');
+    await page.goto('/p/recent-screw/operate/model/package');
     await page.getByRole('button', { name: '패키지 만들기' }).click();
     await page.getByRole('button', { name: '취소' }).click();
     await expect(page.getByText('패키지 만들기를 취소했습니다.')).toBeVisible();
@@ -356,7 +505,18 @@ test.describe('모델 패키지', () => {
   });
 
   test('모델이 없으면 만들 수 없다고 안내한다', async ({ page }) => {
-    await page.goto('/p/recent-parts/result/package?fake=fast');
+    await page.goto('/p/recent-parts/operate/model/package?fake=fast');
     await expect(page.getByText('학습을 마친 모델이 없습니다', { exact: true })).toBeVisible();
+    await expect(page.getByText(/학습을 마친 모델이 없습니다/)).toHaveCount(1);
+    await expect(page.getByRole('button', { name: '학습으로 이동' })).toBeVisible();
+  });
+
+  test('검사자는 패키지에 쓸 모델이 없을 때 학습을 요청할 사람을 확인한다', async ({ page }) => {
+    await page.goto('/p/recent-parts/operate/model/package?fake=fast&role=inspector');
+    await expect(page.getByText(/품질 담당자에게 모델 학습을 요청하십시오/)).toBeVisible();
+    await expect(page.locator('#main')).not.toContainText('운영 모델 지정을 요청하십시오');
+    await expect(page.getByText(/학습을 마친 모델이 없습니다/)).toHaveCount(1);
+    await expect(page.getByText(/학습으로 이동|사진과 이름표로 이동/)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '패키지 만들기' })).toHaveCount(0);
   });
 });

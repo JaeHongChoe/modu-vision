@@ -5,8 +5,8 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=%h/modu-vision
-EnvironmentFile=-%h/.config/modu-team/env
-ExecStart=%h/modu-vision/deploy/run --host 0.0.0.0 --port 8443 --origin https://vision.factory:8443 --cert %h/.local/share/modu-team/tls/server.crt --key %h/.local/share/modu-team/tls/server.key
+EnvironmentFile=%h/.config/modu-team/env
+ExecStart=%h/modu-vision/deploy/run --port 8443 --origin https://localhost:8443 --cert %h/.local/share/modu-team/tls/server.crt --key %h/.local/share/modu-team/tls/server.key
 Restart=on-failure
 RestartSec=5
 KillMode=mixed
@@ -14,6 +14,16 @@ TimeoutStopSec=85
 ExecStopPost=%h/modu-vision/deploy/check-workers
 NoNewPrivileges=yes
 UMask=0077
+ProtectSystem=strict
+# strict makes every path read-only: the data folder is the one place the server writes (install-service renders it)
+ReadWritePaths=%h/.local/share/modu-team
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
 
 [Install]
 WantedBy=default.target

@@ -10,7 +10,13 @@ from zipfile import ZipFile
 import pytest
 
 from backend.assistant.tool_help import ROUTE_NAMES, TOOL_AREA
-from backend.tests.test_api_v2 import folder_drop, imported, png, wait as wait_job
+from backend.tests.test_api_v2 import (
+    folder_drop,
+    imported,
+    installed_optional_task_engines,
+    png,
+    wait as wait_job,
+)
 from backend.tests.test_team_assistant import BASE, session, wait
 
 pytest_plugins = ["backend.tests.test_team_server"]
@@ -136,6 +142,8 @@ def test_build_from_folder_report_misses_and_download_package(product_session, m
         ("model_results", model_scope),
         ("download_model_package", model_scope),
         ("inspection_folders", scope),
+        # 실시간 검사는 운영 모델로만 시작한다: 사유와 함께 지정한다
+        ("activate_model", lambda ctx: dict(model_scope(ctx), body={"reason": "업로드 폴더 모델로 감시 시작"})),
         ("start_watch", lambda ctx: dict(model_scope(ctx), body={
             "folder": result(ctx, "inspection_folders")["input"][0],
         })),
@@ -146,6 +154,7 @@ def test_build_from_folder_report_misses_and_download_package(product_session, m
     project = pending["target"]["project_id"]
     approve(c, rid, "patch_project", project_id=project, normalLabel="OK")
     approve(c, rid, "start_training", project_id=project, speed="fast")
+    approve(c, rid, "activate_model", project_id=project)
     approve(c, rid, "start_watch", folder="camera", quietSeconds=5.0)
     try:
         view = wait(c, rid, "done")
@@ -190,7 +199,7 @@ def test_search_three_and_keep_fewest_misses(product_session):
         best = ranked["selectedModelId"]
         misses = {item["modelId"]: item["missed"] for item in ranked["models"]}
         assert misses[best] == min(misses.values())
-        return dict(project_id=project, model_id=best)
+        return dict(project_id=project, model_id=best, body={"reason": "검증 미검이 가장 적은 후보"})
 
     steps = [
         ("search_models", dict(project_id=project, body=dict(maxRuns=3, candidates=options))),
@@ -206,7 +215,7 @@ def test_search_three_and_keep_fewest_misses(product_session):
     assert c.get(f"{API}/{project}").json()["activeModelId"] == winner
 
 
-def test_ocr_format_folder_review_and_reason(session, monkeypatch, tmp_path):
+def test_ocr_format_folder_review_and_reason(session, monkeypatch, tmp_path, installed_optional_task_engines):
     from backend.engine import ocr_runtime
 
     _, c = session
@@ -369,8 +378,8 @@ def test_role_refusal_and_budget_leave_project_intact(session):
 
     app, c = session
     assert c.put(BASE + "/settings", json={"steps": 1}).is_success
-    c.headers.update(login(c, "member"))
     project = c.post(API, json={"name": "권한·예산 확인"}).json()["id"]
+    c.headers.update(login(c, "member"))
     base = f"{API}/{project}"
     app.state.assistant.provider = FakeProvider(lambda ctx: ("delete_project", {"project_id": project}))
     rid = c.post(BASE + "/runs", json={"project": project, "message": "이 프로젝트를 지워 주십시오."}).json()["id"]
@@ -460,7 +469,8 @@ def test_review_queue_claim_uses_callers_identity(session):
         peer.headers.update(login(peer, "admin"))
         assert peer.get(path + "/review").json()["items"] == []
         assert peer.post(path + "/review/actions", json={"item": item, "action": "claim"}).status_code == 409
-        c.patch(path + "/photos/" + row["photoId"], json={"label": "OK"}).raise_for_status()
+        c.patch(path + "/photos/" + row["photoId"],
+               json={"label": "OK", "revision": row.get("revision", 0)}).raise_for_status()
         assert c.get(path + "/review").json()["items"] == []
         second, = peer.get(path + "/review").json()["items"]
         assert second["kind"] == "second" and second["firstReviewer"] == "member"
@@ -486,7 +496,66 @@ def test_access_approvals_name_affected_user(session):
     view = wait(c, rid, "done")
     assert_calls(view, scripted, steps)
     assert c.get(path + "/access").json()["mode"] == "assigned"
-    assert {"username": "member", "userId": uid, "role": "viewer"} in c.get(path + "/access").json()["users"]
+    assert {"username": "member", "userId": uid, "role": "viewer", "usesDefault": False} in c.get(path + "/access").json()["users"]
+
+
+@pytest.mark.parametrize("change", ["rotate", "queued", "disabled", "after_review"])
+def test_assistant_webhook_confirmation_requires_the_same_signature_and_queue(session, monkeypatch, change):
+    from backend.api.v2 import decision_records
+
+    app, client = session
+    monkeypatch.setattr(decision_records.webhook_transport, "destination", lambda _: None)
+    pid = client.post(API, json={"name": "통보 설정 확인"}).json()["id"]
+    path = f"{API}/{pid}/decision-webhook"
+    old = {"url": "https://localhost/first"}
+    key = client.put(path, json=old).json()["secret"]
+    steps = [("configure", {"project_id": pid, "body": {"url": "https://localhost/second"}})]
+    rid, scripted = start_journey(session, "통보 주소를 바꾸십시오.", steps, project=pid)
+    event = wait(client, rid, "approval")["events"][-1]
+    assert event["tool"] == "configure" and event["target"]["pendingCount"] == 0
+    if change == "queued":
+        client.post(path + "/test").raise_for_status()
+    elif change == "after_review":
+        # Change the queue after the second GET but before configure obtains its write lock.
+        directory = next(Path(app.state.core.state.project_dir).glob(f"*-{pid}")) / "v2"
+
+        def destination(_):
+            with decision_records.connection(directory) as db:
+                db.execute("insert into mes.outbox(body) values(?)", (json.dumps({"type": "test"}),))
+
+        monkeypatch.setattr(decision_records.webhook_transport, "destination", destination)
+    elif change == "disabled":
+        client.put(path, json={"url": None}).raise_for_status()
+    else:
+        assert client.put(path, json=old).json()["secret"] != key
+    respond(client, rid, "approval", event, approve=True)
+    view = wait(client, rid, "failed")
+    assert view["events"][-1]["status"] == 412
+    assert view["events"][-1]["reason"] == "webhook_changed"
+    assert "전송 대기" in view["events"][-1]["text"]
+    assert key not in json.dumps(view) and scripted.calls == ["configure"]
+    current = client.get(path).json()
+    assert current["url"] == (None if change == "disabled" else old["url"])
+    assert current["pendingCount"] == int(change in ("queued", "after_review"))
+
+
+@pytest.mark.parametrize("url, reason", [
+    ("https://localhost/quality", "webhook_missing"),
+    (None, "webhook_disabled"),
+    ("http://localhost/quality", "webhook_invalid"),
+    ("https://private@localhost/quality", "webhook_invalid"),
+    ("quality", "webhook_invalid"),
+], ids=["first", "already-off", "insecure", "credentials", "malformed"])
+def test_first_webhook_setup_never_requests_approval_or_issues_a_secret(session, url, reason):
+    _, client = session
+    pid = client.post(API, json={"name": "통보 초기 설정"}).json()["id"]
+    steps = [("configure", {"project_id": pid, "body": {"url": url}})]
+    rid, _ = start_journey(session, "통보 설정을 시작하십시오.", steps, project=pid)
+    view = wait(client, rid, "failed")
+    assert view["events"][-1]["reason"] == reason
+    assert "private@" not in json.dumps(view)
+    assert not any(event["type"] == "approval" for event in view["events"])
+    assert not client.get(f"{API}/{pid}/decision-webhook").json()["enabled"]
 
 
 def test_webhook_replacement_preserves_signing_key_outside_assistant(session, monkeypatch):
@@ -503,7 +572,7 @@ def test_webhook_replacement_preserves_signing_key_outside_assistant(session, mo
         ("final", {"text": "통보 주소를 변경했습니다."}),
     ]
     rid, scripted = start_journey(session, "통보 주소를 https://new.example/api로 변경하십시오.", steps, project=project)
-    approve(c, rid, "configure", url=new, previousUrl=old)
+    approve(c, rid, "configure", url=new, previousUrl=old, pendingCount=0, failedCount=0)
     view = wait(c, rid, "done")
     assert_calls(view, scripted, steps)
     assert secret not in json.dumps(view)
@@ -512,3 +581,27 @@ def test_webhook_replacement_preserves_signing_key_outside_assistant(session, mo
                         if folder.name.endswith("-" + project))
     with decision_records.connection(project_root / "v2") as db:
         assert db.execute("select url,secret from mes.hook").fetchone() == (new, secret)
+
+
+@pytest.mark.parametrize("name,role,params", [
+    ("delete_photos", "team", {"body": {"ids": ["missing"]}}),
+    ("download_model_package", "viewer", {"model_id": "missing"}),
+    ("export_labels", "viewer", {"format": "coco"}),
+])
+def test_assistant_project_boundaries(session, name, role, params):
+    from backend.assistant.provider import FakeProvider
+    from backend.tests.test_team_server import login
+
+    app, client = session
+    project = client.post(API, json={"name": "Project permissions", "teamDefaultRole": "team"}).json()["id"]
+    if role != "team":
+        uid = next(user["id"] for user in app.state.accounts.users() if user["username"] == "member")
+        client.put(f"{API}/{project}/access/assignment", json={"userId": uid, "role": role}).raise_for_status()
+    client.headers.update(login(client, "member"))
+    app.state.assistant.provider = FakeProvider(lambda ctx: (name, {"project_id": project, **params}))
+    response = client.post(BASE + "/runs", json={"project": project, "message": "프로젝트 작업을 요청합니다."})
+    response.raise_for_status()
+    denied = wait(client, response.json()["id"], "failed")
+    assert denied["events"][-1]["status"] == 403
+    assert "권한" in denied["events"][-1]["text"]
+    assert not any(event["type"] == "approval" for event in denied["events"])

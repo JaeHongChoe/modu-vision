@@ -80,7 +80,71 @@ describe('연결 시험', () => {
       ...createFakeAssistant(),
       testConnection: () => Promise.reject(new ApiError('http-502', '')),
     };
-    expect(await testConnection(failing)).toEqual({ kind: 'fail' });
+    expect(await testConnection(failing)).toEqual({ kind: 'fail', code: null });
+    expect(
+      await testConnection({
+        ...failing,
+        testConnection: () => Promise.reject(new ApiError('disk_nearly_full', '')),
+      }),
+    ).toEqual({ kind: 'fail', code: 'disk_nearly_full' });
+    const local: AssistantApi = {
+      ...createFakeAssistant(),
+      testConnection: () =>
+        Promise.reject(new ApiError('assistant_local_unreachable', '연결하지 못했습니다.')),
+    };
+    expect(await testConnection(local)).toEqual({
+      kind: 'fail',
+      code: 'assistant_local_unreachable',
+    });
+  });
+  it('사내 설치 모델은 도구 호출 지원 여부와 서버의 모델 목록을 보고한다', async () => {
+    const api = createFakeAssistant({ scenario: 'idle', provider: 'local', localTools: false });
+    expect(await testConnection(api)).toMatchObject({
+      kind: 'ok',
+      provider: 'local',
+      model: 'qwen2.5-14b-instruct',
+      toolCalling: false,
+      models: ['llama3.1-8b-instruct', 'qwen2.5-14b-instruct'],
+    });
+    expect(await api.status()).toEqual({
+      configured: true,
+      provider: 'local',
+      model: 'qwen2.5-14b-instruct',
+      toolCalling: false,
+    });
+  });
+});
+
+describe('공급자 설정', () => {
+  it('사내 설치 모델로 바꾸면 상태가 바뀌고 주소나 모델이 바뀌면 도구 호출 결과를 잊는다', async () => {
+    const api = createFakeAssistant({ scenario: 'idle' });
+    const before = await api.getSettings();
+    expect(before.provider).toBe('openai');
+    await api.saveSettings({
+      ...before,
+      provider: 'local',
+      local_url: 'http://model-server:8000/v1',
+      local_model: 'llama3.1-8b-instruct',
+      local_key: 'site-key',
+    });
+    const after = await api.getSettings();
+    expect(after).toMatchObject({ provider: 'local', local_tools: null, local_key_set: true });
+    expect(await api.status()).toMatchObject({ provider: 'local', model: 'llama3.1-8b-instruct' });
+    await api.removeLocalKey();
+    expect((await api.getSettings()).local_key_set).toBe(false);
+  });
+  it('도구 호출이 없는 사내 설치 모델은 도구 없이 만든 답이라고 표시한다', async () => {
+    const api = createFakeAssistant({
+      scenario: 'idle',
+      fast: true,
+      provider: 'local',
+      localTools: false,
+    });
+    const { id } = await api.startRun({ message: '사진을 지워 주십시오', handles: [] });
+    await new Promise((r) => setTimeout(r, 60));
+    const page = await api.events(id, 0);
+    expect(page.state).toBe('done');
+    expect(page.events.at(-1)).toMatchObject({ type: 'final', toolless: true });
   });
 });
 
@@ -105,10 +169,19 @@ describe('사진 요청', () => {
 });
 
 describe('사용량 집계', () => {
+  it('사용량 응답을 받지 못한 사내 모델은 시험 화면에서도 미확인으로 집계한다', async () => {
+    const api = createFakeAssistant({ scenario: 'local-error', provider: 'local', fast: true });
+    const { id } = await api.startRun({ message: '현황', handles: [] });
+    await until(api, id, (s) => s === 'failed');
+    const data = await api.usage();
+    for (const rows of [data.items, data.byUser, data.byProject])
+      expect(rows).toMatchObject([{ runs: 1, missingRuns: 1, tokens: 0 }]);
+  });
   it('서버 집계를 사용자·프로젝트 이름으로 바꿔 토큰이 많은 순서로 놓는다', async () => {
     const api = createFakeAssistant({ scenario: 'idle', fast: true });
     const { id } = await api.startRun({ message: '현황', project: 'a1b2c3d4', handles: [] });
-    await until(api, id, (s) => s === 'done');
+    const result = await until(api, id, (s) => s === 'done');
+    expect(result.timeline.items.at(-1)).toMatchObject({ kind: 'final', usageSource: 'reported' });
     const table = usageTable(await api.usage(), {
       user: (u) => (u === 'u-admin' ? '관리자' : u),
       project: (p) => (p === 'a1b2c3d4' ? '나사 검사' : '삭제된 프로젝트'),

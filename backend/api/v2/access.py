@@ -1,4 +1,6 @@
 """Project access policy shared by the core router and the team listener."""
+import sys
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -14,17 +16,35 @@ from .paging import Limit, Offset
 router = APIRouter(prefix="/projects/{project_id}")
 Role = Literal["manager", "labeller", "inspector", "viewer"]
 Mode = Literal["team", "assigned"]
+DefaultRole = Literal["team", "labeller", "inspector", "viewer"]
+DEFAULT_ROLE: DefaultRole = "team"
+
+
+def owner_name(state):
+    return state.get("projectOwner", state.get("created_by"))
+
+
+def is_owner(state, actor):
+    owner = owner_name(state)
+    return bool(actor and owner not in (None, "process-token") and actor["username"] == owner)
 
 
 def role(state, actor):
     if not actor or actor["administrator"]:
         return "admin"
-    explicit = state.get("projectRoles", {})
-    if actor["id"] in explicit:
-        assigned = explicit[actor["id"]]
-    else:
-        assigned = "manager" if actor["username"] == state.get("created_by") and state.get("created_by") != "process-token" else None
-    return assigned or ("team" if state.get("accessMode", "team") == "team" else None)
+    assigned = state.get("projectRoles", {}).get(actor["id"])
+    if assigned:
+        return assigned
+    if is_owner(state, actor):
+        return "manager"
+    if state.get("accessMode", "team") == "team":
+        return team_default(state)
+    return None
+
+
+def team_default(state):
+    value = state.get("teamDefaultRole")
+    return value if value in ("team", "labeller", "inspector", "viewer") else DEFAULT_ROLE
 
 
 def visible(project, actor):
@@ -38,14 +58,16 @@ def visible(project, actor):
 
 def check_photo_claim(request, state, photo_id):
     actor = getattr(request.state, "team_actor", {}).get("username", "process-token")
-    if any(review_claims.active_claim(state, f"{kind}/{photo_id}").get("owner") not in (None, actor)
-           for kind in ("photo", "proposal", "expert")):
+    items = {f"photo/{photo_id}", f"proposal/{photo_id}", f"expert/{photo_id}"}
+    items.update(review_claims.expert_requests(state, photo_id))
+    if any(review_claims.active_claim(state, item).get("owner") not in (None, actor) for item in items):
         raise ApiV2Error(409, "claimed", "다른 사람이 검토 중입니다.")
 
 
 def enforce(request: Request):
     actor = getattr(request.state, "team_actor", None)
-    action = ROUTES.get(request.scope["route"].name)
+    route_name = request.scope["route"].name
+    action = ROUTES.get(route_name)
     if action is None:
         raise ApiV2Error(403, "missing_policy", "등록되지 않은 경로입니다.")
     project = getattr(request.state, "scoped_project", None) if "project_id" in request.path_params else None
@@ -60,11 +82,27 @@ def enforce(request: Request):
         assigned = "admin" if not actor or actor["administrator"] else "team"
     if not assigned:
         raise ApiV2Error(404, "not_found", "프로젝트를 찾을 수 없습니다.")
-    if action not in allowed_actions(assigned):
-        raise ApiV2Error(403, "forbidden", "이 작업에 필요한 권한이 없습니다.")
+    if project and route_name == "activate_model":
+        from .designation import require_designation_owner
+        require_designation_owner(request, state)
+    else:
+        require_action(assigned, action)
+    if route_name in CREATING_ROUTES and not may_create_project(request, actor):
+        raise ApiV2Error(403, "project_creation_not_allowed", CREATE_DENIAL)
 
     if project:
         params = request.path_params
+        if "jid" in params:
+            request.state.inspection_archives = state.get("archivedInspections", {})
+        # Use the same project snapshot as the permission check, including on status polls.
+        if route_name in ("inspection_status", "inspection_results", "inspection_rows", "inspection_csv",
+                          "review_inspection", "review_region") and "jid" in params:
+            request.state.inspection_check_state = state
+            if route_name == "inspection_status" and actor and "inspect" in allowed_actions(assigned):
+                request.state.inspection_claims = review_claims.inspection_claims(state, params["jid"], actor["username"])
+        if route_name in ("inspection_results", "inspection_rows") and "inspect" in allowed_actions(assigned):
+            # Older runs record the reason for a return only in the project history.
+            request.state.inspection_review_results = state.get("reviewResults", {})
         item_keys = []
         if action in ("label", "inspect"):
             if "decision_id" in params:
@@ -78,12 +116,66 @@ def enforce(request: Request):
             raise ApiV2Error(409,"claimed","다른 사람이 검토 중입니다.")
 
 
-PATCH_MANAGED_FIELDS = {"missRateTarget", "targetReviewShare"}
+CREATING_ROUTES = ("create_project", "create_sample_project")
+CREATE_DENIAL = ("이 계정은 검사자·라벨러·보기 전용 역할만 받아 새 검사를 만들 수 없습니다. "
+                 "새 프로젝트가 필요하면 담당자나 관리자에게 요청하십시오.")
+
+
+def may_create_project(request, actor):
+    """Whether this account may start a new inspection: create a project or its own sample project.
+
+    Roles belong to projects, so the installation has no separate "creator" list. The rule is the one the home
+    screen shows: a single-user install, the process token and administrators always may; a team member may
+    unless every non-sample project they can see gives them only inspector, labeller or viewer work. A member
+    who sees no project yet may create the first one (and becomes its owner)."""
+    if not actor or actor["administrator"]:
+        return True
+    from .paging import project_page
+    from .photo_pages import connection, metadata
+    from .sample_project import sample_owner
+    limited = False
+    for project in project_page(request, 0, sys.maxsize):
+        if sample_owner(project):
+            continue
+        with connection(project) as db:
+            state, _ = metadata(db)
+        if "operate" in allowed_actions(role(state, actor)):
+            return True
+        limited = True
+    return not limited
+
+
+PATCH_MANAGED_FIELDS = {"missRateTarget", "targetReviewShare", "reviewThreshold", "normalLabel", "fieldSettings"}
+
+
+ACTION_DENIAL = {
+    "read": "이 프로젝트를 볼 권한이 없습니다.",
+    "manage": "프로젝트 담당자 또는 서버 관리자만 이 작업을 할 수 있습니다.",
+    "export": "보기 전용 권한으로는 모델 패키지와 사진 자료를 내려받을 수 없습니다.",
+    "label": "이 작업에는 사진 등록 또는 라벨 권한이 필요합니다.",
+    "operate": "이 작업에는 프로젝트 작업 또는 학습 권한이 필요합니다.",
+    "inspect": "이 작업에는 검사 판정 권한이 필요합니다.",
+    "review": "이 작업에는 검토 권한이 필요합니다.",
+    "admin": "서버 관리자만 이 작업을 할 수 있습니다.",
+}
+
+
+def require_action(assigned, action):
+    if action not in allowed_actions(assigned):
+        raise ApiV2Error(403, "forbidden", ACTION_DENIAL[action])
+
+
+def can_delete_photo(state, actor, photo):
+    assigned = role(state, actor)
+    return assigned in ("admin", "manager") or (
+        assigned in ALLOWED["label"] and photo.get("addedById") == actor["id"]
+    )
 
 
 ALLOWED = {
     "read": {"team", "manager", "labeller", "inspector", "viewer"},
     "label": {"team", "manager", "labeller"},
+    "export": {"team", "manager", "labeller", "inspector"},
     "inspect": {"team", "manager", "inspector"},
     "operate": {"team", "manager"},
     "manage": {"manager"},
@@ -92,11 +184,15 @@ ALLOWED = {
 }
 
 
-ProjectAction = Literal["read", "label", "inspect", "operate", "manage", "admin", "review"]
+ProjectAction = Literal["read", "label", "inspect", "operate", "manage", "admin", "review", "export"]
 
 
 class EffectiveAccess(BaseModel):
     role: Literal["team", "manager", "labeller", "inspector", "viewer", "admin"]
+    canDesignate: bool = False
+    canSetTeamDefault: bool = False
+    teamDefaultRole: DefaultRole = DEFAULT_ROLE
+    newUserMode: Mode | None = None
     actions: list[ProjectAction]
 
 
@@ -104,9 +200,26 @@ def allowed_actions(assigned):
     return [action for action, roles in ALLOWED.items() if assigned == "admin" or assigned in roles]
 
 
+DEFAULT_ROLE_DENIAL = "서버 관리자 또는 담당자 권한이 있는 프로젝트 소유자만 기본 역할을 바꿀 수 있습니다."
+
+
+def can_set_team_default(state, actor):
+    return not actor or actor["administrator"] or (
+        is_owner(state, actor) and "manage" in allowed_actions(role(state, actor))
+    )
+
+
 def effective_access(state, actor):
     assigned = role(state, actor)
-    return {"role": assigned, "actions": allowed_actions(assigned)}
+    from .designation import can_designate
+    return {
+        "canDesignate": can_designate(state, actor),
+        "canSetTeamDefault": can_set_team_default(state, actor),
+        "teamDefaultRole": team_default(state),
+        **({"newUserMode": state.get("accessMode", "team")} if actor and actor["administrator"] else {}),
+        "role": assigned,
+        "actions": allowed_actions(assigned),
+    }
 
 
 class Assignment(BaseModel):
@@ -114,9 +227,18 @@ class Assignment(BaseModel):
     role: Role | None
 
 
+class OwnershipTransfer(BaseModel):
+    userId: str
+
+
 class AccessChange(BaseModel):
     mode: Mode
+    defaultRole: DefaultRole | None = None
     losingAccess: list[str] = Field(default_factory=list)
+
+
+LOCAL_OPERATOR_ID = "process-token"
+LOCAL_OPERATOR_NAME = "현장 사용자"
 
 
 def person_formatter(request):
@@ -124,6 +246,9 @@ def person_formatter(request):
     names = accounts.display_names() if accounts is not None else {}
 
     def format_person(username):
+        # 로그인 없는 단일 사용자 구성의 기록 이름은 보고서에 내부 이름 대신 화면과 같은 말로 적는다.
+        if username == LOCAL_OPERATOR_ID:
+            return LOCAL_OPERATOR_NAME
         display = names.get(username)
         return f"{display} ({username})" if display and display != username else username
 
@@ -140,9 +265,46 @@ def team_users(request, **options):
 def snapshot(request, state, mode, limit=None, offset=0):
     accounts = team_users(request, enabled_only=True, limit=limit, offset=offset)
     hypothetical = dict(state, accessMode=mode)
-    return dict(mode=state.get("accessMode", "team"), users=[
-        dict(userId=u["id"], username=u["username"], role=role(state, u)) for u in accounts if not u["disabled"]
-    ], losingAccess=sorted(u["id"] for u in accounts if not u["disabled"] and role(state,u) and not role(hypothetical,u)))
+    users, losing = [], []
+    for user in accounts:
+        if user["disabled"]:
+            continue
+        owner = is_owner(state, user)
+        assigned = state.get("projectRoles", {}).get(user["id"])
+        entry = dict(userId=user["id"], username=user["username"], role=role(state, user),
+                     usesDefault=not (user["administrator"] or owner or assigned))
+        if owner:
+            # The old owner's explicit assignment survives a transfer, even when
+            # it happens to match the implicit manager role.
+            entry["roleAfterTransfer"] = role(dict(state, projectOwner=None), user)
+        users.append(entry)
+        if entry["role"] and not role(hypothetical, user):
+            losing.append(user["id"])
+    return dict(mode=state.get("accessMode", "team"), defaultRole=team_default(state),
+                owner=owner_name(state), users=users, losingAccess=sorted(losing))
+
+
+def member_revision(current):
+    """Approval snapshots contain access decisions, never unrelated account details or audit text."""
+    import hashlib
+    import json
+
+    # Match the browser's UTF-8 JSON arrays after it collects every page.
+    people = sorted([u["userId"], u["username"], u["role"], u["usesDefault"], u.get("roleAfterTransfer")]
+                    for u in current["users"])
+    reviewed = [current["mode"], current["defaultRole"], current["owner"], people]
+    return hashlib.sha256(json.dumps(reviewed, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
+def _check_review(request, state, current=None):
+    from .routes import _check_approval_revision
+
+    _check_approval_revision(request, state)
+    expected = request.headers.get("x-mv-access-review")
+    if expected is not None:
+        live = current if current is not None else snapshot(request, state, "assigned")
+        if member_revision(live) != expected:
+            raise ApiV2Error(412, "revision_changed", "구성원 또는 역할이 바뀌었습니다. 다시 확인하십시오.")
 
 
 def audit(state, request, event, **details):
@@ -150,6 +312,75 @@ def audit(state, request, event, **details):
     history.append(dict(event=event, at=datetime.now(timezone.utc).isoformat(),
         actor=getattr(request.state, "team_actor", {}).get("username", "process-token"), **details))
     del history[:-10000]
+
+
+def check_new_user_projects(app, administrator, expected):
+    """Recheck the project list and the rights a new account inherits without an individual role."""
+    if expected is None:
+        return
+    import hashlib
+    import json
+    from types import SimpleNamespace
+    from .paging import project_page
+    from .photo_pages import connection, metadata
+
+    request = SimpleNamespace(app=app, state=SimpleNamespace(team_actor=administrator))
+    entries = []
+    for project in project_page(request, 0, sys.maxsize):
+        with connection(project) as db:
+            state, _ = metadata(db)
+        entries.append([project["id"], project["name"], state.get("accessMode", "team"), team_default(state)])
+    entries.sort()
+    encoded = json.dumps(entries, ensure_ascii=False, separators=(",", ":")).encode()
+    if hashlib.sha256(encoded).hexdigest() != expected:
+        raise ApiV2Error(412, "new_user_projects_changed",
+                         "프로젝트 목록이나 접근 설정이 바뀌어 사용자를 추가하지 않았습니다. 적용할 역할을 다시 확인하십시오.")
+    # Positions are meaningful only in the exact list whose digest the administrator confirmed.
+    return [entry[0] for entry in entries]
+
+
+def reserve_roles(app, administrator, roles):
+    """Store the project roles chosen together with a new account, before that account exists.
+
+    ``roles`` maps project ids to roles. Every project is checked first; then each role is stored under a fresh
+    account id, which is returned with a function that removes them again. The caller creates the account with
+    that id and calls the function when the account is refused, so an account is never left with only part of
+    the roles its administrator chose (it would work under the project's default role instead).
+    Project locks are never held together with the account store, so this cannot wait on a request that reads
+    accounts inside a project transaction."""
+    import logging
+    import uuid
+    from types import SimpleNamespace
+    from .paging import project_page
+    request = SimpleNamespace(app=app, state=SimpleNamespace(team_actor=administrator))
+    found = {project["id"]: project for project in project_page(request, 0, sys.maxsize) if project["id"] in roles}
+    missing = sorted(set(roles) - set(found))
+    if missing:
+        raise ApiV2Error(404, "unknown_project", "역할을 정한 프로젝트를 찾을 수 없습니다. 화면을 새로 고친 뒤 다시 시도하십시오.",
+                         details={"projects": missing})
+    identifier = uuid.uuid4().hex
+    stored = []
+
+    def release(reason="account_not_created"):
+        for project_id in stored:
+            try:
+                with store.transaction(found[project_id]) as state:
+                    state.get("projectRoles", {}).pop(identifier, None)
+                    audit(state, request, "assign", userId=identifier, role=None, reason=reason)
+            except Exception:  # the role belongs to an id no account will ever have; it is invisible and inert
+                logging.getLogger(__name__).exception("Could not remove a reserved project role")
+        stored.clear()
+
+    try:
+        for project_id, chosen in roles.items():
+            with store.transaction(found[project_id]) as state:
+                state.setdefault("projectRoles", {})[identifier] = chosen
+                audit(state, request, "assign", userId=identifier, role=chosen, withNewAccount=True)
+            stored.append(project_id)
+    except Exception as error:
+        release()
+        raise ApiV2Error(503, "roles_not_saved", "프로젝트 역할을 저장하지 못해 계정을 만들지 않았습니다. 잠시 뒤 다시 시도하십시오.") from error
+    return identifier, release
 
 
 @router.get("/access", openapi_extra=policy("read"))
@@ -165,13 +396,42 @@ def project_access(project_id: str, request: Request, preview: Mode = "assigned"
 @router.put("/access", openapi_extra=policy("destructive", AccessChange))
 def set_access(project_id: str, request: Request, body: AccessChange) -> dict:
     from .routes import _project
-    with store.transaction(_project(request)) as state:
+    # Serialize changes to inherited access with a reviewed account's final check and creation.
+    with getattr(request.app.state, "team_access_lock", nullcontext()), store.transaction(_project(request)) as state:
+        actor = getattr(request.state, "team_actor", None)
+        require_action(role(state, actor), "manage")
+        if body.defaultRole is not None and not can_set_team_default(state, actor):
+            raise ApiV2Error(403, "forbidden", DEFAULT_ROLE_DENIAL)
         current = snapshot(request,state,body.mode)
+        _check_review(request, state, current)
         if current["losingAccess"] != sorted(body.losingAccess):
             raise ApiV2Error(409,"access_preview_changed","접근 권한을 잃는 사용자를 다시 확인하십시오.")
-        audit(state,request,"change_mode",previous=current["mode"],mode=body.mode,losingAccess=current["losingAccess"])
+        if current["mode"] != body.mode:
+            audit(state,request,"change_mode",previous=current["mode"],mode=body.mode,losingAccess=current["losingAccess"])
         state["accessMode"] = body.mode
+        if body.defaultRole is not None and body.defaultRole != current["defaultRole"]:
+            audit(state, request, "change_default_role", previous=current["defaultRole"], role=body.defaultRole)
+            state["teamDefaultRole"] = body.defaultRole
     return {"mode":body.mode}
+
+
+@router.put("/access/owner", openapi_extra=policy("destructive", OwnershipTransfer))
+def transfer_ownership(project_id: str, request: Request, body: OwnershipTransfer) -> dict:
+    from .routes import _project
+    require_action("admin" if getattr(request.state, "team_actor", {}).get("administrator") else None, "admin")
+    with store.transaction(_project(request)) as state:
+        current = snapshot(request, state, "assigned")
+        _check_review(request, state, current)
+        target = next((u for u in current["users"] if u["userId"] == body.userId), None)
+        if target is None:
+            raise ApiV2Error(404, "unknown_user", "사용 중인 팀 구성원 계정을 선택하십시오.")
+        previous = owner_name(state)
+        if target["username"] != previous:
+            state["projectOwner"] = target["username"]
+            previous_role = state.setdefault("projectRoles", {}).pop(body.userId, None)
+            audit(state, request, "transfer_ownership", previous=previous, owner=target["username"],
+                  userId=body.userId, previousRole=previous_role)
+    return {"owner": target["username"]}
 
 
 @router.put("/access/assignment", openapi_extra=policy("destructive", Assignment))
@@ -180,7 +440,13 @@ def assign_role(project_id: str, request: Request, body: Assignment) -> dict:
     if not any(user["id"] == body.userId for user in team_users(request)):
         raise ApiV2Error(404,"unknown_user","사용자를 찾을 수 없습니다.")
     with store.transaction(_project(request)) as state:
-        state.setdefault("projectRoles", {})[body.userId] = body.role
+        require_action(role(state, getattr(request.state, "team_actor", None)), "manage")
+        _check_review(request, state)
+        assignments = state.setdefault("projectRoles", {})
+        if body.role is None:
+            assignments.pop(body.userId, None)
+        else:
+            assignments[body.userId] = body.role
         audit(state,request,"assign",userId=body.userId,role=body.role)
     return body.model_dump()
 
@@ -189,24 +455,33 @@ ROUTES = {
     "create_smart_proposal": "label", "get_smart_proposal": "read", "review_smart_proposal": "label",
     "start_embeddings": "label", "embedding_status": "read", "cancel_embeddings": "label",
     "propagate_smart_prompt": "label",
-    "result_heatmap": "read", "uploaded_preview": "read", "label_queue": "read",
-    "home_summary": "read", "get_gpu_settings": "read", "get_region_draft": "read",
+    "result_heatmap": "read", "uploaded_preview": "read", "label_queue": "read", "evaluation_charts": "read", "routing_forecast": "read",
+    "calibration_preview": "read", "reject_safety": "read", "apply_calibration": "operate", "rollback_calibration": "operate",
+    "home_summary": "read", "operations_status": "read", "get_gpu_settings": "read", "get_region_draft": "read",
     "put_region_draft": "label", "delete_region_draft": "label",
     "list_registered_folders": "admin", "add_registered_folder": "admin",
     "rename_registered_folder": "admin", "remove_registered_folder": "admin",
-    "drift_report":"read", "drift_thresholds":"manage",
+    "drift_report":"read", "drift_thresholds":"manage", "operation_trends":"read", "search_decisions":"read",
     "send_candidate":"review","field_summary":"read","freeze_holdout":"operate","compare_field":"operate",
+    "holdout_image":"operate",
     "review_queue":"read", "review_settings":"manage", "get_review_settings":"manage", "flag_expert":"label",
     "disagreements":"manage","review_action":"review",
-    "configure": "admin",
-    "create_inference_key": "admin",
+    "configure": "manage",
+    "create_inference_key": "manage",
+    "configure_inference_key": "manage",
+    "resume_inference_key": "manage",
     "delete_settings_key": "admin",
     "read_settings": "admin",
-    "revoke_inference_key": "admin",
+    "revoke_inference_key": "manage",
     "server_disk_usage": "admin",
+    "pretrained_files": "read", "start_pretrained_upload": "admin", "pretrained_upload_status": "admin",
+    "append_pretrained_upload": "admin", "complete_pretrained_upload": "admin",
+    "cancel_pretrained_upload": "admin", "approve_pretrained_file": "admin",
+    "server_backups": "admin", "admin_summary": "admin",
     "server_original_transfers": "admin",
     "member_allowances": "read",
     "server_queue": "admin",
+    "release_queue_reservation": "admin",
     "set_gpu_settings": "admin",
     "set_retention": "admin",
     "settings": "admin",
@@ -214,7 +489,10 @@ ROUTES = {
     "subscription_configure": "admin",
     "subscription_force_disconnect": "admin",
     "test_connection": "admin",
-    "test_webhook": "admin",
+    "test_webhook": "manage",
+    "retry_operational_alert": "admin",
+    "alert_mail_state": "manage", "set_alert_mail": "manage", "test_alert_mail": "manage",
+    "alert_mail_failures": "read", "retry_alert_mail": "admin",
     "line_review_photo": "read",
     "confirm_line": "inspect",
     "field_settings": "manage",
@@ -226,7 +504,7 @@ ROUTES = {
     "bulk_move": "label",
     "correct": "label",
     "create_label": "label",
-    "import_csv": "label",
+    "import_csv": "manage",
     "import_labels": "label",
     "import_labels_folder": "label",
     "import_photos": "label",
@@ -241,18 +519,23 @@ ROUTES = {
     "archive_inspection": "manage",
     "artifact_audit": "manage",
     "assign_role": "manage",
+    "transfer_ownership": "admin",
     "delete_inspection": "manage",
     "delete_model": "manage",
     "delete_project": "manage",
     "list_inference_keys": "manage",
     "project_access": "manage",
+    "preview_photo_reindex": "manage",
     "reindex_photos": "manage",
     "retention_settings": "manage",
     "set_access": "manage",
     "verify_photos": "manage",
     "webhook_state": "manage",
+    "training_history": "read", "training_curves": "read", "model_timing": "read", "measure_model_timing": "operate",
     "activate_model": "operate",
-    "anomaly_auto_ok": "operate",
+    "change_pass_criterion": "operate",
+    "save_reviewed_criterion": "operate",
+    "anomaly_auto_ok": "manage",
     "answer": "operate",
     "approve": "operate",
     "attach_files": "operate",
@@ -264,16 +547,16 @@ ROUTES = {
     "compare_models": "operate",
     "reevaluate": "operate",
     "copy_inspection": "operate",
-    "create_inspection_report": "operate",
-    "create_model_report": "operate",
+    "create_inspection_report": "read",
+    "create_model_report": "read",
     "create_project": "operate",
     "create_sample_project": "operate", "v2_capabilities": "read",
     "create_reader": "operate",
     "crop": "operate",
     "delete_label": "operate",
     "delete_label_legacy": "operate",
-    "delete_photo": "operate",
-    "delete_photos": "operate",
+    "delete_photo": "label",
+    "delete_photos": "manage",
     "describe_model": "operate",
     "fine_tune": "operate",
     "generate_synthetic_preview": "operate",
@@ -285,26 +568,29 @@ ROUTES = {
     "predict": "operate",
     "preview_enhancement": "operate",
     "search_models": "operate",
-    "set_recipe": "operate",
+    "set_recipe": "manage",
     "start": "operate",
     "start_prelabel": "operate",
     "start_training": "operate",
-    "start_watch": "operate",
+    "start_watch": "manage",
     "subscription_disconnect": "operate",
     "subscription_login": "operate",
     "training_preflight": "operate",
     "upload": "operate",
-    "watch_control": "operate",
+    "watch_control": "manage",
     "anomaly_heatmap": "read",
     "availability": "read",
-    "converted_labels": "read",
+    "converted_labels": "export",
     "decisions": "read",
-    "detection_original": "read",
-    "download_model_package": "read",
+    "decision_summary": "read",
+    "designations": "read",
+    "designation_preview": "read",
+    "detection_original": "export",
+    "download_model_package": "export",
     "download_report": "read",
     "enhancement_catalogue": "read",
     "events": "read",
-    "export_labels": "read",
+    "export_labels": "export",
     "get_job": "read",
     "get_mask": "read",
     "get_prelabel_calibration": "read",
@@ -321,10 +607,11 @@ ROUTES = {
     "list_inspections": "read",
     "list_photos": "read",
     "list_projects": "read",
-    "mask_labelme": "read",
+    "mask_labelme": "export",
     "mask_overlay": "read",
     "model_results": "read",
     "model_evaluations": "read",
+    "missed_evaluation_photos": "read",
     "model_photo": "read",
     "past": "read",
     "photo_counts": "read",

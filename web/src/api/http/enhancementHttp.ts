@@ -1,5 +1,8 @@
+import { ApiError } from '../types';
+import { enhancement as M } from '../../messages.enhancement';
 import type {
   EnhancementApi,
+  EnhancementRecipe,
   EnhancementAudit,
   EnhancementComparison,
   EnhancementPhoto,
@@ -32,6 +35,8 @@ interface ServerPhoto {
   originalUrl?: string;
   width?: number;
   height?: number;
+  split?: string | null;
+  restorationSource?: EnhancementPhoto['restorationSource'];
 }
 
 const jobOf = (j: JobResponse): RestorationJob => ({
@@ -40,12 +45,23 @@ const jobOf = (j: JobResponse): RestorationJob => ({
   error: j.error ?? null,
 });
 
+/** 서버는 생략한 매개변수에 기본값을 채운다. 직접 보낸 값은 모두 같아야 한다. */
+function matchesRequest(recipe: EnhancementRecipe, response: EnhancementRecipe) {
+  return (
+    response != null &&
+    (Object.keys(recipe) as (keyof EnhancementRecipe)[]).every(
+      (key) => recipe[key] == null || JSON.stringify(recipe[key]) === JSON.stringify(response[key]),
+    )
+  );
+}
+
 const comparison = (c: ServerComparison): EnhancementComparison => ({
   before: c.before,
   after: c.after,
   changed: c.changed,
   newMisses: c.newMisses,
   recoveredMisses: c.recoveredMisses,
+  changes: c.changes,
 });
 
 type Split = {
@@ -76,6 +92,8 @@ export function createHttpEnhancement(http: Http): EnhancementApi {
             ),
             width: p.width ?? 0,
             height: p.height ?? 0,
+            ...(p.split ? { split: p.split } : {}),
+            ...(p.restorationSource ? { restorationSource: p.restorationSource } : {}),
           });
         cursor = page.nextCursor ?? null;
       } while (cursor);
@@ -84,6 +102,13 @@ export function createHttpEnhancement(http: Http): EnhancementApi {
 
     async getEnhancementRecipe(p) {
       const r = await http.get<EnhancementSettingResponse>(`${base(p)}/enhancement/recipe`);
+      if (
+        r.recipe !== null &&
+        (!r.recipe ||
+          !Object.hasOwn(M.methods, r.recipe.method) ||
+          typeof r.recipe.name !== 'string')
+      )
+        throw new ApiError('enhancement_setting_invalid', M.recipeReadFailed);
       return r.recipe as ResolvedRecipe | null;
     },
 
@@ -93,6 +118,8 @@ export function createHttpEnhancement(http: Http): EnhancementApi {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ recipe }),
       });
+      if (recipe === null ? r.recipe !== null : !r.recipe || !matchesRequest(recipe, r.recipe))
+        throw new ApiError('enhancement_setting_mismatch', M.recipeMismatch);
       return r.recipe as ResolvedRecipe | null;
     },
 
@@ -101,6 +128,8 @@ export function createHttpEnhancement(http: Http): EnhancementApi {
         photoId,
         recipe,
       });
+      if (r.sourcePhotoId !== photoId || !matchesRequest(recipe, r.recipe))
+        throw new ApiError('enhancement_preview_mismatch', M.previewMismatch);
       const out: EnhancementPreview = {
         sourcePhotoId: r.sourcePhotoId,
         originalUrl: http.url(apiPath(r.originalUrl)),
@@ -122,17 +151,28 @@ export function createHttpEnhancement(http: Http): EnhancementApi {
     },
 
     async listRestorationModels(p) {
-      const r = await http.get<{
-        items: {
-          id: string;
-          family?: string | null;
-          createdAt: number;
-          splitCounts?: RestorationModel['splitCounts'];
-        }[];
-      }>(`${base(p)}/models`);
-      return r.items
-        .filter((m) => m.family === 'image_enhancement')
-        .map((m) => ({ id: m.id, createdAt: m.createdAt, splitCounts: m.splitCounts ?? null }));
+      // 검사 프로젝트에서 kind를 생략하면 서버가 검사 모델만 돌려준다.
+      const models = new Map<string, RestorationModel>();
+      const limit = 100;
+      for (let offset = 0; ; offset += limit) {
+        const r = await http.get<{
+          items: {
+            id: string;
+            family?: string | null;
+            createdAt: number;
+            splitCounts?: RestorationModel['splitCounts'];
+          }[];
+        }>(`${base(p)}/models?kind=restoration&limit=${limit}&offset=${offset}`);
+        for (const m of r.items) {
+          if (m.family === 'image_enhancement')
+            models.set(m.id, {
+              id: m.id,
+              createdAt: m.createdAt,
+              splitCounts: m.splitCounts ?? null,
+            });
+        }
+        if (r.items.length < limit) return [...models.values()];
+      }
     },
 
     async getRestorationResults(p, modelId) {
@@ -160,11 +200,17 @@ export function createHttpEnhancement(http: Http): EnhancementApi {
         `${base(p)}/models/${enc(modelId)}/enhancement/audit`,
         recipe,
       );
+      if (r.modelId !== modelId || !matchesRequest(recipe, r.recipe))
+        throw new ApiError('enhancement_audit_mismatch', M.impactMismatch);
       const out: EnhancementAudit = {
         modelId: r.modelId,
         recipe: r.recipe as unknown as ResolvedRecipe,
         validation: comparison(r.validation),
         test: comparison(r.test),
+        warmupPerMethod: r.warmupPerMethod,
+        device: r.device,
+        photoSize: r.photoSize,
+        photoSizesVary: r.photoSizesVary,
         recommended: r.recommended,
         reason: r.reason,
       };

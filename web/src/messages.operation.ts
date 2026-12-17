@@ -1,0 +1,846 @@
+/**
+ * 운영: 운영 모델 지정과 그 이력, 시험 검사. 어조는 합니다체.
+ * 용어: 운영 모델(사람이 지정한, 실시간 검사·라인 판정에 쓰는 모델 하나), 지정 이력, 시험 검사(운영 모델이 아닌 모델의 일회 검사).
+ * 정책: 불량은 합격시키면 안 됩니다. 과검출은 자동 불합격을 멈추지 않으면 사람 확인 없이 처리될 수 있습니다.
+ */
+import type { ReentryEvidence } from './api/generated';
+import type { DesignationOrigin, ValidationFacts } from './api/designation';
+import type { FieldAssessment } from './api/generated';
+import { num } from './domain/num';
+
+const facts = (f: ValidationFacts) =>
+  `불량 ${num(f.defects)}장 중 놓친 불량 ${num(f.missed)}장` +
+  (f.overcalls === null ? '' : ` · 과검출 ${num(f.overcalls)}장`);
+
+export const operation = {
+  unlinkedTitle: (name: string, count: number) =>
+    `${name} · 작업 기록과 맞지 않는 검사 ${num(count)}건`,
+  unlinkedBody:
+    '해당 검사는 검사 목록과 재검 수에서 빠져 있으며 실시간 검사는 재개되지 않습니다. 설치 관리자에게 복구를 요청하십시오. 관리자는 원본을 보존하고 같은 시점의 프로젝트와 사용자 데이터 폴더를 함께 복구한 뒤 서버를 다시 시작하십시오.',
+  label: '운영 모델',
+  none: '운영 모델을 지정하지 않았습니다.',
+  manageForInspection: '모델 관리 및 보고서',
+  reportForInspection: '모델 정보 및 보고서',
+  noneTrained: '학습을 마친 모델이 없습니다.',
+  noneNote:
+    '실시간 검사와 라인 판정은 운영 모델로만 합니다. 지정하기 전에 하는 사진·폴더 검사는 시험 검사로 기록되며 자동 합격 근거가 되지 않습니다.',
+  showing: '이 화면의 모델',
+  latest: '가장 최근 학습',
+  autoSelected: '자동 학습에서 선택',
+  sorting: {
+    title: '종류 분류',
+    scope: '사진을 종류별로 분류합니다. 합격과 불합격은 판정하지 않습니다.',
+    reviewScope: (threshold: string | null) =>
+      `폴더 검사와 실시간 검사에서는 확신도가 ${threshold ? threshold + ' 미만인' : '낮은'} 사진을 재검합니다.`,
+    singleScope:
+      '단일 사진 판정에서는 재검 기준을 적용하지 않고 예측한 종류와 확신도를 보여 줍니다.',
+    review:
+      '확신도가 낮은 사진은 사람이 종류를 확인합니다. 처리하지 못한 사진은 원본을 확인하십시오.',
+    noOperating:
+      '실시간 검사에는 운영 모델이 필요합니다. 지정하기 전에 하는 사진·폴더 검사는 시험 검사로 기록됩니다.',
+    designate:
+      '결과 확인에서 종류별 분류 결과를 확인한 뒤 운영 모델로 지정하십시오. 지정하기 전에 하는 검사는 시험 검사로 기록됩니다.',
+    live: '서버의 입력 폴더에 들어오는 사진을 종류별로 분류합니다. 검사를 시작할 때 기준을 기록합니다. 합격과 불합격은 판정하지 않습니다.',
+    liveReview:
+      '확신도가 낮거나 처리하지 못한 사진은 재검합니다. 서버를 다시 시작해도 감시는 이어집니다.',
+    watching:
+      '화면을 닫아도 서버가 폴더를 계속 지켜봅니다. 아래에서 분류 결과와 재검할 사진을 확인하십시오.',
+    scratch:
+      '사전 학습 파일 없이 만든 모델입니다. 시험 결과를 현장 판정이나 출하 근거로 사용하지 마십시오.',
+    use: '종류 분류에만 사용하십시오. 운영 전에는 종류별로 분류 결과를 확인하십시오.',
+    prepare: '양품·불량 분류를 위한 기준 설정',
+    prepareNote:
+      '아래 기준을 바꿔도 종류 분류는 그대로입니다. 양품·불량 검사로 바꾸려면 사진을 가져온 뒤 양품에 해당하는 정상 이름표를 지정하십시오. 다른 종류는 모두 불량으로 봅니다.',
+    normalLink: '사진과 이름표에서 정상 이름표 확인',
+    noNormal: '양품에 해당하는 이름표를 지정하지 않아 합격·불합격 기준이 없습니다.',
+    manageNormal: '정상 이름표를 바꾸려면 프로젝트 담당자에게 요청하십시오.',
+    unmatched:
+      '이 모델의 종류 중 현재 정상 이름표에 해당하는 종류가 없습니다. 사진과 이름표 화면에서 정상 이름표를 확인하십시오.',
+    noPass: '종류 분류에는 자동 합격 기준을 적용하지 않습니다.',
+    validation: '검증 사진',
+    test: '시험 사진',
+    errors: (total: number, wrong: number) => `${num(total)}장 중 오분류 ${num(wrong)}장`,
+    failed: (total: number, n: number) => `${num(total)}장 중 처리 실패 ${num(n)}장`,
+    missing: (total: number) => `${num(total)}장 · 오분류 미측정`,
+    check: '지정 사유가 필요합니다',
+    explain: '종류별 분류 결과를 검토한 뒤 이 모델을 사용할 이유를 적으십시오.',
+    details:
+      '오분류는 예측한 종류가 이름표와 다른 사진입니다. 종류 분류에는 자동 합격 기준을 적용하지 않습니다.',
+    recorded: '학습 당시의 양품·불량 평가',
+    recordedNote: '학습할 때 기록한 수치입니다. 종류 분류에는 적용하지 않습니다.',
+    loading: '평가 기록을 불러오는 중입니다.',
+    unavailable: '평가 기록을 불러오지 못했습니다.',
+    retry: '평가 기록 다시 불러오기',
+  },
+  designationLimited: '운영 권한이 있는 프로젝트 소유자 또는 관리자만 지정할 수 있습니다.',
+  /** 확인 창을 여는 단추 (지정 동작) */
+  designate: '운영 모델로 지정…',
+  checkRestriction: '지정 제한 확인…',
+  /** 모델 목록으로 이동하는 링크 (지정하지 않는다) */
+  goToList: '모델 목록에서 고르기',
+  rollback: '이전 모델로 되돌리기…',
+  current: '운영 중',
+  /** 이 화면의 모델이 운영 모델이 아닐 때의 짧은 표시 */
+  notOperating: '운영 모델 아님',
+  /** 운영 모델보다 나중에 학습한 모델이 있을 때 (결과 화면은 운영 모델의 숫자를 보인다) */
+  newer: '새로 학습한 모델',
+  newerNote:
+    '운영 모델이 아니며, 이 화면의 숫자는 운영 모델의 것입니다. 지정 확인 창에서 두 모델의 평가 결과를 견줄 수 있습니다.',
+  dialog: {
+    title: '운영 모델 지정',
+    rollbackTitle: '이전 모델로 되돌리기',
+    loading: '평가 결과를 불러오는 중…',
+    failed: '지정 전 확인 내용을 불러오지 못했습니다.',
+    changes: '바뀌는 것',
+    from: '지금 운영 모델',
+    to: '새 운영 모델',
+    noneYet: '없음',
+    effects: [
+      '새로 시작하는 실시간 검사와 사진·폴더 검사가 새 운영 모델을 씁니다. 다시 학습해도 운영 모델은 바뀌지 않습니다.',
+      '실시간 검사는 접수한 사진을 처리한 뒤 새 운영 모델을 사용합니다. 모델을 불러오지 못하거나 검사 방식이 달라지면 운영 현황에서 중지 사유를 확인하십시오.',
+      '이전 운영 모델을 지정한 라인 요청은 판정 없이 거절됩니다. 현재 운영 모델을 확인하고 같은 요청 키와 사진으로 다시 보내십시오.',
+      '자동 합격은 새 운영 모델의 평가와 예외 허용 기록에 따릅니다. 이전 모델의 서면 예외는 이어지지 않습니다.',
+    ],
+    passAfter: '지정 후 자동 합격:',
+    passStopped: '보류 · 저장 평가 기준을 충족해도 합격 후보는 사람이 확인합니다.',
+    validation: '평가 결과',
+    validationNote:
+      '각 모델이 학습 때 기록한 평가 사진의 판정입니다. 두 모델의 사진 구성이 다르면 숫자를 직접 견줄 수 없습니다.',
+    colItem: '항목',
+    colCandidate: '새 운영 모델',
+    colCurrent: '지금 운영 모델',
+    differentGroup: '비교 묶음이 다릅니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
+    unknownGroup:
+      '같은 비교 묶음인지 확인하지 못했습니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
+    retryCurrent: '지금 운영 모델의 검사 영역 다시 확인',
+    rowDefects: '평가 사진의 불량',
+    rowMissed: '놓친 불량',
+    roleNow: '현재 기준',
+    roleThen: '학습 당시',
+    roleDesignation: '지정 당시',
+    normal: (names: string[]) =>
+      names.length ? `정상 ${names.map((name) => `‘${name}’`).join(', ')}` : '정상 이름표 없음',
+    roleWarning: '학습 당시와 현재 기준에서 놓친 불량을 각각 확인하십시오.',
+    sortingTraining: '학습 당시 양품·불량 기준의 기록입니다. 지금은 종류만 분류합니다.',
+    sortingArea: (count: number) => `이 영역의 이전 양품·불량 평가에서 놓친 불량 ${num(count)}장`,
+    roleNote:
+      '학습 당시와 현재의 정상 이름표로 같은 평가 사진을 확인한 결과입니다. 두 기준의 장수를 더하지 마십시오.',
+    splitMissed: (split: string | null | undefined, n: number) =>
+      `${split === 'test' ? '시험' : split === 'val' ? '검증' : '기록된 평가'}에서 놓친 불량 ${num(n)}장`,
+    rowOvercalls: '과검출',
+    anomalyOvercalls:
+      '과검출은 이상 점수가 합격 후보 기준 이상인 양품입니다. 실제 검사에서는 재검 또는 불합격 후보가 됩니다.',
+    unknown: '알 수 없음',
+    noRecord: '기록 없음',
+    unmeasured: '미측정',
+    count: (n: number) => `${num(n)}장`,
+    warnMissedTitle: '평가에서 불량을 놓친 모델입니다',
+    warnMissedBody: (n: number) =>
+      `평가 사진의 불량 중 ${num(n)}장을 양품으로 판정했습니다. 불량은 합격시키면 안 됩니다.`,
+    rowLocations: '위치를 찾지 못한 불량 사진',
+    warnLocationsTitle: '평가에서 위치를 찾지 못한 불량 사진이 있는 모델입니다',
+    warnLocationsBody: (n: number) =>
+      `놓친 불량은 없지만, 불량 사진 ${num(n)}장에서 표시한 불량 자리를 찾지 못했습니다. 이 사진들은 다른 자리의 표시로 불합격이나 재검이 되었습니다. 위치 표시를 그대로 신뢰하지 마십시오.`,
+    warnPartialTitle: '평가를 마치지 못했습니다',
+    warnPartialBody: (n: number) =>
+      `검증 사진 ${num(n)}장을 판정하지 못해 놓친 불량과 과검출은 미측정입니다. 결과 확인에서 원인을 확인하십시오.`,
+    warnNoneTitle: '비교할 검증 불량이 없습니다',
+    warnNoneBody: '이 모델이 불량을 잡는지 평가 사진으로 확인하지 못했습니다.',
+    clean:
+      '평가 사진의 불량을 놓치지 않았습니다. 자동 불합격을 사용하면 양품도 사람 확인 없이 불합격 처리될 수 있습니다.',
+    reason: '지정 사유',
+    reasonRequired: '지정 사유 (필수)',
+    reasonHint: '지정한 사람과 시각, 사유를 지정 이력에 남깁니다.',
+    staleHint: '입력한 사유는 저장하지 않았습니다.',
+    blockedHint: '지정할 수 없는 모델은 사유를 입력하거나 저장할 수 없습니다.',
+    reasonMissing: '지정 사유를 적으십시오.',
+    separateField:
+      '고정한 사진과 시험·검증 사진은 따로 평가합니다. 불량을 놓친 사진을 확인하십시오.',
+    fieldResult: ({
+      defects,
+      missed,
+      trial,
+      unavailable,
+      heldMissed,
+      goods,
+      overcalls,
+      review,
+    }: FieldAssessment) =>
+      (missed == null
+        ? unavailable
+          ? '고정한 사진에서 놓친 불량 미측정.'
+          : '고정한 사진에서 비교할 불량이 없습니다.'
+        : `고정한 사진에서 불량 ${num(defects)}장 중 놓친 불량 ${num(missed)}장` +
+          (heldMissed ? ` · 이 중 ${num(heldMissed)}장은 재검으로 보류했습니다.` : '.')) +
+      (overcalls == null
+        ? unavailable
+          ? ' 과검출 미측정.'
+          : ' 비교할 양품이 없습니다.'
+        : ` 양품 ${num(goods)}장 중 과검출 ${num(overcalls)}장.`) +
+      ` 재검 ${num(review)}장.` +
+      (trial ? ` 전체에 시험 검사 ${num(trial)}장이 포함됩니다.` : '') +
+      (unavailable ? ` 판정 불가 ${num(unavailable)}장은 제외했습니다.` : ''),
+    fieldComparison:
+      '지정하려면 ‘현장에서 배운 것’에서 고정한 평가 사진을 확인하고 현재 운영 모델과 비교하십시오.',
+    already: '이미 운영 모델입니다.',
+    confirm: '운영 모델로 지정',
+    confirmRollback: '이전 모델로 되돌리기',
+    confirming: '지정하는 중…',
+    cancel: '취소',
+    done: '운영 모델을 지정했습니다. 지정 이력에 기록했습니다.',
+    doneRollback: '이전 모델로 되돌렸습니다. 지정 이력에 기록했습니다.',
+    error: '운영 모델을 지정하지 못했습니다.',
+  },
+  history: {
+    title: '운영 모델 지정 이력',
+    lead: '운영 모델을 누가, 언제, 왜 지정했는지의 기록입니다. 기록은 고치거나 지울 수 없습니다.',
+    show: '지정 이력 보기',
+    empty: '아직 지정한 기록이 없습니다.',
+    loading: '지정 이력을 불러오는 중…',
+    failed: '지정 이력을 불러오지 못했습니다.',
+    caption: '운영 모델 지정 이력, 최근 것부터',
+    colAt: '지정 시각',
+    colKind: '구분',
+    colActor: '지정한 사람',
+    colModel: '운영 모델',
+    colPrevious: '이전 모델',
+    colValidation: '지정 때 평가',
+    colReason: '사유',
+    origin: {
+      designation: '지정',
+      rollback: '되돌리기',
+      migration: '업그레이드 때 이전',
+      reader: '리더 만들기',
+    } satisfies Record<DesignationOrigin, string>,
+    server: '서버',
+    upgrade: '서버 업데이트',
+    criteriaTitle: '자동 합격 기준 변경 이력',
+    beforeDesignation: '운영 모델 지정 전',
+    minimumChanged: (before: number, after: number) =>
+      `최소 불량 사진 ${num(before)}장 → ${num(after)}장`,
+    allowed: '자동 합격 예외 허용',
+    storedOnly: '저장 평가 기준만 예외 허용',
+    withdrawn: '자동 합격 예외 해제',
+    approvedField: (defects: number, missed: number) =>
+      defects === 0
+        ? '당시 현장 불량 부품 0개 · 놓친 불량 미측정'
+        : `당시 현장 불량 부품 ${num(defects)}개 중 놓친 불량 ${num(missed)}개`,
+    oldApproval: '이전 기록에 허용 당시의 기준과 평가가 모두 남아 있지 않습니다.',
+    approvedPhotos: (split: string | null, defects: number, missed: number) =>
+      `${split === 'val' ? '검증' : split === 'test' ? '시험' : '저장 평가'} 불량 사진 ${num(defects)}장 중 놓친 불량 ${num(missed)}장`,
+    reevaluated: (count: number, missed?: number | null) =>
+      `다시 평가한 시험 사진 ${num(count)}장 · ${missed == null ? '놓친 불량 미측정' : `놓친 불량 ${num(missed)}장`}`,
+    basis: (minimum: number, target: string) =>
+      `허용 당시 불량 사진 최소 ${num(minimum)}장 · 목표 미검률 ${target}`,
+    cutoff: (reject: boolean, value: string) => `${reject ? '불합격' : '합격'} 기준 ${value}`,
+    noCutoff: '판정 기준값 미기록',
+    regionRevision: (revision: number) => `검사 영역 판 ${num(revision)}`,
+    localOperator: '현장 사용자',
+    none: '없음',
+    noReason: '—',
+    migrationNote:
+      '업그레이드 때 이전: 명시적 지정이 생기기 전부터 검사에 쓰던 모델을 서버가 운영 모델로 기록한 것입니다.',
+    facts,
+    noFacts: '미측정',
+    modeMissing: '지정 당시 검사 방식 기록 없음',
+    recordedSetting: '저장된 설정',
+    warned: '경고',
+  },
+  trial: {
+    tag: '시험 검사 · 현장 판정 아님',
+    count: (n: number) => `이 중 시험 검사 ${num(n)}장 · 현장 판정 아님`,
+    before: '시험 검사로 기록됩니다. 이 결과로 출하 여부를 결정하지 마십시오.',
+    output: '사람이 확정한 값도 시험 기록입니다. 현장 판정이나 출하 근거로 사용하지 마십시오.',
+    note: '합격 후보도 사람이 확인합니다. 확정한 결과는 시험 기록으로만 남으며 출하 판정이나 자동 합격 근거가 되지 않습니다.',
+    start:
+      '운영 모델을 지정하지 않아 결과 화면의 모델로 시험 검사합니다. 결과는 자동 합격 근거가 되지 않습니다.',
+  },
+  watchBlocked: {
+    title: '운영 모델을 먼저 지정하십시오',
+    body: '실시간 검사는 운영 모델로만 시작합니다. 결과 확인이나 운영 → 모델에서 운영 모델을 지정한 뒤 다시 시작하십시오.',
+  },
+  /** 결과 화면·역할별 결과 화면 맨 위: 이 화면의 숫자가 어느 모델의 것인가 */
+  modelLoading: '평가한 모델의 이름을 확인하는 중…',
+  modelMissing: '평가한 모델의 이름을 확인하지 못했습니다. 운영 모델과 같은지 확인하십시오.',
+  compareEntry: '학습 모델 비교',
+  compareNeedsTwo: '비교하려면 학습을 한 번 더 진행하십시오.',
+  compareNeedsSameSplit: '같은 비교 묶음에 다른 모델이 없습니다.',
+  resultOf: {
+    operating: (name: string) => `${name}의 결과입니다.`,
+    autoSelected: (name: string) =>
+      `운영 모델을 지정하지 않아 자동 학습에서 선택한 ${name}의 결과를 표시합니다.`,
+    latest: (name: string) =>
+      `운영 모델을 지정하지 않아 가장 최근에 학습한 ${name}의 결과를 표시합니다.`,
+    newer: (name: string) =>
+      `${name}의 결과입니다. 그 뒤에 학습한 모델의 결과는 포함하지 않습니다.`,
+  },
+} as const;
+
+/** 운영 영역: 지정한 운영 모델로 날마다 검사하고 사람이 확인하는 곳. 네 묶음은 현황 · 검사 · 모델 · 기록. */
+export const area = {
+  title: '운영',
+  eyebrow: (name: string) => `운영 · ${name}`,
+  tabsLabel: '운영 묶음',
+  tabs: { overview: '현황', inspect: '검사', model: '모델', records: '기록' },
+  back: '← 운영 현황',
+  backModel: '← 운영 모델',
+} as const;
+
+const ko = (n: number) => n.toLocaleString('ko-KR');
+const evidenceRate = new Intl.NumberFormat('ko-KR', {
+  style: 'percent',
+  maximumSignificantDigits: 17,
+});
+const lastPhoto = (time: string) => `마지막 사진 · ${time}`;
+
+export const overview = {
+  title: '운영 현황',
+  normalRequired: {
+    title: '정상 이름표를 지정하십시오',
+    body: '업데이트할 때 기존 이름에서 정상 이름표를 하나로 정할 수 없었습니다. 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.',
+  },
+  lead: '운영 모델의 상태, 지금 사람이 할 일, 입력과 오늘의 검사를 한곳에서 봅니다.',
+  loading: '운영 현황을 불러오는 중…',
+  modelsFailed: '모델 목록을 불러오지 못했습니다.',
+  statusUnknown: '현재 상태를 확인할 수 없습니다.',
+  readAgain: '상태 다시 읽기',
+  noPhotos: '등록한 사진이 없습니다.',
+  recoverSpace: (button: string, state?: string) =>
+    [state, `공간을 확보한 뒤 ‘${button}’를 누르십시오.`].filter(Boolean).join(' '),
+  checkSpace: '저장 공간 확인 (새 탭)',
+  statusLoading: '검사 입력 상태와 운영 알림을 확인하는 중입니다.',
+  statusFailed:
+    '운영 상태를 불러오지 못했습니다. 자동 합격 기준, 검사 입력 상태와 운영 알림을 확인하지 못했습니다.',
+  reloadStatus: '운영 상태 다시 불러오기',
+  runsFailed: '검사 목록을 읽지 못해 남은 재검과 실시간 검사 상태를 확인할 수 없습니다.',
+  restoration: {
+    lead: '사진 복원 프로젝트입니다. 복원 전후의 화질을 비교합니다.',
+    empty: '등록한 사진이 없습니다. 복원 학습에 쓸 기준 사진을 추가하십시오.',
+    prepare: '사진 쌍 복원 학습',
+    pair: '학습에서 사진 쌍을 고르십시오. 학습을 마치면 결과 확인에서 복원 전후를 비교할 수 있습니다.',
+    training: '학습에서 복원 학습의 진행 상태를 확인하십시오.',
+    trained: '학습한 복원 모델이 있습니다',
+    result: '결과 확인에서 학습한 복원 모델을 고르고 복원 전후를 비교하십시오.',
+    limited: '복원 학습과 결과에 관해서는 프로젝트 담당자에게 문의하십시오.',
+    guide: '사진 복원 설명서',
+  },
+  noModel: {
+    title: '학습을 마친 모델이 없습니다',
+    prepare: '사진과 이름표를 준비한 뒤 학습을 시작하십시오.',
+    train:
+      '사진과 이름표를 확인하고 학습을 마치십시오. 학습 결과를 확인한 뒤 운영을 준비할 수 있습니다.',
+    requestTraining:
+      '품질 담당자에게 모델 학습을 요청하십시오. 학습이 끝나면 결과를 확인할 수 있습니다.',
+    queued: '학습 대기 중입니다.',
+    running: '학습 중입니다.',
+    stopping: '학습을 중지하는 중입니다.',
+    watching: '학습 상태가 바뀌면 이 화면이 갱신됩니다.',
+    limited: (inspect: boolean) =>
+      '프로젝트 담당자에게 모델 학습과 운영 준비 상태를 확인하십시오. ' +
+      (inspect
+        ? '재검이 남아 있으면 이곳에서 확인을 시작할 수 있습니다.'
+        : '검사 후에는 검사 기록과 남은 재검 수를 볼 수 있습니다.'),
+    empty: '등록한 사진이 없습니다. 먼저 사진을 추가하고 학습에 쓸 이름표를 확인하십시오.',
+    add: '사진 추가',
+    after: '사진을 준비한 뒤',
+    review: '사진과 이름표 확인',
+    counting: '학습에 쓸 사진의 이름표를 확인하고 있습니다.',
+    unknown: '이름표 상태를 확인하지 못했습니다.',
+    fewLabeled: (ready: number, minimum: number) =>
+      `이름표를 붙인 사진은 ${ko(ready)}장입니다. 분류 학습에는 이름표가 2개 이상, 이름표마다 사진 ${ko(minimum)}장 이상 필요합니다.`,
+    fewReviewed: (ready: number, minimum: number, masks: boolean) =>
+      `확인한 사진은 ${ko(ready)}장입니다. 학습하려면 사진을 ${ko(minimum)}장 이상 확인하고 ${masks ? '불량 영역을 칠한 사진' : '불량 박스가 있는 사진'}을 포함해야 합니다.`,
+    fewGroups:
+      '학습과 기준 설정에 서로 다른 양품 묶음이 필요합니다. 양품 사진과 묶음을 확인하십시오.',
+    unreviewed: (total: number, waiting: number) =>
+      `등록한 사진 ${ko(total)}장 중 확인하지 않은 사진 ${ko(waiting)}장이 있습니다.`,
+    unlabeled: (total: number, waiting: number) =>
+      `등록한 사진 ${ko(total)}장 중 이름표가 없는 사진 ${ko(waiting)}장이 있습니다.`,
+    markPhotos: '사진별로 불량을 표시하고 확인을 마치십시오.',
+    checkLabels: '학습에 쓸 사진의 이름표를 확인하십시오.',
+    body: '학습을 마치면 결과 확인에서 검증 결과를 보고 운영 모델을 지정합니다. 운영은 그다음부터 시작합니다.',
+    request:
+      '학습을 마치면 결과 확인에서 검증 결과를 보고 운영 권한이 있는 프로젝트 소유자나 관리자에게 운영 모델 지정을 요청하십시오.',
+    action: '학습으로',
+  },
+  noOperating: {
+    title: '운영 모델을 지정하면 운영을 시작합니다',
+    blockedTitle: '운영 모델로 지정할 수 있는 모델이 없습니다',
+    other:
+      '최근에 학습한 모델은 사전 학습 파일의 운영 승인 요건을 충족하지 않습니다. 모델 목록에서 다른 모델의 평가 결과와 지정 제한을 확인하십시오.',
+    body: '결과 확인에서 검증 결과를 확인한 뒤 운영 모델로 지정하십시오. 지정하기 전에 하는 검사는 시험 검사로 기록되며 자동 합격 근거가 되지 않습니다.',
+    bodyLimited:
+      '운영 모델은 운영 권한이 있는 프로젝트 소유자 또는 관리자가 지정합니다. 지정하면 이곳에 운영 상태와 할 일이 표시됩니다.',
+    pretrainedLimited:
+      '승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 사용할 수 없습니다. 프로젝트 담당자에게 사전 학습 파일을 사용한 재학습과 운영 준비를 요청하십시오.',
+    toResult: '결과 확인으로',
+    toModels: '모델 목록 보기',
+  },
+  todo: {
+    title: '지금 할 일',
+    review: (n: number) => `재검 ${ko(n)}장`,
+    linePhotos: (n: number) => `라인 재검 ${ko(n)}장`,
+    linePhotoScope: '사진을 보관한 라인 판정 중 다른 사람이 맡은 건은 뺍니다.',
+    lineStart: '라인 재검 확인 시작',
+    second: (n: number) => `두 사람 확인 ${ko(n)}장`,
+    secondScope: '직접 판정한 사진과 다른 사람이 맡은 사진은 제외합니다.',
+    secondStart: '두 사람 확인 시작',
+    secondStartAria: (n: number) => `두 사람 확인 ${ko(n)}장 시작`,
+    secondError: '두 사람 확인 목록을 불러오지 못했습니다.',
+    secondElsewhere: (n: number) =>
+      `이 모델에서 두 사람 확인을 마치지 않은 사진이 ${ko(n)}장 있습니다. 첫 판정자와 다른 사람이 확인해야 합니다. 목록에 없으면 담당자에게 확인을 요청하십시오.`,
+    lineStartAria: (n: number) => `라인 재검 ${ko(n)}장 확인 시작`,
+    lineError: '라인 재검 목록을 불러오지 못했습니다.',
+    failed: '검사 목록을 불러오지 못해 남은 재검 수를 확인할 수 없습니다.',
+    reload: '검사 목록 다시 불러오기',
+    archivedReview: '보관한 검사의 현장 확인이 남아 있습니다.',
+    reviewRuns: (n: number) => `검사 ${ko(n)}건에 남아 있습니다`,
+    withTrials: (n: number) => '이 중 시험 검사 ' + ko(n) + '장 · 운영 검사부터 확인합니다.',
+    trialOnly: '모두 시험 검사입니다. 운영 추이에 포함되지 않습니다.',
+    startTrial: '시험 검사 재검 확인 시작',
+    startTrialAria: (n: number) => '시험 검사 재검 ' + ko(n) + '장 확인 시작',
+    start: '재검 확인 시작',
+    startAria: (n: number) => `재검 ${ko(n)}장 확인 시작`,
+    none: '검사 목록에 확인할 사진이 없습니다.',
+    noReviewYet: '현재 확정할 재검은 없습니다. 진행 중인 검사가 끝나면 다시 확인하십시오.',
+    unknownReviews:
+      '일부 검사의 재검 장수를 확인할 수 없습니다. 검사 기록과 입력 자료를 대조하십시오.',
+    knownOnly: '장수를 확인한 검사만 합산했습니다.',
+    deletedFailed: '삭제한 검사의 미처리 내역을 확인하지 못했습니다.',
+    leftTitle: '검사 당시 미처리 내역',
+    leftFiles: (n: number) => '판정하지 않은 파일 ' + ko(n) + '개',
+    leftUnknown: '미처리 수량 미확인',
+    leftNote: (operate: boolean) =>
+      '각 검사가 끝났을 때의 기록입니다. 입력 자료와 이후 검사 기록을 대조하십시오. ' +
+      (operate
+        ? '판정이 없는 사진은 다시 검사하십시오.'
+        : '판정이 없는 사진은 프로젝트 담당자에게 다시 검사를 요청하십시오.'),
+    leftLimited: '검사 기록에 사진이 없어도 판정하지 않은 파일이 있을 수 있습니다.',
+    received: (at: string) => '접수 ' + at,
+    runList: '검사 목록 보기',
+    leftDeleted: (admin: boolean) =>
+      admin
+        ? '삭제한 검사는 열 수 없습니다. 삭제 전 백업과 현장 기록을 대조하십시오.'
+        : '삭제한 검사는 열 수 없습니다. 관리자에게 삭제 전 백업 확인을 요청하십시오.',
+    runNumber: (id: string) => '검사 번호 ' + id,
+    openRun: '검사 기록 보기',
+    openRunAria: (id: string) => '검사 기록 보기 · 검사 번호 ' + id,
+    moreRuns: (n: number) => `다른 미처리 내역 ${ko(n)}건 보기`,
+    currentPage: (current: number, pages: number) => ko(current) + ' / ' + ko(pages) + '쪽',
+    deleted: (n: number, partial: boolean) =>
+      '삭제한 검사에 남은 재검 ' + (partial ? '최소 ' : '') + ko(n) + '장',
+    deletedNote: (admin: boolean) =>
+      '해당 검사에서 사진을 열거나 판정을 확정할 수 없습니다. ' +
+      (admin
+        ? '출하 전에 결정 기록을 현장 기록 및 백업과 대조하십시오.'
+        : '출하 전에 현장 기록과 대조하고 관리자에게 백업 확인을 요청하십시오.'),
+    deletedRecords: '전체 재검 기록 보기',
+    line: (n: number) => `라인 재검 ${ko(n)}건`,
+    lineScope: '전체 기간 · 시험 검사 제외',
+    lineDetails:
+      '결정 기록에서 출처가 ‘라인’인 재검을 찾으십시오. 처리하지 못한 요청도 포함됩니다.',
+    lineHold: '확인이 끝나기 전에는 해당 부품을 출하하지 마십시오.',
+    linePending: '라인 재검 건수를 확인하는 중입니다.',
+    linePreparing: '이전 기록을 정리한 뒤 전체 기간의 라인 재검 건수가 표시됩니다.',
+    lineFailed: '라인 재검 건수를 확인하지 못했습니다.',
+    lineUnknown:
+      '전체 기간의 라인 재검 건수를 알 수 없습니다. 결정 기록과 현장 기록을 대조하십시오.',
+    readOnly: '현재 역할로는 판정을 확정할 수 없습니다.',
+    viewRun: '재검이 남은 최근 운영 검사 보기',
+    viewTrial: '재검이 남은 최근 시험 검사 보기',
+    startInspection: '폴더 검사 시작',
+    samples: (n: number) => `표본 확인 대기 ${ko(n)}묶음`,
+    samplesDeadline: (at: string) => `가장 이른 기한 ${at} (이 컴퓨터 시각)`,
+    samplesNoDeadline: '표본 확인 기한을 알 수 없습니다. 대기 표본을 바로 확인하십시오.',
+    samplesUnknown: '표본 확인 대기 여부를 알 수 없습니다. 자동 합격 근거를 다시 확인하십시오.',
+    samplesNote: '한 묶음에 여러 사진이 있을 수 있습니다. 기한을 넘기면 자동 합격을 보류합니다.',
+    samplesElsewhere:
+      '검사 목록에 남은 재검은 없습니다. 결정 기록에서 라인 판정과 보관한 검사를 확인하십시오.',
+    pendingOnly: '표본 확인 대기',
+    records: '결정 기록 보기',
+  },
+  state: {
+    title: '상태',
+    newSamples: '새 표본 확인 기한',
+    newSamplesDeadline: (h: number) =>
+      `선정 후 ${ko(h)}시간입니다. 이미 뽑힌 표본에는 선정 당시의 기한이 적용됩니다.`,
+    model: '운영 모델',
+    designated: (at: string, who: string) => `· ${at}에 ${who} 지정`,
+    history: '지정 이력 보기',
+    autoPass: '자동 합격',
+    notMeasured: '현재 운영 모델의 자동 합격 상태를 확인할 수 없습니다.',
+    evidence: '근거 보기',
+    unavailable: '확인할 수 없습니다.',
+    evidenceFailed: '자동 합격 근거를 다시 읽지 못했습니다. 합격 여부를 확인한 뒤 작업하십시오.',
+    unknownCount: '미측정',
+    evidenceHelp: '자동 합격 기준 읽기',
+    boundValue: (upper: number) => `95% 신뢰 상한 ${evidenceRate.format(upper)}`,
+    evidenceNote:
+      '저장 평가와 현장 확인 조건을 함께 봅니다. 상한만으로 자동 합격 여부를 정하지 않습니다.',
+    cumulativeEvidence: '누적 근거 보기',
+    fieldMisses: (n: number) => `현장 확인 누적 · 모델이 합격으로 본 불량 ${ko(n)}묶음`,
+    approximate: '비슷한 사진끼리 묶어 센 수는 실제 부품 수와 다를 수 있습니다.',
+    checkingEvidence: '자동 합격 근거를 확인하는 중입니다.',
+    checkEvidence: '근거 확인 필요',
+    conflictingEvidence:
+      '자동 합격 근거와 현재 기준이 일치하는지 확인할 수 없습니다. 확인이 끝날 때까지 합격 후보도 사람이 확인하십시오.',
+    inconsistentMiss:
+      '합격으로 본 불량이 보고되었으나 수량을 확인할 수 없습니다. 확인이 끝날 때까지 해당 부품의 출하를 보류하십시오.',
+    openUncertain:
+      '자동 합격으로 처리될 수 있지만 근거로 목표 충족 여부를 확인할 수 없습니다. 합격 후보도 사람이 확인하십시오.',
+    grouped: '하위 폴더 이름이나 부품 번호를 여러 부품에 쓰면 실제 부품 수와 다를 수 있습니다.',
+    groupHelp: '현장 확인을 묶는 기준',
+    target: '놓친 불량 비율 목표',
+    targetValue: (v: number) => evidenceRate.format(v) + ' 이하',
+    damaged: '불량 수를 확인할 수 없습니다. 입력 사진과 판정 기록을 대조하십시오.',
+    reentryHelp: '재지정 확인 기준',
+    reentryHold: (counts: ReentryEvidence | null | undefined) => {
+      if (!counts)
+        return '재지정 후 확인 수를 불러오지 못했습니다. 합격 후보도 사람이 확인하십시오.';
+      if (counts.missed > 0)
+        return '재지정 후 놓친 불량이 있어 확인 수를 늘려도 이번 보류를 해제할 수 없습니다. 합격 후보도 사람이 확인하십시오.';
+      const rest = [
+        counts.additionalZeroMissDefectsNeeded > 0
+          ? `불량 ${ko(counts.additionalZeroMissDefectsNeeded)}묶음`
+          : '',
+        counts.confirmedGood < 1 ? '양품 1묶음' : '',
+      ]
+        .filter(Boolean)
+        .join('과 ');
+      return rest
+        ? `재지정 후 놓친 불량 없이 ${rest}을 더 확인해야 합니다.`
+        : '재지정 후 확인이 끝날 때까지 합격 후보도 사람이 확인하십시오.';
+    },
+    reentryCounts: (counts: ReentryEvidence) =>
+      `새로 확인한 독립 묶음 · 막은 불량 ${ko(counts.caught)} · 놓친 불량 ${ko(counts.missed)} · 양품 ${ko(counts.confirmedGood)}`,
+    otherModel:
+      '자동 합격 근거는 운영 모델이 아닌 모델의 것이어서 여기에 표시하지 않습니다. 결과 확인에서 확인하십시오.',
+    noEvidence:
+      '이 작업에는 자동 합격 근거가 없습니다. 모델이 합격으로 본 사진도 사람이 확인합니다.',
+  },
+  inputs: {
+    title: '입력',
+    watch: '실시간 검사',
+    watchState: {
+      accepted: '시작하는 중',
+      running: '지켜보는 중',
+      paused: '일시 정지',
+      stopping: '멈추는 중',
+      failed: '입력 중단',
+    } as Record<string, string>,
+    watchLast: (t: string) => `오늘 마지막 판정 ${t}`,
+    noneToday: '오늘 판정 기록 없음',
+    queue: (n: number) => '대기 중인 파일 ' + ko(n) + '개',
+    queueUnknown: '대기 중인 파일 수 미확인',
+    watchNote:
+      '오늘 마지막 판정은 사진별 첫 판정을 기준으로 합니다. 대기 중인 파일은 안정화·재시도·판정을 기다리는 파일입니다.',
+    pausedCount: '마지막 폴더 확인 기준',
+    otherModel: '운영 모델이 아닌 모델',
+    noWatch: '실행 중인 실시간 검사가 없습니다.',
+    failed: '실시간 검사가 실행 중인지 확인할 수 없습니다.',
+    reload: '실시간 검사 다시 불러오기',
+    watchUnknown: '실시간 검사 상태를 확인하지 못했습니다.',
+    startWatch: '실시간 검사 시작',
+    open: '열기',
+    openAria: (name: string) => `${name} 열기`,
+    line: '라인 판정',
+    lineLast: (t: string) => `오늘 마지막 요청 ${t}`,
+    lineNone: '오늘 받은 요청이 없습니다.',
+    /** 라인 키 한 줄: 발급할 때 정한 키 이름 (이름 없는 이전 키는 키 번호 앞 8자) */
+    lineKey: (name: string) => `라인 · ${name}`,
+    lineKeyNone: '받은 사진이 없습니다.',
+    lineKeyPhoto: (time: string | null): string =>
+      time ? lastPhoto(time) : '마지막 사진을 받은 시각을 확인할 수 없습니다.',
+    loading: '판정 기록을 읽는 중입니다.',
+    partial: '일부 기록만 읽어 마지막 시각을 알 수 없습니다.',
+    unknown: '판정 기록을 읽지 못해 마지막 시각을 알 수 없습니다.',
+  },
+  /** 입력이 멈췄거나 운영 모델과 다른 모델로 도는 입력의 경고 한 줄 */
+  passCriterion: {
+    title: '자동 합격 기준',
+    check: '근거 다시 확인',
+    conflict: '저장 기준과 프로젝트에서 읽은 근거가 일치하지 않습니다. 근거를 다시 확인하십시오.',
+    invalid:
+      '저장 평가의 수량과 기준을 대조할 수 없습니다. 다시 확인해도 같으면 서버 관리자에게 문의하십시오.',
+    minimum: (count: number | string) =>
+      `저장 평가에서 불량 사진을 ${num(count)}장 이상 비교하고 한 장도 놓치지 않아야 합니다.`,
+    measured: (defects: number, missed: number) =>
+      `저장 평가 · 비교한 불량 사진 ${num(defects)}장 · 놓친 불량 ${num(missed)}장`,
+    beforeDesignation: '운영 모델을 지정하면 그 모델의 저장 평가 결과를 여기에 표시합니다.',
+    changeMinimum: '최소 불량 사진 수 변경',
+    unmeasured: '저장 평가의 불량 비교 결과가 미측정입니다.',
+    differentArea: '학습 당시의 저장 평가는 현재 검사 영역의 자동 합격 근거로 쓸 수 없습니다.',
+    reassessed:
+      '다시 평가한 결과만으로는 자동 합격 기준에 필요한 불량 사진 수를 확인할 수 없습니다. 아래 시험 사진 수에는 양품도 포함됩니다.',
+    field: (n: number, misses: number) =>
+      n === 0
+        ? '현장에서 확인한 불량 부품이 아직 없습니다. 놓친 불량은 미측정입니다.'
+        : `현장에서 확인한 불량 부품 ${num(n)}개 중 놓친 불량은 ${num(misses)}개입니다.`,
+    fieldLabel: '저장 평가와 현장 확인이 모두 필요합니다.',
+    located: (missed: number) => ` · 위치를 찾지 못한 불량 사진 ${num(missed)}장`,
+    beforeModel: '아직 운영 모델이 없습니다.',
+    enhancement: '사진 복원 결과로 합격·불합격을 판정하지 않습니다.',
+    enhancementScope: '저장한 값은 사진 복원에 적용되지 않습니다.',
+    enhancementChange: '변경한 값과 사유는 이력에 남습니다.',
+    reading: '문자 읽기에는 불량 사진으로 비교한 저장 평가가 없습니다.',
+    test: '시험 사진',
+    validation: '검증 사진',
+    unknownSplit: '평가 사진 구분 미상',
+    overlap:
+      '같은 사진이 두 수에 모두 들어갈 수 있습니다. 놓친 불량과 위치를 찾지 못한 불량 사진 수를 더하지 마십시오.',
+    locationsUnknown:
+      '이 평가에는 위치를 찾지 못한 불량 사진 수가 없습니다. 0장으로 간주하지 마십시오.',
+    stale: '마지막으로 읽은 기준입니다. 운영 현황을 다시 불러와 현재 기준을 확인하십시오.',
+    modelChanged:
+      '운영 모델이 변경되었습니다. 운영 현황을 다시 불러온 뒤 변경 내용을 확인하십시오.',
+    held: '기준 미충족 · 합격 후보 재검',
+    heldWithException: '예외 설정이 있어도 지금은 합격 후보를 사람이 확인해야 합니다.',
+    savedAllowance: '저장된 예외 설정',
+    stored_evaluation: '저장 평가 기준 충족',
+    legacy_allowance: '기존 명시적 허용 유지',
+    manager_exception: '담당자 서면 예외 허용',
+    reason: '변경 사유',
+    reasonHint: '500자 이내로 입력하십시오.',
+    reasonLimit: '변경 사유를 500자 이내로 줄이십시오.',
+    reasonMissing: '변경 사유에 읽을 수 있는 문자를 입력하십시오.',
+    reasonFull: '변경 사유 전체 보기',
+    unreadableReason:
+      '저장된 사유에 읽을 수 있는 문자가 없습니다. 예외를 허용한 담당자에게 확인하십시오.',
+    change: '기준 및 예외 변경',
+    count: '최소 불량 사진 수',
+    staleArea: (revision: number) =>
+      `검사 영역이 바뀌어 입력한 내용을 저장할 수 없습니다. 현재 영역(판 ${num(revision)})과 평가 결과를 확인한 뒤 다시 입력하십시오.`,
+    startOver: '입력한 내용 지우고 다시 시작',
+    reloading: '자동 합격 근거와 판정 기준이 일치하지 않아 다시 확인하고 있습니다.',
+    staleCriterion:
+      '자동 합격 기준이나 근거가 바뀌어 입력한 내용을 저장할 수 없습니다. 최소 불량 사진 수와 평가 결과, 예외 허용 여부를 확인한 뒤 다시 입력하십시오.',
+    resetException:
+      '최소 불량 사진 수를 바꾸면 기존 예외가 해제됩니다. 새 조건에서도 예외를 허용하려면 근거를 확인하고 다시 선택하십시오.',
+    staleRule:
+      '판정 기준이 바뀌어 입력한 내용을 저장할 수 없습니다. 현재 기준과 자동 합격 근거를 확인한 뒤 다시 입력하십시오.',
+    forRule: (reject: boolean, threshold: string) =>
+      `현재 ${reject ? '불합격' : '합격'} 기준 ${threshold}.`,
+    ruleScope:
+      '예외는 현재 검사 조건에서만 유효합니다. 판정 기준이나 자동 합격 목표를 바꾸면 예외가 해제됩니다.',
+    noLowering:
+      '지금은 최소 불량 사진 수를 낮출 수 없습니다. 자동 합격을 보류한 사유와 해제 조건을 확인하십시오.',
+    allow: '기준 미충족 시 자동 합격 예외 허용',
+    storedAllow: '저장 평가 기준 미충족 시 자동 합격 예외 허용',
+    exceptionTitle: '운영 모델의 자동 합격 예외를 허용합니다',
+    earlyPass:
+      '저장 평가 기준을 충족하지 못하거나 현장 확인이 끝나기 전에도 합격 후보가 자동으로 통과할 수 있습니다. 자동 합격 중지 사유가 있으면 중지를 유지합니다.',
+    confirmModel: (project: string, number: string) => `${project} · 운영 모델 번호 ${number}`,
+    confirmMinimum: (count: number) => `최소 불량 사진 수 ${num(count)}장`,
+    unknownField: '현장에서 확인한 불량과 놓친 불량은 미측정입니다.',
+    storedException: '저장 평가에 담당자 서면 예외 허용',
+    fieldRequired:
+      '저장 평가만 예외로 허용합니다. 현장 확인 조건을 충족할 때까지 합격 후보는 사람이 확인합니다.',
+    paused: '중지 중에는 저장한 예외를 적용하지 않습니다.',
+    savedException: '저장된 예외 사유',
+    revokeException: '저장된 예외 유지 (해제하려면 선택을 취소하십시오)',
+    blocked: '자동 합격을 중지한 동안에는 예외를 허용할 수 없습니다.',
+    currentEvidence: '현재 검사 조건의 집계',
+    revisionUnavailable:
+      '기준의 변경 여부를 확인할 수 없습니다. 다시 확인해도 같으면 서버 관리자에게 업데이트 여부를 문의하십시오.',
+    digits: '1장 이상으로 입력하십시오. 소수점과 기호를 빼고 숫자만 입력하십시오.',
+    tooMany: '정확히 저장할 수 있는 장수를 넘었습니다. 더 작은 수를 입력하십시오.',
+    noChange: '장수와 예외 설정이 현재 기준과 같습니다.',
+    oldMinimum:
+      '저장된 최소 장수가 지금 입력할 수 있는 범위를 넘습니다. 이력에서 끝자리가 달라질 수 있습니다. 저장 전에 위의 장수를 대조하십시오. 새로 입력하는 장수는 기존보다 작으므로 기준이 완화됩니다.',
+    fullMinimum: (digits: number) => `최소 장수 전체 보기 (${num(digits)}자리)`,
+    countHint: '최소 장수는 이 프로젝트의 다음 운영 모델에도 적용됩니다.',
+    exceptionHint:
+      '예외는 현재 운영 모델에만 적용됩니다. 저장 평가가 부족하거나 현장 확인이 끝나기 전에도 불량이 사람 확인 없이 통과할 수 있습니다.',
+    keepHint:
+      '새 장수에서도 예외를 유지하려면 저장할 때 ‘예외 유지’를 입력하십시오. 예외를 해제하려면 선택을 푸십시오.',
+    removeHint: '현재 운영 모델의 조기 허용과 기존 명시적 허용도 함께 해제됩니다.',
+    release: '자동 합격 예외를 허용하시겠습니까?',
+    keep: '자동 합격 예외를 유지하시겠습니까?',
+    relax: '최소 불량 사진 수를 낮추시겠습니까?',
+    relaxHint:
+      '비교한 불량 사진이 더 적어도 저장 평가 기준을 충족할 수 있습니다. 불량이 사람 확인 없이 통과할 수 있습니다.',
+    approvalHint: '다른 사유로 자동 합격이 계속 보류될 수 있습니다. 저장 후 상태를 확인하십시오.',
+    relaxWord: '기준 완화',
+    keepWord: '예외 유지',
+    existing: (n: number | string) => `최소 불량 사진 수 · ${num(n)}장`,
+    compare: (from: number | string, to: number) =>
+      `최소 불량 사진 수 · ${num(from)}장 → ${num(to)}장`,
+    noModel: '운영 모델 미지정',
+    confirm: '확인하고 저장',
+    changed: '작성 중 기준이나 근거가 바뀌었습니다. 변경 이력을 대조한 뒤 다시 작성하십시오.',
+    changedInDialog: '기준을 다시 확인해야 합니다. 취소한 뒤 현재 기준을 확인하십시오.',
+    modelPending:
+      '운영 모델을 확인할 때까지 현재 기준을 표시하지 않습니다. 위의 안내에서 다시 시도하십시오.',
+    draftPending: '입력한 값은 그대로 남아 있습니다. 운영 모델과 기준을 다시 확인하십시오.',
+    modelInDialog:
+      '운영 모델을 다시 확인해야 합니다. 이 창에서는 저장을 요청하지 않았습니다. 취소한 뒤 모델을 대조하십시오.',
+    replaced:
+      '운영 모델이 바뀌어 입력한 값을 적용할 수 없습니다. 모델과 기준을 대조한 뒤 다시 작성하십시오.',
+    pausedConfirmation: '입력한 확인 문구 (읽기 전용)',
+    priorModel: '입력할 때의 모델',
+    currentModel: '현재 모델',
+    prior: (n: number | string, enabled: boolean) =>
+      `입력할 때의 기준 · 최소 ${num(n)}장 · ${enabled ? '예외 허용' : '예외 없음'}`,
+    current: (n: number | string, enabled: boolean) =>
+      `현재 기준 · 최소 ${num(n)}장 · ${enabled ? '예외 허용' : '예외 없음'}`,
+    reset: '입력을 지우고 다시 작성',
+    saved: '자동 합격 기준을 저장했습니다.',
+    savedHere: '이 화면에서 저장한 기준',
+    reasonChanged: '예외 사유가 바뀌었습니다.',
+    savedReason: '저장 당시의 예외 사유 보기',
+    savedSetting: (n: number | string, enabled: boolean) =>
+      `최소 ${num(n)}장 · ${enabled ? '예외 허용' : '예외 없음'}`,
+    savedDifferent:
+      '이 화면에서 저장한 값이 현재 기준과 다릅니다. 변경 이력에서 모델과 장수, 예외 사유를 대조하십시오.',
+    savedUnverified: '저장을 마쳤지만 현재 기준을 확인할 수 없습니다. 다시 확인하십시오.',
+    history: '모델 화면에서 변경 이력 보기',
+    historyInTab: '모델 화면에서 변경 이력 보기 (새 탭)',
+    save: '저장',
+    saving: '저장하는 중입니다.',
+    failed:
+      '저장 결과를 확인할 수 없습니다. 다시 저장하기 전에 현재 기준과 변경 이력을 확인하십시오.',
+    forbidden:
+      '변경 권한이 없습니다. 서버 관리자 또는 운영 권한이 있는 프로젝트 소유자에게 문의하십시오.',
+  },
+  backupSchedule: {
+    title: '백업 예약의 자동 실행 설정을 확인하지 못했습니다.',
+    body: '시범 운영을 시작하기 전에 서버 관리자에게 예약 설정과 다음 백업 시각 확인을 요청하십시오.',
+    admin:
+      '시범 운영 전에 서버에서 백업 타이머와 다음 실행 시각을 확인하십시오. 예약이 꺼져 있으면 켜십시오.',
+    link: '백업 및 복구 확인',
+  },
+  retryReceipts: {
+    loading: '재전송 기록을 읽는 중입니다.',
+    unreadable: '재전송 기록을 읽지 못했습니다.',
+    unknown: '새 전송 결과를 확인할 수 없습니다.',
+    waiting: '새 전송 결과를 아직 확인하지 못했습니다. 5초마다 다시 확인합니다.',
+    received: '수신 서버가 통보를 받았습니다.',
+    lastKnown: '마지막으로 읽은 전송 상태입니다. 다시 읽은 뒤 조치하십시오.',
+    attempts: (n: number) => (n ? `이번 차례 ${num(n)}회 시도` : '이번 차례 시도 전'),
+    pending: (n: number) => `재전송 대기 ${num(n)}건`,
+    others: (n: number) => `그 밖의 재전송 대기 ${num(n)}건`,
+    held: (n: number) => `전송 보류 ${num(n)}건`,
+    more: (n: number) => `나머지 ${num(n)}건 보기`,
+    check: '한 번 이상 전송에 실패했습니다. 최근 전송 시도에서 같은 번호의 결과를 확인하십시오.',
+    report: '한 번 이상 전송에 실패했습니다. 서버 관리자에게 전송 번호를 알려 주십시오.',
+    relayed: '중계 서버가 메일을 받았습니다. 받은 편지함에서 확인하십시오.',
+    number: (id: number) => `#${id}`,
+  },
+  deliveryFailures: {
+    title: '운영 알림 전송 실패',
+    retried: '운영 알림 전송 실패 후 재전송',
+    retrying: '웹훅 재전송 대기',
+    blocked: '웹훅 전송 보류',
+    configure:
+      '웹훅 통보가 꺼져 있습니다. 수신 주소를 저장한 뒤 같은 전송 번호의 결과를 확인하십시오.',
+    disabled:
+      '웹훅 통보가 꺼져 있습니다. 서버 관리자에게 전송 번호를 알리고 수신 주소 설정을 요청하십시오.',
+    lead: '웹훅 수신 서버의 응답을 확인한 뒤 다시 전송하십시오.',
+    request: '웹훅 수신에 실패했습니다. 관리자에게 전송 번호를 알려 다시 전송을 요청하십시오.',
+    settings: '웹훅 설정 확인',
+    unknown: '운영 알림',
+    types: {
+      input_stopped: '검사 입력 중지',
+      backup_failed: '예약 백업 실패',
+      designation_removed: '운영 모델 지정 해제',
+      backup_overdue: '백업 기한 초과',
+      low_disk_space: '저장 공간 부족',
+      drift_alert: '현장 판정 변화 감지',
+      reject_suspended: '자동 불합격 중지',
+    },
+    delivery: (id: number) => `전송 번호 ${id}`,
+    detail: (at: string, attempts: number, zone: string) =>
+      `마지막 실패 (${zone}) ${at} · ${num(attempts)}회 시도`,
+    retry: '다시 전송 요청',
+    retryFailed: '다시 전송을 요청하지 못했습니다.',
+    queued: '다시 전송을 요청했습니다.',
+  },
+  alerts: {
+    storage: {
+      backup_failed: '예약 백업이 실패했습니다. 백업 로그를 확인하십시오.',
+      designation_removed:
+        '승인된 사전 학습 파일 사용을 확인할 수 없어 운영 모델 지정이 해제되었습니다.',
+      backup_overdue: '예정된 시간 안에 백업이 완료되지 않았습니다.',
+      low_disk_space: '데이터 디스크의 여유 공간이 부족합니다.',
+    },
+    resumeLine: '라인 입력 재개',
+    resumeFailed: '검사 입력을 재개하지 못했습니다.',
+    resumeUnknown: '입력 재개 결과를 확인하지 못했습니다.',
+    resumeStopped: '현재 상태 · 중지. 중지 사유를 확인하십시오.',
+    resumeRunning: '현재 상태 · 중지 해제. 사진의 판정은 결정 기록에서 따로 확인하십시오.',
+    resumePaused: '현재 상태 · 일시 정지.',
+    resumeUnread: '현재 상태를 확인할 수 없습니다. 입력 상태를 다시 읽으십시오.',
+    readInput: '입력 상태 다시 읽기',
+    closeResume: '재개 안내 닫기',
+    beforeResume: '운영 모델을 확인한 뒤 입력을 재개할 수 있습니다.',
+    lineResumeHint: '운영 모델을 확인한 뒤 라인 입력을 재개하십시오.',
+    checkLine: '키 번호와 운영 모델을 확인한 뒤 해당 장비의 입력을 재개하십시오.',
+    askManager: '입력 재개는 프로젝트 담당자나 서버 관리자에게 요청하십시오.',
+    stale: '마지막으로 읽은 입력 경고입니다. 현재 상태를 다시 확인하십시오.',
+    namedKey: (name: string, number: string) => `${name} (키 번호 ${number})`,
+    resumeWatch: '검사 다시 시작',
+    watch: '실시간 검사',
+    line: '라인',
+    stopped: '예상 시간 안에 사진이 들어오지 않았습니다. 장비가 사진을 보내고 있는지 확인하십시오.',
+    watchStopped: (seconds: number) =>
+      `예상 간격(${ko(seconds)}초) 안에 사진을 접수하지 못했습니다. 장비의 저장 상태와 입력 폴더를 확인하십시오.`,
+    stoppedSolo:
+      '예상 시간 안에 사진이 들어오지 않았습니다. 혼자 쓰는 설치에서는 장비의 사진을 받을 수 없습니다. 장비를 연결한 팀 서버에서 사진 도착을 확인하십시오.',
+    keySettings: '라인 키 관리',
+    lastPhoto,
+    mismatch: '현재 운영 모델과 검사 모델이 다릅니다.',
+    model: (name: string) => `검사 모델 · ${name}`,
+  },
+  today: {
+    title: '오늘 검사',
+    since: (day: string) => `${day} 00:00부터`,
+    inspected: '검사',
+    pass: '합격',
+    fail: '불합격',
+    waiting: '재검 판정',
+    confirmed: '사람이 확정',
+    sorted: '종류 분류',
+    count: (n: number) => `${ko(n)}장`,
+    atLeast: (n: number) => (n > 0 ? `${ko(n)}장 이상` : '확인 불가'),
+    loading: '오늘 판정을 읽는 중입니다.',
+    note: '이 컴퓨터의 오늘 날짜를 기준으로 실시간 검사, 폴더 검사, 라인 판정을 셉니다. 삭제한 검사의 결정 기록도 포함합니다. ‘사람이 확정’은 이번 검사에서 확정하거나 고친 판정이 남은 사진입니다. 되돌리거나 이어받은 판정은 제외합니다. 합격·불합격에도 포함되므로 따로 더하지 않습니다. 라인 재검에는 시간 초과 등으로 판정하지 못한 사진도 포함합니다. ‘지금 할 일’의 라인 재검은 전체 기간 중 직접 확인할 수 있는 사진 수입니다.',
+    trial: (n: number) => `시험 검사 ${ko(n)}장은 세지 않았습니다.`,
+    capped: (n: number) =>
+      `처음 ${ko(n)}장까지만 읽어 확인한 최소 수량을 표시합니다. 검사·합격·불합격·확인 대기의 하루 합계는 운영 추이에서 ‘표로 보기’를 펼쳐 확인하십시오.`,
+    unverified:
+      '오늘 불러온 결정 기록만 표시합니다. 전체 기간에 빠진 기록이 있는지는 아직 확인하지 못했습니다.',
+    incomplete: '읽지 못한 기록이 있어 확인한 최소 수량만 표시합니다. 현장 기록과 대조하십시오.',
+    minimum: (n: number) =>
+      `전체 기간의 결정 기록 ${ko(n)}건을 읽지 못해 오늘 확인한 최소 수량만 표시합니다. 수량을 알 수 없는 항목은 ‘확인 불가’로 표시합니다.`,
+    partialTrial: (n: number) => `읽은 기록 중 시험 검사 ${ko(n)}장을 제외했습니다.`,
+    empty: '오늘 기록된 판정이 없습니다.',
+    failed: '오늘 판정을 불러오지 못했습니다.',
+    summaryUnavailable:
+      '내용을 확인할 수 없는 판정이 있어 오늘 합계를 표시하지 않습니다. 관리자에게 프로젝트와 날짜를 알려 기록 점검을 요청하십시오.',
+    unavailable: '이 서버는 결정 기록을 제공하지 않아 오늘의 판정 수를 표시할 수 없습니다.',
+    records: '기록 보기',
+  },
+  drift: {
+    title: '변화 감지',
+    lead: '운영 모델의 현장 판정이 평소와 달라졌는지 날마다 봅니다.',
+    open: '변화 감지 보기',
+  },
+} as const;
+
+export const records = {
+  title: '결정 기록',
+  lead: '이 프로젝트에서 내린 판정의 기록입니다. 실시간 검사, 폴더 검사, 라인 판정이 모두 남으며 기간으로 조회하고 내려받을 수 있습니다.',
+  unavailable: '이 서버는 결정 기록을 제공하지 않습니다.',
+  adminNote: '여러 프로젝트의 기록은 관리 → 결정 기록에서 봅니다.',
+} as const;
+
+export const operatingModel = {
+  title: '운영 모델',
+  lead: '운영 모델과 후보 모델의 검증 결과를 견주고, 운영 모델을 지정하거나 되돌립니다. 지정과 되돌리기는 지정 이력에 남습니다.',
+  compareLead: '모델별 검증 결과를 비교하고 운영 모델의 지정 이력을 확인합니다.',
+  historyLead: '운영 모델이 언제, 왜 바뀌었는지 지정 이력에서 확인합니다.',
+  readOnly: '운영 모델은 운영 권한이 있는 프로젝트 소유자 또는 관리자가 지정합니다.',
+  others: '그 밖의 작업',
+  field: '현장에서 배운 것',
+  package: '모델 패키지',
+} as const;

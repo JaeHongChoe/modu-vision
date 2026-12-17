@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 from pathlib import Path
@@ -11,7 +12,12 @@ import pytest
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import enhancement, inspection, line_inference, routes, store
 from backend.api.v2.errors import ApiV2Error
-from backend.tests.test_api_v2 import create, png, server
+from backend.tests.test_api_v2 import (
+    create,
+    installed_optional_task_engines,
+    png,
+    server,
+)
 
 
 def seeded(server, task):
@@ -28,6 +34,44 @@ def seeded(server, task):
             (Path(project["models_dir"]) / model).mkdir()
         state["activeModelId"] = models["restoration"] if task != "image_enhancement" else models["inspection"]
     return api, project, f"/api/v2/projects/{pid}", models
+
+
+@pytest.mark.parametrize("task", ["detection", "segmentation", "anomaly", "text_reading"])
+def test_single_photo_preview_matches_the_upload_and_model_kind(server, monkeypatch, task, installed_optional_task_engines, tmp_path):
+    api, project, base, models = seeded(server, task)
+    model = models["ocr" if task == "text_reading" else "inspection"]
+    path = base + "/models/" + model
+    monkeypatch.setattr(routes, "_job_view", lambda *args: {"state": "done"})
+    monkeypatch.setattr(routes, "_predict_model", lambda *a, **kw: {"verdict": "REVIEW", "heatmapUrl": "model-output"})
+    source = Image.new("L", (128, 48), 176)
+    source.putpixel((71, 27), 43)
+    data = io.BytesIO()
+    source.save(data, "TIFF")
+    files = {"file": ("part.tif", data.getvalue(), "image/tiff")}
+    assert "originalUrl" not in api.post(path + "/predict", files=files).json()
+    from backend.api.v2 import image_cache
+    monkeypatch.setattr(image_cache, "THUMBNAIL_CACHE_DIR", tmp_path / "trial-preview")
+    inline = api.post(path + "/predict?explain=true", data={"preview": "inline"}, files=files).json()
+    assert inline["verdict"] == "REVIEW" and inline["heatmapUrl"] == "model-output"
+    header, encoded = inline["originalUrl"].split(",", 1)
+    assert header == "data:image/png;base64"
+    with Image.open(io.BytesIO(base64.b64decode(encoded, validate=True))) as picture:
+        assert picture.size == (128, 48) == (inline["width"], inline["height"])
+        assert picture.getpixel((71, 27)) == (43, 43, 43)
+    assert not list(image_cache.THUMBNAIL_CACHE_DIR.glob("v2-*.png"))
+    result = api.post(path + "/predict?explain=true", files=files).json()
+    assert result["verdict"] == "REVIEW" and result["heatmapUrl"] == "model-output"
+    url = result["originalUrl"]
+    assert url.startswith(path + "/explanations/uploads/")
+    response = api.get(url)
+    assert response.headers["content-type"] == "image/png"
+    with Image.open(io.BytesIO(response.content)) as preview:
+        assert preview.size == (128, 48) == (result["width"], result["height"])
+        assert preview.getpixel((71, 27)) == (43, 43, 43)
+    assert api.get(url.replace(model, models["restoration"])).status_code == 422
+    with store.transaction(project) as state:
+        state["jobs"][model]["deletedAt"] = 1
+    assert api.get(url).status_code == 410
 
 
 @pytest.mark.parametrize("foreign", ["restoration", "ocr"])
@@ -73,7 +117,7 @@ def test_inspection_routes_reject_other_models(server, monkeypatch, tmp_path, fo
 
 @pytest.mark.parametrize("task,kind", [("detection", "inspection"), ("text_reading", "ocr"),
                                       ("image_enhancement", "restoration")])
-def test_project_summaries_and_model_lists_use_native_kind(server, task, kind):
+def test_project_summaries_and_model_lists_use_native_kind(server, task, kind, installed_optional_task_engines):
     api, project, base, models = seeded(server, task)
     summary = api.get(base).json()
     assert summary["latestJob"]["id"] == summary["latestModelId"] == models[kind]
@@ -95,7 +139,7 @@ def test_project_summaries_and_model_lists_use_native_kind(server, task, kind):
     ("text_reading", "/ocr/transcripts/import"),
     ("text_reading", "/photos/p_missing/transcript"),
 ])
-def test_task_specific_model_routes(server, task, path):
+def test_task_specific_model_routes(server, task, path, installed_optional_task_engines):
     api, _, base, models = seeded(server, task)
     model = models["restoration" if task == "segmentation" else "inspection"]
     url = base + "/models/" + model + path
@@ -165,6 +209,8 @@ def test_default_segmentation_admission_uses_the_recipe_upper_bound(server, monk
                                       {**project, "source_dataset_dir": str(store.photos_dir(project))},
                                       "fast").config_overrides
     assert config["input_size"] == max(training_options.SIZES["segmentation"]) == 512
+    # On a GPU the one-button segmentation uses the detection step budget (at least 30 epochs).
+    assert config["epochs"] >= 30
     expected = 2 * 1024**3 + config["batch_size"] * config["input_size"]**2 * 12000
     preflight = api.post(base + "/training/preflight", json={}).json()
     assert preflight["status"] == "fits"
@@ -174,7 +220,7 @@ def test_default_segmentation_admission_uses_the_recipe_upper_bound(server, monk
     assert model["defaults"]["inputSize"] is None
 
 
-def test_restoration_progress_survives_status_poll_and_interrupted_cleanup(server):
+def test_restoration_progress_survives_status_poll_and_interrupted_cleanup(server, installed_optional_task_engines):
     api, project, base, models = seeded(server, "image_enhancement")
     model = models["restoration"]
     path = Path(project["models_dir"]) / model / "epoch.txt"
@@ -208,7 +254,7 @@ def test_schema_exposes_synthesis_parameter_bounds_and_method_metadata(server):
     assert set(schemas["DiskCategories"]["required"]) == {"photos", "models", "runs", "caches"}
 
 
-def test_ocr_uses_only_readers_for_transcript_actions(server):
+def test_ocr_uses_only_readers_for_transcript_actions(server, installed_optional_task_engines):
     api, _, base, models = seeded(server, "text_reading")
     model = models["inspection"]
     path = base + "/models/" + model + "/photos/p_missing/transcript"

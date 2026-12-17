@@ -1,4 +1,6 @@
 """OpenAPI responses for the assistant listener."""
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict
 
 
@@ -32,6 +34,8 @@ class AssistantConfigured(BaseModel):
 class AssistantAvailability(AssistantConfigured):
     provider: str | None
     model: str | None
+    # Only for the on-premises provider: result of the last connection test (None until tested).
+    toolCalling: bool | None = None
 
 
 class AssistantConnectionTest(BaseModel):
@@ -39,11 +43,23 @@ class AssistantConnectionTest(BaseModel):
     model: str
     answer: str
     tokens: int
+    tokensEstimated: bool = False
+    toolCalling: bool | None = None
+    models: list[str] | None = None
+    modelsTotal: int | None = None
+
+
+class AssistantLocalFailure(BaseModel):
+    code: str
+    message: str
 
 
 class AssistantUsageTotal(BaseModel):
     runs: int
     tokens: int
+    missingRuns: int = 0
+    estimatedRuns: int = 0
+    legacyRuns: int = 0
 
 
 class AssistantUserUsage(AssistantUsageTotal):
@@ -70,10 +86,23 @@ class AssistantSettingsResponse(BaseModel):
     steps: int
     tokens: int
     seconds: int
+    provider: str
+    local_url: str | None
+    local_model: str | None
+    local_ca: str | None
+    local_tools: bool | None
+
+
+KeyStatus = Literal["missing", "invalid", "present"]
 
 
 class AssistantSettingsView(AssistantSettingsResponse, AssistantConfigured):
     models: list[str]
+    stored_key_status: KeyStatus
+    environment_key_status: KeyStatus
+    local_key_status: KeyStatus
+    local_key_set: bool
+    local_networks: list[str]
 
 
 class AssistantUpload(BaseModel):
@@ -87,6 +116,9 @@ class AssistantRunId(BaseModel):
 class AssistantRun(AssistantRunId):
     project: str | None
     state: str
+    preview: str | None = None
+    projectName: str | None = None
+    startedAt: float | None = None
 
 
 class AssistantEvent(BaseModel):
@@ -95,6 +127,9 @@ class AssistantEvent(BaseModel):
     text: str
     timestamp: float | None = None
     usage: int | None = None
+    usageSource: Literal["reported", "estimated", "missing", "legacy"] | None = None
+    replyKind: Literal["read_only", "requested", "unconfirmed"] | None = None
+    toolless: bool | None = None
     requestId: str | None = None
     approved: bool | None = None
     tool: str | None = None
@@ -111,3 +146,12 @@ class AssistantEvents(BaseModel):
 
 class AssistantAccepted(BaseModel):
     accepted: bool
+
+
+class AssistantRemoval(BaseModel):
+    project: str
+    complete: bool
+
+
+class AssistantApproval(AssistantAccepted):
+    removal: AssistantRemoval | None = None

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 from backend.engine.enhancement_runtime import Processor, LEARNED
-from . import routes, store, training_options
+from . import model_timing, routes, store, training_options
 from .enhancement import BASE, router, resolve, INSPECTION_TASKS
 from .enhancement_options import EnhancementRecipe, ResolvedEnhancementRecipe, Strict
 from .errors import ApiV2Error
@@ -30,6 +30,8 @@ class EnhancementVerdictChange(BaseModel):
     before: Literal["OK", "NG", "REVIEW"]
     after: Literal["OK", "NG", "REVIEW"]
     defective: bool
+    missedBefore: bool = False
+    missedAfter: bool = False
 
 
 class EnhancementComparison(BaseModel):
@@ -47,6 +49,10 @@ class EnhancementAuditResponse(Strict):
     recipe: ResolvedEnhancementRecipe
     validation: EnhancementComparison
     test: EnhancementComparison
+    warmupPerMethod: int = 0
+    device: model_timing.TimingDevice | None = None
+    photoSize: model_timing.PhotoSize | None = None
+    photoSizesVary: bool | None = None
     recommended: bool
     reason: str
 
@@ -65,7 +71,7 @@ def runtime_pair(project, model_id):
 
 
 def cohort(project, model_id, state):
-    from .verdict import normal_classes
+    from .verdict import project_normal_classes
     from backend.api.routes_evaluation import _evaluation_class_semantics
 
     entry = state["jobs"][model_id]
@@ -78,9 +84,10 @@ def cohort(project, model_id, state):
     if task == "classification":
         meta = base.metadata
         roles = _evaluation_class_semantics(meta, task)["roles"]
-        normals = normal_classes(meta["classes"], store.normal_names(state), roles)
+        normals = project_normal_classes(meta["classes"], state, roles)
         if not normals:
-            raise ApiV2Error(422, "normal_label_required", "분류 프로젝트의 양품 이름표를 지정하십시오.")
+            raise ApiV2Error(422, "normal_label_required",
+                             "놓친 불량과 과검출을 비교하려면 양품과 불량을 판정하는 모델이 필요합니다.")
     photos = {k: [] for k in ("val", "test")}
     for photo_id, photo in state["photos"].items():
         split = photo.get("split")
@@ -97,36 +104,58 @@ def cohort(project, model_id, state):
         photos[split].append((photo_id, photo, defective))
     if any(not any(b for _, _, b in rows) or not any(not b for _, _, b in rows) for rows in photos.values()):
         raise ApiV2Error(422, "enhancement_audit_labels", "검증·시험에 각각 양품과 불량 사진이 필요합니다.")
-    return digest, base, alternative, photos
+    return digest, base, alternative, photos, normals
 
 
-def compare(run, rows):
+def compare(run, rows, *, task, normals=()):
     before, after = EnhancementVerdictCounts(), EnhancementVerdictCounts()
     changes = []
     new_misses = recovered_misses = 0
     for photo_id, photo, defective in rows:
-        decisions = []
+        decisions, misses = [], []
         for counts, enabled in ((before, False), (after, True)):
             start = monotonic()
-            decision = run(photo, enabled)
+            result = run(photo, enabled)
+            if not training_options._scorable(task, result):
+                raise ValueError("사진을 평가하지 못했습니다.")
+            decision = result.get("verdict")
+            missed = defective and training_options.pass_candidate(result, task, normals)
             if decision not in {"OK", "NG", "REVIEW"}:
                 raise ValueError("양품·불량·재검 판정이 필요합니다.")
             counts.meanMs += (monotonic() - start) * 1000
             counts.total += 1
             counts.defects += defective
-            counts.missed += defective and decision == "OK"
+            counts.missed += missed
             counts.falseRejects += not defective and decision == "NG"
             counts.review += decision == "REVIEW"
             decisions.append(decision)
-        if decisions[0] != decisions[1]:
-            changes.append(EnhancementVerdictChange(photoId=photo_id, before=decisions[0],
-                                                    after=decisions[1], defective=defective))
-        new_misses += defective and decisions[0] != "OK" and decisions[1] == "OK"
-        recovered_misses += defective and decisions[0] == "OK" and decisions[1] != "OK"
+            misses.append(missed)
+        if decisions[0] != decisions[1] or misses[0] != misses[1]:
+            changes.append(EnhancementVerdictChange(
+                photoId=photo_id, before=decisions[0], after=decisions[1], defective=defective,
+                missedBefore=misses[0], missedAfter=misses[1]))
+        # A held misclassification newly allowed to pass is unsafe even if both predictions were good.
+        released = defective and decisions[0] != "OK" and decisions[1] == "OK"
+        new_misses += (not misses[0] and misses[1]) or released
+        recovered_misses += misses[0] and not misses[1]
     for counts in (before, after):
         counts.meanMs = round(counts.meanMs / counts.total, 3)
     return EnhancementComparison(before=before, after=after, changed=len(changes), changes=changes,
                       newMisses=new_misses, recoveredMisses=recovered_misses)
+
+
+def timing_context(photos):
+    sizes = set()
+    for rows in photos.values():
+        for _, photo, _ in rows:
+            width, height = photo.get("width"), photo.get("height")
+            if not all(type(n) is int and n > 0 for n in (width, height)):
+                return {}
+            sizes.add((width, height))
+    if len(sizes) == 1:
+        width, height = sizes.pop()
+        return dict(photoSizesVary=False, photoSize=dict(width=width, height=height))
+    return dict(photoSizesVary=True) if sizes else {}
 
 
 def recommend(validation, test, learned):
@@ -160,7 +189,7 @@ def audit_enhancement(project_id: str, model_id: str, request: Request, body: En
         if spec["scale"] != 1 and project["task"] != "classification":
             raise ApiV2Error(422, "enhancement_geometry", "검출과 분할은 원본 크기를 유지해야 합니다.")
         try:
-            digest, base, alternative, photos = cohort(project, model_id, state)
+            digest, base, alternative, photos, normals = cohort(project, model_id, state)
             if spec["method"] == "restoration":
                 from .enhancement import check_held_out
                 check_held_out(project, state, spec)
@@ -172,17 +201,25 @@ def audit_enhancement(project_id: str, model_id: str, request: Request, body: En
                 data = store.photo_path(project, photo).read_bytes()
                 if hashlib.sha256(data).hexdigest() != photo["sha256"]:
                     raise ValueError("동결 분할의 사진 파일이 바뀌었습니다.")
-                result = routes._predict(request, project, model_id, data, photo["file"],
-                                         policy_state=state, runtime=alternative if enabled else base,
-                                         audit=True)
-                if result.get("processingError"):
-                    raise ValueError(result["processingError"])
-                return result["verdict"]
+                return routes._predict(request, project, model_id, data, photo["file"],
+                                       policy_state=state, runtime=alternative if enabled else base,
+                                       audit=True)
 
-            validation = compare(run, photos["val"])
-            test = compare(run, photos["test"])
+            # Prepare both lazy sessions on the same validation photo. Re-run
+            # that photo in the measured cohort, leaving test photos untouched
+            # until both methods have been prepared and validation has finished.
+            warmup = photos["val"][:1]
+            compare(run, warmup, task=project["task"], normals=normals)
+            validation = compare(run, photos["val"], task=project["task"], normals=normals)
+            test = compare(run, photos["test"], task=project["task"], normals=normals)
+            # Only a completed comparison exposes the scores. Keep this separate
+            # from the original evaluation and its release evidence.
+            if state["jobs"][model_id].get("testPhotosUsedForEnhancement") is not True:
+                with store.edit_job(project, model_id) as entry:
+                    entry["testPhotosUsedForEnhancement"] = True
         except (OSError, ValueError, RuntimeError, KeyError) as exc:
             raise ApiV2Error(409, "enhancement_audit_failed", "동결 분할에서 판정 비교를 완료하지 못했습니다.") from exc
     recommended, reason = recommend(validation, test, spec["method"] in LEARNED)
     return dict(modelId=model_id, splitDigest=digest, recipe=spec, validation=validation,
-                test=test, recommended=recommended, reason=reason)
+                test=test, recommended=recommended, reason=reason, warmupPerMethod=len(warmup),
+                device=model_timing.device(), **timing_context(photos))

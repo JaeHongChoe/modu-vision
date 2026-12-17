@@ -1,10 +1,13 @@
+import { resultInspection } from './result-actions';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { designate } from './designate';
 
 /** 한 장씩 확인에서 점수가 없는 사진(처리 실패, 몇 장인지는 처리 시점에 따라 다르다)을 지나 목표 번호까지 넘긴다 */
 async function stepTo(page: Page, heading: Locator, no: string) {
   for (let i = 0; i < 4 && !(await heading.innerText()).includes(no); i++)
     await page.keyboard.press('ArrowRight');
   await expect(heading).toContainText(no);
+  await expect(page.getByRole('button', { name: '불합격으로 확정', exact: true })).toBeEnabled();
 }
 
 // 백엔드가 새로 준 계약을 화면이 쓰는지: 검사 기준·감사 되돌리기·409, 모델 목록의 기록·후보 표시·이름,
@@ -33,7 +36,7 @@ async function openFolds(page: Page) {
 
 /** 자동 합격이 열린 장면에서 검사한다 (보류면 합격 후보도 모두 재검이 되어 숫자가 달라진다) */
 async function startRun(page: Page, flags = 'fast') {
-  await page.goto(`/p/recent-screw/result/inspect?fake=${flags}&record=auto-pass-open`);
+  await page.goto(`/p/recent-screw/operate/inspect?fake=${flags}&record=auto-pass-open`);
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
@@ -48,7 +51,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     await startRun(page);
     await expect(page.getByText(/서버 폴더 '2라인 입고'/).first()).toBeVisible();
     await expect(page.getByRole('heading', { name: '이 검사가 쓴 판정 기준' })).toBeVisible();
-    await expect(page.getByText(/접수한 시점에 고정된 기준입니다/)).toBeVisible();
+    await expect(page.getByText(/각 사진의 자동 합격 여부는 판정 시점의 운영 모델/)).toBeVisible();
     await expect(page.getByText('정상 이름표: 양품')).toBeVisible();
     await expect(page.getByText(/합격으로 예측한 사진: 확신도 60% 미만이면 재검/)).toBeVisible();
     const thumbs = page.locator('table.run-table img.run-thumb');
@@ -68,12 +71,18 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     await startRun(page);
     // 한 장씩 확인 중에는 집계 카드를 두지 않는다. 남은 재검은 확정 상태 줄과 목록으로 확인한다.
     const counts = page.getByRole('group', { name: '판정별 사진 수' });
+    await expect(page.locator('.review-start')).toContainText(
+      '처리 불가로 재검에 들어온 사진은 사유를 적어 불합격으로만 마감',
+    );
     await page.getByRole('button', { name: '확인 시작' }).click();
     await expect(counts).toHaveCount(0);
     const review = page.getByLabel('한 장씩 확인');
     // 서버 순서(order=defect): 점수가 없는 사진(13번, 처리 실패)이 먼저, 그다음 불량 가능성이 가장 높은 10번
     await expect(review.getByRole('heading')).toContainText('No. 13');
+    await expect(review).toContainText('‘불합격으로 마감’을 누르면');
+    await expect(review).not.toContainText('확정을 누르면');
     await stepTo(page, review.getByRole('heading'), 'No. 10');
+    await expect(review).toContainText('확정을 누르면 서버에 판정을 보냅니다');
     await page.keyboard.press('f');
     await expect(
       page.getByRole('status').filter({ hasText: /불합격으로 확정해 서버에 기록했습니다/ }),
@@ -81,6 +90,12 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     // 방금 확정을 되돌린다: 단추와 Z가 같다. 되돌리면 다시 재검 대기이고 기록이 남는다.
     await page.getByRole('button', { name: '확정 되돌리기' }).first().click();
     await expect(page.getByText(/되돌린 기록이 남았습니다/).first()).toBeVisible();
+    // 모델이 불량으로 본 사진의 합격은 한 번 더 눌러야 기록된다 (불합격은 한 번)
+    await page.keyboard.press('p');
+    await expect(review.locator('.decide-armed')).toContainText(
+      '모델 판단과 다르게 합격으로 확정합니다',
+    );
+    await expect(review.locator('.review-opinion')).toContainText('불량');
     // 확정한 사용자가 목록에 남고, 확정한 사진을 열면 되돌릴 수 있다
     await page.keyboard.press('p');
     await expect(
@@ -91,10 +106,14 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     const decided = page.locator('table.run-table tbody tr', {
       hasText: '합격으로 확정 · 시험 사용자',
     });
+    // 현재 판정이 합격인 사진은 재검·불합격 목록에서 빠지고 합격에서 찾을 수 있다.
+    await expect(decided).toHaveCount(0);
+    await page.getByRole('radio', { name: /^합격 / }).check();
     await expect(decided).toHaveCount(1);
     await decided.getByRole('button').click();
     await expect(review.getByRole('button', { name: '확정 되돌리기' }).last()).toBeVisible();
     await page.keyboard.press('Escape');
+    await page.getByRole('radio', { name: /^재검·불합격/ }).check();
     // 처리하지 못한 사진(13번)은 합격으로 확정할 수 없고, 불합격으로 확정할 수 있다
     await page
       .locator('table.run-table tbody tr', { hasText: 'No. 13' })
@@ -102,11 +121,12 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
       .click();
     await expect(review.getByRole('heading')).toContainText('No. 13');
     await page.keyboard.press('p');
-    await expect(
-      page.getByText('처리하지 못한 사진은 합격으로 확정할 수 없습니다.', { exact: false }).first(),
-    ).toBeVisible();
+    const close = review.getByRole('button', { name: '불합격으로 마감' });
+    await expect(close).toBeDisabled();
+    await review.getByLabel('처리 불가 사유').fill('파일이 손상되어 다시 받습니다.');
+    await close.click();
     await page.keyboard.press('Escape');
-    await expect(counts).toContainText('재검 대기 7장');
+    await expect(counts).toContainText('재검 대기 6장');
   });
 
   test('다른 곳에서 검사 기준이 바뀌었으면 확정하지 않고 이유를 알린 뒤 최신 상태를 읽는다', async ({
@@ -115,6 +135,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     await startRun(page, 'fast,stale-policy');
     const counts = page.getByRole('group', { name: '판정별 사진 수' });
     await page.getByRole('button', { name: '확인 시작' }).click();
+    await stepTo(page, page.getByLabel('한 장씩 확인').getByRole('heading'), 'No. 10');
     await page.keyboard.press('f');
     await expect(
       page.getByText(/판정 기준이 다른 곳에서 바뀌어 확정을 기록하지 않았습니다/).first(),
@@ -132,7 +153,9 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
   test('다른 사용자가 먼저 확정했으면 덮어쓰지 않고 알린다', async ({ page }) => {
     await startRun(page, 'fast,decided-elsewhere');
     await page.getByRole('button', { name: '확인 시작' }).click();
-    await page.keyboard.press('p');
+    const review = page.getByLabel('한 장씩 확인');
+    await review.getByLabel('처리 불가 사유').fill('파일을 다시 받습니다.');
+    await review.getByRole('button', { name: '불합격으로 마감' }).click();
     await expect(
       page.getByText(/다른 곳에서 먼저 확정되거나 되돌려져 기록하지 않았습니다/).first(),
     ).toBeVisible();
@@ -156,15 +179,41 @@ test.describe('모델 목록: 기록·후보 표시·이름', () => {
     await page.getByRole('link', { name: '모델 목록과 비교' }).click();
     const table = page.getByRole('table', { name: '완료한 모델' });
     await expect(table.getByText('후보', { exact: true })).toHaveCount(2);
-    await expect(table.getByText(/검증 7장: 미검 \d+ · 과검 \d+ · 재검 \d+/).first()).toBeVisible();
-    await expect(table.getByText(/시험 7장: 정답 6/).first()).toBeVisible();
+    await expect(
+      table.getByText(/검증 7장: 놓친 불량 \d+장 · 과검출 \d+장 · 재검 \d+장/).first(),
+    ).toBeVisible();
+    await expect(table.getByText(/시험 40장: 놓친 불량 1장/).first()).toBeVisible();
     // 가장 최근 학습은 후보가 아니라 직접 학습한 모델이다
     await expect(table.getByText('최근 학습')).toHaveCount(1);
     await expect(table.locator('tr', { hasText: '최근 학습' })).not.toContainText('후보');
     // 후보 숨기기
-    await page.getByRole('checkbox', { name: '후보 시험이 만든 모델 숨기기' }).check();
+    const hide = page.getByRole('checkbox', { name: '다른 후보 숨기기', exact: true });
+    await expect(hide).toHaveAccessibleDescription(/운영 모델과 자동 학습에서 선택한 모델/);
+    const made = table.locator('td.model-created').first();
+    await expect(made).toHaveText(/^\d{4}-\d\d-\d\d \d\d:\d\d$/);
+    expect(
+      await made.evaluate((el) => {
+        const range = document.createRange();
+        range.setStart(el.firstChild!, 0);
+        range.setEnd(el.firstChild!, 10);
+        return range.getClientRects().length;
+      }),
+    ).toBe(1);
+    const selected = table
+      .locator('tr')
+      .filter({ has: page.getByText('후보', { exact: true }) })
+      .first()
+      .getByRole('checkbox');
+    await selected.check();
+    await hide.check();
+    await expect(selected).toBeChecked();
+    await expect(table.getByText('후보', { exact: true })).toHaveCount(1);
+    await expect(page.getByText('후보 모델 1개를 숨겼습니다.')).toBeVisible();
+    // 해제하면 해당 행이 즉시 사라지므로 클릭 뒤 남은 행과 숨긴 수로 확인한다.
+    await selected.click();
+    await expect(table.getByRole('checkbox', { checked: true })).toHaveCount(0);
     await expect(table.getByText('후보', { exact: true })).toHaveCount(0);
-    await expect(page.getByText('후보 시험이 만든 모델 2개를 숨겼습니다.')).toBeVisible();
+    await expect(page.getByText('후보 모델 2개를 숨겼습니다.')).toBeVisible();
     // 삭제 단추 아래에 '삭제를 제공하지 않는다'는 모순된 문장이 없다
     await expect(page.getByText(/모델 삭제는 제공하지 않습니다/)).toHaveCount(0);
     // 기록된 설정(목록에 들어 있다)과 이름·메모
@@ -196,8 +245,11 @@ test.describe('모델 목록: 기록·후보 표시·이름', () => {
 test.describe('영역 분할: 예측 마스크와 이름표 내보내기', () => {
   async function trained(page: Page) {
     await page.goto('/?fake=fast');
-    await page.getByRole('radio', { name: /^결함 영역 분할/ }).check({ force: true });
-    await page.locator('#main').getByRole('button', { name: '시작', exact: true }).click();
+    await page.getByRole('radio', { name: /^불량 영역 분할/ }).check({ force: true });
+    await page
+      .locator('#main')
+      .getByRole('button', { name: '프로젝트 만들기', exact: true })
+      .click();
     await page.getByRole('button', { name: '폴더 선택' }).click();
     await page.getByRole('application', { name: /마스크 편집 영역/ }).waitFor({ timeout: 15_000 });
   }
@@ -229,6 +281,7 @@ test.describe('영역 분할: 예측 마스크와 이름표 내보내기', () =>
     await page.getByRole('button', { name: /다음: 학습/ }).click();
     await page.getByRole('button', { name: '학습 시작', exact: true }).click();
     await page.waitForURL(/\/result$/, { timeout: 20_000 });
+    await page.locator('summary', { hasText: '종류별 표, 사진별 판정과 판정 기준' }).click();
     await page.locator('button.ph-zoom').first().click();
     const dialog = page.getByRole('dialog');
     const predicted = dialog.getByRole('checkbox', { name: /모델이 찾은 영역 \(예측 마스크\)/ });
@@ -236,6 +289,11 @@ test.describe('영역 분할: 예측 마스크와 이름표 내보내기', () =>
     await expect(predicted).not.toBeChecked();
     await predicted.check();
     await expect(dialog.locator('img.mask-overlay')).toHaveCount(1);
+    await expect(dialog.locator('img.mask-overlay')).toHaveClass(/striped/);
+    const truth = dialog.getByRole('checkbox', { name: /정답 영역/ });
+    await truth.uncheck();
+    await expect(dialog.getByRole('slider', { name: '진하기' })).toBeEnabled();
+    await truth.check();
     await found.check();
     // 정답에 맞은 영역이 있는 사진까지 넘기면 박스가 보인다
     const foundBox = dialog.locator('.mask-compare svg rect[stroke="#14b8a6"]');
@@ -277,6 +335,12 @@ test.describe('실험용 패치 모델', () => {
     await expect(page.getByLabel('최대 회차')).toHaveAttribute('placeholder', '36');
     await page.getByRole('button', { name: '이 설정으로 학습' }).click();
     await expect(page).toHaveURL(/\/result$/, { timeout: 30_000 });
+    // 다시 학습해도 운영 모델은 그대로다: 결과 화면이 새 모델의 숫자를 보이도록 운영 모델로 지정한다
+    await designate(
+      page,
+      page.locator('.usebar .model-note').getByRole('button', { name: '운영 모델로 지정…' }),
+      '실험용 패치 모델 시험',
+    );
   }
 
   test('결과: 실험용이라고 말하고, 자동 합격을 보류하며, 새 사진에서 후보와 점수 분포를 끄고 켠다', async ({
@@ -291,7 +355,13 @@ test.describe('실험용 패치 모델', () => {
       page.getByText(/이 모델은 자동 합격을 보류하므로 합격으로 판정되는 사진이 없고/),
     ).toBeVisible();
     await expect(page.getByText(/판정 기준: 사진 점수 0\.500 이상이면 불합격입니다/)).toBeVisible();
-    await expect(page.getByRole('table', { name: '실험용 모델이 판정한 사진' })).toBeVisible();
+    const table = page.getByRole('table', { name: '실험용 모델이 판정한 사진' });
+    await expect(table).toBeVisible();
+    const count = await table.getByRole('cell', { name: '재검', exact: true }).count();
+    expect(count).toBeGreaterThan(0);
+    await expect(page.locator('.verdict-hero .score .num')).toHaveText(`재검 ${count}장`);
+    await expect(page.locator('.verdict-hero')).toContainText('과검출');
+    await expect(page.getByRole('main')).toContainText('반올림 전 점수');
     // 결과 목록은 후보를 주지 않는다고 말한다
     await expect(page.getByText(/이 목록에는 표시되지 않습니다/)).toBeVisible();
     // 새 사진: 후보 박스와 점수 분포, 두 표시를 모두 끄면 원본
@@ -300,7 +370,7 @@ test.describe('실험용 패치 모델', () => {
     await expect(evidence).toBeVisible();
     await expect(evidence.getByText(/검사할 위치 후보 \d+개/)).toBeVisible();
     await expect(
-      evidence.getByText(/후보 박스는 검사할 위치를 좁혀 줄 뿐 결함의 위치를 확정하지 않습니다/),
+      evidence.getByText(/후보 박스는 검사할 위치를 좁혀 줄 뿐 불량의 위치를 확정하지 않습니다/),
     ).toBeVisible();
     const heat = evidence.getByRole('checkbox', { name: /점수 분포/ });
     const boxes = evidence.getByRole('checkbox', { name: '검사 후보 박스' });
@@ -318,7 +388,7 @@ test.describe('실험용 패치 모델', () => {
 
   test('검사: 후보 목록과 실험용 표시가 있고, 합격 없이 재검으로 보낸다', async ({ page }) => {
     await trainPatch(page);
-    await page.getByRole('button', { name: '폴더 검사 시작' }).click();
+    await (await resultInspection(page)).click();
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1 })).toContainText('검사를 마쳤', {
@@ -337,7 +407,9 @@ test.describe('실험용 패치 모델', () => {
     await review.getByRole('checkbox', { name: '찾은 영역 표시' }).uncheck();
     await expect(review.getByText(/원본 사진 그대로 보입니다/)).toBeVisible();
     await expect.poll(async () => image.getAttribute('src')).not.toBe(withOverlay);
-    await expect(review.getByRole('link', { name: '원본 크기로 열기' })).toBeVisible();
+    await expect(
+      review.getByRole('link', { name: '새 창에서 사진 보기 (긴 변 최대 2,560픽셀)', exact: true }),
+    ).toBeVisible();
     // 목록으로 돌아오면 합격이 없다 (모두 재검)
     await review.getByRole('button', { name: '목록으로' }).click();
     await expect(page.getByRole('group', { name: '판정별 사진 수' }).locator('.a b')).toHaveText(
@@ -347,8 +419,8 @@ test.describe('실험용 패치 모델', () => {
 });
 
 const WIDE_PAGES: [string, string][] = [
-  ['모델 목록', '/p/recent-screw/train/advanced/models?fake=fast'],
-  ['검사 시작', '/p/recent-screw/result/inspect?fake=fast'],
+  ['모델 목록', '/p/recent-screw/operate/model?fake=fast'],
+  ['검사 시작', '/p/recent-screw/operate/inspect?fake=fast'],
 ];
 for (const [name, path] of WIDE_PAGES) {
   test(`태블릿 폭에서 ${name}이 가로로 넘치지 않는다`, async ({ page }) => {

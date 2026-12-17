@@ -1,0 +1,61 @@
+import { expect, it } from 'vitest';
+import { projectChanges } from './projectChanges';
+import { describeApproval } from './describe';
+import { emptyTimeline, foldEvents, openApproval } from './timeline';
+
+const scope = { project_id: 'p', projectName: '검사 준비' };
+
+it('프로젝트 설정 승인 전후의 이름, 초기화와 0을 구분한다', () => {
+  const timeline = foldEvents(emptyTimeline(), [
+    {
+      type: 'approval',
+      tool: 'patch_project',
+      text: '프로젝트 설정 변경 작업을 승인하시겠습니까?',
+      requestId: 'edit',
+      target: {
+        ...scope,
+        previousProject: {
+          name: scope.projectName,
+          normalLabel: '양품',
+          missRateTarget: 0.025,
+          targetReviewShare: 0.12,
+          directionEnabled: true,
+          reviewThreshold: null,
+          variant: '양불',
+        },
+        name: '부품 검사',
+        normalLabel: null,
+        missRateTarget: null,
+        targetReviewShare: 0,
+        directionEnabled: false,
+        reviewThreshold: 0.83275,
+        variant: null,
+      },
+    },
+  ]);
+  const lines = describeApproval(openApproval(timeline)!, timeline);
+  expect(lines.slice(0, 7)).toEqual([
+    '프로젝트 이름 · ‘검사 준비’ → ‘부품 검사’',
+    '정상 이름표 · ‘양품’ → 지정 해제',
+    '목표 미검률 · 2.5% → 기본값(5%)',
+    '확인으로 보낼 양품 비율 · 12% → 0%',
+    '방향 표시 · 사용 → 사용 안 함',
+    '재검 기준값 · 기본값 → 0.83275',
+    '검사 구분 · ‘양불’ → 지정 해제',
+  ]);
+  expect(lines.join(' ')).toContain('조기 허용을 해제합니다.');
+  expect(lines.join(' ')).toContain('다음 학습부터 적용됩니다.');
+});
+
+it('승인 값이 없거나 범위와 대상 이름이 다르면 승인할 수 없다', () => {
+  for (const target of [
+    { ...scope, name: '새 이름' },
+    { ...scope, name: '새 이름', previousProject: { name: '다른 이름' } },
+    { ...scope, previousProject: { directionEnabled: true } },
+    { ...scope, directionEnabled: true, previousProject: {} },
+    { ...scope, missRateTarget: 0.8, previousProject: { missRateTarget: 0.1 } },
+    { ...scope, missRateTarget: 0.1, previousProject: { missRateTarget: '0.1' } },
+    { ...scope, variant: null, previousProject: { variant: '양불' }, invalid: '값' },
+  ])
+    expect(projectChanges(target)).toBeNull();
+});

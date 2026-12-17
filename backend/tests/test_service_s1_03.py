@@ -65,9 +65,26 @@ def harness(tmp_path, monkeypatch):
     app = main.create_app(project_dir=str(tmp_path / 'projects'))
     yield {'app': app, 'manager': manager, 'calls': calls, 'release': release, 'worker_entered': worker_entered, 'source': source}
     release.set()
-    for record in manager.list_jobs():
-        if record.thread is not None:
-            record.thread.join(30)
+    # The queue watcher claims the waiting job after the first one ends and only then starts its thread; between
+    # the claim and the start the job is in no list. Leave no launch behind: one still starting after this fixture
+    # restores the real worker and the session-wide user-data folder would write an unconfirmed worker journal
+    # there, and every later test server in the process would keep the CPU device reserved for it (later
+    # trainings then wait as device_reserved until their own timeout).
+    deadline = time.monotonic() + 60
+    while True:
+        watcher = manager._local_watcher
+        threads = [watcher] if watcher is not None else []
+        threads += [record.thread for record in manager.list_jobs() if record.thread is not None]
+        for thread in threads:
+            thread.join(max(0.0, deadline - time.monotonic()))
+        busy = [thread.name for thread in threads if thread.is_alive()]
+        # After a quit the watcher has stopped and a job left queued is never claimed by this process.
+        if manager.local_queue_waiting() and not manager._shutdown.is_set():
+            busy.append('local queue')
+        if not busy:
+            break
+        assert time.monotonic() < deadline, f'local jobs still active at teardown: {busy}'
+        time.sleep(0.05)
 
 
 def test_a_second_local_job_waits_in_the_ledger_queue_with_a_reason(harness):

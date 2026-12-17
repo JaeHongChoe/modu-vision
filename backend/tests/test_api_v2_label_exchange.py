@@ -72,6 +72,15 @@ def test_preview_collisions_only_compare_saved_project_labels(server):
     assert upload(api, project, entries, **options, previewToken=preview["previewToken"]).status_code == 200
     preview = upload(api, project, entries, **options).json()["preview"]
     assert preview["classCollisions"] == {"scratch": "흠집"}
+    # The original name is already in the project, but this input no longer maps to it.
+    renamed = [("흠집/c.png", png(dot=7))]
+    for target in (None, "표면" * 50):
+        options["mapping"] = {"흠집": target}
+        preview = upload(api, project, renamed, **options).json()["preview"]
+        assert preview["classCollisions"] == {}
+        assert preview["labelsPerClass"] == ({} if target is None else {target: 1})
+    options["mapping"] = {"흠집": "표면" * 50 + "부"}
+    assert upload(api, project, renamed, **options).json()["code"] == "invalid_label"
 
 
 def test_staged_upload_scope_options_expiry_and_retry(server, monkeypatch):
@@ -103,6 +112,44 @@ def test_staged_upload_scope_options_expiry_and_retry(server, monkeypatch):
     assert len(api.get(base + "/photos").json()["items"]) == 1
 
 
+def test_repreview_shares_only_the_same_source_with_independent_expiry(server, monkeypatch):
+    import os
+    from pathlib import Path
+    from backend.api.v2 import label_exchange
+
+    app, api = server
+    pid = create(api, "repeat-preview")
+    base = f"/api/v2/projects/{pid}"
+    entries = [("scratch/a.png", png())]
+    # Leave room for one original and its path, but never two originals.
+    monkeypatch.setattr(label_exchange, "STAGE_BYTES", len(entries[0][1]) + 64)
+    options = dict(format="folders", reviewed=False)
+    initial = upload(api, pid, entries, **options).json()["preview"]
+    checked = dict(options, reviewed=True)
+    second = upload(api, pid, entries, **checked).json()["preview"]
+    assert second["previewToken"] != initial["previewToken"]
+    assert second["sourceFingerprint"] == initial["sourceFingerprint"]
+    staged, = Path(app.state.project_dir).glob(f"*-{pid}/v2/label-staging/*")
+    for proof in staged.glob("review-*"):
+        os.utime(proof, (1, 1))
+    renamed = dict(checked, mapping={"scratch": "흠집"})
+    report = upload(api, pid, entries, **renamed).json()["preview"]
+    assert report["labelsPerClass"] == {"흠집": 1}
+    assert report["previewToken"] != second["previewToken"]
+    assert report["reviewedPhotos"] == 1
+    assert len(list(staged.glob("review-*"))) == 1
+    for different in [[("scratch/a.png", png(dot=3))], [("scratch/b.png", png())]]:
+        rejected = upload(api, pid, different, **renamed)
+        assert rejected.status_code == 413 and rejected.json()["code"] == "label_staging_full"
+    url = base + "/label-imports/apply"
+    assert api.post(url, json=dict(checked, previewToken=second["previewToken"])).json()["code"] == "preview_expired"
+    assert api.post(url, json=dict(checked, previewToken=report["previewToken"])).json()["code"] == "preview_changed"
+    assert api.get(base + "/photos").json()["items"] == []
+    assert api.post(url, json=dict(renamed, previewToken=report["previewToken"])).status_code == 200
+    assert api.get(base + "/photos").json()["items"][0]["label"] == "흠집"
+    assert not staged.exists()
+
+
 def test_label_upload_and_folder_limits(server, tmp_path, monkeypatch):
     from backend.api.v2 import routes
 
@@ -122,8 +169,51 @@ def test_label_upload_and_folder_limits(server, tmp_path, monkeypatch):
     no_photos = api.post(url, json=dict(options, folder="inbox"))
     assert no_photos.status_code == 200 and no_photos.json()["preview"]["photos"] == 0
     (folder / "a.png").write_bytes(png())
-    assert api.post(url, json=dict(options, folder="inbox")).json()["code"] == "invalid_labels"
+    over = api.post(url, json=dict(options, folder="inbox")).json()
+    assert over["code"] == "invalid_labels"
+    assert over["details"] == {"relativePath": "a.png", "reason": "file_too_large"}
     assert api.post(url, json=dict(options, folder="../registered")).status_code == 404
+
+
+def test_folder_preview_and_apply_follow_the_administrator_registry(server, tmp_path, monkeypatch):
+    _, api = server
+    pid = create(api, "registered")
+    base = f"/api/v2/projects/{pid}"
+    registry = "/api/v2/server/inspection-folders"
+    url = base + "/label-imports/folder"
+    source = tmp_path / "입력"
+    photo = source / "표면" / "흠집" / "part.png"
+    photo.parent.mkdir(parents=True)
+    photo.write_bytes(png())
+    (source / "link.png").symlink_to(photo)
+    (source / "link").symlink_to(photo.parent, target_is_directory=True)
+    (source / ".hidden.png").write_bytes(png(dot=4))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path))
+    added = api.post(registry, json={"name": "원본", "input": str(source)})
+    assert added.status_code == 201
+    item = registry + "/" + added.json()["id"]
+    assert "원본" in api.get(base + "/inspection-folders").json()["input"]
+    options = dict(folder="원본", format="folders", reviewed=True)
+    response = api.post(url, json=options)
+    assert response.status_code == 200
+    preview = response.json()["preview"]
+    assert preview["photos"] == 1
+    apply = dict(options, previewToken=preview["previewToken"])
+    photo.write_bytes(png(dot=5))
+    assert api.post(url, json=apply).json()["code"] == "preview_changed"
+    assert api.get(base + "/photos").json()["items"] == []
+    photo.write_bytes(png())
+    assert api.post(url, json=apply).json()["job"]["import"]["added"] == 1
+    assert api.patch(item, json={"name": "다른 이름"}).is_success
+    assert api.post(url, json=options).status_code == 404
+    renamed = dict(options, folder="다른 이름")
+    assert api.post(url, json=renamed).json()["preview"]["photos"] == 1
+    moved = tmp_path / "교체"
+    source.rename(moved)
+    source.symlink_to(moved, target_is_directory=True)
+    assert api.post(url, json=renamed).json()["code"] == "folder_symlink"
+    assert api.delete(item).status_code == 204
+    assert api.post(url, json=renamed).status_code == 404
 
 
 def test_labelme_image_path_cannot_escape_in_either_import(server):
@@ -201,3 +291,82 @@ def test_partial_boxes_clip_and_remain_reviewed(server):
     assert [tuple(b[k] for k in ("x", "y", "w", "h")) for b in photos["a.png"]["boxes"]] == [
         (0, 16, 16, 32), (16, 48, 32, 16),
     ]
+
+
+@pytest.mark.parametrize("task", ["detection", "segmentation", "classification"])
+def test_skipping_a_defect_cannot_confirm_a_clean_photo(server, task):
+    _, api = server
+    project = create(api, "건너뛴 이름표", task)
+    entries = [(f"{i}.png", png(dot=3+i)) for i in range(4)]
+    entries.append(("annotations.json", json.dumps({
+        "images": [dict(id=i, file_name=f"{i}.png", width=64, height=64) for i in range(3)],
+        "categories": [dict(id=0, name="얼룩"), dict(id=1, name="흠집")],
+        "annotations": [
+            dict(image_id=0, category_id=0, bbox=[5, 8, 14, 12]),
+            dict(image_id=1, category_id=0, bbox=[5, 8, 14, 12]),
+            dict(image_id=1, category_id=1, bbox=[32, 4, 12, 12]),
+        ],
+    }).encode()))
+    options = dict(format="coco", reviewed=True, mapping={"얼룩": None}, reviewEmpty=True)
+    preview = upload(api, project, entries, **options).json()["preview"]
+    assert preview["labelsPerClass"] == {"흠집": 1}
+    upload(api, project, entries, **options, previewToken=preview["previewToken"]).raise_for_status()
+    photos = {p["name"]: p for p in api.get(f"/api/v2/projects/{project}/photos").json()["items"]}
+    assert len(photos) == 4
+    assert not photos["0.png"]["reviewed"]
+    assert not photos["3.png"]["reviewed"]
+    if task == "classification":
+        # 한 사진에 두 이름표가 있으면 하나를 골라 분류할 수 있다.
+        assert photos["1.png"]["label"] == "흠집"
+        assert photos["1.png"]["reviewed"] and not photos["2.png"]["reviewed"]
+    else:
+        # 일부 표시만 남긴 사진도 다시 검수한다. 명시적인 빈 정답과 구분한다.
+        assert not photos["1.png"]["reviewed"]
+        assert photos["2.png"]["reviewed"]
+        if task == "segmentation":
+            from PIL import Image
+
+            with Image.open(io.BytesIO(api.get(photos["1.png"]["maskUrl"]).content)) as mask:
+                assert mask.getpixel((8, 10)) == 0
+                assert mask.getpixel((36, 8)) == 1
+            assert photos["1.png"]["maskClasses"] == ["흠집"]
+        else:
+            assert [b["cls"] for b in photos["1.png"]["boxes"]] == ["흠집"]
+
+
+@pytest.mark.parametrize("task", ["detection", "segmentation"])
+@pytest.mark.parametrize("review_empty", [False, True])
+def test_preview_counts_only_reviewable_photos_and_binds_empty_record_choice(server, task, review_empty):
+    _, api = server
+    project = create(api, "확인한 이름표 수", task)
+    entries = [(f"{i}.png", png(dot=1+i)) for i in range(6)]
+    entries.append(("annotations.json", json.dumps({
+        "images": [dict(id=i, file_name=f"{i}.png", width=64, height=64) for i in range(5)],
+        "categories": [dict(id=0, name="얼룩"), dict(id=1, name="흠집")],
+        "annotations": [
+            dict(image_id=0, category_id=0, bbox=[5, 8, 14, 12]),
+            dict(image_id=1, category_id=1, bbox=[3, 9, 12, 12]),
+            dict(image_id=2, category_id=1, bbox=[66, 4, 12, 12]),
+            dict(image_id=3, category_id=1),
+        ],
+    }).encode()))
+    options = dict(format="coco", reviewed=True, mapping={"얼룩": None})
+    if review_empty:
+        options["reviewEmpty"] = True
+    response = upload(api, project, entries, **options)
+    assert response.status_code == 200, response.text
+    preview = response.json()["preview"]
+    assert preview["matchedPhotos"] == 5
+    assert preview["reviewedPhotos"] == 1 + int(review_empty)
+    assert preview["emptyRecords"] == ["4.png"]
+    assert preview["omittedPhotos"] == ["0.png"]
+    url = f"/api/v2/projects/{project}/label-imports/apply"
+    body = dict(options, previewToken=preview["previewToken"])
+    wrong = api.post(url, json=dict(body, reviewEmpty=not review_empty))
+    assert wrong.status_code == 409 and wrong.json()["code"] == "preview_changed"
+    response = api.post(url, json=body)
+    assert response.status_code == 200 and response.json()["preview"] == preview
+    photos = api.get(f"/api/v2/projects/{project}/photos").json()["items"]
+    reviewed = {p["name"] for p in photos if p["reviewed"]}
+    assert reviewed == ({"1.png", "4.png"} if review_empty else {"1.png"})
+    assert len(photos) == 6

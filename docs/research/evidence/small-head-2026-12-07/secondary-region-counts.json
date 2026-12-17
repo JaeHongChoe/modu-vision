@@ -1,0 +1,16 @@
+{
+  "Bow": {
+    "found": 19,
+    "missed": 11,
+    "false": 88,
+    "intersection": 1345,
+    "union": 23952
+  },
+  "Crack": {
+    "found": 0,
+    "missed": 22,
+    "false": 0,
+    "intersection": 0,
+    "union": 13098
+  }
+}

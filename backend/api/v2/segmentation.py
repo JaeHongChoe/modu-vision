@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .response_models import LabelMeDocument, MaskChanged, json_response
 
 from backend.assistant.catalogue import policy
-from . import store
+from . import mask_strokes, store
 from .errors import ApiV2Error, not_available, not_found
 
 router = APIRouter()
@@ -38,7 +38,7 @@ class MaskEdit(BaseModel):
     maskClasses: list[str] | None = Field(default=None, max_length=254)
 
 
-def render(photo, strokes, labels, base="empty"):
+def render(photo, strokes, labels, base="empty", *, editor=False):
     existing = photo.get("maskClasses", []) if base == "current" else []
     palette = list(
         dict.fromkeys([*existing, *(s.cls for s in strokes if s.cls is not None)])
@@ -59,16 +59,16 @@ def render(photo, strokes, labels, base="empty"):
         points = [(min(w - 1, int(x)), min(h - 1, int(y))) for x, y in s.points]
         fill = palette.index(s.cls) + 1 if s.cls is not None else 0
         if s.kind == "polygon" and len(points) >= 3:
-            draw.polygon(points, fill)
+            if editor:
+                mask_strokes.polygon(draw, points, fill)
+            else:
+                # Preserve the existing LabelMe import convention.
+                draw.polygon(points, fill)
         elif s.kind == "rectangle" and len(points) == 2:
             xs, ys = zip(*points)
             draw.rectangle((min(xs), min(ys), max(xs), max(ys)), fill)
         elif s.kind == "brush":
-            draw.line(points, fill=fill, width=s.diameter)
-            low, high = (s.diameter - 1) // 2, s.diameter // 2
-            for x, y in points:
-                draw.ellipse((x - low, y - low, x + high, y + high), fill)
-                draw.point((x, y), fill)
+            mask_strokes.brush(mask, points, s.diameter, fill)
         else:
             raise ApiV2Error(422, "invalid_mask", "도형의 꼭짓점 수를 확인하십시오.")
     out = io.BytesIO()
@@ -81,7 +81,38 @@ def render(photo, strokes, labels, base="empty"):
     )
 
 
+def class_issue(classes):
+    if "background" in classes:
+        return "reserved_mask_class", "‘background’는 배경에 쓰는 이름입니다. 사진과 이름표에서 불량 종류 이름을 바꾸십시오."
+    if len(classes) > 254:
+        return "invalid_mask_class", "학습에 사용할 불량 종류는 254개까지입니다."
+    return None
+
+
+def require_classes(classes):
+    issue = class_issue(classes)
+    if issue:
+        raise ApiV2Error(422, *issue)
+
+
+def require_training_classes(names, advanced):
+    classes = set(names)
+    has_defects = bool(classes)
+    synthesis = advanced.synthesis if advanced else None
+    if synthesis and synthesis.targetClass:
+        classes.add(synthesis.targetClass)
+    require_classes(classes)
+    # A synthetic target name does not provide a pixel mask to copy from.
+    if synthesis and synthesis.pasteFraction and not has_defects:
+        raise ApiV2Error(
+            422, "invalid_training_option",
+            "확인한 사진에 붙여넣을 실제 불량 영역이 없습니다. "
+            "학습용 불량 사진에 영역을 칠하고 확인하거나 실제 불량을 붙여넣을 확률을 0으로 바꾸십시오.",
+        )
+
+
 def imported(photo, annotation, labels):
+    require_classes({box["cls"] for box in annotation["boxes"]})
     strokes = []
     for shape, box in zip(
         annotation["labelmeShapes"], annotation["boxes"], strict=True
@@ -93,12 +124,19 @@ def imported(photo, annotation, labels):
     photo["reviewed"] = True
 
 
+def active_classes(totals):
+    return {name for name, n in totals.items() if n}
+
+
 def readiness(reviewed, totals):
-    ready = reviewed >= 10 and any(totals.values())
+    active = active_classes(totals)
+    issue = class_issue(active)
+    if not issue and (reviewed < 10 or not active):
+        issue = "not_enough_masks", "사진 10장 이상을 확인하고 불량 영역을 표시하십시오."
     return dict(
-        ready=ready,
-        code=None if ready else "not_enough_masks",
-        reason=None if ready else "사진 10장 이상을 확인하고 결함 영역을 표시하십시오.",
+        ready=not issue,
+        code=issue[0] if issue else None,
+        reason=issue[1] if issue else None,
         warnings=[dict(cls=c, count=n) for c, n in totals.items() if n < 15],
     )
 
@@ -158,26 +196,45 @@ async def put_mask(project_id: str, photo_id: str, request: Request):
     def save():
         with store.transaction(project) as state:
             _refuse_while_busy(request, project, "마스크를 수정", photo_edit=True)
+            from .access import check_photo_claim
+            check_photo_claim(request, state, photo_id)
             photo = _photo(project, state, photo_id)
             if photo["revision"] != body.revision:
                 raise ApiV2Error(409, "revision_conflict", "최신 마스크를 다시 여십시오.")
+            from .legacy_inputs import require_readable
+            require_readable(photo)
             if body.pngBase64 is not None or body.maskClasses is not None:
                 if body.strokes or body.base != "empty":
                     raise ApiV2Error(422, "invalid_mask", "PNG와 그리기 명령을 따로 보내십시오.")
                 replace_png(photo, body.pngBase64, body.maskClasses, state.get("labels", []))
             else:
-                render(photo, body.strokes, state.get("labels", []), body.base)
-            photo.update(revision=body.revision + 1, reviewed=body.reviewed)
-            if body.reviewed:
+                render(photo, body.strokes, state.get("labels", []), body.base, editor=True)
+            # Eraser strokes can empty the mask during autosave. A good photo
+            # needs explicit confirmation without strokes, or a restored snapshot.
+            reviewed = body.reviewed and (not body.strokes or bool(photo["defectPixels"]))
+            photo.update(revision=body.revision + 1, reviewed=reviewed)
+            if reviewed:
                 import time
                 photo["reviewedAt"] = time.time()
                 photo.pop("pendingLabel", None)
                 photo["reviewedBy"] = getattr(request.state, "team_actor", {}).get("username", "process-token")
             else:
                 photo.pop("reviewedBy", None)
+                photo.pop("reviewedAt", None)
             return dict(inputChanges=_input_changes(project, state), photo=view(project, photo_id, photo), counts=counts(state))
 
     return await run_in_threadpool(save)
+
+
+def _mask_for_read(request, photo_id, expected_revision):
+    """Keep the indexed pixels paired with the names in the photo response."""
+    from .routes import _photo
+
+    project = project_for(request)
+    photo = _photo(project, store.read_state(project), photo_id)
+    if expected_revision is not None and photo["revision"] != expected_revision:
+        raise ApiV2Error(409, "revision_conflict", "다른 곳에서 마스크를 수정했습니다. 다시 불러오십시오.")
+    return photo
 
 
 @router.get(
@@ -186,13 +243,14 @@ async def put_mask(project_id: str, photo_id: str, request: Request):
     responses={200: {"content": {"image/png": {}}}},
     openapi_extra=policy("read"),
 )
-def get_mask(project_id: str, photo_id: str, request: Request):
-    from .routes import _photo
-
-    project = project_for(request)
-    photo = _photo(project, store.read_state(project), photo_id)
+def get_mask(project_id: str, photo_id: str, request: Request, expectedRevision: int | None = None):
+    photo = _mask_for_read(request, photo_id, expectedRevision)
     if "maskPng" not in photo:
         render(photo, [], [])
+    return mask_response(photo)
+
+
+def mask_response(photo):
     return Response(
         base64.b64decode(photo["maskPng"]),
         media_type="image/png",
@@ -228,11 +286,8 @@ def replace_png(photo, encoded, classes, labels):
     responses=json_response(LabelMeDocument),
     openapi_extra=policy("read"),
 )
-def mask_labelme(project_id: str, photo_id: str, request: Request):
-    from .routes import _photo
-
-    project = project_for(request)
-    photo = _photo(project, store.read_state(project), photo_id)
+def mask_labelme(project_id: str, photo_id: str, request: Request, expectedRevision: int | None = None):
+    photo = _mask_for_read(request, photo_id, expectedRevision)
     if not photo.get("reviewed"):
         raise ApiV2Error(409, "mask_unreviewed", "사진의 영역 표시를 먼저 확인하십시오.")
     return labelme_document(photo, photo["file"])
@@ -286,12 +341,7 @@ def snapshot(project, state, assigned=None, synthetic_class=None):
         import hashlib
         classes = sorted(set(classes) | {synthetic_class})
         root = root.with_name(root.name+"-"+hashlib.sha256(synthetic_class.encode("utf-8")).hexdigest()[:20])
-    if len(classes) > 254 or "background" in classes:
-        raise ApiV2Error(
-            422,
-            "invalid_mask_class",
-            "배경 이름은 예약되어 있으며 최대 254종을 지원합니다.",
-        )
+    require_classes(classes)
     assign_splits(checked, assigned, masks=True)
     if not any(p["split"] == "val" for _, p in checked):
         raise ApiV2Error(422, "not_enough_groups", "학습과 별도로 검증할 사진 묶음이 필요합니다.")
@@ -363,7 +413,7 @@ def results(project, model_id, policy_state=None):
     gate = policy(project, model_id, state, segmentation_counts(rows))
     return dict(
         modelId=model_id,
-        fieldConfig=gate.get("fieldConfig"),
+        fieldConfig=gate.get("fieldConfig"), reason=gate.get("reason"), verified=gate.get("verified"),
         synthesis=meta.get("trainingOptions",{}).get("synthesis"),
         synthesisCounts=meta.get("synthesisCounts"),
         stale=policy_state is None and signature(state) != state["jobs"][model_id]["signature"],

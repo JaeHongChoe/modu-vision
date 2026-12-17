@@ -81,16 +81,153 @@ def test_unpublished_file_stops_counting_and_can_return(tmp_path):
         marker.touch()
         watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096)
         assert db.execute("select count(*) from arrivals where done=0").fetchone()[0] == 1
+        assert watch.waiting_for_marker(db) == 0
         marker.unlink()
         watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096)
         assert db.execute("select count(*) from arrivals where done=0").fetchone()[0] == 0
+        assert watch.waiting_for_marker(db) == 1
         marker.touch()
         watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096)
         watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096)
         assert db.execute("select count(*) from photos").fetchone()[0] == 1
+        marker.unlink()
+        watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096)
+        assert watch.waiting_for_marker(db) == 0
+        Image.new("RGB", (30, 30), "red").save(photo)
+        watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096)
+        assert watch.waiting_for_marker(db) == 1
+        assert db.execute("select count(*) from photos").fetchone()[0] == 1
 
 
-def test_background_recovery_without_browser_and_pause(tmp_path, monkeypatch):
+def test_marker_count_waits_for_a_complete_scan_without_admitting_files(tmp_path, monkeypatch):
+    from contextlib import closing
+    import sqlite3
+    from backend.api.v2 import watch
+
+    folder = tmp_path / "input"
+    nested = folder / "batch"
+    nested.mkdir(parents=True)
+    source = nested / "camera.JPG"
+    source.write_bytes(jpeg())
+    (nested / "partial.tmp.jpg").write_bytes(jpeg())
+    (nested / "link.jpg").symlink_to(source)
+    (nested / "notes.txt").touch()
+    (folder / ".batch.ready").touch()  # A marker is local to its own directory.
+    options = watch.Watch(folder="camera", publication="marker").model_dump()
+    options["quietSeconds"] = 0
+    receipt = tmp_path / "receipt"
+
+    def scan(**kwargs):
+        watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096, **kwargs)
+
+    with closing(sqlite3.connect(receipt)) as db:
+        db.row_factory = sqlite3.Row
+        watch.initialize(db)
+        db.execute("create table photos(id integer primary key,name text,result text)")
+        assert watch.waiting_for_marker(db) is None
+        scan()
+        assert watch.waiting_for_marker(db) == 1
+        before = db.total_changes
+        scan()
+        assert db.total_changes == before
+        assert not db.execute("select * from arrivals").fetchall()
+        assert not db.execute("select * from photos").fetchall()
+        assert db.execute("select last_photo from input_activity").fetchone()[0] is None
+
+    with closing(sqlite3.connect(receipt)) as db:
+        db.row_factory = sqlite3.Row
+        assert watch.waiting_for_marker(db) == 1
+        with monkeypatch.context() as patch:
+            def incomplete(*args, onerror, **kwargs):
+                onerror(PermissionError())
+                return iter(())
+
+            patch.setattr(watch.os, "fwalk", incomplete)
+            with pytest.raises(watch.ApiV2Error, match="하위 폴더") as error:
+                scan()
+            assert error.value.code == "watch_incomplete"
+            assert watch.waiting_for_marker(db) is None
+        marker = nested / ".batch.ready"
+        marker.touch()
+        os.utime(marker, (0, 0))
+        scan()
+        assert watch.waiting_for_marker(db) == 1
+        marker.touch()
+        scan()
+        assert watch.waiting_for_marker(db) == 0
+        scan(may_admit=lambda: False)
+        assert watch.waiting_for_marker(db) is None
+        assert db.execute("select count(*) from photos").fetchone()[0] == 0
+        scan()
+        assert watch.waiting_for_marker(db) == 0
+        assert db.execute("select name from photos").fetchone()[0] == "batch/camera.JPG"
+
+
+@pytest.mark.parametrize("ledger_state", ["missing", "other_project"])
+def test_unlinked_watch_cannot_start_or_block_another_project(tmp_path, monkeypatch, ledger_state):
+    import json
+    from fastapi.testclient import TestClient
+    from backend.main import create_app
+    from backend.api.v2 import decision_records, inspection, inspection_counts, watch
+    from backend.tests.test_api_v2 import create
+
+    projects = tmp_path / "projects"
+    monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(tmp_path / "state"))
+
+    def client():
+        app = create_app(project_dir=str(projects))
+        return TestClient(app, headers={"X-Vision-Token": app.state.api_token})
+
+    with client() as api:
+        pid = create(api)
+        other = create(api, name="확인용")
+    dirs = {json.loads(p.read_text())["id"]: p.parent for p in projects.glob("*/project.json")}
+    jid = "a" * 32
+    run = dirs[pid] / "v2" / "inspections" / jid
+    run.mkdir(parents=True)
+    with inspection.connection(run) as db:
+        db.execute("create table run(spec text)")
+        db.execute("insert into run values (?)", (json.dumps({"watch": {"folder": "cam"}, "modelId": "test"}),))
+        db.execute("create table photos(id integer primary key,name text,result text,decision text,reviewer text,reviewedAt text)")
+        inspection_counts.initialize(db)
+        watch.initialize(db)
+    with decision_records.connection(dirs[pid] / "v2") as db:
+        for i in (1, 2):
+            (run / str(i)).write_bytes(b"review")
+            fields = {"runId": jid, "rowId": i} if i == 2 else {}
+            decision_records.save(db, dict(decisionId=f"{jid}-{i}", time="2026-12-03T00:00:00Z",
+                                           name=f"{i}.png", reasons=[], verdict="재검", source="watch", **fields))
+    if ledger_state == "other_project":
+        inspection.ledger().submit(dict(workspace_id="local", project_id=other, actor_id="local", mode="local"),
+                                   str(dirs[other]), "inspection", {"watch": {"folder": "cam"}}, job_id=jid)
+    calls = []
+    monkeypatch.setattr(inspection, "work", lambda *args: calls.append(args[-1]))
+    with client() as api:
+        base = f"/api/v2/projects/{pid}"
+        listing = {p["id"]: p for p in api.get("/api/v2/projects").json()["items"]}
+        assert listing[pid]["unlinkedInspections"] == 1
+        assert not listing[other].get("unlinkedInspections")
+        assert api.get(base).json()["unlinkedInspections"] == 1
+        assert api.get("/api/v2/home").status_code == 200
+        assert api.get(f"/api/v2/projects/{other}/inspections").status_code == 200
+        for method, suffix in [("GET", ""), ("POST", "/watch/resume"), ("POST", "/cancel")]:
+            response = api.request(method, f"{base}/inspections/{jid}{suffix}")
+            assert response.status_code == 409, response.text
+            assert response.json()["code"] == "inspection_history_unavailable"
+            assert "사용자 데이터" in response.json()["message"]
+        assert api.get(base + "/review").json()["items"] == []
+        for i in (1, 2):
+            claim = api.post(base + "/review/actions", json={"item": f"inspection/{jid}-{i}", "action": "claim"})
+            assert claim.status_code == 404
+        with decision_records.connection(dirs[pid] / "v2") as db:
+            assert db.execute("select count(*) from mes.decisions").fetchone()[0] == 2
+        assert not calls and (run / "run.sqlite").is_file()
+        if ledger_state == "other_project":
+            assert inspection.ledger().get(jid).state == "accepted"
+
+
+@pytest.mark.parametrize("replacement", [None, "before_restart", "while_running", "load_failed", "changed_classes", "changed_mode", "after_restore", "partial_scan"])
+def test_background_recovery_without_browser_and_pause(tmp_path, monkeypatch, replacement):
     import json
     import time
     from fastapi.testclient import TestClient
@@ -102,7 +239,18 @@ def test_background_recovery_without_browser_and_pause(tmp_path, monkeypatch):
     config = tmp_path / "folders.json"
     config.write_text(json.dumps({"input":{"cam":str(folder)}}), encoding="utf-8")
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS",str(config))
+    monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(tmp_path / "state"))
     monkeypatch.setattr(inspection.routes,"_model",lambda *a, **kwargs:None)
+    monkeypatch.setattr(inspection, "classifier", lambda *args: object())
+    if replacement in ("changed_classes", "changed_mode"):
+        freeze = inspection.freeze_policy
+        def class_policy(project, model_id, *args, **kwargs):
+            spec = freeze(project, model_id, *args, **kwargs)
+            spec.update(mode="sorting", classes=["가", "나"])
+            if model_id == "replacement":
+                spec.update(classes=["다", "라"], mode="inspection" if replacement == "changed_mode" else "sorting")
+            return spec
+        monkeypatch.setattr(inspection, "freeze_policy", class_policy)
     calls = []
     def predict(request,project,model,data,name,**kwargs):
         calls.append(name)
@@ -117,10 +265,17 @@ def test_background_recovery_without_browser_and_pause(tmp_path, monkeypatch):
             assert time.monotonic() < deadline
             time.sleep(.05)
     with client() as api:
-        base = "/api/v2/projects/"+create(api)
+        pid = create(api)
+        from backend.tests.test_operating_model import mark_designated
+        mark_designated(tmp_path / "projects", pid, "test")
+        base = "/api/v2/projects/"+pid
         r = api.post(base+"/models/test/inspections/watch",json={"folder":"cam","quietSeconds":.1})
         r.raise_for_status()
         run = base+"/inspections/"+r.json()["id"]
+        repeated = api.post(base + "/models/test/inspections/watch", json={"folder": "cam"})
+        assert repeated.status_code == 409
+        assert repeated.json()["code"] == "watch_input_in_use"
+
         folders = "/api/v2/server/inspection-folders"
         registration = api.get(folders).json()["items"][0]
         registered = f"{folders}/{registration['id']}"
@@ -131,6 +286,29 @@ def test_background_recovery_without_browser_and_pause(tmp_path, monkeypatch):
         api.post(run+"/watch/pause").raise_for_status()
         assert api.get(run).json()["state"] == "paused"
     until(lambda:not inspection._workers)
+    if replacement == "after_restore":
+        from backend.team_restore import settle
+
+        settle(tmp_path)
+        with client() as api:
+            assert api.get(run).json()["state"] == "aborted"
+            assert api.get(base + "/inspections").json()["items"][0]["state"] == "aborted"
+            restored, = api.get(base + "/operations-status").json()["watches"]
+            assert restored["state"] == "stopped" and not restored["inputStopped"]
+            assert api.post(run + "/watch/resume").json()["code"] == "job_finished"
+            assert not inspection._workers
+            assert calls == ["first.jpg"]
+        return
+    if replacement == "before_restart":
+        mark_designated(tmp_path / "projects", pid, "replacement")
+        Image.new("RGB", (32, 32), "blue").save(folder / "later.jpg")
+        with client() as api:
+            assert api.get(run).json()["state"] == "paused"
+            api.post(run + "/watch/resume").raise_for_status()
+            until(lambda: api.get(run).json()["processed"] == 2)
+            assert api.get(run).json()["modelId"] == "replacement"
+            assert calls == ["first.jpg", "later.jpg"]
+        return
     with client() as api:
         assert api.get(run).json()["state"] == "paused"
         api.post(run+"/watch/resume").raise_for_status()
@@ -143,6 +321,67 @@ def test_background_recovery_without_browser_and_pause(tmp_path, monkeypatch):
         records = api.get(base+"/decisions").json()["items"]
         assert len(records) == 2
         assert all(r["publication"] == "settled" and r["discovery"] == "scan" for r in records)
+        if replacement == "partial_scan":
+            original_walk = os.fwalk
+
+            def interrupted(*args, onerror, **kwargs):
+                yield from original_walk(*args, onerror=onerror, **kwargs)
+                onerror(PermissionError("private-path"))
+
+            with monkeypatch.context() as patch:
+                patch.setattr(os, "fwalk", interrupted)
+                until(lambda: api.get(run).json()["state"] == "failed")
+            stopped, = api.get(base + "/operations-status").json()["watches"]
+            assert stopped["state"] == "stopped" and stopped["canResume"]
+            assert "읽기 권한" in stopped["stopReason"] and "private-path" not in stopped["stopReason"]
+            assert api.get(run).json()["stopReason"] == stopped["stopReason"]
+            assert api.get(run).json()["processed"] == 2
+        if replacement in ("changed_classes", "changed_mode"):
+            mark_designated(tmp_path / "projects", pid, "replacement")
+            until(lambda: api.get(run).json()["state"] == "failed")
+            stopped, = api.get(base + "/operations-status").json()["watches"]
+            assert stopped["state"] == "stopped" and stopped["canResume"]
+            assert ("이름표" if replacement == "changed_classes" else "검사 방식") in stopped["stopReason"]
+            mark_designated(tmp_path / "projects", pid, "test")
+        if replacement == "load_failed":
+            from backend.api.v2.errors import ApiV2Error
+            original = inspection.load_watch_model
+
+            def fail_load(request, project, recipe):
+                if recipe["modelId"] == "replacement":
+                    raise ApiV2Error(409, "model_unavailable", "운영 모델의 저장 파일을 확인하십시오.")
+                return original(request, project, recipe)
+
+            monkeypatch.setattr(inspection, "load_watch_model", fail_load)
+            mark_designated(tmp_path / "projects", pid, "replacement")
+            until(lambda: api.get(run).json()["state"] == "failed")
+            stopped, = api.get(base + "/operations-status").json()["watches"]
+            assert stopped["state"] == "stopped" and stopped["canResume"]
+            assert stopped["displayName"] == "cam" and "저장 파일" in stopped["stopReason"]
+    if replacement in ("load_failed", "changed_classes", "changed_mode", "partial_scan"):
+        until(lambda: not inspection._workers)
+        with client() as api:
+            stopped, = api.get(base + "/operations-status").json()["watches"]
+            assert stopped["state"] == "stopped" and stopped["canResume"]
+            if replacement == "load_failed":
+                monkeypatch.setattr(inspection, "load_watch_model", original)
+            api.post(run + "/watch/resume").raise_for_status()
+            Image.new("RGB", (32, 32), "blue").save(folder / "later.jpg")
+            until(lambda: api.get(run).json()["processed"] == 3)
+            assert api.get(run).json()["state"] == "running"
+            if replacement == "partial_scan":
+                assert calls == ["first.jpg", "after.jpg", "later.jpg"]
+                assert not api.get(run).json().get("stopReason")
+        return
+    until(lambda: not inspection._workers)
+    with client() as api:
+        if replacement == "while_running":
+            mark_designated(tmp_path / "projects", pid, "replacement")
+            Image.new("RGB", (32, 32), "blue").save(folder / "later.jpg")
+            until(lambda: api.get(run).json()["processed"] == 3)
+            assert api.get(run).json()["modelSwitches"][0]["modelId"] == "replacement"
+            assert "later.jpg" in calls
+            return
         api.post(run+"/cancel").raise_for_status()
         until(lambda:api.get(run).json()["state"] == "aborted")
         refused = api.post(run+"/watch/resume")
@@ -194,6 +433,7 @@ def test_publication_contract_and_scan_recovery(tmp_path, mode):
 
         scans()
         assert not db.execute("select * from arrivals").fetchall()
+        assert watch.waiting_for_marker(db) == (0 if mode == "marker" else None)
         published = folder / "camera.jpg"
         partial.rename(published)
         if mode == "marker":
@@ -202,6 +442,8 @@ def test_publication_contract_and_scan_recovery(tmp_path, mode):
             os.utime(marker, (0, 0))
             scans()
             assert not db.execute("select * from photos").fetchall()
+            assert watch.waiting_for_marker(db) == 1
+            assert not db.execute("select * from arrivals").fetchall()
             marker.touch()
         scans()
         assert db.execute("select name from photos").fetchone()[0] == "camera.jpg"
@@ -230,3 +472,99 @@ def test_marked_derivative_is_never_snapshotted(tmp_path, marker):
         assert db.execute("select count(*) from photos").fetchone()[0] == 0
         assert db.execute("select done from arrivals").fetchone()[0] == 1
         assert not (tmp_path / "1").exists()
+
+
+def test_reject_stands_when_the_operating_model_changes_during_inference(tmp_path, monkeypatch):
+    """A photo the admitting model rejected stays rejected; only a would-be pass is held for a person."""
+    import json
+    import time
+    from fastapi.testclient import TestClient
+    from backend.main import create_app
+    from backend.api.v2 import inspection
+    from backend.tests.test_api_v2 import create
+    from backend.tests.test_operating_model import mark_designated
+
+    folder = tmp_path / "in"
+    folder.mkdir()
+    config = tmp_path / "folders.json"
+    config.write_text(json.dumps({"input": {"cam": str(folder)}}), encoding="utf-8")
+    monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(inspection.routes, "_model", lambda *a, **kwargs: None)
+    monkeypatch.setattr(inspection, "classifier", lambda *args: object())
+    verdicts = {"reject.jpg": "NG", "pass.jpg": "OK"}
+    project_id = []
+
+    def predict(request, project, model, data, name, **kwargs):
+        # The operating model is replaced while this photo is being inspected.
+        mark_designated(tmp_path / "projects", project_id[0], "replacement" if model == "test" else "test")
+        return dict(prediction="x", confidence=1, verdict=verdicts[name])
+
+    monkeypatch.setattr(inspection.routes, "_predict", predict)
+    app = create_app(project_dir=str(tmp_path / "projects"))
+    with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
+        project_id.append(create(api))
+        mark_designated(tmp_path / "projects", project_id[0], "test")
+        base = "/api/v2/projects/" + project_id[0]
+        started = api.post(base + "/models/test/inspections/watch", json={"folder": "cam", "quietSeconds": .1})
+        started.raise_for_status()
+        run = base + "/inspections/" + started.json()["id"]
+        for name in verdicts:
+            Image.new("RGB", (32, 32), "red" if name == "reject.jpg" else "green").save(folder / name)
+        deadline = time.monotonic() + 15
+        while api.get(run).json()["processed"] < 2:
+            assert time.monotonic() < deadline
+            time.sleep(.05)
+        rows = {row["name"]: row for row in api.get(run + "/photos").json()["items"]}
+        assert rows["reject.jpg"]["verdict"] == "NG"
+        assert rows["pass.jpg"]["verdict"] == "REVIEW" and rows["pass.jpg"]["reason"] == "model_not_designated"
+        api.post(run + "/cancel").raise_for_status()
+        while inspection._workers:
+            assert time.monotonic() < deadline + 15
+            time.sleep(.05)
+
+
+def test_watch_history_uses_each_admission_rule_not_the_current_normal_class():
+    import json
+    import sqlite3
+    from contextlib import closing
+    from backend.api.v2.inspection import watch_changes
+    from backend.api.v2.inspection_contract import InspectionModelSwitch
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("create table watch_models(seq integer primary key, last_photo integer, at text, previous_spec text, model text)")
+        for seq, last, label, model in ((1, 6, "앞면", "first"), (2, 10, "뒷면", "next")):
+            earlier = dict(modelId="first", task="classification", policyState=dict(normal_label=label, normalRevision=seq))
+            db.execute("insert into watch_models values(?,?,?,?,?)", (seq, last, str(seq), json.dumps(earlier), model))
+        history = [InspectionModelSwitch.model_validate(item) for item in
+                   watch_changes(db, dict(normal_label="앞면", normalRevision=3))]
+    assert [(e.lastPhotoNumber, e.previousModelId, e.modelId, e.previousNormalLabel, e.normalLabel) for e in history] == [
+        (6, "first", "first", "앞면", "뒷면"), (10, "first", "next", "뒷면", "앞면")]
+    assert all(e.normalChanged and not e.regionChanged for e in history)
+
+
+def test_watch_photo_uses_recorded_normal_for_its_own_period(tmp_path):
+    import json
+    import sqlite3
+    from contextlib import closing
+    from backend.api.v2.inspection import photo_view
+    from backend.api.v2.inspection_contract import InspectionPhoto
+
+    def spec(label):
+        return dict(watch={"folder": "입력"}, task="classification", mode="inspection",
+                    policy={"normalLabel": label}, policyState={})
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("create table photos(id integer primary key, decision text)")
+        db.execute("create table watch_models(seq integer primary key, last_photo integer, previous_spec text)")
+        for seq, label in enumerate(("앞면", "뒷면", "표면"), start=1):
+            # The middle period took no photos. The first policy resolved an implicit normal label.
+            db.execute("insert into watch_models values(?,?,?)",
+                       (seq, 3 if seq == 3 else 1, json.dumps(spec(label))))
+        for pid, expected in enumerate(("앞면", "표면", "표면", "뒷면"), start=1):
+            db.execute("insert into photos values(?,null)", (pid,))
+            item = dict(id=pid, name="검사.png", prediction="앞면", confidence=.9,
+                        decision=None, reviewedAt=None, reviewer=None, verdict="REVIEW")
+            view = photo_view(db, tmp_path, "p", item, spec("뒷면"))
+            assert view["appliedNormalLabel"] == expected
+            assert InspectionPhoto.model_validate(view).defectScore == pytest.approx(.1 if pid == 1 else .9)

@@ -86,7 +86,7 @@ test('분할 제안을 채택하고 이전 마스크로 되돌립니다', async 
   await upload(id, [{ name: 'area.png', ...detectionImage(1, true) }]);
   await page.goto('/p/' + id + '/data');
   await page.getByRole('button', { name: '보조 도구' }).click();
-  const stage = page.getByRole('group', { name: '결함 제안 영역' });
+  const stage = page.getByRole('group', { name: '불량 제안 영역' });
   await expect(page.getByText(/첫 제안은/)).toBeVisible();
   await capture(page, 'mask-empty');
   await stage.scrollIntoViewIfNeeded();
@@ -125,6 +125,50 @@ test('분할 제안을 채택하고 이전 마스크로 되돌립니다', async 
   await expect(page.locator('.save-line')).toContainText('저장됨');
 });
 
+test('제안이 남아 있어도 사진을 불러오지 못하면 다음 사진으로 옮길 때 채택하지 않는다', async ({
+  page,
+}) => {
+  test.skip(!process.env.MODU_SMARTLABEL_MODELS, '전용 엔진 환경 필요');
+  test.setTimeout(120_000);
+  const { id } = await api<{ id: string }>('/projects', {
+    task: 'detection',
+    name: '사진 확인 후 채택',
+  });
+  await api(`/projects/${id}/labels`, { name: '긁힘' });
+  const file = detectionImage(2, true);
+  await upload(id, [
+    { name: 'a.png', ...file },
+    { name: 'b.png', ...detectionImage(3, true) },
+  ]);
+  await page.goto(`/p/${id}/data`);
+  await page.getByRole('button', { name: 'a.png', exact: true }).click();
+  const { x, y, w, h } = file.rect;
+  await draw(page, 'box', [x / file.width, y / file.height, w / file.width, h / file.height], true);
+  const toggle = page.getByRole('button', { name: '보조 도구' });
+  const accept = page.getByRole('button', { name: '채택 A', exact: true });
+  await expect(accept).toBeEnabled();
+  await toggle.click();
+  await page.route('**/original', (r) => r.abort('connectionreset'), { times: 1 });
+  await toggle.click();
+  const retry = page.getByRole('button', { name: '사진 다시 불러오기' });
+  await expect(retry).toBeVisible();
+  await expect(accept).toBeDisabled();
+  await page.getByRole('group', { name: '불량 제안 영역' }).focus();
+  await page.keyboard.press('a');
+  await page.getByRole('button', { name: 'b.png', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'a.png', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await retry.click();
+  await expect(accept).toBeEnabled();
+  await accept.click();
+  await expect(accept).toBeDisabled();
+  await toggle.click();
+  await expect(page.locator('.stage button.box')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /사진 확인 완료/ })).toBeEnabled();
+});
+
 test('보조 도구를 기다리거나 서버가 거절해도 직접 편집할 수 있습니다', async ({ page }) => {
   const { id } = await api<{ id: string }>('/projects', {
     task: 'detection',
@@ -147,7 +191,7 @@ test('보조 도구를 기다리거나 서버가 거절해도 직접 편집할 �
   await page.goto('/p/' + id + '/data');
   await page.getByRole('button', { name: '보조 도구' }).click();
   await expect(page.getByText(/첫 제안은/)).toBeVisible();
-  await page.getByRole('group', { name: '결함 제안 영역' }).click();
+  await page.getByRole('group', { name: '불량 제안 영역' }).click();
   await expect(page.getByText('제안을 확인하고 있습니다.')).toBeVisible();
   await capture(page, 'assist-pending');
   release();

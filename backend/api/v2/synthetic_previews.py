@@ -21,7 +21,7 @@ from . import store
 from .errors import ApiV2Error, not_found
 from .synthesis_options import Synthesis
 from .training_options import apply_split
-from .verdict import normal_classes
+from .verdict import project_normal_classes
 
 router = APIRouter()
 
@@ -48,16 +48,16 @@ class SyntheticPreviewResponse(BaseModel):
     settings: Preview
 
 
-def generate(project, body):
-    from .routes import _photo
-    from .lifecycle import check_space
-
-    state = store.read_state(project)
-    task = project["task"]
-    if task not in ("classification", "segmentation", "detection"):
+def _check_task(project):
+    if project["task"] not in ("classification", "segmentation", "detection"):
         raise ApiV2Error(
             422, "unsupported_task", "이 프로젝트는 합성 미리보기를 지원하지 않습니다."
         )
+
+
+def _training_ids(project, state):
+    # Small projects can switch split ratios after an import. A previously
+    # held-out photo remains protected even if reassignment now says train.
     count = sum(
         bool(p.get("label") or p.get("reviewed")) for p in state["photos"].values()
     )
@@ -69,20 +69,125 @@ def generate(project, body):
     }
     assigned = apply_split(project, state, **split)
 
+    return {pid for pid, split in assigned.items() if split == "train"} - previous_held
+
+
+def _normal_classes(project, state):
+    if project["task"] != "classification":
+        return None
+    return project_normal_classes(store.all_labels(state), state)
+
+
+def _confirmed_good(photo, normal):
+    if normal is not None:
+        return photo.get("label") in normal
+    return bool(photo.get("reviewed") and not (photo.get("defectPixels") or photo.get("boxes")))
+
+
+def _split_inputs(db, state):
+    """Use the same grouping inputs as generation without loading masks or job results."""
+    state["jobs"] = {
+        jid: {"kind": kind}
+        for jid, kind in db.execute("SELECT id,json_extract(body,'$.kind') FROM jobs")
+    }
+    state["photos"] = {}
+    for pid, label, split, digest, detail in db.execute(
+        """SELECT id, label, split, digest,
+                  json_extract(body,'$.file','$.groupKey','$.reviewed','$.boxes','$.defectPixels')
+           FROM photos ORDER BY added,id"""
+    ):
+        name, group, reviewed, boxes, pixels = json.loads(detail)
+        state["photos"][pid] = dict(
+            file=name, label=label, split=split, sha256=digest, groupKey=group,
+            reviewed=reviewed, boxes=boxes or [], defectPixels=pixels or {},
+        )
+
+
+def source_page(project, actor, body):
+    """Eligible first. Keep protected good photos visible, with selection disabled."""
+    from . import access, photo_pages, photo_tags
+
+    with store.project_lock(project), photo_pages.connection(project) as db:
+        state, _ = photo_pages.metadata(db)
+        access.require_action(access.role(state, actor), "operate")
+        _check_task(project)
+        if body.bins or body.bin is not None:
+            raise ApiV2Error(422, "invalid_request", "합성 원본은 이름표 칸별로 나누지 않습니다.")
+        if body.cursor and not re.fullmatch("[0-9]{1,18}", body.cursor):
+            raise ApiV2Error(422, "invalid_request", "다음 사진 목록의 시작 위치를 확인하십시오.")
+        offset = int(body.cursor or 0)
+        photo_tags.ensure(db)
+        sql, args = photo_tags.joined(photo_tags.where(db, body.filter, project["task"]))
+        _split_inputs(db, state)
+        matched = {row[0] for row in db.execute(f"SELECT p.id FROM photos p{sql}", args)} if sql else None
+
+    photos = state["photos"]
+    normal = _normal_classes(project, state)
+    good = [pid for pid, photo in photos.items() if _confirmed_good(photo, normal)]
+    training = _training_ids(project, state) if good else set()
+    ids = [pid for pid in good if matched is None or pid in matched]
+    ids.sort(key=lambda pid: pid not in training)
+    end = offset + body.limit
+    return dict(
+        total=len(photos), matched=len(ids),
+        ids=ids if body.withIds else None,
+        labels=[photos[pid]["label"] for pid in ids] if body.withIds else None,
+        items=[dict(id=pid, name=photos[pid]["file"], available=pid in training) for pid in ids[offset:end]],
+        nextCursor=str(end) if body.limit and end < len(ids) else None,
+        synthetic=dict(good=len(good), available=sum(pid in training for pid in ids),
+                       normalRequired=normal is not None and not normal),
+    )
+
+
+def _marked_preview(image, mask):
+    """Keep the stamp in the PNG, off the changed pixels whenever a corner is clear."""
+    w, h = image.size
+    side = max(w, h)
+    if side < 256:
+        scale = (256 + side - 1) // side
+        preview = image.resize((w * scale, h * scale), Image.Resampling.NEAREST)
+    elif side > 960:
+        size = (max(1, round(w * 960 / side)), max(1, round(h * 960 / side)))
+        preview = image.resize(size, Image.Resampling.LANCZOS, reducing_gap=2)
+    else:
+        preview = image.copy()
+
+    mark = Image.new("RGB", (66, 20), "black")
+    ImageDraw.Draw(mark).text((4, 3), "SYNTHETIC", fill="white")
+    pw, ph = preview.size
+    if pw < mark.width:
+        mark = mark.transpose(Image.Transpose.ROTATE_90)
+    mark.thumbnail((pw, ph))
+    dx, dy = pw - mark.width, ph - mark.height
+    # Score the original mask so a narrow defect cannot disappear in a thumbnail.
+    def covered(at):
+        x, y = at
+        return np.count_nonzero(mask[
+            y * h // ph:((y + mark.height) * h + ph - 1) // ph,
+            x * w // pw:((x + mark.width) * w + pw - 1) // pw,
+        ])
+
+    preview.paste(mark, min(((0, 0), (dx, 0), (0, dy), (dx, dy)), key=covered))
+    return preview
+
+
+def generate(project, body):
+    from .routes import _photo
+    from .lifecycle import check_space
+
+    _check_task(project)
+    state = store.read_state(project)
+    task = project["task"]
+    training = _training_ids(project, state)
+
     def training_photo(pid):
         p = _photo(project, state, pid)
-        if assigned.get(pid) != "train" or pid in previous_held:
+        if pid not in training:
             raise ApiV2Error(422, "held_out_photo", "학습 분할의 사진만 선택하십시오.")
         return p
 
     p = training_photo(body.photoId)
-    if task == "classification":
-        good = p.get("label") in normal_classes(
-            store.all_labels(state), store.normal_names(state), None
-        )
-    else:
-        good = p.get("reviewed") and not (p.get("defectPixels") or p.get("boxes"))
-    if not good:
+    if not _confirmed_good(p, _normal_classes(project, state)):
         raise ApiV2Error(422, "good_photo_required", "검토된 양품을 선택하십시오.")
     pool = []
     opts = body.options.model_dump()
@@ -143,11 +248,7 @@ def generate(project, body):
         provenance.add_text("modu.synthetic", key)
         im.save(folder / "image.png", pnginfo=provenance)
         Image.fromarray(mask * 255).save(folder / "mask.png", pnginfo=provenance)
-        im.thumbnail((960, 960))
-        draw = ImageDraw.Draw(im)
-        draw.rectangle((0, 0, 82, 19), fill="black")
-        draw.text((4, 3), "SYNTHETIC", fill="white")
-        im.save(folder / "preview.png", pnginfo=provenance)
+        _marked_preview(im, mask).save(folder / "preview.png", pnginfo=provenance)
         (folder / "record.json").write_text(json.dumps(record), encoding="utf-8")
         folder.rename(root / key)
     return record

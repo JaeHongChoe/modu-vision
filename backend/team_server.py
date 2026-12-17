@@ -5,28 +5,94 @@ import time
 import getpass
 import os
 import secrets
+import sqlite3
 import re
+import sys
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.staticfiles import StaticFiles
 
 from backend.credential_admission import FailureWindow
-from backend.engine.shared_accounts import AccountError, AccountStore
+from backend.engine.shared_accounts import AccountError, AccountStore, SessionUnavailable
+from backend.password_policy import require_strong
 
 COOKIE = '__Host-mv-session'
 CSRF = '__Host-mv-csrf'
+# Reachable while a temporary password is still in place: the person can only replace it or leave.
+TEMPORARY_PASSWORD_PATHS = {'/api/session/me', '/api/session/password', '/api/session/logout'}
+
+
+class SessionPolicy:
+    """Sessions extend with activity by the idle limit, never past the absolute limit from login."""
+
+    def __init__(self, idle_hours=8.0, absolute_hours=12.0):
+        if not (0.25 <= idle_hours <= absolute_hours <= 168):
+            raise ValueError('Session limits need 0.25 <= idle hours <= absolute hours <= 168')
+        self.idle_seconds = idle_hours * 3600
+        self.absolute_seconds = absolute_hours * 3600
+
+    @classmethod
+    def from_environment(cls, environ=os.environ):
+        try:
+            return cls(float(environ.get('MODU_SESSION_IDLE_HOURS', 8)),
+                       float(environ.get('MODU_SESSION_MAX_HOURS', 12)))
+        except ValueError as error:
+            raise SystemExit('MODU_SESSION_IDLE_HOURS / MODU_SESSION_MAX_HOURS: ' + str(error)) from error
 
 
 class Password(BaseModel):
-    password: str = Field(min_length=12, max_length=1024)
+    model_config = ConfigDict(extra="forbid")
+    password: str = Field(max_length=1024)
+
+
+ProjectRole = Literal["manager", "labeller", "inspector", "viewer"]
+ProjectPosition = Annotated[int, Field(strict=True, ge=0)]
+
+
+class TeamNewUser(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    username: str = Field(min_length=3, max_length=80)
+    password: str = Field(max_length=1024)
+    administrator: bool = False
+    display_name: str | None = None
+    # Older clients may omit the preview. The browser binds every project, including implicit roles.
+    projectReview: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    # Project id -> role, stored together with the account: every role or no account.
+    projectRoles: dict[str, ProjectRole] = Field(default_factory=dict, max_length=500)
+    # For requests that would exceed 8 KiB, group zero-based positions in the reviewed list by role.
+    projectRoleIndices: dict[ProjectRole, list[ProjectPosition]] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def check_positions(self):
+        if "projectRoleIndices" not in self.model_fields_set:
+            return self
+        groups = self.projectRoleIndices.values()
+        positions = [i for group in groups for i in group]
+        if (not self.projectReview or "projectRoles" in self.model_fields_set or not all(groups)
+                or not 1 <= len(positions) <= 500 or len(set(positions)) != len(positions)):
+            raise ValueError("프로젝트 목록과 개별 역할을 다시 확인하십시오.")
+        return self
+
+
+class PasswordChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current_password: str = Field(max_length=1024)
+    new_password: str = Field(max_length=1024)
+
+
+class Reauthentication(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str = Field(max_length=1024)
 
 
 class UserPatch(BaseModel):
@@ -35,14 +101,19 @@ class UserPatch(BaseModel):
     display_name: str | None = None
 
 
+ACCOUNT_SPACE = "서버 저장 공간이 부족해 계정 요청을 처리하지 못했습니다."
+
+
 def account_error(status, code, message, **details):
     return JSONResponse(dict(code=code, message=message, details=details), status)
 
 
 class TeamAccess:
-    def __init__(self, app, core, accounts, origin):
-        self.app, self.core, self.accounts, self.origin = app, core, accounts, origin
+    def __init__(self, app, core, accounts, origin, policy):
+        self.app, self.core, self.accounts, self.origin, self.policy = app, core, accounts, origin, policy
         self.logins = FailureWindow(per_peer=30, total=240)
+        # Every company sign-in attempt holds a pending row for ten minutes; one address cannot fill the table.
+        self.sso_starts = FailureWindow(per_peer=30, total=240)
         self.line_checks = FailureWindow(per_peer=120, total=960)
 
     async def __call__(self, scope, receive, send):
@@ -55,6 +126,7 @@ class TeamAccess:
         target = self.app
         peer = request.client.host if request.client else ""
         login_ticket = None
+        spool = None
 
         async def headers(message):
             if message['type'] == 'http.response.start':
@@ -72,21 +144,48 @@ class TeamAccess:
                 h['Referrer-Policy'] = 'same-origin'
             await send(message)
 
-        async def reject(status):
-            if path.startswith("/api/session/"):
-                code = {401: "unauthorized", 403: "forbidden", 411: "length_required",
-                        413: "too_large", 429: "rate_limited"}[status]
-                response = account_error(status, code, "계정 요청을 처리하지 못했습니다.")
+        async def reject(status, ended=None, code=None):
+            if ended is not None:
+                # The browser tells the person why they were signed out (idle, absolute, ended, missing).
+                response = account_error(status, "session_expired", "로그인이 끝났습니다. 다시 로그인하십시오.",
+                                         reason=ended)
+                response.headers["X-Session-End"] = ended
+            elif code == "password_change_required":
+                response = account_error(status, code, "임시 비밀번호를 새 비밀번호로 바꾼 뒤 사용할 수 있습니다.")
+            elif path.startswith("/api/session/"):
+                code = {400: "incomplete_body", 401: "unauthorized", 403: "forbidden",
+                        408: "body_timeout", 411: "length_required",
+                        413: "too_large", 429: "rate_limited", 507: "disk_nearly_full"}[status]
+                response = account_error(status, code, ACCOUNT_SPACE if status == 507 else "계정 요청을 처리하지 못했습니다.")
             else:
-                response = JSONResponse({"detail": "Request refused"}, status)
+                message = {400: "요청 본문이 선언한 크기와 다릅니다.",
+                           401: "라인 키를 확인하십시오.", 403: "이 요청을 보낼 권한이 없습니다.",
+                           408: "요청 본문이 시간 안에 도착하지 않았습니다.",
+                           411: "요청 크기를 확인할 수 없습니다.", 413: "요청 크기가 한도를 초과했습니다.",
+                           429: "요청이 너무 많습니다. 잠시 뒤 다시 시도하십시오.",
+                           507: "데이터 디스크의 여유 공간이 부족합니다."}.get(status, "요청이 거부되었습니다.")
+                body = {"detail": message, "message": message}
+                if status == 507:  # the same answer as the core's free-space check
+                    body["code"] = "disk_nearly_full"
+                response = JSONResponse(body, status)
             await response(scope, receive, headers)
 
-        if private and not (path == '/api/session/login' and request.method == 'POST'):
+        async def account_storage_failure(error):
+            from backend.api.v2.errors import storage_full
+            if not path.startswith("/api/session/") or not storage_full(error, self.accounts.path.parent):
+                raise error
+            return await reject(507)
+
+        from backend.team_sso import PUBLIC_PATHS as sso_public
+        public = (path == '/api/session/login' and request.method == 'POST') or (
+            request.method == 'GET' and path in sso_public)
+        if private and not public:
             assistant = path.startswith('/api/v2/assistant/')
             script = v2 and not assistant and secrets.compare_digest(request.headers.get('x-vision-token', '').encode(),
                                                     self.core.state.api_token.encode())
             line = re.fullmatch(r"/api/v2/projects/([0-9a-f]{8})/models/[^/]+/infer", path)
             if line and request.method == "POST":
+                request.state.line_received_at = time.time()
                 from backend.api.v2.line_keys import authorize
                 auth = request.headers.get("authorization", "")
                 if not auth.startswith("Bearer "):
@@ -94,8 +193,16 @@ class TeamAccess:
                 ticket = self.line_checks.reserve(peer, time.monotonic())
                 if ticket is None:
                     return await reject(429)
-                status, kid = await run_in_threadpool(authorize, self.core.state.project_dir,
-                                                      line.group(1), auth[7:])
+                try:
+                    status, kid = await run_in_threadpool(authorize, self.core.state.project_dir,
+                                                          line.group(1), auth[7:])
+                except sqlite3.OperationalError as exc:
+                    # The key store stayed locked past its wait (a burst on a busy server): the key was not checked
+                    # and nothing was recorded, so the line system gets the same "try again" as any other refusal.
+                    if (getattr(exc, 'sqlite_errorcode', None) or 0) & 0xFF != sqlite3.SQLITE_BUSY:
+                        raise
+                    self.line_checks.success(peer, ticket)
+                    return await reject(429)
                 if status != 401:
                     self.line_checks.success(peer, ticket)
                 if status != 200:
@@ -103,17 +210,35 @@ class TeamAccess:
                 request.state.line_key_id = kid
             elif not script:
                 token = request.cookies.get(COOKIE, '')
+                if not token:
+                    if request.method == 'GET' and path == '/api/session/me' and request.query_params.get('optional') == '1':
+                        return await JSONResponse(None)(scope, receive, headers)
+                    return await reject(401, 'missing')
                 try:
                     actor = await run_in_threadpool(self.accounts.cookie_session, token)
+                except (OSError, sqlite3.OperationalError) as error:
+                    return await account_storage_failure(error)
+                except SessionUnavailable as unavailable:
+                    return await reject(401, unavailable.reason)
                 except ValueError:
-                    return await reject(401)
+                    return await reject(401, 'ended')
                 if request.method not in {'GET', 'HEAD'}:
                     if request.headers.get('origin') != self.origin or scope['scheme'] != 'https':
                         return await reject(403)
                     try:
                         await run_in_threadpool(self.accounts.cookie_session, token, request.headers.get('x-csrf-token', ''))
+                    except (OSError, sqlite3.OperationalError) as error:
+                        return await account_storage_failure(error)
                     except ValueError:
                         return await reject(403)
+                if actor.get('password_change_required') and path not in TEMPORARY_PASSWORD_PATHS:
+                    return await reject(403, code='password_change_required')
+                # Changes count as activity; reads do not, so screens that poll cannot keep an idle session alive.
+                if request.method not in {'GET', 'HEAD'} and path != '/api/session/logout':
+                    try:
+                        await run_in_threadpool(self.accounts.touch, token, self.policy.idle_seconds)
+                    except (OSError, sqlite3.OperationalError) as error:
+                        return await account_storage_failure(error)
                 request.state.account_session_token = token
                 if v2:
                     request.state.team_actor = actor
@@ -131,27 +256,105 @@ class TeamAccess:
             limit = 256 * 1024**2 if v2 else 8192
             if int(length) > limit:
                 return await reject(413)
+            # A client that announces more than it sends would otherwise hold a worker until
+            # the peer closes. Read the declared body now, with one deadline, and hand the
+            # handler the bytes already received. The deadline grows by a second per MiB, so a
+            # large import batch still arrives over a slow line, and a body over 1 MiB waits in
+            # a temporary file rather than in memory.
+            import errno
+            import tempfile
+            declared = int(length)
+            spool = tempfile.SpooledTemporaryFile(max_size=1024**2)
+            received = 0
+            deadline = time.monotonic() + 30 + declared / 1024**2
+            while received < declared:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    spool.close()
+                    return await reject(408)
+                try:
+                    message = await asyncio.wait_for(receive(), remaining)
+                except TimeoutError:
+                    spool.close()
+                    return await reject(408)
+                if message['type'] == 'http.disconnect':
+                    spool.close()
+                    return await reject(400)
+                chunk = message.get('body') or b''
+                received += len(chunk)
+                if received > declared:
+                    spool.close()
+                    return await reject(413)
+                try:
+                    spool.write(chunk)
+                except OSError as exc:  # the temporary folder ran out of space
+                    spool.close()
+                    if exc.errno not in (errno.ENOSPC, getattr(errno, 'EDQUOT', errno.ENOSPC)):
+                        raise
+                    return await reject(507)
+                if not message.get('more_body', False):
+                    break
+            if received != declared:
+                spool.close()
+                return await reject(400)
+            spool.seek(0)
+
+            async def bounded():
+                chunk = spool.read(1024**2) if not spool.closed else b''
+                more = bool(chunk) and spool.tell() < declared
+                return {'type': 'http.request', 'body': chunk, 'more_body': more}
+
+            receive = bounded
         if path == "/api/session/login" and request.method == "POST":
             login_ticket = self.logins.reserve(peer, time.monotonic())
             if login_ticket is None:
                 return await reject(429)
+        if path == "/api/session/sso/start" and request.method == "GET":
+            if self.sso_starts.reserve(peer, time.monotonic()) is None:
+                from backend.team_sso import busy
+                return await busy(request.query_params.get("next", "/"))(scope, receive, headers)
         from backend.member_allowances import member_context
-        with member_context(getattr(request.state, "team_actor", None), self.accounts):
-            await target(scope, receive, headers)
+        try:
+            with member_context(getattr(request.state, "team_actor", None), self.accounts):
+                await target(scope, receive, headers)
+        finally:
+            if spool is not None:
+                spool.close()
 
 
-def make_app(data, dist, origin, device='cpu'):
+def set_session_cookies(response, session, policy):
+    lifetime = max(0, int(session['absolute_expires_at'] - time.time()))
+    # The cookie lives to the absolute limit; the server enforces the shorter idle limit.
+    response.set_cookie(COOKIE, session['token'], httponly=True, secure=True, samesite='strict',
+                        max_age=lifetime, path='/')
+    response.set_cookie(CSRF, session['csrf_token'], secure=True, samesite='strict', path='/')
+    return response
+
+
+def session_body(session, policy):
+    return {'user': session['user'], 'csrf_token': session['csrf_token'], 'expires_at': session['expires_at'],
+            'session': {'now': time.time(), 'expires_at': session['expires_at'],
+                        'absolute_expires_at': session['absolute_expires_at'],
+                        'idle_seconds': policy.idle_seconds, 'absolute_seconds': policy.absolute_seconds}}
+
+
+def make_app(data, dist, origin, device='cpu', policy=None):
+    from backend.team_restore import INCOMPLETE
+    if (Path(data) / INCOMPLETE).exists():
+        # A restore was cut before its last check: serving this folder would show part of the data as if whole.
+        raise RuntimeError('복원이 끝나지 않은 데이터 폴더입니다. 같은 백업으로 복원을 다시 실행하십시오.')
     # Importing backend.api initializes the training and thumbnail stores.
     # The CLI must configure the team's data paths before loading those routers.
-    from backend.api.routes_accounts import (
-        Credentials, NewUser, cookie_response,
-    )
-    from backend.main import create_app
+    from backend.api.routes_accounts import Credentials
+    from backend.main import VERSION, create_app
     core = create_app(str(data / 'projects'))
     core.state.device_preference = device
     accounts = AccountStore(data / 'accounts' / 'accounts.sqlite')
+    policy = policy or SessionPolicy.from_environment()
 
     core.state.team_accounts = accounts
+    core.state.team_access_lock = threading.Lock()
+    core.state.public_origin = origin  # links in alert e-mail
 
     @asynccontextmanager
     async def lifespan(app):
@@ -169,11 +372,12 @@ def make_app(data, dist, origin, device='cpu'):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.core = core
     app.state.accounts = accounts
+    app.state.session_policy = policy
     app.state.context_registry = core.state.context_registry
     app.state.browser_origins = {origin}
-    app.add_middleware(TeamAccess, core=core, accounts=accounts, origin=origin)
+    app.add_middleware(TeamAccess, core=core, accounts=accounts, origin=origin, policy=policy)
 
-    from backend.api.v2.errors import ApiV2Error
+    from backend.api.v2.errors import ApiV2Error, storage_full
     app.add_exception_handler(ApiV2Error, core.exception_handlers[ApiV2Error])
     from backend.assistant.api import install as install_assistant
     install_assistant(app, core, data, origin)
@@ -185,11 +389,35 @@ def make_app(data, dist, origin, device='cpu'):
         return account_error(422, "invalid_account", "계정 입력을 확인하십시오.", field=field,
                              reason=first["type"])
 
+    @app.exception_handler(OSError)
+    @app.exception_handler(sqlite3.OperationalError)
+    async def account_storage(request, error):
+        path = request.url.path
+        if not path.startswith("/api/session/"):
+            # The assistant uses the core's v2 storage handling on this same application.
+            kind = OSError if isinstance(error, OSError) else sqlite3.OperationalError
+            return await core.exception_handlers[kind](request, error)
+        if not storage_full(error, accounts.path.parent):
+            raise error
+        if request.method == "GET" and path in {"/api/session/sso/start", "/api/session/sso/callback"}:
+            from backend.team_sso import refused
+            # A callback that cannot read its pending row has no trusted return path.
+            target = request.query_params.get("next", "/") if path.endswith("/start") else "/"
+            return refused("disk_nearly_full", target)
+        return account_error(507, "disk_nearly_full", ACCOUNT_SPACE)
+
     @app.exception_handler(AccountError)
     async def refused_account(request, error):
         status = {"unknown_user": 404, "last_administrator": 409, "last_project_owner": 409,
-                  "forbidden": 403, "unauthorized": 401}.get(error.code, 422)
+                  "forbidden": 403, "unauthorized": 401, "rate_limited": 429}.get(error.code, 422)
         return account_error(status, error.code, str(error), **error.details)
+
+    @app.exception_handler(SessionUnavailable)
+    async def session_ended(request, error):
+        response = account_error(401, "session_expired", "로그인이 끝났습니다. 다시 로그인하십시오.",
+                                 reason=error.reason)
+        response.headers["X-Session-End"] = error.reason
+        return response
 
     def require_admin(request):
         actor = request.state.account_user
@@ -197,21 +425,90 @@ def make_app(data, dist, origin, device='cpu'):
             raise AccountError("forbidden", "서버 관리자 권한이 필요합니다.", requiredRole="administrator")
         return actor
 
+    revision = os.getenv("MV_RUNNING_REVISION") or None
+
+    @app.get("/health")
+    def health():
+        return {"status": "ok", "version": VERSION, "revision": revision}
+
     @app.post('/api/session/login')
     def login(body: Credentials, request: Request):
         if request.headers.get('origin') != origin or request.url.scheme != 'https':
             return account_error(403, 'forbidden', '허용된 HTTPS 출처에서 로그인하십시오.')
         try:
-            session = accounts.login(body.username, body.password, transport='cookie')
+            session = accounts.login(body.username, body.password, transport='cookie',
+                                     ttl_seconds=policy.idle_seconds, absolute_seconds=policy.absolute_seconds,
+                                     enforce_password_policy=True)
+        except sqlite3.OperationalError as exc:
+            if getattr(exc, 'sqlite_errorcode', None) != sqlite3.SQLITE_FULL:
+                raise
+            return account_error(507, 'disk_nearly_full',
+                                 '서버 저장 공간이 가득 차 로그인할 수 없습니다. 관리자에게 공간 확보를 요청하십시오.')
         except ValueError:
             return account_error(401, 'invalid_credentials', '로그인 정보를 확인하십시오.')
-        response = cookie_response(session, COOKIE)
-        response.set_cookie(CSRF, session['csrf_token'], secure=True, samesite='strict', path='/')
-        return response
+        return signed_in_response(session)
+
+    from backend.team_sso import install as install_sso
+    sso = install_sso(app, accounts, policy, origin, set_session_cookies)
+
+    def with_sign_in(*people):
+        identifiers = [p['id'] for p in people]
+        details = {}
+        if sso:
+            details = sso.details(identifiers)
+        elif identifiers:
+            # Do not advertise or expose former identities when sign-in is turned off.
+            # Administrators still need to know who has no usable password.
+            with accounts._db() as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sso_accounts'").fetchone():
+                    rows = db.execute("SELECT user_id FROM sso_accounts WHERE password_login=0")
+                    details = {uid: {"password_login": False} for (uid,) in rows}
+        return [{**p, **details.get(p['id'], {})} for p in people]
+
+    core.state.team_account_sign_in = with_sign_in
+
+    def signed_in_response(session):
+        # The first menu render uses this response, before /me is read again.
+        body = session_body(session, policy)
+        if sso:
+            body["user"] = with_sign_in(body["user"])[0]
+        return set_session_cookies(JSONResponse(body), session, policy)
+
+    def session_info(request):
+        state = accounts.session_state(request.state.account_session_token)
+        return {**state, 'now': time.time(), 'idle_seconds': policy.idle_seconds,
+                'absolute_seconds': policy.absolute_seconds}
 
     @app.get('/api/session/me')
     def me(request: Request):
-        return request.state.account_user
+        return {**with_sign_in(request.state.account_user)[0], 'session': session_info(request)}
+
+    @app.post('/api/session/activity')
+    def activity(request: Request):
+        """The person is using the screen (or chose to stay signed in): extend by the idle limit."""
+        accounts.touch(request.state.account_session_token, policy.idle_seconds, min_interval=0)
+        return {'session': session_info(request)}
+
+    @app.post('/api/session/renew')
+    def renew(body: Reauthentication, request: Request):
+        """Re-enter the password near the absolute limit to keep working on the same screen."""
+        actor = request.state.account_user
+        session = accounts.renew_session(actor['id'], body.password, request.state.account_session_token,
+                                         policy.idle_seconds, policy.absolute_seconds)
+        return signed_in_response(session)
+
+    @app.post('/api/session/password')
+    def change_password(body: PasswordChange, request: Request):
+        actor = request.state.account_user
+        # An account made by company sign-in has a random password nobody knows: say so instead of
+        # answering "current password is wrong" to a question the person cannot answer.
+        if with_sign_in(actor)[0].get("password_login") is False:
+            return account_error(409, 'password_not_set',
+                                 '이 계정에는 비밀번호가 없습니다. 비밀번호 로그인이 필요하면 관리자에게 임시 비밀번호를 요청하십시오.')
+        require_strong(body.new_password, actor['username'], field='new_password')
+        accounts.change_own_password(actor['id'], body.current_password, body.new_password,
+                                     request.state.account_session_token)
+        return {'updated': True, 'user': {**actor, 'password_change_required': False}}
 
     @app.post('/api/session/logout')
     def end_session(request: Request, everywhere: bool = False):
@@ -228,33 +525,66 @@ def make_app(data, dist, origin, device='cpu'):
     @app.get('/api/session/users')
     def users(request: Request, limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0)):
         require_admin(request)
-        return {"users": accounts.users(limit=limit, offset=offset)}
+        # Only administrators need the registration policy. Connection details stay server-side.
+        settings = {"name": sso.config["name"], "newAccounts": sso.config["new_accounts"]} if sso else None
+        return {"users": with_sign_in(*accounts.users(limit=limit, offset=offset)), "sso": settings}
 
     @app.get("/api/session/people")
     def people(request: Request):
         return {"people": accounts.display_names()}
 
     @app.post("/api/session/users")
-    def create_user(body: NewUser, request: Request):
+    def create_user(body: TeamNewUser, request: Request):
         actor = require_admin(request)
-        return accounts.create_user(body.username, body.password, body.administrator,
-                                    actor=actor["id"], display_name=body.display_name,
-                                    session_token=request.state.account_session_token)
+        require_strong(body.password, body.username)
+        create = dict(actor=actor["id"], display_name=body.display_name,
+                      session_token=request.state.account_session_token)
+        from backend.api.v2.access import check_new_user_projects, reserve_roles
+        if not body.projectRoles and not body.projectRoleIndices:
+            with core.state.team_access_lock:
+                check_new_user_projects(core, actor, body.projectReview)
+                return accounts.create_user(body.username, body.password, body.administrator, **create)
+        # Roles first, under an id reserved for the account; the account last. A refused account takes its
+        # roles back, so no account exists with only part of the roles chosen for it.
+        accounts.check_new_account(body.username, body.display_name)
+        reviewed = check_new_user_projects(core, actor, body.projectReview)
+        roles = body.projectRoles
+        if body.projectRoleIndices:
+            roles = {}
+            for role, indices in body.projectRoleIndices.items():
+                for i in indices:
+                    if not reviewed or i >= len(reviewed) or reviewed[i] in roles:
+                        return account_error(422, "invalid_account", "프로젝트 목록과 개별 역할을 다시 확인하십시오.",
+                                             field="projectRoleIndices")
+                    roles[reviewed[i]] = role
+        identifier, release = reserve_roles(core, actor, roles)
+        try:
+            with core.state.team_access_lock:
+                check_new_user_projects(core, actor, body.projectReview)
+                return accounts.create_user(body.username, body.password, body.administrator,
+                                            identifier=identifier, **create)
+        except BaseException:
+            release()
+            raise
 
     @app.patch("/api/session/users/{identifier}")
     def update_user(identifier: str, body: UserPatch, request: Request):
         actor = require_admin(request)
         if body.display_name is None and body.disabled is None:
             return account_error(422, "invalid_account", "변경할 항목을 입력하십시오.")
-        return accounts.update_user(identifier, actor["id"], disabled=body.disabled,
-                                    display_name=body.display_name,
-                                    session_token=request.state.account_session_token)
+        updated = accounts.update_user(identifier, actor["id"], disabled=body.disabled,
+                                       display_name=body.display_name, approve_sso=sso is not None,
+                                       session_token=request.state.account_session_token)
+        # The administrator needs to distinguish a completed approval from local access alone.
+        return with_sign_in(updated)[0] if sso and body.disabled is False else updated
 
     @app.put("/api/session/users/{identifier}/password")
     def password(identifier: str, body: Password, request: Request):
         actor = require_admin(request)
+        target = next((user for user in accounts.users() if user["id"] == identifier), None)
+        require_strong(body.password, target["username"] if target else None)
         accounts.reset_password(identifier, body.password, actor["id"], request.state.account_session_token)
-        return {"updated": True}
+        return {"updated": True, "user_id": identifier}
 
     app.mount('/assets', StaticFiles(directory=dist / 'assets'), name='assets')
 
@@ -272,7 +602,6 @@ def make_app(data, dist, origin, device='cpu'):
 
 
 def main():
-    import uvicorn
     parser = argparse.ArgumentParser()
     parser.add_argument('command', choices=['init', 'serve'])
     parser.add_argument('--data', type=Path, required=True)
@@ -290,19 +619,49 @@ def main():
     for name, folder in [('VISION_AI_STUDIO_USER_DATA_DIR', 'state'), ('MODU_FLOW_TEMPLATE_DIR', 'flows'),
                          ('MODU_SPLIT_MANIFEST_DIR', 'splits'), ('MODU_THUMBNAIL_CACHE_DIR', 'thumbs')]:
         os.environ[name] = str(data / folder)
-    if args.command == "serve":
-        from backend.team_restore import BINDING, migrate, old_root
-        if (data / BINDING).is_file() and (previous := old_root(data)) != str(data):
-            migrate(data, previous, restore=True)
-    if args.command == 'init':
-        if not (data / 'projects').exists():
-            from backend.team_restore import BINDING, write_json
-            data.mkdir(parents=True, exist_ok=True)
-            write_json(data / BINDING, {"root": str(data)})
-        account = AccountStore(data / 'accounts' / 'accounts.sqlite')
-        if not account.users():
-            account.bootstrap(args.admin, getpass.getpass('Administrator password: '))
+    from backend.team_restore import BINDING, data_lock, migrate, old_root, write_json
+
+    if args.command == "init":
+        data.mkdir(parents=True, exist_ok=True)
+    try:
+        with data_lock(data):
+            if args.command == "init":
+                if not (data / "projects").exists():
+                    write_json(data / BINDING, {"root": str(data)})
+                account = AccountStore(data / "accounts" / "accounts.sqlite")
+                if not account.users():
+                    bootstrap_administrator(account, args.admin)
+                return
+            if (data / BINDING).is_file() and (previous := old_root(data)) != str(data):
+                migrate(data, previous, restore=True)
+            from backend.team_installation import running_installation
+            with running_installation(data):
+                serve(parser, args, data)
+    except (ValueError, OSError) as exc:
+        parser.exit(1, f"{exc}\n")
+
+
+def bootstrap_administrator(account, admin):
+    # The installer chooses this password, so it is not temporary; it must still meet the rules.
+    for _ in range(3):
+        try:
+            password = getpass.getpass('첫 관리자 비밀번호를 입력하십시오(12자 이상) > ')
+        except EOFError:
+            raise SystemExit('관리자 비밀번호를 받지 못했습니다. 입력을 준비한 뒤 설치를 다시 실행하십시오.') from None
+        try:
+            require_strong(password, admin)
+        except AccountError as weak:
+            print(str(weak), file=sys.stderr)
+            continue
+        account.bootstrap(admin, password)
         return
+    raise SystemExit('관리자 비밀번호가 세 번 거절되었습니다. 비밀번호 조건을 확인한 뒤 설치를 다시 실행하십시오.')
+
+
+def serve(parser, args, data):
+    import uvicorn
+
+    os.environ["MODU_REQUIRE_DENSE_REGISTRATION"] = "1"
     origin = urlsplit(args.origin)
     if origin.scheme != 'https' or not origin.hostname or origin.geturl() != 'https://' + origin.netloc or origin.username:
         parser.error('Specify the exact public HTTPS origin')
@@ -311,7 +670,8 @@ def main():
             parser.error('Proxy mode requires a loopback listener')
     elif not (args.cert and args.key):
         parser.error('Supply --cert and --key or --behind-proxy')
-    app = make_app(data, Path(__file__).resolve().parents[1] / 'web/dist', args.origin, args.device)
+    app = make_app(data, Path(__file__).resolve().parents[1] / 'web/dist', args.origin, args.device,
+                   SessionPolicy.from_environment())
     # Bound HTTP draining so the lifespan can cancel training before the service stop deadline.
     uvicorn.run(app, host=args.host, port=args.port, ssl_certfile=args.cert, ssl_keyfile=args.key,
                 proxy_headers=args.behind_proxy, forwarded_allow_ips='127.0.0.1', access_log=False,

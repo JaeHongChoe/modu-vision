@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { InspectionRow } from '../../api';
-import { undoTarget } from './useDecisions';
+import { ApiError, type InspectionRow } from '../../api';
+import { currentLast, decisionError, remainingReview, undoTarget } from './useDecisions';
 
 const row = (over: Partial<InspectionRow> = {}): InspectionRow => ({
   id: 7,
@@ -31,5 +31,56 @@ describe('확정 직후의 되돌리기', () => {
     expect(undoTarget(last, [live])).toBe(live);
     const other = row({ decision: 'OK', decisionRevision: 3 });
     expect(undoTarget(last, [other])).toBe(other);
+    expect(currentLast(last, [live])).toBe(last);
+    expect(currentLast(last, [other])).toBeNull();
+    expect(currentLast(last, [row({ decisionRevision: 2 })])).toBeNull();
+    expect(currentLast(last, [row({ decision: 'NG', decisionRevision: 3 })])).toBeNull();
+    expect(currentLast(last, [row()])).toBe(last);
+    expect(currentLast(last, [])).toBe(last);
+  });
+});
+
+describe('남은 확인 수', () => {
+  const base = {
+    loaded: 40,
+    hasMore: true,
+    serverCount: 200,
+    summaryAt: 1000,
+    inFlight: 0,
+    events: [],
+  };
+
+  it('목록을 다 읽었으면 읽은 대기 행 수가 남은 수다', () => {
+    expect(remainingReview({ ...base, hasMore: false, loaded: 3 })).toBe(3);
+  });
+
+  it('보낸 확정은 서버 응답 전부터 남은 수에서 빠진다', () => {
+    expect(remainingReview({ ...base, inFlight: 5 })).toBe(195);
+  });
+
+  it('요약을 받은 뒤의 확정만 더 빼고, 요약에 이미 들어간 확정은 두 번 빼지 않는다', () => {
+    const events = [
+      { at: 900, delta: -1 },
+      { at: 1100, delta: -1 },
+      { at: 1200, delta: -1 },
+      { at: 1300, delta: 1 },
+    ];
+    expect(remainingReview({ ...base, events })).toBe(199);
+  });
+
+  it('읽은 대기 행보다 작게 보이지 않는다', () => {
+    expect(remainingReview({ ...base, serverCount: 10, inFlight: 20 })).toBe(40);
+  });
+});
+
+describe('거절된 확정의 문장', () => {
+  it('다른 사람이 맡은 사진은 풀리는 때와 넘겨받는 곳을 말한다', () => {
+    const text = decisionError(new ApiError('claimed', '다른 사람이 검토 중입니다.'));
+    expect(text).toContain('다른 사람이 맡아 확인하는 사진입니다.');
+    expect(text).toContain('프로젝트 설정의 맡은 확인에서 넘겨받을 수 있습니다.');
+  });
+
+  it('모르는 거절은 서버의 문장을 그대로 보인다', () => {
+    expect(decisionError(new ApiError('other', '서버 문장'))).toBe('서버 문장');
   });
 });

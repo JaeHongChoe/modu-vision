@@ -1,8 +1,12 @@
+import { ReportButton } from '../result/ReportButton';
+import { permission } from '../../messages.access';
+import { modelNumber } from '../../domain/modelNames';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ApiError,
   useImportTranscripts,
+  useProject,
   useMarkStep,
   useReadPhoto,
   useReader,
@@ -32,6 +36,9 @@ import { ruleSummary } from './RuleEditor';
 import { Readings, VerdictWord } from './Readings';
 
 const R = M.result;
+/** 화면에는 서버의 내부 이름(mobile/server) 대신 학습 화면과 같은 이름을 쓴다 */
+const engineName = (id: string) =>
+  id === 'mobile' ? M.train.mobile : id === 'server' ? M.train.server : id;
 const HR = heroes.reading;
 
 /** 4. 확인하고 쓰기 (문자 읽기): 리더의 기준, 사진 읽어 보기, 전사 확정, 폴더 검사·패키지로 */
@@ -70,19 +77,27 @@ export function ReadingResult({ project }: { project: Project }) {
     <section className="screen reading-result">
       <ReadingHero project={project} rec={rec} />
       <ReaderSummary rec={rec} />
+      <ReportButton
+        key={modelId}
+        projectId={project.id}
+        target={{ kind: 'model', modelId }}
+        taskSummary
+      />
       <ReadPhoto projectId={project.id} modelId={modelId} rec={rec} />
       <Transcripts projectId={project.id} modelId={modelId} rec={rec} photos={photos.data ?? []} />
       <Card pad className="stack">
         <h2 className="h3">{R.useTitle}</h2>
         <p className="small">{R.useLead}</p>
         <div className="row">
-          <Button variant="primary" onClick={() => navigate(`/p/${project.id}/result/inspect`)}>
+          <Button variant="primary" onClick={() => navigate(`/p/${project.id}/operate/inspect`)}>
             {R.toInspect}
           </Button>
-          <Button onClick={() => navigate(`/p/${project.id}/result/inspect/watch`)}>
+          <Button onClick={() => navigate(`/p/${project.id}/operate/inspect/watch`)}>
             {R.toWatch}
           </Button>
-          <Button onClick={() => navigate(`/p/${project.id}/result/package`)}>{R.toPackage}</Button>
+          <Button onClick={() => navigate(`/p/${project.id}/operate/model/package`)}>
+            {R.toPackage}
+          </Button>
         </div>
         <p className="small muted">{R.packageNote}</p>
       </Card>
@@ -122,7 +137,13 @@ function ReaderSummary({ rec }: { rec: ReaderRecord }) {
       <h2 id="reader-title" className="h3">
         {R.readerTitle}
       </h2>
-      <p>{R.readerLine(rec.modelId.slice(-6), rec.detector, rec.recognizer)}</p>
+      <p>
+        {R.readerLine(
+          modelNumber(rec.modelId),
+          engineName(rec.detector),
+          engineName(rec.recognizer),
+        )}
+      </p>
       <p className="small muted">
         {rec.enhanced ? R.enhancedOn : R.enhancedOff} · {rec.automatic ? R.autoLine : R.fixedLine} ·{' '}
         {R.sizeLine(rec.size[0], rec.size[1])}
@@ -194,7 +215,7 @@ function ReadPhoto({
             </h3>
             <VerdictWord verdict={result.verdict} />
           </div>
-          {url && <img className="read-preview" src={url} alt={name} />}
+          {url && <img className="read-preview" src={result.originalUrl || url} alt={name} />}
           {result.reason && <p className="small">{R.reasons[result.reason] ?? R.reasonUnknown}</p>}
           <Readings readings={result.readings} thresholds={rec.regions.map((r) => r.threshold)} />
         </div>
@@ -242,7 +263,7 @@ function Transcripts({
       </div>
       {photo && (
         <TranscriptEditor
-          key={photo.id}
+          key={`${modelId}:${photo.id}`}
           projectId={projectId}
           modelId={modelId}
           rec={rec}
@@ -285,11 +306,18 @@ function TranscriptEditor({
     }
   };
   const error = (save.error ?? accept.error) as ApiError | null;
+  const corrected = t.trainingTexts?.some((text, i) => text !== (t.draft ?? t.accepted)?.[i]);
   return (
     <div className="stack">
       <img className="read-preview" src={photo.originalUrl} alt={photo.name} />
       {t.accepted && <p className="small">{R.acceptedValue(t.accepted)}</p>}
       {t.draft && <p className="small">{R.draftValue(t.draft)}</p>}
+      {corrected && t.trainingTexts && (
+        <div className="small">
+          <p>{R.corrected}</p>
+          <p>{R.trainingValue(t.trainingTexts)}</p>
+        </div>
+      )}
       {!t.accepted && !t.draft && <p className="small muted">{R.noTranscript}</p>}
       <div className="grid-fields">
         {Array.from({ length: count }, (_, i) => (
@@ -366,6 +394,7 @@ function CsvImport({
   rec: ReaderRecord;
   photos: ReadingPhoto[];
 }) {
+  const manage = useProject(projectId).data?.access?.actions.includes('manage') ?? true;
   const imp = useImportTranscripts(projectId, modelId);
   const site = useSiteApi();
   const [building, setBuilding] = useState(false);
@@ -400,11 +429,12 @@ function CsvImport({
         <Button size="sm" disabled={building} onClick={() => void template()}>
           {R.importTemplate}
         </Button>
-        <Button size="sm" disabled={imp.isPending} onClick={pick}>
+        <Button size="sm" disabled={!manage || imp.isPending} onClick={pick}>
           {R.importPick}
         </Button>
       </div>
       <p className="small muted">{R.importTemplateNote}</p>
+      {!manage && <p className="small muted">{permission.manage}</p>}
       {imp.data && <p role="status">{R.importDone(imp.data.draftPhotos)}</p>}
       {imp.isError && <FormError>{error?.message ?? R.readFailed}</FormError>}
     </div>

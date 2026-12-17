@@ -22,9 +22,9 @@ const h1 = (text: string) => (page: Page) =>
 const settings = (role: string, scene = '') =>
   '/p/recent-screw/settings?fake=fast&role=' + role + (scene ? '&review=' + scene : '');
 const field = (scene = '', role = 'manager') =>
-  `/p/recent-screw/result/field?fake=fast&role=${role}${scene ? '&field=' + scene : ''}`;
+  `/p/recent-screw/operate/model/field?fake=fast&role=${role}${scene ? '&field=' + scene : ''}`;
 const drift = (scene = '', role = 'manager') =>
-  `/p/recent-screw/result/drift?fake=fast&role=${role}${scene ? '&field=' + scene : ''}`;
+  `/p/recent-screw/operate/drift?fake=fast&role=${role}${scene ? '&field=' + scene : ''}`;
 const open = (text: string) => (page: Page) =>
   page
     .locator('summary')
@@ -93,8 +93,13 @@ const STATES: State[] = [
     ready: h1('오늘'),
     prep: async (p) => {
       const name = await claimSecond(p);
-      await p.getByLabel('의견', { exact: true }).fill('이름표를 다시 확인합니다.');
-      await p.getByRole('button', { name: '다른 의견' }).click();
+      await p.locator('.lq-classes input').first().check();
+      await p.getByRole('button', { name: /^내 (이름표|표시) 제출$/ }).click();
+      await p.getByRole('alertdialog').getByRole('button', { name: '제출' }).click();
+      await p.getByRole('button', { name: '반려…' }).click();
+      await p.getByRole('checkbox', { name: '정의서 기준과 다름' }).check();
+      await p.getByLabel(/^의견/).fill('이름표를 다시 확인합니다.');
+      await p.getByRole('button', { name: '반려 확정' }).click();
       await h1('오늘')(p);
       await p.getByRole('button', { name: "'" + name + "' 관리", exact: true }).click();
       await p.getByRole('menuitem', { name: '프로젝트 설정' }).click();
@@ -175,13 +180,13 @@ const STATES: State[] = [
     dir: 'project-access',
     name: 'results-viewer',
     path: '/p/recent-screw/result?fake=fast&role=viewer',
-    ready: h1('확인하고 쓰기'),
+    ready: h1('결과 확인'),
   },
   {
     dir: 'project-access',
     name: 'results-inspector',
     path: '/p/recent-screw/result?fake=fast&role=inspector',
-    ready: h1('확인하고 쓰기'),
+    ready: h1('결과 확인'),
   },
   {
     dir: 'project-access',

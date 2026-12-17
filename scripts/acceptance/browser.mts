@@ -583,7 +583,7 @@ try {
       const name = `s${String(i).padStart(2, '0')}.png`;
       copyFileSync(join(generated, name), join(seg, name));
     }
-    await step('25-seg-create', () => create('인수 수동 마스크', '결함 영역 분할'));
+    await step('25-seg-create', () => create('인수 수동 마스크', '불량 영역 분할'));
     await step('26-seg-photos', async () => {
       await choose('폴더 선택', seg);
       await page.getByText(/사진 12장을 가져왔습니다/).waitFor();

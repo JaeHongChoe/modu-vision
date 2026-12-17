@@ -72,11 +72,12 @@ class Classifier:
             return None
         return json.loads(path.read_text(encoding="utf-8"))
 
-    def evaluate(self, source):
+    def evaluate(self, source, *, rows=None):
         manifest = self.root / "getitune-input.json"
-        if manifest.is_symlink():
-            raise ValueError("학습 분할 파일을 읽을 수 없습니다.")
-        rows = json.loads(manifest.read_text(encoding="utf-8"))["rows"]
+        if rows is None:
+            if manifest.is_symlink():
+                raise ValueError("학습 분할 파일을 읽을 수 없습니다.")
+            rows = json.loads(manifest.read_text(encoding="utf-8"))["rows"]
         split = "test" if any(row[2] == "test" for row in rows) else "val"
         source = Path(source).resolve()
         labels = self.metadata["classes"]

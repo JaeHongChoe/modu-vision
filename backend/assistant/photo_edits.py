@@ -1,0 +1,171 @@
+"""Keep label edits tied to the photos actually observed in this assistant run."""
+
+import json
+import re
+from pathlib import Path
+
+from fastapi import HTTPException, Request
+
+
+DELETION_UNAVAILABLE = "삭제할 사진 목록을 확인할 수 없습니다. 사진과 이름표에서 대상을 다시 선택하십시오."
+
+
+REINDEX_CHANGED = "확인한 뒤 사진 폴더나 프로젝트가 바뀌어 색인을 변경하지 않았습니다. 사진과 백업을 대조한 뒤 다시 요청하십시오."
+PHOTO_CHECK_FAILED = "사진 폴더나 보관한 원본을 확인할 수 없습니다. 관리 → 저장 공간에서 사진 폴더를 확인하고 백업과 대조하십시오."
+REINDEX_BUSY = "사진을 사용하는 작업이 진행 중이어서 재색인하지 않았습니다. 작업이 끝난 뒤 다시 요청하십시오."
+
+
+def photo_check_failed(response):
+    if response.status_code == 412:
+        raise HTTPException(412, REINDEX_CHANGED)
+    if response.status_code in (409, 422):
+        if response.json().get("code") in {"import_running", "training_running", "prelabel_running"}:
+            raise HTTPException(409, REINDEX_BUSY)
+        raise HTTPException(response.status_code, PHOTO_CHECK_FAILED)
+    raise HTTPException(response.status_code, "사진 폴더를 확인할 수 없습니다.")
+
+
+async def reindex_preview(run, base, project):
+    """Disclose counts for approval. The catalogue and folder revision stays on the server."""
+    from pydantic import ValidationError
+    from backend.api.v2.response_models import PhotoReindexPreview
+
+    response = await run["client"].post(base + "/photos/reindex-preview", headers={"If-Match": run["revision"]})
+    if not response.is_success:
+        photo_check_failed(response)
+    try:
+        plan = PhotoReindexPreview.model_validate(response.json(), strict=True)
+    except ValidationError:
+        raise HTTPException(422, PHOTO_CHECK_FAILED) from None
+    counts = plan.model_dump(exclude={"revision", "projectName"})
+    if (min(counts.values()) < 0 or not re.fullmatch(r"[0-9a-f]{64}", plan.revision)
+            or plan.registered != plan.unchanged + plan.changed + plan.missing
+            or plan.indexed != plan.unchanged + plan.changed + plan.added):
+        raise HTTPException(422, PHOTO_CHECK_FAILED)
+    if plan.projectName != run["project_name"] or plan.registered != project.get("photoCount"):
+        raise HTTPException(412, REINDEX_CHANGED)
+    run["reviewed_reindex"] = plan.revision
+    return {"reindex": counts}
+
+
+def deletion_body(name, target, body):
+    from pydantic import ValidationError
+
+    from backend.api.v2 import store
+    from backend.api.v2.routes import DeletePhotosBody
+
+    if name == "delete_photo":
+        if body:
+            raise HTTPException(422, DELETION_UNAVAILABLE)
+        ids = [target["photo_id"]]
+    else:
+        try:
+            ids = DeletePhotosBody.model_validate(body, strict=True).ids
+        except ValidationError:
+            raise HTTPException(422, DELETION_UNAVAILABLE) from None
+    if any(not isinstance(pid, str) or not store.PHOTO_ID.fullmatch(pid) for pid in ids) or len(set(ids)) != len(ids):
+        raise HTTPException(422, DELETION_UNAVAILABLE)
+    return {} if name == "delete_photo" else {"ids": ids}
+
+
+def deletion_preview(core, user, name, target):
+    """Read only the requested rows, including photos beyond the first page. Never send names to a provider."""
+    from backend.api.v2 import access, photo_pages, store
+    from backend.api.v2.errors import ApiV2Error
+
+    scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+    project = core.state.context_registry.local_project(target["project_id"], scoped)
+    if not store.is_v2_project(Path(project["project_dir"])):
+        raise HTTPException(404, DELETION_UNAVAILABLE)
+    single = name == "delete_photo"
+    ids = [target["photo_id"]] if single else target["ids"]
+    names = {}
+    try:
+        with store.project_lock(project), photo_pages.connection(project) as db:
+            state, _ = photo_pages.metadata(db)
+            access.require_action(access.role(state, user), "label" if single else "manage")
+            for pid, raw in db.execute(
+                "SELECT id,body FROM photos WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(ids),)
+            ):
+                photo = json.loads(raw)
+                if not access.can_delete_photo(state, user, photo):
+                    raise HTTPException(403, "본인이 등록한 사진만 삭제할 수 있습니다.")
+                access.check_photo_claim(scoped, state, pid)
+                if isinstance(photo.get("file"), str) and photo["file"].strip():
+                    names[pid] = photo["file"]
+    except ApiV2Error as exc:
+        raise HTTPException(exc.status, exc.message) from None
+    if len(names) != len(ids):
+        raise HTTPException(422, DELETION_UNAVAILABLE)
+    return {"photoNames": names}
+
+
+REVISION_ERRORS = {
+    "revision_required": "화면을 새로 고쳐 사진을 다시 연 뒤 저장하십시오.",
+    "revision_conflict": "다른 곳에서 먼저 바뀌었습니다. 최신 내용을 다시 불러온 뒤 확인하고 다시 시도하십시오.",
+}
+
+
+class RevisionError(HTTPException):
+    def __init__(self, code):
+        super().__init__(409, REVISION_ERRORS[code])
+        self.code = code
+
+
+def checked_labels(history, name, photo_id, body):
+    invalid = "사진과 변경할 이름표를 다시 확인하십시오."
+    if not isinstance(body, dict):
+        raise HTTPException(422, invalid)
+    if name == "patch_photo" and "groupKey" in body and set(body) <= {"groupKey", "revision"}:
+        # Only the anomaly route accepts a revision alongside a standalone grouping edit.
+        if set(body) == {"groupKey"}:
+            return body
+    # Only an explicit null clears a label. Adding a revision to an empty patch must never clear it.
+    elif "label" not in body:
+        raise HTTPException(422, invalid)
+
+    # A run stays within one project. Use the compact results actually shown to the provider,
+    # never a fresh read that could silently replace the version the request was based on.
+    seen = {}
+    for item in history:
+        if item.get("tool") not in {"list_photos", "photo_search", "patch_photo", "bulk_move"}:
+            continue
+        result = item["result"]
+        for photo in [result.get("photo"), *result.get("items", [])]:
+            if isinstance(photo, dict) and isinstance(photo.get("id"), str) and type(photo.get("revision")) is int:
+                seen[photo["id"]] = photo["revision"]
+
+    def checked(pid, given):
+        if not isinstance(pid, str) or pid not in seen:
+            raise RevisionError("revision_required")
+        if given is not None and (type(given) is not int or given != seen[pid]):
+            raise RevisionError("revision_conflict")
+        return seen[pid]
+
+    if name == "patch_photo":
+        return {**body, "revision": checked(photo_id, body.get("revision"))}
+
+    supplied = body.get("revisions")
+    if supplied is None:
+        supplied = {}
+    ids = body.get("ids")
+    if not isinstance(supplied, dict) or not isinstance(ids, list) or not all(isinstance(pid, str) for pid in ids):
+        raise HTTPException(422, invalid)
+    return {**body, "revisions": {pid: checked(pid, supplied.get(pid)) for pid in ids}}
+
+
+def import_counts(raw):
+    # Filenames and free-form diagnostics must stay local even for partial imports.
+    receipt = raw.get("import")
+    if not isinstance(receipt, dict):
+        return {}
+    added, skipped = receipt.get("added"), receipt.get("skipped")
+    if type(added) is not int or added < 0 or not isinstance(skipped, list):
+        return {}
+    return {
+        "added": added,
+        "skippedCount": len(skipped),
+        "unsupportedFormatCount": sum(
+            isinstance(row, dict) and row.get("reason") == "unsupported_format" for row in skipped
+        ),
+    }

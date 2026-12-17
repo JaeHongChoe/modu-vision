@@ -48,7 +48,9 @@ test('사진을 크게 보고 화살표로 넘기며, 숫자 키로 그 자리�
   await expect(dialog.locator('.lb-pos')).toHaveText(/^2 \/ \d+$/);
   await page.keyboard.press('ArrowLeft');
   await expect(dialog.locator('.lb-pos')).toHaveText(/^1 \/ \d+$/);
-  // S: 선택 켜기
+  // 위치는 사진보다 먼저 바뀔 수 있다. 새 사진이 보일 때만 선택과 이름표 이동이 허용된다.
+  await expect(dialog.locator('.lb-photo')).toHaveAttribute('aria-busy', 'false');
+  await expect(dialog.getByRole('button', { name: /^선택/ })).toBeEnabled();
   await page.keyboard.press('s');
   await expect(dialog.getByRole('button', { name: /^선택/ })).toHaveAttribute(
     'aria-pressed',
@@ -66,16 +68,17 @@ test('사진을 크게 보고 화살표로 넘기며, 숫자 키로 그 자리�
   const before = await good.locator('button.thumb').count();
   await good.locator('button.thumb').first().dblclick();
   await expect(dialog).toBeVisible();
-  const toBad = dialog.getByRole('button', { name: /^불량\(으\)로 이동/ });
+  const toBad = dialog.getByRole('button', { name: /^불량으로 이동/ });
+  await expect(toBad).toBeEnabled();
   await page.keyboard.press(await toBad.locator('kbd').innerText());
-  await expect(page.getByText(/1장을 '.+'\(으\)로 이동했습니다\./)).toBeVisible();
+  await expect(page.getByText(/^이름표 변경 완료 · .+ · 사진 1장$/)).toBeVisible();
   await expect(dialog.locator('.lb-pos')).toHaveText(new RegExp(`^1 / ${before - 1}$`));
 });
 
 test('업로드 중에는 진행과 취소가 보이고, 취소하면 무엇이 남았는지 말한다', async ({ page }) => {
   await page.goto('/?fake=slow');
   await page.getByText('양품/불량 분류', { exact: true }).click();
-  await page.locator('#main').getByRole('button', { name: '시작', exact: true }).click();
+  await page.locator('#main').getByRole('button', { name: '프로젝트 만들기', exact: true }).click();
   await expect(page).toHaveURL(/\/data$/);
   await page.getByRole('button', { name: '폴더 선택' }).click();
   const panel = page.getByRole('region', { name: '사진 업로드' });
@@ -96,7 +99,7 @@ test('결과는 놓친 불량(불량을 양품으로 판정)을 먼저 보여 �
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
-  await expect(page).toHaveTitle(/^확인하고 쓰기 · /);
+  await expect(page).toHaveTitle(/^결과 확인 · /);
   const groups = page.locator('.wrong-group');
   await expect(groups.first()).toHaveAttribute('aria-label', '놓친 불량 (불량을 양품으로 판정)');
   await expect(groups.first().locator('.wrong').first()).toContainText(/정답\s*불량.*모델\s*양품/);

@@ -1,0 +1,76 @@
+{
+  "A-H3-41-331": {
+    "threshold": 0.17398005723953247,
+    "sha256": "b3fb7a7f9f8a52c6558e7b72ee98b6db82cfd23f526892e406454091c4daa704",
+    "method": "A",
+    "counts": {
+      "photos": 181,
+      "defect": 89,
+      "flagged_defect": 89,
+      "passed_empty": 1,
+      "false_boxes": 2257,
+      "location_hit": 8,
+      "objects": 89,
+      "matched": 8,
+      "empty": 92
+    },
+    "area": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        7
+      ],
+      [
+        5,
+        32
+      ],
+      [
+        2,
+        50
+      ]
+    ],
+    "seconds_p50": 0.14901272347196937,
+    "seconds_p95": 0.23572339715901763,
+    "peak_reserved_bytes": 1505755136
+  },
+  "D-H3-41-331": {
+    "threshold": 0.2091086208820343,
+    "sha256": "b3fb7a7f9f8a52c6558e7b72ee98b6db82cfd23f526892e406454091c4daa704",
+    "method": "D",
+    "counts": {
+      "photos": 181,
+      "defect": 89,
+      "flagged_defect": 89,
+      "passed_empty": 0,
+      "false_boxes": 3062,
+      "location_hit": 5,
+      "objects": 89,
+      "matched": 5,
+      "empty": 92
+    },
+    "area": [
+      [
+        0,
+        0
+      ],
+      [
+        2,
+        7
+      ],
+      [
+        3,
+        32
+      ],
+      [
+        0,
+        50
+      ]
+    ],
+    "seconds_p50": 0.16216391045600176,
+    "seconds_p95": 0.26896313726902005,
+    "peak_reserved_bytes": 1795162112
+  }
+}

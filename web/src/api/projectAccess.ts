@@ -6,18 +6,45 @@ import type {
   WebhookState,
   Action,
   Flag,
+  LabelRejection,
+  LineConfirmation,
+  LineDecision,
+  ReviewGroup,
   backend__api__v2__review_queue__Settings as CheckSettings,
 } from './generated';
+import { permission, settings } from '../messages.access';
+import { ApiError } from './types';
 import type { Http } from './http/client';
 
-export type Member = { userId: string; username: string; role: EffectiveAccess['role'] | null };
-export type Snapshot = { mode: AccessChange['mode']; users: Member[]; losingAccess: string[] };
+export type Member = {
+  userId: string;
+  username: string;
+  role: EffectiveAccess['role'] | null;
+  usesDefault?: boolean;
+  /** 현재 소유자가 다른 사람에게 프로젝트를 넘긴 뒤의 실제 권한. */
+  roleAfterTransfer?: EffectiveAccess['role'] | null;
+};
+export type Snapshot = {
+  mode: AccessChange['mode'];
+  defaultRole?: EffectiveAccess['teamDefaultRole'];
+  users: Member[];
+  owner?: string | null;
+  losingAccess: string[];
+  /** 모든 쪽에서 대조한 명단과 적용 권한을 묶는다. */
+  revision?: string;
+};
 export type QueueItem = {
   id: string;
-  kind: 'photo' | 'inspection' | 'blocked' | 'proposal' | 'expert' | 'second';
+  kind: 'photo' | 'inspection' | 'line' | 'blocked' | 'proposal' | 'expert' | 'second';
+  revision?: number | null;
+  originalUrl?: string | null;
+  at?: string | null;
+  partId?: string | null;
   photoId?: string;
   run?: string;
   claimedBy: string | null;
+  /** 오늘 화면에서 한 묶음의 첫 항목만 받을 때의 전체 수와 반려 정보. */
+  group?: ReviewGroup | null;
   /** 맡은 시각 (UTC ISO). 맡은 지 30분이 지나면 서버가 풀린 것으로 본다. */
   claimedAt?: string | null;
   /** 서버가 정한 자동 해제 시각 (UTC ISO). 유효한 맡음이 없으면 null. 이전 서버는 주지 않는다. */
@@ -25,21 +52,34 @@ export type QueueItem = {
   /** 사진·검사 기록의 표시 이름 (이전 응답이나 지운 기록은 없을 수 있다) */
   photoName?: string | null;
   runDisplayName?: string | null;
+  trial?: boolean;
   /** 검사 재검의 불량 가능성 (0~1). 서버가 이 값이 큰 항목부터 목록에 놓는다. */
   defectScore?: number | null;
   reason?: string;
   firstReviewer?: string;
   source?: 'photo' | 'inspection';
   decision?: string;
+  /** 종류 분류의 확정 이름은 OK·NG도 판정 코드로 해석하지 않는다. */
+  sorting?: boolean;
+  /** 두 번째 확인에서 반려되어 다시 확인할 사진 (반려 사유와 반려 전 이름표) */
+  rejection?: LabelRejection | null;
 };
 /** 맡은 지 이 시간이 지나면 서버가 맡기를 자동으로 푼다 (review_claims.CLAIM_TTL) */
 export const CLAIM_MINUTES = 30;
 
+/** 다른 담당자의 배정을 바꿀 때는 목록에서 본 사람과 시각이 모두 일치해야 한다. */
+export function expectedClaim(item: Pick<QueueItem, 'claimedBy' | 'claimedAt'>) {
+  return item.claimedBy && item.claimedAt
+    ? { claimedBy: item.claimedBy, claimedAt: item.claimedAt }
+    : ('mine' as const);
+}
+
 export interface ProjectAccessApi {
   flag(id: string, body: Flag): Promise<unknown>;
   members(id: string): Promise<Snapshot>;
-  assign(id: string, assignment: Assignment): Promise<unknown>;
-  change(id: string, change: AccessChange): Promise<unknown>;
+  assign(id: string, assignment: Assignment, revision: Snapshot['revision']): Promise<unknown>;
+  change(id: string, change: AccessChange, revision: Snapshot['revision']): Promise<unknown>;
+  transferOwnership?(id: string, userId: string, revision: Snapshot['revision']): Promise<unknown>;
   connections(id: string): Promise<[KeyList, WebhookState]>;
   secondCheck(id: string, settings: CheckSettings): Promise<unknown>;
   /** 지금 적용된 두 사람 확인 비율 (담당자·관리자) */
@@ -47,45 +87,133 @@ export interface ProjectAccessApi {
   disagreements(
     id: string,
   ): Promise<{ items: { who: string; firstReviewer: string; note: string; at: string }[] }>;
-  /** includeClaimed: 다른 사람이 맡은 항목까지 (담당자·관리자만) */
-  queue(id: string, options?: { includeClaimed?: boolean }): Promise<{ items: QueueItem[] }>;
+  /** includeClaimed는 다른 사람이 맡은 항목을 포함하며 claimedOnly는 맡은 항목만 받는다. 둘 다 관리 권한이 필요하다. */
+  queue(
+    id: string,
+    options?: {
+      includeClaimed?: boolean;
+      claimedOnly?: boolean;
+      summary?: boolean;
+      focus?: string;
+      page?: { limit: number; offset: number };
+      kind?: QueueItem['kind'];
+      source?: QueueItem['source'];
+    },
+  ): Promise<{ items: QueueItem[] }>;
   act(id: string, action: Action): Promise<unknown>;
+  linePhotoUrl?(id: string, decisionId: string): string;
+  confirmLine?(id: string, decisionId: string, body: LineConfirmation): Promise<LineDecision>;
 }
+/** 서버의 member_revision과 같은 순서. 서버는 저장 잠금 안에서 현재 명단으로 다시 계산한다. */
+async function review(snapshot: Snapshot) {
+  if (!globalThis.crypto?.subtle) throw new ApiError('access_unavailable', permission.secureReview);
+  const users = [...snapshot.users]
+    .sort((a, b) => (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0))
+    .map((u) => [u.userId, u.username, u.role, u.usesDefault, u.roleAfterTransfer ?? null]);
+  const content = JSON.stringify([snapshot.mode, snapshot.defaultRole, snapshot.owner, users]);
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(content));
+  return Array.from(new Uint8Array(bytes), (n) => n.toString(16).padStart(2, '0')).join('');
+}
+const outdated = () => new ApiError('revision_changed', permission.membersChanged);
+
 export function projectAccessHttp(http: Http): ProjectAccessApi {
   const base = (id: string) => '/projects/' + encodeURIComponent(id);
-  const put = (path: string, body: unknown) =>
-    http.json(path, {
+  const line = (id: string, decisionId: string) =>
+    base(id) + '/line-decisions/' + encodeURIComponent(decisionId);
+  const put = <T = unknown>(path: string, body: unknown, headers: Record<string, string> = {}) =>
+    http.json<T>(path, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(body),
     });
+  const save = async (path: string, body: unknown, revision: Snapshot['revision']) => {
+    if (!revision) throw outdated();
+    try {
+      return await put(path, body, { 'X-MV-Access-Review': revision });
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        ['revision_changed', 'access_preview_changed', 'unknown_user'].includes(error.code)
+      )
+        throw outdated();
+      throw error;
+    }
+  };
   return {
     flag: (id, body) => http.post(base(id) + '/review/flag', body),
     members: async (id) => {
       const members: Member[] = [];
+      const seen = new Set<string>();
       const losingAccess: string[] = [];
+      let defaultRole: Snapshot['defaultRole'];
       let mode: Snapshot['mode'] = 'team';
-      for await (const page of http.pages<Snapshot>(base(id) + '/access', (p) => p.users.length)) {
+      let owner: Snapshot['owner'];
+      while (true) {
+        const offset = members.length;
+        const page = await http.get<Snapshot>(
+          base(id) + '/access' + (offset ? '?offset=' + offset : ''),
+        );
+        if (
+          offset &&
+          (mode !== page.mode || defaultRole !== page.defaultRole || owner !== page.owner)
+        )
+          throw outdated();
         mode = page.mode;
-        members.push(...page.users);
+        defaultRole = page.defaultRole;
+        owner = page.owner;
+        for (const user of page.users) {
+          if (seen.has(user.userId)) throw outdated();
+          seen.add(user.userId);
+          members.push(user);
+        }
         losingAccess.push(...page.losingAccess);
+        if (page.users.length < 100) break;
       }
-      return { mode, users: members, losingAccess };
+      const snapshot = { mode, defaultRole, owner, users: members, losingAccess };
+      return { ...snapshot, revision: await review(snapshot) };
     },
-    assign: (id, b) => put(base(id) + '/access/assignment', b),
-    change: (id, b) => put(base(id) + '/access', b),
+    transferOwnership: (id, userId, revision) =>
+      save(base(id) + '/access/owner', { userId }, revision),
+    assign: (id, b, revision) => save(base(id) + '/access/assignment', b, revision),
+    change: (id, b, revision) => save(base(id) + '/access', b, revision),
     connections: (id) =>
       Promise.all([
         http.collection<KeyList>(base(id) + '/inference-keys'),
         http.get<WebhookState>(base(id) + '/decision-webhook'),
       ]),
     secondCheck: (id, b) => put(base(id) + '/review/settings', b),
-    checkSettings: (id) => http.get<CheckSettings>(base(id) + '/review/settings'),
+    checkSettings: async (id) => {
+      const data = await http.get<CheckSettings>(base(id) + '/review/settings');
+      const n = data?.secondCheckPercent;
+      if (!Number.isInteger(n) || n < 0 || n > 100)
+        throw new ApiError('invalid_second_check', settings.second.malformed);
+      return data;
+    },
     disagreements: (id) => http.collection(base(id) + '/review/disagreements'),
-    queue: (id, options) =>
-      http.collection(
-        base(id) + '/review' + (options?.includeClaimed ? '?includeClaimed=true' : ''),
+    queue: (id, options) => {
+      const q = new URLSearchParams();
+      if (options?.includeClaimed) q.set('includeClaimed', 'true');
+      if (options?.claimedOnly) q.set('claimedOnly', 'true');
+      if (options?.summary) q.set('summary', 'true');
+      if (options?.kind) q.set('kind', options.kind);
+      if (options?.source) q.set('source', options.source);
+      if (options?.focus) q.set('focus', options.focus);
+      if (options?.page) {
+        q.set('limit', String(options.page.limit));
+        q.set('offset', String(options.page.offset));
+        return http.get<{ items: QueueItem[] }>(base(id) + '/review?' + q.toString());
+      }
+      // 요약을 지원하지 않는 이전 서버도 남은 항목을 빠짐없이 받는다.
+      return http.collection(base(id) + '/review' + (q.size ? '?' + q.toString() : ''));
+    },
+    act: (id, b) =>
+      http.post(
+        base(id) + '/review/actions',
+        // 본인 확인 화면에서 해제할 때 관리 권한으로 다른 사람의 새 배정까지 풀지 않는다.
+        b.action === 'release' && !b.expectedClaim ? { ...b, expectedClaim: 'mine' } : b,
       ),
-    act: (id, b) => http.post(base(id) + '/review/actions', b),
+    linePhotoUrl: (id, decisionId) => http.url(line(id, decisionId) + '/photo'),
+    confirmLine: (id, decisionId, body) =>
+      put<LineDecision>(line(id, decisionId) + '/confirmation', body),
   };
 }

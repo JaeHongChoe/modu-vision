@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { formatUnix } from '../../domain/format';
+import { numberedModelTitle } from '../../domain/modelNames';
 import { useNavigate } from 'react-router-dom';
 import {
   ApiError,
@@ -7,15 +7,18 @@ import {
   useEnhancementCatalogue,
   useEnhancementRecipe,
   useMarkStep,
-  useModels,
   useRestorationModels,
   type EnhancementAudit,
   type EnhancementComparison,
   type EnhancementMethod,
+  type EnhancementRecipe,
   type Project,
 } from '../../api';
 import { Button, LinkButton } from '../../components/Button';
 import { FormError } from '../../components/FormError';
+import { ConfirmDialog } from '../../components/Dialogs';
+import { comparisonTestCount } from '../../domain/training';
+import { training as T } from '../../messages';
 import { Card } from '../../components/Card';
 import { PageHeading } from '../../components/PageHeading';
 import { Pill } from '../../components/Tag';
@@ -24,7 +27,9 @@ import {
   bodyFromResolved,
   draftFor,
   impactRows,
+  inconsistentNewMisses,
   isLearned,
+  matchesRecipe,
   readImpact,
   recipeBody,
   recipeProblem,
@@ -32,6 +37,8 @@ import {
 } from '../../domain/enhancement';
 import { enhancement as M } from '../../messages.enhancement';
 import { usePageTitle } from '../../usePageTitle';
+import { useResultModel } from '../result/useResultModel';
+import { ImpactChanges } from './ImpactChanges';
 import { RecipeFields } from './RecipeFields';
 
 const label = {
@@ -44,9 +51,11 @@ const dirText = { worse: M.worse, better: M.better, same: M.same } as const;
 
 function SplitTable({ title, c }: { title: string; c: EnhancementComparison }) {
   const rows = impactRows(c);
+  if (!rows.length || c.before.total == null || c.before.defects == null)
+    return <FormError>{M.why.incomplete}</FormError>;
   return (
     <div className="stack">
-      <h3 className="h4">{M.impactTotals(title, c.before.total ?? 0, c.before.defects ?? 0)}</h3>
+      <h3 className="h4">{M.impactTotals(title, c.before.total, c.before.defects)}</h3>
       <div className="table-scroll">
         <table className="data-table">
           <caption className="sr">{title}</caption>
@@ -80,9 +89,9 @@ function SplitTable({ title, c }: { title: string; c: EnhancementComparison }) {
             ))}
             <tr>
               <th scope="row">{M.impactMs}</th>
-              <td className="num" colSpan={3}>
-                {M.impactMsValue(c.before.meanMs ?? 0, c.after.meanMs ?? 0)}
-              </td>
+              <td className="num">{M.impactMsValue(c.before.meanMs)}</td>
+              <td className="num">{M.impactMsValue(c.after.meanMs)}</td>
+              <td className="small muted">{M.impactMsUse}</td>
             </tr>
           </tbody>
         </table>
@@ -94,8 +103,14 @@ function SplitTable({ title, c }: { title: string; c: EnhancementComparison }) {
   );
 }
 
-function Report({ audit }: { audit: EnhancementAudit }) {
+function Report({ audit, projectId }: { audit: EnhancementAudit; projectId: string }) {
   const reading = readImpact(audit);
+  if (
+    reading.why === 'incomplete' ||
+    inconsistentNewMisses(audit.validation) ||
+    inconsistentNewMisses(audit.test)
+  )
+    return <FormError>{M.why.incomplete}</FormError>;
   const splits = [
     { id: 'val', title: M.validation, c: audit.validation },
     { id: 'test', title: M.test, c: audit.test },
@@ -135,14 +150,26 @@ function Report({ audit }: { audit: EnhancementAudit }) {
             </li>
           ))}
         </ul>
-        <p className="small muted">{M.impactNoIds}</p>
       </section>
+      <ImpactChanges projectId={projectId} audit={audit} />
+      <div className="small">
+        <p>{M.impactPolicy}</p>
+        <p>{M.impactReviewNote}</p>
+        {isLearned(audit.recipe.method) && (
+          <p>
+            <b>{M.impactLearnedPolicy}</b>
+          </p>
+        )}
+      </div>
 
+      <div className="small muted">
+        <p>{M.impactMsNote}</p>
+        <p>{M.impactMsContext(audit)}</p>
+      </div>
       {splits.map((s) => (
         <SplitTable key={s.id} title={s.title} c={s.c} />
       ))}
       <p className="small muted">{M.impactLimit}</p>
-      {isLearned(audit.recipe.method) && <p className="small">{M.learnedNote}</p>}
     </div>
   );
 }
@@ -151,7 +178,7 @@ function Report({ audit }: { audit: EnhancementAudit }) {
 export function ImpactView({ project }: { project: Project }) {
   const navigate = useNavigate();
   usePageTitle(M.impactTitle, project.name);
-  const models = useModels(project.id);
+  const { models, usedId: current, activeId } = useResultModel(project);
   const recipe = useEnhancementRecipe(project.id);
   const catalogue = useEnhancementCatalogue(project.id);
   const restoration = useRestorationModels(project.id);
@@ -167,23 +194,41 @@ export function ImpactView({ project }: { project: Project }) {
     [models.data],
   );
   const [modelId, setModelId] = useState('');
+  // 프로젝트의 분류 방식은 현재 모델에 해당한다. 이전 모델은 저장된 이름표 구성이 다를 수 있다.
+  const otherClassifier =
+    (project.task === 'goodbad' || project.task === 'kinds') && modelId && modelId !== current
+      ? modelId
+      : null;
+  // 지정 검토는 시험 사진을 평가할 수 있습니다. 선택만 했을 때는 목록의 정보만 사용합니다.
+  const selected = candidates.find((item) => item.id === modelId);
+  const mode =
+    selected?.currentClassificationMode ?? (otherClassifier ? null : project.classificationMode);
+  const sorting = mode === 'sorting';
+  const counts = selected?.splitCounts;
+  const insufficient = counts && (counts.val < 2 || counts.test < 2);
+  const unknown = !!otherClassifier && !mode;
+  const [confirm, setConfirm] = useState<{
+    modelId: string;
+    recipe: EnhancementRecipe;
+    message: string;
+  } | null>(null);
   const [source, setSource] = useState<'project' | 'other'>('project');
   const [method, setMethod] = useState<EnhancementMethod>('illumination');
   const [draft, setDraft] = useState<RecipeDraft>(() => draftFor('illumination', undefined));
   const entry = catalogue.data?.models.find((m) => m.model === method);
-  const shown = audit.data;
 
   useEffect(() => {
     if (modelId || candidates.length === 0) return;
-    const prefer = models.data?.activeModelId ?? project.activeModelId ?? project.latestModelId;
-    setModelId(candidates.find((c) => c.id === prefer)?.id ?? candidates[0]?.id ?? '');
-  }, [candidates, modelId, models.data, project.activeModelId, project.latestModelId]);
+    setModelId(candidates.find((c) => c.id === current)?.id ?? candidates[0]?.id ?? '');
+  }, [candidates, modelId, current]);
   const [seeded, setSeeded] = useState<EnhancementMethod | null>(null);
   useEffect(() => {
     if (!entry || seeded === method) return;
     setSeeded(method);
-    setDraft(draftFor(method, entry));
-  }, [entry, method, seeded]);
+    const next = draftFor(method, entry);
+    if (method === 'restoration') next.modelId = restoration.data?.[0]?.id ?? '';
+    setDraft(next);
+  }, [entry, method, seeded, restoration.data]);
   // 프로젝트에 설정한 보정이 없으면 다른 방법 고르기로 시작한다.
   useEffect(() => {
     if (recipe.isSuccess && !recipe.data) setSource('other');
@@ -197,14 +242,44 @@ export function ImpactView({ project }: { project: Project }) {
       : otherProblem
         ? null
         : recipeBody(draft, M.methods[method]);
+  // 수치나 프로젝트 설정이 바뀌면 이전 판정은 근거가 될 수 없다. 응답 대기 중 변경도 포함한다.
+  const matches =
+    !unknown &&
+    !sorting &&
+    !insufficient &&
+    !!selected &&
+    audit.variables?.modelId === modelId &&
+    matchesRecipe(audit.variables.recipe, body);
+  const shown = matches ? audit.data : undefined;
   const run = () => {
-    if (!modelId || !body) return;
+    if (!selected || !body || unknown || sorting || insufficient) return;
+    const count = comparisonTestCount(selected);
+    if (count) {
+      setConfirm({
+        modelId,
+        recipe: body,
+        message: M.impactConfirm(numberedModelTitle(selected), count),
+      });
+      return;
+    }
     audit.mutate({ modelId, recipe: body });
   };
 
-  if (models.isError || catalogue.isError)
-    return <ErrorBlock message={M.impactFailed} onRetry={() => void models.refetch()} />;
-  if (!models.data || !catalogue.data || recipe.isLoading) return <LoadingBlock />;
+  if (restoration.isError)
+    return <ErrorBlock message={M.modelsFailed} onRetry={() => void restoration.refetch()} />;
+  if (models.isError || catalogue.isError || recipe.isError)
+    return (
+      <ErrorBlock
+        message={M.impactFailed}
+        onRetry={() => {
+          if (models.isError) void models.refetch();
+          if (catalogue.isError) void catalogue.refetch();
+          if (recipe.isError) void recipe.refetch();
+        }}
+      />
+    );
+  if (!models.data || !catalogue.data || recipe.isLoading || restoration.isLoading)
+    return <LoadingBlock />;
   const methods = catalogue.data.models.filter(
     (m) => m.model !== 'restoration' || (restoration.data?.length ?? 0) > 0,
   );
@@ -241,108 +316,154 @@ export function ImpactView({ project }: { project: Project }) {
             >
               {candidates.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.name ?? m.model ?? m.id} · {formatUnix(m.createdAt)}
-                  {m.id === (models.data?.activeModelId ?? project.latestModelId)
-                    ? ` · ${M.impactModelUsed}`
-                    : ''}
+                  {numberedModelTitle(m)}
+                  {m.id === current ? ` · ${activeId ? M.impactModelUsed : M.impactLatest}` : ''}
                 </option>
               ))}
             </select>
           </div>
         )}
 
-        <fieldset className="stack">
-          <legend>{M.impactRecipe}</legend>
-          <label className="check">
-            <input
-              type="radio"
-              name="enh-impact-source"
-              checked={source === 'project'}
-              disabled={!projectRecipe}
-              onChange={() => {
-                setSource('project');
-                audit.reset();
-              }}
-            />
-            {M.impactRecipeFromProject}
-            {projectRecipe
-              ? ` — ${projectRecipe.name} (${M.methods[projectRecipe.method]})`
-              : ` — ${M.recipeOffDefault}`}
-          </label>
-          <label className="check">
-            <input
-              type="radio"
-              name="enh-impact-source"
-              checked={source === 'other'}
-              onChange={() => {
-                setSource('other');
-                audit.reset();
-              }}
-            />
-            {M.impactRecipeOther}
-          </label>
-          {source === 'other' && (
-            <div className="stack">
-              <div className="field">
-                <label htmlFor="enh-impact-method">{M.impactMethod}</label>
-                <select
-                  id="enh-impact-method"
-                  className="select"
-                  value={method}
-                  onChange={(e) => {
-                    setMethod(e.target.value as EnhancementMethod);
-                    audit.reset();
-                  }}
-                >
-                  {methods.map((m) => (
-                    <option
-                      key={m.model}
-                      value={m.model}
-                      disabled={!m.engineAvailable && m.model !== 'restoration'}
-                    >
-                      {M.methods[m.model as EnhancementMethod] ?? m.displayName}
-                      {isLearned(m.model as EnhancementMethod) ? ` (${M.learnedMark})` : ''}
-                      {!m.engineAvailable && m.model !== 'restoration'
-                        ? ` — ${M.notInstalled}`
-                        : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <RecipeFields
-                idPrefix="enh-impact"
-                method={method}
-                entry={entry}
-                draft={draft}
-                setDraft={setDraft}
-                restorationModels={restoration.data ?? []}
-              />
-              {otherProblem && (
-                <p className="small" role="status">
-                  {otherProblem}
-                </p>
-              )}
+        {modelId &&
+          (unknown || !selected ? (
+            <ErrorBlock message={M.impactModeUnknown} onRetry={() => void models.refetch()} />
+          ) : sorting ? (
+            <p role="status">{M.impactSorting}</p>
+          ) : insufficient ? (
+            <div role="status" className="stack">
+              <p>{M.impactTooFew(counts.val, counts.test)}</p>
+              <p className="small">
+                {project.task === 'location' || project.task === 'segmentation'
+                  ? M.impactFirstSplit
+                  : M.impactMorePhotos}
+              </p>
             </div>
-          )}
-          {!projectRecipe && source === 'project' && <p className="small">{M.impactRecipeNone}</p>}
-        </fieldset>
+          ) : (
+            <>
+              <fieldset className="stack">
+                <legend>{M.impactRecipe}</legend>
+                <label className="check">
+                  <input
+                    type="radio"
+                    name="enh-impact-source"
+                    checked={source === 'project'}
+                    disabled={!projectRecipe}
+                    onChange={() => {
+                      setSource('project');
+                      audit.reset();
+                    }}
+                  />
+                  {M.impactRecipeFromProject}
+                  {projectRecipe
+                    ? ` — ${projectRecipe.name} (${M.methods[projectRecipe.method]})`
+                    : ` — ${M.recipeOffDefault}`}
+                </label>
+                <label className="check">
+                  <input
+                    type="radio"
+                    name="enh-impact-source"
+                    checked={source === 'other'}
+                    onChange={() => {
+                      setSource('other');
+                      audit.reset();
+                    }}
+                  />
+                  {M.impactRecipeOther}
+                </label>
+                {source === 'other' && (
+                  <div className="stack">
+                    <div className="field">
+                      <label htmlFor="enh-impact-method">{M.impactMethod}</label>
+                      <select
+                        id="enh-impact-method"
+                        className="select"
+                        value={method}
+                        onChange={(e) => {
+                          setMethod(e.target.value as EnhancementMethod);
+                          audit.reset();
+                        }}
+                      >
+                        {methods.map((m) => (
+                          <option
+                            key={m.model}
+                            value={m.model}
+                            disabled={!m.engineAvailable && m.model !== 'restoration'}
+                          >
+                            {M.methods[m.model as EnhancementMethod] ?? m.displayName}
+                            {isLearned(m.model as EnhancementMethod) ? ` (${M.learnedMark})` : ''}
+                            {!m.engineAvailable && m.model !== 'restoration'
+                              ? ` — ${M.notInstalled}`
+                              : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <RecipeFields
+                      idPrefix="enh-impact-recipe"
+                      method={method}
+                      entry={entry}
+                      draft={draft}
+                      setDraft={setDraft}
+                      restorationModels={restoration.data ?? []}
+                    />
+                    {otherProblem && (
+                      <p className="small" role="status">
+                        {otherProblem}
+                      </p>
+                    )}
+                  </div>
+                )}
+                {!projectRecipe && source === 'project' && (
+                  <p className="small">{M.impactRecipeNone}</p>
+                )}
+              </fieldset>
 
-        <div className="row">
-          <Button variant="primary" disabled={!modelId || !body || audit.isPending} onClick={run}>
-            {audit.isPending ? M.impactRunning : M.impactRun}
-          </Button>
-        </div>
+              <p className="small muted">{M.impactEvidence}</p>
+              <div className="row">
+                <Button
+                  variant="primary"
+                  disabled={!modelId || !body || audit.isPending}
+                  onClick={run}
+                >
+                  {audit.isPending ? M.impactChecking : M.impactRun}
+                </Button>
+              </div>
+            </>
+          ))}
         {audit.isPending && <p role="status">{M.impactRunning}</p>}
-        {audit.isError && (
+        {matches && audit.isError && (
           <FormError>
             {audit.error instanceof ApiError ? audit.error.message : M.impactFailed}
           </FormError>
         )}
       </Card>
 
+      {confirm && (
+        <ConfirmDialog
+          open
+          title={T.holdout.title}
+          body={`${confirm.message} ${T.holdout.caution}`}
+          keepLabel={T.holdout.cancel}
+          confirmLabel={T.holdout.runCompare}
+          onOpenChange={(open) => {
+            if (!open) setConfirm(null);
+          }}
+          onConfirm={() => {
+            if (
+              selected?.id === confirm.modelId &&
+              !unknown &&
+              !sorting &&
+              !insufficient &&
+              matchesRecipe(confirm.recipe, body)
+            ) {
+              audit.mutate({ modelId: confirm.modelId, recipe: confirm.recipe });
+            }
+          }}
+        />
+      )}
       {shown && !audit.isPending && (
         <Card pad role="region" className="stack" aria-label={M.impactTitle}>
-          <Report audit={shown} />
+          <Report projectId={project.id} audit={shown} />
         </Card>
       )}
       <p className="small muted">{M.stableOriginals}</p>

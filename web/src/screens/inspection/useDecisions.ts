@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ApiError,
   useDecideInspection,
@@ -6,6 +6,7 @@ import {
   type InspectionRow,
   type InspectionRun,
 } from '../../api';
+import { canOverride, isCarried, isPending } from '../../domain/inspection';
 import { inspection as M } from '../../messages';
 
 export interface LastDecision {
@@ -14,6 +15,32 @@ export interface LastDecision {
   label: string;
   /** 서버가 확정을 기록하고 돌려준 행. 목록을 다시 읽기 전에도 이 번호로 되돌릴 수 있다. */
   row: InspectionRow;
+}
+
+/** 이 화면에서 기록한 확정·되돌리기가 남은 재검 수를 바꾼 값(-1, +1)과 서버가 기록을 돌려준 시각 */
+export interface DecisionEvent {
+  at: number;
+  delta: number;
+}
+
+/**
+ * 한 장씩 확인의 남은 재검 수. 읽은 쪽이 전부면 읽은 행에서 센다.
+ * 아직 읽지 않은 쪽이 있으면 서버가 센 수(검사 요약)를 쓰되, 요약을 받은 뒤에 기록한 확정과 아직 기록 중인 확정을 빼서
+ * 빠르게 확정하는 동안 요약을 다시 읽기를 기다리지 않고 수가 줄어든다. 읽은 행에서 센 수보다 작게 보이지 않는다.
+ */
+export function remainingReview(input: {
+  loaded: number;
+  hasMore: boolean;
+  serverCount: number;
+  /** 검사 요약을 받은 시각 (react-query dataUpdatedAt) */
+  summaryAt: number;
+  /** 보낸 뒤 아직 서버 응답이 없는 확정 수 (재검 대기였던 사진만) */
+  inFlight: number;
+  events: readonly DecisionEvent[];
+}): number {
+  if (!input.hasMore) return input.loaded;
+  const unseen = input.events.reduce((n, e) => (e.at > input.summaryAt ? n + e.delta : n), 0);
+  return Math.max(input.loaded, input.serverCount - input.inFlight + unseen, 0);
 }
 
 /**
@@ -27,9 +54,17 @@ export function undoTarget(
 ): InspectionRow | undefined {
   if (!last) return undefined;
   const live = rows.find((r) => r.id === last.rowId);
-  return live && live.decision !== null && live.decisionRevision >= last.row.decisionRevision
-    ? live
-    : last.row;
+  return live && live.decisionRevision >= last.row.decisionRevision ? live : last.row;
+}
+
+/** 방금 확정한 기록만 단축키로 되돌린다. 다른 창의 정정은 해당 사진을 다시 열어 확인해야 한다. */
+export function currentLast(last: LastDecision | null, rows: readonly InspectionRow[]) {
+  const latest = undoTarget(last, rows);
+  return last &&
+    latest?.decisionRevision === last.row.decisionRevision &&
+    latest.decision === last.row.decision
+    ? last
+    : null;
 }
 
 /** 서버가 거절한 이유를 사용자 문장으로 (모르는 오류는 서버 문장). */
@@ -42,6 +77,8 @@ export function decisionError(e: unknown): string {
       return M.policyChanged;
     case 'revision_conflict':
       return M.revisionConflict;
+    case 'claimed':
+      return M.claimedByOther;
     case 'no_decision':
       return M.noDecision;
     case 'not_found':
@@ -53,6 +90,15 @@ export function decisionError(e: unknown): string {
 }
 
 /**
+ * 화면에 보일 행: 방금 저장한 응답이 목록의 행보다 새로우면 그것을 쓴다.
+ * 되돌린 뒤에는 저장한 응답을 지우므로 목록의 행으로 돌아간다.
+ */
+export function latestRow(row: InspectionRow, saved: ReadonlyMap<number, InspectionRow>) {
+  const s = saved.get(row.id);
+  return s && s.decisionRevision >= row.decisionRevision ? { ...row, ...s } : row;
+}
+
+/**
  * 재검 확정과 되돌리기. 둘 다 서버에 감사 기록(누가, 언제, 어떤 값에서 어떤 값으로)으로 남고,
  * 행의 확정 기록 번호와 검사 기준 번호를 함께 보내므로 오래된 화면의 저장은 409로 거절된다.
  * 거절되면 조용히 다시 시도하지 않고 이유를 알린 뒤 최신 상태를 다시 읽는다(훅이 쿼리를 무효화한다).
@@ -60,14 +106,52 @@ export function decisionError(e: unknown): string {
 export function useDecisions(
   projectId: string,
   run: InspectionRun,
-  notify: (message: string) => void,
+  rows: readonly InspectionRow[],
+  notify: (message: string) => () => void,
 ) {
   const decide = useDecideInspection(projectId, run.id);
   const undoMutation = useUndoInspection(projectId, run.id);
   /** 방금 기록한 확정 (Z로 되돌릴 수 있다) */
   const [last, setLast] = useState<LastDecision | null>(null);
+  const order = useRef(0);
+  // 같은 사진을 다시 저장하면 이전 오류와 되돌리기 안내는 더 이상 해당하지 않는다.
+  const rowNotice = useRef<{ id: number; dismiss: () => void } | null>(null);
   /** 기록하는 중이거나 기록한 번호 (목록을 다시 읽기 전에 같은 사진을 또 확정하지 않게 한다) */
   const [claimed, setClaimed] = useState<ReadonlySet<number>>(new Set());
+  /** 서버가 기록하고 돌려준 행 (목록을 다시 읽기 전에도 저장된 판정을 바로 보인다) */
+  const [saved, setSaved] = useState<ReadonlyMap<number, InspectionRow>>(new Map());
+  // 방금 저장한 판정을 다른 창에서 되돌렸다면 이 창에서도 다시 확인할 수 있어야 한다.
+  useEffect(() => {
+    if (!saved.size) return;
+    const superseded = rows.filter((r) => {
+      const prior = saved.get(r.id);
+      return prior && r.decisionRevision > prior.decisionRevision;
+    });
+    if (!superseded.length) return;
+    setClaimed((old) => {
+      const next = new Set(old);
+      for (const row of superseded) next.delete(row.id);
+      return next;
+    });
+    setSaved((old) => {
+      const next = new Map(old);
+      for (const row of superseded) next.delete(row.id);
+      return next;
+    });
+  }, [rows, saved]);
+  /** 보낸 뒤 응답을 기다리는 확정 중 재검 대기였던 사진 번호 */
+  const [inFlight, setInFlight] = useState<ReadonlySet<number>>(new Set());
+  /** 기록을 마친 확정·되돌리기가 남은 재검 수를 바꾼 값 (요약을 다시 읽기 전의 수를 맞춘다) */
+  const [events, setEvents] = useState<readonly DecisionEvent[]>([]);
+  const settle = useCallback((rowId: number, delta: number) => {
+    setInFlight((s) => {
+      if (!s.has(rowId)) return s;
+      const next = new Set(s);
+      next.delete(rowId);
+      return next;
+    });
+    if (delta !== 0) setEvents((list) => [...list, { at: Date.now(), delta }]);
+  }, []);
   const policy = useRef(run.policyRevision);
   policy.current = run.policyRevision;
   const release = useCallback((rowId: number) => {
@@ -79,28 +163,49 @@ export function useDecisions(
   }, []);
 
   const record = useCallback(
-    (row: InspectionRow, choice: { decision: string; label: string }) => {
+    (row: InspectionRow, choice: { decision: string; label: string; closureReason?: string }) => {
       if (claimed.has(row.id)) return;
+      // 응답이 뒤바뀌어도 마지막에 누른 사진만 '방금 확정'에 남긴다.
+      const request = ++order.current;
+      setLast(null);
       setClaimed((c) => new Set(c).add(row.id));
-      decide.mutate(
-        {
+      const wasPending = isPending(row);
+      if (wasPending) setInFlight((s) => new Set(s).add(row.id));
+      // mutate()에 넘긴 콜백은 연달아 누르면 마지막 요청에서만 불린다(react-query v5). 빠르게 확정하는 동안
+      // 앞선 확정의 기록·남은 수 정리가 빠지지 않도록 요청마다 끝나는 약속(promise)으로 받는다.
+      decide
+        .mutateAsync({
           rowId: row.id,
           decision: choice.decision,
-          guard: { revision: row.decisionRevision, policyRevision: policy.current },
-        },
-        {
-          onSuccess: (recorded) => {
-            setLast({ rowId: row.id, label: choice.label, row: recorded });
-            notify(M.recorded(choice.label));
+          guard: {
+            revision: row.decisionRevision,
+            policyRevision: policy.current,
+            closureReason: choice.closureReason,
+            override: canOverride(row) && !isPending(row) && !isCarried(row) ? true : undefined,
           },
-          onError: (e) => {
+        })
+        .then(
+          (recorded) => {
+            settle(row.id, wasPending && !isPending(recorded) ? -1 : 0);
+            if (rowNotice.current?.id === row.id) {
+              rowNotice.current.dismiss();
+              rowNotice.current = null;
+            }
+            if (request === order.current)
+              setLast({ rowId: row.id, label: choice.label, row: recorded });
+            setSaved((m) => new Map(m).set(row.id, recorded));
+          },
+          (e: unknown) => {
+            settle(row.id, 0);
             release(row.id);
-            notify(decisionError(e));
+            rowNotice.current = {
+              id: row.id,
+              dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e)}`),
+            };
           },
-        },
-      );
+        );
     },
-    [claimed, decide, notify, release],
+    [claimed, decide, notify, release, settle],
   );
 
   /** 확정한 행을 되돌린다. 행의 최신 기록 번호가 필요하다. */
@@ -113,25 +218,43 @@ export function useDecisions(
           guard: { revision: row.decisionRevision, policyRevision: policy.current },
         },
         {
-          onSuccess: () => {
+          onSuccess: (restored) => {
+            settle(row.id, isPending(restored) && !isPending(row) ? 1 : 0);
             release(row.id);
+            setSaved((m) => {
+              const next = new Map(m);
+              next.delete(row.id);
+              return next;
+            });
             setLast((l) => (l?.rowId === row.id ? null : l));
-            notify(M.undone);
+            rowNotice.current = {
+              id: row.id,
+              dismiss: notify(
+                `${M.rowNo(row.id)} · ${restored.verdict === 'REVIEW' || restored.needsReview ? M.undone : M.undoAutomatic}`,
+              ),
+            };
           },
-          onError: (e) => notify(decisionError(e)),
+          onError: (e) => {
+            setLast((l) => (l?.rowId === row.id ? null : l));
+            notify(`${M.rowNo(row.id)} · ${decisionError(e)}`);
+          },
         },
       );
       return true;
     },
-    [undoMutation, release, notify],
+    [undoMutation, release, notify, settle],
   );
 
   return {
     last,
     clear: () => setLast(null),
     claimed,
+    saved,
+    inFlight: inFlight.size,
+    events,
     record,
     undo,
+    undoing: undoMutation.isPending,
     busy: decide.isPending || undoMutation.isPending,
   };
 }

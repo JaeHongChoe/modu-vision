@@ -7,7 +7,10 @@ import { mkdirSync } from 'node:fs';
  */
 test.skip(!process.env.MV_SHOTS, '캡처는 MV_SHOTS=1일 때만 찍는다');
 test.setTimeout(300_000);
-test.use({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
+test.use({
+  viewport: { width: 1280, height: 900 },
+  colorScheme: process.env.MV_SHOT_THEME === 'dark' ? 'dark' : 'light',
+});
 
 const dir = process.env.MV_SHOT_DIR ?? 'test-results/evidence-shots';
 
@@ -34,7 +37,14 @@ test('결과: 보류·허용·조기 허용 확인·담당자 허용·보기 전
   await evidence(page).scrollIntoViewIfNeeded();
   await shot(page, 'result-held-evidence', false);
   await evidence(page).getByRole('button', { name: '먼저 허용…' }).click();
-  await page.getByRole('alertdialog').getByRole('textbox').fill('자동 합격 허용');
+  await page
+    .getByRole('alertdialog')
+    .getByLabel('자동 합격 예외 허용 사유')
+    .fill('평가 기록을 검토했습니다.');
+  await page
+    .getByRole('alertdialog')
+    .getByLabel(/그대로 입력하십시오/)
+    .fill('자동 합격 허용');
   await shot(page, 'result-release-dialog', false);
   await page.getByRole('alertdialog').getByRole('button', { name: '허용', exact: true }).click();
   await expect(evidence(page).getByText('담당자 허용', { exact: true })).toBeVisible();
@@ -64,7 +74,7 @@ test('프로젝트 설정: 자동 합격 기준', async ({ page }) => {
 });
 
 test('검사: 확인 목록의 순서와 한 장씩 확인, 오늘의 확인 목록', async ({ page }) => {
-  await page.goto('/p/recent-screw/result/inspect?fake=fast');
+  await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(

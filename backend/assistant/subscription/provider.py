@@ -5,6 +5,8 @@ import secrets
 
 from fastapi import HTTPException
 
+from ..provider import REPLY_STYLE
+from ..replies import InvalidReply, require_text
 from .subscription_config import config
 from .subscription_rpc import Unavailable
 
@@ -55,10 +57,15 @@ class SubscriptionProvider:
         exhausted = False
         lock = asyncio.Lock()
         stop = asyncio.Event()
+        failed_action = None
 
         async def invoke(name, args):
-            nonlocal count, exhausted
+            nonlocal count, exhausted, failed_action
             async with lock:
+                if failed_action is not None:
+                    raise failed_action
+                if run.get("removal_receipt"):
+                    return {"isError": True, "content": [{"type": "text", "text": END}]}
                 if (
                     exhausted
                     or count >= run["cfg"]["steps"]
@@ -67,16 +74,41 @@ class SubscriptionProvider:
                     exhausted = True
                     return {"isError": True, "content": [{"type": "text", "text": END}]}
                 count += 1
-                if name not in catalogue() or not isinstance(args, dict):
+                if name not in catalogue() or (name != "ask_user" and not isinstance(args, dict)):
                     raise HTTPException(422)
-                if not (await run["client"].get("/api/session/me")).is_success:
-                    raise HTTPException(401)
+                session = await run["client"].get("/api/session/me")
+                if not session.is_success:
+                    failed_action = HTTPException(507 if session.status_code == 507 else 401)
+                    stop.set()
+                    raise failed_action
+                if "check_destination" in run:
+                    run["check_destination"]()
                 if name == "ask_user":
-                    value = await runtime.pause(
-                        run, "question", str(args["text"])[:4000]
-                    )
+                    try:
+                        text = require_text(args.get("text") if isinstance(args, dict) else None)
+                        if len(text) > 4000:
+                            raise InvalidReply()
+                        value = await runtime.pause(run, "question", text)
+                    except InvalidReply as exc:
+                        # Never shorten the user's choice or accept a later success after a rejected question.
+                        failed_action = exc
+                        stop.set()
+                        raise
                 else:
-                    value = await runtime.action(run, name, args)
+                    try:
+                        value = await runtime.action(run, name, args)
+                        if run.get("removal_receipt"):
+                            stop.set()
+                            return {"content": [{"type": "text", "text": END}]}
+                    except HTTPException as exc:
+                        # A failed or conflicting write must not turn into a successful provider reply.
+                        # A user declining an approval can still receive an explanation.
+                        if exc.status_code in (401, 409, 412, 422, 507):
+                            failed_action = exc
+                            stop.set()
+                        raise
+                if "check_destination" in run:
+                    run["check_destination"]()
                 return {
                     "content": [
                         {"type": "text", "text": json.dumps(value, ensure_ascii=False)}
@@ -163,7 +195,7 @@ class SubscriptionProvider:
                     "ephemeral": True,
                     "environments": [],
                     "cwd": "/scratch",
-                    "baseInstructions": "한국어 검사 도우미입니다. 제품 MCP 도구만 사용하십시오. 도구에서 실행이 끝났다고 하면 즉시 마치십시오. 실제 승인은 서버가 사용자에게 받습니다. access에 필요한 권한이 없으면 현재 역할로 작업을 할 수 없는 이유를 한국어로 설명하십시오.",
+                    "baseInstructions": REPLY_STYLE + "한국어 검사 도우미입니다. 제품 MCP 도구만 사용하십시오. 도구에서 실행이 끝났다고 하면 즉시 마치십시오. 질문은 한 번에 4,000자 이내로 작성하십시오. 실제 승인은 서버가 사용자에게 받습니다. access에 필요한 권한이 없으면 현재 역할로 작업을 할 수 없는 이유를 한국어로 설명하십시오.",
                 },
             )
             tid = thread["thread"]["id"]
@@ -210,6 +242,7 @@ class SubscriptionProvider:
                             usage = params["tokenUsage"]["total"]["totalTokens"]
                             if type(usage) is int and usage >= run["usage"]:
                                 run["usage"] = usage
+                                run["usageSource"] = "reported"
                                 runtime.event(
                                     run, "usage", "Codex 누적 사용량", usage=usage
                                 )
@@ -228,12 +261,19 @@ class SubscriptionProvider:
             finally:
                 stopped.cancel()
                 await asyncio.gather(stopped, return_exceptions=True)
+        if failed_action is not None:
+            raise failed_action
+        if run.get("removal_receipt"):
+            runtime.finish_removal(run)
+            return
+        if "check_destination" in run:
+            run["check_destination"]()
         run["state"] = (
             "budget" if exhausted or run["usage"] >= run["cfg"]["tokens"] else "done"
         )
         runtime.event(
             run,
             "final",
-            END if run["state"] == "budget" else final or "실행을 마쳤습니다.",
+            END if run["state"] == "budget" else require_text(final),
             usage=run["usage"],
         )

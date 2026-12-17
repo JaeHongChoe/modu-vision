@@ -49,14 +49,23 @@ def verify_inspection_package(api, base, job, tmp, judged, image=None):
     data = api.get(run + "/results.csv").content
     assert data.startswith(b"\xef\xbb\xbf")
     assert (
-        list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"))))[1]["decision"]
-        == "NG"
+        list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"))))[1]["수정 판정"]
+        == "불합격"
     )
     response = api.get(model + "/package")
     assert response.status_code == 200, response.text[:100]
     root = tmp / "standalone"
     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
         archive.extractall(root)
+        names = set(archive.namelist())
+    readme = (root / "README.txt").read_text(encoding="utf-8")
+    meta = json.loads((root / "metadata.json").read_text(encoding="utf-8"))
+    # 받는 사람이 서버 없이 쓸 수 있도록: 모델 이름·번호, 설치·실행, 결과 읽기, 들어 있는 모든 파일
+    assert meta["modelDisplayName"] in readme and f"모델 번호: {meta['modelNumber']}" in readme
+    assert not meta["modelNumber"].startswith("job_") and len(meta["modelNumber"]) == 6
+    assert "pip install -r requirements.txt" in readme and "python predict.py" in readme
+    assert "REVIEW" in readme and all(name in readme for name in names)
+    assert len(readme.encode()) > 1000
     (root / "image.png").write_bytes(image)
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
@@ -69,8 +78,16 @@ def verify_inspection_package(api, base, job, tmp, judged, image=None):
         text=True,
         timeout=60,
     )
-    assert json.loads(result.stdout) == {
+    expected = {
         k: judged[k]
         for k in ("verdict", "prediction", "confidence", "score", "boxes", "alignment", "upright", "enhancement")
         if k in judged
     }
+    if expected.get("verdict") == "OK":
+        expected["verdict"] = "REVIEW"
+    notice = "시험 검사 · 현장 판정 아님"
+    assert bool(meta.get("trial")) == summary["trial"]
+    if summary["trial"]:
+        assert meta["trialNotice"] == notice and notice in readme
+        expected.update(trial=True, trialNotice=notice)
+    assert json.loads(result.stdout) == expected

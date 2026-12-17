@@ -1,16 +1,23 @@
 """Field decisions stay proposals until an operator confirms ground truth."""
+from functools import lru_cache
 import hashlib
+import io
 import json
 from pathlib import Path
+import re
+import stat
 import time
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
+from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
 from backend.assistant.catalogue import policy
 from . import decision_records, evaluation_jobs, inspection, model_manifests, photo_pages, receiving, response_models, routes, store
-from .errors import ApiV2Error
+from .designation import FieldAssessment
+from .errors import ApiV2Error, not_found
+from .original_input import require_original
 
 router = APIRouter(prefix="/projects/{project_id}/field")
 
@@ -18,10 +25,12 @@ router = APIRouter(prefix="/projects/{project_id}/field")
 class Send(BaseModel):
     decisionId: str
     flagged: bool = False
+    decisionRevision: int | None = Field(default=None, ge=0)
 
 
 class Freeze(BaseModel):
     decisionIds: list[str] = Field(min_length=1,max_length=500)
+    decisionRevisions: dict[str, int] | None = Field(default=None, max_length=500)
 
 
 class FieldEvent(BaseModel):
@@ -29,6 +38,8 @@ class FieldEvent(BaseModel):
     decisionId: str
     decision: str | None
     modelDecision: str | None
+    trial: bool | None = None
+    sorting: bool | None = None
     reviewer: str | None
     reviewedAt: str | None
     sentBy: str
@@ -39,16 +50,32 @@ class FieldEvent(BaseModel):
 class FieldCandidate(BaseModel):
     photoId: str
     proposedLabel: str | None
+    pendingReview: bool
     provenance: list[FieldEvent]
 
 
-class FieldSummary(BaseModel):
-    activeModelId: str | None
-    since: float | None
+class FieldCounts(BaseModel):
     byDecision: dict[str, int]
     byAgreement: dict[str, int]
     byDecisionAgreement: dict[str, dict[str, int]] = Field(default_factory=dict)
     confirmed: int
+
+
+class FieldHoldout(BaseModel):
+    count: int
+    frozenAt: float | None
+    trial: int
+    unverified: int
+    unavailable: int = 0
+    byDecision: dict[str, int]
+
+
+class FieldSummary(FieldCounts):
+    holdout: FieldHoldout | None = None
+    activeModelId: str | None
+    since: float | None
+    trial: FieldCounts | None = None
+    unverifiedCount: int = 0
     suggestRetraining: bool
     reasons: list[str]
 
@@ -59,18 +86,115 @@ class HoldoutSize(BaseModel):
 
 class FieldPrediction(BaseModel):
     decisionId: str
+    name: str | None = None
+    modelVerdicts: dict[str, str | None] = Field(default_factory=dict)
     truth: str
     predictions: dict[str, str | None]
+    trial: bool | None = None
 
 
 class FieldComparison(BaseModel):
     activeModelId: str
     candidateId: str
     items: list[FieldPrediction]
+    facts: dict[str, FieldAssessment] = Field(default_factory=dict)
     correct: dict[str, int]
 
 
-def record(project, did):
+def _legacy_records(project, entries):
+    """Look up old proposals in batches. Never guess the source of a missing record."""
+    ids = list({e["decisionId"] for e in entries if "trial" not in e or "sorting" not in e})
+    records = {}
+    if ids:
+        directory = store.v2_dir(project)
+        modes = {}
+        with decision_records.connection(directory) as db:
+            for start in range(0, len(ids), 400):
+                group = ids[start:start + 400]
+                marks = ",".join("?" * len(group))
+                for did, body in db.execute(f"select id,body from mes.decisions where id in ({marks})", group):
+                    row = json.loads(body)
+                    decision_records.restore_sorting(row, directory, modes)
+                    records[did] = row
+    return records
+
+
+def _closed(row, photo):
+    history = row.get("overrideHistory") or []
+    return bool(photo.get("closureReason") or (history and history[-1].get("closureReason")))
+
+
+def _origin(row, photo):
+    # A sorting category may itself be called OK, NG or REVIEW. An unreadable
+    # photo closed as rejected is a disposition, never a predicted category.
+    closed = _closed(row, photo)
+    sorting = bool(row.get("sorting") and not closed)
+    verdict = photo.get("verdict", row.get("modelVerdict"))
+    model = None
+    if not closed and not inspection.failed(photo):
+        if sorting:
+            if verdict is None:
+                model = photo.get("prediction") or row.get("prediction")
+        elif verdict in ("OK", "NG"):
+            model = verdict
+        elif verdict == "REVIEW":
+            # A hold is a routing decision. Count an actual model verdict only
+            # when we have evidence of it, including for previous releases.
+            if photo.get("sampleOf") == "NG" or photo.get("reason") == "reject_suspended":
+                model = "NG"
+            elif row.get("modelWouldPass") is True or inspection.held_model_good(photo, row):
+                model = "OK"
+    return dict(trial=bool(row.get("trial")), sorting=sorting, modelDecision=model)
+
+
+def _restore(event, records):
+    if "trial" in event and "sorting" in event:
+        return event
+    row = records.get(event["decisionId"])
+    if not row:
+        return dict(event, trial=None, sorting=None, modelDecision=None)
+    return {**event, **_origin(row, {"verdict": event.get("modelDecision")})}
+
+
+def holdout_summary(project, state):
+    frozen = state.get("fieldHoldout", {})
+    if not frozen:
+        return None
+    records = _legacy_records(project, frozen.values())
+    by_decision = {}
+    trials = unknown = 0
+    for value in frozen.values():
+        row = _restore(value, records)
+        if row["sorting"] is not False or row["trial"] is None or row["decision"] not in ("OK", "NG"):
+            unknown += 1
+            continue
+        trials += int(row["trial"])
+        decision = row["decision"]
+        by_decision[decision] = by_decision.get(decision, 0) + 1
+    return dict(count=len(frozen), frozenAt=state.get("fieldFrozenAt"), trial=trials,
+                unavailable=sum(not _available(project, digest) for digest in frozen),
+                unverified=unknown, byDecision=by_decision)
+
+
+def annotate_pending(project, state, items, photos):
+    """Keep the proposal's source next to its label, even after a reload."""
+    candidates = state.get("fieldCandidates", {})
+    pending = {}
+    for item in items:
+        if item.get("labelSource") != "field" or item.get("pendingLabel") is None:
+            continue
+        digest = photos[item["id"]].get("sha256")
+        events = candidates.get(digest, {}).get("events")
+        if events and events[-1].get("decision") == item["pendingLabel"]:
+            pending[item["id"]] = events[-1]
+    records = _legacy_records(project, pending.values())
+    for item in items:
+        if item["id"] in pending:
+            event = _restore(pending[item["id"]], records)
+            item.update(pendingTrial=event["trial"], pendingSorting=event["sorting"])
+
+
+def record(project, did, expected=None, *, require_revision=False):
     with decision_records.connection(store.v2_dir(project)) as db:
         row = db.execute("select body from mes.decisions where id=?", (did,)).fetchone()
     if not row:
@@ -78,25 +202,49 @@ def record(project, did):
     d=json.loads(row[0])
     if d["source"] == "api":
         raise ApiV2Error(409,"original_unavailable","라인 API는 원본을 보관하지 않습니다.")
+    decision_records.restore_sorting(d, store.v2_dir(project), {})
     run,pid=did.rsplit("-",1)
     root=inspection.receipt(project,run)
     with inspection.connection(root) as db:
+        db.execute("BEGIN")
         photo=inspection.photo(db,int(pid))
+        details = inspection.carry.read(db, int(pid)) or {}
+        if details.get("needsReview") and (details.get("inputIssue") or details.get("modelInputIssue")):
+            raise ApiV2Error(409, "needs_review", "이전 판정을 사용할 수 없습니다. 원래 검사에서 사진을 다시 확인하십시오.",
+                             details={"staleDecisionId": did})
+        photo = inspection.checked_result(photo, details)
+        # The browser uses the review revision it actually displayed, including for
+        # each member of a holdout assembled over several pages.
+        revision = inspection.decision_revision(db, photo)
+        if expected is None and (require_revision or revision > 1):
+            raise ApiV2Error(409, "revision_required", "판정을 다시 확인하십시오.",
+                             details={"staleDecisionId": did})
+        if expected is not None and expected != revision:
+            raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.",
+                             details={"staleDecisionId": did})
     file=root/str(int(pid))
     if not file.is_file() or file.is_symlink() or store.sha256_file(file)!=d["photoHash"]:
         raise ApiV2Error(409,"original_unavailable","기록과 일치하는 원본을 찾을 수 없습니다.")
+    from .original_input import INPUT_GUIDANCE, stored_issue
+    if issue := stored_issue(file):
+        raise ApiV2Error(422, issue, INPUT_GUIDANCE[issue])
     return d,photo,file
 
 
 @router.post("/candidates",openapi_extra=policy("write",Send))
 def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate:
     project=routes._project(request)
-    d,photo,file=record(project,body.decisionId)
+    d,photo,file=record(project, body.decisionId, body.decisionRevision,
+                        require_revision=bool(getattr(request.state, "team_actor", None)))
+    if inspection.failed(photo) or _closed(d, photo):
+        raise ApiV2Error(409, "invalid_field_candidate",
+                         "처리하지 못한 사진은 이름표 후보로 보낼 수 없습니다. 다시 촬영한 사진을 사용하십시오.")
     if not body.flagged and not (photo.get("reviewer") and photo.get("verdict") in ("NG","REVIEW")):
-        raise ApiV2Error(409,"human_review_required","사람의 판정이나 검토 표시가 필요합니다.")
+        raise ApiV2Error(409, "human_review_required",
+                         "검사에서 불합격이나 재검으로 분류한 뒤 사람이 판정한 사진만 바로 보낼 수 있습니다. 그 밖의 사진은 검토 대상으로 표시하십시오.")
     proposed=photo.get("decision") or photo.get("verdict") or photo.get("prediction")
     actor=inspection.actor(request)
-    event=dict(run=file.parent.name,decisionId=d["decisionId"],decision=proposed,modelDecision=photo.get("verdict"),
+    event=dict(run=file.parent.name,decisionId=d["decisionId"],decision=proposed,**_origin(d,photo),
                reviewer=photo.get("reviewer"),reviewedAt=photo.get("reviewedAt"),sentBy=actor,flagged=body.flagged)
     with store.project_lock(project):
         state=store.read_state(project)
@@ -104,6 +252,7 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
         if digest in state.get("fieldHoldout",{}):
             raise ApiV2Error(409,"reserved_holdout","고정 평가 사진은 학습에 사용할 수 없습니다.")
         pid=next((k for k,p in state["photos"].items() if p.get("sha256")==digest),None)
+        existing = pid is not None
         if not pid:
             jid=receiving.reserve(project)["id"]
             receiving.advance(project,jid,"queued","waiting")
@@ -120,67 +269,120 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
         with store.transaction(project) as state:
             item=state.setdefault("fieldCandidates",{}).setdefault(digest,dict(photoId=pid,events=[],sentAt=time.time()))
             item["photoId"]=pid
-            if not any(all(previous.get(k) == v for k, v in event.items()) for previous in item["events"]):
+            # A retry of the latest send is idempotent. A → B → A is a new
+            # proposal, otherwise the history would still describe B.
+            previous = _restore(item["events"][-1], {d["decisionId"]: d}) if item["events"] else {}
+            changed = any(previous.get(k) != v for k, v in event.items())
+            if changed:
                 item["events"].append({**event, "sentAt": time.time()})
             p=state["photos"][pid]
-            if not p.get("label") and not p.get("reviewed"):
+            pending = not p.get("label") and not p.get("reviewed") and proposed is not None
+            if pending:
+                if existing and (changed or p.get("pendingLabel") != proposed):
+                    p["revision"] = p.get("revision", 0) + 1
                 p.update(pendingLabel=proposed,labelSource="field")
-            return dict(photoId=pid,proposedLabel=proposed,provenance=item["events"])
+            history = item["events"]
+            records = _legacy_records(project, history)
+            return dict(photoId=pid, proposedLabel=proposed, pendingReview=pending,
+                        provenance=[_restore(e, records) for e in history])
+
+
+def _counts():
+    from collections import Counter
+    return dict(byDecision=Counter(), byAgreement=Counter(), byDecisionAgreement={}, confirmed=0)
+
+
+def _add(counts, event, confirmed):
+    decision = event["decision"] or "unknown"
+    if event["sorting"]:
+        decision = f"분류 · {decision}"
+    if not event["reviewer"] or event["modelDecision"] is None or event["decision"] is None:
+        agreement = "unknown"
+    else:
+        agreement = "agree" if event["decision"] == event["modelDecision"] else "disagree"
+    counts["byDecision"][decision] += 1
+    counts["byAgreement"][agreement] += 1
+    counts["byDecisionAgreement"].setdefault(decision, dict(agree=0, disagree=0, unknown=0))[agreement] += 1
+    counts["confirmed"] += int(confirmed)
 
 
 @router.get("",openapi_extra=policy("read"))
 def field_summary(project_id:str,request:Request) -> FieldSummary:
-    from collections import Counter
-    project=routes._project(request)
-    state=store.read_state(project)
-    active=routes.active_model(project,state)
-    since=state["jobs"].get(active,{}).get("created_at")
+    project = routes._project(request)
+    state = store.read_state(project)
+    active = routes.active_model(project, state)
+    since = state["jobs"].get(active, {}).get("created_at")
     candidates = state.get("fieldCandidates", {}).values()
-    decisions=Counter()
-    disagreement=Counter()
-    by_decision_agreement = {}
-    confirmed=0
+    records = _legacy_records(project, (c["events"][-1] for c in candidates))
+    field, trial = _counts(), _counts()
+    unknown = 0
     for c in candidates:
-        e=c["events"][-1]
-        photo=state["photos"].get(c["photoId"],{})
-        sent_at=e.get("sentAt", c["sentAt"])
+        event = _restore(c["events"][-1], records)
+        photo = state["photos"].get(c["photoId"], {})
+        sent_at = event.get("sentAt") or c["sentAt"]
         reviewed_at = photo.get("reviewedAt")
-        if not isinstance(reviewed_at, (int,float)):
+        if not isinstance(reviewed_at, (int, float)):
             reviewed_at = 0
         if since is not None and max(sent_at, reviewed_at) <= since:
             continue
-        decision = e["decision"] or "unknown"
-        agreement = ("unknown" if not e["reviewer"] or e["modelDecision"] is None else
-                     "agree" if e["decision"] == e["modelDecision"] else "disagree")
-        decisions[decision] += 1
-        disagreement[agreement] += 1
-        by_decision_agreement.setdefault(decision, dict(agree=0, disagree=0, unknown=0))[agreement] += 1
-        if photo.get("reviewedBy") and (photo.get("label") or photo.get("reviewed")):
-            confirmed += int(since is None or reviewed_at > since)
-    return dict(activeModelId=active,since=since,byDecision=dict(decisions),byAgreement=dict(disagreement),
-                byDecisionAgreement=by_decision_agreement, confirmed=confirmed,suggestRetraining=confirmed>=10,reasons=["confirmed_field_photos_at_least_10"] if confirmed>=10 else [])
+        if event["trial"] is None:
+            unknown += 1
+            continue
+        confirmed = bool(photo.get("reviewedBy") and (photo.get("label") or photo.get("reviewed"))
+                         and (since is None or reviewed_at > since))
+        _add(trial if event["trial"] else field, event, confirmed)
+    suggest = field["confirmed"] >= 10
+    return dict(activeModelId=active, since=since, **field, trial=trial if trial["byDecision"] else None,
+                holdout=holdout_summary(project, state), unverifiedCount=unknown, suggestRetraining=suggest,
+                reasons=["confirmed_field_photos_at_least_10"] if suggest else [])
 
 
 @router.post("/holdout",openapi_extra=policy("write",Freeze))
 def freeze_holdout(project_id:str,request:Request,body:Freeze) -> HoldoutSize:
     project=routes._project(request)
+    def selected(did):
+        try:
+            return record(project, did, (body.decisionRevisions or {}).get(did),
+                          require_revision=body.decisionRevisions is not None or bool(getattr(request.state, "team_actor", None)))
+        except ApiV2Error as exc:
+            if exc.details is None:
+                exc.details = {"staleDecisionId": did}
+            raise
+
+    def invalid(index, did, reason, code="invalid_holdout"):
+        return ApiV2Error(409, code, f"평가 목록 {index}번 사진은 {reason} 이 사진을 목록에서 빼고 다시 시도하십시오.",
+                          details={"staleDecisionId": did})
+
     with store.transaction(project) as state:
         if state.get("fieldHoldout"):
             raise ApiV2Error(409,"already_frozen","평가 사진이 이미 고정되었습니다.")
-        excluded=set(state.get("frozenTrainingSplits",{}))|{p.get("sha256") for p in state["photos"].values()}
+        catalog = {p.get("sha256") for p in state["photos"].values()}
         frozen={}
         folder=store.v2_dir(project)/"field-holdout"
         folder.mkdir(exist_ok=True)
-        for did in body.decisionIds:
-            d,p,file=record(project,did)
+        for index, did in enumerate(body.decisionIds, 1):
+            d,p,file=selected(did)
             digest=d["photoHash"]
-            if digest in excluded or not p.get("reviewer") or p.get("decision") not in ("OK","NG"):
-                raise ApiV2Error(409,"invalid_holdout","학습 데이터와 겹치거나 사람의 합격·불합격 판정이 없습니다.")
-            if digest in frozen and frozen[digest]["decision"]!=p["decision"]:
-                raise ApiV2Error(409,"conflicting_truth","동일 사진의 판정이 다릅니다.")
-            frozen[digest]=dict(decision=p["decision"],decisionId=did,name=d["name"],reviewer=p["reviewer"])
+            if inspection.failed(p) or _closed(d, p):
+                raise invalid(index, did, "처리하지 못해 비교에 쓸 수 없습니다.")
+            if d.get("sorting"):
+                raise invalid(index, did, "종류만 분류해 합격·불합격 비교에 쓸 수 없습니다.")
+            if digest in catalog:
+                raise invalid(index, did, "이미 프로젝트에 있습니다.")
+            if digest in state.get("frozenTrainingSplits", {}):
+                raise invalid(index, did, "이미 학습 자료에 포함되었습니다.")
+            if not p.get("reviewer") or p.get("decision") not in ("OK","NG"):
+                raise invalid(index, did, "사람의 합격·불합격 판정이 없습니다.")
+            if digest in frozen:
+                if frozen[digest]["decision"] != p["decision"]:
+                    raise invalid(index, did, "목록에 있는 같은 사진과 판정이 다릅니다.", "conflicting_truth")
+                # A duplicate must not erase a trial marker based on selection order.
+                if not d.get("trial"):
+                    continue
+            frozen[digest]=dict(decision=p["decision"], decisionId=did, name=d["name"], reviewer=p["reviewer"],
+                                trial=bool(d.get("trial")), sorting=False)
         for digest,item in frozen.items():
-            _,_,src=record(project,item["decisionId"])
+            _,_,src=selected(item["decisionId"])
             data=src.read_bytes()
             if hashlib.sha256(data).hexdigest()!=digest:
                 raise ApiV2Error(409,"original_changed","평가 원본이 변경되었습니다.")
@@ -189,11 +391,103 @@ def freeze_holdout(project_id:str,request:Request,body:Freeze) -> HoldoutSize:
     return {"count":len(frozen)}
 
 
+def _holdout_path(project, digest):
+    folder = store.v2_dir(project) / "field-holdout"
+    if folder.is_symlink() or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise OSError("invalid holdout")
+    path = folder / digest
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError("invalid holdout")
+    return path, (info.st_dev, info.st_ino, info.st_ctime_ns, info.st_size)
+
+
+@lru_cache(maxsize=4096)
+def _unchanged(path, identity):
+    """Cache only the validation result while the sealed file identity is unchanged."""
+    if store.sha256_file(path) != path.name:
+        return False
+    with Image.open(path) as image:
+        require_original(image)
+    return True
+
+
+def _available(project, digest):
+    try:
+        return _unchanged(*_holdout_path(project, digest))
+    except (ApiV2Error, OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return False
+
+
+def _holdout_bytes(project, digest):
+    """Check the actual bytes again for comparison and for the operator's review."""
+    changed = ApiV2Error(409, "original_changed", "고정할 때와 같은 평가 원본을 확인할 수 없습니다.")
+    try:
+        path, _ = _holdout_path(project, digest)
+        data = path.read_bytes()
+    except OSError:
+        raise changed from None
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise changed
+    return data
+
+
+@router.get("/holdout/{decision_id}/image", response_class=Response,
+            responses={200: {"content": {"image/png": {}}}}, openapi_extra=policy("read"))
+def holdout_image(project_id: str, decision_id: str, request: Request):
+    project = routes._project(request)
+    with photo_pages.connection(project) as db:
+        matches = db.execute(
+            "select entry.key from meta, json_each(meta.body, '$.fieldHoldout') entry "
+            "where json_extract(entry.value, '$.decisionId')=? limit 2", (decision_id,)
+        ).fetchall()
+    if len(matches) != 1:
+        raise not_found("고정한 평가 사진")
+    data = _holdout_bytes(project, matches[0][0])
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            require_original(image)
+            out = io.BytesIO()
+            ImageOps.exif_transpose(image).convert("RGB").save(out, format="PNG")
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        raise ApiV2Error(422, "unreadable", "고정한 평가 사진을 열 수 없습니다.") from None
+    return Response(out.getvalue(), media_type="image/png", headers={"Cache-Control": "private, no-store"})
+
+
 @router.post("/compare/{model_id}", responses=response_models.json_response(response_models.EvaluationPending, 202),
              openapi_extra=policy("write"))
 def compare_field(project_id: str, model_id: str, request: Request) -> FieldComparison:
     project = routes._project(request)
     return evaluation_jobs.run(project, "comparison", compare_holdout, request, project, model_id)
+
+
+def _at_threshold(prediction):
+    """Separate a model pass sent to a person from an uncertain model verdict."""
+    if inspection.failed(prediction):
+        return None
+    raw = prediction.get("verdictAtThreshold")
+    if raw in ("OK", "NG", "REVIEW"):
+        return raw
+    if prediction.get("reason") == "learned_enhancement_requires_review":
+        return None
+    if inspection.held_model_good(prediction, {}):
+        return "OK"
+    verdict = prediction.get("verdict")
+    return verdict if verdict in ("OK", "NG", "REVIEW") else None
+
+
+def assessment(rows, mid):
+    measured = [r for r in rows if r["modelVerdicts"].get(mid) in ("OK", "NG", "REVIEW")
+                and r["predictions"].get(mid) in ("OK", "NG", "REVIEW")]
+    defects = [r for r in measured if r["truth"] == "NG"]
+    goods = [r for r in measured if r["truth"] == "OK"]
+    missed = [r for r in defects if r["modelVerdicts"][mid] == "OK"]
+    return dict(total=len(rows), trial=sum(bool(r["trial"]) for r in rows),
+                defects=len(defects), missed=len(missed) if defects else None,
+                heldMissed=sum(r["predictions"][mid] == "REVIEW" for r in missed),
+                goods=len(goods), overcalls=sum(r["modelVerdicts"][mid] == "NG" for r in goods) if goods else None,
+                review=sum(r["predictions"][mid] == "REVIEW" for r in measured),
+                unavailable=len(rows) - len(measured))
 
 
 def compare_holdout(request, project, model_id):
@@ -204,7 +498,13 @@ def compare_holdout(request, project, model_id):
         state["jobs"] = {jid: json.loads(body) for jid, body in rows}
     active = routes.active_model(project, state)
     previous = state.get("fieldComparisons", {}).get(model_id)
-    if previous and previous["activeModelId"] == active:
+    summary = holdout_summary(project, state)
+    if summary and summary["unverified"]:
+        raise ApiV2Error(409, "invalid_holdout", "출처나 합격·불합격 판정을 확인할 수 없는 평가 사진이 있습니다.")
+    if summary and summary["unavailable"]:
+        raise ApiV2Error(409, "original_changed", "고정한 평가 원본을 모두 확인할 수 없습니다. 관리자에게 복구를 요청하십시오.")
+    if (previous and previous["activeModelId"] == active and previous.get("facts")
+            and all(not value["unavailable"] for value in previous["facts"].values())):
         return previous
     routes._model(request, project, model_id)
     policies = {mid: model_manifests.model_state(project, mid) for mid in (active, model_id) if mid}
@@ -212,20 +512,28 @@ def compare_holdout(request, project, model_id):
     frozen = policies[model_id].get("fieldHoldout", {}) if candidate.get("manifestDigest") else {}
     if (not frozen or not active or not state["jobs"][active].get("manifestDigest") or model_id == active
             or candidate["created_at"] <= policies[model_id].get("fieldFrozenAt", 0)):
-        raise ApiV2Error(409, "comparison_unavailable", "고정 평가셋과 이후 학습한 후보 모델 및 사용 중인 모델이 필요합니다.")
+        raise ApiV2Error(409, "comparison_unavailable", "고정 평가셋과 이후 학습한 후보 모델 및 운영 모델이 필요합니다.")
     rows = []
+    records = _legacy_records(project, frozen.values())
     for digest, item in frozen.items():
-        data = (store.v2_dir(project) / "field-holdout" / digest).read_bytes()
-        if hashlib.sha256(data).hexdigest() != digest:
-            raise ApiV2Error(409, "original_changed", "평가 원본이 변경되었습니다.")
-        scores = {mid: routes._predict(request, project, mid, data, item["name"],
-                                       policy_state=policies[mid]).get("verdict") for mid in (active, model_id)}
-        rows.append(dict(decisionId=item["decisionId"], truth=item["decision"], predictions=scores))
+        data = _holdout_bytes(project, digest)
+        scores, raw = {}, {}
+        for mid in (active, model_id):
+            prediction = routes._predict(request, project, mid, data, item["name"], policy_state=policies[mid])
+            raw[mid] = _at_threshold(prediction)
+            scores[mid] = prediction.get("verdict") if raw[mid] is not None else None
+        origin = _restore(item, records)
+        if origin["sorting"]:
+            raise ApiV2Error(409, "invalid_holdout", "종류 분류가 포함된 사진으로 합격·불합격을 비교할 수 없습니다.")
+        rows.append(dict(decisionId=item["decisionId"], name=item["name"], truth=item["decision"],
+                         predictions=scores, modelVerdicts=raw, trial=origin["trial"]))
     report = dict(activeModelId=active, candidateId=model_id, items=rows,
+                  facts={mid: assessment(rows, mid) for mid in (active, model_id)},
                   correct={mid: sum(r["truth"] == r["predictions"][mid] for r in rows) for mid in (active, model_id)})
     with store.project_lock(project), photo_pages.connection(project) as db:
         fresh, _ = photo_pages.metadata(db)
-        if fresh.get("activeModelId") == active:
-            fresh.setdefault("fieldComparisons", {})[model_id] = report
-            db.execute("UPDATE meta SET body=?", (json.dumps(fresh),))
+        if fresh.get("activeModelId") != active:
+            raise ApiV2Error(409, "designation_changed", "운영 모델이 바뀌었습니다. 새 운영 모델과 다시 비교하십시오.")
+        fresh.setdefault("fieldComparisons", {})[model_id] = report
+        db.execute("UPDATE meta SET body=?", (json.dumps(fresh),))
     return report

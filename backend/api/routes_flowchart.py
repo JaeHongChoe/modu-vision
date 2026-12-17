@@ -8,6 +8,8 @@ Enables visual assembly of multi-stage vision AI inspection:
 
 from __future__ import annotations
 
+from backend.contracts.josa import particle
+
 import json
 import hashlib
 import logging
@@ -563,7 +565,7 @@ def verify_flowchart_models(request: FlowchartModelVerificationRequest, http_req
             inner = str(getattr(exc, "detail", exc))
             raise HTTPException(
                 status_code=409,
-                detail=inner if inner.startswith(DATA_CHANGED_PREFIX) else f"모델 {model.job_id}은(는) 선택한 데이터셋으로 학습을 끝낸 {model.task} 모델이 아닙니다. 학습을 먼저 끝내세요.",
+                detail=inner if inner.startswith(DATA_CHANGED_PREFIX) else f"모델 {model.job_id}{particle(model.job_id, '은/는')} 선택한 데이터셋으로 학습을 끝낸 {model.task} 모델이 아닙니다. 학습을 먼저 끝내세요.",
             ) from exc
         verified.append(model.job_id)
     return {"verified_job_ids": verified}

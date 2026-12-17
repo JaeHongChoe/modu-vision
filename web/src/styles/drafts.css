@@ -1,0 +1,262 @@
+/* ===== 라벨링 보조: 사진 위 초안과 초안 막대, 한꺼번에 확인 ===== */
+
+/* 사진 위: 점선 테두리와 번호. 누를 수 없다 (그리기를 막지 않는다). 테두리는 배율과 무관하게 화면 2 px. */
+.draft-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.draft-layer svg,
+.draft-thumb svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.draft-shape > * {
+  fill: color-mix(in srgb, currentColor 14%, transparent);
+  stroke: currentColor;
+  stroke-width: 2px;
+  stroke-dasharray: 6 4;
+  vector-effect: non-scaling-stroke;
+  paint-order: stroke;
+}
+.draft-layer .draft-shape > * {
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.85));
+}
+.draft-shape.on > * {
+  stroke-width: 3px;
+  stroke-dasharray: none;
+  fill: color-mix(in srgb, currentColor 26%, transparent);
+}
+.draft-shape.off > * {
+  stroke-dasharray: 2 4;
+  fill: none;
+  opacity: 0.45;
+}
+.draft-tag {
+  position: absolute;
+  white-space: nowrap;
+  transform: translate(-1px, -100%);
+  min-width: 18px;
+  padding: 0 4px;
+  border-radius: 3px 3px 3px 0;
+  color: var(--on-photo);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+.draft-tag.on {
+  outline: 2px solid var(--on-photo);
+}
+
+/* 사진 아래 막대 */
+.draft-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+.draft-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.draft-count {
+  font-size: var(--fs-sm);
+  min-width: 14ch;
+}
+.draft-sep {
+  width: 1px;
+  align-self: stretch;
+  background: var(--line);
+  margin: 2px var(--s-1);
+}
+.draft-spacer {
+  flex: 1;
+}
+.draft-bar .btn[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.draft-options {
+  position: relative;
+  font-size: var(--fs-sm);
+}
+.draft-options > summary {
+  cursor: pointer;
+  padding: 4px var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  color: var(--text-2);
+  list-style: none;
+}
+.draft-options > summary::after {
+  content: ' ▾';
+}
+.draft-options[open] > summary {
+  background: var(--surface-2);
+}
+.draft-options-body {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  left: 0;
+  width: min(380px, 86vw);
+  display: grid;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+.draft-options-body fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.draft-options-body legend {
+  width: 100%;
+  margin-bottom: 2px;
+  font-weight: 600;
+}
+.draft-options-body p {
+  margin: 0;
+}
+.draft-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.draft-list li {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 2px 0 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.draft-list li.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.draft-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding: 4px var(--s-2);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.draft-pick i,
+.draft-card-list i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  display: inline-block;
+}
+.draft-status {
+  margin: 0;
+  min-height: 1.4em;
+}
+.draft-examples {
+  display: grid;
+  gap: var(--s-1);
+  padding-top: var(--s-2);
+  border-top: 1px solid var(--line);
+}
+.draft-examples p {
+  margin: 0;
+}
+
+/* 한꺼번에 확인 */
+.draft-review-acts {
+  position: sticky;
+  top: calc(-1 * var(--s-5));
+  z-index: 1;
+  padding-block: var(--s-2);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.draft-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--s-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.draft-card {
+  display: grid;
+  gap: var(--s-2);
+  align-content: start;
+  padding: var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+.draft-card :is(input, button) {
+  scroll-margin-top: 5rem;
+}
+.draft-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  min-width: 0;
+}
+.draft-card-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draft-thumb {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--stage);
+}
+.draft-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+.draft-card-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--s-3);
+}
+.draft-card-list label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.warn-text {
+  color: var(--review);
+}

@@ -2,70 +2,302 @@
 import hashlib
 import io
 import json
+import re
 import secrets
+import time
 from pathlib import Path
 
 from PIL import Image
 
-from .classification_gate import needed, upper95
+from . import designation, field_reviews, inspection_region
+from .field_reviews import sync as sync_reviews
+from .sequential_gate import needed, upper95
+from .verdict import NO_VALID_CUTOFF
 
-DEFAULT_GOOD_ONLY_MODE = "pass_while_unverified"
+DEFAULT_GOOD_ONLY_MODE = "hold_until_verified"
 DEFAULT_AUDIT_PERCENT = 5
+REENTRY_REASON = "redesignation_confirmation_required"
+# While automatic pass is held, a photo the model rejects by its own rule is recorded as a reject. It is never
+# counted as field evidence unless a person confirms it; a small random share is still sent to a person.
+REJECTED_STREAM = "rejected"
+# Reasons that describe the pass authority itself; any other hold reason is replaced by the photo's own reason.
+MISS_STOPS = ("confirmed_pass_miss", "unmeasured_pass_miss")
+MODEL_STOPS = (*MISS_STOPS, "overdue_audit")
+AUTHORITY_REASONS = (*MODEL_STOPS, "unverifiable_inputs", REENTRY_REASON, "model_not_designated")
+
+# Match the partial indexes exactly, including when upgrading an existing ledger.
+_OPENED = """(json_extract(body,'$.fieldAssignment.stream') not in ('held','rejected')
+              or json_extract(body,'$.fieldOpenedAt') is not null)"""
+_REQUIRES_REPLAY = """json_extract(body,'$.fieldAssignment.key') is not null and (
+    coalesce(json_extract(body,'$.fieldAssignment.stream'),'') not in ('held','rejected')
+    or json_extract(body,'$.fieldAssignment.excluded') is not 0
+    or json_extract(body,'$.fieldAssignment.config.dense') is not 0
+    or json_extract(body,'$.decisionSourceRun') is not null
+    or json_extract(body,'$.humanVerdict') is not null
+    or json_array_length(body,'$.overrideHistory') is not 0)"""
+
+
+_WAITING_REVIEW = """json_extract(body,'$.verdict')='재검'
+    and json_extract(body,'$.fieldAssignment.key') is not null
+    and json_extract(body,'$.decisionSourceRun') is null
+    and json_extract(body,'$.carriedDecision') is null
+    and json_extract(body,'$.trial') is not 1"""
 
 
 def schema(db):
     db.execute("create table if not exists mes.field_summary(key text primary key, body text not null)")
+    # Keep each stop attached to its source rule, including legacy unscoped rules. A view
+    # makes a correction, an undo, or a rebuild update the stop in the very same transaction.
+    db.execute("""create index if not exists mes.field_stops_by_model on field_summary(json_extract(key,'$[0]'))
+        where json_extract(body,'$.observedPassMiss')=1 or json_extract(body,'$.pendingDeadline') is not null""")
+    db.execute("""create view if not exists mes.field_stops as
+        select key,json_extract(key,'$[0]') as model,body from field_summary
+        where json_extract(body,'$.observedPassMiss')=1 or json_extract(body,'$.pendingDeadline') is not null""")
     db.execute("create table if not exists mes.field_notices(id integer primary key, key text, body text)")
+    db.execute("create table if not exists mes.field_units(key text primary key, verifiedOpened integer not null default 0)")
+    db.execute("create table if not exists mes.field_policy(key text primary key, config text, at real, gate text)")
     for index, paths in (("field_digest", ("$.fieldAssignment.key", "$.photoHash")),
-                         ("field_group", ("$.fieldAssignment.key", "$.fieldAssignment.group")),
-                         ("field_scope", ("$.fieldAssignment.key", "$.fieldAssignment.scope"))):
+                         ("field_group", ("$.fieldAssignment.key", "$.fieldAssignment.group"))):
         columns = ", ".join(f"json_extract(body,'{path}')" for path in paths)
         db.execute(f"create index if not exists mes.{index} on decisions({columns}) "
                    "where json_extract(body,'$.fieldAssignment.key') is not null")
     db.execute("""create index if not exists mes.field_records on decisions(
         json_extract(body,'$.fieldAssignment.key')) where json_extract(body,'$.fieldAssignment.key') is not null""")
+    db.execute(f"""create index if not exists mes.field_opened on decisions(
+        json_extract(body,'$.fieldAssignment.key')) where {_OPENED}""")
+    db.execute(f"""create index if not exists mes.field_requires_replay on decisions(
+        json_extract(body,'$.fieldAssignment.key')) where {_REQUIRES_REPLAY}""")
+    # calibration.sampled_rejects checks the suspension threshold on each draw.
+    db.execute("""create index if not exists mes.field_checked_rejects on decisions(
+        json_extract(body,'$.modelId')) where json_extract(body,'$.fieldAssignment.rejected')=1
+        and json_extract(body,'$.humanVerdict') in ('OK','NG')""")
+    db.execute(f"""create index if not exists mes.field_waiting_review on decisions(id)
+        where {_WAITING_REVIEW}""")
+    # Legacy deletions can still block this model. Keep the lookup independent of
+    # the number of completed inspections, even across changes of cutoff.
+    db.execute("""create index if not exists mes.field_pending_audits on decisions(
+        json_extract(body,'$.modelId'),json_extract(body,'$.runId'))
+        where json_extract(body,'$.fieldAssignment.stream')='audit'
+        and json_extract(body,'$.humanVerdict') is null
+        and json_extract(body,'$.decisionSourceRun') is null
+        and json_extract(body,'$.carriedDecision') is null""")
+    # Keep the 64-bit image fingerprints in arrival order. The matching scan
+    # need not load policies, regions or operator histories for unrelated photos.
+    db.execute("""create index if not exists mes.field_candidates on decisions(
+        json_extract(body,'$.fieldAssignment.key'),json_extract(body,'$.fieldAssignment.scope'),
+        at,id,json_extract(body,'$.fieldAssignment.visual'),json_extract(body,'$.fieldAssignment.bundle'),
+        json_extract(body,'$.fieldAssignment.group'),json_extract(body,'$.fieldAssignment.approximate'))
+        where json_extract(body,'$.fieldAssignment.key') is not null""")
+    field_reviews.schema(db)
+    _restore_direct_counts(db)
+
+
+def _restore_direct_counts(db):
+    """Repair previously cached favorable counts once, including re-entry, without replaying events."""
+    db.execute("create table if not exists mes.field_repairs(name text primary key)")
+    if db.execute("select 1 from mes.field_repairs where name='direct_counts'").fetchone():
+        return
+    db.execute("savepoint direct_counts")
+    try:
+        if db.execute("insert or ignore into mes.field_repairs values('direct_counts')").rowcount:
+            changed = db.execute(f"""select json_extract(body,'$.fieldAssignment.key'),
+                    json_extract(body,'$.fieldAssignment.config')
+                from mes.decisions where {_REQUIRES_REPLAY}
+                and json_extract(body,'$.decisionSourceRun') is null
+                and json_extract(body,'$.carriedDecision') is not null
+                and json_extract(body,'$.humanVerdict') is not null
+                group by json_extract(body,'$.fieldAssignment.key')""")
+            recount_withdrawals(db, {key: json.loads(raw) if raw else {} for key, raw in changed})
+    except BaseException:
+        db.execute("rollback to direct_counts")
+        raise
+    finally:
+        db.execute("release direct_counts")
 
 
 def configuration(model, facts, state):
-    if "missRateUpper95" not in facts and not facts.get("onlyGoodCalibration"):
+    # Older callers marked prospectiveOnly could not record a scored outcome.
+    # A human confirmation of a defect is not that outcome, so it stays out.
+    if facts.get("prospectiveOnly") or ("missRateUpper95" not in facts and not facts.get("onlyGoodCalibration")):
         return None
     cutoff = facts.get("effectiveThreshold", facts.get("threshold"))
-    if cutoff is None or facts.get("reason") == "no_training_pass_cutoff":
+    if cutoff is None or facts.get("reason") in NO_VALID_CUTOFF:
         return None
-    return current_controls(dict(key=json.dumps([model, cutoff, facts.get("normalLabel")], ensure_ascii=False), cutoff=cutoff,
-                validationDefects=facts.get("independentDefects", 0), validationMisses=facts.get("independentMisses", 0),
-                prospectiveOnly=bool(facts.get("prospectiveOnly")), goodOnly=bool(facts.get("onlyGoodCalibration")), baseReason=facts.get("reason")), state)
+    dense = bool(facts.get("dense"))
+    unit = [model, cutoff, facts.get("normalLabel"), "spatial-v2" if dense else "prospective-v2"]
+    # Old four-element keys cannot tell which inspection rule was in force. Keep them for
+    # never-edited projects. Even a return to the whole photo after an edit gets a scoped key.
+    if region := state.get(inspection_region.KEY):
+        unit.append(inspection_region.digest_of(region))
+    config = dict(
+        version=2, dense=dense, key=json.dumps(unit, ensure_ascii=False), cutoff=cutoff,
+        ruleRevision=state.get("passRuleRevision", 0),
+        validationDefects=facts.get("independentDefects", 0), validationMisses=facts.get("independentMisses", 0),
+        goodOnly=bool(facts.get("onlyGoodCalibration")), baseReason=facts.get("reason"),
+    )
+    return current_controls(config, state)
 
 
-def current_controls(config, state):
-    return dict(config, target=state.get("missRateTarget", .05), override=None if config.get("prospectiveOnly") and config.get("baseReason") != "scratch_initialization" else state.get("autoOkOverride"),
-                mode=state.get("goodOnlyStartingMode", DEFAULT_GOOD_ONLY_MODE),
-                percent=max(state.get("fieldAuditPercent", DEFAULT_AUDIT_PERCENT), state.get("secondCheckPercent", 0)))
+def current_controls(config, state, *, enforce_designation=False):
+    # Frozen recipes retain their scores, but cannot borrow an approval made for a later rule.
+    same_rule = config.get("ruleRevision", 0) == state.get("passRuleRevision", 0)
+    may_override = same_rule and not config.get("prospectiveOnly") and not config.get("dense")
+    model = json.loads(config["key"])[0]
+    # An exception to the stored evaluation minimum is not field authorization for a spatial model.
+    exception = (inspection_region.approval(state, "autoPassException") if may_override else None) or {}
+    return dict(
+        config,
+        storedPassHeld=not same_rule or ("storedPassFacts" in config
+                        and designation.pass_criterion(state, model, config["storedPassFacts"])["rule"] == "held"),
+        managerException=exception if state.get("activeModelId") == exception.get("modelId") == model and exception.get("enabled") else None,
+        reentryAt=designation.reentry_at(state, model),
+        designationMismatch=bool(enforce_designation and state.get("activeModelId") and state["activeModelId"] != model),
+        pendingHours=state.get("fieldPendingHours", 24),
+        target=state.get("missRateTarget", .05),
+        override=inspection_region.approval(state, "autoOkOverride") if may_override else None,
+        mode=state.get("goodOnlyStartingMode", DEFAULT_GOOD_ONLY_MODE),
+        percent=max(state.get("fieldAuditPercent", DEFAULT_AUDIT_PERCENT), state.get("secondCheckPercent", 0)),
+    )
 
 
 def empty():
     return dict(caught=0, missed=0, confirmedGood=0, unsampledGood=0, unsampledDefects=0, approximateUnits=False, auditBundles=0,
                 auditCaught=0, auditEligibleCaught=0, auditMissed=0, auditGood=0, auditPending=0, auditUpper95=None, unsampledConfirmations=0,
-                observedPassMiss=False, lastChange=None)
+                pendingDeadline=None, pendingSince=None, observedPassMiss=False, lastChange=None, waitingForReview=None)
+
+
+CLOCK_SLACK = 300  # seconds an audit's draw time may lie ahead of the clock (small time corrections)
 
 
 def read(db, key):
-    row = db.execute("select body from mes.field_summary where key=?", (key,)).fetchone()
-    return json.loads(row[0]) if row else empty()
+    """Count only this rule's evidence. Carry stops (never favorable counts) across rules."""
+    field, others = empty(), []
+    rows = db.execute("""select key,body from mes.field_summary where key=?
+        union all select key,body from mes.field_stops where model=? and key!=?""",
+                      (key, json.loads(key)[0], key))
+    for source, body in rows:
+        if source == key:
+            field = json.loads(body)
+        else:
+            others.append(json.loads(body))
+    if others:
+        field["_otherStops"] = others
+    return field
 
 
-def permission(config, field):
-    defects = config["validationDefects"] + field["caught"] + field["missed"]
-    misses = config["validationMisses"] + field["missed"]
+def stop_reason(records, target, at):
+    """Evaluate each source rule independently, even after a change of region or cutoff.
+
+    A pending sample is released by completing it. A counted miss must be corrected
+    or meet the sequential bound in its own cohort. A miss outside that cohort has
+    no corresponding denominator and cannot be cleared by accumulating other parts.
+    """
+    reason = None
+    for source in records:
+        deadline = source.get("pendingDeadline")
+        # A sample assigned in the future means a clock correction would extend its deadline.
+        # Apply this to the operating rule and all earlier rules of the same model.
+        since = source.get("pendingSince")
+        if deadline is not None and (at >= deadline or (since is not None and since > at + CLOCK_SLACK)):
+            return "overdue_audit"
+        if not source.get("observedPassMiss"):
+            continue
+        misses = source["missed"]
+        if not misses or source.get("unmeasuredPassMiss") or not source.get("auditMissed"):
+            reason = "unmeasured_pass_miss"
+        else:
+            bound = upper95(misses, source["caught"] + misses)
+            if bound is None or bound > target:
+                reason = reason or "confirmed_pass_miss"
+    return reason
+
+
+def stop_notice(db, model, target, reason):
+    """Link to the unresolved source decision, never to a newer notice for another rule."""
+    if reason not in MODEL_STOPS:
+        return None
+    now = time.time()
+    for key, summary in db.execute("select key,body from mes.field_stops where model=?", (model,)):
+        if stop_reason([json.loads(summary)], target, now) != reason:
+            continue
+        # The decision record is the authority on corrections, including old misses that
+        # predate the stop rule and never produced a notification.
+        overdue = reason == "overdue_audit"
+        if overdue:
+            predicate = """json_extract(body,'$.fieldAssignment.stream')='audit'
+                and (json_extract(body,'$.humanVerdict') is null
+                     or id in (select check_id from mes.field_checks where agreed_at is null))
+                and (coalesce(json_extract(body,'$.fieldAssignment.auditDeadline'),
+                              json_extract(body,'$.fieldAssignment.assignedAt')+86400,0)<=?
+                     or json_extract(body,'$.fieldAssignment.assignedAt')>?)"""
+            args = [now, now + CLOCK_SLACK]
+        else:
+            predicate = """json_extract(body,'$.fieldAssignment.wouldPass')=1
+                and json_extract(body,'$.humanVerdict')='NG'
+                and (json_extract(body,'$.fieldAssignment.stream')='audit'
+                     or json_extract(body,'$.fieldAssignment.automaticPass')=1)"""
+            args = []
+        row = db.execute(f"""select body from mes.decisions where json_extract(body,'$.fieldAssignment.key')=?
+            and json_extract(body,'$.decisionSourceRun') is null and {predicate}
+            order by at,id limit 1""", (key, *args)).fetchone()
+        if row:
+            item = json.loads(row[0])
+            history = item.get("overrideHistory") or []
+            return dict(type="overdue_audit" if overdue else "field_pass_miss",
+                        gate=dict(reviewAllNormal=True, reason=reason), modelId=model,
+                        time=history[-1]["at"] if history else item.get("time"),
+                        decisionId=item["decisionId"], runId=item.get("runId"), rowId=item.get("rowId"),
+                        lineDecisionId=item["decisionId"] if item.get("source") == "api" else None)
+    return None
+
+
+def model_stop(project, model, state):
+    """A stored evaluation or rule change cannot cancel a stop from a different cohort."""
+    from . import decision_records, store
+
+    if not model or "project_dir" not in project:
+        return
+    directory = store.v2_dir(project)
+    if not (directory / decision_records.FILE).is_file():
+        return
+    with decision_records.connection(directory) as db:
+        field_reviews.ensure_current(db, project, state)
+        rows = db.execute("select body from mes.field_stops where model=?", (model,))
+        return stop_reason((json.loads(r[0]) for r in rows), state.get("missRateTarget", .05), time.time())
+
+
+def check_release(project, model, state):
+    if reason := model_stop(project, model, state):
+        from .errors import ApiV2Error
+        from .decision_reasons import MESSAGES
+        raise ApiV2Error(409, "limitation_changed", MESSAGES[reason])
+
+
+def permission(config, field, *, at=None):
+    defects = field["caught"] + field["missed"]
+    misses = field["missed"]
     bound = upper95(misses, defects)
     verified = bound is not None and bound <= config["target"]
     reason = config["baseReason"]
     if reason in (None, "miss_bound_exceeded", "independent_defect_missed"):
         reason = None if verified else "miss_bound_exceeded"
-        if (config["goodOnly"] and config["mode"] == DEFAULT_GOOD_ONLY_MODE
+        if (not config.get("dense") and config["goodOnly"] and config["mode"] == "pass_while_unverified"
                 and not field["observedPassMiss"]):
             reason = None
-    override = config.get("override") or {}
+    stop = stop_reason((field, *field.get("_otherStops", ())), config["target"], time.time() if at is None else at)
+    if stop:
+        reason = stop
+    if config.get("version") != 2 or config.get("inputsKnown") is False:
+        reason = "unverifiable_inputs"
+    reentry = reentry_facts(config, field)
+    # A fresh cohort cannot clear an earlier rule's stop. Keep its corrective action visible.
+    if reentry_pending(reentry) and not stop and reason != "unverifiable_inputs":
+        reason = REENTRY_REASON
+    if config.get("designationMismatch"):
+        reason = "model_not_designated"
+    # Older run recipes may include both kinds of approval. Never let them skip
+    # independent verification on a detection or segmentation rule.
+    override = {} if config.get("dense") else (config.get("override") or {})
     signature = dict(modelId=json.loads(config["key"])[0], threshold=config["cutoff"], reason=reason,
                      independentDefects=defects, independentMisses=misses, missRateTarget=config["target"])
     legacy_reason = config["goodOnly"] and reason == "no_independent_defect_check" and not field["observedPassMiss"]
@@ -73,10 +305,47 @@ def permission(config, field):
         signature = {k: signature[k] for k in ("modelId", "reason", "threshold")}
     authorized = (reason in ("miss_bound_exceeded", "scratch_initialization") or legacy_reason) and override.get("enabled") and all(
         override.get(k) == v for k, v in signature.items())
+    manager = None if config.get("dense") else config.get("managerException")
+    if manager and not field["observedPassMiss"] and (reason == "miss_bound_exceeded" or legacy_reason):
+        override = manager
+        authorized = True
+    if config.get("storedPassHeld") and (reason is None or authorized):
+        reason = "stored_evaluation_required"
+        authorized = False
     return dict(independentDefects=defects, independentMisses=misses, missRateUpper95=bound,
-                additionalZeroMissDefectsNeeded=None if reason in ("insufficient_localization", "scratch_initialization") else needed(misses, defects, config["target"]),
-                reason=reason, reviewAllNormal=bool(reason and not authorized), autoOkOverride=override if authorized else None,
-                verified=verified and not reason, closedAgainReason="confirmed_pass_miss" if reason and field["observedPassMiss"] else None)
+                additionalZeroMissDefectsNeeded=needed(misses, defects, config["target"]) if reason in (None, "miss_bound_exceeded") else None,
+                reason=reason, **({"reentryEvidence": reentry} if reentry else {}), reviewAllNormal=bool(reason and not authorized), autoOkOverride=override if authorized else None,
+                verified=verified and not reason, closedAgainReason="confirmed_pass_miss" if reason in MISS_STOPS else None)
+
+
+def reentry_pending(fresh):
+    return bool(fresh and (fresh["missed"] or fresh["additionalZeroMissDefectsNeeded"] or not fresh["confirmedGood"]))
+
+
+def requires_new_review(assignment):
+    """A stricter stop may be displayed, but never carry a verdict during re-entry."""
+    return (assignment["stream"] == "audit" or assignment["reason"] == REENTRY_REASON
+            or reentry_pending(assignment.get("reentryEvidence")))
+
+
+def reentry_facts(config, field):
+    at = config.get("reentryAt")
+    if at is None:
+        return None
+    fresh = field.get("reentryEvidence") or {}
+    if fresh.get("since") != at:
+        fresh = dict(since=at, caught=0, missed=0, confirmedGood=0)
+    misses, defects = fresh["missed"], fresh["missed"] + fresh["caught"]
+    return dict(fresh, missRateUpper95=upper95(misses, defects),
+                additionalZeroMissDefectsNeeded=needed(misses, defects, config["target"]))
+
+
+def authority(gate):
+    if gate["reviewAllNormal"]:
+        return "held"
+    if gate["verified"]:
+        return "verified"
+    return "manager_release" if gate["autoOkOverride"] else "unverified_pass"
 
 
 def fingerprint(data):
@@ -92,9 +361,30 @@ def assignments(db, key):
         'overrideHistory',json_extract(body,'$.overrideHistory'),
         'photoHash',json_extract(body,'$.photoHash'),
         'humanVerdict',json_extract(body,'$.humanVerdict'),
-        'decisionSourceRun',json_extract(body,'$.decisionSourceRun')) from mes.decisions
+        'decisionSourceRun',json_extract(body,'$.decisionSourceRun'),
+        'carriedDecision',json_extract(body,'$.carriedDecision'),
+        'runId',json_extract(body,'$.runId'),'rowId',json_extract(body,'$.rowId'),
+        'needsSecondCheck',c.check_id is not null and c.agreed_at is null,
+        'secondCheckedAt',c.agreed_at,'decisionId',id)
+        from mes.decisions left join mes.field_checks as c on c.check_id=id
         where json_extract(body,'$.fieldAssignment.key') is not null and json_extract(body,'$.fieldAssignment.key')=?
         order by at,id""", (key,)))
+
+
+def photo_score(result, spec):
+    if spec["task"] in ("detection", "segmentation"):
+        regions = result.get("boxes" if spec["task"] == "detection" else "regions") or []
+        return max((region["confidence"] for region in regions), default=0.)
+    return result.get("score") if result.get("score") is not None else result.get("confidence")
+
+
+def would_pass(result, spec):
+    if spec["task"] in ("detection", "segmentation"):
+        from .verdict import detection_verdict
+        regions = result.get("boxes" if spec["task"] == "detection" else "regions", [])
+        return detection_verdict(regions, spec["policy"]["reviewThreshold"]) == "OK"
+    from .inspection import held_model_good
+    return result.get("verdict") == "OK" or held_model_good(result, spec)
 
 
 def score_valid(result, spec):
@@ -109,30 +399,53 @@ def score_valid(result, spec):
     return valid_score(score) and not result.get("processingError")
 
 
-def assign(db, config, digest, group, scope, visual, excluded, would_pass):
+def _matching_bundles(db, key, digest, group, scope, visual, approximate):
+    """Keep the earliest exact match for each bundle, then the earliest visual match."""
+    matches = {}
+    # An OR over two different expressions made SQLite read all decisions for
+    # this key, even when the photo had no explicit group. Search both indexes.
+    for _, _, raw in db.execute("""select at,id,json_extract(body,'$.fieldAssignment') from mes.decisions
+        where json_extract(body,'$.fieldAssignment.key')=? and json_extract(body,'$.photoHash')=?
+        union all select at,id,json_extract(body,'$.fieldAssignment') from mes.decisions
+        where json_extract(body,'$.fieldAssignment.key')=? and json_extract(body,'$.fieldAssignment.group')=?
+        order by at,id""", (key, digest, key, group)):
+        assignment = json.loads(raw)
+        matches.setdefault(assignment["bundle"], assignment)
+    if visual and (scope == "line" or approximate):
+        candidates = db.execute("""select json_extract(body,'$.fieldAssignment.visual'),
+            json_extract(body,'$.fieldAssignment.bundle'),id from mes.decisions
+            where json_extract(body,'$.fieldAssignment.key')=? and json_extract(body,'$.fieldAssignment.scope')=?
+            and (? or json_extract(body,'$.fieldAssignment.group') is null or json_extract(body,'$.fieldAssignment.approximate')=1)
+            and (? != 'line' or at >= strftime('%Y-%m-%dT%H:%M:%S','now','-24 hours')) order by at,id""",
+            (key, scope, scope == "line" and approximate, scope))
+        fingerprint_value = int(visual, 16)
+        for candidate, bundle, ident in candidates:
+            if candidate and bundle not in matches and (fingerprint_value ^ int(candidate, 16)).bit_count() <= 4:
+                raw, = db.execute("select json_extract(body,'$.fieldAssignment') from mes.decisions where id=?",
+                                  (ident,)).fetchone()
+                matches[bundle] = json.loads(raw)
+    return matches
+
+
+def assign(db, config, digest, group, scope, visual, excluded, would_pass, *, photo_score=None, approximate=None,
+           received_at=None, rejected=False):
+    """Assign one scored photo to a review stream. ``rejected`` means the model rejected the photo by the same rule
+    the model report uses; while automatic pass is held such a photo stands as a reject (stream ``rejected``) and
+    only a random share of ``percent`` goes to a person (``sampled``)."""
     key = config["key"]
+    approximate = not group if approximate is None else approximate
     previous = None
     gate = permission(config, read(db, key))
-    ever_open = not gate["reviewAllNormal"] or bool(db.execute("""select 1 from mes.decisions
-        where json_extract(body,'$.fieldAssignment.key')=? and (json_extract(body,'$.fieldAssignment.stream')!='held'
-        or json_extract(body,'$.fieldOpenedAt') is not null)
-        limit 1""", (key,)).fetchone())
-    same = db.execute("""select json_extract(body,'$.fieldAssignment') from mes.decisions
-        where json_extract(body,'$.fieldAssignment.key')=? and
-        (json_extract(body,'$.photoHash')=? or json_extract(body,'$.fieldAssignment.group')=?)
-        order by at,id limit 1""", (key, digest, group)).fetchone()
-    if same:
-        previous = json.loads(same[0])
-    elif not group and visual:
-        candidates = db.execute("""select json_extract(body,'$.fieldAssignment.visual'),
-            json_extract(body,'$.fieldAssignment') from mes.decisions
-            where json_extract(body,'$.fieldAssignment.key')=? and json_extract(body,'$.fieldAssignment.scope')=?
-            and json_extract(body,'$.fieldAssignment.group') is null order by at,id""", (key, scope))
-        fingerprint_value = int(visual, 16)
-        for candidate, assignment in candidates:
-            if candidate and (fingerprint_value ^ int(candidate, 16)).bit_count() <= 4:
-                previous = json.loads(assignment)
-                break
+    unit = db.execute("select verifiedOpened from mes.field_units where key=?", (key,)).fetchone()
+    ever_open = not gate["reviewAllNormal"] or bool(unit and unit[0]) or bool(db.execute(
+        f"select 1 from mes.decisions where json_extract(body,'$.fieldAssignment.key')=? and {_OPENED} limit 1",
+        (key,)).fetchone())
+    matches = _matching_bundles(db, key, digest, group, scope, visual, approximate)
+    if matches:
+        # If a later photo links prior units, retain the strictest review stream. A held-period reject
+        # names the unit but sets no stream for the photos that follow it.
+        priority = {"audit": 0, "held": 1, "unsampled": 2, REJECTED_STREAM: 3}
+        previous = min(matches.values(), key=lambda item: priority[item["stream"]])
     if previous:
         bundle, seed = previous["bundle"], previous["seed"]
     else:
@@ -141,12 +454,76 @@ def assign(db, config, digest, group, scope, visual, excluded, would_pass):
     draw = hashlib.blake2b(bytes.fromhex(seed), digest_size=8).hexdigest()
     stream = "held" if not ever_open else "audit" if int(draw, 16)*100 < config["percent"]*2**64 else "unsampled"
     percent = config["percent"]
-    if previous and previous["stream"] != "held":
-        stream, percent = previous["stream"], previous["percent"]
+    inherited = previous if previous and previous["stream"] != REJECTED_STREAM else None
+    if inherited:
+        stream, percent = inherited["stream"], inherited["percent"]
+    if reentry_pending(gate.get("reentryEvidence")) and not inherited:
+        stream = "held"
+    if config.get("version") == 2:
+        register(db, key, gate["verified"])
+    assigned_at = time.time()
+    received_at = assigned_at if received_at is None else received_at
+    # Inputs already in flight at the designation boundary can finish with a
+    # human verdict. Their arrival cannot count toward the new sample.
+    if config.get("reentryAt") and received_at < config["reentryAt"]:
+        stream = "held"
+    sampled = None
+    if rejected and not would_pass and gate["reviewAllNormal"]:
+        stream, percent = REJECTED_STREAM, config["percent"]
+        if digest:
+            sampled = reject_sampled(key, digest, percent)
+        else:
+            photo_draw = hashlib.blake2b(seed.encode(), digest_size=8).hexdigest()
+            sampled = int(photo_draw, 16)*100 < percent*2**64
+    excluded |= config.get("designationMismatch", False)
+    deadline = assigned_at + 3600 * config.get("pendingHours", 24)
     return dict(key=key, config=config, bundle=bundle, group=group, scope=scope, visual=visual,
-                seed=seed, draw=draw, stream=stream, excluded=excluded, wouldPass=would_pass,
-                suspended=gate["reviewAllNormal"], automaticPass=bool(would_pass and stream == "unsampled" and not gate["reviewAllNormal"]),
-                percent=percent, newBundle=previous is None)
+                linkedBundles=sorted(matches.keys() - {bundle}), assignedAt=assigned_at, receivedAt=received_at, auditDeadline=deadline if stream == "audit" else None, approximate=approximate, photoScore=photo_score, seed=seed, draw=draw, stream=stream, excluded=excluded, wouldPass=would_pass,
+                suspended=gate["reviewAllNormal"], reason=gate["reason"], reentryEvidence=gate.get("reentryEvidence"), passAuthority=authority(gate), automaticPass=bool(would_pass and stream == "unsampled" and not gate["reviewAllNormal"]),
+                percent=percent, newBundle=previous is None, rejected=bool(rejected and not would_pass),
+                **({"sampled": sampled} if sampled is not None else {}))
+
+
+def reject_sampled(key, digest, percent):
+    """Whether a reject of this photo, made while automatic pass is held, is sampled for a person.
+
+    The draw depends only on the model's policy key and the photo's content: the same photo always draws the same
+    way (inspecting it again never re-rolls the sample), and the routing forecast counts exactly the evaluation
+    photos the inspection would sample (routing_forecast.routed_counts)."""
+    draw = hashlib.blake2b(f"reject-sample\0{key}\0{digest}".encode(), digest_size=8).hexdigest()
+    return int(draw, 16)*100 < percent*2**64
+
+
+def route(model_verdict, assignment, *, held_good=False):
+    """The verdict a scored photo takes from its stream, on top of the model's own verdict.
+
+    Returns the fields to update, or None to keep the model's verdict. Held: a pass candidate goes to a person and
+    a reject stands (a sampled one goes to a person). Open: an unsampled pass candidate passes, an audit draw goes
+    to a person. Nothing here turns a held pass candidate into a pass."""
+    stream, suspended = assignment["stream"], assignment["suspended"]
+    if stream == REJECTED_STREAM:
+        if assignment.get("sampled"):
+            return dict(verdict="REVIEW", reason="reject_sample", heldModelGood=False, sampleOf="NG")
+        if model_verdict == "NG":
+            return dict(verdict="NG", reason=None, heldModelGood=False)
+        # Any other verdict in this stream is held like a pass candidate (fail-safe).
+    if not suspended and stream == "unsampled":
+        return dict(verdict="OK", heldModelGood=False, reason=None) if held_good else None
+    reason = assignment["reason"]
+    if reason not in AUTHORITY_REASONS:
+        if stream == "audit":
+            reason = "audit_sample"
+        elif stream == "held" and not suspended and assignment.get("newBundle") is False:
+            # The project is open, but re-inspecting a held unit cannot change its draw.
+            reason = "inherited_review"
+        else:
+            reason = "pass_candidate_held" if assignment["wouldPass"] else None
+    update = dict(verdict="REVIEW", heldModelGood=bool(assignment["wouldPass"] and suspended))
+    if reason or model_verdict != "REVIEW":
+        update["reason"] = reason or "low_confidence"
+    if model_verdict == "NG":
+        update["sampleOf"] = "NG"
+    return update
 
 
 def unified_bundles(rows):
@@ -163,6 +540,9 @@ def unified_bundles(rows):
         a = row["fieldAssignment"]
         unit = a["bundle"]
         parents.setdefault(unit, unit)
+        for linked in a.get("linkedBundles", []):
+            parents.setdefault(linked, linked)
+            parents[root(unit)] = root(linked)
         for tag, value in (("hash", row["photoHash"]), ("group", a["group"])):
             if value:
                 other = aliases.setdefault((tag, value), unit)
@@ -170,37 +550,159 @@ def unified_bundles(rows):
     return {unit:root(unit) for unit in parents}
 
 
-def summarize(rows):
+def _direct(row):
+    return row.get("decisionSourceRun") is None and row.get("carriedDecision") is None
+
+
+def confirmed(row):
+    return bool(row.get("overrideHistory") and row.get("humanVerdict") and _direct(row))
+
+
+def _required_photo(a):
+    return (a["stream"] == "audit" or (a["stream"] == "held" and not a["excluded"])
+            or (a["stream"] == REJECTED_STREAM and a.get("sampled") and not a.get("withdrawn")))
+
+
+def pending_archives(project, run_ids):
+    """Archive hides ordinary work, never a required sample. Second opinions use their own queue."""
+    from . import decision_records, photo_pages, store
+
+    directory = store.v2_dir(project)
+    if not run_ids or not (directory / decision_records.FILE).is_file():
+        return set()
+    with photo_pages.connection(project) as db:
+        retired = {mid for mid, in db.execute("select id from jobs where json_extract(body,'$.deletedAt') is not null")}
+    pending = set()
+    with decision_records.connection(directory) as db:
+        for run in run_ids:
+            rows = db.execute(f"""select json_extract(body,'$.modelId'),json_extract(body,'$.fieldAssignment')
+                                  from mes.decisions where {_WAITING_REVIEW} and id>=? and id<?""",
+                              (run + "-", run + "."))
+            if any(mid not in retired and _required_photo(json.loads(raw)) for mid, raw in rows):
+                pending.add(run)
+    return pending
+
+
+def pending_run_review(db, run_id, state):
+    """Retain the originals for incomplete evidence, including earlier models in a watch.
+
+    A plain automatic reject contributes nothing until someone confirms it voluntarily.
+    It does not by itself oblige an inspector to review the run. Random samples do.
+    """
+    from . import decision_records
+
+    # The decision primary key is "<run>-<photo>". Bound the lookup to this
+    # run, including old records without the separate runId field.
+    for body, in db.execute("""select body from mes.decisions where id>=? and id<?
+            and json_extract(body,'$.fieldAssignment.key') is not null""", (run_id + "-", run_id + ".")):
+        item = json.loads(body)
+        if (item.get("trial") or not _direct(item)
+                or state.get("jobs", {}).get(item.get("modelId"), {}).get("deletedAt")):
+            continue
+        a = item["fieldAssignment"]
+        if confirmed(item):
+            if decision_records.needs_second_check(item, state):
+                return True
+        elif _required_photo(a):
+            return True
+    return False
+
+
+def _deleted_review(db, model, key, field, state):
+    """Explain an unreachable review without changing the original counts or deadlines."""
+    archives = state.get("archivedInspections", {})
+    if not archives:
+        return False
+
+    def deleted(run):
+        return bool(run and archives.get(run, {}).get("deletedAt"))
+
+    if deleted((field.get("waitingForReview") or {}).get("runId")):
+        return True
+    audits = any(s.get("pendingDeadline") is not None for s in [field, *field.get("_otherStops", [])])
+    if audits:
+        pending = db.execute("""select json_extract(body,'$.runId') from mes.decisions
+            where json_extract(body,'$.modelId')=? and json_extract(body,'$.fieldAssignment.stream')='audit'
+            and json_extract(body,'$.humanVerdict') is null
+            and json_extract(body,'$.decisionSourceRun') is null
+            and json_extract(body,'$.carriedDecision') is null""", (model,))
+        if any(deleted(run) for run, in pending):
+            return True
+    if audits or field.get("secondChecksPending"):
+        # A later change in the two-person policy may cover an older decision.
+        checks = db.execute("""select json_extract(d.body,'$.runId') from mes.field_checks c
+            join mes.decisions d on d.id=c.check_id where c.agreed_at is null
+            and json_extract(c.rule,'$[0]')=? and (c.rule=? or json_extract(d.body,'$.fieldAssignment.stream')='audit')""",
+                            (model, key))
+        return any(deleted(run) for run, in checks)
+    return False
+
+
+def _counts_as_evidence(row):
+    # A partial receipt cannot add a catch or a verified good part. Do not erase
+    # a miss already charged to this rule when repairing its favorable counts.
+    return _direct(row) or (not row.get("decisionSourceRun") and row.get("humanVerdict") == "NG"
+                            and row["fieldAssignment"]["wouldPass"])
+
+
+def summarize(rows, *, complete_good=False):
     # A carried decision repeats an earlier person's decision on identical
     # evidence. That evidence unit was counted (or excluded) with the original.
-    rows = [row for row in rows if not row.get("decisionSourceRun")]
+    # A held-period reject no person confirmed is not an observation: it neither
+    # counts nor waits. Misses are seen in full because every pass candidate is held.
+    rows = [row for row in rows if row["fieldAssignment"]["stream"] != REJECTED_STREAM or confirmed(row)]
     canonical = unified_bundles(rows)
+    rows = [row for row in rows if _counts_as_evidence(row)]
     totals = empty()
     bundles = {}
     for row in rows:
         a = row["fieldAssignment"]
         bundle = bundles.setdefault(canonical[a["bundle"]], dict(approximate=False, excluded=False, passMiss=False, streams={}))
-        bundle["approximate"] |= not a["group"]
+        bundle["approximate"] |= a.get("approximate", not a["group"])
         bundle["excluded"] |= a["excluded"]
         history = row.get("overrideHistory") or []
         if history:
-            at = history[-1]["at"]
+            at = row.get("secondCheckedAt") or history[-1]["at"]
             totals["lastChange"] = max(totals["lastChange"] or at, at)
-        truth = row.get("humanVerdict") if history and not row.get("decisionSourceRun") else None
+        truth = row.get("humanVerdict") if history else None
+        if a["config"].get("dense") and (a.get("photoScore") is None or type(a.get("wouldPass")) is not bool):
+            bundle["excluded"] = True
         miss = truth == "NG" and a["wouldPass"]
+        # Pending second opinions never supply favorable evidence. A possible miss
+        # is charged immediately and the original audit clock keeps running.
+        second = bool(row.get("needsSecondCheck"))
+        if second:
+            totals["secondChecksPending"] = totals.get("secondChecksPending", 0) + 1
+            if not miss:
+                truth = None
         bundle["passMiss"] |= miss and a["stream"] != "held" and (a["stream"] == "audit" or a["automaticPass"])
         b = bundle["streams"].setdefault(a["stream"], dict(good=False, defect=False, missed=False, pending=False))
         b["good"] |= truth == "OK"
         b["defect"] |= truth == "NG"
         b["missed"] |= miss
-        b["pending"] |= truth is None
+        b["pending"] |= truth is None or second
+        if (truth is None or second) and a["stream"] != "unsampled" and "firstPending" not in bundle:
+            bundle["firstPending"] = dict(runId=row.get("runId"), rowId=row.get("rowId"),
+                                          decisionId=row.get("decisionId"), **({"secondCheck": True} if second else {}))
+        if a["stream"] == "audit":
+            deadline = a.get("auditDeadline") or a.get("assignedAt", 0) + 86400
+            bundle["auditDeadline"] = min(bundle.get("auditDeadline", deadline), deadline)
+            bundle["auditAssigned"] = max(bundle.get("auditAssigned", 0), a.get("assignedAt", 0))
 
     # Score-ranked review can resolve obvious defects first. Count favorable
     # outcomes only through the completed arrival-order prefix. Misses take
     # effect immediately, including when an earlier review is still pending.
     pending = False
+    first_pending = None
     for bundle in bundles.values():
         totals["observedPassMiss"] |= bundle["passMiss"]
+        if bundle["passMiss"] and (bundle["excluded"] or bundle["streams"].get("unsampled", {}).get("missed")):
+            totals["unmeasuredPassMiss"] = True
+        if bundle["streams"].get("audit", {}).get("pending"):
+            first = totals["pendingDeadline"]
+            deadline = bundle["auditDeadline"]
+            totals["pendingDeadline"] = deadline if first is None else min(first, deadline)
+            totals["pendingSince"] = max(totals.get("pendingSince") or 0, bundle["auditAssigned"])
         if bundle["excluded"]:
             continue
         streams = bundle["streams"]
@@ -212,6 +714,7 @@ def summarize(rows):
             totals["unsampledDefects"] += b["defect"]
         eligible = [b for stream,b in streams.items() if stream != "unsampled"]
         pending |= any(b["pending"] for b in eligible)
+        first_pending = first_pending or bundle.get("firstPending")
         if "audit" in streams:
             b = streams["audit"]
             totals["auditBundles"] += 1
@@ -220,37 +723,152 @@ def summarize(rows):
             totals["auditCaught"] += b["defect"] and not b["missed"]
             totals["auditEligibleCaught"] += b["defect"] and not b["missed"] and not pending
             totals["auditGood"] += b["good"] and not b["defect"]
-        missed = any(b["missed"] for b in eligible)
+        missed = bool(eligible) and any(b["missed"] for b in streams.values())
         defective = any(b["defect"] for b in eligible)
         totals["missed"] += missed
-        totals["caught"] += defective and not missed and not pending
-        totals["confirmedGood"] += any(b["good"] for b in streams.values()) and not any(b["defect"] for b in streams.values())
+        if defective and not missed and "unsampled" not in streams:
+            if pending:
+                totals["waitingForReview"] = first_pending
+            else:
+                totals["caught"] += 1
+        totals["confirmedGood"] += (
+            (not complete_good or (bool(eligible) and not pending and "unsampled" not in streams))
+            and any(b["good"] for b in streams.values()) and not any(b["defect"] for b in streams.values())
+        )
     totals["auditUpper95"] = upper95(totals["auditMissed"], totals["auditEligibleCaught"] + totals["auditMissed"])
     return totals
 
 
-def refresh(db, item, previous):
+def summarize_reentry(rows, since):
+    # Apply identity links across both periods so replaying an old photo or
+    # adding a view of an old part never supplies a new independent bundle.
+    canonical = unified_bundles(rows)
+    old = {canonical[row["fieldAssignment"]["bundle"]] for row in rows
+           if row["fieldAssignment"].get("receivedAt", row["fieldAssignment"].get("assignedAt", 0)) < since}
+    fresh = [row for row in rows if canonical[row["fieldAssignment"]["bundle"]] not in old]
+    summary = summarize(fresh, complete_good=True)
+    return dict(since=since, **{k: summary[k] for k in ("caught", "missed", "confirmedGood")})
+
+
+def register(db, key, verified):
+    row = db.execute("select verifiedOpened from mes.field_units where key=?", (key,)).fetchone()
+    if row is None or (verified and not row[0]):
+        db.execute("insert into mes.field_units values(?,?) on conflict(key) do update set "
+                   "verifiedOpened=max(verifiedOpened,excluded.verifiedOpened)", (key, int(verified)))
+
+
+def persist_policy(db, config, totals):
+    at = time.time()
+    gate = permission(config, totals, at=at)
+    db.execute("insert or replace into mes.field_policy values(?,?,?,?)",
+               (config["key"], json.dumps(config), at, json.dumps(gate)))
+    register(db, config["key"], gate["verified"])
+    return gate
+
+
+def change_target(project, state):
+    from . import decision_records, store
+    directory = store.v2_dir(project)
+    if not (directory / decision_records.FILE).is_file():
+        return []
+    with decision_records.connection(directory) as db:
+        db.execute("begin immediate")
+        sync_reviews(db, state)
+        for key, saved in db.execute("select key,config from mes.field_policy").fetchall():
+            persist_policy(db, current_controls(json.loads(saved), state), read(db, key))
+        return [row[0] for row in db.execute("""select id from mes.decisions
+            where json_extract(body,'$.fieldAssignment.automaticPass')=1 order by at,id""")]
+
+
+def _recount(db, key, since):
+    rows = list(assignments(db, key))
+    totals = summarize(rows)
+    if since:
+        totals["reentryEvidence"] = summarize_reentry(rows, since)
+    return totals
+
+
+def _pending_only(db, item, previous, since):
+    # summarize() drops unconfirmed held-period rejects before linking bundles.
+    # In a re-entry period even such a link can invalidate a fresh observation.
+    if previous or since:
+        return False
     a = item["fieldAssignment"]
+    if a["stream"] == REJECTED_STREAM:
+        return not confirmed(item)
+    # With only ordinary unreviewed held inputs there are no confirmations,
+    # exclusions, deadlines or stops to merge. Only approximateUnits can change.
+    return a["stream"] == "held" and not db.execute(
+        f"select 1 from mes.decisions where json_extract(body,'$.fieldAssignment.key')=? and {_REQUIRES_REPLAY} limit 1",
+        (a["key"],)).fetchone()
+
+
+def recount_withdrawals(db, affected):
+    """One recount per changed rule, without emitting an operator or line event.
+
+    Rebuild every changed summary before evaluating cross-rule stops. A withdrawal
+    can remove a favorable confirmation or make a previous miss unmeasurable.
+    """
+    models = set()
+    for key, fallback in affected.items():
+        models.add(json.loads(key)[0])
+        config = db.execute("select config from mes.field_policy where key=?", (key,)).fetchone()
+        since = (json.loads(config[0]) if config else fallback).get("reentryAt")
+        totals = _recount(db, key, since)
+        db.execute("insert or replace into mes.field_summary values(?,?)", (key, json.dumps(totals)))
+    for model in models:
+        policies = db.execute("""select key,config from mes.field_policy
+                                 where json_extract(key,'$[0]')=?""", (model,)).fetchall()
+        for key, raw in policies:
+            persist_policy(db, json.loads(raw), read(db, key))
+
+
+def refresh(db, item, previous, *, reviewed_at=None):
+    a = item["fieldAssignment"]
+    from .calibration import refresh_safety
+    refresh_safety(db, item)
     before = read(db, a["key"])
+    # Derived stops never belong to this rule's persisted counts.
+    others = before.pop("_otherStops", [])
+    config = item.get("fieldReviewPolicy") or a["config"]
+    since = config.get("reentryAt")
     # An unconfirmed new bundle at the tail cannot change the completed prefix.
     # Most production inputs after opening never receive a human revision.
-    append = (not previous and a["newBundle"] and not item.get("overrideHistory") and not item.get("decisionSourceRun")
+    append = (not previous and a["newBundle"] and not item.get("overrideHistory") and _direct(item)
               and not db.execute("select 1 from mes.decisions where (at,id)>(?,?) limit 1",
                                  (item["time"], item["decisionId"])).fetchone())
-    if append:
+    if ((append and (not since or (before.get("reentryEvidence") or {}).get("since") == since))
+            or _pending_only(db, item, previous, since)):
         totals = dict(before)
-        if not a["excluded"]:
-            totals["approximateUnits"] |= not a["group"]
+        if a["stream"] == "audit":
+            first = totals.get("pendingDeadline")
+            deadline = a.get("auditDeadline") or a.get("assignedAt", 0) + 86400
+            totals["pendingDeadline"] = deadline if first is None else min(first, deadline)
+            totals["pendingSince"] = max(totals.get("pendingSince") or 0, a.get("assignedAt", 0))
+        if not a["excluded"] and a["stream"] != REJECTED_STREAM:
+            totals["approximateUnits"] |= a.get("approximate", not a["group"])
             totals["auditBundles"] += a["stream"] == "audit"
             totals["auditPending"] += a["stream"] == "audit"
     else:
-        totals = summarize(assignments(db, a["key"]))
+        totals = _recount(db, a["key"], since)
     db.execute("insert or replace into mes.field_summary values(?,?)", (a["key"], json.dumps(totals)))
+    if others:
+        totals["_otherStops"] = before["_otherStops"] = others
     new_miss = (item.get("humanVerdict") == "NG" and previous.get("humanVerdict") != "NG" and a["wouldPass"]
                 and not item.get("decisionSourceRun"))
-    config = item.get("fieldReviewPolicy") or a["config"]
-    now = permission(config, totals)
+    now = persist_policy(db, config, totals) if config.get("version") == 2 else permission(config, totals)
     prior = permission(config, before)
+    # Recompute the cached policy of related rules when their cross-rule hold changes.
+    # Decisions always consult the live stop view, including as deadlines expire.
+    deadline = "pendingDeadline"
+    if (before.get(deadline) != totals.get(deadline) or before.get("pendingSince") != totals.get("pendingSince")
+            or before.get("observedPassMiss")
+            or totals.get("observedPassMiss")):
+        model = json.loads(a["key"])[0]
+        policies = db.execute("""select key,config from mes.field_policy
+            where key!=? and json_extract(key,'$[0]')=?""", (a["key"], model)).fetchall()
+        for key, raw in policies:
+            persist_policy(db, json.loads(raw), read(db, key))
     opened = not now["reviewAllNormal"] and prior["reviewAllNormal"]
     if opened and not item.get("fieldOpenedAt"):
         at = totals["lastChange"] or item["time"]
@@ -261,8 +879,8 @@ def refresh(db, item, previous):
     if closed or (new_miss and (a["stream"] == "audit" or (a["config"]["goodOnly"] and a["automaticPass"]))):
         kinds.append("field_pass_miss" if new_miss else "field_gate_closed")
     if kinds:
-        at = item["overrideHistory"][-1]["at"] if item.get("overrideHistory") else item["time"]
-        unverified = (config["goodOnly"] and config["mode"] == DEFAULT_GOOD_ONLY_MODE
+        at = reviewed_at or (item["overrideHistory"][-1]["at"] if item.get("overrideHistory") else item["time"])
+        unverified = (config["goodOnly"] and config["mode"] == "pass_while_unverified"
                       and not prior["verified"] and not prior["reviewAllNormal"] and not prior["reason"])
         first_miss = ("field_pass_miss" in kinds and unverified and not before["observedPassMiss"]
                       and not db.execute("select 1 from mes.field_notices where key=? "
@@ -287,16 +905,30 @@ def apply(project, model_id, state, facts):
     if not config or "project_dir" not in project:
         return facts
     directory = store.v2_dir(project)
-    field = empty()
-    if (directory / decision_records.FILE).is_file():
-        with decision_records.connection(directory) as db:
-            field = read(db, config["key"])
-            notice = db.execute("select body from mes.field_notices where key=? order by id desc limit 1",
-                                (config["key"],)).fetchone()
-    else:
-        notice = None
-    gate = permission(config, field)
-    if gate["reviewAllNormal"] and notice:
+    # Frozen run recipes pin the scorer and cutoff. Authority is always current.
+    if (directory / "catalog.sqlite").is_file():
+        state = store.metadata(project)[0]
+        config = current_controls(config, state)
+    config["inputsKnown"] = excluded_inputs(project, model_id)[2]
+    with decision_records.connection(directory) as db:
+        field_reviews.ensure_current(db, project, state)
+        field = read(db, config["key"])
+        if "waitingForReview" not in field:
+            waiting = summarize(assignments(db, config["key"]))["waitingForReview"]
+            field["waitingForReview"] = waiting
+            db.execute("""update mes.field_summary set body=json_set(body,'$.waitingForReview',json(?))
+                          where key=? and json_type(body,'$.waitingForReview') is null""",
+                       (json.dumps(waiting), config["key"]))
+        gate = permission(config, field)
+        if _deleted_review(db, model_id, config["key"], field, state):
+            field["deletedReview"] = True
+        field.pop("_otherStops", None)
+        register(db, config["key"], gate["verified"])
+        registered, opened = db.execute("select count(*),coalesce(sum(verifiedOpened),0) from mes.field_units").fetchone()
+        notice = db.execute("select body from mes.field_notices where key=? order by id desc limit 1",
+                            (config["key"],)).fetchone()
+    gate.update(registeredUnits=registered, verifiedOpenedUnits=opened)
+    if gate["reviewAllNormal"] and notice and gate["reason"] not in (*MODEL_STOPS, "unverifiable_inputs"):
         kind = json.loads(notice[0])["type"]
         if kind != "field_gate_opened":
             gate["closedAgainReason"] = kind
@@ -305,28 +937,79 @@ def apply(project, model_id, state, facts):
 
 def excluded_inputs(project, model_id):
     from . import model_manifests
-    photos = model_manifests.model_state(project, model_id)["photos"]
-    # All frozen splits are excluded, including independent validation already counted above.
+    from .errors import ApiV2Error
+    try:
+        frozen = model_manifests.model_state(project, model_id)
+        photos = frozen["photos"]
+    except ApiV2Error as exc:
+        if exc.status != 404:
+            return set(), set(), False
+        frozen = {}
+        photos = {}
+    except (OSError, ValueError):
+        return set(), set(), False
+    # All frozen splits are excluded from prospective field evidence.
     inputs = list(photos.values())
     if not inputs and project.get("task") == "anomaly":
         recipe = Path(project["models_dir"]) / model_id / "patchcore-input.json"
         if recipe.is_file() and not recipe.is_symlink():
-            saved = json.loads(recipe.read_text(encoding="utf-8"))
-            rows = saved.get("rows") or []
-            inputs = [r for r in rows if isinstance(r, dict)]
-            paths = [Path(name) for name in saved.get("paths", [])]
-            # Older anomaly recipes reference the content-addressed photos.json
-            # frozen before training. Verify the directory digest and train set.
-            family = Path(project["project_dir"]).resolve() / "v2" / "family-inputs"
-            if not inputs and paths and all(p.is_relative_to(family) for p in paths):
-                snapshot = family / paths[0].relative_to(family).parts[0]
-                manifest = snapshot / "photos.json"
-                if not snapshot.is_symlink() and manifest.is_file() and not manifest.is_symlink():
-                    payload = manifest.read_bytes()
-                    if snapshot.name == "anomaly-v2-" + hashlib.sha256(payload).hexdigest():
-                        frozen = json.loads(payload)
-                        train = {snapshot / r["file"] for r in frozen if r["split"] == "train" and r["label"] == "good"}
-                        if train == set(paths):
-                            inputs = frozen
+            try:
+                saved = json.loads(recipe.read_text(encoding="utf-8"))
+                paths = [Path(name) for name in saved.get("paths", [])]
+                # Older anomaly recipes reference the content-addressed photos.json
+                # frozen before training. Verify the directory digest and train set.
+                family = Path(project["project_dir"]).resolve() / "v2" / "family-inputs"
+                if paths and all(p.is_relative_to(family) and len(p.relative_to(family).parts) >= 2 for p in paths):
+                    snapshot = family / paths[0].relative_to(family).parts[0]
+                    manifest = snapshot / "photos.json"
+                    if not snapshot.is_symlink() and manifest.is_file() and not manifest.is_symlink():
+                        payload = manifest.read_bytes()
+                        if snapshot.name == "anomaly-v2-" + hashlib.sha256(payload).hexdigest():
+                            frozen_rows = json.loads(payload)
+                            train = {snapshot / r["file"] for r in frozen_rows if r["split"] == "train" and r["label"] == "good"}
+                            if train == set(paths):
+                                inputs = frozen_rows
+            except (OSError, ValueError, KeyError, TypeError):
+                return set(), set(), False
     groups = {p[k] for p in inputs for k in ("partId", "groupKey") if p.get(k)}
-    return {p["sha256"] for p in inputs if p.get("sha256")}, groups, bool(inputs) and all(p.get("sha256") for p in inputs)
+    hashes = {p["sha256"] for p in inputs if p.get("sha256")}
+    for reuse in frozen.get("priorFieldEvidence", []):
+        hashes.update(reuse["hashes"])
+        groups.update(reuse["groups"])
+    known = bool(inputs) and all(re.fullmatch(r"[a-f0-9]{64}", p.get("sha256") or "") for p in inputs)
+    inherited = frozen.get("inheritedInputs")
+    if inherited:
+        known = known and inherited["known"]
+        hashes.update(inherited.get("hashes", []))
+        groups.update(inherited.get("groups", []))
+    return hashes, groups, known
+
+
+def prior_field_inputs(project, photos):
+    """Freeze all known aliases of a previously confirmed bundle reused by training."""
+    from . import decision_records, store
+    directory = store.v2_dir(project)
+    if not (directory / decision_records.FILE).is_file():
+        return []
+    hashes = {p["sha256"] for p in photos}
+    groups = {p[k] for p in photos for k in ("partId", "groupKey") if p.get(k)}
+    reused = []
+    with decision_records.connection(directory) as db:
+        for key, in db.execute("""select distinct json_extract(body,'$.fieldAssignment.key') as key
+                                  from mes.decisions where key is not null order by key"""):
+            rows = list(assignments(db, key))
+            units = unified_bundles(rows)
+            by_unit = {}
+            for row in rows:
+                a = row["fieldAssignment"]
+                members = by_unit.setdefault(units[a["bundle"]], [])
+                members.append(row)
+            for unit, members in by_unit.items():
+                if not any(r["humanVerdict"] and r["overrideHistory"] and not r["decisionSourceRun"]
+                           and not r["fieldAssignment"]["excluded"] for r in members):
+                    continue
+                digests = {r["photoHash"] for r in members if r["photoHash"]}
+                ids = {r["fieldAssignment"]["group"] for r in members if r["fieldAssignment"]["group"]}
+                if digests & hashes or ids & groups:
+                    reused.append(dict(key=key, bundle=unit, hashes=sorted(digests), groups=sorted(ids)))
+    return reused

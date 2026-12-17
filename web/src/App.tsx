@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Link,
   Navigate,
@@ -9,22 +9,31 @@ import {
   useNavigate,
 } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { useProject, type Step } from './api';
+import { ToastProvider } from './components/Toast';
+import { useCanAdminister, useProject } from './api';
+import { useNarrow } from './useNarrow';
+import { admin as adminMessages } from './messages.admin';
 import { BrandMark, ThemeIcon } from './components/icons';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { JourneyHeader } from './components/JourneyHeader';
+import { JourneyHeader, type JourneyStep } from './components/JourneyHeader';
+import { TrainingLinkContext, type TrainingLink } from './components/NextTrainingButton';
 import { PageHeading } from './components/PageHeading';
 import { DataScreen } from './screens/data/DataScreen';
 import { ResultScreen } from './screens/result/ResultScreen';
+import { OperationScreen } from './screens/operation/OperationScreen';
 import { StartScreen } from './screens/StartScreen';
 import { TrainScreen } from './screens/TrainScreen';
 import { AdvancedScreen } from './screens/train/AdvancedScreen';
 import { EnhancementRoute } from './screens/enhancement/EnhancementRoute';
 import { app as M, common } from './messages';
 import { ProjectRoute } from './screens/access/ProjectRoute';
+import { LabelQualityScreen } from './screens/access/LabelQuality';
 import { ProjectSettings } from './screens/access/ProjectSettings';
+import { RegionSetup } from './screens/data/RegionSetup';
 import { AdminScreen } from './screens/admin/AdminScreen';
-import { TeamSession, AccountHeader, useAccount } from './screens/TeamSession';
+import { TeamSession, AccountHeader, AccountNotices, useAccount } from './screens/TeamSession';
+import { AccountPasswordScreen } from './screens/AccountPage';
+import { projectHeader as PH } from './messages.team';
 import {
   AssistantDock,
   AssistantToggle,
@@ -32,12 +41,17 @@ import {
   type Attention,
 } from './assistant/AssistantDock';
 import { useMaybeAssistant } from './assistant/context';
+import { storageWarning } from './api/storageWarning';
 import { useTheme } from './theme';
+import { HelpButton } from './screens/help/HelpButton';
+import { ShortcutButton } from './components/ShortcutSheet';
+import { HelpScreen } from './screens/help/HelpScreen';
+import { FirstGuide } from './screens/help/FirstGuide';
 import { usePageTitle } from './usePageTitle';
 
-function stepFromPath(pathname: string): Step {
-  const m = /^\/p\/[^/]+\/(data|train|result)/.exec(pathname);
-  return (m?.[1] as Step | undefined) ?? 'start';
+function stepFromPath(pathname: string): JourneyStep {
+  const m = /^\/p\/[^/]+\/(data|train|result|operate)/.exec(pathname);
+  return (m?.[1] as JourneyStep | undefined) ?? 'start';
 }
 
 function Shell() {
@@ -47,26 +61,55 @@ function Shell() {
   const assistant = useMaybeAssistant();
   const user = useAccount();
   const isAdmin = user ? !!user.administrator : (assistant?.demoAdministrator ?? false);
+  // 로그인 없는 설치에서는 계정 메뉴가 없으므로 관리 화면(서버 폴더·GPU·저장 공간)으로 가는 길을 머리글에 둔다.
+  const localAdmin = useCanAdminister() && !user;
   const dock = useDockOpen();
+  const compactHeader = useNarrow(900);
   const [attention, setAttention] = useState<Attention>('none');
   const onAttention = useCallback((a: Attention) => setAttention(a), []);
   const match = useMatch('/p/:projectId/*');
   const projectId = match?.params.projectId;
-  const project = useProject(projectId).data;
+  const { data: project, isError: projectUnavailable } = useProject(projectId);
   const current = stepFromPath(pathname);
+  const [trainingLink, shareTrainingLink] = useState<TrainingLink>(null);
+  const currentTrainingLink = current === 'data' ? trainingLink : null;
   const running = project?.status === 'training';
   // 프로젝트 설정·관리·사용자·도우미 설정은 네 단계 밖의 화면이다. 여정 막대를 그리지 않는다.
   // 고급 학습의 /train/advanced/settings는 학습 단계 안이므로 막대를 그린다.
+  const projectSettings = /^\/p\/[^/]+\/(?:settings(?:\/region)?|label-quality)\/?$/.test(pathname);
   const outsideJourney =
-    /^\/p\/[^/]+\/settings$/.test(pathname) || /^\/(admin|users|assistant)(\/|$)/.test(pathname);
-  // 도우미는 회사 키가 연결되었을 때만 머리글에 둔다. 연결 전에는 관리의 도우미 설정에서 연결한다.
+    projectSettings || /^\/(admin|users|assistant|account|help)(\/|$)/.test(pathname);
+  // 처음에는 공급자를 연결한 뒤에만 도우미를 연다. 연결 전에는 관리의 도우미 설정에서 연결한다.
   const assistantStatus = useQuery({
     queryKey: ['assistant', 'status'],
     queryFn: () => (assistant as NonNullable<typeof assistant>).status(),
     enabled: assistant !== null,
+    refetchInterval: (query) => (storageWarning(query.state.error) ? 10_000 : false),
     staleTime: 60_000,
   });
-  const assistantOn = assistant !== null && assistantStatus.data?.configured === true;
+  // 재조회에서 연결이 사라져도 작성 중인 요청이나 실행 중인 작업의 멈춤 단추는 남긴다.
+  const [keepAssistant, setKeepAssistant] = useState(false);
+  const assistantOn =
+    assistant !== null && (assistantStatus.data?.configured === true || keepAssistant);
+  useEffect(() => {
+    setKeepAssistant(assistantOn && (dock.open || attention !== 'none'));
+  }, [assistantOn, dock.open, attention]);
+
+  // 붙어 있는 머리글의 높이를 CSS 변수로 둔다: 그 아래에 붙는 막대(운영의 묶음 줄)가 머리글에 가려지지 않게 한다.
+  const header = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = header.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const set = () =>
+      document.documentElement.style.setProperty(
+        '--top-h',
+        `${el.getBoundingClientRect().height}px`,
+      );
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // 칸 밖에 파일을 떨어뜨려도 브라우저가 그 파일을 열어 버리지 않게 한다.
   useEffect(() => {
@@ -79,42 +122,105 @@ function Shell() {
     };
   }, []);
 
-  const reached = new Set<Step>(['start', ...(project?.reached ?? [])]);
+  const reached = new Set<JourneyStep>(['start', ...(project?.reached ?? [])]);
+  if (currentTrainingLink === 'blocked') reached.delete('train');
+  else if (currentTrainingLink) reached.add('train');
   if (project?.access && !project.access.actions.includes('operate')) reached.delete('train');
-  const go = (step: Step) => navigate(step === 'start' ? '/' : `/p/${projectId}/${step}`);
+  // 운영은 결과 확인까지 온 프로젝트에서 열린다. 운영 모델이 없으면 운영 현황이 다음 할 일을 알린다.
+  const noOperate = project?.task === 'enhancement';
+  if (reached.has('result') && !noOperate) reached.add('operate');
+  const go = (step: JourneyStep) => {
+    if (step === 'train' && currentTrainingLink) {
+      if (currentTrainingLink !== 'blocked') currentTrainingLink.click();
+      return;
+    }
+    navigate(step === 'start' ? '/' : `/p/${projectId}/${step}`);
+  };
+  // 프로젝트 설정의 입구: 담당자·관리자(단일 사용자 설치 포함)에게 프로젝트 머리글에 늘 보인다.
+  const settingsPath = projectId ? `/p/${projectId}/settings` : '';
+  const canManage =
+    !!project &&
+    project.id === projectId &&
+    (!project.access || project.access.actions.includes('manage'));
+  const onSettings = !!settingsPath && projectSettings;
   const label = M.themeLabel[mode];
+  const shownName = project?.id === projectId ? (project?.name ?? '') : '';
 
   return (
     <>
       <a className="sr" href="#main">
         {M.skipToMain}
       </a>
-      <header className="top">
+      <header className="top" ref={header}>
         <div className="top-in">
-          <Link className="brand" to="/" aria-label={M.brandLink}>
-            <BrandMark />
-            <span>{M.brandName}</span>
-            <span className="proj">{current === 'start' ? '' : (project?.name ?? '')}</span>
-          </Link>
-          {!projectId || outsideJourney ? (
-            <span />
-          ) : (
+          {/* 설정 입구는 프로젝트 이름 옆에 둔다. 도구 칸을 넓히지 않아 진행 단계가 가운데에 남는다. */}
+          <div className="top-left">
+            {/* 줄여 보이는 프로젝트 이름은 포인터를 올리거나 키보드로 초점을 옮기면 전체가 보이고, 링크 이름에도 들어 있다. */}
+            <Link
+              className="brand"
+              to="/"
+              aria-label={shownName ? M.brandLinkProject(shownName) : M.brandLink}
+            >
+              <BrandMark />
+              <span className="brand-name">{M.brandName}</span>
+              <span className="proj">{shownName}</span>
+              {shownName && (
+                <span className="proj-full" aria-hidden="true">
+                  {shownName}
+                </span>
+              )}
+            </Link>
+            {canManage && (
+              <Link
+                className={`btn project-settings-link${onSettings ? ' is-current' : ''}`}
+                to={settingsPath}
+                aria-label={PH.settingsAria(project.name)}
+                aria-current={onSettings ? 'page' : undefined}
+                title={PH.settingsAria(project.name)}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+                </svg>
+              </Link>
+            )}
+          </div>
+          {projectId && !outsideJourney && (
             <JourneyHeader
               current={current}
+              insideOperation={current === 'operate' && pathname !== `/p/${projectId}/operate`}
               reached={reached}
               trainingRunning={running}
               hasProject={projectId !== undefined}
+              noOperate={noOperate}
               onNavigate={go}
             />
           )}
           <div className="top-tools">
+            <ShortcutButton />
+            <HelpButton project={project} projectUnavailable={projectUnavailable} />
             {assistantOn && (
               <AssistantToggle
                 open={dock.open}
                 onToggle={() => dock.setOpen(!dock.open)}
                 attention={attention}
-                compact={projectId === undefined}
+                compact={projectId === undefined || compactHeader}
               />
+            )}
+            {localAdmin && (
+              <Link className="btn sm" to="/admin">
+                {adminMessages.link}
+              </Link>
             )}
             <button
               type="button"
@@ -128,13 +234,19 @@ function Shell() {
             <AccountHeader />
           </div>
         </div>
+        <AccountNotices />
       </header>
       <div className={`shell${assistantOn && dock.open ? ' dock-open' : ''}`}>
         <main id="main">
+          <FirstGuide />
           <ErrorBoundary key={pathname}>
             <Routes>
+              <Route path="/help/:page?" element={<HelpScreen />} />
               <Route path="/p/:projectId/settings" element={<ProjectSettings />} />
+              <Route path="/p/:projectId/label-quality" element={<LabelQualityScreen />} />
+              <Route path="/p/:projectId/settings/region" element={<RegionSetup />} />
               <Route path="/admin/*" element={<AdminScreen />} />
+              <Route path="/account/password" element={<AccountPasswordScreen />} />
               <Route path="/users" element={<Navigate to="/admin/users" replace />} />
               <Route
                 path="/assistant/settings"
@@ -145,7 +257,9 @@ function Shell() {
                 path="/p/:projectId/data"
                 element={
                   <ProjectRoute>
-                    <DataScreen />
+                    <TrainingLinkContext.Provider value={shareTrainingLink}>
+                      <DataScreen />
+                    </TrainingLinkContext.Provider>
                   </ProjectRoute>
                 }
               />
@@ -178,6 +292,14 @@ function Shell() {
                 element={
                   <ProjectRoute>
                     <ResultScreen />
+                  </ProjectRoute>
+                }
+              />
+              <Route
+                path="/p/:projectId/operate/*"
+                element={
+                  <ProjectRoute>
+                    <OperationScreen />
                   </ProjectRoute>
                 }
               />
@@ -217,11 +339,15 @@ function NotFound() {
 }
 
 export function App() {
-  return import.meta.env.VITE_TEAM_AUTH === '1' ? (
-    <TeamSession>
+  // 로그인이 끝나면 알림과 되돌리기도 작업 화면과 함께 닫는다.
+  const workspace = (
+    <ToastProvider>
       <Shell />
-    </TeamSession>
+    </ToastProvider>
+  );
+  return import.meta.env.VITE_TEAM_AUTH === '1' ? (
+    <TeamSession>{workspace}</TeamSession>
   ) : (
-    <Shell />
+    workspace
   );
 }

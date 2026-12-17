@@ -13,12 +13,36 @@ from uuid import uuid4
 import httpx
 from fastapi import HTTPException
 
+from backend.api.v2 import line_keys, project_removal
+from backend.api.v2.access import ACTION_DENIAL, CREATE_DENIAL, CREATING_ROUTES, PATCH_MANAGED_FIELDS
 from backend.api.v2.decision_reasons import MESSAGES
+from backend.api.v2.errors import ApiV2Error, storage_full
+from backend.api.v2.store import clean_label
 
 from .catalogue import catalogue
+from .photo_edits import (
+    DELETION_UNAVAILABLE, REVISION_ERRORS, RevisionError, checked_labels, deletion_body, import_counts,
+)
+from .replies import INVALID, UNCONFIRMED, InvalidReply, UnconfirmedAction, reply_for_display, require_text
+from .local_provider import LocalProvider, LocalProviderError
 from .provider import BudgetExceeded, MODELS, OpenAIProvider
 from .route_policy import APPROVAL_FIELDS
+from .usage import snapshot as usage_snapshot
+from . import (
+    collection_pages, decision_preview, job_preview, operation_preview, photo_edits, project_deletion,
+    settings_preview, trend_summary,
+)
+from .label_preview import (
+    LABEL_FOLDER_UNAVAILABLE, STALE_LABEL_PREVIEW, check_label_folder, label_folder_title,
+    label_result, label_target, validated_options,
+)
 from .tool_help import AREAS, HELP, PROVIDER_NAMES, ROUTE_NAMES, TOOL_AREA, provider_schema
+
+NORMAL_LABEL_MISSING = "정상 이름표를 찾을 수 없습니다. 사진과 이름표에서 등록된 이름표를 확인한 뒤 다시 요청하십시오."
+DESTINATION_CHANGED = "도우미 연결이 바뀌었습니다. 처리한 단계와 요청을 보낼 곳을 확인한 뒤 다시 요청하십시오."
+SETTING_UNAVAILABLE = "현재 프로젝트에서 확인할 수 없는 설정입니다. 프로젝트와 변경할 항목을 확인하십시오."
+STORAGE_WARNING = "서버의 저장 공간이 부족합니다. 관리자에게 공간 확보를 요청하십시오. 이미 접수된 작업은 작업 화면에서 확인하십시오."
+
 
 TITLES = dict(
     reindex_photos="사진 전체 재색인",
@@ -29,8 +53,13 @@ TITLES = dict(
     training_catalogue="학습 모델·설정 보기",
     compare_models="같은 사진으로 모델 비교",
     search_models="예산 내 후보 학습·검증",
-    activate_model="사용할 모델 선택",
+    activate_model="운영 모델 지정",
+    designations="운영 모델 지정 이력",
+    designation_preview="운영 모델 지정 전 확인",
+    acceleration_status="검사 실행 가속 상태", acceleration_check="가속 실행 동등성 확인 결과",
     training_estimate="예상 학습 시간",
+    training_history="프로젝트의 학습 기록",
+    training_curves="학습 곡선(회차별 손실·검증 점수)", model_timing="모델의 한 장 처리 시간", measure_model_timing="모델 처리 시간 측정",
     candidate_training_estimate="후보 설정의 예상 학습 시간",
     training_preflight="학습 전 메모리 확인",
     describe_model="모델 이름과 메모 변경",
@@ -44,18 +73,18 @@ TITLES = dict(
     patch_project="프로젝트 설정 변경",
     delete_project="프로젝트 삭제",
     import_photos="사진 가져오기",
-    import_labels="이름표 파일 미리보기 및 가져오기",
+    import_labels="이름표 파일 미리보기",
     import_labels_folder="등록 폴더에서 이름표 미리보기 및 가져오기",
     export_labels="프로젝트 이름표 내려받기",
     delete_model="모델 파일 삭제",
     project_disk_usage="프로젝트 디스크 사용량",
     server_disk_usage="서버 디스크 사용량",
-    archive_inspection="검사 작업 보관",
+    archive_inspection="검사 보관",
     inspection_archive_status="검사 보관 상태",
-    delete_inspection="보관 검사 삭제",
+    delete_inspection="보관한 검사 삭제",
     artifact_audit="산출물 변경 기록 확인",
-    retention_settings="모델 보관 설정 확인",
-    set_retention="모델 자동 보관 설정 변경",
+    retention_settings="모델 자동 정리 설정 확인",
+    set_retention="모델 자동 정리 설정 변경",
     list_photos="사진·이름표 확인",
     photo_thumbnail="미리보기",
     patch_photo="사진 이름표 변경",
@@ -66,9 +95,9 @@ TITLES = dict(
     delete_label="이름표 삭제",
     start_training="모델 학습",
     get_job="작업 상태 확인",
-    cancel_job="작업 취소",
-    start_watch="폴더 감시 시작", watch_control="폴더 감시 일시 정지·재개",
-    revoke_inference_key="생산 라인 API 키 회수", decisions="생산 판정 기록 조회",
+    cancel_job="작업 중지",
+    start_watch="실시간 검사 시작", watch_control="실시간 검사 일시 정지·다시 시작",
+    revoke_inference_key="생산 라인 API 키 회수", decisions="생산 판정 기록 조회", decision_summary="하루 판정 집계 조회",
     inspection_folders="등록 폴더 확인", inspect_uploaded="첨부 사진 검사",
     inspect_folder="등록 폴더 검사", list_inspections="검사 목록 확인",
     inspection_status="검사 진행 확인", cancel_inspection="검사 중지",
@@ -78,8 +107,13 @@ TITLES = dict(
     review_inspection="재검 사진 판정 확정", inspection_csv="검사표 내려받기",
     copy_inspection="판정별 폴더에 사진 복사", download_model_package="모델 패키지 내려받기",
     model_results="검사 결과 확인",
+    evaluation_charts="점수 분포와 판정 기준 미리 보기",
+    routing_forecast="사람이 확인할 양",
+    calibration_preview="첫날 기준 맞춤 확인",
+    reject_safety="자동 불합격 중지 확인",
     model_photo="학습 당시 사진 보기",
     model_evaluations="추가 평가 이력 확인",
+    missed_evaluation_photos="다시 평가한 사진의 놓친 불량과 오분류 확인",
     reevaluate="현재 이름표로 다시 평가",
     create_model_report="모델 결과 보고서 생성",
     create_inspection_report="현장 검사 보고서 생성",
@@ -103,11 +137,15 @@ TITLES = dict(
     paired_training="사진 쌍 복원 학습",
     audit_enhancement="동결 검증·시험 사진의 보정 전후 판정 비교",
     home_summary="시작 화면 요약",
+    operations_status="운영 입력과 모델 상태 확인",
     photo_counts="사진과 이름표 수 확인",
     get_gpu_settings="GPU 허용 범위와 동시 작업 수 확인",
     server_queue="서버 작업 대기열",
     list_inference_keys="생산 라인 키 목록",
     webhook_state="결정 통보 상태",
+    alert_mail_state="메일 알림 상태",
+    inspection_region="검사 영역과 운영 모델의 영역 평가 상태",
+    alert_mail_failures="메일 알림 전송 실패 목록",
     list_registered_folders="서버에 등록된 폴더",
     create_reader="형식 규칙을 갖춘 문자 읽기 모델 생성",
     propose="문자 읽기 영역 제안",
@@ -133,28 +171,51 @@ TITLES = dict(
     assign_role="프로젝트 역할 변경",
     configure="결정 통보 주소 변경",
     drift_report="현장 데이터 변화 확인",
-    drift_thresholds="현장 변화 경보 기준 변경",
+    operation_trends="운영 추이 확인", search_decisions="부품 번호·사진 이름으로 결정 기록 검색",
+    drift_thresholds="변화 감지 허용 범위 변경",
     send_candidate="현장 사진을 학습 후보로 보내기",
     field_summary="현장 학습 후보 요약",
     freeze_holdout="현장 검증 사진 고정",
     compare_field="고정 현장 사진에서 모델 비교",
     review_queue="내 검토 대기열 확인",
-    get_field_settings="현장 표본과 미검증 합격 설정 조회",
-    field_settings="현장 표본과 미검증 합격 설정 변경",
+    get_field_settings="표본 확인과 양품만으로 학습한 모델의 시작 설정 보기",
+    field_settings="표본 확인과 양품만으로 학습한 모델의 시작 설정 변경",
     confirm_line="라인 검사 판정 확정 또는 되돌림",
     get_review_settings="두 사람 확인 비율 보기",
-    review_settings="교차 검토 비율 변경",
+    review_settings="두 사람 확인 비율 변경",
     flag_expert="전문가 검토 요청",
     disagreements="교차 검토 불일치 조회",
     review_action="검토 대기열 항목 처리",
     result_heatmap="모델 판정 근거 이미지 확인",
     label_queue="라벨링 우선순위 조회",
+    photo_search="조건으로 사진 찾기",
+    photo_facets="태그·촬영 정보별 사진 수",
+    photo_selection_summary="고른 사진의 태그와 촬영 정보 확인",
+    apply_photo_info="사진 태그·촬영 정보 지정",
+    list_snapshots="스냅샷 목록",
+    create_snapshot="스냅샷 만들기",
+    snapshot_detail="스냅샷과 지금 비교",
+    delete_snapshot="스냅샷 지우기",
+    export_snapshot="스냅샷 사진 목록 내려받기",
+    assignable_people="사진을 맡을 수 있는 사람 조회",
+    assign_photos="사진 맡기기",
+    exclude_photos="사진 제외",
+    restore_photos="제외한 사진 되돌리기",
+    excluded_photos="제외한 사진 목록",
+    excluded_thumbnail="제외한 사진 미리보기",
+    purge_excluded="제외한 사진 영구 삭제",
+    label_quality="라벨 일치 점수와 라벨러별 작업량 조회",
+    defect_book="불량 정의서 조회",
 )
-DOWNLOADS = {"download_model_package", "inspection_csv", "mask_labelme", "export_labels", "download_report"}
+DOWNLOADS = {"download_model_package", "inspection_csv", "mask_labelme", "export_labels", "download_report",
+             "export_snapshot"}
 
 
 DEFAULT = dict(
-    model=MODELS[0], steps=24, tokens=120000, seconds=1800, allow_filenames=False
+    model=MODELS[0], steps=24, tokens=120000, seconds=1800, allow_filenames=False,
+    # "local": an on-premises OpenAI-compatible server (local_provider.py). local_tools is the
+    # tool-calling result of the last connection test (None until tested).
+    provider="openai", local_url=None, local_model=None, local_ca=None, local_tools=None,
 )
 INSPECTION_VERDICTS = {"합격": "OK", "불합격": "NG", "재검": "REVIEW"}
 REASON_CODES = MESSAGES.keys() | {
@@ -167,13 +228,27 @@ def reject(status=409, detail="현재 요청을 수행할 수 없습니다."):
     raise HTTPException(status, detail)
 
 
+INSPECTION_FILES_GONE = "검사할 사진을 다시 확인할 수 없습니다. 사진을 다시 첨부하십시오."
+INSPECTION_MODEL_GONE = "이 프로젝트에 검사할 모델이 없습니다. 운영에서 사용할 모델을 확인하십시오."
+KEY_CHANGED = "프로젝트나 라인 키의 설정 또는 회수 상태가 바뀌어 회수하지 않았습니다. 발급한 키를 다시 확인하십시오."
+KEY_UNAVAILABLE = "이 프로젝트에서 회수할 수 있는 키를 찾지 못했습니다. 발급한 키에서 전체 키 번호와 회수 상태를 확인하십시오."
+KEY_UNKNOWN = "회수 결과를 확인하지 못했습니다. 다시 요청하기 전에 발급한 키에서 회수 상태를 확인하십시오."
+WEBHOOK_CHANGED = "통보 설정이나 전송 대기 내역이 바뀌었습니다. 수신 주소와 대기 건수를 확인한 뒤 다시 요청하십시오."
+WEBHOOK_DISABLED = "이 프로젝트의 결정 통보는 이미 꺼져 있습니다. 설정을 변경하지 않았습니다."
+WEBHOOK_INVALID = "통보 주소를 저장하지 않았습니다. 인증 정보가 없는 HTTPS 수신 주소와 허용 목록을 확인하십시오."
+WEBHOOK_MISSING = "먼저 라인 연동에서 통보 주소와 서명 암호를 설정하십시오."
+GPU_CHANGED = "학습 GPU 설정이 바뀌어 저장하지 않았습니다. 관리 → GPU에서 현재 설정을 확인하십시오."
+GPU_CPU_ONLY = "이 서버는 CPU로 학습하므로 GPU 설정을 변경하지 않았습니다."
+GPU_UNAVAILABLE = "학습에 사용할 GPU를 확인할 수 없어 설정을 변경하지 않았습니다. 관리 → GPU에서 장치 상태와 번호를 확인하십시오."
+
+
 ROLE_NAMES = {
-    "viewer": "보기 전용", "inspector": "검사자", "labeller": "라벨 담당자",
-    "manager": "프로젝트 관리자", "team": "팀 구성원", "admin": "서버 관리자",
+    "viewer": "보기 전용", "inspector": "검사자", "labeller": "라벨러",
+    "manager": "프로젝트 담당자", "team": "팀원", "admin": "서버 관리자",
 }
 ACTION_NAMES = {
     "read": "조회", "label": "라벨링", "inspect": "검사 판정", "review": "검토",
-    "operate": "프로젝트 운영·모델 학습", "manage": "프로젝트 관리", "admin": "서버 관리",
+    "export": "자료 내려받기", "operate": "프로젝트 운영·모델 학습", "manage": "프로젝트 관리", "admin": "서버 관리",
 }
 
 
@@ -182,6 +257,11 @@ def approval_target(name, args):
     if fields is None:
         reject(403)
     target = {key: args.get(key) for key in fields}
+    if name == "cancel_job":
+        job_preview.validate(target, args)
+    if name == "revoke_inference_key" and (
+            not isinstance(target["kid"], str) or not re.fullmatch(r"[0-9a-f]{32}", target["kid"])):
+        reject(422, KEY_UNAVAILABLE)
     if any(
         type(v) is not int and (not isinstance(v, str) or not 0 < len(v) <= 128)
         for v in target.values()
@@ -190,6 +270,26 @@ def approval_target(name, args):
     body = args.get("body", {})
     if not isinstance(body, dict) or set(body) & target.keys():
         reject(422)
+    if name in decision_preview.DECISIONS:
+        body = decision_preview.request_decision(name, args, target, body)
+    if name in settings_preview.SETTINGS:
+        body = settings_preview.request_settings(name, body)
+    if name in {"delete_photo", "delete_photos"}:
+        body = deletion_body(name, target, body)
+    if name == "patch_project":
+        from backend.api.v2.routes import ProjectPatchBody
+        from pydantic import ValidationError
+
+        try:
+            body = ProjectPatchBody.model_validate(body, strict=True).model_dump(exclude_unset=True)
+        except ValidationError:
+            reject(422)
+        if "name" in body:
+            if not (body["name"] or "").strip():
+                reject(422)
+            body["name"] = body["name"].strip()
+        if not body:
+            reject(422)
     if name in {"set_access", "assign_role", "configure", "send_candidate"}:
         from backend.api.v2.access import AccessChange, Assignment
         from backend.api.v2.decision_records import Destination
@@ -201,21 +301,38 @@ def approval_target(name, args):
         try:
             body = schema.model_validate(body).model_dump(mode="json")
         except ValidationError:
+            if name == "configure":
+                reject(422, WEBHOOK_INVALID)
             reject(422)
-    if name == "start_watch":
-        from backend.api.v2.watch import Watch
+    if name == "configure" and body["url"] is not None:
+        from urllib.parse import urlsplit
+        parts = urlsplit(body["url"])
+        if parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.password is not None:
+            reject(422, WEBHOOK_INVALID)
+    if name in {"import_staged_labels", "import_labels_folder"}:
+        body = validated_options(name, body)
+    if name == "set_gpu_settings":
+        from backend.api.v2.routes import GPUSettings
         from pydantic import ValidationError
 
         try:
-            body = Watch.model_validate(body).model_dump(exclude_none=True)
+            body = GPUSettings.model_validate(body, strict=True).model_dump()
         except ValidationError:
             reject(422)
+        indices = body["allowedGpuIndices"] or []
+        if len(set(indices)) != len(indices) or any(i < 0 for i in indices):
+            reject(422)
+    if name in operation_preview.OPERATIONS:
+        body = operation_preview.request_operation(name, target, body)
     if name == "anomaly_auto_ok":
         from backend.api.v2.routes import AutoOkBody
         from pydantic import ValidationError
 
         try:
-            body = AutoOkBody.model_validate(body, strict=True).model_dump()
+            approved = AutoOkBody.model_validate(body, strict=True)
+            if approved.enabled and not (approved.writtenReason or "").strip():
+                reject(422)
+            body = approved.model_dump(exclude_none=True)
         except ValidationError:
             reject(422)
     if len(json.dumps(body).encode()) > 65536:
@@ -223,12 +340,45 @@ def approval_target(name, args):
     return {**target, **body}
 
 
+def evaluation_summary(raw):
+    """Only aggregate counts from the recorded evaluation, independent of the current pass policy."""
+    out = {}
+    if isinstance(raw.get("mistakes"), list):
+        out["mistakeCount"] = len(raw["mistakes"])
+    if raw.get("task") in ("text_reading", "image_enhancement") or raw.get("restorationMetrics"):
+        return out
+    facts = raw.get("evaluationFacts")
+    out["evaluationFacts"] = None
+    if not isinstance(facts, dict):
+        return out
+    defects, missed, total = (facts.get(key) for key in ("defects", "missed", "total"))
+    if type(defects) is not int or type(missed) is not int or defects <= 0 or not 0 <= missed <= defects:
+        return out
+    if total is not None and (type(total) is not int or total < defects):
+        return out
+    saved = dict(defects=defects, missed=missed)
+    if total is not None:
+        saved["total"] = total
+    if facts.get("split") in ("val", "test"):
+        saved["split"] = facts["split"]
+    locations = facts.get("missedLocations")
+    if type(locations) is int and 0 <= locations <= defects:
+        saved["missedLocations"] = locations
+    overcalls = facts.get("overcalls")
+    if type(overcalls) is int and overcalls >= 0 and (total is None or overcalls <= total - defects):
+        saved["overcalls"] = overcalls
+    out["evaluationFacts"] = saved
+    return out
+
+
 def resolve_aliases(r, value):
     aliases = {v: k for k, v in r["labels"].items()}
+    regions = {v: k for k, v in r.get("region_aliases", {}).items()}
 
     def decode(item):
         if isinstance(item, dict):
-            return {key: decode(val) for key, val in item.items()}
+            return {key: regions.get(val, val) if key == "evidenceHash" and isinstance(val, str)
+                    else decode(val) for key, val in item.items()}
         if isinstance(item, list):
             return [decode(val) for val in item]
         return aliases.get(item, item) if isinstance(item, str) else item
@@ -236,10 +386,30 @@ def resolve_aliases(r, value):
     return decode(value)
 
 
+def _model_names(value, found=None, depth=0):
+    """Model ids in a tool result mapped to the shared display name the server already gave next to them."""
+    found = {} if found is None else found
+    if depth > 4 or len(found) >= 100:
+        return found
+    if isinstance(value, dict):
+        for id_key, name_key in (("id", "displayName"), ("modelId", "modelDisplayName"),
+                                 ("previousModelId", "previousModelDisplayName"),
+                                 ("currentModelId", "currentModelDisplayName")):
+            model, name = value.get(id_key), value.get(name_key)
+            if isinstance(model, str) and model.startswith("job_") and isinstance(name, str) and name:
+                found[model] = name
+        for item in value.values():
+            _model_names(item, found, depth + 1)
+    elif isinstance(value, list):
+        for item in value[:200]:
+            _model_names(item, found, depth + 1)
+    return found
+
 class Runtime:
     def __init__(self, core, folder):
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.folder = folder
+        self.core = core
         spec = core.openapi()
         self.entries = catalogue(spec)
         for name, entry in self.entries.items():
@@ -248,6 +418,7 @@ class Runtime:
             content = operation.get("responses", {}).get("200", {}).get("content", {})
             entry["imageResponse"] = any(kind.startswith("image/") for kind in content)
         self.tasks = {}
+        self.unwritten_endings = {}
         self.provider = None
         with self.db() as db:
             db.executescript("""
@@ -255,8 +426,12 @@ class Runtime:
               CREATE TABLE IF NOT EXISTS events(run_id, seq INTEGER, event TEXT, PRIMARY KEY(run_id,seq));
               CREATE TABLE IF NOT EXISTS uploads(id PRIMARY KEY, actor, project, purpose, mime, expires, content BLOB, run_id TEXT, session_hash TEXT);
               CREATE TABLE IF NOT EXISTS settings(id PRIMARY KEY, config, secret);
-
+              -- The on-premises key is kept like the external key: server-only, never returned.
+              CREATE TABLE IF NOT EXISTS local_secret(id PRIMARY KEY, secret);
             """)
+            db.execute("BEGIN IMMEDIATE")
+            if "file_count" not in {column[1] for column in db.execute("PRAGMA table_info(uploads)")}:
+                db.execute("ALTER TABLE uploads ADD COLUMN file_count INTEGER")
             for (rid,) in db.execute(
                 "SELECT id FROM runs WHERE state IN ('running','approval','question','files')"
             ).fetchall():
@@ -287,25 +462,58 @@ class Runtime:
     def config(self):
         with self.db() as db:
             row = db.execute("SELECT config,secret FROM settings WHERE id=1").fetchone()
-        return (json.loads(row[0]), row[1]) if row else (DEFAULT.copy(), None)
+        return (dict(DEFAULT, **json.loads(row[0])), row[1]) if row else (DEFAULT.copy(), None)
 
-    def event(self, r, kind, text, **info):
-        event = dict(type=kind, text=text, timestamp=time.time(), usage=r.get("usage",0), **{k:v for k,v in info.items() if k != "usage"})
-        r["last"] = event
-        r["seq"] = r.get("seq", 0) + 1
+    def local_secret(self):
         with self.db() as db:
-            db.execute(
-                "INSERT INTO runs VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET project=excluded.project,state=excluded.state",
-                (r["id"], r["actor"], r["project"], r["state"], r["message"]),
-            )
-            if kind == "progress":
-                db.execute("""DELETE FROM events WHERE run_id=? AND json_extract(event,'$.type')='progress'
-                           AND json_extract(event,'$.progressId')=?""",(r["id"],info["progressId"]))
-            db.execute(
-                "INSERT INTO events VALUES(?,?,?)",
-                (r["id"], r["seq"], json.dumps(event)),
-            )
+            row = db.execute("SELECT secret FROM local_secret WHERE id=1").fetchone()
+        return row[0] if row else None
+
+    def recover_endings(self):
+        """Retry only the terminal failure record. No provider request, decision or product action is replayed."""
+        if not self.unwritten_endings:
+            return
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for rid, (seq, event) in self.unwritten_endings.items():
+                if db.execute("""UPDATE runs SET state='failed' WHERE id=?
+                                 AND state IN ('running','approval','question','files')""", (rid,)).rowcount:
+                    db.execute("INSERT INTO events VALUES(?,?,?)", (rid, seq, json.dumps(event)))
             db.commit()
+        self.unwritten_endings.clear()
+
+    def event(self, r, kind, text, *, bind_uploads=None, **info):
+        if kind == "final" and r["state"] == "done":
+            text, info["replyKind"] = reply_for_display(text, attempted=r.get("operation_requested", False))
+        event = dict(type=kind, text=text, timestamp=time.time(), **info)
+        event.update(usage_snapshot(r))
+        seq = r.get("seq", 0) + 1
+        try:
+            with self.db() as db:
+                if bind_uploads is not None:
+                    db.execute("BEGIN IMMEDIATE")
+                    bind_uploads(db)
+                db.execute(
+                    "INSERT INTO runs VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET project=excluded.project,state=excluded.state",
+                    (r["id"], r["actor"], r["project"], r["state"], r["message"]),
+                )
+                if kind == "progress":
+                    db.execute("""DELETE FROM events WHERE run_id=? AND json_extract(event,'$.type')='progress'
+                               AND json_extract(event,'$.progressId')=?""",(r["id"],info["progressId"]))
+                db.execute("INSERT INTO events VALUES(?,?,?)", (r["id"], seq, json.dumps(event)))
+                db.commit()
+        except (sqlite3.OperationalError, OSError) as exc:
+            if kind not in ("final", "error") or r["id"] not in self.tasks or not storage_full(exc, self.folder):
+                raise
+            # The listener is still alive. Without the ending, a subsequent read would report
+            # "running" or ask for a second approval after the corresponding task has exited.
+            # Keep only a fixed notice. On restart the usual interrupted-run recovery applies.
+            r["state"] = "failed"
+            event = dict(type="error", timestamp=time.time(), text=STORAGE_WARNING,
+                         status=507, reason="disk_nearly_full", **usage_snapshot(r))
+            self.unwritten_endings[r["id"]] = (seq, event)
+        r["last"] = event
+        r["seq"] = seq
 
     def compact(self, r, obj):
         # Return only known fields. Source names/paths and free-form engine errors never leave the server.
@@ -321,6 +529,19 @@ class Runtime:
                 out[k]=v
             elif k=="counts" and obj.get("mode") in ("sorting","inspection") and isinstance(v,dict):
                 out[k]={(self.alias(r,key) if obj["mode"]=="sorting" else key):count for key,count in v.items()}
+            elif k == "regionDecisions" and isinstance(v, list):
+                # Providers can refer to a region only by a run-local alias, without an image fingerprint.
+                aliases = r.setdefault("region_aliases", {})
+                out[k] = [
+                    {"index": i, "decision": item.get("decision"),
+                     "evidenceHash": aliases.setdefault(item["evidenceHash"], uuid4().hex + uuid4().hex)}
+                    for i, item in enumerate(v[:100]) if isinstance(item, dict)
+                    and isinstance(item.get("evidenceHash"), str)
+                    and re.fullmatch("[a-f0-9]{64}", item["evidenceHash"])
+                    and item.get("decision") in (None, "confirm", "dismiss")
+                ]
+            elif k == "overrideHistory" and obj.get("source") == "api" and isinstance(v, list):
+                out["revision"] = len(v)
             elif k == "nextCursor" and isinstance(v,str) and re.fullmatch(r"[0-9a-zA-Z~_.+-]{1,128}",v):
                 out[k] = v
             elif k == "comparability" and isinstance(v, str) and v in {"same_manifest", "same_photos", "not_comparable"}:
@@ -441,7 +662,7 @@ class Runtime:
                 out[k] = [item for item in v[:32] if type(item) in (int, float)]
             elif k == "allowedGpuIndices" and v is None:
                 out[k] = None
-            elif k in ("perClass", "boxesPerClass", "labelsPerClass") and isinstance(v, dict):
+            elif k in ("perClass", "boxesPerClass", "photosPerClass", "labelsPerClass") and isinstance(v, dict):
                 out[k] = {
                     self.alias(r, label): self.compact(r, count)
                     if isinstance(count, dict)
@@ -466,7 +687,7 @@ class Runtime:
             ) and isinstance(v, list):
                 out[k] = [self.compact(r, item) for item in v[:100]]
             elif k in ("items", "models", "candidates", "devices", "attempts") and isinstance(v, list):
-                out[k] = [self.compact(r, item) for item in v[:100]]
+                out[k] = [self.compact(r, item) for item in v[:collection_pages.SIZE]]
             elif k == "photoIds" and isinstance(v, list):
                 out[k] = [pid for pid in v[:100] if isinstance(pid, str) and re.fullmatch(r"p_[a-f0-9]{32}", pid)]
             elif isinstance(v, (int, float)) and k in (
@@ -491,6 +712,7 @@ class Runtime:
                 "iouThreshold",
                 "confidenceThreshold",
                 "reviewCount",
+                "trial",
                 "decisionRevision",
                 "reviewThreshold",
                 "defectThreshold",
@@ -524,6 +746,7 @@ class Runtime:
                 "score",
                 "photoCount",
                 "modelCount",
+                "calibrationGood",
                 "train",
                 "val",
                 "test",
@@ -621,8 +844,10 @@ class Runtime:
 
     async def invoke(self, r, name, args):
         op = self.entries[name]
+        title = label_folder_title(args.get("body")) if name == "import_labels_folder" else op["title"]
         summary = {
             "operationId": op["id"],
+            "operationTitle": title,
             "fields": sorted(set(args) & op["schema"]["properties"].keys()),
             "argumentsDigest": hashlib.sha256(
                 json.dumps(args, sort_keys=True).encode()
@@ -631,7 +856,7 @@ class Runtime:
             "actor": r["actor"],
         }
         if name not in {"get_job", "inspection_status"}:
-            self.event(r, "call", self.entries[name]["title"] + " 작업을 요청했습니다.", **summary)
+            self.event(r, "call", title + " 작업을 요청했습니다.", **summary)
         if not self.visible(r, name):
             reject(403, self.permission_detail(r, name))
         if (
@@ -645,6 +870,12 @@ class Runtime:
             reject(403)
         photo_id = args.get("photo_id")
         path, args = op["path"], resolve_aliases(r, args)
+        run_id = args.get("jid")
+        if name == "cancel_job":
+            approved_job = r.pop("approved_job", None)
+            if (not approved_job or args.get("project_id") != r["project"]
+                    or args.get("job_id") != approved_job["id"]):
+                reject(412, job_preview.CHANGED)
         for key in re.findall(r"\{(\w+)\}", path):
             value = args.pop(key)
             if key in {"pid", "index"} and type(value) is int:
@@ -657,11 +888,14 @@ class Runtime:
                 reject(422)
             path = path.replace("{" + key + "}", quote(value, safe=""))
         body = args.pop("body", None)
+        if name in {"patch_photo", "bulk_move"}:
+            body = checked_labels(r["history"], name, photo_id, body)
         kw = {"json": body} if body is not None else {}
         if name == "import_labels":
             options = args.get("options")
             if not isinstance(options, dict) or {"previewToken", "folder"} & options.keys():
                 reject(422)
+            options = validated_options(name, options)
             args["options"] = json.dumps(options)
         if "handle" in op["schema"]["properties"]:
             handle = args.pop("handle")
@@ -679,13 +913,31 @@ class Runtime:
                 kw["headers"]["Idempotency-Key"] = r["id"] + "-" + handle
         if name == "get_project":
             kw["headers"] = {"x-mv-approval-preview": "1"}
+        if name == "set_gpu_settings":
+            kw["headers"] = {"X-Modu-Gpu-Previous": r.pop("approved_gpu_settings")}
+        if name == "revoke_inference_key":
+            kw["headers"] = {line_keys.KEY_REVISION: r.pop("reviewed_key")}
         if name == "configure":
-            previous_url = r.pop("approved_previous_url")
-            kw["headers"] = {"x-mv-webhook-previous": hashlib.sha256((previous_url or "").encode()).hexdigest()}
+            kw["headers"] = r.pop("reviewed_webhook")
+        if name == "reindex_photos":
+            kw["headers"] = {"X-Modu-Photo-Revision": r.pop("reviewed_reindex")}
+        if name in settings_preview.SETTINGS:
+            kw = settings_preview.write_options(name, r.pop("reviewed_settings"))
+        revision = None
         if op["approval"]:
             revision = r.pop("approved_revision")
-            if revision and name != "patch_project":
+            if name == "patch_project":
+                from backend.api.v2.routes import project_change_revision
+                if not revision or not r.get("project_name"):
+                    reject(412)
+                kw["headers"] = {"x-mv-project-review": project_change_revision(revision, r["project_name"])}
+            elif revision:
                 kw.setdefault("headers", {})["If-Match"] = revision
+                if name in {"start_watch", "inspect_folder", "inspect_uploaded"}:
+                    # Use the same revision scope as the get_project approval preview.
+                    kw["headers"]["x-mv-approval-preview"] = "1"
+                if name in {"set_access", "assign_role"}:
+                    kw["headers"]["x-mv-access-review"] = r.pop("reviewed_members")
         download = name in DOWNLOADS or (
             name == "decisions" and args.get("format") in {"csv", "jsonl"}
         )
@@ -700,13 +952,99 @@ class Runtime:
                        result={"downloadUrl": path + ("?" + query if query else "")},
                        **summary)
             return {"downloadReady": True}
+        collection_pages.bound(name, args, op["schema"], r.get("project"))
         from backend.member_allowances import staged_replay
+        # Track dispatch, not success. A lost response must not be reported as proof of no change.
+        preview = name == "import_labels" or (
+            name in {"import_staged_labels", "import_labels_folder"}
+            and not (isinstance(body, dict) and body.get("previewToken"))
+        )
+        if op["method"] not in {"GET", "HEAD"} and op["risk"] != "read" and not preview:
+            r["operation_requested"] = True
+        operation = r.pop("reviewed_operation", None)
         replay = staged_replay.set(op["risk"] == "upload")
         try:
-            response = await r["client"].request(op["method"], path, params=args, **kw)
+            with (settings_preview.guard_update(name, r.get("project"), revision),
+                  project_deletion.dispatch(name, r, revision),
+                  operation_preview.guard_folders(name, operation),
+                  operation_preview.guard_retirement(name, operation, revision),
+                  decision_preview.guard_save(name, r.pop("reviewed_decision", None), kw)):
+                try:
+                    response = await r["client"].request(op["method"], path, params=args, **kw)
+                except httpx.RequestError:
+                    if name == "cancel_job":
+                        reject(422, job_preview.UNKNOWN)
+                    raise
+            # A status read can also need storage. Forget stale progress, retry only a GET
+            # within the original run deadline and leave the original submission alone.
+            if (response.status_code == 507 and op["method"] == "GET"
+                    and name in {"get_job", "inspection_status"}):
+                job = path.rsplit("/", 1)[-1]
+                self.event(r, "progress", "작업 상태를 확인할 수 없습니다.",
+                           progressId=job, result={"id": job, "readProblem": "disk_nearly_full"}, **summary)
+                while response.status_code == 507:
+                    await asyncio.sleep(3)
+                    response = await r["client"].request("GET", path, params=args, **kw)
         finally:
             staged_replay.reset(replay)
         if not response.is_success:
+            if name == "cancel_job":
+                job_preview.check_error(response)
+            if name == "revoke_inference_key" and response.status_code in (404, 412):
+                reject(412, KEY_CHANGED)
+            if name == "delete_project" and response.status_code == 412:
+                reject(412, project_removal.CHANGED)
+            if name in {"reindex_photos", "verify_photos"} and response.status_code in (409, 412, 422):
+                photo_edits.photo_check_failed(response)
+            if name in operation_preview.OPERATIONS and response.status_code in (404, 409, 412, 422):
+                code = response.json().get("code")
+                if (name == "copy_inspection" and response.status_code == 409
+                        and code == "copy_originals_missing" and operation["inspection"]["processed"] > 0):
+                    # The server rejected the whole staged copy. Keep the same single receipt
+                    # as for a partial copy. step() stops before asking the provider to continue.
+                    result = dict(runId=run_id, processed=operation["inspection"]["processed"], copiedCount=0)
+                    self.event(r, "result", operation_preview.INCOMPLETE, result=result, **summary)
+                    return result
+                if code == "watch_input_in_use":
+                    reject(422, operation_preview.BUSY)
+                if code == "needs_review":
+                    reject(422, operation_preview.REVIEW)
+                if response.status_code in (404, 412) or code in {
+                    "folder_changed", "job_finished", "run_active", "inspection_active", "inspection_not_archived",
+                }:
+                    reject(412, operation_preview.CHANGED)
+                if name in operation_preview.FOLDERS and code and (
+                        code.startswith("folder_") or code in {"not_a_folder", "overlapping_folders"}):
+                    reject(422, operation_preview.FOLDER)
+            if name in decision_preview.DECISIONS and response.status_code in (404, 409, 412):
+                code = response.json().get("code")
+                if code == "claimed":
+                    reject(409, decision_preview.CLAIMED)
+                if code == "photo_changed":
+                    reject(422, decision_preview.IMAGE)
+                reject(412, decision_preview.CHANGED)
+            if response.status_code == 409:
+                code = response.json().get("code")
+                if name == "drift_thresholds" and code in {"revision_required", "revision_conflict"}:
+                    reject(412, settings_preview.CHANGED)
+                if code in REVISION_ERRORS:
+                    raise RevisionError(code)
+            if name == "import_labels_folder" and response.status_code == 404:
+                reject(409, LABEL_FOLDER_UNAVAILABLE)
+            if name in {"import_staged_labels", "import_labels_folder"} and response.status_code == 409:
+                if response.json().get("code") in {"preview_expired", "preview_changed"}:
+                    reject(409, STALE_LABEL_PREVIEW)
+            if name == "set_gpu_settings" and response.status_code == 409 and response.json().get("code") == "gpu_settings_changed":
+                reject(409, GPU_CHANGED)
+            if name in settings_preview.SETTINGS and (response.status_code == 412 or
+                    response.status_code == 409 and response.json().get("code") in {"field_settings_changed", "retention_changed"}):
+                reject(412, settings_preview.CHANGED)
+            if name == "configure" and response.status_code == 412:
+                reject(412, WEBHOOK_CHANGED)
+            if name == "configure" and response.status_code == 422:
+                reject(422, WEBHOOK_INVALID)
+            if response.status_code == 403:
+                reject(403, response.json().get("message", self.permission_detail(r, name)))
             reject(response.status_code)
         if name == "get_project":
             r["revision"] = response.headers["etag"]
@@ -725,7 +1063,7 @@ class Runtime:
             )
             with self.db() as db:
                 db.execute(
-                    "INSERT INTO uploads VALUES(?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO uploads(id,actor,project,purpose,mime,expires,content,run_id,session_hash) VALUES(?,?,?,?,?,?,?,?,?)",
                     (
                         handle,
                         r["actor"],
@@ -744,22 +1082,57 @@ class Runtime:
             if photo_id:
                 result["photoId"] = photo_id
         else:
-            raw = {} if response.status_code == 204 else response.json()
+            if name == "cancel_job":
+                raw = job_preview.read_receipt(response, r["project"], approved_job)
+            else:
+                raw = {} if response.status_code == 204 else response.json()
             if name == "get_project":
                 r["project_name"] = raw.get("name")
                 r["access"] = raw["access"]
+                # Human-only preview. Keep labels and free text out of provider context.
+                r["project_labels"] = raw.get("labels", [])
+                r["project_settings"] = {key: raw[key] for key in (
+                    "name", "directionEnabled", "variant", "normalLabel",
+                    "reviewThreshold", "targetReviewShare", "missRateTarget",
+                ) if key in raw}
             if name in {"list_projects", "home_summary"} and r["project"]:
                 key = "id" if name == "list_projects" else "projectId"
                 raw = {"items": [p for p in raw["items"] if p[key] == r["project"]]}
-            result = self.compact(r, {"items": raw} if name == "model_evaluations" else raw)
+            if name == "operation_trends":
+                result = trend_summary.summary(raw, lambda label: self.alias(r, label))
+            else:
+                result = self.compact(r, {"items": raw} if name == "model_evaluations" else raw)
+            if name == "reindex_photos":
+                result = {"indexed": raw["indexed"]}
+            if name == "verify_photos":
+                result = {"verified": raw["verified"]}
+            if name == "copy_inspection":
+                result["runId"] = run_id
+                result["processed"] = operation["inspection"]["processed"]
+                result["copiedCount"] = sum(raw["copied"].values())
+            if name == "confirm_line":
+                result["undone"] = body["verdict"] is None
+            elif name in decision_preview.DECISIONS or name == "inspection_results":
+                result["runId"] = run_id
+            if name in {"import_photos", "get_job"} and raw.get("kind") == "import":
+                result.update(import_counts(raw))
+            if name == "model_results":
+                result.update(evaluation_summary(raw))
+            if name in {"import_labels", "import_staged_labels", "import_labels_folder"}:
+                settings = options if name == "import_labels" else validated_options(name, body)
+                result.update(label_result(r, settings, raw))
+            if name in {"get_gpu_settings", "set_gpu_settings"}:
+                # Truncating the device list here would change the approved value on large servers.
+                result["allowedGpuIndices"] = raw["allowedGpuIndices"]
             if name in {"review_queue", "disagreements"}:
                 result["items"] = [
                     {**self.compact(r, item), "item": item.get("id") or item["item"],
                      "claimed": bool(item.get("claimedBy"))}
-                    for item in raw.get("items", [])[:100]
+                    for item in raw.get("items", [])[:collection_pages.SIZE]
                 ]
                 if "counts" in raw:
                     result["counts"] = raw["counts"]
+            collection_pages.check(name, args, raw, result, r.get("project"))
             if name == "review_action":
                 result = {"item": raw["item"], "claimed": bool(raw["claimedBy"])}
             if name == "field_summary":
@@ -779,9 +1152,16 @@ class Runtime:
                     users=[{"userId": user["userId"], "role": user["role"]} for user in raw["users"]],
                     losingAccess=raw["losingAccess"],
                 )
+        if name == "revoke_inference_key":
+            if not isinstance(raw, dict) or raw.get("revoked") is not True:
+                reject(422, KEY_UNKNOWN)
+            result = dict(id=path.rsplit("/", 1)[-1], revoked=True)
         if name == "create_project":
             r["project"] = result["id"]
         if name == "delete_project":
+            receipt = project_deletion.receipt(r["project"], raw)
+            r["removal_receipt"] = receipt
+            result = dict(deleted=receipt["project"], complete=receipt["complete"], recoverable=False)
             r["project_deleted"] = True
             r["access"] = {**r["access"], "actions": []}
         display = {alias: label for label, alias in r["labels"].items()}
@@ -791,11 +1171,26 @@ class Runtime:
                     pid = photo.get("photoId") or photo.get("id", "")
                     if isinstance(pid,str) and pid.startswith("p_"):
                         display[pid] = photo["name"]
+            display.update(_model_names(raw))
+        # Keep the operator's calendar and pending file count out of provider history.
+        shown = result
+        if name == "operation_trends":
+            shown = {**result, "timeZone": raw["timeZone"]}
+        elif name in {"inspection_status", "watch_control", "cancel_inspection"} and raw.get("watch"):
+            queue = raw.get("queueLength")
+            shown = {**result, "queueLength": queue if type(queue) is int and queue >= 0 else None}
         if name in {"get_job", "inspection_status"}:
-            self.event(r,"progress","작업 진행 상태", progressId=result.get("id"), result=result, **summary)
+            self.event(r,"progress","작업 진행 상태", progressId=result.get("id"), result=shown, **summary)
         else:
-            self.event(r,"result",self.entries[name]["title"] + " 작업을 마쳤습니다.",
-                       result=result,displayNames=display, **summary)
+            message = title + " 작업을 마쳤습니다."
+            if name == "cancel_job":
+                message = {"stopping": "중지 요청을 접수했습니다.", "stopped": "작업을 중지했습니다.",
+                           "failed": "작업에 실패했습니다."}[result["state"]]
+            if name == "delete_project" and not result["complete"]:
+                message = project_deletion.LEFTOVER
+            if name == "copy_inspection" and result["copiedCount"] != result["processed"]:
+                message = operation_preview.INCOMPLETE
+            self.event(r, "result", message, result=shown, displayNames=display, **summary)
         return result
 
     def tools(self, r, *, staged=False):
@@ -810,7 +1205,7 @@ class Runtime:
                 type="function",
                 name=PROVIDER_NAMES.get(n, n),
                 description=HELP.get(n, e["title"]),
-                parameters=provider_schema(e["schema"]),
+                parameters=collection_pages.describe(n, provider_schema(e["schema"]), r.get("project")),
                 strict=False,
             )
             for n, e in self.entries.items()
@@ -851,12 +1246,20 @@ class Runtime:
             ))
         return tools
 
+    def requires_creation(self, r, name):
+        # Unscoped files can only be staged for a project the caller can create.
+        return not r.get("project") and (
+            name in CREATING_ROUTES or "handle" in self.entries[name]["schema"]["properties"]
+        )
+
     def visible(self, r, name):
         entry = self.entries.get(name)
         if entry is None or (entry["role"] == "admin" and not r["admin"]):
             return False
-        # Without a project, the caller can browse or create one. The
-        # project response supplies the effective actions once scoped.
+        if name == "activate_model" and "access" in r:
+            return r["access"]["canDesignate"]
+        if r.get("can_create") is False and self.requires_creation(r, name):
+            return False
         action = entry.get("action")
         return not action or action in self.actions(r, entry)
 
@@ -868,56 +1271,162 @@ class Runtime:
         return allowed_actions("admin" if r["admin"] else "team")
 
     def permission_detail(self, r, name):
+        if r.get("can_create") is False and self.requires_creation(r, name):
+            return CREATE_DENIAL
         entry = self.entries[name]
         role = r.get("access", {}).get("role", "admin" if r["admin"] else "team")
+        if name == "activate_model":
+            return "운영 권한이 있는 프로젝트 소유자 또는 관리자만 지정할 수 있습니다."
         action = "admin" if entry["role"] == "admin" else entry.get("action")
         return f"{ROLE_NAMES[role]} 권한으로는 {entry['title']} 작업을 할 수 없습니다. {ACTION_NAMES.get(action, '추가')} 권한이 필요합니다."
 
     async def refresh_access(self, r):
-        if r.get("project") and not r.get("project_deleted"):
+        if not r.get("project") and "check_creation" in r:
+            r["can_create"] = await asyncio.to_thread(r["check_creation"])
+        elif r.get("project") and not r.get("project_deleted"):
             response = await r["client"].get(f"/api/v2/projects/{quote(r['project'], safe='')}")
             if not response.is_success:
                 reject(response.status_code)
             r["access"] = response.json()["access"]
 
     def provider_context(self, r):
+        if "check_destination" in r:
+            r["check_destination"]()
         ctx = {key: r[key] for key in ("message", "project", "handles", "history")}
         if "access" in r:
             ctx["access"] = r["access"]
         return ctx
 
-    async def sensitive_target(self, r, name, target):
+    async def approval_gpus(self, r, target):
+        """Keep physical identifiers out of both the provider context and the approval event."""
+        response = await r["client"].get("/api/v2/server/gpus")
+        if response.status_code in (401, 403, 507):
+            reject(response.status_code)
+        if not response.is_success:
+            reject(409, GPU_UNAVAILABLE)
+        inventory = response.json()
+        state = (inventory.get("training") or {}).get("state")
+        if state == "cpu":
+            reject(409, GPU_CPU_ONLY)
+        visible = {d["index"]: d["uuid"] for d in inventory["devices"] if d["logicalIndex"] is not None}
+        if state != "ok" or not visible or not set(target["allowedGpuIndices"] or []) <= visible.keys():
+            reject(409, GPU_UNAVAILABLE)
+        return visible
+
+    async def sensitive_target(self, r, name, target, project):
         base = f"/api/v2/projects/{quote(r['project'], safe='')}"
+        if name == "cancel_job":
+            return await job_preview.preview(r, base, target)
+        if name in decision_preview.DECISIONS:
+            return await asyncio.to_thread(r["check_decision"], name, target)
+        if name == "revoke_inference_key":
+            key = await asyncio.to_thread(r["check_operation"], name, target)
+            if not key or key["revoked"]:
+                if "reviewed_key" in r:
+                    reject(412, KEY_CHANGED)
+                reject(422, KEY_UNAVAILABLE)
+            revision = key["revision"]
+            if r.setdefault("reviewed_key", revision) != revision:
+                reject(412, KEY_CHANGED)
+            return {"lineKey": {field: key[field] for field in ("name", "monitor", "revoked")}}
+        if name in operation_preview.OPERATIONS and name != "inspect_folder":
+            return await asyncio.to_thread(r["check_operation"], name, target)
+        if name in settings_preview.SETTINGS:
+            return await settings_preview.preview_settings(r, base, name, target, project)
+        if name == "reindex_photos":
+            return await photo_edits.reindex_preview(r, base, project)
+        if name == "delete_project":
+            review = await asyncio.to_thread(r["check_deletion"], name, target)
+            if (r.setdefault("reviewed_removal", review) != review or review.name != target.get("projectName")
+                    or review.project_id != r["project"]):
+                reject(412, project_removal.CHANGED)
+            return {"removal": review.counts()}
+        if name in {"delete_photo", "delete_photos"}:
+            return await asyncio.to_thread(r["check_deletion"], name, target)
+        if name == "patch_project":
+            if PATCH_MANAGED_FIELDS.intersection(target) and "manage" not in r["access"]["actions"]:
+                reject(403, ACTION_DENIAL["manage"])
+            if PATCH_MANAGED_FIELDS.intersection(target) - r["project_settings"].keys():
+                reject(422, SETTING_UNAVAILABLE)
+            if target.get("normalLabel") is not None:
+                try:
+                    label = clean_label(target["normalLabel"])
+                except ApiV2Error:
+                    reject(422, NORMAL_LABEL_MISSING)
+                # Show the spelling used by the route, including labels beyond the provider's summary.
+                found = next((n for n in r["project_labels"] if n.casefold() == label.casefold()), None)
+                if found is None:
+                    reject(422, NORMAL_LABEL_MISSING)
+                target["normalLabel"] = found
+            previous = {key: value for key, value in r["project_settings"].items() if key in target}
+            return {"previousProject": previous}
+        if name in {"import_staged_labels", "import_labels_folder"}:
+            summary = label_target(r, target)
+            if name == "import_labels_folder":
+                folder = target["folder"]
+                source = await asyncio.to_thread(check_label_folder, self.core, folder)
+                # Keep the registration stable before and after each approval and between both steps.
+                if r.setdefault("label_folders", {}).setdefault(folder, source) != source:
+                    reject(409, LABEL_FOLDER_UNAVAILABLE)
+            return summary
+        if name in {"inspect_uploaded", "inspect_folder"}:
+            model = target["model_id"]
+            if not isinstance(model, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", model):
+                reject(422)
+            info = {"trial": model != project.get("activeModelId")}
+            if name == "inspect_uploaded":
+                handle = target["handle"]
+                if r["handles"].get(handle) != name:
+                    reject(403)
+                with self.db() as db:
+                    row = db.execute(
+                        """SELECT file_count FROM uploads WHERE id=? AND run_id=? AND actor=? AND session_hash=?
+                           AND purpose=? AND expires>? AND (project IS NULL OR project=?)""",
+                        (handle, r["id"], r["actor"], r["session_hash"], name, time.time(), r["project"]),
+                    ).fetchone()
+                if not row or type(row[0]) is not int or row[0] <= 0:
+                    reject(409, INSPECTION_FILES_GONE)
+                info["inspectionPhotoCount"] = row[0]
+            # A trial with a previously trained model is valid. Never treat the first page as exhaustive.
+            if info["trial"] and model != project.get("latestModelId"):
+                offset = 0
+                while True:
+                    response = await r["client"].get(base + "/models", params={"limit": 100, "offset": offset})
+                    if not response.is_success:
+                        reject(response.status_code)
+                    items = response.json()["items"]
+                    if any(item["id"] == model for item in items):
+                        break
+                    if len(items) < 100:
+                        reject(409, INSPECTION_MODEL_GONE)
+                    offset += len(items)
+            if name == "inspect_folder":
+                info.update(await asyncio.to_thread(r["check_operation"], name, target))
+            return info
         if name in {"set_access", "assign_role"}:
-            params = {"preview": target["mode"]} if name == "set_access" else {}
-            response = await r["client"].get(base + "/access", params=params)
-            if not response.is_success:
-                reject(response.status_code)
-            snapshot = response.json()
-            users = {user["userId"]: user for user in snapshot["users"]}
-            if name == "assign_role":
-                user = users.get(target["userId"])
-                if not user:
-                    reject(404)
-                return {"username": user["username"], "previousRole": user["role"],
-                        "nextRole": ("admin" if user["role"] == "admin" else target["role"]
-                                     or ("team" if snapshot["mode"] == "team" else None))}
-            if sorted(target["losingAccess"]) != snapshot["losingAccess"]:
-                reject(409, "접근 권한을 잃는 사용자를 다시 확인하십시오.")
-            gained = [user["username"] for user in users.values()
-                      if user["role"] is None and target["mode"] == "team"]
-            return {
-                "losingUsers": sorted(users[uid]["username"] for uid in snapshot["losingAccess"]),
-                "gainingUsers": sorted(gained),
-            }
+            from .access_preview import access_preview
+            return await access_preview(r, base + "/access", name, target)
         if name == "configure":
             response = await r["client"].get(base + "/decision-webhook")
             if not response.is_success:
                 reject(response.status_code)
-            previous = response.json()["url"]
-            if target["url"] and not previous:
-                reject(409, "먼저 관리자 화면에서 통보 주소와 서명 키를 설정하십시오.")
-            return {"previousUrl": previous}
+            from backend.api.v2.decision_records import HOOK_REVISION, QUEUE_REVISION
+            state = response.json()
+            previous = state.get("url")
+            if not previous:
+                if "reviewed_webhook" in r:
+                    reject(412, WEBHOOK_CHANGED)
+                reject(409, WEBHOOK_MISSING if target["url"] else WEBHOOK_DISABLED)
+            pending, failed = state.get("pendingCount"), state.get("failedCount")
+            headers = {
+                HOOK_REVISION: response.headers.get(HOOK_REVISION),
+                QUEUE_REVISION: response.headers.get(QUEUE_REVISION),
+                "x-mv-webhook-previous": hashlib.sha256(previous.encode()).hexdigest(),
+            }
+            if (not all(headers.values()) or any(type(n) is not int or n < 0 for n in (pending, failed))
+                    or r.setdefault("reviewed_webhook", headers) != headers):
+                reject(412, WEBHOOK_CHANGED)
+            return {"previousUrl": previous, "pendingCount": pending, "failedCount": failed}
         return {}
 
     def upload_purposes(self):
@@ -925,6 +1434,8 @@ class Runtime:
 
     async def action(self, r, name, args):
         name = ROUTE_NAMES.get(name, name)
+        # Subscription tool calls also report errors to loop(), outside the normal provider turn.
+        r["active_tool"] = name
         if name == "select_tool_area":
             area = args.get("area")
             if area not in AREAS:
@@ -939,7 +1450,14 @@ class Runtime:
             await self.refresh_access(r)
             if not self.visible(r, purpose):
                 reject(403, self.permission_detail(r, purpose))
-            handles = await self.pause(r,"files","사용할 사진을 첨부하십시오.",purpose=purpose)
+            instruction = {
+                "predict": "판정할 사진 한 장을 첨부하십시오.",
+                "crop": "축 정렬에 사용할 사진 한 장을 첨부하십시오.",
+                "inspect_uploaded": "묶음 검사에 사용할 사진을 첨부하십시오.",
+                "import_labels": "미리 볼 사진과 이름표 자료를 첨부하십시오.",
+                "import_photos": "프로젝트에 넣을 사진을 첨부하십시오.",
+            }
+            handles = await self.pause(r, "files", instruction[purpose], purpose=purpose)
             r["history"].append(dict(tool=name,result=handles))
             return handles
         if name not in self.entries or not isinstance(args, dict):
@@ -964,39 +1482,85 @@ class Runtime:
             if project_args and r.get("project_name"):
                 target["projectName"] = r["project_name"]
             if name == "set_gpu_settings":
+                devices = await self.approval_gpus(r, target)
                 target["scope"] = "설치 서버 전체"
                 target["current"] = await self.invoke(r, "get_gpu_settings", {})
-            sensitive = await self.sensitive_target(r, name, target) if project_args else {}
+            sensitive = await self.sensitive_target(r, name, target, preview) if project_args else {}
             target.update(sensitive)
             digest = hashlib.sha256(
                 json.dumps([r["id"], name, args, revision, target], sort_keys=True).encode()
             ).hexdigest()
+            title = label_folder_title(target) if name == "import_labels_folder" else self.entries[name]["title"]
+            if name == "watch_control":
+                title = "실시간 검사 일시 정지" if target["action"] == "pause" else "실시간 검사 다시 시작"
             approved = await self.pause(
                 r,
                 "approval",
-                self.entries[name]["title"] + " 작업을 승인하시겠습니까?",
+                "이 작업을 중지하시겠습니까?" if name == "cancel_job" else title + " 작업을 승인하시겠습니까?",
                 target=target,
                 tool=name,
+                operationTitle=title,
                 projectPhotoCount=preview.get("photoCount"),
                 projectModelCount=preview.get("modelCount"),
-                recoverable=False if name.startswith("delete") else None,
+                recoverable=False if name.startswith("delete") or name == "revoke_inference_key" else None,
                 digest=digest,
             )
             if not approved or r.pop("grant", None) != (approved, digest):
                 reject(403)
             if project_args:
-                await self.invoke(r, "get_project", project_args)
+                try:
+                    current = await self.invoke(r, "get_project", project_args)
+                except HTTPException as exc:
+                    # Only this read proves that no removal request has been dispatched.
+                    if name == "delete_project" and exc.status_code == 401:
+                        reject(401, project_deletion.EXPIRED)
+                    raise
                 if not self.visible(r, name):
                     reject(403, self.permission_detail(r, name))
-                if (r["revision"] != revision or r.get("project_name") != target.get("projectName")
-                        or await self.sensitive_target(r, name, target) != sensitive):
+                changed = r["revision"] != revision or r.get("project_name") != target.get("projectName")
+                # Reindex compares the approved inventory under lock at write time. A second
+                # preview would replace that revision with a fresh, unapproved one.
+                if not changed and name != "reindex_photos":
+                    try:
+                        changed = await self.sensitive_target(r, name, target, current) != sensitive
+                    except HTTPException as exc:
+                        if name in operation_preview.OPERATIONS and exc.detail == operation_preview.UNAVAILABLE:
+                            reject(412, operation_preview.CHANGED)
+                        raise
+                if changed:
+                    if name == "cancel_job":
+                        reject(412, job_preview.CHANGED)
+                    if name == "revoke_inference_key":
+                        reject(412, KEY_CHANGED)
+                    if name == "delete_project":
+                        reject(412, project_removal.CHANGED)
+                    if name == "reindex_photos":
+                        reject(412, photo_edits.REINDEX_CHANGED)
+                    if name in operation_preview.OPERATIONS:
+                        reject(412, operation_preview.CHANGED)
+                    if name in decision_preview.DECISIONS:
+                        reject(412, decision_preview.CHANGED)
+                    if name in settings_preview.SETTINGS:
+                        reject(412, settings_preview.CHANGED)
                     reject(412)
+            if name == "cancel_job":
+                r["approved_job"] = target["job"]
+            if name in operation_preview.FOLDERS or name in operation_preview.RETIRE:
+                r["reviewed_operation"] = target
+            if name in decision_preview.DECISIONS:
+                r["reviewed_decision"] = target
+            if name in settings_preview.SETTINGS:
+                r["reviewed_settings"] = target
             if name == "set_gpu_settings":
-                if await self.invoke(r, "get_gpu_settings", {}) != target["current"]:
-                    reject(412)
+                if await self.approval_gpus(r, target) != devices:
+                    reject(412, GPU_CHANGED)
+                previous = target["current"]
+                if await self.invoke(r, "get_gpu_settings", {}) != previous:
+                    reject(412, GPU_CHANGED)
+                r["approved_gpu_settings"] = json.dumps(
+                    [previous["allowedGpuIndices"], previous["maxConcurrentJobs"]], separators=(",", ":")
+                )
             r["approved_revision"] = revision
-            if name == "configure":
-                r["approved_previous_url"] = target["previousUrl"]
         result = await self.step(r, name, args)
         if name in ("start_training", "import_photos", "search_models", "start_prelabel"):
             while result["state"] in ("running", "queued", "stopping"):
@@ -1013,6 +1577,11 @@ class Runtime:
                 await asyncio.sleep(1)
                 result = await self.step(r, "inspection_status", scope)
         return result
+
+    def finish_removal(self, r):
+        r["state"] = "done"
+        text = project_deletion.REMOVED if r["removal_receipt"]["complete"] else project_deletion.LEFTOVER
+        self.event(r, "final", text, usage=r["usage"])
 
     async def loop(self, r):
         try:
@@ -1038,8 +1607,9 @@ class Runtime:
                             },
                         )
                 for _ in range(r["cfg"]["steps"]):
-                    if not (await r["client"].get("/api/session/me")).is_success:
-                        reject(401)
+                    session = await r["client"].get("/api/session/me")
+                    if not session.is_success:
+                        reject(507 if session.status_code == 507 else 401)
                     await self.refresh_access(r)
                     ctx = self.provider_context(r)
                     tools = self.tools(r, staged=True)
@@ -1048,11 +1618,17 @@ class Runtime:
                         break
                     (name, args), usage = await r["provider"].turn(ctx, tools, limit)
                     r["usage"] += usage
+                    r["usageSource"] = "estimated" if getattr(r["provider"], "estimated", False) else "reported"
+                    if "check_destination" in r:
+                        r["check_destination"]()
                     if r["usage"] > r["cfg"]["tokens"]:
                         break
+                    if name in {"final", "ask_user"}:
+                        require_text(args.get("text") if isinstance(args, dict) else None)
                     if name == "final":
                         r["state"] = "done"
-                        self.event(r, "final", args["text"], usage=r["usage"])
+                        self.event(r, "final", args["text"], usage=r["usage"],
+                                   **({"toolless": True} if args.get("toolless") else {}))
                         return
                     if name == "ask_user":
                         answer = await self.pause(r, "question", args["text"])
@@ -1060,7 +1636,7 @@ class Runtime:
                             {"question": args["text"], "answer": answer}
                         )
                         continue
-                    if isinstance(r["provider"], OpenAIProvider) and name not in {tool["name"] for tool in tools}:
+                    if isinstance(r["provider"], (OpenAIProvider, LocalProvider)) and name not in {tool["name"] for tool in tools}:
                         route_name = ROUTE_NAMES.get(name, name)
                         if route_name not in self.entries:
                             reject(403)
@@ -1071,6 +1647,9 @@ class Runtime:
                         }))
                         continue
                     await self.action(r, name, args)
+                    if r.get("removal_receipt"):
+                        self.finish_removal(r)
+                        return
                 r["state"] = "budget"
                 self.event(r, "final", "관리자가 설정한 실행 한도에 도달했습니다.")
         except asyncio.CancelledError:
@@ -1083,41 +1662,141 @@ class Runtime:
         except (TimeoutError, BudgetExceeded):
             r["state"] = "budget"
             self.event(r, "final", "관리자가 설정한 실행 한도에 도달했습니다.")
+        except UnconfirmedAction:
+            r["state"] = "failed"
+            self.event(r, "error", UNCONFIRMED, status=None, reason="assistant_unconfirmed_action")
+        except InvalidReply:
+            r["state"] = "failed"
+            self.event(r, "error", INVALID, status=None, reason="assistant_reply_format")
+        except LocalProviderError as exc:
+            r["state"] = "failed"
+            self.event(r, "error", exc.message, status=None, reason=exc.code)
         except Exception as exc:
             r["state"] = "failed"
-            status = getattr(exc, "status_code", None)
+            status = 507 if storage_full(exc, self.folder) else getattr(exc, "status_code", None)
+            detail = getattr(exc, "detail", None)
+            extra = {}
+            if isinstance(exc, RevisionError):
+                extra["reason"] = exc.code
+            elif status == 507:
+                extra["reason"] = "disk_nearly_full"
+            elif status == 412 and detail == DESTINATION_CHANGED:
+                extra["reason"] = "assistant_destination_changed"
+            elif status == 401 and detail == project_deletion.EXPIRED:
+                extra.update(reason="assistant_removal_session_expired", tool="delete_project")
+            elif status == 412 and detail == project_removal.CHANGED:
+                extra.update(reason="assistant_removal_changed", tool="delete_project")
+            elif status == 422 and detail == project_removal.UNAVAILABLE:
+                extra.update(reason="assistant_removal_unavailable", tool="delete_project")
+            elif status == 422 and detail == project_deletion.UNKNOWN:
+                extra.update(reason="assistant_removal_unknown", tool="delete_project")
+            elif status == 412 and detail == photo_edits.REINDEX_CHANGED:
+                extra.update(reason="assistant_reindex_changed", tool=r.get("active_tool"))
+            elif status in (409, 422) and detail == photo_edits.PHOTO_CHECK_FAILED:
+                extra.update(reason="assistant_photo_check_failed", tool=r.get("active_tool"))
+            elif status == 409 and detail == photo_edits.REINDEX_BUSY:
+                extra.update(reason="assistant_reindex_busy", tool=r.get("active_tool"))
+            elif status == 422 and detail == DELETION_UNAVAILABLE:
+                extra["reason"] = "assistant_deletion_unavailable"
+            elif status == 422 and detail == NORMAL_LABEL_MISSING:
+                extra["reason"] = "assistant_normal_label_missing"
+            elif status == 422 and detail == SETTING_UNAVAILABLE:
+                extra["reason"] = "assistant_setting_unavailable"
+            elif status == 403 and detail == CREATE_DENIAL:
+                extra["reason"] = "project_creation_not_allowed"
+            elif (status == 403 and not r.get("admin")
+                  and self.entries.get(r.get("active_tool"), {}).get("role") == "admin"):
+                extra["reason"] = "assistant_admin_required"
+            elif status == 409 and detail == LABEL_FOLDER_UNAVAILABLE:
+                extra["reason"] = "label_folder_unavailable"
+            elif status == 409 and detail == STALE_LABEL_PREVIEW:
+                extra["reason"] = "label_preview_changed"
+            elif status == 409 and detail == INSPECTION_FILES_GONE:
+                extra["reason"] = "inspection_files_missing"
+            elif status == 409 and detail == INSPECTION_MODEL_GONE:
+                extra["reason"] = "inspection_model_missing"
+            elif status in (412, 422) and isinstance(detail, str) and detail in job_preview.ERRORS:
+                extra.update(reason=job_preview.ERRORS[detail], tool="cancel_job")
+            elif status in (409, 412, 422) and isinstance(detail, str) and detail in operation_preview.ERRORS:
+                extra.update(reason=operation_preview.ERRORS[detail], tool=r.get("active_tool"))
+            elif status == 409 and detail == decision_preview.CLAIMED:
+                extra.update(reason="assistant_decision_claimed", tool=r.get("active_tool"))
+            elif status == 422 and detail == decision_preview.IMAGE:
+                extra.update(reason="assistant_decision_image", tool=r.get("active_tool"))
+            elif status in (422, 412) and detail in (
+                decision_preview.CHANGED, decision_preview.UNAVAILABLE, decision_preview.BLOCKED
+            ):
+                reason = {decision_preview.CHANGED: "assistant_decision_changed",
+                          decision_preview.UNAVAILABLE: "assistant_decision_unavailable",
+                          decision_preview.BLOCKED: "assistant_decision_blocked"}[detail]
+                extra.update(reason=reason, tool=r.get("active_tool"))
+            elif status == 412 and detail == settings_preview.CHANGED:
+                extra.update(reason="assistant_settings_changed", tool=r.get("active_tool"))
+            elif status == 422 and detail == settings_preview.UNAVAILABLE:
+                extra.update(reason="assistant_settings_incomplete", tool=r.get("active_tool"))
+            elif status == 412 and detail == KEY_CHANGED:
+                extra.update(reason="assistant_key_changed", tool="revoke_inference_key")
+            elif status == 422 and detail in (KEY_UNAVAILABLE, KEY_UNKNOWN):
+                reason = "assistant_key_unavailable" if detail == KEY_UNAVAILABLE else "assistant_key_unknown"
+                extra.update(reason=reason, tool="revoke_inference_key")
+            elif status == 412 and detail == WEBHOOK_CHANGED:
+                extra["reason"] = "webhook_changed"
+            elif status == 409 and detail == WEBHOOK_MISSING:
+                extra["reason"] = "webhook_missing"
+            elif status == 409 and detail == WEBHOOK_DISABLED:
+                extra["reason"] = "webhook_disabled"
+            elif status == 422 and detail == WEBHOOK_INVALID:
+                extra["reason"] = "webhook_invalid"
+            elif status in (409, 412) and detail == GPU_CHANGED:
+                extra["reason"] = "gpu_settings_changed"
+            elif status == 409 and detail == GPU_CPU_ONLY:
+                extra["reason"] = "gpu_cpu_only"
+            elif status == 409 and detail == GPU_UNAVAILABLE:
+                extra["reason"] = "gpu_unavailable"
             self.event(
                 r,
                 "error",
-                exc.detail if isinstance(exc, HTTPException) and exc.detail != "현재 요청을 수행할 수 없습니다."
+                STORAGE_WARNING if status == 507
+                else exc.detail if isinstance(exc, HTTPException) and exc.detail != "현재 요청을 수행할 수 없습니다."
                 else "이 작업에 필요한 권한이 없거나 승인이 거부되었습니다." if status == 403
                 else "요청을 수행할 수 없어 중단했습니다.",
                 status=status,
+                **extra,
             )
         finally:
             await r["client"].aclose()
             self.tasks.pop(r["id"], None)
-            with self.db() as db:
-                db.execute(
-                    "DELETE FROM uploads WHERE run_id=? OR expires<=?",
-                    (r["id"], time.time()),
-                )
-                db.commit()
+            try:
+                with self.db() as db:
+                    db.execute(
+                        "DELETE FROM uploads WHERE run_id=? OR expires<=?",
+                        (r["id"], time.time()),
+                    )
+                    db.commit()
+            except (OSError, sqlite3.OperationalError) as exc:
+                # Uploads bound to a run cannot be reused. Subsequent cleanup also removes expired ones.
+                if not storage_full(exc, self.folder):
+                    raise
 
     async def step(self, r, name, args):
         try:
             result = await self.invoke(r, name, dict(args))
         except BaseException as exc:
+            unknown = name == "cancel_job" and isinstance(exc, HTTPException) and exc.detail == job_preview.UNKNOWN
             self.event(
                 r,
                 "result",
-                self.entries[name]["title"] + " 작업을 마치지 못했습니다.",
+                job_preview.UNKNOWN if unknown else self.entries[name]["title"] + " 작업을 마치지 못했습니다.",
                 operationId=self.entries[name]["id"],
+                **({"reason": job_preview.ERRORS[job_preview.UNKNOWN]} if unknown else {}),
                 status=getattr(exc, "status_code", None),
                 actor=r["actor"],
                 usage=r["usage"],
             )
             raise
+        if name == "copy_inspection" and result["copiedCount"] != result["processed"]:
+            # Keep the one receipt with both counts. Do not request a conclusion or another operation.
+            reject(409, operation_preview.INCOMPLETE)
         record = dict(tool=PROVIDER_NAMES.get(name, name), result=result)
         if name in {"get_job", "inspection_status"} and r["history"] and r["history"][-1].get("tool") == name:
             r["history"][-1] = record
@@ -1126,6 +1805,10 @@ class Runtime:
         return result
 
     async def pause(self, r, state, text, **kw):
+        if state == "question":
+            _, kind = reply_for_display(text, attempted=r.get("operation_requested", False))
+            if kind == "unconfirmed":
+                raise UnconfirmedAction()
         r["state"] = state
         r["wait"] = asyncio.get_running_loop().create_future()
         self.event(r, state, text, requestId=uuid4().hex, **kw)

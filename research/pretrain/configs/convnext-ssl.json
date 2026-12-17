@@ -1,0 +1,38 @@
+{
+  "_comment": "Alternative backbone: ConvNeXt (MIT); class-token self-distillation only (no masked patches). Set model.init_sha256 for the chosen timm file.",
+  "seed": 0,
+  "data": {
+    "group_cap": 64,
+    "workers": 8
+  },
+  "model": {
+    "arch": "convnext_tiny",
+    "init_sha256": null,
+    "drop_path": 0.1,
+    "freeze_layers": 0
+  },
+  "objective": {
+    "dino_weight": 1.0,
+    "ibot_weight": 0.0,
+    "weak_weight": 0.0,
+    "anchor_weight": 0.0
+  },
+  "optim": {
+    "base_lr": 5e-05,
+    "layer_decay": 0.75,
+    "warmup_images": 200000,
+    "ema": [
+      0.996,
+      1.0
+    ]
+  },
+  "train": {
+    "epochs": 10,
+    "batch_per_device": 64,
+    "accumulate": 1,
+    "precision": "bf16",
+    "checkpoint_every_steps": 1000,
+    "drift_every_steps": 250,
+    "drift_floor": 0.8
+  }
+}

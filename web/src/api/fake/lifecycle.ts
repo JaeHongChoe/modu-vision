@@ -1,4 +1,5 @@
 import { ApiError } from '../types';
+import { SAMPLE_INSPECTION_REPORT_HTML, SAMPLE_MODEL_REPORT_HTML } from './sampleReport';
 import type { InspectionRun } from '../inspection';
 import type {
   DiskReport,
@@ -8,12 +9,13 @@ import type {
   ReportsApi,
   Retention,
 } from '../lifecycle';
-import { friendlyMessage } from '../errors';
+import { errorReferences, friendlyMessage } from '../errors';
 
 interface Deps {
   speedUp: number;
   /** 시험용: 서버 저장 공간이 거의 찼다 */
   diskFull: boolean;
+  projectName(projectId: string): string;
   activeOf(projectId: string): string | null;
   hasModel(projectId: string, modelId: string): boolean;
   removeModel(projectId: string, modelId: string): void;
@@ -31,7 +33,7 @@ const TRANSFER_RATE = 40;
 const GB = 1024 ** 3;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const fail = (code: string, details?: Record<string, unknown>) =>
-  new ApiError(code, friendlyMessage(code, '', details));
+  new ApiError(code, friendlyMessage(code, '', details), errorReferences(code, details));
 
 export function createFakeLifecycle(deps: Deps): LifecycleApi & ReportsApi {
   const archives = deps.archives;
@@ -46,10 +48,10 @@ export function createFakeLifecycle(deps: Deps): LifecycleApi & ReportsApi {
   };
   const disk = (scale: number): DiskReport => ({
     bytes: {
-      photos: 4.2 * GB * scale,
-      models: 2.6 * GB * scale,
-      runs: 1.1 * GB * scale,
-      caches: 0.4 * GB * scale,
+      photos: Math.round(4.2 * GB * scale),
+      models: Math.round(2.6 * GB * scale),
+      runs: Math.round(1.1 * GB * scale),
+      caches: Math.round(0.4 * GB * scale),
     },
     totalBytes: 500 * GB,
     freeBytes: (deps.diskFull ? 8 : 312) * GB,
@@ -58,7 +60,8 @@ export function createFakeLifecycle(deps: Deps): LifecycleApi & ReportsApi {
   const runOf = (projectId: string, id: string) => deps.runs(projectId).find((r) => r.id === id);
 
   return {
-    async deleteModel(projectId, modelId) {
+    async deleteModel(projectId, modelId, cleanupOf) {
+      if (cleanupOf !== undefined) throw fail('deletion_changed');
       await sleep(120 / deps.speedUp);
       if (!deps.hasModel(projectId, modelId)) throw fail('not_found');
       if (deps.activeOf(projectId) === modelId) throw fail('model_active');
@@ -83,10 +86,11 @@ export function createFakeLifecycle(deps: Deps): LifecycleApi & ReportsApi {
       if (!archives.has(runId)) archives.set(runId, { at: now(), deletedAt: null });
       return archiveView(runId);
     },
-    async deleteInspection(projectId, runId) {
+    async deleteInspection(projectId, runId, cleanupOf) {
       if (!runOf(projectId, runId)) throw fail('not_found');
       const a = archives.get(runId);
       if (!a) throw fail('inspection_not_archived');
+      if (cleanupOf !== undefined && a.deletedAt !== cleanupOf) throw fail('deletion_changed');
       a.deletedAt = a.deletedAt ?? now();
       return archiveView(runId);
     },
@@ -96,7 +100,7 @@ export function createFakeLifecycle(deps: Deps): LifecycleApi & ReportsApi {
     },
     async getServerDisk() {
       await sleep(80 / deps.speedUp);
-      return disk(1);
+      return { ...disk(1), backup: { finishedAt: null, schedule: 'inactive' } };
     },
     async getRetention(projectId) {
       const started = transfers.get(projectId) ?? performance.now();
@@ -127,7 +131,21 @@ export function createFakeLifecycle(deps: Deps): LifecycleApi & ReportsApi {
       await sleep(400 / deps.speedUp);
       return { verified: 48, elapsedSeconds: 0.4 };
     },
-    async reindexPhotos() {
+    async previewPhotoReindex(projectId) {
+      await sleep(400 / deps.speedUp);
+      return {
+        projectName: deps.projectName(projectId),
+        revision: 'a'.repeat(64),
+        registered: 48,
+        unchanged: 48,
+        added: 0,
+        missing: 0,
+        changed: 0,
+        indexed: 48,
+      };
+    },
+    async reindexPhotos(_projectId, revision) {
+      if (revision !== 'a'.repeat(64)) throw fail('photo_index_changed');
       await sleep(600 / deps.speedUp);
       return { indexed: 48 };
     },
@@ -162,7 +180,11 @@ export function createFakeLifecycle(deps: Deps): LifecycleApi & ReportsApi {
       const age = (Date.now() - job.started) * deps.speedUp;
       if (age > 1800) {
         job.state = 'completed';
-        job.downloadUrls = { html: `/report/${jobId}/html`, xlsx: `/report/${jobId}/xlsx` };
+        job.downloadUrls = {
+          html: `/report/${jobId}/html`,
+          xlsx: `/report/${jobId}/xlsx`,
+          ...(job.kind === 'model' ? { csv: `/report/${jobId}/csv` } : {}),
+        };
       } else if (age > 400) job.state = 'running';
       return { ...job };
     },
@@ -170,9 +192,25 @@ export function createFakeLifecycle(deps: Deps): LifecycleApi & ReportsApi {
       const job = reports.get(`${projectId}:${jobId}`);
       if (!job || job.state !== 'completed') throw fail('report_not_ready');
       return {
-        blob: new Blob([format === 'html' ? '<html></html>' : 'xlsx'], {
-          type: format === 'html' ? 'text/html' : 'application/octet-stream',
-        }),
+        blob: new Blob(
+          [
+            format === 'html'
+              ? job.kind === 'model'
+                ? SAMPLE_MODEL_REPORT_HTML
+                : SAMPLE_INSPECTION_REPORT_HTML
+              : format === 'csv'
+                ? '집계 구분\r\n'
+                : 'xlsx',
+          ],
+          {
+            type:
+              format === 'html'
+                ? 'text/html'
+                : format === 'csv'
+                  ? 'text/csv'
+                  : 'application/octet-stream',
+          },
+        ),
         filename: `report.${format}`,
       };
     },

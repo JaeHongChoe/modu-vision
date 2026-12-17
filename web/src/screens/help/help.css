@@ -1,0 +1,565 @@
+/* 도움말: 머리글 단추, 설명서 화면, 처음 사용자 안내 (screens/help) */
+.help-btn {
+  min-width: 40px;
+}
+.help-btn svg {
+  flex: none;
+}
+
+/* 도움말 옆에 도우미와 긴 계정 이름을 표시해도 설정과 진행 단계의 자리를 남긴다. */
+.top-in:has(.assistant-toggle):has(> nav) {
+  min-width: min(100%, 1366px);
+}
+.top-in:has(.help-btn) .top-left {
+  container: heading-brand / inline-size;
+}
+@container heading-brand (max-width: 140px) {
+  .brand .proj,
+  .brand > svg + span {
+    display: none;
+  }
+}
+@media (min-width: 1101px) {
+  @container heading-brand (max-width: 196px) {
+    .brand:has(.proj:not(:empty)) > svg + span {
+      display: none;
+    }
+  }
+}
+@media (max-width: 1200px) {
+  .top-tools:has(.help-btn) :is(.assistant-toggle > span, .help-btn-text) {
+    display: none;
+  }
+  .top-tools:has(.help-btn) .account-trigger span {
+    max-width: 7ch;
+  }
+}
+@media (max-width: 1060px) {
+  .top-in:has(.help-btn) {
+    padding-inline: var(--s-2);
+    gap: var(--s-1);
+  }
+  .top-tools:has(.help-btn) {
+    gap: var(--s-1);
+  }
+  .top-tools:has(.help-btn) .account-trigger span {
+    display: none;
+  }
+}
+
+/* 바깥 여백은 본문에 둔다. 마지막 줄까지 내려도 목차의 맨 위가 머리글 아래에 남는다. */
+main:has(> .help-screen) {
+  padding-bottom: var(--s-4);
+}
+.help-screen {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  gap: var(--s-6);
+  align-items: start;
+}
+.help-nav {
+  position: sticky;
+  top: calc(var(--top-h, 65px) + var(--s-4));
+  max-height: calc(100vh - var(--top-h, 65px) - var(--s-6));
+  overflow-y: auto;
+  padding: var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  font-size: var(--fs-sm);
+}
+.help-nav-title {
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--text-3);
+  letter-spacing: 0.02em;
+}
+.help-nav-title + .help-pages,
+.help-outline-head + .help-outline {
+  margin-bottom: var(--s-4);
+}
+.help-pages,
+.help-outline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.help-pages a,
+.help-outline a {
+  display: block;
+  padding: var(--s-1) var(--s-2);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  text-decoration: none;
+  line-height: 1.4;
+}
+.help-pages a:hover,
+.help-outline a:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.help-pages a[aria-current='page'],
+.help-outline a[aria-current='location'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}
+.help-outline-head {
+  position: sticky;
+  top: calc(-1 * var(--s-4));
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.help-outline-head p {
+  margin: 0;
+}
+.help-outline-head .link {
+  font-size: var(--fs-sm);
+}
+.help-outline {
+  padding-top: var(--s-2);
+}
+
+.help-subsection {
+  padding-left: var(--s-4);
+}
+.help-outline a {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.help-outline li:not(.help-subsection) > a {
+  font-weight: 600;
+}
+
+.help-doc {
+  min-width: 0;
+  padding-bottom: var(--s-7);
+  max-width: 860px;
+  line-height: 1.7;
+  font-size: var(--fs-md);
+}
+.help-tools {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--s-2);
+}
+.help-doc h1,
+.help-doc h2,
+.help-doc h3,
+.help-doc h4 {
+  scroll-margin-top: calc(var(--top-h, 65px) + var(--s-4));
+  line-height: 1.35;
+}
+.help-doc h1 {
+  font-size: var(--fs-xl);
+  margin: 0 0 var(--s-4);
+}
+.help-doc h2 {
+  font-size: var(--fs-lg);
+  margin: var(--s-6) 0 var(--s-3);
+  padding-bottom: var(--s-2);
+  border-bottom: 1px solid var(--line);
+}
+.help-doc h3 {
+  font-size: var(--fs-md);
+  margin: var(--s-5) 0 var(--s-2);
+}
+.help-doc h1:focus,
+.help-doc h2:focus,
+.help-doc h3:focus {
+  outline: none;
+}
+.help-doc h2:focus-visible,
+.help-doc h3:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.help-doc p,
+.help-doc ul,
+.help-doc ol {
+  margin: 0 0 var(--s-3);
+}
+.help-doc li + li {
+  margin-top: var(--s-1);
+}
+.help-doc li > ul,
+.help-doc li > ol {
+  margin: var(--s-1) 0 0;
+}
+.help-doc code {
+  font-family: var(--mono);
+  font-size: 0.9em;
+  padding: 1px 5px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.help-doc a {
+  color: var(--accent);
+}
+.help-repo {
+  border-bottom: 1px dotted var(--text-3);
+}
+.help-code {
+  margin: 0 0 var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  overflow-x: auto;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.help-code code {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.help-table {
+  margin: 0 0 var(--s-4);
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.help-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+}
+.help-table th,
+.help-table td {
+  /* 표 열의 최소 너비를 정할 때 256×256 같은 값은 한 줄로 센다. */
+  overflow-wrap: break-word;
+  padding: var(--s-2) var(--s-3);
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+.help-table th {
+  background: var(--surface-2);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.help-table td:first-child {
+  word-break: keep-all;
+  min-width: 5em;
+}
+.help-table td:first-child code {
+  overflow-wrap: break-word;
+}
+.help-table tr:last-child td {
+  border-bottom: 0;
+}
+.help-figure {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin: var(--s-4) 0;
+}
+.help-enlarge {
+  display: block;
+  max-width: 100%;
+  border: 0;
+  background: none;
+  padding: 0;
+  border-radius: var(--r);
+  cursor: zoom-in;
+}
+.help-enlarge > span {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  color: var(--accent);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.help-enlarge:hover img {
+  border-color: var(--accent);
+}
+.help-enlarge:hover span {
+  text-decoration: underline;
+}
+.help-figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+.help-figure figcaption {
+  margin-top: var(--s-2);
+  padding-right: 8.5em;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+div.modal.help-picture {
+  width: calc(100% - 2 * var(--s-4));
+  height: calc(100dvh - 2 * var(--s-4));
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
+}
+.help-picture-head,
+.help-picture-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+.help-picture-head {
+  gap: var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  border-bottom: 1px solid var(--line);
+}
+.help-picture-head h2 {
+  flex: 1 1 20em;
+  font-size: var(--fs-md);
+}
+.help-picture-tools [aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.help-image-pending {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: var(--s-1) var(--s-2);
+  border-radius: var(--r);
+  color: var(--text-2);
+  background: var(--surface);
+  font-size: var(--fs-sm);
+  pointer-events: none;
+  animation: help-image-wait 0.35s steps(1, end);
+}
+@keyframes help-image-wait {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.help-picture-body {
+  position: relative;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  background: var(--surface-2);
+  outline-offset: -3px;
+}
+.help-picture-body > * {
+  flex: none;
+  margin: auto;
+}
+.help-picture-body img.fit {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.help-picture > p {
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+  padding: var(--s-2) var(--s-4);
+  font-size: var(--fs-sm);
+}
+.help-inline-img {
+  max-height: 1.4em;
+  vertical-align: middle;
+}
+.help-missing {
+  padding: var(--s-3);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r);
+  color: var(--text-3);
+}
+.help-figure .help-missing {
+  display: block;
+}
+.help-missing .btn {
+  margin-left: var(--s-2);
+}
+.help-doc blockquote {
+  margin: 0 0 var(--s-3);
+  padding: var(--s-2) var(--s-4);
+  border-left: 3px solid var(--line-strong);
+  color: var(--text-2);
+}
+.help-doc hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: var(--s-6) 0 var(--s-4);
+}
+.help-offline {
+  margin-top: var(--s-6);
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+/* 처음 로그인한 사용자의 역할별 안내 */
+.first-guide-error,
+.first-guide {
+  margin-bottom: var(--s-5);
+}
+.first-guide {
+  display: flex;
+  gap: var(--s-5);
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: var(--s-4) var(--s-5);
+  border-left: 4px solid var(--accent);
+}
+.first-guide-body {
+  min-width: 0;
+}
+.first-guide h2 {
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-md);
+}
+.first-guide ol {
+  margin: 0;
+  padding-left: var(--s-5);
+  display: grid;
+  gap: var(--s-1);
+  font-size: var(--fs-ui);
+}
+.first-guide-note {
+  margin: var(--s-2) 0 0;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+.first-guide-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  flex: none;
+}
+
+@media (max-width: 900px) {
+  .help-screen {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .help-nav {
+    position: static;
+    max-height: min(44dvh, 300px);
+  }
+  .help-tools {
+    margin-bottom: 0;
+  }
+  .help-doc h1 {
+    padding-right: 0;
+  }
+  .first-guide {
+    flex-direction: column;
+  }
+  .first-guide-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 720px) {
+  .help-btn-text {
+    display: none;
+  }
+}
+.help-print-note {
+  order: 1;
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  align-items: center;
+  padding: var(--s-3) var(--s-4);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  font-size: var(--fs-ui);
+}
+.help-print-note [role='alert'] {
+  flex-basis: 100%;
+  color: var(--review);
+}
+@media print {
+  /* 지금 읽는 설명서만 출력한다. 도우미 대화, 초안, 계정 메뉴, 대화 상자는 용지에 싣지 않는다. */
+  body:has(.help-doc) > :not(#root),
+  #root:has(.help-doc) > :not(:has(.help-doc)),
+  .shell:has(.help-doc) > :not(main),
+  main:has(> .help-screen) > :not(.help-screen),
+  .help-nav,
+  .help-tools,
+  .help-enlarge > span,
+  .help-image-pending,
+  .help-doc .help-missing button,
+  .help-doc .sr {
+    display: none !important;
+  }
+  body:has(.help-doc) {
+    color-scheme: only light;
+    --bg: Canvas;
+    --surface: Canvas;
+    --surface-2: Canvas;
+    --text: CanvasText;
+    --text-2: CanvasText;
+    --text-3: CanvasText;
+    --line: GrayText;
+    --line-strong: GrayText;
+    --accent: CanvasText;
+    overflow: visible !important;
+    margin: 0 !important;
+  }
+  .shell:has(.help-doc),
+  .help-screen {
+    display: block;
+  }
+  main:has(> .help-screen) {
+    padding: 0;
+    max-width: none;
+  }
+  .help-doc {
+    padding-bottom: 0;
+    max-width: none;
+    font-size: 10pt;
+  }
+  .help-doc :is(h1, h2, h3, h4, h5, h6) {
+    break-after: avoid;
+    outline: none;
+  }
+  .help-doc :is(tr, figure) {
+    break-inside: avoid;
+  }
+  .help-table,
+  .help-code {
+    overflow: visible;
+  }
+  .help-code,
+  .help-table th {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .help-figure img {
+    max-height: 225mm;
+    width: auto;
+    object-fit: contain;
+  }
+  .help-figure figcaption {
+    padding-right: 0;
+  }
+}

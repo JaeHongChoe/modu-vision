@@ -12,7 +12,7 @@ from PIL import Image
 from pymodbus.client import AsyncModbusTcpClient
 
 from backend.tests.test_team_server import team, login
-from gateway import Config, serve, inspect
+from gateway import Config, Inspector, TemplateFrames, serve
 from protocols import transport
 from modu_line import Client
 
@@ -28,7 +28,7 @@ def test_soak(team, tmp_path):
     admin = login(api, "admin")
     pid = api.post("/api/v2/projects", json={"name":"soak","task":"classification"}, headers=admin).json()["id"]
     base = "/api/v2/projects/" + pid
-    key = api.post(base+"/inference-keys", headers=admin).json()["key"]
+    key = api.post(base+"/inference-keys", headers=admin, json={"name": "지속 실행"}).json()["key"]
     model = "missing"
     if os.getenv("MODU_SOAK_TRAIN") == "1":
         from backend.tests.test_api_v2 import imported, train
@@ -50,7 +50,7 @@ def test_soak(team, tmp_path):
         ids, latencies, outputs = [], [], {}
         try:
             async with transport(cfg.mode, cfg.host, cfg.port) as link:
-                gateway = asyncio.create_task(serve(link, cfg, lambda seq: inspect(cfg, client, seq)))
+                gateway = asyncio.create_task(serve(link, cfg, Inspector(client, TemplateFrames(cfg.image, cfg.deadline))))
                 plc = AsyncModbusTcpClient(cfg.host, port=cfg.port)
                 beat = 0
                 async def command(seq):

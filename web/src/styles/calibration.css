@@ -1,0 +1,101 @@
+/* 운영 → 모델 → 첫날 기준 맞춤 (screens/operation/CalibrationPanel.tsx) */
+.calibration .calibration-body {
+  max-width: 980px;
+}
+.calibration-progress {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.calibration-meter {
+  width: 100%;
+  max-width: 420px;
+  height: 8px;
+  accent-color: var(--accent);
+}
+.calibration-conflicts {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.calibration-conflicts ol {
+  padding-left: var(--s-5);
+  margin: var(--s-1) 0;
+}
+.calibration-conflicts li + li {
+  border-top: 1px solid var(--line);
+  margin-top: var(--s-1);
+  padding-top: var(--s-1);
+}
+.calibration-conflict-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 17em minmax(0, 1fr) 8.5em;
+  gap: var(--s-3);
+  padding: var(--s-1) 0;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 960px) {
+  .calibration-conflict-row {
+    grid-template-columns: 1fr;
+    gap: var(--s-1);
+  }
+}
+.calibration-table {
+  width: 100%;
+}
+.calibration-table caption {
+  caption-side: top;
+  text-align: left;
+  padding-bottom: var(--s-2);
+}
+.calibration-table th[scope='row'] {
+  font-weight: 500;
+  text-align: left;
+}
+.calibration-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.calibration-table .changed {
+  font-weight: 600;
+  color: var(--accent);
+}
+.calibration-table .defect-risk {
+  font-weight: 600;
+  color: var(--fail);
+}
+.calibration-rules summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.calibration-rules ul {
+  margin: var(--s-2) 0 0;
+  padding-left: var(--s-5);
+  max-width: 80ch;
+}
+.calibration-rollback {
+  border-top: 1px solid var(--line);
+  padding-top: var(--s-3);
+}
+.calibration-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.calibration-history > li {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--s-2);
+}
+.calibration-history p {
+  margin: var(--s-1) 0 0;
+}
+@media (max-width: 1400px) {
+  .calibration-table .num {
+    white-space: normal;
+  }
+}
+/* 결과 화면의 예측 단서 (screens/operation/ForecastBasis.tsx) */
+.forecast-basis p {
+  margin: 0;
+  max-width: 80ch;
+}

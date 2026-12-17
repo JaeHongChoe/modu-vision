@@ -1,0 +1,249 @@
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+
+// 운영: 여정의 다섯째 칸과 그 네 묶음(현황 · 검사 · 모델 · 기록). 가짜 어댑터 위에서 돈다.
+
+test('팀원의 폴더 검사에서 모델 정보와 지정 권한은 서로 다른 줄에 있다', async ({ page }) => {
+  await page.goto('/?fake=fast&role=team');
+  await page.locator('.sample-line').getByRole('button', { name: '샘플로 시작' }).click();
+  await page.getByRole('button', { name: /다음: 학습/ }).click();
+  await page.getByRole('button', { name: '학습 시작', exact: true }).click();
+  await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
+  await expect(page.getByTestId('decision-strip')).not.toContainText('지정할 수 있');
+  await page.getByRole('button', { name: '운영', exact: true }).click();
+  await tabs(page).getByRole('link', { name: '검사' }).click();
+  const model = page.locator('.model-note').first();
+  await expect(model.locator('p').filter({ hasText: '가장 최근 학습' })).toHaveCount(1);
+  await expect(model.locator('p').filter({ hasText: '운영 권한이 있는' })).toHaveText(
+    '운영 권한이 있는 프로젝트 소유자 또는 관리자만 지정할 수 있습니다.',
+  );
+  await expect(model.getByText(/가장 최근 학습 운영 권한|번호 [a-z0-9]+ 운영 권한/)).toHaveCount(0);
+  await expect(page.locator('#main').getByText(/시험 검사.*자동 합격 근거/)).toHaveCount(1);
+});
+
+const tabs = (page: Page) => page.getByRole('navigation', { name: '운영 묶음' });
+
+test('여정은 결과 확인과 운영을 나누고, 현황은 할 일 · 상태 · 입력 · 오늘 검사 순으로 보인다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/result?fake=fast&record=today');
+  const journey = page.getByRole('navigation', { name: '진행 단계' });
+  await expect(journey.getByRole('button')).toHaveText([
+    /오늘/,
+    /사진과 이름표/,
+    /학습/,
+    /결과 확인/,
+    /운영/,
+  ]);
+  // 결과 화면 맨 위가 어느 모델의 결과인지 말한다
+  await expect(page.locator('.result-model-line')).toContainText(/운영 모델 .+의 결과입니다\./);
+  await journey.getByRole('button', { name: '운영', exact: true }).click();
+  await expect(page).toHaveURL(/\/p\/recent-screw\/operate$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 현황');
+  await expect(tabs(page).getByRole('link')).toHaveText(['현황', '검사', '모델', '기록']);
+  await expect(tabs(page).getByRole('link', { name: '현황' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  const headings = page.locator('#main h2');
+  await expect(headings).toHaveText([
+    '지금 할 일',
+    '상태',
+    '입력',
+    '오늘 검사',
+    '운영 추이',
+    '변화 감지',
+  ]);
+  // 상태: 운영 모델과 지정한 때·사람(업그레이드 때 이전은 서버)
+  await expect(page.getByText(/에 서버 지정/)).toBeVisible();
+  // 오늘 검사는 결정 기록을 센 값이다
+  const today = page.getByRole('region', { name: '오늘 검사' });
+  await expect(today.locator('.op-stats > div')).toHaveCount(5);
+  await expect(today.getByText('검사', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: '입력' })).toContainText(
+    /라인 판정 오늘 마지막 요청 \d\d:\d\d/,
+  );
+  const day = (await today.innerText()).match(/\d{4}-\d{2}-\d{2}/)?.[0];
+  expect(day).toBeTruthy();
+  await today.getByRole('link', { name: '기록 보기' }).click();
+  await expect(page).toHaveURL(
+    '/p/recent-screw/operate/records?from=' + day + '&to=' + day + '&newest=1',
+  );
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('결정 기록');
+  const rows = page.locator('table.decision-table tbody tr');
+  await expect(rows.first()).toBeVisible();
+  await expect(rows.first()).toContainText('CAM_00230.jpg');
+  await expect(rows.first()).toBeInViewport();
+  await page.getByRole('button', { name: '다음', exact: true }).click();
+  await expect(rows.first()).toContainText('CAM_00180.jpg');
+  const position = page.locator('.decision-position');
+  await expect(position).toBeFocused();
+  await expect
+    .poll(async () =>
+      position.evaluate(
+        (node) =>
+          node.getBoundingClientRect().top >=
+          document.querySelector('.op-tabs')!.getBoundingClientRect().bottom,
+      ),
+    )
+    .toBe(true);
+  await page.getByRole('button', { name: '오래된 순으로 보기' }).click();
+  await expect(position).toContainText('1쪽');
+  await expect(rows.first()).toContainText('CAM_00001.jpg');
+  await tabs(page).getByRole('link', { name: '기록', exact: true }).click();
+  await expect(page.getByLabel('시작일')).toHaveValue('');
+  await expect(page.getByLabel('종료일')).toHaveValue('');
+  await page.goBack();
+  await expect(rows.first()).toContainText('CAM_00230.jpg');
+  await expect(rows.first()).toBeInViewport();
+});
+
+test('이전 주소는 운영의 새 주소로 넘어간다', async ({ page }) => {
+  await page.goto('/p/recent-screw/result/inspect?fake=fast');
+  await expect(page).toHaveURL(/\/operate\/inspect\?fake=fast$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('폴더 검사');
+  await expect(tabs(page).getByRole('link', { name: '검사' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  await page.goto('/p/recent-screw/train/advanced/models?fake=fast');
+  await expect(page).toHaveURL(/\/operate\/model\?fake=fast$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 모델');
+  await expect(page.getByRole('heading', { level: 2, name: '모델 목록' })).toBeVisible();
+  const models = page.getByRole('table', { name: '완료한 모델' });
+  await expect(models.locator('tr.in-use')).toContainText('시험 40장: 놓친 불량 1장');
+  await models.getByRole('button', { name: '운영 모델로 지정…' }).first().click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog.getByRole('row', { name: /^놓친 불량/ })).toContainText(
+    '시험에서 놓친 불량 1장',
+  );
+  for (const column of [0, 1]) {
+    const counts = dialog.getByRole('row', { name: /^평가 사진의 불량/ }).getByRole('cell');
+    await expect(counts.nth(column)).toHaveText(/^시험 \d+장검증 3장$/);
+    const overcalls = dialog.getByRole('row', { name: /^과검출/ }).getByRole('cell');
+    await expect(overcalls.nth(column)).toHaveText(/^시험 알 수 없음검증 \d+장$/);
+  }
+  await page.keyboard.press('Escape');
+  await expect(models.getByRole('button', { name: '운영 모델로 지정…' }).first()).toBeFocused();
+  await expect(page.getByRole('heading', { name: '운영 모델 지정 이력' })).toBeVisible();
+  await page.goto('/p/recent-screw/result/package?fake=fast');
+  await expect(page).toHaveURL(/\/operate\/model\/package\?fake=fast$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('모델 패키지');
+  await page.goto('/p/recent-screw/result/drift?fake=fast');
+  await expect(page).toHaveURL(/\/operate\/drift\?fake=fast$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('변화 감지');
+});
+
+test('검사자는 운영에서 할 일과 검사 기록, 지정 이력, 이 프로젝트의 결정 기록을 읽는다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/operate?fake=fast&role=inspector');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 현황');
+  await expect(page.getByRole('heading', { name: '지금 할 일' })).toBeVisible();
+  await tabs(page).getByRole('link', { name: '검사' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('검사 기록');
+  await tabs(page).getByRole('link', { name: '모델' }).click();
+  await expect(
+    page.getByText('운영 모델은 운영 권한이 있는 프로젝트 소유자 또는 관리자가 지정합니다.'),
+  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: '운영 모델 지정 이력' })).toBeVisible();
+  await expect(page.locator('.adv-screen .page-head .lead')).toHaveText(
+    '운영 모델이 언제, 왜 바뀌었는지 지정 이력에서 확인합니다.',
+  );
+  await expect(page.getByRole('button', { name: /운영 모델로 지정|되돌리기/ })).toHaveCount(0);
+  await tabs(page).getByRole('link', { name: '기록' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('결정 기록');
+  await expect(page.locator('table.decision-table tbody tr').first()).toBeVisible();
+  await page.goto('/p/recent-screw/operate/model/package?fake=fast&role=inspector');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('모델 패키지');
+  await expect(page.getByRole('button', { name: '패키지 만들기' })).toBeEnabled();
+});
+
+test('운영 모델이 없으면 현황은 다음 할 일 하나를 말한다', async ({ page }) => {
+  await page.goto('/?fake=fast');
+  await page.locator('.sample-line').getByRole('button', { name: '샘플로 시작' }).click();
+  await page.getByRole('button', { name: /다음: 학습/ }).click();
+  await page.getByRole('button', { name: '학습 시작', exact: true }).click();
+  await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
+  await expect(page.locator('.result-model-line')).toContainText('운영 모델 아님');
+  const pass = page.getByRole('region', { name: '자동 합격' });
+  await expect(pass).toContainText('시험 검사는 현장 근거에 포함되지 않습니다.');
+  const prepare = pass.getByRole('link', { name: '검사 결과 확인 준비', exact: true });
+  await expect(prepare).toHaveClass(/primary/);
+  await prepare.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: '운영 준비' })).toBeFocused();
+  await expect(page.getByRole('button', { name: '운영 모델로 지정…' })).toBeInViewport();
+  await expect(page.getByRole('heading', { name: '폴더 검사' })).toHaveCount(0);
+  await page
+    .getByRole('navigation', { name: '진행 단계' })
+    .getByRole('button', { name: '운영', exact: true })
+    .click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 현황');
+  await expect(page.locator('#main').getByRole('status')).toContainText(
+    '운영 모델을 지정하면 운영을 시작합니다',
+  );
+  await expect(page.getByRole('heading', { name: '상태' })).toHaveCount(0);
+  await page.getByRole('button', { name: '결과 확인으로' }).click();
+  await expect(page).toHaveURL(/\/result$/);
+});
+
+test('좁은 화면에서 키보드로 운영 묶음을 이동합니다', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/p/recent-screw/operate?fake=fast');
+  await tabs(page).getByRole('link', { name: '현황' }).focus();
+  for (const name of ['검사', '모델', '기록']) {
+    await page.keyboard.press('Tab');
+    const link = tabs(page).getByRole('link', { name, exact: true });
+    await expect(link).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(link).toHaveAttribute('aria-current', 'page');
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(390);
+    await link.focus();
+  }
+});
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`운영 현황에서 전송 실패를 확인하고 관리자가 다시 전송을 요청합니다 (${theme})`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/p/recent-screw/operate?fake=fast&record=failed-alert&role=inspector');
+    const failures = page.getByRole('region', { name: '운영 알림 전송 실패' });
+    await expect(failures).toContainText('예약 백업 실패 · 전송 번호 42');
+    await expect(failures).toContainText(/\d\d:\d\d · 10회 시도/);
+    await expect(failures.getByRole('button', { name: '다시 전송 요청' })).toHaveCount(0);
+    await expect(failures).toContainText('관리자에게 전송 번호를 알려');
+    await expect(failures.getByRole('link')).toHaveCount(0);
+    await page.goto('/p/recent-screw/operate?fake=fast&record=failed-alert');
+    for (const width of [1280, 1920, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await failures.getByRole('button', { name: '다시 전송 요청' }).scrollIntoViewIfNeeded();
+      await expect(failures.getByRole('button', { name: '다시 전송 요청' })).toBeInViewport();
+      expect(await failures.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
+        await failures.evaluate((el) => el.clientWidth + 1),
+      );
+      if (process.env.MV_CAPTURE_DIR)
+        await page.screenshot({
+          path: join(process.env.MV_CAPTURE_DIR, `alerts-${theme}-${width}.png`),
+        });
+    }
+    await expect(failures.getByRole('link', { name: '웹훅 설정 확인' })).toHaveAttribute(
+      'href',
+      '/admin/line-keys?project=recent-screw#webhook-title',
+    );
+    await failures.getByRole('button', { name: '다시 전송 요청' }).click();
+    await expect(failures.getByRole('status')).toHaveText('다시 전송을 요청했습니다.');
+    await expect(failures.getByText(/전송 번호 42/)).toHaveCount(0);
+    await expect(failures.getByRole('heading')).toHaveText('운영 알림 전송 실패 후 재전송');
+    await expect(failures).toContainText('예약 백업 실패 · #42');
+    await expect(failures).toContainText('새 전송 결과를 아직 확인하지 못했습니다.');
+    await expect(failures.getByRole('link', { name: '웹훅 설정 확인' })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+  });
+}

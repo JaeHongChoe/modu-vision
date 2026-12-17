@@ -1,14 +1,28 @@
 import { describe, expect, it } from 'vitest';
+import { segResult } from '../messages';
 import type { SegmentationPhoto, SegmentationResults } from '../api/segmentation';
 import {
   groupKind,
   groupSegmentationPhotos,
+  hasDetectedRegion,
   independentCounts,
+  validationGoodOnly,
   rawVerdict,
   reassess,
+  segmentationPreview,
   reviewFloor,
   suspensionOf,
 } from './segmentation';
+
+it('새 사진의 영역 확률은 끝값과 미측정을 구분한다', () => {
+  const line = (v?: number) => segResult.judgeRegion('얼룩', v, 1500);
+  expect(line(0.9975929856300354)).toBe('얼룩 · 영역 확률 99.76% · 1,500픽셀');
+  expect(line(0.99999999)).toContain('99.99% 초과');
+  expect(line(0.00000001)).toContain('0.01% 미만');
+  expect(line(1)).toContain('100%');
+  expect(line(0)).toContain('확률 0%');
+  expect(line()).toContain('확률 미측정');
+});
 
 const photo = (over: Partial<SegmentationPhoto>): SegmentationPhoto => ({
   photoId: over.name ?? 'p',
@@ -24,6 +38,51 @@ const photo = (over: Partial<SegmentationPhoto>): SegmentationPhoto => ({
   ...over,
 });
 
+it('검증 점수가 0인 경우 실제 영역, 빈 예측과 기록이 없는 이전 평가를 구분한다', () => {
+  const empty = photo({ score: 0, foundRegions: [] });
+  const mark = { cls: '얼룩', x: 0, y: 0, w: 2, h: 1, area: 2, confidence: 0 };
+  const counts = { found: 0, missed: 1, false: 0, intersection: 0, union: 2 };
+  expect(hasDetectedRegion(empty)).toBe(false);
+  expect(hasDetectedRegion({ ...empty, missedRegions: [mark] })).toBe(false);
+  expect(hasDetectedRegion({ ...empty, foundRegions: [mark] })).toBe(true);
+  expect(hasDetectedRegion({ ...empty, falseRegions: [mark] })).toBe(true);
+  const legacy = { ...empty, foundRegions: null };
+  expect(hasDetectedRegion(legacy)).toBeNull();
+  expect(hasDetectedRegion({ ...legacy, score: 0.2 })).toBe(true);
+  expect(hasDetectedRegion({ ...legacy, perClass: { 얼룩: counts } })).toBe(false);
+  expect(hasDetectedRegion({ ...legacy, perClass: { 얼룩: { ...counts, found: 1 } } })).toBe(true);
+});
+
+it('검증 양품만 있는 평가에서 과검출과 재검을 구분하고 독립 시험과 섞지 않는다', () => {
+  const good = photo({ split: 'val', defective: false });
+  const passEvidence = {
+    defectiveValidationPhotos: 0,
+    falsePasses: 0,
+    zeroMissUpper95AtFixedThreshold: null,
+    allowAutomaticPass: false,
+  };
+  const review = photo({
+    split: 'val',
+    defective: false,
+    verdict: 'REVIEW',
+    verdictAtThreshold: 'OK',
+  });
+  const photos = [good, review];
+  expect(validationGoodOnly({ passEvidence, photos })).toEqual({ good: 2, rejected: 1, review: 1 });
+  expect(independentCounts(photos).good).toBe(0);
+  expect(
+    validationGoodOnly({ passEvidence: { ...passEvidence, defectiveValidationPhotos: 1 }, photos }),
+  ).toBeNull();
+  for (const rows of [
+    [],
+    [good, photo({ split: 'val' })],
+    [good, photo({ defective: false })],
+    [good, { ...review, score: NaN }],
+  ]) {
+    expect(validationGoodOnly({ passEvidence, photos: rows })).toBeNull();
+  }
+});
+
 describe('판정 규칙 (서버와 같다)', () => {
   it('기준 이상은 불합격, 기준−0.20(최소 0.30) 이상은 재검, 그 밖은 합격이다', () => {
     expect(rawVerdict(0.6, 0.6)).toBe('NG');
@@ -33,6 +92,44 @@ describe('판정 규칙 (서버와 같다)', () => {
     expect(rawVerdict(0, 0.6)).toBe('OK');
     expect(reviewFloor(0.4)).toBeCloseTo(0.3);
     expect(reviewFloor(0.9)).toBeCloseTo(0.7);
+  });
+});
+
+describe('분할 기준 미리 보기', () => {
+  const validation = [
+    photo({ split: 'val', score: 0.2999 }),
+    photo({ split: 'val', score: 0.3 }),
+    photo({ split: 'val', score: 0.4 }),
+    photo({ split: 'val', defective: false, score: 0.6 }),
+    photo({ split: 'val', defective: false, score: 0.59 }),
+  ];
+
+  it('시험이 없을 때만 검증 사진을 쓰며 양품의 재검과 과검출을 구분한다', () => {
+    expect(segmentationPreview(validation, 0.6)).toEqual({
+      split: 'val',
+      defects: 3,
+      missedDefects: 2,
+      good: 2,
+      flaggedGood: 1,
+    });
+    expect(segmentationPreview(validation, 0.3)).toEqual({
+      split: 'val',
+      defects: 3,
+      missedDefects: 1,
+      good: 2,
+      flaggedGood: 2,
+    });
+  });
+
+  it('한 종류만 있어도 시험과 검증을 섞지 않는다', () => {
+    expect(segmentationPreview([...validation, photo({ score: 0 })], 0.6)).toEqual({
+      split: 'test',
+      defects: 1,
+      missedDefects: 1,
+      good: 0,
+      flaggedGood: 0,
+    });
+    expect(segmentationPreview([], 0.6)).toMatchObject({ good: 0, defects: 0 });
   });
 });
 

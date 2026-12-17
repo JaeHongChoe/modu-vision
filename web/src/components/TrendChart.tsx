@@ -7,7 +7,7 @@ import { useId } from 'react';
  * 글자는 SVG 밖(HTML)에 두어 크기가 바뀌어도 글자가 늘어나지 않는다.
  */
 
-export type VerdictTone = 'pass' | 'review' | 'fail';
+export type VerdictTone = 'pass' | 'review' | 'fail' | 'category';
 export interface TrendSeries {
   key: string;
   label: string;
@@ -47,10 +47,14 @@ export function TrendChart(props: TrendChartProps) {
   return props.kind === 'bars' ? <Bars {...props} uid={uid} /> : <Rate {...props} uid={uid} />;
 }
 
-/** 범례·칸 견본에 쓰는 무늬 정의 */
-function Patterns({ uid }: { uid: string }) {
+/** 범례·칸 견본에 쓰는 무늬 정의. 축이 있는 그림(TrendAxisChart)도 같은 무늬를 쓴다. */
+export function TrendPatterns({ uid }: { uid: string }) {
   return (
     <defs>
+      <pattern id={`${uid}-category`} width="5" height="5" patternUnits="userSpaceOnUse">
+        <rect width="5" height="5" className="tc-category-bg" />
+        <path d="M0 2.5 H5" className="tc-category-line" />
+      </pattern>
       <pattern id={`${uid}-review`} width="6" height="6" patternUnits="userSpaceOnUse">
         <rect width="6" height="6" className="tc-review-bg" />
         <path d="M-1 7 L7 -1 M-1 1 L1 -1 M5 7 L7 5" className="tc-review-line" />
@@ -63,7 +67,7 @@ function Patterns({ uid }: { uid: string }) {
   );
 }
 
-function fillOf(uid: string, tone: VerdictTone): string | undefined {
+export function trendFill(uid: string, tone: VerdictTone): string | undefined {
   return tone === 'pass' ? undefined : `url(#${uid}-${tone})`;
 }
 
@@ -90,7 +94,7 @@ function Bars({
       role="img"
       aria-label={summary}
     >
-      <Patterns uid={uid} />
+      <TrendPatterns uid={uid} />
       <line x1={0} x2={BAR_W} y1={base + 0.5} y2={base + 0.5} className="tc-axis" />
       {values.map((v, i) => {
         const x = i * step + (step - bw) / 2;
@@ -117,7 +121,7 @@ function Bars({
                     width={bw}
                     height={h}
                     className={`tc-${s.tone}`}
-                    fill={fillOf(uid, s.tone)}
+                    fill={trendFill(uid, s.tone)}
                     data-series={s.key}
                   />
                 );
@@ -135,8 +139,8 @@ export function TrendSwatch({ tone }: { tone: VerdictTone }) {
   const uid = useId().replace(/:/g, '');
   return (
     <svg className="trend-swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-      <Patterns uid={uid} />
-      <rect width="12" height="12" rx="2" className={`tc-${tone}`} fill={fillOf(uid, tone)} />
+      <TrendPatterns uid={uid} />
+      <rect width="12" height="12" rx="2" className={`tc-${tone}`} fill={trendFill(uid, tone)} />
     </svg>
   );
 }

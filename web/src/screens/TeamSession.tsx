@@ -1,18 +1,89 @@
 import { admin as adminMessages } from '../messages.admin';
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { localizeAccountInputs } from './accountValidation';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type MutableRefObject,
+} from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { accounts as M, app } from '../messages';
-import { USERNAME_PATTERN, accountError, session, type User } from '../api/session';
+import { accounts as M, app, common } from '../messages';
+import { operation } from '../messages.operation';
+import { storageText } from '../messages.lifecycle';
+import {
+  accountError,
+  readUnsaved,
+  session,
+  SessionError,
+  type ExpiredDetail,
+  type SessionEnd,
+  type SessionInfo,
+  type UnsavedAction,
+  type User,
+} from '../api/session';
+import {
+  PasswordChangeForm,
+  SessionWarning,
+  UnsavedNotice,
+  endedMessage,
+  unsavedTime,
+} from './AccountSecurity';
 import { Button } from '../components/Button';
+import { AccountActionNotice, useAccountAction, type AccountFailure } from './AccountActions';
 import { BrandMark } from '../components/icons';
-import { LoadingBlock } from '../components/StateMessage';
+import { LoadingBlock, RetryNotice } from '../components/StateMessage';
+import { ResetPassword } from './admin/ResetPassword';
+import { useUserList } from './admin/useUserList';
+import { storageWarning } from '../api/storageWarning';
+import { ReadFailure, StorageLink } from './StorageReadNotice';
+import { helpPath } from './help/manual';
+import { setupKeys } from '../api/setupHooks';
 import { PageHeading } from '../components/PageHeading';
 import { usePageTitle } from '../usePageTitle';
+import { sso as S } from '../messages.notify';
+import {
+  account as accountText,
+  firstLogin as F,
+  ssoAdmin as SA,
+  userList as U,
+} from '../messages.team';
+import { admin as A } from '../messages.admin';
+import { ConfirmDialog } from '../components/Dialogs';
+import { NewUserForm } from './admin/UsersNewForm';
+import { DisplayNameForm } from './admin/AccountNames';
+import {
+  changeProblem,
+  changeRequest,
+  confirmedChange,
+  type UserChange,
+  type UserNotice,
+} from './admin/accountUpdates';
+import {
+  SsoMenu,
+  SsoSignIn,
+  signInMethod,
+  ssoErrorText,
+  startSso,
+  useSignInOptions,
+  useSsoReturn,
+} from './SignIn';
 
 import './team.css';
 
 const Context = createContext<User | null>(null);
+const HeaderNotices = createContext<ReactNode>(null);
+
+export function AccountNotices() {
+  return useContext(HeaderNotices);
+}
+
+const OwnReset = createContext<() => void>(() => {});
+const LateNotice = createContext<(problem: AccountFailure | null) => void>(() => {});
 
 /** 로그인한 사용자. 팀 로그인이 없는 구성(가짜 어댑터)에서는 null */
 export const useAccount = (): User | null => useContext(Context);
@@ -20,12 +91,20 @@ export const useAccount = (): User | null => useContext(Context);
 const People = createContext<Record<string, string> | undefined>(undefined);
 const peopleKey = ['session-people'];
 
+/** 기록에 남은 사용자 이름을 화면에 보일 이름으로. 표시 이름이 있으면 "표시 이름 (아이디)" */
+export function personLabel(
+  username: string | null | undefined,
+  people: Record<string, string> | undefined,
+): string {
+  // 로그인 없는 단일 사용자 구성은 서버가 'process-token'으로 기록한다. 내부 이름 대신 화면 용어로 보인다.
+  if (username === 'process-token') return operation.history.localOperator;
+  const display = username && people && Object.hasOwn(people, username) ? people[username] : null;
+  return display && display !== username ? `${display} (${username})` : (username ?? '');
+}
+
 export function usePersonName() {
   const people = useContext(People);
-  return (username: string | null | undefined) => {
-    const display = username && people && Object.hasOwn(people, username) ? people[username] : null;
-    return display && display !== username ? `${display} (${username})` : (username ?? '');
-  };
+  return (username: string | null | undefined) => personLabel(username, people);
 }
 
 function PeopleProvider({ children }: { children: ReactNode }) {
@@ -37,32 +116,155 @@ function PeopleProvider({ children }: { children: ReactNode }) {
   return <People.Provider value={data?.people}>{children}</People.Provider>;
 }
 
+/** 이전 로그인에서 시작한 저장·로그아웃 요청의 진행 상태는 이번 로그인과 분리한다. */
+function FirstPassword({
+  user,
+  carried,
+  onDone,
+}: {
+  user: User;
+  carried: MutableRefObject<string | undefined>;
+  onDone: () => void;
+}) {
+  const [firstNotice, setFirstNotice] = useState<AccountFailure | null>(null);
+  const firstExit = useAccountAction(setFirstNotice);
+  const retryExit = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (firstNotice) retryExit.current?.focus();
+  }, [firstNotice]);
+  const [changing, setChanging] = useState(false);
+  return (
+    <main id="main" className="login-page login-update">
+      <div className="card pad login-card">
+        <div className="login-brand">
+          <BrandMark />
+          <span>{app.brandName}</span>
+        </div>
+        <h1>{M.temporaryTitle}</h1>
+        <p className="muted">
+          {firstNotice ? F.resume : carried.current ? F.carriedLead : M.temporaryLead}
+        </p>
+        {firstExit.pending ? (
+          <LoadingBlock text={accountText.signingOut} />
+        ) : (
+          <PasswordChangeForm
+            forced
+            carried={carried.current}
+            user={user}
+            onSaving={setChanging}
+            onDone={onDone}
+          />
+        )}
+        {firstNotice && (
+          <AccountActionNotice problem={firstNotice} admin={!!user.administrator} forced />
+        )}
+        <Button
+          variant="ghost"
+          ref={retryExit}
+          disabled={changing || !!firstExit.pending}
+          aria-busy={!!firstExit.pending}
+          onClick={() => {
+            carried.current = undefined;
+            void firstExit.run('logout');
+          }}
+        >
+          {M.logout}
+        </Button>
+      </div>
+    </main>
+  );
+}
+
 export function TeamSession({ children }: { children: ReactNode }) {
+  useEffect(localizeAccountInputs, []);
   const [user, setUser] = useState<User | null>();
+  const [lateNotice, setLateNotice] = useState<AccountFailure | null>(null);
+  const [readFailure, setReadFailure] = useState('');
+  const [readAttempt, setReadAttempt] = useState(0);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
+  // 로그인이 끝난 까닭과, 그 순간 저장되지 않은 작업. 다시 로그인해도 보던 경로는 그대로다.
+  const [ended, setEnded] = useState<SessionEnd | 'own-reset' | null>(null);
+  const [unsaved, setUnsaved] = useState<UnsavedAction | null>(() => readUnsaved());
+  const signedIn = useRef(false);
+  const [info, setInfo] = useState<SessionInfo | undefined>();
+  const absoluteSeconds = useRef<number | undefined>(undefined);
   const cache = useQueryClient();
+  const signInQuery = useSignInOptions();
+  const signIn = signInQuery.isSuccess ? signInQuery.data : undefined;
+  const [ssoReturn, clearSsoReturn] = useSsoReturn();
+  const ssoName = signIn?.sso?.name;
+  const ssoFailed = !!ssoReturn.error && !ssoInformational(ssoReturn.error);
+  // 로그인 양식에서 방금 입력한 비밀번호. 임시 비밀번호를 바꾸는 화면이 다시 묻지 않도록 메모리에만 잠시 둔다.
+  const carried = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (user) {
+      signedIn.current = true;
+      if (user.session) absoluteSeconds.current = user.session.absolute_seconds;
+    }
+  }, [user]);
+  const afterOwnReset = useCallback(() => {
+    setEnded('own-reset');
+    setInfo(undefined);
+    setUser(null);
+    cache.clear();
+  }, [cache]);
+  const verifyNow = useCallback(() => {
+    void session<User>('me').catch(() => {});
+  }, []);
   useEffect(() => {
     let active = true;
-    const expired = () => {
+    const expired = (event: Event) => {
+      const detail = (event as CustomEvent<ExpiredDetail>).detail as ExpiredDetail | undefined;
+      const reason = detail?.reason ?? 'ended';
+      // 처음 접속에서 쿠키가 없는 경우는 알릴 것이 없다. 만료된 로그인은 새로 고침 뒤에도 까닭을 보인다.
+      if (signedIn.current || reason === 'idle' || reason === 'absolute')
+        setEnded((current) => (current === 'own-reset' ? current : reason));
+      if (detail?.unsaved) setUnsaved(detail.unsaved);
+      carried.current = undefined;
+      setInfo(undefined);
       setUser(null);
       cache.clear();
     };
+    const unsavedEarlier = (event: Event) =>
+      setUnsaved((event as CustomEvent<UnsavedAction>).detail);
+    window.addEventListener('mv-unsaved', unsavedEarlier);
     window.addEventListener('mv-expired', expired);
-    session<User>('me')
+    session<User | null>('me?optional=1')
       .then((u) => active && setUser(u))
-      .catch(() => active && setUser(null));
+      .catch((err) => {
+        if (!active) return;
+        if (err instanceof SessionError && err.status === 401) setUser(null);
+        else
+          setReadFailure(
+            storageWarning(err) ? accountText.sessionSpace : accountText.sessionUnknown,
+          );
+      });
     return () => {
       active = false;
+      window.removeEventListener('mv-unsaved', unsavedEarlier);
       window.removeEventListener('mv-expired', expired);
     };
-  }, [cache]);
+  }, [cache, readAttempt]);
   useEffect(() => {
     if (!user) return;
+    let active = true;
     const verify = () => {
       void session<User>('me')
         .then((current) => {
+          if (!active) return;
           if (current.id !== user.id) location.reload();
+          else {
+            setInfo(current.session);
+            if (
+              user.sso_linked !== current.sso_linked ||
+              user.sso_pending !== current.sso_pending ||
+              user.sso_identity !== current.sso_identity ||
+              user.password_login !== current.password_login
+            ) {
+              setUser((previous) => (previous?.id === current.id ? current : previous));
+            }
+          }
         })
         .catch(() => {});
     };
@@ -70,37 +272,150 @@ export function TeamSession({ children }: { children: ReactNode }) {
     window.addEventListener('focus', verify);
     window.addEventListener('pageshow', verify);
     return () => {
+      active = false;
       window.clearInterval(timer);
       window.removeEventListener('focus', verify);
       window.removeEventListener('pageshow', verify);
     };
   }, [user]);
+  if (user === undefined && readFailure)
+    return (
+      <main id="main" className="login-page">
+        <div className="card pad login-card">
+          <div className="login-brand">
+            <BrandMark />
+            <span>{app.brandName}</span>
+          </div>
+          <h1>{accountText.checkSession}</h1>
+          <RetryNotice
+            message={readFailure}
+            onRetry={() => {
+              setReadFailure('');
+              setReadAttempt((previous) => previous + 1);
+            }}
+          />
+        </div>
+      </main>
+    );
   if (user === undefined)
     return (
       <main id="main">
         <LoadingBlock text={M.loading} />
       </main>
     );
-  if (user)
+  if (user?.password_change_required)
+    return (
+      <FirstPassword
+        key={user.id}
+        user={user}
+        carried={carried}
+        onDone={() => {
+          carried.current = undefined;
+          setUser((previous) =>
+            previous?.id === user.id ? { ...previous, password_change_required: false } : previous,
+          );
+        }}
+      />
+    );
+  if (user) {
+    const notices = (
+      <div className="session-bars">
+        {lateNotice && (
+          <div className="session-bar fail" role="alert">
+            <AccountActionNotice problem={lateNotice} banner admin={!!user.administrator} />
+            <Button size="sm" onClick={() => setLateNotice(null)}>
+              {S.dismiss}
+            </Button>
+          </div>
+        )}
+        {unsaved && <UnsavedNotice action={unsaved} onDismiss={() => setUnsaved(null)} />}
+        {(ssoReturn.linked || ssoReturn.error) && (
+          <div
+            className={ssoFailed ? 'session-bar fail' : 'session-bar'}
+            role={ssoFailed ? 'alert' : 'status'}
+          >
+            <p>
+              {ssoReturn.error === 'disk_nearly_full' ? (
+                <>
+                  {S.checkResult} {storageText(!!user.administrator)}{' '}
+                  {!!user.administrator && <StorageLink />}
+                </>
+              ) : ssoReturn.error ? (
+                ssoErrorText(ssoReturn.error)
+              ) : (
+                S.linked
+              )}
+            </p>
+            <Button size="sm" onClick={clearSsoReturn}>
+              {S.dismiss}
+            </Button>
+          </div>
+        )}
+        <SessionWarning
+          initial={info ?? user.session}
+          onExpired={verifyNow}
+          reauthenticate={
+            user.password_login !== false
+              ? undefined
+              : user.sso_pending
+                ? { note: accountText.pending }
+                : !user.sso_linked
+                  ? { note: accountText.detached }
+                  : ssoName
+                    ? { label: S.renew(ssoName), note: S.renewNote, onClick: startSso }
+                    : {
+                        label: common.retry,
+                        note: SA.loadFailed,
+                        onClick: () => void signInQuery.refetch(),
+                      }
+          }
+        />
+      </div>
+    );
     return (
       <Context.Provider value={user}>
-        <PeopleProvider>{children}</PeopleProvider>
+        <HeaderNotices.Provider value={notices}>
+          <LateNotice.Provider value={setLateNotice}>
+            <OwnReset.Provider value={afterOwnReset}>
+              <PeopleProvider>{children}</PeopleProvider>
+            </OwnReset.Provider>
+          </LateNotice.Provider>
+        </HeaderNotices.Provider>
       </Context.Provider>
     );
+  }
   return (
     <main id="main" className="login-page">
       <form
         className="card pad login-card"
         onSubmit={async (e) => {
           e.preventDefault();
+          if (pending) return;
           const data = Object.fromEntries(new FormData(e.currentTarget));
           setPending(true);
           try {
-            const result = await session<{ user: User }>('login', 'POST', data);
+            const result = await session<{ user: User; session: User['session'] }>(
+              'login',
+              'POST',
+              data,
+            );
+            // 자리를 비운 동안 서버의 판정 안내가 바뀌었을 수 있다. 같은 주소에서 새 화면과 새 세션을 읽는다.
+            // 임시 비밀번호나 저장소에 남길 수 없던 미저장 알림은 메모리에서 계속 전달한다.
+            if (ended && !result.user.password_change_required && (!unsaved || readUnsaved())) {
+              location.reload();
+              return;
+            }
             setError('');
-            setUser(result.user);
-          } catch {
-            setError(M.invalid);
+            setInfo(result.session);
+            setEnded(null);
+            clearSsoReturn();
+            setLateNotice(null);
+            carried.current = result.user.password_change_required
+              ? String(data.password ?? '')
+              : undefined;
+            setUser({ ...result.user, session: result.session });
+          } catch (err) {
+            setError(accountError(err, 'login'));
           } finally {
             setPending(false);
           }
@@ -111,7 +426,22 @@ export function TeamSession({ children }: { children: ReactNode }) {
           <span>{app.brandName}</span>
         </div>
         <h1>{M.login}</h1>
-        <p className="muted">{M.loginLead}</p>
+        <p className="muted">{ssoName ? S.loginLead(ssoName) : M.loginLead}</p>
+        {ended && (
+          <p className="login-notice" role="status">
+            {ended === 'own-reset' ? U.resetDone : endedMessage(ended, absoluteSeconds.current)}
+          </p>
+        )}
+        {unsaved && (
+          <p className="login-notice fail" role="alert">
+            {M.unsaved(unsaved.label, unsavedTime(unsaved))}
+          </p>
+        )}
+        {ssoReturn.error && (
+          <p className={ssoFailed ? 'login-notice fail' : 'login-notice'} role="alert">
+            {ssoErrorText(ssoReturn.error)}
+          </p>
+        )}
         <div className="field">
           <label htmlFor="login-user">{M.username}</label>
           <input
@@ -141,30 +471,37 @@ export function TeamSession({ children }: { children: ReactNode }) {
         <Button type="submit" variant="primary" disabled={pending} aria-busy={pending}>
           {M.login}
         </Button>
+        {signInQuery.isError && (
+          <RetryNotice message={SA.loadFailed} onRetry={() => void signInQuery.refetch()} />
+        )}
+        {ssoName && <SsoSignIn name={ssoName} />}
       </form>
     </main>
   );
 }
 
+/** 사내 계정 로그인에서 돌아온 알림 중 실패가 아닌 것(신청 접수, 본인 취소) */
+const ssoInformational = (code: string) =>
+  code === 'sso_pending_approval' || code === 'sso_cancelled';
+
 export function AccountHeader() {
   const user = useContext(Context);
   const person = usePersonName();
+  const people = useContext(People);
   const menu = useRef<HTMLDetailsElement>(null);
   const trigger = useRef<HTMLElement>(null);
-  const [error, setError] = useState('');
-  const [pending, setPending] = useState(false);
-  const close = () => menu.current?.removeAttribute('open');
-  const end = async (everywhere: boolean) => {
-    setPending(true);
-    setError('');
-    try {
-      await session(everywhere ? 'logout?everywhere=true' : 'logout', 'POST');
-      location.reload();
-    } catch {
-      setError(M.error);
-      setPending(false);
-    }
+  const [error, setError] = useState<AccountFailure | null>(null);
+  const showLateNotice = useContext(LateNotice);
+  const [expanded, setExpanded] = useState(false);
+  const close = () => {
+    setExpanded(false);
+    setError(null);
   };
+  const { pending, run } = useAccountAction((problem) => {
+    if (!menu.current) return;
+    if (!problem || menu.current.open) setError(problem);
+    if (!problem || !menu.current.open) showLateNotice(problem);
+  });
   useEffect(() => {
     const dismiss = (event: PointerEvent) => {
       if (!menu.current?.contains(event.target as Node)) close();
@@ -177,6 +514,7 @@ export function AccountHeader() {
     <details
       ref={menu}
       className="account-menu"
+      open={expanded}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && menu.current?.open) {
           event.stopPropagation();
@@ -191,6 +529,11 @@ export function AccountHeader() {
       <summary
         ref={trigger}
         className="btn account-trigger"
+        onClick={(event) => {
+          event.preventDefault();
+          if (expanded) close();
+          else setExpanded(true);
+        }}
         aria-label={app.accountMenu(person(user.username))}
       >
         <svg
@@ -205,7 +548,11 @@ export function AccountHeader() {
           <circle cx="12" cy="8" r="3" />
           <path d="M5 20v-2a7 5 0 0 1 14 0v2" />
         </svg>
-        <span>{person(user.username)}</span>
+        {/* 머리글에는 표시 이름만 둔다. 로그인 아이디는 메뉴 첫 줄과 접근성 이름에 있다. */}
+        <span>
+          {(people && Object.hasOwn(people, user.username) && people[user.username]) ||
+            user.username}
+        </span>
       </summary>
       <div className="card account-options">
         <strong>{person(user.username)}</strong>
@@ -214,24 +561,61 @@ export function AccountHeader() {
             {adminMessages.link}
           </Link>
         )}
-        <button type="button" className="btn" disabled={pending} onClick={() => void end(false)}>
+        {user.password_login !== false && (
+          <Link className="btn" to="/account/password" onClick={close}>
+            {M.changePassword}
+          </Link>
+        )}
+        {/* 본인 확인 입력을 다음에 메뉴를 여는 사람에게 남기지 않는다. */}
+        {expanded && (
+          <SsoMenu
+            key={pending && !user.sso_linked ? 'closing' : 'ready'}
+            user={user}
+            onUnlink={() => void run('unlink')}
+            unlinking={pending === 'unlink'}
+            busy={!!pending}
+          />
+        )}
+        {pending === 'unlink' && (
+          <span className="small muted" role="status">
+            {accountText.unlinking}
+          </span>
+        )}
+        {error?.action === 'unlink' && (
+          <AccountActionNotice problem={error} admin={!!user.administrator} />
+        )}
+        <button
+          type="button"
+          className="btn"
+          aria-disabled={!!pending}
+          aria-busy={pending === 'logout'}
+          onClick={() => void run('logout')}
+        >
           {M.logout}
         </button>
         {/* 이 계정의 모든 세션을 끝낸다 (잃어버린 기기, 공용 PC). 다시 로그인하면 되므로 확인 상자는 두지 않는다. */}
         <button
           type="button"
           className="btn ghost"
-          disabled={pending}
+          aria-disabled={!!pending}
+          aria-busy={pending === 'everywhere'}
           title={M.logoutEverywhereNote}
           aria-describedby="logout-everywhere-note"
-          onClick={() => void end(true)}
+          onClick={() => void run('everywhere')}
         >
           {M.logoutEverywhere}
         </button>
         <span id="logout-everywhere-note" className="small muted">
           {M.logoutEverywhereNote}
         </span>
-        {error && <span role="alert">{error}</span>}
+        {pending && pending !== 'unlink' && (
+          <span className="small muted" role="status">
+            {pending === 'everywhere' ? accountText.signingOutEverywhere : accountText.signingOut}
+          </span>
+        )}
+        {error && error.action !== 'unlink' && (
+          <AccountActionNotice problem={error} admin={!!user.administrator} />
+        )}
       </div>
     </details>
   );
@@ -240,25 +624,85 @@ export function AccountHeader() {
 export function UsersScreen() {
   const actor = useContext(Context);
   const cache = useQueryClient();
-  usePageTitle(M.users);
-  const [rows, setRows] = useState<User[]>([]);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const refresh = async () => setRows((await session<{ users: User[] }>('users')).users);
-  useEffect(() => {
-    if (actor?.administrator) refresh().catch(() => setMessage({ ok: false, text: M.error }));
-  }, [actor]);
-  async function save(path: string, method: string, body: unknown): Promise<boolean> {
+  const afterOwnReset = useContext(OwnReset);
+  const directory = useUserList(actor);
+  const sso = directory.data?.sso;
+  const ssoName = sso?.name;
+  usePageTitle(M.users, A.title);
+  const [filter, setFilter] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<UserNotice | null>(null);
+  const [draft, setDraft] = useState(0);
+  const [unlinking, setUnlinking] = useState<User | null>(null);
+  const busy = saving || !directory.isSuccess || directory.isFetching;
+  const blocked = busy || !!message?.review;
+  const all = directory.data?.users ?? [];
+  const showMethods = Boolean(ssoName) || all.some((u) => u.password_login === false);
+  const search = filter.trim().normalize().toLocaleLowerCase('ko-KR');
+  const rows = search
+    ? all.filter((user) =>
+        [user.display_name, user.username].some((name) =>
+          name?.normalize().toLocaleLowerCase('ko-KR').includes(search),
+        ),
+      )
+    : all;
+  const refresh = async () => {
+    const result = await directory.refetch();
+    // 사용자를 다시 읽어도 변경 요청의 성공 여부는 확정할 수 없다.
+    if (result.isSuccess && message?.review) {
+      const { action, username } = message.review;
+      const text = U.refreshed(username) + '\n' + U.review[action];
+      setMessage((current) => (current === message ? { ok: null, text } : current));
+      void cache.invalidateQueries({ queryKey: peopleKey });
+      void cache.invalidateQueries({ queryKey: setupKeys.summary });
+      if (action === 'create') void cache.invalidateQueries({ queryKey: ['access'] });
+    }
+  };
+  const afterWrite = async () => {
+    await Promise.all([
+      refresh(),
+      cache.invalidateQueries({ queryKey: peopleKey }),
+      cache.invalidateQueries({ queryKey: setupKeys.summary }),
+    ]);
+  };
+  async function save(user: User, change: UserChange) {
+    if (blocked) return;
+    setSaving(true);
+    setMessage(null);
+    const { path, method, body } = changeRequest(user, change);
+    const action = change.kind === 'reset' && actor?.id === user.id ? 'selfReset' : change.kind;
     try {
-      await session(path, method, body);
-      await refresh();
-      await cache.invalidateQueries({ queryKey: peopleKey });
-      setMessage({ ok: true, text: M.done });
-      return true;
-    } catch (err) {
-      setMessage({ ok: false, text: accountError(err) });
-      return false;
+      let result: unknown;
+      try {
+        result = await session(path, method, body);
+      } catch (err) {
+        setMessage(changeProblem(action, user.username, err));
+        return;
+      }
+      if (!confirmedChange(result, user, change)) {
+        setMessage(changeProblem(action, user.username));
+        return;
+      }
+      if (action === 'selfReset') {
+        // session은 다른 로그인에서 시작된 응답을 버린다. 화면만 옮겼다면 로그인 종료를 계속 알린다.
+        afterOwnReset();
+        return;
+      }
+      const text =
+        action === 'reset' ? M.doneTemporary : action === 'unlink' ? S.unlinkDone : M.done;
+      setMessage({ ok: true, text });
+      await afterWrite();
+    } finally {
+      setSaving(false);
     }
   }
+  const refreshFailed = !!message?.review && directory.isError;
+  const readSpace = refreshFailed && storageWarning(directory.error);
+  const reload = (
+    <Button size="sm" disabled={saving || directory.isFetching} onClick={() => void refresh()}>
+      {U.reload}
+    </Button>
+  );
   if (!actor?.administrator)
     return (
       <section className="screen">
@@ -272,182 +716,261 @@ export function UsersScreen() {
       </section>
     );
   return (
-    <section className="screen team-account">
+    <section
+      className="screen team-account"
+      onInput={() => setMessage((current) => (current?.review ? current : null))}
+    >
       <div>
+        <p className="eyebrow">{A.title}</p>
         <PageHeading>{M.users}</PageHeading>
         <p className="lead">{M.usersLead}</p>
       </div>
-      <form
-        className="card pad team-add"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const form = e.currentTarget;
-          // 거절되면 입력을 지우지 않는다 (무엇이 틀렸는지 보고 고친다).
-          // 표시 이름을 비우면 보내지 않는다 (서버가 로그인 아이디를 표시 이름으로 쓴다).
-          const body = Object.fromEntries(
-            [...new FormData(form)].filter(
-              ([k, v]) => !(k === 'display_name' && !String(v).trim()),
-            ),
-          );
-          void save('users', 'POST', body).then((ok) => ok && form.reset());
-        }}
-      >
-        <h2>{M.addTitle}</h2>
-        <div className="team-add-fields">
-          <div className="field">
-            <label htmlFor="new-user">{M.username}</label>
-            <input
-              id="new-user"
-              className="input"
-              name="username"
-              required
-              minLength={3}
-              maxLength={80}
-              pattern={USERNAME_PATTERN}
-              title={M.usernameHelp}
-              autoComplete="off"
-              spellCheck={false}
-              aria-describedby="new-user-help"
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="new-display-name">{M.displayName}</label>
-            <input
-              id="new-display-name"
-              className="input"
-              name="display_name"
-              maxLength={80}
-              autoComplete="off"
-              aria-describedby="new-display-name-help"
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="new-password">{M.password}</label>
-            <input
-              id="new-password"
-              className="input"
-              name="password"
-              type="password"
-              autoComplete="new-password"
-              required
-              minLength={12}
-              aria-describedby="new-password-help"
-            />
-          </div>
-          <Button type="submit" variant="primary">
-            {M.add}
-          </Button>
+      {directory.isPending && <p role="status">{U.loading}</p>}
+      {directory.isSuccess && (
+        <div className="row between small">
+          <span>
+            <b>{SA.title}</b> ·{' '}
+            {sso
+              ? SA.provider(sso.name) + ' · ' + SA[sso.newAccounts]
+              : sso === null
+                ? SA.inactive
+                : SA.settingsUnknown}
+          </span>
+          <a
+            className="link"
+            target="_blank"
+            rel="noopener"
+            href={helpPath('administrator', '사내-계정-로그인')}
+          >
+            {SA.help}
+          </a>
         </div>
-        <p className="small muted" id="new-user-help">
-          {M.usernameHelp}
-        </p>
-        <p className="small muted" id="new-display-name-help">
-          {M.displayNameHelp}
-        </p>
-        <p className="small muted" id="new-password-help">
-          {M.passwordHelp}
-        </p>
-      </form>
-      {message && (
-        <p role={message.ok ? 'status' : 'alert'} className={message.ok ? 'form-ok' : 'form-error'}>
-          {message.text}
-        </p>
       )}
-      <div className="card pad table-scroll">
-        <table className="data-table">
-          <caption>{M.listTitle}</caption>
-          <thead>
-            <tr>
-              <th scope="col">{M.colName}</th>
-              <th scope="col">{M.colRole}</th>
-              <th scope="col">{M.colState}</th>
-              <th scope="col">{M.colActions}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((u) => (
-              <tr key={u.id}>
-                <th scope="row">
-                  {u.display_name ?? u.username}
-                  {u.display_name && u.display_name !== u.username && (
-                    <div className="small muted">{u.username}</div>
+      {(directory.isError || saving || directory.isRefetching || message) && (
+        <div className="team-user-update">
+          {saving ? (
+            <p role="status">{U.saving}</p>
+          ) : (
+            directory.isRefetching && <p role="status">{U.refreshing}</p>
+          )}
+          {message && (
+            <div className="team-user-result">
+              <p
+                role={message.ok === false ? 'alert' : 'status'}
+                className={message.ok === null ? 'small' : message.ok ? 'form-ok' : 'form-error'}
+              >
+                {message.text}
+                {refreshFailed && '\n' + U.failed}
+                {readSpace && !message.storage && ' ' + storageText(true, readSpace)}
+                {(message.storage || readSpace) && (
+                  <>
+                    {' '}
+                    <StorageLink />
+                  </>
+                )}
+              </p>
+              {message.review && reload}
+            </div>
+          )}
+          {directory.isError && !message?.review && (
+            <ReadFailure
+              standalone
+              error={directory.error}
+              message={U.failed}
+              onRetry={() => void refresh()}
+            />
+          )}
+        </div>
+      )}
+      <NewUserForm
+        key={draft}
+        users={all}
+        disabled={blocked}
+        onClear={() => {
+          setDraft((previous) => previous + 1);
+          setMessage(null);
+        }}
+        onSaving={(active) => {
+          setSaving(active);
+          if (active) setMessage(null);
+        }}
+        onDone={async ({ created, ...result }) => {
+          setMessage(result);
+          if (created) {
+            setFilter('');
+            await afterWrite();
+          }
+        }}
+      />
+      {ssoName && all.some((u) => u.sso_pending && !!u.disabled) && (
+        <p className="small muted">{S.pendingNote}</p>
+      )}
+      {ssoName && all.some((u) => u.sso_pending && !u.disabled) && (
+        <p className="small warn">{SA.enabledNote}</p>
+      )}
+      {directory.data && (
+        <>
+          <div className="row between">
+            <label className="row small">
+              <b>{U.search}</b>
+              <input
+                type="search"
+                className="input search-input"
+                placeholder={U.filter}
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+              />
+            </label>
+            {directory.isSuccess && (
+              <span className="small muted">{U.count(all.length, rows.length)}</span>
+            )}
+            {!message?.review && !directory.isError && reload}
+          </div>
+          {search && rows.length === 0 && (
+            <p role="status" className="small muted">
+              {U.empty}
+            </p>
+          )}
+          <fieldset
+            className="card pad table-scroll team-user-list"
+            disabled={blocked}
+            aria-label={M.listTitle}
+          >
+            <table className="data-table min-wide">
+              <caption>{M.listTitle}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">{M.colName}</th>
+                  <th scope="col" className="cell-fit">
+                    {M.colRole}
+                  </th>
+                  {showMethods && (
+                    <th scope="col" className="cell-fit">
+                      {S.colSignIn}
+                    </th>
                   )}
-                </th>
-                <td>{u.administrator ? M.roleAdmin : M.roleMember}</td>
-                <td className={u.disabled ? 'muted' : undefined}>
-                  {u.disabled ? M.stateDisabled : M.stateActive}
-                </td>
-                <td>
-                  <div className="row">
-                    <form
-                      className="row"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void save(
-                          'users/' + u.id,
-                          'PATCH',
-                          Object.fromEntries(new FormData(e.currentTarget)),
-                        );
-                      }}
-                    >
-                      <input
-                        className="input sm"
-                        name="display_name"
-                        required
-                        maxLength={80}
-                        key={u.display_name}
-                        defaultValue={u.display_name ?? u.username}
-                        aria-label={`${M.displayName} (${u.username})`}
-                      />
-                      <Button size="sm" type="submit">
-                        {M.saveDisplayName}
-                      </Button>
-                    </form>
-                    <form
-                      className="row"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const form = e.currentTarget;
-                        void save(
-                          'users/' + u.id + '/password',
-                          'PUT',
-                          Object.fromEntries(new FormData(form)),
-                        );
-                        form.reset();
-                      }}
-                    >
-                      <input
-                        className="input sm"
-                        name="password"
-                        type="password"
-                        required
-                        minLength={12}
-                        autoComplete="new-password"
-                        aria-label={M.resetAria(u.username)}
-                        placeholder={M.newPassword}
-                      />
-                      <Button size="sm" type="submit">
-                        {M.reset}
-                      </Button>
-                    </form>
-                    {u.id !== actor.id && (
-                      <Button
-                        size="sm"
-                        variant={u.disabled ? 'default' : 'danger'}
-                        onClick={() =>
-                          void save('users/' + u.id, 'PATCH', { disabled: !u.disabled })
-                        }
-                      >
-                        {u.disabled ? M.enable : M.disable}
-                      </Button>
+                  <th scope="col" className="cell-fit">
+                    {M.colState}
+                  </th>
+                  <th scope="col">{M.colActions}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((u) => (
+                  <tr key={u.id}>
+                    <th scope="row" className="team-user-name">
+                      <div className="team-user-line" title={u.display_name ?? u.username}>
+                        {u.display_name ?? u.username}
+                      </div>
+                      {u.display_name && u.display_name !== u.username && (
+                        <div className="small muted team-user-line" title={u.username}>
+                          {u.username}
+                        </div>
+                      )}
+                    </th>
+                    <td className="cell-fit">{u.administrator ? M.roleAdmin : M.roleMember}</td>
+                    {showMethods && (
+                      <td className="cell-fit">
+                        <div
+                          className="team-user-line"
+                          title={signInMethod(u, ssoName ?? SA.title)}
+                        >
+                          {signInMethod(u, ssoName ?? SA.title)}
+                        </div>
+                        {u.sso_linked && (
+                          <div
+                            className="small muted sso-identity team-user-line"
+                            title={u.sso_identity ?? undefined}
+                          >
+                            {u.sso_identity ? SA.identity(u.sso_identity) : SA.identityUnknown}
+                          </div>
+                        )}
+                      </td>
                     )}
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                    <td className={u.disabled ? 'team-user-state muted' : 'team-user-state'}>
+                      {u.sso_pending && !u.disabled ? (
+                        <>
+                          <div>{SA.enabled}</div>
+                          <div className="small warn">{SA.pending}</div>
+                          {u.password_change_required && (
+                            <div className="small">{M.stateTemporary}</div>
+                          )}
+                        </>
+                      ) : u.sso_pending ? (
+                        S.statePending
+                      ) : u.disabled ? (
+                        M.stateDisabled
+                      ) : u.password_login === false && !u.sso_linked ? (
+                        SA.resetRequired
+                      ) : u.password_change_required ? (
+                        M.stateTemporary
+                      ) : (
+                        M.stateActive
+                      )}
+                    </td>
+                    <td>
+                      <div className="row">
+                        <DisplayNameForm
+                          key={u.display_name}
+                          user={u}
+                          onSave={(display_name) => void save(u, { kind: 'rename', display_name })}
+                        />
+                        <ResetPassword
+                          blocked={blocked}
+                          user={u}
+                          own={u.id === actor.id}
+                          onSave={(password) => void save(u, { kind: 'reset', password })}
+                        />
+                        {u.id !== actor.id && u.sso_pending && (
+                          <Button
+                            size="sm"
+                            onClick={() => void save(u, { kind: 'access', disabled: false })}
+                          >
+                            {S.approve}
+                          </Button>
+                        )}
+                        {u.id !== actor.id && (!u.sso_pending || !u.disabled) && (
+                          <Button
+                            size="sm"
+                            variant={u.disabled ? 'default' : 'danger'}
+                            onClick={() => void save(u, { kind: 'access', disabled: !u.disabled })}
+                          >
+                            {u.disabled ? M.enable : M.disable}
+                          </Button>
+                        )}
+                        {ssoName && u.sso_linked && (
+                          <Button size="sm" variant="ghost" onClick={() => setUnlinking(u)}>
+                            {S.unlink(ssoName)}
+                          </Button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </fieldset>
+        </>
+      )}
+      {ssoName && !blocked && (
+        <ConfirmDialog
+          open={unlinking !== null}
+          onOpenChange={(open) => {
+            if (!open) setUnlinking(null);
+          }}
+          title={SA.confirmTitle(ssoName, unlinking?.display_name ?? unlinking?.username ?? '')}
+          body={
+            SA.confirmBody(ssoName, unlinking?.sso_identity) +
+            (unlinking?.password_login === false ? ' ' + SA.confirmBodyNoPassword : '')
+          }
+          keepLabel={SA.keep}
+          confirmLabel={SA.confirm}
+          onConfirm={() => {
+            const target = unlinking;
+            if (target) void save(target, { kind: 'unlink' });
+          }}
+        />
+      )}
     </section>
   );
 }

@@ -1,5 +1,6 @@
+import { checkReportThemes } from './report';
 import { expect, test, type Page } from '@playwright/test';
-import { chooseTask } from './home';
+import { chooseTask, openMoreTasks } from './home';
 
 // 문자 읽기: 시작, 영역과 규칙, 정답과 리더 만들기, 읽기 결과, 전사 확정, 폴더 검사. 가짜 어댑터 위에서 돈다.
 
@@ -8,7 +9,7 @@ async function startReading(page: Page, query = 'fake=fast') {
   await page.goto(`/?${query}`);
   await chooseTask(page, '문자 읽기');
   await page.getByLabel('프로젝트 이름').fill('로트 번호 읽기');
-  await page.locator('#main').getByRole('button', { name: '시작', exact: true }).click();
+  await page.locator('#main').getByRole('button', { name: '프로젝트 만들기', exact: true }).click();
   await expect(page).toHaveURL(/\/p\/[^/]+\/data$/);
   await page.getByRole('button', { name: '폴더 선택' }).first().click();
   await expect(page.getByText('사진 (8장)')).toBeVisible();
@@ -60,18 +61,12 @@ test('자동 검출 제안은 채택하기 전까지 영역이 아니다', async
   await expect(page.getByRole('button', { name: /^영역 1 왼쪽/ })).toBeVisible();
 });
 
-test('엔진이 설치되지 않은 서버는 이유를 말하고 리더를 만들 수 없다', async ({ page }) => {
-  await startReading(page, 'fake=fast,ocr-missing');
-  await page.getByRole('button', { name: '자동 검출 제안 받기' }).click();
-  await expect(
-    page.getByRole('alert').filter({ hasText: '서버에 문자 읽기 모델이 설치되어 있지 않아' }),
-  ).toBeVisible();
-  await drag(page, [0.06, 0.15], [0.94, 0.52]);
-  await page.getByRole('button', { name: '다음: 학습' }).click();
-  await expect(
-    page.getByRole('alert').filter({ hasText: '설치되기 전에는 리더를 만들 수 없습니다' }),
-  ).toBeVisible();
-  await expect(page.getByRole('button', { name: '리더 만들기' })).toBeDisabled();
+test('설치되지 않은 문자 읽기와 화질 개선은 선택할 수 없다', async ({ page }) => {
+  await page.goto('/?fake=fast,ocr-missing,enhancement-engine-missing');
+  await openMoreTasks(page);
+  await expect(page.getByRole('radio', { name: /^문자 읽기/ })).toBeDisabled();
+  await expect(page.getByRole('radio', { name: /^사진 복원/ })).toBeDisabled();
+  await expect(page.getByText(/관리자에게 문자 읽기 모델 설치/)).toBeVisible();
 });
 
 test('정답으로 리더를 만들고, 읽은 결과와 전사 확정, 폴더 검사까지 걷는다', async ({ page }) => {
@@ -99,11 +94,12 @@ test('정답으로 리더를 만들고, 읽은 결과와 전사 확정, 폴더 �
   await page.getByRole('button', { name: '리더 만들기' }).click();
   await expect(page.getByRole('heading', { name: '리더를 만들었습니다' })).toBeVisible();
   await expect(page.getByText(/점수 0\.900 초과/).first()).toBeVisible();
-  await page.getByRole('button', { name: '확인하고 쓰기로 이동' }).click();
+  await page.getByRole('button', { name: '결과 확인으로 이동' }).click();
 
   // 읽기: 점수가 낮은 글자가 있으면 가장 낮은 문자를 말하고 재검이다
-  await expect(page.getByText(/^확인하고 쓰기 · /)).toBeVisible();
+  await expect(page.getByText(/^결과 확인 · /)).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await checkReportThemes(page);
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: '사진 고르기' }).click();
   await (
@@ -126,14 +122,18 @@ test('정답으로 리더를 만들고, 읽은 결과와 전사 확정, 폴더 �
     '합격',
   );
 
-  // 전사: 임시 저장 → 확정, 확정하기 전에는 확정 단추가 열리지 않는다
+  // 학습 정답을 이어 받고, 내용을 바꾸면 임시 저장한 뒤 확정한다.
+  await expect(page.getByLabel('영역 1 전사')).toHaveValue('KA-387600');
+  await expect(page.getByLabel('영역 2 전사')).toHaveValue('LOT 12');
+  await expect(page.getByRole('button', { name: '확정', exact: true })).toBeEnabled();
+  await page.getByLabel('영역 1 전사').fill('KA-387699');
   await expect(page.getByRole('button', { name: '확정', exact: true })).toBeDisabled();
-  await page.getByLabel('영역 1 전사').fill('KA-387600');
-  await page.getByLabel('영역 2 전사').fill('LOT 12');
   await page.getByRole('button', { name: '임시 저장' }).click();
   await expect(page.getByText('임시 저장했습니다.')).toBeVisible();
   await page.getByRole('button', { name: '확정', exact: true }).click();
-  await expect(page.getByText('확정한 전사: KA-387600 · LOT 12')).toBeVisible();
+  await expect(page.getByText('확정한 전사: KA-387699 · LOT 12')).toBeVisible();
+  await expect(page.getByText('학습 때 입력한 정답: KA-387600 · LOT 12')).toBeVisible();
+  await expect(page.getByText('학습 때 입력한 정답에서 수정했습니다.')).toBeVisible();
   // 잘못된 CSV는 전체를 거절한다
   const csv = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'CSV 파일 고르기' }).click();
@@ -176,4 +176,10 @@ test('추가 학습과 비교: 부모와 자식 리더를 같은 시험 사진�
   await group.getByRole('checkbox').nth(1).check();
   await page.getByRole('button', { name: '비교', exact: true }).click();
   await expect(page.getByRole('table', { name: '리더 비교' })).toBeVisible();
+  await page
+    .getByRole('button', { name: '사용할 리더로 지정' })
+    .filter({ visible: true })
+    .first()
+    .click();
+  await expect(page.getByRole('alertdialog')).toBeVisible();
 });

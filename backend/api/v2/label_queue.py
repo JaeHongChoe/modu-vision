@@ -66,12 +66,10 @@ class Model:
     def decision_settings(self):
         threshold = store.review_threshold(self.state)
         if self.task == "detection":
-            return threshold, None, None
+            return verdict.detection_threshold(self.runtime.meta, self.state.get("review_threshold")), None, None
         calibration = routes._validation_policy(self.runtime, self.state)
         roles = (_evaluation_class_semantics(self.runtime.metadata, "classification") or {}).get("roles")
-        normal = verdict.normal_classes(
-            self.runtime.metadata["classes"], store.normal_names(self.state), roles
-        )
+        normal = verdict.project_normal_classes(self.runtime.metadata["classes"], self.state, roles)
         return threshold, calibration, normal
 
     def assess(self, image):

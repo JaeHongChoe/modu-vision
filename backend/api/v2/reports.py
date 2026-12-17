@@ -61,9 +61,14 @@ def view(project, row):
     jid = row["id"]
     prefix = f"/api/v2/projects/{project['id']}/report-jobs/{jid}"
     completed = row["state"] == "completed"
+    downloads = None
+    if completed:
+        downloads = {"html": prefix + "/html", "xlsx": prefix + "/xlsx"}
+        if spec["kind"] == "model" and (directory(project) / jid / "report.csv").is_file():
+            downloads["csv"] = prefix + "/csv"
     return ReportStatus(id=jid,state=row["state"],kind=spec["kind"],targetId=spec["targetId"],
                         createdAt=routes._iso(row["created_ns"]),
-                        downloadUrls={"html":prefix+"/html","xlsx":prefix+"/xlsx"} if completed else None,
+                        downloadUrls=downloads,
                         error="보고서 생성이 중단되었습니다." if row["state"] == "interrupted" else
                               "보고서를 생성하지 못했습니다." if row["state"] == "failed" else None)
 
@@ -82,10 +87,11 @@ def generate(request, project, jid, spec):
         with model_manifests.pin(project):
             if spec["kind"] == "inspection":
                 root = inspection.receipt(project,spec["targetId"])
-                tables = report_tables.make_inspection(request,project,root,generated)
-                title = "현장 검사 보고서"
+                tables = report_tables.make_inspection(request,project,root,generated,jid)
+                title = tables.cover.title
             else:
-                tables = report_tables.make_model(request,project,spec["targetId"],generated)
+                tables = report_tables.make_model(request,project,spec["targetId"],generated,jid)
+                report_files.write_evaluation_csv(stage / "report.csv", tables)
                 title = "모델 결과 보고서"
         report_files.write_html(stage/"report.html",title,tables)
         report_files.write_xlsx(stage/"report.xlsx",tables)
@@ -110,7 +116,7 @@ def submit(request, project, kind, target):
             if ledger().get(target).state in ACTIVE:
                 raise ApiV2Error(409,"inspection_active","검사가 끝난 뒤 보고서를 생성하십시오.")
         else:
-            entry = routes.require_model_kind(project, target, kind="inspection")
+            entry = routes.require_model_kind(project, target)
             if not entry.get("deletedAt"):
                 routes._model(request,project,target)
         with _guard:
@@ -153,11 +159,11 @@ def report_status(project_id: str, job_id: str, request: Request) -> ReportStatu
     response_class=FileResponse,
     responses={200: {"content": {
         media: {"schema": {"type": "string", "format": "binary"}} for media in (
-            "text/html", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "text/html", "text/csv", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
     }}},
 )
-def download_report(project_id: str, job_id: str, format: Literal["html","xlsx"], request: Request):
+def download_report(project_id: str, job_id: str, format: Literal["html","xlsx","csv"], request: Request):
     project = routes._project(request)
     job = record(project,job_id)
     if job["state"] != "completed":
@@ -166,6 +172,6 @@ def download_report(project_id: str, job_id: str, format: Literal["html","xlsx"]
     path = root / f"report.{format}"
     if root.is_symlink() or path.is_symlink() or not path.is_file():
         raise not_found("보고서 파일")
-    return FileResponse(path,filename=f"report-{job_id}.{format}",media_type="text/html" if format == "html"
+    return FileResponse(path,filename=f"report-{job_id}.{format}",media_type="text/csv" if format == "csv" else "text/html" if format == "html"
                         else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})

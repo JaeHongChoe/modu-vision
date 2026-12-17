@@ -6,27 +6,35 @@ import {
   type QueueItem,
 } from '../projectAccess';
 import { ApiError, type Dataset } from '../types';
+import type { FakeLabelHooks } from './labelQuality';
 
 const actions: Record<EffectiveAccess['role'], EffectiveAccess['actions']> = {
-  team: ['read', 'label', 'review', 'inspect', 'operate'],
-  admin: ['read', 'label', 'review', 'inspect', 'operate', 'manage', 'admin'],
-  manager: ['read', 'label', 'review', 'inspect', 'operate', 'manage'],
-  labeller: ['label', 'review', 'read'],
-  inspector: ['read', 'review', 'inspect'],
+  team: ['read', 'label', 'review', 'inspect', 'export', 'operate'],
+  admin: ['read', 'label', 'review', 'inspect', 'export', 'operate', 'manage', 'admin'],
+  manager: ['read', 'label', 'review', 'inspect', 'export', 'operate', 'manage'],
+  labeller: ['label', 'review', 'read', 'export'],
+  inspector: ['read', 'review', 'inspect', 'export'],
   viewer: ['read'],
 };
 export function simulatedAccess(role: string | null): EffectiveAccess {
   const selected =
     role && Object.hasOwn(actions, role) ? (role as EffectiveAccess['role']) : 'team';
-  return { role: selected, actions: actions[selected] };
+  return {
+    role: selected,
+    actions: actions[selected],
+    canSetTeamDefault: selected === 'admin',
+    canDesignate: selected === 'admin' || selected === 'manager',
+  };
 }
 export function fakeProjectAccess(
   access: EffectiveAccess,
   dataset: (id: string) => Dataset,
   inspection: (id: string) => QueueItem[],
   scene?: string,
+  labels?: FakeLabelHooks,
 ): ProjectAccessApi {
   const completed = new Set<string>();
+  const secondPick = new Map<string, string>();
   const conflicts = new Map<
     string,
     { who: string; firstReviewer: string; note: string; at: string }[]
@@ -34,6 +42,7 @@ export function fakeProjectAccess(
   const percentages = new Map<string, number>();
   const projects = new Map<string, Snapshot>();
   const flags = new Map<string, Map<string, QueueItem>>();
+  let nextFlag = 0;
   const claims = new Set<string>();
   /** 맡은 시각 (항목 열쇠 → ISO) */
   const claimedAt = new Map<string, string>();
@@ -48,13 +57,14 @@ export function fakeProjectAccess(
         mode: 'team',
         users: [
           { username: '관리자', userId: 'admin', role: 'admin' },
-          { username: '민수', userId: 'member', role: 'team' },
+          { username: '민수', userId: 'member', role: 'team', usesDefault: true },
           // 큰 팀(scene=many): 합성 이름 24명, 몇 명은 역할이 있다
           ...(scene === 'many'
             ? Array.from({ length: 24 }, (_, i) => ({
                 username: `작업자 ${String(i + 1).padStart(2, '0')}`,
                 userId: `worker${i + 1}`,
                 role: (['team', 'labeller', 'inspector', 'viewer'] as const)[i % 4]!,
+                usesDefault: i % 4 === 0,
               }))
             : []),
         ],
@@ -71,12 +81,17 @@ export function fakeProjectAccess(
     async flag(id, b) {
       if (!access.actions.includes('label')) throw Error('이 작업에 필요한 권한이 없습니다.');
       const items = flags.get(id) ?? new Map<string, QueueItem>();
-      const key = 'expert/' + b.photoId;
+      const reason = b.reason.trim();
+      if (!reason) throw new ApiError('missing_reason', '확인이 필요한 이유를 입력하십시오.');
+      for (const question of items.values()) {
+        if (question.photoId === b.photoId && question.reason === reason) return;
+      }
+      const key = 'expert/' + b.photoId + '/' + ++nextFlag;
       items.set(key, {
         id: key,
         kind: 'expert',
         photoId: b.photoId,
-        reason: b.reason,
+        reason,
         claimedBy: null,
       });
       flags.set(id, items);
@@ -89,21 +104,27 @@ export function fakeProjectAccess(
       return {
         ...s,
         users: s.users.map((u) => ({ ...u })),
-        losingAccess: s.users.filter((u) => u.role === 'team').map((u) => u.userId),
+        losingAccess: s.users
+          .filter((u) => s.mode === 'team' && u.usesDefault)
+          .map((u) => u.userId),
       };
     },
     async assign(id, b) {
       manage();
       const s = snapshot(id);
       const user = s.users.find((u) => u.userId === b.userId);
-      if (user) user.role = b.role ?? (s.mode === 'team' ? 'team' : null);
+      if (user) {
+        user.usesDefault = b.role == null;
+        user.role = b.role ?? (s.mode === 'team' ? (s.defaultRole ?? 'team') : null);
+      }
     },
     async change(id, b) {
       manage();
       const s = snapshot(id);
       s.mode = b.mode;
+      if (b.defaultRole) s.defaultRole = b.defaultRole;
       for (const u of s.users)
-        if (!u.role || u.role === 'team') u.role = b.mode === 'team' ? 'team' : null;
+        if (u.usesDefault) u.role = b.mode === 'team' ? (s.defaultRole ?? 'team') : null;
     },
     async connections() {
       manage();
@@ -125,13 +146,18 @@ export function fakeProjectAccess(
       if (options?.includeClaimed) manage();
       const d = dataset(id);
       const photos = Object.values(d.photos);
-      const selected = photos.find((p) =>
-        d.kind === 'classification'
-          ? !d.unlabeled.includes(p.id)
-          : d.kind === 'detection'
-            ? d.annotations[p.id]?.reviewed
-            : d.masks[p.id]?.reviewed,
-      );
+      // 표본 사진은 처음 고른 것을 유지한다 (반려로 확인 전 상태가 되어도 다른 사진으로 바뀌지 않는다)
+      const picked = secondPick.get(id);
+      const selected =
+        (picked ? photos.find((p) => p.id === picked) : undefined) ??
+        photos.find((p) =>
+          d.kind === 'classification'
+            ? !d.unlabeled.includes(p.id)
+            : d.kind === 'detection'
+              ? d.annotations[p.id]?.reviewed
+              : d.masks[p.id]?.reviewed,
+        );
+      if (selected) secondPick.set(id, selected.id);
       const secondId = 'second/photo/' + selected?.id + '/1';
       const second: QueueItem[] =
         selected &&
@@ -163,6 +189,9 @@ export function fakeProjectAccess(
               .map((p) => p.id);
       // 담당자에게만: 민수가 맡은 이름표 확인 하나 (맡은 지 12분). 다른 사람의 목록에는 나오지 않는다.
       // 맡은 확인 접힘을 처음 열 때 만든다 (오늘의 목록 수는 그대로 둔다).
+      // 두 번째 확인에서 반려된 사진: 다시 확인할 이름표 확인으로 (반려 사유와 함께)
+      const rejected = access.actions.includes('label') ? (labels?.rejected(id) ?? []) : [];
+      const rejectedIds = new Set(rejected.map((r) => r.photoId));
       const firstOpen = ids[0];
       if (options?.includeClaimed && firstOpen && !seededHold.has(id)) {
         seededHold.add(id);
@@ -181,34 +210,57 @@ export function fakeProjectAccess(
             }))
           : []),
         ...(access.actions.includes('inspect')
-          ? inspection(id).map((item) => ({
-              ...item,
-              claimedBy: claims.has(id + '/' + item.id) ? '나' : null,
-              claimedAt: mineAt(id + '/' + item.id),
-            }))
+          ? inspection(id)
+              .filter((item) => !completed.has(id + '/' + item.id))
+              .map((item) => ({
+                ...item,
+                claimedBy: claims.has(id + '/' + item.id) ? '나' : null,
+                claimedAt: mineAt(id + '/' + item.id),
+              }))
           : []),
+        ...rejected.map(
+          (r) =>
+            ({
+              id: 'photo/' + r.photoId,
+              kind: 'photo',
+              photoId: r.photoId,
+              claimedBy: claims.has(id + '/photo/' + r.photoId) ? '나' : null,
+              claimedAt: mineAt(id + '/photo/' + r.photoId),
+              rejection: {
+                reasons: r.reasons,
+                note: r.note,
+                by: '나',
+                at: r.at,
+                firstReviewer: '민수',
+                previousLabel: r.previousLabel,
+              },
+            }) satisfies QueueItem,
+        ),
         ...(access.actions.includes('label')
-          ? ids.map(
-              (photoId) =>
-                ({
-                  id: 'photo/' + photoId,
-                  kind: 'photo',
-                  photoId,
-                  claimedBy: claims.has(id + '/photo/' + photoId)
-                    ? '나'
-                    : heldByOther.has(id + '/photo/' + photoId)
-                      ? '민수'
-                      : null,
-                  claimedAt:
-                    mineAt(id + '/photo/' + photoId) ??
-                    heldByOther.get(id + '/photo/' + photoId) ??
-                    null,
-                }) satisfies QueueItem,
-            )
+          ? ids
+              .filter((photoId) => !rejectedIds.has(photoId))
+              .map(
+                (photoId) =>
+                  ({
+                    id: 'photo/' + photoId,
+                    kind: 'photo',
+                    photoId,
+                    claimedBy: claims.has(id + '/photo/' + photoId)
+                      ? '나'
+                      : heldByOther.has(id + '/photo/' + photoId)
+                        ? '민수'
+                        : null,
+                    claimedAt:
+                      mineAt(id + '/photo/' + photoId) ??
+                      heldByOther.get(id + '/photo/' + photoId) ??
+                      null,
+                  }) satisfies QueueItem,
+              )
           : []),
       ];
       return {
         items: all
+          .filter((item) => !options?.source || options.source === item.source)
           .filter(
             (item) => options?.includeClaimed || item.claimedBy === null || item.claimedBy === '나',
           )
@@ -227,16 +279,31 @@ export function fakeProjectAccess(
     },
     async act(id, b) {
       if (!access.actions.includes('review')) throw Error('이 작업에 필요한 권한이 없습니다.');
-      if ((b.action === 'agree' || b.action === 'disagree') && claims.has(id + '/' + b.item)) {
-        completed.add(id + '/' + b.item);
+      const key = id + '/' + b.item;
+      const old = b.expectedClaim;
+      if (
+        old &&
+        (old === 'mine'
+          ? !claims.has(key)
+          : old.claimedBy !== (claims.has(key) ? '나' : heldByOther.has(key) ? '민수' : null) ||
+            old.claimedAt !== (mineAt(key) ?? heldByOther.get(key)))
+      ) {
+        throw new ApiError(
+          'review_claim_changed',
+          '검토 배정이 바뀌었습니다. 맡은 사람과 시각을 다시 확인하십시오.',
+        );
+      }
+      if ((b.action === 'agree' || b.action === 'disagree') && claims.has(key)) {
+        labels?.checkDecision(id, b.item, b.action, b.reasons ?? [], b.note ?? '');
+        completed.add(key);
+        labels?.decided(id, b.item, b.action, b.reasons ?? [], b.note ?? '');
         if (b.action === 'disagree')
           conflicts.set(id, [
             ...(conflicts.get(id) ?? []),
             { who: '나', firstReviewer: '민수', note: b.note ?? '', at: new Date().toISOString() },
           ]);
       }
-      if (b.action === 'resolve' && claims.has(id + '/' + b.item)) flags.get(id)?.delete(b.item);
-      const key = id + '/' + b.item;
+      if (b.action === 'resolve' && claims.has(key)) flags.get(id)?.delete(b.item);
       if (b.action === 'takeover') {
         manage();
         if (!heldByOther.has(key))

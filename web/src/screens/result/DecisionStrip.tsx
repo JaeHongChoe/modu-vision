@@ -1,0 +1,294 @@
+import type { PretrainedState } from '../../domain/denseReading';
+import { weak as W } from '../../messages.weak';
+import { useNavigate } from 'react-router-dom';
+import type { Project } from '../../api';
+import type { PassEvidence } from '../../api/passEvidence';
+import { percentText } from '../../domain/passEvidence';
+import { useRoutingForecast } from '../../api/routingForecast';
+import { EvaluationMisses } from '../../components/EvaluationMisses';
+import { Button } from '../../components/Button';
+import { shareText, type DecisionVerdict } from '../../domain/resultDecision';
+import { missCounts as C } from '../../messages';
+import { region } from '../../messages.region';
+import { useResultModel } from './useResultModel';
+import { operatePath } from '../operation/paths';
+import { ReviewFigure } from './RoutingForecast';
+import { result2 as M } from '../../messages.result2';
+
+const D = M.decision;
+
+export interface MissedFigure {
+  /** 큰 숫자 (예: "0 / 6장", "74 / 79곳") */
+  value: string;
+  /** 한 줄 설명 */
+  line: string;
+  /** 두 번째 줄 (예: 95% 상한) */
+  note?: string | null;
+  bad: boolean;
+  /** 평가 사진에 불량이 없어 잴 수 없음 */
+  unknown?: boolean;
+  /** 검출·분할의 둘째 수: 위치를 찾지 못한 불량 사진 (놓친 불량과 다른 이름으로 따로 적는다) */
+  locations?: string | null;
+}
+
+/**
+ * 결과 화면 맨 위의 세 숫자: 쓸 수 있는가, 무엇을 놓치는가, 사람이 얼마나 확인하는가.
+ * 쓸 수 없는 모델(improve)이면 같은 자리에 모델 개선 행동을 둔다: 검사로 이끌지 않는다.
+ */
+export function DecisionStrip({
+  project,
+  verdict,
+  missed,
+  reviewFallback,
+  pretrained,
+  pretraining,
+  boxLimit,
+  trialOnly,
+}: {
+  project: Project;
+  verdict: DecisionVerdict;
+  missed: MissedFigure | null;
+  /** 승인된 사전 학습 파일 없이 학습해 지정할 수 없는 모델: 이유를 불량을 찾는 비율이 아니라 그 사실로 말한다 */
+  pretrained?: boolean;
+  pretraining?: PretrainedState | null;
+  boxLimit?: boolean;
+  trialOnly?: boolean;
+  /** 하루 예측이 없을 때 쓸 문장 (검출: 검증 사진 중 재검·불합격 비율) */
+  reviewFallback?: string | null;
+}) {
+  const navigate = useNavigate();
+  const nextTraining =
+    pretraining === 'approval_missing'
+      ? W.next.pretrainedApproval
+      : pretraining === 'unsupported'
+        ? W.supportedAlternative
+        : pretraining === 'disabled'
+          ? W.next.pretrainedOn
+          : pretraining === 'hash_mismatch'
+            ? W.next.pretrainedHash
+            : pretraining === 'server_disabled'
+              ? D.afterSettings
+              : W.next.pretrainedOff;
+  const { canCompare } = useResultModel(project);
+  const modelId = project.activeModelId ?? project.latestModelId ?? null;
+  const query = useRoutingForecast(project.id, modelId);
+  const forecast = query.isError ? null : query.data;
+  const checking = query.isFetching || query.isError;
+  const changed = checking || forecast?.regionMismatch || forecast?.regionHold;
+  const measured = forecast?.regionEvaluation;
+  if (changed && forecast?.regionHold && verdict === 'ready') verdict = 'held';
+  const pending = query.isError ? region.status.failed : region.status.loading;
+  const unsure = checking && verdict === 'ready' && !trialOnly;
+  const restricted = project.access?.canDesignate === false;
+  const title = project.activeModelId ? D.active : restricted ? D.requestDesignation : null;
+  const tone =
+    trialOnly || unsure
+      ? 'warn'
+      : verdict === 'ready'
+        ? 'ok'
+        : verdict === 'improve'
+          ? 'bad'
+          : 'warn';
+  return (
+    <section className="decision" aria-label={D.label} data-testid="decision-strip">
+      <div className="decision-cards">
+        <div className={`decision-card is-${tone}`} data-figure="use">
+          <span className="decision-q">{D.use}</span>
+          <strong className="decision-verdict" data-verdict={verdict}>
+            {unsure
+              ? pending
+              : trialOnly
+                ? D.trialOnly
+                : title && verdict === 'ready'
+                  ? title
+                  : title && verdict === 'held'
+                    ? D.heldWith(title)
+                    : D.verdict[verdict]}
+          </strong>
+          <span className="decision-sub">
+            {boxLimit
+              ? D.verdictWhyBoxLimit
+              : pretrained
+                ? pretraining === 'approval_missing'
+                  ? W.approvalMissing
+                  : pretraining === 'unsupported'
+                    ? W.unsupported
+                    : D.verdictWhyPretrained
+                : unsure
+                  ? region.status.checkArea
+                  : forecast?.regionHold && verdict !== 'improve'
+                    ? forecast.regionHold === 'inspection_region_normal_changed'
+                      ? region.status.normalChanged
+                      : forecast.regionMismatch
+                        ? region.status.changed
+                        : measured
+                          ? region.status.checkReassessment
+                          : region.status.hold[forecast.regionHold]
+                    : verdict === 'caution' && (!missed || missed.unknown)
+                      ? D.verdictWhyNoDefects
+                      : D.verdictWhy[verdict]}
+          </span>
+        </div>
+        <div
+          className={`decision-card${(changed ? measured?.missed : missed?.bad) ? ' is-bad' : ''}`}
+          data-figure="miss"
+        >
+          <span className="decision-q">{changed ? region.status.currentMiss : D.miss}</span>
+          {changed ? (
+            <>
+              {measured?.missed != null ? (
+                <div>
+                  {measured.defectPhotos ? (
+                    <span className="decision-sub">
+                      {region.status.inspectionDefects(measured.defectPhotos)}{' '}
+                    </span>
+                  ) : null}
+                  <strong className="decision-num">
+                    {region.status.photoCount(measured.missed)}
+                  </strong>
+                </div>
+              ) : (
+                <span className="decision-sub">
+                  {checking ? pending : region.status.notMeasured}
+                </span>
+              )}
+              {measured && modelId && (
+                <EvaluationMisses
+                  projectId={project.id}
+                  modelId={modelId}
+                  evaluationId={measured.evaluationId}
+                  total={measured.missed}
+                />
+              )}
+              {missed && (
+                <span className="decision-sub">
+                  {region.status.originalScope(forecast)} · {missed.value}
+                </span>
+              )}
+            </>
+          ) : missed ? (
+            <>
+              <strong className="decision-num">{missed.value}</strong>
+              <span className="decision-sub">{missed.line}</span>
+              {missed.note && <span className="decision-sub">{missed.note}</span>}
+              {missed.locations && (
+                <span className="decision-sub" data-figure="locations">
+                  {missed.locations}
+                </span>
+              )}
+            </>
+          ) : (
+            <span className="decision-sub">{D.missedAbsent}</span>
+          )}
+        </div>
+        <div className="decision-card" data-figure="review" data-trial={!project.activeModelId}>
+          <ReviewFigure query={query} trial={!project.activeModelId} fallback={reviewFallback} />
+        </div>
+      </div>
+      {verdict === 'improve' && (
+        <div
+          className={trialOnly ? 'decision-improve is-trial' : 'decision-improve'}
+          data-testid="improve-actions"
+        >
+          <div>
+            <h2 className="h4">{trialOnly ? D.settingsTitle : D.improveTitle}</h2>
+            <p className="small muted">{trialOnly ? D.trialScope : D.improveLead}</p>
+          </div>
+          <ul className="decision-improve-list">
+            {!trialOnly && (
+              <li>
+                <Button variant="primary" onClick={() => navigate(`/p/${project.id}/data`)}>
+                  {D.improveAdd}
+                </Button>
+                <span className="small muted">
+                  {project.task === 'segmentation' ? D.improveMaskHint : D.improveAddHint}
+                </span>
+              </li>
+            )}
+            <li>
+              <Button onClick={() => navigate(`/p/${project.id}/train/advanced`)}>
+                {D.improveAdvanced}
+              </Button>
+              <span className="small muted">
+                {trialOnly || pretraining === 'unsupported' ? nextTraining : D.improveAdvancedHint}
+              </span>
+            </li>
+            {canCompare && (
+              <li>
+                <Button onClick={() => navigate(operatePath(project.id, 'model'))}>
+                  {D.improveCompare}
+                </Button>
+                <span className="small muted">{D.improveCompareHint}</span>
+              </li>
+            )}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** 사진별 평가 수와 다른 분모다. 어느 부품을 몇 개 확인했는지 알 때만 상한을 함께 쓴다. */
+export function partBound(
+  evidence:
+    (Pick<PassEvidence, 'upper95' | 'defects' | 'misses'> & { field?: unknown }) | null | undefined,
+): string | null {
+  if (!evidence) return null;
+  const { defects, misses, upper95, field } = evidence;
+  if (
+    defects == null ||
+    defects <= 0 ||
+    misses == null ||
+    misses < 0 ||
+    misses > defects ||
+    upper95 == null ||
+    !(upper95 > 0 && upper95 <= 1)
+  )
+    return null;
+  return D.missedUpper(!!field, defects, misses, percentText(upper95, 'up'));
+}
+
+/**
+ * "무엇을 놓치는가" 칸의 숫자. 놓친 수와 전체(검증 불량 사진 수 또는 불량 위치 수)로 만든다.
+ * 전체가 0이면 놓친 불량을 잴 수 없다고 쓰고 나쁜 쪽으로 표시한다.
+ */
+export function missedFigure(
+  missed: number | undefined,
+  total: number | null | undefined,
+  unit: string,
+  note: string | null,
+): MissedFigure | null {
+  if (total === 0)
+    return { value: D.unmeasured, line: D.missedUnknown, note, bad: true, unknown: true };
+  if (missed === undefined) return null;
+  return {
+    value: D.missedValue(missed, total ?? 0, unit),
+    line:
+      missed > 0
+        ? total
+          ? D.missedSome(shareText(missed, total))
+          : D.missedNoTotal
+        : D.missedNone,
+    note,
+    bad: missed > 0,
+  };
+}
+
+/**
+ * 검출·분할의 "무엇을 놓치는가". 서버의 평가 사실이 있으면 다른 화면(운영 준비, 지정 창, 모델 목록, 보고서)과
+ * 같은 놓친 불량(합격으로 볼 불량 사진)이 큰 숫자이고, 위치를 찾지 못한 불량 사진은 제 이름으로 한 줄 따로 적는다.
+ * 위치만 놓쳐도 칸은 나쁜 쪽으로 표시한다.
+ */
+export function denseMissedFigure(
+  facts: { missed: number; defects: number; missedLocations?: number | null },
+  note: string | null,
+): MissedFigure | null {
+  const figure = missedFigure(facts.missed, facts.defects, '장', note);
+  const locations = facts.missedLocations ?? null;
+  if (!figure || locations === null) return figure;
+  return {
+    ...figure,
+    locations: C.locationsPhotos(locations),
+    bad: figure.bad || locations > 0,
+  };
+}

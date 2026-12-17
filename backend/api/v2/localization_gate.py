@@ -2,27 +2,59 @@
 import json
 from pathlib import Path
 
-from backend.engine.training_recipes import DENSE_WEIGHTS
+from backend.engine.training_recipes import PINNED_WEIGHTS
 from . import field_evidence, store
 
 
-def policy(project, model_id, state, counts):
+def limited_photos(evaluation):
+    """Both legacy and current evaluations must cover the whole review band.
+
+    The engine counts truncations at the reject threshold. Inspection also needs
+    boxes at the lower review threshold, which can overflow independently.
+    """
+    threshold = evaluation.get("confidenceThreshold")
+    reported = evaluation.get("truncatedPhotos") or 0
+    if threshold is None:
+        return reported
+    floor = min(threshold, max(.3, threshold - .2))
+    limited = sum(row[2] is not None and row[2] >= floor for row in evaluation.get("validationScores") or ())
+    return max(limited, reported)
+
+
+def incomplete(evaluation):
+    return evaluation.get("countsComplete") is False or bool(limited_photos(evaluation))
+
+
+def detection_counts(evaluation):
+    return {} if incomplete(evaluation) else evaluation.get("perClass", {})
+
+
+def sufficient_localization(counts):
     found = sum(c["found"] for c in counts.values())
     total = found + sum(c["missed"] for c in counts.values())
-    reason = "insufficient_localization" if found <= total * .1 else "miss_bound_exceeded"
+    return found > total * .1
+
+
+def policy(project, model_id, state, counts):
+    reason = "miss_bound_exceeded" if sufficient_localization(counts) else "insufficient_localization"
     meta = {}
     if project.get("models_dir"):
         path = Path(project["models_dir"]) / model_id / "model_meta.json"
         if path.is_file() and not path.is_symlink():
             meta = json.loads(path.read_text(encoding="utf-8"))
-    approved = DENSE_WEIGHTS.get(meta.get("recipe"))
+    # YOLOX-S counts once its pinned file is approved; the automatic setting uses it then (dense_auto).
+    approved = PINNED_WEIGHTS.get(meta.get("recipe"))
     initialized = bool(approved and meta.get("pretrained") and meta.get("initialWeightsSha256") == approved[1])
     if reason != "insufficient_localization" and not initialized:
         reason = "scratch_initialization"
     threshold = store.review_threshold(state)
+    if project.get("task") == "detection":
+        from .verdict import detection_threshold
+        threshold = detection_threshold(meta, state.get("review_threshold"))
+    # Validation localization screens model quality. Release requires fresh scored bundles.
     facts = dict(threshold=threshold, missRateUpper95=None, independentDefects=0,
                  independentMisses=0, reason=reason, reviewAllNormal=True,
-                 prospectiveOnly=True)
+                 dense=True)
     return field_evidence.apply(project, model_id, state, facts)
 
 
@@ -37,6 +69,8 @@ def validation_recall(task, result, counts):
         return dict(hit=hit, total=total, rate=hit / total if total else None)
 
     if task == "detection":
+        if incomplete(result):
+            return None
         hit, total = result.get("photosWithMatchedDefect"), result.get("defectivePhotos")
         photos = rate(hit, total) if hit is not None and total is not None else None
     else:
@@ -52,8 +86,23 @@ def current(project, model_id, state):
     root = Path(project["models_dir"]) / model_id
     if project["task"] == "detection":
         path = root / "detection_evaluation.json"
-        counts = json.loads(path.read_text(encoding="utf-8")).get("perClass", {}) if path.is_file() else {}
+        counts = {}
+        if path.is_file() and not path.is_symlink():
+            from backend.engine.getitune_detection import Detector
+            counts = detection_counts(Detector(project, model_id).saved_evaluation(state.get("review_threshold")))
     else:
         path = root / "segmentation-results.json"
         counts = segmentation_counts(json.loads(path.read_text(encoding="utf-8"))) if path.is_file() else {}
     return policy(project, model_id, state, counts)
+
+
+def recall_first_sorting(scores):
+    """Describe pre-hold review routing at a validation-derived zero-miss cutoff."""
+    rows = [(positive, score or 0.) for positive, score, *_ in scores]
+    positives = [score for positive, score in rows if positive]
+    if not positives:
+        return None
+    threshold = min(positives)
+    good = [score for positive, score in rows if not positive]
+    return dict(threshold=threshold, defects=len(positives), good=len(good),
+                goodSaved=sum(score < threshold for score in good))

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+data=${MV_DATA:-"$HOME/.local/share/modu-team"}
+if [[ -x .team-backend/bin/python ]]; then
+    .team-backend/bin/python -m backend.team_installation "$data"
+fi

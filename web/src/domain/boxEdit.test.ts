@@ -11,6 +11,7 @@ import {
   resizeBox,
   rotateBoxBy,
   rotateBoxTo,
+  rotationHandleSide,
   setBoxAngle,
   toAxisBox,
   toRotatedBox,
@@ -55,6 +56,19 @@ describe('박스 편집: 축 평행 박스와 회전 박스를 한 모양으로'
     expect(right.rotated?.angle).toBeCloseTo(90 - 180, 3); // 90°는 -90°로 접힌다
     const snapped = rotateBoxTo(r, { x: 70, y: 10 }, SIZE, 15);
     expect((snapped.rotated?.angle ?? 1) % 15).toBe(0);
+  });
+
+  it('사진 가장자리에서는 반대쪽 손잡이를 쓰고 돌릴 때 머리 방향을 지킨다', () => {
+    const r = { cx: 200, cy: 20, width: 150, height: 40, angle: 0, direction: true };
+    expect(rotationHandleSide(r, SIZE, SIZE)).toBe('bottom');
+    expect(rotationHandleSide({ ...r, cy: 180 }, SIZE, SIZE)).toBe('top');
+    expect(rotationHandleSide({ ...r, cx: 20, cy: 100, angle: -90 }, SIZE, SIZE)).toBe('bottom');
+    expect(rotationHandleSide({ ...r, cy: 100, height: 180, width: 240 }, SIZE, SIZE)).toBe(
+      'inside',
+    );
+    const b = { ...axis, rotated: r };
+    const result = rotateBoxTo(b, { x: 45, y: 30 }, SIZE, 15, true);
+    expect(result.rotated).toMatchObject({ direction: true, angle: 30 });
   });
 
   it('회전 박스를 옮겨도 사진 밖으로 나가지 않는다', () => {

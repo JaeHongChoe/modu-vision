@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { modelNumber } from '../../domain/modelNames';
 import { useNavigate } from 'react-router-dom';
 import {
   ApiError,
@@ -10,6 +11,7 @@ import {
   type Project,
   type ReaderRecord,
 } from '../../api';
+import type { ReadingBox, ReadingPhoto } from '../../api/reading';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Fold } from '../../components/Fold';
@@ -55,6 +57,14 @@ export function ReadingTrain({ project }: { project: Project }) {
   const detectors = {
     mobile: catalogue.data?.models.some((m) => m.detectors.mobile) ?? true,
     server: catalogue.data?.models.some((m) => m.detectors.server) ?? true,
+  };
+  // 글자 인식도 검출처럼 설치되지 않은 쪽을 표시한다 (서버 인식 파일은 따로 설치한다)
+  const recognizers = {
+    mobile: choice?.engineAvailable ?? true,
+    server:
+      catalogue.data?.models.some(
+        (m) => m.id !== 'korean_PP-OCRv5_mobile_rec' && m.engineAvailable,
+      ) ?? true,
   };
   const transcriptChoices = readers.data?.items ?? [];
   const useTranscripts = source === 'transcripts' && transcriptModel !== '';
@@ -186,8 +196,14 @@ export function ReadingTrain({ project }: { project: Project }) {
             label={T.recognizer}
             value={draft.recognizer}
             options={[
-              { value: 'mobile', label: T.mobile },
-              { value: 'server', label: T.server },
+              {
+                value: 'mobile',
+                label: `${T.mobile}${recognizers.mobile ? '' : ` · ${T.unavailable}`}`,
+              },
+              {
+                value: 'server',
+                label: `${T.server}${recognizers.server ? '' : ` · ${T.unavailable}`}`,
+              },
             ]}
             onChange={(v) => update({ recognizer: v })}
           />
@@ -248,7 +264,7 @@ export function ReadingTrain({ project }: { project: Project }) {
                   <option value="">{T.pickReader}</option>
                   {transcriptChoices.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {M.train.readers.id(m.id.slice(-6))}
+                      {M.train.readers.id(modelNumber(m.id))}
                     </option>
                   ))}
                 </select>
@@ -279,10 +295,11 @@ export function ReadingTrain({ project }: { project: Project }) {
                     </Button>
                   </div>
                   <div className="grid-fields">
-                    {regions.map((_, i) => (
+                    {regions.map((r, i) => (
                       <label key={i} className="field">
                         <span className="sr">{T.answerFor(photo?.name ?? c.photoId, i + 1)}</span>
                         <span className="small">{M.data.regionLabel(i + 1)}</span>
+                        {photo && <AnswerCrop photo={photo} box={draft.automatic ? null : r.box} />}
                         <input
                           className="input mono"
                           maxLength={256}
@@ -330,7 +347,11 @@ export function ReadingTrain({ project }: { project: Project }) {
 
       <div className="footbar">
         <span className="why" role="status">
-          {problems.length > 0 ? problems.map((p) => T.problems[p]).join(' ') : T.createdLead}
+          {problems.length > 0
+            ? problems.map((p) => T.problems[p]).join(' ')
+            : created
+              ? ''
+              : T.createHint}
         </span>
         <Button
           variant="primary"
@@ -395,5 +416,30 @@ function CreatedReader({ record, onNext }: { record: ReaderRecord; onNext: () =>
         </Button>
       </div>
     </Card>
+  );
+}
+
+/**
+ * 정답을 적는 칸 위에 그 사진의 영역을 원본에서 잘라 보여 준다. 사진을 보지 않고 정답을 적게 하지 않는다.
+ * 영역이 없으면(자동 검출) 사진 전체를 작게 보인다.
+ */
+function AnswerCrop({ photo, box }: { photo: ReadingPhoto; box: ReadingBox | null }) {
+  if (!box || !photo.width || !photo.height)
+    return <img className="answer-crop" src={photo.thumbnailUrl} alt="" />;
+  const bw = Math.max(1, box[2] - box[0]);
+  const bh = Math.max(1, box[3] - box[1]);
+  const scale = Math.min(1, 360 / bw, 96 / bh);
+  return (
+    <span
+      className="answer-crop"
+      aria-hidden="true"
+      style={{
+        width: Math.round(bw * scale),
+        height: Math.round(bh * scale),
+        backgroundImage: `url("${photo.originalUrl}")`,
+        backgroundSize: `${photo.width * scale}px ${photo.height * scale}px`,
+        backgroundPosition: `${-box[0] * scale}px ${-box[1] * scale}px`,
+      }}
+    />
   );
 }

@@ -5,7 +5,7 @@
  * - validationRecall.object: 검증의 정답 박스·영역 중 찾은 것 {hit, total, rate}
  * - pretrainedWeights: {used, reason: file_missing | hash_mismatch | disabled | null}
  * 계약 값이 없는 이전 서버만 종류별 found·missed와 trainingOptions.pretrained로 계산한다.
- * 결과는 제목 하나, 믿을 수 있는 것과 믿기 어려운 것, 다음 할 일 하나다.
+ * 결과는 제목 하나, 검증에서 확인한 점과 추가로 확인할 점, 다음 할 일 하나다.
  */
 
 export interface RecallCount {
@@ -14,18 +14,30 @@ export interface RecallCount {
   rate: number | null;
 }
 
-export type PretrainedState = 'used' | 'file_missing' | 'hash_mismatch' | 'disabled' | 'off';
+export type PretrainedState =
+  | 'used'
+  | 'approval_missing'
+  | 'file_missing'
+  | 'hash_mismatch'
+  | 'disabled'
+  | 'server_disabled'
+  | 'unsupported'
+  | 'off';
 
-/** 사실 한 줄: 사진 단위로 알아봄, 결함 하나하나의 위치, 없는 결함 표시 */
+/** 검증에서 확인한 사진·위치·추가 표시와 평가하지 못한 항목 */
 export type ReadingItem =
   | { kind: 'photo'; hit: number; total: number }
   | { kind: 'object'; hit: number; total: number }
-  | { kind: 'falseMarks'; count: number };
+  | { kind: 'falseMarks'; count: number; noisy: boolean }
+  | { kind: 'noGood' };
 
 export type NextStep =
+  | 'boxLimit'
+  | 'pretrainedApproval'
   | 'pretrainedFile'
   | 'pretrainedHash'
   | 'pretrainedOn'
+  | 'pretrainedServer'
   | 'pretrainedOff'
   | 'recall'
   | 'falseMarks'
@@ -49,13 +61,18 @@ export interface DenseReading {
   weak: boolean;
 }
 
-/** 이 비율 이상이어야 "믿을 수 있는 것"에 둔다. 아래는 "믿기 어려운 것" */
+/** 확인이 필요한 수치를 나누는 참고값이며 자동 합격 기준과는 무관하다. */
 export const RELIABLE = 0.8;
+export const PHOTO_LOCATION_TARGET = 0.7;
 
 type PerClass = Record<string, { found: number; missed: number; false?: number }>;
 
 export interface DenseInput {
+  model?: unknown;
+  incomplete?: boolean;
+  validationGood?: number;
   validationRecall?: { photo?: RecallCount | null; object?: RecallCount | null } | null;
+  pretrainedRequired?: boolean;
   pretrainedWeights?: { used: boolean; reason?: string | null } | null;
   /** 이전 서버: 학습 설정의 pretrained (false면 사전 학습 없이) */
   legacyPretrained?: unknown;
@@ -76,11 +93,20 @@ const count = (hit: number, total: number): RecallCount => ({
   rate: total > 0 ? hit / total : null,
 });
 
-function pretrainedState(input: DenseInput): PretrainedState | null {
+/** 사전 학습을 선택할 수 없는 회전 박스 모델의 'disabled'는 사용자가 끈 설정이 아니다. */
+export function recordedPretraining(input: DenseInput | undefined): PretrainedState | null {
+  if (!input) return null;
   const w = input.pretrainedWeights;
+  if (input.pretrainedRequired && w?.used !== false) return 'approval_missing';
+  if (w?.used) return 'used';
+  if (input.model === 'oriented_yolox_tiny') return 'unsupported';
   if (w) {
-    if (w.used) return 'used';
-    if (w.reason === 'file_missing' || w.reason === 'hash_mismatch' || w.reason === 'disabled')
+    if (
+      w.reason === 'file_missing' ||
+      w.reason === 'hash_mismatch' ||
+      w.reason === 'disabled' ||
+      w.reason === 'server_disabled'
+    )
       return w.reason;
     return 'off';
   }
@@ -89,7 +115,30 @@ function pretrainedState(input: DenseInput): PretrainedState | null {
   return null;
 }
 
+/** 학습 때 파일을 썼어도 지금 운영 승인을 확인하지 못하면 지정할 수 없습니다. */
+export const pretrainingBlocks = (model?: DenseInput) =>
+  model?.pretrainedRequired === true || model?.pretrainedWeights?.used === false;
+
+/** 파일이 있어도 설정이나 모델 자체가 사용을 막으면 파일 등록으로 안내하지 않는다. */
+export const registrationHelps = (cause?: PretrainedState | null) =>
+  cause !== 'approval_missing' &&
+  cause !== 'server_disabled' &&
+  cause !== 'unsupported' &&
+  cause !== 'disabled';
+
 export function denseReading(input: DenseInput): DenseReading | null {
+  if (input.incomplete)
+    return {
+      recall: null,
+      photo: null,
+      object: null,
+      falseMarks: null,
+      pretrained: recordedPretraining(input),
+      reliable: [],
+      unreliable: [],
+      next: 'boxLimit',
+      weak: true,
+    };
   let found = 0;
   let missed = 0;
   let falseMarks: number | null = null;
@@ -107,7 +156,7 @@ export function denseReading(input: DenseInput): DenseReading | null {
       : input.legacyPhoto
         ? count(input.legacyPhoto.hit, input.legacyPhoto.total)
         : null;
-  const pretrained = pretrainedState(input);
+  const pretrained = recordedPretraining(input);
   const rate = object?.rate ?? null;
   const recall =
     rate === null
@@ -124,32 +173,40 @@ export function denseReading(input: DenseInput): DenseReading | null {
   const unreliable: ReadingItem[] = [];
   const place = (item: ReadingItem, ok: boolean) => (ok ? reliable : unreliable).push(item);
   if (photo && photo.total > 0)
-    place({ kind: 'photo', hit: photo.hit, total: photo.total }, (photo.rate ?? 0) >= RELIABLE);
+    place(
+      { kind: 'photo', hit: photo.hit, total: photo.total },
+      (photo.rate ?? 0) >= PHOTO_LOCATION_TARGET,
+    );
   if (object && object.total > 0)
     place({ kind: 'object', hit: object.hit, total: object.total }, (object.rate ?? 0) >= RELIABLE);
-  // 맞게 찾은 것보다 없는 결함 표시가 많으면 표시를 믿기 어렵다
+  // 추가 검출은 늘 확인한다. 정답과 짝이 맞은 수보다 많으면 다음 할 일에도 반영한다.
   const noisy = falseMarks !== null && falseMarks > 0 && falseMarks > (object?.hit ?? 0);
   if (falseMarks !== null && falseMarks > 0)
-    place({ kind: 'falseMarks', count: falseMarks }, !noisy);
+    unreliable.push({ kind: 'falseMarks', count: falseMarks, noisy });
+  if (input.validationGood === 0) unreliable.push({ kind: 'noGood' });
 
-  const photoWeak = !!photo && photo.total > 0 && (photo.rate ?? 0) < RELIABLE;
+  const photoWeak = !!photo && photo.total > 0 && (photo.rate ?? 0) < PHOTO_LOCATION_TARGET;
   const objectWeak = !!object && object.total > 0 && (object.rate ?? 0) < RELIABLE;
   const next: NextStep | null =
-    pretrained === 'file_missing'
-      ? 'pretrainedFile'
-      : pretrained === 'hash_mismatch'
-        ? 'pretrainedHash'
-        : pretrained === 'disabled' && (recall || objectWeak || photoWeak)
-          ? 'pretrainedOn'
-          : pretrained === 'off' && (recall || objectWeak || photoWeak)
-            ? 'pretrainedOff'
-            : recall || photoWeak
-              ? 'recall'
-              : objectWeak
-                ? 'checkLocations'
-                : noisy
-                  ? 'falseMarks'
-                  : null;
+    pretrained === 'approval_missing'
+      ? 'pretrainedApproval'
+      : pretrained === 'file_missing'
+        ? 'pretrainedFile'
+        : pretrained === 'hash_mismatch'
+          ? 'pretrainedHash'
+          : pretrained === 'server_disabled'
+            ? 'pretrainedServer'
+            : pretrained === 'disabled' && (recall || objectWeak || photoWeak)
+              ? 'pretrainedOn'
+              : pretrained === 'off' && (recall || objectWeak || photoWeak)
+                ? 'pretrainedOff'
+                : recall || photoWeak
+                  ? 'recall'
+                  : objectWeak
+                    ? 'checkLocations'
+                    : noisy
+                      ? 'falseMarks'
+                      : null;
   return {
     recall,
     photo,

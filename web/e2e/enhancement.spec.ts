@@ -1,3 +1,4 @@
+import { checkReportThemes } from './report';
 import { expect, test, type Page } from '@playwright/test';
 import { chooseTask } from './home';
 
@@ -9,9 +10,12 @@ async function startRestoration(page: Page, query = 'fake=fast') {
   await page.goto(`/?${query}`);
   await chooseTask(page, '사진 복원');
   await page.getByLabel('프로젝트 이름').fill('복원 시험');
-  await page.locator('#main').getByRole('button', { name: '시작', exact: true }).click();
+  await page.locator('#main').getByRole('button', { name: '프로젝트 만들기', exact: true }).click();
   await expect(page).toHaveURL(/\/p\/[^/]+\/data$/);
-  await page.getByRole('button', { name: '폴더 선택' }).first().click();
+  // 사진을 넣는 자리의 제목과 단추가 같은 말을 두 번 하지 않는다
+  await expect(page.locator('#dropzone')).toContainText('사진 추가');
+  await expect(page.getByText('폴더 선택', { exact: true })).toHaveCount(1);
+  await page.getByRole('button', { name: '폴더 선택' }).click();
   await expect(page.getByText('올린 사진 12장')).toBeVisible();
 }
 
@@ -31,20 +35,28 @@ test('사진 복원: 방법 목록(설치 상태), 원본과 파생 사진 비�
   // 확대·학습형 방법은 접혀 있다
   await page.getByText('확대·학습형 방법').click();
   await expect(methods.getByRole('radio')).toHaveCount(10);
+  await expect(
+    methods.getByRole('radio', { name: /Lanczos 확대.*검사 전처리로는 분류에만/ }),
+  ).toBeEnabled();
   // 서버가 설치하지 않은 학습형은 고를 수 없고 이유를 말한다
   const learned = methods.getByRole('radio', { name: /RealESRNet 4배 확대/ });
   await expect(learned).toBeDisabled();
   await expect(methods).toContainText('이 서버에 설치되어 있지 않습니다');
   // 사진 쌍 복원은 모델이 생기기 전에는 고를 수 없다
   await expect(methods.getByRole('radio', { name: /사진 쌍 복원/ })).toBeDisabled();
+  await expect(methods).toContainText('‘사진 쌍 복원 학습’에서 먼저 학습하십시오.');
+  await expect(methods).toContainText('감마가 1보다 작으면 밝아지고 크면 어두워집니다.');
   // 한계를 숨기지 않고 검사가 좋아진다고 약속하지 않는다
   await expect(page.locator('#main')).toContainText('검사 결과가 좋아졌다고 판단할 수 없습니다');
   await expect(page.locator('#main')).not.toContainText('정확도가 높아집니다');
 
   await methods.getByRole('radio', { name: /잡음 제거/ }).check({ force: true });
   await expect(page.getByRole('spinbutton', { name: '강도' })).toHaveValue('4');
+  await expect(page.getByText('0 초과 16 이하', { exact: true })).toBeVisible();
   await page.getByRole('spinbutton', { name: '강도' }).fill('0');
-  await expect(page.getByText(/0 초과 16 이하/)).toBeVisible();
+  await expect(
+    page.getByText('강도는 0 초과 16 이하로 입력하십시오.', { exact: true }),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: '미리보기', exact: true })).toBeDisabled();
   await page.getByRole('spinbutton', { name: '강도' }).fill('4');
   await page.getByRole('button', { name: '미리보기', exact: true }).click();
@@ -55,6 +67,13 @@ test('사진 복원: 방법 목록(설치 상태), 원본과 파생 사진 비�
   await expect(compare.getByText('파생', { exact: true }).first()).toBeVisible();
   await expect(compare.locator('p[title*="화질 개선 · 파생 사진"]')).toHaveCount(1);
 
+  const toggle = compare.getByRole('radio', { name: /원본 보기 \/ 파생 사진 보기/ });
+  expect(
+    await toggle.evaluate((el) => {
+      const label = el.closest('label')!;
+      return label.scrollWidth <= label.clientWidth;
+    }),
+  ).toBe(true);
   // 슬라이더: 경계를 움직인다
   await compare.getByRole('radio', { name: '슬라이더' }).check({ force: true });
   const slider = compare.getByRole('slider', { name: '원본과 파생 사진의 경계' });
@@ -71,15 +90,31 @@ test('사진 복원: 방법 목록(설치 상태), 원본과 파생 사진 비�
   );
   await expect(compare.getByText('원본', { exact: true })).toBeVisible();
   await expect(compare.getByText('파생', { exact: true })).toHaveCount(0);
+  await page.getByRole('spinbutton', { name: '강도' }).fill('5');
+  await expect(compare).toHaveCount(0);
+  await page.getByRole('button', { name: '미리보기', exact: true }).click();
+  await expect(compare).toBeVisible();
+  await expect(compare.getByRole('button', { name: '파생 사진 보기' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await compare.getByRole('radio', { name: '슬라이더' }).check({ force: true });
+  await expect(slider).toHaveValue('51');
+  await compare.getByRole('button', { name: '크게 보기' }).click();
+  await page.getByRole('combobox', { name: '미리볼 사진' }).selectOption({ index: 1 });
+  await expect(compare).toHaveCount(0);
+  await page.getByRole('button', { name: '미리보기', exact: true }).click();
+  await expect(slider).toHaveValue('51');
+  await expect(compare.getByRole('button', { name: '화면에 맞추기' })).toBeVisible();
 });
 
-test('사진 쌍 학습: 장면이 모자라면 시작할 수 없고, 좋은 사진과 합성 열화로 학습해 전후 수치를 본다', async ({
+test('사진 쌍 학습: 장면이 모자라면 시작할 수 없고, 기준 사진과 합성 열화로 학습해 전후 수치를 본다', async ({
   page,
 }) => {
   await startRestoration(page);
   await page.getByRole('button', { name: '다음: 학습에서 사진 쌍을 고릅니다' }).click();
   const section = page.getByRole('region', { name: '사진 쌍 학습' });
-  await section.getByRole('radio', { name: /좋은 사진 \+ 합성 열화/ }).check({ force: true });
+  await section.getByRole('radio', { name: /기준 사진 \+ 합성 열화/ }).check({ force: true });
   await expect(section).toContainText('실제 불량·실제 촬영 조건을 대신하지 않습니다');
   const start = section.getByRole('button', { name: '복원 학습 시작' });
   await expect(start).toBeDisabled();
@@ -107,13 +142,22 @@ test('사진 쌍 학습: 장면이 모자라면 시작할 수 없고, 좋은 사
   await expect(results.getByRole('table').first()).toContainText('15.73');
   await expect(results.getByRole('table').first()).toContainText('26.33');
   await expect(results).toContainText('검사 정확도를 뜻하지 않습니다');
-  // 확인하고 쓰기에서도 같은 수치
-  await page.getByRole('button', { name: '확인하고 쓰기에서 결과 보기' }).click();
+  // 결과 확인에서도 같은 수치
+  await page.getByRole('button', { name: '결과 확인으로 이동' }).click();
   await expect(page).toHaveURL(/\/result$/);
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('복원 뒤 PSNR');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText(
+    '복원 후 기준 사진과의 차이가',
+  );
   await expect(
     page.getByRole('region', { name: '복원 결과' }).getByRole('table').first(),
   ).toContainText('26.33');
+  await expect(page.locator('.verdict-hero')).toContainText('검증 사진 쌍 1개 · PSNR');
+  await expect(page.locator('.verdict-hero')).toContainText(
+    '검증 1장 · 시험 1장 중 복원 뒤 PSNR이 낮아진 사진 0장',
+  );
+  await checkReportThemes(page);
+  await page.getByRole('button', { name: '모델 패키지 열기' }).click();
+  await expect(page).toHaveURL(/\/result\/package$/);
 });
 
 test('검사 전처리: 기본은 꺼짐이고 학습형은 꺼 두는 이유를 말하며, 설정하고 끌 수 있다', async ({
@@ -132,8 +176,22 @@ test('검사 전처리: 기본은 꺼짐이고 학습형은 꺼 두는 이유를
   ).toBeVisible();
   await expect(status.getByText('켜짐', { exact: true })).toBeVisible();
   await expect(status).toContainText('조명 보정');
+  const apply = page.getByRole('button', { name: '이 방법을 검사 전처리로 설정' });
+  await expect(apply).toBeDisabled();
+  await page.getByRole('spinbutton', { name: '감마' }).fill('1.8');
+  await expect(apply).toBeEnabled();
+  await expect(page.getByText('검사 전처리를 설정했습니다. 다음 학습부터 적용됩니다.')).toHaveCount(
+    0,
+  );
+  await page.getByRole('spinbutton', { name: '감마' }).fill('0.7');
+  await expect(apply).toBeDisabled();
   await status.getByRole('button', { name: '검사 전처리 끄기' }).click();
   await expect(status.getByText('꺼짐 (기본)')).toBeVisible();
+  await expect(status).toContainText('이미 학습한 모델은 학습할 때의 설정을 계속 씁니다.');
+  await expect(page.getByText('검사 전처리를 설정했습니다. 다음 학습부터 적용됩니다.')).toHaveCount(
+    0,
+  );
+  await expect(apply).toBeEnabled();
   // 검사 전처리로 설정하기 전에 영향을 확인하라고 안내한다
   await expect(page.locator('#main')).toContainText('검사 영향 확인');
 });
@@ -176,6 +234,10 @@ test('검사 영향 확인: 새로 놓친 불량을 가장 먼저 보이고, 놓
   await expect(report.locator('.enh-new')).toContainText('검증: 새로 놓친 불량 2장');
   await expect(report.locator('.enh-new')).toContainText('시험: 새로 놓친 불량 1장');
   await expect(report).toContainText('바뀐 사진의 목록은 나오지 않고 장수만 표시됩니다');
+  await expect(report).toContainText('해당 모델을 학습할 때 정한 보정이 적용됩니다');
+  await expect(
+    page.getByText(/이 비교에서는 원본 사진과 모델에 저장된 보정 설정을 바꾸지 않습니다/),
+  ).toBeVisible();
   await expect(report.getByRole('table').first()).toContainText('▲ +2 · 늘었습니다');
   await expect(page.getByText('추천', { exact: true })).toHaveCount(0);
 
@@ -191,4 +253,8 @@ test('검사 영향 확인: 새로 놓친 불량을 가장 먼저 보이고, 놓
   await page.getByRole('button', { name: '검사 영향 확인 실행' }).click();
   await expect(page.locator('.enh-verdict')).toContainText('늘지 않고 일부 줄었습니다');
   await expect(page.locator('.enh-verdict')).toContainText('새 사진에서도 같다는 보장은 없습니다');
+  // 같은 방법이어도 수치를 바꾸면 새 설정의 근거가 될 수 없다.
+  await page.getByLabel('감마').fill('2.9');
+  await expect(report).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '검사 영향 확인 실행' })).toBeEnabled();
 });

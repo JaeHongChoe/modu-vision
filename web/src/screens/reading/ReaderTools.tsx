@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
+import { modelNumber } from '../../domain/modelNames';
 import {
   ApiError,
   isTuneActive,
   useCancelTune,
   useCompareReaders,
   useReaders,
-  useSetActiveReader,
   useStartTune,
   useTune,
   type Project,
   type ReaderRecord,
 } from '../../api';
+import { DesignateDialog } from '../operation/DesignateDialog';
 import { useReader } from '../../api';
 import { Button } from '../../components/Button';
 import { FormError } from '../../components/FormError';
@@ -50,22 +51,22 @@ function ReaderRow({
   projectId: string;
   id: string;
   active: boolean;
-  onUse: () => void;
+  onUse?: () => void;
   busy: boolean;
 }) {
   const reader = useReader(projectId, id).data;
   return (
     <li className="row between">
       <span>
-        <b className="mono">{R.id(id.slice(-6))}</b>{' '}
+        <b className="mono">{R.id(modelNumber(id))}</b>{' '}
         {active && <span className="pill ok">{R.active}</span>}
         <span className="small muted">
           {' '}
           · {reader?.automatic ? R.auto : R.fixed}
-          {reader?.parent ? ` · ${R.tuned(reader.parent.slice(-6))}` : ''}
+          {reader?.parent ? ` · ${R.tuned(modelNumber(reader.parent))}` : ''}
         </span>
       </span>
-      <Button size="sm" disabled={active || busy} onClick={onUse}>
+      <Button size="sm" disabled={active || busy || !onUse} onClick={onUse}>
         {busy ? R.using : R.use}
       </Button>
     </li>
@@ -74,13 +75,16 @@ function ReaderRow({
 
 function ReaderList({ project }: { project: Project }) {
   const readers = useReaders(project.id);
-  const set = useSetActiveReader(project.id);
+  const [candidate, setCandidate] = useState<string | null>(null);
   return (
     <Card pad className="stack" aria-labelledby="readers-title">
       <h2 id="readers-title" className="h3">
         {R.title}
       </h2>
       <p className="small muted">{R.lead}</p>
+      {project.access && !project.access.canDesignate && (
+        <p>운영 권한이 있는 프로젝트 소유자 또는 관리자만 지정할 수 있습니다.</p>
+      )}
       <ul className="stack">
         {(readers.data?.items ?? []).map((m) => (
           <ReaderRow
@@ -88,14 +92,18 @@ function ReaderList({ project }: { project: Project }) {
             projectId={project.id}
             id={m.id}
             active={readers.data?.activeModelId === m.id}
-            busy={set.isPending}
-            onUse={() => set.mutate(m.id)}
+            busy={candidate === m.id}
+            onUse={
+              !project.access || project.access.canDesignate ? () => setCandidate(m.id) : undefined
+            }
           />
         ))}
       </ul>
-      {set.isError && (
-        <FormError>{set.error instanceof ApiError ? set.error.message : R.failed}</FormError>
-      )}
+      <DesignateDialog
+        projectId={project.id}
+        modelId={candidate}
+        onClose={() => setCandidate(null)}
+      />
     </Card>
   );
 }
@@ -137,7 +145,7 @@ function Tune({ project }: { project: Project }) {
           >
             {items.map((m) => (
               <option key={m.id} value={m.id}>
-                {R.id(m.id.slice(-6))}
+                {R.id(modelNumber(m.id))}
               </option>
             ))}
           </select>
@@ -217,7 +225,7 @@ function Compare({ project }: { project: Project }) {
                 setPicked((p) => (e.target.checked ? [...p, m.id] : p.filter((x) => x !== m.id)))
               }
             />
-            {R.id(m.id.slice(-6))}
+            {R.id(modelNumber(m.id))}
           </label>
         ))}
       </fieldset>
@@ -247,7 +255,7 @@ function Compare({ project }: { project: Project }) {
               {compare.data.models.map((m) => (
                 <tr key={m.modelId}>
                   <th scope="row" className="mono">
-                    {R.id(m.modelId.slice(-6))}
+                    {R.id(modelNumber(m.modelId))}
                   </th>
                   <td className="num">{m.crops}</td>
                   <td className="num">{percent(m.wholeStringAccuracy)}</td>

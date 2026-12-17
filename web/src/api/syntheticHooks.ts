@@ -3,6 +3,15 @@ import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
 import type { SyntheticRequest } from './synthetic';
 
+export function useSyntheticSources(projectId: string, name: string, offset: number) {
+  const site = useSiteApi();
+  return useQuery({
+    queryKey: ['syntheticSources', projectId, name, offset],
+    queryFn: ({ signal }) => site.syntheticSources(projectId, name, offset, signal),
+    gcTime: 0,
+  });
+}
+
 export function useCreateSyntheticPreview(projectId: string) {
   const site = useSiteApi();
   return useMutation({

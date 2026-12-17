@@ -19,31 +19,63 @@ LOG = logging.getLogger(__name__)
 
 def save(project, jid, entry):
     # Caller owns the project lock. Progress reads never rewrite the photo catalogue.
+    now = time.time()
+    for row in entry["candidates"]:
+        # Each candidate's wall time (training and its validation) feeds the remaining-time estimate.
+        if row["state"] in ("done", "failed", "cancelled") and row.get("startedAt") and not row.get("finishedAt"):
+            row["finishedAt"] = now
     with photo_pages.connection(project) as db:
         db.execute("DELETE FROM jobs WHERE id=?", (jid,))
         photo_pages.insert_jobs(db, {jid: entry})
 
 
-def view(project, jid, entry):
+def _candidate_view(row, project=None):
+    """A failed candidate carries the same short cause as a failed training; its raw error stays for administrators."""
+    # Older detector searches stored zero false rejects even with no good validation photos.
+    if (project and project.get("task") == "detection" and row.get("jobId")
+            and (row.get("validation") or {}).get("falseRejects") == 0):
+        from .training_options import detector_history
+        try:
+            training = store.job_entry(project, row["jobId"])
+        except ApiV2Error:
+            training = {}
+        validation = detector_history(training, None, row["validation"])
+        if validation is not None:
+            row = dict(row, validation=validation)
+    if not row.get("error"):
+        return row
+    from .training_history import explain
+    return {**row, "failure": explain(row["error"])}
+
+
+def view(project, jid, entry, history_seconds=None):
+    from . import progress_estimate
+    progress = {i: (row.get("progress") or {}).get("timeEstimate") or {}
+                for i, row in enumerate(entry["candidates"]) if row["state"] == "training"}
+    estimate = progress_estimate.search(entry, progress, history_seconds=history_seconds)
+    shown = [_candidate_view(row, project) for row in entry["candidates"]]
     return dict(
         id=jid,
         projectId=project["id"],
         kind="search",
         state=entry["last_state"],
         stage=entry["last_state"],
-        candidates=entry["candidates"],
+        candidates=shown,
         runs=entry["runs"],
         maxRuns=entry["maxRuns"],
         selectedModelId=entry.get("selectedModelId"),
         error=entry.get("error"),
         split="val",
-        usedForSelection=True,
+        usedForSelection=len(entry["candidates"]) > 1,
+        automatic=entry.get("automatic", False),
         splitDigest=entry.get("splitDigest"),
-        models=[c["validation"] for c in entry["candidates"] if "validation" in c],
+        models=[c["validation"] for c in shown if "validation" in c],
+        elapsedSeconds=estimate["elapsedSeconds"],
+        timeEstimate=estimate,
     )
 
 
-def submit(request, project, candidates, budget):
+def submit(request, project, candidates, budget, *, automatic=False):
     from . import routes
 
     jid = "search_" + uuid4().hex
@@ -60,7 +92,7 @@ def submit(request, project, candidates, budget):
         actor = getattr(request.state, "team_actor", {}).get(
             "username", "process-token"
         )
-        plan = [c.model_dump(exclude_none=True) for c in candidates]
+        plan = [c.model_dump(exclude_none=True) for c in candidates] if candidates is not None else None
         if key is not None:
             if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", key):
                 raise ApiV2Error(422, "invalid_key", "탐색 요청 키 형식을 확인하십시오.")
@@ -72,20 +104,43 @@ def submit(request, project, candidates, budget):
                 ).fetchone()
             if previous:
                 saved = store.job_entry(project, previous[0])
-                if budget != saved["maxRuns"] or plan != [
-                    c["options"] for c in saved["candidates"]
-                ]:
+                changed_options = not automatic and plan != [c["options"] for c in saved["candidates"]]
+                if budget != saved["maxRuns"] or automatic != saved.get("automatic", False) or changed_options:
                     raise ApiV2Error(
                         409,
                         "idempotency_conflict",
                         "같은 요청 키에 다른 탐색 설정이 있습니다.",
                     )
                 return view(project, previous[0], saved)
+        from .legacy_inputs import require_catalogue
+        with photo_pages.connection(project) as db:
+            require_catalogue(db)
+            _, counts = photo_pages.metadata(db)
+            if project["task"] == "classification":
+                store.distinct_labels(counts["labels"])
+            elif project["task"] == "detection":
+                from . import detection
+                detection.require_ready(counts)
+            elif project["task"] == "segmentation":
+                from . import segmentation
+                names = segmentation.active_classes(counts["photosPerClass"])
+                for candidate in candidates or [None]:
+                    segmentation.require_training_classes(names, candidate)
+            if candidates:
+                from .training_options import require_class_weights, require_synthesis_catalogue
+                for candidate in candidates:
+                    require_class_weights(project["task"], counts, candidate)
+                    require_synthesis_catalogue(db, candidate)
+        if automatic:
+            from . import automatic_training, training_options
+            routes._finalize_imports(request, project)
+            candidates = automatic_training.candidates(request, project, budget) or [training_options.Advanced()]
         routes._refuse_while_busy(request, project, "후보 탐색")
         from backend.member_allowances import thread_slot
         with thread_slot() as wrap:
             entry = dict(
                 kind="search",
+                automatic=automatic,
                 requestKey=key,
                 created_by=actor,
                 created_at=time.time(),
@@ -124,6 +179,8 @@ def submit(request, project, candidates, budget):
 
 def finish(entry, state, error=None):
     entry["last_state"] = state
+    if state in TERMINAL:
+        entry["finished_at"] = time.time()
     if error:
         entry["error"] = error
     for row in entry["candidates"]:
@@ -143,17 +200,21 @@ def child_view(request,project,jid,entry=None):
     entry = entry or store.job_entry(project,jid)
     if entry.get("preparing"):
         return training_preparation.status(project,jid,entry)
-    return routes._job_view(request,project,jid,entry)
+    return routes._job_state_view(request,project,jid,entry)
 
 
 def status(request, project, jid):
+    from . import progress_estimate
 
+    history_seconds = None
     with store.project_lock(project):
         entry = store.job_entry(project, jid)
         for row in entry["candidates"]:
             if row["state"] != "training":
                 continue
-            progress = child_view(request, project, row["jobId"])
+            child = store.job_entry(project, row["jobId"])
+            history_seconds = progress_estimate.history(request, project["id"], child)
+            progress = child_view(request, project, row["jobId"], child)
             row["progress"] = progress
             if entry.get("interrupted") and progress["state"] in TERMINAL:
                 row["state"] = {
@@ -164,7 +225,7 @@ def status(request, project, jid):
                 row["error"] = entry["error"]
                 finish(entry, "failed", entry["error"])
                 save(project, jid, entry)
-        return view(project, jid, entry)
+        return view(project, jid, entry, history_seconds)
 
 
 def cancel(request, project, jid):
@@ -195,10 +256,22 @@ def rank(candidate):
     return metrics["missed"], metrics["review"] + rejects, 0
 
 
-def run(request, project, jid):
+def select(entry):
+    from . import automatic_training
+
+    rows = [c for c in entry["candidates"] if c.get("validation") and not c["validation"].get("failed")]
+    if not rows:
+        finish(entry, "failed", "검증 사진을 모두 판정한 후보가 없습니다. 각 후보의 검증 기록을 확인하십시오.")
+        return
+    best = automatic_training.winner(rows) if entry.get("automatic") else min(rows, key=rank)
+    entry["selectedModelId"] = best["jobId"]
+    finish(entry, "done")
+
+
+def run(request, project, jid, index=0):
+    """Train the candidates in order from ``index``; a resumed search starts at its first unfinished candidate."""
     from . import routes, training_options as options
 
-    index = 0
     try:
         while not getattr(request.app.state, "search_shutdown", False):
             evaluate = False
@@ -214,17 +287,23 @@ def run(request, project, jid):
                 if row["state"] == "queued":
                     # Publish intent with the child's actual ledger ID before spawning anything.
                     child = "job_" + uuid4().hex
-                    row.update(state="training", jobId=child)
+                    row.update(state="training", jobId=child, startedAt=time.time())
+                    row.pop("finishedAt", None)
                     entry.update(last_state="running", runs=index + 1)
                     save(project, jid, entry)
                     from . import training_preparation
                     candidate = options.Advanced(**row["options"])
+                    automatic = entry.get("automatic", False)
+                    selection = len(entry["candidates"]) > 1
+                    speed = "precise" if automatic and entry["maxRuns"] == 4 else "fast"
+                    if automatic and index == 0:
+                        candidate = None
                     def prepare(child_id, state, candidate=candidate):
-                        routes._start_training(request,project,"fast",candidate,validation_only=True,
+                        routes._start_training(request,project,speed,candidate,validation_only=selection,
                                                search_id=jid,child_id=child_id,recorded_state=state)
                     with photo_pages.connection(project) as db:
                         job = training_preparation.dispatch(request,project,db,child,prepare,
-                                                           speed="fast",searchId=jid,validationOnly=True)
+                                                           speed=speed,searchId=jid,validationOnly=selection)
                     entry.setdefault("inputReference",job["inputReference"])
                     save(project,jid,entry)
                 child = row["jobId"]
@@ -247,11 +326,19 @@ def run(request, project, jid):
                         finish(entry, "stopped")
                     elif progress["state"] == "failed":
                         row.update(state="failed", error=progress.get("error"))
-                        finish(
-                            entry,
-                            "failed",
-                            progress.get("error") or "후보 학습이 실패했습니다.",
-                        )
+                        if entry.get("automatic") and index > 0:
+                            index += 1
+                            if index == len(entry["candidates"]):
+                                select(entry)
+                            else:
+                                save(project, jid, entry)
+                                continue
+                        else:
+                            finish(entry, "failed", progress.get("error") or "후보 학습이 실패했습니다.")
+                    elif entry.get("automatic") and len(entry["candidates"]) == 1:
+                        row["state"] = "done"
+                        entry["selectedModelId"] = child
+                        finish(entry, "done")
                     else:
                         evaluate = True
                     if not evaluate:
@@ -259,20 +346,27 @@ def run(request, project, jid):
                         return
             if evaluate:
                 # Validation may take minutes. Keep polling and cancellation responsive.
-                metrics = options.compare(
-                    request, project, [child], "val", entry["policy"]
-                )["models"][0]
+                try:
+                    metrics = options.compare(request, project, [child], "val", entry["policy"])["models"][0]
+                    evaluation_error = None
+                except Exception as exc:
+                    if not entry.get("automatic") or index == 0:
+                        raise
+                    LOG.exception("Automatic candidate %s could not be scored", child)
+                    evaluation_error = str(exc)
+
                 with store.project_lock(project):
                     entry = store.job_entry(project, jid)
                     row = entry["candidates"][index]
-                    row.update(state="done", validation=metrics, progress=progress)
+                    if evaluation_error is None:
+                        row.update(state="done", validation=metrics, progress=progress)
+                    else:
+                        row.update(state="failed", error=evaluation_error, progress=progress)
                     index += 1
                     if entry["last_state"] == "stopping":
                         finish(entry, "stopped")
                     elif index == len(entry["candidates"]):
-                        winner = min(entry["candidates"], key=rank)
-                        entry["selectedModelId"] = winner["jobId"]
-                        finish(entry, "done")
+                        select(entry)
                     save(project, jid, entry)
                     if entry["last_state"] in TERMINAL:
                         return
@@ -292,8 +386,21 @@ def run(request, project, jid):
             save(project, jid, entry)
 
 
+RESTARTED = "서버 재시작으로 탐색을 중단했습니다."
+CANDIDATE_LOST = "서버 재시작으로 이 후보의 학습이 끊겨 처음부터 다시 학습합니다."
+CANDIDATE_LOST_TWICE = "서버 재시작으로 이 후보의 학습이 두 번 끊겼습니다. 다시 학습하지 않습니다."
+MAX_RESTARTS = 1
+ACCOUNT_GONE = "이 학습을 시작한 계정이 없거나 사용 중지되어, 서버 재시작 뒤 남은 후보를 학습하지 않았습니다."
+
+
 def recover(app):
-    """Never launch the next candidate on restart. Stop the exact child in its verified project."""
+    """Continue each unfinished search after a restart from its persisted plan.
+
+    A candidate whose training worker outlived the restart is followed to its end. A candidate whose training was
+    lost with the server (not yet handed to the engine, or interrupted) is trained again once from the start, with
+    the reason recorded on the candidate; a second loss marks it failed with that reason. A search that was being
+    stopped finishes stopping. A search that cannot be resumed (its project cannot be loaded) fails with the reason,
+    and its running child is stopped, as before."""
     import sqlite3
 
     root = getattr(app.state, "project_dir", None)
@@ -305,24 +412,43 @@ def recover(app):
         if not (directory / "v2" / "catalog.sqlite").is_file():
             continue
         try:
-            recover_project(directory)
+            resumable = recover_project(directory, resume=True)
         except (OSError, sqlite3.Error, ValueError, KeyError):
             LOG.exception("Could not recover searches in %s", directory)
+            continue
+        if not resumable:
+            continue
+        try:
+            from backend.api.routes_project import _load_project_unfenced
+            project = _load_project_unfenced(directory)
+        except Exception:
+            LOG.exception("Could not load %s to resume its searches", directory)
+            recover_project(directory, resume=False)
+            continue
+        for jid, index in resumable:
+            resume(app, project, jid, index)
 
 
-def recover_project(directory):
+def recover_project(directory, *, resume=False):
+    """Settle each unfinished search of one project after a restart.
+
+    With ``resume`` the searches are prepared to continue and returned as (search id, first unfinished candidate);
+    without it they fail with the restart as the reason and their running child is stopped."""
     from backend.api.routes_training import job_ledger
     from backend.engine.job_store import UnknownJob
 
     project = dict(project_dir=str(directory))
     with store.project_lock(project), photo_pages.connection(project) as db:
         jobs = photo_pages.records(db, "jobs", "WHERE active=1")
+    resumable = []
     for jid, entry in jobs.items():
-        if entry["kind"] != "search":
+        if entry["kind"] != "search" or entry["last_state"] in TERMINAL:
             continue
         with store.project_lock(project):
-            entry["interrupted"] = True
-            finish(entry, "failed", "서버 재시작으로 탐색을 중단했습니다.")
+            if not resume:
+                entry["interrupted"] = True
+                finish(entry, "failed", RESTARTED)
+            stopping = entry["last_state"] == "stopping"
             for row in entry["candidates"]:
                 if row["state"] != "training":
                     continue
@@ -330,26 +456,35 @@ def recover_project(directory):
                 try:
                     native = job_ledger().record(child)
                 except UnknownJob:
-                    row.update(state="failed", error="학습 접수 전에 중단되었습니다.")
-                    continue
-                if (
+                    native = None
+                if native is not None and (
                     native["kind"] != "training"
                     or not re.fullmatch(r"job_[0-9a-f]{32}", child)
                     or Path(native["output_dir"]).resolve()
                     != directory.resolve() / "models" / child
                 ):
-                    row.update(
-                        state="failed",
-                        error="프로젝트 학습 기록을 확인할 수 없습니다.",
-                    )
+                    row.update(state="failed", error="프로젝트 학습 기록을 확인할 수 없습니다.")
                     continue
-                if native["state"] in (
-                    "completed",
-                    "failed",
-                    "cancelled",
-                    "interrupted",
-                    "aborted",
-                ):
+                lost = native is None or native["state"] == "interrupted"
+                if resume and not stopping:
+                    if lost:
+                        restarts = row.get("restarts", 0)
+                        if restarts >= MAX_RESTARTS:
+                            row.update(state="failed", error=CANDIDATE_LOST_TWICE)
+                        else:
+                            # The lost child keeps its own failed record; the candidate is trained again.
+                            row.setdefault("lostJobIds", []).append(child)
+                            row.update(state="queued", jobId=None, restarts=restarts + 1, note=CANDIDATE_LOST)
+                            row.pop("progress", None)
+                            row.pop("startedAt", None)
+                    continue
+                if native is None:
+                    row.update(state="failed" if not stopping else "cancelled",
+                               error="학습 접수 전에 중단되었습니다.")
+                    continue
+                if native["state"] in ("completed", "failed", "cancelled", "interrupted", "aborted"):
+                    if resume:
+                        continue  # the resumed loop reads the child's end and finishes stopping
                     row["state"] = {
                         "completed": "failed",
                         "cancelled": "cancelled",
@@ -358,6 +493,109 @@ def recover_project(directory):
                     row["error"] = entry["error"]
                 else:
                     entry["last_state"] = "stopping"
-                    job_ledger().request_cancel(child, "local", entry["error"])
+                    job_ledger().request_cancel(child, "local", RESTARTED if not resume else "stop requested")
                     stop_child(None, child)
+            if resume:
+                index = next((i for i, row in enumerate(entry["candidates"])
+                              if row["state"] in ("queued", "training")), None)
+                first = entry["candidates"][0]
+                if first["state"] == "failed" and (entry.get("automatic") or index is None):
+                    # Without the baseline there is nothing to compare with: the search ends with its reason.
+                    finish(entry, "failed", first.get("error") or RESTARTED)
+                elif index is None:
+                    if stopping:
+                        finish(entry, "stopped")
+                    else:
+                        try:
+                            select(entry)
+                        except (KeyError, ValueError):
+                            finish(entry, "failed", RESTARTED)
+                elif stopping and entry["candidates"][index]["state"] == "queued":
+                    finish(entry, "stopped")
+                else:
+                    entry["resumedAt"] = time.time()
+                    resumable.append((jid, index))
             save(project, jid, entry)
+    return resumable
+
+
+def resume_actor(app, entry):
+    """The account that started the search, as the team server's sign-in gives it (or None for a single-user server
+    and for searches started with the process token). LookupError when that account is gone or disabled: a resumed
+    search must not continue with more rights than the person who started it."""
+    created_by = entry.get("created_by")
+    accounts = getattr(app.state, "team_accounts", None)
+    if not created_by or created_by == "process-token" or accounts is None:
+        return None, None
+    actor = next((u for u in accounts.users() if u["username"] == created_by), None)
+    if actor is None or actor["disabled"]:
+        raise LookupError(created_by)
+    return actor, accounts
+
+
+def resume_request(app, project, entry):
+    """A request scope for a search the server resumes without a client request: the project, its context and the
+    person who started the search. It carries no headers, cookies or tokens."""
+    registry = app.state.context_registry
+    registry.register_project(project)
+    state = {"scoped_project": project, "project_context": registry.context(project, None)}
+    actor, accounts = resume_actor(app, entry)
+    if actor is not None:
+        state.update(team_actor=actor, team_accounts=accounts)
+    return Request(dict(type="http", app=app, method="POST", headers=[], query_string=b"", state=state,
+                        path=f"/api/v2/projects/{project['id']}/training", path_params={"project_id": project["id"]}))
+
+
+def abandon(project, jid, reason):
+    """End a search the server cannot resume: it fails with ``reason`` and its running candidate is stopped."""
+    from backend.api.routes_training import job_ledger
+    with store.project_lock(project):
+        entry = store.job_entry(project, jid)
+        for row in entry["candidates"]:
+            if row["state"] == "training" and row.get("jobId"):
+                try:
+                    job_ledger().request_cancel(row["jobId"], "local", reason)
+                    stop_child(None, row["jobId"])
+                except Exception:  # the child may already be gone; the search still ends with its reason
+                    LOG.warning("Could not stop candidate %s of search %s", row["jobId"], jid)
+                row.update(state="cancelled", error=reason)
+            elif row["state"] == "queued":
+                row["state"] = "cancelled"
+        finish(entry, "failed", reason)
+        save(project, jid, entry)
+
+
+def resume(app, project, jid, index):
+    """Continue the search in its own thread with the storage scope of its project."""
+    from contextvars import Context
+    from backend.contracts.context import current_project_context
+    from backend.engine.annotation_storage import (set_request_annotation_root, set_request_project_root,
+                                                   set_request_shared_scope)
+    from backend.engine.dataset_loaders import set_request_split_root
+
+    entry = store.job_entry(project, jid)
+    try:
+        request = resume_request(app, project, entry)
+    except Exception as exc:
+        if isinstance(exc, LookupError):
+            LOG.warning("Not resuming search %s: the account that started it is gone or disabled", jid)
+        else:
+            LOG.exception("Could not build the scope to resume search %s", jid)
+        abandon(project, jid, ACCOUNT_GONE if isinstance(exc, LookupError) else RESTARTED)
+        return
+    from backend.member_allowances import member_context
+    actor = getattr(request.state, "team_actor", None)
+    accounts = getattr(request.state, "team_accounts", None)
+
+    def scoped():
+        current_project_context.set(request.state.project_context)
+        set_request_project_root(Path(project["project_dir"]))
+        set_request_shared_scope(False)
+        set_request_annotation_root(Path(project["annotations_dir"]))
+        set_request_split_root(Path(project["dataset_dir"]) / "splits")
+        # The same member scope as the request that started the search (job allowances count the member's work).
+        with member_context(actor, accounts):
+            run(request, project, jid, index)
+
+    LOG.info("Resuming search %s at candidate %d after a restart", jid, index + 1)
+    threading.Thread(target=Context().run, args=(scoped,), name="v2-search-" + jid, daemon=True).start()

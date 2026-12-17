@@ -68,12 +68,14 @@ def exercise(api, origin, base, family, model):
     entries = catalogue["models"]
     print("CATALOGUE", task, [(m.get("id") or m["model"], m["engineAvailable"], m["pretrainedAvailable"],
                               m["trainable"], m.get("detectors")) for m in entries], flush=True)
-    assert entries and all(m["engineAvailable"] for m in entries)
+    assert entries, f"{task}: empty training catalogue"
     if family == "ocr":
         assert all(all(m["detectors"].values()) for m in entries)
         assert entries[0]["trainable"]
     if family in ("classification", "detection", "segmentation", "anomaly", "oriented", "patch"):
         model = model or catalogue["default"]
+        selected = next((entry for entry in entries if entry["model"] == model), None)
+        assert selected and selected["trainable"], f"{task}: requested model {model} cannot train"
     files = [image(i, "text_reading" if family == "ocr" else family)
              for i in range(32 if family == "oriented" else 1 if family in ("ocr", "enhancement") else 20)]
     upload = [("files", item) for item in files]

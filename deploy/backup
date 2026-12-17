@@ -1,7 +1,37 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ $# != 1 ]]; then echo "MV_DATA=/absolute/path deploy/$(basename "$0") ARCHIVE" >&2; exit 2; fi
+pause=0
+if [[ ${1:-} == --stop-service ]]; then
+    pause=1
+    shift
+fi
+if [[ $# != 1 ]]; then echo "사용법: MV_DATA=/absolute/path deploy/backup [--stop-service] ARCHIVE" >&2; exit 2; fi
 archive=$(realpath -m "$1")
 root=$(realpath -m "${MV_DATA:?MV_DATA를 지정하십시오.}")
 cd "$(dirname "$0")/.."
-exec "${VISION_AI_PYTHON:-.team-backend/bin/python}" -m backend.team_restore "$(basename "$0")" "$root" "$archive"
+python=${VISION_AI_PYTHON:-.team-backend/bin/python}
+if [[ $pause == 1 ]]; then
+    mkdir -p "$root/backups"
+    exec 9>"$root/backups/upgrade.lock"
+    if ! flock -n 9; then
+        echo "예약 백업 또는 업그레이드가 진행 중입니다." >&2
+        exit 1
+    fi
+    # Only restart a unit that was active before this invocation.
+    state=$(systemctl --user show "${MV_TEAM_UNIT:-modu-team.service}" -p ActiveState --value)
+    case "$state" in
+        active)
+            trap 'deploy/teamctl start || exit 1' EXIT
+            deploy/teamctl stop
+            if [[ $(systemctl --user show "${MV_TEAM_UNIT:-modu-team.service}" -p Result --value) != success ]]; then
+                echo "서비스가 정상적으로 종료되지 않았습니다. 서비스 로그를 확인하십시오." >&2
+                exit 1
+            fi
+            ;;
+        inactive) ;;
+        *) echo "서비스 상태를 확인하십시오: $state" >&2; exit 1;;
+    esac
+    "$python" -m backend.team_restore backup "$root" "$archive"
+else
+    exec "$python" -m backend.team_restore backup "$root" "$archive"
+fi

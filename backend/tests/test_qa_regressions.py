@@ -404,7 +404,9 @@ def test_training_start_uses_prepared_labelme_dataset(tmp_path, monkeypatch):
     assert response["status"] == "started"
     record = manager.get_job(response["job_id"])
     assert record.dataset_path != str(source)
-    record.thread.join(timeout=5)
+    # The thread only prepares three small photos, but on a loaded machine that has taken longer than five seconds.
+    record.thread.join(timeout=120)
+    assert not record.thread.is_alive(), "the training thread did not finish in 120 seconds"
     assert record.status == "completed"
     assert prepared_counts == {"train": 2, "val": 1}
 

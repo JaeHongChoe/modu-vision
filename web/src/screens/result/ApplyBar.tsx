@@ -1,48 +1,103 @@
-import { FieldEntry } from '../field/FieldScreen';
 import { useNavigate } from 'react-router-dom';
 import { useApi, useCapabilities, useProject, type Project } from '../../api';
 import { enhancement as EM } from '../../messages.enhancement';
 import { ModelNote } from './ModelNote';
 import { Button } from '../../components/Button';
-import { apply as M, common } from '../../messages';
+import { apply as M, common, missCounts as MC } from '../../messages';
 import { applyBar as AB } from '../../messages.review';
+import { inspectionNeedsPretrained, weak as W } from '../../messages.weak';
+import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
+import type { ValidationFacts } from '../../api/generated';
+import type { DenseReading } from '../../domain/denseReading';
+import { inspectionBlock } from '../../domain/nextStep';
+import { operation } from '../../messages.operation';
+import { useRoutingForecast } from '../../api/routingForecast';
+import { region } from '../../messages.region';
+import { result2 as R2 } from '../../messages.result2';
 
-/**
- * 결과 화면 아래의 "현장 적용". 화면마다 권하는 일은 하나다.
- * - 자동 합격이 보류 중이면 권하는 일은 위 자동 합격 블록의 "불량 사진 추가"다. 여기에는 주 단추를 두지 않고,
- *   폴더 검사는 보조 단추로 남기며 첫 문장에 보류 중이라 합격 후보도 사람이 확인한다고 말한다.
- * - 보류가 아니고 모델이 불량을 놓쳤으면 주 단추는 사진을 더 넣고 다시 학습하는 것이다.
- * - 그 밖에는 폴더 검사가 주 단추다.
- * 보고서·모델 패키지·화질 개선은 `다른 작업` 접힘 하나에 둔다.
- * `missed`는 검증 사진에서 놓친 불량 수이고, 모르면 생략한다.
- */
+/** 결과 화면의 운영 준비와 다음 작업. */
 export function ApplyBar({
   projectId,
   missed,
+  evaluationFacts,
+  sorting = false,
   held = false,
-  quiet = held,
+  unverified = false,
+  quiet = held || unverified,
+  reading = null,
+  unit = '개',
 }: {
   projectId: string;
   task?: Project['task'];
   missed?: number;
+  evaluationFacts?: ValidationFacts | null;
+  sorting?: boolean;
   /** 자동 합격 보류 중 */
   held?: boolean;
+  /** 양품만으로 정해 불량을 얼마나 놓치는지 확인하지 않았다 (자동 합격 알약의 "불량 검증 없음") */
+  unverified?: boolean;
   /** 권하는 일이 위 자동 합격 블록에 있다 (보류, 불량 검증 없음). 여기에는 주 단추를 두지 않는다. */
   quiet?: boolean;
+  /** 검출·분할 결과의 판단. 검사 금지이면 폴더 검사를 두지 않고 다음 할 일 한 문장만 둔다 */
+  reading?: DenseReading | null;
+  /** 놓친 불량 수의 단위. 제목과 같다 */
+  unit?: string;
 }) {
   const hasSite = Boolean(useApi().site);
   const project = useProject(projectId).data;
   const navigate = useNavigate();
   const caps = useCapabilities();
-  const missedSome = missed !== undefined && missed > 0;
+  const forecast = useRoutingForecast(
+    projectId,
+    sorting ? null : (project?.activeModelId ?? project?.latestModelId),
+  );
+  const checking = forecast.isFetching || forecast.isError;
+  const changed = !sorting && (forecast.data?.regionMismatch || forecast.data?.regionHold);
+  const measured = forecast.data?.regionEvaluation;
+  const hold = forecast.data?.regionHold;
+  const missedSome = checking
+    ? false
+    : changed
+      ? (measured?.missed ?? 0) > 0
+      : missed !== undefined && missed > 0;
+  const block = inspectionBlock(reading);
+  const forbidden = block !== null;
+  const needsPretrained = usePretrainedNeedsText(inspectionNeedsPretrained);
+  const lead = forbidden
+    ? block === 'pretrainedFile'
+      ? needsPretrained
+      : W.next[reading?.next ?? 'recall']
+    : sorting
+      ? operation.sorting.use
+      : checking
+        ? region.status.checkArea
+        : changed
+          ? hold
+            ? region.status.hold[hold]
+            : region.status.checkPass
+          : missedSome
+            ? AB.missedShort(missed!, unit)
+            : unverified
+              ? AB.unverifiedLead
+              : held
+                ? AB.heldLead
+                : missed === 0
+                  ? AB.cleanLead
+                  : M.readyLead;
   const inspect = (
     <Button
       variant={missedSome || quiet ? 'default' : 'primary'}
       size="big"
       disabled={!caps.inspection}
-      onClick={() => navigate(`/p/${projectId}/result/inspect`)}
+      onClick={() => navigate(`/p/${projectId}/operate/inspect`)}
     >
       {caps.inspection ? M.startInspection : common.buttonSoon(M.startInspection)}
+    </Button>
+  );
+  // 검사 금지 모델: 검사·지정이 아니라 모델 개선으로 이끈다 (맨 위 판단 요약의 모델 개선과 같은 첫 행동)
+  const improve = (
+    <Button variant="primary" size="big" onClick={() => navigate(`/p/${projectId}/data`)}>
+      {R2.decision.improveAdd}
     </Button>
   );
   const retrain = (
@@ -50,17 +105,12 @@ export function ApplyBar({
       {AB.addAndRetrain}
     </Button>
   );
+  // 현장에서 배운 것과 모델 패키지는 운영 → 모델로 옮겼다. 결과 확인에는 모델을 판단하는 일만 남긴다.
   const others = (
     <>
-      <FieldEntry id={projectId} />
       {hasSite && project && project.task !== 'anomaly' && project.task !== 'reading' && (
         <Button size="sm" onClick={() => navigate(`/p/${projectId}/result/enhancement`)}>
           {EM.impactOpen}
-        </Button>
-      )}
-      {caps.modelPackage && (
-        <Button size="sm" onClick={() => navigate(`/p/${projectId}/result/package`)}>
-          {M.openPackage}
         </Button>
       )}
     </>
@@ -68,32 +118,71 @@ export function ApplyBar({
   return (
     <div className="usebar">
       <div>
-        <h2>{M.title}</h2>
-        <p className={missedSome || held ? 'use-verdict bad' : undefined} role="status">
-          {[
-            held ? AB.heldLead : null,
-            missedSome
-              ? held
-                ? AB.missedShort(missed)
-                : AB.missedLead(missed)
-              : missed === 0 && !held
-                ? AB.cleanLead
-                : null,
-            !held && !missedSome && missed !== 0 ? M.readyLead : null,
-          ]
-            .filter(Boolean)
-            .join(' ')}
-        </p>
-        {project && <ModelNote project={project} foldedActions={others} record />}
-      </div>
-      <div className="row">
-        {missedSome && !quiet ? (
-          <>
-            {inspect}
-            {retrain}
-          </>
+        <h2 id="operating-preparation" tabIndex={-1}>
+          {M.title}
+        </h2>
+        {checking || changed ? (
+          <p className="small" data-testid="readiness-region">
+            {project?.activeModelId && <>{AB.current} · </>}
+            {checking ? (
+              forecast.isError ? (
+                region.status.failed
+              ) : (
+                region.status.loading
+              )
+            ) : measured ? (
+              region.status.evaluation(measured)
+            ) : (
+              <>
+                {region.status.currentMiss} · {region.status.notMeasured}
+              </>
+            )}
+          </p>
         ) : (
-          inspect
+          !sorting &&
+          evaluationFacts !== undefined && (
+            <p className="small">
+              {evaluationFacts ? AB.missedFigure(evaluationFacts.missed) : AB.missedUnmeasured}
+              {/* 검출·분할: 위치를 찾지 못한 불량 사진은 다른 이름의 둘째 수로 따로 보인다 */}
+              {evaluationFacts?.missedLocations != null && (
+                <>
+                  {' · '}
+                  <span data-testid="missed-locations">
+                    {MC.locationsPhotos(evaluationFacts.missedLocations)}
+                  </span>
+                </>
+              )}
+            </p>
+          )
+        )}
+        {!checking && !changed && !!evaluationFacts?.missedLocations && (
+          <p className="small muted">{MC.locationsNote}</p>
+        )}
+        {project && (
+          <ModelNote
+            project={project}
+            foldedActions={others}
+            record
+            pretrainedBlocked={block === 'pretrainedFile'}
+            readiness={{
+              lead,
+              caution:
+                checking || !!hold || sorting || missedSome || held || unverified || forbidden,
+              forbidden,
+              action: forbidden ? (
+                block === 'pretrainedFile' ? (
+                  <PretrainedAdminLink button />
+                ) : (
+                  improve
+                )
+              ) : missedSome && !quiet ? (
+                retrain
+              ) : (
+                inspect
+              ),
+              secondary: !forbidden && missedSome && !quiet ? inspect : null,
+            }}
+          />
         )}
       </div>
     </div>

@@ -1,7 +1,10 @@
+import { particle } from './josa';
 import type {
   EnhancementAudit,
   EnhancementComparison,
   EnhancementMethod,
+  EnhancementPhoto,
+  EnhancementRecipe,
   ResolvedRecipe,
 } from '../api/enhancement';
 import type { CatalogueModel } from '../api/training';
@@ -71,6 +74,10 @@ export function draftFor(
   return { method, name: '', values, grid: emptyGrid(), modelId: '' };
 }
 
+export function inParameterRange(value: number, [lo, hi]: [number, number], exclusiveMin = false) {
+  return (exclusiveMin ? value > lo : value >= lo) && value <= hi;
+}
+
 /** 값이 틀린 칸이 있으면 이유를 돌려준다 (서버 검증과 같은 범위를 먼저 본다). */
 export function recipeProblem(
   draft: RecipeDraft,
@@ -83,10 +90,11 @@ export function recipeProblem(
     const v = draft.values[p.key];
     const label = labels[p.key] ?? p.key;
     if (v === undefined || !Number.isFinite(v)) return `${label} 값을 입력하십시오.`;
-    if (p.integer && !Number.isInteger(v)) return `${label}은(는) 정수로 입력하십시오.`;
+    if (p.integer && !Number.isInteger(v))
+      return `${label}${particle(label, '은/는')} 정수로 입력하십시오.`;
     const r = rangeOf(model, p.key);
-    if (r && (v < r[0] || v > r[1] || (p.exclusiveMin && v <= r[0])))
-      return `${label}은(는) ${p.exclusiveMin ? `${r[0]} 초과` : `${r[0]} 이상`} ${r[1]} 이하로 입력하십시오.`;
+    if (r && !inParameterRange(v, r, p.exclusiveMin))
+      return `${label}${particle(label, '은/는')} ${p.exclusiveMin ? `${r[0]} 초과` : `${r[0]} 이상`} ${r[1]} 이하로 입력하십시오.`;
   }
   if (draft.method === 'flat_field') {
     const g = draft.grid.map((x) => (x.trim() === '' ? NaN : Number(x)));
@@ -95,6 +103,14 @@ export function recipeProblem(
   }
   if (draft.method === 'restoration' && !draft.modelId) return '사용할 복원 모델을 고르십시오.';
   return null;
+}
+
+/** 같은 recipeBody에서 만든 요청끼리만 비교한다. 무효한 입력이나 비어 있는 요청은 제외한다. */
+export function matchesRecipe(
+  requested: EnhancementRecipe | null | undefined,
+  current: EnhancementRecipe | null,
+) {
+  return !!requested && !!current && JSON.stringify(requested) === JSON.stringify(current);
 }
 
 /** 서버가 받는 레시피. 그 방법에 쓰는 매개변수만 보낸다. */
@@ -180,7 +196,7 @@ export function pairProblems(mode: PairMode, pairs: readonly PairDraft[]): strin
   if (pairs.length > MAX_PAIRS) out.push(`쌍은 ${MAX_PAIRS}개까지 쓸 수 있습니다.`);
   if (pairs.some((p) => !p.scene.trim())) out.push('장면 이름이 비어 있는 쌍이 있습니다.');
   if (mode === 'real') {
-    if (pairs.some((p) => !p.lowPhotoId)) out.push('모든 쌍에 입력(나쁜) 사진이 필요합니다.');
+    if (pairs.some((p) => !p.lowPhotoId)) out.push('모든 쌍에 복원할 사진이 필요합니다.');
     if (pairs.some((p) => p.lowPhotoId === p.highPhotoId))
       out.push('입력 사진과 목표 사진은 서로 다른 사진이어야 합니다.');
   }
@@ -206,6 +222,43 @@ export function pairProblems(mode: PairMode, pairs: readonly PairDraft[]): strin
 /** 파일 이름에서 확장자를 뺀 장면 이름 */
 export const sceneFromName = (name: string): string => name.replace(/\.[^./\\]+$/, '');
 
+export function matchPhotoPairs(
+  photos: readonly EnhancementPhoto[],
+  referenceFolder: string,
+  inputFolder: string,
+  existing: readonly PairDraft[],
+) {
+  const byName = new Map<string, { reference: EnhancementPhoto[]; input: EnhancementPhoto[] }>();
+  const used = new Set(existing.flatMap((pair) => [pair.highPhotoId, pair.lowPhotoId]));
+  const paired = new Map(existing.map((pair) => [pair.highPhotoId, pair.lowPhotoId]));
+  const added: PairDraft[] = [];
+  const unmatched: EnhancementPhoto[] = [];
+  for (const photo of photos) {
+    const source = photo.restorationSource;
+    if (!source || (source.folder !== referenceFolder && source.folder !== inputFolder)) continue;
+    const group = byName.get(source.name) ?? { reference: [], input: [] };
+    (source.folder === referenceFolder ? group.reference : group.input).push(photo);
+    byName.set(source.name, group);
+  }
+  for (const [name, { reference, input }] of byName) {
+    const [high] = reference;
+    const [low] = input;
+    if (high && low && reference.length === 1 && input.length === 1) {
+      if (paired.get(high.id) === low.id) continue;
+      if (!used.has(high.id) && !used.has(low.id)) {
+        added.push({
+          highPhotoId: high.id,
+          lowPhotoId: low.id,
+          scene: sceneFromName(name).slice(0, 128),
+        });
+        continue;
+      }
+    }
+    unmatched.push(...reference, ...input);
+  }
+  return { added, unmatched };
+}
+
 /* ---------- 검사 영향 확인 ---------- */
 
 export type Direction = 'worse' | 'better' | 'same';
@@ -221,33 +274,99 @@ export interface ImpactRow {
 const dir = (before: number, after: number): Direction =>
   after > before ? 'worse' : after < before ? 'better' : 'same';
 
+type ImpactCounts = Required<
+  Pick<EnhancementComparison['before'], 'total' | 'defects' | ImpactRow['id']>
+>;
+const isCount = (v: number | undefined, max = Number.MAX_SAFE_INTEGER): v is number =>
+  v != null && Number.isSafeInteger(v) && v >= 0 && v <= max;
+
+function validCounts(c: EnhancementComparison['before']): c is ImpactCounts {
+  if (!c || !isCount(c.total) || !isCount(c.defects, c.total - 1) || c.defects < 1) return false;
+  return (
+    isCount(c.missed, c.defects) &&
+    isCount(c.falseRejects, c.total - c.defects) &&
+    isCount(c.review, c.total)
+  );
+}
+
+/** 두 방법 모두 같은 검증·시험 사진 전부를 판정한 경우에만 장수를 대조한다. */
 export function impactRows(c: EnhancementComparison): ImpactRow[] {
-  const get = (k: 'missed' | 'falseRejects' | 'review') => ({
-    before: c.before[k] ?? 0,
-    after: c.after[k] ?? 0,
-  });
-  return (['missed', 'falseRejects', 'review'] as const).map((id) => {
-    const v = get(id);
-    return { id, ...v, direction: dir(v.before, v.after) };
-  });
+  const { before, after } = c;
+  if (
+    !validCounts(before) ||
+    !validCounts(after) ||
+    before.total !== after.total ||
+    before.defects !== after.defects ||
+    !isCount(c.changed, before.total) ||
+    !isCount(c.newMisses, before.defects) ||
+    !isCount(c.recoveredMisses, before.defects)
+  )
+    return [];
+  return (['missed', 'falseRejects', 'review'] as const).map((id) => ({
+    id,
+    before: before[id],
+    after: after[id],
+    direction: dir(before[id], after[id]),
+  }));
 }
 
 export type NotRecommendedWhy =
-  'missed_increased' | 'new_misses' | 'learned' | 'no_benefit' | 'server_declined';
+  'missed_increased' | 'new_misses' | 'learned' | 'no_benefit' | 'server_declined' | 'incomplete';
 
 export interface ImpactReading {
   recommended: boolean;
   /** 추천하지 않는 이유. 서버가 추천이라고 해도 미검이 늘었으면 화면이 막고 그 사실을 알린다. */
   why: NotRecommendedWhy | null;
-  /** 서버 값과 화면의 판단이 다르다 (서버가 추천인데 미검이 늘어 있다) */
+  /** 서버가 추천했지만 화면에서 확인한 장수나 보정 방법이 추천 기준에 맞지 않는다. */
   contradiction: boolean;
 }
 
-/** 미검이 한 건이라도 늘거나 새로 놓친 불량이 있으면 어떤 경우에도 추천으로 보이지 않는다. */
+const newlyMissed = (r: NonNullable<EnhancementComparison['changes']>[number]) =>
+  r.defective &&
+  ((r.after === 'OK' && r.before !== 'OK') ||
+    (r.missedAfter === true && !(r.missedBefore ?? r.before === 'OK')));
+
+/** 사진별로 확인한 새 미검이 집계보다 많으면 0장이나 더 적은 장수를 내보내지 않는다. */
+export const inconsistentNewMisses = (c: EnhancementComparison) =>
+  (c.changes?.filter(newlyMissed).length ?? 0) > c.newMisses;
+
+/** 새로 놓친 불량은 검증·시험 구분보다 먼저 확인한다. */
+export function impactPhotos(a: EnhancementAudit) {
+  const rows = (['validation', 'test'] as const).flatMap((split) =>
+    (a[split].changes ?? []).map((r) => ({
+      ...r,
+      split,
+      missed: newlyMissed(r),
+    })),
+  );
+  return rows.sort((left, right) => Number(right.missed) - Number(left.missed));
+}
+
+/** 서버의 추천 조건과 같이, 두 묶음에서 악화가 없고 한 가지 이상 나아져야 한다. */
 export function readImpact(a: EnhancementAudit): ImpactReading {
   const splits = [a.validation, a.test];
-  const missedUp = splits.some((s) => (s.after.missed ?? 0) > (s.before.missed ?? 0));
-  const newMisses = splits.some((s) => s.newMisses > 0);
+  const tables = splits.map(impactRows);
+  if (
+    tables.some((rows) => rows.length === 0) ||
+    splits.some(
+      (s) =>
+        s.changes != null &&
+        (!Array.isArray(s.changes) ||
+          s.changes.some(
+            (item) =>
+              !item?.photoId ||
+              typeof item.defective !== 'boolean' ||
+              !['OK', 'NG', 'REVIEW'].includes(item.before) ||
+              !['OK', 'NG', 'REVIEW'].includes(item.after),
+          )),
+    )
+  )
+    return { recommended: false, why: 'incomplete', contradiction: a.recommended === true };
+  const rows = tables.flat();
+  const missedUp = rows.some((r) => r.id === 'missed' && r.direction === 'worse');
+  const improved =
+    rows.every((r) => r.direction !== 'worse') && rows.some((r) => r.direction === 'better');
+  const newMisses = splits.some((s) => s.newMisses > 0 || s.changes?.some(newlyMissed));
   const byServer: NotRecommendedWhy | null =
     a.reason === 'missed_defects_increased'
       ? 'missed_increased'
@@ -257,17 +376,21 @@ export function readImpact(a: EnhancementAudit): ImpactReading {
           ? 'learned'
           : a.reason === 'no_consistent_benefit'
             ? 'no_benefit'
-            : a.recommended
+            : a.recommended === true && a.reason === 'frozen_cohort_improved'
               ? null
               : 'server_declined';
   const own: NotRecommendedWhy | null = missedUp
     ? 'missed_increased'
     : newMisses
       ? 'new_misses'
-      : null;
+      : isLearned(a.recipe.method)
+        ? 'learned'
+        : improved
+          ? null
+          : 'no_benefit';
   const why = own ?? byServer;
-  const recommended = a.recommended && why === null;
-  return { recommended, why, contradiction: a.recommended && own !== null };
+  const recommended = a.recommended === true && why === null;
+  return { recommended, why, contradiction: a.recommended === true && !recommended };
 }
 
 /* ---------- 복원 지표 ---------- */

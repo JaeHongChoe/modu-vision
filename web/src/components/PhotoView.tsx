@@ -1,4 +1,5 @@
 import type { Mark, Photo } from '../api/types';
+import { photoWork as W } from '../messages.photowork';
 
 // 사진 위에서 잘 보이도록 테마와 무관한 고정 색을 쓴다.
 const STROKE = { bad: '#E5484D', warn: '#F5A524', accent: '#3B82F6' } as const;
@@ -106,6 +107,36 @@ function MarkOverlay({ marks }: { marks: Mark[] }) {
   );
 }
 
+/** 표시 이름표: 사진 위 글자 (SVG 글자는 비율이 늘어나므로 HTML로 얹는다) */
+function MarkCaptions({ marks }: { marks: Mark[] }) {
+  return (
+    <>
+      {marks.map(
+        (m, i) =>
+          m.label && (
+            <span
+              key={i}
+              className={`photo-box-caption caption-${m.tone}`}
+              style={{ left: `${Math.min(m.x, 65)}%`, top: `${Math.min(m.y, 86)}%` }}
+            >
+              {m.label}
+            </span>
+          ),
+      )}
+    </>
+  );
+}
+
+/** 표시만 그린다 (사진은 뷰어가 그린다). 부모를 꽉 채우므로 확대해도 사진과 맞는다. */
+export function PhotoMarks({ marks }: { marks: Mark[] }) {
+  return (
+    <div className="photo-marks">
+      <MarkOverlay marks={marks.map((m) => ({ ...m, label: undefined }))} />
+      <MarkCaptions marks={marks} />
+    </div>
+  );
+}
+
 /** 사진 한 장. 표시(marks)를 주면 위에 덧그린다. 정사각형 칸 안에 가득 채운다. */
 export function PhotoView({
   photo,
@@ -120,6 +151,7 @@ export function PhotoView({
   fullImage?: boolean;
   lazy?: boolean;
 }) {
+  if (photo.inputIssue) return <p className="small">{W.format.reason[photo.inputIssue]}</p>;
   if (fullImage && photo.original) {
     const { url, width, height } = photo.original;
     return (
@@ -131,18 +163,7 @@ export function PhotoView({
           loading={lazy ? 'lazy' : undefined}
         />
         <MarkOverlay marks={marks.map((m) => ({ ...m, label: undefined }))} />
-        {marks.map(
-          (m, i) =>
-            m.label && (
-              <span
-                key={i}
-                className="photo-box-caption"
-                style={{ left: `${Math.min(m.x, 65)}%`, top: `${Math.min(m.y, 86)}%` }}
-              >
-                {m.label}
-              </span>
-            ),
-        )}
+        <MarkCaptions marks={marks} />
       </div>
     );
   }

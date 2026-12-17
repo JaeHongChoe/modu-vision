@@ -1,0 +1,112 @@
+/* 운영 → 모델 → 검사 실행 가속. 색과 글자 크기는 tokens.css만 쓴다. */
+.accel-body > .adv {
+  margin-top: 0;
+}
+#accel-report {
+  scroll-margin-top: calc(2 * var(--header-h) + var(--s-5));
+}
+.accel-sub {
+  display: block;
+  font-weight: 400;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.accel-action {
+  text-align: right;
+  white-space: nowrap;
+}
+.accel-runtimes td,
+.accel-runtimes th {
+  vertical-align: middle;
+}
+.accel-now {
+  font-size: var(--fs-md);
+}
+.accel-reasons {
+  margin: 0;
+  padding-left: var(--s-5);
+  color: var(--fail);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.accel-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--s-5);
+  align-items: start;
+}
+.accel-compare th[scope='row'],
+.accel-speed th[scope='row'] {
+  font-weight: 500;
+}
+.accel-breach th,
+.accel-breach td {
+  color: var(--fail);
+  font-weight: 700;
+  background: var(--fail-bg);
+}
+.accel-shift {
+  margin-top: var(--s-2);
+}
+.accel-speedup {
+  margin-top: var(--s-3);
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.accel-verdict {
+  display: inline-flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.accel-conditions {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--s-3) var(--s-5);
+  margin: 0;
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--line);
+}
+.accel-conditions dt {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  font-weight: 600;
+}
+.accel-conditions dd {
+  margin: var(--s-1) 0 0;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.accel-shown td {
+  background: var(--accent-soft);
+}
+.accel-method {
+  margin: 0;
+  padding-left: var(--s-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+@media (max-width: 1060px) {
+  .accel-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.accel-install-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.accel-install-list > li + li {
+  border-top: 1px solid var(--line);
+  padding-top: var(--s-4);
+}
+.accel-device p {
+  margin: 0;
+}

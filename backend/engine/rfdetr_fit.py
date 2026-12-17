@@ -57,6 +57,7 @@ def verify_weights(path):
 class TrainingProgress:
     def on_train_epoch_end(self, event):
         print("MODU_STEP " + json.dumps([0, 1, event.train_loss, event.epoch - 1]), flush=True)
+        print("MODU_EPOCH " + json.dumps(dict(epoch=event.epoch, trainLoss=event.train_loss, metrics={})), flush=True)
 
 
 def fit(path, work):

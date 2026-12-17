@@ -1,0 +1,44 @@
+"""Shared checks for field settings, applied inside the caller's project transaction."""
+from typing import Literal
+
+from fastapi import Request
+from pydantic import BaseModel, Field
+
+from . import access
+from .errors import ApiV2Error
+
+
+class FieldSettings(BaseModel):
+    fieldPendingHours: int = Field(default=24, ge=1, le=168)
+    fieldAuditPercent: int = Field(ge=1, le=100)
+    goodOnlyStartingMode: Literal["pass_while_unverified", "hold_until_verified"]
+
+
+class FieldSettingsChange(FieldSettings):
+    expected: FieldSettings | None = None
+
+
+def snapshot(state) -> FieldSettings:
+    from . import field_evidence
+    return FieldSettings(fieldPendingHours=state.get("fieldPendingHours", 24),
+                         fieldAuditPercent=state.get("fieldAuditPercent", field_evidence.DEFAULT_AUDIT_PERCENT),
+                         goodOnlyStartingMode=state.get("goodOnlyStartingMode", field_evidence.DEFAULT_GOOD_ONLY_MODE))
+
+
+def apply(state, request: Request, body: FieldSettingsChange) -> FieldSettings:
+    if access.role(state, getattr(request.state, "team_actor", None)) not in ("admin", "manager"):
+        raise ApiV2Error(403, "forbidden", "관리 담당자만 자동 합격 기준을 변경할 수 있습니다.")
+    current = snapshot(state)
+    if body.expected is not None and body.expected != current:
+        raise ApiV2Error(409, "field_settings_changed",
+                         "다른 담당자가 기준을 변경했습니다. 화면을 새로 고친 뒤 변경할 값을 다시 입력하십시오.")
+    changes = body.model_dump(exclude_unset=True, exclude={"expected"})
+    access.audit(state, request, "field_settings", previous={k: getattr(current, k) for k in changes},
+                 current=changes)
+    if "goodOnlyStartingMode" in changes and changes["goodOnlyStartingMode"] != current.goodOnlyStartingMode:
+        from . import store
+        from .designation import _actor
+        store.invalidate_pass_exceptions(
+            state, _actor(request), "양품만으로 학습한 모델의 시작 조건이 바뀌어 자동 합격 예외를 해제했습니다.")
+    state.update(changes)
+    return snapshot(state)

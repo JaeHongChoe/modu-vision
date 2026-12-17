@@ -2,24 +2,32 @@ import { KeyHelp } from '../data/KeyHelp';
 import { useId, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../../api/context';
+import { friendlyMessage } from '../../api/errors';
 import { useMovePhotos } from '../../api/hooks';
-import { labelId, UNLABELED } from '../../api/http/mapping';
+import { labelId, previewUrl, UNLABELED } from '../../api/http/mapping';
+import { PhotoLightbox } from '../../components/PhotoLightbox';
+import { ZoomIcon } from '../../components/icons';
+import { useStagePhoto } from '../../components/useStagePhoto';
+import { lightbox } from '../../messages';
 import { FormError } from '../../components/FormError';
 import { LoadingBlock, ErrorBlock } from '../../components/StateMessage';
 import type { PhotoResponse } from '../../api/generated';
 import { Button, LinkButton } from '../../components/Button';
-import { field } from '../../messages.field';
+import { field, fieldVerdict } from '../../messages.field';
+import { Pill } from '../../components/Tag';
 
 const M = field.review;
 
 function Proposal({
-  id,
+  saving,
+  decide,
   photo,
   labels,
   previous,
   next,
 }: {
-  id: string;
+  saving: boolean;
+  decide: (target: string) => void;
   photo: PhotoResponse;
   labels: string[];
   previous: () => void;
@@ -27,20 +35,12 @@ function Proposal({
 }) {
   const picker = useRef<HTMLSelectElement>(null);
   const pickId = useId();
-  const move = useMovePhotos(id);
-  const cache = useQueryClient();
-  const [label, setLabel] = useState(labels.find((n) => n === photo.pendingLabel) ?? '');
-  function decide(target: string) {
-    move.mutate(
-      { ids: [photo.id], target },
-      {
-        onSuccess: () => {
-          void cache.invalidateQueries({ queryKey: ['field', id] });
-          void cache.invalidateQueries({ queryKey: ['fieldPending', id] });
-        },
-      },
-    );
-  }
+  const [zoom, setZoom] = useState(false);
+  const image = useStagePhoto(photo.id, photo.thumbnailUrl);
+  const canDecide = image.ready && !saving && !zoom;
+  const [label, setLabel] = useState(
+    photo.pendingSorting === true ? (labels.find((n) => n === photo.pendingLabel) ?? '') : '',
+  );
   return (
     <div
       className="proposal"
@@ -49,14 +49,16 @@ function Proposal({
       tabIndex={0}
       onKeyDown={(e) => {
         if (
+          zoom ||
           e.target instanceof HTMLSelectElement ||
           e.repeat ||
           e.altKey ||
           e.ctrlKey ||
           e.metaKey ||
-          move.isPending
+          saving
         )
           return;
+        if (!canDecide && ['a', 'r'].includes(e.key.toLowerCase())) return;
         const actions: Record<string, () => void> = {
           a: () => (label ? decide(labelId(label)) : picker.current?.focus()),
           r: () => decide(UNLABELED),
@@ -71,12 +73,58 @@ function Proposal({
         }
       }}
     >
-      <img src={photo.thumbnailUrl} alt={photo.name} />
+      <div className="proposal-preview">
+        {!image.failed && (
+          <button
+            className="proposal-zoom"
+            type="button"
+            aria-label={lightbox.zoom(photo.name)}
+            data-photo={photo.id}
+            disabled={!image.ready}
+            onClick={() => setZoom(true)}
+          >
+            <img
+              key={image.stage.resetKey}
+              src={photo.thumbnailUrl}
+              alt={photo.name}
+              onLoad={image.stage.onImageLoad}
+              onError={image.stage.onImageError}
+            />
+            <span>
+              <ZoomIcon />
+              {M.zoom}
+            </span>
+          </button>
+        )}
+        {image.notice}
+        {zoom && (
+          <PhotoLightbox
+            photos={[
+              {
+                id: photo.id,
+                file: photo.name,
+                url: photo.thumbnailUrl,
+                preview: previewUrl(photo.thumbnailUrl),
+              },
+            ]}
+            index={0}
+            onIndex={() => {}}
+            onClose={() => setZoom(false)}
+          />
+        )}
+      </div>
       <div className="stack">
         <div>
+          {photo.pendingTrial !== false && (
+            <div>
+              <Pill tone="warn">
+                {photo.pendingTrial ? field.summary.trial : field.summary.originUnknown}
+              </Pill>
+            </div>
+          )}
           <strong>{photo.name}</strong>
           <p className="small muted">
-            {M.proposed(field.verdicts[photo.pendingLabel ?? ''] ?? photo.pendingLabel ?? '')}
+            {M.proposed(fieldVerdict(photo.pendingLabel, photo.pendingSorting ?? null))}
           </p>
         </div>
         <div className="form-rows">
@@ -87,6 +135,7 @@ function Proposal({
             <select
               id={pickId}
               ref={picker}
+              disabled={saving}
               className="select fit"
               value={label}
               onChange={(e) => setLabel(e.target.value)}
@@ -101,22 +150,44 @@ function Proposal({
         <div className="form-actions">
           <Button
             variant="primary"
-            disabled={!label || move.isPending}
+            disabled={!label || !canDecide}
             onClick={() => decide(labelId(label))}
           >
             {M.accept}
           </Button>
-          <Button disabled={move.isPending} onClick={() => decide(UNLABELED)}>
+          <Button disabled={!canDecide} onClick={() => decide(UNLABELED)}>
             {M.reject}
           </Button>
         </div>
-        {move.error && <FormError>{move.error.message}</FormError>}
       </div>
     </div>
   );
 }
 export function CandidateReview({ id }: { id: string }) {
   const service = useApi().field!;
+  const cache = useQueryClient();
+  const move = useMovePhotos(id);
+  const [issue, setIssue] = useState('');
+  // 먼저 저장한 사람의 결정으로 사진이 목록에서 빠지더라도 안내가 남아야 한다.
+  const refresh = () => {
+    void cache.invalidateQueries({ queryKey: ['field', id] });
+    void cache.invalidateQueries({ queryKey: ['fieldPending', id] });
+  };
+  function decide(photo: PhotoResponse, target: string) {
+    if (photo.revision == null) {
+      setIssue(M.saveError(photo.name, friendlyMessage('revision_required', '')));
+      refresh();
+      return;
+    }
+    setIssue('');
+    move.mutate(
+      { ids: [photo.id], target, revisions: { [photo.id]: photo.revision } },
+      {
+        onError: (error) => setIssue(M.saveError(photo.name, error.message)),
+        onSettled: refresh,
+      },
+    );
+  }
   const [cursor, setCursor] = useState('');
   const [index, setIndex] = useState(0);
   const group = useRef<HTMLDivElement>(null);
@@ -139,13 +210,20 @@ export function CandidateReview({ id }: { id: string }) {
   };
   return (
     <div className="stack" ref={group}>
+      {issue && (
+        <div className="row">
+          <FormError>{issue}</FormError>
+          <LinkButton onClick={() => setIssue('')}>{M.dismiss}</LinkButton>
+        </div>
+      )}
       {pending.length === 0 && <p className="muted">{M.empty}</p>}
       {current && (
         <>
           <Proposal
-            key={current.id}
+            key={`${current.id}-${current.revision}`}
             photo={current}
-            id={id}
+            saving={move.isPending || q.isFetching}
+            decide={(target) => decide(current, target)}
             labels={Object.keys(q.data.counts.labels ?? {})}
             previous={() => navigate(-1)}
             next={() => navigate(1)}
@@ -166,9 +244,27 @@ export function CandidateReview({ id }: { id: string }) {
       )}
       {(cursor || q.data.nextCursor) && (
         <div className="form-actions">
-          {cursor && <LinkButton onClick={() => setCursor('')}>{M.first}</LinkButton>}
+          {cursor && (
+            <LinkButton
+              disabled={move.isPending || q.isFetching}
+              onClick={() => {
+                setCursor('');
+                setIndex(0);
+              }}
+            >
+              {M.first}
+            </LinkButton>
+          )}
           {q.data.nextCursor && (
-            <LinkButton onClick={() => setCursor(q.data.nextCursor ?? '')}>{M.more}</LinkButton>
+            <LinkButton
+              disabled={move.isPending || q.isFetching}
+              onClick={() => {
+                setCursor(q.data.nextCursor ?? '');
+                setIndex(0);
+              }}
+            >
+              {M.more}
+            </LinkButton>
           )}
         </div>
       )}

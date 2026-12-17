@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useMatch } from 'react-router-dom';
+import { useCancelTraining } from '../api';
 import { useQuery } from '@tanstack/react-query';
 import { assistant as M } from '../messages';
 import { AssistantPanel } from './AssistantPanel';
 import { AssistantIcon } from '../components/icons';
+import { providerKnown } from './ProviderNotice';
 import { useAssistantApi } from './context';
 import type { Where } from './sync';
-import { openApproval, openFiles, openQuestion } from './timeline';
+import { pendingRequest } from './timeline';
 import { isActive } from './types';
 import { useAssistantRun } from './useAssistantRun';
 
@@ -45,7 +47,7 @@ export function useDockOpen() {
 export type Attention = 'none' | 'running' | 'waiting';
 
 export function whereOf(pathname: string): Where {
-  const m = /^\/p\/[^/]+\/(data|train|result)/.exec(pathname);
+  const m = /^\/p\/[^/]+\/(data|train|result|operate)(?:\/|$)/.exec(pathname);
   return (m?.[1] as Where | undefined) ?? 'start';
 }
 
@@ -76,7 +78,7 @@ export function AssistantToggle({
       aria-expanded={open}
       aria-controls="assistant-panel"
       aria-label={label}
-      title={compact ? label : undefined}
+      title={label}
       onClick={onToggle}
     >
       <AssistantIcon />
@@ -105,19 +107,23 @@ export function AssistantDock({
   const match = useMatch('/p/:projectId/*');
   const project = match?.params.projectId;
   const { pathname } = useLocation();
-  const run = useAssistantRun(project);
   // 누구나 읽을 수 있는 연결 상태로, 요청을 보내기 전에 도우미를 쓸 수 있는지 알린다.
   const status = useQuery({
     queryKey: ['assistant', 'status'],
     queryFn: () => api.status(),
-    staleTime: 60_000,
+    enabled: open,
+    retry: false,
   });
-  const unconfigured = run.unconfigured || status.data?.configured === false;
+  const connection = status.data?.connection;
+  const run = useAssistantRun(project, connection);
+  const unconfigured = status.isSuccess && !status.isFetching && status.data?.configured === false;
 
   const view = run.view;
+  // 중지 요청도 패널을 접었다 다시 열어도 이어서 확인한다.
+  const cancelTraining = useCancelTraining(view?.project ?? project ?? '');
   const attention: Attention = !view
     ? 'none'
-    : openApproval(view.timeline) || openQuestion(view.timeline) || openFiles(view.timeline)
+    : !run.checkingRemoval && pendingRequest(view.timeline, view.state)
       ? 'waiting'
       : isActive(view.state)
         ? 'running'
@@ -128,9 +134,14 @@ export function AssistantDock({
   return (
     <AssistantPanel
       run={run}
+      cancelTraining={cancelTraining}
+      connection={connection}
       project={project}
       where={whereOf(pathname)}
       isAdmin={isAdmin}
+      status={status}
+      explainOnly={status.data?.provider === 'local' && status.data.toolCalling === false}
+      providerBlocked={!status.isSuccess || status.isFetching || !providerKnown(status.data)}
       unconfigured={unconfigured}
       onClose={onClose}
     />

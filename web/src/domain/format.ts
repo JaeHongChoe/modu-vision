@@ -1,4 +1,4 @@
-import { confidenceWord as W } from '../messages';
+import { confidenceWord as W } from '../messages.format';
 
 /** 초 → "mm:ss" */
 export function formatClock(totalSeconds: number): string {
@@ -10,20 +10,47 @@ export function confidenceWord(confidence: number): string {
   return confidence >= 90 ? W.high : confidence >= 70 ? W.mid : W.low;
 }
 
-/** 바이트 → "12 MB" (1 MB 미만은 KB, 1 GB 이상은 GB) */
+/** 서버의 1024 기준을 그대로 쓴다. 소량의 파일과 측정하지 못한 값을 0으로 반올림하지 않는다. */
 export function formatBytes(n: number): string {
-  if (n < 1024 * 1024) return `${Math.max(0, Math.round(n / 1024))} KB`;
-  const mb = n / (1024 * 1024);
-  if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`;
-  return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+  if (!Number.isFinite(n) || n < 0) return '미측정';
+  if (n < 1024) return `${n.toLocaleString('ko-KR')} B`;
+  const gib = n >= 1024 ** 3;
+  const mib = n >= 1024 ** 2;
+  const value = n / (gib ? 1024 ** 3 : mib ? 1024 ** 2 : 1024);
+  const digits = gib || (mib && value < 10) ? 1 : 0;
+  const amount = value.toLocaleString('ko-KR', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+  return `${amount} ${gib ? 'GiB' : mib ? 'MiB' : 'KiB'}`;
+}
+
+/** 모델 비교·학습 설정·패키지에서는 큰 모델끼리도 0.1 MiB 차이를 대조할 수 있게 한다. */
+export function formatModelSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 1024 ** 2) return formatBytes(bytes);
+  const amount = (bytes / 1024 ** 2).toLocaleString('ko-KR', {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  return `${amount} MiB`;
 }
 
 /**
  * UTC ISO 시각 → 사용자 시간대의 "2026-12-02 15:07". 읽을 수 없으면 null.
- * 화면의 날짜·시각은 모두 이 한 형식으로 쓴다 (관리 화면의 표와 같다).
+ * 일반 시각은 분까지 표시한다. 연속 작업을 대조해야 하는 기록은 formatEventTime을 쓴다.
  */
 export function formatDateTime(iso: string | null | undefined): string | null {
   return formatStamp(iso);
+}
+
+/** 서버 로그와 대조하는 시각. 같은 분에 여러 번 전송하거나 백업할 수 있다. */
+export function formatEventTime(iso: string | null | undefined, withZone = false): string | null {
+  const stamp = formatStamp(iso);
+  if (!stamp || !iso) return null;
+  const seconds = stamp + ':' + pad2(new Date(iso).getSeconds());
+  return withZone
+    ? seconds + ' (' + Intl.DateTimeFormat().resolvedOptions().timeZone + ')'
+    : seconds;
 }
 
 /** Unix 초 → 같은 형식 */
@@ -31,10 +58,8 @@ export function formatUnix(seconds: number | null | undefined): string | null {
   return seconds == null ? null : formatDateTime(new Date(seconds * 1000).toISOString());
 }
 
-/** 바이트 → "5.2 GB" (GiB, 소수 첫째 자리) */
-export function formatGiB(n: number): string {
-  return `${(n / 1024 ** 3).toFixed(1)} GB`;
-}
+/** 저장 공간·학습 메모리·전송량은 같은 기준으로 표시한다. */
+export const formatGiB = formatBytes;
 
 /** UTC ISO 시각 → 사용자 시간대의 "10:02" (24시간). 읽을 수 없으면 null. */
 export function formatTimeOfDay(iso: string | null | undefined): string | null {
@@ -63,6 +88,12 @@ export function formatStamp(iso: string | null | undefined): string | null {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
   return `${formatDay(d)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/** 확정과 되돌림이 한 분 안에 이어지는 수정 이력에는 초까지 표시한다. */
+export function formatStampSeconds(iso: string | null | undefined): string | null {
+  const stamp = formatStamp(iso);
+  return stamp && iso ? `${stamp}:${pad2(new Date(iso).getSeconds())}` : null;
 }
 
 /** Date → 사용자 시간대의 "2026-12-02" */

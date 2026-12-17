@@ -1,0 +1,222 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { evalCharts } from '../messages.evalcharts';
+import type { ThresholdPreview } from '../api/evaluationCharts';
+import {
+  binOf,
+  canReset,
+  countOutcomes,
+  formatThreshold,
+  histogramLanes,
+  laneZones,
+  measuredPreview,
+  outcomeCells,
+  photoOutcome,
+  saveBlock,
+  sweepIndex,
+} from './thresholdPreview';
+
+it('저장과 되돌리기에서 접수 시점, 재검과 자동 합격 조건을 구분한다', () => {
+  const save = evalCharts.confirmBody('0.59', '0.58', ['0장', '0장'], ['1장', '1장'], [2, 3]);
+  const reset = evalCharts.confirmReset('0.60', '0.60');
+  expect(save).toContain('자동 합격을 가정한 검증 결과');
+  expect(reset).toContain('지금보다 합격이 쉬워지지 않습니다.');
+  expect(reset).not.toContain('더 엄격');
+  for (const message of [save, reset]) {
+    expect(message).toContain('다음 접수부터');
+    expect(message).toContain('이미 접수');
+    expect(message).toContain('자동 합격이 보류되고');
+    expect(message).toContain('재검');
+    expect(message).not.toContain('운영 중인 검사에도 바로');
+  }
+  expect(evalCharts.saved).not.toContain('쌓일 때까지');
+});
+
+it('놓친 불량 사진에서 기준 근처의 점수를 0%나 100%로 반올림하지 않는다', () => {
+  const score = evalCharts.caption.score;
+  expect(score('detection', 0.9976)).toBe('최고 박스 확신도 99.76%');
+  expect(score('detection', 0.999999)).toBe('최고 박스 확신도 99.99% 초과');
+  expect(score('classification', 0.000001)).toBe('확신도 0.01% 미만');
+  expect(score('detection', null)).toBe('박스 없음');
+});
+
+/** 서버가 만든 미리 보기 (backend/tests/test_v2_evaluation_charts.py가 서버 응답과 같은지 확인한다) */
+const fixture = JSON.parse(
+  readFileSync(
+    join(__dirname, '..', '..', '..', 'backend', 'tests', 'fixtures', 'threshold_preview.json'),
+    'utf8',
+  ),
+) as Record<'classificationProject' | 'classificationTraining' | 'detection', ThresholdPreview>;
+
+describe('판정 기준 미리 보기: 사진마다의 판정이 서버 숫자와 같다', () => {
+  for (const [name, preview] of Object.entries(fixture)) {
+    it(`${name}: 모든 기준값에서 놓친 불량·과검출·재검 수가 같다`, () => {
+      expect(preview.sweep.length).toBeGreaterThan(100);
+      for (const point of preview.sweep) {
+        expect(countOutcomes(preview, point.threshold, false), `${point.threshold}`).toEqual(
+          point.opened,
+        );
+        expect(countOutcomes(preview, point.threshold, true), `${point.threshold}`).toEqual(
+          point.held,
+        );
+      }
+    });
+  }
+
+  it('검출 한도에 닿은 불량과 양품은 재검 수에 남기고 0건으로 집계하지 않는다', () => {
+    const rows = fixture.detection.photos;
+    const p = {
+      ...fixture.detection,
+      photos: [{ ...rows[0]!, defective: true, score: 0.9, overflow: 0.3 }],
+    };
+    const at = (t: number) => measuredPreview(p, t, countOutcomes(p, t, false));
+    expect(at(0.5)).toEqual({ limited: 1, missed: null, rejected: null, passedGood: null });
+    expect(at(0.51)).toEqual({ limited: 0, missed: 0, rejected: null, passedGood: null });
+    expect(countOutcomes(p, 0.5, false).review).toBe(1);
+    p.photos.push({ ...rows[1]!, defective: true, score: 0.1, overflow: 0.05 });
+    // 판정할 수 있었던 사진에서 확인한 놓침은 별도로 드러낸다.
+    expect(at(0.5)).toMatchObject({ limited: 1, missed: 1 });
+    p.photos = [{ ...p.photos[0]!, defective: false }];
+    expect(at(0.5)).toEqual({ limited: 1, missed: null, rejected: null, passedGood: 0 });
+    expect(at(0.51)).toEqual({ limited: 0, missed: null, rejected: 1, passedGood: 0 });
+  });
+
+  it('자동 불합격 중지는 합격 가정과 무관하게 모든 불합격 후보를 재검으로 옮긴다', () => {
+    const p = { ...fixture.classificationTraining, automaticRejectHeld: true };
+    const stopped = countOutcomes(p, p.currentThreshold, true);
+    expect(stopped.review).toBe(stopped.total);
+    expect(stopped.rejected).toBe(0);
+    const opened = outcomeCells(p, p.currentThreshold, false);
+    expect(opened.good.fail).toHaveLength(0);
+    expect(opened.defect.fail).toHaveLength(0);
+    expect(laneZones(p, 'defect', p.currentThreshold)).toEqual([
+      { from: 0, to: 1, outcome: 'review' },
+    ]);
+  });
+
+  it('칸별 사진 수는 숫자와 같고 놓친 불량 칸은 불량→합격이다', () => {
+    const p = fixture.classificationProject;
+    const t = p.currentThreshold;
+    const cells = outcomeCells(p, t, false);
+    const counts = countOutcomes(p, t, false);
+    expect(cells.defect.pass.length).toBe(counts.missed);
+    expect(cells.good.fail.length).toBe(counts.rejected);
+    expect(cells.good.review.length + cells.defect.review.length).toBe(counts.review);
+  });
+
+  it('분포의 놓친 불량 막대는 모델 판단의 놓친 불량과 같다', () => {
+    for (const p of Object.values(fixture)) {
+      for (const t of [0.3, 0.5, p.currentThreshold, 0.9, 1]) {
+        const lanes = histogramLanes(p, t);
+        const bins = lanes.flatMap((lane) => [
+          lane.none,
+          lane.below,
+          ...lane.bins,
+          ...(lane.exact ? [lane.exact] : []),
+        ]);
+        const missed = bins.reduce((n, bin) => n + bin.missed.length, 0);
+        expect(missed).toBe(countOutcomes(p, t, false).missed);
+        const total = bins.reduce(
+          (n, bin) => n + bin.good.length + bin.missed.length + bin.caught.length,
+          0,
+        );
+        expect(total).toBe(p.photos.length);
+      }
+    }
+  });
+
+  it('보류 중이면 합격이 재검으로 간다', () => {
+    const p = fixture.detection;
+    const photo = p.photos.find((x) => x.score === null && !x.overflow)!;
+    expect(photoOutcome(p, photo, 0.5, false)).toBe('pass');
+    expect(photoOutcome(p, photo, 0.5, true)).toBe('review');
+  });
+});
+
+describe('저장 규칙: 합격을 쉽게 만드는 저장은 하지 않는다', () => {
+  const p = fixture.classificationProject;
+  it('지금보다 엄격한 쪽만 저장할 수 있다', () => {
+    expect(saveBlock(p, p.currentThreshold, true)).toBe('same');
+    expect(saveBlock(p, 0.9, true)).toBeNull();
+    expect(saveBlock(p, 0.5, true)).toBe('looser');
+    expect(saveBlock(p, 0.9, false)).toBe('permission');
+  });
+
+  it('검출은 낮출수록 엄격하다', () => {
+    const d = fixture.detection;
+    expect(d.stricter).toBe('lower');
+    expect(saveBlock(d, 0.3, true)).toBeNull();
+    expect(saveBlock(d, 0.8, true)).toBe('looser');
+  });
+
+  it('학습 때 정한 기준은 더 엄격하게만 저장한다', () => {
+    const g = fixture.classificationTraining;
+    expect(g.source).toBe('training');
+    expect(saveBlock(g, 0.8, true)).toBe('looser');
+    expect(saveBlock(g, 0.95, true)).toBeNull();
+    expect(canReset(g, true)).toBe(false);
+  });
+
+  it('학습 때 합격 기준을 정하지 못한 모델은 바꿀 수 없다', () => {
+    const g = {
+      ...fixture.classificationTraining,
+      adjustable: false,
+      fixedReason: 'training_cutoff',
+    } as ThresholdPreview;
+    expect(saveBlock(g, 0.95, true)).toBe('training_cutoff');
+  });
+
+  it('모두 재검으로 보내는 동안에는 저장하지 않는다', () => {
+    const held = { ...p, fixedReason: 'review_all_normal', adjustable: false } as ThresholdPreview;
+    expect(saveBlock(held, 0.99, true)).toBe('review_all_normal');
+  });
+
+  it('놓친 불량이 늘어나는 값은 막는다 (방향이 맞아도)', () => {
+    const broken = {
+      ...p,
+      sweep: p.sweep.map((s) =>
+        s.threshold === 0.9 ? { ...s, opened: { ...s.opened, missed: 99 } } : s,
+      ),
+    };
+    expect(saveBlock(broken, 0.9, true)).toBe('more_missed');
+    expect(canReset({ ...broken, selectedThreshold: 0.9 }, true)).toBe(false);
+  });
+
+  it('기본값 되돌리기는 기본값이 더 엄격할 때만', () => {
+    expect(canReset({ ...p, selectedThreshold: 0.95 }, true)).toBe(true);
+    expect(canReset({ ...p, selectedThreshold: 0.5 }, true)).toBe(false);
+    expect(canReset({ ...p, source: 'server' }, true)).toBe(false);
+  });
+});
+
+describe('분포 칸과 구간', () => {
+  it('2%씩 50칸, 1.0은 마지막 칸, 점수 없음은 null', () => {
+    expect(binOf(0)).toBe(0);
+    expect(binOf(0.02)).toBe(1);
+    expect(binOf(0.7)).toBe(35);
+    expect(binOf(1)).toBe(49);
+    expect(binOf(null)).toBeNull();
+  });
+
+  it('검출 구간은 합격 → 재검 → 불합격, 0.3 아래에서는 재검이 없다', () => {
+    const d = fixture.detection;
+    expect(
+      laneZones(d, 'all', 0.6).map((z) => [z.outcome, +z.from.toFixed(4), +z.to.toFixed(4)]),
+    ).toEqual([
+      ['pass', 0, 0.4],
+      ['review', 0.4, 0.6],
+      ['fail', 0.6, 1],
+    ]);
+    expect(laneZones(d, 'all', 0.25).map((z) => z.outcome)).toEqual(['pass', 'fail']);
+  });
+
+  it('기준값 표기와 가장 가까운 자리', () => {
+    expect(formatThreshold(0.7)).toBe('0.70');
+    expect(formatThreshold(0.8317)).toBe('0.8317');
+    expect(formatThreshold(1)).toBe('1.00');
+    const p = fixture.classificationTraining;
+    expect(p.sweep[sweepIndex(p.sweep, 0.8317)]?.threshold).toBe(0.8317);
+    expect(p.sweep[sweepIndex(p.sweep, 0.504)]?.threshold).toBe(0.5);
+  });
+});

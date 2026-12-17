@@ -18,7 +18,10 @@ export type FieldNoticeKind =
   /** 이미 보류 중일 때 표본에서 놓친 불량이 또 확인됐다 */
   | 'missWhileHeld'
   /** 현장 확인으로 자동 합격이 열렸다 (field_gate_opened) */
-  | 'opened';
+  | 'opened'
+  | 'overdueAudit'
+  | 'defaultHeld'
+  | 'unverifiedOpened';
 
 export interface FieldNotice {
   kind: FieldNoticeKind;
@@ -80,7 +83,10 @@ export function fieldNotice(raw: unknown): FieldNotice | null {
           ? 'missWhileHeld'
           : 'closedByMiss';
   } else if (type === 'field_gate_closed') kind = 'closed';
-  else if (type === 'field_gate_opened') kind = 'opened';
+  else if (type === 'field_gate_opened')
+    kind = gate?.verified === false ? 'unverifiedOpened' : 'opened';
+  else if (type === 'overdue_audit') kind = 'overdueAudit';
+  else if (type === 'good_only_default_held') kind = 'defaultHeld';
   if (!kind) return null;
   const time = str(n.time);
   const decisionId = str(n.decisionId);
@@ -92,7 +98,14 @@ export function fieldNotice(raw: unknown): FieldNotice | null {
     kind,
     time,
     decisionId,
-    photo: runId && rowId ? { runId, photoId: rowId } : line ? null : photoOfDecision(decisionId),
+    photo:
+      n.deletedRun === true
+        ? null
+        : runId && rowId
+          ? { runId, photoId: rowId }
+          : line
+            ? null
+            : photoOfDecision(decisionId),
     linePhotoUrl: line ? str(n.linePhotoUrl) : null,
     basis:
       kind === 'opened' && defects !== null

@@ -16,19 +16,26 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
   await page.goto(`/p/${id}/data`);
   const panel = page.locator('.prelabel-panel');
   await expect(panel).toBeVisible();
+  await expect(panel.getByText(/사전 박스 · 제안할 사진이 없습니다/)).toBeVisible();
+  await panel.locator('summary').first().click();
   await shot(page, 'prelabel-1-start');
 
   const server = await api<{ status: string; budgets: unknown[] }>(
     `/projects/${id}/models/${modelId}/prelabel-calibration`,
   );
   expect(server.status).toBe('not_calibrated');
-  await expect(panel).toContainText('아직 검증 사진으로 예산을 계산하지 않았습니다');
-  await page.getByRole('button', { name: '예산 계산', exact: true }).click();
+  await expect(panel).toContainText('아직 사전 박스 기준을 계산하지 않았습니다');
+  await page
+    .getByRole('button', { name: '검증 사진으로 사전 박스 기준 계산', exact: true })
+    .click();
   await expect(page.getByRole('progressbar')).toBeVisible();
   const startRecommended = page.getByRole('button', { name: /^사전 박스 만들기 \(/ });
-  await expect(startRecommended).toBeVisible({ timeout: 300_000 });
+  await expect(panel.getByText('다른 개수 선택')).toBeVisible({ timeout: 300_000 });
+  await expect(startRecommended).toHaveCount(0);
   const calibration = await api<{
     status: string;
+    truthBoxes: number;
+    validationPhotos: number;
     budgets: {
       budget: number;
       threshold: number | null;
@@ -38,15 +45,15 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
   }>(`/projects/${id}/models/${modelId}/prelabel-calibration`);
   expect(calibration.status).toBe('ready');
   const three = calibration.budgets.find((b) => b.budget === 3)!;
-  // 서버가 잰 적중을 한 문장으로 ("결함 10개 중 약 n개"), 개수 선택은 접힘 안
-  const tenths = Math.round(three.pointingRecall * 10);
+  // 한 장에 정답이 여러 개일 수 있어 불량 사진 수와 정답 박스 수를 구별한다.
+  expect(calibration.truthBoxes).toBeGreaterThan(0);
+  expect(three.threshold).not.toBeNull();
+  const found = Math.round(three.pointingRecall * calibration.truthBoxes);
   await expect(panel).toContainText(
-    tenths > 0
-      ? `결함 10개 중 약 ${tenths}개를 미리 찾았습니다`
-      : '이 개수로는 검증 사진에서 미리 찾은 결함이 없습니다',
+    `검증 사진 ${calibration.validationPhotos}장 · 불량 ${calibration.truthBoxes}개 중 ${found}개 위치를 찾았습니다.`,
   );
   await page.getByText('다른 개수 선택').click();
-  await expect(page.getByRole('radio', { name: /사진당 잘못된 박스 3개/ })).toBeVisible();
+  await expect(page.getByRole('radio', { name: /잘못된 박스 사진당 평균 3개 이하/ })).toBeVisible();
   await shot(page, 'prelabel-2-budget');
 
   // 사전 박스는 확인하지 않았고 박스가 없는 사진에 만든다: 한 장만 확인을 풀어 대상으로 만든다.
@@ -62,6 +69,9 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
 
   // Reload the externally reopened photo so the editor sees the same revision as the queue.
   await page.reload();
+  // 기준 계산은 이미 끝났으므로 다시 연 화면에서는 일반 버튼 표시 제한을 그대로 적용한다.
+  await expect(startRecommended).toBeVisible();
+  await expect(panel).toContainText('미확인이고 박스가 없는 사진 1장에 제안합니다.');
   const order = page.getByRole('checkbox', { name: '추천 순서' });
   await expect(order).not.toBeChecked();
   await capture(page, 'detection-order-off');
@@ -117,11 +127,13 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
   await page.unroute('**/label-queue');
   await page.getByText('다른 개수 선택').click();
 
-  await page.getByRole('radio', { name: /사진당 잘못된 박스 3개/ }).check();
+  await page.getByRole('radio', { name: /잘못된 박스 사진당 평균 3개 이하/ }).check();
   await page
-    .getByRole('button', { name: /^사전 박스 만들기 \(잘못된 박스 사진당 3개 이하/ })
+    .getByRole('button', { name: /^사전 박스 만들기 \(잘못된 박스 사진당 평균 3개 이하/ })
     .click();
-  await expect(page.getByText(/사전 박스: 사진 1장에 만들었습니다/)).toBeVisible({
+  await expect(
+    page.getByText(/사진 1장을 처리했습니다. 제안이 없는 사진도 직접 확인하십시오/),
+  ).toBeVisible({
     timeout: 120_000,
   });
   const projectNow = await api<{ latestPrelabelJobId: string }>(`/projects/${id}`);
@@ -150,14 +162,81 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
     await expect(page.locator('.box.proposal')).toHaveCount(count);
     await expect(page.locator('.box.proposal').first()).toHaveCSS('border-top-style', 'dashed');
     await shot(page, 'prelabel-3-editor');
+    await page.keyboard.press('o');
+    await expect(page.locator('.box.proposal').first()).toBeHidden();
+    await expect(page.locator('.proposal-side .row button:disabled')).toHaveCount(3);
     await page.keyboard.press('a');
+    await page.keyboard.press('r');
+    const hidden = await api<{
+      photo: { boxes: unknown[] };
+      batch: { counters: { accepted: number; rejected: number } };
+    }>(`/projects/${id}/photos/${target.id}/prelabel`);
+    expect(hidden.photo.boxes).toHaveLength(humanBefore);
+    expect(hidden.batch.counters).toMatchObject({ accepted: 0, rejected: 0 });
+    await page.keyboard.press('o');
+    await expect(page.locator('.box.proposal').first()).toBeVisible();
+    // 한 사진의 채택 응답이 늦어도 다른 사진을 잠그거나 거기에 박스를 표시하지 않는다.
+    let finishSave = () => {};
+    const saving = new Promise<void>((resolve) => {
+      finishSave = resolve;
+    });
+    const reviewPath = '**/prelabel/*/review';
+    await page.route(reviewPath, async (route) => {
+      if (route.request().postDataJSON().action === 'accept') await saving;
+      await route.continue();
+    });
+    const request = page.waitForRequest(
+      (r) => r.url().endsWith('/review') && r.postDataJSON()?.action === 'accept',
+    );
+    await expect(page.getByRole('button', { name: /^채택/ }).first()).toBeEnabled();
+    await page.keyboard.press('a');
+    await request;
+    try {
+      await expect(page.getByText('검수 기록을 저장하고 있습니다.')).toBeVisible();
+      await page.getByRole('button', { name: /part-001\.png/ }).click();
+      await expect(page.locator('.proposal-side')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: '+ 박스 추가', exact: true })).toBeEnabled();
+    } finally {
+      finishSave();
+    }
+    await until(
+      '앞 사진 채택',
+      () =>
+        api<{ batch: { counters: { accepted: number } } }>(
+          `/projects/${id}/photos/${target.id}/prelabel`,
+        ),
+      (v) => v.batch.counters.accepted === 1,
+      20000,
+    );
+    await expect(page.locator('.proposal-side')).toHaveCount(0);
+    await page.unroute(reviewPath);
+    await page.getByRole('button', { name: /part-000\.png/ }).click();
     await expect(page.locator('.box.proposal')).toHaveCount(count - 1);
     const afterAccept = await api<{
-      photo: { boxes: unknown[] };
+      photo: { boxes: { w: number; id: string }[] };
       batch: { counters: { accepted: number } };
     }>(`/projects/${id}/photos/${target.id}/prelabel`);
     expect(afterAccept.photo.boxes.length).toBe(humanBefore + 1);
     expect(afterAccept.batch.counters.accepted).toBe(1);
+    // 사진 너비와 같은 박스도 줄일 수 있다. 크기를 바꿔 저장해도 사진 확인은 끝나지 않는다.
+    const accepted = afterAccept.photo.boxes.at(-1)!;
+    await page.locator('.boxlist li button[data-key^="bs-"]').last().click();
+    const saved = page.waitForResponse(
+      (r) =>
+        r.request().method() === 'PUT' && r.url().endsWith('/photos/' + target.id + '/annotation'),
+      { timeout: 15000 },
+    );
+    await page.keyboard.press('Control+Shift+ArrowLeft');
+    const response = await saved;
+    expect(response.ok()).toBe(true);
+    expect((await response.json()).photo.reviewed).toBe(false);
+    const edited = await api<{
+      photo: { reviewed: boolean; boxes: { w: number; id: string }[] };
+      batch: { confirmedAt: string | null };
+    }>(`/projects/${id}/photos/${target.id}/prelabel`);
+    expect(edited.photo.boxes.find((b) => b.id === accepted.id)?.w).toBeLessThan(accepted.w);
+    expect(edited.photo.reviewed).toBe(false);
+    expect(edited.batch.confirmedAt).toBeNull();
     for (let left = count - 1; left > 0; left--) {
       await page.keyboard.press('r');
       await expect(page.locator('.box.proposal')).toHaveCount(left - 1);

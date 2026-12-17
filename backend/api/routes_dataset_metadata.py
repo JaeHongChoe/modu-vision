@@ -1,5 +1,7 @@
 """Review metadata, split leakage and annotation interoperability endpoints."""
 from __future__ import annotations
+from backend.contracts.josa import particle
+
 import hashlib
 import io
 import json
@@ -228,7 +230,7 @@ def _directory_payload(req,source,inventory):
     paths=[p for p in root.rglob('*') if p.is_file()]
     if len(paths)>10000: raise ValueError('가져올 폴더의 파일이 10,000개를 넘습니다. 파일을 10,000개 이하의 폴더로 나누어 선택하세요.')
     if any(p.is_symlink() or not p.resolve().is_relative_to(root) for p in paths): raise ValueError('라벨 폴더에 원본 범위를 벗어날 수 있는 링크가 있습니다. 링크를 실제 파일로 바꾸고 폴더를 다시 확인하세요.')
-    if sum(p.stat().st_size for p in paths)>128*1024*1024: raise ValueError('가져올 라벨 폴더가 128 MB를 넘습니다. 라벨 파일을 128 MB 이하의 폴더로 나누어 선택하세요.')
+    if sum(p.stat().st_size for p in paths)>128*1024*1024: raise ValueError('가져올 라벨 폴더가 128 MiB를 넘습니다. 라벨 파일을 128 MiB 이하의 폴더로 나누어 선택하세요.')
     if req.format=='labelme':
         documents=[]
         for path in paths:
@@ -284,7 +286,7 @@ def import_format(req:ExchangeRequest,request:Request):
     try:
         for row in imported:
             name=safe_name(row['file_name']); meta=inventory.get(name)
-            if meta is None: raise HTTPException(422,detail=f'가져올 이미지 {name}이(가) 선택한 원본에 없습니다. 같은 원본의 라벨을 선택하세요.')
+            if meta is None: raise HTTPException(422,detail=f'가져올 이미지 {name}{particle(name, "이/가")} 선택한 원본에 없습니다. 같은 원본의 라벨을 선택하세요.')
             if (row['width'],row['height'])!=(meta['width'],meta['height']): raise HTTPException(422,detail=f'이미지 {name}의 크기가 가져올 라벨과 다릅니다. 원본 이미지와 라벨의 크기를 확인하세요.')
             existing=routes_annotation.get_annotations(Path(name).stem,file_path=meta['file_path']).get('annotations',[])
             preview.append({'file_name':name,'image_uuid':meta['image_uuid'],'revision':meta['revision'],'existing_count':len(existing),
@@ -298,7 +300,7 @@ def import_format(req:ExchangeRequest,request:Request):
             for row in preview:
                 meta=inventory[row['file_name']]
                 current=dm._ensure(ledger,Path(project['project_dir']),source,meta['file_path'],Path(project['annotations_dir']))
-                if current['revision']!=row['revision']: raise HTTPException(409,detail=f"가져오는 중 이미지 {row['file_name']}이(가) 바뀌었습니다. 라벨 미리보기를 다시 확인한 뒤 적용하세요.")
+                if current['revision']!=row['revision']: raise HTTPException(409,detail=f"가져오는 중 이미지 {row['file_name']}{particle(row['file_name'], '이/가')} 바뀌었습니다. 라벨 미리보기를 다시 확인한 뒤 적용하세요.")
                 if req.conflict_policy=='merge':
                     saved=routes_annotation.get_annotations(Path(row['file_name']).stem,file_path=meta['file_path'])
                     try:merge_class_mapping(saved.get('annotations',[]),row['annotations'],saved.get('mask_classes'))

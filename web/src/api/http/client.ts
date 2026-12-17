@@ -1,5 +1,5 @@
-import { friendlyMessage } from '../errors';
-import { checkSession, csrfHeaders } from '../session';
+import { errorReferences, friendlyMessage } from '../errors';
+import { csrfHeaders, sessionCheck } from '../session';
 import { common } from '../../messages';
 import { ApiError } from '../types';
 
@@ -9,6 +9,38 @@ export interface ClientOptions {
   /** 기본은 같은 출처의 /api/v2 (개발 서버가 /api를 백엔드로 넘긴다) */
   baseUrl?: string;
   fetch?: Fetch;
+}
+
+/** 하나도 가져오지 못해도 파일마다 건너뛴 이유가 다를 수 있다. */
+export class SkippedUpload extends ApiError {
+  constructor(
+    code: string,
+    message: string,
+    readonly skipped: { name: string; reason: string; sourceIndex?: number }[],
+  ) {
+    super(code, message);
+  }
+}
+
+function serverError(code: string, message: string, details?: Record<string, unknown>) {
+  const text = friendlyMessage(code, message, details);
+  const skipped = details?.skipped;
+  if (
+    (code === 'unsupported_depth' || code === 'multiple_frames') &&
+    Array.isArray(skipped) &&
+    skipped.length &&
+    skipped.every(
+      (row: unknown) =>
+        row &&
+        typeof row === 'object' &&
+        'name' in row &&
+        typeof row.name === 'string' &&
+        'reason' in row &&
+        typeof row.reason === 'string',
+    )
+  )
+    return new SkippedUpload(code, text, skipped);
+  return new ApiError(code, text, errorReferences(code, details));
 }
 
 /** 서버의 {code, message} 오류를 ApiError로 바꾼다. 서버가 아예 안 닿으면 그것도 ApiError. */
@@ -29,12 +61,14 @@ export async function toApiError(res: Response): Promise<ApiError> {
   } catch {
     /* 본문이 JSON이 아니면 기본 문구 */
   }
-  return new ApiError(code, friendlyMessage(code, message, details));
+  if (res.status === 507) code = 'disk_nearly_full';
+  return serverError(code, message, details);
 }
 
 export class Http {
   private readonly base: string;
   private readonly doFetch: Fetch;
+  readonly timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   constructor(options: ClientOptions = {}) {
     this.base = options.baseUrl ?? '/api/v2';
@@ -47,12 +81,13 @@ export class Http {
 
   private async send(path: string, init: RequestInit): Promise<Response> {
     let res: Response;
+    const check = sessionCheck({ method: init.method, path });
     try {
       res = await this.doFetch(this.url(path), {
         ...init,
-        headers: { ...init.headers, ...csrfHeaders() },
+        headers: { ...init.headers, ...csrfHeaders(), 'X-Modu-Timezone': this.timeZone },
       });
-      checkSession(res.status);
+      check(res.status, res.headers.get('X-Session-End'));
     } catch {
       throw new ApiError('unreachable', common.serverUnreachable);
     }
@@ -97,12 +132,23 @@ export class Http {
     return { status: res.status, data: (await res.json()) as T };
   }
 
-  async *pages<T>(path: string, count: (page: T) => number): AsyncGenerator<T> {
+  async *pages<T>(
+    path: string,
+    count: (page: T) => number,
+    nextLimit: 100 | 500 = 100,
+  ): AsyncGenerator<T> {
     let page = await this.get<T>(path);
     yield page;
     const separator = path.includes('?') ? '&' : '?';
-    for (let offset = 100; count(page) === 100; offset += 100) {
-      const next = await this.get<T>(path + separator + 'offset=' + offset);
+    // 오늘 목록은 앞쪽 프로젝트의 열람 권한을 매번 다시 확인하므로 두 번째 쪽부터
+    // 한 번에 더 읽습니다. 100개씩만 주는 서버에서도 실제 받은 수만큼 이동합니다.
+    const limit = nextLimit === 100 ? '' : '&limit=' + nextLimit;
+    let offset = 0;
+    while (true) {
+      const size = count(page);
+      if (size !== 100 && size !== nextLimit) return;
+      offset += size;
+      const next = await this.get<T>(path + separator + 'offset=' + offset + limit);
       // An older server can ignore offset and return the same last page.
       if (JSON.stringify(next) === JSON.stringify(page)) return;
       page = next;
@@ -110,9 +156,12 @@ export class Http {
     }
   }
 
-  async collection<T extends { items: unknown[] }>(path: string): Promise<T> {
+  async collection<T extends { items: unknown[] }>(
+    path: string,
+    nextLimit: 100 | 500 = 100,
+  ): Promise<T> {
     let result: T | undefined;
-    for await (const page of this.pages<T>(path, (p) => p.items.length)) {
+    for await (const page of this.pages<T>(path, (p) => p.items.length, nextLimit)) {
       if (result) result.items.push(...page.items);
       else result = { ...page, items: [...page.items] };
     }
@@ -120,26 +169,45 @@ export class Http {
   }
 
   /** 본문과 함께 응답 머리글(ETag 등)을 받는다. */
-  async getWithHeaders<T>(path: string): Promise<{ data: T; headers: Headers }> {
-    const res = await this.send(path, {});
+  getWithHeaders<T>(path: string): Promise<{ data: T; headers: Headers }> {
+    return this.jsonWithHeaders<T>(path);
+  }
+
+  async jsonWithHeaders<T>(
+    path: string,
+    init: RequestInit = {},
+  ): Promise<{ data: T; headers: Headers }> {
+    const res = await this.send(path, init);
     return { data: (await res.json()) as T, headers: res.headers };
   }
 
-  post<T>(path: string, body?: unknown): Promise<T> {
+  post<T>(path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
     return this.json<T>(path, {
       method: 'POST',
       ...(body === undefined
-        ? {}
-        : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+        ? { headers }
+        : {
+            headers: { 'Content-Type': 'application/json', ...headers },
+            body: JSON.stringify(body),
+          }),
     });
   }
 
-  patch<T>(path: string, body: unknown, headers: Record<string, string> = {}): Promise<T> {
-    return this.json<T>(path, {
+  async patchWithHeaders<T>(
+    path: string,
+    body: unknown,
+    headers: Record<string, string> = {},
+  ): Promise<{ data: T; headers: Headers }> {
+    const res = await this.send(path, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(body),
     });
+    return { data: (await res.json()) as T, headers: res.headers };
+  }
+
+  async patch<T>(path: string, body: unknown, headers: Record<string, string> = {}): Promise<T> {
+    return (await this.patchWithHeaders<T>(path, body, headers)).data;
   }
 
   delete<T>(path: string): Promise<T> {
@@ -147,8 +215,8 @@ export class Http {
   }
 
   /** 본문 없이 204로 답하는 삭제 */
-  async deleteEmpty(path: string): Promise<void> {
-    await this.send(path, { method: 'DELETE' });
+  async deleteEmpty(path: string, headers: Record<string, string> = {}): Promise<void> {
+    await this.send(path, { method: 'DELETE', headers });
   }
 
   postForm<T>(path: string, form: FormData, headers?: Record<string, string>): Promise<T> {
@@ -185,6 +253,7 @@ export class Http {
       });
     const url = this.url(path);
     return new Promise<T>((resolve, reject) => {
+      const check = sessionCheck({ method: 'POST', path });
       const xhr = new XMLHttpRequest();
       const onAbort = () => xhr.abort();
       signal?.addEventListener('abort', onAbort, { once: true });
@@ -199,7 +268,7 @@ export class Http {
       };
       xhr.onerror = () => reject(new ApiError('unreachable', common.serverUnreachable));
       xhr.onload = () => {
-        checkSession(xhr.status);
+        check(xhr.status, xhr.getResponseHeader('X-Session-End'));
         let body: unknown = null;
         try {
           body = JSON.parse(xhr.responseText);
@@ -213,10 +282,8 @@ export class Http {
             message?: string;
             details?: Record<string, unknown>;
           };
-          const code = b.code ?? `http-${xhr.status}`;
-          reject(
-            new ApiError(code, friendlyMessage(code, b.message ?? common.serverFailed, b.details)),
-          );
+          const code = xhr.status === 507 ? 'disk_nearly_full' : (b.code ?? `http-${xhr.status}`);
+          reject(serverError(code, b.message ?? common.serverFailed, b.details));
         }
       };
       xhr.send(form);

@@ -1,6 +1,8 @@
 from pathlib import Path
 import threading
 
+import pytest
+
 from backend.api.v2 import routes
 from backend.tests.test_api_v2 import create, imported, png, server, wait
 
@@ -11,6 +13,7 @@ def test_core_import_stops_at_multipart_body_limit(server, monkeypatch):
     monkeypatch.setattr(routes, "MAX_UPLOAD_BYTES", 20)
     result = api.post(base + "/imports", files={"files": ("a.png", png())})
     assert result.status_code == 413 and result.json()["code"] == "too_large"
+    assert result.json()["details"] == {"scope": "upload", "limitBytes": 20}
     assert api.get(base + "/photos").json()["items"] == []
 
 
@@ -38,12 +41,12 @@ def test_integrity_and_paged_move(server):
         == 304
     )
     response = api.post(
-        base + "/photos/move", json=dict(ids=[first, "missing"], label="NG")
+        base + "/photos/move", json=dict(ids=[first, "missing"], label="NG", revisions={first: 0})
     )
     assert response.status_code == 404
     assert api.get(base + "/photos", params=dict(label="NG")).json()["items"] == []
     moved = api.post(
-        base + "/photos/move", json=dict(ids=[first, second], label="NG")
+        base + "/photos/move", json=dict(ids=[first, second], label="NG", revisions={first: 0, second: 0})
     ).json()
     assert {p["label"] for p in moved["items"]} == {"NG"}
     assert api.post(base + "/photos/verify").json()["verified"] == 2
@@ -180,7 +183,7 @@ def test_bulk_move_rolls_back_second_rename(server, monkeypatch):
     import pytest
 
     with pytest.raises(OSError):
-        api.post(base + "/photos/move", json=dict(ids=ids, label="B"))
+        api.post(base + "/photos/move", json=dict(ids=ids, label="B", revisions={pid: 0 for pid in ids}))
     assert api.post(base + "/photos/verify").json()["verified"] == 2
     assert [p["id"] for p in api.get(base + "/photos?label=A").json()["items"]] == ids
 
@@ -271,3 +274,120 @@ def test_training_uses_indexed_originals_and_reports_corrupt_photos(server):
     failed = wait(api,pid,response.json()["id"])
     assert failed["state"] == "failed" and failed["code"] == "photo_integrity"
     assert failed["photoIds"]
+
+
+@pytest.mark.parametrize("paths", [["a.png"], ["a.png", "b.png", "c.png"], ["group/a.png", "group/b.png"]], ids=["single", "many", "folder"])
+def test_interrupted_multipart_receipt_survives_process_restart(tmp_path, paths):
+    import socket
+    from urllib.parse import urlparse
+
+    from backend.tests.test_getitune_journey import live_daemon
+
+    import random
+    from requests import Request
+
+    files = [("files", (Path(path).name, png(dot=i))) for i, path in enumerate(paths)]
+    form = Request("POST", "http://localhost", files=files, data={"relativePaths": paths}).prepare()
+    boundary = random.Random(len(paths)).randrange(1, len(form.body))
+    with live_daemon(tmp_path) as start:
+        api, process = start()
+        base = "/api/v2/projects/" + create(api)
+        reserved = api.post(base + "/imports/reserve", json={"paths": paths})
+        reserved.raise_for_status()
+        jid = reserved.json()["id"]
+        url = urlparse(api.base)
+        with socket.create_connection((url.hostname, url.port), timeout=10) as upload:
+            upload.sendall((
+                f"POST {base}/imports?jobId={jid} HTTP/1.1\r\n"
+                f"Host: {url.netloc}\r\n"
+                f"X-Vision-Token: {api.headers['X-Vision-Token']}\r\n"
+                "Idempotency-Key: interrupted-test\r\n"
+                f"Content-Type: {form.headers['Content-Type']}\r\n"
+                f"Content-Length: {len(form.body)}\r\n\r\n"
+            ).encode() + form.body[:boundary])
+            import time
+            deadline = time.monotonic() + 10
+            while api.get(base + f"/jobs/{jid}").json()["stage"] != "receiving":
+                assert time.monotonic() < deadline
+                time.sleep(.05)
+            process.kill()
+            process.wait(timeout=10)
+        api, _ = start()
+        job = api.get(base + f"/jobs/{jid}").json()
+        assert job["code"] == "upload_interrupted"
+        assert job["receivedPaths"] == [] and job["resendPaths"] == paths
+        assert api.get(base + "/photos").json()["items"] == []
+        params = dict(files=files,
+                      data={"relativePaths": paths},
+                      headers={"Idempotency-Key": "interrupted-test"})
+        receipt = api.post(base + "/imports", **params).json()
+        assert receipt["receivedPaths"] == paths
+        retry = api.post(base + "/imports", **params).json()
+        assert retry["idempotentReplay"] and retry["id"] == receipt["id"]
+        assert len(api.get(base + "/photos").json()["items"]) == len(paths)
+
+
+
+@pytest.mark.parametrize("interrupt_cleanup", [False, True])
+def test_successful_upload_deletes_only_its_interruption_receipt(server, monkeypatch, interrupt_cleanup):
+    from backend.api.v2 import receiving
+    from backend.tests.test_operating_model import _project
+
+    app, api = server
+    pid = create(api)
+    project = _project(app, pid)
+    base = f"/api/v2/projects/{pid}"
+    other = api.post(base + "/imports/reserve", json={"paths": ["second.png"]}).json()["id"]
+    jid = api.post(base + "/imports/reserve", json={"paths": ["first.png"]}).json()["id"]
+    with receiving.receipts(project) as db:
+        assert {row[0] for row in db.execute("select id from uploads")} == {jid, other}
+    payload = dict(files={"files": ("first.png", png())}, headers={"Idempotency-Key": "retry-batch"})
+    with monkeypatch.context() as patch:
+        if interrupt_cleanup:
+            import sqlite3
+
+            def fail_cleanup(_):
+                raise sqlite3.OperationalError("interrupted receipt cleanup")
+            patch.setattr(receiving, "receipts", fail_cleanup)
+        response = api.post(base + "/imports", params={"jobId": jid}, **payload)
+    assert response.status_code == 202, response.text
+    assert wait(api, pid, jid)["state"] == "done"
+    with receiving.receipts(project) as db:
+        remaining = {row[0] for row in db.execute("select id from uploads")}
+        assert remaining == ({jid, other} if interrupt_cleanup else {other})
+    replay = api.post(base + "/imports", **payload)
+    assert replay.json()["id"] == jid and replay.json()["idempotentReplay"]
+    assert len(api.get(base + "/photos").json()["items"]) == 1
+
+
+def test_anomaly_roles_look_below_the_top_folder_and_hold_conflicts(server):
+    _, api = server
+    project = create(api, task="anomaly")
+    base = "/api/v2/projects/" + project
+    paths = ["part/a.png", "part/OK/b.png", "part/불량/c.png", "part/good/NG/d.png"]
+    files = [
+        ("files", (Path(path).name, png(dot=i))) for i, path in enumerate(paths)
+    ]
+    response = api.post(base + "/imports", files=files, data={"relativePaths": paths})
+    response.raise_for_status()
+    assert wait(api, project, response.json()["id"])["state"] == "done"
+    photos = api.get(base + "/photos").json()["items"]
+    assert {photo["name"]: photo["label"] for photo in photos} == {
+        "a.png": None,
+        "b.png": "good",
+        "c.png": "defect",
+        "d.png": None,
+    }
+
+
+@pytest.mark.parametrize("task", ["anomaly", "segmentation"])
+def test_cannot_force_good_on_a_defect_subfolder(server, task):
+    _, api = server
+    base = "/api/v2/projects/" + create(api, task=task)
+    response = api.post(
+        base + "/imports",
+        files=[("files", ("a.png", png())), ("files", ("b.png", png(dot=1)))],
+        data={"relativePaths": ["part/a.png", "part/item/Ng/b.png"], "label": "good"},
+    )
+    assert response.status_code == 422 and response.json()["code"] == "defect_folder"
+    assert api.get(base + "/photos").json()["items"] == []

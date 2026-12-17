@@ -1,5 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
+import { keys } from './hooks';
 import { useSiteApi } from './siteHooks';
 import type { EnhancementRecipe, RestorationSettings } from './enhancement';
 
@@ -43,10 +44,23 @@ export function useEnhancementRecipe(projectId: string, enabled = true) {
 export function useSetEnhancementRecipe(projectId: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
-  return useMutation({
+  const queryKey = ek.recipe(projectId);
+  // 화면을 떠났다가 돌아와도 이전 저장이 끝나기 전에 다시 바꾸지 않는다.
+  const changing = useIsMutating({ mutationKey: queryKey }) > 0;
+  const mutation = useMutation({
+    mutationKey: queryKey,
     mutationFn: (recipe: EnhancementRecipe | null) => site.setEnhancementRecipe(projectId, recipe),
-    onSuccess: (r) => qc.setQueryData(ek.recipe(projectId), r),
+    onSuccess: async (r) => {
+      await qc.cancelQueries({ queryKey });
+      qc.setQueryData(queryKey, r);
+    },
+    onError: async () => {
+      // 응답이 끊겼어도 서버가 이미 설정을 바꿨을 수 있다.
+      await qc.cancelQueries({ queryKey });
+      await qc.invalidateQueries({ queryKey });
+    },
   });
+  return { ...mutation, changing: mutation.isPending || changing };
 }
 
 export function usePreviewEnhancement(projectId: string) {
@@ -87,12 +101,12 @@ export function useCancelRestoration(projectId: string) {
   });
 }
 
-export function useRestorationModels(projectId: string) {
+export function useRestorationModels(projectId: string, enabled = true) {
   const site = useApi().site;
   return useQuery({
     queryKey: ek.models(projectId),
     queryFn: () => (site as NonNullable<typeof site>).listRestorationModels(projectId),
-    enabled: Boolean(site),
+    enabled: Boolean(site && enabled),
   });
 }
 
@@ -109,8 +123,11 @@ export function useRestorationResults(projectId: string, modelId: string | null 
 
 export function useAuditEnhancement(projectId: string) {
   const site = useSiteApi();
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: { modelId: string; recipe: EnhancementRecipe }) =>
       site.auditEnhancement(projectId, v.modelId, v.recipe),
+    // 잘못된 응답을 버리더라도 서버에서 이미 시험 사진을 사용했을 수 있다.
+    onSettled: () => void qc.invalidateQueries({ queryKey: keys.models(projectId) }),
   });
 }

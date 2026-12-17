@@ -1,44 +1,17 @@
 import type { CaptureRow, PassEvidence } from '../passEvidence';
+import { fieldNeeded, fieldUpper95 } from '../../domain/sequentialGate';
 
 /**
- * 가짜 어댑터의 자동 합격 근거. 서버(backend/api/v2/classification_gate.py)와 같은 계산을 한다:
- * 미검률의 단측 95% 상한(Clopper-Pearson, scipy beta.ppf(.95, k+1, n-k))과 이후 미검이 없을 때 더 필요한 불량 수.
- * 화면의 숫자끼리 맞도록 가짜 결과(검증 불량 7장 중 1장 놓침)와 같은 값에서 만든다.
+ * 가짜 어댑터의 자동 합격 근거. 서버(backend/api/v2/sequential_gate.py)와 같은 순차 규칙을 쓴다:
+ * 현장에서 확인한 불량 묶음의 미검률 상한과, 이후 놓치는 불량이 없을 때 더 필요한 묶음 수.
+ * 목표 5%에서 놓침 없이 97묶음을 확인해야 열린다.
  */
 
-/** P(X ≤ k) for X ~ Binomial(n, p) */
-function binomialCdf(k: number, n: number, p: number): number {
-  let term = Math.pow(1 - p, n);
-  let sum = term;
-  for (let i = 1; i <= k; i++) {
-    term *= ((n - i + 1) / i) * (p / (1 - p));
-    sum += term;
-  }
-  return sum;
-}
+/** 미검률의 상한. 불량이 없으면 null */
+export const upper95 = fieldUpper95;
 
-/** 미검률의 단측 95% 상한. 불량이 없으면 null */
-export function upper95(misses: number, defects: number): number | null {
-  if (!defects) return null;
-  if (misses >= defects) return 1;
-  if (misses === 0) return 1 - Math.pow(0.05, 1 / defects);
-  let lo = 0;
-  let hi = 1;
-  for (let i = 0; i < 80; i++) {
-    const mid = (lo + hi) / 2;
-    if (binomialCdf(misses, defects, mid) > 0.05) lo = mid;
-    else hi = mid;
-  }
-  return (lo + hi) / 2;
-}
-
-/** 이후 놓치는 불량이 없을 때 상한이 목표 이하가 되기까지 더 필요한 불량 수 */
-export function neededMore(misses: number, defects: number, target: number): number {
-  if (!misses) return Math.max(0, Math.ceil(Math.log(0.05) / Math.log1p(-target)) - defects);
-  let n = Math.max(defects, 1);
-  while ((upper95(misses, n) ?? 1) > target) n += 1;
-  return n - defects;
-}
+/** 이후 놓치는 불량이 없을 때 상한이 목표 이하가 되기까지 더 필요한 불량 묶음 수 */
+export const neededMore = fieldNeeded;
 
 /** 재검 목록의 점수 순위(높을수록 불량 의심)에서 상위 구간의 포착. 경계 동점은 모두 넣는다. */
 export function rankedCapture(ranking: readonly [number, boolean][]): CaptureRow[] {
@@ -81,9 +54,9 @@ export const HELD_GATE: FakeGate = {
   ],
 };
 
-/** 자동 합격이 열린 예시 (?record=auto-pass-open): 독립 불량 60개 모두 막음 */
+/** 자동 합격이 열린 예시 (?record=auto-pass-open): 현장에서 확인한 불량 97묶음을 모두 막음 (목표 5%의 개방선) */
 export const OPEN_GATE: FakeGate = {
-  defects: 60,
+  defects: 97,
   misses: 0,
   reviewList: [
     [0.47, false],

@@ -16,7 +16,7 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Request
-from PIL import Image, ImageDraw, ImageOps, PngImagePlugin
+from PIL import Image, ImageOps, PngImagePlugin
 
 from backend.assistant.catalogue import policy
 from backend.engine import enhancement_assets as assets
@@ -163,11 +163,14 @@ def data_url(image, *, derived=False):
     preview = image.copy()
     preview.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
     if derived:
-        # Burn an ASCII provenance label into the preview as well as providing the
-        # localised UI label. Pixels passed to the model do not include the label.
-        draw = ImageDraw.Draw(preview)
-        draw.rectangle((0, 0, preview.width, 17), fill="black")
-        draw.text((3, 2), "ENHANCED / DERIVED", fill="white")
+        # Keep the permanent mark outside the photographed area. Small previews
+        # need room for the full label: repeat pixels without interpolating them.
+        # The inspection model never receives this preview or its provenance strip.
+        factor = min((288 + preview.width - 1) // preview.width, 1600 // preview.height)
+        if factor > 1:
+            preview = preview.resize((preview.width * factor, preview.height * factor), Image.Resampling.NEAREST)
+        from backend.engine.enhancement_portable import mark_derived
+        preview = mark_derived(preview)
     result = io.BytesIO()
     if derived:
         info = PngImagePlugin.PngInfo()
@@ -420,10 +423,13 @@ def paired_training(project_id: str, request: Request, body: RestorationTraining
 def results(project, model_id):
     meta = read(project, model_id)
     root = Path(project["models_dir"]) / model_id
-    rows = json.loads((root / "evaluations.json").read_text(encoding="utf-8"))
+    evaluation = root / "evaluations.json"
+    rows = json.loads(evaluation.read_text(encoding="utf-8")) if evaluation.exists() else []
     held = {}
     for split in ("val", "test"):
         sample = [row for row in rows if row["split"] == split]
+        if not sample:
+            continue
         held[split] = dict(total=len(sample), **{
             k: {metric: sum(row[k][metric] for row in sample) / len(sample) for metric in sample[0][k]}
             for k in ("before", "after")})

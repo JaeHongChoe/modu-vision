@@ -1,6 +1,4 @@
 import {
-  useSetActiveModel,
-  ApiError,
   type CatalogueModel,
   type CandidateValidation,
   type ModelComparison,
@@ -10,12 +8,17 @@ import {
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Pill } from '../../components/Tag';
-import { useToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
-import { modelName } from '../../domain/modelNames';
-import { differenceFrom, megabytes, reviewShare, sortComparison } from '../../domain/training';
+import { pretrainingBlocks } from '../../domain/denseReading';
+import { comparisonEvidence } from '../../domain/comparePhotos';
+import { formatDateTime, formatModelSize } from '../../domain/format';
+import { modelNumber, modelTitle } from '../../domain/modelNames';
+import { bestMarks, differenceFrom, reviewShare, sortComparison } from '../../domain/training';
 import { training as M } from '../../messages';
 import { record as R } from '../../messages.record';
+import { operation as O } from '../../messages.operation';
+import { ComparisonPhotos } from './ComparisonPhotos';
+import { TimingCell } from './ModelTimingView';
 
 /**
  * 모델 나란히 보기. 미검(불량을 합격으로 판정)을 첫 칸에 두고, 과검·재검·시간·크기를 이어 보인다.
@@ -27,6 +30,8 @@ export function ComparisonView({
   items,
   catalogue,
   activeModelId,
+  onDesignate,
+  onReady,
   onClose,
 }: {
   project: Project;
@@ -34,34 +39,48 @@ export function ComparisonView({
   items: ModelListItem[];
   catalogue: CatalogueModel[] | undefined;
   activeModelId: string | null;
+  onDesignate: (model: ModelListItem) => void;
+  onReady: (node: HTMLHeadingElement | null) => void;
   onClose: () => void;
 }) {
-  const toast = useToast();
-  const setActive = useSetActiveModel(project.id);
-  const rows = sortComparison(c.models);
-  const showWrong = rows.some((r) => r.wrong !== null);
-  const showInspection = rows.some((r) => r.missed !== null);
-  // 정답 이름표가 모델마다 다른 사진이 있으면 서버가 우열을 막는다: 가장 나은 표시와 차이를 숨긴다.
-  const ranked = c.rankingAllowed !== false;
-  const best = ranked ? rows[0]?.modelId : undefined;
-  const basis =
-    c.differentLabelPhotos && c.differentLabelPhotos > 0
-      ? R.compare.differentLabels(c.differentLabelPhotos)
-      : c.comparability === 'same_manifest'
-        ? R.compare.sameManifest
-        : c.comparability === 'same_photos'
-          ? R.compare.samePhotos
-          : null;
-  // 같은 사진으로 판정했는지는 서버가 준 모델별 사진 수와 사진 목록 확인값으로만 말한다.
+  const showWrong = c.models.some((r) => r.wrong != null);
+  const incomplete = c.models.some((r) => !!r.failed);
+  const showInspection = incomplete || c.models.some((r) => r.missed != null);
+  const sorting = showWrong && !showInspection;
+  const classification =
+    showInspection && c.models.some((m) => m.photos?.some((p) => p.prediction));
   const sameSet =
-    c.photoIdsHash !== undefined &&
-    rows.every(
+    Boolean(c.photoIdsHash) &&
+    c.models.every(
       (r) =>
         (r.total ?? c.total) === c.total && (r.photoIdsHash ?? c.photoIdsHash) === c.photoIdsHash,
     );
+  const sameTruth =
+    sameSet && (incomplete || c.rankingAllowed !== false) && !c.differentLabelPhotos;
+  const {
+    noDefects,
+    noGood,
+    ranked: eligible,
+  } = comparisonEvidence(c.photos, c.total, showInspection, sameTruth);
+  const ranked = eligible && !incomplete;
+  const rows = ranked ? sortComparison(c.models) : c.models;
+  // 첫 칸이 같은 모델이 여럿이면 "공동 최소"로 함께 표시한다 (첫 행만 낫다고 읽히지 않게).
+  const marks = ranked ? bestMarks(rows) : new Map<string, never>();
+  const byWrong = !showInspection;
+  const basis =
+    c.differentLabelPhotos && c.differentLabelPhotos > 0
+      ? R.compare.differentLabels(c.differentLabelPhotos, c.usedForSelection, classification)
+      : c.comparability === 'same_manifest'
+        ? R.compare.sameManifest
+        : c.comparability === 'same_photos'
+          ? R.compare.samePhotos(c.usedForSelection)
+          : null;
   const totals = rows.map((r) => `${r.total ?? c.total}장`).join(' · ');
-  const name = (id: string) => modelName(items.find((i) => i.id === id)?.model, catalogue);
-  // 차이는 사용 중인 모델이 비교에 들어 있을 때만 참고로 보인다.
+  const name = (id: string) => {
+    const item = items.find((i) => i.id === id);
+    return item ? modelTitle(item, catalogue) : M.modelByNumber(modelNumber(id));
+  };
+  // 차이는 운영 모델이 비교에 들어 있을 때만 참고로 보인다.
   const base = ranked ? rows.find((r) => r.modelId === activeModelId) : undefined;
   const diff = (
     row: CandidateValidation,
@@ -76,9 +95,9 @@ export function ComparisonView({
   return (
     <Card pad className="stack comparison">
       <div className="row between">
-        <h3>
+        <h3 ref={onReady} tabIndex={-1} className="compare-feedback">
           {M.compareTitle}{' '}
-          <Pill tone={c.usedForSelection ? 'warn' : 'ok'}>
+          <Pill {...(c.usedForSelection ? { tone: 'warn' as const } : {})}>
             {c.usedForSelection ? M.badgeVal : M.badgeTest}
           </Pill>
         </h3>
@@ -96,31 +115,33 @@ export function ComparisonView({
         }
       />
       {basis && (
-        <p className={ranked ? 'small' : 'small warn-text'} role="note">
+        <p className={c.rankingAllowed === false ? 'small warn-text' : 'small'} role="note">
           {basis}
         </p>
       )}
       {c.usedForPassPolicy && !c.usedForSelection && <p className="small">{M.comparePolicy}</p>}
-      {c.photoIdsHash === undefined ? (
+      {!c.photoIdsHash ? (
         <p className="small muted">{M.compareNoHash}</p>
-      ) : sameSet ? (
-        <p className="small muted">{M.compareSameSet(c.total)}</p>
-      ) : (
+      ) : !sameSet ? (
         <WarningBox tone="warn" title={M.compareDifferentSet(totals)} body="" />
-      )}
+      ) : null}
       <p className="small muted">
-        {M.compareOwn(c.total)} {ranked ? M.compareOrder : ''}
+        {sameSet && M.compareOwn(c.total)}{' '}
+        {ranked ? (sorting ? M.compareClassificationOrder : M.compareOrder) : ''}
       </p>
+      {noDefects && <p className="small warn-text">{M.compareNoDefects}</p>}
+      {noGood && <p className="small warn-text">{M.compareNoGood}</p>}
+      {classification && !noDefects && <p className="small muted">{M.compareClassificationMiss}</p>}
       {base && rows.length > 1 && <p className="small muted">{M.diffBaseNote}</p>}
       <div className="table-scroll">
-        <table className="data-table">
+        <table className="data-table comparison-summary">
           <caption className="sr">{M.compareCaption}</caption>
           <thead>
             <tr>
               <th scope="col">{M.colModel}</th>
               {showInspection && (
                 <th scope="col" className="num">
-                  {M.colMissed}
+                  {classification ? M.compareClassificationHead : M.colMissed}
                 </th>
               )}
               {showInspection && (
@@ -128,9 +149,11 @@ export function ComparisonView({
                   {M.colFalse}
                 </th>
               )}
-              <th scope="col" className="num">
-                {M.colReview}
-              </th>
+              {!sorting && (
+                <th scope="col" className="num">
+                  {M.colReview}
+                </th>
+              )}
               {showWrong && (
                 <th scope="col" className="num">
                   {M.colWrong}
@@ -147,57 +170,104 @@ export function ComparisonView({
           </thead>
           <tbody>
             {rows.map((r) => {
+              const item = items.find((i) => i.id === r.modelId);
               const share = reviewShare(r.review, r.total ?? c.total);
               return (
-                <tr key={r.modelId} className={r.modelId === best ? 'best' : undefined}>
+                <tr key={r.modelId} className={marks.has(r.modelId) ? 'best' : undefined}>
                   <th scope="row">
-                    {name(r.modelId).primary}
+                    {name(r.modelId)}
                     <br />
-                    <span className="small muted mono">
-                      {name(r.modelId).secondary ? `${name(r.modelId).secondary} · ` : ''}
-                      {r.modelId.slice(-8)}
-                    </span>
-                    {r.modelId === best && (
+                    <span className="small muted">{M.modelNumber(modelNumber(r.modelId))}</span>
+                    {!!r.failed && (
+                      <div className="small warn-text">{M.boxLimitUnscored(r.failed)}</div>
+                    )}
+                    {marks.get(r.modelId) === 'best' && (
                       <>
                         {' '}
-                        <Pill tone="ok">{M.rowBest}</Pill>
+                        <Pill>{byWrong ? M.rowBestWrong : M.rowBest}</Pill>
+                      </>
+                    )}
+                    {(marks.get(r.modelId) === 'tied' || marks.get(r.modelId) === 'tiedFirst') && (
+                      <>
+                        {' '}
+                        <Pill>{byWrong ? M.rowTiedWrong : M.rowTied}</Pill>
+                      </>
+                    )}
+                    {marks.get(r.modelId) === 'tiedFirst' && (
+                      <>
+                        {' '}
+                        <Pill>{M.rowTieBroken}</Pill>
                       </>
                     )}
                   </th>
                   {showInspection && (
-                    <Count value={r.missed} miss diff={diff(r, (m) => m.missed)} />
+                    <Count
+                      value={noDefects ? null : r.missed}
+                      miss
+                      diff={noDefects ? null : diff(r, (m) => m.missed)}
+                    />
                   )}
                   {showInspection && (
-                    <Count value={r.falseRejects} diff={diff(r, (m) => m.falseRejects)} />
+                    <Count
+                      value={noGood ? null : r.falseRejects}
+                      diff={noGood ? null : diff(r, (m) => m.falseRejects)}
+                    />
                   )}
-                  <Count
-                    value={r.review}
-                    note={M.reviewShareNote(share)}
-                    diff={diff(r, (m) => m.review)}
-                  />
+                  {!sorting && (
+                    <Count
+                      value={r.review}
+                      note={M.reviewShareNote(share)}
+                      diff={diff(r, (m) => m.review)}
+                    />
+                  )}
                   {showWrong && <Count value={r.wrong} diff={diff(r, (m) => m.wrong)} />}
                   <td className="num">
-                    {r.msPerPhoto === null ? M.msNone : M.msValue(r.msPerPhoto)}
+                    {/* 잰 장치·사진 크기가 없는 시간은 보이지 않는다 */}
+                    <div className="comparison-timing">
+                      {r.timing ? (
+                        <>
+                          <TimingCell timing={r.timing} />
+                          <span className="small muted">
+                            {M.comparisonTimed} ·{' '}
+                            <time dateTime={r.timing.measuredAt}>
+                              {formatDateTime(r.timing.measuredAt) ?? r.timing.measuredAt}
+                            </time>
+                          </span>
+                        </>
+                      ) : (
+                        <span className="small muted">{M.msNone}</span>
+                      )}
+                      {item?.timing &&
+                        (item.timing.measuredAt !== r.timing?.measuredAt ||
+                          item.timing.source !== r.timing?.source ||
+                          item.timing.medianMs !== r.timing?.medianMs) && (
+                          <details className="small">
+                            <summary>{M.otherTiming}</summary>
+                            <TimingCell timing={item.timing} archived />
+                            <span className="muted">
+                              {formatDateTime(item.timing.measuredAt) ?? item.timing.measuredAt}
+                            </span>
+                          </details>
+                        )}
+                    </div>
                   </td>
-                  <td className="num">{megabytes(r.sizeBytes)}</td>
+                  <td className="num">{formatModelSize(r.sizeBytes)}</td>
                   <td>
-                    {r.modelId === activeModelId ? (
-                      <Pill tone="ok">{M.inUse}</Pill>
-                    ) : (
-                      <Button
-                        size="sm"
-                        disabled={setActive.isPending}
-                        onClick={() =>
-                          setActive.mutate(r.modelId, {
-                            onSuccess: () => toast(M.activeSet),
-                            onError: (e) =>
-                              toast(e instanceof ApiError ? e.message : M.activeFailed),
-                          })
-                        }
-                      >
-                        {M.chooseThis}
-                      </Button>
-                    )}
+                    {r.modelId === activeModelId && <Pill tone="ok">{O.current}</Pill>}
+                    {r.modelId !== activeModelId &&
+                      project.access &&
+                      !project.access.canDesignate &&
+                      O.designationLimited}
+                    {r.modelId !== activeModelId &&
+                      (!project.access || project.access.canDesignate) && (
+                        <Button
+                          size="sm"
+                          onClick={() => item && onDesignate(item)}
+                          disabled={!item}
+                        >
+                          {pretrainingBlocks(item) ? O.checkRestriction : O.designate}
+                        </Button>
+                      )}
                   </td>
                 </tr>
               );
@@ -205,15 +275,32 @@ export function ComparisonView({
           </tbody>
         </table>
       </div>
-      {rows.some((r) => reviewShare(r.review, c.total) >= 50) && (
-        <p className="small">{M.reviewMostly}</p>
-      )}
+      {!noDefects &&
+        !sorting &&
+        rows.some((r) => r.review > 0 && r.review * 2 >= (r.total ?? c.total)) && (
+          <p className="small">{M.reviewMostly}</p>
+        )}
       <p className="small muted">{M.timeNote}</p>
+      {c.photos && c.photos.length > 0 && (
+        <ComparisonPhotos
+          photos={c.photos}
+          sorting={sorting}
+          anomaly={project.task === 'anomaly'}
+          {...(!sameTruth && c.models[0]
+            ? { truthSource: M.modelByNumber(modelNumber(c.models[0].modelId)) }
+            : {})}
+          models={rows.map((r) => ({
+            id: r.modelId,
+            name: `${M.modelNumber(modelNumber(r.modelId))} · ${name(r.modelId)}`,
+            calls: r.photos,
+          }))}
+        />
+      )}
     </Card>
   );
 }
 
-/** 모델 자신의 개수(큰 숫자, 0 이상)와, 있으면 사용 중인 모델과의 차이(작은 참고 글자) */
+/** 모델 자신의 개수(큰 숫자, 0 이상)와, 있으면 운영 모델과의 차이(작은 참고 글자) */
 function Count({
   value,
   miss,
@@ -227,7 +314,11 @@ function Count({
 }) {
   return (
     <td className={`num${miss && value ? ' miss' : ''}`}>
-      {value === null ? '–' : M.countOf(value)}
+      {value === null ? (
+        <span className="small muted">{M.compareNoEvidence}</span>
+      ) : (
+        M.countOf(value)
+      )}
       {note && (
         <>
           <br />

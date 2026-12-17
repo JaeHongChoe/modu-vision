@@ -1,14 +1,48 @@
-import type { Box } from '../api/types';
+import type { Box, DetectionDataset } from '../api/types';
 import type {
   PhotoPrelabel,
+  PrelabelWarning,
   PrelabelBudgetRow,
   PixelBox,
   PrelabelCalibration,
   Proposal,
 } from '../api/prelabel';
 import { toPercent } from './detectionGeometry';
+import { boxIou } from './labelAgreement';
 import { serverEnvelope } from './rotated';
 import { prelabel as M } from '../messages.site';
+import { prelabelPanel as P } from '../messages.editor';
+import { scorePercentText } from './thresholdText';
+
+/** 사진 찾기의 필터와 관계없이 서버에서 전체 프로젝트에 적용하는 조건과 맞춘다. */
+export function prelabelTargetCount(
+  ds: Pick<DetectionDataset, 'more' | 'photos' | 'annotations'>,
+): number | null {
+  if (ds.more) return null;
+  return ds.photos.filter(({ id }) => {
+    const a = ds.annotations[id];
+    return !a?.reviewed && !a?.boxes.length;
+  }).length;
+}
+
+/** 서버가 검증 정답 박스 수를 함께 준 경우에만 실제로 찾은 개수를 복원한다. */
+export function prelabelEvidence(row: PrelabelBudgetRow, truthBoxes?: number): string {
+  if (row.threshold === null) return M.budgetNoProposals();
+  const total = truthBoxes ?? 0;
+  const found = row.pointingRecall * total;
+  if (total > 0 && Number.isInteger(total) && Math.abs(found - Math.round(found)) < 1e-7)
+    return P.found(total, Math.round(found));
+  return P.fraction(scorePercentText(row.pointingRecall));
+}
+
+export function prelabelWorkload(row: PrelabelBudgetRow): string {
+  const avg = row.falsePerPhoto;
+  const shown =
+    avg > 0 && avg < 0.01
+      ? '0.01개 미만'
+      : `${avg.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}개`;
+  return P.measured(shown, row.medianProposals, row.p90Proposals);
+}
 
 /** 사진을 보고 있는 시간만 모은다. 마지막 동작에서 일정 시간(기본 30초)이 지나면 그 뒤는 쉬는 시간으로 본다. */
 export class ActiveTimer {
@@ -35,7 +69,7 @@ export class ActiveTimer {
 export const pendingProposals = (p: PhotoPrelabel | null | undefined): Proposal[] =>
   p?.batch?.proposals.filter((x) => x.status === 'pending') ?? [];
 
-/** 확실한 제안을 먼저, 같은 확신 안에서는 점수가 높은 순 */
+/** 우선 검수할 제안을 먼저, 같은 그룹에서는 점수가 높은 순 */
 export function proposalOrder(list: Proposal[]): Proposal[] {
   return [...list].sort(
     (a, b) =>
@@ -54,6 +88,13 @@ export function nextProposalId(
   const i = ordered.findIndex((p) => p.id === currentId);
   if (i < 0) return ordered[step === 1 ? 0 : ordered.length - 1]?.id ?? null;
   return ordered[(i + step + ordered.length) % ordered.length]?.id ?? null;
+}
+
+/** 면적의 절반 이상이 겹치는 같은 종류의 박스 번호. 회전 박스는 외접 영역으로만 비교하므로 중복 여부는 사람이 정한다. */
+export function overlappingBox(boxes: readonly Box[], candidate: Box | null): number | null {
+  if (!candidate) return null;
+  const i = boxes.findIndex((box) => box.cls === candidate.cls && boxIou(box, candidate) >= 0.5);
+  return i < 0 ? null : i + 1;
 }
 
 /** 원본 픽셀 상자 → 편집기의 0~100 퍼센트 */
@@ -101,10 +142,21 @@ export function calibrationStatement(c: PrelabelCalibration): string | null {
   return null;
 }
 
-export function warningText(w: { code: string; ratio?: number }): string {
+export function warningText(w: PrelabelWarning): string {
   const known = M.warnings[w.code];
-  const text = typeof known === 'function' ? known(w.ratio) : known;
+  const ratio = typeof w.areaFraction === 'number' ? w.areaFraction : w.ratio;
+  const text = typeof known === 'function' ? known(ratio) : known;
   return text ?? (M.warnings.unknown as string);
+}
+
+/** 같은 위치가 여러 후보와 겹쳐도 경고 수를 불량 개수처럼 보이지 않게 한다. */
+export function warningGroups(warnings: PrelabelWarning[]) {
+  const counts = new Map<string, number>();
+  for (const warning of warnings) {
+    const body = warningText(warning);
+    counts.set(body, (counts.get(body) ?? 0) + 1);
+  }
+  return [...counts].map(([body, count]) => ({ body, count }));
 }
 
 /** 오래된 활성 시간(ms) → "3분 12초" */

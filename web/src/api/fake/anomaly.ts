@@ -3,12 +3,13 @@ import type { PassEvidence } from '../passEvidence';
 import type { ClassificationDataset } from '../types';
 import { anomaly as A } from '../../messages';
 import type { PhotoFactory } from './sampleData';
-import { fakeEvidence, rankedCapture, type FakeGate } from './evidence';
+import { fakeEvidence, neededMore, rankedCapture, type FakeGate } from './evidence';
 import { photoDataUrl } from './photoArt';
 
 /**
  * 가짜 이상 영역 프로젝트 (주소로만 연다: /p/sample-anomaly/...). 결과·근거·입력 방식 화면을 찍으려고 둔다.
- * 두 장면: 기본은 따로 확인한 불량 8개 중 1개를 놓쳐 보류, `record=anomaly-good-only`는 양품만으로 기준을 정해 불량 검증이 없다.
+ * 두 장면: 기본은 따로 확인한 불량 8개 중 1개를 놓쳐 보류, `record=anomaly-good-only`는 양품만으로 기준을 정해 불량 검증이 없다
+ * (기본 시작 방식에서는 검증될 때까지 보류).
  * 숫자끼리 맞도록 결과와 근거를 같은 값에서 만든다.
  */
 export const ANOMALY_ID = 'sample-anomaly';
@@ -29,23 +30,34 @@ const ANOMALY_GATE: FakeGate = {
   ],
 };
 
-/** 이 프로젝트의 근거 (프로젝트 상세와 결과가 같은 값을 쓴다) */
-export function fakeAnomalyEvidence(goodOnly: boolean, missRateTarget: number): PassEvidence {
-  if (goodOnly)
+/**
+ * 이 프로젝트의 근거 (프로젝트 상세와 결과가 같은 값을 쓴다).
+ * 양품만으로 정한 모델은 서버와 같이 시작 방식을 따른다: 기본(검증될 때까지 보류)은 현장 불량 0묶음에서 보류하고
+ * 놓침 없이 필요한 묶음 수를 말하며, 불량 검증 없이 합격 허용이면 사유 없이 열려 있지만 검증되지 않았다.
+ */
+export function fakeAnomalyEvidence(
+  goodOnly: boolean,
+  missRateTarget: number,
+  mode: 'pass_while_unverified' | 'hold_until_verified' = 'hold_until_verified',
+): PassEvidence {
+  if (goodOnly) {
+    const held = mode === 'hold_until_verified';
     return {
       modelId: ANOMALY_MODEL,
       threshold: THRESHOLD,
-      reason: 'no_independent_defect_check',
+      reason: held ? 'miss_bound_exceeded' : null,
       override: null,
       missRateTarget,
-      defects: null,
-      misses: null,
+      defects: 0,
+      misses: 0,
       upper95: null,
-      needed: null,
+      needed: held ? neededMore(0, 0, missRateTarget) : null,
       onlyGood: true,
+      verified: false,
       targetReviewShare: 0.1,
       reviewRanking: [],
     };
+  }
   return {
     ...fakeEvidence(ANOMALY_GATE, missRateTarget, null, ANOMALY_MODEL),
     threshold: THRESHOLD,
@@ -75,7 +87,11 @@ function photo(i: number, defect: boolean, score: number): AnomalyPhoto {
   };
 }
 
-export function fakeAnomalyResults(goodOnly: boolean, missRateTarget: number): AnomalyResults {
+export function fakeAnomalyResults(
+  goodOnly: boolean,
+  missRateTarget: number,
+  mode?: 'pass_while_unverified' | 'hold_until_verified',
+): AnomalyResults {
   const defects = goodOnly ? 0 : 8;
   const missed = goodOnly ? 0 : 1;
   const independent = {
@@ -85,7 +101,7 @@ export function fakeAnomalyResults(goodOnly: boolean, missRateTarget: number): A
     missedDefects: missed,
     processingFailures: 0,
   };
-  const evidence = fakeAnomalyEvidence(goodOnly, missRateTarget);
+  const evidence = fakeAnomalyEvidence(goodOnly, missRateTarget, mode);
   const photos: AnomalyPhoto[] = [
     ...Array.from({ length: defects }, (_, i) => photo(i, true, i === 0 ? 0.41 : 0.7 + i * 0.03)),
     ...Array.from({ length: 12 }, (_, i) =>

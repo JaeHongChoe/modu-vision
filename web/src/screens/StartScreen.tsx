@@ -1,5 +1,11 @@
+import { InspectionHistoryWarning } from './inspection/InspectionHistoryWarning';
+import { calibration } from '../messages.calibration';
+import { operatePath } from './operation/paths';
 import { accounts } from '../messages';
-import { usePersonName } from './TeamSession';
+import { permission, roles } from '../messages.access';
+import { useAccount, usePersonName } from './TeamSession';
+import { showsCreateBlock } from '../domain/teamStart';
+import { limitedHome as LH } from '../messages.team';
 import { TodayQueue, useQueueRows } from './access/TodayQueue';
 import { ProjectHeldNote, evidencePath } from './result/PassEvidence';
 import { evidence as E } from '../messages.evidence';
@@ -22,7 +28,7 @@ import {
   type ReviewEntry,
   type TaskKind,
 } from '../api';
-import { Button } from '../components/Button';
+import { Button, LinkButton } from '../components/Button';
 import { FormError } from '../components/FormError';
 import { Card } from '../components/Card';
 import { MenuButton } from '../components/MenuButton';
@@ -33,26 +39,59 @@ import { usePageTitle } from '../usePageTitle';
 import { CheckIcon } from '../components/icons';
 import { TaskIcon } from '../components/TaskIcon';
 import { Pill } from '../components/Tag';
-import { common, server as server_, start as M } from '../messages';
+import { Fold } from '../components/Fold';
+import { failureReason } from '../domain/trainingFailure';
+import { canTrain, nextStep, orderTrainingAlerts } from '../domain/resumeStep';
+import { common, start as M } from '../messages';
+import { operation as O } from '../messages.operation';
 import { home as H } from '../messages.home';
 import { TASKS, defaultProjectName } from '../domain/tasks';
-import { formatDateTime } from '../domain/format';
+import { matchingProjects, resumeRows } from '../domain/resumeRows';
+import { formatDateTime, formatShortId } from '../domain/format';
+import { trainingState as TS } from '../messages.trainingState';
+import {
+  DeviceProblemNote,
+  FailureReason,
+  LocationNotice,
+  runTime,
+  unfinished,
+} from '../components/TrainingNotices';
 import { reviewEntryState } from './inspection/useReviewEntry';
+import { passLineProjects } from '../domain/nextStep';
+import { PretrainedCreateWarning } from '../components/PretrainedPath';
 
 /** 첫 줄 세 카드. 분류 카드는 양품/불량과 종류 분류를 함께 맡는다(분류 방식은 카드를 고른 뒤 정한다). */
 const MAIN: TaskKind[] = ['goodbad', 'location', 'segmentation'];
-/** "다른 검사 유형" 접힘 안의 실험용 유형 (docs/STATUS.md의 실험용) */
+/** "실험용 검사 유형" 접힘 안의 실험용 유형 (docs/STATUS.md의 실험용) */
 const MORE: TaskKind[] = ['reading', 'enhancement', 'anomaly'];
 const RECENT_SHOWN = 5;
+
+function focusCreateHeading(heading: HTMLElement | null) {
+  heading?.focus({ preventScroll: true });
+  heading?.scrollIntoView({ block: 'start' });
+}
 
 /** 첫 화면(오늘): 남은 재검 → 이어하기 → 새 검사 */
 export function StartScreen() {
   usePageTitle(H.title);
   const projects = useProjects();
-  const access = useApi().projectAccess;
+  const { projectAccess: access, site } = useApi();
+  const hasSummary = Boolean(site?.getHome);
   const queue = useHome(projects.data);
   const reviewQueue = useQueueRows(access ? (projects.data ?? []) : []);
   const hasProjects = (projects.data?.length ?? 0) > 0;
+  const account = useAccount();
+  const teamSettings = Boolean(useCapabilities().teamSettings);
+  const canCreate = showsCreateBlock(projects.data ?? [], account, teamSettings);
+  const pending = queue.loading || reviewQueue.pending;
+  // 처음 받은 목록이 자리 잡기 전에 카드를 보이면 누르려던 위치에 다른 작업이 들어온다.
+  // 그 사이에 새 검사를 요청하면 바로 제목 아래에 연다. 이후 목록이 바뀌어도 작성 중인 양식은 옮기지 않는다.
+  const [createAt, setCreateAt] = useState<'top' | 'end' | null>(null);
+  if (createAt === null && projects.isSuccess && (!hasProjects || !pending)) {
+    setCreateAt('end');
+  }
+  // 담당자: 관리하는 프로젝트마다 자동 합격 상태 한 줄 (요약의 보류 여부가 있는 프로젝트만, 알림이 없어도)
+  const passRows = passLineProjects(projects.data ?? [], queue.held);
   // 위 확인 목록에 이미 나온 프로젝트는 이어하기에서 접어 둔다 (모두 보기를 누르면 보인다).
   const listed = new Set([
     ...reviewQueue.rows.map((r) => r.project.id),
@@ -62,21 +101,105 @@ export function StartScreen() {
   return (
     <section className="screen home" aria-labelledby="h1">
       <div>
-        <PageHeading id="h1">{H.title}</PageHeading>
-        {!hasProjects && !projects.isPending && <p className="lead">{H.leadFirst}</p>}
+        <div className="row between">
+          <PageHeading id="h1">{H.title}</PageHeading>
+          <div className="row">
+            {(projects.data?.length ?? 0) > RECENT_SHOWN && (
+              <Button
+                size="sm"
+                disabled={pending}
+                onClick={() => {
+                  const input = document.getElementById('home-project-search');
+                  input?.scrollIntoView({ block: 'start' });
+                  input?.focus({ preventScroll: true });
+                }}
+              >
+                {H.resume.find}
+              </Button>
+            )}
+            {hasProjects && canCreate && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  if (createAt === null) setCreateAt('top');
+                  else focusCreateHeading(document.getElementById('home-create'));
+                }}
+              >
+                {H.create.jump}
+              </Button>
+            )}
+          </div>
+        </div>
+        {!hasProjects && projects.isSuccess && canCreate && <p className="lead">{H.leadFirst}</p>}
       </div>
+      {canCreate && createAt === 'top' && <CreateBlock first={false} focusOnMount />}
+      {projects.isError && (
+        <div className="row small" role="alert">
+          <span className="form-error">{projects.data ? H.resume.stale : H.resume.failed}</span>
+          <LinkButton disabled={projects.isFetching} onClick={() => void projects.refetch()}>
+            {H.resume.retry}
+          </LinkButton>
+        </div>
+      )}
+      {queue.failed && (
+        <div className="row small" role="alert">
+          <span className="form-error">{hasSummary ? H.summaryFailed : H.review.failed}</span>
+          <LinkButton onClick={queue.retry}>{H.retrySummary}</LinkButton>
+        </div>
+      )}
+      {projects.data?.map((project) =>
+        project.unlinkedInspections ? (
+          <InspectionHistoryWarning key={project.id} project={project} />
+        ) : null,
+      )}
       <FieldNoticeLine notices={queue.notices} projects={projects.data ?? []} />
-      {access ? (
-        <TodayQueue queue={reviewQueue} {...(queue.summarized ? { held: queue.held } : {})} />
-      ) : queue.entries.length > 0 ? (
-        <ReviewBlock
+      {queue.rejectStops.map(({ projectId, name }) => (
+        <p className="held-note" key={projectId} role="status">
+          <Pill tone="warn">{calibration.noticeTitle}</Pill>
+          <strong className="note-line">{name}</strong>
+          {calibration.short}
+          <Link to={operatePath(projectId)}>{calibration.statusLink}</Link>
+        </p>
+      ))}
+      {queue.trainingDevice && <DeviceProblemNote device={queue.trainingDevice} />}
+      {queue.storageWarning && (
+        <div className="form-error" role="alert">
+          {queue.storageWarning.message}
+        </div>
+      )}
+      <TrainingAlerts
+        projects={projects.data ?? []}
+        primary={
+          !pending &&
+          passRows.length === 0 &&
+          reviewQueue.rows.length === 0 &&
+          queue.entries.length === 0
+        }
+      />
+      {passRows.length > 0 && (
+        <PassLines
+          rows={passRows}
+          held={queue.held}
+          authority={queue.passAuthority}
+          reasons={queue.passReasons}
           entries={queue.entries}
-          failed={queue.failed}
+        />
+      )}
+      {access ? (
+        <TodayQueue
+          queue={reviewQueue}
           {...(queue.summarized ? { held: queue.held } : {})}
+          primary={passRows.length === 0}
         />
       ) : (
-        queue.failed && <p className="small form-error">{H.review.failed}</p>
+        queue.entries.length > 0 && (
+          <ReviewBlock
+            entries={queue.entries}
+            {...(queue.summarized ? { held: queue.held } : {})}
+          />
+        )
       )}
+      <TrainingAlerts projects={projects.data ?? []} readOnly />
       {projects.isPending && (
         <p className="muted small" role="status">
           {common.loading}
@@ -85,14 +208,101 @@ export function StartScreen() {
       {hasProjects && (
         <ResumeBlock
           projects={projects.data ?? []}
+          pending={pending}
           next={queue.next}
           held={queue.held}
+          passAuthority={queue.passAuthority}
+          passReasons={queue.passReasons}
           listed={listed}
+          passShown={new Set(passRows.map((p) => p.id))}
         />
       )}
-      {projects.isError && <p className="form-error">{H.resume.failed}</p>}
       {/* 목록을 받은 뒤에 그린다. 먼저 그리면 이어하기가 들어오며 카드가 아래로 밀린다. */}
-      {!projects.isPending && <CreateBlock first={!hasProjects} />}
+      {projects.data &&
+        (canCreate ? (
+          createAt === 'end' && <CreateBlock first={!hasProjects} />
+        ) : (
+          <p className="small muted home-no-create">{LH.noCreate}</p>
+        ))}
+    </section>
+  );
+}
+
+/* ---------- 실패·중지한 학습 ---------- */
+/**
+ * 마지막 학습이 실패했거나 중지된 프로젝트. 이어하기 줄의 "모델 완성"이 새 실패를 가리지 않도록 위에 따로 적는다.
+ * 실패를 먼저, 그다음 중지를 보인다. 다시 학습은 학습 화면에서 한다 (속도와 설정을 그 화면이 정한다).
+ */
+function TrainingAlerts({
+  projects,
+  readOnly = false,
+  primary = false,
+}: {
+  projects: ProjectSummary[];
+  readOnly?: boolean;
+  primary?: boolean;
+}) {
+  const navigate = useNavigate();
+  const {
+    ordered,
+    rest,
+    failed: otherFailures,
+    stopped,
+  } = orderTrainingAlerts(
+    projects.filter((p) => unfinished(p.lastTraining) && canTrain(p) !== readOnly),
+  );
+  if (!ordered.length) return null;
+  const list = (rows: ProjectSummary[], highlight = false) => (
+    <ul className="training-rows">
+      {rows.map((p) => {
+        const run = p.lastTraining as NonNullable<ProjectSummary['lastTraining']>;
+        const at = runTime(run) ?? '';
+        const failed = run.state === 'failed';
+        return (
+          <li key={p.id} className={failed ? 'warn training-note' : 'warn info training-note'}>
+            <b>
+              {p.name} · {failed ? TS.home.failedRow(at) : TS.home.stoppedRow(at)}
+            </b>
+            {readOnly ? (
+              <>
+                {failed && <p>{failureReason(run.failure)}</p>}
+                <p>{TS.home.readOnlyLead}</p>
+              </>
+            ) : failed ? (
+              <FailureReason failure={run.failure} />
+            ) : (
+              <p>{TS.stoppedLead}</p>
+            )}
+            <p className="small">
+              {p.activeModelId || p.latestModelId || p.resumeAt === 'result'
+                ? TS.earlierModel(Boolean(p.activeModelId))
+                : TS.noModel}
+            </p>
+            {!readOnly && (
+              <div className="acts">
+                <Button
+                  size="sm"
+                  variant={highlight ? 'primary' : 'default'}
+                  aria-label={TS.home.openAria(p.name)}
+                  onClick={() => navigate(`/p/${p.id}/train`)}
+                >
+                  {TS.home.open}
+                </Button>
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+  if (readOnly) return <Fold summary={TS.home.readOnly(ordered.length)}>{list(ordered)}</Fold>;
+  return (
+    <section className="home-block" aria-labelledby="home-training">
+      <div className="home-head">
+        <h2 id="home-training">{TS.home.title}</h2>
+      </div>
+      {list(ordered.slice(0, 1), primary)}
+      {rest.length > 0 && <Fold summary={TS.home.more(otherFailures, stopped)}>{list(rest)}</Fold>}
     </section>
   );
 }
@@ -125,7 +335,12 @@ function FieldNoticeLine({
   const shown = notices
     .filter((n) => n.manager && names.has(n.projectId))
     .filter((n) => !dismissed.includes(n.projectId + '|' + n.notice.key))
-    .sort((a, b) => (b.notice.time ?? '').localeCompare(a.notice.time ?? ''))[0];
+    // 표본 확인 기한 초과는 시각이 없어도 가장 먼저 보인다 (지금 할 일이 있는 알림)
+    .sort(
+      (a, b) =>
+        Number(b.notice.kind === 'overdueAudit') - Number(a.notice.kind === 'overdueAudit') ||
+        (b.notice.time ?? '').localeCompare(a.notice.time ?? ''),
+    )[0];
   if (!shown) return null;
   const name = names.get(shown.projectId) ?? '';
   const n: FieldNotice = shown.notice;
@@ -156,7 +371,7 @@ function FieldNoticeLine({
             {' · '}
             <Link
               className="link"
-              to={`/p/${shown.projectId}/result/inspect/${n.photo.runId}`}
+              to={`/p/${shown.projectId}/operate/inspect/${n.photo.runId}`}
               state={{ review: true, photoId: n.photo.photoId }}
             >
               {E.notice.photo}
@@ -180,13 +395,87 @@ function FieldNoticeLine({
 }
 
 /* ---------- 재검 대기 ---------- */
+/**
+ * 담당자 첫 화면 맨 위: 관리하는 프로젝트마다 자동 합격 상태 하나와 다음 행동 하나(재검이 남았으면 재검, 아니면 결과).
+ * 알림이 없어도 요약의 보류 여부로 만든다. 이름표 확인은 아래 목록이다. 권하는 단추(주 단추)는 첫 줄 하나다.
+ */
+function PassLines({
+  rows,
+  held,
+  authority,
+  reasons,
+  entries,
+}: {
+  rows: ProjectSummary[];
+  held: ReadonlyMap<string, boolean>;
+  /** 열린 방식 (현장 검증, 담당자 조기 허용, 불량 검증 없이 허용). 이전 서버는 없다 */
+  authority: HomeState['passAuthority'];
+  reasons: HomeState['passReasons'];
+  entries: ReviewEntry[];
+}) {
+  const navigate = useNavigate();
+  const review = new Map(entries.map((e) => [e.project.id, e]));
+  return (
+    <section className="home-block" aria-labelledby="home-pass">
+      <div className="home-head">
+        <h2 id="home-pass">{H.pass.title}</h2>
+      </div>
+      <ul className="review-queue">
+        {rows.map((p, index) => {
+          const isHeld = held.get(p.id) === true;
+          const entry = review.get(p.id);
+          return (
+            <li key={p.id} className={`card review-item pass-line${isHeld ? '' : ' is-open'}`}>
+              <span className={isHeld ? 'pass-flag held' : 'pass-flag'}>
+                {isHeld ? E.flag.held : E.flag[authority.get(p.id) ?? 'open']}
+              </span>
+              <span className="meta">
+                <span className="nm">{p.name}</span>
+                <span className="st">
+                  {TASKS[p.task].title}
+                  {entry ? ` · ${H.review.count(entry.total)}` : ''}
+                  {entry &&
+                    entry.runCount !== null &&
+                    entry.runCount < entry.total &&
+                    ` · ${H.review.latestRun(formatShortId(entry.runId), entry.runCount, entry.trialCount === entry.total)}`}
+                  {!!entry?.trialCount && ` · ${O.trial.count(entry.trialCount)}`}
+                  {reasons.has(p.id) && ` · ${reasons.get(p.id)}`}
+                </span>
+              </span>
+              {entry ? (
+                <Button
+                  variant={index === 0 ? 'primary' : 'default'}
+                  aria-label={H.review.openAria(p.name, entry.total)}
+                  onClick={() =>
+                    navigate(`/p/${p.id}/operate/inspect/${entry.runId}`, {
+                      state: reviewEntryState,
+                    })
+                  }
+                >
+                  {H.review.open}
+                </Button>
+              ) : (
+                <Button
+                  variant={index === 0 ? 'primary' : 'default'}
+                  aria-label={H.pass.resultAria(p.name)}
+                  onClick={() => navigate(evidencePath(p.id))}
+                >
+                  {H.pass.result}
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 function ReviewBlock({
   entries,
-  failed,
   held,
 }: {
   entries: ReviewEntry[];
-  failed: boolean;
   held?: ReadonlyMap<string, boolean>;
 }) {
   const navigate = useNavigate();
@@ -206,7 +495,12 @@ function ReviewBlock({
                 <span className="nm">{e.project.name}</span>
                 <span className="st">
                   {TASKS[e.project.task].title} · {runLabel}
-                  {e.runs !== null && e.runs > 1 ? ` · ${H.review.otherRuns(e.runs - 1)}` : ''}
+                  {!!e.trialCount && ` · ${O.trial.count(e.trialCount)}`}
+                  {e.runCount !== null && e.runCount < e.total
+                    ? ` · ${H.review.openingRun(formatShortId(e.runId), e.runCount)}`
+                    : e.runs !== null && e.runs > 1
+                      ? ` · ${H.review.otherRuns(e.runs - 1)}`
+                      : ''}
                 </span>
                 <ProjectHeldNote
                   projectId={e.project.id}
@@ -218,7 +512,7 @@ function ReviewBlock({
                 variant="primary"
                 aria-label={H.review.openAria(e.project.name, e.total)}
                 onClick={() =>
-                  navigate(`/p/${e.project.id}/result/inspect/${e.runId}`, {
+                  navigate(`/p/${e.project.id}/operate/inspect/${e.runId}`, {
                     state: reviewEntryState,
                   })
                 }
@@ -229,7 +523,6 @@ function ReviewBlock({
           );
         })}
       </ul>
-      {failed && <p className="small form-error">{H.review.failed}</p>}
     </section>
   );
 }
@@ -237,46 +530,27 @@ function ReviewBlock({
 /* ---------- 이어하기 ---------- */
 type Next = HomeState['next'];
 
-/** 프로젝트가 어디까지 왔는지에 따른 다음 할 일과 여는 곳. 서버 요약이 있으면 그것을 따른다. */
-function nextStep(p: ProjectSummary, next: Next): { text: string; path: string } {
-  const base = `/p/${p.id}`;
-  const server = next.get(p.id);
-  if (p.badge.text === server_.status.trainingBadge)
-    return { text: H.resume.next.training, path: `${base}/train` };
-  switch (server?.action) {
-    case 'add_photos':
-      return { text: H.resume.action.add_photos, path: `${base}/data` };
-    case 'label_photos':
-      return { text: H.resume.action.label_photos, path: `${base}/data` };
-    case 'train_model':
-      return { text: H.resume.action.train_model, path: `${base}/train` };
-    case 'start_inspection':
-      return { text: H.resume.action.start_inspection, path: `${base}/result` };
-    case 'open_inspection':
-    case 'review_inspection':
-      return {
-        text: H.resume.action[server.action],
-        path: server.latestRunId
-          ? `${base}/result/inspect/${server.latestRunId}`
-          : `${base}/result/inspect`,
-      };
-    default:
-      return { text: H.resume.next[p.resumeAt], path: `${base}/${p.resumeAt}` };
-  }
-}
-
 function ResumeBlock({
   projects: everything,
+  pending,
   next,
   held,
+  passAuthority,
+  passReasons,
   listed,
+  passShown,
 }: {
   projects: ProjectSummary[];
+  pending: boolean;
   next: Next;
   /** 프로젝트 요약의 자동 합격 보류 여부 (근거가 있는 프로젝트만) */
   held: ReadonlyMap<string, boolean>;
+  passAuthority: HomeState['passAuthority'];
+  passReasons: HomeState['passReasons'];
   /** 위 확인 목록에 이미 나온 프로젝트 (모두 보기 전에는 빼 둔다) */
   listed: ReadonlySet<string>;
+  /** 자동 합격 줄에 이미 나온 프로젝트: 이어하기 줄에서 자동 합격 상태를 되풀이하지 않는다 */
+  passShown: ReadonlySet<string>;
 }) {
   const person = usePersonName();
   const navigate = useNavigate();
@@ -285,15 +559,66 @@ function ResumeBlock({
   const remove = useDeleteProject();
   const toast = useToast();
   const [all, setAll] = useState(false);
+  const [query, setQuery] = useState('');
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
-  const rest = everything.filter((p) => !listed.has(p.id));
-  const shown = all ? everything : rest.slice(0, RECENT_SHOWN);
+  // 확인 창을 연 뒤 담당자나 프로젝트 이름이 바뀔 수 있다. 권한을 되찾아도 이전 요청은 되살리지 않는다.
+  if (renaming && !everything.some((p) => p.id === renaming.id && canTrain(p))) setRenaming(null);
+  if (
+    deleting &&
+    !everything.some(
+      (p) =>
+        p.id === deleting.id &&
+        p.name === deleting.name &&
+        (!p.access || p.access.actions.includes('manage')),
+    )
+  )
+    setDeleting(null);
+  // 요약과 확인 목록이 오면 첫 다섯 프로젝트와 다음 작업이 함께 바뀐다.
+  // 도착 순서에 따라 같은 단추가 다른 곳을 열지 않게 첫 조회가 끝난 뒤 목록을 보여 준다.
+  if (pending && !all && !renaming && !deleting)
+    return (
+      <section className="home-block" aria-labelledby="home-resume" aria-busy="true">
+        <div className="home-head">
+          <h2 id="home-resume">{H.resume.title}</h2>
+        </div>
+        <p className="muted small" role="status">
+          {H.resume.loading}
+        </p>
+      </section>
+    );
+  const searching = query.trim() !== '';
+  const shown = searching
+    ? matchingProjects(everything, query)
+    : resumeRows(everything, listed, all, RECENT_SHOWN);
 
   return (
-    <section className="home-block" aria-labelledby="home-resume">
-      <div className="home-head">
+    <section className="home-block" aria-labelledby="home-resume" aria-busy={pending}>
+      <div className="home-head row between">
         <h2 id="home-resume">{H.resume.title}</h2>
+        {(everything.length > RECENT_SHOWN || query !== '') && (
+          <div className="row home-find">
+            {searching && shown.length > 0 && (
+              <span className="small muted" role="status">
+                {H.resume.matches(shown.length, everything.length)}
+              </span>
+            )}
+            <label className="small" htmlFor="home-project-search">
+              {H.resume.projectName}
+            </label>
+            <input
+              className="input"
+              type="search"
+              id="home-project-search"
+              value={query}
+              placeholder={H.resume.keyword}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && !event.nativeEvent.isComposing) setQuery('');
+              }}
+            />
+          </div>
+        )}
       </div>
       <Card>
         <ul className="recent">
@@ -349,6 +674,12 @@ function ResumeBlock({
                     <span className="meta">
                       <span className="nm">
                         {r.name}
+                        {next.get(r.id)?.trial && (
+                          <>
+                            {' '}
+                            <Pill tone="warn">{O.trial.tag}</Pill>
+                          </>
+                        )}
                         {r.sample && (
                           <>
                             {' '}
@@ -360,10 +691,13 @@ function ResumeBlock({
                         {TASKS[r.task].title} · {r.statusText}
                         {r.createdBy && ' · ' + accounts.creator(person(r.createdBy))}
                         {r.latestTrainingBy && ' · ' + accounts.trainer(person(r.latestTrainingBy))}
-                        {held.has(r.id) && (
+                        {held.has(r.id) && (searching || !passShown.has(r.id)) && (
                           <span className={held.get(r.id) ? 'pass-flag held' : 'pass-flag'}>
                             {' · '}
-                            {held.get(r.id) ? E.flag.held : E.flag.open}
+                            {held.get(r.id)
+                              ? E.flag.held
+                              : E.flag[passAuthority.get(r.id) ?? 'open']}
+                            {passReasons.has(r.id) && ` · ${passReasons.get(r.id)}`}
                           </span>
                         )}
                       </span>
@@ -407,10 +741,14 @@ function ResumeBlock({
             </li>
           ))}
         </ul>
-        {shown.length === 0 && <p className="muted small recent-empty">{H.resume.allListed}</p>}
-        {(everything.length > shown.length || all) && everything.length > 0 && (
+        {shown.length === 0 && (
+          <p className="muted small recent-empty" role="status">
+            {searching ? H.resume.noMatch : H.resume.allListed}
+          </p>
+        )}
+        {!searching && (everything.length > shown.length || all) && everything.length > 0 && (
           <div className="recent-foot">
-            <Button size="sm" variant="ghost" onClick={() => setAll((v) => !v)}>
+            <Button size="sm" variant="ghost" aria-expanded={all} onClick={() => setAll((v) => !v)}>
               {all ? H.resume.showFewer : H.resume.showAll(everything.length)}
             </Button>
           </div>
@@ -439,10 +777,18 @@ function ResumeBlock({
 }
 
 /* ---------- 새 검사 ---------- */
-function CreateBlock({ first }: { first: boolean }) {
+// 선택이 바뀌어 양식이 새로 붙을 때만 움직인다. 키보드 초점은 검사 유형에 둔다.
+function revealProjectForm(node: HTMLDivElement | null) {
+  node?.scrollIntoView({ block: 'nearest' });
+}
+
+function CreateBlock({ first, focusOnMount }: { first: boolean; focusOnMount?: boolean }) {
   const navigate = useNavigate();
   const caps = useCapabilities();
   const hasSite = Boolean(useApi().site);
+  const [teamDefaultRole, setTeamDefaultRole] = useState<
+    'team' | 'labeller' | 'inspector' | 'viewer'
+  >('viewer');
   const sample = useSampleInfo();
   const create = useCreateProject();
   const createSample = useCreateSampleProject();
@@ -451,7 +797,7 @@ function CreateBlock({ first }: { first: boolean }) {
   const [name, setName] = useState('');
   const [moreOpen, setMoreOpen] = useState(false);
 
-  // 서버가 실행할 수 없는 유형은 아예 보이지 않는다.
+  const unavailable = sample.data?.unavailableTasks;
   const runnable = (k: TaskKind) =>
     k === 'location'
       ? caps.locationTask
@@ -467,9 +813,13 @@ function CreateBlock({ first }: { first: boolean }) {
   const task: TaskKind | null = card === 'goodbad' ? classify : card;
 
   const onCreate = () => {
-    if (!task) return;
+    if (!task || unavailable?.[task]) return;
     create.mutate(
-      { task, name: name.trim() || defaultProjectName(task, new Date()) },
+      {
+        task,
+        name: name.trim() || defaultProjectName(task, new Date()),
+        teamDefaultRole: caps.teamSettings ? teamDefaultRole : undefined,
+      },
       { onSuccess: (p) => navigate(`/p/${p.id}/data`) },
     );
   };
@@ -477,6 +827,7 @@ function CreateBlock({ first }: { first: boolean }) {
   // 고른 카드 바로 뒤에 붙는 이름 칸과 시작. 카드 격자가 dense로 채워 넓은 화면에서는 카드 줄 아래에 온다.
   const attached = task && (
     <div
+      ref={revealProjectForm}
       className="task-attached"
       role="group"
       aria-label={H.create.attachedTitle(TASKS[task].title)}
@@ -512,6 +863,23 @@ function CreateBlock({ first }: { first: boolean }) {
             aria-describedby="pname-hint"
           />
         </div>
+        {caps.teamSettings && (
+          <label className="field team-role-field">
+            <span>{permission.defaultRole}</span>
+            <select
+              className="select fit"
+              value={teamDefaultRole}
+              onChange={(e) => setTeamDefaultRole(e.target.value as typeof teamDefaultRole)}
+            >
+              {/* 프로젝트 설정의 기본 역할 목록과 같은 순서 */}
+              {(['team', 'labeller', 'inspector', 'viewer'] as const).map((role) => (
+                <option key={role} value={role}>
+                  {roles[role].name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <Button type="submit" variant="primary" disabled={create.isPending}>
           {create.isPending ? M.creating : M.create}
         </Button>
@@ -524,6 +892,10 @@ function CreateBlock({ first }: { first: boolean }) {
           {create.error instanceof ApiError ? create.error.message : M.createFailed}
         </p>
       )}
+      {(task === 'location' || task === 'segmentation') && (
+        <PretrainedCreateWarning task={task === 'location' ? 'detection' : 'segmentation'} />
+      )}
+      {task === 'location' && <LocationNotice />}
     </div>
   );
 
@@ -535,7 +907,11 @@ function CreateBlock({ first }: { first: boolean }) {
             type="radio"
             name="task"
             value={k}
-            checked={card === k}
+            disabled={
+              Boolean(unavailable?.[k]) ||
+              (hasSite && !sample.data && (k === 'reading' || k === 'enhancement'))
+            }
+            checked={card === k && !unavailable?.[k]}
             onChange={() => setCard(k)}
           />
           <span className="check" aria-hidden="true">
@@ -552,9 +928,20 @@ function CreateBlock({ first }: { first: boolean }) {
             )}
           </span>
           <span className="d">{H.cards[k]}</span>
-          <span className="ex">{H.examples[k] ?? TASKS[k].example}</span>
+          <span className="ex">{unavailable?.[k] ?? H.examples[k] ?? TASKS[k].example}</span>
+          {(k === 'location' || k === 'segmentation') && !unavailable?.[k] && (
+            <span className="ex limit">
+              {TS.location.operating}
+              {k === 'location' && (
+                <>
+                  <br />
+                  {TS.location.card}
+                </>
+              )}
+            </span>
+          )}
         </label>
-        {card === k && attached}
+        {card === k && !unavailable?.[k] && attached}
       </Fragment>
     ));
 
@@ -562,7 +949,9 @@ function CreateBlock({ first }: { first: boolean }) {
     <section className="home-block" aria-labelledby="home-create">
       {!first && (
         <div className="home-head">
-          <h2 id="home-create">{H.create.title}</h2>
+          <h2 id="home-create" ref={focusOnMount ? focusCreateHeading : undefined} tabIndex={-1}>
+            {H.create.title}
+          </h2>
           <p className="muted small">{H.create.lead}</p>
         </div>
       )}
@@ -571,7 +960,16 @@ function CreateBlock({ first }: { first: boolean }) {
           {H.create.title}
         </h2>
       )}
-      {/* 서버가 샘플을 알릴 때만 (묶음 사진과 학습 환경이 있는 서버). 사용자마다 하나이고 다시 누르면 같은 프로젝트를 연다. */}
+      {/* 응답이 늦어져도 사용자가 누르려던 카드나 접힘이 밀려나지 않게 한 줄을 유지한다. */}
+      {!sample.data?.available && (
+        <div className="sample-line small muted">
+          {sample.isPending ? (
+            <span role="status">{H.sampleChecking}</span>
+          ) : (
+            <Link to="/help/quick-start">{H.preparePhotos}</Link>
+          )}
+        </div>
+      )}
       {sample.data?.available && (
         <div className="sample-line">
           <p className="small muted">{H.sample(sample.data.photoCount || '…')}</p>
@@ -614,7 +1012,12 @@ function CreateBlock({ first }: { first: boolean }) {
               if (!open && card !== null && more.includes(card)) setCard(null);
             }}
           >
-            <summary>{H.create.more}</summary>
+            <summary>
+              {H.create.more}{' '}
+              <span className="more-kinds">
+                {H.create.moreKinds(more.map((k) => TASKS[k].title))}
+              </span>
+            </summary>
             <p className="small muted">{H.create.moreNote}</p>
             <fieldset className="taskcards">
               <legend className="sr">{H.create.more}</legend>

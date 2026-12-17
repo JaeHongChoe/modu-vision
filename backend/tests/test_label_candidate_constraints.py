@@ -34,7 +34,7 @@ def test_grounding_phrases_are_the_models_dot_separated_english_queries():
     assert grounding_phrases('Scratch, dent\nDark  Square.; scratch') == [
         {'text': 'Scratch', 'query': 'scratch'}, {'text': 'dent', 'query': 'dent'}, {'text': 'Dark Square', 'query': 'dark square'}]
     assert grounding_phrases('긁힘 / 찍힘, 흠집') == [{'text': '긁힘', 'query': 'scratch'}, {'text': '찍힘', 'query': 'dent'}]
-    with pytest.raises(ValueError, match="'작은 긁힘'을\\(를\\) 영어로 적으세요"):
+    with pytest.raises(ValueError, match="'작은 긁힘'을 영어로 적으세요"):
         grounding_phrases('scratch, 작은 긁힘')
     with pytest.raises(ValueError, match='nonempty'):
         grounding_phrases(' , . ')

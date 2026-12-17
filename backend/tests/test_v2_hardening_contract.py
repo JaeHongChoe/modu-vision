@@ -29,6 +29,8 @@ def test_v2_browser_route_table_rejects_missing_csrf(team):
     ("PUT", "/retention", {"keepRecentModels": 2}),
     ("GET", "/artifact-audit", None),
     ("DELETE", "/models/x", None),
+    ("POST", "/photos/reindex-preview", None),
+    ("POST", "/photos/reindex", None),
     ("POST", "/inspections/x/archive", None),
     ("DELETE", "/inspections/x", None),
 ])
@@ -64,6 +66,17 @@ def test_server_queue_uses_claim_order_and_reports_other_projects(team, monkeypa
         raise AssertionError("queue pages must avoid reading every job")
     monkeypatch.setattr(type(book), "active", unbounded)
     assert client.get("/api/v2/server/queue?limit=1&offset=1").json()["items"] == jobs[1:]
+    first = client.get("/api/v2/server/queue?limit=1").json()
+    assert first["orderRevision"] == response.json()["orderRevision"]
+    assert re.fullmatch("[0-9a-f]{64}", first["orderRevision"])
+    # A higher priority submission between reads shifts the old first job onto page two.
+    row = book.submit(dict(workspace_id="local", project_id=pid, actor_id="test", mode="local"),
+                      str(directory), "training", {}, job_id="queue-new")
+    book.enqueue(row.id, row.revision, priority=100)
+    second = client.get("/api/v2/server/queue?limit=1&offset=1").json()
+    assert second["items"][0]["id"] == first["items"][0]["id"]
+    assert second["orderRevision"] != first["orderRevision"]
+    assert client.get("/api/v2/server/queue?limit=1").json()["orderRevision"] == second["orderRevision"]
     login(client, "member")
     assert client.get("/api/v2/server/queue").status_code == 403
 

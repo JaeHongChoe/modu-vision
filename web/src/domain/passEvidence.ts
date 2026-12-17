@@ -10,17 +10,42 @@ import type { CaptureRow, FieldCounts, PassEvidence } from '../api/passEvidence'
  */
 export type EvidenceState = 'open' | 'held' | 'released' | 'goodOnly' | 'unverified';
 
+/** 영역이나 합격선이 달라져도 이전 중지 기록을 먼저 확인한다. */
+export function isModelStop(reason?: string | null): boolean {
+  return (
+    reason === 'confirmed_pass_miss' ||
+    reason === 'unmeasured_pass_miss' ||
+    reason === 'overdue_audit'
+  );
+}
+
 export function evidenceState(e: PassEvidence): EvidenceState {
+  if (isModelStop(e.reason)) return 'held';
   // 현장 근거를 계산하지 않은 모델(이전 서버·현장 설정 전): 양품만으로 정한 모델은 늘 "불량 검증 없음"
   if (e.onlyGood && typeof e.verified !== 'boolean') return 'goodOnly';
   if (!e.reason) return e.onlyGood && e.verified !== true ? 'unverified' : 'open';
   return e.override ? 'released' : 'held';
 }
 
+/** 지정 전에 허용한 단일 사진 예외는 폴더 검사에 적용되지 않으며 지정하면서 해제된다. */
+export function folderPassHeld(
+  e: PassEvidence | null | undefined,
+  activeModelId: string | null | undefined,
+): boolean {
+  if (!e) return false;
+  const state = evidenceState(e);
+  return (
+    state === 'held' || (state === 'released' && (!activeModelId || activeModelId !== e.modelId))
+  );
+}
+
+/** 목표와 비교해 보수적으로 읽도록 놓침 상한을 백분율 소수 첫째 자리에서 올린다. */
+export const upperPercent = (v: number) => Math.ceil(v * 1000 - 1e-9) / 10;
+
 /** 0~1 비율을 백분율 글자로. 상한은 보수적으로 올림(소수 첫째 자리), 목표·구간은 그대로. */
 export function percentText(v: number, mode: 'up' | 'plain' = 'plain'): string {
   const p = v * 100;
-  const shown = mode === 'up' ? Math.ceil(p * 10 - 1e-9) / 10 : Math.round(p * 10) / 10;
+  const shown = mode === 'up' ? upperPercent(v) : Math.round(p * 10) / 10;
   const clamped = Math.min(100, Math.max(0, shown));
   return `${Number.isInteger(clamped) ? clamped.toFixed(0) : clamped.toFixed(1)}%`;
 }
@@ -37,28 +62,32 @@ export interface EvidenceFigures {
 }
 
 export function evidenceFigures(e: PassEvidence): EvidenceFigures {
-  const checked =
-    e.defects !== null && e.defects > 0
-      ? {
-          defects: e.defects,
-          missed: e.misses ?? 0,
-          caught: e.defects - (e.misses ?? 0),
-        }
-      : null;
+  const { defects, misses } = e;
+  if (
+    defects === null ||
+    !Number.isSafeInteger(defects) ||
+    defects < 0 ||
+    misses === null ||
+    !Number.isSafeInteger(misses) ||
+    misses < 0 ||
+    misses > defects
+  )
+    return { checked: null, bound: null, needed: null, progress: null };
+  const checked = defects > 0 ? { defects, missed: misses, caught: defects - misses } : null;
   const bound =
-    e.upper95 !== null
+    checked && e.upper95 !== null && e.upper95 > 0 && e.upper95 <= 1
       ? {
           upper: percentText(e.upper95, 'up'),
           target: percentText(e.missRateTarget),
           within: e.upper95 <= e.missRateTarget,
         }
       : null;
-  const needed = e.needed;
-  const have = e.defects ?? 0;
+  const needed =
+    e.needed !== null && Number.isSafeInteger(e.needed) && e.needed >= 0 ? e.needed : null;
   // 양품만으로 정한 이전 서버의 모델은 필요량이 뜻이 없다. 현장 근거 계약이 있으면 양품만 시작도 같은 셈이다.
   const progress =
     needed !== null && needed > 0 && !(e.onlyGood && typeof e.verified !== 'boolean')
-      ? { have, goal: have + needed }
+      ? { have: defects, goal: defects + needed }
       : null;
   return { checked, bound, needed, progress };
 }
@@ -66,7 +95,7 @@ export function evidenceFigures(e: PassEvidence): EvidenceFigures {
 /** 근거 보기 안의 현장 확인 숫자. 서버가 현장 근거를 주지 않으면 null */
 export interface FieldFigures {
   /** 학습 때 검증한 불량 (서버가 따로 주지 않으면 null) */
-  validation: { defects: number; misses: number } | null;
+  validation: NonNullable<PassEvidence['validation']> | null;
   /** 현장에서 사람이 확인한 불량: 막음·놓침, 양품 확인(근거가 아니다) */
   field: { defects: number; caught: number; missed: number; good: number };
   /** 연 뒤 무작위 표본. 표본이 하나도 없으면 null */

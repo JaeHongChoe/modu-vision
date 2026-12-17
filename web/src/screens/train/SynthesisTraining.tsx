@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { CatalogueModel } from '../../api';
+import { isPatchModel, type CatalogueModel } from '../../api';
 import { synthesisProblem, synthesisSpec, type SynthesisMode } from '../../domain/synthesis';
 import { synthetic as M } from '../../messages.synthetic';
 import { SynthesisForm, type FullSynthesis } from '../data/SynthesisForm';
@@ -10,8 +10,20 @@ export interface SynthesisDraft {
   value: FullSynthesis;
 }
 
+// 원본 패치는 불량 종류를 구별하지 않는다. 칠한 불량 없이 분할 입력을 구성할 때에는
+// 서버가 학습 자료에 기록할 불량 이름을 하나 요구한다.
+export function synthesisScope(
+  model: string | undefined,
+  segmentation: boolean,
+  reviewedDefects: boolean,
+) {
+  const patch = isPatchModel(model);
+  return { segmentation, patch, needTarget: segmentation && (!patch || !reviewedDefects) };
+}
+type SynthesisScope = ReturnType<typeof synthesisScope>;
+
 /** 입력을 서버가 받는 advanced.synthesis로 */
-export function synthesisBody(d: SynthesisDraft, segmentation: boolean) {
+export function synthesisBody(d: SynthesisDraft, { segmentation, needTarget }: SynthesisScope) {
   const v = d.value;
   return {
     mode: d.mode,
@@ -28,26 +40,28 @@ export function synthesisBody(d: SynthesisDraft, segmentation: boolean) {
           ...(segmentation ? { pasteFraction: v.pasteFraction } : {}),
         }
       : {}),
-    // 영역 분할(SegNeXt)은 생성한 결함에 붙일 이름표가 필요하다
-    ...(segmentation && v.targetClass ? { targetClass: v.targetClass } : {}),
+    ...(needTarget && v.targetClass ? { targetClass: v.targetClass } : {}),
   };
 }
 
 export function synthesisDraftProblem(
   d: SynthesisDraft | null | undefined,
   model: CatalogueModel,
-  segmentation: boolean,
+  { segmentation, needTarget }: SynthesisScope,
+  defectClasses: string[] | null,
 ): string | null {
   if (!d) return null;
   const spec = synthesisSpec(model.synthesis);
   const p = synthesisProblem({ ...d.value, mode: d.mode }, spec.perGoodMax);
   if (p) return p;
   if (d.mode === 'mixed' && d.value.pasteFraction && !segmentation) return 'pasteFraction';
-  if (segmentation && !d.value.targetClass) return 'targetClass';
+  if (needTarget && (!d.value.targetClass || !defectClasses?.includes(d.value.targetClass)))
+    return 'targetClass';
   return null;
 }
 
 interface Props {
+  scope: SynthesisScope;
   model: CatalogueModel;
   draft: SynthesisDraft | null | undefined;
   onChange: (d: SynthesisDraft | null) => void;
@@ -60,6 +74,7 @@ interface Props {
 
 /** 고급 학습의 결함 생성 구역: 사용 안 함 / 합성 전용 / 혼합, 그리고 실제 불량을 기본으로 평가에만 쓴다는 규칙 */
 export function SynthesisTraining({
+  scope,
   model,
   draft,
   onChange,
@@ -69,27 +84,27 @@ export function SynthesisTraining({
 }: Props) {
   const spec = useMemo(() => synthesisSpec(model.synthesis), [model.synthesis]);
   if (!model.synthesis) return null;
-  const segmentation = defectClasses !== null;
+  const { segmentation, patch, needTarget } = scope;
   const mode: 'off' | SynthesisMode = draft ? draft.mode : 'off';
   const pick = (next: 'off' | SynthesisMode) => {
     if (next === 'off') return onChange(null);
     const value: FullSynthesis = draft?.value ?? {
       ...spec.defaults,
-      targetClass: segmentation ? (defectClasses[0] ?? null) : null,
+      targetClass: needTarget ? (defectClasses?.[0] ?? null) : null,
     };
     onChange({
       mode: next,
       value: { ...value, pasteFraction: next === 'mixed' ? value.pasteFraction : 0 },
     });
   };
-  const problem = showProblem ? synthesisDraftProblem(draft, model, segmentation) : null;
+  const problem = showProblem ? synthesisDraftProblem(draft, model, scope, defectClasses) : null;
   const value = draft?.value;
   return (
     <fieldset className="model-choice synthesis-training" disabled={blockedByWarm}>
       <legend className="flabel">{M.trainTitle}</legend>
       <p className="small">{M.trainLead}</p>
       <p className="small">
-        <b>{M.rule}</b> {M.ruleDetail}
+        <b>{M.rule}</b> {segmentation ? M.ruleDetail : M.ruleDetailNoPaste}
       </p>
       <p className="small muted">{M.limits}</p>
       {blockedByWarm && <p className="small muted">{M.independent}</p>}
@@ -97,7 +112,7 @@ export function SynthesisTraining({
         [
           ['off', M.modeOff, M.modeOffHelp],
           ['syntheticOnly', M.modeOnly, M.modeOnlyHelp],
-          ['mixed', M.modeMixed, M.modeMixedHelp],
+          ['mixed', M.modeMixed, segmentation ? M.modeMixedHelp : M.modeMixedNoPaste],
         ] as const
       ).map(([key, label, help]) => (
         <label key={key} className="radio-line">
@@ -112,6 +127,7 @@ export function SynthesisTraining({
       ))}
       {draft && value && (
         <div className="stack">
+          {patch && <p className="small">{M.patchTraining}</p>}
           <SynthesisForm
             idPrefix="train-synthesis"
             value={value}
@@ -138,7 +154,10 @@ export function SynthesisTraining({
                 })
               }
             />
-            <span className="hint">{M.perGoodHint(spec.perGoodMax)}</span>
+            <span className="hint">
+              {M.perGoodHint(spec.perGoodMax)}{' '}
+              {value.syntheticPerGood > 0 && value.syntheticPerGood < 1 && M.maskMinimum}
+            </span>
           </div>
           {draft.mode === 'mixed' && (
             <>
@@ -190,9 +209,9 @@ export function SynthesisTraining({
               </div>
             </>
           )}
-          {segmentation && (
+          {needTarget && defectClasses && (
             <div className="field">
-              <label htmlFor="synthesis-target">{M.targetClass}</label>
+              <label htmlFor="synthesis-target">{patch ? M.patchTarget : M.targetClass}</label>
               <select
                 id="synthesis-target"
                 className="input"
@@ -209,7 +228,7 @@ export function SynthesisTraining({
                   </option>
                 ))}
               </select>
-              <span className="hint">{M.targetClassHint}</span>
+              <span className="hint">{patch ? M.patchTargetHint : M.targetClassHint}</span>
             </div>
           )}
         </div>

@@ -1,0 +1,982 @@
+"""A whole line on loopback: PLC ladder, camera, inference stub, fault proxy and the real gateway.
+
+Used by the fault matrix, the random fault hour, the latency runs and the soak. Nothing here
+leaves 127.0.0.1. The inference stub takes its verdict from the frame it receives, and each
+frame names the token it was captured for, so a frame sent for the wrong part, a stale
+frame or a result consumed for the wrong part is visible in the records.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import random
+import re
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+INTEGRATIONS = Path(__file__).resolve().parents[1]
+GATEWAY = INTEGRATIONS / "gateway" / "gateway.py"
+SERVER_ROLE = ("modbus-server", "opcua-server", "ethernet-ip-io")
+MODES = ("modbus-server", "modbus-client", "opcua-server", "melsec-3e", "melsec-3e-ascii", "xgt-fenet", "ethernet-ip",
+         "ethernet-ip-io")
+
+
+def free_port(kind=socket.SOCK_STREAM):
+    with socket.socket(socket.AF_INET, kind) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+# --------------------------------------------------------------------------- inference
+
+class InferenceStub:
+    """The line inference endpoint, with the verdict the frame asks for.
+
+    modes: ok, slow (sleep `delay` then answer), unavailable (HTTP 503), refuse (close the
+    listener so connections are refused).
+    """
+
+    FRAME = re.compile(rb"modu-test part=(\d+) token=(\S+) want=(\w+)")
+
+    def __init__(self):
+        self.records = []
+        self.mode = "ok"
+        self.delay = 0.0
+        # Verdict for a frame that is not a test frame (a real camera image): recheck unless set.
+        self.default_want = "garbage"
+        self.lock = threading.Lock()
+        self.port = free_port()
+        self.server = None
+        self.thread = None
+
+    @property
+    def url(self):
+        return f"http://127.0.0.1:{self.port}/api/v2/projects/p/models/operating/infer"
+
+    def start(self):
+        stub = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                return None
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                received = time.monotonic()
+                if stub.mode == "unavailable":
+                    self.send_response(503)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if stub.mode == "slow":
+                    time.sleep(stub.delay)
+                start = body.index(b"\r\n\r\n") + 4
+                end = body.rindex(b"\r\n--")
+                data = body[start:end]
+                key = self.headers.get("Idempotency-Key")
+                query = parse_qs(urlsplit(self.path).query)
+                part = query.get("partId", [None])[0]
+                match = stub.FRAME.search(data)
+                want = match.group(3).decode() if match else stub.default_want
+                verdict = {"pass": "합격", "reject": "불합격"}.get(want, "재검")
+                decision = hashlib.sha256(key.encode()).hexdigest()[:32]
+                record = {"key": key, "part": part, "decision": decision, "verdict": verdict,
+                          "photo": hashlib.sha256(data).hexdigest(), "is_jpeg": data[:2] == b"\xff\xd8",
+                          "frame_part": match.group(1).decode() if match else None,
+                          "frame_token": match.group(2).decode() if match else None,
+                          "received": received, "answered": time.monotonic()}
+                with stub.lock:
+                    stub.records.append(record)
+                payload = json.dumps({"verdict": verdict, "reasons": [], "regions": [], "decisionId": decision,
+                                      "photoHash": hashlib.sha256(data).hexdigest()}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+        self.server.daemon_threads = True
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        return self
+
+    def stop(self):
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
+            self.server = None
+
+    def by_decision(self):
+        with self.lock:
+            return {r["decision"]: r for r in self.records}
+
+
+# --------------------------------------------------------------------------- network faults
+
+class FaultProxy:
+    """TCP relay with faults per direction. "up" is toward the listening side, "down" back.
+
+    hold: bytes queue until healed, as TCP does during a one-way partition.
+    split: deliver one byte per segment (True for both directions, or "up" / "down"). duplicate: send the next N chunks twice.
+    swap: hold the next chunk until the one after it has gone (reordering).
+    """
+
+    def __init__(self, target_port):
+        self.target_port = target_port
+        self.hold = {"up": False, "down": False}
+        self.split = False
+        self.duplicate = {"up": 0, "down": 0}
+        self.swap = {"up": 0, "down": 0}
+        self.delay = 0.0
+        self.server = None
+        self.links = set()
+        self.port = None
+        self.counts = {"up": 0, "down": 0, "duplicated": 0, "swapped": 0, "split": 0}
+
+    async def start(self, port=0):
+        self.server = await asyncio.start_server(self._accept, "127.0.0.1", port or self.port or 0)
+        self.port = self.server.sockets[0].getsockname()[1]
+        return self
+
+    async def stop(self):
+        if self.server is not None:
+            self.server.close()
+            self.kill()
+            await self.server.wait_closed()
+            self.server = None
+
+    def kill(self):
+        """Cable pull: reset every relayed connection."""
+        for writer in list(self.links):
+            writer.transport.abort()
+        self.links.clear()
+
+    def heal(self):
+        self.hold = {"up": False, "down": False}
+        self.split = False
+        self.duplicate = {"up": 0, "down": 0}
+        self.swap = {"up": 0, "down": 0}
+        self.delay = 0.0
+
+    async def _accept(self, reader, writer):
+        try:
+            target_reader, target_writer = await asyncio.open_connection("127.0.0.1", self.target_port)
+        except OSError:
+            writer.transport.abort()
+            return
+        self.links.update((writer, target_writer))
+        up = asyncio.create_task(self._pump("up", reader, target_writer))
+        down = asyncio.create_task(self._pump("down", target_reader, writer))
+        await asyncio.wait({up, down}, return_when=asyncio.FIRST_COMPLETED)
+        for task in (up, down):
+            task.cancel()
+        for w in (writer, target_writer):
+            self.links.discard(w)
+            w.transport.abort()
+
+    async def _pump(self, direction, reader, writer):
+        queue = []
+        arrived = asyncio.Event()
+        closed = False
+
+        async def receive():
+            nonlocal closed
+            while True:
+                chunk = await reader.read(65536)
+                if not chunk:
+                    closed = True
+                    arrived.set()
+                    return
+                queue.append(chunk)
+                arrived.set()
+
+        receiver = asyncio.create_task(receive())
+        held = None
+        try:
+            while True:
+                if not queue:
+                    if closed:
+                        return
+                    arrived.clear()
+                    await arrived.wait()
+                    continue
+                if self.hold[direction]:
+                    await asyncio.sleep(.002)
+                    continue
+                chunk = queue.pop(0)
+                self.counts[direction] += 1
+                if self.delay:
+                    await asyncio.sleep(self.delay)
+                if self.swap[direction] and held is None:
+                    self.swap[direction] -= 1
+                    held = chunk
+                    # release after the next chunk, or alone after 0.3 s if none follows
+                    for _ in range(150):
+                        if queue:
+                            break
+                        await asyncio.sleep(.002)
+                    if not queue:
+                        await self._send(direction, writer, held)
+                        held = None
+                    continue
+                copies = 1
+                if self.duplicate[direction]:
+                    self.duplicate[direction] -= 1
+                    copies = 2
+                    self.counts["duplicated"] += 1
+                for _ in range(copies):
+                    await self._send(direction, writer, chunk)
+                if held is not None:
+                    self.counts["swapped"] += 1
+                    await self._send(direction, writer, held)
+                    held = None
+        finally:
+            receiver.cancel()
+
+    async def _send(self, direction, writer, chunk):
+        if self.split is True or self.split == direction:
+            self.counts["split"] += 1
+            for i in range(len(chunk)):
+                writer.write(chunk[i:i + 1])
+                await writer.drain()
+                await asyncio.sleep(0)
+        else:
+            writer.write(chunk)
+            await writer.drain()
+
+
+# --------------------------------------------------------------------------- PLC ends
+
+class UdpFaultProxy:
+    """Datagram relay with faults per direction: "up" toward the gateway, "down" toward the PLC.
+
+    UDP keeps nothing for later, so hold drops datagrams (a partition), and kill blacks out both
+    directions for half a second (a cable pulled and plugged back). duplicate sends the next N
+    datagrams twice; swap keeps one back until the next has gone (reordering); delay holds
+    each datagram, in order. split has no meaning for datagrams and is ignored.
+    """
+
+    def __init__(self, target):
+        self.target = target
+        self.client = None
+        self.hold = {"up": False, "down": False}
+        self.split = False
+        self.duplicate = {"up": 0, "down": 0}
+        self.swap = {"up": 0, "down": 0}
+        self.delay = 0.0
+        self.blackout_until = 0.0
+        self.held = {"up": None, "down": None}
+        self.counts = {"up": 0, "down": 0, "duplicated": 0, "swapped": 0, "split": 0, "dropped": 0}
+        self.near = self.far = None
+
+    async def start(self):
+        loop = asyncio.get_running_loop()
+        self.near, _ = await loop.create_datagram_endpoint(lambda: _Relay(self, "up"), local_addr=("127.0.0.1", 0))
+        self.far, _ = await loop.create_datagram_endpoint(lambda: _Relay(self, "down"), local_addr=("127.0.0.1", 0))
+        return self
+
+    @property
+    def port(self):
+        """Where the PLC sends its O->T datagrams."""
+        return self.near.get_extra_info("sockname")[1]
+
+    @property
+    def return_port(self):
+        """Where the gateway sends its T->O datagrams (advertised in the Forward Open)."""
+        return self.far.get_extra_info("sockname")[1]
+
+    async def stop(self):
+        for transport in (self.near, self.far):
+            if transport is not None:
+                transport.close()
+
+    def kill(self):
+        self.blackout_until = time.monotonic() + .5
+
+    def heal(self):
+        self.hold = {"up": False, "down": False}
+        self.duplicate = {"up": 0, "down": 0}
+        self.swap = {"up": 0, "down": 0}
+        self.delay = 0.0
+        self.blackout_until = 0.0
+
+    def relay(self, direction, data):
+        out, destination = (self.far, self.target) if direction == "up" else (self.near, self.client)
+        if destination is None or out is None:
+            return
+        if self.hold[direction] or time.monotonic() < self.blackout_until:
+            self.counts["dropped"] += 1
+            return
+        self.counts[direction] += 1
+        loop = asyncio.get_running_loop()
+
+        def send(datagram):
+            if not out.is_closing():
+                out.sendto(datagram, destination)
+
+        if self.delay:
+            loop.call_later(self.delay, send, data)
+            return
+        if self.swap[direction] and self.held[direction] is None:
+            self.swap[direction] -= 1
+            self.held[direction] = data
+
+            def release_alone():
+                if self.held[direction] is data:
+                    self.held[direction] = None
+                    send(data)
+            loop.call_later(.3, release_alone)
+            return
+        copies = 1
+        if self.duplicate[direction]:
+            self.duplicate[direction] -= 1
+            copies = 2
+            self.counts["duplicated"] += 1
+        for _ in range(copies):
+            send(data)
+        if self.held[direction] is not None:
+            held, self.held[direction] = self.held[direction], None
+            self.counts["swapped"] += 1
+            send(held)
+
+
+class _Relay(asyncio.DatagramProtocol):
+    def __init__(self, proxy, direction):
+        self.proxy, self.direction = proxy, direction
+
+    def datagram_received(self, data, address):
+        if self.direction == "up":
+            self.proxy.client = address
+        self.proxy.relay(self.direction, data)
+
+    def error_received(self, error):
+        pass
+
+
+class IoFaults:
+    """The fault controls the tests use, over the Forward Open's TCP link and the cyclic UDP data.
+
+    Partitions, duplication and reordering act on the cyclic data. split acts on the TCP link
+    and makes the PLC open its connection again, so the Forward Open crosses in pieces. A cable
+    pull resets the TCP link and blacks out the datagrams.
+    """
+
+    def __init__(self, tcp, udp, end):
+        self.tcp, self.udp, self.end = tcp, udp, end
+
+    hold = property(lambda self: self.udp.hold)
+    duplicate = property(lambda self: self.udp.duplicate, lambda self, v: setattr(self.udp, "duplicate", v))
+    swap = property(lambda self: self.udp.swap, lambda self, v: setattr(self.udp, "swap", v))
+    delay = property(lambda self: self.udp.delay, lambda self, v: setattr(self.udp, "delay", v))
+
+    @property
+    def split(self):
+        return self.tcp.split
+
+    @split.setter
+    def split(self, value):
+        self.tcp.split = value
+        if value:
+            self.end.reopen = True
+
+    @property
+    def counts(self):
+        return {key: self.tcp.counts.get(key, 0) + self.udp.counts.get(key, 0)
+                for key in set(self.tcp.counts) | set(self.udp.counts)}
+
+    def kill(self):
+        self.tcp.kill()
+        self.udp.kill()
+
+    def heal(self):
+        self.tcp.heal()
+        self.udp.heal()
+
+    async def stop(self):
+        await self.tcp.stop()
+        await self.udp.stop()
+
+
+class PlcEnd:
+    """The PLC side of one protocol. write() sets the two command words, read() the 13 status words."""
+
+    mode = None
+    proxy = None
+
+    async def start(self):
+        raise NotImplementedError
+
+    async def stop(self):
+        if self.proxy is not None:
+            await self.proxy.stop()
+
+    def gateway_endpoint(self):
+        """Host and port in the gateway config."""
+        raise NotImplementedError
+
+    async def reconnect(self):
+        return None
+
+
+class MemoryPlc(PlcEnd):
+    """PLC as server (modbus-client, MC, XGT, EtherNet/IP): the ladder touches memory directly."""
+
+    def __init__(self, mode):
+        self.mode = mode
+        self.server = None
+        self.port = free_port()
+
+    async def start(self):
+        if self.mode == "modbus-client":
+            from pymodbus.datastore import ModbusDeviceContext, ModbusSequentialDataBlock, ModbusServerContext
+            from pymodbus.server import ModbusTcpServer
+            self.device = ModbusDeviceContext(hr=ModbusSequentialDataBlock(1, [0] * 15))
+            self.server = ModbusTcpServer(ModbusServerContext(devices={1: self.device}, single=False),
+                                          address=("127.0.0.1", self.port))
+            await self.server.serve_forever(background=True)
+        else:
+            from families import FamilyServer
+            self.server = await FamilyServer(self.mode, port=self.port).start()
+        self.proxy = await FaultProxy(self.port).start()
+        return self
+
+    async def power_cycle(self, off_seconds):
+        """PLC reboot: listener gone, connections reset, memory kept (retentive devices)."""
+        if self.mode == "modbus-client":
+            await self.server.shutdown()
+            await asyncio.sleep(off_seconds)
+            from pymodbus.datastore import ModbusServerContext
+            from pymodbus.server import ModbusTcpServer
+            self.server = ModbusTcpServer(ModbusServerContext(devices={1: self.device}, single=False),
+                                          address=("127.0.0.1", self.port))
+            await self.server.serve_forever(background=True)
+        else:
+            await self.server.stop()
+            await asyncio.sleep(off_seconds)
+            await self.server.start()
+
+    async def stop(self):
+        await super().stop()
+        if self.mode == "modbus-client":
+            await self.server.shutdown()
+        else:
+            await self.server.stop()
+
+    def gateway_endpoint(self):
+        return "127.0.0.1", self.proxy.port
+
+    async def write(self, seq, beat):
+        if self.mode == "modbus-client":
+            self.device.setValues(3, 0, [seq, beat])
+        else:
+            self.server.command(seq, beat)
+
+    async def read(self):
+        if self.mode == "modbus-client":
+            return list(self.device.getValues(3, 2, 13))
+        return self.server.status()
+
+
+class ClientPlc(PlcEnd):
+    """PLC as client of the gateway's server (modbus-server, opcua-server), through the proxy."""
+
+    def __init__(self, mode, security=None):
+        self.mode = mode
+        self.security = security  # {"certificate", "key", "server_certificate", "password"} for signed OPC UA
+        self.gateway_port = free_port()
+        self.client = None
+        self.node_command = self.node_status = None
+
+    async def start(self):
+        self.proxy = await FaultProxy(self.gateway_port).start()
+        return self
+
+    def gateway_endpoint(self):
+        return "127.0.0.1", self.gateway_port
+
+    async def _connect(self):
+        if self.mode == "modbus-server":
+            from pymodbus.client import AsyncModbusTcpClient
+            client = AsyncModbusTcpClient("127.0.0.1", port=self.proxy.port, timeout=.3, retries=0,
+                                          reconnect_delay=0)
+            if not await client.connect():
+                client.close()
+                raise ConnectionError("gateway Modbus server unavailable")
+            self.client = client
+        else:
+            from asyncua import Client, ua
+            from protocols import NAMESPACE
+            client = Client(f"opc.tcp://127.0.0.1:{self.proxy.port}/modu/", timeout=.5)
+            client.session_timeout = 2000
+            if self.security:
+                from asyncua.crypto.security_policies import SecurityPolicyBasic256Sha256
+                client.set_user("plc")
+                client.set_password(self.security["password"])
+                await client.set_security(SecurityPolicyBasic256Sha256, self.security["certificate"],
+                                          self.security["key"], server_certificate=self.security["server_certificate"],
+                                          mode=ua.MessageSecurityMode.SignAndEncrypt)
+            await asyncio.wait_for(client.connect(), 3 if self.security else 1.5)
+            try:
+                ns = await client.get_namespace_index(NAMESPACE)
+                self.node_command = client.get_node(ua.NodeId("Command", ns))
+                self.node_status = client.get_node(ua.NodeId("Status", ns))
+            except Exception:
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(client.disconnect(), .5)
+                raise
+            self.client = client
+
+    async def reconnect(self):
+        await self._drop()
+        await self._connect()
+
+    async def _drop(self):
+        client, self.client = self.client, None
+        if client is None:
+            return
+        with contextlib.suppress(Exception):
+            if self.mode == "modbus-server":
+                client.close()
+            else:
+                await asyncio.wait_for(client.disconnect(), .5)
+
+    async def stop(self):
+        await self._drop()
+        await super().stop()
+
+    async def write(self, seq, beat):
+        if self.client is None:
+            await self._connect()
+        try:
+            if self.mode == "modbus-server":
+                reply = await asyncio.wait_for(self.client.write_registers(0, [seq, beat], device_id=1), .5)
+                if reply.isError():
+                    raise ConnectionError(str(reply))
+            else:
+                from asyncua import ua
+                await asyncio.wait_for(self.node_command.write_value(
+                    ua.Variant([seq, beat], ua.VariantType.UInt16)), .5)
+        except BaseException:
+            await self._drop()
+            raise
+
+    async def read(self):
+        if self.client is None:
+            await self._connect()
+        try:
+            if self.mode == "modbus-server":
+                reply = await asyncio.wait_for(self.client.read_input_registers(0, count=13, device_id=1), .5)
+                if reply.isError():
+                    raise ConnectionError(str(reply))
+                return list(reply.registers)
+            return list(await asyncio.wait_for(self.node_status.read_value(), .5))
+        except BaseException:
+            await self._drop()
+            raise
+
+
+class ScannerPlc(PlcEnd):
+    """PLC as EtherNet/IP scanner of the gateway's adapter (ethernet-ip-io), through both proxies."""
+
+    def __init__(self, mode):
+        self.mode = mode
+        self.gateway_port = free_port()
+        self.gateway_io_port = free_port(socket.SOCK_DGRAM)
+        self.scanner = None
+        self.reopen = False
+        self.command = (0, 0)
+
+    async def start(self):
+        tcp = await FaultProxy(self.gateway_port).start()
+        udp = await UdpFaultProxy(("127.0.0.1", self.gateway_io_port)).start()
+        self.proxy = IoFaults(tcp, udp, self)
+        return self
+
+    def gateway_endpoint(self):
+        return "127.0.0.1", self.gateway_port
+
+    def gateway_settings(self):
+        return {"io_port": self.gateway_io_port}
+
+    async def _connect(self):
+        from eipscan import Scanner
+        scanner = Scanner("127.0.0.1", self.proxy.tcp.port, ("127.0.0.1", self.proxy.udp.port),
+                          advertise_port=self.proxy.udp.return_port)
+        scanner.command = self.command
+        try:
+            await asyncio.wait_for(scanner.open(), 3)
+        except BaseException:
+            await scanner.close(forward_close=False)
+            raise
+        self.scanner = scanner
+
+    async def _drop(self):
+        scanner, self.scanner = self.scanner, None
+        if scanner is not None:
+            await scanner.close(forward_close=False)
+
+    async def reconnect(self):
+        await self._drop()
+        await self._connect()
+
+    async def _ready(self):
+        if self.reopen:
+            self.reopen = False
+            await self._drop()
+        if self.scanner is not None and self.scanner.timed_out():
+            # The input connection faulted: the scanner opens it again, as a controller does.
+            await self._drop()
+        if self.scanner is None:
+            await self._connect()
+
+    async def stop(self):
+        await self._drop()
+        await super().stop()
+
+    async def write(self, seq, beat):
+        self.command = (seq, beat)
+        await self._ready()
+        self.scanner.command = self.command
+
+    async def read(self):
+        await self._ready()
+        if self.scanner.status is None:
+            raise ConnectionError("no input data yet")
+        return list(self.scanner.status)
+
+
+def plc_end(mode, security=None):
+    if mode == "ethernet-ip-io":
+        return ScannerPlc(mode)
+    return ClientPlc(mode, security) if mode in SERVER_ROLE else MemoryPlc(mode)
+
+
+# --------------------------------------------------------------------------- camera
+
+class SpoolCamera:
+    """Plays the camera collector: one frame per armed token, written after the token appeared.
+
+    plan(seq) returns (want, policy): want is the verdict the frame asks the stub for,
+    policy is "now", ("late", seconds), "none" or "double".
+    """
+
+    def __init__(self, spool, plan=None):
+        self.spool = Path(spool)
+        self.plan = plan or (lambda seq: ("pass", "now"))
+        self.frames = {}
+        self.stop_event = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.timers = []
+
+    def start(self):
+        self.spool.mkdir(parents=True, exist_ok=True)
+        self.thread.start()
+        return self
+
+    def stop(self):
+        self.stop_event.set()
+        self.thread.join(2)
+        for timer in self.timers:
+            timer.cancel()
+
+    def _write(self, token, seq, want):
+        data = f"modu-test part={seq} token={token} want={want}".encode()
+        temporary = self.spool / f".{token}.tmp"
+        temporary.write_bytes(data)
+        final = self.spool / f"{token}.jpg"
+        if final.exists() or (self.spool / "inspected" / f"{token}.jpg").exists():
+            # A second frame for the same token: the collector marks the part ambiguous.
+            (self.spool / f"{token}.ambiguous").write_text("2")
+            temporary.unlink()
+            return
+        os.replace(temporary, final)
+
+    def _run(self):
+        seen = None
+        while not self.stop_event.is_set():
+            try:
+                armed = json.loads((self.spool / "armed.json").read_text())
+            except (OSError, ValueError):
+                armed = {}
+            token = armed.get("token")
+            if token and token != seen:
+                seen = token
+                seq = armed["part"]
+                want, policy = self.plan(seq)
+                self.frames[token] = (seq, want, policy)
+                if policy == "now":
+                    self._write(token, seq, want)
+                elif policy == "double":
+                    self._write(token, seq, want)
+                    timer = threading.Timer(.02, self._write, (token, seq, want))
+                    timer.start()
+                    self.timers.append(timer)
+                elif isinstance(policy, tuple) and policy[0] == "late":
+                    timer = threading.Timer(policy[1], self._write, (token, seq, want))
+                    timer.start()
+                    self.timers.append(timer)
+            time.sleep(.002)
+
+
+# --------------------------------------------------------------------------- gateway process
+
+def toml_value(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    return json.dumps(str(value))
+
+
+class GatewayProcess:
+    """The real gateway entry point in its own process, so it can be killed with SIGKILL."""
+
+    def __init__(self, workdir, settings, *, clock_file=None):
+        self.workdir = Path(workdir)
+        self.workdir.mkdir(parents=True, exist_ok=True)
+        self.config = self.workdir / "site.toml"
+        self.config.write_text("".join(f"{k} = {toml_value(v)}\n" for k, v in settings.items() if v is not None))
+        self.log = self.workdir / "gateway.log"
+        self.clock_file = clock_file
+        self.process = None
+        self.starts = 0
+
+    def start(self):
+        env = dict(os.environ)
+        paths = [str(INTEGRATIONS / "python"), str(INTEGRATIONS / "gateway")]
+        if self.clock_file:
+            paths.insert(0, str(Path(__file__).resolve().parent / "clockjump"))
+            env["MODU_TEST_CLOCK_FILE"] = str(self.clock_file)
+        env["PYTHONPATH"] = os.pathsep.join(paths + [p for p in sys.path if p and "site-packages" in p])
+        env["MODU_LINE_KEY"] = "loopback-test-key"
+        env["PYTHONUNBUFFERED"] = "1"
+        handle = self.log.open("a")
+        handle.write(f"--- start {self.starts}\n")
+        handle.flush()
+        self.process = subprocess.Popen([sys.executable, str(GATEWAY), str(self.config)], env=env,
+                                        stdout=handle, stderr=subprocess.STDOUT, cwd=str(self.workdir))
+        handle.close()
+        self.starts += 1
+        return self
+
+    def kill(self, sig=signal.SIGKILL):
+        if self.process and self.process.poll() is None:
+            self.process.send_signal(sig)
+            try:
+                self.process.wait(5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(5)
+
+    def stop(self):
+        self.kill(signal.SIGTERM)
+
+    def lines(self):
+        return self.log.read_text(errors="replace").splitlines() if self.log.exists() else []
+
+
+# --------------------------------------------------------------------------- ladder
+
+class Ladder:
+    """The PLC program the manual asks for, played against one protocol end.
+
+    It consumes a result once, only when the response number is the pending part, busy is 0,
+    the error code is 0, the gateway heartbeat moved within `gateway_watchdog` and the part is
+    within its own deadline. Anything else is recheck.
+    """
+
+    def __init__(self, end, *, beat_period=.05, part_deadline=2.0, gateway_watchdog=.8):
+        self.end = end
+        self.seq = 0
+        self.beat = 0
+        self.beat_period = beat_period
+        self.part_deadline = part_deadline
+        self.gateway_watchdog = gateway_watchdog
+        self.freeze = False
+        self.outputs = []
+        self.gateway_beat = None
+        self.gateway_beat_at = -1e9
+        self.comm_errors = 0
+        self.lock = asyncio.Lock()
+        self.task = None
+        self.latencies = []
+
+    async def __aenter__(self):
+        self.task = asyncio.create_task(self._heartbeat())
+        return self
+
+    async def __aexit__(self, *exc):
+        self.task.cancel()
+        await asyncio.gather(self.task, return_exceptions=True)
+
+    async def _heartbeat(self):
+        while True:
+            if not self.freeze:
+                self.beat = (self.beat + 1) % 65536
+            await self.send()
+            await asyncio.sleep(self.beat_period)
+
+    async def send(self):
+        async with self.lock:
+            try:
+                await self.end.write(self.seq, self.beat)
+                return True
+            except Exception:
+                self.comm_errors += 1
+                return False
+
+    async def status(self):
+        try:
+            words = await self.end.read()
+        except Exception:
+            self.comm_errors += 1
+            await asyncio.sleep(.02)
+            return None
+        now = time.monotonic()
+        # Zeroed memory looks idle. Only a gateway heartbeat seen to change proves the gateway.
+        if words[3] != self.gateway_beat:
+            if self.gateway_beat is not None:
+                self.gateway_beat_at = now
+            self.gateway_beat = words[3]
+        return words
+
+    def gateway_alive(self):
+        return time.monotonic() - self.gateway_beat_at < self.gateway_watchdog
+
+    async def idle(self, timeout=5.0):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            words = await self.status()
+            if words and words[0] == 0 and words[1] == 0 and words[4] == 0 and self.gateway_alive():
+                return True
+            await asyncio.sleep(.005)
+        return False
+
+    async def trigger(self, seq):
+        self.seq = seq
+        await self.send()
+
+    async def lower(self):
+        self.seq = 0
+        await self.send()
+
+    async def result(self, seq, raised_at):
+        """Wait for this part's completion and consume it once."""
+        deadline = raised_at + self.part_deadline
+        last = None
+        while time.monotonic() < deadline:
+            words = await self.status()
+            if words is not None:
+                last = words
+                if words[0] == seq and words[1] == 0 and self.gateway_alive():
+                    if words[4] == 0 and words[2] in (1, 2):
+                        decision = "".join(f"{w:04x}" for w in words[5:13])
+                        return ("pass" if words[2] == 1 else "reject"), decision, words
+                    return "recheck", None, words
+            await asyncio.sleep(.003)
+        return "recheck", None, last
+
+    async def cycle(self, seq, *, idle_timeout=5.0, hold=True, note=None):
+        """One standard part: idle confirmation, raise, wait, consume once, lower."""
+        ready = await self.idle(idle_timeout)
+        raised_at = time.monotonic()
+        await self.trigger(seq)
+        if not hold:
+            await asyncio.sleep(.003)
+            await self.lower()
+        output, decision, words = await self.result(seq, raised_at)
+        finished = time.monotonic()
+        await self.lower()
+        entry = {"seq": seq, "output": output, "decision": decision, "raised": raised_at,
+                 "finished": finished, "ready": ready, "note": note, "words": words}
+        self.outputs.append(entry)
+        if output != "recheck":
+            self.latencies.append(finished - raised_at)
+        return entry
+
+
+def audit(outputs, stub, camera=None):
+    """Every pass or reject the PLC consumed must be the model's verdict on this part's own frame."""
+    records = stub.by_decision()
+    wrong = []
+    for entry in outputs:
+        if entry["output"] not in ("pass", "reject"):
+            continue
+        record = records.get(entry["decision"])
+        want = {"pass": "합격", "reject": "불합격"}[entry["output"]]
+        reasons = []
+        if record is None:
+            reasons.append("no inspection behind this result")
+        else:
+            if record["verdict"] != want:
+                reasons.append(f"model said {record['verdict']}")
+            if record["part"] != str(entry["seq"]) or record["frame_part"] != str(entry["seq"]):
+                reasons.append(f"frame or request for part {record['frame_part']}/{record['part']}")
+            if record["frame_token"] != record["key"]:
+                reasons.append("frame captured for another token")
+            if not record["key"].endswith(f"-{entry['seq']}"):
+                reasons.append("token of another part")
+            if record["received"] < entry["raised"]:
+                reasons.append("inspection older than this trigger")
+            if camera is not None and record["key"] not in camera.frames:
+                reasons.append("frame the camera never captured")
+        if reasons:
+            wrong.append((entry["seq"], entry["output"], reasons))
+    return wrong
+
+
+class Line:
+    """Gateway process + PLC end + camera + stub for one protocol, as an async context."""
+
+    def __init__(self, mode, workdir, *, plan=None, poll=.01, watchdog=.5, deadline=1.0, clock_file=None,
+                 status_file=True, settings=None, plc_security=None):
+        self.mode = mode
+        self.extra_settings = settings or {}
+        self.plc_security = plc_security
+        self.workdir = Path(workdir)
+        self.plan = plan
+        self.poll, self.watchdog, self.deadline = poll, watchdog, deadline
+        self.clock_file = clock_file
+        self.status_file = status_file
+
+    async def __aenter__(self):
+        self.stub = InferenceStub().start()
+        self.end = await plc_end(self.mode, self.plc_security).start()
+        host, port = self.end.gateway_endpoint()
+        self.spool = self.workdir / "spool"
+        self.camera = SpoolCamera(self.spool, self.plan).start()
+        settings = {"mode": self.mode, "host": host, "port": port, "inference_url": self.stub.url,
+                    "spool": str(self.spool), "poll": self.poll, "watchdog": self.watchdog,
+                    "deadline": self.deadline,
+                    "status_file": str(self.workdir / "status.json") if self.status_file else None,
+                    **getattr(self.end, "gateway_settings", dict)(), **self.extra_settings}
+        self.gateway = GatewayProcess(self.workdir / "gateway", settings, clock_file=self.clock_file).start()
+        self.ladder = Ladder(self.end, part_deadline=self.deadline + 1.0, gateway_watchdog=max(.6, self.watchdog * 1.5))
+        await self.ladder.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc):
+        await self.ladder.__aexit__(*exc)
+        self.gateway.stop()
+        self.camera.stop()
+        await self.end.stop()
+        self.stub.stop()
+
+    async def warm(self, timeout=20):
+        """Wait until the line has settled into idle once (gateway imports, connections)."""
+        if not await self.ladder.idle(timeout):
+            raise AssertionError(f"line never reached idle; gateway log tail: {self.gateway.lines()[-15:]}")

@@ -15,9 +15,9 @@ _THREAD_LOCKS={}
 _LOCAL=threading.local()
 
 @contextmanager
-def runtime_state_lock(root):
+def runtime_state_lock(root, *, filename="runtime_lifecycle.lock"):
     """Reject concurrent mutations; nested calls on the owning thread reenter."""
-    root=Path(root).resolve();path=root/'runtime_lifecycle.lock';key=str(path)
+    root=Path(root).resolve();path=root/filename;key=str(path)
     with _REGISTRY_LOCK:lock=_THREAD_LOCKS.setdefault(key,threading.RLock())
     if not lock.acquire(blocking=False):raise ValueError('This runtime already has a lifecycle operation')
     depths=getattr(_LOCAL,'depths',None)

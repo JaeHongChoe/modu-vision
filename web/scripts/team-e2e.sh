@@ -8,7 +8,9 @@ PY="${MV_E2E_PYTHON:-${VISION_AI_PYTHON:?MV_E2E_PYTHON 또는 VISION_AI_PYTHON�
 PORT="${MV_TEAM_PORT:-8471}"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/mv-team-e2e-XXXXXX")"
 PID=""
+IDP=""
 cleanup() {
+  if [ -n "$IDP" ]; then kill "$IDP" 2>/dev/null || true; fi
   if [ -n "$PID" ]; then
     kill "$PID" 2>/dev/null || true
     for _ in $(seq 1 20); do kill -0 "$PID" 2>/dev/null || break; sleep 0.5; done
@@ -22,6 +24,19 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
 (cd "$WEB" && VITE_API=http VITE_TEAM_AUTH=1 npx vite build --outDir "$TMP/dist" --emptyOutDir --logLevel warn)
 mkdir -p "$TMP/data"
 cd "$REPO"
+# 사내 계정 로그인: 이 서버의 127.0.0.1에서만 받는 시험용 OIDC 공급자. 팀 서버(localhost)와 다른 사이트다.
+# 클라이언트 암호는 실행할 때마다 새로 만들어 임시 폴더에만 둔다.
+mkdir -p "$TMP/idp"
+"$PY" -c 'import secrets; print(secrets.token_urlsafe(24))' >"$TMP/idp/client-secret"
+PYTHONPATH="$REPO" "$PY" -m backend.tests.oidc_provider --out "$TMP/idp" --host 127.0.0.1 \
+  --client-id modu-team-e2e --client-secret="$(cat "$TMP/idp/client-secret")" \
+  --redirect-uri "https://localhost:$PORT/api/session/sso/callback" >"$TMP/idp.log" 2>&1 &
+IDP=$!
+for _ in $(seq 1 40); do [ -s "$TMP/idp/port" ] && break; sleep 0.25; done
+[ -s "$TMP/idp/port" ] || { cat "$TMP/idp.log"; exit 1; }
+export MODU_OIDC_ISSUER="https://127.0.0.1:$(cat "$TMP/idp/port")" MODU_OIDC_CLIENT_ID=modu-team-e2e \
+  MODU_OIDC_CLIENT_SECRET_FILE="$TMP/idp/client-secret" MODU_OIDC_CA_FILE="$TMP/idp/cert.pem" \
+  MODU_OIDC_NAME="사내 계정" MODU_OIDC_NEW_ACCOUNTS=approve
 # 서버 프로세스 자체의 번호를 잡는다 (하위 셸이 아니라). 끝날 때 이 프로세스만 정리한다.
 CUDA_VISIBLE_DEVICES="" PYTHONPATH="$REPO" "$PY" "$WEB/e2e-assistant/serve.py" \
   --data "$TMP/data" --dist "$TMP/dist" --port "$PORT" --origin "https://localhost:$PORT" \

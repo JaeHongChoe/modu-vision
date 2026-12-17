@@ -34,8 +34,12 @@ describe('막대 추세', () => {
     const pass = heights(html, 'pass');
     expect(pass).toHaveLength(3);
     expect(pass[1]! / pass[0]!).toBeCloseTo(1.6, 5);
+    // 재검이 0장인 첫날은 막대를 그리지 않는다. 둘째 날 재검 3장과 셋째 날 합격 5장의 높이는 3:5다.
     const review = heights(html, 'review');
-    expect(review[1]! * 5).toBeCloseTo(pass[2]! * 3, 5);
+    expect(review).toHaveLength(2);
+    expect(review[0]! * 5).toBeCloseTo(pass[2]! * 3, 5);
+    expect(review[1]!).toBeCloseTo(pass[2]!, 5);
+    expect(heights(html, 'fail')).toHaveLength(1);
     expect(html).toContain('12월 2일 (수) · 20장 (합격 16장 · 재검 3장 · 불합격 1장)');
     expect(html).not.toContain('NaN');
   });

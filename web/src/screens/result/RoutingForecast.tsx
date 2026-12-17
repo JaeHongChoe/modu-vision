@@ -1,0 +1,376 @@
+import { reviewLoad } from '../../domain/resultDecision';
+import { useId } from 'react';
+import { regionHold } from '../../messages.region';
+import { Link } from 'react-router-dom';
+import { useRoutingForecast, type RoutingForecast } from '../../api/routingForecast';
+import { result2 } from '../../messages.result2';
+import { common } from '../../messages';
+import { routing as M } from '../../messages.routing';
+import { evidence as E, routingHold } from '../../messages.evidence';
+import '../../styles/routing.css';
+import { ForecastBasis } from '../operation/ForecastBasis';
+import { calibration as C } from '../../messages.calibration';
+
+/**
+ * 지금 설정이 사람에게 보내는 양과 자동 합격에 아직 없는 근거, 그 근거를 얻는 가장 빠른 정당한 방법.
+ * 숫자는 서버가 저장된 평가를 검사와 같은 판정 규칙으로 나눈 값이다 (backend/api/v2/routing_forecast.py).
+ * 결과 확인(자동 합격 블록)과 운영 모델 지정 대화상자가 함께 쓴다. 어떤 설정도 보류된 합격을 합격으로 바꾸지 않는다.
+ */
+/**
+ * summary: 접힌 자동 합격 카드의 한 줄(하루 양만). 카드는 짧은 상태 표시로 두고 숫자는 근거 보기 안에 둔다.
+ * full: 펼친 카드. 하루 양의 근거, 평가 사진 내역, 남은 근거, 가장 빠른 방법.
+ * dialog: 운영 모델 지정 대화상자. 하루 양, 남은 근거, 가장 빠른 방법 (평가 사진 내역은 위 표가 대신한다).
+ */
+export type ForecastVariant = 'summary' | 'full' | 'dialog';
+
+export function ForecastStatus({ query }: { query: ReturnType<typeof useRoutingForecast> }) {
+  if (query.isFetching) return <span role="status">{M.loading}</span>;
+  if (query.isError)
+    return (
+      <span role="status">
+        {query.preparing ? M.preparing : M.failed}{' '}
+        <button type="button" className="link" onClick={() => void query.refetch()}>
+          {common.retry}
+        </button>
+      </span>
+    );
+  return null;
+}
+
+/** 판정 요약과 지정 창에서 같은 기준으로 계산한 1,000장당 운영 검사 예상량을 보인다. */
+export function ReviewFigure({
+  query,
+  trial,
+  fallback,
+  dialog = false,
+}: {
+  query: ReturnType<typeof useRoutingForecast>;
+  trial: boolean;
+  fallback?: string | null;
+  dialog?: boolean;
+}) {
+  const D = result2.decision;
+  const f = query.isError || query.isFetching ? undefined : query.data;
+  const ev = f?.evaluation;
+  const { per, all, gap } = reviewLoad(f);
+  return (
+    <>
+      <span className="decision-q">{D.review}</span>
+      {query.isFetching || query.isError ? (
+        <span className="decision-sub">
+          {dialog ? (
+            <ForecastStatus query={query} />
+          ) : (
+            <span role="status">
+              {query.isFetching ? M.loading : query.preparing ? M.preparing : M.failed}
+            </span>
+          )}
+        </span>
+      ) : f?.holdReason === 'normal_label_changed' ||
+        f?.regionHold === 'inspection_region_normal_changed' ? (
+        <>
+          <strong className="decision-num">{M.deferred}</strong>
+          <span className="decision-sub">{M.normalChanged}</span>
+        </>
+      ) : f?.regionMismatch || f?.regionHold ? (
+        <>
+          <strong className="decision-num">{M.deferred}</strong>
+          <span className="decision-sub">
+            {f.regionMismatch
+              ? M.regionMismatch[f.regionMismatch]
+              : f.regionEvaluation
+                ? M.previousLabels
+                : regionHold[f.regionHold!]}
+          </span>
+        </>
+      ) : gap ? (
+        <>
+          <strong className="decision-num">{M.deferred}</strong>
+          <span className="decision-sub">{M.missingSample(gap, ev?.split)}</span>
+        </>
+      ) : per !== null ? (
+        <>
+          <strong className="decision-num">{all ? D.reviewAll : D.reviewValue(per)}</strong>
+          <span className="decision-sub">
+            {all ? (f?.auditPercent === 100 ? D.reviewAllSub : D.reviewHeldAll) : D.reviewSub}
+          </span>
+          {ev &&
+            ev.good != null &&
+            ev.goodRejected != null &&
+            ev.goodRejected > 0 &&
+            ev.goodRejected <= ev.good && (
+              <strong
+                className={
+                  ev.goodRejected === ev.good ? 'decision-sub all-good-rejected' : 'decision-sub'
+                }
+              >
+                {M.goodAtRisk(ev.good, ev.goodRejected, ev.split)}
+              </strong>
+            )}
+          {!all && ev && ev.photos > 0 && (
+            <span className="decision-sub">
+              {M.workload(ev.photos, ev.review, ev.rejectSample, ev.split)}
+            </span>
+          )}
+          {trial && (f?.auditPercent ?? 0) > 0 && <span className="decision-sub">{M.trial}</span>}
+        </>
+      ) : (
+        <span className="decision-sub">{fallback || D.reviewNone}</span>
+      )}
+    </>
+  );
+}
+
+export function RoutingForecastBlock({
+  projectId,
+  modelId,
+  variant,
+  designationBlocked,
+  afterDesignation,
+}: {
+  afterDesignation?: boolean;
+  designationBlocked?: string;
+  projectId: string;
+  modelId: string | null | undefined;
+  variant: ForecastVariant;
+}) {
+  const query = useRoutingForecast(projectId, modelId);
+  const titleId = useId();
+  if (!modelId) return null;
+  if (query.isFetching || query.isError)
+    return variant === 'dialog' ? null : (
+      <p className={variant === 'summary' ? 'routing-summary' : 'small muted routing-forecast'}>
+        <ForecastStatus query={query} />
+      </p>
+    );
+  if (!query.data) return null;
+  return (
+    <ForecastView
+      afterDesignation={afterDesignation}
+      designationBlocked={designationBlocked}
+      forecast={query.data}
+      variant={variant}
+      titleId={titleId}
+      projectId={projectId}
+    />
+  );
+}
+
+export function ForecastView({
+  forecast: f,
+  variant,
+  titleId,
+  projectId,
+  designationBlocked,
+  afterDesignation,
+}: {
+  afterDesignation?: boolean;
+  designationBlocked?: string;
+  forecast: RoutingForecast;
+  variant: ForecastVariant;
+  titleId: string;
+  projectId?: string;
+}) {
+  const unavailable = f.field?.deletedReview;
+  const holdNotice =
+    unavailable && f.holdReason === 'overdue_audit'
+      ? E.field.deletedOverdue
+      : routingHold(f.holdReason);
+  if (f.holdReason === 'normal_label_changed')
+    return variant === 'summary' ? null : (
+      <p className="routing-forecast" data-testid="routing-forecast">
+        {holdNotice}
+      </p>
+    );
+  const ev = f.evaluation;
+  const daily = f.daily;
+  const { all, gap } = reviewLoad(f);
+  const allBySampling = all && f.auditPercent === 100;
+  const dailyText = gap
+    ? M.missingSample(gap, ev?.split)
+    : daily &&
+      (all
+        ? allBySampling
+          ? M.dailyAll(daily.photos)
+          : M.dailyHeldAll(daily.photos)
+        : daily.source === 'recent'
+          ? M.daily(daily.toPerson, daily.photos, afterDesignation)
+          : M.dailyExample(daily.toPerson, daily.photos, afterDesignation));
+  const regionNote = (f.regionMismatch || f.regionHold) && (
+    <>
+      {variant !== 'summary' &&
+        (f.regionMismatch
+          ? M.regionMismatch[f.regionMismatch]
+          : f.regionHold && regionHold[f.regionHold])}
+      {projectId && variant !== 'dialog' && (
+        <>
+          {' '}
+          <Link className="region-check-link" to={`/p/${projectId}/settings/region`}>
+            {M.regionLink}
+          </Link>
+        </>
+      )}
+    </>
+  );
+  if (variant === 'summary')
+    return regionNote || dailyText ? (
+      <p className="routing-summary" data-testid="routing-forecast">
+        {!regionNote && !gap && daily && (
+          <span className="small muted">
+            {daily.source === 'recent' ? M.volumeRecent(daily.days) : M.volumeExample} ·{' '}
+          </span>
+        )}
+        {regionNote ?? dailyText}
+        {!regionNote &&
+          !all &&
+          !gap &&
+          daily?.toPersonLow != null &&
+          daily.toPersonHigh != null && (
+            <span className="small muted">
+              {' '}
+              {C.dailyRange(daily.toPersonLow, daily.toPersonHigh)}
+            </span>
+          )}
+      </p>
+    ) : null;
+  const compact = variant === 'dialog';
+  const stored = f.stored;
+  const field = f.field;
+  const fastest = holdNotice || designationBlocked ? [] : (f.fastest ?? []);
+  const missing = (!!stored && !stored.met) || (!!field && !field.met);
+  return (
+    <section className="routing-forecast" aria-labelledby={titleId} data-testid="routing-forecast">
+      <h3 id={titleId} className="h4">
+        {M.title}
+      </h3>
+      {regionNote ? (
+        <p className="routing-daily">{regionNote}</p>
+      ) : gap ? (
+        <p className="routing-daily">
+          <strong>{dailyText}</strong>
+        </p>
+      ) : (
+        daily && (
+          <p className="routing-daily">
+            <strong>{dailyText}</strong>{' '}
+            <span className="small muted">
+              {daily.source === 'recent'
+                ? all
+                  ? M.basisAll(daily.days)
+                  : M.dailyBasisRecent(daily.days)
+                : M.dailyBasisExample(daily.photos, all)}
+            </span>
+          </p>
+        )
+      )}
+      {!compact && <ForecastBasis forecast={f} projectId={projectId} />}
+      <p className="small">{allBySampling ? M.samplingAll : f.held ? M.held : M.opened}</p>
+      {ev && !compact && (
+        <dl className="routing-breakdown" aria-label={M.breakdownTitle(ev.photos, ev.split)}>
+          <div>
+            <dt>{M.breakdownTitle(ev.photos, ev.split)}</dt>
+            <dd>
+              <span className="routing-count pass">
+                {all ? M.passCandidates(ev.passed) : M.breakdownPass(ev.passed)}
+              </span>
+              <span className="routing-count fail">
+                {all ? M.rejectCandidates(ev.rejected) : M.breakdownReject(ev.rejected)}
+              </span>
+              <span className="routing-count review">{M.breakdownReview(ev.review)}</span>
+              {!all && (
+                <span className="routing-count">
+                  {f.held ? M.breakdownSample(ev.rejectSample) : M.breakdownAudit(ev.rejectSample)}
+                </span>
+              )}
+            </dd>
+          </div>
+        </dl>
+      )}
+
+      {ev && !compact && (!all || allBySampling) && (
+        <p className="small muted">
+          {allBySampling ? M.samplingInherited : M.sampleSetting(f.auditPercent)}
+        </p>
+      )}
+      {holdNotice && (
+        <p className="small">
+          <strong>{holdNotice}</strong>
+        </p>
+      )}
+      {unavailable && variant === 'dialog' && <p className="small">{E.field.deletedReview}</p>}
+      {designationBlocked && <p className="small">{designationBlocked}</p>}
+      {f.held &&
+        (missing || (!designationBlocked && !holdNotice && !f.regionMismatch && !f.regionHold)) && (
+          <div className="routing-missing">
+            <h4 className="routing-sub">{M.missingTitle}</h4>
+            {!missing ? (
+              f.regionMismatch !== 'held' && <p className="small">{M.nothingMissing}</p>
+            ) : (
+              <ul className="routing-list small">
+                {stored &&
+                  (stored.defects === 0 ? (
+                    <li>{M.storedUnmeasured(stored.minimum)}</li>
+                  ) : (
+                    <li>
+                      {M.storedLine(stored.defects, stored.minimum, stored.missed)}
+                      {!!stored.missedLocations &&
+                        ` · ${M.storedLocations(stored.missedLocations)}`}
+                      <span className="muted">
+                        {' — '}
+                        {stored.met
+                          ? M.storedMet
+                          : stored.missed
+                            ? M.storedMissed
+                            : stored.missedLocations
+                              ? M.storedMissedLocations
+                              : M.storedNeed(stored.needed)}
+                      </span>
+                    </li>
+                  ))}
+                {field && (
+                  <li>
+                    {(!field.waiting || field.confirmed > 0 || field.missed > 0) &&
+                      M.fieldLine(field.confirmed, field.missed)}
+                    {unavailable ? (
+                      <> {E.field.deletedCount}</>
+                    ) : (
+                      field.waiting && <> {M.fieldPending}</>
+                    )}
+                    {/* 필요한 묶음 수를 서버가 주지 않으면(다른 보류 사유) 갖추었다고 말하지 않는다 */}
+                    {(field.met || (!unavailable && field.needed != null)) && (
+                      <span className="muted">
+                        {' — '}
+                        {field.met ? M.fieldMet : M.fieldNeed(field.needed ?? 0)}
+                      </span>
+                    )}
+                  </li>
+                )}
+              </ul>
+            )}
+            {fastest.length > 0 && (
+              <>
+                <h4 className="routing-sub">{M.fastestTitle}</h4>
+                <ol className="routing-list small">
+                  {fastest.map((step) => (
+                    <li key={step}>
+                      {step === 'add_defects_and_retrain'
+                        ? M.fastest.add_defects_and_retrain(
+                            f.defectPhotosToAdd ?? null,
+                            stored?.minimum ?? 30,
+                          )
+                        : M.fastest[step]}
+                    </li>
+                  ))}
+                </ol>
+                {fastest.some(
+                  (s) => s === 'add_defects_and_retrain' || s === 'retrain_without_misses',
+                ) &&
+                  field && <p className="small muted">{M.retrainResets}</p>}
+              </>
+            )}
+            <p className="small muted">{M.never}</p>
+          </div>
+        )}
+    </section>
+  );
+}

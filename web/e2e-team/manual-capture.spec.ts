@@ -23,13 +23,42 @@ test('로그인과 사용자 추가', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: '오늘' })).toBeVisible();
   await page.goto('/admin/users');
   await expect(page.getByRole('heading', { level: 1, name: '사용자 관리' })).toBeVisible();
+  // 처음 온 사람에게 보이는 안내는 화면 위에 남아 그림의 머리글에 잘리므로, 읽었다고 누른 뒤 찍는다.
+  const guide = page.getByRole('button', { name: '확인했습니다' });
+  if (await guide.count()) await guide.click();
+  await expect(guide).toHaveCount(0);
+  // 사용자를 추가하면서 프로젝트 역할을 정하는 모습을 보이려고 프로젝트 하나를 만든다.
+  const project = '1라인 외관 검사';
+  const created = await page.evaluate(async (name) => {
+    const csrf = document.cookie.split('; ').find((c) => c.startsWith('__Host-mv-csrf='));
+    const r = await fetch('/api/v2/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf!.split('=')[1]! },
+      body: JSON.stringify({ name, task: 'classification', teamDefaultRole: 'viewer' }),
+    });
+    return r.status;
+  }, project);
+  expect(created).toBeLessThan(300);
+  await page.reload();
+  await page.locator('.team-add summary').filter({ hasText: '프로젝트별 역할 선택' }).click();
+  const role = page.getByLabel(`‘${project}’ 역할`);
   for (const name of ['line-operator-a', 'line-operator-b']) {
     await page.getByLabel('로그인 아이디').fill(name);
     await page.locator('#new-display-name').fill(name.endsWith('-a') ? '김검사' : '이검사');
-    await page.getByLabel('비밀번호', { exact: true }).fill('fixture-password-' + name);
+    // 로그인 아이디가 들어간 비밀번호는 거절되므로 아이디와 관계없는 시험 비밀번호를 쓴다.
+    await page
+      .getByLabel('비밀번호', { exact: true })
+      .fill('fixture-password-ridge-' + name.slice(-1));
+    await role.selectOption(name.endsWith('-a') ? 'inspector' : 'labeller');
     await page.getByRole('button', { name: '사용자 추가' }).click();
     await expect(page.getByRole('row').filter({ hasText: name })).toBeVisible();
   }
+  // 세 번째 사람은 아이디와 역할까지만 적어 둔 채로 찍는다 (비밀번호 칸은 비워 둔다)
+  await page.getByLabel('로그인 아이디').fill('line-operator-c');
+  await page.locator('#new-display-name').fill('박검사');
+  await role.selectOption('inspector');
   await page.waitForTimeout(3600);
-  await page.locator('#main').screenshot({ path: join(OUT, 'users.png') });
+  // 본문만 찍으면 고정된 머리글이 화면 제목을 가린다. 맨 위에서 화면 전체를 찍는다.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: join(OUT, 'users.png'), fullPage: true });
 });

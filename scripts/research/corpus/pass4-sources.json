@@ -1,0 +1,193 @@
+[
+  {
+    "id": "raptormaps-infrared-solar",
+    "licence_statement": "MIT (dataset repository LICENSE)",
+    "licence_url": "https://github.com/RaptorMaps/InfraredSolarModules/blob/master/LICENSE",
+    "files": [
+      {
+        "name": "2020-02-14_InfraredSolarModules.zip",
+        "url": "https://raw.githubusercontent.com/RaptorMaps/InfraredSolarModules/master/2020-02-14_InfraredSolarModules.zip",
+        "size": 15495990,
+        "no_redirect": true,
+        "sha256": "b82c706bc719b045ac4f8930570d81767a8a170d0998ca3e09283b585db05b5e"
+      }
+    ]
+  },
+  {
+    "id": "mendeley-ceramic-substrates",
+    "licence_url": "https://data.mendeley.com/datasets/55yb7hh55r/1",
+    "files": [
+      {
+        "name": "data.rar",
+        "size": 4489115776,
+        "sha256": "630dc09ad5fd86b5acf3168cb9582f3284306f4d3ba1d14e1900af19c17ed04c",
+        "url": "https://data.mendeley.com/public-files/datasets/55yb7hh55r/files/4b507487-a892-4cb5-8660-63cf564d8878/file_downloaded"
+      }
+    ]
+  },
+  {
+    "id": "riawelc",
+    "licence_statement": "Author README releases the dataset freely and requests citation. No standard commercial licence is stated. Internal corpus only.",
+    "licence_url": "https://github.com/stefyste/RIAWELC/tree/d53d3daf28ed3901f9db89764c030d19ced7696d",
+    "files": [
+      {
+        "name": "RIAWELC_dataset.part01.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part01.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part02.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part02.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part03.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part03.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part04.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part04.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part05.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part05.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part06.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part06.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part07.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part07.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part08.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part08.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part09.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part09.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part10.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part10.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part11.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part11.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part12.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part12.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part13.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part13.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part14.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part14.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part15.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part15.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part16.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part16.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part17.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part17.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part18.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part18.rar",
+        "size": 26214400,
+        "no_redirect": true,
+        "extract": false
+      },
+      {
+        "name": "RIAWELC_dataset.part19.rar",
+        "url": "https://raw.githubusercontent.com/stefyste/RIAWELC/d53d3daf28ed3901f9db89764c030d19ced7696d/Dataset_partitioned/RIAWELC_dataset.part19.rar",
+        "size": 18811523,
+        "no_redirect": true,
+        "extract": false
+      }
+    ],
+    "multipart_rar": "RIAWELC_dataset.part01.rar"
+  },
+  {
+    "id": "amazon-abo",
+    "files": [
+      {
+        "name": "abo-images-small.tar",
+        "size": 3253381120,
+        "url": "https://amazon-berkeley-objects.s3.amazonaws.com/archives/abo-images-small.tar",
+        "no_redirect": true
+      }
+    ]
+  },
+  {
+    "id": "t-less-bop",
+    "licence_statement": "CC BY 4.0 (T-LESS project); BOP real Primesense training release",
+    "licence_url": "https://cmp.felk.cvut.cz/~hodanto2/darwinset/",
+    "files": [
+      {
+        "name": "tless_train_primesense.zip",
+        "size": 2486152818,
+        "sha256": "7262fdf0e9de09cf5d051ca108d860c7c5fd563ee58496751e970458c6897ba1",
+        "url": "https://huggingface.co/datasets/bop-benchmark/tless/resolve/main/tless_train_primesense.zip"
+      }
+    ]
+  }
+]

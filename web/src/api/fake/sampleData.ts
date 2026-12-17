@@ -105,11 +105,9 @@ export function buildSampleDataset(
     const c: Photo[] = [];
     for (let i = 0; i < 4; i++) c.push(f.make({ kind: 'washer', seed: 700 + i }));
     b.splice(8, 0, f.make({ kind: 'nut', seed: 603 }, { duplicateOf: b[3]?.id as string }));
-    const unlabeled = [
-      f.make({ kind: 'washer', seed: 800 }),
-      f.make({ kind: 'bolt', seed: 801 }),
-      f.make({ kind: 'nut', seed: 802 }),
-    ];
+    // 학습 시작과 허용량을 시험하는 예시입니다. 모든 종류에 학습 가능한 사진을 5장 이상 둡니다.
+    c.push(f.make({ kind: 'washer', seed: 800 }));
+    const unlabeled = [f.make({ kind: 'bolt', seed: 801 }), f.make({ kind: 'nut', seed: 802 })];
     return classification(
       [...a, ...b, ...c],
       [

@@ -63,6 +63,55 @@ export async function until<T>(
   }
 }
 
+/**
+ * 실제 CPU 학습을 기다린다. 학습 속도는 서버 부하를 따르므로, 기한(ms)이 지나도 작업이 2분 안에 새 상태·단계·회차·스텝을
+ * 보고하는 동안에는 기한의 4배까지 더 기다린다. 멈춘 작업은 기한에 실패한다 (backend/tests의 wait(while_moving)와 같은 규칙).
+ */
+export async function untilWhileMoving<T>(
+  what: string,
+  read: () => Promise<T>,
+  ok: (v: T) => boolean,
+  marker: (v: T) => string,
+  ms: number,
+): Promise<T> {
+  const start = Date.now();
+  let seen: string | null = null;
+  let moved = start;
+  for (;;) {
+    const v = await read();
+    if (ok(v)) return v;
+    const now = Date.now();
+    const at = marker(v);
+    if (at !== seen) {
+      seen = at;
+      moved = now;
+    }
+    if (now - start >= ms && !(now - moved < 120_000 && now - start < 4 * ms))
+      throw new Error(`시간 안에 끝나지 않았습니다: ${what} ${JSON.stringify(v).slice(0, 300)}`);
+    await sleep(500);
+  }
+}
+
+/**
+ * 화면에서 시작한 실제 CPU 학습이 끝나 결과 화면이 열릴 때까지 기다린다. 진행 막대가 2분 안에 움직이는 동안에는
+ * 기한의 4배까지 더 기다리고, 멈춘 학습은 기한에 실패한다.
+ */
+export async function resultWhileMoving(page: Page, ms: number) {
+  await untilWhileMoving(
+    '학습 뒤 결과 화면',
+    async () => ({
+      url: page.url(),
+      progress: await page
+        .locator('#main [role="progressbar"]')
+        .evaluateAll((bars) => bars.map((b) => b.getAttribute('aria-valuenow')).join(','))
+        .catch(() => ''),
+    }),
+    (v) => /\/result$/.test(new URL(v.url).pathname),
+    (v) => v.progress,
+    ms,
+  );
+}
+
 /** 같은 화면을 밝게·어둡게 한 장씩 저장한다 (docs/http-<이름>-light|dark.png). 합성 데이터만 담긴다. */
 export async function shot(page: Page, name: string, fullPage = true) {
   mkdirSync(DOCS, { recursive: true });
@@ -71,6 +120,9 @@ export async function shot(page: Page, name: string, fullPage = true) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.screenshot({
       path: join(DOCS, `http-${name}-${scheme}.png`),
+      // 한 번만 표시하는 라인 키와 통보 서명 암호는 화면 점검 자료에도 남기지 않는다.
+      mask: [page.locator('[role="alert"] input[readonly], input[type="password"]')],
+      maskColor: '#64748b',
       fullPage,
       animations: 'disabled',
     });
@@ -101,7 +153,7 @@ export async function upload(
 }
 
 /** 밝은 바탕, 둥근 부품, 불량이면 어두운 긁힘 사각형. 위치는 사진마다 조금씩 다르다. */
-export function detectionImage(i: number, defect: boolean) {
+export function detectionImage(i: number, defect: boolean, backgroundOffset = 0) {
   const w = 160;
   const h = 96;
   const x0 = 40 + (i % 5) * 6;
@@ -115,7 +167,7 @@ export function detectionImage(i: number, defect: boolean) {
         return [55, 43, 40];
       return Math.hypot(x - 80, y - 48) < 40
         ? [150 + n, 155 + n, 157 + n]
-        : [224 + n, 225 + n, 223 + n];
+        : [224 + n + backgroundOffset, 225 + n, 223 + n];
     },
     h,
   );
@@ -159,10 +211,18 @@ export async function seedDetection(name: string, count = 160, defects = 112) {
 /** 학습을 시작하고 끝날 때까지 기다린다. 끝난 모델 id를 돌려준다. */
 export async function trainFast(projectId: string): Promise<string> {
   const job = await api<{ id: string }>(`/projects/${projectId}/training`, { speed: 'fast' });
-  await until(
+  await untilWhileMoving(
     '학습',
-    () => api<{ state: string; error?: string }>(`/projects/${projectId}/jobs/${job.id}`),
+    () =>
+      api<{
+        state: string;
+        stage?: string | null;
+        epoch?: number | null;
+        step?: number | null;
+        error?: string;
+      }>(`/projects/${projectId}/jobs/${job.id}`),
     (j) => ['done', 'failed', 'stopped'].includes(j.state),
+    (j) => [j.state, j.stage, j.epoch, j.step].join('|'),
     600_000,
   );
   const project = await api<{ latestModelId: string | null }>(`/projects/${projectId}`);

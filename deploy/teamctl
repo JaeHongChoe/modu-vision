@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+unit=${MV_TEAM_UNIT:-modu-team.service}
+case "${1:-}" in
+    check-boot)
+        rc=0
+        if [[ $(systemctl --user is-enabled -- "$unit" 2>/dev/null) != enabled ]]; then
+            echo "경고 [boot_unit_disabled] 서비스 자동 시작을 확인하십시오: systemctl --user enable -- $unit" >&2
+            rc=1
+        fi
+        if [[ $(loginctl show-user "$(id -u)" -p Linger --value 2>/dev/null) != yes ]]; then
+            echo '경고 [boot_linger_unconfirmed] 로그인 전 시작 설정을 확인하십시오: loginctl show-user "$USER" -p Linger' >&2
+            rc=1
+        fi
+        if [[ $(systemctl --user is-enabled -- modu-team-backup.timer 2>/dev/null) != enabled ]]; then
+            echo "실패 [backup_schedule_disabled] 시범 운영에 필요한 백업 예약을 활성화하십시오." >&2
+            rc=1
+        fi
+        "$(dirname "$0")/check-installation"
+        exit "$rc"
+        ;;
+    start|stop|restart|status|is-active)
+        exec systemctl --user "$1" -- "$unit"
+        ;;
+    *)
+        echo "사용법: deploy/teamctl {start|stop|restart|status|is-active|check-boot}" >&2
+        exit 2
+        ;;
+esac

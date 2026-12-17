@@ -16,6 +16,7 @@ import inspect
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import types
@@ -178,6 +179,13 @@ def main(argv=None, *, output_path=OUTPUT, render=generate, script="generate_api
     parser.add_argument('--file', type=Path, default=output_path, help='the generated file (default: the committed one)')
     options = parser.parse_args(argv)
     output = options.file.resolve()
+    if render is generate and __name__ != '__main__':
+        # An embedding process can have active job-ledger writers. They must
+        # never observe the schema generator's temporary stores or working folder.
+        args = [sys.executable, str(Path(__file__).resolve()), '--file', str(output)]
+        if options.check:
+            args.append('--check')
+        return subprocess.run(args, check=False).returncode
     saved_env, saved_cwd = {name: os.environ.get(name) for name in _STORES}, os.getcwd()
     with tempfile.TemporaryDirectory(prefix='api-types-') as folder:
         for name in _STORES:

@@ -1,5 +1,7 @@
 """Two PLC-owned words and one coherent thirteen-word gateway status frame."""
 from contextlib import asynccontextmanager
+import os
+from pathlib import Path
 from pymodbus.client import AsyncModbusTcpClient
 from pymodbus.datastore import ModbusDeviceContext, ModbusSequentialDataBlock, ModbusServerContext
 from pymodbus.server import ModbusTcpServer
@@ -7,6 +9,68 @@ from asyncua import Server, ua
 
 NAMESPACE = "urn:modu:line:v1"
 INITIAL = [0, 0, 3, 0, 1] + [0] * 8
+
+
+class ClientTrust:
+    """Accept only the certificates the integrator placed in the trust directory.
+
+    An unknown certificate and an expired or not yet valid certificate both fail closed. The
+    check uses the cryptography library that asyncua already depends on; it does not call a
+    network. asyncua runs it when a session is created (`__call__`), and `PlcSession` runs it
+    again when the session is activated.
+    """
+
+    def __init__(self, paths):
+        from cryptography import x509
+        from cryptography.hazmat.primitives.serialization import Encoding
+        self.trusted = {}
+        for path in paths:
+            certificate = x509.load_pem_x509_certificate(Path(path).read_bytes())
+            self.trusted[certificate.public_bytes(Encoding.DER)] = certificate
+
+    def check(self, der):
+        from datetime import datetime, timezone
+        from asyncua.ua.uaerrors import UaStatusCodeError
+        certificate = self.trusted.get(bytes(der))
+        if certificate is None:
+            raise UaStatusCodeError(ua.StatusCodes.BadSecurityChecksFailed)
+        now = datetime.now(timezone.utc)
+        if certificate.not_valid_before_utc > now or certificate.not_valid_after_utc < now:
+            raise UaStatusCodeError(ua.StatusCodes.BadCertificateTimeInvalid)
+
+    async def __call__(self, certificate, description):
+        from cryptography.hazmat.primitives.serialization import Encoding
+        self.check(certificate.public_bytes(Encoding.DER))
+
+
+class PlcSession:
+    """asyncua user manager: a session is activated only for the user "plc" with the configured
+    password, on a channel signed and encrypted with a trusted, currently valid client certificate.
+
+    asyncua lets any client open an unsecured channel for discovery and, unless stopped here,
+    would create and activate a session on it even when no unsecured endpoint is offered. Such
+    a channel carries no client certificate, so it is refused. asyncua passes the channel's
+    client certificate as `certificate`. (Assigning a function to `Server.user_manager`, as an
+    earlier version did, is silently ignored by asyncua.)
+    """
+
+    def __init__(self, expected, trust):
+        self.expected, self.trust = expected.encode(), trust
+
+    def get_user(self, iserver, username=None, password=None, certificate=None):
+        import hmac
+        from asyncua.server.user_managers import User, UserRole
+        from asyncua.ua.uaerrors import UaStatusCodeError
+        if certificate is None or password is None:
+            return None
+        try:
+            self.trust.check(certificate)
+        except UaStatusCodeError:
+            return None
+        given = password.encode() if isinstance(password, str) else bytes(password)
+        if username == "plc" and hmac.compare_digest(given, self.expected):
+            return User(role=UserRole.User, name="plc")
+        return None
 
 
 class LocalModbus:
@@ -48,8 +112,28 @@ class Opc:
         await self.status.write_value(ua.Variant(frame, ua.VariantType.UInt16))
 
 
+def configure_secure(server, trusted_clients):
+    """Sign and encrypt the OPC UA channel. Called only when both certificate files are set;
+    without them the server is the plain, anonymous one for a closed cell network.
+
+    Only Basic256Sha256 with SignAndEncrypt is offered, sessions need the user "plc" with the
+    password from MODU_LINE_PLC_PASSWORD (there is no default), and the client certificate must
+    be one of trusted_clients (PEM paths) and currently valid. An empty list accepts no client.
+    """
+    expected = os.environ.get("MODU_LINE_PLC_PASSWORD")
+    if not expected:
+        raise ValueError("signed and encrypted OPC UA needs MODU_LINE_PLC_PASSWORD in the environment file")
+    server.set_security_policy([ua.SecurityPolicyType.Basic256Sha256_SignAndEncrypt])
+    server.set_identity_tokens([ua.UserNameIdentityToken])
+    trust = ClientTrust(trusted_clients or [])
+    # asyncua calls the validator with the client certificate during CreateSession, and the
+    # user manager during ActivateSession.
+    server.iserver.certificate_validator = trust
+    server.iserver.set_user_manager(PlcSession(expected, trust))
+
+
 @asynccontextmanager
-async def transport(mode, host, port):
+async def transport(mode, host, port, *, certificate=None, private_key=None, trusted_clients=None):
     if mode == "modbus-client":
         client = AsyncModbusTcpClient(host, port=port, timeout=1, retries=0)
         try:
@@ -71,6 +155,11 @@ async def transport(mode, host, port):
         server = Server()
         await server.init()
         server.set_endpoint(f"opc.tcp://{host}:{port}/modu/")
+        if certificate and private_key:
+            configure_secure(server, trusted_clients or [])
+            await server.load_certificate(certificate)
+            # asyncua names this argument format but the function reads extension.
+            await server.load_private_key(private_key, None, "PEM")
         ns = await server.register_namespace(NAMESPACE)
         async def node(name, value):
             return await server.nodes.objects.add_variable(ua.NodeId(name, ns), name,

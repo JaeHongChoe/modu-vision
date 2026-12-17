@@ -39,7 +39,10 @@ test('실제 엔진: 생성한 코드 사진으로 리더를 만들고 영역을
       g.font = 'bold 46px "DejaVu Sans", Arial, sans-serif';
       g.textBaseline = 'middle';
       g.fillText(code, 20 + (i % 3) * 4, 48 + (i % 2) * 2);
-      out.push({ name: `code-${i}.png`, base64: c.toDataURL('image/png').split(',')[1] as string });
+      out.push({
+        name: `code-${i === codes.length - 1 ? 10 : i}.png`,
+        base64: c.toDataURL('image/png').split(',')[1] as string,
+      });
     }
     return out;
   }, CODES);
@@ -55,7 +58,7 @@ test('실제 엔진: 생성한 코드 사진으로 리더를 만들고 영역을
     await api<{ items: { id: string; name: string; width: number; height: number }[] }>(
       `/projects/${id}/photos?limit=50`,
     )
-  ).items.sort((a, b) => a.name.localeCompare(b.name));
+  ).items.sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
   expect(photos).toHaveLength(8);
 
   // 카탈로그: 엔진이 설치되어 있다
@@ -107,8 +110,13 @@ test('실제 엔진: 생성한 코드 사진으로 리더를 만들고 영역을
   // 화면: 읽기 결과와 제안이 서버의 값과 같다
   await page.goto(`/p/${id}/result`);
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByLabel('영역 1 전사')).toHaveValue(CODES[0]!);
   await shot(page, 'ocr-1-result');
   await page.goto(`/p/${id}/data`);
+  await expect(page.locator('.photo-strip button span')).toHaveText([
+    '✓ code-0.png',
+    ...files.slice(1).map((f) => f.name),
+  ]);
   await page.getByRole('button', { name: '자동 검출 제안 받기' }).click();
   await expect(page.getByText(read.text, { exact: false }).first()).toBeVisible({
     timeout: 60_000,

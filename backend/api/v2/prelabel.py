@@ -243,17 +243,21 @@ def start_prelabel(project_id: str, request: Request, body: PrelabelStart):
             selected = {}
             calibration = read_calibration(db, body.modelId)
             if body.budget is not None:
+                from .legacy_inputs import require_readable
                 if calibration["status"] != "ready" or calibration.get("modelVersion") != version:
                     code = calibration["status"] if calibration.get("modelVersion") == version else "calibration_required"
-                    raise ApiV2Error(409, code, "이 모델의 검증 사진으로 예산 보정을 먼저 완료하십시오.")
+                    raise ApiV2Error(409, code, "이 모델의 검증 사진으로 사전 박스 기준을 먼저 계산하십시오.")
                 state = store.read_state(project)
                 ids = body.photoIds if body.photoIds is not None else [
                     pid for pid in routes._ordered(state)
                     if not state["photos"][pid]["reviewed"] and not state["photos"][pid]["boxes"]
                 ]
-                selected = {pid: routes._photo(project, state, pid)["sha256"] for pid in ids}
+                for pid in ids:
+                    photo = routes._photo(project, state, pid)
+                    require_readable(photo)
+                    selected[pid] = photo["sha256"]
                 if not selected:
-                    raise ApiV2Error(422, "no_prelabel_photos", "사전 박스를 만들 사진을 선택하십시오.")
+                    raise ApiV2Error(422, "no_prelabel_photos", "미확인이고 박스가 없는 사진이 없습니다. 새 사진을 추가한 뒤 다시 시도하십시오.")
             pending = {"jobs": {}}
             store.add_job(pending, jid, "prelabel", modelId=body.modelId, budget=body.budget,
                           modelVersion=version, targets=selected, last_state="queued", stage="queued",
@@ -522,6 +526,55 @@ def batches_for(db, pid):
            ORDER BY json_extract(j.body,'$.created_at') DESC, b.job DESC""", (pid,))]
 
 
+def require_separate_confirmation(project, state, pid):
+    """A normal box autosave is not a review event, including for a zero-proposal photo."""
+    if not any(j["kind"] == "prelabel" for j in state.get("jobs", {}).values()):
+        return
+    with connection(project) as db:
+        if db.execute("""SELECT 1 FROM prelabel_batches b JOIN jobs j ON j.id=b.job
+                         WHERE b.photo=? AND json_extract(j.body,'$.last_state')='done' LIMIT 1""",
+                      (pid,)).fetchone():
+            raise ApiV2Error(409, "prelabel_confirmation_required",
+                             "박스를 미확인으로 저장한 뒤 사전 박스에서 사진 확인을 완료하십시오.")
+
+
+def check_training_reviews(project, state):
+    """Guard old catalogues in which moving an accepted box could mark the whole photo reviewed.
+
+    Re-running proposals on an existing human annotation preserves it until a box is added.
+    Only the latest completed batch for each photo can be acted upon.
+    """
+    if not any(j["kind"] == "prelabel" for j in state.get("jobs", {}).values()):
+        return
+    from .routes import _ordered
+
+    # Sort only the jobs. Sorting the proposal payloads would duplicate an entire large
+    # catalogue in SQLite's temporary storage.
+    remaining = {pid for pid, p in state["photos"].items() if p.get("reviewed")}
+    with connection(project) as db:
+        jobs = db.execute("""SELECT id FROM jobs
+                            WHERE json_extract(body,'$.kind')='prelabel'
+                            AND json_extract(body,'$.last_state')='done'
+                            ORDER BY json_extract(body,'$.created_at') DESC, id DESC""").fetchall()
+        for (jid,) in jobs:
+            if not remaining:
+                break
+            for pid, raw in db.execute("SELECT photo,body FROM prelabel_batches WHERE job=?", (jid,)):
+                if pid not in remaining:
+                    continue
+                remaining.remove(pid)
+                batch = json.loads(raw)
+                counts = batch["counters"]
+                if batch["confirmedAt"] is None:
+                    if not (counts["accepted"] or counts["added"]):
+                        continue
+                elif not any(p["status"] == "pending" for p in batch["proposals"]):
+                    continue
+                number = _ordered(state).index(pid) + 1
+                raise ApiV2Error(409, "incomplete_prelabel_review",
+                                 f"사진과 이름표에서 {number}번 사진의 사전 박스를 검수하고 사진 확인을 완료한 뒤 학습하십시오.")
+
+
 def review_view(db, project, state, pid, batch=None):
     from . import routes
     photo = routes._photo(project, state, pid)
@@ -600,6 +653,9 @@ def apply_review(photo, batch, body, classes, username, at):
         photo.update(revision=photo["revision"] + 1, reviewed=False, split=None)
         batch.update(confirmedAt=None, confirmedBy=None)
     if action == "confirm":
+        if any(p["status"] == "pending" for p in batch["proposals"]):
+            raise ApiV2Error(409, "proposals_pending",
+                             "확인 대기 중인 제안을 채택하거나 제외한 뒤 사진 확인을 완료하십시오.")
         if not photo["reviewed"]:
             photo.update(revision=photo["revision"] + 1, reviewed=True)
         photo.update(reviewedBy=username, reviewedAt=time.time())
@@ -633,6 +689,10 @@ def review_prelabel(project_id: str, photo_id: str, job_id: str, request: Reques
             return review_view(db, project, state, photo_id, batch)
 
         routes._refuse_while_busy(request, project, "사전 박스를 검수", photo_edit=True)
+        from .access import check_photo_claim
+        check_photo_claim(request, state, photo_id)
+        from .legacy_inputs import require_readable
+        require_readable(photo)
         if (body.revision != photo["revision"] or body.photoVersion != photo["sha256"]
                 or body.photoVersion != batch["photoVersion"]
                 or not original_matches(project, photo, body.photoVersion)
@@ -645,6 +705,6 @@ def review_prelabel(project_id: str, photo_id: str, job_id: str, request: Reques
         event = dict(actor=username, at=at, request=payload, labelId=label_id)
         db.execute("INSERT INTO prelabel_events VALUES(?,?,?,?,?)",
                    (job_id, photo_id, body.operationId, username, json.dumps(event)))
-        if body.revision != photo["revision"]:
+        if body.revision != photo["revision"] or body.action == "confirm":
             photo_pages.replace(db, project, state)
         return review_view(db, project, state, photo_id, batch)

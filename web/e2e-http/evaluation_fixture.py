@@ -1,0 +1,174 @@
+"""Write synthetic saved evaluations into the browser suite's isolated project store."""
+import json
+from pathlib import Path
+import sys
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from backend.api.routes_project import _load_project_unfenced
+from backend.api.v2 import routes, store
+from backend.main import create_app
+
+MODEL = "job_browser_saved_evaluation"
+
+
+def allow_saved_model():
+    # There is no trained engine for this fixture. Readiness alone is substituted.
+    original = routes._model
+
+    def lookup(request, project, model_id, *, kind=None):
+        if model_id == MODEL:
+            return routes.require_model_kind(project, model_id, kind=kind)
+        return original(request, project, model_id, kind=kind)
+
+    routes._model = lookup
+
+
+def evaluation(method, cohort):
+    defects = int(cohort != "unmeasured")
+    misses = int(cohort in ("missed", "legacy"))
+    result = dict(modelId=MODEL, split="val", total=2, correct=2-misses, mistakes=[], usedForSelection=True)
+    if method in ("binary", "classes"):
+        labels = ["OK", "NG"] if method == "binary" else ["OK", "scratch", "crack"]
+        cells = [[0] * len(labels) for _ in labels]
+        cells[0][0], cells[1][0], cells[1][1] = 2-defects, misses, defects-misses
+        result["confusion"] = dict(labels=labels, cells=cells)
+        return result
+    if method == "detection":
+        return dict(result, totalPhotos=2, defectivePhotos=defects,
+                    photosWithMatchedDefect=defects-misses, perClass={})
+    rows = [dict(photoId=f"photo-{i}", name=f"sample-{i}.png", split="val", score=.1 if i else .2 if misses else .8,
+                 defective=bool(defects and not i), label="defect" if defects and not i else "good",
+                 verdict="REVIEW", verdictAtThreshold="OK" if i or misses or not defects else "NG",
+                 perClass={}, missedRegions=[], falseRegions=[], originalUrl=None, heatmapUrl=None, polygons=[])
+            for i in range(2)]
+    if method == "segmentation":
+        # The approval gate checks the target counts of every validation photo,
+        # including explicit zeroes on good photos, and the recorded split sizes.
+        for row in rows:
+            target = row["defective"]
+            row["perClass"] = {"scratch": dict(found=int(target and not misses), missed=int(target and misses), false=0)}
+            if not target:
+                row["score"] = .1
+        return dict(result, photos=rows, threshold=.5, splitCounts={"val": len(rows), "test": 0},
+                    validationRecall={"photo": {"total": defects, "hit": defects-misses}},
+                    perClass={}, passEvidence=dict(allowAutomaticPass=False,
+                        defectiveValidationPhotos=defects, falsePasses=misses,
+                        zeroMissUpper95AtFixedThreshold=None))
+    counts = dict(good=2-defects, defects=defects, missedDefects=misses, flaggedGood=0, processingFailures=0)
+    return dict(result, threshold=.5, photos=rows, independent=counts, calibrationAtThreshold=counts,
+                calibration=dict(counts, threshold=.5, warning=None),
+                independentParts=dict(counts, missRateUpper95=None), reason=None, autoOkOverride=None)
+
+
+def seed(project_dir, method):
+    app = create_app(project_dir=project_dir)
+    task = "classification" if method in ("binary", "classes") else method
+    api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
+    ids = {}
+    for cohort in ("missed", "zero", "unmeasured", "legacy"):
+        variant = {"binary": "goodbad", "classes": "kinds"}.get(method)
+        response = api.post("/api/v2/projects", json={"name": f"평가 기록 {method} {cohort} {uuid4().hex[:8]}",
+                                                     "task": task, "variant": variant})
+        response.raise_for_status()
+        project_id = response.json()["id"]
+        folder, = Path(project_dir).glob(f"*-{project_id}")
+        project = _load_project_unfenced(folder)
+        model_dir = Path(project["models_dir"]) / MODEL
+        model_dir.mkdir(parents=True)
+        if method in ("detection", "segmentation"):
+            from backend.tests.test_operating_model import seed_approved_dense_fixture
+            seed_approved_dense_fixture(project, MODEL, Path(project_dir).parent / "fixture-weights")
+        result = evaluation(method, cohort)
+        if method in ("binary", "classes"):
+            # Policy reads the saved classes and validation scores without running inference.
+            (model_dir / "classifier.onnx").touch()
+            (model_dir / "model_meta.json").write_text(json.dumps({"classes": result["confusion"]["labels"]}))
+            (model_dir / "validation_scores.json").write_text(json.dumps([["OK", "OK", .95], ["NG", "OK", 1.]]))
+        if method == "anomaly":
+            (model_dir / "patchcore-input.json").write_text(json.dumps({"anomalyPolicyVersion": 3}))
+            (model_dir / "anomaly-results.json").write_text(json.dumps(result["photos"]), encoding="utf-8")
+        key = "resultSummary" if cohort == "legacy" else "frozenResults"
+        with store.transaction(project) as state:
+            if method in ("binary", "classes"):
+                state["normal_label"] = "OK"
+            if method == "anomaly":
+                state["review_threshold"] = result["threshold"]
+            summary = {key: result}
+            if method == "anomaly" and cohort == "unmeasured":
+                from backend.api.v2 import model_manifests
+                from backend.tests.test_api_v2 import png
+
+                pixels = png()
+                digest = model_manifests.digest_bytes(pixels)
+                original = model_manifests.object_path(project, digest)
+                original.parent.mkdir(parents=True, exist_ok=True)
+                original.write_bytes(pixels)
+                frozen = {"photos": {"training-photo": {"sha256": digest, "label": "good", "split": "train"}}}
+                summary["manifestDigest"] = model_manifests.freeze(project, frozen, {})
+                state["goodOnlyStartingMode"] = "pass_while_unverified"
+            store.add_job(state, MODEL, "training", last_state="done", **summary)
+        ids[cohort] = project_id
+    api.close()
+    return ids
+
+
+def seed_prior_approval(project_dir):
+    from backend.api.v2 import designation
+
+    pid = seed(project_dir, "binary")["legacy"]
+    folder, = Path(project_dir).glob(f"*-{pid}")
+    project = _load_project_unfenced(folder)
+    with store.transaction(project) as state:
+        state.pop(designation.HISTORY, None)
+        state["activeModelId"] = MODEL
+        state["autoPassException"] = dict(modelId=MODEL, enabled=True, reason="이전 버전의 서면 예외")
+    designation.migrate(project)
+    designation.initialize_pass_policy(project)
+    designation.initialize_pass_policy(project)
+    return pid
+
+
+def upgrade_normal_roles(project_dir):
+    """Recreate pre-role-policy catalogues for both paths through the real migration."""
+    from backend.api.v2 import designation
+    from backend.tests.test_api_v2 import imported
+
+    ids = seed(project_dir, "binary")
+    app = create_app(project_dir=project_dir)
+    api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
+    for key, labels in [("legacy", ("OK", "NG", "양품")), ("zero", ("OK", "NG"))]:
+        pid = ids[key]
+        imported(api, pid, labels=labels, per_label=3)
+        folder, = Path(project_dir).glob(f"*-{pid}")
+        project = _load_project_unfenced(folder)
+        with store.transaction(project) as state:
+            for field in ("explicit_roles", "normalRevision", "normalLabelCleared", designation.HISTORY):
+                state.pop(field, None)
+            state.update(activeModelId=MODEL, normal_label=None, normal_aliases=[])
+        designation.migrate(project)
+        assert not designation.migrate(project)
+    api.close()
+    return dict(pending=ids["legacy"], recorded=ids["zero"])
+
+
+def legacy_reason(project_dir, project_id):
+    """The current API refuses invisible reasons. Recreate one only on the synthetic model."""
+    folder, = Path(project_dir).glob(f"*-{project_id}")
+    project = _load_project_unfenced(folder)
+    with store.transaction(project) as state:
+        exception = state["autoPassException"]
+        assert state["activeModelId"] == exception["modelId"] == MODEL and exception["enabled"]
+        exception["reason"] = exception["writtenReason"] = "\u200b"
+
+
+if __name__ == "__main__":
+    if sys.argv[2] == "normal-roles":
+        print(json.dumps(upgrade_normal_roles(sys.argv[1])))
+    elif sys.argv[2] == "prior-approval":
+        print(seed_prior_approval(sys.argv[1]))
+    elif sys.argv[2] == "legacy-reason":
+        legacy_reason(sys.argv[1], sys.argv[3])
+    else:
+        print(json.dumps(seed(sys.argv[1], sys.argv[2])))

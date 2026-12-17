@@ -31,6 +31,10 @@ export interface MetricSummary {
   outDays: number;
   /** 값이 있는 날 수 */
   knownDays: number;
+  /** 검사했지만 이 항목을 계산할 수 없는 날 수 */
+  missingDays: number;
+  /** 표시 중인 값과 같은 범위의 실제 장수. 알 수 없으면 비워 둔다. */
+  count: { part: number; total: number } | null;
   state: MetricState;
 }
 
@@ -44,7 +48,11 @@ export interface WindowSummary {
   days: DriftDay[];
   volume: number;
   mix: VerdictMix;
-  /** 사람이 확인한 장수와 그중 모델 판정을 바꾼 장수 */
+  sortingCount: number;
+  sortedByPerson: number | null;
+  classified: number;
+  categories: [string, number][];
+  /** 사람이 확인한 장수와 그중 모델의 합격·불합격 판정을 뒤집은 장수. 재검으로 온 사진의 확정은 뒤집은 것이 아니다. */
   reviewed: number;
   overturned: number;
   passToFail: number;
@@ -64,6 +72,16 @@ export function verdictMix(day: Pick<DriftDay, 'verdictMix'>): VerdictMix {
   return { pass: m['합격'] ?? 0, review: m['재검'] ?? 0, fail: m['불합격'] ?? 0 };
 }
 
+// 종류 이름 ‘합격’과 판정 ‘합격’을 합치지 않는다. 서버가 붙인 앞부분 한 번만 뗀다.
+const CATEGORY = '분류 · ';
+function categoriesOf(day: DriftDay) {
+  return Object.entries(day.verdictMix).filter(([key]) => key.startsWith(CATEGORY));
+}
+
+export function classifiedCount(day: DriftDay): number {
+  return categoriesOf(day).reduce((sum, [, count]) => sum + count, 0);
+}
+
 function limitOf(metric: Metric, t: Thresholds): number {
   if (metric === 'reviewRate') return t.reviewRate ?? DEFAULT_THRESHOLDS.reviewRate;
   if (metric === 'passToFailRate') return t.passToFailRate ?? DEFAULT_THRESHOLDS.passToFailRate;
@@ -76,39 +94,60 @@ function valueOf(day: DriftDay, metric: Metric): number | null {
   return day.inputs[metric]?.relativeChange ?? null;
 }
 
+function rateCount(day: DriftDay, metric: Metric): MetricSummary['count'] {
+  if (metric === 'passToFailRate') {
+    return day.passReviewed && day.passToFailRate === day.passToFail / day.passReviewed
+      ? { part: day.passToFail, total: day.passReviewed }
+      : null;
+  }
+  if (metric !== 'reviewRate' || day.reviewRate == null || day.volume <= 0) return null;
+  const part = Math.round(day.reviewRate * day.volume);
+  // 서버는 정수 장수로 나눈 값을 그대로 보낸다. 반올림한 비율에서 장수를 짐작하지 않는다.
+  return part >= 0 && part <= day.volume && part / day.volume === day.reviewRate
+    ? { part, total: day.volume }
+    : null;
+}
+
 function metricSummary(days: DriftDay[], metric: Metric, t: Thresholds): MetricSummary {
   const limit = limitOf(metric, t);
   const daily = days.map((d) => valueOf(d, metric));
   let peak: MetricSummary['peak'] = null;
   let outDays = 0;
   let knownDays = 0;
+  let missingDays = 0;
+  let count: MetricSummary['count'] = null;
   daily.forEach((v, i) => {
-    if (v == null || !Number.isFinite(v)) return;
+    if (v == null || !Number.isFinite(v)) {
+      if (days[i]!.volume > 0) missingDays++;
+      return;
+    }
     knownDays += 1;
     if (v > limit) outDays += 1;
-    if (!peak || v > peak.value) peak = { day: days[i]!.day, value: v };
+    if (!peak || v > peak.value) {
+      peak = { day: days[i]!.day, value: v };
+      count = rateCount(days[i]!, metric);
+    }
   });
   let overall: number | null = null;
-  if (metric === 'reviewRate') {
-    // 재검률 = 모델이 재검으로 본 장수 / 검사 장수. 날마다 rate × volume이 그날의 재검 장수다.
-    let num = 0;
-    let den = 0;
-    days.forEach((d) => {
-      if (d.reviewRate == null || d.volume <= 0) return;
-      num += d.reviewRate * d.volume;
-      den += d.volume;
-    });
-    overall = den > 0 ? num / den : null;
+  if (metric === 'reviewRate' && !missingDays) {
+    const counts = days.filter((d) => d.volume > 0).map((d) => rateCount(d, metric));
+    if (counts.length && counts.every((c) => c !== null)) {
+      count = counts.reduce((a, c) => ({ part: a.part + c.part, total: a.total + c.total }));
+      overall = count.part / count.total;
+    }
   }
   const state: MetricState = outDays > 0 ? 'out' : knownDays > 0 ? 'ok' : 'unknown';
-  return { metric, daily, overall, peak, limit, outDays, knownDays, state };
+  return { metric, daily, overall, peak, limit, outDays, knownDays, missingDays, count, state };
 }
 
 export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary {
   const mix: VerdictMix = { pass: 0, review: 0, fail: 0 };
+  const categories = new Map<string, number>();
+  let sortingCount = 0;
+  let sortedByPerson: number | null = 0;
+  let classified = 0;
   let volume = 0;
   let reviewed = 0;
-  let overturned = 0;
   let passToFail = 0;
   let failToPass = 0;
   for (const d of days) {
@@ -116,26 +155,39 @@ export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary 
     mix.pass += m.pass;
     mix.review += m.review;
     mix.fail += m.fail;
+    for (const [key, count] of categoriesOf(d)) {
+      const name = key.slice(CATEGORY.length);
+      categories.set(name, (categories.get(name) ?? 0) + count);
+      classified += count;
+    }
+    sortingCount += d.sortingCount ?? classifiedCount(d);
+    if (d.volume && d.sortedByPerson == null) sortedByPerson = null;
+    else if (sortedByPerson != null) sortedByPerson += d.sortedByPerson ?? 0;
     volume += d.volume;
     reviewed += d.reviewed;
-    if (d.overrideRate != null) overturned += Math.round(d.overrideRate * d.reviewed);
     passToFail += d.passToFail;
     failToPass += d.failToPass;
   }
+  const overturned = passToFail + failToPass;
   const rates = RATE_METRICS.map((m) => metricSummary(days, m, t));
   const inputs = INPUT_METRICS.map((m) => metricSummary(days, m, t));
   const alerts = days.flatMap((d) => d.alerts.map((alert) => ({ day: d.day, alert }))).reverse();
   const all = [...rates, ...inputs];
   const outCount = all.filter((m) => m.state === 'out').length;
+  const sortingOnly = volume > 0 && sortingCount === volume;
   const state: MetricState = outCount
     ? 'out'
-    : rates.every((m) => m.state === 'ok')
+    : rates.every((m) => m.state === 'ok' || (sortingOnly && m.metric === 'passToFailRate'))
       ? 'ok'
       : 'unknown';
   return {
     days,
     volume,
     mix,
+    sortingCount,
+    sortedByPerson,
+    classified,
+    categories: [...categories].sort(([a], [b]) => a.localeCompare(b, 'ko-KR')),
     reviewed,
     overturned,
     passToFail,
@@ -160,12 +212,40 @@ export function dayLabel(day: string, style: 'long' | 'short' = 'long'): string 
     : d.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' });
 }
 
+function roundedPercent(value: number) {
+  const scale = value < 0.1 || (value >= 0.995 && value <= 1.005) ? 1000 : 100;
+  return Math.round(value * scale) / scale;
+}
+
 /** 0.0612 → "6.1%". 소수 첫째 자리까지, 정수면 소수점 없이. */
 export function percent(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return '';
-  return (
-    (value * 100).toLocaleString('ko-KR', {
-      maximumFractionDigits: value * 100 < 10 ? 1 : 0,
-    }) + '%'
-  );
+  if (value > 0 && value < 0.001) return '0.1% 미만';
+  if (value > 0.999 && value < 1) return '99.9% 초과';
+  if (value > 1 && value < 1.001) return '100% 초과';
+  return limitPercent(roundedPercent(value));
+}
+
+/** 소수점 위치만 옮긴다. 입력값을 100으로 나누면서 경계값이 한 단계 달라지지 않게 한다. */
+export function shiftLimit(value: number, places: 2 | -2): number {
+  const [digits, exponent = 0] = String(value).split('e');
+  return Number(`${digits}e${Number(exponent) + places}`);
+}
+
+export function limitPercent(value: number): string {
+  return value.toLocaleString('ko-KR', { style: 'percent', maximumSignificantDigits: 17 });
+}
+
+/** 설정한 허용 범위와 반올림한 측정값이 반대로 읽히거나 같아 보이지 않게 한다. */
+export function comparedPercent(value: number, limit: number): string {
+  if (value === limit) return limitPercent(limit);
+  if (Math.sign(roundedPercent(value) - limit) === Math.sign(value - limit)) return percent(value);
+  const precise = Math.round(value * 10000) / 10000;
+  if (
+    Math.sign(precise - limit) === Math.sign(value - limit) &&
+    (precise !== 0 || value === 0) &&
+    (precise !== 1 || value === 1)
+  )
+    return limitPercent(precise);
+  return `${limitPercent(limit)} ${value > limit ? '초과' : '미만'}`;
 }

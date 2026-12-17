@@ -59,15 +59,19 @@ class Detector:
             refine(image, boxes, self.orientation, direction_only=bool(self.meta.get("directionHead")))
         return boxes
 
-    def saved_evaluation(self):
+    def saved_evaluation(self, override=None):
+        from backend.api.v2.verdict import detection_threshold
+        cutoff = detection_threshold(self.meta, override)
         path = self.root / "detection_evaluation.json"
+        if cutoff != detection_threshold(self.meta):
+            path = self.root / "detection_evaluation_override.json"
         if path.is_symlink():
             raise ValueError("평가 파일을 확인하십시오.")
         if path.is_file():
             saved = json.loads(path.read_text(encoding="utf-8"))
-            if "validationScores" in saved:
+            if saved.get("inclusiveCutoff") and saved.get("confidenceThreshold") == cutoff:
                 return saved
-        result = self.evaluate()
+        result = self.evaluate(cutoff)
         fd, temporary = tempfile.mkstemp(dir=self.root)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -77,7 +81,9 @@ class Detector:
             Path(temporary).unlink(missing_ok=True)
         return result
 
-    def evaluate(self):
+    def evaluate(self, cutoff=None):
+        from backend.api.v2.verdict import detection_threshold
+        cutoff = detection_threshold(self.meta, cutoff)
         classes = self.meta["classes"]
         counts = {c: dict(found=0, missed=0, false=0) for c in classes}
         mistakes = []
@@ -107,7 +113,7 @@ class Detector:
                 oriented_rows.append((recipe["orientedLabels"][name],predictions))
             total += 1
             overflow = getattr(self, "overflow_score", None)
-            limited += int(overflow is not None and overflow > self.meta["confidence"])
+            limited += int(overflow is not None and overflow >= cutoff)
             defective += bool(truth)
             validation_scores.append([bool(truth), max((box["confidence"] for box in predictions), default=None),
                                       overflow])
@@ -115,7 +121,7 @@ class Detector:
             rotated = recipe.get("orientedLabels", {}).get(name, [])
             false = []
             for b in predictions:
-                if b["confidence"] <= self.meta["confidence"]:
+                if b["confidence"] < cutoff:
                     continue
                 candidates = [(index, t) for index, t in remaining if classes[t[4]] == b["cls"]]
                 if candidates:
@@ -170,7 +176,8 @@ class Detector:
             validationScores=validation_scores,
             photosWithMatchedDefect=found_photos,
             totalPhotos=total,
-            confidenceThreshold=self.meta["confidence"],
+            inclusiveCutoff=True, confidenceThreshold=cutoff,
+            defaultThreshold=detection_threshold(self.meta),
             iouThreshold=0.5,
             evaluatedAt=datetime.now(timezone.utc).isoformat(),
         )

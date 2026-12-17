@@ -19,12 +19,20 @@ def test_every_approval_has_preview(server):
     args = dict(
         project_id="prj",
         model_id="model",
-        body=dict(reason="independent_defect_missed", threshold=0.8, enabled=True),
+        body=dict(reason="independent_defect_missed", threshold=0.8, enabled=True, writtenReason="비교 기록을 확인했습니다."),
     )
     assert approval_target("anomaly_auto_ok", args) == {
         "model_id": "model",
         "project_id": "prj",
         **args["body"],
+        "expectedRegionRevision": 0,
+    }
+    args["body"]["expectedRegionRevision"] = 3
+    assert approval_target("anomaly_auto_ok", args) == {
+        "model_id": "model",
+        "project_id": "prj",
+        **args["body"],
+        "expectedRegionRevision": 3,
     }
 
 

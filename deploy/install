@@ -4,22 +4,33 @@ umask 077
 cd "$(dirname "$0")/.."
 data=${MV_DATA:-"$HOME/.local/share/modu-team"}
 engine=${MV_DEVICE:-cpu}
-case "$engine" in cpu) index=cpu;; cuda) index=cu130;; *) exit 2;; esac
+case "$engine" in
+    cpu) index=cpu;;
+    cuda) index=cu130;;
+    *) echo "설치할 학습 장치를 MV_DEVICE=cpu 또는 MV_DEVICE=cuda로 설정하십시오." >&2; exit 2;;
+esac
 if [[ ${MV_ENABLE_ANOMALY:-0} == 1 && $engine != cuda ]]; then
-    echo "The optional Anomalib environment requires MV_DEVICE=cuda." >&2
+    echo "이상 영역 찾기(MV_ENABLE_ANOMALY=1)를 설치하려면 MV_DEVICE=cuda로 설정하십시오. CPU 서버에서는 MV_ENABLE_ANOMALY=0으로 설정하십시오." >&2
     exit 2
 fi
 if [[ ${MV_ENABLE_RFDETR_OBB:-0} == 1 && $engine != cuda ]]; then
-    echo "The optional RF-DETR OBB environment requires MV_DEVICE=cuda." >&2
+    echo "회전 박스 선택 엔진(MV_ENABLE_RFDETR_OBB=1)을 설치하려면 MV_DEVICE=cuda로 설정하십시오. CPU 서버에서는 MV_ENABLE_RFDETR_OBB=0으로 설정하십시오." >&2
     exit 2
 fi
 mkdir -p "$data"
 uv venv --allow-existing --python 3.13 .team-backend
-uv pip install --python .team-backend/bin/python --require-hashes -r build/ci/requirements-ubuntu-py313-cpu.lock
+deploy/check-installation
+# Team runtimes use GetiTune. Omit legacy desktop-only distributions from the shared CI lock.
+# ONNX Runtime is chosen below (deploy/install-runtime): the GPU build when an NVIDIA GPU answers.
+uv pip uninstall --python .team-backend/bin/python ultralytics ultralytics-thop
+uv pip install --python .team-backend/bin/python --require-hashes -r <(
+    awk '/^[^[:space:]#]/ {omit = ($0 ~ /^(ultralytics|ultralytics-thop|onnxruntime)==/)} !omit' \
+        build/ci/requirements-ubuntu-py313-cpu.lock
+)
 if [[ $engine == cuda ]]; then
     uv pip install --python .team-backend/bin/python --require-hashes -r deploy/backend-cuda.lock
 fi
-uv pip check --python .team-backend/bin/python
+MV_DATA="$data" deploy/install-runtime auto
 uv venv --allow-existing --python 3.13 .team-engine
 lock="deploy/engine-$engine.txt"
 uv pip install --python .team-engine/bin/python --no-deps --require-hashes --index-url "https://download.pytorch.org/whl/$index" -r <(grep -E '^(torch|torchvision)==' "$lock")

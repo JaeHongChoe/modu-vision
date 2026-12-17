@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { modelNumber } from '../../domain/modelNames';
 import { formatUnix } from '../../domain/format';
 import {
-  useRestorationModels,
+  type useRestorationModels,
   useRestorationResults,
   type EnhancementPhoto,
   type RestorationPhotoRow,
@@ -85,20 +85,19 @@ function MetricsTable({
 /** 학습한 복원 모델과 검증·시험의 복원 전후 수치 (PSNR, SSIM, 선명도) */
 export function RestorationResults({
   projectId,
+  models,
   photos,
-  modelId: controlled,
+  modelId,
   onModelChange,
 }: {
   projectId: string;
+  models: ReturnType<typeof useRestorationModels>;
   photos: EnhancementPhoto[];
   /** 정하면 모델 선택을 부모가 쥔다 (결과 화면의 첫 문장이 같은 모델의 수치를 말하도록) */
-  modelId?: string | null;
-  onModelChange?: (id: string) => void;
+  modelId: string | null;
+  onModelChange: (id: string) => void;
 }) {
-  const models = useRestorationModels(projectId);
   const items = models.data ?? [];
-  const [chosen, setChosen] = useState<string | null>(null);
-  const modelId = controlled ?? chosen ?? items[0]?.id ?? null;
   const results = useRestorationResults(projectId, modelId);
   const names = new Map(photos.map((p) => [p.id, p.name]));
   return (
@@ -106,7 +105,9 @@ export function RestorationResults({
       <h2 id="enh-results" className="h3">
         {M.resultsTitle}
       </h2>
-      {models.isLoading ? (
+      {models.isError ? (
+        <ErrorBlock message={M.modelsFailed} onRetry={() => void models.refetch()} />
+      ) : models.isLoading ? (
         <LoadingBlock text={M.resultsLoading} />
       ) : items.length === 0 ? (
         <p role="status">{M.noModels}</p>
@@ -118,11 +119,11 @@ export function RestorationResults({
               id="enh-result-model"
               className="select"
               value={modelId ?? ''}
-              onChange={(e) => (onModelChange ?? setChosen)(e.target.value)}
+              onChange={(e) => onModelChange(e.target.value)}
             >
               {items.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {M.modelLabel(formatUnix(m.createdAt) ?? '')}
+                  {M.modelLabel(formatUnix(m.createdAt) ?? '', modelNumber(m.id))}
                 </option>
               ))}
             </select>
@@ -135,7 +136,7 @@ export function RestorationResults({
             <>
               <p className="small">
                 {results.data.degradation ? M.degradationTrained : M.realTrained}
-                {results.data.epochs ? ` · ${M.epochs} ${results.data.epochs}` : ''}
+                {results.data.epochs ? ` · ${M.epochsTrained(results.data.epochs)}` : ''}
               </p>
               <MetricsTable val={results.data.val} test={results.data.test} />
               <WorsePhotos rows={results.data.photos} names={names} />

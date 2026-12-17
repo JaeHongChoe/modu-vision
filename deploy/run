@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 export MODU_GETITUNE_PYTHON="$PWD/.team-engine/bin/python"
 export VISION_AI_PYTHON="$PWD/.team-backend/bin/python"
 data=$(realpath "${MV_DATA:-$HOME/.local/share/modu-team}")
+export MV_DATA="$data"
 if [[ -x .team-anomaly/bin/python ]]; then
     export MODU_ANOMALY_PYTHON="${MODU_ANOMALY_PYTHON:-$PWD/.team-anomaly/bin/python}"
 fi
@@ -31,5 +32,20 @@ if [[ -z ${MODU_REALESRNET_ONNX:-} && -f $data/weights/realesrnet/RealESRNet.onn
     export MODU_REALESRNET_ONNX="$data/weights/realesrnet/RealESRNet.onnx"
     export MODU_REALESRNET_ONNX_SHA256="$digest"
 fi
+# Inspection device: re-probed at every start, because drivers and CUDA_VISIBLE_DEVICES can change.
+# The GPU is used only when a real CUDA run matched the CPU; otherwise the reason goes to the service log.
+if tensorrt=$(compgen -G "$PWD/.team-backend/lib/python3*/site-packages/tensorrt_libs"); then
+    export LD_LIBRARY_PATH="$tensorrt${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+if device=$(MV_DATA="$data" "$VISION_AI_PYTHON" -m backend.inspection_device probe --data "$data" --print-device); then
+    export MODU_PATCH_ORT_DEVICE="$device"
+    if [[ $device == cuda:* ]]; then
+        export MODU_PATCH_ORT_SHARED="${MODU_PATCH_ORT_SHARED:-1}"
+    fi
+else
+    echo "검사 장치를 확인하지 못해 CPU에서 판정합니다." >&2
+    export MODU_PATCH_ORT_DEVICE=cpu
+fi
+export MV_RUNNING_REVISION="$(git rev-parse --verify HEAD 2>/dev/null || true)"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$data/cache}"
 exec "$VISION_AI_PYTHON" -m backend.team_server serve --data "$data" --device "${MV_DEVICE:-cpu}" "$@"

@@ -10,6 +10,7 @@ import type {
   ReadingPhoto,
   ReadingPrediction,
   RegionCalibration,
+  RegionDraftState,
   Transcript,
   TuneJob,
 } from '../reading';
@@ -52,6 +53,8 @@ export function createFakeReading(deps: Deps): ReadingApi & {
     { job: TuneJob; started: number; parent: string; projectId: string }
   >();
   let seq = 0;
+  const regionDrafts = new Map<string, RegionDraftState>();
+  let draftRevisions = 0;
 
   const photosOf = (p: string) => photos.get(p) ?? [];
   const modelsOf = (p: string) => {
@@ -209,9 +212,17 @@ export function createFakeReading(deps: Deps): ReadingApi & {
         calibrationPhotos: [...ids],
         referencePhotoId: body.referencePhotoId,
       };
-      modelsOf(projectId).set(id, { record, createdAt: seq, transcripts: new Map() });
-      active.set(projectId, id);
-      deps.activate(projectId, id);
+      const transcripts = new Map<string, Transcript>(
+        rows.map(({ photoId, texts }) => [
+          photoId,
+          { revision: 1, draft: texts, accepted: null, trainingTexts: texts },
+        ]),
+      );
+      modelsOf(projectId).set(id, { record, createdAt: seq, transcripts });
+      if (!active.has(projectId)) {
+        active.set(projectId, id);
+        deps.activate(projectId, id);
+      }
       return record;
     },
     async getCatalogue() {
@@ -278,7 +289,7 @@ export function createFakeReading(deps: Deps): ReadingApi & {
       const m = model(projectId, modelId);
       const cur = m.transcripts.get(photoId);
       if (!cur || cur.revision !== revision || cur.draft === null) throw fail('revision_conflict');
-      const next = { revision: revision + 1, accepted: cur.draft, draft: null };
+      const next = { ...cur, revision: revision + 1, accepted: cur.draft, draft: null };
       m.transcripts.set(photoId, next);
       return next;
     },
@@ -379,6 +390,24 @@ export function createFakeReading(deps: Deps): ReadingApi & {
       if (!['queued', 'running'].includes(t.job.state)) throw fail('job_finished');
       t.job.state = 'stopping';
       return { ...t.job };
+    },
+    // 서버처럼 사람마다 프로젝트에 하나 (가짜에는 사람이 하나뿐이다)
+    async getRegionDraft(projectId) {
+      const d = regionDrafts.get(projectId);
+      return d
+        ? { ...d, draft: structuredClone(d.draft) }
+        : { revision: null, draft: null, expiresAt: null };
+    },
+    async putRegionDraft(projectId, revision, draft) {
+      const d = regionDrafts.get(projectId);
+      if ((d?.revision ?? null) !== revision) throw fail('revision_conflict');
+      const saved = {
+        revision: `r${++draftRevisions}`,
+        draft: structuredClone(draft),
+        expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+      };
+      regionDrafts.set(projectId, saved);
+      return { ...saved, draft: structuredClone(saved.draft) };
     },
     async compareReaders(projectId, ids) {
       if (new Set(ids).size !== ids.length) throw fail('invalid_models');

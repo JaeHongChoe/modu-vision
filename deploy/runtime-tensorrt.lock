@@ -1,0 +1,6 @@
+# Optional TensorRT runtime for the accelerated inspection check (deploy/install-runtime tensorrt).
+# NVIDIA TensorRT is proprietary (NVIDIA Software License Agreement for TensorRT). It is never bundled:
+# deploy/install-runtime shows the terms, asks for acceptance and fetches this wheel from PyPI.
+# Requires the GPU ONNX Runtime (deploy/backend-ort-gpu.lock). About 6.2 GiB installed.
+tensorrt-cu12-libs==10.16.1.11 \
+    --hash=sha256:53b45a3e82bead09638e7a3ddf4b927254b81fa0d924fe3fe594420a09ebf48b

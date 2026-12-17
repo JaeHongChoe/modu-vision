@@ -3,6 +3,7 @@
  * 내려받는 파일은 서버가 준 바이트 그대로다. 저장(stored)과 deflate 항목을 읽는다.
  */
 import type { ModelPackage, PackageContract, PackageFile } from '../api/modelPackage';
+import { modelNumber } from './modelNames';
 
 interface Entry {
   name: string;
@@ -68,6 +69,42 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 const numbers = (v: unknown): number[] | null =>
   Array.isArray(v) && v.every((n) => typeof n === 'number') ? (v as number[]) : null;
 
+function regionEvidence(region: Record<string, unknown>) {
+  const held = region.approvalBlockedBy;
+  const evaluation = region.latestEvaluation;
+  const count = (n: unknown): n is number =>
+    typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+  const result: Pick<
+    NonNullable<PackageContract['region']>,
+    'latestEvaluation' | 'approvalBlockedBy'
+  > = {};
+  if (
+    held === 'inspection_region_changed' ||
+    held === 'inspection_region_incomplete' ||
+    held === 'inspection_region_normal_changed' ||
+    held === 'inspection_region_missed'
+  ) {
+    result.approvalBlockedBy = held;
+  }
+  if (
+    isRecord(evaluation) &&
+    count(evaluation.evaluated) &&
+    count(evaluation.originalTotal) &&
+    evaluation.evaluated <= evaluation.originalTotal
+  ) {
+    const { evaluated, originalTotal } = evaluation;
+    const measured = (n: unknown) => (count(n) && n <= evaluated ? n : null);
+    result.latestEvaluation = {
+      evaluated,
+      originalTotal,
+      missed: measured(evaluation.missed),
+      falseRejects: measured(evaluation.falseRejects),
+      review: measured(evaluation.review),
+    };
+  }
+  return result;
+}
+
 /** metadata.json에서 화면이 보일 사실만 읽는다. 서버가 주지 않은 값은 비운다. */
 export function contractOf(meta: unknown): PackageContract {
   const m = isRecord(meta) ? meta : {};
@@ -75,17 +112,51 @@ export function contractOf(meta: unknown): PackageContract {
   const size = numbers(m.input_size);
   const split = isRecord(m.trainingPhotosBySplit) ? m.trainingPhotosBySplit : {};
   const runtime = isRecord(m.runtimeVersions) ? m.runtimeVersions : {};
+  const region = isRecord(m.inspectionRegion) ? m.inspectionRegion : null;
+  const splitOrder = ['train', 'val', 'test'];
+  const order = (key: string) => {
+    const index = splitOrder.indexOf(key);
+    return index < 0 ? splitOrder.length : index;
+  };
   return {
+    modelDisplayName: typeof m.modelDisplayName === 'string' ? m.modelDisplayName : null,
     engine: typeof m.engine === 'string' ? m.engine : null,
     classes: Array.isArray(m.classes) ? m.classes.map(String) : [],
     inputSize: size && size.length === 2 ? [size[0] as number, size[1] as number] : null,
     mean: numbers(m.mean),
     std: numbers(m.std),
+    trial: m.trial === true,
+    sorting:
+      m.task === 'classification' && Array.isArray(policy.normal) && m.engine !== 'patch'
+        ? policy.normal.length === 0
+        : null,
+    region:
+      region && typeof region.revision === 'number'
+        ? {
+            revision: region.revision,
+            masked:
+              (region.outside === 'mask' &&
+                Array.isArray(region.include) &&
+                region.include.length > 0) ||
+              (Array.isArray(region.exclude) &&
+                region.exclude.some((item: unknown) => isRecord(item) && item.handling === 'mask')),
+            evaluated: region.evaluated === true,
+            ...regionEvidence(region),
+          }
+        : null,
     threshold: typeof policy.threshold === 'number' ? policy.threshold : null,
+    defectThreshold: typeof policy.defectThreshold === 'number' ? policy.defectThreshold : null,
+    failThreshold:
+      typeof policy.failThreshold === 'number' || policy.failThreshold === null
+        ? policy.failThreshold
+        : undefined,
+    ...(policy.automaticRejectHeld === true ? { automaticRejectHeld: true } : {}),
     suspendOK: typeof policy.suspendOK === 'boolean' ? policy.suspendOK : null,
     normal: Array.isArray(policy.normal) ? policy.normal.map(String) : [],
     trainingPhotosBySplit: Object.fromEntries(
-      Object.entries(split).filter(([, n]) => typeof n === 'number'),
+      Object.entries(split)
+        .filter(([, n]) => typeof n === 'number')
+        .sort(([a], [b]) => order(a) - order(b)),
     ) as Record<string, number>,
     runtimeVersions: Object.fromEntries(
       Object.entries(runtime).filter(([, n]) => typeof n === 'string'),
@@ -98,7 +169,7 @@ export function contractOf(meta: unknown): PackageContract {
 /** 받은 zip을 화면이 보일 패키지 정보로 읽는다. 내용을 읽지 못해도 파일은 내려받을 수 있다(files 빈 목록). */
 export async function readPackage(modelId: string, blob: Blob): Promise<ModelPackage> {
   const empty: PackageContract = contractOf(null);
-  const base = { modelId, filename: `${modelId}.zip`, size: blob.size, blob };
+  const base = { modelId, filename: `model-${modelNumber(modelId)}.zip`, size: blob.size, blob };
   try {
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const entries = listZip(bytes);

@@ -5,6 +5,7 @@ import {
   closedAgain,
   evidenceFigures,
   fieldFigures,
+  folderPassHeld,
   evidenceState,
   headlineCapture,
   percentText,
@@ -26,6 +27,17 @@ const base: PassEvidence = {
 };
 
 describe('자동 합격 근거의 화면 상태', () => {
+  it('예외는 지정된 같은 모델에서만 폴더 검사에 적용한다', () => {
+    const released = { ...base, override: { actor: '담당자', at: 1 } };
+    expect(folderPassHeld(released, null)).toBe(true);
+    expect(folderPassHeld(released, undefined)).toBe(true);
+    expect(folderPassHeld(released, 'other')).toBe(true);
+    expect(folderPassHeld(released, 'm')).toBe(false);
+    expect(folderPassHeld({ ...released, reason: 'confirmed_pass_miss' }, 'm')).toBe(true);
+    expect(folderPassHeld(base, 'm')).toBe(true);
+    expect(folderPassHeld({ ...base, reason: null }, 'm')).toBe(false);
+  });
+
   it('보류·허용·담당자 허용·불량 검증 없음을 구별한다', () => {
     expect(evidenceState(base)).toBe('held');
     expect(evidenceState({ ...base, reason: null })).toBe('open');
@@ -69,6 +81,22 @@ describe('자동 합격 근거의 화면 상태', () => {
     expect(f.checked).toBeNull();
     expect(f.bound).toBeNull();
     expect(f.progress).toEqual({ have: 0, goal: 59 });
+  });
+
+  it('불량 수나 놓친 수가 빠지면 전부 막았다고 하거나 상한과 진행률을 추정하지 않는다', () => {
+    for (const counts of [
+      { defects: null, misses: null },
+      { defects: 6, misses: null },
+      { defects: 6, misses: 7 },
+      { defects: 6, misses: -1 },
+      { defects: 6.5, misses: 1 },
+    ]) {
+      const f = evidenceFigures({ ...base, ...counts });
+      expect(f.checked).toBeNull();
+      expect(f.bound).toBeNull();
+      expect(f.progress).toBeNull();
+      expect(f.needed).toBeNull();
+    }
   });
 
   it('대표 구간은 10%, 없으면 가장 작은 구간이고 불량이 없는 목록은 따로 말한다', () => {

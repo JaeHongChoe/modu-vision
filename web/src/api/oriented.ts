@@ -2,7 +2,7 @@ import type { Rotated } from '../domain/rotated';
 
 /** 회전 박스 모델의 결과·판정. 서버 계약: docs/rebuild/oriented-detection.md. */
 
-/** 회전 박스 모델의 시험 곡선 지표 (서버 oriented_metrics.summarize). 위치는 검출 후보 중심이 정답 안이거나 회전 IoU 0.1 이상. */
+/** 회전 박스 모델의 평가 곡선 지표 (서버 oriented_metrics.summarize). 위치는 검출 후보 중심이 정답 안이거나 회전 IoU 0.1 이상. */
 export interface OrientedBudgetRow {
   /** 사진당 허용한 오검출 수 */
   budget: number;
@@ -53,6 +53,8 @@ export interface OrientedJudgment {
   alignment: AlignmentVerdict | null;
   /** 방향 있음 프로젝트의 정방향 판정. 방향 있음이 꺼져 있으면 null. 360° 정방향 자동 보정은 승인되지 않았다. */
   upright: AlignmentVerdict | null;
+  /** 표시 한도를 넘어 서버가 후보 일부만 보냈을 때 참입니다. */
+  limitReached?: boolean;
   candidates: OrientedCandidate[];
 }
 

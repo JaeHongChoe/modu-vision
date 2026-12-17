@@ -2,9 +2,12 @@ import { useId, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useApi } from '../../api/context';
+import { isRevisionConflict } from '../../api/errors';
 import type { DriftAlert, Thresholds } from '../../api/generated';
 import { useProject } from '../../api/hooks';
+import { BeforeDesignation } from '../operation/BeforeDesignation';
 import { useProjectManager } from '../../api/lifecycleHooks';
+import { ApiError } from '../../api/types';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { FormError } from '../../components/FormError';
@@ -15,8 +18,11 @@ import { TrendChart, TrendSwatch, type TrendSeries } from '../../components/Tren
 import { VerdictShape } from '../../components/icons';
 import {
   DEFAULT_THRESHOLDS,
+  classifiedCount,
+  comparedPercent,
   dayLabel,
-  percent,
+  limitPercent,
+  shiftLimit,
   summarizeWindow,
   verdictMix,
   type Metric,
@@ -24,15 +30,17 @@ import {
   type MetricSummary,
   type WindowSummary,
 } from '../../domain/drift';
-import { formatTimeOfDay } from '../../domain/format';
+import { formatDateTime, formatTimeOfDay } from '../../domain/format';
 import { drift as M } from '../../messages.field';
+import { trends as TR } from '../../messages.trends';
 import { usePageTitle } from '../../usePageTitle';
 
-const SERIES: TrendSeries[] = [
+const SERIES = [
+  { key: 'category', label: M.verdict.category, tone: 'category' },
   { key: 'pass', label: M.verdict.pass, tone: 'pass' },
   { key: 'review', label: M.verdict.review, tone: 'review' },
   { key: 'fail', label: M.verdict.fail, tone: 'fail' },
-];
+] as const satisfies readonly TrendSeries[];
 type Period = '7' | '30';
 const ALERTS_SHOWN = 5;
 const PHOTOS = 8;
@@ -42,20 +50,36 @@ export function DriftScreen({ id }: { id: string }) {
   const service = useApi().field!;
   const canManage = useProjectManager(id);
   const [period, setPeriod] = useState<Period>('7');
-  // 현장에서 배운 것은 작업하는 역할만 연다. 보기 전용·검사자는 확인하고 쓰기로 돌아간다.
-  const actions = useProject(id).data?.access?.actions;
+  // 현장에서 배운 것은 작업하는 역할만 연다. 보기 전용·검사자는 운영 현황으로 돌아간다.
+  const project = useProject(id).data;
+  const actions = project?.access?.actions;
   const operate = !actions || actions.includes('operate');
   const q = useQuery({ queryKey: ['drift', id, 30], queryFn: () => service.drift(id, 30) });
+  const denied =
+    q.error instanceof ApiError &&
+    ['forbidden', 'unauthorized', 'not_found', 'http-401', 'http-403', 'http-404'].includes(
+      q.error.code,
+    );
   const head = (
     <div className="page-head">
-      <Link className="crumb" to={operate ? `/p/${id}/result/field` : `/p/${id}/result`}>
+      <Link className="crumb" to={operate ? `/p/${id}/operate/model/field` : `/p/${id}/operate`}>
         {operate ? M.back : M.backResult}
       </Link>
       <PageHeading>{M.title}</PageHeading>
-      <p className="lead">{M.lead}</p>
+      <p className="lead">
+        {M.lead}{' '}
+        <Link className="link" to={`/p/${id}/operate/trends`}>
+          {TR.overview.open}
+        </Link>
+      </p>
+      {q.data && q.error && !denied && (
+        <p className="form-error" role="alert">
+          {M.settings.stale}
+        </p>
+      )}
     </div>
   );
-  if (q.error)
+  if (q.error && (!q.data || denied))
     return (
       <section className="screen page-md">
         {head}
@@ -75,10 +99,12 @@ export function DriftScreen({ id }: { id: string }) {
   const s = summarizeWindow(days, t);
   const limits = (
     <ThresholdForm
+      key={id}
       thresholds={t}
       canManage={canManage}
       save={(v) => service.save(id, v)}
-      onSaved={() => void q.refetch()}
+      refreshError={q.error}
+      refresh={() => void q.refetch()}
     />
   );
   if (!report.activeModelId || !report.days.some((d) => d.volume > 0)) {
@@ -90,13 +116,19 @@ export function DriftScreen({ id }: { id: string }) {
           <h2 id="drift-empty" className="h3">
             {empty.title}
           </h2>
-          <p>{empty.body}</p>
-          {!report.activeModelId && (
-            <div className="acts">
-              <Link className="btn" to={`/p/${id}/result`}>
-                {M.empty.noModel.action}
-              </Link>
-            </div>
+          {report.activeModelId ? (
+            <p>{empty.body}</p>
+          ) : project ? (
+            <BeforeDesignation project={project}>
+              <p>{empty.body}</p>
+              <div className="acts">
+                <Link className="btn" to={`/p/${id}/result`}>
+                  {M.empty.noModel.action}
+                </Link>
+              </div>
+            </BeforeDesignation>
+          ) : (
+            <LoadingBlock />
           )}
         </Card>
         {limits}
@@ -161,9 +193,16 @@ function StateBadge({ m }: { m: MetricSummary }) {
 
 function Overview({ s, period }: { s: WindowSummary; period: number }) {
   const labels = s.days.map((d) => dayLabel(d.day));
+  const start = formatDateTime(s.days[0]!.day + 'T00:00:00Z');
+  const sortingOnly = s.volume > 0 && s.volume === s.sortingCount;
+  const totals = { ...s.mix, category: s.classified };
+  const series = SERIES.filter(({ key }) => {
+    if (key === 'category') return s.sortingCount > 0;
+    return !sortingOnly || key === 'review' || totals[key] > 0;
+  });
   const values = s.days.map((d) => {
-    const m = verdictMix(d);
-    return [m.pass, m.review, m.fail];
+    const counts = { ...verdictMix(d), category: classifiedCount(d) };
+    return series.map(({ key }) => counts[key]);
   });
   const busiest = s.days.reduce((a, b) => (b.volume > a.volume ? b : a), s.days[0]!);
   const share = (n: number) => M.volume.share(n, s.volume);
@@ -184,52 +223,77 @@ function Overview({ s, period }: { s: WindowSummary; period: number }) {
           <TrendChart
             kind="bars"
             labels={labels}
-            series={SERIES}
+            series={series}
             values={values}
             unit="장"
-            summary={M.volume.summary(period, s.volume, s.mix.pass, s.mix.review, s.mix.fail)}
+            summary={M.volume.summary(
+              period,
+              s.volume,
+              series.map(({ key, label }) => M.volume.part(label, totals[key])),
+            )}
           />
           <div className="trend-axis" aria-hidden="true">
             <span>{dayLabel(s.days[0]!.day, 'short')}</span>
             <span>{dayLabel(s.days.at(-1)!.day, 'short')}</span>
           </div>
+          {start && <p className="small muted">{M.volume.start(start)}</p>}
         </div>
         <div className="drift-facts">
           <span className="big">{M.volume.total(s.volume)}</span>
-          <span className="small muted">
-            {M.volume.perDay(s.volume / Math.max(1, s.days.length))}
-            {busiest.volume > 0 && ` · ${M.volume.busiest(dayLabel(busiest.day), busiest.volume)}`}
-          </span>
+          <div className="drift-volume-line small muted">
+            <span>{M.volume.perDay(s.volume / Math.max(1, s.days.length))}</span>
+            {busiest.volume > 0 && (
+              <span>{M.volume.busiest(dayLabel(busiest.day), busiest.volume)}</span>
+            )}
+          </div>
           <ul className="trend-legend">
-            <li>
-              <TrendSwatch tone="pass" />
-              <span className="lbl">
-                <VerdictShape tone="ok" /> {M.verdict.pass}
-              </span>
-              <span className="n">{share(s.mix.pass)}</span>
-            </li>
-            <li>
-              <TrendSwatch tone="review" />
-              <span className="lbl">
-                <VerdictShape tone="recheck" /> {M.verdict.review}
-              </span>
-              <span className="n">{share(s.mix.review)}</span>
-            </li>
-            <li>
-              <TrendSwatch tone="fail" />
-              <span className="lbl">
-                <VerdictShape tone="bad" /> {M.verdict.fail}
-              </span>
-              <span className="n">{share(s.mix.fail)}</span>
-            </li>
+            {series.map(({ key, label, tone }) => (
+              <li key={key}>
+                <TrendSwatch tone={tone} />
+                <span className="lbl">
+                  {key !== 'category' && (
+                    <VerdictShape
+                      tone={key === 'pass' ? 'ok' : key === 'fail' ? 'bad' : 'recheck'}
+                    />
+                  )}{' '}
+                  {label}
+                </span>
+                <span className="n">{share(totals[key])}</span>
+              </li>
+            ))}
           </ul>
+          {s.categories.length > 0 && (
+            <details className="drift-categories small">
+              <summary>{M.volume.categories(s.categories.length)}</summary>
+              <ul className="trend-legend">
+                {s.categories.map(([label, count]) => (
+                  <li key={label}>
+                    <TrendSwatch tone="category" />
+                    <bdi>{label}</bdi>
+                    <span className="n">{share(count)}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
       </div>
-      <MetricTable rows={s.rates} labels={labels} period={period} />
-      <p className="small muted">
-        {M.overturned(s.reviewed, s.overturned)}
-        {s.reviewed > 0 && ` ${M.directions(s.passToFail, s.failToPass)}`}
-      </p>
+      <MetricTable
+        rows={sortingOnly ? s.rates.filter((m) => m.metric !== 'passToFailRate') : s.rates}
+        labels={labels}
+        period={period}
+      />
+      {s.sortingCount > 0 && (
+        <p className="small muted">
+          {M.volume.classified(s.sortingCount, s.sortedByPerson)} {M.volume.noPass}
+        </p>
+      )}
+      {!sortingOnly && (
+        <p className="small muted">
+          {M.overturned(s.reviewed, s.overturned)}
+          {s.reviewed > 0 && ` ${M.directions(s.passToFail, s.failToPass)}`}
+        </p>
+      )}
       <details className="adv">
         <summary>
           {M.inputs} <span className="muted small">— {M.inputsNote}</span>
@@ -273,7 +337,10 @@ function MetricTable({
         <tbody>
           {rows.map((m) => {
             const value = m.overall ?? m.peak?.value ?? null;
-            const text = value == null ? M.noValue : percent(value);
+            const text = value == null ? M.noValue : comparedPercent(value, m.limit);
+            const scope =
+              m.overall != null ? M.overall : m.peak ? M.peak(dayLabel(m.peak.day)) : null;
+            const count = m.count && M.fraction(m.count.part, m.count.total);
             return (
               <tr key={m.metric}>
                 <th scope="row">
@@ -286,20 +353,27 @@ function MetricTable({
                     labels={labels}
                     values={m.daily}
                     limit={m.limit}
-                    format={percent}
-                    summary={M.rateSummary(M.metric[m.metric], period, text, percent(m.limit))}
+                    format={(v) => comparedPercent(v, m.limit)}
+                    summary={M.rateSummary(
+                      M.metric[m.metric],
+                      period,
+                      [scope, text, count].filter(Boolean).join(', '),
+                      limitPercent(m.limit),
+                    )}
                   />
                 </td>
                 <td className="val">
                   {text}
-                  {value != null && (
-                    <small>{m.overall != null ? M.overall : M.peak(dayLabel(m.peak!.day))}</small>
-                  )}
+                  {count && <small>{count}</small>}
+                  {scope && <small>{scope}</small>}
                 </td>
-                <td className="val">{M.limit(percent(m.limit))}</td>
+                <td className="val">{M.limit(limitPercent(m.limit))}</td>
                 <td>
                   <StateBadge m={m} />
                   {m.state === 'unknown' && <span className="why">{why(m.metric)}</span>}
+                  {m.missingDays > 0 && m.knownDays > 0 && (
+                    <span className="why">{M.missing(m.missingDays)}</span>
+                  )}
                 </td>
               </tr>
             );
@@ -353,7 +427,13 @@ function AlertItem({ day, alert }: { day: string; alert: DriftAlert }) {
     <li>
       <div className="alert-head">
         <span className="day">{dayLabel(day)}</span>
-        <strong>{M.alerts.line(name, percent(alert.value), percent(alert.threshold))}</strong>
+        <strong>
+          {M.alerts.line(
+            name,
+            comparedPercent(alert.value, alert.threshold),
+            limitPercent(alert.threshold),
+          )}
+        </strong>
         <span className="small muted">{total ? M.alerts.photos(total) : M.alerts.noPhotos}</span>
       </div>
       {total > 0 && (
@@ -397,73 +477,143 @@ function AlertItem({ day, alert }: { day: string; alert: DriftAlert }) {
 }
 
 const FIELDS = ['reviewRate', 'passToFailRate', 'inputRelativeChange'] as const;
-const asPercent = (v: number) => Math.round(v * 10000) / 100;
+type LimitKey = (typeof FIELDS)[number];
+type Draft = { revision: number; fields: Partial<Record<LimitKey, string>> };
 
 function ThresholdForm({
-  thresholds: t,
+  thresholds,
   canManage,
   save,
-  onSaved,
+  refresh,
+  refreshError,
 }: {
   thresholds: Thresholds;
   canManage: boolean;
-  save: (v: Thresholds) => Promise<unknown>;
-  onSaved: () => void;
+  save: (v: Thresholds) => Promise<Thresholds>;
+  refresh: () => void;
+  refreshError: Error | null;
 }) {
   const uid = useId();
-  const [done, setDone] = useState('');
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [receipt, setReceipt] = useState<{ limits: Thresholds; time: string } | null>(null);
   const mutation = useMutation({
     mutationFn: save,
-    onSuccess: () => {
-      setDone(M.settings.saved(formatTimeOfDay(new Date().toISOString()) ?? ''));
-      onSaved();
+    onSuccess: (limits) => {
+      setReceipt({ limits, time: formatTimeOfDay(new Date().toISOString()) ?? '' });
+      setDraft(null);
+      refresh();
+    },
+    onError: (error) => {
+      if (isRevisionConflict(error)) refresh();
     },
   });
-  const value = (k: (typeof FIELDS)[number]) => t[k] ?? DEFAULT_THRESHOLDS[k];
+  const t =
+    receipt && (receipt.limits.revision ?? 0) > (thresholds.revision ?? 0)
+      ? receipt.limits
+      : thresholds;
+  const revision = t.revision ?? 0;
+  const changed = draft !== null && draft.revision !== revision;
+  const conflict = changed || isRevisionConflict(mutation.error);
+  const disabled = mutation.isPending || conflict || !!refreshError || !draft;
+  const value = (k: LimitKey) => t[k] ?? DEFAULT_THRESHOLDS[k];
+  const note = M.settings.note(
+    limitPercent(value('reviewRate')),
+    limitPercent(value('passToFailRate')),
+    limitPercent(value('inputRelativeChange')),
+  );
+  const saved = !draft && receipt?.limits.revision === revision && M.settings.saved(receipt.time);
+  const status = mutation.isPending ? M.settings.saving : draft ? M.settings.dirty : saved;
+  function edit(k: LimitKey, input: string) {
+    if (!conflict) mutation.reset();
+    const fields = { ...draft?.fields, [k]: input };
+    if (!conflict && input === String(shiftLimit(value(k), 2))) delete fields[k];
+    setDraft(Object.keys(fields).length ? { revision: draft?.revision ?? revision, fields } : null);
+  }
   return (
     <details className="adv">
       <summary>
-        {M.settings.summary}{' '}
-        <span className="muted small">
-          —{' '}
-          {M.settings.note(
-            percent(value('reviewRate')),
-            percent(value('passToFailRate')),
-            percent(value('inputRelativeChange')),
-          )}
-        </span>
+        {M.settings.summary} <span className="muted small">— {note}</span>
+        {draft && <span className="small drift-closed"> · {status}</span>}
       </summary>
       <div className="body stack">
         <p className="small muted">{M.settings.lead}</p>
+        {refreshError && <ErrorBlock message={refreshError.message} onRetry={refresh} />}
         {canManage ? (
           <form
             className="stack"
             onSubmit={(e) => {
               e.preventDefault();
-              const form = new FormData(e.currentTarget);
-              mutation.mutate(
-                Object.fromEntries(FIELDS.map((k) => [k, Number(form.get(k)) / 100])) as Thresholds,
-              );
+              if (!draft || disabled) return;
+              const update: Thresholds = { revision: draft.revision };
+              for (const k of FIELDS) {
+                const input = draft.fields[k];
+                if (input !== undefined) update[k] = shiftLimit(Number(input), -2);
+              }
+              mutation.mutate(update);
             }}
           >
             <div className="form-rows">
               {FIELDS.map((k) => (
-                <FieldRow key={k} id={uid + k} k={k} value={asPercent(value(k))} />
+                <FieldRow
+                  key={k}
+                  id={uid + k}
+                  k={k}
+                  value={draft?.fields[k] ?? String(shiftLimit(value(k), 2))}
+                  onEdit={(input) => edit(k, input)}
+                  readOnly={mutation.isPending}
+                />
               ))}
             </div>
+            {draft && conflict && !refreshError && (
+              <div className="stack">
+                {changed ? (
+                  <>
+                    <FormError>{M.settings.conflict}</FormError>
+                    <p>
+                      {M.settings.latest} · {note}
+                    </p>
+                    <div className="acts">
+                      <Button
+                        variant="primary"
+                        onClick={() => {
+                          setDraft({ ...draft, revision });
+                          mutation.reset();
+                        }}
+                      >
+                        {M.settings.compare}
+                      </Button>
+                    </div>
+                  </>
+                ) : (
+                  <p role="status">{M.settings.refreshing}</p>
+                )}
+              </div>
+            )}
             <div className="form-actions">
-              <Button type="submit" disabled={mutation.isPending}>
+              <Button type="submit" variant={disabled ? 'default' : 'primary'} disabled={disabled}>
                 {M.settings.save}
               </Button>
-              {mutation.error ? (
+              {draft && !mutation.isPending && (
+                <Button
+                  onClick={() => {
+                    setDraft(null);
+                    setReceipt(null);
+                    mutation.reset();
+                    refresh();
+                  }}
+                >
+                  {M.settings.discard}
+                </Button>
+              )}
+              {mutation.error && !conflict ? (
                 <FormError>{mutation.error.message}</FormError>
               ) : (
-                (mutation.isPending || done) && (
+                status && (
                   <span
-                    className={'save-line small ' + (mutation.isPending ? 'muted' : 'form-ok')}
+                    className={'save-line small ' + (saved ? 'form-ok' : 'muted')}
                     role="status"
                   >
-                    {mutation.isPending ? M.settings.saving : done}
+                    {status}
                   </span>
                 )
               )}
@@ -477,7 +627,19 @@ function ThresholdForm({
   );
 }
 
-function FieldRow({ id, k, value }: { id: string; k: (typeof FIELDS)[number]; value: number }) {
+function FieldRow({
+  id,
+  k,
+  value,
+  onEdit,
+  readOnly,
+}: {
+  id: string;
+  k: LimitKey;
+  value: string;
+  onEdit: (value: string) => void;
+  readOnly: boolean;
+}) {
   return (
     <>
       <label className="form-label" htmlFor={id}>
@@ -494,7 +656,9 @@ function FieldRow({ id, k, value }: { id: string; k: (typeof FIELDS)[number]; va
             max={k === 'inputRelativeChange' ? undefined : 100}
             step="any"
             required
-            defaultValue={value}
+            readOnly={readOnly}
+            value={value}
+            onChange={(event) => onEdit(event.target.value)}
             aria-describedby={id + '-hint'}
           />
           <span>%</span>

@@ -2,24 +2,29 @@
 import json
 import sqlite3
 from pathlib import Path
+import time
 from typing import Literal
 
+from .designation import PassCriterion, needs_pretrained_file
 from .paging import Limit, Offset, project_page
-from .response_models import ProjectTask
+from .response_models import ProjectTask, TrainingDeviceState
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
-from backend.engine.job_store import UnknownJob
 from . import access, inspection, photo_pages, routes, store
 from .errors import ApiV2Error
+from . import operations_status
 
 router = APIRouter()
 
 
 class HomeRun(BaseModel):
     id: str
+    # Only this inspection. HomeProject.awaitingReviewCount covers every active run.
+    reviewCount: int
+    trial: bool = False
     displayName: str
     modelId: str
     modelDisplayName: str
@@ -32,6 +37,7 @@ class FieldNotice(BaseModel):
     time: str
     modelId: str
     decisionId: str
+    deletedRun: bool = False
     runId: str | None = None
     rowId: str | None = None
     lineDecisionId: str | None = None
@@ -46,7 +52,7 @@ class HomeProject(BaseModel):
     projectId: str
     name: str
     stage: Literal["photos", "labels", "model", "inspection"]
-    nextAction: Literal["add_photos", "label_photos", "train_model", "start_inspection", "open_inspection", "review_inspection"]
+    nextAction: Literal["add_photos", "label_photos", "train_model", "start_inspection", "retrain_model", "open_inspection", "review_inspection"]
     latestRun: HomeRun | None
     reviewRunId: str | None
     reviewRun: HomeRun | None
@@ -55,15 +61,101 @@ class HomeProject(BaseModel):
     reviewCount: int
     needsReviewCount: int
     automaticPassHeld: bool | None = None
+    automaticRejectHeld: bool | None = None
+    passAuthority: Literal["verified", "manager_release", "unverified_pass"] | None = None
+    passReason: str | None = None
+    passCriterion: PassCriterion | None = None
     latestFieldNotice: FieldNotice | dict | None = None
+    latestInputNotice: operations_status.InputStoppedNotice | None = None
     awaitingReviewCount: int
+    trialReviewCount: int = 0
+
+
+class StorageWarning(BaseModel):
+    message: str
+    freeBytes: int
+    minimumFreeBytes: int
 
 
 class HomeSummary(BaseModel):
     items: list[HomeProject]
+    trainingDevice: TrainingDeviceState | None = None
+    storageWarning: StorageWarning | None = None
+
+
+# The result screen says not to inspect with a spatial model whose validation photos were mostly not located.
+PHOTO_LOCATION_TARGET = .7
+
+
+def should_retrain(project, model_id, *, approval_missing=False):
+    """Whether the result screen tells the user not to inspect with this detection or segmentation model.
+
+    Reads only saved evaluation files, so the home screen never runs a model. The reasons are the result
+    screen's: no approved pretrained file (missing or switched off on the server), or too few defects located.
+    """
+    if project.get("task") not in ("detection", "segmentation") or not project.get("models_dir"):
+        return False
+    from backend.engine.training_recipes import recorded_pretrained_status
+    from .localization_gate import segmentation_counts, sufficient_localization, validation_recall
+
+    def saved(name):
+        path = Path(project["models_dir"]) / model_id / name
+        if not path.is_file() or path.is_symlink():
+            return None
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    status = recorded_pretrained_status(saved("model_meta.json") or {}) or {}
+    if status.get("used") is not False and approval_missing:
+        return True
+    if status.get("used") is False and status.get("reason") in ("file_missing", "server_disabled"):
+        return True
+    if project["task"] == "detection":
+        result = saved("detection_evaluation.json")
+        counts = (result or {}).get("perClass")
+    else:
+        # The engine saves the photo rows as a list; the result screen reads the same rows.
+        rows = saved("segmentation-results.json")
+        result = {"photos": rows} if isinstance(rows, list) and rows else None
+        counts = None
+    try:
+        if project["task"] == "segmentation" and result:
+            counts = segmentation_counts(rows)
+        if not isinstance(counts, dict) or not counts:
+            return False
+        recall = validation_recall(project["task"], result, counts)
+    except (KeyError, TypeError, AttributeError):
+        return False
+    if recall is None:
+        return True
+    located = recall["object"]
+    if located["total"] and (located["hit"] == 0 or not sufficient_localization(counts)):
+        return True
+    photo = recall.get("photo")
+    return bool(photo and photo.get("total") and (photo.get("rate") or 0) < PHOTO_LOCATION_TARGET)
+
+
+def review_queue(runs):
+    """Prefer real inspection work while preserving newest-first order within each group."""
+    pending = [run for run in runs if run["reviewCount"]]
+    first = next((run for run in pending if not run.get("trial")), next(iter(pending), None))
+    return first, sum(run["reviewCount"] for run in pending if run.get("trial"))
+
+
+def _ready_for_training(task, counts):
+    if task == "classification":
+        # Match the browser's five-photo minimum per label, including empty labels.
+        labels = counts["labels"]
+        return len(labels) >= 2 and min(labels.values()) >= 5
+    if task in ("anomaly", "detection", "segmentation"):
+        return counts.get("ready", False)
+    return counts["total"] > counts.get("unlabeled", counts["total"])
 
 
 def summarize(project, actor=None):
+    from . import field_evidence
     from .model_kind import project_model_kind
 
     with photo_pages.connection(project) as db:
@@ -71,50 +163,90 @@ def summarize(project, actor=None):
         state, counts = photo_pages.metadata(db)
         if not access.role(state, actor):
             return None
-        cover = db.execute("select id from photos order by added, id limit 1").fetchone()
+        cover = db.execute("""SELECT id FROM photos WHERE json_extract(body,'$.inputIssue') IS NULL
+                              ORDER BY added,id LIMIT 1""").fetchone()
         state["jobs"] = dict((jid, json.loads(body)) for jid, body in db.execute("select id, body from jobs"))
     archives = state.get("archivedInspections", {})
-    runs = []
+    required = field_evidence.pending_archives(project, {jid for jid, info in archives.items() if not info.get("deletedAt")})
+    runs, names = [], {}
     for root in inspection.home(project).glob("[!.]*"):
-        if root.name in archives or root.is_symlink() or not (root / "run.sqlite").is_file():
+        if ((root.name in archives and root.name not in required)
+                or root.is_symlink() or not (root / "run.sqlite").is_file()):
             continue
         try:
-            runs.append(inspection.status(root, project=project, model_entries=state["jobs"]))
-        except UnknownJob:
+            run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names)
+            if root.name not in archives or run["reviewCount"]:
+                runs.append(run)
+        except inspection.UnlinkedInspection:
             continue
         except sqlite3.OperationalError:
             if (root / "run.sqlite").is_file():
                 raise
     runs.sort(key=lambda run: (run["createdAt"] or "", run["id"]), reverse=True)
     latest = next(iter(runs), None)
-    review_run = next((run for run in runs if run["reviewCount"]), None)
+    review_run, trials = review_queue(runs)
     blocked = sum(run["needsReviewCount"] for run in runs)
     awaiting = sum(run["reviewCount"] for run in runs)
-    model_id = routes._latest_model(state, kind=project_model_kind(project))
+    designated = routes.active_model(project, state)
+    model_id = designated or routes._latest_model(state, kind=project_model_kind(project))
     if latest:
         stage, action = "inspection", "review_inspection" if review_run else "open_inspection"
+    elif model_id and state["jobs"][model_id].get("inputFormatBlocked") and not designated:
+        stage, action = "model", "retrain_model"
     elif model_id:
-        stage, action = "model", "start_inspection"
+        retrain = should_retrain(project, model_id, approval_missing=needs_pretrained_file(project, model_id))
+        stage, action = "model", "retrain_model" if retrain else "start_inspection"
     elif not counts["total"]:
         stage, action = "photos", "add_photos"
-    # Classification counts report "unlabeled"; box and region projects report "reviewed".
-    elif counts["total"] == counts.get("unlabeled", counts["total"] - counts.get("reviewed", 0)):
+    elif not _ready_for_training(project["task"], counts):
         stage, action = "labels", "label_photos"
     else:
         stage, action = "model", "train_model"
-    held = notice = None
-    designated = routes.active_model(project, state)
+    reject_held = held = notice = config = authority = pass_reason = criterion = None
     if designated and project["task"] in ("anomaly", "classification", "detection", "segmentation"):
-        facts = inspection.run_policy(project, designated, state) or {}
+        policy_state = dict(state, photos={}, labels=sorted(
+            set(state.get("labels", [])) | set(counts.get("labels", {})), key=str.casefold
+        ))
+        facts = inspection.run_policy(project, designated, policy_state) or {}
         held = facts.get("automaticPassSuspended")
+        reject_held = facts.get("automaticRejectHeld")
+        criterion = facts.get("passCriterion") or {}
+        pass_reason = criterion.get("reason") if held is False else None
         config = facts.get("fieldConfig")
+        if config and held is False:
+            authority = "verified" if facts.get("verified") else (
+                "manager_release" if facts.get("autoOkOverride") else "unverified_pass")
         if config:
             from . import decision_records
             with decision_records.connection(store.v2_dir(project)) as db:
                 last = db.execute("select body from mes.field_notices where key=? order by id desc limit 1",
                                   (config["key"],)).fetchone()
                 notice = json.loads(last[0]) if last else None
-    return dict(automaticPassHeld=held, latestFieldNotice=notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
+                if facts.get("fieldReason") in field_evidence.MODEL_STOPS:
+                    notice = field_evidence.stop_notice(db, designated, config["target"], facts["fieldReason"])
+        # Show the operating classifier's current role. A category-only run
+        # never issues pass/fail decisions, even if a previous role left a
+        # hold in the field evidence. Keep historical notices and run counts.
+        if facts.get("normalLabel") is None and inspection.classification_mode(
+            project, designated, policy_state
+        ) == "sorting":
+            held = reject_held = criterion = authority = pass_reason = None
+    if notice and not notice.get("lineDecisionId"):
+        run_id = notice.get("runId") or (notice.get("decisionId") or "").partition("-")[0]
+        if state.get("archivedInspections", {}).get(run_id, {}).get("deletedAt"):
+            notice["deletedRun"] = True
+    if access.role(state, actor) in ("admin", "manager"):
+        if designated and config and facts.get("fieldReason") == "overdue_audit" and notice is None:
+            notice = {"type": "overdue_audit", "modelId": designated}
+        elif notice is None and project["task"] == "anomaly" and "goodOnlyStartingMode" not in state:
+            notice = {"type": "good_only_default_held"}
+    now = time.time()
+    stopped = operations_status.stopped_inputs(operations_status.status(project, now=now, state=state))
+    input_notice = operations_status.notice(project, *stopped[0], now) if stopped else None
+    if input_notice and (not notice or notice.get("type") == "good_only_default_held"):
+        notice = input_notice
+    return dict(trialReviewCount=trials, automaticPassHeld=held, automaticRejectHeld=reject_held,
+                passCriterion=criterion or None, passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
                 latestRun=latest, reviewRunId=review_run["id"] if review_run else None, reviewRun=review_run,
                 task=project["task"], coverUrl=routes._thumbnail_url(project, cover[0]) if cover else None,
                 reviewCount=awaiting - blocked, needsReviewCount=blocked, awaitingReviewCount=awaiting)
@@ -128,4 +260,14 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
         item = summarize(project, actor)
         if item is not None:
             items.append(item)
-    return {"items": items}
+    from . import training_device
+    from .lifecycle import DISK_MESSAGE, capacity
+
+    _, free, minimum = capacity(request.app.state.project_dir)
+    warning = None
+    if free < minimum and (not actor or actor["administrator"] or any(
+        item["access"]["role"] == "manager" for item in items
+    )):
+        warning = dict(message=DISK_MESSAGE, freeBytes=free, minimumFreeBytes=minimum)
+    # The device is shown on the home screen only when training cannot start because of it.
+    return {"items": items, "trainingDevice": training_device.problem(request), "storageWarning": warning}

@@ -1,0 +1,32 @@
+import { expect, test } from '@playwright/test';
+
+// 판정별 복사: 마친 뒤 어디에(하위 폴더) 무엇을 몇 장 복사했는지 화면에 남고, 폴더 이름은 사람이 읽을 수 있다
+test('판정별 복사: 마치면 하위 폴더 이름과 판정별 장수를 화면에 남기고, 식별자를 쓰지 않는다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/operate/inspect?fake=fast');
+  await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    '검사를 마쳤지만 확인할 사진이 남아 있습니다',
+    { timeout: 15_000 },
+  );
+  // 확인할 사진이 남아 있으면 결과 저장은 접혀 있다
+  await page.locator('summary', { hasText: '보관 · 보고서 · 결과 저장' }).click();
+  await page.getByRole('button', { name: '복사', exact: true }).click();
+  const result = page.getByRole('status').filter({ hasText: '판정별 복사를 마쳤습니다' });
+  await expect(result).toBeVisible();
+  await expect(result).toContainText('폴더에 판정별 복사를 마쳤습니다.');
+  const where = await result.locator('.mono').innerText();
+  // 프로젝트_검사 시각_검사 이름_복사 시각
+  expect(where).toMatch(
+    /^만든 하위 폴더: .+_\d{4}-\d{2}-\d{2}_\d{4}_폴더 검사 .+_복사 \d{4}-\d{2}-\d{2}_\d{6}$/,
+  );
+  expect(where).not.toMatch(/[0-9a-f]{20,}|run\d+0{10,}/);
+  await expect(result).toContainText('복사 당시');
+  await expect(result).toContainText(/재검 \d+장/);
+  await expect(result).toContainText('(모두 36장)');
+  // 잠시 뒤 사라지는 알림이 아니라 화면에 남는다
+  await page.waitForTimeout(6_000);
+  await expect(result).toBeVisible();
+});

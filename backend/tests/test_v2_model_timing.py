@@ -1,0 +1,147 @@
+"""Per-photo processing time (competitor gap a5, wave 1-D): measured on this server, never estimated, and always kept
+with the device and photo size it was measured on.
+
+One real CPU training (smoke profile) gives a model whose verdict path really runs; the automatic measurement after
+training, the explicit measurement and the comparison all time that path.
+"""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.api.v2 import model_timing, store
+from backend.tests.test_api_v2 import create, imported, wait
+
+
+def test_summary_uses_measured_times_names_device_and_photo_sizes(monkeypatch):
+    monkeypatch.setenv("MODU_PATCH_ORT_DEVICE", "cpu")
+    record = model_timing.summarize("job_x", [0.010, 0.012, 0.011, 0.050], [(64, 64), (64, 64), (128, 96), (32, 32)],
+                                    source="measurement", warmup=2, input_size=[224, 224], actor="kim", load=0.25)
+    assert record["photos"] == 4 and record["warmup"] == 2
+    assert record["medianMs"] == 11.5 and record["minMs"] == 10.0 and record["maxMs"] == 50.0
+    assert record["p95Ms"] == 50.0 and record["meanMs"] == 20.75
+    assert record["device"]["kind"] == "cpu" and record["device"]["provider"] == "CPUExecutionProvider"
+    assert record["photoSize"] == {"width": 64, "height": 64} and record["photoSizesVary"] is True
+    assert record["smallestPhoto"] == {"width": 32, "height": 32}
+    assert record["largestPhoto"] == {"width": 128, "height": 96}
+    assert record["inputSize"] == [224, 224] and record["scope"] == "server_verdict"
+    assert record["serverLoad"] == 0.25 and record["measuredBy"] == "kim"
+    model_timing.ModelTiming.model_validate(record)
+    assert model_timing.summarize("job_x", [], [], source="measurement", warmup=0) is None
+
+
+def test_the_inspection_gpu_is_named_from_the_inventory(monkeypatch):
+    from backend.engine import gpu_pool
+    monkeypatch.setenv("MODU_PATCH_ORT_DEVICE", "cuda:1")
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "3,5")
+    monkeypatch.setattr(gpu_pool, "query", lambda kind, fields: [["3", "GPU-a", "Board A"], ["5", "GPU-b", "Board B"]])
+    assert model_timing.device() == {"kind": "gpu", "name": "Board B", "provider": "CUDAExecutionProvider",
+                                     "threads": None}
+    monkeypatch.setattr(gpu_pool, "query", lambda kind, fields: (_ for _ in ()).throw(OSError("no nvidia-smi")))
+    assert model_timing.device()["name"] is None
+
+
+def test_photo_size_follows_the_exif_rotation():
+    import io
+    from PIL import Image
+    image = Image.new("RGB", (40, 20))
+    exif = image.getexif()
+    exif[0x0112] = 6
+    out = io.BytesIO()
+    image.save(out, format="JPEG", exif=exif)
+    assert model_timing.photo_size(out.getvalue()) == (20, 40)
+    assert model_timing.photo_size(b"not an image") is None
+
+
+@pytest.fixture(scope="module")
+def trained(tmp_path_factory):
+    from backend.main import create_app
+    app = create_app(project_dir=str(tmp_path_factory.mktemp("v2-timing") / "projects"))
+    app.state.device_preference = "cpu"
+    app.state.v2_training_profile = "smoke"
+    api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
+    project = create(api, "처리 시간")
+    imported(api, project)
+    started = api.post(f"/api/v2/projects/{project}/training", json={"speed": "fast"})
+    assert started.status_code == 202, started.text
+    model = started.json()["id"]
+    assert wait(api, project, model)["state"] == "done"
+    return app, api, project, model
+
+
+def settled(api, project, model, timeout=120):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        body = api.get(f"/api/v2/projects/{project}/models/{model}/timing").json()
+        if body["timing"] and not body["measuring"]:
+            return body
+        time.sleep(0.5)
+    raise AssertionError(body)
+
+
+def test_a_finished_model_is_measured_automatically_with_its_conditions(trained, monkeypatch):
+    _, api, project, model = trained
+    body = settled(api, project, model)
+    timing = body["timing"]
+    assert body["measurable"] and timing["source"] == "measurement" and timing["modelId"] == model
+    assert timing["photos"] >= model_timing.MIN_PHOTOS and timing["warmup"] == model_timing.WARMUP
+    assert 0 < timing["minMs"] <= timing["medianMs"] <= timing["p95Ms"] <= timing["maxMs"]
+    assert timing["device"]["kind"] == "cpu" and timing["photoSize"] == {"width": 64, "height": 64}
+    assert timing["measuredBy"] is None  # the server measured it, not a person
+    listed = api.get(f"/api/v2/projects/{project}/models").json()["items"]
+    assert next(m for m in listed if m["id"] == model)["timing"] == timing
+
+
+def test_a_person_can_measure_again_and_the_record_names_them(trained):
+    _, api, project, model = trained
+    settled(api, project, model)
+    response = api.post(f"/api/v2/projects/{project}/models/{model}/timing")
+    assert response.status_code == 200, response.text
+    timing = response.json()["timing"]
+    assert timing["source"] == "measurement" and timing["photos"] >= model_timing.MIN_PHOTOS
+    saved = next(Path(trained[0].state.project_dir).glob(f"*-{project}/models/{model}/timing.json"), None)
+    assert saved is None or saved.is_file()
+
+
+def test_a_comparison_reports_the_median_with_its_conditions(trained):
+    _, api, project, model = trained
+    settled(api, project, model)
+    started = api.post(f"/api/v2/projects/{project}/training", json={"speed": "fast"})
+    assert started.status_code == 202, started.text
+    second = started.json()["id"]
+    assert wait(api, project, second)["state"] == "done"
+    settled(api, project, second)
+    # A classification comparison reuses the saved evaluation and judges nothing: no time is shown for it.
+    reused = api.post(f"/api/v2/projects/{project}/models/compare", json={"models": [model, second]})
+    assert reused.status_code == 200, reused.text
+    assert all(r["msPerPhoto"] is None and r.get("timing") is None for r in reused.json()["models"])
+    # Without a saved evaluation the comparison judges every photo and times each one.
+    folder = next(Path(trained[0].state.project_dir).glob(f"*-{project}"))
+    context = {"id": project, "project_dir": str(folder)}
+    for job in (model, second):
+        with store.edit_job(context, job) as entry:
+            entry.pop("evaluation", None)
+            entry.pop("comparisonScores", None)
+    response = api.post(f"/api/v2/projects/{project}/models/compare", json={"models": [model, second]})
+    assert response.status_code == 200, response.text
+    for row in response.json()["models"]:
+        assert row["timing"]["source"] == "comparison" and row["msPerPhoto"] == row["timing"]["medianMs"]
+        assert row["timing"]["device"]["kind"] == "cpu" and row["timing"]["photoSize"]["width"] == 64
+        assert row["timing"]["photos"] == response.json()["total"] - 1  # the first photo opens the runtime
+    for comparison in (reused.json(), response.json()):
+        for row in comparison["models"]:
+            assert len(row["photos"]) == comparison["total"]
+            assert all(isinstance(call["missed"], bool) for call in row["photos"])
+            assert sum(call["missed"] for call in row["photos"]) == row["missed"]
+            assert all(call["anomalyScore"] is None for call in row["photos"])
+    # The explicit measurement is kept; a comparison never replaces an existing record.
+    assert api.get(f"/api/v2/projects/{project}/models/{model}/timing").json()["timing"]["source"] == "measurement"
+
+
+def test_unknown_models_and_unsupported_tasks_are_refused(trained):
+    _, api, project, _ = trained
+    assert api.get(f"/api/v2/projects/{project}/models/job_nope/timing").status_code == 404
+    assert api.post(f"/api/v2/projects/{project}/models/job_nope/timing").status_code == 404

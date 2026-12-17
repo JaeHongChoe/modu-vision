@@ -30,7 +30,7 @@ def test_project_assignment(team,role,edit,flag):
     assert c.get(path).is_success
     assert c.patch(path,headers=m,json={"name":"Edited"}).status_code==edit
     assert c.post(path+"/review/flag",headers=m,json={"photoId":"missing","reason":"check"}).status_code==flag
-    assert c.post(path+"/inference-keys",headers=m).status_code==403
+    assert c.post(path+"/inference-keys",headers=m,json={"name": "검사 라인"}).status_code == (200 if role == "manager" else 403)
 
 
 def test_queue_claim_and_second_check(team):
@@ -45,17 +45,56 @@ def test_queue_claim_and_second_check(team):
     member = login(client,"member")
     item, = client.get(path+"/review").json()["items"]
     assert client.post(path+"/review/actions",headers=member,json={"action":"claim","item":item["id"]}).is_success
+    summary, = client.get(path + "/review?summary=true").json()["items"]
+    assert summary["id"] == item["id"] and summary["group"]["mine"] == 1
+    assert client.get(path + "/review?claimedOnly=true").status_code == 403
     admin = login(client,"admin")
+    assert client.get(path + "/review?summary=true").json() == {"items": [], "counts": {}}
+    claimed, = client.get(path + "/review?claimedOnly=true").json()["items"]
+    assert claimed["id"] == item["id"] and claimed["claimedBy"] == "member"
     assert client.post(path+"/review/actions",headers=admin,json={"action":"claim","item":item["id"]}).status_code == 409
     member = login(client,"member")
     assert client.post(path+"/review/actions",headers=member,json={"action":"release","item":item["id"]}).is_success
-    assert client.patch(path+"/photos/"+item["photoId"],headers=member,json={"label":"OK"}).is_success
+    assert client.patch(path+"/photos/"+item["photoId"],headers=member,
+                        json={"label":"OK","revision":item.get("revision",0)}).is_success
     admin = login(client,"admin")
     second, = client.get(path+"/review").json()["items"]
     assert second["kind"] == "second"
-    for action in ("claim","disagree"):
-        assert client.post(path+"/review/actions",headers=admin,json={"action":action,"item":second["id"]}).is_success
+    overview = path + "/review?summary=true&kind=second&source="
+    assert client.get(overview + "inspection").json() == {"items": [], "counts": {}}
+    assert client.get(overview + "photo").json()["items"][0]["id"] == second["id"]
+    assert client.get(overview + "invalid").status_code == 422
+    assert not client.get(path + "/review?claimedOnly=true").json()["items"]
+    assert client.post(path+"/review/actions",headers=admin,json={"action":"claim","item":second["id"]}).is_success
+    assert client.post(path+"/review/actions",headers=admin,json={"action":"disagree","item":second["id"]}).status_code == 409
+    assert client.post(path+"/review/label-check",headers=admin,json={"item":second["id"],"label":"OK"}).is_success
+    assert client.post(path+"/review/actions",headers=admin,json={"action":"disagree","item":second["id"],
+                                                                  "reasons":["wrong_class"]}).is_success
     assert client.get(path+"/review/disagreements").json()["items"][0]["who"] == "admin"
+
+
+def test_queue_overview_prioritizes_claims_and_separates_second_checks_and_trials():
+    from backend.api.v2.review_queue import _overview
+
+    def item(identifier, kind="inspection", **fields):
+        return dict({"id": identifier, "kind": kind, "claimedBy": None}, **fields)
+
+    rejected = {"by": "first", "reasons": ["wrong_class"]}
+    groups, counts = _overview(iter([
+        item("a", run="1"), item("b", run="1"), item("c", run="2", claimedBy="me"),
+        item("d", run="3", claimedBy="me"), item("e", run="4", trial=True),
+        item("f", "second", source="inspection", run="2"),
+        item("g", "second", source="photo"), item("h", "photo"),
+        item("i", "photo", rejection=rejected), item("j", "photo", rejection=rejected),
+    ]), "me")
+    assert counts == {"inspection": 5, "second": 2, "photo": 3}
+    assert [i["id"] for i in groups] == ["c", "e", "f", "g", "i"]
+    assert groups[0]["group"] == {"total": 4, "mine": 2, "rejected": 0, "runCount": 1}
+    assert groups[-1]["group"] == {"total": 3, "mine": 0, "rejected": 2, "firstRejection": rejected}
+    group, = _overview([item("a", "photo", claimedBy="me"), item("b", "photo", rejection=rejected)], "me")[0]
+    assert group["id"] == "a" and group["group"]["firstRejection"] == rejected
+    mixed, = _overview([item("a", run="1"), item("b")], "me")[0]
+    assert "runCount" not in mixed["group"]
 
 
 @pytest.mark.parametrize("assigned,status", [(None, 404), ("viewer", 403)])
@@ -78,16 +117,17 @@ def test_project_permission_precedes_review_claim(team, assigned, status):
     assert client.post(path + "/review/actions", headers=admin,
                        json={"action": "claim", "item": item["id"]}).is_success
     member = login(client, "member")
-    response = client.patch(path + "/photos/" + item["photoId"], headers=member, json={"label": "OK"})
+    response = client.patch(path + "/photos/" + item["photoId"], headers=member,
+                            json={"label": "OK", "revision": item.get("revision", 0)})
     assert response.status_code == status
 
 
 @pytest.mark.parametrize("mode", ["team", "assigned"])
 @pytest.mark.parametrize("role,actions", [
-    ("viewer", {"read"}), ("inspector", {"read","inspect","review"}),
-    ("labeller", {"read","label","review"}), ("manager", {"read","label","inspect","review","operate","manage"}),
-    (None, {"read","label","inspect","review","operate"}),
-    ("admin", {"read","label","inspect","review","operate","manage","admin"}),
+    ("viewer", {"read"}), ("inspector", {"read","inspect","review","export"}),
+    ("labeller", {"read","label","review","export"}), ("manager", {"read","label","inspect","review","export","operate","manage"}),
+    (None, {"read"}),
+    ("admin", {"read","label","inspect","review","export","operate","manage","admin"}),
 ])
 def test_effective_access_in_project_responses(team, mode, role, actions):
     app,c=team
@@ -107,7 +147,7 @@ def test_effective_access_in_project_responses(team, mode, role, actions):
         assert detail.status_code==404 and lists==[[],[]]
         return
     for response in [detail.json(),lists[0][0],lists[1][0]]:
-        assert response["access"]["role"]==(role or "team")
+        assert response["access"]["role"]==(role or "viewer")
         assert set(response["access"]["actions"])==actions
 
 
@@ -149,16 +189,25 @@ def assigned_session(request, tmp_path_factory):
         from backend.engine.job_store import ledger
         from backend.tests.test_api_v2 import png
         from PIL import Image
-        shared = client.post(projects, headers=admin, json={"name":"Shared","task":"classification"}).json()["id"]
+        shared = client.post(projects, headers=admin, json={"name":"Shared","task":"classification","teamDefaultRole":"team"}).json()["id"]
         imported = client.post(base+"/imports", headers=admin,files={"files":("private.png",png())})
         assert imported.is_success
         photo = client.get(base+"/photos").json()["items"][0]["id"]
         model = "job_" + uuid4().hex
+        evaluation_id = uuid4().hex
         project = _load_project_unfenced(next(app.state.core.state.project_dir.glob("*-"+pid)))
         with store.transaction(project) as state:
             from backend.api.v2 import model_manifests
-            digest = model_manifests.freeze(project,state,{})
-            store.add_job(state, model, "training", last_state="done", manifestDigest=digest)
+            snapshot = dict(photos={photo: dict(state["photos"][photo], split="test", label="흠")},
+                            labels=["양품", "흠"], normal_label="양품")
+            digest = model_manifests.freeze(project, snapshot, {})
+            revised = model_manifests.freeze(project, snapshot, {"evaluationOf": digest})
+            call = dict(photoId=photo, prediction="양품", missed=True, modelVerdict="OK", verdict="REVIEW")
+            evaluation = dict(id=evaluation_id, modelId=model, trainingManifestDigest=digest, manifestDigest=revised,
+                              metrics=dict(modelId=model, total=1, missed=1, photos=[call]))
+            store.add_job(state, model, "training", last_state="done", manifestDigest=digest, evaluations=[evaluation])
+        misses = client.get(base+f"/models/{model}/evaluations/{evaluation_id}/missed")
+        assert misses.is_success and misses.json()["items"][0]["id"] == photo
         for rendition in ("original","preview","thumbnail"):
             evidence = client.get(base+f"/models/{model}/evidence/photos/{photo}/{rendition}")
             assert evidence.is_success and evidence.headers["content-type"].startswith("image/")
@@ -180,7 +229,7 @@ def assigned_session(request, tmp_path_factory):
             db.execute("insert into photos(id,name) values(1,'private.png')")
         (run_dir / "1").write_bytes(png())
         foreign = dict(jid=run.id, pid="1", photo_id=photo, model_id=model, job_id=imported.json()["id"], key=cache_key,
-                       report_id=report.id)
+                       report_id=report.id, evaluation_id=evaluation_id)
         yield client, pid, login(client,"member"), assigned, shared, foreign
 
 
@@ -193,11 +242,13 @@ def test_schema_project_denials(assigned_session, method, template, name):
     path = re.sub(r"\{[^}]+}", "1", template.replace("{project_id}", pid))
     if name == "infer":
         assert client.post(path, headers=headers).status_code == 401
-    elif assigned is None or ROUTES[name] not in allowed_actions(assigned):
+    elif assigned is None or name == "activate_model" or ROUTES[name] not in allowed_actions(assigned):
         response = client.request(method, path, headers=headers, json={})
         assert response.status_code == (403 if assigned else 404), response.text
         if assigned is None:
             assert response.json() == not_found_body()
+        elif name == "activate_model":
+            assert response.json()["code"] == "designation_forbidden"
     else:
         # Exercise the allowed decision in isolation so write handlers cannot
         # delete the fixture or launch work shared by subsequent route cases.
@@ -220,8 +271,9 @@ def test_schema_project_denials(assigned_session, method, template, name):
             if name in ("download_report", "report_status"):
                 values["job_id"] = foreign["report_id"]
             if not existing:
-                values.update(photo_id="p_"+"0"*32,model_id="job_"+"0"*32,job_id="0"*32,key="0"*64,jid="0"*32)
-            values.update(project_id=shared, format="html",rendition="original")
+                values.update(photo_id="p_"+"0"*32,model_id="job_"+"0"*32,job_id="0"*32,key="0"*64,jid="0"*32,
+                              evaluation_id="0"*32)
+            values.update(project_id=shared, format="html",rendition="original",level=0,col=0,row=0, check_id="acc_"+"0"*16,bx=0,by=0)
             unknown = set(re.findall(r"\{([^}]+)\}",template)) - values.keys()
             assert not unknown, f"Missing project role fixture values for {sorted(unknown)} in {method} {template}"
             return template.format(**values)
@@ -307,7 +359,7 @@ def test_line_key_is_only_accepted_for_its_own_project_inference(team):
     projects = "/api/v2/projects"
     ids = [client.post(projects, headers=admin, json={"name": name, "task":"classification"}).json()["id"]
            for name in ("one", "two")]
-    secret = client.post(f"{projects}/{ids[0]}/inference-keys", headers=admin).json()["key"]
+    secret = client.post(f"{projects}/{ids[0]}/inference-keys", headers=admin, json={"name": "검사 라인"}).json()["key"]
     client.cookies.clear()
     headers = {"Authorization": "Bearer " + secret}
     operations = set()
@@ -336,9 +388,176 @@ def test_frozen_photo_visibility_after_admin_read(assigned_session,rendition):
         missing = client.get("/api/v2/projects/00000000"+suffix,headers=conditional)
         assert actual.status_code == missing.status_code == 404
         assert actual.content == missing.content
+    elif assigned == "viewer" and rendition == "original":
+        assert actual.status_code == 403
     else:
         assert actual.status_code in (200,304)
     wrong = client.get(f"/api/v2/projects/{shared}"+suffix,headers=conditional)
     unknown = client.get(f"/api/v2/projects/{shared}/models/unknown/evidence/photos/unknown/{rendition}",headers=conditional)
     assert wrong.status_code == unknown.status_code == 404
     assert wrong.content == unknown.content
+
+
+def test_team_default_does_not_grant_project_management(team):
+    from backend.tests.test_api_v2 import png
+
+    app, client = team
+    admin = login(client, "admin")
+    project = client.post("/api/v2/projects", headers=admin,
+                          json={"name": "Shared roles", "task": "classification", "teamDefaultRole": "team"}).json()
+    path = f"/api/v2/projects/{project['id']}"
+    assert client.post(path + "/imports", headers=admin, files={"files": ("first.png", png())}).is_success
+    photo = client.get(path + "/photos").json()["items"][0]["id"]
+    member = login(client, "member")
+    for fields in ({"reviewThreshold": .75}, {"missRateTarget": .1}, {"targetReviewShare": .2},
+                   {"normalLabel": "OK"}):
+        assert client.patch(path, headers=member, json=fields).status_code == 403
+    for endpoint in ("/inference-keys", "/models/missing/inspections/watch", "/models/missing/ocr/transcripts/import"):
+        assert client.post(path + endpoint, headers=member, json={}).status_code == 403
+    assert client.put(path + "/decision-webhook", headers=member, json={}).status_code == 403
+    assert client.delete(path + "/models/missing", headers=member).status_code == 403
+    assert client.delete(path, headers=member).status_code == 403
+    assert client.delete(path + "/photos/" + photo, headers=member).status_code == 403
+    assert client.post(path + "/photos/delete", headers=member, json={"ids": [photo]}).status_code == 403
+    assert client.post(path + "/imports", headers=member, files={"files": ("second.png", png())}).is_success
+    own = next(p["id"] for p in client.get(path + "/photos").json()["items"] if p["name"] == "second.png")
+    assert client.delete(path + "/photos/" + own, headers=member).is_success
+
+    admin = login(client, "admin")
+    assert client.put(path + "/access", headers=admin, json={"mode": "team", "defaultRole": "viewer"}).is_success
+    login(client, "member")
+    assert client.get(path).json()["access"]["role"] == "viewer"
+    for endpoint in ("/models/unknown/package", "/label-exports/coco", "/photos/" + photo + "/original"):
+        response = client.get(path + endpoint)
+        assert response.status_code == 403, response.text
+
+
+def test_default_role_changes_only_unassigned_members(team):
+    app, client = team
+    admin = login(client, "admin")
+    uid = next(u["id"] for u in app.state.accounts.users() if u["username"] == "member")
+    created = client.post("/api/v2/projects", headers=admin, json={"name": "Roles"}).json()
+    path = "/api/v2/projects/" + created["id"]
+    assert client.put(path + "/access", headers=admin,
+                      json={"mode": "team", "defaultRole": "manager"}).status_code == 422
+    assert client.put(path + "/access", headers=admin,
+                      json={"mode": "team", "defaultRole": "viewer"}).is_success
+    assert client.put(path + "/access/assignment", headers=admin,
+                      json={"userId": uid, "role": "manager"}).is_success
+    member = login(client, "member")
+    access = client.get(path).json()["access"]
+    assert access["role"] == "manager" and access["teamDefaultRole"] == "viewer"
+    assert not access["canSetTeamDefault"] and not access["canDesignate"]
+    assert client.put(path + "/access", headers=member,
+                      json={"mode": "team", "defaultRole": "team"}).status_code == 403
+    assert client.get(path + "/decision-webhook").is_success
+    key = client.post(path + "/inference-keys", headers=member, json={"name": "검사 라인"})
+    assert key.is_success
+    assert client.delete(path + "/inference-keys/" + key.json()["id"], headers=member).is_success
+
+    admin = login(client, "admin")
+    assert client.put(path + "/access/assignment", headers=admin, json={"userId": uid, "role": None}).is_success
+    login(client, "member")
+    assert client.get(path).json()["access"]["role"] == "viewer"
+    assert client.get(path + "/decisions?format=csv").is_success
+
+
+def test_admin_transfers_project_ownership_with_audit(team):
+    app, client = team
+    member = login(client, "member")
+    created = client.post("/api/v2/projects", headers=member, json={"name": "Transfer"}).json()
+    assert created["access"]["teamDefaultRole"] == "viewer"
+    target = app.state.accounts.create_user("next-owner", "cobalt rotor cedar glass")
+    path = f"/api/v2/projects/{created['id']}"
+    body = {"userId": target["id"]}
+    assert client.put(path + "/access/owner", headers=member, json=body).status_code == 403
+    admin = login(client, "admin")
+    assert client.put(path + "/access/assignment", headers=admin,
+                      json={**body, "role": "viewer"}).is_success
+    assert client.put(path + "/access/owner", headers=admin, json=body).is_success
+    snapshot = client.get(path + "/access").json()
+    assert snapshot["owner"] == "next-owner"
+    event = snapshot["history"][-1]
+    assert event["previousRole"] == "viewer"
+    assert (event["event"], event["actor"], event["previous"], event["owner"]) == (
+        "transfer_ownership", "admin", "member", "next-owner",
+    )
+    login(client, "member")
+    access = client.get(path).json()["access"]
+    assert access["role"] == "viewer" and not access["canDesignate"]
+    response = client.post("/api/session/login", headers={"Origin": str(client.base_url).rstrip("/")},
+                           json={"username": "next-owner", "password": "cobalt rotor cedar glass"})
+    assert response.is_success, response.text
+    access = client.get(path).json()["access"]
+    assert access["role"] == "manager" and access["canDesignate"]
+
+
+@pytest.mark.parametrize("assigned", ["viewer", "inspector", "labeller"])
+def test_owner_with_restricted_role_cannot_manage_team_default(team, assigned):
+    app, client = team
+    member = login(client, "member")
+    created = client.post("/api/v2/projects", headers=member, json={"name": "권한 확인"}).json()
+    path = "/api/v2/projects/" + created["id"]
+    uid = next(u["id"] for u in app.state.accounts.users() if u["username"] == "member")
+    change = {"mode": "team", "defaultRole": "inspector"}
+    for role in (assigned, None):
+        admin = login(client, "admin")
+        assert client.put(path + "/access/assignment", headers=admin,
+                          json={"userId": uid, "role": role}).is_success
+        member = login(client, "member")
+        access = client.get(path).json()["access"]
+        assert access["role"] == (role or "manager")
+        assert access["canSetTeamDefault"] is access["canDesignate"] is (role is None)
+        assert ("manage" in access["actions"]) is (role is None)
+        status = 403 if role else 200
+        assert client.put(path + "/access", headers=member, json=change).status_code == status
+        for suffix in ("/access", "/alert-mail", "/decision-webhook"):
+            assert client.get(path + suffix).status_code == status
+        assert client.get(path).json()["access"]["teamDefaultRole"] == ("viewer" if role else "inspector")
+
+
+def test_owner_can_set_default_without_server_administration(team):
+    _, client = team
+    member = login(client, "member")
+    created = client.post("/api/v2/projects", headers=member, json={"name": "Owned project"}).json()
+    path = "/api/v2/projects/" + created["id"]
+    assert created["access"]["canSetTeamDefault"] and created["access"]["canDesignate"]
+    assert client.put(path + "/access", headers=member,
+                      json={"mode": "team", "defaultRole": "inspector"}).is_success
+    assert client.get(path).json()["access"]["teamDefaultRole"] == "inspector"
+    assert client.get("/api/session/users").status_code == 403
+
+
+
+def test_legacy_project_inherits_working_default(team):
+    from backend.api.routes_project import _load_project_unfenced
+    from backend.api.v2 import photo_pages
+
+    app, client = team
+    admin = login(client, "admin")
+    created = client.post("/api/v2/projects", headers=admin, json={"name": "Legacy project"}).json()
+    pid = created["id"]
+    project = _load_project_unfenced(next(app.state.core.state.project_dir.glob("*-" + pid)))
+    with photo_pages.connection(project) as db:
+        db.execute("UPDATE meta SET body=json_remove(body, '$.teamDefaultRole')")
+    login(client, "member")
+    access = client.get(f"/api/v2/projects/{pid}").json()["access"]
+    assert access["role"] == "team" and access["teamDefaultRole"] == "team"
+    assert {"label", "operate"} <= set(access["actions"])
+    assert "manage" not in access["actions"]
+
+
+@pytest.mark.parametrize("assigned,status", [("viewer", 403), ("inspector", 403), ("labeller", 403), ("manager", 200)])
+def test_synthetic_source_search_requires_the_same_role_as_generation(team, assigned, status):
+    app, client = team
+    admin = login(client, "admin")
+    created = client.post("/api/v2/projects", headers=admin, json={"name": "합성 원본 권한", "task": "classification"})
+    path = "/api/v2/projects/" + created.json()["id"]
+    uid = next(u["id"] for u in app.state.accounts.users() if u["username"] == "member")
+    assert client.put(path + "/access/assignment", headers=admin, json={"userId": uid, "role": assigned}).is_success
+    user = login(client, "member")
+    assert client.post(path + "/photo-search", headers=user, json={}).status_code == 200
+    result = client.post(path + "/photo-search", headers=user, json={"syntheticSources": True})
+    assert result.status_code == status, result.text
+    if status == 403:
+        assert result.json()["code"] == "forbidden"

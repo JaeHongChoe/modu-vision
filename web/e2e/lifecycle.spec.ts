@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test';
 test('모델 삭제: 사용 중인 모델은 이유와 함께 거절하고 그 밖의 모델은 확인 뒤 지운다', async ({
   page,
 }) => {
-  await page.goto('/p/recent-screw/train/advanced/models?fake=fast');
+  await page.goto('/p/recent-screw/operate/model?fake=fast');
   await expect(page.getByRole('table', { name: '완료한 모델' })).toBeVisible();
   const rows = page.locator('.model-table tbody tr').filter({
     has: page.getByRole('button', { name: '기록된 설정 보기' }),
@@ -13,24 +13,25 @@ test('모델 삭제: 사용 중인 모델은 이유와 함께 거절하고 그 �
   const before = await rows.count();
   const total = await page.locator('.model-table tbody tr').count();
   expect(before).toBeGreaterThan(1);
-  // 사용할 모델로 지정한 모델은 삭제를 거절한다
-  await page.getByRole('button', { name: '사용할 모델로 지정' }).first().click();
-  await page.getByRole('button', { name: '기록된 설정 보기' }).first().waitFor();
-  const inUse = rows.filter({ hasText: '사용 중' }).first();
+  // 운영 모델은 삭제를 거절한다 (예시 프로젝트는 업그레이드 때 이전한 운영 모델이 있다)
+  const inUse = rows.filter({ hasText: '운영 중' }).first();
   await expect(inUse).toBeVisible();
+  const number = (await inUse.getByRole('rowheader').innerText()).match(/번호 \S+/)?.[0];
+  expect(number).toBeTruthy();
   await inUse.getByRole('button', { name: '기록된 설정 보기' }).click();
   await expect(page.getByText(/지금 사용 중입니다/)).toBeVisible();
   await page.getByRole('button', { name: '모델 삭제', exact: true }).click();
+  await expect(page.getByRole('alertdialog')).toContainText(number!);
   await page.getByRole('alertdialog').getByRole('button', { name: '삭제', exact: true }).click();
   await expect(
-    page.getByRole('alert').filter({ hasText: '사용 중인 모델은 삭제할 수 없습니다' }),
+    page.getByRole('alert').filter({ hasText: '운영 모델은 삭제할 수 없습니다' }),
   ).toBeVisible();
   // 펼친 줄 하나가 더해졌을 뿐 모델 줄은 그대로다
   await expect(page.locator('.model-table tbody tr')).toHaveCount(total + 1);
 });
 
 test('검사 보관과 삭제: 보관한 뒤에야 삭제할 수 있다', async ({ page }) => {
-  await page.goto('/p/recent-screw/result/inspect?fake=fast');
+  await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 30_000 });
@@ -42,21 +43,50 @@ test('검사 보관과 삭제: 보관한 뒤에야 삭제할 수 있다', async 
   await expect(card.getByText(/에 보관했습니다/)).toBeVisible();
   await card.getByRole('button', { name: '검사 삭제' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '삭제', exact: true }).click();
-  await expect(card.getByText(/에 삭제했습니다/)).toBeVisible();
+  await expect(card).toHaveCount(0);
+  const receipt = page.getByRole('heading', { name: '삭제 기록' }).locator('..');
+  await expect(receipt.getByText(/에 삭제했습니다/)).toBeVisible();
+  await expect(receipt).toContainText('결정 기록과 이미 만든 보고서');
+  await expect(page.getByRole('heading', { name: '삭제한 검사입니다' })).toBeVisible();
+  await expect(page.locator('.run-fold')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /확인 시작|보고서|복사/ })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /결과 파일/ })).toHaveCount(0);
+  await page.getByRole('link', { name: '← 검사 목록', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '검사 기록' })).toBeVisible();
 });
 
 test('관리 화면: 저장 공간과 프로젝트별 자동 정리 설정', async ({ page }) => {
   await page.goto('/admin/storage?fake=fast');
   await expect(page.getByRole('heading', { level: 1, name: '저장 공간' })).toBeVisible();
-  await expect(page.getByText(/여유 공간 312\.0 GB/).first()).toBeVisible();
-  await expect(page.getByRole('table').first()).toContainText('사진');
+  await expect(page.getByText(/여유 공간 312\.0 GiB/).first()).toBeVisible();
+  await expect(page.getByRole('table', { name: '전체 프로젝트와 공용 캐시' })).toContainText(
+    '사진',
+  );
+  const volume = page.getByRole('progressbar', { name: /저장 볼륨 사용률/ });
+  await expect(volume).toHaveAttribute('aria-valuetext', '37.6%');
+  const rate = Number(await volume.getAttribute('aria-valuenow'));
+  expect(rate).toBeCloseTo(37.6, 1);
+  expect(Math.round(rate)).toBe(38);
+  await expect(
+    page
+      .getByRole('region', { name: '서버 전체' })
+      .getByRole('heading', { name: '저장 볼륨 사용률 37.6%' }),
+  ).toBeVisible();
+  await expect(page.getByRole('table', { name: '선택한 프로젝트 사용량' })).toBeVisible();
+  await expect(page.getByRole('progressbar', { name: /저장 볼륨 사용률/ })).toHaveCount(1);
+  await page.getByText('이 프로젝트가 있는 저장 볼륨').click();
+  await expect(page.getByRole('progressbar', { name: /저장 볼륨 사용률/ })).toHaveCount(2);
+  // 백업은 서버 전체 아래의 자기 구역이다. 단일 사용자 설치에는 예약과 기록이 없다고 말한다
+  await expect(page.getByRole('region', { name: '백업' })).toContainText(
+    '로그인 없는 단일 사용자 설치에는 서버 백업 예약과 기록이 없습니다',
+  );
   await page.getByRole('radio', { name: '최근 모델만 남김' }).check();
   await page.getByLabel('남길 모델 수').fill('0');
   await expect(page.getByText('1 이상의 정수를 입력하십시오.')).toBeVisible();
   await expect(page.getByRole('button', { name: '저장', exact: true })).toBeDisabled();
   await page.getByLabel('남길 모델 수').fill('2');
   await page.getByRole('button', { name: '저장', exact: true }).click();
-  await expect(page.getByText(/다음 학습부터 사용 중인 모델과 최근 2개를 남깁니다/)).toBeVisible();
+  await expect(page.getByText(/다음 학습부터 운영 모델과 최근 2개를 남깁니다/)).toBeVisible();
 });
 
 test('저장 공간이 거의 찼으면 최소 여유와 함께 새 작업을 받지 않는다고 말한다', async ({
@@ -66,26 +96,32 @@ test('저장 공간이 거의 찼으면 최소 여유와 함께 새 작업을 �
   await expect(page.getByRole('alert').first()).toContainText(
     '새 학습·검사·가져오기를 받지 않습니다',
   );
-  await expect(page.getByRole('alert').first()).toContainText('20.0 GB');
+  await expect(page.getByRole('alert').first()).toContainText('20.0 GiB');
 });
 
 test('보고서: 만드는 중 → HTML·XLSX 내려받기', async ({ page }) => {
   await page.goto('/p/recent-screw/result?fake=fast');
+  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
   await page.locator('details.other-actions > summary').click();
   await page.getByRole('button', { name: /모델 결과 보고서/ }).click();
   await expect(page.getByText(/보고서를 만드는 중입니다/)).toBeVisible();
   await expect(page.getByText('보고서를 만들었습니다.')).toBeVisible({ timeout: 10_000 });
   const html = page.waitForEvent('download');
   await page.getByRole('button', { name: 'HTML로 내려받기' }).click();
-  expect((await html).suggestedFilename()).toBe('model-report.html');
+  expect((await html).suggestedFilename()).toMatch(
+    /_모델 결과 보고서_\d{4}-\d{2}-\d{2}_\d{4}\.html$/,
+  );
   const xlsx = page.waitForEvent('download');
   await page.getByRole('button', { name: 'XLSX로 내려받기' }).click();
-  expect((await xlsx).suggestedFilename()).toBe('model-report.xlsx');
+  expect((await xlsx).suggestedFilename()).toMatch(
+    /_모델 결과 보고서_\d{4}-\d{2}-\d{2}_\d{4}\.xlsx$/,
+  );
 });
 
 test('저장 공간이 부족하면 보고서 요청이 이유와 함께 거절된다', async ({ page }) => {
   await page.goto('/p/recent-screw/result?fake=fast,disk-full');
+  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
   await page.locator('details.other-actions > summary').click();
   await page.getByRole('button', { name: /모델 결과 보고서/ }).click();
-  await expect(page.getByRole('alert').filter({ hasText: '8.0 GB' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: '8.0 GiB' })).toBeVisible();
 });

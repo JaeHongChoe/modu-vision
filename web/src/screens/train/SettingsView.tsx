@@ -1,7 +1,11 @@
+import { MaskRecoveryNotice } from '../data/MaskRecoveryNotice';
 import { weak as W } from '../../messages.weak';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { hasTrainedModel } from '../../domain/tasks';
 import {
   ApiError,
+  useCanAdminister,
   useDataset,
   isExperimentalModel,
   isOrientedModel,
@@ -12,36 +16,47 @@ import {
   type Speed,
   type TrainingPreflight,
   type CatalogueModel,
-  type Dataset,
   type Project,
 } from '../../api';
 import { Button } from '../../components/Button';
 import { Fold } from '../../components/Fold';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { Pill } from '../../components/Tag';
+import { TrainingBlocked } from '../../components/TrainingNotices';
 import { WarningBox } from '../../components/Warning';
-import { formatGiB, formatUnix } from '../../domain/format';
-import { modelName, optionValueLabel } from '../../domain/modelNames';
+import { formatGiB, formatModelSize } from '../../domain/format';
+import { modelName, numberedModelTitle, optionValueLabel } from '../../domain/modelNames';
 import { rotated as RM } from '../../messages.rotated';
 import {
   FORM_KEYS,
   buildAdvanced,
+  weightFields,
+  weightNames,
   defaultText,
+  settingValue,
   isMemoryRefusal,
-  megabytes,
   rangeKind,
+  extraSetting,
   buildTiles,
   defaultTiles,
+  resizeTiles,
+  tileOverlapRange,
   type FormValues,
   type TileDraft,
 } from '../../domain/training';
+import { synthesisEntry } from '../../domain/checks';
+import { synthesisSpec } from '../../domain/synthesis';
+import { synthetic as SY } from '../../messages.synthetic';
 import { training as M } from '../../messages';
 import {
   SynthesisTraining,
   synthesisBody,
   synthesisDraftProblem,
+  synthesisScope,
   type SynthesisDraft,
 } from './SynthesisTraining';
+import { timing as TM } from '../../messages.timing';
+import { RetrySettings } from './RetrySettings';
 
 /** 설정해서 학습 화면의 입력 (다른 구역에 갔다 와도 남도록 화면 위에서 쥔다) */
 export interface SettingsDraft {
@@ -72,14 +87,6 @@ export function useSettingsDraft(projectId: string): [SettingsDraft, (d: Setting
   ];
 }
 
-/** 서버가 가중치를 요구하는 종류 이름 (분할은 배경도 하나의 종류다) */
-function classNames(ds: Dataset | undefined): string[] {
-  if (!ds) return [];
-  if (ds.kind === 'classification') return ds.labels.map((l) => l.name);
-  if (ds.kind === 'segmentation') return ['background', ...ds.classes];
-  return ds.classes;
-}
-
 /**
  * 카탈로그가 알려 준 이 모델의 기본값. 서버가 값을 정해 주면 그 값을, 사진의 모양이나 데이터로 정해져
  * 미리 확정할 수 없어 서버가 null로 준 값은 null(칸에는 "서버가 정함")이다.
@@ -95,6 +102,7 @@ interface Props {
   /** 시작 전 점검에 쓰는 속도 (만들기의 시작 버튼과 같다) */
   speed: Speed;
   initializationWarning?: string;
+  blockedReason?: string | undefined;
   /** 설정으로 학습을 시작한다 */
   onStart: (advanced: AdvancedOptions) => void;
   starting: boolean;
@@ -110,6 +118,7 @@ export function SettingsView({
   onDraft,
   speed,
   initializationWarning,
+  blockedReason,
   onStart,
   starting,
   startError,
@@ -118,21 +127,65 @@ export function SettingsView({
   const catalogue = useTrainingCatalogue(project.id, true);
   const models = useModels(project.id, true);
   const dataset = useDataset(project.id);
+  const controls = useRef<HTMLFieldSetElement>(null);
   const [showErrors, setShowErrors] = useState(false);
   const preflight = usePreflightTraining(project.id);
-  const { values, pretrained, warm } = draft;
+  const [startAfterCheck, setStartAfterCheck] = useState(false);
+  const checkingStart = preflight.isPending && startAfterCheck;
+  const checkingOnly = preflight.isPending && !startAfterCheck;
+  const { pretrained } = draft;
+  const splitFixed = hasTrainedModel(project);
+  // 같은 탭의 이전 입력이 다음 학습의 분할이나 시드를 덮어쓰지 않도록 합니다.
+  const values = useMemo(() => {
+    if (!splitFixed || !draft.values.split) return draft.values;
+    const next = { ...draft.values };
+    delete next.split;
+    return next;
+  }, [draft.values, splitFixed]);
 
   const entries = catalogue.data?.models ?? [];
   const current: CatalogueModel | undefined =
     entries.find((m) => m.model === draft.model) ??
     entries.find((m) => m.model === catalogue.data?.default) ??
     entries[0];
-  const names = useMemo(() => classNames(dataset.data), [dataset.data]);
+  const focusSplit = useLocation().state?.focusSplit === true && !splitFixed;
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focusSplit || focused.current) return;
+    const input = controls.current?.querySelector<HTMLInputElement>('#adv-split-0');
+    if (!input) return;
+    focused.current = true;
+    input.focus({ preventScroll: true });
+    input.scrollIntoView({ block: 'center' });
+  }, [focusSplit, current]);
   const warmCandidates = models.data?.items ?? [];
-
+  const warm = current?.warmStart ? draft.warm : '';
+  const synthesis = current?.synthesis && !warm ? draft.synthesis : null;
+  const segmentation = project.task === 'segmentation';
+  const scope = synthesisScope(
+    current?.model,
+    segmentation,
+    dataset.data?.kind === 'segmentation' &&
+      Object.values(dataset.data.readiness.photosPerClass).some((n) => n > 0),
+  );
+  const target = scope.needTarget ? synthesis?.value.targetClass : null;
+  const names = useMemo(() => weightNames(dataset.data, target), [dataset.data, target]);
+  const weights = useMemo(() => weightFields(names, values.weights), [names, values.weights]);
+  const needsClasses = Boolean(
+    current?.ranges.classWeights || (current?.synthesis && project.task === 'segmentation'),
+  );
+  const missingClasses = needsClasses && (!dataset.data || dataset.isError);
+  const inactive = current?.ranges.classWeights && !missingClasses && weights.inactive.length > 0;
+  const checkWeights = missingClasses || Boolean(inactive);
   const built = useMemo(
-    () => (current ? buildAdvanced(values, current.ranges) : { options: {}, errors: {} }),
-    [values, current],
+    () =>
+      current
+        ? buildAdvanced(
+            current.ranges.classWeights ? { ...values, weights: weights.fields } : values,
+            current.ranges,
+          )
+        : { options: {}, errors: {} },
+    [values, current, weights],
   );
   const options: AdvancedOptions = { ...built.options };
   if (current && current.model !== catalogue.data?.default) options.model = current.model;
@@ -146,39 +199,77 @@ export function SettingsView({
     (project.task === 'location' || project.task === 'segmentation');
   const tiles = tileable && draft.tiles && current ? buildTiles(draft.tiles, current.ranges) : null;
   if (tiles) Object.assign(options, tiles.options);
-  // 영역 분할은 생성한 결함에 붙일 이름표(배경 제외)를 고른다
-  const segmentation = dataset.data?.kind === 'segmentation';
   const defectClasses =
-    segmentation && dataset.data?.kind === 'segmentation' ? dataset.data.classes : null;
-  const synthesis = current?.synthesis && !warm ? draft.synthesis : null;
-  if (current && synthesis) options.synthesis = synthesisBody(synthesis, segmentation);
+    dataset.data?.kind === 'segmentation'
+      ? dataset.data.classes.filter((name) => name !== 'background')
+      : null;
+  if (current && synthesis) options.synthesis = synthesisBody(synthesis, scope);
   const synthesisProblemCode = current
-    ? synthesisDraftProblem(synthesis, current, segmentation)
+    ? synthesisDraftProblem(synthesis, current, scope, defectClasses)
     : null;
+  // 합성 학습은 불량 예시가 부족해도 시작할 수 있도록 별도의 사전 점검을 거칩니다.
+  const blocked = !options.synthesis && blockedReason;
   const changed = Object.keys(options).length;
+  // 기본 모델도 설정을 고치면 화면에 선택된 모델로 점검·학습한다. 빈 설정은 기본 학습 경로 그대로 둔다.
+  if (current && changed > 0) options.model = current.model;
   const hasErrors =
     Object.keys(built.errors).length > 0 || synthesisProblemCode !== null || Boolean(tiles?.error);
-  const patch = (p: Partial<SettingsDraft>) => {
-    onDraft({ ...draft, ...p });
+  // 모델 교체와 초기화도 설정 변경이다. 앞선 점검이 늦게 끝나도 새 설정의 결과로 보이지 않도록 한다.
+  const change = (next: SettingsDraft) => {
+    onDraft(next);
     setShowErrors(false);
     preflight.reset();
   };
-  /** 서버의 dry run으로 메모리를 확인한다. 점검만 하고 학습은 시작하지 않는다. */
+  const patch = (p: Partial<SettingsDraft>) => change({ ...draft, ...p });
+  /** 시작 요청일 때만 메모리 확인에 이어 학습을 접수한다. */
   const check = (then?: () => void) => {
     if (hasErrors) return setShowErrors(true);
+    setStartAfterCheck(Boolean(then));
     preflight.mutate(
       { speed, advanced: options },
       { onSuccess: (r) => r.status !== 'insufficient' && then?.() },
     );
+  };
+  const onlyGood = !dataset.isError && synthesisEntry(project, dataset.data) === 'available';
+  const candidate =
+    current?.synthesis && current.trainable
+      ? current
+      : entries.find((entry) => entry.synthesis && entry.trainable);
+  const prepareOnly = (model: CatalogueModel) => {
+    const same = current?.model === model.model;
+    const value = (same && draft.synthesis?.value) || {
+      ...synthesisSpec(model.synthesis).defaults,
+      targetClass: defectClasses?.[0] ?? null,
+    };
+    change({
+      ...(same ? draft : EMPTY_DRAFT),
+      model: model.model,
+      warm: '',
+      synthesis: { mode: 'syntheticOnly', value: { ...value, pasteFraction: 0 } },
+    });
+    requestAnimationFrame(() => {
+      const selected = controls.current?.querySelector<HTMLInputElement>(
+        'input[name="synthesis-mode"]:checked',
+      );
+      selected?.focus({ preventScroll: true });
+      selected?.scrollIntoView({ block: 'center' });
+    });
   };
   const refusal =
     startError instanceof ApiError && startError.code !== 'unreachable' ? startError : null;
 
   return (
     <div className="stack">
-      <p className="rec-note">
-        <Pill tone="ok">{M.recommended}</Pill> {M.recommendedNote}
-      </p>
+      <MaskRecoveryNotice
+        projectId={project.id}
+        dataset={dataset.data}
+        disabled={checkingStart || starting}
+      />
+      {!onlyGood && (
+        <p className="rec-note">
+          <Pill tone="ok">{M.recommended}</Pill> {M.recommendedNote}
+        </p>
+      )}
       {catalogue.isLoading && <LoadingBlock text={M.catalogueLoading} />}
       {catalogue.isError && (
         <ErrorBlock
@@ -190,36 +281,81 @@ export function SettingsView({
       )}
       {catalogue.data && entries.length === 0 && <p className="muted">{M.catalogueEmpty}</p>}
       {current && (
-        <>
+        <fieldset
+          ref={controls}
+          className="stack settings-controls"
+          disabled={checkingStart || starting}
+        >
+          {onlyGood && (
+            <WarningBox title={SY.prepareTitle} body={SY.prepareNote} tone="warn">
+              {!candidate ? (
+                <p>{SY.noModel}</p>
+              ) : !synthesis ? (
+                <>
+                  {candidate !== current && draft.model && (
+                    <p className="small">{SY.chooseOther}</p>
+                  )}
+                  <Button
+                    size="sm"
+                    disabled={busy || preflight.isPending}
+                    onClick={() => prepareOnly(candidate)}
+                  >
+                    {SY.prepareOnly(modelName(candidate.model, entries).primary)}
+                  </Button>
+                </>
+              ) : null}
+            </WarningBox>
+          )}
+          {project.lastTraining?.kind === 'advanced' &&
+            (project.lastTraining.state === 'failed' ||
+              project.lastTraining.state === 'stopped') && (
+              <RetrySettings
+                key={project.lastTraining.id}
+                run={project.lastTraining}
+                entries={entries}
+                defaultModel={catalogue.data?.default}
+                models={models.isLoading ? undefined : warmCandidates}
+                draft={draft}
+                change={change}
+              />
+            )}
           <ModelChoice
             entries={entries}
             value={current.model}
             defaultModel={catalogue.data?.default ?? ''}
-            onChange={(m) => onDraft({ model: m, values: {}, warm: '' })}
+            onChange={(model) => change({ ...EMPTY_DRAFT, model })}
           />
-          <Fold
-            summary={M.settingsFold}
-            open={Object.keys(values).length > 0 || (showErrors && hasErrors)}
-          >
-            <p className="small muted">{M.settingsLead}</p>
-            <SettingsForm
-              model={current}
-              values={values}
-              errors={showErrors ? built.errors : {}}
-              onChange={(v) => patch({ values: { ...values, ...v } })}
-              names={names}
-            />
-          </Fold>
+          {Object.keys(current.ranges).length > 0 ? (
+            <Fold
+              summary={M.settingsFold}
+              open={focusSplit || Object.keys(values).length > 0 || (showErrors && hasErrors)}
+            >
+              <p className="small muted">{M.settingsLead}</p>
+              <SettingsForm
+                model={current}
+                values={values}
+                errors={showErrors ? built.errors : {}}
+                onChange={(v) => patch({ values: { ...values, ...v } })}
+                names={names}
+                segmentation={segmentation}
+                manualWeights={weights.manual}
+                splitFixed={splitFixed}
+              />
+            </Fold>
+          ) : (
+            <p className="small muted">{M.fixedSettings}</p>
+          )}
           {tileable && (
             <TiledTraining
               model={current}
               task={project.task}
               draft={draft.tiles ?? null}
-              error={showErrors ? (tiles?.error ?? null) : null}
+              error={tiles?.error ?? null}
               onChange={(t) => patch({ tiles: t })}
             />
           )}
           <SynthesisTraining
+            scope={scope}
             model={current}
             draft={draft.synthesis}
             onChange={(s) => patch({ synthesis: s })}
@@ -243,6 +379,7 @@ export function SettingsView({
             onChange={(v) => patch({ pretrained: v })}
           />
           <Continue
+            supported={current.warmStart}
             entries={entries}
             items={warmCandidates}
             value={warm}
@@ -252,35 +389,78 @@ export function SettingsView({
           />
           <div className="stack">
             <p className="small">
+              <strong>{M.selectedTrainingModel(modelName(current.model, entries).primary)}</strong>{' '}
               {changed > 0 ? M.startAdvancedSummary(changed) : M.startAdvancedDefault}
             </p>
+            {options.splitRatios && (
+              <p className="small">
+                {M.settings.splitRatios?.label} {settingValue('splitRatios', options.splitRatios)}
+              </p>
+            )}
             {showErrors && hasErrors && (
               <p role="alert" className="form-error">
                 {M.fixErrors}
               </p>
             )}
+            {missingClasses &&
+              (dataset.isError ? (
+                <ErrorBlock message={M.weightsFailed} onRetry={() => void dataset.refetch()} />
+              ) : (
+                <LoadingBlock text={M.weightsLoading} />
+              ))}
+            {inactive && (
+              <WarningBox
+                tone="warn"
+                title={M.settings.classWeights!.label}
+                body={M.weightsRemoved(weights.inactive)}
+              >
+                <Button
+                  size="sm"
+                  onClick={() => patch({ values: { ...values, weights: weights.fields } })}
+                >
+                  {M.clearRemoved}
+                </Button>
+              </WarningBox>
+            )}
+            {blocked &&
+              (onlyGood && candidate ? (
+                <p role="status">{SY.prepareFirst}</p>
+              ) : (
+                <TrainingBlocked projectId={project.id} reason={blocked} />
+              ))}
             <div className="row">
               <Button
                 variant="primary"
-                disabled={starting || busy || preflight.isPending || !current.trainable}
-                aria-busy={starting}
+                disabled={
+                  starting ||
+                  busy ||
+                  preflight.isPending ||
+                  !current.trainable ||
+                  checkWeights ||
+                  Boolean(blocked)
+                }
+                aria-busy={starting || checkingStart}
                 onClick={() => check(() => onStart(options))}
               >
-                {preflight.isPending ? M.preflightStarting : M.startAdvanced}
+                {checkingStart
+                  ? M.preflightStarting
+                  : starting
+                    ? M.requestingStart
+                    : M.startAdvanced}
               </Button>
               <Button
-                disabled={starting || busy || preflight.isPending || !current.trainable}
+                disabled={
+                  starting || busy || preflight.isPending || !current.trainable || checkWeights
+                }
+                aria-busy={checkingOnly}
                 onClick={() => check()}
               >
-                {preflight.isPending ? M.preflighting : M.preflightButton}
+                {checkingOnly ? M.preflighting : M.preflightButton}
               </Button>
               <Button
                 variant="ghost"
-                disabled={changed === 0}
-                onClick={() => {
-                  onDraft({ model: '', values: {}, warm: '' });
-                  setShowErrors(false);
-                }}
+                disabled={changed === 0 && !inactive}
+                onClick={() => change(EMPTY_DRAFT)}
               >
                 {M.resetSettings}
               </Button>
@@ -290,12 +470,10 @@ export function SettingsView({
                 {current.engineAvailable ? M.weightsMissing : M.engineMissing}
               </p>
             )}
-            <p className="small muted">{M.memoryNote}</p>
-            <PreflightResult
-              result={preflight.data ?? null}
-              error={preflight.error}
-              pending={preflight.isPending}
-            />
+            <p role="status" className="small muted">
+              {checkingStart || starting ? M.preflightStartNote : M.memoryNote}
+            </p>
+            <PreflightResult result={preflight.data ?? null} error={preflight.error} />
             {refusal && (
               <div role="alert">
                 <WarningBox
@@ -310,7 +488,7 @@ export function SettingsView({
               </div>
             )}
           </div>
-        </>
+        </fieldset>
       )}
     </div>
   );
@@ -319,24 +497,20 @@ export function SettingsView({
 function PreflightResult({
   result,
   error,
-  pending,
 }: {
   result: TrainingPreflight | null;
   error: Error | null;
-  pending: boolean;
 }) {
-  if (pending)
-    return (
-      <p role="status" className="small muted">
-        {M.preflighting}
-      </p>
-    );
   if (error)
     return (
       <div role="alert">
         <WarningBox
           tone="warn"
-          title={M.preflightFailed}
+          title={
+            error instanceof ApiError && error.code === 'invalid_training_option'
+              ? M.preflightInvalid
+              : M.preflightFailed
+          }
           body={error instanceof ApiError ? error.message : M.preflightFailed}
         />
       </div>
@@ -385,7 +559,11 @@ function ModelChoice({
   const basic = entries.filter((m) => !isExperimentalModel(m.model));
   const experimental = entries.filter((m) => isExperimentalModel(m.model));
   // 허락이 확정되지 않았다는 안내는 구역에 한 번만 말하고, 모델마다는 표시만 붙인다.
-  const unresolved = entries.some((m) => m.weightLicence.status !== 'approved');
+  // 이용 허락은 관리자가 확인할 일이라 관리자에게만 보인다 (단일 설치의 사용자는 관리자다).
+  const admin = useCanAdminister();
+  const needsLicence = (m: CatalogueModel) =>
+    m.weightLicence.status !== 'approved' && m.weightLicence.status !== 'unused';
+  const unresolved = admin && entries.some(needsLicence);
   const card = (m: CatalogueModel) => {
     const weight = m.weightLicence;
     const n = modelName(m.model, entries);
@@ -393,7 +571,6 @@ function ModelChoice({
     const support = [
       M.licenceCode(m.codeLicence.name, m.codeLicence.status),
       weight.source ? M.licenceSource(weight.source) : null,
-      n.secondary,
     ]
       .filter(Boolean)
       .join('\n');
@@ -410,7 +587,10 @@ function ModelChoice({
           onChange={() => onChange(m.model)}
         />
         <span className="t">
-          <b>{n.primary}</b> {m.model === defaultModel && <Pill tone="ok">{M.modelDefault}</Pill>}
+          <b>
+            {isExperimentalModel(m.model) ? n.primary.replace(/\s*\(실험용\)$/, '') : n.primary}
+          </b>{' '}
+          {m.model === defaultModel && <Pill tone="ok">{M.modelDefault}</Pill>}
           {isExperimentalModel(m.model) && <Pill tone="warn">{M.experimentalTag}</Pill>}
         </span>
         <span className="small">{M.modelUse(m.typicalUse)}</span>
@@ -428,19 +608,26 @@ function ModelChoice({
             {RM.modelLimits[m.model as 'oriented_yolox_tiny' | 'rfdetr_nano_obb']}
           </span>
         )}
-        {weight.status !== 'approved' && (
-          <span>
+        {admin && needsLicence(m) && (
+          <span className="row small">
+            <span>{M.licenceWeight.whenUsed}</span>
             <Pill tone="warn">{M.licenceWeight.unresolved}</Pill>
           </span>
         )}
         <span className="small muted">
-          {m.measurement
-            ? M.measurement(
-                m.measurement.msPerPhoto,
-                megabytes(m.measurement.sizeBytes),
+          {m.measurement ? (
+            <>
+              {TM.catalogue(m.measurement.msPerPhoto, formatModelSize(m.measurement.sizeBytes))}
+              <br />
+              {TM.catalogueBasis(
                 m.measurement.inputSize,
-              )
-            : M.measurementNone}
+                m.measurement.device,
+                m.measurement.photoSize,
+              )}
+            </>
+          ) : (
+            M.measurementNone
+          )}
         </span>
       </label>
     );
@@ -474,17 +661,13 @@ function PretrainedChoice({
   onChange: (v: boolean) => void;
 }) {
   const choices = model.pretrainedChoices;
+  if (disabled) return <p className="small muted">{M.pretrainedContinue}</p>;
   if (choices.length === 1 && choices[0] === true)
     return <p className="small muted">{M.pretrainedOnly}</p>;
   if (!choices.includes(true)) return <p className="small muted">{M.pretrainedOff}</p>;
   return (
     <label className="check">
-      <input
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.checked)}
-      />
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <span>
         {M.pretrained} <span className="small muted">— {M.pretrainedHelp}</span>
       </span>
@@ -498,12 +681,18 @@ function SettingsForm({
   errors,
   onChange,
   names,
+  segmentation,
+  manualWeights,
+  splitFixed,
 }: {
   model: CatalogueModel;
   values: FormValues;
   errors: Record<string, string>;
   onChange: (patch: Partial<FormValues>) => void;
   names: string[];
+  segmentation: boolean;
+  manualWeights: boolean;
+  splitFixed: boolean;
 }) {
   const ranges = model.ranges;
   // 서버가 이 모델에 알려 준 설정만 그린다 (모르는 항목이 생겨도 그대로 보인다).
@@ -562,7 +751,18 @@ function SettingsForm({
           </Field>
         );
       })}
-      {ranges.splitRatios && (
+      {ranges.splitRatios && splitFixed && (
+        <div className="field wide">
+          <span className="flabel">{M.settings.splitRatios?.label}</span>
+          {defaultOf(model, 'splitRatios') && (
+            <span className="hint">
+              {M.defaultBeside(defaultOf(model, 'splitRatios') as string)}
+            </span>
+          )}
+          <span className="hint">{M.splitFixed}</span>
+        </div>
+      )}
+      {ranges.splitRatios && !splitFixed && (
         <Field id="adv-split-0" name="splitRatios" error={errors.split} wide>
           <div className="row split-row">
             {M.splitLabel.map((label, i) => (
@@ -589,11 +789,12 @@ function SettingsForm({
               </label>
             ))}
           </div>
-          <span className="hint">
-            {defaultOf(model, 'splitRatios')
-              ? M.defaultBeside(defaultOf(model, 'splitRatios') as string)
-              : M.defaultUnknown}
-          </span>
+          <span className="hint">{M.splitExample}</span>
+          {defaultOf(model, 'splitRatios') && (
+            <span className="hint">
+              {M.defaultBeside(defaultOf(model, 'splitRatios') as string)}
+            </span>
+          )}
         </Field>
       )}
       {ranges.classWeights && names.length > 0 && (
@@ -601,17 +802,23 @@ function SettingsForm({
           <div className="row">
             {names.map((name, i) => (
               <label key={name} className="split-cell">
-                <span className="small">{M.weightFor(name)}</span>
+                <span className="small">
+                  {segmentation && name === 'background' ? M.backgroundWeight : M.weightFor(name)}
+                </span>
                 <input
                   id={`adv-weight-${i}`}
                   className="input"
                   inputMode="decimal"
-                  placeholder="1"
-                  value={values.weights?.[name] ?? ''}
+                  placeholder={manualWeights ? '1' : M.weightAutoPlaceholder}
+                  value={
+                    values.weights && Object.hasOwn(values.weights, name)
+                      ? values.weights[name]
+                      : ''
+                  }
                   onChange={(e) =>
                     onChange({
                       weights: {
-                        ...Object.fromEntries(names.map((n) => [n, values.weights?.[n] ?? ''])),
+                        ...values.weights,
                         [name]: e.target.value,
                       },
                     })
@@ -621,7 +828,7 @@ function SettingsForm({
             ))}
           </div>
           <span className="hint">
-            {M.defaultBeside('1')} ·{' '}
+            {segmentation ? M.maskWeightsAuto : M.weightsAuto} {M.weightsOther}{' '}
             {M.rangeNote(
               (ranges.classWeights[0] as number) ?? 0,
               (ranges.classWeights[1] as number) ?? 0,
@@ -630,11 +837,11 @@ function SettingsForm({
         </Field>
       )}
       {extra.length > 0 && (
-        <p className="small muted wide">
-          {extra
-            .map((k) => `${M.settings[k]?.label ?? k}: ${JSON.stringify(ranges[k])}`)
-            .join(' · ')}
-        </p>
+        <div className="small muted wide">
+          {extra.map((k) => (
+            <p key={k}>{extraSetting(k, ranges[k]!)}</p>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -673,6 +880,7 @@ function Field({
 }
 
 function Continue({
+  supported,
   entries,
   items,
   value,
@@ -680,6 +888,7 @@ function Continue({
   loading,
   anomaly,
 }: {
+  supported: boolean;
   entries: CatalogueModel[];
   items: { id: string; model: string | null; createdAt: number; warmStart: boolean }[];
   value: string;
@@ -687,12 +896,17 @@ function Continue({
   loading: boolean;
   anomaly: boolean;
 }) {
-  const label = (model: string | null) => {
-    const n = modelName(model, entries);
-    return n.secondary ? `${n.primary} (${n.secondary})` : n.primary;
-  };
   // 이어 학습할 가중치가 없는 모델(빠른 분류 등)은 고를 수 없으므로 목록에서 빼고 한 줄로 이유를 말한다.
   const usable = items.filter((i) => i.warmStart);
+  if (!supported && !anomaly)
+    return (
+      <Fold summary={M.sectionContinue}>
+        <p className="small muted">{M.continueUnavailable}</p>
+        {!loading && usable.length === 0 && (
+          <p className="small">{items.length > 0 ? M.continueUnsupported : M.continueNone}</p>
+        )}
+      </Fold>
+    );
   const hidden = items.length - usable.length;
   return (
     <Fold summary={M.sectionContinue} open={Boolean(value)}>
@@ -715,7 +929,7 @@ function Continue({
             <option value="">{M.continueOff}</option>
             {usable.map((i) => (
               <option key={i.id} value={i.id}>
-                {`${label(i.model)} · ${formatUnix(i.createdAt)}`}
+                {numberedModelTitle(i, entries)}
               </option>
             ))}
           </select>
@@ -751,9 +965,7 @@ function TiledTraining({
 }) {
   const T = M.tiles;
   const sizes = (model.ranges.tileSize ?? []).filter((v) => typeof v === 'number' && v > 0);
-  const maxOverlap = model.ranges.tileOverlap
-    ? Math.min(Number(model.ranges.tileOverlap[1]), Number(draft?.size || 0) - 1)
-    : null;
+  const range = draft && tileOverlapRange(Number(draft.size), model.ranges);
   return (
     <Fold
       summary={`${T.fold} — ${draft ? T.foldOn(draft.size, draft.overlap) : T.foldOff}`}
@@ -782,7 +994,7 @@ function TiledTraining({
               className="select"
               value={draft.size}
               aria-describedby="adv-tile-size-help"
-              onChange={(e) => onChange({ ...draft, size: e.target.value })}
+              onChange={(e) => onChange(resizeTiles(e.target.value, model.ranges, draft))}
             >
               {sizes.map((v) => (
                 <option key={String(v)} value={String(v)}>
@@ -794,7 +1006,7 @@ function TiledTraining({
               {T.sizeHelp}
             </span>
           </div>
-          {maxOverlap !== null && (
+          {range && (
             <div className="field">
               <label htmlFor="adv-tile-overlap">{T.overlap}</label>
               <input
@@ -804,10 +1016,12 @@ function TiledTraining({
                 value={draft.overlap}
                 aria-describedby="adv-tile-overlap-help"
                 aria-invalid={Boolean(error)}
-                onChange={(e) => onChange({ ...draft, overlap: e.target.value })}
+                onChange={(e) =>
+                  onChange({ ...draft, overlap: e.target.value, overlapEdited: true })
+                }
               />
               <span className="hint" id="adv-tile-overlap-help">
-                {T.overlapHelp(Math.max(0, maxOverlap))}
+                {T.overlapHelp(range.max, range.min)}
               </span>
             </div>
           )}

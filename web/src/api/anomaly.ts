@@ -1,8 +1,11 @@
+import type { ValidationFacts } from './generated';
 import type { PassEvidence } from './passEvidence';
 
 export type AnomalyRole = 'good' | 'defect';
 export type AnomalyVerdict = 'OK' | 'NG' | 'REVIEW';
 export type SuspensionReason =
+  | 'insufficient_good_score_variation'
+  | 'calibration_processing_failed'
   | 'miss_bound_exceeded'
   | 'independent_defect_missed'
   | 'no_independent_defect_check'
@@ -33,7 +36,10 @@ export interface AnomalyCounts {
 }
 
 export interface OverrideInput {
+  releaseRevision?: string;
+  expectedRegionRevision?: number;
   enabled: boolean;
+  writtenReason?: string;
   reason: SuspensionReason;
   threshold: number;
 }
@@ -59,7 +65,17 @@ export interface AnomalyPhoto {
   previewUrl?: string;
 }
 
-export interface AnomalyResults {
+/** 이상 점수의 두 경계. 이전 모델은 threshold 하나만 사용한다. */
+export interface AnomalyThresholds {
+  policyVersion?: number;
+  passThreshold?: number | null;
+  /** null이면 자동 불합격이 없다. 없는 필드와 구별한다. */
+  failThreshold?: number | null;
+  onlyGoodCalibration?: boolean;
+}
+
+export interface AnomalyResults extends AnomalyThresholds {
+  evaluationFacts?: ValidationFacts | null;
   modelId: string;
   threshold: number;
   calibration: AnomalyCounts & {
@@ -80,7 +96,7 @@ export interface AnomalyResults {
   passEvidenceCurrent?: boolean;
 }
 
-export interface AnomalyPrediction {
+export interface AnomalyPrediction extends AnomalyThresholds {
   score: number | null;
   verdict: AnomalyVerdict;
   threshold: number | null;

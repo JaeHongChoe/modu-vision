@@ -1,0 +1,2742 @@
+{
+  "H1-41-100": {
+    "train_seconds": 23.773738181684166,
+    "peak_reserved": 1602224128,
+    "both_head_only_product_only": [
+      [
+        18,
+        5,
+        14
+      ],
+      [
+        180,
+        44,
+        49
+      ],
+      [
+        52,
+        39,
+        20
+      ],
+      [
+        26,
+        50,
+        22
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 80
+      },
+      "C/P": {
+        "total": 300,
+        "found": 21
+      },
+      "Hole": {
+        "total": 257,
+        "found": 230
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 0
+      },
+      "Stain": {
+        "total": 112,
+        "found": 26
+      },
+      "E/T": {
+        "total": 144,
+        "found": 53
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 237,
+      "passed_empty": 0,
+      "false_boxes": 17756,
+      "location_hit": 173,
+      "objects": 1287,
+      "matched": 414,
+      "defect": 237
+    },
+    "area": [
+      [
+        23,
+        320
+      ],
+      [
+        224,
+        523
+      ],
+      [
+        91,
+        279
+      ],
+      [
+        76,
+        165
+      ]
+    ],
+    "latency_ms": 134.85355020384304,
+    "threshold": 0.18083631992340088,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 107
+      },
+      ">=160": {
+        "total": 582,
+        "found": 307
+      },
+      "<64": {
+        "total": 188,
+        "found": 0
+      }
+    }
+  },
+  "H1-41-300": {
+    "train_seconds": 51.268510145135224,
+    "peak_reserved": 1696595968,
+    "both_head_only_product_only": [
+      [
+        20,
+        29,
+        11
+      ],
+      [
+        237,
+        96,
+        24
+      ],
+      [
+        86,
+        51,
+        12
+      ],
+      [
+        57,
+        36,
+        17
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 184
+      },
+      "C/P": {
+        "total": 300,
+        "found": 61
+      },
+      "Hole": {
+        "total": 257,
+        "found": 223
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 26
+      },
+      "Stain": {
+        "total": 112,
+        "found": 17
+      },
+      "E/T": {
+        "total": 144,
+        "found": 97
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 237,
+      "passed_empty": 1,
+      "false_boxes": 20758,
+      "location_hit": 188,
+      "objects": 1287,
+      "matched": 612,
+      "defect": 237
+    },
+    "area": [
+      [
+        49,
+        320
+      ],
+      [
+        333,
+        523
+      ],
+      [
+        137,
+        279
+      ],
+      [
+        93,
+        165
+      ]
+    ],
+    "latency_ms": 130.51527366042137,
+    "threshold": 0.1615079790353775,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 246
+      },
+      ">=160": {
+        "total": 582,
+        "found": 362
+      },
+      "<64": {
+        "total": 188,
+        "found": 4
+      }
+    }
+  },
+  "H1-41-1000": {
+    "train_seconds": 176.61453290376812,
+    "peak_reserved": 1696595968,
+    "both_head_only_product_only": [
+      [
+        24,
+        22,
+        14
+      ],
+      [
+        239,
+        127,
+        15
+      ],
+      [
+        90,
+        37,
+        18
+      ],
+      [
+        45,
+        44,
+        6
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 196
+      },
+      "C/P": {
+        "total": 300,
+        "found": 71
+      },
+      "Hole": {
+        "total": 257,
+        "found": 230
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 19
+      },
+      "Stain": {
+        "total": 112,
+        "found": 30
+      },
+      "E/T": {
+        "total": 144,
+        "found": 78
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 234,
+      "passed_empty": 32,
+      "location_hit": 198,
+      "objects": 1287,
+      "matched": 628,
+      "defect": 237,
+      "false_boxes": 9839
+    },
+    "area": [
+      [
+        46,
+        320
+      ],
+      [
+        366,
+        523
+      ],
+      [
+        127,
+        279
+      ],
+      [
+        89,
+        165
+      ]
+    ],
+    "latency_ms": 132.4307800095994,
+    "threshold": 0.2581847012042999,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 256
+      },
+      ">=160": {
+        "total": 582,
+        "found": 371
+      },
+      "<64": {
+        "total": 188,
+        "found": 1
+      }
+    }
+  },
+  "H2-41-100": {
+    "train_seconds": 101.67806097166613,
+    "peak_reserved": 1730150400,
+    "both_head_only_product_only": [
+      [
+        20,
+        3,
+        12
+      ],
+      [
+        175,
+        24,
+        54
+      ],
+      [
+        24,
+        16,
+        48
+      ],
+      [
+        0,
+        0,
+        48
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 36
+      },
+      "C/P": {
+        "total": 300,
+        "found": 1
+      },
+      "Hole": {
+        "total": 257,
+        "found": 219
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 1
+      },
+      "Stain": {
+        "total": 112,
+        "found": 2
+      },
+      "E/T": {
+        "total": 144,
+        "found": 3
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 0
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 236,
+      "passed_empty": 5,
+      "false_boxes": 23971,
+      "location_hit": 144,
+      "objects": 1287,
+      "matched": 262,
+      "defect": 237
+    },
+    "area": [
+      [
+        23,
+        320
+      ],
+      [
+        199,
+        523
+      ],
+      [
+        40,
+        279
+      ],
+      [
+        0,
+        165
+      ]
+    ],
+    "latency_ms": 962.7722519217059,
+    "threshold": 0.17652879655361176,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 87
+      },
+      ">=160": {
+        "total": 582,
+        "found": 175
+      },
+      "<64": {
+        "total": 188,
+        "found": 0
+      }
+    }
+  },
+  "H2-41-300": {
+    "train_seconds": 258.39240522589535,
+    "peak_reserved": 1730150400,
+    "both_head_only_product_only": [
+      [
+        15,
+        19,
+        16
+      ],
+      [
+        188,
+        24,
+        73
+      ],
+      [
+        46,
+        6,
+        52
+      ],
+      [
+        13,
+        0,
+        61
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 47
+      },
+      "C/P": {
+        "total": 300,
+        "found": 32
+      },
+      "Hole": {
+        "total": 257,
+        "found": 220
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 3
+      },
+      "Stain": {
+        "total": 112,
+        "found": 0
+      },
+      "E/T": {
+        "total": 144,
+        "found": 5
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 235,
+      "passed_empty": 18,
+      "location_hit": 155,
+      "objects": 1287,
+      "matched": 311,
+      "defect": 237,
+      "false_boxes": 3523
+    },
+    "area": [
+      [
+        34,
+        320
+      ],
+      [
+        212,
+        523
+      ],
+      [
+        52,
+        279
+      ],
+      [
+        13,
+        165
+      ]
+    ],
+    "latency_ms": 967.7682491601445,
+    "threshold": 0.37124112248420715,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 99
+      },
+      ">=160": {
+        "total": 582,
+        "found": 207
+      },
+      "<64": {
+        "total": 188,
+        "found": 5
+      }
+    }
+  },
+  "H2-41-1000": {
+    "train_seconds": 897.9072202937678,
+    "peak_reserved": 1730150400,
+    "both_head_only_product_only": [
+      [
+        16,
+        5,
+        22
+      ],
+      [
+        210,
+        52,
+        44
+      ],
+      [
+        58,
+        32,
+        50
+      ],
+      [
+        22,
+        19,
+        29
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 95
+      },
+      "C/P": {
+        "total": 300,
+        "found": 36
+      },
+      "Hole": {
+        "total": 257,
+        "found": 222
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 5
+      },
+      "Stain": {
+        "total": 112,
+        "found": 1
+      },
+      "E/T": {
+        "total": 144,
+        "found": 55
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 0
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 236,
+      "passed_empty": 17,
+      "location_hit": 174,
+      "objects": 1287,
+      "matched": 414,
+      "defect": 237,
+      "false_boxes": 8707
+    },
+    "area": [
+      [
+        21,
+        320
+      ],
+      [
+        262,
+        523
+      ],
+      [
+        90,
+        279
+      ],
+      [
+        41,
+        165
+      ]
+    ],
+    "latency_ms": 964.2814734834246,
+    "threshold": 0.3190474808216095,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 141
+      },
+      ">=160": {
+        "total": 582,
+        "found": 271
+      },
+      "<64": {
+        "total": 188,
+        "found": 2
+      }
+    }
+  },
+  "H3-41-100": {
+    "train_seconds": 144.56924501387402,
+    "peak_reserved": 2483027968,
+    "both_head_only_product_only": [
+      [
+        13,
+        8,
+        19
+      ],
+      [
+        184,
+        45,
+        45
+      ],
+      [
+        48,
+        38,
+        24
+      ],
+      [
+        22,
+        37,
+        26
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 73
+      },
+      "C/P": {
+        "total": 300,
+        "found": 13
+      },
+      "Hole": {
+        "total": 257,
+        "found": 222
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 0
+      },
+      "Stain": {
+        "total": 112,
+        "found": 22
+      },
+      "E/T": {
+        "total": 144,
+        "found": 61
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 237,
+      "passed_empty": 0,
+      "false_boxes": 24427,
+      "location_hit": 168,
+      "objects": 1287,
+      "matched": 395,
+      "defect": 237
+    },
+    "area": [
+      [
+        21,
+        320
+      ],
+      [
+        229,
+        523
+      ],
+      [
+        86,
+        279
+      ],
+      [
+        59,
+        165
+      ]
+    ],
+    "latency_ms": 131.39002723619342,
+    "threshold": 0.1202043890953064,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 117
+      },
+      ">=160": {
+        "total": 582,
+        "found": 278
+      },
+      "<64": {
+        "total": 188,
+        "found": 0
+      }
+    }
+  },
+  "H3-41-300": {
+    "train_seconds": 430.5957344477065,
+    "peak_reserved": 2483027968,
+    "both_head_only_product_only": [
+      [
+        11,
+        35,
+        20
+      ],
+      [
+        245,
+        107,
+        16
+      ],
+      [
+        84,
+        40,
+        14
+      ],
+      [
+        63,
+        40,
+        11
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 187
+      },
+      "C/P": {
+        "total": 300,
+        "found": 73
+      },
+      "Hole": {
+        "total": 257,
+        "found": 223
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 28
+      },
+      "Stain": {
+        "total": 112,
+        "found": 13
+      },
+      "E/T": {
+        "total": 144,
+        "found": 97
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 236,
+      "passed_empty": 15,
+      "false_boxes": 17036,
+      "location_hit": 194,
+      "objects": 1287,
+      "matched": 625,
+      "defect": 237
+    },
+    "area": [
+      [
+        46,
+        320
+      ],
+      [
+        352,
+        523
+      ],
+      [
+        124,
+        279
+      ],
+      [
+        103,
+        165
+      ]
+    ],
+    "latency_ms": 131.40406925231218,
+    "threshold": 0.22052644193172455,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 253
+      },
+      ">=160": {
+        "total": 582,
+        "found": 371
+      },
+      "<64": {
+        "total": 188,
+        "found": 1
+      }
+    }
+  },
+  "H3-41-1000": {
+    "train_seconds": 1437.1566188707948,
+    "peak_reserved": 2485125120,
+    "both_head_only_product_only": [
+      [
+        28,
+        26,
+        10
+      ],
+      [
+        242,
+        130,
+        12
+      ],
+      [
+        89,
+        44,
+        19
+      ],
+      [
+        49,
+        45,
+        2
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 199
+      },
+      "C/P": {
+        "total": 300,
+        "found": 74
+      },
+      "Hole": {
+        "total": 257,
+        "found": 234
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 25
+      },
+      "Stain": {
+        "total": 112,
+        "found": 27
+      },
+      "E/T": {
+        "total": 144,
+        "found": 90
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 234,
+      "passed_empty": 24,
+      "location_hit": 192,
+      "objects": 1287,
+      "matched": 653,
+      "defect": 237,
+      "false_boxes": 10152
+    },
+    "area": [
+      [
+        54,
+        320
+      ],
+      [
+        372,
+        523
+      ],
+      [
+        133,
+        279
+      ],
+      [
+        94,
+        165
+      ]
+    ],
+    "latency_ms": 129.45854978170246,
+    "threshold": 0.2607146203517914,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 271
+      },
+      ">=160": {
+        "total": 582,
+        "found": 381
+      },
+      "<64": {
+        "total": 188,
+        "found": 1
+      }
+    }
+  },
+  "H3-42-100": {
+    "train_seconds": 146.09882507892326,
+    "peak_reserved": 2483027968,
+    "both_head_only_product_only": [
+      [
+        6,
+        1,
+        41
+      ],
+      [
+        212,
+        55,
+        42
+      ],
+      [
+        53,
+        54,
+        7
+      ],
+      [
+        30,
+        76,
+        2
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 150
+      },
+      "C/P": {
+        "total": 300,
+        "found": 25
+      },
+      "Hole": {
+        "total": 257,
+        "found": 215
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 6
+      },
+      "Stain": {
+        "total": 112,
+        "found": 8
+      },
+      "E/T": {
+        "total": 144,
+        "found": 80
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 3
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 237,
+      "passed_empty": 9,
+      "location_hit": 175,
+      "objects": 1287,
+      "matched": 487,
+      "defect": 237,
+      "false_boxes": 22282
+    },
+    "area": [
+      [
+        7,
+        320
+      ],
+      [
+        267,
+        523
+      ],
+      [
+        107,
+        279
+      ],
+      [
+        106,
+        165
+      ]
+    ],
+    "latency_ms": 129.82471237774007,
+    "threshold": 0.15237471461296082,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 122
+      },
+      ">=160": {
+        "total": 582,
+        "found": 364
+      },
+      "<64": {
+        "total": 188,
+        "found": 1
+      }
+    }
+  },
+  "H3-42-300": {
+    "train_seconds": 432.5428114961833,
+    "peak_reserved": 2483027968,
+    "both_head_only_product_only": [
+      [
+        30,
+        13,
+        29
+      ],
+      [
+        259,
+        87,
+        47
+      ],
+      [
+        91,
+        43,
+        26
+      ],
+      [
+        58,
+        33,
+        18
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 182
+      },
+      "C/P": {
+        "total": 300,
+        "found": 70
+      },
+      "Hole": {
+        "total": 257,
+        "found": 235
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 19
+      },
+      "Stain": {
+        "total": 112,
+        "found": 21
+      },
+      "E/T": {
+        "total": 144,
+        "found": 83
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 235,
+      "passed_empty": 14,
+      "location_hit": 198,
+      "objects": 1287,
+      "matched": 614,
+      "defect": 237,
+      "false_boxes": 13894
+    },
+    "area": [
+      [
+        43,
+        320
+      ],
+      [
+        346,
+        523
+      ],
+      [
+        134,
+        279
+      ],
+      [
+        91,
+        165
+      ]
+    ],
+    "latency_ms": 128.97282076301053,
+    "threshold": 0.23418182134628296,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 232
+      },
+      ">=160": {
+        "total": 582,
+        "found": 382
+      },
+      "<64": {
+        "total": 188,
+        "found": 0
+      }
+    }
+  },
+  "H3-42-1000": {
+    "train_seconds": 1455.6499751671217,
+    "peak_reserved": 2485125120,
+    "both_head_only_product_only": [
+      [
+        25,
+        24,
+        10
+      ],
+      [
+        250,
+        96,
+        22
+      ],
+      [
+        80,
+        37,
+        24
+      ],
+      [
+        47,
+        46,
+        8
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 187
+      },
+      "C/P": {
+        "total": 300,
+        "found": 61
+      },
+      "Hole": {
+        "total": 257,
+        "found": 225
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 22
+      },
+      "Stain": {
+        "total": 112,
+        "found": 18
+      },
+      "E/T": {
+        "total": 144,
+        "found": 88
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 231,
+      "passed_empty": 34,
+      "location_hit": 181,
+      "objects": 1287,
+      "matched": 605,
+      "defect": 237,
+      "false_boxes": 6864
+    },
+    "area": [
+      [
+        49,
+        320
+      ],
+      [
+        346,
+        523
+      ],
+      [
+        117,
+        279
+      ],
+      [
+        93,
+        165
+      ]
+    ],
+    "latency_ms": 131.076809077058,
+    "threshold": 0.28562313318252563,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 232
+      },
+      ">=160": {
+        "total": 582,
+        "found": 373
+      },
+      "<64": {
+        "total": 188,
+        "found": 0
+      }
+    }
+  },
+  "H3-43-100": {
+    "train_seconds": 145.24452217807993,
+    "peak_reserved": 2483027968,
+    "both_head_only_product_only": [
+      [
+        2,
+        11,
+        22
+      ],
+      [
+        203,
+        116,
+        24
+      ],
+      [
+        54,
+        51,
+        27
+      ],
+      [
+        30,
+        64,
+        5
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 146
+      },
+      "C/P": {
+        "total": 300,
+        "found": 55
+      },
+      "Hole": {
+        "total": 257,
+        "found": 206
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 21
+      },
+      "Stain": {
+        "total": 112,
+        "found": 17
+      },
+      "E/T": {
+        "total": 144,
+        "found": 82
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 235,
+      "passed_empty": 19,
+      "location_hit": 186,
+      "objects": 1287,
+      "matched": 531,
+      "defect": 237,
+      "false_boxes": 17652
+    },
+    "area": [
+      [
+        13,
+        320
+      ],
+      [
+        319,
+        523
+      ],
+      [
+        105,
+        279
+      ],
+      [
+        94,
+        165
+      ]
+    ],
+    "latency_ms": 129.93914412800223,
+    "threshold": 0.21748694777488708,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 173
+      },
+      ">=160": {
+        "total": 582,
+        "found": 358
+      },
+      "<64": {
+        "total": 188,
+        "found": 0
+      }
+    }
+  },
+  "H3-43-300": {
+    "train_seconds": 432.8653617822565,
+    "peak_reserved": 2483027968,
+    "both_head_only_product_only": [
+      [
+        9,
+        11,
+        29
+      ],
+      [
+        205,
+        54,
+        64
+      ],
+      [
+        74,
+        45,
+        32
+      ],
+      [
+        50,
+        45,
+        14
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 195
+      },
+      "C/P": {
+        "total": 300,
+        "found": 0
+      },
+      "Hole": {
+        "total": 257,
+        "found": 209
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 7
+      },
+      "Stain": {
+        "total": 112,
+        "found": 17
+      },
+      "E/T": {
+        "total": 144,
+        "found": 65
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 0
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 236,
+      "passed_empty": 15,
+      "location_hit": 166,
+      "objects": 1287,
+      "matched": 493,
+      "defect": 237,
+      "false_boxes": 11146
+    },
+    "area": [
+      [
+        20,
+        320
+      ],
+      [
+        259,
+        523
+      ],
+      [
+        119,
+        279
+      ],
+      [
+        95,
+        165
+      ]
+    ],
+    "latency_ms": 132.8868372074794,
+    "threshold": 0.2205161303281784,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 146
+      },
+      ">=160": {
+        "total": 582,
+        "found": 347
+      },
+      "<64": {
+        "total": 188,
+        "found": 0
+      }
+    }
+  },
+  "H3-43-1000": {
+    "train_seconds": 1461.2624864503741,
+    "peak_reserved": 2485125120,
+    "both_head_only_product_only": [
+      [
+        25,
+        10,
+        24
+      ],
+      [
+        273,
+        95,
+        32
+      ],
+      [
+        82,
+        51,
+        23
+      ],
+      [
+        32,
+        66,
+        6
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 198
+      },
+      "C/P": {
+        "total": 300,
+        "found": 66
+      },
+      "Hole": {
+        "total": 257,
+        "found": 232
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 29
+      },
+      "Stain": {
+        "total": 112,
+        "found": 18
+      },
+      "E/T": {
+        "total": 144,
+        "found": 87
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 236,
+      "passed_empty": 26,
+      "location_hit": 193,
+      "objects": 1287,
+      "matched": 634,
+      "defect": 237,
+      "false_boxes": 7846
+    },
+    "area": [
+      [
+        35,
+        320
+      ],
+      [
+        368,
+        523
+      ],
+      [
+        133,
+        279
+      ],
+      [
+        98,
+        165
+      ]
+    ],
+    "latency_ms": 132.3848837055266,
+    "threshold": 0.28104323148727417,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 235
+      },
+      ">=160": {
+        "total": 582,
+        "found": 399
+      },
+      "<64": {
+        "total": 188,
+        "found": 0
+      }
+    }
+  },
+  "H4-41-100": {
+    "train_seconds": 19.444427201990038,
+    "peak_reserved": 740294656,
+    "both_head_only_product_only": [
+      [
+        13,
+        13,
+        19
+      ],
+      [
+        197,
+        95,
+        32
+      ],
+      [
+        49,
+        39,
+        23
+      ],
+      [
+        26,
+        34,
+        22
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 102
+      },
+      "C/P": {
+        "total": 300,
+        "found": 41
+      },
+      "Hole": {
+        "total": 257,
+        "found": 223
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 19
+      },
+      "Stain": {
+        "total": 112,
+        "found": 30
+      },
+      "E/T": {
+        "total": 144,
+        "found": 51
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 0
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 237,
+      "passed_empty": 14,
+      "location_hit": 180,
+      "objects": 1287,
+      "matched": 466,
+      "defect": 237,
+      "false_boxes": 18735
+    },
+    "area": [
+      [
+        26,
+        320
+      ],
+      [
+        292,
+        523
+      ],
+      [
+        88,
+        279
+      ],
+      [
+        60,
+        165
+      ]
+    ],
+    "latency_ms": 119.58474459243007,
+    "threshold": 0.19857442378997803,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 166
+      },
+      ">=160": {
+        "total": 582,
+        "found": 300
+      },
+      "<64": {
+        "total": 188,
+        "found": 0
+      }
+    }
+  },
+  "H4-41-300": {
+    "train_seconds": 43.59304075688124,
+    "peak_reserved": 681574400,
+    "both_head_only_product_only": [
+      [
+        14,
+        20,
+        17
+      ],
+      [
+        239,
+        100,
+        22
+      ],
+      [
+        72,
+        39,
+        26
+      ],
+      [
+        60,
+        23,
+        14
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 172
+      },
+      "C/P": {
+        "total": 300,
+        "found": 57
+      },
+      "Hole": {
+        "total": 257,
+        "found": 218
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 23
+      },
+      "Stain": {
+        "total": 112,
+        "found": 13
+      },
+      "E/T": {
+        "total": 144,
+        "found": 80
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 237,
+      "passed_empty": 18,
+      "location_hit": 184,
+      "objects": 1287,
+      "matched": 567,
+      "defect": 237,
+      "false_boxes": 17638
+    },
+    "area": [
+      [
+        34,
+        320
+      ],
+      [
+        339,
+        523
+      ],
+      [
+        111,
+        279
+      ],
+      [
+        83,
+        165
+      ]
+    ],
+    "latency_ms": 118.26274517807178,
+    "threshold": 0.19093376398086548,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 225
+      },
+      ">=160": {
+        "total": 582,
+        "found": 341
+      },
+      "<64": {
+        "total": 188,
+        "found": 1
+      }
+    }
+  },
+  "H4-41-1000": {
+    "train_seconds": 151.8489612401463,
+    "peak_reserved": 683671552,
+    "both_head_only_product_only": [
+      [
+        21,
+        20,
+        17
+      ],
+      [
+        238,
+        112,
+        16
+      ],
+      [
+        90,
+        31,
+        18
+      ],
+      [
+        43,
+        40,
+        8
+      ]
+    ],
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 178
+      },
+      "C/P": {
+        "total": 300,
+        "found": 53
+      },
+      "Hole": {
+        "total": 257,
+        "found": 232
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 20
+      },
+      "Stain": {
+        "total": 112,
+        "found": 21
+      },
+      "E/T": {
+        "total": 144,
+        "found": 87
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 233,
+      "passed_empty": 24,
+      "location_hit": 189,
+      "objects": 1287,
+      "matched": 595,
+      "defect": 237,
+      "false_boxes": 7882
+    },
+    "area": [
+      [
+        41,
+        320
+      ],
+      [
+        350,
+        523
+      ],
+      [
+        121,
+        279
+      ],
+      [
+        83,
+        165
+      ]
+    ],
+    "latency_ms": 117.8408787236549,
+    "threshold": 0.2920711040496826,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 239
+      },
+      ">=160": {
+        "total": 582,
+        "found": 355
+      },
+      "<64": {
+        "total": 188,
+        "found": 1
+      }
+    }
+  },
+  "P-41-100": {
+    "train_seconds": 243.21397948265076,
+    "peak_reserved": 778043392,
+    "epochs": 10,
+    "input_size": 416,
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 96
+      },
+      "C/P": {
+        "total": 300,
+        "found": 31
+      },
+      "Hole": {
+        "total": 257,
+        "found": 223
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 6
+      },
+      "Stain": {
+        "total": 112,
+        "found": 0
+      },
+      "E/T": {
+        "total": 144,
+        "found": 21
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 234,
+      "passed_empty": 3,
+      "false_boxes": 7402,
+      "location_hit": 164,
+      "objects": 1287,
+      "matched": 381,
+      "defect": 237
+    },
+    "area": [
+      [
+        32,
+        320
+      ],
+      [
+        229,
+        523
+      ],
+      [
+        72,
+        279
+      ],
+      [
+        48,
+        165
+      ]
+    ],
+    "latency_ms": 96.79162906832062,
+    "threshold": 0.01909671351313591,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 118
+      },
+      ">=160": {
+        "total": 582,
+        "found": 260
+      },
+      "<64": {
+        "total": 188,
+        "found": 3
+      }
+    }
+  },
+  "P-41-300": {
+    "train_seconds": 657.8581092357635,
+    "peak_reserved": 807403520,
+    "epochs": 10,
+    "input_size": 416,
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 105
+      },
+      "C/P": {
+        "total": 300,
+        "found": 40
+      },
+      "Hole": {
+        "total": 257,
+        "found": 226
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 8
+      },
+      "Stain": {
+        "total": 112,
+        "found": 6
+      },
+      "E/T": {
+        "total": 144,
+        "found": 75
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 235,
+      "passed_empty": 5,
+      "location_hit": 172,
+      "objects": 1287,
+      "matched": 464,
+      "defect": 237,
+      "false_boxes": 10573
+    },
+    "area": [
+      [
+        31,
+        320
+      ],
+      [
+        261,
+        523
+      ],
+      [
+        98,
+        279
+      ],
+      [
+        74,
+        165
+      ]
+    ],
+    "latency_ms": 94.65271935914643,
+    "threshold": 0,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 155
+      },
+      ">=160": {
+        "total": 582,
+        "found": 308
+      },
+      "<64": {
+        "total": 188,
+        "found": 1
+      }
+    }
+  },
+  "P-41-1000": {
+    "train_seconds": 1509.6896030902863,
+    "peak_reserved": 786432000,
+    "epochs": 10,
+    "input_size": 416,
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 84
+      },
+      "C/P": {
+        "total": 300,
+        "found": 32
+      },
+      "Hole": {
+        "total": 257,
+        "found": 226
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 17
+      },
+      "Stain": {
+        "total": 112,
+        "found": 18
+      },
+      "E/T": {
+        "total": 144,
+        "found": 70
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 233,
+      "passed_empty": 20,
+      "location_hit": 178,
+      "objects": 1287,
+      "matched": 451,
+      "defect": 237,
+      "false_boxes": 4274
+    },
+    "area": [
+      [
+        38,
+        320
+      ],
+      [
+        254,
+        523
+      ],
+      [
+        108,
+        279
+      ],
+      [
+        51,
+        165
+      ]
+    ],
+    "latency_ms": 94.39661240321584,
+    "threshold": 0.04889864847064018,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 161
+      },
+      ">=160": {
+        "total": 582,
+        "found": 283
+      },
+      "<64": {
+        "total": 188,
+        "found": 7
+      }
+    }
+  },
+  "P-42-100": {
+    "train_seconds": 224.28438568115234,
+    "peak_reserved": 1761607680,
+    "epochs": 10,
+    "input_size": 640,
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 65
+      },
+      "C/P": {
+        "total": 300,
+        "found": 23
+      },
+      "Hole": {
+        "total": 257,
+        "found": 226
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 16
+      },
+      "Stain": {
+        "total": 112,
+        "found": 0
+      },
+      "E/T": {
+        "total": 144,
+        "found": 59
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 232,
+      "passed_empty": 6,
+      "false_boxes": 8966,
+      "location_hit": 173,
+      "objects": 1287,
+      "matched": 393,
+      "defect": 237
+    },
+    "area": [
+      [
+        47,
+        320
+      ],
+      [
+        254,
+        523
+      ],
+      [
+        60,
+        279
+      ],
+      [
+        32,
+        165
+      ]
+    ],
+    "latency_ms": 131.42527613672428,
+    "threshold": 0.019700581207871437,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 150
+      },
+      ">=160": {
+        "total": 582,
+        "found": 236
+      },
+      "<64": {
+        "total": 188,
+        "found": 7
+      }
+    }
+  },
+  "P-42-300": {
+    "train_seconds": 611.9424636363983,
+    "peak_reserved": 1828716544,
+    "epochs": 10,
+    "input_size": 640,
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 143
+      },
+      "C/P": {
+        "total": 300,
+        "found": 39
+      },
+      "Hole": {
+        "total": 257,
+        "found": 226
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 45
+      },
+      "Stain": {
+        "total": 112,
+        "found": 17
+      },
+      "E/T": {
+        "total": 144,
+        "found": 84
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 233,
+      "passed_empty": 11,
+      "false_boxes": 10153,
+      "location_hit": 191,
+      "objects": 1287,
+      "matched": 558,
+      "defect": 237
+    },
+    "area": [
+      [
+        59,
+        320
+      ],
+      [
+        306,
+        523
+      ],
+      [
+        117,
+        279
+      ],
+      [
+        76,
+        165
+      ]
+    ],
+    "latency_ms": 129.86904688295908,
+    "threshold": 0.01246347650885582,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 207
+      },
+      ">=160": {
+        "total": 582,
+        "found": 337
+      },
+      "<64": {
+        "total": 188,
+        "found": 14
+      }
+    }
+  },
+  "P-42-1000": {
+    "train_seconds": 1510.5451157093048,
+    "peak_reserved": 782237696,
+    "epochs": 10,
+    "input_size": 416,
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 85
+      },
+      "C/P": {
+        "total": 300,
+        "found": 31
+      },
+      "Hole": {
+        "total": 257,
+        "found": 223
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 24
+      },
+      "Stain": {
+        "total": 112,
+        "found": 18
+      },
+      "E/T": {
+        "total": 144,
+        "found": 81
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 230,
+      "passed_empty": 21,
+      "location_hit": 179,
+      "objects": 1287,
+      "matched": 466,
+      "defect": 237,
+      "false_boxes": 4137
+    },
+    "area": [
+      [
+        35,
+        320
+      ],
+      [
+        272,
+        523
+      ],
+      [
+        104,
+        279
+      ],
+      [
+        55,
+        165
+      ]
+    ],
+    "latency_ms": 96.27297974657267,
+    "threshold": 0.047421254217624664,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 164
+      },
+      ">=160": {
+        "total": 582,
+        "found": 295
+      },
+      "<64": {
+        "total": 188,
+        "found": 7
+      }
+    }
+  },
+  "P-43-100": {
+    "train_seconds": 242.15338778495789,
+    "peak_reserved": 778043392,
+    "epochs": 10,
+    "input_size": 416,
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 94
+      },
+      "C/P": {
+        "total": 300,
+        "found": 25
+      },
+      "Hole": {
+        "total": 257,
+        "found": 213
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 0
+      },
+      "Stain": {
+        "total": 112,
+        "found": 1
+      },
+      "E/T": {
+        "total": 144,
+        "found": 29
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 1
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 235,
+      "passed_empty": 1,
+      "false_boxes": 8540,
+      "location_hit": 158,
+      "objects": 1287,
+      "matched": 367,
+      "defect": 237
+    },
+    "area": [
+      [
+        24,
+        320
+      ],
+      [
+        227,
+        523
+      ],
+      [
+        81,
+        279
+      ],
+      [
+        35,
+        165
+      ]
+    ],
+    "latency_ms": 97.64872121741064,
+    "threshold": 0.01639922522008419,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 114
+      },
+      ">=160": {
+        "total": 582,
+        "found": 251
+      },
+      "<64": {
+        "total": 188,
+        "found": 2
+      }
+    }
+  },
+  "P-43-300": {
+    "train_seconds": 671.4994778633118,
+    "peak_reserved": 788529152,
+    "epochs": 10,
+    "input_size": 416,
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 106
+      },
+      "C/P": {
+        "total": 300,
+        "found": 35
+      },
+      "Hole": {
+        "total": 257,
+        "found": 223
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 25
+      },
+      "Stain": {
+        "total": 112,
+        "found": 3
+      },
+      "E/T": {
+        "total": 144,
+        "found": 81
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 230,
+      "passed_empty": 5,
+      "false_boxes": 8561,
+      "location_hit": 177,
+      "objects": 1287,
+      "matched": 477,
+      "defect": 237
+    },
+    "area": [
+      [
+        38,
+        320
+      ],
+      [
+        269,
+        523
+      ],
+      [
+        106,
+        279
+      ],
+      [
+        64,
+        165
+      ]
+    ],
+    "latency_ms": 93.60466271755286,
+    "threshold": 0.01469317264854908,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 167
+      },
+      ">=160": {
+        "total": 582,
+        "found": 308
+      },
+      "<64": {
+        "total": 188,
+        "found": 2
+      }
+    }
+  },
+  "P-43-1000": {
+    "train_seconds": 1343.3313248157501,
+    "peak_reserved": 786432000,
+    "epochs": 10,
+    "input_size": 416,
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 97
+      },
+      "C/P": {
+        "total": 300,
+        "found": 83
+      },
+      "Hole": {
+        "total": 257,
+        "found": 232
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 19
+      },
+      "Stain": {
+        "total": 112,
+        "found": 14
+      },
+      "E/T": {
+        "total": 144,
+        "found": 47
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 1
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 236,
+      "passed_empty": 8,
+      "false_boxes": 7591,
+      "location_hit": 182,
+      "objects": 1287,
+      "matched": 497,
+      "defect": 237
+    },
+    "area": [
+      [
+        49,
+        320
+      ],
+      [
+        305,
+        523
+      ],
+      [
+        105,
+        279
+      ],
+      [
+        38,
+        165
+      ]
+    ],
+    "latency_ms": 97.03508272650652,
+    "threshold": 0.024030856788158417,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 202
+      },
+      ">=160": {
+        "total": 582,
+        "found": 287
+      },
+      "<64": {
+        "total": 188,
+        "found": 8
+      }
+    }
+  },
+  "P-time-41-100": {
+    "train_seconds": 572.1055884361267,
+    "peak_reserved": 782237696,
+    "epochs": 28,
+    "input_size": 416,
+    "by_class": {
+      "S/C": {
+        "total": 379,
+        "found": 74
+      },
+      "C/P": {
+        "total": 300,
+        "found": 40
+      },
+      "Hole": {
+        "total": 257,
+        "found": 222
+      },
+      "Peeling": {
+        "total": 90,
+        "found": 15
+      },
+      "Stain": {
+        "total": 112,
+        "found": 14
+      },
+      "E/T": {
+        "total": 144,
+        "found": 57
+      },
+      "Windowdepo": {
+        "total": 4,
+        "found": 4
+      },
+      "Discolored": {
+        "total": 1,
+        "found": 0
+      }
+    },
+    "counts": {
+      "photos": 289,
+      "empty": 52,
+      "flagged_defect": 234,
+      "passed_empty": 10,
+      "false_boxes": 8731,
+      "location_hit": 181,
+      "objects": 1287,
+      "matched": 426,
+      "defect": 237
+    },
+    "area": [
+      [
+        32,
+        320
+      ],
+      [
+        251,
+        523
+      ],
+      [
+        86,
+        279
+      ],
+      [
+        57,
+        165
+      ]
+    ],
+    "latency_ms": 95.69268857012503,
+    "threshold": 0,
+    "by_short_edge_px": {
+      "64-159": {
+        "total": 517,
+        "found": 146
+      },
+      ">=160": {
+        "total": 582,
+        "found": 277
+      },
+      "<64": {
+        "total": 188,
+        "found": 3
+      }
+    }
+  }
+}

@@ -1,0 +1,191 @@
+/**
+ * 검사 화면(실시간 검사, 검사 결과, 한 장씩 확인)과 라인 연동 카드의 문구.
+ * 어조와 용어는 messages.ts 머리말의 용어집을 따른다 (합격/불합격/재검, 재검토 필요, 판정별 복사 폴더).
+ */
+import { num } from './domain/num';
+import { particle } from './domain/josa';
+import type { KeyRow } from './messages.editor';
+
+export const watchHistory = {
+  title: '운영 모델 및 검사 기준 변경 기록',
+  period: (n: number) => `구간 ${num(n)}`,
+  unknown: '구간 확인 불가',
+  empty: '접수 없음',
+  admitted: '감시에 적용한 모델',
+  latest: (n: number) => `마지막 구간의 판정 기준 · 구간 ${num(n)}`,
+  scope:
+    '검사 도중 적용 기준이 바뀌었습니다. 사진별 구간과 모델 번호는 목록에서, 이전 구간의 판정 기준은 검사 보고서에서 확인하십시오.',
+  previous: (normal: string | null) =>
+    normal
+      ? `이 사진의 정상 이름표는 ‘${normal}’입니다. 마지막 구간과 다릅니다.`
+      : '이 사진에 적용한 정상 이름표를 확인할 수 없습니다.',
+  passAgain: (key: string) =>
+    `정상 이름표가 바뀐 검사입니다. 사진과 기준을 확인한 뒤 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+  entireImage: '이 구간의 위치 검출 성능을 확인할 수 없습니다. 사진 전체를 확인하십시오.',
+  suspended: '이 구간을 시작할 때 자동 불합격이 중지되어 있었습니다.',
+  previousRules:
+    '자동 합격 여부는 각 사진의 판정 시점에 따라 다릅니다. 자동 불합격을 중지하면 이후의 불합격 후보도 사람이 확인합니다.',
+  permitted: '이 구간을 시작할 때 자동 합격을 허용했습니다.',
+  held: (n: number) => `전체 구간에서 자동 합격 보류로 재검에 보낸 사진 ${num(n)}장`,
+  heldPhoto: '자동 합격을 보류해 재검으로 보낸 사진입니다.',
+  heldReject: '자동 불합격을 중지해 재검으로 보낸 사진입니다.',
+  processed: (n: number) => `현재까지 ${num(n)}장 처리`,
+  boundary: (last: number) => (last === 0 ? '첫 사진부터' : `사진 ${num(last + 1)}번부터`),
+  model: (id: string) => `모델 ${id}`,
+  sameModel: '지정 상태 또는 검사 기준 변경',
+  normal: (before: string | null | undefined, after: string | null | undefined) =>
+    before === after
+      ? '정상 이름표 변경 후 복귀'
+      : `정상 이름표 ${before ? `‘${before}’` : '지정 안 함'} → ${after ? `‘${after}’` : '지정 안 함'}`,
+  region: '검사 영역 변경',
+} as const;
+
+/** 카드마다 설명서의 절이 다른 화면의 카드 제목 옆 링크 */
+export const cardHelp = {
+  text: '설명서',
+  label: (section: string) => `설명서의 '${section}' 절을 새 탭에서 엽니다 (이 카드에서 F1)`,
+} as const;
+
+/** 서버 폴더: 등록 이름과 판정별 복사 폴더 */
+export const serverFolders = {
+  selected: '선택한 폴더',
+  /** 판정별 복사 폴더에 따로 정한 표시 이름이 없을 때: 등록 이름만 쓰면 입력 폴더와 구별되지 않는다 */
+  outputFallback: (name: string) => `${name} · 판정별 복사 폴더`,
+  /** 관리 → 서버 폴더: 등록할 수 있는 경로가 설치 설정에 없을 때 */
+  noRoots:
+    '설치 설정에 등록할 수 있는 경로가 없어 새 폴더를 등록할 수 없습니다. 서버를 시작하는 환경에 허용할 폴더의 절대 경로를 지정한 뒤 서버를 다시 시작하십시오.',
+  exampleLabel: '설정 예',
+  example: 'MODU_INSPECTION_ROOTS=/srv/vision/incoming:/srv/vision/sorted',
+  exampleNote:
+    'Linux 서버에서 여러 경로를 지정할 때는 콜론(:)으로 구분합니다. 입력 폴더와 판정별 복사 폴더는 각각 허용한 경로 안에 있어야 합니다.',
+} as const;
+
+/**
+ * 재검토 필요: 이전 검사에서 사람이 내린 판정(또는 영역 확인)이 있었지만 이번 검사의 근거가 달라 이어받지 않은 사진.
+ * 그 판정을 화면이 알 때만 "이어받지 않았다"고 말한다.
+ */
+export const carryNotice = {
+  rowDecision: (word: string, run: string) =>
+    `이전 검사 ${run}에서 ${word}${particle(word, '으로/로')} 확정했지만 근거가 달라 다시 판정합니다.`,
+  rowRegion: (run: string) =>
+    `이전 검사 ${run}에서 사람이 확인한 영역이 있지만 근거가 달라 다시 판정합니다.`,
+  bodyDecision: (word: string, run: string) =>
+    `이전 검사 ${run}에서 ${word}${particle(word, '으로/로')} 확정한 사진입니다. 이번 검사는 사진이나 판정 근거가 달라 그 판정을 그대로 이어받지 않았습니다. 이 사진을 다시 판정하기 전에는 검사가 끝난 것으로 보지 않고 결과를 복사할 수 없습니다. 모델의 판정과 점수는 그대로 남아 있습니다.`,
+  bodyRegion: (run: string) =>
+    `이전 검사 ${run}에서 사람이 확인한 영역이 있는 사진입니다. 이번 검사는 사진이나 판정 근거가 달라 그 확인을 그대로 이어받지 않았습니다. 이 사진을 다시 판정하기 전에는 검사가 끝난 것으로 보지 않고 결과를 복사할 수 없습니다. 모델의 판정과 점수는 그대로 남아 있습니다.`,
+  openPrevious: '이전 검사 열기',
+  comparePrevious: '이전 사진과 비교',
+  previousPhoto: '이전 검사 사진',
+  currentPhoto: '이번 검사 사진',
+  sourceLink: '이전 검사 전체 보기 (새 창)',
+  photo: (run: string, id: number, previous: boolean) =>
+    `${previous ? '이전' : '이번'} 검사 ${run} · 사진 ${num(id)}번`,
+  readOnly: '비교 전용 · 긴 변 최대 2,560픽셀',
+  runLead: (n: number, invalid = 0, model = 0) =>
+    (invalid > 0
+      ? `이전 버전에서 사진 ${num(invalid)}장을 온전히 읽지 못해 기존 판정을 사용할 수 없습니다. 처리 불가 사유를 적어 불합격으로 마감하고, 사진 형식을 바꾼 뒤 다시 검사하십시오. `
+      : '') +
+    (model > 0
+      ? `학습 또는 평가 사진을 온전히 읽지 못한 모델의 사용을 중지했습니다. 이 모델로 검사한 사진 ${num(model)}장은 원본을 직접 확인하고 판정하십시오. `
+      : '') +
+    (n > invalid + model
+      ? `이전 검사에서 사람이 판정한 사진 ${num(n - invalid - model)}장은 이번 검사의 판정 근거가 달라 다시 판정해야 합니다. `
+      : '') +
+    '다시 판정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
+} as const;
+
+/** 중지한 검사: 처리하지 못한 사진이 없으면 그 말을 하지 않는다 */
+export const stoppedRun = {
+  running: (n: number) => `${num(n)}장 검사 중 · 재검이 더 생길 수 있습니다.`,
+  interrupted: '검사 중단',
+  stopped: '검사 중지',
+  queuedFiles: (n: number) => `미접수 파일 ${num(n)}개`,
+  markers: (n: number | null) =>
+    n === null ? '완료 표시 대기 수 미확인' : `완료 표시 대기 ${num(n)}개`,
+  watchStopped: (markers?: number | null) =>
+    (markers === null
+      ? '완료 표시 대기 수를 확인하지 못했습니다. '
+      : markers
+        ? `마지막 폴더 확인 때 완료 표시를 기다리던 파일 ${num(markers)}개는 접수되지 않았습니다. `
+        : '') +
+    '마지막으로 폴더를 확인한 뒤에 들어온 파일은 대기 수에 포함되지 않습니다. 폴더와 판정 기록을 대조해 빠진 사진을 새 검사에서 확인하십시오.',
+  failedSorting:
+    '처리한 사진의 결과는 남아 있습니다. 모든 사진의 분류가 끝났는지 확인하고 새 검사를 시작하십시오.',
+  noneProcessed:
+    '접수한 사진이 없어 판정 결과가 없습니다. 입력 폴더를 확인하고 새 검사를 시작하십시오.',
+  allProcessed:
+    '검사를 중지했습니다. 접수한 사진의 처리를 마쳤습니다. 결과는 아래에서 볼 수 있습니다.',
+  /** 실시간 검사를 멈출 때 폴더에 들어왔지만 아직 판정하지 않은 파일이 있었다 (판정이 없으므로 통과한 것이 아니다) */
+  queued: (n: number, review: number) =>
+    `검사를 중지했습니다. 폴더에 들어왔지만 판정하지 않은 파일 ${num(n)}개는 판정 결과가 없으므로 다시 검사하십시오.` +
+    (review > 0
+      ? ` 접수한 사진 중 재검 ${num(review)}장은 아직 확인되지 않았습니다. 아래 '확인 시작'을 눌러 한 장씩 판정을 기록하십시오.`
+      : ''),
+  attentionAllProcessed: (n: number) =>
+    `검사를 중지했습니다. 접수한 사진 중 재검 ${num(n)}장을 확인해야 합니다. 아래 '확인 시작'을 눌러 한 장씩 확인하십시오.`,
+} as const;
+
+/** 한 장씩 확인: 키보드만으로 확인하는 데 필요한 안내 */
+export const reviewKeys = {
+  waitingMore: '다음 재검 사진을 읽는 중입니다.',
+  /** 단축키 목록(?)의 이 화면 줄에 더한다. 확대·축소(+ − 0)는 사진 보기 줄에 있다. */
+  rows: [
+    ['↑  ↓  ←  → (확대했을 때)', '확대한 사진 옮기기 (사진 넘기기는 [  ])'],
+  ] as readonly KeyRow[],
+} as const;
+
+/** 판정별 복사: 마친 뒤 어디에 무엇을 몇 장 복사했는지 화면에 남긴다 (알림은 잠시 뒤 사라진다) */
+export const copyResult = {
+  done: (folder: string) =>
+    `${folder.endsWith('폴더') ? folder : `‘${folder}’ 폴더`}에 판정별 복사를 마쳤습니다.`,
+  partial: (folder: string, missing: number) =>
+    `‘${folder}’에 일부 사진만 복사했습니다. 저장된 원본이 없는 ${num(missing)}장은 복사하지 못했습니다. 입력 폴더와 검사 기록을 확인하십시오.`,
+  where: (snapshot: string) => `만든 하위 폴더: ${snapshot}`,
+  /** 하위 폴더(합격·불합격·재검 또는 종류)마다 복사한 사진 수와 합계 */
+  counts: (copied: Readonly<Record<string, number>>) => {
+    const parts = Object.entries(copied).map(([label, n]) => `${label} ${num(n)}장`);
+    const total = Object.values(copied).reduce((a, b) => a + b, 0);
+    return parts.length > 0
+      ? `복사 당시 · ${parts.join(' · ')} (모두 ${num(total)}장)`
+      : '복사할 사진이 없었습니다.';
+  },
+} as const;
+
+/** 검사 결과 목록: 수백 장을 한꺼번에 그리지 않고 쪽으로 나눈다 */
+export const runPages = {
+  size: 50,
+  group: '검사 결과 목록의 쪽',
+  /** total을 모르면(재검토가 필요한 사진이 겹칠 수 있을 때) 더 있다고만 말한다 */
+  range: (from: number, to: number, total: number | null) =>
+    total === null ? `${from}–${to}번째 (뒤에 더 있음)` : `${total}장 중 ${from}–${to}번째`,
+  prev: '이전 쪽',
+  next: '다음 쪽',
+} as const;
+
+/**
+ * 두 사람 확인(검사 사진): 먼저 확정한 사람의 판정에 동의하는지 한 장씩 이어서 묻는다.
+ * 첫 확인의 확정 단추·되돌리기·위치를 빌려 쓰지 않는다.
+ */
+export const secondCheck = {
+  heading: '두 사람 확인',
+  first: (who: string, decision: string) => `${who}님이 먼저 확정한 판정: ${decision}`,
+  question: '이 판정에 동의하십니까?',
+  /** 이번에 몇 번째로 보는 사진인지와 이 사진을 포함해 남은 장수 */
+  position: (nth: number, left: number) => `${nth}번째 · 남은 ${left}장`,
+  positionLabel: '두 사람 확인 위치',
+  stale: '첫 판정이 바뀌었거나 확인할 수 없는 항목입니다. 오늘 화면에서 남은 항목을 확인하십시오.',
+  agree: '판정에 동의',
+  disagree: '다른 의견',
+  agreeKey: 'A',
+  disagreeKey: 'D',
+  disagreeNote:
+    '다른 의견이면 판정이 갈린 사진으로 기록됩니다. 표본 확인으로 뽑힌 사진은 재검으로 돌아갑니다.',
+  saving: '기록하는 중…',
+  opening: '다음 두 사람 확인을 여는 중입니다.',
+  nextFailed: (action: 'agree' | 'disagree') =>
+    action === 'agree'
+      ? '동의를 기록했습니다. 다음 사진을 열지 못했습니다.'
+      : '다른 의견을 기록했습니다. 다음 사진을 열지 못했습니다.',
+  retryNext: '다음 사진 다시 열기',
+  done: (n: number) => `두 사람 확인을 모두 마쳤습니다. 이번에 ${n}장을 확인했습니다.`,
+} as const;

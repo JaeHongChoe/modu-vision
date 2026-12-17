@@ -1,72 +1,189 @@
+import { DeletedRun } from '../inspection/RunLifecycle';
+import { PhotoGallery } from './PhotoGallery';
+import { region } from '../../messages.region';
+import { useRoutingForecast } from '../../api/routingForecast';
+import { permission } from '../../messages.access';
+import { ReportButton, ResultReports } from '../result/ReportButton';
 import { usePersonName } from '../TeamSession';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ReviewAssignment } from './ReviewAssignment';
-import { useState, type ReactNode } from 'react';
-import { Link, useNavigate, useLocation, useParams } from 'react-router-dom';
+import { ExpertSlot, type ExpertHost } from './ExpertSlot';
+import { SecondLabel } from './SecondLabel';
+import { SecondInspectionCheck, isInspectionCheck } from './SecondInspectionCheck';
+import { carryNotice, secondCheck as SC } from '../../messages.inspect';
+import type { QueueItem } from '../../api/projectAccess';
+import { useRef, useState, type ReactNode } from 'react';
+import { Link, Navigate, useNavigate, useLocation, useParams } from 'react-router-dom';
 import {
+  ApiError,
+  refreshInspectionPolicy,
+  type Results,
   useApi,
   useProject,
   useDataset,
   useResults,
   useInspections,
-  useInspection,
+  useInspectionRecord,
+  useInspectionPhotoView,
+  useInspectionViewUrl,
+  useInspectionUrls,
   type Project,
 } from '../../api';
 import { Button } from '../../components/Button';
 import { PageHeading } from '../../components/PageHeading';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
-import { ReviewMode } from '../inspection/ReviewMode';
-import { useRunRows } from '../inspection/useRunRows';
-import { useReviewEntry } from '../inspection/useReviewEntry';
-import { formatRunName } from '../../domain/format';
+import { TrainingStatusUnknown } from '../../components/TrainingNotices';
+import { storageWarning } from '../../api/errors';
+import { LineReview } from '../inspection/LineReview';
+import { ReviewClaim } from '../inspection/ReviewClaim';
+import { CarryMarker } from '../inspection/CarryPanel';
+import { AppliedRegion, ReviewedRegion } from '../inspection/InspectionRegionNotice';
+import { WatchHistory } from '../inspection/WatchHistory';
+import { RunStatus } from '../inspection/RunStatus';
+import { SecondCheckNotice } from '../inspection/SecondCheckNotice';
+import { ReviewMode, ReviewImage } from '../inspection/ReviewMode';
+import { useFitHeight } from '../data/useFitHeight';
+import { RunRejectNotice } from '../operation/RejectSafetyNotice';
+import { useReviewRows } from '../inspection/useRunRows';
+import { useReviewEntry, useReviewReturn } from '../inspection/useReviewEntry';
+import { formatRunName, formatShortId } from '../../domain/format';
+import { modelOpinion } from '../../domain/reviewOpinion';
+import { watchHistory } from '../../messages.inspect';
+import { reviewFlow, runStart as RS } from '../../messages.review';
+import {
+  decisionStatus,
+  isPending,
+  reviewReason,
+  rowVerdict,
+  watchPeriods,
+} from '../../domain/inspection';
+import { MovedTo } from '../../components/MovedTo';
+import { movedFromResult, operatePath } from '../operation/paths';
+import { matchesResultModel, useResultModel } from '../result/useResultModel';
+import { ResultModelLine, ResultRegion } from '../result/ResultModelLine';
+import { modelInputBlocked } from '../../domain/tasks';
+import { DeletedResult, lastDeletedModel } from '../result/DeletedModel';
+import { HeldResult } from '../result/ModelInputHold';
+import { ReadOnlyAnomaly } from '../result/AnomalyReview';
+import { PatchSummary, PatchTable } from '../result/PatchReview';
+import { SegmentationSummary } from '../result/SegmentationReview';
+import { PassEvidencePanel } from '../result/PassEvidence';
 import type { InspectionRun } from '../../api';
 import type { InspectionRow } from '../../api/inspection';
-import type { Verdict } from '../../api/types';
 import { Card } from '../../components/Card';
-import { FormError } from '../../components/FormError';
+import { InspectionHistoryWarning } from '../inspection/InspectionHistoryWarning';
 import { Tag } from '../../components/Tag';
 import { VerdictBadge } from '../../components/VerdictBadge';
-import { common } from '../../messages';
+import { common, inspection, result } from '../../messages';
+import { operation } from '../../messages.operation';
 import { limited as L, roles, type RoleKey } from '../../messages.access';
 
 export function ProjectRoute({ children }: { children: ReactNode }) {
+  const { key, state } = useLocation();
+  const item = (state as { assignment?: QueueItem } | null)?.assignment;
+  const [readyFor, setReadyFor] = useState<string | null>(null);
+  const [host, attach] = useState<ExpertHost | null>(null);
+  const slot =
+    (item?.kind === 'expert' || (item?.kind === 'photo' && item.rejection)) && item.photoId
+      ? { kind: item.kind, photoId: item.photoId, attach }
+      : null;
   return (
-    <>
-      <ReviewAssignment />
-      <WorkingPage>{children}</WorkingPage>
-    </>
+    <ExpertSlot.Provider value={slot}>
+      <ReviewAssignment key={key} labelReady={readyFor === key} expertHost={slot ? host : null} />
+      <WorkingPage onLabelReady={setReadyFor}>{children}</WorkingPage>
+    </ExpertSlot.Provider>
   );
 }
-function WorkingPage({ children }: { children: ReactNode }) {
+function WorkingPage({
+  children,
+  onLabelReady,
+}: {
+  children: ReactNode;
+  onLabelReady: (key: string | null) => void;
+}) {
   const { projectId: id = '' } = useParams();
-  const p = useProject(id);
   const location = useLocation();
   const path = location.pathname.split('/').slice(3);
-  const assignment = location.state as { photoId?: string; assignment?: { kind: string } } | null;
-  if (p.error) return <ErrorBlock message={p.error.message} onRetry={() => void p.refetch()} />;
+  const training = path[0] === 'train' && !path[1];
+  const p = useProject(id, { retryStorageWarning: training });
+  const assignment = location.state as {
+    review?: boolean;
+    photoId?: string;
+    assignment?: QueueItem;
+  } | null;
+  const labelQuality = Boolean(useApi().labelQuality);
+  if (p.error) {
+    const warning = training && storageWarning(p.error);
+    if (!warning) return <ErrorBlock message={p.error.message} onRetry={() => void p.refetch()} />;
+    // 진행 중인 작업은 프로젝트를 다시 읽을 때도 조회합니다. 먼저 연 학습 화면은
+    // 아래 권한 검사를 거쳐 그 자리에서 경고를 표시하고 같은 작업을 계속 확인합니다.
+    if (!p.data || p.data.task === 'reading' || p.data.task === 'enhancement')
+      return <TrainingStatusUnknown message={warning} onRetry={() => void p.refetch()} />;
+  }
   if (!p.data) return <LoadingBlock />;
   const actions = p.data.access?.actions;
+  // 새 탭에서도 배정 목록과 같은 사진 번호로 연다. 배정·권한 판정은 그대로 적용한다.
+  if (path[0] === 'data' && !assignment?.assignment) {
+    const photoId = new URLSearchParams(location.search).get('photo');
+    if (photoId)
+      return <Navigate replace to={location.pathname} state={{ photoId, linked: true }} />;
+  }
   if (assignment?.assignment?.kind === 'second' && assignment.photoId && path[0] === 'data')
-    return <PhotoView id={id} target={assignment.photoId} />;
+    return labelQuality && assignment.assignment.source === 'photo' ? (
+      <SecondLabel
+        key={location.key}
+        projectId={id}
+        item={assignment.assignment}
+        onLabelReady={onLabelReady}
+      />
+    ) : (
+      <PhotoView id={id} target={assignment.photoId} />
+    );
+  if (path[0] === 'operate' && path[1] === 'inspect' && path[2] === 'line')
+    return (
+      <LineReview
+        key={location.key}
+        project={p.data}
+        decisionId={path.length === 4 ? (path[3] ?? '') : ''}
+      />
+    );
   if (
     path[1] === 'inspect' &&
     path[2] &&
-    assignment?.assignment &&
+    (assignment?.assignment || assignment?.review === true) &&
     assignment.photoId &&
-    actions?.includes('inspect')
+    (actions?.includes('inspect') ||
+      (!assignment.assignment && (!actions || actions.includes('read'))))
   )
+    // An evidence link can name any photo, including one outside the first page or default filter.
     return (
-      <ClaimedInspection project={p.data} runId={path[2]} photo={Number(assignment.photoId)} />
+      <ClaimedInspection
+        key={location.key}
+        project={p.data}
+        runId={path[2]}
+        photo={Number(assignment.photoId)}
+      />
     );
   if (!actions || actions.includes('operate')) return <>{children}</>;
   if (path[0] === 'data')
-    return actions.includes('label') ? <>{children}</> : <PhotoView id={id} />;
+    return actions.includes('label') ? (
+      <>{children}</>
+    ) : (
+      <PhotoView id={id} target={assignment?.photoId} />
+    );
+  if (path[0] === 'result' && path[1] === 'package') return <>{children}</>;
   if (path[0] === 'train') return <TrainRefused project={p.data} />;
-  // 변화 감지는 읽기만 하는 화면이다 (허용 범위는 담당자만 바꾼다)
-  if (path[0] === 'result' && path[1] === 'drift') return <>{children}</>;
-  if (path[1] === 'inspect' && path[2])
-    return <InspectionDetail project={p.data} runId={path[2]} />;
-  return <ResultView project={p.data} />;
+  if (path[0] === 'operate') {
+    // 검사 상세까지 운영 탭을 유지한다. 운영 화면이 역할에 따라 읽기·확인과 검사 시작을 나눈다.
+    return <>{children}</>;
+  }
+  const moved = path[0] === 'result' ? movedFromResult(id, path.slice(1).join('/')) : null;
+  if (moved) return <MovedTo to={moved} />;
+  return (
+    <ResultReports key={p.data.id}>
+      <ResultView project={p.data} />
+    </ResultReports>
+  );
 }
 
 const roleName = (project: Project) => roles[(project.access?.role ?? 'none') as RoleKey].name;
@@ -94,109 +211,134 @@ function TrainRefused({ project }: { project: Project }) {
   );
 }
 
-const PHOTOS = 24;
 function PhotoView({ id, target }: { id: string; target?: string }) {
   const project = useProject(id);
+  return (
+    <section className="screen">
+      <div className="page-head">
+        {project.data && <p className="eyebrow">{L.roleNote(roleName(project.data))}</p>}
+        <PageHeading>{L.photos.title}</PageHeading>
+        <p className="lead">{target ? L.photos.target : L.photos.lead}</p>
+        {project.data?.access?.role === 'viewer' && (
+          <p className="small muted">{permission.export}</p>
+        )}
+      </div>
+      {target ? <AssignedPhoto id={id} target={target} /> : <PhotoGallery key={id} id={id} />}
+    </section>
+  );
+}
+
+function AssignedPhoto({ id, target }: { id: string; target: string }) {
   const q = useDataset(id, target);
-  const [page, setPage] = useState(0);
   if (q.error) return <ErrorBlock message={q.error.message} onRetry={() => void q.refetch()} />;
-  if (!q.data) return <LoadingBlock />;
+  if (!q.data || (q.isFetching && !q.isFetchedAfterMount)) return <LoadingBlock />;
   const d = q.data;
   const all = Array.isArray(d.photos) ? d.photos : Object.values(d.photos);
   const labelOf = (photoId: string) =>
     d.kind === 'classification'
       ? d.labels.find((l) => l.photoIds.includes(photoId))?.name
       : undefined;
-  const head = (
-    <div className="page-head">
-      {project.data && <p className="eyebrow">{L.roleNote(roleName(project.data))}</p>}
-      <PageHeading>{L.photos.title}</PageHeading>
-      <p className="lead">{target ? L.photos.target : L.photos.lead}</p>
-    </div>
-  );
-  if (target) {
-    const photo = all.find((p) => p.id === target);
-    return (
-      <section className="screen">
-        {head}
-        {photo ? (
-          <Card pad className="view-one">
-            <img src={photo.preview ?? photo.original?.url ?? photo.url} alt={photo.file} />
-            <dl className="facts-list">
-              <dt>{L.rows.photo}</dt>
-              <dd>{photo.file}</dd>
-              {d.kind === 'classification' && (
-                <>
-                  <dt>{L.photos.label}</dt>
-                  <dd>
-                    <Tag small>{labelOf(photo.id) ?? L.photos.noLabel}</Tag>
-                  </dd>
-                </>
-              )}
-            </dl>
-          </Card>
-        ) : (
-          <ErrorBlock message={L.rows.notFound} />
+  const photo = all.find((p) => p.id === target);
+  return photo ? (
+    <Card pad className="view-one">
+      <img src={photo.preview ?? photo.original?.url ?? photo.url} alt={photo.file} />
+      <dl className="facts-list">
+        <dt>{L.rows.photo}</dt>
+        <dd>{photo.file}</dd>
+        {d.kind === 'classification' && (
+          <>
+            <dt>{L.photos.label}</dt>
+            <dd>
+              <Tag small>{labelOf(photo.id) ?? L.photos.noLabel}</Tag>
+            </dd>
+          </>
         )}
-      </section>
+      </dl>
+    </Card>
+  ) : (
+    <ErrorBlock message={L.rows.notFound} />
+  );
+}
+
+// 요약과 저장한 사진은 품질 담당자와 같은 기준으로 읽고, 새 사진 판정과 기준 변경은 열지 않는다.
+function StoredEvaluation({ project, data }: { project: Project; data: Results }) {
+  if (data.patch)
+    return (
+      <>
+        <PatchSummary project={project} facts={data.patch} embedded />
+        <PatchTable key={data.patch.modelId} facts={data.patch} embedded />
+      </>
     );
-  }
-  const pages = Math.max(1, Math.ceil(all.length / PHOTOS));
-  const at = Math.min(page, pages - 1);
-  const shown = all.slice(at * PHOTOS, at * PHOTOS + PHOTOS);
+  if (data.segmentation)
+    return (
+      <SegmentationSummary
+        project={project}
+        facts={data.segmentation}
+        embedded
+        showLegacyBound={!data.passEvidence}
+        holdReason={data.passEvidence?.reason}
+      />
+    );
+  if (data.anomaly) return <ReadOnlyAnomaly project={project} facts={data.anomaly} />;
   return (
-    <section className="screen">
-      {head}
-      {all.length === 0 ? (
-        <Card pad className="notice">
-          <p>{L.photos.empty}</p>
-        </Card>
-      ) : (
-        <Card pad className="stack">
-          <ul className="view-grid">
-            {shown.map((photo) => (
-              <li key={photo.id}>
-                <figure>
-                  <img src={photo.url} alt={photo.file} loading="lazy" />
-                  <figcaption>
-                    <span className="file">{photo.file}</span>
-                    {d.kind === 'classification' && (
-                      <span>
-                        <Tag small>{labelOf(photo.id) ?? L.photos.noLabel}</Tag>
-                      </span>
-                    )}
-                  </figcaption>
-                </figure>
-              </li>
-            ))}
-          </ul>
-          {pages > 1 && (
-            <div className="pager">
-              <Button size="sm" disabled={at === 0} onClick={() => setPage(at - 1)}>
-                {L.photos.prev}
-              </Button>
-              <span>
-                {L.photos.range(
-                  at * PHOTOS + 1,
-                  Math.min(all.length, (at + 1) * PHOTOS),
-                  all.length,
-                )}
-              </span>
-              <Button size="sm" disabled={at + 1 >= pages} onClick={() => setPage(at + 1)}>
-                {L.photos.next}
-              </Button>
-            </div>
-          )}
-        </Card>
-      )}
-    </section>
+    <>
+      <p className="lead">
+        {data.headline.before}
+        <strong>{data.headline.highlight}</strong>
+        {data.headline.after}
+      </p>
+      <ul className="facts">
+        {data.facts.map((f) => (
+          <li key={f.text} className={f.tone}>
+            {f.text}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
 function ResultView({ project }: { project: Project }) {
-  const q = useResults(project.id, !!project.latestModelId);
-  const runs = useInspections(project.id);
-  const field = useApi().field;
+  const qc = useQueryClient();
+  const { models, usedId } = useResultModel(project);
+  const q = useResults(project.id, !!usedId);
+  const showRegion = project.task !== 'reading' && project.task !== 'enhancement' && !!usedId;
+  const forecast = useRoutingForecast(project.id, showRegion ? usedId : null);
+  // ‘오늘’에서 근거 보기를 연 검사자에게도 현재 모델의 근거를 보여 준다.
+  const evidence = q.data?.anomaly?.passEvidence ?? q.data?.passEvidence;
+  const showEvidence =
+    showRegion && project.classificationMode !== 'sorting' && evidence?.modelId === usedId;
+
+  const opening =
+    (models.isFetching && !models.isFetchedAfterMount) || (q.isFetching && !q.isFetchedAfterMount);
+  const error = models.error ?? (usedId ? q.error : null);
+  const deleted = lastDeletedModel(project);
+  if (deleted && !usedId) return <DeletedResult project={project} modelId={deleted} />;
+  if (usedId && !error && !matchesResultModel(project, models.data, q.data?.selection)) {
+    if (models.isFetching || q.isFetching) return <LoadingBlock />;
+    return (
+      <section className="screen">
+        <ErrorBlock
+          message={result.modelChanged}
+          onRetry={() => void refreshInspectionPolicy(qc, project.id)}
+        />
+      </section>
+    );
+  }
+  if (
+    usedId &&
+    !opening &&
+    ((q.error instanceof ApiError && q.error.code === 'legacy_model_inputs') ||
+      q.data?.inputFormatBlocked ||
+      modelInputBlocked(project))
+  )
+    return (
+      <HeldResult
+        project={project}
+        name={q.data?.modelDisplayName}
+        facts={q.data?.inputFormatBlocked ? q.data.evaluationFacts : null}
+      />
+    );
   return (
     <section className="screen">
       <div className="page-head">
@@ -207,48 +349,80 @@ function ResultView({ project }: { project: Project }) {
         <h2 id="limited-model" className="h3">
           {L.result.model}
         </h2>
-        {q.error ? (
-          <FormError>{q.error.message}</FormError>
-        ) : q.data ? (
-          <>
-            <p className="lead">
-              {q.data.headline.before}
-              <strong>{q.data.headline.highlight}</strong>
-              {q.data.headline.after}
-            </p>
-            <ul className="facts">
-              {q.data.facts.map((f) => (
-                <li key={f.text} className={f.tone}>
-                  {f.text}
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : project.latestModelId ? (
+
+        {error ? (
+          <ErrorBlock
+            message={error.message}
+            onRetry={() => {
+              void models.refetch();
+              if (usedId) void q.refetch();
+            }}
+          />
+        ) : opening || models.isLoading || (usedId && !q.data) ? (
           <p className="muted small" role="status">
             {common.loading}
           </p>
+        ) : usedId && q.data ? (
+          <>
+            <ResultModelLine project={project} />
+            {showEvidence && evidence && (
+              <PassEvidencePanel project={project} evidence={evidence} />
+            )}
+            {showRegion && <ResultRegion projectId={project.id} modelId={usedId} />}
+            {showRegion && (
+              <ReportButton projectId={project.id} target={{ kind: 'model', modelId: usedId }} />
+            )}
+            {showRegion &&
+              (forecast.isFetching ||
+                forecast.isError ||
+                forecast.data?.regionMismatch ||
+                forecast.data?.regionHold) && (
+                <strong>{region.status.originalScope(forecast.data)}</strong>
+              )}
+            <StoredEvaluation project={project} data={q.data} />
+          </>
         ) : (
           <p className="muted">{L.result.noModel}</p>
         )}
       </Card>
-      <Card pad className="stack" aria-labelledby="limited-runs">
-        <h2 id="limited-runs" className="h3">
-          {L.result.runs}
-        </h2>
+      <div className="adv-entry">
+        <div>
+          <h2>{L.result.operate}</h2>
+          <p className="small muted">{L.result.operateLead}</p>
+        </div>
+        <Link className="btn" to={operatePath(project.id)}>
+          {L.result.operateOpen}
+        </Link>
+      </div>
+    </section>
+  );
+}
+
+/** 운영 → 검사 (재검을 확정하거나 보기만 하는 역할): 검사 기록 표. 검사를 시작하는 일은 작업하는 역할이 한다. */
+export function LimitedRuns({ project }: { project: Project }) {
+  const runs = useInspections(project.id);
+  return (
+    <section className="screen">
+      <div className="page-head">
+        <p className="eyebrow">{L.roleNote(roleName(project))}</p>
+        <PageHeading>{L.result.runs}</PageHeading>
+      </div>
+      <InspectionHistoryWarning project={project} />
+      <Card pad className="stack" role="region" aria-label={L.result.runs}>
         {runs.error ? (
-          <FormError>{runs.error.message}</FormError>
+          <ErrorBlock message={runs.error.message} onRetry={() => void runs.refetch()} />
         ) : !runs.data ? (
           <p className="muted small" role="status">
             {common.loading}
           </p>
         ) : runs.data.length ? (
           <div className="table-scroll">
-            <table className="data-table">
+            <table className="data-table inspector-runs">
               <thead>
                 <tr>
                   <th scope="col">{L.result.run}</th>
                   <th scope="col">{L.result.source}</th>
+                  <th scope="col">{L.rows.status}</th>
                   <th scope="col" className="num">
                     {L.result.review}
                   </th>
@@ -260,7 +434,10 @@ function ResultView({ project }: { project: Project }) {
               <tbody>
                 {runs.data.map((r) => (
                   <tr key={r.id}>
-                    <th scope="row">{formatRunName(r.createdAt, r.id)}</th>
+                    <th scope="row">
+                      {formatRunName(r.createdAt, r.id)}{' '}
+                      <span className="small muted">· {RS.runIdTitle(formatShortId(r.id))}</span>
+                    </th>
                     <td>
                       {r.folder
                         ? L.result.folder(r.folder)
@@ -268,14 +445,20 @@ function ResultView({ project }: { project: Project }) {
                           ? L.result.uploaded(r.uploadedCount)
                           : '—'}
                     </td>
+                    <td>
+                      <RunStatus run={r} />{' '}
+                      <span className="small muted num">
+                        {inspection.runProgress(r.processed, r.total)}
+                      </span>
+                    </td>
                     <td className="num">
                       {r.reviewCount ? L.result.reviewLeft(r.reviewCount) : L.result.none}
                     </td>
                     <td>
                       <Link
                         className="btn sm"
-                        to={'/p/' + project.id + '/result/inspect/' + r.id}
-                        aria-label={formatRunName(r.createdAt, r.id) + ' ' + L.result.open}
+                        to={'/p/' + project.id + '/operate/inspect/' + r.id}
+                        aria-label={`${formatRunName(r.createdAt, r.id)} ${L.result.open} · ${RS.runIdTitle(formatShortId(r.id))}`}
                       >
                         {L.result.open}
                       </Link>
@@ -286,25 +469,32 @@ function ResultView({ project }: { project: Project }) {
             </table>
           </div>
         ) : (
-          <p className="muted">{L.result.noRuns}</p>
+          <>
+            <p>{project.unlinkedInspections ? inspection.runsUnlinked : L.result.noRuns}</p>
+            {!project.unlinkedInspections && (
+              <p className="muted">
+                {project.access?.actions.includes('inspect')
+                  ? L.result.waitReview
+                  : L.rows.readOnly}
+              </p>
+            )}
+            <div className="row">
+              <Button size="sm" disabled={runs.isFetching} onClick={() => void runs.refetch()}>
+                {L.result.reloadRuns}
+              </Button>
+              {runs.isFetching && <span role="status">{common.loading}</span>}
+            </div>
+          </>
         )}
       </Card>
-      {field && (
-        <div className="adv-entry">
-          <div>
-            <h2>{L.result.drift}</h2>
-            <p className="small muted">{L.result.driftLead}</p>
-          </div>
-          <Link className="btn" to={'/p/' + project.id + '/result/drift'}>
-            {L.result.driftOpen}
-          </Link>
-        </div>
-      )}
     </section>
   );
 }
-function InspectionDetail({ project, runId }: { project: Project; runId: string }) {
-  const q = useInspection(project.id, runId);
+
+export function InspectionDetail({ project, runId }: { project: Project; runId: string }) {
+  const { query: q, deleted, checking } = useInspectionRecord(project.id, runId);
+  if (deleted) return <DeletedRun project={project} archive={deleted} />;
+  if (checking) return <LoadingBlock />;
   return q.error ? (
     <ErrorBlock message={q.error.message} />
   ) : q.data ? (
@@ -323,68 +513,320 @@ function ClaimedInspection({
   photo: number;
 }) {
   const api = useApi();
-  const run = useInspection(project.id, runId);
-  const navigate = useNavigate();
+  const { query: run, deleted, checking } = useInspectionRecord(project.id, runId);
+  const valid = Number.isSafeInteger(photo) && photo > 0;
   const q = useQuery({
+    enabled: valid && !deleted,
     queryKey: ['inspectionRows', project.id, runId, 'claimed', photo],
     queryFn: () => api.listInspectionRows(project.id, runId, { after: photo - 1, limit: 1 }),
   });
-  if (run.error || q.error) return <ErrorBlock message={(run.error ?? q.error)!.message} />;
+  if (deleted) return <DeletedRun project={project} archive={deleted} />;
+  if (checking) return <LoadingBlock />;
+  if (!valid) return <ErrorBlock message={L.rows.linkNotFound} />;
+  if (run.error || q.error)
+    return (
+      <ErrorBlock
+        message={(run.error ?? q.error)!.message}
+        onRetry={() => void (run.error ? run.refetch() : q.refetch())}
+      />
+    );
   if (!run.data || !q.data) return <LoadingBlock />;
   const row = q.data.items.find((r) => r.id === photo);
-  if (!row) return <ErrorBlock message={L.rows.notFound} />;
+  if (!row) return <ErrorBlock message={L.rows.linkNotFound} />;
+  // 읽기 권한만 있는 사람은 확인 키와 확정 요청을 등록하지 않는 별도 화면을 엽니다.
+  if (project.access && !project.access.actions.includes('inspect'))
+    return <ReadOnlyInspectionPhoto project={project} run={run.data} row={row} />;
+  return <ClaimedReview project={project} run={run.data} claimed={row} />;
+}
+
+function ReadOnlyInspectionPhoto({
+  project,
+  run,
+  row,
+  onClose,
+}: {
+  project: Project;
+  run: InspectionRun;
+  row: InspectionRow;
+  onClose?: () => void;
+}) {
+  const person = usePersonName();
+  const urls = useInspectionUrls(project.id, run.id, '');
+  const viewUrl = useInspectionViewUrl(project.id, run.id);
+  const info = useInspectionPhotoView(project.id, run.id, row.id);
+  const view = info.isPending ? undefined : (info.data ?? null);
+  const src = view ? viewUrl(row.id, 'base', false) : (row.previewUrl ?? urls.image(row.id, false));
+  const [state, setState] = useState<'loading' | 'error' | 'ready'>('loading');
+  const fit = useRef<HTMLDivElement>(null);
+  useFitHeight(fit, { reserve: 16, min: 300 });
+  const v = rowVerdict(row, run.mode === 'sorting');
+  const period = watchPeriods(run, run.policy?.normalLabel ?? project.normalLabel)(row);
+  const opinion =
+    run.mode === 'sorting' || row.reason === 'legacy_model_inputs'
+      ? null
+      : modelOpinion(row, project.task, period.normal);
   return (
-    <section className="screen">
-      <PageHeading>{L.rows.claimed}</PageHeading>
+    <section className="screen inspection">
+      <div className="review">
+        <div className="row between">
+          <div className="row">
+            <PageHeading>{L.rows.linked}</PageHeading>
+            <strong className="mono">{inspection.rowNo(row.id)}</strong>
+            {period.label && <span className="small">{period.label}</span>}
+          </div>
+          {onClose ? (
+            <Button size="sm" onClick={onClose}>
+              {L.rows.toResult}
+            </Button>
+          ) : (
+            <Link
+              className="btn sm"
+              replace
+              to={operatePath(project.id, `inspect/${encodeURIComponent(run.id)}`)}
+            >
+              {L.rows.toResult}
+            </Link>
+          )}
+        </div>
+        <div className="row">
+          <p className="small muted">
+            {L.roleNote(roleName(project))} · {formatRunName(run.createdAt, run.id)} ·{' '}
+            {RS.runIdTitle(formatShortId(run.id))}
+          </p>
+          <ReviewedRegion
+            task={project.task}
+            row={row}
+            showInput={state === 'ready' && !opinion?.hidden}
+          />
+        </div>
+        {run.trial && <p className="small">{operation.trial.note}</p>}
+        <div className="review-grid" ref={fit}>
+          <div className="review-image" aria-busy={state === 'loading'}>
+            {state === 'error' ? (
+              <div className="stack review-image-failed">
+                <p role="alert">{inspection.photoLoadFailed}</p>
+                <Button size="sm" onClick={() => setState('loading')}>
+                  {common.retry}
+                </Button>
+              </div>
+            ) : (
+              <ReviewImage
+                row={row}
+                overlay={false}
+                view={view}
+                src={src}
+                tiled={!!view}
+                viewUrl={viewUrl}
+                onLoad={() => setState('ready')}
+                onError={() => setState('error')}
+              />
+            )}
+            {state === 'loading' && (
+              <span className="review-loading small" role="status">
+                {inspection.photoLoading}
+              </span>
+            )}
+          </div>
+          <Card pad className="stack review-side">
+            <p className="mono name">{row.name}</p>
+            <div className="row review-verdict">
+              <VerdictBadge tone={v.tone}>{v.text}</VerdictBadge>
+            </div>
+            {!row.needsReview && (
+              <p>{decisionStatus(row, person(row.reviewer), run.mode === 'sorting')}</p>
+            )}
+            <CarryMarker row={row} sorting={run.mode === 'sorting'} />
+            {row.reason === 'legacy_model_inputs' && <p className="small">{reviewReason(row)}</p>}
+            {opinion && (
+              <dl className="review-opinion">
+                <dt>{reviewFlow.opinionTitle}</dt>
+                <dd>{opinion.hidden ? L.rows.blind : opinion.line}</dd>
+              </dl>
+            )}
+            {opinion &&
+              !opinion.hidden &&
+              period.differentNormal &&
+              (project.task === 'goodbad' || project.task === 'kinds') && (
+                <p className="small warn-text">{watchHistory.previous(period.normal)}</p>
+              )}
+            {opinion && !opinion.hidden && row.confidence != null && (
+              <p className="small muted">{reviewFlow.confidenceNote}</p>
+            )}
+            <p className="small muted">{L.rows.readOnly}</p>
+          </Card>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** 맡은 사진에서 시작해, 확정하면 같은 검사의 다음 재검으로 이어 간다 (맡은 한 장에서 멈추지 않는다). */
+function ClaimedReview({
+  project,
+  run,
+  claimed,
+}: {
+  project: Project;
+  run: InspectionRun;
+  claimed: InspectionRow;
+}) {
+  const navigate = useNavigate();
+  // 검사 화면의 한 장씩 확인과 같은 순서 (분류·이상 영역은 불량 가능성이 높은 사진부터)
+  const filter = run.mode === 'sorting' ? 'all' : 'attention';
+  const { list, rank, ranked } = useReviewRows(project, run, filter, { reviewing: true });
+  const prepended = !list.rows.some((r) => r.id === claimed.id);
+  const rows = prepended ? [claimed, ...list.rows] : list.rows;
+  // 두 사람 확인: 맡은 한 장만 보이고, 첫 확인의 단추 대신 동의·다른 의견을 둔다. 다음 장은 그 칸이 맡아 연다.
+  const location = useLocation();
+  const item = (location.state as { assignment?: QueueItem } | null)?.assignment;
+  if (
+    isInspectionCheck(item) &&
+    (!item.decision ||
+      item.decision !== claimed.decision ||
+      !item.id.endsWith('/' + claimed.decisionRevision))
+  )
+    return (
+      <section className="screen stack">
+        <PageHeading>{SC.heading}</PageHeading>
+        <ErrorBlock message={SC.stale} />
+        <div>
+          <Button onClick={() => navigate('/', { replace: true })}>{inspection.reviewToday}</Button>
+        </div>
+      </section>
+    );
+  if (isInspectionCheck(item))
+    return (
+      <section className="screen inspection">
+        <PageHeading>{SC.heading}</PageHeading>
+        <ReviewMode
+          key={item.id}
+          project={project}
+          run={run}
+          rows={[claimed]}
+          startId={claimed.id}
+          rank={rank}
+          check={<SecondInspectionCheck projectId={project.id} item={item} />}
+          returnToToday
+          onClose={() => navigate('/')}
+        />
+      </section>
+    );
+  return (
+    <section className="screen inspection">
+      <h1 className="sr">{L.rows.linked}</h1>
       <ReviewMode
         project={project}
-        run={run.data}
-        rows={[row]}
-        startId={row.id}
-        onClose={() => navigate('/')}
+        run={run}
+        rows={rows}
+        startId={claimed.id}
+        prepended={prepended}
+        listLabel={filter === 'attention' ? inspection.filterAttention : inspection.filterAll}
+        assignment={item ? <ReviewAssignment onPhoto /> : null}
+        ranked={ranked}
+        rank={rank}
+        more={list}
+        returnToToday={!!item}
+        onClose={() =>
+          item
+            ? navigate('/')
+            : navigate(location.pathname + location.search, { replace: true, state: null })
+        }
       />
     </section>
   );
 }
 
-function verdictOf(row: InspectionRow): { tone: Verdict; text: string } {
-  const value = row.decision ?? row.verdict ?? row.prediction ?? 'REVIEW';
-  const word = VERDICT_WORD[value];
-  return word ? word : { tone: 'kind', text: value };
-}
-const VERDICT_WORD: Record<string, { tone: Verdict; text: string }> = {
-  OK: { tone: 'ok', text: '합격' },
-  NG: { tone: 'bad', text: '불합격' },
-  REVIEW: { tone: 'recheck', text: '재검' },
-};
-
 function Rows({ project, run }: { project: Project; run: InspectionRun }) {
   const person = usePersonName();
-  const list = useRunRows(project.id, run, 'all');
   const [active, setActive] = useState<number | null>(null);
-  useReviewEntry(list.rows, setActive);
+  const { list, rank, ranked, period } = useReviewRows(project, run, 'all', {
+    reviewing: active !== null,
+  });
+  const first = list.firstPending;
+  useReviewEntry(list.rows, first, setActive);
+  const openRow = useReviewReturn(active, setActive);
   const inspect = project.access?.actions.includes('inspect');
-  return (
-    <section className="screen">
-      <div className="page-head">
-        <Link className="crumb" to={'/p/' + project.id + '/result'}>
-          {L.rows.back}
-        </Link>
-        <p className="eyebrow">{L.roleNote(roleName(project))}</p>
-        <PageHeading>{formatRunName(run.createdAt, run.id)}</PageHeading>
-      </div>
-      {list.error ? (
-        <ErrorBlock message={list.error.message} onRetry={list.retry} />
-      ) : list.loading ? (
-        <LoadingBlock />
-      ) : inspect && active !== null ? (
+  if (!inspect && active !== null && !list.error && !list.loading) {
+    const row = list.rows.find((r) => r.id === active);
+    if (row)
+      return (
+        <ReadOnlyInspectionPhoto
+          key={row.id}
+          project={project}
+          run={run}
+          row={row}
+          onClose={() => setActive(null)}
+        />
+      );
+  }
+  if (inspect && active !== null && !list.error && !list.loading) {
+    return (
+      <section className="screen inspection">
+        <h1 className="sr">
+          {formatRunName(run.createdAt, run.id)} · {RS.runIdTitle(formatShortId(run.id))}
+        </h1>
         <ReviewMode
           project={project}
           run={run}
           rows={list.rows}
           startId={active}
+          ranked={ranked}
+          rank={rank}
+          more={list}
           onClose={() => setActive(null)}
         />
+      </section>
+    );
+  }
+  return (
+    <section className="screen">
+      <div className="page-head">
+        <Link className="crumb" to={'/p/' + project.id + '/operate/inspect'}>
+          {L.rows.back}
+        </Link>
+        <p className="eyebrow">
+          {L.roleNote(roleName(project))} · {RS.runIdTitle(formatShortId(run.id))}
+        </p>
+        <PageHeading>{formatRunName(run.createdAt, run.id)}</PageHeading>
+        <AppliedRegion task={project.task} region={run.appliedRegion} watch={Boolean(run.watch)} />
+        <WatchHistory run={run} />
+        {!!run.needsReviewCount && (
+          <p className="small">
+            {carryNotice.runLead(
+              run.needsReviewCount,
+              run.invalidatedReviewCount,
+              run.modelInputReviewCount,
+            )}
+          </p>
+        )}
+      </div>
+      <div className="row">
+        <RunStatus run={run} />
+        <span className="small muted num">{inspection.runProgress(run.processed, run.total)}</span>
+        <strong>{inspection.needsAttention(run.reviewCount)}</strong>
+        {inspect && list.allClaimed && <p className="small muted">{inspection.allClaimed}</p>}
+        {inspect && first && !list.error && !list.loading && (
+          <Button variant="primary" onClick={() => setActive(first.id)}>
+            {inspection.reviewStart}
+          </Button>
+        )}
+      </div>
+      {run.trial && <p className="small">{operation.trial.note}</p>}
+      <SecondCheckNotice projectId={project.id} run={run} />
+      <RunRejectNotice run={run} />
+      {!inspect && <p className="small muted">{L.rows.readOnly}</p>}
+      {(run.state === 'completed' || run.state === 'aborted') && (
+        <ReportButton
+          projectId={project.id}
+          target={{ kind: 'inspection', runId: run.id }}
+          trial={!!run.trial}
+          sorting={run.mode === 'sorting'}
+        />
+      )}
+      {list.error ? (
+        <ErrorBlock message={list.error.message} onRetry={list.retry} />
+      ) : list.loading ? (
+        <LoadingBlock />
       ) : list.rows.length === 0 ? (
         <Card pad className="notice">
           <p>{L.rows.empty}</p>
@@ -392,9 +834,10 @@ function Rows({ project, run }: { project: Project; run: InspectionRun }) {
       ) : (
         <Card pad className="stack">
           <div className="table-scroll">
-            <table className="data-table">
+            <table className="data-table inspector-results">
               <thead>
                 <tr>
+                  <th scope="col">{L.rows.number}</th>
                   <th scope="col">{L.rows.photo}</th>
                   <th scope="col">{L.rows.verdict}</th>
                   <th scope="col">{L.rows.who}</th>
@@ -407,20 +850,46 @@ function Rows({ project, run }: { project: Project; run: InspectionRun }) {
               </thead>
               <tbody>
                 {list.rows.map((row) => {
-                  const v = verdictOf(row);
+                  const v = rowVerdict(row, run.mode === 'sorting');
+                  const periodLabel = period(row).label;
                   return (
-                    <tr key={row.id}>
-                      <th scope="row">{row.name}</th>
+                    <tr key={row.id} data-inspection-row={row.id}>
+                      <td className="mono">{inspection.rowNo(row.id)}</td>
+                      <th scope="row">
+                        {inspect ? (
+                          row.name
+                        ) : (
+                          <button type="button" className="link" onClick={() => openRow(row.id)}>
+                            {row.name}
+                          </button>
+                        )}
+                        {periodLabel && (
+                          <div className="small muted inspection-period">{periodLabel}</div>
+                        )}
+                        {run.trial && (
+                          <div className="small muted trial-mark">{operation.trial.tag}</div>
+                        )}
+                      </th>
                       <td>
                         <VerdictBadge tone={v.tone}>{v.text}</VerdictBadge>
                       </td>
-                      <td>{person(row.reviewer) || '—'}</td>
+                      <td>
+                        {!row.needsReview &&
+                          decisionStatus(row, person(row.reviewer), run.mode === 'sorting')}
+                        <CarryMarker row={row} sorting={run.mode === 'sorting'} />
+                        {isPending(row) && run.reviewClaims?.[row.id] && (
+                          <>
+                            {' '}
+                            <ReviewClaim owner={run.reviewClaims[row.id]} />
+                          </>
+                        )}
+                      </td>
                       {inspect && (
                         <td>
                           <Button
                             size="sm"
                             aria-label={L.rows.openAria(row.name)}
-                            onClick={() => setActive(row.id)}
+                            onClick={() => openRow(row.id)}
                           >
                             {L.rows.open}
                           </Button>

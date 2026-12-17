@@ -56,8 +56,14 @@ div.modal {
   transform: translate(-50%, -50%);
   border-radius: var(--r);
   width: min(440px, calc(100% - 32px));
+  /* 내용이 긴 확인 창(운영 모델 지정)도 확인 단추까지 화면 안에서 스크롤된다 */
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
   border: 1px solid var(--line);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25);
+}
+div.designation-dialog {
+  width: min(820px, calc(100% - 32px));
 }
 .modal-in {
   padding: var(--s-5);
@@ -146,9 +152,18 @@ div.lightbox {
   height: 100%;
   min-height: 0;
   display: grid;
+  /* 칸 크기를 무대에 고정해야 사진이 무대 높이를 넘어 잘리지 않는다 */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   padding: var(--s-2);
   overflow: hidden;
+}
+.lb-photo:only-child {
+  grid-column: 1 / -1;
+}
+.lb-photo .zs-frame {
+  flex: 1;
+  min-height: 0;
 }
 .lb-photo img {
   width: 100%;
@@ -181,6 +196,11 @@ div.lightbox {
 .lb-nav[disabled] {
   opacity: 0.25;
   cursor: default;
+}
+.lb-feedback {
+  padding: var(--s-2) var(--s-4);
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
 }
 .lb-foot {
   display: flex;
@@ -278,4 +298,31 @@ div.lightbox {
   max-width: 100%;
   overflow-wrap: anywhere;
   animation: none;
+}
+.toast:has(.toast-action) {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  pointer-events: auto;
+}
+.toast-action {
+  flex: none;
+  background: none;
+  border: 0;
+  padding: var(--s-1) var(--s-2);
+  margin: calc(-1 * var(--s-1)) calc(-1 * var(--s-2)) calc(-1 * var(--s-1)) 0;
+  border-radius: var(--r-sm, 4px);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.toast-action:hover {
+  background: color-mix(in srgb, var(--bg) 14%, transparent);
+}
+.toast-action:focus-visible {
+  outline: 2px solid var(--bg);
+  outline-offset: 1px;
 }

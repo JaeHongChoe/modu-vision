@@ -23,33 +23,17 @@
   font-size: var(--fs-sm);
   font-weight: 600;
 }
-.mask-tools .zoom-value {
-  min-width: 5ch;
-  text-align: center;
-}
-.mask-view {
-  position: relative;
-  height: clamp(320px, 56vh, 620px);
-  overflow: hidden;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  touch-action: none;
-  user-select: none;
-}
 .mask-view:has(.mask-stage:focus-visible) {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
-.mask-stage {
+/* 마스크 칸은 공통 사진 보기(ZoomStage) 안에서 원본 크기 × 배율의 상자를 채운다 */
+.zs-overlay > .mask-stage {
   position: absolute;
-  left: 0;
-  top: 0;
-  transform-origin: 0 0;
+  inset: 0;
   outline: none;
   touch-action: none;
 }
-.mask-stage img,
 .mask-paint,
 .mask-svg {
   position: absolute;
@@ -57,10 +41,9 @@
   width: 100%;
   height: 100%;
 }
-.mask-stage img {
-  object-fit: fill;
-  pointer-events: none;
-  display: block;
+/* 이동할 수 있을 때(Space, 이동 도구)는 그리기 십자 대신 손 모양 */
+.zs-viewport.can-pan .mask-stage {
+  cursor: grab !important;
 }
 .mask-paint {
   image-rendering: pixelated;
@@ -167,18 +150,25 @@
 .mask-legend li.found .legend-line {
   border-top: 3px solid var(--mark-teal);
 }
+.mask-legend li.truth .legend-line,
 .mask-legend li.predicted .legend-line {
-  border-top: 8px solid rgba(47, 129, 247, 0.55);
+  height: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--mask-truth);
 }
-.mask-failed {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  padding: var(--s-2);
-  background: var(--surface);
-  color: var(--text-2);
-  text-align: center;
+.mask-legend li.predicted .legend-line {
+  background: repeating-linear-gradient(-45deg, var(--mask-prediction) 0 3px, transparent 3px 6px);
+}
+.mask-overlay.striped {
+  mask-image: repeating-linear-gradient(-45deg, black 0 2px, rgba(0, 0, 0, 0.22) 2px 5px);
+}
+.mask-legend.palette li.truth .legend-line,
+.mask-legend.palette li.predicted .legend-line {
+  display: none;
+}
+.mask-error {
+  color: var(--fail);
+  font-weight: 600;
 }
 
 .mask-flow {

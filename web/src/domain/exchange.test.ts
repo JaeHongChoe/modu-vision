@@ -1,0 +1,115 @@
+import { expect, it } from 'vitest';
+import {
+  invalidTarget,
+  labelFormatHint,
+  labelUploadLimits,
+  mappingOf,
+  mergedGroups,
+  reservedMaskName,
+  rowsFromPreview,
+  sameOptions,
+} from './exchange';
+
+it('영역 분할에서 엔진의 배경 이름만 비워 둔다', () => {
+  expect(reservedMaskName('segmentation', ' background ')).toBe(true);
+  for (const name of ['배경', 'Background', 'background/점']) {
+    expect(reservedMaskName('segmentation', name)).toBe(false);
+  }
+  expect(reservedMaskName('goodbad', 'background')).toBe(false);
+  expect(reservedMaskName('kinds', 'background')).toBe(false);
+  expect(reservedMaskName('location', 'background')).toBe(false);
+});
+
+it('이름표를 보내기 전 파일별·전체 크기와 개수의 한계를 구별한다', () => {
+  const file = (size: number) =>
+    Object.defineProperty(new File([], '상자.json'), 'size', { value: size });
+  const hidden = Object.defineProperty(file(1024 ** 3), 'webkitRelativePath', {
+    value: '자료/.저장/상자.json',
+  });
+  const image = new File(['a'], '사진.bmp');
+  expect(labelUploadLimits([hidden, image])).toMatchObject({
+    bytes: 1,
+    hidden: 1,
+    hasPhoto: true,
+    blocked: false,
+  });
+  expect(labelUploadLimits([hidden])).toMatchObject({ hidden: 1, hasPhoto: false, blocked: true });
+  const mib = 1024 ** 2;
+  const files = Array.from({ length: 5 }, () => file(50 * mib));
+  expect(labelUploadLimits(files)).toMatchObject({ bytes: 250 * mib, blocked: false });
+  expect(labelUploadLimits([...files, file(6 * mib)])).toMatchObject({
+    tooLarge: true,
+    blocked: true,
+    oversized: [],
+  });
+  expect(labelUploadLimits([file(50 * mib + 1)])).toMatchObject({
+    oversized: ['상자.json'],
+    tooLarge: false,
+    blocked: true,
+  });
+  expect(labelUploadLimits(Array(5000).fill(file(1))).blocked).toBe(false);
+  expect(labelUploadLimits(Array(5001).fill(file(1)))).toMatchObject({
+    tooMany: true,
+    blocked: true,
+  });
+});
+
+it('기본 객체 속성과 같은 이름도 미리보기, 합치기, 건너뛰기와 전송에서 원래 이름표로 취급한다', () => {
+  const names = ['constructor', 'toString', '__proto__', '코팅/흠집'];
+  const rows = rowsFromPreview({
+    labelsPerClass: Object.fromEntries(names.map((name) => [name, 1])),
+  });
+  expect(Object.values(rows).map((r) => r.target)).toEqual(names);
+  expect(mappingOf(rows)).toEqual({});
+  expect(mergedGroups(rows)).toEqual({});
+  rows['__proto__'] = { skip: true, target: '' };
+  rows['코팅/흠집'] = { skip: false, target: 'constructor' };
+  expect(mergedGroups(rows)).toEqual({ constructor: ['constructor', '코팅/흠집'] });
+  const mapping = JSON.parse(JSON.stringify(mappingOf(rows)));
+  expect(Object.entries(mapping)).toEqual([
+    ['__proto__', null],
+    ['코팅/흠집', 'constructor'],
+  ]);
+});
+
+it('불량 없음 확인을 바꾸면 이전 미리보기를 적용하지 않는다', () => {
+  const before = { format: 'coco' as const, reviewed: true, mapping: {} };
+  expect(sameOptions(before, { ...before, reviewEmpty: false })).toBe(true);
+  expect(sameOptions(before, { ...before, reviewEmpty: true })).toBe(false);
+});
+
+it('중복을 제외해도 원래 이름을 정리할 수 있고 처리 방식을 바꾸면 다시 확인한다', () => {
+  const rows = rowsFromPreview({ labelsPerClass: {}, sourceLabelsPerClass: { 흠집: 2 } });
+  expect(rows['흠집']?.target).toBe('흠집');
+  const options = {
+    format: 'coco' as const,
+    reviewed: false,
+    mapping: {},
+    duplicatePolicy: 'skip' as const,
+  };
+  expect(sameOptions(options, { ...options, duplicatePolicy: 'add' })).toBe(false);
+  expect(sameOptions(options, { ...options, duplicatePolicy: 'attach' })).toBe(false);
+});
+
+it('새 이름은 빈 칸이나 제어 문자를 허용하지 않고 앞뒤 공백을 뺀 문자 수로 길이를 검사한다', () => {
+  const invalid = (target: string) => invalidTarget({ target, skip: false });
+  expect(invalid('  ')).toBe(true);
+  expect(invalid('금속\u0000외관')).toBe(true);
+  expect(invalid(' 흠집 / 표면 + # ')).toBe(false);
+  expect(invalid('   ' + '𠮷'.repeat(100) + '  ')).toBe(false);
+  expect(invalid('𠮷'.repeat(101))).toBe(true);
+  expect(invalidTarget({ target: '', skip: true })).toBe(false);
+});
+
+it('검출·분할 폴더에 이름표가 있으면 형식을 제안하고 일반 사진·메모·숨김 파일은 그대로 둔다', () => {
+  const files = (...names: string[]) => names.map((name) => new File([''], name));
+  const paired = files('a.JPG', 'a.JsOn');
+  expect(labelFormatHint('location', paired)).toBe('labelme');
+  expect(labelFormatHint('segmentation', paired)).toBe('labelme');
+  expect(labelFormatHint('segmentation', files('a.png', 'annotations.json'))).toBe('coco');
+  expect(labelFormatHint('location', files('a.tif', 'a.xml'))).toBe('voc');
+  expect(labelFormatHint('location', files('a.jpg', 'a.txt', 'data.yaml'))).toBe('yolo');
+  expect(labelFormatHint('segmentation', files('a.tiff', '안내.txt', '.hidden.json'))).toBeNull();
+  expect(labelFormatHint('goodbad', paired)).toBeNull();
+  expect(labelFormatHint('anomaly', paired)).toBeNull();
+});

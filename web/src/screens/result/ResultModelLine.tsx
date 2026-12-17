@@ -1,0 +1,136 @@
+import { Link } from 'react-router-dom';
+import { useTrainingCatalogue, type Project } from '../../api';
+import { useResultModel } from './useResultModel';
+import { useRoutingForecast } from '../../api/routingForecast';
+import { region as regionCopy } from '../../messages.region';
+import { operatePath } from '../operation/paths';
+import { Pill } from '../../components/Tag';
+import { modelNumber, numberedModelTitle } from '../../domain/modelNames';
+import { operation as M } from '../../messages.operation';
+import { training as T } from '../../messages';
+
+/**
+ * 결과 화면 맨 위의 한 줄: 아래 숫자가 어느 모델의 것인가. 운영 모델이 아닌 모델(지정 전의 가장 최근 학습)을
+ * 보일 때는 그렇다고 말한다. 서버의 결과는 운영 모델, 없으면 가장 최근 학습 모델의 것이다.
+ */
+export function ResultModelLine({ project }: { project: Project }) {
+  const { models, items, activeId, usedId: shownId, canCompare } = useResultModel(project);
+  const catalogue = useTrainingCatalogue(project.id).data?.models;
+  const shown = items.find((i) => i.id === shownId);
+  if (!shownId || !shown) {
+    if (!models.isLoading && !shownId) return null;
+    return (
+      <p className="small muted result-model-line" role="status">
+        {shownId && <>{T.modelNumber(modelNumber(shownId))} · </>}
+        {models.isLoading ? M.modelLoading : M.modelMissing}
+      </p>
+    );
+  }
+  const operate = project.access?.actions.includes('operate') ?? true;
+  const name = numberedModelTitle(shown, catalogue);
+  const newer =
+    activeId !== null &&
+    items.some(
+      (i) =>
+        i.id !== activeId &&
+        (!i.searchId || i.id === project.latestAutoModelId) &&
+        i.createdAt > shown.createdAt,
+    );
+  return (
+    <p className="small result-model-line" role="note">
+      {activeId ? <Pill tone="ok">{M.label}</Pill> : <Pill tone="warn">{M.notOperating}</Pill>}{' '}
+      {activeId
+        ? newer
+          ? M.resultOf.newer(name)
+          : M.resultOf.operating(name)
+        : shownId === project.latestAutoModelId
+          ? M.resultOf.autoSelected(name)
+          : M.resultOf.latest(name)}{' '}
+      {/* 이전 학습과 비교하려는 사람의 입구: 운영 → 모델의 모델 목록과 비교. 완료 모델이 하나면 할 일을 말한다. */}
+      {operate &&
+        (canCompare ? (
+          <Link
+            className="link"
+            to={operatePath(project.id, 'model')}
+            state={{ compareLatest: newer }}
+          >
+            {M.compareEntry}
+          </Link>
+        ) : (
+          <span className="muted">
+            {items.length < 2 ? M.compareNeedsTwo : M.compareNeedsSameSplit}
+          </span>
+        ))}
+      {!!shown.testPhotoUses?.length && (
+        <span className="warn-text">
+          <br />
+          {T.holdout.uses(shown.testPhotoUses)}. {T.holdout.afterUse}
+        </span>
+      )}
+    </p>
+  );
+}
+
+/** 검사자와 담당자는 같은 모델 결과와 검사 영역의 차이를 함께 본다. */
+export function ResultRegion({
+  projectId,
+  modelId,
+  compact = false,
+  awaitingAreaNote = false,
+}: {
+  compact?: boolean;
+  awaitingAreaNote?: boolean;
+  projectId: string;
+  modelId?: string | null;
+}) {
+  const { data, isError, isFetching } = useRoutingForecast(projectId, modelId);
+  const copy = regionCopy.status;
+  // 이미 검사 영역 때문에 보류 중이면 영역을 대조하는 동안에도 안내 문장 자리를 남깁니다.
+  if (compact && awaitingAreaNote && (isFetching || isError)) {
+    return (
+      <div
+        className={isError ? 'warn result-region' : 'warn info result-region'}
+        role="status"
+        data-testid="result-region"
+      >
+        <p>{isError ? copy.areaFailed : copy.areaChecking}</p>
+      </div>
+    );
+  }
+  if (compact && (isFetching || isError)) {
+    return (
+      <span
+        className={isError ? 'small result-area-failed' : 'small muted'}
+        role="status"
+        data-testid="result-region"
+      >
+        {isError ? copy.areaFailed : copy.areaChecking}
+      </span>
+    );
+  }
+  if (isFetching || isError)
+    return (
+      <p
+        className={isError ? 'warn result-region' : 'small muted result-region'}
+        role="note"
+        data-testid="result-region"
+      >
+        {isError ? copy.areaUnknown : copy.areaLoading}
+      </p>
+    );
+  if (!data?.regionMismatch && !data?.regionHold) return null;
+  return (
+    <div
+      className={data.regionHold ? 'warn result-region' : 'warn info result-region'}
+      role="note"
+      data-testid="result-region"
+    >
+      {!compact && data.regionHold && <b>{copy.hold[data.regionHold]}</b>}
+      {data.regionEvaluation && <b>{copy.evaluation(data.regionEvaluation)}</b>}
+      <p>
+        {data.regionMismatch && !data.regionEvaluation && <>{copy.changed} </>}
+        {data.regionMismatch ? copy.originalScores : copy.originalLabels}
+      </p>
+    </div>
+  );
+}

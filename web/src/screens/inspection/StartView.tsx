@@ -1,3 +1,10 @@
+import { watchHistory } from '../../messages.inspect';
+import { storageWarning } from '../../api/errors';
+import { NoInspectionModel } from '../operation/BeforeDesignation';
+import { ModelInputHold } from '../result/ModelInputHold';
+import { RejectSafetyNotice } from '../operation/RejectSafetyNotice';
+import { FolderSelect } from '../../components/FolderSelect';
+import { permission } from '../../messages.access';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -20,20 +27,24 @@ import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { Pill } from '../../components/Tag';
 import { WarningBox } from '../../components/Warning';
 import { formatDateTime, formatRunName, formatShortId } from '../../domain/format';
-import { attentionCount, runSource } from '../../domain/inspection';
-import { IMAGE_EXTENSIONS } from '../../domain/uploadPlan';
-import { TASKS } from '../../domain/tasks';
+import { runSource, unprocessedCount } from '../../domain/inspection';
+import { inspectionSource } from '../../domain/inspectionSource';
+import { inspectionTask, TASKS } from '../../domain/tasks';
+import { lifecycle } from '../../messages.lifecycle';
 import { inspection as M } from '../../messages';
+import { operation as O } from '../../messages.operation';
 import { line as L } from '../../messages.line';
+import { RunStatus } from './RunStatus';
 import { runStart as RS } from '../../messages.review';
 import { ModelNote } from '../result/ModelNote';
+import { useFolderChoice } from './useFolderChoice';
+import { StartingRegion } from './InspectionRegionNotice';
+import { GateStatus, ModelGateLine, useModelGate } from './ModelGateNote';
+import { gateForbids } from '../../domain/nextStep';
 
 type SourceKind = 'folder' | 'upload';
 
 const ARCHIVE_FILTERS: InspectionArchiveFilter[] = ['available', 'active', 'archived', 'deleted'];
-
-const isImage = (f: File) =>
-  IMAGE_EXTENSIONS.has(f.name.slice(f.name.lastIndexOf('.')).toLowerCase());
 
 /** 현장 적용 — 검사 시작: 모델, 사진을 가져올 곳, 시작. 아래에 지난 검사 기록. */
 export function StartView({ project, onBack }: { project: Project; onBack: () => void }) {
@@ -42,37 +53,92 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
   const runs = useInspections(project.id);
   const [filter, setFilter] = useState<InspectionArchiveFilter>('available');
   const listing = useInspections(project.id, filter);
-  const start = useStartInspection(project.id);
+  const model = useModelGate(project);
+  const start = useStartInspection(project.id, model.choice);
   // 기본은 내 컴퓨터의 사진이다. 서버 폴더는 사용자가 직접 고른다 (모르는 사이 서버의 다른 사진을 검사하지 않게).
   const [picked, setKind] = useState<SourceKind | null>(null);
-  const [folder, setFolder] = useState('');
-  const [files, setFiles] = useState<File[]>([]);
-  const hasModel = project.status === 'trained';
+  const [selection, setSelection] = useState<ReturnType<typeof inspectionSource> | null>(null);
+  const [reading, setReading] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
+  const files = selection?.images ?? [];
+  const locked = reading || start.isPending;
+  const overLimit = selection?.tooLarge || selection?.tooMany;
+  const startError = start.error instanceof ApiError ? start.error : null;
+  const task = inspectionTask(project);
+  const sorting = task === 'kinds';
+  const { hasModel, gate, criterion } = model;
+  const gatePending = model.pending || model.failed;
+  const forbidden = gateForbids(gate);
   const choices = folders.data?.input ?? [];
   const kind: SourceKind = picked ?? 'upload';
   const admin = useCanAdminister();
-  const chosen = folder && choices.includes(folder) ? folder : (choices[0] ?? '');
-  const active = (runs.data ?? []).find(
-    (r) => r.state === 'accepted' || r.state === 'running' || r.state === 'stopping',
-  );
+  const {
+    chosen,
+    select: setFolder,
+    missing: removed,
+  } = useFolderChoice(choices, kind === 'folder');
+  const listingStorage = storageWarning(listing.error);
+  // 모델이 없으면 시작 단계도 없으므로 조회 실패는 기록 아래에 표시한다.
+  const storage = hasModel ? (storageWarning(runs.error) ?? listingStorage) : null;
+  const retryStorage = () => {
+    if (storageWarning(runs.error)) void runs.refetch();
+    if (filter !== 'available' && listingStorage) void listing.refetch();
+  };
+  const active =
+    !runs.isError &&
+    (runs.data ?? []).find(
+      (r) => r.state === 'accepted' || r.state === 'running' || r.state === 'stopping',
+    );
   const canStart =
-    hasModel && !start.isPending && (kind === 'folder' ? chosen !== '' : files.length > 0);
+    hasModel &&
+    !forbidden &&
+    !gatePending &&
+    !storage &&
+    !locked &&
+    (kind === 'folder'
+      ? chosen !== '' && !folders.isError && startError?.code !== 'not_found'
+      : files.length > 0 && !overLimit);
 
-  const begin = () =>
+  const begin = () => {
+    if (!canStart) return;
     start.mutate(kind === 'folder' ? { kind, folder: chosen } : { kind: 'upload', files }, {
-      onSuccess: (run) => navigate(`/p/${project.id}/result/inspect/${run.id}`),
+      onSuccess: (run) => navigate(`/p/${project.id}/operate/inspect/${run.id}`),
     });
+  };
 
-  const pickUpload = (directory: boolean) =>
-    void pickFiles({ directory }).then((picked) => {
-      const images = picked.filter(isImage);
-      if (images.length) {
-        setKind('upload');
-        setFiles(images);
+  const clear = () => {
+    start.reset();
+    setSelection(null);
+    setReadFailed(false);
+  };
+  const readStart = () => {
+    clear();
+    setReading(true);
+  };
+  const readFiles = (picked: File[]) => {
+    setReading(false);
+    setSelection(inspectionSource(picked));
+  };
+  const readError = () => {
+    setReading(false);
+    setReadFailed(true);
+  };
+  const pickUpload = (directory: boolean) => {
+    if (locked) return;
+    // 고르기 창을 취소하면 기존 선택을 유지한다. 새 파일을 골랐다면 사진이 없어도 이전 선택을 지운다.
+    void pickFiles({
+      directory,
+      onEmpty: () => {
+        clear();
+        readFiles([]);
+      },
+    }).then((picked) => {
+      if (picked.length) {
+        clear();
+        readFiles(picked);
       }
     });
-
-  const startError = start.error instanceof ApiError ? start.error : null;
+  };
 
   return (
     <section className="screen inspection">
@@ -80,127 +146,201 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
         <LinkButton onClick={onBack}>{M.back}</LinkButton>
         <p className="eyebrow field-control">{M.eyebrow(project.name)}</p>
         <PageHeading>{M.title}</PageHeading>
-        <p className="lead">{M.lead}</p>
+        {hasModel && !model.blocked && <p className="lead">{sorting ? O.sorting.scope : M.lead}</p>}
       </div>
 
-      {!hasModel ? (
-        <div role="status">
-          <WarningBox tone="warn" title={M.noModelTitle} body={M.noModelBody}>
-            <Button size="sm" onClick={() => navigate(`/p/${project.id}/train`)}>
-              {M.toTrain}
-            </Button>
-          </WarningBox>
-        </div>
+      {model.blocked ? (
+        <ModelInputHold project={project} />
+      ) : !hasModel ? (
+        <NoInspectionModel project={project} />
       ) : (
-        <div className="apply-steps">
+        <div className="apply-steps inspect-start">
           <Card pad className="stack">
             <h2>
-              <span className="step-no">1</span> {M.stepModel}
+              <span className="step-no">1</span>{' '}
+              {project.activeModelId ? M.stepModel : M.stepTrialModel}
             </h2>
-            <p>{TASKS[project.task].title}</p>
-            <ModelNote project={project} />
-            <p className="small muted">{M.modelNote}</p>
+            <p>{sorting ? O.sorting.title : TASKS[task].title}</p>
+            <ModelNote
+              project={project}
+              inspectionState={
+                model.pending ? 'pending' : model.failed || forbidden ? 'blocked' : 'ready'
+              }
+              inspectionNotice={
+                <>
+                  <StartingRegion project={project} />
+                  {project.activeModelId &&
+                    !sorting &&
+                    (project.task === 'goodbad' || project.task === 'kinds') && (
+                      <RejectSafetyNotice
+                        projectId={project.id}
+                        modelId={project.activeModelId}
+                        compact
+                      />
+                    )}
+                  {!gatePending && (
+                    <ModelGateLine gate={gate} criterion={criterion} sorting={sorting} />
+                  )}
+                </>
+              }
+            />
           </Card>
 
           <Card pad className="stack">
             <h2>
               <span className="step-no">2</span> {M.stepInput}
             </h2>
-            <Segmented
-              label={M.sourceGroup}
-              value={kind}
-              options={[
-                { value: 'upload', label: M.sourceUpload },
-                { value: 'folder', label: M.sourceFolder },
-              ]}
-              onChange={setKind}
-            />
-            {kind === 'folder' ? (
-              <div className="stack">
-                {folders.isLoading && <LoadingBlock />}
-                {folders.isError && (
-                  <div role="alert" className="stack">
-                    <p>
-                      {folders.error instanceof ApiError ? folders.error.message : M.loadFailed}
-                    </p>
-                    <div>
-                      <Button size="sm" onClick={() => void folders.refetch()}>
-                        {M.reloadFolders}
-                      </Button>
-                    </div>
-                  </div>
-                )}
-                {folders.data && choices.length === 0 && (
-                  <p className="muted">
-                    {M.folderNone}{' '}
-                    {admin && (
-                      <Link className="link" to="/admin/folders">
-                        {M.folderRegister}
-                      </Link>
-                    )}
-                  </p>
-                )}
-                {choices.length > 0 && (
-                  <div className="field">
-                    <label htmlFor="insp-folder">{M.folderLabel}</label>
-                    <select
-                      id="insp-folder"
-                      className="select"
-                      value={chosen}
-                      onChange={(e) => setFolder(e.target.value)}
-                    >
-                      {choices.map((c) => (
-                        <option key={c}>{c}</option>
-                      ))}
-                    </select>
-                    <span className="hint">{M.folderNote}</span>
-                    <span className="hint">{M.folderOnce}</span>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <DropZone
-                id="inspection-drop"
-                compact
-                onFiles={(dropped) => {
-                  const images = dropped.filter(isImage);
-                  if (images.length) {
-                    setKind('upload');
-                    setFiles(images);
-                  }
+            <fieldset
+              className="stack inspection-source"
+              aria-label={M.sourceGroup}
+              aria-busy={locked}
+              disabled={locked}
+            >
+              <Segmented
+                label={M.sourceGroup}
+                value={kind}
+                options={[
+                  { value: 'upload', label: M.sourceUpload },
+                  { value: 'folder', label: M.sourceFolder },
+                ]}
+                onChange={(value) => {
+                  start.reset();
+                  setKind(value);
                 }}
-              >
+              />
+              {kind === 'folder' ? (
                 <div className="stack">
-                  <b>{M.uploadDrop}</b>
-                  <span className="small muted">{M.uploadNote}</span>
-                  {files.length > 0 && (
-                    <span role="status">
-                      {M.uploadChosen(files.length)}{' '}
-                      <LinkButton onClick={() => setFiles([])}>{M.uploadClear}</LinkButton>
-                    </span>
+                  {folders.isLoading && <LoadingBlock />}
+                  {folders.isError && (
+                    <div role="alert" className="stack">
+                      <p>
+                        {folders.error instanceof ApiError ? folders.error.message : M.loadFailed}
+                      </p>
+                      <div>
+                        <Button size="sm" onClick={() => void folders.refetch()}>
+                          {M.reloadFolders}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                  {folders.data && choices.length === 0 && (
+                    <p className="muted">
+                      {M.folderNone}{' '}
+                      {admin && (
+                        <Link className="link" to="/admin/folders">
+                          {M.folderRegister}
+                        </Link>
+                      )}
+                    </p>
+                  )}
+                  {removed && folders.isSuccess && (
+                    <p role="alert" className="form-error">
+                      {M.folderRemoved(removed)}
+                    </p>
+                  )}
+                  {choices.length > 0 && (
+                    <div className="field">
+                      <label htmlFor="insp-folder">{M.folderLabel}</label>
+                      <FolderSelect
+                        id="insp-folder"
+                        className="select"
+                        value={chosen}
+                        onChange={(e) => {
+                          start.reset();
+                          setFolder(e.target.value);
+                        }}
+                      >
+                        {!chosen && (
+                          <option disabled value="">
+                            {M.folderAgain}
+                          </option>
+                        )}
+                        {choices.map((c) => (
+                          <option key={c}>{c}</option>
+                        ))}
+                      </FolderSelect>
+                      <span className="hint">{M.folderNote}</span>
+                      <span className="hint">{M.folderOnce}</span>
+                    </div>
                   )}
                 </div>
-                <div className="row">
-                  <Button size="sm" onClick={() => pickUpload(false)}>
-                    {M.uploadPick}
-                  </Button>
-                  <Button size="sm" onClick={() => pickUpload(true)}>
-                    {M.uploadFolder}
-                  </Button>
-                </div>
-              </DropZone>
-            )}
+              ) : (
+                <DropZone
+                  id="inspection-drop"
+                  compact
+                  disabled={locked}
+                  onReadStart={readStart}
+                  onReadError={readError}
+                  onFiles={readFiles}
+                >
+                  <div className="stack">
+                    <b>{M.uploadDrop}</b>
+                    <span className="small muted">{M.uploadNote}</span>
+                    {reading && <span role="status">{M.uploadReading}</span>}
+                    {readFailed && (
+                      <span className="form-error" role="alert">
+                        {M.uploadUnreadable}
+                      </span>
+                    )}
+                    {selection && !files.length && (
+                      <span className="form-error" role="alert">
+                        {M.uploadEmpty}
+                      </span>
+                    )}
+                    {selection && files.length > 0 && (
+                      <div className="stack" role="status">
+                        <div className="row">
+                          <strong>
+                            {M.uploadSource(
+                              selection.source,
+                              selection.directory,
+                              selection.others,
+                            )}
+                          </strong>
+                          <span>{M.uploadChosen(files.length)}</span>
+                          <LinkButton onClick={clear}>{M.uploadClear}</LinkButton>
+                        </div>
+                        {selection.skipped > 0 && (
+                          <span className="small">{M.uploadSkipped(selection.skipped)}</span>
+                        )}
+                        {overLimit && (
+                          <span className="form-error" role="alert">
+                            {M.uploadLimit}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className="row">
+                    <Button size="sm" onClick={() => pickUpload(false)}>
+                      {M.uploadPick}
+                    </Button>
+                    <Button size="sm" onClick={() => pickUpload(true)}>
+                      {M.uploadFolder}
+                    </Button>
+                  </div>
+                </DropZone>
+              )}
+            </fieldset>
           </Card>
 
+          {storage && <ErrorBlock message={storage} onRetry={retryStorage} />}
           {active && (
             <WarningBox
               tone="info"
-              title={M.state[active.state]}
-              body={M.runProgress(active.processed, active.total)}
+              title={[runSource(active), RS.runIdTitle(formatShortId(active.id))]
+                .filter(Boolean)
+                .join(' · ')}
+              body={[
+                M.state[active.state],
+                active.watch
+                  ? watchHistory.processed(active.processed)
+                  : M.runProgress(active.processed, active.total),
+              ].join(' · ')}
             >
               <Button
                 size="sm"
-                onClick={() => navigate(`/p/${project.id}/result/inspect/${active.id}`)}
+                onClick={() => navigate(`/p/${project.id}/operate/inspect/${active.id}`)}
               >
                 {M.runOpen}
               </Button>
@@ -213,13 +353,19 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                 tone="warn"
                 title={M.startFailed}
                 body={
-                  startError?.code === 'not_found'
+                  kind === 'folder' && startError?.code === 'not_found'
                     ? M.folderNotFound
                     : (startError?.message ?? M.startFailed)
                 }
               >
-                {startError?.code === 'not_found' && (
-                  <Button size="sm" onClick={() => void folders.refetch()}>
+                {startError?.code === 'inspection_policy_changed' && model.name && (
+                  <p>{M.currentInspectionModel(model.name, model.choice.trial)}</p>
+                )}
+                {kind === 'folder' && startError?.code === 'not_found' && (
+                  <Button
+                    size="sm"
+                    onClick={() => void folders.refetch().then(() => start.reset())}
+                  >
                     {M.reloadFolders}
                   </Button>
                 )}
@@ -228,7 +374,14 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
           )}
 
           <div className="footbar">
-            <span className="why">{M.failClosed}</span>
+            <div>
+              {!project.activeModelId && !gatePending && !forbidden && (
+                <p className="small">
+                  <Pill tone="warn">{O.trial.tag}</Pill> {O.trial.before}
+                </p>
+              )}
+              <GateStatus state={model} otherwise={sorting ? O.sorting.review : M.failClosed} />
+            </div>
             <Button
               variant="primary"
               size="big"
@@ -242,19 +395,23 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
         </div>
       )}
 
-      {hasModel && (folders.data?.input.length ?? 0) > 0 && (
+      {hasModel && !gatePending && !forbidden && (folders.data?.input.length ?? 0) > 0 && (
         <Card pad className="stack watch-entry">
           <h2>{L.entry.title}</h2>
-          <p className="small">{L.entry.lead}</p>
+          <p className="small">{sorting ? O.sorting.live : L.entry.lead}</p>
           <div>
-            <Button size="sm" onClick={() => navigate(`/p/${project.id}/result/inspect/watch`)}>
-              {L.entry.open}
-            </Button>
+            {project.access && !project.access.actions.includes('manage') ? (
+              <p className="small muted">{permission.manage}</p>
+            ) : (
+              <Button size="sm" onClick={() => navigate(`/p/${project.id}/operate/inspect/watch`)}>
+                {L.entry.open}
+              </Button>
+            )}
           </div>
         </Card>
       )}
 
-      <div>
+      <div className="stack">
         <h2>{M.runsTitle}</h2>
         <div className="row">
           <Segmented
@@ -266,19 +423,31 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
         </div>
         <p className="small muted">{M.archiveFilterNote[filter]}</p>
         {listing.isLoading && <LoadingBlock />}
-        {listing.isError && (
-          <ErrorBlock message={M.runsFailed} onRetry={() => void listing.refetch()} />
+        {listing.isError && (!storage || !listingStorage) && (
+          <ErrorBlock
+            message={listingStorage ?? M.runsFailed}
+            onRetry={() => void listing.refetch()}
+          />
         )}
-        {listing.data && listing.data.length === 0 && (
-          <p className="muted">{filter === 'available' ? M.runsEmpty : M.runsEmptyFiltered}</p>
+        {!listing.isError && listing.data && listing.data.length === 0 && (
+          <p className="muted">
+            {filter !== 'available'
+              ? M.runsEmptyFiltered
+              : project.unlinkedInspections
+                ? M.runsUnlinked
+                : project.reached.includes('result') || hasModel
+                  ? M.runsEmptyAvailable
+                  : M.runsEmpty}
+          </p>
         )}
-        {listing.data && listing.data.length > 0 && (
+        {!listing.isError && listing.data && listing.data.length > 0 && (
           <ul className="run-list">
             {listing.data.map((r) => (
               <RunItem
                 key={r.id}
                 run={r}
-                onOpen={() => navigate(`/p/${project.id}/result/inspect/${r.id}`)}
+                manage={!project.access || project.access.actions.includes('manage')}
+                onOpen={() => navigate(`/p/${project.id}/operate/inspect/${r.id}`)}
               />
             ))}
           </ul>
@@ -288,45 +457,59 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
   );
 }
 
-function RunItem({ run, onOpen }: { run: InspectionRun; onOpen: () => void }) {
-  const attention = attentionCount(run);
+function RunItem({
+  run,
+  manage,
+  onOpen,
+}: {
+  run: InspectionRun;
+  manage: boolean;
+  onOpen: () => void;
+}) {
+  const unprocessed = unprocessedCount(run);
+  const number = RS.runIdTitle(formatShortId(run.id));
   return (
     <li className="run-item">
       <div>
-        <b title={RS.runIdTitle(formatShortId(run.id))}>{formatRunName(run.createdAt, run.id)}</b>{' '}
-        {run.watch && <Pill>{L.live.tag}</Pill>}{' '}
-        <Pill
-          tone={
-            run.state === 'failed'
-              ? 'bad'
-              : run.state === 'completed' && attention === 0
-                ? 'ok'
-                : 'warn'
-          }
-        >
-          {M.state[run.state]}
-        </Pill>{' '}
+        <b title={number}>{formatRunName(run.createdAt, run.id)}</b> <RunStatus run={run} />{' '}
         {run.deletedAt ? (
           <Pill tone="bad">{M.deletedTag}</Pill>
         ) : run.archivedAt ? (
           <Pill>{M.archivedTag}</Pill>
         ) : null}
         {/* 시작 시각은 이름에 이미 있다 (같은 시각을 두 번 쓰지 않는다) */}
-        <p className="small muted">{runSource(run)}</p>
+        <p className="small muted">{[runSource(run), number].filter(Boolean).join(' · ')}</p>
         <p className="small muted">
           {M.runProgress(run.processed, run.total)}
-          {attention > 0 && ` · ${M.needsAttention(attention)}`}
+          {(run.reviewCount > 0 || unprocessed > 0) &&
+            ` · ${run.deletedAt ? M.unconfirmedReviews(run.reviewCount) : M.needsAttention(run.reviewCount)}`}
+          {unprocessed > 0 && ` · ${M.unprocessed(unprocessed)}`}
           {run.deletedAt
             ? ` · ${M.deletedAt(formatDateTime(run.deletedAt) ?? '')}`
             : run.archivedAt
               ? ` · ${M.archivedAt(formatDateTime(run.archivedAt) ?? '')}`
               : ''}
         </p>
+        {run.deletedAt && run.cleanupPending && (
+          <p className="small warn">
+            {lifecycle.pending} {!manage && lifecycle.pendingRole}
+          </p>
+        )}
       </div>
-      {/* 삭제한 검사는 사진 판정 파일이 없어 열 수 없다 */}
-      <Button size="sm" disabled={Boolean(run.deletedAt)} onClick={onOpen}>
-        {M.runOpen}
-      </Button>
+      {manage && run.deletedAt && run.cleanupPending ? (
+        <Button size="sm" aria-label={`${lifecycle.pendingAction} · ${number}`} onClick={onOpen}>
+          {lifecycle.pendingAction}
+        </Button>
+      ) : (
+        <Button
+          size="sm"
+          aria-label={`${M.runOpen} · ${number}`}
+          disabled={Boolean(run.deletedAt)}
+          onClick={onOpen}
+        >
+          {M.runOpen}
+        </Button>
+      )}
     </li>
   );
 }

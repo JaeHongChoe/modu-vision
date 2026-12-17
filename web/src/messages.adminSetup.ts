@@ -1,0 +1,378 @@
+/**
+ * 관리자 설정 문구: 관리 요약, 사전 학습 파일(올리기·승인), 백업 기록, GPU 화면의 장치 안내.
+ * 어조는 합니다체, 버튼·제목은 짧은 명사구. 용어는 messages.ts의 용어집을 따른다.
+ */
+import type { PretrainedFile } from './api/generated';
+import { num } from './domain/num';
+
+type FileState = PretrainedFile['state'];
+type Kind = 'manual' | 'scheduled' | 'upgrade';
+const ko = (n: number) => n.toLocaleString('ko-KR');
+
+export const summary = {
+  group: '개요',
+  nav: '요약',
+  title: '관리 요약',
+  lead: '사용자, 저장 공간, 백업, GPU, 알림과 사전 학습 파일의 지금 상태입니다. 확인이 필요한 항목이 먼저 보입니다. 30초마다 새로 읽습니다.',
+  loading: '관리 요약을 읽는 중입니다.',
+  failed: '관리 요약을 읽지 못했습니다. 각 관리 화면에서 상태를 확인하십시오.',
+  open: '열기',
+  tone: { ok: '정상', warn: '확인 필요', info: '참고' } as const,
+  version: (v: string) => `실행 중인 서버 버전 ${v}`,
+  users: {
+    title: '사용자',
+    single: '로그인 없는 단일 사용자 설치입니다. 사용자 계정이 없습니다.',
+    value: (active: number, admins: number) => `사용 중 ${ko(active)}명 · 관리자 ${ko(admins)}명`,
+    disabled: (n: number) => `사용 중지 ${ko(n)}명`,
+    approval: (count: number) => `사내 계정 승인 대기 ${ko(count)}명`,
+    enabledApproval: (count: number) => `사용 허용 계정 중 사내 계정 승인 대기 ${ko(count)}명`,
+    enabled: (enabled: number, admins: number) =>
+      `사용 허용 ${ko(enabled)}명 · 관리자 ${ko(admins)}명`,
+    withoutLogin: (count: number) =>
+      `사용 허용 계정 중 로그인 방법 없음 ${ko(count)}명 · 임시 비밀번호가 필요합니다.`,
+    pending: (n: number) => `임시 비밀번호 변경 대기 ${ko(n)}명`,
+  },
+  storage: {
+    title: '저장 공간',
+    incomplete: '저장 공간을 확인할 수 없습니다. 저장 공간을 열어 다시 확인하십시오.',
+    value: (free: string, total: string) => `여유 ${free} · 전체 ${total}`,
+    low: (minimum: string) =>
+      `여유 공간이 최소 ${minimum}보다 적어 가져오기·학습·검사를 받지 않습니다.`,
+    ok: (minimum: string) => `최소 여유 ${minimum} 아래로 내려가면 새 작업을 받지 않습니다.`,
+  },
+  backup: {
+    title: '백업',
+    single:
+      '단일 사용자 설치에는 서버 백업 예약이 없습니다. 백업 방법은 관리자 안내를 확인하십시오.',
+    last: (when: string | null) => (when ? `마지막 성공 ${when}` : '성공한 백업 기록 없음'),
+    next: (when: string | null) => (when ? `다음 예약 ${when}` : '예약 켜짐 · 다음 시각 확인 불가'),
+    off: '예약 꺼짐. 시범 운영에는 예약 백업이 필요합니다.',
+    unknown: '예약 상태를 확인할 수 없습니다.',
+    latestFailed: (when: string | null) =>
+      when ? `최근 백업 실패 · 종료 ${when}` : '최근 백업 실패 · 종료 시각 확인 불가',
+    unfinished: (when: string | null) =>
+      when ? `최근 백업 완료 미확인 · 시작 ${when}` : '최근 백업 완료 미확인 · 시작 시각 확인 불가',
+    damaged: '읽지 못한 백업 기록이 있습니다.',
+    lastUnknown: '마지막 성공 시각 확인 불가',
+    restoreDamaged: '복원 결과를 읽지 못했습니다.',
+    legacy: '이전 형식의 백업을 복원했습니다. 수량과 해시를 별도로 확인하십시오.',
+    restored: (when: string) => `마지막 복원 ${when}`,
+    timeZone: (zone: string) => `브라우저 시간대 · ${zone}`,
+    comparePhotos: '사진 해시 미확인. 검사 전에 사진을 원본과 대조하십시오.',
+    resetCount: (n: number) => `복원 당시 제외된 항목 · ${ko(n)}종류 확인`,
+  },
+  gpu: {
+    title: 'GPU',
+    cpu: '학습 장치를 CPU로 지정해 실행 중입니다.',
+    usable: (n: number, reported: number) =>
+      reported > n
+        ? `학습에 허용한 GPU ${ko(n)}장 · 서버 장비 ${ko(reported)}장`
+        : `학습에 허용한 GPU ${ko(n)}장`,
+    hidden: (reported: number) =>
+      `서버 장비의 GPU ${ko(reported)}장이 이 서버 프로그램에 보이지 않습니다.`,
+    none: '서버가 보고한 GPU가 없습니다.',
+    unchecked: '설정된 GPU를 사용할 수 있는지 확인하지 못했습니다.',
+    stopped: '허용한 장치가 없어 GPU 배정이 중지되었습니다.',
+    resume: '관리자 설정에서 학습에 사용할 GPU를 선택하십시오.',
+    limit: (n: number) => `설정상 동시 학습 상한 ${ko(n)}건`,
+    problem: '설정된 GPU를 쓸 수 없어 학습을 시작할 수 없습니다.',
+    paused: '현재 설정으로는 GPU 학습이 대기합니다.',
+    checkSelection: '서버 설정과 학습에 사용할 GPU 선택을 확인하십시오.',
+    failed: 'GPU 상태를 읽지 못했습니다.',
+  },
+  alerts: {
+    title: '알림',
+    openSettings: '라인 연동 열기',
+    verifyDelivery: '복원 후 웹훅 수신 확인',
+    restoreUnknown:
+      '복원 기록에서 웹훅 설정의 제외 여부를 확인할 수 없습니다. 라인 연동에서 수신 주소와 서명 암호를 확인하고 ‘시험 전송’으로 수신 여부를 확인하십시오.',
+    restored:
+      '복원 당시 웹훅 설정이 제외되었습니다. 라인 연동에서 수신 주소와 서명 암호를 확인하고 ‘시험 전송’으로 수신 여부를 확인하십시오.',
+    none: (projects: number) =>
+      projects
+        ? `확인한 프로젝트 ${ko(projects)}개에 조치할 알림이 없습니다.`
+        : '알림 상태를 확인한 프로젝트가 없습니다.',
+    failed: (n: number) => `전송하지 못한 운영 알림 ${ko(n)}건`,
+    retrying: (n: number) => `재전송 대기 중인 운영 알림 ${ko(n)}건`,
+    held: (n: number) => `웹훅 전송을 보류한 운영 알림 ${ko(n)}건`,
+    suspended: (n: number) => `운영 모델의 자동 불합격이 중지된 프로젝트 ${ko(n)}개`,
+    blockedMail: (n: number) => `메일 중계 서버 설정 확인이 필요한 프로젝트 ${ko(n)}개`,
+    stopped: (n: number) => `멈춘 검사 입력 ${ko(n)}곳`,
+    projects: (n: number) => `확인이 필요한 프로젝트 ${ko(n)}개`,
+    open: (name: string) => `${name} 운영 현황`,
+    checkProjects: '프로젝트의 운영 상태를 확인하십시오.',
+    incomplete: '일부 프로젝트를 확인하지 못했습니다. 한 번에 최대 200개까지 확인합니다.',
+    checked: (count: number) => `확인한 프로젝트 ${ko(count)}개`,
+    unavailable: (count: number) => `조회하지 못한 프로젝트 ${ko(count)}개`,
+    next: '다음 프로젝트 확인',
+    reading: '다음 프로젝트를 확인하는 중입니다.',
+    more: '아직 확인하지 않은 프로젝트가 있습니다. 한 번에 최대 200개까지 확인합니다.',
+    retry: '다음 프로젝트의 알림을 읽지 못했습니다.',
+    changed: '프로젝트 목록이 바뀌었습니다.',
+    noTotal: '프로젝트가 빠지거나 중복될 수 있어 합계를 표시하지 않습니다.',
+    folders: (n: number) => `프로젝트 폴더 ${ko(n)}개의 정보를 읽지 못했습니다.`,
+    checkFolder: '서버에서 프로젝트 파일과 폴더의 읽기 권한을 확인하십시오.',
+    restart: '처음부터 다시 확인',
+    missing: '운영 현황에서 상태를 확인하십시오.',
+    storage: {
+      backup_failed: '예약 백업 실패',
+      backup_overdue: '예정된 시간 안에 백업이 끝나지 않음',
+      low_disk_space: '데이터 디스크 여유 공간 부족',
+      designation_removed: '운영 모델 지정 해제',
+    } as Record<string, string>,
+  },
+  pretrained: {
+    title: '사전 학습 파일',
+    value: (approved: number, total: number) => `승인 ${ko(approved)} / ${ko(total)}`,
+    missing:
+      '불량 위치 검출과 영역 분할 모델을 운영에 지정하려면 학습을 시작할 때 쓴 파일이 승인되어 있어야 합니다.',
+    ready: '불량 위치 검출과 영역 분할에 쓸 파일이 모두 승인되었습니다.',
+    disabled:
+      '서버에서 사전 학습을 꺼 두어 불량 위치 검출과 영역 분할 학습에 승인된 파일을 쓰지 않습니다.',
+  },
+};
+
+export const pretrained = {
+  nav: '사전 학습 파일',
+  title: '사전 학습 파일',
+  lead: '불량 위치 검출과 영역 분할은 승인된 사전 학습 파일에서 학습을 시작해야 운영 검사에 쓸 수 있습니다. 제품에는 이 파일이 들어 있지 않으며 서버가 자동으로 받지 않습니다. 사용 조건을 검토한 파일을 올리고 검토 내용을 기록하십시오.',
+  rule: '서버는 받은 파일의 전체 SHA-256을 다시 계산해 승인 대상 파일과 같을 때만 설치합니다. 해시가 다르면 설치를 거절하고 임시 파일을 지웠는지 알려 드립니다.',
+  disabled:
+    '승인한 파일도 학습에 쓰지 않도록 설정되어 있습니다. 서버 실행 설정에서 사전 학습을 켠 뒤 승인된 파일로 다시 학습하십시오.',
+  loading: '사전 학습 파일 상태를 읽는 중입니다.',
+  failed: '사전 학습 파일 상태를 읽지 못했습니다.',
+  uploadUnknown: '파일을 얼마나 받았는지 확인하지 못했습니다.',
+  pausedBeforeStart: '전송을 멈췄습니다. 서버에 남은 부분이 없습니다.',
+  discarding: '버리는 중…',
+  discardUnknown: '받은 부분을 버렸는지 확인하지 못했습니다.',
+  discardFailed:
+    '받은 파일을 지우지 못했습니다. 설치 관리자에게 임시 폴더의 쓰기 권한과 저장 장치 상태 확인을 요청하십시오.',
+  cleanupFailed:
+    '받은 파일은 지웠지만 임시 폴더를 정리하지 못했습니다. 설치 관리자에게 임시 폴더 확인을 요청하십시오.',
+  rejectedUpload:
+    '해시 불일치로 승인할 수 없습니다. 받은 부분을 버린 뒤 원본 파일을 다시 올리십시오.',
+  approvalChanged: '먼저 저장된 승인 기록이 있어 이번 요청을 반영하지 않았습니다.',
+  approvalBusy: '같은 파일의 다른 승인 요청과 겹쳐 이번 요청을 반영하지 않았습니다.',
+  reviewAgain: '처리가 끝난 뒤 파일 상태를 다시 읽고 기록을 대조하십시오.',
+  approvalUnknown: '이번 요청의 승인 결과를 확인하지 못했습니다.',
+  receiptChanged: '승인 응답과 현재 파일 상태가 다릅니다.',
+  current: (state: string) => `현재 상태 · ${state}.`,
+  compareReceipt: '승인 시각과 승인자, 근거를 대조하십시오.',
+  reviewInstalled: '설치한 파일의 해시가 일치합니다. 검토한 근거를 대조한 뒤 승인하십시오.',
+  reviewPending: '서버에 남은 파일의 이름과 받은 양을 확인하십시오.',
+  noPending: '서버에 남은 전송이 없습니다.',
+  reread: '파일 상태 다시 읽기',
+  dismiss: '안내 닫기',
+  purpose: (task: string) => (task === 'detection' ? '불량 위치 검출용' : '불량 영역 분할용'),
+  state: {
+    approved: '승인됨',
+    unapproved: '승인 대기',
+    invalid: '해시 불일치',
+    missing: '설치되지 않음',
+  } as Record<FileState, string>,
+  stateNote: {
+    approved:
+      '사전 학습 파일의 해시와 승인 기록을 확인했습니다. 운영 검사 전에는 모델의 평가 결과와 지정 상태를 확인하십시오.',
+    unapproved: '설치된 파일의 해시가 일치합니다. 사용 조건을 검토한 뒤 승인 근거를 기록하십시오.',
+    invalid:
+      '설치 폴더의 파일이 승인 대상 파일과 다릅니다. 게시자의 원본 파일을 올려 바꾸십시오. 이 상태에서는 처음부터 학습합니다.',
+    missing: '파일이 없어 이 검사 유형은 처음부터 학습하며, 그 모델은 운영 검사에 쓸 수 없습니다.',
+  } as Record<FileState, string>,
+  fields: {
+    file: '파일 이름',
+    sha: '승인 대상 SHA-256',
+    publisher: '게시자 표기',
+    size: '설치된 파일 크기',
+    approved: '승인',
+    note: '승인 근거',
+  },
+  approvedLine: (when: string | null, who: string | null, via: string | null) =>
+    [when ?? '시각 기록 없음', who ?? '승인자 기록 없음', via ?? '등록 방법 기록 없음'].join(' · '),
+  via: {
+    upload: '화면에서 올림',
+    server_path: '서버 폴더의 파일 확인',
+    command: '설치 명령으로 등록',
+  } as Record<string, string>,
+  uploadTitle: '파일 올리기',
+  replaceTitle: '다른 파일로 바꾸기',
+  uploadHint:
+    '게시자에게서 받은 원본 파일을 고르십시오. 8 MiB씩 나누어 보내며, 멈추거나 연결이 끊기면 같은 파일을 다시 골라 받은 곳부터 이어 올립니다.',
+  choose: '파일 선택',
+  chooseAria: (purpose: string) => `${purpose} 사전 학습 파일 선택`,
+  nameWarning: (expected: string) =>
+    `고른 파일의 이름이 승인 대상 파일 이름(${expected})과 다릅니다. 올릴 수는 있지만, 내용이 승인 대상과 다르면 설치하지 않습니다.`,
+  bytes: (value: number) => `${num(value)}바이트`,
+  progress: (received: string, total: string, pct: number) =>
+    `${num(received)} / ${total} 받음 (${pct}%)`,
+  sending: '보내는 중',
+  pause: '멈춤',
+  resume: '이어 올리기',
+  paused: '멈췄습니다. 받은 부분은 서버에 남아 있습니다.',
+  pending: (name: string, received: string, total: string) =>
+    `이전에 올리다 멈춘 파일이 있습니다: ${name} · ${num(received)} / ${total}. 같은 파일을 고르면 이어서 올립니다.`,
+  selected: (file: string) => `고른 파일 · ${file}`,
+  discard: '받은 부분 버리기',
+  discardReceived: '받은 파일 버리기',
+  notStarted: '전송을 시작하기 전에 멈췄습니다. 이어 올리기를 누르면 처음부터 보냅니다.',
+  received: '파일을 모두 받았습니다. 승인 근거를 기록하면 서버가 전체 해시를 확인하고 설치합니다.',
+  noteLabel: '라이선스와 승인 근거',
+  noteHint:
+    '게시자의 라이선스 표기, 검토한 사람과 날짜, 사용 범위를 적으십시오. 앞뒤 공백을 뺀 1~1,000자가 승인 기록에 남습니다.',
+  notePlaceholder:
+    '예: 게시자의 Apache-2.0 표기 확인(2026-12-12, 품질팀). 사내 검사 모델 학습에만 사용.',
+  noteMissing: '라이선스와 승인 근거를 입력하십시오.',
+  noteUnreadable: '승인 근거에 읽을 수 있는 문자를 입력하십시오.',
+  approve: '해시 확인 후 승인',
+  approving: '전체 해시를 확인하는 중…',
+  done: (purpose: string, installed: boolean) =>
+    (installed
+      ? `${purpose} 파일의 전체 SHA-256이 일치해 설치하고 승인 기록을 남겼습니다.`
+      : `서버에 복사한 ${purpose} 파일의 전체 SHA-256을 확인하고 승인 기록을 남겼습니다.`) +
+    ' 이 파일 없이 처음부터 학습한 모델은 다시 학습해야 운영 검사에 쓸 수 있습니다.',
+  serverTitle: '서버에 직접 복사한 파일 승인',
+  serverBody: (dir: string, file: string) =>
+    `파일이 매우 크거나 브라우저로 올리기 어려우면, 서버의 설치 폴더 ${dir}에 ${file} 이름으로 복사한 뒤 아래에서 승인하십시오. 서버가 전체 SHA-256을 계산해 확인합니다.`,
+  serverApprove: '서버 파일 확인 후 승인',
+  unapprovedTitle: '승인 기록',
+};
+
+/** 새 검사·결과 화면에서 사전 학습 파일이 없을 때의 안내와 관리 화면으로 가는 길 */
+export const pretrainedPath = {
+  title: '승인된 사전 학습 파일이 없습니다',
+  disabledTitle: '이 서버는 사전 학습 파일을 쓰지 않도록 설정되어 있습니다',
+  disabled: '승인한 파일이 있어도 이 설정으로 학습한 모델은 운영 검사에 쓸 수 없습니다.',
+  disabledAction:
+    '설치 관리자에게 서버 실행 설정에서 사전 학습을 켜도록 요청하십시오. 사진 정리와 라벨링은 지금 시작할 수 있습니다.',
+  disabledActionAdmin:
+    '학습 전에 서버 실행 설정에서 사전 학습을 켜십시오. 사진 정리와 라벨링은 지금 시작할 수 있습니다.',
+  create: (task: 'detection' | 'segmentation') =>
+    `${task === 'detection' ? '불량 위치 검출' : '불량 영역 분할'}에 필요한 파일 없이 학습한 모델은 운영 검사에 쓸 수 없습니다.`,
+  admin:
+    '사진 정리와 라벨링은 지금 시작할 수 있습니다. 학습 전에 관리 → 사전 학습 파일에서 파일을 등록하십시오.',
+  member:
+    '관리자에게 사전 학습 파일 등록을 요청하십시오. 사진 정리와 라벨링은 지금 시작할 수 있습니다.',
+  adminAfter: '관리 → 사전 학습 파일에서 승인한 파일을 등록한 뒤 다시 학습하십시오.',
+  /** messages.weak의 inspectionNeedsPretrained를 관리자에게 보일 때: 요청할 사람이 아니라 갈 곳을 말한다 */
+  needsAdmin:
+    '승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 사용할 수 없습니다. 관리 → 사전 학습 파일에서 승인한 파일을 등록한 뒤 다시 학습하십시오.',
+  link: '사전 학습 파일 등록',
+  /** 서버 실행 설정이 사전 학습을 끈 경우: 파일 등록으로는 풀리지 않는다 */
+  serverAfter:
+    '승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 사용할 수 없습니다. 설치 관리자에게 서버 실행 설정에서 사전 학습을 켜도록 요청한 뒤 다시 학습하십시오.',
+  serverAdmin:
+    '승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 사용할 수 없습니다. 서버 실행 설정에서 사전 학습을 켠 뒤 승인된 파일로 다시 학습하십시오.',
+};
+
+export const backups = {
+  title: '백업',
+  lead: '서버에서 실행한 수동·예약·업그레이드 전 백업을 최근 20건까지 표시합니다. 복원 시점과 백업 성공 시점은 별도입니다.',
+  single:
+    '로그인 없는 단일 사용자 설치에는 서버 백업 예약과 기록이 없습니다. 서버를 중지한 뒤 프로젝트 폴더와 별도로 보관한 원본 사진을 함께 백업하십시오. 자세한 방법은 관리자 안내를 확인하십시오.',
+  timeZone: (zone: string) => `표시 시각은 브라우저 시간대(${zone})를 따릅니다.`,
+  archive: '백업 파일 이름',
+  loading: '백업 기록을 읽는 중입니다.',
+  failed: '백업 기록을 읽지 못했습니다.',
+  lastSuccess: '마지막 성공',
+  schedule: '예약',
+  scheduleState: (state: 'active' | 'inactive' | 'unknown', next: string | null) =>
+    state === 'active'
+      ? next
+        ? `켜짐 · 다음 ${next}`
+        : '켜짐 · 다음 시각 확인 불가'
+      : state === 'inactive'
+        ? '꺼짐'
+        : '상태 확인 불가',
+  scheduledFailure: '예약 실패',
+  none: '기록 없음',
+  unknownTime: '확인 불가',
+  off: '예약이 꺼져 있습니다. 시범 운영에는 예약 백업이 필요합니다. 관리자 안내의 백업 절에 따라 예약을 켜십시오.',
+  issue: {
+    backup_failed: '마지막 예약 백업이 실패했습니다. 서버의 백업 로그를 확인하십시오.',
+    backup_overdue: '예정된 시간 안에 백업이 끝나지 않았습니다. 예약과 서버 상태를 확인하십시오.',
+  } as Record<string, string>,
+  empty: '아직 백업 기록이 없습니다. 첫 백업 후 이곳에서 성공 시각과 사진·판정 수를 확인하십시오.',
+  historyTitle: '최근 백업',
+  originals: '사진 원본 확인',
+  historyIncomplete:
+    '백업 기록 일부를 읽지 못했습니다. 서버에서 백업 로그와 완료한 파일을 확인하십시오.',
+  started: '시작',
+  interrupted:
+    '완료 미확인은 시작 기록만 있는 백업입니다. 서버에서 진행 여부와 로그를 확인하십시오. 중단됐으면 새 파일 이름으로 다시 백업하십시오.',
+  nextStep: '서버에서 실패 사유를 해결하고 새 파일 이름으로 다시 백업하십시오.',
+  unknownSchedule:
+    '예약 상태를 확인하지 못했습니다. 서버에서 예약 실행 상태와 다음 시각을 확인하십시오.',
+  restoreTitle: '마지막 복원',
+  archiveDigest: '복원에 사용한 파일의 SHA-256',
+  checkDigest:
+    '서버에 보관한 백업 파일의 SHA-256을 아래 값과 대조하십시오. 파일 이름과 경로는 복원 기록에 남기지 않습니다.',
+  unknownDigest: '백업 파일 해시 미확인',
+  snapshot: (when: string | null) => `백업 기준 시각 ${when ?? '확인 불가'}`,
+  latestDecision: (when: string) => `마지막 판정 시각 ${when}`,
+  decisionScope: '판정 번호별 첫 판정 기준 · 시험 검사 포함 · 판정 수정 시각 제외',
+  decisionsVerified: '결정 기록 파일 해시 일치',
+  decisionsUnknown: '결정 기록 파일 해시 미확인',
+  noDecisions: '복원한 판정 없음',
+  undated: (n: number | null | undefined) =>
+    n == null ? '판정 시각 미확인' : `판정 시각 미확인 ${ko(n)}건`,
+  clockMismatch:
+    '판정·백업·복원 시각의 순서가 맞지 않습니다. 백업과 복원에 사용한 서버의 시계를 확인하십시오.',
+  comparePeriod:
+    '백업 기준 시각부터 복원 완료까지 접수한 사진과 판정 변경이 빠졌을 수 있습니다. 프로젝트별로 현장 기록과 대조하십시오.',
+  compareAll:
+    '백업에 포함된 기간을 확정할 수 없습니다. 프로젝트별로 현장 기록 전체와 대조하십시오.',
+  compareRecords: '프로젝트별 결정 기록 보기',
+  shipmentHold: '확인을 마칠 때까지 해당 부품의 출하를 보류하십시오.',
+  verified: '모델 수량과 해시 일치',
+  noModels: '복원할 모델 파일 없음',
+  photosVerified: '사진 목록과 파일 해시 일치',
+  photosUnknown:
+    '이 복원 기록으로는 사진 목록과 파일 해시가 일치하는지 확인할 수 없습니다. 검사 전에 사진을 원본과 대조하십시오.',
+  modelFiles: (n: number) => `모델 파일 ${ko(n)}개 (경로 변경 전, 설정 파일 포함)`,
+  legacy: '비교 기준이 없는 이전 형식의 백업입니다. 복원한 수량과 모델을 원본과 대조하십시오.',
+  restoreFailed: '복원 결과를 읽지 못했습니다. 서버의 복원 로그를 확인하고 원본과 대조하십시오.',
+  restoreCounts: (projects: number, photos: number, models: number, decisions: number) =>
+    `복원 당시 프로젝트 ${ko(projects)}개 · 사진 ${ko(photos)}장 · 모델 ${ko(models)}개 · 판정 ${ko(decisions)}건`,
+  resetTitle: '복원 당시 제외된 항목',
+  resetUnknown:
+    '이 복원 기록에서는 제외 항목을 확인할 수 없습니다. 서버의 복원 출력과 연결 설정을 대조하십시오.',
+  resetLead: '아래는 복원 시점의 기록입니다. 운영 전에 각 연결을 확인하십시오.',
+  resetItems: {
+    assistant: '도우미 설정에서 도우미 키를 다시 저장하고 연결을 시험하십시오.',
+    service: '서비스 설정에서 메일과 사내 계정 로그인 등에 쓰는 비밀 파일과 폴더를 확인하십시오.',
+    tls: 'TLS 개인 키 등 제외된 개인 키를 서비스 설정에 맞게 준비하십시오.',
+    webhook:
+      '판정 통보 주소를 다시 저장하고 새 서명 암호를 수신 시스템에 등록한 뒤 ‘시험 전송’을 눌러 시험 통보가 수신 서버에 도착했는지 확인하십시오.',
+  },
+  afterRestore: '대조를 마친 뒤 외부 폴더와 운영 모델을 확인하고 실시간 검사를 다시 시작하십시오.',
+  restoredEmpty: '이 설치에서 복원 후 실행한 백업 기록이 없습니다. 새 백업을 만드십시오.',
+  noDetails: '최근 백업의 상세 기록이 없습니다.',
+  cols: ['기록 시각', '종류', '결과', '크기', '프로젝트', '사진', '모델', '판정', '소요 시간'],
+  kind: { manual: '수동', scheduled: '예약', upgrade: '업그레이드 전' } as Record<Kind, string>,
+  result: { succeeded: '성공', failed: '실패', unconfirmed: '완료 미확인' },
+  count: (n: number | null | undefined, unit: string) => (n == null ? '—' : `${ko(n)}${unit}`),
+  seconds: (s: number | null | undefined) => {
+    if (s == null) return '—';
+    if (s < 1) return '1초 미만';
+    const t = Math.round(s);
+    return t >= 60 ? `${Math.floor(t / 60)}분 ${t % 60}초` : `${t}초`;
+  },
+};
+
+/** GPU 화면: 학습 장치가 GPU가 아닐 때 한 번만 말하고, 쓸 수 없는 설정은 감춘다. */
+export const gpuSetup = {
+  cpuMode:
+    '이 서버는 학습 장치를 CPU로 지정해 실행 중입니다. 아래 GPU는 서버 장비의 현황이며 학습에 쓰지 않습니다.',
+  noUsable: 'GPU 선택과 동시 학습 수 설정은 적용되지 않습니다.',
+  pinned: (n: number) =>
+    `서버에서 CUDA 번호 ${n}을 지정했습니다. 이 번호로 지정한 학습은 해당 장치를 허용해야 시작할 수 있습니다.`,
+  heldNone: '없음',
+  trainingBlocked:
+    '설정을 저장해도 학습 환경에서 장치를 확인할 때까지 GPU 학습을 시작할 수 없습니다.',
+  maxFromUsable: (n: number) => `정하지 않으면 학습에 쓸 수 있는 GPU 수(${n})가 기본값입니다.`,
+  maxCapped: (n: number) => `설정상 동시 학습 상한 ${num(n)}건`,
+  selectedLimit: (count: number, max: number) =>
+    `현재 선택으로 학습에 쓸 수 있는 GPU는 ${num(count)}장입니다. 동시에 최대 ${num(Math.min(count, max))}건까지 학습합니다.`,
+  pretrainedLine: (approved: number, total: number) =>
+    `검출·분할 사전 학습 파일: 승인 ${num(approved)} / ${total}`,
+  pretrainedOpen: '사전 학습 파일 관리',
+};

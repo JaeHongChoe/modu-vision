@@ -699,7 +699,7 @@ class WebSocketTelemetryCallback(TrainingCallback):
             "job_id": self.job_id,
             "epoch": epoch + 1,
             "total_epochs": total_epochs,
-            "train_loss": round(float(train_loss), 5),
+            "train_loss": None if train_loss is None else round(float(train_loss), 5),
             "val_loss": None if val_loss is None else round(float(val_loss), 5),
             "lr": float(lr),
             "metrics": {k: _metric_value(v) for k, v in metrics.items()},

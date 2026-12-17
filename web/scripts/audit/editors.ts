@@ -179,18 +179,18 @@ async function measureColours(browser: Browser) {
 async function measurePrelabel(browser: Browser) {
   const p = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await trainedLocation(p);
-  await p.getByRole('button', { name: '예산 계산', exact: true }).click();
+  await p.getByRole('button', { name: '검증 사진으로 사전 박스 기준 계산', exact: true }).click();
   const start = p.getByRole('button', { name: /^사전 박스 만들기/ }).first();
   await start.waitFor({ timeout: 30_000 });
   await settle(300);
   const y = async () => (await stageOf(p).boundingBox())!.y + (await p.evaluate(() => scrollY));
   metrics['census:det-prelabel-ready@1280'] = { ...(await census(p)), stageY: await y() };
   // 옛 판은 라디오를 고른 뒤 만든다. 새 판은 권장 한 단추.
-  const radio = p.getByRole('radio', { name: /사진당 잘못된 박스 3개/ });
+  const radio = p.getByRole('radio', { name: /잘못된 박스 사진당 평균 3개 이하/ });
   if (await radio.isVisible()) await radio.check();
   await start.click();
   await p
-    .getByText(/만들었습니다/)
+    .getByText(/사진 \d+장을 처리했습니다/)
     .first()
     .waitFor({ timeout: 30_000 });
   await settle(800);
@@ -277,7 +277,7 @@ async function captures(browser: Browser) {
       'seg-editor',
       async (p) => {
         await p.goto(`${BASE}/?fake=fast`);
-        await p.getByRole('radio', { name: /^결함 영역 분할/ }).check({ force: true });
+        await p.getByRole('radio', { name: /^불량 영역 분할/ }).check({ force: true });
         await p.locator('#main').getByRole('button', { name: '시작', exact: true }).click();
         await p.getByRole('button', { name: '폴더 선택' }).click();
         await p.getByRole('application', { name: /마스크 편집 영역/ }).waitFor({ timeout: 15_000 });
@@ -320,14 +320,16 @@ async function captures(browser: Browser) {
       const p = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: scheme });
       try {
         await trainedLocation(p);
-        await p.getByRole('button', { name: '예산 계산', exact: true }).click();
+        await p
+          .getByRole('button', { name: '검증 사진으로 사전 박스 기준 계산', exact: true })
+          .click();
         const start = p.getByRole('button', { name: /^사전 박스 만들기/ }).first();
         await start.waitFor({ timeout: 30_000 });
         await settle(300);
         await shot(p, `det-prelabel-ready-${width}-${scheme}`);
         await start.click();
         await p
-          .getByText(/만들었습니다/)
+          .getByText(/사진 \d+장을 처리했습니다/)
           .first()
           .waitFor({ timeout: 30_000 });
         await settle(800);

@@ -40,6 +40,10 @@ export async function draw(
   const toggle = page.getByRole('button', { name: '보조 도구' });
   if (assisted && (await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
   const stage = page.locator('.det-main .stage');
+  if (!assisted) {
+    await expect(stage).toHaveAttribute('aria-busy', 'false');
+    await expect(page.getByRole('button', { name: '+ 박스 추가', exact: true })).toBeEnabled();
+  }
   await stage.scrollIntoViewIfNeeded();
   if (assisted)
     await expect(page.getByRole('status').filter({ hasText: '첫 제안은' })).toBeVisible();

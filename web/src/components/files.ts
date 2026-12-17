@@ -45,17 +45,26 @@ export function collectDropped(dt: DataTransfer): Promise<File[]> {
 export function pickFiles({
   directory,
   multiple = true,
+  onEmpty,
+  accept = 'image/*',
 }: {
   directory: boolean;
   multiple?: boolean;
+  /** 취소와 달리 실제 선택한 폴더가 비어 있을 때만 알린다. */
+  onEmpty?: () => void;
+  accept?: string;
 }): Promise<File[]> {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
     input.multiple = multiple;
     if (directory) input.webkitdirectory = true;
-    else input.accept = 'image/*';
-    input.addEventListener('change', () => resolve(Array.from(input.files ?? [])));
+    else input.accept = accept;
+    input.addEventListener('change', () => {
+      const files = Array.from(input.files ?? []);
+      if (!files.length) onEmpty?.();
+      resolve(files);
+    });
     input.addEventListener('cancel', () => resolve([]));
     input.click();
   });

@@ -53,6 +53,10 @@ def test_display_names_and_account_refusals(team):
 
     member = TestClient(app, base_url=ORIGIN)
     member_headers = login(member, user['username'])
+    # An administrator's password for someone else is temporary until that person replaces it.
+    assert member.get('/api/session/people').json()['code'] == 'password_change_required'
+    assert member.post('/api/session/password', headers=member_headers,
+                       json={'current_password': PASSWORD, 'new_password': 'harbour lamp seven violet'}).is_success
     assert member.patch(url, json={'display_name': '김검수'}, headers=member_headers).json()['code'] == 'forbidden'
     assert client.patch(url, json={'display_name': ' 김검수 '}, headers=headers).json()['display_name'] == '김검수'
     assert member.get('/api/session/me').json()['display_name'] == '김검수'
@@ -176,7 +180,7 @@ def test_member_can_edit_another_users_project(team):
     app, client = team
     headers = login(client, 'admin')
     project = client.post('/api/v2/projects', headers=headers,
-                          json={'name': 'Shared', 'task': 'classification'}).json()
+                          json={'name': 'Shared', 'task': 'classification', 'teamDefaultRole': 'team'}).json()
     path = '/api/v2/projects/' + project['id']
     member = TestClient(app, base_url=ORIGIN)
     authorize = login(member, 'member')
@@ -185,3 +189,21 @@ def test_member_can_edit_another_users_project(team):
     assert edited.json()['createdBy'] == 'admin'
     response = client.get('/api/v2/projects').json()['items']
     assert [(row['name'], row['createdBy']) for row in response] == [('Renamed', 'admin')]
+
+
+def test_full_account_disk_refuses_login_without_session(team, monkeypatch):
+    import sqlite3
+
+    app, api = team
+
+    def full(*args, **kwargs):
+        error = sqlite3.OperationalError("database or disk is full")
+        error.sqlite_errorcode = sqlite3.SQLITE_FULL
+        raise error
+
+    monkeypatch.setattr(app.state.accounts, "login", full)
+    response = api.post("/api/session/login", headers={"Origin": ORIGIN},
+                        json={"username": "admin", "password": PASSWORD})
+    assert response.status_code == 507
+    assert response.json()["code"] == "disk_nearly_full"
+    assert "set-cookie" not in response.headers

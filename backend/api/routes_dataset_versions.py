@@ -163,7 +163,7 @@ def _snapshot(project: Dict[str, Any], source: Path, name: str, note: str, kind:
         nonlocal total_image_bytes, copied_label_bytes, image_count, label_count
         label = kind_ == "label"
         if label and copied_label_bytes + path.stat().st_size > _MAX_LABEL_COPY_BYTES:
-            raise HTTPException(status_code=413, detail="라벨 파일 용량이 버전 복사 한도(128 MB)를 넘어 버전을 만들지 않았습니다. 라벨 폴더를 정리한 뒤 버전을 다시 만드세요.")
+            raise HTTPException(status_code=413, detail="라벨 파일 용량이 버전 복사 한도(128 MiB)를 넘어 버전을 만들지 않았습니다. 라벨 폴더를 정리한 뒤 버전을 다시 만드세요.")
         backup = f"labels/{origin}/{relative.as_posix()}" if label else None
         sha256, size = _hash_and_optional_copy(path, staging / backup if backup else None)
         rows.append({

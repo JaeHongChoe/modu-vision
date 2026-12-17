@@ -1,38 +1,66 @@
+import { PassSettings } from '../operation/PassSettings';
+import { ProjectLineKeys } from '../admin/LineKeysPanel';
+import { RegionCard } from '../data/RegionCard';
+import { fieldNeeded } from '../../domain/sequentialGate';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   useApi,
   useCapabilities,
   useFieldSettings,
+  useInferenceKeys,
+  useWebhook,
   usePassTargets,
+  useReloadPassCriteria,
   useProject,
   useSaveFieldSettings,
   type Project,
 } from '../../api';
-import type { FieldSettings } from '../../api/types';
+import { ApiError } from '../../api/types';
+import { storageWarning } from '../../api/storageWarning';
 import { evidence as E } from '../../messages.evidence';
 import { AutoPassRelease } from '../result/PassEvidence';
-import { percentText } from '../../domain/passEvidence';
+import {
+  changedSinceEdit,
+  criteriaSnapshot,
+  criteriaValues,
+  rateText,
+  type Draft,
+  type Input,
+} from './criteriaDraft';
 import type { Assignment } from '../../api/generated';
 import {
   CLAIM_MINUTES,
+  expectedClaim,
   type Member,
   type ProjectAccessApi,
   type QueueItem,
   type Snapshot,
 } from '../../api/projectAccess';
+import { operation as O } from '../../messages.operation';
 import { Pill } from '../../components/Tag';
 import { useAccount, usePersonName } from '../TeamSession';
 import { target } from './TodayQueue';
+import { LabelQualityEntry } from './LabelQuality';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
+import { ConfirmDialog } from '../../components/Dialogs';
 import { FormError } from '../../components/FormError';
 import { PageHeading } from '../../components/PageHeading';
-import { LoadingBlock, ErrorBlock } from '../../components/StateMessage';
-import { WarningBox } from '../../components/Warning';
-import { formatDateTime, formatTimeOfDay } from '../../domain/format';
-import { assignable, queue as Q, roles, settings as M, type RoleKey } from '../../messages.access';
+import { LoadingBlock, ErrorBlock, RetryNotice } from '../../components/StateMessage';
+import { lineReview as LR } from '../../messages.review';
+import { formatDateTime, formatTimeOfDay, formatShortId } from '../../domain/format';
+import {
+  assignable,
+  ownership as OWN,
+  permission,
+  queue as Q,
+  roles,
+  settings as M,
+  type RoleKey,
+} from '../../messages.access';
+import type { CriteriaField } from '../../domain/nextStep';
 import { common } from '../../messages';
 import { usePageTitle } from '../../usePageTitle';
 
@@ -57,8 +85,24 @@ export function ProjectSettings() {
   const enabled = team && manage;
   const members = useQuery({ queryKey: ['access', id], queryFn: () => api!.members(id), enabled });
   // 결과 화면의 "자동 합격 기준"에서 왔으면 그 화면으로 돌아가는 길을 둔다.
-  const from = (useLocation().state as { from?: string } | null)?.from;
+  const location = useLocation();
+  const from = (location.state as { from?: string } | null)?.from;
   const backTo = from && from.startsWith(`/p/${id}/`) ? from : null;
+  const ready = manage && (location.hash === '#pass-targets' || !!members.data);
+  useEffect(() => {
+    if (
+      !ready ||
+      !['#pass-targets', '#project-access', '#project-members', '#second-check'].includes(
+        location.hash,
+      )
+    )
+      return;
+    const card = document.getElementById(location.hash.slice(1));
+    const fold = card?.closest('details');
+    if (fold) fold.open = true;
+    card?.focus({ preventScroll: true });
+    card?.scrollIntoView({ block: 'start' });
+  }, [ready, location.hash, location.key]);
 
   const head = (
     <div className="page-head">
@@ -67,7 +111,7 @@ export function ProjectSettings() {
       </Link>
       <p className="eyebrow">{project.data?.name}</p>
       <PageHeading>{M.title}</PageHeading>
-      <p className="lead">{M.lead}</p>
+      {manage && <p className="lead">{team ? M.teamLead : M.singleLead}</p>}
     </div>
   );
   if (project.isPending) return <LoadingBlock />;
@@ -81,6 +125,9 @@ export function ProjectSettings() {
           <h2 className="h3">{M.refused.title}</h2>
           <p>{M.refused.body(roles[(access?.role ?? 'none') as RoleKey].name)}</p>
           <div className="acts">
+            <Button disabled={project.isFetching} onClick={() => void project.refetch()}>
+              {M.refused.refresh}
+            </Button>
             <Link className="btn" to="/">
               {M.refused.back}
             </Link>
@@ -91,11 +138,53 @@ export function ProjectSettings() {
   return (
     <section className="screen page-md">
       {head}
-      {/* 서버가 목표 미검률·표본 비율을 읽는 네 작업 (검출·분할도 같은 기준 카드) */}
+      {/* 종류 분류의 설정 바로가기는 저장한 기준부터 보여 준다. */}
       {project.data &&
-        (['goodbad', 'anomaly', 'location', 'segmentation'] as const).some(
+        !(project.data.task === 'kinds' && location.hash === '#pass-targets') &&
+        (['goodbad', 'kinds', 'anomaly', 'location', 'segmentation'] as const).some(
           (t) => t === project.data?.task,
-        ) && <PassTargets project={project.data} backTo={backTo} />}
+        ) && (
+          <PassSettings key={id} project={project.data} open={location.hash === '#pass-targets'}>
+            <PassTargets project={project.data} backTo={backTo} />
+          </PassSettings>
+        )}
+      {project.data &&
+        location.hash === '#pass-targets' &&
+        ['kinds', 'reading', 'enhancement'].includes(project.data.task) && (
+          <Card
+            pad
+            className="stack"
+            id="pass-targets"
+            tabIndex={-1}
+            role="region"
+            aria-labelledby="pass-targets-title"
+          >
+            <p className="eyebrow">{project.data.name}</p>
+            <h2 id="pass-targets-title" className="h3">
+              {E.settings.title}
+            </h2>
+            {project.data.task === 'kinds' && project.data.missRateTarget !== undefined && (
+              <>
+                <p>
+                  {E.settings.fieldName.miss} · {rateText(project.data.missRateTarget)}
+                </p>
+              </>
+            )}
+            {project.data.task === 'kinds' && project.data.targetReviewShare !== undefined && (
+              <p className="small">
+                {E.settings.reviewShare(rateText(project.data.targetReviewShare))}
+              </p>
+            )}
+            <StoredSampling key={id} id={id} kinds={project.data.task === 'kinds'} />
+            {project.data.task === 'kinds' && (
+              <Link className="link" to={location.pathname}>
+                {E.settings.editTargets}
+              </Link>
+            )}
+          </Card>
+        )}
+      <LabelQualityEntry projectId={id} />
+      <RegionCard projectId={id} />
       {enabled &&
         api &&
         (members.error ? (
@@ -104,14 +193,97 @@ export function ProjectSettings() {
           <LoadingBlock />
         ) : (
           <>
-            <AccessCard id={id} api={api} snapshot={members.data} />
-            <PeopleCard id={id} api={api} snapshot={members.data} />
-            <Claims id={id} api={api} />
-            <SecondCheck id={id} api={api} />
+            <AccessCard
+              key={'access-' + id}
+              id={id}
+              projectName={project.data.name}
+              api={api}
+              snapshot={members.data}
+              canSetDefault={!!access?.canSetTeamDefault}
+            />
+            <PeopleCard
+              key={'people-' + id}
+              projectName={project.data.name}
+              id={id}
+              api={api}
+              snapshot={members.data}
+              admin={access?.role === 'admin'}
+            />
+            {access?.role === 'admin' && api.transferOwnership && (
+              <OwnershipCard
+                key={'owner-' + id}
+                projectName={project.data.name}
+                id={id}
+                snapshot={members.data}
+                transfer={api.transferOwnership}
+              />
+            )}
+            <Claims key={'claims-' + id} id={id} api={api} />
+            <SecondCheck key={id} id={id} projectName={project.data.name} api={api} />
             <Connections id={id} api={api} admin={access?.role === 'admin'} />
+            {access?.role !== 'admin' && (
+              <details className="adv line-settings">
+                <summary>
+                  {M.connections.keys} <span className="muted small">{M.connections.setup}</span>
+                </summary>
+                <div className="body">
+                  <ProjectLineKeys key={id} projectId={id} projectName={project.data.name} />
+                </div>
+              </details>
+            )}
           </>
         ))}
     </section>
+  );
+}
+
+/** 도우미의 설정 바로가기는 직접 편집하지 않는 검사 유형에도 저장된 비율과 기한을 표시한다. */
+function StoredSampling({ id, kinds }: { id: string; kinds: boolean }) {
+  const api = useApi();
+  const current = useFieldSettings(id);
+  const s = E.settings;
+  const again = () => void current.refetch();
+  if (!api.getFieldSettings) return <p role="alert">{s.storedUnavailable}</p>;
+  if (current.isError)
+    return (
+      <RetryNotice
+        message={
+          storageWarning(current.error)
+            ? s.readSpace
+            : s.storedUnavailable + ' ' + current.error.message
+        }
+        onRetry={again}
+      />
+    );
+  if (current.isPending) return <LoadingBlock />;
+  const { fieldAuditPercent, fieldPendingHours, goodOnlyStartingMode } = current.data ?? {};
+  if (
+    !Number.isInteger(fieldAuditPercent) ||
+    fieldAuditPercent < 1 ||
+    fieldAuditPercent > 100 ||
+    fieldPendingHours === undefined ||
+    !Number.isInteger(fieldPendingHours) ||
+    fieldPendingHours < 1 ||
+    fieldPendingHours > 168 ||
+    !Object.hasOwn(s.mode, goodOnlyStartingMode)
+  )
+    return <RetryNotice message={s.storedUnavailable} onRetry={again} />;
+  return (
+    <div className="stack-sm">
+      <h3>{s.storedSamplingTitle}</h3>
+      <p className="small muted">{kinds ? s.savedSampling : s.storedSampling}</p>
+      <p>
+        {s.fieldName.audit} · {fieldAuditPercent}%
+      </p>
+      <p>
+        {s.fieldName.hours} · {fieldPendingHours}
+        {s.hoursUnit}
+      </p>
+      <p>
+        {s.modeLabel} · {s.mode[goodOnlyStartingMode].label}
+      </p>
+      <p className="small muted">{s.modelSampling}</p>
+    </div>
   );
 }
 
@@ -120,143 +292,426 @@ export function ProjectSettings() {
  * 결과 화면의 "목표 미검률 바꾸기"가 #pass-targets로 이곳을 연다.
  */
 function PassTargets({ project, backTo }: { project: Project; backTo: string | null }) {
-  const save = usePassTargets(project.id);
+  const current = useFieldSettings(project.id);
+  const saveField = useSaveFieldSettings(project.id);
+  const api = useApi();
+  const second = useQuery({
+    queryKey: ['access', project.id, 'second-check'],
+    queryFn: () => api.projectAccess!.checkSettings!(project.id),
+    enabled: Boolean(api.projectAccess?.checkSettings),
+  });
   const missId = useId();
   const shareId = useId();
-  const target = project.missRateTarget ?? 0.05;
-  const shareNow = project.targetReviewShare ?? 0.1;
-  const [miss, setMiss] = useState(() => trimPercent(target));
-  const [share, setShare] = useState(() => trimPercent(shareNow));
-  const [done, setDone] = useState('');
-  const missValue = Number(miss);
-  const missValid =
-    miss !== '' && Number.isFinite(missValue) && missValue >= 0.1 && missValue <= 50;
-  const shareValue = Number(share);
-  const shareValid =
-    share !== '' && Number.isFinite(shareValue) && shareValue >= 0 && shareValue <= 100;
-  const anomaly = project.task === 'anomaly';
-  useEffect(() => {
-    if (window.location.hash === '#pass-targets')
-      document.getElementById('pass-targets')?.scrollIntoView({ block: 'start' });
-  }, []);
+  const percentId = useId();
+  const hoursId = useId();
+  const modeName = useId();
+  const latest = criteriaSnapshot(project, current.data, second.data?.secondCheckPercent);
+  const [draft, setDraft] = useState<Draft>();
+  const initial = draft
+    ? {
+        ...draft.initial,
+        field: draft.initial.field ?? latest.field,
+        second: draft.initial.second ?? latest.second,
+      }
+    : latest;
+  const field = initial.field;
+  const target = latest.target;
+  const anomaly = latest.anomaly;
+  const saveTargets = usePassTargets(project.id, initial.revision);
+  type Saved = { values: Draft['initial']; message: string; fieldOnly?: boolean };
+  const [previousTarget, setPreviousTarget] = useState<Saved>();
+  const [saveResult, setSaveResult] = useState<Saved>();
+  const comparison = saveResult?.fieldOnly
+    ? { ...latest, field: saveResult.values.field }
+    : saveResult?.values;
+  const done =
+    saveResult && comparison && !changedSinceEdit(comparison, latest) ? saveResult.message : '';
+  const [partial, setPartial] = useState('');
+  const reload = useReloadPassCriteria(project.id);
+  const refreshing = reload.isPending;
+  const pending = saveTargets.isPending || saveField.isPending || refreshing;
+  const error = saveTargets.error ?? saveField.error;
+  const conflict =
+    error instanceof ApiError &&
+    [
+      'policy_changed',
+      'field_settings_changed',
+      'revision_required',
+      'policy_version_missing',
+    ].includes(error.code);
+  const stale = changedSinceEdit(initial, latest) || conflict;
+  const readError = current.error ?? second.error;
+  const space = storageWarning(current.error) ?? storageWarning(second.error);
+  const reading =
+    (!!api.getFieldSettings && current.isPending) ||
+    (!!api.projectAccess?.checkSettings && second.isPending);
+  const secondPercent = initial.second ?? 0;
+  const passed = project.passesBeforeTightening ?? [];
+  const input = draft?.input ?? {};
+  const {
+    miss,
+    share,
+    percent,
+    hours,
+    chosen,
+    missValue,
+    missRange,
+    missValid,
+    shareValue,
+    shareRange,
+    shareValid,
+    auditValue,
+    auditValid,
+    hoursValue,
+    hasHours,
+    hoursValid,
+    missRate,
+    shareRate,
+    changed,
+    valid,
+  } = criteriaValues(initial, input);
+  const blocked =
+    pending ||
+    stale ||
+    reading ||
+    !!readError ||
+    latest.revision === null ||
+    changed.length === 0 ||
+    !valid;
+
+  const clear = () => {
+    setSaveResult(undefined);
+    setPartial('');
+    saveTargets.reset();
+    saveField.reset();
+  };
+  const edit = (update: Input) => {
+    if (pending || stale) return;
+    setDraft({ initial, input: { ...input, ...update } });
+    clear();
+  };
+  const retryRead = () => {
+    if (current.error) void current.refetch();
+    if (second.error) void second.refetch();
+  };
+  const refresh = () => {
+    reload.mutate(undefined, {
+      onSuccess: () => {
+        setDraft(undefined);
+        setPreviousTarget(undefined);
+        clear();
+      },
+    });
+  };
+
+  const submit = async () => {
+    if (blocked) return;
+    clear();
+    const has = (k: CriteriaField) => changed.includes(k);
+    const names = changed.map((k) => E.settings.fieldName[k]).join(', ');
+    const targets = has('miss') || has('share');
+    const fieldSettings =
+      field && (has('audit') || has('hours') || has('mode'))
+        ? {
+            expected: field,
+            fieldAuditPercent: auditValue,
+            goodOnlyStartingMode: chosen,
+            ...(hasHours ? { fieldPendingHours: hoursValue } : {}),
+          }
+        : undefined;
+    let values = initial;
+    try {
+      if (targets) {
+        // 목표와 표본을 함께 편집했다면 한 요청에서 처음 본 두 값과 대조하고 함께 저장한다.
+        const saved = await saveTargets.mutateAsync({
+          ...(has('miss') ? { missRateTarget: missRate } : {}),
+          ...(has('share') ? { targetReviewShare: shareRate } : {}),
+          expectedRevision: initial.revision ?? undefined,
+          fieldSettings,
+        });
+        values = criteriaSnapshot(saved, fieldSettings ?? field, initial.second);
+        if (values.target !== missRate || values.share !== shareRate) {
+          setPartial(E.settings.checkSaved(names));
+          return;
+        }
+        setPreviousTarget({ values, message: E.settings.savedTargets(has('miss'), has('share')) });
+      } else if (fieldSettings) {
+        // 표본만 바꾸는 요청에는 목표를 싣지 않는다.
+        const stored = await saveField.mutateAsync(fieldSettings);
+        values = { ...values, field: stored };
+      }
+      setDraft(undefined);
+      setSaveResult({ values, fieldOnly: !targets, message: E.settings.saved(names) });
+    } catch {
+      const prior =
+        !targets && previousTarget && !changedSinceEdit(previousTarget.values, latest)
+          ? previousTarget.message
+          : '';
+      setPartial([prior, E.settings.checkSaved(names)].filter(Boolean).join(' '));
+    }
+  };
   return (
     <Card
       pad
       className="stack"
       id="pass-targets"
+      tabIndex={-1}
       role="region"
       aria-labelledby="pass-targets-title"
     >
       <div className="card-head">
-        <h2 id="pass-targets-title" className="h3">
-          {E.settings.title}
-        </h2>
-        <span className="pill">{E.settings.current(percentText(target))}</span>
+        <div>
+          <p className="eyebrow">{project.name}</p>
+          <h2 id="pass-targets-title" className="h3">
+            {E.settings.title}
+          </h2>
+        </div>
+        <span className="pill">{E.settings.current(rateText(target))}</span>
       </div>
       <p className="small muted">{E.settings.lead}</p>
+      {project.task === 'goodbad' && project.targetReviewShare !== undefined && (
+        <p className="small">{E.settings.reviewShare(rateText(project.targetReviewShare))}</p>
+      )}
+      {reading && (
+        <p role="status" className="small muted">
+          {E.settings.reading}
+        </p>
+      )}
+      {readError &&
+        (current.isError && !space ? (
+          <div className="row warn" role="alert">
+            <span>{E.settings.failedField}</span>
+            <Button size="sm" disabled={current.isFetching} onClick={retryRead}>
+              {E.settings.retryField}
+            </Button>
+          </div>
+        ) : (
+          <RetryNotice
+            message={space ? E.settings.readSpace : E.settings.readError(readError.message)}
+            onRetry={retryRead}
+          />
+        ))}
+      {(stale || latest.revision === null) && (
+        <div className="row warn" role="alert">
+          <span>
+            {reload.isError
+              ? E.settings.reloadFailed
+              : latest.revision === null
+                ? E.settings.noRevision
+                : E.settings.criteriaChanged}
+          </span>
+          <Button size="sm" disabled={pending} onClick={refresh}>
+            {refreshing ? E.settings.reloading : E.settings.reload}
+          </Button>
+        </div>
+      )}
       <form
         className="form-rows"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!missValid) return;
-          setDone('');
-          save.mutate(
-            { missRateTarget: Math.round(missValue * 10) / 1000 },
-            { onSuccess: () => setDone(E.settings.saved) },
-          );
+          void submit();
         }}
       >
         <label className="form-label" htmlFor={missId}>
           {E.settings.missLabel}
         </label>
         <div className="form-control">
-          <div className="form-actions">
-            <span className="unit-input">
-              <input
-                id={missId}
-                className="input num"
-                type="number"
-                inputMode="decimal"
-                min="0.1"
-                max="50"
-                step="0.1"
-                required
-                value={miss}
-                aria-invalid={miss !== '' && !missValid}
-                aria-describedby={`${missId}-hint ${missId}-effect`}
-                onChange={(e) => {
-                  setMiss(e.target.value);
-                  setDone('');
-                  save.reset();
-                }}
-              />
-              <span>%</span>
-            </span>
-            <Button type="submit" disabled={save.isPending || !missValid}>
-              {E.settings.save}
-            </Button>
-          </div>
+          <span className="unit-input">
+            <input
+              disabled={pending || stale}
+              id={missId}
+              className="input num"
+              type="number"
+              inputMode="decimal"
+              min="0.1"
+              max="50"
+              step={Number.isInteger(missValue * 10) ? '0.1' : 'any'}
+              required
+              value={miss}
+              aria-invalid={miss !== '' && !missValid}
+              aria-describedby={`${missId}-hint ${missId}-effect`}
+              onChange={(e) => edit({ miss: e.target.value })}
+            />
+            <span>%</span>
+          </span>
           <p className="hint" id={missId + '-hint'}>
-            {missValid ? E.settings.missHint(trimPercent(missValue / 100)) : E.settings.missRange}
+            {missValid
+              ? E.settings.missHint(missValue)
+              : missRange
+                ? E.settings.missStep
+                : E.settings.missRange}
           </p>
           <p className="hint" id={missId + '-effect'}>
             {E.settings.missEffect}
           </p>
         </div>
-      </form>
-      {anomaly && (
-        <form
-          className="form-rows"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!shareValid) return;
-            setDone('');
-            save.mutate(
-              { targetReviewShare: Math.round(shareValue * 10) / 1000 },
-              { onSuccess: () => setDone(E.settings.savedShare) },
-            );
-          }}
-        >
-          <label className="form-label" htmlFor={shareId}>
-            {E.settings.shareLabel}
-          </label>
-          <div className="form-control">
-            <div className="form-actions">
+        {anomaly && (
+          <>
+            <label className="form-label" htmlFor={shareId}>
+              {E.settings.shareLabel}
+            </label>
+            <div className="form-control">
               <span className="unit-input">
                 <input
+                  disabled={pending || stale}
                   id={shareId}
                   className="input num"
                   type="number"
                   inputMode="decimal"
                   min="0"
                   max="100"
-                  step="1"
+                  step={Number.isInteger(shareValue) ? '1' : 'any'}
                   required
                   value={share}
                   aria-invalid={share !== '' && !shareValid}
                   aria-describedby={shareId + '-hint'}
-                  onChange={(e) => {
-                    setShare(e.target.value);
-                    setDone('');
-                    save.reset();
-                  }}
+                  onChange={(e) => edit({ share: e.target.value })}
                 />
                 <span>%</span>
               </span>
-              <Button type="submit" disabled={save.isPending || !shareValid}>
-                {E.settings.save}
-              </Button>
+              <p className="hint" id={shareId + '-hint'}>
+                {shareValid
+                  ? E.settings.shareHint(String(shareValue))
+                  : shareRange
+                    ? E.settings.shareStep
+                    : E.settings.shareRange}
+              </p>
             </div>
-            <p className="hint" id={shareId + '-hint'}>
-              {shareValid
-                ? E.settings.shareHint(trimPercent(shareValue / 100))
-                : E.settings.shareRange}
-            </p>
-          </div>
-        </form>
+          </>
+        )}
+        {field && (
+          <>
+            <label className="form-label" htmlFor={percentId}>
+              {E.settings.auditLabel}
+            </label>
+            <div className="form-control">
+              <span className="unit-input">
+                <input
+                  disabled={pending || stale}
+                  id={percentId}
+                  className="input num"
+                  type="number"
+                  inputMode="numeric"
+                  min="1"
+                  max="100"
+                  step="1"
+                  required
+                  value={percent}
+                  aria-invalid={percent !== '' && !auditValid}
+                  aria-describedby={`${percentId}-hint ${percentId}-caveat`}
+                  onChange={(e) => edit({ audit: e.target.value })}
+                />
+                <span>%</span>
+              </span>
+              <p className="hint" id={percentId + '-hint'}>
+                {auditValid ? E.settings.auditHint : E.settings.auditRange}
+                {auditValid && secondPercent > auditValue
+                  ? ` ${E.settings.auditSecond(secondPercent)}`
+                  : ''}
+              </p>
+              <p className="hint" id={percentId + '-caveat'}>
+                {E.settings.auditCaveat}
+              </p>
+            </div>
+            {hasHours && (
+              <>
+                <label className="form-label" htmlFor={hoursId}>
+                  {E.settings.pendingHoursLabel}
+                </label>
+                <div className="form-control">
+                  <span className="unit-input">
+                    <input
+                      disabled={pending || stale}
+                      id={hoursId}
+                      className="input num"
+                      type="number"
+                      inputMode="numeric"
+                      min="1"
+                      max="168"
+                      step="1"
+                      required
+                      value={hours}
+                      aria-invalid={hours !== '' && !hoursValid}
+                      aria-describedby={hoursId + '-hint'}
+                      onChange={(e) => edit({ hours: e.target.value })}
+                    />
+                    <span>{E.settings.hoursUnit}</span>
+                  </span>
+                  <p className="hint" id={hoursId + '-hint'}>
+                    {hoursValid ? E.settings.pendingHoursHint : E.settings.pendingHoursRange}
+                  </p>
+                </div>
+              </>
+            )}
+            {anomaly && (
+              <>
+                <span className="form-label" id={modeName + '-label'}>
+                  {E.settings.modeLabel}
+                </span>
+                <div
+                  className="form-control field-settings"
+                  role="radiogroup"
+                  aria-labelledby={modeName + '-label'}
+                >
+                  {(['pass_while_unverified', 'hold_until_verified'] as const).map((m) => (
+                    <label key={m} className="pass-start-mode">
+                      <input
+                        disabled={pending || stale}
+                        type="radio"
+                        name={modeName}
+                        value={m}
+                        checked={chosen === m}
+                        aria-labelledby={`${modeName}-${m}-label`}
+                        aria-describedby={`${modeName}-${m}`}
+                        onChange={() => edit({ mode: m })}
+                      />
+                      <span id={`${modeName}-${m}-label`}>{E.settings.mode[m].label}</span>
+                      <span className="hint" id={`${modeName}-${m}`}>
+                        {m === 'pass_while_unverified'
+                          ? E.settings.mode[m].cost()
+                          : missValid
+                            ? E.settings.mode[m].cost(
+                                fieldNeeded(0, 0, missRate),
+                                rateText(missRate),
+                              )
+                            : E.settings.mode[m].needTarget}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </>
+            )}
+          </>
+        )}
+        <span className="form-label" />
+        <div className="form-control">
+          {project.passEvidence?.passCriterion?.exceptionEnabled &&
+            changed.some((k) => k === 'miss' || k === 'share' || k === 'mode') && (
+              <p className="small" role="note">
+                {common.revokePassException}
+              </p>
+            )}
+          <Button type="submit" disabled={blocked}>
+            {E.settings.save}
+          </Button>
+        </div>
+      </form>
+      {partial && !conflict && <p className="small">{partial}</p>}
+      {!refreshing && !conflict && (pending || error || done) && (
+        <SaveLine pending={pending} error={error} done={done} />
       )}
-      {(save.isPending || save.error || done) && (
-        <SaveLine pending={save.isPending} error={save.error} done={done} />
+      {passed.length > 0 && (
+        <div className="small" role="note">
+          <p>{E.settings.passesBeforeTightening(passed.length)}</p>
+          <details className="adv">
+            <summary>{E.settings.passesBeforeTighteningList}</summary>
+            <ul className="body mono">
+              {passed.map((id) => (
+                <li key={id}>{id}</li>
+              ))}
+            </ul>
+          </details>
+        </div>
       )}
       {done && backTo && (
         <p className="small">
@@ -265,148 +720,10 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
           </Link>
         </p>
       )}
-      <FieldEvidenceSettings project={project} />
       <AutoPassRelease project={project} />
     </Card>
   );
 }
-
-/** 자동 합격을 처음 열기까지 놓친 불량 없이 확인해야 하는 불량 수 (검증 불량 0개에서 시작, 서버 needed와 같은 식) */
-const zeroStartNeeded = (target: number) => Math.ceil(Math.log(0.05) / Math.log1p(-target));
-
-/**
- * 현장 근거 설정 (담당자): 연 뒤의 표본 비율과, 이상 영역에서 양품만으로 학습한 모델의 시작 방식.
- * 서버가 이 설정을 제공하지 않으면 그리지 않는다.
- */
-function FieldEvidenceSettings({ project }: { project: Project }) {
-  const current = useFieldSettings(project.id);
-  const save = useSaveFieldSettings(project.id);
-  const api = useApi();
-  const second = useQuery({
-    queryKey: ['access', project.id, 'second-check'],
-    queryFn: () => api.projectAccess!.checkSettings!(project.id),
-    enabled: Boolean(api.projectAccess?.checkSettings),
-  });
-  const percentId = useId();
-  const modeName = useId();
-  const [percent, setPercent] = useState('');
-  const [mode, setMode] = useState<FieldSettings['goodOnlyStartingMode'] | ''>('');
-  const [done, setDone] = useState('');
-  const data = current.data;
-  useEffect(() => {
-    if (!data) return;
-    setPercent((p) => (p === '' ? String(data.fieldAuditPercent) : p));
-    setMode((m) => (m === '' ? data.goodOnlyStartingMode : m));
-  }, [data]);
-  if (!api.getFieldSettings || current.isError) return null;
-  if (!data) return null;
-  const value = Number(percent);
-  const valid = percent !== '' && Number.isInteger(value) && value >= 1 && value <= 100;
-  const anomaly = project.task === 'anomaly';
-  const target = project.missRateTarget ?? 0.05;
-  const secondPercent = second.data?.secondCheckPercent ?? 0;
-  const chosen = mode || data.goodOnlyStartingMode;
-  const changed =
-    valid && (value !== data.fieldAuditPercent || chosen !== data.goodOnlyStartingMode);
-  return (
-    <form
-      className="form-rows field-settings"
-      aria-label={E.settings.auditLabel}
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!valid) return;
-        setDone('');
-        save.mutate(
-          { fieldAuditPercent: value, goodOnlyStartingMode: chosen },
-          { onSuccess: () => setDone(E.settings.fieldSaved) },
-        );
-      }}
-    >
-      <label className="form-label" htmlFor={percentId}>
-        {E.settings.auditLabel}
-      </label>
-      <div className="form-control">
-        <div className="form-actions">
-          <span className="unit-input">
-            <input
-              id={percentId}
-              className="input num"
-              type="number"
-              inputMode="numeric"
-              min="1"
-              max="100"
-              step="1"
-              required
-              value={percent}
-              aria-invalid={percent !== '' && !valid}
-              aria-describedby={`${percentId}-hint ${percentId}-caveat`}
-              onChange={(e) => {
-                setPercent(e.target.value);
-                setDone('');
-                save.reset();
-              }}
-            />
-            <span>%</span>
-          </span>
-          {!anomaly && (
-            <Button type="submit" disabled={save.isPending || !changed}>
-              {E.settings.fieldSave}
-            </Button>
-          )}
-        </div>
-        <p className="hint" id={percentId + '-hint'}>
-          {valid ? E.settings.auditHint : E.settings.auditRange}
-          {valid && secondPercent > value ? ` ${E.settings.auditSecond(secondPercent)}` : ''}
-        </p>
-        <p className="hint" id={percentId + '-caveat'}>
-          {E.settings.auditCaveat}
-        </p>
-      </div>
-      {anomaly && (
-        <>
-          <span className="form-label" id={modeName + '-label'}>
-            {E.settings.modeLabel}
-          </span>
-          <div className="form-control" role="radiogroup" aria-labelledby={modeName + '-label'}>
-            {(['pass_while_unverified', 'hold_until_verified'] as const).map((m) => (
-              <label key={m} className="radio-line">
-                <input
-                  type="radio"
-                  name={modeName}
-                  value={m}
-                  checked={chosen === m}
-                  aria-describedby={`${modeName}-${m}`}
-                  onChange={() => {
-                    setMode(m);
-                    setDone('');
-                    save.reset();
-                  }}
-                />{' '}
-                {E.settings.mode[m].label}
-                <span className="hint block" id={`${modeName}-${m}`}>
-                  {E.settings.mode[m].cost(zeroStartNeeded(target), percentText(target))}
-                </span>
-              </label>
-            ))}
-            <div>
-              <Button type="submit" disabled={save.isPending || !changed}>
-                {E.settings.fieldSave}
-              </Button>
-            </div>
-          </div>
-        </>
-      )}
-      {(save.isPending || save.error || done) && (
-        <div className="field-settings-save">
-          <SaveLine pending={save.isPending} error={save.error} done={done} />
-        </div>
-      )}
-    </form>
-  );
-}
-
-/** 0.05 → "5", 0.025 → "2.5" (입력 칸에 넣는 백분율 숫자) */
-const trimPercent = (v: number) => String(Math.round(v * 1000) / 10);
 
 /** 저장 상태 한 줄: 저장 중 · 저장됨 · 실패 이유 (높이가 고정이라 카드가 움직이지 않는다) */
 function SaveLine({
@@ -426,41 +743,142 @@ function SaveLine({
   );
 }
 
+const changedMembership = (error: unknown) =>
+  error instanceof ApiError && error.code === 'revision_changed';
+
+function RoleImpact({ people, title }: { people: string[]; title: string }) {
+  return (
+    <div className="small">
+      <b>{title}</b>
+      {people.length > 3 ? (
+        <details className="adv">
+          <summary>{M.access.fullList}</summary>
+          <p className="body">{people.join(', ')}</p>
+        </details>
+      ) : (
+        people.length > 0 && <p>{people.join(', ')}</p>
+      )}
+    </div>
+  );
+}
+
+/** 저장 직후 다시 읽은 명단에서 확인한 결과만 안내한다. 다른 카드에서 권한이 바뀌어도 지난 결과를 남기지 않는다. */
+function useMembershipNotice(id: string, snapshot: Snapshot) {
+  const cache = useQueryClient();
+  const [notice, setNotice] = useState<{ list: Snapshot; message: string }>();
+  const done = notice?.list === snapshot ? notice.message : '';
+  const clear = () => setNotice(undefined);
+  const confirm = async (message: string, matches: (current: Snapshot) => boolean) => {
+    await cache.invalidateQueries();
+    const list = cache.getQueryData<Snapshot>(['access', id]);
+    if (!list || !matches(list)) throw new ApiError('revision_changed', permission.membersChanged);
+    setNotice({ list, message });
+  };
+  return { done, clear, confirm };
+}
+
+// 세 카드가 같은 명단 버전으로 저장한다. 변경 결과를 다시 읽기 전에는 다음 저장을 받지 않는다.
+function useMembershipUpdate(id: string) {
+  const mutationKey = ['access', id];
+  const pending = useIsMutating({ mutationKey }) > 0;
+  return { mutationKey, pending };
+}
+
+type AccessDraft = {
+  mode: Snapshot['mode'];
+  defaultRole?: Snapshot['defaultRole'];
+  revision: Snapshot['revision'];
+};
+
 function AccessCard({
   id,
+  projectName,
   api,
   snapshot: s,
+  canSetDefault,
 }: {
   id: string;
+  projectName: string;
   api: ProjectAccessApi;
   snapshot: Snapshot;
+  canSetDefault: boolean;
 }) {
   const person = usePersonName();
   const cache = useQueryClient();
   const name = useId();
-  const [pick, setPick] = useState<Snapshot['mode'] | null>(null);
-  const [done, setDone] = useState('');
+  const field = useId();
+  const [draft, setDraft] = useState<AccessDraft>();
+  const { done, clear, confirm } = useMembershipNotice(id, s);
+  const { mutationKey, pending } = useMembershipUpdate(id);
   const save = useMutation({
-    mutationFn: (mode: Snapshot['mode']) =>
-      api.change(id, { mode, losingAccess: mode === 'assigned' ? s.losingAccess : [] }),
-    onSuccess: async (_r, mode) => {
-      setPick(null);
-      setDone(M.access.saved(M.access[mode].label, now()));
+    mutationKey,
+    mutationFn: ({ mode, defaultRole, revision }: AccessDraft) =>
+      api.change(
+        id,
+        {
+          mode,
+          defaultRole,
+          losingAccess: mode === 'assigned' ? s.losingAccess : [],
+        },
+        revision,
+      ),
+    onSuccess: async (_r, { mode, defaultRole }) => {
+      setDraft(undefined);
+      await confirm(
+        defaultRole && mode === s.mode
+          ? permission.defaultRoleSaved
+          : M.access.saved(M.access[mode].label, now()),
+        (list) => list.mode === mode && list.defaultRole === (defaultRole ?? s.defaultRole),
+      );
+    },
+    onError: async (error) => {
+      if (!changedMembership(error)) return;
+      setDraft(undefined);
       await cache.invalidateQueries();
     },
   });
-  const shown = pick ?? s.mode;
-  const losing = s.users
-    .filter((u) => s.losingAccess.includes(u.userId))
+  const stale = !!draft && draft.revision !== s.revision;
+  const shown = stale ? s.mode : (draft?.mode ?? s.mode);
+  const switching = shown !== s.mode;
+  const current = s.defaultRole ?? 'team';
+  const proposed = stale ? current : (draft?.defaultRole ?? current);
+  const edit = (mode: Snapshot['mode'], defaultRole?: Snapshot['defaultRole']) => {
+    save.reset();
+    clear();
+    setDraft(
+      mode === s.mode && (!defaultRole || current === defaultRole)
+        ? undefined
+        : { mode, defaultRole, revision: s.revision },
+    );
+  };
+  const apply = () => {
+    if (draft && !stale && !pending) save.mutate(draft);
+  };
+  const losses = new Set(s.losingAccess);
+  const affected = s.users
+    .filter((u) =>
+      switching ? (shown === 'assigned' ? losses.has(u.userId) : u.role === null) : u.usesDefault,
+    )
     .map((u) => person(u.username));
   return (
-    <Card pad className="stack" aria-labelledby="access-title">
+    <Card
+      pad
+      className="stack"
+      role="region"
+      id="project-access"
+      tabIndex={-1}
+      aria-labelledby="access-title"
+    >
       <div className="card-head">
-        <h2 id="access-title" className="h3">
-          {M.access.title}
-        </h2>
+        <div>
+          <p className="eyebrow">{projectName}</p>
+          <h2 id="access-title" className="h3">
+            {M.access.title}
+          </h2>
+        </div>
       </div>
-      <fieldset className="choice-cards" disabled={save.isPending}>
+      {pending && !save.isPending && <p className="small muted">{permission.savingMembers}</p>}
+      <fieldset className="choice-cards" disabled={pending}>
         <legend className="sr">{M.access.legend}</legend>
         {(['team', 'assigned'] as const).map((mode) => (
           <label key={mode} className="choice">
@@ -469,10 +887,7 @@ function AccessCard({
               name={name}
               value={mode}
               checked={shown === mode}
-              onChange={() => {
-                save.reset();
-                setPick(mode === s.mode ? null : mode);
-              }}
+              onChange={() => edit(mode)}
             />
             <span className="t">
               {M.access[mode].label}
@@ -483,28 +898,85 @@ function AccessCard({
           </label>
         ))}
       </fieldset>
-      {pick && (
-        <div role="status">
-          <WarningBox
-            tone={pick === 'assigned' && losing.length ? 'warn' : 'info'}
-            title={M.access.previewTitle}
-            body={
-              pick === 'team'
-                ? M.access.widening
-                : losing.length
-                  ? `${M.access.losing(losing.length)} ${losing.join(', ')}. ${M.access.losingHint}`
-                  : M.access.losingNone
-            }
+      {shown === 'team' && (
+        <div className="row">
+          <label htmlFor={field}>{permission.defaultRole}</label>
+          <select
+            id={field}
+            className="select fit"
+            value={proposed}
+            disabled={!canSetDefault || pending}
+            onChange={(e) => edit(shown, e.target.value as Snapshot['defaultRole'])}
           >
-            <Button variant="primary" disabled={save.isPending} onClick={() => save.mutate(pick)}>
-              {pick === 'assigned' ? M.access.confirmAssigned : M.access.confirmTeam}
-            </Button>
-            <Button disabled={save.isPending} onClick={() => setPick(null)}>
-              {M.access.cancel}
-            </Button>
-          </WarningBox>
+            {(['team', 'labeller', 'inspector', 'viewer'] as const).map((r) => (
+              <option key={r} value={r}>
+                {roles[r].name}
+              </option>
+            ))}
+          </select>
         </div>
       )}
+      {draft && !stale && (
+        <div className="stack warn" role="status">
+          <b>{M.access.previewTitle}</b>
+          {shown === 'assigned' ? (
+            <>
+              <RoleImpact
+                people={affected}
+                title={affected.length ? M.access.losing(affected.length) : M.access.losingNone}
+              />
+              {affected.length > 0 && <p>{M.access.losingHint}</p>}
+            </>
+          ) : (
+            <>
+              {switching && <p>{M.access.widening}</p>}
+              <div>
+                <strong>
+                  {permission.defaultRole} ·{' '}
+                  {current === proposed
+                    ? roles[proposed].name
+                    : M.access.change(roles[current].name, roles[proposed].name)}
+                </strong>
+                <p>{roles[proposed].can}</p>
+              </div>
+              <RoleImpact
+                people={affected}
+                title={
+                  switching ? M.access.gaining(affected.length) : M.access.affected(affected.length)
+                }
+              />
+              <p className="small">{M.access.keep}</p>
+            </>
+          )}
+          {switching && (
+            <div className="row">
+              <Button variant="primary" disabled={pending} onClick={apply}>
+                {shown === 'assigned' ? M.access.confirmAssigned : M.access.confirmTeam}
+              </Button>
+              <Button disabled={pending} onClick={() => edit(s.mode)}>
+                {M.access.cancel}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      {s.mode === 'team' &&
+        !switching &&
+        (canSetDefault ? (
+          <div className="row">
+            <Button disabled={pending || proposed === current} onClick={apply}>
+              {permission.saveDefaultRole}
+            </Button>
+            {proposed !== current && (
+              <Button disabled={pending} onClick={() => edit(s.mode)}>
+                {M.access.cancel}
+              </Button>
+            )}
+          </div>
+        ) : (
+          <p className="small muted">{permission.defaultRoleRestricted}</p>
+        ))}
+      {stale && !save.isPending && <FormError>{permission.membersChanged}</FormError>}
       {(save.isPending || save.error || done) && (
         <SaveLine pending={save.isPending} error={save.error} done={done} />
       )}
@@ -512,27 +984,172 @@ function AccessCard({
   );
 }
 
+function OwnershipCard({
+  id,
+  projectName,
+  snapshot,
+  transfer,
+}: {
+  id: string;
+  projectName: string;
+  snapshot: Snapshot;
+  transfer: NonNullable<ProjectAccessApi['transferOwnership']>;
+}) {
+  const person = usePersonName();
+  const cache = useQueryClient();
+  const [target, setTarget] = useState<{ id: string; revision?: string }>();
+  const [confirm, setConfirm] = useState(false);
+  const stale = !!target && target.revision !== snapshot.revision;
+  const { mutationKey, pending } = useMembershipUpdate(id);
+  const save = useMutation({
+    mutationKey,
+    mutationFn: (user: NonNullable<typeof target>) => transfer(id, user.id, user.revision),
+    onSuccess: async () => {
+      setTarget(undefined);
+      await cache.invalidateQueries();
+    },
+    onError: async (error) => {
+      if (!changedMembership(error)) return;
+      setTarget(undefined);
+      await cache.invalidateQueries();
+    },
+  });
+  const member = !stale && snapshot.users.find((user) => user.userId === target?.id);
+  const previous = snapshot.users.find((u) => u.username === snapshot.owner);
+  const change = (u: Member, after: RoleKey) =>
+    M.access.change(roles[roleOf(u, snapshot.mode)].name, roles[after].name);
+  const oldGrant =
+    previous?.role === 'admin'
+      ? OWN.previousAdmin(person(previous.username))
+      : previous
+        ? OWN.previous(
+            person(previous.username),
+            change(previous, previous.roleAfterTransfer ?? 'none'),
+          )
+        : OWN.absent;
+  return (
+    <Card pad className="stack">
+      <div>
+        <p className="eyebrow">{projectName}</p>
+        <h2 className="h3">{OWN.title}</h2>
+      </div>
+      {snapshot.owner && <p>{OWN.current(person(snapshot.owner))}</p>}
+      {pending && !save.isPending && <p className="small muted">{permission.savingMembers}</p>}
+      <label className="field">
+        <span>{OWN.target}</span>
+        <select
+          className="select fit"
+          disabled={pending}
+          value={member ? member.userId : ''}
+          onChange={(e) => {
+            save.reset();
+            setConfirm(false);
+            setTarget(
+              e.target.value ? { id: e.target.value, revision: snapshot.revision } : undefined,
+            );
+          }}
+        >
+          <option value="">{OWN.choose}</option>
+          {snapshot.users
+            .filter((user) => user.username !== snapshot.owner)
+            .map((user) => (
+              <option key={user.userId} value={user.userId}>
+                {person(user.username)}
+              </option>
+            ))}
+        </select>
+      </label>
+      <div>
+        <Button disabled={!member || pending} onClick={() => setConfirm(true)}>
+          {OWN.submit}
+        </Button>
+      </div>
+      {stale && !save.isPending && <FormError>{permission.membersChanged}</FormError>}
+      <SaveLine
+        pending={save.isPending}
+        error={save.error}
+        done={save.isSuccess && previous?.userId === save.variables.id ? OWN.done : ''}
+      />
+      <ConfirmDialog
+        open={confirm && !!member}
+        onOpenChange={(open) => {
+          setConfirm(open);
+          if (!open) setTarget(undefined);
+        }}
+        title={OWN.confirmTitle}
+        body={
+          member
+            ? OWN.confirmBody(
+                projectName,
+                person(member.username),
+                change(member, member.role === 'admin' ? 'admin' : 'manager'),
+                oldGrant,
+              )
+            : ''
+        }
+        keepLabel={common.cancel}
+        confirmLabel={OWN.confirm}
+        onConfirm={() => member && target && !pending && save.mutate(target)}
+      />
+    </Card>
+  );
+}
+
 function PeopleCard({
   id,
+  projectName,
   api,
   snapshot: s,
+  admin,
 }: {
   id: string;
   api: ProjectAccessApi;
+  projectName: string;
   snapshot: Snapshot;
+  admin: boolean;
 }) {
   const person = usePersonName();
   const cache = useQueryClient();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
-  const [done, setDone] = useState('');
+  const { done, clear, confirm } = useMembershipNotice(id, s);
+  const [restore, setRestore] = useState<{ user: Member; revision?: string }>();
+  const stale = !!restore && restore.revision !== s.revision;
+  const { mutationKey, pending } = useMembershipUpdate(id);
   const save = useMutation({
-    mutationFn: (v: { user: Member; role: Assignment['role'] }) =>
-      api.assign(id, { userId: v.user.userId, role: v.role }),
+    mutationKey,
+    mutationFn: (v: { user: Member; role: Assignment['role']; revision?: string }) =>
+      api.assign(id, { userId: v.user.userId, role: v.role }, v.revision),
+    onError: async (error) => {
+      clear();
+      if (changedMembership(error)) await cache.invalidateQueries();
+    },
     onSuccess: async (_r, v) => {
-      const key: RoleKey = v.role ?? (s.mode === 'team' ? 'team' : 'none');
-      setDone(M.people.saved(person(v.user.username), roles[key].name, now()));
-      await cache.invalidateQueries();
+      // 개별 역할을 지우면 무엇이 적용되는지 그대로 말한다 (팀 전체 기본 역할, 또는 역할 없음).
+      const wasOwner = v.user.username === s.owner;
+      const expected =
+        v.role ?? (wasOwner ? 'manager' : s.mode === 'team' ? (s.defaultRole ?? 'team') : null);
+      await confirm(
+        v.role
+          ? M.people.saved(person(v.user.username), roles[v.role].name, now())
+          : v.user.username === s.owner
+            ? OWN.restored(person(v.user.username))
+            : s.mode === 'team'
+              ? M.people.savedDefault(
+                  person(v.user.username),
+                  roles[s.defaultRole ?? 'team'].name,
+                  now(),
+                )
+              : M.people.saved(person(v.user.username), roles.none.name, now()),
+        (list) => {
+          const saved = list.users.find((u) => u.userId === v.user.userId);
+          return (
+            saved?.role === expected &&
+            list.owner === s.owner &&
+            saved.usesDefault === (!wasOwner && !v.role)
+          );
+        },
+      );
     },
   });
   const q = search.trim();
@@ -541,17 +1158,51 @@ function PeopleCard({
   const at = Math.min(page, pages - 1);
   const shown = matches.slice(at * PAGE, at * PAGE + PAGE);
   return (
-    <Card pad className="stack" aria-labelledby="people-title">
+    <Card
+      pad
+      className="stack"
+      role="region"
+      id="project-members"
+      tabIndex={-1}
+      aria-labelledby="people-title"
+    >
+      {stale && <FormError>{permission.membersChanged}</FormError>}
+      <ConfirmDialog
+        open={!!restore && !stale}
+        onOpenChange={(open) => {
+          if (!open) setRestore(undefined);
+        }}
+        title={OWN.clearTitle}
+        body={
+          restore
+            ? OWN.clearBody(
+                projectName,
+                person(restore.user.username),
+                roles[roleOf(restore.user, s.mode)].name,
+              )
+            : ''
+        }
+        keepLabel={common.cancel}
+        confirmLabel={OWN.clear}
+        onConfirm={() => {
+          if (restore && !stale && admin && !pending) save.mutate({ ...restore, role: null });
+        }}
+      />
       <div className="card-head">
         <div>
+          <p className="eyebrow">{projectName}</p>
           <h2 id="people-title" className="h3">
             {M.people.title}
           </h2>
           <p className="small muted">
-            {s.mode === 'team' ? M.people.teamNote : M.people.assignedNote}
+            {pending && !save.isPending
+              ? permission.savingMembers
+              : s.mode === 'team'
+                ? M.people.teamNote
+                : M.people.assignedNote}
           </p>
         </div>
-        {s.users.length > PAGE && (
+        {s.users.length > 0 && (
           <label className="field-inline small">
             {M.people.search}
             <input
@@ -566,6 +1217,7 @@ function PeopleCard({
           </label>
         )}
       </div>
+      <p className="small muted">{permission.viewerDownload}</p>
       {s.users.length === 0 ? (
         <p className="muted">{M.people.empty}</p>
       ) : matches.length === 0 ? (
@@ -587,25 +1239,50 @@ function PeopleCard({
                 const key = roleOf(u, s.mode);
                 return (
                   <tr key={u.userId}>
-                    <th scope="row">{person(u.username)}</th>
+                    <th scope="row">
+                      {person(u.username)}
+                      {u.username === s.owner && (
+                        <span className="small muted"> · {OWN.owner}</span>
+                      )}
+                    </th>
                     <td>
                       {key === 'admin' ? (
                         M.people.adminFixed
+                      ) : u.username === s.owner ? (
+                        <div className="row">
+                          <span>{roles[key].name}</span>
+                          {admin && key !== 'manager' && (
+                            <Button
+                              size="sm"
+                              disabled={pending}
+                              onClick={() => {
+                                save.reset();
+                                clear();
+                                setRestore({ user: u, revision: s.revision });
+                              }}
+                            >
+                              {OWN.clear}
+                            </Button>
+                          )}
+                        </div>
                       ) : (
                         <select
                           className="select"
                           aria-label={M.people.roleLabel(person(u.username))}
-                          disabled={save.isPending}
-                          value={key === 'team' || key === 'none' ? '' : key}
+                          disabled={pending}
+                          value={u.usesDefault || key === 'team' || key === 'none' ? '' : key}
                           onChange={(e) =>
                             save.mutate({
                               user: u,
+                              revision: s.revision,
                               role: (e.target.value || null) as Assignment['role'],
                             })
                           }
                         >
                           <option value="">
-                            {s.mode === 'team' ? M.people.noneTeam : M.people.noneAssigned}
+                            {s.mode === 'team'
+                              ? M.people.defaultOption(roles[s.defaultRole ?? 'team'].name)
+                              : M.people.noneAssigned}
                           </option>
                           {assignable.map((r) => (
                             <option key={r} value={r}>
@@ -653,53 +1330,107 @@ function PeopleCard({
   );
 }
 
-function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
+function SecondCheck({
+  id,
+  api,
+  projectName,
+}: {
+  id: string;
+  api: ProjectAccessApi;
+  projectName: string;
+}) {
   const person = usePersonName();
-  const [percent, setPercent] = useState('');
-  const [done, setDone] = useState('');
+  const [draft, setDraft] = useState<{ before: number; text: string }>();
+  const [saved, setSaved] = useState<{ value: number; message: string }>();
   const [open, setOpen] = useState(false);
   const field = useId();
   const cache = useQueryClient();
-  // 지금 적용된 비율 (서버가 읽기를 주면). 접어 둔 동안에도 제목 줄에 보이도록 바로 읽는다.
+  const key = ['access', id, 'second-check'];
   const current = useQuery({
-    queryKey: ['access', id, 'second-check'],
+    queryKey: key,
     queryFn: () => api.checkSettings!(id),
     enabled: Boolean(api.checkSettings),
   });
-  const applied = current.data?.secondCheckPercent;
-  useEffect(() => {
-    if (applied !== undefined) setPercent((p) => (p === '' ? String(applied) : p));
-  }, [applied]);
   const disputes = useQuery({
     queryKey: ['access', id, 'disagreements'],
     queryFn: () => api.disagreements(id),
     enabled: open,
   });
+  const applied = current.isSuccess ? current.data.secondCheckPercent : undefined;
+  const stale = draft && applied !== undefined && draft.before !== applied;
+  const done = saved && saved.value === applied ? saved.message : '';
+  const percent = draft?.text ?? (applied === undefined ? '' : String(applied));
   const save = useMutation({
-    mutationFn: (p: number) => api.secondCheck(id, { secondCheckPercent: p }),
-    onSuccess: (_r, p) => {
-      setDone(M.second.saved(p, now()));
-      cache.setQueryData(['access', id, 'second-check'], { secondCheckPercent: p });
+    mutationFn: async ({ before, value }: { before: number; value: number }) => {
+      // 표본 확인 비율과 달리 이 경로는 저장 조건을 받지 않는다. 적용 직전에 서버 값을 다시 확인한다.
+      const checked = await current.refetch();
+      if (!checked.isSuccess || checked.data.secondCheckPercent !== before) return false;
+      await api.secondCheck(id, { secondCheckPercent: value });
+      return true;
+    },
+    onSuccess: (confirmed, { value }) => {
+      if (!confirmed) return;
+      setSaved({ value, message: M.second.saved(value, now()) });
+      cache.setQueryData(key, { secondCheckPercent: value });
+      setDraft(undefined);
+    },
+    onError: async () => {
+      await current.refetch();
     },
   });
+  const reset = async () => {
+    const checked = await current.refetch();
+    if (checked.isSuccess) {
+      setDraft(undefined);
+      setSaved(undefined);
+      save.reset();
+    }
+  };
   const value = Number(percent);
   const valid = percent !== '' && Number.isInteger(value) && value >= 0 && value <= 100;
+  const disabled = applied === undefined || stale || save.isPending;
+  const canSave = !disabled && valid && value !== applied;
   return (
     <details className="adv" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>
+      <summary id="second-check">
         {M.second.summary}{' '}
         <span className="muted small">
-          — {M.second.note}
-          {applied !== undefined ? ` · ${M.second.now(applied)}` : ''}
+          {M.second.note}
+          {applied !== undefined
+            ? ' · ' + M.second.now(applied)
+            : api.checkSettings && current.isPending
+              ? ' · ' + common.loading
+              : ' · ' + M.second.unread}
         </span>
       </summary>
       <div className="body stack">
+        <p className="eyebrow">{projectName}</p>
         <p className="small muted">{M.second.lead}</p>
+        <p className="small" data-testid="second-samples">
+          {M.second.samples}
+        </p>
+        {!api.checkSettings ? (
+          <FormError>{M.second.current}</FormError>
+        ) : current.error ? (
+          <RetryNotice
+            message={M.second.readError(current.error.message)}
+            onRetry={() => void current.refetch()}
+          />
+        ) : current.isPending ? (
+          <p role="status">{common.loading}</p>
+        ) : stale && !save.isPending ? (
+          <div className="row warn" role="alert">
+            <span>{M.second.changed(draft.before, current.data.secondCheckPercent)}</span>
+            <Button size="sm" disabled={current.isFetching} onClick={() => void reset()}>
+              {M.second.readCurrent}
+            </Button>
+          </div>
+        ) : null}
         <form
           className="form-rows"
           onSubmit={(e) => {
             e.preventDefault();
-            if (valid) save.mutate(value);
+            if (canSave && draft) save.mutate({ before: draft.before, value });
           }}
         >
           <label className="form-label" htmlFor={field}>
@@ -717,27 +1448,32 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
                   max="100"
                   step="1"
                   required
+                  disabled={disabled}
                   value={percent}
+                  aria-invalid={!!draft && !valid}
                   aria-describedby={field + '-hint'}
                   onChange={(e) => {
-                    setPercent(e.target.value);
+                    if (disabled || applied === undefined) return;
+                    setDraft({ before: applied, text: e.target.value });
+                    setSaved(undefined);
                     save.reset();
                   }}
                 />
                 <span>%</span>
               </span>
-              <Button type="submit" disabled={save.isPending || !valid}>
+              <Button type="submit" disabled={!canSave}>
                 {M.second.apply}
               </Button>
             </div>
             <p className="hint" id={field + '-hint'}>
-              {M.second.hint}{' '}
-              {applied !== undefined
-                ? M.second.nowHint(applied)
-                : api.checkSettings
-                  ? ''
-                  : M.second.current}
+              {M.second.hint} {applied !== undefined && M.second.nowHint(applied)}
             </p>
+            {draft && !valid && <FormError>{M.second.invalid}</FormError>}
+            {canSave && draft && (
+              <p className="small warn" role="status">
+                {M.second.change(draft.before, value)}
+              </p>
+            )}
             {(save.isPending || save.error || done) && (
               <SaveLine pending={save.isPending} error={save.error} done={done} />
             )}
@@ -745,7 +1481,7 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
         </form>
         <h3 className="h4">{M.second.disagreements}</h3>
         {disputes.error ? (
-          <FormError>{disputes.error.message}</FormError>
+          <RetryNotice message={disputes.error.message} onRetry={() => void disputes.refetch()} />
         ) : !disputes.data ? (
           <p className="muted small" role="status">
             {common.loading}
@@ -784,24 +1520,36 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
 function Connections({ id, api, admin }: { id: string; api: ProjectAccessApi; admin: boolean }) {
   const person = usePersonName();
   const [open, setOpen] = useState(false);
-  const q = useQuery({
+  // 연동 양식과 같은 프로젝트별 조회를 쓴다. 저장·발급·회수 직후 요약도 함께 갱신된다.
+  const live = Boolean(useApi().site);
+  const list = useInferenceKeys(open ? id : undefined);
+  const webhook = useWebhook(open ? id : undefined);
+  const fallback = useQuery({
     queryKey: ['access', id, 'connections'],
     queryFn: () => api.connections(id),
-    enabled: open,
+    enabled: open && !live,
   });
-  const keys = q.data?.[0].items.filter((k) => !k.revoked) ?? [];
-  const hook = q.data?.[1];
+  const all = live ? list.data : fallback.data?.[0].items;
+  const keys = all?.filter((k) => !k.revoked) ?? [];
+  const hook = live ? webhook.data : fallback.data?.[1];
+  const failed = live ? list.isError || webhook.isError : fallback.isError;
+  const retry = () => {
+    if (live) {
+      void list.refetch();
+      void webhook.refetch();
+    } else void fallback.refetch();
+  };
   const whoKeys = [...new Set(keys.map((k) => person(k.createdBy)).filter(Boolean))].join(', ');
   return (
     <details className="adv" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
-        {M.connections.summary} <span className="muted small">— {M.connections.note}</span>
+        {M.connections.summary} <span className="muted small">{M.connections.note}</span>
       </summary>
       <div className="body stack">
         <p className="small muted">{M.connections.lead}</p>
-        {q.error ? (
-          <FormError>{q.error.message}</FormError>
-        ) : !q.data ? (
+        {failed ? (
+          <RetryNotice message={M.connections.failed} onRetry={retry} />
+        ) : !all || !hook ? (
           <p className="muted small" role="status">
             {common.loading}
           </p>
@@ -830,16 +1578,46 @@ function Connections({ id, api, admin }: { id: string; api: ProjectAccessApi; ad
             </tbody>
           </table>
         )}
-        {admin && (
-          <div>
-            <Link className="btn sm" to="/admin/line-keys">
+        <div className="row">
+          {admin ? (
+            <Link
+              className="btn sm"
+              to={`/admin/line-keys?project=${encodeURIComponent(id)}#line-key-title`}
+            >
               {M.connections.manage}
             </Link>
-          </div>
-        )}
+          ) : (
+            <Link className="btn sm" to="#line-key-title">
+              {M.connections.edit}
+            </Link>
+          )}
+          <Link className="link small" to={`/p/${id}/operate`}>
+            {M.connections.overview}
+          </Link>
+        </div>
       </div>
     </details>
   );
+}
+
+function claimTarget(item: QueueItem) {
+  if (item.kind === 'line')
+    return [
+      LR.id(formatShortId(item.id.slice('line/'.length))),
+      item.partId && LR.part(item.partId),
+      item.photoName,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  if (item.run)
+    return item.runDisplayName
+      ? M.claims.runNamed(item.runDisplayName, item.photoName ?? null)
+      : M.claims.run(item.run.slice(-6));
+  if (item.photoId)
+    return item.photoName
+      ? M.claims.photoNamed(item.photoName)
+      : M.claims.photo(item.photoId.slice(-6));
+  return '';
 }
 
 /**
@@ -854,51 +1632,85 @@ function Claims({ id, api }: { id: string; api: ProjectAccessApi }) {
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   const [note, setNote] = useState('');
-  const [done, setDone] = useState<{ text: string; item: QueueItem } | null>(null);
+  const [done, setDone] = useState<{ text: string; item: QueueItem; taken: boolean } | null>(null);
   const noteId = useId();
   const q = useQuery({
     queryKey: ['review-queue', id, 'claimed'],
-    queryFn: () => api.queue(id, { includeClaimed: true }),
+    queryFn: () => api.queue(id, { includeClaimed: true, claimedOnly: true }),
     enabled: open,
     refetchInterval: open ? 30000 : false,
   });
+  const refresh = () => cache.invalidateQueries({ queryKey: ['review-queue', id] });
+  const resetForm = () => {
+    setNote('');
+    setPicked(null);
+    setDone(null);
+  };
   const take = useMutation({
     mutationFn: (item: QueueItem) =>
       api.act(id, {
         item: item.id,
         action: 'takeover',
+        expectedClaim: expectedClaim(item),
         ...(note.trim() ? { note: note.trim() } : {}),
       }),
     onSuccess: async (_r, item) => {
-      setDone({ text: M.claims.taken(person(item.claimedBy), Q.kinds[item.kind], now()), item });
-      setPicked(null);
-      setNote('');
-      await cache.invalidateQueries({ queryKey: ['review-queue'] });
+      resetForm();
+      await refresh();
+      setDone({
+        text: M.claims.taken(person(item.claimedBy), Q.kinds[item.kind], now()),
+        item,
+        taken: true,
+      });
     },
+    onError: () => refresh(),
   });
   // 담당자는 다른 사람의 맡음을 풀 수 있다 (action=release). 담당자가 아니면 서버가 claim_release_forbidden으로 거절한다.
   const free = useMutation({
-    mutationFn: (item: QueueItem) => api.act(id, { item: item.id, action: 'release' }),
+    mutationFn: (item: QueueItem) =>
+      api.act(id, { item: item.id, action: 'release', expectedClaim: expectedClaim(item) }),
     onSuccess: async (_r, item) => {
-      setDone({ text: M.claims.freed(person(item.claimedBy), Q.kinds[item.kind], now()), item });
-      await cache.invalidateQueries({ queryKey: ['review-queue'] });
+      resetForm();
+      await refresh();
+      setDone({
+        text: M.claims.freed(person(item.claimedBy), Q.kinds[item.kind], now()),
+        item,
+        taken: false,
+      });
     },
+    onError: () => refresh(),
   });
+  const start = useMutation({
+    mutationFn: async (item: QueueItem) => {
+      const to = target(id, { ...item, claimedBy: me, claimedAt: null });
+      if (!to) throw new Error(M.claims.failed);
+      await api.act(id, { item: item.id, action: 'claim' });
+      return to;
+    },
+    onSuccess: (to) => navigate(to.path, { state: to.state }),
+    onSettled: () => void refresh(),
+  });
+  const busy = take.isPending || free.isPending || start.isPending;
+  const error = take.error ?? free.error ?? start.error;
   const held = (q.data?.items ?? []).filter((i) => i.claimedBy);
+  const doneDetail = done && claimTarget(done.item);
   const clock = Date.now();
   return (
     <details className="adv" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
         {M.claims.summary}{' '}
         <span className="muted small">
-          — {q.data ? M.claims.noteCount(held.length) : M.claims.note}
+          {q.isSuccess ? M.claims.noteCount(held.length) : M.claims.note}
         </span>
       </summary>
       <div className="body stack">
         <p className="small muted">{M.claims.lead}</p>
-        {free.error && <FormError>{free.error.message}</FormError>}
+        {error && <FormError>{error.message}</FormError>}
         {q.error ? (
-          <FormError>{M.claims.failed}</FormError>
+          <RetryNotice
+            message={storageWarning(q.error) ?? M.claims.failed}
+            onRetry={() => void q.refetch()}
+          />
         ) : !q.data ? (
           <p className="muted small" role="status">
             {common.loading}
@@ -932,22 +1744,17 @@ function Claims({ id, api }: { id: string; api: ProjectAccessApi }) {
                         )
                       : null;
                   const mine = item.claimedBy === me;
-                  const kind = Q.kinds[item.kind];
+                  const kind = item.trial
+                    ? `${Q.kinds[item.kind]} · ${O.trial.tag}`
+                    : Q.kinds[item.kind];
+                  const detail = claimTarget(item);
+                  const reference = JSON.stringify([item.id, item.claimedBy, item.claimedAt]);
+                  const suffix = detail ? ' · ' + detail : '';
                   return (
                     <ClaimRow
-                      key={item.id}
+                      key={reference}
                       kind={kind}
-                      detail={
-                        item.run
-                          ? item.runDisplayName
-                            ? M.claims.runNamed(item.runDisplayName, item.photoName ?? null)
-                            : M.claims.run(item.run.slice(-6))
-                          : item.photoId
-                            ? item.photoName
-                              ? M.claims.photoNamed(item.photoName)
-                              : M.claims.photo(item.photoId.slice(-6))
-                            : ''
-                      }
+                      detail={detail}
                       who={person(item.claimedBy)}
                       since={
                         at && minutes !== null
@@ -956,17 +1763,21 @@ function Claims({ id, api }: { id: string; api: ProjectAccessApi }) {
                       }
                       until={until ?? '—'}
                       canTake={!mine}
-                      expanded={picked === item.id}
+                      busy={busy}
+                      expanded={picked === reference && !mine}
                       onPick={() => {
                         take.reset();
-                        setPicked(picked === item.id ? null : item.id);
+                        free.reset();
+                        start.reset();
+                        resetForm();
+                        setPicked(picked === reference ? null : reference);
                       }}
                       form={
                         <form
                           className="takeover-form"
                           onSubmit={(e) => {
                             e.preventDefault();
-                            take.mutate(item);
+                            if (!busy) take.mutate(item);
                           }}
                         >
                           <div className="field">
@@ -986,23 +1797,27 @@ function Claims({ id, api }: { id: string; api: ProjectAccessApi }) {
                             </span>
                           </div>
                           <div className="row">
-                            <Button type="submit" variant="primary" disabled={take.isPending}>
+                            <Button type="submit" variant="primary" disabled={busy}>
                               {M.claims.confirm}
                             </Button>
-                            <Button disabled={take.isPending} onClick={() => setPicked(null)}>
+                            <Button disabled={busy} onClick={resetForm}>
                               {M.claims.cancel}
                             </Button>
                           </div>
-                          {take.error && <FormError>{take.error.message}</FormError>}
                         </form>
                       }
-                      takeAria={M.claims.takeAria(kind, person(item.claimedBy))}
+                      takeAria={M.claims.takeAria(kind, person(item.claimedBy)) + suffix}
                       release={
                         mine ? null : (
                           <LinkButton
-                            disabled={free.isPending}
-                            aria-label={M.claims.freeAria(kind, person(item.claimedBy))}
-                            onClick={() => free.mutate(item)}
+                            disabled={busy}
+                            aria-label={M.claims.freeAria(kind, person(item.claimedBy)) + suffix}
+                            onClick={() => {
+                              take.reset();
+                              start.reset();
+                              resetForm();
+                              free.mutate(item);
+                            }}
                           >
                             {M.claims.free}
                           </LinkButton>
@@ -1016,18 +1831,19 @@ function Claims({ id, api }: { id: string; api: ProjectAccessApi }) {
           </div>
         )}
         {done && (
-          <p className="save-line small form-ok" role="status">
-            {done.text}{' '}
+          <p className="save-line small form-ok claim-result" role="status">
+            <span>
+              {done.text}
+              {doneDetail && <span>{doneDetail}</span>}
+            </span>
             {target(id, done.item) && (
               <button
                 type="button"
                 className="link"
-                onClick={() => {
-                  const t = target(id, { ...done.item, claimedBy: me });
-                  if (t) navigate(t.path, { state: t.state });
-                }}
+                disabled={busy}
+                onClick={() => start.mutate(done.item)}
               >
-                {M.claims.open}
+                {done.taken ? M.claims.open : Q.claim}
               </button>
             )}
           </p>
@@ -1044,6 +1860,7 @@ function ClaimRow({
   since,
   until,
   canTake,
+  busy,
   expanded,
   onPick,
   form,
@@ -1058,6 +1875,7 @@ function ClaimRow({
   since: string;
   until: string;
   canTake: boolean;
+  busy: boolean;
   expanded: boolean;
   onPick: () => void;
   form: ReactNode;
@@ -1067,7 +1885,12 @@ function ClaimRow({
     <>
       <tr>
         <td>
-          <Pill>{kind}</Pill> {detail && <span className="small muted mono">{detail}</span>}
+          <Pill>{kind}</Pill>{' '}
+          {detail && (
+            <span title={detail} className="small muted claim-target">
+              {detail}
+            </span>
+          )}
         </td>
         <td>{who}</td>
         <td>{since}</td>
@@ -1075,7 +1898,13 @@ function ClaimRow({
         <td>
           {release}{' '}
           {canTake && (
-            <Button size="sm" aria-expanded={expanded} aria-label={takeAria} onClick={onPick}>
+            <Button
+              size="sm"
+              disabled={busy}
+              aria-expanded={expanded}
+              aria-label={takeAria}
+              onClick={onPick}
+            >
               {M.claims.take}
             </Button>
           )}

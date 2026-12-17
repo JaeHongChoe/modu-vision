@@ -5,7 +5,7 @@ test('보조 도구로 제안한 박스는 채택 후 되돌릴 수 있습니다
   await page.goto('/p/recent-bracket/data?fake=fast');
   const assist = page.getByRole('button', { name: '보조 도구' });
   await assist.click();
-  const stage = page.getByRole('group', { name: '결함 제안 영역' });
+  const stage = page.getByRole('group', { name: '불량 제안 영역' });
   await expect(page.getByText(/첫 제안은/)).toBeVisible();
   await capture(page, 'box-empty');
   await stage.scrollIntoViewIfNeeded();

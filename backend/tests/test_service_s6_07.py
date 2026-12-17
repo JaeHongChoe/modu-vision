@@ -28,6 +28,55 @@ def test_every_contribution_document_exists():
     assert [name for name in DOCUMENTS if not (ROOT / name).is_file()] == []
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux installer")
+@pytest.mark.parametrize("online,space", [(True, 60), (False, 60), (False, 49)])
+def test_prerequisites_recommend_only_a_usable_installation_route(tmp_path, online, space):
+    # Do not contact a registry or change the machine's packages, devices or login settings.
+    commands = {
+        "uname": 'case "$1" in -s) echo Linux;; -m) echo x86_64;; esac',
+        "curl": "exit 0" if online else "exit 7",
+        "df": f"echo disk; echo fake 0 0 {space * 1024 * 1024}",
+        "id": "echo 1100",
+        "systemctl": "exit 1",
+        "nvidia-smi": "exit 1",
+        "node": "echo v24.0.0",
+        "npm": "echo 11",
+        "uv": "echo uv 1",
+        "openssl": "exit 0",
+        "flock": "exit 0",
+        "git": "exit 0",
+    }
+    for command, script in commands.items():
+        path = tmp_path / command
+        path.write_text("#!/bin/sh\n" + script + "\n")
+        path.chmod(0o700)
+    proc = subprocess.run(
+        ["bash", "deploy/check-prerequisites"], cwd=ROOT, capture_output=True, text=True,
+        env={"PATH": str(tmp_path) + os.pathsep + os.defpath, "HOME": str(tmp_path)},
+        timeout=10,
+    )
+    assert proc.returncode == int(space < 50), proc.stdout + proc.stderr
+    assert ("deploy/install" in proc.stdout.splitlines()[-1]) == (online and space >= 50)
+    if not online:
+        assert "오프라인 설치 묶음" in proc.stdout
+        assert "docs/rebuild/offline-delivery.md" in proc.stdout
+    entry = read("docs/deploy.md").split("### 체크아웃과 설치")[0]
+    assert "(rebuild/offline-delivery.md#현장-운영자)" in entry
+    assert "## 현장 운영자" in read("docs/rebuild/offline-delivery.md")
+
+
+@pytest.mark.parametrize("entry", ["README.md", "web/README.md"])
+def test_team_installation_is_reachable_before_local_development(entry):
+    intro = read(entry).split("npm run", 1)[0]
+    links = {((ROOT / entry).parent / link).resolve()
+             for link in re.findall(r"\]\(([^):#]+\.md)\)", intro)}
+    for guide in ("docs/deploy.md", "docs/manual/README.md"):
+        assert (ROOT / guide).resolve() in links and (ROOT / guide).is_file()
+    commands = ["deploy/check-prerequisites", "deploy/install", "deploy/run"]
+    assert all((ROOT / command).is_file() for command in commands)
+    assert [command for command in re.findall(r"`(deploy/[a-z-]+)`", intro) if command in commands] == commands
+
+
 def test_every_command_and_path_in_the_guide_is_real():
     guide = read('CONTRIBUTING.md')
     scripts = json.loads(read('package.json'))['scripts']

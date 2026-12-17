@@ -1,10 +1,33 @@
 import type { Raster } from '../domain/mask';
+import type { MaskInfo } from '../api/segmentation';
+
+export class MaskChanged extends Error {}
+
+export function maskSource({ maskUrl, revision }: MaskInfo) {
+  if (maskUrl.startsWith('data:')) return maskUrl;
+  return maskUrl + (maskUrl.includes('?') ? '&' : '?') + 'expectedRevision=' + revision;
+}
 
 /**
  * 서버의 마스크 PNG(단일 채널)를 래스터로 읽는다. 픽셀 값 0은 배경, n은 그 사진의 maskClasses[n-1]이다.
  * width·height를 주면 PNG 크기가 같은지 확인한다 (다르면 오류).
  */
 export async function decodeMask(url: string, width?: number, height?: number): Promise<Raster> {
+  if (/[?&]expectedRevision=/.test(url)) {
+    const response = await fetch(url, { cache: 'no-store' });
+    if (response.status === 409) throw new MaskChanged();
+    if (!response.ok) throw new Error('mask');
+    const src = URL.createObjectURL(await response.blob());
+    try {
+      return await readMask(src, width, height);
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  }
+  return readMask(url, width, height);
+}
+
+async function readMask(url: string, width?: number, height?: number): Promise<Raster> {
   const img = new Image();
   img.src = url;
   await img.decode();

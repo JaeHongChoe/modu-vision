@@ -101,7 +101,7 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
         imported(api, project, per_label=16)
         base = f"/api/v2/projects/{project}"
         job = api.post(base + "/training", json={"speed":"fast", "advanced":{"model":"efficientnet_b0"}}).json()["id"]
-        assert wait(api, project, job, timeout=300)["state"] == "done"
+        assert wait(api, project, job, timeout=300, while_moving=True)["state"] == "done"
         endpoint = base + f"/models/{job}/results"
         result = api.get(endpoint).json()
         policy = result["validationPolicy"]
@@ -109,7 +109,13 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
         assert policy["selectedCounts"]["missed"] == 0 and policy["selectedCounts"]["defects"] > 0
         model, = tmp_path.glob(f"projects/*/models/{job}/model_meta.json")
         assert json.loads(model.read_text(encoding="utf-8"))["checkpoint_selection"]["metric"] == "defect_recall"
+        # The approval revision follows the current controls, never the frozen training evidence.
+        current = api.get(base).json()["validationPolicy"]
+        assert "releaseRevision" not in policy and current["releaseRevision"].startswith('"release-')
+        assert current == dict(policy, releaseRevision=current["releaseRevision"])
         changed = api.patch(base, json={"reviewThreshold": .99}).json()["validationPolicy"]
+        assert changed["releaseRevision"] != current["releaseRevision"]
+        assert changed == api.get(base).json()["validationPolicy"]
         assert changed["reason"] == "no_training_pass_cutoff" and changed["reviewAllNormal"]
         assert changed["effectiveThreshold"] == policy["effectiveThreshold"]
         assert api.get(endpoint).json() == result
@@ -121,7 +127,15 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
         assert metadata["policy"]["threshold"] == policy["effectiveThreshold"]
         assert metadata["policy"]["suspendOK"]
         assert metadata["manifestDigest"] == result["manifestDigest"]
-        assert api.patch(base, json={"reviewThreshold": None}).json()["validationPolicy"] == policy
+        restored = api.patch(base, json={"reviewThreshold": None}).json()["validationPolicy"]
+        # Restoring a cutoff restores the evidence, never the right to approve from
+        # a dialog opened before either edit. Verify the entire policy on a fresh read.
+        revision = api.get(base).json()["validationPolicy"]["releaseRevision"]
+        assert revision.startswith('"release-')
+        assert revision not in (current["releaseRevision"], changed["releaseRevision"])
+        assert restored == dict(current, releaseRevision=revision)
+        assert restored["reason"] == "no_training_pass_cutoff" and restored["reviewAllNormal"]
+        assert api.get(endpoint).json() == result
 
 
 def test_pretrained_preset_uses_operator_cache_and_explicit_setting(tmp_path, monkeypatch):
@@ -160,7 +174,7 @@ def test_detection_exports_recall_checkpoint_and_limited_evaluation(tmp_path):
         project = prepare(api, "detection", 12)
         base = f"/api/v2/projects/{project}"
         job = api.post(base + "/training", json={"speed": "fast"}).json()["id"]
-        assert wait(api, project, job, timeout=300)["state"] == "done"
+        assert wait(api, project, job, timeout=300, while_moving=True)["state"] == "done"
         meta, = tmp_path.glob(f"projects/*/models/{job}/model_meta.json")
         assert json.loads(meta.read_text(encoding="utf-8"))["checkpoint_metric"] == "val/mar_100"
         result = api.get(base + f"/models/{job}/results").json()

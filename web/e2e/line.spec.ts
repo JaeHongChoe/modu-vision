@@ -1,18 +1,24 @@
 import { expect, test } from '@playwright/test';
+import { dialogHelp } from './dialog-help';
 
 // 실시간 검사(폴더 감시), 라인 API 키, 결정 기록과 통보. 가짜 어댑터 위에서 돈다.
 
 test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해 일시 정지·재개·중지한다', async ({
   page,
 }) => {
-  await page.goto('/p/recent-screw/result/inspect?fake=fast');
+  await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('button', { name: '실시간 검사 시작하기' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '실시간 검사' })).toBeVisible();
   // 세 가지 방식이 모두 문장으로 설명된다
   await expect(page.getByText(/크기와 수정 시각이 정해진 시간 동안 바뀌지 않고/)).toBeVisible();
   await page.getByRole('radio', { name: /이름 바꾸기/ }).check();
   await expect(page.getByRole('textbox', { name: '임시 이름 패턴' })).toBeVisible();
+  await page.getByRole('textbox', { name: '임시 이름 패턴' }).fill('');
+  await expect(page.getByRole('alert')).toContainText('임시 이름 패턴을 입력하십시오.');
+  await expect(page.getByRole('alert')).not.toContainText('범위 안의 숫자');
+  await expect(page.getByRole('button', { name: '실시간 검사 시작', exact: true })).toBeDisabled();
   await page.getByRole('radio', { name: /완료 표시/ }).check();
+  await expect(page.getByRole('button', { name: '실시간 검사 시작', exact: true })).toBeEnabled();
   await expect(page.getByText(/\.batch\.ready/)).toBeVisible();
   await expect(page.getByRole('textbox', { name: '임시 이름 패턴' })).toHaveCount(0);
   // 범위를 벗어난 숫자는 시작을 막는다
@@ -26,9 +32,11 @@ test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해
     page.getByRole('heading', { level: 1, name: '실시간으로 검사하는 중입니다' }),
   ).toBeVisible();
   const panel = page.locator('.watch-panel');
-  await expect(panel).toContainText('결과 복사 검사 보관');
+  // 판정별 복사 폴더는 입력 폴더처럼 보이지 않게 등록 이름 뒤에 쓰임을 붙인다 (관리자가 표시 이름을 정하지 않은 경우)
+  await expect(panel).toContainText('결과 복사 검사 보관 · 판정별 복사 폴더');
   await expect(panel).toContainText('들어오는 방식 완료 표시');
   // 판정한 사진이 늘어난다
+  await expect(panel.getByText('처리한 사진 (재검 포함)')).toBeVisible();
   const processed = panel.locator('.run-counts > div').first().locator('b');
   await expect.poll(async () => Number(await processed.textContent())).toBeGreaterThan(3);
 
@@ -37,6 +45,14 @@ test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해
     page.getByRole('heading', { level: 1, name: '실시간 검사를 일시 정지했습니다' }),
   ).toBeVisible();
   await expect(panel).toContainText('새 사진을 판정하지 않습니다');
+  await expect(panel).toContainText('일시 정지 중에 들어온 파일은 다시 시작하면 확인합니다.');
+  await expect(panel).toContainText('완료 표시를 기다리는 파일 수를 확인하지 못했습니다.');
+  await expect(
+    panel
+      .getByText(/완료 표시 대기 .*마지막 확인 기준/)
+      .locator('..')
+      .locator('b'),
+  ).toHaveText('—');
   const held = Number(await processed.textContent());
   await page.waitForTimeout(800);
   expect(Number(await processed.textContent())).toBe(held);
@@ -50,9 +66,16 @@ test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해
 
   await panel.getByRole('button', { name: '감시 중지' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '중지', exact: true }).click();
+  await expect(page.getByText('감시 중지를 요청했습니다.')).toBeVisible();
   await expect(page.getByRole('heading', { level: 1, name: /^검사를 중지했/ })).toBeVisible({
     timeout: 10_000,
   });
+  // 실시간 검사는 접수한 사진을 모두 판정한 채 멈춘다: 처리하지 못한 사진 대신, 멈출 때 폴더에 와 있어
+  // 판정하지 않은 파일(가짜 서버는 1개)을 말한다. 그 파일은 판정이 없으므로 다시 검사하라고 한다.
+  await expect(
+    page.getByText(/폴더에 들어왔지만 판정하지 않은 파일 1개는 판정 결과가 없으므로/),
+  ).toBeVisible();
+  await expect(page.getByText(/처리하지 못한/)).toHaveCount(0);
 });
 
 test('라인 연동: 발급하면 키를 한 번만 보이고, 그 뒤에 호출 예를 보이며, 회수한다', async ({
@@ -63,7 +86,23 @@ test('라인 연동: 발급하면 키를 한 번만 보이고, 그 뒤에 호출
   // 호출 예는 키를 발급한 뒤에만, Python 하나로, 응답 기한은 한 값으로 보인다
   await expect(page.getByText(/requests\.post/)).toHaveCount(0);
   await expect(page.getByText('호출 예는 키를 발급한 뒤에 표시합니다.')).toBeVisible();
-  await page.getByRole('button', { name: '키 발급' }).click();
+  // 이름이 비어 있으면 발급 단추가 왜 꺼져 있는지 말하고, 이름을 넣으면 그 말이 사라진다
+  const issue = page.getByRole('button', { name: '키 발급' });
+  const needed = page.getByText('장비나 공정을 알아볼 이름을 입력하면 발급할 수 있습니다.');
+  await expect(issue).toBeDisabled();
+  await expect(needed).toBeVisible();
+  // 항목 이름은 입력 칸 옆에서 한 줄로 읽힌다
+  const lines = await page
+    .locator('label.field-inline', { hasText: '라인 키 이름' })
+    .evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el.firstChild!);
+      return range.getClientRects().length;
+    });
+  expect(lines).toBe(1);
+  await page.getByLabel('라인 키 이름', { exact: true }).fill('입고 라인');
+  await expect(needed).toHaveCount(0);
+  await issue.click();
   const example = page.getByLabel('라인 PC 호출 예 (Python)');
   await expect(example).toContainText('requests.post');
   await expect(example).toContainText('TIMEOUT = 5');
@@ -81,7 +120,10 @@ test('라인 연동: 발급하면 키를 한 번만 보이고, 그 뒤에 호출
   // 서버의 키 목록: 발급자·마지막 사용(없음)·사용 횟수
   await expect(issued).toContainText('사용한 적 없음');
   await expect(issued).toContainText('0회');
+  await page.getByRole('link', { name: '메일 설정', exact: true }).click();
+  await expect(page.locator('#alert-mail-title')).toBeFocused();
   await issued.getByRole('button', { name: '회수' }).click();
+  await dialogHelp(page, '회수하지 않음', '4-라인-api-키와-장비-연결');
   await page.getByRole('alertdialog').getByRole('button', { name: '회수', exact: true }).click();
   await expect(issued).toContainText('회수함');
   await expect(page.getByRole('button', { name: '회수', exact: true })).toHaveCount(1);
@@ -94,9 +136,34 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await expect(page.getByRole('heading', { name: '조회 기간' })).toBeVisible();
   const table = page.getByRole('table').first();
   await expect(table.locator('tbody tr')).toHaveCount(50);
+  const scroller = table.locator('..');
+  expect(await scroller.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  const details = table.getByRole('button', {
+    name: 'CAM_00002.jpg · 결정 번호 d00001 · 상세 보기',
+  });
+  await details.click();
+  const result = page.getByRole('dialog', { name: '판정 상세' });
+  await expect(result).toContainText('결정 번호 · d00001');
+  await expect(result).toContainText('이 검사에 남은 수정 이력이 없습니다.');
+  await expect(result.getByRole('listitem')).toHaveCount(0);
+  await result.getByText('사진 해시 (SHA-256)').click();
+  await expect(result.locator('details p')).toHaveText(/^[a-f0-9]{64}$/);
+  await page.keyboard.press('Escape');
+  await expect(details).toBeFocused();
+  const history = table.getByRole('button', { name: /수정 이력 보기/ }).first();
+  await history.click();
+  const dialog = page.getByRole('dialog', { name: '수정 이력' });
+  await expect(dialog.getByRole('listitem').first()).toContainText(/(불)?합격 확정/);
+  await expect(dialog.getByRole('listitem').first()).toContainText(/\d{2}:\d{2}:\d{2} · /);
+  await page.keyboard.press('Escape');
+  await expect(history).toBeFocused();
   await page.getByRole('button', { name: '다음', exact: true }).click();
   await expect(page.getByText('2쪽')).toBeVisible();
+  await expect(page.getByText('2쪽')).toBeFocused();
+  await expect(table.locator('tbody tr').first()).toBeInViewport();
   await page.getByRole('button', { name: '이전', exact: true }).click();
+  await expect(page.getByText('1쪽')).toBeFocused();
+  await expect(table.locator('tbody tr').first()).toBeInViewport();
   // 이유 코드는 검사 화면과 같은 한국어 문장이고, 시각은 yyyy-mm-dd HH:MM이다
   await expect(table).not.toContainText('low_confidence');
   await expect(table.locator('td').filter({ hasText: /^(OK|NG)$/ })).toHaveCount(0);
@@ -104,11 +171,22 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
     /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
   );
   // 기간: yyyy-mm-dd만 받는다
+  const queryBox = await page.getByRole('searchbox', { name: '검색어' }).boundingBox();
+  const whereBox = await page.getByRole('combobox', { name: '찾을 곳' }).boundingBox();
+  expect(queryBox?.y).toBeCloseTo(whereBox?.y as number, 0);
+  expect(queryBox?.height).toBeCloseTo(whereBox?.height as number, 0);
   await expect(page.getByLabel('시작일')).toHaveAttribute('placeholder', 'yyyy-mm-dd');
   await page.getByLabel('시작일').fill('12/01/2026');
   await expect(
     page.getByText('날짜를 yyyy-mm-dd 형식으로 입력하십시오 (예: 2026-12-02).'),
   ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'CSV로 내려받기' })).toBeDisabled();
+  await expect(page.getByText(/이 쪽 \d+건/)).toHaveCount(0);
+  await page.getByLabel('시작일').fill('2026-12-02');
+  await page.getByLabel('종료일').fill('2026-12-01');
+  await expect(page.getByText('시작일이 종료일보다 늦습니다.')).toBeVisible();
+  await expect(page.getByRole('button', { name: '조회', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '검색', exact: true })).toBeDisabled();
   await page.getByLabel('시작일').fill('2026-12-01');
   await page.getByLabel('종료일').fill('2026-12-01');
   await page.getByRole('button', { name: '조회', exact: true }).click();
@@ -146,14 +224,46 @@ test('라인 연동: 통보 주소는 API 키 다음에 있다', async ({ page }
   await expect(
     page.getByRole('alert').filter({ hasText: '지금 한 번만 볼 수 있습니다' }),
   ).toBeVisible();
-  // 서버가 주는 현재 설정과 전달 상태를 읽는다
-  await expect(page.getByRole('heading', { name: '전달 상태' })).toBeVisible();
+  // 서버가 주는 현재 설정과 전송 상태를 읽는다
+  await expect(page.getByRole('heading', { name: '전송 상태', exact: true })).toBeVisible();
   await expect(page.getByText('https://mes.example/quality', { exact: true })).toBeVisible();
-  await expect(page.getByText('아직 전달을 시도한 기록이 없습니다.')).toBeVisible();
+  await expect(page.getByText('아직 전송을 시도한 기록이 없습니다.')).toBeVisible();
   await page.getByRole('button', { name: '시험 전송' }).click();
   await expect(page.getByText('시험 전송을 접수했습니다.')).toBeVisible();
   await expect(page.getByText('성공 (HTTP 204)')).toBeVisible({ timeout: 10_000 });
   await page.getByRole('button', { name: '통보 끄기' }).click();
+  const offDialog = page.getByRole('alertdialog');
+  await expect(offDialog).toContainText('전송 대기');
+  await expect(offDialog.getByRole('button', { name: '유지', exact: true })).toBeFocused();
+  await dialogHelp(page, '유지', '결정-통보');
+  await offDialog.getByRole('button', { name: '통보 끄기', exact: true }).click();
   await expect(page.getByText('꺼짐', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '시험 전송' })).toBeDisabled();
+});
+
+test('라인 연동: 카드마다 설명서 링크가 있고, F1은 초점이 있는 카드의 절을 연다', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/admin/line-keys?fake=fast');
+  const links = page.getByRole('link', { name: /^설명서의 '.+' 절을 새 탭에서 엽니다/ });
+  await expect(links).toHaveCount(3);
+  await expect(page.getByRole('link', { name: /'결정 통보' 절/ })).toHaveAttribute(
+    'href',
+    /\/help\/administrator#/,
+  );
+  // 통보 카드의 입력 칸에 초점을 두고 F1: 결정 통보 절이 열린다
+  await page.getByLabel('수신 주소').focus();
+  const opened = context.waitForEvent('page');
+  await page.keyboard.press('F1');
+  const manual = await opened;
+  await expect(manual.getByRole('heading', { level: 3, name: '결정 통보' })).toBeInViewport();
+  await manual.close();
+  // 메일 카드 안의 칸이면 메일 알림 절
+  await page.locator('[data-help] input, [data-help] textarea').last().focus();
+  const mail = context.waitForEvent('page');
+  await page.keyboard.press('F1');
+  const mailManual = await mail;
+  await expect(mailManual).toHaveURL(new RegExp(encodeURIComponent('메일-알림')));
+  await mailManual.close();
 });

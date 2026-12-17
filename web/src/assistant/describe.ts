@@ -1,10 +1,31 @@
-import { anomaly as A, assistant as M } from '../messages';
+import { anomaly as A, assistant as M, server } from '../messages';
+import { assistantLocal as L } from '../messages.assistantLocal';
+import { friendlyMessage } from '../api/errors';
 import { labelName, toolTitle, type ApprovalItem, type StepItem, type Timeline } from './timeline';
+import { projectChanges } from './projectChanges';
+import { keyChange, revokedKey, webhookChange } from './deliveryApproval';
+import { savedThresholds, settingsChange } from './settingsApproval';
+import { modelNumber } from '../domain/modelNames';
+import { lifecycle } from '../messages.lifecycle';
+import { record } from '../messages.record';
+import { copyReceipt } from './operationApproval';
+import { modelSummary } from './modelSummary';
+import { trendLines } from './trendSummary';
+import { countLines, projectLines } from './photoSummary';
+import { labelChanges, labelReceipt, missingPreview } from './labelPreview';
+import { inspectionChanges, missingInspection } from './inspectionApproval';
+import { jobApproval } from './jobApproval';
+import { jobText, startJobKind } from './jobProgress';
+import { inspectionReceipt, inspectionText, isInspectionStart } from './inspectionProgress';
+import { gpuChange, gpuSummary, incompleteSettings, roleName } from './settingsSummary';
 
 /** 한 단계를 평이한 문장으로 옮긴다: 어떤 작업인지(title), 무엇에 대해서인지(on), 결과 숫자(lines). */
 export interface StepText {
   title: string;
   lines: string[];
+  warningLines?: number[];
+  attention?: string;
+  accepted?: boolean;
 }
 
 type Labels = Pick<Timeline, 'aliases' | 'aliasOrder'>;
@@ -13,111 +34,106 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 const obj = (v: unknown): Record<string, unknown> | null =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 
-function countLines(counts: Record<string, unknown>, labels: Labels): string[] {
-  const lines: string[] = [];
-  const total = num(counts.total) ?? 0;
-  if ('ready' in counts && !('boxesPerClass' in counts)) {
-    lines.push(
-      A.assistantReadiness(
-        total,
-        num(counts.train),
-        num(counts.calibrationGood),
-        num(counts.defects),
-      ),
-    );
-    return lines;
-  }
-  if ('boxesPerClass' in counts) {
-    lines.push(M.results.boxes(num(counts.reviewed) ?? 0, total));
-    const boxes = obj(counts.boxesPerClass) ?? {};
-    for (const [label, n] of Object.entries(boxes))
-      if (typeof n === 'number') lines.push(M.results.boxCount(labelName(labels, label), n));
-    return lines;
-  }
-  lines.push(M.results.photos(total, num(counts.unlabeled) ?? 0));
-  const train = num(counts.train);
-  const val = num(counts.val);
-  const test = num(counts.test);
-  if (train !== null && val !== null && train + val + (test ?? 0) > 0)
-    lines.push(M.results.split(train, val, test ?? 0));
-  for (const [label, n] of Object.entries(obj(counts.labels) ?? {}))
-    if (typeof n === 'number') lines.push(M.results.labelCount(labelName(labels, label), n));
-  return lines;
-}
-
 export function jobTitle(step: StepItem): string {
+  if (step.tool === 'watch_control') return L.inspectionStatus.watchChange;
+  if (step.tool === 'search_models') return L.jobStatus.startingSearch;
+  if (step.tool === 'start_prelabel') return L.jobStatus.startingPrelabel;
   if (step.tool === 'get_job') {
+    if (step.job === 'search') return L.jobStatus.search;
+    if (step.job === 'prelabel') return L.jobStatus.prelabel;
     if (step.job === 'import') return M.jobImport;
     if (step.job === 'training') return M.jobTraining;
   }
-  return toolTitle(step.tool);
+  return toolTitle(step.tool, step.operationTitle);
 }
 
-export function describeStep(step: StepItem, labels: Labels): StepText {
+export function describeStep(step: StepItem, labels: Labels, statusInBadge = false): StepText {
   const title = jobTitle(step);
-  if (step.status === 'failed') return { title, lines: [M.results.failed(step.httpStatus)] };
-  if (step.status === 'running' || !step.result) return { title, lines: [] };
+  if (step.status === 'failed') {
+    if (step.tool === 'cancel_job' && step.failureCode === 'assistant_job_unknown')
+      return { title, attention: L.checkStatus, lines: [] };
+    return { title, lines: [M.results.failed(step.httpStatus)] };
+  }
+  if (step.result?.readProblem === 'disk_nearly_full')
+    return { title, lines: [friendlyMessage('disk_nearly_full', '')], warningLines: [0] };
+  if (!step.result || (step.status === 'running' && !(step.tool === 'get_job' && step.progress)))
+    return { title, lines: [] };
   const r = step.result;
+  if (isInspectionStart(step.tool)) return inspectionReceipt(title, step.tool, r);
   const lines: string[] = [];
+  if (
+    (step.tool === 'import_photos' || step.tool === 'get_job') &&
+    r.kind === 'import' &&
+    r.state === 'done'
+  ) {
+    const added = num(r.added),
+      skipped = num(r.skippedCount),
+      format = num(r.unsupportedFormatCount);
+    if (
+      added !== null &&
+      skipped !== null &&
+      Number.isSafeInteger(added) &&
+      Number.isSafeInteger(skipped) &&
+      Math.min(added, skipped) >= 0
+    ) {
+      lines.push(L.importCount(added, skipped));
+      if (format !== null && Number.isSafeInteger(format) && format > 0 && format <= skipped)
+        lines.push(L.formatSkipped(format, server.skipReason.unsupported_format));
+      return { title, lines, warningLines: skipped > 0 ? lines.map((_, i) => i) : [] };
+    }
+  }
+  if (startJobKind(step.tool) || step.tool === 'get_job' || step.tool === 'cancel_job')
+    return jobText(title, step, statusInBadge);
   switch (step.tool) {
+    case 'drift_thresholds':
+      lines.push(...savedThresholds(r));
+      break;
+    case 'get_gpu_settings':
+    case 'set_gpu_settings':
+      lines.push(gpuSummary(r) ?? 'GPU 설정값을 확인하지 못했습니다.');
+      if (step.tool === 'get_gpu_settings') lines.push('저장된 설정은 GPU로 학습할 때 적용됩니다.');
+      break;
     case 'list_projects':
-      lines.push(M.results.projects(Array.isArray(r.items) ? r.items.length : 0));
+      if (Array.isArray(r.items)) lines.push(M.results.projects(r.items.length));
       break;
     case 'create_project':
       lines.push(M.results.created);
       break;
-    case 'get_project': {
-      const labelList = Array.isArray(r.labels) ? r.labels.length : 0;
-      lines.push(M.results.project(num(r.photoCount) ?? 0, num(r.modelCount) ?? 0, labelList));
-      if (typeof r.normalLabel === 'string')
-        lines.push(M.results.normalLabel(labelName(labels, r.normalLabel)));
-      break;
-    }
+    case 'get_project':
+      return { title, ...projectLines(r, labels) };
     case 'patch_project':
       if (typeof r.normalLabel === 'string')
         lines.push(M.results.normalLabel(labelName(labels, r.normalLabel)));
       else lines.push(M.results.saved);
       break;
+    case 'revoke_inference_key': {
+      const id = revokedKey(r);
+      if (!id) return { title, lines: [L.lineKey.endings.keyUnknown.title], warningLines: [0] };
+      lines.push(L.lineKey.revoked(id));
+      break;
+    }
     case 'delete_project':
+      if (r.complete !== true) {
+        return {
+          title,
+          lines: [r.complete === false ? L.removal.leftover : L.removal.unknown],
+          warningLines: [0],
+        };
+      }
+      lines.push(L.removal.done);
+      break;
     case 'delete_photo':
     case 'delete_photos':
     case 'delete_label':
       lines.push(M.results.deleted);
-      break;
-    case 'import_photos':
-    case 'start_training':
-      lines.push(M.results.accepted);
       break;
     case 'list_photos': {
       const counts = obj(r.counts);
       if (counts) lines.push(...countLines(counts, labels));
       break;
     }
-    case 'model_results': {
-      const total = num(r.total) ?? num(r.totalPhotos);
-      const correct = num(r.correct);
-      if (total !== null && correct !== null && total > 0)
-        lines.push(M.results.accuracy(correct, total, Math.round((correct / total) * 100)));
-      else if (total !== null) lines.push(M.results.photos(total, 0));
-      const per = obj(r.perClass);
-      if (per)
-        for (const [label, v] of Object.entries(per)) {
-          const c = obj(v);
-          if (c)
-            lines.push(
-              M.results.detectFound(
-                labelName(labels, label),
-                num(c.found) ?? 0,
-                num(c.missed) ?? 0,
-                num(c.false) ?? 0,
-              ),
-            );
-        }
-      if (Array.isArray(r.mistakes)) lines.push(M.results.mistakes(r.mistakes.length));
-      if (r.usedForSelection === 1 || (r.usedForSelection as unknown) === true)
-        lines.push(M.results.selectionUsed);
-      break;
-    }
+    case 'model_results':
+      return modelSummary(r, labels);
     case 'predict': {
       const verdict = typeof r.verdict === 'string' ? r.verdict : null;
       if (verdict)
@@ -131,18 +147,6 @@ export function describeStep(step: StepItem, labels: Labels): StepText {
       else lines.push(M.results.done);
       break;
     }
-    case 'get_job': {
-      const p = step.progress;
-      if (p) {
-        const parts = [
-          M.jobState[p.state ?? ''] ?? p.state ?? '',
-          p.stage ? (M.stage[p.stage] ?? '') : '',
-          p.epochs !== null && p.epoch !== null ? M.epochs(p.epoch, p.epochs) : '',
-        ].filter(Boolean);
-        if (parts.length) lines.push(parts.join(' · '));
-      }
-      break;
-    }
     case 'photo_thumbnail':
     case 'anomaly_heatmap':
     case 'detection_original':
@@ -154,61 +158,77 @@ export function describeStep(step: StepItem, labels: Labels): StepText {
     case 'put_mask':
       lines.push(M.results.maskSaved);
       break;
+    case 'import_labels':
+    case 'import_labels_folder':
+    case 'import_staged_labels':
+      lines.push(...labelReceipt(r));
+      break;
+    case 'operation_trends':
+      return { title, ...trendLines(r) };
     case 'inspection_folders':
-      lines.push(
-        M.results.inspection.folders(
-          Array.isArray(r.input) ? r.input.length : 0,
-          Array.isArray(r.output) ? r.output.length : 0,
-        ),
-      );
+      if (!Array.isArray(r.input) || !Array.isArray(r.output))
+        return { title, lines: [M.results.inspection.missingCount], warningLines: [0] };
+      lines.push(M.results.inspection.folders(r.input.length, r.output.length));
       break;
+    case 'decisions':
+    case 'search_decisions':
     case 'list_inspections':
-      lines.push(M.results.inspection.list(Array.isArray(r.items) ? r.items.length : 0));
-      break;
-    case 'inspect_folder':
-    case 'inspect_uploaded':
-      lines.push(M.results.inspection.started);
-      break;
-    case 'inspection_status':
-    case 'cancel_inspection': {
-      // 진행: 서버가 알려 준 상태와 처리한 장수, 판정별 수, 확정을 기다리는 재검 수
-      const state = typeof r.state === 'string' ? r.state : null;
-      const total = num(r.total);
-      const processed = num(r.processed);
-      if (state && total !== null && processed !== null)
-        lines.push(
-          M.results.inspection.progress(
-            M.results.inspection.state[state] ?? state,
-            processed,
-            total,
-          ),
-        );
-      const counts = obj(r.counts);
-      if (counts)
-        for (const [label, n] of Object.entries(counts))
-          if (typeof n === 'number')
-            lines.push(
-              M.results.inspection.counts(M.results.verdict[label] ?? labelName(labels, label), n),
-            );
-      const review = num(r.reviewCount);
-      if (review !== null && review > 0) lines.push(M.results.inspection.review(review));
-      if (step.tool === 'cancel_inspection') lines.push(M.results.inspection.stopped);
+    case 'inspection_results': {
+      const messages = M.results.inspection;
+      if (step.tool === 'decisions' && typeof r.downloadUrl === 'string') {
+        lines.push(L.download.prepare);
+        break;
+      }
+      if (!Array.isArray(r.items) || !r.items.every(obj))
+        return { title, lines: [messages.missingCount], warningLines: [0] };
+      const n = r.items.length;
+      if (step.tool === 'list_inspections') {
+        lines.push(messages.list(n));
+        if (num(r.nextOffset) !== null) lines.push(messages.mayContinue);
+        break;
+      }
+      if (step.tool === 'inspection_results') {
+        const total = num(r.total);
+        if (r.total != null && (total === null || !Number.isSafeInteger(total) || total < n))
+          return { title, lines: [messages.missingCount], warningLines: [0] };
+        lines.push(messages.rows(n, total));
+      } else {
+        lines.push(messages.records(n, step.tool === 'search_decisions'));
+      }
+      if (r.nextCursor != null) lines.push(messages.more);
       break;
     }
-    case 'inspection_results':
-      lines.push(M.results.inspection.rows(Array.isArray(r.items) ? r.items.length : 0));
+    case 'watch_control':
+    case 'inspection_status':
+    case 'cancel_inspection':
+      return inspectionText(
+        title,
+        r,
+        (label) => labelName(labels, label),
+        step.tool === 'cancel_inspection',
+      );
+    case 'review_region':
+      lines.push(L.decision.regionSaved);
+      break;
+    case 'confirm_line':
+      lines.push(r.undone === true ? L.decision.lineUndone : L.decision.lineSaved);
       break;
     case 'review_inspection':
       lines.push(M.results.inspection.decided);
       break;
     case 'undo_inspection':
-      lines.push(M.results.inspection.undone);
+      lines.push(
+        r.needsReview === true
+          ? L.decision.needsReview
+          : r.verdict === 'REVIEW'
+            ? M.results.inspection.undone
+            : r.needsReview === false && (r.verdict === 'OK' || r.verdict === 'NG')
+              ? L.decision.automatic(M.results.verdict[r.verdict]!)
+              : L.decision.undone,
+      );
       break;
     case 'describe_model':
       lines.push(M.results.modelDescribed);
-      break;
-    case 'mask_labelme':
-      lines.push(M.results.labelMe);
       break;
     case 'training_preflight': {
       const status = str(r.status);
@@ -220,14 +240,34 @@ export function describeStep(step: StepItem, labels: Labels): StepText {
       lines.push(M.results.candidateEstimate(seconds));
       break;
     }
+    case 'reindex_photos':
+    case 'verify_photos': {
+      const indexed = step.tool === 'reindex_photos';
+      const count = num(indexed ? r.indexed : r.verified);
+      const O = record.originals;
+      if (count === null || !Number.isSafeInteger(count) || count < 0)
+        return { title, lines: [O.receiptMissing], warningLines: [0] };
+      lines.push(indexed ? O.reindexed(count) : O.verified(count));
+      break;
+    }
     case 'copy_inspection':
-      lines.push(M.results.inspection.copied);
+      return copyReceipt(title, r);
+    case 'archive_inspection':
+      lines.push(lifecycle.archiveDone);
+      break;
+    case 'delete_inspection':
+      lines.push(L.operation.deleted);
       break;
     case 'inspection_csv':
     case 'download_model_package':
-      lines.push(M.results.inspection.download);
+    case 'mask_labelme':
+    case 'export_labels':
+    case 'download_report':
+    case 'export_snapshot':
+      lines.push(L.download.prepare);
       break;
     case 'patch_photo':
+    case 'bulk_move':
     case 'create_label':
     case 'rename_label':
     case 'put_annotation':
@@ -246,6 +286,8 @@ export function describeApproval(
   person: (username: string) => string = (username) => username,
 ): string[] {
   const lines: string[] = [];
+  if (a.tool === 'patch_project' && a.target.previousProject !== undefined)
+    return projectChanges(a.target) ?? [L.project.missing];
   switch (a.tool) {
     case 'anomaly_auto_ok': {
       const { project_id, model_id, enabled, reason, threshold } = a.target;
@@ -271,7 +313,15 @@ export function describeApproval(
       lines.push(M.approval.labelDelete(labelName(labels, a.target.label ?? ''), a.photoCount));
       break;
     case 'cancel_job':
-      lines.push(M.approval.jobCancel);
+      lines.push(...(jobApproval(a)?.lines ?? [L.jobApproval.missing]));
+      break;
+    case 'import_staged_labels':
+    case 'import_labels_folder':
+      lines.push(...(labelChanges(a) ?? [missingPreview]));
+      break;
+    case 'inspect_uploaded':
+    case 'inspect_folder':
+      lines.push(...(inspectionChanges(a) ?? [missingInspection]));
       break;
     case 'cancel_inspection':
       lines.push(M.approval.inspectionCancel);
@@ -279,8 +329,23 @@ export function describeApproval(
     case 'copy_inspection':
       lines.push(M.approval.inspectionCopy);
       break;
-    default:
-      lines.push(M.approval.generic(toolTitle(a.tool)));
+    case 'set_gpu_settings':
+      lines.push(...(gpuChange(a.target) ?? [incompleteSettings]));
+      break;
+    case 'field_settings':
+    case 'review_settings':
+    case 'drift_thresholds':
+    case 'set_retention':
+      lines.push(...(settingsChange(a) ?? [L.settingsChange.missing]));
+      break;
+    case 'assign_role':
+    case 'set_access':
+    case 'configure':
+      break;
+    default: {
+      const title = toolTitle(a.tool, a.operationTitle);
+      if (title !== M.unknownTool) lines.push(M.approval.generic(title));
+    }
   }
   const target = a.target;
   switch (a.tool) {
@@ -296,25 +361,14 @@ export function describeApproval(
         lines.push(`접근 권한을 얻는 사용자 · ${target.gainingUsers.map(person).join(', ')}`);
       break;
     case 'assign_role': {
-      const roles: Record<string, string> = {
-        admin: '서버 관리자',
-        manager: '프로젝트 관리자',
-        labeller: '라벨 담당자',
-        inspector: '검사자',
-        viewer: '보기 전용',
-        team: '팀 구성원',
-      };
-      const role = (name?: string | null) => (name ? (roles[name] ?? name) : '접근 권한 없음');
       if (target.username)
         lines.push(
-          `${person(target.username)} · ${role(target.previousRole)} → ${role(target.nextRole)}`,
+          `${person(target.username)} · ${roleName(target.previousRole)} → ${roleName(target.nextRole)}`,
         );
       break;
     }
     case 'configure':
-      if (target.previousUrl) lines.push(`현재 통보 주소 · ${target.previousUrl}`);
-      if (target.url) lines.push(`새 통보 주소 · ${target.url}`);
-      else lines.push('결정 통보 중지');
+      lines.push(...(webhookChange(target) ?? [L.webhook.missing]));
       break;
     case 'send_candidate':
       if (target.decisionId) lines.push(`현장 사진 판정 ID · ${target.decisionId}`);
@@ -332,11 +386,10 @@ export function describeApproval(
       break;
     }
     case 'revoke_inference_key':
-      if (target.kid) lines.push(`생산 라인 키 ID · ${target.kid}`);
-      break;
+      return keyChange(a) ?? [L.lineKey.missing];
     case 'activate_model':
     case 'delete_model':
-      if (target.model_id) lines.push(`모델 ID · ${target.model_id}`);
+      if (target.model_id) lines.push(`모델 번호 · ${modelNumber(target.model_id)}`);
       break;
     case 'delete_inspection':
       if (target.jid) lines.push(`검사 ID · ${target.jid}`);

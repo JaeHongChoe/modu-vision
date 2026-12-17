@@ -10,7 +10,7 @@ def test_retry_while_first_request_is_in_flight(team, monkeypatch):
     admin = login(api, "admin")
     pid = api.post("/api/v2/projects", json={"name":"순서 확인", "task":"classification"}, headers=admin).json()["id"]
     project = f"/api/v2/projects/{pid}"
-    key = api.post(project + "/inference-keys", headers=admin).json()["key"]
+    key = api.post(project + "/inference-keys", headers=admin, json={"name": "입고 라인"}).json()["key"]
     api.cookies.clear()
     entered, release = threading.Event(), threading.Event()
     reserve = line_inference.reserve
@@ -46,7 +46,7 @@ def test_refused_model_can_be_retried_without_creating_a_pending_decision(team, 
     admin = login(api, "admin")
     pid = api.post("/api/v2/projects", json={"name":"모델 거부", "task":"classification"}, headers=admin).json()["id"]
     project = f"/api/v2/projects/{pid}"
-    key = api.post(project + "/inference-keys", headers=admin).json()["key"]
+    key = api.post(project + "/inference-keys", headers=admin, json={"name": "입고 라인"}).json()["key"]
     def reject(*args, **kwargs):
         raise ApiV2Error(422, "unsupported_model", "검사 모델을 선택하세요.")
     monkeypatch.setattr(line_inference.routes, "require_model_kind", reject)

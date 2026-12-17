@@ -3,6 +3,7 @@ import type {
   InputChanges,
   JobResponse,
   ManifestEvaluation,
+  MissedEvaluationPage,
 } from '../generated';
 import { friendlyMessage } from '../errors';
 import { record as M } from '../../messages.record';
@@ -66,6 +67,7 @@ export function reevaluationFromServer(e: ManifestEvaluation): Reevaluation {
     metrics: e.metrics
       ? {
           total: e.metrics.total ?? null,
+          ...(e.metrics.failed != null ? { failed: e.metrics.failed } : {}),
           correct: e.metrics.correct ?? null,
           wrong: e.metrics.wrong ?? null,
           missed: e.metrics.missed ?? null,
@@ -78,17 +80,53 @@ export function reevaluationFromServer(e: ManifestEvaluation): Reevaluation {
 
 export function createHttpEvaluations(http: Http, pollMs: number): EvaluationApi {
   return {
+    async missedPhotos(projectId, modelId, evaluationId, offset, limit, metric = 'missed') {
+      const root = `${base(projectId)}/models/${encodeURIComponent(modelId)}`;
+      const page = await http.get<MissedEvaluationPage>(
+        `${root}/evaluations/${encodeURIComponent(evaluationId)}/missed?offset=${offset}&limit=${limit}${metric === 'wrong' ? '&metric=wrong' : ''}`,
+      );
+      return {
+        total: page.total,
+        items: page.items.map((row) => {
+          const path = `${root}/evidence/photos/${encodeURIComponent(row.id)}`;
+          const preview = http.url(`${path}/preview`);
+          return {
+            id: row.id,
+            file: row.name,
+            url: http.url(`${path}/thumbnail`),
+            preview,
+            ...(row.width && row.height
+              ? {
+                  original: {
+                    width: row.width,
+                    height: row.height,
+                    url: page.canExport ? http.url(`${path}/original`) : preview,
+                  },
+                }
+              : {}),
+            truth: row.truth ?? [],
+            prediction: row.prediction,
+            modelVerdict: row.modelVerdict,
+            verdict: row.verdict,
+          };
+        }),
+      };
+    },
     async list(projectId, modelId) {
       const items = await http.get<ManifestEvaluation[]>(
         `${base(projectId)}/models/${encodeURIComponent(modelId)}/evaluations`,
       );
       return items.map(reevaluationFromServer).sort((a, b) => b.evaluatedAt - a.evaluatedAt);
     },
-    async run(projectId, modelId, onWait) {
+    async run(projectId, modelId, onWait, expectedRegionRevision) {
+      const revision =
+        expectedRegionRevision === undefined
+          ? ''
+          : `?expectedRegionRevision=${expectedRegionRevision}`;
       const raw = await settleEvaluation<ManifestEvaluation>(
         http,
         projectId,
-        `${base(projectId)}/models/${encodeURIComponent(modelId)}/evaluations`,
+        `${base(projectId)}/models/${encodeURIComponent(modelId)}/evaluations${revision}`,
         undefined,
         pollMs,
         onWait,
@@ -110,6 +148,7 @@ export function inputChangesFromServer(
     added: c.added.length,
     removed: c.removed.length,
     edited: c.edited.length,
+    ...(c.splitOnlyCount !== undefined ? { splitOnlyCount: c.splitOnlyCount } : {}),
     count: c.count,
   }));
 }

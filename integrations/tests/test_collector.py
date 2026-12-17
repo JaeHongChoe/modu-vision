@@ -1,0 +1,445 @@
+"""Collector rules: pixel decoding, and which frame becomes which part.
+
+The binding tests drive the real Collector and Spool with a scripted source, so the times
+of every frame are chosen by the test. The camera and stream integrations are in
+test_gige.py (Aravis fake GigE camera through Harvesters) and test_rtsp.py (MediaMTX and
+ffmpeg).
+"""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import base64
+import hashlib
+from io import BytesIO
+import json
+import threading
+import time
+
+import numpy as np
+from PIL import Image
+import pytest
+
+from collector import Clock, Collector, Spool, load
+from pixels import FORMATS, demosaic, to_jpeg, to_rgb
+from sources import CameraLost, Frame, onvif_stream_uri, username_token, with_credentials
+
+
+# --------------------------------------------------------------------------- pixels
+
+def mosaic(rgb, pattern):
+    height, width, _ = rgb.shape
+    raw = np.zeros((height, width), dtype=rgb.dtype)
+    for index, colour in enumerate(pattern):
+        raw[index // 2::2, index % 2::2] = rgb[index // 2::2, index % 2::2, "RGB".index(colour)]
+    return raw
+
+
+@pytest.mark.parametrize("pattern,name", [("RGGB", "BayerRG8"), ("GRBG", "BayerGR8"), ("GBRG", "BayerGB8"), ("BGGR", "BayerBG8")])
+def test_bayer_patterns_recover_a_flat_colour_exactly(pattern, name):
+    rgb = np.zeros((6, 8, 3), dtype=np.uint8)
+    rgb[...] = (200, 100, 50)
+    out = to_rgb(name, mosaic(rgb, pattern).tobytes(), 8, 6)
+    assert (out == rgb).all()
+
+
+def test_bayer_pattern_is_not_confused_with_its_neighbour():
+    rgb = np.zeros((4, 4, 3), dtype=np.uint8)
+    rgb[..., 0] = 255                     # pure red
+    raw = mosaic(rgb, "RGGB").tobytes()
+    assert (to_rgb("BayerRG8", raw, 4, 4)[..., 0] == 255).all()
+    assert (to_rgb("BayerBG8", raw, 4, 4)[..., 2] == 255).all()   # read with the wrong pattern it turns blue
+
+
+def test_twelve_bit_bayer_scales_to_eight_bits():
+    rgb = np.zeros((4, 4, 3), dtype=np.uint16)
+    rgb[...] = (4095, 2048, 0)
+    out = to_rgb("BayerGR12", mosaic(rgb, "GRBG").astype("<u2").tobytes(), 4, 4)
+    assert (out == (255, 128, 0)).all()
+
+
+@pytest.mark.parametrize("name,bits", [("Mono8", 8), ("Mono10", 10), ("Mono12", 12), ("Mono16", 16)])
+def test_mono_keeps_grey_values(name, bits):
+    top = (1 << bits) - 1
+    values = np.array([0, top // 2, top, 1], dtype=np.uint8 if bits == 8 else "<u2")
+    out = to_rgb(name, values.tobytes(), 2, 2)
+    expected = [round(v * 255 / top) for v in values.astype(int)]
+    assert out[..., 0].ravel().tolist() == expected
+    assert (out[..., 0] == out[..., 1]).all() and (out[..., 1] == out[..., 2]).all()
+
+
+def test_packed_or_wrong_layout_is_refused():
+    with pytest.raises(ValueError, match="above 10 bits"):
+        to_rgb("Mono10", np.array([1024, 0, 0, 0], dtype="<u2").tobytes(), 2, 2)
+    with pytest.raises(ValueError, match="samples"):
+        to_rgb("Mono12", bytes(6), 2, 2)
+    with pytest.raises(ValueError, match="unsupported"):
+        to_rgb("Mono12Packed", bytes(6), 2, 2)
+    with pytest.raises(ValueError):
+        demosaic(np.zeros((1, 4)), "RGGB")
+
+
+def test_rgb_and_bgr_and_jpeg():
+    pixel = np.array([[[10, 20, 30]]], dtype=np.uint8)
+    assert to_rgb("RGB8", pixel.tobytes(), 1, 1).tolist() == [[[10, 20, 30]]]
+    assert to_rgb("BGR8", pixel.tobytes(), 1, 1).tolist() == [[[30, 20, 10]]]
+    jpeg = to_jpeg("Mono8", bytes([128]) * 64, 8, 8)
+    image = Image.open(BytesIO(jpeg))
+    assert image.size == (8, 8) and image.format == "JPEG"
+    assert {"Mono8", "Mono10", "Mono12", "BayerRG8", "BayerBG12"} <= set(FORMATS)
+
+
+# --------------------------------------------------------------------------- binding
+
+class ScriptedSource:
+    """A camera whose frames the test places in time. Offsets are seconds after arming."""
+
+    kind = "scripted"
+
+    def __init__(self):
+        self.queue = []
+        self.is_open = False
+        self.opens = 0
+        self.triggers = []
+        self.fail_next = None
+        self.fail_open = 0
+
+    def open(self):
+        if self.fail_open:
+            self.fail_open -= 1
+            raise CameraLost("camera rebooting")
+        self.is_open = True
+        self.opens += 1
+
+    def close(self):
+        self.is_open = False
+
+    def trigger(self):
+        self.triggers.append(time.monotonic())
+
+    def drain(self):
+        self.queue = [f for f in self.queue if f.arrived > time.monotonic()]
+
+    def check(self):
+        return None
+
+    def next(self, timeout):
+        if self.fail_next is not None:
+            error, self.fail_next = self.fail_next, None
+            raise error
+        now = time.monotonic()
+        ready = [f for f in self.queue if f.arrived <= now]
+        if ready:
+            frame = min(ready, key=lambda f: f.arrived)
+            self.queue.remove(frame)
+            return frame
+        time.sleep(min(timeout, .002))
+        return None
+
+    def add(self, arrived, *, device=None, label="x"):
+        self.queue.append(Frame(arrived=arrived, jpeg=f"frame-{label}".encode(), pixel_format="JPEG",
+                                device_seconds=device))
+
+
+def arm(spool_dir, part, token, *, deadline=1.0):
+    now = time.monotonic()
+    payload = {"part": part, "token": token, "armedAt": now, "deadlineAt": now + deadline}
+    (spool_dir / ".armed.tmp").write_text(json.dumps(payload))
+    (spool_dir / ".armed.tmp").replace(spool_dir / "armed.json")
+    return now
+
+
+def disarm(spool_dir):
+    (spool_dir / "armed.json").write_text(json.dumps({"part": 0, "token": None}))
+
+
+def run_for(collector, seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        collector.step(wait=.002)
+
+
+@pytest.fixture
+def line(tmp_path):
+    spool = tmp_path / "spool"
+    spool.mkdir()
+    disarm(spool)
+    return spool
+
+
+def make(line, trigger, **kw):
+    source = ScriptedSource()
+    collector = Collector(source, Spool(line), trigger=trigger, reconnect_seconds=.05, **kw)
+    collector.step()
+    return source, collector
+
+
+def test_hardware_trigger_takes_the_first_frame_after_arming_and_marks_a_second(line):
+    source, collector = make(line, "hardware")
+    at = arm(line, 7, "run-1-7")
+    source.add(at - .05, label="before")         # captured before the part was armed
+    source.add(at + .02, label="ours")
+    source.add(at + .06, label="second")
+    run_for(collector, .15)
+    assert (line / "run-1-7.jpg").read_bytes() == b"frame-ours"
+    assert (line / "run-1-7.ambiguous").exists()
+    assert collector.counts["too_early"] == 1 and collector.counts["ambiguous"] == 1
+
+
+def test_frames_without_an_armed_part_are_dropped(line):
+    source, collector = make(line, "hardware")
+    now = time.monotonic()
+    source.add(now + .01)
+    source.add(now + .02)
+    run_for(collector, .08)
+    assert collector.counts["no_part"] == 2
+    assert not list(line.glob("*.jpg"))
+
+
+def test_camera_timestamp_decides_capture_time_not_arrival(line):
+    """A frame exposed before arming but transferred late belongs to no part."""
+    source, collector = make(line, "hardware")
+    # Teach the clock the camera's offset with frames that arrive 5 ms after capture.
+    now = time.monotonic()
+    offset = 1000.0
+    for i in range(5):
+        source.add(now + .005 + i * .004, device=now + i * .004 - offset)
+    run_for(collector, .05)
+    at = arm(line, 8, "run-1-8")
+    source.add(at + .03, device=at - .02 - offset, label="old")     # captured 20 ms before arming
+    source.add(at + .05, device=at + .04 - offset, label="ours")
+    run_for(collector, .12)
+    assert (line / "run-1-8.jpg").read_bytes() == b"frame-ours"
+    assert not (line / "run-1-8.ambiguous").exists()
+
+
+def stamped(arrived, device):
+    return Frame(arrived=arrived, jpeg=b"x", pixel_format="JPEG", device_seconds=device)
+
+
+def test_clock_dates_a_queued_frame_by_its_timestamp_and_its_floor_rises_slowly():
+    clock = Clock()
+    for i in range(5):
+        assert clock.captured(stamped(100 + i * .1 + .05, i * .1)) == pytest.approx(100 + i * .1 + .05)
+    assert clock.trusted_since() == pytest.approx(100.45)
+    # Made at camera time 0.5, held one second in a network buffer: dated when it was made.
+    assert clock.captured(stamped(101.55, .5)) == pytest.approx(100.55, abs=.01)
+    # A stream that stays a second behind is still dated early a minute later (floor creeps 0.5 %).
+    for i in range(600):
+        captured = clock.captured(stamped(101.65 + i * .1, .6 + i * .1))
+    assert 101.65 + 599 * .1 - captured > .6
+    # Camera time going backwards means the camera or stream restarted: the mapping starts again.
+    clock.captured(stamped(200, 3.0))
+    assert clock.trusted_since() == float("inf")
+
+
+def test_free_run_refuses_frames_that_waited_in_a_queue_even_when_they_arrive_late(line):
+    """A one-way network hold releases old frames after arming: their timestamps date them."""
+    source, collector = make(line, "free", settle=.05)
+    now = time.monotonic()
+    for i in range(8):
+        source.add(now - .2 + i * .01, device=-.2 + i * .01)
+    run_for(collector, .1)
+    at = arm(line, 11, "run-1-11")
+    base = at - now
+    # Frames made 50 to 10 ms before arming, delivered 100 ms after it in a burst.
+    for k, made in enumerate((base - .05, base - .03, base - .01)):
+        source.add(at + .1 + k * .001, device=made, label=f"old{k}")
+    source.add(at + .16, device=base + .1, label="ours")
+    run_for(collector, .25)
+    assert (line / "run-1-11.jpg").read_bytes() == b"frame-ours"
+    assert collector.counts["too_early"] >= 3
+
+
+def test_free_run_needs_the_clock_trusted_before_arming(line):
+    source, collector = make(line, "free", settle=.02)
+    now = time.monotonic()
+    at = arm(line, 12, "run-1-12")
+    for i in range(10):
+        source.add(at + .01 + i * .01, device=at - now + i * .01)
+    run_for(collector, .2)
+    assert not (line / "run-1-12.jpg").exists()
+    assert collector.counts["unsteady"] > 0
+
+
+def test_software_trigger_fires_once_and_ignores_older_frames(line):
+    source, collector = make(line, "software")
+    at = arm(line, 9, "run-1-9")
+    source.add(at - .01, label="queued")          # sitting in the queue from before
+    run_for(collector, .01)
+    assert len(source.triggers) == 1
+    fired = source.triggers[0]
+    source.add(fired + .02, label="ours")
+    run_for(collector, .1)
+    assert (line / "run-1-9.jpg").read_bytes() == b"frame-ours"
+    assert len(source.triggers) == 1
+
+
+def test_software_trigger_is_repeated_after_the_camera_reconnects_mid_part(line):
+    source, collector = make(line, "software")
+    arm(line, 10, "run-1-10", deadline=2.0)
+    run_for(collector, .01)
+    assert len(source.triggers) == 1
+    source.fail_next = CameraLost("cable pulled")
+    source.fail_open = 2                          # two failed attempts while it reboots
+    run_for(collector, .3)
+    assert collector.counts["reconnects"] == 1 and source.opens == 2
+    assert len(source.triggers) == 2
+    source.add(source.triggers[-1] + .01, label="after-reconnect")
+    run_for(collector, .05)
+    assert (line / "run-1-10.jpg").read_bytes() == b"frame-after-reconnect"
+
+
+def test_software_trigger_fires_again_without_a_frame_and_extra_frames_stay_this_part(line):
+    source, collector = make(line, "software", retrigger=.05)
+    arm(line, 15, "run-1-15")
+    run_for(collector, .13)
+    assert len(source.triggers) >= 2 and collector.counts["retriggers"] >= 1
+    first = source.triggers[0]
+    source.add(time.monotonic() + .005, label="late-first")
+    source.add(time.monotonic() + .01, label="second")
+    run_for(collector, .05)
+    assert first < time.monotonic()
+    assert (line / "run-1-15.jpg").read_bytes() == b"frame-late-first"
+    assert not (line / "run-1-15.ambiguous").exists()
+    assert collector.counts["extra"] == 1
+    fired = len(source.triggers)
+    run_for(collector, .12)
+    assert len(source.triggers) == fired          # no more triggers once the part has its frame
+
+
+def test_free_run_waits_for_settle_and_a_steady_stream(line):
+    source, collector = make(line, "free", settle=.05, stall=.05)
+    start = time.monotonic()
+    for i in range(30):                          # 100 frames per second, steady
+        source.add(start + i * .01, label=f"f{i}")
+    run_for(collector, .1)
+    at = arm(line, 11, "run-1-11")
+    run_for(collector, .25)
+    delivered = (line / "run-1-11.jpg").read_bytes().decode()
+    index = int(delivered.split("-f")[1])
+    assert start + index * .01 >= at + .05
+
+
+def test_free_run_refuses_frames_after_a_stall_or_a_burst(line):
+    source, collector = make(line, "free", settle=.02, stall=.05)
+    start = time.monotonic()
+    for i in range(10):
+        source.add(start + i * .01)
+    run_for(collector, .12)
+    at = arm(line, 12, "run-1-12", deadline=.6)
+    # The stream stalls for 0.15 s, then queued frames arrive in a burst, then it is steady again.
+    burst_at = at + .15
+    for i in range(8):
+        source.add(burst_at + i * .0005, label=f"burst{i}")
+    for i in range(3):
+        source.add(burst_at + .01 + i * .01, label=f"steady{i}")
+    run_for(collector, .4)
+    assert not (line / "run-1-12.jpg").exists()
+    assert collector.counts["unsteady"] > 0
+
+
+def test_a_part_closed_before_the_frame_is_written_gets_nothing(line):
+    source, collector = make(line, "hardware")
+    at = arm(line, 13, "run-1-13")
+    disarm(line)                                  # the gateway timed out and closed the part
+    source.add(at + .01)
+    run_for(collector, .05)
+    assert not list(line.glob("*.jpg"))
+
+
+def test_delivered_frame_is_copied_to_the_watched_folder(line, tmp_path):
+    watched = tmp_path / "watched"
+    source, collector = make(line, "hardware", mirror_folder=watched, status_file=tmp_path / "collector.json")
+    at = arm(line, 14, "run-1-14")
+    source.add(at + .01, label="ours")
+    run_for(collector, .05)
+    assert (watched / "part-14-run-1-14.jpg").read_bytes() == b"frame-ours"
+    assert not list(watched.glob(".*"))
+    collector.write_status(force=True)
+    status = json.loads((tmp_path / "collector.json").read_text())
+    assert status["camera"] == "up" and status["delivered"] == 1
+
+
+def test_status_is_written_into_a_folder_that_does_not_exist_yet(line, tmp_path):
+    status = tmp_path / "state" / "modu-line" / "collector-status.json"
+    source, collector = make(line, "hardware", status_file=status)
+    collector.write_status(force=True)
+    assert json.loads(status.read_text())["camera"] in ("up", "down")
+    assert status.parent.stat().st_mode & 0o777 == 0o700
+
+
+def test_a_status_file_that_cannot_be_written_is_logged_once_with_its_relative_path(line, tmp_path, caplog):
+    blocked = tmp_path / "config" / "state"
+    blocked.parent.mkdir()
+    blocked.write_text("a file where the status folder should be")
+    with caplog.at_level("WARNING", logger="modu.collector"):
+        source, collector = make(line, "hardware", status_file=blocked / "collector-status.json",
+                                 config_dir=blocked.parent)
+        for _ in range(3):
+            collector.write_status(force=True)
+    messages = [record.getMessage() for record in caplog.records if "status" in record.getMessage()]
+    assert len(messages) == 1, messages
+    assert "state/collector-status.json" in messages[0] and str(tmp_path) not in messages[0]
+    # Once the folder can be created again the status is written, and a later failure is reported again.
+    blocked.unlink()
+    collector.write_status(force=True)
+    assert (blocked / "collector-status.json").is_file()
+
+
+def test_config_is_checked(tmp_path):
+    def write(text):
+        path = tmp_path / "c.toml"
+        path.write_text(text)
+        return path
+    good = f'spool = "{tmp_path}/spool"\n[camera]\nkind = "genicam"\nproducer = "/x.cti"\ntrigger = "software"\npixel_format = "BayerRG8"\n'
+    assert load(write(good))["camera"]["trigger"] == "software"
+    for bad in ['spool = "relative"\n[camera]\nkind = "genicam"\n',
+                f'spool = "{tmp_path}"\n[camera]\nkind = "gige"\n',
+                f'spool = "{tmp_path}"\n[camera]\nkind = "rtsp"\nurl = "rtsp://127.0.0.1/x"\ntrigger = "software"\n',
+                f'spool = "{tmp_path}"\n[camera]\nkind = "genicam"\npixel_format = "Mono12Packed"\n',
+                f'spool = "{tmp_path}"\n[camera]\nkind = "rtsp"\nsettle_s = -1\n']:
+        with pytest.raises(ValueError):
+            load(write(bad))
+
+
+# --------------------------------------------------------------------------- ONVIF and URLs
+
+def test_onvif_stream_uri_sends_a_password_digest_and_stays_on_the_configured_host():
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            return None
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            seen.append((self.path, body))
+            nonce = base64.b64decode(body.split("Base64Binary\">")[1].split("<")[0])
+            created = body.split("utility-1.0.xsd\">")[1].split("<")[0]
+            digest = body.split("#PasswordDigest\">")[1].split("<")[0]
+            expected = base64.b64encode(hashlib.sha1(nonce + created.encode() + b"camera-pass").digest()).decode()
+            if digest != expected:
+                self.send_response(401)
+                self.end_headers()
+                return
+            if "GetCapabilities" in body:
+                reply = "<XAddr>http://inside-nat/onvif/media</XAddr>"
+            elif "GetProfiles" in body:
+                reply = '<trt:Profiles xmlns:trt="http://www.onvif.org/ver10/media/wsdl" token="main"/>'
+            else:
+                reply = "<Uri>rtsp://127.0.0.1:8554/main</Uri>"
+            data = f'<?xml version="1.0"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body>{reply}</s:Body></s:Envelope>'.encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        uri = onvif_stream_uri("127.0.0.1", server.server_address[1], "operator", "camera-pass")
+    finally:
+        server.shutdown()
+    assert uri == "rtsp://127.0.0.1:8554/main"
+    # The media service address the camera reported (another host) was rewritten to the configured host.
+    assert [path for path, _ in seen] == ["/onvif/device_service", "/onvif/media", "/onvif/media"]
+    assert "operator" in username_token("operator", "x")
+    assert with_credentials("rtsp://127.0.0.1:8554/a", "op", "p@ss") == "rtsp://op:p%40ss@127.0.0.1:8554/a"

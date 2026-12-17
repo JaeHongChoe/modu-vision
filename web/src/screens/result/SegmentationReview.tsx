@@ -1,7 +1,10 @@
+import { JudgeError } from './JudgeError';
+import { useResultModel } from './useResultModel';
+import { permission } from '../../messages.access';
 import { denseReading } from '../../domain/denseReading';
 import { DenseReadingView } from './DenseReading';
 import { weak as W } from '../../messages.weak';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
   useDataset,
@@ -20,7 +23,7 @@ import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { DropZone } from '../../components/DropZone';
 import { pickFiles } from '../../components/files';
-import { MaskCompare, type CompareShow } from '../../components/MaskCompare';
+import { MaskCompare, useMaskLayers, type CompareShow } from '../../components/MaskCompare';
 import { PageHeading } from '../../components/PageHeading';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
 import { record as R } from '../../messages.record';
@@ -29,21 +32,33 @@ import { VerdictBadge } from '../../components/VerdictBadge';
 import { WarningBox } from '../../components/Warning';
 import {
   groupSegmentationPhotos,
+  hasDetectedRegion,
   independentCounts,
+  validationGoodOnly,
   percent,
-  reassess,
+  segmentationPreview,
   reviewFloor,
   suspensionOf,
   type SegmentationGroup,
 } from '../../domain/segmentation';
+import { scorePercentText, thresholdPercent } from '../../domain/thresholdText';
+import { ConfirmDialog } from '../../components/Dialogs';
 import { TASKS } from '../../domain/tasks';
 import { app, common, segResult as M, verdictWord } from '../../messages';
-import { mistake as MK, shape as SH } from '../../messages.review';
+import { mistake as MK } from '../../messages.review';
+import { ConfusionCell } from '../../components/ScoreBlock';
 import { MistakeNote } from '../../components/MistakeNote';
+import { Fold } from '../../components/Fold';
 import { usePageTitle } from '../../usePageTitle';
 import { PassEvidencePanel } from './PassEvidence';
 import type { Results } from '../../api/types';
+import { JudgmentNotice, JudgmentPhoto } from './JudgmentPhoto';
+import { PredictionRegions } from './PredictionRegions';
 import { ApplyBar } from './ApplyBar';
+import { DecisionStrip, partBound, denseMissedFigure, missedFigure } from './DecisionStrip';
+import { decisionVerdict } from '../../domain/resultDecision';
+import { inspectionBlock, pretrainedForbids, serverTrialOnly } from '../../domain/nextStep';
+import { evidenceState } from '../../domain/passEvidence';
 
 const PHOTO_PAGE = 24;
 
@@ -60,25 +75,71 @@ export function SegmentationReview({
   facts: SegmentationResults;
 }) {
   usePageTitle(app.steps.result, project.name);
-  const dataset = useDataset(project.id);
+  const dataset = useDataset(project.id, undefined, !facts.manifestDigest);
   const classes = useMemo(
     () =>
-      dataset.data?.kind === 'segmentation' ? dataset.data.classes : Object.keys(facts.perClass),
-    [dataset.data, facts.perClass],
+      !facts.manifestDigest && dataset.data?.kind === 'segmentation'
+        ? dataset.data.classes
+        : Object.keys(facts.perClass),
+    [dataset.data, facts.perClass, facts.manifestDigest],
   );
-  const maskClasses = (id: string): string[] =>
-    dataset.data?.kind === 'segmentation' ? (dataset.data.masks[id]?.classes ?? []) : [];
-  const sizeOf = (id: string) => {
-    const m = dataset.data?.kind === 'segmentation' ? dataset.data.masks[id] : undefined;
+  const pass = evidence ?? project.passEvidence ?? null;
+  const held = !!pass && evidenceState(pass) === 'held';
+  const { reading } = segmentationReading(facts, pass?.reason);
+  const forbidden = inspectionBlock(reading) !== null || pretrainedForbids(reading);
+  const maskClasses = (p: SegmentationPhoto): string[] =>
+    facts.manifestDigest
+      ? (p.truthMaskClasses ?? [])
+      : dataset.data?.kind === 'segmentation'
+        ? (dataset.data.masks[p.photoId]?.classes ?? [])
+        : [];
+  const sizeOf = (p: SegmentationPhoto) => {
+    if (p.width && p.height) return { width: p.width, height: p.height };
+    if (facts.manifestDigest) return undefined;
+    const m = dataset.data?.kind === 'segmentation' ? dataset.data.masks[p.photoId] : undefined;
     return m ? { width: m.width, height: m.height } : undefined;
   };
+  const onlyGood = validationGoodOnly(facts);
+  const segMissed = onlyGood
+    ? undefined
+    : facts.evaluationFacts === undefined
+      ? facts.validationRecall?.object
+        ? facts.validationRecall.object.total - facts.validationRecall.object.hit
+        : independentCounts(facts.photos).missedDefects
+      : facts.evaluationFacts?.missed;
   return (
     <section className="screen anomaly-review segmentation-review">
-      <Summary
+      <SegmentationSummary
         project={project}
         facts={facts}
         showLegacyBound={!evidence}
-        holdReason={(evidence ?? project.passEvidence)?.reason}
+        holdReason={pass?.reason}
+      />
+      <DecisionStrip
+        project={project}
+        verdict={decisionVerdict({
+          forbidden,
+          missed: segMissed,
+          noDefects: !!onlyGood || facts.evaluationFacts?.defects === 0,
+          held,
+        })}
+        trialOnly={serverTrialOnly(reading)}
+        pretraining={reading?.pretrained}
+        pretrained={pretrainedForbids(reading) && inspectionBlock(reading) !== 'recall'}
+        missed={
+          facts.evaluationFacts
+            ? denseMissedFigure(facts.evaluationFacts, partBound(pass))
+            : onlyGood || facts.evaluationFacts === null
+              ? null
+              : reading?.object && reading.object.total > 0
+                ? missedFigure(
+                    reading.object.total - reading.object.hit,
+                    reading.object.total,
+                    W.unit.segmentation,
+                    null,
+                  )
+                : missedFigure(segMissed, undefined, '장', null)
+        }
       />
       {evidence ? (
         <PassEvidencePanel project={project} evidence={evidence} />
@@ -86,24 +147,30 @@ export function SegmentationReview({
         <PassNotice facts={facts} />
       )}
       {facts.stale && <WarningBox tone="info" title={M.eyebrowDone} body={M.staleNote} />}
-      <div className="s4-grid">
-        <div className="stack">
-          <ClassTable facts={facts} />
-          <Photos facts={facts} classes={classes} maskClasses={maskClasses} sizeOf={sizeOf} />
+      <Fold summary={M.detailFold}>
+        <div className="s4-grid">
+          <div className="stack">
+            <ClassTable facts={facts} />
+            <Photos facts={facts} classes={classes} maskClasses={maskClasses} sizeOf={sizeOf} />
+          </div>
+          <div className="s4-side">
+            <PolicyCard
+              key={`${facts.modelId}:${facts.threshold}`}
+              project={project}
+              facts={facts}
+            />
+            <Judge project={project} classes={classes} blocked={forbidden} />
+          </div>
         </div>
-        <div className="s4-side">
-          <PolicyCard key={`${facts.modelId}:${facts.threshold}`} project={project} facts={facts} />
-          <Judge projectId={project.id} classes={classes} />
-        </div>
-      </div>
+      </Fold>
       <ApplyBar
+        evaluationFacts={facts.evaluationFacts}
         projectId={project.id}
         task="segmentation"
-        missed={
-          facts.validationRecall?.object
-            ? facts.validationRecall.object.total - facts.validationRecall.object.hit
-            : independentCounts(facts.photos).missedDefects
-        }
+        missed={segMissed}
+        unit={facts.evaluationFacts ? '장' : W.unit.segmentation}
+        held={held}
+        reading={reading}
       />
     </section>
   );
@@ -111,21 +178,12 @@ export function SegmentationReview({
 
 /* ---------- 요약 ---------- */
 
-function Summary({
-  project,
-  facts,
-  showLegacyBound,
-  holdReason,
-}: {
-  project: Project;
-  facts: SegmentationResults;
-  showLegacyBound: boolean;
-  /** 자동 합격 근거의 보류 사유. insufficient_localization이면 서버가 위치 부족을 판단했다 */
-  holdReason?: string | null;
-}) {
-  const t = independentCounts(facts.photos);
-  const caught = t.defects - t.missedDefects;
-  // 새 기본 학습은 시험 사진을 따로 두지 않는다. 서버의 자동 합격 판정과 같이 검증 불량 사진의 영역 수로 센다.
+/**
+ * 영역 분할 결과의 10초 판단 (제목, 검증에서 확인한 점과 추가로 확인할 점, 다음 할 일). 결과 화면과 검사 시작 화면이 같이 쓴다.
+ * 새 기본 학습은 시험 사진을 따로 두지 않는다. 서버의 자동 합격 판정과 같이 검증 불량 사진의 영역 수로 센다.
+ * 숫자는 서버의 검증 재현율이고, 이전 서버만 검증 행에서 센다.
+ */
+export function segmentationReading(facts: SegmentationResults, holdReason?: string | null) {
   const validationDefects = facts.photos.filter((p) => p.split === 'val' && p.defective);
   const validation: Record<string, { found: number; missed: number; false: number }> = {};
   for (const photo of facts.photos.filter((p) => p.split === 'val'))
@@ -138,11 +196,11 @@ function Summary({
   const localized = validationDefects.filter((p) =>
     Object.values(p.perClass).some((c) => c.found > 0),
   ).length;
-  // 영역을 거의 찾지 못했으면 사진 단위의 검출 수 대신 그 사실을 제목으로 말한다 (0 위에 중립 제목을 두지 않는다).
-  // 숫자는 서버의 검증 재현율이고, 이전 서버만 검증 행에서 센다.
-  const w = denseReading({
+  const reading = denseReading({
     validationRecall: facts.validationRecall,
+    validationGood: facts.recallFirstSorting?.good,
     pretrainedWeights: facts.pretrainedWeights,
+    pretrainedRequired: facts.pretrainedRequired,
     ...(holdReason !== undefined
       ? { insufficientLocalization: holdReason === 'insufficient_localization' }
       : {}),
@@ -150,6 +208,27 @@ function Summary({
     legacyPhoto:
       validationDefects.length > 0 ? { hit: localized, total: validationDefects.length } : null,
   });
+  return { reading, validationDefects, localized };
+}
+
+export function SegmentationSummary({
+  embedded = false,
+  project,
+  facts,
+  showLegacyBound,
+  holdReason,
+}: {
+  project: Project;
+  facts: SegmentationResults;
+  embedded?: boolean;
+  showLegacyBound: boolean;
+  /** 자동 합격 근거의 보류 사유. insufficient_localization이면 서버가 위치 부족을 판단했다 */
+  holdReason?: string | null;
+}) {
+  const t = independentCounts(facts.photos);
+  const onlyGood = validationGoodOnly(facts);
+  const caught = t.defects - t.missedDefects;
+  const { reading: w, validationDefects, localized } = segmentationReading(facts, holdReason);
   const scratchHeadline =
     w?.weak && w.pretrained && w.pretrained !== 'used' ? W.headline.pretrained[w.pretrained] : null;
   const headline =
@@ -167,8 +246,11 @@ function Summary({
                 ? M.headlineValidation(w.photo.total, w.photo.hit)
                 : validationDefects.length > 0
                   ? M.headlineValidation(validationDefects.length, localized)
-                  : M.headlineNoTest;
+                  : onlyGood
+                    ? M.validationOnlyTitle(onlyGood.good)
+                    : M.headlineNoTest;
   const e = facts.passEvidence;
+  const hasTest = t.defects + t.good > 0;
   const bigValue =
     t.defects > 0
       ? `${caught} / ${t.defects}`
@@ -178,10 +260,17 @@ function Summary({
           ? `${w.photo.hit} / ${w.photo.total}`
           : validationDefects.length
             ? `${localized} / ${validationDefects.length}`
-            : '–';
+            : onlyGood
+              ? M.validationOvercalls(onlyGood.rejected)
+              : '–';
   const details = (
     <>
       <ul className="facts">
+        {onlyGood && (
+          <li className={onlyGood.rejected > 0 ? 'bad' : undefined}>
+            {M.validationOnlyLine(onlyGood.good, onlyGood.rejected, onlyGood.review)}
+          </li>
+        )}
         {validationDefects.length > 0 && (
           <li className={localized < validationDefects.length ? 'bad' : 'ok'}>
             {M.factValidation(validationDefects.length, localized)}
@@ -207,7 +296,7 @@ function Summary({
       <div className="advice">
         <div>
           {validationDefects.length > 0 && <p>{M.validationNote}</p>}
-          <p>{M.limitation}</p>
+          <p>{onlyGood ? M.validationOnlyNote : M.limitation}</p>
           {showLegacyBound && e.zeroMissUpper95AtFixedThreshold !== null && (
             <p>{M.zeroMiss(Math.ceil(e.zeroMissUpper95AtFixedThreshold * 100))}</p>
           )}
@@ -219,71 +308,89 @@ function Summary({
   return (
     <div className={w?.weak ? 'verdict-hero is-weak' : 'verdict-hero'}>
       <div>
-        <p className="eyebrow">
-          {TASKS.segmentation.title} · {project.name} · {M.eyebrowDone}
-        </p>
-        <PageHeading>{headline}</PageHeading>
+        {embedded ? (
+          <h3>{headline}</h3>
+        ) : (
+          <>
+            {' '}
+            <p className="eyebrow">
+              {TASKS.segmentation.title} · {project.name} · {M.eyebrowDone}
+            </p>
+            <PageHeading>{headline}</PageHeading>
+          </>
+        )}
+        {!w && facts.recallFirstSorting && (
+          <p>{W.sorting(facts.recallFirstSorting, 'segmentation')}</p>
+        )}
+        {!w && localized * 2 < validationDefects.length && <p>{W.unreliableLocation}</p>}
         {w ? (
           <>
             <DenseReadingView reading={w} unit={W.unit.segmentation} />
             <details className="adv dense-details">
               <summary>{W.detailSummary}</summary>
-              <div className="body">{details}</div>
+              <div className="body">
+                <p className="small muted">{W.readingGuide}</p>
+                {facts.recallFirstSorting && (
+                  <p>{W.sorting(facts.recallFirstSorting, 'segmentation')}</p>
+                )}
+                {details}
+              </div>
             </details>
           </>
         ) : (
           details
         )}
       </div>
-      <div className="score">
-        <span className="num">{bigValue}</span>
-        <span className="cap">
-          {t.defects > 0 ? M.bigCaption : t.good > 0 ? M.bigCaptionGood : M.bigCaptionValidation}
-        </span>
-        {t.good + t.defects > 0 && (
-          <div className="table-scroll">
-            <table className="cm">
-              <caption className="small muted">
-                {M.matrixCaption(`${percent(facts.threshold)}%`)}
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">{M.matrixCorner}</th>
-                  <th scope="col">{M.matrixPass}</th>
-                  <th scope="col">{M.matrixReview}</th>
-                  <th scope="col">{M.matrixFail}</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <th scope="row">{M.good}</th>
-                  <td className="hit">
-                    {t.passedGood}
-                    <small className="cm-tag">{SH.confusionHit}</small>
-                  </td>
-                  <td>{t.reviewGood}</td>
-                  <td className={t.flaggedGood ? 'miss' : ''}>
-                    {t.flaggedGood}
-                    {t.flaggedGood > 0 && <small className="cm-tag">{SH.confusionMiss}</small>}
-                  </td>
-                </tr>
-                <tr>
-                  <th scope="row">{M.defect}</th>
-                  <td className={t.passedDefects ? 'miss' : ''}>
-                    {t.passedDefects}
-                    {t.passedDefects > 0 && <small className="cm-tag">{SH.confusionMiss}</small>}
-                  </td>
-                  <td>{t.reviewDefects}</td>
-                  <td className="hit">
-                    {t.failedDefects}
-                    <small className="cm-tag">{SH.confusionHit}</small>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      {(hasTest || !w?.photo?.total) && (
+        <div className="score">
+          <span className="num">{bigValue}</span>
+          <span className="cap">
+            {t.defects > 0
+              ? M.bigCaption
+              : t.good > 0
+                ? M.bigCaptionGood
+                : onlyGood
+                  ? M.validationOvercallScope(onlyGood.good)
+                  : M.bigCaptionValidation}
+          </span>
+          {onlyGood && scratchHeadline && (
+            <p className="small">
+              {M.validationOnlyTitle(onlyGood.good)}. {M.validationNoReal}
+            </p>
+          )}
+          {hasTest && (
+            <div className="table-scroll">
+              <table className="cm">
+                <caption className="small muted">
+                  {M.matrixCaption(`${percent(facts.threshold)}%`)}
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">{M.matrixCorner}</th>
+                    <th scope="col">{M.matrixPass}</th>
+                    <th scope="col">{M.matrixReview}</th>
+                    <th scope="col">{M.matrixFail}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">{M.good}</th>
+                    <ConfusionCell count={t.passedGood} hit />
+                    <td>{t.reviewGood}</td>
+                    <ConfusionCell count={t.flaggedGood} hit={false} />
+                  </tr>
+                  <tr>
+                    <th scope="row">{M.defect}</th>
+                    <ConfusionCell count={t.passedDefects} hit={false} />
+                    <td>{t.reviewDefects}</td>
+                    <ConfusionCell count={t.failedDefects} hit />
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -368,7 +475,15 @@ function ClassTable({ facts }: { facts: SegmentationResults }) {
 
 function photoOf(p: SegmentationPhoto): Photo {
   const preview = p.previewUrl ?? p.thumbnailUrl ?? '';
-  return { id: p.photoId, file: p.name, url: p.thumbnailUrl ?? preview, preview };
+  return {
+    id: p.photoId,
+    file: p.name,
+    url: p.thumbnailUrl ?? preview,
+    preview,
+    ...(p.width && p.height && p.originalUrl
+      ? { original: { url: p.originalUrl, width: p.width, height: p.height } }
+      : {}),
+  };
 }
 
 function Photos({
@@ -379,28 +494,43 @@ function Photos({
 }: {
   facts: SegmentationResults;
   classes: readonly string[];
-  maskClasses: (id: string) => string[];
-  sizeOf: (id: string) => { width: number; height: number } | undefined;
+  maskClasses: (p: SegmentationPhoto) => string[];
+  sizeOf: (p: SegmentationPhoto) => { width: number; height: number } | undefined;
 }) {
   const groups = groupSegmentationPhotos(facts.photos);
   const flat = groups.flatMap((g) => g.items);
+  const testCount = flat.filter((p) => p.split === 'test').length;
+  const validationCount = flat.length - testCount;
   const photos = flat.map(photoOf);
   const [zoom, setZoom] = useState<number | null>(null);
   const [shown, setShown] = useState(PHOTO_PAGE);
+  const legacy = Boolean(facts.legacyModel || (!facts.manifestDigest && facts.stale));
   const [show, setShow] = useState<CompareShow>({
-    mask: true,
+    mask: !legacy,
     missed: true,
     wrong: true,
     predicted: false,
     found: false,
   });
   const [opacity, setOpacity] = useState(60);
+  const [classColors, setClassColors] = useState(false);
   const row = zoom === null ? undefined : flat[zoom];
+  const size = row ? sizeOf(row) : undefined;
+  const layers = useMaskLayers(
+    show.mask ? row?.maskUrl : undefined,
+    show.predicted ? row?.predictionUrl : undefined,
+    size,
+  );
   let index = 0;
   return (
     <div>
       <h2>
-        {M.photosTitle} <span className="count">{common.photoCount(flat.length)}</span>
+        {M.photosTitle(testCount, validationCount)}{' '}
+        <span className="count">
+          {testCount && validationCount
+            ? M.photosBySplit(testCount, validationCount)
+            : common.photoCount(flat.length)}
+        </span>
       </h2>
       <p className="muted section-lead">{flat.length === 0 ? M.noPhotos : M.photosLead}</p>
       {groups.map((g) => (
@@ -427,8 +557,21 @@ function Photos({
           onIndex={setZoom}
           onClose={() => setZoom(null)}
           caption={() => <PhotoFacts p={row} />}
-          controls={() => (
+          controls={(_, ready) => (
             <CompareControls
+              hasMask={Boolean(row.maskUrl)}
+              legacy={legacy}
+              classColors={classColors}
+              onClassColors={setClassColors}
+              ready={ready}
+              noAreas={
+                row.defective === false &&
+                row.score === 0 &&
+                row.foundRegions?.length === 0 &&
+                row.falseRegions.length === 0 &&
+                row.missedRegions.length === 0
+              }
+              notice={ready ? layers.notice : null}
               hasPrediction={Boolean(row.predictionUrl)}
               hasFound={Boolean(row.foundRegions)}
               show={show}
@@ -438,22 +581,20 @@ function Photos({
             />
           )}
           image={(photo) => {
-            const p = flat.find((x) => x.photoId === photo.id) ?? row;
+            const p = row;
             return (
               <MaskCompare
                 src={photo.preview ?? photo.url}
                 alt={photo.file}
-                {...(p.maskUrl ? { maskUrl: p.maskUrl } : {})}
-                maskClasses={maskClasses(p.photoId)}
+                layers={layers}
+                classColors={classColors}
+                maskClasses={maskClasses(p)}
                 classes={classes}
                 missed={p.missedRegions}
                 wrong={p.falseRegions}
                 {...(p.foundRegions ? { found: p.foundRegions } : {})}
-                {...(p.predictionUrl ? { predictionUrl: p.predictionUrl } : {})}
                 show={show}
-                {...(sizeOf(p.photoId)
-                  ? { size: sizeOf(p.photoId) as { width: number; height: number } }
-                  : {})}
+                {...(size ? { size } : {})}
                 opacity={opacity}
               />
             );
@@ -477,6 +618,8 @@ function PhotoGroup({
 }) {
   const visible = group.items.slice(0, Math.max(0, shown - startIndex));
   if (visible.length === 0) return null;
+  const held =
+    group.kind === 'review' ? group.items.filter((p) => p.verdictAtThreshold === 'OK').length : 0;
   const compact = group.kind === 'correct';
   return (
     <section className={`wrong-group ${group.kind}`} aria-label={M.groupTitle[group.kind]}>
@@ -486,6 +629,17 @@ function PhotoGroup({
           <span className="count">{common.photoCount(group.items.length)}</span>
         </h3>
         {M.groupBody[group.kind] && <p className="small muted">{M.groupBody[group.kind]}</p>}
+        {/* 이유와 다음 할 일은 묶음마다 한 번 (사진마다 되풀이하지 않는다) */}
+        {group.kind !== 'correct' && (
+          <MistakeNote
+            why={
+              group.kind === 'review'
+                ? MK.segmentation.review.why(held, group.items.length - held)
+                : MK.segmentation[group.kind].why
+            }
+            next={MK.segmentation[group.kind].next}
+          />
+        )}
       </div>
       <div className={compact ? 'anomaly-grid' : 'wrongs'}>
         {visible.map((p) => {
@@ -516,12 +670,6 @@ function PhotoGroup({
               <div>
                 <p className="mono name">{p.name}</p>
                 <PhotoFacts p={p} />
-                {group.kind !== 'correct' && (
-                  <MistakeNote
-                    why={MK.segmentation[group.kind].why}
-                    next={MK.segmentation[group.kind].next}
-                  />
-                )}
               </div>
             </article>
           );
@@ -534,6 +682,7 @@ function PhotoGroup({
 /** 정답 → 판정 · 영역 확률 · 시험/검증 · 놓친·잘못 표시한 영역 수 */
 function PhotoFacts({ p }: { p: SegmentationPhoto }) {
   const held = p.verdict !== p.verdictAtThreshold;
+  const detected = hasDetectedRegion(p);
   return (
     <div className="stack">
       <div className="vs">
@@ -541,7 +690,12 @@ function PhotoFacts({ p }: { p: SegmentationPhoto }) {
         <span aria-hidden="true">→</span>
         <VerdictBadge tone={tone[p.verdict]}>{verdictWord[p.verdict]}</VerdictBadge>
         <span className="small muted">
-          {M.scoreLine(percent(p.score))} · {p.split === 'test' ? M.splitTest : M.splitVal}
+          {detected === null
+            ? M.scoreUnknown
+            : detected
+              ? M.scoreLine(scorePercentText(p.score))
+              : M.scoreNoRegion}{' '}
+          · {p.split === 'test' ? M.splitTest : M.splitVal}
         </span>
       </div>
       {held && (
@@ -567,6 +721,13 @@ const legend = [
 ] as const;
 
 function CompareControls({
+  ready,
+  noAreas,
+  hasMask,
+  legacy,
+  classColors,
+  onClassColors,
+  notice,
   hasPrediction,
   hasFound,
   show,
@@ -574,7 +735,14 @@ function CompareControls({
   onShow,
   onOpacity,
 }: {
+  ready: boolean;
+  noAreas: boolean;
   /** 이 사진에 서버가 준 예측 마스크·맞은 영역이 있다 (이전 학습은 기록이 없다) */
+  hasMask: boolean;
+  legacy: boolean;
+  classColors: boolean;
+  onClassColors: (v: boolean) => void;
+  notice: ReturnType<typeof useMaskLayers>['notice'];
   hasPrediction: boolean;
   hasFound: boolean;
   show: CompareShow;
@@ -582,12 +750,22 @@ function CompareControls({
   onShow: (s: CompareShow) => void;
   onOpacity: (v: number) => void;
 }) {
+  function overlayHint() {
+    if (!show.mask && !show.predicted) return M.masksHidden;
+    if (!show.mask) return M.predictionOnly;
+    if (!show.predicted) return M.truthOnly;
+    if (noAreas) return M.emptyMasks;
+    return classColors ? M.classHint : M.overlayHint;
+  }
   return (
     <div className="stack">
-      <ul className="mask-legend">
+      <ul className={classColors ? 'mask-legend palette' : 'mask-legend'}>
         {legend
           .filter(
-            ({ key }) => (key !== 'predicted' || hasPrediction) && (key !== 'found' || hasFound),
+            ({ key }) =>
+              (key !== 'mask' || hasMask) &&
+              (key !== 'predicted' || hasPrediction) &&
+              (key !== 'found' || hasFound),
           )
           .map(({ key, cls, label }) => (
             <li key={key} className={cls}>
@@ -598,7 +776,7 @@ function CompareControls({
                   onChange={(e) => onShow({ ...show, [key]: e.target.checked })}
                 />
                 <span className="legend-line" aria-hidden="true" />
-                {label}
+                {key === 'mask' && legacy ? M.currentMask : label}
               </label>
             </li>
           ))}
@@ -611,7 +789,7 @@ function CompareControls({
               max={100}
               step={5}
               value={opacity}
-              disabled={!show.mask}
+              disabled={!(hasMask && show.mask) && !(hasPrediction && show.predicted)}
               onChange={(e) => onOpacity(e.target.valueAsNumber)}
             />
           </label>
@@ -640,8 +818,23 @@ function CompareControls({
         >
           {M.overlaysAll}
         </Button>
+        <label className="check small">
+          <input
+            type="checkbox"
+            checked={classColors}
+            onChange={(e) => onClassColors(e.target.checked)}
+          />
+          {M.classColors}
+        </label>
+        {notice}
       </div>
-      <p className="small muted">{M.overlayHint}</p>
+      {legacy ? (
+        <p className="small warn">{M.currentMaskHint}</p>
+      ) : !hasMask ? (
+        <p className="small muted">{M.truthUnavailable}</p>
+      ) : (
+        ready && !notice && hasPrediction && <p className="small muted">{overlayHint()}</p>
+      )}
       {!hasPrediction && <p className="small muted">{M.predictionMissing}</p>}
     </div>
   );
@@ -650,7 +843,8 @@ function CompareControls({
 /* ---------- 판정 기준 ---------- */
 
 function PolicyCard({ project, facts }: { project: Project; facts: SegmentationResults }) {
-  const save = useReviewThreshold(project.id);
+  const save = useReviewThreshold(project.id, project.settingsRevision);
+  const [confirm, setConfirm] = useState(false);
   const toast = useToast();
   // 결과의 기준은 학습 때 값이다. 고치는 칸은 프로젝트의 지금 기준을 읽는다.
   const current = project.reviewThreshold ?? facts.threshold;
@@ -658,16 +852,27 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
   // 저장한 뒤 서버가 준 지금 기준으로 칸을 맞춘다 (카드를 다시 만들지 않아 저장 알림이 남는다)
   useEffect(() => {
     setDraft(percent(current));
-  }, [current]);
+    setConfirm(false);
+  }, [current, project.settingsRevision]);
   const t = draft / 100;
-  const after = useMemo(() => reassess(facts.photos, t), [facts.photos, t]);
-  const c = after.counts;
+  const c = useMemo(() => segmentationPreview(facts.photos, t), [facts.photos, t]);
   const changed = draft !== percent(current);
-  const busy = save.isPending || project.status === 'training';
+  const manage = project.access?.actions.includes('manage') ?? true;
+  const busy = !manage || save.isPending || project.status === 'training';
+  const wider = reviewFloor(t) > reviewFloor(current);
+  const revokes = project.passEvidence?.passCriterion?.exceptionEnabled;
+  const submit = () => {
+    if (busy || !changed) return;
+    save.mutate(t, {
+      onSuccess: () => toast(M.policySaved),
+      onError: (e) => toast(e instanceof ApiError ? e.message : M.policySaveFailed),
+    });
+  };
   return (
     <Card pad className="threshold-card">
       <h2>{M.policyTitle}</h2>
       <p className="small muted">{M.policyLead}</p>
+      {!manage && <p className="small muted">{permission.manage}</p>}
       {percent(current) !== percent(facts.threshold) && (
         <p className="small" role="note">
           {R.thresholdFrozen(`${percent(facts.threshold)}%`, `${percent(current)}%`)}
@@ -692,22 +897,41 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
       <p className="small" aria-live="polite">
         {M.policyBar(`${draft}%`, `${percent(reviewFloor(t))}%`)}
       </p>
+      <p className="small muted">{M.policyHeld}</p>
       <p className="small" aria-live="polite">
         {c.defects + c.good > 0
-          ? M.policyPreview(c.defects, c.defects - c.missedDefects, c.good, c.flaggedGood)
+          ? M.policyPreview(c.split, c.defects, c.missedDefects, c.good, c.flaggedGood)
           : M.policyPreviewNone}
+        {c.missedDefects > 0 && <strong> {M.policyRisk}</strong>}
       </p>
+      {changed && revokes && (
+        <p className="small" role="note">
+          {common.revokePassException}
+        </p>
+      )}
+      <ConfirmDialog
+        open={confirm}
+        onOpenChange={setConfirm}
+        title={M.policyConfirm}
+        body={[
+          M.policyChange(thresholdPercent(current), thresholdPercent(t), wider),
+          c.missedDefects > 0
+            ? M.policyPreview(c.split, c.defects, c.missedDefects, c.good, c.flaggedGood)
+            : '',
+          revokes ? common.revokePassException : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        keepLabel={common.cancel}
+        confirmLabel={M.policyAccept}
+        onConfirm={submit}
+      />
       <div className="row">
         <Button
           size="sm"
           variant="primary"
           disabled={!changed || busy}
-          onClick={() =>
-            save.mutate(t, {
-              onSuccess: () => toast(M.policySaved),
-              onError: (e) => toast(e instanceof ApiError ? e.message : M.policySaveFailed),
-            })
-          }
+          onClick={() => (wider || c.missedDefects > 0 || revokes ? setConfirm(true) : submit())}
         >
           {M.policySave}
         </Button>
@@ -723,9 +947,14 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
 
 /* ---------- 새 사진 판정 ---------- */
 
-function Judge({ projectId, classes }: { projectId: string; classes: readonly string[] }) {
-  const judge = useJudgePhoto(projectId);
+type JudgeProps = { project: Project; classes: readonly string[]; blocked: boolean };
+function Judge({ project, classes, blocked }: JudgeProps) {
+  const judge = useJudgePhoto(project.id, useResultModel(project).choice);
   const result = judge.data;
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (result) box.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }, [result]);
   const judgedUrl = result?.photo.url;
   useEffect(() => {
     if (judgedUrl?.startsWith('blob:')) return () => URL.revokeObjectURL(judgedUrl);
@@ -750,7 +979,7 @@ function Judge({ projectId, classes }: { projectId: string; classes: readonly st
           {M.testerPick}
         </Button>
       </DropZone>
-      <div id="testres" aria-live="polite">
+      <div id="testres" aria-live="polite" ref={box}>
         {judge.isPending && (
           <div className="result">
             <div className="ph ph-pending" />
@@ -759,38 +988,72 @@ function Judge({ projectId, classes }: { projectId: string; classes: readonly st
             </div>
           </div>
         )}
-        {judge.isError && (
-          <p role="alert">
-            {judge.error instanceof ApiError ? judge.error.message : M.judgeFailed}
-          </p>
-        )}
+        <JudgeError projectId={project.id} judge={judge} />
         {!judge.isPending && result?.segmentation && (
-          <JudgeResultView result={result} classes={classes} />
+          <JudgeResultView
+            key={result.photo.url}
+            result={result}
+            classes={classes}
+            project={project}
+            blocked={blocked}
+          />
         )}
       </div>
     </Card>
   );
 }
 
-function JudgeResultView({ result, classes }: { result: JudgeResult; classes: readonly string[] }) {
+function JudgeResultView({
+  result,
+  classes,
+  project,
+  blocked,
+}: JudgeProps & { result: JudgeResult }) {
+  const trial = result.trial ?? !project.activeModelId;
   const p = result.segmentation;
   const [show, setShow] = useState(true);
+  const [selected, setSelected] = useState<SegmentationRegion | null>(null);
+  const layers = useMaskLayers(undefined, show ? p?.overlayUrl : undefined);
   if (!p) return null;
+  const image = (
+    <MaskCompare
+      src={result.photo.url}
+      alt={M.judgedPhoto}
+      classes={classes}
+      fill={false}
+      size={{ width: p.width, height: p.height }}
+      selected={selected}
+      show={{ mask: false, missed: false, wrong: false }}
+      layers={layers}
+      classColors
+    />
+  );
+  const toggle = (
+    <>
+      <label className="check small">
+        <input
+          type="checkbox"
+          checked={show}
+          onChange={(e) => {
+            setShow(e.target.checked);
+            setSelected(null);
+          }}
+        />
+        {M.predictedOverlay}
+      </label>
+      {!p.regions.length && show && !layers.notice && (
+        <p className="small muted">{M.emptyOverlay}</p>
+      )}
+      {layers.notice}
+    </>
+  );
   return (
     <div className={`result tone-${result.tone} detection-judgment`}>
-      <div className="ph">
-        <MaskCompare
-          src={result.photo.url}
-          alt={M.judgedPhoto}
-          classes={classes}
-          fill={false}
-          size={{ width: p.width, height: p.height }}
-          show={{ mask: false, missed: false, wrong: false }}
-          {...(show ? { overlayUrl: p.overlayUrl } : {})}
-        />
-      </div>
       <div>
-        <VerdictBadge tone={result.tone}>{result.verdict}</VerdictBadge>
+        <VerdictBadge tone={result.tone} trial={trial}>
+          {result.verdict}
+        </VerdictBadge>
+        <p className="small muted judged-name">{result.photo.file}</p>
         <p className="judge-reason">
           {p.regions.length === 0 ? M.judgeNone : M.judgeRegions(p.regions.length)}
         </p>
@@ -799,15 +1062,27 @@ function JudgeResultView({ result, classes }: { result: JudgeResult; classes: re
             {M.verdictHeld(verdictWord[p.verdictAtThreshold], verdictWord[p.verdict])}
           </p>
         )}
-        <ul className="small muted keylist">
-          {p.regions.slice(0, 5).map((r: SegmentationRegion, i) => (
-            <li key={i}>{M.judgeRegion(r.cls, percent(r.confidence ?? 0), r.area)}</li>
-          ))}
-        </ul>
-        <label className="check small">
-          <input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} />
-          {M.predictedOverlay}
-        </label>
+        <JudgmentNotice judged={result} project={project} blocked={blocked} />
+      </div>
+      <JudgmentPhoto
+        judged={result}
+        trial={trial}
+        image={image}
+        controls={toggle}
+        selection={
+          selected ? M.judgeRegion(selected.cls, selected.confidence, selected.area) : undefined
+        }
+      />
+      <div>
+        {toggle}
+        <PredictionRegions
+          regions={p.regions}
+          selected={selected}
+          onSelect={(region) => {
+            setSelected(region);
+            if (region) setShow(true);
+          }}
+        />
       </div>
     </div>
   );

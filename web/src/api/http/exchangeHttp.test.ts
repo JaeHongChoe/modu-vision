@@ -68,6 +68,62 @@ describe('이름표 가져오기: 올려 둔 자료로 적용', () => {
     });
   });
 
+  it('예약 응답 전에 취소한 작업에는 적용 요청을 보내지 않는다', async () => {
+    const s = server();
+    const api = createHttpApi({ fetch: s.fetchImpl }).site!;
+    const abort = new AbortController();
+    const request = api.importLabels(
+      'p1',
+      { kind: 'upload', files: [file] },
+      options,
+      'tok1',
+      () => undefined,
+      abort.signal,
+    );
+    abort.abort();
+    await expect(request).rejects.toMatchObject({ code: 'import_cancelled' });
+    expect(s.calls.map((c) => c.url)).toEqual([
+      '/projects/p1/imports/reserve',
+      '/projects/p1/jobs/job1/cancel',
+    ]);
+  });
+
+  it.each(['stopped', 'unknown', 'done'] as const)(
+    '가져오기 응답이 끊기면 적용을 반복하지 않고 작업 기록으로 판별한다 (%s)',
+    async (state) => {
+      const s = server();
+      let writes = 0;
+      const api = createHttpApi({
+        fetch: async (input, init) => {
+          if (String(input).endsWith('/apply')) {
+            writes++;
+            throw Error('offline');
+          }
+          if (String(input).endsWith('/jobs/job1')) {
+            if (state === 'unknown') throw Error('offline');
+            return new Response(
+              JSON.stringify({ id: 'job1', state, import: { added: 2, skipped: [] } }),
+            );
+          }
+          return s.fetchImpl(input, init);
+        },
+      }).site!;
+      const result = api.importLabels(
+        'p1',
+        { kind: 'upload', files: [file] },
+        options,
+        'tok1',
+        () => undefined,
+      );
+      if (state === 'done') await expect(result).resolves.toMatchObject({ state, added: 2 });
+      else
+        await expect(result).rejects.toMatchObject({
+          code: state === 'stopped' ? 'import_cancelled' : 'label_import_unknown',
+        });
+      expect(writes).toBe(1);
+    },
+  );
+
   it('등록 폴더는 올린 파일이 없으므로 같은 폴더를 두 번 읽는다', async () => {
     const s = server();
     const api = createHttpApi({ fetch: s.fetchImpl }).site;

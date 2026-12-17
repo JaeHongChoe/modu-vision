@@ -9,6 +9,7 @@ from importlib.metadata import version
 import threading
 from pathlib import Path
 import random
+import shutil
 import sys
 from tempfile import TemporaryDirectory
 
@@ -31,15 +32,24 @@ def verified_path(filename, checksum):
 def init_model(method, size):
     layers = ["layer1", "layer2", "layer3"]
     shape = (size, size)
-    if method == "dinomaly":
+    if method.startswith(("dinomaly", "anomalydino")):
         from anomalib.models.image.dinomaly.torch_model import DinomalyModel
-        spec = RECIPES["anomalib_dinomaly"]
-        path = verified_path(spec.filename, spec.sha256)
+        spec = RECIPES["anomalib_" + method]
+        path = Path(os.environ["MODU_ANOMALY_WEIGHTS"]).with_name(spec.filename).resolve()
         with TemporaryDirectory() as tmp, chdir(tmp):
             folder = Path("pre_trained")
             folder.mkdir()
-            (folder / path.name).symlink_to(path)
-            model = DinomalyModel(encoder_name="dinov2reg_vit_small_14")
+            # The upstream loader fetches missing files. Give it a private verified
+            # copy so replacement of the operator file cannot reopen that path.
+            local_file = folder / spec.filename
+            shutil.copyfile(path, local_file)
+            verify_weights(local_file, spec.sha256)
+            if method.startswith("anomalydino"):
+                from anomalib.models.image.dinomaly.components import load
+                from dino_neighbours import DinoNeighbours
+                model = DinoNeighbours(load(spec.backbone))
+            else:
+                model = DinomalyModel(encoder_name=spec.backbone)
         return model, None
 
     _, filename, checksum = BACKBONES["patch_resnet18"]
@@ -93,7 +103,9 @@ class ScoreMap(nn.Module):
         self.method = method
 
     def forward(self, batch):
-        if self.method == "dinomaly":
+        if self.method.startswith("anomalydino"):
+            return self.model(batch)
+        if self.method.startswith("dinomaly"):
             # The ViT requires multiples of the patch size (14).
             x = nn.functional.interpolate(batch, size=(252, 252), mode="bilinear", align_corners=False)
             grid = self.model(x).anomaly_map
@@ -113,19 +125,27 @@ def fit(recipe, method, folder):
     size = recipe["tileSize"]
     paths = recipe["paths"]
     from anomaly_input import input_policy
-    recipe.update(input_policy(paths, size, recipe.get("inputMode")))
     if not paths or method == "padim" and len(paths) < 2:
         raise ValueError("PaDiM에는 학습 양품이 두 장 이상, 다른 방법에는 한 장 이상 필요합니다.")
+    recipe.update(input_policy(paths, size, recipe.get("inputMode")))
     model, loss_fn = init_model(method, size)
     device = recipe["device"]
     model = model.to(device).train()
+    epochs = recipe.get("epochs", 8)
     if method == "stfpm":
         model.teacher_model.eval()
         opt = torch.optim.SGD(model.student_model.parameters(), lr=.4, momentum=.9, weight_decay=.001)
-    elif method != "padim":
+    elif method.startswith("anomalydino"):
+        model.eval()
+        model.build_bank(paths, size, recipe, rng)
+        epochs = 0
+        recipe.update(bankPatches=len(model.bank), encoderSize=448)
+    elif method == "padim":
+        epochs = 1
+    else:
         opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=.001)
     steps = 0
-    for epoch in range(1 if method == "padim" else recipe.get("epochs", 8)):
+    for epoch in range(epochs):
         sample = rng.sample(paths, min(len(paths), 128))
         for group in batched(sample, 4):
             buffers = []
@@ -140,7 +160,7 @@ def fit(recipe, method, folder):
                 with torch.no_grad():
                     model(batch)
                 continue
-            if method == "dinomaly":
+            if method.startswith("dinomaly"):
                 batch = nn.functional.interpolate(batch, size=(252, 252), mode="bilinear", align_corners=False)
                 loss = model(batch, global_step=steps)
             else:
@@ -179,7 +199,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("recipe", type=Path)
     parser.add_argument("--owned", action="store_true")
-    parser.add_argument("method", nargs="?", choices=["padim", "fastflow", "stfpm", "reverse_distillation", "dinomaly"])
+    parser.add_argument("method", nargs="?", choices=[spec.method for spec in RECIPES.values()])
     args = parser.parse_args()
     if args.owned:
         def stop_on_owner_exit():
@@ -193,4 +213,10 @@ if __name__ == "__main__":
                   trainingOptions=dict(model="anomalib_" + choice.method, pretrained=True,
                                        inputMode=recipe["inputMode"], inputSize=recipe["tileSize"], epochs=recipe["epochs"],
                                        seed=recipe.get("advanced", {}).get("seed", 42)))
+    if choice.method.startswith(("dinomaly", "anomalydino")):
+        recipe.update(weightFile=choice.filename, weightSource=choice.weight_source, weightLicence="Apache-2.0",
+                      encoderSize=recipe.get("encoderSize", 252))
+        recipe["trainingOptions"].update(backbone=choice.backbone, encoderSize=recipe["encoderSize"])
+        if "bankPatches" in recipe:
+            recipe["trainingOptions"].update(bankPatches=recipe["bankPatches"], epochs=0)
     args.recipe.write_text(json.dumps(recipe, ensure_ascii=False), encoding="utf-8")

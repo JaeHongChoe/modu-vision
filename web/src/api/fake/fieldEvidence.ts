@@ -1,5 +1,5 @@
 import type { FieldCounts } from '../passEvidence';
-import { neededMore, upper95 } from './evidence';
+import { fieldNeeded, fieldUpper95 } from '../../domain/sequentialGate';
 
 /**
  * 가짜 어댑터의 현장 근거. 서버(backend/api/v2/field_evidence.py)의 셈을 사진 한 장 = 한 묶음으로 줄여 따라 한다:
@@ -7,9 +7,10 @@ import { neededMore, upper95 } from './evidence';
  * - 놓침: 사람이 불량으로 확정했는데 모델이라면 합격시켰을 사진. 막음: 불량 확정 중 놓침이 아닌 것.
  * - 막음은 도착 순서로 앞선 확인이 모두 끝난 것만 센다. 놓침은 바로 센다.
  * - 표본 밖(unsampled) 확인은 표시만 하고 근거에 넣지 않는다.
+ * - 보류 중 자동 불합격(rejected)은 사람이 확정한 것만 센다. 확정하지 않은 것은 기다리지도 세지도 않는다.
  */
 
-export type Stream = 'held' | 'audit' | 'unsampled';
+export type Stream = 'held' | 'audit' | 'unsampled' | 'rejected';
 
 export interface FieldRow {
   runId: string;
@@ -45,6 +46,7 @@ export function summarize(rows: readonly FieldRow[]): FieldCounts {
   let pending = false;
   for (const r of rows) {
     const truth = r.decision === 'OK' || r.decision === 'NG' ? r.decision : null;
+    if (r.stream === 'rejected' && truth === null) continue;
     if (r.reviewedAt && (!t.lastChange || r.reviewedAt > t.lastChange)) t.lastChange = r.reviewedAt;
     const miss = truth === 'NG' && r.wouldPass;
     if (r.stream === 'unsampled') {
@@ -69,7 +71,7 @@ export function summarize(rows: readonly FieldRow[]): FieldCounts {
     if (truth === 'NG' && !miss && !pending) t.caught += 1;
     if (truth === 'OK') t.confirmedGood += 1;
   }
-  t.auditUpper95 = upper95(t.auditMissed, t.auditEligibleCaught + t.auditMissed);
+  t.auditUpper95 = fieldUpper95(t.auditMissed, t.auditEligibleCaught + t.auditMissed);
   return t;
 }
 
@@ -84,15 +86,11 @@ export interface Gate {
   additionalZeroMissDefectsNeeded: number;
 }
 
-/** 검증 근거 + 현장 근거로 지금의 허용 여부 (서버 permission과 같은 식, 담당자 허용은 따로 본다) */
-export function permission(
-  validation: { defects: number; misses: number },
-  field: FieldCounts,
-  target: number,
-): Gate {
-  const defects = validation.defects + field.caught + field.missed;
-  const misses = validation.misses + field.missed;
-  const bound = upper95(misses, defects);
+/** 현장 근거로 지금의 허용 여부 (서버 permission과 같은 식, 담당자 허용은 따로 본다) */
+export function permission(field: FieldCounts, target: number): Gate {
+  const defects = field.caught + field.missed;
+  const misses = field.missed;
+  const bound = fieldUpper95(misses, defects);
   const verified = bound !== null && bound <= target;
   const reason = verified ? null : 'miss_bound_exceeded';
   return {
@@ -102,7 +100,7 @@ export function permission(
     independentDefects: defects,
     independentMisses: misses,
     missRateUpper95: bound,
-    additionalZeroMissDefectsNeeded: neededMore(misses, defects, target),
+    additionalZeroMissDefectsNeeded: fieldNeeded(misses, defects, target),
   };
 }
 

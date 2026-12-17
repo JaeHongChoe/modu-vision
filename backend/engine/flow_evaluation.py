@@ -6,6 +6,8 @@ decision rules. Histories retain their original metrics when evidence changes.
 """
 from __future__ import annotations
 
+from backend.contracts.josa import particle
+
 import copy
 import hashlib
 import json
@@ -71,7 +73,7 @@ def verified_models(project, pipeline):
         if record is not None and record.status != 'completed': raise ValueError(f'모델 {job_id}의 학습이 끝나지 않았습니다. 3단계에서 학습이 끝난 뒤 평가하세요.')
         checkpoint = trusted_checkpoint(job_id, project_models_dir=project['models_dir'])
         if checkpoint is None or not _matches_source_dataset(checkpoint.parent, project['source_dataset_dir'], task):
-            raise ValueError(f'모델 {job_id}은(는) 지금 데이터로 학습한 모델이 아닙니다(학습 뒤 데이터가 바뀌었거나 다른 원본·작업 종류). 현재 모델로 흐름을 다시 저장하거나 3단계에서 다시 학습하세요.')
+            raise ValueError(f'모델 {job_id}{particle(job_id, "은/는")} 지금 데이터로 학습한 모델이 아닙니다(학습 뒤 데이터가 바뀌었거나 다른 원본·작업 종류). 현재 모델로 흐름을 다시 저장하거나 3단계에서 다시 학습하세요.')
         payload = torch.load(checkpoint, map_location='cpu', weights_only=True)
         if payload.get('task') != task or 'model_state_dict' not in payload: raise ValueError(f'모델 {job_id}의 체크포인트 형식이 이 작업과 맞지 않습니다. 같은 작업 종류의 모델을 고르세요.')
         metadata_path = checkpoint.parent/'model_meta.json'
@@ -182,7 +184,7 @@ def freeze_cohort(project, version_id, *, relative_paths=None, name='Held-out te
                 raise ValueError('시험 묶음의 이미지는 모두 저장된 시험 분할에 있어야 합니다. 시험 분할의 이미지만 고르세요.')
             image = source/path
             if str(image.resolve()) in gold:
-                raise ValueError(f'{relative}은(는) 라벨 검수의 기준 샘플(gold sample)이라 시험 정답으로 쓰지 않습니다. 데이터 정책에서 기준 샘플을 시험에 포함하도록 바꾸거나 이 이미지를 빼고 고정하세요.')
+                raise ValueError(f'{relative}{particle(relative, "은/는")} 라벨 검수의 기준 샘플(gold sample)이라 시험 정답으로 쓰지 않습니다. 데이터 정책에서 기준 샘플을 시험에 포함하도록 바꾸거나 이 이미지를 빼고 고정하세요.')
             # Keep the resolver basis identical to the graph's recorded roles.
             roles = scope['class_semantics']['roles'] if any(b=='explicit' for b in scope['class_semantics']['basis'].values()) else None
             if label_truth_policy and scope['task'] in {'classification', 'anomaly'}:

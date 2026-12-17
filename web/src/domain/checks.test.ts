@@ -1,6 +1,8 @@
+import type { SegmentationDataset } from '../api';
 import { describe, expect, it } from 'vitest';
 import {
   classificationReadiness,
+  synthesisEntry,
   classificationWarnings,
   labelImbalance,
   detectionReadiness,
@@ -9,6 +11,16 @@ import {
 import { datasetWithCounts, detectionDataset, photo, smallDataset } from './testData';
 
 describe('classificationReadiness', () => {
+  it('같게 보이는 이름표가 있으면 이름 변경을 먼저 안내하고 학습을 막는다', () => {
+    const ds = datasetWithCounts({ 양품: 11, ['양품'.normalize('NFD')]: 7, 불량: 23 });
+    expect(classificationReadiness(ds)).toMatchObject({
+      ready: false,
+      reason: expect.stringContaining('‘양품’'),
+    });
+    expect(classificationWarnings(ds)).toEqual([
+      expect.objectContaining({ id: 'ambiguous', body: expect.stringContaining('이름 변경') }),
+    ]);
+  });
   it('이름표가 하나뿐이면 만들 수 없다', () => {
     const r = classificationReadiness(datasetWithCounts({ 양품: 30 }));
     expect(r).toEqual({ ready: false, reason: '이름표가 2개 이상 필요합니다.' });
@@ -16,7 +28,10 @@ describe('classificationReadiness', () => {
 
   it('5장보다 적은 이름표가 있으면 그 이름을 알려 준다', () => {
     const r = classificationReadiness(datasetWithCounts({ 양품: 30, 불량: 4 }));
-    expect(r).toEqual({ ready: false, reason: "'불량' 사진을 5장 이상 추가하십시오." });
+    expect(r).toEqual({
+      ready: false,
+      reason: "'불량' 사진이 4장입니다. 최소 5장이 필요하므로 1장 이상 추가하십시오.",
+    });
   });
 
   it('5장이면 만들 수 있고, 쓰는 사진 수를 말해 준다', () => {
@@ -54,7 +69,7 @@ describe('classificationWarnings', () => {
     expect(w[0]?.body).toContain('불량을 양품으로 판정하기 쉬운 모델이 됩니다');
     expect(w[0]?.action).toEqual({ kind: 'addMore', label: "'불량' 사진 추가", labelId: 'L1' });
     // 정상 이름표를 모르면 불량이라고 단정하지 않는다
-    expect(classificationWarnings(ds)[0]?.body).toContain("'불량'을(를) 놓치기 쉬운 모델");
+    expect(classificationWarnings(ds)[0]?.body).toContain("'불량'을 놓치기 쉬운 모델");
     // 적은 이름표의 "20장 미만" 경고는 같은 단추를 겹쳐 달지 않는다
     expect(classificationWarnings(datasetWithCounts({ 양품: 60, 불량: 10 }))[1]?.action).toBe(
       undefined,
@@ -79,6 +94,17 @@ describe('classificationWarnings', () => {
 });
 
 describe('위치 찾기 점검', () => {
+  it('불량 없음만 확인했거나 박스가 있는 사진을 확인하지 않았으면 만들 수 없다', () => {
+    const data = detectionDataset(11);
+    const [first, ...rest] = Object.values(data.annotations);
+    first!.reviewed = false;
+    for (const a of rest) a.boxes = [];
+    expect(detectionReadiness(data)).toEqual({
+      ready: false,
+      reason: '학습하려면 확인한 사진 중 불량 박스가 있는 사진이 한 장 이상 필요합니다.',
+    });
+  });
+
   it('확인한 사진이 10장이 되면 만들 수 있다', () => {
     expect(detectionReadiness(detectionDataset(9))).toEqual({
       ready: false,
@@ -99,5 +125,64 @@ describe('위치 찾기 점검', () => {
 
   it('박스가 충분하고 모두 봤다면 경고가 없다', () => {
     expect(detectionWarnings(detectionDataset(12, 12, 3))).toEqual([]);
+  });
+});
+
+describe('양품만 있는 경우의 합성 학습 안내', () => {
+  it('이름으로 양품을 추측하지 않고, 권한과 사진 수를 확인합니다', () => {
+    const project = { task: 'goodbad', normalLabel: '양품' } as const;
+    const data = datasetWithCounts({ 양품: 5 });
+    expect(synthesisEntry({ ...project, normalLabel: null }, data)).toBe('needNormal');
+    expect(synthesisEntry(project, data)).toBe('available');
+    expect(classificationReadiness(data).ready).toBe(false);
+    expect(synthesisEntry({ ...project, task: 'kinds' }, data)).toBeNull();
+    expect(
+      synthesisEntry({ ...project, access: { role: 'viewer', actions: ['read'] } }, data),
+    ).toBeNull();
+    expect(
+      synthesisEntry(
+        { ...project, normalLabel: null, access: { role: 'team', actions: ['read', 'operate'] } },
+        data,
+      ),
+    ).toBeNull();
+    expect(synthesisEntry(project, datasetWithCounts({ 양품: 4 }))).toBeNull();
+    expect(synthesisEntry(project, datasetWithCounts({ 양품: 5, 불량: 1 }))).toBeNull();
+    expect(
+      synthesisEntry(project, datasetWithCounts({ 양품: 5, ['양품'.normalize('NFD')]: 0 })),
+    ).toBeNull();
+  });
+
+  it('영역 분할에서는 확인한 양품 열 장과 불량 종류가 필요합니다', () => {
+    const project = { task: 'segmentation', normalLabel: null } as const;
+    const ds: SegmentationDataset = {
+      kind: 'segmentation',
+      classes: ['얼룩'],
+      photos: [],
+      masks: {},
+      readiness: {
+        reviewed: 10,
+        total: 12,
+        ready: false,
+        code: 'not_enough_masks',
+        reason: null,
+        warnings: [],
+        train: 0,
+        val: 0,
+        test: 0,
+        photosPerClass: { 얼룩: 0 },
+      },
+    };
+    expect(synthesisEntry(project, ds)).toBe('available');
+    expect(synthesisEntry(project, { ...ds, classes: [] })).toBe('needClass');
+    expect(synthesisEntry(project, { ...ds, classes: ['background'] })).toBe('needClass');
+    for (const changes of [
+      { reviewed: 9 },
+      { photosPerClass: { 얼룩: 1 } },
+      { code: 'reserved_mask_class' },
+    ]) {
+      expect(
+        synthesisEntry(project, { ...ds, readiness: { ...ds.readiness, ...changes } }),
+      ).toBeNull();
+    }
   });
 });

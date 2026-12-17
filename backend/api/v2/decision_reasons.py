@@ -1,6 +1,8 @@
 """Korean reason text shared by inspection results and decision records."""
 from pydantic import BaseModel
 
+from .original_input import INPUT_GUIDANCE
+
 
 class DecisionReason(BaseModel):
     code: str
@@ -8,8 +10,27 @@ class DecisionReason(BaseModel):
 
 
 MESSAGES = {
+    **INPUT_GUIDANCE,
+    "confirmed_pass_miss": "합격 후보에서 불량을 확인했습니다. 해당 검사 조건의 놓침 상한이 목표 이내가 될 때까지 자동 합격을 보류합니다.",
+    "unmeasured_pass_miss": "현장 근거로 셀 수 없는 합격 후보에서 불량을 확인했습니다. 해당 판정을 확인하고 놓침이 맞으면 다른 모델을 지정하십시오.",
+    "overdue_audit": "기한을 넘긴 표본을 확인할 때까지 자동 합격을 보류합니다.",
+    "unverifiable_inputs": "학습과 기준 설정에 사용한 사진을 확인할 수 없어 자동 합격을 보류합니다.",
+    "redesignation_confirmation_required": "운영 모델을 다시 지정한 뒤 새 부품의 양품·불량 판정을 확인하고, 불량을 놓치지 않으면서 놓침 상한이 목표 이내가 될 때까지 자동 합격을 보류합니다.",
     "field_confirmation": "현장 검증을 위해 사람이 판정을 확인합니다.",
-    "low_confidence": "확신이 낮아 재검으로 보냈습니다.",
+    "pass_candidate_held": "모델은 합격으로 보았으나 자동 합격 근거가 모일 때까지 합격 후보는 사람이 확정합니다.",
+    "inherited_review": "같은 부품으로 묶인 사진이 이전 검사에서 확인 대상으로 정해져 자동 합격을 허용한 뒤에도 사람이 확인합니다.",
+    "reject_suspended": "모델은 불합격으로 보았지만 자동 불합격이 중지되어 사람이 판정을 확인합니다.",
+    "reject_sample": "자동 불합격 중 무작위로 고른 확인 표본이어서 사람이 판정을 확인합니다.",
+    "audit_sample": "무작위로 고른 확인 표본이어서 사람이 판정을 확인합니다.",
+    "trial_run": "운영 모델이 아닌 모델의 시험 검사이므로 사람이 판정을 확인합니다.",
+    "normal_label_required": "정상 이름표가 정해지지 않아 사람이 판정을 확인합니다.",
+    "normal_label_changed": "검사 중 정상 이름표가 바뀌어 사람이 판정을 확인합니다.",
+    "pass_rule_changed": "검사 중 판정 기준이나 자동 합격 목표가 바뀌어 사람이 판정을 확인합니다.",
+    "model_not_designated": "현재 운영 모델과 다른 모델이어서 판정하지 않았습니다.",
+    "anomaly_review_band": "이상 점수가 합격 후보 기준과 불합격 기준 사이에 있어 사람이 판정합니다.",
+    "anomaly_no_reject": "합격 후보가 아니며 자동 불합격 기준이 없어 사람이 판정합니다.",
+    "miss_bound_exceeded": "불량을 놓칠 위험이 목표 이내라고 확인할 수 없어 자동 합격을 보류합니다.",
+    "low_confidence": "모델의 확신도가 판정 기준에 못 미쳐 사람이 판정합니다.",
     "too_large": "사진이 너무 커서 판정하지 못했습니다.",
     "processing_failed": "모델이 이 사진을 처리하지 못했습니다.",
     "unreadable": "사진을 열 수 없습니다.",
@@ -17,15 +38,21 @@ MESSAGES = {
     "automatic_pass_override_revoked": "자동 합격 예외가 해제되어 재검으로 보냈습니다.",
     "unverified_empty_detection": "불량이 없다고 확인할 근거가 부족해 재검으로 보냈습니다.",
     "box_limit": "찾은 상자가 너무 많아 재검으로 보냈습니다.",
+    "outside_inspection_region": "검사 영역 밖에서만 불량 후보를 찾아 재검으로 보냈습니다.",
+    "inspection_region_changed": "검사 영역이 바뀐 뒤 운영 모델을 다시 평가하지 않아 자동 합격을 보류했습니다.",
     "independent_defect_missed": "독립 시험의 불량을 합격으로 판정해 자동 합격을 보류합니다.",
     "no_independent_defect_check": "독립 시험의 불량 점수가 없어 자동 합격을 보류합니다.",
     "calibration_defect_missed": "기준 설정 사진의 불량을 놓쳐 자동 합격을 보류합니다.",
     "model_evidence_unavailable": "모델의 판정 근거를 읽지 못했습니다.",
+    "legacy_model_inputs": "학습 또는 평가 사진을 온전히 읽지 못한 모델입니다. 모델 판정을 사용하지 않고 원본을 직접 확인해야 합니다.",
+    "legacy_model_reviewed": "모델 판정은 사용하지 않습니다. 작업자가 확정한 판정을 적용했습니다.",
     "engine_error": "모델이 이 사진을 판정하지 못했습니다.",
+    "training_history_unavailable": "모델의 학습 완료 기록을 확인할 수 없어 판정하지 않았습니다. 관리자에게 복구를 요청하십시오.",
     "changed_evidence": "판정 근거가 달라져 재검토가 필요합니다.",
     "operator_decision": "작업자가 확인한 판정을 적용했습니다.",
     "inference_busy": "다른 사진을 검사 중이어서 재검으로 보냈습니다.",
     "timeout": "제한 시간 안에 검사하지 못해 재검으로 보냈습니다.",
+    "sorted_by_model": "모델이 사진을 이름표별로 분류했습니다.",
     "no_verdict": "검사 판정을 내리지 못해 재검으로 보냈습니다.",
     "OK": "모델이 합격으로 판정했습니다.",
     "NG": "모델이 불합격으로 판정했습니다.",
@@ -33,9 +60,15 @@ MESSAGES = {
 }
 
 
-def reason_message(code):
+def reason_message(code, assignment=None):
+    # Use the draw recorded for this photo, even if today's settings differ.
+    if (assignment or {}).get("percent") == 100:
+        if code == "reject_sample":
+            return "확인 비율이 100%여서 모델이 불합격으로 본 사진을 모두 사람이 확인합니다."
+        if code == "audit_sample":
+            return "이 사진에 적용한 표본 확인 비율은 100%입니다. 모델의 판정과 관계없이 사람이 확인합니다."
     return MESSAGES.get(code, "서버가 알려 준 이유 코드입니다.")
 
 
-def reason_details(codes):
-    return [dict(code=code, message=reason_message(code)) for code in codes]
+def reason_details(codes, assignment=None):
+    return [dict(code=code, message=reason_message(code, assignment)) for code in codes]

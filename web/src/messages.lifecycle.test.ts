@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import { friendlyMessage } from './api/errors';
+import { modelPackage } from './messages';
+import { diskCapacity, diskRate, diskSize, storageText } from './messages.lifecycle';
+
+describe('여유 공간 비교', () => {
+  const minimumFreeBytes = 5 * 1024 ** 3;
+  const totalBytes = minimumFreeBytes * 8;
+  const capacity = (freeBytes: number) => diskCapacity({ totalBytes, freeBytes, minimumFreeBytes });
+  const refusal = (freeBytes: number) =>
+    friendlyMessage('disk_nearly_full', '', { freeBytes, minimumFreeBytes });
+
+  it('작은 파일과 빈 파일을 구별하고 모델 크기는 0.1 MiB까지 비교한다', () => {
+    expect(diskSize(0)).toBe('0 B');
+    expect(diskSize(1024 ** 2 - 1)).toBe('1 MiB 미만');
+    expect(diskSize(1024 ** 2)).toBe('1.0 MiB');
+    expect(modelPackage.size(20)).toBe('20 B');
+    expect(modelPackage.size(1024)).toBe('1 KiB');
+    expect(modelPackage.size(157.25 * 1024 ** 2)).toBe('157.3 MiB');
+    expect(modelPackage.size(1024 ** 3)).toBe('1,024.0 MiB');
+    expect(modelPackage.size(NaN)).toBe('미측정');
+  });
+
+  it('한 바이트라도 다르면 같은 용량이 더 작다고 표시하지 않는다', () => {
+    expect(capacity(minimumFreeBytes - 1)).toMatchObject({
+      free: '5,368,709,119바이트',
+      minimum: '5,368,709,120바이트',
+      lowSpace: true,
+    });
+    expect(capacity(minimumFreeBytes)).toMatchObject({
+      free: '5.0 GiB',
+      minimum: '5.0 GiB',
+      lowSpace: false,
+    });
+    expect(capacity(minimumFreeBytes + 1)).toMatchObject({
+      free: '5,368,709,121바이트',
+      minimum: '5,368,709,120바이트',
+      lowSpace: false,
+    });
+  });
+
+  it('507 거절 시 현재 용량 부족과 저장 후 남길 용량 부족을 구분한다', () => {
+    expect(refusal(minimumFreeBytes - 1)).toContain('5,368,709,119바이트');
+    expect(refusal(minimumFreeBytes - 1)).toContain('5,368,709,120바이트보다 적습니다.');
+    expect(refusal(minimumFreeBytes)).toContain('작업 후 최소 여유 공간이 5.0 GiB 이상');
+    expect(refusal(minimumFreeBytes + 1)).not.toContain('보다 적습니다');
+    expect(refusal(1)).toContain('여유 공간은 1 MiB 미만입니다.');
+    expect(refusal(-1)).not.toMatch(/0 Mi?B/);
+    expect(refusal(NaN)).not.toContain('NaN');
+  });
+
+  it('공간 부족 원인과 수치는 유지하고 역할에 맞는 요청 대상을 한 번만 안내한다', () => {
+    for (const free of [NaN, minimumFreeBytes - 1, minimumFreeBytes, minimumFreeBytes + 1]) {
+      const detail = refusal(free);
+      const owner = storageText(true, detail);
+      const staff = storageText(false, detail);
+      expect(owner).toContain('직접 정리할 수 없으면 설치 관리자에게 공간 확보를 요청하십시오.');
+      expect(owner).not.toContain('서버 관리자에게');
+      expect(staff).toContain('서버 관리자에게 공간 확보를 요청하십시오.');
+      expect(staff).not.toContain('설치 관리자에게');
+      if (Number.isFinite(free)) {
+        expect(staff).toBe(detail);
+        expect(owner).toBe(
+          detail.replace('서버 관리자에게', '직접 정리할 수 없으면 설치 관리자에게'),
+        );
+      }
+    }
+  });
+
+  it('사용량이 조금이라도 있거나 남으면 0%나 100%로 단정하지 않는다', () => {
+    expect(diskRate(capacity(0).ratio)).toBe('100.0%');
+    expect(diskRate(capacity(1).ratio)).toBe('99.9% 초과');
+    expect(diskRate(capacity(minimumFreeBytes).ratio)).toBe('87.5%');
+    expect(diskRate(capacity(totalBytes - 1).ratio)).toBe('0.1% 미만');
+    expect(diskRate(capacity(totalBytes).ratio)).toBe('0.0%');
+    expect(diskRate(capacity(totalBytes + 1).ratio)).toBe('미확인');
+    expect(capacity(NaN)).toMatchObject({ lowSpace: null, free: '미확인' });
+  });
+});

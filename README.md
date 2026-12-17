@@ -6,7 +6,9 @@
 
 **이미지 준비부터 라벨링·학습·평가·검사까지 연결하는 비전 AI 스튜디오**
 
-설치 앱으로, 또는 이 PC의 브라우저에서 사용합니다. 앱 이름은 **Vision AI Studio**입니다.
+**팀 서버**에서 여러 사람이 브라우저로 검사하거나, **Vision AI Studio**를 개인 PC에서 사용합니다.
+
+[팀 서버 설치 및 운영](docs/deploy.md) · [처음 10분](docs/manual/quick-start.md) · [품질 담당자](docs/manual/quality.md) · [검사 작업자](docs/manual/inspector.md)
 
 [![Linux 전체 회귀](https://github.com/JaeHongChoe/modu-vision/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JaeHongChoe/modu-vision/actions/workflows/ci.yml)
 [![Node.js 24](https://img.shields.io/badge/Node.js-24-339933)](package.json)
@@ -18,6 +20,14 @@
 [빠른 시작](#빠른-시작) · [6단계 작업 흐름](#작업-흐름) · [앱과 웹의 구조](#앱과-웹의-구조) · [주요 기능](#주요-기능) · [문서](#문서)
 
 </div>
+
+## 팀 서버로 시작
+
+1. **설치 관리자**는 [설치 안내](docs/deploy.md)에 따라 Linux 서버에서 `deploy/check-prerequisites`로 준비 상태를 확인합니다. GPU로 학습하려면 설치 전에 `MV_DEVICE=cuda`를 지정합니다. `deploy/install`로 첫 관리자 계정을 만들고 인증서와 접속 주소를 설정한 뒤 `deploy/run`으로 실행합니다.
+2. **서버 관리자**는 팀의 HTTPS 주소에 접속해 [사용자 계정과 권한](docs/manual/administrator.md)을 설정합니다. 검출·분할 모델을 운영에 쓰려면 학습 전에 사전 학습 파일도 등록합니다.
+3. **사용자**는 관리자가 알려 준 주소에서 로그인하고 [사용 설명서](docs/manual/README.md)에서 맡은 일에 맞는 절차를 확인합니다. 화면에서 F1을 누르면 현재 작업의 도움말이 열립니다.
+
+아래의 설치 앱과 개인 PC 브라우저 실행 절차는 **개인용**입니다. 팀 서버는 별도의 계정과 저장 공간을 사용합니다.
 
 ![이미지와 라벨을 준비하고 모델을 학습·평가한 뒤 검사 흐름을 저장·실행하는 6단계 개념도](assets/readme/studio-workflow.svg)
 

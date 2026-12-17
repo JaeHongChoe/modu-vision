@@ -1,11 +1,13 @@
 export function ProgressBar({
   value,
   label,
+  valueText,
   style,
   className = 'prog',
 }: {
   value: number;
   label: string;
+  valueText?: string;
   style?: React.CSSProperties;
   className?: 'prog' | 'loading-bar';
 }) {
@@ -17,7 +19,8 @@ export function ProgressBar({
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={Math.round(pct)}
+      aria-valuenow={valueText ? pct : Math.round(pct)}
+      aria-valuetext={valueText}
       style={style}
     >
       <i style={{ width: `${pct}%` }} />

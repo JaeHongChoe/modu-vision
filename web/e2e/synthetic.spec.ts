@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { designate } from './designate';
 import { openTool } from './home';
 
 // 결함 생성: 사진과 이름표의 미리보기 패널, 고급 학습의 합성 전용·혼합 모드, 모델의 기록(수).
@@ -10,11 +11,11 @@ test('결함 생성 패널: 양품을 골라 미리보기를 만들고 합성 �
   await page.goto('/p/recent-screw/data?fake=fast');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
   const countBefore = await page.locator('.strip .thumb, [role=listitem]').count();
-  await openTool(page, '결함 사진 생성');
-  const panel = page.getByRole('dialog', { name: '결함 사진 생성' });
+  await openTool(page, '불량 사진 합성');
+  const panel = page.getByRole('dialog', { name: '불량 사진 합성' });
   // 한계를 숨기지 않는다
   await expect(panel).toContainText('실제 불량을 대신하지 않습니다');
-  await expect(panel).toContainText('31장을 전부 표시했지만 양품 27장도 전부 거부');
+  await expect(panel).toContainText('실제 불량은 모두 표시했지만 양품도 모두 거부');
   // 종류는 서버 스키마의 여덟 가지
   for (const k of ['긁힘', '균열', '반점', '얼룩', '깨짐', '눌림', '변색', '이물'])
     await expect(panel.getByRole('checkbox', { name: k })).toBeChecked();
@@ -57,7 +58,7 @@ test('고급 학습: 합성 전용·혼합 모드와 규칙, 모델의 기록(�
   await page.goto('/p/recent-screw/train/advanced/settings?fake=fast');
   const main = page.locator('#main');
   // 결함 생성은 패치 모델에만 있다
-  await expect(main.getByText('결함 생성 학습 (실험)')).toHaveCount(0);
+  await expect(main.getByText('불량 사진 합성 학습 (실험)')).toHaveCount(0);
   await main.getByText(/실험용 모델 \d+개 보기/).click();
   await main.getByRole('radio', { name: /원본 패치 경량형/ }).check({ force: true });
   const section = main.locator('.synthesis-training');
@@ -73,7 +74,7 @@ test('고급 학습: 합성 전용·혼합 모드와 규칙, 모델의 기록(�
   await section.getByRole('radio', { name: /혼합/ }).check({ force: true });
   await expect(section.getByLabel('학습 분할 실제 불량을 직접 쓸 확률')).toBeVisible();
   // 붙여넣기는 영역 분할에서만
-  await expect(section.getByLabel('합성에 실제 결함을 붙여넣을 확률')).toBeDisabled();
+  await expect(section.getByLabel('합성에 실제 불량을 붙여넣을 확률')).toBeDisabled();
   await section.getByRole('radio', { name: /합성 전용/ }).check({ force: true });
   await section.getByLabel('양품 타일 하나당 생성 수').fill('0');
   await main.getByRole('button', { name: '이 설정으로 학습' }).click();
@@ -86,13 +87,53 @@ test('고급 학습: 합성 전용·혼합 모드와 규칙, 모델의 기록(�
   });
   await main.getByRole('button', { name: '이 설정으로 학습' }).click();
   await expect(page).toHaveURL(/\/result$/, { timeout: 40_000 });
+  // 운영 모델은 다시 학습해도 그대로이므로, 새 모델의 기록을 보려면 운영 모델로 지정한다
+  await designate(
+    page,
+    page.locator('.usebar .model-note').getByRole('button', { name: '운영 모델로 지정…' }),
+  );
 
   // 결과 화면의 사용 모델 아래에 모드와 수가 있다 (가짜 어댑터는 새로 고치면 상태가 사라지므로 같은 화면에서 본다)
-  const record = page.getByRole('region', { name: '결함 생성 기록' }).first();
+  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
+  const record = page.getByRole('region', { name: '불량 사진 합성 기록' }).first();
   await expect(record).toContainText('합성 전용');
   await expect(record).toContainText('양품 원본');
   await expect(record).toContainText('실제 불량');
-  await expect(record).toContainText('생성한 결함');
-  await expect(record).toContainText('생성한 결함은 이름표나 실제 불량으로 세지 않습니다');
+  await expect(record).toContainText('합성한 불량');
+  await expect(record).toContainText('합성한 불량은 이름표나 실제 불량으로 세지 않습니다');
   void posted;
+});
+
+test('합성 설정을 고치면 이전 결과가 사라지고 시작값은 서버가 받는 정수 범위에 머문다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/data?fake=fast');
+  await openTool(page, '불량 사진 합성');
+  const panel = page.getByRole('dialog', { name: '불량 사진 합성' });
+  const seed = panel.getByLabel('무작위 시작값');
+  const next = panel.getByRole('button', { name: '다른 시작값' });
+  const make = panel.getByRole('button', { name: '미리보기 만들기' });
+  const preview = panel.getByRole('region', { name: '합성 미리보기' });
+  await make.click();
+  await expect(preview).toBeVisible();
+  await panel.getByRole('checkbox', { name: '긁힘' }).uncheck();
+  await expect(preview).toHaveCount(0);
+  await make.click();
+  await expect(preview).toBeVisible();
+  await seed.fill('2147483647');
+  await expect(preview).toHaveCount(0);
+  await expect(make).toBeEnabled();
+  await next.click();
+  await expect(seed).toHaveValue('0');
+  await expect(preview).toBeVisible();
+  for (const value of ['2147483648', '-1', '0.5', '']) {
+    await seed.fill(value);
+    await expect(preview).toHaveCount(0);
+    await expect(make).toBeDisabled();
+    await expect(seed).toHaveAttribute('aria-invalid', 'true');
+    await expect(panel.getByRole('alert')).toContainText('0부터 2,147,483,647까지');
+  }
+  await next.click();
+  await expect(seed).toHaveValue('0');
+  await expect(preview).toBeVisible();
 });

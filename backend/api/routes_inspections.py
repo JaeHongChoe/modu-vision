@@ -6,6 +6,8 @@ separate review log so a manual override never rewrites the model evidence.
 
 from __future__ import annotations
 
+from backend.contracts.josa import particle
+
 import csv
 import hashlib
 import io
@@ -49,9 +51,8 @@ def _now() -> str:
 
 def _csv_cell(value: Any) -> Any:
     """Keep untrusted filenames and review text literal in spreadsheet viewers."""
-    if isinstance(value, str) and value.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")):
-        return "'" + value
-    return value
+    from backend.api.v2.report_files import spreadsheet_text
+    return spreadsheet_text(value)
 
 
 def _canonical_json(value: Any) -> str:
@@ -178,7 +179,7 @@ def _verified_run_provenance(payload: "CreateRun", project: Dict[str, Any], requ
             model_sha256[job_id] = _sha256(checkpoint)
             model_paths[job_id] = str(checkpoint.resolve())
         except (HTTPException, OSError, ValueError) as exc:
-            raise HTTPException(status_code=409, detail=f"저장된 모델 {job_id}은(는) 이 데이터셋과 작업에 더 이상 맞지 않습니다. 다시 학습하거나 다른 모델을 고르세요.") from exc
+            raise HTTPException(status_code=409, detail=f"저장된 모델 {job_id}{particle(job_id, '은/는')} 이 데이터셋과 작업에 더 이상 맞지 않습니다. 다시 학습하거나 다른 모델을 고르세요.") from exc
     return version_id, model_sha256, model_paths
 
 

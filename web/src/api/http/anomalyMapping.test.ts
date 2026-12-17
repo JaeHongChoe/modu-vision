@@ -3,12 +3,16 @@ import { anomalyDataset } from './anomalyMapping';
 import { anomaly as M } from '../../messages';
 import {
   anomalyReviewOrder,
+  judgmentSentence,
+  scoredAnomalyCounts,
   formatScore,
   groupAnomalyPhotos,
   missStatement,
   previewAnomalyCounts,
   scoreDigits,
   thresholdRange,
+  moveThreshold,
+  thresholdFormatter,
 } from '../../domain/anomaly';
 import type { AnomalyPhoto } from '../anomaly';
 
@@ -25,8 +29,23 @@ test('keeps the two role bins, original URL, group key, and server readiness', (
   const base = { name: 'part.png', split: null, thumbnailUrl: '/thumb' };
   const data = anomalyDataset(
     [
-      { ...base, id: '1', label: 'good', groupKey: 'part-a', originalUrl: '/original' },
-      { ...base, id: '2', label: null },
+      {
+        ...base,
+        id: '1',
+        revision: 3,
+        label: 'good',
+        groupKey: 'part-a',
+        originalUrl: '/original',
+      },
+      {
+        ...base,
+        id: '2',
+        label: null,
+        width: 6144,
+        height: 3072,
+        previewUrl: '/preview',
+        originalUrl: '/original',
+      },
     ],
     readiness,
   );
@@ -35,7 +54,11 @@ test('keeps the two role bins, original URL, group key, and server readiness', (
     { id: 'defect', name: '불량', tone: 'bad', photoIds: [] },
   ]);
   expect(data.unlabeled).toEqual(['2']);
-  expect(data.photos['1']).toMatchObject({ preview: '/original', groupKey: 'part-a' });
+  expect(data.photos['1']).toMatchObject({ preview: '/original', groupKey: 'part-a', revision: 3 });
+  expect(data.photos['2']).toMatchObject({
+    preview: '/preview',
+    original: { url: '/original', width: 6144, height: 3072 },
+  });
   expect(data.anomaly).toEqual(readiness);
 });
 
@@ -66,6 +89,48 @@ test('preview matches inclusive cutoff, counts failed photos and excludes calibr
     ),
   ).toEqual({ good: 1, defects: 2, flaggedGood: 1, missedDefects: 1, processingFailures: 1 });
   expect(anomalyReviewOrder(defect)).toBeLessThan(anomalyReviewOrder(photo));
+  const failed = [
+    { ...photo, score: null },
+    { ...defect, score: null },
+  ];
+  expect(groupAnomalyPhotos(failed, 0.5).map((g) => g.kind)).toEqual(['failed']);
+  expect(scoredAnomalyCounts(previewAnomalyCounts(failed, 'test', 0.5), failed)).toEqual({
+    good: 0,
+    defects: 0,
+    flaggedGood: 0,
+    missedDefects: 0,
+    processingFailures: 2,
+  });
+});
+
+test('uses the inclusive reject cutoff for an anomaly judgment, not the pass cutoff', () => {
+  const line = (
+    score: number,
+    verdict: 'OK' | 'REVIEW' | 'NG',
+    failThreshold: number | null = 0.959,
+  ) =>
+    judgmentSentence(
+      {
+        score,
+        verdict,
+        policyVersion: 3,
+        threshold: 0.892,
+        passThreshold: 0.892,
+        failThreshold,
+        reason: 'miss_bound_exceeded',
+        autoOkOverride: null,
+        heatmapUrl: null,
+        regions: [],
+      },
+      (v) => v.toFixed(3),
+    );
+  expect(line(0.891, 'REVIEW')).toContain('자동 합격이 보류');
+  expect(line(0.8919, 'REVIEW')).toContain('반올림하기 전');
+  expect(line(0.892, 'REVIEW')).toContain('재검 구간');
+  expect(line(0.894, 'REVIEW')).toContain('합격 후보는 0.892 미만, 불합격 후보는 0.959 이상');
+  expect(line(0.894, 'REVIEW')).not.toContain('보류');
+  expect(line(0.959, 'NG')).toContain('기준 0.959 이상');
+  expect(line(0.961, 'REVIEW', null)).toContain('자동 불합격 기준이 없어');
 });
 
 test('states what the sample can show instead of a raw upper bound', () => {
@@ -83,10 +148,15 @@ test('states what the sample can show instead of a raw upper bound', () => {
   expect(unbounded).toEqual({ kind: 'unbounded', parts: 2, missed: 2 });
   expect(M.missUnbounded(2)).toContain('판단할 수 없습니다');
   const caught = missStatement(parts(16, 0, 0.17075));
-  expect(caught).toEqual({ kind: 'caught', parts: 16, upper: 18 });
-  expect(M.missCaught(16, 18)).toBe(
-    '시험한 불량 부품 16개를 모두 찾았습니다. 다만 16개로 확인할 수 있는 것은 실제로 놓치는 비율이 18%보다 낮을 가능성이 높다(95% 신뢰)는 정도입니다.',
+  expect(caught).toEqual({ kind: 'caught', parts: 16, upper: 17.1 });
+  expect(M.missCaught(16, 17.1)).toBe(
+    '시험한 불량 부품 16개를 모두 찾았습니다. 시험한 부품 수를 고려한 놓침 비율의 95% 상한은 17.1%입니다. 실제 불량을 모두 찾는다는 뜻은 아닙니다.',
   );
+  expect(missStatement(parts(24, 0, 1 - Math.pow(0.05, 1 / 24)))).toEqual({
+    kind: 'caught',
+    parts: 24,
+    upper: 11.8,
+  });
   expect(missStatement(parts(30, 2, 0.2))).toEqual({
     kind: 'missed',
     parts: 30,
@@ -104,6 +174,26 @@ test('rounds scores to the digits that separate photos and narrows the slider to
   expect(range.max).toBe(1);
   expect(range.step).toBe(0.0001);
   expect(thresholdRange([], 0.5)).toEqual({ min: 0.498, max: 0.502, step: 0.0001 });
+});
+
+test('한 칸씩 올렸다 내리면 직접 입력한 기준의 마지막 자리와 시험 판정까지 되돌린다', () => {
+  const step = thresholdRange([0.2, 0.9]).step;
+  const up = moveThreshold('0.89779', step, 1);
+  expect(up).toBe('0.89879');
+  expect(moveThreshold(up, step, -1)).toBe('0.89779');
+  const narrow = thresholdRange([0.956419, 0.966365]).step;
+  expect(moveThreshold('0.9559999999999999', narrow, 1)).toBe('0.9560999999999999');
+  expect(moveThreshold('1e-7', step, 1)).toBe('0.0010001');
+  expect(moveThreshold('0.0001', step, -1)).toBe('0');
+  expect(moveThreshold('0.9995', step, 1)).toBe('1');
+});
+
+test('학습 기준과 검사 기준이 다르면 구별되는 자리까지 보이고, 같은 기준은 반올림한다', () => {
+  const values = [0.8934040665626526, 0.8934000000234557];
+  expect(values.map(thresholdFormatter(4, [...values, null]))).toEqual(['0.893404', '0.893400']);
+  expect(thresholdFormatter(4, [0.12, 0.12, 0.9])(0.12)).toBe('0.1200');
+  const near = [0.02, 0.020000000000000007];
+  expect(near.map(thresholdFormatter(3, near))).toEqual(near.map(String));
 });
 
 test('puts missed defects first, then false alarms, test before validation', () => {

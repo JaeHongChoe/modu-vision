@@ -1,0 +1,136 @@
+/**
+ * 첫날 판정 경로: 재검으로 보낸 사진마다의 이유와, 지금 설정이 사람에게 보내는 양(결과 확인·운영 모델 지정).
+ * 용어는 messages.ts의 용어집을 따른다 (재검, 합격 후보, 놓친 불량, 운영 모델, 불량 부품).
+ */
+import { calibrationReasons, evaluationName } from './messages.calibration';
+
+const ko = (n: number) => Math.round(n).toLocaleString('ko-KR');
+const estimate = (n: number) => n.toLocaleString('ko-KR', { maximumFractionDigits: 1 });
+
+/** 재검 이유 code → 문장. messages.ts의 inspection.reasons가 이 값을 먼저 쓴다. */
+export const routingReasons: Record<string, string> = {
+  redesignation_confirmation_required:
+    '운영 모델을 다시 지정한 뒤 받은 사진입니다. 자동 합격을 다시 허용하기 전에 사람이 판정을 확인합니다.',
+  model_not_designated:
+    '검사 중 운영 모델이 바뀌어 재검으로 보냈습니다. 사람이 판정을 확인하십시오.',
+  automatic_pass_override_revoked: '자동 합격 예외를 해제해 합격 후보도 사람이 확인합니다.',
+  pass_rule_changed:
+    '검사 중 판정 기준이나 자동 합격 목표가 바뀌었습니다. 사진을 확인하고 판정을 확정하십시오.',
+  stored_evaluation_required:
+    '저장 평가가 자동 합격 기준을 충족하지 않아 합격 후보도 사람이 확인합니다.',
+  pass_candidate_held:
+    '모델은 합격으로 보았습니다. 자동 합격 근거가 갖추어질 때까지 합격 후보는 사람이 확정합니다.',
+  inherited_review:
+    '같은 부품으로 묶인 사진이 이전 검사에서 확인 대상으로 정해져 자동 합격을 허용한 뒤에도 사람이 확인합니다.',
+  reject_sample:
+    '모델이 불합격으로 본 사진 중 무작위로 고른 확인 표본입니다. 판정이 맞는지 확인하십시오.',
+  audit_sample: '무작위로 고른 확인 표본입니다. 판정이 맞는지 확인하십시오.',
+  low_confidence: '모델의 확신도가 판정 기준에 못 미쳐 사람이 판정합니다.',
+  ...calibrationReasons,
+};
+
+/** 서버 오류 code → 문장. messages.ts의 errors.byCode가 함께 쓴다. */
+export const routingErrors = {
+  looser_than_training: (_server: string, details?: Record<string, unknown>) => {
+    const t = details?.trainingThreshold;
+    return `학습 때 정한 합격 기준${typeof t === 'number' ? `(${t.toFixed(4)})` : ''}보다 합격이 쉬워지는 기준은 저장할 수 없습니다. 같거나 더 엄격한 기준만 저장합니다.`;
+  },
+} as const;
+
+export const routing = {
+  title: '사람이 확인할 양',
+  loading: '재검 예상량을 계산하는 중…',
+  failed: '재검 예상량을 계산하지 못했습니다.',
+  preparing: '이전 결정 기록을 정리하는 중입니다. 잠시 후 다시 시도하십시오.',
+  volumeExample: '검사량 예시',
+  volumeRecent: (days: number) => `최근 14일 중 운영 검사 ${ko(days)}일 평균`,
+  deferred: '예측 보류',
+  normalChanged: '정상 이름표가 바뀌어 이전 평가로는 재검량을 예측할 수 없습니다.',
+  previousLabels: '학습 당시 이름표로는 현재 재검량을 예측할 수 없습니다.',
+  regionMismatch: {
+    held: '학습 때와 검사 영역이 다릅니다. 다시 평가하거나 학습할 때까지 자동 합격을 보류합니다.',
+    evaluated:
+      '현재 검사 영역에서 다시 평가했습니다. 이전 영역의 점수로는 재검량을 예측하지 않습니다.',
+  },
+  regionLink: '검사 영역과 평가 상태 확인',
+  missingSample: (gap: 'good' | 'defect', split?: string | null) =>
+    `${evaluationName(split)} 사진에 ${gap === 'good' ? '양품' : '불량'}이 없어 현장 재검량을 예측할 수 없습니다.`,
+  goodAtRisk: (good: number, rejected: number, split?: string | null) =>
+    rejected === good
+      ? `${evaluationName(split)} 양품 ${ko(good)}장 모두 불합격 후보입니다.`
+      : `${evaluationName(split)} 양품 ${ko(good)}장 중 ${ko(rejected)}장이 불합격 후보입니다.`,
+  workload: (photos: number, review: number, sample: number, split?: string | null) =>
+    `${evaluationName(split)} ${ko(photos)}장 중 재검 ${ko(review)}장 + 표본 약 ${estimate(sample)}장`,
+  trial: '시험 검사에서는 현장 확인 표본을 뽑지 않습니다.',
+  /** 첫 문장: 하루 기준 */
+  daily: (toPerson: number, photos: number, afterDesignation = false) =>
+    `${afterDesignation ? '운영 모델 지정 후' : '현재 기준에서'} 불량 비율이 평가 사진과 같으면 하루 ${ko(photos)}장 중 약 ${ko(toPerson)}장을 사람이 확인합니다.`,
+  dailyExample: (toPerson: number, photos: number, afterDesignation = false) =>
+    `${afterDesignation ? '운영 모델 지정 후' : '현재 기준에서'} 불량 비율이 평가 사진과 같으면 하루 ${ko(photos)}장을 검사할 때 약 ${ko(toPerson)}장을 사람이 확인합니다.`,
+  dailyHeldAll: (photos: number) =>
+    `자동 합격 보류 중이고 자동 불합격 기준이 없어 하루 ${ko(photos)}장을 검사하면 모두 사람이 확인합니다.`,
+  dailyAll: (photos: number) =>
+    `표본 확인에 적용하는 비율이 100%이므로 새 부품 사진을 하루 ${ko(photos)}장 검사하면 모두 사람이 확인합니다.`,
+  basisAll: (days: number) => `최근 14일 중 운영 검사를 한 ${ko(days)}일의 하루 평균 검사량입니다.`,
+  samplingAll: '재검 사진과 합격·불합격 후보를 모두 사람이 확인합니다.',
+  samplingInherited:
+    '팀에서는 ‘표본 확인 비율’과 ‘두 사람 확인’ 중 높은 비율을 씁니다. 같은 부품으로 묶인 사진은 처음 정한 표본 구분을 따를 수 있습니다.',
+  passCandidates: (n: number) => `합격 후보 ${ko(n)}장`,
+  rejectCandidates: (n: number) => `불합격 후보 ${ko(n)}장`,
+  dailyBasisRecent: (days: number) =>
+    `최근 14일 중 운영 검사를 한 ${ko(days)}일의 하루 평균 검사량과 평가 사진의 판정 비율로 계산했습니다.`,
+  dailyBasisExample: (photos: number, all: boolean) =>
+    `최근 14일간 집계할 운영 검사 기록이 없어 하루 ${ko(photos)}장을 예로 들었습니다.` +
+    (all ? '' : ' 비율은 평가 사진의 판정에서 계산했습니다.'),
+  /** 평가 사진 내역 */
+  /** 평가에 쓴 사진 묶음을 이름으로 적는다: 같은 화면의 기준 미리 보기는 검증 사진을 쓴다 */
+  breakdownTitle: (photos: number, split?: string | null) =>
+    `${evaluationName(split)} 사진 ${ko(photos)}장의 판정`,
+  breakdownPass: (n: number) => `자동 합격 ${ko(n)}장`,
+  breakdownReject: (n: number) => `불합격 ${ko(n)}장`,
+  breakdownReview: (n: number) => `재검 ${ko(n)}장`,
+  breakdownSample: (n: number) => `불합격 중 확인 표본 약 ${estimate(n)}장`,
+  breakdownAudit: (n: number) => `자동 판정 후보 중 무작위 확인 표본 약 ${estimate(n)}장`,
+  held: '자동 합격을 보류하는 동안 합격 후보와 확신이 낮은 사진은 사람이 확인하고, 자동 불합격을 멈춘 경우에는 불합격 후보도 재검으로 보냅니다.',
+  opened:
+    '자동 합격이 열려 있어도 재검 사진은 모두 사람이 확인합니다. 자동 합격·불합격 사진 중에서는 무작위 확인 표본만 사람이 확인합니다.',
+  /** 자동 합격에 아직 없는 근거 */
+  missingTitle: '자동 합격에 아직 필요한 근거',
+  nothingMissing: '자동 합격에 필요한 근거를 갖추었습니다.',
+  storedUnmeasured: (minimum: number) =>
+    `자동 합격 기준에 쓸 수 있는 저장 평가가 없습니다. 불량 사진 ${ko(minimum)}장 이상에서 놓친 불량이 없어야 합니다.`,
+  storedLocations: (n: number) => `위치를 찾지 못한 불량 사진 ${ko(n)}장`,
+  storedLine: (defects: number, minimum: number, missed: number) =>
+    `평가 근거: 비교한 불량 사진 ${ko(defects)}장 / 필요 ${ko(minimum)}장 · 놓친 불량 ${ko(missed)}장`,
+  storedNeed: (needed: number) =>
+    `불량 비교 사진 ${ko(needed)}장이 더 필요하고, 놓친 불량은 0장이어야 합니다.`,
+  storedMissedLocations: '위치를 찾지 못한 불량이 있어 이 모델로는 평가 근거를 채울 수 없습니다.',
+  storedMissed: '평가에서 놓친 불량이 있어 이 모델로는 평가 근거를 채울 수 없습니다.',
+  storedMet: '평가 근거는 갖추었습니다.',
+  fieldPending: '앞선 검사의 확인을 마치면 이후에 확정한 불량을 현장 근거에 반영합니다.',
+  fieldLine: (confirmed: number, missed: number) =>
+    confirmed === 0 && missed === 0
+      ? '현장 근거: 사람이 확정한 불량 부품이 아직 없습니다.'
+      : `현장 근거: 사람이 확정한 불량 부품 ${ko(confirmed)}개 · 놓친 불량 ${ko(missed)}개`,
+  fieldNeed: (needed: number) => `놓친 불량 없이 불량 부품 ${ko(needed)}개를 더 확정해야 합니다.`,
+  fieldMet: '현장 근거는 갖추었습니다.',
+  /** 가장 빠른 정당한 방법 */
+  fastestTitle: '가장 빠른 방법',
+  fastest: {
+    add_defects_and_retrain: (photos: number | null, minimum: number) =>
+      photos
+        ? `불량 사진 약 ${ko(photos)}장에 이름표를 붙여 추가하고 다시 학습하십시오. 현재 평가 비율로 추산한 양입니다. 다시 나눈 뒤 평가에 쓰는 불량 사진이 ${ko(minimum)}장 이상인지 확인하십시오.`
+        : `불량 사진을 더 추가하고 다시 학습해 평가에 쓰는 불량 사진을 ${ko(minimum)}장 이상으로 만드십시오.`,
+    retrain_without_misses:
+      '평가에서 놓친 불량과 같은 종류의 사진을 더 추가하고 다시 학습하십시오. 놓친 불량이 없는 모델이어야 합니다.',
+    finish_pass_candidates:
+      '먼저 앞선 합격 후보의 재검을 끝내십시오. 그 전에 확정한 불량은 근거로 세지 않습니다.',
+    confirm_defects:
+      '운영 모델로 지정한 뒤 재검에서 불량으로 확정한 부품을 현장 근거로 셉니다. 시험 검사는 제외합니다. 같은 부품으로 보이는 사진은 부품 하나로 셉니다.',
+  },
+  retrainResets:
+    '다시 학습하면 새 모델이 되어 현장 근거는 처음부터 다시 모읍니다. 평가 근거를 먼저 채우십시오.',
+  never: '보류 중에는 합격 후보를 자동으로 합격시키지 않습니다.',
+  sampleSetting: (percent: number) =>
+    `표본 확인에 적용하는 비율은 ${percent}%입니다. ‘표본 확인 비율’과 ‘두 사람 확인’ 중 높은 비율을 씁니다. 현장 검증 대상에서 무작위로 뽑아 실제 비율은 다를 수 있습니다.`,
+} as const;

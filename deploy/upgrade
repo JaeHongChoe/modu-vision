@@ -2,8 +2,13 @@
 set -euo pipefail
 umask 077
 
+ack=()
+if [[ ${1:-} == --ack-pretrained-removal ]]; then
+    ack+=(--ack-pretrained-removal)
+    shift
+fi
 if [[ $# -ne 3 || ! $3 =~ ^[[:xdigit:]]{7,64}$ ]]; then
-    echo "Usage: MV_DATA=/absolute/data/path deploy/upgrade CHECKOUT TEAMCTL COMMIT" >&2
+    echo "Usage: MV_DATA=/absolute/data/path deploy/upgrade [--ack-pretrained-removal] CHECKOUT TEAMCTL COMMIT" >&2
     exit 2
 fi
 
@@ -55,15 +60,26 @@ if ! uv --version >/dev/null || [[ $(node -p 'process.versions.node.split(".")[0
     exit 1
 fi
 
+precheck() {
+    if git cat-file -e "$next:backend/team_upgrade_precheck.py" 2>/dev/null; then
+        git show "$next:backend/team_upgrade_precheck.py" | .team-backend/bin/python - "$data" "${ack[@]}"
+    fi
+}
+precheck
+
 echo "Stopping team service to upgrade $previous to $next."
 "$controller" stop
+if ! precheck; then
+    "$controller" start
+    exit 1
+fi
 
 stage=$(mktemp -d "$data/backups/.upgrade.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 partial="$stage/backup.tar.gz"
 archive="$data/backups/$(date -u +%Y%m%dT%H%M%SZ)-${previous:0:12}-${stage##*.}.tar.gz"
 if [[ -x deploy/backup ]]; then
-    MV_DATA="$data" deploy/backup "$partial"
+    MV_DATA="$data" MV_BACKUP_KIND=upgrade deploy/backup "$partial"
     tar -tzf "$partial" >/dev/null
 else
     tar -C "$data" --exclude='./backups' --exclude='./tmp' --exclude='./admin-password' -czf "$partial" .

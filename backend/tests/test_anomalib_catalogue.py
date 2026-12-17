@@ -61,3 +61,55 @@ def test_tampered_backbone_is_refused(tmp_path):
     path.write_bytes(b"unapproved replacement")
     with pytest.raises(ValueError, match="checksum"):
         verify_weights(path, spec.sha256)
+
+
+@pytest.mark.parametrize("method,encoder_size", [
+    ("anomalydino_s", "small"), ("anomalydino_b", "base"), ("dinomaly", "small"), ("dinomaly_b", "base"),
+])
+def test_dino_catalogue_uses_operator_checkpoint(method, encoder_size):
+    recipe = RECIPES["anomalib_" + method]
+    assert recipe.method == method
+    assert recipe.backbone == f"dinov2reg_vit_{encoder_size}_14"
+    assert recipe.weight_source.endswith("/" + recipe.filename)
+    assert len(bytes.fromhex(recipe.sha256)) == 32
+    assert recipe.epochs == (1 if method.startswith("anomalydino") else 8)
+
+
+def test_dino_memory_matching_preserves_map_coordinates_and_uniform_fallback():
+    torch = pytest.importorskip("torch")
+    from backend.engine.dino_neighbours import DinoNeighbours
+
+    tokens = torch.zeros(1, 1024, 2)
+    tokens[:, :, 0] = 1
+    assert DinoNeighbours.foreground(tokens).all()
+
+    class Probe(DinoNeighbours):
+        def patches(self, batch):
+            return tokens
+
+        @staticmethod
+        def foreground(features):
+            return torch.ones(features.shape[:2], dtype=torch.bool)
+
+    model = Probe(torch.nn.Identity())
+    model.bank = torch.tensor([[1., 0.]])
+    photo = torch.zeros(1, 3, 32, 32)
+    assert model(photo).count_nonzero() == 0
+    tokens[0, 19] = torch.tensor([0., 1.])
+    grid = model(photo)
+    assert grid.shape == (1, 1, 32, 32)
+    assert grid[0, 0, 0, 19] == 1
+    assert grid.count_nonzero() == 1
+
+
+def test_dino_rotations_only_augment_small_reference_sets():
+    torch = pytest.importorskip("torch")
+    from backend.engine.dino_neighbours import DinoNeighbours
+
+    photo = torch.arange(64, dtype=torch.float32).reshape(1, 1, 8, 8)
+    views = list(DinoNeighbours.views(photo, few_shot=True))
+    assert len(views) == 8
+    assert all(v.shape == photo.shape and torch.isfinite(v).all() for v in views)
+    assert torch.equal(views[2], photo.rot90(1, (-2, -1)))
+    assert len({v.contiguous().numpy().tobytes() for v in views}) == 8
+    assert list(DinoNeighbours.views(photo, few_shot=False))[0] is photo

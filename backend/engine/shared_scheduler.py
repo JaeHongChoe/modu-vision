@@ -7,11 +7,16 @@ import time
 import uuid
 import threading
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from backend.engine.global_store_paths import resolve_store_path, store_admission
 
+_release_review = ContextVar("release_review", default=None)
+
 
 class ResourceLeases:
+    RECOVERY_OWNER = "unconfirmed-local-journal"
+
     def __init__(self, path, *, owner=None, lease_seconds=30, cooperative=False):
         self.path = resolve_store_path(path); self.path.parent.mkdir(parents=True, exist_ok=True)
         self.owner = owner or f'{os.getpid()}:{uuid.uuid4().hex}'
@@ -223,19 +228,52 @@ class ResourceLeases:
         with self.connect() as conn:
             conn.execute('UPDATE leases SET uncertain=1 WHERE job_id=? AND owner=?', (job_id,self.owner))
 
+    def protect_unconfirmed_local(self, job_id, owner=None):
+        """Keep a possibly live local worker visible to every scheduler using this store."""
+        owner = owner or self.owner
+        with self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            conn.execute("""INSERT OR IGNORE INTO leases
+                (job_id,host,selector,owner,expires,remote,uncertain,app_schema)
+                VALUES(?, 'local-compute','all',?,?,0,1,2)""",
+                         (job_id, owner, time.time() + self.lease_seconds))
+            updated = conn.execute('UPDATE leases SET uncertain=1 WHERE job_id=? AND owner=? AND remote=0',
+                                   (job_id, owner))
+            return updated.rowcount == 1
+
     def release(self, job_id, *, terminal=False):
         """Remove this owner's reservation of ``job_id``; True when one was removed (the release evidence, S1-04)."""
         with self.connect() as conn:
             return conn.execute('DELETE FROM leases WHERE job_id=? AND owner=? AND (remote=0 OR ?=1)', (job_id,self.owner,int(terminal))).rowcount > 0
-    def release_orphaned_local(self, job_id):
+    def release_orphaned_local(self, job_id, owner):
         """Retire a local job whose project or launch specification has been removed."""
         with self.connect() as conn:
-            conn.execute('DELETE FROM leases WHERE job_id=? AND remote=0', (job_id,))
+            conn.execute('DELETE FROM leases WHERE job_id=? AND owner=? AND remote=0', (job_id,owner))
+
+    @contextmanager
+    def reviewed_reservation(self, lease, recheck):
+        """Bind a queue review to this call without changing other threads or existing callers."""
+        token = _release_review.set((self.path, dict(lease), recheck))
+        try:
+            yield
+        finally:
+            _release_review.reset(token)
 
     def release_uncertain(self, job_id, fence=None):
         """An operator settles a reservation whose worker exit could not be proven (S1-04). Only a row that is still
         uncertain and still under the fence the operator saw is removed, so a reservation re-taken meanwhile stays."""
+        review = _release_review.get()
+        if review is not None:
+            path, expected, recheck = review
+            # Do not hold a lease write lock during external reads of the ledger and worker journals.
+            if self.path != path or job_id != expected["job_id"] or not recheck():
+                return False
         with self.connect() as conn:
+            if review is not None:
+                conn.execute("BEGIN IMMEDIATE")
+                current = conn.execute("SELECT * FROM leases WHERE job_id=?", (job_id,)).fetchone()
+                if current is None or dict(current) != expected:
+                    return False
             return conn.execute('DELETE FROM leases WHERE job_id=? AND uncertain=1 AND fence IS ?', (job_id, fence)).rowcount == 1
     def list(self):
         with self.connect() as conn: return [dict(row) for row in conn.execute('SELECT * FROM leases ORDER BY host,job_id')]

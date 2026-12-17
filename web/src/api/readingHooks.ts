@@ -18,7 +18,12 @@ export function useReadingPhotos(projectId: string) {
   const site = useApi().site;
   return useQuery({
     queryKey: rk.photos(projectId),
-    queryFn: () => (site as NonNullable<typeof site>).listPhotos(projectId),
+    queryFn: async () => {
+      const photos = await (site as NonNullable<typeof site>).listPhotos(projectId);
+      return [...photos].sort((a, b) =>
+        a.name.localeCompare(b.name, 'ko', { numeric: true, sensitivity: 'base' }),
+      );
+    },
     enabled: Boolean(site),
   });
 }
@@ -70,6 +75,7 @@ export function useCreateReader(projectId: string) {
       void qc.invalidateQueries({ queryKey: rk.readers(projectId) });
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
       void qc.invalidateQueries({ queryKey: keys.models(projectId) });
+      void qc.invalidateQueries({ queryKey: keys.designations(projectId) });
     },
   });
 }

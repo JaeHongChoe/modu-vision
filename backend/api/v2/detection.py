@@ -28,28 +28,36 @@ class Annotation(BaseModel):
 
 def counts(state):
     classes = dict.fromkeys(state.get("labels", []), 0)
+    verified = dict.fromkeys(classes, 0)
     photos = state["photos"].values()
     reviewed = sum(p.get("reviewed", False) for p in photos)
     for photo in photos:
         for box in photo.get("boxes", []):
             classes[box["cls"]] += 1
+            if photo.get("reviewed"):
+                verified[box["cls"]] += 1
     return dict(
         total=len(photos),
         reviewed=reviewed,
         boxesPerClass=classes,
+        reviewedBoxesPerClass=verified,
         train=sum(p.get("reviewed") and p.get("split") == "train" for p in photos),
         val=sum(p.get("reviewed") and p.get("split") == "val" for p in photos),
-        **readiness(state),
+        **readiness_counts(reviewed, verified),
     )
 
 
-def update(photo, body, classes):
-    if photo["revision"] != body.revision:
+def check_revision(photo, revision):
+    if photo.get("revision", 0) != revision:
         raise ApiV2Error(
             409,
             "revision_conflict",
             "다른 편집자가 사진을 수정했습니다. 사진을 다시 여십시오.",
         )
+
+
+def update(photo, body, classes):
+    check_revision(photo, body.revision)
     validate_boxes(photo, body.boxes, classes)
     old = {box["id"]: box for box in photo["boxes"]}
     saved = []
@@ -96,13 +104,9 @@ def large_box_warnings(photo, boxes):
             if (area := box["w"] * box["h"] / (photo["width"] * photo["height"])) >= .7]
 
 
-def readiness(state):
-    checked = [p for p in state["photos"].values() if p.get("reviewed")]
-    totals = dict.fromkeys(state.get("labels", []), 0)
-    for photo in checked:
-        for box in photo["boxes"]:
-            totals[box["cls"]] += 1
-    return readiness_counts(len(checked),totals)
+def require_ready(counts):
+    if not counts["ready"]:
+        raise ApiV2Error(422, counts["code"], counts["reason"])
 
 
 def readiness_counts(reviewed, totals):
@@ -166,13 +170,22 @@ def assign_splits(photos, assigned=None, *, masks=False):
         if classes[index] - covered:
             reserved.add(index)
             covered.update(classes[index])
+    # Measure localization on an independent defective group whenever training can spare one.
+    eligible = [i for i in range(len(groups)) if i not in reserved]
+    first_defect = next((i for i in eligible if classes[i]), None)
+    if first_defect is not None:
+        eligible.remove(first_defect)
+        eligible.insert(0, first_defect)
     remaining = max(1, round(len(photos) * 0.25))
+    validation = set()
+    for index in eligible:
+        validation.add(index)
+        remaining -= len(groups[index])
+        if remaining <= 0:
+            break
     for index, ids in enumerate(groups):
-        validation = index not in reserved and remaining > 0
         for pid in ids:
-            by_id[pid]["split"] = "val" if validation else "train"
-        if validation:
-            remaining -= len(ids)
+            by_id[pid]["split"] = "val" if index in validation else "train"
 
 
 def training_geometry(photos):
@@ -197,7 +210,9 @@ def snapshot(project, state, assigned=None):
     from backend.api.v2 import store
 
     from .model_manifests import preserve
+    from .prelabel import check_training_reviews
 
+    check_training_reviews(project, state)
     photos = [(pid, p) for pid, p in sorted(state["photos"].items()) if p["reviewed"]]
     classes = sorted({b["cls"] for _, p in photos for b in p["boxes"]})
     assign_splits(photos, assigned)

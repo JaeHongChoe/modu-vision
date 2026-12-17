@@ -1,0 +1,279 @@
+import { formatEventTime } from '../domain/format';
+import { modelNumber } from '../domain/modelNames';
+import { num } from '../domain/num';
+import { assistantLocal as L } from '../messages.assistantLocal';
+import { carry } from '../messages.line';
+import type { ApprovalItem } from './timeline';
+
+const D = L.decision;
+const identifier = (v: unknown): v is string =>
+  typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v);
+const hash = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
+const runId = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
+const integer = (v: unknown, min = 0): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
+const readable = (v: unknown): v is string =>
+  typeof v === 'string' && !!v.trim() && !/[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(v);
+const asVerdict = (v: unknown) => (v === 'OK' ? '합격' : v === 'NG' ? '불합격' : null);
+const label = (v: unknown) => (readable(v) ? '이름표 ‘' + v + '’' : null);
+const regionState = (v: unknown) =>
+  v === 'confirm' ? carry.stateConfirm : v === 'dismiss' ? carry.stateDismiss : null;
+
+export type RegionMark = {
+  width: number;
+  height: number;
+  points: string;
+  title: string;
+  zoom: string;
+};
+export type Verification = {
+  url: string | null;
+  photo: string;
+  confirm: string;
+  mark?: RegionMark;
+};
+
+function regionChange(target: ApprovalItem['target'], review: Record<string, unknown>) {
+  const value = review.region;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const { imageSize, points, count, inherited, previous, evidenceHash } = value as Record<
+    string,
+    unknown
+  >;
+  const index = target.index;
+  const before = previous === null ? carry.stateNone : regionState(previous);
+  const after = regionState(target.decision);
+  if (
+    !integer(index) ||
+    !integer(count, 1) ||
+    index >= count ||
+    !before ||
+    !after ||
+    before === after ||
+    typeof inherited !== 'boolean' ||
+    !hash(evidenceHash) ||
+    evidenceHash !== target.evidenceHash ||
+    !Array.isArray(imageSize) ||
+    imageSize.length !== 2 ||
+    !imageSize.every((n) => integer(n, 1)) ||
+    !Array.isArray(points) ||
+    points.length !== 4 ||
+    !points.every(
+      (point) =>
+        Array.isArray(point) &&
+        point.length === 2 &&
+        point.every((n) => typeof n === 'number' && Number.isFinite(n)),
+    )
+  )
+    return null;
+  const [width, height] = imageSize as [number, number];
+  const corners = points as [number, number][];
+  const xs = corners.map((point) => point[0]);
+  const ys = corners.map((point) => point[1]);
+  const x = Math.max(0, Math.min(...xs)),
+    y = Math.max(0, Math.min(...ys));
+  const w = Math.min(width, Math.max(...xs)) - x,
+    h = Math.min(height, Math.max(...ys)) - y;
+  const area = corners.reduce((a, [x0, y0], i) => {
+    const [x1, y1] = corners[(i + 1) % 4]!;
+    return a + x0 * y1 - y0 * x1;
+  }, 0);
+  if (!(w > 0 && h > 0) || !Number.isFinite(area) || area === 0) return null;
+  const title = carry.regionLine(index + 1) + ' / ' + num(count);
+  const padding = Math.max(w, h) * 0.2;
+  return {
+    lines: [
+      title + ' · ' + before + ' → ' + after,
+      ...(inherited ? [D.inherited] : []),
+      D.regionOnly,
+    ],
+    mark: {
+      width,
+      height,
+      title,
+      points: corners.map((point) => point.join(',')).join(' '),
+      zoom: [x - padding, y - padding, w + padding * 2, h + padding * 2].join(' '),
+    },
+  };
+}
+
+function fromLine(target: ApprovalItem['target'], review: Record<string, unknown>, base: string) {
+  const { decision_id: id, verdict, revision } = target;
+  const { previous, initial, imageAvailable, recordedAt } = review;
+  const machine = initial === 'REVIEW' ? '재검' : asVerdict(initial);
+  const current = previous === null ? machine : asVerdict(previous);
+  const after = verdict === null ? machine : asVerdict(verdict);
+  const stamp = typeof recordedAt === 'string' ? formatEventTime(recordedAt, true) : null;
+  if (
+    !runId(id) ||
+    !integer(revision) ||
+    revision !== review.revision ||
+    !stamp ||
+    !machine ||
+    !current ||
+    !after ||
+    previous === verdict ||
+    (previous !== null && revision === 0) ||
+    review.mode !== 'line' ||
+    !readable(review.photoName)
+  )
+    return null;
+  const lines = [
+    '라인 검사 · 결정 번호 ' + id.slice(0, 8),
+    stamp,
+    current === after
+      ? verdict === null
+        ? D.sameUndo(machine)
+        : D.same(after)
+      : (verdict === null
+          ? '사람의 판정 되돌리기'
+          : previous === null
+            ? '판정 확정'
+            : '확정 판정 변경') +
+        ' · ' +
+        current +
+        ' → ' +
+        after,
+  ];
+  if (previous !== null && verdict !== null) lines.push('최초 판정 · ' + machine);
+  if (verdict === null && initial === 'OK') lines.push(D.undoPass);
+  if (verdict === 'OK') lines.push(D.pass);
+  if (!imageAvailable) lines.push(D.noImage);
+  const verification: Verification = {
+    photo: review.photoName,
+    url: imageAvailable ? base + '/line-decisions/' + id + '/photo' : null,
+    confirm: imageAvailable ? D.verify : D.verifyOriginal,
+  };
+  return { lines, verification };
+}
+
+/** 사람이 확인할 결정은 서버에서 읽은 기록과 실행 요청이 일치할 때만 제시한다. */
+export function decisionChange({ tool, target }: ApprovalItem) {
+  const {
+    project_id: project,
+    review,
+    jid,
+    pid,
+    decision,
+    closureReason,
+    revision,
+    policyRevision,
+  } = target;
+  if (
+    !identifier(project) ||
+    !review ||
+    !readable(review.photoName) ||
+    !identifier(review.modelId) ||
+    !modelNumber(review.modelId) ||
+    typeof review.imageAvailable !== 'boolean' ||
+    !integer(review.revision) ||
+    !(
+      hash(target.recordDigest) ||
+      (target.recordDigest === null && review.processingFailed === true && !review.imageAvailable)
+    )
+  )
+    return null;
+  const base = '/api/v2/projects/' + encodeURIComponent(project);
+  const name = review.photoName;
+  const model = '모델 번호 ' + modelNumber(review.modelId);
+  if (tool === 'confirm_line') {
+    const line = fromLine(target, review, base);
+    return line ? { ...line, lines: [name, ...line.lines, model] } : null;
+  }
+  const {
+    mode,
+    previous,
+    initial,
+    initialClass,
+    trial,
+    watch,
+    needsReview,
+    processingFailed: failed,
+    reviewAfterUndo,
+    inherited,
+  } = review;
+  if (
+    !runId(jid) ||
+    !integer(pid, 1) ||
+    !hash(review.policyRevision) ||
+    (mode !== 'sorting' && mode !== 'inspection') ||
+    ![initialClass, failed, trial, watch, needsReview, inherited, reviewAfterUndo].every(
+      (v) => typeof v === 'boolean',
+    ) ||
+    failed === review.imageAvailable ||
+    (initialClass && mode !== 'sorting') ||
+    (failed && initial !== 'REVIEW') ||
+    (previous !== null && review.revision === 0)
+  )
+    return null;
+  const sorting = mode === 'sorting' && !failed;
+  const machine = initialClass
+    ? label(initial)
+    : initial === 'REVIEW'
+      ? '재검'
+      : asVerdict(initial);
+  const human = previous === null ? null : sorting ? label(previous) : asVerdict(previous);
+  if (!machine || (previous !== null && !human)) return null;
+  const current = needsReview ? '재검토 필요' : (human ?? machine);
+  const lines = [
+    name,
+    (watch ? '실시간 검사 ' : '검사 ') + jid.slice(0, 8) + ' · 사진 ' + num(pid) + ' · ' + model,
+  ];
+  const verification: Verification = {
+    photo: name,
+    url: failed ? null : base + '/inspections/' + jid + '/photos/' + pid + '/image?size=2048',
+    confirm: failed ? D.verifyOriginal : D.verify,
+  };
+  if (tool === 'review_region') {
+    const region = regionChange(target, review);
+    if (!region || failed) return null;
+    lines.push(...region.lines);
+    verification.mark = region.mark;
+    verification.confirm = D.verifyRegion;
+  } else {
+    const version = revision === review.revision && policyRevision === review.policyRevision;
+    if (tool === 'undo_inspection') {
+      if (!version || !human || !integer(revision, 1)) return null;
+      const restored = reviewAfterUndo ? '재검토 필요' : machine;
+      lines.push(
+        human === restored
+          ? D.sameUndo(machine)
+          : '사람의 판정 되돌리기 · ' + human + ' → ' + restored,
+      );
+      if (!reviewAfterUndo && !initialClass && initial === 'OK') lines.push(D.undoPass);
+    } else if (tool === 'review_inspection') {
+      if (
+        typeof target.override !== 'boolean' ||
+        !(version || (!target.override && revision === null && policyRevision === null)) ||
+        (!target.override &&
+          !needsReview &&
+          !inherited &&
+          (initial !== 'REVIEW' || initialClass || human))
+      )
+        return null;
+      const after = sorting ? label(decision) : asVerdict(decision);
+      if (!after) return null;
+      if (failed) {
+        if (decision !== 'NG' || !readable(closureReason) || target.override) return null;
+        lines.push('불합격으로 마감 · ' + current + ' → ' + after, '마감 사유 · ' + closureReason);
+      } else {
+        if (closureReason !== null) return null;
+        lines.push(
+          current === after
+            ? D.same(after)
+            : (target.override || human ? '판정 변경' : '판정 확정') +
+                ' · ' +
+                current +
+                ' → ' +
+                after,
+        );
+        if (!sorting && decision === 'OK') lines.push(D.pass);
+      }
+    } else return null;
+    if (inherited) lines.push(D.inherited);
+    if (failed) lines.push(D.failed);
+    if (needsReview || (human && tool !== 'undo_inspection')) lines.push('최초 판정 · ' + machine);
+  }
+  if (trial) lines.push(D.trial);
+  return { lines, verification };
+}

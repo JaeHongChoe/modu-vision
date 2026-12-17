@@ -1,80 +1,70 @@
 # 라인 PC와 PLC에서 사진 한 장 검사하기
 
-라인 PC가 사진을 가지고 있으면 SDK로 바로 호출한다. PLC가 검사 시점을 결정하는 설비에는 카메라와 같은 망에 게이트웨이를 둔다. 게이트웨이는 독립 프로세스이며 프로젝트에 발급한 라인 추론 키로 공개 API를 호출한다. 생산 설비, 실물 PLC, 현장 카메라와 배출기는 이번 시험에 사용하지 않았다.
+라인 PC가 사진을 이미 가지고 있으면 SDK(`integrations/python`, `integrations/dotnet/Modu.Line`, `integrations/cpp/inspect.cpp`)로 추론 API를 바로 호출합니다. PLC가 검사 시점을 결정하는 설비에는 같은 라인 PC에서 카메라 수집기(`integrations/collector/collector.py`, `modu-collector.service`)와 PLC 게이트웨이(`integrations/gateway/gateway.py`, `modu-line.service`) 두 독립 프로세스를 함께 실행해 같은 단조 시계(`CLOCK_MONOTONIC`)와 스풀 폴더로 부품과 사진을 묶습니다(수집기를 쓰지 않을 때만 게이트웨이의 `image` 경로·URL을 사용). 두 프로그램은 자체 판정을 만들지 않으며 프로젝트에 발급한 라인 키(`MODU_LINE_KEY`)로 공개 추론 API를 호출합니다. 생산 설비, 실물 PLC, 현장 카메라와 배출기는 이번 서버 시험에 사용하지 않았습니다.
 
 ## 연결과 설치
 
-1. 웹에서 검사할 프로젝트와 모델을 정하고 프로젝트의 라인 추론 키를 발급한다. HTTPS 서버의 인증서 이름과 신뢰할 CA 파일을 확인한다.
-2. PLC가 Modbus TCP 클라이언트이면 게이트웨이를 `modbus-server`로 두고 PLC가 게이트웨이 주소에 접속한다. PLC가 서버이면 `modbus-client`로 두고 게이트웨이 설정에 PLC 주소를 넣는다. 두 경우 모두 장치 번호는 1이다.
-3. OPC UA는 게이트웨이가 서버이다. PLC 클라이언트가 `opc.tcp://게이트웨이:포트/modu/`에 접속한다. PLC 프로토콜은 전용 설비망에서 사용한다. 예제 OPC UA 연결은 익명이며 채널 암호화와 PLC 신원 인증을 구성하지 않는다.
-4. 카메라는 부품 번호에 대응하는 파일을 임시 이름으로 쓴 뒤 원자적으로 최종 이름으로 바꾼다. 그 뒤 PLC가 트리거를 올린다. URL 방식도 부품 번호별로 완성된 원본 한 장을 반환해야 한다. PLC가 번호를 재사용하기 전에는 반드시 새 사진을 발행한다. 게이트웨이는 카메라 촬영 시각이나 물리적 부품의 동일성을 판별할 수 없다.
+[라인 연결 설명서 2절 설치](../manual/line-connection.md#2-설치)에 따라 같은 라인 PC에 카메라 수집기와 PLC 게이트웨이를 설치합니다. 그 절에 있는 해시 고정 휠 17개(`integrations/gateway/constraints-linux-py313.txt`)의 오프라인 설치 명령, 파일 권한(`site.toml`·`camera.toml`·`key.env` 0600, `modu-line.service`·`modu-collector.service` 0644)과 서비스 시작 순서를 따르십시오. Python SDK(`integrations/python/modu_line`)는 별도 패키지 빌드 없이 `$HOME/.local/share/modu-line/gateway/modu_line`으로 복사됩니다. [사용한 의존성](../../integrations/DEPENDENCIES.md)에서 배포본의 파일 내역을 확인할 수 있습니다.
 
-아래 명령은 저장소 루트에서 Linux 서비스 계정으로 실행한다. 라이선스 파일은 설치된 패키지에 보존한다. 예제는 Python 3.13용이다. [의존성 원문 및 확인한 파일](../../integrations/DEPENDENCIES.md)
-
-```sh
-dest="$HOME/.local/share/modu-line"
-cfg="$HOME/.config/modu-line"
-mkdir -p "$dest/gateway" "$cfg" "$HOME/.config/systemd/user"
-python3.13 -m venv "$dest/venv"
-"$dest/venv/bin/python" -m pip install ./integrations/python \
-  -c integrations/gateway/constraints-linux-py313.txt -r integrations/gateway/requirements.txt
-cp -R integrations/gateway/. "$dest/gateway/"
-install -m 600 integrations/gateway/example.toml "$cfg/site.toml"
-install -m 644 integrations/gateway/modu-line.service "$HOME/.config/systemd/user/"
-```
-
-`site.toml`에서 mode, host, port, inference_url, image를 설정한다. 서버 모드의 host는 바인드할 로컬 주소이다. certificate는 HTTPS 추론 서버의 PEM CA 경로이며 생략하면 OS 신뢰 저장소를 사용한다. image 예시는 `/srv/camera/parts/{trigger}.jpg`, `https://camera.example/parts/{trigger}.jpg`이다. URL 사진 원본은 시스템 CA로 검증한다. 사진 크기 한도는 32 MiB이다.
-
-서비스 계정만 읽을 수 있게 `$HOME/.config/modu-line/key.env`를 권한 0600으로 만들고 `MODU_LINE_KEY=발급받은키` 한 줄을 넣는다. 설정 후 사용자 서비스를 시작한다. 무인 부팅이 필요한 현장은 해당 계정의 로그인 전 사용자 서비스 시작 정책을 확인한다.
-
-```sh
-systemctl --user daemon-reload
-systemctl --user enable --now modu-line.service
-systemctl --user status modu-line.service
-journalctl --user -u modu-line.service
-```
+1. [라인 API 키와 장비 연결](../manual/administrator.md#4-라인-api-키와-장비-연결)에서 지정한 운영 모델과 프로젝트를 확인하고 라인 키를 발급해 `$HOME/.config/modu-line/key.env`에 `MODU_LINE_KEY=` 한 줄로 저장합니다(권한 0600). 서명·암호화 OPC UA를 쓰면 같은 `key.env`에 `MODU_LINE_PLC_PASSWORD=`도 넣습니다. RTSP·ONVIF 카메라 암호는 `$HOME/.config/modu-line/camera.env`(권한 0600)의 `MODU_CAMERA_PASSWORD=`에 둡니다. 점검 명령은 `key.env`와 같은 폴더의 `camera.env`(`--camera-env`로 다른 위치 지정)를 수집기 서비스처럼 읽고, 서명·암호화 OPC UA에서 `MODU_LINE_PLC_PASSWORD`가 `key.env`에 없으면 `key-file` 항목이 실패합니다. HTTPS 서버의 인증서 이름과 신뢰할 CA 파일(`certificate`, 생략 시 운영 체제 신뢰 저장소)을 확인합니다.
+2. [수집기 설정](../manual/line-connection.md#3-카메라-수집기-설정)(`camera.toml`)과 [게이트웨이 설정](../manual/line-connection.md#4-plc-게이트웨이-설정)(`site.toml`)을 확인하고 [점검 명령](../manual/line-connection.md#5-점검-명령)(`doctor.py site.toml --camera camera.toml`)을 실행합니다. PLC에 맞는 통신 방식(`mode` 8종)과 주소는 [PLC 연결](../manual/line-connection.md#6-plc-연결)을 참조하십시오.
+3. 게이트웨이의 사진 입력은 `spool`과 `image` 중 **하나만** 설정합니다.
+   - **카메라 수집기(`spool`, 기본)**: 수집기와 같은 절대 스풀 경로(기본 `/home/LINE_USER/.local/state/modu-line/spool`)를 지정합니다. PLC가 트리거를 올리면 게이트웨이가 발생별 고유 토큰(`{실행}-{순번}-{부품}`)을 `armed.json`에 기록한 뒤 `검사 중`을 1로 알립니다. 하드웨어 트리거 카메라는 PLC가 `검사 중` 1을 확인한 뒤 촬영 신호를 한 번 내고, 소프트웨어 트리거와 자유 촬영(`settle_s`)은 수집기가 등록 이후 사진만 `<token>.jpg`로 전달합니다(`mirror_folder`를 지정하면 실시간 검사 감시 폴더에도 사본 저장).
+   - **외부 사진 경로(`image`, 수집기 미사용)**: `{trigger}`가 한 번 포함된 절대 파일 경로 또는 HTTP/HTTPS URL을 지정합니다(최대 32 MiB). 파일 방식은 먼저 임시 이름으로 쓰고 저장을 마친 뒤 최종 이름으로 한 번에 바꿉니다. 게이트웨이는 읽은 파일을 즉시 `inspected/`로(기동 시 남아 있거나 미검사로 닫힌 파일은 `discarded/`로, 각각 최근 `keep_frames`개 기본 200개 보존) 옮기므로 PLC가 번호를 재사용하기 전에는 반드시 새 사진을 발행합니다. URL 방식도 부품 번호별로 완성된 원본 한 장을 반환해야 합니다. [시운전 체크리스트](../manual/line-connection.md#8-시운전-체크리스트)로 사진과 실제 부품이 일치하는지 대조하십시오.
 
 ## PLC 주소표
 
-모든 값은 무부호 16비트이다. Modbus 주소는 **PDU 기준 0부터** 표시한다. 장비 설정 프로그램이 40001/30001 표기를 쓰면 HR 0은 40001, IR 0은 30001이다. 서버 모드의 명령은 FC16으로 함께 쓰고 상태는 FC04로 13워드를 한 번에 읽는다. 클라이언트 모드에서는 게이트웨이가 PLC HR 0부터 2워드를 FC03으로 읽고 HR 2부터 13워드를 FC16으로 쓴다.
+모든 방식에서 PLC는 명령 2워드를 쓰고 게이트웨이는 상태 13워드를 씁니다. 게이트웨이는 PLC의 명령 워드를 쓰지 않습니다. 각 워드는 0~65535 범위의 16비트 값입니다(OPC UA는 `UInt16`, EtherNet/IP 명시적 태그와 암시적 조립체는 같은 16비트 비트열을 담는 부호 있는 16비트 `INT`).
 
-OPC UA 네임스페이스 URI는 `urn:modu:line:v1`이다. 인덱스는 접속 시 URI로 찾는다. 문자열 NodeId `Command`는 PLC가 쓰는 UInt16[2], `Status`는 PLC가 읽는 UInt16[13]이다. 구독 또는 읽기에서 배열 전체의 한 샘플을 사용한다.
+- **Modbus TCP (`modbus-server`, `modbus-client`)**: 장치 번호는 1이며 주소는 **PDU 기준 0부터** 표시합니다. 장비 설정 프로그램이 40001/30001 표기를 쓰면 HR 0은 40001, IR 0은 30001입니다. `modbus-server`는 PLC가 게이트웨이에 접속해 명령을 FC16으로 함께 쓰고 상태를 FC04로 13워드 읽습니다. `modbus-client`는 게이트웨이가 PLC에 접속해 HR 0부터 2워드를 FC03으로 읽고 HR 2부터 13워드를 FC16으로 씁니다.
+- **OPC UA (`opcua-server`)**: 종단점은 `opc.tcp://GATEWAY:PORT/modu/`, 네임스페이스 URI는 `urn:modu:line:v1`(접속 시 URI로 인덱스 조회)이며 문자열 NodeId `Command`는 `UInt16[2]`, `Status`는 `UInt16[13]`입니다. 구독 또는 읽기에서 배열 전체의 한 샘플을 사용합니다. `opcua_certificate`·`opcua_key`·`opcua_trust`를 비우면 설비 전용망용 익명 서버로 동작하고, 세 항목과 `key.env`의 `MODU_LINE_PLC_PASSWORD`를 설정하면 `Basic256Sha256` 서명·암호화 채널에서 신뢰 폴더(`opcua_trust`)의 유효한 클라이언트 인증서와 사용자 `plc`만 허용합니다([설명서 6.3절](../manual/line-connection.md#63-opc-ua)).
+- **MELSEC·XGT·EtherNet/IP (`melsec-3e`, `melsec-3e-ascii`, `xgt-fenet`, `ethernet-ip`, `ethernet-ip-io`)**: 아래 방식별 주소표를 따르며, 명시적 주소 방식 4종은 `site.toml`의 `command`, `status`(및 EtherNet/IP `route`)로 주소를 바꿀 수 있습니다.
 
-| 항목 | 게이트웨이 Modbus 서버 | PLC Modbus 서버 | OPC UA | 값 |
+| 항목 | `modbus-server` | `modbus-client` | `opcua-server` | 값 |
 |---|---|---|---|---|
-| 트리거 | HR 0 | HR 0 | Command[0] | 0 대기, 1~65535 부품 번호 |
-| PLC 하트비트 | HR 1 | HR 1 | Command[1] | 일정 주기로 증가, 65535 다음 0 |
-| 응답 번호 | IR 0 | HR 2 | Status[0] | 이 상태가 가리키는 트리거 |
-| 검사 중 | IR 1 | HR 3 | Status[1] | 1 검사 중, 0 완료 또는 대기 |
-| 결과 코드 | IR 2 | HR 4 | Status[2] | 1 합격, 2 불합격, 3 재검 |
-| 게이트웨이 하트비트 | IR 3 | HR 5 | Status[3] | 정상 순회마다 1 증가, 16비트 순환 |
-| 오류 코드 | IR 4 | HR 6 | Status[4] | 아래 표 참조 |
-| 최근 결정 ID | IR 5~12 | HR 7~14 | Status[5..12] | 128비트를 상위 워드부터 저장. 각 워드를 4자리 16진수로 이어 붙이면 API decisionId |
+| 트리거 | HR 0 | HR 0 | `Command[0]` | 0 대기, 1~65535 부품 번호 |
+| PLC 하트비트 | HR 1 | HR 1 | `Command[1]` | 일정 주기로 증가, 65535 다음 0 |
+| 응답 번호 | IR 0 | HR 2 | `Status[0]` | 이 상태가 가리키는 트리거 |
+| 검사 중 | IR 1 | HR 3 | `Status[1]` | 1 검사 중, 0 완료 또는 대기 |
+| 결과 코드 | IR 2 | HR 4 | `Status[2]` | 1 합격, 2 불합격, 3 재검 |
+| 게이트웨이 하트비트 | IR 3 | HR 5 | `Status[3]` | 정상 순회마다 1 증가, 16비트 순환 |
+| 오류 코드 | IR 4 | HR 6 | `Status[4]` | 아래 오류 표 참조 |
+| 최근 결정 ID | IR 5~12 | HR 7~14 | `Status[5..12]` | 128비트를 상위 워드부터 저장. 각 워드를 4자리 16진수로 이어 붙이면 API `decisionId` |
 
-재시작 시 최근 ID는 0이다. 결정 응답을 받으면 새 ID로 바뀌며 같은 연결의 대기 중에도 보존한다. 오류가 발생하면 이전 ID가 남을 수 있다. 현재 부품에 대한 정상 완료 프레임에서만 해당 ID를 사용한다.
+| `mode` | 역할·기본 포트 | 명령 2워드(PLC 쓰기) | 상태 13워드(게이트웨이 쓰기) | 설정 키·비고 |
+|---|---|---|---|---|
+| `modbus-server` | 게이트웨이 TCP 서버 | 게이트웨이 HR 0~1 (FC16) | 게이트웨이 IR 0~12 (FC04) | 장치 번호 1, PDU 0 기준(`example.toml` 예시 포트 1502) |
+| `modbus-client` | 게이트웨이가 PLC 접속 | PLC HR 0~1 (FC03 읽기) | PLC HR 2~14 (FC16 쓰기) | 장치 번호 1 |
+| `opcua-server` | 게이트웨이 TCP 서버 | `Command` `UInt16[2]` | `Status` `UInt16[13]` | `opc.tcp://GATEWAY:PORT/modu/`, 익명 또는 `Basic256Sha256` 서명·암호화 |
+| `melsec-3e`, `melsec-3e-ascii` | 게이트웨이가 PLC 접속(예: TCP 5000) | 기본 `D100`~`D101` | 기본 `D102`~`D114` | `command`, `status` 변경 가능(`D`, `W`, `R`, `ZR` 및 16배수 비트 장치), 일괄 읽기 `0401`·쓰기 `1401` |
+| `xgt-fenet` | 게이트웨이가 PLC 접속(TCP 2004) | 기본 `%DB200`~`%DB203` (`%DW100`~`%DW101`) | 기본 `%DB204`~`%DB229` (`%DW102`~`%DW114`) | `command`, `status` 연속 바이트 주소(`%DB…`, `%MB…` 등) |
+| `ethernet-ip` | 게이트웨이가 PLC 접속(TCP 44818) | 기본 태그 `ModuCommand` `INT[2]` | 기본 태그 `ModuStatus` `INT[13]` | `command`, `status`, 백플레인 `route`(기본 `"1,0"`, 경로 없으면 `""`) |
+| `ethernet-ip-io` | 게이트웨이 어댑터(TCP `port` 예: 44818, UDP `io_port` 기본 2222) | 출력 조립체 `150`, `INT` 2개(32비트 Run/Idle 헤더 뒤) | 입력 조립체 `100`, `INT` 13개 | 구성 조립체 `151`(크기 0), 입력 유니캐스트, 전자 키 미사용, 제조사 번호 0 |
+
+재시작 시 최근 결정 ID는 0입니다. 결정 응답을 받으면 새 ID로 바뀌며 같은 연결의 대기 중에도 보존합니다. 오류가 발생하면 이전 ID가 남을 수 있으므로 현재 부품에 대한 정상 완료(`검사 중 = 0`, `오류 코드 = 0`) 프레임에서만 해당 ID를 사용합니다.
 
 ## PLC 한 사이클
 
-- 기본 poll 0.05초, watchdog 2초, deadline 7초이다. PLC는 트리거와 관계없이 예를 들어 250 ms마다 하트비트를 증가시킨다. PLC 자체에도 게이트웨이 하트비트 감시 타이머와 부품별 완료 타이머를 둔다. 실제 스캔 주기와 배출기까지의 이동 시간을 기준으로 최종 타이머를 정한다.
-- 기동·복구 시 배출 분기를 재검으로 두고 트리거 0을 쓴다. 연결한 뒤 게이트웨이 하트비트가 실제로 변하고 응답 번호 0, 검사 중 0, 오류 0인 대기 확인을 받아야 한다.
-- 사진이 준비되면 다음 부품 번호를 쓰고 완료를 받을 때까지 유지한다. 짧은 펄스는 사용할 수 없다. 한 번에 한 부품만 검사한다.
-- PLC가 보관한 미완료 번호와 응답 번호가 같고, 검사 중 0, 오류 0, 하트비트 정상이며 해당 부품의 기한 안일 때만 결과를 한 번 소비한다. 1이면 합격, 2이면 불합격, 3 및 그 밖의 값이면 재검으로 보낸다. 매 스캔에서 유지된 합격 비트를 반복 소비하면 안 된다.
-- 부품별 기한 초과, 연결 중단, 하트비트 정체는 **PLC 자체에서 재검을 확정**한다. 뒤늦은 합격 응답은 폐기한다. 게이트웨이는 끊어진 케이블을 통해 PLC 레지스터를 갱신할 수 없다.
-- 완료 후 트리거를 0으로 내리고 다음 대기 확인을 받는다. 다음 부품을 먼저 올리면 게이트웨이는 새 번호에 오류 2와 재검을 낸다. 게이트웨이 재기동 시 이미 올라와 있던 트리거도 재검 처리하고 재동기화한다.
+- 기본 `poll` 0.05초(`0.01 <= poll < watchdog / 3`), `watchdog` 2초(`0.1 ~ 30`), `deadline` 7초(`poll < deadline <= 120`)입니다. PLC는 트리거와 관계없이 예를 들어 250 ms마다 하트비트를 증가시킵니다. PLC 자체에도 게이트웨이 하트비트 감시 타이머와 부품별 완료 타이머(`deadline`보다 길고 배출기 이동 시간보다 짧게)를 둡니다.
+- 기동·복구 시 배출 분기를 재검으로 두고 트리거 0을 씁니다. 연결한 뒤 게이트웨이 하트비트가 실제로 변하고 응답 번호 0, 검사 중 0, 오류 0인 대기 확인을 받아야 합니다(게이트웨이가 `SIGTERM`으로 정상 정지할 때는 `[0, 0, 3, 0, 1, …]` 비준비 프레임을 남깁니다).
+- 부품이 촬영 위치에 오면 다음 부품 번호를 쓰고 완료를 받을 때까지 유지합니다. 짧은 펄스는 사용할 수 없으며 한 번에 한 부품만 검사합니다. 수집기(`spool`)의 하드웨어 트리거 카메라는 `응답 번호 = 부품 번호`이고 `검사 중 = 1`이 처음 참이 된 스캔에서 카메라 트리거를 한 번 내고, `image` 방식은 트리거에 대응하는 사진이 기한 안에 완성되어야 합니다.
+- PLC가 보관한 미완료 번호와 응답 번호가 같고, 검사 중 0, 오류 0, 하트비트 정상이며 해당 부품의 기한 안일 때만 결과를 **한 번** 소비합니다. 결과 1이면 합격, 2이면 불합격, 3 및 그 밖의 값(또는 오류 코드가 0이 아닌 모든 경우)이면 재검으로 보냅니다. 매 스캔에서 유지된 합격 값을 반복 소비하면 안 됩니다.
+- 부품별 기한 초과, 연결 중단, 하트비트 정체는 **PLC 자체에서 재검을 확정**합니다. 뒤늦은 합격 응답은 폐기합니다. 게이트웨이는 끊어진 케이블을 통해 PLC 메모리를 갱신할 수 없습니다.
+- 완료 후 트리거를 0으로 내리고 다음 대기 확인을 받습니다. 대기 확인 없이 다음 번호를 올리거나 게이트웨이 기동 시 이미 트리거가 올라와 있으면 게이트웨이는 해당 번호에 오류 2와 재검(3)을 내고 재동기화를 기다립니다.
 
 | 오류 | 현상 | 작업자 조치 |
 |---|---|---|
-| 0 | 통신 정상. 모델 자체가 재검을 낼 수도 있음 | 결과 코드와 결정 기록의 reasons 확인 |
-| 1 | 시작·연결 복구·상대 하트비트 정체 또는 이전 요청 정리 중 | 현재 부품 재검. 0 대기와 양방향 하트비트 회복 확인 |
-| 2 | 대기 확인 없이 새 트리거를 받음 | 현재 부품 재검. PLC의 트리거 유지·초기화 순서 확인 |
-| 3 | 검사 완료 기한 초과 | 현재 부품 재검. 늦게 끝난 결과는 출력하지 않음 |
-| 4 | 사진 읽기, 인증, 네트워크, 응답 검증 등 실패 | 현재 부품 재검. 원본·URL·키·CA 및 서버 기록 확인 |
+| 0 | 통신 정상. 결과 코드 3이면 모델 또는 정책이 재검으로 판정함 | 결과 코드와 서버 결정 기록의 `reasons` 확인 |
+| 1 | 기동·연결 복구·PLC 하트비트 정체 또는 이전 요청 정리 중 | 현재 부품 재검. 트리거 0 대기와 양방향 하트비트·서비스 상태 확인 |
+| 2 | 대기 확인 없이 새 트리거가 올라왔거나 게이트웨이 기동 때 트리거가 이미 올라와 있었음 | 현재 부품 재검. 트리거를 0으로 내리고 대기 확인 후 올리는지 래더 순서 확인 |
+| 3 | 부품 완료 기한(`deadline`) 초과(카메라 사진 미도착·지연 또는 서버 응답 지연) | 현재 부품 재검(늦게 끝난 결과는 출력하지 않음). 수집기 로그의 `closed without a frame`, 트리거 배선, 서버 응답 시간 확인 |
+| 4 | 사진 읽기·변환 실패, 한 부품에 사진 두 장(`<token>.ambiguous`), 인증·네트워크·서버 응답 검증 실패 | 현재 부품 재검. `doctor.py` 점검 명령으로 키·인증서·시각·스풀을 확인하고 게이트웨이·수집기 로그와 서버 기록 대조 |
 
-서버가 연결된 상태에서 재검을 결정하면 실제 결정 ID와 사유가 있다. 통신 단절로 응답을 받지 못하면 SDK의 ID는 null이다. 서버가 이미 기록한 상태일 수도 있으므로 시간·사진 이름·해시로 결정 목록을 대조한다. 사진 해시만으로 같은 부품이라고 단정하지 않는다.
+게이트웨이는 매 부품 요청에 발생별 고유 토큰(`{실행}-{순번}-{부품}`)을 `Idempotency-Key`(`request_id`)로, 부품 번호를 `partId`(`part_id`)로, `{부품}.jpg`를 파일 이름으로 보냅니다. 서버가 연결된 상태에서 재검을 결정하면 실제 `decisionId`와 사유가 남고, 통신 단절로 응답을 받지 못하면 SDK의 `decision_id`는 `null`입니다. 서버가 이미 기록했을 수도 있으므로 게이트웨이 로그의 `token`, `partId`, 시각, 사진 이름(`{부품}.jpg`)과 사진 해시로 결정 기록을 대조합니다. 사진 해시만으로 같은 부품이라고 단정하지 마십시오.
 
 ## 라인 PC SDK
 
-멱등 헤더가 추가된 서버부터 사용한다. URL은 추론 POST 경로 전체이다. 인증서는 신뢰할 CA 파일이며 TLS 호스트 이름 검증을 유지한다. `timeoutSeconds` 쿼리는 서버 추론 한도(기본 5초, 최대 30초), SDK의 timeout은 HTTP 시도 한 번의 제한이다. PLC의 deadline은 사진 읽기와 재시도까지 포함한다.
+멱등 헤더(`Idempotency-Key`)를 지원하는 팀 HTTPS 서버에 사용합니다. URL은 `/api/v2/projects/PROJECT/models/MODEL/infer` 추론 POST 경로 전체입니다. `certificate`는 서버 인증서를 발급한 신뢰할 CA PEM 파일 경로이며(생략하면 운영 체제 신뢰 저장소 사용), TLS 호스트 이름 검증을 유지합니다. `timeoutSeconds` 쿼리는 서버 추론 한도(기본 5초, 최대 30초), Python SDK의 `timeout`은 연결이나 읽기 등 각 통신 작업에 적용합니다(C# `HttpClient.Timeout`과 C++ `CURLOPT_TIMEOUT_MS` 8000 ms는 각 요청 시도의 제한). PLC의 `deadline`은 사진 읽기와 재시도까지 포함합니다. 게이트웨이 없이 Python SDK만 단독으로 쓰는 라인 PC(Python 3.11 이상, 표준 라이브러리만 사용)에서는 `python -m pip install ./integrations/python`으로 설치할 수 있습니다.
 
 ```python
 import os
@@ -96,39 +86,53 @@ var result = await line.InspectBytesAsync(cameraBytes, "part-417.jpg", requestId
 Console.WriteLine($"{result.Verdict} {result.DecisionId}");
 ```
 
-SDK는 호출마다 새 요청 키를 만들고 그 호출의 모든 재시도에 같은 키를 쓴다. 라인 PC가 재시작 후에도 동일한 검사를 재전송하려면 요청 키를 부품과 함께 저장한다. 프로젝트 안에서 키를 재사용할 때 모델, 파일 이름, 사진 바이트, 추론 제한이 같아야 한다. 완료된 요청은 원래 결정을 돌려주고 조건이 다르면 HTTP 409이다. 아직 확정되지 않은 키는 HTTP 503이다. 접수 직후 서버가 강제 종료되어 확정 기록이 없으면 그 키는 계속 보류된다. 이 부품은 재검으로 보내고 운영자가 이력을 대조한다. 키는 1~128자의 영문자·숫자 또는 `._:-`이다. 키를 회수하면 과거 요청 재전송도 인증 단계에서 거부된다.
+URL의 모델 자리에 `operating`을 쓰면 새 요청을 받을 때의 운영 모델로 판정합니다. 같은 요청을 재전송하면 이전 모델의 판정이 돌아올 수도 있습니다. 응답의 `decisionId`, `modelId`와 결정 기록을 대조하십시오. 재전송에 실패하거나 기한을 넘기면 부품은 재검으로 보냅니다. 뒤늦은 합격 응답을 배출에 쓰지 마십시오.
 
-.NET 8에서 `dotnet run --project integrations/dotnet/Checks`로 실패 처리·동일 키 재시도·응답 확인을 시험한다. C++ 예제는 C++17, libcurl, nlohmann/json, OpenSSL 헤더를 사용한다. 예를 들어 `c++ -std=c++17 integrations/cpp/inspect.cpp -lcurl -lcrypto -o inspect`로 빌드한 뒤 `./inspect "$MODU_INFER_URL" part-417.jpg batch7-part417`를 실행한다. 키와 CA는 MODU_LINE_KEY, MODU_LINE_CA에서 읽는다. 종료 코드 0은 유효한 결정 JSON을 받았다는 뜻이므로 반드시 verdict 값을 읽는다.
+사진 한 장마다 영문 대소문자, 숫자와 `._:-` 기호로 1~128자의 요청 키를 정합니다. 라인 키가 달라도 요청 키는 프로젝트 전체에서 구분합니다. 장비별 순번만 쓰면 같은 키에 다른 사진이 들어가거나 다른 장비의 판정을 받을 수 있습니다. SDK는 키를 생략하면 호출마다 새 키를 만들고 그 호출 안에서 재시도할 때 같은 키를 씁니다. 장비를 재시작한 뒤에도 같은 검사를 재전송하려면 호출 전에 키를 만들어 부품과 함께 기록하십시오. 한 프로젝트 안에서 같은 요청 키로 재전송할 때는 모델 경로, 파일 이름, 사진 바이트, 추론 제한과 `partId`·`bundleId` 값을 유지합니다. 같은 부품을 여러 장 찍는다면 Python의 `part_id`에는 공통 번호를, `request_id`에는 사진마다 다른 요청 키를 지정합니다. 인증에 쓰는 라인 키를 회수하면 재전송도 인증 단계에서 거절됩니다.
+
+- `model_not_designated`(HTTP 409)로 처음 보낸 요청이 거절되면 새 판정과 요청 키가 기록되지 않습니다. 오류 세부의 `activeModelId`와 `activeModelDisplayName`을 대조하고 현재 운영 모델에 같은 키와 사진을 보냅니다. 이전 모델을 명시한 요청은 과거 키 사용 여부와 관계없이 이 응답을 받을 수 있습니다.
+- 이미 사용한 요청 키로 다른 모델이나 조건을 보내면 `idempotency_conflict`(HTTP 409)가 발생합니다. 자동으로 새 키를 발급하지 말고 기존 결정 기록을 확인하십시오. `redesignation_confirmation_required`(HTTP 409)는 이전 운영 시기의 자동 합격을 다시 쓸 수 없다는 뜻입니다. 운영 모델을 확인하고 새 요청 키로 다시 검사하십시오.
+- 같은 서버 프로세스에 미완료 요청이 있으면 `decision_pending`(HTTP 503)을 반환합니다. 서버를 재시작한 뒤에는 확정 기록이 없는 요청을 같은 키와 같은 조건으로 다시 처리할 수 있습니다. 부품은 재검으로 보내고 [라인 판정 재전송](../manual/administrator.md#라인-판정-재전송)에 따라 기록을 대조하십시오.
+
+.NET 8에서 `dotnet run --project integrations/dotnet/Checks`로 실패 처리·동일 키 재시도·응답 확인을 시험합니다. C++ 예제는 C++17, libcurl, nlohmann/json, OpenSSL(`libcrypto`) 헤더를 사용합니다. 예를 들어 `c++ -std=c++17 integrations/cpp/inspect.cpp -lcurl -lcrypto -o inspect`로 빌드한 뒤 `./inspect "$MODU_INFER_URL" part-417.jpg batch7-part417`를 실행합니다. 키와 CA는 `MODU_LINE_KEY`, `MODU_LINE_CA` 환경 변수에서 읽고 멀티파트 파일 이름은 `"image.jpg"`로 전송합니다(다른 도구와 같은 요청 키로 재시도할 때 파일 이름 차이에 주의). 종료 코드 0은 유효한 결정 JSON을 받았다는 뜻이므로 반드시 `verdict` 값을 읽습니다(실패 시 재검 JSON 출력 및 종료 코드 1). 두 예제의 통합 빌드·검증은 `python -m scripts.rebuild.verify_examples --work <새 폴더> --include <헤더 폴더> --dotnet <dotnet 실행 파일>`로 실행합니다.
 
 ## 현장 시운전 체크리스트
 
-- [ ] 설비 정지 상태에서 장치 번호·주소 기점·배열 길이·바이트 순서·시간 설정을 대조한다.
-- [ ] 좁은 펄스 대신 확인 응답까지 트리거가 유지되는지, 이전 트리거가 남아 있을 때 재기동하면 해당 부품이 재검으로 향하는지 확인한다.
-- [ ] 알려진 합격·불합격·재검 사진에 대해 PLC 물리 출력, 검사 대상 부품 번호, 포털 결정 ID를 한 건씩 대조한다.
-- [ ] 카메라 지연·미발행, 키 회수, 잘못된 인증서, 추론 지연, 케이블 분리, PLC·게이트웨이 재부팅을 각각 시험한다. 배출 시점 이전에 재검이 확정되는지 측정한다.
-- [ ] 번호 순환과 장비 재가동 뒤 같은 사진 이름에 이전 부품이 남지 않는지 확인한다.
-- [ ] 실제 목표 택트에서 처리량, 최대 완료 지연, 압축 사진 크기, 배출기 반응 및 수동 재검 동선을 확인한 뒤 생산에 연결한다.
+상세 절차와 반나절 현장 점검표는 [라인 연결 설명서 8절](../manual/line-connection.md#8-시운전-체크리스트)·[9절](../manual/line-connection.md#9-현장-반나절-점검)을 따릅니다.
+
+- [ ] `"$dest/venv/bin/python" "$dest/gateway/doctor.py" "$cfg/site.toml" --camera "$cfg/camera.toml"` 점검 명령의 여덟 항목(`config`, `key-file`, `certificate`, `line-key`, `clock`, `plc`, `spool`, `camera`)이 모두 `pass`인지 확인합니다. PLC가 접속하는 방식(`modbus-server`, `opcua-server`, `ethernet-ip-io`)은 서비스 시작 전에 `plc` 항목이 설정·포트·OPC UA 파일만 확인하고(연결과 하트비트는 확인하지 못했다고 명시) 통과하며, 서비스를 시작한 뒤 같은 명령을 다시 실행해 연결과 하트비트를 확인합니다.
+- [ ] 설비 정지 상태에서 장치 번호·주소 기점·워드 수(명령 2, 상태 13)·바이트 순서·시간 설정을 대조하고, 트리거에 1을 써 게이트웨이 로그의 `part=1`을 확인합니다.
+- [ ] `camera.toml`의 노출(`exposure_us`), 이득(`gain_db`), 픽셀 형식(`pixel_format`)이 카메라에 반영되었는지 확인하고, 자유 촬영 카메라는 노출부터 도착까지의 최소 지연보다 크게 `settle_s`를 정합니다.
+- [ ] 좁은 펄스 대신 완료 응답까지 트리거가 유지되는지, 트리거를 0으로 내리지 않고 다음 번호를 올리거나 트리거가 올라간 채 게이트웨이를 재시작하면 오류 2와 재검으로 향하는지 확인합니다.
+- [ ] 알려진 합격·불합격·재검 부품에 대해 PLC 출력, 부품 번호(`partId`), 게이트웨이 `token`, 서버 결정 기록의 `decisionId`를 한 건씩 대조합니다.
+- [ ] 카메라 케이블 분리·미발행(오류 3), 한 부품 두 장 촬영·키 회수·잘못된 인증서(오류 4), 추론 지연, PLC 케이블 분리, 게이트웨이·수집기·PLC 재시작을 각각 시험해 배출 시점 이전에 재검이 확정되는지 측정합니다.
+- [ ] 번호 순환(65535 → 1)과 재가동 뒤에도 발생별 토큰(`spool`) 또는 `inspected/`·`discarded/` 이동(`image`)으로 이전 부품 사진이 재사용되지 않는지 확인합니다.
+- [ ] 실제 목표 택트에서 10분 이상 흘려 처리량, 최대 완료 지연, 배출기 반응 및 수동 재검 동선을 확인한 뒤 생산에 연결합니다.
 
 ## 서버 검증 조건
 
-- 개발 서버는 Ubuntu 22.04 x86_64였다. Python wheel을 빌드한 뒤 별도 설치 경로에서 import했다. C++17 예제는 서버의 libcurl 7.81과 libcrypto에 링크했고, 응답을 끊었다가 복구하는 HTTP 시험에서 같은 요청 키로 같은 사진을 다시 보낸 뒤 유효한 결정을 받았다. .NET SDK는 서버에 없어 C# 라이브러리와 검사는 빌드·실행하지 못했다.
-- Modbus 양방향 역할과 OPC UA 서버를 실제 로컬 TCP 소켓으로 연결했다. 시뮬레이터가 트리거를 바꾸거나 연결을 끊고, 늦은 합격을 반환하거나 사진 오류를 발생시켰다. 합격 유지·재소비, 기한 초과 뒤 합격 전환이 없음을 검사했다. 라이선스 원문과 시험 버전은 통합 폴더에 기록했다.
-- 설치 경로를 임시 디렉터리로 치환하여 `systemd-analyze --user verify`를 실행했다. 서버의 실제 사용자 systemd에서 일시 유닛으로 게이트웨이 프로세스를 띄워 Modbus로 대기 확인과 사진 누락(트리거 12, 검사 중 0, 재검 3, 오류 4)을 읽은 뒤 종료했다. 계정 로그인 전 자동 시작과 현장 재부팅은 시험하지 않았다.
-- 장시간 시험은 PLC 트리거를 쓰기 직전부터 동일한 응답 번호와 완료 상태를 읽을 때까지의 왕복 시간을 측정한다. 매 부품마다 생성 JPEG 한 장을 폴더에 쓰고, 실제 라인 키로 POST한 뒤, 관리자의 결정 목록과 부품별 ID·결과 코드를 대조한다. 폴더 생성·트리거 전 대기 시간은 지연에 포함하지 않는다. 시뮬레이션은 단일 PLC·단일 게이트웨이이다. 생산 모델의 정확도, 현장 네트워크 지연 및 최대 택트는 측정 대상에서 제외했다.
+2026-12-14 기준 프로토콜 8종·카메라 수집기·오프라인 설치·점검 명령의 전체 검증 결과와 2시간 지속 실행 수치는 [라인 연결 검증 장부](line-connection-2026-12-14.md)와 [설명서 10절 측정값](../manual/line-connection.md#10-측정값)에 기록되어 있습니다.
 
-개발 서버의 재현 명령은 다음과 같다. 시험 전용 저장소를 사용하며 카메라 원본과 운영 프로젝트가 필요하지 않다. `MODU_CPP_EXAMPLE`에 빌드한 예제의 절대 경로를 넣으면 같은 응답 유실 시험을 C++에도 적용한다.
+- 개발 서버는 Ubuntu 22.04 x86_64였습니다. 라인 PC 설치는 `constraints-linux-py313.txt`에 잠근 휠 17개를 네트워크가 분리된 `unshare -rn` 환경에서 `--no-index --require-hashes`로 설치하고 `integrations/python/modu_line`을 게이트웨이 폴더에 복사해 확인했습니다(`integrations/tests/test_install.py`, `install_smoke.py`). C++17 예제(g++ 11.4, libcurl 7.81, nlohmann/json 3.10.5, OpenSSL 3)와 .NET 8 C# 라이브러리(`Modu.Line`, `Checks`)는 `python -m scripts.rebuild.verify_examples`로 빌드·실행해 13개 단계를 모두 통과했습니다(`integrations/README.md`).
+- PLC 프로토콜 8종(`modbus-server`, `modbus-client`, `opcua-server` 익명 및 `Basic256Sha256` 서명·암호화, `melsec-3e`, `melsec-3e-ascii`, `xgt-fenet`, `ethernet-ip`, `ethernet-ip-io`)을 로컬 TCP·UDP 소켓과 고장 주입 프록시로 연결해 19가지 고장 행렬(170건, `test_faults.py`)과 1시간 무작위 고장(`fault_hour.py`), 독립 오픈소스 구현과의 바이트 대조(`test_crosscheck.py`, `test_implicit.py`)를 통과했습니다. 카메라 수집기는 소스 빌드 Aravis 가짜 GigE 카메라(`test_gige.py`), MediaMTX·LGPL FFmpeg 기반 RTSP H.264·MJPEG 스트림(`test_rtsp.py`), 점검 명령 43건(`test_doctor.py`)으로 검증했습니다. 라이선스 원문과 해시는 `integrations/DEPENDENCIES.md`에 기록했습니다.
+- `integrations/tests/systemd_check.py`로 `modu-line.service`와 `modu-collector.service` 두 유닛에 `systemd-analyze --user verify`를 실행하고, 사용자 systemd에 임시 유닛으로 두 서비스를 함께 띄워 RTSP 카메라·Modbus(`modbus-client`) 시뮬레이터로 11개 부품 판정, `SIGKILL` 뒤 자동 재시작(`Restart=on-failure`), 상태 파일 권한 `0600`(`UMask=0077`), 정지 시 대기 프레임(`[0, 0, 3, 0, 1, …]`) 기록을 확인했습니다(현재 코드에서 사진 미도착은 기한까지 대기한 뒤 오류 3 `E_DEADLINE`과 재검 3을 출력하며, 초기 2026-12-02 단일 유닛 시험 당시의 즉시 누락 오류 4와 다름). `loginctl enable-linger` 부팅 자동 시작, UVC 장치, 실물 PLC·카메라·배출기는 시험하지 않았습니다.
+- 장시간 시험(`integrations/tests/test_soak.py`)은 PLC 트리거를 쓰기 직전부터 동일한 응답 번호와 완료 상태를 읽을 때까지의 왕복 시간을 측정합니다. 매 부품마다 생성 JPEG 한 장을 폴더에 쓰고 실제 라인 키로 POST한 뒤 결정 목록과 부품별 `decisionId`·결과 코드를 대조합니다. 프로토콜별 소켓 지연·분당 처리량과 2시간 지속 실행은 `integrations/tests/test_measure.py`(`MODU_MEASURE_SECONDS`)로 측정합니다.
+
+개발 서버의 재현 명령은 다음과 같습니다. 해시 고정 잠금 파일(`constraints-linux-py313.txt`)은 게이트웨이와 수집기의 휠 17개를 모두 포함하므로 `-c` 제약이 아니라 `--require-hashes -r`로 설치합니다(오프라인 휠 폴더가 있으면 `--no-index --find-links "$MODU_WHEELS"`를 추가). `MODU_CPP_EXAMPLE`에 빌드한 C++ 예제의 절대 경로를 넣으면 `test_client.py`의 응답 유실 재시도 시험을 C++에도 적용하고, 가짜 GigE·RTSP·독립 프로토콜 대조 도구 변수를 모두 설정하면 `integrations/tests` 346건이 실행됩니다.
 
 ```sh
-"$VISION_AI_PYTHON" -m venv --system-site-packages "$TMPDIR/line-env"
-"$TMPDIR/line-env/bin/pip" install -c integrations/gateway/constraints-linux-py313.txt -r integrations/gateway/requirements.txt
+"$VISION_AI_PYTHON" -m venv "$TMPDIR/line-env"
+"$TMPDIR/line-env/bin/python" -m pip install --require-hashes -r integrations/gateway/constraints-linux-py313.txt
 sh integrations/tests/server-test.sh -q integrations/tests backend/tests/test_line_inference.py --basetemp="$TMPDIR/release"
 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MODU_SOAK_TRAIN=1 MODU_SOAK_SECONDS=1200 \
   sh integrations/tests/server-test.sh -sq integrations/tests/test_soak.py --basetemp="$TMPDIR/model"
 ```
 
-연동·라인 API 집중 시험 18건이 통과했다. Python API 유형과 웹 API 유형을 모두 재생성하고 두 생성기의 `--check`를 통과했다. 서버 오류나 응답 유실 때 같은 키를 재사용하는 경로, 진행 중인 동일 요청(503), 내용이 달라진 요청(409), 용도가 다른 모델의 반복 거부(422)를 확인했다.
+초기 라인 API·게이트웨이 검증(2026-12-02)에서는 집중 시험 18건과 Python·웹 API 유형 생성기의 `--check`를 통과했고, 2026-12-14 확장 검증(`5315e4e6`)에서는 `integrations/tests` 346건 통과(건너뜀 0, 실패 0)와 `backend/tests/test_line_inference.py`(서버 오류·응답 유실 시 동일 키 재사용, 진행 중인 동일 요청 503, 내용이 달라진 요청 409, 용도가 다른 모델의 반복 거부 422 포함)를 확인했습니다.
 
 ### 2026-12-02 장시간 시험 결과
+
+초기 단일 프로토콜(`test_soak.py`, `TemplateFrames` 파일 입력) 측정 기록이며, 프로토콜 8종별 120초 측정과 각 2시간 지속 실행 기록은 [라인 연결 검증 장부의 측정 절](line-connection-2026-12-14.md#측정)을 참조하십시오.
 
 | 경과 | 트리거 | 결정 원장 | 누락 | 중복 | p50 | p95 | p99 | 최대 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -140,6 +144,6 @@ CPU 분류 모델, 생성 JPEG, 로컬 Modbus TCP, 20 ms 폴링에서 측정했�
 
 ### 백엔드 전체 회귀
 
-코드 커밋 `dea2ec45`의 별도 서버 체크아웃에서 루트와 web의 `npm ci`를 끝내고 `bash scripts/rebuild/run_backend_tests.sh`를 실행했다. 실행 중 소스 동기화는 하지 않았다. CPU 전용 8개 샤드의 합계는 **5,496 통과, 60 건너뜀, 26 실패**, 경과 2,482초였다. 라인 API 시험은 이 실행에서 통과했다. 실패는 다른 학습·패키지 내보내기·런타임 프로세스·취소·기한 시험에 있었다. 일부 하위 프로세스가 60초 제한을 초과했다. 앞선 단일 프로세스 실행은 거부된 모델의 멱등 키 처리 결함을 발견해 312건 통과 시점에서 중단했으며 위 집계에서 제외했다.
+초기 게이트웨이 도입 시점(2026-12-02, 커밋 `dea2ec45`)의 회귀 기록이다(2026-12-14 라인 연결 병합 시점 커밋 `5315e4e6`의 백엔드 7,565 통과·웹 944 통과 기록은 [라인 연결 검증 장부 마지막 확인](line-connection-2026-12-14.md#마지막-확인) 참조). 코드 커밋 `dea2ec45`의 별도 서버 체크아웃에서 루트와 web의 `npm ci`를 끝내고 `bash scripts/rebuild/run_backend_tests.sh`를 실행했다. 실행 중 소스 동기화는 하지 않았다. CPU 전용 8개 샤드의 합계는 **5,496 통과, 60 건너뜀, 26 실패**, 경과 2,482초였다. 라인 API 시험은 이 실행에서 통과했다. 실패는 다른 학습·패키지 내보내기·런타임 프로세스·취소·기한 시험에 있었다. 일부 하위 프로세스가 60초 제한을 초과했다. 앞선 단일 프로세스 실행은 거부된 모델의 멱등 키 처리 결함을 발견해 312건 통과 시점에서 중단했으며 위 집계에서 제외했다.
 
 실패한 노드 ID 26개만 새 pytest 임시 디렉터리에서 순차 재실행한 결과 **26 통과, 491.78초**였다. 전체 회귀 첫 실행의 실패 기록은 그대로 유지한다. 전체 스위트를 두 번째로 실행하지 않았다.

@@ -101,6 +101,7 @@ def evaluate(root, recipe, rows, cancelled=None):
                 defective=defect,
                 score=result["score"],
                 verdict=result["verdict"],
+                verdictAtThreshold=result.get("verdictAtThreshold"),
             )
         )
     return evidence

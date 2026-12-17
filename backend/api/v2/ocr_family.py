@@ -17,6 +17,7 @@ from starlette.background import BackgroundTask
 
 from backend.assistant.catalogue import policy
 from . import routes, store
+from .display_names import model_number, model_reference
 from .errors import ApiV2Error
 from .response_models import OCRReading, json_response
 
@@ -99,12 +100,14 @@ class OCRModelResults(ReaderResponse):
     trainingOptions: dict | None = None
     splitCounts: dict[str, int] | None = None
     deletedAt: str | None = None
+    cleanupPending: bool = False
 
 
 class TranscriptResponse(BaseModel):
     revision: int
     draft: list[str] | None
     accepted: list[str] | None
+    trainingTexts: list[str] | None = None
 
 
 class OCRProposals(BaseModel):
@@ -211,7 +214,7 @@ def create_reader(project_id: str, request: Request, body: Reader):
                 422, "invalid_region", "참조 사진의 영역 좌표를 확인하십시오."
             )
     recipe = dict(
-        policyVersion=2,
+        policyVersion=3,
         detector=body.detector,
         recognizer=body.recognizer,
         enhanced=body.enhanced,
@@ -317,7 +320,15 @@ def create_reader(project_id: str, request: Request, body: Reader):
             ):
                 raise ApiV2Error(409, "calibration_changed", "보정 사진과 확정 전사를 다시 확인하십시오.")
             store.add_job(fresh, model, "training", last_state="done", ocr=True)
-            fresh["activeModelId"] = model
+            for sample in body.calibration:
+                fresh["photos"][sample.photoId].setdefault("ocrTranscripts", {})[model] = dict(
+                    revision=1, draft=sample.texts, accepted=None, trainingTexts=sample.texts
+                )
+            from . import designation
+            if not fresh.get("activeModelId") and designation.can_designate(
+                fresh, getattr(request.state, "team_actor", None)
+            ):
+                designation.record_designation(project, fresh, request, model, origin="reader")
     except BaseException:
         shutil.rmtree(root)
         raise
@@ -334,6 +345,29 @@ def prediction(project, model, data, name):
         data, recipe, os.getenv("MODU_OCR_WEIGHTS", ""), recipe["provider"]
     )
     return dict(modelId=model, name=name, **result)
+
+
+def _readme(project, model, files):
+
+    roles = {"recipe.json": "읽을 위치와 판정 규칙", "predict.py": "사진 한 장을 읽는 예제",
+             "tuned.onnx": "이 프로젝트 사진으로 조정한 인식 그래프", "Apache-2.0.txt": "Apache-2.0 이용 허락 전문",
+             "requirements.txt": "필요한 Python 패키지", "README.txt": "이 안내"}
+    width = max(map(len, files))
+    return "\n".join([
+        "문자 읽기 모델 묶음 사용 안내", "",
+        f"모델: {model_reference(project, model)}", f"모델 번호: {model_number(model)}", "검사 유형: 문자 읽기", "",
+        "이 묶음은 서버 없이 같은 읽기 위치와 판정 규칙으로 사진의 문자를 읽기 위한 것입니다.",
+        "서버의 결정 기록과 사람 확인 절차는 들어 있지 않습니다.", "",
+        "1. 준비", "   python -m pip install -r requirements.txt", "",
+        "2. 읽기", "   python predict.py photo.jpg", "   결과는 한 줄의 JSON으로 표준 출력에 나옵니다.", "",
+        "3. 결과 읽기",
+        "   readings는 위치별로 읽은 글자와 confidence입니다.",
+        "   verdict는 OK(합격), NG(불량), REVIEW(사람이 확인해야 함) 중 하나이며, reason에 까닭이 있습니다.", "",
+        "4. 들어 있는 파일",
+        *(f"   {name.ljust(width)}  {roles.get(name, 'PP-OCRv5 검출·인식 모델 파일')}" for name in sorted(set(files))), "",
+        "5. 이용 조건",
+        "   PaddlePaddle PP-OCRv5 검출·인식 모델은 Apache-2.0입니다. Apache-2.0.txt를 확인하십시오.", "",
+    ])
 
 
 def package(project, model):
@@ -363,7 +397,9 @@ def package(project, model):
             for name in ocr_runtime.files(det, rec):
                 archive.write(directory / name, name)
             if tuned:
-                archive.write(tuned, "tuned.onnx")
+                from .package_privacy import write_graph
+                if digest := write_graph(archive, tuned, "tuned.onnx"):
+                    recipe["digest"] = digest
             archive.writestr("recipe.json", json.dumps(recipe, ensure_ascii=False))
             archive.write(ocr_runtime.__file__, "predict.py")
             archive.write(
@@ -371,10 +407,7 @@ def package(project, model):
                 / "third_party/label-studio/LICENSE",
                 "Apache-2.0.txt",
             )
-            archive.writestr(
-                "README.txt",
-                "PaddlePaddle PP-OCRv5 detection and recognition models (Apache-2.0)\npip install -r requirements.txt\npython predict.py photo.jpg\n",
-            )
+            archive.writestr("README.txt", _readme(project, model, archive.namelist() + ["README.txt", "requirements.txt"]))
             archive.writestr(
                 "requirements.txt",
                 "onnxruntime\nnumpy\nPillow\nopencv-python-headless\nPyYAML\n",
@@ -382,7 +415,7 @@ def package(project, model):
         return FileResponse(
             path,
             media_type="application/zip",
-            filename=f"{model}.zip",
+            filename=f"model-{model_number(model)}.zip",
             background=BackgroundTask(path.unlink, missing_ok=True),
         )
     except BaseException:

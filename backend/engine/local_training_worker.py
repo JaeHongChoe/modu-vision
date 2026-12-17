@@ -49,6 +49,12 @@ def _index():
     return resolve_store_path(Path(os.environ.get('VISION_AI_STUDIO_USER_DATA_DIR') or Path.home() / '.modu_vision') / 'local_jobs')
 
 
+def _journal_claim(job_id):
+    # An imported history can share the original job id while its journal directory differs.
+    digest = hashlib.sha256(os.fsencode(_index() / (job_id + '.json'))).hexdigest()
+    return 'recovery_' + digest
+
+
 def _save(journal):
     with _LOCK, store_admission(_index()):
         root = Path(journal['output_dir'])
@@ -410,7 +416,10 @@ def _restore_confirmed_terminal(manager, record, journal, root, leases):
     # Replaces a disconnected/stopping record (reconnect) or registers history.
     manager.restore_local_job(record)
     # Exit is confirmed, so a reservation left by an interrupted observer is stale.
-    leases.release(record.job_id, terminal=True)
+    if leases is not None:
+        leases.release(record.job_id, terminal=True)
+    if manager._leases.path.is_file():
+        manager._leases.release_orphaned_local(_journal_claim(record.job_id), manager._leases.RECOVERY_OWNER)
 
 
 def recover_local_jobs(manager, *, job_id=None):
@@ -426,11 +435,17 @@ def recover_local_jobs(manager, *, job_id=None):
             logger.exception('Could not reconcile the persistent job ledger after worker recovery')
 
 
-def _retire_orphan(manager, path):
-    # The launch spec may already be gone, including the old lease owner's identity.
+def _retire_orphan(manager, path, journal, reservation):
+    confirmed = journal.get('worker_exit_confirmed') is True and journal.get('status') in _TERMINAL_STATES
+    if not confirmed and _liveness(journal) is not False:
+        raise ValueError('Missing local worker files without confirmed exit')
+    # A restored copy of a job can have the same id as another installation's active row.
     # Release before unlinking so an interrupted cleanup can finish on the next startup.
     with _LOCK, store_admission(_index()):
-        manager._leases.release_orphaned_local(path.stem)
+        manager._leases.release_orphaned_local(_journal_claim(path.stem), manager._leases.RECOVERY_OWNER)
+        if reservation.get('lease_path') and reservation.get('lease_owner'):
+            if resolve_store_path(reservation['lease_path']).resolve() == manager._leases.path.resolve():
+                manager._leases.release_orphaned_local(path.stem, reservation['lease_owner'])
         try:
             path.unlink()
         except FileNotFoundError:
@@ -446,10 +461,11 @@ def _recover_local_journals(manager, *, job_id=None):
         return
     paths = sorted(index.glob('job_*.json'))
     for path in paths:
+        if job_id is not None and path.stem != job_id:
+            continue
+        journal = {}
         try:
             journal = json.loads(path.read_text(encoding='utf-8'))
-            if job_id is not None and journal['job_id'] != job_id:
-                continue
             existing = manager.get_job(journal['job_id'])
             if existing is not None and (job_id is None or existing.status not in ('disconnected', 'stopping')
                                          or existing.thread is not None and existing.thread.is_alive()):
@@ -462,21 +478,28 @@ def _recover_local_journals(manager, *, job_id=None):
             try:
                 raw_spec = spec_path.read_bytes()
             except FileNotFoundError:
-                _retire_orphan(manager, path)
+                _retire_orphan(manager, path, journal, journal)
                 continue
             if hashlib.sha256(raw_spec).hexdigest() != journal['spec_sha256']:
                 raise ValueError('Recovered local launch specification differs from its journal')
             spec = json.loads(raw_spec.decode('utf-8'))
-            if (spec['job_id'] != journal['job_id'] or Path(spec['output_dir']).resolve() != root
-                    or resolve_store_path(spec['lease_path']).resolve() != manager._leases.path.resolve()):
-                raise ValueError('Recovered local specification differs from its job or reservation store')
+            if spec['job_id'] != journal['job_id'] or Path(spec['output_dir']).resolve() != root:
+                raise ValueError('Recovered local specification differs from its job')
+            confirmed = journal.get('worker_exit_confirmed') is True and journal.get('status') in _TERMINAL_STATES
+            saved_path = spec.get('lease_path') if confirmed else spec['lease_path']
+            lease_path = resolve_store_path(saved_path) if saved_path is not None else None
+            local_store = lease_path is not None and lease_path.resolve() == manager._leases.path.resolve()
+            if not local_store and not confirmed:
+                raise ValueError('Recovered local specification differs from its reservation store')
             if project := spec.get('project_root'):
                 try:
                     Path(project).stat()
                 except FileNotFoundError:
-                    _retire_orphan(manager, path)
+                    _retire_orphan(manager, path, journal, spec)
                     continue
-            leases = ResourceLeases(spec['lease_path'], owner=spec['lease_owner'])
+            # Confirmed history can be restored without opening a database from another installation.
+            leases = (ResourceLeases(spec['lease_path'], owner=spec['lease_owner'])
+                      if local_store and (not confirmed or lease_path.is_file()) else None)
             record = JobRecord(journal['job_id'], spec['task'], spec['preset'], spec['dataset_path'], str(root), 'running',
                                phase='reconnecting', source_dataset_path=spec.get('source_dataset_path'),
                                dataset_fingerprint=spec.get('dataset_fingerprint'), dataset_binding=spec.get('dataset_binding'))
@@ -485,17 +508,30 @@ def _recover_local_journals(manager, *, job_id=None):
                 parent = dict(spec['warm_start'], checkpoint_path=Path(spec['warm_start']['checkpoint_path']),
                               classes=tuple(spec['warm_start']['classes']))
                 record.warm_start = WarmStartParent(**parent)
-            if journal.get('worker_exit_confirmed') is True and journal.get('status') in _TERMINAL_STATES:
+            if confirmed:
                 # An observer already confirmed the owned session exited. Restore
                 # history only; probing its old PID could match another process.
                 _restore_confirmed_terminal(manager, record, journal, root, leases)
                 continue
             if journal.get('cancel_requested_at') or _cancelled(root, record.job_id):
                 record.preparation_cancel.set()
-            if _liveness(journal) is None:
+            alive = _liveness(journal)
+            deadline = time.monotonic() + OWNERSHIP_RECHECK_SECONDS
+            while alive is None and time.monotonic() < deadline:
+                # A worker exiting at this very moment reads as unknown (its memory released before it is a
+                # zombie). Look again for the time the attached monitor allows, before the device stays reserved
+                # for an operator to release.
+                time.sleep(POLL_SECONDS)
+                alive = _liveness(journal)
+            if alive is not False:
+                if not leases.protect_unconfirmed_local(record.job_id):
+                    raise ValueError('Live worker reservation belongs to another owner')
+                logger.warning('Local worker exit is unconfirmed for %s', record.job_id)
+            # The original reservation protects the worker, or exit is already established.
+            leases.release_orphaned_local(_journal_claim(record.job_id), leases.RECOVERY_OWNER)
+            if alive is None:
                 record.status = record.phase = 'disconnected'
                 record.result = {'status': 'disconnected', 'optimizer_resume': False}
-                leases.mark_uncertain(record.job_id)
                 manager.restore_local_job(record)
                 continue
             process = _AttachedProcess(journal)
@@ -503,8 +539,11 @@ def _recover_local_journals(manager, *, job_id=None):
             def runner(callback, row=record, state=journal, child=process, directory=root):
                 return _monitor_with_cleanup(row, callback, state, child, state['spec_sha256'], directory)
             manager.restore_local_job(record, runner=runner, leases=leases)
-        except (OSError, ValueError, KeyError, TypeError) as error:
+        except (OSError, ValueError, KeyError, TypeError):
             logger.exception('Could not recover local worker journal %s', path)
+            if not (isinstance(journal, dict) and journal.get('worker_exit_confirmed') is True
+                    and journal.get('status') in _TERMINAL_STATES):
+                manager._leases.protect_unconfirmed_local(_journal_claim(path.stem), manager._leases.RECOVERY_OWNER)
 def _spec(record, overrides, device, split_root, leases):
     parent = asdict(record.warm_start) if record.warm_start else None
     if parent:
@@ -587,7 +626,8 @@ def run_owned_training(record, callback, *, config_overrides, device, split_mani
     if (root / 'local_job.json').exists():
         raise ValueError('An existing local job cannot be relaunched; create a new run')
     spec_path = root / 'local_spec.json'
-    atomic_private_json(spec_path, _spec(record, config_overrides, device, split_manifest_root, leases))
+    spec = _spec(record, config_overrides, device, split_manifest_root, leases)
+    atomic_private_json(spec_path, spec)
     digest = hashlib.sha256(spec_path.read_bytes()).hexdigest()
     command = [sys.executable, *(['--basic-training-worker'] if getattr(sys, 'frozen', False) else ['-m', 'backend.training_cli']),
                'basic-execute', '--spec', str(spec_path), '--launch-handshake']
@@ -600,6 +640,7 @@ def run_owned_training(record, callback, *, config_overrides, device, split_mani
     record.process = child
     journal = {'protocol_version': 1, 'job_id': record.job_id, 'status': 'launching', 'task': record.task,
                'preset': record.preset, 'output_dir': str(root), 'spec_path': str(spec_path), 'spec_sha256': digest,
+               'lease_path': spec['lease_path'], 'lease_owner': spec['lease_owner'],
                'owner_pid': child.pid, 'owner_created_at': psutil.Process(child.pid).create_time(),
                'owner_command_sha256': command_sha256(command), 'owner_token': token,
                'owner_session': child.pid, 'owner_username': psutil.Process(child.pid).username(),

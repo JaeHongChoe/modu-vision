@@ -1,5 +1,7 @@
 """Real candidate inference providers with explicit support boundaries."""
 from __future__ import annotations
+from backend.contracts.josa import particle
+
 import hashlib
 import importlib.util
 import json
@@ -154,7 +156,7 @@ def grounding_phrases(prompt):
         seen.add(query);phrases.append({'text':text,'query':query})
     if unknown:
         known=', '.join(f'{k}→{v}' for k,v in list(KOREAN_DEFECT_TERMS.items())[:8])
-        raise ValueError(f"문구 초안 모델은 영어 단어를 읽습니다. '{', '.join(unknown)}'을(를) 영어로 적으세요(예: scratch, dent). "
+        raise ValueError(f"문구 초안 모델은 영어 단어를 읽습니다. '{', '.join(unknown)}'{particle(', '.join(unknown), '을/를')} 영어로 적으세요(예: scratch, dent). "
                          f"바로 읽는 한국어 낱말: {known} 등.")
     if not phrases: raise ValueError('Enter nonempty object phrases')
     return phrases

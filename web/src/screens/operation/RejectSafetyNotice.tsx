@@ -1,0 +1,146 @@
+import { watchHistory } from '../../messages.inspect';
+import { Link, useParams } from 'react-router-dom';
+import { type RejectSafety, useRejectSafety } from '../../api/calibration';
+import type { RejectStop } from '../../api/generated';
+import { formatEventTime } from '../../domain/format';
+import { Pill } from '../../components/Tag';
+import type { InspectionRun } from '../../api';
+import { WarningBox } from '../../components/Warning';
+import { ReadFailure } from '../StorageReadNotice';
+import { calibration as M } from '../../messages.calibration';
+import { recordedModelName } from '../../domain/modelNames';
+import { operatePath } from './paths';
+
+/** 알림을 보낸 순간의 표본 수를 그 뒤에 확인한 표본 수와 섞지 않는다. */
+function evidence(
+  item: RejectSafety,
+  trigger: RejectStop | null,
+  current: boolean,
+  at: string | null,
+) {
+  if (!item.suspended) return M.noticeCalibration;
+  const matches =
+    current && at && trigger?.modelId === item.modelId && trigger.suspendedAt === item.suspendedAt;
+  const original =
+    matches &&
+    trigger.samples != null &&
+    trigger.overturned != null &&
+    (item.samplesAtStop == null ||
+      (item.samplesAtStop === trigger.samples && item.overturnedAtStop === trigger.overturned))
+      ? M.noticeTrigger(trigger.samples, trigger.overturned, item.pendingAtStop)
+      : trigger?.modelId === item.modelId && current
+        ? M.noticeTriggerUnknown
+        : current && item.samplesAtStop && item.overturnedAtStop != null
+          ? M.noticeTrigger(item.samplesAtStop, item.overturnedAtStop, item.pendingAtStop)
+          : null;
+  return [
+    original,
+    !current && M.noticePrevious,
+    M.noticeSample(item.samples, item.overturned, current),
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/**
+ * 자동 불합격 중지 알림. 불합격 표본에서 양품이 기준보다 많이 나왔거나(calibration.py의 안전 장치),
+ * 기준 맞춤에서 확인 없는 불합격을 멈춘 모델이 있으면 보인다. `modelId`를 주면 그 모델만 본다.
+ */
+export function RejectSafetyNotice({
+  projectId,
+  modelId,
+  activeModelId,
+  activeRejectStop,
+  canDesignate = false,
+  withAction = true,
+  compact = false,
+}: {
+  projectId?: string;
+  modelId?: string;
+  activeModelId?: string | null;
+  activeRejectStop?: RejectStop | null | undefined;
+  canDesignate?: boolean;
+  withAction?: boolean;
+  compact?: boolean;
+}) {
+  const params = useParams();
+  const id = projectId ?? params.projectId ?? '';
+  const query = useRejectSafety(id);
+  const items = (query.data?.items ?? [])
+    .filter((i) => !modelId || i.modelId === modelId)
+    .sort((a, b) => Number(b.modelId === activeModelId) - Number(a.modelId === activeModelId));
+  const trigger =
+    activeRejectStop && activeRejectStop.modelId === activeModelId ? activeRejectStop : null;
+  // 운영 현황과 표본 집계의 새로 고침 주기가 다르다. 조회가 늦어져도 이미 확인한 중지를 감추지 않는다.
+  const missing = trigger && !items.some((i) => i.modelId === trigger.modelId && i.suspended);
+  if (query.isLoading && !modelId && !missing)
+    return (
+      <p className="small muted" aria-live="polite">
+        {M.noticeLoading}
+      </p>
+    );
+  if (!items.length && !query.isError && !missing) return null;
+  if (compact && !query.isError && !missing)
+    return (
+      <p className="held-note" role="status">
+        <Pill tone="warn">{M.noticeTitle}</Pill> {M.short}
+      </p>
+    );
+  return (
+    <div className="stack" data-testid="reject-safety-notice" role="status">
+      {query.isError && (
+        <ReadFailure
+          error={modelId ? undefined : query.error}
+          message={M.noticeFailed}
+          onRetry={() => void query.refetch()}
+        />
+      )}
+      {missing && (
+        <WarningBox
+          tone="warn"
+          title={M.noticeModel(true, recordedModelName(null, trigger.modelId))}
+          body={M.noticeUnconfirmed}
+        />
+      )}
+      {items.map((item) => {
+        const at = item.suspended ? formatEventTime(item.suspendedAt, true) : null;
+        const title = modelId
+          ? M.noticeTitle
+          : activeModelId === undefined
+            ? M.noticeUnknown(recordedModelName(null, item.modelId))
+            : M.noticeModel(item.modelId === activeModelId, recordedModelName(null, item.modelId));
+        return (
+          <WarningBox
+            key={item.modelId}
+            tone="warn"
+            title={at ? title + ' · ' + M.noticeTime(at) : title}
+            body={evidence(item, trigger, query.isSuccess, at)}
+          >
+            {withAction && item.modelId === activeModelId ? (
+              <Link className="btn" to={operatePath(id, 'model/calibration')}>
+                {canDesignate ? M.noticeAction : M.noticeView}
+              </Link>
+            ) : undefined}
+          </WarningBox>
+        );
+      })}
+    </div>
+  );
+}
+
+/** 접수 기록과 사진별 사유에만 근거한다. 나중에 풀리거나 다른 모델을 지정해도 이 숫자는 바뀌지 않는다. */
+export function RunRejectNotice({ run, compact }: { run: InspectionRun; compact?: boolean }) {
+  if (run.trial || run.mode === 'sorting') return null;
+  const count = run.heldRejectReviewCount ?? 0;
+  if (!run.policy?.automaticRejectHeld && !count) return null;
+  return (
+    <p className="held-note">
+      <Pill tone="warn">{M.historical}</Pill>
+      {!compact && (
+        <span>
+          {count ? M.during(count) : run.modelSwitches?.length ? watchHistory.suspended : M.atStart}
+        </span>
+      )}
+    </p>
+  );
+}

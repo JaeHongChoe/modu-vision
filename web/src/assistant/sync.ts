@@ -1,6 +1,12 @@
-import type { QueryKey } from '@tanstack/react-query';
+import type { QueryClient, QueryKey } from '@tanstack/react-query';
+import type { KeySummary } from '../api/line';
+import { revokedKey } from './deliveryApproval';
+import { trendPeriod } from './trendSummary';
+import { assistantFile } from './downloads';
+import type { TaskKind } from '../api/types';
 import { assistant as M } from '../messages';
-import { toolOf, type Screen } from './timeline';
+import { taskRequests as R } from '../messages.assistantLocal';
+import { toolOf, progressTool, type Screen, type StepItem } from './timeline';
 import type { ServerEvent } from './types';
 
 /**
@@ -11,9 +17,12 @@ import type { ServerEvent } from './types';
 
 const WRITES_DATA = new Set([
   'import_photos',
+  'import_staged_labels',
   'patch_photo',
+  'bulk_move',
   'delete_photo',
   'delete_photos',
+  'reindex_photos',
   'create_label',
   'rename_label',
   'delete_label',
@@ -22,12 +31,24 @@ const WRITES_DATA = new Set([
 ]);
 
 /** 폴더 검사를 바꾸거나 진행을 알려 주는 작업 (검사 화면이 읽는 쿼리를 다시 읽게 한다) */
-const INSPECTION = new Set([
-  'inspect_folder',
-  'inspect_uploaded',
-  'cancel_inspection',
+const DECISIONS = new Set([
   'review_inspection',
   'undo_inspection',
+  'review_region',
+  'confirm_line',
+]);
+const INSPECTION_CHANGES = new Set([
+  'start_watch',
+  'watch_control',
+  'cancel_inspection',
+  'archive_inspection',
+  'delete_inspection',
+  'copy_inspection',
+]);
+const INSPECTION = new Set([
+  ...INSPECTION_CHANGES,
+  'inspect_folder',
+  'inspect_uploaded',
   'inspection_status',
   'list_inspections',
 ]);
@@ -35,12 +56,103 @@ const INSPECTION = new Set([
 /** 서버가 보내는 가져오기·학습 작업 상태 중 끝난 것 */
 const FINISHED = new Set(['done', 'failed', 'stopped']);
 
+export const isRevisionError = (code?: string) =>
+  code === 'revision_conflict' || code === 'revision_required';
+
+/** 회수 결과를 받으면 발급 목록을 다시 읽는 중에도 이전 상태를 표시하지 않는다. */
+export function applyKeyReceipts(
+  client: QueryClient,
+  events: readonly ServerEvent[],
+  project: string,
+) {
+  const revoked = new Set<string>();
+  for (const event of events) {
+    if (
+      event.type !== 'result' ||
+      event.status != null ||
+      toolOf(event.operationId) !== 'revoke_inference_key'
+    )
+      continue;
+    const id = revokedKey(event.result);
+    if (id) revoked.add(id);
+  }
+  if (revoked.size)
+    client.setQueryData<KeySummary[]>(['inferenceKeys', project], (list) =>
+      list?.map((key) => (revoked.has(key.id) ? { ...key, revoked: true } : key)),
+    );
+}
+
 export function invalidationsFor(
   events: readonly ServerEvent[],
   project: string | null,
 ): QueryKey[] {
   const out = new Map<string, QueryKey>();
   const add = (key: QueryKey) => out.set(JSON.stringify(key), key);
+  const refreshKeys = (id: string) => {
+    add(['inferenceKeys', id]);
+    add(['operations-status', id]);
+  };
+  const refreshPhotos = (id: string) => {
+    for (const key of [
+      'organize',
+      'fieldPending',
+      'prelabelPhoto',
+      'search',
+      'results',
+      'models',
+      'disk',
+      'retention',
+    ])
+      add([key, id]);
+    add(['serverDisk']);
+  };
+  const refreshSettings = (id: string, tool?: string) => {
+    switch (tool) {
+      case 'field_settings':
+      case 'review_settings':
+        add(['fieldSettings', id]);
+        add(['access', id, 'second-check']);
+        add(['operations-status', id]);
+        add(['project', id]);
+        break;
+      case 'drift_thresholds':
+        add(['drift', id]);
+        add(['operations-status', id]);
+        break;
+      case 'set_retention':
+        add(['retention', id]);
+        break;
+    }
+  };
+  const refreshDecisions = (id: string) => {
+    for (const key of [
+      'decisions',
+      'operations-status',
+      'review-queue',
+      'field',
+      'fieldPending',
+      'drift',
+      'webhook',
+      'inspections',
+      'inspection',
+      'inspectionRows',
+      'project',
+    ])
+      add([key, id]);
+    add(['home']);
+  };
+  const refreshInspections = (id: string) => {
+    refreshDecisions(id);
+    for (const key of ['inspectionFolders', 'archive', 'disk', 'models']) add([key, id]);
+    add(['serverFolders']);
+    add(['serverDisk']);
+  };
+  const refreshRemoval = (id: string) => {
+    refreshInspections(id);
+    add(['alertMail', id]);
+    add(['alertMailFailures', id]);
+    add(['assistant', 'runs']);
+  };
   let lastJobSignature = '';
   for (const ev of events) {
     if (ev.type === 'final' || ev.type === 'error') {
@@ -59,21 +171,56 @@ export function invalidationsFor(
         ])
           add([key, project]);
       add(['job']);
+      add(['assistant', 'usage']);
+      if (project && ev.type === 'error' && ev.tool && INSPECTION.has(ev.tool))
+        refreshInspections(project);
+      if (project && ev.type === 'error' && ev.reason?.startsWith('assistant_decision_'))
+        refreshDecisions(project);
+      if (project && ev.type === 'error' && ev.tool === 'revoke_inference_key')
+        refreshKeys(project);
+      if (project && ev.type === 'error' && ev.tool === 'delete_project') refreshRemoval(project);
+      if (project && ev.type === 'error' && ev.tool === 'reindex_photos') refreshPhotos(project);
+      if (project && ev.type === 'error' && ev.reason === 'assistant_settings_changed')
+        refreshSettings(project, ev.tool);
+      if (project && ev.type === 'error' && ev.reason?.startsWith('webhook_'))
+        add(['webhook', project]);
+      if (project && ev.type === 'error' && isRevisionError(ev.reason))
+        for (const key of ['organize', 'fieldPending', 'prelabelPhoto']) add([key, project]);
       continue;
     }
+    if (project && ev.type === 'result' && toolOf(ev.operationId) === 'revoke_inference_key')
+      refreshKeys(project);
     if ((ev.type !== 'result' && ev.type !== 'progress') || !ev.result) continue;
-    const tool = ev.type === 'progress' ? 'get_job' : toolOf(ev.operationId);
-    if (tool === 'create_project' || tool === 'delete_project' || tool === 'patch_project') {
+    const tool = ev.type === 'progress' ? progressTool(ev) : toolOf(ev.operationId);
+    if (project && ev.type === 'result') refreshSettings(project, tool);
+    if (tool === 'set_gpu_settings') {
+      add(['gpus']);
+      add(['serverQueue']);
+    } else if (project && (tool === 'set_access' || tool === 'assign_role')) {
+      add(['access', project]);
+      add(['project', project]);
+      add(['projects']);
+    } else if (project && tool === 'configure') {
+      add(['webhook', project]);
+    } else if (tool === 'create_project' || tool === 'delete_project' || tool === 'patch_project') {
       add(['projects']);
       const id = tool === 'create_project' ? (ev.result.id as string | undefined) : project;
       if (id) add(['project', id]);
       if (tool === 'patch_project' && project) add(['results', project]);
       if (tool === 'delete_project' && project) {
+        refreshRemoval(project);
         add(['dataset', project]);
         add(['results', project]);
       }
-    } else if (project && WRITES_DATA.has(tool)) {
+    } else if (
+      project &&
+      (WRITES_DATA.has(tool) || (tool === 'import_labels_folder' && ev.result.applied === true))
+    ) {
       add(['dataset', project]);
+      if (tool === 'reindex_photos') refreshPhotos(project);
+      if (tool === 'patch_photo' || tool === 'bulk_move')
+        for (const key of ['organize', 'fieldPending', 'prelabelPhoto', 'results'])
+          add([key, project]);
       add(['plan', project]);
       add(['project', project]);
       add(['projects']);
@@ -106,11 +253,19 @@ export function invalidationsFor(
           add([key, project]);
         add(['projects']);
       }
+    } else if (project && tool === 'activate_model') {
+      for (const key of ['project', 'models', 'designations', 'operations-status', 'results'])
+        add([key, project]);
     } else if (project && tool === 'describe_model') {
       add(['models', project]);
     } else if (project && (tool === 'model_results' || tool === 'anomaly_auto_ok')) {
       add(['results', project]);
+    } else if (project && DECISIONS.has(tool)) {
+      refreshDecisions(project);
+    } else if (project && INSPECTION_CHANGES.has(tool)) {
+      refreshInspections(project);
     } else if (project && INSPECTION.has(tool)) {
+      add(['operations-status', project]);
       add(['inspections', project]);
       add(['inspection', project]);
       add(['inspectionRows', project]);
@@ -124,7 +279,33 @@ export function invalidationsFor(
 
 /* ---------- 화면 안내 ---------- */
 
-export const screenPath = (project: string, screen: Screen): string => `/p/${project}/${screen}`;
+export function screenPath(project: string, screen: Screen, step?: StepItem): string {
+  const path = `/p/${project}/${screen}`;
+  if (screen === 'operate/inspect' && step?.tool === 'inspection_csv') {
+    const run = assistantFile(project, step.tool, step.result?.downloadUrl)?.run;
+    return run ? path + '/' + run : path;
+  }
+  if (screen === 'operate/trends' && step?.tool === 'operation_trends') {
+    const days = trendPeriod(step.result);
+    return days ? `${path}?days=${days}` : path;
+  }
+  if (
+    screen === 'operate/inspect' &&
+    step &&
+    (DECISIONS.has(step.tool) ||
+      step.tool === 'inspection_results' ||
+      (INSPECTION.has(step.tool) && !['delete_inspection', 'list_inspections'].includes(step.tool)))
+  ) {
+    const id =
+      DECISIONS.has(step.tool) ||
+      step.tool === 'copy_inspection' ||
+      step.tool === 'inspection_results'
+        ? step.result?.runId
+        : step.result?.id;
+    if (typeof id === 'string' && /^[a-f0-9]{32}$/.test(id)) return path + '/' + id;
+  }
+  return path;
+}
 export const screenName = (screen: Screen): string => M.open[screen];
 
 export interface FollowInput {
@@ -156,9 +337,16 @@ export function isEditable(el: Element | null): boolean {
 }
 
 /** 지금 보는 화면의 단계 */
-export type Where = 'start' | 'data' | 'train' | 'result';
+export type Where = 'start' | 'data' | 'train' | 'result' | 'operate';
 
 /** 예시 요청은 프로젝트 안에서만 보인다. 첫 화면의 시작 경로는 새 검사 카드 하나로 둔다. */
-export function startersFor(where: Where) {
-  return where === 'start' ? [] : M.starterSets[where];
+export function startersFor(
+  where: Where,
+  task: TaskKind | undefined,
+): readonly { text: string; photos: boolean }[] {
+  if (!task || where === 'start') return [];
+  if (where === 'operate') return task === 'enhancement' ? [] : R.operate;
+  if (task === 'reading' || task === 'enhancement') return R[task][where];
+  if (where === 'data' && task !== 'goodbad') return [...R[task], R.readiness];
+  return M.starterSets[where];
 }

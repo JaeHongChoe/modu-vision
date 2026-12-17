@@ -145,14 +145,48 @@ def prepare(recipe, model, device, rng, root):
         count_regions,
         donors,
         training_sample as synthetic_sample,
+        synthesis_unavailable,
         tile_roi,
     )
 
     policy = opts.get("synthesis")
     pool = donors(recipe, policy, rng) if policy else []
     counts = Counter(realDefectPhotos=0, syntheticDefects=0, pastedDefects=0)
+
+    def encode(images):
+        with torch.no_grad():
+            x = torch.from_numpy(normalize(np.stack(images))).to(device)
+            return model.encoder(x).permute(0, 2, 3, 1).reshape(-1, model.encoder.dim).cpu()
+
+    def add_cells(split, features, masks, batch_size, good):
+        y = cell_targets(masks, grid)
+        if (y == 1).any():
+            pools[split]["pos"].append(features[y == 1])
+        neg = features[y == 0]
+        if len(neg):
+            # A bounded reservoir per tile batch, re-ranked each epoch.
+            n = min(len(neg), 64 * batch_size)
+            sample = neg[torch.randperm(len(neg))[:n]]
+            pools[split]["neg"].append(sample)
+            if good:
+                pools[split]["good"].append(sample)
+
+    def generate(image, roi):
+        sampled = synthetic_sample(image, policy, rng, pool, roi)
+        if sampled is None:
+            return None
+        generated, exact, pasted = sampled
+        # Ignore changes too small to contribute even one positive training cell.
+        if not (cell_targets([exact], grid) == 1).any():
+            return None
+        counts["pastedDefects"] += pasted
+        counts["syntheticDefects"] += 1
+        return generated, exact
+
     records = []
     raw = []
+    attempted = False
+    fallback = None
     for path, target, split, *_ in recipe["rows"]:
         if split not in pools:
             continue
@@ -221,15 +255,16 @@ def prepare(recipe, model, device, rng, root):
                         < policy.get("size", [8, 48])[0]
                     ):
                         ratio = 0
+                    if ratio > 0 and not attempted and fallback is None:
+                        # One bounded copy, never a view retaining a full-size photo.
+                        fallback = image.copy(), roi
                     for _ in range(int(ratio) + int(rng.random() < ratio % 1)):
-                        sampled = synthetic_sample(image, policy, rng, pool, roi)
-                        if sampled is None:
-                            continue
-                        generated, exact, pasted = sampled
-                        counts["pastedDefects"] += pasted
-                        images.append(generated)
-                        masks.append(exact)
-                        counts["syntheticDefects"] += 1
+                        attempted = True
+                        fallback = None
+                        sampled = generate(image, roi)
+                        if sampled is not None:
+                            images.append(sampled[0])
+                            masks.append(sampled[1])
                 if (
                     split == "train"
                     and mask is not None
@@ -254,31 +289,21 @@ def prepare(recipe, model, device, rng, root):
                 ):
                     if len(raw) < 512:
                         raw.append((image.copy(), label.copy()))
-            with torch.no_grad():
-                x = torch.from_numpy(normalize(np.stack(images))).to(device)
-                f = (
-                    model.encoder(x)
-                    .permute(0, 2, 3, 1)
-                    .reshape(-1, model.encoder.dim)
-                    .cpu()
-                )
+            f = encode(images)
             if mask is None and defect:
                 bag[offset : offset + len(f)] = f.numpy()
                 offset += len(f)
             else:
-                y = cell_targets(masks, grid)
-                if (y == 1).any():
-                    pools[split]["pos"].append(f[y == 1])
-                neg = f[y == 0]
-                if len(neg):
-                    # A bounded reservoir per tile batch, re-ranked each epoch.
-                    n = min(len(neg), 64 * len(batch))
-                    sample = neg[torch.randperm(len(neg))[:n]]
-                    pools[split]["neg"].append(sample)
-                    if not defect:
-                        pools[split]["good"].append(sample)
+                add_cells(split, f, masks, len(batch), not defect)
         if bag is not None:
             pools[split]["bags"].append(torch.from_numpy(bag))
+    # Fractional draws may all miss on small datasets. Only use an eligible
+    # training tile, and never substitute a new one for a failed generation.
+    if not attempted and fallback is not None:
+        sampled = generate(*fallback)
+        if sampled is not None:
+            image, exact = sampled
+            add_cells("train", encode([image]), [exact], 1, True)
     (root / "patch-labels.json").write_text(
         json.dumps(records, ensure_ascii=False), encoding="utf-8"
     )
@@ -288,7 +313,7 @@ def prepare(recipe, model, device, rng, root):
                 torch.cat(pool[key]) if pool[key] else torch.empty(0, model.encoder.dim)
             )
     if policy and not counts["syntheticDefects"]:
-        raise ValueError("학습 양품과 관심 영역에서 생성된 결함이 없습니다.")
+        synthesis_unavailable("synthesis_empty")
     return pools, raw, dict(counts)
 
 
@@ -345,6 +370,7 @@ def fit(recipe, root):
         p, n = pair
         data = torch.cat((p, n))
         y = torch.cat((torch.ones(len(p)), torch.zeros(len(n)))).to(device)
+        losses = []
         for ids in torch.randperm(len(data)).split(128):
             loss = F.binary_cross_entropy_with_logits(
                 model.head(data[ids]).flatten(), y[ids]
@@ -352,6 +378,7 @@ def fit(recipe, root):
             optim.zero_grad()
             loss.backward()
             optim.step()
+            losses.append(float(loss.detach()))
         with torch.no_grad():
             val = examples(pools["val"], model.head, device, False)
             if val is not None:
@@ -374,6 +401,11 @@ def fit(recipe, root):
         print(
             "MODU_STEP " + json.dumps([epoch, opts["epochs"], value, epoch]), flush=True
         )
+        # The training curve: mean training loss and, with validation locations, the validation loss.
+        print("MODU_EPOCH " + json.dumps(dict(
+            epoch=epoch + 1, epochs=opts["epochs"],
+            trainLoss=sum(losses) / len(losses) if losses else None,
+            valLoss=value if val is not None else None, metrics={})), flush=True)
         if val is not None and wait >= opts.get("patience", 6):
             break
     model.head.load_state_dict(saved)

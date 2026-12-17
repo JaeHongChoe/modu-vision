@@ -10,6 +10,7 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
+    "allowUnreachableCode": false,
     "noEmit": true,
     "skipLibCheck": true,
     "isolatedModules": true,

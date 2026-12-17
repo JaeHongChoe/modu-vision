@@ -4,6 +4,13 @@ from backend.tests.test_api_v2 import server
 from backend.api.v2.inspection_evidence import inherit
 
 
+@pytest.fixture(autouse=True)
+def operating_model(monkeypatch):
+    """These runs stand in model ids without a training: treat each as the operating model, not a trial."""
+    from backend.api.v2 import inspection
+    monkeypatch.setattr(inspection, "is_trial", lambda *args: False)
+
+
 def facts(photo="whole", regions=("region",)):
     return dict(fingerprint=photo, regions=[dict(evidenceHash=key, decision=None, sourceRun=None) for key in regions],
                 sourceRun=None, needsReview=False, blockOnUndo=False)
@@ -16,6 +23,30 @@ def test_identical_photo_carries_with_original_source(decision):
     new = facts()
     assert inherit(new, (old, decision), "second") == decision
     assert new["sourceRun"] == "first" and not new["needsReview"]
+
+
+@pytest.mark.parametrize("source", ["run", "photo", "region"])
+def test_carried_pass_is_held_when_a_source_disappears_during_inspection(source):
+    old = facts()
+    old.update(sourceRun="deleted" if source == "photo" else "earlier")
+    old["regions"][0].update(decision="dismiss", sourceRun="deleted" if source == "region" else "earlier")
+    archives = {"deleted": {"deletedAt": "2026-01-01"}, "earlier": {"at": "2025-12-31"}}
+    new = facts()
+    assert inherit(new, (old, "OK"), "deleted" if source == "run" else "copy", archives=archives) is None
+    assert new["needsReview"] and new["blockOnUndo"]
+    assert new["sourceRun"] is None and new["regions"][0]["decision"] is None
+    same = facts()
+    assert inherit(same, (old, "OK"), "copy", archives={"deleted": {"at": "2025-12-31"}}) == "OK"
+    assert same["regions"][0]["decision"] == "dismiss"
+
+
+@pytest.mark.parametrize("prior_trial", [True, False])
+def test_trial_and_operating_decisions_cannot_carry_a_pass_across_designation(prior_trial):
+    old = dict(facts(), trial=prior_trial)
+    new = dict(facts(), trial=not prior_trial)
+    assert inherit(new, (old, "OK"), "prior") is None
+    assert inherit(new, (old, "NG"), "prior") is None
+    assert new["needsReview"]
 
 
 @pytest.mark.parametrize("decision,blocked", [("OK", False), ("NG", True)])
@@ -36,6 +67,58 @@ def test_changed_region(regions, decision, blocked):
     assert all(r["decision"] is None for r in new["regions"])
 
 
+def test_needs_review_names_the_earlier_human_verdict():
+    changed = facts("new")
+    inherit(changed, (facts(), "NG"), "first")
+    assert changed["previousDecision"] == dict(sourceRun="first", decision="NG")
+    # a later run with the same evidence still has no verdict of its own: it keeps naming the first one
+    again = facts("new")
+    assert inherit(again, (changed, None), "second") is None
+    assert again["needsReview"] and again["previousDecision"] == dict(sourceRun="first", decision="NG")
+    carried = facts()
+    carried.update(sourceRun="origin")
+    moved = facts("moved")
+    inherit(moved, (carried, "NG"), "copy")
+    assert moved["previousDecision"] == dict(sourceRun="origin", decision="NG")
+
+
+def test_region_confirmation_is_named_and_a_plain_pass_is_not():
+    old = facts()
+    old["regions"][0].update(decision="confirm", sourceRun="first")
+    new = facts("new", ("changed",))
+    inherit(new, (old, None), "second")
+    assert new["previousDecision"] == dict(sourceRun="first", decision=None)
+    passed = facts("new")
+    inherit(passed, (facts(), "OK"), "first")
+    assert not passed["needsReview"] and "previousDecision" not in passed
+
+
+def test_recheck_keeps_the_source_photo_through_copies_and_preserves_category_meaning():
+    old = dict(facts(), photoId=31, sorting=True)
+    old["regions"][0].update(decision="confirm")
+    copied = facts()
+    assert inherit(copied, (old, "NG"), "original") == "NG"
+    assert copied["sourceRun"] == "original" and copied["sourcePhotoId"] == 31
+    assert copied["regions"][0]["sourcePhotoId"] == 31
+    copied["photoId"] = 7
+    changed = facts("different", ())
+    assert inherit(changed, (copied, "NG"), "copy") is None
+    assert changed["needsReview"]
+    assert changed["previousDecision"] == dict(sourceRun="original", sourcePhotoId=31,
+                                                sourceSorting=True, decision="NG")
+    repeated = facts("different", ())
+    assert inherit(repeated, (changed, None), "recheck") is None
+    assert repeated["needsReview"] and repeated["previousDecision"] == changed["previousDecision"]
+    # A confirmed region may have been copied from a different inspection than the photo verdict.
+    region_only = facts("different", ())
+    assert inherit(region_only, (copied, None), "copy") is None
+    assert region_only["previousDecision"] == dict(sourceRun="original", sourcePhotoId=31, decision=None)
+    # Do not invent an original id from the intermediate copy when upgrading an old record.
+    legacy = dict(facts(), sourceRun="legacy", photoId=7)
+    assert inherit(changed, (legacy, "NG"), "copy") is None
+    assert changed["previousDecision"] == dict(sourceRun="legacy", decision="NG")
+
+
 def test_unchanged_dismissal_and_new_region():
     old = facts()
     old["regions"][0]["decision"] = "dismiss"
@@ -51,16 +134,35 @@ def test_no_fingerprint_never_carries():
     assert inherit(new, (old, "OK"), "first") is None
 
 
+def register_test_models(app, pid, *models):
+    # The operating rule requires a readable model record even for the whole photo.
+    from backend.api.v2 import store
+    from backend.tests.test_operating_model import _project
+
+    with store.transaction(_project(app, pid)) as state:
+        for model in models:
+            store.add_job(state, model, "training", last_state="done")
+
+
 def test_worker_carry_block_and_resolution(server, monkeypatch):
+    import csv
+    import io
     import time
     from backend.api.v2 import inspection
     from backend.tests.test_api_v2 import create, png
 
-    _, api = server
-    base = "/api/v2/projects/" + create(api, task="detection")
+    from backend.tests.test_operating_model import mark_designated
+
+    app, api = server
+    project = create(api, task="detection")
+    base = "/api/v2/projects/" + project
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(inspection, "Detector", lambda *args: object())
-    monkeypatch.setattr(inspection, "run_policy", lambda *args: {})
+    monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    monkeypatch.setattr(inspection, "run_policy", lambda *args: {
+        "reviewThreshold": .5,
+        "passCriterion": {"facts": {"defects": 30, "missed": 0}},
+    })
     monkeypatch.setattr(inspection.carry, "runtime_identity", lambda *args: "runtime")
     predicted = dict(verdict="REVIEW", boxes=[dict(x=0, y=0, w=2, h=3, confidence=.5)])
     monkeypatch.setattr(inspection.routes, "_predict", lambda *args, **kwargs: copy.deepcopy(predicted))
@@ -76,6 +178,8 @@ def test_worker_carry_block_and_resolution(server, monkeypatch):
             time.sleep(.05)
         pytest.fail(str(status))
 
+    register_test_models(app, project, "a", "b")
+    mark_designated(app.state.project_dir, project, "a")
     first, _, row = inspect("a")
     key = row["regionDecisions"][0]["evidenceHash"]
     api.put(first + "/photos/1/regions/0/decision", json=dict(evidenceHash=key, decision="confirm")).raise_for_status()
@@ -83,16 +187,34 @@ def test_worker_carry_block_and_resolution(server, monkeypatch):
     second, _, row = inspect("a")
     assert row["decision"] == "NG" and row["decisionSourceRun"] == first.split("/")[-1]
     assert row["regionDecisions"][0]["sourceRun"] == row["decisionSourceRun"]
+    assert row["decisionSourcePhotoId"] == row["regionDecisions"][0]["sourcePhotoId"] == 1
     api.post(second + "/photos/1/decision", json=dict(decision="OK")).raise_for_status()
     assert api.get(second + "/photos").json()["items"][0]["decisionSourceRun"] is None
+    assert api.get(second + "/photos").json()["items"][0]["decisionSourcePhotoId"] is None
     predicted.update(verdict="OK", boxes=[])
+    mark_designated(app.state.project_dir, project, "b")
     third, status, row = inspect("b")
     assert status["needsReviewCount"] == 1 and status["state"] == "needs_review"
     assert status["reviewCount"] == 1 and status["counts"] == {"REVIEW": 1}
     assert api.get(third + "/photos?verdict=REVIEW").json()["items"][0]["needsReview"]
     assert row["needsReview"] and row["decision"] is None and row["verdict"] == "OK"
+    assert row["previousDecision"] == dict(sourceRun=second.split("/")[-1], sourcePhotoId=1,
+                                            sourceSorting=False, decision="OK")
+    def export():
+        res = api.get(third + "/results.csv")
+        res.raise_for_status()
+        return next(csv.DictReader(io.StringIO(res.content.decode("utf-8-sig"))))
+
+    blocked = export()
+    assert blocked["자동 판정"] == "합격" and not blocked["수정 판정"]
+    assert blocked["현재 판정"] == "재검" and blocked["재검토 사유"] == row["reasonMessage"]
+    assert "근거가 달라" in blocked["재검토 사유"]
     api.post(third + "/photos/1/decision", json=dict(decision="OK")).raise_for_status()
+    reviewed = export()
+    assert reviewed["자동 판정"] == reviewed["수정 판정"] == reviewed["현재 판정"] == "합격"
+    assert not reviewed["재검토 사유"]
     assert api.get(third).json()["state"] == "completed"
+    assert api.get(third + "/photos").json()["items"][0]["previousDecision"] is None
 
 
 def test_pixels_model_runtime_and_policy_are_all_required():
@@ -177,6 +299,7 @@ def test_legacy_photo_rejection_blocks_without_carry(tmp_path):
     fresh = facts()
     assert inherit(fresh, (record[2], record[3]), record[1]) is None
     assert fresh["needsReview"]
+    assert fresh["previousDecision"] == {"sourceRun": "old", "decision": "NG"}
 
 
 def held_worker(server, monkeypatch, cfg):
@@ -192,14 +315,19 @@ def held_worker(server, monkeypatch, cfg):
     policies = {}
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(inspection, "Detector", lambda *args: object())
+    monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
     monkeypatch.setattr(inspection, "run_policy", lambda project, model, state: dict(
-        fieldConfig=policies.get(model, cfg), reviewThreshold=cfg["cutoff"], automaticPassSuspended=True))
+        fieldConfig=policies.get(model, cfg), reviewThreshold=cfg["cutoff"], automaticPassSuspended=True,
+        passCriterion={"facts": {"defects": 30, "missed": 0}}))
     monkeypatch.setattr(inspection.carry, "runtime_identity", lambda *args: "runtime")
-    monkeypatch.setattr(model_manifests, "model_state", lambda *args: {"photos": {"t": {"sha256": "training"}}})
+    monkeypatch.setattr(model_manifests, "model_state", lambda *args: {"photos": {"t": {"sha256": "a"*64}}})
     # The model would pass every photo; the hold sends each one to a person.
     monkeypatch.setattr(inspection.routes, "_predict", lambda *args, **kwargs: dict(verdict="OK", boxes=[]))
 
     def inspect(model, photos):
+        from backend.tests.test_operating_model import mark_designated, _project
+        if inspection.store.metadata(_project(app, project_id))[0].get("activeModelId") != model:
+            mark_designated(app.state.project_dir, project_id, model)
         files = [("files", (name, data)) for name, data in photos]
         submission = api.post(base + "/models/" + model + "/inspections/upload", files=files)
         submission.raise_for_status()
@@ -236,7 +364,7 @@ def test_held_model_carries_identical_decision_without_new_evidence(server, monk
     photos = [("x.png", png(10)), ("y.png", png(200))]
     first, status, rows = inspect("held", photos)
     assert status["automaticPassHeld"] and status["heldGoodReviewCount"] == 2
-    assert all(r["verdict"] == "REVIEW" and r["reason"] == "field_confirmation" for r in rows.values())
+    assert all(r["verdict"] == "REVIEW" and r["reason"] == "pass_candidate_held" for r in rows.values())
     for name, decision in (("x.png", "NG"), ("y.png", "OK")):
         api.post(first + f"/photos/{rows[name]['id']}/decision", json=dict(decision=decision)).raise_for_status()
     decided = {r["name"]: r for r in api.get(first + "/photos").json()["items"]}
@@ -302,6 +430,10 @@ def test_audit_sample_is_reviewed_again_and_recorded_separately(server, monkeypa
     monkeypatch.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", 100)
     cfg = config("open", n=59)
     api, inspect, ledger_rows, directory, _ = held_worker(server, monkeypatch, cfg)
+    from backend.api.v2 import decision_records
+    from backend.tests.test_field_evidence import seed_catches
+    with decision_records.connection(directory) as db:
+        seed_catches(db, cfg, 97)
     photos = [("x.png", png(10))]
     first, _, rows = inspect("open", photos)
     assert rows["x.png"]["fieldAssignment"]["stream"] == "audit"
@@ -335,3 +467,85 @@ def test_carried_rows_never_count_in_field_summary():
                  overrideHistory=[dict(at="2", decision="NG")])
     assert evidence.summarize([original, carried, later]) == evidence.summarize([original, later])
     assert evidence.summarize([original, carried, later])["caught"] == 2
+
+def test_running_inspection_uses_new_target_on_next_photo(server, monkeypatch):
+    from backend.api.v2 import decision_records, field_evidence, inspection
+    from backend.tests.test_api_v2 import png
+    from backend.tests.test_operating_model import mark_designated
+    from backend.tests.test_field_evidence import config, seed_catches
+    cfg = config("frozen")
+    api, inspect, _, directory, _ = held_worker(server, monkeypatch, cfg)
+    with decision_records.connection(directory) as db:
+        seed_catches(db, cfg, 97)
+    # A deterministic unsampled draw. The real project keeps its configured minimum.
+    monkeypatch.setattr(field_evidence.secrets, "token_hex",
+                        lambda n: ("ab" if n == 32 else "cd") * n)
+    base = "/api/v2/projects/" + directory.parent.name.rsplit("-", 1)[-1]
+    register_test_models(server[0], base.rsplit("/", 1)[1], "frozen")
+    mark_designated(server[0].state.project_dir, base.rsplit("/", 1)[1], "frozen")
+
+    def predict(request, project, model_id, data, name, **kwargs):
+        if name == "second.png":
+            changed = api.patch(base, json={"missRateTarget": .01})
+            changed.raise_for_status()
+        elif name == "third.png":
+            api.patch(base, json={"missRateTarget": .10}).raise_for_status()
+        return dict(verdict="OK", boxes=[])
+    monkeypatch.setattr(inspection.routes, "_predict", predict)
+    run, _, rows = inspect("frozen", [("first.png", png(10)), ("second.png", png(200)), ("third.png", png(80))])
+    assert rows["first.png"]["verdict"] == "OK"
+    assert rows["first.png"]["fieldAssignment"]["config"]["target"] == .05
+    assert rows["second.png"]["verdict"] == "REVIEW"
+    assert rows["second.png"]["fieldAssignment"]["config"]["target"] == .01
+    # Even the less strict target must not clear a hold on an already admitted photo.
+    assert rows["third.png"]["fieldAssignment"]["config"]["target"] == .10
+    for name in ("second.png", "third.png"):
+        row = rows[name]
+        assert row["verdict"] == "REVIEW" and row["reason"] == "pass_rule_changed"
+        assignment = row["fieldAssignment"]
+        assert assignment["excluded"] and assignment["suspended"] and not assignment["automaticPass"]
+        assert assignment["passAuthority"] == "held"
+    old_id = run.rsplit("/", 1)[1] + "-" + str(rows["first.png"]["id"])
+    assert api.get(base).json()["passesBeforeTightening"] == [old_id]
+
+
+def test_review_can_confirm_or_overturn_an_automatic_detection_reject(server, monkeypatch):
+    from backend.api.v2 import inspection
+    from backend.tests.test_api_v2 import png
+    from backend.tests.test_field_evidence import config
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from datetime import datetime
+
+    api, inspect, ledger_rows, _, _ = held_worker(server, monkeypatch, config("model"))
+    monkeypatch.setattr(inspection.routes, "_predict", lambda *args, **kwargs: dict(verdict="NG", boxes=[]))
+    monkeypatch.setattr(inspection, "run_policy", lambda *args: None)
+    run, status, rows = inspect("model", [("a.png", png(dot=1)), ("b.png", png(dot=2))])
+    for name, verdict in (("a.png", "OK"), ("b.png", "NG")):
+        row = rows[name]
+        assert row["verdict"] == "NG" and row["decision"] is None
+        path = run + f"/photos/{row['id']}/decision"
+        decision = dict(decision=verdict, revision=row["decisionRevision"], policyRevision=status["policyRevision"])
+        assert api.post(path, json=decision).json()["code"] == "already_decided"
+        before = api.get(run).json()
+        barrier = Barrier(2)
+        def overturn():
+            barrier.wait(timeout=10)
+            return api.post(path, json=dict(decision, override=True))
+
+        with ThreadPoolExecutor(2) as executor:
+            replies = [executor.submit(overturn) for _ in range(2)]
+            confirmed, conflict = sorted((reply.result() for reply in replies), key=lambda r: r.status_code)
+        assert conflict.status_code == 409 and conflict.json()["code"] == "revision_conflict"
+        confirmed.raise_for_status()
+        after = api.get(run).json()
+        assert after["decisionVersion"] == before["decisionVersion"] + 1
+        if verdict == "NG":
+            assert after["counts"] == before["counts"]
+        assert confirmed.json()["decision"] == verdict
+        assert confirmed.json()["verdict"] == "NG"
+        record = ledger_rows()[run.rsplit("/", 1)[1] + "-" + str(row["id"])]
+        assert record["modelVerdict"] == "NG" and record["humanVerdict"] == verdict
+        event, = record["overrideHistory"]
+        assert event["actor"] and datetime.fromisoformat(event["at"]).tzinfo
+        assert event["decision"] == verdict

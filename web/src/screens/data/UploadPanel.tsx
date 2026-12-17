@@ -4,16 +4,19 @@ import { ProgressBar } from '../../components/ProgressBar';
 import { RichText } from '../../components/RichText';
 import { formatBytes } from '../../domain/format';
 import { upload as M } from '../../messages';
+import { photoWork as W } from '../../messages.photowork';
 import type { Uploader } from './useUpload';
-
-const SHOWN_FAILED = 5;
+import { FileRows } from './FileRows';
 
 /** 올리는 중의 진행(파일 수·크기·지금 파일)과 취소, 끝난 뒤의 요약(취소·실패·건너뜀). */
 export function UploadPanel({
   uploader,
   allowance = true,
+  labelFilesHint,
 }: {
   uploader: Uploader;
+  /** 건너뛴 파일에 박스 파일(JSON·XML·TXT)이 있을 때 건너뜀 목록 위에 보일 안내 (불량 위치 검출) */
+  labelFilesHint?: string;
   /** false: 남은 허용량 줄은 화면의 사진 추가 칸이 직접 보인다 (머리에 줄을 하나 더 쌓지 않는다) */
   allowance?: boolean;
 }) {
@@ -59,7 +62,14 @@ export function UploadPanel({
   const { result } = state;
   const failed = result.failed ?? [];
   const skipped = result.skippedLines ?? [];
-  if (!result.cancelled && failed.length === 0 && skipped.length === 0) return quota;
+  // 폴더 이름을 이름표로 쓰지 않은 경우만 알린다 (이름표와 같은 이름이면 늘 하던 대로다)
+  const lone = result.loneFolder?.asLabel === false ? result.loneFolder : undefined;
+  if (!result.cancelled && failed.length === 0 && skipped.length === 0 && !lone) return quota;
+  const close = (
+    <Button size="sm" onClick={uploader.dismiss}>
+      {M.dismiss}
+    </Button>
+  );
   return (
     <div
       className={failed.length ? 'upload warn' : 'upload warn info'}
@@ -70,44 +80,59 @@ export function UploadPanel({
           <b>{M.cancelledTitle}</b> {M.cancelledBody(result.added)}
         </p>
       )}
+      {lone && result.added > 0 && (
+        <p className="upload-lone">{W.import.loneFolder(lone.name, result.added)}</p>
+      )}
       {failed.length > 0 && (
         <>
+          {/* 결과 한 줄 바로 아래에 다시 보내기. 파일마다의 이유는 접어 두고 펼쳐서 본다. */}
+          {result.interrupted && <p>{M.interrupted}</p>}
           <p>
-            <b>{M.failedTitle(failed.length)}</b> {M.failedBody(result.added)}
+            <b>{M.partialSummary(result.added, failed.length)}</b>
           </p>
-          <ul className="upload-list">
-            {failed.slice(0, SHOWN_FAILED).map((f) => (
-              <li key={f.name}>
-                <span className="mono">{f.name}</span> — {f.reason}
-              </li>
+          <div className="acts">
+            <Button size="sm" variant="primary" onClick={uploader.retryFailed}>
+              {result.retryOriginal ? M.checkAndRetry : M.retryFailed(failed.length)}
+            </Button>
+            {close}
+          </div>
+          {result.interrupted &&
+            (result.receivedPaths?.length ? (
+              <details>
+                <summary>{M.receivedFiles}</summary>
+                <FileRows className="upload-list" files={result.receivedPaths} />
+              </details>
+            ) : (
+              <p>{M.noReceivedFiles}</p>
             ))}
-            {failed.length > SHOWN_FAILED && <li>{M.more(failed.length - SHOWN_FAILED)}</li>}
-          </ul>
+          <details>
+            <summary>{result.interrupted ? M.resendFiles : M.failedList}</summary>
+            <FileRows
+              className="upload-list"
+              files={failed}
+              render={(f) => (
+                <>
+                  <span className="mono">{f.name}</span> — {f.reason}
+                </>
+              )}
+            />
+          </details>
         </>
+      )}
+      {labelFilesHint && skipped.some((line) => /\.(json|xml|txt)`/i.test(line)) && (
+        <p>{labelFilesHint}</p>
       )}
       {skipped.length > 0 && (
         <details open={skipped.length <= 20}>
           <summary>{M.skippedTitle(skipped.length)}</summary>
-          <ul className="upload-list">
-            {skipped.slice(0, 50).map((line) => (
-              <li key={line}>
-                <RichText text={line} />
-              </li>
-            ))}
-            {skipped.length > 50 && <li>{M.more(skipped.length - 50)}</li>}
-          </ul>
+          <FileRows
+            className="upload-list"
+            files={skipped}
+            render={(line) => <RichText text={line} />}
+          />
         </details>
       )}
-      <div className="acts">
-        {failed.length > 0 && (
-          <Button size="sm" variant="primary" onClick={uploader.retryFailed}>
-            {M.retryFailed(failed.length)}
-          </Button>
-        )}
-        <Button size="sm" onClick={uploader.dismiss}>
-          {M.dismiss}
-        </Button>
-      </div>
+      {!failed.length && <div className="acts">{close}</div>}
     </div>
   );
 }

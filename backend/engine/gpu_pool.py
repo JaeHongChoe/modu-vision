@@ -28,6 +28,9 @@ def inventory(leases):
         for gpu, pid in apps:
             if gpu != uuid:
                 continue
+            if pid.strip() == str(os.getpid()):
+                # The server's own inspection sessions on a shared inspection GPU (MODU_PATCH_ORT_SHARED).
+                continue
             try:
                 env = Path("/proc", str(int(pid)), "environ").read_bytes().split(b"\x00")
                 owned = any(b"MODU_TRAINING_JOB=" + job.encode() in env for job in held)
@@ -68,7 +71,8 @@ def claim(pool, job, resources):
                 continue
             if resources.get("pinned") is not None and logical != resources["pinned"]:
                 continue
-            if os.getenv("MODU_PATCH_ORT_DEVICE") == f"cuda:{logical}" or gpu["externalProcess"] or gpu["heldBy"]:
+            if (os.getenv("MODU_PATCH_ORT_DEVICE") == f"cuda:{logical}" and os.getenv("MODU_PATCH_ORT_SHARED") != "1") \
+                    or gpu["externalProcess"] or gpu["heldBy"]:
                 continue
             if gpu["freeMiB"] * 1024**2 < resources["estimatedBytes"]:
                 reason = "insufficient_gpu_memory"

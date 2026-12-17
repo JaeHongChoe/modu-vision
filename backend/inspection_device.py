@@ -1,0 +1,198 @@
+"""Choose the inspection device of an installed server with a real probe: the GPU when it works, else the CPU.
+
+The installer (``deploy/install``) and every service start (``deploy/run``) run ``probe``. It opens a small
+convolution graph on the CUDA execution provider of ONNX Runtime, runs it, and compares the output with the CPU
+provider. Only when the GPU session really ran on CUDA and matched does the server judge photos on the GPU
+(``MODU_PATCH_ORT_DEVICE=cuda:N``). Anything else keeps the CPU and states the reason on screen and in the
+service log. The result is kept in ``<data>/state/inspection-device.json`` so the administrator screens can show
+which device judges photos and why.
+
+The GPU is shared with training (``MODU_PATCH_ORT_SHARED=1``): inspection sessions are capped at 2 GiB each and
+the training scheduler still admits jobs on that GPU by its free memory. With several GPUs the probe prefers the
+last visible one, because the training scheduler fills GPUs from the first.
+"""
+
+import argparse
+import json
+import locale
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+import subprocess
+import sys
+
+STATE = "inspection-device.json"
+TOLERANCE = 1e-3
+
+MESSAGES = {
+    "gpu": "검사 판정은 GPU {index}({name})에서 실행합니다. 서버 프로세스의 CUDA 번호는 {logical}입니다.",
+    "disabled": "설치 설정(MV_INSPECTION_DEVICE=cpu)에 따라 검사 판정은 CPU에서 실행합니다.",
+    "configured": "서비스 설정(MODU_PATCH_ORT_DEVICE={device})에 따라 실행합니다.",
+    "no_gpu": "이 서버에서 사용할 수 있는 NVIDIA GPU를 찾지 못해 검사 판정은 CPU에서 실행합니다.",
+    "hidden": "서비스 설정의 CUDA_VISIBLE_DEVICES가 비어 있어 GPU가 보이지 않으므로 검사 판정은 CPU에서 실행합니다.",
+    "runtime_missing": "GPU용 ONNX Runtime이 설치되지 않아 검사 판정은 CPU에서 실행합니다. "
+                       "GPU 서버에서 deploy/install-runtime gpu로 설치합니다.",
+    "provider_failed": "GPU용 ONNX Runtime이 CUDA를 열지 못해 검사 판정은 CPU에서 실행합니다. 까닭: {detail}",
+    "mismatch": "GPU 계산 결과가 CPU와 달라 검사 판정은 CPU에서 실행합니다.",
+}
+FIX = {
+    "no_gpu": "GPU를 쓰려면 nvidia-smi가 서비스 계정에서 오류 없이 실행되는지 확인하십시오.",
+    "hidden": "서비스 환경 파일의 CUDA_VISIBLE_DEVICES에 허용한 GPU의 UUID를 적고 서비스를 다시 시작하십시오.",
+    "runtime_missing": "설치 폴더에서 deploy/install-runtime gpu를 실행한 뒤 deploy/teamctl restart로 서비스를 다시 시작하십시오.",
+    "provider_failed": "NVIDIA 드라이버가 CUDA 12를 지원하는지 nvidia-smi로 확인한 뒤 설치 폴더에서 deploy/install-runtime gpu를 다시 실행하십시오.",
+    "mismatch": "드라이버를 갱신한 뒤 서비스를 다시 시작하십시오. 같은 문제가 남으면 공급사에 문의하십시오.",
+}
+
+
+def _visible_gpus():
+    """Return (inventory index, name) pairs in the same logical order as the process GPU list."""
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid,name", "--format=csv,noheader"],
+                             capture_output=True, text=True, timeout=15, check=True,
+                             encoding=locale.getpreferredencoding(False), errors="replace").stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    rows = [[part.strip() for part in line.split(",", 2)] for line in out.splitlines() if line.strip()]
+    if visible is None:
+        return [(index, name) for index, _, name in rows]
+    devices = []
+    for selector in (s.strip() for s in visible.split(",") if s.strip()):
+        match = next(((index, name) for index, uuid, name in rows if selector in (index, uuid)), None)
+        if match:
+            devices.append(match)
+    return devices
+
+
+def _graph():
+    import numpy as np
+    from onnx import TensorProto, helper
+
+    rng = np.random.default_rng(7)
+    weight = helper.make_tensor("w", TensorProto.FLOAT, [8, 3, 3, 3], rng.random(216, dtype=np.float32).tolist())
+    graph = helper.make_graph(
+        [helper.make_node("Conv", ["x", "w"], ["c"], pads=[1, 1, 1, 1]), helper.make_node("Relu", ["c"], ["r"]),
+         helper.make_node("ReduceMean", ["r"], ["y"], axes=[2, 3], keepdims=0)],
+        "inspection-device-probe",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 3, 64, 64])],
+        [helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 8])], [weight])
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
+    model.ir_version = 8
+    return model.SerializeToString(), rng.random((1, 3, 64, 64), dtype=np.float32)
+
+
+def preload():
+    """Load the CUDA 12 / cuDNN 9 libraries installed with onnxruntime-gpu; without this ONNX Runtime quietly
+    falls back to the CPU."""
+    import onnxruntime as ort
+
+    if "CUDAExecutionProvider" in ort.get_available_providers() and hasattr(ort, "preload_dlls"):
+        try:
+            ort.preload_dlls(cuda=True, cudnn=True, msvc=False)
+        except Exception:  # Missing libraries surface again, with their name, when the session opens.
+            pass
+
+
+def probe(environ=None):
+    """Return the inspection device decision: dict(device, reason, message, fix, gpuName, onnxruntime)."""
+    environ = os.environ if environ is None else environ
+    result = dict(device="cpu", reason=None, gpuIndex=None, gpuName=None, detail=None)
+    try:
+        import onnxruntime as ort
+        result["onnxruntime"] = ort.__version__
+    except ImportError as exc:
+        return _finish(result, "provider_failed", str(exc))
+    configured = environ.get("MODU_PATCH_ORT_DEVICE")
+    if environ.get("MV_INSPECTION_DEVICE") == "cpu" or configured == "cpu":
+        return _finish(result, "disabled")
+    gpus = _visible_gpus()
+    if gpus is None:
+        return _finish(result, "no_gpu")
+    if not gpus:
+        return _finish(result, "hidden" if environ.get("CUDA_VISIBLE_DEVICES") is not None else "no_gpu")
+    if "CUDAExecutionProvider" not in ort.get_available_providers():
+        return _finish(result, "runtime_missing")
+    index = len(gpus) - 1
+    if configured:
+        kind, _, number = configured.partition(":")
+        if kind != "cuda" or not number.isdecimal() or int(number) >= len(gpus):
+            return _finish(result, "provider_failed", f"MODU_PATCH_ORT_DEVICE={configured}")
+        index = int(number)
+    preload()
+    graph, sample = _graph()
+    try:
+        session = ort.InferenceSession(graph, providers=[
+            ("CUDAExecutionProvider", {"device_id": index, "gpu_mem_limit": 512 * 1024**2}), "CPUExecutionProvider"])
+        if session.get_providers()[0] != "CUDAExecutionProvider":
+            return _finish(result, "provider_failed", "CUDA 실행 제공자를 열지 못했습니다(라이브러리 또는 드라이버).")
+        gpu_out = session.run(None, {"x": sample})[0]
+        cpu_out = ort.InferenceSession(graph, providers=["CPUExecutionProvider"]).run(None, {"x": sample})[0]
+    except Exception as exc:  # ONNX Runtime raises several unrelated types for provider failures.
+        return _finish(result, "provider_failed", str(exc).splitlines()[0][:200])
+    if float(abs(gpu_out - cpu_out).max()) > TOLERANCE:
+        return _finish(result, "mismatch")
+    physical, name = gpus[index]
+    # Keep the runtime binding and stored gpuIndex logical. The administrator uses the inventory number.
+    result.update(device=f"cuda:{index}", gpuIndex=index, gpuName=name)
+    return _finish(result, "configured" if configured else "gpu", physical=physical)
+
+
+def _finish(result, reason, detail=None, *, physical=None):
+    result.update(reason=reason, detail=detail, checkedAt=datetime.now(timezone.utc).isoformat())
+    template = MESSAGES[reason]
+    if reason == "configured":
+        template += " " + MESSAGES["gpu"]
+    result["message"] = template.format(device=result["device"], index=physical, logical=result["gpuIndex"],
+                                        name=result["gpuName"], detail=detail or "")
+    result["fix"] = FIX.get(reason)
+    return result
+
+
+def state_path(data):
+    return Path(data) / "state" / STATE
+
+
+def read(data=None):
+    data = data or os.environ.get("MV_DATA")
+    if not data:
+        return None
+    try:
+        value = json.loads(state_path(data).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) and value.get("device") else None
+
+
+def write(data, result):
+    path = state_path(data)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    scratch = path.with_suffix(".tmp")
+    scratch.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.chmod(scratch, 0o600)
+    os.replace(scratch, path)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("command", choices=["probe", "show"])
+    parser.add_argument("--data", required=True, help="the team data folder (MV_DATA)")
+    parser.add_argument("--print-device", action="store_true",
+                        help="print only the chosen device (cpu or cuda:N) on standard output, the message on stderr")
+    args = parser.parse_args(argv)
+    result = read(args.data) if args.command == "show" else probe()
+    if result is None:
+        print("검사 장치 기록이 없습니다. 서비스를 시작하면 기록됩니다.", file=sys.stderr)
+        return 1
+    if args.command == "probe":
+        write(args.data, result)
+    lines = [result["message"]] + ([result["fix"]] if result.get("fix") else [])
+    if args.print_device:
+        print("\n".join(lines), file=sys.stderr)
+        print(result["device"])
+    else:
+        print("\n".join(lines))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

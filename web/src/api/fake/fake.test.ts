@@ -30,6 +30,19 @@ describe('parseFakeOptions', () => {
 });
 
 describe('가짜 어댑터', () => {
+  it('최근 양품·불량 예시에는 학습 당시의 정상 이름표가 있고 종류 분류에는 없다', async () => {
+    const api = createFakeApi();
+    const project = await api.getProject('recent-screw');
+    expect(project.normalLabel).toBe('양품');
+    const ds = await api.getDataset(project.id);
+    expect(ds.kind).toBe('classification');
+    if (ds.kind !== 'classification') return;
+    expect(ds.labels.find((l) => l.name === project.normalLabel)?.photoIds).toHaveLength(40);
+    expect((await api.getProject('recent-parts')).normalLabel).toBeNull();
+    await api.setNormalLabel(project.id, null);
+    expect((await api.getProject(project.id)).normalLabel).toBeNull();
+  });
+
   it('샘플 프로젝트는 서버의 샘플과 같다: 양품 12 · 불량 12, 모두 이름표가 있고 경고할 것이 없다', async () => {
     const api = createFakeApi();
     const p = await api.createSampleProject();
@@ -62,6 +75,22 @@ describe('가짜 어댑터', () => {
     expect(((await open.getInspection('recent-screw', run2.id)).counts.OK ?? 0) > 0).toBe(true);
   });
 
+  it('현장 근거 보류 중: 불합격은 불합격으로 두고 표본만 재검이며, 재검마다 구체적인 이유가 있다', async () => {
+    const api = createFakeApi({ speedUp: 100, record: ['field-evidence'] });
+    const run = await api.startInspection('recent-screw', { kind: 'folder', folder: '2라인 입고' });
+    await new Promise((r) => setTimeout(r, 400));
+    const rows = (await api.listInspectionRows('recent-screw', run.id)).items;
+    const rejected = rows.filter((r) => r.fieldAssignment?.stream === 'rejected');
+    expect(rejected.length).toBeGreaterThan(0);
+    for (const r of rejected)
+      expect([r.verdict, r.reason ?? null]).toEqual(
+        r.fieldAssignment?.sampled ? ['REVIEW', 'reject_sample'] : ['NG', r.reason ?? null],
+      );
+    expect(rows.filter((r) => r.verdict === 'OK')).toHaveLength(0);
+    for (const r of rows.filter((x) => x.verdict === 'REVIEW' && !x.processingError))
+      expect(r.reason).not.toBe('field_confirmation');
+  });
+
   it('이상 영역 예시: 결과와 근거의 숫자가 같고, 양품만 장면은 불량 검증 없음이다', async () => {
     const api = createFakeApi();
     const r = await api.getResults('sample-anomaly');
@@ -88,6 +117,9 @@ describe('가짜 어댑터', () => {
       '너트',
       '와셔',
     ]);
+    expect(filled.kind === 'classification' && filled.labels.map((l) => l.photoIds.length)).toEqual(
+      [22, 20, 5],
+    );
   });
 
   it('import-error 상태에서는 가져오기가 ApiError로 실패한다', async () => {

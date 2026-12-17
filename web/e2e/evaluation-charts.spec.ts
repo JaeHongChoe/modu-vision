@@ -1,0 +1,235 @@
+import { expect, test, type Page } from '@playwright/test';
+import { join } from 'node:path';
+
+// 결과 확인의 평가 그래프: 점수 분포, 판정 기준 미리 보기(놓친 불량·과검출·재검 연동), 누르는 혼동 행렬.
+// 가짜 양품/불량: 검증 40장(불량 7), 저장된 기준 0.60에서 확신도 66%인 불량 1장을 놓친다.
+// 가짜 위치 검출: 검증 30장(불량 12), 0.60에서 박스 확신도 33%인 불량 1장을 놓친다.
+// MV_CAPTURE_DIR가 있으면 검토용 화면을 그 폴더에 남긴다 (저장소 밖).
+
+const card = (page: Page) => page.getByTestId('threshold-preview');
+const tile = (page: Page, key: string) => card(page).locator(`[data-tile="${key}"]`);
+const capture = async (page: Page, name: string) => {
+  const dir = process.env.MV_CAPTURE_DIR;
+  if (!dir) return;
+  await card(page).screenshot({ path: join(dir, `${name}.png`) });
+};
+
+for (const width of [1366, 1920]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`양품/불량: 기준값을 옮기면 세 숫자가 함께 바뀌고 엄격한 쪽만 저장한다 (${width}, ${theme})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.emulateMedia({ colorScheme: theme });
+      await page.goto('/p/recent-screw/result?fake=fast');
+      await expect(card(page)).toBeVisible();
+      await expect(
+        card(page).getByRole('heading', { name: '판정 기준과 점수 분포' }),
+      ).toBeVisible();
+      await expect(card(page)).toContainText('검증 사진 40장(양품 33장, 불량 7장)');
+      await expect(card(page)).toContainText('분류 모델은 양품으로 판정한 사진의 확신도');
+      // 저장된 기준 0.60: 놓친 불량 1장이 빨간 칸과 비용 문장, 사진 목록으로 보인다
+      await expect(tile(page, 'missed')).toContainText('1장');
+      await expect(tile(page, 'missed')).toHaveClass(/is-missed/);
+      const cost = card(page).getByRole('alert');
+      await expect(cost).toContainText('불량 1장이 합격 처리됩니다');
+      await expect(cost).toContainText(
+        '검증 불량 7장 중 1장(14.3%)이 사람의 확인 없이 합격 처리됩니다',
+      );
+      await expect(
+        cost.getByRole('list', { name: '합격 처리되는 불량 사진' }).getByRole('listitem'),
+      ).toHaveCount(1);
+      await expect(card(page)).toContainText('지금은 자동 합격이 보류되어 있어');
+      await expect(card(page)).toContainText(/검증 사진 40장 중 이 기준에서 재검 [0-9]+장/);
+      await expect(card(page).locator('[data-cell="defect-pass"]')).toContainText('놓친 불량');
+      // 그림: 놓친 불량 막대가 한 칸, 저장된 기준과 고른 기준이 같으면 점선이 없다
+      await expect(card(page).locator('g[data-missed="1"]')).toHaveCount(1);
+      await expect(card(page).locator('.sh-frame .sh-line-saved')).toHaveCount(0);
+      const save = card(page).getByRole('button', { name: '기준값 저장…' });
+      await expect(save).toBeDisabled();
+      if (width === 1366) await capture(page, `goodbad-${theme}-${width}-saved`);
+
+      // 놓친 불량 0 경계로: 놓친 불량 0, 재검이 늘고, 저장할 수 있다
+      await card(page)
+        .getByRole('button', { name: /놓친 불량 0 경계/ })
+        .click();
+      await expect(card(page).getByTestId('tp-value')).toHaveText('0.67 (67%)');
+      await expect(tile(page, 'missed')).toContainText('0장');
+      await expect(tile(page, 'missed')).toContainText('저장된 기준보다 −1장');
+      await expect(card(page).getByRole('alert')).toHaveCount(0);
+      await expect(card(page)).toContainText(
+        '이 기준에서는 검증 불량을 모두 재검이나 불합격으로 보냅니다.',
+      );
+      await expect(tile(page, 'review')).toContainText('저장된 기준보다 +');
+      await expect(card(page).locator('.sh-frame .sh-line-saved')).toHaveCount(2);
+      await expect(save).toBeEnabled();
+      await capture(page, `goodbad-${theme}-${width}-zero`);
+
+      // 느슨한 쪽은 저장하지 않는다
+      const range = card(page).getByRole('slider', { name: '기준값' });
+      await range.focus();
+      for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowLeft');
+      await expect(card(page).getByTestId('tp-value')).toHaveText('0.47 (47%)');
+      await expect(save).toBeDisabled();
+      await expect(card(page).getByTestId('tp-block')).toContainText(
+        '저장된 기준보다 합격이 쉬워지는 값은 이 화면에서 저장할 수 없습니다.',
+      );
+      // 0.47에서는 재검이 줄고 과검출이 늘지만, 놓친 불량(확신도 66%로 정상 판정)은 그대로다
+      await expect(tile(page, 'review')).toContainText('저장된 기준보다 −3장');
+      await expect(tile(page, 'rejected')).toContainText('저장된 기준보다 +1장');
+      await expect(tile(page, 'missed')).toContainText('1장');
+      if (theme === 'light' && width === 1920)
+        await capture(page, `goodbad-${theme}-${width}-looser`);
+
+      // 다시 엄격하게 올려 저장한다: 확인 창이 바뀌는 숫자를 말한다
+      await card(page)
+        .getByRole('button', { name: /놓친 불량 0 경계/ })
+        .click();
+      await save.click();
+      const dialog = page.getByRole('alertdialog');
+      await expect(dialog).toContainText('기준값을 0.60에서 0.67로 바꿉니다.');
+      await expect(dialog).toContainText('놓친 불량 1장 → 0장');
+      await expect(dialog).toContainText('자동 합격이 보류되고');
+      await dialog.getByRole('button', { name: '저장', exact: true }).click();
+      await expect(page.getByText('판정 기준을 저장했습니다.')).toBeVisible();
+      await expect(card(page)).toContainText('저장된 기준 0.67');
+      await expect(tile(page, 'missed')).toContainText('저장된 기준과 같음');
+      await expect(save).toBeDisabled();
+    });
+  }
+}
+
+test('100%에 저장한 기준 표시가 그림 오른쪽 밖으로 나가지 않는다', async ({ page }) => {
+  await page.goto('/p/recent-screw/result?fake=fast');
+  const range = card(page).getByRole('slider', { name: '기준값' });
+  await range.press('End');
+  await expect(card(page).getByTestId('tp-value')).toHaveText('1.00 (100%)');
+  await card(page).getByRole('button', { name: '기준값 저장…' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('판정 기준을 저장했습니다.')).toBeVisible();
+  await range.press('ArrowLeft');
+  const label = card(page).locator('.sh-saved-label');
+  await expect(label).toBeVisible();
+  const bounds = await label.evaluate(
+    (el) =>
+      [el.getBoundingClientRect().right, el.closest('svg')!.getBoundingClientRect().right] as const,
+  );
+  expect(bounds[0]).toBeLessThanOrEqual(bounds[1]);
+  await range.press('Home');
+  const handle = (await card(page).locator('.sh-handle').boundingBox())!;
+  const lane = (await card(page).locator('.sh-lane-label').first().boundingBox())!;
+  expect(lane.y + lane.height).toBeLessThanOrEqual(handle.y);
+  const saved = (await label.boundingBox())!;
+  expect(lane.y + lane.height).toBeLessThanOrEqual(saved.y);
+  expect(saved.y + saved.height).toBeLessThanOrEqual(handle.y);
+});
+
+test('그림은 키보드로 칸을 옮겨 사진을 열고, 표와 혼동 행렬의 칸도 사진을 연다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/result?fake=fast');
+  const chart = card(page).getByRole('group', { name: /점수 분포/ });
+  await chart.focus();
+  await expect(card(page).locator('.sh-tip')).toBeVisible();
+  await page.keyboard.press('End');
+  await expect(card(page).locator('.sh-tip')).toContainText('양품으로 판정한 사진');
+  await page.keyboard.press('Enter');
+  const box = page.getByRole('dialog');
+  await expect(box).toBeVisible();
+  await expect(box).toContainText('실제 양품');
+  await page.keyboard.press('Escape');
+  await expect(box).toBeHidden();
+  await expect(chart).toBeFocused();
+
+  // 마우스: 놓친 불량이 있는 칸에 올리면 설명에 놓친 불량이 보인다
+  await card(page).locator('g[data-missed="1"] .sh-hit').hover();
+  await expect(card(page).locator('.sh-tip')).toContainText('놓친 불량 1장');
+
+  await card(page).locator('[data-cell="defect-pass"] button').click();
+  await expect(box).toContainText('기준값 0.60 미리 보기 · 자동 합격 보류 중');
+  await expect(box).toContainText('불량 → 합격');
+  await expect(box).toContainText('모델 판정 양품');
+  await expect(box).toContainText('확신도 66%');
+  await page.keyboard.press('Escape');
+  await expect(card(page).locator('[data-cell="defect-pass"] button')).toBeFocused();
+
+  // 결과 머리의 혼동 행렬: 칸을 누르면 그 칸의 사진이 열린다
+  const matrix = page.locator('table.cm');
+  await expect(matrix).toContainText('칸을 누르면 그 사진이 열립니다.');
+  await matrix.getByRole('button', { name: '정답 불량, 모델 판정 양품 1장 사진 보기' }).click();
+  await expect(box).toContainText('정답 불량 → 모델 판정 양품');
+  await page.keyboard.press('Escape');
+  await expect(
+    matrix.getByRole('button', { name: '정답 불량, 모델 판정 양품 1장 사진 보기' }),
+  ).toBeFocused();
+  const correct = matrix.getByRole('button', { name: '정답 양품, 모델 판정 양품 32장 사진 보기' });
+  await correct.click();
+  await expect(box).toBeVisible();
+  await page.keyboard.press('End');
+  await expect(box.locator('.lb-pos')).toHaveText('32 / 32');
+  await page.keyboard.press('Escape');
+  await expect(correct).toBeFocused();
+});
+
+test('학습 때 합격 기준을 정하지 못한 모델은 미리 보기만 하고 저장 단추가 없다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/result?fake=fast&record=training-cutoff');
+  await expect(card(page)).toBeVisible();
+  await expect(card(page).getByTestId('tp-block')).toContainText(
+    '학습할 때 합격 기준을 정하지 못해 합격 후보를 모두 재검으로 보냅니다',
+  );
+  await expect(card(page).getByRole('button', { name: '기준값 저장…' })).toHaveCount(0);
+  await card(page)
+    .getByRole('button', { name: /놓친 불량 0 경계/ })
+    .click();
+  await expect(tile(page, 'missed')).toContainText('0장');
+});
+
+test('위치 검출: 박스 없음 칸이 있고 기준값을 내리는 쪽이 엄격하다', async ({ page }) => {
+  for (const theme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.setViewportSize({ width: 1366, height: 1000 });
+    await page.goto('/p/recent-bracket/result?fake=fast');
+    await expect(card(page)).toBeVisible();
+    await expect(card(page)).toContainText('검출 모델은 박스의 확신도가 기준값 이상이면 불합격');
+    await expect(card(page)).toContainText('재검 수는 현장 확인 표본을 뽑기 전의 수치입니다.');
+    await expect(card(page).locator('[data-lane="all"]')).toHaveCount(1);
+    await expect(card(page).locator('g[data-bin="none"]')).toHaveCount(1);
+    await expect(tile(page, 'missed')).toContainText('1장');
+    const photoScore = card(page).locator('.tp-cost-photos button > span:last-child');
+    await expect(photoScore).toHaveText('최고 박스 확신도 33%');
+    await expect(photoScore).toBeVisible();
+    expect(await photoScore.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    await expect(card(page).locator('.tp-cost-photos img')).toHaveCSS('object-fit', 'contain');
+    await capture(page, `detection-${theme}-1366-saved`);
+    await card(page)
+      .getByRole('button', { name: /놓친 불량 0 경계/ })
+      .click();
+    await expect(card(page).getByTestId('tp-value')).toHaveText('0.53 (53%)');
+    await expect(tile(page, 'missed')).toContainText('0장');
+    await expect(card(page).getByRole('button', { name: '기준값 저장…' })).toBeEnabled();
+    await capture(page, `detection-${theme}-1366-zero`);
+    const range = card(page).getByRole('slider', { name: '기준값' });
+    await range.focus();
+    await page.keyboard.press('End');
+    await expect(card(page).getByTestId('tp-block')).toContainText('합격이 쉬워지는 값');
+  }
+});
+
+test('종류 분류: 정상 이름표가 없으면 기준 미리 보기 대신 이유를 말하고, 혼동 행렬 칸은 열린다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-parts/result?fake=fast');
+  await expect(card(page)).toContainText('합격과 불합격은 판정하지 않습니다.');
+  await expect(page.locator('.usebar')).not.toContainText('합격 후보도 사람이 확인');
+  await expect(card(page)).toContainText(
+    '양품에 해당하는 이름표를 지정하지 않아 합격·불합격 기준이 없습니다.',
+  );
+  await expect(card(page).getByRole('slider')).toHaveCount(0);
+  await page
+    .locator('table.cm')
+    .getByRole('button', { name: /정답 와셔, 모델 판정 너트 2장/ })
+    .click();
+  await expect(page.getByRole('dialog')).toContainText('정답 와셔 → 모델 판정 너트');
+});

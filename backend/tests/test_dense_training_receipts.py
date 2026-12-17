@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from backend.engine import training_recipes
@@ -15,10 +17,17 @@ def test_default_pretrained_weight_status(task, tmp_path, monkeypatch):
     monkeypatch.setattr(training_recipes, "_file_hash", lambda path: digest)
     training_recipes._status_hash.cache_clear()
     try:
+        assert training_recipes.dense_pretrained_status(task) == dict(used=False, reason="file_missing")
+        (tmp_path / f"{digest}.approval.json").write_text(
+            json.dumps({"sha256": digest, "licenceNote": "합성 시험 파일 사용 조건 확인"}), encoding="utf-8"
+        )
         used = training_recipes.dense_pretrained_status(task)
         assert used == dict(used=True, reason=None)
         monkeypatch.setenv("MODU_GETITUNE_PRETRAINED", "0")
-        assert training_recipes.dense_pretrained_status(task) == dict(used=False, reason="disabled")
+        assert training_recipes.dense_pretrained_status(task) == dict(used=False, reason="server_disabled")
+        # The training screen gives the same reason before training.
+        assert training_recipes.initialization(task)["initializationReason"] == "server_disabled"
+        assert training_recipes.initialization(task, {"pretrained": False})["initializationReason"] == "disabled"
         assert training_recipes.recorded_pretrained_status({"pretrainedWeights": used}) == used
     finally:
         training_recipes._status_hash.cache_clear()

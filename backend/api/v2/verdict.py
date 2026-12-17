@@ -10,16 +10,30 @@ from typing import Iterable, Mapping, Optional
 
 DEFAULT_REVIEW_THRESHOLD = 0.6
 
+# Neither the absence of a trained cutoff nor changing the class it referred to
+# can be cured by opening a new stream of prospective evidence.
+NO_VALID_CUTOFF = frozenset(("no_training_pass_cutoff", "normal_label_changed"))
 
-def normal_classes(classes: Iterable[str], recorded: Iterable[str], model_roles: Optional[Mapping[str, str]]) -> set:
+
+def project_normal_classes(classes: Iterable[str], state: dict, model_roles: Optional[Mapping[str, str]] = None) -> set:
+    """An explicit role is authoritative, including when a model lacks that class."""
+    from . import store
+    return normal_classes(classes, store.normal_names(state), model_roles, fallback_unmatched=False)
+
+
+def normal_classes(classes: Iterable[str], recorded: Optional[Iterable[str]], model_roles: Optional[Mapping[str, str]],
+                   *, fallback_unmatched=True) -> set:
     """The model classes that mean normal: the project's recorded normal label first (compared without case);
-    only when it names none of the model's classes, the model's recorded roles or the built-in name list."""
+    the legacy fallback to model roles or built-in names is disabled for unmatched project labels."""
+    if recorded is None:
+        # A category named 'OK' is still a category if the user selected no good class.
+        return set()
     from backend.engine.class_semantics import ROLE_NORMAL, class_role
     classes = [str(name) for name in classes]
     wanted = {name.casefold() for name in recorded if name}
     if wanted:
         matched = {name for name in classes if name.casefold() in wanted}
-        if matched:
+        if matched or not fallback_unmatched:
             return matched
     return {name for name in classes if class_role(name, model_roles) == ROLE_NORMAL}
 
@@ -35,6 +49,25 @@ def verdict(prediction: Optional[str], confidence: Optional[float], normal: set,
     if confidence is None or not prediction or not 0 <= confidence <= 1 or confidence < review_threshold:
         return "REVIEW"
     return "OK" if prediction in normal else "NG"
+
+
+def routed(decision: Optional[str], pass_held, *, reject_held=False) -> Optional[str]:
+    """Day-one routing of the model's own verdict, shared by the model report and every inspection.
+
+    While automatic pass is held only a pass goes to a person: a confident reject stays a reject and an uncertain
+    photo stays in review. Nothing here turns a held pass into a pass. Inspection additionally sends a random share
+    of the rejects to a person (field_evidence.route); that sample keeps ``sampleOf='NG'``. A separate rejection
+    stop sends all remaining reject candidates to a person, regardless of the automatic pass rule."""
+    if decision == "NG" and reject_held:
+        return "REVIEW"
+    return "REVIEW" if decision == "OK" and pass_held else decision
+
+
+def detection_threshold(meta, override=None):
+    """Preserve all detections at the original default and recover lower calibrated scores."""
+    if override is not None:
+        return float(override)
+    return min(DEFAULT_REVIEW_THRESHOLD, meta.get("confidence", DEFAULT_REVIEW_THRESHOLD))
 
 
 def detection_verdict(boxes, threshold):
@@ -114,7 +147,7 @@ def detection_pass_evidence(scores, threshold):
                 allowAutomaticPass=supported)
 
 
-def detection_validation_policy(rows, override, *, suspend=None):
+def detection_validation_policy(rows, override, *, suspend=None, default=DEFAULT_REVIEW_THRESHOLD):
     """Reconstruct serving verdicts, including overflow and the empty-result guard."""
     def summarize(threshold):
         floor = min(threshold, max(.3, threshold - .2))
@@ -138,7 +171,6 @@ def detection_validation_policy(rows, override, *, suspend=None):
                       reviewGood=review_good, reviewDefect=review_defect)
         return evidence, counts
 
-    default = DEFAULT_REVIEW_THRESHOLD
     effective = default if override is None else override
     evidence, counts = summarize(effective)
     selected = counts if effective == default else summarize(default)[1]

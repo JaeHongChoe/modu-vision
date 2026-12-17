@@ -5,7 +5,7 @@ import { chooseTask } from './home';
 // slow-save: 저장이 300 ms 걸려 저장 중에 들어온 입력을 버리지 않는지 볼 수 있다.
 
 const stage = (page: Page) => page.getByRole('group', { name: /마우스로 드래그/ });
-const position = (page: Page) => page.locator('.det-main .navrow .muted');
+const position = (page: Page) => page.locator('.det-main .navrow .nav-pos');
 
 async function bracket(page: Page, flags = 'fast,slow-save') {
   await page.goto(`/p/recent-bracket/data?fake=${flags}`);
@@ -91,12 +91,23 @@ test('[ ]로 사진을 넘기고(박스를 고른 채로도), 1–9로 종류를
   // 박스 표시 켜고 끄기
   await page.keyboard.press('o');
   await expect(box).toBeHidden();
+  await expect(page.getByRole('button', { name: /박스 추가/ }).first()).toBeDisabled();
+  await expect(page.locator('.boxlist button').first()).toBeDisabled();
+  const countBefore = await stage(page).locator('button.box').count();
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Shift+N');
+  await expect(position(page)).toHaveText('15 / 24');
+  await expect(stage(page).locator('button.box')).toHaveCount(countBefore);
   await page.keyboard.press('o');
   await expect(box).toBeVisible();
-  // 16번 사진: 불량 없음으로 확인하고 다음 사진
+  // 16번 사진: 원본이 보인 뒤 불량 없음으로 확인하고 다음 사진
   await page.keyboard.press(']');
+  await expect(position(page)).toHaveText('16 / 24');
+  await expect(page.getByRole('button', { name: '불량 없음', exact: true })).toBeEnabled();
   await page.keyboard.press('Shift+N');
-  await expect(page.getByText('불량 없음으로 표시했습니다.')).toBeVisible();
+  await expect(
+    page.getByText('16번 사진을 불량 없음으로 표시했습니다.', { exact: true }),
+  ).toBeVisible();
   await expect(position(page)).toHaveText('17 / 24');
   await expect(page.locator('.strip').getByRole('button', { name: /, 확인됨$/ })).toHaveCount(16);
 });
@@ -155,7 +166,7 @@ test('사진 5,000장: 첫 미확인 사진에서 바로 열리고, 띠는 보�
   const started = Date.now();
   await bracket(page, 'fast,many');
   expect(Date.now() - started).toBeLessThan(10_000);
-  await expect(position(page)).toHaveText('4001 / 5000');
+  await expect(position(page)).toHaveText('4,001 / 5,000');
   await expect(page.locator('.strip [aria-pressed="true"]')).toHaveAccessibleName(/IMG_04001/);
   expect(await page.locator('.strip-slot').count()).toBeLessThan(80);
   // 나머지 쪽은 배경에서 받는다
@@ -168,16 +179,45 @@ test('사진 5,000장: 첫 미확인 사진에서 바로 열리고, 띠는 보�
 
   await page.getByRole('textbox', { name: '번호로 가기' }).fill('120');
   await page.getByRole('textbox', { name: '번호로 가기' }).press('Enter');
-  await expect(position(page)).toHaveText('120 / 5000');
+  await expect(position(page)).toHaveText('120 / 5,000');
   await expect(page.locator('.strip [aria-pressed="true"]')).toHaveAccessibleName(/IMG_00120/);
   // 띠 안에서 보이는 자리로 옮겨 와 있다
   const strip = (await page.locator('.strip').boundingBox())!;
   const pressed = (await page.locator('.strip [aria-pressed="true"]').boundingBox())!;
   expect(pressed.y).toBeGreaterThanOrEqual(strip.y);
   expect(pressed.y + pressed.height).toBeLessThanOrEqual(strip.y + strip.height);
+  const jump = page.getByRole('textbox', { name: '번호로 가기' });
+  await expect(jump).toHaveAttribute('placeholder', '1–5,000');
+  const fits = await jump.evaluate((el: HTMLInputElement) => {
+    const style = getComputedStyle(el);
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    ctx.font = style.font;
+    return (
+      ctx.measureText(el.placeholder).width <=
+      el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    );
+  });
+  expect(fits).toBe(true);
+  const go = page.getByRole('button', { name: '사진 열기' });
+  expect((await go.boundingBox())!.y).toBe((await jump.boundingBox())!.y);
+  await jump.fill('1.2');
+  await jump.press('Enter');
+  await expect(jump).toHaveValue('1.2');
+  await expect(jump).toHaveAttribute('aria-invalid', 'true');
+  await expect(position(page)).toHaveText('120 / 5,000');
+  await jump.fill('1,020');
+  await jump.press('Enter');
+  await expect(position(page)).toHaveText('1,020 / 5,000');
+  await expect(page.locator('.strip [aria-pressed="true"]')).toHaveAccessibleName(/IMG_01020/);
   await page.getByRole('textbox', { name: '번호로 가기' }).fill('9999');
   await page.getByRole('textbox', { name: '번호로 가기' }).press('Enter');
-  await expect(page.getByText('1부터 5000 사이의 번호를 입력하십시오.')).toBeVisible();
+  await expect(page.getByText('1부터 5,000 사이의 번호를 입력하십시오.')).toBeVisible();
+  await page.getByRole('button', { name: '미확인만', exact: true }).click();
+  await expect(position(page)).toHaveText('4,001 / 5,000');
+  await expect(page.locator('.strip [aria-pressed="true"]')).toHaveAccessibleName(/IMG_04001/);
+  await expect(page.getByText('미확인 사진 1,000장')).toBeVisible();
+  await expect(page.locator('.strip [aria-label$=", 확인됨"]')).toHaveCount(0);
+  expect(await page.locator('.strip-slot').count()).toBeLessThan(80);
 });
 
 test('820 폭: 종류 선택만 사진 위에 붙어 있고 나머지 편집 막대는 사진 아래에 있다', async ({
@@ -202,7 +242,7 @@ test('빈 검출 프로젝트: 끌어다 놓기 옆의 한 단추로 박스가 �
   await page.goto('/?fake=fast');
   await chooseTask(page, '불량 위치 검출');
   await page.getByLabel('프로젝트 이름').fill('편집기 시험');
-  await page.locator('#main').getByRole('button', { name: '시작', exact: true }).click();
+  await page.locator('#main').getByRole('button', { name: '프로젝트 만들기', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
   await expect(page.getByText('COCO')).toHaveCount(0);
   await page.getByRole('button', { name: '박스가 있는 폴더 가져오기' }).click();
@@ -216,13 +256,13 @@ test('마스크 편집기도 같은 키: [ ] 사진, 쉼표·마침표 브러시
   page,
 }) => {
   await page.goto('/?fake=fast');
-  await chooseTask(page, '결함 영역 분할');
+  await chooseTask(page, '불량 영역 분할');
   await page.getByLabel('프로젝트 이름').fill('편집기 시험');
-  await page.locator('#main').getByRole('button', { name: '시작', exact: true }).click();
+  await page.locator('#main').getByRole('button', { name: '프로젝트 만들기', exact: true }).click();
   await page.getByRole('button', { name: '폴더 선택' }).click();
   const mask = page.getByRole('application', { name: /마스크 편집 영역/ });
   await expect(mask).toHaveAttribute('aria-busy', 'false', { timeout: 15_000 });
-  const pos = page.locator('.det-main .navrow .muted');
+  const pos = page.locator('.det-main .navrow .nav-pos');
   const first = await pos.innerText();
   await mask.focus();
   await page.keyboard.press(']');
@@ -241,4 +281,98 @@ test('마스크 편집기도 같은 키: [ ] 사진, 쉼표·마침표 브러시
   await page.locator('h1').click();
   await page.keyboard.press(']');
   await expect(pos).not.toHaveText(first);
+  // 단축키 목록의 도구·브러시 크기·표시 키도 밖에서 같은 일을 한다
+  const tool = (name: string) => page.getByRole('radiogroup', { name: '도구' }).getByLabel(name);
+  await expect(tool('브러시')).toBeChecked();
+  for (const [key, name] of [
+    ['e', '지우개'],
+    ['p', '다각형'],
+    ['r', '사각형'],
+    ['h', '화면 이동'],
+    ['b', '브러시'],
+  ] as const) {
+    await page.locator('h1').click();
+    await page.keyboard.press(key);
+    await expect(tool(name)).toBeChecked();
+  }
+  const small = Number(await size.inputValue());
+  await page.keyboard.press('.');
+  await expect.poll(async () => Number(await size.inputValue())).toBeGreaterThan(small);
+  const shown = page.getByLabel('마스크 표시');
+  await expect(shown).toBeChecked();
+  await page.keyboard.press('o');
+  await expect(shown).not.toBeChecked();
+  await expect(mask).toHaveAttribute('aria-busy', 'false');
+  await expect(page.locator('.zs-notice')).toContainText('마스크와 초안을 숨겼습니다');
+  const now = await pos.innerText();
+  await mask.click({ position: { x: 80, y: 80 } });
+  await page.keyboard.press('Shift+N');
+  await expect(pos).toHaveText(now);
+  await expect(page.getByRole('button', { name: '불량 없음으로 저장' })).toBeDisabled();
+  await page.keyboard.press('o');
+  await expect(page.getByText('저장 전 1획')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '저장', exact: true })).toBeDisabled();
+  await expect(shown).toBeChecked();
+  await mask.click({ position: { x: 80, y: 80 } });
+  await expect(page.getByRole('button', { name: '저장', exact: true })).toBeEnabled();
+  await page.keyboard.press('o');
+  await expect(page.locator('.footbar')).toContainText('마스크 표시를 켜고 변경 사항을 확인');
+  await page.keyboard.press(']');
+  await expect(pos).toHaveText(now);
+  await page.keyboard.press('o');
+  await page.keyboard.press('Control+z');
+  await expect(page.getByRole('button', { name: '저장', exact: true })).toBeDisabled();
+  // 글자를 쓰는 동안 편집기가 계속 보이는 칸에서 단축키가 작동하지 않는지 확인한다.
+  const jump = page.getByRole('textbox', { name: '번호로 가기' });
+  await jump.press('e');
+  await expect(tool('브러시')).toBeChecked();
+  await jump.press('p');
+  await expect(jump).toHaveValue('ep');
+  await expect(tool('브러시')).toBeChecked();
+  // 검색어가 바뀌면 이전 사진을 편집할 수 없다. 결과가 없으면 검색을 지워야 편집기가 돌아온다.
+  await page.getByRole('button', { name: '사진 찾기' }).click();
+  const search = page
+    .locator('#organize-bar input[type="search"], #organize-bar input[type="text"]')
+    .first();
+  await search.fill('e');
+  await search.press('p');
+  await expect(search).toHaveValue('ep');
+  await expect(page.getByText(/조건에 맞는 사진이 없습니다/)).toBeVisible();
+  await expect(mask).toHaveCount(0);
+  await search.clear();
+  await expect(mask).toHaveAttribute('aria-busy', 'false');
+  await expect(tool('브러시')).toBeChecked();
+});
+
+test('마스크 편집기: 획을 놓자마자 ]를 눌러도 그 획을 저장하고 다음 사진으로 간다', async ({
+  page,
+}) => {
+  await page.goto('/?fake=fast');
+  await chooseTask(page, '불량 영역 분할');
+  await page.getByLabel('프로젝트 이름').fill('빠른 넘김 시험');
+  await page.locator('#main').getByRole('button', { name: '프로젝트 만들기', exact: true }).click();
+  await page.getByRole('button', { name: '폴더 선택' }).click();
+  const mask = page.getByRole('application', { name: /마스크 편집 영역/ });
+  await expect(mask).toHaveAttribute('aria-busy', 'false', { timeout: 15_000 });
+  // 편집기는 첫 미확인 사진에서 열린다. 저장하면 확인한 사진이 하나 는다.
+  const reviewed = async () =>
+    Number((await page.locator('#main').innerText()).match(/확인한 사진 (\d+) \//)?.[1]);
+  const before = await reviewed();
+  const pos = page.locator('.det-main .navrow .nav-pos');
+  const first = await pos.innerText();
+  await page.locator('h1').click();
+  await page.keyboard.press('1');
+  // 사진 보기 도구 막대가 사진 위에 있어 사진 가운데를 화면 안으로 가져온다
+  await page.locator('.mask-stage').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  const box = (await page.locator('.mask-stage').boundingBox())!;
+  const x = box.x + box.width * 0.4;
+  const y = box.y + box.height * 0.4;
+  // 마우스를 놓는 것과 ]를 거의 동시에 한다 (다시 그리기 전)
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y + 10, { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.press(']');
+  await expect(pos).not.toHaveText(first);
+  await expect.poll(reviewed).toBe(before + 1);
 });

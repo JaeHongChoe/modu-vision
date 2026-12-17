@@ -125,7 +125,7 @@ const STATES: State[] = [
   },
   ...(['none', 'same-photos', 'labels'] as const).map((scene): State => ({
     name: `models-compare-${scene === 'none' ? 'same-data' : scene}`,
-    path: `/p/recent-screw/train/advanced/models?fake=fast&record=${scene}`,
+    path: `/p/recent-screw/operate/model?fake=fast&record=${scene}`,
     ready: h1('고급 학습'),
     prep: async (p) => {
       const boxes = p.getByRole('checkbox', { name: /비교에 넣기/ });
@@ -137,12 +137,12 @@ const STATES: State[] = [
   })),
   {
     name: 'models-legacy',
-    path: '/p/recent-screw/train/advanced/models?fake=fast&record=legacy',
+    path: '/p/recent-screw/operate/model?fake=fast&record=legacy',
     ready: h1('고급 학습'),
   },
   {
     name: 'models-record-open',
-    path: '/p/recent-screw/train/advanced/models?fake=fast&record=partial',
+    path: '/p/recent-screw/operate/model?fake=fast&record=partial',
     ready: h1('고급 학습'),
     prep: async (p) => {
       await p.getByRole('button', { name: '기록된 설정 보기' }).first().click();
@@ -151,7 +151,7 @@ const STATES: State[] = [
   },
   {
     name: 'compare-waiting',
-    path: '/p/recent-screw/train/advanced/models?fake=fast&record=slow-eval',
+    path: '/p/recent-screw/operate/model?fake=fast&record=slow-eval',
     ready: h1('고급 학습'),
     prep: async (p) => {
       const boxes = p.getByRole('checkbox', { name: /비교에 넣기/ });
@@ -225,7 +225,7 @@ const STATES: State[] = [
     path: '/p/recent-bracket/train/advanced/settings?fake=fast',
     ready: h1('고급 학습'),
     prep: async (p) => {
-      const f = fold(p, '작은 결함용 타일 학습');
+      const f = fold(p, '작은 불량용 타일 학습');
       await f.locator('summary').click();
       await f.getByLabel('사진을 타일로 나눠 학습').check();
     },
@@ -235,7 +235,7 @@ const STATES: State[] = [
     path: '/p/recent-bracket/train/advanced/settings?fake=fast',
     ready: h1('고급 학습'),
     prep: async (p) => {
-      const f = fold(p, '작은 결함용 타일 학습');
+      const f = fold(p, '작은 불량용 타일 학습');
       await f.locator('summary').click();
       await f.getByLabel('사진을 타일로 나눠 학습').check();
       await f.getByLabel('겹침 폭(원본 픽셀)').fill('2000');

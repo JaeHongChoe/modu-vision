@@ -1,0 +1,750 @@
+[
+  {
+    "id": "pcb-ind",
+    "files": [
+      {
+        "name": "PCB-IND_v4.zip",
+        "url": "https://zenodo.org/api/records/19723114/files/PCB-IND_v4.zip/content",
+        "size": 101336845,
+        "md5": "1325f8dffeb73bef4db34fbd22b31ec5",
+        "extract": true
+      }
+    ],
+    "licence_statement": "The publisher record metadata lists the dataset under CC BY 4.0.",
+    "licence_url": "https://zenodo.org/records/19723114"
+  },
+  {
+    "id": "dagm",
+    "licence_statement": "Zenodo record 12750201 metadata for the deposited dataset lists CC BY 4.0.",
+    "licence_url": "https://zenodo.org/records/12750201",
+    "files": [
+      {
+        "name": "Class1.zip",
+        "url": "https://zenodo.org/api/records/12750201/files/Class1.zip/content",
+        "md5": "9ed7f0480aea9bd0a83b429a17e3e750",
+        "size": 267943772
+      },
+      {
+        "name": "Class10.zip",
+        "url": "https://zenodo.org/api/records/12750201/files/Class10.zip/content",
+        "md5": "2743ebc79cb91551b51599a67f0e7528",
+        "size": 410358784
+      },
+      {
+        "name": "Class2.zip",
+        "url": "https://zenodo.org/api/records/12750201/files/Class2.zip/content",
+        "md5": "024f1f6c6d11d72ee12f19dcc98aa3d8",
+        "size": 228042837
+      },
+      {
+        "name": "Class3.zip",
+        "url": "https://zenodo.org/api/records/12750201/files/Class3.zip/content",
+        "md5": "57a337e93e38c71e01d15770e252f46d",
+        "size": 202923699
+      },
+      {
+        "name": "Class4.zip",
+        "url": "https://zenodo.org/api/records/12750201/files/Class4.zip/content",
+        "md5": "d6852ae3667db59e6a4d586d98633540",
+        "size": 196885903
+      },
+      {
+        "name": "Class5.zip",
+        "url": "https://zenodo.org/api/records/12750201/files/Class5.zip/content",
+        "md5": "463a932d87a5c0e02ee10cdb3265c318",
+        "size": 215005526
+      },
+      {
+        "name": "Class6.zip",
+        "url": "https://zenodo.org/api/records/12750201/files/Class6.zip/content",
+        "md5": "40ba70f232fe1cb891a46c1b77dc4940",
+        "size": 260830045
+      },
+      {
+        "name": "Class7.zip",
+        "url": "https://zenodo.org/api/records/12750201/files/Class7.zip/content",
+        "md5": "67571381c8aa5f82d5180e6e8838f735",
+        "size": 380424293
+      },
+      {
+        "name": "Class8.zip",
+        "url": "https://zenodo.org/api/records/12750201/files/Class8.zip/content",
+        "md5": "d02a892a8b6180893c8ea018848606cb",
+        "size": 392568394
+      },
+      {
+        "name": "Class9.zip",
+        "url": "https://zenodo.org/api/records/12750201/files/Class9.zip/content",
+        "md5": "083d8da49d46614202a332f9e9dd1bca",
+        "size": 392362320
+      },
+      {
+        "name": "examples_small.jpg",
+        "size": 465737,
+        "md5": "acb79662c2c0e2d73724b9685543e2ee",
+        "extract": false,
+        "url": "https://zenodo.org/api/records/12750201/files/examples_small.jpg/content"
+      }
+    ]
+  },
+  {
+    "id": "wood-sawn",
+    "files": [
+      {
+        "name": "Bouding_Boxes.zip",
+        "url": "https://zenodo.org/api/records/4694695/files/Bouding_Boxes.zip/content",
+        "size": 5002318,
+        "md5": "9b9e9745bc220188faeb4065e4bcd101",
+        "extract": true
+      },
+      {
+        "name": "Semantic Map Specification.txt",
+        "url": "https://zenodo.org/api/records/4694695/files/Semantic%20Map%20Specification.txt/content",
+        "size": 430,
+        "md5": "045123a74ed25224737ec165328c5bb6",
+        "extract": false
+      },
+      {
+        "name": "Semantic Maps.zip",
+        "url": "https://zenodo.org/api/records/4694695/files/Semantic%20Maps.zip/content",
+        "size": 207099270,
+        "md5": "b06ab6c11b82eb906f64e8bc032cbc66",
+        "extract": true
+      },
+      {
+        "name": "Images1.zip",
+        "url": "https://zenodo.org/api/records/4694695/files/Images1.zip/content",
+        "size": 15282458754,
+        "md5": "cba808d221d78c46e79958efd4785bca",
+        "extract": true
+      },
+      {
+        "name": "Images2.zip",
+        "url": "https://zenodo.org/api/records/4694695/files/Images2.zip/content",
+        "size": 15347429322,
+        "md5": "9ebc7082feda068b76fd13b1aed02f78",
+        "extract": true
+      },
+      {
+        "name": "Images3.zip",
+        "url": "https://zenodo.org/api/records/4694695/files/Images3.zip/content",
+        "size": 15433571840,
+        "md5": "bce3a8c0663bb775604d1ddac7c506fe",
+        "extract": true
+      },
+      {
+        "name": "Images4.zip",
+        "url": "https://zenodo.org/api/records/4694695/files/Images4.zip/content",
+        "size": 15453213259,
+        "md5": "1ecdb611056cb4188ef1faf0ed54c709",
+        "extract": true
+      },
+      {
+        "name": "Images5.zip",
+        "url": "https://zenodo.org/api/records/4694695/files/Images5.zip/content",
+        "size": 15458835917,
+        "md5": "6e08a505419213c0040dabeaf698d374",
+        "extract": true
+      },
+      {
+        "name": "Images6.zip",
+        "url": "https://zenodo.org/api/records/4694695/files/Images6.zip/content",
+        "size": 15476360976,
+        "md5": "df3a4570ab92f836a159f129d64f7cf8",
+        "extract": true
+      },
+      {
+        "name": "Images7.zip",
+        "url": "https://zenodo.org/api/records/4694695/files/Images7.zip/content",
+        "size": 15434361993,
+        "md5": "32c6fb6ac13e63a63abb808c7a2b9ce4",
+        "extract": true
+      },
+      {
+        "name": "Images8.zip",
+        "url": "https://zenodo.org/api/records/4694695/files/Images8.zip/content",
+        "size": 15434281845,
+        "md5": "00014c0dce7ea27cb09ad699f8860b51",
+        "extract": true
+      },
+      {
+        "name": "Images9.zip",
+        "url": "https://zenodo.org/api/records/4694695/files/Images9.zip/content",
+        "size": 15417967377,
+        "md5": "301f98fbb9a2443910fa26d58b6d94cc",
+        "extract": true
+      },
+      {
+        "name": "Images10.zip",
+        "url": "https://zenodo.org/api/records/4694695/files/Images10.zip/content",
+        "size": 17604902889,
+        "md5": "b736512bc229ecf9538926cff70cd4d2",
+        "extract": true
+      }
+    ],
+    "licence_statement": "The publisher record metadata lists the dataset under CC BY 4.0.",
+    "licence_url": "https://zenodo.org/records/4694695"
+  },
+  {
+    "id": "ad3-viaduct",
+    "files": [
+      {
+        "name": "00 shredded corn rough.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/3f449a27-5ced-4817-931a-0df2faee4b3e/retrieve",
+        "size": 1962764619,
+        "md5": "142431c82b80ce8add461655e1db8ce9"
+      },
+      {
+        "name": "01 shredded corn medium.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/3ee2451a-fccb-4e90-973a-2e0f70bb0046/retrieve",
+        "size": 2729995924,
+        "md5": "57188af0647b6c60545be890233c14fe"
+      },
+      {
+        "name": "02 shredded corn fine.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/0d133942-fec4-4590-bd77-8aefb3211f40/retrieve",
+        "size": 2268467165,
+        "md5": "d32ebb1a357edfeaf000a1aef1c91d04"
+      },
+      {
+        "name": "03 3-pole socket housing.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/2c60c5c7-178a-4b26-996e-747991377a4f/retrieve",
+        "size": 310223550,
+        "md5": "5704089a50731adf7da8c048042bc413"
+      },
+      {
+        "name": "04 battery tray.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/8cdf8ab4-e980-4e9d-a18c-064c70cb895e/retrieve",
+        "size": 328979523,
+        "md5": "91c8135f6d616146773be9669378fab5"
+      },
+      {
+        "name": "05 cable end sleeve.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/e421c5d7-46b5-48fd-aad6-f9cfd2b6d979/retrieve",
+        "size": 63460110,
+        "md5": "7da84dd91467454ba893169c3aa86edd"
+      },
+      {
+        "name": "06 coaxial t-adapter.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/056f1f44-f7b7-4eac-abdc-d0e3495e770c/retrieve",
+        "size": 215435337,
+        "md5": "9b0db33782a3aa895eb9ebcafe5f8c4c"
+      },
+      {
+        "name": "07 d-sub connector.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/fafe3d8f-bf27-4d1e-b63a-eba801dcbbdf/retrieve",
+        "size": 128141015,
+        "md5": "2c73a04fbcbf386d0d483d7ec821042a"
+      },
+      {
+        "name": "08 ethernet connector.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/017fc75a-f604-4dd4-98bf-8a620a0be326/retrieve",
+        "size": 52485350,
+        "md5": "3014e15240899d3e36ecdfc7283f3a04"
+      },
+      {
+        "name": "09 joystick.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/2297b88c-9be3-4a2d-9dd3-2058c87b2af3/retrieve",
+        "size": 124080832,
+        "md5": "9df89265e38d45576ab70ae6e5bc91fa"
+      },
+      {
+        "name": "10 PCB.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/4d884b7c-ed59-4d05-b2bd-9a9e8b81a99b/retrieve",
+        "size": 891738618,
+        "md5": "d20ce60217cbaf18cf2a9e6816690a97"
+      },
+      {
+        "name": "11 ring cable lug.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/c5750f90-9afc-4aeb-b7a8-ad95794e4d5b/retrieve",
+        "size": 54733986,
+        "md5": "342f897ffd75f158461420f9e3c10e62"
+      },
+      {
+        "name": "12 rotary encoder.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/12ff86bc-832e-4db5-a2c1-eb99e0d88605/retrieve",
+        "size": 48163204,
+        "md5": "d9788eac5e457859effd5763461efc00"
+      },
+      {
+        "name": "13 socket housing.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/ab30f61f-ce05-4ebc-a03c-895b10875104/retrieve",
+        "size": 215482899,
+        "md5": "a1d9e7a18dd680d6e4f79d5a53deda74"
+      },
+      {
+        "name": "14 terminal block A.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/a90280f4-c936-4034-a3c9-c650ada7212c/retrieve",
+        "size": 568332656,
+        "md5": "80203fde5f2ba432135b7cebb93a96b1"
+      },
+      {
+        "name": "15 terminal block B.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/f8fc9e5b-e933-4f1b-9383-318bec5c16cb/retrieve",
+        "size": 551466621,
+        "md5": "f9eacea156fc1597abcda367a31ae3e8"
+      },
+      {
+        "name": "16 vibration sensor.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/337ec469-c8eb-46dd-9ccf-fd3871b14da0/retrieve",
+        "size": 9008460,
+        "md5": "56447e4f3451933502963672990ef2eb"
+      },
+      {
+        "name": "17 cherry.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/f2795ffc-ca2a-403c-8144-3860d435e30a/retrieve",
+        "size": 742415896,
+        "md5": "c65390493ec84162746a31f6f6fc9953"
+      },
+      {
+        "name": "18 raspberry.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/6083756a-3694-4820-8feb-9734057adcc0/retrieve",
+        "size": 281216132,
+        "md5": "2a8b9f9a3fab2dbd229f74d7bc3bf3eb"
+      },
+      {
+        "name": "19 strawberry.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/b0d64d93-01ca-4737-926a-db92ab93287c/retrieve",
+        "size": 844709348,
+        "md5": "1fec83a5e8f0bf8b64a769a87f4262cd"
+      },
+      {
+        "name": "21 cylinder screw.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/94d1759d-231a-459b-b317-4c2aabcf86ac/retrieve",
+        "size": 128613486,
+        "md5": "c2cd6cfdf34288b7082b396c0a9e1b37"
+      },
+      {
+        "name": "22 device box.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/239ee884-fcf2-4648-8726-0b4c3d637320/retrieve",
+        "size": 151386282,
+        "md5": "68ad5d4109bed74a27a5e74e3866f94b"
+      },
+      {
+        "name": "23 pipe clamp.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/43af3bf1-5a55-4cc6-81a3-fbf1cb4e5aab/retrieve",
+        "size": 277438902,
+        "md5": "49172423a23500bacf4deae9a735328b"
+      },
+      {
+        "name": "24 pan screw.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/47b5feef-3ef3-4370-8a3b-85daa1fbe315/retrieve",
+        "size": 404263826,
+        "md5": "6ad0628aa28c31a86084ed23d7bbf2fd"
+      },
+      {
+        "name": "25 reinforcing sleeve.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/cbf535b3-2bdd-42c3-ab16-af56fe0a3029/retrieve",
+        "size": 24554596,
+        "md5": "be6576360575f55915733d874847b531"
+      },
+      {
+        "name": "26 hose screw fitting.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/534ae712-9b5f-4bdc-8e1a-2962e82d3f3c/retrieve",
+        "size": 164581323,
+        "md5": "0576da488c4d9304216e96bb6dcf6fc2"
+      },
+      {
+        "name": "27 L-fitting.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/1f32351f-2ad2-4db2-a1cd-88aa51449650/retrieve",
+        "size": 121835498,
+        "md5": "b922df08b270f5afb531ddfb5b504586"
+      },
+      {
+        "name": "28 key.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/d350f2d6-2943-4a13-b139-be3321550965/retrieve",
+        "size": 46868673,
+        "md5": "fecb79a8c5526c37d1f05cf48fbdc3ad"
+      },
+      {
+        "name": "29 threaded fitting.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/f73f9aaf-fe75-4ec8-8f4e-3ccdacd73826/retrieve",
+        "size": 417580376,
+        "md5": "c36eac8916721d382fbf23cf672e8b38"
+      },
+      {
+        "name": "30 valve handle blue.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/fdfb124d-eb40-4867-9b00-bc7f382ab0d7/retrieve",
+        "size": 241525302,
+        "md5": "b85a99f2f0e45b78937e88de8de2b9df"
+      },
+      {
+        "name": "31 valve handle red.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/c66ea828-cd13-4484-b303-e63093d7a11b/retrieve",
+        "size": 212406735,
+        "md5": "3818a564fa09c03009c933ea719944b2"
+      },
+      {
+        "name": "32 bone pliers.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/689e3e71-12e0-4883-ada5-fc4ad2c64278/retrieve",
+        "size": 215084026,
+        "md5": "76b5df8604dc60d13bf13731bcae0493"
+      },
+      {
+        "name": "33 drill.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/efc77dd0-fa53-4a60-b739-787ffef9d71f/retrieve",
+        "size": 119159192,
+        "md5": "33261f51794d1d5a934b2864979bb3e2"
+      },
+      {
+        "name": "34 oblong pill.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/09333fa9-4adf-47b9-a7d9-b2eb76baee49/retrieve",
+        "size": 444369257,
+        "md5": "5a312261c388587b5d97a9a65011556a"
+      },
+      {
+        "name": "35 pink tablet.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/b857a1d2-1d22-4845-8edf-bad5d2185e8b/retrieve",
+        "size": 63779975,
+        "md5": "76fd00732c0a4bc714f06b597c8c82a7"
+      },
+      {
+        "name": "36 redon needle.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/da82402d-5705-4322-8e68-3c6f13810813/retrieve",
+        "size": 77089187,
+        "md5": "ac1d39227c7ea3d324292b984e58fa51"
+      },
+      {
+        "name": "37 retractor.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/5dcacc80-e818-4ed2-bcfe-cf35a62a503d/retrieve",
+        "size": 213081703,
+        "md5": "df7d08e9bc4da00b0ed6687ed6655a91"
+      },
+      {
+        "name": "38 round pill.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/e801971c-5f17-4a88-a70e-24f8a6b8e530/retrieve",
+        "size": 78419160,
+        "md5": "d7a5dae95ce328e631f84d5bfc7ada0f"
+      },
+      {
+        "name": "39 self-tapping bolt.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/582a42fe-4709-45a0-81bb-83c4f0e5e613/retrieve",
+        "size": 82678268,
+        "md5": "0ae93579ad972edae12534d3b7826acc"
+      },
+      {
+        "name": "40 surgical mask.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/d7083540-c4da-4cd9-9700-4a17397c6348/retrieve",
+        "size": 830721828,
+        "md5": "5fc99cd9f18ad58b0de9f4f9124e8310"
+      },
+      {
+        "name": "41 white tablet.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/0504a773-29e6-4a2d-9439-9d6af46d8e03/retrieve",
+        "size": 281001179,
+        "md5": "c5c9e28fa3549c9f2289138388715185"
+      },
+      {
+        "name": "42 aluminium plate.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/d93796c4-23d0-4c4c-a888-1b722314ad43/retrieve",
+        "size": 1145872064,
+        "md5": "9af7052b3375e8ffc25589df0781650c"
+      },
+      {
+        "name": "43 paperclip.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/9278534b-14c6-4f87-a157-e460630339bb/retrieve",
+        "size": 25896818,
+        "md5": "e79132aeedee7c3c1a9d47c15506df0b"
+      },
+      {
+        "name": "44 tack.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/28e7be1a-3da0-4737-972e-b532e7fe4b32/retrieve",
+        "size": 26765288,
+        "md5": "2da6c075a12b38c652f6a96e434023b1"
+      },
+      {
+        "name": "45 damper large.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/b89ca00a-afbb-4d63-831e-d4f570294daf/retrieve",
+        "size": 125411013,
+        "md5": "f132bbfe10cb8c6465e2bd29ebcef3e1"
+      },
+      {
+        "name": "46 damper small.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/f251be59-c569-4967-b208-daa8314261f0/retrieve",
+        "size": 29967056,
+        "md5": "5d11141b3cd6d7d251ea27369d72bbe3"
+      },
+      {
+        "name": "47 mains tester.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/0a154053-599a-4d65-a84b-c553ff4b76ad/retrieve",
+        "size": 34984950,
+        "md5": "b24e3faadbeaa1e39ccb6745b9ef0374"
+      },
+      {
+        "name": "48 saw blade.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/ba4f6399-51ea-488c-92fd-1d2263727029/retrieve",
+        "size": 31431798,
+        "md5": "28923382bea37f8953453529cd635b84"
+      },
+      {
+        "name": "20 tea bag.zip",
+        "url": "https://fordatis.fraunhofer.de/rest/bitstreams/0e57cb64-c684-4ed2-83f3-421f15bdd420/retrieve",
+        "size": 2019046324,
+        "md5": "4201e96e32b7be95f2759fd937a6417d"
+      }
+    ]
+  },
+  {
+    "id": "btad",
+    "files": [
+      {
+        "name": "btad.zip",
+        "url": "https://avires.dimi.uniud.it/papers/btad/btad.zip"
+      }
+    ]
+  },
+  {
+    "id": "goodsad",
+    "licence_statement": "The original repository LICENSE is GNU GPL v3. The source catalogue classifies this release as B. The MMAD mirror lists the original source and offers a separate GoodsAD archive.",
+    "licence_url": "https://github.com/jianzhang96/GoodsAD/blob/main/LICENSE",
+    "files": [
+      {
+        "name": "GoodsAD.zip",
+        "url": "https://huggingface.co/datasets/jiang-cc/MMAD/resolve/main/GoodsAD.zip",
+        "size": 13338776535,
+        "sha256": "d80d03b2f4c9d8ab8f54322d0bcd48ef407e27bca8199c4abdd3a4e3112c29ef"
+      }
+    ]
+  },
+  {
+    "id": "aitex",
+    "files": [
+      {
+        "name": "Defect_images.7z",
+        "url": "https://www.aitex.es/wp-content/uploads/2019/07/Defect_images.7z"
+      },
+      {
+        "name": "NODefect_images.7z",
+        "url": "https://www.aitex.es/wp-content/uploads/2019/07/NODefect_images.7z"
+      },
+      {
+        "name": "Mask_images.7z",
+        "url": "https://www.aitex.es/wp-content/uploads/2019/07/Mask_images.7z"
+      }
+    ]
+  },
+  {
+    "id": "magnetic-tile",
+    "files": [
+      {
+        "name": "source.zip",
+        "url": "https://codeload.github.com/abin24/Magnetic-tile-defect-datasets./zip/HEAD"
+      }
+    ]
+  },
+  {
+    "id": "neu-seg",
+    "files": [
+      {
+        "name": "source.zip",
+        "url": "https://codeload.github.com/donghongwen/NEU_Seg/zip/HEAD"
+      }
+    ]
+  },
+  {
+    "id": "bsdata",
+    "files": [
+      {
+        "name": "source.zip",
+        "url": "https://codeload.github.com/2Obe/BSData/zip/refs/heads/main"
+      }
+    ]
+  },
+  {
+    "id": "sdnet2018",
+    "files": [
+      {
+        "name": "SDNET2018-kaggle.zip",
+        "url": "https://www.kaggle.com/api/v1/datasets/download/aniruddhsharma/structural-defects-network-concrete-crack-images"
+      }
+    ],
+    "licence_statement": "Original Utah State University release is CC BY 4.0. This archive is a third-party repack; publisher checksum is unavailable."
+  },
+  {
+    "id": "tilda",
+    "files": [
+      {
+        "name": "tilda_CD1+CD2.zip",
+        "url": "https://lmb.informatik.uni-freiburg.de/resources/datasets/tilda_CD1+CD2.zip"
+      }
+    ]
+  },
+  {
+    "id": "nanotwice",
+    "files": [
+      {
+        "name": "dfg05er_Data.zip",
+        "url": "https://www.mi.imati.cnr.it/ettore/NanoTWICE/dfg05er_Data.zip"
+      }
+    ]
+  },
+  {
+    "id": "mulsen-ad",
+    "files": [
+      {
+        "name": "MulSen_AD.zip",
+        "url": "https://huggingface.co/datasets/orgjy314159/MulSen_AD/resolve/main/MulSen_AD.zip",
+        "size": 8973642033,
+        "sha256": "455b5ea1732a8847c47433d9787eaa7d8f9b865b7967b0081b723baff4a8baca"
+      }
+    ]
+  },
+  {
+    "id": "ozgenel-concrete",
+    "licence_url": "https://data.mendeley.com/datasets/5y9wdsg2zt/2",
+    "files": [
+      {
+        "name": "Concrete Crack Images for Classification.rar",
+        "url": "https://data.mendeley.com/public-files/datasets/5y9wdsg2zt/files/8a70d8a5-bce9-4291-bab9-b48cfb3e87c3/file_downloaded",
+        "size": 241363336,
+        "sha256": "08d7dc505a4f5a0330cee2fa2a1ae4b5b4f98bcffd0549b774caf7959bb1f02f"
+      }
+    ]
+  },
+  {
+    "id": "vegnet",
+    "licence_url": "https://data.mendeley.com/datasets/73n5hrn8hh/1",
+    "files": [
+      {
+        "name": "Vegetables Dataset.zip",
+        "url": "https://data.mendeley.com/public-files/datasets/73n5hrn8hh/files/ba841d5a-63dd-475f-8365-8c07b7d93d82/file_downloaded",
+        "size": 139110965,
+        "sha256": "23af9c67b9e72532a79c2a40f0957daaecc905d2d54af8514b0d6f0f46790f57"
+      }
+    ]
+  },
+  {
+    "id": "ceramic-mendeley",
+    "licence_url": "https://data.mendeley.com/datasets/47x6jdbr5j/1",
+    "files": [
+      {
+        "name": "dataset.zip",
+        "url": "https://data.mendeley.com/public-api/zip/47x6jdbr5j/download/1"
+      }
+    ]
+  },
+  {
+    "id": "fruit-spoiled",
+    "licence_url": "https://data.mendeley.com/datasets/6ps7gtp2wg/1",
+    "files": [
+      {
+        "name": "dataset.zip",
+        "url": "https://data.mendeley.com/public-api/zip/6ps7gtp2wg/download/1"
+      }
+    ]
+  },
+  {
+    "id": "3cad",
+    "files": [
+      {
+        "name": "3CAD.zip",
+        "url": "https://drive.usercontent.google.com/download?id=1BIX0H8TZp0wmrAnXPw8_aCAIX1j1Fzwz&export=download&confirm=t"
+      }
+    ]
+  },
+  {
+    "id": "cad-sd",
+    "files": [
+      {
+        "name": "CAD-SD.zip",
+        "url": "https://drive.usercontent.google.com/download?id=1sboH_zzsbrdQm158cQBqWzCDgdHU22h7&export=download&confirm=t"
+      }
+    ]
+  },
+  {
+    "id": "swrd",
+    "files": [
+      {
+        "name": "SWXD_Data.zip",
+        "url": "https://drive.usercontent.google.com/download?id=1Hc9_de5YAdXg46F-GfjcRKMEBRF9XRQi&export=download&confirm=t"
+      }
+    ]
+  },
+  {
+    "id": "leather-mendeley",
+    "files": [
+      {
+        "name": "bp.zip",
+        "url": "https://codeload.github.com/LEATHER-SEE/bp/zip/7249d4d02da5bd9d0d766cc67f64678c5cf223c0"
+      }
+    ]
+  },
+  {
+    "id": "pvmd",
+    "files": [
+      {
+        "name": "PVMD.zip",
+        "url": "https://data.mendeley.com/public-api/zip/5ssmfpgrpc/download/1",
+        "nested_archives": [
+          "PVMD dataset.rar"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "itdd",
+    "files": [
+      {
+        "name": "ITDD.tar.gz",
+        "url": "https://drive.usercontent.google.com/download?id=1Iy-f_jxJFhSxDc4J0f85wwQKuwj1NzvX&export=download&confirm=t",
+        "size": 845423572
+      }
+    ],
+    "licence_statement": "The author README states that code and dataset use MIT. The catalogue retains class D pending its next rights review.",
+    "licence_url": "https://github.com/cqylunlun/CRAS#license"
+  },
+  {
+    "id": "eyecandies",
+    "files": [
+      {
+        "name": "candycane.tar",
+        "url": "https://drive.usercontent.google.com/download?id=1OI0Jh5tUj98j3ihFXCXf7EW2qSpeaTSY&export=download&confirm=t"
+      },
+      {
+        "name": "chocolatecookie.tar",
+        "url": "https://drive.usercontent.google.com/download?id=1PEvIXZOcxuDMBo4iuCsUVDN63jisg0QN&export=download&confirm=t"
+      },
+      {
+        "name": "chocolatepraline.tar",
+        "url": "https://drive.usercontent.google.com/download?id=1dRlDAS31QJSwROgA6yFcXo85mL0EBh25&export=download&confirm=t"
+      },
+      {
+        "name": "confetto.tar",
+        "url": "https://drive.usercontent.google.com/download?id=10GNPUIQTUheT-qd6EzO76fsUgAwsHfaq&export=download&confirm=t"
+      },
+      {
+        "name": "gummybear.tar",
+        "url": "https://drive.usercontent.google.com/download?id=1OCAKXPmpNrD9s3oUcQ--mhRZTt4HGJ-W&export=download&confirm=t"
+      },
+      {
+        "name": "hazelnuttruffle.tar",
+        "url": "https://drive.usercontent.google.com/download?id=1PsKc4hXxsuIjqwyHh7ciPAeS-IxsPikm&export=download&confirm=t"
+      },
+      {
+        "name": "licoricesandwich.tar",
+        "url": "https://drive.usercontent.google.com/download?id=1dtU_l9gD1zoCN7fIYRksd_9KeyZklaHC&export=download&confirm=t"
+      },
+      {
+        "name": "lollipop.tar",
+        "url": "https://drive.usercontent.google.com/download?id=1DbL91Zjm2I9-AfJewU3M354pW4vnuaNz&export=download&confirm=t"
+      },
+      {
+        "name": "marshmallow.tar",
+        "url": "https://drive.usercontent.google.com/download?id=1pebIU3AegEFilqqoROaVzOZqkSgX-JTo&export=download&confirm=t"
+      },
+      {
+        "name": "peppermintcandy.tar",
+        "url": "https://drive.usercontent.google.com/download?id=1tF_1fPJYaUVaf1AwjlEi-fsGWzgCx6UF&export=download&confirm=t"
+      }
+    ]
+  },
+  {
+    "id": "neu-det",
+    "files": [
+      {
+        "name": "NEU-DET.zip",
+        "url": "https://drive.usercontent.google.com/download?id=1qrdZlaDi272eA79b0uCwwqPrm2Q_WI3k&export=download&confirm=t"
+      }
+    ]
+  }
+]

@@ -1,0 +1,11 @@
+# Optional OpenVINO runtime for the accelerated inspection check on the CPU (deploy/install-runtime openvino).
+# onnxruntime-openvino (MIT, with Intel OpenVINO under Apache-2.0) replaces onnxruntime in the backend
+# environment; it keeps the CPU provider. Not compatible with GPU inspection in the same environment.
+# Its dependencies are already pinned by the backend lock, so it is installed with --no-deps.
+onnxruntime-openvino==1.24.1 \
+    --hash=sha256:2c3bb73e68ac27f4891af8a595c1faf574ec68b772e6583c90a0b997a1822782 \
+    --hash=sha256:3007c803634cc69c6d52af1dea7ce729d9bb62b9a11070fd2f959119199007a8 \
+    --hash=sha256:434bf49aa71393c577a456c9d76c98e6d6958a833fa0876793e3d5437b5a511a \
+    --hash=sha256:8042698232bf67f1f6b219c2b07728d7ae7ddff17d8524588de3675480609aef \
+    --hash=sha256:d617fac2f59a6ab5ea59a788c3e1592240a129642519aaeaa774761dfe35150e \
+    --hash=sha256:f186335a9c9b255633275290da7521d3d4d14c7773fee3127bfa040234d3fa5a

@@ -1,5 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import { countsOf, synthesisProblem, synthesisSpec, DEFECT_KINDS } from './synthesis';
+import { tintChanges, countsOf, synthesisProblem, synthesisSpec, DEFECT_KINDS } from './synthesis';
+
+describe('합성 마스크의 원본 좌표', () => {
+  it('서로 떨어진 픽셀 수와 전체를 포함한 사각형을 구분합니다', () => {
+    const data = new Uint8ClampedArray(4 * 6 * 4);
+    for (const pixel of [4, 8, 21]) data[pixel * 4] = 255;
+    expect(tintChanges(data, 6)).toEqual({
+      count: 3,
+      bounds: { x: 2, y: 0, width: 3, height: 4 },
+    });
+    const wider = new Uint8ClampedArray(data.length);
+    for (const pixel of [4, 7, 21]) wider[pixel * 4] = 255;
+    expect(tintChanges(wider, 6)).toEqual({
+      count: 3,
+      bounds: { x: 1, y: 0, width: 4, height: 4 },
+    });
+    expect(data[4 * 4 + 3]).toBeGreaterThan(0);
+    expect(data[5 * 4 + 3]).toBe(0);
+  });
+
+  it('빈 마스크에서 영역을 지어내지 않습니다', () => {
+    expect(tintChanges(new Uint8ClampedArray(4 * 12), 4)).toEqual({ count: 0, bounds: null });
+  });
+});
 
 // 서버 Synthesis.model_json_schema()와 같은 모양
 const schema = {

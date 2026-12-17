@@ -1,4 +1,6 @@
 import type { Rotated } from '../../domain/rotated';
+import type { Box } from '../../api/types';
+import { rotationHandleSide, type Size, type StagePx } from '../../domain/boxEdit';
 import { rotated as M } from '../../messages.rotated';
 
 /** 머리 쪽을 가리키는 화살표 (방향을 정한 회전 박스). 방향을 모르면 그리지 않는다. */
@@ -11,11 +13,6 @@ export function HeadArrow({ rotated }: { rotated: Rotated }) {
       title={M.headTitle}
     />
   );
-}
-
-/** 상자의 위쪽 변 가운데에서 위로 뻗은 회전 손잡이 */
-export function RotateHandle() {
-  return <span className="rotate-handle" aria-hidden="true" title={M.handleTitle} />;
 }
 
 /**
@@ -37,11 +34,64 @@ export function CornerHandles() {
   );
 }
 
-/** 고른 회전 박스의 손잡이 옆 각도 표시 (예: 12°) */
-export function AngleBadge({ angle }: { angle: number }) {
+/** 사진과 평행한 한 줄로 표시한다. 이름이 길면 각도와 손잡이를 남기고 이름만 줄인다. */
+export function BoxCaption({
+  box,
+  name,
+  selected,
+  stage,
+  size,
+  proposal = false,
+}: {
+  box: Pick<Box, 'x' | 'y' | 'w' | 'h' | 'rotated'>;
+  name: string;
+  selected: boolean;
+  stage: StagePx | null;
+  size: Size | null;
+  proposal?: boolean;
+}) {
+  if (!stage) return null;
+  const cx = ((box.x + box.w / 2) * stage.width) / 100;
+  const cy = ((box.y + box.h / 2) * stage.height) / 100;
+  const halfHeight = (box.h * stage.height) / 200;
+  const rotation = selected && box.rotated;
+  const handle = rotation && size ? rotationHandleSide(rotation, size, stage) : null;
+  // 외접 사각형 위에서 원형 손잡이와 모서리를 피한다. 자리가 모자라면 아래에 둔다.
+  const height = 18;
+  const gap = selected || proposal ? 10 : 2;
+  const above = cy - halfHeight - (handle === 'top' ? 32 : gap) - height;
+  const below = cy + halfHeight + (handle === 'bottom' ? 32 : gap);
+  const belowFits = below + height <= stage.height - 2;
+  // 제안과 채택한 박스가 겹칠 때는 제안 표지를 아래에 둔다.
+  const y =
+    above >= 2 && !(proposal && belowFits)
+      ? above
+      : belowFits
+        ? below
+        : Math.max(2, cy + halfHeight - gap - height);
+  // 이름의 실제 폭은 글꼴에 따라 달라지므로 사진 양 끝 제약은 브라우저에서 계산한다.
+  const x = `clamp(${2 - cx}px, -50%, calc(${stage.width - cx - 2}px - 100%))`;
   return (
-    <span className="angle-badge" aria-hidden="true">
-      {Math.round(angle * 10) / 10}°
-    </span>
+    <>
+      <span
+        className="box-caption"
+        aria-hidden="true"
+        style={{
+          maxWidth: Math.max(0, stage.width - 4),
+          transform: `rotate(${-(box.rotated?.angle ?? 0)}deg) translate(${x}, ${y - cy}px)`,
+        }}
+      >
+        <span className="bl">{name}</span>
+        {rotation && <span className="angle-badge">{Math.round(rotation.angle * 10) / 10}°</span>}
+      </span>
+      {handle && (
+        <span
+          className="rotate-handle"
+          data-side={handle}
+          aria-hidden="true"
+          title={M.handleTitle}
+        />
+      )}
+    </>
   );
 }

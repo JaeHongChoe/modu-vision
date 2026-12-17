@@ -1,0 +1,263 @@
+import { expect, test } from '@playwright/test';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { partImage, writeFolder } from '../e2e-http/images';
+
+test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡기·판정 충돌과 되돌리기를 구분한다', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(600_000);
+  const work = mkdtempSync(join(tmpdir(), 'line-review-'));
+  try {
+    await page.goto('/');
+    await page.getByLabel('로그인 아이디').fill('admin');
+    await page.getByLabel('비밀번호', { exact: true }).fill(process.env.MV_TEAM_TEST_PASSWORD!);
+    await page.getByRole('button', { name: '로그인', exact: true }).click();
+    await page.getByLabel(/계정 메뉴/).waitFor();
+    const csrf = await page.evaluate(
+      () =>
+        document.cookie
+          .split('; ')
+          .find((part) => part.startsWith('__Host-mv-csrf='))!
+          .split('=')[1]!,
+    );
+    const request = async (path: string, method = 'GET', data?: object) => {
+      const result = await page.request.fetch('/api/v2' + path, {
+        method,
+        headers: { 'X-CSRF-Token': csrf, Origin: new URL(page.url()).origin },
+        ...(data ? { data } : {}),
+      });
+      expect(result.ok(), `${method} ${path} (${result.status()})`).toBe(true);
+      return result.json();
+    };
+    const name = '표면 현장 검사';
+    const { id } = await request('/projects', 'POST', {
+      name,
+      task: 'classification',
+      variant: 'goodbad',
+      normalLabel: '정상',
+    });
+    const base = '/projects/' + id;
+    await page.goto('/p/' + id + '/data');
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: '폴더 선택' }).click();
+    await (await chooser).setFiles(writeFolder(work, 12));
+    await expect(page.getByText(/사진 24장을 가져왔습니다/)).toBeVisible({ timeout: 60000 });
+    const job = await request(base + '/training', 'POST', { speed: 'fast' });
+    await expect
+      .poll(async () => (await request(base + '/jobs/' + job.id)).state, {
+        timeout: 280000,
+        intervals: [2000],
+      })
+      .toBe('done');
+    await request(base + '/models/' + job.id + '/active', 'PUT', { reason: '라인 재검 확인' });
+    await request(base + '/review/field-settings', 'PUT', {
+      fieldAuditPercent: 100,
+      goodOnlyStartingMode: 'hold_until_verified',
+    });
+    // 작은 학습 자료의 확신도에 따라 재검 수가 달라지지 않도록 모든 사진을 확인한다.
+    await request(base, 'PATCH', { reviewThreshold: 1 });
+    const key = await request(base + '/inference-keys', 'POST', { name: '표면 검사' });
+    const infer = async (seed: number, bad: boolean, fileName = `표면-${seed}.png`) => {
+      const response = await page.request.post(
+        '/api/v2' + base + '/models/operating/infer?timeoutSeconds=24&partId=' + seed,
+        {
+          headers: { Authorization: 'Bearer ' + key.key },
+          multipart: {
+            file: { name: fileName, mimeType: 'image/png', buffer: partImage(seed, bad) },
+          },
+        },
+      );
+      expect(response.status()).toBe(200);
+      const result = await response.json();
+      expect(result.verdict).toBe('재검');
+      return result.decisionId as string;
+    };
+    const first = await infer(2981, true);
+    const second = await infer(2982, false);
+    const lines = async () =>
+      (await request(base + '/review')).items.filter((i: { kind: string }) => i.kind === 'line');
+    expect(await lines()).toHaveLength(2);
+    page.setDefaultTimeout(15_000);
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto('/');
+    const list = page.getByRole('region', { name: '재검 확인' });
+    const row = list.locator('.queue-row', { hasText: name }).filter({ hasText: '라인 재검' });
+    await expect(row).toContainText('2장');
+    const photoUrl = '**/line-decisions/' + first + '/photo';
+    await page.route(photoUrl, (route) => route.abort('connectionfailed'));
+    await row.getByRole('button', { name: /라인 재검 맡고 확인 시작/ }).click();
+    await expect(page).toHaveURL(new RegExp('/operate/inspect/line/' + first + '$'));
+    const review = page.locator('.review');
+    const fail = review.getByRole('button', { name: '불합격으로 확정', exact: true });
+    const pass = review.getByRole('button', { name: '합격으로 확정', exact: true });
+    await expect(review.getByRole('alert')).toContainText('사진');
+    await expect(fail).toBeDisabled();
+    await expect(pass).toBeDisabled();
+    await page.keyboard.press('f');
+    expect(await lines()).toHaveLength(2);
+    await review.getByRole('button', { name: '대기 목록 보기' }).click();
+    const pending = page.getByRole('dialog', { name: '라인 재검 대기 목록' });
+    await expect(pending).toContainText('부품 번호 2981');
+    await expect(pending).toContainText('부품 번호 2982');
+    await pending.getByRole('button', { name: /표면-2982.png/ }).click();
+    await expect(page).toHaveURL(new RegExp('/operate/inspect/line/' + second + '$'));
+    await expect(fail).toBeEnabled();
+    await expect(review).toContainText('부품 번호 2982');
+    await expect(review).toContainText(second.slice(0, 6));
+    expect(await lines()).toHaveLength(2);
+    await review.getByRole('button', { name: '맡기 해제' }).click();
+    await row.getByRole('button', { name: /라인 재검 계속 확인/ }).click();
+    await expect(review.getByRole('alert')).toContainText('사진');
+    await page.unroute(photoUrl);
+    await review.getByRole('button', { name: '다시 시도' }).click();
+    await expect(fail).toBeEnabled();
+    await expect(review.getByRole('img', { name: '표면-2981.png' })).toBeVisible();
+    await expect(review.locator('.zs-viewport')).toBeInViewport({ ratio: 1 });
+    await expect(pass).toBeInViewport({ ratio: 1 });
+    await expect(fail).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('f');
+    await expect(review).toContainText('불합격으로 확정했습니다.');
+    expect(await lines()).toHaveLength(1);
+    await page.keyboard.press('z');
+    await expect(fail).toBeEnabled();
+    expect(await lines()).toHaveLength(2);
+    await review.getByRole('button', { name: '맡기 해제' }).click();
+    await expect(row).toContainText('맡은 사람 없음');
+    await page.goto('/p/' + id + '/operate/records');
+    await page.getByRole('button', { name: '표면-2981.png · 2회 수정 이력 보기' }).click();
+    const changes = page.getByRole('dialog', { name: '수정 이력' });
+    await expect(changes).toContainText(first);
+    await expect(changes).toContainText('현재 결과 · 재검');
+    await expect(changes.getByRole('listitem').locator('b')).toHaveText([
+      '불합격 확정',
+      '확정 되돌림',
+    ]);
+    await page.keyboard.press('Escape');
+    await page.goto('/p/' + id + '/operate');
+    await page.getByRole('button', { name: /라인 재검 2장 확인 시작/ }).click();
+    await expect(fail).toBeEnabled();
+    await fail.click();
+    await review.getByRole('button', { name: '다음 사진 확인' }).click();
+    await expect(review.getByRole('img', { name: '표면-2982.png' })).toBeVisible();
+    await expect(pass).toBeEnabled();
+    await page.keyboard.press('p');
+    await expect(review).toContainText('한 번 더');
+    expect(await lines()).toHaveLength(1);
+    await request(base + '/line-decisions/' + second + '/confirmation', 'PUT', {
+      revision: 0,
+      verdict: 'NG',
+    });
+    await page.keyboard.press('p');
+    await expect(review.getByRole('alert')).toContainText('다시 확인');
+    await expect(pass).toBeDisabled();
+    await expect(fail).toBeDisabled();
+    expect(await lines()).toHaveLength(0);
+    await review.getByRole('button', { name: '오늘로 돌아가기' }).click();
+    await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
+    await expect(row).toHaveCount(0);
+
+    const repeatedName = '촬영'.repeat(32) + '.png';
+    for (let i = 0; i < 9; i++) await infer(3000 + i, i % 2 === 0, repeatedName);
+    await page.reload();
+    await row.getByRole('button', { name: /라인 재검 맡고 확인 시작/ }).click();
+    await review.getByRole('button', { name: '대기 목록 보기' }).click();
+    await expect(pending.getByRole('row')).toHaveCount(9);
+    await expect(pending.getByText('부품 번호 3007')).toBeInViewport({ ratio: 1 });
+    await expect(pending.getByRole('button', { name: '다음 쪽' })).toBeInViewport({ ratio: 1 });
+    await pending.getByRole('button', { name: '다음 쪽' }).click();
+    await expect(pending.getByText('부품 번호 3008')).toBeVisible();
+    await pending.getByRole('button', { name: /촬영/ }).click();
+    await expect(review).toContainText('부품 번호 3008');
+    await expect(pass).toBeEnabled();
+    await pass.dblclick();
+    await expect(review).toContainText('한 번 더');
+    expect(await lines()).toHaveLength(9);
+    await review.getByRole('button', { name: '대기 목록 보기' }).click();
+    await expect(pending).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(pending).toBeHidden();
+    await expect(review).not.toContainText('한 번 더');
+    await expect(fail).toBeEnabled();
+    expect(await lines()).toHaveLength(9);
+    const username = 'manager-' + randomBytes(4).toString('hex');
+    const initial = 'temporary ' + randomBytes(14).toString('hex');
+    const replacement = 'updated ' + randomBytes(14).toString('hex');
+    const created = await page.request.post('/api/session/users', {
+      headers: { 'X-CSRF-Token': csrf, Origin: new URL(page.url()).origin },
+      data: { username, password: initial },
+    });
+    expect(created.ok()).toBe(true);
+    await request(base + '/access/assignment', 'PUT', {
+      userId: (await created.json()).id,
+      role: 'manager',
+    });
+    const ctx = await browser.newContext({
+      baseURL: process.env.MV_TEAM_URL,
+      ignoreHTTPSErrors: true,
+    });
+    try {
+      const manager = await ctx.newPage();
+      manager.setDefaultTimeout(15_000);
+      await manager.goto('/');
+      await manager.getByLabel('로그인 아이디').fill(username);
+      await manager.getByLabel('비밀번호', { exact: true }).fill(initial);
+      await manager.getByRole('button', { name: '로그인', exact: true }).click();
+      await manager.getByLabel('새 비밀번호', { exact: true }).fill(replacement);
+      await manager.getByLabel('새 비밀번호 확인').fill(replacement);
+      await manager.getByRole('button', { name: '비밀번호 바꾸기' }).click();
+      await expect(manager.getByRole('heading', { name: '오늘' })).toBeVisible();
+      await manager.goto('/p/' + id + '/settings');
+      const claims = manager.locator('details.adv').filter({ hasText: '맡은 확인' });
+      const interrupted = '**/review?*includeClaimed=true*';
+      await manager.route(interrupted, (r) => r.abort('failed'));
+      await claims.locator('summary').click();
+      await expect(claims.getByRole('alert')).toContainText('맡은 확인을 불러오지 못했습니다');
+      await manager.unroute(interrupted);
+      await claims.getByRole('button', { name: '다시 시도' }).click();
+      const firstEntry = claims.getByRole('row').filter({ hasText: '부품 번호 3000' });
+      const lastEntry = claims.getByRole('row').filter({ hasText: '부품 번호 3008' });
+      await expect(firstEntry).toContainText(repeatedName);
+      await expect(lastEntry).toContainText('결정 번호');
+      await firstEntry.getByRole('button', { name: /넘겨받기.*3000/ }).click();
+      await claims.getByLabel('메모', { exact: true }).fill('첫 번째 검토만');
+      await lastEntry.getByRole('button', { name: /넘겨받기.*3008/ }).click();
+      await expect(claims.getByLabel('메모', { exact: true })).toHaveValue('');
+      await claims.getByRole('button', { name: '취소' }).click();
+      const held = (await lines()).find((r: { partId: string }) => r.partId === '3000');
+      await request(base + '/review/actions', 'POST', { item: held.id, action: 'release' });
+      await request(base + '/review/actions', 'POST', { item: held.id, action: 'claim' });
+      await firstEntry.getByRole('button', { name: /맡기 해제.*3000/ }).click();
+      await expect(claims.getByRole('alert')).toContainText('다시 확인');
+      expect((await lines()).find((r: { id: string }) => r.id === held.id).claimedBy).toBe('admin');
+      await lastEntry.getByRole('button', { name: /넘겨받기.*3008/ }).click();
+      await claims.getByLabel('메모', { exact: true }).fill('마지막 부품 확인');
+      await claims.getByRole('button', { name: '넘겨받기', exact: true }).click();
+      await expect(claims.getByRole('status')).toContainText('넘겨받았습니다');
+      const open = claims.getByRole('button', { name: '확인 시작', exact: true });
+      await expect(open).toBeVisible();
+      expect(
+        await open.evaluate((button) => {
+          const text = document.createRange();
+          text.selectNodeContents(button);
+          return text.getClientRects().length;
+        }),
+      ).toBe(1);
+      await open.click();
+      await expect(manager.locator('.review-side')).toContainText('부품 번호 3008');
+      await page.keyboard.press('f');
+      await expect(review.getByRole('alert')).toContainText(/다른 사람|다시 확인/);
+      expect(await lines()).toHaveLength(8);
+      await expect(
+        manager.getByRole('button', { name: '불합격으로 확정', exact: true }),
+      ).toBeEnabled();
+    } finally {
+      await ctx.close();
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});

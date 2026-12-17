@@ -52,7 +52,7 @@ for (const width of [1280, 820])
       }
 
       // 한 장씩 확인: 서버가 위치 부족이라고 한 모델
-      await page.goto('/p/sample-detection/result/inspect?fake=fast&record=dense-poor');
+      await page.goto('/p/sample-detection/operate/inspect?fake=fast&record=dense-poor');
       await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
       await page.getByRole('button', { name: '검사 시작', exact: true }).click();
       await page
@@ -66,7 +66,7 @@ for (const width of [1280, 820])
       await shot('det-review-whole-photo', false);
 
       // 이어받은 판정: 두 번째 검사의 목록 (조용한 한 줄과 거르기)
-      await page.goto('/p/recent-screw/result/inspect?fake=fast');
+      await page.goto('/p/recent-screw/operate/inspect?fake=fast');
       for (let i = 0; i < 2; i++) {
         await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
         await page.getByRole('button', { name: '검사 시작', exact: true }).click();

@@ -6,6 +6,8 @@ Dataset Management, Synthetic Generation, Inspection, Pagination & Thumbnail Ser
 
 from __future__ import annotations
 
+from backend.contracts.josa import particle
+
 import csv
 import hashlib
 import io
@@ -1321,7 +1323,7 @@ def _source_error(path: Path, exc: BaseException) -> HTTPException:
 
 
 def _changed_while_read(path: Path) -> HTTPException:
-    return HTTPException(status_code=409, detail=f"{path}이(가) 미리보기를 만드는 동안 바뀌었습니다. 다시 요청하세요.")
+    return HTTPException(status_code=409, detail=f"{path}{particle(path, '이/가')} 미리보기를 만드는 동안 바뀌었습니다. 다시 요청하세요.")
 
 
 def _hash_source(path: Path, copy=None) -> str:

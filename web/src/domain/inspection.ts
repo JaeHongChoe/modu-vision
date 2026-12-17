@@ -3,22 +3,172 @@
  * - 처리하지 못한 사진은 합격이 아니라 재검(이유 code)으로 기록된다 (fail closed).
  * - 재검은 사람이 한 번 확정할 수 있다 (합격/불합격, 종류 분류에서는 모델 종류 하나).
  */
+import { modelNumber } from './modelNames';
+import { stoppedRun, watchHistory } from '../messages.inspect';
+import { calibration } from '../messages.calibration';
+import { evidence } from '../messages.evidence';
 import type {
   CarriedDecision,
+  InspectionBox,
   InspectionRow,
   InspectionRun,
   InspectionVerdict,
 } from '../api/inspection';
 import { isActiveRun } from '../api/inspection';
 import { inspection as M, verdictWord } from '../messages';
-import type { TaskKind } from '../api/types';
+import { overview } from '../messages.operation';
+import type { TaskKind, Verdict } from '../api/types';
 import { reviewFloor } from './segmentation';
+import { exactThreshold, thresholdPercent } from './thresholdText';
+
+/** 저장 응답이 밀려도 다음 사진을 볼 수 있게 작은 사진만 더 준비합니다.
+ * 크기를 모르는 사진과 큰 사진은 두 장, 그 뒤 네 장은 각각 1백만 화소,
+ * 나머지 26장은 각각 65,536화소 이하로 제한합니다. */
+export function reviewPrefetchCount(size?: { width: number; height: number } | null) {
+  if (!size || !(size.width > 0 && size.height > 0)) return 2;
+  const pixels = size.width * size.height;
+  return pixels <= 65_536 ? 32 : pixels <= 1_048_576 ? 6 : 2;
+}
+
+/**
+ * 영역 판정의 순서는 서버 inspection_evidence.evidence와 같다. 앞선 배열이 비어 있어도
+ * 다음 배열로 넘어가지 않는다. 한 곳이라도 위치가 비면 뒤의 번호를 당겨 쓰지 않는다.
+ */
+export function inspectionOutlines(row: InspectionRow) {
+  const candidates = row.candidates?.map(({ x, y, width, height }) => ({
+    x,
+    y,
+    w: width,
+    h: height,
+  }));
+  const boxes = row.boxes ?? [];
+  const regions = row.regions ?? [];
+  const outlines: InspectionBox[] = [...boxes, ...regions, ...(candidates ?? [])];
+  const targets = candidates ?? row.regions ?? boxes;
+  const mapped =
+    targets.length > 0 &&
+    row.regionDecisions?.length === targets.length &&
+    targets.every(({ x, y, w, h }) => [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0);
+  return { outlines, offset: mapped ? outlines.length - targets.length : null };
+}
+
+/** 변경은 다음 접수 묶음부터 적용된다. 지금 설정이 아니라 두 묶음의 기록을 비교한다. */
+export function watchChange(
+  entry: NonNullable<InspectionRun['modelSwitches']>[number],
+  end?: number | null,
+) {
+  const parts: string[] = [];
+  if (entry.lastPhotoNumber != null)
+    parts.push(
+      end === entry.lastPhotoNumber
+        ? watchHistory.empty
+        : watchHistory.boundary(entry.lastPhotoNumber),
+    );
+  const original = watchHistory.model(modelNumber(entry.previousModelId));
+  if (entry.previousModelId !== entry.modelId) {
+    parts.push(`${original} → ${watchHistory.model(modelNumber(entry.modelId))}`);
+  } else {
+    parts.push(original);
+    if (!entry.normalChanged && !entry.regionChanged) parts.push(watchHistory.sameModel);
+  }
+  if (entry.normalChanged)
+    parts.push(watchHistory.normal(entry.previousNormalLabel, entry.normalLabel));
+  if (entry.regionChanged) parts.push(watchHistory.region);
+  return parts.join(' · ');
+}
+
+/** 보고서와 같은 구간 번호다. 변경 직전의 마지막 사진까지는 이전 기준으로 처리했다.
+ * 서버가 사진에 기록한 값을 우선하고, 이전 서버의 행만 변경 기록을 거슬러 복원한다. */
+export function watchPeriods(
+  run: Pick<InspectionRun, 'modelId' | 'modelSwitches'>,
+  lastNormal: string | null,
+) {
+  const changes = run.modelSwitches ?? [];
+  const normals = [lastNormal];
+  const ends: number[] = [];
+  const valid = changes.every((change, index) => {
+    const end = change.lastPhotoNumber;
+    if (
+      end == null ||
+      !Number.isSafeInteger(end) ||
+      end < (ends[index - 1] ?? 0) ||
+      change.modelId !== (changes[index + 1]?.previousModelId ?? run.modelId)
+    )
+      return false;
+    ends.push(end);
+    return true;
+  });
+  let normal = lastNormal;
+  for (let i = changes.length - 1; i >= 0; i--) {
+    const change = changes[i]!;
+    if (change.normalChanged) normal = change.previousNormalLabel ?? null;
+    normals[i] = normal;
+  }
+  normals[changes.length] = lastNormal;
+  const roleChanged = changes.some((change) => change.normalChanged);
+  return (row: Pick<InspectionRow, 'id' | 'modelId' | 'appliedNormalLabel'>) => {
+    let lo = 0;
+    let hi = ends.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (ends[mid]! < row.id) lo = mid + 1;
+      else hi = mid;
+    }
+    const expected = changes[lo]?.previousModelId ?? run.modelId;
+    const known = valid && (!row.modelId || row.modelId === expected);
+    const number = known ? lo + 1 : null;
+    const modelId = row.modelId || (known ? expected : null);
+    const applied =
+      row.appliedNormalLabel !== undefined ? row.appliedNormalLabel : known ? normals[lo]! : null;
+    const label =
+      changes.length || !known
+        ? [
+            number === null ? watchHistory.unknown : watchHistory.period(number),
+            modelId && watchHistory.model(modelNumber(modelId)),
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : null;
+    return {
+      number,
+      modelId,
+      label,
+      normal: applied,
+      differentNormal: applied !== lastNormal || (!applied && (roleChanged || !known)),
+    };
+  };
+}
+
+/** 열려 있는 재검 중 현장 검사가 먼저다. 같은 용도 안에서는 최근 접수한 검사부터 연다. */
+export function reviewQueue(runs: readonly InspectionRun[]) {
+  const open = runs.filter(
+    (r) => !r.deletedAt && (!r.archivedAt || r.pendingFieldReview) && r.reviewCount > 0,
+  );
+  const first = open.sort(
+    (a, b) =>
+      Number(!!a.trial) - Number(!!b.trial) ||
+      (b.createdAt ?? '').localeCompare(a.createdAt ?? '') ||
+      b.id.localeCompare(a.id),
+  )[0];
+  return {
+    first,
+    runs: open.length,
+    total: open.reduce((n, r) => n + r.reviewCount, 0),
+    trialCount: open.reduce((n, r) => n + (r.trial ? r.reviewCount : 0), 0),
+  };
+}
+
+export function secondCheckAttention(run: InspectionRun) {
+  const checks = run.secondChecks;
+  return Boolean(checks && (checks.pending || checks.disagreed || checks.unmatched));
+}
 
 export type RunHeadline =
   | 'accepted'
   | 'running'
   | 'stopping'
   | 'done'
+  | 'secondCheck'
   | 'attention'
   | 'aborted'
   | 'abortedAttention'
@@ -28,7 +178,7 @@ export type RunHeadline =
   | 'needsReview';
 
 /**
- * 검사가 끝난 것으로 읽혀도 되는가: 서버가 모든 사진을 처리해 마쳤고(completed) 확정하지 않은 재검이 없을 때만 done.
+ * 서버가 모든 사진을 처리하고 사람이 확정한 뒤 두 사람 확인의 대기·다른 의견·대조 불가도 없어야 done.
  * 재검이 남았거나 처리하지 못한 사진이 있으면 끝났다고 말하지 않는다.
  */
 export function runHeadline(run: InspectionRun): RunHeadline {
@@ -48,7 +198,8 @@ export function runHeadline(run: InspectionRun): RunHeadline {
     case 'aborted':
       return run.reviewCount > 0 ? 'abortedAttention' : 'aborted';
     default:
-      return run.reviewCount > 0 || run.processed < run.total ? 'attention' : 'done';
+      if (run.reviewCount > 0 || run.processed < run.total) return 'attention';
+      return secondCheckAttention(run) ? 'secondCheck' : 'done';
   }
 }
 
@@ -56,13 +207,131 @@ export function runHeadline(run: InspectionRun): RunHeadline {
 export const unprocessedCount = (run: InspectionRun): number =>
   isActiveRun(run.state) ? 0 : Math.max(0, run.total - run.processed);
 
+/** 완료 표시 방식에서 아직 확인하지 못한 수(null)와 다른 방식(undefined)을 구분한다. */
+export const markerWait = (run: InspectionRun) =>
+  run.watch?.publication === 'marker' ? (run.waitingForMarker ?? null) : undefined;
+
+/** 대기 수에는 이미 접수돼 추론을 기다리는 사진도 들어 있다. 접수 전 파일과 중복해 세지 않는다. */
+export const unadmittedCount = (run: InspectionRun) =>
+  run.watch && !isActiveRun(run.state)
+    ? Math.max(0, (run.queueLength ?? 0) - unprocessedCount(run))
+    : 0;
+
+/** 처리 중·중단·중지 여부와 재검 대기 수에 포함되지 않는 사진을 한 장씩 확인 중에도 알린다. */
+export function reviewRunStatus(run: InspectionRun) {
+  if (isActiveRun(run.state)) {
+    const status = run.watch && run.state === 'running' ? M.runTitle.watching : M.state[run.state];
+    return {
+      warning: false,
+      // 진행 수와 재검 목록은 받는 시점이 다르다. 접수 장수만 함께 표시한다.
+      text:
+        !run.watch && run.state === 'running' && run.total > 0
+          ? stoppedRun.running(run.total)
+          : status,
+    };
+  }
+  const unprocessed = unprocessedCount(run);
+  const queued = unadmittedCount(run);
+  const markers = markerWait(run);
+  const text = [
+    run.state === 'failed' && stoppedRun.interrupted,
+    run.state === 'aborted' && stoppedRun.stopped,
+    unprocessed > 0 && M.unprocessed(unprocessed),
+    queued > 0 && stoppedRun.queuedFiles(queued),
+    markers !== undefined && markers !== 0 && stoppedRun.markers(markers),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return text ? { warning: true, text } : null;
+}
+
 /** 사람이 봐야 하는 사진 수: 확정하지 않은 재검과 처리하지 못한 사진 */
 export const attentionCount = (run: InspectionRun): number =>
   run.reviewCount + unprocessedCount(run);
 
+/** 검사 당시의 재검 사유를 설명한다. 확정·재검토 등 이후 상태를 처음 이유로 쓰지 않는다. */
+export function reviewReason({
+  reason,
+  reasonCode,
+  reasonMessage,
+  fieldAssignment,
+  decision,
+  needsReview,
+}: InspectionRow) {
+  if (fieldAssignment?.percent === 100) {
+    if (reason === 'reject_sample') return evidence.audit.rejectAll;
+    if (reason === 'audit_sample') return evidence.audit.all;
+  }
+  if (reason === 'legacy_model_inputs' && decision && !needsReview) return M.withdrawnReviewed;
+  if (reason && Object.hasOwn(M.reasons, reason)) return M.reasons[reason];
+  if (reason && reasonCode === reason && reasonMessage?.trim()) return reasonMessage;
+  return M.reasonUnknown;
+}
+
 /** 행이 재검 대기인가 (사람이 아직 확정하지 않았다) */
 export const isPending = (row: InspectionRow): boolean =>
   row.needsReview === true || (row.verdict === 'REVIEW' && row.decision === null);
+
+/** 확인 순서는 유지하되 다른 사람이 이미 맡은 사진은 직접 열 때만 보여 준다. */
+export const availableReview = (
+  rows: readonly InspectionRow[],
+  claims: InspectionRun['reviewClaims'],
+) => rows.find((row) => isPending(row) && claims?.[row.id] !== 'other');
+
+/** 검사 결과와 결정 기록에서 현재 판정에 대한 확인을 같은 말로 표시한다. */
+export function secondCheckText(check: NonNullable<InspectionRow['secondCheck']>) {
+  return {
+    pending: M.secondCheckPending,
+    agreed: M.secondCheckAgreed,
+    disagreed: M.secondCheckDifference,
+    unmatched: M.secondCheckUnmatched,
+  }[check];
+}
+
+/** 사람이 확정한 판정과 기계가 처리한 판정을 구분한다. 재검토가 필요하면 이전 확정을 내세우지 않는다. */
+export function decisionStatus(row: InspectionRow, who: string | null, sorting = false): string {
+  if (row.needsReview) return M.decisionRecheck;
+  if (row.decision === 'NG' && row.closureReason) return M.decisionClosed(who);
+  if (row.decision !== null) {
+    const first =
+      sorting && !row.closureReason
+        ? M.sorted(row.decision, who)
+        : M.decisionDone(decisionWord(row.decision), who);
+    if (!row.secondCheck) return first;
+    const opinion = secondCheckText(row.secondCheck);
+    return opinion ? `${first} · ${opinion}` : first;
+  }
+  if (row.verdict === 'REVIEW')
+    return row.returnedForDisagreement ? M.decisionReturned : M.decisionPending;
+  if (row.verdict) return M.decisionAutomatic[row.verdict];
+  return row.prediction ? M.decisionSorted : M.decisionWaiting;
+}
+
+const decisionTone = { OK: 'ok', NG: 'bad', REVIEW: 'recheck' } as const;
+
+/** 종류는 판정처럼 보이는 이름이어도 판정 기호나 색을 붙이지 않는다. 처리 실패 마감은 실제 불합격이다. */
+export function rowVerdict(
+  row: InspectionRow,
+  sorting: boolean,
+): {
+  tone: Verdict;
+  text: string;
+  machineWord: string;
+} {
+  const verdict = row.needsReview ? 'REVIEW' : row.verdict;
+  const machineWord = verdict
+    ? M.verdict[verdict]
+    : row.prediction && sorting
+      ? M.sortedKind(row.prediction)
+      : (row.prediction ?? M.decisionWaiting);
+  if (row.decision !== null && !row.needsReview) {
+    if (sorting && !row.closureReason)
+      return { tone: 'kind', text: M.sortedKind(row.decision), machineWord };
+    if (row.decision === 'OK' || row.decision === 'NG')
+      return { tone: decisionTone[row.decision], text: M.verdict[row.decision], machineWord };
+  }
+  return { tone: verdict ? decisionTone[verdict] : 'kind', text: machineWord, machineWord };
+}
 
 /** 이전 검사의 판정을 근거가 같아 이어받은 행 (재검토가 필요하면 이어받지 않은 것으로 본다) */
 export const isCarried = (row: InspectionRow): boolean =>
@@ -92,11 +361,37 @@ export function filterCarried<T extends InspectionRow>(rows: T[], view: CarriedV
   return rows.filter((r) => (carriedDecisionOf(r) !== null) === (view === 'only'));
 }
 
-/** 사람이 판정을 새로 기록할 수 있는 행: 대기 중이거나 이어받은 판정을 바꾸려는 행 */
-export const canDecide = (row: InspectionRow): boolean => isPending(row) || isCarried(row);
+const UNJUDGED = new Set([
+  'processing_failed',
+  'unreadable',
+  'unsupported_depth',
+  'multiple_frames',
+  'engine_error',
+  'too_large',
+  'model_evidence_unavailable',
+]);
+
+export const isProcessingFailed = (row: InspectionRow): boolean =>
+  Boolean(row.processingError || (row.reason && UNJUDGED.has(row.reason)));
+
+/** 사진을 다시 받아도 이 브라우저에서 정확히 보여 줄 수 없는 경우. */
+export function unsupportedPhoto(row: InspectionRow) {
+  const code = row.processingError || row.reason;
+  return code === 'unsupported_depth' || code === 'multiple_frames' ? code : null;
+}
+
+/** 자동 판정을 확인하거나 바꿀 때 서버에 현재 행 번호와 함께 명시적으로 보낸다. */
+export const canOverride = (row: InspectionRow): boolean =>
+  row.decision === null &&
+  !isProcessingFailed(row) &&
+  (row.verdict === 'OK' || row.verdict === 'NG' || (row.verdict === null && !!row.prediction));
+
+export const canDecide = (row: InspectionRow): boolean =>
+  isPending(row) || isCarried(row) || canOverride(row);
 
 /** 확정한 판정을 화면 용어로 (OK/NG는 합격/불합격, 종류 분류의 종류 이름은 그대로) */
-export function decisionWord(decision: string): string {
+export function decisionWord(decision: string, kind = false): string {
+  if (kind) return decision;
   return decision === 'OK' || decision === 'NG' || decision === 'REVIEW'
     ? verdictWord[decision]
     : decision;
@@ -125,6 +420,7 @@ export function suspicion(
   task: TaskKind,
   normalLabel: string | null,
 ): number | null {
+  if (isAuditSample(row) || row.reason === 'legacy_model_inputs') return null;
   // 서버가 매긴 값이 있으면 그것을 쓴다. null은 점수가 없어 사람이 꼭 봐야 하는 사진이라 맨 앞이다.
   // 점수를 정의하지 않는 작업(검출·분할 등)의 null은 순위가 아니므로 쓰지 않는다.
   if ((task === 'anomaly' || task === 'goodbad') && row.defectScore !== undefined)
@@ -151,7 +447,11 @@ export function sortForReview(
   rows: readonly InspectionRow[],
   rank?: (row: InspectionRow) => number | null,
 ): InspectionRow[] {
-  const key = (r: InspectionRow) => (rank ? rank(r) : null) ?? Number.NEGATIVE_INFINITY;
+  // 무작위 표본과 판정이 철회된 사진은 점수 없는 사진과 함께 번호 순으로 먼저 보여 준다. 순서도 모델 판단의 단서다.
+  const key = (r: InspectionRow) =>
+    rank && (isAuditSample(r) || r.reason === 'legacy_model_inputs')
+      ? Number.POSITIVE_INFINITY
+      : ((rank ? rank(r) : null) ?? Number.NEGATIVE_INFINITY);
   return [...rows].sort((a, b) => reviewRank(a) - reviewRank(b) || key(b) - key(a) || a.id - b.id);
 }
 
@@ -170,7 +470,35 @@ export function mergeRows(...lists: readonly (readonly InspectionRow[])[]): Insp
   return [...byId.values()];
 }
 
+/** counts.NG에는 ‘NG’라는 종류와 처리 불가 마감이 함께 들어갈 수 있다. */
+export function sortingCounts(run: InspectionRun): [string, number][] {
+  return Object.entries(run.counts)
+    .map(([name, amount]): [string, number] => [
+      name,
+      name === 'NG' ? amount - (run.closedFailureCount ?? 0) : amount,
+    ])
+    .filter(([, amount]) => amount > 0);
+}
+
 export type RowFilter = 'attention' | 'all' | InspectionVerdict;
+
+/** 명시적으로 고른 조건은 유지한다. 처음 열거나 재검을 모두 마치면 빈 기본 목록 대신 결과를 보여 준다. */
+export function defaultRowFilter(run: InspectionRun): RowFilter {
+  const sorting = run.mode === 'sorting';
+  // 실시간 검사는 처리할 파일이 없어도 계속 실행 중이다.
+  const finishedBatch =
+    !isActiveRun(run.state) || (run.watch && run.processed > 0 && run.queueLength === 0);
+  if (finishedBatch && run.reviewCount === 0 && (sorting || !run.counts.NG)) return 'all';
+  return sorting ? 'REVIEW' : 'attention';
+}
+
+/** 시작할 때 선택한 목록이다. 확정이 끝난 사진도 이 창을 닫기 전에는 넘겨 볼 수 있다. */
+export function reviewListLabel(filter: RowFilter, machine: boolean, carried: CarriedView) {
+  const name =
+    filter === 'all' ? M.filterAll : filter === 'attention' ? M.filterAttention : M.verdict[filter];
+  const label = machine && filter !== 'all' ? M.reviewListMachine(name) : name;
+  return carried === 'with' ? label : `${label} · ${M.reviewListCarried[carried]}`;
+}
 
 /** 필터가 서버에 묻는 판정들 (불합격·재검을 먼저) */
 export function filterVerdicts(filter: RowFilter): InspectionVerdict[] {
@@ -238,45 +566,110 @@ export function policyLines(
   task: TaskKind,
   rowThreshold: number | null,
   when: string | null,
-  /** 모델 목록에서 찾은 표시 이름. 목록에 없으면 null이고, 잘린 작업 번호를 대신 쓰지 않는다. */
-  modelLabel: string | null = null,
+  /** 목록을 다 읽고도 해당 모델이 없으면 null이다. 아직 읽지 못한 경우와 구분한다. */
+  modelLabel: string | null | { status: 'pending' | 'error' } = null,
   /** 계정 아이디 → 화면에 보일 이름 (표시 이름). 없으면 아이디 그대로 */
   who: (username: string) => string = (u) => u,
+  /** 예전 검사에서는 사진별로만 불합격 경계를 기록했다. null은 불합격 기준 없음이다. */
+  rowFailThreshold?: number | null,
 ): PolicyLines {
   const p = run.policy;
-  const lines: string[] = [
-    modelLabel ? M.policyModelAt(modelLabel, when) : M.policyModelMissing(when),
-    M.policyMode[run.mode],
-  ];
+  const lines: string[] = [];
+  const saved = run.modelDisplayName?.trim();
+  const current = typeof modelLabel === 'string' ? modelLabel.trim() : null;
+  const name = saved || current;
+  if (name) lines.push(M.policyModelAt(name, when, modelNumber(run.modelId)));
+  if (saved && current && saved !== current) lines.push(M.policyCurrentModelName(current));
+  if (modelLabel === null) lines.push(M.policyModelMissing(name ? null : when));
+  lines.push(M.policyMode[run.mode]);
+  if (run.mode === 'sorting') {
+    const cutoff = p?.reviewThreshold ?? rowThreshold;
+    if (cutoff !== null) lines.push(M.policySorting(thresholdPercent(cutoff)));
+    if (run.trial) lines.push(M.sortingTrial);
+    return { lines, recorded: !!p };
+  }
+  const trial = run.trial;
   if (!p) {
-    if (rowThreshold !== null) lines.push(...thresholdLines(task, rowThreshold));
+    if (trial) lines.push(M.policyTrial);
+    if (rowThreshold !== null) lines.push(...thresholdLines(task, rowThreshold, rowFailThreshold));
     return { lines, recorded: false };
   }
-  if (p.normalLabel) lines.push(M.policyNormal(p.normalLabel));
+  if (p.normalLabel)
+    lines.push(
+      task === 'anomaly' && p.normalLabel === 'good'
+        ? M.policyAnomalyNormal
+        : M.policyNormal(p.normalLabel),
+    );
   const classification = task === 'goodbad' || task === 'kinds';
   if (classification) {
-    const review = Math.round(p.reviewThreshold * 100);
-    if (run.mode === 'sorting') lines.push(M.policySorting(review));
-    else {
-      lines.push(p.reviewThreshold >= 1 ? M.policyPassAll : M.policyPass(review));
-      if (p.defectThreshold !== null)
-        lines.push(M.policyDefect(Math.round(p.defectThreshold * 100)));
-    }
+    const review = thresholdPercent(p.reviewThreshold);
+    // 기준이 100%여도 양품 확신도가 정확히 100%인 사진이 있습니다. 보류 여부는 접수 기록을 따릅니다.
+    const allHeld = p.reviewThreshold >= 1 && p.automaticPassSuspended !== false;
+    lines.push(allHeld ? M.policyPassAll : M.policyPass(review));
+    if (!trial && !allHeld && p.automaticPassSuspended) lines.push(M.policySuspended);
+    if (p.defectThreshold !== null) lines.push(M.policyDefect(thresholdPercent(p.defectThreshold)));
+    if (!trial && p.automaticRejectHeld)
+      lines.push(run.modelSwitches?.length ? watchHistory.suspended : calibration.atStart);
+    if (!trial && run.heldRejectReviewCount)
+      lines.push(calibration.during(run.heldRejectReviewCount));
   } else {
-    lines.push(...thresholdLines(task, rowThreshold ?? p.reviewThreshold));
+    lines.push(
+      ...thresholdLines(
+        task,
+        rowThreshold ?? p.reviewThreshold,
+        rowFailThreshold === undefined ? (p.defectThreshold ?? undefined) : rowFailThreshold,
+      ),
+    );
   }
-  if (p.automaticPassSuspended === true && !classification) lines.push(M.policySuspended);
-  else if (p.automaticPassSuspended === false && !classification) lines.push(M.policyAllowed);
-  if (p.autoOkOverride?.enabled) lines.push(M.policyOverride(who(p.autoOkOverride.actor)));
+  if (trial) lines.push(M.policyTrial);
+  else if (p.automaticPassSuspended === true && !classification) lines.push(M.policySuspended);
+  else if (p.automaticPassSuspended === false && !classification)
+    lines.push(run.modelSwitches?.length ? watchHistory.permitted : M.policyAllowed);
+  if (p.passCriterion)
+    lines.push(
+      p.passCriterion.rule === 'manager_exception' &&
+        p.automaticPassSuspended === true &&
+        (task === 'segmentation' || task === 'location')
+        ? overview.passCriterion.storedException
+        : overview.passCriterion[p.passCriterion.rule],
+    );
+  else if (p.autoOkOverride?.enabled) {
+    lines.push(
+      overview.passCriterion[
+        p.autoOkOverride.writtenReason ? 'manager_exception' : 'legacy_allowance'
+      ],
+    );
+  }
+  if (p.autoOkOverride?.enabled) {
+    lines.push(
+      [M.policyOverride(who(p.autoOkOverride.actor)), p.autoOkOverride.writtenReason]
+        .filter(Boolean)
+        .join(' · '),
+    );
+  } else if (p.automaticPassSuspended === false && p.passCriterion?.reason) {
+    lines.push(`자동 합격 예외 사유 · ${p.passCriterion.reason}`);
+  }
   return { lines, recorded: true };
 }
 
-function thresholdLines(task: TaskKind, threshold: number): string[] {
-  if (task === 'anomaly') return [M.policyScore(threshold.toFixed(3))];
+function thresholdLines(task: TaskKind, threshold: number, fail?: number | null): string[] {
+  if (task === 'anomaly')
+    return [
+      M.policyScore(exactThreshold(threshold, 4)),
+      fail === undefined
+        ? M.policyAnomalyUnknown
+        : fail === null
+          ? M.policyAnomalyNone
+          : M.policyAnomalyReject(exactThreshold(fail, 4)),
+      ...(typeof fail === 'number' && fail > threshold ? [M.policyAnomalyReview] : []),
+    ];
   if (task === 'goodbad' || task === 'kinds') return [];
+  const high = thresholdPercent(threshold);
+  const low = thresholdPercent(reviewFloor(threshold));
   return [
-    M.policyNg(Math.round(threshold * 100)),
-    M.policyReview(Math.round(reviewFloor(threshold) * 100)),
+    task === 'location' ? M.policyBox(high) : M.policyNg(high),
+    ...(low === high ? [] : [M.policyReview(low, high)]),
+    M.policyBelow(low),
   ];
 }
 

@@ -14,7 +14,7 @@ import { DropZone } from '../../components/DropZone';
 import { pickFiles } from '../../components/files';
 import { PageHeading } from '../../components/PageHeading';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
-import { data as D } from '../../messages';
+import { board as B, data as D } from '../../messages';
 import { enhancement as M } from '../../messages.enhancement';
 import { usePageTitle } from '../../usePageTitle';
 import { UploadPanel } from '../data/UploadPanel';
@@ -59,7 +59,8 @@ export function EnhancementData({ project }: { project: Project }) {
       <UploadPanel uploader={uploader} />
       <DropZone id="dropzone" compact={list.length > 0} onFiles={(f) => uploader.start(f)}>
         <div className="stack">
-          <b>{D.pickFolder}</b>
+          <b>{B.addMoreTitle}</b>
+          <span className="small muted">{B.addMoreHint}</span>
         </div>
         <div className="row">
           <Button size="sm" onClick={pick} disabled={uploader.busy}>

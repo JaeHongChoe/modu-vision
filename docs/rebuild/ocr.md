@@ -34,7 +34,7 @@
 
 ### 전사 교정과 추가 학습
 
-* `models/{id}/photos/{photoId}/transcript`에서 revision을 읽고 PUT으로 임시 저장한다. 하위 /accept에 해당 revision을 POST하면 비로소 확정 전사가 된다.
+* 리더 만들기에서 직접 입력한 정답은 해당 사진의 임시 전사로 저장한다. 수정하거나 확정한 뒤에도 학습에 사용한 값은 `trainingTexts`에 남는다. `models/{id}/photos/{photoId}/transcript`에서 revision을 읽고 PUT으로 임시 저장한다. 하위 /accept에 해당 revision을 POST하면 확정 전사가 된다.
 * `POST models/{id}/ocr/transcripts/import`에 UTF-8 CSV 문자열을 담은 `{"csv":"…"}`를 보낸다. 헤더는 `photoId,region,text,revision`이고 region은 1부터 시작한다. 예를 들어 한 줄은 `photo_…,1,KA-387614,0`이다. 사진마다 모든 영역을 넣어야 한다. 잘못된 행 또는 수정 충돌이 있으면 전체를 취소한다. 가져온 전사는 검토하고 /accept로 확정한다.
 * 고정 영역의 한국어 모바일 리더에서 `POST training`에 `{"advanced":{"warmStart":"job_ocr_…","epochs":10}}`을 보낸다. `POST models/{id}/ocr/fine-tune`에도 epochs를 보낼 수 있다. 202 응답의 id로 일반 jobs/{id}에서 진행·실패를 확인하거나 /cancel로 중지한다. 1~30회 CPU 학습을 지원한다. 완료 모델은 기존 활성 모델을 대체하지 않는다.
 * 사진 해시 앞 8자리의 정수를 10으로 나눈 나머지가 0~5면 학습, 6이면 임계값 선택, 7이면 독립 확인, 8~9면 최종 시험 그룹이다. 이미지 중복은 한 번만 쓰며 동일 이미지의 전사가 충돌하면 거부한다. 부모 리더의 알려진 보정 사진도 제외한다. 학습 당시의 해시·전사·분할을 모델 폴더에 보존한다. 같은 제품의 연속 촬영처럼 바이트가 다른 유사 사진은 구분하지 못한다.

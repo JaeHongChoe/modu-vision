@@ -25,9 +25,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 import yaml
 
 from backend.assistant.catalogue import policy
-from . import labelme, receiving, routes, segmentation, store
+from . import inspection_folders, labelme, receiving, routes, segmentation, store
 from backend.engine.oriented_geometry import RotatedBox, minimum_box, mask_box
-from .errors import ApiV2Error, not_found
+from .errors import ApiV2Error
 from .original_input import require_original
 from .response_models import JobResponse
 
@@ -41,6 +41,10 @@ class LabelImport(BaseModel):
     model_config = ConfigDict(extra="forbid")
     format: Format
     reviewed: bool
+    # An empty record alone does not prove that the operator checked the photo for defects.
+    reviewEmpty: bool = False
+    # Existing integrations add every photo. The browser requests skip unless the user opts in.
+    duplicatePolicy: Literal["skip", "add", "attach"] = "add"
     firstCornerAtHead: bool = False
     mapping: dict[str, str | None] = Field(default_factory=dict)
     previewToken: str | None = None
@@ -51,6 +55,16 @@ class LabelImport(BaseModel):
 class LabelPreview(BaseModel):
     previewToken: str
     photos: int
+    # Photos that a label file, record or class folder was found for (the rest come in without labels).
+    matchedPhotos: int = 0
+    eligiblePhotos: int = 0
+    eligibleMatches: int = 0
+    canAttach: bool = False
+    sourceLabelsPerClass: dict[str, int] = Field(default_factory=dict)
+    sourceFingerprint: str = ""
+    reviewedPhotos: int = 0
+    emptyRecords: list[str] = Field(default_factory=list)
+    omittedPhotos: list[str] = Field(default_factory=list)
     labelsPerClass: dict[str, int]
     unmatchedFiles: list[str]
     boxesOutsideImage: list[str]
@@ -84,12 +98,25 @@ def prune_staging(base, now):
     return live
 
 
-def stage_upload(request, project, token, entries, checkpoint):
+def valid_review(path, now):
+    return not path.is_symlink() and path.is_file() and path.stat().st_mtime + STAGE_SECONDS > now
+
+
+def stage_upload(request, project, report, entries, checkpoint):
     base = store.v2_dir(project) / "label-staging"
     base.mkdir(mode=0o700, exist_ok=True)
-    target = base / staging_key(request, token)
-    live = prune_staging(base, time.time())
+    # One private source per actor, project and set of path/content hashes. Each
+    # preview still expires separately and run() checks its options and project state.
+    target = base / staging_key(request, "files:" + report.sourceFingerprint)
+    review = "review-" + staging_key(request, report.previewToken)
+    now = time.time()
+    live = prune_staging(base, now)
     if target in live:
+        checkpoint()
+        for proof in target.glob("review-*"):
+            if not valid_review(proof, now):
+                proof.unlink()
+        (target / review).touch()
         os.utime(target)
         return
     from .lifecycle import check_space
@@ -101,14 +128,15 @@ def stage_upload(request, project, token, entries, checkpoint):
         paths = []
         for index, (path, upload) in enumerate(entries):
             checkpoint()
-            data = read(upload)
+            data = read(upload, path)
             used += len(data)
             if used > STAGE_BYTES:
-                raise ApiV2Error(413, "label_staging_full", "미리보기 보관 용량을 초과했습니다.")
+                raise ApiV2Error(413, "label_staging_full", "이 프로젝트의 미리보기 임시 보관 한도(256 MiB)를 넘습니다.")
             (pending / str(index)).write_bytes(data)
             paths.append(str(path))
         (pending / "paths.json").write_text(json.dumps(paths), encoding="utf-8")
         checkpoint()
+        (pending / review).touch()
         pending.rename(target)
 
 
@@ -119,28 +147,35 @@ class StagedLabelApply(LabelImport):
 def apply_staged(request, project, body, jid):
     with store.project_lock(project):
         base = store.v2_dir(project) / "label-staging"
-        target = base / staging_key(request, body.previewToken)
-        if not base.is_dir() or target not in prune_staging(base, time.time()):
+        key = staging_key(request, body.previewToken)
+        now = time.time()
+        live = prune_staging(base, now) if base.is_dir() else []
+        # A preview made before an upgrade uses the preview key for the directory.
+        target = next((path for path in live if path.name == key or valid_review(path / ("review-" + key), now)), None)
+        if target is None:
             raise ApiV2Error(409, "preview_expired", "미리보기 업로드를 다시 실행하십시오.")
         paths = json.loads((target / "paths.json").read_text(encoding="utf-8"))
         def entries():
             for index, path in enumerate(paths):
                 # The existing planner revisits files, so keep each staged source seekable.
-                yield store.safe_relative_path(path), SimpleNamespace(file=StagedFile(target / str(index)))
+                yield store.safe_relative_path(path), SimpleNamespace(file=SeekableSource(target / str(index)))
         result = run(request, project, body, list(entries()), jid)
         shutil.rmtree(target, ignore_errors=True)
         return result
 
 
-class StagedFile:
-    """Seekable staging source that opens a descriptor only during a read."""
+class SeekableSource:
+    """Keep descriptors bounded even when a folder contains thousands of sources."""
 
     def __init__(self, path):
         self.path = path
         self.position = 0
 
+    def open_binary(self):
+        return self.path.open("rb")
+
     def seek(self, offset, whence=0):
-        with self.path.open("rb") as file:
+        with self.open_binary() as file:
             file.seek(self.position)
             self.position = file.seek(offset, whence)
         return self.position
@@ -149,7 +184,7 @@ class StagedFile:
         return self.position
 
     def read(self, size=-1):
-        with self.path.open("rb") as file:
+        with self.open_binary() as file:
             file.seek(self.position)
             data = file.read(size)
             self.position = file.tell()
@@ -160,10 +195,13 @@ def invalid(path, message="이름표의 형식 또는 사진 크기를 확인하
     return ApiV2Error(422, "invalid_labels", message, details={"relativePath": str(path)})
 
 
-def read(upload):
+def read(upload, path=None):
     upload.file.seek(0)
     data = upload.file.read(routes.MAX_FILE_BYTES + 1)
     if len(data) > routes.MAX_FILE_BYTES:
+        if path is not None:
+            raise ApiV2Error(422, "invalid_labels", "사진과 이름표 파일은 각각 50 MiB까지 가져올 수 있습니다.",
+                             details={"relativePath": str(path), "reason": "file_too_large"})
         raise ValueError("file too large")
     return data
 
@@ -201,12 +239,52 @@ def decode_rle(value, size):
     return np.repeat(np.arange(len(counts), dtype=np.uint8) % 2, counts).reshape((h, w), order="F")
 
 
+class Images(dict):
+    """Uploaded photos (relative path -> size) with lazy indexes by file name and by stem for name-only matching."""
+
+    def _index(self, attr, key):
+        index = self.__dict__.get(attr)
+        if index is None or index[0] != len(self):
+            groups = {}
+            for p in self:
+                groups.setdefault(key(p), []).append(p)
+            index = self.__dict__[attr] = (len(self), groups)
+        return index[1]
+
+    def unique(self, attr, key, value):
+        found = self._index(attr, key).get(value, ())
+        return found[0] if len(found) == 1 else None
+
+
+def unique_name(images, name):
+    """The one uploaded photo with this file name (case-insensitive), or None when there is none or several."""
+    if isinstance(images, Images):
+        return images.unique("by_name", lambda p: p.name.casefold(), name.casefold())
+    found = [p for p in images if p.name.casefold() == name.casefold()]
+    return found[0] if len(found) == 1 else None
+
+
 def match_image(path, token, images):
-    name = store.safe_relative_path(token)
-    for candidate in (path.parent / name, name):
-        if candidate in images:
-            return candidate
-    return None
+    """The uploaded photo a label record names.
+
+    Other tools write the photo's path as they saw it on their own disk (another folder, an absolute path, Windows
+    separators), so after the exact relative path this falls back to the file name alone when exactly one uploaded
+    photo has it. The fallback only compares against the uploaded photos and never touches the file system.
+    """
+    try:
+        name = store.safe_relative_path(token)
+    except ApiV2Error:
+        name = None
+    if name is not None:
+        for candidate in (path.parent / name, name):
+            if candidate in images:
+                return candidate
+    if not isinstance(token, str):
+        return None
+    base = token.replace("\\", "/").rsplit("/", 1)[-1]
+    if base in ("", ".", ".."):
+        return None
+    return unique_name(images, base)
 
 
 def coco(path, raw, images, rows, unmatched):
@@ -261,7 +339,14 @@ def paired(path, images, *, voc_name=None):
     matches = [p for p in images if p.with_suffix("") in candidates]
     if len(matches) > 1:
         raise ValueError("ambiguous image")
-    return matches[0] if matches else (match_image(path, voc_name, images) if voc_name else None)
+    if matches:
+        return matches[0]
+    if voc_name:
+        return match_image(path, voc_name, images)
+    # A label file in an unrelated folder: pair it with the one photo of the same stem, if there is exactly one.
+    if isinstance(images, Images):
+        return images.unique("by_stem", lambda p: p.stem.casefold(), stem.name.casefold())
+    return None
 
 
 def names_for_yolo(entries):
@@ -375,7 +460,8 @@ def load_rows(entries, images, format):
                         raise ValueError("YOLO OBB requires four corners")
         except (ValueError, KeyError, TypeError, OverflowError, AttributeError, ElementTree.ParseError, yaml.YAMLError) as exc:
             raise invalid(current) from exc
-    unmatched.update(str(p) for p in entries if p not in consumed and p not in rows)
+    # A photo without a label is reported once, as an empty label (plan()), not again here as an unmatched file.
+    unmatched.update(str(p) for p in entries if p not in consumed and p not in rows and p not in images)
     return rows, unmatched
 
 
@@ -499,11 +585,70 @@ def photo_labels(task, size, mapped, reviewed, source, actor, ordered_head=False
         photo.update(data)
         segmentation.replace_png(photo, base64.b64encode(out.getvalue()).decode("ascii"), classes, classes)
         data.update({k: photo[k] for k in ("maskPng","maskClasses","defectPixels")})
+        if mapped and not data["defectPixels"]:
+            data["reviewed"] = False
+            data.pop("reviewedBy", None)
     return data
 
 
-def plan(entries, state, task, options, actor, checkpoint, *, project_id=None):
-    indexed, images, hashes = {}, {}, {}
+def attachment_targets(request, project, state, images, hashes, rows, incoming, prior, checkpoint):
+    """Offer a label-only operation when the entire set maps one-to-one to untouched originals."""
+    if (project["task"] not in ("detection", "segmentation") or not images
+            or any(p not in rows or prior[hashes[p]] != 1 or incoming[hashes[p]] != 1 for p in images)):
+        return {}
+    from . import access, prelabel
+
+    actor = getattr(request.state, "team_actor", None)
+    by_digest = {p.get("sha256"): pid for pid, p in state["photos"].items()}
+    targets = {}
+    for path, size in images.items():
+        checkpoint()
+        digest = hashes[path]
+        pid = by_digest[digest]
+        photo = state["photos"][pid]
+        if (photo.get("name") != path.name or (photo.get("width"), photo.get("height")) != size
+                or photo.get("revision") != 0 or photo.get("reviewed") is not False
+                or any(photo.get(k) for k in ("label", "labelSource", "split", "boxes", "maskPng", "maskClasses",
+                                              "importedImageLabels", "pendingLabel", "reviewedBy", "reviewedAt",
+                                              "smartProposal", "smartSeed"))
+                or pid in state.get("expertFlags", {}) or digest in state.get("fieldHoldout", {})
+                or not access.can_delete_photo(state, actor, photo)):
+            return {}
+        try:
+            access.check_photo_claim(request, state, pid)
+            prelabel.require_separate_confirmation(project, state, pid)
+            original = store.photo_path(project, photo)
+            if (original.is_symlink() or original.parent.is_symlink() or not original.is_file()
+                    or store.sha256_file(original) != digest):
+                return {}
+        except (ApiV2Error, OSError):
+            return {}
+        targets[path] = pid
+    return targets
+
+
+def attach_labels(request, project, state, jid, payload, targets):
+    """Commit under the same project lock as the repeated preview. No existing photo is an import undo target."""
+    started = time.time_ns()
+    routes._refuse_while_busy(request, project, "이름표를 추가", allow_uploads=True)
+    for path, annotation in payload.items():
+        photo = state["photos"][targets[path]]
+        photo.update(annotation, revision=photo["revision"] + 1)
+        if annotation["reviewed"]:
+            photo["reviewedAt"] = time.time()
+        routes.register_imported_classes(state, annotation)
+    receiving.advance(project, jid, "committing", "indexing")
+    store.add_job(state, jid, "import", added=0, skipped=[], kept=[], receivedPaths=[], attached=len(targets),
+                  finalized=True, last_state="done", started_ns=started, finished_ns=time.time_ns())
+    store.write_state(project, state)
+    return {**routes._job_view(request, project, jid, state["jobs"][jid]),
+            "idempotentReplay": False, "inputChanges": routes._input_changes(project, state)}
+
+
+def plan(entries, state, project, options, request, checkpoint):
+    task = project["task"]
+    actor = getattr(request.state, "team_actor", {}).get("username", "process-token")
+    indexed, images, hashes = {}, Images(), {}
     label_bytes = 0
     for path, upload in entries:
         checkpoint()
@@ -511,7 +656,7 @@ def plan(entries, state, task, options, actor, checkpoint, *, project_id=None):
             raise invalid(path, "상대 경로가 중복되었습니다.")
         indexed[path] = upload
         try:
-            raw = read(upload)
+            raw = read(upload, path)
             hashes[path] = hashlib.sha256(raw).hexdigest()
             if routes._importable_name(path.name) and not any(p.startswith(".") for p in path.parts):
                 with Image.open(io.BytesIO(raw)) as image:
@@ -528,7 +673,8 @@ def plan(entries, state, task, options, actor, checkpoint, *, project_id=None):
                 # Parse exactly the annotation bytes included in the preview fingerprint.
                 label_bytes += len(raw)
                 if label_bytes > STAGE_BYTES:
-                    raise ApiV2Error(413, "too_large", "이름표 자료가 너무 큽니다.")
+                    raise ApiV2Error(413, "too_large", "이름표 파일 합계가 256 MiB를 넘습니다.",
+                                     details={"scope": "labels", "limitBytes": STAGE_BYTES})
                 indexed[path] = SimpleNamespace(file=io.BytesIO(raw))
         except (ValueError, OSError, SyntaxError, Image.DecompressionBombError) as exc:
             raise invalid(path) from exc
@@ -538,20 +684,34 @@ def plan(entries, state, task, options, actor, checkpoint, *, project_id=None):
             restore_directions(indexed, images, rows)
         except (KeyError,TypeError,ValueError) as exc:
             raise invalid("photos.json") from exc
-    prior = {p.get("sha256") for p in state["photos"].values()}
+    prior = Counter(p.get("sha256") for p in state["photos"].values())
+    incoming = Counter(hashes[p] for p in images)
+    targets = attachment_targets(request, project, state, images, hashes, rows, incoming, prior, checkpoint)
+    if options.duplicatePolicy == "attach" and not targets:
+        raise ApiV2Error(409, "preview_changed", "기존 사진과 이름표 상태를 확인한 뒤 다시 미리보기를 실행하십시오.")
+    source_counts = Counter()
     project_names = {c.casefold(): c for c in store.all_labels(state)}
     names = project_names.copy()
     collisions, outside, clipped_files, empty, duplicates = {}, Counter(), Counter(), [], []
     payload, totals = {}, Counter()
+    empty_records, omitted_photos = [], []
     for path, size in images.items():
         checkpoint()
+        # Repeated input bytes can have contradictory annotations. Do not silently choose the first file.
+        duplicate = prior[hashes[path]] or incoming[hashes[path]] > 1
+        if duplicate:
+            duplicates.append(str(path))
+        ignore = duplicate and options.duplicatePolicy == "skip"
         mapped = []
+        skipped_label = False
         for source, box, polygons, rle in rows.get(path, []):
             source = store.clean_label(source)
+            source_counts[source] += 1
+            if ignore:
+                continue
             target = options.mapping.get(source, source)
-            if source.casefold() in project_names:
-                collisions[source] = project_names[source.casefold()]
             if target is None:
+                skipped_label = True
                 continue
             target = store.clean_label(target)
             if target.casefold() in project_names:
@@ -577,14 +737,24 @@ def plan(entries, state, task, options, actor, checkpoint, *, project_id=None):
                     polygons = []  # A clipped polygon cannot retain its original oriented rectangle.
             totals[target] += 1
             mapped.append((target, box, polygons, bitmap))
+        if ignore:
+            continue
         if not mapped:
             empty.append(str(path))
-        if hashes[path] in prior:
-            duplicates.append(str(path))
-        prior.add(hashes[path])
+        # Skipping a class can remove a real defect. Even a partially retained annotation
+        # must be checked again. Only classification may select one of several labels.
+        if task == "classification":
+            complete = bool(mapped)
+        else:
+            if path in rows and not rows[path]:
+                empty_records.append(str(path))
+            if skipped_label:
+                omitted_photos.append(str(path))
+            complete = not skipped_label and (bool(mapped) or options.reviewEmpty)
+        reviewed = options.reviewed and complete and path in rows and str(path) not in outside
         try:
-            payload[path] = photo_labels(task, size, mapped, options.reviewed and path in rows and str(path) not in outside,
-                                         options.format, actor, options.firstCornerAtHead and state.get("directionEnabled", False))
+            payload[path] = photo_labels(task, size, mapped, reviewed, options.format, actor,
+                                         options.firstCornerAtHead and state.get("directionEnabled", False))
         except ValueError as exc:
             raise invalid(path) from exc
         except ApiV2Error as exc:
@@ -592,47 +762,73 @@ def plan(entries, state, task, options, actor, checkpoint, *, project_id=None):
                 raise
             unmatched.add(str(path))
             payload[path] = photo_labels(task, size, [], False, options.format, actor, options.firstCornerAtHead and state.get("directionEnabled", False))
+    fingerprint = hashlib.sha256(json.dumps(sorted((str(p), digest) for p, digest in hashes.items())).encode()).hexdigest()
     token = hashlib.sha256(json.dumps({
-        "projectId": project_id,
+        "projectId": project["id"],
         "directionEnabled": state.get("directionEnabled",False),
-        "inputs": sorted((str(p), digest) for p,digest in hashes.items()),
+        "inputs": fingerprint,
+        "targets": sorted((str(p), pid) for p, pid in targets.items()) if options.duplicatePolicy == "attach" else [],
         "options": options.model_dump(exclude={"previewToken","jobId"}),
         "project": sorted((p.get("sha256") or "", p.get("label") or "") for p in state["photos"].values()),
         "labels": sorted(store.all_labels(state)),
     }, sort_keys=True).encode()).hexdigest()
-    report = LabelPreview(previewToken=token, photos=len(images), labelsPerClass=dict(totals),
+    report = LabelPreview(previewToken=token, photos=len(images), matchedPhotos=sum(p in rows for p in images),
+                          eligiblePhotos=len(payload), eligibleMatches=sum(p in rows for p in payload),
+                          sourceLabelsPerClass=dict(source_counts), canAttach=bool(targets), sourceFingerprint=fingerprint,
+                          reviewedPhotos=sum(item["reviewed"] for item in payload.values()),
+                          emptyRecords=sorted(empty_records), omittedPhotos=sorted(omitted_photos),
+                          labelsPerClass=dict(totals),
                           unmatchedFiles=sorted(unmatched), boxesOutsideImage=sorted(outside),
                           boxesClipped=sum(clipped_files.values()), clippedFiles=sorted(clipped_files),
                           boxesDropped=sum(outside.values()),
                           emptyLabels=sorted(empty), duplicatePhotos=sorted(duplicates), classCollisions=collisions)
-    return payload, hashes, report
+    return payload, hashes, report, targets
+
+
+class RegisteredSource(SeekableSource):
+    def __init__(self, root_fd, path):
+        super().__init__(path)
+        self.root_fd = root_fd
+
+    @contextmanager
+    def open_binary(self):
+        # Keep every lookup anchored to the approved directory, including reads
+        # for the final digest check after scanning the folder.
+        with ExitStack() as stack:
+            parent = self.root_fd
+            try:
+                for part in self.path.parts[:-1]:
+                    parent = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                    stack.callback(os.close, parent)
+                fd = os.open(self.path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+                stream = stack.enter_context(os.fdopen(fd, "rb"))
+                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                    raise invalid(self.path)
+            except OSError as exc:
+                raise ApiV2Error(409, "preview_changed", "입력 폴더의 자료를 다시 확인하십시오.") from exc
+            yield stream
 
 
 @contextmanager
-def server_entries(folder):
-    config = os.environ.get("MODU_INSPECTION_FOLDERS")
-    registered = json.loads(Path(config).read_text(encoding="utf-8")).get("input", {}) if config else {}
-    root = registered.get(folder)
-    if not root or not Path(root).is_absolute() or not Path(root).is_dir():
-        raise not_found("등록 폴더")
-    with ExitStack() as stack:
+def server_entries(request, folder):
+    def unavailable(exc):
+        raise ApiV2Error(422, "folder_unavailable", "서버에서 폴더와 파일을 모두 읽을 수 없습니다.") from exc
+
+    with inspection_folders.registered(request, "input", folder) as (_, root_fd):
         entries = []
-        root = Path(root).resolve()
-        for directory, dirs, files, fd in os.fwalk(root, follow_symlinks=False):
+        for directory, dirs, files, fd in os.fwalk(".", dir_fd=root_fd, follow_symlinks=False, onerror=unavailable):
             dirs[:] = sorted(d for d in dirs if not d.startswith("."))
             for name in sorted(files):
                 if name.startswith("."):
                     continue
-                relative = store.safe_relative_path(str(Path(directory, name).relative_to(root)))
                 try:
-                    handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
-                except OSError:
-                    continue
-                stream = stack.enter_context(os.fdopen(handle, "rb"))
-                if not stat.S_ISREG(os.fstat(handle).st_mode):
-                    stream.close()
-                    continue
-                entries.append((relative, SimpleNamespace(file=stream)))
+                    if not stat.S_ISREG(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+                        continue
+                except OSError as exc:
+                    unavailable(exc)
+                path = Path(directory) / name
+                relative = store.safe_relative_path(str(path))
+                entries.append((relative, SimpleNamespace(file=RegisteredSource(root_fd, path))))
                 if len(entries) > routes.MAX_FILES:
                     raise ApiV2Error(413, "too_many_files", "파일이 너무 많습니다.")
         yield entries
@@ -645,18 +841,25 @@ def run(request, project, options, entries, jid, *, stage=False):
         receiving.advance(project,jid,"indexing","indexing")
 
     with store.project_lock(project):
-        payload, hashes, report = plan(entries, store.read_state(project), project["task"], options,
-                                       getattr(request.state, "team_actor", {}).get("username", "process-token"),
-                                       checkpoint, project_id=project["id"])
+        state = store.read_state(project)
+        payload, hashes, report, targets = plan(entries, state, project, options, request, checkpoint)
         if options.previewToken is None:
             if stage:
-                stage_upload(request, project, report.previewToken, entries, checkpoint)
+                stage_upload(request, project, report, entries, checkpoint)
             return {"preview": report.model_dump(), "job": None}
         if options.previewToken != report.previewToken:
             raise ApiV2Error(409, "preview_changed", "사진, 이름표 또는 프로젝트가 바뀌었습니다. 다시 미리보기를 실행하십시오.")
-        receiving.advance(project,jid,"queued","indexing")
-        accepted = [(p, upload) for p, upload in entries if p in payload]
-        result = routes._import(request, project, accepted, None, None, jid, exchange=(payload, hashes))
+        if not payload and report.duplicatePhotos:
+            raise ApiV2Error(409, "duplicates_only", "중복 사진을 제외하면 가져올 사진이 없습니다.")
+        if project["task"] == "segmentation":
+            # Allow preview so the operator can map a reserved source name to a usable one.
+            segmentation.require_classes(report.labelsPerClass)
+        if options.duplicatePolicy == "attach":
+            result = attach_labels(request, project, state, jid, payload, targets)
+        else:
+            receiving.advance(project,jid,"queued","indexing")
+            accepted = [(p, upload) for p, upload in entries if p in payload]
+            result = routes._import(request, project, accepted, None, None, jid, exchange=(payload, hashes))
         return {"preview": report.model_dump(), "job": result}
 
 
@@ -667,7 +870,7 @@ async def import_labels_folder(project_id: str, request: Request, body: LabelImp
         raise ApiV2Error(422, "invalid_request", "등록 폴더 이름이 필요합니다.")
 
     def from_folder(jid):
-        with server_entries(body.folder) as entries:
+        with server_entries(request, body.folder) as entries:
             return run(request, project, body, entries, jid)
 
     return await execute(project, body, "queued", lambda jid: run_in_threadpool(from_folder, jid))

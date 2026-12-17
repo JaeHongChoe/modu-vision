@@ -28,9 +28,9 @@ def wait_for_gpu():
             ["nvidia-smi", "-i", visible, "--query-compute-apps=pid", "--format=csv,noheader"],
             text=True,
         ).strip()
-        if not busy:
+        if not busy and os.getloadavg()[0] <= 40:
             return
-        print("Waiting for the selected GPU", flush=True)
+        print("Waiting for the selected GPU or host load", flush=True)
         time.sleep(60)
 
 
@@ -58,11 +58,12 @@ def trial(project, rows, classes, task, variant, seed):
         geometry = measure(rows)
         limit = 8
 
+    experiments = {"native", "large", "backbone", "long", "balanced", "no_mosaic"}
     adv = dict(seed=seed)
     if variant != "baseline":
         limit = dense_epochs(len(train), "cuda:0")
     # scratch_fixed: the same recipe as scratch, rerun after the YOLOX prior and learning-rate fix.
-    if variant in ("candidate", "scratch", "scratch_fixed", "pretrained", "pretrained_low_lr", "tile"):
+    if variant in experiments or variant in ("candidate", "scratch", "scratch_fixed", "pretrained", "pretrained_low_lr", "tile"):
         if task == "segmentation":
             adv["patience"] = 15
             if variant == "pretrained_low_lr":
@@ -84,6 +85,17 @@ def trial(project, rows, classes, task, variant, seed):
                 ):
                     tile *= 2
                 geometry.update(tileSize=tile, tileOverlap=tile // 4)
+    if variant == "native":
+        geometry.update(input_size=640, tileSize=640, tileOverlap=160)
+    if variant == "large":
+        geometry["input_size"] = 960 if task == "detection" else 768
+    if variant == "backbone":
+        adv["model"] = "yolox_s"
+    if variant == "no_mosaic":
+        adv["augmentation"] = "none"
+    if variant == "long":
+        limit *= 2
+        adv["patience"] = 20
     recipe = dict(
         task=task,
         rows=rows,
@@ -93,13 +105,19 @@ def trial(project, rows, classes, task, variant, seed):
         batch=4,
         preset="fast",
         validation_only=True,
-        pretrained=variant in ("pretrained", "pretrained_low_lr")
+        pretrained=variant in experiments or variant in ("pretrained", "pretrained_low_lr")
         or (task == "detection" and variant in ("candidate", "tile")),
         advanced=adv,
         **geometry,
     )
     if variant != "baseline":
         recipe["trainingBudgetSeconds"] = dense_time_budget(len(train), recipe["device"])
+    if variant == "long":
+        recipe["trainingBudgetSeconds"] *= 2
+    if variant == "balanced":
+        recipe["rarePhotoSampler"] = True
+    if variant == "backbone":
+        recipe["pinWeights"] = True
     job = "job_" + hashlib.sha256(variant.encode()).hexdigest()[:32]
     models = project / "models"
     root = models / job
@@ -180,7 +198,7 @@ def main(args):
                 for variant in variants:
                     if variant == "pretrained_low_lr" and task != "segmentation":
                         continue
-                    if variant in ("tile", "scratch_fixed") and task != "detection":
+                    if variant in ("tile", "scratch_fixed", "balanced", "no_mosaic", "native", "backbone") and task != "detection":
                         continue
                     out = trial(project, rows, classes, task, variant, seed)
                     print(

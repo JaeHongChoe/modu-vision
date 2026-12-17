@@ -22,7 +22,15 @@ const openFolds = async (page: Page) => {
 const inputDir = () => process.env.MV_E2E_INSPECT_IN as string;
 
 type Gpus = {
-  devices: { index: number; name: string; totalMiB: number; freeMiB: number; heldBy: string[] }[];
+  devices: {
+    index: number;
+    name: string;
+    totalMiB: number;
+    freeMiB: number;
+    heldBy: string[];
+    logicalIndex: number | null;
+  }[];
+  training?: { state: string } | null;
   settings: {
     allowedGpuIndices: number[] | null;
     maxConcurrentJobs: number;
@@ -48,7 +56,8 @@ test('서버 GPU 화면은 서버가 보고한 장치와 같고, 관리자 설�
   await expect(cards).toHaveCount(server.body.devices.length);
   for (const [i, d] of server.body.devices.entries()) {
     await expect(cards.nth(i)).toContainText(d.name);
-    await expect(cards.nth(i)).toContainText(`전체 ${(d.totalMiB / 1024).toFixed(1)} GB`);
+    await expect(cards.nth(i)).toContainText('사용·예약');
+    await expect(cards.nth(i)).toContainText(`전체 ${(d.totalMiB / 1024).toFixed(1)} GiB`);
   }
   // 서버 전체 대기열: 서버가 주는 항목 수와 같다 (이 서버는 학습이 없어 비어 있다)
   const queue = await api<{ items: { id: string; projectName: string }[] }>('/server/queue');
@@ -59,18 +68,40 @@ test('서버 GPU 화면은 서버가 보고한 장치와 같고, 관리자 설�
       page.getByRole('heading', { name: '서버의 학습 대기열' }).locator('..'),
     ).toContainText(queue.items[0]?.projectName ?? '');
   await shot(page, 'review-1-gpus');
-  // 설정: 동시에 돌 학습 수를 바꾸고 되돌린다
   const { allowedGpuIndices, maxConcurrentJobs, defaultConcurrency } = server.body.settings;
   const original = { allowedGpuIndices, maxConcurrentJobs };
-  // 칸에는 서버가 준 값(정하지 않았으면 GPU 수)이 들어 있고, 기본값이 GPU 수라고 말한다
+  const cpuMode = server.body.training?.state === 'cpu';
+  const usable = cpuMode ? 0 : server.body.devices.filter((d) => d.logicalIndex !== null).length;
+  // 장치 상태는 한 번만 말하고, 물리 장치가 학습에 쓰이는 것처럼 보이지 않는다
+  if (cpuMode) {
+    await expect(page.getByRole('status').filter({ hasText: 'CPU로 지정해' })).toHaveCount(1);
+    await expect(page.getByText('한 장도 보이지 않습니다')).toHaveCount(0);
+    await expect(page.getByText(/GPU 한 장을 씁니다|학습이 대기할 수 있습니다/)).toHaveCount(0);
+  }
+  if (usable === 0) {
+    // 학습에 쓸 수 있는 GPU가 없으면 적용되지 않는 설정 칸을 내놓지 않는다
+    await expect(page.getByText(/GPU 선택과 동시 학습 수 설정은 적용되지 않습니다/)).toBeVisible();
+    await expect(page.getByLabel('동시에 돌 학습 수')).toHaveCount(0);
+    await expect(page.getByText('학습에 사용', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('학습에 사용 허용', { exact: true })).toHaveCount(0);
+    expect(errors).toEqual([]);
+    return;
+  }
+  // 설정: 동시에 돌 학습 수를 바꾸고 되돌린다
+  // 칸에는 서버가 준 값(정하지 않았으면 GPU 수)이 들어 있고, 기본값이 쓸 수 있는 GPU 수라고 말한다
   await expect(page.getByLabel('동시에 돌 학습 수')).toHaveValue(String(maxConcurrentJobs));
-  if (defaultConcurrency)
+  if (defaultConcurrency === usable)
     await expect(
-      page.getByText(`정하지 않으면 이 서버의 GPU 수(${defaultConcurrency})가 기본값입니다.`),
+      page.getByText(`정하지 않으면 학습에 쓸 수 있는 GPU 수(${usable})가 기본값입니다.`),
     ).toBeVisible();
   await page.getByLabel('동시에 돌 학습 수').fill('3');
   await page.getByRole('button', { name: '저장', exact: true }).click();
-  await expect(page.getByText('저장했습니다. 다음 학습 접수부터 적용됩니다.')).toBeVisible();
+  await expect(
+    page.getByText('저장했습니다. 대기 중인 학습을 포함해 다음 GPU 배정부터 적용됩니다.', {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(page.getByText('저장했습니다. 다음 학습 접수부터 적용됩니다.')).toHaveCount(0);
   expect((await api<Gpus>('/server/gpus')).settings.maxConcurrentJobs).toBe(3);
   await api('/server/gpus/settings', original, 'PUT');
   expect((await api<Gpus>('/server/gpus')).settings).toMatchObject(original);
@@ -85,6 +116,13 @@ type Row = {
   decisionRevision: number;
   needsReview: boolean;
   decisionSourceRun: string | null;
+  decisionSourcePhotoId?: number | null;
+  previousDecision?: {
+    sourceRun: string;
+    sourcePhotoId?: number | null;
+    sourceSorting?: boolean | null;
+    decision: string | null;
+  } | null;
   regionDecisions: { evidenceHash: string; decision: string | null }[];
 };
 type Run = { id: string; state: string; policyRevision: string; needsReviewCount: number };
@@ -96,20 +134,43 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const { id } = await seedDetection('e2e 이어받은 판정', 40, 28);
-  await trainFast(id);
+  const modelId = await trainFast(id);
   rmSync(inputDir(), { recursive: true, force: true });
   mkdirSync(inputDir(), { recursive: true });
-  const write = (name: string, seed: number, defect: boolean) =>
-    writeFileSync(join(inputDir(), name), new Uint8Array(detectionImage(seed, defect).buffer));
-  for (let i = 0; i < 6; i++) write(`c${i}.png`, 500 + i * 7, i % 2 === 0);
+  const write = (name: string, seed: number, defect: boolean, offset = 0) =>
+    writeFileSync(
+      join(inputDir(), name),
+      new Uint8Array(detectionImage(seed, defect, offset).buffer),
+    );
+  // 흠집 없는 합성 사진은 12장마다 같은 바이트가 반복된다. 처음 6장은 배경을 달리해 학습과 분리한다.
+  for (let i = 0; i < 6; i++) write(`c${i}.png`, 500 + i * 7, i % 2 === 0, 1);
 
   // 첫 검사
   const startRun = async () => {
-    await page.goto(`/p/${id}/result/inspect`);
-    // 화면이 다 그려지기 전에 고르면 그 선택이 사라진다. 다른 종단 시험처럼 제목을 먼저 기다린다.
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('폴더 검사');
-    await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
-    await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+    await page.goto(`/p/${id}/operate/inspect`);
+    await page.getByRole('radio', { name: '서버 폴더' }).check();
+    const start = page.getByRole('button', { name: '검사 시작', exact: true });
+    // 이 시험의 작은 학습은 서버가 위치 부족으로 판단할 수 있다. 그런 모델은 화면이 검사 시작을 막고 이유를 말하므로
+    // 그것을 확인한 뒤, 이 시험의 대상(이어받은 판정)을 위해 같은 폴더 검사를 서버 API로 직접 시작한다.
+    const results = await api<{ operatingEvidence?: { reason?: string | null } | null }>(
+      `/projects/${id}/models/${modelId}/results`,
+    );
+    if (results.operatingEvidence?.reason === 'insufficient_localization') {
+      await expect(
+        page.getByText(/불량 위치를 충분히 찾지 못한 모델이라 검사를 시작할 수 없습니다/),
+      ).toBeVisible();
+      await expect(start).toBeDisabled();
+      await expect(page.getByRole('button', { name: '실시간 검사 시작하기' })).toHaveCount(0);
+      // 화면이 고르는 것과 같은 폴더: 서버가 준 입력 폴더의 첫 항목
+      const folders = await api<{ input: string[] }>(`/projects/${id}/inspection-folders`);
+      const { id: run } = await api<{ id: string }>(
+        `/projects/${id}/models/${modelId}/inspections/folder`,
+        { folder: folders.input[0] },
+      );
+      await page.goto(`/p/${id}/operate/inspect/${run}`);
+      return run;
+    }
+    await start.click();
     await expect(page).toHaveURL(/\/inspect\/[0-9a-f]+/);
     return /\/inspect\/([0-9a-f]+)/.exec(page.url())?.[1] as string;
   };
@@ -153,15 +214,24 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   const carried = byName.get(kept.name) as Row;
   expect(carried.decision).toBe('NG');
   expect(carried.decisionSourceRun).toBe(first);
+  expect(carried.decisionSourcePhotoId).toBe(kept.id);
   const blocked = byName.get(changed.name) as Row;
   expect(blocked.needsReview).toBe(true);
+  // 이어받지 못한 이전 판정은 서버가 행에 함께 준다 (어느 검사에서 사람이 무엇으로 확정했는가)
+  expect(blocked.previousDecision).toEqual({
+    sourceRun: first,
+    sourcePhotoId: changed.id,
+    sourceSorting: false,
+    decision: 'NG',
+  });
 
   // 화면: 상태, 이유, 이어받은 판정의 출처, 복사 차단
   await expect(
-    page.getByRole('heading', { level: 1, name: '검사를 마쳤지만 다시 확인할 사진이 있습니다' }),
+    page.getByRole('heading', { level: 1, name: '자동 검사 후 다시 판정할 사진이 있습니다' }),
   ).toBeVisible();
   await openFolds(page);
   await expect(page.getByText(/재검토가 필요한 사진 1장을 다시 판정하기 전에는/)).toBeVisible();
+  await expect(page.getByText(/확정 전이어서 재검 폴더로 복사됩니다/)).toHaveCount(0);
   await expect(page.getByRole('button', { name: '복사', exact: true })).toBeDisabled();
   await page.getByRole('radio', { name: /^전체/ }).check({ force: true });
   // 이어받은 판정: 흐린 한 줄(누가·언제), 출처 검사는 title
@@ -171,8 +241,57 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   await shot(page, 'review-2-carried-list');
 
   // 한 장씩 확인: 재검토가 필요한 사진은 이유를 말하고 다시 판정해야 풀린다
-  await page.getByRole('button', { name: new RegExp(`^${blocked.id}번 `) }).click();
+  await expect(
+    page.getByText(
+      new RegExp(
+        `이전 검사 ${first.slice(0, 6)}에서 불합격으로 확정했지만 근거가 달라 다시 판정합니다`,
+      ),
+    ),
+  ).toBeVisible();
+  const recheck = page
+    .getByRole('row')
+    .filter({ has: page.getByRole('button', { name: new RegExp(`^${blocked.id}번 `) }) });
+  await expect(recheck.getByText('재검토 필요', { exact: true })).toHaveCount(1);
+  await recheck.getByRole('button', { name: new RegExp(`^${blocked.id}번 `) }).click();
   await expect(page.getByText('재검토가 필요한 사진입니다', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(new RegExp(`이전 검사 ${first.slice(0, 6)}에서 불합격으로 확정한 사진입니다`)),
+  ).toBeVisible();
+  // 비교하는 동안 확정 키가 현재 사진으로 전달되지 않으며, 검사와 사진 번호를 함께 대조합니다.
+  const compare = page.getByRole('button', { name: '이전 사진과 비교' });
+  await expect(compare).toBeVisible();
+  await page.keyboard.press('p');
+  await expect(page.locator('#decide-armed-note')).toContainText('판정 근거가 바뀐 사진입니다');
+  await compare.click();
+  const dialog = page.getByRole('dialog');
+  const shown = dialog.locator('.lb-photo img').first();
+  const verify = async (run: string, photo: number, when: string) => {
+    await expect(dialog).toContainText(`${when} 검사 ${run.slice(0, 6)} · 사진 ${photo}번`);
+    await expect(shown).toHaveAttribute(
+      'src',
+      new RegExp(`/inspections/${run}/photos/${photo}/image\\?size=2560`),
+    );
+    await expect
+      .poll(() => shown.evaluate((im: HTMLImageElement) => im.naturalWidth))
+      .toBeGreaterThan(0);
+  };
+  await verify(first, changed.id, '이전');
+  await expect(dialog.getByRole('link', { name: '이전 검사 전체 보기 (새 창)' })).toHaveAttribute(
+    'href',
+    `/p/${id}/operate/inspect/${first}`,
+  );
+  await page.keyboard.press('f');
+  await page.keyboard.press('ArrowRight');
+  await verify(second, blocked.id, '이번');
+  await dialog.getByRole('button', { name: '이전 검사 사진', exact: true }).click();
+  await verify(first, changed.id, '이전');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#decide-armed-note')).toHaveCount(0);
+  await expect(compare).toBeVisible();
+  await expect(page.locator('.decide-buttons')).toBeInViewport({ ratio: 1 });
+  await expect(compare).toBeInViewport({ ratio: 1 });
+  await expect(page).toHaveURL(new RegExp(`/operate/inspect/${second}$`));
   const regions = blocked.regionDecisions;
   if (regions.length > 0) {
     await page.getByRole('button', { name: '영역 1 확인' }).click();
@@ -185,8 +304,19 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
       })
       .toBe('confirm');
   }
+  await expect(page.locator('.review-verdict')).toContainText('재검토 필요');
   await shot(page, 'review-3-needs-review');
-  await page.getByRole('button', { name: '합격으로 확정', exact: true }).click();
+  const pass = page.getByRole('button', { name: '합격으로 확정', exact: true });
+  await expect(pass).toBeEnabled();
+  await page.keyboard.press('p');
+  await expect(pass).toHaveAttribute('aria-describedby', 'decide-armed-note');
+  await expect(page.locator('#decide-armed-note')).toContainText('판정 근거가 바뀐 사진입니다');
+  await expect(page.locator('.decide-buttons')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('#decide-armed-note')).toBeInViewport({ ratio: 1 });
+  const stillHeld = await api<Run>(`/projects/${id}/inspections/${second}`);
+  expect(stillHeld.state).toBe('needs_review');
+  expect(stillHeld.needsReviewCount).toBe(1);
+  await pass.click();
   await until(
     '재검토 해제',
     () => api<Run>(`/projects/${id}/inspections/${second}`),
@@ -196,29 +326,229 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   await page.getByRole('button', { name: '목록으로' }).click();
   await openFolds(page);
   await expect(page.getByRole('button', { name: '복사', exact: true })).toBeEnabled();
+  const remaining = await api<Run & { reviewCount: number }>(
+    `/projects/${id}/inspections/${second}`,
+  );
+  if (remaining.reviewCount > 0)
+    await expect(
+      page.getByText(`재검 ${remaining.reviewCount}장은 확정 전이어서 재검 폴더로 복사됩니다.`),
+    ).toBeVisible();
   // 이어받은 판정도 새로 판정해 바꿀 수 있다 (감사 기록이 남는다)
   expect(readdirSync(inputDir())).toHaveLength(6);
-  await page.goto(`/p/${id}/result/field`);
+  await page.goto(`/p/${id}/operate/model/field`);
   await page
     .locator('summary')
     .filter({ hasText: /^판정한 사진 보내기/ })
     .click();
-  await page.getByLabel('사람이 판정한 사진').selectOption(first + '-' + kept.id);
+  const trialTag = '시험 검사 · 현장 판정 아님';
+  const selected = page.getByLabel('사람이 판정한 사진');
+  // 두 번째 검사에서 교체한 사진(900)은 프로젝트의 36번과 이름만 다르다.
+  await selected.selectOption(second + '-' + blocked.id);
+  await expect(page.getByRole('button', { name: '평가 목록에 담기' })).toBeDisabled();
+  await expect(page.getByText(/이미 프로젝트에 있거나 학습 자료에 포함된 사진/)).toBeVisible();
+  await selected.selectOption(first + '-' + kept.id);
+  await expect(page.getByRole('button', { name: '평가 목록에 담기' })).toBeEnabled();
+  await expect(selected.locator('option:checked')).toContainText(trialTag);
+  // 다른 담당자가 먼저 담아 둔 목록도 고정하는 순간에 다시 확인한다.
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await other
+    .locator('summary')
+    .filter({ hasText: /^판정한 사진 보내기/ })
+    .click();
+  await other.getByLabel('사람이 판정한 사진').selectOption(first + '-' + kept.id);
+  await expect(other.getByRole('button', { name: '평가 목록에 담기' })).toBeEnabled();
+  await other.getByRole('button', { name: '평가 목록에 담기' }).click();
+  await expect(other.locator('.held-list')).toContainText(trialTag);
+  await expect(other.getByRole('button', { name: '이름표 후보로 보내기' })).toBeDisabled();
+  await expect(other.getByText(/평가 목록에 담은 사진입니다/)).toBeVisible();
   await page.getByRole('button', { name: '이름표 후보로 보내기' }).click();
   await expect(page.getByRole('link', { name: '원래 검사 보기' })).toHaveAttribute(
     'href',
-    `/p/${id}/result/inspect/${first}`,
+    `/p/${id}/operate/inspect/${first}`,
   );
   await expect(page.getByText(/제안한 판정: 불합격/)).toBeVisible();
+  await expect(
+    page.getByRole('status').filter({ hasText: '이름표 후보로 보냈습니다' }),
+  ).toContainText(trialTag);
+  const summary = page.locator('[aria-labelledby="field-summary"]');
+  await expect(summary).toContainText(trialTag);
+  await expect(summary).toContainText('시험 검사 후보 1장');
+  await expect(summary).not.toContainText('현장 후보 1장');
+  await expect(page.getByRole('button', { name: '평가 목록에 담기' })).toBeDisabled();
+  await expect(page.getByText(/이미 프로젝트에 있거나 학습 자료에 포함된 사진/)).toBeVisible();
+  await page.setViewportSize({ width: 820, height: 860 });
+  for (const name of ['원래 검사 보기', '이름표 검토']) {
+    expect(
+      await page
+        .getByRole('link', { name, exact: true })
+        .evaluate((a) => a.getClientRects().length),
+    ).toBe(1);
+  }
   await fieldCapture(page, 'candidate');
-  await page.getByRole('button', { name: '평가 목록에 담기' }).click();
-  await page.getByRole('button', { name: '평가 사진으로 고정' }).click();
-  await page.getByRole('button', { name: '고정', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('학습 데이터와 겹치거나');
-  await fieldCapture(page, 'refused');
+  // 거절을 받은 창에서 요약을 읽는 중 연결이 끊겨도 선택과 거절 사유를 보존합니다.
+  await other.route(`**/projects/${id}/field`, (route) => route.abort(), { times: 1 });
+  await other.getByRole('button', { name: '평가 사진으로 고정' }).click();
+  const refused = other.waitForResponse((r) => r.url().endsWith('/field/holdout'), {
+    timeout: 20000,
+  });
+  await other.getByRole('button', { name: '고정', exact: true }).click();
+  expect((await refused).status()).toBe(409);
+  expect((await (await refused).json()).code).toBe('invalid_holdout');
+  const badRow = other.locator('.held-list li');
+  const retry = other.getByRole('button', { name: '다시 시도', exact: true });
+  await expect(retry).toBeVisible();
+  await expect(badRow.getByRole('alert')).toContainText('이미 프로젝트에 있습니다.');
+  await expect(other.getByRole('button', { name: '평가 사진으로 고정' })).toBeDisabled();
+  await retry.click();
+  const refreshed = other.locator('[aria-labelledby="field-summary"]');
+  await expect(refreshed).toContainText('시험 검사 후보 1장');
+  await expect(refreshed).not.toContainText('현장 후보 1장');
+  await expect(badRow.getByRole('alert')).toContainText(
+    '평가 목록 1번 사진은 이미 프로젝트에 있습니다.',
+  );
+  await expect(badRow).toBeFocused();
+  await expect(badRow).toBeInViewport();
+  await expect(other.getByRole('button', { name: '평가 사진으로 고정' })).toBeDisabled();
+  await fieldCapture(other, 'refused');
+  await badRow.getByRole('button', { name: /평가 목록에서 빼기/ }).click();
+  await expect(other.getByRole('alert')).toHaveCount(0);
+  await expect(other.locator('.held-list')).toHaveCount(0);
+  await expect(other.getByRole('button', { name: '평가 목록에 담기' })).toBeDisabled();
+  await other.close();
   await page.getByRole('link', { name: '변화 감지 보기' }).click();
-  // 이 프로젝트는 사용할 모델을 지정하지 않았으므로 변화 감지는 그 이유와 할 일을 한 번 말한다
-  await expect(page.getByRole('heading', { name: '사용할 모델이 아직 없습니다' })).toBeVisible();
+  // 이 프로젝트는 운영 모델을 지정하지 않았으므로 변화 감지는 그 이유와 할 일을 한 번 말한다
+  await expect(page.getByRole('heading', { name: '운영 모델이 아직 없습니다' })).toBeVisible();
   await fieldCapture(page, 'inspected');
+  expect(errors).toEqual([]);
+});
+
+test('재검 100장이 넘는 검사에서 키보드로 빠르게 확정해도 남은 수가 멈추지 않고, 확정 한 건마다 목록을 다시 읽지 않는다', async ({
+  page,
+}) => {
+  test.setTimeout(900_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const { id } = await seedDetection('e2e 재검 많은 확인', 40, 28);
+  const modelId = await trainFast(id);
+  rmSync(inputDir(), { recursive: true, force: true });
+  mkdirSync(inputDir(), { recursive: true });
+  for (let i = 0; i < 220; i++)
+    writeFileSync(
+      join(inputDir(), `v${String(i).padStart(3, '0')}.png`),
+      new Uint8Array(detectionImage(300 + i, i % 3 === 0).buffer),
+    );
+  const folders = await api<{ input: string[] }>(`/projects/${id}/inspection-folders`);
+  const { id: run } = await api<{ id: string }>(
+    `/projects/${id}/models/${modelId}/inspections/folder`,
+    { folder: folders.input[0] },
+  );
+  const done = await until(
+    '검사',
+    () => api<Run & { reviewCount: number }>(`/projects/${id}/inspections/${run}`),
+    (r) => r.state === 'completed' || r.state === 'needs_review',
+    300_000,
+  );
+  // 새 모델은 자동 합격이 보류되어 양품 후보도 재검으로 온다 (220장 중 약 3분의 2): 쪽(100행) 경계를 넘길 만큼 있다
+  expect(done.reviewCount).toBeGreaterThan(105);
+
+  await page.goto(`/p/${id}/operate/inspect/${run}`);
+  await page.getByRole('button', { name: '확인 시작' }).click();
+  const review = page.getByLabel('한 장씩 확인');
+  await expect(review).toBeVisible();
+  const reject = review.getByRole('button', { name: '불합격으로 확정' });
+  // 처리하지 못한 사진이 있으면 먼저 온다: 확정할 수 있는 사진까지 넘긴다
+  for (let i = 0; i < 20 && !(await reject.isVisible()); i++) await page.keyboard.press(']');
+  await expect(reject).toBeEnabled();
+  const remaining = async () =>
+    Number(/(\d+)장/.exec(await page.locator('.review-remaining').innerText())?.[1] ?? 0);
+  const start = await remaining();
+
+  const position = review
+    .getByRole('group', { name: '사진 넘기기' })
+    .locator('.muted[aria-live="polite"]');
+  const firstPosition = await position.innerText();
+  expect(firstPosition).toMatch(/^\d+ \/ 220$/);
+  const base = `/api/v2/projects/${id}/inspections/${run}`;
+  const seen = { decisions: 0, summaries: 0, pages: 0 };
+  page.on('request', (r) => {
+    const path = new URL(r.url()).pathname;
+    if (r.method() === 'POST' && path.endsWith('/decision')) seen.decisions += 1;
+    else if (r.method() === 'GET' && path === base) seen.summaries += 1;
+    else if (r.method() === 'GET' && path === `${base}/photos`) seen.pages += 1;
+  });
+  const presses = 105;
+  let stalls = 0;
+  let last = start;
+  for (let i = 0; i < presses; i++) {
+    await page.keyboard.press('f');
+    await page.waitForTimeout(120);
+    const now = await remaining();
+    if (now >= last) stalls += 1;
+    last = Math.min(last, now);
+  }
+  await expect.poll(remaining, { timeout: 30_000 }).toBe(start - presses);
+  // 화면은 보낸 확정을 바로 센다. 부하가 큰 서버에서는 기록 요청이 줄을 서 있으므로 서버 수가 따라올 때까지 기다린다
+  // (확정 하나라도 기록되지 않으면 여기서 멈춘다).
+  await expect
+    .poll(
+      async () =>
+        (await api<{ reviewCount: number }>(`/projects/${id}/inspections/${run}`)).reviewCount,
+      { timeout: 120_000 },
+    )
+    .toBe(start - presses);
+  expect(seen.decisions).toBe(presses);
+  // 연달아 확정하면 요약을 묶어 읽고, 목록은 쪽 경계에서 다음 쪽만 읽는다.
+  expect(seen.summaries).toBeLessThanOrEqual(Math.floor(presses / 2));
+  expect(seen.pages).toBeLessThanOrEqual(4);
+  expect(stalls).toBeLessThanOrEqual(5);
+  await test.step('먼저 누른 사진의 응답이 나중에 와도 마지막에 누른 사진만 되돌린다', async () => {
+    const number = review.getByRole('heading').locator('.mono');
+    await expect(reject).toBeEnabled();
+    const first = await number.innerText();
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let saved = false;
+    await page.route(
+      '**/decision',
+      async (route) => {
+        const response = await route.fetch();
+        saved = response.ok();
+        await delayed;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    const path = (n: string) => `${base}/photos/${Number(n.replace('No. ', ''))}/decision`;
+    const late = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === path(first) && r.request().method() === 'POST',
+    );
+    const recorded = review.locator('.review-last');
+    let second: string;
+    try {
+      await page.keyboard.press('f');
+      await expect.poll(() => saved).toBe(true);
+      await expect(number).not.toHaveText(first);
+      second = await number.innerText();
+      await expect(reject).toBeEnabled();
+      await page.keyboard.press('f');
+      await expect(recorded).toContainText(`${second} · 불합격으로 확정`);
+    } finally {
+      release();
+    }
+    await (await late).finished();
+    // 두 건 모두 반영되면 지나온 처리 불가 사진 뒤에서 첫 재검 자리가 유지된다.
+    await expect(position).toHaveText(firstPosition);
+    await expect(recorded).toContainText(`${second} · 불합격으로 확정`);
+    const removed = page.waitForRequest(
+      (r) => r.method() === 'DELETE' && new URL(r.url()).pathname.endsWith('/decision'),
+    );
+    await page.keyboard.press('z');
+    expect(new URL((await removed).url()).pathname).toBe(path(second));
+    await expect(page.locator('.toast')).toContainText(`${second} · 확정을 되돌렸습니다.`);
+    await expect.poll(remaining).toBe(start - presses - 1);
+  });
   expect(errors).toEqual([]);
 });

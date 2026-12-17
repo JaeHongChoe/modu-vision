@@ -1,0 +1,12 @@
+[Unit]
+Description=Modu camera collector
+After=network-online.target
+[Service]
+EnvironmentFile=-%h/.config/modu-line/camera.env
+ExecStart=%h/.local/share/modu-line/venv/bin/python %h/.local/share/modu-line/collector/collector.py %h/.config/modu-line/camera.toml
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+UMask=0077
+[Install]
+WantedBy=default.target

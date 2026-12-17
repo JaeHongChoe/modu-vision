@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../types';
+import { createFakeApi } from '../fake';
 import { createHttpApi } from './index';
 import type { ServerJob, ServerPhotoPage, ServerProject } from './serverTypes';
 
@@ -64,18 +65,30 @@ describe('HTTP 어댑터: 사진·이름표 관리', () => {
   it('사진 빼기는 한 번의 삭제 호출, 중복 정리는 서버가 고른 중복 사진만 보낸다', async () => {
     const s = fakeServer((k) =>
       k.startsWith('POST')
-        ? { deleted: [], counts: emptyPage.counts, labels: [] }
+        ? { deleted: ['b'], counts: emptyPage.counts, labels: [] }
         : k.includes('duplicate=true')
-          ? page([ph('b', { duplicateOf: 'a' })])
+          ? page([
+              ph('b', {
+                duplicateOf: 'a',
+                duplicateOriginal: {
+                  name: 'a.png',
+                  label: '양품',
+                  stamp: 'same',
+                  protected: false,
+                },
+              }),
+            ])
           : page([ph('a'), ph('b', { duplicateOf: 'a' })]),
     );
     const api = createHttpApi({ fetch: s.fetchImpl });
     await api.removePhotos('p1', ['a', 'b']);
-    const r = await api.removeDuplicates('p1');
+    const pairs = await api.listDuplicates('p1');
+    expect(pairs[0]?.first).toEqual({ id: 'a', file: 'a.png', label: '양품' });
+    const r = await api.removeDuplicates('p1', { pairs });
     expect(r.removed).toBe(1);
     expect(s.calls.filter((c) => c.method === 'POST').map((c) => [c.url, c.body])).toEqual([
       ['/projects/p1/photos/delete', { ids: ['a', 'b'] }],
-      ['/projects/p1/photos/delete', { ids: ['b'] }],
+      ['/projects/p1/photos/delete', { ids: ['b'], duplicateChecks: { b: 'same' } }],
     ]);
   });
   it('이름표 만들기·이름 바꾸기·지우기는 이름으로 부르고, 같은 이름은 duplicate-label', async () => {
@@ -115,6 +128,30 @@ describe('HTTP 어댑터: 사진·이름표 관리', () => {
 });
 
 describe('HTTP 어댑터', () => {
+  it('사용 중지한 모델은 이전 수만 남기고 현재 성능이나 합격 근거를 계산하지 않는다', async () => {
+    const evaluationFacts = { split: 'test', total: 24, defects: 12, missed: 1, overcalls: 3 };
+    const s = fakeServer((key) =>
+      key.includes('/results')
+        ? {
+            inputFormatBlocked: true,
+            evaluationFacts,
+            accuracy: 0.93,
+            validationPolicy: { verified: true },
+          }
+        : project({ latestModelId: 'old', latestJob: null, blockedModelIds: ['old'] }),
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    expect((await api.getProject('p1')).blockedModelIds).toEqual(['old']);
+    const result = await api.getResults('p1');
+    expect(result).toMatchObject({
+      inputFormatBlocked: true,
+      evaluationFacts,
+      score: null,
+      wrong: [],
+    });
+    expect(result.passEvidence).toBeUndefined();
+  });
+
   it('서버가 모르는 기능은 capabilities로 알리고 흉내 내지 않는다', async () => {
     const api = createHttpApi({ fetch: fakeServer(() => ({})).fetchImpl });
     expect(api.capabilities).toMatchObject({
@@ -129,7 +166,7 @@ describe('HTTP 어댑터', () => {
       modelPackage: true,
       segmentationTask: true,
     });
-    expect(api.capabilities.speeds).toEqual(['빠르게', '꼼꼼하게']);
+    expect(api.capabilities.speeds).toEqual(['빠르게', '보통', '꼼꼼하게']);
     expect(await api.listTestSamples('p1')).toEqual([]);
   });
 
@@ -160,6 +197,13 @@ describe('HTTP 어댑터', () => {
       Array.from({ length: n }, (_, i) => ph(`${prefix}${i}`, { label: prefix }));
     const s = fakeServer((k) => {
       if (k.includes('/photos/counts')) return { counts, duplicateCount: 3 };
+      if (k.includes('photoId=ok119&limit=1'))
+        return {
+          items: [ph('ok119', { label: 'ok' })],
+          nextCursor: null,
+          counts,
+          duplicateCount: 3,
+        };
       const limit = Number(/limit=(\d+)/.exec(k)?.[1] ?? 100);
       const label = /label=([^&]*)/.exec(k)?.[1] ?? '';
       const all = label === 'ok' ? ids('ok', 120) : label === 'ng' ? ids('ng', 10) : [];
@@ -180,11 +224,55 @@ describe('HTTP 어댑터', () => {
       ['ng', 10, 10],
     ]);
     expect(first.duplicateCount).toBe(3);
+    const linked = await api.getDataset('p1', 'ok119');
+    if (linked.kind !== 'classification') throw new Error('kind');
+    expect(linked.labels[0]?.photoIds).toEqual(['ok119', ...first.labels[0]!.photoIds]);
+    expect(linked.labels[0]?.count).toBe(120);
+    expect(s.calls.some((c) => c.url.includes('limit=120'))).toBe(false);
+    const expanded = await api.loadBin?.('p1', 'l:ok', 'all', 'ok119');
+    if (expanded?.kind !== 'classification') throw new Error('kind');
+    expect(expanded.labels[0]?.photoIds).toEqual(['ok119', ...ids('ok', 119).map((p) => p.id)]);
+    expect(s.calls.filter((c) => c.url.includes('photoId='))).toHaveLength(1);
     const more = await api.loadBin?.('p1', 'l:ok', 'all');
     if (more?.kind !== 'classification') throw new Error('kind');
     expect(more.labels[0]?.photoIds).toHaveLength(120);
+    expect(more.labels[0]?.photoIds).toEqual(ids('ok', 120).map((p) => p.id));
     // 이름표가 없는 칸은 비어 있으므로 묻지 않는다
     expect(s.calls.some((c) => c.url.includes('label=&'))).toBe(false);
+  });
+
+  it('첫 쪽 밖의 형식 오류도 사진과 학습 화면에서 차단한다', async () => {
+    const issue = { id: 'unseen', name: '한 장.tif', reason: 'unsupported_depth' };
+    const inputIssues = { total: 1, samples: [issue], excludableCount: 0, excludableIds: [] };
+    const counts = { ...emptyPage.counts, total: 10, labels: { 양품: 5, 불량: 5 } };
+    const s = fakeServer((k) =>
+      k.includes('/training/estimate')
+        ? { estimatedSeconds: null, basis: null }
+        : k.includes('/photos/counts')
+          ? { counts, duplicateCount: 0, inputIssues }
+          : page([ph('first')]),
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    const ds = await api.getDataset('p1');
+    expect(ds.inputIssues).toEqual(inputIssues);
+    expect((await api.getTrainingPlan('p1', '빠르게')).blockedReason).toContain('사진 1장');
+  });
+
+  it('검출 학습의 불량 종류에는 확인한 사진에서 찾은 박스만 포함한다', async () => {
+    const counts = {
+      total: 20,
+      reviewed: 15,
+      boxesPerClass: { 찍힘: 1, 얼룩: 5, 기타: 0 },
+      reviewedBoxesPerClass: { 찍힘: 0, 얼룩: 4, 기타: 0 },
+    };
+    const s = fakeServer((k) =>
+      k.includes('/training/estimate') ? { estimatedSeconds: null } : { counts, duplicateCount: 0 },
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    expect(await api.getTrainingPlan('p1', '빠르게')).toMatchObject({
+      photoCount: 15,
+      classCount: 1,
+    });
   });
 
   it('학습 예상 시간은 서버가 같은 조건의 실측을 줄 때만 보인다', async () => {
@@ -205,8 +293,16 @@ describe('HTTP 어댑터', () => {
       },
     };
     const plan = await api.getTrainingPlan('p1', '꼼꼼하게');
-    expect(plan).toMatchObject({ estimatedMinutes: 2, estimateRuns: 2 });
-    expect(s.calls.at(-1)?.url ?? s.calls.at(-2)?.url).toContain('');
+    expect(plan).toMatchObject({ estimatedMinutes: 2, estimateRuns: 2, estimatedSeconds: 130 });
+    estimate = {
+      estimatedSeconds: 10.4,
+      basis: { photoCount: 4, samples: [{ jobId: 'k', seconds: 10.4 }] },
+    };
+    expect(await api.getTrainingPlan('p1', '빠르게')).toMatchObject({
+      estimatedSeconds: 10.4,
+      estimateRuns: 1,
+    });
+    expect(s.calls.some((c) => c.url.endsWith('/training/estimate?speed=fast'))).toBe(true);
     expect(s.calls.some((c) => c.url.endsWith('/training/estimate?speed=precise'))).toBe(true);
   });
 
@@ -224,6 +320,36 @@ describe('HTTP 어댑터', () => {
     ).rejects.toMatchObject({
       code: 'training_running',
     });
+  });
+
+  it('학습 준비 중에는 이전 프로젝트 장수를 쓰지 않고, 준비 뒤에도 해당 작업이 고정한 분할만 쓴다', async () => {
+    const old = { train: 50, val: 16, test: 0 };
+    const actual = { train: 148, val: 49, test: 0 };
+    let submitted = false;
+    const s = fakeServer((k) =>
+      k.includes('/photos/counts')
+        ? { counts: old }
+        : {
+            projectId: 'p1',
+            id: 'j1',
+            kind: 'training',
+            state: 'running',
+            stage: 'preparing',
+            ...(submitted ? { splitCounts: actual, validationOnly: true } : {}),
+          },
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    const pending = await api.getTrainingJob('p1~j1');
+    expect(pending.splitCounts).toBeUndefined();
+    expect(pending.trainCount).not.toBe(old.train);
+    submitted = true;
+    expect(await api.getTrainingJob('p1~j1')).toMatchObject({
+      trainCount: 148,
+      validationCount: 49,
+      splitCounts: actual,
+      validationOnly: true,
+    });
+    expect(s.calls.some((c) => c.url.includes('/photos/counts'))).toBe(false);
   });
 
   it('멈추기: 서버가 stopped라고 하기 전에는 cancelled가 아니다', async () => {
@@ -287,7 +413,7 @@ describe('HTTP 어댑터', () => {
     expect(p.reached).toContain('result');
   });
 
-  it('학습 시작: 보통은 보내지 않고, 빠르게/꼼꼼하게를 서버 값으로 바꾼다', async () => {
+  it('직접 학습의 속도와 기본 화면의 자동 후보 예산을 서버에 전달한다', async () => {
     const s = fakeServer((k) =>
       k.startsWith('POST')
         ? { id: 'j9', projectId: 'p1', kind: 'training', state: 'queued', stage: 'queued' }
@@ -297,9 +423,14 @@ describe('HTTP 어댑터', () => {
     const opts = { imageSize: '', device: '' };
     await api.startTraining('p1', { speed: '꼼꼼하게', ...opts });
     expect(s.calls.find((c) => c.method === 'POST')?.body).toEqual({ speed: 'precise' });
-    await expect(api.startTraining('p1', { speed: '보통', ...opts })).rejects.toMatchObject({
-      code: 'unsupported-speed',
-    });
+    await api.startTraining('p1', { speed: '보통', ...opts });
+    for (const maxRuns of [2, 4]) {
+      await api.startSearch('p1', { automatic: true, maxRuns }, 'budget-' + maxRuns);
+      expect(s.calls.at(-1)?.body).toEqual({
+        candidateBudget: maxRuns,
+        speed: maxRuns === 2 ? 'fast' : 'precise',
+      });
+    }
   });
 });
 
@@ -359,6 +490,13 @@ describe('HTTP 어댑터: 프로젝트 관리와 정상 이름표', () => {
       fetch: fakeServer(() => project({ latestJob: null })).fetchImpl,
     });
     expect((await without.getProject('p1')).normalLabel).toBeNull();
+    expect((await without.getProject('p1')).normalLabelCleared).toBeUndefined();
+    const cleared = createHttpApi({
+      fetch: fakeServer(() =>
+        project({ normalLabel: null, normalLabelCleared: true, latestJob: null }),
+      ).fetchImpl,
+    });
+    expect((await cleared.getProject('p1')).normalLabelCleared).toBe(true);
   });
 });
 
@@ -381,7 +519,7 @@ describe('HTTP 어댑터: 가져오기 재전송 방지', () => {
         if (posts <= failFirst) throw new TypeError('network');
         return { ...doneJob, idempotentReplay: posts > 1 };
       }
-      if (k.includes('/jobs/')) return doneJob;
+      if (k.includes('/jobs/')) return posts > failFirst ? doneJob : { state: 'running' };
       return emptyPage;
     });
   };
@@ -411,7 +549,11 @@ describe('HTTP 어댑터: 가져오기 재전송 방지', () => {
   it('다시 보내도 안 되면 연결 오류를 그대로 알린다', async () => {
     const s = server(99);
     const api = createHttpApi({ fetch: s.fetchImpl, pollMs: 1 });
-    await expect(api.importPhotos('p1', { files })).rejects.toMatchObject({ code: 'unreachable' });
+    await expect(api.importPhotos('p1', { files })).resolves.toMatchObject({
+      interrupted: true,
+      retryOriginal: true,
+      added: 0,
+    });
     expect(s.calls.filter(isUpload)).toHaveLength(3);
   });
 });
@@ -422,6 +564,23 @@ describe('HTTP 어댑터: 묶음 업로드', () => {
     Object.defineProperty(f, 'webkitRelativePath', { value: path, configurable: true });
     return f;
   };
+  it.each([
+    ['good', { calibrationGood: 0 }],
+    ['l:good', { photosPerClass: {} }],
+  ] as const)(
+    '불량 경로가 뒤쪽에 섞인 폴더를 %s로 보내기 전에 모두 막는다',
+    async (labelId, counts) => {
+      const s = fakeServer(() => ({ ...emptyPage, counts: { ...emptyPage.counts, ...counts } }));
+      const api = createHttpApi({ fetch: s.fetchImpl, uploadBatch: { files: 1 } });
+      await expect(
+        api.importPhotos('p1', {
+          labelId,
+          files: [file('good/a.png'), file('good/NG/b.png')],
+        }),
+      ).rejects.toThrow('불량 폴더');
+      expect(s.calls.filter((c) => c.method !== 'GET')).toEqual([]);
+    },
+  );
   const job = (added: number) => ({
     id: 'j9',
     projectId: 'p1',
@@ -434,12 +593,49 @@ describe('HTTP 어댑터: 묶음 업로드', () => {
   const isUpload = (c: { method: string; url: string }) =>
     c.method === 'POST' && c.url.includes('/imports?');
 
+  it('모두 건너뛴 묶음이 연속해도 다음 사진을 가져오고 처음 경로와 장별 이유를 유지한다', async () => {
+    let batch = 0;
+    const s = fakeServer((route) => {
+      if (route.includes('/imports/reserve'))
+        return { ...job(0), state: 'queued', stage: 'waiting' };
+      if (route.startsWith('POST')) {
+        batch += 1;
+        if (batch === 1) {
+          const skipped = [
+            { name: 'a.tif', reason: 'unsupported_depth' },
+            { name: 'b.tif', reason: 'multiple_frames' },
+          ];
+          return new Response(JSON.stringify({ code: 'unsupported_depth', details: { skipped } }), {
+            status: 422,
+          });
+        }
+        if (batch === 2)
+          return new Response(JSON.stringify({ code: 'no_images' }), { status: 422 });
+        return job(1);
+      }
+      if (route.includes('/jobs/')) return job(1);
+      return emptyPage;
+    });
+    const api = createHttpApi({ fetch: s.fetchImpl, pollMs: 1, uploadBatch: { files: 2 } });
+    const files = ['a.tif', 'b.tif', 'c.jpg', 'd.jpg', 'e.png'].map((name) =>
+      file('선택/불량/' + name),
+    );
+    const r = await api.importPhotos('p1', { files });
+    expect(r.added).toBe(1);
+    expect(r.failed).toEqual([]);
+    expect(r.skipped).toBe(4);
+    expect(r.skippedLines?.[0]).toMatch(/선택\/불량\/a.tif.+8비트/);
+    expect(r.skippedLines?.[1]).toMatch(/선택\/불량\/b.tif.+한 장씩/);
+    expect(r.skippedLines?.[2]).toContain('읽을 수 없는');
+  });
+
   it('묶음마다 번호 붙은 키로 차례로 보내고, 계속 실패하는 묶음만 다시 보낼 파일로 남긴다', async () => {
     const s = fakeServer((k, init) => {
       if (k.includes('/imports/reserve')) return { ...job(0), state: 'queued', stage: 'waiting' };
       if (k.startsWith('POST')) {
         const key = (init.headers as Record<string, string>)['Idempotency-Key'] ?? '';
-        if (key.endsWith('.1')) throw new TypeError('network');
+        if (key.endsWith('.1'))
+          return new Response(JSON.stringify({ code: 'import_running' }), { status: 409 });
         return job(1);
       }
       if (k.includes('/jobs/')) return job(1);
@@ -458,6 +654,73 @@ describe('HTTP 어댑터: 묶음 업로드', () => {
     // 다시 보낼 파일에는 처음 정한 이름표 경로가 붙어 있다
     expect(r.failed?.[0]?.file.webkitRelativePath).toBe('ng/b.png');
     expect(seen.at(-1)).toBe('3/3');
+  });
+
+  it('중단된 업로드는 저장한 파일과 다시 보낼 파일을 나눠 알려 준다', async () => {
+    let reservation = 0;
+    const committed = { ...job(1), id: 'r1', receivedPaths: ['ok/a.png'] };
+    const s = fakeServer((key) => {
+      if (key.includes('/imports/reserve')) return { id: `r${++reservation}` };
+      if (key.includes('/imports?jobId=r1') || key.includes('/jobs/r1')) return committed;
+      if (key.includes('/imports?jobId=r2')) throw new TypeError('network');
+      if (key.includes('/jobs/r2'))
+        return { state: 'failed', code: 'upload_interrupted', error: '저장되지 않았습니다.' };
+      return emptyPage;
+    });
+    const api = createHttpApi({ fetch: s.fetchImpl, pollMs: 1, uploadBatch: { files: 1 } });
+    const result = await api.importPhotos('p1', { files: [file('ok/a.png'), file('ng/b.png')] });
+    expect(result).toMatchObject({
+      added: 1,
+      receivedPaths: ['ok/a.png'],
+      interrupted: true,
+      retryOriginal: false,
+      failed: [{ name: 'ng/b.png' }],
+    });
+  });
+
+  it('끊긴 전송의 접수가 계속 대기 중이면 다음 묶음도 처리한다', async () => {
+    let reservation = 0;
+    const s = fakeServer((key, init) => {
+      if (key.includes('/imports/reserve')) return { id: `r${++reservation}` };
+      if (key.includes('/imports?')) {
+        const batchKey = (init.headers as Record<string, string>)['Idempotency-Key'] ?? '';
+        if (batchKey.endsWith('.1')) throw new TypeError('network');
+        return job(1);
+      }
+      if (key.includes('/jobs/j9')) return job(1);
+      if (key.includes('/jobs/r')) return { state: 'queued', stage: 'waiting' };
+      return emptyPage;
+    });
+    const api = createHttpApi({ fetch: s.fetchImpl, pollMs: 1, uploadBatch: { files: 1 } });
+    const result = await api.importPhotos('p1', {
+      files: [file('a.png'), file('b.png'), file('c.png')],
+    });
+    expect(result.added).toBe(2);
+    expect(result.failed?.map((entry) => entry.name)).toEqual(['b.png']);
+    expect(result.interrupted).toBeFalsy();
+  });
+
+  it('다음 묶음 예약 중 연결이 끊겨도 이전 접수 내역을 보존한다', async () => {
+    let reservations = 0;
+    const committed = { ...job(1), id: 'r1', receivedPaths: ['ok/a.png'] };
+    const s = fakeServer((key) => {
+      if (key.includes('/imports/reserve')) {
+        if (++reservations === 1) return { id: 'r1' };
+        throw new TypeError('network');
+      }
+      if (key.includes('/imports?jobId=r1') || key.includes('/jobs/r1')) return committed;
+      if (reservations > 1) throw new TypeError('network');
+      return emptyPage;
+    });
+    const api = createHttpApi({ fetch: s.fetchImpl, pollMs: 1, uploadBatch: { files: 1 } });
+    const result = await api.importPhotos('p1', { files: [file('ok/a.png'), file('ng/b.png')] });
+    expect(result).toMatchObject({
+      added: 1,
+      receivedPaths: ['ok/a.png'],
+      interrupted: true,
+      retryOriginal: false,
+      failed: [{ name: 'ng/b.png' }],
+    });
   });
 
   it('취소하면 서버에 지금 묶음의 중지를 알리고, 남은 묶음을 보내지 않는다', async () => {
@@ -520,4 +783,89 @@ describe('HTTP 어댑터: 학습 시작', () => {
     const api = createHttpApi({ fetch: s.fetchImpl });
     await expect(api.getProject('p1')).rejects.toMatchObject({ message: '경로를 확인하십시오.' });
   });
+});
+
+describe('사이트 기능', () => {
+  it('가짜 서버와 실제 서버 어댑터가 설치 준비·검사 영역·메일 알림 기능을 모두 낸다', () => {
+    const names = [
+      'getPretrainedFiles',
+      'uploadPretrained',
+      'completePretrainedUpload',
+      'cancelPretrainedUpload',
+      'approveInstalledPretrained',
+      'getAdminSummary',
+      'getInspectionRegion',
+      'setInspectionRegion',
+      'regionPreviewUrl',
+      'getAlertMail',
+      'setAlertMail',
+      'testAlertMail',
+      'failedAlertMail',
+      'retryAlertMail',
+    ] as const;
+    const adapters = {
+      fake: createFakeApi().site,
+      http: createHttpApi({ fetch: fakeServer(() => ({})).fetchImpl }).site,
+    };
+    for (const [adapter, site] of Object.entries(adapters))
+      for (const name of names) expect(typeof site?.[name], `${adapter}.${name}`).toBe('function');
+  });
+
+  it('두 어댑터가 서버가 제공할 때만 있는 기능 묶음을 빠짐없이 낸다', () => {
+    // 병합 때 가짜 어댑터의 마지막 return이 둘로 남아 학습 곡선 묶음이 빠진 적이 있다
+    const parts = [
+      'prelabel',
+      'site',
+      'organize',
+      'acceleration',
+      'trainingInsight',
+      'labelQuality',
+      'projectAccess',
+      'drafts',
+    ] as const;
+    const adapters = {
+      fake: createFakeApi(),
+      http: createHttpApi({ fetch: fakeServer(() => ({})).fetchImpl }),
+    };
+    for (const [adapter, api] of Object.entries(adapters))
+      for (const part of parts) expect(api[part], `${adapter}.${part}`).toBeTruthy();
+  });
+});
+
+it('나중에 프로젝트를 다시 읽어도 허용을 요청한 창에서 확인한 근거만 보낸다', async () => {
+  const shown = '"release-first"';
+  const s = fakeServer((request) =>
+    request.startsWith('GET')
+      ? new Response(
+          JSON.stringify(
+            project({
+              latestJob: { id: 'j1', kind: 'training', state: 'done' },
+              latestModelId: 'j1',
+              validationPolicy: {
+                releaseRevision: shown,
+                missRateUpper95: null,
+                reason: 'miss_bound_exceeded',
+                effectiveThreshold: 0.8,
+              },
+            }),
+          ),
+          { headers: { etag: '"changed"' } },
+        )
+      : {},
+  );
+  const api = createHttpApi({ fetch: s.fetchImpl });
+  const before = await api.getProject('p1');
+  const releaseRevision = before.passEvidence?.releaseRevision;
+  expect(releaseRevision).toBe(shown);
+  await api.getProject('p1');
+  const input = {
+    enabled: true,
+    reason: 'miss_bound_exceeded' as const,
+    threshold: 0.8,
+    writtenReason: '검증 기준을 확인했습니다.',
+  };
+  await api.setAnomalyOverride!('p1', 'j1', { ...input, releaseRevision });
+  const call = s.calls.at(-1)!;
+  expect(new Headers(call.headers).get('if-match')).toBe(shown);
+  expect(call.body).toEqual(input);
 });

@@ -117,7 +117,7 @@ def input_tensor(crop):
     return tensor
 
 
-def recognize(crop, session, alphabet):
+def recognize(crop, session, alphabet, trim_edges=True):
     tensor = input_tensor(crop)
     probs = session.run(None, {"x": tensor})[0][0]
     if (
@@ -134,10 +134,20 @@ def recognize(crop, session, alphabet):
             text.append(alphabet[token])
             scores.append(float(row[token]))
         previous = token
+    # A generous region leaves blank paper beside the characters, which the recognizer reads as spaces. Those
+    # edge spaces are not part of the marking and would fail every format or length rule, so drop them (and
+    # their scores). Spaces between characters stay. Readers recorded before this rule keep their decoding:
+    # their thresholds were calibrated with the edge spaces counted.
+    while trim_edges and text and text[-1].isspace():
+        text.pop()
+        scores.pop()
+    while trim_edges and text and text[0].isspace():
+        text.pop(0)
+        scores.pop(0)
     return "".join(text), scores
 
 
-def enhance(crop, embossed=False):
+def enhance(crop, embossed=False, *, sparse=False):
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY).astype(np.float32)
     # Remove the slowly varying background separately for each scanline.
     relief = gray - np.median(gray, axis=1, keepdims=True)
@@ -146,6 +156,12 @@ def enhance(crop, embossed=False):
         relief = np.cumsum(relief, axis=0)
         relief -= np.linspace(0, 1, len(relief), dtype=np.float32)[:, None] * relief[-1]
     lo, hi = np.percentile(relief, [1, 99])
+    if sparse and not embossed and hi - lo < 1:
+        # Wide margins can put every stroke outside the global 1–99% interval.
+        foreground = relief[np.abs(relief) >= 1]
+        if foreground.size >= 16:
+            lo, hi = np.percentile(foreground, [1, 99])
+            lo, hi = min(lo, 0), max(hi, 0)
     if hi - lo < 1:
         return crop
     gray = np.uint8(np.clip((relief - lo) * 255 / (hi - lo), 0, 255))
@@ -174,13 +190,13 @@ def enhance(crop, embossed=False):
     return cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
 
 
-def read_crop(crop, session, alphabet, enhanced):
-    original = recognize(crop, session, alphabet)
+def read_crop(crop, session, alphabet, enhanced, *, sparse=False, trim_edges=True):
+    original = recognize(crop, session, alphabet, trim_edges)
     if not enhanced:
         return original
     candidates = [original]
     for embossed in (False, True):
-        candidates.append(recognize(enhance(crop, embossed), session, alphabet))
+        candidates.append(recognize(enhance(crop, embossed, sparse=sparse), session, alphabet, trim_edges))
     return max(candidates, key=lambda item: min(item[1], default=0))
 
 
@@ -231,14 +247,18 @@ def predict(data, recipe, directory, provider="CPUExecutionProvider"):
         else:
             return dict(verdict="REVIEW", readings=[], reason="reference_size_changed")
         complete = len(boxes) == len(regions)
+        policy_version = recipe.get("policyVersion")
         readings = []
         for i, (x, y, right, bottom) in enumerate(boxes):
+            rule = regions[i]["rule"] if complete else {}
             text, scores = read_crop(
-                image[y:bottom, x:right], rec, alphabet, recipe.get("enhanced", False)
+                image[y:bottom, x:right], rec, alphabet, recipe.get("enhanced", False),
+                sparse=policy_version == 3 and rule.get("expected") is not None,
+                trim_edges=policy_version == 3,
             )
             confidence = min(scores, default=0)
-            ok = satisfies(text, regions[i]["rule"]) if complete and text else None
-            if ok is None and complete and text and recipe.get("policyVersion") == 2:
+            ok = satisfies(text, rule) if complete and text else None
+            if ok is None and complete and text and policy_version in (2, 3):
                 ok = True
             threshold = (
                 regions[i].get("threshold", recipe.get("threshold"))

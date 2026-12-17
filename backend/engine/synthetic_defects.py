@@ -15,6 +15,20 @@ KINDS = (
 )
 
 
+# The isolated trainer reports only these codes through its progress stream.
+SYNTHESIS_FAILURES = {
+    "synthesis_empty": "학습에 반영할 수 있는 합성 불량이 없습니다.",
+    "synthesis_no_donor": "학습용 사진에서 붙여넣을 실제 불량 영역을 찾지 못했습니다.",
+}
+
+
+def synthesis_unavailable(code):
+    print(f"MODU_SYNTHESIS_FAILURE {code}", flush=True)
+    if code == "synthesis_no_donor":
+        raise ValueError("학습 분할에 사용 가능한 기증 결함이 없습니다.")
+    raise ValueError("학습 양품과 관심 영역에서 생성된 결함이 없습니다.")
+
+
 class InvisibleDefect(ValueError):
     """Blending and quantization yielded an unchanged source tile."""
 
@@ -141,7 +155,7 @@ def donors(recipe, policy, rng):
         if len(pool) >= 32:
             break
     if not pool:
-        raise ValueError("학습 분할에 사용 가능한 기증 결함이 없습니다.")
+        synthesis_unavailable("synthesis_no_donor")
     return pool
 
 

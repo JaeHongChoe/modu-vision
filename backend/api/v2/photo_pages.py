@@ -4,7 +4,7 @@ import json
 import sqlite3
 from contextlib import contextmanager
 
-from . import store
+from . import legacy_inputs, review_claims, store
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(id INTEGER PRIMARY KEY, body TEXT, counts TEXT);
@@ -34,10 +34,41 @@ def connection(project):
                 if not db.execute("SELECT 1 FROM meta").fetchone():
                     replace(db, project, store.read_legacy(project))
                     db.commit()
+        legacy_inputs.ensure_index(db, project)
+        if project.get("task") == "detection":
+            ensure_reviewed_boxes(db, project)
+        store.register_search(db)
         yield db
         db.commit()
     finally:
         db.close()
+
+
+def ensure_reviewed_boxes(db, project):
+    """Repair earlier imports that counted unreviewed boxes toward training."""
+    from .detection import readiness_counts
+
+    def needs_recount():
+        return db.execute("""SELECT 1 FROM meta WHERE json_type(counts, '$.reviewedBoxesPerClass') IS NULL
+                              AND json_type(counts, '$.boxesPerClass') = 'object'""").fetchone()
+
+    if not needs_recount():
+        return
+    with store.project_lock(project), db:
+        db.execute("BEGIN IMMEDIATE")
+        if not needs_recount():
+            return
+        counts = json.loads(db.execute("SELECT counts FROM meta").fetchone()[0])
+        reviewed = dict.fromkeys(counts["boxesPerClass"], 0)
+        reviewed.update(db.execute("""
+            SELECT json_extract(box.value, '$.cls'), count(*)
+            FROM photos AS p, json_each(p.body, '$.boxes') AS box
+            WHERE json_extract(p.body, '$.reviewed')
+            GROUP BY json_extract(box.value, '$.cls')
+        """))
+        counts["reviewedBoxesPerClass"] = reviewed
+        counts.update(readiness_counts(counts["reviewed"], reviewed))
+        db.execute("UPDATE meta SET counts=?", (json.dumps(counts),))
 
 
 def insert_photos(db, photos):
@@ -92,6 +123,7 @@ def replace(db, project, state):
 def write_metadata(db, project, state):
     from .routes import _counts, _duplicates
 
+    review_claims.reconcile_label_claims(db, state)
     counts = _counts(state, project)
     bins = {}
     for photo in state["photos"].values():
@@ -109,7 +141,11 @@ def write_metadata(db, project, state):
 
 def metadata(db):
     raw, counts = db.execute("SELECT body,counts FROM meta").fetchone()
-    return json.loads(raw), json.loads(counts)
+    from .access import DEFAULT_ROLE
+    state = json.loads(raw)
+    review_claims.reconcile_label_claims(db, state)
+    state.setdefault("teamDefaultRole", DEFAULT_ROLE)
+    return state, json.loads(counts)
 
 
 def view_counts(db, project, counts):
@@ -117,8 +153,13 @@ def view_counts(db, project, counts):
         counts["roleCounts"] = dict(good=0, defect=0, unlabeled=0)
         for label, count in db.execute("SELECT label, count(*) FROM photos GROUP BY label"):
             counts["roleCounts"][label or "unlabeled"] += count
-    elif project["task"] == "segmentation" and "roleCounts" not in counts:
-        counts["roleCounts"] = segmentation_roles(db)
+    elif project["task"] == "segmentation":
+        from . import segmentation
+
+        # Older catalogues may have cached readiness for a reserved mask class.
+        counts.update(segmentation.readiness(counts["reviewed"], counts["photosPerClass"]))
+        if "roleCounts" not in counts:
+            counts["roleCounts"] = segmentation_roles(db)
     return counts
 
 
@@ -137,7 +178,9 @@ def records(db, table, where=""):
     }
 
 
-def page(project, cursor, limit, label, split, duplicate, role=None):
+def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=None, where=()):
+    """One page of photo views. `where` adds (SQL condition on alias p, arguments) pairs (see photo_tags)."""
+    from .access import can_delete_photo, role as access_role
     from .routes import _photo_view
     from .detection import duplicate_split_warning
 
@@ -147,7 +190,7 @@ def page(project, cursor, limit, label, split, duplicate, role=None):
             finish_partitions(db, project, state)
             _, counts = metadata(db)
         counts.pop("_label_splits", None)
-        filters, args = [], []
+        filters, args = [clause for clause, _ in where], [a for _, values in where for a in values]
         for column, value in (("label", label), ("split", split)):
             if column == "label" and project["task"] == "segmentation" and value is not None:
                 if value:
@@ -213,18 +256,29 @@ def page(project, cursor, limit, label, split, duplicate, role=None):
         ).fetchall()
         photos = {pid: json.loads(body) for pid, body, _ in rows[:limit]}
         duplicates = {pid: d for pid, _, d in rows if d and d != pid}
+        reviews = {}
+        if duplicate and project["task"] in ("classification", "anomaly"):
+            from .photo_duplicates import review_page
+            reviews = review_page(db, state, photos, duplicates)
         items = []
         for pid, photo in photos.items():
             view = _photo_view(project, {"photos": photos}, pid, duplicates)
+            if pid in reviews:
+                view["duplicateOriginal"] = reviews[pid]
             if project["task"] == "detection" and duplicate_split_warning(db, pid, photo):
                 view["warnings"].append(dict(code="duplicate_across_splits"))
             items.append(dict(
                 view,
+                canDelete=can_delete_photo(state, actor, photo),
                 previewUrl=f"/api/v2/projects/{project['id']}/photos/{pid}/preview",
-                originalUrl=f"/api/v2/projects/{project['id']}/photos/{pid}/original",
+                originalUrl=(None if access_role(state, actor) == "viewer" else
+                             f"/api/v2/projects/{project['id']}/photos/{pid}/original"),
                 width=photo.get("width"),
                 height=photo.get("height"),
             ))
+        if state.get("fieldCandidates"):
+            from .field_learning import annotate_pending
+            annotate_pending(project, state, items, photos)
         return dict(
             items=items,
             nextCursor=(
@@ -304,11 +358,12 @@ def append(db, project, state, counts):
         increment = detection.counts(
             dict(photos=photos, labels=state.get("labels", []))
         )
-        for cls, n in increment["boxesPerClass"].items():
-            counts["boxesPerClass"][cls] = counts["boxesPerClass"].get(cls, 0) + n
+        for field in ("boxesPerClass", "reviewedBoxesPerClass"):
+            for cls, n in increment[field].items():
+                counts[field][cls] = counts[field].get(cls, 0) + n
         counts["reviewed"] += increment["reviewed"]
         counts.update(
-            detection.readiness_counts(counts["reviewed"], counts["boxesPerClass"])
+            detection.readiness_counts(counts["reviewed"], counts["reviewedBoxesPerClass"])
         )
     if project["task"] == "anomaly":
         state["partitionsPending"] = True
@@ -323,6 +378,8 @@ def append(db, project, state, counts):
                 groups[digest] = parent[0] if parent else pid
             db.execute("INSERT INTO parts VALUES(?,?)", (pid, groups[digest]))
     insert_photos(db, photos)
+    from .photo_tags import record_capture
+    record_capture(db, project, photos)
     insert_jobs(db, jobs)
     db.execute(
         "UPDATE meta SET body=?,counts=?", (json.dumps(state), json.dumps(counts))

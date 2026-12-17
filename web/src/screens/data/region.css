@@ -1,0 +1,308 @@
+/* ===== 검사 영역 설정 (screens/data/RegionSetup.tsx) =====
+   색은 토큰만 쓴다. 검사 영역은 파랑 실선, 재검으로 보내는 곳은 주황 점선, 가린 곳은 모델이 보는 회색(128, 128, 128)이다.
+   가린 곳의 회색은 서버가 사진에 칠하는 값과 같아야 하므로 토큰이 아니라 그 값을 그대로 쓴다. */
+
+.rg {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.rg-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: var(--s-4);
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .rg-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.rg-main,
+.rg-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  min-width: 0;
+}
+.rg-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.rg-help {
+  margin: 0;
+  min-block-size: 2lh;
+}
+.rg .page-head .lead {
+  max-width: none;
+}
+/* 도형과 사진 이동을 스크롤 없이 함께 볼 수 있게 합니다. */
+@media (min-width: 1101px) {
+  .rg .page-head {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    column-gap: var(--s-4);
+    align-items: center;
+  }
+  .rg .page-head .lead {
+    margin-top: 0;
+  }
+  .rg .page-head .eyebrow {
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-height: 940px) and (min-width: 1101px) {
+  main:has(> .screen.rg) {
+    padding-top: var(--s-4);
+  }
+  .screen.rg {
+    gap: var(--s-3);
+  }
+  .rg .rg-side .card.pad {
+    padding: var(--s-4);
+  }
+  .rg .rg-nav .gallery-jump input {
+    padding-block: var(--s-1);
+    min-height: 32px;
+  }
+  .rg .rg-main {
+    gap: var(--s-2);
+  }
+  .rg .rg-zs .zs-viewport {
+    max-height: min(56vh, max(260px, calc(100vh - 396px)));
+  }
+}
+.rg-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* 사진 위: 1366×768에서도 도구와 사진이 한 화면에 들어오게 사진 높이를 창 높이에 맞춘다 */
+.rg-zs .zs-viewport {
+  max-height: min(620px, 56vh);
+}
+.rg-photo-wait {
+  display: grid;
+  place-items: center;
+  height: min(660px, 56vh + 40px, max(300px, 100vh - 356px));
+  overflow-wrap: anywhere;
+  overflow: auto;
+}
+.rg-nav .gallery-jump {
+  margin-inline-start: auto;
+}
+.zs-overlay > .rg-stage {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  user-select: none;
+}
+.rg-stage.drawing {
+  cursor: crosshair;
+}
+.rg-preview-cover {
+  position: absolute;
+  inset: 0;
+  background: var(--stage);
+}
+.rg-preview,
+.rg-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.rg-svg {
+  overflow: visible;
+}
+.rg-fill {
+  fill: rgb(128, 128, 128);
+}
+.rg-outside {
+  pointer-events: none;
+}
+.rg-outside.review {
+  fill: color-mix(in srgb, var(--mark-amber) 22%, transparent);
+}
+.rg-outside.mask {
+  fill: rgba(128, 128, 128, 0.78);
+}
+.rg-shape {
+  stroke-width: 2px;
+  cursor: move;
+}
+.rg-stage.drawing .rg-shape {
+  pointer-events: none;
+}
+.rg-shape.include {
+  fill: transparent;
+  stroke: var(--mark-blue);
+}
+.rg-shape.review {
+  fill: color-mix(in srgb, var(--mark-amber) 22%, transparent);
+  stroke: var(--mark-amber);
+  stroke-dasharray: 6 4;
+}
+.rg-shape.mask {
+  fill: rgba(128, 128, 128, 0.78);
+  stroke: var(--on-photo);
+  stroke-dasharray: 2 3;
+}
+.rg-shape.sel {
+  stroke-width: 3px;
+  filter: drop-shadow(0 0 1px var(--stage));
+}
+.rg-shape.draft {
+  pointer-events: none;
+  stroke-dasharray: 4 3;
+}
+.rg-shape.open {
+  fill: none;
+}
+.rg-handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 2px;
+  background: var(--on-photo);
+  border: 2px solid var(--mark-blue);
+  cursor: grab;
+}
+.rg-handle.point {
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.rg-handle.first {
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  pointer-events: none;
+}
+
+.rg-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.rg-nav-hint {
+  flex-basis: 100%;
+}
+
+/* 범례 */
+.rg-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.rg-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.rg-swatch {
+  display: inline-block;
+  width: 18px;
+  height: 12px;
+  border-radius: 2px;
+}
+.rg-swatch.include {
+  border: 2px solid var(--mark-blue);
+}
+.rg-swatch.review {
+  border: 2px dashed var(--mark-amber);
+  background: color-mix(in srgb, var(--mark-amber) 22%, transparent);
+}
+.rg-swatch.mask {
+  border: 1px solid var(--line-strong);
+  background: rgb(128, 128, 128);
+}
+
+/* 옆 목록 */
+.rg-side > .warn {
+  margin: 0;
+}
+.rg-side .h3 {
+  margin: 0;
+}
+.rg-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.rg-list > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  padding: var(--s-1) var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+.rg-list > li.sel {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.rg-list > li.rg-ex {
+  flex-direction: column;
+  align-items: stretch;
+  padding: var(--s-2) var(--s-3);
+}
+.rg-ex-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+.rg-handling {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.rg-handling .field {
+  min-width: 0;
+}
+.rg-handling .input[aria-invalid='true'] {
+  border-color: var(--fail);
+}
+.rg-choice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.rg-choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-4);
+}
+.rg-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-weight: 600;
+  cursor: pointer;
+}
+.rg-choice-help {
+  margin: 0;
+}
+.rg-save .acts {
+  justify-content: flex-end;
+}

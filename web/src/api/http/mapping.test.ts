@@ -6,6 +6,7 @@ import {
   judgmentFromServer,
   labelId,
   labelNameOf,
+  photoFromServer,
   projectFromServer,
   projectStatus,
   resultsFromServer,
@@ -16,6 +17,7 @@ import {
   stopConfirmed,
   withoutRestorationJob,
 } from './mapping';
+import { photoRenditions } from '../../domain/photoRenditions';
 import type {
   ServerCounts,
   ServerEvaluation,
@@ -74,6 +76,29 @@ describe('ids', () => {
 });
 
 describe('프로젝트', () => {
+  it('설치의 작업 기록과 맞지 않는 검사 수를 오늘과 운영에서 함께 읽는다', () => {
+    const saved = project({ unlinkedInspections: 3 });
+    expect(projectFromServer(saved, 'goodbad').unlinkedInspections).toBe(3);
+    expect(summaryFromServer(saved, 'goodbad', null).unlinkedInspections).toBe(3);
+    expect(summaryFromServer(project(), 'goodbad', null).unlinkedInspections).toBeUndefined();
+  });
+  it('갱신 때 정상 이름표를 정하지 못한 양품/불량 프로젝트를 구별한다', () => {
+    const saved = project({ normalLabel: null, normalLabelRequired: true, photoCount: 12 });
+    expect(projectFromServer(saved, 'goodbad').normalLabelRequired).toBe(true);
+    expect(summaryFromServer(saved, 'goodbad', null).task).toBe('goodbad');
+    expect(projectFromServer(project(), 'goodbad').normalLabelRequired).toBeUndefined();
+  });
+  it('이름표나 프로젝트 생성 방식 대신 검사에 쓸 모델의 분류 방식을 보존한다', () => {
+    expect(
+      projectFromServer(project({ classificationMode: 'inspection', normalLabel: null }), 'kinds')
+        .classificationMode,
+    ).toBe('inspection');
+    expect(
+      projectFromServer(project({ classificationMode: 'sorting', normalLabel: '원판' }), 'goodbad')
+        .classificationMode,
+    ).toBe('sorting');
+    expect(projectFromServer(project(), 'goodbad').classificationMode).toBeUndefined();
+  });
   it('서버 진행(resume)과 마지막 작업에서 상태·화면·가 본 단계를 만든다', () => {
     expect(projectStatus(project())).toBe('draft');
     expect(
@@ -86,13 +111,63 @@ describe('프로젝트', () => {
       projectStatus(project({ latestJob: { id: 'j', kind: 'training', state: 'stopped' } })),
     ).toBe('cancelled');
     expect(projectStatus(project({ latestModelId: 'j' }))).toBe('trained');
+    const removed = project({
+      resume: 'train',
+      latestJob: { id: 'old', kind: 'training', state: 'done' },
+    });
+    expect(projectStatus(removed)).toBe('draft');
+    const historical = projectFromServer({ ...removed, modelCount: 1 }, 'goodbad');
+    expect(historical.reached).toContain('result');
+    expect(historical.latestModelId).toBeNull();
+    expect(historical.status).toBe('draft');
+    expect(projectStatus({ ...removed, activeModelId: 'operating' })).toBe('trained');
+    expect(summaryFromServer(removed, 'goodbad', null)).toMatchObject({
+      resumeAt: 'train',
+      latestModelId: null,
+    });
     const p = projectFromServer(
       project({ resume: 'results', latestJob: { id: 'j', kind: 'training', state: 'done' } }),
       'goodbad',
     );
     expect(p.reached).toEqual(['start', 'data', 'train', 'result']);
+    expect(p.photoCount).toBe(0);
+    expect(projectFromServer(project({ photoCount: 7 }), 'kinds').photoCount).toBe(7);
     expect(p.jobId).toBe('p1~j');
     expect(projectFromServer(project(), 'kinds').reached).toEqual(['start', 'data']);
+  });
+  it('오늘의 분류 이름은 저장된 모델의 판정 방식을 따른다', () => {
+    const sorting = project({ classificationMode: 'sorting', variant: 'goodbad' });
+    expect(summaryFromServer(sorting, 'goodbad', null).task).toBe('kinds');
+    const inspection = project({ classificationMode: 'inspection', variant: 'kinds' });
+    expect(summaryFromServer(inspection, 'kinds', null).task).toBe('goodbad');
+    expect(summaryFromServer(project(), 'goodbad', null).task).toBe('goodbad');
+    const summary = (data: Partial<ServerProject>) =>
+      summaryFromServer(
+        project({ variant: 'goodbad', normalLabel: null, ...data }),
+        'goodbad',
+        null,
+      ).task;
+    expect(summary({})).toBe('goodbad');
+    expect(summary({ photoCount: 3, labels: ['원형', '사각'] })).toBe('kinds');
+    expect(summary({ photoCount: 3, labels: [] })).toBe('goodbad');
+    expect(summary({ photoCount: 3, labels: ['원형'] })).toBe('goodbad');
+    expect(summary({ normalLabelCleared: true })).toBe('kinds');
+    expect(summary({ photoCount: 3, labels: ['원형'], normalLabelCleared: true })).toBe('kinds');
+    expect(summary({ photoCount: 3, labels: [], classificationMode: 'sorting' })).toBe('kinds');
+    expect(summary({ photoCount: 3, normalLabel: '양품' })).toBe('goodbad');
+    const legacy = project({
+      variant: null,
+      normalLabel: null,
+      legacyNormalLabels: ['양품', '정상'],
+      photoCount: 12,
+    });
+    expect(projectFromServer(legacy, 'kinds').legacyNormalLabels).toEqual(['양품', '정상']);
+    expect(summaryFromServer(legacy, 'kinds', null).task).toBe('goodbad');
+    expect(
+      summaryFromServer({ ...legacy, classificationMode: 'sorting' }, 'kinds', null).task,
+    ).toBe('kinds');
+    expect(summary({ photoCount: 1, legacyNormalLabels: [] })).toBe('kinds');
+    expect(summary({ photoCount: 3, classificationMode: 'inspection' })).toBe('goodbad');
   });
   it('양품/불량인지 종류 분류인지는 서버가 돌려주는 variant에서 읽는다', () => {
     expect(taskKindOf('goodbad')).toBe('goodbad');
@@ -100,6 +175,8 @@ describe('프로젝트', () => {
     expect(taskKindOf(null)).toBe('kinds');
   });
   it('시작 화면 줄: 어느 화면으로 이어갈지와 문구', () => {
+    const ids = { activeModelId: 'one', latestModelId: 'two' };
+    expect(summaryFromServer(project(ids), 'goodbad', null)).toMatchObject(ids);
     const s = summaryFromServer(project({ resume: 'train', photoCount: 12 }), 'goodbad', null);
     expect(s.resumeAt).toBe('train');
     expect(s.cover).toBeNull();
@@ -144,6 +221,27 @@ describe('사진과 이름표', () => {
     const ds = datasetFromServer([], { ...counts, labels: { 양품: 0 } }, () => '');
     expect(ds.labels).toHaveLength(1);
   });
+
+  it('분류 사진을 확대하면 서버에서 받은 원본 크기를 쓰고 열람자는 미리 보기만 받는다', () => {
+    const base = '/api/v2/projects/p1/photos/a';
+    const p = photo('a', '불량', {
+      width: 6144,
+      height: 3072,
+      previewUrl: base + '/preview',
+      originalUrl: base + '/original',
+    });
+    const full = photoFromServer(p, p.thumbnailUrl);
+    expect(full.original).toEqual({ width: 6144, height: 3072, url: p.originalUrl });
+    expect(photoRenditions(full)).toMatchObject({
+      baseLongSide: 2048,
+      detail: base + '/full.jpg',
+    });
+    const limited = photoFromServer({ ...p, originalUrl: null }, p.thumbnailUrl);
+    expect(limited.original).toEqual({ width: 6144, height: 3072, url: p.previewUrl });
+    expect(photoRenditions(limited)).toEqual({ base: p.previewUrl });
+    expect(photoFromServer({ ...p, height: null }, p.thumbnailUrl).original).toBeUndefined();
+    expect(photoFromServer({ ...p, width: 0 }, p.thumbnailUrl).original).toBeUndefined();
+  });
 });
 
 describe('만들기 작업', () => {
@@ -164,19 +262,49 @@ describe('만들기 작업', () => {
     const waiting = trainingJobFromServer(
       job({ state: 'queued', waitReason: 'insufficient_gpu_memory' }),
     );
+    const reserved = trainingJobFromServer(
+      job({ state: 'queued', waitReason: 'uncertain_reservation' }),
+    );
+    expect(reserved.deviceNote).toContain('이전 학습의 종료를 확인하지 못해');
+    expect(reserved.deviceNote).toContain('관리자에게');
+    expect(reserved.deviceNote).toBe(
+      '이전 학습의 종료를 확인하지 못해 장치 예약을 유지하니 관리자에게 장치 사용 여부를 문의하십시오. 서버 관리자는 관리 → GPU에서 예약을 확인하십시오.',
+    );
+    expect(trainingJobFromServer(job({ device: 'cuda:0' })).deviceNote).toBe(
+      '서버 지정 장치: GPU (작업 내 번호 0)',
+    );
     expect(waiting.waitReason).toBe('insufficient_gpu_memory');
+    const blocked = trainingJobFromServer(
+      job({ state: 'queued', waitReason: 'uncertain_reservation' }),
+    );
+    expect(blocked.deviceNote).toContain('이전 학습의 종료를 확인하지 못해');
+    expect(blocked.deviceNote).toContain('관리자');
+    expect(blocked.deviceNote).toContain('관리 → GPU');
+    expect(blocked.deviceNote).toContain('관리자에게 장치 사용 여부를 문의하십시오.');
+    expect(blocked.deviceNote).toContain('서버 관리자는 관리 → GPU에서 예약을 확인하십시오.');
+    expect(blocked.deviceNote).not.toContain('바로 시작');
     expect(waiting.deviceNote).toContain('남은 메모리가 이 학습에 모자라');
     expect(
       trainingJobFromServer(job({ state: 'queued', waitReason: 'new_code' })).deviceNote,
-    ).toContain('대기 중');
+    ).toContain('장치가 배정되면');
     expect(t.deviceNote).toContain('cpu');
     expect(t.elapsedSeconds).toBeNull();
-    expect(t.minutesLeft).toBeNull();
+    expect(t.timeLeft).toBeNull();
   });
-  it('차례를 기다리면 장치 준비 단계에서 이유를 말한다', () => {
+  it('차례를 기다리면 첫 칸에 머물며 이유를 말한다 (그 뒤 자료 준비에서 되돌아가지 않는다)', () => {
     const t = trainingJobFromServer(job({ state: 'queued', stage: 'waiting', epoch: null }));
-    expect(t.stage).toBe(1);
+    expect(t.stage).toBe(0);
+    expect(t.queued).toBe(true);
     expect(t.deviceNote).toContain('대기 중');
+    const order = [
+      job({ state: 'queued', stage: 'waiting', epoch: null }),
+      job({ state: 'running', stage: 'preparing', epoch: null }),
+      job({ state: 'running', stage: 'starting', epoch: null }),
+      job({ state: 'running', stage: 'training' }),
+      job({ state: 'running', stage: 'finishing' }),
+      job({ state: 'done', stage: 'done' }),
+    ].map((j) => trainingJobFromServer(j).stage);
+    expect(order).toEqual([0, 0, 1, 2, 3, 4]);
   });
   it('멈추기: 서버가 멈춤을 확인하기 전에는 stopping, 확인된 뒤에만 cancelled', () => {
     expect(trainingJobFromServer(job({ state: 'stopping' })).status).toBe('stopping');
@@ -269,7 +397,7 @@ describe('결과 문장', () => {
     });
     expect(f).toEqual([
       { tone: 'ok', text: "'양품' 사진 2장 모두 정답" },
-      { tone: 'bad', text: "'불량' 사진 2장 중 1장 정답. 1장은 '양품'(으)로 오판정" },
+      { tone: 'bad', text: "'불량' 사진 2장 중 1장 정답. 1장은 '양품'으로 오판정" },
     ]);
   });
   it('혼동 행렬이 없으면 맞힌 수 한 줄과 안내만 있다', () => {
@@ -285,7 +413,25 @@ describe('결과 문장', () => {
     expect(w?.suspectLabel).toBeUndefined();
     expect(w?.confidence).toBe(55);
     expect(w?.truth).toEqual({ label: '불량' });
-    expect(w?.actions).toEqual([{ action: 'relabel', label: "이름표를 '양품'(으)로 변경" }]);
+    expect(w?.actions).toEqual([{ action: 'relabel', label: "이름표를 '양품'으로 변경" }]);
+  });
+  it('저장한 오판정 사진은 현재 권한으로 같은 기록의 원본 또는 미리 보기만 연다', () => {
+    const root = '/api/v2/projects/p1/models/m1/evidence/photos/a';
+    const source = photo('a', '불량', {
+      thumbnailUrl: root + '/thumbnail',
+      originalUrl: root + '/original',
+      width: 6144,
+      height: 3072,
+    });
+    const saved = evaluation({ mistakes: [mistake({ photo: source })] });
+    const opened = (canExport: boolean) =>
+      resultsFromServer(saved, (p) => p.thumbnailUrl, {}, canExport).wrong[0]!.photo;
+    expect(photoRenditions(opened(false))).toEqual({ base: root + '/preview' });
+    expect(photoRenditions(opened(true))).toEqual({
+      base: root + '/preview',
+      baseLongSide: 2048,
+      detail: root + '/original',
+    });
   });
   it('사진이 옮겨져 사라졌으면 처리 버튼 없이 이름만 남는다', () => {
     const w = resultsFromServer(evaluation({ mistakes: [mistake({ photo: null })] }), none)
@@ -293,6 +439,24 @@ describe('결과 문장', () => {
     expect(w?.id).toBe('name:x.png');
     expect(w?.actions).toEqual([]);
     expect(w?.photo.file).toBe('x.png');
+  });
+  it('보관된 정답·사진과 별도로 지금 보이는 이름표의 판을 저장하고 삭제·이름 변경과 수정 완료를 구별한다', () => {
+    const target = { revision: 4, label: '보류', predictionAvailable: true };
+    const read = (current: typeof target | null) =>
+      resultsFromServer(evaluation({ currentLabels: { x: current } }), none, { x: '오래된 안내' })
+        .wrong[0]!;
+    const row = read(target);
+    expect(row.truth.label).toBe('불량');
+    expect(row.currentLabelNote).toBe('현재 이름표 ‘보류’');
+    expect(row.correction).toEqual({ revision: 4, label: '양품' });
+    expect(row.resolution).toBeUndefined();
+    expect(read(null).actions).toEqual([]);
+    expect(read(null).currentLabelNote).toContain('삭제');
+    expect(read({ ...target, predictionAvailable: false }).actions).toEqual([]);
+    expect(read({ ...target, predictionAvailable: false }).currentLabelNote).toContain(
+      '현재 목록에 없습니다',
+    );
+    expect(read({ ...target, label: '양품' }).resolution).toContain('다음 학습에 반영');
   });
   it('처리한 사진은 문구를 단다', () => {
     const r = resultsFromServer(evaluation(), none, { x: "'양품'(으)로 옮겼어요" });
@@ -354,6 +518,28 @@ describe('판정', () => {
 });
 
 describe('판정: 재검(REVIEW)', () => {
+  it('판정용 확신도를 보존하고 기준 미달과 자동 합격 보류를 구분한다', () => {
+    const judge = (confidence: number, heldModelGood: boolean) =>
+      judgmentFromServer(
+        {
+          modelId: 'm',
+          name: 'a.png',
+          prediction: '양품',
+          confidence,
+          heldModelGood,
+          verdict: 'REVIEW',
+        },
+        { id: 'judged', file: 'a.png', url: 'blob:x' },
+        null,
+      );
+    const low = judge(0.9986, false);
+    expect(low.confidence).toBe(99.86);
+    expect(low.reason).toContain('99.86%');
+    expect(low.reason).toContain('기준 미만');
+    const held = judge(1, true);
+    expect(held.reason).toContain('자동 합격이 보류');
+    expect(held.reason).not.toContain('기준 미만');
+  });
   it('확신도가 기준 미만이면 불합격이 아니라 재검으로 보인다', () => {
     const j = judgmentFromServer(
       { modelId: 'm', name: 'a.png', prediction: '불량', confidence: 0.55, verdict: 'REVIEW' },
@@ -371,12 +557,26 @@ describe('작업 단계와 지난 시간', () => {
   it('서버의 stage로 네 단계를 정하고 지난 시간을 그대로 쓴다', () => {
     const at = (stage: string, over: Partial<ServerJob> = {}) =>
       trainingJobFromServer(job({ stage, elapsedSeconds: 12.5, ...over }));
-    expect(at('waiting', { state: 'queued' }).stage).toBe(1);
+    expect(at('waiting', { state: 'queued' }).stage).toBe(0);
     expect(at('training').stage).toBe(2);
     expect(at('finishing').stage).toBe(3);
     expect(at('done', { state: 'done' }).stage).toBe(4);
     expect(at('training').elapsedSeconds).toBe(12.5);
-    expect(at('training').minutesLeft).toBeNull();
+    expect(at('training').timeLeft).toBeNull();
+  });
+
+  it('남은 시간은 서버가 잰 값과 근거를 그대로 쓰고, 근거가 없으면 숫자를 만들지 않는다', () => {
+    const pace = trainingJobFromServer(
+      job({
+        elapsedSeconds: 60,
+        timeEstimate: { elapsedSeconds: 60, remainingSeconds: 240, basis: 'pace' },
+      }),
+    );
+    expect(pace.timeLeft).toEqual({ seconds: 240, basis: 'pace' });
+    const unknown = trainingJobFromServer(
+      job({ timeEstimate: { elapsedSeconds: 3, remainingSeconds: null, basis: 'estimating' } }),
+    );
+    expect(unknown.timeLeft).toEqual({ seconds: null, basis: 'estimating' });
   });
 
   it('접수 뒤 학습 자료 준비는 첫 칸의 진행이고, 기존 원본 보관은 남은 시간을 함께 준다', () => {

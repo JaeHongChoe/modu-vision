@@ -176,9 +176,10 @@ class TestProjectRoutes:
 class TestDatasetRoutes:
     """Validates dataset generation, import, split, pagination, and thumbnails."""
 
-    def test_dataset_generation_and_import(self, app_and_client):
-        _, client, temp_dir = app_and_client
-        out_dataset = temp_dir / "generated_dataset"
+    @pytest.fixture
+    def generated_dataset(self, app_and_client, tmp_path):
+        _, client, _ = app_and_client
+        out_dataset = tmp_path / "generated_dataset"
         # Generate 12 samples for fast test execution
         gen_res = client.post(
             "/api/dataset/generate",
@@ -196,7 +197,11 @@ class TestDatasetRoutes:
         assert gen_data["status"] == "success"
         assert gen_data["count"] >= 10
         assert len(gen_data["classes"]) >= 1
+        return out_dataset
 
+    def test_dataset_generation_and_import(self, app_and_client, generated_dataset):
+        _, client, _ = app_and_client
+        out_dataset = generated_dataset
         # Import the generated dataset
         import_res = client.post(
             "/api/dataset/import",
@@ -215,9 +220,9 @@ class TestDatasetRoutes:
         )
         assert res.status_code == 404
 
-    def test_dataset_split(self, app_and_client):
-        _, client, temp_dir = app_and_client
-        out_dataset = temp_dir / "generated_dataset"
+    def test_dataset_split(self, app_and_client, generated_dataset):
+        _, client, _ = app_and_client
+        out_dataset = generated_dataset
         split_res = client.post(
             "/api/dataset/split",
             json={"folder_path": str(out_dataset), "train_ratio": 0.75, "seed": 42},
@@ -227,9 +232,9 @@ class TestDatasetRoutes:
         assert "split" in data
         assert data["split"]["train"] > 0
 
-    def test_dataset_images_pagination(self, app_and_client):
-        _, client, temp_dir = app_and_client
-        out_dataset = temp_dir / "generated_dataset"
+    def test_dataset_images_pagination(self, app_and_client, generated_dataset):
+        _, client, _ = app_and_client
+        out_dataset = generated_dataset
         res = client.get(f"/api/dataset/images?folder_path={out_dataset}&limit=5&offset=0")
         assert res.status_code == 200
         data = res.json()

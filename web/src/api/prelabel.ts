@@ -31,6 +31,8 @@ export interface PrelabelCalibration {
   status: PrelabelCalibrationStatus;
   budgets: PrelabelBudgetRow[];
   validationPhotos?: number;
+  /** 검증 사진의 정답 박스 수. 한 장에 여러 개가 있을 수 있다. */
+  truthBoxes?: number;
   defectivePhotos?: number;
   minimumPhotos?: number;
   minimumDefectivePhotos?: number;

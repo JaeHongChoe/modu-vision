@@ -54,7 +54,7 @@ const sampleData = async (p: Page) => {
 
 const segmentationEditor = async (p: Page) => {
   await p.goto(`${BASE}/?fake=fast`);
-  await p.getByRole('radio', { name: /^결함 영역 분할/ }).check({ force: true });
+  await p.getByRole('radio', { name: /^불량 영역 분할/ }).check({ force: true });
   await p.locator('#main').getByRole('button', { name: '시작', exact: true }).click();
   await p.getByRole('button', { name: '폴더 선택' }).click();
   await p.getByRole('application', { name: /마스크 편집 영역/ }).waitFor();
@@ -254,7 +254,7 @@ const shots: {
     name: 'inspect-1-start',
     widths: [1280, 820],
     setup: async (p) => {
-      await p.goto(`${BASE}/p/recent-screw/result/inspect?fake=fast`);
+      await p.goto(`${BASE}/p/recent-screw/operate/inspect?fake=fast`);
       await p.getByRole('heading', { name: '폴더 검사', level: 1 }).waitFor();
     },
   },
@@ -262,7 +262,7 @@ const shots: {
     name: 'inspect-2-run',
     widths: [1280, 820],
     setup: async (p) => {
-      await p.goto(`${BASE}/p/recent-screw/result/inspect?fake=fast`);
+      await p.goto(`${BASE}/p/recent-screw/operate/inspect?fake=fast`);
       await p.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
       await p.getByRole('button', { name: '검사 시작', exact: true }).click();
       await p.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor();
@@ -304,7 +304,7 @@ const shots: {
     name: 'package-ready',
     widths: [1280, 820],
     setup: async (p) => {
-      await p.goto(`${BASE}/p/recent-screw/result/package?fake=fast`);
+      await p.goto(`${BASE}/p/recent-screw/operate/model/package?fake=fast`);
       await p.getByRole('button', { name: '패키지 만들기' }).click();
       await p.getByRole('heading', { name: '패키지를 만들었습니다' }).waitFor();
     },
@@ -312,7 +312,7 @@ const shots: {
   {
     name: 'package-failed',
     setup: async (p) => {
-      await p.goto(`${BASE}/p/recent-screw/result/package?fake=fast,package-fail`);
+      await p.goto(`${BASE}/p/recent-screw/operate/model/package?fake=fast,package-fail`);
       await p.getByRole('button', { name: '패키지 만들기' }).click();
       await p.getByRole('alert').waitFor();
     },
@@ -347,7 +347,7 @@ const shots: {
     name: 'train-3-models-compare',
     widths: [1280, 820],
     setup: async (p) => {
-      await p.goto(`${BASE}/p/recent-screw/train/advanced/models?fake=fast`);
+      await p.goto(`${BASE}/p/recent-screw/operate/model?fake=fast`);
       await p.getByRole('button', { name: '사용할 모델로 지정' }).first().click();
       await p.getByText('사용할 모델로 지정했습니다.').waitFor();
       await p
@@ -368,7 +368,7 @@ const shots: {
     fullPage: false,
     widths: [1280, 820],
     setup: async (p) => {
-      await p.goto(`${BASE}/p/recent-screw/result/inspect?fake=fast`);
+      await p.goto(`${BASE}/p/recent-screw/operate/inspect?fake=fast`);
       await p.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
       await p.getByRole('button', { name: '검사 시작', exact: true }).click();
       await p.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor();
@@ -385,7 +385,7 @@ const shots: {
     name: 'inspect-7-stale',
     fullPage: false,
     setup: async (p) => {
-      await p.goto(`${BASE}/p/recent-screw/result/inspect?fake=fast,stale-policy`);
+      await p.goto(`${BASE}/p/recent-screw/operate/inspect?fake=fast,stale-policy`);
       await p.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
       await p.getByRole('button', { name: '검사 시작', exact: true }).click();
       await p.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor();
@@ -497,7 +497,7 @@ const shots: {
     name: 'ia-2-home-review',
     widths: [1280, 820],
     setup: async (p) => {
-      await p.goto(`${BASE}/p/recent-screw/result/inspect?fake=fast`);
+      await p.goto(`${BASE}/p/recent-screw/operate/inspect?fake=fast`);
       await p.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
       await p.getByRole('button', { name: '검사 시작', exact: true }).click();
       await p.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 20_000 });
@@ -577,7 +577,7 @@ const shots: {
     name: 'ia-10-inspect-start',
     widths: [1280, 820],
     setup: async (p) => {
-      await p.goto(`${BASE}/p/recent-screw/result/inspect?fake=fast`);
+      await p.goto(`${BASE}/p/recent-screw/operate/inspect?fake=fast`);
       await p.getByRole('heading', { level: 1, name: '폴더 검사' }).waitFor();
     },
   },

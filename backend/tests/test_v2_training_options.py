@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from backend.api.v2 import training_options as opts
 from backend.api.v2.errors import ApiV2Error
-from backend.tests.test_api_v2 import create, imported, wait
+from backend.tests.test_api_v2 import create, imported, server, wait
 from backend.tests.test_getitune_journey import live_daemon
 
 
@@ -36,6 +36,107 @@ def test_invalid_setting(setting):
         )
 
 
+@pytest.mark.parametrize("task", ["classification", "detection", "segmentation"])
+def test_stale_class_weights_rejected_before_accepting_or_estimating_a_job(server, task):
+    from backend.tests.test_api_v2_segmentation import sample
+
+    _, api = server
+    pid = create(api, "학습 이름표 일치", task)
+    base = f"/api/v2/projects/{pid}"
+    if task == "classification":
+        imported(api, pid)
+        weights = {"OK": 1, "NG": 2}
+    else:
+        job = api.post(base + "/imports", files=[f for i in range(12) for f in sample(i)]).json()
+        assert wait(api, pid, job["id"])["state"] == "done"
+        api.post(base + "/labels", json={"name": "기타"}).raise_for_status()
+        weights = {"pit": 3}
+        if task == "segmentation":
+            weights["background"] = 1
+    invalid = {"classWeights": {**weights, "기타": 1}}
+    for path in ("/training/preflight", "/training/estimate", "/training"):
+        response = api.post(base + path, json={"advanced": invalid})
+        assert response.status_code == 422 and response.json()["code"] == "invalid_training_option"
+        assert "가중치" in response.json()["message"]
+    response = api.post(base + "/training/search", json={"maxRuns": 2, "candidates": [{}, invalid]})
+    assert response.status_code == 422 and "가중치" in response.json()["message"]
+    assert api.get(base).json()["lastTraining"] is None
+
+
+def test_synthesis_crop_uses_the_same_inward_rounding_as_the_trainer():
+    request = opts.Advanced(synthesis={"roiFraction": [.1, 0, .2, 1]})
+    with pytest.raises(ApiV2Error, match="최대 7픽셀"):
+        opts.require_synthesis_fit(request, [(84, 100), (70, 70)])
+    opts.require_synthesis_fit(request, [(84, 100), (80, 80)])
+    opts.require_synthesis_fit(request, [(84, 100), (None, None)])
+    over_tile = opts.Advanced(model="patch_resnet18", synthesis={"size": [257, 300]})
+    with pytest.raises(ApiV2Error, match="타일 한 변이 256픽셀"):
+        opts.require_synthesis_fit(over_tile, [(500, 500)])
+
+
+@pytest.mark.parametrize("model", ["patch_resnet18", "segnext_t"])
+def test_synthesis_crop_too_small_for_every_photo_rejected_before_reservation(server, model):
+    from backend.tests.test_api_v2_segmentation import sample
+
+    _, api = server
+    pid = create(api, "합성 가능한 영역", "segmentation")
+    base = f"/api/v2/projects/{pid}"
+    imported_masks = api.post(base + "/imports", files=[f for i in range(12) for f in sample(i)]).json()
+    assert wait(api, pid, imported_masks["id"])["state"] == "done"
+    invalid = {"model": model, "synthesis": {"mode": "mixed", "targetClass": "pit",
+                                               "roiFraction": [0, 0, .01, 1]}}
+    for path in ("/training/preflight", "/training/estimate", "/training", "/training/search"):
+        payload = {"maxRuns": 2, "candidates": [{}, invalid]} if path.endswith("search") else {"advanced": invalid}
+        response = api.post(base + path, json=payload)
+        assert response.status_code == 422 and response.json()["code"] == "invalid_training_option"
+        assert "최소 8픽셀" in response.json()["message"] and "관심 영역을 넓히" in response.json()["message"]
+    assert api.get(base).json()["lastTraining"] is None
+
+
+@pytest.mark.parametrize("model", ["patch_resnet18", "segnext_t"])
+def test_synthesis_target_is_not_a_paste_donor(server, model):
+    import json
+    from backend.tests.test_api_v2 import png
+
+    _, api = server
+    pid = create(api, "합성용 양품", "segmentation")
+    base = f"/api/v2/projects/{pid}"
+    files = []
+    for i in range(12):
+        name = f"{i}.png"
+        annotation = dict(imageWidth=64, imageHeight=64, imagePath=name, shapes=[])
+        files.extend([("files", (name, png(dot=i), "image/png")),
+                      ("files", (f"{i}.json", json.dumps(annotation), "application/json"))])
+    imported_masks = api.post(base + "/imports", files=files).json()
+    assert wait(api, pid, imported_masks["id"])["state"] == "done"
+    assert api.get(base + "/photos/counts").json()["counts"]["reviewed"] == 12
+    synthesis = {"mode": "mixed", "targetClass": "pit", "pasteFraction": .25}
+    options = {"model": model, "synthesis": synthesis}
+    for path in ("/training/preflight", "/training/estimate", "/training", "/training/search"):
+        payload = {"maxRuns": 2, "candidates": [{}, options]} if path.endswith("search") else {"advanced": options}
+        response = api.post(base + path, json=payload)
+        assert response.status_code == 422 and response.json()["code"] == "invalid_training_option"
+        assert "실제 불량을 붙여넣을 확률을 0으로" in response.json()["message"]
+    assert api.get(base).json()["lastTraining"] is None
+    synthesis["pasteFraction"] = 0
+    response = api.post(base + "/training/preflight", json={"advanced": options})
+    assert response.status_code == 200, response.text
+
+
+def test_recorded_class_weights_retain_frozen_order_without_rewriting_the_model():
+    values = [1, 7.2664524874423835]
+    original = {"classWeights": values, "tileSize": 0}
+    meta = {"trainingOptions": original, "classes": ["background", "얼룩"]}
+    assert opts.recorded_options(meta) == {**original, "classWeightNames": ["background", "얼룩"]}
+    assert original == {"classWeights": values, "tileSize": 0}
+    assert opts.recorded_options({"advanced": original, "classes": ["기포", "금"]})["classWeightNames"] == ["기포", "금"]
+    for names in (None, [], ["기포"], ["금", "금"], ["", "금"], [None, "금"], [["금"], "기포"]):
+        assert opts.recorded_options(dict(meta, classes=names)) == original
+    manual = {"classWeights": {"background": 1, "얼룩": 4}}
+    assert opts.recorded_options(dict(meta, trainingOptions=manual)) == manual
+    assert opts.recorded_options({}) is None
+
+
 def test_memory_refusal_before_start(monkeypatch):
     monkeypatch.setenv("MODU_GETITUNE_PYTHON", "unused")
     monkeypatch.setattr(
@@ -63,6 +164,8 @@ def test_advanced_journey(tmp_path):
         catalogue = api.get(base + "/training/catalogue").json()
         expected = "frozen_resnet18" if opts.frozen_available() else "efficientnet_b0"
         assert catalogue["default"] == expected
+        fast = next(m for m in catalogue["models"] if m["model"] == "frozen_resnet18")
+        assert "이름표가 2개" in fast["typicalUse"] and "이름표가 3개 이상" in fast["typicalUse"]
         candidates = [
             dict(
                 model=m,
@@ -104,6 +207,9 @@ def test_advanced_journey(tmp_path):
         assert row["name"] == "후보 A" and row["searchId"] == search.json()["id"]
         assert row["validationOnly"] and row["trainingOptions"]["inputSize"] == 128
         assert row["metrics"]["val"]["total"] == row["splitCounts"]["val"]
+        receipt = api.get(base + "/jobs/" + models[0]).json()
+        assert receipt["splitCounts"] == row["splitCounts"]
+        assert receipt["validationOnly"] is True
         compared = api.post(base + "/models/compare", json=dict(models=models))
         assert compared.status_code == 200, compared.text
         comparison = compared.json()
@@ -114,7 +220,7 @@ def test_advanced_journey(tmp_path):
             and not compared.json()["usedForSelection"]
         )
         assert (
-            api.put(base + f"/models/{models[1]}/active").json()["activeModelId"]
+            api.put(base + f"/models/{models[1]}/active", json={"reason": "비교 확인"}).json()["activeModelId"]
             == models[1]
         )
         settings = api.get(base + f"/models/{models[1]}/results").json()[
@@ -150,7 +256,8 @@ def test_advanced_journey(tmp_path):
         held = [p for p in api.get(base + "/photos").json()["items"] if p["split"] == "test"]
         assert len(held) >= 2
         edit, remove = held[:2]
-        assert api.patch(base + "/photos/" + edit["id"], json={"label": "NG" if edit["label"] == "OK" else "OK"}).status_code == 200
+        assert api.patch(base + "/photos/" + edit["id"], json={"label": "NG" if edit["label"] == "OK" else "OK",
+                                                              "revision": edit["revision"]}).status_code == 200
         assert api.delete(base + "/photos/" + remove["id"]).status_code == 200
         assert api.get(results_url).json() == before
         assert api.post(base + "/models/compare", json=dict(models=models)).json() == comparison
@@ -162,7 +269,15 @@ def test_advanced_journey(tmp_path):
         assert record["evaluated"] == len(held) - 1
         assert record["partial"] == (record["coverage"] < .9)
         assert api.get(url).json() == [record]
-        assert api.get(results_url).json() == before
+        after = api.get(results_url).json()
+        # The original evaluation stays frozen. The current automatic-pass
+        # decision must account for the newly recorded evaluation separately.
+        original_evidence = before.pop("operatingEvidence")
+        current_evidence = after.pop("operatingEvidence")
+        assert after == before
+        assert current_evidence["passCriterion"]["rule"] == "held"
+        assert current_evidence["passCriterion"]["facts"] is None
+        assert original_evidence["passCriterion"]["minimumDefects"] == 30
 
 
 @pytest.mark.parametrize("task", ["segmentation", "detection", "anomaly"])
@@ -210,6 +325,11 @@ def test_other_models(tmp_path, task):
         entries = done["models"]
         assert len(entries) == 2
         ids = [e["modelId"] for e in entries]
+        for model in ids:
+            receipt = api.get(base + "/jobs/" + model).json()
+            assert receipt["validationOnly"] is True
+            assert receipt["splitCounts"]["train"] > 0
+            assert receipt["splitCounts"]["val"] > 0
         if task != "detection":
             for model in ids:
                 (root,) = tmp_path.glob(f"projects/*/models/{model}")
@@ -252,15 +372,19 @@ def test_anomaly_refuses_inapplicable_settings(bad):
 @pytest.mark.parametrize("candidates", [
     [{}, {}, {}],
     [dict(splitRatios=[.6, .2, .2], seed=7), dict(splitRatios=[.6, .2, .2], seed=8)],
+    pytest.param([dict(model=""), dict(model="efficientnet_b0")], id="blank-model"),
+    pytest.param([dict(model="efficientnet_b0"), dict(model="unlisted")], id="unknown-model"),
 ])
 def test_search_refuses_invalid_plan_before_start(monkeypatch, candidates):
     import asyncio
-    from backend.api.v2 import routes
+    from backend.api.v2 import routes, search_jobs
 
+    monkeypatch.setattr(search_jobs, "submit", lambda *args, **kwargs: pytest.fail("unexpected search job"))
     monkeypatch.setattr(routes, "_project", lambda request: {"task": "classification"})
     monkeypatch.setattr(routes, "_start_training", lambda *args, **kwargs: pytest.fail("unexpected launch"))
-    with pytest.raises(ApiV2Error):
+    with pytest.raises(ApiV2Error) as refused:
         asyncio.run(opts.search_models("project", None, opts.Search(maxRuns=2, candidates=candidates)))
+    assert (refused.value.status, refused.value.code) == (422, "invalid_training_option")
 
 
 @pytest.mark.skipif(not os.environ.get("MODU_GETITUNE_PYTHON"), reason="isolated engine required")
@@ -286,12 +410,12 @@ def test_search_cancels_current_child_and_never_launches_next(tmp_path, restart)
             daemon.kill()
             daemon.wait(timeout=30)
             api, _ = start()
-        else:
-            assert api.post(base+f"/jobs/{search}/cancel").status_code == 202
+            # The search continues after the restart with the same child; it is then stopped as usual.
+            resumed = api.get(base+f"/jobs/{search}").json()
+            assert resumed["state"] == "running" and resumed["candidates"][0]["jobId"] == child, resumed
+        assert api.post(base+f"/jobs/{search}/cancel").status_code == 202
         ended = wait(api, pid, search)
-        assert ended["state"] == ("failed" if restart else "stopped"), ended
-        if restart:
-            assert "재시작" in ended["error"]
+        assert ended["state"] == "stopped", ended
         assert ended["candidates"][0]["state"] in ("failed", "cancelled")
         assert ended["candidates"][1]["state"] == "cancelled" and ended["runs"] == 1
         assert ended["selectedModelId"] is None
@@ -309,3 +433,68 @@ def test_assistant_receives_search_winner_and_candidate_metrics():
     })
     assert result["selectedModelId"] == "job_winner" and result["runs"] == 2
     assert result["candidates"][0]["validation"] == dict(missed=0, falseRejects=2, review=5)
+
+
+@pytest.mark.parametrize("automatic", [False, True])
+def test_box_limit_retains_elapsed_time_without_ranking_or_clearing_a_hold(tmp_path, monkeypatch, automatic):
+    from PIL import Image
+    from backend.api.v2 import model_manifests, model_timing, routes, search_jobs
+    from backend.engine import patch_runtime
+
+    project = dict(task="detection", project_dir=tmp_path, models_dir=tmp_path)
+    photo = dict(name="a.png", split="val", sha256="digest", label=None, boxes=[dict(cls="pit")])
+    state = dict(photos={"a": photo}, jobs={"m": {}})
+    source = tmp_path / "a.png"
+    Image.new("RGB", (64, 64)).save(source)
+    monkeypatch.setattr(model_manifests, "object_path", lambda *_: source)
+    monkeypatch.setattr(model_timing, "record_comparison", lambda *args: {"medianMs": 3.5})
+    monkeypatch.setattr(patch_runtime, "load", lambda *_: object())
+    limited = dict(verdict="REVIEW", reason="box_limit", truncated=True, boxes=[dict(confidence=.9)] * 100)
+    monkeypatch.setattr(routes, "_predict", lambda *a, **kw: limited)
+    metrics = opts._score(None, project, ["m"], "val", state, ranking_candidates=True, comparison=True)["models"][0]
+    assert metrics["failed"] == metrics["review"] == 1
+    assert metrics["missed"] is metrics["falseRejects"] is metrics["wrong"] is None
+    assert metrics["msPerPhoto"] == 3.5 and "locationHits" not in metrics
+    assert metrics["photos"][0]["missed"] is None
+    reassessed = opts._score(None, project, ["m"], "val", state)["models"][0]
+    assert reassessed["failed"] == 1 and reassessed["missed"] is None
+
+    bad = dict(state="done", jobId="m", validation=metrics)
+    good = dict(state="done", jobId="n", validation=dict(metrics, failed=0, missed=1, flaggedGood=0))
+    for rows in [[bad, good], [good, bad]]:
+        search = dict(automatic=automatic, candidates=rows)
+        search_jobs.select(search)
+        assert search["last_state"] == "done" and search["selectedModelId"] == "n"
+    search = dict(automatic=automatic, candidates=[bad])
+    search_jobs.select(search)
+    assert search["last_state"] == "failed" and "selectedModelId" not in search
+    limited["processingError"] = "processing_failed"
+    with pytest.raises(ApiV2Error):
+        opts._score(None, project, ["m"], "val", state, comparison=True)
+
+
+@pytest.mark.parametrize(
+    "task,source",
+    [
+        ("classification", "양품과 불량 이름표로 학습합니다. 사진에 불량 위치를 표시할 필요는 없습니다."),
+        ("detection", "확인한 박스로 불량 위치를 학습합니다."),
+        ("segmentation", "사진에 칠하고 확인한 불량 영역으로 학습합니다."),
+    ],
+)
+def test_patch_catalogue_describes_the_projects_annotation_method(server, task, source):
+    from backend.tests.test_api_v2_segmentation import sample
+
+    _, api = server
+    pid = create(api, "위치 학습 확인", task)
+    base = f"/api/v2/projects/{pid}"
+    if task == "classification":
+        imported(api, pid)
+    else:
+        job = api.post(base + "/imports", files=[f for i in range(12) for f in sample(i)]).json()
+        assert wait(api, pid, job["id"])["state"] == "done"
+    entries = api.get(base + "/training/catalogue").json()["models"]
+    patch = [item for item in entries if item["model"] in opts.PATCH_MODELS]
+    assert len(patch) == len(opts.PATCH_MODELS) > 0
+    for item in patch:
+        assert source in item["typicalUse"]
+        assert "실제 사진 시험에서는 기본 모델보다 낫다는 근거를 얻지 못했습니다." in item["typicalUse"]

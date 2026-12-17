@@ -12,6 +12,8 @@ Evaluation Results, Interactive Clickable Confusion Matrix & Heatmap Overlays.
 
 from __future__ import annotations
 
+from backend.contracts.josa import particle
+
 import base64
 import hashlib
 import json
@@ -305,11 +307,11 @@ def _resolve_job_artifacts(
         rec = _record_for_selected_checkpoint(job_id)
         if rec:
             if rec.status in ("queued", "running", "stopping", "disconnected"):
-                raise HTTPException(status_code=400, detail=f"학습 작업 '{job_id}'이(가) 아직 진행 중입니다. 학습이 끝난 뒤 평가하세요.")
+                raise HTTPException(status_code=400, detail=f"학습 작업 '{job_id}'{particle(job_id, '이/가')} 아직 진행 중입니다. 학습이 끝난 뒤 평가하세요.")
             if rec.status in ("failed", "aborted"):
                 raise HTTPException(
                     status_code=400,
-                    detail=f"학습 작업 '{job_id}'이(가) 정상적으로 끝나지 않았습니다 (상태: {rec.status}). 학습을 다시 실행한 뒤 평가하세요.",
+                    detail=f"학습 작업 '{job_id}'{particle(job_id, '이/가')} 정상적으로 끝나지 않았습니다 (상태: {rec.status}). 학습을 다시 실행한 뒤 평가하세요.",
                 )
             model_pt = trusted_checkpoint(job_id, rec.output_dir)
             if model_pt is None:
@@ -479,7 +481,7 @@ def _evaluate_classification(
     if getattr(val_ds, "split_basis", None) == "automatic":
         raise HTTPException(status_code=422, detail="평가 전에 분류 데이터의 분할을 저장하세요. 자동 분할은 학습 뒤에 달라질 수 있습니다.")
 
-    ckpt = torch.load(model_pt, map_location=device, weights_only=False)
+    ckpt = torch.load(model_pt, map_location=device, weights_only=True)
     state_dict = ckpt["model_state_dict"] if "model_state_dict" in ckpt else ckpt
 
     from backend.engine.input_preparation import saved_recipe, prepare_input
@@ -600,7 +602,7 @@ def _evaluate_detection(
     metric_contract=DETECTION_AP_V2,
 ) -> Dict[str, Any]:
     img_size = tuple(meta.get("image_size", [256, 256]))
-    ckpt = torch.load(model_pt, map_location=device, weights_only=False)
+    ckpt = torch.load(model_pt, map_location=device, weights_only=True)
     state_dict = ckpt["model_state_dict"] if "model_state_dict" in ckpt else ckpt
     metadata_classes = meta.get("classes")
     checkpoint_classes = ckpt.get("classes")
@@ -782,7 +784,7 @@ def _evaluate_segmentation(
 
     num_classes = len(classes)
 
-    ckpt = torch.load(model_pt, map_location=device, weights_only=False)
+    ckpt = torch.load(model_pt, map_location=device, weights_only=True)
     state_dict = ckpt["model_state_dict"] if "model_state_dict" in ckpt else ckpt
     from backend.engine.input_preparation import saved_recipe
     val_ds.input_recipe = saved_recipe(meta, ckpt, "segmentation")
@@ -937,7 +939,7 @@ def _evaluate_anomaly(
     classes = ["good", "anomaly"]
     num_classes = len(classes)
 
-    ckpt = torch.load(model_pt, map_location=device, weights_only=False)
+    ckpt = torch.load(model_pt, map_location=device, weights_only=True)
     state_dict = ckpt["model_state_dict"] if "model_state_dict" in ckpt else ckpt
     model = reconstruct_anomaly_detector(state_dict, {**ckpt, **meta}, device)
     map_semantics = getattr(model, 'model_metadata', {}).get('map_semantics', 'pixel_score')

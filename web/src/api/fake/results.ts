@@ -30,7 +30,7 @@ interface WrongSeed {
 const similar = (label: string): WrongPhoto['actions'][number] => ({ action: 'similar', label });
 
 /**
- * 가짜 결과. open이면 자동 합격이 열린 예시(검증 불량 60장을 모두 막음)로, 근거(./evidence OPEN_GATE)와 숫자가 같다.
+ * 가짜 결과. open이면 자동 합격이 열린 예시(검증 불량 60장을 모두 막음)이고, 근거(./evidence OPEN_GATE)는 현장에서 확인한 97묶음이다.
  * 기본 예시는 검증 불량 7장 중 1장을 놓친 결과로 HELD_GATE와 같다.
  */
 export function buildResults(

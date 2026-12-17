@@ -32,7 +32,6 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
           <div>
             <h1 className="err-title">{M.crashTitle}</h1>
             <p>{M.crashBody}</p>
-            <p className="small muted mono">{error.message}</p>
             <div className="err-acts">
               <button
                 type="button"
@@ -45,6 +44,12 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
                 {common.home}
               </a>
             </div>
+            {error.message && (
+              <details className="err-details small">
+                <summary>{M.crashDetails}</summary>
+                <p className="mono">{error.message}</p>
+              </details>
+            )}
           </div>
         </div>
       </section>

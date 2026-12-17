@@ -15,3 +15,8 @@
 @import './responsive.css';
 @import './editor.css';
 @import './record.css';
+@import './operation.css';
+@import './trends.css';
+@import './labelQuality.css';
+@import './admin-setup.css';
+@import './editor-frame.css';

@@ -26,6 +26,12 @@ DENSE_WEIGHTS = {
 }
 
 
+PINNED_WEIGHTS = {
+    **DENSE_WEIGHTS,
+    "yolox_s": ("yolox_s_8x8_300e_coco_20211121_095711-4592a793.pth", "4592a793b95f18f62fd73fbb6cfe61dd445f71a8e072366e114e7134d4492760"),
+}
+
+
 def dense_cache():
     import os
     data = Path(os.environ.get("VISION_AI_STUDIO_USER_DATA_DIR") or Path.home() / ".modu_vision")
@@ -43,9 +49,30 @@ def _status_hash(path, identity):
     return _file_hash(path)
 
 
-def weight_state(model, cache=None, *, refresh=False):
-    filename, expected = DENSE_WEIGHTS[model]
-    path = (cache or dense_cache()) / filename
+def _approval_check():
+    try:
+        from backend.team_upgrade_precheck import weight_approved
+    except ModuleNotFoundError:
+        # The training process runs isolated with only this folder on its path,
+        # so the same check is loaded from its file instead of the package.
+        from importlib.util import module_from_spec, spec_from_file_location
+        spec = spec_from_file_location(
+            "team_upgrade_precheck", Path(__file__).resolve().parents[1] / "team_upgrade_precheck.py")
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        weight_approved = module.weight_approved
+    return weight_approved
+
+
+def weight_state(model, cache=None, *, refresh=False, require_approval=None):
+    import os
+    weight_approved = _approval_check()
+
+    filename, expected = PINNED_WEIGHTS[model]
+    cache = cache or dense_cache()
+    if require_approval is None:
+        require_approval = model in DENSE_WEIGHTS or os.environ.get("MODU_REQUIRE_DENSE_REGISTRATION") == "1"
+    path = cache / filename
     try:
         if not path.is_file() or path.is_symlink():
             return "missing"
@@ -56,20 +83,25 @@ def weight_state(model, cache=None, *, refresh=False):
         return "missing"
     except OSError:
         return "invalid"
-    return "verified" if digest == expected else "invalid"
+    if digest != expected:
+        return "invalid"
+    if require_approval and not weight_approved(cache, expected):
+        return "missing"
+    return "verified"
 
 
 def verified_dense_weights(model, cache):
     if weight_state(model, Path(cache), refresh=True) != "verified":
         raise ValueError("사전학습 가중치 파일과 SHA-256을 확인하십시오.")
-    return Path(cache) / DENSE_WEIGHTS[model][0]
+    return Path(cache) / PINNED_WEIGHTS[model][0]
 
 
 def dense_pretrained_status(task):
     import os
 
     if os.environ.get("MODU_GETITUNE_PRETRAINED") == "0":
-        return dict(used=False, reason="disabled")
+        # The server setting, not the user's training option ("disabled"), switched pretraining off.
+        return dict(used=False, reason="server_disabled")
     model = {"detection": "yolox_tiny", "segmentation": "segnext_t"}[task]
     status = weight_state(model)
     return dict(used=status == "verified", reason={"missing": "file_missing", "invalid": "hash_mismatch",
@@ -92,12 +124,22 @@ def initialization(task, options=None):
         return {}
     filename, digest = DENSE_WEIGHTS[model]
     status = weight_state(model)
-    enabled = options.get("pretrained", os.environ.get("MODU_GETITUNE_PRETRAINED") != "0")
+    server_off = "pretrained" not in options and os.environ.get("MODU_GETITUNE_PRETRAINED") == "0"
+    enabled = options.get("pretrained", not server_off)
     if enabled and status == "verified":
         return dict(initialization="pretrained", weightFile=filename, weightsSha256=digest)
+    # The same order as dense_pretrained_status: a server that switched pretraining off says so first,
+    # so the training screen and the trained model's result give the same reason.
+    if server_off:
+        status = "server_off"
+    elif not enabled:
+        status = "verified"
     reason = {"missing": "이 서버에 승인된 사전학습 파일이 없습니다.",
               "invalid": "서버 가중치 파일의 해시가 승인된 파일과 다릅니다.",
-              "verified": "현재 설정에서 사전학습 가중치를 사용하지 않습니다."}[status]
-    return dict(initialization="scratch", weightFile=filename, initializationWarning=(
+              "server_off": "서버 설정에서 사전학습을 꺼 두었습니다.",
+              "verified": "학습 설정에서 사전학습을 껐습니다."}[status]
+    code = {"missing": "file_missing", "invalid": "hash_mismatch", "server_off": "server_disabled",
+            "verified": "disabled"}[status]
+    return dict(initialization="scratch", weightFile=filename, initializationReason=code, initializationWarning=(
         reason + " 적은 사진으로 처음부터 학습하면 성능이 크게 낮아질 수 있습니다. "
-        "서버 관리자는 배포 안내서(docs/deploy.md)의 ‘검출·분할 사전학습 가중치’ 절을 확인하십시오."))
+        "서버 관리자는 관리 → 사전 학습 파일 화면에서 승인한 파일을 등록하십시오."))

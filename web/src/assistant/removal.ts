@@ -1,0 +1,73 @@
+import { assistant as M } from '../messages';
+import { assistantLocal as L } from '../messages.assistantLocal';
+import type { ApprovalItem, Timeline, TimelineItem } from './timeline';
+
+const R = L.removal;
+
+const count = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+export function removalPreview(item: ApprovalItem, project: string): string[] | null {
+  const { projectName, removal } = item.target;
+  if (
+    !item.requestId ||
+    item.recoverable !== false ||
+    !count(item.photoCount) ||
+    !count(item.modelCount) ||
+    typeof projectName !== 'string' ||
+    !projectName.trim() ||
+    /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(projectName) ||
+    !removal ||
+    typeof removal !== 'object' ||
+    Array.isArray(removal)
+  )
+    return null;
+  const { inspections, decisions, pending, failed } = removal as Record<string, unknown>;
+  if (!count(inspections) || !count(decisions) || !count(pending) || !count(failed)) return null;
+  return [
+    R.project(project),
+    M.approval.projectDelete(item.photoCount, item.modelCount),
+    R.records(inspections, decisions),
+    R.alerts(pending, failed),
+    R.effect,
+    R.backup,
+    M.approval.irreversible,
+  ];
+}
+
+/** 승인 응답을 잃었을 때도 이 프로젝트의 같은 승인과 실제 삭제 결과가 모두 있어야 한다. */
+export function savedRemoval(
+  timeline: Timeline,
+  project: string,
+  requestId: string,
+): boolean | null {
+  let approved = false;
+  for (const item of timeline.items) {
+    if (item.kind === 'approval') {
+      approved =
+        item.tool === 'delete_project' &&
+        item.target.project_id === project &&
+        item.requestId === requestId &&
+        item.decision === 'approved';
+    }
+    if (approved && item.kind === 'step' && item.tool === 'delete_project') {
+      const result = item.result;
+      return item.status === 'done' &&
+        result?.deleted === project &&
+        result.recoverable === false &&
+        typeof result.complete === 'boolean'
+        ? result.complete
+        : null;
+    }
+  }
+  return null;
+}
+
+export function removalNeedsAttention(item: TimelineItem): boolean {
+  return (
+    item.kind === 'step' &&
+    item.tool === 'delete_project' &&
+    item.status === 'done' &&
+    item.result?.complete !== true
+  );
+}

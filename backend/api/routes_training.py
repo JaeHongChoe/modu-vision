@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError,
 
 from backend.api.websocket_telemetry import WebSocketTelemetryCallback, broadcaster
 from backend.engine.device import clear_device_cache, get_device
+from backend.engine.training_status import epoch_row
 from backend.engine.dataset_loaders import ClassificationDataset, scoped_split_root, split_root_scope
 from backend.engine.trainer import UnifiedAutoMLTrainer
 from backend.engine.labelme_preparation import LabelMePreparationCancelled, prepare_labelme_segmentation
@@ -581,11 +582,10 @@ class TrainingJobManager:
                     if rec:
                         rec.current_epoch = epoch + 1
                         rec.total_epochs = total_epochs
-                        rec.train_loss = float(train_loss)
+                        rec.train_loss = None if train_loss is None else float(train_loss)
                         rec.val_loss = None if val_loss is None else float(val_loss)
                         rec.metrics = metrics
-                        rec.loss_history.append({"epoch": epoch + 1, "train_loss": float(train_loss),
-                                                 "val_loss": rec.val_loss, "lr": float(lr)})
+                        rec.loss_history.append(epoch_row(epoch + 1, train_loss, val_loss, lr, metrics))
 
             cb.on_step_end = _step_end_wrapper
             cb.on_epoch_end = _epoch_end_wrapper

@@ -10,12 +10,14 @@ import {
 } from '../../api';
 import type { CatalogueModel } from '../../api/training';
 import { Button } from '../../components/Button';
+import { ErrorBlock } from '../../components/StateMessage';
 import { FormError } from '../../components/FormError';
 import { Card } from '../../components/Card';
 import { Fold } from '../../components/Fold';
 import { Segmented } from '../../components/Segmented';
 import {
   DEFAULT_DEGRADATION,
+  matchPhotoPairs,
   pairProblems,
   rangeOf,
   sceneCount,
@@ -29,15 +31,19 @@ import { saveJob, savedJob, usePairDraft } from './usePairDraft';
 
 type Num = number | '';
 
-/** 사진 쌍 학습: 쌍(또는 좋은 사진 + 합성 열화)을 고르고 복원 모델을 학습한다. 진행은 상태만 알려 준다. */
+/** 사진 쌍 학습: 쌍(또는 기준 사진 + 합성 열화)을 고르고 복원 모델을 학습한다. 진행은 상태만 알려 준다. */
 export function PairedTraining({
   projectId,
   photos,
   catalogue,
+  matchFolders,
+  onStarted,
 }: {
   projectId: string;
   photos: EnhancementPhoto[];
   catalogue: CatalogueModel | undefined;
+  matchFolders: boolean;
+  onStarted: () => void;
 }) {
   const qc = useQueryClient();
   const [draft, setDraft] = usePairDraft(projectId);
@@ -47,6 +53,9 @@ export function PairedTraining({
   const [good, setGood] = useState('');
   const [bad, setBad] = useState('');
   const [scene, setScene] = useState('');
+  const [referenceFolder, setReferenceFolder] = useState('');
+  const [inputFolder, setInputFolder] = useState('');
+  const [matches, setMatches] = useState<ReturnType<typeof matchPhotoPairs> | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [deg, setDeg] = useState<Record<keyof Degradation, Num>>({ ...DEFAULT_DEGRADATION });
   const defaults = catalogue?.defaults ?? {};
@@ -57,20 +66,38 @@ export function PairedTraining({
   const start = useStartRestoration(projectId);
   const cancel = useCancelRestoration(projectId);
   const job = useRestorationJob(projectId, jobId);
-  const nameOf = useMemo(() => new Map(photos.map((p) => [p.id, p.name])), [photos]);
+  const byId = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos]);
+  const [trainOnly, setTrainOnly] = useState(true);
+  const train = useMemo(() => photos.filter((p) => p.split === 'train'), [photos]);
+  const splitKnown = !matchFolders && train.length > 0;
+  const choices = splitKnown && trainOnly ? train : photos;
+  const held = (photo: EnhancementPhoto | undefined) =>
+    !matchFolders && (photo?.split === 'val' || photo?.split === 'test');
+  const conflict = (pair: PairDraft) =>
+    held(byId.get(pair.highPhotoId)) || (pair.lowPhotoId && held(byId.get(pair.lowPhotoId)));
+  const conflicts = pairs.filter(conflict).length;
+  const photoLabel = (photo: EnhancementPhoto) =>
+    held(photo) ? `${photo.split === 'val' ? M.validation : M.test} · ${photo.name}` : photo.name;
+  const folders = useMemo(
+    () => [...new Set(photos.flatMap((p) => p.restorationSource?.folder ?? []))],
+    [photos],
+  );
   const state = job.data?.state;
   const active = state === 'queued' || state === 'running' || state === 'stopping';
+  const jobMissing = job.error instanceof ApiError && job.error.code === 'not_found';
   const engineMissing = catalogue ? !catalogue.trainable : false;
 
   useEffect(() => {
-    if (!good && photos[0]) setGood(photos[0].id);
-    if (!bad && photos[1]) setBad(photos[1].id);
-  }, [photos, good, bad]);
+    if (!choices.some((p) => p.id === good)) setGood(choices[0]?.id ?? '');
+    if (!choices.some((p) => p.id === bad)) setBad(choices[1]?.id ?? '');
+  }, [choices, good, bad]);
 
-  // 끝난 학습은 모델 목록을 새로 읽는다.
+  // 학습이 끝나면 목록을 갱신한다. 이미 오류를 표시했다면 뒤늦게 도착한
+  // 학습 상태가 사용자가 누르려는 ‘다시 시도’를 없애지 않도록 한다.
   useEffect(() => {
-    if (state === 'done')
-      void qc.invalidateQueries({ queryKey: enhancementKeys.models(projectId) });
+    const queryKey = enhancementKeys.models(projectId);
+    if (state === 'done' && qc.getQueryState(queryKey)?.status !== 'error')
+      void qc.invalidateQueries({ queryKey });
   }, [state, qc, projectId]);
 
   const problems = pairProblems(mode, pairs);
@@ -91,17 +118,39 @@ export function PairedTraining({
     bounded(deg.downscale, 1, 4, M.downscale, true);
   }
   const canStart =
-    !engineMissing && !active && !start.isPending && problems.length === 0 && numbers.length === 0;
+    !engineMissing &&
+    !active &&
+    !job.isLoading &&
+    (!job.isError || jobMissing) &&
+    !start.isPending &&
+    problems.length === 0 &&
+    numbers.length === 0;
 
   const addPair = () => {
     if (!good) return;
-    const name = scene.trim() || sceneFromName(nameOf.get(good) ?? good);
+    const name = scene.trim() || sceneFromName(byId.get(good)?.name ?? good);
     setPairs([...pairs, { highPhotoId: good, lowPhotoId: bad || null, scene: name }]);
     setScene('');
   };
+  const addMatching = () => {
+    const next = matchPhotoPairs(photos, referenceFolder, inputFolder, pairs);
+    setPairs([...pairs, ...next.added]);
+    setMatches(next);
+  };
+  const photoCell = (id: string | null) => {
+    const photo = id ? byId.get(id) : undefined;
+    return photo ? (
+      <div className="row enh-pair-photo">
+        <img src={photo.thumbnailUrl} alt="" loading="lazy" />
+        <span>{photoLabel(photo)}</span>
+      </div>
+    ) : (
+      id
+    );
+  };
   const addPicked = () => {
     const have = new Set(pairs.map((p) => p.highPhotoId));
-    const add = photos
+    const add = choices
       .filter((p) => picked.has(p.id) && !have.has(p.id))
       .map((p) => ({ highPhotoId: p.id, lowPhotoId: null, scene: sceneFromName(p.name) }));
     setPairs([...pairs, ...add]);
@@ -131,6 +180,7 @@ export function PairedTraining({
       },
       {
         onSuccess: (j) => {
+          onStarted();
           setJobId(j.id);
           saveJob(projectId, j.id);
         },
@@ -169,6 +219,26 @@ export function PairedTraining({
       <p className="small muted">{M.cpuNote}</p>
       {engineMissing && <FormError>{M.engineMissing}</FormError>}
 
+      {!matchFolders &&
+        photos.length > 0 &&
+        (splitKnown ? (
+          <div>
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={trainOnly}
+                onChange={(e) => {
+                  setTrainOnly(e.target.checked);
+                  setPicked(new Set());
+                }}
+              />
+              {M.trainOnly}
+            </label>
+            <p className="small muted">{M.splitHint(train.length, photos.length)}</p>
+          </div>
+        ) : (
+          <p className="small muted">{M.splitPending}</p>
+        ))}
       <Segmented<PairMode>
         label={M.pairMode}
         value={mode}
@@ -179,6 +249,64 @@ export function PairedTraining({
         ]}
       />
       {mode === 'synthetic' && <p className="small muted">{M.pairModeSyntheticNote}</p>}
+      {matchFolders && mode === 'real' && photos.length > 0 && (
+        <div className="stack">
+          {folders.length < 2 ? (
+            <p className="small muted">{M.matchHelp}</p>
+          ) : (
+            <div className="row">
+              {[
+                { label: M.referenceFolder, value: referenceFolder, set: setReferenceFolder },
+                { label: M.inputFolder, value: inputFolder, set: setInputFolder },
+              ].map(({ label, value, set }) => (
+                <label key={label} className="field">
+                  {label}
+                  <select
+                    className="select"
+                    value={value}
+                    onChange={(e) => {
+                      set(e.target.value);
+                      setMatches(null);
+                    }}
+                  >
+                    <option value="">{M.pickPairFolder}</option>
+                    {folders.map((folder) => (
+                      <option key={folder} value={folder}>
+                        {folder}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+              <Button
+                onClick={addMatching}
+                disabled={
+                  !folders.includes(referenceFolder) ||
+                  !folders.includes(inputFolder) ||
+                  referenceFolder === inputFolder
+                }
+              >
+                {M.matchPairs}
+              </Button>
+            </div>
+          )}
+          {matches && (
+            <div role="status" className="small">
+              <p>{M.matchedPairs(matches.added.length)}</p>
+              {matches.unmatched.length > 0 && (
+                <>
+                  <p>{M.unmatchedPhotos}</p>
+                  <ul>
+                    {matches.unmatched.map((p) => (
+                      <li key={p.id}>{photoLabel(p)}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {photos.length === 0 ? (
         <p role="status">{M.noPhotos}</p>
@@ -192,9 +320,9 @@ export function PairedTraining({
               value={good}
               onChange={(e) => setGood(e.target.value)}
             >
-              {photos.map((p) => (
+              {choices.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}
+                  {photoLabel(p)}
                 </option>
               ))}
             </select>
@@ -207,9 +335,9 @@ export function PairedTraining({
               value={bad}
               onChange={(e) => setBad(e.target.value)}
             >
-              {photos.map((p) => (
+              {choices.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}
+                  {photoLabel(p)}
                 </option>
               ))}
             </select>
@@ -234,7 +362,7 @@ export function PairedTraining({
         <div className="stack">
           <p className="small muted">{M.pickManyHint}</p>
           <div className="enh-photo-pick" role="group" aria-label={M.pickMany}>
-            {photos.map((p) => (
+            {choices.map((p) => (
               <label
                 key={p.id}
                 className={['enh-photo', picked.has(p.id) && 'on'].filter(Boolean).join(' ')}
@@ -249,8 +377,8 @@ export function PairedTraining({
                     setPicked(next);
                   }}
                 />
-                <img src={p.thumbnailUrl} alt="" />
-                <span className="n">{p.name}</span>
+                <img src={p.thumbnailUrl} alt="" loading="lazy" />
+                <span className="n">{photoLabel(p)}</span>
               </label>
             ))}
           </div>
@@ -264,6 +392,16 @@ export function PairedTraining({
 
       <section aria-label={M.pairsHeading(pairs.length, sceneCount(pairs))}>
         <h3 className="h4">{M.pairsHeading(pairs.length, sceneCount(pairs))}</h3>
+        {conflicts > 0 && (
+          <div className="stack" role="alert">
+            <p>{M.splitConflict(conflicts)}</p>
+            <div className="row">
+              <Button onClick={() => setPairs(pairs.filter((pair) => !conflict(pair)))}>
+                {M.removeConflict}
+              </Button>
+            </div>
+          </div>
+        )}
         {pairs.length === 0 ? (
           <p className="small muted">{M.pairsNone}</p>
         ) : (
@@ -283,8 +421,8 @@ export function PairedTraining({
                   {pairs.map((p, i) => (
                     <tr key={`${p.highPhotoId}-${p.lowPhotoId ?? ''}-${i}`}>
                       <td>{p.scene}</td>
-                      <td>{nameOf.get(p.highPhotoId) ?? p.highPhotoId}</td>
-                      {mode === 'real' && <td>{nameOf.get(p.lowPhotoId ?? '') ?? p.lowPhotoId}</td>}
+                      <td>{photoCell(p.highPhotoId)}</td>
+                      {mode === 'real' && <td>{photoCell(p.lowPhotoId)}</td>}
                       <td>
                         <Button
                           size="sm"
@@ -393,7 +531,18 @@ export function PairedTraining({
           {start.error instanceof ApiError ? start.error.message : M.startFailed}
         </FormError>
       )}
-      {jobId && job.data && (
+      {cancel.isError && active && (
+        <FormError>
+          {cancel.error instanceof ApiError ? cancel.error.message : M.cancelFailed}
+        </FormError>
+      )}
+      {jobId && job.isError && (
+        <ErrorBlock
+          message={jobMissing ? M.jobMissing : M.jobFailed}
+          onRetry={() => void job.refetch()}
+        />
+      )}
+      {jobId && job.data && !job.isError && (
         <div className="stack" role="status" aria-live="polite">
           <p>
             <b>{M.trainingState[job.data.state] ?? job.data.state}</b>

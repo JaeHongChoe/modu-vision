@@ -1,7 +1,46 @@
 import { useState } from 'react';
+import { patchScore, patchThreshold } from '../domain/patchScore';
 import type { PatchCandidate } from '../api/inspection';
 import { Pill } from './Tag';
+import { Button } from './Button';
 import { patch as M } from '../messages';
+
+export function CandidateRects({
+  candidates,
+  selected,
+}: {
+  candidates: readonly PatchCandidate[];
+  selected?: number;
+}) {
+  return (
+    <>
+      {candidates.map((c, i) => (
+        <rect
+          key={`${c.x}:${c.y}:${i}`}
+          x={c.x}
+          y={c.y}
+          width={c.width}
+          height={c.height}
+          fill="none"
+          stroke={i === selected ? 'var(--mark-amber)' : 'var(--mark-red)'}
+          strokeWidth={i === selected ? 4 : 3}
+          strokeDasharray={selected != null && i !== selected ? '5 3' : undefined}
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
+    </>
+  );
+}
+export function candidateDescription(c: PatchCandidate, i: number, threshold?: number | null) {
+  return M.candidateLine(
+    i + 1,
+    Math.round(c.x),
+    Math.round(c.y),
+    Math.round(c.width),
+    Math.round(c.height),
+    patchScore(c.peakScore, threshold),
+  );
+}
 
 interface Props {
   /** 원본 사진 (사용자가 올린 사진 그대로) */
@@ -35,6 +74,7 @@ export function PatchEvidence({
   showNote = true,
 }: Props) {
   const [heat, setHeat] = useState(true);
+  const [limit, setLimit] = useState(12);
   const [boxes, setBoxes] = useState(true);
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
   const dims = width && height ? { width, height } : natural;
@@ -43,7 +83,7 @@ export function PatchEvidence({
     <div className="patch-evidence stack">
       {showNote && (
         <p className="small">
-          <Pill tone="warn">{M.tag}</Pill> {M.note}
+          <Pill tone="warn">{M.tag}</Pill> {M.purpose} {M.note} {M.noPassNote}
         </p>
       )}
       <div className="mask-flow">
@@ -70,19 +110,7 @@ export function PatchEvidence({
               aria-hidden="true"
               data-testid="patch-candidates"
             >
-              {candidates.map((c, i) => (
-                <rect
-                  key={`${c.x}:${c.y}:${i}`}
-                  x={c.x}
-                  y={c.y}
-                  width={c.width}
-                  height={c.height}
-                  fill="none"
-                  stroke="#e5484d"
-                  strokeWidth={3}
-                  vectorEffect="non-scaling-stroke"
-                />
-              ))}
+              <CandidateRects candidates={candidates} />
             </svg>
           )}
         </div>
@@ -91,14 +119,19 @@ export function PatchEvidence({
         <label className="check small">
           <input
             type="checkbox"
-            checked={heat}
+            checked={showHeat}
             disabled={!heatmapOverlay}
             onChange={(e) => setHeat(e.target.checked)}
           />
           {M.heatToggle}
         </label>
         <label className="check small">
-          <input type="checkbox" checked={boxes} onChange={(e) => setBoxes(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={boxes && candidates.length > 0}
+            disabled={!candidates.length}
+            onChange={(e) => setBoxes(e.target.checked)}
+          />
           {M.boxToggle}
         </label>
         <a className="small" href={src} target="_blank" rel="noreferrer">
@@ -109,7 +142,10 @@ export function PatchEvidence({
       {!heatmapOverlay && <p className="small muted">{M.noHeatmap}</p>}
       {score !== undefined && score !== null && (
         <p className="small">
-          {M.scoreLine(score.toFixed(3), threshold != null ? threshold.toFixed(3) : null)}
+          {M.scoreLine(
+            patchScore(score, threshold),
+            threshold != null ? patchThreshold(threshold) : null,
+          )}
         </p>
       )}
       <h3>{M.evidenceTitle}</h3>
@@ -119,19 +155,16 @@ export function PatchEvidence({
         <>
           <p className="small">{M.candidateCount(candidates.length)}</p>
           <ol className="small keylist">
-            {candidates.slice(0, 12).map((c, i) => (
-              <li key={`${c.x}:${c.y}:${i}`}>
-                {M.candidateLine(
-                  i + 1,
-                  Math.round(c.x),
-                  Math.round(c.y),
-                  Math.round(c.width),
-                  Math.round(c.height),
-                  c.peakScore.toFixed(3),
-                )}
-              </li>
+            {candidates.slice(0, limit).map((c, i) => (
+              <li key={`${c.x}:${c.y}:${i}`}>{candidateDescription(c, i, threshold)}</li>
             ))}
           </ol>
+          {candidates.length > limit && (
+            <Button size="sm" onClick={() => setLimit((n) => n + 12)}>
+              {M.moreCandidates(Math.min(12, candidates.length - limit))}
+            </Button>
+          )}
+          <p className="small muted">{M.peakHint}</p>
         </>
       )}
       <p className="small muted">{M.candidateNote}</p>

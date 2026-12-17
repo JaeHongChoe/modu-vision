@@ -13,17 +13,21 @@ import {
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ProgressBar } from '../../components/ProgressBar';
-import { calibrationStatement } from '../../domain/prelabel';
+import { calibrationStatement, prelabelEvidence, prelabelWorkload } from '../../domain/prelabel';
+import { modelInputBlocked } from '../../domain/tasks';
 import { prelabelPanel as P } from '../../messages.editor';
 import { prelabel as M } from '../../messages.site';
 
 /** 검출 프로젝트의 사전 박스 시작·진행·중지. 학습을 마친 모델이 있을 때만 보인다. */
-export function PrelabelPanel({ project }: { project: Project }) {
-  const modelId = project.activeModelId ?? project.latestModelId ?? null;
+export function PrelabelPanel({ project, targets }: { project: Project; targets: number | null }) {
+  const modelId = modelInputBlocked(project)
+    ? null
+    : (project.activeModelId ?? project.latestModelId ?? null);
   const calibration = usePrelabelCalibration(project.id, modelId);
   const job = usePrelabelJob(project.id, project.latestPrelabelJobId);
   const start = useStartPrelabel(project.id);
   const cancel = useCancelPrelabel(project.id);
+  const [unfold, setUnfold] = useState(false);
   const [budget, setBudget] = useState<PrelabelBudget>(3);
 
   const rows = useMemo(
@@ -49,7 +53,7 @@ export function PrelabelPanel({ project }: { project: Project }) {
         ? M.calibrating(current.completedPhotos, current.totalPhotos)
         : M.progress(current.completedPhotos, current.totalPhotos);
     body = (
-      <div className="stack" role="status">
+      <div className="stack prelabel-row" role="status">
         <p>{current.cancellation.requested ? M.cancelling : label}</p>
         <ProgressBar
           value={current.totalPhotos ? current.completedPhotos / current.totalPhotos : 0}
@@ -78,36 +82,60 @@ export function PrelabelPanel({ project }: { project: Project }) {
     const made = current?.state === 'done' && current.budget !== null;
     const outcome =
       current?.state === 'stopped' ? (
-        <p role="status">{M.cancelled}</p>
+        <p role="status">
+          {M.cancelled(current.budget === null, current.completedPhotos, current.totalPhotos)}
+        </p>
       ) : current?.state === 'failed' ? (
         <p role="alert">{current.error ?? M.failed}</p>
       ) : null;
-    const recommended = rows.find((r) => r.budget === 3 && r.threshold !== null)?.budget ?? budget;
+    const recommended = rows.find((r) => r.budget === 3 && r.threshold !== null)?.budget;
     const chosen = rows.find((r) => r.budget === budget);
-    const startButton = (
-      <Button
-        variant="primary"
-        disabled={start.isPending}
-        onClick={() => start.mutate({ modelId, budget })}
-      >
-        {start.isPending
-          ? M.starting
-          : budget === recommended
-            ? P.startRecommended(budget)
-            : P.start(budget)}
-      </Button>
-    );
+    const startButton =
+      targets && chosen?.threshold != null ? (
+        <Button
+          variant="primary"
+          disabled={start.isPending}
+          onClick={() => start.mutate({ modelId, budget })}
+        >
+          {start.isPending
+            ? M.starting
+            : budget === recommended
+              ? P.startRecommended(budget)
+              : P.start(budget)}
+        </Button>
+      ) : null;
     const choice = (
       <div className="stack">
-        <BudgetChoice rows={c.budgets} value={budget} onChange={setBudget} />
-        <p className="small muted">{M.startNote}</p>
+        <BudgetChoice
+          rows={c.budgets}
+          truthBoxes={c.truthBoxes}
+          value={budget}
+          onChange={setBudget}
+        />
+        {c.excludedTrainDuplicates ? (
+          <p className="small muted">{P.excluded(c.excludedTrainDuplicates)}</p>
+        ) : null}
       </div>
     );
     body = (
-      <div className="stack">
+      <div className="stack prelabel-row">
         {outcome}
+        {targets === 0 ? (
+          <p className="small muted">{P.noTargets}</p>
+        ) : targets == null ? (
+          <p className="small muted" role="status">
+            {P.loading}
+          </p>
+        ) : (
+          !made &&
+          c.status !== 'insufficient_validation' && <p className="small">{P.targets(targets)}</p>
+        )}
         {statement && (
-          <p className={c.status === 'insufficient_validation' ? 'prelabel-note warn' : 'muted'}>
+          <p
+            className={
+              c.status === 'insufficient_validation' ? 'prelabel-note warn' : 'small muted'
+            }
+          >
             {statement}
           </p>
         )}
@@ -127,18 +155,28 @@ export function PrelabelPanel({ project }: { project: Project }) {
           <div className="prelabel-bar">
             <p role="status">{P.bar(current.totalPhotos)}</p>
             <details className="adv">
-              <summary>{P.barRemake}</summary>
+              <summary>{targets ? P.barRemake : P.criteria}</summary>
               <div className="body stack">
                 {choice}
-                <div className="row">{startButton}</div>
+                {!!targets && <p className="small">{P.targets(targets)}</p>}
+                {startButton && <div className="row">{startButton}</div>}
               </div>
             </details>
           </div>
         )}
         {c.status === 'ready' && !made && (
           <>
-            <div className="row">{startButton}</div>
-            {chosen && <p className="small muted">{foundText(chosen)}</p>}
+            {startButton && <div className="row">{startButton}</div>}
+            {!rows.some((r) => r.threshold != null) ? (
+              <p className="prelabel-note warn">{P.noProposals}</p>
+            ) : (
+              chosen && (
+                <p className="small muted">
+                  {c.validationPhotos ? P.validation(c.validationPhotos) + ' · ' : ''}
+                  {prelabelEvidence(chosen, c.truthBoxes)} {P.varies}
+                </p>
+              )
+            )}
             <details className="adv">
               <summary>{P.other}</summary>
               <div className="body">{choice}</div>
@@ -149,13 +187,8 @@ export function PrelabelPanel({ project }: { project: Project }) {
     );
   } else body = null;
 
-  return (
-    <Card pad className="prelabel-panel" aria-labelledby="prelabel-title">
-      <div className="head-row">
-        <h2 id="prelabel-title" className="h3">
-          {M.title}
-        </h2>
-      </div>
+  const contents = (
+    <>
       {body}
       {error && (
         <div role="alert" className="stack">
@@ -167,16 +200,42 @@ export function PrelabelPanel({ project }: { project: Project }) {
           )}
         </div>
       )}
+    </>
+  );
+
+  // 새 제안을 만들 사진이 없어도 기준 계산과 이력은 열어 볼 수 있다.
+  if (targets === 0)
+    return (
+      <details
+        className="prelabel-panel adv"
+        open={unfold || Boolean(active || error)}
+        onToggle={(e) => setUnfold(e.currentTarget.open)}
+      >
+        <summary>
+          {M.title} · {P.none}
+        </summary>
+        <div className="body stack">{contents}</div>
+      </details>
+    );
+
+  return (
+    <Card pad className="prelabel-panel" aria-labelledby="prelabel-title">
+      <h2 id="prelabel-title" className="h3">
+        {M.title}
+      </h2>
+      {contents}
     </Card>
   );
 }
 
 function BudgetChoice({
   rows,
+  truthBoxes,
   value,
   onChange,
 }: {
   rows: PrelabelBudgetRow[];
+  truthBoxes: number | undefined;
   value: PrelabelBudget;
   onChange: (b: PrelabelBudget) => void;
 }) {
@@ -184,7 +243,10 @@ function BudgetChoice({
     <fieldset className="budget-choice">
       <legend className="flabel">{M.budgetTitle}</legend>
       <p className="small muted">{M.budgetHelp}</p>
-      <p className="small muted">{M.lead}</p>
+      {rows.length > 1 &&
+        rows.every((row) => row.threshold != null && row.threshold === rows[0]?.threshold) && (
+          <p className="small">{P.sameThreshold}</p>
+        )}
       <div className="budget-rows">
         {PRELABEL_BUDGETS.map((b) => {
           const row = rows.find((r) => r.budget === b);
@@ -201,7 +263,12 @@ function BudgetChoice({
               />
               <span>
                 <b>{M.budgetLabel(b)}</b>
-                <span className="small muted">{foundText(row)}</span>
+                <span className="small muted">
+                  {prelabelEvidence(row, truthBoxes)} {!disabled && prelabelWorkload(row)}
+                </span>
+                {row.truncatedPhotos > 0 && (
+                  <span className="small warn-text">{M.truncated(row.truncatedPhotos)}</span>
+                )}
               </span>
             </label>
           );
@@ -209,11 +276,4 @@ function BudgetChoice({
       </div>
     </fieldset>
   );
-}
-
-/** 검증 사진으로 잰 적중을 한 문장으로: "결함 10개 중 약 6개를 미리 찾았습니다" */
-function foundText(row: PrelabelBudgetRow): string {
-  if (row.threshold === null) return M.budgetNoProposals();
-  const n = Math.round(row.pointingRecall * 10);
-  return n > 0 ? P.found(n) : P.noneFound;
 }

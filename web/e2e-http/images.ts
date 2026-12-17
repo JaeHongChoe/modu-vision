@@ -21,6 +21,53 @@ function chunk(type: string, data: Buffer): Buffer {
   return Buffer.concat([head, data, crc]);
 }
 
+/** 한 장짜리 무압축 단색 TIFF. */
+export function grayTiff(width: number, height: number, bits: 8 | 16 = 8): Buffer {
+  const size = (width * height * bits) / 8;
+  const offset = 8 + 2 + 9 * 12 + 4;
+  const image = Buffer.alloc(offset + size);
+  image.write('II');
+  image.writeUInt16LE(42, 2);
+  image.writeUInt32LE(8, 4);
+  const tags = [
+    [256, 4, width],
+    [257, 4, height],
+    [258, 3, bits],
+    [259, 3, 1],
+    [262, 3, 1],
+    [273, 4, offset],
+    [277, 3, 1],
+    [278, 4, height],
+    [279, 4, size],
+  ] as const;
+  image.writeUInt16LE(tags.length, 8);
+  tags.forEach(([key, type, value], i) => {
+    const start = 10 + i * 12;
+    image.writeUInt16LE(key, start);
+    image.writeUInt16LE(type, start + 2);
+    image.writeUInt32LE(1, start + 4);
+    image.writeUInt32LE(value, start + 8);
+  });
+  image.fill(192, offset);
+  for (let y = 0; y < height; y++) {
+    const start = offset + ((width * y + Math.floor(width / 4)) * bits) / 8;
+    image.fill(43, start, start + bits);
+  }
+  return image;
+}
+
+/** 첫 장은 깨끗하고 두 번째 장에만 흠집이 있다. */
+export function twoPageTiff(width: number, height: number): Buffer {
+  const first = grayTiff(width, height);
+  const second = Buffer.from(first.subarray(8));
+  const pixels = first.length - width * height;
+  first.fill(192, pixels);
+  first.writeUInt32LE(first.length, pixels - 4);
+  // 두 번째 장의 화소 위치도 파일 첫 바이트에서 센다.
+  second.writeUInt32LE(first.length + pixels - 8, 2 + 5 * 12 + 8);
+  return Buffer.concat([first, second]);
+}
+
 export function png(
   size: number,
   pixel: (x: number, y: number) => [number, number, number],
@@ -83,6 +130,7 @@ export function writeFolder(
   perLabel: number,
   labels: readonly string[] = ['정상', '불량'],
   duplicate = false,
+  seed = 100,
 ): string {
   const root = join(dir, 'dataset');
   labels.forEach((label, li) => {
@@ -90,11 +138,11 @@ export function writeFolder(
     for (let i = 0; i < perLabel; i++)
       writeFileSync(
         join(root, label, `p${li}-${i + 1}.png`),
-        partImage(100 + li * 400 + i, li % 2 === 1),
+        partImage(seed + li * 400 + i, li % 2 === 1),
       );
   });
   if (duplicate && labels[0])
-    writeFileSync(join(root, labels[0], 'copy-of-first.png'), partImage(100, false));
+    writeFileSync(join(root, labels[0], 'copy-of-first.png'), partImage(seed, false));
   writeFileSync(join(root, '메모.txt'), '사진이 아닌 파일 (서버가 제외해야 함)');
   return root;
 }

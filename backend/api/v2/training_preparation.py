@@ -23,7 +23,8 @@ def path(project, ref):
 
 
 def recorded(project, ref):
-    with contextlib.closing(sqlite3.connect(path(project,ref))) as db:
+    # Never recreate an empty receipt on a late read. Pending partitions still need a writable connection.
+    with contextlib.closing(sqlite3.connect(path(project, ref).as_uri() + "?mode=rw", uri=True)) as db:
         state, _ = photo_pages.metadata(db)
         photo_pages.finish_partitions(db, project, state)
         return dict(state, photos=photo_pages.records(db,"photos"), jobs=photo_pages.records(db,"jobs"))
@@ -144,13 +145,11 @@ def worker(project, jid, ref, prepare):
         if store.job_entry(project, jid).get("last_state") == "stopping":
             return True
         logging.getLogger(__name__).exception("Could not prepare training %s", jid)
-        update(project,jid,last_state="failed",stage="failed",
+        update(project,jid,last_state="failed",stage="failed",finished_ns=time.time_ns(),
                error=exc.message if isinstance(exc,ApiV2Error) else "학습 준비에 실패했습니다.",
                code=getattr(exc,"code","training_failed"),
                photoIds=exc.details if isinstance(exc,ApiV2Error) and exc.code=="photo_integrity" else None,
                failedPhotos=[dict(id=pid, name=photos[pid]["file"]) for pid in bad] if bad else None)
-    finally:
-        path(project,ref).unlink(missing_ok=True)
 
 
 def submit(request, project, speed, advanced):
@@ -184,9 +183,21 @@ def submit(request, project, speed, advanced):
                 contract = json.loads(contract_path.read_text(encoding="utf-8")).get("trainingContract",{})
                 if advanced.inputSize and contract.get("inputSize") and advanced.inputSize != contract["inputSize"]:
                     raise ApiV2Error(422,"invalid_options","이전 모델의 입력 크기를 유지하십시오.")
+        from .legacy_inputs import require_catalogue
+        require_catalogue(db)
         meta, counts = photo_pages.metadata(db)
+        if advanced and advanced.synthesis:
+            from .training_options import require_synthesis_catalogue
+            require_synthesis_catalogue(db, advanced)
+        if advanced and advanced.classWeights is not None:
+            from .training_options import require_class_weights
+            require_class_weights(project["task"], counts, advanced)
+        if project["task"] == "segmentation":
+            from . import segmentation
+            segmentation.require_training_classes(segmentation.active_classes(counts["photosPerClass"]), advanced)
         if project["task"] == "classification":
             labels = counts["labels"]
+            store.distinct_labels(labels)
             if len(labels) < 2 and not (advanced and advanced.synthesis and len(labels)==1):
                 raise ApiV2Error(422,"not_enough_labels","이름표가 두 개 이상 있어야 학습할 수 있습니다.")
             if any(n < 2 for n in labels.values()):
@@ -204,17 +215,28 @@ def submit(request, project, speed, advanced):
                 db.execute("UPDATE meta SET body=json_remove(body,'$.autoOkOverride') WHERE id=1")
             if key is not None:
                 db.execute("INSERT INTO training_keys VALUES(?,?,?,?)", (actor,key,plan,jid))
-        return dispatch(request,project,db,jid,prepare,receipt=receipt,speed=speed)
+        return dispatch(request,project,db,jid,prepare,receipt=receipt,speed=speed,
+                        advancedRequested=advanced is not None,
+                        **({"requestedSettings": advanced.model_dump(exclude_none=True)} if advanced else {}))
 
 
 def dispatch(request,project,db,jid,prepare,wrap=None,receipt=None,**fields):
     """Caller holds the project lock through receipt commit and thread hand-off."""
+    from .legacy_inputs import require_catalogue
+    require_catalogue(db)
     ref = uuid.uuid4().hex
     target = path(project,ref)
     target.parent.mkdir(exist_ok=True)
     try:
         with contextlib.closing(sqlite3.connect(target)) as frozen:
             db.backup(frozen)
+            # The catalog and its referenced files are still under the project lock.
+            # Seal legacy rows before the worker can observe later edits.
+            for pid, raw in frozen.execute("""select id,body from photos
+                    where coalesce(json_extract(body,'$.sha256'),'')=''""").fetchall():
+                photo = model_manifests.seal_legacy_photo(project, json.loads(raw))
+                frozen.execute("update photos set body=? where id=?", (json.dumps(photo), pid))
+            frozen.commit()
         state = {"jobs":{}}
         store.add_job(state,jid,"training",**fields,preparing=INSTANCE,last_state="queued",
                       stage="preparing",inputReference=ref,
@@ -226,9 +248,17 @@ def dispatch(request,project,db,jid,prepare,wrap=None,receipt=None,**fields):
         entry = state["jobs"][jid]
         task = wrap(worker) if wrap else worker
         def run():
-            if task(project, jid, ref, prepare):
-                # The preparation snapshot and any member compute slot have now been released.
-                stopped_after_cleanup(project, jid)
+            cancelled = False
+            try:
+                cancelled = task(project, jid, ref, prepare)
+            finally:
+                # Project readers compare the current photos with this snapshot while the job is stopping.
+                # Wait for the member slot to be returned, then retire the snapshot and publish the state
+                # under the same lock used by the readers.
+                with store.project_lock(project):
+                    if cancelled:
+                        stopped_after_cleanup(project, jid)
+                    target.unlink(missing_ok=True)
         threading.Thread(target=contextvars.copy_context().run, args=(run,), daemon=True).start()
     except BaseException:
         target.unlink(missing_ok=True)

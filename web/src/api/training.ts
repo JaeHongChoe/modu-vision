@@ -1,5 +1,6 @@
 /** 고급 학습 · 모델 목록 · 후보 시험 · 비교 화면 계약. 서버 계약은 docs/rebuild/training-options.md. */
 import type { SynthesisSettings } from '../domain/synthesis';
+import type { ModelTiming, TrainingFailure } from './generated';
 
 export type LicenceStatus = 'approved' | 'unresolved' | string;
 
@@ -19,8 +20,10 @@ export const isOrientedModel = (model: string | null | undefined): boolean =>
   model === 'oriented_yolox_tiny' || model === 'rfdetr_nano_obb';
 
 /** 이름이 patch_로 시작하는 모델은 위치 후보를 찾는 실험용 패치 모델이고, 회전 박스 모델도 실험용이다. */
+export const isPatchModel = (model: string | null | undefined): boolean =>
+  Boolean(model?.startsWith('patch_'));
 export const isExperimentalModel = (model: string | null | undefined): boolean =>
-  Boolean(model?.startsWith('patch_')) || isOrientedModel(model);
+  isPatchModel(model) || isOrientedModel(model);
 
 export interface CatalogueModel {
   model: string;
@@ -99,12 +102,16 @@ export interface MetricSummary {
   correct?: number | null;
   failed?: number | null;
   wrong?: number | null;
+  /** 놓친 불량: 모델이 합격으로 볼 불량 사진 */
   missed?: number | null;
+  /** 검출·분할만: 불량 위치를 찾지 못한 불량 사진 (놓친 불량과 따로 센다) */
+  missedLocations?: number | null;
   falseRejects?: number | null;
   review?: number | null;
 }
 
 export interface ModelListItem {
+  inputFormatBlocked?: boolean;
   id: string;
   /** 서버가 지은 표시 이름(사용자가 붙인 이름 우선, 기본은 레시피 이름과 학습 시각). 이전 서버는 없다. */
   displayName?: string | null;
@@ -126,19 +133,31 @@ export interface ModelListItem {
   /** 후보 시험이 만든 모델이면 그 시험의 번호. validationOnly이면 검증 사진으로만 평가한 후보다. */
   searchId: string | null;
   validationOnly: boolean;
+  /** 학습 당시 저장한 양품 역할입니다. 현재 프로젝트 설정만으로 추정하지 않습니다. */
+  recordedClassificationMode?: 'sorting' | 'inspection' | null;
+  /** 현재 양품 역할을 이 모델에 적용한 결과입니다. 시험 사진은 채점하지 않습니다. */
+  currentClassificationMode?: 'sorting' | 'inspection' | null;
+  /** 목록에 남긴 시험 성적과 별개로 확인된 시험 사진 사용 기록입니다. */
+  testPhotoUses?: ('comparison' | 'enhancement')[] | null;
   metrics: { val: MetricSummary | null; test: MetricSummary | null };
   /** 학습할 때 고정한 사진·이름표·분할 기록. 없거나 legacyModel이면 기록 없는 이전 모델이다. */
   manifestDigest?: string | null;
   legacyModel?: boolean;
+  /** 사전 학습 사용 여부와 별개로 운영 승인 기록을 확인하지 못한 경우입니다. */
+  pretrainedRequired?: boolean;
   /** 검출·영역 분할: 사전 학습 파일을 썼는지와 쓰지 못한 이유. 이전 서버·다른 작업은 없다 */
   pretrainedWeights?: {
     used: boolean;
-    reason: 'file_missing' | 'hash_mismatch' | 'disabled' | null;
+    reason: 'file_missing' | 'hash_mismatch' | 'disabled' | 'server_disabled' | null;
   } | null;
+  /** 이 서버에서 잰 한 장 처리 시간(장치·사진 크기 포함). 잰 적이 없거나 이전 서버면 없다 */
+  timing?: ModelTiming | null;
 }
 
 export interface ModelList {
   items: ModelListItem[];
+  /** 파일 정리가 남은 모델 번호별로 서버가 삭제를 기록한 시각 */
+  pendingCleanup?: Record<string, string>;
   activeModelId: string | null;
 }
 
@@ -147,12 +166,66 @@ export type CandidateState = 'queued' | 'training' | 'done' | 'failed' | 'cancel
 
 export interface CandidateValidation {
   modelId: string;
+  /** 서버가 비교에 쓴 사진 수. 옛 기록에는 없을 수 있습니다. */
+  total?: number;
+  /** 자동 학습에서 실제로 비교한 검증 기록. 이전 서버에는 없을 수 있다. */
+  flaggedGood?: number | null;
+  locationHits?: number | null;
+  sufficientLocalization?: boolean | null;
+  /** 검출 박스 한도 초과로 점수를 매길 수 없던 사진 */
+  failed?: number | null;
   missed: number | null;
   falseRejects: number | null;
   review: number;
   wrong: number | null;
   msPerPhoto: number | null;
+  /** msPerPhoto를 잰 조건(장치·사진 크기·장수). 이전 서버나 사진을 판정하지 않은 비교는 없다 */
+  timing?: ModelTiming | null;
   sizeBytes: number;
+  /** 비교(모델 나란히 보기)에서만: 사진마다 이 모델의 판정. 이전 서버와 검증 전용 후보는 없다 */
+  photos?: ComparedCall[] | null;
+}
+
+/** 비교한 사진 하나에 대한 모델 하나의 판정 */
+export interface ComparedCall {
+  photoId: string;
+  /** 운영에서의 판정 (자동 합격 보류 적용) */
+  verdict: 'OK' | 'NG' | 'REVIEW' | null;
+  /** 자동 합격 보류 전 판정 */
+  modelVerdict: 'OK' | 'NG' | 'REVIEW' | null;
+  /** 0~1: 분류의 확신도, 검출·분할의 가장 높은 박스·영역 점수 */
+  score: number | null;
+  /** 이상 점수는 확률로 변환하지 않는다. */
+  anomalyScore?: number | null;
+  /** 원본 패치 모델은 후보 안의 최고 점수와 별도로 사진 점수를 기준과 비교한다. */
+  patchScore?: number | null;
+  patchThreshold?: number | null;
+  /** 분류가 양품인 실제 불량은 확신도가 낮아 재검을 해도 놓친 불량에 속한다. */
+  missed?: boolean | null;
+  prediction?: string | null;
+  boxes?:
+    | {
+        x: number;
+        y: number;
+        w: number;
+        h: number;
+        cls?: string | null;
+        confidence?: number | null;
+      }[]
+    | null;
+  regions?: number | null;
+}
+
+/** 비교한 사진: 정답은 첫 모델이 학습할 때의 이름표 */
+export interface ComparedPhoto {
+  id: string;
+  name: string;
+  defective: boolean | null;
+  truth: string[];
+  width?: number | null;
+  height?: number | null;
+  thumbnailUrl?: string | null;
+  previewUrl?: string | null;
 }
 
 export interface SearchCandidate {
@@ -160,21 +233,40 @@ export interface SearchCandidate {
   jobId: string | null;
   state: CandidateState;
   error?: string;
+  /** 실패한 후보의 까닭 (서버가 정해진 몇 가지로 줄인 것, 원문은 관리자에게만) */
+  failure?: TrainingFailure | null;
   /** 학습 중인 후보의 진행 (기존 학습 작업의 단계·회차) */
   progress?: {
     state: string;
     stage: string;
+    waitReason?: string | null;
     epoch: number | null;
     epochs: number | null;
     step: number | null;
     steps: number | null;
     device: string | null;
     cancel?: { requested: boolean; exitConfirmed: boolean; reservationReleased: boolean };
+    /** 이 후보 학습의 지난 시간과 서버가 잰 남은 시간 */
+    elapsedSeconds?: number | null;
+    timeEstimate?: SearchTimeEstimate | null;
   };
   validation?: CandidateValidation;
+  /** 서버가 다시 시작되어 이 후보를 처음부터 다시 학습할 때의 안내 */
+  note?: string;
+  restarts?: number;
+}
+
+/** 후보 시험·자동 학습 전체의 지난 시간과 남은 시간 (서버가 잰 값, backend/api/v2/progress_estimate.py) */
+export interface SearchTimeEstimate {
+  elapsedSeconds?: number | null;
+  remainingSeconds?: number | null;
+  basis: 'pace' | 'history' | 'estimating' | 'finishing' | 'stopping' | 'done';
+  finishedCandidates?: number | null;
+  totalCandidates?: number | null;
 }
 
 export interface SearchJob {
+  automatic?: boolean;
   id: string;
   state: SearchState;
   /** 시작을 시도한 후보 수 */
@@ -184,11 +276,17 @@ export interface SearchJob {
   candidates: SearchCandidate[];
   selectedModelId: string | null;
   error: string | null;
+  /** 실패한 탐색의 까닭 (서버가 정해진 몇 가지로 줄인 것, 원문은 관리자에게만) */
+  failure?: TrainingFailure | null;
   /** 순위는 항상 검증 사진으로만 정한다 */
   usedForSelection: boolean;
+  /** 시작부터 지금(끝났으면 끝날 때)까지 */
+  elapsedSeconds?: number | null;
+  timeEstimate?: SearchTimeEstimate | null;
 }
 
 export interface SearchInput {
+  automatic?: boolean;
   maxRuns: number;
   candidates?: AdvancedOptions[];
 }
@@ -216,6 +314,8 @@ export interface CandidateEstimate {
   basis: object | null;
 }
 
+export type { ModelDescription as ModelDescriptionPatch } from './generated';
+
 export interface ModelDescription {
   id: string;
   name: string | null;
@@ -232,7 +332,7 @@ export interface ModelComparison {
   total: number;
   /** 비교한 사진 ID들의 해시. 같은 사진 집합으로 비교했는지 확인할 때 쓴다. */
   photoIdsHash?: string;
-  models: (CandidateValidation & { total?: number; photoIdsHash?: string })[];
+  models: (CandidateValidation & { photoIdsHash?: string })[];
   /**
    * same_manifest: 같은 학습 자료와 설정. same_photos: 같은 시험 사진을 각 모델이 학습할 때의 이름표로 평가.
    * 이전 서버는 주지 않는다.
@@ -242,7 +342,13 @@ export interface ModelComparison {
   differentLabelPhotos?: number | null;
   /** false면 정답이 서로 달라 우열을 매기지 않는다 */
   rankingAllowed?: boolean | null;
+  /** 사진별 비교에 쓰는 비교 사진 (이전 서버는 없다) */
+  photos?: ComparedPhoto[] | null;
 }
+
+/** 서버는 실행을 요청한 후보를 training으로 분류하며 실제 장치 배정 여부는 자식 작업에 있습니다. */
+export const waitingCandidate = (candidate: SearchCandidate) =>
+  candidate.state === 'training' && candidate.progress?.state === 'queued';
 
 export const isActiveSearch = (s: SearchState): boolean =>
   s === 'queued' || s === 'running' || s === 'stopping';

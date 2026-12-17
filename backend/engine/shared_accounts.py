@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import sqlite3
 import time
 import uuid
@@ -42,7 +43,24 @@ def validate_display_name(value):
     return value.strip()
 
 
+class SessionUnavailable(ValueError):
+    """A browser or bearer session that cannot be used, with the reason the person is told.
+
+    idle: unused for longer than the idle limit; absolute: past the limit counted from login;
+    ended: logged out, revoked, replaced, or the account was disabled or its password reset.
+    """
+    def __init__(self, reason):
+        super().__init__('Session expired or unavailable')
+        self.reason = reason
+
+
+CLOCK_SLACK = 300  # seconds a session's last use may lie ahead of the clock (small time corrections)
+
+
 class AccountStore:
+    # Injectable clock: tests move time instead of sleeping.
+    now = staticmethod(time.time)
+
     def __init__(self,path):
         self.path=resolve_store_path(path)
         if self.path.is_symlink() or self.path.parent.is_symlink():raise ValueError('Account storage cannot be linked')
@@ -77,13 +95,28 @@ class AccountStore:
         return hashlib.scrypt(password.encode(),salt=bytes.fromhex(salt),n=16384,r=8,p=1,dklen=32).hex()
 
     @staticmethod
-    def _public(row):return {k:row[k] for k in ('id','username','display_name','administrator','disabled')}
+    def _public(row):
+        public={k:row[k] for k in ('id','username','display_name','administrator','disabled')}
+        public['password_change_required']=bool(row['must_change_password'])
+        return public
 
-    def _create(self,db,username,password,administrator,display_name=None):
+    @staticmethod
+    def _check_username(username):
         if not isinstance(username,str) or not re.fullmatch(r'[A-Za-z0-9_.@-]{3,80}',username):raise AccountError('invalid_username', 'Username must contain 3 to 80 safe characters', field='username', minLength=3, maxLength=80)
-        salt=secrets.token_hex(16);digest=self._password(password,salt);identifier=uuid.uuid4().hex
+
+    def check_new_account(self,username,display_name=None):
+        """Refuse now what creation would refuse for this name, before the caller prepares anything for the account."""
+        self._check_username(username)
+        if display_name is not None:validate_display_name(display_name)
+        with self._db() as db:
+            if db.execute('SELECT 1 FROM users WHERE username=?',(username,)).fetchone():raise AccountError('username_taken', 'Username is unavailable', field='username')
+
+    def _create(self,db,username,password,administrator,display_name=None,temporary=False,identifier=None):
+        self._check_username(username)
+        if identifier is not None and not re.fullmatch(r'[0-9a-f]{32}',identifier):raise ValueError('Account identifiers are 32 lowercase hexadecimal characters')
+        salt=secrets.token_hex(16);digest=self._password(password,salt);identifier=identifier or uuid.uuid4().hex
         name = username if display_name is None else validate_display_name(display_name)
-        try:db.execute('INSERT INTO users(id,username,salt,password_hash,administrator,display_name) VALUES(?,?,?,?,?,?)',(identifier,username,salt,digest,int(administrator),name))
+        try:db.execute('INSERT INTO users(id,username,salt,password_hash,administrator,display_name,must_change_password) VALUES(?,?,?,?,?,?,?)',(identifier,username,salt,digest,int(administrator),name,int(temporary)))
         except sqlite3.IntegrityError as exc:raise AccountError('username_taken', 'Username is unavailable', field='username') from exc
         return self._public(db.execute('SELECT * FROM users WHERE id=?',(identifier,)).fetchone())
 
@@ -92,10 +125,13 @@ class AccountStore:
             if db.execute('SELECT COUNT(*) FROM users').fetchone()[0]:raise ValueError('Administrator is already configured')
             return self._create(db,username,password,True)
 
-    def create_user(self,username,password,administrator=False,*,actor=None,session_token=None,display_name=None):
+    def create_user(self,username,password,administrator=False,*,actor=None,session_token=None,display_name=None,identifier=None):
+        """``identifier`` lets the caller reserve the new account's id before the account exists (project roles
+        chosen with a new account are stored under it first, so the account never exists without them)."""
         with self._db() as db:
             if actor is not None:self._require_admin(db,actor,'account.create',session_token)
-            created=self._create(db,username,password,administrator,display_name)
+            # A password an administrator chose for someone else is temporary: the person replaces it first.
+            created=self._create(db,username,password,administrator,display_name,temporary=actor is not None,identifier=identifier)
             if actor is not None:self._audit(db,actor,'account.create',None,'allowed',user_id=created['id'])
             return created
 
@@ -110,9 +146,9 @@ class AccountStore:
         with self._db() as db:
             return dict(db.execute("SELECT username, display_name FROM users").fetchall())
 
-    def login(self,username,password,ttl_seconds=28800,transport='bearer'):
+    def login(self,username,password,ttl_seconds=28800,transport='bearer',absolute_seconds=None, *, enforce_password_policy=False):
         if transport not in {'bearer','cookie'}:raise ValueError('Unknown session transport')
-        now=time.time()
+        now=self.now()
         with self._db() as db:
             hashed=db.execute('SELECT * FROM users WHERE username=?',(username,)).fetchone()
             # Hash outside the write transaction: every request's session check needs this database, so
@@ -134,18 +170,99 @@ class AccountStore:
                 # Commit the rate limit before reporting a rejected request.
                 db.commit()
                 raise ValueError('Invalid credentials or account unavailable')
+            if enforce_password_policy and not row['must_change_password']:
+                from backend.password_policy import problem
+                if problem(password, username):
+                    db.execute('UPDATE users SET must_change_password=1 WHERE id=?', (row['id'],))
+                    row = db.execute('SELECT * FROM users WHERE id=?', (row['id'],)).fetchone()
             db.execute('DELETE FROM failures WHERE username=?',(username,))
-            return self._session(db,row,ttl_seconds,transport)
+            # Expired rows are kept for a day so a returning browser can be told why it was signed out.
+            db.execute('DELETE FROM sessions WHERE expires<=?',(now-86400,))
+            return self._session(db,row,ttl_seconds,transport,absolute_seconds)
 
     def authenticate(self,token):
-        if not isinstance(token,str) or len(token)>256:raise ValueError('Session unavailable')
+        if not isinstance(token,str) or not token or len(token)>256:raise SessionUnavailable('ended')
+        now=self.now()
         with self._db() as db:
-            row=db.execute('SELECT users.* FROM sessions JOIN users ON users.id=sessions.user_id WHERE token_hash=? AND expires>? AND disabled=0',(hashlib.sha256(token.encode()).hexdigest(),time.time())).fetchone()
-            if row is None:raise ValueError('Session expired or unavailable')
+            row=db.execute('SELECT users.*,sessions.expires AS session_expires,sessions.absolute_expires,sessions.last_seen AS session_seen FROM sessions JOIN users ON users.id=sessions.user_id WHERE token_hash=?',(hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+            if row is None or row['disabled']:raise SessionUnavailable('ended')
+            if row['session_expires']<=now:
+                raise SessionUnavailable('absolute' if row['absolute_expires']<=now else 'idle')
+            # Last seen in the future: the clock went back, and the stored idle and absolute limits would now run
+            # that much longer. The session ends; signing in again starts one measured on the current clock.
+            if row['session_seen']>now+CLOCK_SLACK:
+                raise SessionUnavailable('ended')
             return self._public(row)
+
+    def session_state(self,token):
+        """Expiry of a live session, for the browser's warning before it ends."""
+        now=self.now()
+        with self._db() as db:
+            row=db.execute('SELECT expires,absolute_expires FROM sessions WHERE token_hash=? AND expires>?',(hashlib.sha256(token.encode()).hexdigest(),now)).fetchone()
+            if row is None:raise SessionUnavailable('ended')
+            return {'now':now,'expires_at':row['expires'],'absolute_expires_at':row['absolute_expires']}
+
+    def touch(self,token,idle_seconds,*,min_interval=60):
+        """Extend a live session by the idle limit, never past its absolute limit."""
+        now=self.now()
+        try:
+            with self._db() as db:
+                db.execute('UPDATE sessions SET expires=MIN(absolute_expires,?),last_seen=? WHERE token_hash=? AND expires>? AND last_seen<=?',
+                           (now+idle_seconds,now,hashlib.sha256(token.encode()).hexdigest(),now,now-min_interval))
+        except sqlite3.OperationalError as exc:
+            # A full data volume (SQLite says SQLITE_FULL, or an I/O error for a journal that could not grow): the
+            # session is not extended, so it ends sooner, never later, and the request goes on to be refused (507)
+            # where it writes instead of failing here as a server error.
+            code=getattr(exc,'sqlite_errorcode',None)
+            if not (code==sqlite3.SQLITE_FULL or (code is not None and code&0xFF==sqlite3.SQLITE_IOERR
+                                                     and shutil.disk_usage(self.path.parent).free<1<<20)):
+                raise
 
     def logout(self,token):
         with self._db() as db:db.execute('DELETE FROM sessions WHERE token_hash=?',(hashlib.sha256(token.encode()).hexdigest(),))
+
+    def verify_password(self,user_id,password):
+        """Check a signed-in person's current password; wrong answers count towards the login lockout."""
+        now=self.now()
+        with self._db() as db:
+            row=db.execute('SELECT * FROM users WHERE id=? AND disabled=0',(user_id,)).fetchone()
+            if row is None:raise SessionUnavailable('ended')
+            failure=db.execute('SELECT * FROM failures WHERE username=?',(row['username'],)).fetchone()
+            if failure is not None and failure['blocked_until']>now:
+                raise AccountError('rate_limited','Too many incorrect passwords',retryAfter=int(failure['blocked_until']-now))
+            db.commit()
+            try:digest=self._password(password,row['salt'])
+            except ValueError:digest=''
+            db.execute('BEGIN IMMEDIATE')
+            current=db.execute('SELECT salt,password_hash FROM users WHERE id=?',(user_id,)).fetchone()
+            if not (current and current['salt']==row['salt'] and hmac.compare_digest(digest,current['password_hash'])):
+                count=(failure['count'] if failure else 0)+1
+                db.execute('INSERT OR REPLACE INTO failures VALUES(?,?,?)',(row['username'],count,now+900 if count>=10 else 0))
+                db.commit()
+                raise AccountError('invalid_current_password','Current password is incorrect')
+            db.execute('DELETE FROM failures WHERE username=?',(row['username'],))
+            return row
+
+    def change_own_password(self,user_id,current,new,session_token):
+        """Self-service change: other sessions end, this one stays, the temporary flag clears."""
+        row=self.verify_password(user_id,current)
+        if hmac.compare_digest(self._password(new,row['salt']),row['password_hash']):
+            raise AccountError('same_password','The new password must differ from the current one',field='new_password')
+        salt=secrets.token_hex(16);digest=self._password(new,salt)
+        with self._db() as db:
+            self._require_session(db,user_id,session_token,'account.password.self',None)
+            db.execute('UPDATE users SET salt=?,password_hash=?,must_change_password=0 WHERE id=?',(salt,digest,user_id))
+            db.execute('DELETE FROM sessions WHERE user_id=? AND token_hash<>?',(user_id,hashlib.sha256(session_token.encode()).hexdigest()))
+            self._audit(db,user_id,'account.password.self',None,'allowed',user_id=user_id,
+                        was_temporary=bool(row['must_change_password']))
+
+    def renew_session(self,user_id,password,session_token,ttl_seconds,absolute_seconds):
+        """Replace a live session after the person re-enters their password (absolute limit near)."""
+        row=self.verify_password(user_id,password)
+        with self._db() as db:
+            self._require_session(db,user_id,session_token,'session.renew',None)
+            db.execute('DELETE FROM sessions WHERE token_hash=?',(hashlib.sha256(session_token.encode()).hexdigest(),))
+            return self._session(db,row,ttl_seconds,'cookie',absolute_seconds)
 
     def register_project(self,identifier,path,owner):
         identifier=self._project_key(identifier)
@@ -256,8 +373,13 @@ class AccountStore:
             pending_columns={row['name'] for row in db.execute('PRAGMA table_info(oidc_pending)')}
             if 'browser_hash' not in pending_columns:
                 db.execute("ALTER TABLE oidc_pending ADD COLUMN browser_hash TEXT NOT NULL DEFAULT ''")
-            for name,declaration in [('transport',"TEXT NOT NULL DEFAULT 'bearer'"),('csrf_hash',"TEXT NOT NULL DEFAULT ''")]:
+            for name,declaration in [('transport',"TEXT NOT NULL DEFAULT 'bearer'"),('csrf_hash',"TEXT NOT NULL DEFAULT ''"),
+                                     ('absolute_expires',"REAL NOT NULL DEFAULT 0"),('last_seen',"REAL NOT NULL DEFAULT 0")]:
                 if name not in columns:db.execute(f'ALTER TABLE sessions ADD COLUMN {name} {declaration}')
+            # Sessions issued before sliding expiry keep their fixed end.
+            db.execute('UPDATE sessions SET absolute_expires=expires WHERE absolute_expires=0')
+            if "must_change_password" not in {row["name"] for row in db.execute("PRAGMA table_info(users)")}:
+                db.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
             db.execute("INSERT OR IGNORE INTO account_meta VALUES('workspace_id',?)",(uuid.uuid4().hex,))
             db.execute("INSERT OR IGNORE INTO account_meta VALUES('organization_id',?)",(uuid.uuid4().hex,))
             if not db.execute("SELECT 1 FROM account_meta WHERE name='schema_version'").fetchone():
@@ -313,7 +435,7 @@ class AccountStore:
         # every HTTP mutation supplies the authenticated session token.
         if token is None:return
         found=db.execute('SELECT 1 FROM sessions JOIN users ON users.id=sessions.user_id WHERE token_hash=? AND user_id=? AND expires>? AND disabled=0',
-            (hashlib.sha256(token.encode()).hexdigest(),actor,time.time())).fetchone()
+            (hashlib.sha256(token.encode()).hexdigest(),actor,self.now())).fetchone()
         if not found:
             self._audit(db,actor,action,project,'denied',reason='session_unavailable')
             db.commit()
@@ -354,7 +476,8 @@ class AccountStore:
     def set_disabled(self,user_id,disabled,actor,*,session_token=None):
         return self.update_user(user_id, actor, disabled=disabled, session_token=session_token)
 
-    def update_user(self, user_id, actor, *, disabled=None, display_name=None, session_token=None):
+    def update_user(self, user_id, actor, *, disabled=None, display_name=None, session_token=None,
+                    approve_sso=False):
         with self._db() as db:
             action = "account.rename" if disabled is None else "account.disable"
             self._require_admin(db, actor, action, session_token)
@@ -376,6 +499,9 @@ class AccountStore:
                 db.execute("UPDATE users SET disabled=? WHERE id=?", (int(disabled), user_id))
                 if disabled:
                     db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+                elif approve_sso:
+                    # Enabling an applicant and confirming the sign-in method must commit together.
+                    db.execute("UPDATE sso_accounts SET approved=1 WHERE user_id=?", (user_id,))
                 self._audit(db, actor, "account.disable", None, "allowed", user_id=user_id, disabled=disabled)
             return self._public(db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())
 
@@ -384,10 +510,16 @@ class AccountStore:
         digest = self._password(password, salt)
         with self._db() as db:
             self._require_admin(db, actor, 'account.password', session_token)
-            if not db.execute('UPDATE users SET salt=?,password_hash=? WHERE id=?', (salt, digest, user_id)).rowcount:
+            # A reset password is temporary unless administrators reset their own.
+            if not db.execute('UPDATE users SET salt=?,password_hash=?,must_change_password=? WHERE id=?',
+                              (salt, digest, int(user_id != actor), user_id)).rowcount:
                 raise AccountError('unknown_user', 'User unavailable', user_id=user_id)
+            # Keep the sign-in method in the same transaction even if this installation
+            # temporarily has no identity provider. A reset never enables a disabled account.
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sso_accounts'").fetchone():
+                db.execute('UPDATE sso_accounts SET password_login=1 WHERE user_id=?', (user_id,))
             db.execute('DELETE FROM sessions WHERE user_id=?', (user_id,))
-            self._audit(db, actor, 'account.password', None, 'allowed', user_id=user_id)
+            self._audit(db, actor, 'account.password', None, 'allowed', user_id=user_id, temporary=user_id != actor)
 
     def revoke_sessions(self,user_id,actor,*,session_token=None):
         with self._db() as db:
@@ -434,7 +566,7 @@ class AccountStore:
             reason='allowed' if allowed else 'role_or_membership_required'
             if session_token is not None:
                 found=db.execute('SELECT 1 FROM sessions JOIN users ON users.id=sessions.user_id WHERE token_hash=? AND user_id=? AND expires>? AND disabled=0',
-                    (hashlib.sha256(session_token.encode()).hexdigest(),actor,time.time())).fetchone()
+                    (hashlib.sha256(session_token.encode()).hexdigest(),actor,self.now())).fetchone()
                 if not found:allowed=False;reason='session_unavailable'
             def valid_revision(value):
                 return (type(value) is int and value>0) or (type(value) is str and bool(re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}',value)))
@@ -450,12 +582,15 @@ class AccountStore:
             return PermissionDecision(allowed,reason,actor,action,workspace,project,role,
                                       revision['revision'] if revision else None,resource_revision,verified)
 
-    def _session(self,db,row,ttl_seconds,transport):
-        token=secrets.token_urlsafe(48);expires=time.time()+ttl_seconds
+    def _session(self,db,row,ttl_seconds,transport,absolute_seconds=None):
+        now=self.now();expires=now+ttl_seconds
+        absolute=now+absolute_seconds if absolute_seconds is not None else expires
+        expires=min(expires,absolute)
+        token=secrets.token_urlsafe(48)
         csrf=secrets.token_urlsafe(32) if transport=='cookie' else ''
-        db.execute('INSERT INTO sessions(token_hash,user_id,expires,transport,csrf_hash) VALUES(?,?,?,?,?)',
-            (hashlib.sha256(token.encode()).hexdigest(),row['id'],expires,transport,hashlib.sha256(csrf.encode()).hexdigest() if csrf else ''))
-        result={'token':token,'expires_at':expires,'user':self._public(row)}
+        db.execute('INSERT INTO sessions(token_hash,user_id,expires,transport,csrf_hash,absolute_expires,last_seen) VALUES(?,?,?,?,?,?,?)',
+            (hashlib.sha256(token.encode()).hexdigest(),row['id'],expires,transport,hashlib.sha256(csrf.encode()).hexdigest() if csrf else '',absolute,now))
+        result={'token':token,'expires_at':expires,'absolute_expires_at':absolute,'user':self._public(row)}
         if csrf:result['csrf_token']=csrf
         return result
 
@@ -463,7 +598,7 @@ class AccountStore:
         account=self.authenticate(token)
         with self._db() as db:
             row=db.execute('SELECT transport,csrf_hash FROM sessions WHERE token_hash=?',(hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
-            if not row or row['transport']!='cookie':raise ValueError('Browser session unavailable')
+            if not row or row['transport']!='cookie':raise SessionUnavailable('ended')
             if csrf is not None and (not csrf or not hmac.compare_digest(row['csrf_hash'],hashlib.sha256(csrf.encode()).hexdigest())):
                 raise ValueError('Browser CSRF verification required')
         return account

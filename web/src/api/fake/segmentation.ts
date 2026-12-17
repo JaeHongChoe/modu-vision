@@ -33,6 +33,7 @@ export function infoOf(m: MaskState, revision: number, reviewed: boolean): MaskI
     revision,
     reviewed,
     classes: m.palette,
+    defectPixels: pixelsPerClass(m.raster, m.palette),
     width: m.raster.width,
     height: m.raster.height,
     maskUrl: urlOf(m),
@@ -56,7 +57,7 @@ export function readinessOf(
   return {
     ready,
     code: ready ? null : 'not_enough_masks',
-    reason: ready ? null : '사진 10장 이상을 확인하고 결함 영역을 표시하세요.',
+    reason: ready ? null : '사진 10장 이상을 확인하고 불량 영역을 표시하세요.',
     warnings: Object.entries(per)
       .filter(([, n]) => n < 15)
       .map(([cls, count]) => ({ cls, count })),
@@ -144,7 +145,7 @@ export const emptySegmentation = (): SegmentationDataset => ({
   readiness: {
     ready: false,
     code: 'not_enough_masks',
-    reason: '사진 10장 이상을 확인하고 결함 영역을 표시하세요.',
+    reason: '사진 10장 이상을 확인하고 불량 영역을 표시하세요.',
     warnings: [],
     reviewed: 0,
     total: 0,
@@ -173,6 +174,7 @@ export function saveFakeMask(
   const next = replay(base.raster, base.palette, edit.strokes);
   masks.set(photoId, { raster: next.raster, palette: next.palette });
   const mask = infoOf(masks.get(photoId) as MaskState, edit.revision + 1, edit.reviewed);
+  if (edit.strokes.length && !Object.keys(mask.defectPixels ?? {}).length) mask.reviewed = false;
   const dataset: SegmentationDataset = { ...ds, masks: { ...ds.masks, [photoId]: mask } };
   dataset.readiness = readinessOf(dataset, masks);
   return { dataset, mask };

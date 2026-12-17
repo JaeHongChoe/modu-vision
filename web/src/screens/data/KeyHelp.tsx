@@ -1,30 +1,45 @@
 import { keys as K, type KeyRow } from '../../messages.editor';
+import { shortcuts as SC } from '../../messages.workscreen';
+import { Button } from '../../components/Button';
+import { openShortcutSheet, useShortcuts, type ViewerMode } from '../../components/ShortcutSheet';
 
-/** 편집기의 `키보드 사용법` 접힘. 모든 사진 편집 화면이 같은 표 모양과 같은 키를 쓴다. */
-export function KeyHelp({ rows, open }: { rows: readonly KeyRow[]; open?: boolean }) {
+/**
+ * 편집기의 키 안내. 키 표는 모든 작업 화면이 함께 쓰는 단축키 목록(? 키, 머리글의 `단축키`)에 올리고,
+ * 여기에는 그 목록을 여는 한 줄만 둔다. 모든 사진 편집 화면이 같은 표 모양과 같은 키를 쓴다.
+ */
+export function KeyHelp({
+  rows,
+  screen = 'editor',
+  viewer = null,
+  hidden = false,
+}: {
+  rows: readonly KeyRow[];
+  /** 단축키 목록의 화면 이름 (messages.workscreen의 screenName) */
+  screen?: string;
+  /** 공통 사진 보기를 쓰는 화면이면 그 끌기 방식 */
+  viewer?: ViewerMode;
+  /** 키 표만 단축키 목록에 올리고 줄은 그리지 않는다 (편집 칸을 접었을 때) */
+  hidden?: boolean;
+}) {
+  useShortcuts(screen, rows, viewer);
+  if (hidden) return null;
   return (
-    <details className="adv" open={open}>
-      <summary>{K.summary}</summary>
-      <div className="body">
-        <table className="keytable" aria-label={K.summary}>
-          <tbody>
-            {rows.map(([key, action]) => (
-              <tr key={key + action}>
-                <th scope="row">
-                  <kbd>{key}</kbd>
-                </th>
-                <td>{action}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </details>
+    <p className="small keyhelp-line">
+      <Button size="sm" variant="ghost" onClick={openShortcutSheet} aria-keyshortcuts="?">
+        {SC.open} <kbd aria-hidden="true">?</kbd>
+      </Button>
+    </p>
   );
 }
 
 /** 박스 편집기의 키표 (사전 박스가 있는 사진이면 제안 키를 더한다) */
-export function boxKeyRows(opts: { rotated: boolean; direction: boolean; proposals: boolean }) {
+export function boxKeyRows(opts: {
+  rotated: boolean;
+  direction: boolean;
+  proposals: boolean;
+  viewOnly?: boolean;
+}) {
+  if (opts.viewOnly) return [K.photos, K.overlay];
   return [
     K.photos,
     K.classes,
@@ -47,7 +62,6 @@ export const maskKeyRows: readonly KeyRow[] = [
   K.undo,
   K.maskTools,
   K.maskBrush,
-  K.maskZoom,
   K.maskCursor,
   K.escape,
   K.noDefectMask,

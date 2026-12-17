@@ -1,41 +1,62 @@
+import { pretrainingBlocks, recordedPretraining } from '../../domain/denseReading';
 import { weak as W } from '../../messages.weak';
-import { ModelDelete } from './ModelDelete';
-import { useState } from 'react';
+import { ModelDelete, PendingModelCleanup } from './ModelDelete';
+import { Fragment, useCallback, useId, useRef, useState, type Ref } from 'react';
+import { useLocation } from 'react-router-dom';
 import type { UseQueryResult } from '@tanstack/react-query';
 import {
   ApiError,
+  isPatchModel,
   useCompareModels,
-  useDescribeModel,
-  useSetActiveModel,
+  useDeleteModel,
   type CatalogueModel,
   type ModelList,
   type ModelListItem,
   type Project,
+  useProject,
 } from '../../api';
 import { Button } from '../../components/Button';
+import { ConfirmDialog } from '../../components/Dialogs';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { Pill } from '../../components/Tag';
 import { SynthesisRecordView } from '../result/SynthesisRecord';
-import { useToast } from '../../components/Toast';
-import { modelName } from '../../domain/modelNames';
+import { ModelDescriptionForm } from './ModelDescriptionForm';
+import { useModelDescriptions, type ModelEditor } from './useModelDescriptions';
+import { modelName, modelNumber, modelTitle, numberedModelTitle } from '../../domain/modelNames';
+import { SupportIds, seesSupportIds } from '../../components/SupportIds';
+import { useNarrow } from '../../useNarrow';
 import {
   comparable,
+  comparisonGroups,
+  hasComparison,
+  hasComparisonGroup,
   isFastClassifier,
   isKnownSetting,
   metricLine,
+  recordedSorting,
+  recordedWeights,
   secondsText,
   settingLabel,
   settingValue,
+  comparisonTestCount,
+  unreportedTestCount,
 } from '../../domain/training';
 import { formatUnix } from '../../domain/format';
-import { training as M } from '../../messages';
+import { missCounts as MC, result, training as M } from '../../messages';
+import { NoInspectionModel } from '../operation/BeforeDesignation';
+import { ModelInputHold } from '../result/ModelInputHold';
+import { modelInputBlocked } from '../../domain/tasks';
 import { ComparisonView } from './ComparisonView';
 import { ModelRecord, isLegacyModel, stageText } from '../result/ModelRecord';
 import { record as R } from '../../messages.record';
+import { operation as O } from '../../messages.operation';
+import { DesignateDialog } from '../operation/DesignateDialog';
+import { DesignationHistory } from '../operation/DesignationHistory';
+import { timing as T } from '../../messages.timing';
+import { ModelTimingDetails, TimingCell } from './ModelTimingView';
+import { ModelCurves } from './TrainingCurves';
 
-const letter = (i: number) => String.fromCharCode(65 + (i % 26));
-
-/** 완료한 모델: 만든 때, 분할 기호, 기록된 설정, 사용할 모델 지정, 비교 */
+/** 완료한 모델: 만든 때, 분할 기호, 기록된 설정, 운영 모델 지정(확인 창), 비교, 지정 이력 */
 export function ModelsPanel({
   project,
   models,
@@ -45,111 +66,158 @@ export function ModelsPanel({
   models: UseQueryResult<ModelList>;
   catalogue: CatalogueModel[] | undefined;
 }) {
-  const toast = useToast();
-  const setActive = useSetActiveModel(project.id);
+  const [designating, setDesignating] = useState<ModelListItem | null>(null);
+  const [holdout, setHoldout] = useState<
+    { model: ModelListItem } | { ids: string[]; pendingNumbers: string[]; used: boolean } | null
+  >(null);
+  const editorFor = useModelDescriptions(project.id);
   const compare = useCompareModels(project.id);
-  const [picked, setPicked] = useState<string[]>([]);
+  // 목록을 표와 카드 사이에서 바꿔도 서버 응답과 검사로 가는 링크를 해당 모델에 남깁니다.
+  const remove = useDeleteModel(project.id);
+  const compareButton = useRef<HTMLButtonElement>(null);
+  const firstPick = useRef<HTMLInputElement>(null);
+  const designationOrigin = useRef<HTMLElement | null>(null);
+  const focusFeedback = useCallback((node: HTMLElement | null) => {
+    if (!node) return;
+    // 확인 창이 닫힌 뒤 표시합니다. 응답을 기다리며 다른 곳으로 옮긴 초점은 유지합니다.
+    requestAnimationFrame(() => {
+      if (!node.isConnected) return;
+      const active = document.activeElement;
+      if (active !== document.body && active !== compareButton.current) return;
+      node.focus({ preventScroll: true });
+      node.scrollIntoView({ block: 'start' });
+    });
+  }, []);
+  const compareLatest = (useLocation().state as { compareLatest?: boolean } | null)?.compareLatest;
+  const [manualPick, setPicked] = useState<string[] | undefined>();
   const [open, setOpen] = useState<string | null>(null);
   const [hideCandidates, setHideCandidates] = useState(false);
+  const filterHint = useId();
   const all = models.data?.items ?? [];
-  const candidateCount = all.filter((i) => i.searchId !== null).length;
-  const items = hideCandidates ? all.filter((i) => i.searchId === null) : all;
   const active = models.data?.activeModelId ?? null;
+  const latest = project.latestModelId;
+  // 두 모델이 목록에 모두 남아 있을 때만 선택한다. 비교 묶음 점검은 직접 고른 때와 같다.
+  const pair =
+    compareLatest &&
+    active &&
+    latest &&
+    active !== latest &&
+    all.some((m) => m.id === active && !m.inputFormatBlocked) &&
+    all.some((m) => m.id === latest && !m.inputFormatBlocked)
+      ? [active, latest]
+      : [];
+  // 삭제하거나 사용이 보류된 모델은 고른 수와 비교 요청 양쪽에서 제외한다.
+  const requested = manualPick ?? pair;
+  const picked = requested.filter((id) => all.some((m) => m.id === id && !m.inputFormatBlocked));
+  const removedPicks = requested.length - picked.length;
+  const selected = project.latestAutoModelId;
+  // 운영·자동 학습에서 고른 모델이나 직접 비교에 넣은 모델은 후보를 숨겨도 남긴다.
+  const isOtherCandidate = (m: ModelListItem) =>
+    m.searchId !== null && m.id !== active && m.id !== selected;
+  const filtered = all.filter((m) => !isOtherCandidate(m) || picked.includes(m.id));
+  const candidateCount = all.length - filtered.length;
+  const items = hideCandidates ? filtered : all;
   // 같은 분할 기록(digest)에 기호를 붙인다
-  const groups = [...new Set(all.map((i) => i.splitDigest).filter((d): d is string => d !== null))];
+  const groups = comparisonGroups(all);
+  const comparableGroup = hasComparisonGroup(items);
+  const hiddenGroup = !comparableGroup && hideCandidates && hasComparisonGroup(all);
+  const multiple = items.filter((item) => !item.inputFormatBlocked).length >= 2;
   const canCompare = comparable(items, picked);
   const mixed = picked.length >= 2 && !canCompare && picked.length <= 5;
-  // 가장 최근 학습은 후보 시험이 만든 모델이 아니라 사용자가 직접 학습한 모델이다.
-  const latestId = all.find((i) => i.searchId === null)?.id ?? null;
+  let lead: string = M.modelsLead;
+  let hint: string = picked.length < 2 ? M.comparePick : '';
+  if (!comparableGroup) {
+    lead = hiddenGroup ? M.showComparisonGroup : M.noComparisonGroup;
+    hint = hiddenGroup ? '' : M.prepareComparison;
+  }
+  if (picked.length === 1 && comparableGroup) {
+    if (hasComparison(items, picked[0]!)) hint = M.compareOneMore;
+    else if (hideCandidates && hasComparison(all, picked[0]!)) hint = M.showComparisonGroup;
+    else hint = M.compareNoPartner;
+  }
+  if (!manualPick && pair.length === 2) lead = M.compareLatest;
+  if (mixed) hint = M.compareDifferent;
+  const latestId = selected ?? all.find((i) => i.searchId === null)?.id ?? null;
+  const narrow = useNarrow(960);
+  const support = seesSupportIds(project);
+  const requestDesignation = (model: ModelListItem) => {
+    const activeElement = document.activeElement;
+    designationOrigin.current = activeElement instanceof HTMLElement ? activeElement : null;
+    if (unreportedTestCount(model)) setHoldout({ model });
+    else setDesignating(model);
+  };
+  const requestComparison = () => {
+    const pending = all.filter((item) => picked.includes(item.id) && comparisonTestCount(item));
+    if (pending.length)
+      setHoldout({
+        ids: picked,
+        pendingNumbers: pending.map((item) => M.modelNumber(modelNumber(item.id))),
+        used: pending.some((item) => item.testPhotoUses?.length),
+      });
+    else compare.mutate(picked);
+  };
+  const rowProps = (m: ModelListItem): RowProps => ({
+    projectId: project.id,
+    item: m,
+    editor: editorFor(m),
+    remove,
+    group: m.splitDigest ? (groups.get(m.splitDigest) ?? null) : null,
+    catalogue,
+    support,
+    designated: m.id === active,
+    latest: m.id === latestId,
+    checked: picked.includes(m.id),
+    pickRef: m.id === picked[0] ? firstPick : null,
+    expanded: open === m.id,
+    disabledPick:
+      !!m.inputFormatBlocked || compare.isPending || (!picked.includes(m.id) && picked.length >= 5),
+    onPick: (on) => {
+      compare.reset();
+      setPicked(on ? [...picked, m.id] : picked.filter((x) => x !== m.id));
+    },
+    onToggle: () => setOpen(open === m.id ? null : m.id),
+    onActive:
+      !project.access || project.access.canDesignate ? () => requestDesignation(m) : undefined,
+  });
 
-  return (
-    <section aria-labelledby="adv-models" className="stack">
-      <h2 id="adv-models">{M.sectionModels}</h2>
-      <p className="small muted">{M.modelsLead}</p>
-      {models.isLoading && <LoadingBlock text={M.modelsLoading} />}
-      {models.isError && (
-        <ErrorBlock
-          message={models.error instanceof ApiError ? models.error.message : M.modelsFailed}
-          onRetry={() => void models.refetch()}
-        />
-      )}
-      {models.data && all.length === 0 && <p className="muted">{M.modelsEmpty}</p>}
-      {candidateCount > 0 && (
-        <label className="check small">
-          <input
-            type="checkbox"
-            checked={hideCandidates}
-            onChange={(e) => setHideCandidates(e.target.checked)}
-          />
-          {M.hideCandidates}
-        </label>
-      )}
-      {hideCandidates && candidateCount > 0 && (
-        <p className="small muted" role="status">
-          {M.candidatesHidden(candidateCount)}
-        </p>
-      )}
-      {items.length > 0 && (
-        <div className="table-scroll">
-          <table className="data-table model-table">
-            <caption className="sr">{M.modelsCaption}</caption>
-            <thead>
-              <tr>
-                <th scope="col">{M.colPick}</th>
-                <th scope="col">{M.colModel}</th>
-                <th scope="col">{M.colMade}</th>
-                <th scope="col">{M.colSplit}</th>
-                <th scope="col">{M.colMetrics}</th>
-                <th scope="col">{M.colState}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((m) => (
-                <ModelRow
-                  key={m.id}
-                  projectId={project.id}
-                  item={m}
-                  group={m.splitDigest ? letter(groups.indexOf(m.splitDigest)) : null}
-                  catalogue={catalogue}
-                  inUse={m.id === active}
-                  latest={m.id === latestId}
-                  checked={picked.includes(m.id)}
-                  expanded={open === m.id}
-                  disabledPick={!picked.includes(m.id) && picked.length >= 5}
-                  busy={setActive.isPending}
-                  onPick={(on) =>
-                    setPicked((p) => (on ? [...p, m.id] : p.filter((x) => x !== m.id)))
-                  }
-                  onToggle={() => setOpen(open === m.id ? null : m.id)}
-                  onActive={() =>
-                    setActive.mutate(m.id, {
-                      onSuccess: () => toast(M.activeSet),
-                      onError: (e) => toast(e instanceof ApiError ? e.message : M.activeFailed),
-                    })
-                  }
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {all.length > 0 && <p className="small muted">{M.metricNote}</p>}
-      {items.length > 1 && (
-        <div className="row">
+  const comparison = (
+    <>
+      {multiple && (
+        <div className={picked.length && !compareLatest ? 'row model-pickbar' : 'row'}>
           <Button
+            ref={compareButton}
+            variant={compareLatest && canCompare && !compare.data ? 'primary' : 'default'}
             disabled={!canCompare || compare.isPending}
             aria-busy={compare.isPending}
-            onClick={() => compare.mutate(picked)}
+            onClick={requestComparison}
           >
             {compare.isPending ? M.comparing : M.compare}
           </Button>
-          <span className="small muted">
-            {mixed ? M.compareDifferent : picked.length < 2 ? M.comparePick : ''}
-          </span>
+          {picked.length > 0 && (
+            <>
+              <span className="small" aria-live="polite" aria-atomic="true">
+                {M.compareSelected(picked.length)}
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={compare.isPending}
+                onClick={() => {
+                  firstPick.current?.focus({ preventScroll: true });
+                  firstPick.current?.scrollIntoView({ block: 'center' });
+                  compare.reset();
+                  setPicked([]);
+                }}
+              >
+                {M.compareClear}
+              </Button>
+            </>
+          )}
+          {hint && <span className="small muted">{hint}</span>}
         </div>
       )}
       {compare.isPending && (
-        <p role="status" className="small muted">
+        <p ref={focusFeedback} tabIndex={-1} role="status" className="small muted compare-feedback">
           {compare.stage === 'waiting'
             ? R.compare.waiting
             : compare.stage === 'evaluating'
@@ -158,100 +226,401 @@ export function ModelsPanel({
         </p>
       )}
       {compare.isError && (
-        <p role="alert" className="form-error">
+        <p ref={focusFeedback} tabIndex={-1} role="alert" className="form-error compare-feedback">
           {compare.error instanceof ApiError ? compare.error.message : M.compareFailed}
         </p>
       )}
-      {compare.data && (
-        <ComparisonView
-          project={project}
-          comparison={compare.data}
-          items={items}
-          catalogue={catalogue}
-          activeModelId={active}
-          onClose={() => compare.reset()}
+      {compare.data &&
+        compare.variables?.length === picked.length &&
+        compare.variables.every((id) => picked.includes(id) && all.some((m) => m.id === id)) && (
+          <ComparisonView
+            project={project}
+            comparison={compare.data}
+            items={all}
+            catalogue={catalogue}
+            activeModelId={active}
+            onDesignate={requestDesignation}
+            onReady={focusFeedback}
+            onClose={() => {
+              compare.reset();
+              compareButton.current?.focus({ preventScroll: true });
+              compareButton.current?.scrollIntoView({ block: 'center' });
+            }}
+          />
+        )}
+    </>
+  );
+  return (
+    <section aria-labelledby="adv-models" className="stack">
+      <h2 id="adv-models">{M.sectionModels}</h2>
+      {Object.entries(models.data?.pendingCleanup ?? {}).map(([modelId, deletedAt]) => (
+        <PendingModelCleanup
+          key={modelId + deletedAt}
+          projectId={project.id}
+          modelId={modelId}
+          deletedAt={deletedAt}
+        />
+      ))}
+      {modelInputBlocked(project) && <ModelInputHold project={project} list={false} />}
+      {(hiddenGroup || multiple) && <p className="small muted">{lead}</p>}
+      {models.isSuccess && removedPicks > 0 && (
+        <p role="status" className="small warn-text">
+          {M.compareRemoved(removedPicks)}
+        </p>
+      )}
+      {compareLatest && comparison}
+      {models.isLoading && <LoadingBlock text={M.modelsLoading} />}
+      {models.isError && (
+        <ErrorBlock
+          message={models.error instanceof ApiError ? models.error.message : M.modelsFailed}
+          onRetry={() => void models.refetch()}
         />
       )}
+      {models.data && all.length === 0 && <NoInspectionModel project={project} />}
+      {all.some(isOtherCandidate) && (
+        <div className="row small">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={hideCandidates}
+              aria-describedby={filterHint}
+              onChange={(e) => setHideCandidates(e.target.checked)}
+            />
+            {M.hideCandidates}
+          </label>
+          <span id={filterHint} className="muted">
+            {M.keepSelected}
+          </span>
+        </div>
+      )}
+      {hideCandidates && candidateCount > 0 && (
+        <p className="small muted" role="status">
+          {M.candidatesHidden(candidateCount)}
+        </p>
+      )}
+      {items.length > 0 && narrow && (
+        <ul className="model-cards" aria-label={M.modelsCaption}>
+          {items.map((m) => (
+            <ModelCard key={m.id} {...rowProps(m)} />
+          ))}
+        </ul>
+      )}
+      {items.length > 0 && !narrow && (
+        <div className="table-scroll">
+          <table className="data-table model-table min-wide">
+            <caption className="sr">{M.modelsCaption}</caption>
+            <thead>
+              <tr>
+                <th scope="col">{M.colPick}</th>
+                <th scope="col">{M.colModel}</th>
+                <th scope="col">{M.colMade}</th>
+                <th scope="col">{M.colSplit}</th>
+                <th scope="col">{M.colMetrics}</th>
+                <th scope="col">{T.column}</th>
+                <th scope="col">{M.colState}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((m) => (
+                <ModelRow key={m.id} {...rowProps(m)} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {items.length > 0 && <p className="small muted">{M.metricNote}</p>}
+      {all.some((i) => i.metrics.val?.missedLocations || i.metrics.test?.missedLocations) && (
+        <p className="small muted">{MC.locationsNote}</p>
+      )}
+      {!compareLatest && comparison}
+      {holdout && (
+        <ConfirmDialog
+          open
+          title={M.holdout.title}
+          body={`${'model' in holdout ? M.holdout.designate(numberedModelTitle(holdout.model, catalogue), unreportedTestCount(holdout.model), !!holdout.model.testPhotoUses?.length) : M.holdout.compare(holdout.pendingNumbers, holdout.used)} ${M.holdout.caution}`}
+          keepLabel={M.holdout.cancel}
+          confirmLabel={'model' in holdout ? M.holdout.preview : M.holdout.runCompare}
+          onOpenChange={(open) => {
+            if (!open) setHoldout(null);
+          }}
+          onConfirm={() => {
+            if ('model' in holdout) setDesignating(holdout.model);
+            else if (
+              canCompare &&
+              holdout.ids.length === picked.length &&
+              holdout.ids.every((id) => picked.includes(id))
+            ) {
+              compare.mutate(holdout.ids);
+            }
+          }}
+        />
+      )}
+      <DesignateDialog
+        origin={designationOrigin}
+        projectId={project.id}
+        modelId={designating?.id ?? null}
+        modelName={designating ? modelTitle(designating, catalogue) : ''}
+        onClose={() => {
+          if (designating && unreportedTestCount(designating)) void models.refetch();
+          setDesignating(null);
+        }}
+      />
+      <DesignationHistory
+        projectId={project.id}
+        canDesignate={!project.access || !!project.access.canDesignate}
+      />
     </section>
+  );
+}
+
+interface RowProps {
+  editor: ModelEditor;
+  remove: ReturnType<typeof useDeleteModel>;
+  projectId: string;
+  item: ModelListItem;
+  catalogue: CatalogueModel[] | undefined;
+  group: string | null;
+  /** 관리자: 지원 문의용 식별자 접힘을 본다 */
+  support: boolean;
+  designated: boolean;
+  latest: boolean;
+  checked: boolean;
+  pickRef: Ref<HTMLInputElement>;
+  expanded: boolean;
+  disabledPick: boolean;
+  onPick: (on: boolean) => void;
+  onToggle: () => void;
+  onActive: (() => void) | undefined;
+}
+
+/** 짧은 번호나 표시는 구분점과 함께 넘기고, 사용자 이름·메모만 글자 단위로 나눈다. */
+function ModelFact({ children }: { children: string }) {
+  return (
+    <>
+      {' '}
+      <span className="small muted model-fact">· {children}</span>
+    </>
+  );
+}
+
+/** 모델 이름 칸: 하나의 표시 이름, 짧은 번호, 표시(후보·이전 모델), 메모와 부가 사실 */
+function NameCell({
+  item,
+  catalogue,
+  designated,
+}: {
+  item: ModelListItem;
+  designated: boolean;
+  catalogue: CatalogueModel[] | undefined;
+}) {
+  const recipe = modelName(item.model, catalogue).primary;
+  const title = modelTitle(item, catalogue);
+  const when = formatUnix(item.createdAt);
+  return (
+    <>
+      <span className="model-title">
+        {when && title.endsWith(when) ? (
+          <>
+            {title.slice(0, -when.length)}
+            <span className="model-stamp">{when}</span>
+          </>
+        ) : (
+          title
+        )}
+      </span>
+      <ModelFact>{M.modelNumber(modelNumber(item.id))}</ModelFact>
+      {item.name && item.model && <span className="small muted"> · {recipe}</span>}
+      {item.searchId !== null && !designated && (
+        <>
+          {' '}
+          <Pill tone="warn" title={M.candidateTagNote}>
+            {M.candidateTag}
+          </Pill>
+        </>
+      )}
+      {item.manifestDigest !== undefined && isLegacyModel(item) && (
+        <>
+          {' '}
+          <Pill title={R.legacyTagNote}>{R.legacyTag}</Pill>
+        </>
+      )}
+      {item.note && <span className="small muted note-line">{item.note}</span>}
+      {item.speed && <ModelFact>{M.speedWord[item.speed] ?? item.speed}</ModelFact>}
+      {typeof item.trainingOptions?.trainingSeconds === 'number' && (
+        <ModelFact>{M.trainedIn(secondsText(item.trainingOptions.trainingSeconds))}</ModelFact>
+      )}
+      {item.warmStart && <ModelFact>{M.canContinue}</ModelFact>}
+    </>
+  );
+}
+
+/** 장수는 그 앞의 항목과, 사용 목적은 한 구절씩 같이 넘긴다. */
+function MetricLine({ children, warn = false }: { children: string; warn?: boolean }) {
+  return (
+    <span className={warn ? 'metric-line small warn-text' : 'metric-line'}>
+      {children.split(/(?<=:|·) /).map((part, index) => (
+        <Fragment key={index}>
+          {index > 0 && ' '}
+          <span className="metric-part">{part}</span>
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
+function Metrics({ item }: { item: ModelListItem }) {
+  const val = metricLine('val', item.metrics.val);
+  const test = metricLine('test', item.metrics.test);
+  const testFirst = (item.metrics.test?.missed ?? -1) >= (item.metrics.val?.missed ?? -1);
+  const unreported = comparisonTestCount(item);
+  const measured = item.metrics.val?.missed != null || item.metrics.test?.missed != null;
+  return (
+    <>
+      {(testFirst ? [test, val] : [val, test]).map((line) =>
+        line ? <MetricLine key={line}>{line}</MetricLine> : null,
+      )}
+      {unreported > 0 && (
+        <MetricLine warn>{M.holdout.record(unreported, !!item.testPhotoUses?.length)}</MetricLine>
+      )}
+      {!!item.testPhotoUses?.length && (
+        <MetricLine warn>{M.holdout.uses(item.testPhotoUses)}</MetricLine>
+      )}
+      {!measured && (
+        <span className="metric-line muted">
+          {recordedSorting(item) ? M.metricSorting : M.metricUnmeasured}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** 운영 중·최근 학습 표시와 지정 단추(권한이 없으면 그 까닭), 설정 펼치기 */
+function StateActions({
+  item,
+  editor,
+  designated,
+  latest,
+  expanded,
+  onToggle,
+  onActive,
+}: Pick<
+  RowProps,
+  'editor' | 'item' | 'designated' | 'latest' | 'expanded' | 'onToggle' | 'onActive'
+>) {
+  return (
+    <div className="row">
+      {item.inputFormatBlocked ? (
+        <Pill tone="warn" title={result.inputHold.reason}>
+          {result.inputHold.tag}
+        </Pill>
+      ) : (
+        designated && <Pill tone="ok">{O.current}</Pill>
+      )}
+      {latest && <Pill>{item.searchId ? O.autoSelected : M.latest}</Pill>}
+      {!item.inputFormatBlocked && !designated && !onActive && (
+        <span className="small muted">{O.designationLimited}</span>
+      )}
+      {!item.inputFormatBlocked && !designated && onActive && (
+        <Button size="sm" onClick={onActive}>
+          {pretrainingBlocks(item) ? O.checkRestriction : O.designate}
+        </Button>
+      )}
+      {!expanded && editor.draft && (
+        <Pill tone="warn">{editor.saving ? M.renameSaving : M.renameDraft}</Pill>
+      )}
+      <Button size="sm" variant="ghost" aria-expanded={expanded} onClick={onToggle}>
+        {expanded ? M.hideSettings : M.showSettings}
+      </Button>
+    </div>
+  );
+}
+
+/** 좁은 화면의 모델 하나: 표의 한 줄과 같은 내용을 위에서 아래로 */
+function ModelCard(props: RowProps) {
+  const { item, catalogue, group, designated, checked, disabledPick, onPick, expanded } = props;
+  const name = numberedModelTitle(item, catalogue);
+  return (
+    <li className={designated ? 'model-card in-use' : 'model-card'}>
+      <div className="model-card-head">
+        <NameCell item={item} catalogue={catalogue} designated={designated} />
+      </div>
+      <dl className="facts-list small">
+        <dt>{M.colMade}</dt>
+        <dd>{formatUnix(item.createdAt)}</dd>
+        <dt>{M.colSplit}</dt>
+        <dd>{group ? M.splitGroup(group) : <span className="muted">{M.splitUnknown}</span>}</dd>
+        <dt>{M.colMetrics}</dt>
+        <dd>
+          <Metrics item={item} />
+        </dd>
+        <dt>{T.column}</dt>
+        <dd>
+          <TimingCell timing={item.timing} />
+        </dd>
+      </dl>
+      <StateActions {...props} />
+      <label className="check small">
+        <input
+          type="checkbox"
+          aria-label={M.modelAria(name)}
+          ref={props.pickRef}
+          checked={checked}
+          disabled={disabledPick}
+          onChange={(e) => onPick(e.target.checked)}
+        />
+        {M.pickForCompare}
+      </label>
+      {expanded && (
+        <Recorded
+          projectId={props.projectId}
+          item={item}
+          editor={props.editor}
+          remove={props.remove}
+          catalogue={catalogue}
+          support={props.support}
+          inUse={designated}
+        />
+      )}
+    </li>
   );
 }
 
 function ModelRow({
   projectId,
+  editor,
+  remove,
   item,
   catalogue,
   group,
-  inUse,
+  support,
+  designated,
   latest,
   checked,
+  pickRef,
   expanded,
   disabledPick,
-  busy,
   onPick,
   onToggle,
   onActive,
-}: {
-  projectId: string;
-  item: ModelListItem;
-  catalogue: CatalogueModel[] | undefined;
-  group: string | null;
-  inUse: boolean;
-  latest: boolean;
-  checked: boolean;
-  expanded: boolean;
-  disabledPick: boolean;
-  busy: boolean;
-  onPick: (on: boolean) => void;
-  onToggle: () => void;
-  onActive: () => void;
-}) {
-  const n = modelName(item.model, catalogue);
-  const name = item.name ?? n.primary;
-  const val = metricLine('val', item.metrics.val);
-  const test = metricLine('test', item.metrics.test);
+}: RowProps) {
+  const name = numberedModelTitle(item, catalogue);
   return (
     <>
-      <tr className={inUse ? 'in-use' : undefined}>
+      <tr className={designated ? 'in-use' : undefined}>
         <td>
           <input
             type="checkbox"
             aria-label={M.modelAria(name)}
+            ref={pickRef}
             checked={checked}
             disabled={disabledPick}
             onChange={(e) => onPick(e.target.checked)}
           />
         </td>
         <th scope="row">
-          {name}
-          {item.name && <span className="small muted"> · {n.primary}</span>}
-          {n.secondary && <span className="small muted mono"> {n.secondary}</span>}
-          {item.searchId !== null && (
-            <>
-              {' '}
-              <Pill tone="warn" title={M.candidateTagNote}>
-                {M.candidateTag}
-              </Pill>
-            </>
-          )}
-          {item.manifestDigest !== undefined && isLegacyModel(item) && (
-            <>
-              {' '}
-              <Pill title={R.legacyTagNote}>{R.legacyTag}</Pill>
-            </>
-          )}
-          {item.note && <span className="small muted note-line">{item.note}</span>}
-          {item.speed && (
-            <span className="small muted"> · {M.speedWord[item.speed] ?? item.speed}</span>
-          )}
-          {typeof item.trainingOptions?.trainingSeconds === 'number' && (
-            <span className="small muted">
-              {' '}
-              · {M.trainedIn(secondsText(item.trainingOptions.trainingSeconds))}
-            </span>
-          )}
-          {item.warmStart && <span className="small muted"> · {M.canContinue}</span>}
+          <NameCell item={item} catalogue={catalogue} designated={designated} />
         </th>
-        <td className="small">{formatUnix(item.createdAt)}</td>
+        <td className="small model-created">{formatUnix(item.createdAt)}</td>
         <td>
           {group ? (
             <Pill>{M.splitGroup(group)}</Pill>
@@ -260,34 +629,35 @@ function ModelRow({
           )}
         </td>
         <td className="small">
-          {val || test ? (
-            <>
-              {val && <span className="metric-line">{val}</span>}
-              {test && <span className="metric-line">{test}</span>}
-            </>
-          ) : (
-            <span className="muted">{M.metricNone}</span>
-          )}
+          <Metrics item={item} />
+        </td>
+        <td className="small">
+          <TimingCell timing={item.timing} />
         </td>
         <td>
-          <div className="row">
-            {inUse && <Pill tone="ok">{M.inUse}</Pill>}
-            {latest && <Pill>{M.latest}</Pill>}
-            {!inUse && (
-              <Button size="sm" disabled={busy} onClick={onActive}>
-                {busy ? M.settingActive : M.setActive}
-              </Button>
-            )}
-            <Button size="sm" variant="ghost" aria-expanded={expanded} onClick={onToggle}>
-              {expanded ? M.hideSettings : M.showSettings}
-            </Button>
-          </div>
+          <StateActions
+            editor={editor}
+            item={item}
+            designated={designated}
+            latest={latest}
+            expanded={expanded}
+            onToggle={onToggle}
+            onActive={onActive}
+          />
         </td>
       </tr>
       {expanded && (
         <tr>
-          <td colSpan={6}>
-            <Recorded projectId={projectId} item={item} inUse={inUse} />
+          <td colSpan={7}>
+            <Recorded
+              remove={remove}
+              editor={editor}
+              projectId={projectId}
+              item={item}
+              catalogue={catalogue}
+              support={support}
+              inUse={designated}
+            />
           </td>
         </tr>
       )}
@@ -295,38 +665,61 @@ function ModelRow({
   );
 }
 
+function RecordedValue({
+  option,
+  value,
+  names,
+  segmentation,
+}: {
+  option: string;
+  value: unknown;
+  names: unknown;
+  segmentation: boolean;
+}) {
+  const weights = option === 'classWeights' && recordedWeights(value, names, segmentation);
+  if (!weights) return <dd>{settingValue(option, value)}</dd>;
+  return (
+    <dd>
+      {weights.summary}
+      {weights.exact && (
+        <details className="small">
+          <summary>{M.weightsExact}</summary>
+          {weights.exact}
+        </details>
+      )}
+    </dd>
+  );
+}
+
 function Recorded({
+  editor,
+  remove,
   projectId,
   item,
+  catalogue,
+  support,
   inUse,
 }: {
   projectId: string;
   item: ModelListItem;
+  catalogue: CatalogueModel[] | undefined;
+  support: boolean;
   inUse: boolean;
+  editor: ModelEditor;
+  remove: RowProps['remove'];
 }) {
-  const toast = useToast();
-  const describe = useDescribeModel(projectId);
-  const [name, setName] = useState(item.name ?? '');
-  const [note, setNote] = useState(item.note ?? '');
+  const project = useProject(projectId).data;
   const entries = Object.entries(item.trainingOptions ?? {}).filter(([k]) => isKnownSetting(k));
-  const dirty = name !== (item.name ?? '') || note !== (item.note ?? '');
   return (
     <div className="stack recorded">
       <h3>{M.recordedTitle}</h3>
-      {item.pretrainedWeights && (
-        <p>
-          {
-            W.pretrainedFact[
-              item.pretrainedWeights.used ? 'used' : (item.pretrainedWeights.reason ?? 'off')
-            ]
-          }
-        </p>
-      )}
+      {item.inputFormatBlocked && <p className="small">{result.inputHold.reason}</p>}
+      {item.pretrainedWeights && <p>{W.pretrainedFact[recordedPretraining(item) ?? 'off']}</p>}
       {!item.pretrainedWeights && typeof item.trainingOptions?.initialization === 'string' && (
         <p>
           초기화 ·{' '}
           {item.trainingOptions.initialization === 'pretrained'
-            ? '사전학습'
+            ? '사전 학습'
             : item.trainingOptions.initialization === 'warm_start'
               ? '이전 모델'
               : '처음부터 학습'}
@@ -346,13 +739,22 @@ function Recorded({
           {entries.map(([k, v]) => (
             <div key={k} className="contents">
               <dt>{settingLabel(k)}</dt>
-              <dd>{settingValue(k, v)}</dd>
+              <RecordedValue
+                option={k}
+                value={v}
+                names={item.trainingOptions?.classWeightNames}
+                segmentation={project?.task === 'segmentation'}
+              />
             </div>
           ))}
         </dl>
       )}
       {item.trainingOptions?.synthesis != null && (
-        <SynthesisRecordView projectId={projectId} modelId={item.id} />
+        <SynthesisRecordView
+          patch={isPatchModel(item.model)}
+          projectId={projectId}
+          modelId={item.id}
+        />
       )}
       <p className="small muted">
         {item.splitCounts
@@ -360,53 +762,24 @@ function Recorded({
           : M.splitCountsUnknown}
       </p>
       <ModelRecord projectId={projectId} model={item} compact />
-      <h3>{M.renameTitle}</h3>
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault();
-          describe.mutate(
-            { modelId: item.id, name: name.trim() || null, note: note.trim() || null },
-            {
-              onSuccess: () => toast(M.renameSaved),
-              onError: (err) => toast(err instanceof ApiError ? err.message : M.renameFailed),
-            },
-          );
-        }}
-      >
-        <div className="field">
-          <label htmlFor={`name-${item.id}`}>{M.renameName}</label>
-          <input
-            id={`name-${item.id}`}
-            className="input"
-            maxLength={120}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor={`note-${item.id}`}>{M.renameNote}</label>
-          <textarea
-            id={`note-${item.id}`}
-            className="input"
-            rows={2}
-            maxLength={2000}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-          />
-          <span className="hint">{M.renameHelp}</span>
-        </div>
-        <div>
-          <Button type="submit" size="sm" disabled={!dirty || describe.isPending}>
-            {describe.isPending ? M.renameSaving : M.renameSave}
-          </Button>
-        </div>
-      </form>
+      {!item.inputFormatBlocked && (
+        <ModelTimingDetails project={project ?? { id: projectId }} modelId={item.id} />
+      )}
+      <ModelCurves projectId={projectId} modelId={item.id} />
+      <ModelDescriptionForm item={item} editor={editor} />
       <ModelDelete
+        remove={remove}
         projectId={projectId}
         modelId={item.id}
-        name={item.name ?? modelName(item.model).primary}
+        name={numberedModelTitle(item, catalogue)}
         inUse={inUse}
+      />
+      <SupportIds
+        show={support}
+        items={[
+          [M.supportModelId, item.id],
+          [M.supportRecipe, item.model],
+        ]}
       />
     </div>
   );

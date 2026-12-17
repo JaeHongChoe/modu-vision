@@ -23,7 +23,7 @@ class Client(requests.Session):
 
 
 @contextmanager
-def live_daemon(tmp_path):
+def live_daemon(tmp_path, *, setup=None):
     token = uuid.uuid4().hex
     env = dict(os.environ, VISION_AI_STUDIO_API_TOKEN=token, VISION_AI_STUDIO_USER_DATA_DIR=str(tmp_path / "data"),
                MODU_V2_TRAINING_PROFILE="product", MODU_GETITUNE_PRETRAINED="0")
@@ -32,7 +32,8 @@ def live_daemon(tmp_path):
     def start(device="cpu", pretrained="0"):
         log = tmp_path / f"server-{len(children)}.log"
         with log.open("wb") as output:
-            child = subprocess.Popen([sys.executable, "-m", "backend.main", "--project-dir", str(tmp_path / "projects"),
+            entry = ["-m", "backend.main"] if not setup else ["-c", setup + "\nfrom backend.main import main; main()"]
+            child = subprocess.Popen([sys.executable, *entry, "--project-dir", str(tmp_path / "projects"),
                                       "--port", "0", "--device", device], env=dict(env, MODU_GETITUNE_PRETRAINED=pretrained), stdout=output, stderr=subprocess.STDOUT)
         children.append(child)
         for _ in range(240):
@@ -56,6 +57,13 @@ def live_daemon(tmp_path):
                 child.wait(timeout=60)
 
 
+def trained(api, project, job):
+    """Wait for a real CPU training to end. It takes under a minute on an idle machine; on a loaded one the
+    quiet stages (engine start, evaluation and export) alone have taken a minute each, so the deadline is ten
+    minutes and extends only while the job keeps reporting progress."""
+    return wait(api, project, job, timeout=600, while_moving=True)
+
+
 @pytest.fixture
 def daemon(tmp_path):
     with live_daemon(tmp_path) as start:
@@ -77,7 +85,7 @@ def test_real_classification_restart_predict_and_cancel(daemon, tmp_path):
     first.kill()
     first.wait(timeout=10)
     api, _ = daemon()
-    done = wait(api, project, job)
+    done = trained(api, project, job)
     assert done["state"] == "done", done
     assert done["stage"] == "done" and done["engineStage"] and done["elapsedSeconds"] > 0
     assert json.loads(journal_path.read_text())["owner_pid"] == owner
@@ -134,6 +142,52 @@ def test_real_classification_restart_predict_and_cancel(daemon, tmp_path):
     assert same.status_code == 422 and same.json()["code"] == "same_model"
 
 
+
+@pytest.mark.skipif(not ENGINE or not Path(ENGINE).is_file(), reason="Isolated GetiTune interpreter required")
+def test_killed_inner_engine_fails_without_breaking_project(daemon, tmp_path):
+    api, _ = daemon()
+    project = create(api)
+    imported(api, project, per_label=16)
+    base = f"/api/v2/projects/{project}"
+    options = {"speed": "fast", "advanced": {"model": "efficientnet_b0"}}
+    started = api.post(base + "/training", json=options)
+    assert started.status_code == 202, started.text
+    job = started.json()["id"]
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        for journal in tmp_path.glob(f"projects/*/models/{job}/local_job.json"):
+            try:
+                worker = psutil.Process(json.loads(journal.read_text())["owner_pid"])
+                engines = [p for p in worker.children() if any(
+                    arg.endswith("getitune_fit.py") for arg in p.cmdline()
+                )]
+                if engines:
+                    engines[0].kill()
+                    break
+            except (KeyError, psutil.NoSuchProcess):
+                continue
+        else:
+            time.sleep(.05)
+            continue
+        break
+    else:
+        pytest.fail("The inner training engine did not start")
+
+    failed = wait(api, project, job)
+    assert failed["state"] == "failed", failed
+    assert failed["failure"]["code"] == "out_of_memory"
+    assert "가능성이 높습니다" in failed["failure"]["detail"]
+    for path in ("", "/photos", "/models", "/trainings"):
+        response = api.get(base + path)
+        assert response.status_code == 200, (path, response.text)
+    assert api.get(base + "/trainings").json()["items"][0]["state"] == "failed"
+    retry = api.post(base + "/training", json=options)
+    assert retry.status_code == 202, retry.text
+    retry_id = retry.json()["id"]
+    api.post(f"{base}/jobs/{retry_id}/cancel")
+    wait(api, project, retry_id)
+
+
 def test_missing_engine_has_setup_error(monkeypatch):
     from types import SimpleNamespace
     from backend.api.v2.routes import _training_request
@@ -172,9 +226,111 @@ def test_one_button_frozen_results_and_pass_gate(daemon):
     predicted = api.post(endpoint+"/predict",files={"file":("new.png",png(),"image/png")}).json()
     assert predicted["verdict"] in ("NG","REVIEW")
     if policy["reason"]=="miss_bound_exceeded":
-        response = api.put(endpoint+"/auto-ok", json={"enabled":True,"reason":policy["reason"],
+        revision = api.get(base).json()["validationPolicy"]["releaseRevision"]
+        response = api.put(endpoint+"/auto-ok", headers={"If-Match":revision}, json={"enabled":True,"writtenReason":"평가 기록을 검토했습니다.","reason":policy["reason"],
                                                       "threshold":policy["effectiveThreshold"]})
         assert response.status_code==200, response.text
         audit = response.json()["validationPolicy"]["autoOkOverride"]
-        assert audit["missRateUpper95"]==policy["missRateUpper95"] and audit["actor"]
+        operating = result["operatingEvidence"]
+        assert operating["independentDefects"] == 0 and operating["status"] == "held"
+        assert audit["missRateUpper95"] == operating["missRateUpper95"] is None and audit["actor"]
+        assert api.get(endpoint+"/results").json()["operatingEvidence"]["status"] == "manager_release"
     assert api.get(endpoint+"/results").json()["validationPolicy"]==policy
+
+@pytest.mark.skipif(not ENGINE or not Path(ENGINE).is_file(), reason="Isolated GetiTune interpreter required")
+def test_live_model_replacement_remains_safe_across_restart(tmp_path, monkeypatch):
+    folder = tmp_path / "input"
+    folder.mkdir()
+    config = tmp_path / "folders.json"
+    config.write_text(json.dumps({"input": {"camera": str(folder)}}))
+    monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    gate = tmp_path / "gate"
+    entered = tmp_path / "entered"
+    setup = f"""
+from pathlib import Path
+import time
+from backend.api.v2 import routes
+original = routes._predict
+def predict(request, project, model, data, name, **kwargs):
+    if name.startswith("hold") and Path({str(gate)!r}).exists():
+        Path({str(entered)!r}).write_text(model)
+        while Path({str(gate)!r}).exists():
+            time.sleep(.02)
+    return original(request, project, model, data, name, **kwargs)
+routes._predict = predict
+"""
+
+    def until(predicate, timeout=45):
+        deadline = time.monotonic() + timeout
+        while not (value := predicate()):
+            assert time.monotonic() < deadline, "inspection did not reach the expected boundary"
+            time.sleep(.05)
+        return value
+
+    with live_daemon(tmp_path, setup=setup) as start:
+        api, process = start()
+        project = create(api)
+        imported(api, project, per_label=16)
+        base = f"/api/v2/projects/{project}"
+
+        def train_candidate():
+            response = api.post(base + "/training", json={"speed": "fast", "advanced": {"model": "efficientnet_b0"}})
+            response.raise_for_status()
+            job = trained(api, project, response.json()["id"])
+            assert job["state"] == "done", job
+            return job["modelId"]
+
+        def designate(model):
+            api.put(f"{base}/models/{model}/active", json={"reason": "운영 확인"}).raise_for_status()
+
+        def photo(name, color):
+            stage = folder / "photo.tmp"
+            stage.write_bytes(png(color))
+            stage.rename(folder / name)
+
+        first, second = train_candidate(), train_candidate()
+        designate(first)
+        response = api.post(f"{base}/models/{first}/inspections/watch", json={"folder": "camera", "quietSeconds": .1})
+        response.raise_for_status()
+        run = f"{base}/inspections/{response.json()['id']}"
+        photo("first.png", 10)
+        until(lambda: api.get(run).json()["processed"] == 1)
+        designate(second)
+        until(lambda: api.get(run).json()["modelId"] == second)
+        photo("after-switch.png", 15)
+        until(lambda: api.get(run).json()["processed"] == 2)
+        designate(first)
+        until(lambda: api.get(run).json()["modelId"] == first)
+
+        gate.touch()
+        photo("hold-one.png", 20)
+        until(entered.exists)
+        assert entered.read_text() == first
+        designate(second)
+        process.kill()
+        process.wait(timeout=10)
+        gate.unlink()
+        entered.unlink()
+        api, _ = start()
+        until(lambda: api.get(run).json()["modelId"] == second)
+        photo("second.png", 30)
+        until(lambda: api.get(run).json()["processed"] == 4)
+
+        gate.touch()
+        photo("hold-two.png", 40)
+        until(entered.exists)
+        assert entered.read_text() == second
+        designate(first)
+        designate(second)
+        gate.unlink()
+        until(lambda: len(api.get(run).json()["modelSwitches"]) == 4)
+        photo("last.png", 50)
+        until(lambda: api.get(run).json()["processed"] == 6)
+        records = {row["name"]: row for row in api.get(base + "/decisions").json()["items"]}
+        assert records["first.png"]["modelId"] == first
+        assert records["after-switch.png"]["modelId"] == second
+        assert records["hold-one.png"]["modelId"] == first
+        assert records["second.png"]["modelId"] == second
+        assert records["hold-two.png"]["modelId"] == records["last.png"]["modelId"] == second
+        assert records["hold-one.png"]["verdict"] == records["hold-two.png"]["verdict"] == "재검"
+        api.post(run + "/cancel").raise_for_status()

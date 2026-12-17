@@ -1,3 +1,4 @@
+import { annotatedPhoto } from './mapping';
 import { readinessReason } from '../errors';
 import type { MaskInfo, SegmentationReadiness, SegmentationResults } from '../segmentation';
 import type { Photo, SegmentationDataset } from '../types';
@@ -8,6 +9,7 @@ export function maskInfo(p: SegmentationServerPhoto): MaskInfo {
     revision: p.revision,
     reviewed: p.reviewed,
     classes: p.maskClasses,
+    ...(p.defectPixels ? { defectPixels: p.defectPixels } : {}),
     width: p.width,
     height: p.height,
     maskUrl: p.maskUrl,
@@ -31,12 +33,7 @@ export function segmentationReadiness(c: SegmentationCounts): SegmentationReadin
 }
 
 export function segmentationPhoto(p: SegmentationServerPhoto): Photo {
-  return {
-    id: p.id,
-    file: p.name,
-    url: p.thumbnailUrl,
-    original: { url: p.originalUrl, width: p.width, height: p.height },
-  };
+  return annotatedPhoto(p);
 }
 
 export function segmentationDataset(
@@ -53,12 +50,13 @@ export function segmentationDataset(
 }
 
 /**
- * 결과 사진에는 섬네일·크게 보기·정답 마스크 주소가 없다. 사진 id로 같은 프로젝트의 경로를 만든다.
- * (정답 마스크는 지금의 마스크이므로 학습 뒤에 고쳤다면 stale일 때 화면이 알린다.)
+ * 모델의 학습 입력 기록이 있으면 사진과 마스크를 모두 그 기록에서 읽는다.
+ * 예전 기록만 지금 편집하는 마스크를 구분해 보여 준다.
  */
 export function segmentationResults(
   raw: SegmentationResults,
-  url: (photoId: string, kind: 'thumbnail' | 'preview' | 'mask') => string,
+  url: (photoId: string, kind: 'thumbnail' | 'preview' | 'mask' | 'original') => string,
+  canExport = false,
 ): SegmentationResults {
   return {
     ...raw,
@@ -68,6 +66,7 @@ export function segmentationResults(
       thumbnailUrl: url(p.photoId, 'thumbnail'),
       previewUrl: url(p.photoId, 'preview'),
       maskUrl: url(p.photoId, 'mask'),
+      ...(raw.manifestDigest && canExport ? { originalUrl: url(p.photoId, 'original') } : {}),
     })),
   };
 }

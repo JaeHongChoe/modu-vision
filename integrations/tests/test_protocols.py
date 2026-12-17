@@ -64,7 +64,8 @@ def test_wire_faults(mode, tmp_path):
     cfg = Config(mode, "127.0.0.1", port, "http://localhost/infer", str(tmp_path / "{trigger}.jpg"),
                  deadline=.2, watchdog=.6, poll=.02)
     calls = []
-    def inspect(seq):
+    def inspect(part):
+        seq = part.seq
         calls.append(seq)
         if seq == 2:
             time.sleep(.35)
@@ -122,7 +123,9 @@ def test_wire_faults(mode, tmp_path):
 
 def test_invalid_config(tmp_path):
     cfg = Config("opcua-server", "localhost", 4840, "http://localhost/infer", str(tmp_path / "{trigger}.jpg"))
-    for changes in [dict(port=0), dict(port=1.5), dict(inference_url="file:///x"), dict(watchdog=.01), dict(image="/tmp/latest.jpg"), dict(deadline=float("nan"))]:
+    for changes in [dict(port=0), dict(port=1.5), dict(inference_url="file:///x"), dict(watchdog=.01), dict(image="/tmp/latest.jpg"), dict(deadline=float("nan")),
+                    dict(spool="/srv/spool"), dict(image=None), dict(image=None, spool="relative/spool"), dict(mode="melsec-4e"),
+                    dict(keep_frames=-1), dict(keep_frames=1.5), dict(keep_frames=100001)]:
         with pytest.raises(ValueError):
             replace(cfg, **changes)
 
@@ -141,7 +144,7 @@ def test_camera_url_uses_current_trigger_and_refuses_missing_image(tmp_path):
             self.wfile.write(b"camera-image")
 
     class ClientStub:
-        def inspect_bytes(self, data, name):
+        def inspect_bytes(self, data, name, request_id=None, part_id=None):
             assert data == b"camera-image" and name == "41.jpg"
             return Decision("불합격", ["NG"], [], "cd"*16)
 
@@ -150,12 +153,41 @@ def test_camera_url_uses_current_trigger_and_refuses_missing_image(tmp_path):
     thread.start()
     try:
         cfg = Config("modbus-server", "localhost", 1502, "http://localhost/infer",
-                     f"http://127.0.0.1:{camera.server_port}/parts/{{trigger}}.jpg")
+                     f"http://127.0.0.1:{camera.server_port}/parts/{{trigger}}.jpg", deadline=.3)
         assert inspect(cfg, ClientStub(), 41).verdict == "불합격"
         with pytest.raises(OSError):
             inspect(cfg, ClientStub(), 42)
-        assert received == ["/parts/41.jpg", "/parts/42.jpg"]
+        # a missing photo is polled until the deadline, then refused; it never becomes a result
+        assert received[0] == "/parts/41.jpg" and set(received[1:]) == {"/parts/42.jpg"} and len(received) > 2
     finally:
         camera.shutdown()
         thread.join()
         camera.server_close()
+
+
+def test_frame_folders_keep_only_the_latest_frames(tmp_path):
+    """The server keeps every photo; the gateway keeps the latest few for troubleshooting."""
+    import os
+    from gateway import Part, SpoolFrames
+    spool = tmp_path / "spool"
+    frames = SpoolFrames(str(spool), keep=3)
+    frames.startup()
+    for n in range(1, 46):
+        part = Part(n, f"run-{n:03d}-{n}", time.monotonic() + 1)
+        frames.arm(part)
+        frame = spool / f"{part.token}.jpg"
+        frame.write_bytes(b"frame")
+        os.utime(frame, ns=(n * 10**9, n * 10**9))
+        assert frames.take(part)[0] == b"frame"
+        frames.close(part)
+    kept = sorted(path.name for path in (spool / "inspected").iterdir())
+    # Pruned every 20 parts down to 3, so after 45 parts: 38..40 plus the five since.
+    assert kept == [f"run-{n:03d}-{n}.jpg" for n in range(38, 46)]
+    every = SpoolFrames(str(tmp_path / "none"), keep=0)
+    every.startup()
+    part = Part(1, "run-x-1", time.monotonic() + 1)
+    every.arm(part)
+    (tmp_path / "none" / "run-x-1.jpg").write_bytes(b"frame")
+    every.take(part)
+    every.close(part)
+    assert list((tmp_path / "none" / "inspected").iterdir()) == []

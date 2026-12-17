@@ -67,7 +67,7 @@ def load_checkpoint_and_reconstruct_model(
     Loads genuine weights from checkpoint and reconstructs model architecture.
     Returns: (reconstructed_torch_model, metadata_dict, optional_anomaly_artifacts)
     """
-    ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     state_dict = ckpt.get("model_state_dict", ckpt)
     meta = {k: v for k, v in ckpt.items() if k != "model_state_dict"}
 

@@ -1,8 +1,45 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createFakeApi } from './index';
 import { FakeTraining } from './training';
 
 describe('가짜 어댑터: 고급 학습·모델·후보 시험', () => {
+  it('불량 판정에 놓침이 없어도 위치가 빠졌으면 저장 평가를 유지하고 사유 없이 지정하지 않는다', async () => {
+    const api = createFakeApi({ speedUp: 100, record: ['dense-moderate', 'saved-evaluation'] });
+    const project = 'sample-detection';
+    const { items, activeModelId } = await api.listModels(project);
+    expect(activeModelId).toBeNull();
+    const latest = items[0]!;
+    const { evaluationFacts } = await api.getResults(project);
+    expect(evaluationFacts).toEqual({
+      split: 'val',
+      total: 24,
+      defects: 19,
+      missed: 0,
+      missedLocations: 3,
+      overcalls: null,
+    });
+    expect(latest.metrics).toMatchObject({
+      val: { total: 24, missed: 0, missedLocations: 3, falseRejects: null },
+      test: null,
+    });
+    const preview = await api.getDesignationPreview(project, latest.id);
+    expect(await api.routingForecast?.(project, latest.id)).toMatchObject({
+      held: true,
+      stored: { split: 'val', defects: 19, missed: 0, missedLocations: 3, met: false },
+      evaluation: { split: 'val', photos: 24, review: 8, reviewDefects: 3, reviewGood: 5 },
+    });
+    expect(preview).toMatchObject({
+      candidate: evaluationFacts,
+      candidateTest: null,
+      warning: 'missed_locations',
+      reasonRequired: true,
+    });
+    await expect(api.setActiveModel(project, latest.id, {})).rejects.toMatchObject({
+      code: 'reason_required',
+    });
+    expect((await api.listModels(project)).activeModelId).toBeNull();
+  });
+
   it('카탈로그는 모델별 범위와 이용 허락을 준다', async () => {
     const api = createFakeApi({ speedUp: 100 });
     const c = await api.getTrainingCatalogue('recent-screw');
@@ -75,13 +112,36 @@ describe('가짜 어댑터: 고급 학습·모델·후보 시험', () => {
     expect((await api.getProject('recent-screw')).status).toBe('trained');
   });
 
-  it('모델을 사용할 모델로 지정하면 프로젝트의 activeModelId가 바뀌고 같은 분할끼리 비교한다', async () => {
+  it('운영 모델 지정은 사유와 함께 기록되고, 되돌리기도 같은 기록이며, 같은 분할끼리 비교한다', async () => {
     const api = createFakeApi({ speedUp: 100 });
     const { items } = await api.listModels('recent-screw');
     expect(items.length).toBeGreaterThanOrEqual(2);
-    expect((await api.getProject('recent-screw')).activeModelId).toBeNull();
-    await api.setActiveModel('recent-screw', items[1]?.id as string);
-    expect((await api.getProject('recent-screw')).activeModelId).toBe(items[1]?.id);
+    // 예시 프로젝트는 명시적 지정 이전부터 쓰던 모델이 이전으로 운영 모델이 되어 있다.
+    const before = await api.listDesignations('recent-screw');
+    expect(before.items.map((e) => e.origin)).toEqual(['migration']);
+    const current = (await api.getProject('recent-screw')).activeModelId;
+    expect(current).toBe(before.items[0]?.modelId);
+    const other = items.find((i) => i.id !== current)?.id as string;
+    const preview = await api.getDesignationPreview('recent-screw', other);
+    expect(preview).toMatchObject({ currentModelId: current, alreadyDesignated: false });
+    if (preview.reasonRequired)
+      await expect(api.setActiveModel('recent-screw', other, {})).rejects.toMatchObject({
+        code: 'reason_required',
+      });
+    await expect(
+      api.setActiveModel('recent-screw', other, { reason: '확인', expectedActiveModelId: other }),
+    ).rejects.toMatchObject({ code: 'designation_changed' });
+    await api.setActiveModel('recent-screw', other, { reason: '비교 뒤 교체' });
+    expect((await api.getProject('recent-screw')).activeModelId).toBe(other);
+    const back = await api.getDesignationPreview('recent-screw', current as string);
+    expect(back.rollback).toBe(true);
+    await api.setActiveModel('recent-screw', current as string, { reason: '되돌림' });
+    const after = await api.listDesignations('recent-screw');
+    expect(after.items.map((e) => [e.origin, e.modelId, e.previousModelId, e.reason])).toEqual([
+      ['rollback', current, other, '되돌림'],
+      ['designation', other, current, '비교 뒤 교체'],
+      ['migration', current, null, null],
+    ]);
     const cmp = await api.compareModels(
       'recent-screw',
       items.slice(0, 2).map((i) => i.id),
@@ -126,7 +186,22 @@ describe('가짜 어댑터: 고급 학습·모델·후보 시험', () => {
       await api.describeModel('recent-screw', id, { name: ' 라인 2 시험 ', note: '조명 변경 뒤' }),
     ).toEqual({ id, name: '라인 2 시험', note: '조명 변경 뒤' });
     expect((await api.listModels('recent-screw')).items[0]).toMatchObject({ name: '라인 2 시험' });
+    await expect(
+      api.describeModel('recent-screw', id, {
+        name: '뒤늦은 이름',
+        expectedName: '라인 2 시험',
+        note: null,
+        expectedNote: null,
+      }),
+    ).rejects.toMatchObject({ code: 'model_description_conflict' });
+    expect((await api.listModels('recent-screw')).items[0]).toMatchObject({
+      name: '라인 2 시험',
+      note: '조명 변경 뒤',
+    });
     expect(await api.describeModel('recent-screw', id, { name: '' })).toMatchObject({ name: null });
+    expect(
+      await api.describeModel('recent-screw', id, { name: '새 이름', expectedName: null }),
+    ).toEqual({ id, name: '새 이름', note: '조명 변경 뒤' });
     await expect(
       api.describeModel('recent-screw', 'job_none', { name: 'x' }),
     ).rejects.toMatchObject({
@@ -162,7 +237,7 @@ describe('가짜 어댑터: 고급 학습·모델·후보 시험', () => {
   });
 
   it('비교의 개수는 어떤 모델 ID에서도 음수가 아니고 전체 사진 수를 넘지 않는다 (부호 있는 시프트로 음수가 나왔던 결함)', () => {
-    const t = new FakeTraining(100);
+    const t = new FakeTraining(100, vi.fn(), vi.fn());
     const ids = Array.from({ length: 400 }, (_, i) => `job_p_${i}_${(i * 7919) % 10007}`);
     for (const id of ids) t.add('p', 'efficientnet_b0', 'fast', null, true, 'digest-a', 1, id);
     for (let i = 0; i < ids.length; i += 4) {

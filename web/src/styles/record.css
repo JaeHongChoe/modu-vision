@@ -34,6 +34,7 @@
 }
 /* 자동 점검의 중복 사진 목록 */
 .dup-pairs {
+  overflow-wrap: anywhere;
   margin-top: var(--s-2);
   padding-left: var(--s-3);
   border-left: 2px solid var(--line);
@@ -42,10 +43,46 @@
   margin: var(--s-2) 0;
   padding-left: var(--s-4);
 }
-.dup-pairs .acts {
-  display: inline-flex;
-  gap: var(--s-2);
-  margin-left: var(--s-2);
+.duplicate-review li {
+  position: relative;
+  list-style: none;
+}
+.duplicate-review li::before {
+  content: counter(list-item) '.';
+  white-space: nowrap;
+  position: absolute;
+  top: var(--s-3);
+  right: calc(100% + var(--s-2));
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+.duplicate-row {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr);
+  gap: var(--s-3);
+  padding-block: var(--s-3);
+  align-items: start;
+  border-bottom: 1px solid var(--line);
+}
+.duplicate-batch {
+  margin-block: var(--s-3);
+}
+.duplicate-batch span {
+  flex: 1 1 15rem;
+}
+.duplicate-open {
+  padding: 0;
+  overflow: hidden;
+  cursor: zoom-in;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--r-sm);
+}
+.duplicate-open img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
 }
 .quiet-line .link {
   margin-left: var(--s-2);
@@ -77,6 +114,29 @@
 .claims-table td,
 .claims-table th {
   vertical-align: middle;
+}
+.claims-table .claim-target {
+  display: block;
+  max-width: 19rem;
+  overflow-wrap: anywhere;
+}
+.claims-table td:nth-child(2) {
+  max-width: 12rem;
+  overflow-wrap: anywhere;
+}
+.claims-table td:nth-child(n + 3) {
+  white-space: nowrap;
+}
+.claim-result > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.claim-result > span > span {
+  display: block;
+}
+.claim-result > .link {
+  flex: none;
+  white-space: nowrap;
 }
 .takeover-row td {
   background: var(--surface-2);

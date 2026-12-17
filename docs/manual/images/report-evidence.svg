@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="290" viewBox="0 0 960 290" role="img" aria-labelledby="title desc">
+  <title id="title">자동 합격 근거의 충족 정도</title>
+  <desc id="desc">저장 평가 불량 사진 36장은 필요한 30장의 120%입니다. 현장 확인 불량 부품 41개는 필요한 97개의 42.3%입니다. 놓친 불량은 없지만 현장 확인이 부족해 자동 합격은 보류입니다.</desc>
+  <rect width="960" height="290" fill="#ffffff"/>
+  <g font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', sans-serif" font-size="19" fill="#15181e">
+    <text x="28" y="42" font-size="24" font-weight="700">자동 합격 근거의 충족 정도</text>
+    <text x="930" y="42" text-anchor="end" fill="#8f5a07" font-weight="700">자동 합격 보류</text>
+    <path d="M28 61H932 M28 229H932" stroke="#c5c9d1"/>
+    <g text-anchor="middle" font-size="17" fill="#444a55">
+      <text x="200" y="94">0%</text>
+      <text x="425" y="94">50%</text>
+      <text x="650" y="94" font-weight="700">필요한 수 (100%)</text>
+    </g>
+    <g fill="#f1f2f5">
+      <rect x="200" y="111" width="540" height="34"/>
+      <rect x="200" y="173" width="540" height="34"/>
+    </g>
+    <path d="M425 103V216" stroke="#c5c9d1" stroke-dasharray="4 4"/>
+    <g fill="#16794a">
+      <rect x="200" y="111" width="540" height="34"/>
+      <rect x="200" y="173" width="190.21" height="34"/>
+    </g>
+    <path d="M650 103V216" stroke="#ffffff" stroke-width="5"/>
+    <path d="M650 103V216" stroke="#15181e" stroke-width="2"/>
+    <g font-weight="600">
+      <text x="28" y="135">저장 평가 불량</text>
+      <text x="28" y="197">현장 확인 불량</text>
+      <text x="214" y="135" fill="#ffffff">120%</text>
+      <text x="214" y="197" fill="#ffffff">42.3%</text>
+      <text x="930" y="135" text-anchor="end">36 / 30장</text>
+      <text x="930" y="197" text-anchor="end">41 / 97개</text>
+    </g>
+    <text x="28" y="265" fill="#444a55">현장에서 불량 부품 56개를 더 확인하고 하나도 놓치지 않아야 현장 확인 기준을 충족합니다.</text>
+  </g>
+</svg>

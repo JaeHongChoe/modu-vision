@@ -1,3 +1,13 @@
+import { particle } from './domain/josa';
+function folderRename(name: string, copy: boolean) {
+  const to = particle(name.normalize('NFC'), '으로/로');
+  if (to === '로' || to === '으로')
+    return copy
+      ? `판정별 복사 폴더 표시 이름을 '${name}'${to} 바꿨습니다.`
+      : `이름을 '${name}'${to} 바꿨습니다.`;
+  return copy ? `판정별 복사 폴더의 새 표시 이름은 '${name}'입니다.` : `새 이름은 '${name}'입니다.`;
+}
+
 export const admin = {
   title: '관리',
   eyebrow: '관리자',
@@ -15,15 +25,60 @@ export const admin = {
   },
   storage: '저장 공간',
   folders: {
-    nav: '감시 폴더',
+    nav: '서버 폴더',
     lead: '폴더 검사와 실시간 검사가 읽는 서버 폴더입니다. 등록한 폴더는 모든 프로젝트의 검사 화면에서 이름으로 고릅니다. 등록을 해제해도 실제 폴더와 파일은 그대로 남습니다.',
-    roots: (list: string) => `등록할 수 있는 경로: ${list}`,
-    noRoots:
-      '설치 설정에 등록할 수 있는 경로가 지정되어 있지 않아 새 폴더를 등록할 수 없습니다. 설치 안내의 검사 폴더 설정을 확인하십시오.',
+    roots: '등록할 수 있는 경로',
     listTitle: '등록한 폴더',
-    empty: '등록한 폴더가 없습니다. 아래에서 첫 폴더를 등록하십시오.',
+    jumpToForm: '폴더 등록으로 이동',
+    jumpToList: '등록 목록으로 돌아가기',
+    search: '등록 폴더 찾기',
+    searchHint: '이름, 표시 이름 또는 경로',
+    showAll: '전체 보기',
+    noMatches: '검색 조건에 맞는 폴더가 없습니다.',
+    total: (total: number) => `전체 ${total}개`,
+    found: (found: number) => `검색 결과 ${found}개`,
+    problems: (count: number) => `확인 필요 ${count}개`,
+    shownProblems: (count: number) => `검색 결과 안에 확인 필요 ${count}개`,
+    hiddenProblems: (count: number) => `검색 결과 밖에 확인 필요 ${count}개`,
+    removeTarget: (name: string) => `'${name}' 등록 해제`,
+    empty: '등록한 폴더가 없습니다. 폴더를 추가하려면 아래에 이름과 경로를 입력하십시오.',
+    unconfigured: '등록한 폴더가 없습니다. 먼저 서버에서 등록할 수 있는 경로를 지정하십시오.',
     loading: '등록 폴더를 읽는 중입니다.',
-    failed: '등록 폴더를 읽지 못했습니다.',
+    failed: '서버 폴더 목록을 읽지 못했습니다.',
+    listChanged: '읽는 동안 서버 폴더 등록이 바뀌었습니다. 목록을 다시 확인하십시오.',
+    accepted: '서버에서 요청을 처리했습니다.',
+    mismatch: '요청한 내용이 현재 등록 목록과 다릅니다. 이름과 경로를 다시 확인하십시오.',
+    previousName: (name: string) => `요청한 등록 이름 · ${name}`,
+    previousCopy: (name: string) => `요청한 표시 이름 · ${name}`,
+    previousInput: '요청한 입력 폴더',
+    previousOutput: '요청한 판정별 복사 폴더',
+    currentCopy: (name: string) => `현재 표시 이름 · ${name}`,
+    currentName: (name: string) => `현재 등록 이름 · ${name}`,
+    sameName: '해제한 폴더와 같은 이름의 다른 등록이 있습니다.',
+    replaced: '같은 이름의 다른 등록이 있습니다.',
+    sameCopy: '같은 표시 이름을 쓰는 다른 판정별 복사 폴더가 있습니다.',
+    checkPath: '사용하기 전에 경로를 확인하십시오.',
+    checkEach: '여러 등록의 경로를 각각 확인하십시오.',
+    missing:
+      '요청한 내용이 현재 등록 목록과 다릅니다. 이 폴더를 다시 등록하기 전에 다른 관리자가 등록을 해제했는지 확인하십시오.',
+    seeFolder: '목록에서 확인',
+    refresh: '상태 새로 고침',
+    refreshing: '다시 읽는 중…',
+    reload: '목록 다시 읽기',
+    changed: '다른 곳에서 서버 폴더 등록을 바꿨습니다. 목록을 다시 확인하십시오.',
+    unknown:
+      '요청이 처리되었는지 확인하지 못했습니다. 다시 요청하기 전에 등록 목록을 확인하십시오.',
+    editLost: '목록을 다시 읽으면 입력한 이름이 저장된 이름으로 바뀝니다.',
+    unverified: '상태 미확인',
+    invalidName: '이름에는 빗금(/), 역빗금(\\), 제어 문자를 쓸 수 없습니다.',
+    unsafeName:
+      '이름에는 연속 공백이나 보이지 않는 문자를 쓸 수 없습니다. 공백은 한 칸만 넣으십시오.',
+    nameLength: '등록 이름과 판정별 복사 폴더 표시 이름은 각각 120자까지 입력할 수 있습니다.',
+    missingName: '이름 확인 필요',
+    duplicateName: '같은 이름의 등록 폴더가 있습니다. 다른 이름을 입력하십시오.',
+    duplicateDestination: '같은 이름의 판정별 복사 폴더가 있습니다. 다른 표시 이름을 입력하십시오.',
+    newName: '새 이름',
+    actions: '작업',
     colName: '이름',
     colInput: '입력 폴더',
     colOutput: '판정별 복사 폴더',
@@ -32,35 +87,50 @@ export const admin = {
     ok: '사용 가능',
     issue: (kind: string, text: string) => `${kind}: ${text}`,
     kindInput: '입력',
-    kindOutput: '출력',
+    kindOutput: '판정별 복사',
     rename: '이름 변경',
     renameAria: (name: string) => `'${name}' 이름 변경`,
-    renameInput: (name: string) => `'${name}'의 새 이름`,
+    renameInput: (name: string | null) => (name ? `'${name}'의 새 이름` : undefined),
     save: '저장',
     cancel: '취소',
     remove: '등록 해제',
     removeAria: (name: string) => `'${name}' 등록 해제`,
-    removeTitle: (name: string) => `'${name}' 등록을 해제하시겠습니까?`,
+    removeTitle: (name: string | null) =>
+      name ? `'${name}' 등록을 해제하시겠습니까?` : '이 폴더의 등록을 해제하시겠습니까?',
     removeBody:
       '검사 화면에서 이 폴더를 더 고를 수 없습니다. 서버의 실제 폴더와 파일은 지우지 않습니다. 실시간 검사가 이 폴더를 쓰는 중이면 서버가 거절합니다.',
     removeKeep: '취소',
     removeYes: '등록 해제',
-    removed: (name: string) => `'${name}' 등록을 해제했습니다.`,
-    renamed: (name: string) => `이름을 '${name}'(으)로 바꿨습니다.`,
+    removed: (name: string | null) =>
+      name ? `'${name}' 등록을 해제했습니다.` : '선택한 폴더의 등록을 해제했습니다.',
+    copyRenamed: (name: string) => folderRename(name, true),
+    copyReset: (name: string) =>
+      `판정별 복사 폴더의 기본 표시 이름 '${name}'${particle(name, '을/를')} 다시 사용합니다.`,
+    bothRenamed: '등록 이름과 판정별 복사 폴더 표시 이름을 바꿨습니다.',
+    unchanged: '변경한 이름이 없습니다.',
+    renamed: (name: string) => folderRename(name, false),
     addTitle: '폴더 등록',
     addLead:
-      '서버에 이미 있는 폴더의 절대 경로를 입력합니다. 서버가 폴더를 열어 읽기(출력은 쓰기) 권한을 확인한 뒤 등록합니다.',
+      '서버에 이미 있는 폴더의 절대 경로를 입력합니다. 서버에서 입력 폴더의 읽기 권한과 판정별 복사 폴더의 읽기·쓰기 권한을 확인한 뒤 등록합니다.',
     name: '이름',
     namePlaceholder: '예: 2라인 입고',
     input: '입력 폴더 경로',
-    inputPlaceholder: '/srv/modu/line/line2/incoming',
+    inputPlaceholder: '허용한 경로 안에 있는 폴더의 절대 경로',
+    pathSpace:
+      '경로 앞뒤의 공백을 확인하십시오. 폴더 이름이 공백으로 끝나면 마지막 공백 뒤에 /를 붙이십시오.',
+    pathLine: '경로는 제어 문자 없이 한 줄로 입력하십시오.',
+    pathLength: '경로는 4,096자까지 입력할 수 있습니다.',
     output: '판정별 복사 폴더 경로 (선택)',
+    outputName: '판정별 복사 폴더 표시 이름 (선택)',
     outputHint: '검사가 끝난 사진을 판정별로 복사할 폴더입니다. 입력 폴더와 겹치면 안 됩니다.',
     add: '등록',
     adding: '등록하는 중…',
-    added: (name: string) => `'${name}'을(를) 등록했습니다.`,
+    added: (name: string) => {
+      const object = particle(name.normalize('NFC'), '을/를');
+      return `'${name}'${object === '을' || object === '를' ? object : ' 폴더를'} 등록했습니다.`;
+    },
     failedAction: '요청을 처리하지 못했습니다.',
   },
-  users: '사용자',
+  users: '사용자 관리',
   assistant: '도우미 설정',
 };

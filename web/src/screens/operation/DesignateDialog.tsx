@@ -1,0 +1,846 @@
+import { recordedPretraining } from '../../domain/denseReading';
+import { usePretrainedNeedsText } from '../../components/PretrainedPath';
+import { inspectionNeedsPretrained } from '../../messages.weak';
+import * as AlertDialog from '@radix-ui/react-alert-dialog';
+import { useId, useRef, useState, type RefObject } from 'react';
+import { useDialogReturnFocus } from '../../components/useDialogReturnFocus';
+import {
+  ApiError,
+  useDesignationPreview,
+  useModels,
+  useProject,
+  useSetActiveModel,
+  type DesignationPreview,
+  type ModelListItem,
+  type MetricSummary,
+  type ValidationFacts,
+} from '../../api';
+import { designationRows, differentNormalRole } from '../../api/designation';
+import { Button } from '../../components/Button';
+import { WarningBox } from '../../components/Warning';
+import { ReviewFigure, RoutingForecastBlock } from '../result/RoutingForecast';
+import { useRoutingForecast } from '../../api/routingForecast';
+import { Fold } from '../../components/Fold';
+import { region } from '../../messages.region';
+import { evidence, routingHold } from '../../messages.evidence';
+import { evidenceState, isModelStop } from '../../domain/passEvidence';
+import { result2 } from '../../messages.result2';
+import { useToast } from '../../components/Toast';
+import { operation as M, overview } from '../../messages.operation';
+import { evaluationName } from '../../messages.calibration';
+import { missCounts as MC, training as T } from '../../messages';
+import { sortingCounts } from '../../domain/training';
+import { modelNumber, recordedModelName } from '../../domain/modelNames';
+
+const R2 = result2.designate;
+
+/**
+ * 운영 모델 지정의 확인 창. 모든 지정(되돌리기 포함)은 이 창을 거친다.
+ * 숫자가 먼저다: 바뀌는 모델 한 줄, 새 모델과 지금 운영 모델의 검증 결과(놓친 불량·검증 불량·과검출) 표,
+ * 사람이 확인할 양, 판단 한 줄, 사유. 놓친 불량이 있거나 비교할 불량이 없으면 판단 줄이 경고하고 사유를 받는다
+ * (서버도 같은 규칙으로 거절한다). 바뀌는 것의 설명, 자동 합격 기준, 경고 전문, 재검 예측의 근거는 `자세히` 안에 있다.
+ */
+export function DesignateDialog({
+  projectId,
+  modelId,
+  modelName,
+  onClose,
+  onDone,
+  origin,
+}: {
+  projectId: string;
+  /** 지정할 모델. null이면 닫혀 있다. */
+  modelId: string | null;
+  /** 서버가 이름을 주지 못할 때 보일 이름 */
+  modelName?: string;
+  /** 시험 사진 사용 확인을 먼저 거치면 처음 누른 단추로 돌아갑니다. */
+  origin?: RefObject<HTMLElement>;
+  onClose: () => void;
+  /** 지정을 마친 뒤 (창은 닫힌다) */
+  onDone?: () => void;
+}) {
+  const returnFocus = useDialogReturnFocus(modelId !== null, origin);
+  const preview = useDesignationPreview(projectId, modelId);
+  return (
+    <AlertDialog.Root open={modelId !== null} onOpenChange={(open) => !open && onClose()}>
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="overlay" />
+        <AlertDialog.Content
+          className="dialog-base modal designation-dialog"
+          onCloseAutoFocus={returnFocus}
+        >
+          {preview.data && modelId ? (
+            <Body
+              key={JSON.stringify([
+                modelId,
+                preview.data.currentModelId,
+                preview.data.normalRevision,
+                preview.data.regionRevision,
+              ])}
+              projectId={projectId}
+              preview={preview.data}
+              fallbackName={modelName}
+              onClose={onClose}
+              onDone={onDone}
+            />
+          ) : (
+            <div className="modal-in">
+              <AlertDialog.Title asChild>
+                <h2>{M.dialog.title}</h2>
+              </AlertDialog.Title>
+              <AlertDialog.Description asChild>
+                {preview.isError ? (
+                  <p className="form-error" role="alert">
+                    {preview.error instanceof ApiError ? preview.error.message : M.dialog.failed}
+                  </p>
+                ) : (
+                  <p className="muted" role="status">
+                    {M.dialog.loading}
+                  </p>
+                )}
+              </AlertDialog.Description>
+              <div className="modal-acts">
+                <AlertDialog.Cancel asChild>
+                  <Button>{M.dialog.cancel}</Button>
+                </AlertDialog.Cancel>
+              </div>
+            </div>
+          )}
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  );
+}
+
+function Body({
+  projectId,
+  preview,
+  fallbackName,
+  onClose,
+  onDone,
+}: {
+  projectId: string;
+  preview: DesignationPreview;
+  fallbackName?: string;
+  onClose: () => void;
+  onDone?: () => void;
+}) {
+  const toast = useToast();
+  const designate = useSetActiveModel(projectId);
+  const modelsQuery = useModels(projectId);
+  const project = useProject(projectId).data;
+  const currentEvidence = project?.passEvidence;
+  const resetsTrial =
+    !preview.currentModelId && currentEvidence && evidenceState(currentEvidence) === 'released';
+  const models = modelsQuery.data?.items;
+  const sorting = preview.classificationMode === 'sorting';
+  const differentCandidate = differentNormalRole(preview.candidateTraining);
+  const showTraining = differentCandidate || differentNormalRole(preview.currentTraining);
+  const sortOnlyWarning = sorting && preview.warning === 'no_defect_comparison';
+  const candidateModel = models?.find((model) => model.id === preview.modelId);
+  const currentModel = models?.find((model) => model.id === preview.currentModelId);
+  const compared = preview.currentModelId ? [candidateModel, currentModel] : [candidateModel];
+  const comparisonNote =
+    !preview.currentModelId || modelsQuery.isLoading
+      ? null
+      : modelsQuery.isError || !candidateModel?.splitDigest || !currentModel?.splitDigest
+        ? M.dialog.unknownGroup
+        : candidateModel.splitDigest !== currentModel.splitDigest
+          ? M.dialog.differentGroup
+          : null;
+  const pretraining = recordedPretraining({
+    ...candidateModel,
+    pretrainedRequired: preview.pretrainedRequired ?? candidateModel?.pretrainedRequired,
+  });
+  const pretrainedAdvice = usePretrainedNeedsText(inspectionNeedsPretrained, pretraining);
+  const failed = candidateModel?.metrics.val?.failed;
+  const noneTitle = failed ? M.dialog.warnPartialTitle : M.dialog.warnNoneTitle;
+  const noneBody = failed ? M.dialog.warnPartialBody(failed) : M.dialog.warnNoneBody;
+  const validationMisses = (id: string | null) => {
+    const candidate = id === preview.modelId;
+    const recorded =
+      (candidate ? preview.candidateTraining : preview.currentTraining)?.validationMissed ??
+      models?.find((model) => model.id === id)?.metrics.val?.missed;
+    const counts = candidate ? preview.candidatePhotos : preview.currentPhotos;
+    if (recorded === 0 && counts?.some((c) => c.split === 'val' && c.defects === 0)) return null;
+    return recorded;
+  };
+  const [reason, setReason] = useState('');
+  const [tried, setTried] = useState(false);
+  const reasonId = useId();
+  const reasonField = useRef<HTMLTextAreaElement>(null);
+  const name = recordedModelName(preview.modelDisplayName ?? fallbackName, preview.modelId);
+  // 검출·분할: 위치를 찾지 못한 불량 사진은 놓친 불량과 다른 줄에 따로 보인다
+  const locations = [
+    preview.candidate,
+    preview.current,
+    preview.candidateTest,
+    preview.currentTest,
+  ].some((f) => f?.missedLocations != null);
+  const stale =
+    designate.error instanceof ApiError &&
+    ['designation_changed', 'region_changed'].includes(designate.error.code);
+  const blocked =
+    stale ||
+    preview.alreadyDesignated ||
+    preview.fieldComparisonRequired ||
+    preview.pretrainedRequired;
+  const needsReason = preview.reasonRequired && !blocked;
+  const missing = needsReason && !reason.trim();
+  const title = preview.rollback ? M.dialog.rollbackTitle : M.dialog.title;
+  const submit = () => {
+    setTried(true);
+    if (blocked || designate.isPending) return;
+    if (missing) {
+      reasonField.current?.focus({ preventScroll: true });
+      reasonField.current?.scrollIntoView({ block: 'center' });
+      return;
+    }
+    designate.mutate(
+      {
+        modelId: preview.modelId,
+        reason: reason.trim() || null,
+        expectedActiveModelId: preview.currentModelId,
+        expectedNormalRevision: preview.normalRevision,
+        expectedRegionRevision: preview.regionRevision,
+      },
+      {
+        onSuccess: () => {
+          toast(preview.rollback ? M.dialog.doneRollback : M.dialog.done);
+          onDone?.();
+          onClose();
+        },
+      },
+    );
+  };
+  const forecast = useRoutingForecast(projectId, sorting ? null : preview.modelId);
+  const current = useRoutingForecast(projectId, sorting ? null : preview.currentModelId);
+  const retryForecasts = () => {
+    if (current.isError && preview.currentModelId !== preview.modelId) void current.refetch();
+    return forecast.refetch();
+  };
+  const holdReason = isModelStop(preview.holdReason)
+    ? preview.holdReason
+    : (forecast.data?.holdReason ?? preview.holdReason);
+  const holdNotice = routingHold(holdReason);
+  const regionHold = sorting
+    ? null
+    : (preview.passCriterion?.regionHold ?? forecast.data?.regionHold);
+  const changed = !!(regionHold || forecast.data?.regionMismatch);
+  const compareArea =
+    !sorting &&
+    (changed ||
+      current.data?.regionMismatch ||
+      current.data?.regionHold ||
+      current.isError ||
+      forecast.isError);
+  const held =
+    !sorting &&
+    (!!holdReason ||
+      preview.passCriterion?.rule === 'held' ||
+      !!preview.passCriterion?.regionHold ||
+      (!forecast.isError && forecast.data?.held));
+  const regionMisses =
+    preview.passCriterion?.regionEvaluation?.missed ?? forecast.data?.regionEvaluation?.missed;
+  const fieldResult = preview.candidateField;
+  const candidateMissed = Math.max(
+    fieldResult?.missed ?? 0,
+    preview.candidate?.missed ?? 0,
+    preview.candidateTest?.missed ?? 0,
+    preview.candidateTraining?.evaluation?.missed ?? 0,
+    validationMisses(preview.modelId) ?? 0,
+  );
+  const verdictTone =
+    isModelStop(holdReason) ||
+    (changed && (regionMisses ?? 0) > 0) ||
+    preview.warning === 'missed_defects' ||
+    preview.warning === 'missed_locations' ||
+    (preview.warning === 'no_defect_comparison' && !sorting)
+      ? 'bad'
+      : held || sortOnlyWarning || forecast.isFetching || forecast.isError
+        ? 'held'
+        : 'ok';
+  const verdictTitle = sortOnlyWarning
+    ? needsReason
+      ? M.sorting.check
+      : null
+    : preview.warning === 'missed_defects'
+      ? M.dialog.warnMissedTitle
+      : preview.warning === 'missed_locations'
+        ? M.dialog.warnLocationsTitle
+        : preview.warning === 'no_defect_comparison'
+          ? noneTitle
+          : null;
+  const candidateLocations = Math.max(
+    preview.candidate?.missedLocations ?? 0,
+    preview.candidateTest?.missedLocations ?? 0,
+  );
+  const fieldMiss = (fieldResult?.missed ?? 0) > 0;
+  const missedSummary = preview.warning === 'missed_defects' && !differentCandidate && !fieldMiss;
+  const verdictLine = sortOnlyWarning
+    ? blocked
+      ? null
+      : M.sorting.explain
+    : preview.warning === 'missed_defects'
+      ? differentCandidate
+        ? sorting
+          ? M.dialog.sortingTraining
+          : M.dialog.roleWarning
+        : fieldMiss
+          ? null
+          : R2.verdictMissed(candidateMissed, needsReason)
+      : preview.warning === 'missed_locations'
+        ? R2.verdictLocations(candidateLocations)
+        : preview.warning === 'no_defect_comparison'
+          ? failed
+            ? noneBody
+            : R2.verdictNone
+          : sorting || (preview.candidateTest?.missed ?? 0) > 0
+            ? null
+            : changed
+              ? regionHold
+                ? null
+                : region.status.checkArea
+              : holdNotice
+                ? null
+                : forecast.isFetching
+                  ? region.status.loading
+                  : forecast.isError
+                    ? region.status.failed
+                    : R2.verdictOk;
+  return (
+    <form
+      className="modal-in"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <AlertDialog.Title asChild>
+        <h2>{title}</h2>
+      </AlertDialog.Title>
+      <AlertDialog.Description asChild>
+        <p className="dd-change">
+          <span className="muted">
+            {preview.currentModelId
+              ? recordedModelName(preview.currentModelDisplayName, preview.currentModelId)
+              : `${M.dialog.from} ${M.dialog.noneYet}`}
+          </span>
+          <span aria-hidden="true"> → </span>
+          <strong>{name}</strong>
+          <span className="muted small">
+            {' · '}
+            {T.modelNumber(modelNumber(preview.modelId))}
+          </span>
+        </p>
+      </AlertDialog.Description>
+
+      {comparisonNote && <p className="small warn">{comparisonNote}</p>}
+      <div className="dd-figures">
+        <div className="table-scroll">
+          <table className="data-table dd-table">
+            <caption className="sr">{M.dialog.validation}</caption>
+            <thead>
+              <tr>
+                <th scope="col">{M.dialog.colItem}</th>
+                <th scope="col" className="num">
+                  {M.dialog.colCandidate}
+                </th>
+                {preview.currentModelId && (
+                  <th scope="col" className="num">
+                    {M.dialog.colCurrent}
+                  </th>
+                )}
+              </tr>
+            </thead>
+            {showTraining && (
+              <tbody>
+                <tr data-testid="designation-training">
+                  <th scope="row">
+                    {M.dialog.roleThen}
+                    <br />
+                    {M.dialog.rowMissed}
+                  </th>
+                  <Misses
+                    normal={preview.candidateTraining?.normal}
+                    facts={preview.candidateTraining?.evaluation}
+                    validation={validationMisses(preview.modelId)}
+                  />
+                  {preview.currentModelId && (
+                    <Misses
+                      normal={preview.currentTraining?.normal}
+                      facts={preview.currentTraining?.evaluation}
+                      validation={validationMisses(preview.currentModelId)}
+                    />
+                  )}
+                </tr>
+              </tbody>
+            )}
+            {sorting ? (
+              <SortingBody
+                compared={compared}
+                loading={modelsQuery.isLoading}
+                error={modelsQuery.isError}
+              />
+            ) : (
+              <tbody>
+                {compareArea && (
+                  <>
+                    <tr data-testid="designation-region">
+                      <th scope="row">
+                        {region.status.currentShort}
+                        <br />
+                        {M.dialog.rowMissed}
+                      </th>
+                      <AreaCell query={forecast} missed={regionMisses} changed={changed} />
+                      {preview.currentModelId && (
+                        <AreaCell
+                          query={current}
+                          missed={current.data?.regionEvaluation?.missed}
+                          changed={!!(current.data?.regionMismatch || current.data?.regionHold)}
+                        />
+                      )}
+                    </tr>
+                    <tr>
+                      <th className="muted" colSpan={preview.currentModelId ? 3 : 2}>
+                        {region.status.originalMiss}
+                      </th>
+                    </tr>
+                  </>
+                )}
+                <tr>
+                  <th scope="row">
+                    {showTraining && (
+                      <>
+                        {M.dialog.roleNow}
+                        <br />
+                      </>
+                    )}
+                    {M.dialog.rowMissed}
+                  </th>
+                  <Misses
+                    normal={showTraining ? preview.candidateTraining?.designationNormal : undefined}
+                    facts={preview.candidate}
+                    test={preview.candidateTest}
+                    validation={showTraining ? null : validationMisses(preview.modelId)}
+                  />
+                  {preview.currentModelId && (
+                    <Misses
+                      normal={showTraining ? preview.currentTraining?.designationNormal : undefined}
+                      facts={preview.current}
+                      test={preview.currentTest}
+                      validation={showTraining ? null : validationMisses(preview.currentModelId)}
+                    />
+                  )}
+                </tr>
+                {(
+                  [
+                    ...(locations ? ([[M.dialog.rowLocations, 'missedLocations']] as const) : []),
+                    [M.dialog.rowDefects, 'defects'],
+                    [M.dialog.rowOvercalls, 'overcalls'],
+                  ] as const
+                ).map(([label, metric]) => (
+                  <tr key={label}>
+                    <th scope="row">{label}</th>
+                    <Cell
+                      facts={preview.candidate}
+                      test={preview.candidateTest}
+                      photos={preview.candidatePhotos}
+                      metric={metric}
+                    />
+                    {preview.currentModelId && (
+                      <Cell
+                        facts={preview.current}
+                        test={preview.currentTest}
+                        photos={preview.currentPhotos}
+                        metric={metric}
+                      />
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            )}
+          </table>
+          {(sorting || preview.currentModelId) && modelsQuery.isError && (
+            <button type="button" className="link" onClick={() => void modelsQuery.refetch()}>
+              {M.sorting.retry}
+            </button>
+          )}
+          {current.isError && !forecast.isError && (
+            <button type="button" className="link" onClick={() => void current.refetch()}>
+              {M.dialog.retryCurrent}
+            </button>
+          )}
+        </div>
+        <div className="dd-daily" data-testid="designation-daily">
+          {sorting ? (
+            <div className="stack">
+              <b>{M.sorting.title}</b>
+              <p>{M.sorting.scope}</p>
+              <p className="small">{M.sorting.review}</p>
+              {regionMisses != null && (
+                <p className="small">{M.dialog.sortingArea(regionMisses)}</p>
+              )}
+            </div>
+          ) : (
+            <ReviewFigure
+              query={{ ...forecast, refetch: retryForecasts }}
+              trial={!preview.alreadyDesignated}
+              dialog
+            />
+          )}
+        </div>
+      </div>
+
+      {fieldResult && (
+        <p className={fieldMiss ? 'small candidate-risk' : 'small'}>
+          <strong>{M.dialog.colCandidate}</strong> · {M.dialog.fieldResult(fieldResult)}
+        </p>
+      )}
+      {project?.task === 'anomaly' && <p className="small muted">{M.dialog.anomalyOvercalls}</p>}
+      {locations && <p className="small muted">{MC.locationsNote}</p>}
+      {(verdictTitle || verdictLine || holdNotice || regionHold) && (
+        <p className={`dd-verdict is-${verdictTone}`} role="status">
+          {verdictTitle && <strong>{verdictTitle}.</strong>} {verdictLine}
+          {needsReason && !sortOnlyWarning && !missedSummary && <> {R2.verdictReason}</>}
+          {holdNotice && (
+            <>
+              {' '}
+              <strong>{holdNotice}</strong>
+            </>
+          )}
+          {regionHold && (
+            <>
+              {' '}
+              <strong>{region.status.hold[regionHold]}</strong>
+            </>
+          )}
+          {held && !holdNotice && !regionHold && (
+            <>
+              {' '}
+              <strong>{R2.verdictHeld}</strong>
+            </>
+          )}
+        </p>
+      )}
+      {resetsTrial && <p className="small warn">{evidence.release.trialReset}</p>}
+      {preview.fieldComparisonRequired && (
+        <p className="form-error" role="alert">
+          {M.dialog.fieldComparison}
+        </p>
+      )}
+      {preview.alreadyDesignated && (
+        <p className="small muted" role="status">
+          {M.dialog.already}
+        </p>
+      )}
+      {preview.pretrainedRequired && (
+        <p className="warn" role="status">
+          {pretrainedAdvice}
+        </p>
+      )}
+
+      <div className="field">
+        <label className="flabel" htmlFor={reasonId}>
+          {needsReason ? M.dialog.reasonRequired : M.dialog.reason}
+        </label>
+        <textarea
+          ref={reasonField}
+          id={reasonId}
+          className="input"
+          rows={blocked ? 1 : 2}
+          maxLength={500}
+          disabled={blocked}
+          required={needsReason}
+          aria-invalid={tried && missing}
+          aria-describedby={`${reasonId}-hint${tried && missing ? ` ${reasonId}-err` : ''}`}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+        />
+        <span id={`${reasonId}-hint`} className="hint">
+          {stale ? M.dialog.staleHint : blocked ? M.dialog.blockedHint : M.dialog.reasonHint}
+        </span>
+        {tried && missing && (
+          <p id={`${reasonId}-err`} className="form-error" role="alert">
+            {M.dialog.reasonMissing}
+          </p>
+        )}
+      </div>
+
+      <Fold summary={R2.details}>
+        <div className="stack dd-details">
+          {sortOnlyWarning ? (
+            <p className="small">{M.sorting.details}</p>
+          ) : preview.warning === 'missed_defects' ? (
+            <WarningBox
+              tone="warn"
+              title={M.dialog.warnMissedTitle}
+              body={
+                differentCandidate
+                  ? sorting
+                    ? M.dialog.sortingTraining
+                    : M.dialog.roleNote
+                  : fieldMiss
+                    ? M.dialog.separateField
+                    : M.dialog.warnMissedBody(candidateMissed)
+              }
+            />
+          ) : preview.warning === 'missed_locations' ? (
+            <WarningBox
+              tone="warn"
+              title={M.dialog.warnLocationsTitle}
+              body={M.dialog.warnLocationsBody(candidateLocations)}
+            />
+          ) : preview.warning === 'no_defect_comparison' ? (
+            <WarningBox tone="warn" title={noneTitle} body={noneBody} />
+          ) : (preview.candidateTest?.missed ?? 0) > 0 ||
+            changed ||
+            holdNotice ||
+            forecast.isError ||
+            forecast.isFetching ? null : (
+            <p className="small">{sorting ? M.sorting.noPass : M.dialog.clean}</p>
+          )}
+          {sorting &&
+            compared.some(
+              (model) => model?.metrics.val?.missed != null || model?.metrics.test?.missed != null,
+            ) && (
+              <div>
+                <h3 className="h4">{M.sorting.recorded}</h3>
+                <p className="small">{M.sorting.recordedNote}</p>
+                <ul className="small">
+                  {compared.map((model, index) =>
+                    (['val', 'test'] as const).map((split) => {
+                      const missed = model?.metrics[split]?.missed;
+                      return (
+                        missed != null && (
+                          <li key={`${index}-${split}`}>
+                            {index ? M.dialog.colCurrent : M.dialog.colCandidate} ·{' '}
+                            {M.dialog.splitMissed(split, missed)}
+                          </li>
+                        )
+                      );
+                    }),
+                  )}
+                </ul>
+              </div>
+            )}
+          <h3 className="h4">{M.dialog.changes}</h3>
+          <dl className="facts-list">
+            <div className="contents">
+              <dt>{M.dialog.from}</dt>
+              <dd>
+                {preview.currentModelId ? (
+                  <>
+                    {recordedModelName(preview.currentModelDisplayName, preview.currentModelId)}
+                    <span className="muted small">
+                      {' · '}
+                      {T.modelNumber(modelNumber(preview.currentModelId))}
+                    </span>
+                  </>
+                ) : (
+                  M.dialog.noneYet
+                )}
+              </dd>
+            </div>
+            <div className="contents">
+              <dt>{M.dialog.to}</dt>
+              <dd>
+                {name}
+                <span className="muted small">
+                  {' · '}
+                  {T.modelNumber(modelNumber(preview.modelId))}
+                </span>
+              </dd>
+            </div>
+          </dl>
+          <ul className="small">
+            {/* 앞의 두 줄은 늘 해당한다. 뒤의 두 줄(이전 모델의 라인 요청·예외)은 바꿀 운영 모델이 있을 때만 */}
+            {M.dialog.effects
+              .filter((_, i) => i < 2 || (Boolean(preview.currentModelId) && (i !== 3 || !sorting)))
+              .map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+          </ul>
+          {!sorting && preview.passCriterion && (
+            <p className="small">
+              <strong>{M.dialog.passAfter}</strong>{' '}
+              {holdNotice
+                ? M.dialog.passStopped
+                : overview.passCriterion[preview.passCriterion.rule]}
+              <br />
+              {overview.passCriterion.minimum(preview.passCriterion.minimumDefects)}
+              {preview.passCriterion.reason &&
+                ` ${overview.passCriterion.reason}: ${preview.passCriterion.reason}`}
+            </p>
+          )}
+          <p className="small muted">{M.dialog.validationNote}</p>
+          {!sorting && (
+            <RoutingForecastBlock
+              projectId={projectId}
+              modelId={preview.modelId}
+              variant="dialog"
+              designationBlocked={preview.pretrainedRequired ? pretrainedAdvice : undefined}
+            />
+          )}
+        </div>
+      </Fold>
+
+      {designate.isError && (
+        <p className="form-error" role="alert">
+          {designate.error instanceof ApiError ? designate.error.message : M.dialog.error}
+        </p>
+      )}
+      <div className="modal-acts">
+        <AlertDialog.Cancel asChild>
+          <Button>{M.dialog.cancel}</Button>
+        </AlertDialog.Cancel>
+        <Button
+          type="submit"
+          variant={preview.warning ? 'danger' : 'primary'}
+          disabled={blocked || designate.isPending}
+          aria-busy={designate.isPending}
+        >
+          {designate.isPending
+            ? M.dialog.confirming
+            : preview.rollback
+              ? M.dialog.confirmRollback
+              : M.dialog.confirm}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function AreaCell({
+  query,
+  missed,
+  changed,
+}: {
+  query: ReturnType<typeof useRoutingForecast>;
+  missed: number | null | undefined;
+  changed: boolean;
+}) {
+  if (query.isFetching || query.isError)
+    return (
+      <td className="num muted">{query.isError ? region.status.failed : region.status.loading}</td>
+    );
+  if (!changed || missed == null)
+    return (
+      <td className="num muted">{changed ? M.dialog.unmeasured : region.status.fromTraining}</td>
+    );
+  return <td className={missed > 0 ? 'num miss' : 'num'}>{M.dialog.count(missed)}</td>;
+}
+
+function SortingBody({
+  compared,
+  loading,
+  error,
+}: {
+  compared: (ModelListItem | undefined)[];
+  loading: boolean;
+  error: boolean;
+}) {
+  if (loading || error)
+    return (
+      <tbody>
+        <tr>
+          <td colSpan={1 + compared.length}>{error ? M.sorting.unavailable : M.sorting.loading}</td>
+        </tr>
+      </tbody>
+    );
+  return (
+    <tbody>
+      {(['val', 'test'] as const).map((split) => (
+        <tr key={split}>
+          <th scope="row">{split === 'val' ? M.sorting.validation : M.sorting.test}</th>
+          {compared.map((model, index) => (
+            <SortingCount key={index} metric={model?.metrics[split]} />
+          ))}
+        </tr>
+      ))}
+    </tbody>
+  );
+}
+
+function SortingCount({ metric }: { metric?: MetricSummary | null }) {
+  const counts = sortingCounts(metric);
+  if (!counts) return <td className="num muted">{M.dialog.noRecord}</td>;
+  const { total, wrong, failed } = counts;
+  return (
+    <td className={wrong == null && !failed ? 'num muted' : 'num'}>
+      <span className={failed || wrong ? 'miss small' : 'small'}>
+        {failed
+          ? M.sorting.failed(total, failed)
+          : wrong == null
+            ? M.sorting.missing(total)
+            : M.sorting.errors(total, wrong)}
+      </span>
+    </td>
+  );
+}
+
+function Misses({
+  normal,
+  facts,
+  test,
+  validation,
+}: {
+  normal?: string[] | null;
+  facts?: { split?: string | null; missed: number } | null;
+  test?: ValidationFacts | null;
+  validation?: number | null;
+}) {
+  const val = validation == null ? null : { split: 'val', missed: validation };
+  const rows = [
+    test,
+    (facts?.split === 'test' && test) || (facts?.split === 'val' && val) ? null : facts,
+    val,
+  ]
+    .filter((f) => f != null)
+    .sort((a, b) => b.missed - a.missed);
+  return (
+    <td className="num">
+      {normal && <span className="small dd-normal">{M.dialog.normal(normal)}</span>}
+      {rows.length
+        ? rows.map((f) => (
+            <div key={f.split ?? 'recorded'} className={f.missed > 0 ? 'miss' : undefined}>
+              {M.dialog.splitMissed(f.split, f.missed)}
+            </div>
+          ))
+        : M.dialog.unmeasured}
+    </td>
+  );
+}
+
+function Cell({
+  facts,
+  test,
+  photos,
+  metric,
+}: {
+  facts: ValidationFacts | null;
+  test?: ValidationFacts | null;
+  photos?: DesignationPreview['candidatePhotos'];
+  metric: 'defects' | 'overcalls' | 'missedLocations';
+}) {
+  const rows = designationRows(metric, facts, test, photos);
+  const critical = metric === 'missedLocations';
+  if (!rows.length) return <td className="num muted">{M.dialog.noRecord}</td>;
+  return (
+    <td className="num">
+      {rows.map((row) => {
+        const v = row.value;
+        return (
+          <div
+            key={row.split ?? 'recorded'}
+            className={critical && v != null && v > 0 ? 'miss' : undefined}
+          >
+            <span className="small muted">{evaluationName(row.split)}</span>{' '}
+            {v == null ? M.dialog.unknown : M.dialog.count(v)}
+          </div>
+        );
+      })}
+    </td>
+  );
+}

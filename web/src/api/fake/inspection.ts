@@ -1,6 +1,7 @@
 import type {
   DecisionGuard,
   InspectionCopy,
+  InspectionPace,
   InspectionPolicy,
   InspectionRow,
   InspectionRowPage,
@@ -11,13 +12,15 @@ import type {
   InspectionVerdict,
   WatchSettings,
 } from '../inspection';
-import { canDecide } from '../../domain/inspection';
+import { canDecide, canOverride, isCarried, isPending } from '../../domain/inspection';
+import { isProcessingFailed } from '../../domain/reviewOpinion';
 import { friendlyMessage } from '../errors';
 import { buildZip } from '../../domain/zip';
 import type { FieldRow, Stream } from './fieldEvidence';
 import { ApiError, type TaskKind } from '../types';
 import { PATCH_H, PATCH_W, fakeCandidates } from './patch';
 import { photoDataUrl } from './photoArt';
+import type { InspectionPhotoView } from '../photoView';
 
 /** 가짜 검사 한 번. 사진마다 판정은 번호로 정해진다 (시험에서 같은 결과가 나오게). */
 interface FakeRun {
@@ -30,6 +33,8 @@ interface FakeRun {
   state: InspectionState;
   rows: InspectionRow[];
   timer?: ReturnType<typeof setInterval>;
+  /** 처리한 박자 수. 가짜 시간으로 한 박자를 1초로 친다 (처리 속도·남은 시간 흉내). */
+  ticks?: number;
   names: string[];
   createdAt: string;
   folder: string | null;
@@ -40,6 +45,8 @@ interface FakeRun {
   policy: InspectionPolicy;
   /** 실험용 패치 모델로 검사한다 */
   patch: boolean;
+  /** 운영 모델이 아닌 모델로 한 일회 검사 (시험 검사) */
+  trial: boolean;
   /** 접수 때의 자동 합격 보류 사유 */
   held: string | null;
   /** 폴더 감시 설정. 감시는 사진이 계속 들어와 스스로 끝나지 않는다. */
@@ -166,6 +173,7 @@ export interface FieldMode {
   everOpen: boolean;
   /** 표본 간격 (5%면 20장마다 한 장. 가짜 어댑터는 번호로 뽑아 시험이 되풀이된다) */
   stride: number;
+  percent: number;
 }
 
 export interface FakeFieldHooks {
@@ -181,6 +189,8 @@ export interface FakeFieldHooks {
 export class FakeInspections {
   private readonly runs = new Map<string, FakeRun>();
   private seq = 0;
+  /** 판정별 복사 횟수 (복사 폴더 이름의 복사 시각) */
+  private copies = 0;
 
   constructor(
     private readonly step: number,
@@ -216,29 +226,51 @@ export class FakeInspections {
       );
   }
 
-  /** 현장 근거 장면: 서버처럼 사진마다 표본을 정하고, 보류 중이거나 표본이면 사람이 확인하도록 재검으로 보낸다 */
+  /**
+   * 현장 근거 장면: 서버(field_evidence.route)처럼 사진마다 갈 곳을 정한다. 보류 중에는 합격 후보만 재검으로 보내고,
+   * 모델이 불합격으로 본 사진은 불합격으로 두되 표본 비율만큼은 사람이 확인한다. 연 뒤에는 표본만 재검이다.
+   */
   private applyField(run: FakeRun, rows: InspectionRow[]): InspectionRow[] {
+    // 시험 검사: 현장 근거를 남기지 않고, 모델이 합격으로 본 사진도 사람이 확인한다.
+    if (run.trial)
+      return rows.map((row) =>
+        row.verdict === 'OK' ? { ...row, verdict: 'REVIEW' as const, reason: 'trial_run' } : row,
+      );
     const mode = run.field;
     if (!mode) return rows;
     return rows.map((row) => {
       if (row.fieldAssignment || row.processingError) return row;
       const wouldPass = row.verdict === 'OK';
       run.wouldPass.set(row.id, wouldPass);
-      const stream: Stream = !mode.everOpen
-        ? 'held'
-        : row.id % mode.stride === 1 % mode.stride
-          ? 'audit'
-          : 'unsampled';
+      const drawn = row.id % mode.stride === 1 % mode.stride;
+      if (row.verdict === 'NG' && mode.suspended)
+        return {
+          ...row,
+          ...(drawn ? { verdict: 'REVIEW' as const, reason: 'reject_sample', sampleOf: 'NG' } : {}),
+          fieldAssignment: { stream: 'rejected' as Stream, sampled: drawn, percent: mode.percent },
+        };
+      const stream: Stream = !mode.everOpen ? 'held' : drawn ? 'audit' : 'unsampled';
       const review = stream === 'audit' || mode.suspended;
+      const reason =
+        stream === 'audit'
+          ? 'audit_sample'
+          : wouldPass
+            ? 'pass_candidate_held'
+            : (row.reason ?? 'low_confidence');
       return {
         ...row,
-        ...(review ? { verdict: 'REVIEW' as const, reason: 'field_confirmation' } : {}),
-        fieldAssignment: { stream },
+        ...(review ? { verdict: 'REVIEW' as const, reason } : {}),
+        fieldAssignment: { stream, percent: mode.percent },
       };
     });
   }
 
-  start(projectId: string, modelId: string, source: InspectionSource): InspectionRun {
+  start(
+    projectId: string,
+    modelId: string,
+    source: InspectionSource,
+    trial = false,
+  ): InspectionRun {
     if (source.kind === 'folder' && !FOLDERS.input.includes(source.folder))
       throw new ApiError('not_found', '등록 폴더를 찾을 수 없습니다.');
     const names =
@@ -274,9 +306,10 @@ export class FakeInspections {
         autoOkOverride: null,
       },
       audit: [],
-      field: this.field?.mode(projectId) ?? null,
+      field: trial ? null : (this.field?.mode(projectId) ?? null),
       wouldPass: new Map(),
       patch: this.patchOf(projectId),
+      trial,
       held: this.heldOf(projectId),
       watch: null,
       paused: false,
@@ -323,6 +356,7 @@ export class FakeInspections {
       field: this.field?.mode(projectId) ?? null,
       wouldPass: new Map(),
       patch: this.patchOf(projectId),
+      trial: false,
       held: this.heldOf(projectId),
       watch,
       paused: false,
@@ -335,7 +369,7 @@ export class FakeInspections {
 
   control(projectId: string, runId: string, action: 'pause' | 'resume'): InspectionRun {
     const run = this.get(projectId, runId);
-    if (!run.watch) throw new ApiError('not_watching', '폴더 감시 중인 검사가 아닙니다.');
+    if (!run.watch) throw new ApiError('not_watching', '실시간 검사가 아닙니다.');
     run.paused = action === 'pause';
     return this.snapshot(run);
   }
@@ -361,7 +395,14 @@ export class FakeInspections {
           ...r,
           needsReview: true,
           decisionSourceRun: null,
+          // 서버처럼 이어받지 못한 이전 판정을 함께 준다 (이전 검사에서 사람이 불합격으로 확정)
+          previousDecision: { sourceRun: from, decision: 'NG' },
           evidenceHash: hash(9),
+          // 실제 서버와 같이 확인 근거마다 원본 사진 위의 위치도 같은 순서로 준다.
+          regions: [
+            { x: 114, y: 78, w: 70, h: 40 },
+            { x: 127, y: 93, w: 50, h: 51 },
+          ],
           regionDecisions: [0, 1].map((k) => ({
             evidenceHash: hash(k),
             decision: k === 0 ? ('confirm' as const) : null,
@@ -384,6 +425,7 @@ export class FakeInspections {
           },
           needsReview: false,
           evidenceHash: hash(6),
+          regions: [{ x: 114, y: 78, w: 70, h: 40 }],
           regionDecisions: [
             { evidenceHash: hash(0), decision: 'confirm' as const, sourceRun: from },
           ],
@@ -394,6 +436,7 @@ export class FakeInspections {
 
   private tick(run: FakeRun) {
     const state: InspectionState = run.state;
+    if (state === 'running' && !run.paused) run.ticks = (run.ticks ?? 0) + 1;
     if (state === 'stopping') {
       run.state = 'aborted';
     } else if (state === 'running' && run.watch) {
@@ -453,12 +496,53 @@ export class FakeInspections {
     return run;
   }
 
+  /** 서버(progress_estimate.inspection)와 같은 규칙: 세 장 이상 처리해야 속도를 말한다. */
+  private pace(run: FakeRun): InspectionPace | null {
+    if (!['accepted', 'running', 'stopping'].includes(run.state)) return null;
+    const ticks = run.ticks ?? 0;
+    if (run.watch) {
+      const waiting = run.paused ? 3 : 1;
+      if (run.paused || ticks < 20)
+        return {
+          elapsedSeconds: null,
+          photosPerMinute: null,
+          remainingSeconds: null,
+          waiting,
+          basis: 'estimating',
+        };
+      return {
+        elapsedSeconds: null,
+        photosPerMinute: 120,
+        remainingSeconds: waiting / 2,
+        waiting,
+        basis: 'measured',
+      };
+    }
+    const waiting = Math.max(0, run.total - run.processed);
+    if (run.processed < 3 || ticks < 1)
+      return {
+        elapsedSeconds: ticks || null,
+        photosPerMinute: null,
+        remainingSeconds: null,
+        waiting,
+        basis: 'estimating',
+      };
+    const rate = run.processed / ticks;
+    return {
+      elapsedSeconds: ticks,
+      photosPerMinute: Math.round(rate * 600) / 10,
+      remainingSeconds: Math.round((waiting / rate) * 10) / 10,
+      waiting,
+      basis: 'measured',
+    };
+  }
+
   private snapshot(run: FakeRun): InspectionRun {
     const counts: Record<string, number> = {};
     let review = 0;
     let blocked = 0;
     for (const r of run.rows) {
-      const key = r.decision ?? r.verdict ?? '';
+      const key = r.needsReview ? 'REVIEW' : (r.decision ?? r.verdict ?? '');
       counts[key] = (counts[key] ?? 0) + 1;
       if (r.needsReview || (r.verdict === 'REVIEW' && r.decision === null)) review += 1;
       if (r.needsReview) blocked += 1;
@@ -466,6 +550,7 @@ export class FakeInspections {
     return {
       id: run.id,
       modelId: run.modelId,
+      ...(run.trial ? { trial: true } : {}),
       mode: 'inspection',
       classes: ['OK', 'NG'],
       state:
@@ -488,7 +573,9 @@ export class FakeInspections {
       processed: run.processed,
       counts,
       reviewCount: review,
+      decisionVersion: run.audit.length,
       ...(run.watch ? { watch: run.watch, queueLength: run.paused ? 3 : 1 } : {}),
+      pace: this.pace(run),
       createdAt: run.createdAt,
       folder: run.folder,
       uploadedCount: run.uploadedCount,
@@ -542,18 +629,65 @@ export class FakeInspections {
     const limit = q.limit ?? 100;
     const after = q.after ?? 0;
     const task = this.taskOf(run.projectId);
-    const matches = (r: InspectionRow) =>
-      !q.verdict || r.verdict === q.verdict || (q.verdict === 'REVIEW' && r.needsReview === true);
+    const changed =
+      q.changedAfter == null
+        ? null
+        : new Set(run.audit.slice(q.changedAfter).map((entry) => entry.rowId));
+    const matches = (r: InspectionRow) => {
+      if (changed) return changed.has(r.id);
+      if (q.awaitingSecond) return r.secondCheck === 'pending';
+      if (!q.verdict) return true;
+      if (q.current) {
+        if (r.needsReview) return q.verdict === 'REVIEW';
+        if (r.decision !== null) return r.decision === q.verdict;
+        return r.verdict === q.verdict;
+      }
+      return r.verdict === q.verdict || (q.verdict === 'REVIEW' && r.needsReview === true);
+    };
     if (q.order === 'defect') {
-      // 서버: 점수가 없는 사진 먼저, 그다음 defectScore 큰 순, 같으면 번호 순. 다음 쪽은 after=nextCursor(건넌 수).
-      const key = (r: InspectionRow) => fakeDefectScore(task, r) ?? Number.POSITIVE_INFINITY;
-      const sorted = run.rows.filter(matches).sort((a, b) => key(b) - key(a) || a.id - b.id);
-      const items = sorted.slice(after, after + limit).map((r) => this.view(run, r));
-      return { items, nextCursor: sorted.length > after + limit ? after + limit : null };
+      // 서버처럼 직전 쪽 마지막 사진 번호를 기준으로 한다. 확정한 행이 빠져도 다음 쪽을 건너뛰지 않는다.
+      const key = (r: InspectionRow) =>
+        r.fieldAssignment?.stream === 'audit'
+          ? Number.POSITIVE_INFINITY
+          : (fakeDefectScore(task, r) ?? Number.POSITIVE_INFINITY);
+      const compare = (a: InspectionRow, b: InspectionRow) => key(b) - key(a) || a.id - b.id;
+      const anchor = after ? run.rows.find((r) => r.id === after) : null;
+      const sorted = run.rows
+        .filter((r) => matches(r) && (!anchor || compare(r, anchor) > 0))
+        .sort(compare);
+      const items = sorted.slice(0, limit).map((r) => this.view(run, r));
+      return {
+        items,
+        nextCursor: sorted.length > limit ? (items.at(-1)?.id ?? null) : null,
+        total: after ? null : sorted.length,
+      };
+    }
+    if (q.awaitingSecond) {
+      const pending = run.rows.filter(matches);
+      const before = q.before;
+      const earlier = before == null ? null : pending.filter((r) => r.id < before);
+      const pendingBefore = earlier
+        ? Math.max(0, earlier.length - limit)
+        : pending.filter((r) => r.id <= after).length;
+      const items = (earlier ?? pending)
+        .slice(pendingBefore, pendingBefore + limit)
+        .map((r) => this.view(run, r));
+      return {
+        items,
+        nextCursor:
+          pendingBefore + items.length < pending.length ? (items.at(-1)?.id ?? null) : null,
+        pendingBefore,
+        total: pending.length,
+      };
     }
     const all = run.rows.filter((r) => r.id > after && matches(r));
     const items = all.slice(0, limit).map((r) => this.view(run, r));
-    return { items, nextCursor: all.length > limit ? (items.at(-1)?.id ?? null) : null };
+    return {
+      items,
+      nextCursor: all.length > limit ? (items.at(-1)?.id ?? null) : null,
+      // 서버처럼 첫 쪽에만 목록 전체의 장수를 싣는다
+      total: after || changed ? null : all.length,
+    };
   }
 
   /** 행에 서버가 주는 사진 주소를 붙인다 (가짜 어댑터는 데이터 주소) */
@@ -586,17 +720,22 @@ export class FakeInspections {
     const row = run.rows.find((r) => r.id === rowId);
     if (!row) throw new ApiError('not_found', '검사 사진을 찾을 수 없습니다.');
     this.guard(run, row, guard);
-    if (!canDecide(row))
+    if (
+      !canDecide(row) ||
+      (canOverride(row) && !isPending(row) && !isCarried(row) && !guard.override)
+    )
       throw new ApiError('already_decided', '재검 대기 중인 사진만 확정할 수 있습니다.');
     if (decision !== 'OK' && decision !== 'NG')
       throw new ApiError('invalid_decision', '판정 값을 확인하세요.');
-    if (decision === 'OK' && row.reason === 'processing_failed')
+    if (isProcessingFailed(row) && decision === 'OK')
       throw new ApiError('processing_failed', '처리하지 못한 사진은 합격으로 확정할 수 없습니다.');
     const before = row.decision;
     run.audit.push({ rowId, event: 'decision', before: row.decision, after: decision });
     row.needsReview = false;
     row.decisionSourceRun = null;
+    row.carriedDecision = null;
     row.decision = decision;
+    row.closureReason = guard.closureReason ?? null;
     row.reviewer = '시험 사용자';
     row.reviewedAt = new Date().toISOString();
     row.decisionRevision += 1;
@@ -614,6 +753,7 @@ export class FakeInspections {
     const before = row.decision;
     run.audit.push({ rowId, event: 'undo', before: row.decision, after: null });
     row.decision = null;
+    row.closureReason = null;
     row.reviewer = null;
     row.reviewedAt = null;
     row.decisionRevision += 1;
@@ -666,15 +806,71 @@ export class FakeInspections {
     return String.fromCharCode(0xfeff) + lines.join('\n') + '\n';
   }
 
-  copy(projectId: string, runId: string, folder: string): InspectionCopy {
+  copy(projectId: string, runId: string, folder: string, projectName = projectId): InspectionCopy {
     const run = this.get(projectId, runId);
     if (run.state !== 'completed' && run.state !== 'aborted')
       throw new ApiError('run_active', '검사가 끝난 뒤 복사하세요.');
+    if (!run.processed)
+      throw new ApiError('no_results_to_copy', '처리한 사진이 없어 복사할 수 없습니다.');
     if (run.rows.some((r) => r.needsReview))
       throw new ApiError('needs_review', friendlyMessage('needs_review', ''));
     if (!FOLDERS.output.includes(folder))
       throw new ApiError('not_found', '등록 폴더를 찾을 수 없습니다.');
-    return { folder, snapshot: `${runId}-${this.seq.toString(16).padStart(8, '0')}` };
+    // 서버처럼 사람이 여는 폴더 이름: 프로젝트_검사 시각_검사 이름_복사 시각 (식별자를 쓰지 않는다)
+    const source = run.folder ? `폴더 검사 ${run.folder}` : '사진 업로드 검사';
+    const stamp = (at: Date, seconds: boolean) =>
+      at
+        .toISOString()
+        .slice(0, seconds ? 19 : 16)
+        .replace('T', '_')
+        .replace(/:/g, '');
+    this.copies += 1;
+    const snapshot = `${projectName}_${stamp(new Date(run.createdAt), false)}_${source}_복사 ${stamp(
+      new Date(Date.UTC(2026, 11, 1, 7, 0, this.copies)),
+      true,
+    )}`;
+    const word: Record<string, string> = { OK: '합격', NG: '불합격', REVIEW: '재검' };
+    const copied: Record<string, number> = {};
+    for (const r of run.rows) {
+      const key = r.decision ?? r.verdict ?? r.prediction ?? 'REVIEW';
+      const label = word[key] ?? key;
+      copied[label] = (copied[label] ?? 0) + 1;
+    }
+    return { folder, snapshot, copied };
+  }
+
+  /** 사진 보기 정보: 가짜 사진은 320×240 벡터 그림 하나라 조각 단계가 없다 (바탕만으로 선명하다). */
+  photoView(projectId: string, runId: string, rowId: number): InspectionPhotoView {
+    const row = this.get(projectId, runId).rows.find((r) => r.id === rowId);
+    if (!row) throw new ApiError('not_found', '검사 사진을 찾을 수 없습니다.');
+    const width = row.width ?? 320;
+    const height = row.height ?? 240;
+    return { width, height, tileSize: 1024, maxLevel: 0, baseLongSide: Math.max(width, height) };
+  }
+
+  /**
+   * 사진 보기의 바탕. 서버처럼 박스 테두리는 빼고(화면이 그린다) 래스터 표시만 겹친다.
+   * 가짜에서는 패치 후보의 점수 분포 대신 후보 자리를 옅게 칠한다.
+   */
+  viewUrl(
+    projectId: string,
+    runId: string,
+    rowId: number,
+    _part: 'base' | { level: number; col: number; row: number },
+    overlay: boolean,
+  ): string {
+    const url = this.imageUrl(projectId, runId, rowId, false);
+    const row = this.get(projectId, runId).rows.find((r) => r.id === rowId);
+    const { width, height } = this.photoView(projectId, runId, rowId);
+    const spots = overlay ? (row?.candidates ?? []) : [];
+    const rects = spots
+      .map(
+        (c) =>
+          `<rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" fill="red" opacity=".35"/>`,
+      )
+      .join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><image href="${url}" width="${width}" height="${height}" preserveAspectRatio="none"/>${rects}</svg>`;
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   }
 
   imageUrl(projectId: string, runId: string, rowId: number, overlay: boolean): string {
@@ -710,17 +906,23 @@ export class FakeInspections {
 export const FOLDERS = { input: ['2라인 입고', '3라인 입고'], output: ['검사 보관'] };
 
 /** 가짜 모델 패키지: 진짜 zip 읽기를 거치도록 저장 방식 zip을 만든다. */
-export function fakePackageBlob(modelId: string, task: TaskKind): Blob {
+export function fakePackageBlob(modelId: string, task: TaskKind, name?: string | null): Blob {
   const enc = new TextEncoder();
   const meta = {
     modelId,
+    modelDisplayName: name ?? null,
     engine: 'GetiTune EfficientNet-B0',
     classes: task === 'kinds' ? ['나사', '너트', '와셔'] : ['양품', '불량'],
     input_size: [224, 224],
     mean: [0.485, 0.456, 0.406],
     std: [0.229, 0.224, 0.225],
     pretrained: false,
-    policy: { threshold: 0.6, normal: ['양품'], suspendOK: false },
+    policy: {
+      threshold: 0.6,
+      defectThreshold: 0.6,
+      normal: task === 'kinds' ? [] : ['양품'],
+      suspendOK: true,
+    },
     trainingPhotosBySplit: { train: 33, val: 7 },
     runtimeVersions: { onnxruntime: '1.20.1', numpy: '2.1.3', Pillow: '11.0.0' },
   };

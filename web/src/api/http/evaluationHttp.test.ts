@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createHttpApi } from './index';
-import { projectAccessHttp } from '../projectAccess';
+import { projectAccessHttp, expectedClaim } from '../projectAccess';
 import { Http } from './client';
 import { friendlyMessage } from '../errors';
 import { inputChangesFromServer } from './evaluationHttp';
@@ -49,15 +49,54 @@ describe('샘플 프로젝트', () => {
     expect(p.sample).toBe(true);
     expect(s.calls).toContain('POST /sample-project');
   });
-  it('서버가 알리지 않거나 묻지 못하면 숨긴다', async () => {
+  it('설치 상태를 읽지 못하면 샘플과 선택 설치 유형을 만들 수 없다', async () => {
     const api = createHttpApi({
       fetch: server(() => ({ status: 500, body: {} })).fetchImpl,
     });
-    expect((await api.getSampleInfo()).available).toBe(false);
+    const info = await api.getSampleInfo();
+    expect(info.available).toBe(false);
+    expect(info.unavailableTasks?.reading).toBeTruthy();
+    expect(info.unavailableTasks?.enhancement).toBeTruthy();
   });
 });
 
 describe('비교와 다시 평가의 202', () => {
+  it('고정한 사진의 비교도 작업 번호를 받은 뒤 결과까지 기다린다', async () => {
+    const result = {
+      activeModelId: 'a',
+      candidateId: 'b',
+      items: [{ decisionId: 'd', truth: 'NG', predictions: { a: 'OK', b: 'REVIEW' } }],
+      correct: { a: 0, b: 0 },
+    };
+    const s = server((k) =>
+      k.startsWith('POST')
+        ? { status: 202, body: { id: 'eval_2', state: 'running', stage: 'evaluating' } }
+        : { body: { state: 'done', result } },
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl, pollMs: 1 });
+    const stages: string[] = [];
+    await expect(api.field!.compare('p1', 'b', (st) => stages.push(st))).resolves.toEqual(result);
+    expect(stages).toEqual(['evaluating']);
+    expect(s.calls).toEqual(['POST /projects/p1/field/compare/b', 'GET /projects/p1/jobs/eval_2']);
+  });
+  it.each(['failed', 'stopped', 'disk_nearly_full'])(
+    '고정한 사진 비교 중 %s 응답을 안내한다',
+    async (state) => {
+      const s = server((k) =>
+        k.startsWith('POST')
+          ? { status: 202, body: { id: 'eval_3', state: 'running', stage: 'waiting' } }
+          : state === 'disk_nearly_full'
+            ? { status: 507, body: { code: state } }
+            : { body: { state, code: 'original_changed', error: '평가 원본이 변경되었습니다.' } },
+      );
+      const api = createHttpApi({ fetch: s.fetchImpl, pollMs: 1 });
+      await expect(api.field!.compare('p1', 'b')).rejects.toMatchObject({
+        code: state === 'disk_nearly_full' ? state : 'original_changed',
+        message: expect.stringMatching(state === 'disk_nearly_full' ? /공간/ : /원본/) as string,
+      });
+      expect(s.calls).toHaveLength(2);
+    },
+  );
   it('202이면 작업을 조회해 끝난 결과를 돌려주고 단계를 알린다', async () => {
     let polls = 0;
     const s = server((k) => {
@@ -149,10 +188,76 @@ describe('비교와 다시 평가의 202', () => {
     const r = await api.evaluations!.run('p1', 'm1');
     expect(r).toMatchObject({ evaluated: 17, partial: true, metrics: { total: 17, correct: 15 } });
     expect(s.calls).toEqual(['POST /projects/p1/models/m1/evaluations']);
+    await api.evaluations!.run('p1', 'm1', undefined, 0);
+    expect(s.calls[1]).toBe('POST /projects/p1/models/m1/evaluations?expectedRegionRevision=0');
   });
 });
 
+describe('다시 평가한 사진', () => {
+  it.each([true, false])(
+    '저장한 모델의 사진만 요청하고 원본 내보내기 허용 여부를 따른다 (%s)',
+    async (canExport) => {
+      const s = server(() => ({
+        body: {
+          total: 52,
+          canExport,
+          items: [
+            {
+              id: 'p',
+              name: '확인.png',
+              truth: ['점'],
+              width: 4096,
+              height: 2048,
+              modelVerdict: 'OK',
+              verdict: 'REVIEW',
+            },
+          ],
+        },
+      }));
+      const api = createHttpApi({ fetch: s.fetchImpl });
+      const result = await api.evaluations!.missedPhotos!('a', 'm', 'old', 50, 1);
+      expect(s.calls).toEqual([
+        'GET /projects/a/models/m/evaluations/old/missed?offset=50&limit=1',
+      ]);
+      await api.evaluations!.missedPhotos!('a', 'm', 'old', 50, 1, 'wrong');
+      expect(s.calls[1]).toBe(
+        'GET /projects/a/models/m/evaluations/old/missed?offset=50&limit=1&metric=wrong',
+      );
+      const prefix = '/api/v2/projects/a/models/m/evidence/photos/p/';
+      expect(result.items[0]).toMatchObject({
+        id: 'p',
+        file: '확인.png',
+        truth: ['점'],
+        modelVerdict: 'OK',
+        verdict: 'REVIEW',
+        url: prefix + 'thumbnail',
+        preview: prefix + 'preview',
+        original: { url: prefix + (canExport ? 'original' : 'preview') },
+      });
+    },
+  );
+});
+
 describe('학습 자료와 지금의 차이', () => {
+  it('배정만 바뀐 장수는 수정 장수에 포함하고 구별할 수 없는 경우와 0장을 나눈다', () => {
+    for (const splitOnlyCount of [1, 0, null]) {
+      expect(
+        inputChangesFromServer([
+          {
+            modelId: 'm',
+            manifestDigest: 'd',
+            running: false,
+            active: true,
+            added: [],
+            removed: [],
+            edited: ['a', 'b'],
+            splitOnlyCount,
+            count: 2,
+          },
+        ])?.[0],
+      ).toMatchObject({ edited: 2, splitOnlyCount, count: 2 });
+    }
+  });
   it('사진 id 목록을 장수로 바꾼다', () => {
     expect(
       inputChangesFromServer([
@@ -175,6 +280,46 @@ describe('학습 자료와 지금의 차이', () => {
 });
 
 describe('맡은 확인', () => {
+  it('맡기 해제는 기본적으로 내 배정만 풀고, 관리자는 목록에 표시된 사람과 시각을 함께 보낸다', async () => {
+    const sent: unknown[] = [];
+    const access = projectAccessHttp(
+      new Http({
+        fetch: async (_input, init) => {
+          sent.push(JSON.parse(String(init?.body)));
+          return new Response('{}', { status: 200 });
+        },
+      }),
+    );
+    const self = { item: 'photo/q', action: 'release' as const };
+    const claim = { claimedBy: '담당자', claimedAt: '2026-01-23T12:42:13.720090Z' };
+    await access.act('p', self);
+    await access.act('p', { ...self, expectedClaim: expectedClaim(claim) });
+    expect(sent).toEqual([
+      { ...self, expectedClaim: 'mine' },
+      { ...self, expectedClaim: claim },
+    ]);
+  });
+
+  it('라인 사진 한 장을 찾아 같은 결정 번호의 원본과 확정 경로를 사용한다', async () => {
+    const s = server(() => ({ body: { items: [], counts: {} } }));
+    const access = projectAccessHttp(new Http({ fetch: s.fetchImpl }));
+    await access.queue('p1', { kind: 'line', summary: true, focus: 'line/old-2' });
+    await access.queue('p1', { kind: 'second', summary: true, source: 'inspection' });
+    await access.queue('p1', { claimedOnly: true });
+    await access.queue('p1', { kind: 'line', page: { offset: 12, limit: 13 } });
+    expect(access.linePhotoUrl!('p1', 'old-2')).toBe(
+      '/api/v2/projects/p1/line-decisions/old-2/photo',
+    );
+    await access.confirmLine!('p1', 'old-2', { revision: 3, verdict: null });
+    expect(s.calls).toEqual([
+      'GET /projects/p1/review?summary=true&kind=line&focus=line%2Fold-2',
+      'GET /projects/p1/review?summary=true&kind=second&source=inspection',
+      'GET /projects/p1/review?claimedOnly=true',
+      'GET /projects/p1/review?kind=line&limit=13&offset=12',
+      'PUT /projects/p1/line-decisions/old-2/confirmation',
+    ]);
+  });
+
   it('담당자는 다른 사람이 맡은 항목까지 묻고, 넘겨받기와 지금 비율을 쓴다', async () => {
     const s = server((k) =>
       k === 'GET /projects/p1/review/settings'
@@ -199,6 +344,8 @@ describe('허용량과 통보 주소 거절', () => {
   it('업로드 허용량은 언제 다시 올릴 수 있는지 말한다', () => {
     const text = friendlyMessage('upload_quota', '…', { retryAfterSeconds: 3 * 3600 + 20 * 60 });
     expect(text).toContain('약 3시간 20분 뒤');
+    expect(text).toContain('파일 수나 용량');
+    expect(text).not.toContain('하루');
     expect(friendlyMessage('upload_quota', '…', { retryAfterSeconds: null })).toContain(
       '폴더를 나눠',
     );

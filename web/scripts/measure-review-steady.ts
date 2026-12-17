@@ -44,7 +44,7 @@ const sizes = [
 const themes = ['light', 'dark'] as const;
 
 async function enterRun(p: Page) {
-  await p.goto(`${BASE}/p/recent-screw/result/inspect?fake=fast`);
+  await p.goto(`${BASE}/p/recent-screw/operate/inspect?fake=fast`);
   await p.getByRole('button', { name: '검사 시작', exact: true }).click();
   await p.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 20_000 });
 }

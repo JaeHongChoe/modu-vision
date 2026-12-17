@@ -1,0 +1,54 @@
+import { assistantLocal as L } from '../messages.assistantLocal';
+import type { ApprovalItem } from './timeline';
+
+const copy = L.project;
+const percent = new Intl.NumberFormat('ko-KR', {
+  style: 'percent',
+  maximumSignificantDigits: 17,
+});
+
+function value(key: string, v: unknown, next: boolean) {
+  switch (key) {
+    case 'name':
+      return typeof v === 'string' && v.trim() ? copy.quote(v) : null;
+    case 'variant':
+    case 'normalLabel':
+      if (v === null) return next ? copy.clear : copy.empty;
+      return typeof v === 'string' ? copy.quote(v) : null;
+    case 'directionEnabled':
+      return typeof v === 'boolean' ? (v ? copy.enabled : copy.disabled) : null;
+    case 'reviewThreshold':
+      if (v === null) return copy.default;
+      if (typeof v !== 'number' || !Number.isFinite(v) || (next && (v < 0 || v > 1))) return null;
+      return String(v);
+    case 'missRateTarget':
+    case 'targetReviewShare': {
+      const miss = key === 'missRateTarget';
+      if (v === null && next) return copy.reset(percent.format(miss ? 0.05 : 0.1));
+      if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+      if (v < (miss ? 0.001 : 0) || v > (miss ? 0.5 : 1)) return null;
+      return percent.format(v);
+    }
+    default:
+      return null;
+  }
+}
+
+/** 승인에 쓰인 시점의 값만 대조한다. 설정을 새로 읽어 과거 기록을 바꾸지 않는다. */
+export function projectChanges(target: ApprovalItem['target']) {
+  const { previousProject, project_id: id, projectName, ...changes } = target;
+  if (!id || !projectName || !previousProject || typeof previousProject !== 'object') return null;
+  const rows: string[] = [];
+  for (const [key, proposed] of Object.entries(changes)) {
+    if (!Object.hasOwn(copy.fields, key) || !Object.hasOwn(previousProject, key)) return null;
+    const current = previousProject[key];
+    if (key === 'name' && current !== projectName) return null;
+    const before = value(key, current, false);
+    const after = value(key, proposed, true);
+    if (before === null || after === null) return null;
+    rows.push(copy.change(copy.fields[key as keyof typeof copy.fields], before, after));
+  }
+  if (Object.hasOwn(changes, 'missRateTarget')) rows.push(copy.missEffect);
+  if (Object.hasOwn(changes, 'targetReviewShare')) rows.push(copy.shareEffect);
+  return rows.length ? rows : null;
+}

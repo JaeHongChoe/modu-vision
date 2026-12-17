@@ -1,9 +1,14 @@
 """Recover interrupted filesystem moves using the committed catalogue as the decision record."""
 
+import contextvars
 import json
 import os
+from contextlib import contextmanager
 
 from . import store
+
+# The journal of the request that is moving photo files right now (single-photo saves; see ``journaled``).
+_ACTIVE = contextvars.ContextVar("photo_move_journal", default=None)
 
 
 def journal(project):
@@ -19,8 +24,24 @@ def recover(project):
             return
         root = store.v2_dir(project)
         state = store.read_state(project)
-        for pid, before, after in json.loads(path.read_text(encoding="utf-8")):
+        for entry in json.loads(path.read_text(encoding="utf-8")):
+            pid, before, after = entry[:3]
             src, dest = root / before, root / after
+            if entry[3:] == ["delete"]:
+                if pid not in state["photos"]:
+                    _finish_delete(project, before, after)  # committed: the file goes now
+                continue  # not committed: the file was never touched
+            if entry[3:] == ["restore"]:  # out of the excluded folder: committed once the photo is listed again
+                if pid not in state["photos"] and dest.exists() and not src.exists():
+                    src.parent.mkdir(exist_ok=True)
+                    os.replace(dest, src)
+                    _remove_empty(project, dest.parent)
+                continue
+            if entry[3:] == ["exclude"] and pid not in state["photos"]:
+                _remove_empty(project, src.parent)  # committed: its label folder may be empty now
+                continue
+            if pid not in state["photos"]:
+                continue
             wanted = store.photo_path(project, state["photos"][pid])
             if wanted == src and dest.exists():
                 src.parent.mkdir(exist_ok=True)
@@ -28,6 +49,89 @@ def recover(project):
             _remove_empty(project, (src if wanted == dest else dest).parent)
         store.write_split_manifest(project, state)
         path.unlink()
+
+
+@contextmanager
+def journaled(project):
+    """Journal the photo file changes ``store.move_photo`` and ``store.delete_photo`` make inside the block.
+
+    A single-photo save moved the file first and committed the catalogue after; a delete removed the file before
+    the catalogue commit. A power cut between the two left a catalogue row pointing at a file that had moved or
+    gone. Inside this block every move is written to the same journal the bulk move uses before the file moves, and
+    every delete is written there and carried out only after the block (which holds the catalogue commit) has
+    finished. The journal is removed after that; if the block fails, or the process dies, the next request puts
+    every file where the committed catalogue says it is. Hold the project lock around the block.
+    """
+    entries = []
+    token = _ACTIVE.set((project, entries))
+    try:
+        yield
+    except BaseException:
+        _ACTIVE.reset(token)
+        if entries:
+            recover(project)
+        raise
+    _ACTIVE.reset(token)
+    for entry in entries:
+        if entry[3:] == ("delete",):
+            _finish_delete(project, entry[1], entry[2])
+    if entries:
+        journal(project).unlink(missing_ok=True)
+
+
+def _journal(project, entry):
+    active = _ACTIVE.get()
+    if active is None or active[0] is not project:
+        raise RuntimeError("photo files change only inside moves.journaled(project)")
+    active[1].append(entry)
+    path = journal(project)
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as stream:
+        json.dump(active[1], stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(tmp, path)
+
+
+def record(project, pid, source, target):
+    """Write one planned move to the journal before the file moves (called by ``store.move_photo``)."""
+    root = store.v2_dir(project)
+    _journal(project, (pid, str(source.relative_to(root)), str(target.relative_to(root))))
+
+
+def record_exclusion(project, pid, source, target, restoring=False):
+    """Journal a photo file moving into (or, when ``restoring``, out of) the excluded folder before it moves."""
+    root = store.v2_dir(project)
+    _journal(project, (pid, str(source.relative_to(root)), str(target.relative_to(root)),
+                       "restore" if restoring else "exclude"))
+
+
+def defer_delete(project, pid, source, retired=None):
+    """Plan the removal of a deleted photo's file (or its move to ``retired``) for after the catalogue commit."""
+    root = store.v2_dir(project)
+    _journal(project, (pid, str(source.relative_to(root)), str(retired.relative_to(root)) if retired else "",
+                       "delete"))
+
+
+def deleting(project, path):
+    """Whether ``path`` is the file of a photo deleted earlier in the current block (still on disk until it ends)."""
+    active = _ACTIVE.get()
+    if active is None or active[0] is not project:
+        return False
+    relative = str(path.relative_to(store.v2_dir(project)))
+    return any(entry[3:] == ("delete",) and entry[1] == relative for entry in active[1])
+
+
+def _finish_delete(project, before, after):
+    root = store.v2_dir(project)
+    source = root / before
+    if source.is_file():
+        if after:
+            (root / after).parent.mkdir(exist_ok=True)
+            os.replace(source, root / after)
+        else:
+            source.unlink()
+    _remove_empty(project, source.parent)
 
 
 def _remove_empty(project, folder):

@@ -6,6 +6,8 @@ Interactive Canvas Annotation Persistence, BBox Sanitization & Polygon-to-Mask R
 
 from __future__ import annotations
 
+from backend.contracts.josa import particle
+
 import json
 import logging
 import base64
@@ -568,10 +570,10 @@ def _get_annotations_impl(
                 }
         except (OSError, UnicodeError) as e:
             logger.warning("Failed to read LabelMe JSON %s: %s", candidate_json, e)
-            raise HTTPException(status_code=500, detail=f"LabelMe 라벨 파일 {candidate_json.name}을(를) 열 수 없습니다 ({e}). 파일 권한과 인코딩을 확인한 뒤 다시 여세요.") from e
+            raise HTTPException(status_code=500, detail=f"LabelMe 라벨 파일 {candidate_json.name}{particle(candidate_json.name, '을/를')} 열 수 없습니다 ({e}). 파일 권한과 인코딩을 확인한 뒤 다시 여세요.") from e
         except Exception as e:
             logger.warning("Failed to parse LabelMe JSON %s: %s", candidate_json, e)
-            raise HTTPException(status_code=422, detail=f"LabelMe 라벨 파일 {candidate_json.name}을(를) 읽을 수 없습니다 ({e}). 파일을 고치거나 옮긴 뒤 이미지를 다시 여세요.") from e
+            raise HTTPException(status_code=422, detail=f"LabelMe 라벨 파일 {candidate_json.name}{particle(candidate_json.name, '을/를')} 읽을 수 없습니다 ({e}). 파일을 고치거나 옮긴 뒤 이미지를 다시 여세요.") from e
 
     # Return empty list for unannotated images
     return {

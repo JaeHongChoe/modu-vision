@@ -15,6 +15,8 @@ migrated here. Names are compared by ``name_key`` (NFKC, casefold).
 """
 from __future__ import annotations
 
+from backend.contracts.josa import particle
+
 import copy
 import hashlib
 import json
@@ -65,7 +67,7 @@ class RollbackFailed(RuntimeError):
     """The apply failed after its backup and some overlay files could not be put back: the backup is the recovery."""
 
     def __init__(self, backup_version_id: str):
-        super().__init__(f'이름 바꾸기에 실패했고 일부 라벨 파일을 되돌리지 못했습니다. 데이터 버전 {backup_version_id}을(를) 복원하세요.')
+        super().__init__(f'이름 바꾸기에 실패했고 일부 라벨 파일을 되돌리지 못했습니다. 데이터 버전 {backup_version_id}{particle(backup_version_id, "을/를")} 복원하세요.')
         self.backup_version_id = backup_version_id
 
 
@@ -104,17 +106,17 @@ def normalize_mapping(mapping: Any) -> list[dict[str, str]]:
         source = _clean_name(item.get('from'), '바꿀')
         target = _clean_name(item.get('to'), '새', target=True)
         if source == target:
-            raise ValueError(f'"{source}"은(는) 지금 이름과 같습니다. 다른 이름을 입력하세요.')
+            raise ValueError(f'"{source}"{particle(source, "은/는")} 지금 이름과 같습니다. 다른 이름을 입력하세요.')
         if name_key(source) in sources:
             raise ValueError(f'"{source}" 클래스가 두 번 적혔습니다. 한 번만 적으세요.')
         sources.add(name_key(source))
         spelled = targets.setdefault(name_key(target), target)
         if spelled != target:
-            raise ValueError(f'"{spelled}"과(와) "{target}"은(는) 대소문자나 글자 폭만 다른 같은 이름입니다. 합칠 이름은 똑같이 적으세요.')
+            raise ValueError(f'"{spelled}"{particle(spelled, "와/과")} "{target}"{particle(target, "은/는")} 대소문자나 글자 폭만 다른 같은 이름입니다. 합칠 이름은 똑같이 적으세요.')
         rows.append({'from': source, 'to': target})
     for row in rows:
         if name_key(row['to']) in sources and name_key(row['to']) != name_key(row['from']):
-            raise ValueError(f'"{row["to"]}"은(는) 이 작업에서 함께 바뀌는 이름입니다. 한 번에 한 단계만 바꾸세요.')
+            raise ValueError(f'"{row["to"]}"{particle(row["to"], "은/는")} 이 작업에서 함께 바뀌는 이름입니다. 한 번에 한 단계만 바꾸세요.')
     return rows
 
 
@@ -392,27 +394,27 @@ def _survey(project: dict, source: Path, annotations: Path, mapping: list[dict[s
         elif len(variants) > 1 and len(combined) > 1:
             # Spellings that differ only in case (or width, composition) are two classes until the rewrite gives them one name.
             conflicts.append({'code': 'id_collision', 'message':
-                              f'"{row["from"]}"과(와) 대소문자 등 표기만 다른 이름({", ".join(variants)})이 모두 "{row["to"]}"(으)로 합쳐지는데 클래스 ID가 다릅니다({ids}). '
+                              f'"{row["from"]}"{particle(row["from"], "와/과")} 대소문자 등 표기만 다른 이름({", ".join(variants)})이 모두 "{row["to"]}"{particle(row["to"], "으로/로")} 합쳐지는데 클래스 ID가 다릅니다({ids}). '
                               '마스크 픽셀이 ID를 담고 있어 이름만 바꾸는 이 작업으로는 합칠 수 없습니다. 2단계에서 한 가지 이름만 남긴 뒤 다시 미리보기하세요.'})
         if target_key not in names and existing and row['to'] not in existing:
             spelled = ', '.join(f'"{name}"' for name in sorted(existing))
             conflicts.append({'code': 'spelling', 'message':
-                              f'"{row["to"]}"과(와) 대소문자 등 표기만 다른 {spelled} 클래스가 이미 있어 이대로 바꾸면 클래스가 둘로 나뉩니다. '
-                              f'합치려면 새 이름 칸의 목록에서 {spelled}을(를) 고르세요.'})
+                              f'"{row["to"]}"{particle(row["to"], "와/과")} 대소문자 등 표기만 다른 {spelled} 클래스가 이미 있어 이대로 바꾸면 클래스가 둘로 나뉩니다. '
+                              f'합치려면 새 이름 칸의 목록에서 {spelled}{particle(spelled, "을/를")} 고르세요.'})
         role_from, role_to = class_role(row['from']), class_role(row['to'])
         if role_from != role_to:
             conflicts.append({'code': 'role_change', 'message':
-                              f'"{row["from"]}"({ROLE_NAMES[role_from]})을(를) "{row["to"]}"({ROLE_NAMES[role_to]})(으)로 바꾸면 검사 판정 역할이 바뀝니다. '
+                              f'"{row["from"]}"({ROLE_NAMES[role_from]}){particle(row["from"], "을/를")} "{row["to"]}"({ROLE_NAMES[role_to]}){particle(row["to"], "으로/로")} 바꾸면 검사 판정 역할이 바뀝니다. '
                               '이름만 바꾸는 이 작업에서는 역할이 같은 이름을 고르세요.'})
         hits = source_hits.get(from_key, [])
         if from_key not in overlay_names:
             conflicts.append({'code': 'nothing_to_do', 'message':
-                              f'"{row["from"]}"은(는) 원본 라벨 파일에만 있습니다({_sample(hits)}). 원본 파일은 바꾸지 않으니 '
+                              f'"{row["from"]}"{particle(row["from"], "은/는")} 원본 라벨 파일에만 있습니다({_sample(hits)}). 원본 파일은 바꾸지 않으니 '
                               '그 이미지들을 2단계에서 열어 저장해 편집 라벨로 만든 뒤 다시 미리보기하세요.' if hits else
                               f'편집 라벨에 "{row["from"]}" 클래스가 없습니다. 원본 파일에만 있는 라벨은 바꾸지 않습니다. 클래스 이름을 확인하세요.'})
         elif hits:
             conflicts.append({'code': 'source_only', 'message':
-                              f'원본 라벨 파일에만 "{row["from"]}"이(가) 있는 이미지 {len(hits)}장({_sample(hits)})은 이름이 바뀌지 않아 클래스가 둘로 나뉩니다. '
+                              f'원본 라벨 파일에만 "{row["from"]}"{particle(row["from"], "이/가")} 있는 이미지 {len(hits)}장({_sample(hits)})은 이름이 바뀌지 않아 클래스가 둘로 나뉩니다. '
                               '그 이미지들을 2단계에서 열어 저장해 편집 라벨로 만든 뒤 다시 미리보기하세요.'})
         plan.append({'from': row['from'], 'to': row['to'], 'merge': merge,
                      'source_ids': source_ids, 'target_ids': sorted(bound.get(target_key, set())) if merge else [],

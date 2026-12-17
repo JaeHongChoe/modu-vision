@@ -4,11 +4,15 @@ import { useCanAdminister } from '../../api';
 import { PageHeading } from '../../components/PageHeading';
 import { admin as M } from '../../messages.admin';
 import { usePageTitle } from '../../usePageTitle';
+import { StorageReadNotice } from '../StorageReadNotice';
 import { StoragePanel } from './StoragePanel';
 import { LineKeysPanel } from './LineKeysPanel';
 import { DecisionsPanel } from './DecisionsPanel';
 import { GpuPanel } from './GpuPanel';
 import { FoldersPanel } from './FoldersPanel';
+import { AdminSummary } from './AdminSummary';
+import { PretrainedPanel } from './PretrainedPanel';
+import { pretrained as P, summary as SM } from '../../messages.adminSetup';
 import { gpu as G, line as L } from '../../messages.line';
 import { UsersScreen, useAccount } from '../TeamSession';
 import { useMaybeAssistant } from '../../assistant/context';
@@ -26,9 +30,12 @@ interface Section {
 export function useAdminSections(): { title: string; items: Section[] }[] {
   const account = useAccount();
   const assistant = useMaybeAssistant();
-  // 관리자가 하는 순서대로: 계정 → 감시 폴더 → 라인 연동 → 결정 기록, 그다음 서버.
+  // 관리자가 하는 순서대로: 계정 → 서버 폴더 → 라인 연동 → 결정 기록, 그다음 서버.
   // 항목이 하나뿐인 도우미 묶음은 두지 않고 도우미 설정을 서버 묶음 끝에 둔다.
-  const groups: { title: string; items: Section[] }[] = [];
+  // 관리를 열면 요약(사용자·저장 공간·백업·GPU·알림·사전 학습 파일)이 먼저 보인다.
+  const groups: { title: string; items: Section[] }[] = [
+    { title: SM.group, items: [{ path: '', label: SM.nav }] },
+  ];
   if (account) groups.push({ title: M.groups.people, items: [{ path: 'users', label: M.users }] });
   groups.push(
     {
@@ -43,6 +50,7 @@ export function useAdminSections(): { title: string; items: Section[] }[] {
       title: M.groups.server,
       items: [
         { path: 'gpus', label: G.nav },
+        { path: 'pretrained', label: P.nav },
         { path: 'storage', label: M.storage },
         ...(assistant ? [{ path: 'assistant', label: M.assistant }] : []),
       ],
@@ -78,6 +86,7 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
         <p className="eyebrow">{M.title}</p>
         <PageHeading>{title}</PageHeading>
       </div>
+      {title !== L.nav.decisions && <StorageReadNotice />}
       {children}
     </div>
   );
@@ -85,6 +94,7 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
 
 export function AdminScreen() {
   const admin = useCanAdminister();
+  const account = useAccount();
   const groups = useAdminSections();
   if (!admin) return <Forbidden />;
   const has = (path: string) => groups.some((g) => g.items.some((i) => i.path === path));
@@ -97,7 +107,9 @@ export function AdminScreen() {
             <ul>
               {g.items.map((s) => (
                 <li key={s.path}>
-                  <NavLink to={`/admin/${s.path}`}>{s.label}</NavLink>
+                  <NavLink to={s.path ? `/admin/${s.path}` : '/admin'} end={!s.path}>
+                    {s.label}
+                  </NavLink>
                 </li>
               ))}
             </ul>
@@ -107,10 +119,26 @@ export function AdminScreen() {
       <div className="admin-body">
         <Routes>
           <Route
+            index
+            element={
+              <Page title={SM.title}>
+                <AdminSummary team={Boolean(account)} />
+              </Page>
+            }
+          />
+          <Route
             path="gpus"
             element={
               <Page title={G.title}>
                 <GpuPanel />
+              </Page>
+            }
+          />
+          <Route
+            path="pretrained"
+            element={
+              <Page title={P.title}>
+                <PretrainedPanel />
               </Page>
             }
           />
@@ -148,7 +176,7 @@ export function AdminScreen() {
           />
           {has('users') && <Route path="users" element={<UsersScreen />} />}
           {has('assistant') && <Route path="assistant" element={<AssistantSettingsScreen />} />}
-          <Route path="*" element={<Navigate to="/admin/gpus" replace />} />
+          <Route path="*" element={<Navigate to="/admin" replace />} />
         </Routes>
       </div>
     </section>

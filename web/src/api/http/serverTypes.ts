@@ -1,5 +1,18 @@
-import type { InputChanges, PretrainedWeights, ValidationRecall } from '../generated';
-import type { EffectiveAccess } from '../generated';
+import type { InspectionMode } from '../inspection';
+import type {
+  DuplicateOriginal,
+  ModelResultsResponse,
+  InputChanges,
+  PretrainedWeights,
+  ValidationRecall,
+} from '../generated';
+import type {
+  LastTraining,
+  TrainingDeviceState,
+  TrainingFailure,
+  TrainingLabelChecks,
+} from '../generated';
+import type { EffectiveAccess, InputIssueSample, InputIssues } from '../generated';
 import type { AnomalyReadiness } from '../anomaly';
 import type { Box } from '../types';
 import type { AlignmentVerdict, OrientedMetrics } from '../oriented';
@@ -18,6 +31,13 @@ export type ServerSplit = 'train' | 'val' | 'test';
 export type ServerJobState = 'queued' | 'running' | 'stopping' | 'stopped' | 'done' | 'failed';
 
 export interface ServerProject {
+  unlinkedInspections?: number | null;
+  /** 프로젝트 상세의 응답 헤더에서 읽어 함께 보관한다. */
+  settingsRevision?: string;
+  classificationMode?: InspectionMode | null;
+  latestAutoModelId?: string | null;
+  /** 완료한 모델 수. 삭제한 모델과 검증 전용 후보를 포함한다. */
+  modelCount?: number | null;
   access?: EffectiveAccess;
   id: string;
   name: string;
@@ -41,8 +61,12 @@ export interface ServerProject {
   latestModelId: string | null;
   coverUrl: string | null;
   normalLabel?: string | null;
+  normalLabelCleared?: boolean | null;
+  normalLabelRequired?: boolean | null;
+  legacyNormalLabels?: string[] | null;
   reviewThreshold?: number;
   activeModelId?: string | null;
+  blockedModelIds?: string[] | null;
   latestSearchId?: string | null;
   latestPrelabelJobId?: string | null;
   directionEnabled?: boolean | null;
@@ -56,18 +80,25 @@ export interface ServerProject {
   /** 목표 미검률·확인할 양품 비율 (분류·이상 영역) */
   missRateTarget?: number | null;
   targetReviewShare?: number | null;
+  passesBeforeTightening?: string[] | null;
   /** 서버가 기록한 샘플 표지 (이름을 바꿔도 유지된다) */
   sample?: boolean;
+  /** 사람이 시작한 가장 최근 학습 (실패·중지도 남는다) */
+  lastTraining?: LastTraining | null;
 }
 
 export interface ServerPhoto {
+  inputIssue?: InputIssueSample['reason'] | null;
+  canDelete?: boolean | null;
+  revision?: number | null;
   id: string;
   name: string;
   thumbnailUrl: string;
   label: string | null;
   split: ServerSplit | null;
   duplicateOf?: string;
-  originalUrl?: string;
+  duplicateOriginal?: DuplicateOriginal | null;
+  originalUrl?: string | null;
   groupKey?: string | null;
   /** 크게 보기용 JPEG (긴 변 2048px, EXIF 회전 적용). 오래된 서버는 주지 않는다. */
   previewUrl?: string;
@@ -76,12 +107,17 @@ export interface ServerPhoto {
 }
 
 export interface ServerCountsOnly {
+  inputIssues?: InputIssues | null;
   counts: ServerCounts | DetectionCounts | AnomalyReadiness | SegmentationCounts;
   duplicateCount: number;
 }
 
 export interface ServerEstimate {
+  labelChecks?: TrainingLabelChecks | null;
   initializationWarning?: string;
+  initializationReason?: 'file_missing' | 'hash_mismatch' | 'disabled' | 'server_disabled' | null;
+  /** 설정된 GPU를 쓸 수 없을 때만 */
+  trainingDevice?: TrainingDeviceState | null;
   estimatedSeconds: number | null;
   basis: { photoCount: number; samples: { jobId: string | null; seconds: number }[] } | null;
 }
@@ -102,7 +138,17 @@ export interface ServerPhotoPage {
   duplicateCount: number;
 }
 
+export interface ServerTimeEstimate {
+  elapsedSeconds?: number | null;
+  remainingSeconds?: number | null;
+  basis: 'pace' | 'history' | 'estimating' | 'finishing' | 'stopping' | 'done';
+  finishedCandidates?: number | null;
+  totalCandidates?: number | null;
+}
+
 export interface ServerJob {
+  splitCounts?: { train: number; val: number; test: number } | null;
+  validationOnly?: boolean | null;
   createdBy?: string | null;
   id: string;
   projectId: string;
@@ -110,6 +156,8 @@ export interface ServerJob {
   state: ServerJobState;
   stage: 'waiting' | 'preparing' | 'training' | 'indexing' | 'finishing' | string;
   elapsedSeconds?: number | null;
+  /** 학습: 서버가 잰 남은 시간 (backend/api/v2/progress_estimate.py) */
+  timeEstimate?: ServerTimeEstimate | null;
   epoch?: number | null;
   epochs?: number | null;
   step?: number | null;
@@ -119,13 +167,16 @@ export interface ServerJob {
   waitReason?: string | null;
   modelId?: string;
   cancel?: { requested: boolean; exitConfirmed: boolean; reservationReleased: boolean };
-  import?: { added: number; skipped: { name: string; reason: string }[] };
+  import?: { added: number; skipped: { name: string; reason: string; sourceIndex?: number }[] };
   /** 가져오기: 이 요청으로 추가된 사진 */
   keptPhotoIds?: string[];
+  receivedPaths?: string[] | null;
   error?: string;
   /** 실패 code (photo_integrity 등)와 원본 확인에 실패한 사진 */
   code?: string | null;
   photoIds?: string[] | null;
+  /** 실패한 학습의 까닭 (서버가 내부 오류를 정해진 몇 가지로 줄인 것)과 관리자용 원문 */
+  failure?: TrainingFailure | null;
   /** 학습 자료 준비의 진행: transferring은 {checked,total,estimatedSeconds}, verifying은 {checked,total} */
   progress?: { checked?: number; total?: number; estimatedSeconds?: number | null } | null;
 }
@@ -140,6 +191,7 @@ export interface ServerMistake {
 }
 
 export interface ServerEvaluation {
+  currentLabels?: ModelResultsResponse['currentLabels'];
   modelId: string;
   split: 'val' | 'test';
   usedForSelection: boolean;
@@ -156,6 +208,7 @@ export interface ServerEvaluation {
 }
 
 export interface ServerJudgment {
+  heldModelGood?: boolean;
   modelId: string;
   name: string;
   prediction: string;
@@ -181,6 +234,7 @@ export interface DetectionCounts {
   total: number;
   reviewed: number;
   boxesPerClass: Record<string, number>;
+  reviewedBoxesPerClass?: Record<string, number>;
   train: number;
   val: number;
   ready: boolean;
@@ -192,7 +246,7 @@ export interface DetectionCounts {
 export interface DetectionPhoto extends ServerPhoto {
   width: number;
   height: number;
-  originalUrl: string;
+  originalUrl: string | null;
   reviewed: boolean;
   revision: number;
   boxes: Box[];
@@ -206,6 +260,11 @@ interface EvaluationBox extends Omit<Box, 'id'> {
 }
 
 export interface DetectionEvaluation {
+  /** 박스 수 한도 때문에 결과가 잘린 경우 위치 성적에 사용할 수 없다. */
+  countsComplete?: boolean;
+  truncatedPhotos?: number;
+  legacyModel?: boolean;
+  manifestDigest?: string | null;
   defectivePhotos?: number;
   photosWithMatchedDefect?: number;
   split: 'val' | 'test';
@@ -219,13 +278,21 @@ export interface DetectionEvaluation {
   trainingOptions?: Record<string, unknown> | null;
   /** 검증 재현율: 사진 단위(정답 위치를 하나 이상 찾은 불량 사진)와 정답 박스 단위. 이전 서버는 없다 */
   validationRecall?: ValidationRecall | null;
+  recallFirstSorting?: {
+    defects: number;
+    good: number;
+    goodSaved: number;
+    threshold: number;
+  } | null;
   /** 사전 학습 파일을 썼는지와 쓰지 못한 이유. 이전 서버는 없다 */
+  pretrainedRequired?: boolean;
   pretrainedWeights?: PretrainedWeights | null;
   mistakes: {
     photoId: string;
     name: string;
     width: number;
     height: number;
+    truthBoxes?: Box[] | null;
     missed: EvaluationBox[];
     false: EvaluationBox[];
   }[];
@@ -237,6 +304,8 @@ export interface DetectionJudgment {
   height: number;
   boxes: EvaluationBox[];
   verdict: 'OK' | 'NG' | 'REVIEW';
+  reason?: string | null;
+  truncated?: boolean;
   /** 회전 박스 모델만 */
   alignment?: AlignmentVerdict;
   /** 방향 있음 프로젝트의 회전 박스 모델만. 360° 정방향은 승인되지 않아 항상 REVIEW다. */
@@ -260,10 +329,11 @@ export interface SegmentationCounts {
 export interface SegmentationServerPhoto extends ServerPhoto {
   width: number;
   height: number;
-  originalUrl: string;
+  originalUrl: string | null;
   maskUrl: string;
   labelMeUrl?: string;
   maskClasses: string[];
+  defectPixels?: Record<string, number> | null;
   revision: number;
   reviewed: boolean;
 }

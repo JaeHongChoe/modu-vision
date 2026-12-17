@@ -917,7 +917,7 @@ def infer(
     sidecar_meta = dict(meta)
     orig_h, orig_w = img_np.shape[:2]
 
-    ckpt = torch.load(m_path, map_location=dev, weights_only=False)
+    ckpt = torch.load(m_path, map_location=dev, weights_only=True)
     state_dict = ckpt["model_state_dict"] if "model_state_dict" in ckpt else ckpt
     ckpt_meta = {k: v for k, v in ckpt.items() if k != "model_state_dict"}
     meta = {**ckpt_meta, **meta}

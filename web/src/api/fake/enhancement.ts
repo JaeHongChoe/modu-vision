@@ -50,7 +50,7 @@ function derivedSvg(original: string, method: string): string {
         : method === 'clahe'
           ? 'contrast(1.5)'
           : 'contrast(1.12) saturate(1.05)';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><image href="${original}" width="${W}" height="${H}" style="filter:${filter}"/><rect width="${W}" height="17" fill="black"/><text x="3" y="12" font-family="monospace" font-size="11" fill="white">ENHANCED / DERIVED</text></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H + 18}" viewBox="0 0 ${W} ${H + 18}"><image href="${original}" width="${W}" height="${H}" style="filter:${filter}"/><rect y="${H}" width="${W}" height="18" fill="black"/><text x="3" y="${H + 13}" font-family="monospace" font-size="11" fill="white">ENHANCED / DERIVED</text></svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
@@ -174,7 +174,17 @@ function auditOf(recipe: EnhancementRecipe, modelId: string): EnhancementAudit {
       test = pair([0, 12, 0], [0, 12, 0], 0, 0, 0);
       reason = 'no_consistent_benefit';
   }
-  return { modelId, recipe: resolved, validation, test, recommended, reason };
+  return {
+    modelId,
+    recipe: resolved,
+    validation,
+    test,
+    recommended,
+    reason,
+    warmupPerMethod: 1,
+    device: { kind: 'cpu', provider: 'CPUExecutionProvider' },
+    photoSizesVary: true,
+  };
 }
 
 interface Job {

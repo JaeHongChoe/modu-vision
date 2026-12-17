@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { ReportButton } from '../result/ReportButton';
+import { useRestorationChoice } from './useRestorationChoice';
+import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   useEnhancementPhotos,
   useMarkStep,
-  useRestorationModels,
   useRestorationResults,
   type Project,
   type RestorationResults as Results,
 } from '../../api';
 import { Button } from '../../components/Button';
+import { ErrorBlock } from '../../components/StateMessage';
 import { PageHeading } from '../../components/PageHeading';
 import { ResultHero, type HeroFact } from '../../components/ResultHero';
 import { heroes } from '../../messages.review';
@@ -29,10 +31,18 @@ export function EnhancementResult({ project }: { project: Project }) {
       if (!project.reached.includes('result')) markStep.mutate('result');
     }
   }, [project.reached, markStep]);
-  const models = useRestorationModels(project.id);
-  const [chosen, setChosen] = useState<string | null>(null);
-  const modelId = chosen ?? models.data?.[0]?.id ?? null;
+  const { models, model, choose, missing, state } = useRestorationChoice(project.id);
+  const modelId = model?.id ?? null;
   const results = useRestorationResults(project.id, modelId);
+  if (missing)
+    return (
+      <div className="stack" role="alert">
+        <p>{M.modelMissing}</p>
+        <div>
+          <Button onClick={() => choose(null)}>{M.selectAgain}</Button>
+        </div>
+      </div>
+    );
   const hero = results.data ? restorationHero(results.data) : null;
   return (
     <section className="screen s4">
@@ -50,17 +60,43 @@ export function EnhancementResult({ project }: { project: Project }) {
           <p className="lead">{M.limits}</p>
         </div>
       )}
+      {photos.isError && (
+        <ErrorBlock message={M.dataFailed} onRetry={() => void photos.refetch()} />
+      )}
       <RestorationResults
+        models={models}
         projectId={project.id}
         photos={photos.data ?? []}
         modelId={modelId}
-        onModelChange={setChosen}
+        onModelChange={choose}
       />
+      {modelId && results.data && (
+        <ReportButton
+          key={modelId}
+          projectId={project.id}
+          target={{ kind: 'model', modelId }}
+          taskSummary
+        />
+      )}
       <div className="row acts">
-        <Button onClick={() => navigate(`/p/${project.id}/result/package`)}>{M.openPackage}</Button>
-        <Button onClick={() => navigate(`/p/${project.id}/train`)}>← {M.backToTrain}</Button>
+        {(models.data?.length ?? 0) > 0 && (
+          <Button
+            variant="primary"
+            onClick={() => navigate(`/p/${project.id}/train?view=preview`, { state })}
+          >
+            {M.previewRestored}
+          </Button>
+        )}
+        {modelId && !models.isError && (
+          <Button onClick={() => navigate(`/p/${project.id}/result/package`, { state })}>
+            {M.openPackage}
+          </Button>
+        )}
+        <Button onClick={() => navigate(`/p/${project.id}/train`, { state })}>
+          ← {M.backToTrain}
+        </Button>
       </div>
-      <p className="small muted">{M.usePackage}</p>
+      {modelId && !models.isError && <p className="small muted">{M.usePackage}</p>}
     </section>
   );
 }
@@ -71,19 +107,24 @@ const H = heroes.restoration;
 export function restorationHero(r: Results): { headline: string; facts: HeroFact[] } {
   const split = r.val ?? r.test;
   const word = r.val ? M.validation : M.test;
-  if (!split) return { headline: M.resultsTitle, facts: [{ text: M.noModels }] };
-  const delta = split.after.psnrDb - split.before.psnrDb;
+  if (!split) return { headline: M.resultsTitle, facts: [{ text: M.noEvaluation }] };
+  const before = split.before.psnrDb.toFixed(2);
+  const after = split.after.psnrDb.toFixed(2);
+  const delta = Number(after) - Number(before);
+  const validation = r.photos.filter((photo) => photo.split === 'val').length;
   const worse = worsePhotos(r.photos).length;
   return {
-    headline:
-      delta >= 0 ? H.better(word, delta.toFixed(2)) : H.worse(word, Math.abs(delta).toFixed(2)),
+    headline: delta === 0 ? H.same(word) : delta > 0 ? H.better(word) : H.worse(word),
     facts: [
       {
-        text: H.factPsnr(split.before.psnrDb.toFixed(2), split.after.psnrDb.toFixed(2)),
-        tone: delta >= 0 ? 'ok' : 'bad',
+        text: `${word} ${M.photosN(split.total)} · ${H.factPsnr(before, after)}`,
+        tone: delta === 0 ? undefined : delta > 0 ? 'ok' : 'bad',
       },
       { text: H.factSsim(split.before.ssim.toFixed(4), split.after.ssim.toFixed(4)) },
-      { text: H.factWorse(worse, r.photos.length), tone: worse > 0 ? 'bad' : 'ok' },
+      {
+        text: H.factWorse(worse, validation, r.photos.length - validation),
+        tone: !r.photos.length ? undefined : worse > 0 ? 'bad' : 'ok',
+      },
     ],
   };
 }

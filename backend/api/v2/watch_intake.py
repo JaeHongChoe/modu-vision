@@ -8,7 +8,8 @@ from dataclasses import dataclass
 
 from PIL import Image
 
-from .original_input import require_original
+from .errors import ApiV2Error
+from .original_input import INPUT_GUIDANCE, require_original
 
 
 class FileChanged(Exception):
@@ -24,9 +25,10 @@ class Snapshot:
 class UndecodablePhoto(OSError):
     """A complete, stable byte stream that Pillow could not decode."""
 
-    def __init__(self, photo):
-        super().__init__("unreadable")
+    def __init__(self, photo, reason="unreadable"):
+        super().__init__(reason)
         self.photo = photo
+        self.reason = reason
 
 
 def signature(info):
@@ -54,9 +56,13 @@ def snapshot(directory_fd, basename, expected, byte_limit):
             require_original(picture)
             picture.verify()
         with Image.open(io.BytesIO(data)) as picture:
-            for index in range(getattr(picture, "n_frames", 1)):
-                picture.seek(index)
-                picture.load()
+            # require_original accepted one photo. The only possible remaining
+            # frames are embedded camera previews, never inspection inputs.
+            picture.load()
+    except ApiV2Error as exc:
+        if exc.code not in INPUT_GUIDANCE:
+            raise
+        raise UndecodablePhoto(photo, exc.code) from exc
     except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError) as exc:
         raise UndecodablePhoto(photo) from exc
     return photo

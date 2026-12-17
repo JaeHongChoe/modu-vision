@@ -2,6 +2,7 @@ import type { AnomalyReadiness } from '../anomaly';
 import type { ClassificationDataset } from '../types';
 import { anomaly as M } from '../../messages';
 import type { ServerPhoto } from './serverTypes';
+import { photoFromServer } from './mapping';
 import { readinessReason, serverNotice } from '../errors';
 
 /**
@@ -38,14 +39,10 @@ export function anomalyDataset(
     photos: Object.fromEntries(
       items.map((p) => [
         p.id,
-        {
-          id: p.id,
-          file: p.name,
-          url: p.thumbnailUrl,
-          ...(p.previewUrl || p.originalUrl ? { preview: p.previewUrl ?? p.originalUrl } : {}),
-          ...(p.groupKey ? { groupKey: p.groupKey } : {}),
-          ...(p.duplicateOf ? { duplicateOf: p.duplicateOf } : {}),
-        },
+        photoFromServer(
+          !p.previewUrl && p.originalUrl ? { ...p, previewUrl: p.originalUrl } : p,
+          p.thumbnailUrl,
+        ),
       ]),
     ),
   };

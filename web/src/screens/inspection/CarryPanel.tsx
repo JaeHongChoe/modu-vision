@@ -1,23 +1,57 @@
 import { usePersonName } from '../TeamSession';
-import { useNavigate } from 'react-router-dom';
-import { ApiError, useReviewRegion, type InspectionRow } from '../../api';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useHref } from 'react-router-dom';
+import { PhotoLightbox } from '../../components/PhotoLightbox';
+import { ApiError, useApi, useReviewRegion, type InspectionRow } from '../../api';
 import { Button, LinkButton } from '../../components/Button';
 import { Pill } from '../../components/Tag';
-import { useToast } from '../../components/Toast';
+import { useDismissibleToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
 import { formatDateTime, formatShortId } from '../../domain/format';
 import { carriedDecisionOf, decisionWord } from '../../domain/inspection';
+import { inspection } from '../../messages';
 import { carry as C } from '../../messages.line';
+import { carryNotice as N } from '../../messages.inspect';
+
+/** 재검토가 필요한 사진의 이전 판정 문장 (목록 한 줄, 설명 본문). 이전 판정을 모르는 이전 서버는 null */
+function previousLine(row: InspectionRow, kind: 'row' | 'body', sorting: boolean): string | null {
+  const p = row.previousDecision;
+  if (!p) return null;
+  const run = formatShortId(p.sourceRun);
+  if (p.decision === null) return kind === 'row' ? N.rowRegion(run) : N.bodyRegion(run);
+  const word =
+    (p.sourceSorting ?? sorting) ? inspection.sortedKind(p.decision) : decisionWord(p.decision);
+  return kind === 'row' ? N.rowDecision(word, run) : N.bodyDecision(word, run);
+}
+
+function CarriedLine({ who, when }: { who: string | null; when: string | null | undefined }) {
+  const stamp = formatDateTime(when);
+  return (
+    <>
+      {C.carriedLine(who)}
+      {stamp && (
+        <>
+          {' '}
+          · <time dateTime={when ?? undefined}>{stamp}</time>
+        </>
+      )}
+    </>
+  );
+}
 
 /** 이어받은 판정 표시 (목록 칸 안의 작은 표지). 이어받은 판정은 조용히: 누가 · 언제 한 줄 */
-export function CarryMarker({ row }: { row: InspectionRow }) {
+export function CarryMarker({ row, sorting }: { row: InspectionRow; sorting: boolean }) {
   const person = usePersonName();
-  if (row.needsReview)
+  if (row.needsReview) {
+    // 이전 판정을 알 때만 "이어받지 않았다"를 말한다. 모르는 이전 서버는 표지만 보이고 설명은 한 장씩 확인에 둔다.
+    const line = previousLine(row, 'row', sorting);
     return (
       <span className="carry-tag">
-        <Pill tone="warn">{C.needsReviewTag}</Pill> <span className="small">{C.rowBlocked}</span>
+        <Pill tone="warn">{C.needsReviewTag}</Pill>
+        {line && <span className="small"> {line}</span>}
       </span>
     );
+  }
   const carried = carriedDecisionOf(row);
   if (carried)
     return (
@@ -25,7 +59,7 @@ export function CarryMarker({ row }: { row: InspectionRow }) {
         className="carry-tag is-quiet small muted"
         title={C.carriedLineAria(formatShortId(carried.sourceRun))}
       >
-        {C.carriedLine(person(carried.reviewer) || null, formatDateTime(carried.reviewedAt))}
+        <CarriedLine who={person(carried.reviewer) || null} when={carried.reviewedAt} />
       </span>
     );
   return null;
@@ -38,53 +72,108 @@ export function CarryMarker({ row }: { row: InspectionRow }) {
 export function CarryPanel({
   projectId,
   runId,
+  sorting,
   row,
+  regionMode,
+  locked,
+  highlighted,
+  onHighlight,
+  onCompare,
 }: {
   projectId: string;
   runId: string;
+  sorting: boolean;
   row: InspectionRow;
+  locked: boolean;
+  regionMode: 'blind' | 'unmapped' | 'hidden' | 'visible';
+  highlighted: number | null;
+  onHighlight: (index: number) => void;
+  onCompare: () => void;
 }) {
   const person = usePersonName();
-  const navigate = useNavigate();
-  const toast = useToast();
+  const toast = useDismissibleToast();
+  const dismiss = useRef<(() => void) | null>(null);
+  // 다음 사진에서 이전 영역의 조작 안내를 따라 하지 않도록 이 사진의 알림만 닫는다.
+  useEffect(() => () => dismiss.current?.(), [row.id, runId]);
   const review = useReviewRegion(projectId, runId);
-  const regions = row.regionDecisions ?? [];
+  const regions = regionMode === 'blind' ? [] : (row.regionDecisions ?? []);
+  const visible = regionMode === 'visible';
   const carried = carriedDecisionOf(row);
   if (!row.needsReview && !carried && regions.length === 0) return null;
   const source = carried ? formatShortId(carried.sourceRun) : '';
-  const record = (index: number, decision: 'confirm' | 'dismiss', hash: string) =>
+  const record = (index: number, decision: 'confirm' | 'dismiss', hash: string) => {
+    if (locked || !visible || review.isPending) return;
+    const message = (text: string) => C.regionMessage(inspection.rowNo(row.id), text);
+    // 포인터로 가리킨 곳과 키보드로 누른 단추가 다르면 먼저 기록할 위치를 보여 준다.
+    if (highlighted !== index) {
+      onHighlight(index);
+      dismiss.current = toast(message(C.regionCheckAgain(index + 1)), undefined, 'page');
+      return;
+    }
     review.mutate(
       { rowId: row.id, index, decision, evidenceHash: hash },
       {
-        onSuccess: () => toast(C.regionRecorded),
-        onError: (e) => toast(e instanceof ApiError ? e.message : C.regionFailed),
+        onSuccess: () => {
+          dismiss.current = toast(
+            message(C.regionRecorded(index + 1, decision)),
+            undefined,
+            'page',
+          );
+        },
+        onError: (e) =>
+          toast(message(e instanceof ApiError ? e.message : C.regionFailed), undefined, 'page'),
       },
     );
+  };
   const stateWord = (d: 'confirm' | 'dismiss' | null) =>
     d === 'confirm' ? C.stateConfirm : d === 'dismiss' ? C.stateDismiss : C.stateNone;
   return (
     <div className="stack carry-panel">
       {row.needsReview && (
         <div role="alert">
-          <WarningBox tone="warn" title={C.needsReviewTitle} body={C.needsReviewBody} />
+          <WarningBox
+            tone="warn"
+            title={C.needsReviewTitle}
+            body={previousLine(row, 'body', sorting) ?? C.needsReviewBody}
+          >
+            {row.previousDecision && (
+              <SourcePhoto
+                key={row.id}
+                projectId={projectId}
+                runId={runId}
+                photoId={row.id}
+                sourceRun={row.previousDecision.sourceRun}
+                sourcePhotoId={row.previousDecision.sourcePhotoId}
+                onCompare={onCompare}
+              />
+            )}
+          </WarningBox>
         </div>
       )}
       {carried && (
         <div className="stack carry-quiet" role="status">
           <p className="small">
             <b>
-              {C.carriedLine(person(carried.reviewer) || null, formatDateTime(carried.reviewedAt))}
+              <CarriedLine who={person(carried.reviewer) || null} when={carried.reviewedAt} />
             </b>
             {' · '}
-            {C.carriedDecision(decisionWord(carried.decision))}
+            {C.carriedDecision(
+              sorting && !row.closureReason
+                ? inspection.sortedKind(carried.decision)
+                : decisionWord(carried.decision),
+            )}
           </p>
           <p className="small muted">{C.carriedBody(source, null)}</p>
           <div>
-            <LinkButton
-              onClick={() => navigate(`/p/${projectId}/result/inspect/${carried.sourceRun}`)}
-            >
-              {C.openSource}
-            </LinkButton>
+            <SourcePhoto
+              key={row.id}
+              projectId={projectId}
+              runId={runId}
+              photoId={row.id}
+              sourceRun={carried.sourceRun}
+              sourcePhotoId={row.decisionSourcePhotoId}
+              onCompare={onCompare}
+            />
           </div>
         </div>
       )}
@@ -92,21 +181,47 @@ export function CarryPanel({
         <div className="stack">
           <h3>{C.regionsTitle}</h3>
           <p className="small muted">{C.regionsLead}</p>
-          <ul className="stack">
+          <p className="small">
+            {visible ? C.regionFocus : regionMode === 'hidden' ? C.regionHidden : C.regionUnmapped}
+          </p>
+          <ul className="stack review-regions">
             {regions.map((r, i) => (
-              <li key={r.evidenceHash} className="row between">
+              <li
+                key={`${i}-${r.evidenceHash}`}
+                className="row between"
+                data-highlighted={highlighted === i ? true : undefined}
+                onPointerEnter={() => visible && onHighlight(i)}
+                onFocusCapture={() => visible && onHighlight(i)}
+                onKeyDownCapture={(event) => {
+                  if (event.repeat && (event.key === 'Enter' || event.key === ' '))
+                    event.preventDefault();
+                }}
+              >
                 <span>
-                  <b>{C.regionLine(i + 1)}</b> · {stateWord(r.decision)}
-                  <span className="small muted">
-                    {' '}
-                    · {r.sourceRun ? C.fromRun(formatShortId(r.sourceRun)) : C.direct}
-                  </span>
+                  {visible ? (
+                    <LinkButton
+                      aria-label={C.regionLocate(i + 1)}
+                      aria-pressed={highlighted === i}
+                      onClick={() => onHighlight(i)}
+                    >
+                      {C.regionLine(i + 1)}
+                    </LinkButton>
+                  ) : (
+                    <b>{C.regionLine(i + 1)}</b>
+                  )}{' '}
+                  · {stateWord(r.decision)}
+                  {r.decision && (
+                    <span className="small muted">
+                      {' '}
+                      · {r.sourceRun ? C.fromRun(formatShortId(r.sourceRun)) : C.direct}
+                    </span>
+                  )}
                 </span>
                 <span className="row">
                   <Button
                     size="sm"
                     aria-label={C.confirmAria(i + 1)}
-                    disabled={review.isPending || r.decision === 'confirm'}
+                    disabled={locked || !visible || review.isPending || r.decision === 'confirm'}
                     onClick={() => record(i, 'confirm', r.evidenceHash)}
                   >
                     {C.confirm}
@@ -114,7 +229,7 @@ export function CarryPanel({
                   <Button
                     size="sm"
                     aria-label={C.dismissAria(i + 1)}
-                    disabled={review.isPending || r.decision === 'dismiss'}
+                    disabled={locked || !visible || review.isPending || r.decision === 'dismiss'}
                     onClick={() => record(i, 'dismiss', r.evidenceHash)}
                   >
                     {C.dismiss}
@@ -127,5 +242,89 @@ export function CarryPanel({
         </div>
       )}
     </div>
+  );
+}
+
+/** 같은 이름의 다른 사진이나 이번 검사 번호로 지난 사진을 추측하지 않습니다. */
+function SourcePhoto({
+  projectId,
+  runId,
+  photoId,
+  sourceRun,
+  sourcePhotoId,
+  onCompare,
+}: {
+  projectId: string;
+  runId: string;
+  photoId: number;
+  sourceRun: string;
+  sourcePhotoId?: number | null;
+  onCompare: () => void;
+}) {
+  const api = useApi();
+  const [index, setIndex] = useState<number | null>(null);
+  const path = `/p/${projectId}/operate/inspect/${encodeURIComponent(sourceRun)}`;
+  const href = useHref(path);
+  if (!sourcePhotoId || !Number.isSafeInteger(sourcePhotoId) || sourcePhotoId < 1)
+    return (
+      <LinkButton
+        title={N.sourceLink}
+        onClick={() => {
+          onCompare();
+          window.open(href, '_blank', 'noopener,noreferrer');
+        }}
+      >
+        {N.openPrevious}
+      </LinkButton>
+    );
+  const photo = (run: string, id: number, previous: boolean) => ({
+    id: `${run}-${id}`,
+    file: N.photo(formatShortId(run), id, previous),
+    url: api.inspectionImageUrl(projectId, run, id, false, 2560),
+  });
+  return (
+    <>
+      <LinkButton
+        aria-haspopup="dialog"
+        onClick={() => {
+          onCompare();
+          setIndex(0);
+        }}
+      >
+        {N.comparePrevious}
+      </LinkButton>
+      {index !== null && (
+        <PhotoLightbox
+          photos={[photo(sourceRun, sourcePhotoId, true), photo(runId, photoId, false)]}
+          index={index}
+          onIndex={setIndex}
+          onClose={() => setIndex(null)}
+          caption={() => N.readOnly}
+          controls={() => (
+            <div className="row">
+              <Button
+                size="sm"
+                aria-pressed={index === 0}
+                variant={index === 0 ? 'primary' : 'default'}
+                onClick={() => setIndex(0)}
+              >
+                {N.previousPhoto}
+              </Button>
+              <Button
+                size="sm"
+                aria-pressed={index === 1}
+                variant={index === 1 ? 'primary' : 'default'}
+                onClick={() => setIndex(1)}
+              >
+                {N.currentPhoto}
+              </Button>
+              <Link className="link small" target="_blank" rel="noreferrer" to={path}>
+                {N.sourceLink}
+              </Link>
+            </div>
+          )}
+        />
+      )}
+    </>
   );
 }

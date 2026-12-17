@@ -1,8 +1,9 @@
 import type { Dispatch, SetStateAction } from 'react';
+import { modelNumber } from '../../domain/modelNames';
 import { formatUnix } from '../../domain/format';
 import type { EnhancementMethod, RestorationModel } from '../../api';
 import type { CatalogueModel } from '../../api/training';
-import { PARAMS, rangeOf, type RecipeDraft } from '../../domain/enhancement';
+import { PARAMS, inParameterRange, rangeOf, type RecipeDraft } from '../../domain/enhancement';
 import { enhancement as M } from '../../messages.enhancement';
 
 /** 보정 방법의 이름·매개변수 칸 (범위는 서버 카탈로그에서 읽는다) */
@@ -12,6 +13,7 @@ export function RecipeFields({
   draft,
   setDraft,
   restorationModels,
+  onModelChange,
   idPrefix,
 }: {
   method: EnhancementMethod;
@@ -19,6 +21,7 @@ export function RecipeFields({
   draft: RecipeDraft;
   setDraft: Dispatch<SetStateAction<RecipeDraft>>;
   restorationModels: RestorationModel[];
+  onModelChange?: (id: string) => void;
   idPrefix: string;
 }) {
   const setValue = (key: keyof RecipeDraft['values'], raw: string) =>
@@ -47,6 +50,7 @@ export function RecipeFields({
           <>
             {PARAMS[method].map((p) => {
               const r = rangeOf(entry, p.key);
+              const value = draft.values[p.key];
               const id = `${idPrefix}-p-${p.key}`;
               return (
                 <div className="field" key={p.key}>
@@ -57,11 +61,21 @@ export function RecipeFields({
                     type="number"
                     inputMode="decimal"
                     step={p.integer ? 1 : 'any'}
+                    aria-describedby={r ? `${id}-range` : undefined}
+                    aria-invalid={
+                      value === undefined ||
+                      (p.integer === true && !Number.isInteger(value)) ||
+                      (r !== null && !inParameterRange(value, r, p.exclusiveMin))
+                    }
                     {...(r ? { min: r[0], max: r[1] } : {})}
-                    value={draft.values[p.key] ?? ''}
+                    value={value ?? ''}
                     onChange={(e) => setValue(p.key, e.target.value)}
                   />
-                  {r && <span className="hint">{M.range(r[0], r[1])}</span>}
+                  {r && (
+                    <span id={`${id}-range`} className="hint">
+                      {M.range(r[0], r[1], p.exclusiveMin)}
+                    </span>
+                  )}
                 </div>
               );
             })}
@@ -100,11 +114,15 @@ export function RecipeFields({
             id={`${idPrefix}-model`}
             className="select"
             value={draft.modelId}
-            onChange={(e) => setDraft((d) => ({ ...d, modelId: e.target.value }))}
+            onChange={(e) => {
+              const id = e.target.value;
+              setDraft((d) => ({ ...d, modelId: id }));
+              onModelChange?.(id);
+            }}
           >
             {restorationModels.map((m) => (
               <option key={m.id} value={m.id}>
-                {M.modelLabel(formatUnix(m.createdAt) ?? '')}
+                {M.modelLabel(formatUnix(m.createdAt) ?? '', modelNumber(m.id))}
               </option>
             ))}
           </select>

@@ -2,6 +2,31 @@
 .data-screen {
   gap: var(--s-5);
 }
+.data-screen.has-board {
+  gap: var(--s-3);
+}
+.has-board > div:first-child .lead {
+  max-width: 100%;
+  font-size: var(--fs-ui);
+}
+.has-board .drop.compact {
+  padding: var(--s-2) var(--s-4);
+}
+.board-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-4);
+  justify-content: space-between;
+}
+.board-summary label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  min-height: 32px;
+  font-size: var(--fs-ui);
+  cursor: pointer;
+}
 .title-row {
   display: flex;
   align-items: center;
@@ -105,10 +130,16 @@
   font-weight: 700;
   flex: none;
 }
-.err ul {
-  margin: var(--s-2) 0 0;
-  padding-left: var(--s-5);
-  color: var(--text-2);
+.err > div {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.err details {
+  margin-top: var(--s-3);
+}
+.err summary {
+  cursor: pointer;
 }
 .s2-grid {
   display: grid;
@@ -232,6 +263,18 @@
 .thumb[aria-pressed='true'] {
   border-color: var(--accent);
 }
+.thumb .thumb-current {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  padding: 1px var(--s-1);
+  color: var(--on-accent);
+  background: var(--accent);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.4;
+  border-radius: var(--r-sm);
+}
 .thumb .tick {
   position: absolute;
   top: 4px;
@@ -283,6 +326,7 @@
 }
 .drop-row {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--s-3);
   align-items: center;
 }
@@ -367,7 +411,7 @@
   padding-left: var(--s-5);
   font-size: var(--fs-sm);
   color: var(--text-2);
-  max-height: 180px;
+  max-height: 13lh;
   overflow: auto;
 }
 .upload details summary {
@@ -453,6 +497,24 @@
   margin-top: var(--s-3);
   flex-wrap: wrap;
 }
+.input-issues {
+  display: flex;
+  align-items: start;
+  gap: var(--s-4);
+  flex-wrap: wrap;
+}
+.input-issues > div {
+  flex: 1 1 30rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.input-issues details {
+  margin-top: var(--s-2);
+}
+.input-issues details p {
+  margin-top: var(--s-2);
+  font-weight: 600;
+}
 .selbar {
   position: fixed;
   left: 50%;
@@ -469,6 +531,10 @@
   flex-wrap: wrap;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
   max-width: calc(100vw - 32px);
+}
+.selbar .selbar-hint {
+  font-size: var(--fs-sm);
+  color: color-mix(in srgb, var(--bg) 75%, transparent);
 }
 .selbar .btn {
   background: transparent;
@@ -506,6 +572,50 @@
 }
 .footbar .why {
   color: var(--text-2);
+}
+/* 첫 누름으로 막대가 커져 사진 위에 이동 단추가 놓이면 두 번째 누름이
+   이름표까지 바꾼다. 같은 한 줄을 선택 동작과 다음 단계가 나누어 쓴다. */
+.footdock {
+  position: sticky;
+  bottom: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+.footdock > .footbar.sticky {
+  flex: 1 0 auto;
+  position: static;
+  border-top: 0;
+}
+.footdock > .footbar.sticky:first-child {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.footdock > .selbar {
+  min-width: 0;
+  max-width: none;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding-block: var(--s-1);
+  position: static;
+  transform: none;
+  box-shadow: none;
+}
+.footdock > .selbar > * {
+  flex: none;
+}
+.selection-sheet .btn.to {
+  justify-content: flex-start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.footdock > .selbar + .footbar .btn {
+  width: auto;
 }
 
 /* 위치 표시 */

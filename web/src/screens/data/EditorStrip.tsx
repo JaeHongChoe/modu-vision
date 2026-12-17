@@ -2,6 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import type { Photo } from '../../api/types';
 import { PhotoThumb } from '../../components/PhotoThumb';
 import { strip as M } from '../../messages.editor';
+import { usePhotoSummary } from '../../api';
+import { Button, LinkButton } from '../../components/Button';
+import { photoNumber } from '../../domain/num';
+import { nextEditorPhoto } from '../../domain/editorPhotos';
+import { formatTaken } from '../../domain/organize';
+import { organize as O } from '../../messages.organize';
+import { useOrganizeContext } from './useOrganize';
+import { CollapseButton } from './EditorFrame';
 
 const GAP = 8;
 const PAD = 2;
@@ -21,15 +29,21 @@ export function EditorStrip({
   allCount,
   total,
   loaded,
+  retry,
   currentId,
+  changing,
   unreviewedOnly,
+  reviewed,
   onFilter,
   onPick,
   onJump,
   flag,
   ariaLabel,
   label,
+  onCollapse,
 }: {
+  /** 띠를 접는다 (넓은 화면에서만) */
+  onCollapse?: (() => void) | undefined;
   /** 지금 띠에 보이는 사진 (미확인만이면 거른 목록) */
   list: Photo[];
   /** 받아 둔 사진 수 */
@@ -39,8 +53,11 @@ export function EditorStrip({
   total: number;
   /** 모든 쪽을 받았는가 */
   loaded: boolean;
+  retry: (() => void) | undefined;
   currentId: string;
+  changing: boolean;
   unreviewedOnly: boolean;
+  reviewed: (id: string) => boolean;
   onFilter: (unreviewedOnly: boolean) => void;
   onPick: (id: string) => void;
   /** 번호(1부터)로 간다. 갈 수 없으면 이유 문장 */
@@ -49,17 +66,37 @@ export function EditorStrip({
   ariaLabel: (p: Photo) => string;
   label: string;
 }) {
+  // 방금 확인한 사진은 편집기에 두고, 목록에서는 빼 다음 미확인 사진만 표시한다.
+  const visible = unreviewedOnly ? list.filter((p) => !reviewed(p.id)) : list;
+  const checked = unreviewedOnly && reviewed(currentId);
+  // 현재 사진은 편집 순서에는 남는다. 끝에서 확인한 때에는 처음 남은 사진을 연다.
+  const following = checked
+    ? (nextEditorPhoto(
+        list,
+        list.findIndex((p) => p.id === currentId),
+        reviewed,
+      ) ?? nextEditorPhoto(visible, -1))
+    : undefined;
+  const filterUnreviewed = () => {
+    onFilter(true);
+    if (!reviewed(currentId) && !list.find((p) => p.id === currentId)?.inputIssue) return;
+    const target = nextEditorPhoto(list, -1, reviewed);
+    if (target) onPick(target);
+  };
+  const jumpHint = M.jumpHint(total);
   const [jump, setJump] = useState('');
   const [jumpError, setJumpError] = useState<string | null>(null);
   const go = () => {
-    const n = Number(jump);
-    if (!Number.isInteger(n) || n < 1 || n > total) return setJumpError(M.jumpInvalid(total));
+    const n = photoNumber(jump, total);
+    if (n === null) return setJumpError(M.jumpInvalid(total));
+    if (retry && n > allCount) return setJumpError(null);
     const problem = onJump(n);
     setJumpError(problem);
     if (!problem) setJump('');
   };
   return (
     <div className="det-strip">
+      {onCollapse && <CollapseButton which="strip" onClick={onCollapse} />}
       <div className="strip-tools">
         <div className="strip-filter" role="group" aria-label={M.filter}>
           <button
@@ -74,7 +111,7 @@ export function EditorStrip({
             type="button"
             className="chip"
             aria-pressed={unreviewedOnly}
-            onClick={() => onFilter(true)}
+            onClick={filterUnreviewed}
           >
             {M.unreviewed}
           </button>
@@ -91,13 +128,14 @@ export function EditorStrip({
             id="strip-jump"
             className="input"
             inputMode="numeric"
-            placeholder={M.jumpHint(total)}
+            style={{ flexBasis: `calc(${jumpHint.length}ch + var(--s-4))` }}
+            placeholder={jumpHint}
             aria-label={M.jump}
             aria-invalid={jumpError !== null}
             aria-describedby={jumpError ? 'strip-jump-error' : undefined}
             value={jump}
             onChange={(e) => {
-              setJump(e.target.value.replace(/[^0-9]/g, ''));
+              setJump(e.target.value);
               setJumpError(null);
             }}
           />
@@ -110,15 +148,38 @@ export function EditorStrip({
             {jumpError}
           </p>
         )}
-        {!loaded && (
+        {retry && (
+          <div role="alert">
+            <p className="small form-error">{M.loadFailed(allCount, total)}</p>
+            <Button size="sm" onClick={retry}>
+              {M.retryList}
+            </Button>
+          </div>
+        )}
+        {!loaded && !retry && (
           <p className="small muted" role="status">
             {M.loading(allCount, total)}
           </p>
         )}
-        {unreviewedOnly && list.length === 0 && <p className="small muted">{M.noneUnreviewed}</p>}
+        {unreviewedOnly && loaded && (
+          <p role="status" className="small muted">
+            {!visible.length ? M.noneUnreviewed : M.remaining(visible.length)}
+          </p>
+        )}
+        {checked && (
+          <strong className="small" role="status">
+            {changing ? M.changing : M.checked}
+          </strong>
+        )}
+        {following && (
+          <Button size="sm" onClick={() => onPick(following)}>
+            {M.nextUnreviewed}
+          </Button>
+        )}
+        <StripOrganize currentId={currentId} />
       </div>
       <VirtualStrip
-        list={list}
+        list={visible}
         currentId={currentId}
         onPick={onPick}
         flag={flag}
@@ -210,6 +271,8 @@ function VirtualStrip({
         <PhotoThumb
           photo={p}
           pressed={p.id === currentId}
+          pressedLabel={M.current}
+          current={p.id === currentId}
           onToggle={() => onPick(p.id)}
           flag={flag(p)}
           ariaLabel={ariaLabel(p)}
@@ -236,5 +299,55 @@ function VirtualStrip({
         {items}
       </div>
     </div>
+  );
+}
+
+/**
+ * 자료 정리: 조건이 걸려 있으면 그 사실과 지우기, 그리고 지금 사진의 태그·촬영 정보와 지정 단추.
+ * 편집기 목록(앞뒤 이동·번호로 가기)은 DataScreen이 조건에 맞는 사진만 넘겨 준다.
+ */
+function StripOrganize({ currentId }: { currentId: string }) {
+  const organize = useOrganizeContext();
+  const summary = usePhotoSummary(
+    organize?.projectId ?? '',
+    { ids: [currentId] },
+    Boolean(organize && currentId),
+  );
+  if (!organize) return null;
+  const s = summary.data;
+  const S = O.info.strip;
+  const lines = s
+    ? [
+        s.tags.length ? S.tags(s.tags.map((t) => t.value)) : null,
+        s.lots[0] ? S.lot(s.lots[0].value) : null,
+        s.cameras[0] ? S.camera(s.cameras[0].value) : null,
+        s.taken.first ? S.taken(formatTaken(s.taken.first) ?? '') : null,
+      ].filter((line): line is string => line !== null)
+    : [];
+  return (
+    <>
+      {organize.active && (
+        <p className="strip-organize" role="status">
+          {S.filtered(organize.matched)}{' '}
+          <LinkButton disabled={organize.editorHeld} onClick={organize.clear}>
+            {S.clear}
+          </LinkButton>
+        </p>
+      )}
+      {currentId && (
+        <div className="strip-info" aria-label={S.region} role="group">
+          {s && (lines.length ? lines.map((line) => <p key={line}>{line}</p>) : <p>{S.none}</p>)}
+          {organize.canEdit && (
+            <Button
+              size="sm"
+              disabled={organize.editorHeld || organize.work?.busy}
+              onClick={() => organize.editInfo({ selection: { ids: [currentId] }, kind: 'one' })}
+            >
+              {O.info.open}
+            </Button>
+          )}
+        </div>
+      )}
+    </>
   );
 }

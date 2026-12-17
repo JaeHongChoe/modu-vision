@@ -14,6 +14,8 @@ refused with its reason, never run on the CPU or on another worker.
 """
 from __future__ import annotations
 
+from backend.contracts.josa import particle
+
 import platform as _platform
 import time
 from dataclasses import dataclass
@@ -134,7 +136,7 @@ def decide(capabilities: WorkerCapabilities, task: str, stage: str, device: str)
         return SupportDecision('unsupported', f'{task} 모델군에는 {stage} 단계가 없습니다.')
     if state == 'not_installed':
         needs = ', '.join(capabilities.missing.get(task) or ['필요한 구성요소'])
-        return SupportDecision('not_installed', f'이 worker에 {needs}이(가) 설치되어 있지 않습니다.')
+        return SupportDecision('not_installed', f'이 worker에 {needs}{particle(needs, "이/가")} 설치되어 있지 않습니다.')
     if f'{task}:{stage}:{device}' in capabilities.verified:
         return SupportDecision('verified', '이 worker에서 사전 점검을 통과했습니다.')
     return SupportDecision('unverified', '실행 구성요소는 있지만 이 조합의 사전 점검을 아직 하지 않았습니다.')

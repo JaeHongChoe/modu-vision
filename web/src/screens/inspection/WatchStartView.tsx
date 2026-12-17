@@ -1,8 +1,13 @@
+import { storageWarning } from '../../api/errors';
+import { RejectSafetyNotice } from '../operation/RejectSafetyNotice';
+import { FolderSelect } from '../../components/FolderSelect';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { NoInspectionModel } from '../operation/BeforeDesignation';
 import {
+  useCanAdminister,
   ApiError,
-  isActiveRun,
+  isOpenRun,
   useInspectionFolders,
   useInspections,
   useStartWatch,
@@ -17,8 +22,16 @@ import { WarningBox } from '../../components/Warning';
 import { formatRunName } from '../../domain/format';
 import { inspection as I } from '../../messages';
 import { line as L } from '../../messages.line';
+import { operation as O } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
+import { useFolderChoice } from './useFolderChoice';
+import { StartingRegion } from './InspectionRegionNotice';
+import { GateStatus, ModelGateLine, useModelGate } from './ModelGateNote';
+import { ModelInputHold } from '../result/ModelInputHold';
+import { gateForbids } from '../../domain/nextStep';
+import { outputFolderLabel } from './folderNames';
 
+const DEFAULT_PATTERN = '*.tmp*';
 const MODES: ArrivalMode[] = ['settled', 'rename', 'marker'];
 
 const inRange = (v: string, lo: number, hi: number, integer: boolean) => {
@@ -30,26 +43,36 @@ const inRange = (v: string, lo: number, hi: number, integer: boolean) => {
 
 /** 실시간 검사 시작: 폴더, 들어오는 방식(쉬운 말), 대기·재시도, 결과 분류. 한 번에 시작 단추 하나. */
 export function WatchStartView({ project }: { project: Project }) {
+  const admin = useCanAdminister();
   const navigate = useNavigate();
   usePageTitle(L.watch.title, project.name);
   const folders = useInspectionFolders(project.id);
   const runs = useInspections(project.id);
-  const start = useStartWatch(project.id);
-  const [folder, setFolder] = useState('');
+  const model = useModelGate(project);
+  const start = useStartWatch(project.id, model.choice);
   const [mode, setMode] = useState<ArrivalMode>('settled');
   const [quiet, setQuiet] = useState('5');
   const [attempts, setAttempts] = useState('3');
-  const [pattern, setPattern] = useState('*.tmp*');
-  const [copyTo, setCopyTo] = useState('');
-  const back = () => navigate(`/p/${project.id}/result/inspect`);
-  const hasModel = project.status === 'trained';
+  const [pattern, setPattern] = useState(DEFAULT_PATTERN);
+  const back = () => navigate(`/p/${project.id}/operate/inspect`);
+  // 실시간 검사는 운영 모델로만 시작한다 (서버도 같은 이유로 거절한다).
+  const designated = Boolean(project.activeModelId);
+  const sorting = project.classificationMode === 'sorting';
+  const { hasModel, gate, criterion } = model;
+  const gatePending = model.pending || model.failed;
+  const forbidden = gateForbids(gate);
   const inputs = folders.data?.input ?? [];
   const outputs = folders.data?.output ?? [];
-  const chosen = folder && inputs.includes(folder) ? folder : (inputs[0] ?? '');
-  const sorted = copyTo && outputs.includes(copyTo) ? copyTo : '';
-  const watching = (runs.data ?? []).find((r) => r.watch && isActiveRun(r.state));
-  const valid =
-    inRange(quiet, 0.1, 3600, false) && inRange(attempts, 1, 100, true) && pattern.trim() !== '';
+  const { chosen, select: setFolder, missing: missingInput } = useFolderChoice(inputs);
+  const {
+    chosen: sorted,
+    select: setCopyTo,
+    missing: missingOutput,
+  } = useFolderChoice(outputs, false);
+  const watching =
+    !runs.isError && runs.data?.find((r) => r.watch?.folder === chosen && isOpenRun(r));
+  const validNumbers = inRange(quiet, 0.1, 3600, false) && inRange(attempts, 1, 100, true);
+  const validPattern = mode !== 'rename' || pattern.trim() !== '';
   const error = start.error instanceof ApiError ? start.error : null;
 
   const begin = () =>
@@ -59,10 +82,10 @@ export function WatchStartView({ project }: { project: Project }) {
         publication: mode,
         quietSeconds: Number(quiet),
         maxAttempts: Number(attempts),
-        temporaryPattern: pattern.trim(),
+        temporaryPattern: mode === 'rename' ? pattern.trim() : DEFAULT_PATTERN,
         copyTo: sorted || null,
       },
-      { onSuccess: (run) => navigate(`/p/${project.id}/result/inspect/${run.id}`) },
+      { onSuccess: (run) => navigate(`/p/${project.id}/operate/inspect/${run.id}`) },
     );
 
   return (
@@ -71,19 +94,47 @@ export function WatchStartView({ project }: { project: Project }) {
         <LinkButton onClick={back}>{L.watch.back}</LinkButton>
         <p className="eyebrow field-control">{L.watch.eyebrow(project.name)}</p>
         <PageHeading>{L.watch.title}</PageHeading>
-        <p className="lead">{L.watch.lead}</p>
+        {hasModel && !model.blocked && (
+          <p className="lead">{sorting ? O.sorting.live : L.watch.lead}</p>
+        )}
+        {hasModel && designated && model.name && !model.choice.trial && (
+          <div className="small">
+            <strong>{I.currentInspectionModel(model.name, false)}</strong>
+            <p>{L.watch.transition}</p>
+          </div>
+        )}
+        {hasModel && <StartingRegion project={project} />}
+        {project.activeModelId &&
+          !sorting &&
+          (project.task === 'goodbad' || project.task === 'kinds') && (
+            <RejectSafetyNotice projectId={project.id} modelId={project.activeModelId} compact />
+          )}
+        {hasModel && !gatePending && (
+          <ModelGateLine gate={gate} criterion={criterion} sorting={sorting} />
+        )}
       </div>
 
-      {!hasModel ? (
-        <div role="status">
-          <WarningBox tone="warn" title={I.noModelTitle} body={I.noModelBody}>
-            <Button size="sm" onClick={() => navigate(`/p/${project.id}/train`)}>
-              {I.toTrain}
-            </Button>
-          </WarningBox>
-        </div>
+      {model.blocked ? (
+        <ModelInputHold project={project} />
+      ) : !hasModel ? (
+        <NoInspectionModel project={project} />
       ) : (
         <div className="apply-steps">
+          {!designated && (
+            <div role="status">
+              <WarningBox tone="warn" title={O.watchBlocked.title} body={O.watchBlocked.body}>
+                <Button size="sm" onClick={() => navigate(`/p/${project.id}/result`)}>
+                  {L.watch.toResult}
+                </Button>
+              </WarningBox>
+            </div>
+          )}
+          {runs.isError && (
+            <ErrorBlock
+              message={storageWarning(runs.error) ?? I.runsFailed}
+              onRetry={() => void runs.refetch()}
+            />
+          )}
           {watching && (
             <div role="status">
               <WarningBox
@@ -93,7 +144,7 @@ export function WatchStartView({ project }: { project: Project }) {
               >
                 <Button
                   size="sm"
-                  onClick={() => navigate(`/p/${project.id}/result/inspect/${watching.id}`)}
+                  onClick={() => navigate(`/p/${project.id}/operate/inspect/${watching.id}`)}
                 >
                   {L.watch.open}
                 </Button>
@@ -101,131 +152,197 @@ export function WatchStartView({ project }: { project: Project }) {
             </div>
           )}
 
-          <Card pad className="stack">
-            <h2>
-              <span className="step-no">1</span> {L.watch.stepFolder}
-            </h2>
-            {folders.isLoading && <LoadingBlock />}
-            {folders.isError && (
-              <ErrorBlock message={I.loadFailed} onRetry={() => void folders.refetch()} />
-            )}
-            {folders.data && inputs.length === 0 && <p className="muted">{L.watch.folderNone}</p>}
-            {inputs.length > 0 && (
-              <div className="field">
-                <label htmlFor="watch-folder">{L.watch.folderLabel}</label>
-                <select
-                  id="watch-folder"
-                  className="select"
-                  value={chosen}
-                  onChange={(e) => setFolder(e.target.value)}
-                >
-                  {inputs.map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
-                <span className="hint">{L.watch.folderNote}</span>
-              </div>
-            )}
-          </Card>
-
-          <Card pad className="stack">
-            <h2>
-              <span className="step-no">2</span> {L.watch.stepArrival}
-            </h2>
-            <fieldset className="budget-choice">
-              <legend className="sr">{L.watch.arrivalLabel}</legend>
-              <div className="budget-rows">
-                {MODES.map((m) => (
-                  <label key={m} className={`budget-row${mode === m ? ' on' : ''}`}>
-                    <input
-                      type="radio"
-                      name="arrival"
-                      value={m}
-                      checked={mode === m}
-                      onChange={() => setMode(m)}
-                    />
-                    <span>
-                      <b>{L.watch.arrival[m].label}</b>
-                      <span className="small">{L.watch.arrival[m].body}</span>
-                      <span className="small muted">{L.watch.arrival[m].caution}</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          </Card>
-
-          <Card pad className="stack">
-            <h2>
-              <span className="step-no">3</span> {L.watch.stepOptions}
-            </h2>
-            <div className="grid-fields">
-              <div className="field">
-                <label htmlFor="watch-quiet">{L.watch.quiet}</label>
-                <input
-                  id="watch-quiet"
-                  className="input"
-                  inputMode="decimal"
-                  value={quiet}
-                  aria-invalid={!inRange(quiet, 0.1, 3600, false)}
-                  onChange={(e) => setQuiet(e.target.value)}
+          <fieldset
+            className="apply-steps inspection-source"
+            disabled={start.isPending}
+            aria-busy={start.isPending}
+            onChange={() => {
+              if (start.isError) start.reset();
+            }}
+          >
+            <Card pad className="stack">
+              <h2>
+                <span className="step-no">1</span> {L.watch.stepFolder}
+              </h2>
+              {folders.isLoading && <LoadingBlock />}
+              {folders.isError && (
+                <ErrorBlock
+                  message={storageWarning(folders.error) ?? I.loadFailed}
+                  onRetry={() => void folders.refetch()}
                 />
-                <span className="hint">{L.watch.quietHint} (0.1 ~ 3600)</span>
-              </div>
-              <div className="field">
-                <label htmlFor="watch-attempts">{L.watch.attempts}</label>
-                <input
-                  id="watch-attempts"
-                  className="input"
-                  inputMode="numeric"
-                  value={attempts}
-                  aria-invalid={!inRange(attempts, 1, 100, true)}
-                  onChange={(e) => setAttempts(e.target.value)}
-                />
-                <span className="hint">{L.watch.attemptsHint} (1 ~ 100)</span>
-              </div>
-              {mode === 'rename' && (
+              )}
+              {folders.data && inputs.length === 0 && (
+                <p className="muted">
+                  {admin ? L.watch.folderNoneAdmin : L.watch.folderNone}{' '}
+                  {admin && (
+                    <Link className="link" to="/admin/folders">
+                      {I.folderRegister}
+                    </Link>
+                  )}
+                </p>
+              )}
+              {folders.isSuccess && missingInput && (
+                <p role="alert" className="form-error">
+                  {I.folderRemoved(missingInput)}
+                </p>
+              )}
+              {inputs.length > 0 && (
                 <div className="field">
-                  <label htmlFor="watch-pattern">{L.watch.pattern}</label>
-                  <input
-                    id="watch-pattern"
-                    className="input mono"
-                    value={pattern}
-                    aria-invalid={pattern.trim() === ''}
-                    onChange={(e) => setPattern(e.target.value)}
-                  />
-                  <span className="hint">{L.watch.patternHint}</span>
+                  <label htmlFor="watch-folder">{L.watch.folderLabel}</label>
+                  <FolderSelect
+                    id="watch-folder"
+                    className="select"
+                    value={chosen}
+                    onChange={(e) => setFolder(e.target.value)}
+                  >
+                    {!chosen && (
+                      <option disabled value="">
+                        {I.folderAgain}
+                      </option>
+                    )}
+                    {inputs.map((c) => (
+                      <option key={c}>{c}</option>
+                    ))}
+                  </FolderSelect>
+                  <span className="hint">{L.watch.folderNote}</span>
                 </div>
               )}
-            </div>
-            {!valid && <p role="alert">{L.watch.invalidNumber}</p>}
-          </Card>
+            </Card>
 
-          <Card pad className="stack">
-            <h2>
-              <span className="step-no">4</span> {L.watch.stepSort}
-            </h2>
-            {folders.data && outputs.length === 0 ? (
-              <p className="muted">{L.watch.sortNoOutput}</p>
-            ) : (
-              <div className="field">
-                <label htmlFor="watch-sort">{L.watch.sortLabel}</label>
-                <select
-                  id="watch-sort"
-                  className="select"
-                  value={sorted}
-                  onChange={(e) => setCopyTo(e.target.value)}
-                >
-                  <option value="">{L.watch.sortNone}</option>
-                  {outputs.map((o) => (
-                    <option key={o}>{o}</option>
+            <Card pad className="stack">
+              <h2>
+                <span className="step-no">2</span> {L.watch.stepArrival}
+              </h2>
+              <fieldset className="budget-choice">
+                <legend className="sr">{L.watch.arrivalLabel}</legend>
+                <div className="budget-rows">
+                  {MODES.map((m) => (
+                    <label key={m} className={`budget-row${mode === m ? ' on' : ''}`}>
+                      <input
+                        type="radio"
+                        name="arrival"
+                        value={m}
+                        checked={mode === m}
+                        onChange={() => setMode(m)}
+                      />
+                      <span>
+                        <b>{L.watch.arrival[m].label}</b>
+                        <span className="small">{L.watch.arrival[m].body}</span>
+                        <span className="small muted">{L.watch.arrival[m].caution}</span>
+                      </span>
+                    </label>
                   ))}
-                </select>
-                <span className="hint">{L.watch.sortHint}</span>
-              </div>
-            )}
-          </Card>
+                </div>
+              </fieldset>
+            </Card>
 
+            <Card pad className="stack">
+              <h2>
+                <span className="step-no">3</span> {L.watch.stepOptions}
+              </h2>
+              <div className="grid-fields">
+                <div className="field">
+                  <label htmlFor="watch-quiet">{L.watch.quiet}</label>
+                  <input
+                    id="watch-quiet"
+                    className="input"
+                    inputMode="decimal"
+                    value={quiet}
+                    aria-invalid={!inRange(quiet, 0.1, 3600, false)}
+                    onChange={(e) => setQuiet(e.target.value)}
+                  />
+                  <span className="hint">{L.watch.quietHint} (0.1 ~ 3600)</span>
+                </div>
+                <div className="field">
+                  <label htmlFor="watch-attempts">{L.watch.attempts}</label>
+                  <input
+                    id="watch-attempts"
+                    className="input"
+                    inputMode="numeric"
+                    value={attempts}
+                    aria-invalid={!inRange(attempts, 1, 100, true)}
+                    onChange={(e) => setAttempts(e.target.value)}
+                  />
+                  <span className="hint">{L.watch.attemptsHint} (1 ~ 100)</span>
+                </div>
+                {mode === 'rename' && (
+                  <div className="field">
+                    <label htmlFor="watch-pattern">{L.watch.pattern}</label>
+                    <input
+                      id="watch-pattern"
+                      className="input mono"
+                      value={pattern}
+                      aria-invalid={!validPattern}
+                      onChange={(e) => setPattern(e.target.value)}
+                    />
+                    <span className="hint">{L.watch.patternHint}</span>
+                  </div>
+                )}
+              </div>
+              {!validNumbers && (
+                <p role="alert" className="form-error">
+                  {L.watch.invalidNumber}
+                </p>
+              )}
+              {!validPattern && (
+                <p role="alert" className="form-error">
+                  {L.watch.invalidPattern}
+                </p>
+              )}
+            </Card>
+
+            <Card pad className="stack">
+              <h2>
+                <span className="step-no">4</span> {L.watch.stepSort}
+              </h2>
+              {folders.isSuccess && missingOutput && (
+                <div className="row" role="alert">
+                  <span className="form-error">{I.outputRemoved(missingOutput)}</span>
+                  {!outputs.length && (
+                    <Button size="sm" onClick={() => setCopyTo('')}>
+                      {I.outputReset}
+                    </Button>
+                  )}
+                </div>
+              )}
+              {folders.data && outputs.length === 0 ? (
+                <p className="muted">
+                  {admin ? L.watch.sortNoOutputAdmin : L.watch.sortNoOutput}{' '}
+                  {admin && (
+                    <Link className="link" to="/admin/folders">
+                      {I.folderRegister}
+                    </Link>
+                  )}
+                </p>
+              ) : (
+                <div className="field">
+                  <label htmlFor="watch-sort">{L.watch.sortLabel}</label>
+                  <FolderSelect
+                    displayName={sorted ? outputFolderLabel(folders.data, sorted) : ''}
+                    id="watch-sort"
+                    className="select"
+                    value={missingOutput || sorted}
+                    onChange={(e) => setCopyTo(e.target.value)}
+                  >
+                    {missingOutput && (
+                      <option disabled value={missingOutput}>
+                        {I.outputAgain}
+                      </option>
+                    )}
+                    <option value="">{L.watch.sortNone}</option>
+                    {outputs.map((o) => (
+                      <option key={o} value={o}>
+                        {outputFolderLabel(folders.data, o)}
+                      </option>
+                    ))}
+                  </FolderSelect>
+                  <span className="hint">
+                    {sorting ? L.watch.categoryFolders : L.watch.sortHint}
+                  </span>
+                </div>
+              )}
+            </Card>
+          </fieldset>
           {start.isError && (
             <div role="alert">
               <WarningBox
@@ -236,16 +353,44 @@ export function WatchStartView({ project }: { project: Project }) {
                     ? I.folderNotFound
                     : (error?.message ?? L.watch.startFailed)
                 }
-              />
+              >
+                {error?.code === 'inspection_policy_changed' && model.name && (
+                  <p>{I.currentInspectionModel(model.name, model.choice.trial)}</p>
+                )}
+                {error?.code === 'not_found' && (
+                  <Button
+                    size="sm"
+                    onClick={() => void folders.refetch().then(() => start.reset())}
+                  >
+                    {I.reloadFolders}
+                  </Button>
+                )}
+              </WarningBox>
             </div>
           )}
 
           <div className="footbar">
-            <span className="why">{L.watch.failClosed}</span>
+            <GateStatus
+              state={model}
+              otherwise={sorting ? O.sorting.liveReview : L.watch.failClosed}
+            />
             <Button
               variant="primary"
               size="big"
-              disabled={!valid || chosen === '' || start.isPending}
+              disabled={
+                !designated ||
+                !validNumbers ||
+                !validPattern ||
+                !runs.isSuccess ||
+                Boolean(watching) ||
+                folders.isError ||
+                Boolean(missingOutput) ||
+                error?.code === 'not_found' ||
+                chosen === '' ||
+                start.isPending ||
+                forbidden ||
+                gatePending
+              }
               aria-busy={start.isPending}
               onClick={begin}
             >

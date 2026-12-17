@@ -1,4 +1,9 @@
-"""Private, revisioned working copies of the reading-region editor."""
+"""Private, revisioned working copies of the reading-region editor.
+
+Each person keeps one draft per project (reference photo, regions, rules, transcriptions) so a reload or another
+device shows the same work. On a team server the draft belongs to the signed-in account; a single-user server has
+one person, who keeps it under a fixed identity. Process-token callers on a team server have no draft.
+"""
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import sqlite3
@@ -16,6 +21,8 @@ from .ocr_family import ReadingRegion, Strict
 
 router = APIRouter(prefix="/projects/{project_id}/ocr/region-draft")
 TTL = 30 * 24 * 60 * 60
+# The one person of a single-user server (no accounts).
+SINGLE_USER = {"id": "single-user"}
 
 
 class DraftRegion(ReadingRegion):
@@ -52,6 +59,8 @@ class RegionDraftResponse(Strict):
 def draft_store(request):
     actor = getattr(request.state, "team_actor", None)
     project = routes._project(request)
+    if not actor and getattr(request.app.state, "team_accounts", None) is None:
+        actor = SINGLE_USER
     if not actor:
         raise ApiV2Error(403, "session_required", "초안을 사용하려면 사용자 계정으로 로그인하십시오.")
     if project["task"] != "text_reading":

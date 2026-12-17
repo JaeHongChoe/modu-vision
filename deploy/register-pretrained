@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+data=${MV_DATA:-"$HOME/.local/share/modu-team"}
+export PRETRAINED_WEIGHTS_CACHE_DIR=${PRETRAINED_WEIGHTS_CACHE_DIR:-"$data/state/getitune-weights"}
+exec .team-backend/bin/python -m backend.team_pretrained "$@"

@@ -161,6 +161,9 @@ def test_oriented_worker_journey(tmp_path, recipe, size, monkeypatch):
         model = base+"/models/"+job["modelId"]
         result = api.get(model+"/results").json()
         assert result["orientedMetrics"]["truthBoxes"] > 0
+        models = api.get(base + "/models").json()["items"]
+        trained = next(item for item in models if item["id"] == job["modelId"])
+        assert trained["warmStart"] is False
         # Use a low display threshold to exercise non-empty geometry after a single epoch.
         sample = files[13 if native else 0][1]
         output = api.post(model+"/predict",files={"file":sample}).json()
@@ -182,6 +185,7 @@ def test_oriented_worker_journey(tmp_path, recipe, size, monkeypatch):
             proposals = [box for photo in photos for box in
                          api.get(base+"/photos/"+photo+"/prelabel").json()["batch"]["proposals"]]
             assert proposals and all("rotated" in item for item in proposals)
+            api.put(model+"/active", json={"reason": "회전 박스 시험"}).raise_for_status()
             watched = api.post(model+"/inspections/watch", json={"folder": "camera", "quietSeconds": .1})
             watched.raise_for_status()
             run = base+"/inspections/"+watched.json()["id"]
@@ -194,7 +198,7 @@ def test_oriented_worker_journey(tmp_path, recipe, size, monkeypatch):
             while api.get(run).json()["state"] != "aborted":
                 assert time.monotonic() < deadline
                 time.sleep(.1)
-            key = api.post(base+"/inference-keys").json()["key"]
+            key = api.post(base+"/inference-keys", json={"name": "검사 라인"}).json()["key"]
             api.cookies.clear()
             decision = api.post(model+"/infer?timeoutSeconds=30", files={"file": sample},
                                 headers={"Authorization": "Bearer "+key})

@@ -68,6 +68,18 @@ def scratch_detection_settings(model, detection, recipe, advanced):
     return {SCRATCH_PATIENCE_KEY: max(int(recipe["epochs"]), 1)}
 
 
+SEGMENTATION_PRETRAINED_LR = 0.00006
+
+
+def segmentation_learning_rate(recipe):
+    """The publisher's SegNeXt rate for an approved pretrained backbone; 0.001 from scratch.
+
+    At 0.001 the pretrained MSCAN-T stopped predicting any foreground on VisA (validation Dice 0 at every size);
+    0.00006 was the chosen setting at 50, 100, 300 and 1,000 photos (docs/rebuild/detection-segmentation-quality.md).
+    """
+    return SEGMENTATION_PRETRAINED_LR if recipe.get("pretrained") else 0.001
+
+
 def fit(path, work):
     root = path.parent
     cancel = root / "local_cancel.json"
@@ -77,7 +89,7 @@ def fit(path, work):
     segmentation = recipe.get("task") == "segmentation"
     advanced = recipe.get("advanced", {})
     seed = advanced.get("seed", 472)
-    model = advanced.get("model") or ("segnext_t" if segmentation else "yolox_tiny" if detection else "efficientnet_b0")
+    model = advanced.get("model") or recipe.get("model") or ("segnext_t" if segmentation else "yolox_tiny" if detection else "efficientnet_b0")
     oriented = model == "oriented_yolox_tiny"
     if oriented:
         model = "yolox_tiny"
@@ -141,7 +153,7 @@ def fit(path, work):
     if detection or segmentation or "inputSize" in advanced:
         settings["data.input_size"] = [size, size]
     if segmentation:
-        settings.update({"model.init_args.optimizer.init_args.lr": 0.001,
+        settings.update({"model.init_args.optimizer.init_args.lr": segmentation_learning_rate(recipe),
                          "model.init_args.scheduler.init_args.num_warmup_steps": 1,
                          "data.train_subset.augmentations_cpu": []})
     if model == "yolox_tiny" and recipe.get("denseDefaults"):
@@ -149,6 +161,9 @@ def fit(path, work):
     if "learningRate" in advanced:
         settings["model.init_args.optimizer.init_args.lr"] = advanced["learningRate"]
     settings.update(scratch_detection_settings(model, detection, recipe, advanced))
+    if recipe.get("rarePhotoSampler"):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        settings["data.train_subset.sampler.class_path"] = "dense_sampling.RarePhotoSampler"
     if "augmentation" in advanced:
         transforms = []
         if advanced["augmentation"] != "none":
@@ -164,12 +179,12 @@ def fit(path, work):
     torch.set_num_threads(4)
     seed_everything(seed, workers=True)
     initial_digest = None
-    if model in ("yolox_tiny", "segnext_t") and recipe["pretrained"]:
+    if (model in ("yolox_tiny", "segnext_t") or model == "yolox_s" and recipe.get("pinWeights")) and recipe["pretrained"]:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from training_recipes import DENSE_WEIGHTS, verified_dense_weights
+        from training_recipes import PINNED_WEIGHTS, verified_dense_weights
         settings["model.init_args.pretrained_weights"] = str(
             verified_dense_weights(model, os.environ["PRETRAINED_WEIGHTS_CACHE_DIR"]))
-        initial_digest = DENSE_WEIGHTS[model][1]
+        initial_digest = PINNED_WEIGHTS[model][1]
     engine = create_engine(model=model, task="SEMANTIC_SEGMENTATION" if segmentation else "DETECTION" if detection else "MULTI_CLASS_CLS", data=work / "dataset",
                            work_dir=work / "training", device="gpu" if recipe["device"].startswith("cuda") else "cpu",
                            **{"model.init_args.pretrained": str(recipe["pretrained"]).lower(), **settings})
@@ -232,9 +247,14 @@ def fit(path, work):
 
     class Progress(Callback):
         best_errors = None
+        loss_sum = loss_batches = 0
+        validated = None
+
+        def on_train_epoch_start(self, trainer, pl_module):
+            self.loss_sum, self.loss_batches, self.validated = 0.0, 0, None
 
         def on_validation_epoch_start(self, trainer, pl_module):
-            self.misses = self.rejects = self.defects = 0
+            self.misses = self.rejects = self.defects = self.goods = 0
 
         def on_validation_batch_end(self, trainer, pl_module, outputs, batch, batch_idx, dataloader_idx=0):
             if not normal_ids or trainer.sanity_checking:
@@ -243,12 +263,20 @@ def fit(path, work):
                 good = int(truth) in normal_ids
                 passed = int(predicted) in normal_ids
                 self.defects += not good
+                self.goods += good
                 self.misses += not good and passed
                 self.rejects += good and not passed
 
         def on_validation_epoch_end(self, trainer, pl_module):
             if trainer.sanity_checking:
                 return
+            # The epoch's validation scores for the training curve (validation photos only, never test photos).
+            self.validated = {str(key): float(value) for key, value in trainer.callback_metrics.items()
+                              if str(key).startswith("val/") and torch.is_tensor(value) and value.numel() == 1
+                              and torch.isfinite(value)}
+            if normal_ids:
+                self.validated.update(missed=self.misses, rejected=self.rejects, defects=self.defects,
+                                      goods=self.goods)
             budget = recipe.get("trainingBudgetSeconds")
             if budget and time.monotonic() - self.fit_started >= budget:
                 trainer.should_stop = True
@@ -273,6 +301,23 @@ def fit(path, work):
                 observed["gpu_name"] = torch.cuda.get_device_name(device)
                 observed["visible_gpu_count"] = torch.cuda.device_count()
 
+        def on_train_epoch_end(self, trainer, pl_module):
+            # One record per finished epoch: the mean training loss and that epoch's validation scores (MODU_EPOCH).
+            if cancel.exists():
+                return
+            if self.validated is not None:
+                # The model logs its validation scores after the callbacks' validation-end hooks; by the end of the
+                # training epoch they are in callback_metrics. Only an epoch that validated gets scores (the engine
+                # validates every few epochs on small datasets).
+                self.validated.update({str(key): float(value) for key, value in trainer.callback_metrics.items()
+                                       if str(key).startswith("val/") and torch.is_tensor(value)
+                                       and value.numel() == 1 and torch.isfinite(value)})
+            print("MODU_EPOCH " + json.dumps(dict(
+                epoch=trainer.current_epoch + 1, epochs=trainer.max_epochs,
+                trainLoss=self.loss_sum / self.loss_batches if self.loss_batches else None,
+                lr=float(trainer.optimizers[0].param_groups[0]["lr"]) if trainer.optimizers else None,
+                metrics=self.validated or {})), flush=True)
+
         def on_train_end(self, trainer, pl_module):
             observed["epochsRun"] = trainer.current_epoch
             # The detection recipe divides the rate by 10 when validation mAP stalls.
@@ -285,13 +330,16 @@ def fit(path, work):
         def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
             loss = outputs["loss"] if isinstance(outputs, dict) else outputs
             print("MODU_STEP " + json.dumps([batch_idx, trainer.num_training_batches, float(loss), trainer.current_epoch]), flush=True)
+            if loss is not None and bool(torch.isfinite(torch.as_tensor(loss)).all()):
+                self.loss_sum += float(loss)
+                self.loss_batches += 1
             if cancel.exists():
                 trainer.should_stop = True
 
     if cancel.exists():
         return
     callbacks = list(engine.trainer_params.get("callbacks") or [])
-    patience = advanced.get("patience", 15 if segmentation and recipe.get("denseDefaults") else None)
+    patience = advanced.get("patience", 15 if segmentation and recipe.get("denseDefaults") else recipe.get("patience"))
     if patience is not None:
         for callback in callbacks:
             if hasattr(callback, "patience"):
@@ -342,7 +390,7 @@ def fit(path, work):
     if segmentation:
         metadata.update(task="segmentation",recipe=model,input_size=[size,size],tileSize=recipe["tileSize"],
                         shortEdgeP10At256=recipe["shortEdgeP10At256"],shortEdgeP10At512=recipe["shortEdgeP10At512"],
-                        classWeights=weights,learningRate=advanced.get("learningRate", 0.001),pretrained_source=SOURCES[model] if recipe["pretrained"] else None)
+                        classWeights=weights,learningRate=advanced.get("learningRate", segmentation_learning_rate(recipe)),pretrained_source=SOURCES[model] if recipe["pretrained"] else None)
     effective = dict(model=model, inputSize=size, tileSize=recipe.get("tileSize"), epochs=recipe["epochs"],
                      batchSize=batch, seed=seed, learningRate=settings.get("model.init_args.optimizer.init_args.lr",
                      {"yolox_s":0.001, "yolox_tiny":0.0002, "efficientnet_b3":0.01}.get(model, 0.0049)), classWeights=weights if segmentation else "recipe",
@@ -364,6 +412,8 @@ def fit(path, work):
         effective["inputSizePolicy"] = recipe["inputSizePolicy"]
     if recipe.get("autoTile"):
         metadata["autoTile"] = True
+    if recipe.get("automaticSetting"):
+        metadata["automaticSetting"] = dict(recipe["automaticSetting"], epochsRun=observed["epochsRun"])
     if "tileOverlap" in recipe:
         metadata.update(tileSize=recipe["tileSize"], tileOverlap=recipe["tileOverlap"])
         effective.update(tileOverlap=recipe["tileOverlap"], tileReason="small_defects" if recipe.get("autoTile") else "explicit")

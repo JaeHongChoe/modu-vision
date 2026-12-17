@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
-import type { GPUSettings } from './gpu';
+import type { GPUInventory, GPUSettings, QueueReservation } from './gpu';
 
 const gpuKey = ['gpus'] as const;
 
@@ -27,12 +27,35 @@ export function useServerQueue() {
   });
 }
 
+export function useReleaseReservation() {
+  const site = useSiteApi();
+  const cache = useQueryClient();
+  return useMutation({
+    retry: false,
+    mutationFn: ({ item, reason }: { item: QueueReservation; reason: string }) =>
+      site.releaseReservation(item, reason),
+    onSettled: async () => {
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ['serverQueue'] }),
+        cache.invalidateQueries({ queryKey: gpuKey }),
+      ]);
+    },
+  });
+}
+
 export function useSetGpuSettings() {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (settings: GPUSettings) => site.setGpuSettings(settings),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: gpuKey }),
+    mutationFn: ({ settings, previous }: { settings: GPUSettings; previous: GPUSettings }) =>
+      site.setGpuSettings(settings, previous),
+    onSuccess: async (settings) => {
+      await qc.cancelQueries({ queryKey: gpuKey });
+      qc.setQueryData<GPUInventory>(gpuKey, (old) =>
+        old ? { ...old, settings: { ...old.settings, ...settings } } : old,
+      );
+      await qc.invalidateQueries({ queryKey: gpuKey });
+    },
   });
 }
 
@@ -56,20 +79,28 @@ function useFolderMutation<T, R>(
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: T) => run(site, input),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: foldersKey });
-      void qc.invalidateQueries({ queryKey: ['inspectionFolders'] });
+    onSuccess: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: foldersKey }),
+        qc.invalidateQueries({ queryKey: ['inspectionFolders'] }),
+      ]);
     },
   });
 }
 
 export const useAddServerFolder = () =>
-  useFolderMutation((site, body: { name: string; input: string; output?: string | null }) =>
-    site.addServerFolder(body),
+  useFolderMutation(
+    (
+      site,
+      body: { name: string; input: string; output?: string | null; outputName?: string | null },
+    ) => site.addServerFolder(body),
   );
+type FolderTarget = { id: string; revision?: string | null };
 export const useRenameServerFolder = () =>
-  useFolderMutation((site, v: { id: string; name: string }) =>
-    site.renameServerFolder(v.id, v.name),
+  useFolderMutation((site, v: FolderTarget & { name: string; outputName?: string | null }) =>
+    site.renameServerFolder(v.id, v.name, v.outputName, v.revision),
   );
 export const useRemoveServerFolder = () =>
-  useFolderMutation((site, id: string) => site.removeServerFolder(id));
+  useFolderMutation((site, { id, revision }: FolderTarget) =>
+    site.removeServerFolder(id, revision),
+  );

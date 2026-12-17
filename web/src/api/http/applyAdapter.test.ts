@@ -46,7 +46,7 @@ const segCounts = {
   test: 0,
   ready: false,
   code: 'not_enough_masks',
-  reason: '사진 10장 이상을 확인하고 결함 영역을 표시하세요.',
+  reason: '사진 10장 이상을 확인하고 불량 영역을 표시하세요.',
   warnings: [{ cls: '균열', count: 1 }],
 };
 const segPhoto = (id: string) => ({
@@ -74,6 +74,18 @@ describe('영역 분할 어댑터', () => {
     expect(s.calls[0]?.body).toEqual({ name: 'x', task: 'segmentation' });
     expect(p.task).toBe('segmentation');
     expect((await api.listProjects()).map((x) => x.task)).toEqual(['segmentation']);
+  });
+
+  it('문자 읽기와 사진 복원 프로젝트도 목록(오늘의 이어하기)에 나온다', async () => {
+    const s = fakeServer(() => ({
+      items: [
+        trained('text_reading', { id: 'r1' }),
+        trained('image_enhancement', { id: 'e1' }),
+        trained('something_else', { id: 'x1' }),
+      ],
+    }));
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    expect((await api.listProjects()).map((x) => x.task)).toEqual(['reading', 'enhancement']);
   });
 
   it('사진과 마스크 정보를 데이터셋으로 읽고 준비 상태의 이유를 화면 문장으로 바꾼다', async () => {
@@ -149,6 +161,55 @@ describe('영역 분할 어댑터', () => {
     });
   });
 
+  it('보관한 마스크와 정답 박스를 읽을 때 편집 중인 자료로 대체하지 않습니다', async () => {
+    const base = '/api/v2/projects/p1/models/m1/evidence/photos/a';
+    for (const task of ['segmentation', 'detection']) {
+      const row = { photoId: 'a', name: 'part.png', width: 300, height: 400 };
+      const s = fakeServer((k) =>
+        k.endsWith('/results')
+          ? {
+              manifestDigest: 'saved',
+              modelId: 'm1',
+              stale: false,
+              perClass: {},
+              split: 'val',
+              usedForSelection: true,
+              totalPhotos: 1,
+              mistakes: [
+                {
+                  ...row,
+                  truthBoxes: [{ id: 'b', cls: '점', x: 75, y: 80, w: 30, h: 40 }],
+                  missed: [],
+                  false: [],
+                },
+              ],
+              photos: [{ ...row, maskClasses: ['점', '선'], truthMaskClasses: ['선'] }],
+            }
+          : trained(task),
+      );
+      const r = await createHttpApi({ fetch: s.fetchImpl }).getResults('p1');
+      if (task === 'segmentation')
+        expect(r.segmentation?.photos[0]).toMatchObject({
+          thumbnailUrl: base + '/thumbnail',
+          previewUrl: base + '/preview',
+          maskUrl: base + '/mask',
+          originalUrl: base + '/original',
+          truthMaskClasses: ['선'],
+        });
+      else {
+        const mistake = r.detection?.mistakes[0];
+        expect(mistake?.photo).toMatchObject({
+          url: base + '/thumbnail',
+          preview: base + '/preview',
+          original: { url: base + '/original' },
+        });
+        expect(mistake?.marks).toMatchObject([{ tone: 'accent', x: 25, y: 20, w: 10, h: 10 }]);
+      }
+      expect(s.calls.filter((c) => c.url.endsWith('/results'))).toHaveLength(1);
+      expect(s.calls.some((c) => c.url.includes('/photos'))).toBe(false);
+    }
+  });
+
   it('결과의 사진에는 사진 id로 섬네일·크게 보기·정답 마스크 주소를 만든다', async () => {
     const s = fakeServer((k) =>
       k.endsWith('/results')
@@ -218,6 +279,84 @@ describe('폴더 검사 어댑터', () => {
     expect(r).toMatchObject({ id: 'r1', processed: 2, total: 10 });
   });
 
+  it('화면의 결과와 다른 모델로 개별 판정과 축 정렬을 요청하지 않고 그래프도 같은 모델에서 가져온다', async () => {
+    const s = fakeServer((k) =>
+      k.endsWith('/evaluation-charts')
+        ? { modelId: 'm1' }
+        : trained('detection', { activeModelId: 'm2' }),
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    const input = {
+      file: new File(['bytes'], 'part.png'),
+      expected: { modelId: 'm1', trial: false },
+    };
+    await expect(api.judgePhoto('p1', input)).rejects.toMatchObject({
+      code: 'inspection_policy_changed',
+    });
+    await expect(api.alignedCrop('p1', input)).rejects.toMatchObject({
+      code: 'inspection_policy_changed',
+    });
+    await expect(api.evaluationCharts!('p1', 'm1')).resolves.toMatchObject({ modelId: 'm1' });
+    expect(s.calls.filter((c) => c.url.includes('/models/')).map((c) => c.url)).toEqual([
+      '/projects/p1/models/m1/evaluation-charts',
+    ]);
+  });
+
+  it('만들기 직전이나 생성 중 운영 모델이 바뀌면 다른 패키지를 제시하지 않는다', async () => {
+    let active = 'm2';
+    let builds = 0;
+    const s = fakeServer((k) => {
+      if (k.endsWith('/package')) {
+        builds++;
+        active = 'm2';
+        return new Response(new Blob(['bytes']));
+      }
+      return trained('classification', { activeModelId: active });
+    });
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    const build = () =>
+      api.buildModelPackage('p1', undefined, undefined, { modelId: 'm1', trial: false });
+    await expect(build()).rejects.toMatchObject({ code: 'inspection_policy_changed' });
+    expect(builds).toEqual(0);
+    active = 'm1';
+    await expect(build()).rejects.toMatchObject({ code: 'inspection_policy_changed' });
+    expect(builds).toEqual(1);
+    expect(s.calls.filter((c) => c.url.endsWith('/package')).map((c) => c.url)).toEqual([
+      '/projects/p1/models/m1/package',
+    ]);
+  });
+
+  it('같은 모델도 시험 검사에서 운영 모델로 바뀌면 다시 확인하고, 확인한 시점으로만 접수한다', async () => {
+    const submitted: (string | null)[] = [];
+    const s = fakeServer((key, init) => {
+      if (key.startsWith('POST')) {
+        submitted.push(new Headers(init.headers).get('If-Match'));
+        return { id: 'r1' };
+      }
+      if (key === 'GET /projects/p1/inspections/r1') return run;
+      return new Response(JSON.stringify(trained('classification', { activeModelId: 'm1' })), {
+        headers: { ETag: '"v2"' },
+      });
+    });
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    const source = { kind: 'folder' as const, folder: '검사' };
+    const expected = { modelId: 'm1', trial: false, revision: '"v2"' };
+    for (const changed of [{ trial: true }, { modelId: 'm2' }, { revision: '"v1"' }]) {
+      const old = { ...expected, ...changed };
+      await expect(api.startInspection('p1', source, old)).rejects.toMatchObject({
+        code: 'inspection_policy_changed',
+      });
+      await expect(api.site!.startWatch('p1', { folder: '검사' }, old)).rejects.toMatchObject({
+        code: 'inspection_policy_changed',
+      });
+    }
+    expect(submitted).toEqual([]);
+    await api.startInspection('p1', source, expected);
+    await api.startInspection('p1', { kind: 'upload', files: [] }, expected);
+    await api.site!.startWatch('p1', { folder: '검사' }, expected);
+    expect(submitted).toEqual(['"v2"', '"v2"', '"v2"']);
+  });
+
   it('학습한 모델이 없으면 시작하지 않는다', async () => {
     const s = fakeServer(() => trained('classification', { latestModelId: null, latestJob: null }));
     const api = createHttpApi({ fetch: s.fetchImpl });
@@ -232,6 +371,18 @@ describe('폴더 검사 어댑터', () => {
     await api.listInspectionRows('p1', 'r1', { verdict: 'REVIEW', after: 12, limit: 50 });
     expect(s.calls[0]?.url).toBe(
       '/projects/p1/inspections/r1/photos?verdict=REVIEW&after=12&limit=50',
+    );
+    await api.listInspectionRows('p1', 'r1', { verdict: 'NG', current: true, order: 'defect' });
+    expect(s.calls[1]?.url).toBe(
+      '/projects/p1/inspections/r1/photos?verdict=NG&current=true&order=defect&after=0&limit=100',
+    );
+    await api.listInspectionRows('p1', 'r1', { awaitingSecond: true, after: 34, limit: 10 });
+    expect(s.calls[2]?.url).toBe(
+      '/projects/p1/inspections/r1/photos?awaitingSecond=true&after=34&limit=10',
+    );
+    await api.listInspectionRows('p1', 'r1', { awaitingSecond: true, before: 85, limit: 10 });
+    expect(s.calls[3]?.url).toBe(
+      '/projects/p1/inspections/r1/photos?awaitingSecond=true&before=85&after=0&limit=10',
     );
   });
 
@@ -278,7 +429,10 @@ describe('폴더 검사 어댑터', () => {
     expect(api.inspectionImageUrl('p1', 'r1', 4, false)).toBe(
       '/api/v2/projects/p1/inspections/r1/photos/4/image',
     );
-    expect(api.inspectionCsvUrl('p1', 'r1')).toBe('/api/v2/projects/p1/inspections/r1/results.csv');
+    const zone = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    expect(api.inspectionCsvUrl('p1', 'r1')).toBe(
+      `/api/v2/projects/p1/inspections/r1/results.csv?timeZone=${zone}`,
+    );
   });
 });
 
@@ -395,6 +549,54 @@ describe('고급 학습 어댑터', () => {
       code: 'invalid_training_option',
       message: expect.stringContaining('GPU 메모리'),
     });
+  });
+
+  it('삭제를 막은 검사 번호는 같은 프로젝트에서 여는 데 쓰고 잘못된 경로는 버린다', async () => {
+    const id = 'a'.repeat(32);
+    const other = id.slice(0, -1) + 'b';
+    const s = fakeServer(() =>
+      Response.json(
+        {
+          code: 'model_inspection_reference',
+          details: { inspectionIds: [id, null, '../elsewhere', id, other, 'a'.repeat(33)] },
+        },
+        { status: 409 },
+      ),
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    await expect(api.site!.deleteModel('p1', 'job_a')).rejects.toMatchObject({
+      code: 'model_inspection_reference',
+      details: [id, other],
+      message: expect.stringContaining('보관'),
+    });
+    expect(s.calls.map((c) => c.url)).toEqual(['/projects/p1/models/job_a']);
+  });
+
+  it('파일 정리 재시도는 삭제 기록을 확인하고 원래 시각을 그대로 보낸다', async () => {
+    const at = '2026-01-01T00:00:00.105003+00:00';
+    const receipt = { id: 'job_a', deletedAt: at };
+    const s = fakeServer((key) =>
+      key.endsWith('/models')
+        ? { items: [], activeModelId: null, pendingCleanup: { job_a: at } }
+        : key.endsWith('/results')
+          ? { modelId: 'job_a', deletedAt: at, cleanupPending: true }
+          : receipt,
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    expect((await api.listModels('p1')).pendingCleanup).toEqual({ job_a: at });
+    expect(await api.getDeletedModelSummary!('p1', 'job_a')).toMatchObject({
+      deletedAt: at,
+      cleanupPending: true,
+    });
+    await api.site!.deleteModel('p1', 'job_a', at);
+    await api.site!.deleteInspection('p1', 'run_a', at);
+    expect(s.calls.slice(-2)).toEqual([
+      { method: 'DELETE', url: '/projects/p1/models/job_a?cleanupOf=' + encodeURIComponent(at) },
+      {
+        method: 'DELETE',
+        url: '/projects/p1/inspections/run_a?cleanupOf=' + encodeURIComponent(at),
+      },
+    ]);
   });
 
   it('카탈로그·모델 목록·사용할 모델 지정·비교는 서버 경로로 간다', async () => {

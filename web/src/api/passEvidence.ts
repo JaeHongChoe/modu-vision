@@ -1,3 +1,5 @@
+import type { PassCriterion, ReentryEvidence } from './generated';
+
 /**
  * 자동 합격의 근거. 서버의 validationPolicy(분류: 결과·프로젝트, 이상 영역: 결과 사실·프로젝트)를 화면 모양으로 옮긴다.
  * 서버 계약: docs/rebuild/quality-defaults.md "분류 결과와 화면 계약", backend/api/v2/classification_gate.py.
@@ -22,10 +24,16 @@ export type HoldReason =
   | 'independent_defect_missed'
   | 'no_independent_defect_check'
   | 'calibration_defect_missed'
+  | 'normal_label_changed'
   | 'no_training_pass_cutoff'
+  | 'redesignation_confirmation_required'
   | (string & {});
 
 export interface PassEvidence {
+  /** 허용 창을 열 때 확인한 정책·판정 이력·현장 근거의 버전입니다. */
+  releaseRevision?: string;
+  regionRevision?: number;
+  passCriterion?: Pick<PassCriterion, 'rule'> & Partial<PassCriterion>;
   /** 근거를 계산한 모델. 조기 허용은 이 모델(가장 최근 모델)에만 보낸다. */
   modelId: string | null;
   /** 자동 합격 판단에 쓴 합격 기준 (0~1). 조기 허용 요청에 그대로 보낸다. */
@@ -33,10 +41,14 @@ export interface PassEvidence {
   /** 보류 이유. null이면 자동 합격이 열려 있다. */
   reason: HoldReason | null;
   /** 담당자가 근거 부족을 알고 먼저 허용한 기록 (감사 기록). 기준·근거가 바뀌면 서버가 지운다. */
-  override: { actor: string; at: number } | null;
+  override: { actor: string; at: number; writtenReason?: string } | null;
+  /** 보류 사유를 확인할 수 없거나 전수 재검과 모순되어 허용으로 단정할 수 없는 정책 */
+  incompleteOpenPolicy?: true;
   /** 프로젝트의 목표 미검률 (0~1) */
   missRateTarget: number;
-  /** 학습과 독립인 검증 불량 묶음 수 (같은 부품의 사진은 한 묶음). 확인하지 못했으면 null */
+  /** 기본값과 서버에서 읽은 목표를 구별한다. */
+  missRateTargetKnown?: boolean;
+  /** 자동 합격의 근거로 센 불량 부품 수. 현장 근거를 쓰는 서버는 현장 부품만 센다. */
   defects: number | null;
   /** 그중 합격 기준을 넘어 합격으로 빠져나간 묶음 수 */
   misses: number | null;
@@ -51,16 +63,20 @@ export interface PassEvidence {
   /** 재검 목록(사람이 볼 사진)의 상위 구간에서 찾은 불량. 서버가 주지 않으면 빈 목록 */
   reviewRanking: CaptureRow[];
   /**
-   * 근거 중 학습 때 검증한 몫 (validationDefects·validationMisses). defects·misses는 검증 + 현장 확인을 합친 값이다.
+   * 근거 중 학습 때 검증한 몫 (validationDefects·validationMisses). defects·misses는 현장에서 확인한 불량만 센다.
    * 현장 근거 계약이 없는 이전 서버는 없음(undefined).
    */
-  validation?: { defects: number; misses: number } | null;
+  validation?: { defects: number; misses: number | null } | null;
   /** 현장에서 사람이 확인한 근거 (fieldEvidence). 이전 서버는 없음 */
   field?: FieldCounts | null;
+  /** 운영 모델 재지정 뒤 새로 접수한 독립 묶음의 확인 결과 */
+  reentry?: ReentryEvidence | null;
   /** 검증된 허용인가. 양품만으로 시작한 모델은 열려 있어도 false다. 이전 서버는 없음 */
   verified?: boolean | null;
   /** 다시 닫힌 이유 (confirmed_pass_miss, field_pass_miss, field_gate_closed). 닫히지 않았으면 null */
   closedAgainReason?: string | null;
+  /** 이 프로젝트에 등록된 모델·합격선 단위 수와 그중 현장 검증으로 열린 수 (registeredUnits·verifiedOpenedUnits). 이전 서버는 없음 */
+  units?: { registered: number; opened: number } | null;
 }
 
 /**
@@ -68,6 +84,16 @@ export interface PassEvidence {
  * 계약: docs/rebuild/api-v2.md "모델 결과의 operatingEvidence", docs/rebuild/field-evidence.md.
  */
 export interface FieldCounts {
+  /** 삭제한 검사의 미확인 기록으로 근거를 모두 대조할 수 없다. */
+  deletedReview?: boolean;
+  /** 마지막 판정에 필요한 동의가 없어 막은 불량으로 셀 수 없는 사진 수 */
+  secondChecksPending?: number;
+  waitingForReview?: {
+    runId: string | null;
+    rowId: string | null;
+    decisionId: string | null;
+    secondCheck?: boolean;
+  };
   /** 모델이 막은 불량 묶음 (도착 순서로 앞선 확인이 모두 끝난 것만) */
   caught: number;
   /** 모델이라면 합격시켰을 불량 묶음 */
@@ -84,6 +110,10 @@ export interface FieldCounts {
   auditMissed: number;
   auditGood: number;
   auditPending: number;
+  /** 표본 대기는 사진 수가 아닌 묶음 수다. 값이 손상되거나 없으면 비어 있다고 단정하지 않는다. */
+  auditPendingKnown?: boolean;
+  /** 프로젝트 상세의 대기 표본 중 가장 이른 기한(Unix 초). 추첨 뒤 설정을 바꿔도 유지된다. */
+  pendingDeadline?: number | null;
   auditUpper95: number | null;
   /** 연 뒤 표본 밖에서 사람이 확인한 수 (근거에 넣지 않는다) */
   unsampledConfirmations: number;
@@ -120,7 +150,28 @@ export function fieldCounts(v: unknown): FieldCounts | null {
   if (!v || typeof v !== 'object') return null;
   const f = v as Record<string, unknown>;
   if (num(f.caught) === null || num(f.missed) === null) return null;
+  const deadline = num(f.pendingDeadline);
+  const waiting = f.waitingForReview as Record<string, unknown> | null | undefined;
   return {
+    ...(f.deletedReview === true ? { deletedReview: true } : {}),
+    ...(waiting && typeof waiting === 'object'
+      ? {
+          waitingForReview: {
+            ...(waiting.secondCheck === true ? { secondCheck: true } : {}),
+            runId: typeof waiting.runId === 'string' ? waiting.runId : null,
+            rowId:
+              typeof waiting.rowId === 'string' || typeof waiting.rowId === 'number'
+                ? String(waiting.rowId)
+                : null,
+            decisionId: typeof waiting.decisionId === 'string' ? waiting.decisionId : null,
+          },
+        }
+      : {}),
+    ...(typeof f.secondChecksPending === 'number' &&
+    Number.isSafeInteger(f.secondChecksPending) &&
+    f.secondChecksPending > 0
+      ? { secondChecksPending: f.secondChecksPending }
+      : {}),
     caught: int(f.caught),
     missed: int(f.missed),
     confirmedGood: int(f.confirmedGood),
@@ -131,6 +182,11 @@ export function fieldCounts(v: unknown): FieldCounts | null {
     auditMissed: int(f.auditMissed),
     auditGood: int(f.auditGood),
     auditPending: int(f.auditPending),
+    auditPendingKnown: Number.isSafeInteger(f.auditPending) && int(f.auditPending) >= 0,
+    pendingDeadline:
+      deadline !== null && deadline > 0 && Number.isFinite(new Date(deadline * 1000).getTime())
+        ? deadline
+        : null,
     auditUpper95: num(f.auditUpper95),
     unsampledConfirmations: int(f.unsampledConfirmations),
     unsampledGood: int(f.unsampledGood),
@@ -140,17 +196,67 @@ export function fieldCounts(v: unknown): FieldCounts | null {
   };
 }
 
+/** 누적 현장 근거와 따로 센 재지정 이후의 묶음이다. 모르는 수를 0으로 보이지 않는다. */
+function readReentry(value: unknown): ReentryEvidence | null {
+  if (!value || typeof value !== 'object') return null;
+  const { since, caught, missed, confirmedGood, missRateUpper95, additionalZeroMissDefectsNeeded } =
+    value as Partial<ReentryEvidence>;
+  const count = (v: unknown): v is number =>
+    typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+  if (
+    typeof since !== 'number' ||
+    since < 0 ||
+    !Number.isFinite(new Date(since * 1000).getTime()) ||
+    !count(caught) ||
+    !count(missed) ||
+    !count(confirmedGood) ||
+    !count(additionalZeroMissDefectsNeeded) ||
+    (missRateUpper95 !== null &&
+      !(typeof missRateUpper95 === 'number' && missRateUpper95 >= 0 && missRateUpper95 <= 1))
+  )
+    return null;
+  return { since, caught, missed, confirmedGood, missRateUpper95, additionalZeroMissDefectsNeeded };
+}
+
 /** 현장 근거 계약의 몫: 서버가 그 필드를 보냈을 때만 값이 있다 (보내지 않은 필드는 결과에 넣지 않는다). */
 function fieldParts(p: Record<string, unknown>): Partial<PassEvidence> {
   const out: Partial<PassEvidence> = {};
+  if (typeof p.releaseRevision === 'string') out.releaseRevision = p.releaseRevision;
+  if (typeof p.regionRevision === 'number') out.regionRevision = p.regionRevision;
+  const criterion = p.passCriterion as Partial<PassCriterion> | null | undefined;
+  if (
+    criterion?.rule &&
+    ['held', 'stored_evaluation', 'legacy_allowance', 'manager_exception'].includes(criterion.rule)
+  )
+    out.passCriterion = {
+      rule: criterion.rule,
+      reason: criterion.reason,
+      ...(typeof criterion.approvalRevision === 'string'
+        ? { approvalRevision: criterion.approvalRevision }
+        : {}),
+      ...(criterion.ruleRevision == null ? {} : { ruleRevision: criterion.ruleRevision }),
+      ...(criterion.exceptionEnabled == null
+        ? {}
+        : { exceptionEnabled: criterion.exceptionEnabled }),
+      minimumDefects: criterion.minimumDefects,
+      exceptionReason: criterion.exceptionReason,
+      facts: criterion.facts,
+    };
   const config = (p.fieldConfig ?? null) as Record<string, unknown> | null;
   const vd = num(p.validationDefects) ?? num(config?.validationDefects);
   const vm = num(p.validationMisses) ?? num(config?.validationMisses);
-  if (vd !== null) out.validation = { defects: vd, misses: vm ?? 0 };
+  if (vd !== null && Number.isSafeInteger(vd) && vd >= 0)
+    out.validation = {
+      defects: vd,
+      misses: vm !== null && Number.isSafeInteger(vm) && vm >= 0 && vm <= vd ? vm : null,
+    };
   if ('fieldEvidence' in p) out.field = fieldCounts(p.fieldEvidence);
+  if ('reentryEvidence' in p) out.reentry = readReentry(p.reentryEvidence);
   if ('verified' in p) out.verified = typeof p.verified === 'boolean' ? p.verified : null;
   if ('closedAgainReason' in p)
     out.closedAgainReason = typeof p.closedAgainReason === 'string' ? p.closedAgainReason : null;
+  const registered = num(p.registeredUnits);
+  if (registered !== null) out.units = { registered, opened: num(p.verifiedOpenedUnits) ?? 0 };
   return out;
 }
 
@@ -165,18 +271,31 @@ export function passEvidenceFromPolicy(
   if (!policy || typeof policy !== 'object') return null;
   const onlyGood = policy.onlyGoodCalibration === true;
   if (!('missRateUpper95' in policy) && !onlyGood) return null;
+  const target = num(policy.missRateTarget);
+  const reason = typeof policy.reason === 'string' ? policy.reason : null;
+  const expectsReviewFlag = 'reviewAllNormal' in policy || 'fieldEvidence' in policy;
+  const incompleteOpenPolicy =
+    !reason && (policy.reason !== null || (expectsReviewFlag && policy.reviewAllNormal !== false));
   const rawOverride = policy.autoOkOverride as Record<string, unknown> | null | undefined;
   const override =
     rawOverride && rawOverride.enabled !== false && typeof rawOverride.actor === 'string'
-      ? { actor: rawOverride.actor, at: num(rawOverride.at) ?? 0 }
+      ? {
+          actor: rawOverride.actor,
+          at: num(rawOverride.at) ?? 0,
+          ...(typeof rawOverride.writtenReason === 'string'
+            ? { writtenReason: rawOverride.writtenReason }
+            : {}),
+        }
       : null;
   return {
     modelId: typeof policy.modelId === 'string' ? policy.modelId : modelId,
     // 분류는 effectiveThreshold, 이상 영역은 threshold(= 합격 기준)
     threshold: num(policy.effectiveThreshold) ?? num(policy.threshold),
-    reason: typeof policy.reason === 'string' ? policy.reason : null,
+    reason,
     override,
-    missRateTarget: num(policy.missRateTarget) ?? 0.05,
+    ...(incompleteOpenPolicy ? { incompleteOpenPolicy: true as const } : {}),
+    missRateTarget: target ?? 0.05,
+    missRateTargetKnown: target !== null,
     defects: num(policy.independentDefects),
     misses: num(policy.independentMisses),
     upper95: num(policy.missRateUpper95),
@@ -202,7 +321,11 @@ export function passEvidenceFromOperating(oe: unknown): PassEvidence | null {
       modelId: o.modelId,
       threshold: o.threshold,
       // 담당자 허용은 사유를 남긴 채 열린다 (사유 + 허용 기록 = 담당자 허용)
-      reason: o.reason ?? (o.status === 'open' ? null : 'miss_bound_exceeded'),
+      reason:
+        o.reason ??
+        (o.status === 'open' || o.status === 'unverified_pass' ? null : 'miss_bound_exceeded'),
+      // 운영 근거는 프로젝트의 전수 재검 필드 대신 status로 허용 여부를 보낸다.
+      reviewAllNormal: o.status !== 'open' && o.status !== 'unverified_pass',
       autoOkOverride: o.autoOkOverride,
       missRateTarget: o.missRateTarget,
       independentDefects: o.independentDefects,
@@ -218,11 +341,15 @@ export function passEvidenceFromOperating(oe: unknown): PassEvidence | null {
             'validationDefects',
             'validationMisses',
             'fieldEvidence',
+            'reentryEvidence',
             'verified',
             'closedAgainReason',
+            'passCriterion',
+            'registeredUnits',
+            'verifiedOpenedUnits',
           ] as const
         )
-          .filter((k) => k in o)
+          .filter((k) => k in o && (k !== 'reentryEvidence' || readReentry(o[k]) != null))
           .map((k) => [k, o[k]]),
       ),
     },

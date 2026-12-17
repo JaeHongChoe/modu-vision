@@ -81,11 +81,41 @@ def preserve(project, photo, *, source=None):
     return dest
 
 
+def seal_legacy_photo(project, photo):
+    source = store.photo_path(project, photo)
+    root = store.v2_dir(project)
+    if (not source.is_file() or not source.is_relative_to(root) or source.resolve() != source
+            or not source.resolve().is_relative_to(root)):
+        raise ApiV2Error(409, "photo_integrity", "학습에 사용한 원본 사진을 확인할 수 없습니다.")
+    sealed = dict(photo, sha256=store.sha256_file(source))
+    preserve(project, sealed, source=source)
+    return sealed
+
+
 def freeze(project, state, options, *, edit_baseline=None):
-    snapshot = {key: state[key] for key in ("photos", "labels", "normal_label", "normal_aliases",
+    snapshot = {key: state[key] for key in ("photos", "labels", "normal_label", "normal_aliases", "explicit_roles",
                 "review_threshold", "missRateTarget", "targetReviewShare", "customSplit", "enhancementRecipe", "fieldHoldout",
-                "directionEnabled", "variant", "autoOkOverride", "fieldFrozenAt") if key in state}
+                "directionEnabled", "variant", "autoOkOverride", "passRuleRevision", "fieldFrozenAt") if key in state}
+    from .inspection_region import APPLIED, applied, place_photo
+    if applied(state):
+        snapshot[APPLIED] = applied(state)
+    photos = snapshot["photos"]
+    from .legacy_inputs import training_guard
+    training_guard(sum(bool(photo.get("inputIssue")) for photo in photos.values()))
+    if any(not photo.get("sha256") for photo in photos.values()):
+        photos = {pid: photo if photo.get("sha256") else seal_legacy_photo(project, photo)
+                  for pid, photo in photos.items()}
+        snapshot["photos"] = photos
     manifest = dict(version=1, task=project["task"], state=snapshot, options=options)
+    from .field_evidence import excluded_inputs, prior_field_inputs
+    parent = ((options.get("config_overrides") or {}).get("advanced") or {}).get("warmStart")
+    if parent:
+        hashes, groups, known = excluded_inputs(project, parent)
+        manifest["inheritedInputs"] = dict(modelId=parent, known=known,
+                                           hashes=sorted(hashes), groups=sorted(groups))
+    reused = prior_field_inputs(project, photos.values())
+    if reused:
+        manifest["priorFieldEvidence"] = reused
     if edit_baseline is not None:
         manifest["editBaseline"] = {pid: digest_bytes(encoded(photo)) for pid, photo in edit_baseline.items()}
     data = encoded(manifest)
@@ -97,7 +127,7 @@ def freeze(project, state, options, *, edit_baseline=None):
     stage = Path(tempfile.mkdtemp(prefix=".stage-", dir=root.parent))
     try:
         folders = {}
-        for photo in state["photos"].values():
+        for photo in photos.values():
             original = preserve(project, photo)
             if project["task"] == "classification" and photo.get("label"):
                 folder = store.photo_folder(photo)
@@ -105,7 +135,7 @@ def freeze(project, state, options, *, edit_baseline=None):
                 if photo.get("storageFolder"):
                     folders[folder] = photo["label"]
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                os.link(original, dest)
+                place_photo(original, dest, snapshot.get(APPLIED))
         if folders:
             (stage / "photos" / ".class-names.json").write_bytes(encoded(folders))
         (stage / "manifest.json").write_bytes(data)
@@ -136,8 +166,39 @@ def read(project, digest):
 def model_state(project, model):
     job = store.job_entry(project, model)
     digest = job.get("manifestDigest")
-    inputs = read(project, digest)["state"] if digest and not job.get("deletedAt") else {"photos": {}}
-    return dict(inputs, jobs={model: job})
+    manifest = read(project, digest) if digest and not job.get("deletedAt") else {"state": {"photos": {}}}
+    inherited = manifest.get("inheritedInputs")
+    options = manifest.get("options") or {}
+    if inherited is None and ((options.get("config_overrides") or {}).get("advanced") or {}).get("warmStart"):
+        inherited = {"known": False}
+    return dict(manifest["state"], jobs={model: job}, priorFieldEvidence=manifest.get("priorFieldEvidence", []),
+                inheritedInputs=inherited)
+
+
+def evaluation_labels(project, digest, result):
+    """Bind the displayed truth to the same input record as the saved evaluation."""
+    if not digest:
+        return result
+    boxes = project["task"] == "detection"
+    key = "mistakes" if boxes else "photos"
+    rows = result.get(key)
+    if not rows:
+        return result
+    photos = read(project, digest)["state"]["photos"]
+    displayed = []
+    for row in rows:
+        source = photos.get(row["photoId"])
+        if boxes:
+            truth = None if source is None else [
+                {k: b[k] for k in ("id", "cls", "x", "y", "w", "h", "rotated") if k in b}
+                for b in source.get("boxes", [])
+            ]
+            displayed.append(dict(row, truthBoxes=truth))
+        else:
+            # The PNG indexes this photo's palette, which need not be the model's ordered classes.
+            palette = source.get("maskClasses", []) if source and source.get("maskPng") else None
+            displayed.append(dict(row, truthMaskClasses=palette))
+    return {**result, key: displayed, "manifestDigest": digest}
 
 
 def can_reevaluate(project, entry):
@@ -197,6 +258,13 @@ def collect(project, state, protected_source=None):
             path.unlink(missing_ok=True)
 
 
+def _training_input(photo):
+    # A later reader recognizing an unsupported format is not a file or label edit.
+    if "inputIssue" not in photo:
+        return photo
+    return {key: value for key, value in photo.items() if key != "inputIssue"}
+
+
 def changes(project, state, active):
     result = []
     for model, job in state["jobs"].items():
@@ -210,15 +278,29 @@ def changes(project, state, active):
             from .training_preparation import recorded
             manifest = {"state": recorded(project, ref)}
         current = state["photos"]
+        # Hash-only baselines cannot identify the changed field. Preserve the full
+        # edited list, even when only the training/evaluation assignment changed.
+        split_only = None
         if "editBaseline" in manifest:
             frozen = manifest["editBaseline"]
-            current = {pid: digest_bytes(encoded(photo)) for pid, photo in current.items()}
+            current = {pid: digest_bytes(encoded(_training_input(photo))) for pid, photo in current.items()}
+            edited = sorted(pid for pid in current.keys() & frozen.keys() if current[pid] != frozen[pid])
         else:
             frozen = manifest["state"]["photos"]
+            edited = []
+            split_only = 0
+            for pid in current.keys() & frozen.keys():
+                before = _training_input(frozen[pid])
+                after = _training_input(current[pid])
+                if after == before:
+                    continue
+                edited.append(pid)
+                if {**after, "split": None} == {**before, "split": None}:
+                    split_only += 1
+            edited.sort()
         added = sorted(current.keys() - frozen.keys())
         removed = sorted(frozen.keys() - current.keys())
-        edited = sorted(pid for pid in current.keys() & frozen.keys() if current[pid] != frozen[pid])
         result.append(dict(modelId=model, manifestDigest=ref, running=running,
                            active=model == active, added=added, removed=removed, edited=edited,
-                           count=len(added) + len(removed) + len(edited)))
+                           splitOnlyCount=split_only, count=len(added) + len(removed) + len(edited)))
     return result

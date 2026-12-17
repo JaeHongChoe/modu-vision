@@ -1,9 +1,13 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
-import { keys } from './hooks';
+import { inspectionStartError, keys } from './hooks';
+import type { InspectionChoice } from './inspection';
 import { useSiteApi } from './siteHooks';
 import type {
   DecisionExportFormat,
+  DecisionExportQuery,
+  KeySettings,
+  KeySummary,
   DecisionQuery,
   RegionChoice,
   WatchAction,
@@ -28,11 +32,12 @@ export function useReviewRegion(projectId: string, runId: string) {
   });
 }
 
-export function useStartWatch(projectId: string) {
+export function useStartWatch(projectId: string, expected: InspectionChoice) {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (options: WatchRequest) => site.startWatch(projectId, options),
+    mutationFn: (options: WatchRequest) => site.startWatch(projectId, options, expected),
+    onError: (error) => inspectionStartError(qc, projectId, error),
     onSuccess: (run) => {
       qc.setQueryData(keys.inspection(projectId, run.id), run);
       void qc.invalidateQueries({ queryKey: keys.inspections(projectId) });
@@ -66,8 +71,32 @@ export function useCreateInferenceKey(projectId: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => site.createInferenceKey(projectId),
-    onSettled: () => void qc.invalidateQueries({ queryKey: ['inferenceKeys', projectId] }),
+    // 발급 창을 닫거나 프로젝트를 떠난 뒤 키 원문을 변이 캐시에 남겨 두지 않는다.
+    gcTime: 0,
+    mutationFn: (settings: KeySettings) => site.createInferenceKey(projectId, settings),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['inferenceKeys', projectId] });
+      void qc.invalidateQueries({ queryKey: ['operations-status', projectId] });
+    },
+  });
+}
+
+export function useConfigureInferenceKey(projectId: string) {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      settings,
+      revision,
+    }: Pick<KeySummary, 'id' | 'revision'> & { settings: KeySettings }) =>
+      site.configureInferenceKey(projectId, id, settings, revision),
+    onSettled: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['inferenceKeys', projectId] }),
+        qc.invalidateQueries({ queryKey: ['operations-status', projectId] }),
+      ]);
+    },
   });
 }
 
@@ -75,8 +104,18 @@ export function useRevokeInferenceKey(projectId: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (keyId: string) => site.revokeInferenceKey(projectId, keyId),
-    onSettled: () => void qc.invalidateQueries({ queryKey: ['inferenceKeys', projectId] }),
+    mutationFn: ({ id, revision }: Pick<KeySummary, 'id' | 'revision' | 'name'>) =>
+      site.revokeInferenceKey(projectId, id, revision),
+    onSuccess: (_, { id }) => {
+      // 회수가 확정되면 새 목록을 기다리는 동안에도 종전의 사용 가능 상태를 표시하지 않는다.
+      qc.setQueryData<KeySummary[]>(['inferenceKeys', projectId], (list) =>
+        list?.map((key) => (key.id === id ? { ...key, revoked: true } : key)),
+      );
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['inferenceKeys', projectId] });
+      void qc.invalidateQueries({ queryKey: ['operations-status', projectId] });
+    },
   });
 }
 
@@ -94,7 +133,7 @@ export function useDecisions(projectId: string | undefined, query: DecisionQuery
 export function useExportDecisions(projectId: string) {
   const site = useSiteApi();
   return useMutation({
-    mutationFn: (v: { query: DecisionQuery; format: DecisionExportFormat }) =>
+    mutationFn: (v: { query: DecisionExportQuery; format: DecisionExportFormat }) =>
       site.exportDecisions(projectId, v.query, v.format),
   });
 }
@@ -103,12 +142,20 @@ export function useSetWebhook(projectId: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (url: string | null) => site.setWebhook(projectId, url),
-    onSettled: () => void qc.invalidateQueries({ queryKey: ['webhook', projectId] }),
+    mutationFn: ({
+      url,
+      revision,
+      queueRevision,
+    }: {
+      url: string | null;
+      revision?: string;
+      queueRevision?: string;
+    }) => site.setWebhook(projectId, url, revision, queueRevision),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['webhook', projectId] }),
   });
 }
 
-/** 통보 설정과 전달 상태. 전달 시도가 쌓이므로 5초마다 다시 읽는다. */
+/** 통보 설정과 전송 상태. 전송 시도가 쌓이므로 5초마다 다시 읽는다. */
 export function useWebhook(projectId: string | undefined) {
   const site = useApi().site;
   return useQuery({
@@ -123,7 +170,7 @@ export function useTestWebhook(projectId: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => site.testWebhook(projectId),
+    mutationFn: (revision: string | undefined) => site.testWebhook(projectId, revision),
     // 전달은 별도 작업자가 하므로 곧 상태를 다시 읽는다.
     onSuccess: () => {
       for (const ms of [500, 2500])

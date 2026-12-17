@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { denseReading } from './denseReading';
+import {
+  denseReading,
+  pretrainingBlocks,
+  recordedPretraining,
+  registrationHelps,
+} from './denseReading';
+import { inspectionBlock, pretrainedForbids, serverTrialOnly } from './nextStep';
 import { weak as W } from '../messages.weak';
 
 const recall = (photo: [number, number] | null, object: [number, number]) => ({
@@ -8,6 +14,21 @@ const recall = (photo: [number, number] | null, object: [number, number]) => ({
 });
 
 describe('검출·영역 분할의 10초 읽기 (서버 계약)', () => {
+  it('사전 학습 파일을 쓴 사실과 운영에 필요한 승인 기록을 구별한다', () => {
+    const weights = { model: 'patch_resnet18', pretrainedWeights: { used: true, reason: null } };
+    expect(pretrainingBlocks(weights)).toBe(false);
+    expect(recordedPretraining(weights)).toBe('used');
+    const blocked = { ...weights, pretrainedRequired: true };
+    expect(pretrainingBlocks(blocked)).toBe(true);
+    expect(recordedPretraining(blocked)).toBe('approval_missing');
+    expect(registrationHelps(recordedPretraining(blocked))).toBe(false);
+    expect(denseReading(blocked)?.next).toBe('pretrainedApproval');
+    expect(pretrainedForbids(denseReading(blocked))).toBe(true);
+    expect(
+      recordedPretraining({ ...blocked, pretrainedWeights: { used: false, reason: 'disabled' } }),
+    ).toBe('disabled');
+  });
+
   it('데모처럼 사진 단위도 낮고 결함 대부분을 놓치고 없는 표시가 많다', () => {
     const d = denseReading({
       validationRecall: recall([3, 19], [4, 62]),
@@ -24,6 +45,55 @@ describe('검출·영역 분할의 10초 읽기 (서버 계약)', () => {
     expect(d?.next).toBe('recall');
     expect(d?.weak).toBe(true);
   });
+  it('회전 박스 전용 실험 모델은 위치 적중률과 관계없이 운영할 수 없으며 사전 학습을 켜라고 하지 않는다', () => {
+    const config = {
+      model: 'oriented_yolox_tiny',
+      pretrainedWeights: { used: false, reason: 'disabled' },
+    };
+    expect(recordedPretraining(config)).toBe('unsupported');
+    expect(recordedPretraining({ ...config, model: 'yolox_tiny' })).toBe('disabled');
+    expect(
+      recordedPretraining({ model: 'rfdetr_nano_obb', pretrainedWeights: { used: true } }),
+    ).toBe('used');
+    for (const hit of [0, 15, 18]) {
+      const d = denseReading({
+        ...config,
+        validationRecall: recall([hit, 18], [hit, 18]),
+        perClass: { 흠집: { found: hit, missed: 18 - hit, false: 48 } },
+      });
+      expect(d?.pretrained).toBe('unsupported');
+      expect(d?.next).toBe(hit === 0 ? 'recall' : 'falseMarks');
+      expect(pretrainedForbids(d)).toBe(true);
+      expect(serverTrialOnly(d)).toBe(hit !== 0);
+      expect(inspectionBlock(d)).toBe(hit === 0 ? 'recall' : null);
+    }
+  });
+
+  it('사전 학습 없이 학습했다는 기록은 다음 할 일과 별도로 지정 제한에 반영한다', () => {
+    for (const reason of ['disabled', 'hash_mismatch', 'server_disabled', 'file_missing', null]) {
+      const d = denseReading({
+        pretrainedWeights: { used: false, reason },
+        validationRecall: recall([18, 18], [18, 18]),
+      });
+      expect(pretrainedForbids(d)).toBe(true);
+      expect(serverTrialOnly(d)).toBe(reason !== 'file_missing');
+      const truncated = denseReading({
+        pretrainedWeights: { used: false, reason },
+        incomplete: true,
+      });
+      expect(pretrainedForbids(truncated)).toBe(true);
+      expect(serverTrialOnly(truncated)).toBe(false);
+    }
+    expect(
+      pretrainedForbids(
+        denseReading({
+          pretrainedWeights: { used: true },
+          validationRecall: recall([2, 2], [2, 2]),
+        }),
+      ),
+    ).toBe(false);
+  });
+
   it('사전 학습 파일이 없어 처음부터 학습: 다음 할 일은 관리자에게 파일 설치', () => {
     const d = denseReading({
       validationRecall: recall([0, 19], [0, 62]),
@@ -43,10 +113,26 @@ describe('검출·영역 분할의 10초 읽기 (서버 계약)', () => {
       },
     });
     expect(d?.recall).toBeNull();
-    expect(d?.reliable.map((i) => i.kind)).toEqual(['photo', 'falseMarks']);
-    expect(d?.unreliable.map((i) => i.kind)).toEqual(['object']);
+    expect(d?.reliable.map((i) => i.kind)).toEqual(['photo']);
+    expect(d?.unreliable.map((i) => i.kind)).toEqual(['object', 'falseMarks']);
+    expect(d?.unreliable[1]).toEqual({ kind: 'falseMarks', count: 15, noisy: false });
     expect(d?.next).toBe('checkLocations');
     expect(d?.weak).toBe(false);
+  });
+  it('위치를 모두 찾았어도 중복 등 추가 표시와 양품 부재를 확인합니다', () => {
+    const d = denseReading({
+      validationRecall: recall([7, 7], [7, 7]),
+      validationGood: 0,
+      perClass: { a: { found: 7, missed: 0, false: 1 } },
+    });
+    expect(d?.reliable.map((i) => i.kind)).toEqual(['photo', 'object']);
+    expect(d?.unreliable).toEqual([
+      { kind: 'falseMarks', count: 1, noisy: false },
+      { kind: 'noGood' },
+    ]);
+    expect(W.readingGuide).toContain('70%');
+    expect(W.readingGuide).toContain('80%');
+    expect(W.readingGuide).toContain('자동 합격 기준과 별개');
   });
   it('사유마다 다른 문장: 파일 없음, 해시 불일치, 끔', () => {
     const facts = (['file_missing', 'hash_mismatch', 'disabled'] as const).map((reason) => {
@@ -84,4 +170,13 @@ describe('검출·영역 분할의 10초 읽기 (서버 계약)', () => {
     expect(denseReading({ ...base, insufficientLocalization: false })?.recall).toBeNull();
     expect(denseReading({ ...base, insufficientLocalization: true })?.recall).toBe('low');
   });
+});
+
+it('위치 적중 목표의 경계에서 사진 단위 판정을 구분한다', () => {
+  expect(denseReading({ validationRecall: recall([7, 10], [7, 10]) })?.reliable[0]?.kind).toBe(
+    'photo',
+  );
+  expect(denseReading({ validationRecall: recall([6, 10], [7, 10]) })?.unreliable[0]?.kind).toBe(
+    'photo',
+  );
 });

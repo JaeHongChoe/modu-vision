@@ -1,0 +1,132 @@
+"""Seed saved models with validation scores for the threshold preview, without training.
+
+The classification project imports real photos, so thumbnails and the lightbox load from the server.
+The detection model has no detector file to run: changing its threshold re-runs the detector, so it is only previewed.
+The model id matches evaluation_fixture.MODEL, whose readiness substitution the browser backend installs.
+"""
+import json
+from pathlib import Path
+import sys
+import time
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from backend.api.routes_project import _load_project_unfenced
+from backend.api.v2 import model_manifests, store
+from backend.main import create_app
+
+from .evaluation_fixture import MODEL
+
+# Per label, in import order: (prediction, confidence). Two defects pass at 0.6; one good photo is rejected.
+SCORES = {
+    "OK": [("OK", .97), ("OK", .93), ("OK", .90), ("OK", .88), ("OK", .85), ("OK", .80), ("OK", .72), ("NG", .70)],
+    "NG": [("NG", .99), ("NG", .95), ("NG", .90), ("NG", .85), ("NG", .80), ("NG", .66), ("OK", .74), ("OK", .62)],
+}
+# Detection: (defective, highest box confidence or None, highest box beyond the box limit or None).
+DETECTION = [(True, .82, None), (True, .64, None), (True, .41, None), (True, .35, None), (False, None, None),
+             (False, .22, None), (False, .48, None), (False, None, None), (False, .12, None), (True, .91, None)]
+
+
+def project_of(project_dir, project_id):
+    folder, = Path(project_dir).glob(f"*-{project_id}")
+    return _load_project_unfenced(folder)
+
+
+def classification(api, project_dir):
+    from backend.tests.test_api_v2 import folder_drop
+
+    response = api.post("/api/v2/projects", json={"name": f"판정 기준 분류 {uuid4().hex[:8]}",
+                                                 "task": "classification", "variant": "goodbad"})
+    response.raise_for_status()
+    project_id = response.json()["id"]
+    files, data = folder_drop(labels=("OK", "NG"), per_label=8, root="data")
+    response = api.post(f"/api/v2/projects/{project_id}/imports", files=files, data=data)
+    response.raise_for_status()
+    job = response.json()["id"]
+    for _ in range(600):
+        if api.get(f"/api/v2/projects/{project_id}/jobs/{job}").json()["state"] in ("done", "failed", "stopped"):
+            break
+        time.sleep(.2)
+    project = project_of(project_dir, project_id)
+    state = store.read_state(project)
+    source = store.photos_dir(project).resolve()
+    by_label = {label: sorted((dict(p, id=pid) for pid, p in state["photos"].items() if p["label"] == label),
+                              key=lambda p: p["file"]) for label in SCORES}
+    assert all(len(by_label[label]) == 8 for label in SCORES), "import did not finish"
+    rows, val, mapping, predictions = [], [], {}, []
+    for label, scores in SCORES.items():
+        for photo, (prediction, confidence) in zip(by_label[label], scores):
+            path = store.photo_path(project, photo).resolve()
+            mapping[path.relative_to(source).as_posix()] = photo["id"]
+            val.append([str(path), label, "val"])
+            rows.append([label, prediction, confidence])
+            predictions.append(dict(photoId=photo["id"], name=photo["file"], truth=label,
+                                    prediction=prediction, confidence=confidence))
+    labels = ["NG", "OK"]
+    cells = [[sum(1 for r in rows if r[0] == t and r[1] == p) for p in labels] for t in labels]
+    root = Path(project["models_dir"]) / MODEL
+    root.mkdir(parents=True)
+    (root / "classifier.onnx").touch()
+    (root / "model_meta.json").write_text(json.dumps({"classes": labels}))
+    (root / "validation_scores.json").write_text(json.dumps(rows))
+    (root / "getitune-input.json").write_text(json.dumps({"rows": val}))
+    correct = sum(cells[i][i] for i in range(len(labels)))
+    result = dict(modelId=MODEL, split="val", total=len(rows), correct=correct, mistakes=[], usedForSelection=True,
+                  confusion=dict(labels=labels, cells=cells))
+    with store.transaction(project) as current:
+        current["normal_label"] = "OK"
+        # The forecast replays the current inspection policy on these exact validation photos.
+        # Keep the evaluation inputs and normal role, as a current training job does.
+        frozen = dict(current, photos={pid: dict(photo, split="val") for pid, photo in current["photos"].items()})
+        store.add_job(current, MODEL, "training", last_state="done", frozenSource=str(source), photos=mapping,
+                      manifestDigest=model_manifests.freeze(project, frozen, {}),
+                      frozenResults=result,
+                      evaluation=dict(split="val", predictionRows=predictions, confusion=dict(labels=labels, cells=cells)))
+    return project_id
+
+
+def detection(api, project_dir, limited=False):
+    scores = list(DETECTION)
+    if limited:
+        scores[0] = (True, .82, .70)
+    response = api.post("/api/v2/projects", json={"name": f"판정 기준 검출 {uuid4().hex[:8]}", "task": "detection"})
+    response.raise_for_status()
+    project_id = response.json()["id"]
+    project = project_of(project_dir, project_id)
+    root = Path(project["models_dir"]) / MODEL
+    root.mkdir(parents=True)
+    (root / "detector.onnx").touch()
+    (root / "model_meta.json").write_text(json.dumps({"classes": ["scratch"], "confidence": .5}))
+    box = [1, 1, 5, 5, 0]
+    rows = [[f"plate-{i}.png", [box] if defective else [], "val", "", f"plate-{i}.png"]
+            for i, (defective, _, _) in enumerate(DETECTION)]
+    (root / "getitune-input.json").write_text(json.dumps({"rows": rows}))
+    defects = sum(1 for d, _, _ in DETECTION if d)
+    found = sum(1 for d, s, _ in DETECTION if d and s is not None and s >= .5)
+    per_class = {"scratch": dict(found=found, missed=defects - found, false=0)}
+    (root / "detection_evaluation.json").write_text(json.dumps(dict(
+        split="val", usedForSelection=True, perClass=per_class, mistakes=[], boxLimit=1 if limited else 100,
+        truncatedPhotos=int(limited), countsComplete=not limited,
+        defectivePhotos=defects, validationScores=[list(r) for r in scores],
+        photosWithMatchedDefect=found, totalPhotos=len(DETECTION), inclusiveCutoff=True, confidenceThreshold=.5,
+        defaultThreshold=.5, iouThreshold=.5, evaluatedAt="2026-12-12T00:00:00+00:00")))
+    result = dict(modelId=MODEL, split="val", total=len(DETECTION), correct=len(DETECTION), mistakes=[],
+                  usedForSelection=True, totalPhotos=len(DETECTION), defectivePhotos=defects,
+                  photosWithMatchedDefect=found, perClass=per_class)
+    with store.transaction(project) as current:
+        store.add_job(current, MODEL, "training", last_state="done", frozenResults=result)
+    return project_id
+
+
+def seed(project_dir, *, limited=False):
+    app = create_app(project_dir=project_dir)
+    api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
+    try:
+        return dict(classification=classification(api, project_dir), detection=detection(api, project_dir, limited))
+    finally:
+        api.close()
+
+
+if __name__ == "__main__":
+    print(json.dumps(seed(sys.argv[1], limited='--limit' in sys.argv[2:])))

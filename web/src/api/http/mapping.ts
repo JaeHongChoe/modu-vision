@@ -2,8 +2,12 @@
  * 서버(/api/v2) 값 → 화면 계약(types.ts) 값. 순수 함수만 둔다 (시험 대상).
  * 서버에 없는 사실은 만들지 않는다: 문장은 서버가 준 숫자와 이름으로만 짓는다.
  */
-import { server as M } from '../../messages';
+import type { CorrectionTarget } from '../generated';
+import { result, server as M } from '../../messages';
+import { trainingState as S } from '../../messages.trainingState';
 import { passEvidenceFromOperating, passEvidenceFromPolicy } from '../passEvidence';
+import { confidencePercent } from '../../domain/num';
+import { modelInputBlocked, setupTask } from '../../domain/tasks';
 import { UNLABELED } from '../../domain/dataset';
 import type {
   ClassificationDataset,
@@ -59,7 +63,7 @@ export function projectStatus(p: ServerProject): ProjectStatus {
   const state = p.latestJob?.state ?? null;
   if (isActive(state)) return 'training';
   if (state === 'stopped') return 'cancelled';
-  if (p.latestModelId || state === 'done') return 'trained';
+  if (p.latestModelId || p.activeModelId) return 'trained';
   return 'draft';
 }
 
@@ -92,18 +96,31 @@ export function projectFromServer(
 ): Project {
   const p = withoutRestorationJob(source, task);
   const reached = new Set<Step>([...reachedSteps(p.resume), ...marked]);
+  // 다시 학습해야 해도 완료한 학습이 있으면 평가·검사 기록을 열 수 있다.
+  if ((p.modelCount ?? 0) > 0 || p.lastTraining?.deletedModelId) reached.add('result');
   const out: Project = {
+    ...(p.unlinkedInspections ? { unlinkedInspections: p.unlinkedInspections } : {}),
     ...(p.access ? { access: p.access } : {}),
     id: p.id,
     name: p.name,
     task,
     status: projectStatus(p),
+    photoCount: p.photoCount,
     normalLabel: p.normalLabel ?? null,
+    ...(typeof p.normalLabelCleared === 'boolean'
+      ? { normalLabelCleared: p.normalLabelCleared }
+      : {}),
+    ...(p.normalLabelRequired ? { normalLabelRequired: true } : {}),
+    ...(p.legacyNormalLabels ? { legacyNormalLabels: p.legacyNormalLabels } : {}),
+    ...(p.classificationMode ? { classificationMode: p.classificationMode } : {}),
     reached: (['start', 'data', 'train', 'result'] as const).filter((s) => reached.has(s)),
   };
   if (p.latestJob) out.jobId = composeJobId(p.id, p.latestJob.id);
+  out.lastTraining = p.lastTraining ?? null;
   out.activeModelId = p.activeModelId ?? null;
+  if (p.blockedModelIds?.length) out.blockedModelIds = p.blockedModelIds;
   out.latestModelId = p.latestModelId;
+  out.latestAutoModelId = p.latestAutoModelId ?? null;
   out.latestSearchId = p.latestSearchId ?? null;
   out.latestPrelabelJobId = p.latestPrelabelJobId ?? null;
   if (p.directionEnabled !== undefined && p.directionEnabled !== null)
@@ -133,41 +150,108 @@ export function summaryFromServer(
   if (status === 'training') {
     statusText = M.status.training(made);
     badge = { tone: 'plain', text: M.status.trainingBadge };
+  } else if (modelInputBlocked(p)) {
+    statusText = result.inputHold.title;
+    badge = { tone: 'warn', text: result.inputHold.tag };
+  } else if (p.lastTraining?.state === 'failed') {
+    // 새 학습이 실패했으면 이전 모델이 있어도 "모델 완성"이라 하지 않는다.
+    statusText = S.status.failed(made);
+    badge = { tone: 'plain', text: S.status.failedBadge };
+  } else if (p.lastTraining?.state === 'stopped' && status === 'trained') {
+    statusText = S.status.stopped(made);
+    badge = { tone: 'plain', text: M.status.trainedBadge };
   } else if (status === 'trained') {
     statusText = M.status.trained(made);
     badge = { tone: 'plain', text: M.status.trainedBadge };
+  } else if (p.lastTraining?.deletedModelId) {
+    statusText = M.status.deletedModel(made);
+    badge = { tone: 'plain', text: M.status.resumeBadge };
   } else if (status === 'cancelled') {
     statusText = M.status.cancelled(made);
     badge = { tone: 'plain', text: M.status.resumeBadge };
   } else {
     statusText =
-      p.photoCount > 0 ? M.status.arranging(p.photoCount, made) : M.status.noPhotos(made);
+      p.photoCount > 0
+        ? M.status.arranging(p.photoCount, made)
+        : p.access && !p.access.actions.includes('label')
+          ? M.status.noPhotosReadOnly(made)
+          : M.status.noPhotos(made);
     badge = { tone: 'plain', text: M.status.resumeBadge };
   }
   return {
+    ...(p.unlinkedInspections ? { unlinkedInspections: p.unlinkedInspections } : {}),
     ...(p.access ? { access: p.access } : {}),
     id: p.id,
     name: p.name,
-    task,
+    // 학습 당시의 판정 방식은 프로젝트를 처음 만들 때 고른 분류 방식과 다를 수 있다.
+    task:
+      p.task === 'classification' && p.normalLabelRequired
+        ? 'goodbad'
+        : p.task === 'classification' && p.classificationMode
+          ? p.classificationMode === 'sorting'
+            ? 'kinds'
+            : 'goodbad'
+          : (p.photoCount > 0 || p.normalLabelCleared) && p.normalLabel !== undefined
+            ? setupTask(
+                {
+                  ...p,
+                  task,
+                  normalLabel: p.normalLabel,
+                  normalLabelCleared: !!p.normalLabelCleared,
+                },
+                p.labels.length,
+              )
+            : task,
     statusText,
     ...(p.createdBy ? { createdBy: p.createdBy } : {}),
     ...(p.latestJob?.createdBy ? { latestTrainingBy: p.latestJob.createdBy } : {}),
     badge,
     resumeAt: RESUME_AT[p.resume],
+    latestModelId: p.latestModelId,
+    activeModelId: p.activeModelId ?? null,
     cover,
     ...(p.sample ? { sample: true } : {}),
+    ...(p.lastTraining ? { lastTraining: p.lastTraining } : {}),
   };
 }
 
 /* ---------- 사진과 이름표 ---------- */
-/** 서버 썸네일은 ?size=32~1024를 받는다. 크게 보기는 가장 큰 썸네일을 쓴다 (분류 사진에는 원본 경로가 없다). */
+/** 미리 보기 주소가 없는 이전 서버는 가장 큰 섬네일을 쓴다. */
 export function previewUrl(thumbnailUrl: string): string {
   if (!thumbnailUrl.includes('/thumbnail')) return thumbnailUrl;
+  if (/\/models\/[^/]+\/evidence\/photos\/[^/]+\/thumbnail$/.test(thumbnailUrl))
+    return thumbnailUrl.replace(/\/thumbnail$/, '/preview');
   return `${thumbnailUrl}${thumbnailUrl.includes('?') ? '&' : '?'}size=1024`;
 }
 
-export function photoFromServer(p: ServerPhoto, url: string): Photo {
-  const out: Photo = { id: p.id, file: p.name, url, preview: p.previewUrl ?? previewUrl(url) };
+/** 원본을 내보낼 수 없어도 박스·마스크 좌표는 원래 크기를 기준으로 읽는다. */
+export function annotatedPhoto(p: ServerPhoto & { width: number; height: number }): Photo {
+  const preview = p.previewUrl ?? previewUrl(p.thumbnailUrl);
+  return {
+    ...(p.inputIssue ? { inputIssue: p.inputIssue } : {}),
+    id: p.id,
+    file: p.name,
+    url: p.thumbnailUrl,
+    original: { url: p.originalUrl ?? preview, width: p.width, height: p.height },
+    ...(!p.originalUrl ? { preview } : {}),
+  };
+}
+
+export function photoFromServer(p: ServerPhoto, url: string, canExport = true): Photo {
+  const preview = p.previewUrl ?? previewUrl(url);
+  const out: Photo = { id: p.id, file: p.name, url, preview };
+  if (p.inputIssue) out.inputIssue = p.inputIssue;
+  // 읽기 전용인 경우에도 좌표는 원본 기준이다. 서버가 보내지 않은 원본 주소는 만들지 않는다.
+  if (p.width != null && p.width > 0 && p.height != null && p.height > 0) {
+    out.original = {
+      url: canExport && p.originalUrl ? p.originalUrl : preview,
+      width: p.width,
+      height: p.height,
+    };
+  }
+  if (p.groupKey) out.groupKey = p.groupKey;
+  if (p.canDelete != null) out.canDelete = p.canDelete;
+  if (p.revision != null) out.revision = p.revision;
   if (p.duplicateOf) out.duplicateOf = p.duplicateOf;
   return out;
 }
@@ -216,6 +300,7 @@ export { UNLABELED };
 /* ---------- 만들기 ---------- */
 export const SERVER_SPEED: Partial<Record<Speed, 'fast' | 'precise'>> = {
   빠르게: 'fast',
+  보통: 'fast',
   꼼꼼하게: 'precise',
 };
 
@@ -241,11 +326,11 @@ export function stopConfirmed(j: Pick<ServerJob, 'state' | 'cancel'>): boolean {
 /**
  * 서버 작업 → 화면의 만들기 작업.
  * - 멈추기: 서버가 멈춘 것을 확인하기 전까지는 `stopping`. `cancelled`는 서버가 `stopped`라고 한 뒤에만 나온다.
- * - 단계와 지난 시간은 서버의 `stage`·`elapsedSeconds`. 서버가 모르는 값(남은 시간)은 만들지 않는다.
+ * - 단계와 지난 시간은 서버의 `stage`·`elapsedSeconds`. 남은 시간은 서버의 `timeEstimate`만 쓰고 만들지 않는다.
  */
 export function trainingJobFromServer(
   j: ServerJob,
-  split: SplitCounts = { train: 0, validation: 0 },
+  split: SplitCounts = j.splitCounts ? splitCountsOf(j.splitCounts) : { train: 0, validation: 0 },
 ): TrainingJob {
   const epochs = j.epochs && j.epochs > 0 ? j.epochs : 0;
   const epoch = Math.max(0, j.epoch ?? 0);
@@ -262,8 +347,10 @@ export function trainingJobFromServer(
             ? 'stopping'
             : 'running';
   const queued = j.state === 'queued';
-  // 서버가 아는 단계만: 대기·시작 준비 → 2번째 칸(장치), 학습 중 → 3번째, 모델 저장 → 4번째. 멈추는 중이면 보던 곳.
-  // 접수 뒤 학습 자료 준비(기존 원본 보관 → 원본 확인 → 자료 만들기)는 첫 칸 "사진 정리"의 진행이다.
+  // 서버가 아는 단계만: 차례 기다림·학습 자료 준비 → 첫 칸(사진 정리), 시작 준비 → 2번째 칸(장치),
+  // 학습 중 → 3번째, 모델 저장 → 4번째. 멈추는 중이면 보던 곳.
+  // 서버는 차례가 오면 장치를 받고 학습 자료를 준비(기존 원본 보관 → 원본 확인 → 자료 만들기)한 뒤 학습한다.
+  // 기다림을 장치 칸에 두면 자료 준비에서 첫 칸으로 되돌아가므로, 기다림도 첫 칸에 두고 까닭은 따로 말한다.
   const preparingStage =
     j.stage === 'transferring' || j.stage === 'verifying' || j.stage === 'preparing';
   const preparing = status === 'running' && preparingStage;
@@ -271,7 +358,7 @@ export function trainingJobFromServer(
   const stage =
     status === 'done'
       ? 4
-      : preparingStage && (status === 'running' || status === 'stopping')
+      : (preparingStage && (status === 'running' || status === 'stopping')) || queued
         ? 0
         : j.stage === 'finishing'
           ? 3
@@ -289,6 +376,7 @@ export function trainingJobFromServer(
   const device = j.device ? M.deviceChosen(j.device) : M.deviceByServer;
   const out: TrainingJob = {
     id: composeJobId(j.projectId, j.id),
+    sourceId: j.id,
     projectId: j.projectId,
     status,
     stage,
@@ -298,17 +386,24 @@ export function trainingJobFromServer(
     totalRounds: epochs,
     trainCount: split.train,
     validationCount: split.validation,
+    ...(j.splitCounts
+      ? { splitCounts: j.splitCounts, validationOnly: j.validationOnly === true }
+      : {}),
     deviceNote: queued
       ? ((j.waitReason ? M.waitReasons[j.waitReason] : undefined) ?? M.deviceQueued)
       : status === 'stopping'
         ? M.deviceStopping
         : device,
-    // 서버가 잰 값. 남은 시간은 서버에 없다.
+    // 서버가 잰 값. 남은 시간도 서버가 진행 속도나 같은 조건의 지난 학습으로 낸 값만 쓴다.
     elapsedSeconds: j.elapsedSeconds ?? null,
-    minutesLeft: null,
+    timeLeft: j.timeEstimate
+      ? { seconds: j.timeEstimate.remainingSeconds ?? null, basis: j.timeEstimate.basis }
+      : null,
   };
+  if (queued) out.queued = true;
   if (j.createdBy) out.createdBy = j.createdBy;
   if (j.error) out.error = j.error;
+  if (status === 'failed' && j.failure) out.failureCause = j.failure;
   if (preparing) {
     const p = j.progress ?? {};
     out.preparation = {
@@ -392,6 +487,7 @@ export function wrongFromMistake(
   m: ServerMistake,
   photo: Photo | undefined,
   resolution?: string,
+  current?: CorrectionTarget | null,
 ): WrongPhoto {
   const p = photo ?? { id: wrongId(m), file: m.name, url: BLANK_PHOTO };
   const w: WrongPhoto = {
@@ -405,7 +501,28 @@ export function wrongFromMistake(
     reason: m.summary,
     actions: m.photo ? [{ action: 'relabel', label: M.relabelAction(m.prediction) }] : [],
   };
-  if (resolution) w.resolution = resolution;
+  if (current === null) {
+    w.actions = [];
+    w.currentLabelNote = M.removedInput;
+  } else if (current) {
+    if (current.label === m.prediction) {
+      w.resolution = M.resolvedRelabel(m.prediction);
+      w.actions = [];
+    } else {
+      if (current.label !== m.truth) w.currentLabelNote = M.currentCorrection(current.label);
+      if (current.predictionAvailable) {
+        w.correction = { label: m.prediction, revision: current.revision };
+      } else {
+        w.actions = [];
+        w.currentLabelNote = [w.currentLabelNote, M.unavailablePrediction]
+          .filter(Boolean)
+          .join(' · ');
+      }
+    }
+  } else {
+    if (resolution) w.resolution = resolution;
+    if (p.revision != null) w.correction = { label: m.prediction, revision: p.revision };
+  }
   return w;
 }
 
@@ -413,13 +530,15 @@ export function resultsFromServer(
   e: ServerEvaluation,
   urlOf: (p: ServerPhoto) => string,
   resolved: Readonly<Record<string, string>> = {},
+  canExport = false,
 ): Results {
   const word = splitWord(e.split);
   const wrong = e.mistakes.map((m) =>
     wrongFromMistake(
       m,
-      m.photo ? photoFromServer(m.photo, urlOf(m.photo)) : undefined,
+      m.photo ? photoFromServer(m.photo, urlOf(m.photo), canExport) : undefined,
       resolved[wrongId(m)],
+      e.currentLabels && m.photo ? (e.currentLabels[m.photo.id] ?? null) : undefined,
     ),
   );
   const empty = e.total === 0;
@@ -483,7 +602,7 @@ export function judgmentFromServer(
   photo: Photo,
   seconds: number | null,
 ): JudgeResult {
-  const confidence = j.confidence === null ? null : Math.round(j.confidence * 100);
+  const confidence = j.confidence === null ? null : confidencePercent(j.confidence);
   const base = M.judgeBase(j.prediction, confidence);
   if (j.verdict === null)
     return {
@@ -495,7 +614,7 @@ export function judgmentFromServer(
       reason: base,
       seconds,
     };
-  // REVIEW: 확신도가 프로젝트의 기준보다 낮다. 불합격이 아니라 재검이다.
+  // 양품 후보라도 자동 합격 보류로 재검할 수 있다.
   if (j.verdict === 'REVIEW')
     return {
       photo,
@@ -503,7 +622,7 @@ export function judgmentFromServer(
       verdict: M.judgeVerdictReview,
       tone: 'recheck',
       confidence,
-      reason: `${base} ${M.judgeReview}`,
+      reason: `${base} ${j.heldModelGood ? M.judgeHeld : M.judgeReview}`,
       seconds,
     };
   const text = j.verdict === 'OK' ? M.judgeVerdictOk : M.judgeVerdictBad;

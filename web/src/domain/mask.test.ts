@@ -3,6 +3,7 @@ import type { MaskStroke } from '../api/segmentation';
 import {
   applyStroke,
   classColor,
+  comparisonTruth,
   emptyRaster,
   paletteAfter,
   pixelsPerClass,
@@ -12,6 +13,20 @@ import {
 } from './mask';
 
 const at = (r: ReturnType<typeof emptyRaster>, x: number, y: number) => r.data[y * r.width + x];
+
+it('정답 강조색으로 한 픽셀과 다른 종류의 경계를 보이고, 배경을 비운다', () => {
+  const r = emptyRaster(6, 4);
+  r.data.set([1, 1, 1, 1, 0, 0, 1, 1, 1, 2, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 3]);
+  const before = r.data.slice();
+  const bytes = comparisonTruth(r);
+  const rgba = (x: number, y: number) =>
+    Array.from(bytes.slice((y * 6 + x) * 4, (y * 6 + x + 1) * 4));
+  expect(rgba(5, 3)).toEqual([0, 220, 255, 255]);
+  expect(rgba(1, 1)).toEqual([0, 220, 255, 184]);
+  expect(rgba(2, 1)).toEqual([0, 220, 255, 255]);
+  expect(rgba(4, 0)).toEqual([0, 0, 0, 0]);
+  expect(r.data).toEqual(before);
+});
 
 describe('마스크 그리기', () => {
   it('다각형은 안쪽을 그 종류의 값(순서+1)으로 채운다', () => {

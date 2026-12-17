@@ -8,7 +8,7 @@ from backend.tests.test_api_v2 import create, server
 
 def test_keys_revoked_and_scoped(tmp_path):
     folder = tmp_path / "projects"
-    key = line_keys.issue(folder, "p", "admin")
+    key = line_keys.issue(folder, "p", "admin", "검사 라인")
     assert line_keys.authorize(folder, "p", key["key"])[0] == 200
     assert line_keys.authorize(folder, "other", key["key"])[0] == 401
     assert line_keys.revoke(folder, "p", key["id"], "admin")
@@ -25,6 +25,8 @@ def test_fail_closed(server, monkeypatch):
     project = next(p for d in app.state.project_dir.iterdir() if (d / "project.json").is_file() and (p := _load_project_unfenced(d))["id"] == pid)
     with store.transaction(project) as state:
         store.add_job(state, "model", "training", last_state="done")
+        state["activeModelId"] = "model"
+        state["designationHistory"] = [{"modelId": "model"}]  # 운영 모델로 지정한 모델
     request = Request(dict(type="http",app=app,path_params={"project_id":pid}))
     request.state.scoped_project = project
     request.state.line_key_id = "test"
@@ -55,6 +57,8 @@ def test_timed_out_line_request_keeps_slot_until_worker_exits(server, monkeypatc
     project = routes_project(next(app.state.project_dir.glob(f"*-{pid}")))
     with store.transaction(project) as state:
         store.add_job(state, "model", "training", last_state="done")
+        state["activeModelId"] = "model"
+        state["designationHistory"] = [{"modelId": "model"}]  # 운영 모델로 지정한 모델
     request = Request(dict(type="http", app=app, path_params={"project_id": pid}))
     request.state.scoped_project = project
     request.state.line_key_id = "test"
@@ -85,18 +89,29 @@ def test_team_line_authentication_and_export(team, monkeypatch):
     headers = login(client, "admin")
     project = client.post("/api/v2/projects",json={"name":"라인","task":"classification"},headers=headers).json()["id"]
     base = "/api/v2/projects/" + project
-    key = client.post(base+"/inference-keys", headers=headers).json()
+    assert client.post(base + "/inference-keys", headers=headers, json={"name": "  "}).status_code == 422
+    key = client.post(base+"/inference-keys", headers=headers, json={"name": "입고 라인"}).json()
+    changed = client.put(base + "/inference-keys/" + key["id"], headers=headers,
+                         json={"name": "검사 라인", "monitor": True})
+    assert changed.is_success, changed.text
     summary, = client.get(base + "/inference-keys").json()["items"]
+    assert summary["name"] == "검사 라인" and summary["monitor"] is True
     assert summary["createdBy"] == "admin" and summary["createdAt"]
     assert summary["scope"] == "line_inference" and summary["lastUsedAt"] is None
     assert summary["revoked"] is False and summary["useCount"] == 0 and "key" not in summary
     token = {"Authorization": "Bearer "+key["key"]}
     url = base+"/models/missing/infer"
     client.cookies.clear()
-    response = client.post(url, headers=token, files={"file":("x.jpg",b"invalid")})
+    from types import SimpleNamespace
+    from backend import team_server
+    with monkeypatch.context() as clock:
+        clock.setattr(team_server, "time", SimpleNamespace(time=lambda: 100., monotonic=time.monotonic))
+        response = client.post(url, headers=token, files={"file":("x.jpg",b"invalid")})
+    assert response.json()["time"] == "1970-01-01T00:01:40+00:00"
     assert response.status_code == 200 and response.json()["verdict"] == "재검"
     assert response.json()["reasons"] == ["not_found"]
     assert client.get(base+"/decisions",headers=token).status_code == 401
+    assert client.get(base + "/decision-summary", headers=token).status_code == 401
     headers = login(client, "admin")
     summary, = client.get(base + "/inference-keys").json()["items"]
     assert summary["useCount"] == 1 and summary["lastUsedAt"]
@@ -138,8 +153,8 @@ def test_webhook_retries_signed_record(tmp_path, monkeypatch):
 def test_key_rate_limit_is_per_key_and_expires(tmp_path, monkeypatch):
     projects = tmp_path / "projects"
     monkeypatch.setattr(line_keys.time, "time", lambda: 1000)
-    first = line_keys.issue(projects, "p", "admin")["key"]
-    second = line_keys.issue(projects, "p", "admin")["key"]
+    first = line_keys.issue(projects, "p", "admin", "검사 라인")["key"]
+    second = line_keys.issue(projects, "p", "admin", "검사 라인")["key"]
     for _ in range(120):
         assert line_keys.authorize(projects, "p", first)[0] == 200
     assert line_keys.authorize(projects, "p", first)[0] == 429
@@ -166,7 +181,7 @@ def test_webhook_state_and_signed_test_delivery(team, monkeypatch):
     queued = api.post(url + "/test", headers=admin)
     assert queued.status_code == 202
     delivery = queued.json()["deliveryId"]
-    assert api.get(url).json() == dict(configuredBy="admin", enabled=True, url=address, pendingCount=1, attempts=[])
+    assert api.get(url).json() == dict(configuredBy="admin", enabled=True, url=address, pendingCount=1, failedCount=0, attempts=[])
 
     def post(url, data, headers, **kwargs):
         assert url == address
@@ -182,11 +197,89 @@ def test_webhook_state_and_signed_test_delivery(team, monkeypatch):
     assert result["pendingCount"] == 1 and attempt["deliveryId"] == delivery
     assert attempt["status"] == 503 and attempt["error"] == "http_error" and attempt["attemptedAt"]
     assert api.put(url, headers=admin, json={"url": None}).json() == {"enabled": False}
-    assert api.get(url).json() == dict(configuredBy=None, enabled=False, url=None, pendingCount=0, attempts=[])
+    assert api.get(url).json() == dict(configuredBy=None, enabled=False, url=None, pendingCount=0, failedCount=0, attempts=[])
     assert api.get(f"/api/v2/projects/{project}/decisions").json()["items"] == []
     bad_range = api.get(f"/api/v2/projects/{project}/decisions",
                         params={"start": "2026-12-02T00:00:00Z", "end": "2026-12-01T00:00:00Z"})
     assert bad_range.status_code == 422 and bad_range.json()["code"] == "invalid_range"
+
+
+@pytest.mark.parametrize("source", ["photo", "region"])
+def test_line_rechecks_if_source_deleted_before_commit(server, source):
+    import hashlib
+    from backend.tests.test_api_v2 import png
+    from backend.tests.test_api_v2_lifecycle import routes_project
+
+    app, api = server
+    pid = create(api)
+    project = routes_project(next(app.state.project_dir.glob(f"*-{pid}")))
+    with store.transaction(project) as state:
+        state["archivedInspections"] = {"old": {"deletedAt": "2026-01-01"}}
+    data = png(7)
+    item = dict(decisionId="a", source="api", project=pid, time="2026-02-01T00:00:00+00:00",
+                modelId="m", modelVersion=None, policyVersion=None, name="test.png", photoHash=hashlib.sha256(data).hexdigest(),
+                overrideHistory=[], policy={}, regions=[], reasons=["operator_decision"], verdict="합격",
+                fieldScoreValid=True, modelVerdict="REVIEW", decisionSourceRun="old" if source == "photo" else "another",
+                carriedDecision={"decision": "OK"}, regionDecisions=[{"sourceRun": "old" if source == "region" else "another"}])
+    line.record_line(project, item, data=data)
+    assert item["verdict"] == "재검" and item["reasons"] == ["changed_evidence"] and item["fieldImageAvailable"]
+    assert not item["decisionSourceRun"] and not item["carriedDecision"] and not item["regionDecisions"]
+
+
+def test_line_queue_includes_scored_rechecks_without_field_evidence_and_verifies_the_original(team):
+    import hashlib
+    from backend.api.v2 import decision_records, line_inference, store
+    from backend.tests.test_api_v2 import png
+    from backend.tests.test_api_v2_lifecycle import routes_project
+    from backend.tests.test_team_server import login
+
+    app, api = team
+    admin = login(api, "admin")
+    pid = api.post("/api/v2/projects", headers=admin, json={"name": "라인 재검", "task": "classification"}).json()["id"]
+    project = routes_project(next(app.state.core.state.project_dir.glob(f"*-{pid}")))
+    base = "/api/v2/projects/" + pid
+    data = png(7)
+    digest = hashlib.sha256(data).hexdigest()
+    item = dict(decisionId="a", source="api", project=pid, time="2025-02-01T00:00:00+00:00",
+                modelId="m", modelVersion=None, policyVersion=None, name="test.png", photoHash=digest,
+                overrideHistory=[], policy={}, regions=[], reasons=["low_confidence"], verdict="재검",
+                fieldScoreValid=True, modelVerdict="REVIEW")
+    line_inference.record_line(project, dict(item), data=data)
+    line_inference.record_line(project, dict(item, decisionId="b", reasons=["timeout"],
+                                             fieldScoreValid=False, modelVerdict=None), data=data)
+    line_inference.record_line(project, dict(item, decisionId="c", partId="둘째 부품"), data=data)
+    queue = base + "/review?kind=line"
+    assert [r["id"] for r in api.get(queue).json()["items"]] == ["line/a", "line/c"]
+    first, = api.get(queue + "&summary=true").json()["items"]
+    assert first["id"] == "line/a" and first["group"]["total"] == 2
+    assert "decision" not in first and "defectScore" not in first
+    other, = api.get(queue + "&summary=true&focus=line/c").json()["items"]
+    assert other["id"] == "line/c" and other["group"]["total"] == 2
+    assert other["partId"] == "둘째 부품" and other["at"] == item["time"]
+    assert first["at"] == item["time"] and not first.get("partId")
+    assert api.get(queue + "&limit=1&offset=1").json()["items"] == [{k: v for k, v in other.items() if k != "group"}]
+    assert api.get(first["originalUrl"]).headers["cache-control"] == "no-store"
+    path = base + "/line-decisions/a/confirmation"
+    claim = api.post(base + "/review/actions", headers=admin, json={"item": "line/a", "action": "claim"}).json()
+    expected = {key: claim[key] for key in ("claimedBy", "claimedAt")}
+    assert api.post(base + "/review/actions", headers=admin,
+                    json={"item": "line/a", "action": "release", "expectedClaim": expected}).is_success
+    stale = api.put(path, headers=admin, json={"revision": 0, "verdict": "OK", "expectedClaim": expected})
+    assert stale.status_code == 409 and stale.json()["code"] == "review_claim_changed"
+    assert api.put(path, headers=admin, json={"revision": 0, "verdict": "NG"}).is_success
+    assert api.put(path, headers=admin, json={"revision": 0, "verdict": "OK"}).status_code == 409
+    assert api.put(path, headers=admin, json={"revision": 1, "verdict": None}).is_success
+    assert api.put(base + "/line-decisions/b/confirmation", headers=admin,
+                   json={"revision": 0, "verdict": "OK"}).status_code == 404
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("UPDATE mes.field_images SET data=? WHERE digest=?", (png(8), digest))
+    assert api.get(first["originalUrl"]).status_code == 409
+    assert api.put(path, headers=admin, json={"revision": 2, "verdict": "OK"}).status_code == 409
+    assert [r["revision"] for r in api.get(queue).json()["items"]] == [2, 0]
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("DELETE FROM mes.field_images WHERE digest=?", (digest,))
+    assert api.get(first["originalUrl"]).status_code == 404
+    assert api.put(path, headers=admin, json={"revision": 2, "verdict": "NG"}).status_code == 404
 
 
 def test_idempotent_replay_and_conflict(team):
@@ -195,7 +288,7 @@ def test_idempotent_replay_and_conflict(team):
     admin = login(api, "admin")
     pid = api.post("/api/v2/projects", json={"name":"키", "task":"classification"}, headers=admin).json()["id"]
     base = f"/api/v2/projects/{pid}"
-    key = api.post(base + "/inference-keys", headers=admin).json()["key"]
+    key = api.post(base + "/inference-keys", headers=admin, json={"name": "검사 라인"}).json()["key"]
     api.cookies.clear()
     def post(data, idem="part-1"):
         return api.post(base + "/models/missing/infer", files={"file": ("x.png", data)},
@@ -212,7 +305,7 @@ def test_rate_refusals_and_history_are_bounded(tmp_path, monkeypatch):
     projects = tmp_path / "projects"
     now = 1_000_000
     monkeypatch.setattr(line_keys.time, "time", lambda: now)
-    key = line_keys.issue(projects, "p", "admin")
+    key = line_keys.issue(projects, "p", "admin", "검사 라인")
     for _ in range(120):
         assert line_keys.authorize(projects, "p", key["key"])[0] == 200
     for _ in range(3):
@@ -225,3 +318,54 @@ def test_rate_refusals_and_history_are_bounded(tmp_path, monkeypatch):
         assert db.execute("select count(*) from audit").fetchone()[0] == 1
     item, = line_keys.list_keys(projects, "p")
     assert item["createdBy"] == "admin" and item["useCount"] == 121
+
+def test_unfinished_idempotent_line_request_can_resume_in_new_process(server, monkeypatch):
+    from backend.api.v2 import line_inference
+    from backend.api.v2.errors import ApiV2Error
+    from backend.tests.test_operating_model import _project
+
+    app, api = server
+    pid = create(api)
+    project = _project(app, pid)
+    assert line_inference.reserve(project, "part", "same-photo") is None
+    with pytest.raises(ApiV2Error, match="아직 확정"):
+        line_inference.reserve(project, "part", "same-photo")
+    monkeypatch.setattr(line_inference, "_PROCESS_INSTANCE", "new-process")
+    assert line_inference.reserve(project, "part", "same-photo") is None
+    with pytest.raises(ApiV2Error, match="다른 검사 요청"):
+        line_inference.reserve(project, "part", "different-photo")
+
+
+def test_interrupted_line_can_resume_after_restart(tmp_path):
+    from backend.tests.test_getitune_journey import live_daemon
+    from backend.tests.test_operating_model import mark_designated
+
+    setup = """
+from backend.api.v2 import line_inference
+def readiness(request, project, model):
+    if model == "sorting":
+        raise line_inference.ApiV2Error(409, "line_model_mode", "양불 모델을 지정하십시오.")
+line_inference.prepare_line_model = readiness
+"""
+    with live_daemon(tmp_path, setup=setup) as start:
+        api, process = start()
+        pid = create(api)
+        base = f"/api/v2/projects/{pid}"
+        key = api.post(base + "/inference-keys", json={"name": "검사 입력", "monitor": True}).json()["id"]
+        path = base + f"/inference-keys/{key}/resume"
+        folder = tmp_path / "projects"
+        mark_designated(folder, pid, "sorting")
+        line_keys.set_error(folder, key, time.time(), "양불 모델을 지정하십시오.")
+        process.kill()
+        process.wait(timeout=10)
+        api, _ = start()
+        stopped, = api.get(base + "/operations-status").json()["lineKeys"]
+        assert stopped["state"] == "stopped" and stopped["canResume"]
+        assert api.post(path).json()["code"] == "line_model_mode"
+        mark_designated(folder, pid, "binary")
+        assert api.post(path).status_code == 200
+        resumed, = api.get(base + "/operations-status").json()["lineKeys"]
+        assert resumed["state"] == "running" and not resumed["canResume"]
+        assert resumed["lastPhotoAt"] is None
+        api.delete(base + f"/inference-keys/{key}").raise_for_status()
+        assert api.post(path).status_code == 404

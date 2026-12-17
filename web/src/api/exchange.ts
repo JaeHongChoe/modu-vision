@@ -17,6 +17,10 @@ export interface LabelImportOptions {
   format: LabelFormat;
   /** 참이면 가져온 이름표를 사람이 확인한 것으로 기록한다. 거짓이면 검토를 기다린다. */
   reviewed: boolean;
+  /** 표시가 비어 있는 기록까지 불량 없음으로 별도 확인했다. */
+  reviewEmpty?: boolean;
+  /** 화면은 중복을 제외하고, 기존 사진에 붙이거나 별도로 추가할 때 다시 미리본다. */
+  duplicatePolicy?: 'skip' | 'attach' | 'add';
   /** 원래 이름 → 새 이름. 같은 새 이름이면 합치고, null이면 건너뛴다. */
   mapping: Record<string, string | null>;
   /**
@@ -31,7 +35,7 @@ export type LabelSource =
   /** 서버에 등록된 입력 폴더의 이름 */
   | { kind: 'folder'; folder: string };
 
-/** 아무것도 저장하지 않은 채 서버가 돌려주는 점검 결과 (dry run). 서버가 선언한 타입(생성) */
+/** 프로젝트 등록 전 서버 점검 결과. 미리보기용 원본은 임시 보관한다. 서버가 선언한 타입(생성) */
 export type { LabelPreview };
 
 export interface LabelImportResult {

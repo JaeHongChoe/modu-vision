@@ -1,0 +1,133 @@
+/* ===== 관리 요약 · 사전 학습 파일 · 백업 기록 ===== */
+.admin-summary {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--s-4);
+}
+.admin-summary > li {
+  display: flex;
+}
+.summary-tile {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex: 1;
+  gap: var(--s-2);
+  border-left: 3px solid var(--line);
+}
+.summary-tile[data-tone='warn'] {
+  border-left-color: var(--review);
+}
+.summary-tile[data-tone='ok'] {
+  border-left-color: var(--pass);
+}
+.summary-tile .summary-value {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.summary-tile p.small {
+  margin: 0;
+}
+.summary-tile details ul {
+  max-height: 15rem;
+  overflow-y: auto;
+  padding-left: var(--s-4);
+}
+.summary-open {
+  margin-top: auto;
+  padding-top: var(--s-2);
+}
+.setup-actions {
+  gap: var(--s-2);
+}
+.setup-actions > p {
+  margin: 0;
+}
+.pretrained-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--s-1) var(--s-4);
+  margin: 0;
+}
+.pretrained-facts dt {
+  color: var(--text-3);
+  font-weight: 600;
+}
+.pretrained-facts dd {
+  margin: 0;
+  min-width: 0;
+}
+.pretrained-facts .sha {
+  overflow-wrap: anywhere;
+}
+.note-text {
+  white-space: pre-line;
+}
+.pretrained-card {
+  gap: var(--s-3);
+}
+.upload-block {
+  border-top: 1px solid var(--line);
+  padding-top: var(--s-3);
+}
+.upload-block h3 {
+  margin: 0;
+}
+#backup-title {
+  scroll-margin-top: calc(var(--header-h) + var(--s-4));
+}
+.restore-times {
+  font-variant-numeric: tabular-nums;
+}
+.restore-records {
+  display: inline-flex;
+  align-items: center;
+}
+.backup-file summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.backup-file .mono {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.backup-facts .data-table td,
+.backup-history td {
+  font-variant-numeric: tabular-nums;
+}
+.delivery-problem > span {
+  display: block;
+}
+.delivery-problem .storage-route {
+  display: inline-block;
+  max-width: 100%;
+}
+.delivery-history td:nth-child(-n + 3) {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.delivery-history td:last-child {
+  min-width: 15em;
+  overflow-wrap: anywhere;
+}
+.backup-history td.num {
+  text-align: right;
+}
+.backup-history th,
+.backup-history td:not(:nth-child(3)) {
+  white-space: nowrap;
+}
+.backup-history td:nth-child(3) {
+  min-width: 10em;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .pretrained-facts {
+    grid-template-columns: 1fr;
+  }
+}

@@ -2,11 +2,32 @@
 
 import cv2
 import numpy as np
+from PIL import Image, ImageDraw
 from scipy import fft
 
 
 VERSION = 1
 MAX_PIXELS = 100_000_000
+
+
+def mark_derived(image):
+    """Add a provenance strip below the photo without painting over any inspected pixels."""
+    narrow = image.width < 120
+    strip = Image.new("RGB", (64, 32) if narrow else (min(image.width, 320), 18), "#17212f")
+    draw = ImageDraw.Draw(strip)
+    if narrow:
+        draw.text((2, 1), "ENHANCED", fill="white")
+        draw.text((2, 16), "DERIVED", fill="white")
+    else:
+        draw.text((6, 2), "ENHANCED / DERIVED", fill="white")
+    # A full-resolution package can contain a very wide line-scan photo.
+    width = min(1600, image.width)
+    height = max(1, min(round(width * strip.height / strip.width), MAX_PIXELS // image.width))
+    marker = strip.resize((width, height), Image.Resampling.LANCZOS)
+    marked = Image.new("RGB", (image.width, image.height + height), "#17212f")
+    marked.paste(image)
+    marked.paste(marker, (0, image.height))
+    return marked
 
 
 def check_size(height, width, scale=1):

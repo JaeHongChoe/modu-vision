@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import type { MaskInfo, useSaveMask } from '../../api';
 import { emptyHistory, record, undo, redo, type History } from '../../domain/editHistory';
 
-interface Snapshot {
+export interface Snapshot {
   png: string;
   classes: string[];
   reviewed: boolean;
@@ -20,6 +20,13 @@ async function snapshot(info: MaskInfo): Promise<Snapshot> {
   return { png, classes: info.classes, reviewed: info.reviewed };
 }
 
+/**
+ * 마스크 편집기의 저장된 단계 이력 (사진마다 최대 50단계).
+ *
+ * 저장하지 않은 획은 MaskCanvas가 한 획씩 되돌린다. 저장된 변경(획 저장, 불량 없음, 보조 도구·라벨 초안 채택)은 저장 직전의
+ * 서버 마스크를 한 단계로 남기고, 되돌리면 그 마스크를 다시 저장한다. 이력은 이 화면이 만든 리비전에서만 쓴다: 다른 곳에서
+ * 마스크가 바뀌면(리비전이 다르면) 비운다.
+ */
 export function useMaskProposalHistory(
   photo: string | undefined,
   info: MaskInfo | undefined,
@@ -70,7 +77,27 @@ export function useMaskProposalHistory(
         pending.current = null;
       }
     },
+    /** 저장하기 전의 서버 마스크. 읽지 못하면 null (저장은 하되 되돌리기 단계는 남기지 않는다). */
+    capture: async (): Promise<Snapshot | null> => {
+      if (!info) return null;
+      try {
+        return await snapshot(info);
+      } catch {
+        return null;
+      }
+    },
+    /**
+     * 이 화면이 저장했다 (from → to 리비전): before가 있으면 한 단계로 남긴다. before가 없으면(확인만 바꾼 저장)
+     * 단계를 더하지 않고 이력을 새 리비전으로 잇는다.
+     */
+    saved: (id: string, before: Snapshot | null, from: number, to: number) => {
+      const h = histories.current.get(id);
+      const base = h && h.revision === from ? h.history : emptyHistory<Snapshot>();
+      histories.current.set(id, { revision: to, history: before ? record(base, before) : base });
+    },
     undo: history.past.length ? () => void step(false) : undefined,
     redo: history.future.length ? () => void step(true) : undefined,
+    undoSteps: history.past.length,
+    redoSteps: history.future.length,
   };
 }

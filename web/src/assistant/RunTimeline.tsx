@@ -1,26 +1,46 @@
 import { usePersonName } from '../screens/TeamSession';
-import { useState, type FormEvent } from 'react';
-import { DropZone } from '../components/DropZone';
-import { pickFiles } from '../components/files';
+import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { FilesRequest } from './FilesRequest';
+import { DownloadAction } from './DownloadAction';
+import { stepFile } from './downloads';
+import { filePrompt, fileReceipt } from './filePrompt';
 import { Link } from 'react-router-dom';
 import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
+import { friendlyMessage } from '../api/errors';
+import { record } from '../messages.record';
+import { type ActionProblem, spaceWarning } from '../api/storageWarning';
+import { ActionMessage } from '../screens/StorageReadNotice';
 import { assistant as M } from '../messages';
+import { assistantLocal as L, assistantInputWarning } from '../messages.assistantLocal';
 import { describeApproval, describeStep } from './describe';
-import { ApprovalTargets, targetPhotoIds } from './ApprovalTargets';
-import { screenName, screenPath } from './sync';
+import { reviewedStop } from './jobApproval';
+import { JobStatusCheck } from './JobStatusCheck';
+import { stoppingJob } from './jobProgress';
+import { isInspectionReading } from './inspectionProgress';
+import { cancelledAdvice } from './stopAdvice';
+import { replyText, type ReplyText } from './reply';
+import { serverScope, stepScope } from './settingsSummary';
+import { removalNeedsAttention } from './removal';
+import { copyNeedsAttention } from './operationApproval';
+import { approvalPreview } from './approvalPreview';
+import { DecisionCheck } from './DecisionCheck';
+import { ApprovalTargets } from './ApprovalTargets';
+import { isRevisionError, screenName, screenPath } from './sync';
 import {
+  answerFor,
+  asksForLabel,
+  pendingRequest,
   withLabels,
   type ApprovalItem,
   type ErrorItem,
-  type FilesItem,
+  settingScreen,
   type QuestionItem,
   type StepItem,
   type Timeline,
   type TimelineItem,
 } from './timeline';
 import { isActive, type RunState } from './types';
-import { useAttachment } from './useAttachment';
 
 interface Props {
   timeline: Timeline;
@@ -29,33 +49,65 @@ interface Props {
   projectName: string | undefined;
   choices: Record<string, string>;
   isAdmin: boolean;
-  onAnswer: (requestId: string, text: string) => Promise<boolean>;
-  onDecide: (requestId: string, approve: boolean) => Promise<boolean>;
+  unavailable: boolean;
+  checkingRemoval?: boolean;
+  onAnswer: (requestId: string, text: string) => Promise<ActionProblem | null>;
+  onDecide: (requestId: string, approve: boolean) => Promise<ActionProblem | null>;
   /** 도우미가 요청한 사진을 올려 실행에 붙인다 */
   onAttach: (requestId: string, handles: string[]) => Promise<boolean>;
-  /** 첨부할 사진을 묶을 때 쓰는 현재 화면의 프로젝트와 작업 종류 */
-  attachProject: string | undefined;
-  detection: boolean;
   /** 지금 중지할 수 있는 학습 작업 ID (도우미를 멈추는 것과 별개) */
   trainingJob: string | null;
-  onStopTraining: (jobId: string) => Promise<boolean>;
-  onRetry?: (() => void) | undefined;
+  trainingStopRequested?: boolean;
+  trainingStopPending?: boolean;
+  onStopTraining: (jobId: string) => Promise<ActionProblem | null>;
+  retryAction?: ReactNode;
   settingsHref: string;
+}
+
+function failure({ state, timeline }: Props) {
+  const last = timeline.items.at(-1);
+  return state === 'failed' && last?.kind === 'error' ? last : null;
+}
+
+// 같은 검사·같은 기간을 다시 조회하면 마지막 링크만 남긴다. 삭제한 대상에는 연결하지 않는다.
+function linkedSteps(props: Props): Set<StepItem> {
+  const { project, timeline } = props;
+  if (!project) return new Set();
+  const error = failure(props);
+  const hideData =
+    error &&
+    (isRevisionError(error.code) ||
+      error.code === 'assistant_normal_label_missing' ||
+      error.code === 'assistant_deletion_unavailable');
+  const inspections = screenPath(project, 'operate/inspect');
+  const last = new Map<string, StepItem>();
+  for (const item of timeline.items) {
+    if (item.kind !== 'step' || item.status !== 'done') continue;
+    if (item.tool === 'delete_project') return new Set();
+    if (!item.link || (hideData && item.link === 'data')) continue;
+    if (item.link === 'operate/inspect' && error?.code === 'assistant_copy_incomplete') continue;
+    if (item.tool === 'delete_inspection') {
+      const id = item.result?.id;
+      if (typeof id === 'string' && /^[a-f0-9]{32}$/.test(id)) last.delete(inspections + '/' + id);
+      else {
+        for (const path of last.keys()) if (path.startsWith(inspections + '/')) last.delete(path);
+      }
+    }
+    last.set(screenPath(project, item.link, item), item);
+  }
+  return new Set(last.values());
 }
 
 /** 서버 사건으로 만든 시간순 목록. 계획 → 단계들 → 질문·승인 → 답변 또는 끝맺음. */
 export function RunTimeline(props: Props) {
   const { timeline, state } = props;
   const active = isActive(state);
+  const pending = pendingRequest(timeline, state);
   let lastStepIndex = -1;
   timeline.items.forEach((item, i) => {
     if (item.kind === 'step') lastStepIndex = i;
   });
-  // 같은 화면으로 가는 링크는 가장 나중 단계에만 단다 (학습 시작과 진행이 같은 링크를 되풀이하지 않게)
-  const lastLink = new Map<string, number>();
-  timeline.items.forEach((item, i) => {
-    if (item.kind === 'step' && item.link) lastLink.set(item.link, i);
-  });
+  const linked = linkedSteps(props);
   const hideFinal = state === 'budget' || state === 'cancelled' || state === 'interrupted';
   return (
     <ol className="tl" aria-label={M.timelineLabel}>
@@ -68,10 +120,9 @@ export function RunTimeline(props: Props) {
               item={item}
               props={props}
               active={active}
+              pending={item === pending}
               isLastStep={index === lastStepIndex}
-              showLink={
-                item.kind === 'step' && item.link !== null && lastLink.get(item.link) === index
-              }
+              showLink={item.kind === 'step' && linked.has(item)}
             />
           </li>
         );
@@ -85,9 +136,11 @@ function Item({
   item,
   props,
   active,
+  pending,
   isLastStep,
   showLink,
 }: {
+  pending: boolean;
   item: TimelineItem;
   props: Props;
   active: boolean;
@@ -113,33 +166,104 @@ function Item({
         />
       );
     case 'question':
-      return <Question item={item} props={props} />;
+      return <Question key={item.requestId} item={item} props={props} pending={pending} />;
     case 'approval':
-      return <Approval item={item} props={props} />;
+      return <Approval key={item.requestId} item={item} props={props} pending={pending} />;
     case 'files':
-      return <FilesRequest item={item} props={props} />;
-    case 'final':
-      return (
-        <div className="tl-card final">
-          <h3>{M.final.heading}</h3>
-          <p>{withLabels(props.timeline, item.text)}</p>
-          {item.usage !== null && <p className="muted small">{M.final.tokens(item.usage)}</p>}
+      return pending ? (
+        <FilesRequest
+          key={item.requestId}
+          item={item}
+          project={props.project ?? undefined}
+          isAdmin={props.isAdmin}
+          onAttach={props.onAttach}
+          unavailable={props.unavailable}
+        />
+      ) : (
+        <div className="tl-card question" data-files>
+          <h3>{filePrompt(item.purpose).history}</h3>
+          <p className="tl-answer">{fileReceipt(item.purpose, item.attached)}</p>
         </div>
       );
+    case 'final': {
+      const reply = replyText(props.timeline, item);
+      const stop = reviewedStop(props.timeline, props.project);
+      return (
+        <div className={`tl-card final${reply.warning ? ' warn' : ''}`}>
+          <h3>{M.final.heading}</h3>
+          <Reply reply={reply} />
+          {stop && <JobStatusCheck key={stop.job.id} job={stop.job} admin={props.isAdmin} />}
+          <p className="muted small">
+            {item.usage === null
+              ? L.tokensMissing
+              : item.usageSource === 'estimated'
+                ? L.tokensEstimated(item.usage)
+                : item.usageSource === 'legacy'
+                  ? L.tokensLegacy(item.usage)
+                  : M.final.tokens(item.usage)}
+          </p>
+        </div>
+      );
+    }
     case 'error':
       return null;
   }
 }
 
-function StatusMark({ status }: { status: StepItem['status'] }) {
+function Reply({
+  reply,
+  question = false,
+  children,
+}: {
+  reply: ReplyText;
+  question?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <>
+      <p className="tl-reply">{reply.body}</p>
+      {reply.note && <p className="small tl-toolless">{reply.note}</p>}
+      {reply.original ? (
+        <details
+          className="tl-original"
+          onToggle={({ currentTarget: details }) => {
+            if (!details.open) return;
+            const panel = details.closest<HTMLElement>('.ap-body');
+            if (!panel) return;
+            const box = details.getBoundingClientRect();
+            const frame = panel.getBoundingClientRect();
+            if (box.bottom > frame.bottom)
+              panel.scrollTop += Math.max(
+                0,
+                Math.min(box.bottom - frame.bottom + 12, box.top - frame.top),
+              );
+          }}
+        >
+          <summary>{question ? L.rawQuestion : L.rawAnswer}</summary>
+          {reply.originalNote && <p>{reply.originalNote}</p>}
+          <blockquote>{reply.original}</blockquote>
+          {children}
+        </details>
+      ) : (
+        children
+      )}
+    </>
+  );
+}
+
+type ShownStatus = StepItem['status'] | 'attention' | 'accepted';
+
+function StatusMark({ status }: { status: ShownStatus }) {
   return (
     <span className={`tl-mark ${status}`} aria-hidden="true">
-      {status === 'done' ? '✓' : status === 'failed' ? '!' : ''}
+      {status === 'done' ? '✓' : status === 'running' || status === 'accepted' ? '' : '!'}
     </span>
   );
 }
 
 const statusText = {
+  attention: L.operation.checkCount,
+  accepted: M.results.inspection.state.accepted!,
   running: M.statusRunning,
   done: M.statusDone,
   failed: M.statusFailed,
@@ -158,48 +282,161 @@ function Step({
   isLastStep: boolean;
   showLink: boolean;
 }) {
-  const text = describeStep(step, props.timeline);
-  const [stopping, setStopping] = useState(false);
-  const [stopFailed, setStopFailed] = useState(false);
-  const on = props.projectName
-    ? M.stepOn(props.projectName)
-    : props.project
-      ? M.stepOnUnknown
-      : M.stepOnNew;
+  const description = describeStep(step, props.timeline, true);
+  const [stopFailed, setStopFailed] = useState<ActionProblem | null>(null);
+  const on = stepScope(step, props.projectName, props.project);
   const link = showLink && step.link && props.project ? step.link : null;
   const p = step.progress;
-  const live = p !== null && (p.state === 'queued' || p.state === 'running' || p.state === null);
+  const inspection = isInspectionReading(step.tool);
+  const blocked = step.result?.readProblem === 'disk_nearly_full';
+  const live =
+    p !== null &&
+    (p.state === 'queued' ||
+      p.state === 'running' ||
+      p.state === null ||
+      (inspection && (p.state === 'accepted' || p.state === 'stopping')));
+  // 도우미의 답변이 끝나도 검사 자체는 계속 입력을 받을 수 있다.
+  const snapshot =
+    inspection && step.status === 'done' && props.state === 'done' && !props.unavailable;
+  const stopping = props.trainingStopPending;
+  const trainingHere =
+    !inspection &&
+    active &&
+    isLastStep &&
+    step.job === 'training' &&
+    live &&
+    props.trainingJob !== null &&
+    p.jobId === props.trainingJob;
+  const stopAccepted = trainingHere && props.trainingStopRequested && !blocked;
+  const text = stopAccepted ? stoppingJob(description.title) : description;
+  const showProgress = inspection
+    ? (live && active) || p?.state === 'completed'
+    : !text.attention && (live || p?.state === 'done');
   // 학습·가져오기를 기다리는 단계는 확인 호출이 끝나도 작업이 끝나기 전에는 '진행 중'으로 보인다
-  const shown: StepItem['status'] =
-    live && active && step.status === 'done' ? 'running' : step.status;
-  const canStopTraining =
-    active && isLastStep && step.job === 'training' && live && props.trainingJob !== null;
+  const cleanup = removalNeedsAttention(step);
+  const file = stepFile(step, props.project, props.timeline);
+  const shown: ShownStatus =
+    cleanup || file === null || copyNeedsAttention(step)
+      ? 'attention'
+      : inspection && step.result?.state === 'failed'
+        ? 'failed'
+        : text.attention
+          ? 'attention'
+          : text.accepted
+            ? 'accepted'
+            : live && active && step.status === 'done'
+              ? 'running'
+              : step.status;
+  const statusLabel =
+    shown === 'running' && step.tool === 'get_job' && p?.state === 'queued'
+      ? M.jobState.queued
+      : statusText[shown];
+  const waiting = (live && !snapshot) || step.status === 'running';
+  const stale = blocked || (waiting && (props.unavailable || !active));
+  const error = failure(props);
+  const explained =
+    isLastStep &&
+    error &&
+    ((step.status === 'failed' && error.code?.startsWith('assistant_decision_')) ||
+      (step.httpStatus === 409 && isRevisionError(error.code)) ||
+      (step.httpStatus === 412 && error.reason === 'stale') ||
+      (step.httpStatus === 403 && error.reason === 'forbidden') ||
+      (step.httpStatus === 507 && (error.status === 507 || error.code === 'disk_nearly_full')));
+  const canStopTraining = trainingHere && !text.attention && !stale;
   return (
-    <div className={`tl-step ${shown}`}>
-      <StatusMark status={shown} />
+    <div className={`tl-step ${stale ? 'failed' : shown}`}>
+      <StatusMark status={stale ? 'failed' : shown} />
       <div className="tl-main">
         <div className="tl-title">
           <span>{text.title}</span>
-          <span className={`tl-status ${shown}`}>{statusText[shown]}</span>
+          <span className={`tl-status ${stale ? 'failed' : shown}`}>
+            {stale
+              ? L.checkStatus
+              : file === null
+                ? L.download.unverified
+                : file
+                  ? L.download.ready
+                  : shown === 'attention' && text.attention
+                    ? text.attention
+                    : inspection && shown === 'done'
+                      ? L.inspectionStatus.received
+                      : cleanup
+                        ? L.removal.attention
+                        : statusLabel}
+          </span>
         </div>
-        <div className="tl-on">{on}</div>
-        {text.lines.length > 0 && (
-          <ul className="tl-lines">
+        {on && <div className="tl-on">{on}</div>}
+        {stale && !blocked && <p className="tl-note">{L.statusUnknown}</p>}
+        {file === null && (
+          <p role="alert" className="tl-note">
+            {L.download.unavailable}
+          </p>
+        )}
+        {file !== null && !explained && (!stale || blocked) && text.lines.length > 0 && (
+          <ul className="tl-lines" aria-live={stopAccepted ? 'polite' : undefined}>
             {text.lines.map((line, i) => (
-              <li key={i}>{line}</li>
+              <li key={i}>
+                {text.warningLines?.includes(i) ? (
+                  <strong className="as-warn">
+                    {blocked ? (
+                      <ActionMessage
+                        problem={{ storage: line }}
+                        admin={props.isAdmin}
+                        project={props.project}
+                      />
+                    ) : (
+                      line
+                    )}
+                  </strong>
+                ) : (
+                  line
+                )}
+              </li>
             ))}
           </ul>
         )}
-        {p && step.status !== 'failed' && p.value !== null && (
-          <ProgressBar value={p.value} label={M.progressLabel} />
+        {!stale && showProgress && p && step.status !== 'failed' && p.value !== null && (
+          <ProgressBar
+            value={p.value}
+            label={inspection ? L.inspectionStatus.progress : M.progressLabel}
+            valueText={inspection ? text.lines[0] : undefined}
+          />
         )}
-        {p && live && active && <p className="tl-note">{M.longJobNote}</p>}
-        <div className="tl-acts">
-          {link && props.project && step.status === 'done' && (
-            <Link className="link" to={screenPath(props.project, link)}>
-              {screenName(link)}
-            </Link>
+        {p &&
+          live &&
+          active &&
+          (!stale || blocked) &&
+          (inspection || blocked || !text.attention) && (
+            <p className="tl-note">{blocked ? L.readAgain : !stale && M.longJobNote}</p>
           )}
+        {!stale && file && props.project && (
+          <DownloadAction
+            key={file.path}
+            file={file}
+            admin={props.isAdmin}
+            project={props.project}
+            name={props.projectName || props.project}
+          />
+        )}
+        <div className="tl-acts">
+          {link &&
+            props.project &&
+            step.status === 'done' &&
+            (link === 'operate/drift' ? (
+              <DriftLink project={props.project} />
+            ) : (
+              <Link className="link" to={screenPath(props.project, link, step)}>
+                {screenName(link)}
+              </Link>
+            ))}
+          {(step.tool === 'verify_photos' || step.tool === 'reindex_photos') &&
+            step.status === 'done' &&
+            props.isAdmin &&
+            props.project && <OriginalsLink project={props.project} />}
+          {step.tool === 'set_retention' &&
+            step.status === 'done' &&
+            props.isAdmin &&
+            props.project && <RetentionLink project={props.project} />}
           {canStopTraining && (
             <Button
               size="sm"
@@ -207,18 +444,17 @@ function Step({
               disabled={stopping}
               onClick={async () => {
                 if (!props.trainingJob) return;
-                setStopping(true);
-                setStopFailed(!(await props.onStopTraining(props.trainingJob)));
-                setStopping(false);
+                setStopFailed(null);
+                setStopFailed(await props.onStopTraining(props.trainingJob));
               }}
             >
               {stopping ? M.stoppingTraining : M.stopTraining}
             </Button>
           )}
         </div>
-        {stopFailed && (
+        {canStopTraining && stopFailed && (
           <p className="tl-note" role="alert">
-            {M.stopTrainingFailed}
+            <ActionMessage problem={stopFailed} admin={props.isAdmin} project={props.project} />
           </p>
         )}
       </div>
@@ -226,240 +462,557 @@ function Step({
   );
 }
 
-function Question({ item, props }: { item: QuestionItem; props: Props }) {
+function Question({
+  item,
+  props,
+  pending,
+}: {
+  item: QuestionItem;
+  props: Props;
+  pending: boolean;
+}) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<ActionProblem | null>(null);
+  const limitId = useId();
+  if (!pending) {
+    return (
+      <div className="tl-card question" data-question>
+        <h3>{M.question.history}</h3>
+        <Reply reply={replyText(props.timeline, item, true)} question />
+        <p className="tl-answer">
+          {item.answer === null
+            ? M.question.closed
+            : M.question.answered(withLabels(props.timeline, item.answer))}
+        </p>
+        {/* 연결 변경으로 거절된 답변은 전송하지 않고 복사할 수 있게 남긴다. */}
+        {item.answer === null && failed === L.answerNotSent && text && (
+          <>
+            <label className="tl-label" htmlFor={limitId + '-unsent'}>
+              {M.question.answerLabel}
+            </label>
+            <textarea
+              id={limitId + '-unsent'}
+              className="tl-input"
+              rows={2}
+              readOnly
+              value={text}
+            />
+            <Button size="sm" disabled>
+              {M.question.send}
+            </Button>
+            <p className="tl-note" role="alert">
+              {L.answerNotSent}
+            </p>
+          </>
+        )}
+      </div>
+    );
+  }
+  const limitNotice = assistantInputWarning(text);
   const choices = Object.entries(props.choices);
   const send = async (value: string) => {
     const trimmed = value.trim();
-    if (!trimmed || busy) return;
+    if (!trimmed || busy || props.unavailable) return;
     setBusy(true);
-    // 사용자가 실제 이름표를 그대로 적었다면 도우미에게는 별칭으로 전한다.
-    const answer = props.choices[trimmed] ?? trimmed;
-    const ok = await props.onAnswer(item.requestId, answer);
-    setFailed(!ok);
+    setFailed(await props.onAnswer(item.requestId, trimmed));
     setBusy(false);
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    void send(text);
+    if (!limitNotice) void send(answerFor(props.choices, text));
   };
   return (
-    <div className="tl-card question" data-question>
+    <div className="tl-card question" data-question data-pending>
       <h3>{M.question.heading}</h3>
-      <p>{withLabels(props.timeline, item.text)}</p>
-      {item.answer !== null ? (
-        <p className="tl-answer">{M.question.answered(withLabels(props.timeline, item.answer))}</p>
+      {item.invalid ? (
+        <p role="alert" tabIndex={-1}>
+          {L.invalidQuestion}
+        </p>
       ) : (
-        <form onSubmit={submit} className="tl-form">
-          {choices.length > 0 && (
-            <div className="tl-choices" role="group" aria-label={M.question.choices}>
-              {choices.map(([real, alias]) => (
-                <Button key={alias} size="sm" disabled={busy} onClick={() => void send(alias)}>
-                  {real}
-                </Button>
-              ))}
+        <Reply reply={replyText(props.timeline, item)} question>
+          <form onSubmit={submit} className="tl-form">
+            {choices.length > 0 && (
+              <details className="tl-label-options" open={asksForLabel(item.text)}>
+                <summary>{M.question.choices}</summary>
+                <div className="tl-choices" role="group" aria-label={M.question.choices}>
+                  {choices.map(([real, alias]) => (
+                    <Button
+                      key={alias}
+                      size="sm"
+                      disabled={busy || props.unavailable}
+                      onClick={() => void send(alias)}
+                    >
+                      {real}
+                    </Button>
+                  ))}
+                </div>
+              </details>
+            )}
+            <div className="tl-label">
+              <label htmlFor={limitId + '-answer'}>{M.question.answerLabel}</label>
+              <textarea
+                id={limitId + '-answer'}
+                readOnly={props.unavailable}
+                className="tl-input"
+                rows={2}
+                aria-invalid={limitNotice ? true : undefined}
+                aria-describedby={limitNotice ? limitId : undefined}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing)
+                    return;
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                autoComplete="off"
+              />
             </div>
-          )}
-          <label className="tl-label">
-            {M.question.answerLabel}
-            <input
-              className="tl-input"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              maxLength={4000}
-              autoComplete="off"
-            />
-          </label>
-          <Button type="submit" variant="primary" size="sm" disabled={busy || !text.trim()}>
-            {M.question.send}
-          </Button>
-          {failed && (
-            <p className="tl-note" role="alert">
-              {M.question.sendFailed}
-            </p>
-          )}
-        </form>
-      )}
-    </div>
-  );
-}
-
-/** 도우미가 실행 도중 사진을 요청했다. 고른 사진을 서버로 올리고 그 핸들을 실행에 붙인다. */
-function FilesRequest({ item, props }: { item: FilesItem; props: Props }) {
-  const attach = useAttachment(props.project ?? props.attachProject, props.detection);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const plan = attach.attachment?.plan;
-  const choose = (files: File[]) => {
-    if (files.length === 0) return;
-    attach.choose(files, item.purpose);
-    setFailed(false);
-  };
-  const send = async () => {
-    if (!plan || plan.files === 0 || busy) return;
-    setBusy(true);
-    try {
-      const handles = await attach.upload();
-      setFailed(!(await props.onAttach(item.requestId, handles)));
-    } catch {
-      setFailed(true);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const megabytes = (bytes: number) => Math.max(1, Math.round(bytes / (1024 * 1024)));
-  return (
-    <div className="tl-card question" data-files>
-      <h3>{M.files.heading}</h3>
-      <p>{M.files.lead(item.purpose)}</p>
-      {item.attached !== null ? (
-        <p className="tl-answer">{M.files.attachedCount(item.attached)}</p>
-      ) : (
-        <DropZone compact className="cmp-drop" onFiles={choose}>
-          <div className="cmp-attach-in">
-            <div className="cmp-attach-acts">
-              {item.purpose === 'import_photos' && (
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={async () => choose(await pickFiles({ directory: true }))}
-                >
-                  {M.attachFolder}
-                </Button>
-              )}
-              <Button
-                size="sm"
-                disabled={busy}
-                onClick={async () =>
-                  choose(
-                    await pickFiles({ directory: false, multiple: item.purpose !== 'predict' }),
-                  )
-                }
-              >
-                {M.attachPhotos}
-              </Button>
-            </div>
-            {plan && (
-              <p className="small" role="status">
-                {plan.files > 0 ? M.attachSummary(plan.files, megabytes(plan.bytes)) : M.attachNone}
-                {plan.skipped.length > 0 && ` ${M.attachSkipped(plan.skipped.length)}`}
+            {limitNotice && (
+              <p id={limitId} role="alert" className="cmp-error">
+                {limitNotice}
               </p>
             )}
-            {attach.progress && (
-              <ProgressBar
-                value={
-                  attach.progress.total > 0 ? attach.progress.loaded / attach.progress.total : 0
-                }
-                label={M.uploading(
-                  megabytes(attach.progress.loaded),
-                  megabytes(attach.progress.total),
-                )}
-              />
-            )}
-            <div className="tl-acts">
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={busy || !plan || plan.files === 0}
-                onClick={() => void send()}
-              >
-                {busy ? M.files.sending : M.files.send}
-              </Button>
-            </div>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              disabled={busy || props.unavailable || !text.trim() || !!limitNotice}
+            >
+              {M.question.send}
+            </Button>
             {failed && (
               <p className="tl-note" role="alert">
-                {M.files.sendFailed}
+                <ActionMessage problem={failed} admin={props.isAdmin} project={props.project} />
               </p>
             )}
-          </div>
-        </DropZone>
+          </form>
+        </Reply>
       )}
     </div>
   );
 }
 
-function Approval({ item, props }: { item: ApprovalItem; props: Props }) {
+function Approval({
+  item,
+  props,
+  pending,
+}: {
+  item: ApprovalItem;
+  props: Props;
+  pending: boolean;
+}) {
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<ActionProblem | null>(null);
   const person = usePersonName();
-  const lines = describeApproval(item, props.timeline, person);
+  const [checked, setChecked] = useState(false);
+  const { warning, lines, lists, photos, verification } = approvalPreview(
+    item,
+    props.project,
+    person,
+  );
+  const checking = pending && item.tool === 'delete_project' && props.checkingRemoval;
+  const projectEdit = item.tool === 'patch_project';
+  const prompt = item.tool === 'cancel_job' ? L.jobApproval.ask : item.text;
   const projectName = item.target.projectName ?? props.projectName;
-  const targets = targetPhotoIds(item);
+  const server = item.tool === 'set_gpu_settings';
+  const canApprove = !props.unavailable && !warning && (!verification || checked);
   const decide = async (approve: boolean) => {
+    if (!pending || busy || checking || (approve && !canApprove)) return;
     setBusy(true);
-    const ok = await props.onDecide(item.requestId, approve);
-    setFailed(!ok);
+    setFailed(await props.onDecide(item.requestId, approve));
     setBusy(false);
   };
-  return (
-    <div className="tl-card approval" role="group" aria-labelledby={`ap-${item.id}`} data-approval>
-      <h3 id={`ap-${item.id}`}>{M.approval.heading}</h3>
-      <p>{item.text}</p>
-      <ul className="tl-lines affected">
-        {projectName && <li>{M.approval.scope(M.projectQuoted(projectName))}</li>}
-        {lines.map((line, i) => (
-          <li key={i}>{line}</li>
-        ))}
-      </ul>
-      {props.project && targets.length > 0 && (
-        <ApprovalTargets projectId={props.project} ids={targets} pending={item.decision === null} />
-      )}
-      {item.decision === null ? (
+  const request = (
+    <>
+      {warning ? (
+        <p className="tl-note" role={pending ? 'alert' : undefined}>
+          {pending ? warning : M.approval.pastMissing}
+        </p>
+      ) : (
         <>
-          <p className="tl-note">{M.approval.lead}</p>
+          {checking ? (
+            <p role="status">{L.removal.pending}</p>
+          ) : (
+            <p>{pending && projectEdit ? L.project.approve : prompt}</p>
+          )}
+          {props.project && photos && (
+            <ApprovalTargets projectId={props.project} photos={photos} pending={pending} />
+          )}
+          <ul className="tl-lines affected">
+            {(lines ?? describeApproval(item, props.timeline, person)).map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {lists?.map((list) => (
+        <details key={list.title} className="tl-label-options">
+          <summary>
+            {list.title} · {L.access.list}
+          </summary>
+          <ul className="tl-lines affected">
+            {list.users.map((user) => (
+              <li key={user}>{user}</li>
+            ))}
+          </ul>
+        </details>
+      ))}
+    </>
+  );
+  return (
+    <div
+      className={pending ? 'tl-card approval' : 'tl-card'}
+      role="group"
+      aria-labelledby={`ap-${item.id}`}
+      data-approval
+    >
+      <h3 id={`ap-${item.id}`}>
+        {checking
+          ? L.removal.checking
+          : !pending
+            ? M.approval.history
+            : warning
+              ? M.approval.blocked
+              : M.approval.heading}
+      </h3>
+      {server ? (
+        <p>{M.approval.scope(serverScope)}</p>
+      ) : (
+        props.project &&
+        item.target.project_id === props.project &&
+        projectName && <p>{M.approval.scope(M.projectQuoted(projectName))}</p>
+      )}
+      {pending ? (
+        <>
+          {request}
+          {verification && (
+            <DecisionCheck
+              verification={verification}
+              disabled={busy || props.unavailable}
+              checked={checked}
+              onCheck={setChecked}
+            />
+          )}
+          {!verification &&
+            !warning &&
+            item.recoverable !== false &&
+            !(item.tool === 'import_labels_folder' && item.target.applying === false) && (
+              <p className="tl-note">{M.approval.lead}</p>
+            )}
           <div className="tl-acts">
-            <Button size="sm" disabled={busy} onClick={() => void decide(false)}>
+            <Button size="sm" disabled={busy || checking} onClick={() => void decide(false)}>
               {M.approval.reject}
             </Button>
-            <Button size="sm" variant="danger" disabled={busy} onClick={() => void decide(true)}>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={busy || !canApprove}
+              onClick={() => void decide(true)}
+            >
               {M.approval.approve}
             </Button>
           </div>
           {failed && (
             <p className="tl-note" role="alert">
-              {M.approval.sendFailed}
+              <ActionMessage problem={failed} admin={props.isAdmin} project={props.project} />
             </p>
           )}
         </>
       ) : (
-        <p className="tl-answer">
-          {item.decision === 'approved' ? M.approval.approved : M.approval.rejected}
-        </p>
+        <>
+          <p className="tl-answer">
+            {item.decision === null
+              ? M.approval.closed
+              : item.decision === 'approved'
+                ? M.approval.approved
+                : M.approval.rejected}
+          </p>
+          <details>
+            <summary>{M.approval.requestHistory}</summary>
+            {request}
+          </details>
+        </>
       )}
     </div>
   );
 }
 
+function DriftLink({ project }: { project: string }) {
+  return (
+    <>
+      <Link
+        className="link"
+        to={screenPath(project, 'operate/drift')}
+        target="_blank"
+        rel="noopener"
+        title={L.settingsChange.newTab}
+      >
+        {screenName('operate/drift')}
+      </Link>
+      <span className="small muted">{L.settingsChange.newTab}</span>
+    </>
+  );
+}
+
+function OriginalsLink({ project }: { project: string }) {
+  return (
+    <Link
+      className="link"
+      to={'/admin/storage?project=' + encodeURIComponent(project) + '#originals-title'}
+    >
+      {record.originals.inspect}
+    </Link>
+  );
+}
+
+function RetentionLink({ project }: { project: string }) {
+  return (
+    <Link
+      className="link"
+      to={'/admin/storage?project=' + encodeURIComponent(project) + '#retention-title'}
+    >
+      {L.retentionLink}
+    </Link>
+  );
+}
+
 /** 실행이 끝난 이유 (한도·중단·오류) */
-function Ending({ timeline, state, isAdmin, settingsHref, onRetry }: Props) {
+function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }: Props) {
   let last: ErrorItem | undefined;
   for (const item of timeline.items) if (item.kind === 'error') last = item;
-  let key: keyof typeof M.endings | null = null;
+  const endings = {
+    ...M.endings,
+    ...L.removal.endings,
+    ...L.lineKey.endings,
+    ...L.jobApproval.endings,
+  };
+  let key: keyof typeof endings | null = null;
   if (state === 'cancelled') key = 'cancelled';
   else if (state === 'budget') key = 'budget';
   else if (state === 'interrupted') key = 'interrupted';
-  else if (state === 'failed') key = last?.reason ?? 'other';
+  else if (state === 'failed') {
+    if (last?.code === 'label_folder_unavailable') key = 'labelFolderUnavailable';
+    else if (last?.code === 'label_preview_changed') key = 'labelPreviewChanged';
+    else if (last?.code === 'inspection_files_missing') key = 'inspectionFilesMissing';
+    else if (last?.code === 'inspection_model_missing') key = 'inspectionModelMissing';
+    else if (last?.code === 'assistant_job_unavailable') key = 'jobUnavailable';
+    else if (last?.code === 'assistant_job_changed') key = 'jobChanged';
+    else if (last?.code === 'assistant_job_unknown') key = 'jobUnknown';
+    else if (last?.code === 'assistant_operation_changed') key = 'operationChanged';
+    else if (last?.code === 'assistant_operation_unavailable') key = 'operationUnavailable';
+    else if (last?.code === 'assistant_folder_unavailable') key = 'operationFolder';
+    else if (last?.code === 'assistant_folder_ambiguous') key = 'ambiguousFolder';
+    else if (last?.code === 'assistant_watch_model') key = 'operationWatchModel';
+    else if (last?.code === 'assistant_watch_busy') key = 'operationWatchBusy';
+    else if (last?.code === 'assistant_copy_review') key = 'operationReview';
+    else if (last?.code === 'assistant_copy_incomplete') key = 'operationIncomplete';
+    else if (last?.code === 'assistant_decision_changed') key = 'decisionChanged';
+    else if (last?.code === 'assistant_decision_unavailable') key = 'decisionUnavailable';
+    else if (last?.code === 'assistant_decision_blocked') key = 'decisionBlocked';
+    else if (last?.code === 'assistant_decision_claimed') key = 'decisionClaimed';
+    else if (last?.code === 'assistant_decision_image') key = 'decisionImage';
+    else if (
+      last?.code === 'assistant_removal_session_expired' &&
+      last.status === 401 &&
+      last.tool === 'delete_project'
+    )
+      key = 'removalExpired';
+    else if (last?.code === 'assistant_removal_changed') key = 'removalChanged';
+    else if (last?.code === 'assistant_removal_unavailable') key = 'removalUnavailable';
+    else if (last?.code === 'assistant_removal_unknown') key = 'removalUnknown';
+    else if (last?.code === 'assistant_reindex_changed') key = 'reindexChanged';
+    else if (last?.code === 'assistant_photo_check_failed') key = 'photoCheckFailed';
+    else if (last?.code === 'assistant_reindex_busy') key = 'reindexBusy';
+    else if (last?.code === 'assistant_settings_changed') key = 'settingsChanged';
+    else if (last?.code === 'assistant_settings_incomplete') key = 'settingsIncomplete';
+    else if (last?.code === 'assistant_key_changed') key = 'keyChanged';
+    else if (last?.code === 'assistant_key_unavailable') key = 'keyUnavailable';
+    else if (last?.code === 'assistant_key_unknown') key = 'keyUnknown';
+    else if (last?.code === 'webhook_changed') key = 'webhookChanged';
+    else if (last?.code === 'webhook_missing') key = 'webhookMissing';
+    else if (last?.code === 'webhook_disabled') key = 'webhookDisabled';
+    else if (last?.code === 'webhook_invalid') key = 'webhookInvalid';
+    else if (last?.code === 'gpu_settings_changed') key = 'gpuChanged';
+    else if (last?.code === 'gpu_cpu_only') key = 'gpuCpuOnly';
+    else if (last?.code === 'gpu_unavailable') key = 'gpuUnavailable';
+    else if (last?.code === 'assistant_normal_label_missing') key = 'normalLabelMissing';
+    else if (last?.code === 'assistant_destination_changed') key = 'destinationChanged';
+    else if (last?.code === 'assistant_setting_unavailable') key = 'settingUnavailable';
+    else if (last?.code === 'assistant_deletion_unavailable') key = 'deletionUnavailable';
+    else if (last?.code === 'assistant_reply_format') key = 'replyFormat';
+    else if (last?.code === 'assistant_unconfirmed_action') key = 'unconfirmedAction';
+    else key = last?.reason ?? 'other';
+  }
   if (!key) return null;
-  const ending = M.endings[key];
-  const body = 'body' in ending ? ending.body : isAdmin ? ending.adminBody : ending.memberBody;
+  const ending = endings[key];
+  const prior = timeline.items.at(-2);
+  const copy =
+    key === 'operationIncomplete' && prior?.kind === 'step' && copyNeedsAttention(prior)
+      ? prior
+      : undefined;
+  const settingsError = key === 'settingsChanged' || key === 'settingsIncomplete';
+  const stop =
+    key === 'jobChanged' || key === 'jobUnknown' ? reviewedStop(timeline, project) : null;
+  const screen = stop
+    ? stop.screen
+    : settingsError
+      ? settingScreen(last?.tool)
+      : key === 'operationWatchModel' || key === 'inspectionModelMissing'
+        ? 'operate/model'
+        : key.startsWith('operation') && !(key === 'operationFolder' && isAdmin)
+          ? 'operate/inspect'
+          : key.startsWith('decision')
+            ? last?.tool === 'confirm_line'
+              ? 'operate/records'
+              : 'operate/inspect'
+            : null;
+  if (
+    state === 'failed' &&
+    last &&
+    (isRevisionError(last.code) || last.code === 'disk_nearly_full' || last.status === 507)
+  ) {
+    const storage = last.status === 507 || last.code === 'disk_nearly_full';
+    return (
+      <li className="tl-item ending">
+        <div className="tl-card ending warn" role="alert">
+          <h3>{storage ? L.storageRejected : L.labelsRejected}</h3>
+          <p>
+            {storage ? (
+              <ActionMessage
+                problem={{ storage: spaceWarning() }}
+                admin={isAdmin}
+                project={project}
+              />
+            ) : (
+              friendlyMessage(last.code!, '')
+            )}
+          </p>
+          {storage && <p>{L.checkBeforeRetry}</p>}
+          {!storage && project && (
+            <Link className="link" to={screenPath(project, 'data')}>
+              {screenName('data')}
+            </Link>
+          )}
+        </div>
+      </li>
+    );
+  }
+  // 사내 설치 모델 연결의 실패는 원인을 그대로 알린다 (구성원에게는 관리자에게 요청하라고 덧붙인다).
+  const local = last?.code ? L.errors[last.code] : undefined;
+  const permission =
+    key === 'forbidden' &&
+    (last?.code === 'project_creation_not_allowed'
+      ? L.cannotCreate
+      : last?.code === 'assistant_admin_required'
+        ? L.adminRequired
+        : undefined);
+  const body =
+    (key === 'cancelled' && cancelledAdvice(timeline)) ||
+    permission ||
+    (local
+      ? isAdmin
+        ? local
+        : `${local} ${L.errorMember}`
+      : 'body' in ending
+        ? ending.body
+        : isAdmin
+          ? ending.adminBody
+          : ending.memberBody);
   return (
     <li className={`tl-item ending ${key}`}>
-      <div className={`tl-card ending ${key === 'cancelled' ? '' : 'warn'}`}>
+      <div
+        className={`tl-card ending ${key === 'cancelled' ? '' : 'warn'}`}
+        role={last?.status === 412 ? 'alert' : undefined}
+      >
         <h3>{ending.title}</h3>
-        <p>{body}</p>
+        <p>{stop ? L.jobApproval.verify[key === 'jobChanged' ? 'changed' : 'unknown'] : body}</p>
+        {stop && <JobStatusCheck key={stop.job.id} job={stop.job} admin={isAdmin} />}
         <div className="tl-acts">
+          {key === 'removalUnknown' && (
+            <Link className="link" to="/">
+              {L.removal.projects}
+            </Link>
+          )}
+          {(key === 'removalChanged' || key === 'removalUnavailable' || key === 'removalExpired') &&
+            project && (
+              <Link className="link" to={`/p/${project}/operate`}>
+                {L.removal.overview}
+              </Link>
+            )}
+          {screen &&
+            project &&
+            (screen === 'operate/drift' ? (
+              <DriftLink project={project} />
+            ) : (
+              <Link className="link" to={screenPath(project, screen, copy)}>
+                {screenName(screen)}
+              </Link>
+            ))}
+          {(key === 'reindexChanged' || key === 'photoCheckFailed' || key === 'reindexBusy') &&
+            isAdmin &&
+            project && <OriginalsLink project={project} />}
+          {settingsError && last?.tool === 'set_retention' && isAdmin && project && (
+            <RetentionLink project={project} />
+          )}
+          {(key === 'keyChanged' || key === 'keyUnavailable' || key === 'keyUnknown') &&
+            project && (
+              <Link
+                className="link"
+                to={
+                  isAdmin
+                    ? '/admin/line-keys?project=' +
+                      encodeURIComponent(project) +
+                      '#issued-keys-title'
+                    : '/p/' + encodeURIComponent(project) + '/settings#issued-keys-title'
+                }
+              >
+                {L.lineKey.link}
+              </Link>
+            )}
+          {(key === 'webhookChanged' ||
+            key === 'webhookMissing' ||
+            key === 'webhookDisabled' ||
+            key === 'webhookInvalid') &&
+            project && (
+              <Link
+                className="link"
+                to={
+                  isAdmin
+                    ? '/admin/line-keys?project=' + encodeURIComponent(project) + '#webhook-title'
+                    : '/p/' + encodeURIComponent(project) + '/settings#webhook-title'
+                }
+              >
+                {M.endings.webhookChanged.link}
+              </Link>
+            )}
+          {(key === 'gpuChanged' || key === 'gpuCpuOnly' || key === 'gpuUnavailable') &&
+            isAdmin && (
+              <Link className="link" to="/admin/gpus">
+                {M.endings.gpuChanged.link}
+              </Link>
+            )}
+          {(key === 'normalLabelMissing' || key === 'deletionUnavailable') && project && (
+            <Link className="link" to={screenPath(project, 'data')}>
+              {screenName('data')}
+            </Link>
+          )}
+          {(key === 'labelFolderUnavailable' ||
+            key === 'ambiguousFolder' ||
+            key === 'operationFolder' ||
+            key === 'operationChanged') &&
+            isAdmin && (
+              <Link className="link" to="/admin/folders">
+                {M.endings.labelFolderUnavailable.link}
+              </Link>
+            )}
           {key === 'budget' && isAdmin && (
             <Link className="link" to={settingsHref}>
               {M.settingsLink}
             </Link>
           )}
-          {(key === 'provider' || key === 'other') && onRetry && (
-            <Button size="sm" onClick={onRetry}>
-              {M.retry}
-            </Button>
-          )}
+          {(key === 'provider' || key === 'other') && retryAction}
         </div>
       </div>
     </li>

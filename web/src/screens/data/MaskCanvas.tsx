@@ -7,11 +7,15 @@ import {
   useState,
   type KeyboardEvent,
   type PointerEvent,
+  type ReactNode,
 } from 'react';
 import type { MaskInfo, MaskStroke } from '../../api/segmentation';
 import type { Photo } from '../../api/types';
 import { Button } from '../../components/Button';
-import { decodeMask } from '../../components/maskImage';
+import { ZoomStage } from '../../components/ZoomStage';
+import { useStagePhoto } from '../../components/useStagePhoto';
+import { decodeMask, MaskChanged, maskSource } from '../../components/maskImage';
+import { photoRenditions } from '../../domain/photoRenditions';
 import {
   MAX_POINTS,
   MAX_STROKES,
@@ -24,18 +28,33 @@ import {
   type Raster,
 } from '../../domain/mask';
 import { segmentation as M } from '../../messages';
+import { isTyping } from './DetectionEditor';
 
 export type MaskTool = 'brush' | 'erase' | 'polygon' | 'rectangle' | 'pan';
 
 export interface MaskCanvasHandle {
   /** 저장하지 않은 획 (서버의 지금 마스크 위에 더한다) */
   strokes: () => MaskStroke[];
+  /** 진행 중인 획과 닫지 않은 도형은 아직 저장할 수 없다. */
+  drawing: () => boolean;
+  /** 한 단계 되돌리기·다시 실행 (저장하지 않은 획이 없으면 저장된 단계로 넘긴다) */
+  undo: () => void;
+  redo: () => void;
+  /** 복구한 획을 지금 마스크 위에 다시 놓는다. 마스크를 아직 읽지 못했으면 false. */
+  restore: (strokes: MaskStroke[]) => boolean;
 }
 
 export interface MaskCanvasState {
+  photoId: string;
+  revision: number;
+  ready: boolean;
+  restored: boolean;
   count: number;
+  drawing: boolean;
   canUndo: boolean;
   canRedo: boolean;
+  /** 다시 실행할 수 있는 저장하지 않은 획 수 */
+  redoCount: number;
   /** 지금 마스크에 칠한 영역이 있는가 */
   painted: boolean;
   /** 칠한 종류 */
@@ -51,14 +70,30 @@ interface Props {
   classes: readonly string[];
   activeClass: string;
   disabled: boolean;
+  showMask: boolean;
+  onShowMask: (visible: boolean) => void;
   onState: (s: MaskCanvasState) => void;
   onSave: () => void;
+  onMaskChanged: () => void;
   onPickClass: (index: number) => void;
   onNavigate: (delta: number) => void;
   /** Shift+N: 결함 없음으로 저장하고 다음 사진 */
   onNoDefect: () => void;
   /** 한도를 넘는 등 그릴 수 없을 때 알린다 */
   onProblem: (message: string) => void;
+  /** 사진 위에 함께 그리는 것 (초안 등). 원본 좌표를 백분율로 놓는다. */
+  overlay?: ReactNode;
+  /**
+   * 고르기: 그리지 않고 점(칠한 영역 고르기) 또는 박스(박스를 영역으로)를 부모에 넘긴다.
+   * null이면 평소처럼 그린다.
+   */
+  pick?:
+    | { kind: 'point'; onPick: (p: [number, number]) => void }
+    | {
+        kind: 'box';
+        onPick: (box: [number, number, number, number]) => void;
+      }
+    | null;
 }
 
 const TOOLS: { tool: MaskTool; key: string }[] = [
@@ -69,10 +104,10 @@ const TOOLS: { tool: MaskTool; key: string }[] = [
   { tool: 'pan', key: 'H' },
 ];
 
-const MIN_ZOOM = 1;
-const MAX_ZOOM = 16;
-
-type Load = { state: 'loading' } | { state: 'error' } | { state: 'ready' };
+type Load =
+  | { state: 'loading' }
+  | { state: 'error'; changed: boolean }
+  | { state: 'ready'; revision: number };
 
 /** 도구 아이콘 (글자와 함께 보인다) */
 function ToolIcon({ tool }: { tool: MaskTool }) {
@@ -108,8 +143,18 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 /**
  * 마스크 편집 화면: 원본 사진 위에 서버 마스크를 색으로 겹치고, 브러시·지우개·다각형·사각형으로 획을 더한다.
  * 획은 저장 전까지 이 화면에만 있다 (되돌리기·다시 실행). 저장은 부모가 `strokes()`를 읽어 서버에 보낸다.
- * 확대·이동: 마우스 휠, 이동 도구, Space를 누른 채 끌기. 키보드: 방향키로 십자 표시를 옮기고 Space로 찍는다.
+ * 사진 보기는 다른 편집기와 같은 ZoomStage다: 휠·집기·+ − 0 키로 확대, Space+끌기·가운데 단추·이동 도구로 이동,
+ * 밝기·대비(보기 전용)와 원본 픽셀 좌표. 칠하는 좌표는 원본 크기 상자 안의 위치로 계산하므로 배율과 무관하다.
+ * 키보드: 방향키로 십자 표시를 옮기고 Space로 찍는다.
  */
+const TOOL_KEYS: Record<string, MaskTool> = {
+  b: 'brush',
+  e: 'erase',
+  p: 'polygon',
+  r: 'rectangle',
+  h: 'pan',
+};
+
 export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanvas(
   {
     photo,
@@ -117,14 +162,19 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     classes,
     activeClass,
     disabled,
+    showMask,
+    onShowMask,
     onState,
     onSave,
+    onMaskChanged,
     onPickClass,
     onNavigate,
     redoAccepted,
     undoAccepted,
     onNoDefect,
     onProblem,
+    overlay,
+    pick = null,
   },
   ref,
 ) {
@@ -136,19 +186,22 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   const [diameter, setDiameter] = useState(() =>
     Math.max(3, Math.round(Math.min(width, height) / 40)),
   );
-  const [showMask, setShowMask] = useState(true);
   const [opacity, setOpacity] = useState(60);
-  const [strokes, setStrokes] = useState<MaskStroke[]>([]);
+  const [strokes, setStrokeState] = useState<MaskStroke[]>([]);
+  // 저장은 부모가 strokes()로 읽는다. 획을 놓자마자 사진을 넘겨도(다시 그리기 전) 빠지지 않게 바로 반영한다.
+  const strokesNow = useRef<MaskStroke[]>([]);
+  const setStrokes = useCallback((next: MaskStroke[]) => {
+    strokesNow.current = next;
+    setStrokeState(next);
+  }, []);
   const [redo, setRedo] = useState<MaskStroke[]>([]);
   const [palette, setPalette] = useState<string[]>(info.classes);
-  const [view, setView] = useState({ z: 1, x: 0, y: 0 });
-  const [size, setSize] = useState({ w: 0, h: 0 });
+  /** 원본 픽셀 하나가 화면에서 차지하는 px (사진 보기의 배율) */
+  const [scale, setScale] = useState(1);
   const [draft, setDraft] = useState<[number, number][]>([]); // 진행 중인 다각형·사각형·브러시의 점
   const [hover, setHover] = useState<[number, number] | null>(null);
   const [keyCursor, setKeyCursor] = useState<[number, number] | null>(null);
-  const [spaceDown, setSpaceDown] = useState(false);
 
-  const viewport = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const base = useRef<Raster | null>(null);
@@ -158,19 +211,17 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   const serverClasses = useRef(info.classes);
   serverClasses.current = info.classes;
   const classKey = info.classes.join('\u0001');
-  const pan = useRef<{ px: number; py: number; x: number; y: number } | null>(null);
   const brush = useRef<{ points: [number, number][]; cls: string | null } | null>(null);
   const frame = useRef(0);
 
-  const fitted = size.w > 0 && size.h > 0;
-  const boxW = fitted ? Math.min(size.w, (size.h * width) / height) : 0;
-  const boxH = fitted ? (boxW * height) / width : 0;
-  const scale = boxW > 0 ? (boxW * view.z) / width : 1; // 원본 픽셀 하나가 화면에서 차지하는 px
-
-  useImperativeHandle(ref, () => ({ strokes: () => strokes }), [strokes]);
+  const renditions = photoRenditions(photo);
+  const image = useStagePhoto(photo.id, renditions.base);
+  const ready = image.ready && load.state === 'ready' && load.revision === info.revision;
+  const restored = useRef<MaskStroke[] | null>(null);
 
   /* ---------- 서버 마스크 읽기 ---------- */
   const [reload, setReload] = useState(0);
+  const source = maskSource(info);
   useEffect(() => {
     let cancelled = false;
     // 사진이나 서버 마스크가 바뀌면 저장 전 획을 버리고 서버 마스크를 새로 읽는다.
@@ -180,79 +231,34 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     setDraft([]);
     setKeyCursor(null);
     brush.current = null;
-    decodeMask(
-      `${info.maskUrl}${info.maskUrl.startsWith('data:') ? '' : `?r=${info.revision}`}`,
-      width,
-      height,
-    )
+    decodeMask(source, width, height)
       .then((raster) => {
         if (cancelled) return;
         base.current = raster;
         work.current = { ...raster, data: raster.data.slice() };
         paletteRef.current = serverClasses.current;
         setPalette(serverClasses.current);
-        setLoad({ state: 'ready' });
+        setLoad({ state: 'ready', revision: info.revision });
         setTick((t) => t + 1);
       })
-      .catch(() => {
-        if (!cancelled) setLoad({ state: 'error' });
+      .catch((err) => {
+        if (!cancelled) setLoad({ state: 'error', changed: err instanceof MaskChanged });
       });
     return () => {
       cancelled = true;
     };
-  }, [info.maskUrl, info.revision, classKey, width, height, photo.id, reload]);
+  }, [source, info.revision, classKey, width, height, photo.id, reload, setStrokes]);
 
-  /* ---------- 화면 크기에 맞춤 ---------- */
+  /* ---------- 배율: 원본 크기 × 배율로 놓인 칸의 너비에서 읽는다 ---------- */
   useEffect(() => {
-    const el = viewport.current;
+    const el = stage.current;
     if (!el) return;
-    const read = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    const read = () => el.clientWidth > 0 && setScale(el.clientWidth / width);
     read();
     const observer = new ResizeObserver(read);
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
-
-  const fit = useCallback(() => {
-    setView({ z: 1, x: (size.w - boxW) / 2, y: (size.h - boxH) / 2 });
-  }, [size.w, size.h, boxW, boxH]);
-
-  useEffect(() => {
-    if (fitted) fit();
-    // 사진이 바뀌거나 칸 크기가 바뀌면 맞춤으로 돌아간다.
-  }, [fitted, fit, photo.id]);
-
-  const clampView = useCallback(
-    (v: { z: number; x: number; y: number }) => ({
-      z: v.z,
-      x: clamp(v.x, 48 - boxW * v.z, size.w - 48),
-      y: clamp(v.y, 48 - boxH * v.z, size.h - 48),
-    }),
-    [boxW, boxH, size.w, size.h],
-  );
-
-  const zoomAt = useCallback(
-    (factor: number, px: number, py: number) => {
-      setView((v) => {
-        const z = clamp(v.z * factor, MIN_ZOOM, MAX_ZOOM);
-        return clampView({ z, x: px - ((px - v.x) * z) / v.z, y: py - ((py - v.y) * z) / v.z });
-      });
-    },
-    [clampView],
-  );
-
-  // 휠 확대: 브라우저가 페이지를 스크롤하지 않도록 passive 없이 붙인다.
-  useEffect(() => {
-    const el = viewport.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const r = el.getBoundingClientRect();
-      zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [zoomAt]);
+  }, [width]);
 
   /* ---------- 칠하기 ---------- */
   useEffect(() => {
@@ -278,14 +284,20 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     const w = work.current;
     const present = w ? Object.keys(pixelsPerClass(w, palette)) : [];
     onState({
+      ready,
+      photoId: photo.id,
+      revision: info.revision,
+      restored: strokes.length > 0 && restored.current === strokes,
       count: strokes.length,
+      drawing: draft.length > 0,
       canUndo: strokes.length > 0,
       canRedo: redo.length > 0,
+      redoCount: redo.length,
       painted: present.length > 0,
       classes: present,
     });
     // tick: 마스크가 바뀌면 칠한 종류를 다시 센다.
-  }, [strokes, redo, palette, tick, onState]);
+  }, [strokes, redo, palette, tick, onState, photo.id, info.revision, ready, draft.length]);
 
   /* ---------- 획 더하기·되돌리기 ---------- */
   const rebuildFrom = useCallback((next: MaskStroke[]) => {
@@ -310,11 +322,11 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
         paletteRef.current = nextPalette;
         setPalette(nextPalette);
       }
-      setStrokes((s) => [...s, stroke]);
+      setStrokes([...strokesNow.current, stroke]);
       setRedo([]);
       setTick((t) => t + 1);
     },
-    [strokes.length, onProblem],
+    [strokes.length, onProblem, setStrokes],
   );
 
   const undo = useCallback(() => {
@@ -324,7 +336,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     setStrokes(next);
     setRedo((r) => [...r, last]);
     rebuildFrom(next);
-  }, [strokes, rebuildFrom, undoAccepted]);
+  }, [strokes, rebuildFrom, undoAccepted, setStrokes]);
 
   const redoStroke = useCallback(() => {
     const last = redo[redo.length - 1];
@@ -333,16 +345,37 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     setRedo((r) => r.slice(0, -1));
     setStrokes(next);
     rebuildFrom(next);
-  }, [redo, strokes, rebuildFrom, redoAccepted]);
+  }, [redo, strokes, rebuildFrom, redoAccepted, setStrokes]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      strokes: () => strokesNow.current,
+      drawing: () => brush.current !== null || draft.length > 0,
+      undo,
+      redo: redoStroke,
+      restore: (next: MaskStroke[]) => {
+        if (!ready || !base.current || strokesNow.current.length || next.length > MAX_STROKES)
+          return false;
+        restored.current = next;
+        setStrokes(next);
+        setRedo([]);
+        rebuildFrom(next);
+        return true;
+      },
+    }),
+    [undo, redoStroke, ready, rebuildFrom, setStrokes, draft.length],
+  );
 
   const cls = tool === 'erase' ? null : activeClass || null;
   const needsClass = tool !== 'erase' && tool !== 'pan';
-  const blocked = disabled || load.state !== 'ready' || (needsClass && !activeClass);
+  const blocked = disabled || !ready || (needsClass && !activeClass);
 
   const closePolygon = useCallback(() => {
+    if (blocked) return;
     if (draft.length >= 3) commit({ kind: 'polygon', cls, points: draft });
     setDraft([]);
-  }, [draft, cls, commit]);
+  }, [draft, cls, commit, blocked]);
 
   /* ---------- 포인터 ---------- */
   const toImage = (clientX: number, clientY: number): [number, number] => {
@@ -368,17 +401,37 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     setTick((t) => t + 1);
   };
 
+  /** 끌기·집기로 사진을 옮기기 시작하면 그리던 것을 버린다 */
+  const cancelGesture = useCallback(() => {
+    if (brush.current) {
+      brush.current = null;
+      rebuildFrom(strokesNow.current);
+    }
+    setDraft([]);
+  }, [rebuildFrom]);
+
+  const changeVisibility = (visible: boolean) => {
+    if (!visible) {
+      cancelGesture();
+      setKeyCursor(null);
+    }
+    onShowMask(visible);
+  };
+
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (!e.isPrimary && e.pointerType !== 'mouse') return;
     stage.current?.focus({ preventScroll: true });
-    const panning = tool === 'pan' || spaceDown || e.button === 1;
-    if (panning) {
-      pan.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y };
+    if (!showMask || tool === 'pan' || e.button !== 0) return;
+    const p = toImage(e.clientX, e.clientY);
+    if (pick) {
+      if (disabled || !ready) return;
+      setKeyCursor(null);
+      if (pick.kind === 'point') return pick.onPick([Math.floor(p[0]), Math.floor(p[1])]);
+      setDraft([p, p]);
       e.currentTarget.setPointerCapture(e.pointerId);
       return;
     }
-    if (e.button !== 0 || blocked) return;
-    const p = toImage(e.clientX, e.clientY);
+    if (blocked) return;
     setKeyCursor(null);
     if (tool === 'brush' || tool === 'erase') {
       brush.current = { points: [p], cls };
@@ -396,11 +449,11 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   };
 
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (!showMask) return;
     const p = toImage(e.clientX, e.clientY);
     setHover(p);
-    if (pan.current) {
-      const a = pan.current;
-      setView((v) => clampView({ z: v.z, x: a.x + e.clientX - a.px, y: a.y + e.clientY - a.py }));
+    if (pick?.kind === 'box' && draft.length === 2 && e.buttons === 1) {
+      setDraft([draft[0] as [number, number], p]);
       return;
     }
     const b = brush.current;
@@ -416,7 +469,19 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   };
 
   const onPointerUp = () => {
-    pan.current = null;
+    if (disabled || !ready || !showMask) return cancelGesture();
+    if (pick?.kind === 'box') {
+      if (draft.length === 2) {
+        const [a, c] = draft as [[number, number], [number, number]];
+        const x = Math.min(a[0], c[0]);
+        const y = Math.min(a[1], c[1]);
+        const w = Math.abs(a[0] - c[0]);
+        const h = Math.abs(a[1] - c[1]);
+        if (w * scale >= 3 && h * scale >= 3) pick.onPick([x, y, w, h]);
+      }
+      setDraft([]);
+      return;
+    }
     const b = brush.current;
     if (b) {
       brush.current = null;
@@ -430,7 +495,48 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   };
 
   /* ---------- 키보드 ---------- */
-  const step = Math.max(1, Math.round(Math.min(width, height) / 100 / view.z));
+  // 키보드 십자 표시는 화면에서 약 6 px씩 (Shift는 8배) 옮긴다.
+  const step = Math.max(1, Math.round(6 / scale));
+  const resizeBrush = (grow: boolean) =>
+    setDiameter((d) =>
+      clamp(
+        Math.round(d * (grow ? 1.25 : 0.8)) + (grow ? 1 : -1),
+        1,
+        Math.max(8, Math.round(Math.max(width, height) / 4)),
+      ),
+    );
+  // 편집 영역 밖(사진 띠, 본문)에 초점이 있어도 단축키 목록의 도구·표시·브러시 크기·저장 키가 같은 일을 한다.
+  // [ ], 1–9, Shift+N과 되돌리기는 화면(SegmentationEditor)이 맡고, 십자 표시 키는 편집 영역 안에서만 쓴다.
+  const outsideKey = useRef<(e: globalThis.KeyboardEvent) => void>(() => undefined);
+  outsideKey.current = (e) => {
+    const t = e.target;
+    if (e.defaultPrevented || e.repeat || e.altKey || isTyping(t)) return;
+    if (t instanceof Element && t.closest('.maskedit, [role="alertdialog"], [role="menu"]')) return;
+    const key = e.key.toLowerCase();
+    if (e.ctrlKey || e.metaKey) {
+      if (key !== 's') return;
+      e.preventDefault();
+      return onSave();
+    }
+    if (TOOL_KEYS[key]) {
+      e.preventDefault();
+      setDraft([]);
+      return setTool(TOOL_KEYS[key] as MaskTool);
+    }
+    if (key === 'o' && !e.shiftKey) {
+      e.preventDefault();
+      return changeVisibility(!showMask);
+    }
+    if (e.key === ',' || e.key === '.') {
+      e.preventDefault();
+      return resizeBrush(e.key === '.');
+    }
+  };
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => outsideKey.current(e);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     if (
@@ -444,10 +550,12 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     const key = e.key.toLowerCase();
     if (mod && key === 'z') {
       e.preventDefault();
+      if (disabled || !ready) return;
       return e.shiftKey ? redoStroke() : undo();
     }
     if (mod && key === 'y') {
       e.preventDefault();
+      if (disabled || !ready) return;
       return redoStroke();
     }
     if (mod && key === 's') {
@@ -455,17 +563,10 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
       return onSave();
     }
     if (mod || e.altKey) return;
-    const tools: Record<string, MaskTool> = {
-      b: 'brush',
-      e: 'erase',
-      p: 'polygon',
-      r: 'rectangle',
-      h: 'pan',
-    };
-    if (tools[key]) {
+    if (TOOL_KEYS[key]) {
       e.preventDefault();
       setDraft([]);
-      return setTool(tools[key] as MaskTool);
+      return setTool(TOOL_KEYS[key] as MaskTool);
     }
     if (/^[1-9]$/.test(e.key)) return onPickClass(Number(e.key) - 1);
     // 모든 사진 편집 화면에 같은 키: [ ] 사진, Shift+N 결함 없음, O 겹침 표시. 브러시 크기는 쉼표·마침표.
@@ -475,26 +576,18 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     }
     if (e.key === 'N' && e.shiftKey) {
       e.preventDefault();
-      return onNoDefect();
+      if (!e.repeat) return onNoDefect();
+      return;
     }
     if (key === 'o' && !e.shiftKey) {
       e.preventDefault();
-      return setShowMask((v) => !v);
+      return changeVisibility(!showMask);
     }
     if (e.key === ',' || e.key === '.') {
       e.preventDefault();
-      const grow = e.key === '.';
-      return setDiameter((d) =>
-        clamp(
-          Math.round(d * (grow ? 1.25 : 0.8)) + (grow ? 1 : -1),
-          1,
-          Math.max(8, Math.round(Math.max(width, height) / 4)),
-        ),
-      );
+      return resizeBrush(e.key === '.');
     }
-    if (e.key === '+' || e.key === '=') return zoomAt(1.25, size.w / 2, size.h / 2);
-    if (e.key === '-') return zoomAt(0.8, size.w / 2, size.h / 2);
-    if (e.key === '0') return fit();
+    // + − 0 (Shift+0)은 사진 보기가 받는다.
     if (e.key === 'PageUp') {
       e.preventDefault();
       return onNavigate(-1);
@@ -513,9 +606,11 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
       return setDraft((d) => d.slice(0, -1));
     }
     if (!onStage) return;
+    // 포인터가 사진 위에 있으면 Space는 사진 보기의 이동(Space+끌기)이다. 키보드 십자 표시를 쓰는 중이면 찍기다.
+    if (e.key === ' ' && hover && !keyCursor) return;
     if (e.key === ' ' && !e.repeat) {
       e.preventDefault();
-      if (tool === 'pan') return;
+      if (tool === 'pan' || !showMask) return;
       if (!keyCursor) return setKeyCursor([width / 2, height / 2]);
       if (blocked) return;
       const p = keyCursor;
@@ -553,35 +648,15 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     }
   };
 
-  const onKeyUp = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === ' ') setSpaceDown(false);
-  };
-  const markSpace = (e: KeyboardEvent<HTMLDivElement>) => {
-    // 이동 단축키: 포인터가 칸 안에 있고 칸에 초점이 있을 때 Space를 누른 채 끌면 이동한다.
-    if (e.key === ' ' && hover && e.target === stage.current && !keyCursor) setSpaceDown(true);
-  };
-
   const hint = tool === 'polygon' ? M.polygonHint : tool === 'rectangle' ? M.rectangleHint : null;
   const cursorStyle =
-    tool === 'pan' || spaceDown
-      ? pan.current
-        ? 'grabbing'
-        : 'grab'
-      : blocked
-        ? 'not-allowed'
-        : 'crosshair';
+    tool === 'pan' ? undefined : pick ? 'crosshair' : blocked ? 'not-allowed' : 'crosshair';
+  const boxPicking = pick?.kind === 'box';
   const colour = cls ? classColor(classes, cls) : '#ffffff';
   const kc = keyCursor;
 
   return (
-    <div
-      className="maskedit"
-      onKeyDown={(e) => {
-        markSpace(e);
-        onKeyDown(e);
-      }}
-      onKeyUp={onKeyUp}
-    >
+    <div className="maskedit" onKeyDown={onKeyDown}>
       <div className="mask-tools" role="toolbar" aria-label={M.toolsLabel}>
         <div className="seg" role="radiogroup" aria-label={M.toolsLabel}>
           {TOOLS.map(({ tool: t, key }) => (
@@ -596,7 +671,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
                 }}
               />
               <ToolIcon tool={t} />
-              <span>{M.tools[t]}</span>
+              <span className="tool-name">{M.tools[t]}</span>
             </label>
           ))}
         </div>
@@ -613,53 +688,11 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
           <span className="small muted mono">{M.px(diameter)}</span>
         </label>
         <div className="row">
-          <Button
-            size="sm"
-            disabled={(!undoAccepted && strokes.length === 0) || disabled}
-            onClick={undo}
-            title="Ctrl+Z"
-          >
-            {M.undo}
-          </Button>
-          <Button
-            size="sm"
-            disabled={(!redoAccepted && redo.length === 0) || disabled}
-            onClick={redoStroke}
-            title="Ctrl+Shift+Z"
-          >
-            {M.redo}
-          </Button>
-        </div>
-        <div className="row">
-          <Button
-            size="sm"
-            aria-label={M.zoomOut}
-            onClick={() => zoomAt(0.8, size.w / 2, size.h / 2)}
-            title="−"
-          >
-            −
-          </Button>
-          <span className="small muted mono zoom-value" aria-live="polite">
-            {M.zoomValue(Math.round(view.z * 100))}
-          </span>
-          <Button
-            size="sm"
-            aria-label={M.zoomIn}
-            onClick={() => zoomAt(1.25, size.w / 2, size.h / 2)}
-            title="+"
-          >
-            +
-          </Button>
-          <Button size="sm" onClick={fit} title="0">
-            {M.zoomFit}
-          </Button>
-        </div>
-        <div className="row">
           <label className="check">
             <input
               type="checkbox"
               checked={showMask}
-              onChange={(e) => setShowMask(e.target.checked)}
+              onChange={(e) => changeVisibility(e.target.checked)}
             />
             {M.showMask}
           </label>
@@ -678,7 +711,38 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
         </div>
       </div>
 
-      <div className="mask-view" ref={viewport}>
+      <ZoomStage
+        image={{ width, height }}
+        src={renditions.base}
+        baseLongSide={renditions.baseLongSide}
+        detailSrc={renditions.detail}
+        alt={photo.file}
+        name={photo.file}
+        mode={tool === 'pan' ? 'view' : 'editor'}
+        {...image.stage}
+        rememberKey={'mask-editor:' + photo.id}
+        adjustScope="mask-editor"
+        className="mask-view"
+        stable
+        notice={
+          image.notice ??
+          (!showMask ? (
+            <p className="mask-hint" role="status">
+              {M.maskHidden}
+            </p>
+          ) : (
+            // 도구 안내(다각형·사각형·키보드 십자 표시)만 사진 위에 보인다. 기본 키 안내는 화면 읽기 프로그램에만 읽힌다.
+            <p
+              className={kc || hint ? 'mask-hint' : 'mask-hint sr'}
+              id="mask-help"
+              aria-live="polite"
+            >
+              {kc ? M.position(Math.round(kc[0]), Math.round(kc[1])) : (hint ?? M.help[3])}
+            </p>
+          ))
+        }
+        onGestureStart={cancelGesture}
+      >
         <div
           ref={stage}
           className="mask-stage"
@@ -686,22 +750,16 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
           role="application"
           aria-label={M.stageAria(photo.file)}
           aria-describedby="mask-help"
-          aria-busy={load.state === 'loading'}
-          style={{
-            width: boxW,
-            height: boxH,
-            transform: `translate(${view.x}px, ${view.y}px) scale(${view.z})`,
-            cursor: cursorStyle,
-          }}
+          aria-busy={!ready && load.state !== 'error' && !image.failed}
+          data-picking={pick?.kind}
+          style={{ cursor: cursorStyle }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
           onPointerLeave={() => setHover(null)}
-          onDoubleClick={() => tool === 'polygon' && closePolygon()}
-          onBlur={() => setSpaceDown(false)}
+          onDoubleClick={() => tool === 'polygon' && !pick && closePolygon()}
         >
-          {photo.original && <img src={photo.original.url} alt="" draggable={false} />}
           <canvas
             ref={canvas}
             width={width}
@@ -715,7 +773,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
             preserveAspectRatio="none"
             aria-hidden="true"
           >
-            {draft.length >= 1 && tool === 'polygon' && (
+            {draft.length >= 1 && tool === 'polygon' && !pick && (
               <>
                 <polyline
                   points={[...draft, ...(hover ? [hover] : [])].map((p) => p.join(',')).join(' ')}
@@ -738,7 +796,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
                 ))}
               </>
             )}
-            {tool === 'rectangle' && draft.length >= 1 && (
+            {(tool === 'rectangle' || boxPicking) && draft.length >= 1 && (
               <rect
                 x={Math.min(
                   (draft[0] as [number, number])[0],
@@ -763,7 +821,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
                 vectorEffect="non-scaling-stroke"
               />
             )}
-            {hover && !kc && (tool === 'brush' || tool === 'erase') && !blocked && (
+            {hover && !kc && !pick && (tool === 'brush' || tool === 'erase') && !blocked && (
               <circle
                 cx={hover[0]}
                 cy={hover[1]}
@@ -809,17 +867,18 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
           )}
           {load.state === 'error' && (
             <div className="mask-state" role="alert">
-              <p>{M.maskFailed}</p>
-              <Button size="sm" onClick={() => setReload((n) => n + 1)}>
+              <p>{load.changed ? M.maskChanged : M.maskFailed}</p>
+              <Button
+                size="sm"
+                onClick={load.changed ? onMaskChanged : () => setReload((n) => n + 1)}
+              >
                 {M.maskRetry}
               </Button>
             </div>
           )}
+          {showMask && overlay}
         </div>
-      </div>
-      <p className="small muted mask-hint" id="mask-help" aria-live="polite">
-        {kc ? M.position(Math.round(kc[0]), Math.round(kc[1])) : (hint ?? M.help[3])}
-      </p>
+      </ZoomStage>
     </div>
   );
 });

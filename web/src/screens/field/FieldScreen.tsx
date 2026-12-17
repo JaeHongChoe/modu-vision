@@ -1,11 +1,15 @@
 import { usePersonName } from '../TeamSession';
 import { ApiError } from '../../api/types';
+import { isRevisionConflict, friendlyMessage } from '../../api/errors';
+import type { Decision } from '../../api/line';
+import { FieldComparisonResult, comparisonComplete } from './FieldComparisonResult';
 import { CandidateReview } from './CandidateReview';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../../api/context';
-import { useModels, useProject, useSetActiveModel } from '../../api/hooks';
+import { useModels, useProject } from '../../api/hooks';
+import { DesignateDialog } from '../operation/DesignateDialog';
 import { useDecisions } from '../../api/lineHooks';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
@@ -14,23 +18,22 @@ import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { PageHeading } from '../../components/PageHeading';
 import { WarningBox } from '../../components/Warning';
 import { VerdictBadge } from '../../components/VerdictBadge';
-import { formatUnix } from '../../domain/format';
-import type { Verdict } from '../../api/types';
+import { formatShortId, formatUnix } from '../../domain/format';
+import { directConfirmation } from '../../domain/operationToday';
+import { photoOfDecision } from '../../domain/fieldNotice';
+import { numberedModelTitle } from '../../domain/modelNames';
+import { training as T } from '../../messages';
+import type { Verdict, EvaluationStage } from '../../api/types';
+import { record as recordMessages } from '../../messages.record';
 import { common } from '../../messages';
-import { field as M } from '../../messages.field';
+import { field as M, fieldVerdict } from '../../messages.field';
+import { Pill } from '../../components/Tag';
+import { ConfirmDialog } from '../../components/Dialogs';
+import { fieldCandidateStatus, unreportedTestCount } from '../../domain/training';
+import type { FieldCounts, FieldHoldout } from '../../api/generated';
 import { usePageTitle } from '../../usePageTitle';
 
 const TONE: Record<string, Verdict> = { OK: 'ok', NG: 'bad', REVIEW: 'recheck' };
-
-export function FieldEntry({ id }: { id: string }) {
-  const field = useApi().field;
-  const q = useDecisions(field ? id : undefined, { limit: 1 });
-  return field && !q.isPlaceholderData && q.data?.items.length ? (
-    <Link className="btn sm" to={`/p/${id}/result/field`}>
-      {M.entry}
-    </Link>
-  ) : null;
-}
 
 export function FieldScreen({ id }: { id: string }) {
   usePageTitle(M.title);
@@ -41,7 +44,7 @@ export function FieldScreen({ id }: { id: string }) {
   const q = useQuery({ queryKey: ['field', id], queryFn: () => service.summary(id) });
   const head = (
     <div className="page-head">
-      <Link className="crumb" to={`/p/${id}/result`}>
+      <Link className="crumb" to={`/p/${id}/operate/model`}>
         {M.back}
       </Link>
       <PageHeading>{M.title}</PageHeading>
@@ -53,6 +56,11 @@ export function FieldScreen({ id }: { id: string }) {
       <section className="screen page-md">
         {head}
         <ErrorBlock message={q.error.message} onRetry={() => void q.refetch()} />
+        {q.data &&
+          q.error instanceof ApiError &&
+          ['unreachable', 'unavailable', 'http-503'].includes(q.error.code) && (
+            <SendSection key={id} id={id} holdout={q.data.holdout} paused />
+          )}
       </section>
     );
   if (!q.data)
@@ -64,7 +72,6 @@ export function FieldScreen({ id }: { id: string }) {
     );
   const s = q.data;
   const since = formatUnix(s.since);
-  const decisions = Object.entries(s.byDecision).filter(([, count]) => count > 0);
   return (
     <section className="screen page-md">
       {head}
@@ -77,41 +84,19 @@ export function FieldScreen({ id }: { id: string }) {
             <p className="small muted">{since ? M.summary.since(since) : M.summary.sinceAll}</p>
           </div>
         </div>
-        {s.confirmed === 0 && decisions.length === 0 ? (
+        {!s.trial &&
+        !s.unverifiedCount &&
+        s.confirmed === 0 &&
+        !Object.values(s.byDecision).some(Boolean) ? (
           <p className="muted">{M.summary.empty}</p>
         ) : (
           <>
-            <div className="stat-row">
-              <div>
-                <b>{M.summary.count(s.confirmed)}</b>
-                <span>{M.summary.confirmed}</span>
-              </div>
-              <div>
-                <b>{M.summary.count(s.byAgreement.disagree ?? 0)}</b>
-                <span>{M.summary.disagree}</span>
-              </div>
-              <div>
-                <b>{M.summary.count(s.byAgreement.agree ?? 0)}</b>
-                <span>{M.summary.agree}</span>
-              </div>
-            </div>
-            {decisions.length > 0 && (
-              <div className="row">
-                <span className="small muted">{M.summary.byDecision}</span>
-                <ul className="inline-list">
-                  {decisions.map(([k, count]) => (
-                    <li key={k}>
-                      <VerdictBadge tone={TONE[k] ?? 'kind'}>
-                        {`${M.verdicts[k] ?? k} ${M.summary.count(count)}`}
-                      </VerdictBadge>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+            <CandidateCounts s={s} />
+            {s.trial && <CandidateCounts s={s.trial} trial />}
+            {!!s.unverifiedCount && (
+              <p className="small">{M.summary.unverified(s.unverifiedCount)}</p>
             )}
-            {(s.byAgreement.unknown ?? 0) > 0 && (
-              <p className="small muted">{M.summary.unknown(s.byAgreement.unknown ?? 0)}</p>
-            )}
+            <p className="small muted">{M.summary.basis}</p>
           </>
         )}
         {s.suggestRetraining && (
@@ -135,11 +120,11 @@ export function FieldScreen({ id }: { id: string }) {
           <h2>{M.driftCard.title}</h2>
           <p className="small muted">{M.driftCard.lead}</p>
         </div>
-        <Link className="btn" to={`/p/${id}/result/drift`}>
+        <Link className="btn" to={`/p/${id}/operate/drift`}>
           {M.driftCard.open}
         </Link>
       </div>
-      <SendSection id={id} />
+      <SendSection key={id} id={id} holdout={s.holdout} />
       {classification && (
         <details className="adv" onToggle={(e) => setReviewOpen(e.currentTarget.open)}>
           <summary>
@@ -151,59 +136,238 @@ export function FieldScreen({ id }: { id: string }) {
       <CompareSection
         id={id}
         activeModelId={s.activeModelId}
-        onActivated={() => void q.refetch()}
+        holdout={s.holdout}
+        refresh={() => void q.refetch()}
       />
     </section>
   );
 }
 
-function SendSection({ id }: { id: string }) {
+function CandidateCounts({ s, trial = false }: { s: FieldCounts; trial?: boolean }) {
+  const decisions = Object.entries(s.byDecision).filter(([, count]) => count > 0);
+  const count = decisions.reduce((n, [, value]) => n + value, 0);
+  if (!count && !s.confirmed) return null;
+  return (
+    <div className="stack">
+      {trial ? (
+        <div className="row">
+          <Pill tone="warn">{M.summary.trial}</Pill>
+          <span className="small">{M.summary.trialScope(count)}</span>
+        </div>
+      ) : (
+        <h3 className="h4">{M.summary.scope(count)}</h3>
+      )}
+      <div className="stat-row">
+        <div>
+          <b>{M.summary.count(s.confirmed)}</b>
+          <span>{trial ? M.summary.trialConfirmed : M.summary.confirmed}</span>
+        </div>
+        <div>
+          <b>{M.summary.count(s.byAgreement.disagree ?? 0)}</b>
+          <span>{M.summary.disagree}</span>
+        </div>
+        <div>
+          <b>{M.summary.count(s.byAgreement.agree ?? 0)}</b>
+          <span>{M.summary.agree}</span>
+        </div>
+      </div>
+      {decisions.length > 0 && (
+        <div className="row">
+          <span className="small muted">{M.summary.byDecision}</span>
+          <ul className="inline-list">
+            {decisions.map(([key, value]) => (
+              <li key={key}>
+                <VerdictBadge tone={Object.hasOwn(TONE, key) ? TONE[key]! : 'kind'}>
+                  {`${fieldVerdict(key)} ${M.summary.count(value)}`}
+                </VerdictBadge>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {(s.byAgreement.unknown ?? 0) > 0 && (
+        <p className="small muted">{M.summary.unknown(s.byAgreement.unknown ?? 0)}</p>
+      )}
+    </div>
+  );
+}
+
+function choice(row: Decision) {
+  const latest = row.overrideHistory.at(-1);
+  const revision = latest?.revision;
+  const source = photoOfDecision(row.decisionId);
+  return {
+    decisionId: row.decisionId,
+    source,
+    shortNumber: source ? formatShortId(source.runId) + '-' + source.photoId : row.decisionId,
+    number: source ? M.send.selection(formatShortId(source.runId), source.photoId) : row.decisionId,
+    digest: row.photoHash,
+    name: row.name,
+    verdict:
+      row.sorting && typeof latest?.decision === 'string' && !latest.closureReason
+        ? fieldVerdict(latest.decision, true)
+        : row.verdict,
+    trial: Boolean(row.trial),
+    sorting: Boolean(row.sorting),
+    reserved: Boolean(row.reservedHoldout),
+    training: Boolean(row.reservedTraining),
+    closed: Boolean(latest?.closureReason),
+    revision:
+      typeof revision === 'number' && Number.isInteger(revision) && revision > 0 ? revision : null,
+  };
+}
+type Choice = ReturnType<typeof choice>;
+
+function SendSection({
+  id,
+  holdout,
+  paused = false,
+}: {
+  id: string;
+  holdout: FieldHoldout | null | undefined;
+  paused?: boolean;
+}) {
   const person = usePersonName();
   const service = useApi().field!;
   const qc = useQueryClient();
   const pickId = useId();
   const [after, setAfter] = useState<string>();
-  const [selected, setSelected] = useState('');
-  const [held, setHeld] = useState<Record<string, string>>({});
+  const [selection, setSelection] = useState<Choice>();
+  const selected = selection?.decisionId ?? '';
+  const [held, setHeld] = useState<Record<string, Choice>>({});
+  const [refusal, setRefusal] = useState<{ key: string; message: string }>();
+  const refusedRow = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (!refusal) return;
+    refusedRow.current?.focus({ preventScroll: true });
+    refusedRow.current?.scrollIntoView({ block: 'center' });
+  }, [refusal, paused]);
+  const [removed, setRemoved] = useState('');
   const [freezeConfirm, setFreezeConfirm] = useState(false);
-  const records = useDecisions(id, { limit: 20, ...(after ? { after } : {}) });
+  const [open, setOpen] = useState(false);
+  const records = useDecisions(open ? id : undefined, {
+    limit: 20,
+    reviewedOnly: true,
+    ...(after ? { after } : {}),
+  });
+  const eligible =
+    records.data?.items
+      .filter(
+        (r) => r.source !== 'api' && directConfirmation(r) && r.overrideHistory.at(-1)?.decision,
+      )
+      .map(choice) ?? [];
+  const picked = eligible.find(
+    (row) => row.decisionId === selected && row.revision === selection?.revision,
+  );
+  const listed =
+    !!picked?.digest && !holdout && Object.values(held).some((row) => row.digest === picked.digest);
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['decisions', id] });
+    void qc.invalidateQueries({ queryKey: ['field', id] });
+    void qc.invalidateQueries({ queryKey: ['fieldPending', id] });
+  };
+  const reloadChanged = (error: Error) => {
+    if (!(error instanceof ApiError)) return;
+    if (!isRevisionConflict(error) && error.code !== 'needs_review') {
+      if (
+        ['reserved_holdout', 'invalid_holdout', 'already_frozen'].includes(error.code) ||
+        error.details[0]
+      )
+        refresh();
+      return;
+    }
+    setSelection(undefined);
+    setFreezeConfirm(false);
+    const key = error.details[0];
+    if (key && Object.hasOwn(held, key)) {
+      const next = { ...held };
+      setRemoved(next[key]!.name);
+      setRefusal(undefined);
+      delete next[key];
+      setHeld(next);
+    }
+    refresh();
+  };
   const send = useMutation({
-    mutationFn: (flagged: boolean) => service.send(id, selected, flagged),
+    mutationFn: (flagged: boolean) => {
+      if (picked?.revision == null)
+        throw new ApiError('revision_required', friendlyMessage('revision_required', ''));
+      return service.send(id, picked.decisionId, flagged, picked.revision);
+    },
+    onError: reloadChanged,
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['field', id] });
+      refresh();
       void qc.invalidateQueries({ queryKey: ['dataset', id] });
-      void qc.invalidateQueries({ queryKey: ['fieldPending', id] });
     },
   });
   const freeze = useMutation({
-    mutationFn: () => service.freeze(id, Object.keys(held)),
-    onSuccess: () => setFreezeConfirm(false),
+    mutationFn: () => {
+      const revisions = Object.fromEntries(
+        Object.entries(held).map(([key, row]) => {
+          if (row.revision == null)
+            throw new ApiError('revision_required', friendlyMessage('revision_required', ''));
+          return [key, row.revision];
+        }),
+      );
+      return service.freeze(id, Object.keys(held), revisions);
+    },
+    onError: (error) => {
+      reloadChanged(error);
+      if (
+        error instanceof ApiError &&
+        !isRevisionConflict(error) &&
+        error.code !== 'needs_review'
+      ) {
+        const key = error.details[0];
+        if (key && Object.hasOwn(held, key)) {
+          setRefusal({ key, message: error.message });
+          setFreezeConfirm(false);
+        }
+      }
+    },
+    onSuccess: () => {
+      setFreezeConfirm(false);
+      refresh();
+    },
   });
-  const eligible =
-    records.data?.items.filter((r) => r.source !== 'api' && r.overrideHistory.at(-1)?.decision) ??
-    [];
+  const busy = paused || send.isPending || freeze.isPending || records.isFetching;
+  const canSend =
+    picked?.revision != null &&
+    !!picked.digest &&
+    !picked.reserved &&
+    !picked.closed &&
+    !listed &&
+    !busy;
   const event = send.data?.provenance.at(-1);
+  const needsFlag = send.error instanceof ApiError && send.error.code === 'human_review_required';
   const heldCount = Object.keys(held).length;
+  const hasTrial = Object.values(held).some((row) => row.trial);
   const reset = () => {
+    setRemoved('');
     send.reset();
     if (!freeze.isSuccess) freeze.reset();
     setFreezeConfirm(false);
   };
   const move = (cursor: string | undefined) => {
     setAfter(cursor);
-    setSelected('');
+    setSelection(undefined);
     reset();
   };
   return (
-    <details className="adv">
+    <details className="adv" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
         {M.send.summary} <span className="muted small">— {M.send.note}</span>
       </summary>
       <div className="body stack">
         <p className="small muted">{M.send.lead}</p>
+        {holdout && !freeze.data && (
+          <p className="small">
+            {M.compare.frozen(holdout.count)} · {M.send.fixed}
+          </p>
+        )}
         {records.error ? (
-          <FormError>{records.error.message}</FormError>
-        ) : !records.data ? (
+          <ErrorBlock message={records.error.message} onRetry={() => void records.refetch()} />
+        ) : !records.data || records.isPlaceholderData ? (
           <p className="muted small" role="status">
             {common.loading}
           </p>
@@ -216,18 +380,22 @@ function SendSection({ id }: { id: string }) {
               {eligible.length ? (
                 <select
                   id={pickId}
-                  className="select wide"
-                  disabled={send.isPending || freeze.isPending || records.isFetching}
-                  value={selected}
+                  aria-describedby={picked ? pickId + '-choice' : undefined}
+                  className="select field-picker"
+                  disabled={busy}
+                  value={picked?.decisionId ?? ''}
                   onChange={(e) => {
-                    setSelected(e.target.value);
+                    setSelection(eligible.find((r) => r.decisionId === e.target.value));
                     reset();
                   }}
                 >
                   <option value="">{M.send.pick}</option>
                   {eligible.map((r) => (
                     <option key={r.decisionId} value={r.decisionId}>
-                      {M.send.option(r.name, r.verdict)}
+                      {M.send.choice(r.verdict, r.trial, r.shortNumber, r.name)}
+                      {r.closed && ' · ' + M.send.closedTag}
+                      {r.reserved && ' · ' + M.send.reservedTag}
+                      {r.training && ' · ' + M.send.trainingTag}
                     </option>
                   ))}
                 </select>
@@ -236,75 +404,141 @@ function SendSection({ id }: { id: string }) {
                   {M.send.none}
                 </p>
               )}
+              {picked && (
+                <p className="hint field-choice" id={pickId + '-choice'}>
+                  {picked.number} · {M.send.option(picked.name, picked.verdict, picked.trial)}
+                </p>
+              )}
               {(after || records.data.nextCursor) && (
                 <div className="form-actions">
-                  {after && <LinkButton onClick={() => move(undefined)}>{M.send.first}</LinkButton>}
+                  {after && (
+                    <LinkButton disabled={busy} onClick={() => move(undefined)}>
+                      {M.send.first}
+                    </LinkButton>
+                  )}
                   {records.data.nextCursor && (
-                    <LinkButton onClick={() => move(records.data?.nextCursor ?? undefined)}>
+                    <LinkButton
+                      disabled={busy}
+                      onClick={() => move(records.data?.nextCursor ?? undefined)}
+                    >
                       {M.send.more}
                     </LinkButton>
                   )}
                 </div>
               )}
               <div className="form-actions">
-                <Button
-                  disabled={!selected || send.isPending || freeze.isPending}
-                  onClick={() => send.mutate(false)}
-                >
+                <Button disabled={!canSend} onClick={() => send.mutate(false)}>
                   {M.send.toCandidate}
                 </Button>
                 <Button
-                  disabled={!selected || !!held[selected] || heldCount >= 500 || freeze.isSuccess}
-                  onClick={() =>
-                    setHeld({
-                      ...held,
-                      [selected]: eligible.find((r) => r.decisionId === selected)?.name ?? selected,
-                    })
+                  disabled={
+                    picked?.revision == null ||
+                    !picked.digest ||
+                    picked.reserved ||
+                    picked.training ||
+                    picked.closed ||
+                    busy ||
+                    picked.sorting ||
+                    !!holdout ||
+                    listed ||
+                    heldCount >= 500 ||
+                    freeze.isSuccess
                   }
+                  onClick={() => {
+                    if (picked) {
+                      setHeld({ ...held, [selected]: picked });
+                      setFreezeConfirm(false);
+                    }
+                  }}
                 >
                   {M.send.toHoldout}
                 </Button>
               </div>
+              {picked?.reserved && <p className="hint">{M.send.reserved}</p>}
+              {picked && !picked.digest && <p className="hint">{M.send.unavailable}</p>}
+              {listed && !refusal && <p className="hint">{M.send.listed}</p>}
+              {picked?.training && !holdout && !listed && <p className="hint">{M.send.training}</p>}
+              {picked?.closed ? (
+                <p className="hint">{M.send.closed}</p>
+              ) : (
+                picked?.sorting && <p className="hint">{M.send.sorting}</p>
+              )}
+              {picked && picked.revision == null && (
+                <FormError>{friendlyMessage('revision_required', '')}</FormError>
+              )}
               {heldCount >= 500 && <p className="hint">{M.send.limit}</p>}
             </div>
           </div>
         )}
         {event && send.data && (
-          <p className="form-ok" role="status">
+          <div className="form-ok" role="status">
+            {event.trial !== false && (
+              <Pill tone="warn">{event.trial ? M.summary.trial : M.summary.originUnknown}</Pill>
+            )}{' '}
             {M.send.sent(
-              M.verdicts[event.decision ?? 'unknown'] ?? event.decision ?? '',
+              fieldVerdict(event.decision, event.sorting ?? null),
               event.reviewer === 'process-token'
                 ? M.send.lineUser
                 : person(event.reviewer) || M.send.unknownWho,
-            )}{' '}
-            <Link to={`/p/${id}/result/inspect/${encodeURIComponent(event.run)}`}>
-              {M.send.source}
-            </Link>{' '}
-            ·{' '}
-            <Link to={`/p/${id}/data?show=${encodeURIComponent(send.data.photoId)}`}>
-              {M.send.review}
-            </Link>
-          </p>
-        )}
-        {send.error instanceof ApiError && send.error.code === 'human_review_required' && (
-          <div>
-            <Button onClick={() => send.mutate(true)}>{M.send.flagged}</Button>
+              send.data.pendingReview,
+            )}
+            <div className="form-actions">
+              <Link
+                to={`/p/${id}/operate/inspect/${encodeURIComponent(event.run)}`}
+                state={
+                  picked?.source?.runId === event.run && picked.decisionId === event.decisionId
+                    ? { review: true, photoId: picked.source.photoId }
+                    : undefined
+                }
+              >
+                {M.send.source}
+              </Link>
+              <Link to={`/p/${id}/data?photo=${encodeURIComponent(send.data.photoId)}`}>
+                {M.send.destination(send.data.pendingReview)}
+              </Link>
+            </div>
           </div>
         )}
-        {!freeze.isSuccess && heldCount > 0 && (
+        {needsFlag && send.error && (
+          <div role="alert">
+            <WarningBox
+              tone="warn"
+              title={M.send.flagRequired}
+              body={picked?.sorting ? M.send.flagSorting : send.error.message}
+            >
+              <Button disabled={!canSend} onClick={() => send.mutate(true)}>
+                {M.send.flagged}
+              </Button>
+            </WarningBox>
+          </div>
+        )}
+        {!holdout && !freeze.isSuccess && heldCount > 0 && (
           <div className="stack">
             <h3 className="h4">{M.send.held(heldCount)}</h3>
             <ul className="held-list">
-              {Object.entries(held).map(([key, name]) => (
-                <li key={key}>
-                  <span>{name}</span>
+              {Object.entries(held).map(([key, { name, verdict, trial, number }]) => (
+                <li
+                  key={key}
+                  ref={refusal?.key === key ? refusedRow : null}
+                  tabIndex={refusal?.key === key ? -1 : undefined}
+                >
+                  <div>
+                    <span>
+                      {number} · {M.send.option(name, verdict, trial)}
+                    </span>
+                    {refusal?.key === key && <FormError>{refusal.message}</FormError>}
+                  </div>
                   <LinkButton
                     disabled={freeze.isPending}
-                    aria-label={M.send.removeAria(name)}
+                    aria-label={M.send.removeAria(number + ' · ' + name)}
                     onClick={() => {
                       const next = { ...held };
                       delete next[key];
                       setHeld(next);
+                      if (refusal?.key === key) {
+                        setRefusal(undefined);
+                        freeze.reset();
+                      }
                       setFreezeConfirm(false);
                     }}
                   >
@@ -317,11 +551,11 @@ function SendSection({ id }: { id: string }) {
               <WarningBox
                 tone="warn"
                 title={M.send.freezeTitle(heldCount)}
-                body={M.send.freezeBody}
+                body={hasTrial ? M.send.freezeBody + ' ' + M.send.trialHold : M.send.freezeBody}
               >
                 <Button
                   variant="primary"
-                  disabled={freeze.isPending}
+                  disabled={freeze.isPending || paused}
                   onClick={() => freeze.mutate()}
                 >
                   {M.send.freezeConfirm}
@@ -330,19 +564,21 @@ function SendSection({ id }: { id: string }) {
               </WarningBox>
             ) : (
               <div>
-                <Button onClick={() => setFreezeConfirm(true)}>{M.send.freeze}</Button>
+                <Button disabled={paused || !!refusal} onClick={() => setFreezeConfirm(true)}>
+                  {M.send.freeze}
+                </Button>
               </div>
             )}
           </div>
         )}
         {freeze.data && (
           <p className="form-ok" role="status">
-            {M.send.frozen(freeze.data.count)}
+            {M.send.frozen(freeze.data.count)} {hasTrial && M.send.trialHold}
           </p>
         )}
-        {(send.error || freeze.error) && (
-          <FormError>{(send.error ?? freeze.error)?.message}</FormError>
-        )}
+        {removed && <p className="small">{M.send.changed(removed)}</p>}
+        {send.error && !needsFlag && <FormError>{send.error.message}</FormError>}
+        {!refusal && freeze.error && <FormError>{freeze.error.message}</FormError>}
       </div>
     </details>
   );
@@ -350,35 +586,106 @@ function SendSection({ id }: { id: string }) {
 
 function CompareSection({
   id,
+  holdout,
   activeModelId,
-  onActivated,
+  refresh,
 }: {
   id: string;
   activeModelId: string | null;
-  onActivated: () => void;
+  holdout: FieldHoldout | null | undefined;
+  refresh: () => void;
 }) {
   const service = useApi().field!;
   const pickId = useId();
   const [model, setModel] = useState('');
   const [open, setOpen] = useState(false);
-  const models = useModels(id, open);
-  const activate = useSetActiveModel(id);
-  const compare = useMutation({ mutationFn: () => service.compare(id, model) });
-  const report = compare.data;
-  const candidates =
-    models.data?.items.filter((m) => m.id !== activeModelId && !m.validationOnly) ?? [];
+  const models = useModels(id, open && !!activeModelId && holdout !== null);
+  const api = useApi();
+  const [confirm, setConfirm] = useState(false);
+  const release = useMutation({
+    mutationFn: async (mid: string) => {
+      await api.getDesignationPreview(id, mid);
+      const result = await models.refetch({ throwOnError: true });
+      return !!result.data?.items.some(
+        (row) => row.id === mid && (row.metrics.test?.total ?? 0) > 0,
+      );
+    },
+  });
+  const project = useProject(id).data;
+  const canDesignate = project && (!project.access || project.access.canDesignate);
+  const [designating, setDesignating] = useState<string | null>(null);
+  const [activated, setActivated] = useState(false);
+  const [stage, setStage] = useState<EvaluationStage | null>(null);
+  const compare = useMutation({
+    mutationFn: () => service.compare(id, model, setStage),
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === 'original_changed') refresh();
+    },
+    onSettled: () => setStage(null),
+  });
+  const unavailable = holdout?.unavailable ?? 0;
+  const report = unavailable ? undefined : compare.data;
+  const candidateMissed = !!(report && report.facts?.[report.candidateId]?.missed);
+  const rows = models.data?.items ?? [];
+  const current = rows.find((row) => row.id === activeModelId);
+  const candidates = rows.filter(
+    (m) => fieldCandidateStatus(m, activeModelId, holdout?.frozenAt) !== 'excluded',
+  );
+  const candidate = candidates.find((m) => m.id === model);
+  const needsTest = candidate && unreportedTestCount(candidate) > 0;
+  const busy = compare.isPending || release.isPending || models.isFetching;
+  const frozenAt = holdout?.frozenAt && formatUnix(holdout.frozenAt);
+  const back = <Link to={`/p/${id}/operate/model`}>{M.compare.models}</Link>;
   return (
     <details className="adv" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
-        {M.compare.summary} <span className="muted small">— {M.compare.note}</span>
+        {M.compare.summary}{' '}
+        <span className="muted small">
+          — {holdout ? M.compare.frozen(holdout.count) : M.compare.note}
+        </span>
       </summary>
       <div className="body stack">
         <p className="small muted">{M.compare.lead}</p>
-        {models.error ? (
-          <FormError>{models.error.message}</FormError>
+        {holdout && (
+          <div className="row">
+            {frozenAt && <span className="muted small">{M.compare.fixedAt(frozenAt)}</span>}
+            {['OK', 'NG'].map((key) => (
+              <span key={key}>
+                {fieldVerdict(key)} {M.summary.count(holdout.byDecision[key] ?? 0)}
+              </span>
+            ))}
+            {holdout.trial > 0 && <Pill tone="warn">{M.compare.trial(holdout.trial)}</Pill>}
+          </div>
+        )}
+        {holdout === null ? (
+          <p>{M.compare.notFrozen}</p>
+        ) : unavailable ? (
+          <div>
+            <FormError>{M.compare.unavailable(unavailable)}</FormError>
+            <Button
+              onClick={() => {
+                compare.reset();
+                refresh();
+              }}
+            >
+              {M.compare.checkAgain}
+            </Button>
+          </div>
+        ) : holdout && (holdout.unverified > 0 || !holdout.frozenAt) ? (
+          <FormError>{M.compare.noRecord}</FormError>
+        ) : !activeModelId ? (
+          <p>
+            {M.compare.noActive} {back}
+          </p>
+        ) : models.error ? (
+          <ErrorBlock message={models.error.message} onRetry={() => void models.refetch()} />
         ) : !models.data ? (
           <p className="muted small" role="status">
             {common.loading}
+          </p>
+        ) : current?.legacyModel || current?.manifestDigest === null ? (
+          <p>
+            {M.compare.noManifest} {back}
           </p>
         ) : candidates.length ? (
           <div className="form-rows">
@@ -391,57 +698,112 @@ function CompareSection({
                   id={pickId}
                   className="select fit"
                   value={model}
-                  disabled={compare.isPending || activate.isPending}
+                  disabled={busy}
                   onChange={(e) => {
                     setModel(e.target.value);
                     compare.reset();
-                    activate.reset();
+                    release.reset();
+                    setActivated(false);
                   }}
                 >
                   <option value="">{M.compare.pick}</option>
                   {candidates.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.name ?? m.displayName ?? formatUnix(m.createdAt)}
+                      {`${numberedModelTitle(m)}${unreportedTestCount(m) ? ' · ' + M.compare.testOption : ''}`}
                     </option>
                   ))}
                 </select>
-                <Button disabled={!model || compare.isPending} onClick={() => compare.mutate()}>
-                  {compare.isPending ? M.compare.running : M.compare.run}
-                </Button>
+                {needsTest ? (
+                  <Button disabled={busy || !canDesignate} onClick={() => setConfirm(true)}>
+                    {release.isPending ? M.compare.testing : M.compare.test}
+                  </Button>
+                ) : (
+                  <Button disabled={!candidate || busy} onClick={() => compare.mutate()}>
+                    {compare.isPending ? M.compare.running : M.compare.run}
+                  </Button>
+                )}
+              </div>
+              <div>
+                {compare.isPending && stage && (
+                  <p className="hint" role="status">
+                    {recordMessages.compare[stage]}
+                  </p>
+                )}
+                {needsTest && <p className="hint">{M.compare.needsTest}</p>}
+                {needsTest && !canDesignate && <p className="hint">{M.compare.owner}</p>}
+                {!compare.isPending &&
+                  !report &&
+                  release.isSuccess &&
+                  (release.data ? (
+                    <p className="form-ok" role="status">
+                      {M.compare.tested}
+                    </p>
+                  ) : (
+                    <FormError>{M.compare.unreported}</FormError>
+                  ))}
+                {release.error && <FormError>{release.error.message}</FormError>}
+                {candidate && needsTest && (
+                  <ConfirmDialog
+                    open={confirm}
+                    title={T.holdout.title}
+                    body={
+                      M.compare.testBody(
+                        numberedModelTitle(candidate),
+                        unreportedTestCount(candidate),
+                      ) +
+                      ' ' +
+                      T.holdout.caution
+                    }
+                    keepLabel={T.holdout.cancel}
+                    confirmLabel={M.compare.testConfirm}
+                    onOpenChange={setConfirm}
+                    onConfirm={() => release.mutate(candidate.id)}
+                  />
+                )}
               </div>
             </div>
           </div>
+        ) : rows.some((m) => m.id !== activeModelId && m.createdAt > (holdout?.frozenAt ?? 0)) ? (
+          <p>
+            {M.compare.noEligible} {back}
+          </p>
         ) : (
-          <p className="muted">{M.compare.none}</p>
+          <p>
+            {M.compare.none} <Link to={`/p/${id}/train`}>{M.compare.train}</Link>
+          </p>
         )}
         {report && report.activeModelId === activeModelId && (
           <div className="stack">
-            <p>
-              {M.compare.result(
-                report.items.length,
-                report.correct[report.activeModelId] ?? 0,
-                report.correct[report.candidateId] ?? 0,
-              )}
-            </p>
+            <FieldComparisonResult id={id} report={report} />
+            {candidateMissed && <p className="small candidate-risk">{M.compare.missedAdvice}</p>}
             <div>
               <Button
-                variant="primary"
-                disabled={activate.isPending || activate.isSuccess}
-                onClick={() => activate.mutate(report.candidateId, { onSuccess: onActivated })}
+                disabled={activated || !canDesignate || !comparisonComplete(report)}
+                onClick={() => setDesignating(report.candidateId)}
               >
                 {M.compare.activate}
               </Button>
+              {!canDesignate && (
+                <p>운영 권한이 있는 프로젝트 소유자 또는 관리자만 지정할 수 있습니다.</p>
+              )}
             </div>
           </div>
         )}
-        {activate.isSuccess && (
+        {activated && (
           <p className="form-ok" role="status">
             {M.compare.activated}
           </p>
         )}
-        {(compare.error || activate.error) && (
-          <FormError>{(compare.error ?? activate.error)?.message}</FormError>
-        )}
+        {!unavailable && compare.error && <FormError>{compare.error.message}</FormError>}
+        <DesignateDialog
+          projectId={id}
+          modelId={designating}
+          onClose={() => setDesignating(null)}
+          onDone={() => {
+            setActivated(true);
+            refresh();
+          }}
+        />
       </div>
     </details>
   );

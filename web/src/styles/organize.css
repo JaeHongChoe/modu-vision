@@ -1,0 +1,467 @@
+/* ===== 자료 정리: 조건 막대, 태그·촬영 정보 서랍, 스냅샷 ===== */
+.organize-controls {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.organize {
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  padding: var(--s-3) var(--s-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.organize-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s-2) var(--s-3);
+}
+.organize-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  min-width: 0;
+  flex: 1 1 150px;
+  max-width: 220px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.organize-field .input,
+.organize-field .select {
+  min-height: 36px;
+  padding: var(--s-1) var(--s-2);
+  font-size: var(--fs-ui);
+}
+.organize-search {
+  flex: 2 1 220px;
+  max-width: 320px;
+}
+/* 이름표 상태와 사람: 가장 긴 상태(확인함 · 불량 없음)나 `이름 (계정)`과 수가 잘리지 않게 */
+.organize-state,
+.organize-person {
+  flex: 1 1 200px;
+  max-width: 240px;
+}
+.organize-dates {
+  flex: 0 1 auto;
+  max-width: none;
+}
+.organize-range {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  color: var(--text-3);
+}
+.organize-day {
+  position: relative;
+  flex: 0 1 148px;
+  width: 148px;
+  min-width: 0;
+}
+.organize-day .input {
+  width: 100%;
+  color: var(--text);
+  padding-right: 35px;
+  font-variant-numeric: tabular-nums;
+}
+.organize-day .input[aria-invalid='true'] {
+  border-color: var(--fail);
+}
+.organize-day button,
+.organize-calendar {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.organize-calendar[aria-hidden='true'] {
+  opacity: 0;
+  pointer-events: none;
+}
+.organize-calendar::-webkit-datetime-edit {
+  display: none;
+}
+.organize-day button:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.organize-cap {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-3);
+  margin: 0;
+}
+.organize-more {
+  margin-left: auto;
+}
+/* 분류와 이상 영역의 기본 조건은 노트북에서도 한 줄에 둡니다. */
+.has-board .organize {
+  padding: var(--s-2) var(--s-3);
+  gap: var(--s-2);
+}
+.has-board .organize-row:first-child {
+  gap: var(--s-2);
+}
+.has-board
+  .organize-row:first-child
+  .organize-field:not(.organize-dates, .organize-search, .organize-state) {
+  flex-basis: 118px;
+}
+.has-board .organize-search {
+  flex-basis: 180px;
+}
+.has-board .organize-state {
+  flex-basis: 182px;
+}
+.organize-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  border-top: 1px solid var(--line);
+  padding-top: var(--s-3);
+}
+.organize-status .sp {
+  flex: 1;
+}
+.organize-count {
+  margin: 0;
+  font-size: var(--fs-ui);
+  font-variant-numeric: tabular-nums;
+}
+.organize-idle {
+  margin: 0;
+}
+.organize-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.organize-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  min-height: 28px;
+  padding: 0 var(--s-1) 0 var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+.organize-chip.toggle {
+  padding: 0 var(--s-3);
+  cursor: pointer;
+}
+.organize-chip.toggle.off {
+  text-decoration: line-through;
+  color: var(--text-3);
+  background: var(--surface);
+  border-style: dashed;
+}
+.organize-chip.toggle.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.organize-chip-x {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.organize-chip-x:hover {
+  color: var(--text);
+  background: var(--line);
+}
+.organize-chip-x svg {
+  width: 14px;
+  height: 14px;
+}
+.organize-note {
+  margin: 0;
+}
+.organize-empty {
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r);
+  padding: var(--s-6) var(--s-4);
+  text-align: center;
+  color: var(--text-2);
+  background: var(--surface);
+}
+
+/* 서랍 안의 양식 */
+.organize-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.organize-form p {
+  margin: 0;
+}
+/* 적용할 사진 수와 결과, 취소·적용을 남기고 값이 많은 가운데만 스크롤합니다. */
+.organize-info,
+.organize-fields {
+  min-height: 0;
+  gap: var(--s-3);
+}
+.organize-fields {
+  overflow: auto;
+  padding: var(--s-1);
+  margin: 0 calc(-1 * var(--s-1));
+}
+.organize-fields .organize-group {
+  padding-bottom: var(--s-3);
+}
+.organize-fields .organize-group:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.organize-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin: 0;
+  padding: 0 0 var(--s-4);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+}
+.organize-group legend {
+  font-weight: 600;
+  font-size: var(--fs-ui);
+  padding: 0;
+  margin-bottom: var(--s-2);
+}
+.organize-group legend span {
+  margin-left: var(--s-1);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+@media (max-height: 850px) {
+  .drawer-in:has(.organize-info) {
+    gap: var(--s-2);
+    padding-block: var(--s-3);
+  }
+  .organize-info,
+  .organize-fields {
+    gap: var(--s-2);
+  }
+  .organize-fields .organize-group {
+    padding-bottom: var(--s-2);
+  }
+}
+.organize-group .seg label {
+  padding: var(--s-2);
+  min-width: 70px;
+}
+.organize-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.organize-inline .input {
+  flex: 1 1 200px;
+  width: auto;
+}
+.organize-inline .sp {
+  flex: 1;
+}
+.data-table.compact th,
+.data-table.compact td {
+  padding: var(--s-1) var(--s-2);
+}
+
+/* 스냅샷 */
+.snapshot-create {
+  gap: var(--s-1);
+}
+.snapshot-create .row.acts {
+  margin-top: var(--s-2);
+}
+.snapshot-table th,
+.snapshot-table td {
+  vertical-align: top;
+}
+.snapshot-table td.num {
+  white-space: nowrap;
+}
+.snapshot-table td:nth-child(2),
+.snapshot-table .snapshot-labels {
+  min-width: 7.5rem;
+}
+.snapshot-table .snapshot-labels,
+.snapshot-table .block {
+  overflow-wrap: anywhere;
+}
+.snapshot-table .block {
+  display: block;
+  font-weight: 400;
+}
+.snapshot-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+  justify-content: flex-end;
+}
+.snapshot-diff td {
+  background: var(--surface-2);
+}
+.snapshot-diff .snapshot-acts {
+  justify-content: flex-start;
+  margin-top: var(--s-2);
+}
+.snapshot-diff .snapshot-acts + p {
+  margin-top: var(--s-2);
+}
+.snapshot-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: var(--s-2);
+  margin: var(--s-2) 0 0;
+}
+.snapshot-counts div {
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  padding: var(--s-2) var(--s-3);
+}
+.snapshot-counts dt {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.snapshot-counts dd {
+  margin: 0;
+  font-weight: 700;
+  font-size: var(--fs-md);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 편집기 사진 띠의 지금 사진 정보 */
+.strip-info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  border-top: 1px solid var(--line);
+  padding-top: var(--s-2);
+}
+.strip-info p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.strip-organize {
+  font-size: var(--fs-xs);
+  margin: 0;
+}
+
+/* 맡기기 창 */
+.work-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-block: var(--s-3);
+}
+
+/* 도구 → 제외한 사진 */
+.excluded {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.excluded-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+.excluded-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.excluded-list li + li {
+  border-top: 1px solid var(--line);
+}
+.excluded-item {
+  display: grid;
+  grid-template-columns: auto 56px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  cursor: pointer;
+}
+.excluded-item:hover {
+  background: var(--surface-2);
+}
+.excluded-item img {
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.excluded-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.excluded-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.excluded-acts {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+  padding-block: var(--s-3);
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 720px) {
+  .organize-field,
+  .organize-search,
+  .organize-dates {
+    max-width: none;
+    flex-basis: 100%;
+  }
+  .organize-more {
+    margin-left: 0;
+  }
+  .organize-day {
+    flex: 1 1 0;
+    width: auto;
+  }
+}
+
+/* 하위 폴더 없는 폴더를 이름표 없이 가져왔다는 안내 (가져오기 요약) */
+.upload-lone {
+  margin: var(--s-2) 0 0;
+  font-weight: 600;
+}

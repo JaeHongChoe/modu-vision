@@ -32,3 +32,9 @@ def use_wal(connection, timeout: float = 10.0) -> None:
             if not _busy(exc) or time.monotonic() > deadline:
                 raise
             time.sleep(0.02)
+
+
+def use_rollback_journal(connection) -> None:
+    """Run PRAGMA journal_mode=DELETE on a private copy (a backup's scrubbed store), so the copy is one file with no
+    write-ahead log beside it. Nothing else opens such a copy, so no concurrent switch can meet it."""
+    connection.execute('PRAGMA journal_mode=DELETE')

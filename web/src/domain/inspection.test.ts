@@ -1,7 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import type { InspectionRow, InspectionRun } from '../api/inspection';
+import { carryNotice, stoppedRun } from '../messages.inspect';
 import {
+  isOpenRun,
+  isInterruptedWatch,
+  type InspectionRow,
+  type InspectionRun,
+} from '../api/inspection';
+import {
+  watchChange,
+  watchPeriods,
+  inspectionOutlines,
   attentionCount,
+  availableReview,
+  reviewQueue,
+  reviewPrefetchCount,
+  reviewRunStatus,
+  reviewListLabel,
+  reviewReason,
+  decisionStatus,
+  rowVerdict,
+  defaultRowFilter,
+  sortingCounts,
   decisionWord,
   filterVerdicts,
   canDecide,
@@ -19,6 +38,15 @@ import {
   rankedForReview,
   unprocessedCount,
 } from './inspection';
+
+it('재검 사진을 미리 받을 때 현재 사진과 뒤따르는 사진의 크기를 각각 제한한다', () => {
+  expect(reviewPrefetchCount({ width: 256, height: 256 })).toBe(32);
+  expect(reviewPrefetchCount({ width: 257, height: 256 })).toBe(6);
+  expect(reviewPrefetchCount({ width: 1024, height: 1024 })).toBe(6);
+  expect(reviewPrefetchCount({ width: 1024, height: 1025 })).toBe(2);
+  expect(reviewPrefetchCount({ width: 0, height: 0 })).toBe(2);
+  expect(reviewPrefetchCount(null)).toBe(2);
+});
 
 const run = (over: Partial<InspectionRun>): InspectionRun => ({
   id: 'r',
@@ -48,9 +76,178 @@ const row = (id: number, over: Partial<InspectionRow> = {}): InspectionRow => ({
   ...over,
 });
 
+it('한 장씩 확인의 위치는 시작할 때 선택한 목록을 함께 표시합니다', () => {
+  expect(reviewListLabel('attention', false, 'with')).toBe('재검·불합격');
+  expect(reviewListLabel('all', false, 'with')).toBe('전체');
+  expect(reviewListLabel('REVIEW', true, 'with')).toBe('자동 판정 중 재검');
+  expect(reviewListLabel('NG', false, 'only')).toBe('불합격 · 이어받은 판정만');
+});
+
+it('확인 시작은 아직 확정하지 않고 다른 사람이 맡지 않은 첫 사진부터 엽니다', () => {
+  const rows = [
+    row(1, { verdict: 'REVIEW', decision: 'NG' }),
+    row(2, { verdict: 'REVIEW' }),
+    row(3, { needsReview: true }),
+    row(4, { verdict: 'REVIEW' }),
+  ];
+  expect(availableReview(rows, null)?.id).toBe(2);
+  expect(availableReview(rows, { 2: 'other', 3: 'mine' })?.id).toBe(3);
+  expect(availableReview(rows, { 2: 'other', 3: 'other' })?.id).toBe(4);
+  expect(availableReview(rows, { 2: 'other', 3: 'other', 4: 'other' })).toBeUndefined();
+});
+
+it('확인할 위치는 원본 배열 순서대로 두며 후보, 영역, 박스 중 서버가 판정한 쪽만 연결합니다', () => {
+  const box = { x: 4, y: 3, w: 26, h: 25 };
+  const region = { ...box, x: 8 };
+  const candidate = { x: 11, y: 9, width: 21, height: 17, area: 300, peakScore: 0.75 };
+  const regionDecisions = [{ evidenceHash: 'a', decision: null, sourceRun: null }];
+  const photo = row(1, { boxes: [box], regionDecisions });
+  expect(inspectionOutlines(photo)).toEqual({ outlines: [box], offset: 0 });
+  expect(inspectionOutlines({ ...photo, regions: [region] })).toEqual({
+    outlines: [box, region],
+    offset: 1,
+  });
+  expect(inspectionOutlines({ ...photo, regions: [region], candidates: [candidate] })).toEqual({
+    outlines: [box, region, { x: 11, y: 9, w: 21, h: 17 }],
+    offset: 2,
+  });
+  expect(inspectionOutlines({ ...photo, regions: [] }).offset).toBeNull();
+  expect(inspectionOutlines({ ...photo, candidates: [] }).offset).toBeNull();
+  expect(inspectionOutlines({ ...photo, boxes: [box, region] }).offset).toBeNull();
+  expect(
+    inspectionOutlines({
+      ...photo,
+      boxes: [{ ...box, w: 0 }, region],
+      regionDecisions: [...regionDecisions, ...regionDecisions],
+    }).offset,
+  ).toBeNull();
+});
+
+it('현장 재검을 시험 검사보다 먼저 열고 시험 건수를 별도로 셉니다', () => {
+  const trial = run({ id: 't', createdAt: '2026-12-03', trial: true, reviewCount: 5 });
+  const first = run({ id: 'f', createdAt: '2026-12-02', reviewCount: 2 });
+  const old = run({ id: 'g', createdAt: '2026-12-01', reviewCount: 1 });
+  const deleted = run({ deletedAt: '2026-12-01', reviewCount: 100 });
+  const archived = run({ archivedAt: '2026-12-01', reviewCount: 100 });
+  expect(reviewQueue([trial, old, first, deleted, archived])).toEqual({
+    first,
+    total: 8,
+    trialCount: 5,
+    runs: 3,
+  });
+  const required = run({ ...archived, id: 'pending', pendingFieldReview: true, reviewCount: 1 });
+  expect(
+    reviewQueue([trial, archived, required, { ...deleted, pendingFieldReview: true }]),
+  ).toEqual({
+    first: required,
+    total: 6,
+    trialCount: 5,
+    runs: 2,
+  });
+  expect(reviewQueue([trial, run({ reviewCount: 0 })])).toEqual({
+    first: trial,
+    total: 5,
+    trialCount: 5,
+    runs: 1,
+  });
+});
+
+describe('검사 목록의 판정 출처', () => {
+  it('확정 기록과 별개로 재검으로 보낸 당시의 보류 사유를 설명한다', () => {
+    const held = row(1, { verdict: 'REVIEW', reason: 'redesignation_confirmation_required' });
+    const expected =
+      '운영 모델을 다시 지정한 뒤 받은 사진입니다. 자동 합격을 다시 허용하기 전에 사람이 판정을 확인합니다.';
+    expect(reviewReason(held)).toBe(expected);
+    expect(
+      reviewReason({
+        ...held,
+        decision: 'OK',
+        reasonCode: 'operator_decision',
+        reasonMessage: '작업자가 확인한 판정을 적용했습니다.',
+      }),
+    ).toBe(expected);
+    expect(reviewReason(row(1, { reason: 'stored_evaluation_required' }))).toContain('저장 평가');
+    expect(reviewReason(row(1, { reason: 'automatic_pass_override_revoked' }))).toContain('예외');
+    expect(reviewReason(row(1, { reason: 'model_not_designated' }))).toContain('운영 모델');
+  });
+  it('접수 때의 표본 확인 비율이 100%면 전수 확인을 설명하며 점수와 무관한 표본은 판정을 숨긴다', () => {
+    for (const reason of ['reject_sample', 'audit_sample']) {
+      const full = row(1, { reason, fieldAssignment: { percent: 100 } });
+      const partial = row(2, { reason, fieldAssignment: { percent: 99 } });
+      expect(reviewReason(full)).toContain('100%');
+      expect(reviewReason(full)).not.toContain('무작위');
+      expect(reviewReason(partial)).toContain('무작위');
+      if (reason === 'audit_sample') expect(reviewReason(full)).not.toMatch(/합격|불량/);
+      else expect(reviewReason(full)).toContain('불합격');
+      expect(reviewReason({ ...full, reasonCode: 'operator_decision', decision: 'NG' })).toBe(
+        reviewReason(full),
+      );
+    }
+  });
+  it('새 이유는 같은 코드의 설명만 사용하고 설명이 없으면 알 수 없다고 한다', () => {
+    const entry = row(1, {
+      reason: 'new_rule',
+      reasonCode: 'new_rule',
+      reasonMessage: '새 기준을 확인하십시오.',
+    });
+    expect(reviewReason(entry)).toBe('새 기준을 확인하십시오.');
+    expect(reviewReason({ ...entry, reasonCode: 'operator_decision' })).toContain(
+      '사유를 확인할 수 없습니다',
+    );
+    expect(reviewReason(row(1, { reason: '__proto__' }))).toContain('사유를 확인할 수 없습니다');
+  });
+  it('두 사람이 다르게 본 사진은 재검 중일 때만 사유를 밝히고 첫 판정을 가립니다', () => {
+    const returned = row(4, {
+      verdict: 'REVIEW',
+      returnedForDisagreement: true,
+      decisionRevision: 2,
+    });
+    expect(decisionStatus(returned, null)).toBe('두 사람 확인에서 의견이 갈려 재검 대기');
+    expect(decisionStatus({ ...returned, decision: 'NG' }, null)).toBe('불합격으로 확정');
+    expect(decisionStatus({ ...returned, needsReview: true }, null)).toBe('재검토 필요');
+  });
+  it('현재 확정의 두 번째 확인만 표시하고 재검토나 마감에는 붙이지 않는다', () => {
+    const decision = row(3, { decision: 'NG', secondCheck: 'pending' });
+    expect(decisionStatus(decision, null)).toBe('불합격으로 확정 · 두 사람 확인 대기');
+    expect(decisionStatus({ ...decision, secondCheck: 'agreed' }, null, true)).toBe(
+      '종류 확정 · NG · 두 사람 확인 동의',
+    );
+    expect(decisionStatus({ ...decision, secondCheck: 'disagreed' }, null)).toContain('다른 의견');
+    expect(decisionStatus({ ...decision, secondCheck: 'unmatched' }, null)).toContain(
+      '기록 대조 필요',
+    );
+    expect(decisionStatus({ ...decision, needsReview: true }, null)).toBe('재검토 필요');
+    expect(decisionStatus({ ...decision, closureReason: '오류' }, null)).not.toContain('두 사람');
+  });
+  it('자동 판정·확정 대기·재검토·사람의 확정을 구분한다', () => {
+    expect(decisionStatus(row(1), null)).toBe('자동 합격');
+    expect(decisionStatus(row(2, { verdict: 'NG' }), null)).toBe('자동 불합격');
+    expect(decisionStatus(row(3, { verdict: 'REVIEW' }), null)).toBe('확정 대기');
+    expect(decisionStatus(row(4, { verdict: null }), null)).toBe('판정 대기');
+    expect(decisionStatus(row(5, { verdict: null, prediction: '큰 나사' }), null)).toBe(
+      '자동 분류',
+    );
+    expect(decisionStatus(row(6, { decision: 'NG' }), '검사자')).toBe('불합격으로 확정 · 검사자');
+    expect(decisionStatus(row(7, { decision: 'OK', needsReview: true }), '검사자')).toBe(
+      '재검토 필요',
+    );
+  });
+});
+
 describe('검사가 끝난 것으로 읽혀도 되는가 (fail closed)', () => {
   it('모두 처리했고 확정하지 않은 재검이 없을 때만 끝났다고 한다', () => {
     expect(runHeadline(run({}))).toBe('done');
+  });
+  it('첫 판정을 마쳐도 두 번째 확인이 남거나 다른 의견이 있으면 구별한다', () => {
+    const checks = { pending: 0, agreed: 2, disagreed: 0, unmatched: 0 };
+    expect(runHeadline(run({ secondChecks: checks }))).toBe('done');
+    for (const change of [{ pending: 1 }, { disagreed: 1 }, { unmatched: 1 }]) {
+      const secondChecks = { ...checks, ...change };
+      expect(runHeadline(run({ secondChecks }))).toBe('secondCheck');
+      expect(runHeadline(run({ secondChecks, reviewCount: 1 }))).toBe('attention');
+      expect(runHeadline(run({ secondChecks, state: 'aborted' }))).toBe('aborted');
+      expect(runHeadline(run({ secondChecks, state: 'failed' }))).toBe('failed');
+    }
   });
   it('재검이 남았으면 끝나지 않은 것으로 읽는다', () => {
     expect(runHeadline(run({ reviewCount: 2 }))).toBe('attention');
@@ -60,6 +257,61 @@ describe('검사가 끝난 것으로 읽혀도 되는가 (fail closed)', () => {
     expect(runHeadline(r)).toBe('attention');
     expect(unprocessedCount(r)).toBe(2);
     expect(attentionCount(r)).toBe(2);
+  });
+  it('한 장씩 확인 중에도 검사의 진행과 중단, 재검에 포함되지 않은 수를 구별한다', () => {
+    const partial = { total: 460, processed: 116, reviewCount: 106 };
+    expect(reviewRunStatus(run({ ...partial, state: 'running' }))).toEqual({
+      warning: false,
+      text: '460장 검사 중 · 재검이 더 생길 수 있습니다.',
+    });
+    expect(
+      reviewRunStatus(run({ ...partial, state: 'running', processed: 10, reviewCount: 11 }))?.text,
+    ).toBe('460장 검사 중 · 재검이 더 생길 수 있습니다.');
+    expect(reviewRunStatus(run({ ...partial, state: 'failed' }))).toEqual({
+      warning: true,
+      text: '검사 중단 · 처리하지 못한 사진 344장',
+    });
+    expect(reviewRunStatus(run({ ...partial, state: 'aborted' }))?.text).toBe(
+      '검사 중지 · 처리하지 못한 사진 344장',
+    );
+    expect(reviewRunStatus(run({ ...partial, state: 'completed' }))?.text).toBe(
+      '처리하지 못한 사진 344장',
+    );
+    expect(reviewRunStatus(run({ state: 'failed' }))?.text).toBe('검사 중단');
+    expect(reviewRunStatus(run({ reviewCount: 5 }))).toBeNull();
+  });
+  it('중지한 감시의 처리 전 사진, 미접수 파일과 완료 표시 대기를 중복 없이 센다', () => {
+    const stopped = run({
+      state: 'aborted',
+      total: 6,
+      processed: 4,
+      queueLength: 5,
+      waitingForMarker: 4,
+      watch: {
+        folder: '검사',
+        publication: 'marker',
+        quietSeconds: 1,
+        maxAttempts: 2,
+        temporaryPattern: '*.tmp*',
+        copyTo: null,
+      },
+    });
+    const interrupted = { ...stopped, state: 'failed', stopReason: '폴더 오류' } as const;
+    expect(isInterruptedWatch(interrupted)).toBe(true);
+    expect(isOpenRun(interrupted)).toBe(true);
+    expect(isOpenRun({ ...interrupted, watch: null })).toBe(false);
+    expect(isOpenRun({ ...interrupted, stopReason: null })).toBe(false);
+    expect(isOpenRun({ ...stopped, stopReason: '중지함' })).toBe(false);
+    expect(isOpenRun({ ...stopped, state: 'paused' })).toBe(true);
+    expect(reviewRunStatus(stopped)?.text).toBe(
+      '검사 중지 · 처리하지 못한 사진 2장 · 미접수 파일 3개 · 완료 표시 대기 4개',
+    );
+    expect(reviewRunStatus({ ...stopped, waitingForMarker: null })?.text).toContain(
+      '완료 표시 대기 수 미확인',
+    );
+    expect(reviewRunStatus({ ...stopped, waitingForMarker: 0 })?.text).not.toContain(
+      '완료 표시 대기',
+    );
   });
   it('중지·실패·진행 중은 각각 말하며, 중지했어도 재검이 남으면 그렇게 말한다', () => {
     expect(runHeadline(run({ state: 'aborted' }))).toBe('aborted');
@@ -107,6 +359,49 @@ describe('검토 순서와 번호', () => {
 });
 
 describe('필터와 기준', () => {
+  it('실시간 검사에서도 대기 파일과 확인할 사진을 모두 처리하면 전체를 연다', () => {
+    const watching = run({
+      watch: {
+        folder: '시험',
+        publication: 'settled',
+        quietSeconds: 1,
+        maxAttempts: 2,
+        temporaryPattern: '*.tmp',
+        copyTo: null,
+      },
+      state: 'running',
+      mode: 'sorting',
+      queueLength: 0,
+      counts: { 가: 4, 나: 6 },
+    });
+    expect(defaultRowFilter(watching)).toBe('all');
+    expect(defaultRowFilter({ ...watching, reviewCount: 1 })).toBe('REVIEW');
+    expect(defaultRowFilter({ ...watching, queueLength: 2 })).toBe('REVIEW');
+    expect(defaultRowFilter({ ...watching, mode: 'inspection', counts: { OK: 10 } })).toBe('all');
+    expect(defaultRowFilter({ ...watching, mode: 'inspection', counts: { NG: 1 } })).toBe(
+      'attention',
+    );
+  });
+  it('불합격 마감한 처리 실패는 NG라는 종류와 구분한다', () => {
+    const sorting = run({ mode: 'sorting', counts: { NG: 2, REVIEW: 1 }, closedFailureCount: 1 });
+    expect(sortingCounts(sorting)).toEqual([
+      ['NG', 1],
+      ['REVIEW', 1],
+    ]);
+    expect(sortingCounts({ ...sorting, closedFailureCount: 2 })).toEqual([['REVIEW', 1]]);
+    expect(sortingCounts({ ...sorting, closedFailureCount: undefined })).toEqual([
+      ['NG', 2],
+      ['REVIEW', 1],
+    ]);
+  });
+  it('처리가 끝나고 재검·불합격이 없으면 전체를 기본으로 연다', () => {
+    expect(defaultRowFilter(run({ mode: 'sorting', counts: { NG: 2 } }))).toBe('all');
+    expect(defaultRowFilter(run({ mode: 'sorting', reviewCount: 2 }))).toBe('REVIEW');
+    expect(defaultRowFilter(run({ mode: 'sorting', state: 'running' }))).toBe('REVIEW');
+    expect(defaultRowFilter(run({ counts: { OK: 10 } }))).toBe('all');
+    expect(defaultRowFilter(run({ counts: { NG: 1 } }))).toBe('attention');
+    expect(defaultRowFilter(run({ reviewCount: 1 }))).toBe('attention');
+  });
   it('확인 필요는 재검과 불합격이고 전체는 합격을 마지막에 읽는다', () => {
     expect(filterVerdicts('attention')).toEqual(['REVIEW', 'NG']);
     expect(filterVerdicts('all')).toEqual(['REVIEW', 'NG', 'OK']);
@@ -117,10 +412,64 @@ describe('필터와 기준', () => {
     expect(policyThreshold([row(1)], 'location')).toBeNull();
     expect(policyThreshold([row(1, { threshold: 0.6 })], 'goodbad')).toBeNull();
   });
+  it('분류 결과와 이름이 겹치는 실제 판정, 재검토와 처리 실패 마감을 구별한다', () => {
+    for (const name of [
+      'OK',
+      'NG',
+      'REVIEW',
+      '합격',
+      '불합격',
+      '재검',
+      'constructor',
+      '__proto__',
+    ]) {
+      const photo = row(1, { verdict: null, prediction: name });
+      expect(rowVerdict(photo, true)).toEqual({
+        tone: 'kind',
+        text: `분류 · ${name}`,
+        machineWord: `분류 · ${name}`,
+      });
+      const decided = { ...photo, decision: name, verdict: 'REVIEW' as const };
+      expect(rowVerdict(decided, true)).toEqual({
+        tone: 'kind',
+        text: `분류 · ${name}`,
+        machineWord: '재검',
+      });
+      expect(rowVerdict({ ...decided, needsReview: true }, true)).toEqual({
+        tone: 'recheck',
+        text: '재검',
+        machineWord: '재검',
+      });
+    }
+    const closure = row(2, { verdict: 'REVIEW', decision: 'NG', closureReason: '손상' });
+    expect(rowVerdict(closure, true)).toEqual({ tone: 'bad', text: '불합격', machineWord: '재검' });
+    expect(rowVerdict(row(3, { verdict: 'OK', decision: 'NG' }), false)).toEqual({
+      tone: 'bad',
+      text: '불합격',
+      machineWord: '합격',
+    });
+  });
   it('확정한 판정은 화면 용어로 바꾸고 종류 이름은 그대로 둔다', () => {
     expect(decisionWord('OK')).toBe('합격');
     expect(decisionWord('NG')).toBe('불합격');
     expect(decisionWord('나사')).toBe('나사');
+    for (const label of ['NG', 'OK', 'REVIEW']) {
+      expect(decisionWord(label, true)).toBe(label);
+      expect(decisionStatus(row(1, { decision: label }), null, true)).toBe(`종류 확정 · ${label}`);
+    }
+    expect(
+      decisionStatus(row(1, { decision: 'NG', closureReason: '파일 오류' }), null, true),
+    ).toContain('불합격으로 확정');
+    const closed = row(2, { decision: 'NG', closureReason: '파일 오류' });
+    for (const sorting of [true, false]) {
+      expect(decisionStatus(closed, '작업자', sorting)).toBe(
+        '처리 불가 마감 · 불합격으로 확정 · 작업자',
+      );
+      expect(decisionStatus({ ...closed, needsReview: true }, null, sorting)).toBe('재검토 필요');
+      expect(decisionStatus({ ...closed, closureReason: null }, null, sorting)).not.toContain(
+        '처리 불가',
+      );
+    }
   });
 });
 
@@ -135,8 +484,52 @@ describe('이 검사가 쓴 판정 기준과 출처', () => {
     ...over,
   });
 
+  it('종류 분류 당시의 확신도와 시험 여부를 새 양품 설정이나 합격 보류와 혼동하지 않는다', () => {
+    const receipt = run({
+      mode: 'sorting',
+      trial: true,
+      policy: policy({
+        passCriterion: { rule: 'held' },
+        autoOkOverride: { enabled: true, actor: 'a' },
+      }),
+    });
+    const line = policyLines(receipt, 'goodbad', null, null).lines.join(' ');
+    expect(line).toContain('종류 예측: 확신도 80% 미만이면 재검');
+    expect(line).toContain('시험 검사');
+    expect(line).not.toMatch(/합격 후보|자동 합격|정상 이름표|불량으로/);
+    expect(policyLines({ ...receipt, policy: null }, 'goodbad', 0.7, null).lines).toContain(
+      '종류 예측: 확신도 70% 미만이면 재검',
+    );
+  });
+  it('모델 이름이 바뀌거나 목록을 읽지 못해도 검사 당시 이름과 번호를 남긴다', () => {
+    const when = '2026-12-01 15:07';
+    const saved = `빠른 분류 · ${when}`;
+    const r = run({ modelId: 'job_abcdef123', modelDisplayName: saved, policy: policy() });
+    const identity = `모델 ${saved}에 학습 · 번호 abcdef`;
+    for (const status of ['pending', 'error'] as const) {
+      const { lines } = policyLines(r, 'goodbad', null, when, { status });
+      expect(lines[0]).toBe(identity);
+      expect(lines.join(' ')).not.toMatch(/찾지 못했습니다|현재 모델 이름/);
+      expect(lines).toContain('합격으로 예측한 사진: 확신도 80% 미만이면 재검');
+    }
+    const renamed = policyLines(r, 'goodbad', null, when, '두 번째 기준');
+    expect(renamed.lines.slice(0, 2)).toEqual([identity, '현재 모델 이름: 두 번째 기준']);
+    expect(policyLines(r, 'goodbad', null, when, saved).lines.join(' ')).not.toContain(
+      '현재 모델 이름',
+    );
+    expect(policyLines(r, 'goodbad', null, when, null).lines.slice(0, 2)).toEqual([
+      identity,
+      '모델 목록에서 이 모델을 찾지 못했습니다',
+    ]);
+    const old = run({ modelId: 'job_abcdef123' });
+    expect(
+      policyLines(old, 'goodbad', null, null, { status: 'error' }).lines.join(' '),
+    ).not.toMatch(/찾지 못했습니다|abcdef/);
+    expect(policyLines(old, 'goodbad', null, null, '모델 abcdef').lines[0]).toBe('모델 abcdef');
+  });
+
   it('분류는 서버가 기록한 기준으로 합격·불량 예측의 재검 기준을 말한다', () => {
-    const r = run({ policy: policy() });
+    const r = run({ modelId: 'job_1234567', policy: policy() });
     const { lines, recorded } = policyLines(
       r,
       'goodbad',
@@ -145,7 +538,11 @@ describe('이 검사가 쓴 판정 기준과 출처', () => {
       'efficientnet_b3',
     );
     expect(recorded).toBe(true);
-    expect(lines).toContain('모델 efficientnet_b3 · 2026. 12. 1. 오후 3:07에 학습');
+    expect(lines).toContain('모델 efficientnet_b3 · 2026. 12. 1. 오후 3:07에 학습 · 번호 123456');
+    const when = '2026-12-01 15:07';
+    expect(policyLines(r, 'goodbad', null, when, `빠른 분류 · ${when}`).lines[0]).toBe(
+      `모델 빠른 분류 · ${when}에 학습 · 번호 123456`,
+    );
     // 모델 목록에서 찾지 못하면 잘린 작업 번호를 지어내지 않는다
     expect(policyLines(r, 'goodbad', null, null).lines[0]).toBe(
       '모델 목록에서 이 모델을 찾지 못했습니다',
@@ -153,6 +550,42 @@ describe('이 검사가 쓴 판정 기준과 출처', () => {
     expect(lines).toContain('정상 이름표: 양품');
     expect(lines).toContain('합격으로 예측한 사진: 확신도 80% 미만이면 재검');
     expect(lines).toContain('불량으로 예측한 사진: 확신도 60% 미만이면 재검');
+  });
+
+  it('1에 가까운 기준을 100%로 반올림하지 않는다', () => {
+    const { lines } = policyLines(
+      run({ policy: policy({ reviewThreshold: 0.9976, defectThreshold: 0.99999 }) }),
+      'goodbad',
+      null,
+      null,
+    );
+    expect(lines).toContain('합격으로 예측한 사진: 확신도 99.76% 미만이면 재검');
+    expect(lines).toContain('불량으로 예측한 사진: 확신도 99.999% 미만이면 재검');
+    expect(lines.join(' ')).not.toContain('100%');
+  });
+
+  it('자동 합격을 허용한 검사의 100% 기준과 실제 중지 사유를 접수 기록에서 구별한다', () => {
+    const receipt = run({
+      policy: policy({
+        reviewThreshold: 1,
+        automaticPassSuspended: false,
+        automaticRejectHeld: true,
+      }),
+      heldRejectReviewCount: 9,
+    });
+    const lines = policyLines(receipt, 'goodbad', null, null).lines;
+    expect(lines).toContain('합격으로 예측한 사진: 확신도 100% 미만이면 재검');
+    expect(lines.join(' ')).not.toContain('자동 합격 보류');
+    expect(lines.join(' ')).toContain('검사를 접수할 때 자동 불합격이 중지');
+    expect(lines.join(' ')).toContain('자동 불합격 중지로 재검에 보낸 사진 9장');
+    const later = policyLines({ ...receipt, policy: policy() }, 'goodbad', null, null).lines.join(
+      ' ',
+    );
+    expect(later).not.toContain('접수할 때');
+    expect(later).toContain('자동 불합격 중지로 재검에 보낸 사진 9장');
+    expect(
+      policyLines({ ...receipt, trial: true }, 'goodbad', null, null).lines.join(' '),
+    ).not.toContain('자동 불합격');
   });
 
   it('기준이 1이면 합격 예측을 모두 재검으로 보낸다고 말한다', () => {
@@ -165,10 +598,50 @@ describe('이 검사가 쓴 판정 기준과 출처', () => {
     expect(lines).toContain('합격으로 예측한 사진: 모두 재검으로 보냄 (자동 합격 보류)');
   });
 
+  it('이상 점수의 합격·불합격 경계를 구분하고 기록이 없으면 불합격으로 단정하지 않는다', () => {
+    const receipt = run({
+      policy: policy({ normalLabel: 'good', reviewThreshold: 0.8934, defectThreshold: null }),
+    });
+    const read = (fail?: number | null) =>
+      policyLines(receipt, 'anomaly', null, null, null, undefined, fail).lines.join(' ');
+    expect(read(null)).toContain('합격 후보: 이상 점수 0.8934 미만');
+    expect(read(null)).toContain('자동 불합격 기준 없음');
+    expect(read(null)).not.toMatch(/good|불합격: 이상 점수/);
+    expect(read()).toContain('자동 불합격 기준 기록 없음');
+    expect(read(0.9541)).toContain('불합격 후보: 이상 점수 0.9541 이상');
+    const interval = '재검: 합격 후보 기준 이상, 불합격 후보 기준 미만';
+    expect(read(0.9541)).toContain(interval);
+    expect(read(0.8934)).not.toContain(interval);
+    expect(read(null)).not.toContain(interval);
+    expect(read()).not.toContain(interval);
+    const precise = policyLines(
+      receipt,
+      'anomaly',
+      0.8859336376190186,
+      null,
+      null,
+      undefined,
+      0.9500728249549866,
+    );
+    expect(precise.lines).toContain('합격 후보: 이상 점수 0.8859336376190186 미만');
+    expect(precise.lines).toContain('불합격 후보: 이상 점수 0.9500728249549866 이상');
+    const dual = run({ policy: policy({ reviewThreshold: 0.4, defectThreshold: 0.8 }) });
+    expect(policyLines(dual, 'anomaly', null, null).lines).toContain(
+      '불합격 후보: 이상 점수 0.8000 이상',
+    );
+  });
+
   it('검출·분할·이상 영역은 서버의 기준과 자동 합격 보류 여부를 말한다', () => {
     const r = run({ policy: policy({ reviewThreshold: 0.7, automaticPassSuspended: true }) });
-    const { lines } = policyLines(r, 'location', null, null);
+    const { lines } = policyLines(r, 'segmentation', null, null);
     expect(lines.some((l) => l.startsWith('불합격: 영역 확률 70% 이상'))).toBe(true);
+    expect(lines).toContain('재검: 50% 이상 70% 미만');
+    expect(lines).toContain('합격 후보: 50% 미만');
+    const detection = policyLines(r, 'location', null, null).lines;
+    expect(detection).toContain('불합격: 박스 확신도 70% 이상');
+    expect(detection).toContain('재검: 50% 이상 70% 미만');
+    expect(detection).toContain('합격 후보: 50% 미만');
+    expect(detection).toContain('자동 합격 보류 중: 합격이 될 사진도 재검으로 보냅니다.');
     expect(lines).toContain('자동 합격 보류 중: 합격이 될 사진도 재검으로 보냅니다.');
     const anomaly = policyLines(
       run({ policy: policy({ reviewThreshold: 0.9613 }) }),
@@ -178,6 +651,43 @@ describe('이 검사가 쓴 판정 기준과 출처', () => {
     );
     expect(anomaly.lines.some((l) => l.includes('이상 점수 0.961'))).toBe(true);
   });
+
+  it('30%에서는 빈 재검 구간을 생략하고 시험 검사를 자동 합격 허용으로 표시하지 않는다', () => {
+    const r = run({
+      trial: true,
+      policy: policy({ reviewThreshold: 0.3, automaticPassSuspended: false }),
+    });
+    const { lines } = policyLines(r, 'segmentation', null, null);
+    expect(lines).toContain('불합격: 영역 확률 30% 이상');
+    expect(lines).toContain('합격 후보: 30% 미만');
+    expect(lines.join(' ')).not.toMatch(/재검:|자동 합격을 허용/);
+    expect(lines.join(' ')).toContain('시험 검사에서는 합격 후보도 재검합니다.');
+  });
+
+  it.each([
+    ['stored_evaluation', '저장 평가 기준 충족'],
+    ['manager_exception', '담당자 서면 예외 허용'],
+    ['legacy_allowance', '기존 명시적 허용 유지'],
+  ])('검사 접수 시점의 자동 합격 근거 %s를 표시한다', (rule, label) => {
+    const r = run({ policy: policy({ passCriterion: { rule } }) });
+    expect(policyLines(r, 'goodbad', null, null).lines).toContain(label);
+  });
+
+  it.each(['location', 'segmentation'] as const)(
+    '%s 판정이 보류 중이면 저장 평가 예외와 자동 합격을 구분합니다',
+    (task) => {
+      const r = run({
+        policy: policy({
+          automaticPassSuspended: true,
+          passCriterion: { rule: 'manager_exception', reason: '기록 확인' },
+        }),
+      });
+      const { lines } = policyLines(r, task, null, null);
+      expect(lines).toContain('저장 평가에 담당자 서면 예외 허용');
+      expect(lines.join(' ')).toContain('합격 후보');
+      expect(lines.join(' ')).not.toContain('자동 합격을 허용');
+    },
+  );
 
   it('기록이 없는 이전 검사는 행의 기준만 쓰고 지어내지 않는다', () => {
     const { lines, recorded } = policyLines(run({ policy: null }), 'location', null, null);
@@ -230,6 +740,28 @@ describe('이어받은 판정과 재검토 필요', () => {
     expect(sortForReview(list).map((r) => r.id)).toEqual([1, 2, 3, 4, 5]);
   });
 
+  it('무작위 확인 표본은 점수나 예측을 숨기고 번호 순으로 확인합니다', () => {
+    const rank = (r: InspectionRow) => suspicion(r, 'goodbad', '양품');
+    const blind = (id: number, defectScore: number) =>
+      row(id, {
+        verdict: 'REVIEW',
+        fieldAssignment: { stream: 'audit' },
+        defectScore,
+        prediction: '불량',
+        confidence: defectScore,
+        score: defectScore,
+      });
+    const sampled = [blind(4, 0.99), blind(2, 0.01)];
+    expect(sampled.map(rank)).toEqual([null, null]);
+    expect(suspicion(sampled[0]!, 'anomaly', null)).toBeNull();
+    expect(rankedForReview(sampled, rank)).toBe(false);
+    const others = [
+      row(1, { verdict: 'REVIEW', defectScore: 0.3 }),
+      row(3, { verdict: 'REVIEW', defectScore: 0.85 }),
+    ];
+    expect(sortForReview([...others, ...sampled], rank).map((r) => r.id)).toEqual([2, 4, 3, 1]);
+  });
+
   it('이상 영역은 이상 점수, 종류 분류는 순위를 계산하지 않는다', () => {
     expect(suspicion(row(1, { score: 0.7 }), 'anomaly', null)).toBe(0.7);
     // 서버의 defectScore가 있으면 그것을 쓰고, null은 사람이 꼭 볼 사진이라 맨 앞이다
@@ -261,4 +793,144 @@ describe('표본 확인 표시', () => {
     expect(isAuditSample({ fieldAssignment: null })).toBe(false);
     expect(isAuditSample({})).toBe(false);
   });
+});
+it('중지할 때 처리한 사진에 읽지 못한 파일이 있어도 모두 판정했다고 알리지 않는다', () => {
+  expect(stoppedRun.attentionAllProcessed(1)).toContain('재검 1장을 확인');
+  expect(stoppedRun.attentionAllProcessed(1)).not.toContain('모두 판정');
+  expect(stoppedRun.allProcessed).not.toContain('모두 판정');
+  expect(stoppedRun.queued(2, 1)).toContain('접수한 사진 중 재검 1장');
+});
+
+describe('실시간 검사의 사진별 기준', () => {
+  const first = 'job_abcdef123';
+  const next = 'job_987654321';
+  const modelSwitches = [
+    { at: '', lastPhotoNumber: 2, previousModelId: first, modelId: next },
+    {
+      at: '',
+      lastPhotoNumber: 4,
+      previousModelId: next,
+      modelId: next,
+      normalChanged: true,
+      previousNormalLabel: '앞면',
+      normalLabel: '뒷면',
+    },
+    {
+      at: '',
+      lastPhotoNumber: 4,
+      previousModelId: next,
+      modelId: next,
+      normalChanged: true,
+      previousNormalLabel: '뒷면',
+      normalLabel: '표면',
+    },
+  ];
+  it('사진 번호로 구간을 찾고 접수한 사진 없이 바뀐 구간도 번호에 넣는다', () => {
+    const period = watchPeriods({ modelId: next, modelSwitches }, '표면');
+    expect(period(row(2))).toMatchObject({
+      number: 1,
+      modelId: first,
+      label: '구간 1 · 모델 abcdef',
+      normal: '앞면',
+      differentNormal: true,
+    });
+    expect(period(row(4))).toMatchObject({ number: 2, modelId: next, normal: '앞면' });
+    expect(period(row(5))).toMatchObject({
+      number: 4,
+      modelId: next,
+      normal: '표면',
+      differentNormal: false,
+    });
+  });
+  it('바뀐 뒤 돌아온 정상 이름표와 찍을 당시 서버에서 확인한 이름표를 대조한다', () => {
+    const period = watchPeriods({ modelId: next, modelSwitches }, '표면');
+    expect(period(row(1, { appliedNormalLabel: '양품' }))).toMatchObject({
+      normal: '양품',
+      differentNormal: true,
+    });
+    expect(period(row(1, { appliedNormalLabel: null })).normal).toBeNull();
+    expect(watchPeriods({ modelId: first }, '양품')(row(1))).toMatchObject({
+      label: null,
+      normal: '양품',
+      differentNormal: false,
+    });
+  });
+  it('바뀐 사진 번호가 없거나 모순되면 마지막 구간의 기준으로 추측하지 않는다', () => {
+    const invalid = watchPeriods(
+      {
+        modelId: next,
+        modelSwitches: [{ ...modelSwitches[0]!, lastPhotoNumber: null }],
+      },
+      '표면',
+    );
+    expect(invalid(row(1))).toMatchObject({ modelId: null, number: null, normal: null });
+    const period = watchPeriods({ modelId: next, modelSwitches }, '표면');
+    expect(period(row(1, { modelId: next }))).toMatchObject({
+      number: null,
+      modelId: next,
+      normal: null,
+    });
+    expect(period(row(1, { modelId: next, appliedNormalLabel: '적용' })).normal).toBe('적용');
+  });
+});
+
+it('실시간 검사 기록에서 같은 모델의 기준 변경과 실제 모델 전환을 구분한다', () => {
+  const same = { at: '', modelId: 'job_abcdef123', previousModelId: 'job_abcdef123' };
+  const criteria = watchChange({
+    ...same,
+    lastPhotoNumber: 6,
+    normalChanged: true,
+    previousNormalLabel: '앞면',
+    normalLabel: '뒷면',
+  });
+  expect(criteria).toBe('사진 7번부터 · 모델 abcdef · 정상 이름표 ‘앞면’ → ‘뒷면’');
+  expect(
+    watchChange({ ...same, normalChanged: true, normalLabel: '양품', previousNormalLabel: '양품' }),
+  ).toContain('정상 이름표 변경 후 복귀');
+  expect(
+    watchChange({ ...same, modelId: 'job_123456abc', lastPhotoNumber: 0, regionChanged: true }),
+  ).toBe('첫 사진부터 · 모델 abcdef → 모델 123456 · 검사 영역 변경');
+  expect(watchChange(same)).not.toContain('→');
+  expect(watchChange({ ...same, lastPhotoNumber: 6 }, 6)).toBe(
+    '접수 없음 · 모델 abcdef · 지정 상태 또는 검사 기준 변경',
+  );
+});
+
+it('원본 형식 때문에 다시 확인할 사진을 사람이 판정한 사진으로 세지 않는다', () => {
+  const only = carryNotice.runLead(2, 2);
+  expect(only).toContain('사진 2장을 온전히 읽지 못해');
+  expect(only).toContain('불합격으로 마감');
+  expect(only).not.toContain('사람이 판정한');
+  expect(carryNotice.runLead(3, 2)).toContain('사람이 판정한 사진 1장');
+  expect(carryNotice.runLead(3)).not.toContain('이전 버전');
+});
+
+it('사용 중지 모델의 사진은 처리 불가와 이전 판정 변경을 빼고 원본을 직접 확인한다', () => {
+  const only = carryNotice.runLead(2, 0, 2);
+  expect(only).toContain('사진 2장은 원본을 직접 확인');
+  expect(only).not.toMatch(/불합격으로 마감|사람이 판정한/);
+  const mixed = carryNotice.runLead(6, 2, 3);
+  expect(mixed).toContain('사진 2장을 온전히 읽지 못해');
+  expect(mixed).toContain('사진 3장은 원본을 직접 확인');
+  expect(mixed).toContain('사람이 판정한 사진 1장');
+  const held = row(1, {
+    verdict: 'REVIEW',
+    needsReview: true,
+    reason: 'legacy_model_inputs',
+    defectScore: null,
+  });
+  expect(reviewReason(held)).toContain('원본을 직접 확인');
+  expect(reviewReason({ ...held, decision: 'OK', needsReview: false })).toContain('작업자가 확정');
+  expect(reviewReason({ ...held, decision: 'NG', needsReview: false })).not.toContain('확인해야');
+  expect(reviewReason({ ...held, decision: 'NG' })).toContain('원본을 직접 확인');
+  expect(canDecide(held)).toBe(true);
+  expect(suspicion(held, 'goodbad', 'OK')).toBeNull();
+  const rows = [
+    row(2, { verdict: 'REVIEW', defectScore: 1 }),
+    row(3, { verdict: 'REVIEW', defectScore: null }),
+    held,
+  ];
+  expect(sortForReview(rows, (r) => suspicion(r, 'goodbad', 'OK')).map((r) => r.id)).toEqual([
+    1, 3, 2,
+  ]);
 });

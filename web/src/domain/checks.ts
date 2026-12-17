@@ -1,6 +1,13 @@
-import type { ClassificationDataset, DetectionDataset, Label } from '../api/types';
-import { checks as M } from '../messages';
+import type {
+  ClassificationDataset,
+  Dataset,
+  DetectionDataset,
+  Label,
+  Project,
+} from '../api/types';
+import { checks as M, errors } from '../messages';
 import {
+  ambiguousLabel,
   boxCountsByClass,
   duplicatePairCount,
   labelSize,
@@ -46,8 +53,16 @@ export function classificationWarnings(
   ds: ClassificationDataset,
   normalLabel: string | null = null,
 ): DataWarning[] {
+  const repeated = ambiguousLabel(ds.labels.map((l) => l.name));
   const out: DataWarning[] = [];
-  const imb = labelImbalance(ds);
+  if (repeated)
+    out.push({
+      id: 'ambiguous',
+      title: M.repeatedLabel(repeated),
+      body: M.renameRepeated,
+      tone: 'warn',
+    });
+  const imb = repeated ? null : labelImbalance(ds);
   if (imb) {
     const defectIsRare =
       normalLabel !== null && imb.most.name === normalLabel && imb.least.name !== normalLabel;
@@ -77,7 +92,7 @@ export function classificationWarnings(
     });
   for (const l of ds.labels) {
     const n = labelSize(l);
-    if (n >= RECOMMENDED_PHOTOS) continue;
+    if (repeated || n >= RECOMMENDED_PHOTOS) continue;
     out.push({
       id: `few-${l.id}`,
       tone: 'warn',
@@ -94,7 +109,7 @@ export function classificationWarnings(
       id: 'unlabeled',
       tone: 'info',
       title: M.unlabeledTitle(unlabeledSize(ds)),
-      body: M.unlabeledBody,
+      body: ds.labels.length ? M.unlabeledBody : M.noLabels,
       action: { kind: 'selectUnlabeled', label: M.selectAll },
     });
   if (out.length === 0)
@@ -136,26 +151,78 @@ export interface Readiness {
   reason: string;
 }
 
+/** 실제 불량이 한 장도 없을 때 가능한 합성 실험 안내. 일반 학습 준비 상태는 바꾸지 않습니다. */
+export function synthesisEntry(
+  project: Pick<Project, 'task' | 'normalLabel' | 'access' | 'legacyNormalLabels'> | undefined,
+  ds: Dataset | undefined,
+) {
+  if (
+    !project ||
+    !ds ||
+    ds.inputIssues ||
+    (project.access && !project.access.actions.includes('operate'))
+  )
+    return null;
+  if (project.task === 'segmentation' && ds.kind === 'segmentation') {
+    const { reviewed, photosPerClass, code } = ds.readiness;
+    if (
+      code !== 'not_enough_masks' ||
+      reviewed < MIN_REVIEWED_PHOTOS ||
+      Object.values(photosPerClass).some((n) => n !== 0)
+    )
+      return null;
+    return ds.classes.some((c) => c !== 'background') ? 'available' : 'needClass';
+  }
+  if (
+    project.task !== 'goodbad' ||
+    ds.kind !== 'classification' ||
+    ds.anomaly ||
+    ambiguousLabel(ds.labels.map((label) => label.name))
+  )
+    return null;
+  const labels = ds.labels.filter((label) => labelSize(label) > 0);
+  const label = labels[0];
+  if (!label || labels.length !== 1 || labelSize(label) < MIN_PHOTOS_TO_BUILD) return null;
+  if (
+    project.normalLabel === label.name ||
+    (!project.normalLabel && project.legacyNormalLabels?.includes(label.name))
+  )
+    return 'available';
+  return !project.normalLabel && (!project.access || project.access.actions.includes('manage'))
+    ? 'needNormal'
+    : null;
+}
+
 /** 다음 단계로 갈 수 있는지: 이름표 2개 이상, 모든 이름표에 5장 이상. */
 export function classificationReadiness(ds: ClassificationDataset): Readiness {
-  const usable = ds.labels.reduce((n, l) => n + labelSize(l), 0);
-  if (ds.labels.length < 2) return { ready: false, reason: M.needTwoLabels };
-  const thin = ds.labels.find((l) => labelSize(l) < MIN_PHOTOS_TO_BUILD);
+  return classificationReadinessByCount(ds.labels.map((l) => [l.name, labelSize(l)]));
+}
+
+export function classificationReadinessByCount(labels: [string, number][]): Readiness {
+  const repeated = ambiguousLabel(labels.map(([name]) => name));
+  if (repeated) return { ready: false, reason: M.repeatedLabel(repeated) + ' ' + M.renameRepeated };
+  if (labels.length < 2) return { ready: false, reason: M.needTwoLabels };
+  const thin = labels.find(([, count]) => count < MIN_PHOTOS_TO_BUILD);
   if (thin)
     return {
       ready: false,
-      reason: M.needMorePhotos(thin.name, MIN_PHOTOS_TO_BUILD),
+      reason: M.needMorePhotos(thin[0], MIN_PHOTOS_TO_BUILD, thin[1]),
     };
   return {
     ready: true,
-    reason: M.readyClassification(usable, ds.labels.length),
+    reason: M.readyClassification(
+      labels.reduce((sum, [, count]) => sum + count, 0),
+      labels.length,
+    ),
   };
 }
 
-/** 위치 찾기: 박스를 확인한 사진이 10장 이상이면 된다. */
+/** 위치 찾기: 서버처럼 확인된 사진의 박스만 센다. */
 export function detectionReadiness(ds: DetectionDataset): Readiness {
   const n = reviewedCount(ds);
-  return n >= MIN_REVIEWED_PHOTOS
-    ? { ready: true, reason: M.readyDetection(n) }
-    : { ready: false, reason: M.needReviewed(MIN_REVIEWED_PHOTOS, n) };
+  if (n < MIN_REVIEWED_PHOTOS)
+    return { ready: false, reason: M.needReviewed(MIN_REVIEWED_PHOTOS, n) };
+  if (!Object.values(ds.annotations).some((a) => a.reviewed && a.boxes.length > 0))
+    return { ready: false, reason: errors.readiness.no_defect_boxes! };
+  return { ready: true, reason: M.readyDetection(n) };
 }

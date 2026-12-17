@@ -24,18 +24,18 @@ describe('가짜 현장 근거 (서버 field_evidence와 같은 셈)', () => {
     expect(done.caught).toBe(1);
     expect(done.confirmedGood).toBe(1);
   });
-  it('검증 60개 + 현장 1개면 목표 4.8%를 충족해 열리고, 표본의 놓침 하나로 다시 닫힌다', () => {
-    const v = { defects: 60, misses: 0 };
-    expect(permission(v, summarize([]), 0.048).reviewAllNormal).toBe(true);
-    expect(permission(v, summarize([]), 0.048).additionalZeroMissDefectsNeeded).toBe(1);
-    const opened = summarize([row(1, 'held', false, 'NG')]);
-    const openGate = permission(v, opened, 0.048);
+  it('현장 불량 97묶음에서 미검이 없으면 목표 5%를 충족해 열리고, 표본의 놓침 하나로 다시 닫힌다', () => {
+    const catches = Array.from({ length: 97 }, (_, i) => row(i, 'held', false, 'NG'));
+    expect(permission(summarize([]), 0.05).reviewAllNormal).toBe(true);
+    expect(permission(summarize([]), 0.05).additionalZeroMissDefectsNeeded).toBe(97);
+    const opened = summarize(catches);
+    const openGate = permission(opened, 0.05);
     expect(openGate.reviewAllNormal).toBe(false);
-    const rows = [row(1, 'held', false, 'NG'), { ...row(2, 'audit', true, 'NG'), runId: 'r2' }];
+    const rows = [...catches, { ...row(2, 'audit', true, 'NG'), runId: 'r2' }];
     const after = summarize(rows);
     expect(after.auditMissed).toBe(1);
     expect(after.observedPassMiss).toBe(true);
-    const closed = permission(v, after, 0.048);
+    const closed = permission(after, 0.05);
     expect(closed.reviewAllNormal).toBe(true);
     const notice = noticeFor(openGate, closed, {
       runId: 'r2',
@@ -54,7 +54,7 @@ describe('가짜 현장 근거 (서버 field_evidence와 같은 셈)', () => {
       rowId: '2',
       goodOnlyFirstMiss: false,
     });
-    const openedNotice = noticeFor(permission(v, summarize([]), 0.048), openGate, {
+    const openedNotice = noticeFor(permission(summarize([]), 0.05), openGate, {
       runId: 'r1',
       rowId: 1,
       stream: 'held',
@@ -65,7 +65,7 @@ describe('가짜 현장 근거 (서버 field_evidence와 같은 셈)', () => {
       time: 't',
     });
     expect(openedNotice).toMatchObject({ type: 'field_gate_opened', runId: 'r1', rowId: '1' });
-    expect(openedNotice?.gate).toMatchObject({ independentDefects: 61, independentMisses: 0 });
+    expect(openedNotice?.gate).toMatchObject({ independentDefects: 97, independentMisses: 0 });
   });
   it('표본 밖 확인은 표시만 하고 근거에 넣지 않는다', () => {
     const s = summarize([row(1, 'unsampled', false, 'NG')]);

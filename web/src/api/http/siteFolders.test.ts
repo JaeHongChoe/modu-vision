@@ -18,7 +18,7 @@ function setup(respond: (key: string) => Response | unknown) {
   return { calls, site: createHttpSite(new Http({ fetch: f }), async () => 'm1') };
 }
 
-describe('관리 · 감시 폴더와 첫 화면 요약', () => {
+describe('관리 · 서버 폴더와 첫 화면 요약', () => {
   it('등록·이름 변경·해제를 서버 주소로 보내고, 해제의 빈 204 응답을 받는다', async () => {
     const row = { id: 'f 1', name: '2라인 입고', input: '/srv/in', output: null, issues: {} };
     const { site, calls } = setup((key) =>
@@ -47,10 +47,77 @@ describe('관리 · 감시 폴더와 첫 화면 요약', () => {
     await expect(site.removeServerFolder('f1')).rejects.toMatchObject({ code: 'folder_in_use' });
   });
 
+  it('첫 쪽을 읽고 등록이 해제되면 빈 마지막 쪽도 대조하고 첫 쪽을 다시 읽는다', async () => {
+    const items = Array.from({ length: 101 }, (_, n) => ({
+      id: String(n),
+      name: String(n),
+      issues: n === 100 ? { output: '연결 끊김' } : {},
+    }));
+    const roots = ['/'];
+    const path = 'GET /server/inspection-folders';
+    let calls = 0;
+    const { site } = setup((key) => {
+      calls++;
+      expect(key).toBe(path + (calls % 2 === 0 ? '?offset=100' : ''));
+      return {
+        roots,
+        orderRevision: calls === 1 ? 'first' : 'second',
+        items: calls % 2 === 0 ? [] : calls === 1 ? items.slice(0, 100) : items.slice(1),
+      };
+    });
+    const actual = await site.listServerFolders();
+    expect(actual.items).toEqual(items.slice(1));
+    expect(actual.roots).toEqual(roots);
+    expect(calls).toBe(4);
+  });
+
+  it('등록이 그대로면 모든 쪽과 마지막 폴더의 상태를 보인다', async () => {
+    const items = Array.from({ length: 101 }, (_, n) => ({
+      id: String(n),
+      name: String(n),
+      issues: n === 100 ? { input: '연결 끊김' } : {},
+    }));
+    const { site, calls } = setup((key) => ({
+      roots: ['/'],
+      orderRevision: 'same',
+      items: key.includes('?offset=100') ? items.slice(100) : items.slice(0, 100),
+    }));
+    expect((await site.listServerFolders()).items).toEqual(items);
+    expect(calls).toHaveLength(2);
+  });
+
+  it.each(['revision', 'duplicate', 'missing'])(
+    '거듭 바뀌는 등록이나 중복된 쪽은 부분 목록을 반환하지 않는다 (%s)',
+    async (kind) => {
+      const items = Array.from({ length: 100 }, (_, n) => ({
+        id: String(n),
+        name: String(n),
+        issues: {},
+      }));
+      let count = 0;
+      const { site } = setup((key) => {
+        count++;
+        return {
+          roots: ['/'],
+          orderRevision:
+            kind === 'missing' ? undefined : kind === 'revision' ? String(count) : 'same',
+          items: key.includes('?offset=100') ? [items[0]] : items,
+        };
+      });
+      await expect(site.listServerFolders()).rejects.toMatchObject({ code: 'folder_list_changed' });
+      expect(count).toBe(4);
+    },
+  );
+
   it('첫 화면 요약은 items를 그대로 준다', async () => {
     const item = { projectId: 'p1', nextAction: 'review_inspection', reviewRunId: 'r1' };
-    const { site, calls } = setup(() => ({ items: [item] }));
-    expect(await site.getHome?.()).toEqual([item]);
+    const storageWarning = {
+      message: '저장 공간이 부족합니다.',
+      freeBytes: 1,
+      minimumFreeBytes: 10,
+    };
+    const { site, calls } = setup(() => ({ items: [item], storageWarning }));
+    expect(await site.getHome?.()).toEqual({ items: [item], trainingDevice: null, storageWarning });
     expect(calls[0]?.url).toBe('/home');
   });
 });

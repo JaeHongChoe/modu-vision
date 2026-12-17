@@ -1,0 +1,125 @@
+/* ===== 운영: 현황 · 검사 · 모델 · 기록 ===== */
+.op-area {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+}
+.op-tabs {
+  position: sticky;
+  top: var(--top-h, 0px);
+  z-index: 2;
+  background: var(--bg);
+}
+.op-first-step {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+}
+.op-first-step details[open] {
+  flex-basis: 100%;
+}
+.op-first-step p {
+  margin-block: var(--s-2);
+}
+.op-overview .card h2,
+.op-overview #op-pass-criterion {
+  margin: 0;
+}
+/* 현황의 입구 카드(변화 감지)도 다른 카드와 같은 안쪽 여백·그림자·제목 크기를 쓴다 */
+.op-overview .adv-entry {
+  padding: var(--s-5);
+  box-shadow: var(--shadow);
+}
+.designation-history thead th {
+  white-space: nowrap;
+}
+.op-overview .facts-list .link {
+  display: inline-block;
+}
+.op-todo-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+.op-todo-row p {
+  margin: 0;
+}
+.op-unprocessed > div {
+  min-width: 0;
+  flex: 1 1 16rem;
+  overflow-wrap: anywhere;
+}
+.modal:has(.op-criterion) {
+  width: min(560px, calc(100% - 32px));
+}
+.op-criterion-reason {
+  white-space: pre-wrap;
+}
+.op-criterion {
+  overflow-wrap: anywhere;
+}
+.op-criterion summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.op-criterion details[open] > summary {
+  margin-bottom: var(--s-3);
+}
+.op-big {
+  font-size: var(--fs-num);
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+.op-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.op-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-3) 0;
+  border-top: 1px solid var(--line);
+}
+.op-list li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.op-list-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.op-stats {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+@media (min-width: 861px) {
+  .op-stats.with-sorting {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+.op-stats.op-trend-stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+}
+@media (max-width: 860px) {
+  .op-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .op-list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .op-list li > .small {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}

@@ -1,12 +1,11 @@
+import { storageWarning } from '../../api/errors';
 import { NavLink, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import {
   isActiveSearch,
   useCapabilities,
-  useModels,
   useProject,
   useSearch,
   useStartTraining,
-  useTrainingCatalogue,
   useTrainingJob,
   useTrainingPlan,
   useApi,
@@ -16,13 +15,18 @@ import {
 import { LinkButton } from '../../components/Button';
 import { PageHeading } from '../../components/PageHeading';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
-import { TASKS } from '../../domain/tasks';
+import { trainingEstimateSeconds } from '../../domain/training';
+import { PendingLabelChecks } from './PendingLabelChecks';
+import { TASKS, trainingTask } from '../../domain/tasks';
 import { train as TR, training as M } from '../../messages';
 import { usePageTitle } from '../../usePageTitle';
-import { ModelsPanel } from './ModelsPanel';
+import { MovedTo } from '../../components/MovedTo';
+import { operatePath } from '../operation/paths';
 import { SearchPanel } from './SearchPanel';
 import { SettingsView, useSettingsDraft } from './SettingsView';
 
+// 모델 목록(비교·운영 모델 지정·지정 이력)은 운영 → 모델로 옮겼다. 이 구역 줄의 그 칸은 운영 → 모델로 간다.
+// 이전 주소(/train/advanced/models)도 그쪽으로 넘긴다.
 const TABS = [
   { to: 'settings', label: M.tabSettings },
   { to: 'models', label: M.tabModels },
@@ -30,7 +34,7 @@ const TABS = [
 ] as const;
 
 /**
- * 고급 학습: 만들기 화면에서 따로 떼어 낸 자리. 구역마다 주소가 있어(`/train/advanced/settings|models|search`)
+ * 고급 학습: 만들기 화면에서 따로 떼어 낸 자리. 구역마다 주소가 있어(`/train/advanced/settings|search`)
  * 뒤로 가기·새로 고침·링크가 구역을 그대로 가리킨다. 학습을 시작하면 만들기 화면의 진행으로 돌아간다.
  */
 export function AdvancedScreen() {
@@ -43,18 +47,25 @@ export function AdvancedScreen() {
   const speed: Speed = caps.speeds.includes('보통') ? '보통' : (caps.speeds[0] ?? '보통');
   const plan = useTrainingPlan(projectId, speed);
   const start = useStartTraining(projectId);
-  const catalogue = useTrainingCatalogue(projectId, true);
-  const models = useModels(projectId, true);
   const [draft, setDraft] = useSettingsDraft(projectId);
   const search = useSearch(projectId, project.data?.latestSearchId);
   const searchActive = search.data ? isActiveSearch(search.data.state) : false;
-  const job = useTrainingJob(project.data?.jobId).data;
+  const training = useTrainingJob(project.data?.jobId);
+  const job = training.data;
+  const progressError =
+    storageWarning(training.error) ?? storageWarning(search.error) ?? storageWarning(plan.error);
   const trainingBusy = job?.status === 'running' || job?.status === 'stopping';
 
-  if (project.isError) return <ErrorBlock message={TR.loadFailed} />;
+  if (project.isError)
+    return (
+      <ErrorBlock
+        message={storageWarning(project.error) ?? TR.loadFailed}
+        onRetry={() => void project.refetch()}
+      />
+    );
   if (!project.data) return <LoadingBlock />;
   const p = project.data;
-  const info = TASKS[p.task];
+  const info = TASKS[trainingTask(p)];
   const base = `/p/${projectId}/train/advanced`;
   // 화질 개선은 고급의 한 구역으로 들어간다 (주소는 /train/enhancement 그대로).
   const enhanceable =
@@ -82,50 +93,80 @@ export function AdvancedScreen() {
       <nav className="subnav" aria-label={M.tabsLabel}>
         {TABS.map((t) => (
           // React Router 7은 `*` 경로 안의 상대 주소를 지금 주소 뒤에 붙인다: 구역 주소는 절대 경로로 쓴다.
-          <NavLink key={t.to} to={`${base}/${t.to}`}>
+          <NavLink
+            key={t.to}
+            to={t.to === 'models' ? operatePath(projectId, 'model') : `${base}/${t.to}`}
+          >
             {t.label}
-            {t.to === 'search' && searchActive && <span className="dot" aria-hidden="true" />}
+            {t.to === 'search' && !progressError && searchActive && (
+              <span className="dot" aria-hidden="true" />
+            )}
           </NavLink>
         ))}
         {enhanceable && (
           <NavLink to={`/p/${projectId}/train/enhancement`}>{M.tabEnhancement}</NavLink>
         )}
       </nav>
-      <Routes>
-        <Route index element={<Navigate to={`${base}/settings`} replace />} />
-        <Route
-          path="settings"
-          element={
-            <SettingsView
-              project={p}
-              draft={draft}
-              onDraft={setDraft}
-              initializationWarning={plan.data?.initializationWarning ?? undefined}
-              speed={speed}
-              onStart={begin}
-              starting={start.isPending}
-              startError={start.error}
-              busy={searchActive || trainingBusy}
-            />
-          }
+      {progressError && (
+        <ErrorBlock
+          message={progressError}
+          onRetry={() => {
+            if (training.error) void training.refetch();
+            if (search.error) void search.refetch();
+            if (plan.error) void plan.refetch();
+          }}
         />
-        <Route
-          path="models"
-          element={<ModelsPanel project={p} models={models} catalogue={catalogue.data?.models} />}
+      )}
+      {plan.isError && !progressError && (
+        <ErrorBlock
+          message={storageWarning(plan.error) ?? TR.planFailed}
+          onRetry={() => void plan.refetch()}
         />
-        <Route
-          path="search"
-          element={
-            <SearchPanel
-              project={p}
-              catalogue={catalogue.data?.models ?? []}
-              estimatedMinutes={plan.data?.estimatedMinutes}
-              busy={searchActive || trainingBusy}
-            />
-          }
-        />
-        <Route path="*" element={<Navigate to={`${base}/settings`} replace />} />
-      </Routes>
+      )}
+      {!progressError && !plan.data && !plan.isError && (
+        <p role="status" className="muted">
+          {TR.checkingPlan}
+        </p>
+      )}
+      {!progressError && !trainingBusy && !searchActive && (
+        <PendingLabelChecks counts={plan.data?.labelChecks} onRefresh={() => void plan.refetch()} />
+      )}
+      {!progressError && (
+        <Routes>
+          <Route index element={<Navigate to={`${base}/settings`} replace />} />
+          <Route
+            path="settings"
+            element={
+              <SettingsView
+                blockedReason={plan.data?.blockedReason}
+                project={p}
+                draft={draft}
+                onDraft={setDraft}
+                initializationWarning={plan.data?.initializationWarning ?? undefined}
+                speed={speed}
+                onStart={begin}
+                starting={start.isPending}
+                startError={start.error}
+                busy={searchActive || trainingBusy || !plan.data || plan.isError}
+              />
+            }
+          />
+          <Route path="models" element={<MovedTo to={operatePath(projectId, 'model')} />} />
+          <Route
+            path="search"
+            element={
+              <SearchPanel
+                blockedReason={plan.data?.blockedReason}
+                project={p}
+                estimatedSeconds={trainingEstimateSeconds(plan.data)}
+                busy={searchActive || trainingBusy || plan.isError}
+                ready={Boolean(plan.data && !plan.data.blockedReason)}
+              />
+            }
+          />
+          <Route path="*" element={<Navigate to={`${base}/settings`} replace />} />
+        </Routes>
+      )}
     </section>
   );
 }

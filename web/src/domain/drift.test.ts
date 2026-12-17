@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { DriftDay } from '../api/generated';
-import { dayLabel, percent, summarizeWindow, verdictMix } from './drift';
+import {
+  dayLabel,
+  percent,
+  summarizeWindow,
+  verdictMix,
+  limitPercent,
+  shiftLimit,
+  comparedPercent,
+} from './drift';
+import { drift as M } from '../messages.field';
 
 function day(over: Partial<DriftDay> & { day: string }): DriftDay {
   return {
@@ -31,6 +40,15 @@ describe('변화 감지 기간 요약', () => {
     expect(s.outCount).toBe(0);
   });
 
+  it('허용 범위는 입력한 소수 자리를 보존하며 매우 작은 값도 0으로 표시하지 않습니다', () => {
+    expect(shiftLimit(20.019, -2)).toBe(0.20019);
+    expect(shiftLimit(0.20019, 2)).toBe(20.019);
+    expect(shiftLimit(1e-8, -2)).toBe(1e-10);
+    expect(shiftLimit(1e-10, 2)).toBe(1e-8);
+    expect(limitPercent(1e-10)).toBe('0.00000001%');
+    expect(limitPercent(0.20019)).toBe('20.019%');
+  });
+
   it('재검률은 장수로 묶고, 하루라도 넘으면 벗어남입니다', () => {
     const s = summarizeWindow(
       [
@@ -50,6 +68,7 @@ describe('변화 감지 기간 요약', () => {
       t,
     );
     const review = s.rates[0]!;
+    expect(review.count).toEqual({ part: 16, total: 120 });
     expect(review.overall).toBeCloseTo(16 / 120, 6);
     expect(review.outDays).toBe(1);
     expect(review.state).toBe('out');
@@ -57,6 +76,47 @@ describe('변화 감지 기간 요약', () => {
     expect(s.mix).toEqual({ pass: 97, review: 16, fail: 7 });
     expect(s.volume).toBe(120);
     expect(s.state).toBe('out');
+  });
+
+  it('이미 확정한 재검과 아직 남은 재검을 분리하고 기록이 없는 날을 전체에서 숨기지 않습니다', () => {
+    const first = day({
+      day: '2026-12-01',
+      volume: 11,
+      reviewRate: 5 / 11,
+      verdictMix: { 불합격: 11 },
+      reviewed: 11,
+    });
+    const report = summarizeWindow([first, day({ day: '2026-12-02' })], t);
+    expect(report.mix.review).toBe(0);
+    expect(report.rates[0]!.count).toEqual({ part: 5, total: 11 });
+    expect(report.rates[0]!.missingDays).toBe(0);
+    const partial = summarizeWindow(
+      [first, day({ day: '2026-12-02', volume: 19, reviewRate: null })],
+      t,
+    );
+    expect(partial.rates[0]!.overall).toBeNull();
+    expect(partial.rates[0]!.peak?.day).toBe(first.day);
+    expect(partial.rates[0]!.count).toEqual({ part: 5, total: 11 });
+    expect(partial.rates[0]!.missingDays).toBe(1);
+    expect(partial.rates[0]!.state).toBe('out');
+  });
+
+  it('합격을 번복한 수는 가장 높은 날에 사람이 확인한 합격 수와 대조합니다', () => {
+    const flip = summarizeWindow(
+      [
+        day({ day: '2026-12-01', volume: 30, passToFail: 1, passReviewed: 5, passToFailRate: 0.2 }),
+        day({
+          day: '2026-12-02',
+          volume: 50,
+          passToFail: 2,
+          passReviewed: 20,
+          passToFailRate: 0.1,
+        }),
+      ],
+      t,
+    ).rates[1]!;
+    expect(flip.count).toEqual({ part: 1, total: 5 });
+    expect(flip.peak?.day).toBe('2026-12-01');
   });
 
   it('합격 → 불합격 변경률은 날마다의 값으로 판단하고 번복 장수를 셉니다', () => {
@@ -85,6 +145,25 @@ describe('변화 감지 기간 요약', () => {
     expect(s.state).toBe('ok');
   });
 
+  it('재검으로 온 사진의 확정은 뒤집은 판정으로 세지 않습니다', () => {
+    // 서버의 overrideRate는 재검 → 확정도 "다름"으로 센다. 화면은 합격·불합격을 뒤집은 수만 쓴다.
+    const s = summarizeWindow(
+      [
+        day({
+          day: '2026-12-01',
+          volume: 350,
+          reviewed: 46,
+          overrideRate: 1,
+          passToFail: 0,
+          failToPass: 0,
+        }),
+      ],
+      t,
+    );
+    expect(s.reviewed).toBe(46);
+    expect(s.overturned).toBe(0);
+  });
+
   it('알림은 새 날짜부터 모읍니다', () => {
     const alert = (metric: string) => ({ metric, value: 0.5, threshold: 0.2, evidence: [] });
     const s = summarizeWindow(
@@ -100,9 +179,50 @@ describe('변화 감지 기간 요약', () => {
   it('판정 구성 열쇠가 없으면 0장입니다', () => {
     expect(verdictMix({ verdictMix: { 합격: 3 } })).toEqual({ pass: 3, review: 0, fail: 0 });
   });
+
+  it('종류 이름이 판정과 같아도 검사량과 사람의 종류 확인을 각각 한 번만 셉니다', () => {
+    const s = summarizeWindow(
+      [
+        day({
+          day: '2026-12-01',
+          volume: 4,
+          sortingCount: 4,
+          sortedByPerson: 1,
+          verdictMix: { '분류 · 재검': 2, '분류 · OK': 1, 재검: 1 },
+        }),
+        day({
+          day: '2026-12-02',
+          volume: 3,
+          sortingCount: 2,
+          sortedByPerson: 1,
+          verdictMix: { '분류 · OK': 1, 불합격: 1, 합격: 1 },
+        }),
+      ],
+      t,
+    );
+    expect(s.volume).toBe(7);
+    expect(s.mix).toEqual({ pass: 1, fail: 1, review: 1 });
+    expect(s.sortingCount).toBe(6);
+    expect(s.sortedByPerson).toBe(2);
+    expect(s.classified).toBe(4);
+    expect(Object.fromEntries(s.categories)).toEqual({ 재검: 2, OK: 2 });
+    expect(s.reviewed).toBe(0);
+  });
 });
 
 describe('표시 형식', () => {
+  it('적은 양을 0으로, 전체 미만을 100%로 반올림하지 않고 설정과 측정을 구분합니다', () => {
+    expect(M.volume.perDay(1 / 30)).toBe('하루 평균 0.1장 미만');
+    expect(M.volume.perDay(11 / 7)).toBe('하루 평균 약 1.6장');
+    expect(M.volume.perDay(3)).toBe('하루 평균 3장');
+    expect(M.volume.share(1, 50000)).toContain('0.1% 미만');
+    expect(M.volume.share(49999, 50000)).toContain('99.9% 초과');
+    expect(M.volume.share(0, 0)).not.toContain('0%');
+    expect(limitPercent(0.2001)).toBe('20.01%');
+    expect(comparedPercent(0.2000001, 0.2)).toBe('20% 초과');
+    expect(comparedPercent(0.2001, 0.2)).toBe('20.01%');
+    expect(comparedPercent(0.2001, 0.2001)).toBe('20.01%');
+  });
   it('비율은 10% 미만에서 소수 첫째 자리까지 씁니다', () => {
     expect(percent(0.0612)).toBe('6.1%');
     expect(percent(0.2)).toBe('20%');

@@ -22,8 +22,9 @@ import time
 import unicodedata
 import uuid
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path, PurePosixPath
-from typing import Dict, Iterator, List, Optional
+from typing import Callable, Dict, Iterator, List, Optional
 
 from backend.api.v2.errors import ApiV2Error
 
@@ -64,15 +65,16 @@ def is_v2_project(project_dir: Path) -> bool:
 
 
 def _empty_state() -> dict:
-    return {"version": STATE_VERSION, "photos": {}, "jobs": {}}
+    from .access import DEFAULT_ROLE
+    return {"version": STATE_VERSION, "photos": {}, "jobs": {}, "designationHistory": [], "autoPassPolicyVersion": 1, "teamDefaultRole": DEFAULT_ROLE}
 
 
-def init_project(project: dict) -> None:
+def init_project(project: dict, *, team_default_role: str = "viewer") -> None:
     for folder in (photos_dir(project), unlabeled_dir(project)):
         folder.mkdir(parents=True, exist_ok=True)
     if not state_file(project).is_file():
         (v2_dir(project) / "originals-ready").touch()
-        state_file(project).write_text(json.dumps(_empty_state()), encoding="utf-8")
+        state_file(project).write_text(json.dumps(dict(_empty_state(), teamDefaultRole=team_default_role)), encoding="utf-8")
 
 
 def read_legacy(project: dict) -> dict:
@@ -99,11 +101,18 @@ def write_state(project: dict, state: dict) -> None:
         replace(db,project,state)
 
 
+# A local caller can require a final read under the project lock. No guard can grant access.
+check_before_update: ContextVar[Callable[[dict, dict], None] | None] = ContextVar("check_before_update", default=None)
+
+
 @contextmanager
 def transaction(project: dict) -> Iterator[dict]:
     """Read-modify-write of the project's state under its lock; written only when the block succeeds."""
     with project_lock(project):
         state = read_state(project)
+        check = check_before_update.get()
+        if check is not None:
+            check(project, state)
         yield state
         write_state(project, state)
 
@@ -137,9 +146,39 @@ def all_labels(state: dict) -> List[str]:
     return sorted(names, key=str.casefold)
 
 
+def search_text(text: str) -> str:
+    """Normalize only comparisons. Keep the original photo name and part number in every receipt."""
+    return unicodedata.normalize("NFC", text)
+
+
+def register_search(db):
+    # Older catalogs and decision records can use either spelling. Do not rename their files.
+    db.create_function("search_nfc", 1, lambda text: search_text(text) if text else text, deterministic=True)
+
+
+def label_key(name: str) -> str:
+    """Compare canonical equivalents. Keep the original text in file names, classes and model records."""
+    return search_text(name).casefold()
+
+
+def distinct_labels(names):
+    """Never choose between two existing labels which look identical on the board."""
+    index = {}
+    for name in names:
+        if index.setdefault(label_key(name), name) != name:
+            raise ApiV2Error(422, "ambiguous_label",
+                             "같게 보이는 이름표가 있습니다. 사진과 이름표에서 한쪽의 이름을 바꾸십시오.")
+    return index
+
+
 def find_label(state: dict, label: str) -> Optional[str]:
-    """The existing spelling of a label, compared without case for compatibility with previously saved labels."""
-    return next((name for name in all_labels(state) if name.casefold() == label.casefold()), None)
+    """Exact references must still address each old label separately for repair."""
+    names = all_labels(state)
+    if label in names:
+        return label
+    key = label_key(label)
+    matches = [name for name in names if label_key(name) == key]
+    return distinct_labels(matches).get(key)
 
 
 def canonical_label(state: dict, label: str) -> str:
@@ -151,16 +190,53 @@ def normal_label(state: dict) -> Optional[str]:
     recorded = state.get("normal_label")
     if not recorded:
         return None
-    return find_label(state, recorded) or recorded
+    # Saved models use the approval's original case-insensitive comparison. Folder normalization must
+    # never give an old model class a normal role that the operator did not approve.
+    return next((name for name in all_labels(state) if name.casefold() == recorded.casefold()), recorded)
 
 
-def normal_names(state: dict) -> List[str]:
-    """The recorded normal label and the earlier names it had (a model trained before a rename keeps its classes)."""
+def explicit_roles(state: dict) -> bool:
+    """Older web projects recorded their kind but did not store a separate role policy."""
+    return state.get("explicit_roles", state.get("variant") in ("goodbad", "kinds"))
+
+
+def normal_names(state: dict) -> Optional[List[str]]:
+    """None means sorting was chosen. Only legacy projects with no role policy return an empty list."""
     current = normal_label(state)
-    return [current, *state.get("normal_aliases", [])] if current else []
+    if current:
+        return [current, *state.get("normal_aliases", [])]
+    return None if explicit_roles(state) else []
 
 
-def set_normal_label(state: dict, label: Optional[str]) -> None:
+def invalidate_normal_role(state: dict, actor: str) -> None:
+    """A return to an old role must not revive its approval or a pending automatic pass."""
+    state["normalRevision"] = state.get("normalRevision", 0) + 1
+    invalidate_pass_exceptions(state, actor, "정상 이름표가 바뀌어 자동 합격 예외를 해제했습니다.",
+                               changed_rule=bool(state.get("normal_label") or state["normalRevision"] > 1))
+
+
+def invalidate_pass_exceptions(state: dict, actor: str, reason: str, *, changed_rule=True, at=None, origin=None) -> None:
+    """Expire outstanding approvals and drafts inside the transaction that changes the decision rule."""
+    from datetime import datetime, timezone
+
+    if changed_rule:
+        # A -> B -> A must still reject the approval dialog opened before B.
+        state["passRuleRevision"] = state.get("passRuleRevision", 0) + 1
+    approvals = [state.pop(key, None) or {} for key in ("autoPassException", "autoOkOverride")]
+    legacy = state.pop("legacyUnverifiedPass", None)
+    if legacy or any(item.get("enabled") for item in approvals):
+        state.setdefault("passCriterionHistory", []).append(dict(
+            at=at or datetime.now(timezone.utc).isoformat(), actor=actor, modelId=state.get("activeModelId"),
+            reason=reason, allowException=False, **({"origin": origin} if origin else {})))
+
+
+def set_normal_label(state: dict, label: Optional[str], *, actor="server") -> None:
+    if label == state.get("normal_label") and explicit_roles(state):
+        return  # Re-saving the current choice must preserve its earlier names.
+    if state.get("activeModelId") or label != state.get("normal_label") or state.get("normal_aliases"):
+        invalidate_normal_role(state, actor)
+    if label:
+        state.pop("normalLabelRequired", None)
     state["normal_label"] = label
     state["normal_aliases"] = []
 
@@ -173,7 +249,10 @@ def review_threshold(state: dict) -> float:
 
 def label_taken(state: dict, name: str) -> None:
     """A label (re)named to an old name of the normal label is a different label now: drop that alias."""
-    state["normal_aliases"] = [a for a in state.get("normal_aliases", []) if a.casefold() != name.casefold()]
+    aliases = state.get("normal_aliases", [])
+    state["normal_aliases"] = [a for a in aliases if label_key(a) != label_key(name)]
+    if aliases != state["normal_aliases"]:
+        invalidate_normal_role(state, "server")
 
 
 def rename_label(project: dict, state: dict, old: str, new: str) -> None:
@@ -190,25 +269,24 @@ def rename_label(project: dict, state: dict, old: str, new: str) -> None:
 
 
 def delete_photo(project: dict, state: dict, photo_id: str) -> None:
+    """Drop the photo from ``state``; its file goes after the catalogue commit (call inside ``moves.journaled``)."""
     photo = state["photos"].pop(photo_id)
     state.setdefault("photoTombstones", {})[photo_id] = photo["sha256"]
     path = photo_path(project, photo)
-    from . import original_transfer, model_manifests
+    from . import original_transfer, model_manifests, moves
     pending = any(j.get("preparing") and j.get("last_state") in ("queued","running","stopping")
                   for j in state["jobs"].values())
+    retired = None
     if (pending and not original_transfer.marker(project).is_file() and path.is_file()
             and not model_manifests.object_path(project,photo["sha256"]).exists()):
         retired = v2_dir(project) / ".retired-originals" / photo["sha256"]
-        retired.parent.mkdir(exist_ok=True)
-        os.replace(path,retired)
-    else:
-        path.unlink(missing_ok=True)
     folder = path.parent
-    if folder not in (unlabeled_dir(project), photos_dir(project)) and folder.is_dir() and not any(folder.iterdir()):
-        folder.rmdir()
+    if (folder not in (unlabeled_dir(project), photos_dir(project)) and folder.is_dir()
+            and not any(p != path and not moves.deleting(project, p) for p in folder.iterdir())):
         # the label stays listed (as an empty label) until it is deleted explicitly
         if photo["label"] and photo["label"] not in state.setdefault("labels", []):
             state["labels"].append(photo["label"])
+    moves.defer_delete(project, photo_id, path, retired)
 
 
 def photo_path(project: dict, photo: dict) -> Path:
@@ -250,6 +328,8 @@ def move_photo(project: dict, state: dict, photo_id: str, label: Optional[str]) 
     target_folder.mkdir(parents=True, exist_ok=True)
     taken = {p.name.casefold() for p in target_folder.iterdir()}
     name = free_file_name(target_folder, photo["file"], taken)
+    from . import moves
+    moves.record(project, photo_id, source, target_folder / name)
     os.replace(source, target_folder / name)
     old_folder = source.parent
     photo.update(label=label, file=name, storageFolder=class_folder(label) if label else None)

@@ -1,3 +1,4 @@
+import { num } from './domain/num';
 /**
  * 확인·결과 화면의 안전하고 일정한 동작 (검토 4·7·10번, 상세 흐름 검토 6·7번).
  * 기존 용어는 바꾸지 않고 이 파일에서만 더한다.
@@ -7,36 +8,168 @@ export const shape = {
   confusionMiss: '오판정',
 } as const;
 
+export const lineReview = {
+  independent: '모델의 판단은 표시하지 않습니다. 사진을 확대해 전체를 확인한 뒤 판정하십시오.',
+  notice: '장비에 이미 보낸 응답은 바뀌지 않습니다.',
+  next: '다음 사진 확인',
+  done: '직접 확인할 라인 재검 사진이 더 없습니다.',
+  unavailable:
+    '다른 사람이 맡았거나 이미 확인한 사진입니다. 오늘에서 남은 사진을 다시 확인하십시오.',
+  readOnly: '이 프로젝트에서 라인 재검을 확정할 권한이 없습니다.',
+  reload: '최신 상태 확인',
+  stale: '판정이 바뀌었습니다. 최신 상태를 다시 확인하십시오.',
+  saved: (ok: boolean) => (ok ? '합격으로 확정했습니다.' : '불합격으로 확정했습니다.'),
+  more: (n: number) => `확인 대기 ${num(n)}장`,
+  list: '대기 목록 보기',
+  listTitle: '라인 재검 대기 목록',
+  close: '대기 목록 닫기',
+  listHint: '접수한 순서입니다. 다른 사진을 열어도 지금 사진은 재검으로 남습니다.',
+  claimHint: '맡은 사진을 넘기려면 먼저 맡기를 해제하십시오.',
+  noPage: '이 쪽에 남은 사진이 없습니다. 이전 쪽을 확인하십시오.',
+  range: (start: number, end: number) =>
+    start === end ? `${num(start)}번째` : `${num(start)}–${num(end)}번째`,
+  current: '열린 사진',
+  photo: '사진과 부품 번호',
+  when: '접수 시각과 결정 번호',
+  action: '확인',
+  open: '열기',
+  openAria: (name: string, id: string) => `${name} (결정 번호 ${id}) 열기`,
+  id: (id: string) => `결정 번호 ${id}`,
+  part: (id: string) => `부품 번호 ${id}`,
+  prev: '이전 쪽',
+  nextPage: '다음 쪽',
+  page: (n: number) => `${num(n)}쪽`,
+  missing: '재시도해도 열리지 않으면 담당자에게 결정 번호를 알려 원본을 확인하십시오.',
+  image: '라인 검사 사진',
+  waiting: '판정이 저장될 때까지 기다려 주십시오.',
+} as const;
+
 /** 한 장씩 확인: 제자리에 있는 확정 단추 */
 export const reviewFlow = {
   /** 확정 단추의 단축키 표기 (종류 분류는 번호) */
   keyHint: { pass: 'P', fail: 'F' },
   decidedLine: (decision: string, who: string | null, time: string | null) =>
     `확정함: ${decision}${who ? ` · ${who}` : ''}${time ? ` · ${time}` : ''}`,
-  notDecidable: '이 사진은 자동으로 판정되어 확정할 것이 없습니다.',
+  notDecidable: '아직 검사 결과가 없어 판정을 확정할 수 없습니다.',
+  failedSort: '처리하지 못한 사진은 종류를 확정할 수 없습니다.',
+  failedPass: '처리하지 못한 사진은 합격으로 확정할 수 없습니다.',
+  /** 모델이 무엇이라고 했는가 (한 줄) */
+  confidenceNote: '확신도는 모델의 예측 점수입니다. 100%여도 틀릴 수 있습니다.',
+  opinionTitle: '모델 판단',
+  exactOpinion: '반올림 전 점수와 판정 기준 보기',
+  opinion: {
+    classified: (good: boolean, confidence: string | null) =>
+      `${good ? '양품' : '불량'}${confidence === null ? '' : ` · 확신도 ${confidence}`}`,
+    abovePass: (score: string, pass: string) => `이상 점수 ${score} · 합격 후보 기준 ${pass} 이상`,
+    bandReview: '합격 후보에 들지 않아 사람이 판정합니다.',
+    passCandidate: (score: string, threshold: string) =>
+      `합격 후보 · 이상 점수 ${score} (기준 ${threshold} 미만)`,
+    score: (defect: boolean, score: string, threshold: string) =>
+      `${defect ? '불량' : '양품'} · 이상 점수 ${score} (불합격 기준 ${threshold} 이상)`,
+    found: (regions: boolean, n: number) =>
+      n === 0
+        ? `양품 · 찾은 ${regions ? '불량 영역' : '불량 박스'} 없음`
+        : `불량 · ${regions ? `불량 영역 ${num(n)}곳` : `불량 박스 ${num(n)}개`}`,
+    verdictNg: '불량',
+    carried: (ng: boolean) => `이전 검사에서 사람이 ${ng ? '불합격' : '합격'}으로 확정한 사진`,
+    none: '판단 없음 · 모델이 이 사진을 판정하지 못했습니다',
+    hidden: '표본 확인 사진이므로 모델 판단을 보이지 않습니다. 사진만 보고 판정하십시오.',
+  },
+  reasonTitle: '재검으로 온 이유',
+  firstReasonTitle: '처음 재검한 이유',
+  returned: '두 사람 확인에서 의견이 갈렸습니다. 사진을 다시 확인하십시오.',
+  /** 불량 쪽 사진을 합격으로 바꿀 때: 한 번 더 누르기 */
+  passArmed: (key: string) =>
+    `모델 판단과 다르게 합격으로 확정합니다. 사진을 다시 보고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+  passArmedRecheck: (key: string) =>
+    `이전 검사 이후 판정 근거가 바뀐 사진입니다. 이전 판정을 확인하고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+  passArmedCarried: (key: string) =>
+    `이전 검사에서 사람이 불합격으로 확정한 사진입니다. 사진을 다시 보고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+  carriedTitle: (decision: string) => `이전 검사에서 사람이 확정한 판정 · ${decision}`,
+  carriedNote: '다시 확정하면 새 판정을 사용하며 변경 내역을 기록합니다.',
+  passArmedUnknown: (key: string) =>
+    `모델이 판정하지 못한 사진을 합격으로 확정합니다. 사진을 다시 보고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+  passArmedIndependent: (key: string) =>
+    `모델 판정 없이 합격으로 확정합니다. 원본 전체를 확인하고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+  passConfirm: '한 번 더 누르면 합격으로 확정',
+  /** 확정 뒤의 분명한 저장 표시 */
+  saved: '저장됨',
+  savedNote: '서버에 저장했습니다. 판정을 바꾸려면 먼저 확정을 되돌리십시오.',
+  checkingSecond: '두 사람 확인 상태를 불러오고 있습니다.',
+  secondFailed: '두 사람 확인 상태를 불러오지 못했습니다.',
+  secondChanged: '서버의 판정이 바뀌었습니다. 목록에서 현재 판정을 확인하십시오.',
+  savedTeam: '다른 사람이 확인합니다. 의견이 갈리면 재검으로 돌아갑니다.',
+  agreedTeam: '다른 사람이 이 판정에 동의했습니다.',
+  overturned: '모델 판단과 다르게 확정',
+  remaining: (n: number) => (n === 0 ? '남은 재검 없음' : `남은 재검 ${num(n)}장`),
+  saving: (n: number) => `판정 ${num(n)}장 저장 중`,
+  undoing: '확정을 되돌리는 중입니다.',
+  doneTitle: '재검 사진을 모두 확정했습니다',
+  doneTeam: '두 사람 확인 대상은 다른 사람의 ‘오늘’에 표시됩니다.',
+  doneNext:
+    '목록으로 돌아가 결과 파일을 내려받거나 판정별 폴더로 복사하십시오. 확정은 모두 서버에 저장되어 있습니다.',
+  doneInspector:
+    '확정은 모두 서버에 저장되었습니다. 검사 결과에서 각 사진의 판정을 확인할 수 있습니다.',
+  doneToday: '확정은 모두 서버에 저장되었습니다. 오늘로 돌아가 남은 작업을 확인하십시오.',
+  unavailableKeys: '[ ] 이전·다음 · Z 방금 확정 되돌리기 · Esc 닫기',
+  browse: '한 장씩 보기',
+  doneBack: '검사 결과로 돌아가기',
+  keys: (overlay: boolean) =>
+    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · P 합격으로 확정 (추가 확인 안내가 뜨면 사진을 다시 보고 한 번 더 누르십시오) · Z 방금 확정 되돌리기${overlay ? ' · O 찾은 영역 표시' : ''} · Esc 닫기`,
+  machine: (word: string) => `기계 판정 ${word}`,
+  /** 처리하지 못한 사진(열 수 없거나 판정하지 못한 사진)을 사유와 함께 불합격으로 닫기 */
+  closure: {
+    label: '처리 불가 마감',
+    reason: '처리 불가 사유',
+    submit: '불합격으로 마감',
+    note: '처리 불가 사유를 적고 ‘불합격으로 마감’을 누르면 사유와 담당자, 시각을 서버에 기록합니다.',
+    line: (reason: string) => `처리 불가 사유 · ${reason}`,
+  },
 } as const;
 
 /** 검사 실행: 확인할 사진이 있을 때의 첫 블록과 접힘 */
 export const runStart = {
   /** 검사 목록의 번호 앞 6자리: 이어받은 판정 문구가 가리키는 번호와 맞춰 볼 수 있다 */
   runIdTitle: (id: string) => `검사 번호 ${id}`,
-  startTitle: (n: number) => `재검 ${n}장`,
-  startNote: '재검 사진을 한 장씩 보고 합격·불합격을 확정합니다. 확정은 누른 즉시 기록됩니다.',
+  startTitle: (n: number) => `재검 ${num(n)}장`,
+  startNote: (sorting: boolean, hasProcessingFailure: boolean) => {
+    const task = sorting
+      ? '사진을 한 장씩 보고 종류를 확정합니다.'
+      : '재검 사진을 한 장씩 확인합니다.';
+    const closure = hasProcessingFailure
+      ? ' 처리 불가로 재검에 들어온 사진은 사유를 적어 불합격으로만 마감할 수 있습니다.'
+      : '';
+    return `${task}${closure} 판정은 즉시 서버에 기록됩니다.`;
+  },
   policySummary: '이 검사의 판정 기준',
   archiveSummary: '보관 · 보고서 · 결과 저장',
 } as const;
 
 /** 결과 화면의 현장 적용 줄 */
+/** 제목이 `검증 사진`이든 `시험 사진`이든 맞도록 지정 확인 창과 같은 말 `평가 사진`을 쓴다. */
 export const applyBar = {
+  already: (reason: string | null) =>
+    reason ? `운영 모델로 지정되어 있습니다. ${reason}` : '이미 운영 모델로 지정되어 있습니다.',
+  canDesignate: '운영 모델로 지정할 수 있습니다.',
+  candidate: '지정할 모델',
+  current: '지금 운영 모델',
+  newerDesignation: '새로 학습한 모델의 평가 결과를 확인한 뒤 지정할 수 있습니다.',
+  checkBeforeDesignation: (reason: string) => `지정 전에 확인하십시오. ${reason}`,
+  details: '운영 모델과 평가 기록 보기',
   otherActions: '다른 작업',
   addAndRetrain: '사진 추가 후 다시 학습',
-  missedLead: (n: number) =>
-    `이 모델은 검증 사진에서 불량 ${n}개를 놓쳤습니다. 오늘 현장에 그대로 쓰는 것은 권하지 않습니다. 놓친 불량과 비슷한 사진을 더 넣어 다시 학습하십시오.`,
-  missedShort: (n: number) => `검증 사진에서 놓친 불량이 ${n}개 있습니다.`,
-  heldLead:
-    '자동 합격 보류 중이므로 폴더 검사의 합격 후보도 사람이 확인합니다. 먼저 위에서 불량 사진을 추가해 다시 학습하기를 권합니다.',
+  missedLead: (n: number, unit = '개') =>
+    `이 모델은 평가 사진에서 불량 ${n}${unit}${unit === '곳' ? '을' : '를'} 놓쳤습니다. 오늘 현장에 그대로 쓰는 것은 권하지 않습니다. 놓친 불량과 비슷한 사진을 더 넣어 다시 학습하십시오.`,
+  missedFigure: (n: number) => `놓친 불량 ${num(n)}장`,
+  missedUnmeasured: '놓친 불량 미측정',
+  missedShort: (n: number, unit = '개') => `평가 사진에서 놓친 불량이 ${n}${unit} 있습니다.`,
+  /** 보류 중. 권하는 일(원인에 따른 단추)은 위 자동 합격 블록에 하나만 둔다 */
+  heldLead: '자동 합격 보류 중이므로 폴더 검사의 합격 후보도 사람이 확인합니다.',
   cleanLead:
-    '검증 사진의 불량은 모두 찾았습니다. 현장에 쓰기 전에 현장 사진으로 한 번 더 확인하십시오.',
+    '평가 사진의 불량은 모두 찾았습니다. 현장에 쓰기 전에 현장 사진으로 한 번 더 확인하십시오.',
+  /** 양품만으로 정해 불량을 확인하지 못한 모델 (자동 합격 알약의 "불량 검증 없음") */
+  unverifiedLead:
+    '불량 검증 없음: 이 모델이 불량을 얼마나 놓치는지는 확인하지 않았습니다. 폴더 검사의 합격은 불량이 없다는 확인이 아닙니다.',
   relabelOnly: '이름표 바꾸기',
 } as const;
 
@@ -45,12 +178,18 @@ export const mistake = {
   nextLabel: '다음',
   segmentation: {
     missed: {
-      why: '불량이 있는 사진인데 불량 영역을 찾지 못해 합격으로 판정했습니다.',
+      why: '불량이 있는 사진인데 판정 기준을 적용하면 합격 후보가 됩니다.',
       next: '불량 영역을 이름표로 정확히 그려 넣고, 비슷한 사진을 더 추가해 다시 학습하십시오.',
     },
     review: {
-      why: '영역 확률이 합격과 불합격의 중간이라 재검으로 보냈습니다.',
-      next: '폴더 검사의 한 장씩 확인에서 사람이 합격·불합격을 정하십시오.',
+      why: (held: number, uncertain: number) =>
+        [
+          held > 0 && `자동 합격을 보류해 합격 후보 ${num(held)}장을 재검으로 보냈습니다.`,
+          uncertain > 0 && `영역 확률이 재검 구간에 든 사진은 ${num(uncertain)}장입니다.`,
+        ]
+          .filter(Boolean)
+          .join(' '),
+      next: '사진을 확대해 정답 영역과 모델이 찾은 영역을 비교하십시오.',
     },
     falseAlarm: {
       why: '양품 사진에서 불량 영역을 찾아 불합격으로 판정했습니다.',
@@ -63,51 +202,54 @@ export const mistake = {
   },
   anomaly: {
     missed: {
-      why: '불량 사진인데 이상 점수가 기준에 못 미쳐 합격으로 판정했습니다.',
-      next: '이 사진이 정말 불량인지 확인하고, 비슷한 불량 사진으로 기준을 다시 정하십시오.',
+      why: '불량 사진이지만 이상 점수가 합격 후보 기준 미만입니다.',
+      next: '이름표와 촬영 조건을 확인하고 비슷한 불량 사진을 더 확보해 다시 학습하십시오.',
     },
     falseAlarm: {
-      why: '양품 사진인데 이상 점수가 기준을 넘어 불량으로 판정했습니다.',
-      next: '같은 조건의 양품 사진을 더 추가해 다시 학습하거나 기준을 높이십시오.',
+      why: '양품 사진이지만 이상 점수가 합격 후보 기준 이상입니다.',
+      next: '원본에서 불량이 없는지 확인하고 같은 조건의 양품 사진을 더 추가해 다시 학습하십시오.',
     },
   },
   detection: {
-    missed: (n: number) => `불량 박스 ${n}개를 찾지 못했습니다.`,
-    false: (n: number) => `불량이 아닌 곳에 박스 ${n}개를 잘못 그렸습니다.`,
-    both: (m: number, f: number) => `불량 박스 ${m}개를 놓치고, 잘못 그린 박스가 ${f}개 있습니다.`,
     nextMissed: '놓친 불량과 비슷한 사진을 더 추가하고 박스를 정확히 그려 다시 학습하십시오.',
     nextFalse:
-      '잘못 그린 박스가 실제 불량인지 확인하고, 아니면 같은 조건의 양품 사진을 추가하십시오.',
+      '정답과 겹쳐도 중복이거나 위치가 맞지 않을 수 있습니다. 박스와 불량 종류를 확인하십시오.',
   },
 } as const;
 
 /** 문자 읽기·사진 복원의 결과 첫 블록 */
 export const heroes = {
   reading: {
-    eyebrow: (name: string) => `확인하고 쓰기 · ${name}`,
+    eyebrow: (name: string) => `결과 확인 · ${name}`,
     sentence: (crops: number, exact: number) =>
-      `검증 영역 ${crops}개 중 ${exact}개를 한 글자도 틀리지 않고 읽었습니다`,
+      `검증 영역 ${num(crops)}개 중 ${num(exact)}개를 한 글자도 틀리지 않고 읽었습니다`,
     sentenceNone: '이 리더가 얼마나 정확히 읽는지 잰 기록이 아직 없습니다',
     factChars: (pct: string) => `글자 정확도 ${pct}`,
     factWhole: (pct: string) => `문자열 전체가 맞은 비율 ${pct}`,
-    factAuto: (n: number) => `자동 판정이 켜진 영역 ${n}개: 점수가 기준을 넘으면 자동으로 정합니다`,
+    factAuto: (n: number) =>
+      `자동 판정이 켜진 영역 ${num(n)}개: 점수가 기준을 넘으면 자동으로 정합니다`,
     factOff: (off: number, n: number) =>
-      `자동 판정이 꺼진 영역 ${off}개 (전체 ${n}개): 읽은 결과는 모두 사람이 확인합니다`,
+      `자동 판정이 꺼진 영역 ${num(off)}개 (전체 ${num(n)}개): 읽은 결과는 모두 사람이 확인합니다`,
     factNoMetrics: '아래에서 사진을 읽어 보고, 전사를 확정한 뒤에 쓰십시오',
     next: '틀리게 읽은 사진은 아래 전사에서 고쳐 확정하십시오. 확정한 전사는 추가 학습에 쓸 수 있습니다.',
   },
   restoration: {
-    eyebrow: (name: string) => `확인하고 쓰기 · ${name}`,
-    better: (split: string, db: string) => `${split} 사진에서 복원 뒤 PSNR이 ${db} dB 올랐습니다`,
-    worse: (split: string, db: string) =>
-      `${split} 사진에서 복원 뒤 PSNR이 오히려 ${db} dB 낮아졌습니다`,
+    eyebrow: (name: string) => `결과 확인 · ${name}`,
+    /** 제목은 사람의 말로 먼저 쓴다. PSNR 값은 아래 수치 줄(factPsnr)에 보조로 둔다. 검사 정확도와는 다른 수치다. */
+    better: (split: string) => `${split} 사진에서 복원 후 기준 사진과의 차이가 줄었습니다`,
+    worse: (split: string) => `${split} 사진에서 복원 후 기준 사진과의 차이가 커졌습니다`,
+    same: (split: string) =>
+      `${split} 사진에서 복원 후 기준 사진과의 차이가 표시 자릿수에서 같습니다`,
     noModel: '아직 학습한 복원 모델이 없습니다',
     factPsnr: (before: string, after: string) => `PSNR ${before} → ${after} dB`,
     factSsim: (before: string, after: string) => `SSIM ${before} → ${after}`,
-    factWorse: (n: number, total: number) =>
-      n === 0
-        ? `복원 뒤 PSNR이 낮아진 사진은 없습니다 (${total}장)`
-        : `복원 뒤 PSNR이 낮아진 사진 ${n}장 (${total}장 중)`,
+    factWorse: (n: number, validation: number, test: number) => {
+      if (!validation && !test) return '사진별 PSNR 변화 기록이 없습니다.';
+      const scope = [validation && `검증 ${num(validation)}장`, test && `시험 ${num(test)}장`]
+        .filter(Boolean)
+        .join(' · ');
+      return `${scope} 중 복원 뒤 PSNR이 낮아진 사진 ${num(n)}장`;
+    },
     worseTitle: '복원 뒤 오히려 나빠진 사진',
     worseWhy: (before: string, after: string) =>
       `PSNR이 ${before} dB에서 ${after} dB로 낮아졌습니다.`,
@@ -119,8 +261,10 @@ export const heroes = {
 /** 도우미 승인 카드: 대상 사진 */
 export const approvalTargets = {
   max: 8,
-  more: (n: number) => `외 ${n}장`,
-  gone: '이미 없는 사진',
+  more: (n: number, rest: number) => `전체 ${num(n)}장 중 나머지 ${num(rest)}장 보기`,
+  partial: (n: number) => `불러온 ${num(n)}장만 화면에서 보기`,
+  open: '사진과 이름표 열기',
+  missingImage: '미리 보기 불가',
   show: '화면에서 보기',
 } as const;
 

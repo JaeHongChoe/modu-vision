@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+archive=$(realpath -e "${2:?사용법: deploy/compare-readings PROJECT ARCHIVE --model MODEL}")
+project=$1
+shift 2
+cd "$(dirname "$0")/.."
+export CUDA_VISIBLE_DEVICES=""
+exec "${VISION_AI_PYTHON:-.team-backend/bin/python}" -m backend.compare_readings "$project" "$archive" "$@"

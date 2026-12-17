@@ -1,6 +1,7 @@
-import { ApiError } from '../types';
+import { searchText } from '../../domain/searchText';
+import { ApiError, type Dataset, type Project } from '../types';
 import { friendlyMessage } from '../errors';
-import type { SyntheticApi, SynthesisRecord } from '../synthetic';
+import { SOURCE_PAGE_SIZE, type SyntheticApi, type SynthesisRecord } from '../synthetic';
 import { countsOf, type SynthesisSettings } from '../../domain/synthesis';
 import { encodePng, pngDataUrl } from './png';
 
@@ -8,8 +9,39 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 interface Deps {
   speedUp: number;
+  source(projectId: string): { project: Project; dataset: Dataset };
   /** 모델이 학습할 때 쓴 결함 생성 설정 (없으면 쓰지 않은 모델) */
   synthesisOf(projectId: string, modelId: string): SynthesisSettings | null;
+}
+
+interface GoodPhoto {
+  id: string;
+  file: string;
+}
+
+/** 확인한 양품: 분류는 정상 이름표, 검출은 박스 없이 확인한 사진, 분할은 결함 없이 확인한 사진 */
+function goodPhotos(dataset: Dataset, project: Project): GoodPhoto[] {
+  if (dataset.kind === 'classification') {
+    const normal = project.normalLabel;
+    const label = dataset.labels.find((l) => l.name === normal);
+    return (label?.photoIds ?? [])
+      .map((id) => dataset.photos[id])
+      .filter((p): p is NonNullable<typeof p> => Boolean(p))
+      .map((p) => ({ id: p.id, file: p.file }));
+  }
+  if (dataset.kind === 'detection')
+    return dataset.photos
+      .filter((p) => {
+        const a = dataset.annotations[p.id];
+        return a?.reviewed && a.boxes.length === 0;
+      })
+      .map((p) => ({ id: p.id, file: p.file }));
+  return dataset.photos
+    .filter((p) => {
+      const m = dataset.masks[p.id];
+      return m?.reviewed && m.classes.length === 0;
+    })
+    .map((p) => ({ id: p.id, file: p.file }));
 }
 
 const W = 240;
@@ -49,6 +81,22 @@ function images(seed: number) {
 export function createFakeSynthetic(deps: Deps): SyntheticApi {
   let n = 0;
   return {
+    async syntheticSources(id, name, offset) {
+      const { project, dataset } = deps.source(id);
+      const good = goodPhotos(dataset, project);
+      const query = searchText(name.trim());
+      const matches = good
+        .filter((p) => searchText(p.file).includes(query))
+        .map((p) => ({ ...p, available: !p.id.startsWith('held-') }))
+        .sort((a, b) => Number(b.available) - Number(a.available));
+      return {
+        good: good.length,
+        available: matches.filter((p) => p.available).length,
+        matched: matches.length,
+        normalRequired: dataset.kind === 'classification' && !project.normalLabel,
+        items: matches.slice(offset, offset + SOURCE_PAGE_SIZE),
+      };
+    },
     async createSyntheticPreview(_projectId, request) {
       await sleep(250 / deps.speedUp);
       if (request.photoId.startsWith('held-'))

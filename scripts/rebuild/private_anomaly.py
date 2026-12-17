@@ -20,6 +20,7 @@ from PIL import Image, ImageDraw
 from scripts.rebuild.benchmark_device import gpu_fit
 from backend.api.v2 import anomaly
 from backend.engine import patchcore_runtime
+from backend.engine.anomalib_recipes import RECIPES
 from scripts.rebuild.visa_metrics import PixelAUC, counts, metrics
 
 
@@ -65,9 +66,9 @@ def private_c_groups(root):
     return groups
 
 
-def private_c(root):
+def private_c(root, manifest=None):
     # Reuse the saved group split and distinguish image truth from available masks.
-    docs = root.parent.parent / "quality-runs/dense-patch-20261201/private-c.json"
+    docs = manifest or root.parent.parent / "quality-runs/dense-patch-20261201/private-c.json"
     obj = json.loads(docs.read_text(encoding="utf-8"))
     role = {}
     extra = sorted(root.glob("**/inputs/*.jsonl"))
@@ -88,6 +89,23 @@ def private_c(root):
             val.append((path, role[path]))
     test = [(Path(r["path"]), bool(r["defect"])) for r in obj["evaluation"]]
     return train, val, test
+
+
+def private_b(root, fold):
+    source = root / "robot"
+    parts = []
+    for index in range(4):
+        manifest = root / "robot_folds" / f"fold{index}_holdout.txt"
+        members = []
+        for name in manifest.read_text(encoding="utf-8").splitlines():
+            photo = source / "images" / Path(name).name
+            annotation = source / "labels" / (photo.stem + ".txt")
+            members.append((photo, bool(annotation.read_text(encoding="utf-8").strip())))
+        parts.append(members)
+    val_fold = (fold + 1) % 4
+    train = [p for index, members in enumerate(parts) if index not in (fold, val_fold)
+             for p, defect in members if not defect]
+    return train, parts[val_fold], parts[fold]
 
 
 def location_evidence(data, model, excluded, threshold, hist):
@@ -142,25 +160,51 @@ def score_photo(task):
         else:
             pixels.update(np.zeros(grid.shape, dtype=bool), grid)
         histogram = pixels.hist
-    return float(grid.max()), histogram
+    peak_y, peak_x = np.unravel_index(np.argmax(grid), grid.shape)
+    peak = ((peak_x + .5) / grid.shape[1], (peak_y + .5) / grid.shape[0])
+    return float(grid[peak_y, peak_x]), histogram, peak
+
+
+def peak_in_box(path, peak):
+    label_path = path.parent.parent / "labels" / (path.stem + ".txt")
+    for line in label_path.read_text(encoding="utf-8").splitlines():
+        _, cx, cy, w, h = map(float, line.split())
+        if abs(peak[0] - cx) <= w / 2 and abs(peak[1] - cy) <= h / 2:
+            return True
+    return False
 
 
 def run(args):
     root = args.root
-    train, val, test = private_c(root) if root.name == "private-c" else private_a(root, args.seed)
+    dataset = args.dataset or root.name
+    if dataset == "private-c":
+        train, val, test = private_c(root, args.cohort_manifest)
+    elif dataset == "private-b":
+        train, val, test = private_b(root, args.fold)
+    else:
+        train, val, test = private_a(root, args.seed)
     hashes = [{digest(p) for p in paths} for paths in (train, [p for p, _ in val], [p for p, _ in test])]
     if hashes[0] & hashes[1] or hashes[0] & hashes[2] or hashes[1] & hashes[2]:
         raise ValueError("Cross-split image duplicate")
-    dest = args.output / root.name / args.model / str(args.seed)
+    dest = args.output / dataset / args.model / str(args.seed)
+    if args.fit_seed is not None:
+        dest = dest / f"fit-{args.fit_seed}"
+    if dataset == "private-b":
+        dest = dest / f"fold-{args.fold}"
     dest.mkdir(parents=True, exist_ok=True)
     config = dest / "patchcore-input.json"
     recipe = dict(paths=[str(p) for p in train], tileSize=256, overlap=32, device="cuda:0",
                   backbone="resnet18.a1_in1k", epochs=8, method=args.model, seed=42)
+    if args.fit_seed is not None:
+        recipe.update(seed=args.fit_seed, advanced=dict(seed=args.fit_seed))
     recipe["autoBackbone"] = args.model == "patchcore_auto"
     if args.model in ("patchcore18", "patchcore_auto"):
         script = ["backend/engine/patchcore_fit.py", str(config)]
     else:
         script = ["backend/engine/anomalib_fit.py", str(config), args.model]
+    selected = RECIPES.get("anomalib_" + args.model)
+    if selected:
+        recipe.update(anomalyMethod=selected.method, backbone=selected.backbone, epochs=selected.epochs)
     if args.saved_fit:
         import shutil
         saved = json.loads((args.saved_fit / config.name).read_text(encoding="utf-8"))
@@ -179,13 +223,16 @@ def run(args):
                            stdout=log, stderr=subprocess.STDOUT)
     hist = PixelAUC()
     qc_masks = {}
-    if root.name == "private-c":
-        manifest = root.parent.parent / "quality-runs/dense-patch-20261201/private-c-eval.json"
+    if dataset == "private-c":
+        manifest = args.pixel_manifest or root.parent.parent / "quality-runs/dense-patch-20261201/private-c-eval.json"
         selected = json.loads(manifest.read_text(encoding="utf-8"))["recipe"]["rows"]
         qc_masks = {Path(path): mask for path, mask, split in selected if split == "test"}
-    lots = private_c_groups(root) if root.name == "private-c" else {}
+    lots = private_c_groups(root) if dataset == "private-c" else {}
     evidence = []
     ordered = [(split, path, defect) for split, photos in (("val", val), ("test", test)) for path, defect in photos]
+    if dataset == "private-c" and any(str(path) not in lots for _, path, _ in ordered):
+        raise ValueError("Missing group membership for the private-c evaluation cohort")
+    boxed, located = 0, 0
     tasks = [(dest, path, qc_masks.get(path) if split == "test" else None,
               split == "test" and not defect and not qc_masks) for split, path, defect in ordered]
     with ExitStack() as stack:
@@ -195,7 +242,10 @@ def run(args):
             results = pool.map(score_photo, tasks)
         else:
             results = map(score_photo, tasks)
-        for i, ((group, path, defect), (score, histogram)) in enumerate(zip(ordered, results, strict=True), 1):
+        for i, ((group, path, defect), (score, histogram, peak)) in enumerate(zip(ordered, results, strict=True), 1):
+            if dataset == "private-b" and group == "test" and defect:
+                boxed += 1
+                located += int(peak_in_box(path, peak))
             if histogram is not None:
                 hist.hist += histogram
             evidence.append(dict(photoId=str(path), partId=lots.get(str(path)), label="defect" if defect else "good",
@@ -211,14 +261,35 @@ def run(args):
     independent = {r["photoId"] for r in defect_checks[1::2]}
     gate_rows = [dict(r, split="test" if r["photoId"] in independent else "val") for r in dev]
     locked = anomaly.assessment(gate_rows, {}, args.model, .10, require_release=True)
-    report = dict(dataset=root.name, model=args.model, seed=args.seed, train=len(train),
+    good_only = anomaly.assessment([r for r in dev if r["label"] == "good"], {}, args.model, .10, require_release=True)
+    good_decisions = [(r["label"] == "defect", anomaly.decision(r["score"], good_only)) for r in held]
+    report = dict(dataset=dataset, model=args.model, seed=args.seed, fitSeed=recipe["seed"], train=len(train),
+                  onlyGood={**counts(good_decisions), "goodReview": sum(not defect and decision == "REVIEW"
+                                                                       for defect, decision in good_decisions)},
                   calibration=len(val), threshold=facts["threshold"], beforeGate=facts["independent"],
                   gate=locked["reason"], gateThreshold=locked["threshold"], afterGate=counts([(r["label"] == "defect",
                       anomaly.decision(r["score"], locked)) for r in held]),
                   **metrics([r["label"] == "defect" for r in held], [r["score"] for r in held]))
-    if root.name == "private-a":
+    if dataset == "private-a":
         report["locations"] = location_evidence(root, dest, hashes[0] | hashes[1], facts["threshold"], hist)
-    report.update(hist.result())
+    if dataset == "private-c":
+        good_groups = {}
+        for row in evidence:
+            if row["label"] == "good":
+                good_groups.setdefault(row["partId"], []).append(row["score"])
+        defects = [row["score"] for row in held if row["label"] == "defect"]
+        def paired_auc(goods):
+            return metrics([False] * len(goods) + [True] * len(defects), goods + defects)["imageAUROC"]
+        group_auc = [paired_auc(scores) for scores in good_groups.values()]
+        report["lotComparison"] = dict(
+            goodGroups=len(good_groups), defects=len(defects),
+            pooledAUROC=paired_auc([s for scores in good_groups.values() for s in scores]),
+            meanAUROC=float(np.mean(group_auc)), minAUROC=min(group_auc), maxAUROC=max(group_auc),
+        )
+    if dataset == "private-b":
+        report["boxLocalization"] = dict(defectPhotos=boxed, peakInsideAnnotatedBox=located)
+    else:
+        report.update(hist.result())
     (dest / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 
@@ -226,8 +297,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("model", choices=["patchcore_auto", "patchcore18", "padim", "stfpm", "reverse_distillation", "fastflow", "dinomaly"])
+    parser.add_argument("model", choices=["patchcore_auto", "patchcore18", *(r.method for r in RECIPES.values())])
     parser.add_argument("--cpu-workers", type=int, default=1, choices=range(1, 7))
+    parser.add_argument("--dataset", choices=["private-a", "private-b", "private-c"])
+    parser.add_argument("--cohort-manifest", type=Path)
+    parser.add_argument("--pixel-manifest", type=Path)
+    parser.add_argument("--fit-seed", type=int, choices=range(41, 46))
+    parser.add_argument("--fold", type=int, default=0, choices=range(4))
     parser.add_argument("--saved-fit",type=Path)
     parser.add_argument("--seed", choices=[41, 42, 43], type=int, default=42)
     run(parser.parse_args())

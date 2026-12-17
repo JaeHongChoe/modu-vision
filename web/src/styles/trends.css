@@ -1,0 +1,292 @@
+/* ===== 운영 추이 (screens/operation/TrendsScreen.tsx) · 축이 있는 그림 (TrendAxisChart, ParetoChart) =====
+   색은 토큰만 쓴다. 비율 선과 Pareto 막대는 판정이 아니므로 판정색을 쓰지 않고, 판정 막대만 판정색과 무늬를 쓴다. */
+
+.page-lg {
+  max-width: 1180px;
+  width: 100%;
+  margin-inline: auto;
+}
+.trends-kpis {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.trends-kpis > div {
+  cursor: default;
+}
+.trends-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-5);
+}
+.trends-pair h3 {
+  margin: 0 0 var(--s-1);
+}
+.trend-legend.inline {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: var(--s-4);
+  margin-top: var(--s-1);
+}
+.trend-legend.inline li {
+  grid-template-columns: 12px auto;
+}
+.trends-table td.num,
+.trends-table th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* 긴 이름은 줄을 바꾸고 장수·비율과 기록 단추는 한 줄씩 보인다. */
+.pareto-table :is(.num, button) {
+  white-space: nowrap;
+}
+.pareto-table tbody tr:not(.vital) th {
+  font-weight: 400;
+}
+.trends-progress {
+  width: 100%;
+  max-width: 480px;
+  accent-color: var(--accent);
+}
+
+/* 축이 있는 그림 */
+.axis-chart {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+.axis-chart-focus {
+  position: relative;
+  border-radius: var(--r-sm);
+}
+.axis-chart-focus:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.axis-chart svg {
+  display: block;
+  overflow: visible;
+}
+.ac-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.ac-axis {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+.ac-tick {
+  fill: var(--text-3);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.ac-axis-name {
+  fill: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.ac-limit {
+  stroke: var(--text-3);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+.ac-limit-text {
+  fill: var(--text-3);
+  font-size: var(--fs-xs);
+}
+.ac-guide {
+  stroke: var(--text-3);
+  stroke-width: 1;
+}
+.ac-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.ac-dot {
+  fill: var(--accent);
+}
+.ac-dot.active,
+.pc-dot.active {
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+.ac-hit {
+  fill: transparent;
+}
+.pc-bar {
+  fill: var(--line-strong);
+}
+.pc-bar.vital {
+  fill: var(--accent);
+}
+.pc-cum {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.pc-dot {
+  fill: var(--text);
+}
+.chart-tip {
+  position: absolute;
+  top: var(--s-4);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--s-2) var(--s-3);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  z-index: 2;
+}
+.chart-tip b {
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+/* 보류 기간의 모델 판단 대조 */
+.hold-policy {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  border-left: 3px solid var(--line-strong);
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.hold-head {
+  display: flex;
+  gap: var(--s-3);
+  align-items: flex-start;
+}
+.hold-head p {
+  margin: 0;
+}
+.hold-head.missed .state-mark {
+  background: var(--fail-bg);
+  color: var(--fail);
+}
+.hold-headline {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+.hold-head.missed .hold-headline {
+  color: var(--fail);
+}
+.hold-figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-3);
+  margin: 0;
+}
+.hold-figures > div {
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: var(--s-3) var(--s-4);
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: var(--s-1);
+}
+.hold-figures > div.miss {
+  border-color: var(--fail);
+  background: var(--fail-bg);
+}
+.hold-figures dt {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.hold-figures dd {
+  margin: 0;
+  font-size: var(--fs-num);
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+.hold-line {
+  margin: 0;
+  color: var(--text-2);
+}
+.hold-line.miss {
+  color: var(--fail);
+  font-weight: 600;
+}
+
+.held-records td:nth-child(2),
+.held-records td:nth-child(3) {
+  overflow-wrap: anywhere;
+  min-width: 10ch;
+}
+.held-records td:nth-child(2) {
+  min-width: 15ch;
+}
+.held-records td:nth-child(5) {
+  overflow-wrap: anywhere;
+  min-width: 40ch;
+}
+/* 전체 해시는 폭에 맞춰 가운데에서만 줄을 바꾼다. */
+.held-records td:nth-child(6) {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.held-records th,
+.held-records td:first-child,
+.held-records td:nth-child(4) {
+  white-space: nowrap;
+}
+
+/* 결정 기록 검색 */
+.decision-search {
+  flex-wrap: wrap;
+}
+.search-input {
+  width: 260px;
+  max-width: 60vw;
+}
+
+@media (max-width: 1100px) {
+  .trends-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .hold-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 900px) {
+  .trends-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 확정분 수율 옆의 확인 대기 몫과, 확인 대기가 많을 때의 한 줄 주의 */
+.stat-row > div > small {
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+.evidence-removed {
+  display: grid;
+  align-content: center;
+  gap: var(--s-1);
+  min-height: 66px;
+  max-width: 16rem;
+  padding: var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+
+.trends-caution {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  border-left: 3px solid var(--review);
+  background: var(--review-bg);
+  border-radius: var(--r);
+}

@@ -14,3 +14,15 @@ Bundled FFmpeg/Qt binaries and NVIDIA CUDA libraries carry build-specific
 terms. Apply the exact build's notices,
 corresponding-source or offer requirements where applicable, and verify
 redistributable eligibility before customer delivery.
+
+Not in this bundle, fetched only at install time from the official sources
+with their terms shown (docs/rebuild/licence-decisions.md, "Inspection
+runtimes"): ONNX Runtime GPU and the NVIDIA CUDA 12 / cuDNN 9 runtime wheels
+it loads (deploy/backend-ort-gpu.lock), NVIDIA TensorRT
+(deploy/runtime-tensorrt.lock, NVIDIA TensorRT SLA, accepted explicitly by
+the installing administrator) and ONNX Runtime with OpenVINO
+(deploy/runtime-openvino.lock). Offline installs judge photos on the CPU
+unless the administrator supplies these files (deploy/install-runtime
+--wheels). The detection and segmentation pretrained files are not bundled
+either; the administrator fetches them from the publishers named in
+docs/deploy.md and records the licence review when registering them.

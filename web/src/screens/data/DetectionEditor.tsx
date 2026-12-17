@@ -2,19 +2,35 @@ import { prelabel as PM } from '../../messages.site';
 import { useQueryClient } from '@tanstack/react-query';
 import { keys, type Dataset } from '../../api';
 import { AssistEditor } from './AssistEditor';
+import { photoWork as W } from '../../messages.photowork';
+import { DraftBar, DraftShortcut, DraftOverlay, draftKeyRows, useLabelDrafts } from './LabelDrafts';
+import type { LabelDraft } from '../../api/labelDrafts';
+import { useStagePhoto } from '../../components/useStagePhoto';
 import { useLabelOrder } from './useLabelOrder';
 import { ExpertFlag } from '../access/ExpertFlag';
 import { useLocation } from 'react-router-dom';
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useDataset, useProject, type Box, type DetectionDataset, type Photo } from '../../api';
+import {
+  useEditorDataset,
+  useReloadEditedPhoto,
+  useProject,
+  type Box,
+  type DetectionDataset,
+  type Photo,
+} from '../../api';
 import { Button } from '../../components/Button';
+import { dataTraining } from '../../domain/dataTraining';
+import { NextTrainingButton } from '../../components/NextTrainingButton';
 import { Card } from '../../components/Card';
 import { CheckIcon } from '../../components/icons';
-import { PhotoView } from '../../components/PhotoView';
+import { ZoomStage } from '../../components/ZoomStage';
+import { photoRenditions } from '../../domain/photoRenditions';
+import { firstEditorPhoto, nextEditorPhoto } from '../../domain/editorPhotos';
+import { photoPixels } from '../../domain/pixels';
 import { displayPoint } from '../../domain/detectionGeometry';
 import { DetectionClasses } from './DetectionClasses';
-import { useToast } from '../../components/Toast';
+import { usePageToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
 import { detectionReadiness, detectionWarnings } from '../../domain/checks';
 import {
@@ -42,17 +58,22 @@ import type { Rotated } from '../../domain/rotated';
 import { totalPhotos } from '../../domain/datasetPages';
 import { proposalBox } from '../../domain/prelabel';
 import { RotatedControls, ShapePicker } from './RotatedControls';
-import { AngleBadge, CornerHandles, HeadArrow, RotateHandle } from './RotatedParts';
+import { BoxCaption, CornerHandles, HeadArrow } from './RotatedParts';
 import { rotated as RM } from '../../messages.rotated';
 import { ProposalLayer, ProposalSide } from '../prelabel/ProposalViews';
 import { useProposalReview } from '../prelabel/useProposalReview';
 import { reviewedCount } from '../../domain/dataset';
-import { board, detection as M } from '../../messages';
+import { board, detection as M, lightbox } from '../../messages';
 import { boxEditor as E, saveState as S, strip as STRIP } from '../../messages.editor';
 import { EditorStrip } from './EditorStrip';
 import { KeyHelp, boxKeyRows } from './KeyHelp';
+import { BoxExitGuard } from './BoxExitGuard';
+import { useHoldEditor } from './useOrganize';
 import { clockText, useBoxEdits, type SaveStatus } from './useBoxEdits';
+import { FOOTBAR_RESERVE, useFitHeight } from './useFitHeight';
 import { useStageSize } from './useStageSize';
+import { useEditorPanels } from './useEditorPanels';
+import { CollapseButton, EditorFile, SideRail, StripRail, UndoRedo } from './EditorFrame';
 
 /** 끄는 중인 모양. 새로 그리는 박스는 Rect, 옮기거나 돌리는 박스는 회전 정보를 가진다. */
 type Draft = Rect & { rotated?: Rotated };
@@ -63,28 +84,33 @@ interface EditorProps {
   onPick: () => void;
   /** 사진을 올리는 중이면 사진 더 넣기를 막는다 */
   uploading?: boolean;
+  fileSlot: HTMLDivElement | null;
 }
-
-/** 이름표 높이(px). 박스 위쪽이 사진 위쪽 끝에서 이보다 가까우면 이름표를 박스 안에 넣는다. */
-const LABEL_PX = 22;
 
 export const isTyping = (t: EventTarget | null) =>
   t instanceof HTMLElement &&
   (t.isContentEditable ||
     /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) ||
-    t.closest('[role="dialog"]') !== null);
+    t.closest('[role="dialog"], [role="alertdialog"]') !== null);
 
 /**
  * 위치 찾기: 사진 띠 + 큰 사진 위에서 박스 그리기 (마우스·터치·키보드).
  * 편집은 화면 상태에 바로 반영하고 저장은 묶어서 보낸다(useBoxEdits). 키는 모든 사진 편집 화면과 같다(KeyHelp).
  */
-export function DetectionEditor({ projectId, dataset, onPick, uploading = false }: EditorProps) {
+export function DetectionEditor({
+  projectId,
+  dataset,
+  onPick,
+  uploading = false,
+  fileSlot,
+}: EditorProps) {
   const navigate = useNavigate();
-  const toast = useToast();
-  const query = useDataset(projectId);
+  const toast = usePageToast();
+  const reload = useReloadEditedPhoto(projectId);
   const cache = useQueryClient();
   const { photos, classes, annotations } = dataset;
   const projectQuery = useProject(projectId);
+  const training = dataTraining(projectQuery.data);
   const queue = useLabelOrder(projectQuery.data);
   const directionEnabled = Boolean(projectQuery.data?.directionEnabled);
   const edits = useBoxEdits({
@@ -95,7 +121,7 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
 
   const requested = (useLocation().state as { photoId?: string } | null)?.photoId;
   const [photoId, setPhotoId] = useState(
-    () => requested ?? photos.find((p) => !annotations[p.id]?.reviewed)?.id ?? photos[0]?.id,
+    () => requested ?? firstEditorPhoto(photos, (id) => Boolean(annotations[id]?.reviewed)),
   );
   const [unreviewedOnly, setUnreviewedOnly] = useState(false);
   const [hideBoxes, setHideBoxes] = useState(false);
@@ -113,41 +139,35 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
     corner: Corner | null;
     proposal?: boolean;
     rotate?: boolean;
+    opposite?: boolean;
     grab: { x: number; y: number };
   } | null>(null);
-  const adding = useRef(false);
   const [managingClasses, setManagingClasses] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
   const stageSize = useStageSize(stage);
+  // 편집 칸(사진 띠, 사진, 옆 막대)은 남은 화면 높이를 채운다. 아래 `다음` 막대 자리는 남긴다.
+  const fit = useRef<HTMLDivElement>(null);
+  useFitHeight(fit, { reserve: FOOTBAR_RESERVE });
+  // 양옆 칸은 사진 칸이 창 폭의 55%보다 좁아지면 접힌다 (도우미 창을 연 1366 폭 등)
+  const panels = useEditorPanels(fit);
   const pendingFocus = useRef<string | null>(null);
   const hasPrelabel = Boolean(projectQuery.data?.latestPrelabelJobId);
 
   const photo = photos[cur];
+  const { query, more } = useEditorDataset(projectId, photo?.id);
+  const received = dataset.more?.fresh ?? photos.length;
+  const stalePhoto = cur >= received;
+  const retryList =
+    dataset.more && more.isError && !more.isFetching ? () => void more.refetch() : undefined;
+  const currentPhoto = useRef(photo?.id);
+  currentPhoto.current = photo?.id;
   /** 회전 박스는 원본 픽셀 크기를 알아야 계산한다 */
-  const pixelSize = photo?.original
-    ? { width: photo.original.width, height: photo.original.height }
-    : null;
-  const review = useProposalReview({
-    projectId,
-    photoId: photo?.id,
-    enabled: hasPrelabel,
-    directionEnabled,
-    notify: toast,
-    // 사전 박스 검수를 보내기 전에 이 사진의 박스 변경을 저장한다 (같은 리비전으로 보내게).
-    settle: async () => {
-      if (!photo) return { ok: true, saved: false };
-      const had = edits.hasChanges(photo.id);
-      const ok = await edits.flush(photo.id);
-      return { ok, saved: had && ok };
-    },
-    stagePx: stageSize.read,
-  });
-  const boxes = photo ? edits.boxesOf(photo.id) : [];
-  const selectedBox = boxes.find((b) => b.id === sel) ?? null;
-  const cls =
-    selectedBox?.cls ?? (classes.includes(pickedClass) ? pickedClass : (classes[0] ?? ''));
-  const status = edits.status;
-  const reloadFailed = status.kind === 'error' && status.code === 'annotation_reload_failed';
+  const pixelSize = useMemo(
+    () => (photo?.original ? { width: photo.original.width, height: photo.original.height } : null),
+    [photo?.original],
+  );
+  /** 먼저 보일 줄인 사진과 확대하면 받을 원본 해상도 */
+  const renditions = useMemo(() => (photo ? photoRenditions(photo) : { base: '' }), [photo]);
   const [armed, setArmed] = useState(false);
   const acceptPending = useRef<() => Promise<boolean>>(null);
   const canLabel = Boolean(
@@ -155,7 +175,63 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
   );
   const assisting = armed && canLabel;
   const [assistBusy, setAssistBusy] = useState(false);
-  const locked = assistBusy || reloadFailed || managingClasses || review.busy;
+  const image = useStagePhoto(photo?.id, renditions.base, !assisting && !photo?.inputIssue);
+  const [draftPhoto, setDraftPhoto] = useState<string | null>(null);
+  const separateDrafts = !!photo && draftPhoto === photo.id && panels.side !== 'closed';
+  const review = useProposalReview({
+    projectId,
+    photoId: photo?.id,
+    enabled: hasPrelabel && !assisting && image.ready,
+    paused: hideBoxes || separateDrafts,
+    directionEnabled,
+    notify: (reason) =>
+      toast(currentPhoto.current === photo?.id ? reason : E.previousReview(cur + 1, reason)),
+    // 사전 박스 검수를 보내기 전에 이 사진의 박스 변경을 저장한다 (같은 리비전으로 보내게).
+    settle: async () => {
+      if (!photo) return { ok: false };
+      const had = edits.hasChanges(photo.id);
+      const ok = await edits.flush(photo.id);
+      if (!had || !ok) return { ok };
+      // 사진 이동 후에도 저장한 사진의 리비전을 쓴다. 화면의 refetch는 다음 사진을 가리킬 수 있다.
+      const data = cache.getQueryData<Dataset>(keys.dataset(projectId));
+      return {
+        ok,
+        revision: data?.kind === 'detection' ? data.annotations[photo.id]?.revision : undefined,
+      };
+    },
+    stagePx: stageSize.read,
+  });
+  const boxes = photo ? edits.boxesOf(photo.id) : [];
+  const selectedBox = boxes.find((b) => b.id === sel) ?? null;
+  const cls =
+    selectedBox?.cls ?? (classes.includes(pickedClass) ? pickedClass : (classes[0] ?? ''));
+  const status = edits.statusFor(photo?.id ?? '');
+  const conflict = status.kind === 'error' && status.code === 'revision_conflict';
+  const reloadFailed = status.kind === 'error' && status.code === 'annotation_reload_failed';
+  const outdated = stalePhoto || (reloadFailed && status.photoId === photo?.id);
+  const awaitingProposals =
+    hasPrelabel && (!review.view || review.query.isError || review.query.isFetching);
+  const busy =
+    assistBusy ||
+    stalePhoto ||
+    reloadFailed ||
+    managingClasses ||
+    review.busy ||
+    (!photo?.inputIssue && !assisting && !image.ready);
+  const missingReview = hasPrelabel && (!review.view || review.query.isError);
+  const unavailable = !!photo?.inputIssue || busy || hideBoxes || (!assisting && missingReview);
+  const stageLocked = unavailable || separateDrafts;
+  const editingProposal = Boolean(review.editBox);
+  useHoldEditor(edits.pending || editingProposal || assistBusy || review.busy);
+  const locked = stageLocked || editingProposal;
+  useEffect(() => {
+    if (!editingProposal) return;
+    // E로 제안 수정을 시작할 때 이전에 고른 사람 박스로 키 입력이 가지 않게 한다.
+    setSel(null);
+    stage.current
+      ?.querySelector<HTMLButtonElement>('.proposal.editing')
+      ?.focus({ preventScroll: true });
+  }, [editingProposal]);
 
   const reviewed = (id: string) => Boolean(annotations[id]?.reviewed);
   const list = queue.order(
@@ -163,13 +239,74 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
     (p) => p.id,
   );
   const listIndex = list.findIndex((p) => p.id === photo?.id);
+  const draftHost = {
+    projectId,
+    task: 'detection' as const,
+    photo,
+    size: pixelSize,
+    classes,
+    activeClass: cls,
+    canLabel,
+    blocked: Boolean(unavailable || assisting || editingProposal),
+    selectedBoxId: selectedBox?.id ?? null,
+    upcoming: () => list.slice(listIndex + 1).filter((p) => !p.inputIssue && !reviewed(p.id)),
+    hasLabels: boxes.length > 0,
+    reviewed: photo ? reviewed(photo.id) : false,
+    settle: async () => {
+      if (!photo || !(await edits.flush(photo.id))) return null;
+      const d = cache.getQueryData<Dataset>(keys.dataset(projectId));
+      return d?.kind === 'detection' ? (d.annotations[photo.id]?.revision ?? 0) : null;
+    },
+    accepted: async (revision: number, accepted: LabelDraft[]) => {
+      if (!photo?.original) return;
+      const size = photo.original;
+      const before = edits.boxesOf(photo.id);
+      edits.recordAccepted(photo.id, before, revision);
+      const added = accepted.map((d) => ({
+        id: d.id,
+        cls: d.cls,
+        x: (100 * d.x) / size.width,
+        y: (100 * d.y) / size.height,
+        w: (100 * d.w) / size.width,
+        h: (100 * d.h) / size.height,
+      }));
+      cache.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
+        d?.kind === 'detection'
+          ? {
+              ...d,
+              annotations: {
+                ...d.annotations,
+                [photo.id]: { revision, reviewed: false, boxes: [...before, ...added] },
+              },
+            }
+          : d,
+      );
+      await query.refetch();
+      if (review.batch) await review.query.refetch();
+    },
+    photoById: (id: string) => photos.find((p) => p.id === id),
+    openPhoto: (id: string) => void goToId(id),
+    notify: toast,
+    keysPaused:
+      assisting ||
+      assistBusy ||
+      outdated ||
+      hideBoxes ||
+      awaitingProposals ||
+      Boolean(review.batch),
+  };
+  const drafts = useLabelDrafts(draftHost);
 
-  // 방금 만든 박스나 선택한 박스로 키보드 포커스를 옮긴다.
+  const focusBox = (id: string) => {
+    stage.current
+      ?.querySelector<HTMLButtonElement>(`[data-key="bx-${CSS.escape(id)}"]`)
+      ?.focus({ preventScroll: true });
+  };
+
+  // 그린 직후에는 박스를 화면에 추가한 뒤에야 초점을 줄 수 있다.
   useEffect(() => {
     if (pendingFocus.current) {
-      document
-        .querySelector<HTMLElement>(`[data-key="bx-${pendingFocus.current}"]`)
-        ?.focus({ preventScroll: true });
+      focusBox(pendingFocus.current);
       pendingFocus.current = null;
     }
   });
@@ -181,6 +318,7 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
     void edits.flush(photo.id);
     gesture.current = null;
     setDraft(null);
+    setDraftPhoto(null);
     setPhotoId(id);
     setSel(null);
   };
@@ -192,15 +330,13 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
   };
 
   const addBox = (r: Rect) => {
-    if (!cls || !photo || adding.current) return;
+    if (locked || !cls || !photo) return;
     const plain: Box = { id: crypto.randomUUID(), cls, ...r };
     const b: Box = shape === 'rotated' && pixelSize ? toRotatedBox(plain, pixelSize) : plain;
     if (review.batch && !locked) {
       // 사전 박스가 있는 사진은 직접 그린 박스도 검수 기록(직접 추가 수)에 남긴다.
-      adding.current = true;
       void review.addBox(b).then((ok) => {
-        adding.current = false;
-        if (ok) {
+        if (ok && currentPhoto.current === photo.id) {
           pendingFocus.current = b.id;
           setSel(b.id);
         }
@@ -216,10 +352,11 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
     displayPoint(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (locked || !cls || !e.isPrimary || e.button !== 0) return;
+    if (stageLocked || !cls || !e.isPrimary || e.button !== 0) return;
     const target =
       e.target instanceof HTMLElement ? e.target.closest<HTMLButtonElement>('button.box') : null;
     const proposalId = target?.dataset.proposalId;
+    if (review.editBox && proposalId !== review.editBox.id) return;
     const size = review.size;
     const proposal = proposalId ? review.ordered.find((p) => p.id === proposalId) : undefined;
     const box =
@@ -242,6 +379,7 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
       corner,
       proposal: Boolean(proposal),
       rotate,
+      opposite: handle?.dataset.side === 'bottom',
       grab: box && corner ? grabOffset(box, corner, start, pixelSize) : { x: 0, y: 0 },
     };
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -257,7 +395,7 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
     if (!box) return rectFromDrag(action.start, p, 0);
     // 회전 손잡이: Shift를 누르면 15° 단위로 맞춘다
     if (action.rotate && pixelSize)
-      return rotateBoxTo(box, p, pixelSize, e.shiftKey ? 15 : undefined);
+      return rotateBoxTo(box, p, pixelSize, e.shiftKey ? 15 : undefined, action.opposite);
     if (action.corner)
       return resizeBox(box, action.corner, { dx, dy, pointer: p, grab: action.grab }, pixelSize);
     return moveBox(box, dx, dy, pixelSize);
@@ -272,6 +410,7 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
   };
   const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
     if (!e.isPrimary || !gesture.current) return;
+    if (stageLocked || (editingProposal && !gesture.current.proposal)) return clearGesture();
     const { box, start, proposal } = gesture.current;
     const rect = changedBox(e);
     const bounds = e.currentTarget.getBoundingClientRect();
@@ -292,7 +431,7 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
   const removeBox = (id: string) => {
     setBoxes(boxes.filter((b) => b.id !== id));
     setSel(null);
-    toast(M.boxDeleted);
+    toast(boxes.length === 1 ? S.emptyBoxes(cur + 1) : M.boxDeleted);
   };
 
   /** 고른 박스: 화살표 1 px(Shift 10 px), Ctrl·Alt+화살표 크기, 쉼표·마침표 회전, Delete 삭제, Esc 선택 해제 */
@@ -324,14 +463,35 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
       setBoxes(boxes.map((x) => (x.id === selectedBox.id ? { ...x, cls: c } : x)));
   };
 
+  const undoStep = (redo: boolean) => {
+    if (!photo) return;
+    const done = redo ? edits.redo(photo.id) : edits.undo(photo.id);
+    if (done) setSel((s) => (edits.boxesOf(photo.id).some((b) => b.id === s) ? s : null));
+  };
+
   const markNoDefect = () => {
     if (!photo) return;
-    if (review.ordered.length > 0) return toast(E.noDefectBlocked);
+    if (locked) return;
+    if (awaitingProposals || review.ordered.length > 0) return toast(E.noDefectBlocked);
+    if (edits.boxesOf(photo.id).length > 0) return toast(E.hasBoxes);
     const id = photo.id;
     setSel(null);
-    void edits.confirm(id, []).then((ok) => ok && toast(M.markedNone));
-    const next = photos.slice(cur + 1).find((p) => !unreviewedOnly || !reviewed(p.id));
-    if (next) goToId(next.id);
+    const next = nextEditorPhoto(list, listIndex, unreviewedOnly ? reviewed : undefined);
+    // 제안 유무와 관계없이 확인을 저장한 뒤에만 다음 사진으로 이동한다.
+    const save = review.batch ? review.confirm() : edits.confirm(id, []);
+    void save.then((ok) => {
+      if (!ok || currentPhoto.current !== id) return;
+      const saved = cache.getQueryData<Dataset>(keys.dataset(projectId));
+      if (
+        !review.batch &&
+        (saved?.kind !== 'detection' ||
+          !saved.annotations[id]?.reviewed ||
+          saved.annotations[id]?.boxes.length)
+      )
+        return;
+      toast(board.markedNone(cur + 1));
+      if (next) void goToId(next);
+    });
   };
 
   // 모든 사진 편집 화면에 같은 키 (검토 4장 4번): [ ] 사진, 1–9 종류, Ctrl+Z 되돌리기, Shift+N 불량 없음, Esc, O
@@ -342,9 +502,7 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
       const key = e.key.toLowerCase();
       if (mod && !e.altKey && (key === 'z' || key === 'y')) {
         e.preventDefault();
-        const redo = key === 'y' || e.shiftKey;
-        const done = redo ? edits.redo(photo.id) : edits.undo(photo.id);
-        if (done) setSel((s) => (edits.boxesOf(photo.id).some((b) => b.id === s) ? s : null));
+        if (!locked) undoStep(key === 'y' || e.shiftKey);
         return;
       }
       if (mod || e.altKey || e.repeat || (assisting && e.key === 'N')) return;
@@ -364,6 +522,7 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
         key === 'c' &&
         !assisting &&
         !locked &&
+        !awaitingProposals &&
         !review.batch &&
         !reviewed(photo.id) &&
         boxes.length &&
@@ -371,8 +530,9 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
       ) {
         e.preventDefault();
         void edits.confirm(photo.id, boxes);
-      } else if (key === 'o' && !e.shiftKey) {
+      } else if (key === 'o' && !e.shiftKey && !assisting) {
         e.preventDefault();
+        clearGesture();
         setHideBoxes((v) => !v);
       } else if (e.key === 'Escape' && sel) {
         e.preventDefault();
@@ -389,7 +549,9 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
   const server = dataset.readiness;
   const doneN = server?.reviewed ?? reviewedCount(dataset);
   const total = totalPhotos(dataset);
-  const readiness = server ?? detectionReadiness(dataset);
+  const readiness = dataset.inputIssues
+    ? { ready: false, reason: W.format.blocked(dataset.inputIssues.total) }
+    : (server ?? detectionReadiness(dataset));
   const warnings = server
     ? server.warnings.map(({ cls: c, count }) => ({
         id: c,
@@ -398,8 +560,15 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
         body: M.fewerBoxes(c, count),
       }))
     : detectionWarnings(dataset);
-  const stageH = stageSize.size?.height ?? 0;
-  const labelInside = (b: Pick<Box, 'y'>) => stageH > 0 && (b.y / 100) * stageH < LABEL_PX;
+  const keyRows = [
+    ...boxKeyRows({
+      rotated: shape === 'rotated' || boxes.some((b) => b.rotated),
+      direction: directionEnabled,
+      proposals: Boolean(review.batch),
+      viewOnly: separateDrafts,
+    }),
+    ...(drafts.enabled && !review.batch && !missingReview ? draftKeyRows('detection') : []),
+  ];
 
   const chips = (
     <div className="chips field-control" role="group" aria-label={M.classLabel}>
@@ -420,46 +589,83 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
     </div>
   );
 
+  const saveLine = (
+    <SaveLine
+      status={status}
+      currentId={photo.id}
+      pending={reload.isPending}
+      onRetry={() => {
+        if (status.kind !== 'error') return;
+        if (conflict) {
+          if (photo.id !== status.photoId && photos.some((p) => p.id === status.photoId))
+            void goToId(status.photoId);
+          else edits.clearError(status.photoId);
+        } else if (reloadFailed)
+          reload.mutate(status.photoId, { onSuccess: () => edits.clearError(status.photoId) });
+        else void edits.flush(status.photoId);
+      }}
+    />
+  );
   return (
     <>
-      {server && (
-        <div className="navrow">
-          <Button onClick={onPick} disabled={Boolean(locked) || uploading}>
-            {M.addPhotos}
-          </Button>
-        </div>
-      )}
-      <div className="det">
-        <EditorStrip
-          orderControl={queue.control}
-          list={list}
-          allCount={photos.length}
-          total={total}
-          loaded={!dataset.more}
-          currentId={photo.id}
-          unreviewedOnly={unreviewedOnly}
-          onFilter={setUnreviewedOnly}
-          onPick={goToId}
-          onJump={(n) => {
-            const target = photos[n - 1];
-            if (!target) return STRIP.jumpNotLoaded(n, photos.length);
-            setUnreviewedOnly(false);
-            goToId(target.id);
-            return null;
-          }}
-          flag={(p: Photo) => {
-            const a = annotations[p.id];
-            return a?.reviewed ? (
-              <>
-                <CheckIcon size={10} /> {(p.id === photo.id ? boxes : a.boxes).length}
-              </>
-            ) : undefined;
-          }}
-          ariaLabel={(p: Photo) => `${p.file}${reviewed(p.id) ? M.reviewedAria : ''}`}
-          label={M.photoList}
-        />
+      <BoxExitGuard edits={edits} />
+      <EditorFile target={fileSlot} file={photo.file} />
+      <div className="det" ref={fit} data-strip={panels.strip} data-side={panels.side}>
+        {panels.strip === 'closed' ? (
+          <StripRail position={lightbox.position(cur + 1, total)} onExpand={panels.toggleStrip} />
+        ) : (
+          <EditorStrip
+            onCollapse={panels.collapsible ? panels.toggleStrip : undefined}
+            orderControl={queue.control}
+            list={list}
+            allCount={received}
+            retry={retryList}
+            total={total}
+            loaded={!dataset.more}
+            currentId={photo.id}
+            changing={edits.hasChanges(photo.id)}
+            unreviewedOnly={unreviewedOnly}
+            reviewed={reviewed}
+            onFilter={setUnreviewedOnly}
+            onPick={goToId}
+            onJump={(n) => {
+              const target = photos[n - 1];
+              if (!target || n > received) return STRIP.jumpNotLoaded(n, received);
+              setUnreviewedOnly(false);
+              goToId(target.id);
+              return null;
+            }}
+            flag={(p: Photo) => {
+              const a = annotations[p.id];
+              return a?.reviewed ? (
+                <>
+                  <CheckIcon size={10} /> {a.boxes.length}
+                </>
+              ) : undefined;
+            }}
+            ariaLabel={(p: Photo) => `${p.file}${reviewed(p.id) ? M.reviewedAria : ''}`}
+            label={M.photoList}
+          />
+        )}
 
         <div className="det-main">
+          {/* 사진 위 한 줄: 사진 추가 · 되돌리기 · 보조 도구 ……… 이전 · 다음 (editor-frame.css) */}
+          {server && (
+            <div className="navrow det-add">
+              <Button onClick={onPick} disabled={Boolean(busy) || uploading}>
+                {M.addPhotos}
+              </Button>
+            </div>
+          )}
+          <UndoRedo
+            undo={() => undoStep(false)}
+            redo={() => undoStep(true)}
+            canUndo={edits.canUndo(photo.id)}
+            canRedo={edits.canRedo(photo.id)}
+            undoSteps={edits.undoSteps(photo.id)}
+            redoSteps={edits.redoSteps(photo.id)}
+            disabled={Boolean(locked)}
+          />
           {/* 좁은 화면: 종류 선택만 사진 위에 고정하고 나머지 편집 막대는 사진 아래로 내린다 */}
           <div className="det-toolbar">{chips}</div>
           <AssistEditor
@@ -486,7 +692,7 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
                 w: (100 * w) / size.width,
                 h: (100 * h) / size.height,
               };
-              edits.recordAccepted(photo.id, boxes);
+              edits.recordAccepted(photo.id, boxes, revision);
               cache.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
                 d?.kind === 'detection'
                   ? {
@@ -501,271 +707,334 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
               await query.refetch();
             }}
           >
-            <div
-              className={`stage${hideBoxes ? ' boxes-hidden' : ''}`}
-              style={
-                photo.original
-                  ? {
-                      aspectRatio: photo.original.width / photo.original.height,
-                      width: `min(100%, ${(620 * photo.original.width) / photo.original.height}px)`,
-                    }
-                  : undefined
+            <ZoomStage
+              image={pixelSize}
+              src={renditions.base}
+              baseLongSide={renditions.baseLongSide}
+              detailSrc={renditions.detail}
+              pixels={photoPixels(photo)}
+              alt={photo.file}
+              name={photo.file}
+              mode="editor"
+              stable
+              notice={
+                image.notice ??
+                (queue.reason(photo.id) || hideBoxes ? (
+                  <>
+                    {queue.reason(photo.id) && <p>{queue.reason(photo.id)}</p>}
+                    {hideBoxes && <p role="status">{E.hidden}</p>}
+                  </>
+                ) : null)
               }
-              ref={stage}
-              role="group"
-              aria-label={M.stageAria(photo.file)}
-              onPointerDown={onPointerDown}
-              onPointerMove={onPointerMove}
-              onPointerUp={onPointerUp}
-              onPointerCancel={clearGesture}
-              onLostPointerCapture={clearGesture}
+              {...image.stage}
+              rememberKey={'detection-editor:' + photo.id}
+              adjustScope="detection-editor"
+              onGestureStart={clearGesture}
             >
-              <PhotoView photo={photo} fullImage />
-              <div className="layer">
-                <ProposalLayer review={review} classes={classes} labelInside={labelInside} />
-                {boxes.map((b) => {
-                  const selected = sel === b.id;
-                  const shown: Draft = draft && gesture.current?.box?.id === b.id ? draft : b;
-                  return (
-                    <button
-                      key={b.id}
-                      type="button"
-                      className={[
-                        'box',
-                        shown.rotated && 'rotated',
-                        selected && 'sel',
-                        labelInside(shown) && 'label-in',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                      data-key={`bx-${b.id}`}
-                      data-box-id={b.id}
-                      data-angle={shown.rotated?.angle}
-                      style={{ ...boxCss(shown, pixelSize), ...boxColorStyle(classes, b.cls) }}
-                      aria-label={
-                        M.boxAria(b.cls, selected) +
-                        (shown.rotated ? `, ${RM.boxTag(shown.rotated.angle)}` : '')
-                      }
-                      onClick={() => setSel(b.id)}
-                      onFocus={() => setSel(b.id)}
-                      onKeyDown={(e) => onBoxKey(e, b.id)}
-                    >
-                      <span className="bl">{b.cls}</span>
-                      {shown.rotated && <HeadArrow rotated={shown.rotated} />}
-                      {selected && (
-                        <>
-                          {shown.rotated && <RotateHandle />}
-                          {shown.rotated && <AngleBadge angle={shown.rotated.angle} />}
-                          <CornerHandles />
-                        </>
-                      )}
-                    </button>
-                  );
-                })}
-                {draft && !gesture.current?.box && (
-                  <div
-                    className="box draft"
-                    style={{ ...boxCss(draft, null), ...boxColorStyle(classes, cls) }}
-                  />
-                )}
+              <div
+                className={`stage${hideBoxes ? ' boxes-hidden' : ''}`}
+                ref={stage}
+                role="group"
+                aria-label={M.stageAria(photo.file)}
+                aria-busy={!image.ready && !image.failed}
+                onPointerDown={onPointerDown}
+                onPointerMove={onPointerMove}
+                onPointerUp={onPointerUp}
+                onPointerCancel={clearGesture}
+                onLostPointerCapture={clearGesture}
+              >
+                <div className="layer">
+                  {!missingReview && (!review.batch || separateDrafts) && (
+                    <DraftOverlay state={drafts} size={pixelSize} classes={classes} />
+                  )}
+                  {!separateDrafts && (
+                    <ProposalLayer review={review} classes={classes} stage={stageSize.size} />
+                  )}
+                  {!outdated &&
+                    boxes.map((b) => {
+                      const selected = sel === b.id;
+                      const shown: Draft = draft && gesture.current?.box?.id === b.id ? draft : b;
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          className={['box', shown.rotated && 'rotated', selected && 'sel']
+                            .filter(Boolean)
+                            .join(' ')}
+                          data-key={`bx-${b.id}`}
+                          data-box-id={b.id}
+                          disabled={editingProposal || !image.ready}
+                          data-angle={shown.rotated?.angle}
+                          style={{ ...boxCss(shown, pixelSize), ...boxColorStyle(classes, b.cls) }}
+                          aria-label={
+                            M.boxAria(b.cls, selected) +
+                            (shown.rotated ? `, ${RM.boxTag(shown.rotated.angle)}` : '')
+                          }
+                          onClick={() => setSel(b.id)}
+                          onFocus={() => setSel(b.id)}
+                          onKeyDown={(e) => onBoxKey(e, b.id)}
+                        >
+                          <BoxCaption
+                            box={shown}
+                            name={b.cls}
+                            selected={selected}
+                            stage={stageSize.size}
+                            size={pixelSize}
+                          />
+                          {shown.rotated && <HeadArrow rotated={shown.rotated} />}
+                          {selected && <CornerHandles />}
+                        </button>
+                      );
+                    })}
+                  {draft && !gesture.current?.box && (
+                    <div
+                      className="box draft"
+                      style={{ ...boxCss(draft, null), ...boxColorStyle(classes, cls) }}
+                    />
+                  )}
+                </div>
               </div>
-            </div>
+            </ZoomStage>
           </AssistEditor>
-          {queue.reason(photo.id) && <p className="small muted">{queue.reason(photo.id)}</p>}
-          {hideBoxes && (
-            <p className="small muted" role="status">
-              {E.hidden}
-            </p>
-          )}
           <div className="navrow">
+            {/* 편집 칸을 접으면 저장 상태를 이동 줄 앞에 둔다 (저장 여부가 늘 보이게) */}
+            {panels.strip === 'closed' && retryList && (
+              <Button size="sm" onClick={retryList}>
+                {STRIP.retryList}
+              </Button>
+            )}
+            {panels.side === 'closed' && saveLine}
             <Button disabled={listIndex <= 0} onClick={() => step(-1)}>
               {M.prev} <kbd aria-hidden="true">[</kbd>
             </Button>
-            <span className="muted self-center">
-              {cur + 1} / {total}
-            </span>
+            <span className="muted self-center nav-pos">{lightbox.position(cur + 1, total)}</span>
             <Button disabled={listIndex >= list.length - 1} onClick={() => step(1)}>
               {M.next} <kbd aria-hidden="true">]</kbd>
             </Button>
           </div>
         </div>
 
-        <div className="detside side">
-          <Card pad className="stack">
-            <div className="det-side-classes">
-              <span className="flabel">{M.classPick}</span>
-              {server && (
-                <DetectionClasses
-                  projectId={projectId}
-                  cls={cls}
-                  canDelete={
-                    Boolean(cls) &&
-                    !Object.values(annotations).some((a) => a.boxes.some((b) => b.cls === cls))
-                  }
-                  // 저장하지 않은 박스가 있으면 종류 이름을 바꾸지 않는다 (옛 이름으로 저장되지 않게)
-                  disabled={Boolean(reloadFailed) || edits.pending}
-                  onBusy={setManagingClasses}
-                />
-              )}
-              {chips}
-            </div>
-            {assisting ? (
-              <p className="small muted">{M.boxesOfPhoto(boxes.length)}</p>
-            ) : (
-              <>
-                <ProposalSide review={review} />
-                <ShapePicker shape={shape} onShape={setShape} />
-                <div className="row">
-                  <Button
-                    size="sm"
-                    disabled={Boolean(locked || !cls)}
-                    onClick={() => addBox(KEYBOARD_BOX)}
-                  >
-                    {M.addBox}
-                  </Button>
-                  {!review.batch && !reviewed(photo.id) && boxes.length > 0 && !edits.pending ? (
+        {panels.side === 'closed' ? (
+          <SideRail
+            classes={classes}
+            active={cls}
+            disabled={Boolean(locked)}
+            onPick={pickClass}
+            onExpand={panels.toggleSide}
+          />
+        ) : (
+          <div className="detside side">
+            {panels.collapsible && <CollapseButton which="side" onClick={panels.toggleSide} />}
+            <Card pad className="stack">
+              {!assisting && !missingReview && !review.batch && <DraftShortcut state={drafts} />}
+              <div className="det-side-classes">
+                <span className="flabel">{M.classPick}</span>
+                {server && (
+                  <DetectionClasses
+                    projectId={projectId}
+                    cls={cls}
+                    canDelete={
+                      Boolean(cls) &&
+                      !Object.values(annotations).some((a) => a.boxes.some((b) => b.cls === cls))
+                    }
+                    // 저장하지 않은 박스가 있으면 종류 이름을 바꾸지 않는다 (옛 이름으로 저장되지 않게)
+                    disabled={
+                      hideBoxes ||
+                      editingProposal ||
+                      separateDrafts ||
+                      Boolean(reloadFailed) ||
+                      edits.pending
+                    }
+                    onBusy={setManagingClasses}
+                  />
+                )}
+                {chips}
+              </div>
+              {assisting ? (
+                <p className="small muted">{M.boxesOfPhoto(boxes.length)}</p>
+              ) : (
+                <>
+                  {awaitingProposals &&
+                    image.ready &&
+                    (review.query.isError ? (
+                      <div role="alert" className="small stack">
+                        <span>{E.proposalFailure}</span>
+                        <Button size="sm" onClick={() => void review.query.refetch()}>
+                          {E.retryProposals}
+                        </Button>
+                      </div>
+                    ) : (
+                      <p role="status" className="small">
+                        {E.loadingProposals}
+                      </p>
+                    ))}
+                  {!separateDrafts && <ProposalSide review={review} boxes={boxes} />}
+                  {review.batch && drafts.enabled && (
+                    <>
+                      <Button
+                        size="sm"
+                        aria-expanded={separateDrafts}
+                        disabled={Boolean(editingProposal || (!separateDrafts && unavailable))}
+                        onClick={() => setDraftPhoto(separateDrafts ? null : photo.id)}
+                      >
+                        {separateDrafts ? E.returnToProposals : E.otherDrafts(drafts.drafts.length)}
+                      </Button>
+                      {separateDrafts && (
+                        <>
+                          <p className="small" role="status">
+                            {E.draftsOnly}
+                          </p>
+                          <DraftBar state={drafts} host={draftHost} />
+                        </>
+                      )}
+                    </>
+                  )}
+                  <ShapePicker shape={shape} onShape={setShape} />
+                  <div className="row">
                     <Button
                       size="sm"
-                      disabled={Boolean(locked)}
-                      onClick={() => void edits.confirm(photo.id, boxes)}
+                      disabled={Boolean(locked || !cls)}
+                      onClick={() => addBox(KEYBOARD_BOX)}
                     >
-                      {PM.confirmPhoto} <kbd>C</kbd>
+                      {M.addBox}
                     </Button>
-                  ) : (
-                    <Button size="sm" disabled={Boolean(locked)} onClick={markNoDefect}>
-                      {M.none} <kbd aria-hidden="true">Shift+N</kbd>
-                    </Button>
+                    {!review.batch && !reviewed(photo.id) && boxes.length > 0 && !edits.pending ? (
+                      <Button
+                        size="sm"
+                        disabled={Boolean(locked || awaitingProposals)}
+                        onClick={() => void edits.confirm(photo.id, boxes)}
+                      >
+                        {PM.confirmPhoto} <kbd>C</kbd>
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        disabled={Boolean(
+                          locked || boxes.length || awaitingProposals || review.ordered.length,
+                        )}
+                        title={
+                          boxes.length
+                            ? E.hasBoxes
+                            : review.ordered.length
+                              ? E.noDefectBlocked
+                              : undefined
+                        }
+                        onClick={markNoDefect}
+                      >
+                        {M.none} <kbd aria-hidden="true">Shift+N</kbd>
+                      </Button>
+                    )}
+                  </div>
+                  {!outdated && (
+                    <div>
+                      <div className="boxlist-head">
+                        <span className="flabel">{M.boxesOfPhoto(boxes.length)}</span>
+                      </div>
+                      <ul className="boxlist">
+                        {boxes.length ? (
+                          boxes.map((b, i) => (
+                            <li key={b.id} className={sel === b.id ? 'sel' : ''}>
+                              <button
+                                type="button"
+                                disabled={hideBoxes || editingProposal || !image.ready}
+                                data-key={`bs-${b.id}`}
+                                onClick={() => {
+                                  // 이미 고른 박스에는 상태 변경이 없다. 다음 키를 받도록 지금 초점을 옮긴다.
+                                  focusBox(b.id);
+                                }}
+                              >
+                                <i
+                                  className="dot"
+                                  style={{ background: classColor(classes, b.cls) }}
+                                  aria-hidden="true"
+                                />
+                                {i + 1}. {b.cls}
+                                {b.rotated && (
+                                  <span className="small muted">
+                                    {' '}
+                                    · {RM.boxTag(b.rotated.angle)}
+                                  </span>
+                                )}
+                              </button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                aria-label={M.deleteBoxAria(i + 1)}
+                                disabled={Boolean(locked)}
+                                onClick={() => removeBox(b.id)}
+                              >
+                                {M.delete}
+                              </Button>
+                            </li>
+                          ))
+                        ) : (
+                          // 불량 종류가 없으면 끌어도 박스가 생기지 않는다: 먼저 할 일을 말한다.
+                          <li className="muted small dashed">
+                            {classes.length === 0 ? E.emptyNoClass : E.empty}
+                          </li>
+                        )}
+                      </ul>
+                    </div>
                   )}
-                </div>
-                <div>
-                  <div className="boxlist-head">
-                    <span className="flabel">{M.boxesOfPhoto(boxes.length)}</span>
-                    <div className="row">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={!edits.canUndo(photo.id)}
-                        onClick={() => edits.undo(photo.id)}
-                        title="Ctrl+Z"
-                      >
-                        {S.undo}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={!edits.canRedo(photo.id)}
-                        onClick={() => edits.redo(photo.id)}
-                        title="Ctrl+Shift+Z"
-                      >
-                        {S.redo}
-                      </Button>
+                  <div>
+                    <span className="small muted">{M.reviewedCount(doneN, total)}</span>
+                    <div className="meter field-control">
+                      <i style={{ width: `${(doneN / Math.max(1, total)) * 100}%` }} />
                     </div>
                   </div>
-                  <ul className="boxlist">
-                    {boxes.length ? (
-                      boxes.map((b, i) => (
-                        <li key={b.id} className={sel === b.id ? 'sel' : ''}>
-                          <button
-                            type="button"
-                            data-key={`bs-${b.id}`}
-                            onClick={() => {
-                              pendingFocus.current = b.id;
-                              setSel(b.id);
-                            }}
-                          >
-                            <i
-                              className="dot"
-                              style={{ background: classColor(classes, b.cls) }}
-                              aria-hidden="true"
-                            />
-                            {i + 1}. {b.cls}
-                            {b.rotated && (
-                              <span className="small muted"> · {RM.boxTag(b.rotated.angle)}</span>
-                            )}
-                          </button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            aria-label={M.deleteBoxAria(i + 1)}
-                            disabled={Boolean(locked)}
-                            onClick={() => removeBox(b.id)}
-                          >
-                            {M.delete}
-                          </Button>
-                        </li>
-                      ))
-                    ) : (
-                      <li className="muted small dashed">{E.empty}</li>
-                    )}
-                  </ul>
-                </div>
-                <div>
-                  <span className="small muted">{M.reviewedCount(doneN, total)}</span>
-                  <div className="meter field-control">
-                    <i style={{ width: `${(doneN / Math.max(1, total)) * 100}%` }} />
-                  </div>
-                </div>
-                <SaveLine
-                  status={status}
-                  onRetry={() => {
-                    if (status.kind !== 'error') return;
-                    if (reloadFailed)
-                      void query.refetch().then((r) => {
-                        if (r.isSuccess) edits.clearError();
-                      });
-                    else void edits.flush(status.photoId);
-                  }}
-                />
-                <p className="small muted">{E.help}</p>
-                <RotatedControls
-                  projectId={projectId}
-                  shape={shape}
-                  box={selectedBox}
-                  size={pixelSize}
-                  directionEnabled={directionEnabled}
-                  annotations={annotations}
-                  disabled={Boolean(locked)}
-                  onChange={(next) => setBoxes(boxes.map((b) => (b.id === next.id ? next : b)))}
-                  summary={E.rotatedTools}
-                />
-                <KeyHelp
-                  rows={boxKeyRows({
-                    rotated: shape === 'rotated' || boxes.some((b) => b.rotated),
-                    direction: directionEnabled,
-                    proposals: Boolean(review.batch),
-                  })}
-                />
-              </>
+                  {saveLine}
+                  {!outdated && <p className="small muted">{E.help}</p>}
+                  <RotatedControls
+                    projectId={projectId}
+                    shape={shape}
+                    box={selectedBox}
+                    size={pixelSize}
+                    directionEnabled={directionEnabled}
+                    annotations={annotations}
+                    disabled={Boolean(locked)}
+                    onChange={(next) => setBoxes(boxes.map((b) => (b.id === next.id ? next : b)))}
+                    summary={E.rotatedTools}
+                  />
+                  <KeyHelp screen="boxEditor" viewer="editor" rows={keyRows} />
+                </>
+              )}
+              {photoId && <ExpertFlag key={photoId} projectId={projectId} photoId={photoId} />}
+            </Card>
+            {/* 라벨 초안은 옆 칸에 둔다. 사진 칸은 남은 화면 높이를 채우므로 그 아래에 두면 사진이 줄어든다. */}
+            {!assisting && !missingReview && !review.batch && (
+              <DraftBar state={drafts} host={draftHost} />
             )}
-            {photoId && <ExpertFlag key={photoId} projectId={projectId} photoId={photoId} />}
-          </Card>
-          <div className="warns" hidden={assisting}>
-            {warnings.map((w) => (
-              <WarningBox key={w.id} tone={w.tone} title={w.title} body={w.body} />
-            ))}
+            <div className="warns" hidden={assisting}>
+              {warnings.map((w) => (
+                <WarningBox key={w.id} tone={w.tone} title={w.title} body={w.body} />
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </div>
+      {panels.side === 'closed' && !assisting && (
+        <KeyHelp hidden screen="boxEditor" viewer="editor" rows={keyRows} />
+      )}
       <div className="footbar">
-        <span className="why">{readiness.reason ?? M.ready(doneN)}</span>
-        <Button
-          variant="primary"
-          disabled={Boolean(
-            locked ||
-            !readiness.ready ||
-            (projectQuery.data?.access && !projectQuery.data.access.actions.includes('operate')),
-          )}
-          title={
-            projectQuery.data?.access && !projectQuery.data.access.actions.includes('operate')
-              ? '이 작업에 필요한 권한이 없습니다.'
-              : undefined
-          }
+        <span className="why">
+          {status.kind === 'error' && edits.pending && !reloadFailed && !conflict
+            ? edits.onlyEmpty
+              ? S.retryEmptyBeforeTrain
+              : S.retryBeforeTrain
+            : readiness.ready && training.readyNote
+              ? training.readyNote
+              : (readiness.reason ?? M.ready(doneN))}
+        </span>
+        <NextTrainingButton
+          variant={training.operate ? 'primary' : 'default'}
+          disabled={Boolean(busy || uploading || !readiness.ready || !training.operate)}
+          title={!training.operate ? '이 작업에 필요한 권한이 없습니다.' : undefined}
           onClick={() =>
             void edits.flushAll().then((ok) => ok && navigate(`/p/${projectId}/train`))
           }
         >
-          {board.next}
-        </Button>
+          {training.label}
+        </NextTrainingButton>
       </div>
     </>
   );
@@ -775,13 +1044,29 @@ export function DetectionEditor({ projectId, dataset, onPick, uploading = false 
  * 저장 상태 한 줄. 높이가 고정되어 있어 상태가 바뀌어도 편집기가 움직이지 않는다(검토 4장 8번).
  * 실패하면 이유와 `다시 저장`(다시 읽기 실패면 `다시 불러오기`)을 보인다.
  */
-export function SaveLine({ status, onRetry }: { status: SaveStatus; onRetry: () => void }) {
+function SaveLine({
+  status,
+  currentId,
+  pending,
+  onRetry,
+}: {
+  status: SaveStatus;
+  currentId: string;
+  pending: boolean;
+  onRetry: () => void;
+}) {
   if (status.kind === 'error')
     return (
       <div className="save-line error" role="alert">
         <span>{S.failed(status.file, status.message)}</span>
-        <Button size="sm" onClick={onRetry}>
-          {status.code === 'annotation_reload_failed' ? M.retryLoad : S.retry}
+        <Button size="sm" disabled={pending} onClick={onRetry}>
+          {status.code === 'annotation_reload_failed'
+            ? M.retryLoad
+            : status.code === 'revision_conflict'
+              ? currentId === status.photoId
+                ? S.dismissConflict
+                : S.openConflict
+              : S.retry}
         </Button>
       </div>
     );

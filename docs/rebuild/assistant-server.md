@@ -25,13 +25,29 @@
 MODU_ASSISTANT_LIVE_SMOKE=1 "$VISION_AI_PYTHON" -m pytest backend/tests/test_team_assistant.py::test_live_provider -q
 ```
 
+### 사내 설치 모델 (OpenAI 호환 주소)
+
+`PUT /settings`의 `provider`가 `local`이면 도우미는 `local_url`(OpenAI 호환 API의 기준 주소)과 `local_model`로 Chat Completions(`POST {local_url}/chat/completions`)만 호출합니다. 선택적 `local_key`는 Bearer 키로 보내며, 회사 API 키처럼 서버 비공개 SQLite에만 저장하고 응답에는 `local_key_set`만 줍니다. `DELETE /settings/key?provider=local`로 지웁니다. 선택적 `local_ca`(PEM)는 https 연결의 검증에 시스템 인증 기관과 함께 씁니다. 검증은 끌 수 없습니다.
+
+- 주소 제한: 저장할 때와 요청마다 이름을 조회해 모든 IP 주소가 허용 네트워크 안에 있어야 합니다. 요청은 확인한 IP로 보내고 Host 헤더와 TLS 서버 이름은 원래 이름을 씁니다. 리디렉션은 따르지 않고, 프록시 환경 변수는 읽지 않습니다. 허용 네트워크는 기본으로 사설 주소와 루프백이며 `MODU_ASSISTANT_LOCAL_NETWORKS`(쉼표로 구분한 CIDR)가 있으면 그 목록만 씁니다.
+- 공급자 분리: `local`인 동안 실행은 회사 API 키(`MODU_ASSISTANT_OPENAI_API_KEY` 포함)와 개인 구독을 쓰지 않으며, 개인 구독 연결(`POST /subscription/login`)은 409입니다. `GET /status`는 `provider:"local"`, `model`, `toolCalling`을 줍니다.
+- 도구 호출: `POST /settings/test`는 도구 없는 요청, 도구 하나를 준 요청, `GET {local_url}/models`를 차례로 보내 `{provider,model,answer,tokens,toolCalling,models}`를 돌려주고, 도구 호출 결과를 설정의 `local_tools`에 기록합니다(주소·모델·인증서·키를 바꾸면 지웁니다). `local_tools`가 거짓이면 실행은 도구 없이 설명만 하며 마지막 `final` 사건에 `toolless:true`가 붙습니다. 시험 전(null)에 서버가 도구 목록을 거절하면(도구를 언급한 400·404·422·500, 501) 그 실행만 같은 방식으로 이어 갑니다. 모델이 도구 호출을 문장으로 흉내 내면 실행을 멈춥니다.
+- 실패 코드: 연결 시험의 502와 설정 저장의 422는 `{code,message}`이고, 실행의 `error` 사건은 `reason`에 같은 코드를 담습니다. `assistant_local_address`(허용 네트워크 밖), `assistant_local_url`, `assistant_local_unresolved`, `assistant_local_networks`, `assistant_local_ca`, `assistant_local_unreachable`, `assistant_local_tls`, `assistant_local_timeout`, `assistant_local_auth`, `assistant_local_not_found`, `assistant_local_model`, `assistant_local_redirect`, `assistant_local_status`, `assistant_local_format`, `assistant_local_tool_format`.
+- 응답의 `<think>…</think>` 부분은 답변에서 뺍니다. 사용량을 주지 않는 서버는 요청·응답 크기로 토큰 수를 보수적으로 셉니다.
+
+시험은 개발 기계의 루프백에 띄우는 OpenAI 호환 시험 서버(`backend/tests/openai_compatible_stub.py`)를 씁니다. 외부 주소나 실제 키는 쓰지 않습니다.
+
+```sh
+"$VISION_AI_PYTHON" -m pytest backend/tests/test_assistant_local_provider.py -q
+```
+
 ### 화면에서 바로 사용할 상태·사용량·첨부
 
 아래 경로는 모두 `/api/v2/assistant` 아래에 있습니다.
 
 | 호출 또는 사건 | 화면 동작 |
 |---|---|
-| `GET /status` | 로그인한 구성원에게 `configured,provider,model`을 반환합니다. 개인 연결이 활성화되어 있으면 `subscription`, 회사 키가 있으면 `openai`, 둘 다 없으면 null입니다. 요청 실행 전에 연결 상태를 표시할 수 있습니다. |
+| `GET /status` | 로그인한 구성원에게 `configured,provider,model`을 반환합니다. 사내 설치 모델이면 `local`(그리고 `toolCalling`), 개인 연결이 활성화되어 있으면 `subscription`, 회사 키가 있으면 `openai`, 모두 없으면 null입니다. 요청 실행 전에 연결 상태를 표시할 수 있습니다. |
 | `POST /settings/test` | 관리자의 회사 API 키·모델로 도구 없는 요청을 한 번 보냅니다. 출력 한도는 16토큰입니다. `{provider,model,answer,tokens}`의 answer는 공급자가 실제로 보낸 문장입니다. 사용 가능한 키가 없으면 503, 공급자 호출이 실패하면 502입니다. 시험용 실행 기록을 만들 필요가 없습니다. |
 | `GET /usage` | `byUser,byProject,items`에 사용자별·프로젝트별·두 항목의 조합별 실행 수와 공급자가 보고한 누적 토큰을 반환합니다. 관리자는 전체, 구성원은 자신의 실행만 봅니다. 프로젝트를 지정하지 않은 실행의 project는 null입니다. 과거 실행 페이지를 반복 조회하지 않아도 됩니다. 비용 추정이나 연결 시험 토큰은 이 실행 집계에 포함되지 않습니다. |
 | `files` 사건 | 실행이 `state:"files"`에서 대기합니다. 사건의 `requestId,purpose`와 현재 프로젝트를 사용해 파일을 기존 uploads 경로에 올립니다. `POST /runs/{id}/files`에 `{requestId,handles}`를 보내면 실행이 이어집니다. 만료·다른 목적·다른 계정·다른 로그인 세션·다른 프로젝트·이미 사용한 핸들은 거절합니다. 여러 핸들 중 하나가 잘못되어도 나머지를 소비하지 않습니다. |

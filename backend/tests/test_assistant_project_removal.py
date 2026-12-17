@@ -1,0 +1,141 @@
+"""Approving removal must cover the separate decision ledger, including late corrections."""
+
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.api.v2 import decision_records
+from backend.tests.test_assistant_decision_preview import inspection_project, pending
+from backend.tests.test_assistant_product_journeys import API, BASE, session, wait
+from backend.tests.test_team_server import ORIGIN, login
+
+pytest_plugins = ["backend.tests.test_team_server"]
+
+
+def removal(client, rid, event, approve=True):
+    response = client.post(f"{BASE}/runs/{rid}/approval", json=dict(requestId=event["requestId"], approve=approve))
+    response.raise_for_status()
+    return response.json()
+
+
+def project_path(app, pid):
+    return next(Path(app.state.core.state.project_dir).glob(f"*-{pid}"))
+
+
+def test_two_sessions_can_confirm_only_one_removal(session):
+    app, client = session
+    pid = client.post(API, json={"name": "중복 승인 확인"}).json()["id"]
+    rid, provider, event = pending(session, "delete_project", dict(project_id=pid))
+    url = f"{BASE}/runs/{rid}/approval"
+    body = dict(requestId=event["requestId"], approve=True)
+    peers = [TestClient(app, base_url=ORIGIN) for _ in range(2)]
+    for peer in peers:
+        peer.headers.update(login(peer, "admin"))
+    try:
+        with ThreadPoolExecutor(2) as pool:
+            replies = list(pool.map(lambda peer: peer.post(url, json=body), peers))
+        assert [r.json() for r in replies if r.is_success] == [
+            dict(accepted=True, removal=dict(project=pid, complete=True))]
+        assert sum(r.status_code in {404, 409} for r in replies) == 1
+        result = wait(client, rid, "done")
+        assert [e["approved"] for e in result["events"] if e["type"] == "decision"] == [True]
+        assert client.get(f"{API}/{pid}").status_code == 404
+        assert provider.calls == ["delete_project"]
+    finally:
+        for peer in peers:
+            peer.close()
+
+
+def test_project_removal_shows_archived_runs_and_delivery_counts_before_approval(session, inspection_project):
+    app, client = session
+    project, path, _ = inspection_project
+    pid = project["project_id"]
+    client.post(path + "/archive").raise_for_status()
+    with decision_records.connection(project_path(app, pid) / "v2") as db:
+        db.execute("insert into mes.mail_outbox(body) values(?)", ('{"type":"backup_failed"}',))
+        db.execute("insert into mes.failed_alerts values(?,?,?,?,?)",
+                   (8, "backup_failed", "{}", "2026-01-01T00:00:00Z", 10))
+    rid, _, event = pending(session, "delete_project", {"project_id": pid})
+    assert event["target"] == dict(project_id=pid, projectName="판정 점검",
+                                   removal=dict(inspections=1, decisions=1, pending=1, failed=1))
+    assert removal(client, rid, event, False) == {"accepted": True}
+    assert wait(client, rid, "failed")["events"][-1]["status"] == 403
+    assert client.get(path).is_success
+
+
+@pytest.mark.parametrize("change", ["photo", "region", "amendment", "mail", "rename"])
+@pytest.mark.parametrize("timing", ["waiting", "dispatch"])
+def test_no_project_removal_after_a_concurrent_change(session, inspection_project, monkeypatch, change, timing):
+    app, client = session
+    target, path, revision = inspection_project
+    pid = target["project_id"]
+    rid, provider, event = pending(session, "delete_project", dict(project_id=pid))
+    runtime = app.state.assistant
+    invoke = runtime.invoke
+
+    def concurrent():
+        if change == "photo":
+            client.post(path + "/photos/1/decision",
+                        json=dict(decision="NG", revision=0, policyRevision=revision)).raise_for_status()
+        elif change == "region":
+            region = client.get(path + "/photos").json()["items"][0]["regionDecisions"][0]
+            client.put(path + "/photos/1/regions/0/decision",
+                       json=dict(evidenceHash=region["evidenceHash"], decision="confirm")).raise_for_status()
+        elif change == "rename":
+            client.patch(f"{API}/{pid}", json={"name": "다른 프로젝트 이름"}).raise_for_status()
+        else:
+            with decision_records.connection(project_path(app, pid) / "v2") as db:
+                if change == "amendment":
+                    # Correct an existing record in place. Neither its id nor the number of records changed.
+                    assert db.execute("update mes.decisions set body=json_set(body,'$.fieldOpenedAt',?)",
+                                      ("2026-02-02T12:00:00Z",)).rowcount == 1
+                else:
+                    db.execute("insert into mes.mail_outbox(body) values(?)", ('{"type":"backup_failed"}',))
+
+    if timing == "dispatch":
+        async def competing(run, name, params):
+            if name == "delete_project":
+                await asyncio.to_thread(concurrent)
+            return await invoke(run, name, params)
+
+        monkeypatch.setattr(runtime, "invoke", competing)
+    else:
+        concurrent()
+    assert removal(client, rid, event) == {"accepted": True}
+    end = wait(client, rid, "failed", "done")["events"][-1]
+    assert end["type"] == "error" and end["status"] == 412, end
+    assert end["reason"] == "assistant_removal_changed" and end["tool"] == "delete_project"
+    assert provider.calls == ["delete_project"]
+    assert client.get(f"{API}/{pid}").is_success
+    assert len(client.get(f"{API}/{pid}/decisions").json()["items"]) == 1
+    item = client.get(path + "/photos").json()["items"][0]
+    if change == "photo":
+        assert item["decision"] == "NG"
+    if change == "region":
+        assert item["regionDecisions"][0]["decision"] == "confirm"
+
+
+@pytest.mark.parametrize("leftover", [False, True])
+def test_only_confirmed_removal_returns_a_minimal_receipt(session, inspection_project, monkeypatch, leftover):
+    import shutil
+
+    app, client = session
+    pid = inspection_project[0]["project_id"]
+    rid, provider, event = pending(session, "delete_project", dict(project_id=pid))
+    real = shutil.rmtree
+    if leftover:
+        def keep_removed(path, *args, **kwargs):
+            if not Path(path).name.startswith(f".deleted-{pid}-"):
+                return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(shutil, "rmtree", keep_removed)
+    assert removal(client, rid, event) == dict(accepted=True, removal=dict(project=pid, complete=not leftover))
+    assert client.get(f"{API}/{pid}").status_code == 404
+    view = wait(client, rid, "done")
+    assert provider.calls == ["delete_project"]
+    assert ("파일이 남았습니다" if leftover else "프로젝트를 삭제했습니다") in view["events"][-1]["text"]
+    assert client.post(f"{BASE}/runs/{rid}/approval",
+                       json=dict(requestId=event["requestId"], approve=True)).status_code >= 400

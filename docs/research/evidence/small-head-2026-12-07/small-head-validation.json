@@ -1,0 +1,956 @@
+{
+  "validation_view": "H1",
+  "validation_winner": "H3",
+  "H1-41-100": {
+    "threshold": 0.18083631992340088,
+    "sha256": "e626c49310362c2a02499baa29b705b48f7e4bff434c8dda70b327c8f09b7aac",
+    "tiles": false,
+    "area": [
+      [
+        24,
+        409
+      ],
+      [
+        280,
+        515
+      ],
+      [
+        101,
+        251
+      ],
+      [
+        45,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 1,
+      "false_boxes": 15308,
+      "location_hit": 186,
+      "objects": 1273,
+      "matched": 450,
+      "empty": 39
+    }
+  },
+  "H1-41-300": {
+    "threshold": 0.1615079790353775,
+    "sha256": "cc27f1800f0b30c910c5efe071b93024c5a19115816746c8c0fac4a15b5e36c1",
+    "tiles": false,
+    "area": [
+      [
+        66,
+        409
+      ],
+      [
+        350,
+        515
+      ],
+      [
+        144,
+        251
+      ],
+      [
+        58,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 1,
+      "false_boxes": 21195,
+      "location_hit": 208,
+      "objects": 1273,
+      "matched": 618,
+      "empty": 39
+    }
+  },
+  "H1-41-1000": {
+    "threshold": 0.2581847012042999,
+    "sha256": "6d3af9320c094e4ebdbfdf5f5bd06fbbf05111a57737bcbea3cacdef7aad0178",
+    "tiles": false,
+    "area": [
+      [
+        63,
+        409
+      ],
+      [
+        379,
+        515
+      ],
+      [
+        133,
+        251
+      ],
+      [
+        58,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 21,
+      "false_boxes": 8816,
+      "location_hit": 205,
+      "objects": 1273,
+      "matched": 633,
+      "empty": 39
+    }
+  },
+  "H2-41-100": {
+    "threshold": 0.17652879655361176,
+    "sha256": "13eb63badbc3e27a87e37cc9d253d4144db752e61e9e6f45a7828ac04f84a96f",
+    "tiles": true,
+    "area": [
+      [
+        20,
+        409
+      ],
+      [
+        263,
+        515
+      ],
+      [
+        42,
+        251
+      ],
+      [
+        0,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 2,
+      "false_boxes": 24528,
+      "location_hit": 167,
+      "objects": 1273,
+      "matched": 325,
+      "empty": 39
+    }
+  },
+  "H2-41-300": {
+    "threshold": 0.37124112248420715,
+    "sha256": "605fe80ebe8c760447b3c48c48d710f0ec98cacf5ba9f892a575318b23746adf",
+    "tiles": true,
+    "area": [
+      [
+        56,
+        409
+      ],
+      [
+        290,
+        515
+      ],
+      [
+        58,
+        251
+      ],
+      [
+        15,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 12,
+      "false_boxes": 3084,
+      "location_hit": 195,
+      "objects": 1273,
+      "matched": 419,
+      "empty": 39
+    }
+  },
+  "H2-41-1000": {
+    "threshold": 0.3190474808216095,
+    "sha256": "8c15fa56c5769f25cee8873b9d548e923bfda73fed2c64587ea338978b1d8715",
+    "tiles": true,
+    "area": [
+      [
+        35,
+        409
+      ],
+      [
+        293,
+        515
+      ],
+      [
+        107,
+        251
+      ],
+      [
+        29,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 14,
+      "false_boxes": 6622,
+      "location_hit": 184,
+      "objects": 1273,
+      "matched": 464,
+      "empty": 39
+    }
+  },
+  "H3-41-100": {
+    "threshold": 0.1202043890953064,
+    "sha256": "f3e9aecc7d207d49ce33120a26f7617c5f1641e379febacced804c4660ab0e7d",
+    "tiles": false,
+    "area": [
+      [
+        27,
+        409
+      ],
+      [
+        292,
+        515
+      ],
+      [
+        92,
+        251
+      ],
+      [
+        43,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 1,
+      "false_boxes": 23974,
+      "location_hit": 190,
+      "objects": 1273,
+      "matched": 454,
+      "empty": 39
+    }
+  },
+  "H3-41-300": {
+    "threshold": 0.22052644193172455,
+    "sha256": "e4def0e89f78ee8c439102af45d3d23ed1f6e8a1491a4c1a4c8d4b4e06c37261",
+    "tiles": false,
+    "area": [
+      [
+        60,
+        409
+      ],
+      [
+        357,
+        515
+      ],
+      [
+        129,
+        251
+      ],
+      [
+        65,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 12,
+      "false_boxes": 18643,
+      "location_hit": 206,
+      "objects": 1273,
+      "matched": 611,
+      "empty": 39
+    }
+  },
+  "H3-41-1000": {
+    "threshold": 0.2607146203517914,
+    "sha256": "691d18ad528d100e5d877b97bfb575d7e83d9f0175e6983a0caca20134f72567",
+    "tiles": false,
+    "area": [
+      [
+        67,
+        409
+      ],
+      [
+        369,
+        515
+      ],
+      [
+        127,
+        251
+      ],
+      [
+        63,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 11,
+      "false_boxes": 9250,
+      "location_hit": 202,
+      "objects": 1273,
+      "matched": 626,
+      "empty": 39
+    }
+  },
+  "H3-42-100": {
+    "threshold": 0.15237471461296082,
+    "sha256": "91ce1c5496373edee96647d77acbe8554d4fb959be1aca351182d5995f4c20de",
+    "tiles": false,
+    "area": [
+      [
+        16,
+        409
+      ],
+      [
+        309,
+        515
+      ],
+      [
+        110,
+        251
+      ],
+      [
+        51,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 7,
+      "false_boxes": 21564,
+      "location_hit": 185,
+      "objects": 1273,
+      "matched": 486,
+      "empty": 39
+    }
+  },
+  "H3-42-300": {
+    "threshold": 0.23418182134628296,
+    "sha256": "8bbc94cf55bd38e9e6994b4be96ab1ccdf72a4df48b43eca7291f8f7ddfbe5e3",
+    "tiles": false,
+    "area": [
+      [
+        64,
+        409
+      ],
+      [
+        353,
+        515
+      ],
+      [
+        127,
+        251
+      ],
+      [
+        53,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 6,
+      "false_boxes": 12152,
+      "location_hit": 201,
+      "objects": 1273,
+      "matched": 597,
+      "empty": 39
+    }
+  },
+  "H3-42-1000": {
+    "threshold": 0.28562313318252563,
+    "sha256": "7fc65769ff0dfe0f3440e99e1bd8d7ce57a1c384af462b8988ceac7e804295c9",
+    "tiles": false,
+    "area": [
+      [
+        48,
+        409
+      ],
+      [
+        363,
+        515
+      ],
+      [
+        128,
+        251
+      ],
+      [
+        56,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 14,
+      "false_boxes": 6037,
+      "location_hit": 197,
+      "objects": 1273,
+      "matched": 595,
+      "empty": 39
+    }
+  },
+  "H3-43-100": {
+    "threshold": 0.21748694777488708,
+    "sha256": "038b9d94df0fbb1d0361d13773262ff18c3d020c21e67480894828d2af03233d",
+    "tiles": false,
+    "area": [
+      [
+        30,
+        409
+      ],
+      [
+        338,
+        515
+      ],
+      [
+        116,
+        251
+      ],
+      [
+        52,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 9,
+      "false_boxes": 18058,
+      "location_hit": 198,
+      "objects": 1273,
+      "matched": 536,
+      "empty": 39
+    }
+  },
+  "H3-43-300": {
+    "threshold": 0.2205161303281784,
+    "sha256": "ee160905e1dfb7836b73e70a49c1e0e4faaf5cd4156fbf2e8d3d80901c1ae7de",
+    "tiles": false,
+    "area": [
+      [
+        27,
+        409
+      ],
+      [
+        296,
+        515
+      ],
+      [
+        107,
+        251
+      ],
+      [
+        55,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 10,
+      "false_boxes": 11967,
+      "location_hit": 176,
+      "objects": 1273,
+      "matched": 485,
+      "empty": 39
+    }
+  },
+  "H3-43-1000": {
+    "threshold": 0.28104323148727417,
+    "sha256": "7f8871f40c9735a4b9d8d2a6730f39291f5f11259018f5e9afad04196dc770db",
+    "tiles": false,
+    "area": [
+      [
+        49,
+        409
+      ],
+      [
+        367,
+        515
+      ],
+      [
+        131,
+        251
+      ],
+      [
+        61,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 15,
+      "false_boxes": 7311,
+      "location_hit": 200,
+      "objects": 1273,
+      "matched": 608,
+      "empty": 39
+    }
+  },
+  "H4-41-100": {
+    "threshold": 0.19857442378997803,
+    "sha256": "a940b1ffa74388fe98b2849e89651ae3596ed28a3a3c166aa7c1e119e202f39a",
+    "tiles": false,
+    "area": [
+      [
+        25,
+        409
+      ],
+      [
+        317,
+        515
+      ],
+      [
+        82,
+        251
+      ],
+      [
+        47,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 8,
+      "false_boxes": 18472,
+      "location_hit": 188,
+      "objects": 1273,
+      "matched": 471,
+      "empty": 39
+    }
+  },
+  "H4-41-300": {
+    "threshold": 0.19093376398086548,
+    "sha256": "2f76ead32f7447c84f32f004b87a555c3766641d962e9c814dbabf94d3e4dca5",
+    "tiles": false,
+    "area": [
+      [
+        49,
+        409
+      ],
+      [
+        340,
+        515
+      ],
+      [
+        126,
+        251
+      ],
+      [
+        56,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 16,
+      "false_boxes": 17413,
+      "location_hit": 200,
+      "objects": 1273,
+      "matched": 571,
+      "empty": 39
+    }
+  },
+  "H4-41-1000": {
+    "threshold": 0.2920711040496826,
+    "sha256": "be8e111db6e0c1e2d9d49305a6eda9966b16bd1a9db2d071df528f7919bef9e9",
+    "tiles": false,
+    "area": [
+      [
+        55,
+        409
+      ],
+      [
+        362,
+        515
+      ],
+      [
+        132,
+        251
+      ],
+      [
+        61,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 17,
+      "false_boxes": 7011,
+      "location_hit": 200,
+      "objects": 1273,
+      "matched": 610,
+      "empty": 39
+    }
+  },
+  "P-41-100": {
+    "threshold": 0.01909671351313591,
+    "sha256": "c3cecce6f9521443f58c2c5608d5d51f075977e2f68956215d583a7150aaf264",
+    "tiles": false,
+    "area": [
+      [
+        33,
+        409
+      ],
+      [
+        272,
+        515
+      ],
+      [
+        81,
+        251
+      ],
+      [
+        45,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 2,
+      "false_boxes": 8206,
+      "location_hit": 178,
+      "objects": 1273,
+      "matched": 431,
+      "empty": 39
+    }
+  },
+  "P-41-300": {
+    "threshold": 0,
+    "sha256": "46322b23e0a66ae2be549da27ed0d40267e495eb58a740b7f8f1ed84098baedf",
+    "tiles": false,
+    "area": [
+      [
+        45,
+        409
+      ],
+      [
+        294,
+        515
+      ],
+      [
+        120,
+        251
+      ],
+      [
+        47,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 240,
+      "passed_empty": 7,
+      "false_boxes": 11178,
+      "location_hit": 185,
+      "objects": 1273,
+      "matched": 506,
+      "empty": 39
+    }
+  },
+  "P-41-1000": {
+    "threshold": 0.04889864847064018,
+    "sha256": "d3dab0d860f05b1498ab7a6851206a8f7ba8864411e615373b77c351e0c3fb0f",
+    "tiles": false,
+    "area": [
+      [
+        52,
+        409
+      ],
+      [
+        278,
+        515
+      ],
+      [
+        114,
+        251
+      ],
+      [
+        48,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 7,
+      "false_boxes": 4388,
+      "location_hit": 180,
+      "objects": 1273,
+      "matched": 492,
+      "empty": 39
+    }
+  },
+  "P-42-100": {
+    "threshold": 0.019700581207871437,
+    "sha256": "fcf5bc4622e5b693446e565434cbe80accac35438a8e66443efec87ec0578ad4",
+    "tiles": false,
+    "area": [
+      [
+        72,
+        409
+      ],
+      [
+        300,
+        515
+      ],
+      [
+        62,
+        251
+      ],
+      [
+        32,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 4,
+      "false_boxes": 8088,
+      "location_hit": 194,
+      "objects": 1273,
+      "matched": 466,
+      "empty": 39
+    }
+  },
+  "P-42-300": {
+    "threshold": 0.01246347650885582,
+    "sha256": "04ad6244297576ce62df34e628817334e3386a1e57abbde15ccbe81d6b0e759f",
+    "tiles": false,
+    "area": [
+      [
+        75,
+        409
+      ],
+      [
+        322,
+        515
+      ],
+      [
+        131,
+        251
+      ],
+      [
+        53,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 4,
+      "false_boxes": 10612,
+      "location_hit": 203,
+      "objects": 1273,
+      "matched": 581,
+      "empty": 39
+    }
+  },
+  "P-42-1000": {
+    "threshold": 0.047421254217624664,
+    "sha256": "fd2b0c9183a996244f4ada905f6965c0c5b9f3da917b613fca029c5fd780bb0e",
+    "tiles": false,
+    "area": [
+      [
+        56,
+        409
+      ],
+      [
+        295,
+        515
+      ],
+      [
+        115,
+        251
+      ],
+      [
+        45,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 16,
+      "false_boxes": 4008,
+      "location_hit": 193,
+      "objects": 1273,
+      "matched": 511,
+      "empty": 39
+    }
+  },
+  "P-43-100": {
+    "threshold": 0.01639922522008419,
+    "sha256": "11d2caa44ce17123c27be92ae924a3b0622e99ba2a3b8caebae9272e8dbfa4a5",
+    "tiles": false,
+    "area": [
+      [
+        40,
+        409
+      ],
+      [
+        260,
+        515
+      ],
+      [
+        77,
+        251
+      ],
+      [
+        32,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 2,
+      "false_boxes": 7605,
+      "location_hit": 182,
+      "objects": 1273,
+      "matched": 409,
+      "empty": 39
+    }
+  },
+  "P-43-300": {
+    "threshold": 0.01469317264854908,
+    "sha256": "0fd827cf007b50752a69045e17ba6ce20bc2b6a5c970ebdd8327f76d76662ffe",
+    "tiles": false,
+    "area": [
+      [
+        66,
+        409
+      ],
+      [
+        279,
+        515
+      ],
+      [
+        119,
+        251
+      ],
+      [
+        51,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 3,
+      "false_boxes": 7819,
+      "location_hit": 193,
+      "objects": 1273,
+      "matched": 515,
+      "empty": 39
+    }
+  },
+  "P-43-1000": {
+    "threshold": 0.024030856788158417,
+    "sha256": "be4ef293a0d7df82603b1b8c1d00ea20161aeb82f5028cb94c9bf4ba81ae9654",
+    "tiles": false,
+    "area": [
+      [
+        77,
+        409
+      ],
+      [
+        309,
+        515
+      ],
+      [
+        134,
+        251
+      ],
+      [
+        36,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 244,
+      "passed_empty": 4,
+      "false_boxes": 7395,
+      "location_hit": 197,
+      "objects": 1273,
+      "matched": 556,
+      "empty": 39
+    }
+  },
+  "P-time-41-100": {
+    "threshold": 0,
+    "sha256": "b63e5d8c03d4b0d6bb2a481f17c535ad17b11fba3f1fd437b7e35f97ed15be79",
+    "tiles": false,
+    "area": [
+      [
+        46,
+        409
+      ],
+      [
+        283,
+        515
+      ],
+      [
+        118,
+        251
+      ],
+      [
+        50,
+        98
+      ]
+    ],
+    "counts": {
+      "photos": 283,
+      "defect": 244,
+      "flagged_defect": 241,
+      "passed_empty": 4,
+      "false_boxes": 9469,
+      "location_hit": 181,
+      "objects": 1273,
+      "matched": 497,
+      "empty": 39
+    }
+  }
+}

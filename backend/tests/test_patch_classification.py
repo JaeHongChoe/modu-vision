@@ -11,6 +11,24 @@ from backend.tests.test_api_v2 import create, imported, wait, folder_drop
 from backend.tests.test_getitune_journey import live_daemon
 
 
+def test_saved_candidate_never_attaches_to_an_ambiguous_or_relabelled_file(monkeypatch):
+    from backend.api.v2 import patch_family
+
+    photos = {
+        "one": dict(file="x.png", label="a/b", width=300, height=200),
+        "two": dict(file="x.png", label="a", width=200, height=500),
+    }
+    monkeypatch.setattr(patch_family.model_manifests, "read", lambda *_: {"state": {"photos": photos}})
+    rows = [dict(truth="a/b", name="x.png"), dict(truth="a/b", name="x.png", photoId="two")]
+    saved = dict(photos=rows)
+    result = patch_family.evaluation_photos({"task": "classification"}, "digest", saved)["photos"]
+    assert result[0] == dict(rows[0], photoId="one", width=300, height=200)
+    assert result[1]["photoId"] is None
+    assert "photoId" not in rows[0] and rows[1]["photoId"] == "two"
+    photos["copy"] = photos["one"]
+    assert patch_family.evaluation_photos({"task": "classification"}, "digest", saved)["photos"][0]["photoId"] is None
+
+
 def test_margin_and_union():
     mask = np.zeros((20, 30), bool)
     mask[2:6, 8:12] = True
@@ -67,6 +85,10 @@ def test_patch_journey(tmp_path):
         result = api.get(model + "/results").json()
         assert all("candidates" in row and api.get(row["heatmapUrl"]).status_code == 200 for row in result["photos"])
         assert result["suspendOK"] and result["split"] == "test"
+        assert result["photos"] and all(
+            r["photoId"] and (r["width"], r["height"]) == (64, 64) for r in result["photos"]
+        )
+        assert api.get(model + "/results").json()["photos"] == result["photos"]
         photo = folder_drop(per_label=2)[0][0][1]
         pred = api.post(model + "/predict", files={"file": photo}).json()
         assert pred["scoreMap"] and pred["verdict"] in ("NG", "REVIEW")
@@ -132,7 +154,25 @@ def test_region_journey(tmp_path, task):
         job = wait(api, pid, result.json()["id"])
         assert job["state"] == "done", job
         model = base + "/models/" + job["modelId"]
-        assert api.get(model + "/results").json()["photos"]
+        saved = api.get(model + "/results").json()
+        assert saved["photos"]
+        for row in saved["photos"]:
+            assert (row["width"], row["height"]) == (96, 96)
+            path = model + "/evidence/photos/" + row["photoId"]
+            original = Image.open(io.BytesIO(api.get(path + "/original").content))
+            assert original.size == (96, 96)
+            assert original.getpixel((0, 0)) == (20 + int(row["name"].split(".")[0]), 25, 25)
+            assert api.get(row["heatmapUrl"]).status_code == 200
+        listed = next(row for row in api.get(base + "/models").json()["items"] if row["id"] == job["modelId"])
+        for record in (listed, saved):
+            assert record["pretrainedWeights"]["used"] is True
+            assert record["pretrainedRequired"] is True
+        assert api.get(model + "/designation-preview").json()["pretrainedRequired"] is True
+        blocked = api.put(model + "/active", json={"reason": "실험 비교"})
+        assert blocked.status_code == 409 and blocked.json()["code"] == "pretrained_required"
+        assert not api.get(base + "/designations").json()["items"]
+        home = next(r for r in api.get("/api/v2/home").json()["items"] if r["projectId"] == pid)
+        assert home["nextAction"] == "retrain_model"
         pred = api.post(model + "/predict", files={"file": sample(1)[0][1]}).json()
         assert (
             pred["scoreMap"]
@@ -203,7 +243,7 @@ def test_search_and_inspection(tmp_path):
         )
         assert json.loads(out) == {
             k: v for k, v in expected.items() if k not in ("modelId", "name", "processingMs", "heatmapUrl")
-        }
+        } | {"trial": True, "trialNotice": "시험 검사 · 현장 판정 아님"}
 
 
 def test_dense_cell_stitching_and_invalid_outputs(tmp_path):
@@ -325,3 +365,108 @@ def test_restore_candidates_requires_manifest_original_bytes_and_score(tmp_path,
     assert patch_family.restore_candidates(*params, [row]) and row["candidates"] == [candidate]
     model_manifests.object_path(project, photo["sha256"]).write_bytes(b"corrupt frozen object")
     assert not patch_family.restore_candidates(*params, [dict(photoId="one", score=.7, verdict="NG")])
+
+
+@pytest.mark.skipif(not os.getenv("MODU_ANOMALY_PYTHON"), reason="isolated engine required")
+def test_patch_synthesis_uses_eligible_training_tile_after_empty_draw(tmp_path):
+    import subprocess
+    from pathlib import Path
+
+    subprocess.run(
+        [
+            os.environ["MODU_ANOMALY_PYTHON"],
+            "-c",
+            """
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+from PIL import Image
+import torch
+import synthetic_defects
+from dense_patch_fit import prepare
+
+root = Path(sys.argv[1])
+good, held = (root / name for name in ("train.png", "validation.png"))
+for path, level in [(good, 32), (held, 224)]:
+    Image.new("RGB", (32, 32), (level,) * 3).save(path)
+
+
+class Encoder:
+    grid, dim = 2, 1
+
+    def __call__(self, images):
+        return torch.ones((len(images), self.dim, self.grid, self.grid))
+
+
+policy = dict(mode="syntheticOnly", size=[8, 8], syntheticPerGood=0.000001,
+              roiFraction=[0.5, 0, 1, 1])
+recipe = dict(task="classification", normal_classes=["good"],
+              advanced=dict(patchSize=32, stride=16, synthesis=policy),
+              rows=[(held, "good", "val"), (held, "good", "test"), (good, "good", "train")])
+model = SimpleNamespace(encoder=Encoder())
+attempts = []
+
+
+def generate(image, options, rng, donors, roi):
+    assert image.max() < 60 and roi == (16, 0, 32, 32)
+    attempts.append(1)
+    mask = np.zeros((32, 32), np.uint8)
+    mask[4:12, 18:26] = 1
+    changed = image.copy()
+    changed[mask == 1] = 160
+    return changed, mask, False
+
+
+def run():
+    return prepare(recipe, model, "cpu", np.random.default_rng(42), root)
+
+
+def must_fail():
+    try:
+        run()
+    except ValueError as error:
+        assert "생성된 결함이 없습니다" in str(error)
+    else:
+        raise AssertionError("No eligible synthetic defect")
+
+
+synthetic_defects.training_sample = generate
+pools, _, counts = run()
+assert counts["goodPhotos"] == counts["syntheticDefects"] == len(attempts) == 1
+assert len(pools["train"]["pos"]) == 1
+assert len(pools["val"]["pos"]) == 0 and len(pools["val"]["neg"]) == 4
+
+# A zero-area crop or an empty training partition must never borrow from validation.
+policy["roiFraction"] = [0, 0, 0.01, 1]
+must_fail()
+policy["roiFraction"] = [0.5, 0, 1, 1]
+row = recipe["rows"].pop()
+must_fail()
+recipe["rows"].append(row)
+assert len(attempts) == 1
+
+# A real attempt that failed is distinct from not drawing any tile.
+policy["syntheticPerGood"] = 1
+synthetic_defects.training_sample = lambda *args: attempts.append(1)
+must_fail()
+assert len(attempts) == 2
+
+# A one-pixel change can be visible without creating a learnable cell.
+def grazing(*args):
+    image, mask, pasted = generate(*args)
+    mask.fill(0)
+    mask[4, 18] = 1
+    return image, mask, pasted
+
+
+synthetic_defects.training_sample = grazing
+must_fail()
+assert len(attempts) == 3
+""",
+            str(tmp_path),
+        ],
+        cwd=Path(__file__).resolve().parents[1] / "engine",
+        check=True,
+    )

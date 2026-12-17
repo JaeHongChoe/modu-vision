@@ -1,0 +1,14 @@
+import { describe, expect, it } from 'vitest';
+import { personLabel } from './TeamSession';
+
+describe('personLabel', () => {
+  it('단일 사용자 구성의 내부 이름을 화면 용어로 바꾼다', () => {
+    expect(personLabel('process-token', undefined)).toBe('현장 사용자');
+    expect(personLabel('process-token', { 'process-token': 'x' })).toBe('현장 사용자');
+  });
+  it('표시 이름이 있으면 아이디와 함께, 없으면 아이디만 보인다', () => {
+    expect(personLabel('kim', { kim: '김검사' })).toBe('김검사 (kim)');
+    expect(personLabel('lee', { kim: '김검사' })).toBe('lee');
+    expect(personLabel(null, undefined)).toBe('');
+  });
+});

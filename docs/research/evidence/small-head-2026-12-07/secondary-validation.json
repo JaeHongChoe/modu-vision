@@ -1,0 +1,35 @@
+{
+  "H3-41-194": {
+    "sha256": "47f9a8f39ead159b4f6c3eb50c57586cea6510b85fdafce375d2ffb3a3dfef5f",
+    "threshold": 0.23548148572444916,
+    "tiles": false,
+    "counts": {
+      "photos": 25,
+      "defect": 25,
+      "flagged_defect": 25,
+      "passed_empty": 0,
+      "false_boxes": 151,
+      "location_hit": 8,
+      "objects": 80,
+      "matched": 8
+    },
+    "area": [
+      [
+        8,
+        80
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ]
+    ]
+  }
+}

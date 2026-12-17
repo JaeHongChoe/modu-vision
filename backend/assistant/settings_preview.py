@@ -1,0 +1,137 @@
+"""Review the setting values an assistant request will actually apply."""
+
+import json
+import math
+from contextlib import contextmanager
+
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+SETTINGS = {
+    "field_settings": "/review/field-settings",
+    "review_settings": "/review/settings",
+    "drift_thresholds": "/drift?days=1",
+    "set_retention": "/retention",
+}
+UNAVAILABLE = "적용할 설정을 확인할 수 없습니다. 화면에서 항목과 값을 확인한 뒤 다시 요청하십시오."
+CHANGED = "확인한 프로젝트나 설정이 바뀌어 저장하지 않았습니다. 현재 값을 확인한 뒤 다시 요청하십시오."
+
+
+def _schema(name):
+    from backend.api.v2.drift import Thresholds
+    from backend.api.v2.lifecycle import RetentionSettings
+    from backend.api.v2.review_queue import FieldSettings, Settings
+
+    return {"field_settings": FieldSettings, "review_settings": Settings,
+            "drift_thresholds": Thresholds, "set_retention": RetentionSettings}[name]
+
+
+def _checked(schema, values, *, complete=False):
+    fields = schema.model_fields
+    if (not isinstance(values, dict) or not values or not fields.keys() >= values.keys()
+            or (complete and fields.keys() != values.keys())
+            or any(isinstance(value, float) and not math.isfinite(value) for value in values.values())):
+        raise HTTPException(422, UNAVAILABLE)
+    try:
+        checked = schema.model_validate(values, strict=True).model_dump(exclude_unset=True)
+    except (ValidationError, OverflowError):
+        raise HTTPException(422, UNAVAILABLE) from None
+    if any(isinstance(value, float) and not math.isfinite(value) for value in checked.values()):
+        raise HTTPException(422, UNAVAILABLE)
+    return checked
+
+
+def request_settings(name, body):
+    schema = _schema(name)
+    values = dict(body)
+    target = {}
+    if name == "field_settings":
+        expected = values.pop("expected", None)
+        if expected is not None:
+            target["expectedSettings"] = _checked(schema, expected, complete=True)
+    target["requestedSettings"] = _checked(schema, values)
+    if name == "drift_thresholds":
+        if "revision" not in values or len(values) < 2:
+            raise HTTPException(422, UNAVAILABLE)
+        # A partial edit keeps omitted limits. Never silently substitute schema defaults.
+        target["defaultedThresholds"] = []
+    return target
+
+
+async def _current(run, base, name):
+    response = await run["client"].get(base + SETTINGS[name])
+    if not response.is_success:
+        raise HTTPException(response.status_code, "현재 설정을 읽지 못했습니다.")
+    schema = _schema(name)
+    payload = response.json()
+    if name == "drift_thresholds" and isinstance(payload, dict):
+        payload = payload.get("thresholds")
+    if not isinstance(payload, dict):
+        raise HTTPException(422, UNAVAILABLE)
+    return _checked(schema, {key: payload[key] for key in schema.model_fields if key in payload}, complete=True)
+
+
+def _sample_scope(task, variant):
+    if task == "anomaly":
+        return "anomaly"
+    if task == "classification" and variant != "goodbad":
+        return "sorting"
+    if task in ("classification", "detection", "segmentation"):
+        return "inspection"
+    if task in ("text_reading", "image_enhancement"):
+        return "stored"
+    raise HTTPException(422, UNAVAILABLE)
+
+
+async def preview_settings(run, base, name, target, project):
+    previous = await _current(run, base, name)
+    if target.get("expectedSettings", previous) != previous:
+        raise HTTPException(412, CHANGED)
+    preview = {"previousSettings": previous, "nextSettings": {**previous, **target["requestedSettings"]}}
+    if name == "drift_thresholds":
+        requested = target["requestedSettings"]
+        if requested["revision"] != previous["revision"]:
+            raise HTTPException(412, CHANGED)
+        schema = _schema(name)
+        preview["nextSettings"] = schema(**previous).applying(schema(**requested)).model_dump()
+    # The operating sample floor uses the higher of the two percentages.
+    if name == "field_settings":
+        preview["sampleScope"] = _sample_scope(project.get("task"), run.get("project_settings", {}).get("variant"))
+        preview["otherSamplePercent"] = (await _current(run, base, "review_settings"))["secondCheckPercent"]
+    elif name == "review_settings":
+        preview["otherSamplePercent"] = (await _current(run, base, "field_settings"))["fieldAuditPercent"]
+    return preview
+
+
+def write_options(name, target):
+    previous = target["previousSettings"]
+    body = dict(target["requestedSettings"])
+    headers = {}
+    if name == "field_settings":
+        body["expected"] = previous
+    elif name == "set_retention":
+        headers["X-Modu-Retention-Previous"] = json.dumps(previous["keepRecentModels"])
+    return {"json": body, "headers": headers}
+
+
+@contextmanager
+def guard_update(name, project_id, revision):
+    """Carry the reviewed revision into the local ASGI transaction to protect linked settings."""
+    if name not in SETTINGS:
+        yield
+        return
+    from backend.api.v2 import routes, store
+    from backend.api.v2.errors import ApiV2Error
+
+    if not revision:
+        raise HTTPException(412, CHANGED)
+
+    def check(project, state):
+        if project.get("id") != project_id or routes._approval_revision(state) != revision:
+            raise ApiV2Error(412, "revision_changed", CHANGED)
+
+    token = store.check_before_update.set(check)
+    try:
+        yield
+    finally:
+        store.check_before_update.reset(token)

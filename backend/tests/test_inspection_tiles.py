@@ -136,3 +136,54 @@ assert len(weights) == 2
 assert (data[0].masks == 255).any()
 assert (data[0].masks == 1).any()
 """, str(engine), str(tmp_path)], check=True, timeout=90)
+
+
+def test_fractional_mask_synthesis_attempts_at_least_one_eligible_training_tile(tmp_path):
+    import os
+    import subprocess
+    from pathlib import Path
+
+    python = os.getenv("MODU_GETITUNE_PYTHON")
+    if not python or not Path(python).is_file():
+        pytest.skip("Requires the isolated GetiTune interpreter")
+    engine = Path(__file__).resolve().parents[1] / "engine"
+    for name, color in (("train", 44), ("val", 112), ("donor", 180)):
+        image = Image.new("RGB", (64, 64), (color,) * 3)
+        mask = Image.new("L", (64, 64))
+        if name == "donor":
+            mask.paste(1, (20, 20, 33, 33))
+            image.paste((20, 20, 20), (20, 20, 33, 33))
+        image.save(tmp_path / f"{name}.png")
+        mask.save(tmp_path / f"{name}-mask.png")
+    subprocess.run([python, "-I", "-c", """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from datumaro.experimental.fields import Subset
+from segmentation_dataset import dataset
+root = Path(sys.argv[2])
+subsets = {"train": Subset.TRAINING, "val": Subset.VALIDATION}
+rows = [[str(root/f"{name}.png"), str(root/f"{name}-mask.png"), split, name, name]
+        for name, split in (("donor", "train"), ("train", "train"), ("val", "val"), ("test", "test"))]
+policy = dict(mode="mixed", targetClass="pit", pasteFraction=1., realFraction=1.,
+              size=[12, 24], syntheticPerGood=.25, roiFraction=[.5, .5, 1., 1.])
+recipe = dict(classes=["background", "pit"], task="segmentation", rows=rows,
+              input_size=64, tileSize=64, advanced=dict(synthesis=policy, seed=472))
+for seed in range(8):
+    recipe["advanced"]["seed"] = seed
+    data, count, weights = dataset(recipe, root, subsets)
+    assert count == 3 and len(data) == 4 and len(weights) == 2
+    counts = recipe["synthesisCounts"]
+    assert counts["syntheticDefects"] == counts["pastedDefects"] == counts["goodPhotos"] == 1
+    generated, = [row for row in data if Path(row.image).name.startswith("synthetic-")]
+    assert generated.subset == Subset.TRAINING and Path(generated.image).name.startswith("synthetic-train-")
+    assert generated.masks.any()
+    assert not generated.masks[:, :32, :].any() and not generated.masks[:, :, :32].any()
+policy.update(roiFraction=[0, 0, .01, .01])
+try:
+    dataset(recipe, root, subsets)
+except ValueError as e:
+    assert "관심 영역" in str(e)
+else:
+    raise AssertionError("Ineligible region allowed")
+""", str(engine), str(tmp_path)], check=True, timeout=90)

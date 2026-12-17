@@ -6,20 +6,39 @@ import { Card } from '../../components/Card';
 import { Pill } from '../../components/Tag';
 import { saveBlob } from '../../domain/download';
 import { degrees } from '../../domain/rotated';
+import { scorePercentText } from '../../domain/thresholdText';
+import { server } from '../../messages';
 import { rotated as M } from '../../messages.rotated';
 
-const pct = (v: number | null) => (v === null ? M.metricsNone : `${Math.round(v * 1000) / 10}%`);
+function pct(v: number | null) {
+  if (v === null) return M.metricsNone;
+  if (v > 0 && v < 0.001) return M.belowPointOne;
+  if (v > 0.999 && v < 1) return M.overNinetyNine;
+  return `${Math.round(v * 1000) / 10}%`;
+}
 
 /** 회전 박스 모델의 결과 지표: 위치 적중, 회전 IoU, 각도 오차. 서버가 잰 값 그대로이고 보정한 확률이 아니다. */
-export function OrientedMetricsCard({ metrics }: { metrics: OrientedMetrics }) {
+export function OrientedMetricsCard({
+  metrics,
+  split,
+}: {
+  metrics: OrientedMetrics;
+  split: 'val' | 'test' | undefined;
+}) {
   return (
     <Card pad className="stack" aria-labelledby="oriented-metrics">
       <h2 id="oriented-metrics" className="h3">
         {M.metricsTitle}
       </h2>
-      <p className="small muted">{M.metricsLead(metrics.photos, metrics.truthBoxes)}</p>
+      <p className="small muted">
+        {M.metricsLead(
+          split ? server.splitWord(split) : '평가',
+          metrics.photos,
+          metrics.truthBoxes,
+        )}
+      </p>
       <div className="table-scroll">
-        <table className="data-table">
+        <table className="data-table oriented-table">
           <thead>
             <tr>
               <th scope="col">{M.metricsBudget}</th>
@@ -52,7 +71,18 @@ export function OrientedMetricsCard({ metrics }: { metrics: OrientedMetrics }) {
       {metrics.budgets.every((b) => b.angleCount === 0) && (
         <p className="small">{M.metricsNoAngles}</p>
       )}
-      <p className="small muted">{M.metricsNote}</p>
+      <p className="small muted">
+        {M.metricsNote}
+        {metrics.candidateFloor === 'inspection_policy' && ' ' + M.metricsFloor}
+      </p>
+      <details className="adv">
+        <summary>{M.metricsDetails}</summary>
+        <div className="body small stack">
+          <p>{M.metricsPointMethod}</p>
+          <p>{M.metricsStrictMethod}</p>
+          <p>{M.metricsAngleMethod}</p>
+        </div>
+      </details>
     </Card>
   );
 }
@@ -94,7 +124,9 @@ export function OrientedJudgmentView({
           </Pill>{' '}
           {a.verdict === 'ALIGNED'
             ? M.alignFacts(a.angle ?? null, a.confidence ?? null)
-            : (M.alignReason[a.reason ?? ''] ?? M.alignReasonOther(a.reason ?? '?'))}
+            : a.reason === 'one_part_required'
+              ? M.onePartRequired(judged.marks.length, o.limitReached)
+              : (M.alignReason[a.reason ?? ''] ?? M.alignReasonOther(a.reason ?? '?'))}
         </p>
       )}
       {aligned && crop.isPending && <p role="status">{M.cropLoading}</p>}
@@ -146,8 +178,10 @@ export function OrientedJudgmentView({
               {o.candidates.map((c, i) => (
                 <tr key={i}>
                   <th scope="row">{c.cls}</th>
-                  <td>{pct(c.confidence)}</td>
-                  <td>{pct(c.axisConfidence)}</td>
+                  <td>{c.confidence === null ? M.metricsNone : scorePercentText(c.confidence)}</td>
+                  <td>
+                    {c.axisConfidence === null ? M.metricsNone : scorePercentText(c.axisConfidence)}
+                  </td>
                   <td>{degrees(c.rotated.angle)}</td>
                   {u && <td>{c.headScore === null ? M.metricsNone : c.headScore.toFixed(2)}</td>}
                 </tr>

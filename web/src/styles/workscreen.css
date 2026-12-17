@@ -1,0 +1,358 @@
+/* ===== 작업 화면: 단축키 목록, 넓은 화면 배치, 사진 크기 =====
+   컴포넌트(ShortcutSheet)가 불러오므로 전역 스타일(index.css)보다 먼저 놓인다.
+   전역 규칙을 바꾸는 곳은 선택자를 한 단계 더 구체적으로 쓴다. */
+
+/* ----- 단축키 목록 (?) ----- */
+.top-tools .shortcut-btn {
+  gap: var(--s-2);
+}
+.shortcut-btn kbd {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  padding: 0 5px;
+  line-height: 18px;
+  background: var(--surface);
+  color: var(--text-2);
+}
+div.shortcut-overlay {
+  z-index: 60;
+}
+div.shortcut-sheet {
+  z-index: 61;
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(760px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25);
+  padding: var(--s-4) var(--s-5) var(--s-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.shortcut-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+.shortcut-title {
+  margin: 0;
+  font-size: var(--fs-lg);
+}
+.shortcut-sheet > p {
+  margin: 0;
+}
+.shortcut-sections {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-4) var(--s-5);
+  align-items: start;
+}
+/* 이 화면의 키는 한 줄을 다 쓴다 */
+.shortcut-sections > section:first-child {
+  grid-column: 1 / -1;
+}
+.shortcut-sections h3 {
+  margin: 0 0 var(--s-1);
+  font-size: var(--fs-ui);
+  color: var(--text-2);
+}
+.shortcut-sheet .keytable th {
+  width: 1%;
+}
+.keyhelp-line {
+  margin: 0;
+}
+.keyhelp-line .btn kbd {
+  margin-left: var(--s-1);
+}
+/* 머리글이 넘치지 않게: 본문 폭이 그대로인 화면(결과의 크게 보기 등)과 1366px보다 좁은 화면에서는
+   ? 키 모양만 보인다 (이름은 aria-label과 title로 남는다) */
+:root:not(:has(main .data-screen .det, main .data-screen.has-board, main .inspection .review-grid))
+  .shortcut-btn-text {
+  display: none;
+}
+@media (max-width: 1365px) {
+  .shortcut-btn-text {
+    display: none;
+  }
+}
+@media (max-width: 680px) {
+  .shortcut-sections {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .shortcut-btn-text {
+    display: none;
+  }
+}
+
+/* ----- 사진 화면의 사진 크기 (작게·보통·크게) ----- */
+.thumb-size {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+.title-row .thumb-size {
+  margin-left: auto;
+}
+/* 편집기 머리글의 `사진 찾기`: 도구 단추 옆(오른쪽)에 둔다 */
+.title-row .title-find {
+  margin-left: auto;
+}
+.thumb-size-label {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  margin-right: var(--s-1);
+}
+.thumb-size .chip {
+  min-height: 32px;
+  padding: 0 var(--s-3);
+  font-size: var(--fs-sm);
+}
+.thumb-size .chip[aria-checked='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+:root[data-thumbs='small'] .bins .grid {
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+}
+:root[data-thumbs='medium'] .bins .grid {
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+}
+:root[data-thumbs='large'] .bins .grid {
+  grid-template-columns: repeat(auto-fill, minmax(192px, 1fr));
+}
+@media (max-width: 600px) {
+  :root[data-thumbs='medium'] .bins .grid {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  }
+  :root[data-thumbs='large'] .bins .grid {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  }
+  .thumb-size-label {
+    display: none;
+  }
+}
+
+/* ----- 넓은 작업 화면 -----
+   사진 화면(사진 판·편집기)과 한 장씩 확인은 본문 폭 1,180px 제한을 풀고 화면 폭을 쓴다.
+   다른 화면(시작, 학습, 결과, 관리)은 읽기 좋은 폭을 그대로 둔다. 머리글도 같은 폭으로 맞춘다. */
+main:has(> .data-screen.has-board),
+main:has(> .data-screen .det),
+main:has(.inspection .review-grid) {
+  max-width: 2400px;
+}
+:root:has(main > .data-screen.has-board) .top-in,
+:root:has(main > .data-screen .det) .top-in,
+:root:has(main .inspection .review-grid) .top-in {
+  max-width: 2400px;
+}
+
+/* 운영의 모델 화면은 표(모델 목록·비교·지정 이력)가 중심이라 학습 단계의 읽기 폭(760px)을 쓰지 않는다.
+   학습 고급 화면도 모델 비교를 펼친 동안에는 본문 폭을 다 쓴다 (비교 표의 오른쪽 칸이 잘리지 않게). */
+.op-area .s3,
+.s3:has(.comparison) {
+  max-width: none;
+}
+
+/* ----- 현황 화면 -----
+   운영(현황·검사·모델·기록)과 관리 화면은 표와 카드가 많아 1,180px에서는 1920 폭 화면의 절반 남짓만 쓴다.
+   넓은 화면(1600px 이상)에서만 본문을 1,480px까지 넓힌다. 1366 폭에서는 그대로다. */
+@media (min-width: 1600px) {
+  main:has(.op-area),
+  main:has(.admin-layout) {
+    max-width: 1480px;
+  }
+  :root:has(main .op-area) .top-in,
+  :root:has(main .admin-layout) .top-in {
+    max-width: 1480px;
+  }
+  .op-area .page-lg {
+    max-width: none;
+  }
+}
+
+/* 편집기와 한 장씩 확인: 위 여백과 블록 간격을 줄여 사진을 위로 올린다 */
+main:has(> .data-screen .det),
+main:has(.inspection .review-grid) {
+  padding-top: var(--s-4);
+}
+.data-screen:has(.det) {
+  gap: var(--s-4);
+}
+.data-screen:has(.det) .lead {
+  margin-top: var(--s-1);
+}
+
+/* 사진 칸이 아래 막대의 자리까지 계산한 화면이다. 일반 본문의 여백이 남으면
+   휠로 빈 공간을 스크롤해 사진 이름과 이동 단추가 머리글에 가려진다. */
+@media (min-width: 1061px) {
+  main:has(> .data-screen .det, > .reading-data .reading-editor, .inspection .review-grid) {
+    padding-bottom: 0;
+  }
+}
+
+/* ----- 편집기(박스·마스크): 남은 화면 높이를 채운다 -----
+   --fit-h는 useFitHeight가 정한다(화면 높이 - 칸의 위치 - 아래 `다음` 막대 자리).
+   이전·다음 단추 줄은 사진 바로 위에 둔다: 사진이 커져도 화면 아래로 밀리지 않는다. */
+@media (min-width: 1061px) {
+  .data-screen .det {
+    grid-template-columns: 148px minmax(0, 1fr) 320px;
+    height: var(--fit-h, auto);
+    align-items: stretch;
+  }
+  .data-screen .det > * {
+    min-height: 0;
+  }
+  .data-screen .det-strip .strip {
+    flex: 1 1 0;
+    max-height: none;
+    min-height: 0;
+  }
+  /* 사진 칸: 첫 줄에 [사진 더 넣기] [보조 도구] ……… [이전 사진 n / N 다음 사진], 둘째 줄이 사진(남은 높이),
+     그 아래에 안내 문구 */
+  .data-screen .det-main {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: var(--s-2);
+  }
+  .data-screen .det-main > * {
+    grid-column: 1 / -1;
+    min-height: 0;
+  }
+  .data-screen .det-main > .det-add {
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .data-screen .det-main > .row {
+    grid-row: 1;
+    grid-column: 2;
+    align-self: center;
+  }
+  .data-screen .det-main > .navrow {
+    margin-top: 0;
+    align-items: center;
+    flex-wrap: nowrap;
+  }
+  .data-screen .det-main > .navrow:not(.det-add) {
+    grid-row: 1;
+    grid-column: 3;
+    justify-self: end;
+  }
+  .data-screen .det-main > .zs,
+  .data-screen .det-main > .maskedit,
+  .data-screen .det-main > .stack {
+    grid-row: 2;
+  }
+  .data-screen .det-main > .zs > .zs-viewport {
+    aspect-ratio: auto;
+    max-height: none;
+    flex: 1 1 0;
+    min-height: 0;
+  }
+  .data-screen .det-main > .maskedit > .mask-view {
+    flex: 1 1 0;
+    height: auto;
+    min-height: 0;
+  }
+  .data-screen .det .detside {
+    position: static;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 2px;
+  }
+}
+@media (min-width: 1600px) {
+  .data-screen .det {
+    grid-template-columns: 168px minmax(0, 1fr) 340px;
+  }
+}
+/* 도우미 창을 열어 편집기 칸이 좁아지면(1366 폭 등) 이전·다음 줄이 옆 단추를 덮지 않게 한 줄 아래로 내린다 */
+@media (min-width: 1061px) {
+  .data-screen .det {
+    container: det / inline-size;
+  }
+  @container det (max-width: 1080px) {
+    .data-screen .det-main {
+      grid-template-rows: auto auto minmax(0, 1fr);
+    }
+    .data-screen .det-main > .navrow:not(.det-add) {
+      grid-row: 2;
+      grid-column: 1 / -1;
+      justify-self: start;
+    }
+    .data-screen .det-main > .zs,
+    .data-screen .det-main > .maskedit,
+    .data-screen .det-main > .stack {
+      grid-row: 3;
+    }
+  }
+}
+
+/* ----- 한 장씩 확인: 사진 칸이 남은 높이를 채우고, 넘기기는 머리 줄(사진 위)에 ----- */
+.review-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.review-nav .btn kbd {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  padding: 0 4px;
+  margin-left: var(--s-1);
+  background: var(--surface);
+  color: var(--text-2);
+}
+@media (min-width: 1061px) {
+  .review .review-grid {
+    grid-template-columns: minmax(0, 1fr) 340px;
+    height: var(--fit-h, auto);
+    align-items: stretch;
+  }
+  .review .review-image {
+    height: auto;
+    min-height: 0;
+  }
+  .review .review-side {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  /* 칸이 넘치면 줄이지 말고 칸 안에서 스크롤한다 (넘칠 때 파일 이름 줄이 0 높이로 접히지 않게) */
+  .review .review-side > * {
+    flex-shrink: 0;
+  }
+  /* 비교나 영역 확인으로 아래쪽까지 가도 판정 이름과 합격 재확인 안내를 함께 둔다.
+     종류가 많은 분류 단추·마감 사유 칸·이미 확정한 기록은 읽을 자리를 가리지 않는다. */
+  .review .review-decide:has(.decide-btn.pass:enabled) {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    margin-block: calc(-1 * var(--s-2));
+    padding-block: var(--s-2);
+    background: var(--surface);
+  }
+  .review .review-side:has(.decide-btn.pass:enabled) {
+    scroll-padding-top: 6rem;
+  }
+  .review .review-side:has(.decide-btn.pass.armed) {
+    scroll-padding-top: 12rem;
+  }
+}
+
+/* 편집기 이동 줄의 "15 / 24"는 좁은 칸에서도 한 줄로 */
+.det-main > .navrow .muted {
+  white-space: nowrap;
+}

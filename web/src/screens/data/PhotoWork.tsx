@@ -1,0 +1,398 @@
+import * as Dialog from '@radix-ui/react-dialog';
+import { useId, useState, type ReactNode } from 'react';
+import {
+  ApiError,
+  isSelectionChanged,
+  useApi,
+  useAssignablePeople,
+  useAssignPhotos,
+  useExcludedPhotos,
+  useExcludePhotos,
+  usePurgeExcluded,
+  usePendingPhotoWork,
+  useRestorePhotos,
+  useUndoAssignment,
+  type PhotoSelection,
+  type Project,
+} from '../../api';
+import { Button, LinkButton } from '../../components/Button';
+import { ConfirmDialog } from '../../components/Dialogs';
+import { usePageToast, useToast } from '../../components/Toast';
+import { formatUnix } from '../../domain/format';
+import { anomaly, common } from '../../messages';
+import { photoWork as W } from '../../messages.photowork';
+import '../../styles/organize.css';
+
+/** 서버가 한 번에 받는 사진 번호 수 (backend photo_tags.MAX_SELECTED) */
+const MAX_IDS = 50_000;
+
+/** 사진 화면의 일괄 작업: 제외(되돌리기 알림), 맡기기(팀 서버). 분류 칸과 자료 정리 막대가 함께 쓴다. */
+export interface PhotoWork {
+  /** 이 사람이 사진을 제외할 수 있는가 (이름표 작업 권한. 남의 사진은 관리 권한이 있어야 한다) */
+  canExclude: boolean;
+  /** 팀 서버이고 관리 권한이 있으며 맡길 사람이 있는가 */
+  canAssign: boolean;
+  busy: boolean;
+  progress: string | null;
+  /** 고른 사진을 바로 제외하고 `되돌리기` 알림을 띄운다 */
+  exclude: (ids: string[], after?: () => void) => void;
+  /** 조건에 맞는 사진 모두를 확인한 뒤 제외한다 */
+  excludeMatches: (selection: PhotoSelection, count: number) => void;
+  /** 맡기기 창을 연다 */
+  assign: (selection: PhotoSelection, count: number, after?: () => void) => void;
+}
+
+const errorText = (err: unknown, fallback: string) =>
+  err instanceof ApiError ? err.message : fallback;
+
+export function usePhotoWork(
+  projectId: string,
+  project: Project | undefined,
+): { work: PhotoWork | null; dialogs: ReactNode } {
+  const organize = useApi().organize;
+  const toast = usePageToast();
+  const actions = project?.access?.actions;
+  const label = actions?.includes('label') ?? true;
+  const manage = actions?.includes('manage') ?? true;
+  const people = useAssignablePeople(projectId, Boolean(project) && manage);
+  const pending = usePendingPhotoWork(projectId);
+  const busy = Boolean(pending);
+  const excludeM = useExcludePhotos(projectId);
+  const restoreM = useRestorePhotos(projectId);
+  const assignM = useAssignPhotos(projectId);
+  const undoM = useUndoAssignment(projectId);
+  const [confirm, setConfirm] = useState<{ selection: PhotoSelection; count: number } | null>(null);
+  const [assigning, setAssigning] = useState<{
+    selection: PhotoSelection;
+    count: number;
+    after?: () => void;
+  } | null>(null);
+
+  if (!organize) return { work: null, dialogs: null };
+
+  const exclude = (selection: PhotoSelection, count: number, after?: () => void) => {
+    if (busy || count === 0) return;
+    if ((selection.ids?.length ?? 0) > MAX_IDS) return toast(W.bulk.excludeTooMany(MAX_IDS));
+    excludeM.mutate(
+      { selection, count },
+      {
+        onSuccess: (r) => {
+          after?.();
+          toast(W.bulk.excluded(r.excluded.length), {
+            label: W.bulk.undo,
+            run: () =>
+              restoreM.mutate(r.excluded, {
+                onSuccess: (back) => toast(W.bulk.undone(back.restored.length)),
+                onError: () => toast(W.bulk.undoFailed),
+              }),
+          });
+        },
+        onError: (err) => toast(errorText(err, W.bulk.excludeFailed)),
+      },
+    );
+  };
+
+  const undoAssign = (undoRevision: string, count: number) =>
+    undoM.mutate(
+      { undoRevision, count },
+      {
+        onSuccess: () => toast(W.bulk.assignUndone),
+        onError: (error) => toast(errorText(error, W.bulk.assignUndoFailed)),
+      },
+    );
+
+  const list = people.data ?? null;
+  const work: PhotoWork = {
+    canExclude: label,
+    canAssign: manage && Boolean(list && list.length > 0),
+    busy,
+    progress: pending ? W.bulk.progress[pending.task](pending.count) : null,
+    exclude: (ids, after) => exclude({ ids }, ids.length, after),
+    excludeMatches: (selection, count) => {
+      if (busy) return;
+      if (count > MAX_IDS) return toast(W.bulk.excludeTooMany(MAX_IDS));
+      setConfirm({ selection, count });
+    },
+    assign: (selection, count, after) => {
+      if (!busy) setAssigning({ selection, count, after });
+    },
+  };
+
+  const dialogs = (
+    <>
+      <ConfirmDialog
+        open={confirm !== null}
+        onOpenChange={(open) => !open && setConfirm(null)}
+        title={W.bulk.excludeTitle(confirm?.count ?? 0)}
+        body={W.bulk.excludeBody}
+        keepLabel={common.cancel}
+        confirmLabel={W.bulk.excludeConfirm}
+        onConfirm={() => {
+          if (confirm) exclude(confirm.selection, confirm.count);
+          setConfirm(null);
+        }}
+      />
+      {assigning && (
+        <AssignDialog
+          count={assigning.count}
+          people={list ?? []}
+          busy={busy}
+          onClose={() => setAssigning(null)}
+          onAssign={(person, name) => {
+            const { selection, after, count } = assigning;
+            assignM.mutate(
+              { selection, person, count },
+              {
+                onSuccess: (r) => {
+                  setAssigning(null);
+                  after?.();
+                  const changed = r.previous.reduce((n, g) => n + g.ids.length, 0);
+                  if (!changed) return toast(W.bulk.assignUnchanged);
+                  const revision = r.undoRevision;
+                  toast(
+                    person ? W.bulk.assigned(r.photos, name) : W.bulk.unassigned(r.photos),
+                    revision
+                      ? { label: W.bulk.undo, run: () => undoAssign(revision, changed) }
+                      : undefined,
+                  );
+                },
+                onError: (err) => {
+                  if (isSelectionChanged(err)) setAssigning(null);
+                  toast(errorText(err, W.bulk.assignFailed));
+                },
+              },
+            );
+          }}
+        />
+      )}
+    </>
+  );
+  return { work, dialogs };
+}
+
+function AssignDialog({
+  count,
+  people,
+  busy,
+  onClose,
+  onAssign,
+}: {
+  count: number;
+  people: { value: string; name: string }[];
+  busy: boolean;
+  onClose: () => void;
+  onAssign: (person: string | null, name: string) => void;
+}) {
+  const id = useId();
+  const [person, setPerson] = useState('');
+  const NONE = '\u0000none';
+  const chosen = people.find((p) => p.value === person);
+  return (
+    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="overlay" />
+        <Dialog.Content className="dialog-base modal" aria-describedby={`${id}-lead`}>
+          <form
+            className="modal-in"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (busy) return;
+              if (person === NONE) onAssign(null, '');
+              else if (chosen) onAssign(chosen.value, chosen.name);
+            }}
+          >
+            <Dialog.Title asChild>
+              <h2>{W.bulk.assignTitle(count)}</h2>
+            </Dialog.Title>
+            <p id={`${id}-lead`}>{person === NONE ? W.bulk.unassignLead : W.bulk.assignLead}</p>
+            {people.length === 0 ? (
+              <p className="small muted">{W.bulk.noPeople}</p>
+            ) : (
+              <label className="work-field" htmlFor={`${id}-person`}>
+                <span className="flabel">{W.bulk.assignPerson}</span>
+                <select
+                  id={`${id}-person`}
+                  className="select"
+                  value={person}
+                  disabled={busy}
+                  onChange={(e) => setPerson(e.target.value)}
+                  required
+                >
+                  <option value="" disabled>
+                    {W.bulk.assignPerson}
+                  </option>
+                  {people.map((p) => (
+                    <option key={p.value} value={p.value}>
+                      {p.name}
+                    </option>
+                  ))}
+                  <option value={NONE}>{W.bulk.assignNone}</option>
+                </select>
+              </label>
+            )}
+            {busy && <p role="status">{W.bulk.progress.assign(count)}</p>}
+            <div className="modal-acts">
+              <Dialog.Close asChild>
+                <Button>{common.cancel}</Button>
+              </Dialog.Close>
+              <Button type="submit" variant="primary" disabled={busy || !person}>
+                {person === NONE ? W.bulk.assignNone : W.bulk.assignConfirm}
+              </Button>
+            </div>
+          </form>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+/** 도구 → 제외한 사진: 제외한 사진을 보고 되돌리거나(이름표 작업 권한) 영구 삭제한다(관리 권한). */
+export function ExcludedPanel({ projectId, project }: { projectId: string; project: Project }) {
+  const toast = useToast();
+  const manage = project.access?.actions.includes('manage') ?? true;
+  const page = useExcludedPhotos(projectId, true);
+  const pending = usePendingPhotoWork(projectId);
+  const restore = useRestorePhotos(projectId);
+  const purge = usePurgeExcluded(projectId);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [confirmPurge, setConfirmPurge] = useState(false);
+  const items = page.data?.pages.flatMap((p) => p.items) ?? [];
+  const total = page.data?.pages[0]?.total ?? 0;
+  const ids = [...picked].filter((id) => items.some((i) => i.id === id));
+  const toggle = (id: string) =>
+    setPicked((s) => {
+      const next = new Set(s);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  if (page.isPending) return <p className="muted">{common.loading}</p>;
+  if (page.isError)
+    return (
+      <p className="form-error">
+        {common.loadFailedTitle}{' '}
+        <LinkButton onClick={() => void page.refetch()}>{common.retry}</LinkButton>
+      </p>
+    );
+  return (
+    <div className="excluded">
+      <p className="muted">{W.excluded.lead}</p>
+      {items.length === 0 ? (
+        <p role="status">{W.excluded.empty}</p>
+      ) : (
+        <>
+          <div className="excluded-head">
+            <b>{W.excluded.count(total)}</b>
+            {ids.length > 0 && <span className="muted">{W.excluded.selected(ids.length)}</span>}
+            <span className="sp" />
+            <LinkButton
+              disabled={Boolean(pending)}
+              onClick={() =>
+                setPicked(ids.length === items.length ? new Set() : new Set(items.map((i) => i.id)))
+              }
+            >
+              {ids.length === items.length ? W.excluded.clear : W.excluded.selectAll}
+            </LinkButton>
+          </div>
+          <ul className="excluded-list">
+            {items.map((item) => (
+              <li key={item.id}>
+                <label className="excluded-item">
+                  <input
+                    type="checkbox"
+                    checked={picked.has(item.id)}
+                    disabled={Boolean(pending) || (!item.canRestore && !manage)}
+                    onChange={() => toggle(item.id)}
+                  />
+                  {item.inputIssue ? (
+                    <span className="small">{W.format.thumbnail}</span>
+                  ) : (
+                    <img src={item.thumbnailUrl} alt="" loading="lazy" />
+                  )}
+                  <span className="excluded-text">
+                    <span className="mono excluded-name">{item.name}</span>
+                    {item.inputIssue && (
+                      <span className="small">{W.format.reason[item.inputIssue]}</span>
+                    )}
+                    <span className="small muted">
+                      {project.task === 'anomaly' &&
+                      (item.label === 'good' || item.label === 'defect')
+                        ? anomaly[item.label]
+                        : (item.label ?? W.excluded.noLabel)}{' '}
+                      · {W.excluded.by(item.excludedBy ?? null, formatUnix(item.excludedAt))}
+                    </span>
+                    {!item.canRestore && (
+                      <span className="small muted">{W.excluded.cannotRestore}</span>
+                    )}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          {page.hasNextPage && (
+            <Button
+              size="sm"
+              disabled={page.isFetchingNextPage}
+              onClick={() => void page.fetchNextPage()}
+            >
+              {W.excluded.more}
+            </Button>
+          )}
+          <div className="row acts excluded-acts">
+            {pending && (
+              <span className="small" role="status">
+                {W.bulk.progress[pending.task](pending.count)}
+              </span>
+            )}
+            <Button
+              variant="primary"
+              disabled={ids.length === 0 || Boolean(pending)}
+              onClick={() =>
+                restore.mutate(ids, {
+                  onSuccess: (r) => {
+                    setPicked(new Set());
+                    toast(
+                      r.labelsAdded.length
+                        ? `${W.excluded.restored(r.restored.length)} ${W.excluded.labelsAdded(r.labelsAdded)}`
+                        : W.excluded.restored(r.restored.length),
+                    );
+                  },
+                  onError: (err) => toast(errorText(err, W.excluded.restoreFailed)),
+                })
+              }
+            >
+              {W.excluded.restore}
+            </Button>
+            {manage && (
+              <Button
+                variant="danger"
+                disabled={ids.length === 0 || Boolean(pending)}
+                onClick={() => setConfirmPurge(true)}
+              >
+                {W.excluded.purge}
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+      <ConfirmDialog
+        open={confirmPurge}
+        onOpenChange={setConfirmPurge}
+        title={W.excluded.purgeTitle(ids.length)}
+        body={W.excluded.purgeBody}
+        keepLabel={common.cancel}
+        confirmLabel={W.excluded.purgeConfirm}
+        onConfirm={() =>
+          purge.mutate(ids, {
+            onSuccess: (r) => {
+              setPicked(new Set());
+              toast(W.excluded.purged(r.deleted.length));
+            },
+            onError: (err) => toast(errorText(err, W.excluded.purgeFailed)),
+          })
+        }
+      />
+    </div>
+  );
+}

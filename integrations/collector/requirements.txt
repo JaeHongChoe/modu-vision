@@ -1,0 +1,5 @@
+numpy==2.5.5
+pillow==13.0.0
+# GenICam cameras only (GenTL through Harvesters); RTSP, ONVIF and UVC use a separate ffmpeg program.
+harvesters==1.4.3
+genicam==1.6.0

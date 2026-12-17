@@ -86,7 +86,7 @@ def export(root, dest, spatial_control=False, official_budget=False):
                 )
 
 
-def measure(path, image):
+def measure(path, image, gpu=False):
     import numpy as np
     import onnxruntime as ort
     import psutil
@@ -94,15 +94,35 @@ def measure(path, image):
 
     opt = ort.SessionOptions()
     opt.intra_op_num_threads = 4
-    engine = ort.InferenceSession(str(path), opt, providers=["CPUExecutionProvider"])
+    if gpu:
+        from backend.engine.inspection_session import session
+        if os.getenv("MODU_PATCH_ORT_DEVICE") != "cuda:0" or not os.getenv("CUDA_VISIBLE_DEVICES"):
+            raise ValueError("Select a single idle GPU for profiling")
+        engine = session(path, opt)
+    else:
+        engine = ort.InferenceSession(str(path), opt, providers=["CPUExecutionProvider"])
+    size = engine.get_inputs()[0].shape[-1]
     proc = psutil.Process()
     rss = proc.memory_info().rss
     peak = [rss]
+    gpu_memory = []
+    if gpu:
+        import pynvml
+        pynvml.nvmlInit()
+        device = os.environ["CUDA_VISIBLE_DEVICES"]
+        handle = (pynvml.nvmlDeviceGetHandleByIndex(int(device)) if device.isdecimal()
+                  else pynvml.nvmlDeviceGetHandleByUUID(device))
+        def owned_memory():
+            return sum(p.usedGpuMemory for p in pynvml.nvmlDeviceGetComputeRunningProcesses(handle)
+                       if p.pid == os.getpid())
+        gpu_memory.append(owned_memory())
     stop = Event()
 
     def sample():
         while not stop.is_set():
             peak[0] = max(peak[0], proc.memory_info().rss)
+            if gpu:
+                gpu_memory.append(owned_memory())
             stop.wait(0.002)
 
     thread = Thread(target=sample)
@@ -118,7 +138,7 @@ def measure(path, image):
     try:
         for _ in range(4):
             a, b = process_time(), perf_counter()
-            score_map(image, dict(tileSize=512, overlap=32, inputMode="whole"), forward).max()
+            score_map(image, dict(tileSize=size, overlap=32, inputMode="whole"), forward).max()
             cpu.append(process_time() - a)
             wall.append(perf_counter() - b)
     finally:
@@ -130,6 +150,7 @@ def measure(path, image):
                 head=path.stem,
                 cpuMs=1000 * median(cpu[1:]),
                 wallMs=1000 * median(wall[1:]),
+                **(dict(gpuSessionMiB=gpu_memory[0] / 2**20, gpuPeakMiB=max(gpu_memory) / 2**20) if gpu else {}),
                 sessionMiB=rss / 2**20,
                 extraMiB=(peak[0] - rss) / 2**20,
             )
@@ -139,8 +160,8 @@ def measure(path, image):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "time":
-        measure(Path(sys.argv[2]), Path(sys.argv[3]))
+    if sys.argv[1] in ("time", "time-gpu"):
+        measure(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[1] == "time-gpu")
     else:
         export(
             Path(sys.argv[1]),

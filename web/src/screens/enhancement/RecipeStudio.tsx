@@ -1,21 +1,26 @@
-import { useEffect, useMemo, useState } from 'react';
+import { permission } from '../../messages.access';
+import { useMemo, useState } from 'react';
 import {
   ApiError,
   usePreviewEnhancement,
-  useSetEnhancementRecipe,
+  useRestorationResults,
+  type useSetEnhancementRecipe,
+  type ResolvedRecipe,
   type EnhancementMethod,
   type EnhancementPhoto,
-  type EnhancementPreview,
   type RestorationModel,
 } from '../../api';
+import { ErrorBlock } from '../../components/StateMessage';
 import { Button } from '../../components/Button';
 import { FormError } from '../../components/FormError';
 import { Card } from '../../components/Card';
 import { Fold } from '../../components/Fold';
 import { Pill } from '../../components/Tag';
 import {
+  bodyFromResolved,
   changesSize,
   draftFor,
+  matchesRecipe,
   isLearned,
   recipeBody,
   recipeProblem,
@@ -24,6 +29,7 @@ import {
 import { enhancement as M } from '../../messages.enhancement';
 import type { CatalogueModel } from '../../api/training';
 import { CompareView } from './CompareView';
+import { useComparePreferences } from './useComparePreferences';
 import { RecipeFields } from './RecipeFields';
 
 /** 기본 목록에서 접어 두는 방법: 사진을 확대하는 방법과 학습형 방법 */
@@ -37,7 +43,7 @@ function methodState(
   if (method === 'restoration')
     return restorationModels.length > 0
       ? { usable: true, reason: null }
-      : { usable: false, reason: M.restorationModelNone };
+      : { usable: false, reason: m.trainable ? M.restorationModelNone : M.restorationNotInstalled };
   return m.engineAvailable
     ? { usable: true, reason: null }
     : { usable: false, reason: M.notInstalled };
@@ -52,53 +58,54 @@ export function RecipeStudio({
   catalogue,
   photos,
   restorationModels,
+  restorationId,
+  onModelChange,
   /** 분류·검출·분할이면 검사 전처리를 설정할 수 있다. 검출·분할은 크기를 바꾸는 방법을 못 쓴다. */
   recipeTask,
   recipeBusy,
+  activeRecipe,
+  manage,
+  setRecipe,
 }: {
+  activeRecipe: ResolvedRecipe | null;
+  manage: boolean;
+  setRecipe: ReturnType<typeof useSetEnhancementRecipe>;
   projectId: string;
   catalogue: CatalogueModel[];
   photos: EnhancementPhoto[];
   restorationModels: RestorationModel[];
+  restorationId: string | undefined;
+  onModelChange: (id: string) => void;
   recipeTask: 'none' | 'classification' | 'geometry';
   recipeBusy: boolean;
 }) {
-  const [method, setMethod] = useState<EnhancementMethod>('denoise');
-  const entry = catalogue.find((m) => m.model === method);
-  const [draft, setDraft] = useState<RecipeDraft>(() => draftFor('denoise', undefined));
-  const [photoId, setPhotoId] = useState('');
-  const [shown, setShown] = useState<{ preview: EnhancementPreview; photo: string } | null>(null);
-  const preview = usePreviewEnhancement(projectId);
-  const setRecipe = useSetEnhancementRecipe(projectId);
-  const [saved, setSaved] = useState(false);
-
-  // 서버 카탈로그가 도착하면 그 방법의 기본값으로 한 번 채운다.
-  const [seeded, setSeeded] = useState<EnhancementMethod | null>(null);
-  useEffect(() => {
-    if (!entry || seeded === method) return;
-    setSeeded(method);
-    setDraft(draftFor(method, entry));
-  }, [entry, method, seeded]);
-  useEffect(() => {
-    if (!photoId && photos[0]) setPhotoId(photos[0].id);
-  }, [photos, photoId]);
-  useEffect(() => {
-    if (method === 'restoration' && !draft.modelId && restorationModels[0])
-      setDraft((d) => ({ ...d, modelId: restorationModels[0]?.id ?? '' }));
-  }, [method, draft.modelId, restorationModels]);
-
-  const pick = (m: EnhancementMethod) => {
-    setMethod(m);
-    setDraft(
-      draftFor(
-        m,
-        catalogue.find((c) => c.model === m),
-      ),
+  const initial = (method: EnhancementMethod) => {
+    const next = draftFor(
+      method,
+      catalogue.find((m) => m.model === method),
     );
-    setShown(null);
-    setSaved(false);
+    if (method === 'restoration') next.modelId = restorationId ?? '';
+    return next;
+  };
+  const [draft, setDraft] = useState<RecipeDraft>(() =>
+    initial(recipeTask === 'none' && restorationId ? 'restoration' : 'denoise'),
+  );
+  const { method } = draft;
+  const entry = catalogue.find((m) => m.model === method);
+  const [pickedPhoto, setPhotoId] = useState('');
+  const preview = usePreviewEnhancement(projectId);
+  const preferences = useComparePreferences();
+  const paired = method === 'restoration' && recipeTask === 'none';
+  const results = useRestorationResults(projectId, paired ? draft.modelId : null);
+  const example = paired ? results.data?.photos[0] : undefined;
+  const preferred = example?.lowPhotoId ?? example?.highPhotoId;
+  const missingInput = preferred && !photos.some((p) => p.id === preferred);
+  const waitingInput = paired && !results.data;
+  const photoId =
+    pickedPhoto || (waitingInput || missingInput ? '' : (preferred ?? photos[0]?.id ?? ''));
+  const pick = (m: EnhancementMethod) => {
+    setDraft(initial(m));
     preview.reset();
-    setRecipe.reset();
   };
   const problem = recipeProblem(draft, entry, M.params);
   const body = useMemo(() => recipeBody(draft, M.methods[method]), [draft, method]);
@@ -107,6 +114,14 @@ export function RecipeStudio({
   const other = catalogue.filter(isOther);
   const blockedBySize = recipeTask === 'geometry' && changesSize(method);
   const photo = photos.find((p) => p.id === photoId);
+  // 이전 사진을 새 사진으로 오인하지 않도록 처리 도중에 바뀐 값까지 대조한다.
+  const current = problem ? null : body;
+  const previewMatches =
+    photo?.id === preview.variables?.photoId && matchesRecipe(preview.variables?.recipe, current);
+  const savedMatches = matchesRecipe(setRecipe.variables, current);
+  const alreadyActive =
+    activeRecipe !== null && matchesRecipe(bodyFromResolved(activeRecipe), current);
+  const shown = previewMatches && photo ? preview.data : undefined;
   const card = (m: CatalogueModel) => {
     const k = m.model as EnhancementMethod;
     const st = methodState(m, restorationModels);
@@ -156,7 +171,7 @@ export function RecipeStudio({
         </Fold>
       </fieldset>
 
-      {isLearned(method) && <p className="small">{M.learnedNote}</p>}
+      {recipeTask !== 'none' && isLearned(method) && <p className="small">{M.learnedNote}</p>}
 
       <RecipeFields
         idPrefix="enh"
@@ -165,6 +180,7 @@ export function RecipeStudio({
         draft={draft}
         setDraft={setDraft}
         restorationModels={restorationModels}
+        onModelChange={onModelChange}
       />
       {problem && (
         <p className="small" role="status">
@@ -172,6 +188,11 @@ export function RecipeStudio({
         </p>
       )}
 
+      {paired && results.isError && (
+        <ErrorBlock message={M.resultsFailed} onRetry={() => void results.refetch()} />
+      )}
+      {paired && results.data?.degradation && <p className="small muted">{M.previewSynthetic}</p>}
+      {missingInput && !pickedPhoto && <p role="status">{M.inputFallback}</p>}
       <div className="enh-preview-row">
         <div className="field">
           <label htmlFor="enh-photo">{M.photoLabel}</label>
@@ -184,6 +205,7 @@ export function RecipeStudio({
               value={photoId}
               onChange={(e) => setPhotoId(e.target.value)}
             >
+              {(waitingInput || missingInput) && <option value="">{M.photoLabel}</option>}
               {photos.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -194,28 +216,26 @@ export function RecipeStudio({
         </div>
         <Button
           variant={recipeTask === 'none' ? 'primary' : 'default'}
-          disabled={!photoId || Boolean(problem) || preview.isPending}
-          onClick={() =>
-            preview.mutate(
-              { photoId, recipe: body },
-              { onSuccess: (p) => setShown({ preview: p, photo: photo?.name ?? '' }) },
-            )
+          disabled={
+            !photo || (paired && results.isLoading) || Boolean(problem) || preview.isPending
           }
+          onClick={() => preview.mutate({ photoId, recipe: body })}
         >
           {preview.isPending ? M.previewing : M.previewButton}
         </Button>
       </div>
-      {preview.isError && (
+      {previewMatches && preview.isError && (
         <FormError>
           {preview.error instanceof ApiError ? preview.error.message : M.previewFailed}
         </FormError>
       )}
       {shown && (
         <CompareView
-          originalUrl={shown.preview.originalUrl}
-          enhancedUrl={shown.preview.enhancedUrl}
-          name={shown.photo}
-          serverLabel={shown.preview.label}
+          preferences={preferences}
+          originalUrl={shown.originalUrl}
+          enhancedUrl={shown.enhancedUrl}
+          name={photo?.name ?? ''}
+          serverLabel={shown.label}
         />
       )}
 
@@ -228,19 +248,26 @@ export function RecipeStudio({
           <div className="row">
             <Button
               variant="primary"
-              disabled={Boolean(problem) || blockedBySize || recipeBusy || setRecipe.isPending}
-              onClick={() =>
-                setRecipe.mutate(body, {
-                  onSuccess: () => setSaved(true),
-                  onError: () => setSaved(false),
-                })
+              disabled={
+                !manage ||
+                Boolean(problem) ||
+                blockedBySize ||
+                recipeBusy ||
+                setRecipe.changing ||
+                alreadyActive
               }
+              onClick={() => setRecipe.mutate(body)}
             >
-              {setRecipe.isPending ? M.recipeSetting : M.recipeSet}
+              {setRecipe.isPending && setRecipe.variables !== null ? M.recipeSetting : M.recipeSet}
             </Button>
           </div>
-          {saved && <p role="status">{M.recipeSaved}</p>}
-          {setRecipe.isError && (
+          {alreadyActive && !(savedMatches && setRecipe.isError) && (
+            <p role="status">
+              {savedMatches && setRecipe.isSuccess ? M.recipeSaved : M.recipeInUse}
+            </p>
+          )}
+          {!manage && <p className="small muted">{permission.manage}</p>}
+          {savedMatches && setRecipe.isError && (
             <FormError>
               {setRecipe.error instanceof ApiError ? setRecipe.error.message : M.recipeFailed}
             </FormError>

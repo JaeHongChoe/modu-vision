@@ -1,5 +1,6 @@
 """Project-owned artifacts, disk admission and durable deletion receipts."""
 from datetime import datetime, timezone
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -7,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -14,19 +16,32 @@ from pydantic import BaseModel, Field
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
 from backend.engine.job_state import ACTIVE
-from backend.engine.job_store import ledger
 from . import image_cache, inspection, routes, store, training_options
 from .errors import ApiV2Error, not_found
 from .paging import Limit, Offset, project_page
 
 router = APIRouter()
 PROJECT = "/projects/{project_id}"
-ADMISSION_PATH = re.compile(
-    r"/api/v2/projects/[a-f0-9]{8}/"
-    r"(?:training|training/search|prelabel-jobs|imports|label-imports(?:/folder|/apply)?|"
-    r"models/[^/]+/inspections/(?:upload|folder|watch)|"
-    r"inspections/[^/]+/reports|models/[^/]+/reports)"
-)
+ADMISSION_PATHS = {
+    "POST": (
+        r"training(?:/search)?|prelabel-jobs|imports(?:/reserve)?|label-imports(?:/folder|/apply)?|"
+        r"models/[^/]+/(?:inspections/(?:upload|folder|watch)|reports|infer|ocr/transcripts/import)|"
+        r"labels|photos/(?:move|[^/]+/prelabel/[^/]+/review)|review/(?:actions|flag)|"
+        r"inspections/[^/]+/(?:reports|copy|photos/[^/]+/decision)"
+    ),
+    "PUT": (
+        r"photos/[^/]+/(?:annotation|mask)|line-decisions/[^/]+/confirmation|"
+        r"inspections/[^/]+/photos/[^/]+/regions/[^/]+/decision"
+    ),
+    "PATCH": r"labels(?:/[^/]+)?|photos/[^/]+",
+    "DELETE": r"inspections/[^/]+/photos/[^/]+/decision",
+}
+ADMISSION_PATHS = {
+    method: re.compile(r"/api/v2/projects/[a-f0-9]{8}/(?:" + paths + ")")
+    for method, paths in ADMISSION_PATHS.items()
+}
+DISK_MESSAGE = "데이터 디스크의 여유 공간이 부족합니다."
+
 
 
 class RetentionSettings(BaseModel):
@@ -80,6 +95,7 @@ class ArchivedInspection(BaseModel):
     id: str
     archivedAt: str | None
     deletedAt: str | None
+    cleanupPending: bool = False
 
 
 class ArtifactEvent(BaseModel):
@@ -110,6 +126,80 @@ class DiskReport(BaseModel):
     minimumFreeBytes: int
 
 
+class BackupStatus(BaseModel):
+    finishedAt: datetime | None = None
+    schedule: Literal["active", "inactive", "unknown"]
+
+
+class ServerDiskReport(DiskReport):
+    backup: BackupStatus
+    unavailableProjects: int = 0
+
+
+def backup_finished_at(root):
+    from backend.team_restore import BACKUP_STATUS, read_backup_metadata
+
+    finished = None
+    try:
+        record = read_backup_metadata(root, BACKUP_STATUS)
+        if record is not None:
+            if not isinstance(record, dict) or record.get("result", "succeeded") != "succeeded":
+                return None
+            recorded = datetime.fromisoformat(record["finishedAt"])
+            return recorded if recorded.tzinfo is not None else None
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+    # Before the status record existed, the timer and upgrade tool used these archive names.
+    backups = root / "backups"
+    for folder, pattern in (
+        (backups / "scheduled", r"\d{8}T\d{15}Z\.tar\.gz"),
+        (backups, r"\d{8}T\d{6}Z-[0-9a-f]{12}-\w+\.tar\.gz"),
+    ):
+        if folder.is_symlink():
+            continue
+        for archive in folder.glob("*.tar.gz"):
+            if archive.is_symlink() or not archive.is_file() or not re.fullmatch(pattern, archive.name):
+                continue
+            try:
+                at = datetime.fromtimestamp(archive.stat().st_mtime, timezone.utc)
+            except (OSError, ValueError, OverflowError):
+                continue
+            finished = max(finished, at) if finished is not None else at
+    return finished
+
+
+def backup_timer_enabled():
+    import subprocess
+
+    try:
+        result = subprocess.run(
+            ["systemctl", "--user", "is-enabled", "--", "modu-team-backup.timer"],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=1,
+        )
+        return result.returncode == 0 and result.stdout.strip() == "enabled"
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def backup_status(root):
+    import subprocess
+
+    schedule = "unknown"
+    try:
+        result = subprocess.run(
+            ["systemctl", "--user", "is-active", "modu-team-backup.timer"],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=1,
+        )
+        status = result.stdout.strip()
+        if result.returncode == 0 and status == "active":
+            schedule = "active"
+        elif status in ("inactive", "failed", "unknown"):
+            schedule = "inactive"
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return BackupStatus(finishedAt=backup_finished_at(root), schedule=schedule)
+
+
 def capacity(path):
     total, _, free = shutil.disk_usage(path)
     # Leave space for SQLite and logs even on small volumes; cap the proportional reserve.
@@ -117,10 +207,10 @@ def capacity(path):
     return total, free, minimum
 
 
-def check_space(path):
+def check_space(path, required=0):
     _, free, minimum = capacity(path)
-    if free < minimum:
-        raise ApiV2Error(507, "disk_nearly_full", "데이터 디스크의 여유 공간이 부족합니다.",
+    if free - required < minimum:
+        raise ApiV2Error(507, "disk_nearly_full", DISK_MESSAGE,
                          details={"freeBytes": free, "minimumFreeBytes": minimum})
 
 
@@ -155,19 +245,77 @@ def file_bytes(path, seen):
     return st.st_size
 
 
-def model_scope(project, model_id):
-    return hashlib.sha256(f"{store.v2_dir(project).resolve()}:{model_id}".encode()).hexdigest()
+def cache_owners(project, model_ids):
+    """Both prediction masks and the submitted photo/overlay are specific to a model."""
+    from .explanations import _display_scope
+    root = store.v2_dir(project).resolve()
+    return {hashlib.sha256(f"{root}:{scope}".encode()).hexdigest(): mid
+            for mid in model_ids for scope in (mid, _display_scope(project, mid))}
 
 
-def model_cache_files(project, model_id):
-    return image_cache.THUMBNAIL_CACHE_DIR.glob(f"v2-{model_scope(project, model_id)}-*.png")
+def cache_entries(folder):
+    try:
+        with os.scandir(folder) as files:
+            for file in files:
+                if file.name.startswith("v2-") and file.name.endswith(".png") and file.name[67:68] == "-":
+                    yield file.name[3:67], file.name
+    except FileNotFoundError:
+        return
+
+
+@lru_cache(maxsize=1)
+def cache_scope_index(folder, stamp):
+    # Lookup only. Never use this index to choose files for deletion.
+    return frozenset(scope for scope, _ in cache_entries(folder))
+
+
+def model_cache_files(project, model_ids):
+    """Walk the shared cache only once, including when reviewing an entire project."""
+    owners = cache_owners(project, model_ids)
+    if not owners:
+        return
+    folder = image_cache.THUMBNAIL_CACHE_DIR
+    for scope, name in cache_entries(folder):
+        if scope in owners:
+            yield folder / name
+
+
+def pending_model_cleanup(project, jobs):
+    deleted = {mid: job["deletedAt"] for mid, job in jobs.items()
+               if job.get("kind") == "training" and job.get("deletedAt") and re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", mid)}
+    if not deleted:
+        return {}
+    folder = Path(project["models_dir"])
+    try:
+        if folder.is_symlink() or not folder.resolve().is_relative_to(Path(project["project_dir"]).resolve()):
+            return deleted
+        try:
+            with os.scandir(folder) as files:
+                pending = {file.name for file in files if file.name in deleted}
+        except FileNotFoundError:
+            pending = set()
+        cache = image_cache.THUMBNAIL_CACHE_DIR
+        if len(pending) < len(deleted):
+            try:
+                stat = cache.stat()
+            except FileNotFoundError:
+                pass
+            else:
+                available = cache_scope_index(cache, (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns))
+                if available:
+                    owners = cache_owners(project, deleted.keys() - pending)
+                    pending.update(owners[scope] for scope in owners.keys() & available)
+    except OSError:
+        # Lack of read permission is not evidence that cleanup succeeded.
+        return deleted
+    return {mid: at for mid, at in deleted.items() if mid in pending}
 
 
 def project_bytes(project, seen, *, include_shared):
     root = store.v2_dir(project)
     state = store.read_state(project)
-    caches = [path for mid, job in state["jobs"].items() if job["kind"] == "training"
-              for path in model_cache_files(project, mid)] if include_shared else []
+    models = (mid for mid, job in state["jobs"].items() if job["kind"] == "training")
+    caches = model_cache_files(project, models) if include_shared else ()
     return dict(
         photos=sum(file_bytes(path, seen) for path in (store.photos_dir(project),store.unlabeled_dir(project),root / "originals")),
         models=sum(file_bytes(path, seen) for path in (Path(project["models_dir"]), root / "manifests", root / "family-inputs",
@@ -189,9 +337,10 @@ def project_disk_usage(project_id: str, request: Request) -> DiskReport:
 
 
 @router.get("/server/disk-usage", openapi_extra=policy("read", role="admin"))
-def server_disk_usage(request: Request) -> DiskReport:
+def server_disk_usage(request: Request) -> ServerDiskReport:
     root = Path(request.app.state.project_dir)
     totals = dict(photos=0,models=0,runs=0,caches=0)
+    unavailable = 0
     seen = set()
     for path in root.iterdir():
         if path.is_symlink() or path.name.startswith(".") or not store.is_v2_project(path):
@@ -199,11 +348,13 @@ def server_disk_usage(request: Request) -> DiskReport:
         try:
             project = _load_project_unfenced(path)
         except (OSError, ValueError, HTTPException):
+            unavailable += 1
             continue
         for category, size in project_bytes(project, seen, include_shared=False).items():
             totals[category] += size
     totals["caches"] += file_bytes(image_cache.THUMBNAIL_CACHE_DIR,seen)
-    return disk_report(root, totals)
+    return ServerDiskReport(**disk_report(root, totals).model_dump(), backup=backup_status(root.parent),
+                            unavailableProjects=unavailable)
 
 
 @router.get("/server/original-transfers", openapi_extra=policy("direct", role="admin"))
@@ -229,20 +380,21 @@ def references(project, state, model_id):
     for root in inspection.home(project).glob("[!.]*"):
         if root.is_symlink() or not (root / "run.sqlite").is_file():
             continue
-        with inspection.connection(root) as db:
-            spec = json.loads(db.execute("select spec from run").fetchone()[0])
-        if spec["modelId"] == model_id and root.name not in state.get("archivedInspections", {}):
+        if root.name not in state.get("archivedInspections", {}) and inspection.uses_model(root, model_id):
             yield root.name
 
 
 def remove_tree(path):
     if path.is_symlink():
         raise ApiV2Error(409, "artifact_integrity", "연결된 경로의 산출물을 지울 수 없습니다.")
-    if path.exists():
+    try:
         try:
-            shutil.rmtree(path)
-        except OSError as exc:
-            raise ApiV2Error(503, "artifact_cleanup_pending", "저장 파일 삭제를 마치지 못했습니다. 다시 시도하십시오.") from exc
+            path.lstat()
+        except FileNotFoundError:
+            return
+        shutil.rmtree(path)
+    except OSError as exc:
+        raise ApiV2Error(503, "artifact_cleanup_pending", "저장 파일 삭제를 마치지 못했습니다. 다시 시도하십시오.") from exc
 
 
 def model_path(project, model_id):
@@ -262,9 +414,15 @@ def purge_model(project, model_id, protected_source=None):
 
 
 def purge_files(project, model_id):
-    remove_tree(model_path(project, model_id))
-    for path in model_cache_files(project,model_id):
-        path.unlink(missing_ok=True)
+    path = model_path(project, model_id)
+    if image_cache.THUMBNAIL_CACHE_DIR.is_symlink():
+        raise ApiV2Error(409, "artifact_integrity", "모델 캐시 폴더를 확인하십시오.")
+    try:
+        for cached in list(model_cache_files(project, (model_id,))):
+            cached.unlink(missing_ok=True)
+    except OSError as exc:
+        raise ApiV2Error(503, "artifact_cleanup_pending", "모델 파일 삭제를 마치지 못했습니다. 다시 시도하십시오.") from exc
+    remove_tree(path)
 
 
 def remove_model(request, project, model_id, *, automatic=False, protected_source=None, exclude_job=None):
@@ -281,7 +439,7 @@ def remove_model(request, project, model_id, *, automatic=False, protected_sourc
         entry = routes.require_model_kind(project, model_id, kind="managed")
         state["jobs"] = {model_id:entry}
         if model_id == routes.active_model(project, state):
-            raise ApiV2Error(409, "model_active", "사용 중인 모델을 바꾼 뒤 삭제하십시오.")
+            raise ApiV2Error(409, "model_active", "운영 모델을 바꾼 뒤 삭제하십시오.")
         if entry.get("deletedAt"):
             purge_model(project, model_id, protected_source)
             return dict(id=model_id, deletedAt=entry["deletedAt"])
@@ -319,11 +477,20 @@ def deletion_summary(request, project, model_id):
 
 
 @router.delete(PROJECT + "/models/{model_id}", response_model=DeletedModel, openapi_extra=policy("destructive", role="admin"))
-def delete_model(project_id: str, model_id: str, request: Request):
+def delete_model(project_id: str, model_id: str, request: Request, cleanupOf: str | None = None):
     project = routes._project(request)
     with store.project_lock(project):
-        routes._check_approval_revision(request,store.read_state(project))
+        state = store.read_state(project)
+        routes._check_approval_revision(request, state)
+        if cleanupOf is not None:
+            verify_cleanup(state["jobs"].get(model_id), cleanupOf)
         return remove_model(request,project,model_id)
+
+
+def verify_cleanup(entry, deleted_at):
+    # An old browser tab can survive a restore. Cleanup must never become a fresh deletion.
+    if not deleted_at or not entry or entry.get("deletedAt") != deleted_at:
+        raise ApiV2Error(409, "deletion_changed", "삭제 기록이 달라졌습니다. 새로 고침 후 다시 확인하십시오.")
 
 
 @router.get(PROJECT + "/artifact-audit", responses={200: {"model": ArtifactAudit}},
@@ -349,6 +516,9 @@ def retention_settings(project_id: str, request: Request) -> RetentionStatus:
 @router.put(PROJECT + "/retention", openapi_extra=policy("write", RetentionSettings, role="admin"))
 def set_retention(project_id: str, request: Request, body: RetentionSettings) -> RetentionSettings:
     with store.transaction(routes._project(request)) as state:
+        expected = request.headers.get("X-Modu-Retention-Previous")
+        if expected is not None and expected != json.dumps(state.get("keepRecentModels")):
+            raise ApiV2Error(409, "retention_changed", "다른 곳에서 모델 자동 정리 설정을 바꿨습니다. 저장된 설정을 다시 확인하십시오.")
         state["keepRecentModels"] = body.keepRecentModels
         append_audit(state, event(request,"set_retention",**body.model_dump()))
     return body
@@ -378,12 +548,14 @@ def enforce_retention(request, project, warm_start=None, protected_source=None,e
 @router.get(PROJECT + "/inspections/{jid}/archive", response_model=ArchivedInspection, openapi_extra=policy("read"))
 def inspection_archive_status(project_id: str, jid: str, request: Request):
     project = routes._project(request)
-    state = store.read_state(project)
-    archive = state.get("archivedInspections", {}).get(jid)
+    state, _ = store.metadata(project)
+    archives = state.get("archivedInspections", {})
+    archive = archives.get(jid)
     if not archive:
-        inspection.receipt(project,jid)
-    return dict(id=jid, archivedAt=archive["at"] if archive else None,
-                deletedAt=archive.get("deletedAt") if archive else None)
+        inspection.receipt(project, jid, archives=archives)
+    deleted_at = archive.get("deletedAt") if archive else None
+    return dict(id=jid, archivedAt=archive["at"] if archive else None, deletedAt=deleted_at,
+                cleanupPending=bool(deleted_at) and inspection.deleted_run_files_remain(project, jid))
 
 
 @router.post(PROJECT + "/inspections/{jid}/archive", response_model=ArchivedInspection,
@@ -392,7 +564,7 @@ def archive_inspection(project_id: str, jid: str, request: Request):
     project = routes._project(request)
     with store.project_lock(project):
         root = inspection.receipt(project,jid)
-        if ledger().get(jid).state in ACTIVE:
+        if inspection.registered_job(project, jid)["state"] in ACTIVE:
             raise ApiV2Error(409,"inspection_active","진행 중인 검사를 먼저 중지하십시오.")
         with store.transaction(project) as state:
             archives = state.setdefault("archivedInspections", {})
@@ -407,23 +579,33 @@ def archive_inspection(project_id: str, jid: str, request: Request):
 
 @router.delete(PROJECT + "/inspections/{jid}", response_model=ArchivedInspection,
                openapi_extra=policy("destructive", role="admin"))
-def delete_inspection(project_id: str, jid: str, request: Request):
+def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: str | None = None):
     project = routes._project(request)
-    from . import inspection_counts
-    root = inspection.home(project) / jid
-    if re.fullmatch("[a-f0-9]{32}", jid) and not root.is_symlink() and (root / "run.sqlite").is_file():
-        inspection_counts.ensure(root)
+    from . import decision_records, field_evidence, inspection_counts
+    if not re.fullmatch("[a-f0-9]{32}", jid):
+        raise ApiV2Error(404, "not_found", "검사 작업을 찾을 수 없습니다.")
     with store.project_lock(project):
         state = store.read_state(project)
         routes._check_approval_revision(request,state)
         archive = state.get("archivedInspections", {}).get(jid)
+        if cleanupOf is not None:
+            verify_cleanup(archive, cleanupOf)
         if not archive:
             inspection.receipt(project,jid)
-            if ledger().get(jid).state in ACTIVE:
+            if inspection.registered_job(project, jid)["state"] in ACTIVE:
                 raise ApiV2Error(409,"inspection_active","진행 중인 검사를 먼저 중지하십시오.")
             raise ApiV2Error(409,"inspection_not_archived","검사 기록을 먼저 보관하십시오.")
         if not archive.get("deletedAt"):
             root = inspection.receipt(project,jid)
+            inspection.registered_job(project, jid)
+            inspection_counts.ensure(root)
+            directory = store.v2_dir(project)
+            if (directory / decision_records.FILE).is_file():
+                with decision_records.connection(directory) as db:
+                    if field_evidence.pending_run_review(db, jid, state):
+                        raise ApiV2Error(409, "inspection_evidence_pending",
+                                         "현장 근거에 필요한 확인이 남아 있어 삭제하지 않았습니다. "
+                                         "이 검사의 재검과 필요한 두 사람 확인을 먼저 마치십시오.")
             row = event(request,"delete_inspection",inspectionId=jid,modelId=archive["modelId"])
             # Preserve accounting and actor history in the project catalogue before removing files.
             with store.transaction(project) as fresh:

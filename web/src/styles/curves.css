@@ -1,0 +1,236 @@
+/* 학습 곡선 그림(components/CurveChart.tsx)과 학습 곡선·처리 시간 칸. 색은 tokens.css만 쓴다. */
+
+.cc {
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: var(--s-1);
+}
+.cc-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+.cc-title {
+  font-weight: 600;
+  font-size: var(--fs-ui);
+}
+.cc-unit {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.cc-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-4);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.cc-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+.cc-swatch {
+  display: block;
+  flex: none;
+}
+.cc-box {
+  min-width: 0;
+  width: 100%;
+  border-radius: var(--r-sm);
+}
+.cc-box:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.cc-svg {
+  display: block;
+  overflow: visible;
+  touch-action: pan-y;
+}
+.cc-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.cc-axis {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+.cc-tick {
+  fill: var(--text-3);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.cc-tick-y {
+  text-anchor: end;
+}
+.cc-tick-x {
+  text-anchor: middle;
+}
+.cc-xlabel {
+  text-anchor: middle;
+  fill: var(--text-2);
+}
+.cc-hit {
+  fill: transparent;
+  cursor: crosshair;
+}
+.cc-cursor {
+  stroke: var(--text-3);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+.cc-kept {
+  stroke: var(--pass);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 3;
+}
+.cc-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.cc-dashed {
+  stroke-dasharray: 6 4;
+}
+.cc-line.cc-accent {
+  stroke: var(--accent);
+}
+.cc-line.cc-neutral {
+  stroke: var(--text-2);
+}
+.cc-line.cc-muted {
+  stroke: var(--text-3);
+}
+.cc-line.cc-fail {
+  stroke: var(--fail);
+}
+.cc-dot {
+  stroke: var(--surface);
+  stroke-width: 1;
+}
+.cc-dot.cc-accent {
+  fill: var(--accent);
+}
+.cc-dot.cc-neutral {
+  fill: var(--text-2);
+}
+.cc-dot.cc-muted {
+  fill: var(--text-3);
+}
+.cc-dot.cc-fail {
+  fill: var(--fail);
+}
+.cc-dot-now {
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+.cc-readout {
+  margin: 0;
+  min-height: 1.4em;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.cc-table summary {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.cc-table table {
+  width: auto;
+  min-width: 50%;
+}
+.cc-table .table-wrap {
+  max-height: 320px;
+  overflow: auto;
+  margin-top: var(--s-2);
+}
+.cc-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-2);
+  box-shadow: inset 0 -1px var(--line);
+}
+.cc-kept-row th,
+.cc-kept-row td {
+  background: var(--pass-bg);
+}
+
+/* 학습 곡선 칸 (screens/train/TrainingCurves.tsx) */
+.curves-panel {
+  min-width: 0;
+}
+.run-curves {
+  margin-block: var(--s-4);
+}
+.curves-pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  align-items: end;
+}
+.curves-pickers .field {
+  min-width: 220px;
+}
+.curves-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: var(--s-5);
+}
+.curves-note {
+  margin: 0;
+}
+.curves-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-4);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+/* 한 장 처리 시간 (screens/train/ModelTimingView.tsx) */
+.timing-cell {
+  display: grid;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.timing-cell > .small {
+  font-size: var(--fs-xs);
+  word-break: keep-all;
+}
+.timing-condition {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.timing-value {
+  font-weight: 600;
+}
+.timing-condition {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.timing-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--s-1) var(--s-4);
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.timing-facts dt {
+  color: var(--text-3);
+}
+.timing-facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.run-curves:empty {
+  display: none;
+}

@@ -1,0 +1,132 @@
+"""Assistant trends use the operator's calendar and the whole period, even at the year boundary."""
+
+from datetime import datetime, timedelta, timezone
+import json
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from backend.api.v2 import decision_records, operation_trends
+from backend.tests.test_assistant_product_journeys import API, result, session, start_journey, wait
+from backend.tests.test_assistant_project_removal import project_path
+from backend.tests.test_v2_operation_trends import line
+
+pytest_plugins = ["backend.tests.test_team_server"]
+
+
+@pytest.fixture
+def project(session):
+    app, c = session
+    pid = c.post(API, json={"name": "기간 대조", "task": "classification"}).json()["id"]
+    return pid, project_path(app, pid) / "v2"
+
+
+def read(session, pid, days, zone="UTC"):
+    _, c = session
+    c.headers["X-Modu-Timezone"] = zone
+    history = []
+
+    def capture(ctx):
+        history.append(result(ctx, "operation_trends"))
+        return {"text": "운영 추이를 확인하십시오."}
+
+    rid, _ = start_journey(session, "운영 추이를 확인하십시오.", [
+        ("operation_trends", dict(project_id=pid, days=days)), ("final", capture),
+    ], project=pid)
+    page = wait(c, rid, "done", "failed")
+    assert page["state"] == "done", page["events"][-1]
+    event = next(e for e in page["events"] if e["type"] == "result"
+                 and e["operationId"].startswith("operation_trends_"))
+    assert len(history) == 1
+    view = event["result"]
+    assert view.get("timeZone") == zone
+    assert "timeZone" not in history[0] and zone not in json.dumps(history[0])
+    return history[0], view
+
+
+def test_the_whole_period_uses_browser_midnight_and_no_private_values(session, project):
+    pid, path = project
+    instant = datetime.now(timezone.utc).replace(hour=23, minute=56, second=0, microsecond=0) - timedelta(days=3)
+    with decision_records.connection(path) as db:
+        decision_records.save(db, line("one", "합격", when=instant.isoformat()))
+        decision_records.save(db, line("two", "재검", when=instant.isoformat(), name="확인 자료.png"))
+        decision_records.save(db, line("three", "불합격", model_verdict="NG", when=instant.isoformat(),
+                                       regions=[{"cls": "확인용 종류"}]))
+        decision_records.save(db, line("skip", "불합격", when=instant.isoformat(), trial=True))
+        decision_records.save(db, line("old", "불합격", model_verdict="NG",
+                                       when=(instant - timedelta(days=320)).isoformat()))
+
+    for length, zone in [(7, "UTC"), (7, "Etc/GMT-9"), (366, "Etc/GMT-9")]:
+        data, view = read(session, pid, length, zone)
+        expected = session[1].get(f"{API}/{pid}/operation-trends?days={length}").json()
+        assert data["start"] == expected["start"] and data["end"] == expected["end"]
+        assert data["periodDays"] == view["periodDays"] == length
+        assert data["totals"] == view["totals"] == expected["totals"]
+        assert data["totals"]["pending"] == 1
+        assert data["totals"]["failed"] == (1 if length == 7 else 2)
+        assert data["uncertainRecords"] == data["deletedPending"] == 0
+        assert data["days"] == expected["days"] and len(data["days"]) == length
+        day = next(row for row in data["days"] if row["pending"])
+        assert day["day"] == instant.astimezone(ZoneInfo(zone)).date().isoformat()
+        assert day["yieldRate"] == .5 and day["reviewRate"] == 1 / 3
+        assert "확인" not in json.dumps(data, ensure_ascii=False)
+        assert any(row["type"] and row["type"].startswith("label_") for row in data["pareto"])
+
+
+def test_unmeasured_yield_and_unreadable_trends_are_distinct(session, project):
+    pid, path = project
+    with decision_records.connection(path) as db:
+        decision_records.save(db, line("open", "재검", when=datetime.now(timezone.utc).isoformat()))
+    data, _ = read(session, pid, 14)
+    assert data["totals"] == dict(total=1, passed=0, failed=0, pending=1, routed=1, reviewRate=1, yieldRate=None)
+    with decision_records.connection(path) as db:
+        decision_records.save(db, line("rejected", "불합격", model_verdict="NG", when=datetime.now(timezone.utc).isoformat()))
+        decision_records.save(db, line("unknown", "재검", when="unreadable"))
+    partial, view = read(session, pid, 14)
+    for entry in (partial, view):
+        assert entry["uncertainRecords"] == 1
+        assert entry["partial"] is True
+        assert entry["knownFailed"] == 1 and "knownMisses" not in entry
+        assert not {"totals", "days", "hold", "pareto"} & entry.keys()
+
+
+def test_preparing_trends_never_expose_placeholder_zeros(session, project, monkeypatch):
+    pid, path = project
+
+    def preparing(db, *, directory):
+        assert directory == path
+        return 10, 300
+
+    monkeypatch.setattr(operation_trends, "prepare", preparing)
+    data, view = read(session, pid, 7)
+    for entry in (data, view):
+        assert entry["preparing"] is True
+        assert not {"totals", "days", "hold", "pareto", "uncertainRecords"} & entry.keys()
+
+
+def test_hold_omits_individual_evidence_and_mismatched_totals_are_refused():
+    from fastapi import HTTPException
+
+    from backend.assistant.trend_summary import summary
+
+    date = "2026-02-01"
+    counts = dict(total=2, passed=0, failed=1, pending=1, routed=2, yieldRate=0, reviewRate=1)
+    comparison = dict(held=2, confirmedFail=1, confirmedPass=0, open=1, deletedOpen=1, basisUnknown=0)
+    private = "제외할 자료"
+    hold = dict(**comparison, modelId=private, firstHeldDay=date, lastMissDay=date,
+                misses=[dict(decisionId=private, name=private, time=date, imageUrl=private)])
+    report = dict(start=date, end=date, timeZone="UTC", days=[dict(day=date, **counts)],
+                  totals=counts, failedPhotos=1, deletedPending=1, activeModelId=private,
+                  uncertainRecords=0, hold=hold, pareto=[dict(type=f"{private}{n}", count=1) for n in range(26)])
+    result = summary(report, lambda _: "label")
+    assert result["hold"] == comparison
+    assert result["additionalTypes"] == 6 and len(result["pareto"]) == 20
+    assert private not in json.dumps(result, ensure_ascii=False)
+    partial = summary(dict(report, uncertainRecords=1), lambda _: "label")
+    assert partial == dict(start=date, end=date, periodDays=1, partial=True, uncertainRecords=1,
+                           knownFailed=1, knownMisses=1, knownDeletedPending=1)
+    for patch in (dict(days=[]), dict(totals=dict(counts, yieldRate=1)), dict(deletedPending=2),
+                  dict(totals=dict(counts, routed=1, reviewRate=.5))):
+        with pytest.raises(HTTPException) as exc:
+            summary({**report, **patch}, lambda _: "label")
+        assert exc.value.status_code == 502

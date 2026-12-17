@@ -96,7 +96,7 @@ async function quality(page: Page) {
 
 /** 작업자: 아침 검사에 남은 재검을 한 장씩 확정한다. 검사는 미리 돌려 둔다(세지 않음). */
 async function worker(page: Page) {
-  await page.goto(`${WEB}/p/recent-screw/result/inspect?fake=fast`);
+  await page.goto(`${WEB}/p/recent-screw/operate/inspect?fake=fast`);
   const folder = page.getByRole('radio', { name: '서버 폴더' });
   if (await folder.count()) await folder.check({ force: true });
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();

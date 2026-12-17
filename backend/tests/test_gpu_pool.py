@@ -72,7 +72,31 @@ def test_gpu_settings_round_trip_and_admin_check(monkeypatch, tmp_path):
     assert api.put(path + "/settings", json=settings).json() == view
     assert api.get(path).json() == dict(settings=view, devices=[], weightFiles={
         "mscan_t_20230227-119e8c9f.pth": "missing", "yolox_tiny_8x8.pth": "invalid",
-    })
+    }, training=dict(state="ok", preference="auto", visibleDevices=None, message=None, action=None))
     assert api.put(path + "/settings", json=dict(settings, allowedGpuIndices=[1, 1])).status_code == 422
     admin = False
     assert api.put(path + "/settings", json=settings).status_code == 403
+
+
+def test_stale_gpu_settings_do_not_overwrite_another_administrator(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from backend.main import create_app
+    from backend.engine import shared_scheduler
+
+    pool = ResourceLeases(tmp_path / "leases")
+    monkeypatch.setattr(shared_scheduler, "shared_leases", lambda: pool)
+    monkeypatch.setattr(gpu_pool, "inventory", lambda leases: [])
+    app = create_app(project_dir=str(tmp_path / "projects"))
+    api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
+    path = "/api/v2/server/gpus/settings"
+    paused = dict(allowedGpuIndices=[], maxConcurrentJobs=3)
+    active = dict(allowedGpuIndices=None, maxConcurrentJobs=2)
+    initial = {"X-Modu-Gpu-Previous": "[null,0]"}
+    assert api.put(path, json=paused, headers=initial).status_code == 200
+    for previous in ("[null,0]", "[null,3]", "[[],2]", "invalid"):
+        refused = api.put(path, json=active, headers={"X-Modu-Gpu-Previous": previous})
+        assert refused.status_code == 409
+        assert refused.json()["code"] == "gpu_settings_changed"
+        assert api.get(path).json() == dict(paused, gpuCount=0, defaultConcurrency=0)
+    assert api.put(path, json=active, headers={"X-Modu-Gpu-Previous": "[[],3]"}).status_code == 200
+    assert api.get(path).json() == dict(active, gpuCount=0, defaultConcurrency=0)

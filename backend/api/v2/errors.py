@@ -1,6 +1,8 @@
 """Error shape of /api/v2: every failure is ``{"code": str, "message": str}`` with a meaningful HTTP status."""
 from __future__ import annotations
 
+from backend.contracts.josa import josa
+
 from typing import Any, Optional
 
 from fastapi import HTTPException, Request
@@ -23,7 +25,7 @@ class ApiV2Error(Exception):
 
 
 def not_found(what: str = "요청한 항목") -> ApiV2Error:
-    return ApiV2Error(404, "not_found", f"{what}을(를) 이 프로젝트에서 찾을 수 없습니다.")
+    return ApiV2Error(404, "not_found", f"{josa(what, '을/를')} 이 프로젝트에서 찾을 수 없습니다.")
 
 
 def not_available(task: str) -> ApiV2Error:
@@ -50,6 +52,31 @@ def _is_v2(request: Request) -> bool:
     return request.url.path.startswith(PREFIX) or request.url.path == PREFIX.rstrip("/")
 
 
+def storage_full(exc: Exception, project_dir=None) -> bool:
+    """An I/O error alone does not prove the data volume is full. Check the free-space reserve too."""
+    import errno
+    import sqlite3
+
+    if isinstance(exc, OSError):
+        return exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code == sqlite3.SQLITE_FULL:
+        return True
+    if code is None or code & 0xFF != sqlite3.SQLITE_IOERR:
+        return False
+    from backend.engine.job_store import user_data_root
+    from .lifecycle import capacity
+
+    for path in (project_dir, user_data_root()):
+        try:
+            _, free, minimum = capacity(path) if path else (0, 1 << 62, 0)
+        except OSError:
+            continue
+        if free < max(minimum, 1 << 20):
+            return True
+    return False
+
+
 def install_error_handlers(app) -> None:
     """ApiV2Error anywhere, plus request validation and HTTPException on /api/v2 paths only; other paths keep
     FastAPI's default bodies, so the old routes answer exactly as before."""
@@ -70,6 +97,21 @@ def install_error_handlers(app) -> None:
         where = ".".join(str(part) for part in first.get("loc", ()) if part != "body")
         return JSONResponse({"code": "invalid_request", "message": f"{where}: {first.get('msg', '잘못된 요청')}"},
                             status_code=422)
+
+    import sqlite3
+
+    async def _disk_full(request: Request, exc: Exception):
+        """A write that ran out of space part-way answers like the free-space check (507), not as a server fault;
+        the catalogue transaction was rolled back, so nothing changed. Every other error is raised on as before.
+        SQLite reports a page that found no room as SQLITE_FULL, but a write-ahead log or shared-memory file that
+        could not grow as an I/O error: that one counts as the same shortage only while the volume is out of room."""
+        if not _is_v2(request) or not storage_full(exc, getattr(request.app.state, "project_dir", None)):
+            raise exc
+        from .lifecycle import DISK_MESSAGE
+        return JSONResponse({"code": "disk_nearly_full", "message": DISK_MESSAGE}, status_code=507)
+
+    app.add_exception_handler(OSError, _disk_full)
+    app.add_exception_handler(sqlite3.OperationalError, _disk_full)
 
     from starlette.exceptions import HTTPException as StarletteHTTPException
 

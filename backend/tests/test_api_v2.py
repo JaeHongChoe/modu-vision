@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 import threading
 import time
+import unicodedata
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -47,16 +50,57 @@ def server(tmp_path_factory):
     return app, api
 
 
-def wait(api, project, job, until=("done", "failed", "stopped"), timeout=180, condition=None):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+def _position(view):
+    return view.get("state"), view.get("stage"), view.get("epoch"), view.get("step")
+
+
+def wait_for_model_timings():
+    """Finish already queued measurements before replacing prediction hooks or comparing model records.
+
+    Training completion schedules measurement on one worker. A sentinel behind its queue also waits for
+    measurements which have not yet started, unlike checking the current model's measuring flag.
+    """
+    from backend.api.v2 import model_timing
+    model_timing._background.submit(lambda: None).result(timeout=180)
+
+
+def wait(api, project, job, until=("done", "failed", "stopped"), timeout=180, condition=None, while_moving=False):
+    """Poll a job until it ends or ``condition`` holds.
+
+    ``while_moving`` is for real CPU training, whose speed follows the load of the machine (eight shards share it):
+    past ``timeout`` the wait goes on only while the job keeps reporting a new stage, epoch or step at least once
+    every two minutes, and never beyond four times ``timeout``. A job that stops moving still fails at ``timeout``.
+    An automatic training job moves when one of its candidate trainings does. Two minutes, because preparing a
+    training and finishing it report nothing in between: with the test held to a fifth of its usual speed those two
+    silences measured 64 and 72 seconds."""
+    start = moved = time.monotonic()
+    seen = None
+    while True:
         response = api.get(f"/api/v2/projects/{project}/jobs/{job}")
         assert response.status_code == 200, response.text
         view = response.json()
         if view["state"] in until or (condition and condition(view)):
             return view
+        now = time.monotonic()
+        marker = (_position(view), *(
+            (row.get("state"), _position(row.get("progress") or {})) for row in view.get("candidates") or []
+        ))
+        if marker != seen:
+            seen, moved = marker, now
+        if now - start >= timeout and not (while_moving and now - moved < 120 and now - start < 4 * timeout):
+            raise AssertionError(f"job {job} did not reach {until} in {now - start:.0f}s: {view}")
         time.sleep(0.5)
-    raise AssertionError(f"job {job} did not reach {until}: {view}")
+
+
+@pytest.fixture
+def installed_optional_task_engines(monkeypatch, tmp_path):
+    """Advertise installations for tests that stub inference or seed saved models."""
+    from backend.engine.ocr_runtime import files
+
+    for filename in files("mobile", "mobile"):
+        (tmp_path / filename).touch()
+    monkeypatch.setenv("MODU_OCR_WEIGHTS", str(tmp_path))
+    monkeypatch.setenv("MODU_ENHANCEMENT_PYTHON", sys.executable)
 
 
 def create(api, name="분류", task="classification"):
@@ -73,6 +117,20 @@ def imported(api, project, **drop):
     assert job["kind"] == "import" and job["projectId"] == project
     assert wait(api, project, job["id"])["state"] == "done"
     return job
+
+
+def relabel(api, project, photo, label):
+    """A label save names the revision the caller just read."""
+    current = photo["revision"] if "revision" in photo else next(
+        row["revision"] for row in photos(api, project, limit=500)["items"] if row["id"] == photo["id"])
+    return api.patch(f"/api/v2/projects/{project}/photos/{photo['id']}",
+                     json={"label": label, "revision": current})
+
+
+def move_photos(api, project, ids, label):
+    listing = {row["id"]: row["revision"] for row in photos(api, project, limit=500)["items"]}
+    return api.post(f"/api/v2/projects/{project}/photos/move",
+                    json={"ids": ids, "label": label, "revisions": {pid: listing[pid] for pid in ids if pid in listing}})
 
 
 def photos(api, project, **params):
@@ -104,11 +162,11 @@ def trained(server):
     assert len(first["items"]) == 10 and len(rest["items"]) == 6 and rest["nextCursor"] is None
     # Relabel there and back (the file moves, the id stays)
     photo = listing["items"][0]
-    moved = api.patch(f"/api/v2/projects/{project}/photos/{photo['id']}", json={"label": "NG"})
+    moved = relabel(api, project, photo, "NG")
     assert moved.status_code == 200, moved.text
     assert moved.json()["photo"]["id"] == photo["id"] and moved.json()["photo"]["label"] == "NG"
     assert moved.json()["counts"]["labels"] == {"NG": 9, "OK": 7}
-    back = api.patch(f"/api/v2/projects/{project}/photos/{photo['id']}", json={"label": "OK"})
+    back = relabel(api, project, moved.json()["photo"], "OK")
     assert back.json()["photo"]["label"] == "OK" and back.json()["photo"]["split"] == photo["split"]
     thumbnail = api.get(photo["thumbnailUrl"])
     assert thumbnail.status_code == 200 and thumbnail.headers["content-type"] == "image/jpeg"
@@ -129,7 +187,8 @@ def test_journey_results_list_wrong_photos_from_engine_facts_only(server, traine
     models = api.get(f"/api/v2/projects/{project}/models").json()["items"]
     saved = next(item for item in models if item["id"] == model)
     assert saved["displayName"] == result["modelDisplayName"]
-    assert saved["displayName"].endswith(" UTC") and model not in saved["displayName"]
+    assert model not in saved["displayName"]
+    datetime.strptime(saved["displayName"].rsplit(" · ", 1)[1], "%Y-%m-%d %H:%M")
     assert result["split"] == "val" and result["usedForSelection"] is True and result["total"] == 4
     assert result["correct"] == 4 - len(result["mistakes"])
     assert result["mistakes"], "identical-looking classes must leave wrong photos"
@@ -144,7 +203,7 @@ def test_journey_results_list_wrong_photos_from_engine_facts_only(server, traine
     no_server_paths(result, app)
 
 
-def test_journey_predict_one_new_photo(server, trained):
+def test_journey_predict_one_new_photo(server, trained, tmp_path, monkeypatch):
     app, api = server
     project, model = trained
     response = api.post(f"/api/v2/projects/{project}/models/{model}/predict",
@@ -154,6 +213,26 @@ def test_journey_predict_one_new_photo(server, trained):
     assert body["prediction"] in {"OK", "NG"} and body["verdict"] in {"OK", "NG", "REVIEW"}
     assert 0 < body["confidence"] <= 1
     assert not list((Path(app.state.project_dir)).glob("*/v2/predict/*")), "the uploaded photo is not kept"
+    data = io.BytesIO()
+    Image.new("L", (3072, 256), 114).save(data, "TIFF")
+    preview = api.post(f"/api/v2/projects/{project}/models/{model}/predict?explain=true",
+                       files={"file": ("one.tif", data.getvalue(), "image/tiff")}).json()
+    assert (preview["width"], preview["height"]) == (3072, 256)
+    with Image.open(io.BytesIO(api.get(preview["originalUrl"]).content)) as image:
+        assert image.format == "PNG" and image.width == 2048 and image.height == 171
+    import base64
+    from backend.api.v2 import image_cache
+    monkeypatch.setattr(image_cache, "THUMBNAIL_CACHE_DIR", tmp_path / "trial-preview")
+    other = io.BytesIO()
+    Image.new("L", (3072, 256), 112).save(other, "TIFF")
+    inline = api.post(f"/api/v2/projects/{project}/models/{model}/predict?explain=true",
+                      data={"preview": "inline"}, files={"file": ("second.tif", other.getvalue(), "image/tiff")}).json()
+    assert inline["width"] == 3072 and inline["height"] == 256
+    assert inline["originalUrl"].startswith("data:image/png;base64,")
+    with Image.open(io.BytesIO(base64.b64decode(inline["originalUrl"].split(",")[1], validate=True))) as image:
+        assert image.format == "PNG" and image.size == (2048, 171) and image.getpixel((67, 33)) == (112, 112, 112)
+    assert not list(image_cache.THUMBNAIL_CACHE_DIR.glob("v2-*.png"))
+    assert not list((Path(app.state.project_dir)).glob("*/v2/predict/*"))
     bad = api.post(f"/api/v2/projects/{project}/models/{model}/predict", files={"file": ("x.png", b"nope", "image/png")})
     assert bad.status_code == 422 and bad.json()["code"] == "unreadable"
 
@@ -176,10 +255,19 @@ def test_cancel_stays_stopping_until_exit_and_release_are_confirmed(server):
     from concurrent.futures import ThreadPoolExecutor
     def edit(index):
         photo = before_edits[index % len(before_edits)]
-        return api.patch(f"/api/v2/projects/{project}/photos/{photo['id']}", json={"label": "OK" if photo["label"] == "NG" else "NG"})
+        return photo["id"], relabel(api, project, photo, "OK" if photo["label"] == "NG" else "NG")
     with ThreadPoolExecutor(max_workers=20) as pool:
-        responses = list(pool.map(edit, range(20)))
-    assert all(r.status_code == 200 for r in responses)
+        results = list(pool.map(edit, range(20)))
+    # Twenty saves at once, four of them a second save of a photo with the revision both read: every photo is saved
+    # once, and the second save of the same revision is refused instead of silently replacing the first.
+    by_photo = {}
+    for pid, response in results:
+        by_photo.setdefault(pid, []).append(response)
+    for pid, answers in by_photo.items():
+        assert sorted(r.status_code for r in answers) == [200] + [409] * (len(answers) - 1), [r.text for r in answers]
+        assert all(r.json()["code"] == "revision_conflict" for r in answers if r.status_code == 409)
+    responses = [r for _, r in results if r.status_code == 200]
+    assert len(responses) == len(before_edits)
     assert all(any(c["modelId"] == job for c in r.json()["inputChanges"]) for r in responses)
     for busy in (api.post(f"/api/v2/projects/{project}/labels", json={"name": "새것"}),
                  api.patch(f"/api/v2/projects/{project}/labels/OK", json={"name": "Good"}),
@@ -271,14 +359,15 @@ def test_fewer_than_two_labels_unlabeled_and_duplicates(server):
     assert by_name["copy.png"]["duplicateOf"] == by_name["OK-0.png"]["id"]
     assert listing["counts"]["unlabeled"] == 2 and listing["duplicateCount"] == 1
     # Giving one a new label, then clearing another
-    labeled = api.patch(f"/api/v2/projects/{project}/photos/{by_name['loose.png']['id']}", json={"label": "NG"})
+    labeled = relabel(api, project, by_name["loose.png"], "NG")
     assert labeled.json()["photo"]["label"] == "NG" and labeled.json()["photo"]["split"] in {"train", "val"}
-    cleared = api.patch(f"/api/v2/projects/{project}/photos/{by_name['OK-1.png']['id']}", json={"label": None})
+    cleared = relabel(api, project, by_name["OK-1.png"], None)
     cleared_photo = cleared.json()["photo"]
     assert cleared_photo.pop("reviewedBy") == "process-token" and cleared_photo.pop("reviewedAt") > 0
     assert cleared_photo | {"thumbnailUrl": None} == {
         "id": by_name["OK-1.png"]["id"],
         "name": "OK-1.png",
+        "revision": by_name["OK-1.png"]["revision"] + 1,
         "thumbnailUrl": None,
         "originalUrl": f"/api/v2/projects/{project}/photos/{by_name['OK-1.png']['id']}/original",
         "width": 64,
@@ -289,7 +378,7 @@ def test_fewer_than_two_labels_unlabeled_and_duplicates(server):
     small = api.post(f"/api/v2/projects/{project}/training", json={})
     assert small.status_code == 422 and small.json()["code"] == "not_enough_photos"
     # Label names are case-insensitive: "ng" joins the existing NG folder
-    joined = api.patch(f"/api/v2/projects/{project}/photos/{by_name['copy.png']['id']}", json={"label": "ng"})
+    joined = relabel(api, project, by_name["copy.png"], "ng")
     assert joined.json()["photo"]["label"] == "NG"
 
 
@@ -320,9 +409,9 @@ def test_two_projects_interleave_without_crossing(server, trained):
                 listing = photos(client, project)
                 assert set(listing["counts"]["labels"]) == set(labels), listing["counts"]
                 photo = listing["items"][0]
-                moved = client.patch(f"/api/v2/projects/{project}/photos/{photo['id']}", json={"label": labels[1]})
+                moved = relabel(client, project, photo, labels[1])
                 assert moved.status_code == 200, moved.text
-                client.patch(f"/api/v2/projects/{project}/photos/{photo['id']}", json={"label": labels[0]})
+                relabel(client, project, moved.json()["photo"], labels[0])
         except BaseException as exc:  # reported in the main thread
             errors.append(exc)
 
@@ -336,7 +425,7 @@ def test_two_projects_interleave_without_crossing(server, trained):
     photos_a, photos_b = photos(api, a)["items"], photos(api, b)["items"]
     assert {p["label"] for p in photos_a} == {"cat", "dog"} and {p["label"] for p in photos_b} == {"bolt", "nut"}
     # Foreign ids are 404
-    assert api.patch(f"/api/v2/projects/{b}/photos/{photos_a[0]['id']}", json={"label": "nut"}).status_code == 404
+    assert relabel(api, b, photos_a[0], "nut").status_code == 404
     assert api.get(f"/api/v2/projects/{b}/photos/{photos_a[0]['id']}/thumbnail").status_code == 404
     assert api.get(f"/api/v2/projects/{a}/jobs/{model}").status_code == 404
     assert api.get(f"/api/v2/projects/{a}/models/{model}/results").status_code == 404
@@ -377,14 +466,14 @@ def test_predict_without_a_normal_class_returns_the_top_label_and_no_verdict(ser
     assert body["verdict"] is None  # no class is a recognised normal class
 
 
-def test_predict_with_a_normal_class_fills_the_verdict_from_the_top_label(server, trained):
+def test_predict_holds_a_normal_top_label_without_prospective_evidence(server, trained):
     app, api = server
     project, model = trained
     assert api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": 0}).status_code == 200
     try:
         body = api.post(f"/api/v2/projects/{project}/models/{model}/predict",
                         files={"file": ("new.png", png(dot=201), "image/png")}).json()
-        assert body["verdict"] == ("OK" if body["prediction"] == "OK" else "NG")
+        assert body["verdict"] == ("REVIEW" if body["prediction"] == "OK" else "NG")
     finally:
         api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": None})
 
@@ -401,6 +490,99 @@ def test_wrapper_folder_is_stripped_despite_hidden_and_non_image_files(server):
     assert sorted(s["reason"] for s in response.json()["import"]["skipped"]) == ["hidden", "not_image"]
     wait(api, project, response.json()["id"])
     assert photos(api, project)["counts"]["labels"] == {"NG": 2, "OK": 2}
+
+
+@pytest.mark.parametrize("first", ["NFC", "NFD"])
+def test_same_class_across_korean_folder_spellings_keeps_its_first_name(server, first):
+    _, api = server
+    project = create(api)
+    initial = tuple(unicodedata.normalize(first, name) for name in ("양품", "불량"))
+    other = tuple(unicodedata.normalize("NFD" if first == "NFC" else "NFC", name) for name in initial)
+    imported(api, project, labels=initial, per_label=1)
+    imported(api, project, labels=other, per_label=1, offset=2)
+    listing = photos(api, project)
+    assert listing["counts"]["labels"] == dict.fromkeys(initial, 2)
+    assert {row["name"] for row in listing["items"]} == {f"{label}-0.png" for label in initial + other}
+    base = f"/api/v2/projects/{project}"
+    duplicate = api.post(base + "/labels", json={"name": other[0]})
+    assert duplicate.status_code == 409 and duplicate.json()["code"] == "label_exists"
+    renamed = api.patch(base + "/labels/" + initial[1], json={"name": other[0]})
+    assert renamed.status_code == 409 and renamed.json()["code"] == "label_exists"
+    assert api.patch(base, json={"normalLabel": other[0]}).json()["normalLabel"] == initial[0]
+    assert photos(api, project)["counts"]["labels"] == dict.fromkeys(initial, 2)
+
+
+def test_folder_spelling_does_not_expand_the_approved_model_role(server):
+    from backend.api.v2.verdict import project_normal_classes
+
+    alias = unicodedata.normalize("NFD", "양품")
+    legacy = {"normal_label": "양품", "photos": {}, "labels": [alias, "불량"]}
+    assert project_normal_classes([alias, "불량"], legacy) == set()
+    _, api = server
+    project = api.post("/api/v2/projects", json={"name": "첫 등록", "normalLabel": "양품"}).json()["id"]
+    imported(api, project, labels=(alias, "불량"), per_label=1)
+    assert photos(api, project)["counts"]["labels"] == {"양품": 1, "불량": 1}
+
+
+def test_legacy_equivalent_labels_stay_separate_until_the_operator_renames_one(server):
+    from backend.api.v2 import store
+
+    app, api = server
+    project = create(api)
+    base = f"/api/v2/projects/{project}"
+    imported(api, project, labels=("양품", "불량"), per_label=3)
+    alias = unicodedata.normalize("NFD", "양품")
+    folder, = Path(app.state.project_dir).glob(f"*-{project}")
+    with store.transaction({"project_dir": str(folder), "task": "classification"}) as state:
+        state["labels"] = ["양품", alias, "불량"]
+        state["normal_label"] = "양품"
+    before = photos(api, project)["counts"]["labels"]
+    assert before == {"양품": 3, alias: 0, "불량": 3}
+    selection = api.patch(base, json={"normalLabel": alias})
+    assert selection.status_code == 422 and selection.json()["code"] == "ambiguous_label"
+    automatic = api.post(base + "/training", json={"candidateBudget": 2})
+    assert automatic.status_code == 422 and automatic.json()["code"] == "ambiguous_label"
+    for path in ("/training/preflight", "/training"):
+        refused = api.post(base + path, json={})
+        assert refused.status_code == 422 and refused.json()["code"] == "ambiguous_label"
+    files, data = folder_drop(labels=("양품",), per_label=1, offset=9)
+    upload = api.post(base + "/imports", files=files, data=data)
+    assert upload.status_code == 422 and upload.json()["code"] == "ambiguous_label"
+    assert photos(api, project)["counts"]["labels"] == before
+    changed = api.patch(base + "/labels/" + alias, json={"name": "확인 전"})
+    assert changed.status_code == 200
+    assert changed.json()["counts"]["labels"] == {"양품": 3, "확인 전": 0, "불량": 3}
+    assert changed.json()["normalLabel"] == "양품"
+
+
+@pytest.mark.parametrize("paths", [["양품/a.png", "불량/a.png"], ["a.png", "a.png"]])
+def test_skipped_duplicate_filename_keeps_the_request_position(server, paths):
+    _, api = server
+    base = "/api/v2/projects/" + create(api)
+    for bad in (1, 0):
+        files = [("files", ("a.png", b"broken" if i == bad else png(dot=i))) for i in range(2)]
+        result = api.post(base + "/imports", files=files, data={"relativePaths": paths})
+        assert result.status_code == 202, result.text
+        job = result.json()
+        assert job["import"]["skipped"] == [{"name": "a.png", "reason": "unreadable", "sourceIndex": bad}]
+        assert api.get(base + "/jobs/" + job["id"]).json()["import"] == job["import"]
+
+
+def test_conflicting_class_folders_are_never_imported_as_normal(server):
+    _, api = server
+    created = api.post("/api/v2/projects", json={"name": "겹친 폴더", "variant": "goodbad", "normalLabel": "정상"})
+    project = created.json()["id"]
+    base = f"/api/v2/projects/{project}"
+    paths = ["정상/a.png", "정상/불량/b.png", "양품/NG/c.png", "모음/OK/불량/d.png"]
+    files = [("files", (path.split("/")[-1], png(dot=i), "image/png")) for i, path in enumerate(paths)]
+    refused = api.post(base + "/imports", files=files, data={"relativePaths": paths, "label": "정상"})
+    assert refused.status_code == 422 and refused.json()["code"] == "label_folder_conflict"
+    assert photos(api, project)["counts"]["total"] == 0
+    result = api.post(base + "/imports", files=files, data={"relativePaths": paths})
+    assert result.status_code == 202, result.text
+    assert {p["name"]: p["label"] for p in photos(api, project)["items"]} == {
+        "a.png": "정상", "b.png": None, "c.png": None, "d.png": None,
+    }
 
 
 def test_project_variant_is_kept_and_returned(server):
@@ -453,7 +635,7 @@ def test_delete_photos_and_manage_labels(server):
     assert api.get(f"/api/v2/projects/{project}").json()["labels"] == ["NG", "OK", "긁힘"]
     refused = api.post(f"/api/v2/projects/{project}/training", json={})
     assert refused.status_code == 422 and refused.json()["code"] == "not_enough_photos"
-    moved = api.patch(f"/api/v2/projects/{project}/photos/{ok[3]['id']}", json={"label": "긁힘"})
+    moved = relabel(api, project, ok[3], "긁힘")
     assert moved.json()["counts"]["labels"] == {"NG": 4, "OK": 0, "긁힘": 1}  # OK stays as an empty label
     renamed = api.patch(f"/api/v2/projects/{project}/labels/{'긁힘'}", json={"name": "Scratch"})
     assert renamed.status_code == 200 and renamed.json()["counts"]["labels"] == {"NG": 4, "OK": 0, "Scratch": 1}
@@ -469,12 +651,60 @@ def test_delete_photos_and_manage_labels(server):
     assert folders == sorted(map(class_folder, ("NG", "scratch")))  # an empty label never has a folder (no class without photos)
 
 
+def test_model_report_shows_a_missed_defect_with_its_photo(server, monkeypatch):
+    """A model that let a defect pass still gets its report, and the missed photo is pictured in it."""
+    app, api = server
+    project = create(api, "놓친 불량 보고서")
+    imported(api, project, per_label=4, offset=7400)
+    model = train(api, project)["modelId"]
+    from backend.api.v2 import report_tables
+    from backend.tests.test_api_v2_reports import files
+    evaluated = report_tables.model_rows
+    missed = []
+
+    def with_a_missed_defect(request, project_, model_id):
+        result, state, entry, policy, rows, known = evaluated(request, project_, model_id)
+        row = next(r for r in rows if (state["photos"].get(r.get("photoId")) or {}).get("sha256"))
+        row.update(defective=True, truth="NG", verdict="OK", verdictAtThreshold="OK")
+        missed.append(row["name"])
+        return result, state, entry, policy, rows, known
+
+    monkeypatch.setattr(report_tables, "model_rows", with_a_missed_defect)
+    html, _, _ = files(api, api.post(f"/api/v2/projects/{project}/models/{model}/reports"))
+    assert missed
+    pictured = f'<td>{missed[0]}<img alt="판정 근거 사진" src="data:image/jpeg;base64,'
+    assert any(line.startswith(pictured) for line in html.split("<tr>"))
+
+
+def test_detection_search_without_candidates_picks_its_own(server, monkeypatch):
+    """A search request that names no candidates reads the project's boxes to choose them; it must not fail there."""
+    app, api = server
+    from backend.api.v2 import search_jobs
+    from backend.api.v2.errors import ApiV2Error
+    project = create(api, "후보 없는 탐색", task="detection")
+    chosen = []
+
+    def stop_before_training(request, project_, candidates, max_runs):
+        chosen.extend(candidates)
+        raise ApiV2Error(409, "stopped_by_test", "시험이 학습 시작 전에 멈췄습니다.")
+
+    monkeypatch.setattr(search_jobs, "submit", stop_before_training)
+    response = api.post(f"/api/v2/projects/{project}/training/search", json={"maxRuns": 2})
+    assert response.status_code == 409 and response.json()["code"] == "stopped_by_test", response.text
+    assert len(chosen) == 2 and all(c.model != "oriented_yolox_tiny" for c in chosen)
+
+
 def test_wrong_photo_keeps_its_photo_after_it_is_moved(server):
     app, api = server
-    project = create(api, "옮긴 오답")
-    imported(api, project, per_label=4, offset=7000)
-    model = train(api, project)["modelId"]
-    first = api.get(f"/api/v2/projects/{project}/models/{model}/results").json()
+    # The smoke model cannot separate the classes, so it almost always gets an evaluation photo wrong; the photos
+    # that land in the evaluation split are drawn afresh for each project, and now and then it gets them all right.
+    for attempt in range(5):
+        project = create(api, f"옮긴 오답 {attempt}")
+        imported(api, project, per_label=4, offset=7000 + attempt * 20)
+        model = train(api, project)["modelId"]
+        first = api.get(f"/api/v2/projects/{project}/models/{model}/results").json()
+        if first["mistakes"]:
+            break
     assert first["mistakes"]
     from backend.tests.test_api_v2_reports import files
     report_url = f"/api/v2/projects/{project}/models/{model}/reports"
@@ -487,11 +717,23 @@ def test_wrong_photo_keeps_its_photo_after_it_is_moved(server):
     assert len(new_ids) == 2 and all(latest[pid] in ("train", "val") for pid in new_ids)
     wrong = first["mistakes"][0]["photo"]
     other = "NG" if wrong["label"] == "OK" else "OK"
-    assert api.patch(f"/api/v2/projects/{project}/photos/{wrong['id']}", json={"label": other}).status_code == 200
+    assert relabel(api, project, wrong, other).status_code == 200
     after = api.get(f"/api/v2/projects/{project}/models/{model}/results")
     assert after.status_code == 200, after.text
     body = after.json()
     assert body == first
+    # A correction joins live revisions only on request. Its read must not alter the frozen evidence.
+    edit_url = f"/api/v2/projects/{project}/models/{model}/results?includeCurrentLabels=true"
+    editable = api.get(edit_url).json()
+    target = editable.pop("currentLabels")[wrong["id"]]
+    assert target == dict(label=other, revision=wrong["revision"] + 1, predictionAvailable=True)
+    assert editable == first
+    label_url = f"/api/v2/projects/{project}/photos/{wrong['id']}"
+    stale = api.patch(label_url, json=dict(label=wrong["label"], revision=wrong["revision"], existingLabelOnly=True))
+    assert stale.status_code == 409 and stale.json()["code"] == "revision_conflict"
+    renamed = api.patch(label_url, json=dict(label="없는 이름표", revision=target["revision"], existingLabelOnly=True))
+    assert renamed.status_code == 409 and renamed.json()["code"] == "revision_conflict"
+    assert api.get(edit_url).json()["currentLabels"][wrong["id"]] == target
     assert len(first["splitDigest"]) == 64
     for field in ("splitDigest", "splitCounts", "evaluatedAt", "correct", "total", "confusion"):
         assert body[field] == first[field]
@@ -502,14 +744,19 @@ def test_wrong_photo_keeps_its_photo_after_it_is_moved(server):
     gone = next(m for m in api.get(f"/api/v2/projects/{project}/models/{model}/results").json()["mistakes"]
                 if m["name"] == moved["name"])
     assert gone == moved
+    assert api.get(edit_url).json()["currentLabels"][wrong["id"]] is None
     archived = api.get(gone["photo"]["thumbnailUrl"])
     assert archived.status_code == 200 and archived.headers["content-type"] == "image/jpeg"
 
     _, _, later_sheets = files(api, api.post(report_url))
-    # Only the report generation time is expected to change.
+    # All historical answers are identical. Apart from the document identity the live catalogue
+    # indicator must change in exactly one cell, from unchanged to changed.
     import re
-    timestamp = r"\d{4}-\d{2}-\d{2}T[\d:.+-]+Z?"
-    assert re.sub(timestamp, "", later_sheets) == re.sub(timestamp, "", original_sheets)
+    identity = r"\d{4}-\d{2}-\d{2}T[\d:.+-]+Z?|\d{4}-\d{2}-\d{2} \d{2}:\d{2}|RPT-[0-9A-F]{10}"
+    indicator = r'(>데이터 변경</t></is></c><c [^>]+><is><t [^>]+>)없음(</t>)'
+    expected, replacements = re.subn(indicator, r"\g<1>있음\g<2>", original_sheets)
+    assert replacements == 1
+    assert re.sub(identity, "", later_sheets) == re.sub(identity, "", expected)
 
 
 # ---------------------------------------------------------------- label roles, review verdict, project delete, resend
@@ -551,7 +798,7 @@ def test_recorded_normal_label_drives_pass_fail_and_review(server):
         return response.json()
 
     body = judge()
-    assert body["verdict"] == ("OK" if body["prediction"] == "좋음" else "NG")
+    assert body["verdict"] == ("REVIEW" if body["prediction"] == "좋음" else "NG")
     # Review below the threshold
     assert api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": 0.99}).json()["reviewThreshold"] == 0.99
     assert judge()["verdict"] == "REVIEW"
@@ -562,7 +809,7 @@ def test_recorded_normal_label_drives_pass_fail_and_review(server):
     renamed = api.patch(f"/api/v2/projects/{project}/labels/좋음", json={"name": "합격"})
     assert renamed.json()["normalLabel"] == "합격"
     body = judge()
-    assert body["prediction"] in {"좋음", "나쁨"} and body["verdict"] == ("OK" if body["prediction"] == "좋음" else "NG")
+    assert body["prediction"] in {"좋음", "나쁨"} and body["verdict"] == ("REVIEW" if body["prediction"] == "좋음" else "NG")
     # Another label taking the old name is not normal
     api.patch(f"/api/v2/projects/{project}/labels/나쁨", json={"name": "좋음"})
     assert "좋음" not in state_of(app, project)["normal_aliases"]
@@ -579,6 +826,35 @@ def test_recorded_normal_label_drives_pass_fail_and_review(server):
     assert deleted.json()["normalLabel"] is None
 
 
+@pytest.mark.parametrize("variant", ["goodbad", "kinds", None])
+def test_no_good_label_is_distinct_from_legacy_automatic_roles(server, variant):
+    from backend.api.v2 import inspection, store, verdict
+
+    app, api = server
+    created = api.post("/api/v2/projects", json={"name": "종류 기준", "variant": variant})
+    created.raise_for_status()
+    project = created.json()["id"]
+    url = "/api/v2/projects/" + project
+    labels = ["합격", "REVIEW"]
+    for name in labels:
+        api.post(url + "/labels", json={"name": name}).raise_for_status()
+
+    def roles(expected):
+        state = state_of(app, project)
+        assert verdict.normal_classes(labels, store.normal_names(state), {"합격": "normal"}) == expected
+        mode = inspection.classification_mode({"task": "classification"}, "model", state, meta={"classes": labels})
+        assert mode == ("inspection" if expected else "sorting")
+
+    roles(set() if variant else {"합격"})
+    # Merely changing display metadata must not change the policy.
+    api.patch(url, json={"variant": None if variant else "kinds"}).raise_for_status()
+    roles(set() if variant else {"합격"})
+    api.patch(url, json={"normalLabel": "REVIEW"}).raise_for_status()
+    roles({"REVIEW"})
+    api.patch(url, json={"normalLabel": None}).raise_for_status()
+    roles(set())
+
+
 def test_built_in_normal_name_still_gives_a_verdict_with_the_default_review(server, trained):
     app, api = server
     project, model = trained
@@ -586,7 +862,7 @@ def test_built_in_normal_name_still_gives_a_verdict_with_the_default_review(serv
     assert view["normalLabel"] is None and view["reviewThreshold"] == 0.6
     body = api.post(f"/api/v2/projects/{project}/models/{model}/predict",
                     files={"file": ("n.png", png(dot=202), "image/png")}).json()
-    expected = "REVIEW" if body["confidence"] < 0.6 else ("OK" if body["prediction"] == "OK" else "NG")
+    expected = "REVIEW" if body["confidence"] < 0.6 or body["prediction"] == "OK" else "NG"
     assert body["verdict"] == expected
 
 

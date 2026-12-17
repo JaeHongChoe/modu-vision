@@ -1,15 +1,30 @@
 /* ===== 로그인 · 사용자 관리 ===== */
 .login-page {
   min-height: 100vh;
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   place-items: center;
   padding: var(--s-5) var(--s-4);
 }
 .login-card {
   width: min(100%, 400px);
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: var(--s-4);
+}
+/* 짧은 화면에서도 첫 로그인 안내와 종료 재시도 단추를 함께 보인다. */
+@media (max-height: 880px) {
+  .login-update {
+    padding-block: var(--s-2);
+  }
+  .login-update .login-card {
+    gap: var(--s-3);
+    padding: var(--s-4);
+  }
+  .login-update .password-form {
+    gap: var(--s-2);
+  }
 }
 .login-brand {
   display: flex;
@@ -19,6 +34,21 @@
 }
 .login-card .btn {
   width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.login-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+.login-divider::before,
+.login-divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line);
 }
 .team-add {
   display: flex;
@@ -27,9 +57,70 @@
 }
 .team-add-fields {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--s-3);
-  align-items: end;
+  align-items: start;
+}
+/* 역할 표 아래에서 제출해도 브라우저가 되돌아간 입력란과 이름이 고정 머리글에 가리지 않습니다. */
+.team-add-fields .input {
+  scroll-margin-top: calc(var(--header-h) + 7rem);
+}
+.team-add .small.muted {
+  margin: 0;
+}
+/* 새 사용자 양식의 프로젝트 역할: 프로젝트가 많아도 양식이 길어지지 않게 표만 스크롤한다 */
+.team-add-roles {
+  margin: 0;
+  padding: var(--s-3) 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.team-add-roles legend {
+  padding: 0;
+  font-weight: 600;
+}
+/* 역할 목록을 읽어도 이미 보고 있던 사용자의 관리 단추가 아래로 밀리지 않는다. */
+.team-role-picker > summary,
+.team-role-status {
+  min-height: var(--s-6);
+  line-height: var(--s-6);
+}
+.team-role-picker > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.team-project-search {
+  margin-block: var(--s-2);
+}
+.team-add-roles-list {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+.team-add-roles-list.expanded {
+  max-height: none;
+}
+.team-add-roles-list .data-table {
+  width: 100%;
+}
+.team-add-roles-list thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  z-index: 1;
+}
+.team-add-roles-list th[scope='row'] {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.team-add-submit {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
 }
 .team-account .input.sm {
   width: 160px;
@@ -40,5 +131,270 @@
 @media (max-width: 720px) {
   .team-add-fields {
     grid-template-columns: 1fr;
+  }
+}
+/* 사용자 목록과 계정 메뉴의 연결된 사내 계정 이름: 긴 메일 주소도 칸 밖으로 나가지 않는다 */
+.sso-identity {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* ===== 내 계정 (비밀번호 변경 화면) ===== */
+.account-methods {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  gap: var(--s-3);
+}
+.account-methods h2 {
+  margin: 0;
+}
+.account-facts {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: var(--s-2) var(--s-5);
+  margin: 0;
+  font-size: var(--fs-ui);
+}
+.account-facts dt {
+  color: var(--text-3);
+}
+.account-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.account-password .notice h2 {
+  margin: 0 0 var(--s-2);
+}
+.account-password .notice p {
+  margin: 0 0 var(--s-3);
+}
+
+.team-account {
+  container: directory / inline-size;
+}
+/* 사용 중지나 비밀번호 재설정 전에 아이디 끝자리까지 대조할 수 있게 한다. */
+.data-table .team-user-line {
+  width: max-content;
+  max-width: 28ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.team-user-name .team-user-line + .team-user-line {
+  margin-top: var(--s-1);
+  font-weight: 500;
+}
+
+/* ===== 프로젝트 머리글의 설정 입구 =====
+   프로젝트 이름 옆의 톱니바퀴. 왼쪽 칸에 두어 도구 칸을 넓히지 않으므로 진행 단계는 가운데에 남고,
+   자리가 모자라면 프로젝트 이름이 말줄임으로 줄어든다. 이름은 aria-label과 title에 있다. */
+.top-left {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  min-width: 0;
+}
+.top-left .project-settings-link {
+  flex: none;
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+.top-left .project-settings-link.is-current {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* 역할 때문에 새 검사를 만들지 않는 계정의 오늘 화면 */
+.home-no-create {
+  margin: 0;
+}
+
+/* ===== 로그인 만료 · 비밀번호 ===== */
+.login-notice {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  border-left: 3px solid var(--review);
+  background: var(--review-bg);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+}
+.login-notice.fail {
+  border-left-color: var(--fail);
+  background: var(--fail-bg);
+}
+.password-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  max-width: 420px;
+}
+.account-sections {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s-5);
+}
+.account-sections > .card {
+  flex: 1 1 440px;
+  min-width: 0;
+  max-width: 480px;
+  overflow-wrap: anywhere;
+}
+/* 머리글 높이에 로그인 안내도 포함해 권한 안내와 고정된 단추를 가리지 않는다. */
+.top:has(.session-bar) + .shell {
+  --header-h: var(--top-h, 65px);
+}
+.session-bars:not(:empty) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  width: min(calc(100% - 2 * var(--s-4)), 960px);
+  margin: 0 auto var(--s-2);
+  max-height: 40dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.session-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-left: 4px solid var(--review);
+  border-radius: var(--r);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+}
+.session-bar.fail {
+  border-left-color: var(--fail);
+}
+.session-bar p {
+  margin: 0;
+  flex: 1 1 260px;
+  font-size: var(--fs-sm);
+}
+.session-bar .input.sm {
+  width: 180px;
+  min-height: 32px;
+  padding: var(--s-1) var(--s-2);
+  font-size: var(--fs-sm);
+}
+
+/* 사용자 목록: 역할과 로그인 방식처럼 짧은 값은 줄을 바꾸지 않는다 */
+.data-table .cell-fit {
+  white-space: nowrap;
+}
+
+/* 로그인 상태가 길면 공백에서 나누고 아이디 끝자리와 마지막 작업 단추를 모두 보인다. */
+.team-user-state {
+  min-width: 10.5em;
+  word-break: keep-all;
+  white-space: pre-line;
+}
+
+.team-user-list {
+  min-width: 0;
+  margin: 0;
+}
+.team-user-list:disabled {
+  opacity: 0.75;
+}
+
+/* 긴 목록의 마지막 행에서도 저장 결과와 다시 읽기를 함께 보여 준다. */
+.team-user-update {
+  position: sticky;
+  top: var(--header-h);
+  z-index: 2;
+  background: var(--surface);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  display: grid;
+  gap: var(--s-2);
+}
+.team-user-result {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+}
+.team-user-result p {
+  flex: 1 1 26rem;
+  min-width: 0;
+}
+.team-user-update p {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.account-options .storage-route,
+.session-bar .storage-route,
+.password-form .storage-route,
+.team-user-update .storage-route {
+  display: inline-block;
+  max-width: 100%;
+}
+.team-user-list form.row {
+  flex-wrap: nowrap;
+  flex: 1 1 284px;
+  max-width: 284px;
+}
+.team-user-list form.row .input.sm {
+  min-width: 112px;
+  flex: 1 1 160px;
+}
+.team-user-list form.row .btn {
+  flex: 0 0 116px;
+}
+.team-user-list form.row.team-rename {
+  display: grid;
+  grid-template-columns: minmax(112px, 1fr) 116px;
+}
+.team-user-list form.row.team-rename .input.sm {
+  width: 100%;
+}
+.team-rename .form-error {
+  grid-column: 1 / -1;
+}
+.team-account :is(input, button, select) {
+  scroll-margin-top: calc(var(--header-h) + 8rem);
+}
+
+@container directory (max-width: 1060px) {
+  .team-user-list.card.pad {
+    padding-inline: var(--s-2);
+  }
+  .team-user-list .data-table :is(th, td):first-child {
+    padding-inline-start: 0;
+  }
+  .team-user-list .data-table :is(th, td):last-child {
+    padding-inline-end: 0;
+  }
+  .team-user-list .data-table :is(th, td) {
+    padding-inline: var(--s-2);
+  }
+  .team-user-list .team-user-line {
+    max-width: 150px;
+  }
+  .team-user-list .team-user-name .team-user-line {
+    max-width: 188px;
+  }
+  .team-user-list .sso-identity {
+    max-width: 166px;
+  }
+  .team-user-list form.row {
+    flex-basis: 238px;
+    gap: var(--s-2);
+  }
+  .team-user-list form.row .input.sm {
+    width: 114px;
+    flex-basis: 114px;
   }
 }

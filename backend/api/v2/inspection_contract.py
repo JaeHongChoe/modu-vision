@@ -1,7 +1,9 @@
 """OpenAPI output contracts shared by inspection list and decision handlers."""
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+from .progress_estimate import InspectionPace
 
 
 class PatchCandidate(BaseModel):
@@ -18,11 +20,31 @@ class RegionReview(BaseModel):
     evidenceHash: str
     decision: Literal["confirm", "dismiss"] | None
     sourceRun: str | None
+    sourcePhotoId: int | None = None
     reviewer: str | None = None
     reviewedAt: str | None = None
 
 
+class PreviousDecision(BaseModel):
+    """The earlier human verdict a photo needing review could not inherit (decision is null for region checks)."""
+    sourceRun: str
+    sourcePhotoId: int | None = None
+    sourceSorting: bool | None = None
+    decision: str | None
+
+
+class AppliedInspectionRegion(BaseModel):
+    revision: int
+    digest: str
+    masked: bool
+    whole: bool
+
+
 class InspectionPhoto(BaseModel):
+    appliedNormalLabel: str | None = None
+    """Normal label in the policy that admitted this photo. It can change within a watch."""
+    appliedRegion: AppliedInspectionRegion | None = None
+    modelInputUrl: str | None = None
     model_config = ConfigDict(extra="allow")
     id: int
     name: str
@@ -30,11 +52,15 @@ class InspectionPhoto(BaseModel):
     decision: str | None
     defectScore: float | None = None
     decisionRevision: int
+    returnedForDisagreement: bool = False
+    secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
     reviewer: str | None
     reviewedAt: str | None
     evidenceHash: str | None
     decisionSourceRun: str | None
+    decisionSourcePhotoId: int | None = None
     needsReview: bool
+    previousDecision: PreviousDecision | None = None
     regionDecisions: list[RegionReview]
     enhancement: dict | None = None
     candidates: list[PatchCandidate] | None = None
@@ -49,6 +75,7 @@ class InspectionPhoto(BaseModel):
     reasonCode: str | None = None
     reasonMessage: str | None = None
     processingError: str | None = None
+    closureReason: str | None = None
     boxes: list[dict] | None = None
     regions: list[dict] | None = None
     readings: list[dict] | None = None
@@ -57,23 +84,63 @@ class InspectionPhoto(BaseModel):
 class InspectionPage(BaseModel):
     items: list[InspectionPhoto]
     nextCursor: int | None
+    # 두 사람 확인 대기는 앞선 사진이 빠질 수 있어 매 쪽, 판정별 목록은 첫 쪽에만 제공한다.
+    total: int | None = None
+    pendingBefore: int | None = None
+
+
+class InspectionModelSwitch(BaseModel):
+    at: str
+    previousModelId: str
+    modelId: str
+    lastPhotoNumber: int | None = None
+    """The last photo admitted under the previous rules. Zero means before the first photo."""
+    regionChanged: bool = False
+    normalChanged: bool = False
+    previousNormalLabel: str | None = None
+    normalLabel: str | None = None
+
+
+class InspectionSecondChecks(BaseModel):
+    """Current sample only. A superseded review still appears in the audit history."""
+    pending: int
+    agreed: int
+    disagreed: int
+    unmatched: int
 
 
 class InspectionStatus(BaseModel):
+    appliedRegion: AppliedInspectionRegion | None = None
     model_config = ConfigDict(extra="allow")
     id: str
     modelId: str
     displayName: str | None = None
     modelDisplayName: str | None = None
+    # 시험 검사: started with a model that was not the operating model; never field evidence.
+    trial: bool = False
     mode: Literal["sorting", "inspection"]
     state: Literal["accepted", "running", "paused", "stopping", "aborted", "completed", "failed", "needs_review"]
     total: int
     processed: int
     counts: dict[str, int]
+    # Sorting only. This subset of counts['NG'] is a failed photo closed with a reason, not a category.
+    closedFailureCount: int | None = None
     automaticPassHeld: bool | None = None
     heldGoodReviewCount: int | None = None
+    heldRejectReviewCount: int | None = None
     needsReviewCount: int
+    # Subset of needsReviewCount whose prediction could not represent the entire source.
+    invalidatedReviewCount: int = 0
+    # Readable photos whose model used an unsupported training or evaluation image.
+    modelInputReviewCount: int = 0
     reviewCount: int
+    # Changes on every photo decision or undo, including confirmation of the machine verdict.
+    decisionVersion: int = 0
+    # Status reads include the size of this run's second-opinion history, independent of photo updates.
+    secondCheckVersion: int | None = None
+    secondChecks: InspectionSecondChecks | None = None
+    # Only present on a team member's status read when they may decide photos.
+    reviewClaims: dict[str, Literal["mine", "other"]] | None = None
     policyRevision: str
     createdAt: str | None
     folder: str | None
@@ -81,9 +148,17 @@ class InspectionStatus(BaseModel):
     classes: list[str]
     policy: dict | None = None
     watch: dict | None = None
+    modelSwitches: list[InspectionModelSwitch] | None = None
+    stopReason: str | None = None
     queueLength: int | None = None
+    # Files without a current completion marker are not yet in the inspection queue.
+    waitingForMarker: int | None = None
+    # Active runs: photos per minute and the time for the photos still waiting (progress_estimate.py)
+    pace: InspectionPace | None = None
     archivedAt: str | None = None
+    pendingFieldReview: bool = False
     deletedAt: str | None = None
+    cleanupPending: bool = False
 
 
 class InspectionReceipt(BaseModel):
@@ -92,16 +167,21 @@ class InspectionReceipt(BaseModel):
     displayName: str | None = None
     modelDisplayName: str | None = None
     mode: Literal["sorting", "inspection"]
+    trial: bool = False
 
 
 class InspectionFolders(BaseModel):
     input: list[str]
     output: list[str]
+    outputNames: dict[str, str] = Field(default_factory=dict)
 
 
 class InspectionCopy(BaseModel):
     folder: str
+    # 판정별 복사 폴더 안에 만든 하위 폴더 (프로젝트·검사 시각·검사 이름·복사 시각)
     snapshot: str
+    # 하위 폴더마다(합격·불합격·재검 또는 종류) 복사한 사진 수
+    copied: dict[str, int] = {}
 
 
 class InspectionList(BaseModel):

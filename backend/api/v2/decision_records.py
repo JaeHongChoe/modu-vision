@@ -1,7 +1,8 @@
 """Project decision ledger and transactional webhook outbox."""
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
+from contextvars import ContextVar
 import csv
-from datetime import date, datetime, time as midnight, timezone
+from datetime import date, datetime, time as midnight, timedelta, timezone
 import hashlib
 import hmac
 import io
@@ -13,7 +14,7 @@ import secrets
 import sqlite3
 import threading
 import time
-from typing import Literal
+from typing import Callable, Literal
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import Response
@@ -22,31 +23,68 @@ from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
 from backend import webhook_transport
-from . import field_evidence, routes, store
+from . import field_evidence, field_reviews, review_claims, routes, store
 from .errors import ApiV2Error
 from .decision_reasons import DecisionReason, reason_details
-from .display_names import model_reference
+from .display_names import TRIAL_NOTICE, display_zone, model_number, model_reference, saved_model_name
 
 router = APIRouter(prefix="/projects/{project_id}")
 FILE = "line-decisions.sqlite"
+OPERATIONAL_ALERTS = {"input_stopped", "backup_failed", "backup_overdue", "low_disk_space", "designation_removed"}
+# Quality notices have their own payload format. Keep their measurements and signatures on retry.
+RETRYABLE_ALERTS = OPERATIONAL_ALERTS | {"drift_alert", "reject_suspended"}
+ALERT_ATTEMPT_LIMIT = 10
+ALERT_ROUND_INTERVAL = 3600
+# The latest an outbox row is ever scheduled ahead (the longest back-off plus a send in flight). A row due
+# later than this, or a round started in the future, comes from a clock that went back: it is due now.
+DUE_HORIZON = 3600 + 120
+ALERT_RETRY_WINDOW = 7 * 86400
 
 
 def attach(db, directory):
     if any(row[1] == "mes" for row in db.execute("pragma database_list")):
         return
     db.execute("attach database ? as mes", (str(directory / FILE),))
+    # A new store gets its tables in one transaction. Created one statement at a time, each of the several dozen
+    # tables and indexes is its own disk commit, and the first project list after new projects appeared paid
+    # that for every one of them (over half a second per project on a busy disk). An existing store keeps the
+    # statement-by-statement path: there the statements only add what a newer version introduced.
+    fresh = db.execute("select 1 from mes.sqlite_master limit 1").fetchone() is None
+    if fresh:
+        db.execute("begin immediate")
+    try:
+        _schema(db)
+    except BaseException:
+        if fresh and db.in_transaction:
+            db.execute("rollback")
+        raise
+    if fresh:
+        db.execute("commit")
+
+
+def _schema(db):
     db.execute("create table if not exists mes.decisions(id text primary key, at text, body text)")
     db.execute("create index if not exists mes.decision_time on decisions(at,id)")
     field_evidence.schema(db)
+    from . import operation_trends
+    operation_trends.schema(db)
     db.execute("create table if not exists mes.drift_dirty(day text,model text,primary key(day,model))")
     db.execute("create table if not exists mes.drift_sent(day text,model text,metric text,primary key(day,model,metric))")
     db.execute("create table if not exists mes.hook_actor(id integer primary key, actor text)")
+    db.execute("create table if not exists mes.hook_revision(id integer primary key, revision text not null)")
     db.execute("create table if not exists mes.hook(id integer primary key, url text, secret text)")
     db.execute("""create table if not exists mes.outbox(id integer primary key autoincrement,
                body text, attempts integer default 0, due real default 0)""")
+    db.execute("""create table if not exists mes.failed_alerts(
+               id integer primary key, type text not null, body text not null,
+               failed_at text not null, attempts integer not null)""")
+    db.execute("create table if not exists mes.alert_round_start(id integer primary key, at real not null)")
+    db.execute("create table if not exists mes.manual_alert_round(id integer primary key)")
+    db.execute("create table if not exists mes.alert_first_failure(id integer primary key, at real not null)")
     db.execute("""create table if not exists mes.delivery_attempts(
                id integer primary key, outbox_id integer, at text, attempt integer,
-               http_status integer, error text)""")
+               http_status integer, error text, kind text)""")
+    from .alert_mail import schema as mail_schema; mail_schema(db)
 
 
 @contextmanager
@@ -56,9 +94,18 @@ def connection(directory):
         yield db
 
 
+# Check a local caller's precondition in the same transaction as the decision and webhook.
+check_before_save: ContextVar[Callable[[sqlite3.Connection, dict], None] | None] = ContextVar(
+    "check_before_save", default=None
+)
+
+
 def save(db, item, *, field_state=None):
+    check = check_before_save.get()
+    if check is not None:
+        check(db, item)
     if item.get("modelId"):
-        db.execute("insert or ignore into mes.drift_dirty select ?,? where exists(select 1 from mes.hook)",
+        db.execute("insert or ignore into mes.drift_dirty select ?,? where exists(select 1 from mes.hook) or exists(select 1 from mes.mail_route)",
                    (item["time"][:10],item["modelId"]))
     previous = {}
     if item.get("fieldAssignment"):
@@ -68,19 +115,73 @@ def save(db, item, *, field_state=None):
             if key in previous:
                 item[key] = previous[key]
         if field_state is not None:
+            field_reviews.sync(db, field_state)
+            field_reviews.update(db, item, field_state)
             item["fieldReviewPolicy"] = field_evidence.current_controls(item["fieldAssignment"]["config"], field_state)
-    item["reasonDetails"] = reason_details(item.get("reasons", []))
+    item["reasonDetails"] = reason_details(item.get("reasons", []), item.get("fieldAssignment"))
     body = json.dumps(item, ensure_ascii=False, allow_nan=False)
     db.execute("insert or replace into mes.decisions values(?,?,?)", (item["decisionId"],item["time"],body))
     db.execute("insert into mes.outbox(body) select ? where exists(select 1 from mes.hook)", (body,))
     if item.get("fieldAssignment"):
         field_evidence.refresh(db, item, previous)
+    from . import operation_trends
+    operation_trends.record(db, item)
+
+
+def _withdrawn_assignment(previous, details):
+    # Keep the original unit links and stops for a still-usable model. A reject
+    # of an unreadable photo can never improve its automatic-pass evidence.
+    assignment = previous.get("fieldAssignment")
+    if details.get("inputIssue") and assignment and assignment.get("config"):
+        return dict(assignment, excluded=True, withdrawn=True, photoScore=None)
+
+
+def withdraw_prediction(db, jid, pid, decision, details):
+    """Correct the current projection once, without replaying an operator action or notifying a line."""
+    from . import operation_trends
+
+    did = f"{jid}-{pid}"
+    row = db.execute("select body from mes.decisions where id=?", (did,)).fetchone()
+    if not row:
+        return
+    item = json.loads(row[0])
+    if item.get("source") not in ("run", "watch"):
+        return
+    db.execute("insert into main.withdrawn_records values(?,?)", (pid, row[0]))
+    held = details["needsReview"]
+    reason = details.get("inputIssue") or "legacy_model_inputs"
+    # An old human reject remains a reject. The accepted original and all later
+    # corrections stay in the run DB and the chronological override history.
+    reasons = [reason] if held else (["legacy_model_reviewed"] if details.get("modelInputIssue")
+                                    else ["operator_decision", reason])
+    config = (item.get("fieldAssignment") or {}).get("config")
+    item.update(runId=jid, rowId=pid)
+    for key in ("prediction", "alignment", "upright", "initialReasons"):
+        item.pop(key, None)
+    item.update(verdict="재검" if held else "불합격", initialVerdict="재검",
+                reasons=reasons, reasonDetails=reason_details(reasons), modelVerdict="REVIEW",
+                humanVerdict=None if held else decision, modelWouldPass=None, score=None,
+                defectScore=None, regions=[], regionDecisions=[], decisionSourceRun=None,
+                carriedDecision=None, fieldAssignment=_withdrawn_assignment(item, details))
+    # A withdrawn prediction either loses its assignment entirely or returns
+    # to review. A former reviewer cannot endorse either replacement.
+    if not item["fieldAssignment"] or not item["humanVerdict"]:
+        db.execute("delete from mes.field_checks where check_id=?", (did,))
+    db.execute("update mes.decisions set body=? where id=?", (json.dumps(item, ensure_ascii=False), did))
+    operation_trends.record(db, item)
+    return config
 
 
 def inspection_reason(item, details):
     if details.get("needsReview"):
+        if details.get("inputIssue"):
+            return details["inputIssue"]
+        if details.get("modelInputIssue"):
+            return "legacy_model_inputs"
         return "changed_evidence"
     if item.get("decision") is not None:
+        if details.get("modelInputIssue"):
+            return "legacy_model_reviewed"
         return "operator_decision"
     return item.get("reason") or item.get("processingError")
 
@@ -91,11 +192,62 @@ def begin_run_write(db, root):
     db.execute("begin immediate")
 
 
+def has_decision_notes(db):
+    return db.execute("select 1 from main.sqlite_master where name='decision_notes'").fetchone() is not None
+
+
+def sorting_result(record):
+    """Project category-only results without translating a customer's label as a verdict.
+
+    The prefix keeps labels such as '재검' and 'NG' distinct from the system states.
+    An evidence hold or a failed photo closed as rejected still takes precedence.
+    """
+    record["sorting"] = True
+    reasons = record.get("reasons", [])
+    if "changed_evidence" in reasons:
+        return
+    history = record.get("overrideHistory") or []
+    if history and history[-1].get("closureReason"):
+        return
+    name = record.get("humanVerdict")
+    if not name and record.get("modelVerdict") is None and reasons == ["no_verdict"]:
+        name = record.get("prediction")
+        if name:
+            record["reasons"] = ["sorted_by_model"]
+    if name:
+        record["verdict"] = f"분류 · {name}"
+
+
+def restore_sorting(record, directory, modes):
+    """Read the frozen run mode for older rows. Never infer the mode from label spelling."""
+    if (record.get("sorting") or record.get("source") not in ("run", "watch")
+            or "humanVerdict" not in record or "modelVerdict" not in record):
+        return
+    run = record.get("runId") or record["decisionId"].rsplit("-", 1)[0]
+    if run not in modes:
+        modes[run] = False
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", run):
+            return
+        root = directory / "inspections" / run
+        path = root / "run.sqlite"
+        if root.parent.is_symlink() or root.is_symlink() or path.is_symlink() or not path.is_file():
+            return
+        try:
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                spec = json.loads(db.execute("SELECT spec FROM run").fetchone()[0])
+                modes[run] = spec.get("mode") == "sorting"
+        except (sqlite3.Error, TypeError, ValueError, OSError, AttributeError):
+            return  # Preserve the original record if a run can no longer be read.
+    if modes[run]:
+        sorting_result(record)
+
+
 def run_record(db, root, project_id, spec, pid, data=None, *, field_state=None):
     from . import inspection as runs
     attach(db, root.parent.parent)
     item = runs.photo(db, pid)
     details = runs.carry.read(db, pid) or {}
+    item = runs.checked_result(item, details)
     decision = item.get("decision") or item.get("verdict")
     reasons = [inspection_reason(item, details) or decision or "no_verdict"]
     if details.get("needsReview"):
@@ -103,6 +255,9 @@ def run_record(db, root, project_id, spec, pid, data=None, *, field_state=None):
     did = f"{root.name}-{pid}"
     old = db.execute("select body from mes.decisions where id=?", (did,)).fetchone()
     previous = json.loads(old[0]) if old else {}
+    withdrawn = details.get("inputIssue") or details.get("modelInputIssue")
+    if withdrawn:
+        details = dict(details, regions=[], sourceRun=None)
     digest = previous.get("photoHash")
     if data is not None:
         digest = hashlib.sha256(data).hexdigest()
@@ -112,11 +267,30 @@ def run_record(db, root, project_id, spec, pid, data=None, *, field_state=None):
     history = []
     if db.execute("select 1 from sqlite_master where name='decisions'").fetchone():
         history = [dict(row) for row in db.execute("select * from main.decisions where pid=? order by revision",(pid,))]
+        if has_decision_notes(db):
+            notes = dict(db.execute("select revision,reason from main.decision_notes where pid=?", (pid,)))
+            for event in history:
+                if event["revision"] in notes:
+                    event["closureReason"] = notes[event["revision"]]
     facts = spec.get("policy") or {}
+    assignment = item.get("fieldAssignment")
+    if assignment and assignment.get("reentryEvidence"):
+        facts = dict(facts, automaticPassSuspended=assignment["suspended"], fieldReason=assignment["reason"],
+                     reentryEvidence=assignment.get("reentryEvidence"), passAuthority=assignment["passAuthority"])
+    if criterion := item.get("passCriterion"):
+        facts = dict(facts, passCriterion=criterion)
+        if criterion["rule"] == "held":
+            facts["automaticPassSuspended"] = True
     options = spec.get("watch")
     from .drift import measurement
     suspicion = runs.defect_score(item, spec)
-    save(db, dict(fieldAssignment=item.get("fieldAssignment"), runId=root.name, rowId=pid, defectScore=suspicion, modelVerdict=item.get("verdict"), humanVerdict=item.get("decision"),
+    model_verdict = item.get("verdict")
+    initial = "재검" if details.get("needsReview") or model_verdict not in ("OK", "NG") else runs.LABEL[model_verdict]
+    would_pass = bool(model_verdict == "OK" or runs.held_model_good(item, spec)
+                      or (item.get("fieldAssignment") or {}).get("wouldPass") is True)
+    record = dict(fieldAssignment=item.get("fieldAssignment"), runId=root.name, rowId=pid, defectScore=suspicion, modelVerdict=item.get("verdict"), humanVerdict=item.get("decision"),
+                  initialVerdict=initial, modelWouldPass=would_pass and not runs.failed(item),
+                  **({"prediction": item["prediction"]} if isinstance(item.get("prediction"), str) else {}),
                   score=item.get("confidence",item.get("score")), inputStats=measurement(data) if data else previous.get("inputStats"), **{k:item[k] for k in ("alignment","upright") if k in item},decisionId=did,time=previous.get("time") or datetime.now(timezone.utc).isoformat(),
                   project=project_id,source="watch" if options else "run", modelId=spec["modelId"],
                   modelVersion=facts.get("modelCreatedAt"),modelDisplayName=spec.get("modelDisplayName"),policy=facts,policyVersion=runs.carry.digest(facts),
@@ -127,7 +301,12 @@ def run_record(db, root, project_id, spec, pid, data=None, *, field_state=None):
                   carriedDecision=dict(sourceRun=details["sourceRun"], decision=item.get("decision"),
                                        reviewer=item.get("reviewer"), reviewedAt=item.get("reviewedAt"))
                   if details.get("sourceRun") and item.get("decision") else None,publication=options["publication"] if options else None,
-                  discovery="scan" if options else None), field_state=field_state)
+                  discovery="scan" if options else None, **({"trial": True} if spec.get("trial") else {}))
+    if withdrawn:
+        record.update(fieldAssignment=_withdrawn_assignment(previous, details), modelWouldPass=None)
+    if spec.get("mode") == "sorting":
+        sorting_result(record)
+    save(db, record, field_state=field_state)
 
 
 class CarriedDecision(BaseModel):
@@ -150,17 +329,26 @@ class DecisionRecord(BaseModel):
     policy: dict | None
     policyVersion: str | None
     photoHash: str | None
+    reservedHoldout: bool | None = None
+    reservedTraining: bool | None = None
     name: str
     verdict: str
     reasons: list[str]
     reasonDetails: list[DecisionReason] = []
     regions: list[dict]
     overrideHistory: list[dict]
+    secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
+    # 같은 NG라도 종류 이름과 처리 불가 마감은 다르다. 검사 당시의 모드를 따른다.
+    sorting: bool | None = None
     regionDecisions: list[dict] | None = None
     decisionSourceRun: str | None = None
     carriedDecision: CarriedDecision | None = None
     publication: str | None = None
     discovery: str | None = None
+    # 시험 검사(운영 모델이 아닌 모델의 일회 검사)의 판정. 현장 근거가 되지 않는다.
+    trial: bool | None = None
+    # 라인 요청이 보낸 부품 번호(partId). 폴더·실시간 검사에는 없다.
+    partId: str | None = None
     alignment: dict | None = None
     upright: dict | None = None
 
@@ -186,6 +374,125 @@ def parse_bound(value):
 BOUND_FORMAT = "YYYY-MM-DD (UTC midnight) or ISO 8601 timestamp with time zone."
 
 
+class DecisionSummary(BaseModel):
+    inspected: int
+    passed: int
+    failed: int
+    waiting: int
+    sorted: int
+    confirmed: int
+    trial: int
+    lineLast: str | None
+    lastByWatch: dict[str, str]
+
+
+def _daily_rows(directory, lower, upper):
+    # Read one indexed range and one snapshot. Do not send images, regions, policies or
+    # entire histories to the browser. Release the ledger before opening any legacy run.
+    with connection(directory) as db:
+        return db.execute("""
+            select at, id, case when json_valid(body) then json_array(
+                json_extract(body, '$.source', '$.runId', '$.verdict', '$.trial', '$.overrideHistory[#-1]',
+                    '$.sorting', '$.humanVerdict', '$.modelVerdict', '$.reasons', '$.prediction',
+                    '$.decisionSourceRun', '$.carriedDecision', '$.decisionId', '$.time', '$.modelId'),
+                json_type(body, '$.humanVerdict') is not null and json_type(body, '$.modelVerdict') is not null,
+                json_type(body, '$.overrideHistory') = 'array' and
+                    (json_array_length(body, '$.overrideHistory') = 0 or
+                     json_type(body, '$.overrideHistory[#-1]') = 'object')
+            ) end
+            from mes.decisions where at >= ? and at < ? order by at, id
+        """, (lower, upper)).fetchall()
+
+
+def _summary_unavailable():
+    return ApiV2Error(409, "decision_summary_unavailable", "판정 기록을 확인할 수 없어 집계하지 못했습니다.")
+
+
+def _direct_change(event):
+    if not event or event.get("event") == "undo":
+        return False
+    # Older histories may identify the person without duplicating the verdict.
+    # A line undo, in contrast, explicitly stores decision=null and the actor.
+    if "decision" not in event:
+        return bool(event.get("actor") or event.get("reviewer"))
+    return isinstance(event["decision"], str) and bool(event["decision"])
+
+
+@router.get("/decision-summary", openapi_extra=policy("read"))
+def decision_summary(project_id: str, request: Request,
+                     start: str = Query(description=BOUND_FORMAT + " Inclusive."),
+                     end: str = Query(description=BOUND_FORMAT + " Exclusive.")) -> DecisionSummary:
+    directory = store.v2_dir(routes._project(request))
+    lower, upper = parse_bound(start), parse_bound(end)
+    # A local day that includes the end of daylight saving time can be 25 hours long.
+    if not timedelta(0) < upper - lower <= timedelta(hours=25):
+        raise ApiV2Error(422, "invalid_range", "종료 시각은 시작 시각보다 늦고 25시간 이내여야 합니다.")
+    rows = _daily_rows(directory, _ledger_bound(lower), _ledger_bound(upper))
+    counts = DecisionSummary(inspected=0, passed=0, failed=0, waiting=0, sorted=0,
+                             confirmed=0, trial=0, lineLast=None, lastByWatch={})
+    modes = {}
+    last = {}
+    for at, identifier, payload in rows:
+        if not payload:
+            raise _summary_unavailable()
+        fields, has_verdicts, history_valid = json.loads(payload)
+        if not history_valid:
+            raise _summary_unavailable()
+        (source, run, verdict, trial, latest, sorting, human, model, reasons, prediction,
+         prior, carried, stored_id, stamp, model_id) = fields
+        if (source not in ("api", "run", "watch") or stored_id != identifier or not identifier
+                or not isinstance(model_id, str) or not model_id or stamp != at
+                or not isinstance(at, str) or len(at) <= 10
+                or (trial is not None and type(trial) is not bool)
+                or (sorting is not None and type(sorting) is not bool)
+                or (run is not None and not isinstance(run, str))):
+            raise _summary_unavailable()
+        try:
+            instant = parse_bound(at)
+        except ApiV2Error as exc:
+            raise _summary_unavailable() from exc
+        if not lower <= instant < upper:
+            raise _summary_unavailable()
+        if trial:
+            counts.trial += 1
+            continue
+        if source == "api" and instant >= last.get(None, lower):
+            last[None] = instant
+            counts.lineLast = at
+        elif source == "watch":
+            run = run or identifier.rpartition("-")[0]
+            if run and instant >= last.get(run, lower):
+                last[run] = instant
+                counts.lastByWatch[run] = at
+        if not sorting and has_verdicts and (human or (prediction and model is None)):
+            # A category named NG or 재검 must not be mistaken for a reject or a review.
+            record = dict(source=source, decisionId=identifier, runId=run, verdict=verdict,
+                          humanVerdict=human, modelVerdict=model, prediction=prediction,
+                          reasons=reasons or [], overrideHistory=[latest] if latest else [])
+            restore_sorting(record, directory, modes)
+            verdict = record["verdict"]
+        counts.inspected += 1
+        if verdict in ("재검", "REVIEW"):
+            counts.waiting += 1
+            continue
+        if verdict in ("합격", "OK"):
+            counts.passed += 1
+        elif verdict in ("불합격", "NG"):
+            counts.failed += 1
+        elif isinstance(verdict, str) and verdict.startswith("분류 · "):
+            counts.sorted += 1
+        else:
+            raise _summary_unavailable()
+        if prior is None and carried is None and _direct_change(latest):
+            counts.confirmed += 1
+    return counts
+
+
+def _ledger_bound(bound):
+    # Existing records may omit fractional seconds when exactly at midnight.
+    return bound.isoformat().replace("+00:00", "")
+
+
 @router.get("/decisions", openapi_extra=policy("read"), responses={200: {
     "model": DecisionPage, "content": {"text/csv": {"schema": {"type": "string"}},
                                       "application/x-ndjson": {"schema": {"type": "string"}}}}})
@@ -193,7 +500,8 @@ def decisions(project_id: str, request: Request,
               start: str | None = Query(None, description=BOUND_FORMAT + " Inclusive."),
               end: str | None = Query(None, description=BOUND_FORMAT + " Exclusive."),
               after: str = "", limit: int = Query(default=100,ge=1,le=1000),
-              format: Literal["json","csv","jsonl"] = "json"):
+              format: Literal["json","csv","jsonl"] = "json",
+              reviewedOnly: bool = False, newestFirst: bool = False):
     project = routes._project(request)
     directory = store.v2_dir(project)
     lower, upper = parse_bound(start), parse_bound(end)
@@ -202,54 +510,169 @@ def decisions(project_id: str, request: Request,
     filters, args = [], []
     for operator, bound in ((">=", lower), ("<", upper)):
         if bound is not None:
-            # Existing records may omit fractional seconds when exactly at midnight.
-            value = bound.isoformat().replace("+00:00", "")
             filters.append("at " + operator + " ?")
-            args.append(value)
+            args.append(_ledger_bound(bound))
+    # Only the proposal picker asks for a person's latest decision. Keep an undo,
+    # carried-only decision or line request out of the page *before* applying the limit.
+    order = "at"
+    descending = reviewedOnly or newestFirst
+    direction = " desc" if descending else ""
+    if reviewedOnly:
+        filters.extend(("json_extract(body,'$.source') in ('run','watch')",
+                        "json_extract(body,'$.verdict') not in ('재검','REVIEW')",
+                        "json_extract(body,'$.decisionSourceRun') is null",
+                        "json_extract(body,'$.carriedDecision') is null",
+                        "json_extract(body,'$.overrideHistory[#-1].event') is not 'undo'",
+                        "nullif(json_extract(body,'$.overrideHistory[#-1].decision'),'') is not null"))
+        order = "coalesce(json_extract(body,'$.overrideHistory[#-1].at'),at)"
     with connection(directory) as db:
         if after:
-            cursor = db.execute("select at,id from mes.decisions where id=?",(after,)).fetchone()
+            cursor = db.execute(f"select {order},id from mes.decisions where id=?",(after,)).fetchone()
             if not cursor:
                 raise ApiV2Error(422,"invalid_cursor","결정 ID를 확인하십시오.")
-            filters.append("(at,id) > (?,?)")
+            comparison = "<" if descending else ">"
+            filters.append(f"({order},id) {comparison} (?,?)")
             args.extend(cursor)
         where = " where " + " and ".join(filters) if filters else ""
         rows = [json.loads(row[0]) for row in db.execute(
-            "select body from mes.decisions" + where + " order by at,id limit ?", (*args,limit+1))]
+            "select body from mes.decisions" + where + f" order by {order}{direction},id{direction} limit ?",
+            (*args,limit+1))]
+    if reviewedOnly and format == "json":
+        from . import photo_pages
+        # Look up only the visible page by digest. The freeze transaction checks
+        # these sets again in case another operator imported a photo meanwhile.
+        with photo_pages.connection(project) as db:
+            db.execute("BEGIN")
+            state, _ = photo_pages.metadata(db)
+            holdout = state.get("fieldHoldout", {})
+            training = state.get("frozenTrainingSplits", {})
+            for row in rows[:limit]:
+                digest = row.get("photoHash")
+                if digest:
+                    row["reservedHoldout"] = digest in holdout
+                    row["reservedTraining"] = digest in training or db.execute(
+                        "SELECT 1 FROM photos WHERE digest=? LIMIT 1", (digest,)
+                    ).fetchone() is not None
+    return decision_response(request, project, rows, limit, format)
+
+
+def current_check(row, state):
+    # Do not look up a newer run decision. An agreement on a different revision must
+    # neither endorse this row nor reveal its prediction during independent review.
+    if row.get("source") == "api" or not (row.get("source") in ("run", "watch") or row.get("runId")):
+        return None
+    if not state.get("secondCheckPercent") or row.get("decisionSourceRun") or row.get("carriedDecision"):
+        return None
+    run, pid = row.get("runId"), row.get("rowId")
+    history = row.get("overrideHistory") or []
+    last = history[-1] if history else None
+    if isinstance(last, dict) and last.get("closureReason"):
+        return None
+    if (not run or not pid or not isinstance(last, dict) or last.get("pid") != pid
+            or last.get("event") != "decision" or last.get("decision") != row["humanVerdict"]
+            or not last.get("revision") or not last.get("actor") or not last.get("at")):
+        return "unmatched"
+    return review_claims.inspection_check_outcome(state, run, last)
+
+
+def needs_second_check(row, state):
+    """A run's direct verdict is still provisional until the required second reviewer agrees."""
+    return current_check(row, state) not in (None, "agreed")
+
+
+def audit_pending(row):
+    return (row.get("humanVerdict") not in ("OK", "NG") or row.get("verdict") in ("재검", "REVIEW")
+            or row.get("secondCheck") not in (None, "agreed")
+            or bool(row.get("decisionSourceRun") or row.get("carriedDecision")))
+
+
+def hide_pending_prediction(row):
+    """Redact only the loaded response. The authoritative ledger is needed for audit and recalculation."""
+    row["fieldAssignment"] = {k: v for k, v in row["fieldAssignment"].items()
+                              if k not in {"wouldPass", "photoScore", "rejected"}}
+    for key in ("modelVerdict", "modelWouldPass", "wouldPass", "prediction", "defectScore", "score",
+                "fieldPhotoScore", "alignment", "upright", "initialReasons"):
+        row.pop(key, None)
+    row.update(regions=[], regionDecisions=[])
+
+
+def decision_response(request, project, rows, limit, format):
+    """Use the same page and display policy for browsing, searching and downloading."""
+    directory = store.v2_dir(project)
     more = len(rows) > limit
     rows = rows[:limit]
+    zone = display_zone(request)
     model_names = {}
+    modes = {}
+    review_state = None
     for row in rows:
-        row["reasonDetails"] = reason_details(row.get("reasons", []))
+        restore_sorting(row, directory, modes)
+        row.pop("secondCheck", None)
+        if (row.get("source") in ("run", "watch") and row.get("humanVerdict")
+                and row.get("verdict") not in ("재검", "REVIEW")):
+            if review_state is None:
+                review_state = store.metadata(project)[0]
+            if outcome := current_check(row, review_state):
+                row["secondCheck"] = outcome
+        if (row.get("fieldAssignment") or {}).get("withdrawn"):
+            row["fieldAssignment"] = None
+        elif (row.get("fieldAssignment") or {}).get("stream") == "audit" and audit_pending(row):
+            hide_pending_prediction(row)
+        row["reasonDetails"] = reason_details(row.get("reasons", []), row.get("fieldAssignment"))
         model_id = row["modelId"]
-        if not row.get("modelDisplayName"):
+        if row.get("modelDisplayName"):
+            row["modelDisplayName"] = saved_model_name(row["modelDisplayName"], row.get("modelVersion"), zone)
+        else:
             if model_id not in model_names:
                 try:
-                    model_names[model_id] = model_reference(project, model_id)
+                    model_names[model_id] = model_reference(project, model_id, zone=zone)
                 except ApiV2Error:
                     model_names[model_id] = "학습 모델"
             row["modelDisplayName"] = model_names[model_id]
     cursor = rows[-1]["decisionId"] if more else None
     if format == "json":
         return dict(items=rows,nextCursor=cursor)
-    headers = {"X-Next-Cursor":cursor or ""}
+    headers = {"X-Next-Cursor": cursor or "", "X-Record-Count": str(len(rows))}
     if format == "jsonl":
         return Response("".join(json.dumps(row,ensure_ascii=False)+"\n" for row in rows),
                         media_type="application/x-ndjson", headers=headers)
     out = io.StringIO(newline="")
-    columns = ("decisionId","time","project","source","modelId","modelVersion","policyVersion","policy",
-               "photoHash","name","verdict","reasons","regions","overrideHistory","regionDecisions",
-               "decisionSourceRun","publication","discovery","reasonDetails","modelDisplayName")
+    # 사람이 읽는 모델 이름과 짧은 모델 번호를 앞에 두고, 지원 문의용 전체 식별자는 맨 끝에 둔다.
+    columns = ("decisionId","time","project","source","modelDisplayName","modelNumber","modelVersion","policyVersion",
+               "policy","photoHash","name","verdict","reasons","regions","overrideHistory","regionDecisions",
+               "decisionSourceRun","publication","discovery","reasonDetails","passRule","exceptionReason","trial","secondCheck","partId","modelId")
+    from .report_tables import PASS_RULE_LABELS, label, local_timestamp
+
     writer = csv.writer(out)
-    writer.writerow(columns)
+    writer.writerow(("판정 번호", "시각", "프로젝트", "출처", "모델", "모델 번호", "모델 생성 시각",
+                     "판정 기준 버전", "판정 기준", "사진 해시", "사진", "판정", "사유",
+                     "영역", "판정 변경 이력", "영역 판정", "이전 검사 번호",
+                     "게시", "검사 설정", "사유 상세", "자동 합격 기준", "자동 합격 예외 사유", "검사 구분", "두 사람 확인", "부품 번호", "모델 식별자(지원용)"))
     for row in rows:
         values = []
         for col in columns:
             val = row.get(col)
+            if col == "modelNumber":
+                val = model_number(row.get("modelId"))
+            elif col in ("passRule", "exceptionReason"):
+                criterion = (row.get("policy") or {}).get("passCriterion") or {}
+                val = PASS_RULE_LABELS.get(criterion.get("rule")) if col == "passRule" else criterion.get("reason")
+            elif col in ("time", "modelVersion"):
+                val = local_timestamp(val, zone)
+            elif col == "source":
+                val = {"api": "라인 판정", "watch": "실시간 검사", "run": "폴더 검사"}.get(val, val)
+            elif col == "trial":
+                val = TRIAL_NOTICE if val else ""
+            elif col == "secondCheck":
+                val = review_claims.CHECK_LABELS.get(val, "")
+            elif col == "verdict":
+                val = label(val)
+            elif col in ("reasons", "reasonDetails"):
+                val = " / ".join(detail["message"] for detail in row["reasonDetails"])
             if isinstance(val,(dict,list)):
                 val = json.dumps(val,ensure_ascii=False)
-            if isinstance(val,str) and val.startswith(("=","+","-","@","\t","\r")):
-                val = "'"+val
+            from .report_files import spreadsheet_text
+            val = spreadsheet_text(val)
             values.append(val)
         writer.writerow(values)
     return Response(out.getvalue().encode("utf-8-sig"), media_type="text/csv", headers=headers)
@@ -266,6 +689,7 @@ class WebhookConfigured(BaseModel):
 
 class DeliveryAttempt(BaseModel):
     deliveryId: int
+    type: str | None = None
     attemptedAt: str
     attempt: int
     status: int | None
@@ -277,6 +701,7 @@ class WebhookState(BaseModel):
     enabled: bool
     url: str | None
     pendingCount: int
+    failedCount: int = 0
     attempts: list[DeliveryAttempt]
 
 
@@ -284,31 +709,99 @@ class DeliveryQueued(BaseModel):
     deliveryId: int
 
 
-@router.get("/decision-webhook", openapi_extra=policy("read", role="admin"))
-def webhook_state(project_id: str, request: Request) -> WebhookState:
+HOOK_REVISION = "X-Modu-Webhook-Revision"
+QUEUE_REVISION = "X-Modu-Queue-Revision"
+
+
+def queue_state(db, *, mail=False):
+    """Bind confirmation to the pending deliveries, independent of retry timing or signing keys."""
+    digest = hashlib.sha256()
+
+    def add(statement):
+        count = 0
+        for (delivery,) in db.execute(statement):
+            count += 1
+            digest.update(delivery.to_bytes(8, "big", signed=True))
+        digest.update(count.to_bytes(8, "big"))
+        return count
+
+    pending = add("select id from mes.mail_outbox order by id" if mail else "select id from mes.outbox order by id")
+    failed = add("select id from mes.mail_failed order by id" if mail else "select id from mes.failed_alerts order by id")
+    if mail:
+        # A partial receipt reduces who will be retried without moving the notice out of the queue.
+        for oid, accepted in db.execute("""select outbox_id,count(*) from mes.mail_accepted
+                                           group by outbox_id order by outbox_id"""):
+            digest.update(oid.to_bytes(8, "big", signed=True))
+            digest.update(accepted.to_bytes(8, "big"))
+    return pending, failed, digest.hexdigest()
+
+
+def check_queue(db, request, *, mail=False):
+    expected = request.headers.get(QUEUE_REVISION)
+    if expected is not None and expected != queue_state(db, mail=mail)[2]:
+        raise ApiV2Error(412, "delivery_queue_changed",
+                         "전송 대기 내역이 바뀌어 설정을 변경하지 않았습니다. 전송 대기와 운영 알림 전송 실패 건수를 다시 확인하십시오.")
+
+
+def _hook_revision(db):
+    row = db.execute("select revision from mes.hook_revision where id=1").fetchone()
+    return row[0] if row else "initial"
+
+
+def _check_hook_revision(db, request):
+    # Older API clients can omit this header.
+    revision = request.headers.get(HOOK_REVISION)
+    if revision is not None and revision != _hook_revision(db):
+        raise ApiV2Error(412, "stale_webhook", "통보 설정이 바뀌었습니다. 현재 설정을 불러와 다시 확인하십시오.")
+
+
+def _attempt_has_kind(db: sqlite3.Connection) -> bool:
+    return any(row[1] == "kind" for row in db.execute("pragma mes.table_info(delivery_attempts)"))
+
+
+def _attempt_kind(notice: dict) -> str | None:
+    kind = notice.get("type")
+    if kind == "test" or kind in RETRYABLE_ALERTS:
+        return kind
+    # Original decisions and their subsequent corrections use the same payload format.
+    if "type" not in notice and isinstance(notice.get("decisionId"), str) and notice["decisionId"]:
+        return "decision"
+    return None
+
+
+@router.get("/decision-webhook", openapi_extra=policy("read"))
+def webhook_state(project_id: str, request: Request, response: Response) -> WebhookState:
     with connection(store.v2_dir(routes._project(request))) as db:
         db.execute("begin")
+        response.headers[HOOK_REVISION] = _hook_revision(db)
         hook = db.execute("select url from mes.hook").fetchone()
         actor = db.execute("select actor from mes.hook_actor").fetchone()
-        pending = db.execute("select count(*) from mes.outbox").fetchone()[0]
-        rows = db.execute("""select outbox_id,at,attempt,http_status,error
-                             from mes.delivery_attempts order by id desc limit 20""").fetchall()
-    return dict(enabled=bool(hook), configuredBy=actor[0] if hook and actor else None, url=hook[0] if hook and getattr(request.state,"team_actor",{"administrator":True})["administrator"] else None, pendingCount=pending,
-                attempts=[dict(deliveryId=oid, attemptedAt=at, attempt=n, status=status, error=error)
-                          for oid, at, n, status, error in rows])
+        pending, failed, revision = queue_state(db)
+        response.headers[QUEUE_REVISION] = revision
+        # Old attempts have no payload. Leave their kind unknown, even after an upgrade.
+        kind_column = "kind" if _attempt_has_kind(db) else "null"
+        rows = db.execute(f"""select outbox_id,at,attempt,http_status,error,{kind_column}
+                              from mes.delivery_attempts order by id desc limit 20""").fetchall()
+    return dict(enabled=bool(hook), configuredBy=actor[0] if hook and actor else None, url=hook[0] if hook else None,
+                pendingCount=pending, failedCount=failed,
+                attempts=[dict(deliveryId=oid, attemptedAt=at, attempt=n, status=status, error=error,
+                               type=kind if kind in RETRYABLE_ALERTS or kind in ("test", "decision") else None)
+                          for oid, at, n, status, error, kind in rows])
 
 
-@router.post("/decision-webhook/test", status_code=202, openapi_extra=policy("direct", role="admin"))
+@router.post("/decision-webhook/test", status_code=202, openapi_extra=policy("direct"))
 def test_webhook(project_id: str, request: Request) -> DeliveryQueued:
     payload = json.dumps(dict(type="test", project=project_id, time=datetime.now(timezone.utc).isoformat()))
     with connection(store.v2_dir(routes._project(request))) as db:
+        db.execute("begin immediate")
+        _check_hook_revision(db, request)
         cursor = db.execute("insert into mes.outbox(body) select ? where exists(select 1 from mes.hook)", (payload,))
         if not cursor.rowcount:
             raise ApiV2Error(409, "webhook_disabled", "통보 주소를 먼저 설정하십시오.")
         return {"deliveryId": cursor.lastrowid}
 
 
-@router.put("/decision-webhook", response_model_exclude_unset=True, openapi_extra=policy("direct", role="admin"))
+@router.put("/decision-webhook", response_model_exclude_unset=True, openapi_extra=policy("direct"))
 def configure(project_id: str, request: Request, body: Destination) -> WebhookConfigured:
     directory = store.v2_dir(routes._project(request))
     if body.url:
@@ -319,10 +812,12 @@ def configure(project_id: str, request: Request, body: Destination) -> WebhookCo
     with connection(directory) as db:
         # An assistant replacement preserves the existing signing key, and
         # binds the change to the destination shown in the approval.
+        db.execute("begin immediate")
+        _check_hook_revision(db, request)
+        check_queue(db, request)
         expected_url = request.headers.get("x-mv-webhook-previous")
         prior_key = None
         if expected_url is not None:
-            db.execute("begin immediate")
             previous = db.execute("select url,secret from mes.hook").fetchone()
             if hashlib.sha256((previous[0] if previous else "").encode()).hexdigest() != expected_url:
                 raise ApiV2Error(412, "stale_approval", "통보 주소가 바뀌었습니다. 변경할 주소를 다시 확인하십시오.")
@@ -330,9 +825,24 @@ def configure(project_id: str, request: Request, body: Destination) -> WebhookCo
                 raise ApiV2Error(409, "webhook_disabled", "먼저 관리자 화면에서 통보 주소와 서명 키를 설정하십시오.")
             prior_key = previous[1] if previous else None
         db.execute("insert or replace into mes.hook_actor values(1,?)",(getattr(request.state,"team_actor",{}).get("username","process-token"),))
+        # A separate public revision also changes when only the signing key rotates.
+        db.execute("insert or replace into mes.hook_revision values(1,?)", (secrets.token_hex(16),))
         db.execute("delete from mes.hook")
-        db.execute("delete from mes.outbox")
+        # A stop notice may not have reached its first attempt yet. Keep it and any other
+        # operational alert, but never forward an old decision or test to another receiver.
+        db.execute(f"""delete from mes.outbox where id not in (select id from mes.alert_first_failure)
+                       and coalesce(json_extract(body,'$.type'),'') not in
+                       ({','.join('?' for _ in RETRYABLE_ALERTS)})""", tuple(RETRYABLE_ALERTS))
         db.execute("delete from mes.delivery_attempts")
+        if db.execute("select 1 from mes.sqlite_master where name='input_stopped'").fetchone():
+            # Re-announce a still active condition to a new receiver, unless its exact alert
+            # is still queued. In that case the original delivery ID already covers this event.
+            db.execute("""delete from mes.input_stopped where (kind,id,coalesce(last_photo,'')) not in (
+                select case when json_extract(body,'$.type')='input_stopped'
+                            then coalesce(json_extract(body,'$.inputType'),'') else 'storage' end,
+                       coalesce(json_extract(body,'$.inputId'),json_extract(body,'$.type'),''),
+                       coalesce(json_extract(body,'$.lastPhotoAt'),'')
+                from mes.outbox)""")
         if body.url:
             token = prior_key or secrets.token_urlsafe(32)
             db.execute("insert into mes.hook values(1,?,?)",(str(body.url),token))
@@ -340,13 +850,78 @@ def configure(project_id: str, request: Request, body: Destination) -> WebhookCo
     return dict(enabled=False)
 
 
-def deliver(directory):
-    with connection(directory) as db:
-        row = db.execute("""select o.id,o.body,o.attempts,h.url,h.secret from mes.outbox o,
-                         mes.hook h where o.due<=? order by o.id limit 1""",(time.time(),)).fetchone()
-    if not row:
+def readmit_alerts(db, now):
+    if not db.execute("select 1 from mes.hook").fetchone():
         return
-    oid, body, attempts, url, secret = row
+    # Old give-ups have no first-attempt timestamp. Their saved failure is the
+    # earliest durable time available for the retry window.
+    db.execute("""insert or ignore into mes.alert_first_failure
+                  select id, unixepoch(failed_at) from mes.failed_alerts where unixepoch(failed_at) is not null""")
+    # A round already in the outbox can outlive the window during downtime.
+    # Preserve its failure for the operator, who can still start a manual round.
+    expired = db.execute("""select o.id, json_extract(o.body,'$.type'), o.body, a.at, o.attempts
+                            from mes.outbox o join mes.alert_first_failure a using(id)
+                            where a.at<=? and o.id not in (select id from mes.manual_alert_round)""",
+                         (now - ALERT_RETRY_WINDOW,)).fetchall()
+    for oid, kind, body, first, attempts in expired:
+        last = db.execute("select at from mes.delivery_attempts where outbox_id=? order by id desc limit 1", (oid,)).fetchone()
+        at = last[0] if last else datetime.fromtimestamp(first, timezone.utc).isoformat()
+        db.execute("insert or replace into mes.failed_alerts values(?,?,?,?,?)", (oid, kind, body, at, attempts))
+        db.execute("delete from mes.outbox where id=?", (oid,))
+    rows = db.execute("""select f.id,f.body from mes.failed_alerts f
+                         join mes.alert_first_failure a using(id)
+                         left join mes.alert_round_start r using(id)
+                         where (coalesce(r.at,a.at)<=? or coalesce(r.at,a.at)>?) and a.at>?""",
+                      (now - ALERT_ROUND_INTERVAL, now + 60, now - ALERT_RETRY_WINDOW)).fetchall()
+    db.executemany("insert or replace into mes.alert_round_start values(?,?)", ((oid, now) for oid, _ in rows))
+    db.executemany("insert into mes.outbox(id,body) values(?,?)", rows)
+    db.executemany("delete from mes.failed_alerts where id=?", ((identifier,) for identifier, _ in rows))
+
+
+def deliver(directory):
+    from backend.engine.runtime_process_control import runtime_state_lock
+
+    # Wall-clock leases can expire while a bounded network send is in progress
+    # if the host clock jumps. The kernel releases this lock on process exit.
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(runtime_state_lock(directory, filename="alert-delivery.lock"))
+        except ValueError:
+            return
+        _deliver_one(directory)
+
+
+def _deliver_one(directory):
+    with connection(directory) as db:
+        db.execute("begin immediate")
+        readmit_alerts(db, time.time())
+        now = time.time()
+        row = db.execute("""select o.id,o.body,o.attempts,h.url,h.secret from mes.outbox o,
+                         mes.hook h where o.due<=? or o.due>? order by o.id limit 1""",(now, now + DUE_HORIZON)).fetchone()
+        if not row:
+            return
+        oid, body, attempts, url, secret = row
+        destination_revision = _hook_revision(db)
+        # Release the write lock before contacting the receiver. Another dispatcher
+        # may reclaim this attempt if the sender dies during its bounded delivery.
+        db.execute("update mes.outbox set due=? where id=?",
+                   (time.time() + webhook_transport.DELIVERY_SECONDS + 30, oid))
+    # Pending notices from earlier versions may include user-entered names and
+    # diagnostic text. Sanitize the old payload before computing its signature.
+    notice = json.loads(body)
+    if notice.get("type") in OPERATIONAL_ALERTS:
+        from .operations_status import STORAGE_MESSAGES
+        allowed = {"type", "time", "project", "message"}
+        if notice["type"] == "input_stopped":
+            allowed.update(("inputType", "inputId", "modelId", "lastPhotoAt", "expectedIntervalSeconds"))
+        else:
+            notice["message"] = STORAGE_MESSAGES[notice["type"]]
+        notice = {key: value for key, value in notice.items() if key in allowed}
+    if notice.get("type") == "input_stopped":
+        if notice.get("message") not in ("검사 입력이 중지되었습니다.", "예상한 시간 안에 새 사진이 들어오지 않았습니다."):
+            notice["message"] = "검사 입력 상태를 확인하십시오."
+    if notice.get("type") in OPERATIONAL_ALERTS:
+        body = json.dumps(notice, ensure_ascii=False)
     payload = body.encode()
     sig = hmac.new(secret.encode(),payload,hashlib.sha256).hexdigest()
     timestamp = str(int(time.time()))
@@ -367,15 +942,32 @@ def deliver(directory):
         error = "timeout"
     except (HTTPError, OSError):
         error = "request_failed"
+    attempted_at = datetime.fromtimestamp(time.time(), timezone.utc).isoformat()
     with connection(directory) as db:
         db.execute("begin immediate")
         if not db.execute("select 1 from mes.outbox where id=? and attempts=?", (oid, attempts)).fetchone():
             return
-        db.execute("""insert into mes.delivery_attempts(outbox_id,at,attempt,http_status,error)
-                      values(?,?,?,?,?)""",
-                   (oid, datetime.now(timezone.utc).isoformat(), attempts + 1, status, error))
+        # A retained alert may already have left for the previous receiver. Never show its
+        # response as a delivery to the newly configured destination.
+        if destination_revision == _hook_revision(db):
+            if not _attempt_has_kind(db):
+                db.execute("alter table mes.delivery_attempts add column kind text")
+            db.execute("""insert into mes.delivery_attempts(outbox_id,at,attempt,http_status,error,kind)
+                          values(?,?,?,?,?,?)""", (oid, attempted_at, attempts + 1, status, error,
+                                                   _attempt_kind(notice)))
         db.execute("delete from mes.delivery_attempts where id <= (select max(id)-20 from mes.delivery_attempts)")
+        retryable = notice.get("type") in RETRYABLE_ALERTS
+        exhausted = retryable and attempts + 1 >= ALERT_ATTEMPT_LIMIT
+        if error is not None and retryable:
+            db.execute("insert or ignore into mes.alert_first_failure values(?,?)", (oid, time.time()))
         if error is None:
+            db.execute("delete from mes.alert_first_failure where id=?", (oid,))
+            db.execute("delete from mes.alert_round_start where id=?", (oid,))
+        if error is not None and exhausted:
+            db.execute("insert into mes.failed_alerts values(?,?,?,?,?)",
+                       (oid, notice["type"], body, attempted_at, attempts + 1))
+        if error is None or exhausted:
+            db.execute("delete from mes.manual_alert_round where id=?", (oid,))
             db.execute("delete from mes.outbox where id=?",(oid,))
         else:
             db.execute("update mes.outbox set attempts=attempts+1,due=? where id=?",
@@ -385,7 +977,23 @@ def deliver(directory):
 def dispatch(app):
     stop = app.state.inspection_shutdown
     def loop():
+        from . import operations_status
+
+        next_input_check = 0.
         while not stop.wait(.25):
+            if time.monotonic() >= next_input_check:
+                next_input_check = time.monotonic() + 5
+                for folder in Path(app.state.project_dir).glob("*/v2"):
+                    if stop.is_set():
+                        return
+                    if folder.is_symlink() or folder.parent.is_symlink():
+                        continue
+                    try:
+                        manifest = json.loads((folder.parent / "project.json").read_text(encoding="utf-8"))
+                        operations_status.queue_alerts(dict(id=manifest["id"], task=manifest["task"],
+                                                           project_dir=str(folder.parent)))
+                    except (OSError, sqlite3.Error, ValueError, KeyError, StopIteration):
+                        logging.exception("Inspection input status unavailable")
             for file in Path(app.state.project_dir).glob("*/v2/" + FILE):
                 try:
                     if not file.is_symlink() and not file.parent.parent.is_symlink():
@@ -398,3 +1006,4 @@ def dispatch(app):
                 except (OSError,sqlite3.Error):
                     logging.exception("Decision delivery ledger unavailable")
     threading.Thread(target=loop,name="InspectionWebhook",daemon=True).start()
+    from .alert_mail import dispatch as mail_dispatch; mail_dispatch(app)

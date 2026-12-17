@@ -11,7 +11,7 @@ def test_upload_allowance_spans_projects_and_expires(team, monkeypatch):
     assert client.get("/api/v2/server/member-allowances").status_code == 401
     admin = login(client, "admin")
     paths = ["/api/v2/projects/" + client.post("/api/v2/projects", headers=admin,
-             json={"name": name, "task": "classification"}).json()["id"] for name in ("A", "B")]
+             json={"name": name, "task": "classification", "teamDefaultRole": "team"}).json()["id"] for name in ("A", "B")]
     def upload(path, headers):
         return client.post(path + "/imports", headers=headers, files={"files": ("photo.png", png())})
     member = login(client, "member")

@@ -54,7 +54,7 @@ export function fakePatchPrediction(size: number): { prediction: PatchPrediction
   };
 }
 
-/** 결과 화면의 판정한 사진: 서버처럼 결과 목록에는 후보와 점수 분포가 없다 */
+/** 후보와 점수 분포를 저장하지 않았던 이전 모델의 결과 목록 */
 export function fakePatchResults(task: TaskKind, names: readonly string[]): PatchResults {
   const kind =
     task === 'location' ? 'detection' : task === 'segmentation' ? 'segmentation' : 'classification';

@@ -6,6 +6,16 @@ const held = { reviewAllNormal: true, reason: 'miss_bound_exceeded', verified: f
 const unverified = { reviewAllNormal: false, reason: null, verified: false };
 
 describe('홈 요약의 현장 알림', () => {
+  it('삭제한 검사에는 사진 링크를 만들지 않고 기한 초과 알림을 유지합니다', () => {
+    const n = { type: 'overdue_audit', decisionId: 'a1b2c3-7', deletedRun: true };
+    for (const data of [n, { ...n, runId: 'a1b2c3', rowId: 7 }]) {
+      expect(fieldNotice(data)).toMatchObject({
+        kind: 'overdueAudit',
+        photo: null,
+        decisionId: 'a1b2c3-7',
+      });
+    }
+  });
   it('열린 자동 합격이 표본의 놓침으로 닫혔다', () => {
     const n = fieldNotice({
       type: 'field_pass_miss',

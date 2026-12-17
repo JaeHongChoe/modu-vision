@@ -32,11 +32,14 @@ class GradCAM:
         self._register()
 
     def _register(self) -> None:
+        # Keep detached copies: the live output's autograd graph holds the backward hook, and the hook holds this
+        # object, a cycle through C++ that the garbage collector cannot free (each call kept the model and its
+        # graph alive for the life of the process).
         def f_hook(module, inp, out):
-            self.activations = out
+            self.activations = out.detach()
 
         def b_hook(module, gin, gout):
-            self.gradients = gout[0]
+            self.gradients = gout[0].detach()
 
         self.hooks.append(self.target_layer.register_forward_hook(f_hook))
         self.hooks.append(self.target_layer.register_full_backward_hook(b_hook))
@@ -46,6 +49,7 @@ class GradCAM:
         for h in self.hooks:
             h.remove()
         self.hooks = []
+        self.activations = self.gradients = None
 
     def __enter__(self) -> "GradCAM":
         return self

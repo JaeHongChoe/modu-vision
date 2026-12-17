@@ -1,0 +1,25 @@
+import { searchText } from './searchText';
+/**
+ * 오늘 화면 '이어하기'에 보일 프로젝트.
+ *
+ * 프로젝트가 limit개 이하이면 위 확인 목록에 나온 프로젝트도 접지 않는다: 자기 프로젝트가 사라진 것처럼 보이지 않게 한다.
+ * 그보다 많으면 위 목록에 없는 프로젝트부터 limit개만 보이고, 나머지는 '모두 보기'로 연다.
+ */
+export function resumeRows<T extends { id: string }>(
+  everything: readonly T[],
+  listed: ReadonlySet<string>,
+  all: boolean,
+  limit: number,
+): readonly T[] {
+  if (all || everything.length <= limit) return everything;
+  return everything.filter((p) => !listed.has(p.id)).slice(0, limit);
+}
+
+/** 오늘 화면의 어느 목록에 표시했는지와 관계없이, 읽을 수 있는 프로젝트 전체에서 찾는다. */
+export function matchingProjects<T extends { name: string }>(
+  everything: readonly T[],
+  query: string,
+): readonly T[] {
+  const term = searchText(query.trim());
+  return everything.filter((project) => searchText(project.name).includes(term));
+}

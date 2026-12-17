@@ -268,9 +268,9 @@ class ProjectStorageScopeMiddleware:
             return
         scope.setdefault("app", self.project_app)
         project = get_current_project(Request(scope))
-        if scope["method"] == "POST" and scope["path"].startswith("/api/v2/projects/"):
-            from backend.api.v2.lifecycle import ADMISSION_PATH, check_space, ApiV2Error
-            if ADMISSION_PATH.fullmatch(scope["path"]):
+        if scope["method"] in ("POST", "PUT", "PATCH", "DELETE") and scope["path"].startswith("/api/v2/projects/"):
+            from backend.api.v2.lifecycle import ADMISSION_PATHS, check_space, ApiV2Error
+            if ADMISSION_PATHS[scope["method"]].fullmatch(scope["path"]):
                 try:
                     check_space(project["project_dir"])
                 except ApiV2Error as exc:
@@ -318,7 +318,11 @@ async def _admitted_lifespan(app: FastAPI):
         prelabel.recover(app)
         from backend.api.v2 import inspection
         if hasattr(app.state, "project_dir"):
+            from backend.api.v2 import designation, inspection_retention
+            # Before any watch resumes: projects from before the explicit 운영 모델 contract are migrated.
+            designation.migrate_all(app)
             inspection.recover_watches(app)
+            inspection_retention.start(app)
             inspection.decision_records.dispatch(app)
         from backend.api.routes_dataset_imports import recover_imports_at_startup
         recover_imports_at_startup(app)
@@ -427,7 +431,7 @@ def _admitted_create_app(project_dir: Optional[str] = None, shared_auth_dir: Opt
         "allow_origins": ["http://127.0.0.1:5173", "http://localhost:5173", "null"],
         "allow_credentials": False,
         "allow_methods": ["*"],
-        "allow_headers": ["Content-Type", "X-Vision-Token", "Authorization", "X-Vision-Project", "X-Vision-Context", "traceparent", "X-Vision-Trace-Scope"],
+        "allow_headers": ["Content-Type", "X-Vision-Token", "Authorization", "X-Vision-Project", "X-Vision-Context", "traceparent", "X-Vision-Trace-Scope", "X-Modu-Timezone"],
         "expose_headers": ["X-Vision-Context"],
     }
     configured_origins = os.environ.get("MODU_BROWSER_ORIGINS", "")
@@ -586,6 +590,15 @@ def parse_args():
     return parser.parse_args()
 
 
+class _DesktopServer(uvicorn.Server):
+    async def startup(self, sockets=None) -> None:
+        await super().startup(sockets=sockets)
+        if self.started and self.should_exit:
+            # Uvicorn returns directly after startup when an early stop is
+            # pending. Finish shutdown before it re-raises a captured signal.
+            await self.shutdown(sockets=sockets)
+
+
 def run_server():
     args = parse_args()
     logging.basicConfig(level=getattr(logging, args.log_level.upper(), logging.INFO))
@@ -608,7 +621,7 @@ def run_server():
         log_level=args.log_level.lower(),
         access_log=False,
     )
-    server = uvicorn.Server(config=config)
+    server = _DesktopServer(config=config)
 
     if os.environ.get(STOP_ON_STDIN_EOF) == "1":
         threading.Thread(target=_stop_when_stdin_closes, args=(server,), name="StopOnStdinEOF", daemon=True).start()

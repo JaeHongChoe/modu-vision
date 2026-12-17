@@ -121,6 +121,18 @@ pytest-xdist와 pytest-timeout은 설치되어 있지 않았다. Python 패키�
 
 새 웹 경로에서 분할은 `test_api_v2.py`의 미지원 응답과 작업 목록 계약만 있다. 기존 분할 엔진 단위 테스트가 새 웹 화면에서의 학습·판정 여정을 입증하지 않는다. 새 GetiTune 실제 분류·검출 여정은 각각 한 건이며 합성 자료와 CPU만 사용한다. 분류 여정은 서버 재시작 후 작업 복구·새 사진 판정·취소까지 확인하며, 별도 엔진 인터프리터가 모델을 생성한다. 이번 실행에서 해당 여정은 기존 백엔드 내보내기 9건과 별개로 검증했다. 삭제된 회전·OCR·원격 실행의 과거 경로는 이번 회귀 범위에서 제외됐다. 이 범위 평가는 테스트 이름과 호출 경로를 대조한 것으로 줄 단위 커버리지 측정값은 없다.
 
+## 병합 조건: 검사 순서
+
+병합 전에 개발 서버에서 아래 순서로 하나씩 실행하고(서로 겹쳐 실행하지 않음), 각 단계의 통과·건너뜀·실패 수와 실패한 시험 이름을 병합 기록에 남긴다. 서버 부하가 40을 넘으면 내려갈 때까지 기다린다.
+
+1. 루트에서 `npm ci`. 백엔드 요청·응답 모델을 바꿨으면 `python scripts/generate_api_types.py`와 `python scripts/generate_web_api_types.py`를 실행하고 생성 파일을 함께 커밋한다.
+2. 백엔드 전체: `bash scripts/rebuild/run_backend_tests.sh`.
+3. `web/`에서 타입 검사(`npm run typecheck`), 린트(`npm run lint`), 단위 시험(`npm test`).
+4. 가짜 서버 브라우저 시험(`npx playwright test`), 실제 백엔드 브라우저 시험(`npm run test:e2e:http`), 팀 브라우저 시험(`npx playwright test -c playwright.team.config.ts`), 도우미 브라우저 시험(`npm run test:e2e:assistant`).
+5. **설치본 연기 시험**: `scripts/rebuild/installed_smoke.sh --pretrained <검출·분할 사전 학습 파일 폴더>`. 문서의 설치 명령(`deploy/install`)으로 새 폴더에 설치한 제품을 개발 환경 변수 없이 띄워 다섯 검사 방식의 가져오기 → 학습 → 평가 → 지정 → 검사 → 보고서를 진행한다. 개발 체크아웃에서는 통과하지만 설치본에서만 깨지는 결함(예: 격리된 학습 프로세스가 `backend` 패키지를 가져오지 못함)을 잡는다. GPU 서버에서는 판정이 GPU에서 실행되는지도 확인한다. `SUMMARY passed`와 종료 코드 0이어야 병합한다. 자세한 옵션은 [서버 운영 안내](../deploy.md#설치본-연기-시험).
+
+2026-12-13 기준 연기 시험은 GPU 서버에서 설치부터 다섯 방식까지 3분 22초(부하 약 11)였고, 서버 부하가 높으면 더 걸린다. 학습 프로세스가 `backend` 패키지를 가져오던 결함을 다시 넣은 작업 트리에서는 검출 학습이 `ModuleNotFoundError: No module named 'backend'`로 실패해 `SUMMARY failed: detection`, 종료 코드 1을 냈다. `backend/tests/test_isolated_worker_imports.py`는 같은 종류의 가져오기를 정적으로 막는다.
+
 ## 매 병합과 야간 검사
 
 매 병합에서는 새 웹 API의 사진·라벨·판정, 작업 원장의 재시도·취소·예약 해제, 한글 경로를 먼저 검사한다. 다음 명령은 같은 CPU 서버에서 **100 통과, 실학습 여정 1건 선택 제외, 239.68초**였다. 기존 CI의 변경 파일별 검사에 이 묶음을 더할 수 있다.

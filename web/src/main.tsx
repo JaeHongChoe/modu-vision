@@ -1,13 +1,13 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { App } from './App';
 import { ApiProvider } from './api';
 // 어댑터를 연결하는 곳은 여기 한 군데다. 기본은 가짜 어댑터, VITE_API=http 이면 /api/v2 에 연결한다.
 import { createFakeApi, parseFakeOptions } from './api/fake';
 import { createHttpApi } from './api/http';
-import { ToastProvider } from './components/Toast';
 import { ThemeProvider } from './theme';
 import { AssistantProvider } from './assistant/context';
 import { createFakeAssistant, parseFakeAssistantOptions } from './assistant/fake';
@@ -35,18 +35,26 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 });
 
+// 저장되지 않은 변경이 있으면 화면 안의 링크와 브라우저의 뒤로 가기를 함께 보호한다.
+const router = createBrowserRouter([
+  {
+    path: '*',
+    element: (
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
+    ),
+  },
+]);
+
 createRoot(document.getElementById('root') as HTMLElement).render(
   <StrictMode>
     <ApiProvider api={api}>
       <QueryClientProvider client={queryClient}>
         <ThemeProvider>
-          <ToastProvider>
-            <AssistantProvider api={assistant}>
-              <BrowserRouter>
-                <App />
-              </BrowserRouter>
-            </AssistantProvider>
-          </ToastProvider>
+          <AssistantProvider api={assistant}>
+            <RouterProvider router={router} />
+          </AssistantProvider>
         </ThemeProvider>
       </QueryClientProvider>
     </ApiProvider>

@@ -11,6 +11,8 @@ Generates a model package with a Python inference runner:
 
 from __future__ import annotations
 
+from backend.contracts.josa import particle
+
 import logging
 import json
 from pathlib import Path
@@ -91,7 +93,7 @@ class ExportFlowRequest(BaseModel):
             if self.parity_device.startswith("openvino:"):
                 raise ValueError("OpenVINO 패키지는 측정한 최적화 결과로 확인해야 합니다. 실행 환경 최적화 화면에서 변환하고 확인하세요.")
             if self.parity_device != runtime["device"]:
-                raise ValueError(f"parity_device {self.parity_device!r}이(가) 패키지 실행 장치 {runtime['device']!r}와 다릅니다. 같은 장치를 선택하세요.")
+                raise ValueError(f"parity_device {self.parity_device!r}{particle(self.parity_device, '이/가')} 패키지 실행 장치 {runtime['device']!r}와 다릅니다. 같은 장치를 선택하세요.")
         return self
 
 
@@ -161,7 +163,7 @@ def _saved_flow_models(project: Dict[str, Any], source: Path, recipe_task: str, 
             raise HTTPException(
                 status_code=409,
                 detail=inner if inner.startswith(DATA_CHANGED_PREFIX)
-                else f"검사 흐름의 {task} 모델 {job_id}이(가) 선택한 데이터나 저장한 흐름과 맞지 않습니다({inner}). 현재 데이터로 학습한 모델을 다시 연결하고 흐름을 저장하세요.",
+                else f"검사 흐름의 {task} 모델 {job_id}{particle(job_id, '이/가')} 선택한 데이터나 저장한 흐름과 맞지 않습니다({inner}). 현재 데이터로 학습한 모델을 다시 연결하고 흐름을 저장하세요.",
             ) from exc
         checkpoints[job_id] = checkpoint
     return pipeline, checkpoints, job_tasks
@@ -414,7 +416,7 @@ def export_saved_flow(req: ExportFlowRequest, request: Request):
                                          req.approval_revision_ids[job_id])
             if revision is None:
                 raise HTTPException(status_code=409,
-                                    detail=f"검사 흐름 모델 {job_id}의 파일과 승인 기록 {req.approval_revision_ids[job_id]!r}이(가) 맞지 않습니다. 이 모델 파일에 맞는 확인된 승인 기록을 다시 선택하세요.")
+                                    detail=f"검사 흐름 모델 {job_id}의 파일과 승인 기록 {req.approval_revision_ids[job_id]!r}{particle(req.approval_revision_ids[job_id], '이/가')} 맞지 않습니다. 이 모델 파일에 맞는 확인된 승인 기록을 다시 선택하세요.")
             approved_revisions[job_id] = revision
     try:
         result = build_flow_package(

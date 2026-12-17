@@ -1,6 +1,7 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Dialog from '@radix-ui/react-dialog';
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
+import { useDialogReturnFocus } from './useDialogReturnFocus';
 import { Button } from './Button';
 import { CloseIcon } from './icons';
 
@@ -8,10 +9,11 @@ interface ConfirmDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
-  body: string;
+  body: ReactNode;
   keepLabel: string;
   confirmLabel: string;
   onConfirm: () => void;
+  'data-help'?: string;
 }
 
 /** 되돌리기 어려운 일 앞의 확인 대화상자. 처음 포커스는 안전한 쪽(계속)에 둔다. */
@@ -23,12 +25,18 @@ export function ConfirmDialog({
   keepLabel,
   confirmLabel,
   onConfirm,
+  'data-help': helpHref,
 }: ConfirmDialogProps) {
+  const returnFocus = useDialogReturnFocus(open);
   return (
     <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="overlay" />
-        <AlertDialog.Content className="dialog-base modal">
+        <AlertDialog.Content
+          className="dialog-base modal"
+          data-help={helpHref}
+          onCloseAutoFocus={returnFocus}
+        >
           <div className="modal-in">
             <AlertDialog.Title asChild>
               <h2>{title}</h2>
@@ -66,6 +74,8 @@ interface TypedConfirmProps {
   busy?: boolean;
   /** 서버 거절 등 대화상자 안에 보일 오류 */
   error?: string | null;
+  'data-help'?: string;
+  requireMatch?: boolean;
   onConfirm: () => void;
 }
 
@@ -73,7 +83,12 @@ interface TypedConfirmProps {
  * 감사 기록이 남는 위험한 결정 앞의 확인: 내용을 보이고, 정해진 문구를 그대로 입력해야 확인할 수 있다.
  * 처음 포커스는 입력 칸에 두고, 닫기(Esc·취소)는 언제나 된다. 확인해도 바로 닫지 않고 부르는 쪽이 닫는다.
  */
-export function TypedConfirmDialog({
+export function TypedConfirmDialog(props: TypedConfirmProps) {
+  // 저장에 성공해 바깥에서 닫은 경우에도 이전 확인 문구를 다시 쓸 수 없어야 합니다.
+  return props.open ? <OpenTypedConfirm key={props.word} {...props} /> : null;
+}
+
+function OpenTypedConfirm({
   open,
   onOpenChange,
   title,
@@ -85,26 +100,26 @@ export function TypedConfirmDialog({
   confirmLabel,
   busy,
   error,
+  'data-help': helpHref,
+  requireMatch,
   onConfirm,
 }: TypedConfirmProps) {
   const [typed, setTyped] = useState('');
   const [tried, setTried] = useState(false);
+  const returnFocus = useDialogReturnFocus(open);
   const inputId = useId();
   const matches = typed.trim() === word;
+  const readOnly = !!requireMatch && busy;
+  const showMismatch = (tried || (!!requireMatch && typed.length > 0)) && !matches && !readOnly;
   return (
-    <AlertDialog.Root
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) {
-          setTyped('');
-          setTried(false);
-        }
-        onOpenChange(next);
-      }}
-    >
+    <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="overlay" />
-        <AlertDialog.Content className="dialog-base modal">
+        <AlertDialog.Content
+          className="dialog-base modal"
+          data-help={helpHref}
+          onCloseAutoFocus={returnFocus}
+        >
           <form
             className="modal-in"
             onSubmit={(e) => {
@@ -129,11 +144,12 @@ export function TypedConfirmDialog({
                 autoComplete="off"
                 autoFocus
                 value={typed}
-                aria-invalid={tried && !matches}
-                aria-describedby={tried && !matches ? inputId + '-err' : undefined}
+                readOnly={readOnly}
+                aria-invalid={showMismatch}
+                aria-describedby={showMismatch ? inputId + '-err' : undefined}
                 onChange={(e) => setTyped(e.target.value)}
               />
-              {tried && !matches && (
+              {showMismatch && (
                 <p id={inputId + '-err'} className="form-error">
                   {mismatch}
                 </p>
@@ -148,7 +164,7 @@ export function TypedConfirmDialog({
               <AlertDialog.Cancel asChild>
                 <Button>{keepLabel}</Button>
               </AlertDialog.Cancel>
-              <Button type="submit" variant="danger" disabled={busy}>
+              <Button type="submit" variant="danger" disabled={busy || (requireMatch && !matches)}>
                 {confirmLabel}
               </Button>
             </div>
@@ -171,8 +187,7 @@ interface DrawerProps {
 
 /** 오른쪽에서 나오는 서랍 */
 export function Drawer({ open, onOpenChange, title, closeLabel, children, wide }: DrawerProps) {
-  // 여는 단추가 Dialog.Trigger가 아니어도(메뉴 항목 등) 닫으면 연 자리로 초점을 돌려 둔다.
-  const opener = useRef<HTMLElement | null>(null);
+  const returnFocus = useDialogReturnFocus(open);
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -180,14 +195,12 @@ export function Drawer({ open, onOpenChange, title, closeLabel, children, wide }
         <Dialog.Content
           className={`dialog-base drawer${wide ? ' wide' : ''}`}
           aria-describedby={undefined}
-          onOpenAutoFocus={() => {
-            opener.current = document.activeElement as HTMLElement | null;
-          }}
-          onCloseAutoFocus={(event) => {
-            if (!opener.current?.isConnected) return;
+          onOpenAutoFocus={(event) => {
             event.preventDefault();
-            opener.current.focus();
+            const root = event.currentTarget as HTMLElement;
+            root.querySelector<HTMLButtonElement>('.drawer-head .iconbtn')?.focus();
           }}
+          onCloseAutoFocus={returnFocus}
         >
           <div className="drawer-in">
             <div className="drawer-head">

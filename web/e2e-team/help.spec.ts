@@ -1,0 +1,61 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// 팀 서버(로그인·CSRF·CSP)에서 처음 로그인한 사용자의 역할별 안내와 화면 안의 사용 설명서.
+test.skip(!process.env.MV_TEAM_TEST_PASSWORD, 'Requires an isolated team server.');
+
+async function login(page: Page) {
+  await page.goto('/');
+  await page.getByLabel('로그인 아이디').fill('admin');
+  await page.getByLabel('비밀번호', { exact: true }).fill(process.env.MV_TEAM_TEST_PASSWORD!);
+  await page.getByRole('button', { name: '로그인', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '오늘', level: 1 })).toBeVisible();
+}
+
+test('처음 로그인하면 역할별 세 줄 안내가 보이고, 닫으면 다시 보이지 않는다', async ({ page }) => {
+  await login(page);
+  const guide = page.getByRole('region', { name: /^처음 오셨습니다 · 관리자 안내/ });
+  await expect(guide).toBeVisible();
+  await expect(guide.getByRole('listitem')).toHaveCount(3);
+  await expect(guide.getByRole('listitem').nth(1)).toHaveText(
+    '관리 → 서버 폴더에서 검사할 폴더를 등록합니다. 장비가 사진을 한 장씩 보낼 때는 관리 → 라인 연동에서 라인 API 키를 발급합니다.',
+  );
+  await expect(guide.getByRole('link', { name: '설명서 열기' })).toHaveAttribute(
+    'href',
+    '/help/administrator',
+  );
+  // 설명서 화면에서는 안내를 겹쳐 보이지 않는다
+  await page.goto('/help/administrator');
+  await expect(page.getByRole('heading', { level: 1, name: '관리자 안내' })).toBeVisible();
+  await expect(guide).toHaveCount(0);
+  await page.goto('/');
+  await guide.getByRole('button', { name: '확인했습니다' }).click();
+  await expect(guide).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: '오늘', level: 1 })).toBeVisible();
+  await expect(guide).toHaveCount(0);
+});
+
+test('팀 서버의 보안 정책 아래에서도 도움말과 설명서 그림이 열린다', async ({ page, context }) => {
+  const blocked: string[] = [];
+  page.on('console', (m) => {
+    if (/Content Security Policy/i.test(m.text())) blocked.push(m.text());
+  });
+  await login(page);
+  const opened = context.waitForEvent('page');
+  await page.getByRole('link', { name: /^도움말: 처음 10분 설명서/ }).click();
+  const manual = await opened;
+  manual.on('console', (m) => {
+    if (/Content Security Policy/i.test(m.text())) blocked.push(m.text());
+  });
+  await expect(manual.getByRole('heading', { level: 1, name: '처음 10분' })).toBeVisible();
+  await manual.goto('/help/reports');
+  const figures = manual.locator('.help-doc img');
+  await expect(figures).toHaveCount(2);
+  for (const img of await figures.all()) {
+    await img.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() => img.evaluate((e) => (e as HTMLImageElement).naturalWidth))
+      .toBeGreaterThan(0);
+  }
+  expect(blocked).toEqual([]);
+});

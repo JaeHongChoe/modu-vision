@@ -1,23 +1,30 @@
 import { useEffect, useRef, useState } from 'react';
-import { useLocation, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import type { InputIssues } from '../../api/generated';
 import { useApi, useCapabilities, useDataset, useMarkStep, useProject } from '../../api';
 import { pickFiles } from '../../components/files';
 import { ErrorBlock } from '../../components/StateMessage';
 import { PageHeading } from '../../components/PageHeading';
-import { useToast } from '../../components/Toast';
+import { usePageToast } from '../../components/Toast';
 import { isEmptyDataset } from '../../domain/dataset';
-import { TASKS } from '../../domain/tasks';
+import { TASKS, setupTask } from '../../domain/tasks';
 import { usePageTitle } from '../../usePageTitle';
 import { anomaly as A, common, data as M, segmentation as S, upload as U } from '../../messages';
+import { useNormalLabel } from './useNormalLabel';
 import { ClassificationBoard } from './ClassificationBoard';
 import { DataSkeleton } from './DataSkeleton';
 import { DetectionEditor } from './DetectionEditor';
-import { LabelExchange } from './LabelExchange';
-import { canExchange, canSynthesize } from '../../domain/exchange';
+import { LabelExchange, type LabelFolder } from './LabelExchange';
+import { synthesisEntry } from '../../domain/checks';
+import { synthetic as SY } from '../../messages.synthetic';
+import { canExchange, canSynthesize, labelFormatHint } from '../../domain/exchange';
+import { Button } from '../../components/Button';
 import { Drawer } from '../../components/Dialogs';
+import { ThumbSizeControl } from '../../components/ThumbSize';
 import { MenuButton, type MenuItem } from '../../components/MenuButton';
-import { dataTools as D } from '../../messages.site';
+import { dataTools as D, exchange as X } from '../../messages.site';
 import { SyntheticPanel } from './SyntheticPanel';
+import { prelabelTargetCount } from '../../domain/prelabel';
 import { PrelabelPanel } from '../prelabel/PrelabelPanel';
 import { SegmentationEditor } from './SegmentationEditor';
 import { ReadingData } from '../reading/ReadingData';
@@ -25,9 +32,28 @@ import { EnhancementData } from '../enhancement/EnhancementData';
 import { EmptyDrop, ImportError } from './ImportStates';
 import { UploadPanel } from './UploadPanel';
 import { useUpload } from './useUpload';
+import { dataTraining } from '../../domain/dataTraining';
 import { SampleLine, TrainingEditsLine } from './TrainingEditsLine';
+import { organize as O } from '../../messages.organize';
+import { InfoCsvPanel } from './InfoCsvPanel';
+import { OrganizeBar } from './OrganizeBar';
+import { PhotoInfoDrawer } from './PhotoInfoDrawer';
+import { SnapshotPanel } from './SnapshotPanel';
+import { OrganizeContext, useOrganize, type InfoTarget } from './useOrganize';
+import { EMPTY_FILTER, loadedMatches } from '../../domain/organize';
+import { photoWork as W } from '../../messages.photowork';
+import { ExcludedPanel, usePhotoWork, type PhotoWork } from './PhotoWork';
+import { selectedFolder } from '../../domain/uploadPlan';
+import { FileRows } from './FileRows';
+import {
+  anomalyFolderRoles,
+  classificationFolderReview,
+  labelFolderReview,
+  type FolderRoles,
+} from '../../domain/importRoles';
+import { emptyDetection as ED } from '../../messages.editor';
 
-type Tool = 'import' | 'export' | 'synthetic';
+type Tool = 'import' | 'export' | 'synthetic' | 'snapshots' | 'infoCsv' | 'excluded';
 
 /** 2. 사진과 이름표. 문자 읽기는 영역과 규칙을 정하는 화면이 따로 있다. */
 export function DataScreen() {
@@ -35,7 +61,64 @@ export function DataScreen() {
   const project = useProject(projectId);
   if (project.data?.task === 'reading') return <ReadingData project={project.data} />;
   if (project.data?.task === 'enhancement') return <EnhancementData project={project.data} />;
-  return <GenericDataScreen />;
+  return <GenericDataScreen key={projectId} />;
+}
+
+function FormatNotice({
+  issues,
+  work,
+  busy,
+}: {
+  issues: InputIssues;
+  work: PhotoWork | null;
+  busy: boolean;
+}) {
+  const { total, samples, excludableCount, excludableIds } = issues;
+  const location = useLocation();
+  const navigate = useNavigate();
+  const exclude = () =>
+    work?.exclude(excludableIds, () => {
+      const state = location.state as { photoId?: string } | null;
+      if (state?.photoId && excludableIds.includes(state.photoId))
+        void navigate(location, { replace: true, state: { ...state, photoId: undefined } });
+    });
+  return (
+    <section className="warn input-issues" aria-label={W.format.thumbnail}>
+      <div>
+        <b role="alert">{W.format.title(total)}</b>
+        <p>{W.format.guide}</p>
+        {excludableCount === 0 || !work?.canExclude ? (
+          <p>{W.format.denied}</p>
+        ) : (
+          excludableCount < total && <p>{W.format.manager(total - excludableCount)}</p>
+        )}
+        {excludableCount > excludableIds.length && <p>{W.format.batch(excludableIds.length)}</p>}
+        <details className="small">
+          <summary>{W.format.examples(samples.length, total)}</summary>
+          {(['unsupported_depth', 'multiple_frames'] as const).map((reason) => {
+            const entries = samples.filter((item) => item.reason === reason);
+            return (
+              entries.length > 0 && (
+                <div key={reason}>
+                  <p>{W.format.reason[reason]}</p>
+                  <ul>
+                    {entries.map((item) => (
+                      <li key={item.id}>{item.name}</li>
+                    ))}
+                  </ul>
+                </div>
+              )
+            );
+          })}
+        </details>
+      </div>
+      {work?.canExclude && excludableIds.length > 0 && (
+        <Button disabled={busy || work.busy} onClick={exclude}>
+          {W.format.exclude(excludableIds.length)}
+        </Button>
+      )}
+    </section>
+  );
 }
 
 function GenericDataScreen() {
@@ -44,12 +127,49 @@ function GenericDataScreen() {
   const requested = (useLocation().state as { photoId?: string } | null)?.photoId;
   const dataset = useDataset(projectId, requested);
   const markStep = useMarkStep(projectId);
-  const uploader = useUpload(projectId);
-  const toast = useToast();
+  const normal = useNormalLabel(projectId, project.data, dataset.data);
+  const training = dataTraining(project.data);
+  // 양품/불량 프로젝트에 하위 폴더 없는 폴더를 넣으면 폴더 이름이 이름표와 같을 때만 이름표로 쓴다.
+  const hasSite = Boolean(useApi().site);
+  const uploader = useUpload(projectId, {
+    photosOnly: hasSite,
+    loneFolderLabels: () =>
+      project.data?.task === 'goodbad' && dataset.data?.kind === 'classification'
+        ? dataset.data.labels.map((l) => l.name)
+        : null,
+  });
+  const toast = usePageToast();
   const markedRef = useRef(false);
   const caps = useCapabilities();
-  const hasSite = Boolean(useApi().site);
+  const [labelFolder, setLabelFolder] = useState<LabelFolder | null>(null);
+  const [conflictingFolders, setConflictingFolders] = useState<{
+    files: File[];
+    photos: number;
+    conflicts: string[];
+  } | null>(null);
+  const [singleLabel, setSingleLabel] = useState<{
+    files: File[];
+    labelId: string;
+    folder: string | null;
+    review: NonNullable<ReturnType<typeof labelFolderReview>>;
+  } | null>(null);
+  const [pickError, setPickError] = useState<string | null>(null);
+  const [pending, setPending] = useState<{
+    files: File[];
+    roles: FolderRoles;
+    name: string | null;
+  } | null>(null);
+  const roles = pending?.roles ?? { good: 0, defect: 0, other: 0 };
   const [tool, setTool] = useState<Tool | null>(null);
+  /** 방금 가져온 이름표에서 사진 가장자리에서 자른 도형 수 (보드 첫 줄에 한 번 더 보인다) */
+  const [clipped, setClipped] = useState(0);
+  /** 자료 정리: 조건(주소), 맞는 사진, 태그·촬영 정보 편집 창 */
+  const org = useOrganize(projectId, project.data, dataset.data);
+  const [infoTarget, setInfoTarget] = useState<InfoTarget | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [fileSlot, setFileSlot] = useState<HTMLDivElement | null>(null);
+  /** 일괄 작업: 제외(되돌리기), 맡기기(팀 서버) */
+  const { work, dialogs: workDialogs } = usePhotoWork(projectId, project.data);
   usePageTitle(M.title, project.data?.name);
 
   useEffect(() => {
@@ -72,9 +192,9 @@ function GenericDataScreen() {
     const r = state.result;
     if (r.cancelled) return;
     const l = state.labelId ? labelsRef.current.find((x) => x.id === state.labelId) : undefined;
-    if (r.added > 0)
+    if (r.added > 0 && !r.failed?.length)
       toast(l ? U.doneLabel(l.name, r.added, r.skipped) : U.done(r.added, r.skipped, r.unlabeled));
-    if (!r.failed?.length && !r.skippedLines?.length) dismiss();
+    if (!r.failed?.length && !r.skippedLines?.length && r.loneFolder?.asLabel !== false) dismiss();
   }, [state, toast, dismiss]);
 
   if (project.isError || dataset.isError)
@@ -87,113 +207,236 @@ function GenericDataScreen() {
         }}
       />
     );
-  if (!project.data || !dataset.data) return <DataSkeleton />;
+  if (
+    !project.data ||
+    !dataset.data ||
+    (requested && dataset.isFetching && !dataset.isFetchedAfterMount)
+  )
+    return <DataSkeleton />;
 
   if (requested && !Object.values(dataset.data.photos).some((p) => p.id === requested))
     return dataset.isFetching ? (
       <DataSkeleton />
     ) : (
-      <ErrorBlock
-        message="요청한 사진을 찾을 수 없습니다."
-        onRetry={() => void dataset.refetch()}
-      />
+      <ErrorBlock message={M.linkedMissing} onRetry={() => void dataset.refetch()}>
+        <Link className="btn" to={`/p/${projectId}/data`}>
+          {M.allPhotos}
+        </Link>
+      </ErrorBlock>
     );
   const { task } = project.data;
   const ds = dataset.data;
   const info = TASKS[task];
 
+  const openImport = () => {
+    setPickError(null);
+    if (state.phase === 'error') dismiss();
+    setTool('import');
+  };
+  const prepare = (files?: File[], labelId?: string) => {
+    if (work?.busy) return;
+    if (files?.length === 0) {
+      setPickError(U.emptyFolder);
+      return;
+    }
+    setPickError(null);
+    if (files && labelId && (task === 'goodbad' || task === 'kinds')) {
+      const target = labels.find((label) => label.id === labelId);
+      if (!target) return;
+      const review = labelFolderReview(
+        files,
+        target.name,
+        labels.map((label) => label.name),
+        task === 'goodbad' ? (project.data?.normalLabel ?? null) : null,
+      );
+      if (review) {
+        setSingleLabel({ files, labelId, review, folder: selectedFolder(files) });
+        return;
+      }
+    }
+    if (files && !labelId && hasSite) {
+      const format = labelFormatHint(task, files);
+      if (format) {
+        setLabelFolder({ files, format });
+        openImport();
+        return;
+      }
+    }
+    if (files && !labelId && (task === 'goodbad' || task === 'kinds')) {
+      const review = classificationFolderReview(
+        files,
+        labels.map((label) => label.name),
+        task === 'goodbad' ? (project.data?.normalLabel ?? null) : null,
+      );
+      if (review) {
+        setConflictingFolders({ files, ...review });
+        return;
+      }
+    }
+    if (
+      files &&
+      !labelId &&
+      (task === 'anomaly' ||
+        (task === 'segmentation' && !files.some((file) => /\.json$/i.test(file.name))))
+    ) {
+      const detected = anomalyFolderRoles(files);
+      if (detected.good + detected.defect + detected.other > 0) {
+        if (state.phase === 'error') dismiss();
+        setPending({ files, roles: detected, name: selectedFolder(files) });
+        return;
+      }
+    }
+    uploader.start(files, labelId);
+  };
+  const recognized = task === 'anomaly' && roles.good + roles.defect > 0;
+  const total = roles.good + roles.defect + roles.other;
+  const onlyGood = recognized && roles.good === total;
+  const onlyDefect = recognized && roles.defect === total;
+  const hasDefect = roles.defect > 0 || Boolean(roles.conflicts?.length);
+  const confirmImport = (labelId?: string) => {
+    if (!pending || (labelId && hasDefect)) return;
+    uploader.start(pending.files, labelId);
+    setPending(null);
+  };
+
   /** 실제 파일을 읽는 어댑터는 고르기 창을 열어 폴더를 받고, 가짜 어댑터는 그냥 예시를 넣는다. */
-  const pick = (labelId?: string) => {
-    if (uploader.busy) return;
+  const pick = (labelId?: string, folder?: boolean) => {
+    if (uploader.busy || work?.busy) return;
     if (!caps.readFiles) return uploader.start(undefined, labelId);
     void pickFiles({
-      directory: task !== 'location' && (task !== 'anomaly' || labelId === undefined),
+      onEmpty: () => prepare([]),
+      // 검출은 사진 고르기가 기본이고 폴더 고르기는 따로 둔다 (folder)
+      directory: folder ?? (task !== 'location' && (task !== 'anomaly' || labelId === undefined)),
     }).then((files) => {
-      if (files.length) uploader.start(files, labelId);
+      if (files.length) prepare(files, labelId);
     });
   };
 
   const empty = isEmptyDataset(ds);
+  /** 조건이 있으면 맞는 사진만 남긴 데이터 (없으면 그대로) */
+  const shown =
+    org.dataset && ds.inputIssues
+      ? { ...org.dataset, inputIssues: ds.inputIssues }
+      : (org.dataset ?? ds);
+  const organizing = org.available && !empty;
+  // 박스·마스크 편집기는 사진 칸이 남은 화면 높이를 채운다. 자료 정리 막대를 늘 펴 두면 사진이 화면 아래로 밀리므로,
+  // 조건이 없을 때는 머리글의 `사진 찾기` 단추 뒤에 접어 둔다. 조건이 있으면 늘 보인다.
+  const folding = organizing && (ds?.kind === 'detection' || ds?.kind === 'segmentation');
+  const finding = !folding || findOpen || org.active || Boolean(org.typed);
+  const labelFilesHint =
+    task === 'location' ? ED.skippedLabels : task === 'segmentation' ? ED.skippedMasks : undefined;
+  const importError = state.phase === 'error' && (
+    <ImportError
+      error={state.error}
+      onPick={() => pick(undefined, true)}
+      onPickPhotos={task === 'location' && caps.readFiles ? () => pick() : undefined}
+      onRetry={uploader.retry}
+      onDismiss={dismiss}
+    />
+  );
   let body;
   if (empty && state.phase === 'running')
     body = (
       <div className="drop">
-        <UploadPanel uploader={uploader} />
+        <UploadPanel uploader={uploader} labelFilesHint={labelFilesHint} />
       </div>
     );
-  else if (state.phase === 'error' && empty)
-    body = <ImportError error={state.error} onPick={() => pick()} onRetry={uploader.retry} />;
+  else if (state.phase === 'error' && empty) body = importError;
+  else if (empty && work?.progress) body = <p role="status">{work.progress}</p>;
   else if (empty && task !== 'anomaly')
     body = (
       <>
-        <UploadPanel uploader={uploader} />
+        <UploadPanel uploader={uploader} labelFilesHint={labelFilesHint} />
         <EmptyDrop
           task={task}
-          onImport={(files) => uploader.start(files)}
+          onImport={prepare}
+          onReadError={() => setPickError(U.unreadableFolder)}
           onPick={() => pick()}
+          onPickFolder={task === 'location' ? () => pick(undefined, true) : undefined}
           onLabeled={
-            task === 'location' && hasSite && canExchange(task)
+            (task === 'location' || task === 'segmentation') && hasSite && canExchange(task)
               ? // 도구 메뉴의 이름표 가져오기 서랍을 연다 (형식 이름은 그 안에 있다)
-                () => setTool('import')
+                openImport
               : undefined
           }
         />
       </>
     );
-  else if (ds.kind === 'classification')
+  else if (organizing && org.dayIssue) body = null;
+  else if (organizing && org.active && (!org.current || org.current.matched === 0))
+    body = org.failed ? (
+      <ErrorBlock message={O.bar.failed} onRetry={org.retry} />
+    ) : (
+      <p className="organize-empty" role="status">
+        {org.current ? O.bar.noMatch : O.bar.searching}
+      </p>
+    );
+  else if (shown.kind === 'classification')
     body = (
       <>
-        {state.phase === 'error' && (
-          <ImportError error={state.error} onPick={() => pick()} onRetry={uploader.retry} />
-        )}
+        {importError}
         <ClassificationBoard
+          normal={normal}
           projectId={projectId}
           project={project.data}
-          dataset={ds}
+          dataset={shown}
+          base={org.active && ds.kind === 'classification' ? ds : undefined}
           uploader={uploader}
           onPick={pick}
+          onImport={prepare}
+          onReadError={() => setPickError(U.unreadableFolder)}
         />
       </>
     );
-  else if (ds.kind === 'segmentation')
+  else if (shown.kind === 'segmentation')
     body = (
       <>
-        {state.phase === 'error' && (
-          <ImportError error={state.error} onPick={() => pick()} onRetry={uploader.retry} />
-        )}
-        <UploadPanel uploader={uploader} />
+        {importError}
+        <UploadPanel uploader={uploader} labelFilesHint={labelFilesHint} />
         <SegmentationEditor
+          fileSlot={fileSlot}
           projectId={projectId}
-          dataset={ds}
+          dataset={shown}
           onPick={() => pick()}
-          uploading={uploader.busy}
+          uploading={uploader.busy || Boolean(work?.busy)}
         />
       </>
     );
   else
     body = (
       <>
-        {state.phase === 'error' && (
-          <ImportError error={state.error} onPick={() => pick()} onRetry={uploader.retry} />
-        )}
-        <UploadPanel uploader={uploader} />
+        {importError}
+        <UploadPanel uploader={uploader} labelFilesHint={labelFilesHint} />
         {task === 'location' && (project.data.access?.actions.includes('operate') ?? true) && (
-          <PrelabelPanel project={project.data} />
+          <PrelabelPanel
+            project={project.data}
+            targets={ds.kind === 'detection' ? prelabelTargetCount(ds) : null}
+          />
         )}
         <DetectionEditor
+          fileSlot={fileSlot}
           projectId={projectId}
-          dataset={ds}
+          dataset={shown}
           onPick={() => pick()}
-          uploading={uploader.busy}
+          uploading={uploader.busy || Boolean(work?.busy)}
         />
       </>
     );
 
   const tools: MenuItem[] = [];
   if (hasSite && canExchange(task)) {
-    tools.push({ id: 'import', label: D.importLabels, onSelect: () => setTool('import') });
-    if (!empty)
+    tools.push({ id: 'import', label: D.importLabels, onSelect: openImport });
+    if (!empty && (project.data.access?.actions.includes('export') ?? true))
       tools.push({ id: 'export', label: D.exportLabels, onSelect: () => setTool('export') });
+  }
+  if (task === 'location' && !empty && caps.readFiles)
+    tools.push({ id: 'folder', label: W.import.pickFolder, onSelect: () => pick(undefined, true) });
+  if (org.available && work)
+    tools.push({ id: 'excluded', label: W.excluded.menu, onSelect: () => setTool('excluded') });
+  if (organizing) {
+    tools.push({ id: 'snapshots', label: O.snapshot.menu, onSelect: () => setTool('snapshots') });
+    if (org.canEdit)
+      tools.push({ id: 'infoCsv', label: O.csv.menu, onSelect: () => setTool('infoCsv') });
   }
   if (
     (project.data.access?.actions.includes('operate') ?? true) &&
@@ -208,45 +451,357 @@ function GenericDataScreen() {
       onSelect: () => setTool('synthetic'),
     });
 
+  const experiment = synthesisEntry(project.data, ds);
+  const showBoard = ds.kind === 'classification' && !empty;
+  const needsLabels = showBoard && !ds.anomaly && labels.length < 2 && caps.emptyLabels;
   return (
-    <section className="screen data-screen">
+    <section className={showBoard ? 'screen data-screen has-board' : 'screen data-screen'}>
       <div>
+        {/* 프로젝트 이름은 상단에 있다. 본문 머리에는 검사 유형만 둔다. */}
         <p className="eyebrow">
-          {info.title} · {project.data.name}
+          {normal.setNormal.isPending
+            ? M.normalPending
+            : showBoard
+              ? TASKS[setupTask(project.data, labels.length)].title
+              : info.title}
         </p>
         <div className="title-row">
           <PageHeading>{M.title}</PageHeading>
-          <MenuButton label={D.tools} items={tools} />
+          {(ds.kind === 'detection' || ds.kind === 'segmentation') && (
+            <div ref={setFileSlot} className="editor-file-slot" role="status" />
+          )}
+          <ThumbSizeControl hidden={!showBoard} />
+          {folding && (
+            <Button
+              className="title-find"
+              size="sm"
+              aria-expanded={finding}
+              aria-controls="organize-bar"
+              // 조건이 걸려 있으면 막대를 숨길 수 없다 (걸린 조건이 보이지 않게 된다)
+              disabled={org.active || Boolean(org.typed)}
+              onClick={() => setFindOpen((v) => !v)}
+            >
+              {O.bar.find}
+            </Button>
+          )}
+          <MenuButton label={D.tools} items={tools} disabled={work?.busy || org.editorHeld} />
         </div>
-        <p className="lead">
-          {task === 'anomaly'
-            ? A.lead
-            : task === 'segmentation'
-              ? S.lead
-              : task === 'location'
-                ? M.leadLocation
-                : task === 'kinds'
-                  ? M.leadKinds
-                  : M.leadGoodbad}
-        </p>
+        {!ds.inputIssues && (
+          <p className="lead">
+            {task === 'anomaly'
+              ? A.lead
+              : experiment === 'available'
+                ? SY.prepareNote
+                : experiment === 'needNormal'
+                  ? SY.needNormal
+                  : task === 'segmentation'
+                    ? S.lead
+                    : task === 'location'
+                      ? M.leadLocation
+                      : empty
+                        ? M.leadClassify
+                        : needsLabels
+                          ? labels.length
+                            ? M.leadSecondLabel
+                            : M.leadFirstLabel
+                          : training.active || !training.operate
+                            ? M.leadClassifyEdit
+                            : M.leadClassifyFilled}
+          </p>
+        )}
       </div>
+      {ds.inputIssues && (
+        <FormatNotice
+          issues={ds.inputIssues}
+          work={work}
+          busy={uploader.busy || dataset.isFetching}
+        />
+      )}
+      {pickError && (
+        <div className="warn row" role="alert">
+          <span>{pickError}</span>
+          <Button size="sm" onClick={() => setPickError(null)}>
+            {U.dismiss}
+          </Button>
+        </div>
+      )}
       <TrainingEditsLine project={project.data} />
       <SampleLine project={project.data} />
+      {conflictingFolders && (
+        <Drawer
+          open
+          onOpenChange={(open) => {
+            if (!open) setConflictingFolders(null);
+          }}
+          title={M.folderConflictTitle}
+          closeLabel={common.cancel}
+        >
+          <p>{M.folderConflicts(conflictingFolders.photos, conflictingFolders.conflicts.length)}</p>
+          <FileRows files={conflictingFolders.conflicts} />
+          <div className="row">
+            <Button
+              variant="primary"
+              onClick={() => {
+                setConflictingFolders(null);
+                uploader.start(
+                  conflictingFolders.files,
+                  undefined,
+                  new Set(conflictingFolders.conflicts),
+                );
+              }}
+            >
+              {M.importConflictPhotos(conflictingFolders.photos)}
+            </Button>
+            <Button
+              onClick={() => {
+                setConflictingFolders(null);
+                pick();
+              }}
+            >
+              {M.labelRepick}
+            </Button>
+          </div>
+        </Drawer>
+      )}
+      {singleLabel && (
+        <Drawer
+          open
+          onOpenChange={(open) => {
+            if (!open) setSingleLabel(null);
+          }}
+          title={M.labelPreview}
+          closeLabel={common.cancel}
+        >
+          {singleLabel.folder && (
+            <strong className="exchange-source">{X.selectedFolder(singleLabel.folder)}</strong>
+          )}
+          <p>
+            {M.importPhotosCount(
+              singleLabel.review.photos,
+              singleLabel.files.length - singleLabel.review.photos,
+            )}
+          </p>
+          {singleLabel.review.conflicts.length > 0 ? (
+            <>
+              <p className="warn">
+                {M.labelConflicts(singleLabel.review.target, singleLabel.review.conflicts.length)}
+              </p>
+              <details>
+                <summary>{M.conflictPhotos}</summary>
+                <FileRows files={singleLabel.review.conflicts} />
+              </details>
+              {singleLabel.review.split ? (
+                <>
+                  <p>{M.labelSplit}</p>
+                  <ul>
+                    {singleLabel.review.split.map(([name, count]) => (
+                      <li key={name}>{M.labelCount(name, count)}</li>
+                    ))}
+                  </ul>
+                  <Button
+                    variant="primary"
+                    onClick={() => {
+                      setSingleLabel(null);
+                      prepare(singleLabel.files);
+                    }}
+                  >
+                    {M.labelByFolder}
+                  </Button>
+                </>
+              ) : (
+                <p>{M.labelRetry}</p>
+              )}
+            </>
+          ) : (
+            <>
+              <p>{M.labelTarget(singleLabel.review.target, singleLabel.review.photos)}</p>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setSingleLabel(null);
+                  uploader.start(singleLabel.files, singleLabel.labelId);
+                }}
+              >
+                {M.labelAll(singleLabel.review.target, singleLabel.review.photos)}
+              </Button>
+            </>
+          )}
+          <Button
+            variant={
+              singleLabel.review.conflicts.length && !singleLabel.review.split
+                ? 'primary'
+                : undefined
+            }
+            onClick={() => {
+              setSingleLabel(null);
+              pick(singleLabel.labelId);
+            }}
+          >
+            {M.labelRepick}
+          </Button>
+        </Drawer>
+      )}
+      <Drawer
+        open={pending !== null}
+        onOpenChange={(open) => {
+          if (!open) setPending(null);
+        }}
+        title={M.importPreview}
+        closeLabel={common.cancel}
+      >
+        {pending?.name && (
+          <strong className="exchange-source">{X.selectedFolder(pending.name)}</strong>
+        )}
+        <p>{M.importFileCount(pending?.files.length ?? 0)}</p>
+        {pending && pending.files.length > total && (
+          <p>{M.importPhotosCount(total, pending.files.length - total)}</p>
+        )}
+        {roles.conflicts && (
+          <details className="warn">
+            <summary>{M.folderConflict(roles.conflicts.length)}</summary>
+            <FileRows files={roles.conflicts} />
+          </details>
+        )}
+        <p>
+          {onlyGood
+            ? M.onlyGood(total)
+            : onlyDefect
+              ? M.onlyDefect(total)
+              : recognized
+                ? W.anomalyImport.recognized(roles.good, roles.defect, roles.other)
+                : task === 'anomaly'
+                  ? hasDefect
+                    ? null
+                    : M.anomalyImportHint
+                  : hasDefect
+                    ? M.segmentationMixed
+                    : M.segmentationImportHint}
+        </p>
+        <div className="row acts">
+          <Button variant="primary" onClick={() => confirmImport()}>
+            {onlyGood
+              ? M.importAllGood
+              : onlyDefect
+                ? M.importAllDefect
+                : recognized
+                  ? W.anomalyImport.split
+                  : M.confirmImport}
+          </Button>
+          {!hasDefect && !onlyGood && (
+            <Button onClick={() => confirmImport(task === 'anomaly' ? 'good' : 'l:good')}>
+              {M.importAllGood}
+            </Button>
+          )}
+        </div>
+      </Drawer>
       <Drawer
         open={tool !== null}
         onOpenChange={(open) => {
-          if (!open) setTool(null);
+          if (!open) {
+            setTool(null);
+            setLabelFolder(null);
+          }
         }}
-        title={tool ? D.drawerTitle[tool] : ''}
+        title={
+          tool === 'snapshots'
+            ? O.snapshot.title
+            : tool === 'excluded'
+              ? W.excluded.title
+              : tool === 'infoCsv'
+                ? O.csv.title
+                : tool
+                  ? D.drawerTitle[tool]
+                  : ''
+        }
         closeLabel={D.close}
         wide
       >
         {(tool === 'import' || tool === 'export') && (
-          <LabelExchange projectId={projectId} task={task} mode={tool} />
+          <LabelExchange
+            projectId={projectId}
+            task={task}
+            mode={tool}
+            initial={labelFolder}
+            onPhotosOnly={(files) => {
+              setTool(null);
+              setLabelFolder(null);
+              uploader.start(files);
+            }}
+            onApplied={(count) => {
+              setClipped(count);
+              if (state.phase === 'finished' && !state.result.failed?.length) dismiss();
+            }}
+          />
         )}
-        {tool === 'synthetic' && <SyntheticPanel project={project.data} dataset={ds} />}
+        {tool === 'synthetic' && <SyntheticPanel project={project.data} />}
+        {tool === 'snapshots' && (
+          <SnapshotPanel
+            projectId={projectId}
+            canCreate={org.canEdit}
+            canDelete={project.data.access?.actions.includes('manage') ?? true}
+            onShow={(snapshot, scope) => {
+              org.setFilter({ ...EMPTY_FILTER, snapshot, scope });
+              setTool(null);
+            }}
+          />
+        )}
+        {tool === 'infoCsv' && <InfoCsvPanel projectId={projectId} onDone={() => setTool(null)} />}
+        {tool === 'excluded' && <ExcludedPanel projectId={projectId} project={project.data} />}
       </Drawer>
-      {body}
+      {workDialogs}
+      {organizing && (!finding || org.dayIssue) && work?.progress && (
+        <p role="status">{work.progress}</p>
+      )}
+      <PhotoInfoDrawer
+        projectId={projectId}
+        target={infoTarget}
+        onClose={() => setInfoTarget(null)}
+      />
+      {clipped > 0 && (
+        <p className="small" role="status">
+          {X.clippedApplied(clipped)}
+        </p>
+      )}
+      {organizing && finding && (
+        <fieldset className="organize-controls" disabled={org.editorHeld}>
+          <OrganizeBar
+            org={org}
+            work={work}
+            onEditMatches={(selection) => setInfoTarget({ selection, kind: 'matches' })}
+          />
+        </fieldset>
+      )}
+      {organizing && org.active && org.current && org.current.matched > 0 && (
+        <p className="small muted organize-note">
+          {org.editorHeld ? O.bar.finishEditing : O.bar.filteredNote}
+          {ds.kind !== 'classification' &&
+            ds.more &&
+            loadedMatches(ds, org.current) < org.current.matched &&
+            ` ${O.bar.stillLoading}`}
+        </p>
+      )}
+      <OrganizeContext.Provider
+        value={
+          organizing
+            ? {
+                projectId,
+                active: org.active,
+                editorHeld: org.editorHeld,
+                holdEditor: org.holdEditor,
+                matched: org.current?.matched ?? 0,
+                canEdit: org.canEdit,
+                clear: org.clear,
+                editInfo: setInfoTarget,
+                ...(org.loadBin ? { loadBin: org.loadBin } : {}),
+                ...(org.binIds ? { binIds: org.binIds } : {}),
+                loadingBins: org.loadingBins,
+                work,
+              }
+            : null
+        }
+      >
+        {body}
+      </OrganizeContext.Provider>
     </section>
   );
 }

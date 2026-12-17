@@ -41,7 +41,21 @@ RECIPES = {
     "anomalib_stfpm": _resnet("stfpm", "STFPM 특징 비교", 8),
     "anomalib_reverse_distillation": _resnet("reverse_distillation", "Reverse Distillation 특징 복원", 8),
     "anomalib_dinomaly": AnomalyRecipe(
-        "dinomaly", "Dinomaly DINOv2 특징 복원", "dinov2reg_vit_small_14", "dinov2_vits14_reg4_pretrain.pth",
+        "dinomaly", "Dinomaly S 특징 복원", "dinov2reg_vit_small_14", "dinov2_vits14_reg4_pretrain.pth",
         "f433177089a681826f849f194ece3bb48f4d63fb38d32fc837e3dc7a4e5641fb",
-        "https://github.com/facebookresearch/dinov2#license", 8),
+        "https://dl.fbaipublicfiles.com/dinov2/dinov2_vits14/dinov2_vits14_reg4_pretrain.pth", 8),
 }
+
+RECIPES["anomalib_dinomaly_b"] = AnomalyRecipe(
+    "dinomaly_b", "Dinomaly B 특징 복원", "dinov2reg_vit_base_14",
+    "dinov2_vitb14_reg4_pretrain.pth",
+    "73182a088cf94833c94b1666d1c99e02fe87e2007bff57b564fb6206e25dba71",
+    "https://dl.fbaipublicfiles.com/dinov2/dinov2_vitb14/dinov2_vitb14_reg4_pretrain.pth", 8,
+)
+for size, reconstruction in (("s", "dinomaly"), ("b", "dinomaly_b")):
+    weights = RECIPES["anomalib_" + reconstruction]
+    method = "anomalydino_" + size
+    RECIPES["anomalib_" + method] = AnomalyRecipe(
+        method, f"DINOv2 {size.upper()} 최근접 양품 패치", weights.backbone,
+        weights.filename, weights.sha256, weights.weight_source, 1,
+    )

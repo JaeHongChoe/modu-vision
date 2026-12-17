@@ -3,6 +3,8 @@
  * 실제 백엔드 어댑터는 이 파일을 쓰지 않는다.
  */
 
+import { particle } from '../../domain/josa';
+
 export const fake = {
   sampleName: '나사 양품/불량 예제',
   sampleStatus: (n: number) => `샘플 사진 ${n}장`,
@@ -17,7 +19,7 @@ export const fake = {
   /** 검출·영역 분할 실데이터 모양 장면의 예시 프로젝트 (record=dense-*) */
   denseNames: {
     detection: '부품 불량 위치 검출 (예시)',
-    segmentation: '세라믹 결함 영역 분할 (예시)',
+    segmentation: '세라믹 불량 영역 분할 (예시)',
   },
   taskNotFound: {
     noLabels: '이 프로젝트에는 이름표 칸이 없습니다.',
@@ -57,7 +59,7 @@ export const fake = {
   classes: { scratch: '긁힘', dent: '찍힘' },
   results: {
     goodbad: {
-      headline: (total: number, hit: number) => `검증 사진 ${total}장 중 ${hit}장 정답`,
+      headline: (total: number, hit: number) => `시험 사진 ${total}장 중 ${hit}장 정답`,
       facts: [
         '불량 7장 중 6장 검출',
         '불량 1장 놓침 — 아래에서 확인하십시오.',
@@ -89,7 +91,7 @@ export const fake = {
       facts: ['나사와 너트는 대부분 정답 (41장 중 40장)', '와셔 4장 중 2장을 너트로 오판정'],
       advice: '너트로 판정한 와셔 사진의 이름표를 확인하십시오.',
       wrongs: [
-        { reason: '와셔 사진이 4장뿐이어서 아직 구분하지 못합니다.' },
+        { reason: '검증 사진에서 와셔 4장 중 2장을 너트로 분류했습니다.' },
         { reason: '비스듬히 촬영되어 중앙 구멍이 작게 보여 혼동했습니다.' },
         { reason: '사진이 어둡고 흐려 형태를 판별하지 못했습니다.' },
       ],
@@ -135,7 +137,7 @@ export const fake = {
     recheck: { verdict: '재검', reason: '매우 가는 선이 보입니다. 작업자가 다시 확인하십시오.' },
     bad: {
       verdict: '불합격',
-      reason: (word: string) => `${word}이(가) 검출되었습니다.`,
+      reason: (word: string) => `${word}${particle(word, '이/가')} 검출되었습니다.`,
       fallback: '불량',
     },
     kindsSure: '확실합니다.',
@@ -143,7 +145,7 @@ export const fake = {
     unknownKind: '알 수 없음',
     locOk: { verdict: '불량 없음', reason: '찍힘이나 긁힘이 검출되지 않았습니다.' },
     locBad: (n: number) => `불량 ${n}곳`,
-    locReason: (types: string) => `${types}이(가) 검출되었습니다.`,
+    locReason: (types: string) => `${types}${particle(types, '이/가')} 검출되었습니다.`,
     defectWords: {
       crack: '머리 부분의 균열',
       scratch: '몸통의 긁힘',

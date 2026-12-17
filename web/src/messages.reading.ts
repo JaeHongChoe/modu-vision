@@ -1,3 +1,4 @@
+import { num } from './domain/num';
 /** 문자 읽기. 어조는 합니다체이고 용어는 영역·규칙·리더·판독문·전사로 통일한다. */
 
 type Err = string | ((server: string, details?: Record<string, unknown>) => string);
@@ -15,8 +16,10 @@ export const readingErrors: Record<string, Err> = {
     '전사 파일의 형식을 확인하십시오. 첫 줄은 photoId,region,text,revision이어야 하고, 사진마다 모든 영역이 있어야 합니다.',
   unsupported_reader:
     '추가 학습은 고정 영역의 한국어 사전학습 리더에서만 할 수 있습니다. 자동 검출 리더, 서버 인식기, 이미 추가 학습한 리더는 쓸 수 없습니다.',
-  conflicting_truth:
-    '내용이 같은 사진의 확정 전사가 서로 다릅니다. 하나로 맞춘 뒤 다시 시도하십시오.',
+  conflicting_truth: (server, details) =>
+    details?.staleDecisionId && server
+      ? server
+      : '내용이 같은 사진의 확정 전사가 서로 다릅니다. 하나로 맞춘 뒤 다시 시도하십시오.',
   too_many_crops: '한 번에 학습할 수 있는 영역은 4096개까지입니다.',
   different_split:
     '같은 시험 사진으로 평가한 리더만 비교할 수 있습니다. 추가 학습한 리더와 기준 리더를 고르십시오.',
@@ -29,7 +32,7 @@ export const reading = {
   data: {
     title: '사진과 이름표',
     lead: '읽을 부분을 참조 사진에 박스로 그립니다. 같은 카메라와 위치에서 찍은 사진은 같은 자리를 읽습니다.',
-    photosHeading: (n: number) => `사진 (${n}장)`,
+    photosHeading: (n: number) => `사진 (${num(n)}장)`,
     empty: '사진을 먼저 올리십시오. 읽을 영역은 사진 한 장(참조 사진)에 그립니다.',
     reference: '참조 사진',
     referenceNote:
@@ -37,6 +40,9 @@ export const reading = {
     pickReference: '참조 사진으로 지정',
     isReference: '참조 사진',
     regionsTitle: '읽을 영역',
+    engineTitle: '문자 읽기 모델 설치 필요',
+    engineMissing:
+      '영역과 규칙은 편집할 수 있습니다. 리더를 만들려면 관리자에게 문자 읽기 모델 설치를 요청하십시오.',
     regionsEmpty: '아직 영역이 없습니다. 사진 위에서 끌어 그리거나 자동 검출을 받아 보십시오.',
     regionLabel: (n: number) => `영역 ${n}`,
     drawHint: '빈 곳을 끌어 영역을 그리고, 영역을 끌어 옮기거나 모서리를 끌어 크기를 바꿉니다.',
@@ -61,7 +67,7 @@ export const reading = {
     needReference: '참조 사진을 먼저 지정하십시오.',
     needRegion: '읽을 영역이 하나 이상 있어야 합니다.',
     ready: (n: number) =>
-      `영역 ${n}개와 규칙을 정했습니다. 학습 단계에서 정답을 입력하고 리더를 만듭니다.`,
+      `영역 ${num(n)}개와 규칙을 정했습니다. 학습 단계에서 정답을 입력하고 리더를 만듭니다.`,
     draftNote: '리더를 만들기 전까지 영역과 규칙은 이 브라우저에만 임시로 저장됩니다.',
     sizeNote: (w: number, h: number) => `참조 사진 크기 ${w} × ${h} 픽셀`,
     uploadFailed: '사진을 올리지 못했습니다.',
@@ -135,7 +141,7 @@ export const reading = {
     pickPhoto: '사진을 선택하십시오',
     pickReader: '리더를 선택하십시오',
     answerFor: (name: string, region: number) => `${name}의 영역 ${region} 정답`,
-    answers: (n: number) => `정답 사진 ${n}장`,
+    answers: (n: number) => `정답 사진 ${num(n)}장`,
     answerHint:
       '정답을 모든 영역에 입력해야 합니다. 많을수록 따로 확인이 확실해집니다. 허용 문자·글자 수 규칙과 자유 전사는 따로 확인에 29건이 필요합니다.',
     problems: {
@@ -150,7 +156,8 @@ export const reading = {
     createFailed: '리더를 만들지 못했습니다.',
     createdTitle: '리더를 만들었습니다',
     createdLead: '만든 리더를 사용 중으로 지정했습니다. 기존 리더는 지우지 않습니다.',
-    toResult: '확인하고 쓰기로 이동',
+    createHint: '만든 리더는 바로 사용 중으로 지정됩니다. 기존 리더는 지우지 않습니다.',
+    toResult: '결과 확인으로 이동',
     calibration: {
       title: '영역별 판정 기준',
       region: '영역',
@@ -160,7 +167,7 @@ export const reading = {
       fit: '기준 선택 사진',
       audit: '따로 확인',
       auditResult: (passed: number, required: number, wrong: number) =>
-        `통과 ${passed}건 (필요 ${required}건), 오독 ${wrong}건`,
+        `통과 ${num(passed)}건 (필요 ${num(required)}건), 오독 ${num(wrong)}건`,
       offWhy:
         '따로 확인이 모자라거나 오독이 통과해 이 영역의 자동 판정을 껐습니다. 읽은 결과는 모두 재검으로 갑니다. 정답 사진을 더 넣어 새 리더를 만드십시오.',
       allOff:
@@ -215,9 +222,9 @@ export const reading = {
       split: '같은 시험 사진 묶음',
     },
   },
-  // 확인하고 쓰기
+  // 결과 확인
   result: {
-    title: '확인하고 쓰기',
+    title: '결과 확인',
     lead: '만든 리더가 사진을 어떻게 읽는지 확인하고, 현장에서 쓰기 전에 전사를 확정합니다.',
     noReader: '사용할 리더가 없습니다.',
     noReaderBody: '학습 단계에서 리더를 먼저 만드십시오.',
@@ -253,7 +260,7 @@ export const reading = {
     reasonUnknown: '확인이 필요한 사진이어서 재검으로 보냈습니다.',
     transcriptTitle: '전사 확인',
     transcriptLead:
-      '사진마다 정답을 입력해 임시 저장한 뒤 확정합니다. 확정한 전사만 정답으로 쓰이고, 임시 저장은 언제든 바꿀 수 있습니다.',
+      '학습 때 입력한 정답을 가져옵니다. 확인한 뒤 확정하고, 수정한 경우에는 임시 저장한 뒤 확정하십시오.',
     transcriptPhoto: '사진',
     transcriptRegion: (n: number) => `영역 ${n} 전사`,
     draft: '임시 저장',
@@ -262,6 +269,8 @@ export const reading = {
     saved: '임시 저장했습니다.',
     accepted: '확정했습니다.',
     acceptedValue: (texts: string[]) => `확정한 전사: ${texts.join(' · ')}`,
+    trainingValue: (texts: string[]) => `학습 때 입력한 정답: ${texts.join(' · ')}`,
+    corrected: '학습 때 입력한 정답에서 수정했습니다.',
     draftValue: (texts: string[]) => `임시 저장: ${texts.join(' · ')}`,
     noTranscript: '아직 전사가 없습니다.',
     conflict: '다른 곳에서 먼저 바뀌어 최신 전사를 다시 불러왔습니다. 확인한 뒤 다시 저장하십시오.',
@@ -270,7 +279,7 @@ export const reading = {
       '사진마다 모든 영역을 담은 CSV 파일입니다. 아래 서식을 내려받아 정답을 채우면 됩니다. 한 줄이라도 틀리면 전체를 취소하며, 가져온 전사는 확정하기 전에는 정답으로 쓰지 않습니다.',
     importPick: 'CSV 파일 고르기',
     importDone: (n: number) =>
-      `사진 ${n}장의 전사를 임시 저장했습니다. 확정하기 전에는 정답으로 쓰지 않습니다.`,
+      `사진 ${num(n)}장의 전사를 임시 저장했습니다. 확정하기 전에는 정답으로 쓰지 않습니다.`,
     importTemplate: '현재 사진 목록으로 서식 만들기',
     importTemplateNote: '수정 번호는 지금 서버의 값입니다. 정답을 채워 다시 올리십시오.',
     useTitle: '현장에서 쓰기',

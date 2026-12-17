@@ -1,0 +1,1037 @@
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
+import '../styles/zoom.css';
+import * as Z from '../domain/zoom';
+import {
+  blockOf,
+  cachedBlock,
+  imagePixels,
+  loadBlock,
+  valueIn,
+  type PixelSource,
+} from '../domain/pixels';
+import { viewer as M } from '../messages.viewer';
+import { pixel as PX } from '../messages.workscreen';
+import { Button } from './Button';
+
+/* ---------- 밝기·대비: 화면마다 기억하는 보기 설정 (사진·모델 입력과 무관) ---------- */
+
+const adjustments = new Map<string, Z.Adjust>();
+const listeners = new Set<() => void>();
+const subscribe = (fn: () => void) => {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+};
+
+export function setViewAdjust(scope: string, next: Z.Adjust) {
+  if (Z.isNeutral(next)) adjustments.delete(scope);
+  else adjustments.set(scope, next);
+  listeners.forEach((fn) => fn());
+}
+
+/** 화면(scope)마다의 밝기·대비. 사진을 넘겨도 유지되고, 새로 고치면 원래대로 돌아간다. */
+export function useViewAdjust(scope: string): [Z.Adjust, (next: Z.Adjust) => void] {
+  const value = useSyncExternalStore(subscribe, () => adjustments.get(scope) ?? Z.NEUTRAL);
+  return [value, useCallback((next: Z.Adjust) => setViewAdjust(scope, next), [scope])];
+}
+
+/* ---------- 같은 사진을 다른 편집 칸으로 바꿔 열 때 보던 배율·위치를 이어 간다 ---------- */
+
+const rememberedViews = new Map<string, { view: Z.View; vp: Z.Size }>();
+function rememberView(key: string, view: Z.View, vp: Z.Size) {
+  rememberedViews.delete(key);
+  rememberedViews.set(key, { view, vp });
+  if (rememberedViews.size > 8) rememberedViews.delete(rememberedViews.keys().next().value!);
+}
+
+/* ---------- 뷰어 ---------- */
+
+export interface ZoomTiles {
+  grid: Z.TileGrid;
+  url: (tile: Z.Tile) => string;
+}
+
+export interface ZoomStageProps {
+  /** 원본 픽셀 크기. 모르면 null이고, 바탕 사진의 크기를 쓴다. */
+  image: Z.Size | null;
+  /** 크기를 모르는 바탕 사진이 원본 해상도의 무손실 사진일 때만 사용한다. */
+  losslessSource?: boolean;
+  /** 원본 크기는 알지만 이 화면에는 미리 보기만 제공되는 사진. */
+  previewOnly?: boolean;
+  /** 처음 열 때 확대할 영역. 사용자가 맞춤을 누르면 사진 전체를 보여 준다. */
+  initialFrame?: Z.Size & { x: number; y: number };
+  /** 바탕 사진. 없으면 children이 사진까지 그린다 (예: 이상 영역 겹침). */
+  src?: string;
+  /** 바탕 사진의 긴 변 픽셀 (줄인 사진이면 원본보다 작다). 모르면 원본과 같다고 본다. */
+  baseLongSide?: number;
+  /** 원본 해상도 사진: 바탕보다 고운 배율이 되면 위에 겹친다. */
+  detailSrc?: string;
+  /** 원본 해상도 조각: 바탕보다 고운 배율이 되면 보이는 자리만 받는다. */
+  tiles?: ZoomTiles | null;
+  alt: string;
+  /** 화면 읽기 프로그램이 읽는 사진 이름 */
+  name: string;
+  /**
+   * view: 끌면 이동한다. editor: 끌기는 그리기이므로 스페이스를 누른 채 끌거나 가운데 단추로 끌어야 이동한다.
+   */
+  mode?: 'view' | 'editor';
+  /** 이 값이 바뀌면 (다른 사진) 맞춤으로 돌아간다 */
+  resetKey?: string;
+  /** 밝기·대비를 기억하는 범위 (화면 이름) */
+  adjustScope: string;
+  /** 부모 높이를 채운다 (크게 보기, 한 장씩 확인). 아니면 사진 비율로 높이를 정한다. */
+  fill?: boolean;
+  /** 사진 위에 겹치는 것 (박스, 표시). 원본 좌표를 백분율로 놓으면 어느 배율에서나 맞는다. */
+  children?: ReactNode;
+  /** 이동·핀치가 시작됐다 (편집기는 그리던 것을 취소한다) */
+  onGestureStart?: () => void;
+  onImageError?: () => void;
+  /** 바탕 사진을 받았다 */
+  onImageLoad?: () => void;
+  /** 도구 막대 오른쪽 끝에 붙는 것 */
+  toolbarEnd?: ReactNode;
+  className?: string;
+  /** 도구 막대 아래 줄에 쓰는 사진 설명 */
+  caption?: ReactNode;
+  /** 포인터 아래 원본 픽셀 값을 읽는 방법 (없으면 좌표만 보인다) */
+  pixels?: PixelSource | null;
+  /**
+   * 같은 키의 뷰어가 다시 열리면 보던 가운데와 배율을 이어 간다 (예: 편집기 ↔ 보조 도구).
+   * 사진마다 다른 키를 준다. 손대지 않은 맞춤 상태는 기억하지 않는다.
+   */
+  rememberKey?: string;
+  /**
+   * 편집기: 사진 칸 크기가 바뀌지 않게 한다. 밝기·대비 칸과 조정 표시는 사진 위에 겹쳐 뜨고,
+   * notice(안내 줄)도 사진 아래쪽에 겹친다. 표시를 숨기거나 안내가 바뀌어도 사진이 움직이지 않는다.
+   */
+  stable?: boolean;
+  /** stable일 때 사진 아래쪽에 겹치는 짧은 안내 (누르기를 가로막지 않는다) */
+  notice?: ReactNode;
+}
+
+const isTyping = (t: EventTarget | null) =>
+  t instanceof HTMLElement &&
+  (t.isContentEditable ||
+    /^(TEXTAREA|SELECT)$/.test(t.tagName) ||
+    (t instanceof HTMLInputElement &&
+      !['checkbox', 'radio', 'range', 'button', 'submit'].includes(t.type)));
+
+type Pt = { x: number; y: number };
+
+/**
+ * 공통 사진 뷰어: 휠·끌기·핀치·키보드로 확대·이동하고, 밝기·대비(보기 전용)와 원본 픽셀 좌표를 보인다.
+ * 사진은 원본 크기 × 배율로 배치하고 겹치는 것은 그 안에 백분율로 놓으므로, 화면 좌표 → 원본 좌표 변환이 배율과 무관하게
+ * 정확하다. 확대하면 바탕보다 고운 원본(detailSrc) 또는 원본 조각(tiles)을 보이는 자리만 받는다.
+ */
+export function ZoomStage({
+  image,
+  losslessSource = false,
+  previewOnly,
+  initialFrame,
+  src,
+  baseLongSide,
+  detailSrc,
+  tiles,
+  alt,
+  name,
+  mode = 'view',
+  resetKey,
+  adjustScope,
+  fill = false,
+  children,
+  onGestureStart,
+  onImageError,
+  onImageLoad,
+  toolbarEnd,
+  className,
+  caption,
+  pixels,
+  rememberKey,
+  stable = false,
+  notice,
+}: ZoomStageProps) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [vp, setVp] = useState<Z.Size>({ width: 0, height: 0 });
+  const [natural, setNatural] = useState<{ size: Z.Size; source: PixelSource | null } | null>(null);
+  const size = image ?? natural?.size ?? null;
+  const original = losslessSource ? size : image;
+  const pixelSource = image ? pixels : losslessSource ? natural?.source : null;
+  const [view, setViewState] = useState<Z.View | null>(null);
+  const viewRef = useRef<Z.View | null>(null);
+  const sizeRef = useRef<Z.Size | null>(size);
+  const vpRef = useRef(vp);
+  sizeRef.current = size;
+  vpRef.current = vp;
+  /** 사용자가 배율·위치를 바꿨다 (창 크기가 바뀌어도 맞춤으로 돌아가지 않는다) */
+  const touched = useRef(false);
+  const [adjust, setAdjust] = useViewAdjust(adjustScope);
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const [space, setSpace] = useState(false);
+  const [panning, setPanning] = useState(false);
+  /** 포인터가 사진 위에 있다 (스페이스 이동을 받을 때만 스페이스를 가로챈다) */
+  const hover = useRef(false);
+  const adjustId = useId();
+
+  const rememberRef = useRef(rememberKey);
+  rememberRef.current = rememberKey;
+  const setView = useCallback((next: Z.View) => {
+    viewRef.current = next;
+    setViewState(next);
+    const key = rememberRef.current;
+    if (key) {
+      if (touched.current) rememberView(key, next, vpRef.current);
+      else rememberedViews.delete(key);
+    }
+  }, []);
+
+  /* 보기 창 크기 */
+  useLayoutEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    // clientHeight/Width는 소수점 아래를 반올림합니다. 맞춤에서 사진 가장자리가 잘리지 않게 실제 안쪽 크기를 씁니다.
+    const read = () => {
+      const { width, height } = el.getBoundingClientRect();
+      setVp({ width, height });
+    };
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  /* 다른 사진이면 맞춤으로, 원본 크기를 모르면 바탕 사진 크기를 다시 읽는다 */
+  const lastReset = useRef(resetKey);
+  useLayoutEffect(() => {
+    if (lastReset.current === resetKey) return;
+    lastReset.current = resetKey;
+    touched.current = false;
+    if (!image) setNatural(null);
+  }, [resetKey, image]);
+
+  /* 크기가 정해지거나 창이 바뀌면: 손대지 않았으면 맞춤, 손댔으면 보던 가운데를 지킨다 */
+  const lastVp = useRef<Z.Size | null>(null);
+  useLayoutEffect(() => {
+    if (!size || vp.width <= 0 || vp.height <= 0) return;
+    const prev = viewRef.current;
+    const before = lastVp.current;
+    lastVp.current = vp;
+    const kept = !prev && rememberKey ? rememberedViews.get(rememberKey) : undefined;
+    if (kept && kept.vp.width > 0) {
+      // 다른 칸에서 보던 자리: 그 칸의 가운데가 이 칸의 가운데에 오도록 같은 배율로 놓는다.
+      const c = Z.toImage(kept.view, { x: kept.vp.width / 2, y: kept.vp.height / 2 });
+      touched.current = true;
+      return setView(
+        Z.clampView(
+          {
+            scale: kept.view.scale,
+            x: vp.width / 2 - c.x * kept.view.scale,
+            y: vp.height / 2 - c.y * kept.view.scale,
+          },
+          size,
+          vp,
+        ),
+      );
+    }
+    if (!prev && initialFrame) {
+      touched.current = true;
+      return setView(Z.frameView(size, vp, initialFrame));
+    }
+    if (!touched.current || !prev) return setView(Z.fitView(size, vp));
+    if (before && (before.width !== vp.width || before.height !== vp.height)) {
+      const c = Z.toImage(prev, { x: before.width / 2, y: before.height / 2 });
+      return setView(
+        Z.clampView(
+          {
+            scale: prev.scale,
+            x: vp.width / 2 - c.x * prev.scale,
+            y: vp.height / 2 - c.y * prev.scale,
+          },
+          size,
+          vp,
+        ),
+      );
+    }
+    setView(Z.clampView(prev, size, vp));
+    // resetKey가 바뀌면 touched가 풀려 맞춤으로 돌아간다.
+  }, [size?.width, size?.height, vp.width, vp.height, resetKey, setView]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const fit = size && vp.width > 0 ? Z.fitScale(size, vp) : 1;
+
+  const zoomTo = useCallback(
+    (scale: number, at?: Pt) => {
+      const s = sizeRef.current;
+      const v = viewRef.current;
+      const box = vpRef.current;
+      if (!s || !v || box.width <= 0) return;
+      touched.current = true;
+      setView(Z.zoomTo(v, scale, at ?? { x: box.width / 2, y: box.height / 2 }, s, box));
+    },
+    [setView],
+  );
+  const zoomStep = useCallback(
+    (direction: 1 | -1, at?: Pt) => {
+      const v = viewRef.current;
+      const s = sizeRef.current;
+      if (!v || !s) return;
+      zoomTo(Z.stepScale(v.scale, direction, Z.fitScale(s, vpRef.current)), at);
+    },
+    [zoomTo],
+  );
+  const toFit = useCallback(() => {
+    const s = sizeRef.current;
+    if (!s || vpRef.current.width <= 0) return;
+    touched.current = false;
+    setView(Z.fitView(s, vpRef.current));
+  }, [setView]);
+  const toActual = useCallback((at?: Pt) => zoomTo(1, at), [zoomTo]);
+
+  /* 휠: 한 화면 그림마다 한 번만 반영한다 */
+  const wheel = useRef<{ factor: number; at: Pt; dx: number } | null>(null);
+  const frame = useRef(0);
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const flush = () => {
+      frame.current = 0;
+      const w = wheel.current;
+      wheel.current = null;
+      const v = viewRef.current;
+      const s = sizeRef.current;
+      if (!w || !v || !s) return;
+      touched.current = true;
+      let next = v;
+      if (w.factor !== 1) next = Z.zoomTo(next, next.scale * w.factor, w.at, s, vpRef.current);
+      if (w.dx) next = Z.panBy(next, w.dx, 0, s, vpRef.current);
+      setView(next);
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (!sizeRef.current || !viewRef.current) return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest('.zs-nav')) return;
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      const at = { x: e.clientX - r.left, y: e.clientY - r.top };
+      const acc = wheel.current ?? { factor: 1, at, dx: 0 };
+      // Shift+휠, 가로 휠(트랙패드 옆 밀기)은 가로 이동, 나머지는 포인터 자리를 중심으로 확대·축소
+      const sideways = !e.ctrlKey && (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY));
+      if (sideways) acc.dx -= e.shiftKey ? e.deltaY : e.deltaX;
+      else acc.factor *= Z.wheelFactor(e.deltaY, e.deltaMode, e.ctrlKey, r.height);
+      acc.at = at;
+      wheel.current = acc;
+      if (!frame.current) frame.current = requestAnimationFrame(flush);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+    };
+  }, [setView]);
+
+  /* 끌기 이동·두 손가락 핀치 (바깥에서 먼저 받아 그리기보다 앞선다) */
+  const touches = useRef(new Map<number, Pt>());
+  const pinch = useRef<{ start: Z.View; from: [Pt, Pt]; ids: [number, number] } | null>(null);
+  const pan = useRef<{ id: number; from: Pt; start: Z.View } | null>(null);
+  /** 핀치가 끝난 뒤 남은 손가락은 떼기 전까지 아무것도 하지 않는다 */
+  const swallow = useRef(new Set<number>());
+  const local = (e: { clientX: number; clientY: number }): Pt => {
+    const r = viewportRef.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const ours = (t: EventTarget | null) =>
+    t instanceof Element && (t.closest('.zs-nav') !== null || t.closest('.zs-toolbar') !== null);
+
+  const onPointerDownCapture = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!viewRef.current || ours(e.target)) return;
+    const p = local(e);
+    if (e.pointerType === 'touch') {
+      touches.current.set(e.pointerId, p);
+      if (touches.current.size === 2) {
+        const [a, b] = [...touches.current.entries()] as [[number, Pt], [number, Pt]];
+        pinch.current = { start: viewRef.current, from: [a[1], b[1]], ids: [a[0], b[0]] };
+        pan.current = null;
+        onGestureStart?.();
+        viewportRef.current?.setPointerCapture(e.pointerId);
+        e.stopPropagation();
+        e.preventDefault();
+        return;
+      }
+      if (touches.current.size > 2) {
+        e.stopPropagation();
+        return;
+      }
+    }
+    const wantsPan = e.button === 1 || (e.button === 0 && (mode === 'view' || space));
+    if (!wantsPan) return;
+    pan.current = { id: e.pointerId, from: p, start: viewRef.current };
+    setPanning(true);
+    if (mode === 'editor') onGestureStart?.();
+    viewportRef.current?.setPointerCapture(e.pointerId);
+    e.stopPropagation();
+    if (e.button === 1) e.preventDefault();
+  };
+
+  const readout = useRef<((p: Pt | null) => void) | null>(null);
+  // 방향키·확대·스크롤로 사진만 움직일 때도 같은 화면 위치에서 원본 픽셀을 다시 읽는다.
+  const pointer = useRef<Pt | null>(null);
+  const updateReadout = useCallback(() => {
+    const p = pointer.current;
+    if (!p || !readout.current) return;
+    const c = contentRef.current;
+    const s = sizeRef.current;
+    const target = document.elementFromPoint(p.x, p.y);
+    if (
+      !c ||
+      !s ||
+      !target ||
+      !viewportRef.current?.contains(target) ||
+      target.closest('.zs-nav')
+    ) {
+      readout.current(null);
+      return;
+    }
+    const r = c.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) {
+      readout.current(null);
+      return;
+    }
+    const x = ((p.x - r.left) / r.width) * s.width;
+    const y = ((p.y - r.top) / r.height) * s.height;
+    readout.current(
+      x >= 0 && y >= 0 && x < s.width && y < s.height
+        ? { x: Math.floor(x), y: Math.floor(y) }
+        : null,
+    );
+  }, []);
+  useLayoutEffect(updateReadout, [updateReadout, view, vp, resetKey, src, adjustOpen]);
+  useEffect(() => {
+    window.addEventListener('scroll', updateReadout, true);
+    return () => window.removeEventListener('scroll', updateReadout, true);
+  }, [updateReadout]);
+
+  const onPointerMoveCapture = (e: ReactPointerEvent<HTMLDivElement>) => {
+    pointer.current = { x: e.clientX, y: e.clientY };
+    updateReadout();
+    const s = sizeRef.current;
+    if (!s) return;
+    if (swallow.current.has(e.pointerId)) {
+      e.stopPropagation();
+      return;
+    }
+    if (e.pointerType === 'touch' && touches.current.has(e.pointerId)) {
+      touches.current.set(e.pointerId, local(e));
+      const g = pinch.current;
+      if (g) {
+        const a = touches.current.get(g.ids[0]);
+        const b = touches.current.get(g.ids[1]);
+        if (a && b) {
+          touched.current = true;
+          setView(Z.pinchView(g.start, g.from, [a, b], s, vpRef.current));
+        }
+        e.stopPropagation();
+        return;
+      }
+    }
+    const g = pan.current;
+    if (g && g.id === e.pointerId) {
+      const p = local(e);
+      touched.current = true;
+      setView(
+        Z.clampView(
+          { ...g.start, x: g.start.x + p.x - g.from.x, y: g.start.y + p.y - g.from.y },
+          s,
+          vpRef.current,
+        ),
+      );
+      e.stopPropagation();
+    }
+  };
+
+  const onPointerEndCapture = (e: ReactPointerEvent<HTMLDivElement>) => {
+    let mine = false;
+    if (swallow.current.delete(e.pointerId)) mine = true;
+    if (touches.current.delete(e.pointerId) && pinch.current) {
+      mine = true;
+      if (pinch.current.ids.includes(e.pointerId)) {
+        pinch.current = null;
+        touches.current.forEach((_, id) => swallow.current.add(id));
+      }
+    }
+    if (pan.current?.id === e.pointerId) {
+      pan.current = null;
+      setPanning(false);
+      mine = true;
+    }
+    if (mine) e.stopPropagation();
+  };
+
+  /* 보기에서 두 번 누르면 맞춤 ↔ 100% (편집기는 두 번 누르기를 쓰지 않는다) */
+  const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (mode !== 'view' || ours(e.target) || !viewRef.current) return;
+    if (viewRef.current.scale < 1 - 1e-3) toActual(local(e));
+    else toFit();
+  };
+
+  /* 키: + − 배율, 0 맞춤, Shift+0 100%. 편집기는 스페이스를 누른 채 끌어 이동한다. */
+  useEffect(() => {
+    const inScope = () => {
+      const el = viewportRef.current;
+      if (!el || !el.isConnected || el.offsetParent === null) return false;
+      const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+      const top = dialogs[dialogs.length - 1];
+      return !top || top.contains(el);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+      if (!inScope()) return;
+      const zero = e.code === 'Digit0' || e.code === 'Numpad0' || e.key === '0';
+      if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') zoomStep(1);
+      else if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') zoomStep(-1);
+      else if (zero && e.shiftKey) toActual();
+      else if (zero) toFit();
+      else if (e.key === ' ' && mode === 'editor' && hover.current) {
+        e.preventDefault();
+        if (!e.repeat) setSpace(true);
+        return;
+      } else return;
+      e.preventDefault();
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.key === ' ') setSpace(false);
+    };
+    const onBlur = () => setSpace(false);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('keyup', onUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [zoomStep, toActual, toFit, mode]);
+
+  /* 보기 창에 초점이 있으면 방향키로 확대한 사진을 옮긴다 */
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey) return;
+    const v = viewRef.current;
+    const s = sizeRef.current;
+    if (!v || !s) return;
+    const step = (e.shiftKey ? 0.5 : 0.1) * Math.min(vp.width, vp.height);
+    const d: Record<string, [number, number]> = {
+      ArrowLeft: [step, 0],
+      ArrowRight: [-step, 0],
+      ArrowUp: [0, step],
+      ArrowDown: [0, -step],
+    };
+    const move = d[e.key];
+    if (!move) return;
+    const next = Z.panBy(v, move[0], move[1], s, vp);
+    if (next.x === v.x && next.y === v.y) return; // 맞춤 상태: 사진 넘기기 키로 쓰게 둔다
+    e.preventDefault();
+    e.stopPropagation();
+    touched.current = true;
+    setView(next);
+  };
+
+  /* 원본 해상도: 필요해질 때 처음 받고, 같은 사진에서는 계속 둔다 */
+  const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
+  const baseSide = baseLongSide ?? (size ? Math.max(size.width, size.height) : 0);
+  const needsDetail = Boolean(
+    view && size && baseSide > 0 && Z.needsDetail(view.scale, dpr, size, baseSide),
+  );
+  const [detailWanted, setDetailWanted] = useState(false);
+  const [detailState, setDetailState] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+  useEffect(() => {
+    setDetailWanted(false);
+    setDetailState('idle');
+  }, [resetKey, detailSrc]);
+  useEffect(() => {
+    if (needsDetail && detailSrc && !detailWanted) {
+      setDetailWanted(true);
+      setDetailState('loading');
+    }
+  }, [needsDetail, detailSrc, detailWanted]);
+
+  /* 조각: 움직임이 멈춘 뒤 보이는 자리만 받는다. 새 단계가 다 올 때까지 이전 단계를 아래에 둔다. */
+  const [tileView, setTileView] = useState<Z.View | null>(null);
+  useEffect(() => {
+    if (!tiles || !view) return;
+    const t = window.setTimeout(() => setTileView(view), 120);
+    return () => window.clearTimeout(t);
+  }, [tiles, view]);
+  useEffect(() => setTileView(null), [resetKey]);
+  const [loadedTiles, setLoadedTiles] = useState<ReadonlySet<string>>(() => new Set());
+  const [failedTiles, setFailedTiles] = useState(0);
+  useEffect(() => {
+    setLoadedTiles(new Set());
+    setFailedTiles(0);
+  }, [resetKey, tiles]);
+  const currentTiles = useMemo(() => {
+    if (!tiles || !tileView || !size || vp.width <= 0) return [];
+    if (!Z.needsDetail(tileView.scale, dpr, size, baseSide)) return [];
+    const level = Z.tileLevel(tileView.scale, dpr, tiles.grid.maxLevel);
+    return Z.visibleTiles(tileView, tiles.grid, vp, level).map((t) => ({
+      ...t,
+      url: tiles.url(t),
+    }));
+  }, [tiles, tileView, size, vp, dpr, baseSide]);
+  const under = useRef<(Z.Tile & { url: string })[]>([]);
+  const lastTiles = useRef(currentTiles);
+  if (lastTiles.current !== currentTiles) {
+    const allLoaded = lastTiles.current.every((t) => loadedTiles.has(t.url));
+    under.current = (allLoaded ? lastTiles.current : under.current).filter((t) =>
+      loadedTiles.has(t.url),
+    );
+    lastTiles.current = currentTiles;
+  }
+  const currentDone = currentTiles.every((t) => loadedTiles.has(t.url));
+  const tileLayer = currentDone
+    ? currentTiles
+    : [...under.current.filter((u) => !currentTiles.some((c) => c.url === u.url)), ...currentTiles];
+  const tilesLoading = currentTiles.length > 0 && !currentDone;
+  const onTile = (url: string, ok: boolean) => {
+    setLoadedTiles((s) => {
+      if (s.has(url)) return s;
+      const n = new Set(s);
+      n.add(url);
+      return n;
+    });
+    if (!ok) setFailedTiles((n) => n + 1);
+  };
+
+  const zoomed = Boolean(
+    view &&
+    size &&
+    (size.width * view.scale > vp.width + 1 || size.height * view.scale > vp.height + 1),
+  );
+  const atFit = Boolean(view && Math.abs(view.scale - fit) < fit * 1e-3);
+  const atActual = Boolean(view && Math.abs(view.scale - 1) < 1e-3);
+  const filter = Z.filterOf(adjust);
+  const canPan = (mode === 'view' || space) && zoomed;
+  const ratio = size ? size.width / size.height : 4 / 3;
+
+  const contentStyle: CSSProperties | undefined =
+    view && size
+      ? {
+          width: size.width * view.scale,
+          height: size.height * view.scale,
+          // 맞춤에서 별도 합성 층의 픽셀 반올림으로 사진 끝이 잘리지 않도록 화면 좌표에 배치합니다.
+          ...(atFit && !zoomed
+            ? { left: view.x, top: view.y, willChange: 'auto' }
+            : { transform: `translate3d(${view.x}px, ${view.y}px, 0)` }),
+          ['--zs-filter' as string]: filter,
+        }
+      : undefined;
+
+  const adjustUi = adjustOpen ? (
+    <div className="zs-adjust" id={adjustId}>
+      <label className="zs-range">
+        <span>{M.brightness}</span>
+        <input
+          type="range"
+          min={Z.ADJUST_RANGE.min}
+          max={Z.ADJUST_RANGE.max}
+          step={Z.ADJUST_RANGE.step}
+          value={adjust.brightness}
+          onChange={(e) => setAdjust({ ...adjust, brightness: e.target.valueAsNumber })}
+        />
+        <output>{M.adjustValue(adjust.brightness)}</output>
+      </label>
+      <label className="zs-range">
+        <span>{M.contrast}</span>
+        <input
+          type="range"
+          min={Z.ADJUST_RANGE.min}
+          max={Z.ADJUST_RANGE.max}
+          step={Z.ADJUST_RANGE.step}
+          value={adjust.contrast}
+          onChange={(e) => setAdjust({ ...adjust, contrast: e.target.valueAsNumber })}
+        />
+        <output>{M.adjustValue(adjust.contrast)}</output>
+      </label>
+      <Button size="sm" disabled={Z.isNeutral(adjust)} onClick={() => setAdjust(Z.NEUTRAL)}>
+        {M.adjustReset}
+      </Button>
+      <p className="zs-note">{M.adjustNote}</p>
+    </div>
+  ) : (
+    !Z.isNeutral(adjust) && (
+      <div className="zs-adjust compact" role="status">
+        <span>{M.adjustedBadge(adjust.brightness, adjust.contrast)}</span>
+        <Button size="sm" variant="ghost" onClick={() => setAdjust(Z.NEUTRAL)}>
+          {M.adjustReset}
+        </Button>
+      </div>
+    )
+  );
+  const viewportEl = (
+    <div
+      ref={viewportRef}
+      className={['zs-viewport', canPan && 'can-pan', panning && 'panning']
+        .filter(Boolean)
+        .join(' ')}
+      tabIndex={0}
+      role="group"
+      aria-label={mode === 'editor' ? M.stageAriaEditor(name) : M.stageAria(name)}
+      data-zoom={view ? view.scale.toFixed(4) : undefined}
+      data-cells={view && view.scale >= 2 ? '' : undefined}
+      onPointerDownCapture={onPointerDownCapture}
+      onPointerMoveCapture={onPointerMoveCapture}
+      onPointerUpCapture={onPointerEndCapture}
+      onPointerCancelCapture={onPointerEndCapture}
+      onPointerEnter={(e) => {
+        hover.current = true;
+        pointer.current = { x: e.clientX, y: e.clientY };
+        updateReadout();
+      }}
+      onPointerLeave={() => {
+        hover.current = false;
+        pointer.current = null;
+        readout.current?.(null);
+      }}
+      onDoubleClick={onDoubleClick}
+      onKeyDown={onKeyDown}
+    >
+      <div
+        ref={contentRef}
+        className={['zs-content', view && view.scale >= 2 && 'pixels'].filter(Boolean).join(' ')}
+        style={contentStyle ?? { visibility: 'hidden' }}
+      >
+        {src && (
+          <img
+            key={`${resetKey ?? ''}:${src}`}
+            className="zs-photo"
+            src={src}
+            alt={alt}
+            draggable={false}
+            onLoad={(e) => {
+              const el = e.currentTarget;
+              if (!image && el.naturalWidth > 0) {
+                const dimensions = { width: el.naturalWidth, height: el.naturalHeight };
+                setNatural({
+                  size: dimensions,
+                  source: losslessSource ? imagePixels(src, dimensions, el) : null,
+                });
+              }
+              onImageLoad?.();
+            }}
+            onError={onImageError}
+          />
+        )}
+        {detailSrc && detailWanted && (
+          <img
+            key={detailSrc}
+            className={['zs-photo', 'zs-detail', detailState === 'ready' && 'ready']
+              .filter(Boolean)
+              .join(' ')}
+            src={detailSrc}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            onLoad={() => setDetailState('ready')}
+            onError={() => setDetailState('failed')}
+          />
+        )}
+        {size &&
+          tileLayer.map((t) => (
+            <img
+              key={t.url}
+              className={['zs-photo', 'zs-tile', loadedTiles.has(t.url) && 'ready']
+                .filter(Boolean)
+                .join(' ')}
+              src={t.url}
+              alt=""
+              aria-hidden="true"
+              draggable={false}
+              data-level={t.level}
+              style={{
+                left: `${(t.x / size.width) * 100}%`,
+                top: `${(t.y / size.height) * 100}%`,
+                width: `${(t.w / size.width) * 100}%`,
+                height: `${(t.h / size.height) * 100}%`,
+                zIndex: 10 - t.level,
+              }}
+              onLoad={() => onTile(t.url, true)}
+              onError={() => onTile(t.url, false)}
+            />
+          ))}
+        {children && <div className="zs-overlay">{children}</div>}
+      </div>
+      {zoomed && src && size && view && (
+        <Navigator
+          src={src}
+          size={size}
+          view={view}
+          vp={vp}
+          filter={filter}
+          onMove={(c) => {
+            touched.current = true;
+            setView(
+              Z.clampView(
+                {
+                  ...view,
+                  x: vp.width / 2 - c.x * view.scale,
+                  y: vp.height / 2 - c.y * view.scale,
+                },
+                size,
+                vp,
+              ),
+            );
+          }}
+        />
+      )}
+    </div>
+  );
+
+  return (
+    <div
+      className={['zs', fill && 'fill', stable && 'zs-stable', className].filter(Boolean).join(' ')}
+      style={{ ['--zs-ratio' as string]: String(ratio) }}
+    >
+      <div className="zs-toolbar" role="toolbar" aria-label={M.toolbar}>
+        <div className="zs-group">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="zs-icon"
+            aria-label={M.zoomOut}
+            title={M.zoomOutTitle}
+            disabled={!view || view.scale <= Z.minScale(size ?? vp, vp) + 1e-6}
+            onClick={() => zoomStep(-1)}
+          >
+            −
+          </Button>
+          <output
+            className="zs-zoom"
+            aria-live="polite"
+            aria-label={view ? M.zoomValueAria(view.scale) : undefined}
+          >
+            {view ? M.zoomValue(view.scale) : '—'}
+          </output>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="zs-icon"
+            aria-label={M.zoomIn}
+            title={M.zoomInTitle}
+            disabled={!view || view.scale >= Z.MAX_SCALE - 1e-6}
+            onClick={() => zoomStep(1)}
+          >
+            +
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-pressed={atFit}
+            title={M.zoomFitTitle}
+            onClick={toFit}
+          >
+            {M.zoomFit}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-pressed={atActual}
+            title={original ? M.zoomActualTitle : M.zoomPreviewTitle}
+            onClick={() => toActual()}
+          >
+            {M.zoomActual}
+          </Button>
+        </div>
+        <span className="zs-sep" aria-hidden="true" />
+        <Button
+          size="sm"
+          variant="ghost"
+          className={Z.isNeutral(adjust) ? undefined : 'zs-adjusted'}
+          aria-expanded={adjustOpen}
+          aria-controls={adjustId}
+          title={M.adjustTitle}
+          onClick={() => setAdjustOpen((v) => !v)}
+        >
+          {M.adjust}
+        </Button>
+        <span className="zs-spacer" />
+        {((!image && !losslessSource) || previewOnly) && (
+          <span className="zs-status">{image ? M.previewWithCoordinates : M.previewOnly}</span>
+        )}
+        {(detailState === 'loading' || tilesLoading) && (
+          <span className="zs-status" role="status">
+            {M.detailLoading}
+          </span>
+        )}
+        {(detailState === 'failed' || failedTiles > 0) && (
+          <span className="zs-status warn" role="status">
+            {M.detailFailed}
+          </span>
+        )}
+        <Readout bind={readout} size={original} pixels={pixelSource ?? null} />
+        {toolbarEnd}
+      </div>
+      {!stable && adjustUi}
+      {caption}
+      {stable ? (
+        <div className="zs-frame">
+          {viewportEl}
+          {adjustUi && <div className="zs-float">{adjustUi}</div>}
+          {notice ? <div className="zs-notice">{notice}</div> : null}
+        </div>
+      ) : (
+        viewportEl
+      )}
+    </div>
+  );
+}
+
+/** 포인터 아래 원본 픽셀 좌표와 값. 뷰어 전체를 다시 그리지 않도록 따로 상태를 가진다. */
+function Readout({
+  bind,
+  size,
+  pixels,
+}: {
+  bind: { current: ((p: Pt | null) => void) | null };
+  size: Z.Size | null;
+  pixels: PixelSource | null;
+}) {
+  const [p, setP] = useState<Pt | null>(null);
+  const frame = useRef(0);
+  const pending = useRef<Pt | null>(null);
+  const [, bump] = useState(0);
+  const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => {
+    bind.current = (next) => {
+      pending.current = next;
+      if (frame.current) return;
+      frame.current = requestAnimationFrame(() => {
+        frame.current = 0;
+        setP(pending.current);
+      });
+    };
+    return () => {
+      bind.current = null;
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+    };
+  }, [bind]);
+
+  const at = p && pixels ? blockOf(p.x, p.y) : null;
+  const blockId = at && pixels ? `${pixels.key}|${at.bx}|${at.by}` : null;
+  /* 포인터가 한 블록에 잠시 머물면 그 블록을 받는다 (훑고 지나가는 블록마다 묻지 않는다) */
+  useEffect(() => {
+    if (!at || !pixels || cachedBlock(pixels, at.bx, at.by)) return;
+    let live = true;
+    const t = window.setTimeout(() => {
+      loadBlock(pixels, at.bx, at.by).then(
+        () => live && bump((n) => n + 1),
+        () => live && setFailed(blockId),
+      );
+    }, 60);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [blockId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  let value: string | null = null;
+  if (p && pixels && at) {
+    const b = cachedBlock(pixels, at.bx, at.by);
+    const v = b ? valueIn(b, p.x, p.y) : null;
+    value = v
+      ? 'gray' in v
+        ? PX.gray(v.gray)
+        : PX.rgb(...v.rgb)
+      : failed === blockId
+        ? PX.failed
+        : PX.loading;
+  }
+  return (
+    <>
+      <span
+        className="zs-coord"
+        title={
+          size ? `${M.coordTitle} · ${M.sizeLine(size.width, size.height)}` : M.previewCoordTitle
+        }
+      >
+        {p ? M.coord(p.x, p.y) : M.coordNone}
+      </span>
+      {pixels && (
+        <span className="zs-pixel" title={PX.title} data-state={value ? 'on' : 'off'}>
+          {value ?? ''}
+        </span>
+      )}
+    </>
+  );
+}
+
+const NAV = 168;
+
+/** 확대했을 때 전체 사진에서 지금 보는 자리 (누르거나 끌어 옮긴다) */
+function Navigator({
+  src,
+  size,
+  view,
+  vp,
+  filter,
+  onMove,
+}: {
+  src: string;
+  size: Z.Size;
+  view: Z.View;
+  vp: Z.Size;
+  filter: string;
+  onMove: (center: Pt) => void;
+}) {
+  const k = Math.min(NAV / size.width, (NAV * 0.75) / size.height);
+  const w = size.width * k;
+  const h = size.height * k;
+  const r = Z.visibleRect(view, size, vp);
+  const drag = useRef(false);
+  const move = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const b = e.currentTarget.getBoundingClientRect();
+    onMove({
+      x: ((e.clientX - b.left) / b.width) * size.width,
+      y: ((e.clientY - b.top) / b.height) * size.height,
+    });
+  };
+  return (
+    <div
+      className="zs-nav"
+      style={{ width: w, height: h }}
+      title={M.navigator}
+      aria-hidden="true"
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        drag.current = true;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        move(e);
+      }}
+      onPointerMove={(e) => {
+        if (drag.current) move(e);
+      }}
+      onPointerUp={() => (drag.current = false)}
+      onPointerCancel={() => (drag.current = false)}
+    >
+      <img src={src} alt="" draggable={false} style={{ filter }} />
+      <i
+        style={{
+          left: r.x * k,
+          top: r.y * k,
+          width: Math.max(4, r.w * k),
+          height: Math.max(4, r.h * k),
+        }}
+      />
+    </div>
+  );
+}

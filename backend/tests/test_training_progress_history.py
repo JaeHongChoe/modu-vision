@@ -14,8 +14,8 @@ def test_remote_epoch_history_survives_step_updates(tmp_path):
     record = json.loads((tmp_path / 'status.json').read_text())
     assert record['current_epoch'] == 2
     assert record['loss_history'] == [
-        {'epoch': 1, 'train_loss': 0.8, 'val_loss': 0.9, 'lr': 0.001},
-        {'epoch': 2, 'train_loss': 0.6, 'val_loss': 0.8, 'lr': 0.0009},
+        {'epoch': 1, 'train_loss': 0.8, 'val_loss': 0.9, 'lr': 0.001, 'metrics': {'iou': 0.2}},
+        {'epoch': 2, 'train_loss': 0.6, 'val_loss': 0.8, 'lr': 0.0009, 'metrics': {'iou': 0.3}},
     ]
     assert record['metrics'] == {'iou': 0.3}
 

@@ -19,7 +19,9 @@ from .lifecycle import check_space
 
 router = APIRouter()
 PHOTOS = Path(__file__).with_name("sample_photos")
-LABELS = ("OK", "NG")
+LABEL_FOLDERS = {"양품": "OK", "불량": "NG"}
+LABELS = tuple(LABEL_FOLDERS)
+VARIANT = "goodbad"
 NAME = "샘플 · 부품 외관 분류"
 _provisioning = Lock()
 
@@ -30,12 +32,13 @@ class SampleDetails(BaseModel):
 
 
 class SampleCapabilities(BaseModel):
+    unavailableTasks: dict[str, str] = {}
     sampleProject: bool
     sampleProjectDetails: SampleDetails | None = None
 
 
 def sample_files():
-    return {label: sorted((PHOTOS / label).glob("part-*.png")) for label in LABELS}
+    return {label: sorted((PHOTOS / folder).glob("part-*.png")) for label, folder in LABEL_FOLDERS.items()}
 
 
 def available(files):
@@ -48,11 +51,14 @@ def available(files):
 
 @router.get("/capabilities", response_model_exclude_none=True, openapi_extra=policy("read"))
 def v2_capabilities() -> SampleCapabilities:
+    from .task_availability import unavailable_reason
+    unavailable = {task: reason for task in ("text_reading", "image_enhancement")
+                   if (reason := unavailable_reason(task))}
     files = sample_files()
     if not available(files):
-        return SampleCapabilities(sampleProject=False)
+        return SampleCapabilities(sampleProject=False, unavailableTasks=unavailable)
     labels = {label: len(photos) for label, photos in files.items()}
-    return SampleCapabilities(sampleProject=True, sampleProjectDetails=SampleDetails(
+    return SampleCapabilities(sampleProject=True, unavailableTasks=unavailable, sampleProjectDetails=SampleDetails(
         photos=sum(labels.values()), labels=labels,
     ))
 
@@ -78,9 +84,9 @@ def provision(request, root, files, owner, username):
         )
         path = Path(project["project_dir"])
         with store.transaction(project) as state:
-            state.update(labels=list(LABELS), created_by=username, accessMode="assigned",
+            state.update(labels=list(LABELS), created_by=username, accessMode="assigned", variant=VARIANT,
                          projectRoles={owner: "manager"} if owner != "process-token" else {})
-            store.set_normal_label(state, "OK")
+            store.set_normal_label(state, "양품")
             batch = import_files.BatchFiles(project, "sample")
             for label, photos in files.items():
                 dest = store.photos_dir(project) / label
@@ -125,6 +131,10 @@ def create_sample_project(request: Request):
     root = Path(request.app.state.project_dir).resolve()
     with _provisioning:
         project = existing_sample(root, owner)
+        if project is not None and store.read_state(project).get("variant") is None:
+            # Samples made before the mode was recorded were read as a kinds classification.
+            with store.transaction(project) as state:
+                state["variant"] = VARIANT
         if project is None:
             files = sample_files()
             if not available(files):

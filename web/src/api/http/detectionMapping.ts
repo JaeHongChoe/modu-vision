@@ -1,3 +1,4 @@
+import { annotatedPhoto } from './mapping';
 import { readinessReason } from '../errors';
 import { toPercent } from '../../domain/detectionGeometry';
 import { candidateMark } from '../../domain/orientedMarks';
@@ -21,12 +22,7 @@ export function detectionDataset(
     kind: 'detection',
     classes: Object.keys(readiness.boxesPerClass),
     readiness: { ...readiness, reason: readinessReason(readiness.code, readiness.reason) },
-    photos: items.map((p) => ({
-      id: p.id,
-      file: p.name,
-      url: p.thumbnailUrl,
-      original: { url: p.originalUrl, width: p.width, height: p.height },
-    })),
+    photos: items.map(annotatedPhoto),
     annotations: Object.fromEntries(items.map((p) => [p.id, detectionAnnotation(p)])),
   };
 }
@@ -53,16 +49,22 @@ export function detectionFacts(perClass: DetectionEvaluation['perClass']): Resul
 
 export function detectionResults(
   e: DetectionEvaluation,
-  dataset: DetectionDataset,
+  dataset: DetectionDataset | null,
   /** 자동 합격 근거의 보류 사유 (operatingEvidence.reason). 서버가 위치 부족을 판단한 값 */
   holdReason?: string | null,
+  evidencePhoto?: (mistake: DetectionEvaluation['mistakes'][number]) => Photo,
 ): Results {
   const split = server.splitWord(e.split);
-  const photos = new Map(dataset.photos.map((p) => [p.id, p]));
+  const photos = new Map(dataset?.photos.map((p) => [p.id, p]));
   // 0에 가까운 결과 위에 "평가했습니다" 같은 중립 제목을 두지 않는다. 다음 할 일은 하나만 따로 보인다.
+  const incomplete = e.countsComplete === false || (e.truncatedPhotos ?? 0) > 0;
   const d = denseReading({
+    model: e.trainingOptions?.model,
+    incomplete,
     validationRecall: e.validationRecall,
+    validationGood: e.recallFirstSorting?.good,
     pretrainedWeights: e.pretrainedWeights,
+    pretrainedRequired: e.pretrainedRequired,
     ...(holdReason !== undefined
       ? { insufficientLocalization: holdReason === 'insufficient_localization' }
       : {}),
@@ -82,9 +84,9 @@ export function detectionResults(
     d?.weak && d.pretrained && d.pretrained !== 'used' ? W.headline.pretrained[d.pretrained] : null;
   const headline =
     d?.recall === 'zero' && d.object
-      ? W.headline.zero(d.object.total, W.unit.detection)
+      ? W.headline.zero(d.object.total, W.unit.detection, split)
       : d?.recall === 'low' && d.object
-        ? W.headline.low(d.object.total, d.object.hit, W.unit.detection)
+        ? W.headline.low(d.object.total, d.object.hit, W.unit.detection, split)
         : scratchHeadline
           ? scratchHeadline
           : noDefects
@@ -94,7 +96,11 @@ export function detectionResults(
               : M.evaluated(split, e.totalPhotos);
   return {
     score: null,
-    headline: { before: headline, highlight: '', after: '' },
+    headline: {
+      before: incomplete ? M.boxLimit(split, e.truncatedPhotos) : headline,
+      highlight: '',
+      after: '',
+    },
     facts: [
       ...(located && located.defects > 0 && !d
         ? [
@@ -104,7 +110,9 @@ export function detectionResults(
             },
           ]
         : []),
-      ...detectionFacts(e.perClass),
+      ...detectionFacts(e.perClass).map((fact) =>
+        incomplete ? { tone: 'bad' as const, text: M.partial(fact.text) } : fact,
+      ),
     ],
     advice: [
       e.stale && M.stale,
@@ -118,21 +126,32 @@ export function detectionResults(
     wrong: [],
     metrics: [],
     detection: {
+      split: e.split,
+      ...(e.legacyModel && !e.manifestDigest && !e.stale ? { currentLabels: true } : {}),
+      sortingSummary: incomplete ? '' : W.sorting(e.recallFirstSorting),
       ...(e.orientedMetrics ? { oriented: e.orientedMetrics } : {}),
       mistakes: e.mistakes.map((m) => {
-        const photo = photos.get(m.photoId) ?? { id: m.photoId, file: m.name, url: '' };
-        const truth: Mark[] = e.stale
-          ? []
-          : (dataset.annotations[m.photoId]?.boxes ?? []).map((b): Mark => {
-              const accent = { tone: 'accent' } as const;
-              return b.rotated
-                ? candidateMark({ ...b, ...pixelOf(b, m) }, m, accent)
-                : { shape: 'rect', ...b, ...accent };
-            });
+        const photo = (e.manifestDigest ? evidencePhoto?.(m) : photos.get(m.photoId)) ?? {
+          id: m.photoId,
+          file: m.name,
+          url: '',
+        };
+        const truth: Mark[] = e.manifestDigest
+          ? (m.truthBoxes ?? []).map((b) => candidateMark(b, m, { tone: 'accent' }))
+          : e.stale
+            ? []
+            : (dataset?.annotations[m.photoId]?.boxes ?? []).map((b): Mark => {
+                const accent = { tone: 'accent' } as const;
+                return b.rotated
+                  ? candidateMark({ ...b, ...pixelOf(b, m) }, m, accent)
+                  : { shape: 'rect', ...b, ...accent };
+              });
         return {
           photo,
+          ...(e.manifestDigest && m.truthBoxes == null ? { truthUnavailable: true } : {}),
           missed: m.missed.length,
           false: m.false.length,
+          classes: [...new Set([...m.missed, ...m.false].map((b) => b.cls))].sort(),
           marks: [
             ...m.false.map((b): Mark => candidateMark(b, m, { tone: 'bad', pattern: 'dotted' })),
             ...truth,
@@ -155,8 +174,9 @@ export function detectionJudgment(
   seconds: number,
 ): JudgeResult {
   const tone = { OK: 'ok', NG: 'bad', REVIEW: 'recheck' } as const;
+  const limitReached = j.truncated === true || j.reason === 'box_limit';
   return {
-    ...(j.alignment || j.upright ? { oriented: orientedJudgment(j) } : {}),
+    ...(j.alignment || j.upright ? { oriented: orientedJudgment(j, limitReached) } : {}),
     photo: { ...photo, original: { url: photo.url, width: j.width, height: j.height } },
     marks: j.boxes.map((b): Mark =>
       candidateMark(b, j, { tone: 'bad', label: M.judgmentBox(b.cls, b.confidence) }),
@@ -167,7 +187,18 @@ export function detectionJudgment(
       NG: server.judgeVerdictBad,
       REVIEW: server.judgeVerdictReview,
     }[j.verdict],
-    reason: M.judgmentCount(j.boxes.length),
+    reason: [
+      limitReached ? M.judgmentPartial(j.boxes.length) : M.judgmentCount(j.boxes.length),
+      limitReached
+        ? M.judgeLimit
+        : j.verdict !== 'REVIEW'
+          ? null
+          : j.reason === 'unverified_empty_detection'
+            ? M.judgeUnverified
+            : M.judgeCheck,
+    ]
+      .filter(Boolean)
+      .join(' '),
     confidence: null,
     seconds,
   };
@@ -186,8 +217,9 @@ function pixelOf(
   };
 }
 
-function orientedJudgment(j: DetectionJudgment): OrientedJudgment {
+function orientedJudgment(j: DetectionJudgment, limitReached: boolean): OrientedJudgment {
   return {
+    limitReached,
     alignment: j.alignment ?? null,
     upright: j.upright ?? null,
     candidates: j.boxes

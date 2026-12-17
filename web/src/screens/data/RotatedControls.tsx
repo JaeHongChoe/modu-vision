@@ -38,7 +38,7 @@ export function ShapePicker({
   onShape: (s: 'axis' | 'rotated') => void;
 }) {
   return (
-    <div className="row">
+    <div className="row seg-fit">
       <span className="flabel">{M.shapeLabel}</span>
       <Segmented
         label={M.shapeLabel}
@@ -81,8 +81,10 @@ export function RotatedControls({
     <details className="adv" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>{summary}</summary>
       <div className="body stack rotated-controls" role="group" aria-label={M.title}>
+        {/* 이 도구가 무엇에 적용되는지 제목 바로 아래에 둔다 (사진 번호로 가는 '사진 열기'와 구별). */}
+        <p className="small">{box ? M.appliesToSelected : M.appliesNone}</p>
         <p className="small muted">{M.shapeNote[shape]}</p>
-        {box && size && !r && shape === 'rotated' && (
+        {box && size && !r && (
           <Button size="sm" disabled={disabled} onClick={() => onChange(toRotatedBox(box, size))}>
             {M.toRotated}
           </Button>
@@ -140,8 +142,8 @@ function AngleEditor({
   return (
     <div className="stack">
       <span className="flabel">{M.title}</span>
-      <div className="row">
-        <label className="field-inline">
+      <div className="row angle-entry">
+        <label>
           <span className="small">{M.angleLabel}</span>
           <input
             className="input angle-input"

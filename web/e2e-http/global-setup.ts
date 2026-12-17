@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -97,8 +97,9 @@ export default async function globalSetup() {
 
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      // 격리된 시험 서버만 문서용 수신 주소를 허용한다.
-      MODU_WEBHOOK_ALLOWLIST: '192.0.2.1/32',
+      MV_RECEIVER_DIR: tmp,
+      PRETRAINED_WEIGHTS_CACHE_DIR: join(tmp, 'fixture-weights'),
+      MODU_WEBHOOK_ALLOWLIST: '',
       VISION_AI_STUDIO_USER_DATA_DIR: data,
       MODU_FLOW_TEMPLATE_DIR: join(tmp, 'flow'),
       MODU_SPLIT_MANIFEST_DIR: join(tmp, 'splits'),
@@ -135,7 +136,7 @@ export default async function globalSetup() {
       }),
     );
     env.MODU_INSPECTION_FOLDERS = folderConfig;
-    // 관리의 감시 폴더 화면이 새 폴더를 등록할 수 있는 뿌리 (시험 임시 폴더 안)
+    // 관리의 서버 폴더 화면이 새 폴더를 등록할 수 있는 뿌리 (시험 임시 폴더 안)
     env.MODU_INSPECTION_ROOTS = tmp;
     delete env.VISION_RESOURCE_LEASE_DB;
     delete env.MODU_V2_TRAINING_PROFILE; // smoke 프리셋이 아니라 제품 기본(GetiTune)으로 학습한다
@@ -143,7 +144,7 @@ export default async function globalSetup() {
 
     const args = [
       '-m',
-      'backend.main',
+      'web.e2e-http.receiver_backend',
       '--project-dir',
       join(tmp, 'projects'),
       '--device',
@@ -176,6 +177,8 @@ export default async function globalSetup() {
     });
     await waitFor('백엔드 포트', () => port > 0 || backend?.exitCode != null, 120_000);
     if (!port) throw new Error(`백엔드가 시작하지 못했어요:\n${log.slice(-3000)}`);
+    process.env.MV_E2E_RECEIVER = readFileSync(join(tmp, 'receiver-url'), 'utf8');
+    process.env.MV_E2E_MAIL_DIR = join(tmp, 'mail');
     const backendUrl = `http://127.0.0.1:${port}`;
     await waitFor(
       '백엔드 /health',

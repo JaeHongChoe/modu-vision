@@ -1,36 +1,88 @@
+import { storageWarning } from '../../api/errors';
+import { CurrentSecondCheck } from './SecondCheckNotice';
+import { ReviewClaim } from './ReviewClaim';
+import { reviewPosition } from './useRunRows';
+import { ReviewedRegion } from './InspectionRegionNotice';
 import { usePersonName } from '../TeamSession';
-import { SortIcon } from '../../components/icons';
+import { CheckIcon, SortIcon } from '../../components/icons';
 import { evidence as E } from '../../messages.evidence';
+import { RunRejectNotice } from '../operation/RejectSafetyNotice';
 import { HeldNote } from '../result/PassEvidence';
 import { weak as W } from '../../messages.weak';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useInspectionUrls, type InspectionRow, type InspectionRun, type Project } from '../../api';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  ROW_PAGE,
+  useCapabilities,
+  useInspection,
+  useInspectionPhotoView,
+  useInspectionUrls,
+  useInspectionViewUrl,
+  usePrefetchInspectionPhotoView,
+  type InspectionBox,
+  type InspectionPhotoView,
+  type InspectionRow,
+  type InspectionRun,
+  type Project,
+} from '../../api';
+import { ZoomStage, type ZoomTiles } from '../../components/ZoomStage';
+import { corners, type Rotated } from '../../domain/rotated';
+import { pixelsFor } from '../../domain/pixels';
+import { shortcuts as SC, stageNav as SN } from '../../messages.workscreen';
+import { useFitHeight } from '../data/useFitHeight';
+import { useShortcuts } from '../../components/ShortcutSheet';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
+import { Fold } from '../../components/Fold';
+import { operation as O } from '../../messages.operation';
 import { Pill } from '../../components/Tag';
-import { useToast } from '../../components/Toast';
+import { useDismissibleToast } from '../../components/Toast';
 import { Readings } from '../reading/Readings';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import {
   canDecide,
-  decisionWord,
+  watchPeriods,
+  rowVerdict,
   isAuditSample,
+  inspectionOutlines,
+  isCarried,
+  isPending,
+  runHeadline,
+  reviewPrefetchCount,
+  reviewRunStatus,
+  reviewReason,
+  unsupportedPhoto,
   nextPending,
   step,
   suspicionLevel,
 } from '../../domain/inspection';
 import { CarryPanel } from './CarryPanel';
-import { inspection as M } from '../../messages';
+import { common, inspection as M, photoPreparation } from '../../messages';
+import { scorePercentText } from '../../domain/thresholdText';
 import { formatTimeOfDay } from '../../domain/format';
 import { reviewFlow as RF } from '../../messages.review';
-import { undoTarget, useDecisions } from './useDecisions';
-
-const tone = { OK: 'ok', NG: 'bad', REVIEW: 'recheck' } as const;
+import { reviewKeys as RK, watchHistory } from '../../messages.inspect';
+import { currentLast, latestRow, remainingReview, useDecisions } from './useDecisions';
+import {
+  isProcessingFailed,
+  modelOpinion,
+  overturned,
+  passNeedsConfirm,
+} from '../../domain/reviewOpinion';
 
 /**
  * 한 장씩 확인. 번호는 서버가 매긴 사진 번호라 바뀌지 않고, 순서는 재검 → 불합격 → 확정한 재검 → 합격이다.
  * 키보드: ← → (J K) 이전·다음, P 합격으로 확정, F 불합격으로 확정 (종류 분류는 1~9), Z 또는 Ctrl+Z 되돌리기, O 찾은 영역, Esc 목록.
- * 확정은 누른 즉시 서버에 감사 기록으로 남고, 되돌리기도 기록으로 남는다. 큰 사진은 지금 것과 다음 두 장만 미리 받는다.
+ * 누르고 있어 반복되는 키는 받지 않는다 (한 번 누름이 한 장이다).
+ * 불량을 합격으로 내보내지 않는다: 모델이 불량으로 보았거나 판정하지 못한 사진의 합격 확정은 한 번 더 눌러야 하고,
+ * 불합격 확정은 늘 한 번이다. 확정은 누른 즉시 서버에 감사 기록으로 남고, 되돌리기도 기록으로 남는다. 큰 사진은 지금 것과 다음 두 장만 미리 받는다.
  * 찾은 영역·후보 표시는 끌 수 있고, 끄면 사진 원본 그대로 보인다.
  */
 export function ReviewMode({
@@ -38,40 +90,159 @@ export function ReviewMode({
   run,
   rows,
   startId,
+  prepended = false,
   ranked = false,
   rank,
+  more,
+  check,
+  assignment,
+  listLabel = M.filterAll,
+  returnToToday = false,
   onClose,
 }: {
   project: Project;
   run: InspectionRun;
   rows: InspectionRow[];
   startId: number;
+  /** 목록에 아직 없는 사진 한 장을 먼저 열었다. */
+  prepended?: boolean;
+  /** 목록을 쪽 단위로 읽을 때: 끝에 가까워지면 다음 쪽을 읽고, 남은 수는 서버의 재검 수로 보인다. */
+  more?: {
+    includesPending?: boolean;
+    syncError?: Error | null;
+    hasMore: boolean;
+    loadMore: () => void;
+    total?: number | null;
+  };
   /** 목록이 불량 가능성이 높은 순서로 놓였다 */
   ranked?: boolean;
   /** 사진마다의 불량 가능성 (순서를 매긴 목록에서 지금 사진의 값을 보인다) */
   rank?: (row: InspectionRow) => number | null;
+  /**
+   * 두 사람 확인: 첫 확인용 확정·되돌리기·이전/다음·남은 재검 대신 이 내용(동의·다른 의견과 그 위치)을 둔다.
+   * 사진·근거·확대는 그대로 쓴다.
+   */
+  check?: ReactNode;
+  /** 오늘에서 맡은 사진을 보고 있을 때만 맡기 해제를 보인다. */
+  assignment?: ReactNode;
+  listLabel?: string;
+  returnToToday?: boolean;
   onClose: () => void;
 }) {
   const person = usePersonName();
-  const toast = useToast();
-  const notify = useCallback((message: string) => toast(message), [toast]);
-  const { last, clear, claimed, record, undo, busy } = useDecisions(project.id, run, notify);
+  const team = useCapabilities().teamSettings;
+  const runStatus = reviewRunStatus(run);
+  const headline = runHeadline(run);
+  const notify = useDismissibleToast();
+  const {
+    last: recorded,
+    clear,
+    claimed,
+    saved,
+    record,
+    undo,
+    busy,
+    undoing,
+    inFlight,
+    events,
+  } = useDecisions(project.id, run, rows, notify);
+  const last = currentLast(recorded, rows);
+  /** 검사 요약을 받은 시각: 그 뒤에 기록한 확정은 요약의 재검 수에 아직 들어 있지 않다 */
+  const summaryAt = useInspection(project.id, run.id).dataUpdatedAt;
+  const lastNormal = run.policy?.normalLabel ?? project.normalLabel;
+  const periodFor = useMemo(() => watchPeriods(run, lastNormal), [run, lastNormal]);
+  /** 합격 확정을 한 번 더 기다리는 사진 번호 (모델이 불량으로 본 사진) */
+  const [armed, setArmed] = useState<number | null>(null);
   const urls = useInspectionUrls(project.id, run.id, '');
   const [overlay, setOverlay] = useState(true);
+  const [highlight, setHighlight] = useState<{ rowId: number; index: number } | null>(null);
+  const toggleOverlay = useCallback(() => {
+    setHighlight(null);
+    setOverlay((v) => !v);
+  }, []);
   const [index, setIndex] = useState(() =>
     Math.max(
       0,
       rows.findIndex((r) => r.id === startId),
     ),
   );
-  const [failed, setFailed] = useState<string | null>(null);
+  // 사진 이름은 겹칠 수 있다. 현재 행의 표시용 파일이 실제로 열린 뒤에만 확인을 받는다.
+  const [imageResult, setImageResult] = useState<{
+    rowId: number;
+    src: string;
+    ready: boolean;
+  } | null>(null);
+  const [closureReason, setClosureReason] = useState('');
   const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, []);
+  /**
+   * 키보드 초점은 사진 보기에 둔다: 확대했을 때 방향키가 사진을 옮기고(마우스 없이), 맞춤 상태에서는 사진을 넘긴다.
+   * 사진 보기가 아직 없으면(읽는 중) 검토 영역에 둔다. 입력란이나 단추에 초점이 있으면 옮기지 않는다.
+   */
+  const focusStage = useCallback((force = false) => {
+    const el = root.current;
+    if (!el) return;
+    const active = document.activeElement;
+    if (!force && active && active !== document.body && active !== el && el.contains(active)) {
+      if (!active.classList.contains('zs-viewport')) return;
+    }
+    const stage = el.querySelector<HTMLElement>('.zs-viewport');
+    (stage ?? el).focus({ preventScroll: true });
+  }, []);
 
   // 목록이 다시 읽혀도 보던 번호에 머문다.
   const [currentId, setCurrentId] = useState(startId);
   const found = rows.findIndex((r) => r.id === currentId);
   const at = found >= 0 ? found : Math.min(index, Math.max(0, rows.length - 1));
-  const row = rows[at];
+  const listed = rows[at];
+  const row = listed ? latestRow(listed, saved) : undefined;
+  const period = row && periodFor(row);
+  const normal = period?.normal ?? null;
+  const changedNormal =
+    period?.differentNormal && (project.task === 'goodbad' || project.task === 'kinds');
+  // claimed는 이 창에서 확정 중인 번호다. 다른 사람이 맡은 사진은 남은 재검에 포함하되
+  // 다음 재검으로 자동 이동할 때와 확정·되돌리기에서 제외한다.
+  const otherClaims = useMemo(
+    () =>
+      new Set(
+        Object.entries(run.reviewClaims ?? {})
+          .filter(([, owner]) => owner === 'other')
+          .map(([id]) => Number(id)),
+      ),
+    [run.reviewClaims],
+  );
+  const otherClaim = !!row && otherClaims.has(row.id);
+  const locked = otherClaim || !!more?.syncError;
+  const lastLocked = !!last && (otherClaims.has(last.rowId) || !!more?.syncError);
+  const loadedRemaining = rows.filter((r) => isPending(r) && !claimed.has(r.id)).length;
+  const hasMore = more?.hasMore ?? false;
+  const position = reviewPosition(at, rows.length, hasMore, more?.total, prepended);
+  // 아직 읽지 않은 쪽이 있으면 읽은 줄만 세면 적게 보이므로 서버가 센 재검 수를 쓴다
+  // (요약을 다시 읽기 전에 기록한 확정은 빼서, 빠르게 확정하는 동안에도 수가 멈추지 않는다).
+  const remaining = remainingReview({
+    loaded: loadedRemaining,
+    hasMore: hasMore || more?.includesPending === false,
+    serverCount: run.reviewCount,
+    summaryAt,
+    inFlight,
+    events,
+  });
+  const loadMore = more?.loadMore;
+  // 다음 쪽은 한 쪽 앞서 읽어 둔다: 앞으로 갈 재검 대기 사진이 한 쪽보다 적어지면(그 쪽을 확정하기 시작하면)
+  // 바로 읽는다. 빠르게 확정하면 기록 요청이 서버에 줄을 서므로, 끝에 가까워서야 읽으면 그 요청이 줄 뒤에서
+  // 기다리는 동안 다음 사진이 없어 누른 키가 버려진다(부하가 큰 팀 서버에서 재검 100장째에 잰 현상).
+  // 확정한 사진은 목록 뒤쪽(확정한 재검)으로 옮겨 가므로 보고 있는 위치만으로는 알 수 없고,
+  // 지나온 대기 사진(처리하지 못한 사진 등)은 세지 않는다.
+  const pendingAhead = rows
+    .slice(at + 1)
+    .filter((r) => isPending(r) && !claimed.has(r.id) && !otherClaims.has(r.id)).length;
+  useEffect(() => {
+    if (hasMore && loadMore && (at >= rows.length - 5 || pendingAhead < ROW_PAGE - 1)) loadMore();
+  }, [hasMore, loadMore, at, rows.length, pendingAhead]);
+  /** 확정했는데 읽은 쪽에 다음 재검 대기 사진이 없어 다음 쪽을 기다리는 중 */
+  const [advancing, setAdvancing] = useState(false);
 
   const go = useCallback(
     (to: number) => {
@@ -79,21 +250,99 @@ export function ReviewMode({
       if (!next) return;
       setIndex(rows.indexOf(next));
       setCurrentId(next.id);
-      setFailed(null);
+      if (next.id !== rows[at]?.id) setImageResult(null);
+      setClosureReason('');
+      setHighlight(null);
+      setArmed(null);
+      setAdvancing(false);
     },
     [rows, at],
   );
-
-  // 지금 것과 다음 두 장만 미리 받는다.
-  const prefetch = useMemo(
-    () => [1, 2].map((d) => rows[at + d]).filter((r): r is InspectionRow => r !== undefined),
-    [rows, at],
+  /** 확정 뒤 다음 재검 대기 사진으로 간다. 읽은 쪽에 없고 더 읽을 쪽이 있으면 읽은 뒤 간다. */
+  // 목록을 아직 다 읽지 않았으면 앞쪽(이미 지나온 사진)으로 돌아가지 않고 다음 쪽을 기다린다.
+  // 지나온 대기 사진(예: 처리하지 못해 사유를 적어야 하는 사진)으로 돌아가면 빠르게 누르던 F가 멈춘다.
+  const ahead = useCallback(
+    (skip: ReadonlySet<number>) => {
+      const next = nextPending(
+        rows,
+        at,
+        otherClaims.size ? new Set([...skip, ...otherClaims]) : skip,
+      );
+      return hasMore && next <= at ? -1 : next;
+    },
+    [rows, at, hasMore, otherClaims],
+  );
+  const advance = useCallback(
+    (decided: number) => {
+      const next = ahead(new Set(claimed).add(decided));
+      if (next >= 0) go(next);
+      else if (hasMore) setAdvancing(true);
+    },
+    [ahead, claimed, go, hasMore],
   );
   useEffect(() => {
-    for (const r of prefetch) new Image().src = shown(r, overlay, urls);
-  }, [prefetch, urls, overlay]);
+    if (!advancing) return;
+    const next = ahead(claimed);
+    if (next >= 0) go(next);
+    else if (!hasMore) setAdvancing(false);
+  }, [advancing, ahead, claimed, go, hasMore]);
+
+  // 사진 보기: 서버가 원본 크기와 원본 해상도 조각을 주면 확대할 때 보이는 자리만 원본으로 받는다.
+  const unsupported = row && unsupportedPhoto(row);
+  const photoView = useInspectionPhotoView(
+    project.id,
+    run.id,
+    unsupported ? null : (row?.id ?? null),
+  );
+  const viewUrl = useInspectionViewUrl(project.id, run.id);
+  /** 조각을 주는 서버인가 (첫 사진으로 안다. 모르면 줄인 사진만 쓴다) */
+  const [tiled, setTiled] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (photoView.isSuccess) setTiled(photoView.data !== null);
+    else if (photoView.isError) setTiled(false);
+  }, [photoView.isSuccess, photoView.isError, photoView.data]);
+
+  // 연속 확정 중에는 작은 사진을 더 멀리까지 준비한다. 크기는 사진마다 다시 확인한다.
+  // 미리 받은 사진이어도 현재 화면의 onLoad 전에는 확정할 수 없다.
+  const prefetchView = usePrefetchInspectionPhotoView(project.id, run.id);
+  const upcoming = useRef(new Map<string, HTMLImageElement>());
+  const lookahead = inFlight || events.length ? reviewPrefetchCount(photoView.data) : 2;
+  useEffect(() => {
+    if (tiled === null) return;
+    let active = true;
+    const previous = upcoming.current;
+    const next = new Map<string, HTMLImageElement>();
+    const prepare = (src: string) => {
+      if (!active) return;
+      const image = previous.get(src) ?? new Image();
+      // 표시용 사진이 이후의 연속 저장 요청 뒤로 계속 밀리지 않도록 처음 요청할 때 지정한다.
+      if (!image.src) {
+        image.fetchPriority = 'high';
+        image.src = src;
+      }
+      next.set(src, image);
+    };
+    const count = tiled ? Math.max(6, lookahead) : 2;
+    rows.slice(at + 1, at + 1 + count).forEach((r, index) => {
+      if (unsupportedPhoto(r)) return;
+      const showOverlay = overlay && !isAuditSample(r) && r.reason !== 'legacy_model_inputs';
+      const src = tiled ? viewUrl(r.id, 'base', showOverlay) : shown(r, showOverlay, urls);
+      if (index < 2) prepare(src);
+      if (tiled)
+        void prefetchView(r.id).then((info) => {
+          if (index >= 2 && index < reviewPrefetchCount(info)) prepare(src);
+        });
+    });
+    upcoming.current = next;
+    return () => {
+      active = false;
+    };
+  }, [rows, at, urls, overlay, tiled, viewUrl, prefetchView, lookahead]);
 
   const sorting = run.mode === 'sorting';
+  // 사진 칸은 남은 화면 높이를 채운다 (1366×768에서도 사진과 확정 단추가 한 화면에 들어온다)
+  const fit = useRef<HTMLDivElement>(null);
+  useFitHeight(fit, { reserve: 16, min: 300 });
   const choices = useMemo<{ decision: string; label: string }[]>(
     () =>
       sorting
@@ -104,19 +353,108 @@ export function ReviewMode({
           ],
     [sorting, run.classes],
   );
-  const rowPending = row !== undefined && canDecide(row) && !claimed.has(row.id);
+  const view = photoView.isPending ? undefined : (photoView.data ?? null);
+  const blind = !!row && isAuditSample(row);
+  const returned = row?.returnedForDisagreement && isPending(row);
+  const independent = row?.reason === 'legacy_model_inputs';
+  const showOverlay = overlay && !blind && !independent;
+  const imageSrc = !row
+    ? ''
+    : view || (view === undefined && tiled)
+      ? viewUrl(row.id, 'base', showOverlay)
+      : shown(row, showOverlay, urls);
+  const forCurrentImage =
+    imageResult && imageResult.rowId === row?.id && imageResult.src === imageSrc;
+  const imageReady = !unsupported && Boolean(forCurrentImage && imageResult.ready);
+  const imageFailed = Boolean(unsupported || (forCurrentImage && !imageResult.ready));
+  const processFailed = !!row && isProcessingFailed(row);
+  const unavailable = processFailed || imageFailed;
+  const rowPending = row !== undefined && canDecide(row) && !claimed.has(row.id) && !locked;
+  useLayoutEffect(() => {
+    // 근거로 삼은 판정이 바뀌면 이전의 합격 대기와 마감 사유를 재사용하지 않는다.
+    setArmed(null);
+    setClosureReason('');
+  }, [locked, row?.id, row?.decisionRevision, run.policyRevision]);
+  const hasOverlay =
+    !blind &&
+    !independent &&
+    Boolean(
+      row &&
+      (row.boxes?.length ||
+        row.regions?.length ||
+        row.candidates?.length ||
+        row.heatmapUrl ||
+        row.overlayUrl),
+    );
+  const countKeys = rowPending && !unavailable ? Math.min(9, choices.length) : 0;
+  const digitKeys = countKeys === 0 ? null : countKeys === 1 ? '1' : `1–${countKeys}`;
+  const shortcutRows = check
+    ? SC.reviewSecond(hasOverlay)
+    : unavailable || locked
+      ? SC.reviewUnavailable
+      : sorting
+        ? SC.reviewSorting(digitKeys, hasOverlay)
+        : SC.reviewBinary(hasOverlay);
+  useShortcuts(
+    'review',
+    imageFailed ? shortcutRows : [...shortcutRows, ...RK.rows],
+    imageFailed ? null : 'view',
+  );
+  const opinion = useMemo(
+    () =>
+      row && !sorting && !independent
+        ? modelOpinion(
+            isCarried(row) ? { ...row, decisionSourceRun: null } : row,
+            project.task,
+            normal,
+          )
+        : null,
+    [row, sorting, independent, project.task, normal],
+  );
+  // 이전 사람의 불합격과 이번 모델의 불량 판단 중 어느 쪽도 한 번에 합격으로 뒤집지 않는다.
+  const carriedReject = row && isCarried(row) && row.decision === 'NG';
+  const confirmPass =
+    independent ||
+    row?.needsReview ||
+    carriedReject ||
+    changedNormal ||
+    row?.verdict === 'NG' ||
+    (opinion !== null && passNeedsConfirm(opinion));
+
+  useLayoutEffect(() => {
+    if (armed !== null) {
+      root.current?.querySelector('.decide-armed')?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [armed]);
 
   const decide = useCallback(
     (choice: { decision: string; label: string }) => {
-      if (!row || !canDecide(row) || claimed.has(row.id)) return;
+      if (!imageReady || !row || !rowPending || undoing || processFailed) return;
+      // 불량 쪽 사진의 합격은 두 번째 누름에서만 기록한다. 다른 확정은 대기 중인 합격을 지운다.
+      if (!sorting && choice.decision === 'OK' && confirmPass && armed !== row.id) {
+        setArmed(row.id);
+        return;
+      }
+      setArmed(null);
       record(row, choice);
-      // 단추로 확정하면 단추가 꺼져 초점이 body로 빠지므로, 키로 확정할 때와 같이 검토 영역에 둔다.
-      root.current?.focus({ preventScroll: true });
+      // 단추로 확정하면 단추가 꺼져 초점이 body로 빠지므로, 키로 확정할 때와 같이 사진 보기에 둔다.
+      focusStage(true);
       // 확정을 누르면 다음 재검 대기 사진으로 넘어간다.
-      const next = nextPending(rows, at, new Set(claimed).add(row.id));
-      if (next >= 0) go(next);
+      advance(row.id);
     },
-    [row, claimed, record, rows, at, go],
+    [
+      imageReady,
+      row,
+      rowPending,
+      undoing,
+      record,
+      advance,
+      sorting,
+      confirmPass,
+      armed,
+      processFailed,
+      focusStage,
+    ],
   );
 
   useEffect(() => {
@@ -134,19 +472,42 @@ export function ReviewMode({
       if ((e.ctrlKey || e.metaKey) && !undoKey) return;
       if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
       const key = e.key.toLowerCase();
-      if (e.key === 'ArrowRight' || key === 'j') {
+      // 키를 누르고 있으면 확정·되돌리기가 여러 장에 걸리므로 반복 입력은 받지 않는다 (이동만 반복한다).
+      if (e.repeat && !['arrowright', 'arrowleft', 'j', 'k', '[', ']'].includes(key)) {
+        e.preventDefault();
+        return;
+      }
+      // 확대해 옮길 수 있는 사진에 초점이 있으면 방향키는 사진을 옮기는 키다 (사진 보기가 처리한다).
+      // 끝에 닿아 더 옮기지 못해도 다음 사진으로 넘기지 않는다: 넘기기는 [ ]·J·K로 한다.
+      const arrow = e.key === 'ArrowRight' || e.key === 'ArrowLeft';
+      if (
+        arrow &&
+        (e.shiftKey || (t?.classList.contains('zs-viewport') && t.classList.contains('can-pan')))
+      )
+        return;
+      // 두 사람 확인에서는 첫 확인의 키(확정·되돌리기·넘기기)를 받지 않는다: 동의·다른 의견은 그 화면이 받는다
+      if (check) {
+        if (e.key === 'Escape' && !e.defaultPrevented) {
+          e.preventDefault();
+          onClose();
+        } else if (key === 'o' && hasOverlay) toggleOverlay();
+        return;
+      }
+      // 이전·다음은 모든 작업 화면과 같은 [ ]도 받는다
+      if (e.key === 'ArrowRight' || key === 'j' || e.key === ']') {
         e.preventDefault();
         go(at + 1);
-      } else if (e.key === 'ArrowLeft' || key === 'k') {
+      } else if (e.key === 'ArrowLeft' || key === 'k' || e.key === '[') {
         e.preventDefault();
         go(at - 1);
       } else if (e.key === 'Escape') {
+        // 단축키 목록 같은 창을 닫은 Esc는 그 창이 이미 처리했다: 한 장씩 확인까지 닫지 않는다.
+        if (e.defaultPrevented) return;
         e.preventDefault();
         onClose();
-      } else if (key === 'o') setOverlay((v) => !v);
+      } else if (key === 'o' && hasOverlay) toggleOverlay();
       else if (key === 'z') {
-        const target = undoTarget(last, rows);
-        if (target && undo(target)) e.preventDefault();
+        if (last && !lastLocked && undo(last.row)) e.preventDefault();
       } else if (!sorting && key === 'p') decide(choices[0] as { decision: string; label: string });
       else if (!sorting && key === 'f') decide(choices[1] as { decision: string; label: string });
       else if (sorting && /^[1-9]$/.test(e.key) && choices[Number(e.key) - 1])
@@ -154,216 +515,585 @@ export function ReviewMode({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [go, at, onClose, undo, decide, sorting, choices, last, rows]);
+  }, [
+    go,
+    at,
+    onClose,
+    undo,
+    decide,
+    sorting,
+    choices,
+    last,
+    lastLocked,
+    check,
+    hasOverlay,
+    toggleOverlay,
+  ]);
 
+  // 처음 열 때와 사진을 넘길 때마다 초점을 사진 보기에 둔다 (사진 보기는 사진 정보를 받은 뒤에 생긴다).
+  const shownId = rows[at]?.id;
+  const stageReady = imageReady ? 'ready' : 'wait';
   useEffect(() => {
-    root.current?.focus({ preventScroll: true });
-  }, []);
+    const frame = requestAnimationFrame(() => focusStage());
+    return () => cancelAnimationFrame(frame);
+  }, [focusStage, shownId, stageReady]);
 
+  const closeLabel = returnToToday ? M.reviewToday : M.reviewClose;
   if (!row)
     return (
       <Card pad className="stack">
         <p>{M.reviewStartNone}</p>
         <div>
-          <Button onClick={onClose}>{M.reviewClose}</Button>
+          <Button onClick={onClose}>{closeLabel}</Button>
         </div>
       </Card>
     );
 
-  const shownVerdict = row.needsReview ? 'REVIEW' : row.verdict;
-  const word = shownVerdict ? M.verdict[shownVerdict] : (row.prediction ?? '');
-  // 겹칠 것이 있을 때만 표시 단추를 보인다 (서버가 상자·영역·후보·이상 영역을 그린다).
-  const hasOverlay = Boolean(
-    row.boxes?.length ||
-    row.regions?.length ||
-    row.candidates?.length ||
-    row.heatmapUrl ||
-    row.overlayUrl,
-  );
+  const { tone, text: word } = rowVerdict(row, sorting);
+  const regionMode = blind
+    ? 'blind'
+    : !view || inspectionOutlines(row).offset === null
+      ? 'unmapped'
+      : !showOverlay
+        ? 'hidden'
+        : 'visible';
+  const highlightedRegion =
+    regionMode === 'visible' && highlight?.rowId === row.id ? highlight.index : null;
   const patch = row.candidates !== undefined;
-  const confirmed = row.verdict === 'REVIEW' && row.decision !== null && !row.needsReview;
+  const confirmed = row.decision !== null && !row.decisionSourceRun && !row.needsReview;
+  const keyHelp = !check && !locked && (
+    <p className="small muted">
+      {unavailable
+        ? RF.unavailableKeys
+        : sorting
+          ? M.reviewKeysSorting(digitKeys, hasOverlay)
+          : RF.keys(hasOverlay)}
+    </p>
+  );
   return (
     <div className="review" ref={root} tabIndex={-1} aria-label={M.reviewTitle}>
       <div className="row between">
-        <h2>
-          {M.reviewTitle} · <span className="mono">{M.rowNo(row.id)}</span>
-        </h2>
         <div className="row">
-          <span className="muted" aria-live="polite">
-            {M.reviewPosition(at + 1, rows.length)}
-          </span>
+          <h2>
+            {M.reviewTitle} · <span className="mono">{M.rowNo(row.id)}</span>
+            {run.trial && (
+              <>
+                {' '}
+                <Pill tone="warn">{O.trial.tag}</Pill>
+              </>
+            )}
+          </h2>
+          {period?.label && <span className="small">{period.label}</span>}
+          {row.id === startId &&
+            isPending(row) &&
+            !claimed.has(row.id) &&
+            (run.reviewClaims == null || run.reviewClaims[row.id] === 'mine') &&
+            assignment}
+          {!check &&
+            (!assignment || row.id !== startId) &&
+            isPending(row) &&
+            !claimed.has(row.id) &&
+            run.reviewClaims?.[row.id] === 'mine' && <ReviewClaim owner="mine" />}
+          {runStatus && (
+            <span role={runStatus.warning ? 'alert' : undefined}>
+              <Pill tone={runStatus.warning ? 'warn' : undefined}>{runStatus.text}</Pill>
+            </span>
+          )}
+        </div>
+        <div className="row">
+          {!check && !more?.syncError && (remaining > 0 || (!sorting && !inFlight && !undoing)) && (
+            <span className="review-remaining">{RF.remaining(remaining)}</span>
+          )}
+          {!check && inFlight > 0 && (
+            <span className="small muted" role="status">
+              {RF.saving(inFlight)}
+            </span>
+          )}
+          {!check && undoing && (
+            <span className="small muted" role="status">
+              {RF.undoing}
+            </span>
+          )}
+          {advancing && (
+            <span className="small muted" role="status">
+              {RK.waitingMore}
+            </span>
+          )}
+          {/* 이전·다음은 사진 바로 위에 둔다: 옆 막대가 길어도 화면 아래로 밀리지 않는다 */}
+          {!check && (
+            <div className="review-nav" role="group" aria-label={SN.group}>
+              <Button size="sm" disabled={at === 0} onClick={() => go(at - 1)}>
+                {M.reviewPrev} <kbd aria-hidden="true">[</kbd>
+              </Button>
+              {position !== null && (
+                <span className="small muted" title={M.reviewListHelp}>
+                  {listLabel} <span>{M.reviewListPosition}</span>
+                </span>
+              )}
+              <span className="muted" aria-live="polite">
+                {position ?? M.reviewDirect}
+              </span>
+              <Button size="sm" disabled={at >= rows.length - 1} onClick={() => go(at + 1)}>
+                {M.reviewNext} <kbd aria-hidden="true">]</kbd>
+              </Button>
+            </div>
+          )}
           <Button size="sm" onClick={onClose}>
-            {M.reviewClose}
+            {closeLabel}
           </Button>
         </div>
       </div>
       <div className="review-notes">
-        {ranked ? (
-          <p className="order-note" title={E.order.rankedHint}>
-            <SortIcon /> {E.order.label} <b>{E.order.ranked}</b>
+        {more?.syncError && (
+          <p className="small form-error" role="alert">
+            {storageWarning(more.syncError) ?? M.changedReviewFailed}
+          </p>
+        )}
+        {!check && otherClaim && (
+          <p className="small" role="status" title={M.claimedByOther}>
+            <Pill tone="warn">{confirmed ? M.otherUndo : M.otherClaim}</Pill>
+          </p>
+        )}
+        {/* 두 사람 확인은 한 장씩 맡아 보므로 목록 순서를 말하지 않는다 */}
+        {check || independent ? null : position === null && !blind ? (
+          <p className="small muted">{M.reviewDirectHelp}</p>
+        ) : blind ? (
+          <p className="small muted">{E.order.auditOrder}</p>
+        ) : sorting && (unavailable || !rowPending) ? null : sorting ? (
+          <p className="small muted">{M.sortingOrder}</p>
+        ) : ranked ? (
+          <p
+            className="order-note"
+            title={project.task === 'anomaly' ? E.order.anomalyHint : E.order.rankedHint}
+          >
+            <SortIcon /> {E.order.label}{' '}
+            <b>{project.task === 'anomaly' ? E.order.anomalyRanked : E.order.ranked}</b>
           </p>
         ) : (
           <p className="small muted">{M.reviewOrder}</p>
         )}
-        <HeldNote project={project} held={run.automaticPassHeld ?? undefined} />
-        {locationUnreliable(project, run) && (
+        {!sorting &&
+          !independent &&
+          !blind &&
+          !check &&
+          (period?.label ? (
+            <>
+              {row.heldModelGood === true && <p className="held-note">{watchHistory.heldPhoto}</p>}
+              {row.reason === 'reject_suspended' && (
+                <p className="held-note">{watchHistory.heldReject}</p>
+              )}
+            </>
+          ) : (
+            <>
+              <HeldNote project={project} held={run.automaticPassHeld ?? undefined} />
+              <RunRejectNotice run={run} compact />
+            </>
+          ))}
+        <ReviewedRegion
+          task={project.task}
+          key={row.id}
+          row={row}
+          showInput={!blind && !unavailable && imageReady}
+        />
+        {period?.label &&
+        (project.task === 'location' || project.task === 'segmentation') &&
+        (!period.modelId || period.modelId !== project.passEvidence?.modelId) ? (
           <p className="whole-photo-note" role="note">
-            {W.reviewWholePhoto}
+            {watchHistory.entireImage}
           </p>
+        ) : (
+          locationUnreliable(project, { modelId: period?.modelId ?? run.modelId }) && (
+            <p className="whole-photo-note" role="note">
+              {W.reviewWholePhoto}
+            </p>
+          )
         )}
       </div>
 
-      <div className="review-grid">
-        <div className="review-image">
-          <ReviewImage
-            key={`${row.id}:${overlay}`}
-            src={shown(row, overlay, urls)}
-            alt={row.name}
-            onError={() => setFailed(row.name)}
-          />
-          {failed === row.name && (
-            <p role="alert" className="small">
-              {M.photoLoadFailed}
-            </p>
+      {/* 처리 중이거나 자동 판정만 다시 확인한 경우에는 전체 재검 완료로 안내하지 않는다. */}
+      {!check &&
+        !more?.syncError &&
+        remaining === 0 &&
+        inFlight === 0 &&
+        !undoing &&
+        events.some((e) => e.delta < 0) &&
+        (headline === 'done' || headline === 'secondCheck') && (
+          <div className="review-done" role="status">
+            <div>
+              <b>{RF.doneTitle}</b>
+              <p className="small">
+                {returnToToday
+                  ? RF.doneToday
+                  : project.access && !project.access.actions.includes('operate')
+                    ? RF.doneInspector
+                    : RF.doneNext}
+                {team && ' ' + RF.doneTeam}
+              </p>
+            </div>
+            <Button variant="primary" onClick={onClose}>
+              {returnToToday ? M.reviewToday : RF.doneBack}
+            </Button>
+          </div>
+        )}
+      <div className="review-grid" ref={fit}>
+        <div className="review-image" aria-busy={!imageReady && !imageFailed}>
+          {unsupported ? (
+            <div className="stack review-image-failed">
+              <p role="alert">{photoPreparation[unsupported]}</p>
+            </div>
+          ) : imageFailed ? (
+            <div className="stack review-image-failed">
+              <p role="alert" className="small">
+                {M.photoLoadFailed} {processFailed ? M.checkSource : M.photoDecisionBlocked}
+              </p>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setImageResult(null);
+                  setArmed(null);
+                }}
+              >
+                {common.retry}
+              </Button>
+            </div>
+          ) : (
+            <ReviewImage
+              row={row}
+              overlay={showOverlay}
+              highlightedRegion={highlightedRegion}
+              view={view}
+              tiled={tiled === true}
+              src={imageSrc}
+              viewUrl={viewUrl}
+              onLoad={() => setImageResult({ rowId: row.id, src: imageSrc, ready: true })}
+              onError={() => {
+                setImageResult({ rowId: row.id, src: imageSrc, ready: false });
+                setArmed(null);
+              }}
+            />
+          )}
+          {!imageReady && !imageFailed && (
+            <span className="review-loading small" role="status">
+              {M.photoLoading}
+            </span>
           )}
         </div>
-        <Card pad className="stack review-side">
+        <Card key={row.id} pad className="stack review-side">
           <p className="mono name" title={row.name}>
             {row.name}
           </p>
           <div className="row review-verdict">
-            {shownVerdict ? (
-              <VerdictBadge tone={tone[shownVerdict]}>{word}</VerdictBadge>
-            ) : (
-              <b>{word}</b>
-            )}
+            <VerdictBadge tone={tone}>{word}</VerdictBadge>
+            {row.needsReview && <Pill tone="warn">{M.decisionRecheck}</Pill>}
             {patch && <Pill tone="warn">{M.experimentalTag}</Pill>}
-            {ranked && rank && <Suspicion score={rank(row)} />}
+            {!blind && !independent && project.task !== 'anomaly' && ranked && rank && (
+              <Suspicion score={rank(row)} />
+            )}
           </div>
+          {changedNormal && !independent && !blind && !check && (
+            <p className="small warn-text" role="note">
+              {watchHistory.previous(normal)}
+            </p>
+          )}
+          {returned && (
+            <p className="small" role="note">
+              <strong>{RF.returned}</strong>
+            </p>
+          )}
+          {independent && (
+            <p className="small" role="note">
+              {reviewReason(row)}
+            </p>
+          )}
+          {sorting && !blind && !independent && !check && row.prediction && !processFailed && (
+            <p className="small">
+              {M.sortingPrediction(
+                M.sortedKind(row.prediction),
+                row.confidence == null ? null : scorePercentText(row.confidence),
+              )}
+            </p>
+          )}
+          {opinion && (
+            <dl className="review-opinion">
+              <dt>{RF.opinionTitle}</dt>
+              <dd className={opinion.hidden ? 'muted' : undefined} title={opinion.exactLine}>
+                {opinion.line}
+              </dd>
+              {row.reason && !isAuditSample(row) && (
+                <>
+                  <dt>{returned ? RF.firstReasonTitle : RF.reasonTitle}</dt>
+                  <dd>
+                    {project.task === 'anomaly' &&
+                    row.reason === 'low_confidence' &&
+                    row.failThreshold !== undefined &&
+                    opinion.lean === 'unknown'
+                      ? RF.opinion.bandReview
+                      : reviewReason(row)}
+                  </dd>
+                </>
+              )}
+            </dl>
+          )}
           {isAuditSample(row) && (
             <p className="audit-mark">
               <span>
                 <Pill>{E.audit.tag}</Pill>
               </span>
-              <span>{E.audit.why}</span>
+              <span>{row.fieldAssignment?.percent === 100 ? E.audit.all : E.audit.why}</span>
             </p>
           )}
           {/* 확정 단추와 방금 확정 줄은 사진을 넘기거나 확정해도 제자리에 있다 (높이가 고정되어 있다). */}
-          <div className="review-decide">
-            <div className="row decide-buttons">
-              {choices.map((c, i) => {
-                const text = sorting
-                  ? M.decideClass(c.label, i + 1)
-                  : i === 0
-                    ? M.decideOk
-                    : M.decideNg;
-                const key = sorting ? String(i + 1) : i === 0 ? RF.keyHint.pass : RF.keyHint.fail;
-                return (
-                  <button
-                    key={c.decision}
-                    type="button"
-                    className={`btn decide-btn ${sorting ? 'kind' : i === 0 ? 'pass' : 'fail'}`}
-                    disabled={busy || !rowPending}
-                    aria-label={text}
-                    aria-keyshortcuts={key}
-                    onClick={() => decide(c)}
-                  >
-                    <span>{text}</span>
-                    <kbd aria-hidden="true">{key}</kbd>
-                  </button>
-                );
-              })}
+          {check ? (
+            <div className="review-decide">{imageReady && check}</div>
+          ) : (
+            <div className="review-decide">
+              {processFailed && rowPending && (
+                <form
+                  className="stack"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!rowPending || !closureReason.trim() || busy) return;
+                    record(row, {
+                      decision: 'NG',
+                      label: RF.closure.label,
+                      closureReason: closureReason.trim(),
+                    });
+                    advance(row.id);
+                  }}
+                >
+                  <label className="field">
+                    {RF.closure.reason}
+                    <textarea
+                      className="input"
+                      maxLength={500}
+                      value={closureReason}
+                      onChange={(e) => setClosureReason(e.target.value)}
+                    />
+                  </label>
+                  <div>
+                    <Button type="submit" disabled={!closureReason.trim() || busy}>
+                      {RF.closure.submit}
+                    </Button>
+                  </div>
+                </form>
+              )}
+              {row.closureReason && <p className="small">{RF.closure.line(row.closureReason)}</p>}
+              {!processFailed && (
+                <div className="row decide-buttons">
+                  {choices.map((c, i) => {
+                    const text = sorting
+                      ? M.decideClass(c.label)
+                      : i === 0
+                        ? M.decideOk
+                        : M.decideNg;
+                    const key = sorting
+                      ? i < 9
+                        ? String(i + 1)
+                        : undefined
+                      : i === 0
+                        ? RF.keyHint.pass
+                        : RF.keyHint.fail;
+                    return (
+                      <button
+                        key={c.decision}
+                        type="button"
+                        className={`btn decide-btn ${sorting ? 'kind' : i === 0 ? 'pass' : 'fail'}${
+                          !sorting && i === 0 && armed === row.id ? ' armed' : ''
+                        }`}
+                        disabled={undoing || !rowPending || !imageReady}
+                        aria-label={text}
+                        aria-keyshortcuts={key}
+                        aria-describedby={
+                          !sorting && i === 0 && armed === row.id ? 'decide-armed-note' : undefined
+                        }
+                        title={!sorting && i === 0 && armed === row.id ? RF.passConfirm : undefined}
+                        onClick={(e) => {
+                          // 다음 사진이 이미 열려도 이전 사진을 두 번 누른 입력은 이어받지 않는다.
+                          if (e.detail <= 1 || armed === row.id) decide(c);
+                        }}
+                      >
+                        <span>{sorting ? M.sortedKind(c.label) : text}</span>
+                        {key && <kbd aria-hidden="true">{key}</kbd>}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="decide-status small" role="status">
+                {armed === row.id ? (
+                  <span className="decide-armed" id="decide-armed-note">
+                    {independent
+                      ? RF.passArmedIndependent(RF.keyHint.pass)
+                      : row.needsReview
+                        ? RF.passArmedRecheck(RF.keyHint.pass)
+                        : carriedReject
+                          ? RF.passArmedCarried(RF.keyHint.pass)
+                          : changedNormal
+                            ? watchHistory.passAgain(RF.keyHint.pass)
+                            : opinion?.lean === 'unknown'
+                              ? RF.passArmedUnknown(RF.keyHint.pass)
+                              : RF.passArmed(RF.keyHint.pass)}
+                  </span>
+                ) : isCarried(row) && row.decision !== null ? (
+                  <>
+                    <strong>{RF.carriedTitle(word)}</strong>
+                    <span className="muted">{RF.carriedNote}</span>
+                  </>
+                ) : confirmed ? (
+                  <>
+                    <span className="decide-saved">
+                      {RF.decidedLine(word, person(row.reviewer), formatTimeOfDay(row.reviewedAt))}
+                      <span className="saved-mark">
+                        <CheckIcon size={14} /> {RF.saved}
+                      </span>
+                    </span>
+                    <span className="muted">
+                      {team && !processFailed ? (
+                        <CurrentSecondCheck projectId={project.id} run={run} row={row} />
+                      ) : (
+                        RF.savedNote
+                      )}
+                    </span>
+                    {opinion && overturned(opinion, row.decision) && (
+                      <span>
+                        <Pill tone="warn">{RF.overturned}</Pill>
+                      </span>
+                    )}
+                    {/* 방금 확정한 사진이면 아래 '방금 확정' 줄의 되돌리기 하나만 둔다. */}
+                    {last?.rowId !== row.id && (
+                      <Button size="sm" disabled={busy || locked} onClick={() => undo(row)}>
+                        {M.undo}
+                      </Button>
+                    )}
+                  </>
+                ) : claimed.has(row.id) ? (
+                  <span className="muted">{M.recording}</span>
+                ) : processFailed ? (
+                  <span className="muted">
+                    {sorting ? RF.failedSort : RF.failedPass}
+                    {rowPending && <> {RF.closure.note}</>}
+                  </span>
+                ) : !rowPending && !locked ? (
+                  <span className="muted">{RF.notDecidable}</span>
+                ) : null}
+              </div>
             </div>
-            <div className="decide-status small" role="status">
-              {row.decision !== null ? (
+          )}
+          {!check && (
+            <div
+              className={last ? 'review-last small' : 'review-last small review-key-help'}
+              role="status"
+            >
+              {last ? (
                 <>
                   <span>
-                    {RF.decidedLine(
-                      decisionWord(row.decision),
-                      person(row.reviewer),
-                      formatTimeOfDay(row.reviewedAt),
-                    )}
+                    {sorting && !last.row.closureReason
+                      ? M.lastSorted(M.rowNo(last.rowId), last.label)
+                      : M.lastRecorded(M.rowNo(last.rowId), last.label)}
                   </span>
-                  {confirmed && (
-                    <Button size="sm" disabled={busy} onClick={() => undo(row)}>
-                      {M.undo}
+                  <span className="row">
+                    <Button
+                      size="sm"
+                      disabled={busy || lastLocked}
+                      title={
+                        lastLocked
+                          ? more?.syncError
+                            ? M.changedReviewFailed
+                            : M.otherUndo
+                          : undefined
+                      }
+                      onClick={() => undo(last.row)}
+                    >
+                      {M.undo} <kbd aria-hidden="true">Z</kbd>
                     </Button>
-                  )}
+                    <Button size="sm" onClick={clear}>
+                      {M.dismiss}
+                    </Button>
+                  </span>
                 </>
-              ) : claimed.has(row.id) ? (
-                <span className="muted">{M.recording}</span>
-              ) : !rowPending ? (
-                <span className="muted">{RF.notDecidable}</span>
-              ) : null}
+              ) : (
+                keyHelp
+              )}
             </div>
-          </div>
-          <div className="review-last small" role="status">
-            {last && (
-              <>
-                <span>{M.lastRecorded(last.label)}</span>
-                <span className="row">
-                  <Button
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => {
-                      const target = undoTarget(last, rows);
-                      if (target) undo(target);
-                    }}
-                  >
-                    {M.undo}
-                  </Button>
-                  <Button size="sm" onClick={clear}>
-                    {M.dismiss}
-                  </Button>
-                </span>
-              </>
+          )}
+          {!blind &&
+            !independent &&
+            !check &&
+            !processFailed &&
+            row.prediction &&
+            row.confidence != null &&
+            (sorting || ((project.task === 'goodbad' || project.task === 'kinds') && normal)) && (
+              <p className="small muted">{RF.confidenceNote}</p>
             )}
-          </div>
           {patch && (
             <p className="small">
               <Pill tone="warn">{M.experimentalTag}</Pill> {M.experimentalNote}
             </p>
           )}
-          {row.reason && !isAuditSample(row) && (
+          {sorting && !independent && row.reason && !isAuditSample(row) && (
             <p className="small">
-              {M.reasonNotice}: {M.reasons[row.reason] ?? M.reasonUnknown}
+              {M.reasonNotice}: {reviewReason(row)}
             </p>
           )}
           {row.readings && <Readings readings={row.readings} />}
-          <CarryPanel projectId={project.id} runId={run.id} row={row} />
           {hasOverlay && (
             <div className="stack">
               <label className="check small">
-                <input
-                  type="checkbox"
-                  checked={overlay}
-                  onChange={(e) => setOverlay(e.target.checked)}
-                />
-                {M.overlayOn}
+                <input type="checkbox" checked={overlay} onChange={toggleOverlay} />
+                {sorting ? M.sortingOverlay : M.overlayOn}
               </label>
               {!overlay && <p className="small muted">{M.overlayOff}</p>}
             </div>
           )}
-          <a
-            className="small"
-            href={urls.image(row.id, false, 2560)}
-            target="_blank"
-            rel="noreferrer"
-          >
-            {M.openOriginal}
-          </a>
-          {patch && <CandidateList row={row} />}
-          <p className="small muted">{M.decideNote}</p>
-          {confirmed && <p className="small muted">{M.undoHint}</p>}
-          <div className="row">
-            <Button size="sm" disabled={at === 0} onClick={() => go(at - 1)}>
-              {M.reviewPrev}
-            </Button>
-            <Button size="sm" disabled={at >= rows.length - 1} onClick={() => go(at + 1)}>
-              {M.reviewNext}
-            </Button>
-          </div>
-          <p className="small muted">{sorting ? M.reviewKeysSorting : M.reviewKeys}</p>
+          {imageReady && !independent && (
+            <CarryPanel
+              projectId={project.id}
+              runId={run.id}
+              row={row}
+              sorting={sorting}
+              regionMode={regionMode}
+              locked={locked}
+              highlighted={highlightedRegion}
+              onCompare={() => setArmed(null)}
+              onHighlight={(index) => setHighlight({ rowId: row.id, index })}
+            />
+          )}
+          {imageReady && (
+            <>
+              {view && Math.max(view.width, view.height) > 2560 && (
+                <p className="small">{M.inspectPixels(view.width, view.height)}</p>
+              )}
+              <a
+                className="small"
+                href={urls.image(row.id, false, 2560)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {M.openPreview}
+              </a>
+            </>
+          )}
+          {opinion?.exactLine && (
+            <Fold summary={RF.exactOpinion}>
+              <p className="small">{opinion.exactLine}</p>
+            </Fold>
+          )}
+          {!blind && patch && <CandidateList row={row} />}
+          {/* 확정·되돌리기와 그 키 안내는 첫 확인의 것이다 (두 사람 확인은 자기 칸에 A·D를 둔다) */}
+          {!check && !locked && (
+            <>
+              {rowPending && !processFailed && imageReady && (
+                <p className="small muted">{M.decideNote}</p>
+              )}
+              {confirmed && (
+                <p className="small muted">
+                  {row.verdict === 'REVIEW' ? M.undoHint : M.undoAutomaticHint}
+                </p>
+              )}
+              {last && keyHelp}
+            </>
+          )}
+          <p className="small muted">{SC.more}</p>
         </Card>
       </div>
     </div>
@@ -408,20 +1138,140 @@ function CandidateList({ row }: { row: InspectionRow }) {
   );
 }
 
-function ReviewImage({ src, alt, onError }: { src: string; alt: string; onError: () => void }) {
-  const [ratio, setRatio] = useState<number | null>(null);
+/**
+ * 검사 사진 보기 (공통 뷰어). 서버가 사진 보기 정보를 주면 바탕(긴 변 2048 px)을 먼저 보이고, 확대하면 보이는 자리만
+ * 원본 해상도 조각으로 받는다. 분할 마스크·이상 영역 분포는 서버가 바탕·조각에 그리고, 박스·영역 테두리는 화면이 그려
+ * 어느 배율에서나 한 화면 픽셀 굵기로 보인다. 정보를 주지 않는 이전 서버는 서버가 그린 줄인 사진만 보인다.
+ */
+export function ReviewImage({
+  row,
+  overlay,
+  highlightedRegion = null,
+  view,
+  src,
+  viewUrl,
+  onLoad,
+  onError,
+  tiled,
+}: {
+  row: InspectionRow;
+  overlay: boolean;
+  highlightedRegion?: number | null;
+  /** 앞 사진에서 조각을 주는 서버임을 알았다 (정보를 기다리는 동안에도 바탕을 바로 보인다) */
+  tiled: boolean;
+  /** undefined는 아직 묻는 중, null은 조각을 주지 않는 서버 */
+  view: InspectionPhotoView | null | undefined;
+  src: string;
+  onLoad: () => void;
+  viewUrl: (
+    rowId: number,
+    part: 'base' | { level: number; col: number; row: number },
+    overlay: boolean,
+  ) => string;
+  onError: () => void;
+}) {
+  const tiles = useMemo<ZoomTiles | null>(
+    () =>
+      view
+        ? {
+            grid: {
+              width: view.width,
+              height: view.height,
+              tileSize: view.tileSize,
+              maxLevel: view.maxLevel,
+            },
+            url: (t) => viewUrl(row.id, { level: t.level, col: t.col, row: t.row }, overlay),
+          }
+        : null,
+    [view, viewUrl, row.id, overlay],
+  );
+  if (view === undefined && !tiled) return <div className="review-image-wait" aria-busy="true" />;
+  if (!view)
+    return (
+      <ZoomStage
+        fill
+        image={null}
+        src={src}
+        alt={row.name}
+        name={row.name}
+        resetKey={`${row.id}`}
+        adjustScope="inspection-review"
+        pixels={view === null ? null : pixelsFor(viewUrl(row.id, 'base', false), null)}
+        onImageLoad={onLoad}
+        onImageError={onError}
+      />
+    );
+  const size = { width: view.width, height: view.height };
   return (
-    <div className="heat-frame" style={{ ['--ratio' as string]: String(ratio ?? 1.5) }}>
-      <div className="heat-image">
-        <img
-          src={src}
-          alt={alt}
-          draggable={false}
-          onLoad={(e) => setRatio(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight)}
-          onError={onError}
-        />
-      </div>
-    </div>
+    <ZoomStage
+      fill
+      image={size}
+      src={src}
+      baseLongSide={view.baseLongSide}
+      tiles={tiles}
+      pixels={pixelsFor(viewUrl(row.id, 'base', false), size, {
+        fullResolution: view.baseLongSide >= Math.max(view.width, view.height),
+      })}
+      alt={row.name}
+      name={row.name}
+      resetKey={`${row.id}`}
+      adjustScope="inspection-review"
+      onImageLoad={onLoad}
+      onImageError={onError}
+    >
+      {overlay && <Outlines row={row} size={size} highlighted={highlightedRegion} />}
+    </ZoomStage>
+  );
+}
+
+type OutlineBox = InspectionBox & { rotated?: Rotated | null };
+
+/** 찾은 박스·영역의 테두리 (원본 픽셀 좌표). 선 굵기는 배율과 무관하게 화면 픽셀로 고정한다. */
+function Outlines({
+  row,
+  size,
+  highlighted,
+}: {
+  row: InspectionRow;
+  size: { width: number; height: number };
+  highlighted: number | null;
+}) {
+  const { outlines, offset } = inspectionOutlines(row);
+  if (!outlines.length) return null;
+  const selected = highlighted !== null && offset !== null ? offset + highlighted : -1;
+  const order = outlines.map((_, i) => i);
+  // 겹친 박스도 선택한 선이 다른 선 아래에 가리지 않게 마지막에 그린다.
+  if (selected >= 0 && selected < order.length) order.push(...order.splice(selected, 1));
+  return (
+    <svg
+      className="zs-outlines"
+      viewBox={`0 0 ${size.width} ${size.height}`}
+      preserveAspectRatio="none"
+      aria-hidden="true"
+    >
+      {order.map((i) => {
+        const b = outlines[i] as OutlineBox;
+        const shape = b.rotated ? (
+          <polygon
+            points={corners(b.rotated)
+              .map((p) => `${p.x},${p.y}`)
+              .join(' ')}
+          />
+        ) : (
+          <rect x={b.x} y={b.y} width={b.w} height={b.h} />
+        );
+        return (
+          <g
+            key={i}
+            data-highlighted={i === selected && highlighted !== null ? highlighted + 1 : undefined}
+            className={i !== selected && selected >= 0 ? 'secondary' : undefined}
+          >
+            <g className="halo">{shape}</g>
+            <g className="line">{shape}</g>
+          </g>
+        );
+      })}
+    </svg>
   );
 }
 

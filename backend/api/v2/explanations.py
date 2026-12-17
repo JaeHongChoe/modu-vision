@@ -1,5 +1,6 @@
 """Project-scoped, cached classification display hints."""
 
+import base64
 import io
 import json
 import logging
@@ -132,21 +133,32 @@ def result_heatmap(project_id: str, model_id: str, photo_id: str, request: Reque
                     headers={"Cache-Control": "private"})
 
 
-def single(project, model_id, data, target):
-    if project["task"] != "classification":
-        return {}
-    model = _model(project, model_id)
+def _display_scope(project, model_id):
+    return project["task"] + "-display-" + model_id
+
+
+def single(project, model_id, data, target, *, inline=False):
+    """Render the submitted photo without adding it to the project's training data."""
+    model = _model(project, model_id) if target else None
     with Image.open(io.BytesIO(data)) as source:
         grid = _grid(model, source, target) if supported(model) else None
         image = ImageOps.exif_transpose(source).convert("RGB")
+        width, height = image.size
+        image.info.clear()
         image.thumbnail((2048, 2048))
-    scope = "classification-display-" + model_id
+    scope = _display_scope(project, model_id)
     base = _base(project, model_id) + "/uploads/"
-    original = image_cache.save_mask(store.v2_dir(project), scope, image)
-    output = dict(originalUrl=base + original)
+
+    def url(preview):
+        if inline:
+            result = io.BytesIO()
+            preview.save(result, "PNG")
+            return "data:image/png;base64," + base64.b64encode(result.getvalue()).decode("ascii")
+        return base + image_cache.save_mask(store.v2_dir(project), scope, preview)
+
+    output = dict(originalUrl=url(image), width=width, height=height)
     if grid is not None:
-        overlay = image_cache.save_mask(store.v2_dir(project), scope, tint(image, grid))
-        output.update(heatmapUrl=base + overlay, heatmapLabel=LABEL)
+        output.update(heatmapUrl=url(tint(image, grid)), heatmapLabel=LABEL)
     return output
 
 
@@ -154,11 +166,11 @@ def single(project, model_id, data, target):
             responses={200: {"content": {"image/png": {}}}}, openapi_extra=policy("read"))
 def uploaded_preview(project_id: str, model_id: str, key: str, request: Request):
     project = routes._project(request)
-    routes._model(request, project, model_id, kind="inspection")
-    if project["task"] != "classification":
+    routes._model(request, project, model_id, kind="ocr" if project["task"] == "text_reading" else "inspection")
+    if project["task"] not in ("classification", "detection", "segmentation", "anomaly", "text_reading"):
         raise _unavailable()
     try:
-        cached = image_cache.mask_path(store.v2_dir(project), "classification-display-" + model_id, key)
+        cached = image_cache.mask_path(store.v2_dir(project), _display_scope(project, model_id), key)
     except ValueError:
         raise not_found("판정 사진") from None
     if cached.is_symlink() or not cached.is_file():

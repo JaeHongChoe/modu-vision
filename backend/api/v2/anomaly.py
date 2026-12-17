@@ -178,7 +178,8 @@ def assessment(rows, state, model_id, review_share=None, *, require_release=Fals
         reason = "no_independent_defect_check"
     elif counts(val, threshold)["missedDefects"]:
         reason = "calibration_defect_missed"
-    override = state.get("autoOkOverride")
+    from . import inspection_region
+    override = inspection_region.approval(state, "autoOkOverride")
     if not override or (
         override["modelId"],
         override["reason"],
@@ -232,7 +233,8 @@ def assessment(rows, state, model_id, review_share=None, *, require_release=Fals
         reason = "independent_defect_missed"
     elif facts["calibrationAtThreshold"]["missedDefects"]:
         reason = "calibration_defect_missed"
-    override = state.get("autoOkOverride")
+    from . import inspection_region
+    override = inspection_region.approval(state, "autoOkOverride")
     if not override or (override["modelId"], override["reason"], override["threshold"]) != (model_id, reason, pass_cut):
         override = None
     facts.update(passThreshold=pass_cut, failThreshold=fail_cut, threshold=pass_cut,
@@ -247,7 +249,7 @@ def assessment(rows, state, model_id, review_share=None, *, require_release=Fals
         target = state.get("missRateTarget", .05)
         if reason in (None, "independent_defect_missed", "no_independent_defect_check") and good and (defect or field_gate):
             reason = "miss_bound_exceeded" if bound is None or bound > target else None
-        record = state.get("autoOkOverride") or {}
+        record = inspection_region.approval(state, "autoOkOverride") or {}
         signature = dict(modelId=model_id, reason=reason, threshold=pass_cut, missRateTarget=target,
                          independentDefects=n, independentMisses=k)
         override = record if reason == "miss_bound_exceeded" and record.get("enabled") and all(
@@ -278,19 +280,44 @@ def assessment(rows, state, model_id, review_share=None, *, require_release=Fals
     return facts
 
 
+def score_decision(score, pass_cut, fail_cut, *, suspended):
+    """Use the inspection rule for both a live score and replaying a saved score."""
+    if not valid_score(score):
+        return "REVIEW"
+    if fail_cut is not None and score >= fail_cut:
+        return "NG"
+    if score < pass_cut and not suspended:
+        return "OK"
+    return "REVIEW"
+
+
 def decision(score, facts):
+    suspended = bool(facts["reason"] and not facts["autoOkOverride"])
     if facts.get("policyVersion") in (2, 3):
-        if not valid_score(score):
-            return "REVIEW"
-        if facts["failThreshold"] is not None and score >= facts["failThreshold"]:
-            return "NG"
-        if score < facts["passThreshold"] and (not facts["reason"] or facts["autoOkOverride"]):
-            return "OK"
-        return "REVIEW"
-    result = verdict(score, facts["threshold"])
-    if result == "OK" and facts["reason"] and not facts["autoOkOverride"]:
-        return "REVIEW"
-    return result
+        return score_decision(score, facts["passThreshold"], facts["failThreshold"], suspended=suspended)
+    return score_decision(score, facts["threshold"], facts["threshold"], suspended=suspended)
+
+
+def review_reason(item):
+    """Explain a photo in the review band without mislabelling it a held pass.
+
+    Old inspections sometimes stored the model-wide hold reason on every photo.
+    Preserve any specific sampling, processing or authorization reason.
+    """
+    reason = item.get("reason")
+    if (item.get("verdict") != "REVIEW" or "failThreshold" not in item or item.get("processingError")
+            or item.get("sampleOf") or item.get("heldModelGood") or reason not in {
+                None, "low_confidence", "miss_bound_exceeded", "no_independent_defect_check",
+                "independent_defect_missed", "calibration_defect_missed",
+                "insufficient_good_score_variation", "calibration_processing_failed",
+            }):
+        return reason
+    score, lower, upper = item.get("score"), item.get("passThreshold"), item["failThreshold"]
+    if not valid_score(score) or not valid_score(lower) or score < lower:
+        return reason
+    if upper is None:
+        return "anomaly_no_reject"
+    return "anomaly_review_band" if valid_score(upper) and score < upper else reason
 
 
 def snapshot(project, state, assigned=None):

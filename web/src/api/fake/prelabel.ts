@@ -280,6 +280,8 @@ export function createFakePrelabel(deps: Deps): PrelabelApi {
       if (events.has(opKey)) return view(projectId, photoId);
       if (staleOnce && input.action !== 'shown') {
         staleOnce = false;
+        // 응답 전 다른 사진으로 넘어가는 검수 경로도 재현할 수 있게 한다.
+        await sleep(1600);
         s.revision += 1;
         throw new ApiError('prelabel_stale', friendlyMessage('prelabel_stale', ''));
       }
@@ -345,6 +347,8 @@ export function createFakePrelabel(deps: Deps): PrelabelApi {
         addBox(input.box);
       }
       if (input.action === 'confirm') {
+        if (batch.proposals.some((p) => p.status === 'pending'))
+          throw new ApiError('proposals_pending', friendlyMessage('proposals_pending', ''));
         if (photo) {
           deps.setAnnotation(projectId, photo, {
             ...prior,

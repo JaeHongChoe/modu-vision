@@ -7,10 +7,12 @@ import type {
   ReadingModel,
   ReadingPhoto,
   ReadingPrediction,
+  RegionDraftState,
   Transcript,
   TuneJob,
 } from '../reading';
 import type { Http } from './client';
+import { predictUpload } from './predictUpload';
 
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 const enc = encodeURIComponent;
@@ -73,9 +75,7 @@ function inner(http: Http): ReadingApi {
       await http.json(`${model(p, m)}/active`, { method: 'PUT' });
     },
     readPhoto(p, m, file) {
-      const form = new FormData();
-      form.append('file', file, file.name);
-      return http.postForm<ReadingPrediction>(`${model(p, m)}/predict`, form);
+      return predictUpload<ReadingPrediction>(http, model(p, m), file);
     },
     getTranscript: (p, m, ph) => http.get<Transcript>(transcript(p, m, ph)),
     saveTranscript: (p, m, ph, texts, revision) =>
@@ -93,5 +93,12 @@ function inner(http: Http): ReadingApi {
     cancelTune: (p, jobId) => http.post<TuneJob>(`${base(p)}/jobs/${enc(jobId)}/cancel`),
     compareReaders: (p, models) =>
       http.post<ReaderComparison>(`${base(p)}/models/compare`, { models }),
+    getRegionDraft: (p) => http.get<RegionDraftState>(`${base(p)}/ocr/region-draft`),
+    putRegionDraft: (p, revision, draft) =>
+      http.json<RegionDraftState>(`${base(p)}/ocr/region-draft`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revision, draft }),
+      }),
   };
 }

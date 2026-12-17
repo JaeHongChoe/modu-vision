@@ -1,0 +1,693 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  ApiError,
+  evaluationChartsKey,
+  useEvaluationCharts,
+  useReviewThreshold,
+  type EvaluationCharts,
+  type Photo,
+  type PreviewPhoto,
+  type Project,
+  type ThresholdPreview,
+} from '../../api';
+import { NormalLabelLink } from '../operation/PassSettings';
+import { Button, LinkButton } from '../../components/Button';
+import { Card } from '../../components/Card';
+import { ConfirmDialog } from '../../components/Dialogs';
+import { PhotoLightbox } from '../../components/PhotoLightbox';
+import { HistogramSwatch, ScoreHistogram, ScoreOverview } from '../../components/ScoreHistogram';
+import { Segmented } from '../../components/Segmented';
+import { useToast } from '../../components/Toast';
+import {
+  canReset,
+  countOutcomes,
+  formatThreshold,
+  histogramLanes,
+  laneZones,
+  measuredPreview,
+  outcomeCells,
+  photoOutcome,
+  pointAt,
+  saveBlock,
+  sweepIndex,
+  BIN_COUNT,
+  binOf,
+  type Outcome,
+} from '../../domain/thresholdPreview';
+import {
+  focusDomain,
+  FULL_DOMAIN,
+  percentText,
+  thresholdPercent,
+  tickDecimals,
+} from '../../domain/scoreAxis';
+import { result2 as R2 } from '../../messages.result2';
+import { common } from '../../messages';
+import { operation } from '../../messages.operation';
+import { thresholdPercent as cutoff } from '../../domain/thresholdText';
+import { evalCharts as M } from '../../messages.evalcharts';
+
+/** 서버가 준 사진 주소로 크게 보기용 사진을 만든다. 학습 뒤 지워진 사진은 빠진다. */
+export function chartPhotos(charts: EvaluationCharts, ids: readonly (string | null)[]): Photo[] {
+  return ids.flatMap((id) => {
+    const ref = id ? charts.photos[id] : undefined;
+    return id && ref
+      ? [{ id, file: ref.name, url: ref.thumbnailUrl, preview: ref.previewUrl }]
+      : [];
+  });
+}
+
+interface Opened {
+  title: string;
+  photos: Photo[];
+  caption?: (photo: Photo) => string;
+}
+
+/** 열린 사진 묶음 (그림의 칸, 숫자, 표의 칸, 혼동 행렬의 칸이 함께 쓴다) */
+export function PhotoSet({ opened, onClose }: { opened: Opened | null; onClose: () => void }) {
+  const [index, setIndex] = useState(0);
+  useEffect(() => setIndex(0), [opened]);
+  if (!opened || opened.photos.length === 0) return null;
+  return (
+    <PhotoLightbox
+      photos={opened.photos}
+      returnTo="opener"
+      index={Math.min(index, opened.photos.length - 1)}
+      onIndex={setIndex}
+      onClose={onClose}
+      caption={(p) => (
+        <span className="vs">
+          {opened.title}
+          {opened.caption ? ` · ${opened.caption(p)}` : ''}
+        </span>
+      )}
+    />
+  );
+}
+
+/**
+ * 판정 기준 미리 보기: 검증 사진의 점수 분포 위에서 기준값을 옮기면 놓친 불량·과검출·재검이 함께 바뀐다.
+ * 숫자는 서버가 기준값마다 계산한 값이다. 저장은 기존 프로젝트 설정(판정 기준, If-Match)으로 보내며,
+ * 합격을 쉽게 만드는 쪽(지금보다 느슨한 값, 놓친 불량이 늘어나는 값)은 저장하지 않는다.
+ */
+export function ThresholdPreviewCard({ project }: { project: Project }) {
+  const charts = useEvaluationCharts(project.id, project.activeModelId ?? project.latestModelId);
+  if (charts.isPending && charts.fetchStatus === 'idle') return null; // 서버가 제공하지 않는다
+  if (charts.isPending || (charts.isFetching && !charts.isFetchedAfterMount))
+    return (
+      <Card pad className="threshold-preview" aria-busy="true">
+        <p className="muted">{M.loading}</p>
+      </Card>
+    );
+  if (charts.isError)
+    return (
+      <Card pad className="threshold-preview">
+        <h2>{M.title}</h2>
+        <p className="small muted" role="status">
+          {charts.error instanceof ApiError && charts.error.code !== 'unreachable'
+            ? charts.error.message
+            : M.loadFailed}
+        </p>
+      </Card>
+    );
+  const data = charts.data;
+  if (
+    project.classificationMode === 'sorting' ||
+    (!project.classificationMode && data.previewUnavailable === 'no_normal_label')
+  )
+    return (
+      <Card pad className="threshold-preview" data-testid="threshold-preview">
+        <h2>{operation.sorting.title}</h2>
+        <p>{operation.sorting.scope}</p>
+        <p>
+          {operation.sorting.reviewScope(
+            project.reviewThreshold != null ? cutoff(project.reviewThreshold) : null,
+          )}{' '}
+          {operation.sorting.singleScope}
+        </p>
+        <p className="small muted">
+          {project.normalLabel ? operation.sorting.unmatched : operation.sorting.noNormal}
+        </p>
+        <NormalLabelLink project={project} />
+      </Card>
+    );
+  if (!data.preview)
+    return data.previewUnavailable && data.previewUnavailable !== 'unsupported_task' ? (
+      <Card pad className="threshold-preview" data-testid="threshold-preview">
+        <h2>{M.title}</h2>
+        <p className="small muted">{M.unavailable[data.previewUnavailable]}</p>
+      </Card>
+    ) : null;
+  const preview = (
+    <PreviewBody key={data.modelId} project={project} charts={data} preview={data.preview} />
+  );
+  return data.preview.previousRegion ? (
+    <details className="adv detail-metrics" data-testid="previous-region-preview">
+      <summary>{M.previousTitle}</summary>
+      {preview}
+    </details>
+  ) : (
+    preview
+  );
+}
+
+function PreviewBody({
+  project,
+  charts,
+  preview: p,
+}: {
+  project: Project;
+  charts: EvaluationCharts;
+  preview: ThresholdPreview;
+}) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const save = useReviewThreshold(project.id, project.settingsRevision);
+  const [t, setT] = useState(p.currentThreshold);
+  const [opened, setOpened] = useState<Opened | null>(null);
+  const [confirm, setConfirm] = useState<'save' | 'reset' | null>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  // 저장한 뒤 서버가 준 새 기준으로 맞춘다
+  useEffect(() => {
+    setT(p.currentThreshold);
+    setConfirm(null);
+  }, [p.currentThreshold, project.settingsRevision]);
+
+  const canManage = project.access?.actions.includes('manage') ?? true;
+  const busy = save.isPending || project.status === 'training';
+  const point = pointAt(p, t);
+  const now = pointAt(p, p.currentThreshold);
+  const opened_ = point?.opened ?? countOutcomes(p, t, false);
+  const held_ = point?.held ?? countOutcomes(p, t, true);
+  const base = now?.opened ?? countOutcomes(p, p.currentThreshold, false);
+  const cells = useMemo(() => outcomeCells(p, t, false), [p, t]);
+  // 운영 구간: 점수가 한쪽 끝에 몰리면 기준값들이 들어가는 좁은 구간을 확대한다 (기본). 전체 범위로 바꿀 수 있다.
+  const focus = useMemo(
+    () =>
+      focusDomain(
+        p.photos.map((x) => x.score),
+        [p.currentThreshold, p.selectedThreshold],
+        p.sweep.map((s) => s.threshold),
+      ),
+    [p],
+  );
+  const [zoomChoice, setZoom] = useState<'focus' | 'full'>('focus');
+  // 고른 기준값이 확대 구간 밖이면(예: 놓친 불량 0 경계로 건너뜀) 전체 범위로 보인다
+  const zoom = focus && zoomChoice === 'focus' && t >= focus.from ? 'focus' : 'full';
+  const domain = focus && zoom === 'focus' ? focus : FULL_DOMAIN;
+  const lanes = useMemo(() => histogramLanes(p, t, domain), [p, t, domain]);
+  const overview = useMemo(() => {
+    const bins = Array.from({ length: BIN_COUNT }, () => 0);
+    const missed = Array.from({ length: BIN_COUNT }, () => 0);
+    for (const row of p.photos) {
+      const i = binOf(row.score);
+      if (i === null || i < 0) continue;
+      bins[i]! += 1;
+      if (row.defective && photoOutcome(p, row, t, false) === 'pass') missed[i]! += 1;
+    }
+    return { bins, missed };
+  }, [p, t]);
+  const below = lanes.reduce(
+    (n, l) => n + l.below.good.length + l.below.caught.length + l.below.missed.length,
+    0,
+  );
+  const fromText = focus ? percentText(focus.from, tickDecimals(focus)) : '';
+  // 확대한 동안 막대는 구간 안의 기준값만 고른다 (구간 밖 값은 전체 범위에서)
+  const slider = p.sweep
+    .map((s, i) => ({ s, i }))
+    .filter(({ s }) => s.threshold >= domain.from && s.threshold <= domain.to);
+  const sliderMin = slider[0]?.i ?? 0;
+  const sliderMax = slider[slider.length - 1]?.i ?? p.sweep.length - 1;
+  const block = saveBlock(p, t, canManage);
+  const resettable = canReset(p, canManage);
+  const resetBlock =
+    p.source === 'project' && !resettable ? saveBlock(p, p.selectedThreshold, canManage) : null;
+  const fmt = formatThreshold;
+  const shown = measuredPreview(p, t, opened_);
+  const saved = measuredPreview(p, p.currentThreshold, base);
+  const zeroLimited =
+    p.zeroMissThreshold !== null && measuredPreview(p, p.zeroMissThreshold, base).limited > 0;
+  const photoCount = (n: number | null, limited: number) =>
+    n == null ? M.unmeasured : limited ? M.minimum(M.photoCount(n)) : M.photoCount(n);
+  const index = sweepIndex(p.sweep, t);
+  const truthLabel = (photo: PreviewPhoto) => M.caption.truth(photo.defective, photo.truth);
+
+  const show = (title: string, photos: readonly PreviewPhoto[]) => {
+    const list = chartPhotos(
+      charts,
+      photos.map((x) => x.photoId),
+    );
+    if (list.length === 0) {
+      toast(M.caption.unavailable);
+      return;
+    }
+    const byId = new Map(photos.flatMap((x) => (x.photoId ? [[x.photoId, x] as const] : [])));
+    setOpened({
+      title:
+        (p.previousRegion ? M.previousPhotos + ' · ' : '') +
+        M.caption.preview(title, fmt(t), p.automaticPassHeld),
+      photos: list,
+      caption: (photo) => {
+        const row = byId.get(photo.id);
+        if (!row) return '';
+        return [
+          truthLabel(row),
+          p.task === 'classification' && row.predicted ? M.caption.predicted(row.predicted) : null,
+          M.caption.score(p.task, row.score),
+          M.caption.outcome(photoOutcome(p, row, t, false)),
+        ]
+          .filter(Boolean)
+          .join(' · ');
+      },
+    });
+  };
+
+  const submit = (value: number | null) =>
+    save.mutate(value, {
+      onSuccess: () => toast(value === null ? M.resetDone : M.saved),
+      onError: (e) => toast(e instanceof ApiError ? e.message : M.saveFailed),
+      onSettled: () => void qc.invalidateQueries({ queryKey: evaluationChartsKey(project.id) }),
+    });
+
+  const tiles: {
+    key: string;
+    label: string;
+    n: number | null;
+    was: number | null;
+    sub: string;
+    photos: PreviewPhoto[];
+    worseWhenUp: boolean;
+  }[] = [
+    {
+      key: 'missed',
+      label: M.tiles.missed,
+      n: shown.missed,
+      was: saved.missed,
+      sub: !opened_.defects
+        ? M.noDefectPhotos
+        : shown.limited
+          ? M.limit
+          : M.tileOf(opened_.missed, opened_.defects, '검증 불량'),
+      photos: cells.defect.pass,
+      worseWhenUp: true,
+    },
+    {
+      key: 'rejected',
+      label: M.tiles.rejected,
+      n: shown.rejected,
+      was: saved.rejected,
+      sub: !opened_.good
+        ? M.noGood
+        : shown.limited
+          ? M.limit
+          : M.tileOf(opened_.rejected, opened_.good, '검증 양품'),
+      photos: cells.good.fail,
+      worseWhenUp: false,
+    },
+    {
+      key: 'review',
+      label: M.tiles.review,
+      n: opened_.review,
+      was: base.review,
+      sub: M.tileReviewSplit(opened_.reviewGood, opened_.reviewDefect),
+      photos: [...cells.defect.review, ...cells.good.review],
+      worseWhenUp: false,
+    },
+    {
+      key: 'passed',
+      label: M.tiles.passed,
+      n: shown.passedGood,
+      was: saved.passedGood,
+      sub:
+        shown.passedGood == null ? M.noGood : M.tileOf(shown.passedGood, opened_.good, '검증 양품'),
+      photos: cells.good.pass,
+      worseWhenUp: false,
+    },
+  ];
+
+  const laneViews = lanes.map((lane) => ({
+    key: lane.key,
+    label: M.lanes[lane.key],
+    bins: lane.bins,
+    none: lane.none,
+    below: lane.below,
+    exact: lane.exact,
+    zones: laneZones(p, lane.key, t),
+  }));
+  const savedLabel =
+    p.source === 'training'
+      ? M.control.savedTraining
+      : p.source === 'calibration'
+        ? M.control.savedCalibration
+        : M.control.saved;
+  const outcomes: Outcome[] = ['pass', 'review', 'fail'];
+
+  return (
+    <Card pad className="threshold-preview" data-testid="threshold-preview">
+      <div className="tp-head">
+        <h2>{p.previousRegion ? M.previousPhotos : M.title}</h2>
+        <p className="small muted">
+          {M.lead(opened_.total, opened_.good, opened_.defects)} {M.direction[p.stricter]}
+        </p>
+        <div className="tp-basis">
+          {p.task === 'classification' && p.normalLabels.length > 0 && (
+            <p className="small">{M.normalLabels(p.normalLabels)}</p>
+          )}
+          {p.automaticRejectHeld ? (
+            <p className="small">{M.rejectHeld}</p>
+          ) : (
+            p.defectThreshold !== null && (
+              <p className="small muted">{M.rejectCutoff(cutoff(p.defectThreshold))}</p>
+            )
+          )}
+        </div>
+      </div>
+      {(p.previousRegion || p.automaticPassHeld || shown.limited > 0) && (
+        <div className="tp-notices">
+          {p.previousRegion && <p className="tp-notice is-held">{M.previousNote}</p>}
+          {p.automaticPassHeld && !p.previousRegion && (
+            <p className="tp-notice is-held">{M.heldNote(held_.review, held_.total)}</p>
+          )}
+          {shown.limited > 0 && (
+            <p className="tp-notice is-held" role="status">
+              {M.overLimit(shown.limited)}
+            </p>
+          )}
+        </div>
+      )}
+      <div className="tp-tiles" aria-live="polite">
+        {tiles.map((tile) => {
+          const partial = tile.key === 'missed' || tile.key === 'rejected';
+          const value = photoCount(tile.n, partial ? shown.limited : 0);
+          const d =
+            tile.n == null || tile.was == null || (partial && (shown.limited || saved.limited))
+              ? null
+              : tile.n - tile.was;
+          const worse = tile.worseWhenUp && d != null && d > 0;
+          const delta = d == null ? '' : M.delta(d);
+          return (
+            <button
+              key={tile.key}
+              type="button"
+              className={[
+                'tp-tile',
+                tile.key === 'missed' && tile.n !== null && tile.n > 0 && 'is-missed',
+                tile.key === 'missed' &&
+                  tile.n === 0 &&
+                  opened_.defects > 0 &&
+                  !p.previousRegion &&
+                  'is-clear',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              data-tile={tile.key}
+              disabled={!tile.n}
+              aria-label={`${tile.label} ${value}. ${tile.sub}. ${delta}`}
+              onClick={() => show(tile.label, tile.photos)}
+            >
+              <span className="tp-label">{tile.label}</span>
+              <span className="tp-num">{value}</span>
+              <span className="tp-sub">{tile.sub}</span>
+              <span className={worse ? 'tp-delta is-worse' : 'tp-delta'}>{delta}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {opened_.missed > 0 ? (
+        <section className="tp-cost" role="alert" aria-label={M.missedCostTitle(opened_.missed)}>
+          <h3>{M.missedCostTitle(opened_.missed)}</h3>
+          <p>{M.missedCost(opened_.missed, opened_.defects)}</p>
+          <ul className="tp-cost-photos" aria-label={M.missedListTitle}>
+            {cells.defect.pass.map((row, i) => {
+              const ref = row.photoId ? charts.photos[row.photoId] : undefined;
+              return (
+                <li key={row.photoId ?? `row-${i}`}>
+                  <button
+                    type="button"
+                    disabled={!ref}
+                    onClick={() =>
+                      show(
+                        M.missedListTitle,
+                        cells.defect.pass.slice(i).concat(cells.defect.pass.slice(0, i)),
+                      )
+                    }
+                  >
+                    {ref && <img src={ref.thumbnailUrl} alt="" loading="lazy" />}
+                    <span>{ref?.name ?? row.name ?? '—'}</span>
+                    <span>{M.caption.score(p.task, row.score)}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : opened_.defects === 0 ? (
+        <p className="small muted tp-unmeasured">{M.noDefects}</p>
+      ) : (
+        !p.previousRegion && !shown.limited && <p className="tp-clear">{M.noMissed}</p>
+      )}
+
+      <div className="tp-chart">
+        {focus && (
+          <div className="tp-zoom">
+            <div className="tp-zoom-control">
+              <Segmented
+                label={R2.chart.zoomLabel}
+                value={zoom}
+                onChange={setZoom}
+                options={[
+                  { value: 'focus', label: R2.chart.zoomFocus(fromText) },
+                  { value: 'full', label: R2.chart.zoomFull },
+                ]}
+              />
+              {zoom === 'focus' && (
+                <p className="small muted" data-testid="tp-zoom-note">
+                  {R2.chart.zoomNote(fromText, below)}
+                </p>
+              )}
+            </div>
+            {zoom === 'focus' && (
+              <ScoreOverview
+                bins={overview.bins}
+                missed={overview.missed}
+                domain={focus}
+                threshold={t}
+                label={R2.chart.overviewLabel(fromText)}
+              />
+            )}
+          </div>
+        )}
+        <ScoreHistogram
+          lanes={laneViews}
+          threshold={t}
+          domain={domain}
+          saved={p.currentThreshold}
+          xLabel={M.xLabel[p.task]}
+          noneLabel={M.noneLabel[p.task]}
+          showNone={p.task === 'detection'}
+          held={p.automaticPassHeld}
+          summary={M.chartSummary(
+            laneViews.map((l) => l.label).join(', '),
+            opened_.total,
+            photoCount(shown.missed, shown.limited),
+            fmt(t),
+          )}
+          onThreshold={(v) => setT(p.sweep[sweepIndex(p.sweep, v)]?.threshold ?? v)}
+          onOpen={(photos, title) => show(title, photos)}
+        />
+        <ul className="tp-legend">
+          {(['good', 'caught', 'missed'] as const).map((k) => (
+            <li key={k}>
+              <HistogramSwatch kind={k} />
+              {M.legend[k]}
+            </li>
+          ))}
+          {outcomes.map((o) => (
+            <li key={o}>
+              <span className={`tp-zone is-${o}`} aria-hidden="true" />
+              {M.zones[o]}
+            </li>
+          ))}
+          <li>
+            <HistogramSwatch kind="saved" />
+            {M.legend.saved}
+          </li>
+        </ul>
+        <div className="tp-control">
+          <label htmlFor={`tp-range-${project.id}`}>{M.control.label}</label>
+          <input
+            id={`tp-range-${project.id}`}
+            type="range"
+            min={sliderMin}
+            max={sliderMax}
+            step={1}
+            value={index}
+            aria-valuetext={M.control.value(fmt(t))}
+            onChange={(e) => setT(p.sweep[e.target.valueAsNumber]?.threshold ?? t)}
+          />
+          <output className="tp-value" htmlFor={`tp-range-${project.id}`} data-testid="tp-value">
+            {R2.chart.thresholdValue(fmt(t), thresholdPercent(t, fmt(t)))}
+          </output>
+        </div>
+        <div className="tp-jumps">
+          <LinkButton onClick={() => setT(p.currentThreshold)}>
+            {savedLabel(fmt(p.currentThreshold))}
+          </LinkButton>
+          {p.zeroMissThreshold !== null ? (
+            <LinkButton onClick={() => setT(p.zeroMissThreshold as number)}>
+              {zeroLimited ? M.control.jumpLimited : M.control.jumpZero} {fmt(p.zeroMissThreshold)}
+            </LinkButton>
+          ) : (
+            <span className="muted">{M.control.zeroNone}</span>
+          )}
+          {p.selectedThreshold !== p.currentThreshold && (
+            <LinkButton onClick={() => setT(p.selectedThreshold)}>
+              {M.control.server(fmt(p.selectedThreshold))}
+            </LinkButton>
+          )}
+        </div>
+      </div>
+
+      <div className="tp-bottom">
+        <div className="table-scroll">
+          <table className="tp-matrix">
+            <caption>
+              {M.matrix.caption}
+              {shown.limited > 0 && <> {M.matrix.limited}</>}
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">{M.matrix.corner}</th>
+                {outcomes.map((o) => (
+                  <th scope="col" key={o}>
+                    {M.zones[o]}
+                  </th>
+                ))}
+                <th scope="col">{M.matrix.total}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(['good', 'defect'] as const).map((truth) => (
+                <tr key={truth}>
+                  <th scope="row">{M.matrix[truth]}</th>
+                  {outcomes.map((o) => {
+                    const photos = cells[truth][o];
+                    const tag =
+                      truth === 'defect' && o === 'pass'
+                        ? M.matrix.missedTag
+                        : truth === 'good' && o === 'fail'
+                          ? M.matrix.rejectedTag
+                          : null;
+                    const cls =
+                      truth === 'defect' && o === 'pass' && photos.length
+                        ? 'is-missed'
+                        : truth === 'good' && o === 'fail' && photos.length
+                          ? 'is-rejected'
+                          : undefined;
+                    return (
+                      <td key={o} className={cls} data-cell={`${truth}-${o}`}>
+                        {photos.length ? (
+                          <button
+                            type="button"
+                            aria-label={M.matrix.cellAria(
+                              M.matrix[truth],
+                              M.zones[o],
+                              photos.length,
+                            )}
+                            onClick={() => show(`${M.matrix[truth]} → ${M.zones[o]}`, photos)}
+                          >
+                            {photos.length}
+                            {tag && <small className="tp-tag">{tag}</small>}
+                          </button>
+                        ) : (
+                          <span>0</span>
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td>
+                    <span>{outcomes.reduce((n, o) => n + cells[truth][o].length, 0)}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="tp-save">
+          {p.previousRegion && <p className="small muted">{M.previousSave}</p>}
+          <p className="small">
+            {savedLabel(fmt(p.currentThreshold))}
+            {p.selectedThreshold !== p.currentThreshold &&
+              ` · ${M.control.server(fmt(p.selectedThreshold))}`}
+          </p>
+          {block === 'same' && (resetBlock === 'looser' || resetBlock === 'more_missed') && (
+            <p className="small muted" role="note">
+              {resetBlock === 'looser' ? M.resetLooser : M.blocked.more_missed}
+            </p>
+          )}
+          {block && block !== 'same' && (
+            <p className="small muted" role="note" data-testid="tp-block">
+              {M.blocked[block]}
+            </p>
+          )}
+          {canManage && project.passEvidence?.passCriterion?.exceptionEnabled && (
+            <p className="small" role="note">
+              {common.revokePassException}
+            </p>
+          )}
+          <div className="tp-save-acts">
+            {p.adjustable && (
+              <Button
+                ref={saveButton}
+                disabled={block !== null || busy}
+                aria-busy={save.isPending}
+                onClick={() => setConfirm('save')}
+              >
+                {save.isPending ? M.saving : M.save}
+              </Button>
+            )}
+            {resettable && (
+              <LinkButton disabled={busy} onClick={() => setConfirm('reset')}>
+                {M.reset}
+              </LinkButton>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={confirm !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setConfirm(null);
+            requestAnimationFrame(() => saveButton.current?.focus());
+          }
+        }}
+        title={M.confirmTitle}
+        body={
+          confirm === 'reset'
+            ? M.confirmReset(fmt(p.currentThreshold), fmt(p.selectedThreshold))
+            : M.confirmBody(
+                fmt(p.currentThreshold),
+                fmt(t),
+                [photoCount(saved.missed, saved.limited), photoCount(shown.missed, shown.limited)],
+                [
+                  photoCount(saved.rejected, saved.limited),
+                  photoCount(shown.rejected, shown.limited),
+                ],
+                [base.review, opened_.review],
+              )
+        }
+        keepLabel={common.cancel}
+        confirmLabel={M.confirm}
+        onConfirm={() => {
+          if (confirm === 'reset' && resettable) submit(null);
+          else if (confirm === 'save' && saveBlock(p, t, canManage) === null) submit(t);
+        }}
+      />
+      <PhotoSet opened={opened} onClose={() => setOpened(null)} />
+    </Card>
+  );
+}

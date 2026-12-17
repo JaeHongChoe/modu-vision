@@ -10,7 +10,7 @@ export const FAKE_ORIENTED: OrientedMetrics = {
   truthBoxes: 52,
   candidateFloor: 'inspection_policy',
   budgets: [
-    [1, 0.596, 0.346, 0.488, 41, 2.3, 5.9],
+    [1, 0.596, 0.346, 0.488, 31, 2.3, 5.9],
     [3, 0.788, 0.538, 0.502, 41, 2.3, 5.9],
     [5, 0.788, 0.615, 0.511, 41, 2.4, 6.1],
     [10, 0.788, 0.654, 0.517, 41, 2.4, 6.1],
@@ -20,7 +20,7 @@ export const FAKE_ORIENTED: OrientedMetrics = {
     falsePerPhoto: budget as number,
     pointingRecall: pointing as number,
     iou50Recall: iou50 as number,
-    matched: 41,
+    matched: Math.round((pointing as number) * 52),
     meanRotatedIoU: mean as number,
     angleCount: angleCount as number,
     angleMedian: median as number,
@@ -40,6 +40,7 @@ export function fakeOrientedResults(results: Results): Results {
   return {
     ...results,
     detection: {
+      split: 'val',
       oriented: FAKE_ORIENTED,
       mistakes: [
         {

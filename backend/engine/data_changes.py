@@ -8,6 +8,8 @@ confirmed dataset-version restore, which puts back labels, split and classes but
 """
 from __future__ import annotations
 
+from backend.contracts.josa import particle
+
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, Optional
 
@@ -16,7 +18,7 @@ EXAMPLES = 10
 
 
 def data_changed_message(job_id: str) -> str:
-    return (f"{DATA_CHANGED_PREFIX}: 모델 {job_id}을(를) 학습한 뒤 데이터 폴더의 이미지·라벨·분할이 달라졌습니다. "
+    return (f"{DATA_CHANGED_PREFIX}: 모델 {job_id}{particle(job_id, '을/를')} 학습한 뒤 데이터 폴더의 이미지·라벨·분할이 달라졌습니다. "
             "바뀐 내용은 아래 안내줄의 '왜 그런가요?'에서 볼 수 있습니다. 3단계에서 다시 학습하거나, 라벨·분할·클래스만 "
             "바뀌었다면 1단계 '데이터 버전'에서 학습 때 버전으로 되돌리세요.")
 

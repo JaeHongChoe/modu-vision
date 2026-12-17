@@ -38,6 +38,8 @@ def test_detection_edits(server):
     assert api.delete(path + "/labels/mark").status_code == 409
     clear = api.put(annotation, json=dict(revision=2, reviewed=True, boxes=[]))
     assert clear.json()["counts"]["reviewed"] == 1
+    row = next(p for p in api.get("/api/v2/home").json()["items"] if p["projectId"] == project)
+    assert (row["stage"], row["nextAction"]) == ("labels", "label_photos")
     api.delete(path + "/labels/mark").raise_for_status()
 
 
@@ -78,14 +80,14 @@ def test_cpu_journey(daemon, tmp_path):
     first.kill()
     first.wait(timeout=10)
     api, _ = daemon()
-    job = wait(api, pid, job_id, timeout=300)
+    job = wait(api, pid, job_id, timeout=300, while_moving=True)
     assert job["state"] == "done", job
     assert job["stage"] == "done" and job["engineStage"] and job["elapsedSeconds"] > 0
     model = base + "/models/" + job["modelId"]
     results = api.get(model + "/results").json()
     weights = results["pretrainedWeights"]
     assert weights["used"] == results["trainingOptions"]["pretrained"]
-    assert weights["reason"] in ((None,) if weights["used"] else ("file_missing", "hash_mismatch", "disabled"))
+    assert weights["reason"] in ((None,) if weights["used"] else ("file_missing", "hash_mismatch", "disabled", "server_disabled"))
     model_record = next(row for row in api.get(base + "/models").json()["items"] if row["id"] == job["modelId"])
     assert model_record["pretrainedWeights"] == weights
     assert results["split"] == "val" and "pit" in results["perClass"], results
@@ -183,6 +185,67 @@ def test_evaluation_matches_once_per_class(tmp_path):
     assert detection_verdict([b], 0.75) == "NG"
     assert detection_verdict([b], 0.8) == "REVIEW"
     assert detection_verdict([], 0.6) == "OK"
+
+
+def test_imported_unreviewed_boxes_do_not_unlock_training_or_count_as_evidence(server):
+    import json
+    from pathlib import Path
+
+    from backend.api.v2 import photo_pages
+    from backend.tests.test_api_v2 import png
+    from backend.tests.test_api_v2_label_exchange import upload
+
+    app, api = server
+    pid = create(api, "미확인과 학습 구분", "detection")
+    base = "/api/v2/projects/" + pid
+    files = [("files", (f"{i}.png", png(dot=i))) for i in range(10)]
+    job = api.post(base + "/imports", files=files).json()
+    assert wait(api, pid, job["id"])["state"] == "done"
+    for p in api.get(base + "/photos").json()["items"]:
+        api.put(base + "/photos/" + p["id"] + "/annotation",
+                json=dict(revision=0, reviewed=True, boxes=[])).raise_for_status()
+
+    options = dict(format="yolo", reviewed=False)
+    entries = [("images/a.png", png(dot=20)), ("classes.txt", b"pit"), ("labels/a.txt", b"0 0.5 0.5 0.5 0.5\n")]
+    report = upload(api, pid, entries, **options).json()["preview"]
+    api.post(base + "/label-imports/apply", json=dict(options, previewToken=report["previewToken"])).raise_for_status()
+
+    def check():
+        for path in ("/photos/counts", "/photos?limit=1"):
+            counts = api.get(base + path).json()["counts"]
+            assert not counts["ready"] and counts["code"] == "no_defect_boxes"
+            assert counts["reviewed"] == 10
+            assert counts["boxesPerClass"] == {"pit": 1}
+            assert counts["reviewedBoxesPerClass"] == {"pit": 0}
+            assert counts["warnings"] == [{"cls": "pit", "count": 0}]
+        for path, body in (("/training", {}), ("/training", {"candidateBudget": 2}),
+                           ("/training/preflight", {}), ("/training/estimate", {})):
+            failure = api.post(base + path, json=body)
+            assert failure.status_code == 422 and failure.json()["code"] == "no_defect_boxes"
+        assert api.get(base).json()["lastTraining"] is None
+
+    check()
+    # The old incremental counter used all boxes, including those on unchecked photos.
+    folder, = Path(app.state.project_dir).glob(f"*-{pid}")
+    project = {"project_dir": str(folder), "task": "detection", "id": pid}
+    with photo_pages.connection(project) as db:
+        _, stale = photo_pages.metadata(db)
+        stale.pop("reviewedBoxesPerClass")
+        stale.update(ready=True, code=None, reason=None, warnings=[{"cls": "pit", "count": 1}])
+        db.execute("UPDATE meta SET counts=?", (json.dumps(stale),))
+    check()
+    files = [("files", ("extra.png", png(dot=21)))]
+    api.post(base + "/imports", files=files).raise_for_status()
+    check()
+    rows = api.get(base + "/photos").json()["items"]
+    (unreviewed,) = [row for row in rows if row["boxes"]]
+    assert not unreviewed["reviewed"]
+    assert api.delete(base + "/labels/pit").status_code == 409
+    url = base + "/photos/" + unreviewed["id"] + "/annotation"
+    result = api.put(url, json=dict(revision=unreviewed["revision"], reviewed=True, boxes=unreviewed["boxes"]))
+    counts = result.json()["counts"]
+    assert counts["ready"] and counts["reviewedBoxesPerClass"] == {"pit": 1}
+    assert counts["reviewed"] == 11 and counts["boxesPerClass"] == {"pit": 1}
 
 
 def test_all_clear_readiness_and_unused_class(server):

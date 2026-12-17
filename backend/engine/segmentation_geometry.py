@@ -105,7 +105,7 @@ def components(mask, classes, confidence=None, *, fingerprint=False):
     return labels, rows
 
 
-def run_mask(session, meta, im):
+def run_mask(session, meta, im, *, background_cutoff=None):
     size = tuple(meta["input_size"])
     mask = np.zeros((im.height, im.width), np.uint8)
     confidence = np.zeros(mask.shape, np.float32)
@@ -122,6 +122,9 @@ def run_mask(session, meta, im):
             raise ValueError("Invalid segmentation probabilities")
         x, y, r, b = box
         shape = (r - x, b - y)
+        if background_cutoff is not None:
+            # Diagnostic decoder: compare the strongest foreground class with a fixed floor.
+            probabilities[0] = background_cutoff
         labels = Image.fromarray(
             probabilities.argmax(0).astype(np.uint8)
         ).resize(shape, Image.Resampling.NEAREST)

@@ -88,6 +88,15 @@ _RUNTIME_END = "# --- class semantics runtime: end ---"
 _EXPLICIT_ROLES = (ROLE_NORMAL, ROLE_DEFECT)
 
 
+def folder_role(key: str) -> str | None:
+    """Recognize a complete, case-folded label folder. Never infer a role from part of a directory name."""
+    if key in _NORMAL_TOKENS:
+        return ROLE_NORMAL
+    if key in _DEFECT_TOKENS:
+        return ROLE_DEFECT
+    return None
+
+
 def runtime_source() -> str:
     """The self-contained resolver block embedded in generated runtime clients."""
     source = inspect.getsource(inspect.getmodule(runtime_source))

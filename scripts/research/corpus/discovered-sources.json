@@ -1,0 +1,207 @@
+[
+  {
+    "id": "bdfd9",
+    "licence_url": "https://data.mendeley.com/datasets/z49cc7zvfc/3",
+    "licence_statement": "The publisher record metadata lists the dataset under CC BY 4.0.",
+    "files": [
+      {
+        "name": "BDFD9_v3.zip",
+        "url": "https://data.mendeley.com/public-files/datasets/z49cc7zvfc/files/ce1231c0-4ecc-4f60-a45e-41b1ec1e061e/file_downloaded",
+        "size": 770948880,
+        "sha256": "fe07759078d138b87d0f7fd5511476f4efc4f985095741daa60f83af9139a539"
+      }
+    ]
+  },
+  {
+    "id": "raw-fabrid",
+    "licence_url": "https://data.mendeley.com/datasets/db6g85xsyg/1",
+    "licence_statement": "The publisher record metadata lists the dataset under CC BY 4.0.",
+    "files": [
+      {
+        "name": "RAW_FABRID.zip",
+        "url": "https://data.mendeley.com/public-files/datasets/db6g85xsyg/files/93e17d48-b5e6-45f7-9064-be84cc5fb91c/file_downloaded",
+        "size": 4133046386,
+        "sha256": "f6b4f82cce2f0220bbab3968a74b5337ebf2bbfd5e33d0548d34e1ebf80f85b9"
+      }
+    ]
+  },
+  {
+    "id": "mendeley-fabric-defect",
+    "licence_url": "https://data.mendeley.com/datasets/y62b4pfyz2/1",
+    "licence_statement": "The publisher record metadata lists the dataset under CC BY 4.0.",
+    "files": [
+      {
+        "name": "Fabric Defect Dataset.v3i.coco.zip",
+        "url": "https://data.mendeley.com/public-files/datasets/y62b4pfyz2/files/29826206-9684-4924-acaa-96174c9e1bf3/file_downloaded",
+        "size": 322822941,
+        "sha256": "7571b4bf09c8350798c9f26822394c298d44c568d512184e90ac1e994c302523"
+      }
+    ]
+  },
+  {
+    "id": "defectdet-pcb",
+    "licence_url": "https://data.mendeley.com/datasets/t9d9zs3bmb/1",
+    "licence_statement": "The publisher record metadata lists the dataset under CC BY 4.0.",
+    "files": [
+      {
+        "name": "DefectDet.zip",
+        "url": "https://data.mendeley.com/public-files/datasets/t9d9zs3bmb/files/eb82201c-168b-4364-ac2f-7d289728dd44/file_downloaded",
+        "size": 1680025801,
+        "sha256": "250fc8f60e8ee40ae20bfcb00ff2b16366b395fe2fc9aac29e79a10793080b31"
+      }
+    ]
+  },
+  {
+    "id": "vina-embroidery",
+    "licence_url": "https://data.mendeley.com/datasets/sp99tbxchp/2",
+    "licence_statement": "The publisher record metadata lists the dataset under CC BY 4.0.",
+    "files": [
+      {
+        "name": "Vina-Embroidery.rar",
+        "url": "https://data.mendeley.com/public-files/datasets/sp99tbxchp/files/2c90b5d0-d20f-4da4-9266-baa686adebc1/file_downloaded",
+        "size": 5054330941,
+        "sha256": "a9fdc46586875c8f06fbe09ea42b8d576116a202349a86ab02eb765e8b5d4a53"
+      }
+    ]
+  },
+  {
+    "id": "fabrid",
+    "licence_url": "https://data.mendeley.com/datasets/vncdwps24r/3",
+    "licence_statement": "The publisher record metadata lists the dataset under CC BY 4.0.",
+    "files": [
+      {
+        "name": "Febric Defect Detection and Segm.yolov.zip",
+        "url": "https://data.mendeley.com/public-files/datasets/vncdwps24r/files/df819845-840c-4348-8484-b2a1c84ddbb2/file_downloaded",
+        "size": 195826514,
+        "sha256": "4944cec7f54ce3f9120ed243ea8c33f3ff3a3d4c39556fd06e7cfe3a5b3a05c3"
+      }
+    ]
+  },
+  {
+    "id": "chenille-yarn",
+    "licence_url": "https://data.mendeley.com/datasets/byj5gdt6yn/1",
+    "licence_statement": "The publisher record metadata lists the dataset under CC BY 4.0.",
+    "files": [
+      {
+        "name": "dataset_Chenille Yarn.zip",
+        "url": "https://data.mendeley.com/public-files/datasets/byj5gdt6yn/files/2b19d616-468f-401f-adcb-142fbb41d7e3/file_downloaded",
+        "size": 1222278859,
+        "sha256": "2ae0cd9befaeddccdf67fb70106563e9e135a511d15d6134e23eebf5c12ff57b"
+      }
+    ]
+  },
+  {
+    "id": "m2-screw",
+    "licence_url": "https://data.mendeley.com/datasets/2y6mcsyrpy/2",
+    "licence_statement": "The publisher record metadata lists the dataset under CC BY 4.0.",
+    "files": [
+      {
+        "name": "BODY.rar",
+        "url": "https://data.mendeley.com/public-files/datasets/2y6mcsyrpy/files/4d2af3ae-f45c-46f8-8d93-606339af8acb/file_downloaded",
+        "size": 2919730041,
+        "sha256": "e660e1865310715451687db9657af26fd00da1f2fa69f91b10f5de80e17c4022"
+      },
+      {
+        "name": "HEAD.rar",
+        "url": "https://data.mendeley.com/public-files/datasets/2y6mcsyrpy/files/42246823-6f4f-4817-b173-efce8ef8cdba/file_downloaded",
+        "size": 1091840100,
+        "sha256": "66c9cb4c5f4d19ebe59e634eb716ce85bac6c01a782866e8cb1e3d6469da3416"
+      }
+    ]
+  },
+  {
+    "id": "lusitano-v2",
+    "licence_url": "https://zenodo.org/records/22150068",
+    "licence_statement": "The publisher record metadata lists the dataset under CC BY 4.0.",
+    "files": [
+      {
+        "name": "LUSITANOv2_labels.tar.zst",
+        "size": 457000,
+        "md5": "8a55ba8b620315fe74c3db92a5e042f5",
+        "url": "https://zenodo.org/api/records/22150068/files/LUSITANOv2_labels.tar.zst/content"
+      },
+      {
+        "name": "LUSITANOv2_readme.tar.zst",
+        "size": 765,
+        "md5": "1558eac214e16bf59fde7aa31460d5b5",
+        "url": "https://zenodo.org/api/records/22150068/files/LUSITANOv2_readme.tar.zst/content"
+      },
+      {
+        "name": "LUSITANOv2_metadata.tar.zst",
+        "size": 151,
+        "md5": "8c3b1d17721d43365205b288cae8a143",
+        "url": "https://zenodo.org/api/records/22150068/files/LUSITANOv2_metadata.tar.zst/content"
+      },
+      {
+        "name": "SHA256SUMS.txt",
+        "size": 581,
+        "md5": "b4e351f2f1400563fe0eeea41d9dfff8",
+        "url": "https://zenodo.org/api/records/22150068/files/SHA256SUMS.txt/content",
+        "extract": false
+      },
+      {
+        "name": "LUSITANOv2_images_test.tar.zst",
+        "size": 3697978020,
+        "md5": "6d6e676719c112146bd4505aabec9f44",
+        "url": "https://zenodo.org/api/records/22150068/files/LUSITANOv2_images_test.tar.zst/content"
+      },
+      {
+        "name": "LUSITANOv2_images_val.tar.zst",
+        "size": 7534938696,
+        "md5": "b7d2f585dfd063f557f8b881b8d0ad65",
+        "url": "https://zenodo.org/api/records/22150068/files/LUSITANOv2_images_val.tar.zst/content"
+      },
+      {
+        "name": "LUSITANOv2_images_train.tar.zst",
+        "size": 26360967248,
+        "md5": "441ee2405c33ce0baceb96b06c9aa2c2",
+        "url": "https://zenodo.org/api/records/22150068/files/LUSITANOv2_images_train.tar.zst/content"
+      }
+    ]
+  },
+  {
+    "id": "fab-il",
+    "licence_url": "https://zenodo.org/records/19353920",
+    "licence_statement": "The publisher record metadata lists the dataset under CC BY 4.0.",
+    "files": [
+      {
+        "name": "Fab-IL.zip",
+        "url": "https://zenodo.org/api/records/19353920/files/Fab-IL.zip/content",
+        "size": 13489893554,
+        "md5": "0cae48cb426b82e8910fdfd707259b31"
+      }
+    ]
+  },
+  {
+    "id": "coindefect6k",
+    "licence_url": "https://zenodo.org/records/18773634",
+    "licence_statement": "The publisher record metadata lists the dataset under CC BY 4.0.",
+    "files": [
+      {
+        "name": "dataset_public_manufacturing_defects.zip",
+        "url": "https://zenodo.org/api/records/18773634/files/dataset_public_manufacturing_defects.zip/content",
+        "size": 591808561,
+        "md5": "f410e4bb200e8e8efe7c0256778f3930"
+      },
+      {
+        "name": "dataset_public_circulation_quality.zip",
+        "url": "https://zenodo.org/api/records/18773634/files/dataset_public_circulation_quality.zip/content",
+        "size": 1826677252,
+        "md5": "99e3435d4572c897dfc9b58442281f99"
+      }
+    ]
+  },
+  {
+    "id": "visuceram",
+    "licence_url": "https://github.com/Md-Ali-Azad/VisuCeram/blob/af8fb9f56ecc9698b651942b03a2d319d025915b/LICENSE",
+    "licence_statement": "The official VisuCeram repository distributes the dataset under Apache-2.0.",
+    "files": [
+      {
+        "name": "VisuCeram-500x500-labelled.zip",
+        "url": "https://media.githubusercontent.com/media/Md-Ali-Azad/VisuCeram/af8fb9f56ecc9698b651942b03a2d319d025915b/VisuCeram-500x500-labelled.zip",
+        "size": 237892002,
+        "sha256": "2c06417ec8ed39df046615c49d67644c9b09027ee26c52a4abbb546fbd47e800"
+      }
+    ]
+  }
+]

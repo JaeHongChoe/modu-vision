@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { describeApproval, describeStep } from './describe';
 import {
+  answerFor,
+  asksForLabel,
   emptyTimeline,
   foldEvents,
   labelName,
@@ -27,6 +29,130 @@ describe('toolOf', () => {
 });
 
 describe('foldEvents: 단계', () => {
+  it('승인한 설정을 저장한 뒤에는 해당 항목을 연다', () => {
+    for (const [tool, target, screen] of [
+      ['assign_role', { userId: 'u', role: 'viewer' }, 'settings#project-members'],
+      ['set_access', { mode: 'assigned' }, 'settings#project-access'],
+      ['patch_project', { name: '검사 준비', targetReviewShare: 0 }, 'settings#pass-targets'],
+      ['patch_project', { missRateTarget: null }, 'settings#pass-targets'],
+      ['patch_project', { normalLabel: '양품' }, 'data'],
+    ] as const) {
+      const pending = foldEvents(emptyTimeline(), [
+        {
+          type: 'approval',
+          tool,
+          requestId: 'a',
+          text: '작업을 승인하시겠습니까?',
+          target: { project_id: 'p', ...target },
+        },
+        { type: 'decision', text: '승인했습니다.', approved: true, requestId: 'a' },
+        call(tool),
+      ]);
+      const complete = foldEvents(pending, [
+        ok(tool, { normalLabel: A.good, missRateTarget: 0.05 }),
+      ]);
+      expect(steps(complete).at(-1)?.link).toBe(screen);
+      const rechecked = foldEvents(emptyTimeline(), [
+        {
+          type: 'approval',
+          tool,
+          requestId: 'a',
+          text: '승인하시겠습니까?',
+          target: { project_id: 'p', ...target },
+        },
+        { type: 'decision', text: '승인했습니다.', approved: true, requestId: 'a' },
+        call('get_project'),
+        ok('get_project', { id: 'p' }),
+        call(tool),
+        ok(tool, { id: 'p' }),
+      ]);
+      expect(steps(rechecked).at(-1)?.link).toBe(screen);
+      const refused = foldEvents(pending, [failed(tool, 412)]);
+      expect(steps(refused).at(-1)?.link).toBeNull();
+    }
+  });
+
+  it('이전 승인에서 변경한 목표를 뒤에 저장한 이름표에 연결하지 않는다', () => {
+    const tool = 'patch_project';
+    const t = foldEvents(emptyTimeline(), [
+      {
+        type: 'approval',
+        tool,
+        requestId: 'a',
+        text: '승인',
+        target: { project_id: 'p', missRateTarget: 0.05 },
+      },
+      { type: 'decision', text: '승인했습니다.', requestId: 'a', approved: true },
+      call(tool),
+      ok(tool, { id: 'p' }),
+      call('get_project'),
+      ok('get_project', { id: 'p' }),
+      call(tool),
+      ok(tool, { id: 'p', normalLabel: A.good }),
+    ]);
+    expect(steps(t).map((s) => s.link)).toEqual(['settings#pass-targets', null, 'data']);
+  });
+
+  it('저장 공간 부족으로 현재 진행을 읽지 못하면 마지막 진척도를 감추고 조회 복구 때 갱신한다', () => {
+    const progress = (result: Record<string, unknown>): ServerEvent => ({
+      type: 'progress',
+      progressId: 'work',
+      text: '상태 조회',
+      result: { id: 'work', ...result },
+    });
+    const running = foldEvents(emptyTimeline(), [
+      progress({ state: 'running', epoch: 2, epochs: 5 }),
+    ]);
+    const paused = foldEvents(running, [progress({ readProblem: 'disk_nearly_full' })]);
+    const problem = steps(paused)[0]!;
+    expect(problem.progress?.value).toBeNull();
+    expect(describeStep(problem, paused).lines.join(' ')).toContain(
+      '관리자에게 공간 확보를 요청하십시오.',
+    );
+    const finished = foldEvents(paused, [progress({ state: 'done', epoch: 5, epochs: 5 })]);
+    expect(steps(finished)).toHaveLength(1);
+    expect(steps(finished)[0]!.progress?.value).toBe(1);
+    expect(describeStep(steps(finished)[0]!, finished).lines.join(' ')).not.toContain('저장 공간');
+  });
+
+  it('선택한 사진의 이름표를 함께 바꾼 뒤 사진 목록으로 연결한다', () => {
+    const t = foldEvents(emptyTimeline(), [
+      call('bulk_move'),
+      ok('bulk_move', { items: [{ revision: 2 }] }),
+    ]);
+    const [step] = steps(t);
+    expect(step).toMatchObject({ tool: 'bulk_move', status: 'done', link: 'data' });
+    expect(describeStep(step!, t).title).toBe('선택한 사진 이름표 변경');
+  });
+
+  it.each(['import_photos', 'get_job'])(
+    '%s의 수신 건수와 서버에서 제외한 형식 수를 구별한다',
+    (tool) => {
+      const receipt = {
+        kind: 'import',
+        state: 'done',
+        added: 2,
+        skippedCount: 3,
+        unsupportedFormatCount: 1,
+      };
+      const t = foldEvents(
+        emptyTimeline(),
+        tool === 'get_job'
+          ? [{ type: 'progress', text: '상태 조회', progressId: 'job', result: receipt }]
+          : [call(tool), ok(tool, receipt)],
+      );
+      const described = describeStep(steps(t)[0]!, t);
+      expect(described.lines).toContain('가져온 사진 2장 · 가져오지 않은 파일 3개');
+      const index = described.lines.findIndex(
+        (line) =>
+          line.includes('1개') && line.includes('PNG, JPEG, BMP, TIFF, WebP 형식이 아닙니다'),
+      );
+      expect(index).toBeGreaterThanOrEqual(0);
+      expect(described.warningLines).toContain(index);
+      expect(described.lines.join(' ')).not.toContain('접수했습니다');
+    },
+  );
+
   it('계획 → 호출 → 결과가 한 단계로 닫힌다', () => {
     const t = foldEvents(emptyTimeline(), [
       plan,
@@ -73,6 +199,86 @@ describe('foldEvents: 단계', () => {
     expect(runningTrainingJob(t)).toBe('j1');
   });
 
+  it.each([
+    ['search_models', 'search', 'train', '후보 학습 상태'],
+    ['start_prelabel', 'prelabel', 'data', '사전 박스 작업 상태'],
+  ])('앞선 학습의 화면과 이름을 다른 작업에 붙이지 않는다 (%s)', (tool, kind, link, title) => {
+    const start = foldEvents(emptyTimeline(), [
+      call('start_training'),
+      ok('start_training', { id: 'first', state: 'done' }),
+      call(tool),
+      ok(tool, { id: 'next', state: 'queued' }),
+    ]);
+    for (const extra of [{}, { kind }]) {
+      const t = foldEvents(start, [
+        {
+          ...ok('get_job', { id: 'next', state: 'done', ...extra }),
+          type: 'progress',
+          progressId: 'next',
+        },
+      ]);
+      const step = steps(t).at(-1)!;
+      expect(step).toMatchObject({ job: kind, link });
+      expect(describeStep(step, t).title).toBe(title);
+      expect(runningTrainingJob(t)).toBeNull();
+    }
+  });
+
+  it.each([
+    [-1, 1],
+    [0, 0],
+    [3, 2],
+    [3.5, 4],
+    [2, 4.5],
+    [null, 5],
+  ])('잘못된 회차(%s, %s)에서는 진행률을 표시하지 않는다', (epoch, epochs) => {
+    const t = foldEvents(emptyTimeline(), [
+      {
+        ...ok('get_job', {
+          id: 'j',
+          kind: 'training',
+          state: 'running',
+          stage: 'constructor',
+          epoch,
+          epochs,
+        }),
+        type: 'progress',
+        progressId: 'j',
+      },
+    ]);
+    const step = steps(t)[0]!;
+    expect(step.progress?.value).toBeNull();
+    expect(describeStep(step, t).lines).toEqual(['진행 중']);
+  });
+
+  it('학습 중지는 이 요청으로 접수한 작업과 마지막 진행 기록의 번호가 일치해야 한다', () => {
+    const start = { id: 'j1', projectId: 'p', kind: 'training', state: 'queued' };
+    const tracking = { ...start, state: 'running' };
+    const target = (result: Record<string, unknown>, progressId = 'j1', receipt = start) => {
+      const timeline = foldEvents(emptyTimeline(), [
+        call('start_training'),
+        ok('start_training', receipt),
+        { ...ok('get_job', result), type: 'progress', progressId },
+      ]);
+      return runningTrainingJob(timeline, 'p');
+    };
+    expect(target(tracking)).toBe('j1');
+    expect(target({ ...tracking, id: 'j2' }, 'j2')).toBeNull();
+    expect(target(tracking, 'j2')).toBeNull();
+    expect(target({ ...tracking, id: 'j2' })).toBeNull();
+    expect(target({ ...tracking, projectId: 'other' })).toBeNull();
+    expect(target(tracking, 'j1', { ...start, projectId: 'other' })).toBeNull();
+    expect(target({ ...tracking, kind: 'search' })).toBeNull();
+    expect(target({ ...tracking, kind: 'prelabel' })).toBeNull();
+    expect(target({ ...tracking, kind: 'import' })).toBeNull();
+    expect(target({ ...tracking, state: 'stopping' })).toBeNull();
+    expect(target({ ...tracking, state: undefined })).toBeNull();
+    expect(target({ id: 'j1', readProblem: 'disk_nearly_full' })).toBeNull();
+    expect(target(tracking, 'j1', { ...start, state: 'done' })).toBeNull();
+    const other = 'q~j';
+    expect(target({ ...tracking, id: other }, other, { ...start, id: other })).toBeNull();
+  });
+
   it('끝난 학습은 결과 화면 링크가 달리고 중지 대상이 아니다', () => {
     const t = foldEvents(emptyTimeline(), [
       call('start_training'),
@@ -104,6 +310,22 @@ describe('foldEvents: 질문·승인·끝맺음', () => {
     text: '어떤 이름표가 정상입니까?',
     requestId: 'q1',
   };
+
+  it('일반 질문에는 이름표 선택지를 접고 이름표를 묻는 경우 바로 보인다', () => {
+    expect(asksForLabel('계속 진행하시겠습니까?')).toBe(false);
+    expect(asksForLabel(question.text)).toBe(true);
+    expect(asksForLabel('어떤 불량 종류입니까?')).toBe(true);
+    expect(asksForLabel(A.bad + '에 해당합니까?')).toBe(true);
+  });
+
+  it('일반 답변을 객체 속성과 혼동하지 않고 실제 이름표만 별칭으로 보낸다', () => {
+    for (const answer of ['constructor', 'toString', '__proto__', '계속']) {
+      expect(answerFor({}, answer)).toBe(answer);
+      expect(labelName(emptyTimeline(), answer)).toBe(answer);
+      expect(answerFor({ [answer]: A.bad }, ' ' + answer + ' ')).toBe(A.bad);
+    }
+    expect(answerFor({ '점/모서리': A.good, [A.good]: A.bad }, '점/모서리')).toBe(A.good);
+  });
 
   it('질문은 답변 사건이 오기 전까지 열려 있다', () => {
     const open = foldEvents(emptyTimeline(), [plan, question]);
@@ -194,10 +416,53 @@ describe('foldEvents: 질문·승인·끝맺음', () => {
       ).toBe(expected);
   });
 
+  it('토큰 수가 오지 않았거나 0의 출처가 없으면 사용량을 단정하지 않는다', () => {
+    const final = { type: 'final', text: '결과를 확인했습니다.' } as const;
+    const data = foldEvents(emptyTimeline(), [
+      final,
+      { ...final, usage: 0 },
+      { ...final, usage: 0, usageSource: 'reported' },
+      { ...final, usage: 41, usageSource: 'estimated' },
+      { ...final, usage: 41 },
+      { ...final, usage: -1, usageSource: 'reported' },
+      { ...final, usage: Number.NaN },
+      { ...final, usage: 55, usageSource: 'missing' },
+    ]);
+    const missing = { usage: null, usageSource: 'missing' };
+    expect(data.items).toMatchObject([
+      missing,
+      missing,
+      { usage: 0, usageSource: 'reported' },
+      { usage: 41, usageSource: 'estimated' },
+      { usage: 41, usageSource: 'legacy' },
+      missing,
+      missing,
+      missing,
+    ]);
+  });
   it('최종 답변과 사용 토큰을 보존한다', () => {
     const t = foldEvents(emptyTimeline(), [{ type: 'final', text: '끝났습니다.', usage: 321 }]);
     expect(t.items[0]).toMatchObject({ kind: 'final', usage: 321 });
+    expect(t.items[0]).not.toHaveProperty('toolless');
     expect(t.usage).toBe(321);
+  });
+
+  it('도구 없이 만든 답과 사내 설치 모델의 실패 코드를 보존한다', () => {
+    const t = foldEvents(emptyTimeline(), [
+      { type: 'final', text: '설명만 드립니다.', usage: 40, toolless: true },
+      {
+        type: 'error',
+        text: '사내 모델 서버에 연결하지 못했습니다.',
+        status: null,
+        reason: 'assistant_local_unreachable',
+      },
+    ]);
+    expect(t.items[0]).toMatchObject({ kind: 'final', toolless: true });
+    expect(t.items[1]).toMatchObject({
+      kind: 'error',
+      reason: 'provider',
+      code: 'assistant_local_unreachable',
+    });
   });
 });
 
@@ -229,6 +494,51 @@ describe('평이한 문장', () => {
   const stepOf = (events: ServerEvent[], index = 0) =>
     steps(foldEvents(emptyTimeline(), events))[index] as StepItem;
   const labels = foldEvents(emptyTimeline(), [], { 양품: A.good, 불량: A.bad });
+
+  it('정상 이름표 설정과 실제로 등록된 이름표를 구분한다', () => {
+    const project = { photoCount: 0, modelCount: 0, normalLabel: A.good };
+    for (const registered of [[], [A.bad]]) {
+      const step = stepOf([
+        call('get_project'),
+        ok('get_project', { ...project, labels: registered }),
+      ]);
+      expect(describeStep(step, labels)).toMatchObject({
+        lines: [
+          `사진 0장 · 모델 0개 · 이름표 ${registered.length}개`,
+          '정상 이름표 설정: 양품 · 등록된 이름표 목록에 없습니다.',
+        ],
+        warningLines: [1],
+      });
+    }
+    const current = stepOf([
+      call('get_project'),
+      ok('get_project', { ...project, labels: [A.good] }),
+    ]);
+    expect(describeStep(current, labels)).toMatchObject({
+      lines: ['사진 0장 · 모델 0개 · 이름표 1개', '정상 이름표: 양품'],
+      warningLines: [],
+    });
+  });
+
+  it('이전 요청에서 확인하지 못한 수를 0으로, 모르는 이름표를 미등록으로 표시하지 않는다', () => {
+    for (const partial of [
+      {},
+      { modelCount: -1, labels: [null] },
+      { modelCount: 0.5, labels: {} },
+    ]) {
+      const step = stepOf([
+        call('get_project'),
+        ok('get_project', { ...partial, photoCount: 5, normalLabel: A.good }),
+      ]);
+      expect(describeStep(step, labels)).toMatchObject({
+        lines: [
+          '사진 5장 · 모델 수 미확인 · 이름표 수 미확인',
+          '정상 이름표 설정: 양품 · 등록 여부를 확인할 수 없습니다.',
+        ],
+        warningLines: [0, 1],
+      });
+    }
+  });
 
   it('사진과 이름표 현황을 숫자로 말한다', () => {
     const s = stepOf([
@@ -269,7 +579,21 @@ describe('평이한 문장', () => {
       call('predict'),
       ok('predict', { verdict: 'NG', prediction: A.bad, confidence: 0.934 }),
     ]);
-    expect(describeStep(judged, labels).lines).toEqual(["판정 불합격 · '불량' · 확신도 93%"]);
+    expect(describeStep(judged, labels).lines).toEqual(["판정 불합격 · '불량' · 확신도 93.4%"]);
+  });
+
+  it.each([
+    [0.93, '93%'],
+    [0.9986, '99.86%'],
+    [1, '100%'],
+  ] as const)('확신도 %f를 저장된 정밀도로 알린다', (confidence, display) => {
+    const judged = stepOf([
+      call('predict'),
+      ok('predict', { verdict: 'NG', prediction: A.bad, confidence }),
+    ]);
+    expect(describeStep(judged, labels).lines).toEqual([
+      `판정 불합격 · '불량' · 확신도 ${display}`,
+    ]);
   });
 
   it('학습 진행은 회차와 단계를, 실패는 이유를 사람의 말로 쓴다', () => {
@@ -280,7 +604,7 @@ describe('평이한 문장', () => {
       ok('get_job', { id: 'j', state: 'running', stage: 'training', epoch: 2, epochs: 5 }),
     ]);
     expect(describeStep(steps(polls)[1] as StepItem, polls)).toEqual({
-      title: '모델 학습 진행',
+      title: '모델 학습 상태',
       lines: ['진행 중 · 학습 중 · 2 / 5회차'],
     });
     const bad = stepOf([call('start_training'), failed('start_training', 412)]);

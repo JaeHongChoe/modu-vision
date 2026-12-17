@@ -1,0 +1,644 @@
+/* ===== 라벨 편집기 틀: 접히는 옆 칸, 사진 위 한 줄, 크기가 바뀌지 않는 사진 칸 =====
+   index.css의 마지막에 불러와 workscreen.css·editor.css·data.css의 편집기 규칙을 덮는다.
+   목표: 1366×768에서 도우미 창을 열어도 사진 칸이 창 높이의 약 60%, 창 폭의 55% 이상(useEditorPanels).
+   - 머리글 아래 제목은 한 줄만 둔다(검사 유형과 설명 문장은 편집기에서 숨긴다. 도움말과 편집 칸에 같은 안내가 있다).
+   - 사진 위 첫 줄: [사진 더 넣기] [보조 도구] [되돌리기 다시 실행] (마스크 도구) … [이전 n / N 다음]
+   - 안내 줄(표시 숨김, 먼저 보는 이유, 도구 안내)과 밝기·대비 칸은 사진 위에 겹쳐 사진 칸 크기가 바뀌지 않는다. */
+
+/* ----- 제목: 편집기에서는 한 줄 ----- */
+.data-screen:has(.det) > div:first-child > .eyebrow,
+.data-screen:has(.det) > div:first-child > .lead {
+  display: none;
+}
+main:has(> .data-screen .det) {
+  padding-top: var(--s-3);
+}
+/* 제목 줄, 편집기, `다음` 막대 사이는 좁게 둔다: 1366×768의 마스크 편집기에서도 사진이 창 높이의 60%를 넘게 */
+.data-screen:has(.det) {
+  gap: var(--s-2);
+}
+.maskedit .zs-toolbar {
+  padding-block: 2px;
+  min-height: 36px;
+}
+.editor-input-issue {
+  background: var(--surface-2);
+  border-radius: var(--r);
+  min-height: 12rem;
+  display: grid;
+  place-items: center;
+  padding: var(--s-4);
+  overflow: auto;
+}
+.editor-input-issue > div {
+  max-width: 28rem;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.editor-input-issue p {
+  margin-top: var(--s-2);
+}
+/* 제목 줄 하나에 [제목] [파일 이름] [남은 올리기 한도] [사진 찾기] [도구]를 둔다. */
+.data-screen:has(.det),
+.reading-data:has(.reading-editor) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: var(--s-4);
+}
+.data-screen:has(.det) > *,
+.reading-data:has(.reading-editor) > * {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.data-screen:has(.det) > div:first-child,
+.data-screen:has(.det) > div:first-child > .title-row,
+.reading-data:has(.reading-editor) > div:first-child {
+  display: contents;
+}
+.data-screen:has(.det) > div:first-child > .title-row > *,
+.reading-data:has(.reading-editor) > div:first-child > h1 {
+  grid-row: 1;
+  grid-column: auto;
+}
+.data-screen:has(.det) > div:first-child > .title-row > h1,
+.reading-data:has(.reading-editor) > div:first-child > h1 {
+  grid-column: 1;
+  margin: 0;
+}
+.editor-file-slot:empty {
+  display: none;
+}
+.editor-file-slot {
+  min-width: 0;
+}
+.editor-file {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-md);
+  color: var(--text-2);
+}
+.data-screen:has(.det):has(> .allowance-line) {
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+}
+.data-screen:has(.det) > .allowance-line {
+  grid-row: 1;
+  grid-column: 3;
+  margin: 0;
+}
+.reading-data:has(.reading-editor) > .allowance-line {
+  grid-row: 1;
+  grid-column: 2;
+  margin: 0;
+}
+/* 편집기의 `다음` 막대는 낮게 (FOOTBAR_RESERVE와 맞춘다) */
+.data-screen .det + .footbar {
+  padding-top: var(--s-1);
+}
+
+/* 머리글: 도우미 단추가 있는 좁은 화면에서는 `단축키` 글자를 숨긴다 (도우미·도움말 단추와 겹치지 않게) */
+@media (max-width: 1700px) {
+  :root:has(.assistant-toggle) .shortcut-btn-text {
+    display: none;
+  }
+}
+
+/* ----- 되돌리기·다시 실행 ----- */
+.undo-redo {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.undo-redo .btn.icon-btn {
+  gap: var(--s-1);
+  min-width: 32px;
+  justify-content: center;
+}
+.undo-redo .undo-text {
+  display: none;
+}
+.btn.icon-btn svg {
+  flex: none;
+}
+
+/* ----- 접힌 칸(rail) ----- */
+.det-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-1) 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  min-width: 0;
+}
+.det-rail .icon-btn {
+  width: 32px;
+  min-width: 32px;
+  padding: 0;
+  justify-content: center;
+}
+.rail-pos {
+  writing-mode: vertical-rl;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.rail-classes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  border-top: 1px solid var(--line);
+  padding-top: var(--s-2);
+}
+.rail-class {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-family: var(--mono);
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 0;
+}
+.rail-class i {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+.rail-class[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.rail-class:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.panel-collapse.icon-btn {
+  width: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  justify-content: center;
+}
+.det-strip > .panel-collapse,
+.detside > .panel-collapse {
+  align-self: flex-end;
+  flex: none;
+}
+
+/* ----- 크기가 바뀌지 않는 사진 칸 (ZoomStage stable) ----- */
+.zs-stable {
+  position: relative;
+}
+.zs-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.zs-float {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 6;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
+}
+.zs-float > .zs-adjust {
+  border-bottom: 1px solid var(--line-strong);
+}
+.zs-notice {
+  position: absolute;
+  left: var(--s-2);
+  bottom: var(--s-2);
+  max-width: calc(100% - 2 * var(--s-2) - 140px);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-1);
+  pointer-events: none;
+}
+.zs-notice > * {
+  margin: 0;
+  padding: 2px var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+.zs-notice > :empty {
+  display: none;
+}
+.zs-notice:has(.editor-photo-error) {
+  inset: 0;
+  max-width: none;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+}
+.zs-notice > .editor-photo-error {
+  padding: var(--s-4);
+  text-align: center;
+  font-size: var(--fs-sm);
+  pointer-events: auto;
+}
+.editor-photo-error p {
+  margin-bottom: var(--s-3);
+}
+
+/* ----- 마스크 도구: 한 줄 (도구 이름은 설명과 화면 읽기 프로그램에 남는다) ----- */
+.mask-tools .seg .tool-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.mask-tools .seg label {
+  padding: var(--s-1) var(--s-2);
+  min-height: 32px;
+  justify-content: center;
+}
+.mask-tools {
+  gap: var(--s-2) var(--s-3);
+}
+.mask-tools .range-field input[type='range'] {
+  width: 96px;
+}
+
+/* ----- 보조 도구 창 ----- */
+.assist-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.assist-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+}
+.assist-actions .keyhelp-line {
+  margin-left: auto;
+}
+
+/* ----- 넓은 화면: 세 칸, 사진 칸이 남은 높이를 채운다 ----- */
+@media (min-width: 1061px) {
+  .data-screen .det {
+    --strip-w: 148px;
+    --side-w: 320px;
+    grid-template-columns: var(--strip-w) minmax(0, 1fr) var(--side-w);
+    gap: var(--s-4);
+  }
+  .data-screen .det[data-strip='closed'] {
+    --strip-w: 44px;
+  }
+  .data-screen .det[data-side='closed'] {
+    --side-w: 44px;
+  }
+  .data-screen .det .detside {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-2);
+  }
+  .data-screen .det .detside > * {
+    flex-shrink: 0;
+  }
+
+  /* 사진 칸: 첫 줄(단추)과 사진. 마스크는 넓으면 도구도 첫 줄, 좁으면 둘째 줄 */
+  .data-screen .det-main {
+    display: grid;
+    grid-template-columns: auto auto auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas:
+      'add undo assist . nav'
+      'stage stage stage stage stage';
+    gap: var(--s-2) var(--s-3);
+  }
+  .data-screen .det-main > * {
+    grid-column: auto;
+    grid-row: auto;
+    min-height: 0;
+    min-width: 0;
+  }
+  .data-screen .det-main > .det-add {
+    grid-area: add;
+  }
+  .data-screen .det-main > .assist-toggle-row {
+    grid-area: assist;
+    align-self: center;
+  }
+  .data-screen .det-main > .undo-redo {
+    grid-area: undo;
+    align-self: center;
+  }
+  .data-screen .det-main > .navrow:not(.det-add) {
+    grid-area: nav;
+    justify-self: end;
+    /* 제 칸보다 넓어지지 않는다: 자리가 모자라면 저장 상태 문장이 말줄임으로 줄고, 왼쪽 단추를 덮지 않는다 */
+    max-width: 100%;
+    margin-top: 0;
+    align-items: center;
+    flex-wrap: nowrap;
+  }
+  .data-screen .det-main > .zs,
+  .data-screen .det-main > .editor-input-issue,
+  .data-screen .det-main > .maskedit > .zs,
+  .data-screen .det-main > .assist-pane {
+    grid-area: stage;
+  }
+  .data-screen .det-main > .maskedit {
+    display: contents;
+  }
+  .data-screen .det-main > .maskedit > .mask-tools {
+    grid-area: tools;
+    min-width: 0;
+  }
+  .data-screen .det-main:has(> .maskedit) {
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas:
+      'add undo assist . nav'
+      'tools tools tools tools tools'
+      'stage stage stage stage stage';
+  }
+  /* 사진 칸 폭에 따라 첫 줄을 고친다. 컨테이너는 .det(workscreen.css)이고, 사진 칸 폭은 .det 폭에서 양옆 칸을 뺀 값이다
+     (펼친 칸 168·340 기준, 접힌 칸 44, 간격 16×2):
+     - 사진 칸 1,240px 이상: 마스크 도구도 첫 줄
+     - 사진 칸 1,000px 이상: 되돌리기 단추에 글자
+     - 사진 칸 600px 이하: 이동 줄을 둘째 줄로 */
+  @container det (min-width: 1780px) {
+    .det .det-main:has(> .maskedit) {
+      grid-template-rows: auto minmax(0, 1fr);
+      grid-template-areas:
+        'add undo assist tools nav'
+        'stage stage stage stage stage';
+    }
+    .det .det-main > .maskedit > .mask-tools {
+      flex-wrap: nowrap;
+      justify-content: center;
+    }
+  }
+  @container det (min-width: 1484px) {
+    .det[data-side='closed'] .det-main:has(> .maskedit) {
+      grid-template-rows: auto minmax(0, 1fr);
+      grid-template-areas:
+        'add undo assist tools nav'
+        'stage stage stage stage stage';
+    }
+    .det[data-side='closed'] .det-main > .maskedit > .mask-tools {
+      flex-wrap: nowrap;
+      justify-content: center;
+    }
+  }
+  @container det (min-width: 1360px) {
+    .det[data-side='closed'][data-strip='closed'] .det-main:has(> .maskedit) {
+      grid-template-rows: auto minmax(0, 1fr);
+      grid-template-areas:
+        'add undo assist tools nav'
+        'stage stage stage stage stage';
+    }
+    .det[data-side='closed'][data-strip='closed'] .det-main > .maskedit > .mask-tools {
+      flex-wrap: nowrap;
+      justify-content: center;
+    }
+  }
+  @container det (min-width: 1540px) {
+    .det .det-main:not(:has(> .maskedit)) .undo-redo .undo-text {
+      display: inline;
+    }
+  }
+  @container det (min-width: 1264px) {
+    .det[data-side='closed'] .det-main:not(:has(> .maskedit)) .undo-redo .undo-text {
+      display: inline;
+    }
+  }
+  @container det (max-width: 1100px) {
+    .det[data-side='open'][data-strip='open'] .det-main {
+      grid-template-rows: auto auto minmax(0, 1fr);
+      grid-template-areas:
+        'add undo assist . .'
+        'nav nav nav nav nav'
+        'stage stage stage stage stage';
+    }
+    .det[data-side='open'][data-strip='open'] .det-main > .navrow:not(.det-add) {
+      justify-self: start;
+    }
+    .det[data-side='open'][data-strip='open'] .det-main:has(> .maskedit) {
+      grid-template-rows: auto auto auto minmax(0, 1fr);
+      grid-template-areas:
+        'add undo assist . .'
+        'nav nav nav nav nav'
+        'tools tools tools tools tools'
+        'stage stage stage stage stage';
+    }
+  }
+
+  /* 사진 칸이 남은 높이를 채운다 */
+  .data-screen .det-main .zs-stable {
+    min-height: 0;
+    height: 100%;
+  }
+  .data-screen .det-main .zs-stable > .zs-frame {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+  .data-screen .det-main .zs-stable > .zs-frame > .zs-viewport {
+    aspect-ratio: auto;
+    max-height: none;
+    flex: 1 1 0;
+    min-height: 0;
+  }
+  .data-screen .det-main > .assist-pane {
+    min-height: 0;
+  }
+  .data-screen .det-main > .assist-pane > .zs {
+    flex: 1 1 0;
+    height: auto;
+  }
+  .data-screen .det-main > .assist-pane > .assist-actions,
+  .data-screen .det-main > .assist-pane > .assist-status {
+    flex: none;
+  }
+}
+@media (min-width: 1600px) {
+  .data-screen .det {
+    --strip-w: 168px;
+    --side-w: 340px;
+  }
+}
+
+/* ----- 저장하지 않은 획 복구 ----- */
+.mask-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-4);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--review);
+  border-radius: var(--r);
+  background: var(--review-bg);
+  color: var(--text);
+}
+.mask-recovery p {
+  margin: var(--s-1) 0 0;
+}
+
+/* ----- 문자 읽기: 참조 사진 위 영역 편집기 -----
+   왼쪽은 사진 위 한 줄(되돌리기, 제안 받기, 저장 상태)과 참조 사진(남은 높이에 맞춤), 오른쪽은 사진·영역·규칙. */
+.reading-data:has(.reading-editor) > div:first-child > .eyebrow,
+.reading-data:has(.reading-editor) > div:first-child > .lead {
+  display: none;
+}
+main:has(> .reading-data .reading-editor) {
+  padding-top: var(--s-3);
+}
+.reading-data:has(.reading-editor) {
+  gap: var(--s-3);
+}
+.reading-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-4);
+}
+.reading-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+  min-height: 0;
+}
+.reading-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+}
+.reading-bar .save-line {
+  margin: 0 0 0 auto;
+}
+.reading-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  min-width: 0;
+}
+.reading-side > * {
+  flex-shrink: 0;
+}
+.reading-side .photo-strip {
+  grid-auto-flow: column;
+  grid-template-columns: none;
+  grid-auto-columns: 112px;
+  overflow-x: auto;
+  padding-bottom: var(--s-1);
+}
+@media (min-width: 1061px) {
+  main:has(> .reading-data .reading-editor),
+  :root:has(main > .reading-data .reading-editor) .top-in {
+    max-width: 2400px;
+  }
+  .reading-editor {
+    grid-template-columns: minmax(0, 1fr) 360px;
+    height: var(--fit-h, auto);
+    align-items: stretch;
+  }
+  .reading-side {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 2px;
+  }
+  .region-fit {
+    flex: 1 1 0;
+    min-height: 0;
+    container-type: size;
+    display: grid;
+    place-items: center;
+  }
+  .region-fit > .region-stage {
+    max-width: none;
+    width: min(100cqw, calc(100cqh * var(--region-ratio, 1.333)));
+  }
+}
+@media (min-width: 1600px) {
+  .reading-editor {
+    grid-template-columns: minmax(0, 1fr) 400px;
+  }
+}
+/* 문자 읽기 오른쪽 칸 접기 (useEditorPanels: readingWidths) */
+.reading-side-head {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: calc(-1 * var(--s-2));
+}
+@media (min-width: 1061px) {
+  .reading-editor[data-side='closed'] {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+}
+/* 접힌 편집 칸 맨 아래의 키 목록 단추 */
+.det-rail .rail-keys {
+  margin-top: auto;
+}
+/* 접힌 띠: 내용이 띠 폭을 넘지 않게 한다 */
+.det-rail-strip,
+.det-rail-side {
+  overflow: hidden;
+}
+/* 보조 도구 칸의 안내(사진 위에 겹치는 첫 줄) */
+.zs-notice .assist-lead {
+  max-width: 72ch;
+}
+
+/* 편집 칸을 접으면 저장 상태가 사진 위 이동 줄 앞에 온다. 한 줄로 줄이고 넘치면 말줄임(전체 문장은 읽기 프로그램이 읽는다). */
+.det-main > .navrow > .save-line {
+  min-height: 0;
+  max-width: 22em;
+  min-width: 0;
+  flex: 0 1 auto;
+  margin-right: var(--s-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  align-self: center;
+}
+.det-main > .navrow > .save-line.error {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow: visible;
+}
+.det-main > .navrow > .save-line.error > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 사진 위치(n / N)는 자릿수가 바뀌어도 폭이 같다 */
+.nav-pos {
+  font-variant-numeric: tabular-nums;
+}
+/* 문자 읽기: 서버의 영역 초안을 불러오는 동안은 사진 위에서 고칠 수 없다 (useDraft) */
+.reading-editor[aria-busy='true'] .reading-main {
+  pointer-events: none;
+}

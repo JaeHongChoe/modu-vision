@@ -8,6 +8,36 @@ export type SynthesisSettings = Synthesis;
 export type SynthesisMode = NonNullable<Synthesis['mode']>;
 export type DefectKind = NonNullable<Synthesis['kinds']>[number];
 
+/** 마스크에 색을 입히면서 실제 달라진 픽셀의 수와 양 끝을 한 번만 읽는다. */
+export function tintChanges(data: Uint8ClampedArray, width: number) {
+  let count = 0;
+  let left = width;
+  let top = Infinity;
+  let right = -1;
+  let bottom = -1;
+  for (let i = 0; i < data.length; i += 4) {
+    if ((data[i] ?? 0) <= 127) {
+      data[i + 3] = 0;
+      continue;
+    }
+    const x = (i / 4) % width;
+    const y = Math.floor(i / 4 / width);
+    left = Math.min(x, left);
+    right = Math.max(x, right);
+    top = Math.min(y, top);
+    bottom = y;
+    count++;
+    data[i] = 229;
+    data[i + 1] = 72;
+    data[i + 2] = 77;
+    data[i + 3] = 190;
+  }
+  return {
+    count,
+    bounds: count ? { x: left, y: top, width: right - left + 1, height: bottom - top + 1 } : null,
+  };
+}
+
 /** 서버가 알려 주는 순서와 같다 */
 export const DEFECT_KINDS: readonly DefectKind[] = [
   'scratch',

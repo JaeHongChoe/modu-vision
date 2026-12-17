@@ -37,6 +37,28 @@ def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def _number(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number and abs(number) != float("inf") else None
+
+
+def epoch_row(epoch: int, train_loss: Any, val_loss: Any, lr: Any, metrics: dict | None) -> dict[str, Any]:
+    """One epoch of the training curve as the status and the job receipt keep it.
+
+    Validation scores are kept per epoch (not only the latest), limited to finite numbers under short names, so a
+    finished training keeps the whole curve. Absent values stay None; nothing is filled in."""
+    kept = {}
+    for key, value in (metrics or {}).items():
+        number = _number(value)
+        if number is not None and isinstance(key, str) and len(key) <= 48 and len(kept) < 16:
+            kept[key] = number
+    return {"epoch": int(epoch), "train_loss": _number(train_loss), "val_loss": _number(val_loss),
+            "lr": _number(lr), **({"metrics": kept} if kept else {})}
+
+
 class _StatusWriter:
     def __init__(self, run_dir: Path, job_id: str, operation: str = "train",
                  spec_sha256: str | None = None):
@@ -122,7 +144,7 @@ class _TrainingStatusCallback:
     def on_epoch_end(self, epoch: int, total_epochs: int, train_loss: float, val_loss: float,
                      lr: float, metrics: dict[str, float]) -> None:
         history = [row for row in self.writer._payload["loss_history"] if row["epoch"] != epoch + 1]
-        history.append({"epoch": epoch + 1, "train_loss": train_loss, "val_loss": val_loss, "lr": lr})
+        history.append(epoch_row(epoch + 1, train_loss, val_loss, lr, metrics))
         self.writer.update(current_epoch=epoch + 1, total_epochs=total_epochs,
                            train_loss=train_loss, val_loss=val_loss,
                            metrics=metrics, loss_history=history[-500:])

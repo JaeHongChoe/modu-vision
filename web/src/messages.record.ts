@@ -1,3 +1,6 @@
+import type { InputChange } from './api/types';
+import { num } from './domain/num';
+import type { ReindexCounts } from './domain/reindex';
 /**
  * 학습 자료 기록(모델마다 학습할 때 고정한 사진·이름표·분할), 현재 이름표로 다시 평가, 모델 비교의 상태,
  * 학습 접수 뒤 자료 준비, 원본 확인 실패, 기존 사진 원본 옮기기의 문구.
@@ -9,7 +12,38 @@ const EXCLUSION: Record<string, string> = {
   removed: '지움',
   replaced: '파일이 바뀜',
   unlabelled: '이름표 없음',
+  processing_failed: '채점 실패',
 };
+
+const counted = (value?: number | null) => (value == null ? '미측정' : `${num(value)}장`);
+
+type Changes = Pick<InputChange, 'added' | 'removed' | 'edited' | 'splitOnlyCount' | 'count'>;
+
+function breakdown({ added, removed, edited, splitOnlyCount }: Changes) {
+  const other = edited - (splitOnlyCount ?? 0);
+  return [
+    added > 0 && `추가 ${num(added)}장`,
+    removed > 0 && `삭제 ${num(removed)}장`,
+    other > 0 &&
+      (splitOnlyCount === null
+        ? `학습 자료 변경 ${num(other)}장`
+        : `이름표나 파일 변경 ${num(other)}장`),
+    splitOnlyCount && `학습·평가 배정만 변경 ${num(splitOnlyCount)}장`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function photoChanges(change: Changes) {
+  const { count, added, removed, edited, splitOnlyCount } = change;
+  const n = num(count);
+  if (added === count) return `사진 ${n}장이 추가되었습니다.`;
+  if (removed === count) return `사진 ${n}장이 삭제되었습니다.`;
+  if (splitOnlyCount === count) return `사진 ${n}장의 학습·평가 배정만 바뀌었습니다.`;
+  if (edited === count && splitOnlyCount === null) return `사진 ${n}장의 학습 자료가 바뀌었습니다.`;
+  if (edited === count && !splitOnlyCount) return `사진 ${n}장의 이름표나 파일이 바뀌었습니다.`;
+  return `사진 ${n}장이 바뀌었습니다(${breakdown(change)}).`;
+}
 
 export const record = {
   /* 결과·모델 목록의 기록 한 줄 */
@@ -18,9 +52,17 @@ export const record = {
   legacyTag: '자료 기록 없음',
   legacyTagNote:
     '이 모델은 학습할 때의 사진·이름표 기록이 없어 비교하거나 다시 평가할 수 없습니다.',
-  changed: (n: number) =>
-    `그 뒤 사진 ${n.toLocaleString('ko-KR')}장의 이름표나 파일이 바뀌었습니다. 다음 학습부터 반영됩니다.`,
+  changed: (change: Changes) => `그 뒤 ${photoChanges(change)} 다음 학습부터 반영됩니다.`,
   unchanged: '그 뒤 바뀐 사진은 없습니다.',
+  historyLink: '변경·평가 기록',
+  originalLabels: '학습 당시 이름표',
+  originalAreaAndLabels: '학습 당시 검사 영역과 이름표',
+  changesFailed: '학습 후 바뀐 사진이 있는지 확인하지 못했습니다.',
+  changedSince: (change: Changes) => `학습 후 ${photoChanges(change)}`,
+  checkRecord: '평가 기록 확인',
+  lastReview: '마지막으로 다시 평가한 결과',
+  reviewDetails: '다시 평가한 기록 보기',
+  testUse: (used: number, total: number) => `시험 사진 ${num(total)}장 중 ${num(used)}장 사용`,
 
   /* 현재 이름표로 다시 평가 */
   reevaluate: '현재 이름표로 다시 평가',
@@ -32,9 +74,23 @@ export const record = {
   reevaluated: '다시 평가했습니다.',
   evaluationFailed: '평가하지 못했습니다.',
   noTestPhotos: '이 모델은 학습 때 나눠 둔 시험 사진이 없어 다시 평가할 수 없습니다.',
-  history: (n: number) => `다시 평가한 기록 ${n}건`,
+  history: (n: number) => `다시 평가한 기록 ${num(n)}건`,
   historyLoading: '기록을 불러오는 중…',
   historyFailed: '다시 평가한 기록을 불러오지 못했습니다.',
+  retryHistory: '저장한 기록 다시 불러오기',
+  kindName: (name: string) => `‘${name}’`,
+  wrongPhotos: '오분류 사진 보기',
+  wrongTitle: '다시 평가할 때 잘못 분류한 사진',
+  wrongFailed: '오분류 사진을 불러오지 못했습니다.',
+  wrongMismatch: '평가 기록과 오분류 사진 수가 다릅니다. 평가 기록을 확인하십시오.',
+  missedPhotos: '놓친 사진 보기',
+  missedTitle: '다시 평가할 때 놓친 불량',
+  missedFailed: '놓친 사진을 불러오지 못했습니다.',
+  missedMismatch: '평가 기록과 놓친 사진 수가 다릅니다. 평가 기록을 확인하십시오.',
+  missedLabel: '다시 평가한 이름표',
+  missedPrediction: '모델 예측',
+  missedVerdict: '기준 판정',
+  missedRouting: '당시 설정 반영',
   colWhen: '때',
   colWho: '평가한 사람',
   colPhotos: '쓴 시험 사진',
@@ -45,51 +101,58 @@ export const record = {
   exclusionCounts: (reasons: Record<string, string>) => {
     const counts = new Map<string, number>();
     for (const r of Object.values(reasons)) counts.set(r, (counts.get(r) ?? 0) + 1);
-    return [...counts].map(([r, n]) => `${EXCLUSION[r] ?? r} ${n}`).join(' · ');
+    return [...counts].map(([r, n]) => `${EXCLUSION[r] ?? r} ${num(n)}장`).join(' · ');
   },
   partial: '부분 평가',
   partialNote:
-    '학습 당시 시험 사진의 90% 미만으로 평가했습니다. 다른 모델과 순위를 매기는 데 쓰지 마십시오.',
+    '학습 당시 시험 사진의 90% 미만으로 평가했거나 채점에 실패한 사진이 있습니다. 다른 모델과 순위를 매기는 데 쓰지 마십시오.',
+  unscored: '채점하지 못한 사진이 있습니다. 원본과 모델을 확인한 뒤 다시 평가하십시오.',
+  unknown: '평가 결과를 확인할 수 없습니다.',
   noneLeft: '평가할 사진이 남지 않았습니다',
-  resultCorrect: (correct: number, total: number) => `정답 ${correct} / ${total}`,
-  resultInspection: (missed: number, rejects: number, review: number) =>
-    `놓친 불량 ${missed} · 과검출 ${rejects} · 재검 ${review}`,
+  resultCorrect: (correct: number, total: number) => `정답 ${num(correct)} / ${num(total)}장`,
+  resultInspection: (missed?: number | null, rejects?: number | null, review?: number | null) =>
+    `놓친 불량 ${counted(missed)} · 과검출 ${counted(rejects)} · 재검 ${counted(review)}` +
+    (missed == null ? ' · 시험 사진의 불량 이름표를 확인하십시오.' : ''),
 
   /** 판정 기준을 학습 뒤에 바꿨을 때: 결과 표는 학습 때 기준, 새 판정·검사는 지금 기준 */
   thresholdFrozen: (training: string, current: string) =>
-    `아래 표는 학습할 때의 기준 ${training}로 낸 값입니다. 지금 기준 ${current}는 새 판정과 검사에 씁니다.`,
+    `저장된 평가 결과는 학습 당시 기준 ${training}로 계산했습니다. 현재 기준 ${current}는 새 판정과 검사에 씁니다.`,
 
   /* 모델 비교의 상태: 한 문장씩 */
   compare: {
     sameManifest: '같은 사진·이름표·설정으로 학습한 모델들입니다.',
-    samePhotos: '같은 시험 사진을 각 모델이 학습할 때의 이름표로 채점했습니다.',
-    differentLabels: (n: number) =>
-      `같은 시험 사진이지만 ${n.toLocaleString('ko-KR')}장의 정답 이름표가 모델마다 달라 순위를 매기지 않습니다.`,
+    samePhotos: (validation: boolean) =>
+      `같은 ${validation ? '검증' : '시험'} 사진을 각 모델이 학습할 때의 이름표로 채점했습니다.`,
+    differentLabels: (n: number, validation: boolean, classification: boolean) =>
+      `같은 ${validation ? '검증' : '시험'} 사진이지만 ${n.toLocaleString('ko-KR')}장의 정답 이름표가 모델마다 달라 순위를 매기지 않습니다.` +
+      (classification ? ' 양품으로 지정한 이름표가 다른 경우도 포함합니다.' : ''),
     notComparable:
-      '시험 사진 구성이나 학습 자료 기록이 달라 비교할 수 없습니다. 같은 비교 묶음의 모델을 고르십시오.',
+      '평가 사진 구성이나 학습 자료 기록이 달라 비교할 수 없습니다. 같은 비교 묶음의 모델을 고르십시오.',
     legacy: '학습 자료 기록이 없는 이전 모델은 비교할 수 없습니다.',
     waiting: '비교 순서를 기다리는 중입니다.',
-    evaluating: '모델마다 시험 사진을 채점하는 중입니다. 이 화면을 떠나도 서버에서 계속합니다.',
+    evaluating: '모델마다 평가 사진을 채점하는 중입니다. 이 화면을 떠나도 서버에서 계속합니다.',
     noRank: '순위 없음',
   },
 
   /* 학습 중 편집 */
   duringTraining:
     '학습 중에도 사진과 이름표를 고칠 수 있습니다. 지금 고친 것은 다음 학습부터 반영됩니다.',
-  duringTrainingCount: (n: number) =>
-    `학습 중입니다. 학습을 시작한 뒤 고친 사진 ${n.toLocaleString('ko-KR')}장은 다음 학습부터 반영됩니다.`,
+  duringTrainingCount: (change: Changes) =>
+    change.added || change.removed || change.splitOnlyCount || change.splitOnlyCount === null
+      ? `학습 중입니다. 학습을 시작한 뒤 ${photoChanges(change)} 다음 학습부터 반영됩니다.`
+      : `학습 중입니다. 학습을 시작한 뒤 고친 사진 ${num(change.count)}장은 다음 학습부터 반영됩니다.`,
   duringTrainingNone: '학습 중입니다. 지금 고치는 사진과 이름표는 다음 학습부터 반영됩니다.',
   trainingOpen: '학습 진행 보기',
 
   /* 학습 접수 뒤 자료 준비 (작업 안의 진행) */
   prep: {
     transferring: (checked: string, total: string) =>
-      `기존 사진 원본을 보관하는 중 · ${checked} / ${total}장`,
+      `기존 사진 원본을 보관하는 중 · ${num(checked)} / ${num(total)}장`,
     verifying: (checked: string, total: string) =>
-      `사진 원본을 확인하는 중 · ${checked} / ${total}장`,
+      `사진 원본을 확인하는 중 · ${num(checked)} / ${num(total)}장`,
     preparing: '학습 자료를 만드는 중',
     left: (text: string) => ` · ${text} 남음`,
-    lead: '학습은 접수되었습니다. 서버가 학습 자료를 준비하는 동안에도 사진과 이름표를 고칠 수 있습니다.',
+    lead: '학습은 접수되었습니다. 서버가 접수 시점의 사진과 이름표로 학습 자료를 준비합니다.',
   },
 
   /* 원본 확인 실패 (photo_integrity) */
@@ -108,24 +171,55 @@ export const record = {
   /* 관리 › 저장 공간: 기존 사진 원본 옮기기와 사진 폴더 확인 */
   originals: {
     title: '사진 원본',
-    lead: '학습은 서버에 보관한 사진 원본을 씁니다. 사진 폴더를 프로그램 밖에서 바꿨다면 확인한 뒤 재색인하십시오.',
+    project: (name: string, id: string) => `프로젝트 ‘${name}’ (번호 ${id})`,
+    lead: '학습은 서버에 보관한 사진 원본을 씁니다. 사진 폴더를 프로그램 밖에서 바꿨다면 현재 파일과 보관한 원본을 먼저 확인하십시오.',
     running: (checked: string, total: string) =>
-      `기존 사진 원본을 보관 저장소로 옮기는 중 · ${checked} / ${total}장`,
+      `기존 사진 원본을 보관 저장소로 옮기는 중 · ${num(checked)} / ${num(total)}장`,
     left: (text: string) => ` · 약 ${text} 남음`,
-    done: '모든 사진 원본을 보관했습니다.',
+    done: '기존 사진 원본의 보관 절차를 마쳤습니다. 현재 사진과 색인은 사진 폴더 확인에서 대조할 수 있습니다.',
     queued: '사진 원본 보관을 준비하는 중입니다.',
     partial: (n: number) =>
-      `사진 ${n.toLocaleString('ko-KR')}장의 원본을 옮기지 못했습니다. 사진 폴더를 확인하고 재색인하십시오.`,
+      `이전 보관 작업에서 사진 ${n.toLocaleString('ko-KR')}장의 원본을 옮기지 못했습니다. 현재 상태는 사진 폴더 확인에서 다시 확인하십시오.`,
     failedList: '옮기지 못한 사진',
+    more: (n: number) => `더 보기 · ${num(n)}장 남음`,
+    incomplete: '사진 원본 보관 상태를 확인하지 못했습니다. 사진 폴더를 확인하십시오.',
+    changed:
+      '사진 폴더의 파일과 색인이 다르거나 폴더에 바로 가기가 있습니다. 사진과 백업을 대조하십시오. 의도한 변경일 때만 재색인하십시오.',
     verify: '사진 폴더 확인',
     verifying: '확인하는 중…',
     verified: (n: number) => `사진 ${n.toLocaleString('ko-KR')}장이 색인과 같습니다.`,
     reindex: '재색인',
     reindexing: '재색인하는 중…',
+    previewing: '변경 내용 확인 중…',
+    incompletePlan:
+      '재색인할 프로젝트와 사진 수를 확인할 수 없습니다. 프로젝트를 확인한 뒤 재색인을 다시 선택하십시오.',
+    total: (plan: ReindexCounts) =>
+      `현재 ${num(plan.registered)}장 → 재색인 후 ${num(plan.indexed)}장`,
+    changes: (plan: ReindexCounts) =>
+      `유지 ${num(plan.unchanged)}장 · 변경 ${num(plan.changed)}장 · 추가 ${num(plan.added)}장 · 목록에서 제외 ${num(plan.missing)}장`,
+    effects: (plan: ReindexCounts) => {
+      if (!plan.indexed)
+        return plan.registered
+          ? '모든 사진이 목록에서 빠집니다. 사진이 사라진 이유를 먼저 확인하십시오.'
+          : '사진 폴더와 색인이 모두 비어 있습니다.';
+      if (plan.added || plan.changed)
+        return '그대로인 사진은 번호와 확인 기록을 유지합니다. 바뀌거나 새로 생긴 사진은 새 번호를 받습니다. 이름표와 표시를 다시 확인하십시오.';
+      if (plan.missing)
+        return '폴더에 없는 사진은 목록에서 빠집니다. 남은 사진의 번호와 확인 기록은 유지됩니다.';
+      return '사진 목록과 번호, 확인 기록은 그대로입니다. 보관한 원본이 빠졌다면 현재 사진으로 다시 보관합니다.';
+    },
+    next: (n: number) => `새 번호를 받은 사진 ${num(n)}장의 이름표와 표시를 확인하십시오.`,
+    photos: '사진과 이름표 보기',
+    movement: '이동하거나 이름을 바꾼 파일은 기존 목록에서 빠지고 새 사진으로 등록됩니다.',
+    check: (plan: ReindexCounts) =>
+      plan.added || plan.changed || plan.missing
+        ? '의도한 변경인지 사진 폴더와 백업을 확인하십시오.'
+        : '사진 폴더와 백업을 확인하십시오.',
+    inspect: '사진 원본 확인',
+    projectNumber: (id: string) => `프로젝트 번호 ${id}`,
+    receiptMissing: '사진 수가 기록되지 않았습니다. 사진 원본에서 다시 확인하십시오.',
     reindexed: (n: number) => `사진 ${n.toLocaleString('ko-KR')}장으로 색인을 다시 만들었습니다.`,
     reindexTitle: '사진 폴더로 색인을 다시 만드시겠습니까?',
-    reindexBody:
-      '그대로인 사진은 번호와 확인 기록을 유지합니다. 바뀌거나 새로 생긴 사진은 새 번호를 받고 박스를 다시 확인해야 합니다. 사라진 사진은 목록에서 빠집니다.',
     reindexConfirm: '재색인',
     keep: '취소',
   },
@@ -155,9 +249,9 @@ export function clockAfter(seconds: number, now = new Date()): string {
 export const allowance = {
   /** 남은 양 (조회 시점의 값. 동시에 올리는 요청이 있으면 실제 접수는 응답을 따른다) */
   uploadsLeft: (files: number, bytes: string, window: string) =>
-    `이 계정이 ${window} 동안 더 올릴 수 있는 사진: ${files.toLocaleString('ko-KR')}장 · ${bytes}`,
+    `최근 ${window} 기준으로 더 올릴 수 있는 파일 ${num(files)}개 · 약 ${bytes}`,
   uploadsOut: (window: string) =>
-    `이 계정의 ${window} 사진 올리기 허용량을 다 썼습니다. 시간이 지나 허용량이 돌아오면 다시 올릴 수 있으며, 급하면 관리자에게 허용량을 늘려 달라고 요청하십시오.`,
+    `최근 ${window} 동안 올린 파일 수나 용량이 계정 한도에 도달했습니다. 이전에 올린 파일이 집계 기간에서 빠지면 다시 올릴 수 있습니다.`,
   jobsLeft: (left: number, limit: number) =>
     `이 계정이 동시에 맡길 수 있는 학습·검사 작업: ${limit.toLocaleString('ko-KR')}건 중 ${left.toLocaleString('ko-KR')}건 남음`,
   jobsOut: (limit: number) =>
@@ -168,9 +262,9 @@ export const allowance = {
       : seconds % 3600 === 0
         ? `${seconds / 3600}시간`
         : durationText(seconds),
-  upload: (seconds: number | null) =>
+  upload: (seconds: number | null, window?: string) =>
     seconds === null
       ? '한 번에 보낼 수 있는 파일 수나 용량을 넘었습니다. 폴더를 나눠 올리십시오.'
-      : `이 계정이 하루에 올릴 수 있는 사진 허용량을 다 썼습니다. 약 ${durationText(seconds)} 뒤(${clockAfter(seconds)})부터 다시 올릴 수 있습니다.`,
+      : `이 계정에서 ${window ? window + ' 동안 ' : ''}올린 파일 수나 용량이 한도를 넘었습니다. 약 ${durationText(seconds)} 뒤(${clockAfter(seconds)})부터 다시 올릴 수 있습니다.`,
   jobs: '이 계정이 동시에 맡길 수 있는 학습·검사 작업 수에 닿았습니다. 진행 중인 작업이 하나 끝나면 바로 다시 시작할 수 있습니다.',
 } as const;

@@ -140,6 +140,23 @@ Every one of the 70 packages flagged in the `9a564ab3` baseline (332 flags) is l
 | `transformers` | `5.24.1` | A | 4 | 0 | 0 | `Apache 2.0 License` | Cleared: `Apache-2.0` (`transformers-5.24.1.dist-info/licenses/LICENSE`) |
 | `yallist` | `3.1.1`, `4.0.0`, `5.0.0` | A | 1 | 0 | 0 | `BlueOak-1.0.0`; `ISC` | Cleared via `reviewed-notices.json` (`LICENSE.md`, `node-runtime`) |
 
+## Inspection runtimes (r3-install, 2026-12-13)
+
+The standard install judges photos on the GPU when a real probe passes (`backend/inspection_device.py`: an 8-channel convolution run on the CUDA execution provider must match the CPU result within 1e-3). Every runtime beyond the CPU build of ONNX Runtime is fetched at install time from its official source and never bundled. Each install, removal and acceptance is recorded in `$MV_DATA/state/runtime-install.json`.
+
+| Component | Source and pin | Terms | Decision | Why |
+|---|---|---|---|---|
+| ONNX Runtime CPU 1.26.0 | PyPI, hashes in `build/ci/requirements-ubuntu-py313-cpu.lock` | MIT | **Bundled** (offline `backend-cpu`) and installed by default | Permissive; unchanged from before. |
+| ONNX Runtime GPU 1.26.0 + `nvidia-cublas-cu12`, `nvidia-cuda-runtime-cu12`, `nvidia-cuda-nvrtc-cu12`, `nvidia-cudnn-cu12`, `nvidia-cufft-cu12`, `nvidia-curand-cu12`, `nvidia-nvjitlink-cu12` | PyPI, `deploy/backend-ort-gpu.lock` (hash-pinned, `--no-deps`) | ORT MIT; [CUDA EULA](https://docs.nvidia.com/cuda/eula/index.html); [cuDNN SLA](https://docs.nvidia.com/deeplearning/cudnn/backend/latest/reference/eula.html) | **Fetched at install time** by `deploy/install-runtime gpu` (run by `deploy/install` when `nvidia-smi` lists a GPU); terms URLs printed first; **not bundled** | Owner decision 2 still holds GPU redistribution. Downloading from PyPI on the customer's server makes the customer the licensee of NVIDIA's terms, the same path the CUDA training install (`deploy/backend-cuda.lock`, `deploy/engine-cuda.txt`) already uses. No click-through is required because the same NVIDIA runtime wheels are already installed by the documented CUDA training install without one. |
+| NVIDIA TensorRT 10.16 (`tensorrt-cu12-libs`, about 6.2 GiB) | PyPI, `deploy/runtime-tensorrt.lock` | Proprietary [TensorRT SLA](https://docs.nvidia.com/deeplearning/tensorrt/latest/reference/sla.html) | **Optional, fetched on request** by `deploy/install-runtime tensorrt`; the SLA is shown and the administrator must type `동의` or pass `--accept-licence`; **never bundled** | Proprietary SDK with redistribution limits; explicit acceptance by the customer's administrator. |
+| ONNX Runtime with OpenVINO 1.24.1 | PyPI, `deploy/runtime-openvino.lock` | ORT MIT; OpenVINO Apache-2.0 | **Optional, fetched on request** by `deploy/install-runtime openvino` on CPU-judging servers; **not bundled** | Permissive, but it replaces the `onnxruntime` module and cannot coexist with the GPU build; kept optional so the default stays one runtime. |
+
+The acceleration screen (`운영 → 모델 → 검사 실행 가속`) states the inspection device, the reason it fell back to the CPU, and for each missing runtime its terms with a link and the exact commands. The offline bundle manifest and SBOM are unchanged because nothing new is bundled; `deploy/offline/NOTICE` now says which runtimes are fetched at install time. **Counsel must confirm** that installer-initiated PyPI downloads of NVIDIA runtime wheels on the customer's server, with the terms URLs displayed, are acceptable without a click-through (the TensorRT path already asks for one).
+
+### Detection and segmentation pretrained files on screen
+
+The administrator screen (`관리 → 사전 학습 파일`) and `docs/deploy.md` now name, next to each pinned SHA-256, the official download URL, the publisher's page, the licence with a link, the training-data lineage, and the commands to fetch, verify and register the file. The product still neither bundles nor downloads them; the dispositions in the table below are unchanged (**Needs legal review** for `yolox_tiny_8x8.pth` and `mscan_t_20230227-119e8c9f.pth`).
+
 ## Pretrained weights
 
 Every third-party pretrained checkpoint and paired OCR dictionary the product can load is listed below. Dispositions apply to commercial on-premises customer installations:

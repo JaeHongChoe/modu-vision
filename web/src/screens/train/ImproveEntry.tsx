@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom';
+import { hasTrainedModel } from '../../domain/tasks';
 import type { Project } from '../../api';
 import { Button } from '../../components/Button';
 import { training as M } from '../../messages';
@@ -9,7 +10,7 @@ import { training as M } from '../../messages';
  */
 export function ImproveEntry({ project }: { project: Project }) {
   const navigate = useNavigate();
-  if (!hasModel(project)) return null;
+  if (!hasTrainedModel(project)) return null;
   return (
     <section className="adv-entry" aria-labelledby="improve-title">
       <div>
@@ -20,6 +21,3 @@ export function ImproveEntry({ project }: { project: Project }) {
     </section>
   );
 }
-
-export const hasModel = (p: Project): boolean =>
-  Boolean(p.latestModelId) || Boolean(p.activeModelId) || p.status === 'trained';

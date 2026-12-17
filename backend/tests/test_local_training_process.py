@@ -279,7 +279,8 @@ def test_recovery_retires_orphaned_local_journal_once(local_data, caplog, missin
     spec = dict(job_id=job, output_dir=str(output), project_root=str(project), task='classification',
                 preset='fast', dataset_path=str(source), lease_owner=leases.owner, lease_path=str(leases.path))
     path.write_text(json.dumps(spec), encoding='utf-8')
-    worker._save(dict(job_id=job, output_dir=str(output), spec_path=str(path),
+    worker._save(dict(job_id=job, status="completed", worker_exit_confirmed=True, lease_path=str(leases.path),
+                      lease_owner=leases.owner, output_dir=str(output), spec_path=str(path),
                       spec_sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
     if missing == 'project':
         project.rmdir()
@@ -295,3 +296,153 @@ def test_recovery_retires_orphaned_local_journal_once(local_data, caplog, missin
     events = [r for r in caplog.records if job in r.getMessage()]
     assert len(events) == 1
     assert events[0].exc_info is None
+
+
+@pytest.mark.parametrize("case", ["missing", "foreign", "no_reference", "unconfirmed", "local"])
+def test_startup_respects_historical_device_reservation_ownership(local_data, monkeypatch, caplog, case):
+    import hashlib
+    from backend.engine import local_training_worker as worker
+    from backend.engine.shared_scheduler import ResourceLeases
+
+    source, output = local_data
+    output.mkdir()
+    manager = routes_training.TrainingJobManager()
+    local = ResourceLeases(manager._leases.path, owner="old-local")
+    other_path = output / "old-reservations.sqlite"
+    foreign = ResourceLeases(other_path, owner="old-foreign") if case in ("foreign", "unconfirmed") else None
+    job = "job_historical"
+    assert local.acquire(job, "local-compute", "all")
+    if foreign:
+        assert foreign.acquire(job, "local-compute", "all")
+    lease_path = local.path if case == "local" else other_path
+    lease_owner = foreign.owner if foreign else local.owner
+    spec_path = output / "local_spec.json"
+    spec = dict(job_id=job, task="classification", preset="fast", dataset_path=str(source), output_dir=str(output))
+    if case != "no_reference":
+        spec.update(lease_path=str(lease_path), lease_owner=lease_owner)
+    spec_path.write_text(json.dumps(spec))
+    worker._save(dict(job_id=job, status="completed", worker_exit_confirmed=case != "unconfirmed",
+        output_dir=str(output), spec_path=str(spec_path),
+        spec_sha256=hashlib.sha256(spec_path.read_bytes()).hexdigest()))
+    monkeypatch.setattr(worker, "_liveness", lambda _: pytest.fail("Must not probe a historical PID"))
+    for _ in range(2):
+        restarted = routes_training.TrainingJobManager()
+        worker._recover_local_journals(restarted)
+        recovered = restarted.get_job(job)
+        if case == "unconfirmed":
+            assert recovered is None
+        else:
+            assert recovered.status == "completed"
+            assert (output / "job_receipt.json").is_file()
+    if foreign:
+        assert [item["job_id"] for item in foreign.list()] == [job]
+    if case == "missing":
+        assert not other_path.exists()
+    assert bool(local.list()) == (case != "local")
+    warnings = [row for row in caplog.records if "Could not recover local worker journal" in row.message]
+    assert len(warnings) == (2 if case == "unconfirmed" else 0)
+
+@pytest.mark.parametrize("liveness", [None, True])
+@pytest.mark.parametrize("row_exists", [False, True])
+def test_missing_launch_file_keeps_unconfirmed_gpu_reserved(local_data, caplog, monkeypatch, liveness, row_exists):
+    from backend.engine import local_training_worker as worker
+    from backend.engine.shared_scheduler import ResourceLeases
+
+    _, output = local_data
+    manager = routes_training.TrainingJobManager()
+    peer = ResourceLeases(manager._leases.path, owner="other-install")
+    job = "job_missing_launch_file"
+    if row_exists:
+        assert manager._leases.acquire(job, "local-compute", "all")
+    worker._save(dict(job_id=job, status="completed", output_dir=str(output),
+                      spec_path=str(output / "local_spec.json")))
+    monkeypatch.setattr(worker, "_liveness", lambda _: liveness)
+    for attempt in range(2):
+        worker._recover_local_journals(manager)
+        assert (worker._index() / (job + ".json")).is_file()
+        assert manager.get_job(job) is None
+        assert not peer.acquire("job_competing", "local-compute", "all")
+    assert sum("Could not recover local worker journal" in r.message for r in caplog.records) == 2
+
+
+def test_partial_journal_retains_device_until_record_can_be_reconciled(local_data, caplog):
+    from backend.engine import local_training_worker as worker
+    from backend.engine.shared_scheduler import ResourceLeases
+
+    manager = routes_training.TrainingJobManager()
+    peer = ResourceLeases(manager._leases.path, owner="second-install")
+    job = "job_partial_journal"
+    worker._index().mkdir(parents=True, exist_ok=True)
+    path = worker._index() / (job + ".json")
+    path.write_text('{"status":"completed",')
+    for attempt in range(2):
+        worker._recover_local_journals(manager)
+        assert manager.get_job(job) is None
+        assert path.exists()
+        assert not peer.acquire("job_competing", "local-compute", "all")
+    assert sum("Could not recover local worker journal" in r.message for r in caplog.records) == 2
+
+@pytest.mark.parametrize("recorded_owner", [None, "retired-owner"])
+def test_settled_orphan_does_not_release_another_installations_row(local_data, caplog, recorded_owner):
+    from backend.engine import local_training_worker as worker
+    from backend.engine.shared_scheduler import ResourceLeases
+
+    _, output = local_data
+    output.mkdir()
+    manager = routes_training.TrainingJobManager()
+    active = ResourceLeases(manager._leases.path, owner="active-owner")
+    job = "job_restored_copy"
+    assert active.acquire(job, "local-compute")
+    worker._save(dict(job_id=job, status="completed", worker_exit_confirmed=True,
+                      lease_path=str(active.path), lease_owner=recorded_owner,
+                      output_dir=str(output), spec_path=str(output / "local_spec.json")))
+    for _ in range(2):
+        worker._recover_local_journals(manager)
+        assert not manager._leases.acquire("job_competing", "local-compute")
+    assert not any("Could not recover local worker journal" in row.message for row in caplog.records)
+
+
+def test_repaired_history_releases_only_its_temporary_recovery_claim(local_data):
+    import hashlib
+    from backend.engine import local_training_worker as worker
+    from backend.engine.shared_scheduler import ResourceLeases
+
+    source, output = local_data
+    output.mkdir()
+    manager = routes_training.TrainingJobManager()
+    peer = ResourceLeases(manager._leases.path, owner="next-install")
+    job = "job_repaired_history"
+    spec_path = output / "local_spec.json"
+    spec = dict(job_id=job, task="classification", preset="fast", dataset_path=str(source),
+                output_dir=str(output), lease_path=str(peer.path), lease_owner="old-launcher")
+    raw = json.dumps(spec).encode()
+    journal = dict(job_id=job, output_dir=str(output), spec_path=str(spec_path),
+                   spec_sha256=hashlib.sha256(raw).hexdigest(), status="completed")
+    worker._save(journal)
+    worker._recover_local_journals(manager)
+    assert not peer.acquire("job_next", "local-compute")
+    spec_path.write_bytes(raw)
+    worker._save(dict(journal, worker_exit_confirmed=True))
+    worker._recover_local_journals(manager)
+    assert manager.get_job(job).status == "completed"
+    assert peer.acquire("job_next", "local-compute")
+
+
+def test_imported_finished_journal_cannot_settle_another_installations_partial_copy(local_data, monkeypatch):
+    from backend.engine import local_training_worker as worker
+    from backend.engine.shared_scheduler import ResourceLeases
+
+    _, output = local_data
+    output.mkdir()
+    manager = routes_training.TrainingJobManager()
+    peer = ResourceLeases(manager._leases.path, owner="peer")
+    job = "job_imported_copy"
+    worker._save(dict(job_id=job, status="completed", output_dir=str(output),
+                      spec_path=str(output / "local_spec.json")))
+    worker._recover_local_journals(manager)
+    assert not peer.acquire("job_next", "local-compute")
+    monkeypatch.setattr(worker, "_index", lambda: output.parent / "imported-journals")
+    worker._save(dict(job_id=job, status="completed", worker_exit_confirmed=True,
+                      output_dir=str(output), spec_path=str(output / "local_spec.json")))
+    worker._recover_local_journals(manager)
+    assert not peer.acquire("job_next", "local-compute")

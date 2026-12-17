@@ -4,6 +4,7 @@ from contextlib import closing
 
 from fastapi.testclient import TestClient
 
+from backend.tests.test_api_v2 import installed_optional_task_engines
 from backend.tests.test_team_server import ORIGIN, login, team
 
 
@@ -25,8 +26,15 @@ def test_folder_registration_permissions_and_paths(team, tmp_path, monkeypatch):
     path = "/api/v2/server/inspection-folders"
     assert member.get(path).status_code == 403
     assert member.post(path, headers=member_auth, json={"name": "new", "input": str(source)}).status_code == 403
-    old = admin.get(path).json()["items"][0]
+    initial = admin.get(path).json()
+    old = initial["items"][0]
+    assert len(initial["orderRevision"]) == 64
+    assert initial["orderRevision"] == admin.get(path, params={"offset": 1}).json()["orderRevision"]
     assert old["name"] == "old"
+    reviewed = {**member_auth, "X-Modu-Folder-Revision": old["revision"]}
+    entry = f"{path}/{old['id']}"
+    assert member.patch(entry, headers=reviewed, json={"name": "변경"}).status_code == 403
+    assert member.delete(entry, headers=reviewed).status_code == 403
     for bad in (outside, root / "link", source / ".." / ".." / "outside"):
         response = admin.post(path, headers=auth, json={"name": "bad", "input": str(bad)})
         assert response.status_code == 422
@@ -38,11 +46,24 @@ def test_folder_registration_permissions_and_paths(team, tmp_path, monkeypatch):
         assert response.json()["code"] == "folder_permission"
     finally:
         source.chmod(0o700)
-    added = admin.post(path, headers=auth, json={"name": "new", "input": str(source)})
+    output = root / "sorted"
+    output.mkdir()
+    added = admin.post(path, headers=auth, json={
+        "name": "new", "input": str(source), "output": str(output), "outputName": "판정 보관",
+    })
     assert added.status_code == 201, added.text
+    first = admin.get(path, params={"limit": 1}).json()
+    assert first["orderRevision"] != initial["orderRevision"]
+    assert first["items"][0]["name"] == "new"
+    assert first["orderRevision"] == admin.get(path, params={"offset": 1}).json()["orderRevision"]
     assert admin.patch(f"{path}/{old['id']}", headers=auth, json={"name": "renamed"}).is_success
+    renamed = admin.get(path, params={"offset": 1}).json()
+    assert renamed["orderRevision"] != first["orderRevision"]
     assert admin.delete(f"{path}/{old['id']}", headers=auth).status_code == 204
     assert [row["name"] for row in admin.get(path).json()["items"]] == ["new"]
+    last = admin.get(path, params={"offset": 1}).json()
+    assert not last["items"]
+    assert last["orderRevision"] != renamed["orderRevision"]
     assert source.is_dir()
     with closing(sqlite3.connect(tmp_path / "inspection-folders.sqlite")) as db:
         assert db.execute("select event,actor from audit order by rowid").fetchall() == [
@@ -50,12 +71,16 @@ def test_folder_registration_permissions_and_paths(team, tmp_path, monkeypatch):
     source.rename(root / "moved")
     source.symlink_to(outside, target_is_directory=True)
     assert "input" in admin.get(path).json()["items"][0]["issues"]
+    assert admin.get(path).json()["orderRevision"] == last["orderRevision"]
     project = admin.post("/api/v2/projects", headers=auth, json={"name": "Camera"}).json()["id"]
+    folders = admin.get(f"/api/v2/projects/{project}/inspection-folders").json()
+    assert folders == {"input": ["new"], "output": ["new"], "outputNames": {"new": "판정 보관"}}
+    assert admin.patch(f"{path}/{added.json()['id']}", headers=auth, json={"name": "new"}).json()["outputName"] == "판정 보관"
     run = f"/api/v2/projects/{project}/models/unused/inspections/watch"
     assert admin.post(run, headers=auth, json={"folder": "new"}).json()["code"] == "folder_symlink"
 
 
-def test_home_respects_membership_and_drafts_are_private(team):
+def test_home_respects_membership_and_drafts_are_private(team, installed_optional_task_engines):
     app, admin = team
     auth = login(admin, "admin")
     project = admin.post("/api/v2/projects", headers=auth,

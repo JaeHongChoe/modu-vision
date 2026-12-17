@@ -15,7 +15,7 @@ from time import perf_counter
 import numpy as np
 from PIL import Image
 
-from scripts.rebuild.benchmark_device import gpu_fit
+from scripts.rebuild.benchmark_device import gpu_fit, wait_for_gpu
 from backend.api.v2 import anomaly
 from backend.engine import patchcore_runtime
 from backend.engine.anomalib_recipes import RECIPES
@@ -29,25 +29,33 @@ def manifest(root, category, filename):
 
 def run(args):
     folder = args.output / args.category / args.model
+    if args.seed is not None:
+        folder = folder / f"seed-{args.seed}" / (f"shots-{args.shots}" if args.shots else "full")
     folder.mkdir(parents=True, exist_ok=True)
     # Each cell may be scheduled independently. Only reuse a fully scored
     # cell with the same protocol, source code and both official CSV files.
     with (folder/"benchmark.lock").open("a",encoding="utf-8") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         files = [Path(__file__), Path("backend/api/v2/anomaly.py"), Path("backend/engine/anomalib_fit.py"),
+                 Path("backend/engine/dino_neighbours.py"), Path("backend/engine/anomalib_recipes.py"),
                  Path("backend/engine/patchcore_fit.py"), Path("backend/engine/patchcore_budget.py"), Path("backend/engine/anomaly_input.py"),
                  Path("backend/engine/patchcore_tiles.py"), args.root/"split_csv/1cls.csv",
                  args.root/"split_csv/2cls_highshot.csv"]
-        signature = [str(args.root.resolve()),args.model,args.category,args.size,
+        signature = [str(args.root.resolve()),args.model,args.category,args.size,args.seed,args.shots,
                      *(hashlib.sha256(p.read_bytes()).hexdigest() for p in files)]
         receipt = folder/"completed-protocol.json"
+        required = ["summary.json", "score-rows.json"]
+        if not args.compact:
+            required.append("patchcore.onnx")
         if (not args.force and not args.score_existing and receipt.is_file()
                 and json.loads(receipt.read_text(encoding="utf-8")) == signature
-                and all((folder/name).is_file() for name in ["summary.json","score-rows.json","patchcore.onnx"])):
+                and all((folder/name).is_file() for name in required)):
             return
         receipt.unlink(missing_ok=True)
         fit_and_score(args, folder)
         receipt.write_text(json.dumps(signature),encoding="utf-8")
+        if args.compact:
+            (folder / "patchcore.onnx").unlink()
 
 
 def fit_and_score(args, folder):
@@ -59,15 +67,22 @@ def fit_and_score(args, folder):
     n = max(2, round(len(normals) * .1))
     val = normals[:n]
     paths = normals[n:]
+    if args.shots:
+        if args.seed is None or args.shots > len(paths):
+            raise ValueError("Few-shot fitting needs a seed and enough training normals")
+        paths = random.Random(args.seed).sample(paths, len(paths))[:args.shots]
     recipe = dict(paths=[str(args.root / p) for p in paths], tileSize=args.size,
                   overlap=32, merge="max", epochs=1, device="cuda:0", pretrained=True,
                   backbone="resnet34.a1_in1k" if args.model == "patchcore34" else "resnet18.a1_in1k")
+    if args.seed is not None:
+        recipe.update(seed=args.seed, advanced=dict(seed=args.seed), inputMode="whole")
     if args.model == "patchcore_auto":
         recipe["autoBackbone"] = True
     selected = RECIPES.get("anomalib_" + args.model)
     if selected:
         recipe.update(anomalyMethod=selected.method, backbone=selected.backbone, epochs=selected.epochs)
     config = folder / "patchcore-input.json"
+    fit_seconds = None
     if args.score_existing:
         saved = json.loads(config.read_text(encoding="utf-8"))
         requested = dict(saved)
@@ -81,9 +96,20 @@ def fit_and_score(args, folder):
     else:
         config.write_text(json.dumps(recipe), encoding="utf-8")
         with gpu_fit(), (folder / "fit.log").open("w", encoding="utf-8") as log:
+            env = os.environ.copy()
+            if args.wait_for_gpu:
+                env["CUDA_VISIBLE_DEVICES"] = wait_for_gpu()
+            started = perf_counter()
             script = "anomalib_fit.py" if selected else "patchcore_fit.py"
             subprocess.run([os.environ["MODU_ANOMALY_PYTHON"], "-I", "backend/engine/" + script,
-                            str(config)], check=True, stdout=log, stderr=subprocess.STDOUT)
+                            str(config)], check=True, stdout=log, stderr=subprocess.STDOUT, env=env)
+            fit_seconds = perf_counter() - started
+    if args.seed is not None and args.model == "patchcore_auto":
+        fitted = json.loads(config.read_text(encoding="utf-8"))
+        if (fitted["backbone"], fitted["tileSize"], fitted["featureBudget"]) != (
+            "wide_resnet50_2.racm_in1k", 512, 2,
+        ):
+            raise ValueError("Benchmark requires the whole-photo doubled Wide-ResNet default")
     latencies = []
     def score(name):
         start = perf_counter()
@@ -129,6 +155,12 @@ def fit_and_score(args, folder):
                   category=args.category, model=args.model, size=json.loads(config.read_text(encoding="utf-8"))["tileSize"], train=len(paths),
                   heldOutNormals=len(val), **hist.result(), **metrics([r["label"] == "defect" for r in records],
                                                                    [r["score"] for r in records]),
+                  onnxBytes=(folder / "patchcore.onnx").stat().st_size, fitExportSeconds=fit_seconds,
+                  onlyGoodIntersection={
+                      **decisions(held, only_good),
+                      "goodReview": sum(r["label"] == "good" and anomaly.decision(r["score"], only_good) == "REVIEW"
+                                        for r in held),
+                  },
                   onlyGood=decisions(records, only_good), calibrated=decisions(held, mixed),
                   calibratedThreshold=mixed["threshold"], gate=mixed["reason"],
                   validation=decisions(val_checks, mixed), validationOnlyGood=decisions(val_checks, only_good))
@@ -140,6 +172,10 @@ if __name__ == "__main__":
     parser.add_argument("root", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("category")
+    parser.add_argument("--seed", type=int, choices=range(41, 46))
+    parser.add_argument("--shots", type=int, choices=[1, 4, 16, 64])
+    parser.add_argument("--wait-for-gpu", action="store_true")
+    parser.add_argument("--compact", action="store_true", help="Discard the benchmark graph after scoring")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--score-existing", action="store_true")
     parser.add_argument("model", choices=["patchcore_auto", "patchcore18", "patchcore34", *(r.method for r in RECIPES.values())])

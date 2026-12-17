@@ -1,3 +1,4 @@
+import { resultInspection } from '../e2e/result-actions';
 import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -6,6 +7,8 @@ import { join } from 'node:path';
 import { partImage, writeFolder } from '../e2e-http/images';
 
 const directory = process.env.MV_TEAM_REHEARSAL_DIR;
+const password = (root: string) =>
+  process.env.MV_TEAM_TEST_PASSWORD ?? readFileSync(join(root, 'admin-password'), 'utf8').trim();
 test.skip(!directory, 'Requires the dedicated rehearsal install and its teamctl.');
 
 async function send(page: Page, path: string, method = 'GET', body?: object, csrf = true) {
@@ -38,7 +41,7 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
     await page.goto('/');
     await login(page, 'admin', 'intentionally-wrong-password');
     await expect(page.getByText('로그인 아이디와 비밀번호를 확인하십시오.')).toBeVisible();
-    await login(page, 'admin', readFileSync(join(root, 'admin-password'), 'utf8').trim());
+    await login(page, 'admin', password(root));
     await page.getByLabel(/계정 메뉴/).click();
 
     const settings = {
@@ -47,12 +50,12 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
     };
     const gpuPath = '/api/v2/server/gpus';
     expect((await send(page, gpuPath + '/settings', 'PUT', settings, false)).status).toBe(403);
-    expect(await send(page, gpuPath + '/settings', 'PUT', settings)).toEqual({
+    expect(await send(page, gpuPath + '/settings', 'PUT', settings)).toMatchObject({
       status: 200,
       value: settings,
     });
     const gpu = (await send(page, gpuPath)).value;
-    expect(gpu.settings).toEqual(settings);
+    expect(gpu.settings).toMatchObject(settings);
     expect(gpu.devices).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ index: settings.allowedGpuIndices[0], externalProcess: false }),
@@ -64,7 +67,7 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
     await page.locator('#new-display-name').fill('검사 담당자');
     await page.getByLabel('비밀번호', { exact: true }).fill(memberPassword);
     await page.getByRole('button', { name: '사용자 추가' }).click();
-    await expect(page.getByRole('row').filter({ hasText: member })).toContainText('구성원');
+    await expect(page.getByRole('row').filter({ hasText: member })).toContainText('일반 사용자');
 
     const memberContext = await browser.newContext({
       baseURL: new URL(page.url()).origin,
@@ -74,7 +77,16 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
       const memberPage = await memberContext.newPage();
       await memberPage.goto('/');
       await login(memberPage, member, memberPassword);
-      await memberPage.getByText('양품/불량 분류', { exact: true }).waitFor();
+      // 관리자가 정한 비밀번호는 임시 비밀번호다. 바꾸기 전에는 서버가 다른 요청을 거절한다.
+      await expect(memberPage.getByRole('heading', { name: '새 비밀번호 정하기' })).toBeVisible();
+      expect((await send(memberPage, '/api/v2/projects')).value.code).toBe(
+        'password_change_required',
+      );
+      const ownPassword = 'rehearsal ' + randomBytes(12).toString('hex');
+      await memberPage.getByLabel('새 비밀번호', { exact: true }).fill(ownPassword);
+      await memberPage.getByLabel('새 비밀번호 확인').fill(ownPassword);
+      await memberPage.getByRole('button', { name: '비밀번호 바꾸기' }).click();
+      await memberPage.locator('.taskcard').getByText('양품/불량 분류', { exact: true }).waitFor();
       expect((await send(memberPage, gpuPath + '/settings', 'PUT', settings)).status).toBe(403);
     } finally {
       await memberContext.close();
@@ -91,8 +103,19 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
         '/api/v2/projects/' + created.value.id + '/training/catalogue',
       );
       expect(catalogue.status).toBe(200);
-      expect(catalogue.value.models).toHaveLength(task === 'anomaly' ? 2 : 6);
-      for (const model of catalogue.value.models) {
+      const required: Record<string, string[]> = {
+        classification: ['efficientnet_b0', 'efficientnet_b3', 'frozen_resnet18'],
+        segmentation: ['segnext_t', 'segnext_s'],
+        detection: ['yolox_tiny', 'yolox_s', 'oriented_yolox_tiny'],
+        anomaly: ['resnet18.a1_in1k', 'resnet34.a1_in1k'],
+      };
+      const patch = ['patch_resnet18', 'patch_resnet34', 'patch_dinov2_s', 'patch_dinov2_b'];
+      const names = [...required[task]!, ...(task === 'anomaly' ? [] : patch)];
+      for (const name of names) {
+        const model = catalogue.value.models.find(
+          (entry: { model: string }) => entry.model === name,
+        );
+        expect(model, name).toBeDefined();
         expect(model.engineAvailable, model.model).toBe(true);
         expect(model.trainable, model.model).toBe(true);
         if (task === 'anomaly' || model.model.startsWith('patch_')) {
@@ -103,9 +126,12 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
     console.log('Account, CSRF, GPU settings and four catalogues verified');
 
     await page.goto('/');
-    await page.getByText('양품/불량 분류', { exact: true }).click();
+    await page.locator('.taskcard').getByText('양품/불량 분류', { exact: true }).click();
     await page.getByLabel('프로젝트 이름').fill('GPU 팀 설치 시험 ' + member);
-    await page.locator('#main').getByRole('button', { name: '시작', exact: true }).click();
+    await page
+      .locator('#main')
+      .getByRole('button', { name: '프로젝트 만들기', exact: true })
+      .click();
     await expect(page).toHaveURL(/\/data$/);
     const project = /\/p\/([^/]+)/.exec(page.url())![1];
     const projectPath = '/api/v2/projects/' + project;
@@ -116,7 +142,10 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
     const imageURL = (await page.locator('.thumb img').first().getAttribute('src'))!;
     expect((await page.request.get(imageURL)).ok()).toBeTruthy();
     await page.getByRole('button', { name: /다음: 학습/ }).click();
-    await page.getByRole('button', { name: '학습 시작', exact: true }).click();
+    // GPU 수와 최대 메모리를 기록하는 엔진으로 장치 격리를 확인합니다.
+    await page.goto('/p/' + project + '/train/advanced/settings');
+    await page.locator('.model-card[title*="efficientnet_b0"]').click();
+    await page.getByRole('button', { name: '이 설정으로 학습', exact: true }).click();
     await expect(page).toHaveURL(/\/result$/, { timeout: 220_000 });
     await expect(page.locator('.score')).toBeVisible();
     const trained = (await send(page, projectPath)).value;
@@ -140,7 +169,7 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
 
     writeFileSync(join(root, 'incoming', 'generated.png'), partImage(901, true));
     writeFileSync(join(root, 'incoming', 'unreadable.png'), 'generated invalid PNG');
-    await page.getByRole('button', { name: '폴더 검사 시작' }).click();
+    await (await resultInspection(page)).click();
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
     await expect(page.getByLabel('서버에 등록된 입력 폴더')).toHaveValue('시험 입력');
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
@@ -157,13 +186,16 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
       .filter({ hasText: 'unreadable.png' })
       .getByRole('button')
       .click();
-    await page.keyboard.press('f');
+    await page.getByLabel('처리 불가 사유').fill('입력 파일을 읽을 수 없습니다.');
+    await page.getByRole('button', { name: '불합격으로 마감', exact: true }).click();
     const row = async () =>
       (await send(page, rowsPath)).value.items.find((item: { id: number }) => item.id === id);
-    await expect
-      .poll(row)
-      .toMatchObject({ decision: 'NG', decisionRevision: 1, reviewer: 'admin' });
-    await expect(page.getByText('불합격으로 확정해 서버에 기록했습니다.').first()).toBeVisible();
+    await expect.poll(row).toMatchObject({
+      decision: 'NG',
+      decisionRevision: 1,
+      reviewer: 'admin',
+      closureReason: '입력 파일을 읽을 수 없습니다.',
+    });
     await page.reload();
     await page
       .locator('table.run-table tbody tr')
@@ -172,7 +204,7 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
       .click();
     await page.getByRole('button', { name: '확정 되돌리기', exact: true }).click();
     await expect.poll(row).toMatchObject({ decision: null, decisionRevision: 2 });
-    await page.goto('/p/' + project + '/result/package');
+    await page.goto('/p/' + project + '/operate/model/package');
     await page.getByRole('button', { name: '패키지 만들기' }).click();
     const download = page.waitForEvent('download', { timeout: 120_000 });
     await page.getByRole('link', { name: 'zip 내려받기' }).click({ timeout: 120_000 });
@@ -182,7 +214,7 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
 
     const started = await send(page, projectPath + '/training', 'POST', {
       speed: 'precise',
-      advanced: { epochs: 100, patience: 30 },
+      advanced: { model: 'efficientnet_b0', epochs: 100, patience: 30 },
     });
     expect(started.status).toBe(202);
     const jobPath = projectPath + '/jobs/' + started.value.id;
@@ -234,9 +266,9 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
     await page.reload();
     await expect(page.getByRole('heading', { name: '로그인' })).toBeVisible();
     expect((await page.request.get(imageURL)).status()).toBe(401);
-    await login(page, 'admin', readFileSync(join(root, 'admin-password'), 'utf8').trim());
+    await login(page, 'admin', password(root));
     await page.getByLabel(/계정 메뉴/).click();
-    await page.getByRole('button', { name: '로그아웃' }).click();
+    await page.getByRole('button', { name: '로그아웃', exact: true }).click();
     await expect(page.getByRole('heading', { name: '로그인' })).toBeVisible();
     expect((await page.request.get(projectPath)).status()).toBe(401);
     console.log('Expired session, sign-in after expiry and sign-out verified');

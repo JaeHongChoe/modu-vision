@@ -14,12 +14,16 @@ export function useSiteApi(): SiteApi {
 
 export function usePreviewLabels(projectId: string) {
   const site = useSiteApi();
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: {
       source: LabelSource;
       options: LabelImportOptions;
       signal?: AbortSignal;
     }) => site.previewLabels(projectId, input.source, input.options, input.signal),
+    onSettled: (_data, _error, input) => {
+      if (input.source.kind === 'upload') void qc.invalidateQueries({ queryKey: ['allowances'] });
+    },
   });
 }
 

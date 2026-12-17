@@ -20,10 +20,11 @@ export interface FakeFieldDeps {
   speedUp: number;
   dataset: (projectId: string) => Dataset;
   activeModel: (projectId: string) => string | null;
+  reservations: (id: string) => Map<string, 'training' | 'holdout'>;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-const LIMITS = { reviewRate: 0.2, passToFailRate: 0.02, inputRelativeChange: 0.25 };
+const LIMITS = { reviewRate: 0.2, passToFailRate: 0.02, inputRelativeChange: 0.25, revision: 0 };
 
 function photosOf(d: Dataset): Photo[] {
   return Array.isArray(d.photos) ? d.photos : Object.values(d.photos);
@@ -63,8 +64,9 @@ function buildDays(scene: string, keys: string[], t: Thresholds, urls: string[])
     const fromEnd = keys.length - 1 - i;
     if (scene === 'empty' || scene === 'none') return emptyDay(key);
     if (scene === 'short' && fromEnd > 3) return emptyDay(key);
-    const weekday = new Date(key + 'T00:00:00Z').getUTCDay();
-    const weekend = weekday === 0 || weekday === 6;
+    // 적게 검사하는 이틀은 요일이 아니라 오늘부터 거꾸로 센 날 수로 정한다 (5·6일 전, 12·13일 전…).
+    // 요일로 정하면 난수를 쓰는 순서가 날마다 달라져 같은 장면의 값이 요일에 따라 바뀐다.
+    const weekend = fromEnd % 7 === 5 || fromEnd % 7 === 6;
     const volume = Math.round((weekend ? 30 : 110) + r() * 40);
     const loud = scene === '' || scene === 'alert';
     let reviewRate = 0.05 + r() * 0.05;
@@ -72,15 +74,15 @@ function buildDays(scene: string, keys: string[], t: Thresholds, urls: string[])
     const review = Math.round(volume * reviewRate);
     const fail = Math.round(volume * (0.03 + r() * 0.03));
     const pass = volume - review - fail;
-    const reviewed = scene === 'short' ? 0 : Math.round(review + volume * 0.06);
+    const checked = scene !== 'short';
     // 사람이 확인한 합격 판정 수: 평일은 넉넉해 한 장이 바뀌어도 2% 안이다
-    const passes = Math.max(1, Math.round(volume * 0.6));
-    const passToFail = loud && fromEnd === 9 ? 3 : !weekend && r() < 0.25 ? 1 : 0;
-    const passToFailRate = reviewed ? passToFail / passes : null;
-    const failToPass = r() < 0.5 ? 1 : 0;
-    const overturned = reviewed
-      ? Math.min(reviewed, passToFail + failToPass + Math.round(review * 0.3))
-      : 0;
+    const passes = checked ? Math.min(pass, Math.round(volume * 0.6)) : 0;
+    const passToFail = loud && fromEnd === 9 ? 3 : !weekend && r() < 0.25 && checked ? 1 : 0;
+    const passToFailRate = passes ? passToFail / passes : null;
+    const failToPass = r() < 0.5 && checked ? 1 : 0;
+    const decided = checked ? Math.round(review * 0.3) : 0;
+    const reviewed = passes + failToPass + decided;
+    const overturned = passToFail + failToPass + decided;
     const bright = loud && fromEnd === 0 ? 0.31 : 0.04 + r() * 0.06;
     const inputs = {
       brightness: { mean: 128 * (1 + bright), trainingMean: 128, relativeChange: bright },
@@ -117,11 +119,16 @@ function buildDays(scene: string, keys: string[], t: Thresholds, urls: string[])
       day: key,
       status: alerts.length ? 'alert' : passToFailRate == null ? 'unknown' : 'within_thresholds',
       volume,
-      verdictMix: { 합격: pass, 재검: review, 불합격: fail },
+      verdictMix: {
+        합격: pass - passToFail + failToPass,
+        재검: review - decided,
+        불합격: fail + passToFail - failToPass + decided,
+      },
       reviewRate: values.reviewRate ?? null,
       reviewed,
       overrideRate: reviewed ? overturned / reviewed : null,
       passToFailRate,
+      passReviewed: passes,
       passToFail,
       failToPass,
       scores: null,
@@ -133,7 +140,7 @@ function buildDays(scene: string, keys: string[], t: Thresholds, urls: string[])
 
 export function createFakeField(deps: FakeFieldDeps): FieldApi {
   const thresholds = new Map<string, Thresholds>();
-  const sent = new Set<string>();
+  const frozen = new Map<string, NonNullable<FieldSummary['holdout']>>();
   const scene = deps.scene;
   const gate = async () => {
     await sleep(120 / deps.speedUp);
@@ -154,11 +161,12 @@ export function createFakeField(deps: FakeFieldDeps): FieldApi {
         suggestRetraining: false,
         reasons: [],
       };
+    const sent = [...deps.reservations(id).values()].filter((kind) => kind === 'training').length;
     return {
       activeModelId: active(id),
       since: Math.floor(Date.UTC(2026, 10, 3, 1, 20) / 1000),
-      byDecision: { NG: 9 + sent.size, OK: 3 },
-      byAgreement: { disagree: 7, agree: 4, unknown: 1 },
+      byDecision: { NG: 9 + sent, OK: 3 },
+      byAgreement: { disagree: 7 + sent, agree: 4, unknown: 1 },
       confirmed: 12,
       suggestRetraining: scene !== 'quiet',
       reasons: scene !== 'quiet' ? ['confirmed_field_photos_at_least_10'] : [],
@@ -186,6 +194,9 @@ export function createFakeField(deps: FakeFieldDeps): FieldApi {
                 split: null,
                 reviewed: false,
                 labelSource: 'field',
+                pendingTrial: false,
+                pendingSorting: false,
+                revision: p.revision ?? 0,
                 pendingLabel: i === 1 ? 'OK' : 'NG',
               }));
       return {
@@ -197,7 +208,7 @@ export function createFakeField(deps: FakeFieldDeps): FieldApi {
     },
     async summary(id) {
       await gate();
-      return summary(id);
+      return { ...summary(id), holdout: frozen.get(id) ?? null };
     },
     async drift(id, days = 30) {
       await gate();
@@ -211,17 +222,23 @@ export function createFakeField(deps: FakeFieldDeps): FieldApi {
     },
     async send(id, decisionId, flagged = false) {
       await sleep(150 / deps.speedUp);
-      sent.add(decisionId);
+      const reservations = deps.reservations(id);
+      if (reservations.get(decisionId) === 'holdout')
+        throw new ApiError('reserved_holdout', '고정 평가 사진은 학습에 사용할 수 없습니다.');
+      reservations.set(decisionId, 'training');
       const photo = photosOf(deps.dataset(id))[0];
       return {
         photoId: photo?.id ?? 'p1',
         proposedLabel: null,
+        pendingReview: true,
         provenance: [
           {
             run: 'run-field',
             decisionId,
             decision: 'NG',
             modelDecision: 'OK',
+            trial: false,
+            sorting: false,
             reviewer: '민수',
             reviewedAt: new Date().toISOString(),
             sentBy: 'admin',
@@ -230,9 +247,31 @@ export function createFakeField(deps: FakeFieldDeps): FieldApi {
         ],
       };
     },
-    async freeze(_id, decisionIds) {
+    async freeze(id, decisionIds) {
       await sleep(150 / deps.speedUp);
+      if (frozen.has(id)) throw new ApiError('already_frozen', '평가 사진이 이미 고정되었습니다.');
+      const reservations = deps.reservations(id);
+      const index = decisionIds.findIndex((key) => reservations.get(key) === 'training');
+      if (index >= 0)
+        throw new ApiError(
+          'invalid_holdout',
+          `평가 목록 ${index + 1}번 사진은 이미 프로젝트에 있습니다. 이 사진을 목록에서 빼고 다시 시도하십시오.`,
+          [decisionIds[index]!],
+        );
+      for (const key of decisionIds) reservations.set(key, 'holdout');
+      frozen.set(id, {
+        count: decisionIds.length,
+        frozenAt: Date.now() / 1000,
+        trial: 0,
+        unverified: 0,
+        byDecision: { NG: decisionIds.length },
+      });
       return { count: decisionIds.length };
+    },
+    holdoutImage(id, decisionId) {
+      const photos = photosOf(deps.dataset(id));
+      const index = Number(decisionId.slice(1));
+      return photos[index % photos.length]?.url ?? '';
     },
     async compare(id, model) {
       await sleep(400 / deps.speedUp);
@@ -242,16 +281,49 @@ export function createFakeField(deps: FakeFieldDeps): FieldApi {
         candidateId: model,
         items: Array.from({ length: 10 }, (_, i) => ({
           decisionId: 'd' + i,
+          name: `평가 사진 ${i + 1}`,
+          modelVerdicts: { [current]: i < 7 ? 'NG' : 'OK', [model]: i < 9 ? 'NG' : 'OK' },
           truth: 'NG',
+          trial: false,
           predictions: { [current]: i < 7 ? 'NG' : 'OK', [model]: i < 9 ? 'NG' : 'OK' },
         })),
+        facts: Object.fromEntries(
+          [
+            [current, 3],
+            [model, 1],
+          ].map(([id, missed]) => [
+            id,
+            {
+              total: 10,
+              trial: 0,
+              defects: 10,
+              missed: Number(missed),
+              heldMissed: 0,
+              goods: 0,
+              overcalls: null,
+              review: 0,
+              unavailable: 0,
+            },
+          ]),
+        ),
         correct: { [current]: 7, [model]: 9 },
       };
     },
     async save(id, t) {
       await sleep(200 / deps.speedUp);
-      thresholds.set(id, t);
-      return t;
+      const current = { ...LIMITS, ...thresholds.get(id) };
+      if (t.revision !== current.revision) {
+        throw new ApiError('revision_conflict', '다른 곳에서 허용 범위를 바꿨습니다.');
+      }
+      const next = { ...current, ...t };
+      if (
+        next.reviewRate !== current.reviewRate ||
+        next.passToFailRate !== current.passToFailRate ||
+        next.inputRelativeChange !== current.inputRelativeChange
+      )
+        next.revision++;
+      thresholds.set(id, next);
+      return next;
     },
   };
 }

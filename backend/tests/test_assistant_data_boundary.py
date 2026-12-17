@@ -2,9 +2,14 @@ import base64
 import json
 
 import httpx
+import pytest
 
 from backend.assistant.provider import OpenAIProvider
-from backend.tests.test_api_v2 import png, wait as wait_job
+from backend.tests.test_api_v2 import (
+    installed_optional_task_engines,
+    png,
+    wait as wait_job,
+)
 from backend.tests.test_assistant_product_journeys import API, approve, result, start_journey
 from backend.tests.test_team_assistant import BASE, session, wait
 
@@ -72,7 +77,7 @@ def test_file_label_and_project_instructions_are_local_and_card_uses_real_target
     assert c.get(base + "/photos").json()["items"][0]["label"] == "검수 대상"
 
 
-def test_ocr_instruction_is_omitted_from_provider_payload(session, monkeypatch, tmp_path):
+def test_ocr_instruction_is_omitted_from_provider_payload(session, monkeypatch, tmp_path, installed_optional_task_engines):
     from backend.engine import ocr_runtime
 
     app, c = session
@@ -114,6 +119,171 @@ def test_ocr_instruction_is_omitted_from_provider_payload(session, monkeypatch, 
     assert c.get(path).json()["draft"] == [secret]
 
 
+@pytest.mark.parametrize("change", ["reviewed", "mapping", "format", "token", "fabricated"])
+def test_staged_label_change_cannot_misrepresent_the_preview(session, change):
+    _, c = session
+    project = c.post(API, json={"name": "가져오기 대조"}).json()["id"]
+    handle = c.post(
+        BASE + f"/uploads?purpose=import_labels&project={project}",
+        files=[("files", ("검사.png", png()))], data={"relativePaths": "점/검사.png"},
+    ).json()["handle"]
+    options = {"format": "folders", "reviewed": False}
+
+    def altered(ctx):
+        preview = result(ctx, "import_labels")["preview"]
+        body = {**options, "previewToken": preview["previewToken"]}
+        if change == "reviewed":
+            body["reviewed"] = True
+        elif change == "mapping":
+            body["mapping"] = {"점": None}
+        elif change == "format":
+            body["format"] = "labelme"
+        elif change == "token":
+            body["previewToken"] = "a" * 64
+        else:
+            body["labelPreview"] = {"photos": 17}
+        return dict(project_id=project, body=body)
+
+    steps = [
+        ("import_labels", dict(project_id=project, handle=handle, options=options)),
+        ("import_staged_labels", altered),
+    ]
+    rid, _ = start_journey(session, "이름표를 검토 전 상태로 가져오십시오.", steps, project=project, handles=[handle])
+    view = wait(c, rid, "failed", "approval")
+    assert view["state"] == "failed"
+    assert all(e["type"] != "approval" for e in view["events"])
+    denial = view["events"][-1]
+    if change == "fabricated":
+        assert denial["status"] == 422
+    else:
+        assert denial["status"] == 409 and denial["reason"] == "label_preview_changed"
+    assert c.get(f"{API}/{project}/photos").json()["items"] == []
+
+
+def test_label_preview_only_uses_counts_and_cannot_cross_projects():
+    from fastapi import HTTPException
+    from backend.assistant.label_preview import label_result, label_target, validated_options
+
+    raw = dict(preview=dict(
+        previewToken="b" * 64, photos=3, matchedPhotos=2, labelsPerClass={"합침": 4},
+        boxesClipped=2, boxesDropped=1, unmatchedFiles=["숨김"], clippedFiles=["가림"],
+        boxesOutsideImage=["원본"], classCollisions={"묶음": "합침"},
+        emptyLabels=["확인"], duplicatePhotos=["복제"],
+    ), job=None)
+    run = {"project": "a"}
+    name = "import_labels_folder"
+    options = validated_options(name, {"format": "coco", "reviewed": True, "folder": "입력"})
+    assert label_target(run, options) == {"applying": False}
+    preview = label_result(run, options, raw)
+    counts = dict(photos=3, matchedPhotos=2, emptyPhotos=1, duplicatePhotos=1,
+                  unmatchedFiles=1, mergedClasses=1, clipped=2, dropped=1)
+    assert preview == dict(labelPreview=counts, applied=False, reviewed=True)
+    target = dict(options, previewToken=raw["preview"]["previewToken"])
+    assert label_target(run, target) == dict(labelPreview=counts, applying=True)
+    for key, value in (("folder", "다른 입력"), ("firstCornerAtHead", True)):
+        with pytest.raises(HTTPException) as changed:
+            label_target(run, {**target, key: value})
+        assert changed.value.status_code == 409
+    with pytest.raises(HTTPException):
+        label_target({**run, "project": "b"}, target)
+    done = label_result(run, target, dict(raw, job={"import": {"added": 2, "skipped": [{"name":"숨김"}]}}))
+    assert done == dict(labelPreview=counts, applied=True, reviewed=True, added=2, skippedCount=1)
+    with pytest.raises(HTTPException):
+        label_target(run, target)
+
+
+@pytest.mark.parametrize("replace_after_preview", [False, True])
+def test_assistant_folder_has_two_approvals_and_rechecks_the_files(session, tmp_path, monkeypatch, replace_after_preview):
+    _, client = session
+    project = client.post(API, json={"name": "폴더 미리보기", "task": "detection"}).json()["id"]
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "a.png").write_bytes(png())
+    (source / "b.png").write_bytes(png(dot=11))
+    (source / "classes.txt").write_text("점/모서리", encoding="utf-8")
+    (source / "a.txt").write_text("0 0 0.5 0.5 0.5", encoding="utf-8")
+    (source / "b.txt").write_text("0 -1 0.5 0.5 0.5", encoding="utf-8")
+    config = tmp_path / "folders.json"
+    config.write_text(json.dumps({"input": {"inbox": str(source)}}), encoding="utf-8")
+    monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    tool = "import_labels_folder"
+    options = dict(folder="inbox", format="yolo", reviewed=True)
+
+    def apply(ctx):
+        previous = result(ctx, tool)
+        assert "점/모서리" not in json.dumps(previous, ensure_ascii=False)
+        assert "b.png" not in json.dumps(previous)
+        return dict(project_id=project, body={**options, "previewToken": previous["preview"]["previewToken"]})
+
+    steps = [
+        (tool, dict(project_id=project, body=options)),
+        (tool, apply),
+        ("final", {"text": "가져온 사진을 확인하십시오."}),
+    ]
+    rid, _ = start_journey(session, "확인한 자료를 폴더에서 미리 보고 가져오십시오.", steps, project=project)
+    base = f"{API}/{project}/photos"
+    approve(client, rid, tool, applying=False, folder="inbox", reviewed=True)
+    view = wait(client, rid, "approval")
+    event = view["events"][-1]
+    assert sum(row["type"] == "approval" for row in view["events"]) == 2
+    assert "등록 폴더의 이름표 적용" in event["text"] and "미리보기" not in event["text"]
+    assert event["target"]["labelPreview"] == dict(
+        photos=2, matchedPhotos=2, emptyPhotos=1, duplicatePhotos=0, unmatchedFiles=0,
+        mergedClasses=0, clipped=1, dropped=1,
+    )
+    assert client.get(base).json()["items"] == []
+    if replace_after_preview:
+        (source / "b.txt").write_text("0 0.5 0.5 0.5 0.5", encoding="utf-8")
+    approve(client, rid, tool, applying=True, folder="inbox", reviewed=True)
+    if replace_after_preview:
+        failure = wait(client, rid, "failed")["events"][-1]
+        assert failure["status"] == 409 and failure["reason"] == "label_preview_changed"
+        assert client.get(base).json()["items"] == []
+    else:
+        wait(client, rid, "done")
+        photos = {p["name"]: p for p in client.get(base).json()["items"]}
+        assert photos["a.png"]["reviewed"] is True and photos["b.png"]["reviewed"] is False
+        assert photos["a.png"]["boxes"][0]["cls"] == "점/모서리"
+
+
+@pytest.mark.parametrize("case", ["unavailable", "removed", "replaced"])
+def test_assistant_cannot_read_an_unavailable_or_changed_label_folder(session, tmp_path, monkeypatch, case):
+    _, client = session
+    project = client.post(API, json={"name": "등록 대조"}).json()["id"]
+    source = tmp_path / "source"
+    (source / "흠집").mkdir(parents=True)
+    (source / "흠집" / "원본.png").write_bytes(png())
+    config = tmp_path / "folders.json"
+    config.write_text(json.dumps({"input": {"inbox": str(source)}}), encoding="utf-8")
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path))
+    folders = "/api/v2/server/inspection-folders"
+    if case == "unavailable":
+        monkeypatch.delenv("MODU_INSPECTION_FOLDERS", raising=False)
+        client.post(folders, json=dict(name="inbox", input=str(source))).raise_for_status()
+    else:
+        monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    tool = "import_labels_folder"
+    args = dict(project_id=project, body=dict(folder="inbox", format="folders", reviewed=False))
+    rid, _ = start_journey(session, "이름표를 미리 보십시오.", [(tool, args)], project=project)
+    if case != "unavailable":
+        event = wait(client, rid, "approval")["events"][-1]
+        assert "등록 폴더의 이름표 미리보기" in event["text"] and "가져오기" not in event["text"]
+        if case == "removed":
+            row = client.get(folders).json()["items"][0]
+            client.delete(folders + "/" + row["id"]).raise_for_status()
+        else:
+            source.rename(tmp_path / "old")
+            source.mkdir()
+        approve(client, rid, tool, applying=False)
+    view = wait(client, rid, "failed")
+    assert view["events"][-1]["reason"] == "label_folder_unavailable"
+    if case == "unavailable":
+        assert all(e["type"] != "approval" for e in view["events"])
+    assert all(not e.get("operationId", "").startswith("import_labels_folder_") for e in view["events"])
+    assert str(source) not in json.dumps(view)
+    assert client.get(f"{API}/{project}/photos").json()["items"] == []
+
+
 def test_label_upload_preview_cannot_bypass_apply_approval(session):
     from backend.assistant.provider import FakeProvider
 
@@ -144,6 +314,11 @@ def test_label_upload_preview_cannot_bypass_apply_approval(session):
     rid, _ = start_journey(session, "이름표를 미리 본 뒤 가져오십시오.", steps, project=project, handles=[handle])
     event = wait(c, rid, "approval")["events"][-1]
     token = event["target"]["previewToken"]
+    assert event["target"]["applying"] is True and event["target"]["reviewed"] is False
+    assert event["target"]["labelPreview"] == dict(
+        photos=1, matchedPhotos=1, emptyPhotos=0, duplicatePhotos=0, unmatchedFiles=0,
+        mergedClasses=0, clipped=0, dropped=0,
+    )
     assert c.get(base + "/photos").json()["items"] == []
 
     alternate = upload()
@@ -156,5 +331,8 @@ def test_label_upload_preview_cannot_bypass_apply_approval(session):
     assert wait(c, attempt, "failed")["events"][-1]["status"] == 422
     assert c.get(base + "/photos").json()["items"] == []
     approve(c, rid, "import_staged_labels", project_id=project, previewToken=token)
-    wait(c, rid, "done")
+    finished = wait(c, rid, "done")
+    receipt = next(e["result"] for e in finished["events"] if e["type"] == "result"
+                   and e["operationId"].startswith("import_staged_labels_"))
+    assert receipt["applied"] is True and receipt["added"] == 1 and receipt["skippedCount"] == 0
     assert len(c.get(base + "/photos").json()["items"]) == 1

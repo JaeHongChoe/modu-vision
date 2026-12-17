@@ -5,8 +5,11 @@ import {
   UNLABELED,
   addLabel,
   boxCountsByClass,
+  reviewedPhotosByClass,
   duplicatePairCount,
   duplicatePairs,
+  duplicateSelection,
+  reviewDuplicates,
   isEmptyDataset,
   labelOf,
   movePhotos,
@@ -77,6 +80,37 @@ describe('removePhotos / removeDuplicates', () => {
 });
 
 describe('duplicatePairs', () => {
+  it('이름표 없는 사본을 세되 자동으로 지우지 않고, 직접 정한 한 쌍만 정리한다', () => {
+    const ds = smallDataset();
+    ds.photos['u1'] = photo('u1', { duplicateOf: 'b1' });
+    ds.photos['b2'] = photo('b2', { duplicateOf: 'b1' });
+    expect(duplicatePairCount(ds)).toBe(2);
+    const result = removeDuplicates(ds);
+    expect(result.removed).toBe(1);
+    expect(result.dataset.unlabeled).toEqual(['u1']);
+    const pairs = reviewDuplicates(result.dataset);
+    expect(duplicateSelection({ pairs })).toBeNull();
+    expect(duplicateSelection({ pairs, keepId: 'u1' })).toBeNull();
+    expect(duplicateSelection({ pairs, keepId: 'a1' })).toBeNull();
+    expect(
+      duplicateSelection({ pairs: [{ ...pairs[0]!, protected: true }], keepId: 'b1' }),
+    ).toBeNull();
+    expect(removeDuplicates(result.dataset, { pairs, keepId: 'b1' }).dataset.unlabeled).toEqual([]);
+  });
+
+  it('먼저 들어온 사진을 지우면 같은 내용의 다른 사본은 남긴 사진에 연결한다', () => {
+    const ds = smallDataset();
+    ds.photos['a2'] = photo('a2', { duplicateOf: 'a1' });
+    ds.photos['b2'] = photo('b2', { duplicateOf: 'a1' });
+    const pairs = reviewDuplicates(ds).slice(0, 1);
+    const after = removeDuplicates(ds, { pairs, keepId: 'b2' }).dataset;
+    expect(after.photos.b2?.duplicateOf).toBeUndefined();
+    expect(duplicatePairs(after)).toMatchObject([
+      { first: { id: 'b2' }, copy: { id: 'a2' }, conflict: true },
+    ]);
+    expect(removeDuplicates(after, { pairs, keepId: 'b2' }).removed).toBe(0);
+  });
+
   it('서로 다른 이름표에 있는 중복 쌍을 앞에 두고 두 이름표를 모두 알려 준다', () => {
     const ds = smallDataset();
     ds.photos['a3'] = photo('a3', { duplicateOf: 'a1' });
@@ -94,6 +128,7 @@ describe('이름표 추가', () => {
     const ds = smallDataset();
     expect(validateNewLabel(ds, '   ')).toBe('empty');
     expect(validateNewLabel(ds, '양품')).toBe('duplicate');
+    expect(validateNewLabel(ds, '양품'.normalize('NFD'))).toBe('duplicate');
     expect(validateNewLabel(ds, ' 재검 ')).toBeNull();
   });
 
@@ -126,6 +161,18 @@ describe('개수와 빈 상태', () => {
     expect(reviewedCount(ds)).toBe(4);
     expect(boxCountsByClass(ds)).toEqual({ 찍힘: 4, 긁힘: 4 });
   });
+  it('검출 권장량은 같은 사진의 박스를 한 번만 세고 이어 받는 중에는 장수를 확정하지 않는다', () => {
+    const ds = detectionDataset(4, 10, 3);
+    ds.classes.push('깨짐');
+    ds.annotations.d1!.reviewed = false;
+    expect(reviewedPhotosByClass(ds)).toEqual([
+      { label: '긁힘', count: 1 },
+      { label: '찍힘', count: 2 },
+      { label: '깨짐', count: 0 },
+    ]);
+    ds.more = { cursor: 'next', fresh: 10, total: 250 };
+    expect(reviewedPhotosByClass(ds)).toBeUndefined();
+  });
 });
 
 describe('정상 이름표', () => {
@@ -138,6 +185,9 @@ describe('정상 이름표', () => {
   });
   it('정상 이름표가 있는 프로젝트에서만 이름표에 색을 준다', () => {
     expect(labelTone(null, '양품')).toBeUndefined();
+    expect(labelTone(null, '정상', ['양품', '정상'])).toBe('ok');
+    expect(labelTone(null, '정상-불량', ['정상'])).toBe('bad');
+    expect(labelTone(null, '양품', [])).toBeUndefined();
     expect(labelTone('양품', '양품')).toBe('ok');
     expect(labelTone('OK', 'ok')).toBe('ok');
     expect(labelTone('양품', '불량')).toBe('bad');

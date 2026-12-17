@@ -122,6 +122,17 @@ describe('가짜 어댑터: 폴더 검사', () => {
     const guard = { revision: target.decisionRevision, policyRevision: run.policyRevision };
     const decided = await api.decideInspection(id, started.id, target.id, 'OK', guard);
     expect(decided.decisionRevision).toBe(1);
+    const current = (
+      await api.listInspectionRows(id, started.id, { current: true, verdict: 'REVIEW' })
+    ).items;
+    expect(current).toHaveLength(review.length - 1);
+    expect(current.some((r) => r.id === target.id)).toBe(false);
+    expect(
+      (await api.listInspectionRows(id, started.id, { verdict: 'REVIEW' })).items,
+    ).toHaveLength(review.length);
+    expect(
+      (await api.listInspectionRows(id, started.id, { current: true, verdict: 'OK' })).items,
+    ).toContainEqual(expect.objectContaining({ id: target.id, decision: 'OK' }));
     const next = { revision: decided.decisionRevision, policyRevision: run.policyRevision };
     await expect(
       api.decideInspection(id, started.id, target.id, 'NG', next),
@@ -140,13 +151,24 @@ describe('가짜 어댑터: 폴더 검사', () => {
     ).rejects.toMatchObject({ code: 'policy_changed' });
     const undone = await api.undoInspection(id, started.id, target.id, next);
     expect(undone).toMatchObject({ decision: null, reviewer: null, decisionRevision: 2 });
+    const changes = await api.listInspectionRows(id, started.id, { changedAfter: 0 });
+    expect(changes.items).toEqual([
+      expect.objectContaining({ id: target.id, decision: null, decisionRevision: 2 }),
+    ]);
+    expect((await api.listInspectionRows(id, started.id, { changedAfter: 2 })).items).toHaveLength(
+      0,
+    );
     await expect(
       api.undoInspection(id, started.id, target.id, { ...next, revision: 2 }),
     ).rejects.toMatchObject({ code: 'no_decision' });
     await api.decideInspection(id, started.id, target.id, 'OK', { ...next, revision: 2 });
     expect((await api.getInspection(id, started.id)).reviewCount).toBe(review.length - 1);
     const copy = await api.copyInspection(id, started.id, folders.output[0] as string);
-    expect(copy.snapshot).toContain(started.id);
+    // 사람이 여는 폴더 이름: 식별자가 아니라 프로젝트_검사 시각_검사 이름_복사 시각
+    expect(copy.snapshot).not.toContain(started.id);
+    expect(copy.snapshot).toMatch(/_\d{4}-\d{2}-\d{2}_\d{4}_폴더 검사 .+_복사 /);
+    const finished = await api.getInspection(id, started.id);
+    expect(Object.values(copy.copied ?? {}).reduce((a, b) => a + b, 0)).toBe(finished.processed);
   });
 
   it('중지하면 멈춘 사진까지만 기록하고 aborted가 된다', async () => {

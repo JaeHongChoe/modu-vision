@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useProject, useAddLabel, useDeleteLabel, useRenameLabel } from '../../api';
 import { Button } from '../../components/Button';
+import { reservedMaskName } from '../../domain/exchange';
 import { detection as M } from '../../messages';
 
 export function DetectionClasses({
@@ -16,7 +17,8 @@ export function DetectionClasses({
   disabled: boolean;
   onBusy: (busy: boolean) => void;
 }) {
-  const operate = useProject(projectId).data?.access?.actions.includes('operate') ?? true;
+  const project = useProject(projectId).data;
+  const operate = project?.access?.actions.includes('operate') ?? true;
   const add = useAddLabel(projectId);
   const rename = useRenameLabel(projectId);
   const remove = useDeleteLabel(projectId);
@@ -24,6 +26,9 @@ export function DetectionClasses({
   const [name, setName] = useState('');
   const [originalName, setOriginalName] = useState('');
   const [error, setError] = useState('');
+  const errorId = useId();
+  const reserved = mode && reservedMaskName(project?.task, name);
+  const issue = reserved ? M.reservedName : error;
   const busy = add.isPending || rename.isPending || remove.isPending;
   const options = {
     onSuccess: () => {
@@ -48,7 +53,7 @@ export function DetectionClasses({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!name.trim() || busy) return;
+            if (!name.trim() || busy || reserved) return;
             setError('');
             if (mode === 'add') add.mutate(name, { ...options, onSettled: undefined });
             else
@@ -63,11 +68,16 @@ export function DetectionClasses({
             <input
               autoFocus
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              aria-invalid={Boolean(issue)}
+              aria-describedby={issue ? errorId : undefined}
+              onChange={(e) => {
+                setName(e.target.value);
+                setError('');
+              }}
               disabled={busy}
             />
           </label>
-          <Button type="submit" size="sm" disabled={busy || !name.trim()}>
+          <Button type="submit" size="sm" disabled={busy || !name.trim() || Boolean(reserved)}>
             {M.saveClass}
           </Button>
           <Button
@@ -75,6 +85,7 @@ export function DetectionClasses({
             disabled={busy}
             onClick={() => {
               setMode(null);
+              setError('');
               onBusy(false);
             }}
           >
@@ -103,7 +114,11 @@ export function DetectionClasses({
           </Button>
         </>
       )}
-      {error && <p role="alert">{error}</p>}
+      {issue && (
+        <p role="alert" id={errorId}>
+          {issue}
+        </p>
+      )}
     </div>
   );
 }

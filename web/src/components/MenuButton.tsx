@@ -17,12 +17,14 @@ export function MenuButton({
   label,
   ariaLabel,
   items,
+  disabled = false,
   className,
   align = 'end',
 }: {
   label: ReactNode;
   ariaLabel?: string;
   items: MenuItem[];
+  disabled?: boolean;
   className?: string;
   align?: 'start' | 'end';
 }) {
@@ -58,6 +60,7 @@ export function MenuButton({
     list[next]?.focus();
   };
 
+  if (disabled && open) setOpen(false);
   if (items.length === 0) return null;
   return (
     <div className={['menu-wrap', className].filter(Boolean).join(' ')} ref={root}>
@@ -65,6 +68,7 @@ export function MenuButton({
         ref={button}
         type="button"
         className="btn sm menu-trigger"
+        disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}

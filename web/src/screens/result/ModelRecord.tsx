@@ -9,22 +9,118 @@ import {
   type ModelListItem,
   type Reevaluation,
 } from '../../api';
+import { EvaluationMisses } from '../../components/EvaluationMisses';
 import { LinkButton } from '../../components/Button';
 import { FormError } from '../../components/FormError';
 import { Pill } from '../../components/Tag';
-import { formatUnix } from '../../domain/format';
+import { formatStampSeconds } from '../../domain/format';
 import { record as M } from '../../messages.record';
 
 /** 기록 없는 이전 모델: 서버가 legacyModel이라 했거나 학습 자료 기록(manifestDigest)이 없다. */
 export const isLegacyModel = (m: Pick<ModelListItem, 'legacyModel' | 'manifestDigest'>) =>
   m.legacyModel === true || m.manifestDigest === null;
 
-/** 다시 평가할 수 있는 모델: 기록이 있고, 시험 사진을 나눠 두었고, 후보 시험의 검증 전용 모델이 아니다. */
-const canReevaluate = (m: ModelListItem) =>
-  !isLegacyModel(m) && !m.validationOnly && (m.splitCounts?.test ?? 1) > 0;
+/** 자동 학습으로 고른 모델도 처음에는 검증 전용이었다. 시험 결과가 있으면 선택이 끝난 모델이다. */
+export const canReevaluate = (
+  m: Pick<
+    ModelListItem,
+    | 'legacyModel'
+    | 'manifestDigest'
+    | 'validationOnly'
+    | 'metrics'
+    | 'splitCounts'
+    | 'inputFormatBlocked'
+  >,
+) =>
+  !m.inputFormatBlocked &&
+  !isLegacyModel(m) &&
+  (!m.validationOnly || (m.metrics.test?.total ?? 0) > 0) &&
+  (m.splitCounts?.test ?? 1) > 0;
+
+const evaluatedAt = (e: Reevaluation) =>
+  formatStampSeconds(new Date(e.evaluatedAt * 1000).toISOString());
 
 export function stageText(stage: EvaluationStage | null, busy: string): string {
   return stage === 'waiting' ? M.waiting : stage === 'evaluating' ? M.evaluating : busy;
+}
+
+/** 결과 머리와 아래 기록에서 같은 모델의 변경 수와 평가 이력을 읽습니다. */
+export function useTrainingHistory(projectId: string, model?: ModelListItem) {
+  const known = !!model && (model.manifestDigest !== undefined || model.legacyModel !== undefined);
+  const changes = useInputChanges(projectId, known);
+  const history = useReevaluations(
+    projectId,
+    model?.id ?? null,
+    known && !!model && !isLegacyModel(model),
+  );
+  const change = known
+    ? changes.data?.find((c) => c.modelId === model?.id && !c.running)
+    : undefined;
+  const changed = change?.count ? change : undefined;
+  const items = history.data ?? [];
+  return {
+    known,
+    changed,
+    items,
+    changesFailed: known && changes.isError,
+    failed: history.isError,
+    loading: history.isFetching || changes.isFetching,
+    retry: () => {
+      if (history.isError) void history.refetch();
+      if (changes.isError) void changes.refetch();
+    },
+    latest: history.isError ? undefined : items[0],
+  };
+}
+
+function ReloadHistory({ history }: { history: ReturnType<typeof useTrainingHistory> }) {
+  if (!history.failed && !history.changesFailed) return null;
+  return (
+    <LinkButton disabled={history.loading} onClick={history.retry}>
+      {history.loading ? M.historyLoading : M.retryHistory}
+    </LinkButton>
+  );
+}
+
+const recordTarget = (id: string) => `model-evaluation-${id}`;
+
+export function TrainingHistoryNote({
+  model,
+  history,
+}: {
+  model: Pick<ModelListItem, 'id' | 'manifestDigest' | 'legacyModel'>;
+  history: ReturnType<typeof useTrainingHistory>;
+}) {
+  const { changed, latest, failed, changesFailed } = history;
+  if (!history.known || isLegacyModel(model) || (!changed && !latest && !failed && !changesFailed))
+    return null;
+  return (
+    <div id="result-history-note" className="training-history-note small" role="note" tabIndex={-1}>
+      {latest ? (
+        <>
+          <b>
+            {M.lastReview} · {evaluatedAt(latest)}
+          </b>{' '}
+          <span>
+            {M.testUse(latest.evaluated, latest.originalTotal)} · {summaryOf(latest)}
+            {latest.partial ? ` · ${M.partial}` : ''}
+          </span>
+        </>
+      ) : (
+        <>
+          {!changesFailed && changed && <span>{M.changedSince(changed)}</span>}
+          {failed && <span>{M.historyFailed}</span>}
+        </>
+      )}
+      {changesFailed && <span>{M.changesFailed}</span>}
+      <ReloadHistory history={history} />
+      {(latest || (!failed && !changesFailed)) && (
+        <a href={`#${recordTarget(model.id)}`} className="link">
+          {latest ? M.reviewDetails : M.checkRecord}
+        </a>
+      )}
+    </div>
+  );
 }
 
 /**
@@ -44,9 +140,9 @@ export function ModelRecord({
 }) {
   const person = usePersonName();
   const api = useApi();
-  const known = model.manifestDigest !== undefined || model.legacyModel !== undefined;
-  const changes = useInputChanges(projectId, known);
-  const history = useReevaluations(projectId, model.id, known && canReevaluate(model));
+  const history = useTrainingHistory(projectId, model);
+  const { known, changed, items, failed, latest, changesFailed } = history;
+  const target = compact ? undefined : recordTarget(model.id);
   const run = useReevaluate(projectId, model.id);
   if (!known) return null;
   if (isLegacyModel(model))
@@ -55,16 +151,27 @@ export function ModelRecord({
         <p className="small muted">{M.legacy}</p>
       </div>
     );
-  const changed = changes.data?.find((c) => c.modelId === model.id && !c.running)?.count ?? 0;
-  const items = history.data ?? [];
-  const latest = items[0];
   return (
-    <div className="model-record stack-sm">
-      {(!compact || changed > 0) && (
+    <div
+      className="model-record stack-sm"
+      id={!latest ? target : undefined}
+      tabIndex={target && !latest ? -1 : undefined}
+    >
+      {(!compact || changed || changesFailed) && (
         <p className="small muted">
           {compact ? '' : M.frozen}
-          {changed > 0 ? `${compact ? '' : ' '}${M.changed(changed)}` : ''}
+          {changesFailed
+            ? ' ' + M.changesFailed
+            : changed
+              ? `${compact ? '' : ' '}${M.changed(changed)}`
+              : ''}
         </p>
+      )}
+      {(failed || changesFailed) && (
+        <div className="row small" role="alert">
+          {failed && <span>{M.historyFailed}</span>}
+          <ReloadHistory history={history} />
+        </div>
       )}
       {api.evaluations && canReevaluate(model) && (
         <div className="row record-actions">
@@ -83,7 +190,7 @@ export function ModelRecord({
           )}
           {run.isSuccess && !run.isPending && (
             <span className="small form-ok" role="status">
-              {M.reevaluated}
+              {run.data && hasFailures(run.data) ? M.unscored : M.reevaluated}
             </span>
           )}
         </div>
@@ -93,17 +200,16 @@ export function ModelRecord({
           {run.error instanceof ApiError ? run.error.message : M.evaluationFailed}
         </FormError>
       )}
-      {history.error && <p className="small muted">{M.historyFailed}</p>}
       {latest && (
         <details className="adv record-history">
           <summary>
             {M.history(items.length)}{' '}
             <span className="muted small">
-              — {formatUnix(latest.evaluatedAt)} · {summaryOf(latest)}
+              — {evaluatedAt(latest)} · {summaryOf(latest)}
               {latest.partial ? ` · ${M.partial}` : ''}
             </span>
           </summary>
-          <div className="body stack">
+          <div className="body stack" id={target} tabIndex={target ? -1 : undefined}>
             <p className="small muted">{M.reevaluateNote}</p>
             <div className="table-scroll">
               <table className="data-table">
@@ -118,7 +224,7 @@ export function ModelRecord({
                 <tbody>
                   {items.map((e) => (
                     <tr key={e.id}>
-                      <td>{formatUnix(e.evaluatedAt)}</td>
+                      <td>{evaluatedAt(e)}</td>
                       <td>{person(e.evaluatedBy)}</td>
                       <td>
                         {M.photos(e.evaluated, e.originalTotal)}
@@ -136,7 +242,18 @@ export function ModelRecord({
                           </span>
                         )}
                       </td>
-                      <td>{summaryOf(e)}</td>
+                      <td>
+                        {summaryOf(e)}{' '}
+                        {!hasFailures(e) && (
+                          <EvaluationMisses
+                            projectId={projectId}
+                            modelId={model.id}
+                            evaluationId={e.id}
+                            metric={categoryOnly(e) ? 'wrong' : 'missed'}
+                            total={categoryOnly(e) ? e.metrics?.wrong : e.metrics?.missed}
+                          />
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -150,9 +267,21 @@ export function ModelRecord({
   );
 }
 
-function summaryOf(e: Reevaluation): string {
+/** 종류 이름을 맞히는 평가에서는 오분류를 놓친 불량으로 부르지 않습니다. */
+function categoryOnly(e: Reevaluation) {
+  return e.metrics?.missed == null && e.metrics?.falseRejects == null && e.metrics?.wrong != null;
+}
+
+function hasFailures(e: Reevaluation): boolean {
+  return Boolean(e.metrics?.failed) || Object.values(e.exclusions).includes('processing_failed');
+}
+
+export function summaryOf(e: Reevaluation): string {
+  if (hasFailures(e)) return M.unscored;
   const m = e.metrics;
   if (!m || !m.total) return M.noneLeft;
-  if (m.missed != null) return M.resultInspection(m.missed, m.falseRejects ?? 0, m.review ?? 0);
+  if (m.missed != null || m.falseRejects != null)
+    return M.resultInspection(m.missed, m.falseRejects, m.review);
+  if (m.correct == null && m.wrong == null) return M.unknown;
   return M.resultCorrect(m.correct ?? m.total - (m.wrong ?? 0), m.total);
 }

@@ -385,3 +385,31 @@ def test_cancel_between_start_and_attempt_is_fenced_and_closed(tmp_path,monkeypa
     monkeypatch.setattr(store,'begin_attempt',raced)
     assert jobs.run(ref.id).state=='aborted'
     assert not target.exists()
+
+
+def test_restore_rewrites_paths_in_tables_without_rowid(tmp_path):
+    """A table created WITHOUT ROWID has no rowid to select; its rows are found by their primary key instead."""
+    import sqlite3
+    from contextlib import closing
+
+    from backend.team_restore import rebind_db
+
+    path = tmp_path / "catalog.sqlite"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("create table counts(bucket text, pending integer, primary key(bucket, pending)) without rowid")
+        db.execute("insert into counts values('ok', 3)")
+        db.execute("create table places(source_dir text primary key, note text, spec text) without rowid")
+        db.execute("insert into places values('/old-root/in', '/old-root/in 의 사진', ?)",
+                   ('{"output_dir": "/old-root/out", "title": "/old-root/out"}',))
+        db.execute("insert into places values('/elsewhere/in', '그대로', '{}')")
+        db.execute("create table plain(image_path text)")
+        db.execute("insert into plain values('/old-root/projects/a')")
+    rebind_db(path, "/old-root", "/new-root")
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("select * from counts").fetchall() == [("ok", 3)]
+        # The key column and the path inside the JSON move; text that is not a path field stays as written.
+        assert db.execute("select * from places order by source_dir").fetchall() == [
+            ("/elsewhere/in", "그대로", "{}"),
+            ("/new-root/in", "/old-root/in 의 사진", '{"output_dir": "/new-root/out", "title": "/old-root/out"}'),
+        ]
+        assert db.execute("select image_path from plain").fetchall() == [("/new-root/projects/a",)]

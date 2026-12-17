@@ -1,10 +1,29 @@
 import { describe, expect, it } from 'vitest';
+import { exchange } from '../messages.site';
 import { friendlyMessage } from './errors';
 import { SessionError, accountError, validUsername } from './session';
 import { detectionResults } from './http/detectionMapping';
 import type { DetectionDataset } from './types';
 
 // 실제 자료가 드러낸 거절을 화면이 한국어로 말하는지 확인한다.
+
+it('원래 이름표를 그대로 쓸 때와 이름을 합칠 때의 안내를 구별한다', () => {
+  expect(exchange.collision('얼룩', '얼룩')).toBe('기존 ‘얼룩’ 이름표를 그대로 사용합니다.');
+  expect(exchange.collision('새 얼룩', '얼룩')).toBe(
+    '‘새 얼룩’ 이름표를 기존 ‘얼룩’ 이름표와 합칩니다.',
+  );
+});
+
+it('사진 한 장과 묶음 전체의 전송 한도를 구별한다', () => {
+  expect(friendlyMessage('too_large', '크기 초과')).toContain('50 MiB');
+  const message = friendlyMessage('too_large', '크기 초과', {
+    scope: 'upload',
+    limitBytes: 256 * 1024 ** 2,
+  });
+  expect(message).toContain('256 MiB');
+  expect(message).toContain('짝을 맞춰');
+  expect(message).not.toContain('50 MiB');
+});
 
 describe('이름표 가져오기: 쓸 수 없는 클래스 이름', () => {
   it("'/'가 든 이름을 짚고 고치는 법을 말한다", () => {
@@ -79,7 +98,7 @@ describe('검출 결과가 0에 가까우면 제목이 그렇게 말한다', () 
       },
       dataset,
     );
-    expect(r.headline.before).toBe('모델이 검증 사진의 결함 21곳 중 하나도 찾지 못했습니다');
+    expect(r.headline.before).toBe('모델이 검증 사진의 불량 21곳 중 하나도 찾지 못했습니다');
     // 이전 서버(사유 없음): 다음 할 일 하나는 사전 학습 파일 확인
     expect(r.dense?.next).toBe('pretrainedOff');
     expect(r.dense?.unreliable.map((i) => i.kind)).toEqual(['object', 'falseMarks']);
@@ -104,7 +123,7 @@ describe('검출 결과가 0에 가까우면 제목이 그렇게 말한다', () 
       dataset,
     );
     // 종류별 합(21)이 아니라 서버의 정답 박스 수(62)
-    expect(r.headline.before).toBe('모델이 검증 사진의 결함 62곳 중 하나도 찾지 못했습니다');
+    expect(r.headline.before).toBe('모델이 검증 사진의 불량 62곳 중 하나도 찾지 못했습니다');
     expect(r.dense?.photo).toEqual({ hit: 0, total: 19, rate: 0 });
     expect(r.dense?.next).toBe('pretrainedFile');
   });

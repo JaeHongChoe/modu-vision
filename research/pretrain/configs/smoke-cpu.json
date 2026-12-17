@@ -1,0 +1,12 @@
+{
+  "seed": 0,
+  "data": {"group_cap": 4, "epoch_images": 64, "workers": 0, "source_weights": {"synth-a": 1.0, "synth-b": 1.0}},
+  "crops": {"global_size": 56, "local_size": 28, "local_count": 2, "max_downscale": 4.0},
+  "model": {"arch": "vit_small_patch14_reg4_dinov2",
+            "overrides": {"embed_dim": 48, "depth": 2, "num_heads": 2, "img_size": 56}, "drop_path": 0.1},
+  "objective": {"head_dim": 256, "head_hidden": 128, "head_bottleneck": 64, "weak_weight": 0.5,
+                "dense_weight": 0.5, "anchor_weight": 0.1},
+  "optim": {"warmup_images": 32, "base_lr": 5e-4},
+  "train": {"epochs": 2, "batch_per_device": 8, "accumulate": 2, "precision": "fp32", "device": "cpu",
+            "checkpoint_every_steps": 3, "log_every_steps": 1, "drift_every_steps": 2, "drift_probe_count": 8}
+}

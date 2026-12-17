@@ -25,7 +25,11 @@
     box-shadow 0.15s;
   min-width: 0;
 }
-.taskcard:hover {
+.taskcard:has(input:disabled) {
+  cursor: default;
+  background: var(--surface-2);
+}
+.taskcard:hover:not(:has(input:disabled)) {
   border-color: var(--line-strong);
 }
 .taskcard input {
@@ -67,6 +71,12 @@
   font-size: var(--fs-sm);
   color: var(--text-3);
 }
+/* 불량 위치 검출 카드: 쓸 만한 결과에 필요한 것 한 줄 */
+.taskcard .ex.limit {
+  color: var(--text-2);
+  border-top: 1px solid var(--line);
+  padding-top: var(--s-2);
+}
 .taskcard .check {
   position: absolute;
   top: 16px;
@@ -90,6 +100,10 @@
   align-items: flex-end;
   flex-wrap: wrap;
 }
+.startrow .team-role-field {
+  flex: 0 1 auto;
+  min-width: min(100%, 160px);
+}
 .field {
   display: flex;
   flex-direction: column;
@@ -110,6 +124,10 @@
   background: var(--surface);
   font-size: var(--fs-md);
   width: 100%;
+}
+.input::placeholder {
+  color: var(--text-3);
+  opacity: 1;
 }
 .input:focus {
   border-color: var(--accent);
@@ -243,7 +261,7 @@
 }
 .recent-acts {
   display: flex;
-  gap: 2px;
+  gap: var(--s-1);
   flex: none;
 }
 .recent-rename {
@@ -259,6 +277,14 @@
   display: flex;
   flex-direction: column;
   gap: var(--s-3);
+}
+#home-project-search,
+#home-create {
+  scroll-margin-top: calc(var(--header-h) + var(--s-5));
+}
+.home-find .input {
+  width: 17rem;
+  max-width: 100%;
 }
 .home-head h2 {
   margin: 0;
@@ -317,6 +343,7 @@
 }
 .task-attached {
   grid-column: 1 / -1;
+  scroll-margin-block-end: var(--s-4);
   display: flex;
   flex-direction: column;
   gap: var(--s-3);
@@ -339,6 +366,12 @@
   color: var(--text-2);
   padding: var(--s-2) 0;
 }
+.more-tasks > summary .more-kinds {
+  margin-left: var(--s-2);
+  font-weight: 400;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
 .more-tasks > summary:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -350,6 +383,7 @@
 }
 .sample-line {
   display: flex;
+  min-height: 32px;
   align-items: center;
   gap: var(--s-3);
   flex-wrap: wrap;
@@ -434,4 +468,29 @@
 /* 이어하기 줄의 자동 합격 표시: 보류만 글자색으로 구분하고 낱말이 뜻을 말한다 */
 .pass-flag.held {
   color: var(--review);
+}
+/* 담당자 오늘: 프로젝트별 자동 합격 한 줄. 재검 줄과 같은 모양이고, 열린 줄은 왼쪽 띠를 중립색으로 둔다 */
+.pass-line .pass-flag {
+  font-weight: 700;
+  white-space: nowrap;
+  min-width: 7em;
+}
+.pass-line.is-open {
+  border-left-color: var(--line-strong);
+}
+
+/* 좁은 폭: 이어하기의 다음 할 일은 이름 아래 줄로 내려 이름이 한 글자씩 접히지 않게 한다 */
+@media (max-width: 640px) {
+  .recent .recent-open {
+    flex-wrap: wrap;
+    row-gap: var(--s-1);
+  }
+  .recent .meta {
+    flex-basis: calc(100% - 48px - var(--s-4));
+  }
+  .recent .next {
+    flex-basis: 100%;
+    padding-left: calc(48px + var(--s-4));
+    white-space: normal;
+  }
 }

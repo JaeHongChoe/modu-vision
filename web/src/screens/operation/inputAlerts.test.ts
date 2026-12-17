@@ -1,0 +1,104 @@
+import { expect, it } from 'vitest';
+import { inputAlerts } from './inputAlerts';
+
+it('shows stopped input and model mismatch independently for each source', () => {
+  const row = {
+    id: 'one',
+    state: 'running' as const,
+    inputStopped: true,
+    modelMismatch: true,
+    lastPhotoAt: null,
+    modelId: null,
+    expectedIntervalSeconds: 30,
+  };
+  const alerts = inputAlerts({
+    activeModelId: null,
+    watches: [row],
+    lineKeys: [{ ...row, inputStopped: false }],
+  });
+  expect(alerts.map((a) => a.text)).toEqual([
+    '실시간 검사 one · 예상 간격(30초) 안에 사진을 접수하지 못했습니다. 장비의 저장 상태와 입력 폴더를 확인하십시오. 현재 운영 모델과 검사 모델이 다릅니다.',
+    '라인 one · 현재 운영 모델과 검사 모델이 다릅니다.',
+  ]);
+  const modelId = 'job_ab12cdef0123456789';
+  const named = inputAlerts(
+    {
+      activeModelId: 'job_new',
+      watches: [],
+      lineKeys: [{ ...row, modelId, displayName: '입고 라인' }],
+    },
+    () => '분류 경량형 (모델 번호 ab12cd)',
+  );
+  expect(named[0]?.text).toContain('입고 라인');
+  expect(named[0]?.text).toContain('검사 모델 · 분류 경량형 (모델 번호 ab12cd)');
+  expect(named[0]?.text).not.toContain(modelId);
+});
+
+it('이름과 번호 앞 여덟 글자가 같은 장비의 라인 입력 경고도 키 번호로 구분한다', () => {
+  const row = {
+    state: 'stopped' as const,
+    inputStopped: false,
+    modelMismatch: false,
+    lastPhotoAt: null,
+    modelId: null,
+    expectedIntervalSeconds: 30,
+    canResume: true,
+    stopReason: '장비 점검',
+    displayName: '최종 검사 장비',
+  };
+  const ids = ['00000000a', '00000000b', '123456789'];
+  const alerts = inputAlerts({
+    activeModelId: null,
+    watches: [],
+    lineKeys: ids.map((id) => ({ ...row, id })),
+  });
+  expect(alerts).toHaveLength(3);
+  ids.forEach((id, i) => {
+    expect(alerts[i]?.text).toContain(row.displayName);
+    expect(alerts[i]?.text).toContain(i === 2 ? id.slice(0, 8) : id);
+    expect(alerts[i]?.resume).toEqual({ id, line: true });
+  });
+});
+
+it('중지 사유는 남기고 권한과 관계없이 재개하라고 하던 안내는 분리한다', () => {
+  const row = {
+    id: 'first',
+    state: 'stopped' as const,
+    inputStopped: false,
+    modelMismatch: false,
+    lastPhotoAt: null,
+    modelId: null,
+    expectedIntervalSeconds: 30,
+    canResume: true,
+    stopReason: '모델이 변경되었습니다. 운영 모델을 확인한 뒤 라인 입력을 재개하십시오.',
+  };
+  const labels = inputAlerts({ activeModelId: null, watches: [], lineKeys: [row] });
+  expect(labels.map((a) => a.text)).toEqual(['라인 first · 모델이 변경되었습니다.']);
+  expect(labels[0]?.resume).toEqual({ id: 'first', line: true });
+  const independent = inputAlerts({ activeModelId: null, watches: [row], lineKeys: [] });
+  expect(independent[0]?.text).toContain(row.stopReason);
+});
+
+it('단일 설치의 장비 미도착은 폴더 감시 및 팀 서버의 안내와 구별한다', () => {
+  const row = {
+    id: 'device',
+    state: 'running' as const,
+    inputStopped: true,
+    modelMismatch: false,
+    lastPhotoAt: null,
+    modelId: null,
+    expectedIntervalSeconds: 30,
+  };
+  const status = { activeModelId: null, watches: [row], lineKeys: [row] };
+  const [watch, line] = inputAlerts(status, undefined, false);
+  expect(watch?.soloMonitor).toBe(false);
+  expect(watch?.text).toBe(
+    '실시간 검사 device · 예상 간격(30초) 안에 사진을 접수하지 못했습니다. 장비의 저장 상태와 입력 폴더를 확인하십시오.',
+  );
+  expect(line?.soloMonitor).toBe(true);
+  expect(line?.text).toContain('혼자 쓰는 설치에서는 장비의 사진을 받을 수 없습니다.');
+  expect(line?.text).not.toContain('장비가 사진을 보내고');
+  const team = inputAlerts(status, undefined, true);
+  expect(team.every((item) => !item.soloMonitor)).toBe(true);
+  expect(team[1]?.text).toContain('장비가 사진을 보내고 있는지 확인하십시오.');
+});

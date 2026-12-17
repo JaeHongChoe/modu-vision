@@ -1,3 +1,5 @@
+import { pretrainingBlocks } from '../../domain/denseReading';
+import { inspectionNeedsPretrained } from '../../messages.weak';
 import type {
   AdvancedOptions,
   CandidateEstimate,
@@ -6,16 +8,27 @@ import type {
   DefaultValue,
   ModelComparison,
   ModelDescription,
+  ModelDescriptionPatch,
   ModelList,
   ModelListItem,
   SearchCandidate,
   SearchInput,
   SearchJob,
+  SearchTimeEstimate,
   TrainingCatalogue,
   TrainingPreflight,
 } from '../training';
 import { friendlyMessage } from '../errors';
-import { ApiError, type TaskKind } from '../types';
+import { modelTitle } from '../../domain/modelNames';
+import {
+  designationWarning,
+  type DesignationEntry,
+  type DesignationHistory,
+  type DesignationInput,
+  type DesignationPreview,
+  type ValidationFacts,
+} from '../designation';
+import { ApiError, type TaskKind, type TrainingJob } from '../types';
 
 const NAMES: Record<string, [string, string]> = {
   classification: ['efficientnet_b0', 'efficientnet_b3'],
@@ -59,7 +72,7 @@ const DISPLAY: Record<string, string> = {
   patch_resnet34: '원본 패치 표준형',
   patch_dinov2_s: '원본 패치 DINOv2 소형',
   patch_dinov2_b: '원본 패치 DINOv2 기본형',
-  oriented_yolox_tiny: '회전 박스 탐지 (실험용)',
+  oriented_yolox_tiny: '회전 박스 검출 (실험용)',
   rfdetr_nano_obb: 'RF-DETR Nano 회전 박스 (실험용)',
 };
 
@@ -104,7 +117,7 @@ function orientedEntry(base: CatalogueModel): CatalogueModel {
     ranges,
     model: 'oriented_yolox_tiny',
     displayName: DISPLAY.oriented_yolox_tiny ?? null,
-    typicalUse: '길쭉한 부품의 축 정렬 (실험용)',
+    typicalUse: '길쭉한 부품의 축 정렬',
     warmStart: false,
     pretrainedAvailable: false,
     pretrainedChoices: [false],
@@ -172,14 +185,22 @@ const SYNTHESIS_SCHEMA = {
   },
 };
 
-function patchEntry(model: string, base: CatalogueModel): CatalogueModel {
+function patchEntry(model: string, base: CatalogueModel, task: string): CatalogueModel {
+  const input =
+    task === 'classification'
+      ? '양품과 불량 이름표로 학습합니다. 사진에 불량 위치를 표시할 필요는 없습니다.'
+      : task === 'detection'
+        ? '확인한 박스로 불량 위치를 학습합니다.'
+        : '사진에 칠하고 확인한 불량 영역으로 학습합니다.';
   return {
     ...base,
     model,
     synthesis: SYNTHESIS_SCHEMA,
     displayName: DISPLAY[model] ?? null,
     typicalUse:
-      '실험용. 결함 위치를 칠한 사진이 충분할 때 원본 해상도에서 결함 위치 후보를 표시합니다. 실제 사진 시험에서는 기본 모델보다 낫다는 근거를 얻지 못했습니다.',
+      '실험용. ' +
+      input +
+      ' 원본 해상도에서 불량 위치 후보를 표시합니다. 실제 사진 시험에서는 기본 모델보다 낫다는 근거를 얻지 못했습니다.',
     ranges: {
       patchSize: [128, 256, 384],
       stride: [32, 384],
@@ -251,9 +272,9 @@ export function fakeCatalogue(kind: TaskKind): TrainingCatalogue {
     defaults: defaultsOf(task, anomaly),
     typicalUse: {
       classification: '사진 전체의 종류 분류',
-      detection: '결함 상자 위치',
-      segmentation: '결함 경계 마스크',
-      anomaly: '양품 타일과의 차이',
+      detection: '불량 박스 위치',
+      segmentation: '불량 영역의 모양',
+      anomaly: '양품 사진과 다른 부분',
     }[task] as string,
     engineAvailable: true,
     trainable: true,
@@ -295,10 +316,28 @@ export function fakeCatalogue(kind: TaskKind): TrainingCatalogue {
     },
   });
   const base = entry(a, 0);
-  const patch = anomaly ? [] : PATCH_MODELS.map((m) => patchEntry(m, base));
+  const patch = anomaly ? [] : PATCH_MODELS.map((m) => patchEntry(m, base, task));
   // 검출은 회전 박스 모델 두 가지가 더 있다. 서버가 말하는 용도 그대로이고, RF-DETR은 이 가짜 서버에 환경이 없다.
   const rotated = task === 'detection' ? [orientedEntry(entry(b, 1)), rfdetrEntry(base)] : [];
   return { task, default: a, models: [entry(a, 0), entry(b, 1), ...rotated, ...patch] };
+}
+
+/** 가짜 평가 숫자를 정하는 씨앗: 번호 형식을 바꿔도 시험이 기대하는 숫자는 그대로다. */
+const metricSeeds = new Map<string, string>();
+
+/**
+ * 서버처럼 생긴 작업 번호(job_ + 16진수 32자리). 같은 씨앗이면 같은 번호라 시험이 다시 돌아도 같다.
+ * legacy는 이전 형식의 번호로, 평가 숫자의 씨앗으로만 쓴다.
+ */
+export function fakeJobId(seed: string, legacy?: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i += 1) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  const id = `job_${h.toString(16).padStart(8, '0')}${'0'.repeat(24)}`;
+  if (legacy) metricSeeds.set(id, legacy);
+  return id;
 }
 
 interface Rec {
@@ -313,6 +352,8 @@ interface Rec {
     searchId: string | null;
   })[];
   active: string | null;
+  /** 운영 모델 지정 이력 (오래된 것부터) */
+  history: DesignationEntry[];
   searches: Map<string, FakeSearch>;
   seq: number;
 }
@@ -321,7 +362,17 @@ interface FakeSearch {
   job: SearchJob;
   step: number;
   stopping: boolean;
+  /** 시각(ms): 접수, 후보별 시작·끝, 끝난 때. 남은 시간 어림에 쓴다 (서버의 progress_estimate와 같은 규칙). */
+  createdAt: number;
+  starts: number[];
+  ends: number[];
+  finishedAt?: number;
+  /** 자동 학습: 진행을 넘길 때 마지막으로 읽은 지금 후보의 학습 작업 (읽기만 하는 남은 시간 어림이 다시 부르지 않게) */
+  child?: TrainingJob | null;
 }
+
+/** 가짜 시간: 실제 1초를 학습 20초로 보인다 (가짜 학습 화면의 SIMULATED_FACTOR와 같은 값). */
+const SEARCH_SECONDS_PER_MS = 20 / 1000;
 
 export class FakeTraining {
   private readonly recs = new Map<string, Rec>();
@@ -332,20 +383,29 @@ export class FakeTraining {
   legacy = false;
   scene = new Set<string>();
   private readonly seeded = new Set<string>();
+  private readonly savedValidation = new Map<string, ValidationFacts>();
 
-  constructor(private readonly speedUp: number) {}
+  constructor(
+    private readonly speedUp: number,
+    private readonly automaticProgress: (
+      projectId: string,
+      child: string,
+      stopping: boolean,
+    ) => TrainingJob,
+    private readonly automaticFinished: (projectId: string, state: SearchJob['state']) => void,
+  ) {}
 
   private rec(id: string): Rec {
     let r = this.recs.get(id);
     if (!r) {
-      r = { items: [], active: null, searches: new Map(), seq: 0 };
+      r = { items: [], active: null, history: [], searches: new Map(), seq: 0 };
       this.recs.set(id, r);
     }
     return r;
   }
 
   /** 이미 학습한 모델이 있는 프로젝트 (시작 화면의 예시) */
-  seed(projectId: string, kind: TaskKind) {
+  seed(projectId: string, kind: TaskKind, saved?: ValidationFacts) {
     const r = this.rec(projectId);
     const [a, b] = NAMES[taskOfKind(kind)] as [string, string];
     this.seeded.add(
@@ -361,7 +421,26 @@ export class FakeTraining {
       Date.now() / 1000 - 3600,
     );
     this.seeded.add(second);
-    r.active = null;
+    if (saved) {
+      this.savedValidation.set(second, saved);
+      return;
+    }
+    // 시작 화면 예시는 명시적 지정 이전부터 있던 프로젝트다: 서버의 이전처럼 쓰던 모델을 이전으로 지정해 둔다.
+    r.active = second;
+    r.history = [
+      {
+        id: `${projectId}-migration`,
+        at: new Date(Date.now() - 3_600_000).toISOString(),
+        actor: 'server',
+        origin: 'migration',
+        modelId: second,
+        modelDisplayName: null,
+        previousModelId: null,
+        reason: null,
+        validation: null,
+        warning: null,
+      },
+    ];
   }
 
   add(
@@ -377,14 +456,16 @@ export class FakeTraining {
   ): string {
     const r = this.rec(projectId);
     r.seq += 1;
-    const id = fixedId ?? `job_${projectId}_${r.seq}`;
+    const id = fixedId ?? fakeJobId(`${projectId}:${r.seq}`, `job_${projectId}_${r.seq}`);
     r.items.unshift({
       id,
       model,
       speed,
       createdAt,
       splitDigest: digest,
-      warmStart: warm,
+      warmStart:
+        warm &&
+        Object.entries(NAMES).some(([task, names]) => task !== 'anomaly' && names.includes(model)),
       options,
       counts: { train: 33, val: 7, test: searchId ? 7 : 7 },
       name: null,
@@ -396,7 +477,14 @@ export class FakeTraining {
   }
 
   latest(projectId: string): string | null {
-    return this.rec(projectId).items[0]?.id ?? null;
+    const r = this.rec(projectId);
+    return (
+      r.items.find((item) => {
+        if (!item.searchId) return true;
+        const search = r.searches.get(item.searchId)?.job;
+        return search?.automatic && search.selectedModelId === item.id;
+      })?.id ?? null
+    );
   }
 
   list(projectId: string): ModelList {
@@ -404,8 +492,13 @@ export class FakeTraining {
     return {
       items: r.items.map((i) => {
         const v = this.metrics(i.id);
+        const saved = this.savedValidation.get(i.id);
+        const counts = saved
+          ? { ...i.counts, val: saved.total ?? i.counts.val, test: 0 }
+          : i.counts;
         return {
           id: i.id,
+          displayName: this.nameOf(projectId, i.id),
           model: i.model,
           speed: i.speed,
           createdAt: i.createdAt,
@@ -414,25 +507,27 @@ export class FakeTraining {
           name: i.name,
           note: i.note,
           trainingOptions: i.options && Object.keys(i.options).length > 0 ? { ...i.options } : null,
-          splitCounts: i.counts,
+          splitCounts: counts,
           searchId: i.searchId,
           // 후보 시험이 만든 모델은 검증 사진으로만 평가한 기록이다.
-          validationOnly: i.searchId !== null,
+          validationOnly: i.searchId !== null || !!saved,
           // 학습할 때 고정한 자료의 기록. 시작 화면 예시 모델은 legacy 장면에서 기록 없는 이전 모델이다.
           ...(this.legacy && this.seeded.has(i.id)
             ? { legacyModel: true, manifestDigest: null }
             : { legacyModel: false, manifestDigest: `manifest-${i.splitDigest}-${i.id}` }),
           metrics: {
             val: {
-              total: i.counts.val,
-              missed: v.missed,
-              falseRejects: v.falseRejects,
-              review: v.review,
+              total: counts.val,
+              missed: saved ? saved.missed : v.missed,
+              missedLocations: saved?.missedLocations,
+              falseRejects: saved ? saved.overcalls : v.falseRejects,
+              review: saved ? null : v.review,
               wrong: null,
             },
-            test: i.searchId
-              ? null
-              : { total: i.counts.test, correct: i.counts.test - 1, failed: 0 },
+            test:
+              i.searchId || saved
+                ? null
+                : { total: i.counts.test, correct: i.counts.test - 1, failed: 0 },
           },
         };
       }),
@@ -443,11 +538,19 @@ export class FakeTraining {
   describe(
     projectId: string,
     modelId: string,
-    description: { name?: string | null; note?: string | null },
+    description: ModelDescriptionPatch,
   ): ModelDescription {
     const m = this.rec(projectId).items.find((i) => i.id === modelId);
     if (!m) throw new ApiError('not_found', '모델을 찾을 수 없습니다.');
     const clean = (v: string | null | undefined) => (v ?? '').trim() || null;
+    if (
+      ('expectedName' in description && description.expectedName !== m.name) ||
+      ('expectedNote' in description && description.expectedNote !== m.note)
+    )
+      throw new ApiError(
+        'model_description_conflict',
+        friendlyMessage('model_description_conflict', ''),
+      );
     if ('name' in description) m.name = clean(description.name);
     if ('note' in description) m.note = clean(description.note);
     return { id: modelId, name: m.name, note: m.note };
@@ -483,12 +586,103 @@ export class FakeTraining {
     return { estimatedSeconds: 60 * ((adv.epochs ?? 5) / 5) * 3, basis: { samples: [] } };
   }
 
-  setActive(projectId: string, modelId: string): string {
+  /** 모델이 학습 때 기록한 검증 사진의 판정 (가짜: 검증 7장 중 불량 3장) */
+  private facts(id: string): ValidationFacts {
+    const saved = this.savedValidation.get(id);
+    if (saved) return saved;
+    const v = this.metrics(id);
+    return { split: 'val', total: 7, defects: 3, missed: v.missed ?? 0, overcalls: v.falseRejects };
+  }
+
+  firstReader(projectId: string, modelId: string) {
     const r = this.rec(projectId);
-    if (!r.items.some((i) => i.id === modelId))
+    if (r.active) return;
+    r.history.push({
+      id: modelId,
+      at: new Date().toISOString(),
+      origin: 'reader',
+      actor: '나',
+      modelId,
+      previousModelId: null,
+    });
+    r.active = modelId;
+  }
+
+  preview(projectId: string, modelId: string, reader = false): DesignationPreview {
+    const r = this.rec(projectId);
+    if (!reader && !r.items.some((i) => i.id === modelId))
       throw new ApiError('not_found', '모델을 찾을 수 없습니다.');
+    const candidate = reader ? null : this.facts(modelId);
+    const warning = designationWarning(candidate);
+    const previous = r.history[r.history.length - 1]?.previousModelId ?? null;
+    return {
+      modelId,
+      modelDisplayName: this.nameOf(projectId, modelId),
+      currentModelId: r.active,
+      currentModelDisplayName: this.nameOf(projectId, r.active),
+      rollback: r.active !== null && previous === modelId,
+      alreadyDesignated: r.active === modelId,
+      candidate,
+      current: !reader && r.active && r.active !== modelId ? this.facts(r.active) : null,
+      warning,
+      reasonRequired: warning !== null,
+      fieldComparisonRequired: false,
+      pretrainedRequired: pretrainingBlocks(r.items.find((i) => i.id === modelId)),
+    };
+  }
+
+  setActive(
+    projectId: string,
+    modelId: string,
+    input: DesignationInput = {},
+    reader = false,
+  ): string {
+    const r = this.rec(projectId);
+    const p = this.preview(projectId, modelId, reader);
+    if ('expectedActiveModelId' in input && (input.expectedActiveModelId ?? null) !== r.active)
+      throw new ApiError(
+        'designation_changed',
+        '확인하는 동안 운영 모델이 바뀌었습니다. 내용을 다시 확인하십시오.',
+      );
+    if (p.alreadyDesignated) throw new ApiError('already_designated', '이미 운영 모델입니다.');
+    if (p.pretrainedRequired) throw new ApiError('pretrained_required', inspectionNeedsPretrained);
+    const reason = (input.reason ?? '').trim() || null;
+    if (p.reasonRequired && !reason)
+      throw new ApiError('reason_required', '지정 사유를 적으십시오.');
+    r.history.push({
+      id: `${projectId}-${r.history.length + 1}`,
+      at: new Date().toISOString(),
+      actor: '나',
+      origin: p.rollback ? 'rollback' : 'designation',
+      modelId,
+      modelDisplayName: null,
+      previousModelId: r.active,
+      reason,
+      validation: p.candidate,
+      warning: p.warning,
+    });
     r.active = modelId;
     return modelId;
+  }
+
+  /** 서버의 표시 이름(display_names.model_reference)과 같은 규칙: 붙인 이름, 없으면 레시피 이름 · 만든 시각 */
+  nameOf(projectId: string, modelId: string | null | undefined): string | null {
+    const item = this.rec(projectId).items.find((i) => i.id === modelId);
+    return item ? modelTitle(item) : null;
+  }
+
+  designations(projectId: string): DesignationHistory {
+    const r = this.rec(projectId);
+    return {
+      activeModelId: r.active,
+      previousModelId: r.history[r.history.length - 1]?.previousModelId ?? null,
+      items: [...r.history].reverse().map((e) => ({
+        ...e,
+        modelDisplayName: this.nameOf(projectId, e.modelId) ?? e.modelDisplayName ?? null,
+        previousModelDisplayName:
+          this.nameOf(projectId, e.previousModelId) ?? e.previousModelDisplayName ?? null,
+      })),
+    };
   }
 
   has(projectId: string, modelId: string): boolean {
@@ -556,9 +750,19 @@ export class FakeTraining {
     const auto: AdvancedOptions[] = sizes.flatMap((s) =>
       names.map((m) => ({ model: m, inputSize: s })),
     );
-    const plan = (input.candidates ?? auto).slice(0, input.maxRuns);
+    const plan = (
+      input.automatic && kind === 'goodbad'
+        ? [
+            { model: 'frozen_resnet18' },
+            { model: 'frozen_resnet18', augmentation: 'strong' as const },
+            { model: 'frozen_resnet18', inputSize: 320 },
+            { model: 'frozen_resnet18', augmentation: 'none' as const },
+          ]
+        : (input.candidates ?? auto)
+    ).slice(0, input.maxRuns);
     const id = `search_${projectId}_${r.searches.size + 1}`;
     const job: SearchJob = {
+      automatic: input.automatic,
       id,
       state: 'queued',
       runs: 0,
@@ -568,8 +772,16 @@ export class FakeTraining {
       usedForSelection: true,
       candidates: plan.map((options) => ({ options, jobId: null, state: 'queued' })),
     };
-    r.searches.set(id, { job, step: 0, stopping: false });
+    r.searches.set(id, {
+      job,
+      step: 0,
+      stopping: false,
+      createdAt: Date.now(),
+      starts: [],
+      ends: [],
+    });
     this.keys.set(`${projectId}:${key}`, id);
+    if (input.automatic) this.tick();
     this.ensureTimer();
     return structuredClone(job);
   }
@@ -592,6 +804,13 @@ export class FakeTraining {
         const job = s.job;
         const cand = job.candidates.find((c) => c.state === 'queued' || c.state === 'training');
         if (job.state === 'stopping') {
+          if (
+            job.automatic &&
+            cand?.jobId &&
+            this.automaticProgress(pid, cand.jobId, true).status === 'stopping'
+          )
+            continue;
+          if (job.automatic) this.automaticFinished(pid, 'stopped');
           for (const c of job.candidates)
             if (c.state === 'queued' || c.state === 'training') c.state = 'cancelled';
           job.state = 'stopped';
@@ -600,10 +819,14 @@ export class FakeTraining {
         if (!cand) continue;
         if (cand.state === 'queued') {
           cand.state = 'training';
-          cand.jobId = `job_${pid}_s${job.runs + 1}_${job.id.slice(-1)}`;
+          cand.jobId = fakeJobId(
+            `${pid}:s${job.runs + 1}:${job.id.slice(-1)}`,
+            `job_${pid}_s${job.runs + 1}_${job.id.slice(-1)}`,
+          );
           job.runs += 1;
           job.state = 'running';
           s.step = 0;
+          s.starts[job.candidates.indexOf(cand)] = Date.now();
         }
         s.step += 1;
         const epochs = (cand.options.epochs ?? 5) || 5;
@@ -616,16 +839,37 @@ export class FakeTraining {
           steps: null,
           device: 'CPU',
         };
-        if (s.step >= epochs + 2) {
+        const child = job.automatic
+          ? this.automaticProgress(pid, cand.jobId as string, false)
+          : null;
+        s.child = child;
+        if (child?.status === 'failed') {
+          cand.state = 'failed';
+          // 서버처럼 원문(error)과 정해진 까닭(failure)을 함께 둔다
+          if (child.error) cand.error = child.error;
+          cand.failure = child.failureCause ?? null;
+          job.state = 'failed';
+          job.error = child.error ?? null;
+          job.failure = child.failureCause ?? null;
+          this.automaticFinished(pid, 'failed');
+          continue;
+        }
+        if (child ? child.status === 'done' : s.step >= epochs + 2) {
           cand.state = 'done';
-          const v = this.metrics(cand.jobId as string);
-          cand.validation = v;
+          s.ends[job.candidates.indexOf(cand)] = Date.now();
+          // The automatic demo uses a tied validation panel; the first recipe wins the tie.
+          const reference = job.automatic ? job.candidates[0]?.validation : null;
+          cand.validation = reference
+            ? { ...reference, modelId: cand.jobId as string }
+            : this.metrics(cand.jobId as string);
           this.add(
             pid,
             cand.options.model ?? (NAMES.classification as [string, string])[0],
             'fast',
-            cand.options,
-            true,
+            child && cand.options.model === 'frozen_resnet18'
+              ? ({ ...cand.options, trainingSeconds: 12.4 } as AdvancedOptions)
+              : cand.options,
+            cand.options.model !== 'frozen_resnet18',
             'digest-a',
             Date.now() / 1000,
             cand.jobId as string,
@@ -639,6 +883,7 @@ export class FakeTraining {
             )[0] as SearchCandidate;
             job.selectedModelId = best.jobId;
             job.state = 'done';
+            if (job.automatic) this.automaticFinished(pid, 'done');
           }
         }
       }
@@ -652,7 +897,67 @@ export class FakeTraining {
   getSearch(projectId: string, searchId: string): SearchJob {
     const s = this.rec(projectId).searches.get(searchId);
     if (!s) throw new ApiError('not_found', '탐색 작업을 찾을 수 없습니다.');
-    return structuredClone(s.job);
+    const job = structuredClone(s.job);
+    const estimate = this.estimate(s, job);
+    return { ...job, elapsedSeconds: estimate.elapsedSeconds ?? null, timeEstimate: estimate };
+  }
+
+  /** 서버(progress_estimate.search)와 같은 규칙: 지금 후보의 남은 시간 + 기다리는 후보 수 × 끝난 후보의 중앙값. */
+  private estimate(s: FakeSearch, job: SearchJob): SearchTimeEstimate {
+    const now = Date.now();
+    if (!this.active(s.job) && s.finishedAt === undefined) s.finishedAt = now;
+    const elapsedSeconds = Math.round(
+      ((s.finishedAt ?? now) - s.createdAt) * SEARCH_SECONDS_PER_MS,
+    );
+    const rows = job.candidates;
+    const finishedCandidates = rows.filter((c) =>
+      ['done', 'failed', 'cancelled'].includes(c.state),
+    ).length;
+    const base = { elapsedSeconds, finishedCandidates, totalCandidates: rows.length };
+    if (!this.active(s.job)) return { ...base, remainingSeconds: null, basis: 'done' };
+    if (job.state === 'stopping') return { ...base, remainingSeconds: null, basis: 'stopping' };
+    const walls = rows
+      .map((_, i) =>
+        s.ends[i] && s.starts[i] ? (s.ends[i] - s.starts[i]) * SEARCH_SECONDS_PER_MS : null,
+      )
+      .filter((w): w is number => w !== null)
+      .sort((a, b) => a - b);
+    const waiting = rows.filter((c) => c.state === 'queued').length;
+    const i = rows.findIndex((c) => c.state === 'training');
+    let left = 0;
+    let projected: number | null = null;
+    if (i >= 0) {
+      const c = rows[i] as SearchCandidate;
+      // 작업을 다시 읽지 않는다: 읽기가 보는 쪽에 알리고, 보는 쪽이 다시 이 탐색을 읽어 끝없이 돈다.
+      const childJob = job.automatic ? (s.child ?? null) : null;
+      const sinceStart = Math.round(
+        childJob?.elapsedSeconds ?? (now - (s.starts[i] ?? now)) * SEARCH_SECONDS_PER_MS,
+      );
+      const own: SearchTimeEstimate | null = childJob
+        ? childJob.timeLeft
+          ? { remainingSeconds: childJob.timeLeft.seconds, basis: childJob.timeLeft.basis }
+          : null
+        : (() => {
+            const p = c.progress;
+            const f = p?.epochs ? (p.epoch ?? 0) / p.epochs : 0;
+            return f >= 0.2 && sinceStart > 0
+              ? { remainingSeconds: (sinceStart * (1 - f)) / f, basis: 'pace' as const }
+              : { remainingSeconds: null, basis: 'estimating' as const };
+          })();
+      if (c.progress) c.progress = { ...c.progress, elapsedSeconds: sinceStart, timeEstimate: own };
+      if (own?.remainingSeconds == null) {
+        if (own?.basis === 'finishing' && !waiting)
+          return { ...base, remainingSeconds: null, basis: 'finishing' };
+        if (own?.basis !== 'finishing')
+          return { ...base, remainingSeconds: null, basis: 'estimating' };
+      } else {
+        left = own.remainingSeconds;
+        projected = sinceStart + left;
+      }
+    }
+    const per = walls.length ? (walls[Math.floor(walls.length / 2)] as number) : projected;
+    if (waiting && !per) return { ...base, remainingSeconds: null, basis: 'estimating' };
+    return { ...base, remainingSeconds: Math.round(left + waiting * (per ?? 0)), basis: 'pace' };
   }
 
   latestSearch(projectId: string): string | null {
@@ -669,7 +974,7 @@ export class FakeTraining {
   }
 
   private metrics(id: string): CandidateValidation {
-    const h = hash(id);
+    const h = hash(metricSeeds.get(id) ?? id);
     return {
       modelId: id,
       // 개수는 음수일 수 없다: 부호 없는 시프트(>>>)를 쓴다.
@@ -704,13 +1009,18 @@ export class FakeTraining {
       usedForSelection: false,
       usedForPassPolicy: false,
       total: 66,
-      photoIdsHash: hash([...ids].sort().join('|'))
+      photoIdsHash: hash(
+        [...ids]
+          .map((id) => metricSeeds.get(id) ?? id)
+          .sort()
+          .join('|'),
+      )
         .toString(16)
         .padStart(8, '0')
         .repeat(8),
       models: ids.map((id) => ({
         ...this.metrics(id),
-        msPerPhoto: 3 + (hash(id) % 9),
+        msPerPhoto: 3 + (hash(metricSeeds.get(id) ?? id) % 9),
         total: 66,
       })),
     };

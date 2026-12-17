@@ -1,0 +1,293 @@
+"""Build an inspection approval from the human reviewer's own records, outside provider history."""
+
+import hashlib
+import json
+import math
+import os
+import re
+import stat
+from contextlib import contextmanager
+from pathlib import Path
+
+from fastapi import HTTPException, Request
+from pydantic import ValidationError
+
+DECISIONS = {"review_inspection", "undo_inspection", "review_region", "confirm_line"}
+UNAVAILABLE = "판정 대상이나 변경할 내용을 확인할 수 없습니다. 검사 번호와 사진, 판정 내용을 확인한 뒤 다시 요청하십시오."
+CHANGED = "판정이나 검사 기준이 바뀌어 적용하지 않았습니다. 최신 기록을 확인한 뒤 다시 요청하십시오."
+CLAIMED = "다른 사람이 검토 중이므로 판정을 바꾸지 않았습니다. 검토가 끝난 뒤 최신 기록을 확인하십시오."
+IMAGE = "판정할 사진과 검사 기록이 일치하는지 확인할 수 없습니다. 사진 원본과 최신 기록을 확인하십시오."
+BLOCKED = "처리하지 못한 사진은 합격으로 확정할 수 없습니다. 원본을 확인한 뒤 다시 검사하십시오."
+
+
+def _require(ok, reason=UNAVAILABLE):
+    if not ok:
+        raise HTTPException(412 if reason == CHANGED else 422, reason)
+
+
+def _number(value, minimum=0):
+    _require(type(value) is int and minimum <= value <= 2**53 - 1)
+    return value
+
+
+def _hex(value, length):
+    _require(isinstance(value, str) and len(value) == length and re.fullmatch("[a-f0-9]+", value))
+    return value
+
+
+def _text(value):
+    _require(isinstance(value, str) and value.strip() and not re.search(r"[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]", value))
+    return value
+
+
+def request_decision(name, args, target, body):
+    """Reject incomplete or ambiguous inputs instead of silently substituting another target."""
+    from backend.api.v2.inspection import RegionDecision, Review
+    from backend.api.v2.line_inference import LineConfirmation
+
+    if name == "confirm_line":
+        _hex(target["decision_id"], 32)
+    else:
+        _hex(target["jid"], 32)
+        for key, minimum in (("pid", 1), ("index", 0)):
+            if key not in target:
+                continue
+            value = target[key]
+            if isinstance(value, str) and re.fullmatch("0|[1-9][0-9]*", value):
+                value = int(value)
+            target[key] = _number(value, minimum)
+
+    if name == "undo_inspection":
+        _require(not body)
+        return {"revision": _number(args.get("revision"), 1),
+                "policyRevision": _hex(args.get("policyRevision"), 64)}
+    schema = {"review_inspection": Review, "review_region": RegionDecision, "confirm_line": LineConfirmation}[name]
+    _require(body.keys() <= schema.model_fields.keys())
+    try:
+        fields = schema.model_validate(body, strict=True).model_dump()
+    except ValidationError:
+        raise HTTPException(422, UNAVAILABLE) from None
+    if name == "confirm_line":
+        _number(fields["revision"])
+    elif name == "review_inspection":
+        _text(fields["decision"])
+        if fields["closureReason"]:
+            _text(fields["closureReason"])
+        if fields["override"] or fields["revision"] is not None or fields["policyRevision"] is not None:
+            _number(fields["revision"])
+            _hex(fields["policyRevision"], 64)
+    return fields
+
+
+def _region(row, evidence, target):
+    i = target["index"]
+    states = evidence.get("regions") or []
+    boxes = row.get("candidates", row.get("regions", row.get("boxes", [])))
+    _require(evidence.get("fingerprint") and i < len(states) and i < len(boxes))
+    state, box = states[i], boxes[i]
+    _require(target["evidenceHash"] == state.get("evidenceHash"), CHANGED)
+    _require(state.get("decision") in (None, "confirm", "dismiss")
+             and target["decision"] != state.get("decision"), CHANGED)
+    bounds = [box.get("x"), box.get("y"), box.get("w", box.get("width")), box.get("h", box.get("height"))]
+    _require(all(type(v) in (float, int) and math.isfinite(v) for v in bounds)
+             and bounds[2] > 0 and bounds[3] > 0)
+    x, y, w, h = bounds
+    points = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+    if box.get("rotated") is not None:
+        from backend.engine.oriented_geometry import RotatedBox
+
+        points = RotatedBox.model_validate(box["rotated"], strict=True).corners().tolist()
+    _require(all(math.isfinite(n) for point in points for n in point))
+    return {"count": len(states), "bounds": bounds, "points": points, "previous": state.get("decision"),
+            "inherited": bool(state.get("sourceRun")), "evidenceHash": state["evidenceHash"]}
+
+
+def _check_image(db, target, raw, view):
+    """Check the stored original, even if a cached thumbnail is still readable."""
+    from PIL import Image
+
+    if not view["imageAvailable"]:
+        return
+    stored = json.loads(raw) if raw else {}
+    digest = stored.get("photoHash")
+    _require(digest and stored.get("name") == view["photoName"] and stored.get("modelId") == view["modelId"]
+             and stored.get("project") == target["project_id"], IMAGE)
+    if view["mode"] == "line":
+        _require(db.execute("select 1 from mes.sqlite_master where name='field_images'").fetchone(), IMAGE)
+        row = db.execute("select data from mes.field_images where digest=?", (digest,)).fetchone()
+        _require(row and row[0] and hashlib.sha256(row[0]).hexdigest() == digest, IMAGE)
+        return
+    root = next(Path(file).parent for _, name, file in db.execute("pragma database_list") if name == "main")
+    try:
+        fd = os.open(root / str(target["pid"]), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            _require(stat.S_ISREG(os.fstat(fd).st_mode), IMAGE)
+            _require(hashlib.file_digest(stream, "sha256").hexdigest() == digest, IMAGE)
+            if region := view.get("region"):
+                stream.seek(0)
+                with Image.open(stream) as image:
+                    width, height = image.size
+                    if image.getexif().get(274) in (5, 6, 7, 8):
+                        width, height = height, width
+                for axis, limit in enumerate((width, height)):
+                    values = [point[axis] for point in region["points"]]
+                    _require(max(values) > 0 and min(values) < limit, IMAGE)
+                _require(region.get("imageSize", [width, height]) == [width, height], IMAGE)
+                region["imageSize"] = [width, height]
+    except (OSError, ValueError, Image.DecompressionBombError):
+        raise HTTPException(422, IMAGE) from None
+
+
+def _snapshot(db, ident):
+    row = db.execute("select body from mes.decisions where id=?", (ident,)).fetchone()
+    return row[0] if row else None
+
+
+def _digest(raw):
+    return hashlib.sha256(raw.encode()).hexdigest() if raw else None
+
+
+def _from_line(raw, target):
+    item = json.loads(raw) if raw else {}
+    _require(item.get("source") == "api" and item.get("fieldAssignment")
+             and item.get("project") == target["project_id"] and item.get("decisionId") == target["decision_id"])
+    history = item.get("overrideHistory")
+    previous = item.get("humanVerdict")
+    _require(isinstance(history, list) and previous in ("OK", "NG", None))
+    _require(len(history) == target["revision"] and previous != target["verdict"], CHANGED)
+    initial = {"합격": "OK", "불합격": "NG", "재검": "REVIEW"}.get(item.get("initialVerdict", item.get("verdict")))
+    _require(initial is not None)
+    return {"mode": "line", "photoName": _text(item.get("name")), "modelId": _text(item.get("modelId")),
+            "recordedAt": _text(item.get("time")), "imageAvailable": item.get("fieldImageAvailable") is True,
+            "revision": len(history), "previous": previous, "initial": initial}
+
+
+def _from_inspection(db, target, name):
+    from backend.api.v2 import inspection
+
+    pid, jid = target["pid"], target["jid"]
+    row = inspection.photo(db, pid)
+    evidence = inspection.carry.read(db, pid) or {}
+    revision = inspection.decision_revision(db, row)
+    spec = json.loads(db.execute("select spec from run").fetchone()[0])
+    policy = inspection.policy_revision(jid, spec)
+    # An older photo from a live input can belong to a different model.
+    recipe = inspection.photo_recipe(db, spec, pid)
+    previous = row.get("decision")
+    failed = inspection.failed(row)
+    sorting = recipe.get("mode") == "sorting"
+    initial = row.get("verdict")
+    class_prediction = sorting and initial is None
+    if class_prediction:
+        initial = _text(row.get("prediction"))
+    _require(recipe.get("mode") in ("sorting", "inspection"))
+    if class_prediction:
+        _require(initial in recipe["classes"])
+    else:
+        _require(initial in ("OK", "NG", "REVIEW"))
+    if previous is not None:
+        _text(previous)
+        _require(previous in (recipe["classes"] if sorting and not failed else ("OK", "NG")))
+    view = {"mode": recipe["mode"], "photoName": _text(row["name"]), "modelId": _text(recipe.get("modelId")),
+            "trial": bool(recipe.get("trial")), "watch": bool(spec.get("watch")),
+            "imageAvailable": not failed, "processingFailed": failed, "revision": revision,
+            "policyRevision": policy, "previous": previous, "initial": initial, "initialClass": class_prediction,
+            "needsReview": bool(evidence.get("needsReview")), "inherited": bool(evidence.get("sourceRun")),
+            "reviewAfterUndo": bool(evidence.get("blockOnUndo"))}
+    if name == "review_region":
+        view["region"] = _region(row, evidence, target)
+        return view
+    if target["revision"] is not None:
+        _require(revision == target["revision"] and target["policyRevision"] == policy, CHANGED)
+    if name == "undo_inspection":
+        _require(previous is not None, CHANGED)
+        return view
+
+    decision = target["decision"]
+    closure = target["closureReason"]
+    if failed:
+        _require(decision == "NG", BLOCKED)
+        _require(closure and not target["override"])
+    else:
+        _require(not closure and decision in (recipe["classes"] if sorting else ("OK", "NG")))
+    if not target["override"] and not (view["needsReview"] or view["inherited"]):
+        _require(not class_prediction and initial == "REVIEW" and previous is None, CHANGED)
+    return view
+
+
+def decision_preview(core, user, name, target):
+    """Read the human-only context in one snapshot. Nothing here starts a stopped worker."""
+    from backend.api.v2 import access, decision_records, inspection, review_claims, store
+    from backend.api.v2.errors import ApiV2Error
+
+    request = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+    project = core.state.context_registry.local_project(target["project_id"], request)
+    _require(store.is_v2_project(Path(project["project_dir"])))
+    directory = store.v2_dir(project)
+    try:
+        with store.project_lock(project):
+            state = store.metadata(project)[0]
+            access.require_action(access.role(state, user), "inspect")
+            line = name == "confirm_line"
+            ident = target["decision_id"] if line else f"{target['jid']}-{target['pid']}"
+            keys = ["line"] if line else ["inspection", "blocked"]
+            owner = (user or {}).get("username", "process-token")
+            if any(review_claims.active_claim(state, f"{key}/{ident}").get("owner") not in (None, owner)
+                   for key in keys):
+                raise HTTPException(409, CLAIMED)
+            if line:
+                with decision_records.connection(directory) as db:
+                    raw = _snapshot(db, ident)
+                    view = _from_line(raw, target)
+                    _check_image(db, target, raw, view)
+            else:
+                root = inspection.receipt(project, target["jid"])
+                with inspection.connection(root) as db:
+                    decision_records.attach(db, directory)
+                    db.execute("begin")
+                    view = _from_inspection(db, target, name)
+                    raw = _snapshot(db, ident)
+                    _check_image(db, target, raw, view)
+    except (ValueError, TypeError, KeyError, IndexError, OverflowError):
+        raise HTTPException(422, UNAVAILABLE) from None
+    except ApiV2Error as exc:
+        if exc.status == 404:
+            raise HTTPException(422, UNAVAILABLE) from None
+        raise HTTPException(exc.status, exc.message) from None
+    return {"review": view, "recordDigest": _digest(raw)}
+
+
+@contextmanager
+def guard_save(name, target, options):
+    """A region hash identifies the geometry only. Bind the outbox write to the previous human decision too."""
+    if name not in DECISIONS:
+        yield
+        return
+    from backend.api.v2 import decision_records, inspection
+    from backend.api.v2.errors import ApiV2Error
+
+    view = target["review"]
+    if name == "review_inspection":
+        # The route also accepts an initial decision without a revision. Do not leave a gap from 0 to 1.
+        options["json"] = {**options["json"], "revision": view["revision"], "policyRevision": view["policyRevision"]}
+    ident = target["decision_id"] if name == "confirm_line" else f"{target['jid']}-{target['pid']}"
+    def check(db, item):
+        if item["decisionId"] != ident or item.get("project") != target["project_id"]:
+            raise ApiV2Error(412, "revision_changed", CHANGED)
+        raw = _snapshot(db, ident)
+        if _digest(raw) != target["recordDigest"]:
+            raise ApiV2Error(412, "revision_changed", CHANGED)
+        if name == "review_region":
+            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+            if inspection.policy_revision(target["jid"], spec) != view["policyRevision"]:
+                raise ApiV2Error(412, "revision_changed", CHANGED)
+        try:
+            _check_image(db, target, raw, view)
+        except HTTPException:
+            raise ApiV2Error(412, "photo_changed", IMAGE) from None
+
+    token = decision_records.check_before_save.set(check)
+    try:
+        yield
+    finally:
+        decision_records.check_before_save.reset(token)

@@ -1,0 +1,230 @@
+{
+  "A": {
+    "method": "A",
+    "threshold": 0.17398005723953247,
+    "sha256": "b3fb7a7f9f8a52c6558e7b72ee98b6db82cfd23f526892e406454091c4daa704",
+    "counts": {
+      "photos": 913,
+      "empty": 567,
+      "flagged_defect": 346,
+      "passed_empty": 2,
+      "false_boxes": 18037,
+      "location_hit": 166,
+      "objects": 346,
+      "matched": 166,
+      "defect": 346
+    },
+    "area": [
+      [
+        1,
+        19
+      ],
+      [
+        0,
+        38
+      ],
+      [
+        0,
+        15
+      ],
+      [
+        165,
+        274
+      ]
+    ],
+    "seconds_p50": 0.1251717524137348,
+    "seconds_p95": 0.15381958696525544,
+    "peak_reserved_bytes": 1407188992,
+    "groups": {
+      "duct": {
+        "counts": {
+          "photos": 402,
+          "empty": 130,
+          "flagged_defect": 272,
+          "passed_empty": 2,
+          "false_boxes": 12461,
+          "location_hit": 164,
+          "objects": 272,
+          "matched": 164,
+          "defect": 272
+        },
+        "area": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            164,
+            272
+          ]
+        ]
+      },
+      "pipe": {
+        "counts": {
+          "photos": 511,
+          "empty": 437,
+          "flagged_defect": 74,
+          "passed_empty": 0,
+          "false_boxes": 5576,
+          "location_hit": 2,
+          "objects": 74,
+          "matched": 2,
+          "defect": 74
+        },
+        "area": [
+          [
+            1,
+            19
+          ],
+          [
+            0,
+            38
+          ],
+          [
+            0,
+            15
+          ],
+          [
+            1,
+            2
+          ]
+        ]
+      }
+    }
+  },
+  "D": {
+    "method": "D",
+    "threshold": 0.2091086208820343,
+    "sha256": "b3fb7a7f9f8a52c6558e7b72ee98b6db82cfd23f526892e406454091c4daa704",
+    "counts": {
+      "photos": 913,
+      "empty": 567,
+      "flagged_defect": 346,
+      "passed_empty": 1,
+      "false_boxes": 24329,
+      "location_hit": 43,
+      "objects": 346,
+      "matched": 43,
+      "defect": 346
+    },
+    "area": [
+      [
+        1,
+        19
+      ],
+      [
+        0,
+        38
+      ],
+      [
+        1,
+        15
+      ],
+      [
+        41,
+        274
+      ]
+    ],
+    "seconds_p50": 0.13210423197597265,
+    "seconds_p95": 0.16735715703107418,
+    "peak_reserved_bytes": 1885339648,
+    "groups": {
+      "duct": {
+        "counts": {
+          "photos": 402,
+          "empty": 130,
+          "flagged_defect": 272,
+          "passed_empty": 1,
+          "false_boxes": 16719,
+          "location_hit": 40,
+          "objects": 272,
+          "matched": 40,
+          "defect": 272
+        },
+        "area": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            40,
+            272
+          ]
+        ]
+      },
+      "pipe": {
+        "counts": {
+          "photos": 511,
+          "empty": 437,
+          "flagged_defect": 74,
+          "passed_empty": 0,
+          "false_boxes": 7610,
+          "location_hit": 3,
+          "objects": 74,
+          "matched": 3,
+          "defect": 74
+        },
+        "area": [
+          [
+            1,
+            19
+          ],
+          [
+            0,
+            38
+          ],
+          [
+            1,
+            15
+          ],
+          [
+            1,
+            2
+          ]
+        ]
+      }
+    },
+    "paired": {
+      "small_hit": [
+        1,
+        0,
+        0,
+        18
+      ],
+      "large_hit": [
+        39,
+        126,
+        3,
+        159
+      ],
+      "defect_miss": [
+        0,
+        0,
+        0,
+        346
+      ],
+      "empty_alarm": [
+        565,
+        0,
+        1,
+        1
+      ]
+    }
+  }
+}

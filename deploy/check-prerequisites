@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Checks what deploy/install needs before anything is downloaded or changed. Run it as the service account.
+#
+#   deploy/check-prerequisites            # MV_DATA decides where the data folder goes
+#
+# Exit 0: ready (warnings may remain). Exit 1: at least one item must be fixed first.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+data=${MV_DATA:-"$HOME/.local/share/modu-team"}
+failed=0
+ok() { printf '  확인  %s\n' "$1"; }
+warn() { printf '  주의  %s\n' "$1"; }
+fail() { printf '  실패  %s\n' "$1"; failed=1; }
+
+echo "설치 전 확인 (데이터 폴더 $data)"
+
+if [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]]; then
+    release=$( (. /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-Linux}") || echo Linux)
+    if grep -q 'VERSION_ID="22.04"' /etc/os-release 2>/dev/null && grep -q '^ID=ubuntu' /etc/os-release; then
+        ok "운영체제: $release"
+    else
+        warn "운영체제: $release. 시험한 환경은 Ubuntu 22.04 x86_64입니다."
+    fi
+else
+    fail "운영체제: $(uname -s) $(uname -m). Linux x86_64가 필요합니다."
+fi
+
+if [[ $(id -u) == 0 ]]; then
+    fail "root 계정입니다. 전용 일반 계정으로 설치하십시오."
+else
+    ok "설치 계정: 일반 계정"
+fi
+
+for tool in git openssl curl tar flock awk sha256sum; do
+    if command -v "$tool" >/dev/null 2>&1; then ok "$tool"; else fail "$tool이(가) 없습니다. 시스템 관리자에게 설치를 요청하십시오."; fi
+done
+
+if command -v uv >/dev/null 2>&1; then
+    ok "uv $(uv --version 2>/dev/null | awk '{print $2}')"
+else
+    fail "uv가 PATH에 없습니다. https://docs.astral.sh/uv/getting-started/installation/ 의 사용자 설치를 따르십시오."
+fi
+
+if command -v node >/dev/null 2>&1; then
+    version=$(node --version 2>/dev/null)
+    if [[ $version == v24.* ]]; then ok "Node.js $version"; else fail "Node.js $version. 24.x가 필요합니다."; fi
+else
+    fail "Node.js가 PATH에 없습니다. https://nodejs.org/en/download 에서 Linux x64용 24.x를 설치하십시오."
+fi
+if command -v npm >/dev/null 2>&1; then ok "npm $(npm --version 2>/dev/null)"; else fail "npm이 PATH에 없습니다."; fi
+
+# Free space where the checkout's environments and the data folder live.
+probe=$data
+while [[ ! -e $probe ]]; do probe=$(dirname "$probe"); done
+for place in "$PWD" "$probe"; do
+    free=$(df -Pk -- "$place" 2>/dev/null | awk 'NR == 2 {print int($4 / 1048576)}')
+    if [[ -z $free ]]; then
+        warn "$place의 여유 공간을 확인하지 못했습니다."
+    elif ((free < 50)); then
+        fail "$place의 여유 공간 ${free} GiB. 실행 환경과 캐시에 최소 50 GiB가 필요합니다."
+    else
+        ok "$place 여유 공간 ${free} GiB"
+    fi
+done
+
+if systemctl --user is-system-running >/dev/null 2>&1 || [[ $(systemctl --user is-system-running 2>/dev/null) == degraded ]]; then
+    ok "systemd 사용자 서비스 관리자"
+    if [[ $(loginctl show-user "$(id -u)" -p Linger --value 2>/dev/null) == yes ]]; then
+        ok "로그인 전 시작(linger)"
+    else
+        warn "로그인 전 시작(linger)이 꺼져 있습니다. 시스템 관리자가 sudo loginctl enable-linger $(id -un)를 실행해야 서버 재부팅 뒤 로그인 없이 시작합니다."
+    fi
+else
+    warn "systemd 사용자 서비스 관리자에 연결하지 못했습니다. 상시 서비스로 쓰려면 이 계정의 사용자 관리자가 필요합니다(deploy/install-service)."
+fi
+
+if command -v nvidia-smi >/dev/null 2>&1; then
+    if gpus=$(nvidia-smi --query-gpu=index,name,driver_version --format=csv,noheader 2>/dev/null) && [[ -n $gpus ]]; then
+        while IFS= read -r line; do ok "GPU $line"; done <<<"$gpus"
+        echo "        GPU 학습은 MV_DEVICE=cuda로 설치합니다. 검사 판정 장치는 설치기가 실제로 시험해 고릅니다."
+    else
+        warn "nvidia-smi가 오류를 냈습니다. 드라이버를 확인하기 전까지 학습과 검사 판정은 CPU로 실행합니다."
+    fi
+else
+    ok "GPU 없음: 학습과 검사 판정은 CPU로 실행합니다."
+fi
+
+registry_available=0
+if curl -fsS --max-time 10 -o /dev/null https://pypi.org/simple/ 2>/dev/null; then
+    registry_available=1
+    ok "패키지 저장소 연결(pypi.org)"
+else
+    warn "pypi.org에 연결하지 못했습니다. 인터넷이 없는 서버에서는 오프라인 설치 묶음을 사용하십시오. docs/rebuild/offline-delivery.md의 ‘현장 운영자’를 참조하십시오."
+fi
+
+if ((failed)); then
+    echo "실패 항목을 고친 뒤 다시 실행하십시오."
+    exit 1
+fi
+if ((registry_available)); then
+    echo "설치를 시작할 수 있습니다: deploy/install"
+else
+    echo "온라인 설치는 패키지 저장소에 연결할 수 있는지 확인한 뒤 진행하십시오."
+fi

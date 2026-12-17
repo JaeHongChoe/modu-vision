@@ -8,30 +8,43 @@ import type {
   Retention,
   RetentionStatus,
   PhotoReindex,
+  PhotoReindexPreview,
   PhotoVerification,
 } from '../lifecycle';
 import type { Http } from './client';
 
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 const enc = encodeURIComponent;
+const cleanup = (at?: string) => (at === undefined ? '' : `?cleanupOf=${enc(at)}`);
 
 export function createHttpLifecycle(http: Http): LifecycleApi & ReportsApi {
   return {
-    deleteModel: (p, m) => http.delete<DeletedModel>(`${base(p)}/models/${enc(m)}`),
+    deleteModel: (p, m, at) =>
+      http.delete<DeletedModel>(`${base(p)}/models/${enc(m)}${cleanup(at)}`),
     getInspectionArchive: (p, r) =>
       http.get<InspectionArchive>(`${base(p)}/inspections/${enc(r)}/archive`),
     archiveInspection: (p, r) =>
       http.post<InspectionArchive>(`${base(p)}/inspections/${enc(r)}/archive`),
-    deleteInspection: (p, r) => http.delete<InspectionArchive>(`${base(p)}/inspections/${enc(r)}`),
+    deleteInspection: (p, r, at) =>
+      http.delete<InspectionArchive>(`${base(p)}/inspections/${enc(r)}${cleanup(at)}`),
     getProjectDisk: (p) => http.get<DiskReport>(`${base(p)}/disk-usage`),
-    getServerDisk: () => http.get<DiskReport>('/server/disk-usage'),
+    getServerDisk: () =>
+      http.get<Awaited<ReturnType<LifecycleApi['getServerDisk']>>>('/server/disk-usage'),
     getRetention: (p) => http.get<RetentionStatus>(`${base(p)}/retention`),
     verifyPhotos: (p) => http.post<PhotoVerification>(`${base(p)}/photos/verify`),
-    reindexPhotos: (p) => http.post<PhotoReindex>(`${base(p)}/photos/reindex`),
-    setRetention: (p, retention) =>
+    previewPhotoReindex: (p) => http.post<PhotoReindexPreview>(`${base(p)}/photos/reindex-preview`),
+    reindexPhotos: (p, revision) =>
+      http.json<PhotoReindex>(`${base(p)}/photos/reindex`, {
+        method: 'POST',
+        headers: { 'X-Modu-Photo-Revision': revision },
+      }),
+    setRetention: (p, retention, previous) =>
       http.json<Retention>(`${base(p)}/retention`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(previous !== undefined && { 'X-Modu-Retention-Previous': JSON.stringify(previous) }),
+        },
         body: JSON.stringify(retention),
       }),
 

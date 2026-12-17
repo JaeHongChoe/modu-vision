@@ -4,17 +4,32 @@
 
 ## 1. 설치 및 첫 관리자 생성
 
-서비스용 일반 계정에 Git, OpenSSL, uv, Node.js 24와 npm을 준비하십시오. 설치할 커밋을 확인하고 전용 체크아웃에서 다음을 실행하십시오. 설치할 때 잠금 파일의 패키지 및 Node 의존성을 받을 수 있어야 합니다. 기본 CPU 학습은 인터넷과 사전학습 가중치를 요구하지 않습니다.
+**인터넷이 없는 서버**에서는 [오프라인 설치 묶음의 현장 운영자 안내](rebuild/offline-delivery.md#현장-운영자)를 따르십시오. 배포 담당자에게서 승인된 묶음과 별도 경로로 전달받은 SHA-256을 대조한 뒤 묶음 안의 `install`을 실행합니다. 현장 서버에는 uv, Node.js, npm을 따로 설치하지 않아도 됩니다. 아래 절차는 인터넷에 연결된 서버에서 소스로 설치할 때 사용합니다.
+
+### 사전 준비
+
+- Ubuntu 22.04 x86_64의 전용 일반 계정과 Git, OpenSSL, curl, tar, flock, systemd 사용자 서비스 관리자를 준비하십시오. 관리자에게 제공받은 저장소 URL과 배포 커밋을 확인하십시오.
+- [uv 설치 안내](https://docs.astral.sh/uv/getting-started/installation/)의 사용자 설치 절차를 따라 설치하고 `uv --version`을 실행하십시오. 설치기는 uv로 Python 3.13을 준비합니다.
+- [Node.js 다운로드](https://nodejs.org/en/download)에서 Linux x64용 24.x와 함께 제공되는 npm을 계정에 설치하고 `node --version` 및 `npm --version`을 실행하십시오. 설치와 업그레이드를 실행하는 셸에서 두 도구와 uv가 모두 PATH에 있어야 합니다.
+- 설치 중에는 잠금 파일의 패키지와 웹 의존성을 내려받을 네트워크가 필요합니다. 기본 CPU 학습은 설치 후 인터넷 연결과 사전 학습 파일을 요구하지 않습니다.
+- 체크아웃 뒤 서비스 계정에서 `deploy/check-prerequisites`를 실행하십시오. 운영체제, 계정, 위 도구와 버전, 체크아웃과 데이터 폴더의 여유 공간(50 GiB 이상), systemd 사용자 서비스 관리자와 linger, GPU, 패키지 저장소 연결을 확인하고 고칠 항목을 `실패`로 보입니다. 아무것도 내려받거나 바꾸지 않습니다.
+
+### 체크아웃과 설치
+
+공급받은 주소와 배포 커밋을 각각 `MV_REPOSITORY`, `MV_RELEASE`에 설정한 뒤 실행하십시오.
 
 ```bash
-cd ~/modu-vision
+git clone "$MV_REPOSITORY" "$HOME/modu-vision"
+cd "$HOME/modu-vision"
+git checkout --detach "$MV_RELEASE"
 git rev-parse HEAD
 export MV_DATA="$HOME/.local/share/modu-team"
 export MV_ADMIN=admin
+deploy/check-prerequisites
 deploy/install
 ```
 
-최초 설치에서만 12자 이상의 관리자 비밀번호를 터미널에 입력하십시오. 비밀번호는 명령 인수, 환경 변수, 배포 파일, 이력이나 로그에 남기지 마십시오. 설치의 마지막 단계(`backend.team_server init`)가 비밀번호를 한 번만 묻습니다. 원격 접속을 `ssh -t`로 열면 터미널이 있으므로 그대로 입력하면 됩니다. 설치기는 Python 3.13 백엔드와 GetiTune 환경을 별도로 구성하고 웹을 HTTP API 및 팀 로그인 모드로 빌드합니다. 같은 데이터의 계정 DB에 계정이 있으면 관리자 생성 절차가 생략됩니다.
+최초 설치에서만 관리자 비밀번호를 터미널에 입력하십시오. 비밀번호는 12자 이상이며 같은 글자의 반복, `1234`·`abcd`·`qwerty` 같은 연속, 관리자 로그인 아이디가 들어간 것, 저장소에 들어 있는 흔한 비밀번호 목록(`backend/common_passwords.txt`)에 있거나 그 단어에 숫자·기호만 붙인 것은 거절합니다. 거절되면 까닭을 보이고 다시 묻습니다(세 번까지). 설치하는 관리자가 직접 정한 비밀번호이므로 첫 로그인 때 바꾸라고 요구하지 않습니다. 비밀번호는 명령 인수, 환경 변수, 배포 파일, 이력이나 로그에 남기지 마십시오. 설치의 마지막 단계(`backend.team_server init`)에서 비밀번호를 입력합니다. 원격 접속을 `ssh -t`로 열면 터미널이 있으므로 그대로 입력하면 됩니다. 설치기는 Python 3.13 백엔드와 GetiTune 환경을 별도로 구성하고 웹을 HTTP API 및 팀 로그인 모드로 빌드합니다. 같은 데이터의 계정 DB에 계정이 있으면 관리자 생성 절차가 생략됩니다.
 
 **터미널이 없는 원격 설치**(자동화 도구, `ssh -T`, CI 등)에서는 입력창이 없어 `Can not control echo on the terminal` 경고가 나옵니다. 이 경고는 정상이며, 입력은 표준 입력에서 한 줄을 읽습니다. 설치 서버에서 권한 600의 임시 파일에 비밀번호 한 줄만 담아 표준 입력으로 연결하고, 설치가 끝나면 파일을 바로 지우십시오. 파일은 홈 디렉터리의 비공개 위치에 두고 `$MV_DATA`나 체크아웃 안에는 두지 마십시오. 비밀번호를 `echo`나 명령 인수로 넘기면 셸 이력과 프로세스 목록에 남으므로 쓰지 마십시오.
 
@@ -30,7 +45,7 @@ shred -u "$HOME/.mv-admin-pw" || rm -f -- "$HOME/.mv-admin-pw"
 
 ### GPU와 선택 엔진을 포함한 설치
 
-기본 설치는 CPU 백엔드, GetiTune, 웹 화면을 구성합니다. NVIDIA 드라이버의 CUDA 13.0 지원 여부와 사용 가능한 카드는 `nvidia-smi`로 확인하십시오. CPU에서 CUDA로 전환할 때는 새 체크아웃을 사용하십시오. 아래 한 번의 명령으로 전체 선택 구성을 설치할 수 있습니다. 필요한 항목만 남겨 실행할 수도 있습니다. 최초 실행 전에 [가중치 이용 조건](STATUS.md#가중치-이용-조건)을 검토하십시오.
+기본 설치는 CPU 백엔드, GetiTune, 웹 화면을 구성합니다. GPU 목록을 확인할 서버에서는 서비스 계정으로 `nvidia-smi`가 오류 없이 실행되는지 먼저 확인하십시오. 도구와 드라이버 라이브러리를 별도 경로에 설치했다면 해당 설치에서 요구하는 `PATH`와 `LD_LIBRARY_PATH`를 3절의 사용자 서비스 환경 파일에도 지정하십시오. 사용자 서비스는 로그인 셸의 초기화 스크립트를 읽지 않습니다. NVIDIA 드라이버의 CUDA 13.0 지원 여부와 사용 가능한 카드는 `nvidia-smi`로 확인하십시오. CPU에서 CUDA로 전환할 때는 새 체크아웃을 사용하십시오. 아래 한 번의 명령으로 전체 선택 구성을 설치할 수 있습니다. 필요한 항목만 남겨 실행할 수도 있습니다. 최초 실행 전에 [가중치 이용 조건](STATUS.md#가중치-이용-조건)을 검토하십시오.
 
 ```bash
 export MV_DATA=/srv/vision/team
@@ -39,13 +54,17 @@ export MV_ENABLE_ANOMALY=1
 export MV_ENABLE_OCR=1 MV_ENABLE_OCR_SERVER=1 MV_ENABLE_OCR_TRAIN=1
 export MV_ENABLE_RFDETR_OBB=1 MV_ENABLE_ENHANCEMENT=1
 deploy/install
-deploy/install-optional verify
-(cd "$MV_DATA/weights/realesrnet" && sha256sum -c RealESRNet.onnx.sha256)
+deploy/install-optional verify-selected
+if [ "${MV_ENABLE_ENHANCEMENT:-0}" = 1 ]; then
+    (cd "$MV_DATA/weights/realesrnet" && sha256sum -c RealESRNet.onnx.sha256)
+fi
 ```
+
+일부 엔진만 설치하는 경우에는 필요한 설정만 남기고, 설치할 때와 같은 셸에서 `deploy/install-optional verify-selected`로 확인하십시오. 새 셸에서는 자료 경로와 선택한 엔진의 설정을 다시 지정합니다. 예를 들어 이상 영역 찾기만 설치했다면 `MV_ENABLE_ANOMALY=1 deploy/install-optional verify-selected`로 파일 네 개를 확인합니다. 모든 선택 파일을 갖춘 서버에서는 `deploy/install-optional verify`로 명세 전체를 확인할 수 있습니다. 두 명령 모두 파일을 내려받거나 바꾸지 않습니다.
 
 | 스위치 | 설치 파일 및 시연 서버 디스크 규모 | 카탈로그에서 확인할 항목 | 장치 |
 |---|---|---|---|
-| 기본 / `MV_DEVICE=cuda` | 시연 CUDA 구성의 `.team-backend` 5.4 GiB, `.team-engine` 7.1 GiB 및 `web/dist` | 분류 EfficientNet-B0/B3, 수평 YOLOX-Tiny/S, SegNeXt-T/S, 회전 YOLOX-Tiny | CPU 또는 CUDA 학습, 기본 CPU ONNX 판정 |
+| 기본 / `MV_DEVICE=cuda` | 시연 CUDA 구성의 `.team-backend` 5.4 GiB, `.team-engine` 7.1 GiB 및 `web/dist` | 분류 EfficientNet-B0/B3, 수평 YOLOX-Tiny/S, SegNeXt-T/S, 회전 YOLOX-Tiny | CPU 또는 CUDA 학습. 검사 판정은 GPU가 실제로 동작하면 GPU, 아니면 CPU(아래 "검사 판정 장치") |
 | `MV_ENABLE_ANOMALY=1` | `.team-anomaly` 약 7.4 GiB, ResNet-18/34 및 DINOv2 ViT-S/B 약 545 MiB | 이상 탐지 PatchCore 2종과 분류·검출·분할의 패치 4종에서 `engineAvailable`, `pretrainedAvailable`, `trainable` | 설치는 CUDA 환경. PatchCore 실험에서 256px RGB ResNet-18 텐서 최고 58.5 MiB, ResNet-34 80 MiB. 드라이버와 전체 VRAM, 패치 배치의 최대치는 별도 측정 필요 |
 | `MV_ENABLE_OCR=1` | `weights/ppocr-v5-ko/`의 `det.onnx`, `rec.onnx`, `rec.yml` 약 18 MiB | 문자 읽기 모바일 인식기 `detectors.mobile` | 기본 CPU ONNX |
 | `MV_ENABLE_OCR_SERVER=1` | 같은 경로의 `server_det.onnx`, `server_rec.onnx`, `server_rec.yml` 약 166 MiB | 서버 인식기의 `engineAvailable`, `detectors.server`. 두 세트를 설치하면 각 인식기의 모바일·서버 검출기가 모두 표시됨 | 기본 CPU ONNX |
@@ -59,7 +78,9 @@ deploy/install-optional verify
 
 `deploy/run`은 기본 경로에 구성된 선택 엔진을 자동 설정합니다. 호환 환경을 별도 관리하는 경우 `MODU_ANOMALY_PYTHON`, `MODU_ANOMALY_WEIGHTS`, `MODU_OCR_WEIGHTS`, `MODU_OCR_TRAIN_PYTHON`, `MODU_RFDETR_OBB_PYTHON`, `MODU_RFDETR_OBB_WEIGHTS`, `MODU_ENHANCEMENT_PYTHON`, `MODU_REALESRNET_ONNX`, `MODU_REALESRNET_ONNX_SHA256`을 절대 경로와 실제 해시로 지정하십시오. 패치 가중치는 `MODU_ANOMALY_WEIGHTS`가 가리키는 파일과 같은 폴더에 배치합니다. OCR CUDA 추론은 호환 CUDA/cuDNN 및 ONNX Runtime GPU가 있는 경우에 `MODU_OCR_PROVIDER=CUDAExecutionProvider`로 선택합니다. 패치 및 화질 개선 GPU 추론은 호환 ORT에서 `MODU_PATCH_ORT_DEVICE=cuda:0`으로 선택합니다.
 
-관리자로 로그인하고 각 과제의 `GET /api/v2/projects/{id}/training/catalogue`를 확인하십시오. 기본 GetiTune 사전학습은 꺼져 있으므로 해당 행의 `pretrainedAvailable=false`는 정상입니다. 기본 CPU/CUDA 학습은 사전학습 가중치 없이 가능합니다. `MODU_GETITUNE_PRETRAINED=1`은 별도 승인 후 활성화하며 자세한 가중치 출처는 [엔진 설치 기록](rebuild/engine-getitune.md)을 따릅니다. OCR 서버 인식기는 기본 판독만 지원하므로 `trainable=false`가 정상입니다. 카탈로그는 파일 존재 여부를 주로 확인하므로 해시 확인 후 실제 작업도 실행하십시오.
+관리자로 로그인하고 각 과제의 `GET /api/v2/projects/{id}/training/catalogue`를 확인하십시오. 검출·분할의 사전 학습 파일은 제품에 들어 있지 않으므로, 관리자가 아래 "검출·분할 사전학습 가중치" 절차로 승인하기 전에는 해당 행의 `pretrainedAvailable=false`가 정상입니다. 분류는 사전학습 가중치 없이 학습합니다. 검출·분할 모델을 운영 모델로 지정하려면 승인된 사전 학습 파일에서 시작한 학습이 필요합니다. `MODU_GETITUNE_PRETRAINED=0`을 지정하면 승인한 파일도 쓰지 않습니다. OCR 서버 인식기는 기본 판독만 지원하므로 `trainable=false`가 정상입니다. 카탈로그는 파일 존재 여부를 주로 확인하므로 해시 확인 후 실제 작업도 실행하십시오.
+
+문자 읽기는 모바일 인식 파일을 설치하면 고정 영역 리더를 만들 수 있습니다. 추가 학습 환경은 판독문으로 모바일 인식기를 다시 학습할 때만 필요합니다. 인식 파일이 없으면 새 프로젝트 화면에서 문자 읽기를 선택할 수 없으며 관리자에게 설치를 요청하도록 안내합니다.
 
 선택 엔진을 제거하려면 서비스를 중지하고 해당 스위치와 실행 환경의 경로 재정의를 제거한 후 아래에서 해당 항목만 선택하십시오. 설치를 지워도 저장 모델과 프로젝트는 유지됩니다. 이전 OCR 리더와 새 RealESRNet 전처리는 설치 파일을 계속 참조하므로 그 모델을 사용 중이라면 해당 가중치를 보존하십시오. 제거 후 서비스 재시작과 카탈로그 재확인을 수행하십시오.
 
@@ -75,6 +96,76 @@ rm -rf -- .team-ocr-train
 rm -rf -- .team-rfdetr-obb "$MV_DATA/weights/rfdetr"
 rm -rf -- .team-enhancement "$MV_DATA/weights/realesrnet"
 ```
+
+### 검사 판정 장치(GPU)
+
+`deploy/install`은 설치 마지막에 `deploy/install-runtime auto`를 실행해 검사 판정에 쓸 ONNX Runtime을 고릅니다. `nvidia-smi`가 GPU를 보여 주는 서버에서는 GPU용 ONNX Runtime 1.26.0과 이것이 쓰는 NVIDIA CUDA 12·cuDNN 9 실행 라이브러리를 PyPI에서 받아 설치하고(제품에 포함하지 않으며, 설치기가 사용 조건 주소를 먼저 보여 줍니다), 작은 시험 모델을 GPU와 CPU에서 각각 실행해 결과가 같은지 확인합니다. 서비스가 시작할 때(`deploy/run`)도 같은 시험을 다시 하고 결과를 한 줄로 남깁니다.
+
+```text
+검사 판정은 GPU 1(장치 이름)에서 실행합니다. 서버 프로세스의 CUDA 번호는 0입니다.
+GPU용 ONNX Runtime이 CUDA를 열지 못해 검사 판정은 CPU에서 실행합니다. 까닭: ...
+```
+
+시험이 통과하지 않으면 판정은 CPU에서 실행하고, 까닭과 조치를 서비스 로그와 `운영 → 모델 → 검사 실행 가속` 화면에 같은 문장으로 보입니다. GPU가 없는 서버, `MV_INSPECTION_DEVICE=cpu`를 지정한 설치, `CUDA_VISIBLE_DEVICES`가 비어 있는 서비스는 CPU로 판정합니다. 판정 장치는 학습과 같은 GPU를 함께 씁니다(서비스에 보이는 마지막 GPU). 검사 전용 GPU로 쓰려면 서비스 환경 파일에 `MODU_PATCH_ORT_DEVICE=cuda:<번호>`와 `MODU_PATCH_ORT_SHARED=0`을 지정하십시오. 그 GPU는 학습에서 빠집니다.
+
+예시에서 장비의 GPU 1만 서버에 허용하면 서버 내부의 CUDA 번호는 0입니다. **관리 → GPU**에서 장비 번호와 CUDA 번호를 함께 확인하십시오. `MODU_PATCH_ORT_DEVICE=cuda:<번호>`에는 CUDA 번호를 씁니다.
+
+판정 장치가 바뀌면(GPU↔CPU, 다른 GPU) 판정 근거의 실행 환경이 달라진 것으로 보고, 바뀌기 전에 사람이 확인한 판정을 새 판정에 이어받지 않습니다. 같은 사진도 다시 확인 대상이 될 수 있습니다.
+
+`deploy/install-runtime`으로 설치 상태를 보고 바꿀 수 있습니다. 서비스 계정으로 체크아웃에서 실행하고, 바꾼 뒤에는 `deploy/teamctl restart`로 서비스를 다시 시작하십시오.
+
+| 명령 | 하는 일 | 사용 조건 |
+|---|---|---|
+| `deploy/install-runtime status` | 설치된 실행 프로그램과 마지막 판정 장치 시험 결과 | — |
+| `deploy/install-runtime gpu` | GPU용 ONNX Runtime과 CUDA 12 실행 라이브러리 설치 후 시험 | ONNX Runtime MIT, NVIDIA CUDA EULA·cuDNN SLA (설치기가 주소를 보임) |
+| `deploy/install-runtime cpu` | CPU용 ONNX Runtime으로 되돌림 | MIT |
+| `deploy/install-runtime tensorrt` | 가속 실행 TensorRT 10.16 (약 6 GiB). GPU 판정 설치에서만 | NVIDIA TensorRT SLA. 설치기가 조건을 보이고 `동의` 입력 또는 `--accept-licence`를 요구합니다 |
+| `deploy/install-runtime openvino` | 가속 실행 OpenVINO (CPU 판정 설치에서만. GPU용 ONNX Runtime과 함께 설치할 수 없음) | ONNX Runtime MIT, OpenVINO Apache-2.0 |
+| `deploy/install-runtime remove tensorrt` / `remove openvino` | 선택 실행 프로그램 제거 | — |
+
+설치와 제거, 동의한 계정과 시각은 `$MV_DATA/state/runtime-install.json`에 남습니다. 인터넷이 없는 서버는 같은 잠금 파일(`deploy/backend-ort-gpu.lock`, `deploy/runtime-tensorrt.lock`, `deploy/runtime-openvino.lock`)의 파일을 다른 컴퓨터에서 받아 옮긴 뒤 `deploy/install-runtime gpu --wheels <폴더>`처럼 지정합니다. 해시가 잠금 파일과 같아야 설치됩니다. 오프라인 설치 묶음(`deploy/offline`)은 이 파일들을 포함하지 않으므로 기본으로 CPU에서 판정합니다. [라이선스 결정](rebuild/licence-decisions.md)
+
+### 구성원 계정
+
+최초 관리자로 로그인하고 **계정 메뉴 → 관리 → 사용자**에서 구성원 계정을 추가하십시오. 관리자가 정한 비밀번호는 임시 비밀번호이며, 구성원은 처음 로그인할 때 새 비밀번호를 정해야 다른 화면을 쓸 수 있습니다. 임시 비밀번호는 별도 보안 채널로 전달하십시오. 비밀번호 재설정과 사용 중지는 해당 사용자의 세션을 폐기합니다. 지금의 비밀번호 기준이 생기기 전에 만든 계정이 기준에 맞지 않는 비밀번호로 로그인하면, 서버가 그 계정을 임시 비밀번호 상태로 바꾸고 새 비밀번호를 정하게 합니다. 업그레이드 뒤 이런 구성원이 첫 로그인에서 비밀번호 변경 화면을 보는 것은 정상입니다. 세션의 유휴·최대 한도는 아래 절을 따릅니다. [인증 계약](rebuild/auth.md)
+
+### 로그인 유지 시간
+
+로그인은 화면을 쓰는 동안 연장되고, 쓰지 않으면 끝납니다. 기본값은 마지막 사용 뒤 8시간(유휴 한도), 로그인한 때부터 최대 12시간(최대 한도)입니다. 버튼을 누르거나 입력하는 등 화면을 쓰는 동안, 그리고 저장·판정처럼 서버의 내용을 바꾸는 요청이 있을 때 유휴 한도가 다시 시작됩니다. 화면이 스스로 하는 주기적 조회는 사용으로 치지 않습니다. 최대 한도는 연장되지 않으며, 끝나기 10분 전에 비밀번호를 다시 입력하면 같은 화면에서 새 로그인으로 이어 씁니다.
+
+두 값은 서비스 환경 파일(`~/.config/modu-team/env`)에서 시간 단위로 정합니다. 바꾼 뒤 서비스를 다시 시작하면 새 로그인부터 적용됩니다. 0.25 ≤ 유휴 한도 ≤ 최대 한도 ≤ 168을 벗어나면 서버가 시작하지 않습니다. 2교대 현장에서는 최대 한도를 한 근무 시간보다 조금 길게 두십시오.
+
+```bash
+MODU_SESSION_IDLE_HOURS=8
+MODU_SESSION_MAX_HOURS=12
+```
+
+### 사내 계정 로그인 (OpenID Connect)
+
+회사의 신원 제공자(OpenID Connect를 지원하는 사내 계정 서버)로 로그인하게 하려면, 신원 제공자에 이 서버를 기밀 클라이언트(confidential client)로 등록하고 서비스 환경 파일에 아래 값을 넣은 뒤 서비스를 다시 시작하십시오. `MODU_OIDC_ISSUER`가 없으면 지금처럼 비밀번호 로그인만 있습니다.
+
+- 신원 제공자에 등록할 리디렉션 주소: `<--origin 주소>/api/session/sso/callback`. `--origin`에 지정한 주소와 포트를 그대로 앞에 붙입니다.
+- 허용할 흐름: 인증 코드(authorization code)와 PKCE(S256). 클라이언트 인증은 `client_secret_basic`입니다.
+- 범위(scope): 기본 `openid profile email`
+
+```ini
+MODU_OIDC_ISSUER=https://<신원 제공자의 발급자 주소>
+MODU_OIDC_CLIENT_ID=<등록한 클라이언트 아이디>
+MODU_OIDC_CLIENT_SECRET_FILE=/absolute/path/to/oidc-client-secret
+MODU_OIDC_NAME=사내 계정
+MODU_OIDC_NEW_ACCOUNTS=link
+# 선택: 신원 제공자 인증서가 사내 인증 기관에서 발급되었으면
+MODU_OIDC_CA_FILE=/absolute/path/to/company-ca.pem
+```
+
+- `MODU_OIDC_ISSUER`는 신원 제공자의 검색 문서(`/.well-known/openid-configuration`)에 나오는 `issuer`와 글자 하나까지 같아야 하고 `https`여야 합니다.
+- 클라이언트 암호는 환경 파일에 직접 쓰지 말고 서비스 계정만 읽을 수 있는 파일(`chmod 600`)에 두고 그 경로를 `MODU_OIDC_CLIENT_SECRET_FILE`에 지정하십시오.
+- `MODU_OIDC_NAME`은 로그인 단추에 `사내 계정으로 로그인`처럼 나오는 이름입니다(40자 이내).
+- `MODU_OIDC_NEW_ACCOUNTS=link`(기본)이면 구성원이 비밀번호로 로그인한 뒤 계정 메뉴에서 사내 계정을 연결해야 사내 계정으로 들어올 수 있습니다. `approve`이면 처음 온 사내 계정이 사용 중지된 팀원 계정(승인 대기)으로 만들어지고, 관리자가 사용자 관리에서 승인해야 들어올 수 있습니다. 어느 쪽이든 서버 관리자는 자동으로 생기지 않으며, 신원 제공자가 보낸 그룹·역할 정보는 쓰지 않습니다.
+- `MODU_OIDC_USERNAME_CLAIM`(기본 `preferred_username`)은 승인 대기 계정의 로그인 아이디로 쓸 값입니다. 영문자, 숫자, `_ . @ -`의 3~80자가 아니면 `sso-`로 시작하는 고정 아이디를 씁니다. `email`로 지정하면 신원 제공자가 `email_verified: true`를 함께 보낸 주소만 아이디로 쓰고, 확인되지 않은 주소는 고정 아이디로 바꿉니다. 이 값은 아이디를 정할 뿐이며, 이름이나 메일 주소가 같다는 이유로 기존 계정에 연결하는 일은 없습니다(대소문자만 다른 아이디도 같은 아이디로 보고 신청을 받지 않습니다).
+- 값이 잘못되면(예: `http` 주소, 클라이언트 아이디 없음) 서비스가 시작하지 않고 이유를 로그에 남깁니다. 신원 제공자에 연결하지 못하는 동안에도 비밀번호 로그인은 그대로 됩니다.
+
+서버는 ID 토큰의 서명(신원 제공자가 공개한 키), 발급자, 대상(`aud`가 여럿이거나 `azp`가 있으면 `azp`도), 유효 시간, 일회용 값(nonce)을 모두 확인합니다. 서명 방식은 RS256·RS384·RS512, PS256·PS384·PS512, ES256·ES384·ES512만 받으며(RSA 키는 2048비트 이상), 공유 암호 방식(HS256 등)과 서명 없는 토큰은 거절합니다. 신원 제공자가 알린 PKCE 방식 목록에 S256이 없으면 로그인을 시작하지 않습니다. 서버 시계가 2분 넘게 틀리면 로그인이 거절되므로 시간 동기화(NTP)를 켜 두십시오. 기존 계정에 사내 계정을 연결할 때는 그 계정의 비밀번호를 다시 묻고, 연결은 시작한 로그인 상태에서만 끝납니다. 사용 방법은 [관리자 안내](manual/administrator.md#사내-계정-로그인)를 따르십시오.
 
 ## 2. HTTPS 및 브라우저 접속
 
@@ -138,16 +229,25 @@ location / {
 업그레이드는 기존 주소 중 새 정책에 걸리는 프로젝트와 호스트를 표시합니다. 운영 서비스와 같은 환경에서 `.team-backend/bin/python -m backend.webhook_transport "$MV_DATA"`로 다시 점검할 수 있습니다. 설치 허용 목록을 고치면 기존 대기열을 이어서 전송합니다. [보안 검토 및 수신 서명 검증](rebuild/security-review.md)
 
 
-최초 관리자로 로그인하고 **계정 메뉴 → 관리 → 사용자**에서 구성원 계정을 추가하십시오. 임시 비밀번호는 별도 보안 채널로 전달하십시오. 비밀번호 재설정과 사용 중지는 해당 사용자의 세션을 폐기합니다. 세션 수명은 8시간입니다. [인증 계약](rebuild/auth.md)
-
 ## 3. 사용자 서비스 및 로그
 
-서비스용 환경 설정은 `~/.config/modu-team/env`에 두고 권한을 600으로 설정하십시오. 아래 항목은 절대 경로를 사용하십시오. 유닛의 `WorkingDirectory`, `ExecStart`, `ExecStopPost` 및 HTTPS 주소·인증서 경로도 현재 설치에 맞추십시오.
+`deploy/install-service`가 이 절의 등록을 한 번에 합니다. 이 체크아웃과 `MV_DATA`의 실제 경로로 서비스 파일(`modu-team.service`, 예약 백업 `modu-team-backup.service`·`.timer`)을 `~/.config/systemd/user`에 쓰고, 서비스 환경 파일이 없으면 아래 값으로 만든 뒤(권한 600, 기존 파일은 그대로 둠) 서비스와 예약 백업을 켜고 `deploy/teamctl check-boot`로 확인합니다. 팀 PC에 공개할 때는 접속 주소를 함께 지정하십시오.
+
+```bash
+deploy/install-service --host 0.0.0.0 --port 8443 --origin https://vision.example.internal:8443 \
+  --cert /absolute/path/to/server.crt --key /absolute/path/to/server.key
+```
+
+`--no-start`를 주면 파일만 쓰고 켜지 않습니다. 직접 등록하려면 아래 절차를 따르십시오.
+
+서비스용 환경 설정은 `~/.config/modu-team/env`에 두고 권한을 600으로 설정하십시오. `install -d -m 700 ~/.config/modu-team`으로 폴더를 준비하십시오. 그 안에 환경 파일을 작성하고 `chmod 600 ~/.config/modu-team/env`를 실행하십시오. 아래 값을 설치 경로로 바꾸십시오. 환경 파일은 셸 변수 확장 없이 읽히므로 `$HOME` 대신 실제 절대 경로를 입력하십시오. 아래 항목은 절대 경로를 사용하십시오. 예제 유닛은 기본 체크아웃과 데이터 경로 및 localhost 시험 인증서를 사용합니다. 체크아웃, `MV_DATA`, 인증서가 다르면 유닛의 `WorkingDirectory`, `ExecStart`, `ExecStopPost`를 함께 수정하십시오. 팀 PC에 공개할 때는 `ExecStart`에 접속 허용 인터페이스의 `--host`와 실제 `--origin`을 지정하십시오. 예시의 `--origin`을 그대로 두어 브라우저의 HTTPS 주소나 포트와 다르면 로그인 요청이 HTTP 403으로 거부됩니다. 앞 절에서 수동으로 시험 기동했다면 먼저 그 프로세스를 종료하십시오.
 
 ```ini
-MV_DATA=/srv/vision/team
-MV_DEVICE=cuda
-MODU_INSPECTION_FOLDERS=/srv/vision/team/inspection-folders.json
+MV_DATA=/absolute/path/to/team-data
+MV_DEVICE=cpu
+CUDA_VISIBLE_DEVICES=
+PRETRAINED_WEIGHTS_CACHE_DIR=/absolute/path/to/team-data/state/getitune-weights
+MODU_INSPECTION_COPY_RETENTION_DAYS=0
 ```
 
 ```bash
@@ -155,31 +255,21 @@ mkdir -p ~/.config/systemd/user
 cp deploy/modu-team.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now modu-team
-systemctl --user status modu-team
+systemctl --user status modu-team --no-pager
+curl --fail --cacert "$MV_DATA/tls/server.crt" https://localhost:8443/health
 systemctl --user stop modu-team
 systemctl --user start modu-team
 systemctl --user restart modu-team
 journalctl --user -u modu-team -n 100 --no-pager
 ```
 
-한 데이터 디렉터리에 한 서비스 프로세스와 한 Uvicorn 워커를 사용하십시오. 사용자 서비스 관리자 상태는 `systemctl --user is-system-running`으로 확인하십시오. 로그아웃 후에도 필요한 서버는 `loginctl show-user "$USER" -p Linger`로 설정을 확인하고, 필요 시 시스템 관리자에게 linger 활성화를 요청하십시오.
+한 데이터 디렉터리에 한 서비스 프로세스와 한 Uvicorn 워커를 사용하십시오. 사용자 서비스 관리자 상태는 `systemctl --user is-system-running`으로 확인하십시오. 설치 스크립트는 사용자 유닛을 등록하지 않습니다. 위 명령으로 유닛을 활성화해도 linger가 꺼져 있으면 사용자 관리자는 일반적으로 첫 로그인 때 시작합니다. 로그인 전부터 검사하려면 시스템 관리자가 서비스 계정 이름으로 `sudo loginctl enable-linger <서비스계정>`을 실행해야 합니다. 서비스 계정에서 `loginctl show-user "$USER" -p Linger`로 설정을 확인하고, `Linger=yes`인지 확인하십시오. 예약 백업도 사용자 서비스 관리자가 동작하는 동안 실행됩니다.
 
-### 한 서버에 설치 두 개를 둘 때
+### 서버당 설치 하나
 
-설치 두 개를 구분하는 값은 아래와 같고, 하나라도 겹치면 서로의 데이터나 서비스를 건드립니다. 한 체크아웃에 `MV_DATA`만 바꿔 두 번 설치하지 마십시오.
+서버 한 대에는 검사 서버 설치 하나를 운영하십시오. 여러 설치가 한 서버에서 GPU를 공유하는 구성은 지원하지 않습니다. 설치 점검과 서비스 시작 시 같은 서버에서 실행 중인 다른 설치를 감지하면 `another_installation` 경고가 나옵니다. 같은 네트워크 이름공간에서 현재 버전이 공개한 실행 상태만 확인할 수 있습니다.
 
-| 구분할 것 | 어디서 바꾸는가 |
-| --- | --- |
-| 체크아웃 | 설치마다 별도 디렉터리(`~/modu-vision-a`, `~/modu-vision-b`). 실행 환경(`.team-*`)과 웹 빌드가 체크아웃 안에 만들어집니다. |
-| 데이터 | 설치 전에 `MV_DATA`를 설치마다 다르게 지정. 계정·프로젝트·모델·인증서·가중치가 모두 이 아래에 있습니다. |
-| 서비스 이름 | `deploy/modu-team.service`를 `~/.config/systemd/user/modu-team-b.service`처럼 다른 이름으로 복사해 `WorkingDirectory`, `ExecStart`의 경로와 포트·`--origin`·인증서·키 경로를 고칩니다. `systemctl --user`와 `journalctl --user -u`에도 새 이름을 씁니다. |
-| 환경 설정 파일 | 유닛의 `EnvironmentFile` 경로(기본 `~/.config/modu-team/env`)를 `~/.config/modu-team-b/env`처럼 따로 두고 `MV_DATA`, `MODU_INSPECTION_ROOTS`, `MODU_INSPECTION_FOLDERS`를 그 설치의 값으로 지정합니다. |
-| 포트와 주소 | `--port`, `--origin`을 다르게. 브라우저가 쓰는 주소와 `--origin`이 정확히 같아야 로그인이 됩니다. 인증서의 SAN에 그 이름이 있어야 합니다. |
-| 서버 폴더 | 한 폴더를 두 설치가 함께 감시하지 않게, 설치마다 입력·출력 경로를 분리합니다. |
-| GPU | 설치마다 장치 예약 기록이 `$MV_DATA/state/resource_leases.sqlite3`로 따로라서 서로의 학습을 알지 못합니다. 관리 → GPU의 `고른 GPU만 사용`으로 설치마다 다른 물리 GPU를 지정하십시오. |
-| 업그레이드·백업 | `deploy/upgrade`의 `CHECKOUT`, `TEAMCTL`과 백업 아카이브 경로를 설치마다 따로 지정합니다. |
-
-시험 설치를 운영 설치와 같은 서버에 둘 때도 같은 규칙을 씁니다. 시험이 끝나면 서비스를 끄고(`systemctl --user disable --now`) 유닛 파일과 `MV_DATA`, 체크아웃을 지웁니다.
+경고가 나오면 기존 서비스를 임의로 중지하지 마십시오. 관리자에게 운영할 설치를 확인하고 다른 설치가 종료될 때까지 학습을 시작하지 마십시오. 격리 예행은 아래 설치 확인 절차에 따라 별도 데이터와 포트를 사용하십시오. 예행이 끝나면 예행 서버와 그 학습 작업만 종료하고 주 설치에서 학습을 시작하십시오.
 
 새 데이터 경로를 사용하면 기존 셸의 `VISION_RESOURCE_LEASE_DB` 설정을 해제하십시오. 기본 장치 예약 DB는 `$MV_DATA/state/resource_leases.sqlite3`입니다.
 
@@ -196,7 +286,7 @@ nvidia-smi --query-compute-apps=gpu_uuid,pid,process_name,used_memory --format=c
 
 관리 → GPU 화면의 장치는 서버 장비의 물리 GPU이며 `nvidia-smi`의 순서와 같습니다. 서비스에 `CUDA_VISIBLE_DEVICES`가 비어 있거나 GPU가 없는 서비스(CPU 설치)는 물리 GPU를 모두 조회해도 서버 프로그램에는 한 장도 보이지 않으며 `logicalIndex`가 null입니다. 이 경우 화면은 "학습에 쓸 수 없음"과 안내 문장을 보여 주며 학습은 CPU로 돕니다. 장치를 열려면 서비스 환경 설정에서 `CUDA_VISIBLE_DEVICES`에 장치 UUID를 지정하고 서비스를 재시작하십시오.
 
-장치 할당 정책 및 작업 스케줄러가 있으면 해당 규정을 우선 적용하십시오. 서비스에서 볼 수 있는 GPU를 `CUDA_VISIBLE_DEVICES`로 제한할 경우 UUID를 사용하고, API의 `index`(물리 번호)와 `logicalIndex`(프로세스 내부 번호)를 함께 확인하십시오. `GET /api/v2/server/gpus`의 `heldBy`는 모두비전 작업 ID이며 `externalProcess`는 관측된 외부 컴퓨팅 프로세스입니다. 공유 서버에서 별도 스케줄러를 대체하는 예약은 아니므로, 관리자와 물리 GPU 사용 범위를 미리 합의하십시오.
+CUDA 설치에서는 환경 파일의 `MV_DEVICE`를 `cuda`로 지정하고, CPU 예제에서 빈 값으로 둔 `CUDA_VISIBLE_DEVICES`에 현장에서 허용한 장치 UUID를 넣으십시오. 장치 할당 정책 및 작업 스케줄러가 있으면 해당 규정을 우선 적용하십시오. 서비스에서 볼 수 있는 GPU를 `CUDA_VISIBLE_DEVICES`로 제한할 경우 UUID를 사용하고, API의 `index`(물리 번호)와 `logicalIndex`(프로세스 내부 번호)를 함께 확인하십시오. `GET /api/v2/server/gpus`의 `heldBy`는 모두비전 작업 ID이며 `externalProcess`는 관측된 외부 컴퓨팅 프로세스입니다. 공유 서버에서 별도 스케줄러를 대체하는 예약은 아니므로, 관리자와 물리 GPU 사용 범위를 미리 합의하십시오.
 
 GPU 설정 화면이 없는 빌드에서는 관리자 로그인 상태로 같은 출처의 브라우저 개발자 도구에서 다음을 실행할 수 있습니다. `[0]`은 사용이 승인된 물리 GPU 번호로 변경하십시오. `null`은 보이는 장치 전체, `[]`는 새 GPU 학습 접수의 일시 중지입니다. 변경은 다음 예약에 적용됩니다.
 
@@ -214,23 +304,27 @@ console.log(result.status, await result.json());
 
 ## 5. 서버 폴더 검사 및 도우미
 
-설치 시 `MODU_INSPECTION_ROOTS=/srv/vision/incoming:/srv/vision/sorted`처럼 허용할 기존 폴더의 절대경로를 콜론으로 구분해 지정하십시오. 서비스 계정에 입력의 읽기 권한과 출력의 읽기·쓰기 권한을 부여하십시오. 출력은 입력 트리 밖에 두십시오. 환경 변수 설정을 적용하려면 서비스를 재시작합니다. 관리자는 **계정 메뉴 → 관리 → 감시 폴더**에서 등록할 수 있습니다. 자동화에는 [서버 폴더 API](rebuild/api-v2.md#서버-폴더-등록)를 사용합니다.
+설치 시 `MODU_INSPECTION_ROOTS=/srv/vision/incoming:/srv/vision/sorted`처럼 허용할 기존 폴더의 절대경로를 콜론으로 구분해 지정하십시오. 서비스 계정에 입력의 읽기 권한과 출력의 읽기·쓰기 권한을 부여하십시오. 사용자 서비스는 데이터 폴더 밖을 읽기 전용으로 엽니다(`ProtectSystem=strict`). `deploy/install-service`를 실행할 때 지정한 허용 루트는 쓰기 허용 경로(`ReadWritePaths`)에 함께 기록됩니다. 설치 후 추가한 출력 폴더는 `systemctl --user edit modu-team`에 `[Service]`와 `ReadWritePaths=/srv/vision/sorted`처럼 적고 서비스를 재시작하십시오. 출력은 입력 트리 밖에 두십시오. 환경 변수 설정을 적용하려면 서비스를 재시작합니다. 관리자는 **계정 메뉴 → 관리 → 서버 폴더**에서 등록할 수 있습니다. 자동화에는 [서버 폴더 API](rebuild/api-v2.md#서버-폴더-등록)를 사용합니다.
 
-기존 설치의 `MODU_INSPECTION_FOLDERS`에서 아래 형식의 UTF-8 파일을 처음 사용할 때 이름을 유지하여 이관합니다. 그 뒤 변경은 **관리 → 감시 폴더** 또는 관리자 API에서 합니다. 허용 루트를 지정하지 않은 기존 설치는 이관된 실제 경로를 계속 사용할 수 있습니다. 신규 등록을 열려면 허용 루트를 설정하십시오. 이관한 등록과 감사 기록은 프로젝트 상위 데이터 폴더의 `inspection-folders.sqlite`에 저장되므로 백업에 포함하십시오.
+기존 설치의 `MODU_INSPECTION_FOLDERS`에서 아래 형식의 UTF-8 파일을 처음 사용할 때 이름을 유지하여 이관합니다. 그 뒤 변경은 **관리 → 서버 폴더** 또는 관리자 API에서 합니다. 허용 루트를 지정하지 않은 기존 설치는 이관된 실제 경로를 계속 사용할 수 있습니다. 신규 등록을 열려면 허용 루트를 설정하십시오. 이관한 등록과 감사 기록은 프로젝트 상위 데이터 폴더의 `inspection-folders.sqlite`에 저장되므로 백업에 포함하십시오.
 
 ```json
 {"input":{"라인 1":"/srv/vision/incoming/line1"},"output":{"검사 보관":"/srv/vision/sorted"}}
 ```
 
-검사 화면에서 한 번 검사하거나 등록 폴더를 감시할 수 있습니다. 장비가 파일을 완성한 뒤 원자적으로 이름을 바꾸는 게시 방식을 우선 검증하십시오. 라인 통합은 프로젝트별 추론 키와 서명 웹훅을 사용합니다. 검사 스냅샷과 결과는 프로젝트의 `v2/inspections/<id>/`에 저장됩니다. 운영자가 별도로 복사한 출력은 프로젝트 삭제 후에도 남습니다.
+검사 화면에서 한 번 검사하거나 등록 폴더를 감시할 수 있습니다. 장비가 파일을 완성한 뒤 원자적으로 이름을 바꾸는 게시 방식을 우선 검증하십시오. 라인 통합은 프로젝트별 추론 키와 서명 웹훅을 사용합니다. 검사 스냅샷과 결과는 프로젝트의 `v2/inspections/<id>/`에 저장됩니다. 운영자가 복사한 결과는 프로젝트 삭제 후에도 남습니다. `MODU_INSPECTION_COPY_RETENTION_DAYS`를 양의 정수로 지정하면 그 설정을 적용한 뒤 생성한 감시 및 검사 출력 사본을 지정 일수 후 삭제합니다. 기본값 `0`은 자동 삭제를 끕니다. 서비스가 시작할 때와 한 시간마다 등록된 출력 폴더를 점검합니다. 출력 파일시스템은 사용자 확장 속성(xattr)을 지원해야 합니다. 점검은 서비스가 보관 기한을 기록한 사본 파일에 적용됩니다. 이전 사본, 원본·판정 기록, 폴더를 직접 옮기거나 등록을 해제한 출력과 빈 출력 폴더는 관리자가 관리하십시오.
 
 외부 도우미 연결이 승인된 경우에만 관리자 설정에서 회사 API 키를 저장하거나 `MODU_ASSISTANT_OPENAI_API_KEY`를 서비스 환경에 공급하십시오. 키와 실행 이력이 있는 백업을 비공개로 관리하십시오. 비용 상한과 파일명 전송 설정을 확인하며 요청에 기밀을 입력하지 마십시오. [도우미 서버 운영](rebuild/assistant-server.md)
+
+인터넷이 없는 현장에서는 관리자 설정의 `사내 설치 모델`에 사내 모델 서버의 OpenAI 호환 주소를 지정합니다. 서버는 그 주소의 모든 IP 주소가 허용 네트워크 안에 있을 때만 연결합니다. 기본 허용 네트워크는 사설 주소와 루프백입니다. 좁히거나 넓히려면 `MODU_ASSISTANT_LOCAL_NETWORKS=10.20.0.0/16,192.168.5.0/24`처럼 쉼표로 구분한 CIDR을 서비스 환경에 지정하고 서비스를 재시작하십시오. 이 값을 지정하면 기본 목록을 대신합니다. 값이 올바르지 않으면 어떤 주소에도 연결하지 않습니다. [사내 설치 모델 연결](rebuild/assistant-server.md#사내-설치-모델-openai-호환-주소)
 
 ### 검사 기본값과 판정 근거
 
 새 양품/불량 분류에서 서버 엔진과 허용된 가중치가 준비됐고 실제 학습에 두 이름표가 모두 있으며 5,195장 이하이면 빠른 분류를 사용합니다. 이상 영역은 PatchCore가 기본이며, 선택하는 백본·입력 방식·특징 예산은 장치와 사진에 따라 달라집니다. 모델 기록에서 실제 설정을 확인하십시오.
 
-프로젝트 설정의 기본 목표 미검률은 5%입니다. 새 양불 분류, 불량을 검증한 이상 영역, 검출·분할의 자동 합격은 따로 확인한 불량의 미검률 상한이 목표 이내일 때 열립니다. 놓친 불량이 0건이라면 동일 부품의 여러 컷을 한 묶음으로 세어 최소 59묶음이 필요합니다. 보류 중에는 양품 후보도 재검으로 전달되며 현장에서 확인한 불량이 근거로 쌓입니다. 자동 합격이 열린 뒤에도 기본 5%(또는 `두 사람 확인` 비율 중 큰 값)의 무작위 표본 확인을 유지하고, 놓친 불량이 확인되면 자동 합격을 다시 닫고 홈 알림과 웹훅에 기록합니다. 양품만으로 학습하는 이상 영역의 기본 확인 비율은 10%(다음 학습부터 적용)이며, 기본 시작 설정은 `미검증 상태에서 합격 허용`입니다. 현장에서는 제품·LOT 조건에 맞는 별도 판정 근거를 확보하십시오. [자동 합격이 열리기까지](manual/auto-pass.md) · [측정값](rebuild/quality-defaults.md)
+지정 모델의 저장 평가에서 비교 불량 30장 이상과 미검 0장이 기본 요건입니다. 운영 모델 지정 담당자는 사유를 남겨 프로젝트 최솟값을 1장 이상으로 변경하거나 예외를 허용할 수 있습니다. 이전 운영 모델을 지목한 라인 요청은 판정 없이 409를 반환합니다. `operating` 경로는 현재 모델을 사용합니다. 판독 중의 모델 변경은 불합격을 유지하고 합격 후보를 재검으로 보냅니다.
+
+프로젝트 설정의 기본 목표 미검률은 5%입니다. 새 양불 분류, 불량을 검증한 이상 영역, 검출·분할의 자동 합격은 지정 모델 하나와 고정 합격선 하나를 단위로 전체 관찰 기간에 걸친 순차 상한이 목표 이내일 때 열립니다. 놓친 불량이 0건이라면 학습·기준 설정 입력을 제외한 현장 불량 최소 97묶음(동일 부품의 여러 컷은 한 묶음)이 필요합니다. 보류 중에는 양품 후보도 재검으로 전달되며 현장에서 확인한 불량이 들어온 순서대로 근거에 쌓입니다. 자동 합격이 열린 뒤에도 기본 5%(또는 `두 사람 확인` 비율 중 큰 값)의 무작위 표본 확인을 유지하고, 표본이 확인 기한(기본 24시간, `fieldPendingHours` 1~168시간)을 넘기거나 놓친 불량이 확인되면 자동 합격을 보류하고 홈 알림과 웹훅에 기록합니다. 목표를 강화하면 진행 중인 검사의 남은 사진에도 즉시 적용하며 기존 조기 허용을 해제합니다. 양품만으로 학습하는 이상 영역의 기본 확인 비율은 10%(다음 학습부터 적용)이며, 기본 시작 설정은 `검증될 때까지 보류`입니다. 독립 실행용으로 새로 내보낸 모델 패키지는 서버 원장을 조회할 수 없어 합격 후보를 항상 재검으로 보냅니다. 원장 집계와 판정 대조·복구에는 `python scripts/rebuild/recompute_field_evidence.py <프로젝트/v2>`(`--repair`)를 사용하십시오. 현장에서는 제품·LOT 조건에 맞는 별도 판정 근거를 확보하십시오. [자동 합격이 열리기까지](manual/auto-pass.md) · [현장 확인 기준](rebuild/field-evidence.md) · [측정값](rebuild/quality-defaults.md)
 
 ## 6. 백업·복구·업그레이드
 
@@ -244,6 +338,59 @@ MV_DATA=/srv/vision/team deploy/backup "$archive"
 systemctl --user start modu-team
 ```
 
+서버와 백업은 같은 데이터 디렉터리의 잠금을 사용합니다. 서버가 실행 중이면 기본 백업은 오류로 종료합니다. 정지와 재시작을 맡기려면 `MV_TEAM_UNIT`에 그 데이터와 연결된 사용자 유닛을 지정하고 `deploy/backup --stop-service "$archive"`를 실행하십시오. 기본 유닛은 `modu-team.service`입니다. 압축이 끝날 때까지 서비스가 중지되며, 원래 실행 중이던 서비스는 작업이 실패해도 재시작을 시도합니다. 이 정지 구간 동안 설치 데이터 및 SQLite를 함께 읽습니다. 중지 시 취소된 작업은 마지막으로 저장된 상태까지만 포함됩니다. 아카이브를 모두 쓴 뒤에 최종 파일 이름으로 게시하고 `$MV_DATA/backups/last-success.json`에 완료 시각을 기록합니다. 관리자 화면의 저장 공간에 그 시각과 서비스 계정의 백업 타이머 상태를 표시합니다. 다른 애플리케이션, 구형 서버, 수동 스크립트에서 같은 데이터에 쓰는 작업도 사전에 끝내십시오.
+
+폴더를 복사한 뒤 기록된 데이터 위치와 현재 위치가 다르면 백업이 중단됩니다. 복사한 폴더를 새 위치에서 사용할 때만 원본을 따로 보관하고 서비스를 중지한 뒤 `MV_DATA`에 새 데이터 폴더를 지정하십시오. 설치 폴더에서 `.team-backend/bin/python -m backend.team_restore migrate "$MV_DATA"`를 실행한 뒤 다시 백업하십시오. 원래 폴더를 백업하려면 `MV_DATA`를 원래 위치로 바로잡으십시오.
+
+### 예약 백업
+
+시범 운영에는 활성화된 백업 타이머가 필요합니다. `deploy/teamctl check-boot`는 백업 타이머가 활성화되지 않았으면 `backup_schedule_disabled` 실패와 종료 코드 1을 반환합니다. 프로젝트 운영 현황에는 예약이 활성화될 때까지 경고가 표시되며 검사는 계속할 수 있습니다.
+
+점검 시간에만 타이머를 설치하십시오. 예시는 서버 시간 기준 매일 03시에 서비스를 중지해 백업하고 다시 시작합니다. 서버가 꺼져 있었던 시간의 백업은 건너뜁니다. 성공한 예약 백업은 `$MV_DATA/backups/scheduled`에서 최신 7개만 보존합니다. 환경 파일에 `MV_BACKUP_KEEP`를 지정하면 개수를 바꿀 수 있습니다. 수동 백업과 업그레이드 백업은 이 정리 대상에서 제외됩니다. 별도 디스크나 서버에도 사본을 보관하십시오.
+
+```bash
+cp deploy/modu-team-backup.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now modu-team-backup.timer
+systemctl --user list-timers modu-team-backup.timer
+journalctl --user -u modu-team-backup.service -n 30 --no-pager
+```
+
+기본 경로를 바꾼 설치에서는 예약 백업 서비스의 `WorkingDirectory`, `ExecStart`, `EnvironmentFile`도 같은 설치에 맞추십시오.
+
+### 운영 현황 알림
+
+운영 알림은 회차당 최대 10회 전송합니다. 회차가 실패하면 한 시간 뒤 같은 전송 번호와 정제된 본문으로 다시 접수하며 첫 실패 후 7일 동안 반복합니다. 첫 실패 시각을 기록하지 않았던 기존 알림은 보존된 실패 시각부터 계산합니다. 기한이 끝난 알림은 실패 목록에 남고 서버 관리자는 수동으로 재전송할 수 있습니다. 수신기는 프로젝트와 `X-Modu-Delivery-Id`의 조합으로 중복을 제거해야 합니다.
+
+**관리 → 라인 연동**에서 프로젝트를 고르고 **통보 주소 (웹훅)**에 HTTPS 수신 주소를 설정한 뒤 시험 전송을 실행하십시오. 필요한 사내 수신 주소는 설치 관리자가 서비스 환경 파일의 `MODU_WEBHOOK_ALLOWLIST`에 등록하십시오. 수신기는 서명을 확인하고 처리할 수 있을 때 HTTP 2xx로 응답합니다. 서비스는 같은 이상 상태가 이어지는 동안 알림을 한 번 접수합니다. 실패한 전송은 같은 전송 번호로 지연을 늘리며 최대 10회 시도합니다. **운영 현황**에서 검사 입력과 저장 공간 경고를 확인하고 통보 화면에서 전송 시도 결과를 확인하십시오. 10회 모두 실패한 운영 알림은 관리자가 운영 현황에서 같은 전송 번호로 다시 요청할 수 있습니다. [관리자 안내](manual/administrator.md#5-결정-기록과-웹훅)
+
+예약 백업을 쓰면 서비스 환경 파일에 `MODU_BACKUP_MAX_AGE_SECONDS=93600`을 지정하십시오. 이 예는 하루 한 번 백업에 두 시간의 여유를 둡니다. 값이 0이면 완료 기한을 검사하지 않습니다. 예약 백업 실패, 기한 초과, 데이터 디스크 여유 공간 부족과 실시간 검사·라인 입력 정지를 설정한 프로젝트 수신 주소로 전송합니다. 서비스를 재시작하여 설정을 적용하십시오.
+
+
+### 메일 알림 중계 서버
+
+운영 알림을 메일로도 보내려면 사내 메일 중계 서버(SMTP)를 서비스 환경 파일에 지정하고 서비스를 다시 시작하십시오. 받을 주소는 프로젝트마다 **관리 → 라인 연동 → 메일 알림**에서 정합니다. 중계 서버를 지정하지 않으면 메일 알림을 켤 수 없습니다.
+
+```ini
+MODU_SMTP_HOST=<중계 서버 이름>
+MODU_SMTP_PORT=587
+MODU_SMTP_SECURITY=starttls
+MODU_SMTP_FROM=<보내는 주소>
+# 선택: 중계 서버가 인증을 요구하면
+MODU_SMTP_USERNAME=<중계 서버 계정>
+MODU_SMTP_PASSWORD_FILE=/absolute/path/to/smtp-password
+# 선택: 중계 서버 인증서가 사내 인증 기관에서 발급되었으면
+MODU_SMTP_CA_FILE=/absolute/path/to/company-ca.pem
+```
+
+- `MODU_SMTP_SECURITY`는 `starttls`(기본, 포트 587), `tls`(포트 465), `none`(포트 25) 중 하나입니다. 암호화 연결에서는 인증서와 호스트 이름을 항상 확인합니다. `none`은 공장 내부망의 전용 중계 서버에서만 쓰십시오. `none`에서는 계정 인증을 쓸 수 없습니다.
+- 암호는 서비스 계정만 읽을 수 있는 파일(`chmod 600`)에 두십시오. 서버는 보낼 때만 이 파일을 읽고, 화면·API·로그에 암호를 남기지 않습니다.
+- 값이 잘못되면 서비스는 그대로 시작하고, 메일 알림 카드에 `서비스 환경의 메일 설정을 확인해야 합니다.`와 이유가 나옵니다.
+- 전송은 별도 프로세스에서 20초 안에 끝나야 하며, 실패하면 웹훅과 같은 규칙으로 다시 보냅니다(최대 10회, 이후 7일 동안 1시간마다, 관리자의 수동 재전송). 메일 대기열은 웹훅 대기열과 따로 있어 한쪽이 막혀도 다른 쪽은 계속 갑니다.
+- 메일 본문의 화면 주소는 `--origin`을 씁니다. 메일에는 `Auto-Submitted: auto-generated`와 `X-Modu-Delivery-Id` 머리글이 붙습니다. 자동 회신 규칙이 이 메일에 답하지 않게 하십시오.
+
+### 복구
+
 복원할 서버에 같은 버전의 코드와 Python 실행 환경을 준비하십시오. 전용 서비스가 중지된 상태에서 백업 파일을 옮기고, 서비스 계정으로 **아직 존재하지 않는 새 데이터 폴더**를 지정합니다. 스크립트는 검증 실패 시 생성한 폴더를 정리합니다. 이전 설치와 백업 파일은 별도로 보관하십시오.
 
 ```bash
@@ -253,25 +400,82 @@ MV_DATA=/srv/new-disk/team deploy/restore "$archive"
 복원이 끝나면 검증 요약이 출력됩니다. 각 줄의 뜻은 다음과 같습니다.
 
 - `<프로젝트 ID> 일치 · 사진 N · 이름표 M · 모델 K · 판정 P · 모델 해시 H개`: 프로젝트별 수량과 모델 파일 SHA-256이 백업 시점과 일치합니다.
-- `작업 중단 처리 · <작업 번호>`: 백업 당시 진행 중이던 학습 작업을 중단 상태로 기록했습니다.
+- `작업 중단 처리 · <작업 번호>`: 백업에 진행 중으로 기록된 감시, 검사, 학습 작업을 중단 처리했습니다.
 - `장치 예약 해제 · N건`: 복원본의 GPU 장치 예약을 모두 해제했습니다.
-- `재확인 필요 · <폴더 이름> · <경로>`: 외부 검사·감시 폴더가 새 경로에 없습니다. 해당 경로를 마운트하거나 관리 화면에서 수정하십시오.
+- `재확인 필요 · <폴더 이름> · <경로>`: 서버 폴더가 새 경로에 없습니다. 해당 경로를 마운트하거나 관리 화면에서 수정하십시오.
 - 불일치(`SHA-256 불일치` 또는 항목 `불일치`)가 있으면 오류로 종료하고 새로 만든 복원 폴더를 정리합니다.
 
-서비스 환경 파일의 `MV_DATA`, 인증서, 허용 폴더, 가중치 경로 재정의 및 실행 파일 위치를 새 서버에 맞춘 뒤 시작하고 실제 계정으로 로그인해 사진과 판정 기록을 확인하십시오.
+서비스 환경 파일의 `MV_DATA`, 인증서, 허용 폴더, 가중치 경로 재정의 및 실행 파일 위치를 새 서버에 맞춘 뒤 시작하고 실제 계정으로 로그인해 사진과 판정 기록을 확인하십시오. 복원본에서는 이전 실시간 검사가 자동으로 재개되지 않습니다. 장비 입력을 다시 열기 전에 `관리 → 서버 폴더`에서 등록 경로를 확인한 뒤, 각 프로젝트의 `운영 → 검사 → 실시간 검사 시작하기`에서 운영 모델, 입력 폴더, 도착 방식, 판정별 복사 폴더를 다시 지정하고 시험 사진 한 장을 처리하십시오. 입력 폴더에 남아 있던 파일의 재검사 여부를 먼저 확인하십시오.
 
-이전 수동 tar 및 업그레이드 tar는 원래 프로젝트 명세에서 경로를 읽어 이관합니다. 비교 명세가 없는 구형 백업은 현재 읽을 수 있는 수량을 표시하며 운영자가 원본 기록과 대조해야 합니다. 새 백업에서는 `backups`, `tmp`, 최초 관리자 비밀번호 파일을 제외합니다. [저장 위치와 개발 서버 복원 시험](rebuild/team-relocation.md)
+이전 수동 tar 및 업그레이드 tar는 원래 프로젝트 명세에서 경로를 읽어 이관합니다. 비교 명세가 없는 구형 백업은 현재 읽을 수 있는 수량을 표시하며 운영자가 원본 기록과 대조해야 합니다. 새 백업에서는 `backups`, `tmp`, 최초 관리자 비밀번호 파일을 제외합니다. 백업을 만든 파일시스템은 하드 링크를 지원해야 합니다. 다른 종류의 파일시스템을 쓰는 보관 위치에는 완료된 아카이브를 복사하십시오. [저장 위치와 개발 서버 복원 시험](rebuild/team-relocation.md)
 
-업그레이드 전에는 서비스 중지, 백업 및 현재 커밋 기록을 완료하십시오. 다음 커밋의 별도 체크아웃에서 같은 `MV_DATA`와 엔진 선택으로 `deploy/install`을 실행하십시오. 설치가 끝나면 유닛의 실행 경로와 작업자 종료 검사 경로를 새 체크아웃으로 바꾸고 `systemctl --user daemon-reload` 후 시작하십시오. 로그인, GPU 설정, 기존 프로젝트와 모델의 판정을 확인하십시오. 문제가 있으면 서비스를 중지한 후 이전 코드와 업그레이드 전 백업을 함께 복원하십시오.
+### 저장된 사진 다시 판독하기
 
-전용 체크아웃을 제자리에서 업데이트하는 내부 시연에서는 `deploy/upgrade CHECKOUT TEAMCTL COMMIT`을 사용할 수 있습니다. 실행 전에 `MV_DATA`, `MV_DEVICE`, 해당 선택 스위치를 설정하십시오. 도구 경로가 셸 초기화에 의존하는 시연 서버는 `MV_INSTALL_ENV`에 서버 환경 스크립트의 절대 경로를 지정하십시오. 스크립트를 읽을 수 없거나 uv·Node.js 24·npm이 실행되지 않으면 서비스 중지 전에 실패합니다. `TEAMCTL`은 소유 서비스의 `start`와 `stop`을 실행하는 스크립트이며, 중지 명령은 프로세스가 끝날 때까지 기다려야 합니다. 시연 서버에서는 이 도구를 체크아웃 외부에 복사해 `teamctl upgrade COMMIT`으로 호출합니다.
+릴리스 뒤 판독이 달라졌는지 확인하려면 최신 데이터를 백업하고 현재 설치 체크아웃에서 다음 명령을 실행하십시오. 프로젝트 ID와 재판독할 모델 ID를 지정하십시오. 백업에 그 모델 파일이 있어야 합니다. 검사 자료를 복원할 수 있는 만큼 여유가 있는 비공개 임시 위치를 `TMPDIR`로 지정하십시오.
 
 ```bash
-MV_DATA=/srv/vision/team MV_DEVICE=cuda MV_ENABLE_ANOMALY=1 \
-  deploy/upgrade /srv/vision/work /srv/vision/team/teamctl 새_커밋_SHA
+deploy/compare-readings "$PROJECT_ID" "$archive" --model "$MODEL_ID" > comparison.jsonl
 ```
 
-도구는 기존 커밋과 대상 커밋을 확인하고, 필요한 경우 체크아웃의 `origin`을 가져옵니다. 서비스를 중지한 다음 계정·세션, 예약과 작업 원장, 프로젝트와 모델, 인증서 및 설정을 검증된 아카이브로 `$MV_DATA/backups`에 저장합니다. 기존 백업, `tmp` 작업 파일, 최초 관리자 비밀번호가 담긴 `admin-password`는 이 아카이브에서 제외됩니다. 계정 DB는 보존되며 비밀번호 파일은 원래 위치에 남습니다. 설치 오류가 나면 서비스를 중지 상태로 유지합니다. 이관을 되돌릴 때는 원래 커밋과 이관 전 백업을 함께 사용하십시오. 이전 버전 코드로 되돌릴 경우에는 원래 위치에 기존 형식대로 압축을 풀어 이전 버전의 경로 규칙을 유지하십시오. 백업 보존과 디스크 여유 공간을 정기적으로 확인하십시오.
+출력에는 달라진 판독값과 재판독할 수 없었던 사진이 한 줄씩 기록됩니다. 마지막 줄은 비교·변경·재판독 불가 건수입니다. 기존 운영 판정과 재판독 결과를 함께 대조할 수 있으며, 실시간 검사와 라인에서 이미 적용한 운영 조건이나 사람 확정은 재현하지 않습니다. 원본을 보관하지 않은 라인 사진은 재판독 불가로 표시됩니다. 백업을 별도 임시 위치에 복원해 작업하므로 운영 기록은 그대로 유지됩니다. 결과 파일에는 사진 이름과 문자 판독값이 포함될 수 있으므로 백업과 같은 권한으로 보호하십시오.
+
+### 업그레이드와 되돌리기
+
+업그레이드 도구는 승인 파일 사용을 확인할 수 없는 검출·분할 운영 모델의 프로젝트와 모델 번호를 미리 출력합니다. 목록을 확인하고 지정 해제에 동의하면 `deploy/upgrade --ack-pretrained-removal` 뒤에 기존 인수를 그대로 붙여 다시 실행하십시오. 업그레이드 뒤 해당 모델의 지정만 해제되며 모델과 판정 기록은 보존됩니다. 운영 현황과 웹훅에서 해제 사유를 확인하십시오.
+
+1. 점검 시간을 정하고 라인 입력을 멈춥니다. 학습을 완료하거나 중지하고, 운영 모델과 실시간 검사 설정을 기록합니다. 타이머를 쓴다면 작업 동안 `systemctl --user stop modu-team-backup.timer`로 멈춥니다. `관리 → GPU`의 **실행 중인 서버 버전**과 `git rev-parse HEAD`를 확인합니다. 상태 확인 주소 `/health`의 `revision`은 시작 시 실행한 커밋입니다.
+2. 작업 디렉터리에 사용자 변경이 없는지 확인합니다. 공급받은 새 커밋 SHA를 `MV_RELEASE`에 설정하고 설치와 동일한 엔진 및 선택 구성 환경으로 실행합니다. 도구 경로를 따로 준비하는 설치는 `MV_INSTALL_ENV`에 신뢰할 수 있는 셸 환경 스크립트를 지정할 수 있습니다.
+
+   ```bash
+   cd "$HOME/modu-vision"
+   export MV_DATA="$HOME/.local/share/modu-team"
+   export MV_DEVICE=cpu
+   export MV_TEAM_UNIT=modu-team.service
+   deploy/upgrade "$PWD" "$PWD/deploy/teamctl" "$MV_RELEASE"
+   ```
+
+   기존 체크아웃에 `deploy/teamctl`이 없으면 새 커밋에서 해당 파일을 설치 체크아웃 밖에 꺼내 실행 권한을 부여하고, 위 명령의 두 번째 인수로 그 파일의 절대 경로를 넘기십시오.
+
+   ```bash
+   git fetch origin
+   git show "${MV_RELEASE}:deploy/teamctl" > "$MV_DATA/teamctl"
+   chmod 700 "$MV_DATA/teamctl"
+   deploy/upgrade "$PWD" "$MV_DATA/teamctl" "$MV_RELEASE"
+   ```
+
+   공급받은 버전에 업그레이드 도구 변경이 포함되어 있으면 해당 버전의 도구를 설치 체크아웃 밖에 꺼내 실행하십시오. 이렇게 하면 체크아웃에 사용자 변경을 남기지 않고 대상 버전의 절차를 적용할 수 있습니다.
+
+   ```bash
+   upgrade_tool=$(mktemp)
+   git show "${MV_RELEASE}:deploy/upgrade" > "$upgrade_tool"
+   chmod 700 "$upgrade_tool"
+   "$upgrade_tool" "$PWD" "$PWD/deploy/teamctl" "$MV_RELEASE"
+   rm -f -- "$upgrade_tool"
+   ```
+
+3. 도구가 출력한 이전 커밋과 검증된 백업 경로를 보관합니다. 업그레이드 도구는 서비스를 멈추고 백업한 뒤 대상 커밋을 설치합니다. 설치나 이관이 실패하면 서비스는 중지 상태로 남습니다.
+4. `/health`, 관리자 로그인, 프로젝트와 운영 모델, 라인 판정, 실시간 검사 재개를 확인한 뒤 장비 입력과 예약 백업을 다시 엽니다.
+
+개발 서버에서는 `bash scripts/acceptance/upgrade_rehearsal.sh`로 설치·업그레이드·복원을 반복 검증할 수 있습니다. 개발 전용 사용자 서비스 관리자와 비공개 임시 디렉터리(`TMPDIR`)를 사용하십시오. 이 시험은 합성 사진으로 분류·검출·분할의 판정, 기록, CSV, 예측을 비교하고 이상 탐지 프로젝트의 사진 보존을 확인합니다.
+
+되돌릴 경우에는 같은 서비스용 계정에서 아래 순서로 이전 코드와 이전 데이터를 함께 복구합니다. 업그레이드 이후에 새로 처리한 사진과 결정 기록은 보존한 디렉터리에서 따로 대조하십시오. `MV_PREVIOUS`에는 이전 커밋, `MV_BACKUP_NAME`에는 백업 파일명만 넣습니다. 아래 명령은 실패 시 다음 명령이 실행되지 않도록 한 블록에서 실행합니다.
+
+```bash
+(
+  set -e
+  deploy/teamctl stop
+  saved="${MV_DATA}.after-upgrade-$(date -u +%Y%m%dT%H%M%SZ)"
+  test ! -e "$saved"
+  test -s "$MV_DATA/backups/$MV_BACKUP_NAME"
+  mv -- "$MV_DATA" "$saved"
+  deploy/restore "$saved/backups/$MV_BACKUP_NAME"
+  git checkout --detach "$MV_PREVIOUS"
+  deploy/install
+  deploy/teamctl start
+)
+```
+
+되돌린 커밋이 `deploy/restore`보다 이전 형식인 경우에도 현재 커밋에서 먼저 복원한 후 이전 커밋을 체크아웃하십시오. `/health`와 실제 로그인으로 확인하고 위 복구 절차에 따라 실시간 검사를 다시 시작하십시오. 이전 백업과 별도 보존한 데이터는 검증이 끝날 때까지 유지하십시오.
 
 프로젝트별 디스크 사용량은 다음과 같이 확인할 수 있습니다. 디렉터리 이름 끝의 ID를 프로젝트와 대조하십시오. 공용 캐시·썸네일·외부 검사 사본은 프로젝트별 수치에 포함되지 않으므로 따로 확인하십시오.
 
@@ -281,29 +485,70 @@ du -sh -- "$MV_DATA"
 df -h -- "$MV_DATA"
 ```
 
-서비스를 제거할 경우 `systemctl --user disable --now modu-team`으로 중지하고 설치한 유닛을 제거한 뒤 `daemon-reload`를 실행하십시오. 데이터와 키는 복구 가능 여부를 확인한 뒤 별도로 관리하십시오.
+### 제거
+
+먼저 6절의 수동 백업을 만들고 백업 파일을 서버 밖으로 옮기십시오. 그 뒤 체크아웃에서 `deploy/uninstall`을 실행하면 이 체크아웃을 실행하는 사용자 서비스와 예약 백업 타이머를 멈추고 등록을 지운 뒤, 실행 환경(`.team-*`), 웹 빌드와 웹 패키지를 지웁니다. 데이터 폴더(프로젝트, 모델, 판정 기록, 계정, 인증서, 백업)와 서비스 환경 파일, 체크아웃 폴더는 남기고 그 사실을 출력합니다. 데이터까지 지우려면 `deploy/uninstall --purge-data`를 실행하고, 확인을 위해 데이터 폴더 경로를 그대로 입력하십시오. 같은 데이터 폴더를 쓰는 서버가 아직 실행 중이면 아무것도 지우지 않고 멈춥니다. linger를 켰다면 시스템 관리자가 `sudo loginctl disable-linger <서비스계정>`으로 끕니다.
 
 ## 7. 설치 확인
 
-브라우저로 최초 관리자 로그인, 구성원 추가, 생성한 시험 사진의 분류 학습·검사 결과 확인, 로그아웃을 실행하십시오. 사용자 서비스 재시작 후 기존 프로젝트, 모델 결과 및 GPU 설정을 확인하십시오. 합성 사진 시험은 제품의 동작과 설치 상태를 확인하는 절차입니다.
+서비스 계정에서 체크아웃 버전, 서비스 종료 상태와 HTTPS 상태 주소를 확인하십시오. 다음은 기본 localhost 시험 설치의 명령입니다.
+
+```bash
+git rev-parse HEAD
+deploy/teamctl is-active
+deploy/teamctl check-boot
+curl --fail --cacert "$MV_DATA/tls/server.crt" https://localhost:8443/health
+curl --fail --cacert "$MV_DATA/tls/server.crt" -o /dev/null https://localhost:8443/
+df -h -- "$MV_DATA"
+```
+
+`check-boot`는 유닛 영구 활성화를 확인할 수 없으면 `boot_unit_disabled`, 로그인 전 사용자 관리자 시작을 확인할 수 없으면 `boot_linger_unconfirmed` 경고를 출력하고 종료 코드 1을 반환합니다.
+
+브라우저로 최초 관리자 로그인, 구성원 추가와 그 구성원의 첫 로그인(임시 비밀번호를 새 비밀번호로 바꾸는 화면이 먼저 나옵니다), 생성한 시험 사진의 분류 학습·검사 결과 확인, 로그아웃을 실행하십시오. 사용자 서비스 재시작 후 기존 프로젝트, 모델 결과 및 GPU 설정을 확인하십시오. 합성 사진 시험은 제품의 동작과 설치 상태를 확인하는 절차입니다.
 
 설치 점검용 Chromium 스크립트는 `web/e2e-team/rehearsal.spec.ts`에 있습니다. 전용 시험 설치에서만 실행하십시오. 스크립트는 시험용 관리자, 물리 GPU 선택, 등록 폴더 및 시작·중지·재시작 명령이 설정된 임시 서버를 사용하며, 시험 프로젝트와 계정을 남기고 학습 중 서비스를 재시작합니다.
+
+예행 설치와 학습 작업을 모두 종료한 뒤 주 설치의 학습을 시작하십시오. 서버 한 대에 검사 서버 설치 하나를 운영하며 여러 설치의 GPU 공유는 지원하지 않습니다. 설치 점검과 서비스 시작은 다른 실행 중 설치를 감지할 수 있으면 경고합니다. 같은 네트워크 이름공간에서 현재 버전이 공개한 상태를 사용합니다.
+
+시험 설치에는 1절의 CUDA 구성과 `MV_ENABLE_ANOMALY=1`이 필요합니다. 이상 탐지와 패치 모델의 카탈로그에는 이 선택 엔진 및 승인된 가중치가 필요합니다. 전용 체크아웃에서 운영 설치와 다른 절대 경로로 `MV_DATA`를 지정하십시오. 예행에서 설치기가 구성한 엔진과 가중치를 쓰려면 실행 환경에서 기존 `MODU_ANOMALY_PYTHON` 및 `MODU_ANOMALY_WEIGHTS` 경로 재정의를 해제하십시오. 이미 계정이 있는 시험 데이터를 사용할 때에는 그 서비스를 먼저 중지하고 6절에 따라 백업하십시오.
 
 준비할 것은 아래와 같고, 첫 설치가 만들어 주는 것은 없습니다.
 
 1. **자격 증명.** `$MV_DATA/admin-password`(권한 600)에 관리자 비밀번호 한 줄을 직접 만드십시오. 시험 관리자 비밀번호를 쓰고, 운영 설치에는 두지 마십시오. 시험이 끝나면 지웁니다. 업그레이드 아카이브는 이 파일을 제외합니다.
-2. **입력 폴더.** `$MV_DATA/incoming`을 만들고 관리 → 감시 폴더에서 이름 `시험 입력`으로 등록합니다. 허용 경로(`MODU_INSPECTION_ROOTS`)에 이 폴더가 들어 있어야 합니다.
-3. **재시작 명령.** `$MV_DATA/teamctl`을 실행 가능하게 만들고 `teamctl restart`가 서비스를 다시 시작한 뒤 돌아오게 하십시오(예: `systemctl --user restart modu-team`을 부르는 두 줄 스크립트).
+2. **입력 폴더.** `$MV_DATA/incoming`을 만들고 관리 → 서버 폴더에서 이름 `시험 입력`으로 등록합니다. 허용 경로(`MODU_INSPECTION_ROOTS`)에 이 폴더가 들어 있어야 합니다.
+3. **재시작 명령.** 시험 유닛을 쓰는 경우 `install -m 700 deploy/teamctl "$MV_DATA/teamctl"`로 예제를 복사하고 스크립트를 실행하는 셸에 시험 유닛 이름을 `MV_TEAM_UNIT`으로 지정하십시오. 사용자 유닛 없이 실행하는 경우에는 `$MV_DATA/teamctl`을 시험 프로세스 전용 실행 파일로 준비하십시오. 브라우저 시험은 이 파일의 `restart`를 호출합니다. 이 명령은 자신이 시작한 시험 프로세스에 SIGTERM을 보내 종료를 기다리고, 기존 HTTPS 주소와 같은 실행 환경으로 다시 시작해야 합니다.
 4. **브라우저.** 스크립트는 Playwright의 Chromium을 씁니다. `deploy/install`의 웹 패키지 설치(`npm ci`)는 브라우저 실행 파일을 받지 않으므로, 시험을 실행할 계정에서 한 번 `cd web && npx playwright install chromium`을 실행하십시오. 인터넷이 필요하며 `~/.cache/ms-playwright`에 수백 MiB가 쌓입니다. 시스템 라이브러리가 없으면 `npx playwright install-deps chromium`이 필요하고 이는 시스템 관리자 권한이 있어야 합니다. 인터넷이 막힌 서버는 다른 서버에서 받은 캐시 디렉터리를 복사해 `PLAYWRIGHT_BROWSERS_PATH`로 지정하십시오. 시험용 인증서를 쓰는 서버의 HTTPS 오류는 스크립트 설정이 무시하며 다른 용도에는 쓰지 않습니다.
+
+2절의 localhost 예제를 사용하되 기존 서비스와 다른 빈 포트를 고르십시오. `--host 127.0.0.1`을 유지하고 `--port`, `--origin`, `MV_TEAM_URL`의 포트를 일치시키십시오. 시험 서버 실행 환경에서 `nvidia-smi`로 승인된 유휴 GPU의 물리 번호와 UUID를 확인하십시오. 선택한 장치 한 장의 UUID를 `CUDA_VISIBLE_DEVICES`에 설정하고, 체크아웃에서 아래 명령이 `True 1`을 출력하는지 확인하십시오. 이 환경으로 시험 서버를 시작하고 재시작할 때도 같은 설정을 적용하십시오.
+
+```bash
+.team-engine/bin/python -c 'import torch; print(torch.cuda.is_available(), torch.cuda.device_count())'
+```
+
+예를 들어 시험 포트가 18454이고 승인된 물리 GPU 번호가 0인 경우 아래와 같이 실행하십시오.
 
 ```bash
 cd web
-MV_TEAM_URL=https://localhost:8443 MV_TEAM_GPU_INDEX=0 \
+MV_TEAM_URL=https://localhost:18454 MV_TEAM_GPU_INDEX=0 \
   MV_TEAM_REHEARSAL_DIR="$MV_DATA" \
   npx playwright test -c playwright.team.config.ts rehearsal.spec.ts
 ```
 
+스크립트가 만든 구성원은 첫 로그인에서 임시 비밀번호를 바꾼 뒤 진행합니다. 최초 관리자는 설치에서 직접 정한 비밀번호이므로 `admin-password`로 바로 로그인합니다. 계정 보안 확인(`accounts.spec.ts`: 약한 비밀번호 거절, 임시 비밀번호 변경, 계정 메뉴의 비밀번호 변경, 로그인이 끝난 뒤 저장되지 않은 작업 알림과 같은 화면 복귀)은 같은 설정에 `MV_TEAM_TEST_PASSWORD`(시험 관리자 비밀번호)를 주고 `accounts.spec.ts`로 실행합니다. 시험 계정이 남으므로 전용 시험 설치에서만 실행하십시오.
+
 `MV_TEAM_GPU_INDEX`는 사용이 승인된 물리 GPU 번호입니다. 설치된 GPU가 없는 CPU 서비스에서는 GPU 부분의 확인이 의미가 없으므로 이 스크립트로 GPU 학습을 시험하지 마십시오.
+
+사용자 유닛 없이 시험했다면 시험 프로세스와 학습 작업의 종료를 확인한 뒤 6절의 수동 백업과 새 폴더 복원을 실행하십시오. `check-boot`는 시험용 유닛 이름으로 실행하십시오. 유닛을 등록하지 않은 경우 `boot_unit_disabled`가 예상되며, 계정의 linger가 꺼져 있으면 `boot_linger_unconfirmed`도 출력됩니다.
+
+### 설치본 연기 시험
+
+개발 서버에서 문서의 설치 명령이 만든 제품을 처음부터 끝까지 확인하는 시험입니다. 병합 조건이며([시험 순서](rebuild/test-baseline.md)), 운영 서버에서는 실행하지 마십시오.
+
+```bash
+scripts/rebuild/installed_smoke.sh --pretrained <두 사전 학습 파일이 있는 폴더>
+```
+
+작업 트리(커밋하지 않은 변경 포함)를 새 폴더에 복사해 `deploy/install`로 설치하고(관리자 비밀번호는 임의로 만든 권한 600 파일에서 표준 입력으로), 서비스 환경처럼 개발 환경 변수가 없는 상태로 `deploy/run`을 루프백의 빈 포트와 자체 데이터 폴더로 시작합니다. 양품/불량, 종류 분류, 검출, 분할, 이상 탐지마다 사진 가져오기 → 짧은 학습 → 평가 → 운영 모델 지정 → 검사 → 현장 보고서를 진행하고, 검출·분할은 관리자 화면과 같은 경로로 사전 학습 파일을 올려 승인한 뒤 그 파일에서 학습이 시작되었는지 확인합니다. GPU 서버에서는 판정이 GPU에서 실행되는지도 확인합니다. 끝나면 서비스를 멈추고 남은 학습 프로세스가 없는지 본 뒤 폴더를 지웁니다. 하나라도 실패하면 종료 코드가 1이고 폴더를 남깁니다. `--device cpu`는 CPU 설치를, `--only goodbad,detection`은 일부 방식만, `--keep`은 폴더 보존을, `--measure-folder <사진 폴더>`는 그 사진의 서버 폴더 검사 시간 측정을 더합니다. 설치에 약 1분, 다섯 방식에 GPU 서버에서 약 5분이 걸립니다.
 
 ### 관리자 API 설치 시험
 
@@ -315,4 +560,29 @@ MV_TEAM_URL=https://localhost:8443 MV_TEAM_GPU_INDEX=0 \
 
 ## 검출·분할 사전학습 가중치
 
-서버 관리의 GPU 화면에서 YOLOX-Tiny와 SegNeXt-T 파일별 설치 여부와 해시 일치 여부를 확인할 수 있습니다. 운영자가 사용 승인을 받은 파일을 `PRETRAINED_WEIGHTS_CACHE_DIR`로 지정한 디렉터리에 설치하십시오. 두 파일 이름과 SHA-256은 [가중치 이용 조건](STATUS.md#가중치-이용-조건)에 있습니다. 서버 실행 환경에서 `MODU_GETITUNE_PRETRAINED=0`을 지정하면 설치한 파일도 사용하지 않습니다. 모델 기록의 초기화 방식과 해시로 실제 사용 여부를 확인하십시오.
+검출·분할 사전 학습 파일은 제품에 들어 있지 않으며, 관리자의 승인 기록이 없으면 학습에 쓰지 않습니다. 서버 관리자는 검토한 파일의 전체 SHA-256과 라이선스·승인 근거를 기록하십시오. `deploy/register-pretrained <SHA-256> --licence-note "<라이선스 및 승인 근거>"`는 설치 파일의 해시를 대조한 뒤 승인 기록을 저장합니다. DINOv3 파일은 소유자의 DINOv3 라이선스 검토가 끝난 뒤에만 등록할 수 있습니다. 그 전까지 검출과 분할은 시범 운영 범위에서 제외합니다. 이 설치 명령은 아래 지원 레시피의 파일을 등록합니다.
+
+기본 설치 위치는 `$MV_DATA/state/getitune-weights`입니다. 별도 위치를 사용하면 서비스 환경 파일의 `PRETRAINED_WEIGHTS_CACHE_DIR`에 절대 경로를 지정하고 서비스를 재시작하십시오. 파일은 제품에 포함되지 않으며 서버가 자동으로 받지 않습니다. 관리자가 아래 공식 배포처에서 직접 받고, 배포 안내와 사용 조건을 읽은 뒤 등록합니다. `관리 → 사전 학습 파일` 화면도 같은 주소와 조건, 받는 명령을 SHA-256 옆에 보입니다.
+
+| 용도 · 파일 | 공식 배포처(받는 주소) | 배포 안내 · 사용 조건 | SHA-256 |
+|---|---|---|---|
+| 불량 위치 검출 · `yolox_tiny_8x8.pth` (YOLOX-Tiny, COCO 학습) | OpenVINO Training Extensions 저장소: `https://storage.openvinotoolkit.org/repositories/openvino_training_extensions/models/object_detection/v2/yolox_tiny_8x8.pth` | [OpenVINO Training Extensions](https://github.com/open-edge-platform/training_extensions) · 원본 YOLOX 코드 [Apache-2.0](https://github.com/Megvii-BaseDetection/YOLOX/blob/main/LICENSE). 이 파일 자체의 이용 허락은 게시되지 않았습니다 | `4ff3b67e005a6356a5794f5fbc42b133e077aa30ddcb0449b2153cfd953a0030` |
+| 불량 영역 분할 · `mscan_t_20230227-119e8c9f.pth` (SegNeXt-T 백본, ImageNet-1K 학습) | OpenMMLab 다운로드 서버: `https://download.openmmlab.com/mmsegmentation/v0.5/pretrain/segnext/mscan_t_20230227-119e8c9f.pth` | [MMSegmentation SegNeXt](https://github.com/open-mmlab/mmsegmentation/tree/main/projects/segnext) · [Apache-2.0](https://github.com/open-mmlab/mmsegmentation/blob/main/LICENSE). 백본 파일 자체의 이용 허락은 따로 게시되지 않았습니다 | `119e8c9f4479cb5ed7906c26adc3c9fe722d5c5fff63651549669bff941d11c4` |
+
+두 파일 모두 학습 데이터(COCO, ImageNet-1K)의 이용 조건이 함께 따라올 수 있으므로 상업 현장에 쓰기 전에 법률 검토가 필요합니다. 인터넷이 되는 컴퓨터에서 받아 해시를 확인하고 서버의 설치 위치로 옮긴 뒤 등록하십시오.
+
+```bash
+curl -fL -o yolox_tiny_8x8.pth https://storage.openvinotoolkit.org/repositories/openvino_training_extensions/models/object_detection/v2/yolox_tiny_8x8.pth
+curl -fL -o mscan_t_20230227-119e8c9f.pth https://download.openmmlab.com/mmsegmentation/v0.5/pretrain/segnext/mscan_t_20230227-119e8c9f.pth
+sha256sum -c - <<'EOF'
+4ff3b67e005a6356a5794f5fbc42b133e077aa30ddcb0449b2153cfd953a0030  yolox_tiny_8x8.pth
+119e8c9f4479cb5ed7906c26adc3c9fe722d5c5fff63651549669bff941d11c4  mscan_t_20230227-119e8c9f.pth
+EOF
+dest="${PRETRAINED_WEIGHTS_CACHE_DIR:-$MV_DATA/state/getitune-weights}"
+install -d -m 700 "$dest"
+install -m 600 yolox_tiny_8x8.pth mscan_t_20230227-119e8c9f.pth "$dest/"
+deploy/register-pretrained 4ff3b67e005a6356a5794f5fbc42b133e077aa30ddcb0449b2153cfd953a0030 --licence-note "<라이선스 및 승인 근거>"
+deploy/register-pretrained 119e8c9f4479cb5ed7906c26adc3c9fe722d5c5fff63651549669bff941d11c4 --licence-note "<라이선스 및 승인 근거>"
+```
+
+서버 관리자는 `관리 → 사전 학습 파일`에서 파일을 브라우저로 올리고(8 MB씩 나누어 보내며 끊기면 이어 올림) 라이선스·승인 근거를 적어 승인할 수도 있습니다. 서버는 전체 SHA-256이 승인 대상과 같을 때만 설치합니다. 위처럼 설치 폴더에 직접 복사한 파일은 같은 화면의 `서버에 직접 복사한 파일 승인`이나 위 등록 명령으로 승인합니다. 화면에 `불량 위치 검출용 · YOLOX-Tiny`와 `영역 분할용 · SegNeXt-T (MSCAN-T)`가 `승인됨`으로 표시되는지 확인하십시오. 운영자가 사용 승인을 받은 파일을 `PRETRAINED_WEIGHTS_CACHE_DIR`로 지정한 디렉터리에 설치하십시오. 두 파일 이름과 SHA-256은 [가중치 이용 조건](STATUS.md#가중치-이용-조건)에 있습니다. 서버 실행 환경에서 `MODU_GETITUNE_PRETRAINED=0`을 지정하면 설치한 파일도 사용하지 않습니다. 모델 기록의 초기화 방식과 해시로 실제 사용 여부를 확인하십시오.

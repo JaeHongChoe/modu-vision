@@ -22,6 +22,10 @@ def test_tool_areas_reach_every_operation_and_reduce_wire_size(server, tmp_path)
     for area in AREAS:
         assert asyncio.run(runtime.action(run, "select_tool_area", {"area": area})) == {"area": area}
         specs = runtime.tools(run, staged=True)
+        if area == "training":
+            saved = next(tool for tool in specs if tool["name"] == "missed_evaluation_photos")
+            assert "metric=missed" in saved["description"] and "metric=wrong" in saved["description"]
+            assert "model_evaluations" in saved["parameters"]["properties"]["evaluation_id"]["description"]
         sizes[area] = wire_size(specs)
         reached.update(tool["name"] for tool in specs)
     assert {PROVIDER_NAMES.get(name, name) for name in runtime.entries} <= reached

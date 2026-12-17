@@ -1,25 +1,35 @@
 import asyncio
 import hashlib
+import hmac
 import json
 import os
 import re
+import sqlite3
 import time
 from typing import Literal
 from uuid import uuid4
 
 import httpx
 from backend.member_allowances import charge, local_slot
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 
 from .catalogue import policy
-from . import responses as output
+from .replies import InvalidReply, require_text, stored_event
+from . import responses as output, usage as token_usage
+from .local_provider import (MODEL_PATTERN, LocalProvider, LocalProviderError, check_ca, check_url,
+                             networks as local_networks, normalize_url)
 from .provider import KEY_ENV, MODELS, OpenAIProvider
-from .runtime import DEFAULT, Runtime, reject
+from .runtime import DEFAULT, DESTINATION_CHANGED, Runtime, reject
 from .subscription.connections import Connections
 
 
+CONNECTION_HEADER = "X-Modu-Assistant-Connection"
+SETTINGS_HEADER = "X-Modu-Assistant-Settings-Revision"
+
+
 class Start(BaseModel):
+    expectedConnection: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
     message: str = Field(min_length=1, max_length=4000)
     project: str | None = Field(default=None, pattern="^[0-9a-f]{8}$")
     handles: list[str] = Field(default_factory=list, max_length=30)
@@ -47,6 +57,12 @@ class Decision(BaseModel):
 class Settings(BaseModel):
     key: SecretStr | None = None
     model: Literal["gpt-4.1-mini", "gpt-4.1"] = MODELS[0]
+    provider: Literal["openai", "local"] = "openai"
+    local_url: str | None = Field(default=None, max_length=300)
+    local_model: str | None = Field(default=None, pattern=MODEL_PATTERN)
+    local_key: SecretStr | None = Field(default=None, max_length=4096)
+    reuse_local_key: bool = Field(default=False, strict=True)
+    local_ca: str | None = Field(default=None, max_length=65536)
     allow_filenames: bool = False
     steps: int = Field(default=DEFAULT["steps"], ge=1, le=100)
     tokens: int = Field(default=DEFAULT["tokens"], ge=1, le=500000)
@@ -65,6 +81,10 @@ def session_hash(request):
 
 
 def clean(text, allow_filenames=False):
+    try:
+        require_text(text)
+    except InvalidReply:
+        reject(422)
     if re.search(
         r"data:|[A-Za-z0-9+/=]{120,}|(?:^|\s)(?:/|[A-Za-z]:[\\/])|sk-[A-Za-z0-9_-]{12,}",
         text,
@@ -78,7 +98,36 @@ def clean(text, allow_filenames=False):
     return text
 
 
+def local_failure(exc, status=502):
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse({"code": exc.code, "message": exc.message}, status_code=status,
+                        headers={"Cache-Control": "no-store"})
+
+
+def key_status(value) -> output.KeyStatus:
+    """Do not replace a working key with a value that cannot be sent in a header."""
+    if not value:
+        return "missing"
+    if not value.isascii() or not value.isprintable() or value != value.strip():
+        return "invalid"
+    return "present"
+
+
+def local_ready(cfg):
+    if cfg.get("provider") != "local" or not cfg.get("local_model"):
+        return False
+    try:
+        normalize_url(cfg.get("local_url"))
+    except LocalProviderError:
+        return False
+    return True
+
+
 def install(app, core, data, origin):
+    # Assistant routes belong to the team app. Use the same v2-only storage exception mapping as the core.
+    for error in (OSError, sqlite3.OperationalError):
+        app.add_exception_handler(error, core.exception_handlers[error])
     rt = Runtime(core, data / "assistant")
     router = APIRouter(prefix="/api/v2/assistant")
     app.state.assistant = rt
@@ -94,6 +143,37 @@ def install(app, core, data, origin):
             return False
         return visible(selected, actor(request))
 
+    def require_upload_access(request, project, purposes):
+        """Use the underlying operation's current action before staging or binding any bytes."""
+        from pathlib import Path
+
+        from backend.api.v2 import access, store
+        from backend.api.v2.photo_pages import connection, metadata
+
+        user = actor(request)
+        scoped = Request({**request.scope, "app": core})
+        if project is None:
+            if not access.may_create_project(scoped, user):
+                reject(403, access.CREATE_DENIAL)
+            assigned = "admin" if user["administrator"] else "manager"
+        else:
+            try:
+                selected = core.state.context_registry.local_project(project, scoped)
+            except HTTPException:
+                reject(404)
+            if not store.is_v2_project(Path(selected["project_dir"])):
+                reject(404)
+            with connection(selected) as db:
+                state, _ = metadata(db)
+            assigned = access.role(state, user)
+            if not assigned:
+                reject(404)
+        actions = access.allowed_actions(assigned)
+        for purpose in set(purposes):
+            entry = rt.entries.get(purpose)
+            if not entry or purpose not in rt.upload_purposes() or entry.get("action") not in actions:
+                reject(403, "이 작업에 파일을 첨부할 권한이 없습니다.")
+
     def install_visibility(db, request):
         from functools import lru_cache
         db.create_function("project_visible", 1, lru_cache(maxsize=256)(lambda pid: can_read(request, pid)))
@@ -105,6 +185,10 @@ def install(app, core, data, origin):
     @router.post("/subscription/login", responses={200: {"model": output.SubscriptionLoginResponse}}, openapi_extra=policy("direct"))
     async def subscription_login(request: Request):
         from fastapi.responses import JSONResponse
+
+        if rt.config()[0]["provider"] == "local":
+            # With an on-premises model, requests must not leave the site through a personal account.
+            raise HTTPException(409, "사내 설치 모델을 사용하는 동안에는 개인 구독을 연결할 수 없습니다.")
 
         return JSONResponse(
             await rt.connections.start(actor(request)["id"]),
@@ -142,22 +226,97 @@ def install(app, core, data, origin):
         await rt.connections.disconnect(user_id)
         return {"disconnected": True}
 
-    @router.get("/status", responses={200: {"model": output.AssistantAvailability}}, openapi_extra=policy("direct"))
-    async def availability(request: Request):
-        user = actor(request)
-        cfg, key = rt.config()
-        provider = None
-        if rt.connections.enabled() and rt.connections.account(user["id"]):
-            provider = "subscription"
-        elif key or os.environ.get(KEY_ENV):
-            provider = "openai"
-        return dict(configured=provider is not None, provider=provider,
-                    model=cfg["model"] if provider == "openai" else None)
+    # Bind the browser's notice to the selected destination and disclosure policy.
+    # Never send the endpoint, key or personal account back in a revision. A restart
+    # also invalidates notices left open in browsers before it.
+    revision_key = os.urandom(32)
 
-    @router.post("/settings/test", responses={200: {"model": output.AssistantConnectionTest}}, openapi_extra=policy("direct", role="admin"))
-    async def test_connection(request: Request):
-        cfg, key = rt.config()
+    def destination(actor_id):
+        with rt.db() as db:
+            cfg, key, local_key = connection_config(db)
         key = key or os.environ.get(KEY_ENV)
+        if cfg["provider"] == "local":
+            ready = local_ready(cfg) and key_status(local_key) != "invalid"
+            status = dict(configured=ready, provider="local" if ready else None,
+                          model=cfg["local_model"] if ready else None,
+                          toolCalling=cfg["local_tools"] if ready else None)
+            binding = [cfg["local_url"], cfg["local_ca"], local_key]
+        else:
+            account = rt.connections.account(actor_id) if rt.connections.enabled() else None
+            provider = "subscription" if account else "openai" if key_status(key) == "present" else None
+            status = dict(configured=provider is not None, provider=provider,
+                          model=cfg["model"] if provider == "openai" else None)
+            binding = account or key
+        notice = json.dumps([actor_id, status, cfg["allow_filenames"], binding], sort_keys=True)
+        revision = hmac.digest(revision_key, notice.encode(), "sha256").hex()
+        return cfg, key, local_key, status, revision
+
+    @router.get("/status", responses={200: {"model": output.AssistantAvailability}}, openapi_extra=policy("direct"))
+    async def availability(request: Request, response: Response):
+        cfg, _, _, status, revision = destination(actor(request)["id"])
+        response.headers[CONNECTION_HEADER] = revision
+        response.headers["X-Modu-Assistant-Filenames"] = "allowed" if cfg["allow_filenames"] else "redacted"
+        response.headers["Cache-Control"] = "no-store"
+        return status
+
+    def connection_config(db):
+        # Pair endpoint and credentials from one SQLite snapshot, including while rotating keys.
+        row = db.execute(
+            "SELECT config,secret,(SELECT secret FROM local_secret WHERE id=1) FROM settings WHERE id=1"
+        ).fetchone()
+        if row is None:
+            return DEFAULT.copy(), None, None
+        return dict(DEFAULT, **json.loads(row[0])), row[1], row[2]
+
+    def settings_state(request, db, *, include_sources=False):
+        # A settings form can replace both providers, their keys, disclosure and limits.
+        # Bind it to that entire snapshot, separately from an individual user's destination.
+        cfg, key, local_key = connection_config(db)
+        fallback = os.environ.get(KEY_ENV)
+        notice = json.dumps(["settings", actor(request)["id"], cfg, key, local_key, fallback], sort_keys=True)
+        revision = hmac.digest(revision_key, notice.encode(), "sha256").hex()
+        if include_sources:
+            # Only the administrator's read response describes these sources. Do not persist them.
+            cfg = dict(cfg, stored_key_status=key_status(key), environment_key_status=key_status(fallback),
+                       local_key_status=key_status(local_key))
+        return cfg, key or fallback, local_key, revision
+
+    def check_settings_revision(request, revision):
+        # Existing direct clients may omit the header. Reject empty or duplicate values too.
+        expected = request.headers.getlist(SETTINGS_HEADER)
+        if expected and expected != [revision]:
+            reject(412, "도우미 설정이 바뀌었습니다. 저장된 설정을 다시 읽고 확인하십시오.")
+
+    def settings_receipt(response, revision):
+        response.headers[SETTINGS_HEADER] = revision
+        response.headers["Cache-Control"] = "no-store"
+
+    @router.post("/settings/test", responses={200: {"model": output.AssistantConnectionTest}, 502: {"model": output.AssistantLocalFailure}}, openapi_extra=policy("direct", role="admin"))
+    async def test_connection(request: Request, response: Response):
+        with rt.db() as db:
+            cfg, key, local_key, revision = settings_state(request, db)
+        check_settings_revision(request, revision)
+        if key_status(local_key if cfg["provider"] == "local" else key) == "invalid":
+            return local_failure(LocalProviderError("assistant_key_format"))
+        stale = "연결 시험 중 설정이 바뀌었습니다. 새 설정을 확인한 뒤 다시 시험하십시오."
+        if cfg["provider"] == "local":
+            if not local_ready(cfg):
+                return local_failure(LocalProviderError("assistant_local_url"))
+            provider = LocalProvider(cfg["local_url"], cfg["local_model"], local_key, cfg["local_ca"])
+            try:
+                probe = await provider.probe()
+            except LocalProviderError as exc:
+                return local_failure(exc)
+            with rt.db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                current, _, _, current_revision = settings_state(request, db)
+                if current_revision != revision:
+                    reject(409, stale)
+                current["local_tools"] = probe["toolCalling"]
+                db.execute("UPDATE settings SET config=? WHERE id=1", (json.dumps(current),))
+                settings_receipt(response, settings_state(request, db)[-1])
+                db.commit()
+            return dict(provider="local", model=cfg["local_model"], **probe)
         if not key:
             reject(503)
         try:
@@ -165,6 +324,10 @@ def install(app, core, data, origin):
             answer, usage = await provider.probe()
         except (httpx.HTTPError, KeyError, ValueError, IndexError):
             raise HTTPException(502, "공급자 응답을 확인할 수 없습니다.") from None
+        with rt.db() as db:
+            if settings_state(request, db)[-1] != revision:
+                reject(409, stale)
+        settings_receipt(response, revision)
         return dict(provider="openai", model=cfg["model"], answer=answer, tokens=usage)
 
     @router.get("/usage", responses={200: {"model": output.AssistantUsageResponse}}, openapi_extra=policy("direct"))
@@ -173,48 +336,87 @@ def install(app, core, data, origin):
         scope = None if user["administrator"] else user["id"]
         with rt.db() as db:
             install_visibility(db, request)
-            rows = db.execute("""
-                WITH totals AS (
-                    SELECT r.id,r.actor,r.project,COALESCE(MAX(json_extract(e.event,'$.usage')),0) AS tokens
-                    FROM runs r LEFT JOIN events e ON e.run_id=r.id WHERE (? IS NULL OR r.actor=?) GROUP BY r.id)
-                SELECT actor,project,count(*),sum(tokens) FROM totals WHERE project_visible(project) GROUP BY actor,project
-                ORDER BY actor,project LIMIT ? OFFSET ?
-            """,(scope,scope,limit,offset)).fetchall()
-        by_user, by_project = {}, {}
-        for u,p,n,t in rows:
-            for totals,identifier in ((by_user,u),(by_project,p)):
-                summary = totals.setdefault(identifier,dict(runs=0,tokens=0))
-                summary["runs"] += n
-                summary["tokens"] += t
-        return dict(items=[dict(user=u,project=p,runs=n,tokens=t) for u,p,n,t in rows],
-                    byUser=[dict(user=k,**v) for k,v in by_user.items()],
-                    byProject=[dict(project=k,**v) for k,v in by_project.items()])
+            return token_usage.page(db, scope, limit, offset)
 
     @router.get("/settings", responses={200: {"model": output.AssistantSettingsView}}, openapi_extra=policy("direct", role="admin"))
-    async def read_settings(request: Request):
-        cfg, key = rt.config()
-        return dict(cfg, configured=bool(key or os.environ.get(KEY_ENV)), models=MODELS)
-
-    @router.put("/settings", responses={200: {"model": output.AssistantSettingsResponse}}, openapi_extra=policy("direct", role="admin"))
-    async def settings(body: Settings, request: Request):
-        cfg = body.model_dump(exclude={"key"})
+    async def read_settings(request: Request, response: Response):
         with rt.db() as db:
+            cfg, key, local_key, revision = settings_state(request, db, include_sources=True)
+        settings_receipt(response, revision)
+        try:
+            nets = [str(net) for net in local_networks()]
+        except LocalProviderError:
+            nets = []
+        if cfg["provider"] == "local":
+            configured = local_ready(cfg) and cfg["local_key_status"] != "invalid"
+        else:
+            configured = key_status(key) == "present"
+        return dict(cfg, configured=configured, models=MODELS, local_key_set=bool(local_key),
+                    local_networks=nets)
+
+    @router.put("/settings", responses={200: {"model": output.AssistantSettingsResponse}, 422: {"model": output.AssistantLocalFailure}}, openapi_extra=policy("direct", role="admin"))
+    async def settings(body: Settings, request: Request, response: Response):
+        cfg = body.model_dump(exclude={"key", "local_key", "reuse_local_key"})
+        inactive_error = None
+        try:
+            if cfg["local_url"] is not None:
+                if cfg["provider"] == "local":
+                    cfg["local_url"] = await check_url(cfg["local_url"])
+                else:
+                    try:
+                        cfg["local_url"] = normalize_url(cfg["local_url"])
+                    except LocalProviderError as exc:
+                        inactive_error = exc
+            cfg["local_ca"] = check_ca(cfg["local_ca"] or None)
+        except LocalProviderError as exc:
+            return local_failure(exc, 422)
+        if cfg["local_ca"] and (cfg["local_url"] or "").startswith("http://"):
+            return local_failure(LocalProviderError("assistant_local_url"), 422)
+        if cfg["provider"] == "local" and not (cfg["local_url"] and cfg["local_model"]):
+            return local_failure(LocalProviderError("assistant_local_url"), 422)
+        local_key = body.local_key.get_secret_value() if body.local_key is not None else None
+        company_key = body.key.get_secret_value() if body.key is not None else None
+        if "invalid" in (key_status(company_key), key_status(local_key)):
+            return local_failure(LocalProviderError("assistant_key_format"), 422)
+        with rt.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            previous, _, stored_local_key, revision = settings_state(request, db)
+            check_settings_revision(request, revision)
+            # Allow switching away from a legacy invalid address only if it is
+            # unchanged, inactive and no new key is being stored for it.
+            if inactive_error and (local_key or cfg["local_url"] != previous.get("local_url")):
+                return local_failure(inactive_error, 422)
+            # Consent applies to this save only, including when the local provider is inactive.
+            moved = cfg["local_url"] and cfg["local_url"] != previous.get("local_url")
+            if moved and stored_local_key and not local_key:
+                if not body.reuse_local_key or request.headers.get(SETTINGS_HEADER) != revision:
+                    return local_failure(LocalProviderError("assistant_local_key_confirm"), 422)
+            same = all(cfg[k] == previous.get(k) for k in ("local_url", "local_model", "local_ca"))
+            cfg["local_tools"] = previous.get("local_tools") if same and not local_key else None
             db.execute(
                 "INSERT INTO settings VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET config=excluded.config, secret=COALESCE(excluded.secret,settings.secret)",
-                (
-                    json.dumps(cfg),
-                    body.key.get_secret_value() if body.key is not None else None,
-                ),
+                (json.dumps(cfg), company_key or None),
             )
+            if local_key:
+                db.execute("INSERT OR REPLACE INTO local_secret VALUES(1,?)", (local_key,))
+            settings_receipt(response, settings_state(request, db)[-1])
             db.commit()
         return cfg
 
     @router.delete("/settings/key", responses={200: {"model": output.AssistantConfigured}}, openapi_extra=policy("direct", role="admin"))
-    async def delete_settings_key(request: Request):
+    async def delete_settings_key(request: Request, response: Response, provider: Literal["openai", "local"] = "openai"):
         with rt.db() as db:
-            db.execute("UPDATE settings SET secret=NULL WHERE id=1")
+            db.execute("BEGIN IMMEDIATE")
+            check_settings_revision(request, settings_state(request, db)[-1])
+            if provider == "local":
+                db.execute("DELETE FROM local_secret")
+                db.execute("UPDATE settings SET config=json_set(config,'$.local_tools',NULL) WHERE id=1")
+            else:
+                db.execute("UPDATE settings SET secret=NULL WHERE id=1")
+            cfg, key, _, revision = settings_state(request, db)
+            settings_receipt(response, revision)
             db.commit()
-        return {"configured": bool(os.environ.get(KEY_ENV))}
+        return {"configured": local_ready(cfg) if provider == "local" else key_status(key) == "present"}
 
     @router.post("/uploads", responses={200: {"model": output.AssistantUpload}}, openapi_extra=policy("direct"))
     async def upload(
@@ -223,23 +425,32 @@ def install(app, core, data, origin):
         project: str | None = None,
     ):
         user = actor(request)
-        if not can_read(request, project):
-            reject(404)
+        require_upload_access(request, project, [purpose])
         mime = request.headers.get("content-type", "")
         if not mime.startswith("multipart/form-data;") or len(mime) > 300:
             reject(415)
         handle = uuid4().hex
         content = await request.body()
-        if not user["administrator"]:
+        file_count = None
+        if not user["administrator"] or purpose == "inspect_uploaded":
             async with request.form(max_files=5000,max_fields=5010) as form:
                 files = [v for _, v in form.multi_items() if hasattr(v, "filename")]
                 if not files:
                     reject(422)
-                charge(request, files, payload_bytes=len(content))
+                if purpose == "inspect_uploaded":
+                    # Count only the file parts the inspection endpoint will actually consume.
+                    parts = form.getlist("files")
+                    if files != parts:
+                        reject(422, "검사할 사진만 다시 선택하십시오.")
+                    file_count = len(parts)
+                # The assignment may have changed while the browser sent a large multipart body.
+                require_upload_access(request, project, [purpose])
+                if not user["administrator"]:
+                    charge(request, files, payload_bytes=len(content))
         with rt.db() as db:
             db.execute("DELETE FROM uploads WHERE expires<=?", (time.time(),))
             db.execute(
-                "INSERT INTO uploads(id,actor,project,purpose,mime,expires,content,session_hash) VALUES(?,?,?,?,?,?,?,?)",
+                "INSERT INTO uploads(id,actor,project,purpose,mime,expires,content,session_hash,file_count) VALUES(?,?,?,?,?,?,?,?,?)",
                 (
                     handle,
                     user["id"],
@@ -249,6 +460,7 @@ def install(app, core, data, origin):
                     time.time() + 3600,
                     content,
                     session_hash(request),
+                    file_count,
                 ),
             )
             db.commit()
@@ -271,19 +483,39 @@ def install(app, core, data, origin):
         user = actor(request)
         if not can_read(request, body.project):
             reject(404)
-        cfg, key = rt.config()
-        provider = rt.provider or rt.connections.select(user["id"])
+        cfg, key, local_key, status, revision = destination(user["id"])
+        if body.expectedConnection is not None and body.expectedConnection != revision:
+            reject(412, DESTINATION_CHANGED)
+
+        def check_destination():
+            if destination(user["id"])[-1] != revision:
+                reject(412, DESTINATION_CHANGED)
+
+        if cfg["provider"] == "local":
+            # Only the configured on-premises address: no external key, no personal subscription.
+            if key_status(local_key) == "invalid":
+                raise HTTPException(503, "사내 모델 키를 확인할 수 없습니다. 서버 관리자에게 키 교체를 요청하십시오.")
+            if not local_ready(cfg):
+                raise HTTPException(503, "도우미가 연결되지 않았습니다. 관리자에게 사내 설치 모델 설정을 요청하십시오.")
+            provider = rt.provider or LocalProvider(
+                cfg["local_url"], cfg["local_model"], local_key, cfg["local_ca"], cfg["local_tools"])
+        else:
+            provider = rt.provider or rt.connections.select(user["id"])
+            if not rt.provider and bool(provider) != (status["provider"] == "subscription"):
+                reject(412, DESTINATION_CHANGED)
         if not provider:
-            if not (key or os.environ.get(KEY_ENV)):
+            if key_status(key) != "present":
                 raise HTTPException(
                     503,
                     "도우미가 연결되지 않았습니다. 개인 구독을 연결하거나 관리자에게 회사 API 키 설정을 요청하십시오.",
                 )
-            provider = OpenAIProvider(key or os.environ[KEY_ENV], cfg["model"])
+            provider = OpenAIProvider(key, cfg["model"])
         message = clean(body.message, cfg["allow_filenames"])
-        with rt.db() as db:
-            db.execute("BEGIN IMMEDIATE")
-            handles = {}
+        rt.recover_endings()
+        run_id = uuid4().hex
+        handles = {}
+
+        def bind_uploads(db):
             for h in body.handles:
                 row = db.execute(
                     "SELECT purpose FROM uploads WHERE id=? AND actor=? AND session_hash=? AND expires>? AND (project IS NULL OR project=?)",
@@ -292,8 +524,9 @@ def install(app, core, data, origin):
                 if not row:
                     reject(404)
                 handles[h] = row[0]
+            if handles:
+                require_upload_access(request, body.project, handles.values())
             # An unscoped upload may travel with a new project only once.
-            run_id = uuid4().hex
             for h in handles:
                 if (
                     db.execute(
@@ -303,21 +536,54 @@ def install(app, core, data, origin):
                     != 1
                 ):
                     reject(409)
-            db.commit()
+
+        from backend.api.v2.display_names import display_zone
+
         headers = {
             "Cookie": "__Host-mv-session=" + request.state.account_session_token,
             "Origin": origin,
             "X-CSRF-Token": request.headers["x-csrf-token"],
         }
-        client = httpx.AsyncClient(
-            transport=httpx.ASGITransport(app), base_url=origin, headers=headers
-        )
+        zone = display_zone(request)
+        if zone is not None:
+            headers["X-Modu-Timezone"] = zone.key
+
+        def can_create():
+            from backend.api.v2.access import may_create_project
+
+            # Keep only the caller identity and project registry for the live role check.
+            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+            return may_create_project(scoped, user)
+
+        def check_operation(name, target):
+            from .operation_preview import operation_preview
+
+            return operation_preview(core, user, name, target)
+
+        def check_decision(name, target):
+            from .decision_preview import decision_preview
+
+            return decision_preview(core, user, name, target)
+
+        def check_deletion(name, target):
+            if name == "delete_project":
+                from .project_deletion import preview
+                return preview(core, user, target)
+            from .photo_edits import deletion_preview
+
+            return deletion_preview(core, user, name, target)
+
         run = dict(
             id=run_id,
+            destination=revision,
+            check_destination=check_destination,
+            check_deletion=check_deletion,
+            check_decision=check_decision,
+            check_operation=check_operation,
+            check_creation=can_create,
             session_hash=session_hash(request),
             actor=user["id"],
             admin=user["administrator"],
-            client=client,
             provider=provider,
             cfg=cfg,
             handles=handles,
@@ -328,26 +594,58 @@ def install(app, core, data, origin):
             state="running",
             usage=0,
         )
-        rt.event(run, "plan", "요청을 확인하고 필요한 작업을 순서대로 진행합니다.")
+        rt.event(run, "plan", "요청 내용을 확인하고 실행할 수 있는 작업인지 판단합니다.",
+                 bind_uploads=bind_uploads)
+        run["client"] = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url=origin, headers=headers
+        )
         rt.tasks[run["id"]] = run
         run["task"] = asyncio.create_task(rt.loop(run))
         return {"id": run["id"]}
 
     @router.get("/runs", responses={200: {"model": list[output.AssistantRun]}}, openapi_extra=policy("direct"))
     async def past(request: Request, project: str | None = None, limit: int = Query(100, ge=1, le=500),
-                   offset: int = Query(0, ge=0)):
+                   offset: int = Query(0, ge=0), previews: bool = False):
         if not can_read(request, project):
             reject(404)
+        rt.recover_endings()
         with rt.db() as db:
             install_visibility(db, request)
-            rows = db.execute(
-                "SELECT id,project,state FROM runs WHERE actor=? AND (? IS NULL OR project=?) AND project_visible(project) ORDER BY rowid DESC LIMIT ? OFFSET ?",
-                (actor(request)["id"], project, project, limit, offset),
-            ).fetchall()
-        return [dict(id=i, project=p, state=s) for i, p, s in rows]
+            # Keep the existing light response by default. Only the requested page needs
+            # previews, and the caller and live project checks apply before pagination.
+            rows = db.execute("""
+                SELECT id,project,state,
+                       CASE WHEN ? THEN substr(message,1,81) END,
+                       CASE WHEN ? THEN (SELECT CASE WHEN json_valid(event)
+                            THEN json_extract(event,'$.timestamp') END FROM events
+                            WHERE run_id=runs.id ORDER BY seq LIMIT 1) END
+                  FROM runs
+                 WHERE actor=? AND (? IS NULL OR project=?) AND project_visible(project)
+                 ORDER BY rowid DESC LIMIT ? OFFSET ?
+            """, (previews, previews, actor(request)["id"], project, project, limit, offset)).fetchall()
+        names = {None: None}
+        results = []
+        for rid, pid, state, text, started in rows:
+            item = dict(id=rid, project=pid, state=state)
+            if previews:
+                if pid not in names:
+                    try:
+                        selected = core.state.context_registry.local_project(pid, Request({**request.scope, "app": core}))
+                        names[pid] = selected.get("name")
+                    except (HTTPException, OSError, ValueError):
+                        # Administrators can retain their own record after deleting a project.
+                        names[pid] = None
+                item.update(
+                    preview=(text[:80] + "…" if len(text) > 80 else text) if text else None,
+                    projectName=names[pid],
+                    startedAt=started if type(started) in (float, int) and 0 < started < 253402300800 else None,
+                )
+            results.append(item)
+        return results
 
     @router.get("/runs/{rid}/events", responses={200: {"model": output.AssistantEvents}}, openapi_extra=policy("direct"))
-    async def events(request: Request, rid: str, after: int = 0):
+    async def events(request: Request, response: Response, rid: str, after: int = 0):
+        rt.recover_endings()
         with rt.db() as db:
             row = db.execute(
                 "SELECT project,state,message FROM runs WHERE id=? AND actor=?",
@@ -359,11 +657,16 @@ def install(app, core, data, origin):
                 "SELECT seq,event FROM events WHERE run_id=? AND seq>? ORDER BY seq LIMIT 250",
                 (rid, max(0, after)),
             ).fetchall()
+        events = [stored_event(json.loads(body)) for _, body in rows]
+        for event in events:
+            event.update(token_usage.snapshot(event))
+        if current := rt.tasks.get(rid, {}).get("destination"):
+            response.headers[CONNECTION_HEADER] = current
         return dict(
             project=row[0],
             state=row[1],
             message=row[2],
-            events=[json.loads(e) for _, e in rows],
+            events=events,
             labelChoices=rt.tasks.get(rid, {}).get("labels", {})
             if row[1] == "question"
             else {},
@@ -377,51 +680,82 @@ def install(app, core, data, origin):
             reject(404)
         return r
 
-    def pending(request, rid, kind, identifier):
+    async def on_run(request, rid, handler, *args):
+        """Serialize the pending check, durable event and wake-up on the run's own loop."""
         run = active(request, rid)
+        owner = run["task"].get_loop()
+        if owner is asyncio.get_running_loop():
+            return await handler(run, *args)
+
+        # A second connection can be served on another loop. Neither setting a
+        # foreign Future nor waiting directly on its Task is safe across threads.
+        async def dispatch():
+            if active(request, rid) is not run:
+                reject(404)
+            return await handler(run, *args)
+
+        if not owner.is_running():
+            reject(409)
+        return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(dispatch(), owner))
+
+    def pending(run, kind, identifier):
         if (
             run["state"] != kind
             or run["wait"].done()
             or run["pending_event"]["requestId"] != identifier
         ):
             reject()
-        return run
 
     @router.post("/runs/{rid}/files", responses={200: {"model": output.AssistantAccepted}}, openapi_extra=policy("direct"))
     async def attach_files(request: Request, rid: str, body: Attach):
-        run = pending(request,rid,"files",body.requestId)
+        return await on_run(request, rid, attach, request, body)
+
+    async def attach(run, request, body):
+        pending(run, "files", body.requestId)
         if session_hash(request) != run["session_hash"]:
             reject(403)
+        run["check_destination"]()
         purpose = run["pending_event"]["purpose"]
+        require_upload_access(request, run["project"], [purpose])
         handles = list(dict.fromkeys(body.handles))
-        with rt.db() as db:
-            db.execute("BEGIN IMMEDIATE")
+
+        def bind_uploads(db):
             for h in handles:
                 if db.execute("""UPDATE uploads SET run_id=? WHERE id=? AND actor=? AND session_hash=?
                               AND purpose=? AND expires>? AND run_id IS NULL AND (project IS NULL OR project=?)""",
-                              (rid,h,run["actor"],run["session_hash"],purpose,time.time(),run["project"])).rowcount != 1:
+                              (run["id"],h,run["actor"],run["session_hash"],purpose,time.time(),run["project"])).rowcount != 1:
                     reject(404)
-            db.commit()
+
+        message = ("사용자가 사진과 이름표 자료를 첨부했습니다." if purpose == "import_labels"
+                   else "사용자가 사진을 첨부했습니다.")
+        rt.event(run, "attached", message, count=len(handles), bind_uploads=bind_uploads)
         run["handles"].update(dict.fromkeys(handles,purpose))
         run["wait"].set_result(handles)
-        rt.event(run,"attached","사용자가 사진을 첨부했습니다.",count=len(handles))
         return {"accepted":True}
 
     @router.post("/runs/{rid}/answer", responses={200: {"model": output.AssistantAccepted}}, openapi_extra=policy("direct"))
     async def answer(request: Request, rid: str, body: Reply):
-        run = pending(request, rid, "question", body.requestId)
+        return await on_run(request, rid, record_answer, body)
+
+    async def record_answer(run, body):
+        pending(run, "question", body.requestId)
+        run["check_destination"]()
         answer = clean(body.answer, run["cfg"]["allow_filenames"])
-        run["wait"].set_result(answer)
         rt.event(run, "answer", "사용자가 답변했습니다.", answer=answer)
+        run["wait"].set_result(answer)
         return {"accepted": True}
 
-    @router.post("/runs/{rid}/approval", responses={200: {"model": output.AssistantAccepted}}, openapi_extra=policy("direct"))
+    @router.post("/runs/{rid}/approval", responses={200: {"model": output.AssistantApproval}}, openapi_extra=policy("direct"))
     async def approve(request: Request, rid: str, body: Decision):
-        run = pending(request, rid, "approval", body.requestId)
+        return await on_run(request, rid, record_decision, body)
+
+    async def record_decision(run, body):
+        pending(run, "approval", body.requestId)
         event = run["pending_event"]
+        if body.approve:
+            run["check_destination"]()
         grant = uuid4().hex if body.approve else None
-        run["grant"] = (grant, event["digest"]) if body.approve else None
-        run["wait"].set_result(grant)
+        # Never wake the executor or issue a grant until this exact decision is durable.
         rt.event(
             run,
             "decision",
@@ -429,11 +763,21 @@ def install(app, core, data, origin):
             requestId=body.requestId,
             approved=body.approve,
         )
+        run["grant"] = (grant, event["digest"]) if body.approve else None
+        run["wait"].set_result(grant)
+        if grant and event.get("tool") == "delete_project":
+            # The approver may immediately lose access to the project and its history.
+            # Return only the verified outcome of this grant. A disconnect must not cancel the task.
+            await asyncio.wait({run["task"]})
+            if receipt := run.get("removal_receipt"):
+                return {"accepted": True, "removal": receipt}
         return {"accepted": True}
 
     @router.post("/runs/{rid}/cancel", responses={200: {"model": output.AssistantAccepted}}, openapi_extra=policy("direct"))
     async def cancel(request: Request, rid: str):
-        run = active(request, rid)
+        return await on_run(request, rid, stop)
+
+    async def stop(run):
         run["task"].cancel()
         return {"accepted": True}
 

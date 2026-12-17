@@ -38,6 +38,8 @@ def exercise(api, root, action, ids):
         imported(api, pid)
         model = api.post(f"/api/v2/projects/{pid}/training", json={"speed": "fast"}).json()["id"]
         assert wait(api, pid, model)["state"] == "done"
+        designated = api.put(f"/api/v2/projects/{pid}/models/{model}/active", json={"reason": "이전 시험"})
+        assert designated.status_code == 200, designated.text
         folder = next((root / "projects").glob("classification-*"))
         with decision_records.connection(folder / "v2") as db:
             decision_records.save(db, dict(decisionId="saved", time="2026-12-03T00:00:00Z", modelId=model))
@@ -50,11 +52,77 @@ def exercise(api, root, action, ids):
             assert len(api.get(f"/api/v2/projects/{pid}/photos").json()["items"]) == 1
         base = f"/api/v2/projects/{projects[0]}"
         assert api.get(base + "/decisions").json()["items"][0]["decisionId"] == "saved"
+        # The operating model and its designation record travel with the project through backup and restore.
+        record = api.get(base + "/designations").json()
+        assert record["activeModelId"] == model
+        assert [(e["modelId"], e["reason"]) for e in record["items"]] == [(model, "이전 시험")]
         response = api.post(
             base + f"/models/{model}/predict", files={"file": ("input.png", png(), "image/png")}
         )
         assert response.status_code == 200, response.text
         assert response.json()["prediction"] in {"OK", "NG"}
+        check_restored_thumbnails(api, root)
+
+
+def check_restored_thumbnails(api, root):
+    """Open the actual saved links after the source tree is no longer available."""
+    from urllib.parse import parse_qs, urlsplit
+
+    def records(value):
+        if isinstance(value, dict):
+            if "thumbnail_url" in value and "file_path" in value:
+                yield value
+            for item in value.values():
+                yield from records(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from records(item)
+
+    opened = 0
+    for path in root.glob("projects/*/models/**/*.json"):
+        for item in records(json.loads(path.read_bytes())):
+            url = item["thumbnail_url"]
+            assert url.startswith("/api/dataset/thumbnail/")
+            image = Path(item["file_path"])
+            assert image.is_relative_to(root) and image.is_file()
+            assert parse_qs(urlsplit(url).query) == {"file_path": [str(image)]}
+            response = api.get(url)
+            assert response.status_code == 200
+            assert response.headers["content-type"].startswith("image/") and response.content
+            opened += 1
+    assert opened > 0
+
+
+def test_relocated_thumbnail_urls_follow_only_the_matching_saved_file(tmp_path):
+    from urllib.parse import parse_qs, quote, urlsplit
+
+    from backend.team_restore import translate
+
+    old = tmp_path / "이전 + 자료"
+    new = tmp_path / "복원 #1"
+    image = old / "input" / "사진 + 10% & #1.png"
+    target = new / image.relative_to(old)
+    prefix = "/api/dataset/thumbnail/"
+    plain = prefix + image.name + "?file_path=" + str(image)
+    encoded = prefix + quote(image.name) + "?file_path=" + quote(str(image))
+    preview = prefix + "preview?file_path=" + quote(str(image))
+    for url in (plain, encoded, preview):
+        source = {"file_path": str(image), "thumbnail_url": url, "label": url}
+        updated = translate([source], str(old), str(new))[0]
+        assert source["file_path"] == str(image)
+        assert updated["file_path"] == str(target)
+        assert updated["label"] == url
+        parsed = urlsplit(updated["thumbnail_url"])
+        assert parsed.path == prefix + ("preview" if url == preview else quote(image.name))
+        assert parse_qs(parsed.query) == {"file_path": [str(target)]}
+        assert not parsed.fragment
+    # Similar paths, arbitrary URLs, and thumbnails of a different file are not owned by this binding.
+    for other in (str(old) + "-external/photo.png", str(tmp_path / "other.png")):
+        row = {"file_path": other, "thumbnail_url": prefix + "preview?file_path=" + other}
+        assert translate(row, str(old), str(new)) == row
+    for value in ("other" + plain, plain + "&extra=1", plain.replace(image.name, "other.png")):
+        row = {"file_path": str(image), "thumbnail_url": value}
+        assert translate(row, str(old), str(new))["thumbnail_url"] == value
 
 
 def test_installation_round_trip(tmp_path):
@@ -109,8 +177,12 @@ def test_installation_round_trip(tmp_path):
         db.execute(
             "create table folders(id text primary key,name text,input text,output text,legacy integer)"
         )
-        db.execute("insert into folders values('external','camera',?,null,1)", (missing,))
+        db.execute("insert into folders(id,name,input,output,legacy) values('external','camera',?,null,1)", (missing,))
     run(source, "deploy/backup", str(archive))
+    from datetime import datetime
+
+    status = json.loads((source / "backups/last-success.json").read_text(encoding="utf-8"))
+    assert datetime.fromisoformat(status["finishedAt"]).utcoffset() is not None
     source.rename(tmp_path / "offline")
     run(target, "deploy/restore", str(archive))
     assert JobStore(target / "state/jobs/ledger.sqlite3").get(job.id).state == "interrupted"

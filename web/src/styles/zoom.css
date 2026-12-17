@@ -1,0 +1,355 @@
+/* ===== 공통 사진 뷰어 (ZoomStage): 박스 편집기, 한 장씩 확인, 크게 보기 =====
+   이 파일은 컴포넌트가 불러오므로 전역 스타일(index.css)보다 먼저 놓인다. 전역 규칙과 겹치는 곳은 선택자를 한 단계 더 구체적으로 쓴다. */
+.zs {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  overflow: hidden;
+  background: var(--surface);
+}
+.zs.fill {
+  height: 100%;
+  min-height: 0;
+}
+
+.zs.fill > .zs-frame {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/* 도구 막대: 한 줄, 좁으면 줄바꿈 */
+.zs-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-2);
+  padding: var(--s-1) var(--s-2);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  min-height: 40px;
+}
+.zs-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.zs-toolbar .btn.sm {
+  min-height: 30px;
+}
+.zs-toolbar .btn[aria-pressed='true'],
+.zs-toolbar .btn[aria-expanded='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.zs-toolbar .zs-icon {
+  min-width: 30px;
+  justify-content: center;
+  font-family: var(--mono);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.zs-zoom {
+  display: inline-block;
+  min-width: 6ch;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.zs-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: var(--s-1) 0;
+  background: var(--line);
+}
+.zs-spacer {
+  flex: 1;
+}
+.zs-adjusted {
+  color: var(--review);
+  font-weight: 600;
+}
+.zs-status {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.zs-status.warn {
+  color: var(--review);
+}
+.zs-coord {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+  min-width: 16ch;
+  text-align: right;
+  white-space: nowrap;
+}
+/* 포인터 아래 원본 픽셀 값: 값이 바뀌어도 도구 막대가 흔들리지 않게 폭을 고정한다 */
+.zs-pixel {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+  min-width: 19ch;
+  white-space: nowrap;
+}
+.zs-pixel[data-state='off'] {
+  visibility: hidden;
+}
+
+/* 밝기·대비 (보기 전용) */
+.zs-adjust {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+  padding: var(--s-2) var(--s-3);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
+}
+.zs-adjust.compact {
+  padding: 2px var(--s-3);
+  background: var(--review-bg);
+  color: var(--review);
+  font-weight: 600;
+  justify-content: space-between;
+}
+.zs-range {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-weight: 600;
+}
+.zs-range input {
+  width: 140px;
+  accent-color: var(--accent);
+}
+.zs-range output {
+  min-width: 4.5ch;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  color: var(--text-2);
+}
+.zs-note {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+/* 보기 창: 어두운 바탕, 사진 비율로 높이(최대 620px), 채우기면 부모 높이 */
+.zs-viewport {
+  position: relative;
+  overflow: hidden;
+  background: var(--stage);
+  touch-action: none;
+  user-select: none;
+  aspect-ratio: var(--zs-ratio);
+  max-height: 620px;
+  width: 100%;
+  outline: none;
+}
+.zs.fill .zs-viewport {
+  aspect-ratio: auto;
+  max-height: none;
+  flex: 1;
+  min-height: 0;
+}
+.zs-viewport:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+.zs-viewport.can-pan {
+  cursor: grab;
+}
+.zs-viewport.panning,
+.zs-viewport.panning * {
+  cursor: grabbing;
+}
+.zs-content {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.zs .zs-content .zs-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: fill;
+  filter: var(--zs-filter, none);
+  pointer-events: none;
+  user-select: none;
+}
+/* 원본 픽셀이 두 배 이상으로 보이면 흐리게 보간하지 않고 픽셀 그대로 보인다 */
+.zs .zs-content.pixels .zs-photo {
+  image-rendering: pixelated;
+}
+.zs .zs-content .zs-detail,
+.zs .zs-content .zs-tile {
+  opacity: 0;
+}
+.zs .zs-content .zs-detail.ready,
+.zs .zs-content .zs-tile.ready {
+  opacity: 1;
+}
+.zs .zs-content .zs-tile {
+  inset: auto;
+}
+.zs-overlay {
+  position: absolute;
+  inset: 0;
+}
+/* 사진 위 표시 (크게 보기의 결과 표시) */
+.zs-overlay > .photo-marks {
+  position: absolute;
+  inset: 0;
+}
+/* 다른 화면이 그리는 겹침 그림(이상 영역 분포, 분할 비교)을 사진 자리에 꽉 채운다.
+   그 그림의 바탕 사진은 감추고 뷰어의 사진(원본 해상도, 밝기·대비 적용)이 비쳐 보이게 한다. */
+.zs .zs-overlay > .lb-custom {
+  position: absolute;
+  inset: 0;
+}
+.zs .lb-custom > .heat-frame,
+.zs .lb-custom > .mask-frame,
+.zs .lb-custom > .mask-flow {
+  width: 100%;
+  height: 100%;
+}
+.zs .lb-custom .heat-frame .heat-image,
+.zs .lb-custom .mask-flow .mask-compare,
+.zs .lb-custom .mask-frame .mask-compare {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  background: transparent;
+}
+.zs .lb-custom .heat-image > img:first-child,
+.zs .lb-custom .mask-compare > img:first-child {
+  visibility: hidden;
+}
+
+/* 박스 편집기의 편집 무대: 사진 자리에 꽉 채운다 (배율과 무관하게 백분율 좌표가 원본과 맞는다) */
+.zs-overlay > .stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  aspect-ratio: auto;
+  margin: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+}
+.zs-viewport.can-pan .stage,
+.zs-viewport.can-pan .stage button.box {
+  cursor: grab;
+}
+
+/* 한 장씩 확인: 바깥 틀이 이미 테두리를 가진다 */
+.review-image > .zs {
+  border: 0;
+  border-radius: 0;
+}
+.review-image-wait {
+  width: 100%;
+  height: 100%;
+  background: var(--stage);
+}
+/* 찾은 박스·영역 테두리: 어두운 테두리 위에 빨간 선, 배율과 무관하게 화면 픽셀 굵기 */
+.zs-outlines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+.zs-outlines rect,
+.zs-outlines polygon {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+.zs-outlines .halo {
+  stroke: rgba(0, 0, 0, 0.55);
+  stroke-width: 4px;
+}
+.zs-outlines .line {
+  stroke: var(--mark-red);
+  stroke-width: 2px;
+}
+
+.zs-outlines .secondary {
+  stroke-dasharray: 5 4;
+}
+.zs-outlines [data-highlighted] .halo {
+  stroke: var(--stage);
+  stroke-width: 5px;
+}
+.zs-outlines [data-highlighted] .line {
+  stroke: var(--mark-blue);
+  stroke-width: 3px;
+}
+
+/* 미니맵 */
+.zs-nav {
+  position: absolute;
+  right: var(--s-2);
+  bottom: var(--s-2);
+  border: 1px solid var(--stage-text);
+  background: var(--stage);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  touch-action: none;
+  z-index: 20;
+}
+.zs .zs-nav img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  opacity: 0.85;
+  pointer-events: none;
+}
+.zs-nav i {
+  position: absolute;
+  border: 2px solid var(--mark-amber);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+@media (max-width: 600px) {
+  .zs-coord,
+  .zs-pixel {
+    min-width: 0;
+  }
+  .zs-range input {
+    width: 110px;
+  }
+  .zs-nav {
+    display: none;
+  }
+}
+
+/* 200% 이상에서는 겹침 그림을 원본 픽셀 칸 그대로 그린다 (흐리게 번진 경계로 결함 크기를 잘못 읽지 않게) */
+.zs-viewport[data-cells] .lb-custom .heat-overlay,
+.zs-viewport[data-cells] .lb-custom .mask-overlay,
+.zs-viewport[data-cells] .lb-custom canvas {
+  image-rendering: pixelated;
+}
+/* 이상 영역 경계는 열지도 투명도와 상관없이 늘 또렷하게 위에 둔다 */
+.lb-custom .heat-outline {
+  z-index: 1;
+}

@@ -1,10 +1,16 @@
 import { ApiError } from '../types';
 import type { InspectionRow, InspectionRun, WatchSettings } from '../inspection';
 import type { Decision, DecisionQuery, DeliveryAttempt, KeySummary, LineApi } from '../line';
+import type { TrendsApi } from '../trends';
 import { friendlyMessage } from '../errors';
+import { directConfirmation, todayCounts } from '../../domain/operationToday';
 
 interface Deps {
   speedUp: number;
+  /** 결정 기록을 오늘 0시(이 컴퓨터 시간대)부터 쌓인 것으로 둔다. 없으면 2026-12-01 0시(UTC)부터 */
+  today?: boolean;
+  reservations: (id: string) => ReadonlyMap<string, 'training' | 'holdout'>;
+  search?: TrendsApi['search'];
   startWatch(projectId: string, watch: WatchSettings): InspectionRun;
   controlWatch(projectId: string, runId: string, action: 'pause' | 'resume'): InspectionRun;
   reviewRegion(...args: Parameters<LineApi['reviewRegion']>): InspectionRow;
@@ -13,9 +19,25 @@ interface Deps {
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const fail = (code: string) => new ApiError(code, friendlyMessage(code, ''));
 
-/** 결정 기록 한 건 (합성): 5분 간격, 7번째마다 불합격, 5번째마다 재검 */
-function decisionAt(project: string, i: number): Decision {
-  const time = new Date(Date.UTC(2026, 11, 1, 0, 0, 0) + i * 5 * 60_000).toISOString();
+const TOTAL = 230;
+
+const startOfDay = () => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+
+/**
+ * 결정 기록 한 건 (합성): 7번째마다 불합격, 5번째마다 재검.
+ * 평소에는 고정한 날짜에 5분 간격이다. `today` 장면에서는 오늘 0시부터 지금까지를 같은 간격으로 나누어
+ * 놓으므로, 몇 시에 열어도 오늘의 기록 수가 같다(자정 직후에도 0건이 되지 않는다).
+ */
+function decisionAt(project: string, i: number, today = false, now = Date.now()): Decision {
+  const start = startOfDay();
+  const at = today
+    ? start + Math.floor(((now - start) * (i + 1)) / TOTAL)
+    : Date.UTC(2026, 11, 1, 0, 0, 0) + i * 5 * 60_000;
+  const time = new Date(at).toISOString();
   const verdict = i % 7 === 6 ? '불합격' : i % 5 === 4 ? '재검' : '합격';
   return {
     decisionId: `d${String(i).padStart(5, '0')}`,
@@ -34,20 +56,28 @@ function decisionAt(project: string, i: number): Decision {
     // 감시 검사 중 몇 건은 사람이 판정을 바꿨다 (현장에서 배운 것의 '판정한 사진')
     overrideHistory:
       i % 2 === 0 && i % 9 === 0
-        ? [{ decision: verdict === '합격' ? 'NG' : 'OK', reviewer: '민수', at: time }]
+        ? [{ revision: 1, decision: verdict === '합격' ? 'NG' : 'OK', reviewer: '민수', at: time }]
         : [],
   };
 }
 
-const TOTAL = 230;
-
-function page(project: string, q: DecisionQuery) {
+function page(project: string, q: DecisionQuery, today = false) {
   const start = q.start ? Date.parse(q.start) : -Infinity;
   const end = q.end ? Date.parse(q.end) : Infinity;
-  let items = Array.from({ length: TOTAL }, (_, i) => decisionAt(project, i)).filter((d) => {
-    const t = Date.parse(d.time);
-    return t >= start && t < end;
-  });
+  const now = Date.now();
+  let items = Array.from({ length: TOTAL }, (_, i) => decisionAt(project, i, today, now)).filter(
+    (d) => {
+      const t = Date.parse(d.time);
+      return t >= start && t < end;
+    },
+  );
+  if (q.reviewedOnly)
+    items = items
+      .filter(
+        (r) => r.source !== 'api' && directConfirmation(r) && r.overrideHistory.at(-1)?.decision,
+      )
+      .reverse();
+  else if (q.newestFirst) items.reverse();
   if (q.after) {
     const at = items.findIndex((d) => d.decisionId === q.after);
     if (at < 0) throw fail('invalid_cursor');
@@ -63,6 +93,15 @@ function page(project: string, q: DecisionQuery) {
 
 export function createFakeLine(deps: Deps): LineApi {
   const keys = new Map<string, KeySummary[]>();
+  let version = 0;
+  const newRevision = () => (++version).toString(16).padStart(64, '0');
+  function reviewedKey(project: string, id: string, revision?: string) {
+    const item = keys.get(project)?.find((key) => key.id === id);
+    if (revision !== undefined && (!item || item.revoked || item.revision !== revision))
+      throw fail('line_key_changed');
+    if (!item) throw fail('not_found');
+    return item;
+  }
   const hooks = new Map<string, { url: string; attempts: DeliveryAttempt[]; pending: number }>();
   let seq = 0;
   let delivery = 0;
@@ -86,13 +125,14 @@ export function createFakeLine(deps: Deps): LineApi {
       await sleep(80 / deps.speedUp);
       return deps.controlWatch(projectId, runId, action);
     },
-    async createInferenceKey(projectId) {
+    async createInferenceKey(projectId, settings) {
       await sleep(120 / deps.speedUp);
       seq += 1;
       const id = `key${seq}`.padEnd(32, 'a');
       const list = keys.get(projectId) ?? [];
       list.unshift({
         id,
+        ...settings,
         createdBy: 'admin',
         createdAt: new Date().toISOString(),
         scope: 'line_inference',
@@ -100,36 +140,66 @@ export function createFakeLine(deps: Deps): LineApi {
         lastUsedAt: seq % 2 === 0 ? new Date(Date.now() - 3 * 60_000).toISOString() : null,
         useCount: seq % 2 === 0 ? 42 : 0,
         revoked: false,
+        revision: newRevision(),
       });
       keys.set(projectId, list);
       // 합성 값이다. 서버는 무작위 문자열을 준다.
       return { id, key: `fake-line-key-${seq}-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789` };
     },
-    async revokeInferenceKey(projectId, keyId) {
+    async configureInferenceKey(projectId, keyId, settings, revision) {
+      const item = reviewedKey(projectId, keyId, revision);
+      if (item.revoked) throw fail('not_found');
+      if (item.name !== settings.name || item.monitor !== settings.monitor)
+        item.revision = newRevision();
+      Object.assign(item, settings);
+    },
+    async resumeInferenceKey(projectId, keyId) {
+      if (!keys.get(projectId)?.some((key) => key.id === keyId && !key.revoked))
+        throw fail('not_found');
+    },
+    async revokeInferenceKey(projectId, keyId, revision) {
       await sleep(80 / deps.speedUp);
-      const key = keys.get(projectId)?.find((k) => k.id === keyId);
-      if (!key) throw fail('not_found');
+      const key = reviewedKey(projectId, keyId, revision);
       key.revoked = true;
+      key.revision = newRevision();
     },
     async listInferenceKeys(projectId) {
       await sleep(60 / deps.speedUp);
       return (keys.get(projectId) ?? []).map((k) => ({ ...k }));
     },
+    async decisionSummary(projectId, range) {
+      await sleep(80 / deps.speedUp);
+      const { items } = page(projectId, { ...range, limit: TOTAL }, deps.today);
+      const { pass: passed, fail: failed, lastByRun, ...counts } = todayCounts(items);
+      return { ...counts, passed, failed, lastByWatch: Object.fromEntries(lastByRun) };
+    },
     async listDecisions(projectId, query) {
       await sleep(80 / deps.speedUp);
-      return page(projectId, query);
+      const result = page(projectId, query, deps.today);
+      if (query.reviewedOnly) {
+        const reservations = deps.reservations(projectId);
+        for (const row of result.items) {
+          row.reservedTraining = reservations.get(row.decisionId) === 'training';
+          row.reservedHoldout = reservations.get(row.decisionId) === 'holdout';
+        }
+      }
+      return result;
     },
-    async exportDecisions(projectId, query, format) {
+    async exportDecisions(projectId, { search, ...query }, format) {
       await sleep(80 / deps.speedUp);
-      const { items, nextCursor } = page(projectId, { ...query, limit: query.limit ?? 1000 });
+      if (search && !deps.search) throw fail('not_found');
+      const { items, nextCursor } =
+        search && deps.search
+          ? await deps.search(projectId, { ...search, ...query })
+          : page(projectId, { ...query, limit: query.limit ?? 1000 }, deps.today);
       const text =
         format === 'jsonl'
           ? items.map((d) => JSON.stringify(d)).join('\n') + '\n'
           : String.fromCharCode(0xfeff) +
             [
-              'decisionId,time,project,source,name,verdict',
+              'decisionId,time,project,source,name,verdict,partId',
               ...items.map((d) =>
-                [d.decisionId, d.time, d.project, d.source, d.name, d.verdict].join(','),
+                [d.decisionId, d.time, d.project, d.source, d.name, d.verdict, d.partId].join(','),
               ),
             ].join('\n') +
             '\n';
@@ -137,6 +207,7 @@ export function createFakeLine(deps: Deps): LineApi {
         blob: new Blob([text], { type: format === 'csv' ? 'text/csv' : 'application/x-ndjson' }),
         filename: `decisions.${format}`,
         nextCursor,
+        count: items.length,
       };
     },
     async setWebhook(projectId, url) {
@@ -181,6 +252,7 @@ export function createFakeLine(deps: Deps): LineApi {
       const failing = h.url.includes('fail');
       h.attempts.push({
         deliveryId: delivery,
+        type: 'test',
         attemptedAt: new Date().toISOString(),
         attempt: 1,
         status: failing ? 503 : 204,

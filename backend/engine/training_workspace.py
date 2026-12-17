@@ -89,14 +89,19 @@ def imported_weight(project,task,model):
     except (ValueError,OSError,KeyError,TypeError):return None
 
 
+SAFE_FORMAT_ONLY=('사전학습 가중치는 safetensors 형식(.safetensors)만 가져올 수 있습니다. .pt·.pth 파일은 읽을 때 '
+                  '코드가 실행될 수 있어 받지 않습니다. 공식 배포처의 .safetensors 파일을 지정하십시오.')
+
+
 def import_pretrained_weight(project,task,model,supplied,expected_sha256=None):
     import os,re,shutil,uuid
     source=Path(supplied).expanduser()
     if source.is_symlink() or not source.is_file() or source.stat().st_size==0:raise ValueError('Choose a regular nonempty pretrained file')
-    if source.suffix.lower() not in ('.pt','.pth','.safetensors'):raise ValueError('Select .pt, .pth or .safetensors weights')
-    from backend.engine.weights_format import weights_file_problem
-    problem=weights_file_problem(source)
-    if problem:raise ValueError(problem)
+    # Only the safetensors format is imported: a pickled .pt/.pth file runs code when it is read (torch.load, and
+    # CVE-2026-24747 even with weights_only=True below torch 2.10), and an imported file is read by training.
+    from backend.engine.weights_format import sniff_weights_format
+    if source.suffix.lower()!='.safetensors' or sniff_weights_format(source)!='safetensors':
+        raise ValueError(SAFE_FORMAT_ONLY)
     if not re.fullmatch(r'[a-z0-9_]+',task) or not re.fullmatch(r'[a-z0-9_]+',model):raise ValueError('Invalid model import identity')
     from backend.engine.model_backbones import checkpoint_sha256
     digest=checkpoint_sha256(source)

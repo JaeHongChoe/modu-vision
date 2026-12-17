@@ -36,11 +36,40 @@ def dataset(recipe, work, subsets):
     count = 0
     size = (recipe["input_size"],) * 2
     policy = recipe.get("advanced", {}).get("synthesis")
-    from synthetic_defects import count_regions, donors, training_sample, tile_roi
+    from synthetic_defects import count_regions, donors, synthesis_unavailable, training_sample, tile_roi
 
     rng = np.random.default_rng(recipe.get("advanced", {}).get("seed", 472))
     pool = donors(recipe, policy, rng) if policy else []
     counts = dict(realDefectPhotos=0, goodPhotos=0, syntheticDefects=0, pastedDefects=0)
+    # Keep the draw order of successful runs. A very small training set can draw zero
+    # times even with a positive rate. Retain only coordinates, never a full image.
+    fallback = None
+    attempted = False
+
+    def generate(image, box, roi, pid, i, j):
+        nonlocal count
+        sampled = training_sample(
+            np.asarray(image.crop(box).convert("RGB")),
+            policy,
+            rng,
+            pool,
+            roi=roi,
+            cls=classes.index(policy["targetClass"]),
+        )
+        if sampled is None:
+            return
+        rgb, exact, pasted = sampled
+        label = np.asarray(Image.fromarray(exact).resize(size, Image.Resampling.NEAREST))
+        if not label.any():
+            return
+        generated_path = work / f"synthetic-{pid}-{i}-{j}.png"
+        Image.fromarray(rgb).resize(size, Image.Resampling.BILINEAR).save(generated_path)
+        data.append(Row(image=str(generated_path), masks=label[None], subset=subsets["train"]))
+        hist[:] += np.bincount(label.ravel(), minlength=len(classes))
+        count += 1
+        counts["syntheticDefects"] += 1
+        counts["pastedDefects"] += pasted
+
     for path, maskpath, split, pid, _ in recipe["rows"]:
         if split == "test":
             continue
@@ -98,38 +127,11 @@ def dataset(recipe, work, subsets):
                         if min(roi[2] - roi[0], roi[3] - roi[1]) >= policy["size"][0]
                         else 0
                     )
+                    if ratio > 0 and fallback is None:
+                        fallback = path, box, roi, pid, i
                     for j in range(int(ratio) + int(rng.random() < ratio % 1)):
-                        sampled = training_sample(
-                            np.asarray(im.crop(box).convert("RGB")),
-                            policy,
-                            rng,
-                            pool,
-                            roi=roi,
-                            cls=classes.index(policy["targetClass"]),
-                        )
-                        if sampled is None:
-                            continue
-                        rgb, exact, pasted = sampled
-                        generated_path = work / f"synthetic-{pid}-{i}-{j}.png"
-                        Image.fromarray(rgb).resize(
-                            size, Image.Resampling.BILINEAR
-                        ).save(generated_path)
-                        label = np.asarray(
-                            Image.fromarray(exact).resize(
-                                size, Image.Resampling.NEAREST
-                            )
-                        )
-                        data.append(
-                            Row(
-                                image=str(generated_path),
-                                masks=label[None],
-                                subset=subsets[split],
-                            )
-                        )
-                        hist += np.bincount(label.ravel(), minlength=len(classes))
-                        count += 1
-                        counts["syntheticDefects"] += 1
-                        counts["pastedDefects"] += pasted
+                        attempted = True
+                        generate(im, box, roi, pid, i, j)
                 if split == "train" and not mask.any():
                     if overlap is None and kept_empty and not (policy and good):
                         continue
@@ -143,8 +145,12 @@ def dataset(recipe, work, subsets):
                     hist += np.bincount(mask[mask != 255], minlength=len(classes))
                     count += 1
     if policy:
+        if not attempted and fallback is not None:
+            path, box, roi, pid, i = fallback
+            with Image.open(path) as im:
+                generate(im, box, roi, pid, i, 0)
         if not counts["syntheticDefects"]:
-            raise ValueError("학습 양품과 관심 영역에서 생성된 결함이 없습니다.")
+            synthesis_unavailable("synthesis_empty")
         recipe["synthesisCounts"] = counts
     weights = np.sqrt(hist.max() / np.maximum(hist, 1)).clip(1, 50)
     return data, count, weights.tolist()

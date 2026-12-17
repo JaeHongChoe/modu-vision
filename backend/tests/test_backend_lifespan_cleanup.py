@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import socket
 import signal
-import time
 import subprocess
 import sys
 import pytest
@@ -37,8 +36,8 @@ def test_lifespan_generator_close_after_startup_runs_owned_cleanup(monkeypatch):
     async def run():
         cm = main._admitted_lifespan(FastAPI())
         await cm.__aenter__()
-        # Uvicorn skips its normal shutdown when should_exit was set during
-        # startup. Event-loop finalization closes the suspended lifespan.
+        # Event-loop finalization can close the suspended lifespan without
+        # sending an ASGI shutdown event.
         await cm.gen.aclose()
     asyncio.run(run())
     assert calls == ['start', 'local', 'imports', 'detach', 'preflight', 'broadcast', 'cache']
@@ -64,10 +63,10 @@ def test_one_shutdown_failure_does_not_skip_the_other_owned_resources(monkeypatc
 def test_actual_uvicorn_sigterm_finalizes_recovered_startup(tmp_path):
     root = Path(__file__).resolve().parents[2]
     marker = tmp_path / 'startup-events.json'
-    # A real server receives SIGTERM after recovery. Only model
-    # recovery and cleanup targets are recording controls (no training/GPU).
+    # Deliver a real SIGTERM synchronously during startup, after local
+    # recovery but before Uvicorn sees lifespan.startup.complete.
     code = '''
-import json,time,sys,threading
+import json,signal,sys,threading
 from pathlib import Path
 from backend import main
 from backend.engine import local_training_worker,worker_preflight
@@ -79,6 +78,7 @@ def record(name):
 def detach():record('detach')
 def recover(_):
  record('recover');record('recovered')
+ signal.raise_signal(signal.SIGTERM)
 class Broadcaster:
  def start(self,loop):record('start')
  async def shutdown(self):record('broadcast')
@@ -96,22 +96,14 @@ main.run_server()
     env.update(PYTHONPATH=os.pathsep.join((str(root), os.environ.get("PYTHONPATH", ""))), PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8',
                VISION_AI_STUDIO_USER_DATA_DIR=str(tmp_path / 'userData'),
                VISION_AI_STUDIO_API_TOKEN='b' * 64)
-    child = subprocess.Popen([sys.executable, '-c', code, str(marker)], cwd=root, env=env,
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    try:
-        deadline = time.monotonic() + 35
-        while not marker.exists() or 'recovered' not in marker.read_text(encoding='utf-8'):
-            assert child.poll() is None and time.monotonic() < deadline
-            time.sleep(.05)
-        child.send_signal(signal.SIGTERM)
-        out, err = child.communicate(timeout=40)
-        (tmp_path/'server.stdout').write_bytes(out);(tmp_path/'server.stderr').write_bytes(err)
-        assert child.returncode in (0, -signal.SIGTERM), err.decode('utf-8', 'replace')
-        events = json.loads(marker.read_text(encoding='utf-8'))
-        assert 'detach' in events and events[-3:] == ['preflight', 'broadcast', 'cache'], events
-        assert events.index('recovered') < events.index('preflight')
-        port = int(next(line.split('=',1)[1] for line in out.decode().splitlines() if line.startswith('VISION_AI_STUDIO_PORT=')))
-        with socket.socket() as probe:
-            probe.settimeout(.2);assert probe.connect_ex(('127.0.0.1',port)) != 0
-    finally:
-        if child.poll() is None:child.kill();child.wait(10)
+    child = subprocess.run([sys.executable, '-c', code, str(marker)], cwd=root, env=env,
+                           capture_output=True, encoding='utf-8', errors='replace', timeout=40)
+    (tmp_path / 'server.stdout').write_text(child.stdout, encoding='utf-8')
+    (tmp_path / 'server.stderr').write_text(child.stderr, encoding='utf-8')
+    assert child.returncode in (0, -signal.SIGTERM), child.stderr
+    events = json.loads(marker.read_text(encoding='utf-8'))
+    assert events == ['start', 'recover', 'recovered', 'detach', 'preflight', 'broadcast', 'cache'], child.stderr
+    port = int(next(line.split('=', 1)[1] for line in child.stdout.splitlines() if line.startswith('VISION_AI_STUDIO_PORT=')))
+    with socket.socket() as probe:
+        probe.settimeout(.2)
+        assert probe.connect_ex(('127.0.0.1', port)) != 0

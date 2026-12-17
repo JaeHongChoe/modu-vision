@@ -59,6 +59,9 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   await page.goto(`/p/${id}/data`);
   await page.getByRole('radio', { name: '회전 박스' }).check({ force: true });
   const stage = page.getByRole('group', { name: /마우스로 드래그/ });
+  // 원본을 받기 전에는 잘못된 사진에 그리지 않도록 편집기가 입력을 막는다.
+  await expect(stage).toHaveAttribute('aria-busy', 'false');
+  await expect(page.getByRole('button', { name: '+ 박스 추가', exact: true })).toBeEnabled();
   const b = (await stage.boundingBox())!;
   await page.mouse.move(b.x + b.width * 0.3, b.y + b.height * 0.4);
   await page.mouse.down();
@@ -71,6 +74,8 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   photos = await list();
   const first = photos[0]!;
   expect(first.boxes[0]?.rotated?.angle).toBe(0);
+  await expect(page.locator('.rotated-controls')).toContainText('세로가 길면 −90°');
+  await expect(page.locator('.rotated-controls')).toContainText('원형 손잡이');
 
   // 숫자로 각도: 30°. 서버가 저장한 값과 같다
   await box.focus();
@@ -165,10 +170,18 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   await expect(page.getByRole('heading', { name: '회전 박스 지표' })).toBeVisible({
     timeout: 60_000,
   });
+  await expect(page.locator('.result-model-line')).toContainText('회전 박스 검출 (실험용)');
   const model = (await api<{ latestModelId: string }>(`/projects/${id}`)).latestModelId;
   const server = await api<{
-    orientedMetrics: { budgets: { budget: number; angleMedian: number | null }[] };
+    split: 'val' | 'test';
+    orientedMetrics: { photos: number; budgets: { budget: number; angleMedian: number | null }[] };
   }>(`/projects/${id}/models/${model}/results`);
+  expect(server.split).toBe('val');
+  const panel = page.getByRole('heading', { name: '회전 박스 지표' }).locator('xpath=..');
+  await expect(panel).toContainText(`검증 사진 ${server.orientedMetrics.photos}장`);
+  await expect(panel).not.toContainText('검사 정책의 점수 하한');
+  await expect(page.getByText('비교하려면 학습을 한 번 더 진행하십시오.')).toBeVisible();
+  await expect(page.getByRole('button', { name: '학습 기록과 비교' })).toHaveCount(0);
   const row = server.orientedMetrics.budgets.find((r) => r.budget === 3)!;
   const tr = page
     .getByRole('heading', { name: '회전 박스 지표' })
@@ -176,7 +189,66 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
     .locator('tr', { hasText: '3개 이하' });
   if (row.angleMedian !== null)
     await expect(tr).toContainText(`${(Math.round(row.angleMedian * 10) / 10).toFixed(1)}°`);
+  const decision = page.getByTestId('decision-strip');
+  await expect(decision.locator('[data-figure="use"] strong')).toHaveText(
+    /^(이 모델로 검사하지 마십시오|시험 검사만 가능합니다)$/,
+  );
+  await expect(decision).toContainText('승인된 사전 학습 파일을 사용하는 위치 검출 모델');
+  await expect(page.locator('.usebar')).toContainText(
+    '이 회전 박스 모델은 사전 학습을 지원하지 않아 운영 모델로 지정할 수 없습니다.',
+  );
+  await expect(page.getByRole('link', { name: '사전 학습 파일 등록' })).toHaveCount(0);
+  await expect(page.getByTestId('dense-reading')).not.toContainText(
+    /사전 학습을 꺼|사전 학습을 켜/,
+  );
+  await page
+    .locator('#pass-evidence')
+    .getByRole('button', { name: /근거 보기/ })
+    .click();
+  await expect(page.getByTestId('routing-forecast')).toContainText('사전 학습을 지원하지 않아');
+  await expect(page.getByTestId('routing-forecast')).not.toContainText('가장 빠른 방법');
+  await page
+    .locator('#pass-evidence')
+    .getByRole('button', { name: /근거 보기/ })
+    .click();
   await shot(page, 'oriented-4-results');
+  const chart = page.getByTestId('threshold-preview');
+  const range = chart.getByRole('slider', { name: '기준값' });
+  await range.press('End');
+  const scores = page.locator('.tp-cost-photos button > span:last-child');
+  const missed = Number.parseInt(await chart.locator('[data-cell="defect-pass"]').innerText(), 10);
+  await expect(chart.locator('[data-tile="missed"] .tp-num')).toHaveText(`${missed}장`);
+  await expect(scores).toHaveCount(missed);
+  for (const score of await scores.all()) {
+    await expect(score).toHaveText(/^(최고 박스 확신도 .+%.*|박스 없음)$/);
+    expect(
+      await score.evaluate(
+        (e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight,
+      ),
+    ).toBe(true);
+  }
+  if (missed > 0) {
+    const lane = chart.locator('g[data-lane]').first();
+    const counts = lane.locator('.sh-missed-mark text');
+    const values = (await counts.allTextContents()).map(Number);
+    expect(values.reduce((sum, n) => sum + n, 0)).toBe(missed);
+    const zoneBottom = await lane
+      .locator('.sh-zone-label')
+      .evaluateAll((nodes) =>
+        Math.max(...nodes.map((node) => node.getBoundingClientRect().bottom)),
+      );
+    expect(Number.isFinite(zoneBottom)).toBe(true);
+    for (const count of await counts.all()) {
+      expect((await count.boundingBox())!.y).toBeGreaterThan(zoneBottom);
+    }
+    // 검증 사진 10장(두 줄)은 점수까지 한 번에 보인다.
+    expect(
+      await chart.locator('.tp-cost-photos').evaluate((e) => e.scrollHeight <= e.clientHeight),
+    ).toBe(true);
+    await scores.first().scrollIntoViewIfNeeded();
+    await shot(page, 'oriented-4-missed', false);
+  }
+  await chart.getByRole('button', { name: /^저장된 기준 / }).click();
 
   // 새 사진 판정: 축 정렬 판정과 정방향 불가를 서버 응답대로 보인다
   const fresh = barImage(77);
@@ -191,10 +263,12 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
     },
   );
   const verdict = (await predicted.json()) as {
+    boxes: { cls: string; confidence: number | null }[];
+    truncated?: boolean;
     alignment: { verdict: string; reason?: string };
     upright: { verdict: string; reason: string };
   };
-  // 정방향은 승인되지 않아 항상 재검이다. 이유는 후보를 못 찾았으면 one_part_required, 찾았으면 direction_unverified
+  // 정방향은 승인되지 않아 항상 재검이다. 후보를 하나로 확정할 수 없으면 one_part_required이다.
   expect(verdict.upright.verdict).toBe('REVIEW');
   expect(['direction_unverified', 'one_part_required']).toContain(verdict.upright.reason);
   const [chooser] = await Promise.all([
@@ -205,10 +279,64 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   const section = page.getByRole('region', { name: '회전 박스 판정' });
   await expect(section).toBeVisible({ timeout: 60_000 });
   await expect(section.getByText('사용할 수 없음')).toBeVisible();
+  const output = page.locator('#testres');
+  const trial = output.getByText('시험 검사 · 현장 판정 아님');
+  await expect(trial).toBeVisible();
+  const badge = (await trial.boundingBox())!;
+  const image = (await output.locator('.ph').boundingBox())!;
+  expect(badge.y).toBeGreaterThanOrEqual(64);
+  expect(badge.y + badge.height).toBeLessThanOrEqual(image.y);
+  const captions = output.locator('.photo-box-caption');
+  await expect(captions).toHaveCount(verdict.boxes.length);
+  await expect(output.locator('.ph .photo-box-caption')).toHaveCount(0);
+  for (const [index, box] of verdict.boxes.entries()) {
+    await expect(captions.nth(index)).toContainText(box.cls);
+    await expect(captions.nth(index)).toContainText('확신도');
+    if (box.confidence !== null) {
+      const confidence = await section
+        .locator('tbody tr')
+        .nth(index)
+        .locator('td')
+        .first()
+        .innerText();
+      expect(confidence).toMatch(/%/);
+      await expect(captions.nth(index)).toContainText(confidence);
+    }
+    const rect = (await captions.nth(index).boundingBox())!;
+    expect(rect.y).toBeGreaterThanOrEqual(image.y + image.height - 1);
+  }
+  if (verdict.boxes.length > 1) {
+    const choices = output
+      .getByRole('list', { name: '검출한 불량 후보와 확신도' })
+      .getByRole('button');
+    await expect(choices).toHaveCount(verdict.boxes.length);
+    await choices.nth(1).click();
+    await expect(choices.nth(1)).toHaveAttribute('aria-pressed', 'true');
+    await expect(output.locator('.ph polygon[stroke-dasharray="7 4"]')).toHaveCount(
+      verdict.boxes.length - 1,
+    );
+    await choices.nth(1).press('Space');
+    await expect(choices.nth(1)).toHaveAttribute('aria-pressed', 'false');
+    await expect(output.locator('.ph polygon[stroke-dasharray]')).toHaveCount(0);
+    await expect(output.locator('.ph polygon')).toHaveCount(verdict.boxes.length);
+  }
   // 서버의 이유 코드는 화면에 보이지 않고, 사용자에게는 한국어 문장으로 보인다
-  await expect(
-    section.getByText(/머리·꼬리 방향을 확인하지 못해|부품 하나를 찾지 못해/),
-  ).toBeVisible();
+  if (verdict.upright.reason === 'one_part_required') {
+    await expect(
+      section.getByText('정렬할 부품 하나를 확정할 수 없어 정방향을 만들 수 없습니다.'),
+    ).toBeVisible();
+    const reason = verdict.truncated
+      ? '검출 후보 수가 한도를 넘어'
+      : verdict.boxes.length === 0
+        ? '검출 후보가 없습니다'
+        : `검출 후보가 ${verdict.boxes.length}개입니다. 같은 부품에 박스가 겹쳤는지`;
+    await expect(section.getByText(reason)).toBeVisible();
+  } else {
+    await expect(section.getByText(/머리·꼬리 방향을 확인하지 못해/)).toBeVisible();
+  }
+  await expect(section).not.toContainText(
+    /one_part_required|direction_unverified|사진 가장자리에서 잘렸습니다/,
+  );
   if (verdict.alignment.verdict === 'ALIGNED') {
     await expect(section.getByText('정렬됨')).toBeVisible();
     await expect(section.getByRole('img', { name: /축 정렬 크롭/ })).toBeVisible({
@@ -240,5 +368,96 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   );
   expect(upright.status).toBe(409);
   await shot(page, 'oriented-5-judgment');
+  await page.goto(`/p/${id}/operate`);
+  await expect(
+    page.getByText('운영 모델로 지정할 수 있는 모델이 없습니다', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/사전 학습을 지원하지 않아 운영 모델로 지정할 수 없습니다/).first(),
+  ).toBeVisible();
+  await expect(page.getByRole('link', { name: '사전 학습 파일 등록' })).toHaveCount(0);
+  await page.goto(`/p/${id}/operate/model`);
+  await page.getByRole('button', { name: '기록된 설정 보기' }).click();
+  await expect(page.getByText(/사전 학습을 지원하지 않아 처음부터 학습했습니다/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '운영 모델로 지정…' })).toHaveCount(0);
+  await page.getByRole('button', { name: '지정 제한 확인…', exact: true }).first().click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('사전 학습을 지원하지 않아 운영 모델로 지정할 수 없습니다.');
+  await expect(dialog.getByLabel('지정 사유', { exact: true })).toBeDisabled();
+  await expect(
+    dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }),
+  ).toBeDisabled();
+  await dialog.getByText('자세히: 바뀌는 것과 판정 기준').click();
+  await expect(dialog.getByTestId('routing-forecast')).toContainText('사전 학습을 지원하지 않아');
+  await expect(dialog).not.toContainText(/가장 빠른 방법|사유를 적으십시오|파일을 등록한 뒤/);
   expect(errors).toEqual([]);
+});
+
+test('회전 박스의 긴 이름과 각도는 맞춤과 100%에서 손잡이와 겹치지 않습니다', async ({ page }) => {
+  const cls = '보호판 표면에 남은 푸른 얼룩';
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '가장자리 회전 표시',
+    task: 'detection',
+  });
+  await api(`/projects/${id}/labels`, { name: cls });
+  const sample = barImage(2);
+  await upload(id, [{ name: 'bar.png', buffer: sample.buffer }]);
+  const {
+    items: [photo],
+  } = await api<{ items: Photo[] }>(`/projects/${id}/photos`);
+  await api(
+    `/projects/${id}/photos/${photo!.id}/annotation`,
+    {
+      revision: photo!.revision,
+      reviewed: true,
+      boxes: [{ id: 'bar', cls, rotated: sample.rotated, ...sample.envelope }],
+    },
+    'PUT',
+  );
+  await page.goto(`/p/${id}/data`);
+  const stage = page.getByRole('group', { name: /마우스로 드래그/ });
+  const box = stage.getByRole('button', { name: new RegExp(cls) });
+  await box.click();
+  await expect(page.locator('.boxlist .sel')).toContainText(cls);
+  for (const mode of ['맞춤', '100%']) {
+    await page.getByRole('button', { name: mode, exact: true }).click();
+    if (mode === '100%')
+      await expect
+        .poll(async () => Math.round((await stage.boundingBox())!.width))
+        .toBe(sample.size);
+    await expect(box.locator('.bl')).toHaveText(cls);
+    await expect(box.locator('.angle-badge')).toHaveText('-6°');
+    await expect
+      .poll(() =>
+        box.evaluate((b) => {
+          const stage = b.closest('.stage')!.getBoundingClientRect();
+          const markers = Array.from(
+            b.querySelectorAll('.bl,.angle-badge,.corner-handle,.rotate-handle'),
+            (el) => el.getBoundingClientRect(),
+          );
+          return (
+            markers.length === 7 &&
+            markers
+              .slice(0, 2)
+              .every(
+                (m, i) =>
+                  m.left >= stage.left &&
+                  m.right <= stage.right &&
+                  m.top >= stage.top &&
+                  m.bottom <= stage.bottom &&
+                  markers
+                    .slice(i + 1)
+                    .every(
+                      (n) =>
+                        n.left >= m.right ||
+                        n.right <= m.left ||
+                        n.top >= m.bottom ||
+                        n.bottom <= m.top,
+                    ),
+              )
+          );
+        }),
+      )
+      .toBe(true);
+  }
 });

@@ -11,17 +11,156 @@ def installed(db):
     return bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='status_counts'").fetchone())
 
 
-def initialize(db):
+def ready(db):
+    return db.execute("""SELECT count(*) FROM sqlite_master
+        WHERE (type='table' AND name IN ('status_counts','withdrawn_records','preview_repairs'))
+        OR (type='index' AND name IN ('held_reject_ids','invalidated_input_ids','invalidated_model_ids'))"""
+    ).fetchone()[0] == 6
+
+
+# Audit choices must not leak through their relative position, including at a page boundary.
+# Like photos without a score, they are checked first, ordered by stable photo number.
+def review_order(score="json_extract(result,'$.defectScore')"):
+    return f"CASE WHEN json_extract(result,'$.fieldAssignment.stream')='audit' THEN -2 ELSE coalesce(-{score},-2) END"
+
+
+def create_review_order(db):
+    db.execute(f"""CREATE INDEX IF NOT EXISTS blind_review_order ON photos(({review_order()}),id)
+                  WHERE result IS NOT NULL""")
+
+
+def ensure_review_order(db):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='blind_review_order'").fetchone():
+        return
+    with db:
+        create_review_order(db)
+        db.execute("DROP INDEX IF EXISTS defect_order")
+
+
+def _index_reject_stop(db):
+    # Reasons are immutable once a result is written. Older runs get the same partial index once.
+    db.execute("""CREATE INDEX IF NOT EXISTS held_reject_ids ON photos(id)
+                  WHERE json_extract(result,'$.reason')='reject_suspended'""")
+
+
+def held_reject_count(db):
+    return db.execute("""SELECT count(*) FROM photos
+                         WHERE json_extract(result,'$.reason')='reject_suspended'
+                         AND id NOT IN (""" + INVALIDATED + ")").fetchone()[0]
+
+
+# Both sides use sparse indexes even when a watch contains millions of photos.
+INVALIDATED = """SELECT pid FROM evidence WHERE json_extract(details,'$.inputIssue') IS NOT NULL
+                UNION ALL SELECT pid FROM evidence WHERE json_extract(details,'$.modelInputIssue')=1"""
+
+
+def inputs_checked(db):
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='invalidated_input_ids'").fetchone())
+
+
+def model_inputs_checked(db):
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='invalidated_model_ids'").fetchone())
+
+
+def has_model_hold(db):
+    return bool(db.execute("""SELECT 1 FROM evidence INDEXED BY invalidated_model_ids
+                              WHERE json_extract(details,'$.modelInputIssue')=1 LIMIT 1""").fetchone())
+
+
+def model_review_count(db):
+    return db.execute("""SELECT count(*) FROM evidence INDEXED BY invalidated_model_ids
+                         WHERE json_extract(details,'$.modelInputIssue')=1
+                         AND json_extract(details,'$.needsReview')=1""").fetchone()[0]
+
+
+def invalidated_review_count(db):
+    return db.execute("""SELECT count(*) FROM evidence INDEXED BY invalidated_input_ids
+                         WHERE json_extract(details,'$.inputIssue') IS NOT NULL
+                         AND json_extract(details,'$.needsReview')=1""").fetchone()[0]
+
+
+def _hold(db, pid, decision, sorting, **reason):
+    existing = db.execute("SELECT details FROM evidence WHERE pid=?", (pid,)).fetchone()
+    details = json.loads(existing[0]) if existing else dict(
+        fingerprint=None, pixels=None, regions=[], sourceRun=None, needsReview=False)
+    # A sorting class called NG is not a human reject. Preserve stronger holds.
+    if sorting or decision != "NG" or details.get("sourceRun"):
+        details["needsReview"] = True
+    details.update(reason, blockOnUndo=True)
+    db.execute("INSERT OR REPLACE INTO evidence VALUES(?,?)", (pid, json.dumps(details)))
+
+
+def _check_old_inputs(db, root):
+    """Once per older run, hold unusable predictions without changing the recorded result or decisions."""
+    from .original_input import stored_issue
+
+    if inputs_checked(db):
+        return
+    if root is not None:
+        row = db.execute("SELECT spec FROM run").fetchone() if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='run'").fetchone() else None
+        sorting = bool(row and json.loads(row[0]).get("mode") == "sorting")
+        for pid, decision in db.execute("""SELECT id,decision
+                FROM photos WHERE result IS NOT NULL AND json_extract(result,'$.processingError') IS NULL"""):
+            issue = stored_issue(root / str(pid))
+            if not issue:
+                continue
+            _hold(db, pid, decision, sorting, inputIssue=issue)
+    db.execute("""CREATE INDEX invalidated_input_ids ON evidence(pid)
+                  WHERE json_extract(details,'$.inputIssue') IS NOT NULL""")
+
+
+def _affected_intervals(db, root):
+    """Use the model in force at each camera frame, including earlier watch designations."""
+    catalog = root.parent.parent / "catalog.sqlite"
+    if catalog.is_symlink() or not catalog.is_file():
+        return
+    with closing(sqlite3.connect(catalog.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as project:
+        blocked = {mid for mid, in project.execute("SELECT id FROM jobs WHERE json_extract(body,'$.inputFormatBlocked')=1")}
+    if not blocked:
+        return
+    spec = json.loads(db.execute("SELECT spec FROM run").fetchone()[0])
+    start = 1
+    if spec.get("watch") and db.execute("SELECT 1 FROM sqlite_master WHERE name='watch_models'").fetchone():
+        for last, raw in db.execute("SELECT last_photo,previous_spec FROM watch_models ORDER BY seq"):
+            previous = json.loads(raw)
+            if previous.get("modelId") in blocked:
+                yield start, last, previous
+            start = last + 1
+    if spec.get("modelId") in blocked:
+        yield start, 2**63 - 1, spec
+
+
+def _check_old_models(db, root):
+    from .inspection import failed
+
+    if model_inputs_checked(db):
+        return
+    if root is not None:
+        for first, last, spec in _affected_intervals(db, root):
+            for pid, decision, raw in db.execute("""SELECT id,decision,result FROM photos
+                    WHERE id BETWEEN ? AND ? AND result IS NOT NULL AND id NOT IN
+                    (SELECT pid FROM evidence WHERE json_extract(details,'$.inputIssue') IS NOT NULL)""",
+                    (first, last)):
+                if not failed(json.loads(raw)):
+                    _hold(db, pid, decision, spec.get("mode") == "sorting", modelInputIssue=True)
+    db.execute("""CREATE INDEX invalidated_model_ids ON evidence(pid)
+                  WHERE json_extract(details,'$.modelInputIssue')=1""")
+
+
+def initialize(db, *, legacy_root=None):
     db.execute("CREATE TABLE IF NOT EXISTS evidence(pid INTEGER PRIMARY KEY, details TEXT NOT NULL)")
     db.execute("CREATE INDEX IF NOT EXISTS completed_photo_ids ON photos(id) WHERE result IS NOT NULL")
-    db.execute("""CREATE INDEX IF NOT EXISTS defect_order ON photos(coalesce(-json_extract(result,'$.defectScore'),-2),id)
-                  WHERE result IS NOT NULL""")
+    create_review_order(db)
+    _index_reject_stop(db)
     db.execute("""CREATE INDEX IF NOT EXISTS held_good_ids ON photos(id)
                   WHERE json_extract(result,'$.heldModelGood')=1""")
     db.execute("""CREATE INDEX IF NOT EXISTS completed_verdict_ids
                   ON photos(json_extract(result,'$.verdict'),id) WHERE result IS NOT NULL""")
     db.execute("""CREATE INDEX IF NOT EXISTS blocked_photo_ids ON evidence(pid)
                   WHERE json_extract(details,'$.needsReview')=1""")
+    _check_old_inputs(db, legacy_root)
+    _check_old_models(db, legacy_root)
     db.execute("""CREATE VIEW status_values AS
         SELECT id, processed, json_quote(coalesce(decision, verdict, prediction)) AS bucket,
                (decision IS NULL AND verdict='REVIEW') IS 1 AS pending, blocked
@@ -48,6 +187,9 @@ def initialize(db):
                 DELETE FROM status_items WHERE id={row}.{key};
                 INSERT INTO status_items SELECT * FROM status_values WHERE id={row}.{key}; END""")
     db.execute("INSERT INTO status_items SELECT * FROM status_values")
+    if legacy_root is None:
+        db.execute("CREATE TABLE withdrawn_records(pid INTEGER PRIMARY KEY, body TEXT NOT NULL)")
+        db.execute("CREATE TABLE preview_repairs(pid INTEGER PRIMARY KEY)")
 
 
 def _connect(root):
@@ -55,15 +197,36 @@ def _connect(root):
 
 
 def _upgrade(root):
+    from . import decision_records, field_evidence, preview_repair
+
     with _connect(root) as db, db:
+        directory = root.parent.parent
+        records = directory / decision_records.FILE
+        stored = records.is_file() and not records.is_symlink()
+        if stored:
+            decision_records.attach(db, directory)
         db.execute("BEGIN IMMEDIATE")
         if not installed(db):
-            initialize(db)
+            initialize(db, legacy_root=root)
+        else:
+            _index_reject_stop(db)
+            _check_old_inputs(db, root)
+            _check_old_models(db, root)
+        db.execute("CREATE TABLE IF NOT EXISTS withdrawn_records(pid INTEGER PRIMARY KEY, body TEXT NOT NULL)")
+        affected = preview_repair.receipts(db, root, stored)
+        if stored:
+            rows = db.execute(f"""SELECT p.id,p.decision,e.details FROM photos p JOIN evidence e ON e.pid=p.id
+                                  WHERE p.id IN ({INVALIDATED}) AND p.id NOT IN (SELECT pid FROM withdrawn_records)""")
+            for pid, decision, raw in rows:
+                config = decision_records.withdraw_prediction(db, root.name, pid, decision, json.loads(raw))
+                if config:
+                    affected[config["key"]] = config
+            field_evidence.recount_withdrawals(db, affected)
 
 
 def ensure(root):
     with _connect(root) as db:
-        if installed(db):
+        if ready(db):
             return
     _upgrades.submit(_upgrade,root).result()
 

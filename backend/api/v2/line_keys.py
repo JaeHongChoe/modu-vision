@@ -1,11 +1,18 @@
 """Installation-owned credentials for the single-photo endpoint."""
 from contextlib import closing, contextmanager
 import hashlib
+import json
 import secrets
 import sqlite3
 import time
+import unicodedata
 import uuid
 from datetime import datetime, timezone
+
+from backend.team_upgrade_precheck import readable_review
+from .errors import ApiV2Error
+
+KEY_REVISION = "X-Modu-Line-Key-Revision"
 
 
 @contextmanager
@@ -29,6 +36,13 @@ def connect(projects_dir):
                     from keys k left join audit a on a.key_id=k.id group by k.id""")
                 db.execute("pragma user_version=1")
             db.commit()
+        db.execute("""create table if not exists key_input(
+                   id text primary key, last_photo real not null, model text not null)""")
+        db.execute("""create table if not exists key_settings(
+                   id text primary key, name text not null, monitor_since real)""")
+        db.execute("create table if not exists key_errors(id text primary key, at real, message text)")
+        db.execute("""create table if not exists key_model_switches(
+                   id text, at real, previous_model text, model text, primary key(id, at))""")
         yield db
 
 
@@ -48,18 +62,91 @@ def audit(db, kid, project, event, actor):
         db.execute("update key_stats set last_used=?,total=total+1 where id=?", (now, kid))
 
 
-def issue(folder, project, actor):
+def readable_name(name):
+    # A paste must not merge equipment names or change the apparent order of the adjacent key number.
+    return readable_review(name) and not any(
+        unicodedata.category(ch) in {"Cc", "Zl", "Zp"}
+        or ch in "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069" for ch in name
+    )
+
+
+def _check_name(name):
+    if not readable_name(name):
+        raise ApiV2Error(422, "invalid_request", "라인 키 이름을 읽을 수 있는 문자로 한 줄에 입력하십시오.")
+
+
+def issue(folder, project, actor, name, monitor=False):
+    _check_name(name)
     secret = secrets.token_urlsafe(32)
     kid = uuid.uuid4().hex
     with connect(folder) as db:
         db.execute("insert into keys(id, project, digest) values(?,?,?)",
                    (kid, project, hashlib.sha256(secret.encode()).hexdigest()))
+        db.execute("insert into key_settings values(?,?,?)", (kid, name, time.time() if monitor else None))
         audit(db, kid, project, "created", actor)
     return dict(id=kid, key=secret)
 
 
-def revoke(folder, project, kid, actor):
+def _settings(project, kid, revoked, name, monitor_since):
+    # The credential and normal equipment traffic never enter this version.
+    data = json.dumps([project, kid, bool(revoked), name, monitor_since], separators=(",", ":"))
+    # Keep the original name in the revision even when a legacy key must be identified by number.
+    return dict(name=name if readable_name(name) else None, monitor=monitor_since is not None, revoked=bool(revoked),
+                revision=hashlib.sha256(data.encode()).hexdigest())
+
+
+def _review(db, project, kid):
+    row = db.execute("""
+        select k.revoked,c.name,c.monitor_since from keys k
+        left join key_settings c on k.id=c.id where k.project=? and k.id=?
+    """, (project, kid)).fetchone()
+    return _settings(project, kid, *row) if row else None
+
+
+def review(folder, project, kid):
     with connect(folder) as db:
+        return _review(db, project, kid)
+
+
+def _check(db, project, kid, expected):
+    if expected is None:  # Legacy callers may omit the precondition.
+        return
+    current = _review(db, project, kid)
+    if not current or current["revoked"] or current["revision"] != expected:
+        raise ApiV2Error(412, "line_key_changed", "라인 키의 설정이나 회수 상태가 바뀌었습니다. 발급한 키를 다시 확인하십시오.")
+
+
+def configure(folder, project, kid, actor, name, monitor, *, expected=None):
+    with connect(folder) as db:
+        db.execute("begin immediate")
+        _check(db, project, kid, expected)
+        if not db.execute("select 1 from keys where id=? and project=? and revoked=0", (kid, project)).fetchone():
+            return False
+        _check_name(name)
+        db.execute("""insert into key_settings values(?,?,?) on conflict(id) do update set
+                      name=excluded.name, monitor_since=case when excluded.monitor_since is null then null
+                      else coalesce(key_settings.monitor_since, excluded.monitor_since) end""",
+                   (kid, name, time.time() if monitor else None))
+        audit(db, kid, project, "configured", actor)
+        return True
+
+
+def resume(folder, project, kid, actor):
+    with connect(folder) as db:
+        db.execute("begin immediate")
+        if not db.execute("select 1 from keys where id=? and project=? and revoked=0", (kid, project)).fetchone():
+            return False
+        now = time.time()
+        db.execute("update key_errors set at=?,message=null where id=?", (now, kid))
+        db.execute("update key_settings set monitor_since=? where id=? and monitor_since is not null", (now, kid))
+        audit(db, kid, project, "resumed", actor)
+        return True
+
+
+def revoke(folder, project, kid, actor, *, expected=None):
+    with connect(folder) as db:
+        db.execute("begin immediate")
+        _check(db, project, kid, expected)
         count = db.execute("update keys set revoked=1 where id=? and project=?", (kid, project)).rowcount
         if count:
             audit(db, kid, project, "revoked", actor)
@@ -72,14 +159,16 @@ def list_keys(folder, project, limit=100, offset=0):
 
     with connect(folder) as db:
         rows = db.execute("""
-            select k.id,k.revoked,s.creator,s.created,s.last_used,s.total
+            select k.id,k.revoked,s.creator,s.created,s.last_used,s.total,c.name,c.monitor_since
             from keys k join key_stats s on k.id=s.id
+            left join key_settings c on k.id=c.id
             where k.project=? order by s.created desc,k.id limit ? offset ?
         """, (project,limit,offset))
         return [
             dict(id=kid, createdBy=actor, createdAt=timestamp(created), scope="line_inference",
-                 lastUsedAt=timestamp(last_used), useCount=count, revoked=bool(revoked))
-            for kid, revoked, actor, created, last_used, count in rows
+                 lastUsedAt=timestamp(last_used), useCount=count,
+                 **_settings(project, kid, revoked, name, monitor_since))
+            for kid, revoked, actor, created, last_used, count, name, monitor_since in rows
         ]
 
 
@@ -99,3 +188,34 @@ def authorize(folder, project, token):
             status = 200
         audit(db, row[0] if row else None, project, str(status), "line")
         return status, row[0] if row else None
+
+
+def record_photo(folder, kid, model, received_at):
+    with connect(folder) as db:
+        db.execute("begin immediate")
+        db.execute("""insert or ignore into key_model_switches
+                      select id,?,model,? from key_input where id=? and model<>? and last_photo<=?""",
+                   (received_at, model, kid, model, received_at))
+        db.execute("""insert into key_input values(?,?,?) on conflict(id) do update
+                      set last_photo=excluded.last_photo,model=excluded.model
+                      where excluded.last_photo >= key_input.last_photo""", (kid, received_at, model))
+
+
+def set_error(folder, kid, at, message):
+    with connect(folder) as db:
+        db.execute("""insert into key_errors values(?,?,?) on conflict(id) do update
+                      set at=excluded.at,message=excluded.message where excluded.at>=key_errors.at""",
+                   (kid, at, message))
+
+
+
+def input_sources(folder, project):
+    if not (folder.parent / "line-keys.sqlite").is_file():
+        return []
+    with connect(folder) as db:
+        return db.execute("""select k.id,k.revoked,c.monitor_since,i.last_photo,i.model,c.name,e.message
+                             from keys k join key_stats s on k.id=s.id
+                             left join key_input i on k.id=i.id
+                             left join key_errors e on k.id=e.id
+                             left join key_settings c on k.id=c.id
+                             where k.project=? order by s.created,k.id""", (project,)).fetchall()

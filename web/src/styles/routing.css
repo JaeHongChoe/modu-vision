@@ -1,0 +1,82 @@
+/* 사람이 확인할 양 (결과 확인의 자동 합격 블록, 운영 모델 지정 대화상자) */
+.routing-forecast {
+  display: grid;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+}
+.routing-forecast h3,
+.routing-forecast h4,
+.routing-forecast p {
+  margin: 0;
+  max-width: 80ch;
+}
+.routing-forecast h4 {
+  margin-top: var(--s-1);
+}
+.routing-daily strong {
+  font-weight: 600;
+}
+.routing-breakdown {
+  margin: 0;
+}
+.routing-breakdown > div {
+  display: grid;
+  grid-template-columns: 11em minmax(0, 1fr);
+  gap: var(--s-3);
+}
+.routing-breakdown dt {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+.routing-breakdown dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-3);
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+.routing-count {
+  padding-left: var(--s-2);
+  border-left: 3px solid var(--line-strong);
+}
+.routing-count.pass {
+  border-left-color: var(--pass);
+}
+.routing-count.fail {
+  border-left-color: var(--fail);
+}
+.routing-count.review {
+  border-left-color: var(--review);
+}
+.routing-missing {
+  display: grid;
+  gap: var(--s-1);
+}
+.routing-list {
+  margin: 0;
+  padding-left: 1.4em;
+  display: grid;
+  gap: var(--s-1);
+  max-width: 80ch;
+}
+@media (max-width: 720px) {
+  .routing-breakdown > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
+.routing-sub {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.routing-summary {
+  min-height: 2lh;
+  margin: var(--s-2) 0 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  max-width: 80ch;
+}
