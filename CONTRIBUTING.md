@@ -2,6 +2,8 @@
 
 이 문서는 새 PC에서 저장소를 받아 실행하고, 변경을 시험하고, 풀 리퀘스트(PR)를 여는 과정을 설명합니다. 의존성 설치와 테스트 명령은 CI(`.github/workflows/`)가 실행하는 것과 같은 인자를 씁니다.
 
+현재 제품은 Linux 서버에 설치해 브라우저로 쓰는 팀 서버입니다(`web/`, `backend/`, `deploy/`, `integrations/`). 팀 서버의 설치는 [README](README.md)와 [설치 및 운영 안내](docs/deploy.md)에, 화면과 백엔드의 개발 검사는 README의 "개발 검사" 절과 [web/README.md](web/README.md)에 있습니다. 이 문서의 1~3절에 나오는 Electron 개발 모드와 데스크톱·로컬 브라우저 e2e는 저장소에 남아 있는 이전 데스크톱 앱(`src/`)의 명령이며, Python 환경과 백엔드 시험의 설치 방법은 둘에 공통입니다.
+
 ## 1. 새 PC에서 시작하기 (Fresh checkout)
 
 필요한 버전은 Python 3.13(잠금 파일이 3.13용입니다)과 Node.js 24입니다. CI와 같은 버전입니다. Python 의존성은 해시로 고정한 CPU 환경이라 GPU 없이 동작하고, 화면과 데스크톱 셸은 `npm ci`로 `package-lock.json` 그대로 설치합니다.
@@ -44,7 +46,7 @@ python -m pip install -r requirements.txt pytest==9.0.3
 npm ci
 ```
 
-개발 모드 실행: `npm run dev`. 화면과 백엔드를 함께 띄웁니다.
+이전 데스크톱 앱의 개발 모드 실행: `npm run dev`. 화면과 백엔드를 함께 띄웁니다.
 
 Windows 실행·검사 순서는 [빠른 시작](docs/quickstart-windows.md), 오류 재현·진단 자료와 공개 후보 검사는 [문제 해결](docs/troubleshooting.md)을 확인하세요.
 
@@ -144,12 +146,15 @@ npm run test:renderer
 
 | 위치 | 역할 |
 | --- | --- |
-| `src/main/` | Electron 메인 프로세스. 백엔드를 띄우고 멈추는 `supervisor.ts`, IPC, 배포 상태를 다룹니다. |
+| `src/main/` | 이전 데스크톱 앱의 Electron 메인 프로세스. 백엔드를 띄우고 멈추는 `supervisor.ts`, IPC, 배포 상태를 다룹니다. |
 | `src/preload/` | 화면에 노출하는 데스크톱 기능(preload bridge)입니다. |
-| `src/renderer/` | React 화면입니다. 데스크톱 전용 기능은 반드시 `services/hostAdapter.ts`를 거칩니다. |
+| `src/renderer/` | 이전 데스크톱 앱의 React 화면입니다. 데스크톱 전용 기능은 반드시 `services/hostAdapter.ts`를 거칩니다. |
 | `backend/api/` | FastAPI 경로입니다. 학습, 데이터셋, 플로우, 검사, 작업 사건(`/api/job-events`), 팀 계정을 다룹니다. |
 | `backend/engine/` | 학습 엔진, 소유 작업자 프로세스, 작업 원장(`job_store.py`), 플로우 실행, 데이터셋 색인입니다. |
-| `backend/api/v2/` | 새 웹 화면의 프로젝트·사진·학습·판정 API입니다. |
+| `backend/api/v2/` | 팀 서버 웹 화면의 프로젝트·사진·학습·판정 API입니다. |
+| `web/` | 팀 서버의 브라우저 화면(React, TypeScript, Vite)입니다. 화면 문구는 `web/src/messages*.ts`에 모았습니다. |
+| `deploy/` | 팀 서버의 설치, 실행, 서비스 등록, 백업, 복구, 업그레이드 스크립트입니다. |
+| `integrations/` | 라인 연결: 카메라 수집기, PLC 게이트웨이, Python·.NET·C++ 클라이언트입니다. |
 | `backend/contracts/` | 인증, 프로젝트 문맥, 권한 규칙입니다. |
 | `backend/tests/`, `scripts/e2e/` | 백엔드 테스트, 그리고 실제 화면·Electron e2e 하네스입니다. |
 | `build/` | 패키징 설정과 CI 잠금 파일입니다. |
@@ -182,7 +187,9 @@ npm run test:renderer
 
 | 항목 | 지원 | 현재 근거 |
 | --- | --- | --- |
-| Windows 11 x64 | 주 대상 | 설치하지 않은 소스 트리의 CPU 검사가 GitHub Windows Server 2025 runner에서 실행됩니다. 실제 Windows 11 장비와 서명된 설치본은 대기 상태입니다. |
+| 팀 서버 | Linux x86_64 (Ubuntu 22.04에서 시험) | `deploy/install`이 Linux x86_64가 아니면 설치를 거절합니다. Windows와 macOS에는 서버 설치 경로가 없습니다. 실제 카메라·PLC 시운전은 하지 않았습니다([제품 상태](docs/STATUS.md)). |
+| 라인 PC (수집기·게이트웨이) | Linux x86_64 | Windows 라인 PC는 아직 지원하지 않습니다. |
+| Windows 11 x64 | 이전 데스크톱 앱의 소스 검사 | 설치하지 않은 소스 트리의 CPU 검사가 GitHub Windows Server 2025 runner에서 실행됩니다. 실제 Windows 11 장비와 서명된 설치본은 대기 상태입니다. |
 | macOS arm64 | 개발 환경 | 개발 중 로컬 실행. 공증된 배포본은 대기 상태입니다. |
 | Linux x64 | CI | Ubuntu runner에서 CPU 검사와 화면 e2e를 실행합니다. |
 | Python / Node.js / Electron | 3.13 / 24 / 44 | Python 의존성은 `build/ci/*.lock`, Electron과 화면 의존성은 `package-lock.json`으로 고정하고, Python과 Node.js 버전은 CI 워크플로가 정합니다. |

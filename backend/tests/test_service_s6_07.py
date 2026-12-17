@@ -106,12 +106,13 @@ def test_the_locked_install_commands_and_versions_are_the_ones_ci_runs():
             assert f"Python {versions['python-version']}" in guide and f"Node.js {versions['node-version']}" in guide, (workflow, job_name, versions)
             assert f"**Python**: {versions['python-version']}" in readme and f"**Node.js**: {versions['node-version']}" in readme, (workflow, job_name, versions)
     electron = json.loads(read('package.json'))['devDependencies']['electron'].split('.')[0]
-    assert f'/ {electron} |' in guide and f'Electron {electron}' in readme, electron
+    assert f'/ {electron} |' in guide, electron  # the README describes the team server, not the earlier Electron app
     for document in (guide, readme):
         assert 'npm ci' in document and not re.search(r'npm(?:\.cmd)? install', document), 'the lock file is installed as is'
         assert not re.search(r'(?m)^\s*pip install', document), 'pip runs through the chosen Python'
     assert '-m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock' in readme
-    assert f'badge/Electron-{electron}-' in readme and 'badge/Windows-11%20x64' in readme, 'badges state the pinned versions'
+    assert f"badge/Python-{versions['python-version']}-" in readme and f"badge/Node.js-{versions['node-version']}-" in readme, 'badges state the pinned versions'
+    assert 'badge/Electron' not in readme and 'badge/Windows' not in readme, 'the README no longer advertises the earlier desktop app'
 
 
 def test_the_guide_names_the_model_families_the_engine_has():
