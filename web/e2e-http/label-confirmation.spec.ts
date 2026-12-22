@@ -49,7 +49,13 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
         buffer: partImage(7000 + i, false),
       })),
     ]);
-    await api(base, { normalLabel: '정상' }, 'PATCH');
+    // 화면처럼 방금 읽은 설정의 판번호를 함께 보낸다.
+    const saved = await call(base, {
+      method: 'PATCH',
+      json: { normalLabel: '정상' },
+      headers: { 'If-Match': (await call(base)).headers.get('etag')! },
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     const model = await trainFast(id);
     const results = `${base}/models/${model}/results`;
     return { id, base, model, results, recorded: await api<ModelResultsResponse>(results) };

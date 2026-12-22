@@ -7,22 +7,39 @@ export const shot = async (page: Page, name: string) => {
   if (dir) await page.screenshot({ path: `${dir}/${name}.png` });
 };
 
-export async function send(page: Page, path: string, method = 'GET', body?: object) {
+export async function send(
+  page: Page,
+  path: string,
+  method = 'GET',
+  body?: object,
+  headers: Record<string, string> = {},
+) {
   return page.evaluate(
-    async ({ path, method, body }) => {
+    async ({ path, method, body, headers }) => {
       const csrf = document.cookie.split('; ').find((part) => part.startsWith('__Host-mv-csrf='));
       const response = await fetch(path.startsWith('/api/') ? path : '/api/v2' + path, {
         method,
         headers: {
           ...(csrf ? { 'X-CSRF-Token': csrf.split('=')[1]! } : {}),
           ...(body ? { 'Content-Type': 'application/json' } : {}),
+          ...headers,
         },
         body: body ? JSON.stringify(body) : undefined,
       });
-      return { status: response.status, value: await response.json().catch(() => null) };
+      return {
+        status: response.status,
+        value: await response.json().catch(() => null),
+        etag: response.headers.get('etag'),
+      };
     },
-    { path, method, body },
+    { path, method, body, headers },
   );
+}
+
+/** 양품 이름표를 정한다. 화면처럼 방금 읽은 설정의 판번호를 함께 보낸다. */
+export async function saveGoodLabel(page: Page, project: string, label: string) {
+  const { etag } = await send(page, project);
+  return send(page, project, 'PATCH', { normalLabel: label }, { 'If-Match': etag! });
 }
 
 export async function login(page: Page, username: string, password: string) {

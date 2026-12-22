@@ -23,7 +23,10 @@ test('다른 사람의 불합격을 되돌리기 전에 다른 의견으로 기�
   });
   await rejected.getByRole('button').first().click();
   await expect(review).toContainText('다른 사용자');
-  await expect(review.getByRole('button', { name: '확정 되돌리기' })).toBeEnabled();
-  test.fail(true, 'X11 다른 사람의 확정을 되돌릴 때의 안내가 없습니다.');
+  // X11: 단추와 안내가 되돌리기가 아니라 다른 의견의 기록이라고 누르기 전에 말한다.
+  await expect(review.getByRole('button', { name: '확정 되돌리기' })).toHaveCount(0);
+  await expect(
+    review.getByRole('button', { name: '다른 의견으로 기록', exact: true }),
+  ).toBeEnabled();
   await expect(review).toContainText(/다른 의견/);
 });

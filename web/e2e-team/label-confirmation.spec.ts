@@ -1,7 +1,15 @@
 import { expect, test } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { partImage } from '../e2e-http/images';
-import { importPhotos, login, secondPerson, send, shot, train } from './two-people';
+import {
+  importPhotos,
+  login,
+  saveGoodLabel,
+  secondPerson,
+  send,
+  shot,
+  train,
+} from './two-people';
 
 /**
  * 팀 서버에서 이름표 확인을 다른 사람에게 맡긴다: 담당자가 놓친 불량 두 장의 확인을 요청하고,
@@ -41,7 +49,7 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
       await importPhotos(page, id, images('good', 120, 5000, false), '정상');
       await importPhotos(page, id, images('bad', 60, 6000, true), '불량');
       await importPhotos(page, id, images('doubt', 40, 7000, false), '불량');
-      expect((await send(page, project, 'PATCH', { normalLabel: '정상' })).status).toBe(200);
+      expect((await saveGoodLabel(page, project, '정상')).status).toBe(200);
       expect(
         (
           await send(page, project + '/access/assignment', 'PUT', {

@@ -5,6 +5,7 @@ import logging
 import re
 import shutil
 import threading
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Request
@@ -16,6 +17,7 @@ from backend.engine.job_state import ACTIVE
 from backend.engine.job_store import UnknownJob, ledger
 from . import inspection, lifecycle, report_files, report_tables, routes, store
 from .errors import ApiV2Error, not_found
+from .operation_time import server_zone
 
 router = APIRouter(prefix="/projects/{project_id}")
 _pending = set()
@@ -29,6 +31,8 @@ class ReportStatus(BaseModel):
     kind: Literal["model","inspection"]
     targetId: str
     createdAt: str | None
+    # 보고서를 발행한 시각. 발행한 보고서는 그때의 기록이다: 뒤에 바뀐 판정으로 다시 쓰지 않는다.
+    issuedAt: str | None = None
     downloadUrls: dict[str,str] | None = None
     error: str | None = None
 
@@ -56,6 +60,10 @@ def record(project, jid):
     return row
 
 
+def issued(row):
+    return routes._iso(row["updated_ns"]) if row["state"] == "completed" else None
+
+
 def view(project, row):
     spec = json.loads(row["spec_json"])
     jid = row["id"]
@@ -67,7 +75,7 @@ def view(project, row):
         if spec["kind"] == "model" and (directory(project) / jid / "report.csv").is_file():
             downloads["csv"] = prefix + "/csv"
     return ReportStatus(id=jid,state=row["state"],kind=spec["kind"],targetId=spec["targetId"],
-                        createdAt=routes._iso(row["created_ns"]),
+                        createdAt=routes._iso(row["created_ns"]), issuedAt=issued(row),
                         downloadUrls=downloads,
                         error="보고서 생성이 중단되었습니다." if row["state"] == "interrupted" else
                               "보고서를 생성하지 못했습니다." if row["state"] == "failed" else None)
@@ -172,6 +180,9 @@ def download_report(project_id: str, job_id: str, format: Literal["html","xlsx",
     path = root / f"report.{format}"
     if root.is_symlink() or path.is_symlink() or not path.is_file():
         raise not_found("보고서 파일")
-    return FileResponse(path,filename=f"report-{job_id}.{format}",media_type="text/csv" if format == "csv" else "text/html" if format == "html"
+    # The file is served as it was issued, and says when: its verdicts are those of that moment.
+    stamp = datetime.fromtimestamp(job["updated_ns"] / 1e9, server_zone()).strftime("%Y%m%d-%H%M")
+    return FileResponse(path,filename=f"report-issued-{stamp}-{job_id}.{format}",media_type="text/csv" if format == "csv" else "text/html" if format == "html"
                         else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+                        headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff",
+                                 "X-Issued-At":issued(job)})

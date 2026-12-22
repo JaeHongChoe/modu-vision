@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import label_requests, model_manifests, routes, store, training_options
+from backend.api.v2 import approval_revision, label_requests, model_manifests, review_claims, routes, store, training_options
 from backend.assistant.photo_edits import class_change_preview
 from backend.assistant.write_preview import preview as write_preview
 from backend.tests.test_api_v2 import imported, move_photos, photos, png, server, wait  # noqa: F401
@@ -124,6 +124,25 @@ def test_only_a_claiming_colleague_edits_a_photo_under_confirmation(missed):
     as_user(client, "admin")
     blocked = client.patch(f"{base}/photos/{photo['id']}", json=dict(label=None, revision=photo["revision"]))
     assert blocked.status_code == 409 and blocked.json()["code"] == "claimed"
+
+
+@pytest.mark.parametrize("first,second", [("admin", "admin"), ("admin", " admin "), ("", "member"), ("  ", "member"),
+                                          (None, "member"), ("admin", ""), ("admin", None)])
+def test_only_two_different_named_people_make_a_confirmation(first, second):
+    """The settlement's reading of two people holds for a label request too."""
+    assert not review_claims.may_confirm(first, second)
+    assert review_claims.may_confirm("admin", "member")
+
+
+def test_a_renamed_label_is_named_as_a_label_when_an_approval_no_longer_fits(missed):
+    """A rename is also recorded in ``labelRenames``: the refusal names labels, not an unknown project setting."""
+    _, client, _, base, project, _ = missed
+    seen = approval_revision.revision(store.read_state(project))
+    client.patch(base + "/labels", params={"label": "NG"}, json={"name": "긁힘"}).raise_for_status()
+    state = store.read_state(project)
+    assert state["labelRenames"] == [["NG", "긁힘"]]
+    names = approval_revision.changed(seen, approval_revision.revision(state))
+    assert "이름표" in names and "그 밖의 프로젝트 설정" not in names
 
 
 def test_keeping_the_original_needs_a_note_and_changes_nothing(missed):
