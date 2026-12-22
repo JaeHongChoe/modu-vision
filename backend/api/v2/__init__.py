@@ -81,8 +81,9 @@ from backend.api.v2.smartlabel import router as smartlabel_router
 from backend.api.v2 import smartlabel_transfer
 router.include_router(smartlabel_router)
 
-from backend.api.v2.explanations import router as explanation_router
+from backend.api.v2.explanations import router as explanation_router, inspection_router as inspection_explanation_router
 router.include_router(explanation_router)
+router.include_router(inspection_explanation_router)
 
 from backend.api.v2.label_queue import router as label_queue_router
 router.include_router(label_queue_router)

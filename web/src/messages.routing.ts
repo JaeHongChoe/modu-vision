@@ -2,10 +2,23 @@
  * 첫날 판정 경로: 재검으로 보낸 사진마다의 이유와, 지금 설정이 사람에게 보내는 양(결과 확인·운영 모델 지정).
  * 용어는 messages.ts의 용어집을 따른다 (재검, 합격 후보, 놓친 불량, 운영 모델, 불량 부품).
  */
+import { thresholdPercent } from './domain/thresholdText';
 import { calibrationReasons, evaluationName } from './messages.calibration';
 
 const ko = (n: number) => Math.round(n).toLocaleString('ko-KR');
 const estimate = (n: number) => n.toLocaleString('ko-KR', { maximumFractionDigits: 1 });
+
+/** 모델의 최상위 이름표와 판정 기준의 합격 후보를 구분한다. 두 수는 같은 묶음에서 읽는다. */
+export const classReview = {
+  errors: '불량을 양품으로 오분류',
+  count: (n: number | null | undefined) =>
+    `불량을 양품으로 오분류 ${n == null ? '미측정' : `${ko(n)}장`}`,
+  criterion: '저장한 판정 기준에서 놓친 불량',
+  reviewed: '저장한 판정 기준에 따라 오분류한 불량을 모두 재검으로 보냅니다.',
+  inspect: '오분류한 불량 사진 보기',
+  unavailable: '오분류한 불량 사진을 이 결과에서 열 수 없습니다.',
+  validation: (n: number) => `검증 불량 ${ko(n)}장 중`,
+} as const;
 
 /** 재검 이유 code → 문장. messages.ts의 inspection.reasons가 이 값을 먼저 쓴다. */
 export const routingReasons: Record<string, string> = {
@@ -18,6 +31,15 @@ export const routingReasons: Record<string, string> = {
     '검사 중 판정 기준이나 자동 합격 목표가 바뀌었습니다. 사진을 확인하고 판정을 확정하십시오.',
   stored_evaluation_required:
     '저장 평가가 자동 합격 기준을 충족하지 않아 합격 후보도 사람이 확인합니다.',
+  drift_hold: '변화 감지로 자동 합격을 보류했습니다. 합격 후보는 사람이 확인합니다.',
+  drift_no_reference:
+    '운영 모델에 비교 기준이 없어 최근 사진이 달라졌는지 알 수 없습니다. 합격 후보는 사람이 확인합니다.',
+  drift_calculation_failed:
+    '변화 감지 계산에 실패했습니다. 다시 성공할 때까지 합격 후보는 사람이 확인합니다.',
+  drift_collecting:
+    '변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중입니다. 그때까지 합격 후보는 사람이 확인합니다.',
+  drift_recheck:
+    '변화 감지로 자동 합격을 보류하기 전에 자동으로 합격한 사진입니다. 변화가 시작된 뒤의 합격일 수 있어 사람이 다시 확인합니다.',
   pass_candidate_held:
     '모델은 합격으로 보았습니다. 자동 합격 근거가 갖추어질 때까지 합격 후보는 사람이 확정합니다.',
   inherited_review:
@@ -33,7 +55,7 @@ export const routingReasons: Record<string, string> = {
 export const routingErrors = {
   looser_than_training: (_server: string, details?: Record<string, unknown>) => {
     const t = details?.trainingThreshold;
-    return `학습 때 정한 합격 기준${typeof t === 'number' ? `(${t.toFixed(4)})` : ''}보다 합격이 쉬워지는 기준은 저장할 수 없습니다. 같거나 더 엄격한 기준만 저장합니다.`;
+    return `학습 때 정한 판정 기준${typeof t === 'number' ? `(${thresholdPercent(t)})` : ''}보다 합격이 쉬워지는 기준은 저장할 수 없습니다. 같거나 더 엄격한 기준만 저장합니다.`;
   },
 } as const;
 
@@ -45,7 +67,7 @@ export const routing = {
   volumeExample: '검사량 예시',
   volumeRecent: (days: number) => `최근 14일 중 운영 검사 ${ko(days)}일 평균`,
   deferred: '예측 보류',
-  normalChanged: '정상 이름표가 바뀌어 이전 평가로는 재검량을 예측할 수 없습니다.',
+  normalChanged: '양품 이름표가 바뀌어 이전 평가로는 재검량을 예측할 수 없습니다.',
   previousLabels: '학습 당시 이름표로는 현재 재검량을 예측할 수 없습니다.',
   regionMismatch: {
     held: '학습 때와 검사 영역이 다릅니다. 다시 평가하거나 학습할 때까지 자동 합격을 보류합니다.',
@@ -61,7 +83,7 @@ export const routing = {
       : `${evaluationName(split)} 양품 ${ko(good)}장 중 ${ko(rejected)}장이 불합격 후보입니다.`,
   workload: (photos: number, review: number, sample: number, split?: string | null) =>
     `${evaluationName(split)} ${ko(photos)}장 중 재검 ${ko(review)}장 + 표본 약 ${estimate(sample)}장`,
-  trial: '시험 검사에서는 현장 확인 표본을 뽑지 않습니다.',
+  trial: '운영 모델로 지정하지 않은 모델을 쓰는 비운영 검사에서는 현장 확인 표본을 뽑지 않습니다.',
   /** 첫 문장: 하루 기준 */
   daily: (toPerson: number, photos: number, afterDesignation = false) =>
     `${afterDesignation ? '운영 모델 지정 후' : '현재 기준에서'} 불량 비율이 평가 사진과 같으면 하루 ${ko(photos)}장 중 약 ${ko(toPerson)}장을 사람이 확인합니다.`,
@@ -99,6 +121,7 @@ export const routing = {
   nothingMissing: '자동 합격에 필요한 근거를 갖추었습니다.',
   storedUnmeasured: (minimum: number) =>
     `자동 합격 기준에 쓸 수 있는 저장 평가가 없습니다. 불량 사진 ${ko(minimum)}장 이상에서 놓친 불량이 없어야 합니다.`,
+  classBlocked: '재검으로 보낸 오분류도 저장 평가 기준을 충족하지 못합니다.',
   storedLocations: (n: number) => `위치를 찾지 못한 불량 사진 ${ko(n)}장`,
   storedLine: (defects: number, minimum: number, missed: number) =>
     `평가 근거: 비교한 불량 사진 ${ko(defects)}장 / 필요 ${ko(minimum)}장 · 놓친 불량 ${ko(missed)}장`,
@@ -122,11 +145,11 @@ export const routing = {
         ? `불량 사진 약 ${ko(photos)}장에 이름표를 붙여 추가하고 다시 학습하십시오. 현재 평가 비율로 추산한 양입니다. 다시 나눈 뒤 평가에 쓰는 불량 사진이 ${ko(minimum)}장 이상인지 확인하십시오.`
         : `불량 사진을 더 추가하고 다시 학습해 평가에 쓰는 불량 사진을 ${ko(minimum)}장 이상으로 만드십시오.`,
     retrain_without_misses:
-      '평가에서 놓친 불량과 같은 종류의 사진을 더 추가하고 다시 학습하십시오. 놓친 불량이 없는 모델이어야 합니다.',
+      '놓친 불량이나 오분류한 불량과 같은 종류의 사진을 더 추가하고 다시 학습하십시오. 놓친 불량과 불량을 양품으로 오분류한 사진이 없어야 합니다.',
     finish_pass_candidates:
       '먼저 앞선 합격 후보의 재검을 끝내십시오. 그 전에 확정한 불량은 근거로 세지 않습니다.',
     confirm_defects:
-      '운영 모델로 지정한 뒤 재검에서 불량으로 확정한 부품을 현장 근거로 셉니다. 시험 검사는 제외합니다. 같은 부품으로 보이는 사진은 부품 하나로 셉니다.',
+      '운영 모델로 지정한 뒤 재검에서 불량으로 확정한 부품을 현장 근거로 셉니다. 비운영 검사는 제외합니다. 같은 부품으로 보이는 사진은 부품 하나로 셉니다.',
   },
   retrainResets:
     '다시 학습하면 새 모델이 되어 현장 근거는 처음부터 다시 모읍니다. 평가 근거를 먼저 채우십시오.',

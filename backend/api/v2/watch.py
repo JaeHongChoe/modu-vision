@@ -1,5 +1,6 @@
 """Persistent directory scanner for live inspections on local disks and NAS mounts."""
 from fnmatch import fnmatchcase
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,54 @@ class Watch(BaseModel):
     expectedIntervalSeconds: int | None = Field(default=None, ge=1, le=86400)
 
 
+class DuplicateFrames(BaseModel):
+    skipped: int
+    consecutive: int
+    lastAlertAt: str | None
+    recentNames: list[str]
+
+
+def _ensure_frames(db):
+    """Keep the streak across restarts. Old watches have no recoverable skip history."""
+    if db.execute("select 1 from sqlite_master where name='watch_frames'").fetchone():
+        return
+    db.execute("begin immediate")
+    db.execute("""create table if not exists watch_frames(
+               id integer primary key check(id=1), digest text, consecutive integer, last_alert text)""")
+    db.execute("""create table if not exists watch_skips(
+               id integer primary key, name text not null, original_pid integer not null, at text not null)""")
+    db.execute("""insert or ignore into watch_frames select 1, digest, digest is not null, null
+                  from (select (select digest from snapshots order by pid desc limit 1) as digest)""")
+    db.commit()
+
+
+def duplicate_frames(db):
+    if not db.execute("select 1 from sqlite_master where name='watch_frames'").fetchone():
+        return None
+    length, alert = db.execute("select consecutive, last_alert from watch_frames").fetchone()
+    skipped = db.execute("select coalesce(max(id),0) from watch_skips").fetchone()[0]
+    recent = db.execute("select name from watch_skips order by id desc limit 5").fetchall()
+    return dict(skipped=skipped, consecutive=length, lastAlertAt=alert, recentNames=[row[0] for row in recent])
+
+
+def _frame(db, name, digest, now, record_skip):
+    """Admit unique bytes only. Journal the skip and alert in the same transaction as the receipt."""
+    original = digest and db.execute(
+        "select pid from snapshots where digest=? order by pid limit 1", (digest,)).fetchone()
+    previous, length = db.execute("select digest, consecutive from watch_frames").fetchone()
+    length = length + 1 if digest and previous == digest else int(bool(digest))
+    at = datetime.fromtimestamp(now, timezone.utc).isoformat()
+    db.execute("""update watch_frames set digest=?, consecutive=?, last_alert=coalesce(?, last_alert)""",
+               (digest, length, at if length == 3 else None))
+    if not original:
+        return False
+    number = db.execute("insert into watch_skips(name,original_pid,at) values(?,?,?)",
+                        (name, original[0], at)).lastrowid
+    if record_skip is not None:
+        record_skip(number, name, digest, at, length == 3)
+    return True
+
+
 def initialize(db):
     db.executescript("""
         CREATE TABLE watch_state(paused integer not null);
@@ -46,6 +95,20 @@ def ensure_activity(db):
         db.execute("insert into input_activity values(null,null)")
         db.execute("alter table snapshots add column receivedAt real")
     db.commit()
+
+
+def ensure_seen(db):
+    """What the drift holds were at the last complete look at the folder (``name`` ""), and for every file found and
+    not yet taken in, at the look before the one that found it."""
+    if "driftSeen" not in {column[1] for column in db.execute("pragma table_info(snapshots)")}:
+        db.execute("alter table snapshots add column driftSeen text")
+    db.execute("create table if not exists arrival_seen(name text primary key, body text)")
+    db.commit()
+
+
+def _seen(db, name):
+    row = db.execute("select body from arrival_seen where name=?", (name,)).fetchone()
+    return json.loads(row[0]) if row else None
 
 
 def marked(fd, name, info):
@@ -77,8 +140,16 @@ def _record_waiting(db, count):
     db.commit()
 
 
-def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_admit=None):
+def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_admit=None, record_skip=None,
+         arrival=None, first=None, taken_in_hold=None):
+    """``arrival``: what the drift holds are, read before this call (drift_watch.arrival). A file found now can have
+    come at any moment since the last complete look, so its own arrival is what that look read (``first``, the start
+    of the watch, before any look). ``taken_in_hold(modified)`` marks a photo of a hold delivered after it."""
     ensure_activity(db)
+    ensure_seen(db)
+    last = _seen(db, "")
+    before = last or first
+    _ensure_frames(db)
     now = time.time()
     missing = {r["name"] for r in db.execute("select name from arrivals where done=0")}
     uses_markers = options["publication"] == "marker"
@@ -113,6 +184,8 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
             if not row or row["signature"] != encoded:
                 db.execute("insert or replace into arrivals values(?,?,?,0,0,?)",
                            (relative, encoded, now + options["quietSeconds"], row["previous_digest"] if row else None))
+                if not row or row["done"]:  # a file still being written came when it was first found
+                    db.execute("insert or replace into arrival_seen values(?,?)", (relative, json.dumps(before)))
                 db.commit()
                 continue
             if row["done"] or now < row["due"]:
@@ -146,23 +219,30 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
                 if uses_markers:
                     _record_waiting(db, None)
                 return
-            duplicate = digest and db.execute(
-                "select 1 from snapshots where digest=?", (digest,)).fetchone()
-            if not duplicate or (row["previous_digest"] and row["previous_digest"] != digest):
+            if not _frame(db, relative, digest, now, record_skip):
                 pid = db.execute("insert into photos(name,result) values(?,?)",
                                  (relative, failure)).lastrowid
                 if data is not None:
                     (root / str(pid)).write_bytes(data)
                 # A retry replaces the due time. Unknown arrival falls back to the watch start.
                 received_at = row["due"] - options["quietSeconds"] if row["attempts"] == 0 else None
-                db.execute("insert into snapshots(pid,digest,receivedAt) values(?,?,?)", (pid, digest, received_at))
+                came = _seen(db, relative)
+                if taken_in_hold is not None and taken_in_hold(info.st_mtime):
+                    came = None
+                db.execute("insert into snapshots(pid,digest,receivedAt,driftSeen) values(?,?,?,?)",
+                           (pid, digest, received_at, json.dumps(came)))
             if data is not None:
                 db.execute("update input_activity set last_photo=?", (now,))
             db.execute("update arrivals set done=1,previous_digest=? where name=?", (digest,relative))
+            db.execute("delete from arrival_seen where name=?", (relative,))
             db.commit()
     if not incomplete and missing:
         db.executemany("update arrivals set done=1,signature='' where name=? and done=0",
                        ((name,) for name in missing))
+        db.executemany("delete from arrival_seen where name=?", ((name,) for name in missing))
+        db.commit()
+    if not incomplete and arrival and last != arrival:
+        db.execute("insert or replace into arrival_seen values('',?)", (json.dumps(arrival),))
         db.commit()
     if uses_markers:
         _record_waiting(db, None if incomplete else waiting)

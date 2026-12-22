@@ -30,7 +30,7 @@ it('앞선 검사에서 두 사람 확인이 남은 경우 첫 판정을 고치�
 });
 
 it('자동 합격 예외를 허용하지 않는 이유와 해결 경로를 설정에도 표시한다', () => {
-  expect(refusalReason('normal_label_changed')).toContain('정상 이름표를 확인');
+  expect(refusalReason('normal_label_changed')).toContain('양품 이름표를 확인');
   expect(refusalReason('no_training_pass_cutoff')).toContain('불량 사진을 더 넣고 다시 학습');
   expect(refusalReason('overdue_audit')).toContain('대기 중인 표본을 확인');
   expect(refusalReason('insufficient_localization')).toContain('이름표를 고치고 다시 학습');

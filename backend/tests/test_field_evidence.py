@@ -11,6 +11,17 @@ def config(model="m", n=12, **extra):
         missRateUpper95=None, threshold=.8, reason="miss_bound_exceeded", **extra), {"fieldAuditPercent":100})
 
 
+def opened(db, state=None, prefix="!", **facts):
+    """A configuration whose gate is open on field evidence, the only thing that opens one: enough confirmed catches
+    of defective parts, none missed. (A manager exception, a release and the starting mode open nothing, in any type.)"""
+    base = dict(independentDefects=12, independentMisses=0, missRateUpper95=None, threshold=.8,
+                reason="miss_bound_exceeded")
+    cfg = evidence.configuration("m", dict(base, **facts), dict(state or {}, fieldAuditPercent=100))
+    seed_catches(db, cfg, evidence.needed(0, 0, cfg["target"]), prefix)
+    assert not evidence.permission(cfg, evidence.read(db, cfg["key"]))["reviewAllNormal"]
+    return cfg
+
+
 def inspect(db, cfg, ident, *, group=None, digest=None, visual=None, excluded=False, passed=False, score=None):
     assignment = evidence.assign(db, cfg, digest or ident, group, "run", visual, excluded, passed, photo_score=score)
     item = dict(decisionId=ident, time=ident, modelId="m", reasons=[], photoHash=digest or ident,
@@ -25,12 +36,12 @@ def confirm(db, item, verdict):
     ledger.save(db, item)
 
 
-def seed_catches(db, cfg, count):
+def seed_catches(db, cfg, count, prefix="!"):
     for i in range(count):
-        confirm(db, inspect(db, cfg, f"!{i:03}", group=f"part-{i}", score=.9), "NG")
+        confirm(db, inspect(db, cfg, f"{prefix}{i:03}", group=("" if prefix == "!" else prefix) + f"part-{i}", score=.9), "NG")
 
 
-def test_spatial_exception_waives_only_the_saved_evaluation_minimum(tmp_path):
+def test_a_stored_exception_waives_nothing_not_even_the_saved_evaluation_minimum(tmp_path):
     from backend.api.v2 import designation
 
     release = dict(modelId="m", enabled=True, reason="저장 평가 확인", ruleRevision=0)
@@ -38,7 +49,8 @@ def test_spatial_exception_waives_only_the_saved_evaluation_minimum(tmp_path):
     stored = dict(defects=35, missed=0, missedLocations=0)
     facts = dict(threshold=.6, dense=True, reason="miss_bound_exceeded", missRateUpper95=None)
     cfg = evidence.configuration("m", facts, state)
-    assert designation.pass_criterion(state, "m", stored)["rule"] == "manager_exception"
+    assert designation.pass_criterion(state, "m", stored)["rule"] == "held"
+    assert designation.pass_criterion(state, "m", dict(stored, defects=40))["rule"] == "stored_evaluation"
     # Include the previously frozen layout too. Reopening a pending run must not
     # restore the authority the old recipe gave a stored-evaluation exception.
     legacy = dict(cfg, managerException=release, override=dict(release, reason="miss_bound_exceeded",
@@ -96,8 +108,8 @@ def test_deleted_audit_obeys_original_deadline_even_after_a_threshold_change(tmp
     monkeypatch.setattr(evidence, "excluded_inputs", lambda *_: (set(), set(), True))
     project = {"project_dir": str(tmp_path)}
     state = {"archivedInspections": {"run": {"deletedAt": "old"}}}
-    cfg = dict(config(), managerException={"enabled": True, "modelId": "m"})
     with ledger.connection(tmp_path) as db:
+        cfg = opened(db)
         active = inspect(db, cfg, "run-1", passed=True)
         assert active["fieldAssignment"]["stream"] == "audit"
         assert evidence.pending_run_review(db, "run", state)
@@ -316,13 +328,13 @@ def test_partial_copy_cannot_supply_an_independent_catch(tmp_path):
 
 
 def test_legacy_partial_copy_recount_keeps_an_automatic_pass_miss(tmp_path):
-    cfg = evidence.current_controls(config(onlyGoodCalibration=True),
-                                    {"goodOnlyStartingMode": "pass_while_unverified", "fieldAuditPercent": 100})
     with ledger.connection(tmp_path) as db:
+        cfg = opened(db, onlyGoodCalibration=True)
+        seeded = evidence.read(db, cfg["key"])["caught"]
         for key, passed in (("caught", False), ("miss", True)):
             confirm(db, inspect(db, cfg, key, passed=passed), "NG")
         before = evidence.read(db, cfg["key"])
-        assert before["caught"] == before["missed"] == 1 and before["observedPassMiss"]
+        assert before["caught"] == seeded + 1 and before["missed"] == 1 and before["observedPassMiss"]
         notices = db.execute("select body from mes.field_notices").fetchall()
         db.execute("""update mes.decisions set body=json_set(body,
             '$.carriedDecision',json_object('sourceRun','old','decision','NG'))""")
@@ -385,20 +397,24 @@ def test_audit_miss_notice_close_and_reopen(tmp_path):
 def test_good_only_modes_and_unsampled_miss(tmp_path):
     cfg = config(n=0, onlyGoodCalibration=True)
     assert evidence.permission(cfg, evidence.empty())["reviewAllNormal"]
+    # The starting mode does not open the gate either: only evidence does.
     cfg = evidence.current_controls(cfg, {"goodOnlyStartingMode": "pass_while_unverified"})
-    assert not evidence.permission(cfg, evidence.empty())["reviewAllNormal"]
+    assert evidence.permission(cfg, evidence.empty())["reviewAllNormal"]
     with ledger.connection(tmp_path) as db:
+        cfg = opened(db, onlyGoodCalibration=True)
         row = inspect(db, dict(cfg, percent=0), "001", passed=True)
+        assert row["fieldAssignment"]["automaticPass"]
         confirm(db, row, "NG")
         s = evidence.read(db, cfg["key"])
-        assert s["unsampledConfirmations"] == 1 and not s["missed"]
+        assert s["unsampledConfirmations"] == 1 and s["missed"] == 1
         assert evidence.permission(cfg,s)["reviewAllNormal"]
-        notice = json.loads(db.execute("select body from mes.field_notices").fetchone()[0])
-        assert notice["goodOnlyUnverified"] and notice["goodOnlyFirstMiss"]
+        notice = json.loads(db.execute("select body from mes.field_notices order by id desc limit 1").fetchone()[0])
+        # The "passing while unverified" start no longer exists, so the notice never claims it.
+        assert notice["type"] == "field_pass_miss" and not notice["goodOnlyUnverified"] and not notice["goodOnlyFirstMiss"]
         confirm(db, row, None)
         confirm(db, row, "NG")
         notices = [json.loads(row[0]) for row in db.execute("select body from mes.field_notices order by id")]
-        assert [n["type"] for n in notices] == ["field_pass_miss", "field_gate_opened", "field_pass_miss"]
+        assert [n["type"] for n in notices] == ["field_gate_opened", "field_pass_miss", "field_gate_opened", "field_pass_miss"]
         assert not notices[-1]["goodOnlyFirstMiss"]
 
 
@@ -659,13 +675,11 @@ def test_human_pass_after_automatic_reject_removes_caught_defect(tmp_path):
 
 
 def test_area_or_threshold_change_does_not_reset_stops(tmp_path, monkeypatch):
-    start = dict(config(), managerException=dict(enabled=True))
     state = dict(inspectionRegion=dict(include=[], outside="review", revision=2))
-    other = evidence.configuration("m", dict(threshold=.9, missRateUpper95=None),
-                                   state)
-    other["managerException"] = dict(enabled=True)
     unrelated = config("other")
     with ledger.connection(tmp_path) as db:
+        start = opened(db)
+        other = opened(db, state, prefix="~", threshold=.9)
         clock = [1_000_000.]
         monkeypatch.setattr(evidence.time, "time", lambda: clock[0])
 
@@ -697,14 +711,17 @@ def test_area_or_threshold_change_does_not_reset_stops(tmp_path, monkeypatch):
         assert evidence.stop_notice(db, "m", .05, "confirmed_pass_miss")["decisionId"] == row["decisionId"]
         assert gate(other)["reviewAllNormal"] and not gate(other)["autoOkOverride"]
         assert gate(unrelated)["reason"] != "confirmed_pass_miss"
-        assert gate(other)["independentMisses"] == gate(other)["independentDefects"] == 0
+        # The miss weighs on this rule's own bound too: it would have passed the photo as well.
+        assert (gate(other)["independentMisses"], gate(other)["independentDefects"]) == (1, 98)
         legacy = dict(other, managerException=None, override=dict(enabled=True, modelId="m",
             threshold=.9, reason="miss_bound_exceeded", independentDefects=0,
             independentMisses=0, missRateTarget=.05))
         assert gate(legacy)["reviewAllNormal"]
-        assert inspect(db, other, "2", passed=True)["fieldAssignment"]["suspended"]
+        # (Rows are ordered by their time, which these helpers set to the id: this one must sort after the catches.)
+        assert inspect(db, other, "~~2", passed=True)["fieldAssignment"]["suspended"]
         confirm(db, row, "OK")
         assert not gate(other)["reviewAllNormal"]
+        # An earlier release record neither opens nor closes anything: the gate is what its evidence says.
         assert not gate(legacy)["reviewAllNormal"]
         assert evidence.read(db, other["key"]) == evidence.summarize(evidence.assignments(db, other["key"]))
 
@@ -717,7 +734,7 @@ def test_unsampled_miss_stops_even_a_previously_verified_model(tmp_path):
         assert out["fieldAssignment"]["automaticPass"]
         confirm(db, out, "NG")
         data = evidence.read(db, cfg["key"])
-        assert data["observedPassMiss"] and not data["missed"]
+        assert data["observedPassMiss"] and data["missed"] == 1   # every miss is in the bound, sampled or not
         gate = evidence.permission(cfg, data)
         assert gate["reviewAllNormal"] and not gate["verified"]
         assert gate["reason"] == "unmeasured_pass_miss"
@@ -734,8 +751,8 @@ def test_reapproval_cannot_override_legacy_miss_or_overdue_sample(tmp_path, monk
 
     monkeypatch.setattr(store, "v2_dir", lambda project: tmp_path)
     project = {"project_dir": tmp_path}
-    cfg = dict(config(), managerException=dict(enabled=True))
     with ledger.connection(tmp_path) as db:
+        cfg = opened(db)
         item = inspect(db, cfg, "original", passed=True)
         confirm(db, item, "NG")
         # simulate an earlier release that did not persist a separate stop or send a notice
@@ -758,8 +775,8 @@ def test_reapproval_cannot_override_legacy_miss_or_overdue_sample(tmp_path, monk
 
 def test_redesignation_keeps_stop_visible_and_reviews_new_arrivals(tmp_path):
     # A new confirmation period must not hide the miss in the previous rule.
-    start = dict(config(), managerException=dict(enabled=True), percent=0)
     with ledger.connection(tmp_path) as db:
+        start = dict(opened(db), percent=0)
         previous = inspect(db, start, "previous", passed=True)
         assert previous["fieldAssignment"]["automaticPass"]
         confirm(db, previous, "NG")
@@ -781,7 +798,7 @@ def test_redesignation_keeps_stop_visible_and_reviews_new_arrivals(tmp_path):
 
 
 def test_redesignation_never_masks_a_stop_from_another_cutoff():
-    current = dict(config(), reentryAt=100, managerException=dict(enabled=True))
+    current = dict(config(), reentryAt=100)
     old = evidence.empty() | dict(observedPassMiss=True, missed=1, auditMissed=1)
     field = evidence.empty() | dict(_otherStops=[old])
     gate = evidence.permission(current, field, at=101)
@@ -819,7 +836,8 @@ def test_repeated_pending_photos_do_not_recount_the_whole_inspection(tmp_path, m
         first = add(0, "0000")
         other = add(1, "00ff")
         assert other["fieldAssignment"]["newBundle"]
-        for i in range(2, 26):
+        # A group takes at most BUNDLE_PHOTO_CAP photos (the real cap is on): these views fill the first one.
+        for i in range(2, evidence.BUNDLE_PHOTO_CAP + 1):
             view = add(i, "000f", rejected=i % 2 == 0)
             a = view["fieldAssignment"]
             assert a["bundle"] == first["fieldAssignment"]["bundle"]

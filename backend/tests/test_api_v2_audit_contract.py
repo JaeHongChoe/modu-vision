@@ -212,7 +212,8 @@ def test_training_preview_and_estimate_never_submit(server, monkeypatch):
     monkeypatch.setattr(training_options, "memory_estimate", lambda *a: memory)
     payload = {"advanced": {"batchSize": 4, "inputSize": 128}}
     assert api.post(base + "/training/preflight", json=payload).json() == {
-        "device": "cuda:0", "status": "insufficient", "memory": memory
+        "device": "cuda:0", "status": "insufficient", "memory": memory,
+        "designationBlocker": None, "largePhotos": None,
     }
     for path in ("/training/preflight", "/training/estimate"):
         assert api.post(base + path, json={"advanced": {"inputSize": 0}}).json()["code"] == "invalid_training_option"

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { AllowedFolderInUse } from '../types';
 import { Http } from './client';
 import { createHttpSite } from './siteHttp';
 
@@ -45,6 +46,60 @@ describe('관리 · 서버 폴더와 첫 화면 요약', () => {
         ),
     );
     await expect(site.removeServerFolder('f1')).rejects.toMatchObject({ code: 'folder_in_use' });
+  });
+
+  it('등록할 수 있는 경로의 추가는 다시 입력한 비밀번호를 함께 보내고, 해제는 빈 204를 받는다', async () => {
+    const row = { id: 'r 1', path: '/srv/line', fixed: false, writable: true };
+    const { site, calls } = setup((key) =>
+      key.startsWith('DELETE') ? new Response(null, { status: 204 }) : row,
+    );
+    await expect(
+      site.addAllowedFolder({ path: '/srv/line', password: '비밀번호', orderRevision: 'one' }),
+    ).resolves.toEqual(row);
+    await site.addAllowedFolder({
+      path: '/srv/line',
+      password: '비밀번호',
+      orderRevision: 'two',
+      pendingId: 'old',
+    });
+    await expect(site.removeAllowedFolder('r 1')).resolves.toBeUndefined();
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      'POST /server/inspection-folders/roots',
+      'POST /server/inspection-folders/roots',
+      'DELETE /server/inspection-folders/roots/r%201',
+    ]);
+    expect(calls[0]?.body).toEqual({
+      path: '/srv/line',
+      password: '비밀번호',
+      orderRevision: 'one',
+    });
+    expect(calls[1]?.body).toEqual({
+      path: '/srv/line',
+      password: '비밀번호',
+      orderRevision: 'two',
+      pendingId: 'old',
+    });
+  });
+
+  it('쓰는 곳이 있어 해제를 거절하면 등록 폴더와 실행 중인 검사를 목록으로 돌려준다', async () => {
+    const details = {
+      folders: ['2라인 입고'],
+      inspections: [{ project: '외관 검사', watch: true, folders: ['2라인 입고'] }],
+    };
+    const { site } = setup(
+      () =>
+        new Response(
+          JSON.stringify({
+            code: 'allowed_folder_in_use',
+            message: '쓰는 곳이 있습니다.',
+            details,
+          }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } },
+        ),
+    );
+    const error = await site.removeAllowedFolder('r1').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AllowedFolderInUse);
+    expect(error).toMatchObject({ code: 'allowed_folder_in_use', ...details });
   });
 
   it('첫 쪽을 읽고 등록이 해제되면 빈 마지막 쪽도 대조하고 첫 쪽을 다시 읽는다', async () => {
