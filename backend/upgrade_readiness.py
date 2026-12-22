@@ -14,6 +14,7 @@ import threading
 import time
 
 from backend import backup_schedule, team_restore
+from backend.engine.process_isolation import session_isolation
 
 REPOSITORY = Path(__file__).resolve().parent.parent
 RECORD = "last-upgrade-check.json"
@@ -86,7 +87,7 @@ def upgrade_backups(root):
 def installed_options():
     """The choices of the installation, as deploy/install recorded them. An upgrade has to repeat them."""
     try:
-        device, *flags = (REPOSITORY / ".team-backend" / ".installed-options").read_text().strip().split(":")
+        device, *flags = (REPOSITORY / ".team-backend" / ".installed-options").read_text(encoding="utf-8").strip().split(":")
     except (OSError, ValueError):
         return [f"MV_DEVICE={shlex.quote(os.environ.get('MV_DEVICE') or 'cpu')}"], False
     return ([f"MV_DEVICE={shlex.quote(device)}"]
@@ -206,7 +207,7 @@ def run_check(root, stop, timeout=1800):
     environment = {name: os.environ[name] for name in ("PATH", "HOME", "PRETRAINED_WEIGHTS_CACHE_DIR") if name in os.environ}
     child = subprocess.Popen([sys.executable, str(script), str(root)], stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
-                             env={**environment, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"})
+                             env={**environment, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}, **session_isolation())
     lines, reader = [], None
 
     def read():

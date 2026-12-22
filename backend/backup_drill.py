@@ -25,6 +25,7 @@ import time
 import uuid
 
 from backend import team_restore
+from backend.engine.process_isolation import session_isolation
 
 RECORD = "last-drill.json"
 FOLDER = "backup-drill"
@@ -209,7 +210,7 @@ class Drill:
                 command = [found, *options, *command]
         with (scratch / "output.log").open("wb") as log:
             child = subprocess.Popen(command, cwd=REPOSITORY, env=environment(scratch), stdin=subprocess.DEVNULL,
-                                     stdout=log, stderr=log)
+                                     stdout=log, stderr=log, **session_isolation())
             ended = None
             while child.poll() is None:
                 if self.stop.wait(0.1):

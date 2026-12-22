@@ -862,8 +862,10 @@ def _is_store(relative):
 
 def _altered_store(root, manifest):
     """The first store that is missing, changed or added since the backup, compared before anything opens one.
-    None: the backup lists no stores. Empty: all of them are the archived ones."""
+    None: the backup is from before backups listed their stores. Empty: all of them are the archived ones."""
     if "stores" not in manifest:
+        if manifest["version"] >= 2:
+            raise ValueError("재확인 필요 · 백업에 있어야 할 기록 저장소 목록이 없습니다. 손상되었거나 바뀐 백업입니다.")
         return None
     actual = {}
     for directory, _, files in os.walk(root, onerror=_scan_error):

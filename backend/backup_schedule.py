@@ -259,7 +259,7 @@ def lock_held(path):
     try:
         wanted = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}"
         return any(len(row) > 5 and row[1] == "FLOCK" and row[5] == wanted
-                   for row in map(str.split, Path("/proc/locks").read_text().splitlines()))
+                   for row in map(str.split, Path("/proc/locks").read_text(encoding="utf-8").splitlines()))
     except OSError:
         return True
 
