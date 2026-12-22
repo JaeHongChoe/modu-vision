@@ -47,7 +47,7 @@ EXCLUSIONS.update(
 LABEL = "모델이 참고한 위치 · 판정 참고용"
 Content = Annotated[str | None, Query(pattern="^[0-9a-f]{64}$")]
 PNG = {200: {"content": {"image/png": {}}}}
-VERSION = "v4"
+VERSION = "v5"
 REASONS = {  # the same sentences as the screen (web/src/messages.explanation.ts)
     "unsupported_model": "이 모델은 모델이 본 곳을 표시하지 않습니다.",
     "model_missing": "검사에 쓴 모델을 찾을 수 없어 표시할 수 없습니다.",

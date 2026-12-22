@@ -855,7 +855,8 @@ def test_frozen_evaluation_across_model_views(server, monkeypatch, kind, cohort)
         names = ["OK", "NG"] if kind == "binary" else ["OK", "scratch", "crack"]
         cells = [[0 for _ in names] for _ in names]
         cells[0][0], cells[1][0], cells[1][1] = 2 - defects, misses, defects - misses
-        result["confusion"] = dict(labels=names, cells=cells)
+        # A real evaluation records that it read every photo upright.
+        result.update(confusion=dict(labels=names, cells=cells), readUpright=True)
     elif task == "detection":
         result.update(totalPhotos=2, defectivePhotos=defects, photosWithMatchedDefect=defects-misses)
     else:
@@ -1473,7 +1474,7 @@ def test_search_validation_miss_needs_reason_even_with_clean_test_result(server,
     project = _project(app, pid)
     model = "job_candidate"
     stand_in_weights(project, model)
-    result = dict(modelId=model, task="classification", split="test", total=4,
+    result = dict(modelId=model, task="classification", split="test", total=4, readUpright=True,
                   confusion=dict(labels=["OK", "NG"], cells=[[2, 0], [0, 2]]))
     with store.transaction(project) as state:
         store.set_normal_label(state, "OK")

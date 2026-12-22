@@ -5,12 +5,13 @@ import json
 from types import SimpleNamespace
 import zipfile
 
+import numpy as np
 from PIL import Image
 import pytest
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import explanation_access, image_cache, label_export, store
-from backend.engine import model_files
+from backend.engine import class_activation, model_files
 from backend.tests.test_api_v2 import create, png, server, wait  # noqa: F401
 from backend.tests.test_crosscheck_explain_2026_12_20 import JOB, PID, inspected, saved_result
 
@@ -66,6 +67,38 @@ def test_only_a_complete_evaluation_with_the_same_answer_opens_an_unrecorded_one
     assert (after["available"], after["reasonCode"]) == (reason is None, reason)
 
 
+# ---------------------------------------------------------------- the surface stays as it is
+
+def contrast(a, b):
+    def light(pixel):
+        parts = [v / 255 for v in pixel[:3]]
+        parts = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in parts]
+        return .2126 * parts[0] + .7152 * parts[1] + .0722 * parts[2]
+    high, low = sorted((light(a), light(b)), reverse=True)
+    return (high + .05) / (low + .05)
+
+
+@pytest.mark.parametrize("grid", ["whole photo", "one corner"])
+def test_a_map_never_lowers_the_contrast_of_a_scratch(grid):
+    """The screen walk measured 5.0:1 without the map and 2.1:1 under the earlier fill."""
+    surface, scratch, size = (150, 150, 150), (52, 52, 52), (512, 384)
+    values = np.full((8, 8), 255, np.uint8)
+    if grid == "one corner":
+        values[:, 4:], values[4:] = 0, 0
+    photo = Image.new("RGB", size, surface)
+    photo.paste(scratch, (60, 60, 160, 64))
+    plain = contrast(photo.getpixel((20, 100)), photo.getpixel((100, 62)))
+    assert 4.5 < plain < 5.5
+    with Image.open(io.BytesIO(class_activation.overlay(values, size))) as layer:
+        drawn = np.asarray(layer)[..., 3] > 0
+        seen = Image.alpha_composite(photo.convert("RGBA"), layer.convert("RGBA"))
+    assert drawn.any() and drawn.mean() < .04, drawn.mean()
+    assert contrast(seen.getpixel((20, 100)), seen.getpixel((100, 62))) == plain
+    assert not np.any(np.asarray(seen)[..., :3][~drawn] != np.asarray(photo)[~drawn])
+    preview = class_activation.tint(photo, values)
+    assert contrast(preview.getpixel((20, 100)), preview.getpixel((100, 62))) == plain
+
+
 # ---------------------------------------------------------------- notes and the records of management
 
 def test_notes_have_a_limit_of_their_own_and_one_line_for_one_photo(monkeypatch):
@@ -97,6 +130,7 @@ def test_an_export_that_names_the_originals_leaves_out_turned_photos_and_says_so
     api = server[1]
     project = create(api, "내보내기 " + format, "detection")
     root = f"/api/v2/projects/{project}"
+    api.post(root + "/labels", json={"name": "흠집"}).raise_for_status()
     job = api.post(root + "/imports", data={"relativePaths": ["plain.png", "turned.jpg"]},
                    files=[("files", ("plain.png", png(), "image/png")), ("files", ("turned.jpg", turned_photo(), "image/jpeg"))])
     job.raise_for_status()

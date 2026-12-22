@@ -557,13 +557,13 @@ function WrongList({
   const flat = groups.flatMap((g) => g.items);
   const [zoom, setZoom] = useState<number | null>(null);
   const [shown, setShown] = useState(WRONG_PAGE);
-  // 모델이 본 곳: 목록에서는 꺼 두고, 크게 보기에서는 불량으로 답한 사진만 켜 둔다. 판정·점수·순서와 무관하다.
-  const startsOn = (w: WrongPhoto) =>
+  // 모델이 본 곳: 목록에서도 크게 보기에서도 꺼 두고 사람이 켤 때만 보인다. 판정·점수·순서와 무관하다.
+  const keepsMap = (w: WrongPhoto) =>
     mapStartsOn(w.ai.label, [normalLabel], sorting, w.answeredGood);
   const [listMaps, setListMaps] = useState(false);
-  const [opacity, setOpacity] = useState(60);
+  const [opacity, setOpacity] = useState(100);
   const zoomed = zoom !== null ? flat[zoom] : undefined;
-  const [zoomMap, setZoomMap] = useMapSwitch(zoomed?.id, zoomed !== undefined && startsOn(zoomed));
+  const [zoomMap, setZoomMap] = useMapSwitch(zoomed?.id, zoomed !== undefined && keepsMap(zoomed));
   const explained = useExplanationAvailable(flat.find((w) => w.explanationUrl)?.explanationUrl);
   const map = useExplanation(zoomed?.explanationUrl, zoomMap && zoomed !== undefined);
   const mapUrl = zoomMap && map.data?.available ? (map.data.mapUrl ?? null) : null;
@@ -630,7 +630,7 @@ function WrongList({
                 <WrongCard
                   key={w.id}
                   w={w}
-                  showMap={listMaps && startsOn(w)}
+                  showMap={listMaps && keepsMap(w)}
                   index={i}
                   normalLabel={normalLabel}
                   busy={busy}

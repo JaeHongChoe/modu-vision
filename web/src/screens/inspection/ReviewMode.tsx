@@ -390,22 +390,32 @@ export function ReviewMode({
         ? previousDecisionLine(row, 'row', sorting)
         : null;
   const showOverlay = overlay && !blind && !independent;
-  // 모델이 본 곳 (분류): 불량으로 답한 사진은 처음에 켜 두고, 양품으로 답한 사진은 그 사진에서 켤 때만 보인다.
+  // 모델이 본 곳 (분류): 사진은 있는 그대로 열리고 사람이 켤 때만 보인다. 양품으로 답한 사진은 그 한 장에서만 켜진다.
   // 사진 준비·확정과 따로 겹치는 표시일 뿐이다.
   const [mapOn, setMapOn] = useMapSwitch(
     row?.id,
     mapStartsOn(row?.prediction, [row?.appliedNormalLabel, lastNormal], sorting),
   );
-  const [mapOpacity, setMapOpacity] = useState(60);
+  const [mapOpacity, setMapOpacity] = useState(100);
   const mapShown = !check && !blind && !independent && Boolean(row?.explanationUrl);
   // 확정이나 되돌리기로 판정 상태가 바뀌면 받아 둔 지도를 쓰지 않고 볼 수 있는지 다시 묻는다.
   const map = useExplanation(row?.explanationUrl, mapShown && mapOn, row?.decisionRevision);
   // 지도는 그 지도를 만든 사진 위에만 겹친다. 화면의 사진 주소는 파일의 식별값을 담아 다른 파일을 받지 않는다.
-  const otherPhoto = Boolean(
-    map.data?.available && map.data.photoContent && map.data.photoContent !== view?.photoContent,
-  );
+  const mapContent = map.data?.available ? map.data.photoContent : null;
+  const otherPhoto = Boolean(view !== undefined && mapContent && mapContent !== view?.photoContent);
   const mapUrl =
-    mapShown && mapOn && map.data?.available && !otherPhoto ? (map.data.mapUrl ?? null) : null;
+    mapShown && mapOn && map.data?.available && view !== undefined && !otherPhoto
+      ? (map.data.mapUrl ?? null)
+      : null;
+  // 받아 둔 사진 정보가 오래되었을 수 있다. 지도를 만든 파일마다 한 번만 다시 묻는다.
+  const askedAgain = useRef('');
+  const { refetch: readViewAgain } = photoView;
+  useEffect(() => {
+    const pair = `${row?.id}/${mapContent}`;
+    if (!otherPhoto || askedAgain.current === pair) return;
+    askedAgain.current = pair;
+    void readViewAgain();
+  }, [otherPhoto, row?.id, mapContent, readViewAgain]);
   const imageSrc =
     !row || (view === undefined && tiled)
       ? ''

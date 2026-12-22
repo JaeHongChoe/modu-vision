@@ -151,7 +151,7 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
     await page.getByRole('button', { name: `${m.name} 크게 보기` }).click();
     const dialog = page.getByRole('dialog');
     const zoomToggle = dialog.getByRole('checkbox', { name: '모델이 본 곳 표시' });
-    await expect(zoomToggle).toBeChecked({ checked: !good });
+    await expect(zoomToggle).not.toBeChecked();
     await expect(dialog.getByText(NOTE)).toBeVisible();
     await zoomToggle.check();
     if ((await mapOrReason(dialog, dialog.locator('.heat-overlay[alt="모델이 본 곳"]'))) === 'map')
@@ -188,9 +188,9 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
   await expect(heading).toContainText('No.');
   const shownAt = await heading.innerText();
   const toggle = review.getByRole('checkbox', { name: '모델이 본 곳 표시' });
-  // 양품으로 답한 사진이면 꺼진 채 열린다. 켜서 이어 본다.
-  const row = photos.items.find((r) => shownAt.includes(`No. ${r.id}`))!;
-  await expect(toggle).toBeChecked({ checked: row.prediction !== '양품' });
+  // 어느 답이든 사진을 있는 그대로 연다. 켜서 이어 본다.
+  await expect(toggle).not.toBeChecked();
+  await expect(review.locator('.explanation-layer')).toHaveCount(0);
   await toggle.check();
   await expect(review.getByText(NOTE)).toBeVisible();
   const layer = review.locator('.review-image img.explanation-layer');

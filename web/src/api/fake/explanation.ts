@@ -10,7 +10,7 @@ function seedOf(key: string): number {
   return h;
 }
 
-/** 사진 비율에 맞춰 늘어나는 투명 그림: 한 곳을 진하게, 그 둘레를 옅게 칠한다 (서버의 투명 PNG처럼). */
+/** 사진 비율에 맞춰 늘어나는 투명 그림: 본 곳의 윤곽선만 그린다 (서버의 투명 PNG처럼 안쪽을 칠하지 않는다). */
 export function fakeExplanation(url: string): Explanation {
   const [, target = '', key = ''] = url.split(':');
   if (key.endsWith('-nomap')) return { available: false, mapUrl: null, reasonCode: 'no_evidence' };
@@ -19,9 +19,7 @@ export function fakeExplanation(url: string): Explanation {
   const cy = 20 + ((seed >>> 8) % 60);
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="none">` +
-    `<defs><radialGradient id="g"><stop offset="0" stop-color="#ff3c0c" stop-opacity=".85"/>` +
-    `<stop offset="1" stop-color="#ff3c0c" stop-opacity="0"/></radialGradient></defs>` +
-    `<ellipse cx="${cx}" cy="${cy}" rx="18" ry="18" fill="url(#g)"/></svg>`;
+    `<ellipse cx="${cx}" cy="${cy}" rx="18" ry="18" fill="none" stroke="#ff3c0c"/></svg>`;
   return {
     available: true,
     mapUrl: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,

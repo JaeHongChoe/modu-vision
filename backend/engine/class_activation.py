@@ -22,7 +22,7 @@ import threading
 import time
 
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageOps
 
 COLOUR = (255, 60, 12)
 # One map at a time per server process: a hard memory bound under concurrent requests.
@@ -215,13 +215,27 @@ def _explain(model, source, target):
         return Outcome(None, name, "failed")
 
 
+def outline(grid, size):
+    """The border, inside the area, of where the evidence reaches half of its peak.
+
+    Nothing else is drawn: a colour over the area would hide a faint defect from the person who decides. An area that
+    fills the photo gets a frame along its edge."""
+    strength = np.asarray(Image.fromarray(np.asarray(grid, dtype=np.uint8)).resize(size, Image.Resampling.BILINEAR))
+    if not strength.any():
+        return Image.new("L", size, 0)
+    line = max(2, round(max(size) / 200))
+    area = np.pad(strength >= strength.max() / 2, line)
+    inner = np.asarray(Image.fromarray(area.astype(np.uint8) * 255).filter(ImageFilter.MinFilter(2 * line + 1))) > 0
+    border = (area & ~inner)[line:-line, line:-line]
+    return Image.fromarray(border.astype(np.uint8) * 255)
+
+
 def overlay(grid, size, long_side=512):
-    """A transparent PNG the size of the photo's aspect: the stronger the evidence, the more opaque the colour."""
+    """A transparent PNG of the photo's aspect with the outline of where the model looked."""
     width, height = size
     scale = long_side / max(width, height, 1)
     shape = (max(1, round(width * scale)), max(1, round(height * scale)))
-    alpha = Image.fromarray(np.asarray(grid, dtype=np.uint8)).resize(shape, Image.Resampling.BILINEAR)
-    alpha = alpha.point(lambda value: round(value * 0.85))
+    alpha = outline(grid, shape)
     layer = Image.new("RGBA", shape, (*COLOUR, 0))
     layer.putalpha(alpha)
     stream = io.BytesIO()
@@ -230,7 +244,5 @@ def overlay(grid, size, long_side=512):
 
 
 def tint(image, grid):
-    opacity = Image.fromarray(np.asarray(grid, dtype=np.uint8)).resize(
-        image.size, Image.Resampling.BILINEAR
-    ).point(lambda value: round(value * 0.65))
-    return Image.composite(Image.new("RGB", image.size, COLOUR), image, opacity)
+    """The photo with the same outline drawn on it."""
+    return Image.composite(Image.new("RGB", image.size, COLOUR), image, outline(grid, image.size))

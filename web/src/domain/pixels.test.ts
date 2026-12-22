@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BLOCK,
   blockOf,
@@ -73,6 +73,24 @@ describe('값 읽는 방법 고르기', () => {
     expect(c?.key).toBe('/api/v2/projects/p1/inspections/j9/photos/12/pixels');
     const d = pixelsFor('/api/v2/projects/p1/inspections/j9/photos/12/image?overlay=true', null);
     expect(d?.key).toBe(c?.key);
+  });
+
+  it('화면에 보인 사진 파일을 가리키는 주소면 그 파일의 블록만 읽는다', async () => {
+    const photo = '/api/v2/projects/p1/inspections/j9/photos/12';
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      asked.push(url);
+      return new Response(null, { status: 409 });
+    });
+    try {
+      const old = pixelsFor(`${photo}/view/base.jpg?content=${'a'.repeat(64)}`, null)!;
+      const now = pixelsFor(`${photo}/view/base.jpg?content=${'b'.repeat(64)}`, null)!;
+      expect(old.key).not.toBe(now.key);
+      await expect(loadBlock(old, 0, 1)).rejects.toThrow();
+      expect(asked).toEqual([`${photo}/pixels/0/1.png?content=${'a'.repeat(64)}`]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('서버 주소가 아닌 그림은 원본 크기일 때만 그림에서 읽는다 (줄인 그림의 값을 원본 값으로 보이지 않는다)', () => {

@@ -187,16 +187,17 @@ export function useExplanation(
 }
 
 /**
- * 지도를 켰는지. 처음부터 켜 두는 사진(불량이라는 답)에서 고른 상태는 그런 사진끼리 이어지고,
- * 꺼 두는 사진(양품이라는 답)은 켠 사진 한 장에서만 켜진다. 다른 사진으로 넘어가면 다시 꺼진 상태다.
+ * 지도를 켰는지. 사진은 늘 있는 그대로 열린다: 옅은 불량이 표시에 가려지면 안 된다.
+ * 불량이라는 답의 사진에서 사람이 켜면 이 화면을 여는 동안 그런 사진끼리 이어지고, 저장하지 않는다.
+ * 양품이라는 답의 사진은 켠 사진 한 장에서만 켜진다. 다른 사진으로 넘어가면 다시 꺼진 상태다.
  */
-export function useMapSwitch(photo: string | number | null | undefined, startsOn: boolean) {
-  const [kept, setKept] = useState(true);
+export function useMapSwitch(photo: string | number | null | undefined, keepsChoice: boolean) {
+  const [kept, setKept] = useState(false);
   const [opened, setOpened] = useState<string | number | null>(null);
   if (opened !== null && opened !== photo) setOpened(null);
-  const on = startsOn ? kept : photo != null && opened === photo;
+  const on = keepsChoice ? kept : photo != null && opened === photo;
   const change = (next: boolean) =>
-    startsOn ? setKept(next) : setOpened(next && photo != null ? photo : null);
+    keepsChoice ? setKept(next) : setOpened(next && photo != null ? photo : null);
   return [on, change] as const;
 }
 
