@@ -1,6 +1,6 @@
 /**
  * 현장에서 배운 것 · 변화 감지 화면의 문구. 어조와 용어는 messages.ts 머리의 용어집을 따른다.
- * 날짜는 domain/drift.ts의 dayLabel로 이 컴퓨터 시간대의 월·일로 쓴다. 시간대 이름은 쓰지 않는다.
+ * 날짜는 설치 서버의 시간대를 따른다.
  */
 import type { Metric, MetricState } from './domain/drift';
 import { operation } from './messages.operation';
@@ -29,8 +29,8 @@ export const drift = {
 
   volume: {
     title: '검사량과 현재 판정',
-    start: (stamp: string) =>
-      `이 컴퓨터 시각 ${stamp}부터 24시간씩 집계합니다. 마지막 날은 현재까지입니다.`,
+    start: (day: string, zone: string) =>
+      `서버 시간대 ${zone} · ${day}부터 매일 0시 기준으로 집계합니다. 마지막 날은 현재까지입니다.`,
     total: (count: number) => `${n(count)}장 검사`,
     perDay: (avg: number) => {
       if (avg > 0 && avg < 0.1) return '하루 평균 0.1장 미만';
@@ -57,7 +57,7 @@ export const drift = {
       return `${n(count)}장 · ${text}`;
     },
   },
-  verdict: { pass: '합격', review: '재검 대기', fail: '불합격', category: '종류 분류 완료' },
+  verdict: { pass: '합격', review: '확인 대기', fail: '불합격', category: '종류 분류 완료' },
 
   table: {
     caption: '허용 범위와 비교',
@@ -199,7 +199,7 @@ export const field = {
     title: '이름표 후보로 보낸 사진',
     trial: operation.trial.tag,
     trialScope: (count: number) =>
-      `시험 검사 후보 ${n(count)}장 · 현장 후보와 재학습 권장 기준에서 제외했습니다.`,
+      `비운영 검사 후보 ${n(count)}장 · 현장 후보와 재학습 권장 기준에서 제외했습니다.`,
     trialConfirmed: '이름표를 확인한 시험 사진',
     originUnknown: '검사 출처 확인 불가',
     unverified: (count: number) =>
@@ -247,7 +247,7 @@ export const field = {
     choice: (verdict: string, trial: boolean, number: string, name: string) =>
       `${trial ? operation.trial.tag + ' · ' : ''}${verdict} · ${number} · ${name}`,
     selection: (run: string, photo: string) => `검사 번호 ${run} · No. ${photo}`,
-    trialHold: '시험 검사에서 고른 사진이 있습니다. 현장 판정이나 출하 근거로 사용하지 마십시오.',
+    trialHold: '비운영 검사에서 고른 사진이 있습니다. 현장 판정이나 출하 근거로 사용하지 마십시오.',
     sorting: '종류만 분류한 사진은 합격·불합격 비교에 쓸 수 없습니다.',
     first: '처음 목록',
     more: '다음 목록',

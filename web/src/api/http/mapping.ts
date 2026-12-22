@@ -2,11 +2,19 @@
  * 서버(/api/v2) 값 → 화면 계약(types.ts) 값. 순수 함수만 둔다 (시험 대상).
  * 서버에 없는 사실은 만들지 않는다: 문장은 서버가 준 숫자와 이름으로만 짓는다.
  */
-import type { CorrectionTarget } from '../generated';
+import type { CorrectionTarget, ValidationFacts } from '../generated';
 import { result, server as M } from '../../messages';
 import { trainingState as S } from '../../messages.trainingState';
 import { passEvidenceFromOperating, passEvidenceFromPolicy } from '../passEvidence';
 import { confidencePercent } from '../../domain/num';
+import { roundFraction } from '../../domain/progress';
+import {
+  accuracyText,
+  FEW_PHOTOS,
+  outcomeHeadline,
+  outcomeOf,
+  resultMetrics,
+} from '../../domain/resultOutcome';
 import { modelInputBlocked, setupTask } from '../../domain/tasks';
 import { UNLABELED } from '../../domain/dataset';
 import type {
@@ -142,7 +150,8 @@ export function summaryFromServer(
   cover: Photo | null,
 ): ProjectSummary {
   const p = withoutRestorationJob(source, task);
-  const status = projectStatus(p);
+  // 자동 학습과 후보 시험은 첫 작업이 생기기 전이나 후보 사이에도 진행 중이다.
+  const status = isActive(p.lastTraining?.state) ? 'training' : projectStatus(p);
   const day = monthDay(p.createdAt);
   const made = day ? M.madeOn(day) : '';
   let statusText: string;
@@ -206,7 +215,7 @@ export function summaryFromServer(
     ...(p.createdBy ? { createdBy: p.createdBy } : {}),
     ...(p.latestJob?.createdBy ? { latestTrainingBy: p.latestJob.createdBy } : {}),
     badge,
-    resumeAt: RESUME_AT[p.resume],
+    resumeAt: status === 'training' ? 'train' : RESUME_AT[p.resume],
     latestModelId: p.latestModelId,
     activeModelId: p.activeModelId ?? null,
     cover,
@@ -366,13 +375,7 @@ export function trainingJobFromServer(
             ? 2
             : 1;
   // 한 회차가 몇 분씩 걸리는 긴 학습에서도 막대가 움직이도록, 서버가 회차 안의 단계(step/steps)를 주면 반영한다.
-  const inEpoch = j.steps && j.steps > 0 ? Math.min(1, Math.max(0, (j.step ?? 0) / j.steps)) : 0;
-  const fraction =
-    status === 'done'
-      ? 1
-      : epochs
-        ? Math.min(1, (epoch + (epoch < epochs ? inEpoch : 0)) / epochs)
-        : 0;
+  const fraction = status === 'done' ? 1 : roundFraction(j);
   const device = j.device ? M.deviceChosen(j.device) : M.deviceByServer;
   const out: TrainingJob = {
     id: composeJobId(j.projectId, j.id),
@@ -381,7 +384,8 @@ export function trainingJobFromServer(
     status,
     stage,
     stageFraction: fraction,
-    round: epochs ? Math.min(epochs, epoch + 1) : epoch + 1,
+    // 학습 중에는 현재 회차, 검증·저장 이후에는 실제 마친 회차다. 조기 종료 시 목표 횟수를 쓰지 않는다.
+    round: stage >= 3 ? epoch : epochs ? Math.min(epochs, epoch + 1) : epoch + 1,
     // 0이면 서버가 아직 총 횟수를 알려 주지 않은 것 (화면은 "총 N번"을 말하지 않는다)
     totalRounds: epochs,
     trainCount: split.train,
@@ -433,7 +437,6 @@ export function skippedLines(skipped: readonly { name: string; reason: string }[
 }
 
 /* ---------- 결과 ---------- */
-const pct = (n: number, d: number): number => (d > 0 ? Math.round((n / d) * 100) : 0);
 const splitWord = M.splitWord;
 
 /** 정답 줄마다 한 문장. 맞힌 수와 어느 이름표로 잘못 봤는지만 말한다. */
@@ -468,7 +471,7 @@ export function resultAdvice(
   if (e.stale) parts.push(M.staleAdvice);
   if (e.usedForSelection) parts.push(M.usedForSelection(splitWord(e.split)));
   else parts.push(M.heldOut);
-  if (e.total > 0 && e.total < 20) parts.push(M.fewSamples(e.total));
+  if (e.total > 0 && e.total < FEW_PHOTOS) parts.push(M.fewSamples(e.total));
   parts.push(e.wrong > 0 ? M.nextWithWrong : M.nextNoWrong);
   return parts.join(' ');
 }
@@ -531,18 +534,25 @@ export function resultsFromServer(
   urlOf: (p: ServerPhoto) => string,
   resolved: Readonly<Record<string, string>> = {},
   canExport = false,
+  facts?: ValidationFacts | null,
 ): Results {
   const word = splitWord(e.split);
-  const wrong = e.mistakes.map((m) =>
-    wrongFromMistake(
+  const outcome = outcomeOf(e.split, e.total, facts);
+  const accuracy = accuracyText(e);
+  const explained = new Map((e.explanationPhotos ?? []).map((p) => [p.photoId, p.explanationUrl]));
+  const wrong = e.mistakes.map((m) => {
+    const w = wrongFromMistake(
       m,
       m.photo ? photoFromServer(m.photo, urlOf(m.photo), canExport) : undefined,
       resolved[wrongId(m)],
       e.currentLabels && m.photo ? (e.currentLabels[m.photo.id] ?? null) : undefined,
-    ),
-  );
+    );
+    const url = m.photo ? explained.get(m.photo.id) : undefined;
+    if (url) w.explanationUrl = url;
+    return w;
+  });
   const empty = e.total === 0;
-  const facts = e.confusion
+  const lines = e.confusion
     ? confusionFacts(e.confusion)
     : empty
       ? []
@@ -553,27 +563,23 @@ export function resultsFromServer(
           },
         ];
   const out: Results = {
-    // 같은 사진으로 모델도 골랐다면 시험 점수처럼 보이는 100점 만점 숫자를 만들지 않는다.
-    score: e.usedForSelection || empty ? null : pct(e.correct, e.total),
+    score: accuracy,
+    cohort: e.split,
+    ...(outcome && !empty ? { outcome } : {}),
     tally: { correct: e.correct, total: e.total },
     ...(e.stale ? { stale: true } : {}),
     headline: empty
       ? { before: M.noEvaluation, highlight: '', after: '' }
-      : { before: M.headline(word, e.total, e.correct), highlight: '', after: '' },
-    facts,
+      : {
+          before: outcome ? outcomeHeadline(word, outcome) : M.headline(word, e.total, e.correct),
+          highlight: '',
+          after: '',
+        },
+    facts: lines,
     advice: resultAdvice({ ...e, wrong: e.mistakes.length, stale: e.stale ?? false }),
     wrong,
     metrics: [
-      {
-        value: `${pct(e.correct, e.total)}%`,
-        description: M.metricAccuracy(word),
-        term: M.metricAccuracyTerm,
-      },
-      {
-        value: `${e.correct} / ${e.total}`,
-        description: M.metricCorrectDesc,
-        term: M.metricCorrectTerm,
-      },
+      ...resultMetrics(word, e, accuracy, outcome),
       {
         value: e.usedForSelection ? M.metricSelectionValue.yes : M.metricSelectionValue.no,
         description: M.metricSelectionDesc,

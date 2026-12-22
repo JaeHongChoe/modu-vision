@@ -17,30 +17,23 @@ export interface LastDecision {
   row: InspectionRow;
 }
 
-/** 이 화면에서 기록한 확정·되돌리기가 남은 재검 수를 바꾼 값(-1, +1)과 서버가 기록을 돌려준 시각 */
+/** 이 화면에서 기록을 마친 확정(-1)과 되돌리기(+1) */
 export interface DecisionEvent {
-  at: number;
   delta: number;
 }
 
 /**
- * 한 장씩 확인의 남은 재검 수. 읽은 쪽이 전부면 읽은 행에서 센다.
- * 아직 읽지 않은 쪽이 있으면 서버가 센 수(검사 요약)를 쓰되, 요약을 받은 뒤에 기록한 확정과 아직 기록 중인 확정을 빼서
- * 빠르게 확정하는 동안 요약을 다시 읽기를 기다리지 않고 수가 줄어든다. 읽은 행에서 센 수보다 작게 보이지 않는다.
+ * 한 장씩 확인의 확인 대기 수. 읽은 쪽이 전부면 읽은 행에서 센다.
+ * 아직 읽지 않은 쪽이 있으면 서버가 센 수(검사 요약)를 그대로 쓴다. 확정 응답의 번호는 사진마다 1부터 시작해 그 확정이
+ * 요약에 이미 들어갔는지 알 수 없다. 추정해서 빼면 같은 한 장을 두 번 뺄 수 있으므로 새 요약을 기다린다.
+ * 읽은 행에서 센 수보다 작게 보이지 않는다.
  */
 export function remainingReview(input: {
   loaded: number;
   hasMore: boolean;
   serverCount: number;
-  /** 검사 요약을 받은 시각 (react-query dataUpdatedAt) */
-  summaryAt: number;
-  /** 보낸 뒤 아직 서버 응답이 없는 확정 수 (재검 대기였던 사진만) */
-  inFlight: number;
-  events: readonly DecisionEvent[];
 }): number {
-  if (!input.hasMore) return input.loaded;
-  const unseen = input.events.reduce((n, e) => (e.at > input.summaryAt ? n + e.delta : n), 0);
-  return Math.max(input.loaded, input.serverCount - input.inFlight + unseen, 0);
+  return input.hasMore ? Math.max(input.loaded, input.serverCount) : input.loaded;
 }
 
 /**
@@ -68,7 +61,7 @@ export function currentLast(last: LastDecision | null, rows: readonly Inspection
 }
 
 /** 서버가 거절한 이유를 사용자 문장으로 (모르는 오류는 서버 문장). */
-export function decisionError(e: unknown): string {
+export function decisionError(e: unknown, row?: InspectionRow): string {
   if (!(e instanceof ApiError)) return M.decisionFailed;
   switch (e.code) {
     case 'already_decided':
@@ -76,7 +69,7 @@ export function decisionError(e: unknown): string {
     case 'policy_changed':
       return M.policyChanged;
     case 'revision_conflict':
-      return M.revisionConflict;
+      return row && isCarried(row) ? M.carriedRevisionConflict : M.revisionConflict;
     case 'claimed':
       return M.claimedByOther;
     case 'no_decision':
@@ -141,7 +134,7 @@ export function useDecisions(
   }, [rows, saved]);
   /** 보낸 뒤 응답을 기다리는 확정 중 재검 대기였던 사진 번호 */
   const [inFlight, setInFlight] = useState<ReadonlySet<number>>(new Set());
-  /** 기록을 마친 확정·되돌리기가 남은 재검 수를 바꾼 값 (요약을 다시 읽기 전의 수를 맞춘다) */
+  /** 기록을 마친 확정·되돌리기. 표시하는 수에는 쓰지 않고, 미리 읽을 사진 수와 마친 뒤의 안내에만 쓴다. */
   const [events, setEvents] = useState<readonly DecisionEvent[]>([]);
   const settle = useCallback((rowId: number, delta: number) => {
     setInFlight((s) => {
@@ -150,7 +143,7 @@ export function useDecisions(
       next.delete(rowId);
       return next;
     });
-    if (delta !== 0) setEvents((list) => [...list, { at: Date.now(), delta }]);
+    if (delta !== 0) setEvents((list) => [...list, { delta }]);
   }, []);
   const policy = useRef(run.policyRevision);
   policy.current = run.policyRevision;
@@ -163,7 +156,12 @@ export function useDecisions(
   }, []);
 
   const record = useCallback(
-    (row: InspectionRow, choice: { decision: string; label: string; closureReason?: string }) => {
+    (
+      row: InspectionRow,
+      choice: { decision: string; label: string; closureReason?: string },
+      /** 확정을 누른 순간까지 사진이 화면에 보인 시간 (ms) */
+      visibleMs?: number,
+    ) => {
       if (claimed.has(row.id)) return;
       // 응답이 뒤바뀌어도 마지막에 누른 사진만 '방금 확정'에 남긴다.
       const request = ++order.current;
@@ -182,6 +180,7 @@ export function useDecisions(
             policyRevision: policy.current,
             closureReason: choice.closureReason,
             override: canOverride(row) && !isPending(row) && !isCarried(row) ? true : undefined,
+            visibleMs,
           },
         })
         .then(
@@ -200,7 +199,7 @@ export function useDecisions(
             release(row.id);
             rowNotice.current = {
               id: row.id,
-              dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e)}`),
+              dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e, row)}`),
             };
           },
         );
@@ -227,11 +226,16 @@ export function useDecisions(
               return next;
             });
             setLast((l) => (l?.rowId === row.id ? null : l));
+            // 되돌리면 바로 앞의 상태가 된다: 앞선 사람의 판정, 재검 대기, 또는 자동 판정
+            const outcome =
+              restored.decision !== null && !restored.needsReview
+                ? M.undoRestored
+                : restored.verdict === 'REVIEW' || restored.needsReview
+                  ? M.undone
+                  : M.undoAutomatic;
             rowNotice.current = {
               id: row.id,
-              dismiss: notify(
-                `${M.rowNo(row.id)} · ${restored.verdict === 'REVIEW' || restored.needsReview ? M.undone : M.undoAutomatic}`,
-              ),
+              dismiss: notify(`${M.rowNo(row.id)} · ${outcome}`),
             };
           },
           onError: (e) => {

@@ -56,11 +56,11 @@ describe('새 경로의 표시 이름과 진행', () => {
     ]);
     expect(describeStep(s, labels)).toEqual({
       title: '검사 진행 확인',
-      lines: ['검사 중 · 40장 중 12장 처리', '합격 9장', '불합격 1장', '재검 대기 2장'],
+      lines: ['검사 중 · 40장 중 12장 처리', '합격 9장', '불합격 1장', '확인 대기 2장'],
       warningLines: [3],
     });
     const { lines } = describeStep(s, labels);
-    expect(lines.filter((line) => line.startsWith('재검'))).toEqual(['재검 대기 2장']);
+    expect(lines.filter((line) => line.startsWith('확인 대기'))).toEqual(['확인 대기 2장']);
     expect(
       lines.slice(1).reduce((total, line) => total + Number(line.match(/(\d+)장$/)?.[1]), 0),
     ).toBe(12);
@@ -71,7 +71,7 @@ describe('새 경로의 표시 이름과 진행', () => {
       describeStep(stepOf([call('inspect_folder'), ok('inspect_folder', { id: runId })]), labels)
         .lines,
     ).toEqual([
-      '검사 시작 요청을 접수했습니다. 검사 화면에서 처리한 장수와 재검 대기를 확인하십시오.',
+      '검사 시작 요청을 접수했습니다. 검사 화면에서 처리한 장수와 확인 대기를 확인하십시오.',
     ]);
     expect(
       describeStep(stepOf([call('review_inspection'), ok('review_inspection', {})]), labels).lines,
@@ -263,12 +263,12 @@ describe('실제 묶음 검사 진행 사건', () => {
     const shown = describeStep(step, t);
     expect(shown.title).toBe('검사 진행 확인');
     expect(shown.lines).toEqual(
-      expect.arrayContaining(['사진 처리 완료 · 5장 중 5장 처리', '불합격 2장', '재검 대기 3장']),
+      expect.arrayContaining(['사진 처리 완료 · 5장 중 5장 처리', '불합격 2장', '확인 대기 3장']),
     );
-    expect(shown.lines.join(' ')).toContain('시험 검사');
+    expect(shown.lines.join(' ')).toContain('비운영 검사');
     expect(shown.lines.filter((_, i) => shown.warningLines?.includes(i))).toEqual(
       expect.arrayContaining([
-        '재검 대기 3장',
+        '확인 대기 3장',
         '사람이 판정을 확정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
       ]),
     );
@@ -292,7 +292,7 @@ describe('실제 묶음 검사 진행 사건', () => {
     expect(training.link).toBe('train');
     expect(inspection.link).toBe('operate/inspect');
     expect(describeStep(inspection, t).lines).toEqual(
-      expect.arrayContaining(['재검토 필요 · 5장 중 3장 처리', '재검토 필요 1장', '재검 대기 2장']),
+      expect.arrayContaining(['재검토 필요 · 5장 중 3장 처리', '재검토 필요 1장', '확인 대기 2장']),
     );
     const keys = invalidationsFor(events.slice(3), P);
     for (const key of ['inspection', 'inspections', 'inspectionRows', 'operations-status'])
@@ -327,13 +327,13 @@ describe('사진 처리와 판정 확정', () => {
     const waiting = foldEvents(emptyTimeline(), [status(2)]);
     const start = announcements({}, waiting);
     expect(start.messages.join(' ')).toContain('사진 처리 완료 · 5장 중 5장 처리');
-    expect(start.messages.join(' ')).toContain('재검 대기 2장');
+    expect(start.messages.join(' ')).toContain('확인 대기 2장');
     expect(start.messages.join(' ')).toContain('사람이 판정을 확정');
     const same = foldEvents(waiting, [status(2)]);
     expect(announcements(start.next, same).messages).toEqual([]);
     const one = foldEvents(same, [status(1)]);
     const changed = announcements(start.next, one);
-    expect(changed.messages.join(' ')).toContain('재검 대기 1장');
+    expect(changed.messages.join(' ')).toContain('확인 대기 1장');
     const response: ServerEvent = {
       type: 'final',
       text: '추가 확인은 필요하지 않습니다.',
@@ -341,12 +341,12 @@ describe('사진 처리와 판정 확정', () => {
     };
     const spoken = announcements(changed.next, foldEvents(one, [response])).messages.join(' ');
     expect(spoken).not.toContain(response.text);
-    expect(spoken).toContain('재검 대기 1장');
+    expect(spoken).toContain('확인 대기 1장');
     const done = foldEvents(one, [status(0)]);
     const last = announcements(changed.next, done).messages.join(' ');
     expect(last).toContain('5장 중 5장 처리');
     expect(last).toContain('재검으로 남은 사진이 없습니다.');
-    expect(last).not.toContain('재검 대기');
+    expect(last).not.toContain('확인 대기');
     expect(announcements(announcements(changed.next, done).next, done).messages).toEqual([]);
   });
 
@@ -354,7 +354,7 @@ describe('사진 처리와 판정 확정', () => {
     ['watch_control', 'running'],
     ['cancel_inspection', 'stopping'],
   ])(
-    '제어 응답을 읽을 때 재검 대기도 함께 알리고 검사 완료라고 읽지 않는다 (%s)',
+    '제어 응답을 읽을 때 확인 대기도 함께 알리고 검사 완료라고 읽지 않는다 (%s)',
     (tool, state) => {
       const t = foldEvents(emptyTimeline(), [
         call(tool),
@@ -372,12 +372,12 @@ describe('사진 처리와 판정 확정', () => {
       const spoken = announcements({}, t).messages.join(' ');
       expect(spoken).toContain('조회 당시');
       expect(spoken).toContain('3장 중 3장 처리');
-      expect(spoken).toContain('재검 대기 2장');
+      expect(spoken).toContain('확인 대기 2장');
       expect(spoken).not.toMatch(/마쳤습니다|완료|재검 2장/);
     },
   );
 
-  it('종류 분류의 사진 수에는 재검 대기를 따로 더해 대조하고 내부 이름표 번호를 노출하지 않는다', () => {
+  it('종류 분류의 사진 수에는 확인 대기를 따로 더해 대조하고 내부 이름표 번호를 노출하지 않는다', () => {
     const sorting = status(1, {
       mode: 'sorting',
       counts: { label_0123456789ab: 3, label_b9876543210a: 1 },
@@ -387,7 +387,7 @@ describe('사진 처리와 판정 확정', () => {
     const output = describeStep(step, t).lines.join(' ');
     expect(output).toContain('이름표 1 3장');
     expect(output).toContain('이름표 2 1장');
-    expect(output).toContain('재검 대기 1장');
+    expect(output).toContain('확인 대기 1장');
     expect(output).not.toMatch(/label_|수량을 확인할 수 없습니다|합격/);
     const named = foldEvents(t, [sorting], {
       가형: 'label_0123456789ab',
@@ -406,16 +406,16 @@ describe('사진 처리와 판정 확정', () => {
     expect(spoken).not.toContain('완료');
   });
 
-  it('판정을 다시 검토해야 하는 사진도 재검 대기에 포함한다', () => {
+  it('판정을 다시 검토해야 하는 사진도 확인 대기에 포함한다', () => {
     const t = foldEvents(emptyTimeline(), [
       status(3, { state: 'needs_review', needsReviewCount: 2 }),
     ]);
     const step = t.items[0] as StepItem;
     const lines = describeStep(step, t).lines;
-    expect(lines).toContain('재검 대기 3장');
+    expect(lines).toContain('확인 대기 3장');
     expect(lines).toContain('재검토 필요 2장');
-    expect(lines.join(' ')).toContain('재검 대기에 포함');
-    expect(lines.join(' ')).not.toMatch(/완료|재검 대기 5장/);
+    expect(lines.join(' ')).toContain('확인 대기에 포함');
+    expect(lines.join(' ')).not.toMatch(/완료|확인 대기 5장/);
   });
 
   it('입력 사진이 없는 검사와 수량을 읽지 못한 검사를 구분한다', () => {
@@ -443,19 +443,19 @@ describe('사진 처리와 판정 확정', () => {
       expect(changed).toContain('파일 3개');
       expect(changed).toContain('미처리 사진 1장');
       expect(changed).toContain('더하지 마십시오.');
-      expect(changed).toContain('재검 대기 1장');
+      expect(changed).toContain('확인 대기 1장');
       expect(changed).not.toMatch(/파일 4개|처리하지 못한 사진 4장|완료/);
     },
   );
 
-  it('대기 파일 수가 불분명하면 재검 대기 수를 보존하고 진행률과 완료 안내를 보류한다', () => {
+  it('대기 파일 수가 불분명하면 확인 대기 수를 보존하고 진행률과 완료 안내를 보류한다', () => {
     for (const queueLength of [null, -1, 1.5, '1', false, 1e20, 0]) {
       const t = foldEvents(emptyTimeline(), [
         status(1, { state: 'running', processed: 4, counts: { NG: 3, REVIEW: 1 }, queueLength }),
       ]);
       const msg = announcements({}, t).messages.join(' ');
       expect(msg, JSON.stringify(queueLength)).toContain('대기 중인 파일 수를 확인할 수 없습니다.');
-      expect(msg).toContain('재검 대기 1장');
+      expect(msg).toContain('확인 대기 1장');
       expect(msg).not.toContain('파일 0개');
       expect((t.items[0] as StepItem).progress?.value).toBeNull();
     }
@@ -545,7 +545,7 @@ describe('검사 승인 전에 확인할 범위', () => {
     expect(describeApproval(byFolder, labels)).toEqual([
       '입력 폴더 · 입력',
       '모델 번호 · 123456',
-      '시험 검사입니다. 결과는 자동 합격 근거가 되지 않습니다.',
+      '비운영 검사입니다. 결과는 자동 합격 근거가 되지 않습니다.',
     ]);
   });
   it('사진 수나 모델을 확인할 수 없는 기록은 승인하지 않도록 안내한다', () => {

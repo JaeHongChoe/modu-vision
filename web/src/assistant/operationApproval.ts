@@ -107,7 +107,7 @@ function retiredRun(item: ApprovalItem, run: Record<string, unknown>) {
       '장 처리 · 미처리 ' +
       num(total - processed) +
       '장',
-    '재검 대기 ' + num(reviewCount) + '장 · 재검토 필요 ' + num(needsReviewCount) + '장',
+    '확인 대기 ' + num(reviewCount) + '장 · 재검토 필요 ' + num(needsReviewCount) + '장',
     '사람의 판정 이력 · 사진 ' + num(decisions) + '건 · 영역 ' + num(regionDecisions) + '건',
   ];
   switch (item.tool) {
@@ -166,7 +166,7 @@ export function operationChanges(item: ApprovalItem): string[] | null {
     run.createdAt ? formatRunName(run.createdAt, jid) : '시작 시각 미확인',
     '검사 번호 ' + formatShortId(jid) + ' · 모델 번호 ' + model(run.modelId),
     (run.archived ? '보관함 · ' : '') +
-      (run.trial ? '시험 검사 · ' : '') +
+      (run.trial ? '비운영 검사 · ' : '') +
       M.results.inspection.state[run.state]!,
   ];
   if (run.copyTo !== undefined) {

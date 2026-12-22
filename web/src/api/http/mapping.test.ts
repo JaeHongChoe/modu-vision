@@ -18,6 +18,8 @@ import {
   withoutRestorationJob,
 } from './mapping';
 import { photoRenditions } from '../../domain/photoRenditions';
+import type { ValidationFacts } from '../generated';
+import type { Results } from '../types';
 import type {
   ServerCounts,
   ServerEvaluation,
@@ -76,13 +78,36 @@ describe('ids', () => {
 });
 
 describe('프로젝트', () => {
+  it.each(['queued', 'running', 'stopping'] as const)(
+    '후보 작업 사이에도 오늘은 자동 학습 진행을 안내한다 (%s)',
+    (state) => {
+      const p = project({
+        photoCount: 24,
+        lastTraining: {
+          id: 'search-1',
+          kind: 'automatic',
+          state,
+          createdAt: null,
+          finishedAt: null,
+          durationSeconds: null,
+          createdBy: null,
+        },
+      });
+      expect(summaryFromServer(p, 'goodbad', null)).toMatchObject({
+        resumeAt: 'train',
+        statusText: expect.stringContaining('모델 학습 중'),
+        badge: { text: '학습 중' },
+      });
+    },
+  );
+
   it('설치의 작업 기록과 맞지 않는 검사 수를 오늘과 운영에서 함께 읽는다', () => {
     const saved = project({ unlinkedInspections: 3 });
     expect(projectFromServer(saved, 'goodbad').unlinkedInspections).toBe(3);
     expect(summaryFromServer(saved, 'goodbad', null).unlinkedInspections).toBe(3);
     expect(summaryFromServer(project(), 'goodbad', null).unlinkedInspections).toBeUndefined();
   });
-  it('갱신 때 정상 이름표를 정하지 못한 양품/불량 프로젝트를 구별한다', () => {
+  it('갱신 때 양품 이름표를 정하지 못한 양품/불량 프로젝트를 구별한다', () => {
     const saved = project({ normalLabel: null, normalLabelRequired: true, photoCount: 12 });
     expect(projectFromServer(saved, 'goodbad').normalLabelRequired).toBe(true);
     expect(summaryFromServer(saved, 'goodbad', null).task).toBe('goodbad');
@@ -325,10 +350,14 @@ describe('만들기 작업', () => {
     expect(t.preparation).toBeUndefined();
   });
   it('끝남과 실패', () => {
+    expect(
+      trainingJobFromServer(job({ state: 'running', stage: 'finishing', epoch: 44, epochs: 50 })),
+    ).toMatchObject({ stage: 3, round: 44, totalRounds: 50 });
     expect(trainingJobFromServer(job({ state: 'done', epoch: 4 }))).toMatchObject({
       status: 'done',
       stage: 4,
       stageFraction: 1,
+      round: 4,
     });
     const f = trainingJobFromServer(job({ state: 'failed', error: '메모리가 모자라요' }));
     expect(f).toMatchObject({ status: 'failed', error: '메모리가 모자라요' });
@@ -372,20 +401,112 @@ describe('결과 문장', () => {
       highlight: '',
       after: '',
     });
+    expect(JSON.stringify([r.score, r.headline, r.facts, r.metrics])).not.toContain('%');
     expect(r.advice).toContain('모델 선택에도 사용되었습니다');
     expect(r.advice).toContain('시험 성적이 아닙니다');
     expect(r.metrics.find((m) => m.term === '모델 선택에 사용')?.value).toBe('예');
     expect(r.advice).toContain('4장뿐');
   });
-  it('따로 떼어 둔 시험용 사진이면 점수를 보여 준다', () => {
+  it('따로 떼어 둔 시험용 사진이 스무 장부터면 정답 비율을 보조 수치로 둔다', () => {
     const r = resultsFromServer(
       evaluation({ split: 'test', usedForSelection: false, correct: 19, total: 20, mistakes: [] }),
       none,
     );
-    expect(r.score).toBe(95);
+    expect(r.score).toBe('95%');
     expect(r.headline.before).toBe('시험 사진 20장 중 19장 정답');
     expect(r.advice).toContain('시험 사진으로 확인한 결과');
     expect(r.advice).not.toContain('뿐이어서');
+  });
+  /** 결과에서 비율을 적을 수 있는 모든 칸 */
+  const figures = (r: Results) => JSON.stringify([r.score, r.headline, r.facts, r.metrics]);
+  const facts = (over: Partial<ValidationFacts> = {}): ValidationFacts => ({
+    split: 'test',
+    total: 100,
+    defects: 5,
+    missed: 5,
+    overcalls: 0,
+    misclassifiedDefects: 5,
+    ...over,
+  });
+  const tested: Partial<ServerEvaluation> = {
+    split: 'test',
+    usedForSelection: false,
+    mistakes: [],
+    confusion: null,
+  };
+
+  it('시험 사진 다섯 장을 모두 맞혀도 100%라고 하지 않고 장수만 적는다', () => {
+    const r = resultsFromServer(
+      evaluation({ ...tested, correct: 5, total: 5 }),
+      none,
+      {},
+      false,
+      facts({ total: 5, defects: 1, missed: 0, misclassifiedDefects: 0 }),
+    );
+    expect(r.headline.before).toBe('시험 불량 1장 중 0장 놓침 · 양품 4장 중 0장 과검출');
+    expect(r.score).toBeNull();
+    expect(figures(r)).not.toContain('%');
+    expect(r.advice).toContain('5장뿐');
+  });
+  it('불량을 모두 놓친 모델은 정확도 95%가 아니라 놓친 불량을 제목과 큰 숫자로 둔다', () => {
+    const r = resultsFromServer(
+      evaluation({ ...tested, correct: 95, total: 100 }),
+      none,
+      {},
+      false,
+      facts(),
+    );
+    expect(r.headline.before).toBe('시험 불량 5장 중 5장 놓침 · 양품 95장 중 0장 과검출');
+    expect(r.outcome).toMatchObject({ defects: 5, missed: 5, goods: 95, overcalls: 0 });
+    expect(r.score).toBe('95%');
+    expect(r.metrics.map((m) => m.term).slice(0, 2)).toEqual(['놓친 불량', '과검출']);
+  });
+  it('모델을 고르는 데 쓴 사진이면 자세한 숫자를 포함해 어느 칸에도 비율이 없다', () => {
+    const r = resultsFromServer(
+      evaluation({
+        split: 'val',
+        usedForSelection: true,
+        correct: 95,
+        total: 100,
+        confusion: null,
+      }),
+      none,
+      {},
+      false,
+      facts({ split: 'val' }),
+    );
+    expect(figures(r)).not.toContain('%');
+    expect(r.metrics.map((m) => m.term)).toEqual([
+      '놓친 불량',
+      '과검출',
+      '정답 수',
+      '모델 선택에 사용',
+    ]);
+    expect(r.headline.before).toContain('검증 불량 5장 중 5장 놓침');
+  });
+  it('불량이 없거나 다른 묶음에서 센 수이면 놓친 불량을 0장이라고 하지 않는다', () => {
+    const read = (f: ValidationFacts | null) =>
+      resultsFromServer(evaluation({ ...tested, correct: 30, total: 30 }), none, {}, false, f);
+    const goodOnly = read(facts({ total: 30, defects: 0, missed: 0, misclassifiedDefects: 0 }));
+    expect(goodOnly.headline.before).toContain('놓친 불량을 확인하지 못했습니다');
+    expect(goodOnly.metrics[0]?.value).toBe('미측정');
+    for (const other of [null, facts({ split: 'val', missed: 0 })]) {
+      expect(read(other).outcome).toBeUndefined();
+      expect(read(other).headline.before).toBe('시험 사진 30장 중 30장 정답');
+    }
+  });
+  it('재검으로 보낸 오분류 불량도 제목에 남고, 틀린 사진이 있으면 100%로 올리지 않는다', () => {
+    const r = resultsFromServer(
+      evaluation({ ...tested, correct: 299, total: 300 }),
+      none,
+      {},
+      false,
+      facts({ total: 300, missed: 0, misclassifiedDefects: 1 }),
+    );
+    expect(r.headline.before).toBe(
+      '시험 불량 5장 중 0장 놓침 · 불량을 양품으로 오분류 1장 · 양품 295장 중 0장 과검출',
+    );
+    expect(r.score).toBe('99% 초과');
   });
   it('이름표별 문장은 혼동 행렬의 숫자에서만 나온다', () => {
     const f = confusionFacts({

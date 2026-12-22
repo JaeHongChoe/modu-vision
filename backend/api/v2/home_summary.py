@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
-from . import access, inspection, photo_pages, routes, store
+from . import access, inspection, photo_pages, review_claims, review_counts, routes, store
 from .errors import ApiV2Error
 from . import operations_status
 
@@ -174,7 +174,9 @@ def summarize(project, actor=None):
                 or root.is_symlink() or not (root / "run.sqlite").is_file()):
             continue
         try:
-            run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names)
+            run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names,
+                                    check_state=state, reader=(actor["username"] if actor and
+                                    access.role(state, actor) not in ("admin", "manager") else None))
             if root.name not in archives or run["reviewCount"]:
                 runs.append(run)
         except inspection.UnlinkedInspection:
@@ -256,8 +258,16 @@ def summarize(project, actor=None):
 def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> HomeSummary:
     actor = getattr(request.state, "team_actor", None)
     items = []
+    from . import carried
     for project in project_page(request, offset, limit):
-        item = summarize(project, actor)
+        # Counts, passes and the next review are not answered from a project whose inspections are still
+        # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.
+        if carried.checking(project) and access.role(store.metadata(project)[0], actor):
+            carried.require_ready(project, named=True)
+        # The counts of its inspections are read one after the other; all of them under the same two-person settings.
+        item = review_counts.at_one_moment(
+            lambda project=project: summarize(project, actor),
+            lambda project=project: review_claims.check_settings(store.metadata(project)[0]))
         if item is not None:
             items.append(item)
     from . import training_device

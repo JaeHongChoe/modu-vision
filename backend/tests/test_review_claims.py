@@ -54,6 +54,10 @@ def test_pending_second_checks_sample_current_confirmations_without_loading_phot
             1: "pending", 4: "unmatched",
         }
         assert dict(review_claims.inspection_check_outcomes(db, state, "run", [])) == {}
+        assert review_claims.hidden_checks(db, state, "run", "다른 확인자", [1, 2, 3, 4]) == {1}
+        assert review_claims.hidden_checks(db, state, "run", "첫 확인자") == set()
+        state["secondCheckBlind"] = False
+        assert not review_claims.hidden_checks(db, state, "run", "다른 확인자")
         state["secondCheckPercent"] = 0
         assert review_claims.inspection_check_progress(db, state, "run") is None
     finally:
@@ -95,7 +99,7 @@ def test_takeover_permissions_audit_and_expiry(team, monkeypatch):
     assert client.put(path + "/access/assignment", headers=admin, json={
         "userId": member_id, "role": "labeller",
     }).is_success
-    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 0}
+    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 0, "secondCheckBlind": True}
     assert client.put(path + "/review/settings", headers=admin, json={"secondCheckPercent": 23}).is_success
     assert client.post(path + "/imports", headers=admin, files={"files": ("part.png", png())}).is_success
     member = login(client, "member")
@@ -112,7 +116,7 @@ def test_takeover_permissions_audit_and_expiry(team, monkeypatch):
         datetime.fromisoformat(claim["claimedAt"]) + review_claims.CLAIM_TTL
     )
     admin = login(client, "admin")
-    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 23}
+    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 23, "secondCheckBlind": True}
     assert client.get(path + "/review").json()["items"] == []
     visible, = client.get(path + "/review", params={"includeClaimed": True}).json()["items"]
     assert visible["claimedBy"] == "member" and visible["claimedAt"] == claim["claimedAt"]
@@ -140,7 +144,7 @@ def test_takeover_permissions_audit_and_expiry(team, monkeypatch):
     photo = next(item for item in client.get(path + "/review").json()["items"] if item["kind"] == "photo")
     assert client.post(actions, headers=admin, json={"item": photo["id"], "action": "claim"}).is_success
     member = login(client, "member")
-    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 23}
+    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 23, "secondCheckBlind": True}
     takeover = client.post(actions, headers=member, json={"item": photo["id"], "action": "takeover"})
     assert takeover.json()["claimedBy"] == "member"
 

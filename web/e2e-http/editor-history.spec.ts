@@ -219,18 +219,24 @@ test('저장한 마스크도 되돌리기로 서버에서 이전 상태로 돌�
   const id = await segmentation('저장 되돌리기');
   await page.goto(`/p/${id}/data`);
   await expect(mask(page)).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
+  const examples = page.locator('.draft-examples');
+  await expect(examples).toContainText('지금은 0장입니다.');
   await paint(page, [0.2, 0.3], [0.6, 0.5]);
+  await expect(examples).toContainText('지금은 0장입니다.');
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await expect(page.getByText(/저장 전/)).toHaveCount(0);
   await expect.poll(async () => (await photosOf(id))[0]!.maskClasses ?? []).toEqual(['긁힘']);
+  await expect(examples).toContainText('지금은 1장입니다.');
   // 저장한 뒤에도 되돌릴 수 있다 (서버의 마스크를 저장 전 상태로 되돌린다)
   await expect(undo(page)).toBeEnabled();
   await expect(undo(page)).toHaveAttribute('title', /1단계 남음/);
   await undo(page).click();
   await expect.poll(async () => (await photosOf(id))[0]!.maskClasses ?? []).toEqual([]);
+  await expect(examples).toContainText('지금은 0장입니다.');
   await expect(redo(page)).toBeEnabled();
   await page.keyboard.press('Control+Shift+z');
   await expect.poll(async () => (await photosOf(id))[0]!.maskClasses ?? []).toEqual(['긁힘']);
+  await expect(examples).toContainText('지금은 1장입니다.');
 });
 
 test('박스 편집기: 되돌리기 단추가 남은 단계를 알려 주고, 할 것이 없으면 누를 수 없다', async ({
@@ -242,6 +248,8 @@ test('박스 편집기: 되돌리기 단추가 남은 단계를 알려 주고, �
   await upload(id, [{ name: 'blob.png', buffer: blobPhoto(4).buffer }]);
   await page.goto(`/p/${id}/data`);
   const boxes = page.locator('.stage button.box:not(.proposal)');
+  const examples = page.locator('.draft-examples');
+  await expect(examples).toContainText('지금은 0장입니다.');
   await expect(undo(page)).toBeDisabled();
   await expect(redo(page)).toBeDisabled();
   for (let i = 0; i < 3; i++) {
@@ -250,6 +258,7 @@ test('박스 편집기: 되돌리기 단추가 남은 단계를 알려 주고, �
   }
   await expect(undo(page)).toHaveAttribute('title', /3단계 남음/);
   await expect(page.locator('.save-line')).toContainText('저장됨');
+  await expect(examples).toContainText('지금은 1장입니다.');
   await expect(page.getByRole('button', { name: '불량 없음', exact: true })).toBeDisabled();
   await page.keyboard.press('Shift+N');
   await expect(page.getByText(/박스가 있는 사진은 불량 없음으로 확인할 수 없습니다/)).toBeVisible();
@@ -267,6 +276,7 @@ test('박스 편집기: 되돌리기 단추가 남은 단계를 알려 주고, �
   await expect(undo(page)).toBeDisabled();
   await expect(page.locator('.save-line')).toContainText('저장됨');
   await expect.poll(async () => (await photosOf(id))[0]!.boxes?.length ?? 0).toBe(0);
+  await expect(examples).toContainText('지금은 0장입니다.');
 
   // O로 박스를 숨겨도 사진 칸 크기가 그대로다 (안내는 사진 위에 겹친다)
   const view = page.locator('.det-main .zs-viewport');

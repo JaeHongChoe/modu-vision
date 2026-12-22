@@ -4,6 +4,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { partImage, writeFolder } from '../e2e-http/images';
+import { operationStamp } from '../src/domain/operationTime';
+
+test.use({ timezoneId: 'Asia/Seoul' });
 
 test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡기·판정 충돌과 되돌리기를 구분한다', async ({
   page,
@@ -78,9 +81,13 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
     };
     const first = await infer(2981, true);
     const second = await infer(2982, false);
+    const { timeZone } = await request(base + '/operation-day');
     const lines = async () =>
       (await request(base + '/review')).items.filter((i: { kind: string }) => i.kind === 'line');
     expect(await lines()).toHaveLength(2);
+    const received = (await lines()).find((item: { id: string }) => item.id === 'line/' + first);
+    const stamp = operationStamp(received.at, timeZone, true);
+    expect(stamp).toBeTruthy();
     page.setDefaultTimeout(15_000);
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto('/');
@@ -95,13 +102,19 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
     const fail = review.getByRole('button', { name: '불합격으로 확정', exact: true });
     const pass = review.getByRole('button', { name: '합격으로 확정', exact: true });
     await expect(review.getByRole('alert')).toContainText('사진');
+    await expect.soft(review).toContainText('서버 시간대 ' + timeZone);
+    await expect.soft(review).toContainText(stamp!);
     await expect(fail).toBeDisabled();
     await expect(pass).toBeDisabled();
     await page.keyboard.press('f');
     expect(await lines()).toHaveLength(2);
     await review.getByRole('button', { name: '대기 목록 보기' }).click();
-    const pending = page.getByRole('dialog', { name: '라인 재검 대기 목록' });
+    const pending = page.getByRole('dialog', { name: '라인 확인 대기 목록' });
     await expect(pending).toContainText('부품 번호 2981');
+    await expect.soft(pending).toContainText('서버 시간대 ' + timeZone);
+    await expect
+      .soft(pending.getByRole('row').filter({ hasText: '부품 번호 2981' }))
+      .toContainText(stamp!);
     await expect(pending).toContainText('부품 번호 2982');
     await pending.getByRole('button', { name: /표면-2982.png/ }).click();
     await expect(page).toHaveURL(new RegExp('/operate/inspect/line/' + second + '$'));
@@ -151,6 +164,7 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
       revision: 0,
       verdict: 'NG',
     });
+    await expect(pass).toBeEnabled();
     await page.keyboard.press('p');
     await expect(review.getByRole('alert')).toContainText('다시 확인');
     await expect(pass).toBeDisabled();
