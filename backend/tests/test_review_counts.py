@@ -133,17 +133,18 @@ def test_a_photo_held_at_its_inspection_was_sent_to_a_person_whatever_happens_la
 
 def test_the_home_counts_start_again_when_the_two_person_share_changes(server, monkeypatch):  # noqa: F811
     app, api = server
-    _, base, _ = goodbad(app, api, "오늘의 집계 시점")
+    pid, base, _ = goodbad(app, api, "오늘의 집계 시점")
     original, runs = home_summary.summarize, []
 
     def summarize(project, actor):
         answer = original(project, actor)
-        runs.append(1)
-        if len(runs) == 1:
+        runs.append(project["id"])
+        if project["id"] == pid and runs.count(pid) == 1:
             api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
         return answer
 
     api.put(base + "/review/settings", json={"secondCheckPercent": 0}).raise_for_status()
     monkeypatch.setattr(home_summary, "summarize", summarize)
     api.get("/api/v2/home").raise_for_status()
-    assert len(runs) == 2
+    # The home answer also counts the projects of the tests before this one, once each and in any order.
+    assert runs.count(pid) == 2 and all(runs.count(other) == 1 for other in set(runs) - {pid})
