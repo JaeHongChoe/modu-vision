@@ -52,17 +52,7 @@ jobs:
             $key.SetValue('Path', $original, $kind)
             $key.Close()
           }
-      - name: Repeat the restart tests # TEMPORARY
-        if: ${{ !cancelled() }}
-        run: |
-          $env:PYTHONPATH = 'integrations/python;integrations/gateway;integrations/collector;integrations/tests'
-          foreach ($n in 1..8) {
-            python -m pytest -q -vv --tb=short --show-capture=no --basetemp="$env:ProgramData\modu-line\state\repeat$n" integrations/tests/test_faults.py -k "sigkill or restart_mid_part" 2>&1 |
-              Select-String -Pattern 'passed|failed|AssertionError|FAILED' | ForEach-Object { $s = $_.Line; $s.Substring(0, [Math]::Min(6000, $s.Length)) }
-          }
-          exit 0
       - name: Check out the pinned vcpkg ports and bootstrap scripts
-        if: ${{ !cancelled() }} # TEMPORARY
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: microsoft/vcpkg
@@ -70,7 +60,6 @@ jobs:
           path: vcpkg-ports
           persist-credentials: false
       - name: Build the C++ example and check a Unicode photo path
-        if: ${{ !cancelled() }} # TEMPORARY
         shell: cmd
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\Common7\Tools\VsDevCmd.bat" -arch=x64
@@ -81,4 +70,5 @@ jobs:
           set "PATH=%deps%\bin;%PATH%"
           set "MODU_CPP_EXAMPLE=%CD%\inspect.exe"
           set "PYTHONPATH=integrations\python;integrations\gateway"
-          python -m pytest -q integrations/tests/test_client.py
+          rem The gateway reads photos only from a protected folder, as in the step above.
+          python -m pytest -q --basetemp="%ProgramData%\modu-line\state\cpp" integrations/tests/test_client.py

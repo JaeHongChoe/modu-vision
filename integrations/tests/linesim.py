@@ -202,6 +202,12 @@ class InferenceStub:
 
 # --------------------------------------------------------------------------- network faults
 
+# Windows repeats a refused loopback connection for about two seconds before it reports the refusal. A relay
+# that waits so long keeps connections the PLC has given up, and delivers their old writes to the next gateway
+# process. A network refuses at once; a gateway that listens answers within milliseconds.
+CONNECT_LIMIT = .25 if os.name == "nt" else None
+
+
 class FaultProxy:
     """TCP relay with faults per direction. "up" is toward the listening side, "down" back.
 
@@ -252,8 +258,9 @@ class FaultProxy:
 
     async def _accept(self, reader, writer):
         try:
-            target_reader, target_writer = await asyncio.open_connection("127.0.0.1", self.target_port)
-        except OSError:
+            async with asyncio.timeout(CONNECT_LIMIT):
+                target_reader, target_writer = await asyncio.open_connection("127.0.0.1", self.target_port)
+        except OSError:  # TimeoutError included
             writer.transport.abort()
             return
         self.links.update((writer, target_writer))
