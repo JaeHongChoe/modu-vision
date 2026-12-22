@@ -324,7 +324,7 @@ def test_line_replay_of_a_carried_pass_is_refused_after_the_reversal(team, monke
 
     answer = line("part-1")
     assert answer.status_code == 200 and answer.json()["verdict"] == "합격", answer.text
-    assert answer.json()["carriedDecision"]["sourceRun"] == run_id(first)
+    assert answer.json()["decisionSourceRun"] == run_id(first)
     assert "carriedCheck" not in answer.json()
     assert line("part-1").json() == answer.json()  # an honest replay while the decision stands
     assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200

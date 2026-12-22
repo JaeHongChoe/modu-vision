@@ -51,7 +51,8 @@ class ChangedAfterFirstReply(BaseModel):
 
 
 class LineAnswer(BaseModel):
-    """What a line is told of its request, first and on a resend: nothing that people did on the record."""
+    """What a line is told of its request, first and on a resend: nothing that people did on the record
+    (``decision_records.for_line``). ``carriedDecision``, ``sourceDecisionChanged`` and ``regionDecisions`` are empty there."""
     fieldAssignment: dict | None = None
     approximatePart: bool | None = None
     # 이 요청 키로 서버가 저장한 부품 번호. 처음 응답과 재전송의 응답에 똑같이 담긴다. 보내지 않았으면 null.
@@ -973,19 +974,7 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
             _release(request)
             raise
     # Commissioning is a trial apart from production.
-    return _for_line(decision_records.as_sent(answer if commissioningRun is not None else handed_out(answer)))
-
-
-_ABOUT_PEOPLE = frozenset(("actor", "reviewer", "firstReviewer", "by", "note", "visibleMs"))
-
-
-def _for_line(value):
-    """THE SHAPE of a line response, the first answer's and a resend's: no history, and nothing about the people who decided."""
-    if isinstance(value, list):
-        return [_for_line(inner) for inner in value]
-    if not isinstance(value, dict):
-        return value
-    return {key: None if key in _ABOUT_PEOPLE else _for_line(inner) for key, inner in value.items() if key != "overrideHistory"}
+    return decision_records.for_line(answer if commissioningRun is not None else handed_out(answer))
 
 
 def _release(request):

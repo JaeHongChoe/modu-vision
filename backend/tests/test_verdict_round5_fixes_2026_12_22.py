@@ -39,7 +39,7 @@ def test_a_first_line_answer_that_cannot_be_compared_again_is_a_review(own_pass,
         patch.setattr(line_inference, "current_answer", locked)
         answer = send("locked").raise_for_status().json()
     assert answer["verdict"] == "재검" and answer["reasons"] == ["not_delivered"], answer
-    assert answer["carriedDecision"] is None
+    assert answer["decisionSourceRun"] is None
     record = recorded(project, answer)
     assert (record["verdict"], record["reasons"]) == ("재검", ["not_delivered"]), record
     again = send("locked").raise_for_status().json()

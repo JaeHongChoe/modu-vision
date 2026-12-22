@@ -66,7 +66,7 @@ def own_pass(reviewers, line, monkeypatch):  # noqa: F811
     # The control: with nobody's reject and no failure, the same request is the model's own automatic pass.
     control = send("control").raise_for_status().json()
     must(summary_of(control) == ("합격", ["OK"], True), summary_of(control))
-    must(control["carriedDecision"] is None, control)
+    must(control["decisionSourceRun"] is None, control)
     return other, run, summary, project, send
 
 

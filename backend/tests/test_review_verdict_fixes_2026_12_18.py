@@ -261,7 +261,7 @@ def test_a_line_pass_repeated_from_a_reversed_decision_is_not_left_counted_as_a_
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
     answer = api.post(base + "/models/operating/infer", files={"file": ("part.png", png(dot=0), "image/png")},
                       headers={"Authorization": "Bearer " + key, "Idempotency-Key": "part-1"}).json()
-    assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(first), answer
+    assert answer["verdict"] == "합격" and answer["decisionSourceRun"] == run_id(first), answer
     before = trends(api, base)
     assert before["passed"] == 2, before  # the inspection's pass and the line's repeat of it
     # The inspector takes the pass back. The part the line released on it has already moved on.
@@ -531,7 +531,7 @@ def test_a_withdrawn_line_pass_waits_for_a_person_is_announced_and_leaves_the_se
                         headers={"Authorization": "Bearer " + key, "Idempotency-Key": request_key})
 
     answer = send().json()
-    assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(first)
+    assert answer["verdict"] == "합격" and answer["decisionSourceRun"] == run_id(first)
     assert api.get(base + "/operations-status").json()["withdrawnLinePasses"] is None
     assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
     record = ledger(api, base)[answer["decisionId"]]
@@ -802,7 +802,7 @@ def test_a_carried_line_pass_from_before_the_upgrade_is_not_left_a_pass_when_its
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
     answer = api.post(base + "/models/operating/infer", files={"file": ("part.png", png(dot=0), "image/png")},
                       headers={"Authorization": "Bearer " + key, "Idempotency-Key": "part-1"}).json()
-    assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(first)
+    assert answer["verdict"] == "합격" and answer["decisionSourceRun"] == run_id(first)
     # What an installation of the earlier version holds: the record names the original inspection, the person
     # and the time of the decision, but nothing tracks it as a repeat.
     with decision_records.connection(store.v2_dir(project)) as db:
@@ -1250,7 +1250,7 @@ def test_the_upgrade_follows_withdraws_or_marks_unverified_each_line_pass_of_an_
         name, data = (("part0.png", png(dot=0)) if number == 0 else (f"other{number}.png", png(dot=10 + number)))
         answer = api.post(base + "/models/operating/infer", files={"file": (name, data, "image/png")},
                           headers={"Authorization": "Bearer " + key, "Idempotency-Key": f"part-{number}"}).json()
-        assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(run), answer
+        assert answer["verdict"] == "합격" and answer["decisionSourceRun"] == run_id(run), answer
         answers.append(answer["decisionId"])
     # What an installation of the earlier version holds: nothing follows these passes. Since then the second
     # one's original was reversed, and the third record no longer says who decided its original.

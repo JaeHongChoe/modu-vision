@@ -175,7 +175,7 @@ def test_a_pass_repeated_from_a_person_is_no_way_around_it(reviewers):  # noqa: 
     plain = send("plain")
     must(plain["verdict"] == "합격" and plain["carriedDecision"], said(plain))
     answer = send("part", capture="unproven")
-    check(said(answer) == HELD and not answer["carriedDecision"], said(answer))
+    check(said(answer) == HELD and not answer["decisionSourceRun"], said(answer))
     check(said(recorded(project, answer)) == HELD, "recorded as a pass")
     # The one answered before the device said so stops being a pass with the first resend that says it.
     check(said(send("plain", capture="unproven")) == HELD and said(recorded(project, plain)) == HELD, "still a pass")

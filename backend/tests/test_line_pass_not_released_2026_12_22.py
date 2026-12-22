@@ -120,7 +120,7 @@ def test_a_photo_people_passed_in_an_inspection_is_no_pass_on_the_line(reviewers
 
     monkeypatch.setattr(line_answers, "PASS_RELEASED", True)
     earlier = send("earlier")
-    must(earlier["verdict"] == "합격" and earlier["carriedDecision"], said(earlier))
+    must(earlier["verdict"] == "합격" and earlier["decisionSourceRun"], said(earlier))
     switch_off(monkeypatch)
     for request in ("earlier", "new", "new"):
         check(said(send(request)) == HELD, request)

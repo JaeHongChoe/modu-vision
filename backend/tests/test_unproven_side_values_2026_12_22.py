@@ -141,14 +141,14 @@ def test_nothing_that_leaves_the_product_reads_as_a_pass(sender, reviewers, monk
                         lambda _url, data, _headers: told.append(json.loads(data)) or 200)
     for _ in range(8):
         decision_records.deliver(store.v2_dir(project))
-    told = [body for body in told if body.get("decisionId") == answer["decisionId"] and body.get("overrideHistory")]
-    must(told, "nothing was sent to the receiver")
+    told = [body for body in told if body.get("decisionId") == answer["decisionId"]]
+    must(told and told[-1]["reasons"] == ["capture_unproven"], "the person's word was not sent to the receiver")
     sent.update({f"notice {index}": body for index, body in enumerate(told)})
     for name, body in sent.items():
         found = [place for place in reads_as_a_pass(body) if not place.startswith(".policy")]
         check(not found, (name, found))
         check(body.get("humanVerdict") is None, (name, body.get("humanVerdict")))
-        if name == "a resend":  # a line is told no history at all
+        if name == "a resend" or name.startswith("notice"):  # a line and the receiver of its notices are told no history at all
             check("overrideHistory" not in body, name)
             continue
         history = body.get("overrideHistory") or body.get("history")

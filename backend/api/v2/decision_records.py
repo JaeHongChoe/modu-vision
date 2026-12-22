@@ -450,6 +450,31 @@ def _opinions(value):
     return out
 
 
+# What a device or the receiver of the notices is told of a line record: what was judged, the verdict, its reasons and the
+# decision id. A list of what goes out, so that a field added to the records later stays here until it is put in.
+_LINE_TOLD = frozenset((
+    "decisionId", "time", "project", "source", "commissioningRun", "lineKey", "name", "partId", "approximatePart", "photoHash",
+    "capture", "modelId", "modelVersion", "modelDisplayName", "policyVersion", "policy", "fieldAssignment", "verdict", "reasons",
+    "reasonDetails", "regions", "alignment", "upright", "decisionSourceRun", "changedAfterFirstReply"))
+# Inside those, wherever it stands: who, when, how long, and what they wrote.
+_ABOUT_PEOPLE = frozenset(("actor", "reviewer", "firstReviewer", "reviewedAt", "by", "note", "visibleMs", "changedAt",
+                           "exceptionReason"))
+
+
+def for_line(record):
+    """THE SHAPE of a line record outside the server: the answer to a line, first or repeated, and the notice of it. Nothing
+    about the people who decided: not who, when, how many or what they said before (ruling of 2026-12-23). The names of the
+    fields that said so stay in the answer, empty (``LineAnswer``)."""
+    def bare(value):
+        if isinstance(value, list):
+            return [bare(inner) for inner in value]
+        if isinstance(value, dict):
+            return {key: None if key in _ABOUT_PEOPLE else bare(inner) for key, inner in value.items()}
+        return value
+
+    return {key: bare(value) for key, value in record.items() if key in _LINE_TOLD}
+
+
 def as_sent(record):
     """THE LAST STEP before a record leaves the product: an answer, a list, a file, a notice. A person's pass on a record
     whose photo is not proven to show its part passes nothing (``verdicts.unproven``), so nobody outside reads one there:
@@ -1278,6 +1303,8 @@ def _deliver_one(directory):
             notice["message"] = "검사 입력 상태를 확인하십시오."
     if notice.get("type") in OPERATIONAL_ALERTS:
         body = json.dumps(notice, ensure_ascii=False)
+    elif notice.get("source") == "api" and "decisionId" in notice:
+        body = json.dumps(for_line(notice), ensure_ascii=False)
     elif (sent := as_sent(notice)) is not notice:
         body = json.dumps(sent, ensure_ascii=False)
     payload = body.encode()

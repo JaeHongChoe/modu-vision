@@ -188,7 +188,7 @@ def test_carried_after_redesignation(reviewers):
         return infer(api, base, key, png(), request="part").raise_for_status().json()
 
     first = send()
-    assert first["verdict"] == "합격" and first["carriedDecision"]
+    assert first["verdict"] == "합격" and first["decisionSourceRun"]
     with store.transaction(project) as state:
         store.add_job(state, "other", "training", last_state="done")
         state["activeModelId"] = "other"

@@ -29,7 +29,7 @@ def test_rv4_5_an_earlier_versions_confirmed_line_repeat_is_linked_again_from_it
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
     answer = api.post(base + "/models/operating/infer", files={"file": ("part.png", png(dot=0), "image/png")},
                       headers={"Authorization": "Bearer " + key, "Idempotency-Key": "part-0"}).json()
-    assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(run), answer
+    assert answer["verdict"] == "합격" and answer["decisionSourceRun"] == run_id(run), answer
     identifier = answer["decisionId"]
     # As the earlier version left the record after one person confirmed the pass (RV4-5): no link to what it
     # repeated, no line_copies row. The first answer kept for the request key still names it.
