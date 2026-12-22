@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.api.v2 import decision_records
+from backend.assistant.approval_delivery import NOT_SHOWN
 from backend.tests.test_assistant_decision_preview import inspection_project, pending
 from backend.tests.test_assistant_product_journeys import API, BASE, session, wait
 from backend.tests.test_team_server import ORIGIN, login
@@ -31,10 +32,16 @@ def test_two_sessions_can_confirm_only_one_removal(session):
     rid, provider, event = pending(session, "delete_project", dict(project_id=pid))
     url = f"{BASE}/runs/{rid}/approval"
     body = dict(requestId=event["requestId"], approve=True)
-    peers = [TestClient(app, base_url=ORIGIN) for _ in range(2)]
+    peers = [TestClient(app, base_url=ORIGIN) for _ in range(3)]
     for peer in peers:
         peer.headers.update(login(peer, "admin"))
+    unseen = peers.pop()
     try:
+        # Only a login session that received the whole card may approve it.
+        refused = unseen.post(url, json=body)
+        assert refused.status_code == 409 and refused.json()["detail"] == NOT_SHOWN, refused.text
+        for peer in peers:
+            assert peer.get(f"{BASE}/runs/{rid}/events").json()["state"] == "approval"
         with ThreadPoolExecutor(2) as pool:
             replies = list(pool.map(lambda peer: peer.post(url, json=body), peers))
         assert [r.json() for r in replies if r.is_success] == [
@@ -45,7 +52,7 @@ def test_two_sessions_can_confirm_only_one_removal(session):
         assert client.get(f"{API}/{pid}").status_code == 404
         assert provider.calls == ["delete_project"]
     finally:
-        for peer in peers:
+        for peer in [*peers, unseen]:
             peer.close()
 
 
@@ -60,7 +67,8 @@ def test_project_removal_shows_archived_runs_and_delivery_counts_before_approval
                    (8, "backup_failed", "{}", "2026-01-01T00:00:00Z", 10))
     rid, _, event = pending(session, "delete_project", {"project_id": pid})
     assert event["target"] == dict(project_id=pid, projectName="판정 점검",
-                                   removal=dict(inspections=1, decisions=1, pending=1, failed=1))
+                                   removal=dict(photos=0, excluded=0, models=0, snapshots=0, trainingOriginals=0,
+                                                inspections=1, decisions=1, pending=1, failed=1))
     assert removal(client, rid, event, False) == {"accepted": True}
     assert wait(client, rid, "failed")["events"][-1]["status"] == 403
     assert client.get(path).is_success

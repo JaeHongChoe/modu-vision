@@ -5,7 +5,7 @@ import os
 import shutil
 import uuid
 
-from . import photo_pages, store
+from . import photo_pages, read_form, store
 
 _INSTANCE = uuid.uuid4().hex
 
@@ -77,6 +77,8 @@ def _discard(project, path):
 
 
 def recover(project):
+    if read_form.active():
+        return
     root = store.v2_dir(project)
     folder = root / ".uploads"
     if not folder.is_dir():

@@ -270,6 +270,7 @@ def test_markup_and_formulas_in_names_are_data_in_routes_and_text_in_reports(tea
     config = tmp_path / "folders.json"
     config.write_text(json.dumps({"input": {"camera": str(camera)}, "output": {}}), encoding="utf-8")
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(camera))
     run = client.post(f"{base}/models/{model}/inspections/folder", headers=headers, json={"folder": "camera"})
     assert run.status_code == 202, run.text
     jid = run.json()["id"]

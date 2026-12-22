@@ -3,7 +3,9 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
+import time
 from types import SimpleNamespace
 import uuid
 
@@ -54,8 +56,25 @@ def identity_boundary(monkeypatch, fixture, mode, *, stop_on_observation=True):
     fixture.update(original_cmdline=original_cmdline, comparisons=[], observed_rows=[], returned_rows=[],
                    session_faults=0, census_active=False)
 
-    def initialize(owner, *args, **kwargs):
-        original_init(owner, *args, **kwargs)
+    def exec_published(process):
+        # Linux resumes the parent of a vfork()ed child (CPython's Popen) once the
+        # child's new image is mapped but before its argv is copied in, so for a
+        # moment the child reads as an empty command. The owner then rightly
+        # withholds the leader identity (the admission tests cover that path).
+        # These cases are about an established leader: start them once the exec
+        # has finished, read with the unmodified reader.
+        while process.poll() is None:
+            try:
+                if original_cmdline(psutil.Process(process.pid)):
+                    return
+            except psutil.NoSuchProcess:
+                return
+            time.sleep(.001)
+
+    def initialize(owner, process, *args, **kwargs):
+        if isinstance(process, subprocess.Popen):
+            exec_published(process)
+        original_init(owner, process, *args, **kwargs)
         fixture['owner'] = owner
         assert owner.leader is not None and owner.leader[1]
 

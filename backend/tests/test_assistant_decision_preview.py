@@ -63,6 +63,19 @@ def approve(client, initiated, *, changed=False):
         assert provider.calls == [event["tool"], "final"]
 
 
+def test_review_approval_records_the_screen_time_instead_of_tool_arguments(session, inspection_project):
+    _, client = session
+    args, path, policy = inspection_project
+    approve(client, pending(session, "review_inspection", dict(args, body=dict(decision="NG"))))
+    rid, _, event = pending(session, "review_inspection", dict(args, body=dict(
+        decision="OK", override=True, policyRevision=policy, revision=1, visibleMs=9000)))
+    assert all(row["path"] != "body.visibleMs" for row in event["writeValues"]["rows"])
+    respond(client, rid, "approval", event, approve=True, visibleMs=471)
+    assert wait(client, rid, "done", "failed")["state"] == "done"
+    row, = client.get(path.split("/inspections/")[0] + "/decisions").json()["items"]
+    assert row["overrideHistory"][-1]["visibleMs"] == 471
+
+
 def test_decision_and_undo_preview_matches_a_single_stored_photo(session, inspection_project):
     _, client = session
     args, path, policy = inspection_project
@@ -188,7 +201,10 @@ def test_line_approval_includes_undo_effect_but_not_operator_identity():
     assert view["previous"] == "NG" and view["initial"] == "REVIEW"
     assert view["photoName"] == "재검.png" and view["revision"] == 1 and view["imageAvailable"]
     assert "담당자" not in str(view)
-    for broken in ({"source": "watch"}, {"project": "other"}, {"fieldAssignment": None}):
+    # Which line records can be decided is the confirmation route's rule: a kept photo is enough without a
+    # field assignment, and a record with neither a kept photo nor an assignment cannot be decided.
+    assert decision_preview._from_line(json.dumps({**item, "fieldAssignment": None}), target)["imageAvailable"]
+    for broken in ({"source": "watch"}, {"project": "other"}, {"fieldAssignment": None, "fieldImageAvailable": False}):
         with pytest.raises(HTTPException, match="422"):
             decision_preview._from_line(json.dumps({**item, **broken}), target)
     for changed in ({"overrideHistory": []}, {"humanVerdict": None}):
@@ -209,6 +225,10 @@ def test_sorting_label_ok_is_not_an_accept_and_a_failed_photo_never_passes(monke
     monkeypatch.setattr(inspection.carry, "read", lambda *_: {})
     with closing(sqlite3.connect(":memory:")) as db:
         db.execute("create table run(spec text)")
+        # As a run file, or the copy of an older one that a card reads, always has them.
+        db.execute("create table evidence(pid integer primary key, details text)")
+        db.execute("""create index invalidated_model_ids on evidence(pid)
+                      where json_extract(details,'$.modelInputIssue')=1""")
         db.execute("insert into run values(?)", (json.dumps(spec),))
         view = decision_preview._from_inspection(db, target, "review_inspection")
         assert view["mode"] == "sorting" and view["initial"] == "REVIEW"

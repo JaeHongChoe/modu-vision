@@ -87,6 +87,15 @@ def read_legacy(project: dict) -> dict:
     return data
 
 
+def preview_state(project: dict) -> dict:
+    """Do not finalize partitions, migrate a legacy catalogue or refresh indexes for a card."""
+    from .photo_pages import arranged_connection, metadata, records
+
+    with project_lock(project), arranged_connection(project) as db:
+        state, _ = metadata(db)
+        return dict(state, photos=records(db, "photos"), jobs=records(db, "jobs"))
+
+
 def read_state(project: dict) -> dict:
     from .photo_pages import connection, metadata, records, finish_partitions
     with project_lock(project), connection(project) as db:
@@ -96,7 +105,9 @@ def read_state(project: dict) -> dict:
 
 
 def write_state(project: dict, state: dict) -> None:
+    from . import read_form
     from .photo_pages import connection, replace
+    read_form.require_write()
     with project_lock(project), connection(project) as db:
         replace(db,project,state)
 
@@ -105,14 +116,32 @@ def write_state(project: dict, state: dict) -> None:
 check_before_update: ContextVar[Callable[[dict, dict], None] | None] = ContextVar("check_before_update", default=None)
 
 
+def require_approved(project: dict, state: dict | None = None) -> None:
+    """The final check of an approval, under the project lock and before anything is stored."""
+    check = check_before_update.get()
+    if check is not None:
+        check(project, state if state is not None else preview_state(project))
+
+
+def _next_state(project: dict) -> dict:
+    """The state a change starts from. The splits that an import left open are arranged in a private copy here and
+    stored together with the change. A change that is refused stores neither."""
+    from .photo_pages import connection, metadata, records
+    with connection(project) as db:
+        state, _ = metadata(db)
+        if not state.get("partitionsPending"):
+            return dict(state, photos=records(db, "photos"), jobs=records(db, "jobs"))
+    return preview_state(project)
+
+
 @contextmanager
 def transaction(project: dict) -> Iterator[dict]:
     """Read-modify-write of the project's state under its lock; written only when the block succeeds."""
+    from . import read_form
+    read_form.require_write()
     with project_lock(project):
-        state = read_state(project)
-        check = check_before_update.get()
-        if check is not None:
-            check(project, state)
+        state = _next_state(project)
+        require_approved(project, state)
         yield state
         write_state(project, state)
 
@@ -211,7 +240,7 @@ def normal_names(state: dict) -> Optional[List[str]]:
 def invalidate_normal_role(state: dict, actor: str) -> None:
     """A return to an old role must not revive its approval or a pending automatic pass."""
     state["normalRevision"] = state.get("normalRevision", 0) + 1
-    invalidate_pass_exceptions(state, actor, "정상 이름표가 바뀌어 자동 합격 예외를 해제했습니다.",
+    invalidate_pass_exceptions(state, actor, "양품 이름표가 바뀌어 자동 합격 예외를 해제했습니다.",
                                changed_rule=bool(state.get("normal_label") or state["normalRevision"] > 1))
 
 
@@ -239,6 +268,27 @@ def set_normal_label(state: dict, label: Optional[str], *, actor="server") -> No
         state.pop("normalLabelRequired", None)
     state["normal_label"] = label
     state["normal_aliases"] = []
+
+
+DEFAULT_MISS_RATE_TARGET = .05
+
+
+def miss_rate_target(state: dict) -> float:
+    """The miss-rate target in force: the project's own, but never looser than the shipped default.
+
+    A manager may tighten it freely. A looser value (stored by an earlier version) is not honored: it would open
+    automatic pass on less evidence than the default asks for."""
+    value = state.get("missRateTarget")
+    return DEFAULT_MISS_RATE_TARGET if value is None else min(float(value), DEFAULT_MISS_RATE_TARGET)
+
+
+def require_target_within_default(value) -> None:
+    """Refuse a miss-rate target looser than the shipped default, for everyone."""
+    if value is not None and value > DEFAULT_MISS_RATE_TARGET + 1e-12:
+        raise ApiV2Error(422, "miss_rate_target_too_loose",
+                         f"불량을 놓칠 수 있는 비율의 목표는 기본값({DEFAULT_MISS_RATE_TARGET:.0%})보다 느슨하게 정할 수 없습니다. "
+                         f"{DEFAULT_MISS_RATE_TARGET:.0%} 이하의 값을 입력하십시오.",
+                         details={"maximum": DEFAULT_MISS_RATE_TARGET})
 
 
 def review_threshold(state: dict) -> float:
@@ -403,13 +453,14 @@ def job_entry(project: dict, job_id: str) -> dict:
     """The job if it was started for this project through v2; any other id is 404."""
     if not isinstance(job_id, str) or len(job_id) > 128:
         raise ApiV2Error(404, "not_found", "작업을 이 프로젝트에서 찾을 수 없습니다.")
+    from . import read_form
     from .photo_pages import connection
     with connection(project) as db:
         row = db.execute("SELECT body FROM jobs WHERE id=?", (job_id,)).fetchone()
     entry = json.loads(row[0]) if row else None
     if entry is None:
         raise ApiV2Error(404, "not_found", "작업을 이 프로젝트에서 찾을 수 없습니다.")
-    return entry
+    return read_form.as_recorded(job_id, entry)
 
 
 def safe_relative_path(raw: object) -> PurePosixPath:
@@ -430,7 +481,8 @@ def safe_relative_path(raw: object) -> PurePosixPath:
 
 @contextmanager
 def edit_job(project, jid):
-    from . import photo_pages
+    from . import photo_pages, read_form
+    read_form.require_write()
     with project_lock(project), photo_pages.connection(project) as db:
         entry = job_entry(project,jid)
         yield entry

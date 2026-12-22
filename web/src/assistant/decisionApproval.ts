@@ -33,6 +33,21 @@ export type Verification = {
   mark?: RegionMark;
 };
 
+/** 기록한 뒤 남는 판정. 서버가 제품의 판정 규칙으로 계산해 보낸다. 없거나 읽을 수 없으면 승인하지 않는다. */
+function outcomeOf(review: Record<string, unknown>, verdictLabel: (v: unknown) => string | null) {
+  const value = review.outcome;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const { verdict, secondCheck } = value as Record<string, unknown>;
+  const after = verdict === 'REVIEW' ? '재검' : verdictLabel(verdict);
+  if (!after || (secondCheck !== null && secondCheck !== 'pending' && secondCheck !== 'drawn'))
+    return null;
+  return {
+    after,
+    lines:
+      secondCheck === 'pending' ? [D.waits] : secondCheck === 'drawn' ? [D.waitsWhenDrawn] : [],
+  };
+}
+
 function regionChange(target: ApprovalItem['target'], review: Record<string, unknown>) {
   const value = review.region;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -101,8 +116,11 @@ function fromLine(target: ApprovalItem['target'], review: Record<string, unknown
   const { decision_id: id, verdict, revision } = target;
   const { previous, initial, imageAvailable, recordedAt } = review;
   const machine = initial === 'REVIEW' ? '재검' : asVerdict(initial);
-  const current = previous === null ? machine : asVerdict(previous);
-  const after = verdict === null ? machine : asVerdict(verdict);
+  // 지금 기록의 판정이다. 앞서 낸 사람의 의견(previous)과 다를 수 있다.
+  const current = review.standing === 'REVIEW' ? '재검' : asVerdict(review.standing);
+  const opinion = asVerdict(verdict);
+  const undone = verdict === null && machine ? { after: machine, lines: [] } : null;
+  const outcome = undone ?? (opinion && outcomeOf(review, asVerdict));
   const stamp = typeof recordedAt === 'string' ? formatEventTime(recordedAt, true) : null;
   if (
     !runId(id) ||
@@ -111,29 +129,22 @@ function fromLine(target: ApprovalItem['target'], review: Record<string, unknown
     !stamp ||
     !machine ||
     !current ||
-    !after ||
+    (previous !== null && !asVerdict(previous)) ||
+    !outcome ||
     previous === verdict ||
     (previous !== null && revision === 0) ||
     review.mode !== 'line' ||
     !readable(review.photoName)
   )
     return null;
+  const { after } = outcome;
   const lines = [
     '라인 검사 · 결정 번호 ' + id.slice(0, 8),
     stamp,
-    current === after
-      ? verdict === null
-        ? D.sameUndo(machine)
-        : D.same(after)
-      : (verdict === null
-          ? '사람의 판정 되돌리기'
-          : previous === null
-            ? '판정 확정'
-            : '확정 판정 변경') +
-        ' · ' +
-        current +
-        ' → ' +
-        after,
+    ...(opinion
+      ? [D.opinion(opinion), D.outcome(current, after)]
+      : [current === after ? D.sameUndo(machine) : D.undo(current, after)]),
+    ...outcome.lines,
   ];
   if (previous !== null && verdict !== null) lines.push('최초 판정 · ' + machine);
   if (verdict === null && initial === 'OK') lines.push(D.undoPass);
@@ -235,11 +246,7 @@ export function decisionChange({ tool, target }: ApprovalItem) {
     if (tool === 'undo_inspection') {
       if (!version || !human || !integer(revision, 1)) return null;
       const restored = reviewAfterUndo ? '재검토 필요' : machine;
-      lines.push(
-        human === restored
-          ? D.sameUndo(machine)
-          : '사람의 판정 되돌리기 · ' + human + ' → ' + restored,
-      );
+      lines.push(human === restored ? D.sameUndo(machine) : D.undo(human, restored));
       if (!reviewAfterUndo && !initialClass && initial === 'OK') lines.push(D.undoPass);
     } else if (tool === 'review_inspection') {
       if (
@@ -251,22 +258,16 @@ export function decisionChange({ tool, target }: ApprovalItem) {
           (initial !== 'REVIEW' || initialClass || human))
       )
         return null;
-      const after = sorting ? label(decision) : asVerdict(decision);
-      if (!after) return null;
+      const opinion = sorting ? label(decision) : asVerdict(decision);
+      const outcome = opinion && outcomeOf(review, sorting ? label : asVerdict);
+      if (!outcome) return null;
+      const { after } = outcome;
       if (failed) {
         if (decision !== 'NG' || !readable(closureReason) || target.override) return null;
         lines.push('불합격으로 마감 · ' + current + ' → ' + after, '마감 사유 · ' + closureReason);
       } else {
         if (closureReason !== null) return null;
-        lines.push(
-          current === after
-            ? D.same(after)
-            : (target.override || human ? '판정 변경' : '판정 확정') +
-                ' · ' +
-                current +
-                ' → ' +
-                after,
-        );
+        lines.push(D.opinion(opinion), D.outcome(current, after), ...outcome.lines);
         if (!sorting && decision === 'OK') lines.push(D.pass);
       }
     } else return null;

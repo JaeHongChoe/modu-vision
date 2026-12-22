@@ -83,21 +83,26 @@ def _index_models(db, project):
                   WHERE json_extract(body,'$.inputFormatBlocked')=1""")
 
 
+def _indexes(db):
+    return {name for name, in db.execute("""SELECT name FROM sqlite_master WHERE
+        (type='index' AND name IN ('photo_input_issues','model_input_issues'))
+        OR (type='table' AND name='repaired_preview_models')""")}
+
+
+def indexed(db):
+    return len(_indexes(db)) == 3
+
+
 def ensure_index(db, project):
     """Check headers once per legacy catalogue. New imports are checked before being indexed."""
-    def indexes():
-        return {name for name, in db.execute("""SELECT name FROM sqlite_master WHERE
-            (type='index' AND name IN ('photo_input_issues','model_input_issues'))
-            OR (type='table' AND name='repaired_preview_models')""")}
-
-    if len(indexes()) == 3:
+    if indexed(db):
         return
     with store.project_lock(project):
-        if len(indexes()) == 3:
+        if indexed(db):
             return
         with db:
             db.execute("BEGIN IMMEDIATE")
-            existing = indexes()
+            existing = _indexes(db)
             if "photo_input_issues" not in existing:
                 _index_photos(db, project)
             if "model_input_issues" not in existing:

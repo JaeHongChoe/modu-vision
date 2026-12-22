@@ -1,49 +1,107 @@
 """Installation-owned credentials for the single-photo endpoint."""
+from collections import OrderedDict
 from contextlib import closing, contextmanager
 import hashlib
+import re
 import json
 import secrets
 import sqlite3
+import threading
 import time
 import unicodedata
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 from backend.team_upgrade_precheck import readable_review
+from . import read_form
 from .errors import ApiV2Error
 
 KEY_REVISION = "X-Modu-Line-Key-Revision"
 
 
+# Avoid a checkpoint on each close while keeping each transaction durable.
+_kept = OrderedDict()
+_kept_guard = threading.Lock()
+_KEPT_STORES = 4
+
+
+def _keep(path):
+    """Switch the store to the write-ahead log once and keep a connection that has the log open. A store that cannot
+    be switched now (another connection holds it) works as before and is tried again by the next connection."""
+    key = str(path)
+    with _kept_guard:
+        if key in _kept:
+            _kept.move_to_end(key)
+            return
+    from backend.engine.sqlite_wal import use_wal
+    keeper = sqlite3.connect(path, timeout=10, check_same_thread=False)
+    try:
+        keeper.execute("pragma synchronous=full")
+        use_wal(keeper, timeout=1)
+        # A connection opens the log and its index at its first read; a store just created has nothing to read yet,
+        # which is why this runs after the first connection has written the tables.
+        keeper.execute("select count(*) from sqlite_master").fetchone()
+    except sqlite3.Error:
+        keeper.close()
+        return
+    with _kept_guard:
+        if key in _kept:
+            keeper.close()
+            return
+        _kept[key] = keeper
+        while len(_kept) > _KEPT_STORES:
+            _kept.popitem(last=False)[1].close()
+
+
+def _arrange(db):
+    db.execute("""create table if not exists keys(id text primary key, project text, digest text unique,
+               revoked integer default 0, window integer default 0, used integer default 0)""")
+    db.execute("create table if not exists audit(at real, key_id text, project text, event text, actor text)")
+    db.execute("create index if not exists audit_by_project_event on audit(project,event,key_id,at)")
+    db.execute("create index if not exists audit_by_time on audit(at)")
+    if db.execute("pragma user_version").fetchone()[0] == 0:
+        db.execute("begin immediate")
+        if db.execute("pragma user_version").fetchone()[0] == 0:
+            db.execute("""create table key_stats(id text primary key, creator text, created real,
+                       last_used real, total integer not null default 0)""")
+            db.execute("""insert into key_stats
+                select k.id, max(case when event='created' then actor end),
+                       min(case when event='created' then at end),
+                       max(case when event='200' then at end),
+                       count(case when event='200' then 1 end)
+                from keys k left join audit a on a.key_id=k.id group by k.id""")
+            db.execute("pragma user_version=1")
+        db.commit()
+    db.execute("""create table if not exists key_input(
+               id text primary key, last_photo real not null, model text not null)""")
+    db.execute("""create table if not exists key_settings(
+               id text primary key, name text not null, monitor_since real)""")
+    db.execute("create table if not exists key_errors(id text primary key, at real, message text)")
+    db.execute("""create table if not exists key_model_switches(
+               id text, at real, previous_model text, model text, primary key(id, at))""")
+
+
 @contextmanager
 def connect(projects_dir):
-    with closing(sqlite3.connect(projects_dir.parent / "line-keys.sqlite", timeout=10)) as db, db:
-        db.execute("""create table if not exists keys(id text primary key, project text, digest text unique,
-                   revoked integer default 0, window integer default 0, used integer default 0)""")
-        db.execute("create table if not exists audit(at real, key_id text, project text, event text, actor text)")
-        db.execute("create index if not exists audit_by_project_event on audit(project,event,key_id,at)")
-        db.execute("create index if not exists audit_by_time on audit(at)")
-        if db.execute("pragma user_version").fetchone()[0] == 0:
-            db.execute("begin immediate")
-            if db.execute("pragma user_version").fetchone()[0] == 0:
-                db.execute("""create table key_stats(id text primary key, creator text, created real,
-                           last_used real, total integer not null default 0)""")
-                db.execute("""insert into key_stats
-                    select k.id, max(case when event='created' then actor end),
-                           min(case when event='created' then at end),
-                           max(case when event='200' then at end),
-                           count(case when event='200' then 1 end)
-                    from keys k left join audit a on a.key_id=k.id group by k.id""")
-                db.execute("pragma user_version=1")
-            db.commit()
-        db.execute("""create table if not exists key_input(
-                   id text primary key, last_photo real not null, model text not null)""")
-        db.execute("""create table if not exists key_settings(
-                   id text primary key, name text not null, monitor_since real)""")
-        db.execute("create table if not exists key_errors(id text primary key, at real, message text)")
-        db.execute("""create table if not exists key_model_switches(
-                   id text, at real, previous_model text, model text, primary key(id, at))""")
+    path = projects_dir.parent / "line-keys.sqlite"
+    if read_form.active():
+        # The table made last is there: nothing is missing from the current shape.
+        with read_form.shaped(path, lambda db: db.execute(
+                "select 1 from sqlite_master where name='key_model_switches'").fetchone(), _arrange, timeout=10) as db:
+            yield db.seal()
+        return
+    with closing(sqlite3.connect(path, timeout=10)) as db, db:
+        # Never inherit a build's NORMAL default, even for usage and refusal records.
+        db.execute("pragma synchronous=full")
+        _arrange(db)
         yield db
+    _keep(path)
+
+
+# Who issued, changed, paused or revoked a key stays on record: only line checks count towards the row cap.
+KEY_EVENTS = ("created", "configured", "resumed", "revoked")
+AUDIT_ROWS = 100000
 
 
 def audit(db, kid, project, event, actor):
@@ -55,7 +113,8 @@ def audit(db, kid, project, event, actor):
         return
     row = db.execute("insert into audit values(?,?,?,?,?)", (now, kid, project, event, actor))
     db.execute("delete from audit where at < ?", (now - 90 * 86400,))
-    db.execute("delete from audit where rowid <= ?", (row.lastrowid - 100000,))
+    db.execute(f"delete from audit where rowid <= ? and event not in ({','.join('?' * len(KEY_EVENTS))})",
+               (row.lastrowid - AUDIT_ROWS, *KEY_EVENTS))
     if event == "created":
         db.execute("insert into key_stats(id,creator,created) values(?,?,?)", (kid, actor, now))
     elif event == "200":
@@ -104,6 +163,15 @@ def _review(db, project, kid):
 
 
 def review(folder, project, kid):
+    from .approval_revision import previewing
+    if previewing.get():
+        path = folder.parent / "line-keys.sqlite"
+        if not path.exists():
+            return None
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=10)) as db:
+            if not db.execute("select 1 from sqlite_master where name='key_settings'").fetchone():
+                db.execute("create temp table key_settings(id text primary key, name text, monitor_since real)")
+            return _review(db, project, kid)
     with connect(folder) as db:
         return _review(db, project, kid)
 
@@ -172,6 +240,14 @@ def list_keys(folder, project, limit=100, offset=0):
         ]
 
 
+def _known_project(db, folder, project):
+    """A project this installation has: one with a key, or a project folder (named ``<name>-<id>``)."""
+    if db.execute("select 1 from keys where project=? limit 1", (project,)).fetchone():
+        return True
+    return isinstance(project, str) and re.fullmatch(r"[0-9a-f]{8}", project) is not None and any(
+        path.is_dir() for path in Path(folder).glob(f"*-{project}"))
+
+
 def authorize(folder, project, token):
     with connect(folder) as db:
         db.execute("begin immediate")
@@ -186,8 +262,19 @@ def authorize(folder, project, token):
             db.execute("update keys set window=?,used=? where id=?",
                        (minute, row[3]+1 if row[2] == minute else 1, row[0]))
             status = 200
-        audit(db, row[0] if row else None, project, str(status), "line")
+        # Failures for project numbers that do not exist are not recorded: anonymous traffic varying the
+        # number would otherwise add a row per request.
+        if row or _known_project(db, folder, project):
+            audit(db, row[0] if row else None, project, str(status), "line")
         return status, row[0] if row else None
+
+
+def key_name(folder, kid):
+    """The equipment name a key has now: None for a key of an earlier version that has none, or one whose
+    stored name cannot be shown."""
+    with connect(folder) as db:
+        row = db.execute("select name from key_settings where id=?", (kid,)).fetchone()
+    return row[0] if row and readable_name(row[0]) else None
 
 
 def record_photo(folder, kid, model, received_at):

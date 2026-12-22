@@ -22,11 +22,26 @@ export function removalPreview(item: ApprovalItem, project: string): string[] | 
     Array.isArray(removal)
   )
     return null;
-  const { inspections, decisions, pending, failed } = removal as Record<string, unknown>;
+  const {
+    photos,
+    excluded,
+    models,
+    snapshots,
+    trainingOriginals: originals,
+    inspections,
+    decisions,
+    pending,
+    failed,
+  } = removal as Record<string, unknown>;
+  if (!count(photos) || !count(excluded) || !count(models) || !count(snapshots)) return null;
+  if (!count(originals)) return null;
   if (!count(inspections) || !count(decisions) || !count(pending) || !count(failed)) return null;
   return [
     R.project(project),
-    M.approval.projectDelete(item.photoCount, item.modelCount),
+    M.approval.projectDelete(photos, models),
+    R.photos(photos, excluded),
+    R.models(models, snapshots),
+    ...(originals ? [R.originals(originals)] : []),
     R.records(inspections, decisions),
     R.alerts(pending, failed),
     R.effect,

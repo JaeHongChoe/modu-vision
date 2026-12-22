@@ -128,7 +128,7 @@ export const enhancement = {
   recipeOffSaved: '검사 전처리를 껐습니다. 다음 학습부터 원본을 씁니다.',
   recipeBusy: '학습이나 검사가 진행 중이면 바꿀 수 없습니다. 끝난 뒤에 바꾸십시오.',
   recipeExisting: '이미 학습한 모델은 학습할 때의 설정을 계속 씁니다.',
-  recipeCheck: '설정하기 전에 검사 영향 확인에서 놓친 불량이 늘지 않는지 보십시오.',
+  recipeCheck: '설정하기 전에 검사 영향 확인에서 양품으로 본 불량이 늘지 않는지 보십시오.',
   openImpact: '검사 영향 확인 열기',
   recipeReadFailed: '지금 설정된 검사 전처리를 읽지 못했습니다.',
   modelsFailed: '복원 모델 목록을 읽지 못했습니다.',
@@ -274,7 +274,7 @@ export const enhancement = {
     `‘${name}’ 모델로 시험 사진 ${num(count)}장을 보정 전후에 각각 판정합니다.`,
   impactEvidence: '시험 결과를 보고 보정 방법을 정했다면 새 사진으로 최종 성능을 확인하십시오.',
   impactSorting:
-    '이 모델은 사진을 종류별로 분류합니다. 양품과 불량을 판정하지 않아 보정 전후의 놓친 불량과 과검출을 비교할 수 없습니다.',
+    '이 모델은 사진을 종류별로 분류합니다. 양품과 불량을 판정하지 않아 보정 전후의 불량 오분류와 과검출을 비교할 수 없습니다.',
   impactModelNone: '비교할 검사 모델이 없습니다. 먼저 학습하십시오.',
   impactModelUsed: '운영 모델',
   impactLatest: '최근 학습 · 운영 모델 미지정',
@@ -300,11 +300,11 @@ export const enhancement = {
   impactDescriptors: '시험 사진 수',
   impactTotals: (split: string, total: number, defects: number) =>
     `${split} ${num(total)}장 (불량 ${num(defects)}장)`,
-  impactNewTitle: '새로 놓친 불량',
+  impactNewTitle: '미검 위험이 커진 불량',
   impactNewLead:
-    '보정 후 새로 합격 후보가 되거나 양품으로 분류된 불량입니다. 재검하던 불량이 합격으로 바뀐 경우도 셉니다.',
-  impactNewNone: '새로 놓친 불량은 없습니다.',
-  impactNewSome: (n: number) => `새로 놓친 불량 ${num(n)}장`,
+    '보정 후 처음으로 양품으로 오분류하거나 합격 후보로 본 불량입니다. 재검에서 합격으로 바뀐 불량도 포함합니다.',
+  impactNewNone: '미검 위험이 커진 불량은 없습니다.',
+  impactNewSome: (n: number) => `미검 위험이 커진 불량 ${num(n)}장`,
   impactRecovered: (n: number) => `보정으로 다시 잡힌 불량 ${num(n)}장`,
   impactChanged: (n: number) => `판정이 바뀐 사진 ${num(n)}장`,
   impactActions: (n: number) => `판정이 바뀐 사진 ${num(n)}장 보기`,
@@ -314,9 +314,9 @@ export const enhancement = {
   impactDefective: '불량',
   impactNormal: '양품',
   impactVerdict: { OK: '합격', NG: '불합격', REVIEW: '재검' },
-  impactMissedReview: '재검(놓친 불량)',
+  impactMissedReview: '재검(양품으로 본 불량)',
   impactReviewNote:
-    '재검한 사진도 모델이 불량을 양품으로 분류했거나 합격 후보로 판단했으면 놓친 불량에 함께 셉니다.',
+    '양품으로 본 불량에는 판정 기준을 적용하면 합격 후보가 되는 불량과 양품으로 오분류해 재검으로 보낸 불량을 모두 포함합니다.',
   impactPreview: '보정 전후 보기',
   impactPrev: '이전 사진',
   impactNext: '다음 사진',
@@ -326,8 +326,8 @@ export const enhancement = {
     '표의 재검은 모델이 판정을 보류한 사진 수입니다. 학습형 보정을 적용한 모델로 실제 검사할 때는 모든 사진을 재검으로 보냅니다.',
   impactNoIds:
     '바뀐 사진의 목록은 나오지 않고 장수만 표시됩니다. 폴더 검사에는 해당 모델을 학습할 때 정한 보정이 적용됩니다.',
-  impactMissed: '놓친 불량',
-  impactMissedHelp: '불량인데 양품으로 분류하거나 합격 후보로 본 사진',
+  impactMissed: '양품으로 본 불량',
+  impactMissedHelp: '재검으로 보낸 오분류 포함',
   impactFalse: '과검출 (양품을 불합격)',
   impactFalseHelp: '양품인데 불합격으로 판정한 사진',
   impactReview: '재검',
@@ -369,19 +369,20 @@ export const enhancement = {
   worse: '늘었습니다',
   better: '줄었습니다',
   same: '같습니다',
-  verdictRecommended: '이 검증·시험 사진에서는 놓친 불량·과검출·재검이 늘지 않고 일부 줄었습니다',
+  verdictRecommended:
+    '이 검증·시험 사진에서는 양품으로 본 불량·과검출·재검이 늘지 않고 일부 줄었습니다',
   verdictRecommendedNote:
     '이 결과는 이 프로젝트의 검증·시험 사진에서만 확인했습니다. 새 사진에서도 같다는 보장은 없습니다.',
   verdictNot: '이 보정을 추천하지 않습니다',
   why: {
     incomplete:
-      '보정 전후의 검사 장수가 빠졌거나 서로 맞지 않아 놓친 불량을 확인할 수 없습니다. 이 보정을 적용하지 말고 검사 영향 확인을 다시 실행하십시오.',
-    missed_increased: '놓친 불량이 늘었습니다. 한 장이라도 늘면 추천하지 않습니다.',
+      '보정 전후의 검사 장수가 빠졌거나 서로 맞지 않아 양품으로 본 불량을 확인할 수 없습니다. 이 보정을 적용하지 말고 검사 영향 확인을 다시 실행하십시오.',
+    missed_increased: '양품으로 본 불량이 늘었습니다. 한 장이라도 늘면 추천하지 않습니다.',
     new_misses:
-      '보정 후 불량을 새로 놓쳤습니다. 놓친 불량 수가 같아도 새로 놓친 불량이 있으면 추천하지 않습니다.',
+      '보정 후 미검 위험이 커진 불량이 있습니다. 양품으로 본 불량의 전체 장수가 같아도 이런 사진이 있으면 추천하지 않습니다.',
     learned: '학습형 보정은 추천 대상이 아닙니다. 자동 판정 대신 재검으로 보냅니다.',
     no_benefit:
-      '검증·시험에서 놓친 불량·과검출·재검 중 하나라도 늘거나 모두 그대로이면 추천하지 않습니다.',
+      '검증·시험에서 양품으로 본 불량·과검출·재검 중 하나라도 늘거나 모두 그대로이면 추천하지 않습니다.',
     server_declined: '이 보정은 추천 조건을 채우지 못했습니다.',
   } as Record<NotRecommendedWhy, string>,
   contradiction: '서버의 추천이 검사 기준과 달라 추천으로 표시하지 않습니다.',
@@ -418,7 +419,7 @@ export const enhancementErrors: Record<string, string> = {
   unsupported_model:
     '일반 분류·검출·분할 모델을 고르십시오. 패치 모델은 이 비교를 지원하지 않습니다.',
   normal_label_required:
-    '놓친 불량과 과검출을 비교하려면 양품과 불량을 판정하는 모델이 필요합니다.',
+    '불량 오분류와 과검출을 비교하려면 양품과 불량을 판정하는 모델이 필요합니다.',
   model_not_ready: '복원 모델 파일을 찾을 수 없습니다.',
   enhancement_options_required: '사진 쌍 복원 설정을 확인하십시오.',
 };

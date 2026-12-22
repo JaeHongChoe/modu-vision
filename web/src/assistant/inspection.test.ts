@@ -75,7 +75,20 @@ describe('새 경로의 표시 이름과 진행', () => {
     ]);
     expect(
       describeStep(stepOf([call('review_inspection'), ok('review_inspection', {})]), labels).lines,
-    ).toEqual(['재검 사진의 판정을 확정해 기록했습니다.']);
+    ).toEqual(['사진에 대한 의견을 기록했습니다.']);
+    expect(
+      describeStep(
+        stepOf([
+          call('review_inspection'),
+          ok('review_inspection', { standing: 'REVIEW', waits: true }),
+        ]),
+        labels,
+      ).lines,
+    ).toEqual([
+      '사진에 대한 의견을 기록했습니다.',
+      '지금 판정 · 재검',
+      '다른 사람이 확인할 때까지 재검으로 남습니다.',
+    ]);
     expect(
       describeStep(
         stepOf([
@@ -265,7 +278,7 @@ describe('실제 묶음 검사 진행 사건', () => {
     expect(shown.lines).toEqual(
       expect.arrayContaining(['사진 처리 완료 · 5장 중 5장 처리', '불합격 2장', '재검 대기 3장']),
     );
-    expect(shown.lines.join(' ')).toContain('시험 검사');
+    expect(shown.lines.join(' ')).toContain('비운영 검사');
     expect(shown.lines.filter((_, i) => shown.warningLines?.includes(i))).toEqual(
       expect.arrayContaining([
         '재검 대기 3장',
@@ -545,7 +558,7 @@ describe('검사 승인 전에 확인할 범위', () => {
     expect(describeApproval(byFolder, labels)).toEqual([
       '입력 폴더 · 입력',
       '모델 번호 · 123456',
-      '시험 검사입니다. 결과는 자동 합격 근거가 되지 않습니다.',
+      '비운영 검사입니다. 결과는 자동 합격 근거가 되지 않습니다.',
     ]);
   });
   it('사진 수나 모델을 확인할 수 없는 기록은 승인하지 않도록 안내한다', () => {
@@ -641,6 +654,8 @@ it('대기 중인 판정 안내는 확인한 것으로 읽지 않고 다음 행�
         revision: 0,
         previous: null,
         initial: 'REVIEW',
+        standing: 'REVIEW',
+        outcome: { verdict: 'NG', secondCheck: null },
         imageAvailable: true,
       },
     },

@@ -480,8 +480,7 @@ def deletion_summary(request, project, model_id):
 def delete_model(project_id: str, model_id: str, request: Request, cleanupOf: str | None = None):
     project = routes._project(request)
     with store.project_lock(project):
-        state = store.read_state(project)
-        routes._check_approval_revision(request, state)
+        state = routes._approved_state(request, project)
         if cleanupOf is not None:
             verify_cleanup(state["jobs"].get(model_id), cleanupOf)
         return remove_model(request,project,model_id)
@@ -585,8 +584,7 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
     if not re.fullmatch("[a-f0-9]{32}", jid):
         raise ApiV2Error(404, "not_found", "검사 작업을 찾을 수 없습니다.")
     with store.project_lock(project):
-        state = store.read_state(project)
-        routes._check_approval_revision(request,state)
+        state = routes._approved_state(request, project)
         archive = state.get("archivedInspections", {}).get(jid)
         if cleanupOf is not None:
             verify_cleanup(archive, cleanupOf)

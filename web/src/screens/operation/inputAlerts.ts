@@ -1,9 +1,14 @@
-import { formatDateTime } from '../../domain/format';
+import { operationStamp } from '../../domain/operationTime';
 import { lineKeyNumbers } from '../../domain/lineKeyNumbers';
 import type { OperationsStatus } from '../../api/generated';
 import { overview } from '../../messages.operation';
 
 const A = overview.alerts;
+
+export type InputClock = { timeZone: string; legacy: boolean };
+
+export const inputZone = (clock?: InputClock) =>
+  clock ? overview.today.zone(clock.timeZone, clock.legacy) : 'UTC';
 
 export function lineKeyNames(keys: OperationsStatus['lineKeys']) {
   const number = lineKeyNumbers(keys);
@@ -17,7 +22,12 @@ export function inputAlerts(
   status: OperationsStatus,
   modelLabel?: (id: string) => string,
   team = true,
+  clock?: InputClock,
 ) {
+  const stamp = (at: string | null) => {
+    const time = operationStamp(at, clock?.timeZone ?? 'UTC');
+    return time ? `${time} (${inputZone(clock)})` : null;
+  };
   const keyName = lineKeyNames(status.lineKeys);
   const inputs = [
     ...status.watches.map((row) => ({ row, kind: A.watch })),
@@ -33,6 +43,14 @@ export function inputAlerts(
       const canSplit = kind === A.line && row.canResume && reason.endsWith(suffix);
       issues.push((canSplit && reason.slice(0, -suffix.length).trim()) || reason);
     }
+    const frames = row.duplicateFrames;
+    if (kind === A.watch && frames?.lastAlertAt) {
+      issues.push(
+        frames.consecutive >= 3
+          ? A.frozen(frames.consecutive)
+          : A.frozenEarlier(stamp(frames.lastAlertAt) ?? frames.lastAlertAt),
+      );
+    }
     const soloMonitor = row.inputStopped && kind === A.line && !team;
     if (row.inputStopped) {
       issues.push(
@@ -42,7 +60,7 @@ export function inputAlerts(
             ? A.stoppedSolo
             : A.stopped,
       );
-      const last = formatDateTime(row.lastPhotoAt);
+      const last = stamp(row.lastPhotoAt);
       if (last) issues.push(A.lastPhoto(last));
     }
     if (row.modelMismatch) {
