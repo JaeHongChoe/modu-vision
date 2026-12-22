@@ -31,6 +31,8 @@ export const summary = {
     withoutLogin: (count: number) =>
       `사용 허용 계정 중 로그인 방법 없음 ${ko(count)}명 · 임시 비밀번호가 필요합니다.`,
     pending: (n: number) => `임시 비밀번호 변경 대기 ${ko(n)}명`,
+    proxyAddress:
+      '역방향 프록시가 접속한 기기의 주소를 보내지 않습니다. 로그인 시도 한도를 모든 사용자가 함께 씁니다. 프록시 설정에 X-Forwarded-For 머리글을 추가하십시오.',
   },
   storage: {
     title: '저장 공간',
@@ -46,6 +48,7 @@ export const summary = {
       '단일 사용자 설치에는 서버 백업 예약이 없습니다. 백업 방법은 관리자 안내를 확인하십시오.',
     last: (when: string | null) => (when ? `마지막 성공 ${when}` : '성공한 백업 기록 없음'),
     next: (when: string | null) => (when ? `다음 예약 ${when}` : '예약 켜짐 · 다음 시각 확인 불가'),
+    lowSpace: '디스크 여유 공간이 부족해 다음 백업이 실패할 수 있습니다.',
     off: '예약 꺼짐. 시범 운영에는 예약 백업이 필요합니다.',
     unknown: '예약 상태를 확인할 수 없습니다.',
     latestFailed: (when: string | null) =>
@@ -217,9 +220,8 @@ export const pretrained = {
   received: '파일을 모두 받았습니다. 승인 근거를 기록하면 서버가 전체 해시를 확인하고 설치합니다.',
   noteLabel: '라이선스와 승인 근거',
   noteHint:
-    '게시자의 라이선스 표기, 검토한 사람과 날짜, 사용 범위를 적으십시오. 앞뒤 공백을 뺀 1~1,000자가 승인 기록에 남습니다.',
-  notePlaceholder:
-    '예: 게시자의 Apache-2.0 표기 확인(2026-12-12, 품질팀). 사내 검사 모델 학습에만 사용.',
+    '모델 코드와 가중치, 학습 자료의 사용 조건을 각각 확인한 뒤 게시자 표기, 검토한 사람과 날짜, 허용된 사용 범위를 적으십시오. 앞뒤 공백을 뺀 1~1,000자가 승인 기록에 남습니다.',
+  notePlaceholder: '모델 코드 … / 가중치 … / 학습 자료 … / 검토자와 검토일 … / 허용된 사용 범위 …',
   noteMissing: '라이선스와 승인 근거를 입력하십시오.',
   noteUnreadable: '승인 근거에 읽을 수 있는 문자를 입력하십시오.',
   approve: '해시 확인 후 승인',
@@ -283,6 +285,14 @@ export const backups = {
         ? '꺼짐'
         : '상태 확인 불가',
   scheduledFailure: '예약 실패',
+  files: '백업 파일 전체 크기',
+  filesTotal: (count: number, size: string) => (count ? `${ko(count)}개 · ${size}` : '없음'),
+  filesKept: (count: number, size: string) =>
+    `이 중 직접 실행한 백업과 업그레이드 전 백업 ${ko(count)}개 · ${size}는 자동으로 지우지 않습니다. 필요한 백업을 다른 디스크에 옮겨 확인한 뒤 서버에서 정리하십시오.`,
+  filesScope: '서버의 기본 백업 폴더만 셉니다. 다른 위치에 만든 백업은 따로 확인하십시오.',
+  filesUnknown: '백업 폴더를 읽지 못해 크기를 확인할 수 없습니다. 서버에서 확인하십시오.',
+  lowSpace:
+    '디스크 여유 공간이 부족해 다음 백업이 실패할 수 있습니다. 오래된 백업을 다른 디스크로 옮겨 공간을 확보하십시오.',
   none: '기록 없음',
   unknownTime: '확인 불가',
   off: '예약이 꺼져 있습니다. 시범 운영에는 예약 백업이 필요합니다. 관리자 안내의 백업 절에 따라 예약을 켜십시오.',
@@ -308,7 +318,7 @@ export const backups = {
   unknownDigest: '백업 파일 해시 미확인',
   snapshot: (when: string | null) => `백업 기준 시각 ${when ?? '확인 불가'}`,
   latestDecision: (when: string) => `마지막 판정 시각 ${when}`,
-  decisionScope: '판정 번호별 첫 판정 기준 · 시험 검사 포함 · 판정 수정 시각 제외',
+  decisionScope: '판정 번호별 첫 판정 기준 · 비운영 검사 포함 · 판정 수정 시각 제외',
   decisionsVerified: '결정 기록 파일 해시 일치',
   decisionsUnknown: '결정 기록 파일 해시 미확인',
   noDecisions: '복원한 판정 없음',
@@ -339,6 +349,8 @@ export const backups = {
   resetItems: {
     assistant: '도우미 설정에서 도우미 키를 다시 저장하고 연결을 시험하십시오.',
     service: '서비스 설정에서 메일과 사내 계정 로그인 등에 쓰는 비밀 파일과 폴더를 확인하십시오.',
+    subscription:
+      '개인 도우미 구독 연결은 백업하지 않았습니다. 개인 구독을 쓰던 구성원에게 도우미 설정에서 각자 다시 연결하도록 알리십시오.',
     tls: 'TLS 개인 키 등 제외된 개인 키를 서비스 설정에 맞게 준비하십시오.',
     webhook:
       '판정 통보 주소를 다시 저장하고 새 서명 암호를 수신 시스템에 등록한 뒤 ‘시험 전송’을 눌러 시험 통보가 수신 서버에 도착했는지 확인하십시오.',
@@ -356,6 +368,122 @@ export const backups = {
     const t = Math.round(s);
     return t >= 60 ? `${Math.floor(t / 60)}분 ${t % 60}초` : `${t}초`;
   },
+};
+
+/** 저장 공간 화면: 업그레이드 전후에 같은 사진의 판정을 대조한 결과, 기준 자료, 막힌 전환의 승인. */
+export const upgradeComparison = {
+  title: '업그레이드 전후 판정 대조',
+  lead: '서버를 업그레이드할 때 같은 사진을 이전 버전과 새 버전으로 판정해 대조합니다. 불합격이나 재검이던 사진이 합격으로 바뀌거나 대조하지 못하면 전환을 막고 이전 버전으로 되돌립니다.',
+  treatment:
+    '모델의 답만 대조합니다. 자동 합격 보류와 사람의 판정은 넣지 않으므로 두 번째 사람의 확인을 기다리는 합격도 합격의 근거로 쓰지 않습니다. 사진 수에 적은 이전 판정은 저장된 기록 그대로이며, 폴더 검사와 실시간 검사에서 두 번째 확인을 기다리는지는 반영하지 않습니다.',
+  loading: '업그레이드 대조 기록을 읽는 중입니다.',
+  failed: '업그레이드 대조 기록을 읽지 못했습니다.',
+  unreadable: (n: number) =>
+    `읽지 못한 대조 보고서가 ${ko(n)}건 있습니다. 서버의 backups/upgrades 폴더를 확인하십시오.`,
+  empty: '아직 업그레이드 전후를 대조한 기록이 없습니다.',
+  latest: '마지막 대조',
+  earlier: '이전 대조',
+  earlierCount: (n: number) => `이전 대조 ${ko(n)}건`,
+  release: (sha: string) => `새 버전 ${sha.slice(0, 12)}`,
+  result: {
+    passed: '새로 합격한 사진 없음',
+    blocked: '전환 차단',
+    overridden: '관리자 승인 후 계속',
+  },
+  outcome: {
+    opened: '새 버전으로 전환했습니다.',
+    returned: '이전 버전의 코드와 데이터로 자동으로 되돌렸습니다.',
+    kept: '새 버전이 이미 기록을 남겨 자동으로 되돌리지 않았습니다. 되돌릴지 담당자가 정해야 합니다.',
+    return_failed:
+      '자동으로 되돌리지 못했습니다. 서버에서 업그레이드 출력과 서비스 상태를 확인하십시오.',
+    returned_by_person: '담당자가 이전 버전으로 되돌렸습니다.',
+  },
+  notSwitched: '전환하지 않았습니다.',
+  finding: {
+    new_pass: '불합격이나 재검이던 사진이 합격으로 바뀜',
+    pass_released: '자동 합격 보류가 풀림',
+    not_compared: '새 버전이 모델 판정을 내지 못한 사진',
+    too_few: '모델 판정을 대조한 사진이 부족함',
+    no_photos: '대조할 사진이 없는 운영 모델',
+    reference_missing: '고정한 기준 자료를 읽을 수 없음',
+    model_changed: '운영 모델이 바뀜',
+    capture_failed: '이전 버전의 답을 기록하지 못함',
+    comparison_failed: '새 버전에서 대조를 마치지 못함',
+  },
+  findingsTitle: '전환을 막은 항목',
+  photosTitle: '판정이 바뀐 사진',
+  change: {
+    new_pass: '새로 합격',
+    not_compared: '대조하지 못함',
+    both_none: '두 버전 모두 판정 없음',
+    lost_pass: '합격에서 재검·불합격',
+    changed: '그 밖의 변화',
+  },
+  shown: (shown: number, total: number) =>
+    `${ko(total)}건 가운데 ${ko(shown)}건을 표시합니다. 전체 목록은 서버의 보고서에 있습니다.`,
+  modelCols: [
+    '프로젝트',
+    '대조한 사진',
+    '새로 합격',
+    '합격에서 재검·불합격',
+    '그 밖의 변화',
+    '대조하지 못함',
+    '점수 이동',
+  ],
+  photoCols: ['프로젝트', '사진', '이전 버전', '새 버전', '변화'],
+  photos: (judged: number, photos: number) => `${ko(judged)} / ${ko(photos)}장`,
+  notPassed: (n: number) =>
+    n ? `이전 판정이 불합격·재검 ${ko(n)}장` : '이전 판정이 불합격·재검인 사진 없음',
+  count: (n: number) => `${ko(n)}장`,
+  score: (n: number, most: number) => (n ? `${ko(n)}장 · 최대 ${most.toFixed(4)}` : '없음'),
+  basis: {
+    pinned: '고정한 기준 자료',
+    recent: '최근 판정한 사진',
+    other_model: '다른 모델로 최근 판정한 사진',
+    registered: '프로젝트에 등록한 사진',
+  },
+  approvedBy: (by: string, when: string) => `승인 ${by} · ${when}`,
+  approve: '이 결과를 승인하고 전환 허용…',
+  approveTitle: '막힌 전환 승인',
+  approveBody:
+    '표시된 항목만 승인합니다. 승인한 뒤 서버에서 같은 버전으로 업그레이드를 다시 실행하십시오. 그때 승인하지 않은 변화가 나오면 다시 막습니다. 승인한 사람과 사유는 기록에 남습니다.',
+  reason: '승인 사유',
+  reasonHint: '확인한 사진과 판단 근거를 10자 이상 적으십시오.',
+  password: '본인 비밀번호',
+  submit: '승인',
+  submitting: '승인하는 중',
+  cancel: '취소',
+  approveFailed: '승인하지 못했습니다. 잠시 뒤 다시 시도하십시오.',
+  approved: '승인을 기록했습니다. 서버에서 같은 버전으로 업그레이드를 다시 실행하십시오.',
+  referenceTitle: '대조할 기준 자료',
+  referenceLead: (recent: number, notPassed: number) =>
+    `고정하지 않으면 운영 모델마다 최근 판정한 사진 ${ko(recent)}장과, 그 밖의 불합격·재검 사진을 최근 순으로 ${ko(notPassed)}장까지 대조합니다. 불량 사진이 들어 있는 검사를 고정하면 업그레이드마다 같은 사진으로 대조합니다.`,
+  noModels: '운영 모델을 지정한 프로젝트가 없습니다.',
+  defaultSet: '최근 판정한 사진',
+  pinnedSet: (photos: number, when: string | null, by: string | null) =>
+    `고정한 검사 · 사진 ${ko(photos)}장${when ? ` · ${when}` : ''}${by ? ` · ${by}` : ''}`,
+  referenceUnreadable:
+    '고정한 검사의 사진을 모두 읽을 수 없습니다. 이대로 업그레이드하면 전환이 막힙니다. 다른 검사를 고정하십시오.',
+  referenceCols: ['프로젝트', '기준 자료', '작업'],
+  choose: '검사 선택…',
+  chooseAria: (name: string) => `${name} 기준 자료로 쓸 검사 선택`,
+  chooseLabel: '기준 자료로 쓸 검사',
+  chooseLoading: '검사 목록을 읽는 중입니다.',
+  chooseFailed: '검사 목록을 읽지 못했습니다.',
+  chooseEmpty: '끝난 검사가 없습니다.',
+  run: (when: string | null, total: number, notPassed: number) =>
+    `${when ?? '시각 미확인'} · 사진 ${ko(total)}장 · 불합격·재검 ${ko(notPassed)}장`,
+  pin: '기준 자료로 고정',
+  unpin: '고정 해제',
+  unpinAria: (name: string) => `${name} 기준 자료 고정 해제`,
+  referenceFailed: '기준 자료를 바꾸지 못했습니다. 잠시 뒤 다시 시도하십시오.',
+  keptTitle: '되돌리기용 사본',
+  kept: (previous: string, when: string | null) =>
+    `이전 버전 ${previous.slice(0, 12)}의 코드와 데이터를 ${when ?? '확인하지 못한 시각'}까지 보관합니다.`,
+  keptOpen:
+    '라인 입력을 다시 연 뒤에는 자동으로 되돌리지 않습니다. 서버에서 아래 명령을 실행하면 먼저 사라질 판정, 놓침, 보류와 취소될 권한·설정 변경의 목록을 표시하고, 그 목록을 확인한 사람이 다시 실행해야 되돌립니다.',
+  keptUnfinished:
+    '끝나지 않은 업그레이드의 사본입니다. 서버에서 아래 명령으로 이전 버전으로 되돌린 뒤 다시 업그레이드하십시오.',
 };
 
 /** GPU 화면: 학습 장치가 GPU가 아닐 때 한 번만 말하고, 쓸 수 없는 설정은 감춘다. */

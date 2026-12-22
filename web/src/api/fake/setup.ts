@@ -8,6 +8,7 @@ import type {
   PretrainedFile,
   PretrainedFiles,
   SetupApi,
+  UpgradeComparisons,
 } from '../setup';
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -35,6 +36,8 @@ export function createFakeSetup(opts: {
   noPretrained: boolean;
   diskFull: boolean;
   team: boolean;
+  upgradeBlocked?: boolean;
+  operating?: () => Array<{ projectId: string; projectName: string; modelId: string }>;
 }): SetupApi {
   const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
   const tomorrow3 = () => {
@@ -52,7 +55,8 @@ export function createFakeSetup(opts: {
   const approved = (recipe: string): Partial<PretrainedFile> => ({
     state: 'approved',
     sizeBytes: FAKE_PRETRAINED_CONTENT[recipe]!.length,
-    licenceNote: '게시자의 Apache-2.0 표기 확인. 사내 검사 용도로 사용 승인 (예시).',
+    licenceNote:
+      '모델 코드와 가중치, 학습 자료의 사용 조건을 각각 확인했습니다. 내부 시험용 기록입니다(예시).',
     approvedAt: at(30),
     approvedBy: '관리자',
     approvedVia: 'upload',
@@ -144,9 +148,122 @@ export function createFakeSetup(opts: {
     scheduledFailureAt: null,
     issues: [],
     history: opts.team ? history : [],
+    files: opts.team
+      ? {
+          count: history.length,
+          bytes: history.reduce((sum, h) => sum + (h.sizeBytes ?? 0), 0),
+          keptCount: history.filter((h) => h.kind !== 'scheduled').length,
+          keptBytes: history.reduce(
+            (sum, h) => sum + (h.kind === 'scheduled' ? 0 : (h.sizeBytes ?? 0)),
+            0,
+          ),
+          nextFits: !opts.diskFull,
+        }
+      : null,
   });
 
+  // 업그레이드 대조: 서버처럼 막힌 보고서만 승인할 수 있고, 고정한 검사는 프로젝트마다 하나다.
+  const pins = new Map<string, { runId: string; pinnedAt: string }>();
+  let approval: { by: string; at: string; reason: string } | null = null;
+  const upgrades = (): UpgradeComparisons => {
+    const operating = opts.team ? (opts.operating?.() ?? []) : [];
+    const blocked = Boolean(opts.upgradeBlocked);
+    const target = operating[0];
+    return {
+      teamInstall: opts.team,
+      recentPhotos: 100,
+      notPassedPhotos: 100,
+      references: operating.map((row) => {
+        const pin = pins.get(row.projectId);
+        return pin ? { ...row, ...pin, photos: 40, pinnedBy: '관리자', readable: true } : row;
+      }),
+      reports: target
+        ? [
+            {
+              id: '20261220T010000000000Z-4f1c2ab09d3e',
+              release: '4f1c2ab09d3e5b7a4f1c2ab09d3e5b7a4f1c2ab0',
+              at: at(50),
+              result: blocked ? 'blocked' : 'passed',
+              outcome: blocked ? 'returned' : 'opened',
+              models: [
+                {
+                  ...target,
+                  basis: 'recent',
+                  photos: 120,
+                  notPassed: 31,
+                  judged: 120,
+                  unchanged: blocked ? 117 : 118,
+                  newPass: blocked ? 1 : 0,
+                  lostPass: 2,
+                  changed: 0,
+                  notCompared: 0,
+                  neitherJudged: 0,
+                  scoreMoved: 9,
+                  scoreMovedMost: 0.0132,
+                },
+              ],
+              findings: blocked
+                ? [
+                    {
+                      kind: 'new_pass',
+                      projectName: target.projectName,
+                      photoName: 'sample-0412.png',
+                      before: '불합격',
+                      after: '합격',
+                    },
+                  ]
+                : [],
+              findingsTotal: blocked ? 1 : 0,
+              photos: [
+                {
+                  kind: 'lost_pass',
+                  projectName: target.projectName,
+                  photoName: 'sample-0388.png',
+                  before: '합격',
+                  after: '재검',
+                  scoreBefore: 0.9612,
+                  scoreAfter: 0.9488,
+                },
+              ],
+              photosTotal: blocked ? 3 : 2,
+              approval,
+            },
+          ]
+        : [],
+      unreadable: 0,
+      kept:
+        opts.team && !blocked
+          ? {
+              previous: '9b07e1d4c2a69b07e1d4c2a69b07e1d4c2a69b07',
+              release: '4f1c2ab09d3e5b7a4f1c2ab09d3e5b7a4f1c2ab0',
+              keptAt: at(51),
+              openedAt: at(50),
+              expiresAt: at(50 - 14 * 24),
+              command:
+                'MV_DATA=/srv/modu/data /srv/modu/app/deploy/upgrade --return /srv/modu/app /srv/modu/app/deploy/teamctl',
+            }
+          : null,
+    };
+  };
+
   return {
+    async getUpgradeComparisons() {
+      await sleep(60 / opts.speedUp);
+      return upgrades();
+    },
+    async approveUpgradeComparison(_reportId, reason, password) {
+      await sleep(60 / opts.speedUp);
+      if (password === 'wrong')
+        throw fail('reauthentication_failed', '비밀번호가 맞지 않습니다. 다시 입력하십시오.');
+      approval = { by: '관리자', at: new Date().toISOString(), reason };
+      return upgrades();
+    },
+    async setUpgradeReference(projectId, runId) {
+      await sleep(60 / opts.speedUp);
+      if (runId) pins.set(projectId, { runId, pinnedAt: new Date().toISOString() });
+      else pins.delete(projectId);
+      return upgrades();
+    },
     async getPretrainedFiles() {
       await sleep(60 / opts.speedUp);
       return list();

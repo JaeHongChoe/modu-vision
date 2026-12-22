@@ -11,6 +11,7 @@ export const setupKeys = {
   pretrained: ['pretrainedFiles'] as const,
   summary: ['adminSummary'] as const,
   backups: ['serverBackups'] as const,
+  upgrades: ['upgradeComparisons'] as const,
 };
 
 /** 검출·분할의 승인된 사전 학습 파일 상태. 서버가 제공하지 않으면(가짜 어댑터 밖의 옛 서버) 읽지 않는다. */
@@ -103,6 +104,35 @@ export function useBackups() {
     queryFn: () => (site as NonNullable<typeof site>).getBackups(),
     enabled: Boolean(site),
     refetchInterval: 60_000,
+  });
+}
+
+export function useUpgradeComparisons() {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: setupKeys.upgrades,
+    queryFn: () => (site as NonNullable<typeof site>).getUpgradeComparisons(),
+    enabled: Boolean(site),
+  });
+}
+
+export type UpgradeChange =
+  | { kind: 'approve'; reportId: string; reason: string; password: string }
+  | { kind: 'reference'; projectId: string; runId: string | null };
+
+/** 승인과 기준 자료 고정. 서버가 돌려준 상태를 그대로 표시한다. */
+export function useUpgradeChange() {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  return useMutation({
+    gcTime: 0,
+    retry: false,
+    mutationFn: (change: UpgradeChange) =>
+      change.kind === 'approve'
+        ? site.approveUpgradeComparison(change.reportId, change.reason, change.password)
+        : site.setUpgradeReference(change.projectId, change.runId),
+    onSuccess: (data) => qc.setQueryData(setupKeys.upgrades, data),
+    onError: () => void qc.invalidateQueries({ queryKey: setupKeys.upgrades }),
   });
 }
 

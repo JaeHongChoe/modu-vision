@@ -5,13 +5,15 @@ import type {
   PendingUpload,
   PretrainedFile,
   PretrainedFiles,
+  UpgradeComparisons,
 } from './generated';
 
 /**
  * 관리자 설정: 검출·분할의 승인된 사전 학습 파일(올리기·서버 경로 등록), 관리 요약, 백업 기록.
  * 서버 계약: GET /server/pretrained, POST /server/pretrained/{recipe}/uploads,
  * PUT /server/pretrained/uploads/{id}?offset=, POST …/complete, POST /server/pretrained/{recipe}/approval,
- * GET /server/admin-summary, GET /server/backups.
+ * GET /server/admin-summary, GET /server/backups, GET /server/upgrade-comparisons,
+ * POST /server/upgrade-comparisons/{id}/approval, PUT /projects/{id}/upgrade-reference.
  */
 export type {
   AdminSummary,
@@ -20,6 +22,7 @@ export type {
   PendingUpload,
   PretrainedFile,
   PretrainedFiles,
+  UpgradeComparisons,
 };
 
 export type PretrainedRecipe = 'yolox_tiny' | 'segnext_t';
@@ -49,4 +52,14 @@ export interface SetupApi {
   approveInstalledPretrained(recipe: string, licenceNote: string): Promise<PretrainedFiles>;
   getAdminSummary(alertOffset?: number): Promise<AdminSummary>;
   getBackups(): Promise<BackupOverview>;
+  /** 관리자 전용. 업그레이드 전후 판정 대조 보고서, 대조에 쓸 기준 자료, 되돌리기용 사본. */
+  getUpgradeComparisons(): Promise<UpgradeComparisons>;
+  /** 관리자 전용. 전환을 막은 보고서의 항목만 승인한다. 비밀번호를 다시 확인한다. */
+  approveUpgradeComparison(
+    reportId: string,
+    reason: string,
+    password: string,
+  ): Promise<UpgradeComparisons>;
+  /** 관리자 전용. runId가 null이면 최근 판정한 사진으로 되돌린다. */
+  setUpgradeReference(projectId: string, runId: string | null): Promise<UpgradeComparisons>;
 }

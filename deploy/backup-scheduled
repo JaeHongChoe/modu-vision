@@ -30,3 +30,4 @@ backups = sorted(
 for expired in backups[int(sys.argv[2]):]:
     expired.unlink()
 ' "$folder" "$keep"
+"${VISION_AI_PYTHON:-.team-backend/bin/python}" -m backend.upgrade_return expire "$root" "$PWD"

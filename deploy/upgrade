@@ -1,34 +1,261 @@
 #!/usr/bin/env bash
+# Upgrade a team installation, compare its verdicts before and after, and put the previous release back when the
+# comparison blocks or a step fails. Run the tool of the release you are upgrading to (docs/deploy.md).
 set -euo pipefail
 umask 077
 
-ack=()
-if [[ ${1:-} == --ack-pretrained-removal ]]; then
-    ack+=(--ack-pretrained-removal)
-    shift
-fi
-if [[ $# -ne 3 || ! $3 =~ ^[[:xdigit:]]{7,64}$ ]]; then
-    echo "Usage: MV_DATA=/absolute/data/path deploy/upgrade [--ack-pretrained-removal] CHECKOUT TEAMCTL COMMIT" >&2
+usage() {
+    cat >&2 <<'TEXT'
+Usage: MV_DATA=/absolute/data/path deploy/upgrade [--ack-pretrained-removal] CHECKOUT TEAMCTL COMMIT
+       MV_DATA=... deploy/upgrade --approve-comparison CHECKOUT REPORT      승인 사유와 관리자 비밀번호를 입력해 막힌 대조를 승인
+       MV_DATA=... deploy/upgrade --return [--accept-loss DIGEST] CHECKOUT TEAMCTL      이전 버전으로 되돌리기
+       MV_DATA=... deploy/upgrade --discard-previous CHECKOUT      되돌리기용 사본 지우기
+TEXT
     exit 2
-fi
+}
+# waiting: nothing has been touched. stopped: the old release is whole but not running. switched: code or data may be
+# of the new release. judging: the new service was started, so it may have judged parts.
+mode=upgrade phase=waiting ack=() accepted=()
+case ${1:-} in
+    --ack-pretrained-removal) ack+=(--ack-pretrained-removal); shift;;
+    --approve-comparison) mode=approve; shift;;
+    --discard-previous) mode=discard; shift;;
+    --return)
+        mode=return; shift
+        if [[ ${1:-} == --accept-loss && ${2:-} =~ ^[0-9a-f]{16}$ ]]; then accepted=(--accept-loss "$2"); shift 2; fi;;
+esac
+case $mode:$# in
+    upgrade:3) [[ $3 =~ ^[[:xdigit:]]{7,64}$ ]] || usage;;
+    approve:2|return:2|discard:1) ;;
+    *) usage;;
+esac
 
 checkout=$(realpath -e "$1")
-controller=$(realpath -e "$2")
 data=$(realpath -e "${MV_DATA:?Set MV_DATA to the existing team data folder.}")
-target=$3
+if ((EUID == 0)) && [[ $(stat -c %u "$data") != 0 ]]; then
+    echo "root가 아니라 서비스 계정으로 실행하십시오. root가 만든 파일은 서비스가 읽지 못합니다." >&2
+    exit 2
+fi
+self=$(realpath -e "$0")
 cd "$checkout"
-
-if [[ $(git rev-parse --show-toplevel) != "$checkout" || ! -x "$controller" ]]; then
+if [[ $(git rev-parse --show-toplevel) != "$checkout" ]]; then
     echo "Specify the root of the installation checkout and an executable service controller." >&2
     exit 2
 fi
+if [[ $mode == upgrade || $mode == return ]]; then
+    controller=$(realpath -e "$2")
+    if [[ ! -x $controller ]]; then
+        echo "Specify the root of the installation checkout and an executable service controller." >&2
+        exit 2
+    fi
+fi
 
 mkdir -p "$data/backups"
+stage=$(mktemp -d "$data/backups/.upgrade.XXXXXXXX")
+tools="$stage/tools"
+mkdir "$tools"
+tool_files=(service_environment.py upgrade_comparison.py upgrade_changes.py upgrade_return.py)
+kept="$data/.before-upgrade"
+way="$checkout/.team-previous"  # the tools of a return: the server cannot write there
+
+# The installed Python, or the kept one of the previous release while the installed one may be half replaced.
+tool() {
+    local python=.team-backend/bin/python name=$1
+    if [[ $phase == switched || $phase == judging || $mode == return ]] && [[ -x .team-previous/$python ]]; then
+        python=.team-previous/$python
+    fi
+    shift
+    PYTHONPATH="$checkout" "$python" "$tools/$name" "$@"
+}
+
+if [[ $mode == approve ]]; then
+    trap 'rm -rf -- "$stage"' EXIT
+    [[ $2 =~ -([0-9a-f]{7,12})$ ]] || usage
+    for name in "${tool_files[@]}"; do git show "${BASH_REMATCH[1]}:backend/$name" > "$tools/$name"; done
+    tool upgrade_comparison.py approve "$data" "$2"
+    exit
+fi
+
 exec 9>"$data/backups/upgrade.lock"
 if ! flock -n 9; then
+    rm -rf -- "$stage"
     echo "Another team upgrade is in progress." >&2
     exit 1
 fi
+
+lost_records() {  # writes the list, prints it, and leaves the digest in $digest
+    local text list
+    mkdir -p "$data/backups/upgrades/records"
+    list="$data/backups/upgrades/records/$(date -u +%Y%m%dT%H%M%SZ).json"
+    text=$(tool upgrade_return.py losses "$data" --list "$list") || return 1
+    digest=$(sed -n 's/^digest //p' <<< "$text")
+    sed '/^digest /d' <<< "$text"
+    if [[ -n $digest ]]; then echo "전체 목록: $list"; else rm -f -- "$list"; fi
+}
+
+put_back() {  # code, runtimes and data together, then the old service. 0 once it answers again
+    local text aside again previous
+    previous=$(sed -n 's/.*"previous": "\([0-9a-f]*\)".*/\1/p' "$kept/return.json")
+    "$controller" stop || true
+    text=$(tool upgrade_return.py put-back "$data" "$checkout" "$@") || return $?  # said out loud: in a trap a bare return means the status before it
+    aside=$(sed -n 's/^aside //p' <<< "$text")
+    again=$(sed -n 's/^again //p' <<< "$text")
+    sed '/^aside /d; /^again /d; /^reinstall$/d' <<< "$text"
+    if grep -qx reinstall <<< "$text" || { git cat-file -e "HEAD:backend/team_server.py" 2>/dev/null &&
+            ! .team-backend/bin/python -c 'import backend.team_server' >/dev/null 2>&1; }; then
+        echo "이전 버전의 실행 환경이 온전하지 않아 다시 설치합니다."
+        if ! MV_DATA="$data" MV_YES=1 deploy/install < /dev/null; then
+            echo "이전 코드와 데이터는 되돌렸으나 실행 환경을 설치하지 못했습니다. 서비스는 멈춰 있습니다. 원인을 해결한 뒤 deploy/install과 deploy/teamctl start를 실행하십시오." >&2
+            return 1
+        fi
+    fi
+    if ! start_service || ! confirm_start "$previous"; then
+        echo "이전 코드와 데이터는 되돌렸으나 서비스의 시작을 확인하지 못했습니다. deploy/teamctl status와 서비스 로그를 확인하십시오. 새 버전의 데이터: $aside" >&2
+        return 1
+    fi
+    tool upgrade_return.py forget "$data" "$checkout"
+    if [[ $mode == return ]]; then
+        echo "새 버전에서 기록한 데이터는 $aside에 남겨 두었습니다. 대조를 마친 뒤 지우십시오."
+    elif [[ -n $aside && -d $aside ]]; then
+        rm -rf -- "$aside"  # nothing was recorded in it: put-back refuses otherwise
+    fi
+    if [[ -n $again ]]; then
+        cat -- "$again"
+        echo "이 목록은 $again에 있습니다."
+    fi
+    if ((confirmed)); then
+        echo "이전 버전으로 되돌리고 서비스를 시작했습니다: $previous"
+    else
+        echo "이전 버전으로 되돌리고 서비스의 시작을 요청했습니다: $previous"
+    fi
+}
+
+start_service() { "$controller" start 9>&-; }  # the lock of this upgrade is not the service's
+
+confirmed=0
+confirm_start() {  # REVISION [--named]: the health answer must name this revision; --named: no answer without one
+    confirmed=0
+    if [[ ${MV_UPGRADE_START_WAIT:-} == 0 ]]; then
+        echo "MV_UPGRADE_START_WAIT=0이므로 서비스가 응답하는지 확인하지 않았습니다. /health의 revision을 직접 확인하십시오."
+        return 0
+    fi
+    tool upgrade_return.py started "$data" "$@" || return 1
+    confirmed=1
+}
+
+# What the service itself is set to and what is installed: the new release is installed for the same device with the
+# same optional engines, and its checks see the cache and the receivers the service sees.
+use_settings() {
+    local setting
+    while IFS= read -r setting; do
+        if [[ -n $setting ]]; then export "${setting?}"; fi
+    done <<< "$1"
+}
+
+return_command() {
+    echo "  MV_DATA=$(printf %q "$data") $(printf %q "$1") --return${2:+ --accept-loss $2} $(printf %q "$checkout") $(printf %q "$controller")"
+}
+
+finish() {
+    local status=$? rc=0 digest=
+    trap - EXIT
+    trap '' INT TERM HUP
+    set +e
+    case $phase in
+        stopped)
+            ((status)) || status=1
+            echo "업그레이드를 멈췄습니다. 코드와 데이터를 바꾸기 전이므로 이전 버전을 다시 시작합니다." >&2
+            if ! start_service || ! confirm_start "$previous"; then
+                echo "이전 버전의 시작을 확인하지 못했습니다. 서비스가 멈춰 있을 수 있습니다. deploy/teamctl status와 서비스 로그를 확인하십시오: $previous" >&2
+            elif ((confirmed)); then
+                echo "이전 버전이 실행 중입니다: $previous"
+            fi
+            ;;
+        switched|judging)
+            ((status)) || status=1
+            echo "업그레이드를 마치지 못해 이전 코드와 데이터로 함께 되돌립니다." >&2
+            put_back
+            rc=$?
+            if ((rc == 0)); then
+                tool_note returned
+            elif ((rc == 3)); then
+                tool_note kept
+                echo "새 버전이 이미 기록을 남겨 자동으로 되돌리지 않았습니다. 되돌릴지는 담당자가 아래 목록을 보고 정하십시오." >&2
+                lost_records >&2
+                tool upgrade_return.py opened "$data" "$checkout"
+                if start_service && confirm_start "$next" --named; then
+                    ((!confirmed)) || echo "새 버전이 실행 중입니다: $next" >&2
+                else
+                    echo "새 버전도 시작하지 못했습니다. 지금 실행 중인 버전이 없으므로 라인은 모든 부품을 재검으로 보내십시오." >&2
+                fi
+                echo "되돌리려면:" >&2
+                return_command "$way/tools/upgrade" "$digest" >&2
+            else
+                tool_note return_failed
+                echo "자동으로 되돌리는 일을 마치지 못했습니다. 원인을 해결한 뒤 다음 명령을 다시 실행하십시오. 이미 되돌린 부분은 그대로 두고 이어서 합니다." >&2
+                [[ ! -x $way/tools/upgrade ]] || return_command "$way/tools/upgrade" "" >&2
+            fi
+            ;;
+    esac
+    rm -rf -- "$stage"
+    exit "$status"
+}
+tool_note() { [[ -z ${next:-} ]] || tool upgrade_comparison.py note "$data" "$next" "$1" || true; }
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+if [[ $mode != upgrade ]]; then
+    if [[ ! -f $kept/return.json || ! -d $way/tools ]]; then
+        echo "되돌리기용 사본이 없습니다. docs/deploy.md의 순서로 업그레이드 전 백업을 복원하십시오." >&2
+        exit 1
+    fi
+    # Before anything of them runs: the tools and the record are the ones this account wrote. upgrade_return.py then
+    # checks the rest, the paths in the record included, before it moves or deletes anything.
+    for file in "$way/tools/"* "$kept/return.json"; do
+        sum=$(sha256sum < "$file") name=${file##*/}
+        [[ $name == return.json ]] && entry="\"${sum%% *}\"" || entry="\"$name\": \"${sum%% *}\""
+        if ! grep -qsF -- "$entry" "$way/seal.json"; then
+            echo "되돌리기용 도구나 기록이 만들 때와 달라 아무것도 실행하거나 지우지 않았습니다: $file" >&2
+            exit 1
+        fi
+    done
+    cp -- "$way/tools/"*.py "$tools/"
+    tool upgrade_return.py verify "$data" "$checkout"
+    if [[ -f $way/tools/settings ]]; then use_settings "$(<"$way/tools/settings")"; fi
+    if [[ $mode == discard ]]; then
+        tool upgrade_return.py discard "$data" "$checkout"
+        echo "되돌리기용 사본을 지웠습니다. 이전 버전으로 돌아가려면 업그레이드 전 백업을 복원해야 합니다."
+        exit
+    fi
+    next=$(sed -n 's/.*"next": "\([0-9a-f]*\)".*/\1/p' "$kept/return.json")
+    digest=
+    if grep -q '"phase": "opened"' "$kept/return.json" && ((${#accepted[@]} == 0)); then
+        lost_records
+        if [[ -n $digest ]]; then
+            echo "목록을 확인하고 되돌리기로 정했으면 다음 명령을 실행하십시오. 그 사이 기록이 늘면 다시 묻습니다."
+            return_command "$self" "$digest"
+            exit 3
+        fi
+    fi
+    rc=0
+    set +e
+    put_back "${accepted[@]}"
+    rc=$?
+    set -e
+    if ((rc == 3)); then
+        echo "확인한 목록과 지금의 기록이 다릅니다. 되돌리지 않고 서비스를 다시 시작합니다." >&2
+        lost_records
+        start_service
+        return_command "$self" "$digest"
+        exit 3
+    fi
+    ((rc == 0)) || exit "$rc"
+    tool_note returned_by_person
+    exit
+fi
+
+target=$3
 if [[ -n $(git status --porcelain) ]]; then
     echo "The installation checkout has local changes." >&2
     exit 1
@@ -60,6 +287,25 @@ if ! uv --version >/dev/null || [[ $(node -p 'process.versions.node.split(".")[0
     exit 1
 fi
 
+for name in "${tool_files[@]}"; do
+    if ! git show "$next:backend/$name" > "$tools/$name" 2>/dev/null; then
+        echo "This upgrade tool needs a target release that contains backend/$name." >&2
+        exit 1
+    fi
+done
+install -m 700 -- "$self" "$tools/upgrade"
+
+# Everything the steps below need to know is settled here, while the service still runs. A setting of this shell that
+# would take the GPU build or an optional engine away stops the upgrade now.
+tool service_environment.py upgrade "$data" "$checkout" > "$tools/settings"
+use_settings "$(<"$tools/settings")"
+options=
+for option in ANOMALY RFDETR_OBB OCR_TRAIN ENHANCEMENT OCR OCR_SERVER; do
+    name=MV_ENABLE_$option
+    if [[ ${!name} == 1 ]]; then options+=" $name"; fi
+done
+echo "새 버전을 설치할 구성: 학습 장치 $MV_DEVICE · 선택 구성${options:- 없음}"
+
 precheck() {
     if git cat-file -e "$next:backend/team_upgrade_precheck.py" 2>/dev/null; then
         git show "$next:backend/team_upgrade_precheck.py" | .team-backend/bin/python - "$data" "${ack[@]}"
@@ -67,34 +313,116 @@ precheck() {
 }
 precheck
 
-echo "Stopping team service to upgrade $previous to $next."
-"$controller" stop
-if ! precheck; then
-    "$controller" start
-    exit 1
-fi
+# This shell does not have the service's settings, and an older release's backup only leaves out the mail password
+# and the single sign-on secret when their settings are present. Look them up before anything stops.
+settings=$(tool service_environment.py env "$data")
+use_settings "$settings"
+excluded=$(tool service_environment.py exclude "$data")
+alert_notice=$(tool service_environment.py backup-alert "$data")
 
-stage=$(mktemp -d "$data/backups/.upgrade.XXXXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
+# Find out before the service stops whether there is a way back and something to compare.
+tool upgrade_return.py room "$data" "$checkout"
+blocked_help() {
+    echo "전환하지 않았습니다. 원인을 해결하거나, 보고서를 확인한 관리자가 승인한 뒤 업그레이드를 다시 실행하십시오." >&2
+    echo "  MV_DATA=$(printf %q "$data") $(printf %q "$self") --approve-comparison $(printf %q "$checkout") 보고서번호" >&2
+}
+comparison() {  # goes on with 0; a run that ends without an answer is a missing comparison
+    local kind=$1 rc=0
+    shift
+    tool upgrade_comparison.py "$@" || rc=$?
+    if ((rc != 0 && rc != 4)); then
+        rc=0
+        tool upgrade_comparison.py missing "$data" "$next" "$kind" || rc=$?
+    fi
+    ((rc == 0)) || blocked_help
+    return "$rc"
+}
+comparison capture_failed check "$data" "$next"
+
+# From here on nothing may wait for an answer: the line stands still. A step that asks reads the end of its input.
+exec < /dev/null
+export MV_YES=1 GIT_TERMINAL_PROMPT=0
+echo "Stopping team service to upgrade $previous to $next."
+phase=stopped
+"$controller" stop
+precheck
+
 partial="$stage/backup.tar.gz"
 archive="$data/backups/$(date -u +%Y%m%dT%H%M%SZ)-${previous:0:12}-${stage##*.}.tar.gz"
 if [[ -x deploy/backup ]]; then
     MV_DATA="$data" MV_BACKUP_KIND=upgrade deploy/backup "$partial"
     tar -tzf "$partial" >/dev/null
 else
-    tar -C "$data" --exclude='./backups' --exclude='./tmp' --exclude='./admin-password' -czf "$partial" .
+    withhold=()
+    while IFS= read -r name; do withhold+=(--exclude="$name"); done <<< "$excluded"
+    tar -C "$data" --exclude='./backups' --exclude='./tmp' --exclude='./admin-password' --exclude='./lost+found' \
+        --anchored --no-wildcards "${withhold[@]}" -czf "$partial" .
     tar -C "$data" -dzf "$partial"
 fi
+# The backup above ran the old release's code. Never keep an archive that holds one of the secret files.
+tool service_environment.py verify "$data" "$partial"
 mv -- "$partial" "$archive"
 echo "Verified pre-upgrade backup: $archive"
 
+# The old release answers for itself, while it is still installed.
+comparison capture_failed capture "$data" "$next" "$stage/before.json"
+tool upgrade_return.py keep "$data" "$checkout" "$previous" "$next" "$archive" --tools "$tools"
+echo "이전 코드와 데이터의 사본을 두었습니다. 여기서부터 실패하면 자동으로 되돌립니다."
+
+phase=switched
 git checkout --detach "$next"
+# Git ends well even when it could not replace a file: old and new code would answer together.
+if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
+    echo "새 버전의 파일을 모두 바꾸지 못했습니다. 설치 폴더의 권한을 확인하십시오." >&2
+    git status --short --untracked-files=no >&2
+    exit 1
+fi
 MV_DATA="$data" deploy/install
+tool service_environment.py installed "$data" "$checkout"
 if [[ -f backend/team_restore.py ]]; then
     .team-backend/bin/python -m backend.team_restore migrate "$data"
 fi
 if [[ -f backend/webhook_transport.py ]]; then
-    .team-backend/bin/python -m backend.webhook_transport "$data"
+    # Tells the administrator which receivers this release refuses. Not knowing is no reason to keep the line waiting.
+    if ! .team-backend/bin/python -m backend.webhook_transport "$data" 2> "$stage/receivers"; then
+        echo "판정 통보 주소를 확인하지 못했습니다. 업그레이드는 계속합니다. 시작한 뒤 관리 → 라인 연동에서 시험 전송으로 확인하십시오." >&2
+        tail -n 1 "$stage/receivers" >&2
+    fi
 fi
-"$controller" start
-echo "Team service started at $next."
+
+# The new release answers for itself too, before its service starts: until then no line input is open.
+compare_new() {
+    PYTHONPATH="$checkout" .team-backend/bin/python "$tools/upgrade_comparison.py" compare "$data" "$stage/before.json"
+}
+if [[ -f $stage/before.json ]]; then
+    rc=0
+    compare_new || rc=$?
+    if ((rc != 0 && rc != 4)); then
+        rc=0
+        tool upgrade_comparison.py missing "$data" "$next" comparison_failed || rc=$?
+    fi
+    if ((rc)); then
+        blocked_help
+        exit "$rc"
+    fi
+fi
+
+phase=judging
+tool upgrade_return.py starting "$data" "$checkout"
+start_service
+confirm_start "$next" --named
+phase=done
+tool upgrade_return.py opened "$data" "$checkout"
+tool_note opened
+if ((confirmed)); then
+    echo "Team service started at $next."
+else
+    echo "새 버전의 시작을 요청했습니다: $next"
+fi
+if compgen -G ".team-backend/lib/python3*/site-packages/tensorrt_libs" >/dev/null &&
+        ! git diff --quiet "$previous" "$next" -- deploy/runtime-tensorrt.lock; then
+    echo "새 버전은 다른 버전의 TensorRT를 씁니다. 설치된 TensorRT는 이전 버전용입니다. deploy/install-runtime tensorrt로 이용 조건을 확인하고 다시 설치한 뒤 서비스를 다시 시작하십시오."
+fi
+echo "라인 입력을 열어도 됩니다. 이제부터 새 버전이 남기는 판정은 되돌리면 사라지므로 자동으로 되돌리지 않습니다. 되돌릴 기록의 목록과 명령은 다음으로 확인합니다."
+return_command "$checkout/deploy/upgrade" ""
+if [[ -n $alert_notice ]]; then echo "$alert_notice"; fi

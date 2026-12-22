@@ -84,7 +84,7 @@ describe('검사 당시의 미처리 내역', () => {
     expect(result.open).toEqual([]);
     expect(result.incomplete).toEqual([{ run: removed, left: 2 }]);
   });
-  it('보관한 운영 검사를 시험 검사보다 먼저 두고 별도 검사로 센다', () => {
+  it('보관한 운영 검사를 비운영 검사보다 먼저 두고 별도 검사로 센다', () => {
     const archived = { ...batch, archivedAt: '2026-01-01' };
     const trial = { ...batch, id: 'b'.repeat(32), trial: true };
     const deleted = { ...batch, id: 'c'.repeat(32), deletedAt: '2026-01-02' };

@@ -5,6 +5,7 @@ import type {
   PendingUpload,
   PretrainedFiles,
   SetupApi,
+  UpgradeComparisons,
 } from '../setup';
 import type { Http } from './client';
 import { pretrained as M } from '../../messages.adminSetup';
@@ -174,5 +175,13 @@ export function createHttpSetup(http: Http): SetupApi {
         alertOffset ? `/server/admin-summary?alertOffset=${alertOffset}` : '/server/admin-summary',
       ),
     getBackups: () => http.get<BackupOverview>('/server/backups'),
+    getUpgradeComparisons: () => http.get<UpgradeComparisons>('/server/upgrade-comparisons'),
+    approveUpgradeComparison: (reportId, reason, password) =>
+      json<UpgradeComparisons>(`/server/upgrade-comparisons/${enc(reportId)}/approval`, 'POST', {
+        reason,
+        password,
+      }),
+    setUpgradeReference: (projectId, runId) =>
+      json<UpgradeComparisons>(`/projects/${enc(projectId)}/upgrade-reference`, 'PUT', { runId }),
   };
 }

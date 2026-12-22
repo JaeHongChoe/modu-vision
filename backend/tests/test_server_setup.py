@@ -583,6 +583,30 @@ def test_backups_endpoint_shows_records_and_next_run(setup_api, monkeypatch, tmp
     assert view["history"][0]["photos"] == 350 and view["history"][0]["kind"] == "scheduled"
 
 
+def test_the_backup_folder_shows_what_it_holds_and_when_the_next_backup_will_not_fit(monkeypatch, tmp_path):
+    """Nothing deletes manual and pre-upgrade backups, so the administrator has to see what they take."""
+    from backend.api.v2 import lifecycle
+    from backend.api.v2.server_setup import backup_overview
+
+    empty = backup_overview(tmp_path, True).files
+    assert (empty.count, empty.bytes, empty.keptCount, empty.keptBytes) == (0, 0, 0, 0)
+    assert backup_overview(tmp_path, False).files is None
+    scheduled = tmp_path / "backups" / "scheduled"
+    scheduled.mkdir(parents=True, exist_ok=True)
+    (scheduled / "20261221T030000000000000Z.tar.gz").write_bytes(b"x" * 300)
+    (tmp_path / "backups" / "20261220T010203Z-0123456789ab-Abcdefgh.tar.gz").write_bytes(b"x" * 500)
+    (scheduled / "before-line2.tgz").write_bytes(b"x" * 70)
+    (tmp_path / "backups" / "history.json").write_text("[]")
+    (tmp_path / "backups" / "last-scheduled-failure").write_text("")
+    (scheduled / "elsewhere.tar.gz").symlink_to(tmp_path / "backups" / "history.json")
+    before = sorted(tmp_path.rglob("*"))
+    for free, fits in ((510, True), (509, False)):
+        monkeypatch.setattr(lifecycle, "capacity", lambda path, free=free: (10000, free, 10))
+        found = backup_overview(tmp_path, True).files.model_dump()
+        assert found == dict(count=3, bytes=870, keptCount=2, keptBytes=570, nextFits=fits)
+    assert sorted(tmp_path.rglob("*")) == before, "nothing is deleted"
+
+
 def test_forced_stop_preserves_unconfirmed_attempt_and_previous_backup(tmp_path):
     from backend import team_restore
     from backend.api.v2.server_setup import backup_overview
