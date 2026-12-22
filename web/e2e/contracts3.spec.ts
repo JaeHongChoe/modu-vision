@@ -139,6 +139,6 @@ test('검출·분할 설정: 목표 미검률과 표본 비율이 보이고, 먼
   // 근거 부족(miss_bound_exceeded)은 검출에서 먼저 허용을 받지 않는다
   await expect(card.getByRole('button', { name: /먼저 허용/ })).toHaveCount(0);
   await expect(card).toContainText(
-    '검출·영역 분할은 근거가 모자라다는 이유로 먼저 허용할 수 없습니다',
+    '불량을 놓칠 위험이 목표 이내라고 확인되지 않은 모델은 담당자가 먼저 허용할 수 없습니다',
   );
 });

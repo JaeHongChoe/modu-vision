@@ -22,7 +22,7 @@ def context(server, task="classification"):
     return api, project, f"/api/v2/projects/{pid}"
 
 
-def files(api, response, expected_missed=None, expected_csv=None):
+def files(api, response, expected_missed=None, expected_csv=None, expected_class_errors=None):
     assert response.status_code == 202, response.text
     accepted = response.json()
     assert accepted["state"] == "accepted"
@@ -47,6 +47,9 @@ def files(api, response, expected_missed=None, expected_csv=None):
             assert len(rows) == 1 and "놓친 불량" in rows[0]
         if expected_missed is not None:
             assert rows[0]["놓친 불량"] == str(expected_missed)
+        if expected_class_errors is not None:
+            assert rows[0]["불량을 양품으로 오분류"] == str(expected_class_errors)
+            assert list(rows[0]).index("불량을 양품으로 오분류") < list(rows[0]).index("놓친 불량")
     html = api.get(state["downloadUrls"]["html"])
     xlsx = api.get(state["downloadUrls"]["xlsx"])
     assert html.status_code == xlsx.status_code == 200
@@ -99,7 +102,8 @@ def test_workbook_fits_its_columns_and_keeps_review_counts_and_numeric_cells(tmp
 
 
 @pytest.mark.parametrize("sorting", [False, True])
-def test_live_reports_preserve_every_policy_and_the_model_for_each_photo(server, sorting):
+def test_live_reports_preserve_every_policy_and_the_model_for_each_photo(server, sorting, monkeypatch):
+    monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
     api, project, prefix = context(server)
     jid = uuid.uuid4().hex
     root = inspection.home(project) / jid
@@ -190,10 +194,10 @@ def test_inspection_report_refuses_active_and_exports_overrides(server, trial):
     assert "사진 번호별 검토 이력과 자동 합격 근거" not in workbook
     assert "=위험.png" in sheets and "<f>" not in sheets
     rows = list(csv.DictReader(io.StringIO(b"".join(inspection.csv_chunks(root)).decode("utf-8-sig"))))
-    mark = "시험 검사 · 현장 판정 아님"
+    mark = "비운영 검사 · 현장 판정 아님"
     assert all(row.get("검사 구분", "") == (mark if trial else "") for row in rows)
     if trial:
-        assert "<title>시험 검사 보고서 · 현장 판정 아님</title>" in html
+        assert "<title>비운영 검사 보고서 · 현장 판정 아님</title>" in html
         assert '현장 검사 보고서' not in html and '현장 검사 보고서' not in sheets
         assert mark in html.split("</style>")[0] and html.count(mark) >= len(workbook.split("<sheet ")) - 2
         assert "검사 구분" in sheets and sheets.count(mark) >= 8
@@ -204,12 +208,14 @@ def test_inspection_report_refuses_active_and_exports_overrides(server, trial):
     assert rows[1]["자동 합격 기준"] == "기존 명시적 허용 유지"
     assert "기존 명시적 허용 유지" in html and "기존 명시적 허용 유지" in sheets
     assert rows[0]["사유"] == "현장 검증을 위해 사람이 판정을 확인합니다."
-    assert len(rows[0]["검토 시각"]) == 16 and "UTC" not in rows[0]["검토 시각"]
+    reviewed, = (key for key in rows[0] if key.startswith("검토 시각("))
+    assert len(rows[0][reviewed]) == 16 and "UTC" not in rows[0][reviewed]
     assert api.get(prefix + f"/report-jobs/{run_id}").status_code == 404
 
 
 @pytest.mark.parametrize("sorting", [False, True])
 def test_inspection_report_links_second_checks_only_to_their_decision_revision(server, monkeypatch, sorting):
+    monkeypatch.setenv("MV_TIMEZONE", "UTC")
     api, project, prefix = context(server)
     jid, model = uuid.uuid4().hex, uuid.uuid4().hex
     root = inspection.home(project) / jid
@@ -318,7 +324,7 @@ def test_sorting_inspection_reports_count_categories_without_inventing_defect_ve
     assert "사진 번호별 검토 이력</h2>" in html
     assert 'k-label">미처리</p><p class="k-value">1장' in html
     assert 'k-label">종류 분류 완료</p><p class="k-value">2장' in html
-    assert ("시험 검사 · 현장 판정 아님" in sheets) is trial
+    assert ("비운영 검사 · 현장 판정 아님" in sheets) is trial
     rows = list(csv.DictReader(io.StringIO(b"".join(inspection.csv_chunks(root)).decode("utf-8-sig"))))
     assert rows[0]["모델 분류"] == "REVIEW"
     assert rows[0]["자동 판정"] == rows[0]["현재 판정"] == "분류 · REVIEW"
@@ -390,7 +396,8 @@ def test_model_report_retained_summary_and_disk_refusal(server, monkeypatch):
     assert "불량 종류별 집계" in workbook and "맞게 분류" in sheets
     # The type name is the screen's (a classification project without the good/defect variant is 종류 분류)
     assert " · 종류 분류 · " in html
-    assert "UTC" not in html
+    # Times are rendered as wall-clock values; the zone is named once, in its own row (this server runs in UTC).
+    assert html.count("UTC") == 1 and "<td>시각 표시 시간대</td><td>UTC</td>" in html
     assert model_id not in html
 
 
