@@ -3,6 +3,7 @@ docs/rebuild/crosscheck-allowed-folders-round3-2026-12-22.md)."""
 import errno
 import os
 import sqlite3
+from contextlib import closing
 from threading import Event, Thread
 
 import pytest
@@ -184,11 +185,53 @@ def test_a_write_error_after_the_publication_keeps_the_plan(line, monkeypatch): 
 
 def test_a_stop_of_the_project_between_the_two_looks_is_not_a_pass(line, monkeypatch):  # noqa: F811
     _, project, run, share, _, _ = line
-    asked = []
-    monkeypatch.setattr(inspection, "_stopped_before_publication", lambda *args: bool(asked.append(1) or len(asked) > 1))
+    asked, whole = [], inspection.watch_copy_label
+
+    def look(*args, **kwargs):
+        asked.append(whole(*args, **kwargs))
+        return asked[-1] if len(asked) == 1 else "재검"
+
+    monkeypatch.setattr(inspection, "watch_copy_label", look)
     (share / "in" / "part.png").write_bytes(shade(200))
     until(lambda: receipt(project, run)[0] == 1)
+    assert asked[0] == "합격"
     assert receipt(project, run) == (1, "재검", None) and not list((share / "out").glob("합격/*.png"))
+
+
+def test_the_ledger_is_free_while_the_file_appears_in_the_pass_folder(line, monkeypatch):  # noqa: F811
+    """The plan is committed before the rename: an output folder that takes its time holds up no decision's record."""
+    _, project, run, share, _, _ = line
+    replace, free = os.replace, []
+
+    def renamed(source, name, *args, **kwargs):
+        if kwargs.get("src_dir_fd") is not None and name.endswith("part.png"):
+            with closing(sqlite3.connect(store.v2_dir(project) / decision_records.FILE, timeout=.2,
+                                         isolation_level=None)) as db:
+                db.execute("begin immediate")
+                db.execute("rollback")
+            free.append(True)
+        return replace(source, name, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", renamed)
+    (share / "in" / "part.png").write_bytes(shade(200))
+    until(lambda: receipt(project, run)[0] == 1)
+    assert free == [True] and receipt(project, run) == (1, "합격", None)
+
+
+def test_a_stop_of_the_project_after_the_publication_takes_the_copy_back(line, monkeypatch):  # noqa: F811
+    """C3 and C5: the look that puts the copy on record asks everything that stops a pass, not the photo alone."""
+    _, project, run, share, _, _ = line
+    asked, whole = [], inspection.watch_copy_label
+
+    def look(*args, **kwargs):
+        asked.append(whole(*args, **kwargs))
+        return asked[-1] if len(asked) < 3 else "재검"
+
+    monkeypatch.setattr(inspection, "watch_copy_label", look)
+    (share / "in" / "part.png").write_bytes(shade(200))
+    until(lambda: rows(project) and status_of_copy(project) == ("moved", None))
+    assert asked == ["합격"] * 3
+    assert not list((share / "out").glob("합격/*.png")) and len(list((share / "out").glob("재검/*.png"))) == 1
 
 
 # ------------------------------------------------------------------ a removal belongs to one publication

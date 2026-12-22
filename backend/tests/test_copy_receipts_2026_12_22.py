@@ -62,17 +62,18 @@ def test_a_receipt_of_an_earlier_version_stays_unknown_and_counts(tmp_path, monk
 @pytest.mark.parametrize("stopped", [False, True])
 def test_the_project_is_asked_after_the_copy_is_staged_and_before_it_appears(line, monkeypatch, stopped):  # noqa: F811
     _, project, run, share, _, _ = line
-    asked = []
+    asked, whole = [], inspection.watch_copy_label
 
-    def look(*args):
+    def look(*args, **kwargs):
         asked.append((len(staged(share)), len(list((share / "out" / "합격").glob("*.png")))))
-        return stopped
+        return "재검" if stopped else whole(*args, **kwargs)
 
-    monkeypatch.setattr(inspection, "_stopped_before_publication", look)
+    monkeypatch.setattr(inspection, "watch_copy_label", look)
     (share / "in" / "part.png").write_bytes(shade(200))
     until(lambda: receipt(project, run)[0] == 1)
     label = "재검" if stopped else "합격"
-    # Once to choose the folder, and for a pass once more where its plan is written.
-    assert asked == [(1, 0)] * (1 if stopped else 2) and receipt(project, run) == (1, label, None)
+    # Once to choose the folder and once more under the locks of the publication (C5). A pass is asked about again when
+    # it goes on record, after its file has appeared.
+    assert asked == [(1, 0), (1, 0)] + ([] if stopped else [(0, 1)]) and receipt(project, run) == (1, label, None)
     assert [path.parent.name for path in (share / "out").glob("*/*.png")] == [label]
     assert counted(project, run) == (set() if stopped else {1})

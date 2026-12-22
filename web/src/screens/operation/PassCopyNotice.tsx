@@ -23,6 +23,8 @@ const STATE: Record<PassCopyIssue['state'], string> = {
 };
 /** 서버가 옮길 수 없어, 사람이 꺼냈다고 밝혀야 기록할 수 있는 사본 */
 const byHand = (item: PassCopyIssue) => item.state === 'released' || item.state === 'unconfirmed';
+/** 판정별 복사로 만든 파일. 복사할 때마다 합격 폴더가 따로 있어 어느 폴더인지 함께 보여야 한다. */
+const ofExport = (item: PassCopyIssue) => !!item.file?.includes('/');
 /** 사진 한 장의 사본이 다시 만들어지고 다시 거둬질 수 있다 */
 const keyOf = (item: PassCopyIssue) => `${item.run}-${item.photoId}-${item.publication ?? ''}`;
 
@@ -159,7 +161,7 @@ export function PassCopyNotice({
                 </Button>
               </>
             )}
-            {(byHand(item) || item.state === 'unclear') && item.file && (
+            {(byHand(item) || item.state === 'unclear' || ofExport(item)) && item.file && (
               <div className="small folder-path">
                 {M.file(item.path ?? folder(item), item.file)}
               </div>

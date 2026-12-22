@@ -743,7 +743,7 @@ export const overview = {
   returnedInherited: {
     title: '이어받은 판정 일부를 재검으로 되돌렸습니다',
     body: (count: number, when: string | null) =>
-      `업데이트하면서 이어받은 판정 ${num(count)}건을 재검으로 되돌렸습니다${when ? ` (${when})` : ''}. 원래 검사에서 판정이 바뀌었거나 취소되었고, 또는 같은 사진에 사람이 내린 판정이 서로 달랐습니다. 검사 목록에서 해당 사진을 다시 판정하십시오.`,
+      `업데이트하면서 이어받은 판정 ${num(count)}건을 재검으로 되돌렸습니다${when ? ` (${when})` : ''}. 이 판부터 합격은 이어받지 않으므로 이전 버전에서 이어받은 합격은 원래 판정과 관계없이 재검으로 돌렸습니다. 이어받은 불합격은 원래 검사에서 판정이 바뀌었거나 취소되었고, 또는 같은 사진에 사람이 내린 판정이 서로 달랐던 경우입니다. 검사 목록에서 해당 사진을 다시 판정하십시오.`,
     link: '검사 목록 보기',
   },
   pendingReturns: {
@@ -787,6 +787,8 @@ export const overview = {
       source_decision_changed: '원래 판정 변경',
       conflicting_decisions: '판정이 서로 다름',
       unverified_source: '원래 판정 확인 불가',
+      same_photo_other_part: '다른 부품 번호의 같은 사진',
+      carried_pass_ended: '이어받은 합격 종료',
     } as Record<string, string>,
     link: '다시 판정',
     noPhoto: '사진이 보관되지 않은 기록입니다. 부품을 직접 확인한 뒤 판정하십시오.',
@@ -886,6 +888,8 @@ export const overview = {
   },
   deliveryFailures: {
     title: '운영 알림 전송 실패',
+    /** 프로젝트 설정을 읽지 못해 보내지도 고치지도 않고 기다리는 합격 통보 */
+    heldNotices: (n: number) => `보류한 합격 통보 ${ko(n)}건`,
     retried: '운영 알림 전송 실패 후 재전송',
     retrying: '웹훅 재전송 대기',
     blocked: '웹훅 전송 보류',
