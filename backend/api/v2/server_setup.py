@@ -2,9 +2,11 @@
 
 from datetime import datetime, timezone
 import hashlib
+import os
 from pathlib import Path
+import re
 import sqlite3
-import subprocess
+import stat
 import time
 from typing import Literal, NamedTuple
 
@@ -14,6 +16,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from backend import pretrained_registry as registry
 from backend.assistant.catalogue import policy
+from .access import person_formatter
 from .errors import ApiV2Error
 
 router = APIRouter()
@@ -162,6 +165,16 @@ def _timestamp(value):
     return stamp
 
 
+class BackupWarning(BaseModel):
+    """Line records that wait for a person, were rejected or were decided, and whose kept photo is gone."""
+    kind: Literal["line_photos_missing"]
+    project: str
+    # None: what was kept could not be read, so this is not known.
+    count: int | None = Field(ge=0, strict=True)
+    # The first hundred.
+    decisions: list[str] = Field(max_length=100)
+
+
 class BackupRecord(BaseModel):
     result: Literal["succeeded", "failed", "unconfirmed"]
     kind: Literal["manual", "scheduled", "upgrade"]
@@ -174,9 +187,14 @@ class BackupRecord(BaseModel):
     photos: int | None = Field(default=None, ge=0, strict=True)
     models: int | None = Field(default=None, ge=0, strict=True)
     decisions: int | None = Field(default=None, ge=0, strict=True)
+    # Files in the data folder that the product did not write: they are not in this backup.
+    skippedFiles: int | None = Field(default=None, ge=0, strict=True)
     error: str | None = None
     # Only attached to a known project's photo failure. Never infer a link from an error message.
     photoProjectId: str | None = Field(default=None, strict=True, pattern=r"^[A-Za-z0-9_.:-]{1,128}$")
+    warnings: list[BackupWarning] = Field(default_factory=list)
+    # The administrator who started a scheduled backup from the screen. Absent when the timer started it.
+    requestedBy: str | None = Field(default=None, max_length=300)
 
     @model_validator(mode="after")
     def validate_attempt(self):
@@ -214,7 +232,8 @@ class RestoreRecord(BaseModel):
     decisions: int = Field(ge=0, strict=True)
     modelFiles: int | None = Field(default=None, ge=0, strict=True)
     # Missing on old archives. These are categories excluded at backup time, never live setup status or paths.
-    resetItems: list[Literal["assistant", "service", "tls", "webhook"]] | None = None
+    resetItems: list[Literal["assistant", "service", "subscription", "tls", "webhook"]] | None = None
+    warnings: list[BackupWarning] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_verification(self):
@@ -245,16 +264,39 @@ class RestoreRecord(BaseModel):
         return self
 
 
+class BackupFiles(BaseModel):
+    """What fills the installation's own backup folder. ``kept``: made by hand or before an upgrade, so nothing
+    deletes them but the administrator. Archives written elsewhere are not counted."""
+    count: int = Field(ge=0)
+    bytes: int = Field(ge=0)
+    keptCount: int = Field(ge=0)
+    keptBytes: int = Field(ge=0)
+    # Another backup of the largest size found here would leave less than the free space the server needs.
+    nextFits: bool
+
+
 class BackupOverview(BaseModel):
     """Backups are made by the team server's commands; a single-user install has no schedule."""
     teamInstall: bool
     lastSuccessAt: datetime | None = None
-    schedule: Literal["active", "inactive", "unknown"]
+    # The recorded success lies ahead of the server clock: the clock was set back after it.
+    lastSuccessAhead: bool = False
+    # missing: no timer is installed. other: the installed timer backs up another data folder.
+    schedule: Literal["active", "inactive", "missing", "other", "unknown"]
     nextRunAt: datetime | None = None
+    lastTriggerAt: datetime | None = None
+    intervalSeconds: int | None = None
+    # Time without a success before the overdue alert. 0: the alert is off. None: its setting cannot be read.
+    alertAfterSeconds: int | None = None
+    running: bool = False
     scheduledFailureAt: datetime | None = None
+    scheduledFailureReason: str | None = None
+    # The last scheduled backup started and never ended: the server lost power or was stopped by force.
+    scheduledCutAt: datetime | None = None
     issues: list[Literal["backup_failed", "backup_overdue"]] = Field(default_factory=list)
     history: list[BackupRecord] = Field(default_factory=list)
     historyIncomplete: bool = False
+    files: BackupFiles | None = None
     lastRestore: RestoreRecord | None = None
     restoreIncomplete: bool = False
 
@@ -268,6 +310,9 @@ class UsersOverview(BaseModel):
     approvalPending: int = 0
     enabledApprovalPending: int = 0
     withoutLogin: int = 0
+    # Behind a reverse proxy: a request arrived without X-Forwarded-For in the last day, so sign-in limits could not
+    # tell people apart (security review RV-3).
+    proxyClientAddressMissing: bool = False
 
 
 class StorageOverview(BaseModel):
@@ -316,45 +361,73 @@ class AdminSummary(BaseModel):
     pretrained: PretrainedOverview
 
 
-def next_backup_run():
-    """The timer's next elapse as reported by systemd; None when the timer is off or unknown."""
-    try:
-        result = subprocess.run(
-            ["systemctl", "--user", "show", "modu-team-backup.timer", "-p", "NextElapseUSecRealtime",
-             "--timestamp=unix", "--value"],
-            capture_output=True, encoding="utf-8", errors="replace", timeout=1,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    value = result.stdout.strip()
-    if result.returncode != 0 or not value.startswith("@"):
-        return None
-    try:
-        return datetime.fromtimestamp(int(value[1:]), timezone.utc)
-    except (ValueError, OSError, OverflowError):
-        return None
+BACKUP_MARKERS = ("last-scheduled-failure", "schedule-started", "upgrade.lock")
 
 
-def backup_overview(root, team, now=None):
+def _walk(folder):
+    def refuse(error):
+        raise error
+
+    for directory, _, names in os.walk(folder, onerror=refuse):
+        yield from (Path(directory) / name for name in names)
+
+
+def backup_files(root):
+    """None when the backup folder cannot be read as a whole: a total that misses files must not look complete."""
+    from .lifecycle import capacity
+
+    folder = root / "backups"
+    scheduled, kept = [], []
+    try:
+        if folder.is_symlink():
+            return None
+        # Path.rglob passes over a folder that cannot be read.
+        for path in _walk(folder) if folder.exists() else ():
+            if path.suffix == ".json" or path.name in BACKUP_MARKERS:
+                continue
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue  # the scheduled backup removed an old one meanwhile
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            rotated = path.parent == folder / "scheduled" and re.fullmatch(r"\d{8}T\d{15}Z\.tar\.gz", path.name)
+            (scheduled if rotated else kept).append(info.st_size)
+        # The backups can lie on a volume of their own.
+        _, free, minimum = capacity(folder if folder.exists() else root)
+    except OSError:
+        return None
+    sizes = scheduled + kept
+    return BackupFiles(count=len(sizes), bytes=sum(sizes), keptCount=len(kept), keptBytes=sum(kept),
+                       nextFits=free - max(sizes, default=0) >= minimum)
+
+
+def backup_overview(root, team, now=None, person=str):
+    from backend import backup_schedule
     from backend.team_restore import BACKUP_STATUS, RESTORE_STATUS, backup_history_info, read_backup_metadata
-    from .lifecycle import backup_status
+    from .lifecycle import backup_finished_at
     from .operations_status import storage_issues
 
     now = time.time() if now is None else now
-    current = backup_status(root)
-    marker = root / "backups" / "last-scheduled-failure"
+    finished = backup_finished_at(root)
+    schedule = backup_schedule.read(root) if team else backup_schedule.Schedule("unknown")
+    failed_at, reason = backup_schedule.failure(root)
     try:
-        failed = None
-        if not marker.parent.is_symlink() and not marker.is_symlink():
-            failed = datetime.fromtimestamp(marker.stat().st_mtime, timezone.utc)
+        failed = datetime.fromtimestamp(failed_at, timezone.utc) if failed_at is not None else None
     except (OSError, ValueError, OverflowError):
         failed = None
+    try:
+        cut = _timestamp(backup_schedule.cut_short(root))
+    except ValueError:
+        cut = None
     issues = [i for i in storage_issues(root, now) if i in ("backup_failed", "backup_overdue")]
     history = []
     attempts, incomplete = backup_history_info(root)
     for row in attempts[:20]:
         try:
-            history.append(BackupRecord.model_validate(row))
+            record = BackupRecord.model_validate(row)
+            record.requestedBy = record.requestedBy and person(record.requestedBy)
+            history.append(record)
         except (ValueError, OverflowError):
             incomplete = True
     try:
@@ -373,21 +446,25 @@ def backup_overview(root, team, now=None):
     except (OSError, ValueError, OverflowError, RecursionError):
         unreadable = True
     return BackupOverview(
-        teamInstall=team, lastSuccessAt=current.finishedAt, schedule=current.schedule,
-        nextRunAt=next_backup_run() if current.schedule == "active" else None,
-        scheduledFailureAt=failed, issues=issues, history=history,
-        historyIncomplete=incomplete, lastRestore=restored, restoreIncomplete=unreadable,
+        teamInstall=team, lastSuccessAt=finished, schedule=schedule.state,
+        lastSuccessAhead=finished is not None and finished.timestamp() > now + backup_schedule.CLOCK_SLACK,
+        nextRunAt=schedule.next_run, lastTriggerAt=schedule.last_trigger, intervalSeconds=schedule.interval,
+        alertAfterSeconds=backup_schedule.alert_age(root) if team else 0, running=schedule.running,
+        scheduledFailureAt=failed, scheduledFailureReason=reason, scheduledCutAt=cut, issues=issues, history=history,
+        historyIncomplete=incomplete, files=backup_files(root) if team else None, lastRestore=restored, restoreIncomplete=unreadable,
     )
 
 
 @router.get("/server/backups", openapi_extra=policy("direct", role="admin"))
 def server_backups(request: Request) -> BackupOverview:
     root = Path(request.app.state.project_dir).parent
-    return backup_overview(root, hasattr(request.app.state, "team_accounts"))
+    return backup_overview(root, hasattr(request.app.state, "team_accounts"), person=person_formatter(request))
 
 
 @router.get("/server/admin-summary", openapi_extra=policy("direct", role="admin"))
 def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le=2**31 - 1)) -> AdminSummary:
+    from backend.credential_admission import proxy_warning
+
     from . import operations_status
     from .lifecycle import capacity
     from .paging import project_page
@@ -410,6 +487,8 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
             enabledApprovalPending=sum(bool(u.get("sso_pending")) and not u["disabled"] for u in rows),
             withoutLogin=sum(not u["disabled"] and not u.get("sso_linked") and u.get("password_login") is False
                              for u in rows),
+            proxyClientAddressMissing=bool(getattr(request.app.state, "team_behind_proxy", False)
+                                           and proxy_warning(root) is not None),
         )
     total, free, minimum = capacity(project_dir)
     alerts = AlertsOverview(storageIssues=operations_status.storage_issues(root, time.time()))
@@ -444,7 +523,7 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
         alerts.retryingAlerts += issues.retrying
         alerts.heldAlerts += issues.held
         alerts.blockedMailProjects += int(issues.blocked_mail)
-        if stopped or any(issues) or "designation_removed" in current["storageIssues"]:
+        if stopped or any(issues) or {"designation_removed", "model_files_changed"} & set(current["storageIssues"]):
             alerts.affectedProjects.append(AlertProject(id=project["id"], name=project["name"]))
     if alerts.nextOffset is None:
         # Admin-only. A broken manifest can be skipped before it has an ID or
@@ -471,7 +550,7 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
     return AdminSummary(
         users=users,
         storage=StorageOverview(totalBytes=total, freeBytes=free, minimumFreeBytes=minimum, lowSpace=free < minimum),
-        backup=backup_overview(root, accounts is not None),
+        backup=backup_overview(root, accounts is not None, person=person_formatter(request)),
         alerts=alerts,
         pretrained=PretrainedOverview(
             enabled=files["enabled"], total=len(files["items"]),

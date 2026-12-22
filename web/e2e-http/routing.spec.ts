@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { RoutingForecast } from '../src/api/generated';
+import { fixture } from './site-helpers';
 
 // 진짜 백엔드의 "사람이 확인할 양": 저장한 평가를 검사와 같은 판정 규칙으로 나눈 서버 숫자가 결과 확인 화면에 그대로 나온다.
 // 모델과 사진은 판정 기준 미리 보기와 같은 시드(evaluation_charts_fixture)를 쓴다. 검사 기록이 없으므로 하루 1,000장 예시다.
@@ -9,14 +9,11 @@ import type { RoutingForecast } from '../src/api/generated';
 const model = 'job_browser_saved_evaluation';
 const box = (page: Page) => page.getByTestId('routing-forecast');
 
-const seed = () =>
-  JSON.parse(
-    execFileSync(
-      (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
-      ['-m', 'web.e2e-http.evaluation_charts_fixture', join(process.env.MV_E2E_TMP!, 'projects')],
-      { cwd: resolve('..'), encoding: 'utf8' },
-    ),
-  ) as { classification: string; detection: string };
+const seed = async () =>
+  JSON.parse(await fixture('evaluation_charts_fixture')) as {
+    classification: string;
+    detection: string;
+  };
 
 test('분류: 결과 확인의 자동 합격 카드가 서버가 계산한 하루 재검 양과 남은 근거를 보인다', async ({
   page,
@@ -24,7 +21,7 @@ test('분류: 결과 확인의 자동 합격 카드가 서버가 계산한 하�
 }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const id = seed().classification;
+  const id = (await seed()).classification;
   const response = await request.get(`/api/v2/projects/${id}/models/${model}/routing-forecast`);
   await expect(response).toBeOK();
   const f = (await response.json()) as RoutingForecast;
@@ -55,15 +52,12 @@ test('분류: 결과 확인의 자동 합격 카드가 서버가 계산한 하�
         `하루 1,000장을 검사할 때 약 ${f.daily.toPerson.toLocaleString('ko-KR')}장을 사람이 확인합니다`,
       );
     else await expect(box(page)).not.toContainText('사람이 확인합니다');
-    if (f.stored!.defects === 0) {
-      await expect(box(page)).toContainText(
-        `자동 합격 기준에 쓸 수 있는 저장 평가가 없습니다. 불량 사진 ${f.stored!.minimum}장 이상에서 놓친 불량이 없어야 합니다.`,
-      );
-      await expect(box(page)).not.toContainText('놓친 불량 0장');
-    } else
-      await expect(box(page)).toContainText(
-        `비교한 불량 사진 ${f.stored!.defects}장 / 필요 ${f.stored!.minimum}장 · 놓친 불량 ${f.stored!.missed}장`,
-      );
+    // 남은 근거는 같은 카드의 조건 표가 서버의 수로 보인다. 재지 않은 값은 0장이 아니다.
+    const stored = page.locator('[data-condition="stored_defects"]');
+    await expect(stored).toContainText(`${f.stored!.minimum}장 이상`);
+    await expect(stored).toContainText(f.stored!.defects ? `${f.stored!.defects}장` : /미측정|0장/);
+    if (f.stored!.defects === 0)
+      await expect(page.locator('[data-condition="stored_missed"]')).toContainText('미측정');
     await expect(box(page).getByRole('heading', { name: '가장 빠른 방법' })).toBeVisible();
     if (process.env.MV_CAPTURE_DIR)
       await card.screenshot({
@@ -76,7 +70,7 @@ test('분류: 결과 확인의 자동 합격 카드가 서버가 계산한 하�
 test('과거 결정 기록을 정리하는 동안 예시를 보이지 않고 다시 시도한 뒤에만 예상량을 보인다', async ({
   page,
 }) => {
-  const id = seed().classification;
+  const id = (await seed()).classification;
   const url = `**/projects/${id}/models/${model}/routing-forecast`;
   await page.route(url, (route) =>
     route.fulfill({

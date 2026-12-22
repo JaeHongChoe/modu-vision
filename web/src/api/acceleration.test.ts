@@ -116,6 +116,8 @@ describe('가속 실행 · 문구', () => {
     expect(X.report.score(0.00000011920928955078125)).toBe('0.00000011920928955078125');
     expect(X.report.threshold(0.8859336376190186, false)).toBe('0.8859336376190186');
     expect(X.report.threshold(0.6, true)).toBe('60%');
+    expect(X.report.threshold(0.8859336376190186, true)).toBe('88.59336376190186%');
+    expect(X.report.cond.thresholds.classification).toBe('판정 기준(양품 확신도)');
     expect(X.report.speedWarning(1.1)).toBeNull();
     expect(X.report.speedWarning(1)).toContain('같습니다');
     expect(X.report.speedWarning(0.82)).toContain('느렸습니다');

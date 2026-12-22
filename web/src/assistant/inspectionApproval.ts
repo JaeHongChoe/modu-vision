@@ -22,7 +22,7 @@ export function inspectionChanges({ tool, target }: ApprovalItem) {
   lines.push(`모델 번호 · ${modelNumber(model)}`);
   lines.push(
     trial
-      ? '시험 검사입니다. 결과는 자동 합격 근거가 되지 않습니다.'
+      ? '비운영 검사입니다. 결과는 자동 합격 근거가 되지 않습니다.'
       : '현재 운영 모델로 검사합니다.',
   );
   return lines;

@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from backend.api.v2.synthesis_options import Synthesis
 from backend.engine.synthetic_defects import KINDS, synthesize, donors
-from backend.tests.test_api_v2 import create, imported, photos, server
+from backend.tests.test_api_v2 import save_good_label, create, imported, photos, server
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -133,7 +133,7 @@ def test_synthesis_model_record(tmp_path, model, mode):
                 mode=mode, targetClass="pit", pasteFraction=float(mode == "mixed")
             ),
         )
-        job = api.post(base + "/training", json=dict(advanced=opts))
+        job = api.post(base + "/training", json=dict(advanced=opts, confirmations=["pretrained_required"]))
         assert job.status_code == 202, job.text
         done = wait(api, pid, job.json()["id"], timeout=360)
         assert done["state"] == "done", done
@@ -203,7 +203,7 @@ def test_source_search_matches_every_generation_decision_without_changing_splits
     project = create(api)
     imported(api, project, per_label=18)
     path = f"/api/v2/projects/{project}"
-    api.patch(path, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, path, "OK").raise_for_status()
     before = photos(api, project)
     rows = []
     cursor = None
@@ -241,7 +241,7 @@ def test_source_search_matches_every_generation_decision_without_changing_splits
     assert match["matched"] == 1 and match["items"] == [rows[-1]]
     assert match["synthetic"] == dict(good=18, available=0, normalRequired=False)
     assert not source_page(api, project, filter=dict(q="no-match"))["items"]
-    api.patch(path, json={"normalLabel": None}).raise_for_status()
+    save_good_label(api, path, None).raise_for_status()
     empty = source_page(api, project)
     assert not empty["items"] and empty["synthetic"]["normalRequired"]
     refused = api.post(path + "/synthetic", json=dict(photoId=rows[0]["id"], options={}))
@@ -256,7 +256,7 @@ def test_source_selection_covers_photos_outside_the_board_and_protects_old_holdo
     project = create(api)
     imported(api, project, labels=("OK",), per_label=164)
     path = f"/api/v2/projects/{project}"
-    api.patch(path, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, path, "OK").raise_for_status()
     catalogue = scoped(app, project)
     with store.transaction(catalogue) as state:
         state["customSplit"] = dict(ratios=[0.8, 0.1, 0.1], seed=713)

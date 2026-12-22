@@ -114,7 +114,10 @@ def evaluation_rows(project, entry):
     source = model_manifests.directory(project, digest) / "photos"
     if source.resolve() != Path(entry["frozenSource"]).resolve():
         raise ApiV2Error(409, "manifest_integrity", "학습 입력 기록을 확인하십시오.")
-    photos = model_manifests.read(project, digest)["state"]["photos"].values()
+    from .missed_evidence import flag
+    # Recorded misses that left the project are scored by comparisons and re-evaluations, from their originals.
+    photos = [photo for photo in model_manifests.read(project, digest)["state"]["photos"].values()
+              if not flag(photo, "carried")]
     split = "test" if any(p.get("label") and p.get("split") == "test" for p in photos) else "val"
     rows = []
     for photo in photos:

@@ -1,13 +1,17 @@
 """Installation-owned credentials for the single-photo endpoint."""
+from collections import OrderedDict
 from contextlib import closing, contextmanager
 import hashlib
+import re
 import json
 import secrets
 import sqlite3
+import threading
 import time
 import unicodedata
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 from backend.team_upgrade_precheck import readable_review
 from .errors import ApiV2Error
@@ -15,9 +19,52 @@ from .errors import ApiV2Error
 KEY_REVISION = "X-Modu-Line-Key-Revision"
 
 
+# Avoid a checkpoint on each close while keeping each transaction durable.
+_kept = OrderedDict()
+_kept_guard = threading.Lock()
+_KEPT_STORES = 4
+
+
+def _keep(path):
+    """Switch the store to the write-ahead log once and keep a connection that has the log open. A store that cannot
+    be switched now (another connection holds it) works as before and is tried again by the next connection."""
+    key = str(path)
+    with _kept_guard:
+        if key in _kept:
+            _kept.move_to_end(key)
+            return
+    from backend.engine.sqlite_wal import use_wal
+    keeper = None
+    try:
+        # The caller's change is already committed. A kept connection only saves time: not getting one never takes
+        # that answer away, whichever step fails.
+        keeper = sqlite3.connect(path, timeout=10, check_same_thread=False)
+        keeper.execute("pragma synchronous=extra")
+        use_wal(keeper, timeout=1)
+        # A connection opens the log and its index at its first read; a store just created has nothing to read yet,
+        # which is why this runs after the first connection has written the tables.
+        keeper.execute("select count(*) from sqlite_master").fetchone()
+    except (sqlite3.Error, OSError):
+        if keeper is not None:
+            keeper.close()
+        return
+    with _kept_guard:
+        if key in _kept:
+            keeper.close()
+            return
+        _kept[key] = keeper
+        while len(_kept) > _KEPT_STORES:
+            _kept.popitem(last=False)[1].close()
+
+
 @contextmanager
 def connect(projects_dir):
-    with closing(sqlite3.connect(projects_dir.parent / "line-keys.sqlite", timeout=10)) as db, db:
+    path = projects_dir.parent / "line-keys.sqlite"
+    with closing(sqlite3.connect(path, timeout=10)) as db, db:
+        # Never inherit a build's NORMAL default, even for usage and refusal records. EXTRA is FULL for the write-ahead
+        # log; while the store still uses a rollback journal it also syncs the folder after the journal is removed,
+        # without which a power cut can bring the journal back and undo a revocation.
+        db.execute("pragma synchronous=extra")
         db.execute("""create table if not exists keys(id text primary key, project text, digest text unique,
                    revoked integer default 0, window integer default 0, used integer default 0)""")
         db.execute("create table if not exists audit(at real, key_id text, project text, event text, actor text)")
@@ -40,10 +87,25 @@ def connect(projects_dir):
                    id text primary key, last_photo real not null, model text not null)""")
         db.execute("""create table if not exists key_settings(
                    id text primary key, name text not null, monitor_since real)""")
-        db.execute("create table if not exists key_errors(id text primary key, at real, message text)")
+        # at: when the request arrived that wrote the row last; found: when its error was found; number: how many errors
+        # this key has had. A resume clears what its person saw, by the number and not by either time.
+        db.execute("""create table if not exists key_errors(id text primary key, at real, message text,
+                   found real, number integer not null default 0)""")
+        if all(column[1] != "number" for column in db.execute("pragma table_info(key_errors)")):
+            db.execute("begin immediate")
+            if all(column[1] != "number" for column in db.execute("pragma table_info(key_errors)")):
+                db.execute("alter table key_errors add column found real")
+                db.execute("alter table key_errors add column number integer not null default 0")
+            db.commit()
         db.execute("""create table if not exists key_model_switches(
                    id text, at real, previous_model text, model text, primary key(id, at))""")
         yield db
+    _keep(path)
+
+
+# Who issued, changed, paused or revoked a key stays on record: only line checks count towards the row cap.
+KEY_EVENTS = ("created", "configured", "resumed", "revoked")
+AUDIT_ROWS = 100000
 
 
 def audit(db, kid, project, event, actor):
@@ -55,7 +117,8 @@ def audit(db, kid, project, event, actor):
         return
     row = db.execute("insert into audit values(?,?,?,?,?)", (now, kid, project, event, actor))
     db.execute("delete from audit where at < ?", (now - 90 * 86400,))
-    db.execute("delete from audit where rowid <= ?", (row.lastrowid - 100000,))
+    db.execute(f"delete from audit where rowid <= ? and event not in ({','.join('?' * len(KEY_EVENTS))})",
+               (row.lastrowid - AUDIT_ROWS, *KEY_EVENTS))
     if event == "created":
         db.execute("insert into key_stats(id,creator,created) values(?,?,?)", (kid, actor, now))
     elif event == "200":
@@ -104,6 +167,15 @@ def _review(db, project, kid):
 
 
 def review(folder, project, kid):
+    from .approval_revision import previewing
+    if previewing.get():
+        path = folder.parent / "line-keys.sqlite"
+        if not path.exists():
+            return None
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=10)) as db:
+            if not db.execute("select 1 from sqlite_master where name='key_settings'").fetchone():
+                db.execute("create temp table key_settings(id text primary key, name text, monitor_since real)")
+            return _review(db, project, kid)
     with connect(folder) as db:
         return _review(db, project, kid)
 
@@ -131,13 +203,23 @@ def configure(folder, project, kid, actor, name, monitor, *, expected=None):
         return True
 
 
-def resume(folder, project, kid, actor):
+def error_number(folder, kid):
+    """The number of this key's last error (0 for none): what a person who resumes the line now can have seen."""
+    with connect(folder) as db:
+        row = db.execute("select number from key_errors where id=?", (kid,)).fetchone()
+    return row[0] if row else 0
+
+
+def resume(folder, project, kid, actor, *, seen):
+    """Clear the errors up to number ``seen``. An error found since then stays, and the line is not resumed."""
     with connect(folder) as db:
         db.execute("begin immediate")
         if not db.execute("select 1 from keys where id=? and project=? and revoked=0", (kid, project)).fetchone():
             return False
         now = time.time()
-        db.execute("update key_errors set at=?,message=null where id=?", (now, kid))
+        if db.execute("select 1 from key_errors where id=? and message is not null and number>?", (kid, seen)).fetchone():
+            raise ApiV2Error(409, "inference_busy", "재개를 확인하는 동안 새 오류가 발생했습니다. 오류를 확인한 뒤 다시 재개하십시오.")
+        db.execute("update key_errors set at=?,message=null,found=null where id=?", (now, kid))
         db.execute("update key_settings set monitor_since=? where id=? and monitor_since is not null", (now, kid))
         audit(db, kid, project, "resumed", actor)
         return True
@@ -172,6 +254,17 @@ def list_keys(folder, project, limit=100, offset=0):
         ]
 
 
+def _known_project(db, folder, project):
+    """A project this installation has: one with a key, or a project folder (named ``<name>-<id>``)."""
+    if db.execute("select 1 from keys where project=? limit 1", (project,)).fetchone():
+        return True
+    return isinstance(project, str) and re.fullmatch(r"[0-9a-f]{8}", project) is not None and any(
+        path.is_dir() for path in Path(folder).glob(f"*-{project}"))
+
+
+PER_MINUTE = 120  # requests one key may send in a clock minute
+
+
 def authorize(folder, project, token):
     with connect(folder) as db:
         db.execute("begin immediate")
@@ -180,14 +273,31 @@ def authorize(folder, project, token):
         minute = int(time.time()) // 60
         if not row or row[1]:
             status = 401
-        elif row[2] == minute and row[3] >= 120:
+        elif row[2] == minute and row[3] >= PER_MINUTE:
             status = 429
         else:
             db.execute("update keys set window=?,used=? where id=?",
                        (minute, row[3]+1 if row[2] == minute else 1, row[0]))
             status = 200
-        audit(db, row[0] if row else None, project, str(status), "line")
+        # Failures for project numbers that do not exist are not recorded: anonymous traffic varying the
+        # number would otherwise add a row per request.
+        if row or _known_project(db, folder, project):
+            audit(db, row[0] if row else None, project, str(status), "line")
         return status, row[0] if row else None
+
+
+def key_name(folder, kid):
+    """The equipment name a key has now: None for a key of an earlier version that has none, or one whose
+    stored name cannot be shown."""
+    with connect(folder) as db:
+        row = db.execute("select name from key_settings where id=?", (kid,)).fetchone()
+    return row[0] if row and readable_name(row[0]) else None
+
+
+def only_key(folder, project, kid):
+    """No other line key was ever issued for this project; a revoked key counts as one."""
+    with connect(folder) as db:
+        return not db.execute("select 1 from keys where project=? and id<>? limit 1", (project, kid)).fetchone()
 
 
 def record_photo(folder, kid, model, received_at):
@@ -202,10 +312,19 @@ def record_photo(folder, kid, model, received_at):
 
 
 def set_error(folder, kid, at, message):
+    """``at``: when the request arrived. An error always stands from the moment it is found, also when its request
+    arrived before a resume or before a photo that went well. A photo that went well (``message`` None) clears an
+    error only if it arrived after the error was found."""
     with connect(folder) as db:
-        db.execute("""insert into key_errors values(?,?,?) on conflict(id) do update
-                      set at=excluded.at,message=excluded.message where excluded.at>=key_errors.at""",
-                   (kid, at, message))
+        if message is None:
+            db.execute("""insert into key_errors(id,at) values(?,?) on conflict(id) do update
+                          set at=excluded.at,message=null,found=null
+                          where excluded.at>=case when key_errors.message is null then key_errors.at
+                                                  else coalesce(key_errors.found,key_errors.at) end""", (kid, at))
+        else:
+            db.execute("""insert into key_errors values(?,?,?,?,1) on conflict(id) do update
+                          set at=excluded.at,message=excluded.message,found=excluded.found,number=key_errors.number+1""",
+                       (kid, at, message, time.time()))
 
 
 

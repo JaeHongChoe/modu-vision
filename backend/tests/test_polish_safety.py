@@ -28,9 +28,13 @@ def test_lowering_minimum_from_stale_region_must_not_open_saved_gate(server, mon
     assert put(api, base, 0, include=[LEFT_HALF], outside="mask", outsideReason="확인").is_success
     assert put(api, base, 1).is_success
     assert designation.operating_criterion(project,store.metadata(project)[0],model)["rule"] == "held"
+    # The minimum never goes below 30: it is raised first, so that the change under test is a relaxation.
+    api.put(base+"/pass-criterion",json=dict(
+        expectedRevision=api.get(base + "/operations-status").json()["passCriterionRevision"],
+        expectedModelId=model, minimumDefects=90, reason="먼저 높임")).raise_for_status()
     result = api.put(base+"/pass-criterion",json=dict(
         expectedRevision=api.get(base + "/operations-status").json()["passCriterionRevision"], confirmation="기준 완화",
-        expectedModelId=model, expectedRegionRevision=1, minimumDefects=1, reason="가린 범위에 대한 결정"))
+        expectedModelId=model, expectedRegionRevision=1, minimumDefects=40, reason="가린 범위에 대한 결정"))
     assert result.status_code == 409, (result.status_code, result.json())
 
 
@@ -137,7 +141,7 @@ def test_compare_after_normal_rename_counts_raw_pass_as_miss(tmp_path, monkeypat
     from backend.api.v2 import training_options
     from backend.engine import getitune_runtime
     project = dict(task="classification", models_dir=tmp_path)
-    evaluation = dict(split="test", confusion=dict(labels=["원형","흠"]),
+    evaluation = dict(split="test", readUpright=True, confusion=dict(labels=["원형","흠"]),
                       predictionRows=[dict(photoId="a",prediction="원형",confidence=.99)])
     state = dict(normal_label="원판", normal_aliases=["원형"], labels=["원판","흠"],
                  jobs={"m":dict(evaluation=evaluation)}, photos={"a":dict(label="흠", split="test")})

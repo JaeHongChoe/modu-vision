@@ -194,11 +194,14 @@ export const trainingState = {
   /** 설정된 GPU를 쓸 수 없을 때 (GPU 화면·오늘·학습 화면 공통) */
   device: {
     title: '학습 장치(GPU)를 쓸 수 없습니다',
+    /** 그 유형의 학습 환경이나 사전 학습 파일이 서버에 없을 때 (장치 문제가 아니므로 GPU 화면을 열지 않는다) */
+    engineTitle: '학습 환경이 설치되지 않아 학습을 시작할 수 없습니다',
+    engineMember: '관리자에게 학습 환경 설치를 요청하십시오.',
     member:
       '관리자에게 서버 GPU 상태 확인을 요청하십시오. 확인이 끝날 때까지 학습을 시작할 수 없습니다.',
     configured: (preference: string, visible: number | null | undefined) =>
       visible == null
-        ? `서버 설정: ${preference} · 학습 환경에 GPU를 물어보지 못했습니다`
+        ? `서버 설정: ${preference} · 학습 환경의 GPU를 조회하지 못했습니다`
         : `서버 설정: ${preference} · 학습 환경에서 보이는 GPU ${ko(visible)}개`,
     openGpu: 'GPU 화면 열기',
   },

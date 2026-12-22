@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .progress_estimate import InspectionPace
+from .watch import DuplicateFrames, ReplacedPhotos
 
 
 class PatchCandidate(BaseModel):
@@ -33,11 +34,24 @@ class PreviousDecision(BaseModel):
     decision: str | None
 
 
+class PartStatement(BaseModel):
+    by: str | None = None
+    at: str | None = None
+    note: str
+
+
 class AppliedInspectionRegion(BaseModel):
     revision: int
     digest: str
     masked: bool
     whole: bool
+
+
+class HandledRecord(BaseModel):
+    """How a person closed a record without a picture. It is not a verdict and enters no rate."""
+    note: str
+    by: str
+    at: str
 
 
 class InspectionPhoto(BaseModel):
@@ -53,7 +67,18 @@ class InspectionPhoto(BaseModel):
     defectScore: float | None = None
     decisionRevision: int
     returnedForDisagreement: bool = False
+    # Why an inherited decision was taken back: its original changed, or people decided the photo differently.
+    returnedFor: Literal["source_decision_changed", "conflicting_decisions", "source_decision_waiting", "decision_undone",
+                         "legacy_history"] | None = None
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
+    # What an undo by the person asking would record: ``undo`` takes back their own decision;
+    # ``disagreement`` is recorded for someone else's decision (it is not taken back, and the photo waits
+    # for a person). None when no decision a person can act on stands.
+    undoRecords: Literal["undo", "disagreement"] | None = None
+    # A disagreement the photo waits on (``verdicts`` rule 2): the decision that keeps its weight and the
+    # other person's opinion (None when that was an undo or a second person's check). A manager settles it.
+    disputedDecision: str | None = None
+    disputedOpinion: str | None = None
     reviewer: str | None
     reviewedAt: str | None
     evidenceHash: str | None
@@ -66,6 +91,7 @@ class InspectionPhoto(BaseModel):
     candidates: list[PatchCandidate] | None = None
     heatmapUrl: str | None = None
     heatmapLabel: str | None = None
+    explanationUrl: str | None = None
     previewUrl: str
     overlayPreviewUrl: str
     thumbnailUrl: str
@@ -76,6 +102,10 @@ class InspectionPhoto(BaseModel):
     reasonMessage: str | None = None
     processingError: str | None = None
     closureReason: str | None = None
+    # A record without a picture that a person closed: what happened to the part. Never a verdict.
+    handled: HandledRecord | None = None
+    # A pass given without the photo: who stated that the part itself was checked, and how.
+    partCheck: PartStatement | None = None
     boxes: list[dict] | None = None
     regions: list[dict] | None = None
     readings: list[dict] | None = None
@@ -116,7 +146,7 @@ class InspectionStatus(BaseModel):
     modelId: str
     displayName: str | None = None
     modelDisplayName: str | None = None
-    # 시험 검사: started with a model that was not the operating model; never field evidence.
+    # 비운영 검사: started with a model that was not the operating model; never field evidence.
     trial: bool = False
     mode: Literal["sorting", "inspection"]
     state: Literal["accepted", "running", "paused", "stopping", "aborted", "completed", "failed", "needs_review"]
@@ -134,6 +164,9 @@ class InspectionStatus(BaseModel):
     # Readable photos whose model used an unsupported training or evaluation image.
     modelInputReviewCount: int = 0
     reviewCount: int
+    # A deleted inspection read by a person who may be a second one, and whose verdicts can no longer be told apart
+    # from hidden first ones: ``counts`` is empty and ``reviewCount`` is not a count.
+    countsHidden: bool | None = None
     # Changes on every photo decision or undo, including confirmation of the machine verdict.
     decisionVersion: int = 0
     # Status reads include the size of this run's second-opinion history, independent of photo updates.
@@ -153,6 +186,9 @@ class InspectionStatus(BaseModel):
     queueLength: int | None = None
     # Files without a current completion marker are not yet in the inspection queue.
     waitingForMarker: int | None = None
+    duplicateFrames: DuplicateFrames | None = None
+    # Counted in total, processed and REVIEW too, but never inspected.
+    replacedPhotos: ReplacedPhotos | None = None
     # Active runs: photos per minute and the time for the photos still waiting (progress_estimate.py)
     pace: InspectionPace | None = None
     archivedAt: str | None = None
@@ -182,6 +218,8 @@ class InspectionCopy(BaseModel):
     snapshot: str
     # 하위 폴더마다(합격·불합격·재검 또는 종류) 복사한 사진 수
     copied: dict[str, int] = {}
+    # 판정한 뒤 검사 영역이 바뀌었거나 가린 곳이 있어 합격 대신 재검 폴더에 넣은 사진 수
+    regionHeld: int = 0
 
 
 class InspectionList(BaseModel):

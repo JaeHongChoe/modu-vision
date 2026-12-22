@@ -481,7 +481,9 @@ function RunItem({
         <p className="small muted">{[runSource(run), number].filter(Boolean).join(' · ')}</p>
         <p className="small muted">
           {M.runProgress(run.processed, run.total)}
-          {(run.reviewCount > 0 || unprocessed > 0) &&
+          {run.countsHidden && ` · ${M.deletedCountsHidden}`}
+          {!run.countsHidden &&
+            (run.reviewCount > 0 || unprocessed > 0) &&
             ` · ${run.deletedAt ? M.unconfirmedReviews(run.reviewCount) : M.needsAttention(run.reviewCount)}`}
           {unprocessed > 0 && ` · ${M.unprocessed(unprocessed)}`}
           {run.deletedAt

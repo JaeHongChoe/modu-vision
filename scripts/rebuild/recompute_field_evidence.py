@@ -8,7 +8,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from backend.api.v2 import decision_records, field_evidence, field_reviews
+from backend.api.v2 import decision_records, drift_watch, field_evidence, field_reviews
 
 
 def main():
@@ -40,7 +40,7 @@ def main():
             elif rows and rows[-1]["fieldAssignment"]["config"].get("version") == 2:
                 config, at, gate = rows[-1]["fieldAssignment"]["config"], time.time(), None
                 if state is not None:
-                    config = field_evidence.current_controls(config, state)
+                    config = field_evidence.current_controls(config, state, stream=drift_watch.ANY_INPUT)
             else:
                 config = None
             stored = field_evidence.read(db, key)

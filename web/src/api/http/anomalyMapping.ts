@@ -18,6 +18,7 @@ export function anomalyDataset(
   return {
     kind: 'classification',
     anomaly: localReadiness(readiness),
+    settingsRevision: null,
     labels: [
       {
         id: 'good',
