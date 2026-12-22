@@ -719,6 +719,7 @@ def test_nothing_reads_a_line_record_before_it_is_compared(start, reviewers, lin
             assert (refused.status_code, refused.json()["code"]) == (503, carried.CHECK_FAILED), refused.text
         assert line[1]().status_code == 503
         monkeypatch.setattr(carried, "rebuild", rebuild)
+        time.sleep(max(0, carried._failed[carried._key(project)][0] - time.monotonic()))   # when it is tried again
     assert _read(api, base, line[1]) == REJECTED
 
 
@@ -1079,6 +1080,85 @@ def test_a_named_condition_reaches_every_exit_of_an_inspected_photo(given, revie
     assert {exit.__name__: exit(case) for exit in HANDING_OUT} == {exit.__name__: REVIEW for exit in HANDING_OUT}
     assert {exit.__name__: exit(case) for exit in HISTORY} == {exit.__name__: (PASS, LATER) for exit in HISTORY}
     assert ("photo", given) in asked   # the lists ask it of the original of a repeat as well
+
+
+# An undo is a way out too: what it brings back is asked at that moment. The verdict of the record comes back (that is
+# what the undo is for); whether it leaves is asked again of a pass that rests on the model or repeats a decision.
+SINCE_THE_REPEAT = {
+    "nothing": (None, None),
+    "a hold": (lambda case: hold(case.project), "drift_hold"),
+    "a hold that is released": (released_hold, "drift_hold"),
+    "another operating model": (another_model, "model_not_designated"),
+    "another pass criterion": (lambda case: case.settings(passRuleRevision=7), "pass_rule_changed"),
+    "another good label": (lambda case: case.settings(normalRevision=99), "normal_label_changed"),
+    "no good label": (lambda case: case.settings(normalLabelRequired=True), "normal_label_required"),
+    "another inspection region": (lambda case: case.settings(**{inspection_region.KEY: dict(
+        revision=1, include=[dict(kind="rect", points=[[0, 0], [.5, .5]])], exclude=[])}), inspection_region.CHANGED_REASON),
+}
+
+
+def _undo(api, case, revision):
+    answer = api.delete(case.run + "/photos/1/decision",
+                        params=dict(revision=revision, policyRevision=api.get(case.run).json()["policyRevision"]))
+    assert answer.status_code == 200, answer.text
+    assert carried.idle(30)
+    return answer.json()
+
+
+@pytest.mark.parametrize("since", SINCE_THE_REPEAT)
+def test_an_undo_that_brings_a_repeated_pass_back_is_asked_what_changed_since(since, reviewers, monkeypatch):
+    """A photo repeats a person's pass, a person confirms it, the project changes, and the person takes their own
+    confirmation back. While it was their pass it left; the repeat that stands again does not."""
+    change, reason = SINCE_THE_REPEAT[since]
+    case = Case(reviewers, monkeypatch).by_person()
+    case.run = upload(case.api, case.base, ["part.png"])
+    case.summary = terminal(case.api, case.run)
+    row, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
+    assert row["decisionSourceRun"], row
+    stand.decide(case.other, case.run, case.summary, 1, "OK", row["decisionRevision"], override=True,
+                 visibleMs=600).raise_for_status()
+    if change:
+        change(case)
+    case.expected = (PASS, PASS, None)
+    assert {exit.__name__: exit(case) for exit in HANDING_OUT} == {exit.__name__: PASS for exit in HANDING_OUT}
+    back = _undo(case.other, case, row["decisionRevision"] + 1)
+    assert back["decision"] == "OK" and back["decisionSourceRun"], back
+    handed = REVIEW if reason else PASS
+    case.expected = (PASS, handed, reason)
+    assert {exit.__name__: exit(case) for exit in HANDING_OUT} == {exit.__name__: handed for exit in HANDING_OUT}
+    assert {exit.__name__: exit(case) for exit in HISTORY} == {exit.__name__: (PASS, reason) for exit in HISTORY}
+
+
+def test_the_undo_of_a_settlement_brings_back_the_reject_never_a_pass(reviewers, monkeypatch):
+    case = Case(reviewers, monkeypatch).by_person()
+    stand.decide(case.other, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+    # Another manager settles it as good; with the author's own good that is two people, and the reject is overruled.
+    settled = case.api.post(case.run + "/photos/1/settlement", json=dict(
+        decision="OK", reason="부품 확인", revision=2, policyRevision=case.summary["policyRevision"]))
+    assert settled.status_code == 200, settled.text
+    case.expected = ("불합격", "불합격", None)
+    _undo(case.api, case, 3)
+    assert {exit.__name__: exit(case) for exit in HANDING_OUT} == {exit.__name__: "불합격" for exit in HANDING_OUT}
+    row, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
+    assert row["decision"] == "NG" and _stop(row) is None, row
+
+
+@pytest.mark.parametrize("held", (False, True))
+def test_an_undo_that_brings_a_repeated_line_pass_back_is_asked_of_the_hold(held, reviewers, monkeypatch):
+    from backend.tests.test_review_verdict_third_2026_12_19 import carried_line_pass, confirmer
+
+    case = Case(reviewers, monkeypatch).by_person()
+    item = carried_line_pass(case.project, monkeypatch, case.run, png(dot=0), "line-pass")
+    assert item["verdict"] == PASS and item["carriedDecision"], item
+    answer = confirmer(case.api, case.base, monkeypatch, "line-pass")
+    assert answer("alice", 0, "OK").json()["verdict"] == PASS
+    if held:
+        hold(case.project)
+    assert line_notice(case) == PASS   # her own pass
+    back = answer("alice", 1, None).json()
+    assert back["verdict"] == PASS and back["carriedDecision"], back
+    assert line_notice(case) == (REVIEW if held else PASS)
+    assert line_list(case) == (PASS, "drift_hold" if held else None)
 
 
 # Every condition of ``pass_stops.CONDITIONS`` against every kind of pass: it is asked, or the reason why not stands here.

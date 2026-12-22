@@ -104,6 +104,8 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       ['/access/assignment', 'PUT', { userId: user.value.id, role: 'inspector' }],
       ['/review/settings', 'PUT', { secondCheckPercent: 100, secondCheckBlind: false }],
       ['', 'PATCH', { reviewThreshold: 1 }],
+      // 운영 검사라야 합격을 내보내지 않는 이유가 있다. 비운영 검사의 결과는 어디에도 내보내지 않는다.
+      [`/models/${modelId}/active`, 'PUT', { reason: '대기 합격 표시 확인' }],
     ] as const)
       expect((await send(page, project + path, method, body)).status).toBe(200);
 

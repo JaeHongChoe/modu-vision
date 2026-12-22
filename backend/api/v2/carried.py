@@ -29,6 +29,7 @@ the repeats are separate files and are corrected right after the commit, each on
 cannot be written at that moment stays queued, is tried again by the follow-up loop, and is not read
 before it has been corrected.
 """
+import asyncio
 from collections import deque
 from contextlib import closing
 from datetime import datetime, timezone
@@ -38,6 +39,7 @@ from pathlib import Path
 import re
 import sqlite3
 import threading
+import time
 
 from . import approval_revision, decision_records, inspection_evidence, live_copies, pass_invariant, photo_history, review_claims, store, verdicts
 from .errors import ApiV2Error
@@ -86,6 +88,8 @@ _open = {}       # stores with a decision that queued repeats and has not yet re
 _unindexed = set()  # ledgers whose records could not be indexed for line repeats
 _guard = threading.Lock()
 _checking = {}   # project stores whose inspections are being read again right now: dict(done=, total=)
+_comparing = {}  # the one thread a store is compared on because a request needed it: (thread, when its wait ends)
+_failed = {}     # stores whose last such comparison failed: (when it may be tried again, the exception)
 # How long the service start waits for one project's check. An ordinary start needs a few hundredths of a
 # second per project. The first start after an upgrade or a restore reads every inspection again, which
 # takes seconds per 100,000 inspected photos: the service then starts and the project answers "not ready".
@@ -1416,10 +1420,14 @@ class Stopped(Exception):
 
 def checking(project):
     """None, or how far the reading of this project's inspections is while it runs (``ensure``):
-    ``dict(done=, total=)``, counted in inspections."""
+    ``dict(done=, total=)``, counted in inspections. A comparison a request started (``compare``) is said only when it
+    takes longer than the requests wait for it."""
+    key = _key(project)
     with _guard:
-        state = _checking.get(_key(project))
-        return dict(state) if state else None
+        state = _checking.get(key)
+        if not state or key in _comparing and time.monotonic() < _comparing[key][1]:
+            return None
+        return dict(state)
 
 
 def ready(project):
@@ -1428,25 +1436,69 @@ def ready(project):
     return key in _built and key not in _stale and checking(project) is None
 
 
+def compare(project):
+    """A request needs a project this process has not compared yet, or has to compare again (the check of the service
+    start was interrupted or failed, or an inspection disagreed with the index). One background thread does it, however
+    many requests ask. The request waits for it here, for at most ``START_WAIT_SECONDS`` from its start: an
+    ordinary comparison takes hundredths of a second. On the event loop nothing waits, since every other project and
+    every line would wait with it (``access.enforce`` has waited on a worker thread before the route runs). After a
+    failure the next try is ``RETRY_SECONDS`` later. Never raises; returns whether it waited."""
+    key = _key(project)
+    with _guard:
+        running = _comparing.get(key)
+        if running is None:
+            if (key in _built and key not in _stale) or key in _checking or not store.v2_dir(project).is_dir():
+                return False
+            if key in _failed and time.monotonic() < _failed[key][0]:
+                return False
+            thread = threading.Thread(target=_compare, args=(dict(project), key), name="CarriedCompare", daemon=True)
+            running = _comparing[key] = (thread, time.monotonic() + START_WAIT_SECONDS)
+            _checking[key] = dict(done=0, total=0)
+            thread.start()
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        running[0].join(max(0, running[1] - time.monotonic()))
+        return True
+    return False
+
+
+def _compare(project, key):
+    failed = None
+    try:
+        ensure(project, announce=True)
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Carried decisions could not be checked")
+        failed = (time.monotonic() + RETRY_SECONDS, exc)
+    finally:
+        with _guard:
+            _checking.pop(key, None)
+            _comparing.pop(key, None)
+            _failed.pop(key, None)
+            if failed:
+                _failed[key] = failed
+
+
 def require_ready(project, *, named=False):
     """No request of a project is answered from records that are still being compared with its inspections
     (the first start after an upgrade or a restore can take a while): it is told to come back, with how far
-    the check is. ``named``: a request outside the project's own paths (the home summary) also names it."""
-    state = checking(project)
-    if state:
+    the check is. While the comparison cannot be done, nothing is answered either. ``named``: a request outside the
+    project's own paths (the home summary) also names it."""
+    if ready(project) or not store.v2_dir(project).is_dir():
+        return
+    compare(project)
+    with _guard:
+        state = dict(_checking.get(_key(project)) or ())   # also when a route on the event loop could not wait
+    if state and not ready(project):
         raise ApiV2Error(503, CHECK_RUNNING, CHECK_MESSAGE.format(**state),
                          details=dict(state, project=project["id"]) if named else state)
     if ready(project):
         return
-    # The check of the service start did not finish (it was interrupted, or failed), or something asked for another
-    # reading: it is done before anything is answered. While it cannot be done, nothing is.
-    try:
-        ensure(project)
-    except ApiV2Error:
-        raise
-    except Exception as exc:
-        logging.getLogger(__name__).exception("Carried decisions could not be checked")
-        raise ApiV2Error(503, CHECK_FAILED, CHECK_FAILED_MESSAGE) from exc
+    with _guard:
+        _, exc = _failed.get(_key(project), (None, None))
+    if isinstance(exc, ApiV2Error):
+        raise exc
+    raise ApiV2Error(503, CHECK_FAILED, CHECK_FAILED_MESSAGE) from exc
 
 
 def ensure(project, *, stop=None, announce=False):
@@ -1454,8 +1506,8 @@ def ensure(project, *, stop=None, announce=False):
     index: bring everything derived from the inspections in step with them (``rebuild``). Stale repeats
     found on the way are returned to review. ``stop`` is asked between two inspections; a reading that is
     stopped is done again. ``announce``: the check of the service start. While it reads inspections again
-    the project says so (``checking``) and answers no other request (``require_ready``). A check a request
-    or an inspection starts by itself is short and is simply waited for, as before."""
+    the project says so (``checking``) and answers no other request (``require_ready``). A request never runs
+    it on its own thread (``compare``); an inspection, which has a thread of its own, does."""
     key = _key(project)
     if key in _built and key not in _stale:
         return
