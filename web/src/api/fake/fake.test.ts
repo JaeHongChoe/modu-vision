@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { nextStep } from '../../domain/resumeStep';
 import { ApiError } from '../types';
 import { createFakeApi, parseFakeOptions } from './index';
 
@@ -30,7 +31,7 @@ describe('parseFakeOptions', () => {
 });
 
 describe('가짜 어댑터', () => {
-  it('최근 양품·불량 예시에는 학습 당시의 정상 이름표가 있고 종류 분류에는 없다', async () => {
+  it('최근 양품·불량 예시에는 학습 당시의 양품 이름표가 있고 종류 분류에는 없다', async () => {
     const api = createFakeApi();
     const project = await api.getProject('recent-screw');
     expect(project.normalLabel).toBe('양품');
@@ -158,6 +159,12 @@ describe('가짜 어댑터', () => {
     const api = createFakeApi({ speedUp: 10 });
     const p = await api.createSampleProject();
     const job = await api.startTraining(p.id, { speed: '보통', imageSize: '', device: '' });
+    const row = (await api.listProjects()).find((item) => item.id === p.id)!;
+    expect(row).toMatchObject({ statusText: '모델 학습 중', resumeAt: 'train' });
+    expect(nextStep(row, new Map([[p.id, { action: 'train_model', latestRunId: null }]]))).toEqual({
+      text: '다음: 학습 진행 확인',
+      path: `/p/${p.id}/train`,
+    });
     const accepted = await api.cancelTrainingJob(job.id);
     expect(accepted.status).toBe('stopping');
     // 확인 전에는 프로젝트도 멈췄다고 하지 않는다
@@ -189,7 +196,7 @@ describe('가짜 어댑터', () => {
     expect(after.wrong[0]?.resolution).toBe('양품으로 변경 · 다음 학습에 반영');
   });
 
-  it('프로젝트 이름 바꾸기·정상 이름표·삭제', async () => {
+  it('프로젝트 이름 바꾸기·양품 이름표·삭제', async () => {
     const api = createFakeApi();
     const p = await api.createSampleProject();
     expect((await api.renameProject(p.id, ' 새 이름 ')).name).toBe('새 이름');

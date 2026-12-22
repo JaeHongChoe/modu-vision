@@ -2,6 +2,7 @@ import type { RoutingForecast } from './api/generated';
 import { regionHold } from './messages.region';
 import { formatUnix } from './domain/format';
 import { num } from './domain/num';
+import { classReview } from './messages.routing';
 
 /**
  * 자동 합격의 근거와 그 결과(사람 확인), 목표 미검률 설정. 어조는 합니다체.
@@ -48,9 +49,9 @@ export const evidence = {
       redesignation_confirmation_required:
         '운영 모델을 다시 지정한 뒤 받은 사진을 확인하고 있습니다. 합격 후보도 사람이 확인합니다.',
       normal_label_changed:
-        '학습 당시와 정상 이름표가 달라 자동 합격을 보류합니다. 정상 이름표를 확인한 뒤 새 기준을 사용할 경우 다시 학습하십시오.',
+        '학습 당시와 양품 이름표가 달라 자동 합격을 보류합니다. 양품 이름표를 확인한 뒤 새 기준을 사용할 경우 다시 학습하십시오.',
       no_training_pass_cutoff:
-        '합격 기준을 정할 불량 사진이 모자라, 모델이 양품으로 본 사진도 사람이 확인합니다.',
+        '판정 기준을 정할 불량 사진이 모자라, 모델이 양품으로 본 사진도 사람이 확인합니다.',
       confirmed_pass_miss:
         '합격 후보에서 불량을 확인해 자동 합격을 중지했습니다. 당시 검사 조건의 놓침 상한이 목표 이내가 되어야 중지를 해제할 수 있습니다.',
       unmeasured_pass_miss:
@@ -59,6 +60,8 @@ export const evidence = {
         '확인 기한을 넘긴 무작위 표본이 있어 자동 합격을 보류합니다. 대기 중인 표본을 확인하십시오.',
       unverifiable_inputs:
         '학습과 기준 설정에 사용한 사진을 확인할 수 없어 자동 합격을 보류합니다.',
+      drift_hold:
+        '최근 사진이 운영 모델의 평가 사진과 달라져 자동 합격을 보류합니다. 운영 현황의 변화 감지에서 원인을 확인한 뒤 담당자가 해제하십시오.',
       other: '근거가 모자라, 모델이 양품으로 본 사진도 사람이 확인합니다.',
     } as Record<string, string>,
     open: (defects: number) =>
@@ -92,10 +95,14 @@ export const evidence = {
     const count = s.defects
       ? `${split} 불량 사진 ${ko(s.defects)}장 / 필요 ${ko(s.minimum)}장 · 놓친 불량 ${ko(s.missed)}장`
       : `저장 평가에 쓸 불량 사진이 없습니다. 불량 사진 ${ko(s.minimum)}장 이상이 필요합니다`;
+    const errors =
+      s.defects && s.misclassifiedDefects != null
+        ? `${classReview.count(s.misclassifiedDefects)}(재검 포함) · `
+        : '';
     const missed = s.missedLocations
       ? ` · 위치를 찾지 못한 불량 사진 ${ko(s.missedLocations)}장`
       : '';
-    return `${count}${missed}. 불량 사진을 먼저 보강하십시오. 다시 학습하면 새 모델의 현장 근거는 처음부터 모읍니다.`;
+    return `${errors}${count}${missed}. 불량 사진을 먼저 보강하십시오. 다시 학습하면 새 모델의 현장 근거는 처음부터 모읍니다.`;
   },
   goodOnlyFirst:
     '검사 결과에서 불량 사진을 찾으면 추가하고 다시 학습하십시오. 현장 확인만으로는 저장 평가 기준을 충족할 수 없습니다.',
@@ -103,14 +110,14 @@ export const evidence = {
   progressLabel: (have: number, goal: number) =>
     `자동 합격에 필요한 불량 부품 ${ko(goal)}개 중 ${ko(have)}개 확인`,
   /** 보류·불량 검증 없음의 주 단추 (사진을 바꿀 수 있는 사람에게만) */
-  checkRole: '정상 이름표 확인',
+  checkRole: '양품 이름표 확인',
   checkRoleAfter: '사진과 이름표에서 양품으로 지정한 이름표를 확인하십시오.',
   addDefects: '불량 사진 추가',
   addDefectsAfter:
     '추가해 다시 학습하면 새 모델이 되며, 자동 합격의 현장 근거는 처음부터 다시 모읍니다.',
   /** 근거 부족·표본 기한 초과: 보류는 다시 학습이 아니라 현장에서 확인한 검사 결과로 풀린다 */
   prepareInspections: '검사 결과 확인 준비',
-  trialExcluded: '먼저 운영 모델을 지정해야 합니다. 시험 검사는 현장 근거에 포함되지 않습니다.',
+  trialExcluded: '먼저 운영 모델을 지정해야 합니다. 비운영 검사는 현장 근거에 포함되지 않습니다.',
   checkInspections: '검사 결과 확인',
   checkInspectionsAfter:
     '검사 결과에서 사람이 확인한 불량이 쌓이면 자동 합격 여부를 새로 판단합니다. 다시 학습하면 현장 근거가 처음부터 다시 시작합니다.',
@@ -127,12 +134,12 @@ export const evidence = {
     insufficient_localization: '불량 위치를 표시한 학습 사진을 보강하고 다시 학습하십시오.',
     miss_bound_exceeded: '현재 확인량과 놓친 불량 수로는 목표를 충족하지 못했습니다.',
     independent_defect_missed: '따로 확인한 불량 중 합격으로 빠져나간 것이 있습니다.',
-    calibration_defect_missed: '합격 기준을 정한 사진에서 합격으로 빠져나간 불량이 있습니다.',
+    calibration_defect_missed: '판정 기준을 정한 사진에서 합격으로 빠져나간 불량이 있습니다.',
     no_independent_defect_check: '학습과 따로 확인한 불량 사진이 없습니다.',
     normal_label_changed:
-      '사진과 이름표에서 정상 이름표를 확인하십시오. 변경한 양품 기준을 사용하려면 다시 학습하십시오.',
+      '사진과 이름표에서 양품 이름표를 확인하십시오. 변경한 양품 이름표를 사용하려면 다시 학습하십시오.',
     no_training_pass_cutoff:
-      '학습 사진만으로 합격 기준을 정할 수 없습니다. 불량 사진을 더 넣고 다시 학습하십시오.',
+      '학습 사진만으로 판정 기준을 정할 수 없습니다. 불량 사진을 더 넣고 다시 학습하십시오.',
     confirmed_pass_miss:
       '검사 영역이나 합격선을 바꿔도 중지는 유지됩니다. 이전 검사 조건에서 불량을 더 확인해 놓침 상한이 목표에 들거나 잘못된 판정을 바로잡으면 중지 여부를 다시 확인합니다.',
     unmeasured_pass_miss:
@@ -261,8 +268,7 @@ export const evidence = {
   },
   actions: {
     target: '자동 합격 기준 (프로젝트 설정)',
-    managerOnly:
-      '목표 미검률은 담당자가 프로젝트 설정에서 정합니다. 자동 합격의 예외 허용은 운영 권한이 있는 프로젝트 소유자와 관리자만 할 수 있습니다.',
+    managerOnly: '목표 미검률은 담당자가 프로젝트 설정에서 정합니다.',
     release: '근거가 모자라도 먼저 허용…',
     revoke: '허용 해제',
     revoked: '자동 합격 허용을 해제했습니다.',
@@ -273,10 +279,13 @@ export const evidence = {
       '근거가 목표에 미치지 못한 채로 자동 합격을 허용할 수 있습니다. 허용한 계정과 시각이 감사 기록에 남습니다.',
     trialReleaseLead: `단일 사진 판정에서만 자동 합격을 먼저 허용할 수 있습니다. ${trialScope}`,
     releaseNotLatest: '현재 선택한 모델의 근거를 확인한 뒤 먼저 허용할 수 있습니다.',
+    /** 이상 탐지: 담당자 예외 자체가 없다 (불량 사진으로 놓침을 확인할 수 없는 유형) */
+    noException:
+      '이상 탐지에서는 자동 합격 예외를 허용하지 않습니다. 불량이 합격될 위험을 불량 사진으로 확인할 수 없으므로 합격 후보는 모두 사람이 확인합니다.',
     /** 서버가 이 사유로는 먼저 허용을 받지 않는다 (작업마다 다르다) */
     releaseRefused: {
       miss_bound_exceeded:
-        '검출·영역 분할은 근거가 모자라다는 이유로 먼저 허용할 수 없습니다. 검사자가 따로 확인한 불량 사진이 쌓이면 자동 합격이 열립니다.',
+        '불량을 놓칠 위험이 목표 이내라고 확인되지 않은 모델은 담당자가 먼저 허용할 수 없습니다. 목표를 충족하는 새 평가나 검사자가 따로 확인한 불량 사진이 쌓이면 자동 합격이 열립니다.',
       insufficient_localization:
         '불량 위치를 충분히 찾지 못한 모델은 먼저 허용할 수 없습니다. 이름표를 고치고 다시 학습하십시오.',
       scratch_initialization:
@@ -309,7 +318,7 @@ export const evidence = {
     fieldNeeded: '목표까지 더 필요한 현장 불량',
     neededCondition: '이후 놓치는 불량이 없을 때',
     neededValue: (n: number) => `${ko(n)}개`,
-    confirmWord: '자동 합격 허용',
+    confirmWord: '자동 합격 예외 허용',
     typeLabel: (word: string) => `계속하려면 ‘${word}’을 그대로 입력하십시오.`,
     mismatch: '입력한 문구가 다릅니다.',
     keep: '취소',
@@ -385,20 +394,24 @@ export const evidence = {
       const aim = Number.isInteger(n * 10)
         ? `불량 ${num(unit)}개 중 합격으로 빠져나갈 수 있는 수를 ${num(Math.round(count))}개 이하로 하려는 목표입니다.`
         : `불량 중 합격으로 빠져나가는 비율을 ${n}% 이하로 하려는 목표입니다.`;
-      return aim + ' 새 목표는 0.1~50 사이에서 0.1 단위로 입력하십시오.';
+      return (
+        aim + ' 새 목표는 0.1~5 사이에서 0.1 단위로 입력하십시오. 5%보다 느슨하게 정할 수 없습니다.'
+      );
     },
     missStep: '목표 미검률은 0.1% 단위로 입력하십시오.',
     shareStep: '새 비율은 0~100 사이의 정수로 입력하십시오.',
     editTargets: '프로젝트 설정에서 목표와 표본 기준 편집',
     reviewShare: (pct: string) =>
       `확인으로 보낼 양품 비율은 ${pct}입니다. 다음 학습에서 이름표 두 개로 ‘빠른 분류’를 사용할 때 적용합니다.`,
+    modeFixed:
+      '불량 검증 없이 합격을 허용하는 시작 방식은 제공하지 않습니다. 불량이 합격될 위험을 불량 사진으로 확인할 수 없으므로 합격 후보도 모두 사람이 확인합니다.',
     modelSampling: '양품만으로 학습한 모델의 시작 설정은 이상 영역 검사에서만 씁니다.',
     storedSampling: '문자 읽기와 사진 복원에서는 저장한 값으로 자동 합격을 결정하지 않습니다.',
-    savedSampling: '저장한 값이 실제로 적용되는지는 모델과 정상 이름표 설정에 따라 다릅니다.',
+    savedSampling: '저장한 값이 실제로 적용되는지는 모델과 양품 이름표 설정에 따라 다릅니다.',
     storedSamplingTitle: '저장한 표본 확인 기준',
     storedUnavailable: '저장한 표본 확인 기준을 읽지 못했습니다.',
     policyReadOnly:
-      '분류 모델에 저장된 목표입니다. 실제 적용 여부는 모델과 정상 이름표 설정에 따라 다릅니다.',
+      '분류 모델에 저장된 목표입니다. 실제 적용 여부는 모델과 양품 이름표 설정에 따라 다릅니다.',
     noRevision: '판정 기준의 버전을 확인할 수 없습니다. 현재 기준을 다시 읽으십시오.',
     criteriaChanged:
       '편집을 시작한 뒤 기준이 바뀌었습니다. 현재 기준을 불러오면 작성 중인 값은 지워집니다. 새 값을 확인한 뒤 다시 입력하십시오.',
@@ -421,7 +434,7 @@ export const evidence = {
     shareHint: (n: string) =>
       `이상 영역 모델이 점수가 높은 양품 중 상위 ${n}%를 사람이 확인하도록 기준을 정합니다. 다음 학습부터 적용됩니다.`,
     shareRange: '0~100 사이의 정수로 입력하십시오.',
-    missRange: '0.1 이상 50 이하로 입력하십시오.',
+    missRange: '0.1 이상 5 이하로 입력하십시오. 기본값 5%보다 느슨하게 정할 수 없습니다.',
     save: '저장',
     /** 자동 합격 기준 한 폼의 성공 문장: 바뀐 항목의 이름 */
     saved: (names: string) => `저장했습니다: ${names}.`,

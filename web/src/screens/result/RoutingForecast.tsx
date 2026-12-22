@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { useRoutingForecast, type RoutingForecast } from '../../api/routingForecast';
 import { result2 } from '../../messages.result2';
 import { common } from '../../messages';
-import { routing as M } from '../../messages.routing';
+import { classReview, routing as M } from '../../messages.routing';
 import { evidence as E, routingHold } from '../../messages.evidence';
 import '../../styles/routing.css';
 import { ForecastBasis } from '../operation/ForecastBasis';
@@ -312,6 +312,11 @@ export function ForecastView({
                     <li>{M.storedUnmeasured(stored.minimum)}</li>
                   ) : (
                     <li>
+                      {stored.misclassifiedDefects != null && (
+                        <strong className={stored.misclassifiedDefects ? 'warn-text' : undefined}>
+                          {classReview.count(stored.misclassifiedDefects)} ·{' '}
+                        </strong>
+                      )}
                       {M.storedLine(stored.defects, stored.minimum, stored.missed)}
                       {!!stored.missedLocations &&
                         ` · ${M.storedLocations(stored.missedLocations)}`}
@@ -319,11 +324,13 @@ export function ForecastView({
                         {' — '}
                         {stored.met
                           ? M.storedMet
-                          : stored.missed
-                            ? M.storedMissed
-                            : stored.missedLocations
-                              ? M.storedMissedLocations
-                              : M.storedNeed(stored.needed)}
+                          : stored.misclassifiedDefects
+                            ? M.classBlocked
+                            : stored.missed
+                              ? M.storedMissed
+                              : stored.missedLocations
+                                ? M.storedMissedLocations
+                                : M.storedNeed(stored.needed)}
                       </span>
                     </li>
                   ))}

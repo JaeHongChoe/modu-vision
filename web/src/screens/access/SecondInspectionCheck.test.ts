@@ -76,7 +76,7 @@ describe('다음 두 사람 확인', () => {
     expect(nextCheck(items, 'done')?.id).toBe('x');
     expect(isInspectionCheck(items[0])).toBe(false);
   });
-  it('검사 사진의 두 사람 확인만 세고 실제와 시험 검사 묶음을 합칩니다', () => {
+  it('검사 사진의 두 사람 확인만 세고 실제와 비운영 검사 묶음을 합칩니다', () => {
     const group = (total: number) => ({ total, mine: 0, rejected: 0 });
     expect(
       checkCount([
