@@ -174,6 +174,7 @@
 | `test_no_photo_lost.py::test_a_server_without_the_call_is_not_flooded_and_one_refusal_holds_up_nobody` | 409로 거절된 보고 하나는 계속 기다리고 나머지는 전달 | 나머지는 그대로 전달. 거절된 보고는 한 번만 보내고 따로 둠 |
 | `test_no_photo_lost.py`의 요청 키 단언, `test_no_pass.py::test_a_count_nobody_took_is_not_zero` | 키가 `apart-`와 파일 이름 | 키가 `apart-`와 해시. 상태 파일의 새 항목도 비교 |
 | `backend/tests/test_crosscheck_verdict_second_2026_12_19.py::test_new_key_does_not_reset_line_review[reject]` | 예상 실패(X18). 라인 불합격 뒤 같은 사진을 새 키로 보내면 자동 합격 | 예상 실패 표시만 지움. 확인된 놓친 불량이 자동 합격을 보류하므로 재검(`pass_candidate_held`). `[undo]`는 여전히 예상 실패 |
+| `web/src/screens/help/manual.test.ts`의 설치 절과 모의 장치 시험 | 옛 제목(`PLC 주소표`)과 옛 RTSP 시험 이름 | 새 제목과 새 이름. 단언은 그대로 |
 
 ## 서버가 받지 않는 사진과 보고
 

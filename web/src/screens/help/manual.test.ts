@@ -424,7 +424,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(read('limits')).toContain('실제 장비에서 사용할 수 있는지는 현장에서 별도로 확인');
     expect(read('limits')).not.toContain('암시적 입출력은 제공하지 않습니다');
     const guide = readFileSync(join(MANUAL, '../rebuild/line-gateway.md'), 'utf8');
-    const install = guide.split('## 연결과 설치')[1]!.split('## PLC 주소표')[0]!;
+    const install = guide.split('## 연결과 설치')[1]!.split('## PLC 주소와 신호 순서')[0]!;
     expect(install).toContain('(../manual/line-connection.md#2-설치)');
     expect(install).toContain('(../manual/line-connection.md#5-점검-명령)');
     expect(install).not.toContain('pip install');
@@ -1469,7 +1469,7 @@ describe('화면 안의 사용 설명서', () => {
           : [
               'MODU_FFMPEG',
               'MODU_MEDIAMTX',
-              'test_every_part_gets_a_frame_made_after_it_was_armed',
+              'test_steady_stream_serves_every_part_and_passes_none',
             ];
       for (const label of labels) {
         expect(program).toContain(label);
