@@ -199,7 +199,7 @@ def day_rows(db, day, model, directory, modes, zone, checks=None):
         decision_records.restore_sorting(row, directory, modes)
         if decision_records.pass_held(row, checks or {}) is not None or verdicts.capture_unproven(row):
             decision_records.show_verdict(row, checks or {})
-            row["humanVerdict"] = row["humanVerdict"] if row["verdict"] == "불합격" else None
+            row["humanVerdict"] = row.get("humanVerdict") if row["verdict"] == "불합격" else None
     return rows
 
 

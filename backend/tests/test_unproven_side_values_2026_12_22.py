@@ -229,7 +229,8 @@ def test_such_a_record_adds_to_no_count_of_passes_or_good_parts(sender, reviewer
     before = numbers(api, base, project, record)
     ORDERS[order](api, base, record, reviewers)
     after = numbers(api, base, project, record)
-    check(recorded(project, answer)["verdict"] == "재검", recorded(project, answer)["verdict"])
+    # A part the line was told to reject stays rejected; a good word on it is an opinion.
+    check(recorded(project, answer)["verdict"] == ("재검" if model == "OK" else "불합격"), recorded(project, answer)["verdict"])
     check(after == before, {key: (before[key], after[key]) for key in before if before[key] != after[key]})
     # The control: the same word on a proven record is counted, so the comparison above can see something.
     plain = infer("plain").raise_for_status().json()
@@ -240,5 +241,8 @@ def test_such_a_record_adds_to_no_count_of_passes_or_good_parts(sender, reviewer
     word(api, base, recorded(project, plain), "OK")
     counted = numbers(api, base, project, record)
     seen = {key for key in held if counted[key] > held[key]}
+    if plain["verdict"] == "불합격":   # the line was told to reject it: the word is an opinion, and counts nowhere either
+        check(not seen, (seen, held, counted))
+        return
     check(seen >= ({"trendPassed", "confirmedPass", "good", "calibrationGood"} if model == "OK"
                    else {"trendPassed", "failToPass", "overturned"}), (seen, held, counted))

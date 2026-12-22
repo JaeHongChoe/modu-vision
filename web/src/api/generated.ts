@@ -1853,6 +1853,7 @@ export type InputSource = {
   inputStopped: boolean;
   expectedIntervalSeconds: number;
   stopReason?: string | null;
+  activityIssue?: string | null;
   canResume?: boolean;
   duplicateFrames?: DuplicateFrames | null;
 };
@@ -1936,7 +1937,7 @@ export type InspectionPhoto = {
   defectScore?: number | null;
   decisionRevision: number;
   returnedForDisagreement?: boolean;
-  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "decision_undone" | "legacy_history" | "settlement_open" | "region_defect" | null;
+  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | "settlement_open" | "region_defect" | null;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
@@ -2387,19 +2388,11 @@ export type LicenceReview = {
   ifUnapproved?: boolean;
 };
 
-export type LineConfirmation = {
-  expectedClaim?: ExpectedReviewClaim | "mine" | null;
-  revision: number;
-  verdict: "OK" | "NG" | null;
-  partChecked?: boolean;
-  note?: string;
-  visibleMs?: number | null;
-};
-
-export type LineDecision = {
+export type LineAnswer = {
   fieldAssignment?: { [key: string]: unknown } | null;
   approximatePart?: boolean | null;
   partId?: string | null;
+  capture?: string | null;
   commissioningRun?: string | null;
   decisionId: string;
   time: string;
@@ -2418,12 +2411,87 @@ export type LineDecision = {
   regions: Array<{ [key: string]: unknown }>;
   alignment?: { [key: string]: unknown } | null;
   upright?: { [key: string]: unknown } | null;
-  overrideHistory: Array<{ [key: string]: unknown }>;
   decisionSourceRun?: string | null;
   carriedDecision?: CarriedDecision | null;
   sourceDecisionChanged?: SourceDecisionChanged | null;
   regionDecisions?: Array<{ [key: string]: unknown }>;
   changedAfterFirstReply?: ChangedAfterFirstReply | null;
+};
+
+export type LineConfirmation = {
+  expectedClaim?: ExpectedReviewClaim | "mine" | null;
+  revision: number;
+  verdict: "OK" | "NG" | null;
+  partChecked?: boolean;
+  note?: string;
+  visibleMs?: number | null;
+};
+
+export type LineConfirmed = {
+  fieldAssignment?: { [key: string]: unknown } | null;
+  approximatePart?: boolean | null;
+  partId?: string | null;
+  capture?: string | null;
+  commissioningRun?: string | null;
+  decisionId: string;
+  time: string;
+  project: string;
+  source: string;
+  name: string;
+  photoHash: string | null;
+  modelId: string;
+  modelVersion: string | null;
+  modelDisplayName?: string | null;
+  policyVersion: string | null;
+  policy: { [key: string]: unknown } | null;
+  verdict: string;
+  reasons: Array<string>;
+  reasonDetails?: Array<DecisionReason>;
+  regions: Array<{ [key: string]: unknown }>;
+  alignment?: { [key: string]: unknown } | null;
+  upright?: { [key: string]: unknown } | null;
+  decisionSourceRun?: string | null;
+  carriedDecision?: CarriedDecision | null;
+  sourceDecisionChanged?: SourceDecisionChanged | null;
+  regionDecisions?: Array<{ [key: string]: unknown }>;
+  changedAfterFirstReply?: ChangedAfterFirstReply | null;
+  handoutStop?: DecisionReason | null;
+  recordedVerdict?: string | null;
+  overrideHistory: Array<{ [key: string]: unknown }>;
+  notStored?: Array<string>;
+};
+
+export type LineDecision = {
+  fieldAssignment?: { [key: string]: unknown } | null;
+  approximatePart?: boolean | null;
+  partId?: string | null;
+  capture?: string | null;
+  commissioningRun?: string | null;
+  decisionId: string;
+  time: string;
+  project: string;
+  source: string;
+  name: string;
+  photoHash: string | null;
+  modelId: string;
+  modelVersion: string | null;
+  modelDisplayName?: string | null;
+  policyVersion: string | null;
+  policy: { [key: string]: unknown } | null;
+  verdict: string;
+  reasons: Array<string>;
+  reasonDetails?: Array<DecisionReason>;
+  regions: Array<{ [key: string]: unknown }>;
+  alignment?: { [key: string]: unknown } | null;
+  upright?: { [key: string]: unknown } | null;
+  decisionSourceRun?: string | null;
+  carriedDecision?: CarriedDecision | null;
+  sourceDecisionChanged?: SourceDecisionChanged | null;
+  regionDecisions?: Array<{ [key: string]: unknown }>;
+  changedAfterFirstReply?: ChangedAfterFirstReply | null;
+  handoutStop?: DecisionReason | null;
+  recordedVerdict?: string | null;
+  overrideHistory: Array<{ [key: string]: unknown }>;
 };
 
 export type LineSender = {
@@ -2737,6 +2805,18 @@ export type NewDefectReference = {
   photoId: string;
   kind: "good" | "defect" | "borderline";
   caption?: string;
+};
+
+export type NotDelivered = {
+  requestKey: string;
+  decisionId: string;
+  reason: "plc_not_accepted" | "deadline_passed" | "restart" | "capture_unproven";
+};
+
+export type NotDeliveredResult = {
+  decisionId: string;
+  verdict: string;
+  reasons: Array<string>;
 };
 
 export type OCRModelResults = {
@@ -4408,7 +4488,7 @@ export type SnapshotChoice = {
 };
 
 export type SourceDecisionChanged = {
-  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended";
+  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered";
   at: string;
   carriedDecision?: CarriedDecision | null;
 };
@@ -4884,7 +4964,7 @@ export type WithdrawnLinePass = {
   decisionId: string;
   name?: string | null;
   partId?: string | null;
-  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | null;
+  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | null;
   at?: string | null;
   reviewable?: boolean;
 };
@@ -6282,6 +6362,16 @@ export interface Operations {
       "422": HTTPValidationError;
     };
   };
+  "POST /api/v2/projects/{project_id}/line-answers/not-delivered": {
+    path: {
+      project_id: string;
+    };
+    body: NotDelivered;
+    responses: {
+      "200": NotDeliveredResult;
+      "422": HTTPValidationError;
+    };
+  };
   "POST /api/v2/projects/{project_id}/line-commissioning": {
     path: {
       project_id: string;
@@ -6299,7 +6389,7 @@ export interface Operations {
     };
     body: LineConfirmation;
     responses: {
-      "200": LineDecision;
+      "200": LineConfirmed;
       "422": HTTPValidationError;
     };
   };
@@ -6652,13 +6742,15 @@ export interface Operations {
       bundleId?: string | null;
       partId?: string | null;
       commissioningRun?: string | null;
+      remainingMs?: number | null;
+      capture?: string | null;
     };
     header: {
       "Idempotency-Key"?: string | null;
     };
     body: Body_infer_api_v2_projects__project_id__models__model_id__infer_post;
     responses: {
-      "200": LineDecision;
+      "200": LineAnswer;
       "422": HTTPValidationError;
     };
   };
