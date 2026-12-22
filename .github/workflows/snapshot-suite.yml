@@ -50,7 +50,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
       - name: Chosen tests
         run: |
-          python -m pytest 'backend/tests/test_photo_check_2026_12_22.py' 'backend/tests/test_photo_hold_gap_2026_12_22.py' 'backend/tests/test_one_verdict_at_every_exit.py' -q --tb=short --durations=25 -p no:cacheprovider \
+          python -m pytest 'backend/tests/test_photo_check_2026_12_22.py' 'backend/tests/test_photo_hold_gap_2026_12_22.py' 'backend/tests/test_one_verdict_at_every_exit.py' 'backend/tests/test_acceptance_model_import.py' 'backend/tests/test_python_compatibility.py' 'backend/tests/test_service_s1_09.py' 'backend/tests/test_service_text_encoding.py' 'backend/tests/test_sqlite_wal.py' -q --tb=short --durations=25 -p no:cacheprovider \
             -o faulthandler_timeout=3000 --junitxml=junit-backend-pick.xml
       - name: What the user service manager logged (only after a failure)
         if: failure()
