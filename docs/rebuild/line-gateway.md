@@ -11,7 +11,7 @@ Windows 10/11 x64에서는 [설명서 2절의 Windows 절차](../manual/line-con
 1. [라인 API 키와 장비 연결](../manual/administrator.md#4-라인-api-키와-장비-연결)에서 지정한 운영 모델과 프로젝트를 확인하고 라인 키를 발급해 `$HOME/.config/modu-line/key.env`에 `MODU_LINE_KEY=` 한 줄로 저장합니다(권한 0600). 서명·암호화 OPC UA를 쓰면 같은 `key.env`에 `MODU_LINE_PLC_PASSWORD=`도 넣습니다. RTSP·ONVIF 카메라 암호는 `$HOME/.config/modu-line/camera.env`(권한 0600)의 `MODU_CAMERA_PASSWORD=`에 둡니다. 점검 명령은 `key.env`와 같은 폴더의 `camera.env`(`--camera-env`로 다른 위치 지정)를 수집기 서비스처럼 읽고, 서명·암호화 OPC UA에서 `MODU_LINE_PLC_PASSWORD`가 `key.env`에 없으면 `key-file` 항목이 실패합니다. HTTPS 서버의 인증서 이름과 신뢰할 CA 파일(`certificate`, 생략 시 운영 체제 신뢰 저장소)을 확인합니다.
 2. [수집기 설정](../manual/line-connection.md#3-카메라-수집기-설정)(`camera.toml`)과 [게이트웨이 설정](../manual/line-connection.md#4-plc-게이트웨이-설정)(`site.toml`)을 확인하고 [점검 명령](../manual/line-connection.md#5-점검-명령)(`doctor.py site.toml --camera camera.toml`)을 실행합니다. PLC에 맞는 통신 방식(`mode` 8종)과 주소는 [PLC 연결](../manual/line-connection.md#6-plc-연결)을 참조하십시오.
 3. 게이트웨이의 사진 입력은 `spool`과 `image` 중 **하나만** 설정합니다.
-   - **카메라 수집기(`spool`, 기본)**: 수집기와 같은 절대 스풀 경로(기본 `/home/LINE_USER/.local/state/modu-line/spool`)를 지정합니다. PLC가 트리거를 올리면 게이트웨이가 발생별 고유 토큰(`{실행}-{순번}-{부품}`)을 `armed.json`에 기록한 뒤 `준비`를 알립니다. 하드웨어 트리거 카메라는 PLC가 `준비`를 받은 뒤 촬영 신호를 한 번 내고, 소프트웨어 트리거와 자유 촬영(`settle_s`)은 수집기가 등록 이후 사진만 `<token>.jpg`로 전달합니다(`mirror_folder`를 지정하면 실시간 검사 감시 폴더에도 사본 저장). 수집기는 사진보다 먼저 촬영 방식을 `<token>.source`에 적습니다. 촬영 방식과 관계없이 모델의 합격은 `capture_unproven` 사유의 재검입니다.
+   - **카메라 수집기(`spool`, 기본)**: 수집기와 같은 절대 스풀 경로(기본 `/home/LINE_USER/.local/state/modu-line/spool`)를 지정합니다. PLC가 트리거를 올리면 게이트웨이가 부품의 결과 기록 행을 디스크에 저장하고, 발생별 고유 토큰(`{실행}-{순번}-{부품}`)을 `armed.json`에 기록한 뒤 `준비`를 알립니다. 하드웨어 트리거 카메라는 PLC가 `준비`를 받은 뒤 촬영 신호를 한 번 내고, 소프트웨어 트리거와 자유 촬영(`settle_s`)은 수집기가 등록 이후 사진만 `<token>.jpg`로 전달합니다(`mirror_folder`를 지정하면 실시간 검사 감시 폴더에도 사본 저장). 수집기는 사진보다 먼저 촬영 방식을 `<token>.source`에 적습니다. 촬영 방식과 관계없이 모델의 합격은 `capture_unproven` 사유의 재검입니다.
    - **외부 사진 경로(`image`, 수집기 미사용)**: `{trigger}`가 한 번 포함된 절대 파일 경로를 지정합니다(최대 32 MiB). HTTP·HTTPS 사진 주소는 지원하지 않으며 설정에 있으면 시작하지 않습니다. 사진은 PLC가 `준비`를 받은 뒤에 촬영해 저장합니다. 임시 이름으로 새 파일을 만들어 쓰고 저장을 마친 뒤 최종 이름으로 한 번에 바꿉니다. 등록하기 전에 저장된 사진은 그 부품에 쓰지 않고 `unattributed/`로 옮겨 부품 번호 없이 검사합니다([규칙과 한계](../manual/line-connection.md#4-plc-게이트웨이-설정)). [시운전 체크리스트](../manual/line-connection.md#8-시운전-체크리스트)로 사진과 실제 부품이 일치하는지 대조하십시오.
 
 ## PLC 주소와 신호 순서
@@ -49,8 +49,9 @@ Windows 10/11 x64에서는 [설명서 2절의 Windows 절차](../manual/line-con
 
 `receipts.sqlite3`에는 표가 두 개 있습니다. `parts`는 PLC가 무엇을 받았는지, `results`는 부품마다 하나인 **결과 기록**입니다. PLC 결과 워드, MQTT 알림, 상태 파일은 모두 `results`의 그 행에서 만듭니다. 규칙과 규칙이 닿지 않는 곳은 `gateway.py` 첫머리에 적었습니다.
 
+- 부품의 행은 사진을 요청하기 전에 저장합니다. 저장할 때까지 `준비`를 쓰지 않으며, 부품 기한까지 저장하지 못하면 사진 없이 재검입니다. 그래서 프로세스가 언제 끝나도 찍힌 사진에는 돌아갈 부품이 있습니다.
 - 결과는 출력하기 전에 디스크에 저장합니다. 불합격이 한 번 기록되면 재시작, 다른 부품의 늦은 응답, 파일 읽기 오류, 가득 찬 대기열 가운데 무엇도 재검으로 바꾸지 못합니다. 새로 시작한 게이트웨이는 PLC가 같은 발생 번호를 유지하는 동안 그 불합격을 다시 씁니다.
-- 디스크가 부품 기한까지 쓰기를 거절하면 불합격은 메모리에서 바로 내보내고, 사진을 남겨 두었다가 같은 요청 키로 다시 물어 기록합니다.
+- 디스크가 부품 기한까지 쓰기를 거절하면 불합격은 PLC에만 메모리에서 바로 내보내고, 사진을 남겨 두었다가 같은 요청 키로 다시 물어 기록합니다.
 - 기록 파일이 없어지거나 깨지면 PLC가 유지하던 부품은 재검입니다. 이때 불합격은 서버 기록에만 남습니다.
 
 게이트웨이는 매 부품 요청에 발생별 고유 토큰(`{실행}-{순번}-{부품}`)을 `Idempotency-Key`(`request_id`)로, 부품 번호를 `partId`(`part_id`)로, `{부품}.jpg`를 파일 이름으로 보냅니다. 서버가 연결된 상태에서 재검을 결정하면 실제 `decisionId`와 사유가 남고, 통신 단절로 응답을 받지 못하면 SDK의 `decision_id`는 `null`입니다. 서버가 이미 기록했을 수도 있으므로 게이트웨이 로그의 `token`, `partId`, 시각, 사진 이름(`{부품}.jpg`)과 사진 해시로 결정 기록을 대조합니다. 사진 해시만으로 같은 부품이라고 단정하지 마십시오.

@@ -43,6 +43,7 @@ PRODUCTION = "production"
 PASS, REJECT, RECHECK = "합격", "불합격", "재검"
 SEQUENCES, BATCHES, TOGETHER = int(os.environ.get("MODU_LINE_SEQUENCES", 320)), 8, 10
 DISK, SLOW, MARKER, WRITES = range(4)  # bytes of the control file: what is broken in the gateway's process now
+DEADLINE = .6                          # seconds for a part
 ON_THE_WAY = .002                      # seconds a photo of the triggered camera takes to arrive
 MARKERS = (None, ".ambiguous", ".untimed", ".source", ".jpg")
 
@@ -179,7 +180,7 @@ def _process(door, generation, folder, run):
     receipts.Receipts.RETRY = .05
     config = gateway.Config("modbus-server", "localhost", 1502, "https://localhost", spool=str(folder / "spool"),
                             mqtt=dict(host="localhost", username="x", topic="line", outbox=str(folder / "outbox.sqlite")),
-                            status_file=str(folder / "state.json"), poll=.01, watchdog=1, deadline=.6)
+                            status_file=str(folder / "state.json"), poll=.01, watchdog=1, deadline=DEADLINE)
     gateway.configure_logging()
     asyncio.run(gateway.main(config, commissioning=None if run == PRODUCTION else run))
 
@@ -298,8 +299,8 @@ class Line:
         self.beat, self.mark, self.words, self.block = 0, 0, [0] * 18, None
         self.cut_until, self.part = 0, {}
         self.shown = {}      # occurrence -> the results it was shown, in order: (result, decision number)
-        self.refused_until = 0
-        self.unstored = {}   # occurrence -> the process that showed its reject while the disk took no writes
+        self.due = 0         # the deadline of the part: until then no reject goes out that is not on disk
+        self.unstored = {}   # occurrence -> the process that showed its reject after that
         self.forgotten = {}  # occurrence -> how many results it had been shown when that process was killed, nothing stored
         # the server, the broker, the camera
         self.records, self.messages, self.requests = {}, [], []
@@ -349,7 +350,7 @@ class Line:
         if self.part.get("disk") == what:
             self.part["disk"] = None
             self.note("the disk takes no writes for", round(self.part["refused"], 2))
-            self.control[DISK], self.refused_until = 1, time.monotonic() + self.part["refused"]
+            self.control[DISK] = 1
             self.disk_back = asyncio.get_running_loop().call_later(self.part["refused"], self.control.__setitem__, DISK, 0)
         if self.part.get("kill") != what:
             return False
@@ -411,7 +412,7 @@ class Line:
             if not seen or seen[-1] != (words[2], bytes(struct.pack(">8H", *words[5:13])).hex()):
                 seen.append((words[2], bytes(struct.pack(">8H", *words[5:13])).hex()))
                 self.note("PLC part", self.number, "occurrence", self.occurrence, "is shown", words[2], "error", words[4])
-                if words[2] == 2 and time.monotonic() < self.refused_until + .1:   # the next attempt to write is up to 50 ms off
+                if words[2] == 2 and time.monotonic() >= self.due:
                     self.unstored[self.occurrence] = self.generation
             if self.happens("shown"):
                 return False
@@ -489,6 +490,7 @@ class Line:
         if part["camera"] == "again":
             self.camera.fault = True
         self.number, self.occurrence, self.phase = part["number"], self.occurrence + 1, 1
+        self.due = time.monotonic() + .9 * DEADLINE      # gateway.cutoff keeps a tenth for the way to the PLC
         self.note("PLC raises part", self.number, "occurrence", self.occurrence)
         if await self.until(lambda: self.words_for(1), 1):
             self.phase = 2
@@ -613,7 +615,7 @@ class Line:
 
         for number, seen in self.shown.items():
             assert all(result != 1 for result, _ in seen), f"a: pass at the PLC in occurrence {number}: {seen}"
-            # A process that showed the reject while the disk refused it, and died before the disk took it, left no word of
+            # A process that showed the reject at the deadline without the disk, and died before the disk took it, left no word of
             # it (the limit in gateway.py). The next one asks for the photo again; what it shows is looked at on its own.
             for shown in (seen[:self.forgotten[number]], seen[self.forgotten[number]:]) if number in self.forgotten else (seen,):
                 first = next((i for i, (result, _) in enumerate(shown) if result == 2), len(shown))

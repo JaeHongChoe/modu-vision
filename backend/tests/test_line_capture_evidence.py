@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import calibration, carried, field_learning, store
+from backend.api.v2 import calibration, carried, field_learning, store, verdicts
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
 from backend.api.v2.errors import ApiV2Error
@@ -67,6 +67,20 @@ def test_a_proven_view_of_the_same_part_does_not_make_the_unproven_one_count(tmp
                         **({"capture": capture} if capture else {}))
             ledger.save(db, item)
         assert not evidence.read(db, cfg["key"])["caught"]
+
+
+@pytest.mark.parametrize("truth,passed,counts", [("NG", False, {}), ("OK", False, {}), ("NG", True, {"missed": 1})])
+def test_a_record_first_answered_with_a_reject_charges_a_miss_and_nothing_else(tmp_path, truth, passed, counts):
+    """``verdicts.rejected_first``: the answer is a found defect or an over-detection opinion. The model's own miss stays one."""
+    cfg = config()
+    with ledger.connection(tmp_path) as db:
+        assignment = evidence.assign(db, cfg, "a", "part-a", "line", None, False, passed)
+        ledger.save(db, dict(decisionId="a", time="a", modelId="m", reasons=[], photoHash="a", source="api", verdict="불합격",
+                             initialVerdict="불합격", humanVerdict=truth, overrideHistory=[dict(at="a", decision=truth)],
+                             fieldAssignment=assignment))
+        totals = evidence.read(db, cfg["key"])
+    named = ("caught", "missed", "confirmedGood", "auditGood", "auditCaught", "auditEligibleCaught", "unsampledGood")
+    assert {name: totals[name] for name in named if totals[name]} == counts
 
 
 # ------------------------------------------------------------------ learning, cut-offs, carrying
@@ -155,8 +169,8 @@ def test_the_line_pc_and_the_server_use_the_same_code_word():
                 return ast.literal_eval(node.value)
         raise AssertionError(f"{name} is not in {path}")
 
-    word = evidence.CAPTURE_UNPROVEN
+    word = verdicts.CAPTURE_UNPROVEN
     assert constant("gateway/gateway.py", "CAPTURE") == word
     assert word in constant("python/modu_line/__init__.py", "PASS_WITHHELD")
     assert word in constant("python/modu_line/__init__.py", "NOT_DELIVERED")
-    assert evidence.capture_unproven({"capture": constant("gateway/gateway.py", "UNPROVEN")})
+    assert verdicts.capture_unproven({"source": "api", "capture": constant("gateway/gateway.py", "UNPROVEN")})

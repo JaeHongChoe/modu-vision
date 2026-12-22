@@ -41,7 +41,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
-from . import field_reviews, store
+from . import field_reviews, review_claims, store
 from .errors import ApiV2Error
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -150,9 +150,9 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
 
     Only real decisions count: not trial runs, not a decision carried from an earlier run, not a photo the model
     was trained or evaluated on (``fieldAssignment.excluded``). Of the line photos that may show another part
-    (``field_evidence.capture_unproven``) only a defect the model saw as good counts: it can raise the pass cut-off,
+    (``verdicts.capture_unproven``) only a defect the model saw as good counts: it can raise the pass cut-off,
     never lower one. A good part found on such a photo changes nothing that was decided about the same photo before."""
-    from . import decision_records, field_evidence, inspection_region
+    from . import decision_records, inspection_region, verdicts
     region = state.get(inspection_region.KEY)
     digest = inspection_region.digest_of(region)
     candidates, excluded = {}, set()
@@ -170,7 +170,7 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
             continue
         if not 0 <= score <= 1:
             continue
-        unproven = field_evidence.capture_unproven(item)
+        unproven = verdicts.capture_unproven(item)
         if unproven and item["humanVerdict"] == "OK":
             continue
         key = item.get("photoHash") or item["decisionId"]
@@ -333,6 +333,7 @@ def safety_row(db, model_id):
 def _reject_counts(db, model_id, since):
     """Completed and provisional random draws, each as (count, overturned to good). A line photo that may show another
     part is neither: what a person found on it says nothing certain about the reject (``capture_unproven``)."""
+    from . import verdicts
     n = k = pending = provisional = 0
     for verdict, waiting in db.execute(f"""select json_extract(body,'$.humanVerdict'),
             c.check_id is not null and c.agreed_at is null
@@ -340,7 +341,7 @@ def _reject_counts(db, model_id, since):
             where json_extract(body,'$.modelId')=? and json_extract(body,'$.fieldAssignment.rejected')=1
             and json_extract(body,'$.fieldAssignment.withdrawn') IS NOT 1
             and (json_extract(body,'$.fieldAssignment.sampled')=1 or json_extract(body,'$.fieldAssignment.stream')='audit')
-            and json_extract(body,'$.humanVerdict') in ('OK','NG') and {_DIRECT} and json_extract(body,'$.capture') is null
+            and json_extract(body,'$.humanVerdict') in ('OK','NG') and {_DIRECT} and json_extract(body,'$.{verdicts.CAPTURE_FIELD}') is null
             and json_array_length(coalesce(json_extract(body,'$.overrideHistory'),'[]'))>0
             and coalesce(json_extract(body,'$.fieldAssignment.receivedAt'),json_extract(body,'$.fieldAssignment.assignedAt'),0)>=?""",
             (model_id, since)):
@@ -681,7 +682,7 @@ def proposal(project, model_id, state, *, actor=None):
     if not facts or "effectiveThreshold" not in facts or facts.get("reason") in NO_VALID_CUTOFF:
         return dict(out, unavailableReason="no_pass_gate")
     normal = project_normal_classes(model.metadata["classes"], state)
-    percent = max(state.get("fieldAuditPercent", 5), state.get("secondCheckPercent", 0))
+    percent = max(state.get("fieldAuditPercent", 5), review_claims.percent(state))
     saved = saved_setting(state, model_id) or {}
     current = _setting(facts, saved)
     held = bool(facts.get("reviewAllNormal", True))

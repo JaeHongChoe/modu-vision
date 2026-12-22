@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import designation, drift_watch, field_reviews, inspection_region, store
+from . import designation, drift_watch, field_reviews, inspection_region, review_claims, store, verdicts
 from .field_reviews import sync as sync_reviews
 from .sequential_gate import needed, upper95
 from .verdict import NO_VALID_CUTOFF
@@ -209,7 +209,7 @@ def current_controls(config, state, *, enforce_designation=False):
         pendingHours=state.get("fieldPendingHours", 24),
         target=store.miss_rate_target(state),
         mode=state.get("goodOnlyStartingMode", DEFAULT_GOOD_ONLY_MODE),
-        percent=max(state.get("fieldAuditPercent", DEFAULT_AUDIT_PERCENT), state.get("secondCheckPercent", 0)),
+        percent=max(state.get("fieldAuditPercent", DEFAULT_AUDIT_PERCENT), review_claims.percent(state)),
     )
 
 
@@ -302,7 +302,7 @@ def stop_notice(db, model, target, reason):
             history = item.get("overrideHistory") or []
             return dict(type="overdue_audit" if overdue else "field_pass_miss",
                         gate=dict(reviewAllNormal=True, reason=reason), modelId=model,
-                        time=history[-1]["at"] if history else item.get("time"),
+                        time=changed_at(history, item.get("time")),
                         decisionId=item["decisionId"], runId=item.get("runId"), rowId=item.get("rowId"),
                         lineDecisionId=item["decisionId"] if item.get("source") == "api" else None)
     return None
@@ -401,11 +401,12 @@ def fingerprint(data):
 
 
 def assignments(db, key):
-    return (json.loads(row[0]) for row in db.execute("""select json_object(
+    return (json.loads(row[0]) for row in db.execute(f"""select json_object(
         'fieldAssignment',json_extract(body,'$.fieldAssignment'),
         'overrideHistory',json_extract(body,'$.overrideHistory'),
         'driftReviewHeld',coalesce(json_extract(body,'$.driftReviewHeld'),json_extract(body,'$.fieldReviewPolicy.driftHeld'),0),
-        'capture',json_extract(body,'$.capture'),
+        'source',json_extract(body,'$.source'),'{verdicts.CAPTURE_FIELD}',json_extract(body,'$.{verdicts.CAPTURE_FIELD}'),
+        'initialVerdict',coalesce(json_extract(body,'$.initialVerdict'),json_extract(body,'$.verdict')),
         'photoHash',json_extract(body,'$.photoHash'),
         'humanVerdict',json_extract(body,'$.humanVerdict'),'verdict',json_extract(body,'$.verdict'),
         'decisionSourceRun',json_extract(body,'$.decisionSourceRun'),
@@ -616,6 +617,12 @@ def unified_bundles(rows):
     return {unit:root(unit) for unit in parents}
 
 
+def changed_at(history, fallback=None):
+    """When the last readable history entry was made; an entry an earlier version left unreadable says nothing."""
+    times = [entry.get("at") for entry in history or () if isinstance(entry, dict) and entry.get("at")]
+    return times[-1] if times else fallback
+
+
 def _direct(row):
     return row.get("decisionSourceRun") is None and row.get("carriedDecision") is None
 
@@ -711,20 +718,13 @@ def _deleted_review(db, model, key, field, state):
     return False
 
 
-CAPTURE_UNPROVEN = "capture_unproven"
+def _not_favourable(row):
+    """A line record that may charge a miss and never adds a caught defect or a good part.
 
-
-def capture_unproven(item):
-    """The line computer could not prove which part this photo shows (the request's ``capture``, kept on the record).
-
-    This is about the part, not a stop that came later: such a record is a pass at no exit, whoever passed it. A
-    person who looks at the photo cannot tell that it shows the part the record names. Their good stays as their
-    opinion (who, when) and the verdict stays a re-check with ``capture_unproven``. Their reject is a reject everywhere.
-
-    What a person finds may belong to another part than the photo: the record is no confirmed good part and no
-    caught defect among the favourable counts, and is not used for learning (``field_learning``, ``calibration``). A defect
-    confirmed on it still is a miss when the model alone would have passed. True on rejects and re-checks alike."""
-    return bool(item.get("capture"))
+    ``verdicts.capture_unproven``: what a person finds may belong to another part than the photo. The record is not used
+    for learning either (``field_learning``, ``calibration``). ``verdicts.rejected_first``: the line was told reject, so a
+    person's answer is a found defect or an over-detection opinion, and in this release neither opens automatic pass."""
+    return verdicts.capture_unproven(row) or verdicts.rejected_first(row)
 
 
 def _counts_as_evidence(row):
@@ -753,8 +753,9 @@ def summarize(rows, *, complete_good=False):
         bundle["excluded"] |= a["excluded"]
         history = row.get("overrideHistory") or []
         if history:
-            at = row.get("secondCheckedAt") or history[-1]["at"]
-            totals["lastChange"] = max(totals["lastChange"] or at, at)
+            at = row.get("secondCheckedAt") or changed_at(history)
+            if at:
+                totals["lastChange"] = max(totals["lastChange"] or at, at)
         truth = row.get("humanVerdict") if history else None
         if a["config"].get("dense") and (a.get("photoScore") is None or type(a.get("wouldPass")) is not bool):
             bundle["excluded"] = True
@@ -768,8 +769,8 @@ def summarize(rows, *, complete_good=False):
                 truth = None
         # A hold can never provide favorable evidence, even when another stop took precedence.
         # A human interception still charges a miss, including a unit outside the random sample.
-        # The same holds for a line photo that nothing ties to its part.
-        drift = a["config"].get("driftHeld") or row.get("driftReviewHeld") or capture_unproven(row)
+        # The same holds for some line records.
+        drift = a["config"].get("driftHeld") or row.get("driftReviewHeld") or _not_favourable(row)
         if drift:
             bundle["drift"] = True
             if miss:
@@ -1006,10 +1007,10 @@ def refresh(db, item, previous, *, reviewed_at=None):
     kinds = ["field_gate_opened"] if opened else []
     if closed or (new_miss and (a["stream"] == "audit" or (a["config"]["goodOnly"] and a["automaticPass"])
                                 or a["config"].get("driftHeld") or item.get("driftReviewHeld")
-                                or capture_unproven(item))):
+                                or _not_favourable(item))):
         kinds.append("field_pass_miss" if new_miss else "field_gate_closed")
     if kinds:
-        at = reviewed_at or (item["overrideHistory"][-1]["at"] if item.get("overrideHistory") else item["time"])
+        at = reviewed_at or changed_at(item.get("overrideHistory"), item["time"])
         unverified = (config["goodOnly"] and config["mode"] == "pass_while_unverified"
                       and not prior["verified"] and not prior["reviewAllNormal"] and not prior["reason"])
         first_miss = ("field_pass_miss" in kinds and unverified and not before["observedPassMiss"]

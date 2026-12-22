@@ -18,6 +18,7 @@ import type {
 import { permission, settings } from '../messages.access';
 import { ApiError } from './types';
 import type { Http } from './http/client';
+import type { SettlementState } from './inspection';
 
 export type Member = {
   userId: string;
@@ -49,6 +50,12 @@ export type QueueItem = {
   photoUnreadable?: boolean | null;
   /** 이 기록을 보낸 라인 키와 그때의 장비 이름. 저장하기 전의 기록에는 없다. */
   lineSender?: { id: string; name?: string | null } | null;
+  /** 라인 기록이 기다리는 이견: 효력이 남아 있는 판정과 다른 의견 (담당자가 이견 정리로 정리한다) */
+  disagreement?: {
+    decision: 'OK' | 'NG';
+    opinion?: 'OK' | 'NG' | null;
+    settlement?: SettlementState | null;
+  } | null;
   /** 사진 없는 라인 기록: 라인에 자동으로 답한 판정과 재검이 된 사유 */
   automaticResult?: '합격' | '불합격' | '재검' | null;
   reasonText?: string | null;
@@ -101,6 +108,20 @@ export type PassCopyRecord = {
   items: PassCopyRef[];
 };
 
+/** 두 사람 확인 비율을 올리면 이미 내린 판정 중 몇 건에 미치는지 (서버 second_check_raise.preview) */
+export type RaisePreview = {
+  secondCheckPercent: number;
+  current: number;
+  /** 한 사람이 합격으로 확정했고, 올린 비율에서 두 번째 확인을 새로 기다리게 되는 판정 */
+  waiting: number;
+  /** 그 판정의 실시간 검사 사본 중 합격 폴더에 있는 것 (재검 폴더로 옮긴다) */
+  passFolder: number;
+  /** 그 판정을 이어받은 다른 검사의 사진 */
+  copies: number;
+  /** 그 판정을 이어받아 합격으로 답한 라인 기록 */
+  lineAnswers: number;
+};
+
 export interface ProjectAccessApi {
   /** 오늘 화면의 모든 프로젝트에서 확인할 수량과 먼저 열 사진을 한 번에 읽습니다. */
   today(ids: readonly string[]): Promise<TodayReview>;
@@ -114,6 +135,8 @@ export interface ProjectAccessApi {
   secondCheck(id: string, settings: CheckSettings): Promise<unknown>;
   /** 지금 적용된 두 사람 확인 비율 (담당자·관리자) */
   checkSettings?(id: string): Promise<CheckSettings>;
+  /** 비율을 percent로 올리면 이미 내린 판정 중 몇 건에 미치는지 (담당자·관리자) */
+  raisePreview?(id: string, percent: number): Promise<RaisePreview>;
   /** 기간 안의 사람별 판정 수와 1초 안의 판정·측정하지 않은 판정 수 (담당자·관리자). start 포함, end 제외 */
   reviewPace?(id: string, start: string, end: string): Promise<ReviewPacePage>;
   disagreements(
@@ -139,6 +162,12 @@ export interface ProjectAccessApi {
     id: string,
   ): Promise<{ running: boolean; done?: number | null; total?: number | null }>;
   confirmLine?(id: string, decisionId: string, body: LineConfirmation): Promise<LineDecision>;
+  /** 담당자의 이견 정리: 라인 기록에 남길 판정과 사유. 정리할 이견이 없으면 ApiError('nothing_to_settle'). */
+  settleLine?(
+    id: string,
+    decisionId: string,
+    body: { revision: number; verdict: 'OK' | 'NG'; reason: string },
+  ): Promise<LineDecision>;
 }
 /** 서버의 member_revision과 같은 순서. 서버는 저장 잠금 안에서 현재 명단으로 다시 계산한다. */
 async function review(snapshot: Snapshot) {
@@ -260,6 +289,10 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
         throw new ApiError('invalid_second_check', settings.second.malformed);
       return data;
     },
+    raisePreview: (id, percent) =>
+      http.get<RaisePreview>(
+        base(id) + '/review/settings/raise?' + new URLSearchParams({ percent: String(percent) }),
+      ),
     disagreements: (id) => http.collection(base(id) + '/review/disagreements'),
     reviewPace: (id, start, end) =>
       http.get<ReviewPacePage>(
@@ -304,5 +337,7 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
     startCheck: (id) => http.get(base(id) + '/start-check'),
     confirmLine: (id, decisionId, body) =>
       put<LineDecision>(line(id, decisionId) + '/confirmation', body),
+    settleLine: (id, decisionId, body) =>
+      put<LineDecision>(line(id, decisionId) + '/settlement', body),
   };
 }
