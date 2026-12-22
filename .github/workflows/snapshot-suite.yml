@@ -1,0 +1,53 @@
+# Generated for a snapshot branch. Runs the whole suite of the tree it sits in, on pushes to ci/** only.
+name: Snapshot suite
+
+"on":
+  push:
+    branches: ['ci/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snapshot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-pick:
+    name: chosen backend tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      LC_ALL: C.UTF-8
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '4'
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
+      - name: Install locked CPU environment
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Chosen tests
+        run: |
+          python -m pytest 'backend/tests/test_acceptance_clock.py::test_a_failed_delivery_to_the_line_system_is_retried_after_the_clock_jumps_either_way' 'backend/tests/test_acceptance_disk_faults.py::test_a_write_that_fails_part_way_keeps_every_record_true' 'backend/tests/test_acceptance_input.py::test_a_line_request_never_passes_a_clipped_or_incomplete_photo' 'backend/tests/test_acceptance_object_ids.py::test_identifiers_of_one_project_are_missing_identifiers_in_another' 'backend/tests/test_acceptance_outbound.py::test_a_redirect_is_not_followed_and_counts_as_a_failed_delivery' 'backend/tests/test_acceptance_service_sandbox.py::test_a_service_started_with_the_rendered_sandbox_writes_its_data_folder_and_nothing_else' 'backend/tests/test_api_v2_lifecycle.py::test_interrupted_inspection_cleanup_blocks_reopening_and_preserves_the_receipt' 'backend/tests/test_api_v2_lifecycle.py::test_live_inspection_references_every_designation_until_archive' 'backend/tests/test_api_v2_lifecycle.py::test_model_and_run_lifecycle' 'backend/tests/test_api_v2_upload_controls.py::test_anomaly_counts_without_reading_photo_objects' 'backend/tests/test_assistant_photo_edits.py::test_changing_only_a_group_key_preserves_labels' 'backend/tests/test_assistant_task_preview.py::test_unavailable_operation_stops_before_approval' 'backend/tests/test_assistant_tool_disclosure.py::test_tool_areas_reach_every_operation_and_reduce_wire_size' 'backend/tests/test_copy_retention_2026_12_22.py::test_overlapping_registrations_are_refused_in_both_directions' 'backend/tests/test_crosscheck_allowed_folders_2026_12_20.py::TestInstall::test_tls_and_supplied_pair' 'backend/tests/test_crosscheck_astra_round2_2026_12_22.py::test_first_exclusion_after_import' 'backend/tests/test_crosscheck_astra_round2_2026_12_22.py::test_snapshot_after_import' 'backend/tests/test_crosscheck_deploy_2026_12_22.py::test_registered_input_inside_other_output' 'backend/tests/test_crosscheck_deploy_2026_12_22.py::test_upgrade_receipt_matches_real_archive' 'backend/tests/test_crosscheck_drift_2026_12_20.py::test_audit_cannot_be_shortened' 'backend/tests/test_crosscheck_mutation_2026_12_17.py::test_designation_refuses_when_the_operating_model_changes_during_its_preview' 'backend/tests/test_day_one_routing.py::test_role_change_between_prediction_and_publication_holds_folder_and_line' 'backend/tests/test_folder_grants_upgrade_2026_12_22.py::test_the_upgrade_tool_keeps_them_and_prints_the_numbers' 'backend/tests/test_inspection_carry.py::test_status_cannot_combine_old_evidence_with_new_completion' 'backend/tests/test_inspection_carry.py::test_the_line_answer_that_repeats_a_decision_is_taken_back_by_the_invariant_too' 'backend/tests/test_inspection_runs.py::test_existing_status_database_adds_an_index_for_reject_suspension_once' 'backend/tests/test_inspection_runs.py::test_legacy_status_counts_track_evidence_and_do_not_read_photo_rows' 'backend/tests/test_inspection_runs.py::test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_atomic' 'backend/tests/test_inspection_runs.py::test_today_groups_returned_copies_and_opens_the_first_reviewable_photo' 'backend/tests/test_label_requests.py::test_normal_reference_check_refuses_the_direct_change_too' 'backend/tests/test_line_capture_evidence.py::test_an_unproven_photo_is_no_learning_candidate' 'backend/tests/test_line_commissioning.py::test_commissioning_requests_stay_out_of_production' 'backend/tests/test_line_originals_ledger.py::test_every_decision_that_is_not_final_is_refused_in_the_same_words' 'backend/tests/test_line_timing.py::test_every_reason_of_the_product_is_placed' 'backend/tests/test_line_timing.py::test_what_rewrites_a_reason_and_what_finds_a_decision_are_placed' 'backend/tests/test_line_unjudgeable_photo_2026_12_22.py::test_a_request_that_names_no_part_and_no_request_key_stays_a_plain_refusal' 'backend/tests/test_missed_evidence.py::test_a_lower_cut_off_adds_misses_and_a_higher_one_keeps_them' 'backend/tests/test_operations_stage2.py::test_current_controls_at_publication' 'backend/tests/test_operations_stage2.py::test_line_publication_checks_the_current_stored_evaluation_minimum' 'backend/tests/test_operations_stage2.py::test_model_change_before_line_publication_holds_non_field_pass' 'backend/tests/test_operations_stage2.py::test_model_change_during_line_inference_keeps_a_reject' 'backend/tests/test_project_settings_reload.py::test_settings_reload_preserves_the_selected_miss_rate_on_every_supported_task' 'backend/tests/test_review_claude_astra_fix_2026_12_22.py::test_first_approval_after_an_import_is_not_refused_for_unfinished_splits' 'backend/tests/test_review_claude_astra_fix_2026_12_22.py::test_late_part_key_is_kept' 'backend/tests/test_review_claude_astra_round2_2026_12_22.py::test_lowering_the_percentage_keeps_the_decisions_the_card_said_keep_waiting' 'backend/tests/test_review_claude_astra_round2_2026_12_22.py::test_photo_list_question_does_not_arrange_the_import' 'backend/tests/test_review_claude_astra_round2_2026_12_22.py::test_selection_by_condition_after_import_is_saved_as_reviewed' 'backend/tests/test_review_pace_2026_12_20.py::test_blind_reader_and_manager_get_different_views' 'backend/tests/test_review_verdict_fixes_2026_12_18.py::test_a_disputed_decision_returns_its_repeats_and_weighs_until_a_person_settles_it' 'backend/tests/test_review_verdict_fixes_2026_12_18.py::test_precheck_counts_a_repeat_of_a_decision_left_in_dispute' 'backend/tests/test_server_care_2026_12_22.py::test_a_project_whose_settings_cannot_be_read_refuses_the_whole_restore' 'backend/tests/test_server_care_systemd_2026_12_22.py::test_two_requests_on_the_screen_make_one_backup_and_the_service_comes_back' 'backend/tests/test_service_s0_08.py::test_a_baseline_record_carries_the_contract_fields_and_each_tests_outcome' 'backend/tests/test_service_s1_09.py::test_every_owned_child_is_launched_through_session_isolation' 'backend/tests/test_service_text_encoding.py::test_backend_code_names_an_encoding_for_every_text_file_and_text_pipe' 'backend/tests/test_team_relocation.py::test_installation_round_trip' 'backend/tests/test_training_cancel_before_launch.py::test_cancel_during_photo_preparation' 'backend/tests/test_upgrade_return_2026_12_22.py::test_a_backup_that_fails_starts_the_untouched_service_again' 'backend/tests/test_upgrade_return_2026_12_22.py::test_a_migration_that_changes_data_before_it_fails_leaves_no_trace' 'backend/tests/test_upgrade_return_2026_12_22.py::test_a_new_pass_blocks_the_switch_and_only_its_own_approval_lets_it_through' 'backend/tests/test_upgrade_return_2026_12_22.py::test_a_release_that_cannot_judge_is_a_missing_comparison' 'backend/tests/test_upgrade_return_2026_12_22.py::test_a_step_that_fails_after_the_switch_returns_code_and_data' 'backend/tests/test_upgrade_return_2026_12_22.py::test_after_new_records_only_a_person_returns_and_sees_what_is_lost' 'backend/tests/test_upgrade_return_2026_12_22.py::test_records_made_before_the_start_was_confirmed_stop_the_automatic_return' 'backend/tests/test_v2_model_kinds.py::test_schema_exposes_synthesis_parameter_bounds_and_method_metadata' 'backend/tests/test_v2_model_timing.py::test_a_comparison_reports_the_median_with_its_conditions' 'backend/tests/test_v2_photo_organize.py::test_today_reads_pending_work_without_initializing_unused_stores' 'backend/tests/test_verdict_enumeration.py::test_real_stack_every_sequence_on_a_line_record' -q --tb=short --durations=25 -p no:cacheprovider \
+            -o faulthandler_timeout=3000 --junitxml=junit-backend-pick.xml
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: junit-backend-pick
+          path: junit-backend-pick.xml
+          retention-days: 7
+          if-no-files-found: ignore
+

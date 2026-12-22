@@ -65,20 +65,26 @@ export const drafts = {
   sensitivityOptions: { low: '엄격하게', normal: '보통', high: '넓게' },
   turns: '90° 돌린 모양도 찾기',
   similarNote:
-    '같은 모양이 반복되는 부품·패드·표시에 맞습니다. 모양이 제각각인 불량은 거의 찾지 못합니다(비공개 데이터 B의 불량 30장에서 찾은 비율 6% 이하).',
+    '같은 모양이 반복되는 부품·패드·표시에 맞습니다. 모양이 제각각인 불량은 거의 찾지 못합니다(내부 평가의 불량 사진 30장에서 찾은 비율 6% 이하).',
   finding: '비슷한 곳을 찾는 중입니다.',
   found: (n: number) =>
     n ? `초안 ${n.toLocaleString('ko-KR')}개를 만들었습니다.` : '비슷한 곳을 찾지 못했습니다.',
   foundMany: (n: number, photos: number) =>
     `사진 ${photos.toLocaleString('ko-KR')}장에서 초안 ${n.toLocaleString('ko-KR')}개를 만들었습니다.`,
   progress: (done: number, total: number) =>
-    `사진 ${done.toLocaleString('ko-KR')} / ${total.toLocaleString('ko-KR')}장을 살폈습니다.`,
+    `사진 ${done.toLocaleString('ko-KR')} / ${total.toLocaleString('ko-KR')}장을 확인했습니다.`,
   stop: '중지',
   stopped: '중지했습니다. 그때까지 만든 초안은 남아 있습니다.',
   convert: '박스를 영역으로',
   convertTitle: '박스를 그리면 그 안의 영역 테두리를 초안으로 만듭니다 (G)',
   convertPick: '영역으로 바꿀 박스를 그리십시오. 여러 개를 이어 그릴 수 있습니다. Esc로 끝냅니다.',
+  convertStatus: (text: string) => `${text} Esc로 끝냅니다.`,
   converting: '영역 테두리를 만드는 중입니다.',
+  convertWait: '이전 작업이 끝난 뒤 박스를 다시 그리십시오.',
+  convertEmpty:
+    '새로 표시할 영역 초안이 없습니다. 이미 칠한 영역과 겹치는지 확인하거나 박스를 다시 그리십시오.',
+  convertUnknown:
+    '영역 초안을 만들었는지 확인할 수 없습니다. 다시 그리기 전에 초안 목록을 확인하십시오.',
   engineOutline: (name: string, licence: string) => `영역 테두리: ${name} · ${licence}`,
   engineSimilar: (name: string, licence: string) => `비슷한 곳: ${name} · ${licence}`,
   examplesTitle: '확인한 사진으로 초안 만들기',
@@ -115,7 +121,12 @@ export const drafts = {
   review: (photos: number) => `초안 한꺼번에 확인 (${photos.toLocaleString('ko-KR')}장)`,
   reviewTitle: '초안 한꺼번에 확인',
   reviewLead:
-    '초안이 있는 사진을 모아 보입니다. 맞는 초안만 남기고 채택하십시오. 채택해도 사진은 확인 전 상태이며, 편집기에서 사진 전체를 보고 확인합니다.',
+    '처음에는 목록의 초안이 모두 선택됩니다. 점선은 초안만 표시합니다. 맞는 초안만 선택해 채택하고 편집기에서 사진 전체를 확인하십시오. 채택해도 사진은 확인 전 상태입니다.',
+  reviewBoxes: '편집기에서 기존 박스와 대조하십시오. 채택한 박스는 기존 박스에 추가됩니다.',
+  reviewMasks: '기존 마스크와 겹친 부분은 채택한 초안의 불량 종류로 바뀝니다.',
+  reviewSavedBoxes: (n: number) => `저장된 박스 ${num(n)}개 · 이 목록에서는 숨김`,
+  reviewSavedMask: '저장된 마스크 있음 · 이 목록에서는 숨김',
+  reviewUnknown: '저장된 이름표를 편집기에서 확인하십시오.',
   reviewEmpty: '확인할 초안이 없습니다.',
   reviewLoading: '초안을 불러오는 중입니다.',
   reviewSelected: (drafts: number, photos: number) =>

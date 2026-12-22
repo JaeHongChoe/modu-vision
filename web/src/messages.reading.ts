@@ -125,6 +125,10 @@ export const reading = {
     engineMissing:
       '서버에 문자 읽기 모델이 설치되어 있지 않습니다. 설치되기 전에는 리더를 만들 수 없습니다. 관리자에게 설치를 요청하십시오.',
     engineChecking: '서버의 문자 읽기 모델을 확인하는 중입니다.',
+    engineTitle: '문자 읽기 모델 설치 상태를 확인하십시오',
+    engineUnknown: '문자 읽기 설치 상태를 확인하지 못했습니다. 다시 불러오십시오.',
+    pairMissing:
+      '선택한 글자 줄 검출기와 인식기를 함께 쓸 수 없습니다. 설치된 조합을 선택하십시오.',
     calibrationTitle: '정답',
     calibrationLead:
       '정답을 가진 사진으로 판정 기준을 정합니다. 사진은 번갈아 기준 선택용과 따로 확인용으로 나뉘며, 같은 사진은 한 번만 쓸 수 있습니다.',
@@ -155,8 +159,14 @@ export const reading = {
     creating: '리더를 만드는 중입니다…',
     createFailed: '리더를 만들지 못했습니다.',
     createdTitle: '리더를 만들었습니다',
-    createdLead: '만든 리더를 사용 중으로 지정했습니다. 기존 리더는 지우지 않습니다.',
-    createHint: '만든 리더는 바로 사용 중으로 지정됩니다. 기존 리더는 지우지 않습니다.',
+    createdActive: (id: string) => `현재 운영 리더는 새로 만든 리더 ${id}입니다.`,
+    createdOther: (id: string, active: string) =>
+      `리더 ${id} 생성을 마쳤습니다. 운영 리더 ${active}의 지정은 유지됩니다.`,
+    createdInactive: (id: string) => `리더 ${id} 생성을 마쳤습니다. 운영 리더가 없습니다.`,
+    createdUnknown: (id: string) =>
+      `리더 ${id} 생성을 마쳤습니다. 운영 리더는 목록에서 확인하십시오.`,
+    createHint: '운영 리더가 없고 지정 권한이 있으면 새 리더를 운영 리더로 지정합니다.',
+    keepReader: (id: string) => `새 리더를 만들어도 운영 리더 ${id}의 지정은 유지됩니다.`,
     toResult: '결과 확인으로 이동',
     calibration: {
       title: '영역별 판정 기준',
@@ -169,19 +179,20 @@ export const reading = {
       auditResult: (passed: number, required: number, wrong: number) =>
         `통과 ${num(passed)}건 (필요 ${num(required)}건), 오독 ${num(wrong)}건`,
       offWhy:
-        '따로 확인이 모자라거나 오독이 통과해 이 영역의 자동 판정을 껐습니다. 읽은 결과는 모두 재검으로 갑니다. 정답 사진을 더 넣어 새 리더를 만드십시오.',
+        '따로 확인에서 통과한 건수가 부족하거나 오독이 통과해 이 영역의 자동 판정을 중지했습니다. 읽은 결과는 모두 재검으로 보냅니다. 정답 사진을 추가해 새 리더를 만드십시오.',
       allOff:
         '모든 영역의 자동 판정이 꺼졌습니다. 이 리더는 글자를 제시하지만 자동으로 합격시키지 않습니다.',
       note: '오합격이 0임을 보증하지는 않습니다. 현장에서 오독 합격과 재검률을 확인하십시오.',
     },
     readers: {
       title: '리더',
-      lead: '리더를 새로 만들어 비교한 뒤 사용할 리더를 지정합니다. 운영 기준을 바꿀 때는 기존 리더를 고치지 않고 새로 만듭니다.',
+      lead: '리더를 새로 만들어 비교한 뒤 운영 리더를 지정합니다. 운영 기준을 바꿀 때는 기존 리더를 고치지 않고 새로 만듭니다.',
       none: '만든 리더가 없습니다.',
-      active: '사용 중',
-      use: '사용할 리더로 지정',
+      active: '운영 중',
+      use: '운영 리더로 지정',
       using: '지정하는 중…',
       id: (s: string) => `리더 ${s}`,
+      results: '결과 보기',
       tuned: (parent: string) => `추가 학습 · 기준 리더 ${parent}`,
       fixed: '고정 영역',
       auto: '자동 검출',
@@ -190,7 +201,7 @@ export const reading = {
     },
     tune: {
       title: '추가 학습',
-      lead: '확정한 전사로 글자 인식기를 추가로 학습합니다(CPU, 1~30회). 결과는 새 리더로 생기며 사용 중인 리더는 바뀌지 않습니다.',
+      lead: '확정한 전사로 글자 인식기를 추가로 학습합니다(CPU, 1~30회). 결과는 새 리더로 생기며 운영 리더는 바뀌지 않습니다.',
       parent: '학습할 리더',
       epochs: '학습 횟수',
       start: '추가 학습 시작',
@@ -207,6 +218,8 @@ export const reading = {
       split:
         '사진은 학습·기준 선택·따로 확인·최종 시험으로 나뉩니다. 내용이 같은 사진은 한 번만 쓰고, 같은 사진의 전사가 다르면 거절합니다. 연속 촬영처럼 거의 같은 사진은 구분하지 못합니다.',
       unsupported: '자동 검출 리더와 서버 인식기, 이미 추가 학습한 리더는 추가 학습할 수 없습니다.',
+      missing:
+        '문자 읽기 추가 학습 환경이 설치되지 않았습니다. 관리자에게 추가 학습 환경 설치를 요청하십시오.',
       needTranscripts:
         '확정한 전사가 있어야 학습할 수 있습니다. 결과 화면에서 사진마다 전사를 확정하십시오.',
     },
@@ -218,7 +231,7 @@ export const reading = {
       crops: '시험 영역 수',
       exact: '문자열 완전 일치',
       charAcc: '문자 정확도',
-      note: '추가 학습 전후의 값은 같은 시험 영역에서 잰 것이고 학습에는 쓰지 않았습니다.',
+      note: '추가 학습 전후의 값은 같은 시험 영역에서 측정했으며 이 영역은 학습에 쓰지 않았습니다.',
       split: '같은 시험 사진 묶음',
     },
   },
@@ -229,7 +242,14 @@ export const reading = {
     noReader: '사용할 리더가 없습니다.',
     noReaderBody: '학습 단계에서 리더를 먼저 만드십시오.',
     toTrain: '학습으로 이동',
-    readerTitle: '사용 중인 리더',
+    readerTitle: '운영 리더',
+    selectedTitle: '검토 중인 리더',
+    selectedLead: (active: string) =>
+      `지금 확인하는 리더는 운영에 쓰지 않습니다. 현장에서는 리더 ${active}로 계속 검사합니다.`,
+    selectReader: '이 리더를 현장에서 쓰려면 학습 화면의 리더 목록에서 지정하십시오.',
+    noActive: '현재 운영 리더가 없습니다. 현장에서 쓰려면 학습 화면의 리더 목록에서 지정하십시오.',
+    openActive: '운영 리더 결과 보기',
+    unavailable: '선택한 리더를 찾을 수 없습니다. 학습 화면에서 리더 목록을 확인하십시오.',
     readerLine: (id: string, detector: string, recognizer: string) =>
       `리더 ${id} · 검출 ${detector} · 인식 ${recognizer}`,
     enhancedOn: '영상 보정 켬',
@@ -252,7 +272,7 @@ export const reading = {
     verdictTitle: '사진 판정',
     reasons: {
       region_count_changed:
-        '찾은 영역 수가 리더의 영역 수와 달라 읽은 결과를 믿을 수 없어 재검으로 보냈습니다.',
+        '찾은 영역 수가 리더의 영역 수와 달라 읽은 결과를 신뢰할 수 없어 재검으로 보냈습니다.',
       reference_size_changed:
         '사진 크기가 참조 사진과 달라 고정 영역을 쓸 수 없어 재검으로 보냈습니다.',
       ocr_engine_error: '문자 읽기 엔진이 사진을 처리하지 못해 재검으로 보냈습니다.',
@@ -262,6 +282,8 @@ export const reading = {
     transcriptLead:
       '학습 때 입력한 정답을 가져옵니다. 확인한 뒤 확정하고, 수정한 경우에는 임시 저장한 뒤 확정하십시오.',
     transcriptPhoto: '사진',
+    transcriptPhotoMissing: '지정한 사진을 찾을 수 없습니다. 사진 목록을 다시 확인하십시오.',
+    transcriptPhotoPick: '사진 선택',
     transcriptRegion: (n: number) => `영역 ${n} 전사`,
     draft: '임시 저장',
     accept: '확정',

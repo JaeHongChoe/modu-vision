@@ -3,13 +3,14 @@
 Each test runs the real gateway process, a loopback PLC of one protocol (through a TCP fault
 proxy), a camera that answers the gateway's armed token, and an inference stub whose verdict
 comes from the frame. The ladder consumes results as the manual tells the PLC programmer to.
+No camera gives capture evidence yet, so the product passes no part at all (test_no_pass.py). These tests
+give the gateway a stand-in for it (proven_gateway.py): they check everything else a pass depends on.
 audit() checks every pass and reject the ladder consumed against the stub's records. Each
 test also checks that the line recovers, so a broken line cannot pass by producing nothing.
 The test names are the cells of the table in docs/rebuild/line-connection-2026-12-14.md.
 """
 import asyncio
 from pathlib import Path
-import signal
 import time
 
 import pytest
@@ -36,7 +37,7 @@ def expected(seq, overrides=None):
 
 def run(mode, tmp_path, body, *, overrides=None, **kw):
     async def main():
-        async with Line(mode, tmp_path, plan=standard_plan(overrides), **kw) as line:
+        async with Line(mode, tmp_path, plan=standard_plan(overrides), proven=True, **kw) as line:
             await line.warm()
             await body(line)
             wrong = audit(line.ladder.outputs, line.stub, line.camera)
@@ -96,7 +97,7 @@ def test_gateway_sigkill_mid_part_then_restart(mode, tmp_path):
     async def body(line):
         await normal(line, [1])
         raised = await busy(line, 2)
-        line.gateway.kill(signal.SIGKILL)
+        line.gateway.kill()
         entry = await finish(line, 2, raised, "killed")
         assert entry["output"] == "recheck"
         line.gateway.start()
@@ -121,7 +122,7 @@ def test_gateway_restart_mid_part_is_recheck(mode, tmp_path):
 def test_trigger_raised_before_gateway_start_is_recheck(mode, tmp_path):
     async def body(line):
         await normal(line, [1])
-        line.gateway.kill(signal.SIGKILL)
+        line.gateway.kill()
         await line.ladder.trigger(2)
         raised = time.monotonic()
         line.gateway.start()
@@ -253,7 +254,7 @@ def test_reused_number_needs_its_own_new_frame(mode, tmp_path):
         return ("reject" if seq % PLAN_REJECT_EVERY == 0 else "pass"), "now"
 
     async def main():
-        async with Line(mode, tmp_path, plan=plan) as line:
+        async with Line(mode, tmp_path, plan=plan, proven=True) as line:
             await line.warm()
             first = await line.ladder.cycle(7)
             second = await line.ladder.cycle(7)
@@ -378,14 +379,14 @@ def test_split_tcp_segments_still_judge_every_part(mode, tmp_path):
 @pytest.mark.parametrize("mode", MODES)
 def test_wall_clock_jump_changes_nothing(mode, tmp_path):
     clock = tmp_path / "clock-offset"
-    clock.write_text("0")
+    clock.write_text("0", encoding="utf-8")
 
     async def body(line):
         await normal(line, [1, 2])
-        clock.write_text("3600")
+        clock.write_text("3600", encoding="utf-8")
         await normal(line, [3, 4])
         raised = await busy(line, 5)
-        clock.write_text("-7200")
+        clock.write_text("-7200", encoding="utf-8")
         entry = await finish(line, 5, raised, "clock stepped back mid-part")
         assert entry["output"] == "pass"
         await normal(line, [6, 7, 8])

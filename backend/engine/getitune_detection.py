@@ -5,6 +5,7 @@ from functools import cached_property
 import json
 import os
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -29,6 +30,29 @@ class Detector:
         self.root = root
         self.project = project
         self.meta = json.loads((root / "model_meta.json").read_text(encoding='utf-8'))
+
+    @property
+    def overflow_score(self):
+        """The overflow score of the last photo this thread predicted: line photos may share one detector.
+
+        AttributeError where this thread predicted none: None means "within the box limit", which nobody checked."""
+        return self._calls().overflow_score
+
+    @overflow_score.setter
+    def overflow_score(self, value):
+        self._calls().overflow_score = value
+
+    def _calls(self):
+        return self.__dict__.setdefault("_per_thread", threading.local())
+
+    def load_files(self, files):
+        """Judge from these bytes only: the settings and every session are taken from them now."""
+        from .enhancement_runtime import from_files
+        self.meta = files.json("model_meta.json")
+        self.session = files.session("detector.onnx")
+        if "orientation.onnx" in files:
+            self.orientation = files.session("orientation.onnx")
+        self.enhancement = from_files(files, self.meta)
 
     @cached_property
     def session(self):
@@ -79,6 +103,10 @@ class Detector:
             os.replace(temporary, path)
         finally:
             Path(temporary).unlink(missing_ok=True)
+        if getattr(self, "project", None):
+            # The next cut-off replaces this file. What it shows a model would have passed is recorded first.
+            from backend.api.v2 import missed_evidence
+            missed_evidence.refresh(self.project)
         return result
 
     def evaluate(self, cutoff=None):

@@ -17,6 +17,7 @@ from backend.api.v2 import inspection, inspection_region, model_manifests, regio
 from backend.tests.test_api_v2 import (create, imported, installed_optional_task_engines, photos,  # noqa: F401
                                        server, wait, wait_for_model_timings)
 from backend.tests.test_getitune_journey import daemon  # noqa: F401
+from backend.tests.test_operating_model import defect_evidence  # noqa: F401
 
 FILL = list(geometry.FILL)
 LEFT_HALF = {"kind": "rect", "points": [[0, 0], [0.5, 1]]}
@@ -343,7 +344,8 @@ def test_masked_training_reevaluation_and_designation_hold(tmp_path, monkeypatch
         assert manifest["state"][inspection_region.APPLIED]["revision"] == 1
         trained = sorted((model_manifests.directory(project, entry["manifestDigest"]) / "photos").rglob("*.png"))
         assert trained and all((rgb_of(p.read_bytes())[:, 40:] == FILL).all() for p in trained)
-        assert not inspection_region.held(project, model_id, store.metadata(project)[0])
+        # Trained with exactly this region, and still no pass: an area is hidden.
+        assert inspection_region.held(project, model_id, store.metadata(project)[0])
 
         designated = api.put(base + f"/models/{model_id}/active", json=dict(reason="영역 시험"))
         assert designated.status_code == 200, designated.text
@@ -389,15 +391,16 @@ def test_masked_training_reevaluation_and_designation_hold(tmp_path, monkeypatch
         assert missed_page.json()["total"] == missed
         assert [p["id"] for p in missed_page.json()["items"]] == [
             p["photoId"] for p in report.json()["metrics"]["photos"] if p["missed"]]
-        assert status["approvalBlockedBy"] == reassessed["regionHold"] == (
-            "inspection_region_missed" if missed else None)
-        assert inspection_region.held(project, model_id, store.metadata(project)[0]) == bool(missed)
+        # An area is hidden here: that holds every pass, whatever the reassessment found.
+        assert status["approvalBlockedBy"] == reassessed["regionHold"] == inspection_region.HIDDEN_REASON
+        assert inspection_region.held(project, model_id, store.metadata(project)[0])
         assert not reassessed.get("daily") and not reassessed.get("evaluation")
         restored = put(api, base, 2, include=[{"kind": "rect", "points": [[0, 0], [0.5, 1]]}], outside="mask",
                        outsideReason="지그")
         assert restored.status_code == 200
         original = api.get(prediction).json()
-        assert not original.get("regionMismatch") and original["daily"] and original["evaluation"]
+        assert not original.get("regionMismatch") and original["regionHold"] == inspection_region.HIDDEN_REASON
+        assert not original.get("daily") and not original.get("evaluation")
         receipt = inspection.freeze_policy(project, model_id)
         assert receipt["mode"] == "inspection" and receipt["policy"]["normalLabel"] == "OK"
         history = api.get(base + "/designations").json()["items"]
@@ -522,23 +525,25 @@ def test_field_confirmation_and_approval_belong_to_the_scored_area():
 
     assert len({key(original), key(changed), key(restored)}) == 3
     assert key(changed) == key(renamed)
-    assert designation.pass_criterion(original, "active", None)["rule"] == "manager_exception"
+    # A stored exception is never read, scoped to the area or not.
+    assert designation.pass_criterion(original, "active", None)["rule"] == "held"
     for key_name in ("autoPassException", "autoOkOverride"):
         stale = dict(activeModelId="active", inspectionRegion=area, **{key_name: exempt})
         assert designation.pass_criterion(stale, "active", None)["rule"] == "held"
         config = field_evidence.configuration("active", policy, stale)
-        assert not config["managerException"] and not config["override"]
+        assert "managerException" not in config and not config.get("override")
     assert designation.pass_criterion(dict(changed, autoPassException=dict(
-        exempt, regionDigest=geometry.digest(area))), "active", None)["rule"] == "manager_exception"
+        exempt, regionDigest=geometry.digest(area))), "active", None)["rule"] == "held"
     legacy = dict(inspectionRegion=area, activeModelId="active", legacyUnverifiedPass="active",
                   goodOnlyStartingMode="pass_while_unverified")
     assert designation.pass_criterion(legacy, "active", None)["rule"] == "held"
 
 
-def test_changed_rule_revokes_exception_and_missed_defect_blocks_a_new_one(server, monkeypatch):
+@pytest.mark.usefixtures("defect_evidence")
+def test_changed_rule_blocks_a_relaxation_until_the_new_area_is_assessed_and_a_missed_defect_blocks_it(server, monkeypatch):
     from backend.tests.test_operating_model import _project, mark_designated
     app, api = server
-    pid = create(api, "영역별 합격 근거")
+    pid = create(api, "영역별 합격 근거", "detection")
     base = f"/api/v2/projects/{pid}"
     project = _project(app, pid)
     model = "job_region_approval"
@@ -546,36 +551,34 @@ def test_changed_rule_revokes_exception_and_missed_defect_blocks_a_new_one(serve
         store.add_job(state, model, "training", last_state="done")
     mark_designated(app.state.project_dir, pid, model)
 
-    def approve(revision):
-        current = api.get(base + "/operations-status").json()
-        return api.put(base + "/pass-criterion", json=dict(
-            expectedRevision=current["passCriterionRevision"],
-            confirmation="예외 유지" if current["passCriterion"]["exceptionEnabled"] else "자동 합격 허용",
-            expectedModelId=model, expectedRegionRevision=revision, reason="담당자 확인", allowException=True))
-
-    def minimum(revision, count):
+    def minimum(revision, count=None):
         current = api.get(base + "/operations-status").json()
         criterion = current["passCriterion"]
-        word = ("예외 유지" if criterion["exceptionEnabled"]
-                else "기준 완화" if count < criterion["minimumDefects"] else None)
+        count = criterion["minimumDefects"] - 1 if count is None else count
+        word = "기준 완화" if count < criterion["minimumDefects"] else None
         return api.put(base + "/pass-criterion", json=dict(
             expectedRevision=current["passCriterionRevision"], confirmation=word,
             expectedModelId=model, expectedRegionRevision=revision, reason="불량 사진 수 확인", minimumDefects=count))
 
-    assert approve(0).json()["rule"] == "manager_exception"
-    changed = put(api, base, 0, include=[LEFT_HALF], outside="mask", outsideReason="가림 시험")
+    # An exception is not offered for any area.
+    current = api.get(base + "/operations-status").json()
+    refused = api.put(base + "/pass-criterion", json=dict(
+        expectedRevision=current["passCriterionRevision"], confirmation="자동 합격 허용", expectedModelId=model,
+        expectedRegionRevision=0, reason="담당자 확인", allowException=True))
+    assert refused.status_code == 409 and refused.json()["code"] == "exception_unavailable"
+    # The minimum never goes below 30: it is raised first, so that the changes below are relaxations.
+    assert minimum(0, 100).json()["minimumDefects"] == 100
+    assert minimum(0, 90).json()["minimumDefects"] == 90
+    # Nothing is hidden: a hidden area gives no pass whatever its assessment says (test_region_hidden.py).
+    changed = put(api, base, 0, include=[LEFT_HALF], exclude=[dict(CORNER, handling="review", name="인쇄")])
     assert changed.status_code == 200
     assert changed.json()["activeModel"]["approvalBlockedBy"] == "inspection_region_changed"
-    assert approve(0).status_code == approve(1).status_code == 409
-    assert not store.metadata(project)[0].get("autoPassException")
     history = api.get(base + "/designations").json()["passCriterionHistory"]
-    assert [row["allowException"] for row in history] == [True, False]
-    assert "검사 영역" in history[-1]["reason"]
-    assert minimum(0, 29).json()["code"] == "region_changed"
-    assert minimum(1, 29).json()["code"] == "limitation_changed"
+    assert minimum(0, 40).json()["code"] == "region_changed"
+    assert minimum(1, 40).json()["code"] == "limitation_changed"
     assert api.get(base + "/designations").json()["passCriterionHistory"] == history
     # Tightening must remain available while waiting for a complete assessment.
-    assert minimum(1, 31).json()["minimumDefects"] == 31
+    assert minimum(1, 120).json()["minimumDefects"] == 120
 
     target = changed.json()["region"]["digest"]
     monkeypatch.setattr(inspection_region, "_manifest_region", lambda path, digest: (target, 1))
@@ -593,18 +596,17 @@ def test_changed_rule_revokes_exception_and_missed_defect_blocks_a_new_one(serve
         assert active["latestEvaluation"]["missed"] == missed
         assert active["latestEvaluation"]["evaluated"] == evaluated
         assert inspection_region.held(project, model, store.metadata(project)[0]) is bool(reason)
-        assert approve(1).status_code == (409 if reason else 200)
-        assert minimum(1, 30).status_code == (409 if reason else 200)
+        assert minimum(1).status_code == (409 if reason else 200)
 
     reassess(0, None, "inspection_region_incomplete")
     reassess(9, 0, "inspection_region_incomplete")
     reassess(10, 1, "inspection_region_missed")
     reassess(10, 0, None)
-    assert approve(0).status_code == 409
+    assert minimum(0, 40).status_code == 409
     # A wording correction does not alter the rule or restore an earlier revision's editing authority.
-    assert put(api, base, 1, include=[LEFT_HALF], outside="mask", outsideReason="설명 수정").is_success
-    assert store.metadata(project)[0]["autoPassException"]["regionDigest"] == target
-    assert approve(1).status_code == 409
+    assert put(api, base, 1, include=[LEFT_HALF],
+               exclude=[dict(CORNER, handling="review", name="날짜 인쇄")]).is_success
+    assert minimum(1, 40).status_code == 409
     assert put(api, base, 2).is_success
     assert not store.metadata(project)[0].get("autoPassException")
     # No region to ship when the original model was trained on the whole photo.

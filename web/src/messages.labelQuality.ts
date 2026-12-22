@@ -256,7 +256,7 @@ export const stats = {
   comparisonWindow:
     '최근 독립 표시 5,000건과 그보다 먼저 제출한 표시 중 현재 이름표의 결정이 남은 건을 집계합니다.',
   recentWindow: (shown: number, total: number) =>
-    `독립 표시 ${n(total)}건 중 최근 ${n(shown)}건을 보여 드립니다.`,
+    `독립 표시 ${n(total)}건 중 최근 ${n(shown)}건을 표시합니다.`,
   labelLead:
     '두 사람이 서로 다른 이름표를 고르면 각 이름표에 1건씩 셉니다. 반려한 사진을 고쳐 다시 제출하면 별도로 셉니다.',
   classesTitle: '불량 종류별 일치',

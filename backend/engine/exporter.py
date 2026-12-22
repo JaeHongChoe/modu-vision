@@ -12,6 +12,7 @@ Exports genuine trained model weights into standalone, self-contained deployment
 
 from __future__ import annotations
 
+from contextlib import suppress
 import functools
 import hashlib
 import json
@@ -41,7 +42,8 @@ from backend.engine.zero_escape_analyzer import analyze_zero_escape
 logger = logging.getLogger("vision_ai_studio.exporter")
 
 EXPORTS_DIR = Path("./release/runtime_packages")
-EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+with suppress(OSError):  # read-only for the team service; an export creates the folder it uses
+    EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def optimize_verified_flow_package(package_dir, **options):

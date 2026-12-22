@@ -295,7 +295,7 @@ for (const [good, defect] of [
       await (await chooser).setFiles(dir);
       const drawer = page.getByRole('dialog', { name: '사진 가져오기 미리 보기' });
       await expect(drawer).toContainText(
-        '폴더 이름으로 양품 2장, 불량 1장을 알아보았습니다. 가져오면 그대로 나누어 들어갑니다.',
+        '폴더 이름으로 양품 2장, 불량 1장을 구분했습니다. 가져오면 그대로 나누어 들어갑니다.',
       );
       await expect(drawer).not.toContainText('따로 선택해');
       await expect(
@@ -347,7 +347,7 @@ for (const [width, height] of [
       await page.setViewportSize({ width, height });
       await page.goto(`/p/${id}/data`);
       const chooser = page.waitForEvent('filechooser');
-      await page.getByRole('button', { name: '사진 더 넣기' }).click();
+      await page.getByRole('button', { name: '사진 추가', exact: true }).click();
       await (await chooser).setFiles(dir);
       await page
         .getByRole('dialog', { name: '사진 가져오기 미리 보기' })
@@ -577,7 +577,7 @@ test('분할 폴더에서 사진만 가져와도 암묵적으로 확인하지 �
     const before = await api<Listed>(`/projects/${id}/photos`);
     expect(before.items).toHaveLength(12);
     expect(before.items.every((p) => !p.reviewed)).toBe(true);
-    await choose('사진 더 넣기');
+    await choose('사진 추가');
     await page.getByRole('button', { name: '미리보기', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '이름표 가져오기' });
     await expect(dialog).toContainText('중복 사진을 제외하면 가져올 사진이 없습니다.');

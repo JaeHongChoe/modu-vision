@@ -72,7 +72,7 @@ const PHOTO_PAGE = 120;
 /**
  * 검사 영역 설정 (프로젝트 설정 → 검사 영역). 공통 사진 뷰어 위에 검사 영역과 제외 영역을 그린다.
  * 저장한 영역은 학습·평가·검사·라인 판정·모델 패키지에 똑같이 적용되고, 영역을 바꾸면 운영 모델은 다시 평가할 때까지
- * 자동 합격을 보류한다. 영역 밖의 불량은 기본으로 재검으로 보낸다.
+ * 자동 합격을 보류한다. 가린 곳이 있으면 자동 합격이 없다. 영역 밖의 불량은 기본으로 재검으로 보낸다.
  */
 export function RegionSetup() {
   const { projectId = '' } = useParams();
@@ -798,6 +798,7 @@ function Editor({
                 <legend className="flabel">{M.outsideTitle}</legend>
                 <HandlingChoice
                   classification={!!classification}
+                  sorting={sorting}
                   value={draft.outside}
                   onChange={(outside) => update({ ...draft, outside })}
                 />
@@ -859,6 +860,7 @@ function Editor({
                         </label>
                         <HandlingChoice
                           classification={!!classification}
+                          sorting={sorting}
                           value={e.handling}
                           onChange={(handling) => patchExclusion(i, { handling })}
                         />
@@ -881,7 +883,12 @@ function Editor({
             <Card pad className="stack rg-save">
               {dirty && !stale && (
                 <p className="small" role="status">
-                  <b>{M.dirty}</b> {sorting ? M.saveEffectSorting : M.saveEffect}
+                  <b>{M.dirty}</b>{' '}
+                  {sorting
+                    ? M.saveEffectSorting
+                    : maskedCount(draft)
+                      ? M.saveEffectHidden
+                      : M.saveEffect}
                 </p>
               )}
               <label className="field">
@@ -951,7 +958,7 @@ function Editor({
         open={confirm}
         onOpenChange={setConfirm}
         title={M.confirmMaskTitle}
-        body={M.confirmMaskBody(maskedCount(draft))}
+        body={(sorting ? M.confirmMaskSorting : M.confirmMaskBody)(maskedCount(draft))}
         keepLabel={M.confirmMaskKeep}
         confirmLabel={M.confirmMaskOk}
         onConfirm={doSave}
@@ -960,14 +967,16 @@ function Editor({
   );
 }
 
-function HandlingChoice({
+export function HandlingChoice({
   value,
   onChange,
   classification,
+  sorting,
 }: {
   value: Handling;
   onChange: (v: Handling) => void;
   classification: boolean;
+  sorting: boolean;
 }) {
   const description = (handling: Handling) =>
     classification && handling === 'review' ? M.classifyHelp : M.handlingHelp[handling];
@@ -992,6 +1001,11 @@ function HandlingChoice({
       <p id={help} className="small muted rg-choice-help">
         {description(value)}
       </p>
+      {value === 'mask' && !sorting && (
+        <p className="small" role="status">
+          <b className="warn-text">{M.hiddenNoPassTitle}</b> {M.hiddenNoPass}
+        </p>
+      )}
     </div>
   );
 }
@@ -1057,7 +1071,8 @@ function ModelStatus({
   const revision = state.region.revision;
   const reevaluate = useReevaluate(projectId, model?.modelId ?? null, revision);
   const toast = useToast();
-  if (!model)
+  const hidden = state.region.masked && !sorting;
+  if (!model && !hidden)
     return (
       <p className="small muted" role="status">
         {M.status.noModel}
@@ -1066,11 +1081,10 @@ function ModelStatus({
   if (editing) {
     return <WarningBox tone="info" title={M.status.editing} body={M.status.saveFirst} />;
   }
-  const name = model.modelDisplayName ?? formatShortId(model.modelId);
-  const measured = model.latestEvaluation;
-  const action = model.canReevaluate && state.canEdit && (
+  const measured = model?.latestEvaluation;
+  const action = model?.canReevaluate && state.canEdit && (
     <Button
-      variant={model.evaluated ? 'default' : 'primary'}
+      variant={model.evaluated || hidden ? 'default' : 'primary'}
       size="sm"
       disabled={reevaluate.isPending}
       onClick={() =>
@@ -1089,6 +1103,31 @@ function ModelStatus({
       {reevaluate.isPending ? M.status.reevaluating : M.status.reevaluate}
     </Button>
   );
+  if (hidden)
+    return (
+      <WarningBox
+        tone="warn"
+        title={M.status.hiddenTitle}
+        body={[
+          measured && `${M.status.evaluation(measured)}.`,
+          M.status.hold.inspection_region_hidden,
+        ]
+          .filter(Boolean)
+          .join(' ')}
+      >
+        {model && measured && (
+          <EvaluationMisses
+            projectId={projectId}
+            modelId={model.modelId}
+            evaluationId={measured.evaluationId}
+            total={measured.missed}
+          />
+        )}
+        {action}
+      </WarningBox>
+    );
+  if (!model) return null;
+  const name = model.modelDisplayName ?? formatShortId(model.modelId);
   if (!sorting && model.evaluated && !model.approvalBlockedBy)
     return (
       <WarningBox
@@ -1111,7 +1150,13 @@ function ModelStatus({
   const incomplete = model.approvalBlockedBy === 'inspection_region_incomplete';
   return (
     <WarningBox
-      tone={sorting && model.evaluated && !model.approvalBlockedBy ? 'info' : 'warn'}
+      tone={
+        sorting &&
+        model.evaluated &&
+        (!model.approvalBlockedBy || model.approvalBlockedBy === 'inspection_region_hidden')
+          ? 'info'
+          : 'warn'
+      }
       title={
         sorting
           ? M.status.sortingTitle
