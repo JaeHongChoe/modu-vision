@@ -18,6 +18,7 @@ from backend.tests.test_crosscheck_verdict import (
 )
 from backend.tests.test_pass_progress import MET, NOW, config, gate_of, record
 from backend.tests.test_team_server import login, team  # noqa: F401
+from backend.tests.test_verdict_settlement_2026_12_20 import settle
 
 
 class CountMismatch(AssertionError):
@@ -53,7 +54,6 @@ def one(server, monkeypatch):
     return app, api, project, base, run, summary
 
 
-@finding("C1 두 사람 확인 대기 중인 합격을 확정한 것으로 셉니다")
 @pytest.mark.parametrize("when", ["drawn", "raised"])
 @pytest.mark.parametrize("surface", ["run", "filter", "today", "trend", "csv", "report", "ledger"])
 def test_pending_pass(one, when, surface):
@@ -88,7 +88,6 @@ def test_pending_pass(one, when, surface):
         compare(ledger(api, base)[run_id(run) + "-1"]["verdict"], "재검")
 
 
-@finding("C2 같은 사진을 다시 검사하면 확인 대기 중인 앞사람의 판정을 장수로 알 수 있습니다")
 @pytest.mark.parametrize("first", ["OK", "NG"])
 def test_blind_repeat(team, monkeypatch, first):
     app, api = team
@@ -188,12 +187,15 @@ def test_disagreement_and_settlement(one, monkeypatch):
     with monkeypatch.context() as person:
         person.setattr(inspection, "actor", lambda request: "first")
         decide(api, run, summary, 1, "OK", row["decisionRevision"]).raise_for_status()
-    disagree(api, base, vote="OK")
-    assert trends(api, base)["passed"] == 1
-    assert api.get(run).json()["secondChecks"]["agreed"] == 1
+    # A pass over another person's standing reject is one more disagreement; a manager settles it.
+    row, = api.get(run + "/photos").json()["items"]
+    assert (trends(api, base)["passed"], trends(api, base)["pending"]) == (0, 1)
+    settle(api, run, summary, "OK", row["decisionRevision"]).raise_for_status()
+    counts = trends(api, base)
+    assert (counts["passed"], counts["pending"]) == (1, 0)
 
 
-@finding("C8 독립 확인자에게 현장 놓침 수로 첫 판정을 알립니다")
+@finding("Part B (C4): C8 독립 확인자에게 현장 놓침 수로 첫 판정을 알립니다")
 def test_blind_field_miss(team, monkeypatch):
     app, api = team
     api.headers.update(login(api, "admin"))
@@ -224,7 +226,7 @@ def test_blind_field_miss(team, monkeypatch):
         compare(progress.get("fieldMissed") in (None, 0), True)
 
 
-@finding("C10 삭제 기록에서 독립 확인자가 첫 판정을 읽습니다")
+@finding("Part B (C4): C10 삭제 기록에서 독립 확인자가 첫 판정을 읽습니다")
 def test_blind_archived_summary(team, monkeypatch):
     app, api = team
     api.headers.update(login(api, "admin"))
@@ -290,7 +292,6 @@ def test_reentry_misses_need_a_denominator(monkeypatch):
     compare((row.get("has"), row["state"]), (None, "unmeasured"))
 
 
-@finding("C1 도우미가 첫 합격과 두 사람 확인 완료를 구별하지 못합니다")
 def test_assistant_keeps_second_check_pending(one):
     from backend.assistant.runtime import Runtime
 

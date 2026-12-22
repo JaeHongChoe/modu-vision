@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import designation, drift_watch, field_reviews, inspection_region, store
+from . import designation, drift_watch, field_reviews, inspection_region, review_claims, store
 from .field_reviews import sync as sync_reviews
 from .sequential_gate import needed, upper95
 from .verdict import NO_VALID_CUTOFF
@@ -207,7 +207,7 @@ def current_controls(config, state, *, enforce_designation=False):
         pendingHours=state.get("fieldPendingHours", 24),
         target=store.miss_rate_target(state),
         mode=state.get("goodOnlyStartingMode", DEFAULT_GOOD_ONLY_MODE),
-        percent=max(state.get("fieldAuditPercent", DEFAULT_AUDIT_PERCENT), state.get("secondCheckPercent", 0)),
+        percent=max(state.get("fieldAuditPercent", DEFAULT_AUDIT_PERCENT), review_claims.percent(state)),
     )
 
 
@@ -299,7 +299,7 @@ def stop_notice(db, model, target, reason):
             history = item.get("overrideHistory") or []
             return dict(type="overdue_audit" if overdue else "field_pass_miss",
                         gate=dict(reviewAllNormal=True, reason=reason), modelId=model,
-                        time=history[-1]["at"] if history else item.get("time"),
+                        time=changed_at(history, item.get("time")),
                         decisionId=item["decisionId"], runId=item.get("runId"), rowId=item.get("rowId"),
                         lineDecisionId=item["decisionId"] if item.get("source") == "api" else None)
     return None
@@ -612,6 +612,12 @@ def unified_bundles(rows):
     return {unit:root(unit) for unit in parents}
 
 
+def changed_at(history, fallback=None):
+    """When the last readable history entry was made; an entry an earlier version left unreadable says nothing."""
+    times = [entry.get("at") for entry in history or () if isinstance(entry, dict) and entry.get("at")]
+    return times[-1] if times else fallback
+
+
 def _direct(row):
     return row.get("decisionSourceRun") is None and row.get("carriedDecision") is None
 
@@ -725,8 +731,9 @@ def summarize(rows, *, complete_good=False, counted=None):
         bundle["excluded"] |= a["excluded"]
         history = row.get("overrideHistory") or []
         if history:
-            at = row.get("secondCheckedAt") or history[-1]["at"]
-            totals["lastChange"] = max(totals["lastChange"] or at, at)
+            at = row.get("secondCheckedAt") or changed_at(history)
+            if at:
+                totals["lastChange"] = max(totals["lastChange"] or at, at)
         truth = row.get("humanVerdict") if history else None
         if a["config"].get("dense") and (a.get("photoScore") is None or type(a.get("wouldPass")) is not bool):
             bundle["excluded"] = True
@@ -962,7 +969,7 @@ def refresh(db, item, previous, *, reviewed_at=None):
                                 or a["config"].get("driftHeld") or item.get("driftReviewHeld"))):
         kinds.append("field_pass_miss" if new_miss else "field_gate_closed")
     if kinds:
-        at = reviewed_at or (item["overrideHistory"][-1]["at"] if item.get("overrideHistory") else item["time"])
+        at = reviewed_at or changed_at(item.get("overrideHistory"), item["time"])
         unverified = (config["goodOnly"] and config["mode"] == "pass_while_unverified"
                       and not prior["verified"] and not prior["reviewAllNormal"] and not prior["reason"])
         first_miss = ("field_pass_miss" in kinds and unverified and not before["observedPassMiss"]

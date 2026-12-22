@@ -6,7 +6,7 @@ import {
   type InspectionRow,
   type InspectionRun,
 } from '../../api';
-import { canOverride, isCarried, isPending } from '../../domain/inspection';
+import { canOverride, isCarried, isPending, rowVerdict } from '../../domain/inspection';
 import { inspection as M } from '../../messages';
 
 export interface LastDecision {
@@ -186,6 +186,9 @@ export function useDecisions(
         .then(
           (recorded) => {
             settle(row.id, wasPending && !isPending(recorded) ? -1 : 0);
+            if (recorded.needsReview && recorded.disputedOpinion === choice.decision)
+              // 다른 사람의 불합격이 남아 있어 합격은 확정이 아니라 다른 의견으로 기록되었다.
+              notify(M.decidedAsDisagreement);
             if (rowNotice.current?.id === row.id) {
               rowNotice.current.dismiss();
               rowNotice.current = null;
@@ -227,12 +230,17 @@ export function useDecisions(
             });
             setLast((l) => (l?.rowId === row.id ? null : l));
             // 되돌리면 바로 앞의 상태가 된다: 앞선 사람의 판정, 재검 대기, 또는 자동 판정
+            // 다른 사람의 확정에는 되돌리기가 아니라 다른 의견이 기록되었다 (서버가 같은 차수에서 알려 준 대로).
             const outcome =
-              restored.decision !== null && !restored.needsReview
-                ? M.undoRestored
-                : restored.verdict === 'REVIEW' || restored.needsReview
-                  ? M.undone
-                  : M.undoAutomatic;
+              row.undoRecords === 'disagreement'
+                ? M.undoDisagreed
+                : restored.decision !== null && !restored.needsReview
+                  ? rowVerdict(restored, run.mode === 'sorting').waiting
+                    ? M.undoRestoredWaiting
+                    : M.undoRestored
+                  : restored.verdict === 'REVIEW' || restored.needsReview
+                    ? M.undone
+                    : M.undoAutomatic;
             rowNotice.current = {
               id: row.id,
               dismiss: notify(`${M.rowNo(row.id)} · ${outcome}`),
@@ -246,7 +254,7 @@ export function useDecisions(
       );
       return true;
     },
-    [undoMutation, release, notify, settle],
+    [undoMutation, release, notify, settle, run.mode],
   );
 
   return {

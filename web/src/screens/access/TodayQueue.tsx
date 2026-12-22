@@ -2,7 +2,13 @@ import { usePersonName } from '../TeamSession';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { useApi, useCapabilities, type ProjectSummary, type ReviewEntry } from '../../api';
+import {
+  useApi,
+  useCapabilities,
+  type HomeState,
+  type ProjectSummary,
+  type ReviewEntry,
+} from '../../api';
 import type { Action } from '../../api/generated';
 import { expectedClaim, type QueueItem } from '../../api/projectAccess';
 import { Button, LinkButton } from '../../components/Button';
@@ -203,6 +209,7 @@ export function TodayQueue({
   queue,
   inspectionTotals,
   held,
+  uncounted,
   primary = true,
 }: {
   queue: QueueRows;
@@ -212,6 +219,8 @@ export function TodayQueue({
   primary?: boolean;
   /** 요약 조회가 실패한 경우(null)에는 마지막으로 본 프로젝트 상세를 현재 상태로 쓰지 않는다. */
   held?: ReadonlyMap<string, boolean> | null;
+  /** 이번 요약에서 세지 못한 프로젝트. 보류가 아니라고 읽지 않는다 */
+  uncounted?: HomeState['uncounted'];
 }) {
   const { rows, failed, pending } = queue;
   if (!rows.length) {
@@ -247,6 +256,7 @@ export function TodayQueue({
           primary={primary}
           inspection
           {...(held !== undefined ? { held } : {})}
+          {...(uncounted ? { uncounted } : {})}
         />
       )}
       {labels.length > 0 && (
@@ -306,6 +316,7 @@ function QueueBlock({
   primary,
   inspection,
   held,
+  uncounted,
 }: {
   queue: QueueRows;
   id: string;
@@ -315,6 +326,8 @@ function QueueBlock({
   primary: boolean;
   inspection: boolean;
   held?: ReadonlyMap<string, boolean> | null;
+  /** 이번 요약에서 세지 못한 프로젝트. 보류가 아니라고 읽지 않는다 */
+  uncounted?: HomeState['uncounted'];
 }) {
   const person = usePersonName();
   const api = useApi().projectAccess!;
@@ -429,7 +442,7 @@ function QueueBlock({
                     </span>
                     {g.kind === 'inspection' &&
                       !trial &&
-                      (held === null ? (
+                      (held === null || uncounted?.some((u) => u.projectId === g.project.id) ? (
                         <span className="queue-held pass-flag unknown">{H.passUnknown}</span>
                       ) : (
                         <ProjectHeldNote

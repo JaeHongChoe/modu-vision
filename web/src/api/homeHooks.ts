@@ -39,6 +39,8 @@ export interface HomeState {
   /** 프로젝트별 자동 합격 보류 여부 (요약의 automaticPassHeld). 근거가 없는 프로젝트·이전 서버는 없다 */
   held: Map<string, boolean>;
   rejectStops: Pick<HomeProject, 'projectId' | 'name'>[];
+  /** 서버가 이번에 세지 못한 프로젝트. 남은 일과 자동 합격 상태를 모른다 (없음이 아니다) */
+  uncounted: Pick<HomeProject, 'projectId' | 'name'>[];
   passAuthority: Map<string, NonNullable<HomeProject['passAuthority']>>;
   passReasons: Map<string, string>;
   /** 프로젝트별 마지막 현장 알림 (요약의 latestFieldNotice)과 그 프로젝트를 관리하는가 */
@@ -96,7 +98,7 @@ function useProjectChanges(current: HomeOverview | undefined, updatedAt: number)
     const byId = new Map(projects.map((p) => [p.id, p]));
     const earlier = new Map(previous?.items.map((p) => [p.projectId, p]));
     const changed =
-      current.items.length !== projects.length ||
+      current.items.length + (current.uncounted?.length ?? 0) !== projects.length ||
       current.items.some((item) => {
         const row = byId.get(item.projectId);
         if (!row || row.name !== item.name) return true;
@@ -221,6 +223,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       next,
       held,
       rejectStops,
+      uncounted: current?.uncounted ?? [],
       passAuthority,
       passReasons,
       notices,
@@ -254,6 +257,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
     next,
     held,
     rejectStops,
+    uncounted: [],
     passAuthority,
     passReasons,
     notices,

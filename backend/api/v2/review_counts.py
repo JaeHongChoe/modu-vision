@@ -37,21 +37,15 @@ def rates(total, passed, failed, pending, routed):
     return dict(yieldRate=passed / decided if decided else None, reviewRate=routed / total if total else None)
 
 
-def verdict_now(verdict, awaiting=False):
-    """The verdict a count takes. ``awaiting``: the first person's opinion still waits for its second person.
-
-    Such a pass is no pass yet, so it waits. A reject stands: it stops the part, and counting it as undecided would
-    make a miss harder to see. The rule is the one that decides what a record shows; the caller passes its answer."""
-    return "REVIEW" if awaiting and verdict in PASS else verdict
-
-
 def inspected(records):
-    """Counts of inspected photos: (verdict when inspected, verdict now, processed[, waits for a second person]).
+    """Counts of inspected photos: (verdict when inspected, verdict now, processed).
 
-    ``verdict when inspected`` is fixed at that moment; no later decision, undo or hold changes it. A photo without a
-    result is counted as unprocessed and nowhere else, whatever verdict an earlier inspection left on it."""
+    ``verdict now`` is the one every exit shows: a pass that may not leave (``pass_stops``: it waits for its second
+    person, for one) comes here as 재검, a reject stands at once. ``verdict when inspected`` is fixed at that moment;
+    no later decision, undo or hold changes it. A photo without a result is counted as unprocessed and nowhere else,
+    whatever verdict an earlier inspection left on it."""
     records = list(records)
-    done = [(first, verdict_now(now, *second)) for first, now, processed, *second in records if processed]
+    done = [(first, now) for first, now, processed in records if processed]
     judged, sent = len(done), sum(first in REVIEW for first, _ in done)
     waiting, passed, rejected = (sum(now in names for _, now in done) for names in (REVIEW, PASS, REJECT))
     return dict(photos=len(records), judged=judged, unprocessed=len(records) - judged, sent=sent, waiting=waiting,

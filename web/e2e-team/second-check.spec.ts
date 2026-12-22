@@ -1060,48 +1060,55 @@ async function samplingSettings(page: Page) {
   const claims = page
     .locator('details.adv')
     .filter({ has: page.locator('summary').filter({ hasText: '맡은 확인' }) });
-  const field = card.getByLabel('다시 확인할 비율');
-  const apply = card.getByRole('button', { name: '비율 적용' });
+  // 이 판의 두 사람 확인은 꺼짐(0) 또는 모든 합격(100)이다 (round 6 C3)
+  const off = card.getByRole('radio', { name: '사용 안 함' });
+  const on = card.getByRole('radio', { name: '모든 합격을 두 사람이 확인' });
+  const apply = card.getByRole('button', { name: '설정 적용' });
   const open = async () => {
     await page.goto('/p/' + id + '/settings');
     await card.locator('summary').click();
   };
-  return { open, set, get, base, card, claims, field, apply };
+  return { open, set, get, base, card, claims, off, on, apply };
 }
 
-test('두 사람 확인 비율을 덮기 전에 현재 값을 대조하고 변경된 비율을 다시 불러온다', async ({
+test('두 사람 확인 설정을 덮기 전에 현재 값을 대조하고 변경된 설정을 다시 불러온다', async ({
   page,
 }) => {
-  const { open, set, get, card, field, apply } = await samplingSettings(page);
-  await set(20);
+  const { open, set, get, base, card, off, on, apply } = await samplingSettings(page);
+  await set(0);
   await open();
-  await expect(field).toHaveValue('20');
-  await field.fill('5');
-  await set(80);
+  await expect(off).toBeChecked();
+  await on.check();
+  await set(100);
   await apply.click();
-  await expect(card).toContainText('비율이 바뀌었습니다');
+  await expect(card).toContainText('설정이 다른 곳에서 바뀌었습니다');
   await expect(apply).toBeDisabled();
-  expect(await get()).toBe(80);
-  await card.getByRole('button', { name: '현재 비율 불러오기' }).click();
-  await expect(field).toHaveValue('80');
+  expect(await get()).toBe(100);
+  await card.getByRole('button', { name: '현재 설정 불러오기' }).click();
+  await expect(on).toBeChecked();
   await expect(apply).toBeDisabled();
-  await field.fill('35');
+  await off.check();
+  await expect(card).toContainText('두 사람 확인을 끕니다');
   await apply.click();
-  await expect(card).toContainText('35%로 적용했습니다');
-  expect(await get()).toBe(35);
-  await field.fill('0');
-  await expect(card).not.toContainText('35%로 적용했습니다');
-  await expect(card).toContainText('35% → 0%');
-  await apply.click();
-  await expect(card).toContainText('0%로 적용했습니다');
+  await expect(card).toContainText('두 사람 확인을 껐습니다');
   expect(await get()).toBe(0);
+  await on.check();
+  await expect(card).not.toContainText('두 사람 확인을 껐습니다');
+  await apply.click();
+  await expect(card).toContainText('두 사람 확인을 켰습니다');
+  expect(await get()).toBe(100);
+  // 그 사이 값은 서버가 받지 않는다
+  expect((await send(page, base + '/settings', 'PUT', { secondCheckPercent: 35 })).status).toBe(
+    422,
+  );
+  expect(await get()).toBe(100);
 });
 
-test('두 사람 확인과 맡은 확인을 읽지 못하면 저장 공간을 안내하고 잘못된 비율 적용을 막는다', async ({
+test('두 사람 확인과 맡은 확인을 읽지 못하면 저장 공간을 안내하고 잘못된 설정 적용을 막는다', async ({
   page,
 }) => {
-  const { open, set, get, base, card, claims, field, apply } = await samplingSettings(page);
-  await set(30);
+  const { open, set, get, base, card, claims, off, on, apply } = await samplingSettings(page);
+  await set(100);
   let fail = true;
   let saves = 0;
   await page.route('**' + base + '**', async (route) => {
@@ -1122,7 +1129,8 @@ test('두 사람 확인과 맡은 확인을 읽지 못하면 저장 공간을 �
   await expect(alerts).toHaveCount(3);
   await expect(pace.getByRole('alert')).toContainText('검토 속도 기록을 읽지 못했습니다.');
   for (const alert of await alerts.all()) await expect(alert).toContainText('저장 공간');
-  await expect(field).toBeDisabled();
+  await expect(on).toBeDisabled();
+  await expect(off).toBeDisabled();
   await expect(apply).toBeDisabled();
   expect(saves).toBe(0);
   fail = false;
@@ -1131,12 +1139,12 @@ test('두 사람 확인과 맡은 확인을 읽지 못하면 저장 공간을 �
   await expect(alerts).toHaveCount(2);
   const retry = card.getByRole('button', { name: '다시 시도' }).first();
   await retry.click();
-  await expect(field).toHaveValue('30');
+  await expect(on).toBeChecked();
   await retry.click();
   await expect(card).toContainText('판정이 갈린 사진이 없습니다');
   await claims.getByRole('button', { name: '다시 시도' }).click();
   await expect(claims.locator('summary')).toContainText('0건 맡음');
-  await field.fill('0');
+  await off.check();
   fail = true;
   await apply.click();
   await expect(card.getByRole('alert')).toContainText('저장 공간');
@@ -1144,9 +1152,9 @@ test('두 사람 확인과 맡은 확인을 읽지 못하면 저장 공간을 �
   expect(saves).toBe(0);
   fail = false;
   await retry.click();
-  await expect(field).toHaveValue('0');
+  await expect(off).toBeChecked();
   await apply.click();
-  await expect(card).toContainText('0%로 적용했습니다');
+  await expect(card).toContainText('두 사람 확인을 껐습니다');
   expect(saves).toBe(1);
   expect(await get()).toBe(0);
 });

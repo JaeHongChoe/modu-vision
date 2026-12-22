@@ -454,7 +454,7 @@ export const evidence = {
     passesBeforeTightening: (n: number) =>
       `목표를 강화하기 전에 자동 합격으로 기록된 판정이 ${ko(n)}건 있습니다. 이미 내린 판정은 유지됩니다.`,
     passesBeforeTighteningList: '판정 번호 보기',
-    auditSecond: (n: number) => `두 사람 확인 비율(${n}%)이 더 크면 그 비율로 뽑습니다.`,
+    auditSecond: (n: number) => `두 사람 확인이 켜져 있어 지금은 이 비율 대신 ${n}%를 뽑습니다.`,
     modeLabel: '양품만으로 학습한 모델의 시작',
     /** 성공 문장에 넣는 항목 이름 */
     fieldName: {

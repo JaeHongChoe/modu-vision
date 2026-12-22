@@ -1,7 +1,7 @@
 """One definition per re-check number: the same photos give the same counts wherever they are shown."""
 import pytest
 
-from backend.api.v2 import home_summary, operation_trends, pass_progress, review_counts, routing_forecast
+from backend.api.v2 import home_summary, operation_trends, pass_progress, pass_stops, review_claims, review_counts, routing_forecast
 from backend.api.v2.errors import ApiV2Error
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_carried_decisions import trends
@@ -76,8 +76,9 @@ def test_the_outlook_joins_the_forecast_with_progress_from_the_same_reading(monk
 
 
 def test_a_first_pass_waits_for_its_second_person_and_a_first_reject_stands():
-    rows = [("REVIEW", "OK", True, True), ("REVIEW", "NG", True, True), ("OK", "NG", True, True),
-            ("REVIEW", "OK", True, False)]
+    # The one reading of the exits says what the verdict is now; the counts take it as it is.
+    now = {word: pass_stops.current(word, True) for word in ("OK", "NG")}
+    rows = [("REVIEW", now["OK"], True), ("REVIEW", now["NG"], True), ("OK", now["NG"], True), ("REVIEW", "OK", True)]
     out = review_counts.inspected(rows)
     assert (out["waiting"], out["passed"], out["rejected"], out["sent"]) == (1, 1, 2, 3)
     only = review_counts.inspected(rows[:1])
@@ -118,7 +119,7 @@ def test_a_photo_held_at_its_inspection_was_sent_to_a_person_whatever_happens_la
     run = upload(api, base, ["a.png"])
     summary = terminal(api, run)
     row = api.get(run + "/photos").json()["items"][0]
-    assert row["needsReview"] and row["verdict"] == "OK"
+    assert row["needsReview"] and (row["verdict"], row["recordedVerdict"]) == ("REVIEW", "OK")
 
     def sent():
         return trends(api, base)["routed"], dict(report(app, project, run)[0].rows)["처음 재검"]
@@ -148,3 +149,24 @@ def test_the_home_counts_start_again_when_the_two_person_share_changes(server, m
     api.get("/api/v2/home").raise_for_status()
     # The home answer also counts the projects of the tests before this one, once each and in any order.
     assert runs.count(pid) == 2 and all(runs.count(other) == 1 for other in set(runs) - {pid})
+
+
+def test_a_project_that_keeps_changing_is_named_and_the_others_are_still_counted(server, monkeypatch):  # noqa: F811
+    app, api = server
+    busy, _, _ = goodbad(app, api, "설정이 바뀌는 프로젝트")
+    quiet, _, _ = goodbad(app, api, "그대로인 프로젝트")
+    original, moments = review_claims.check_settings, iter(range(99))
+    changing = {"id": None}
+
+    def metadata(project):
+        changing["id"] = project["id"]
+        return read(project)
+
+    read = home_summary.store.metadata
+    monkeypatch.setattr(home_summary.store, "metadata", metadata)
+    monkeypatch.setattr(review_claims, "check_settings", lambda state, run_id=None: (
+        next(moments) if changing["id"] == busy and run_id is None else original(state, run_id)))
+    answer = api.get("/api/v2/home").raise_for_status().json()
+    assert answer["uncounted"] == [dict(projectId=busy, name="설정이 바뀌는 프로젝트")]
+    counted = [item["projectId"] for item in answer["items"]]
+    assert quiet in counted and busy not in counted

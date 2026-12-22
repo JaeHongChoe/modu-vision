@@ -270,15 +270,18 @@ export function createHttpSite(
     async getHome(signal) {
       // 라인 결정의 알림은 저장된 라인 사진을 연다 (GET /projects/{id}/line-decisions/{lineDecisionId}/photo).
       const projects: HomeSummary['items'] = [];
+      const uncounted: NonNullable<HomeSummary['uncounted']> = [];
       let storageWarning: HomeSummary['storageWarning'] = null;
       let trainingDevice: HomeSummary['trainingDevice'] = null;
       for await (const page of http.pages<HomeSummary>(
         '/home',
-        (p) => p.items.length,
+        // 세지 못한 프로젝트도 이 쪽의 자리를 차지한다. 빼고 세면 다음 쪽을 읽지 않는다.
+        (p) => p.items.length + (p.uncounted?.length ?? 0),
         500,
         signal,
       )) {
         projects.push(...page.items);
+        uncounted.push(...(page.uncounted ?? []));
         storageWarning ??= page.storageWarning;
         trainingDevice ??= page.trainingDevice;
       }
@@ -300,6 +303,7 @@ export function createHttpSite(
         items,
         trainingDevice: trainingDevice ?? null,
         storageWarning: storageWarning ?? null,
+        ...(uncounted.length > 0 ? { uncounted } : {}),
       };
     },
   };

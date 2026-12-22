@@ -175,4 +175,18 @@ describe('관리 · 서버 폴더와 첫 화면 요약', () => {
     expect(await site.getHome?.()).toEqual({ items: [item], trainingDevice: null, storageWarning });
     expect(calls[0]?.url).toBe('/home');
   });
+
+  it('세지 못한 프로젝트를 이름과 함께 주고, 그 자리까지 세어 다음 쪽을 읽는다', async () => {
+    const row = (n: number) => ({ projectId: String(n), name: String(n) });
+    const busy = row(499);
+    const { site, calls } = setup((key) =>
+      key.includes('offset=500')
+        ? { items: [row(500)], uncounted: [] }
+        : { items: Array.from({ length: 499 }, (_, n) => row(n)), uncounted: [busy] },
+    );
+    const home = await site.getHome?.();
+    expect(home?.items).toHaveLength(500);
+    expect(home?.uncounted).toEqual([busy]);
+    expect(calls).toHaveLength(2);
+  });
 });

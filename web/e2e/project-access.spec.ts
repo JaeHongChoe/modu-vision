@@ -56,13 +56,15 @@ test('설정의 입력과 단추는 페이지 폭으로 늘어나지 않고, 저
     expect(box.width).toBeLessThan(main!.width * 0.5);
   }
   await page.locator('summary', { hasText: '두 사람 확인' }).click();
-  await page.getByLabel('다시 확인할 비율').fill('30');
-  await page.getByRole('button', { name: '비율 적용' }).click();
-  await expect(page.getByRole('status').filter({ hasText: '30%로 적용했습니다' })).toBeVisible();
+  await page.getByRole('radio', { name: '모든 합격을 두 사람이 확인' }).check();
+  await page.getByRole('button', { name: '설정 적용' }).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: '두 사람 확인을 켰습니다' }),
+  ).toBeVisible();
   await expect(page.getByText('저장했습니다.')).toHaveCount(0);
 });
 
-test('두 사람 확인: 앞선 판정 가림은 비율 옆에서 켜고 끄며, 담당자는 사람별 검토 속도를 본다', async ({
+test('두 사람 확인: 앞선 판정 가림은 확인 설정 옆에서 켜고 끄며, 담당자는 사람별 검토 속도를 본다', async ({
   page,
 }) => {
   await page.goto(settings('manager'));
@@ -72,10 +74,12 @@ test('두 사람 확인: 앞선 판정 가림은 비율 옆에서 켜고 끄며,
   await expect(blind).toBeChecked();
   await blind.uncheck();
   await expect(page.getByRole('status').filter({ hasText: '보이도록 바꿨습니다' })).toBeVisible();
-  // 비율을 바꿔도 가림 설정은 그대로다
-  await page.getByLabel('다시 확인할 비율').fill('20');
-  await page.getByRole('button', { name: '비율 적용' }).click();
-  await expect(page.getByRole('status').filter({ hasText: '20%로 적용했습니다' })).toBeVisible();
+  // 두 사람 확인을 켜도 가림 설정은 그대로다
+  await page.getByRole('radio', { name: '모든 합격을 두 사람이 확인' }).check();
+  await page.getByRole('button', { name: '설정 적용' }).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: '두 사람 확인을 켰습니다' }),
+  ).toBeVisible();
   await expect(blind).not.toBeChecked();
   await blind.check();
   await expect(page.getByRole('status').filter({ hasText: '가리도록 바꿨습니다' })).toBeVisible();

@@ -77,8 +77,15 @@ class StorageWarning(BaseModel):
     minimumFreeBytes: int
 
 
+class UncountedProject(BaseModel):
+    projectId: str
+    name: str
+
+
 class HomeSummary(BaseModel):
     items: list[HomeProject]
+    # Projects whose settings kept changing while they were counted. They are in no other list and in no count.
+    uncounted: list[UncountedProject] = []
     trainingDevice: TrainingDeviceState | None = None
     storageWarning: StorageWarning | None = None
 
@@ -177,6 +184,9 @@ def summarize(project, actor=None):
             run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names,
                                     check_state=state, reader=(actor["username"] if actor and
                                     access.role(state, actor) not in ("admin", "manager") else None))
+            # This is the work of the first decision. A pass that waits for its second person is offered as a
+            # second check (review_queue.py) and is not counted here once more.
+            run["reviewCount"] -= run.pop("unconfirmedPassCount", 0)
             if root.name not in archives or run["reviewCount"]:
                 runs.append(run)
         except inspection.UnlinkedInspection:
@@ -257,17 +267,25 @@ def summarize(project, actor=None):
 @router.get("/home", openapi_extra=policy("read"))
 def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> HomeSummary:
     actor = getattr(request.state, "team_actor", None)
-    items = []
+    items, uncounted = [], []
     from . import carried
     for project in project_page(request, offset, limit):
         # Counts, passes and the next review are not answered from a project whose inspections are still
         # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.
-        if carried.checking(project) and access.role(store.metadata(project)[0], actor):
+        if not carried.ready(project) and access.role(store.metadata(project)[0], actor):
             carried.require_ready(project, named=True)
         # The counts of its inspections are read one after the other; all of them under the same two-person settings.
-        item = review_counts.at_one_moment(
-            lambda project=project: summarize(project, actor),
-            lambda project=project: review_claims.check_settings(store.metadata(project)[0]))
+        try:
+            item = review_counts.at_one_moment(
+                lambda project=project: summarize(project, actor),
+                lambda project=project: review_claims.check_settings(store.metadata(project)[0]))
+        except ApiV2Error as error:
+            if error.code != "settings_changing":
+                raise
+            # One busy project does not take the work of the others off the screen. It is named, never left out.
+            if access.role(store.metadata(project)[0], actor):
+                uncounted.append(dict(projectId=project["id"], name=project["name"]))
+            continue
         if item is not None:
             items.append(item)
     from . import training_device
@@ -280,4 +298,4 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
     )):
         warning = dict(message=DISK_MESSAGE, freeBytes=free, minimumFreeBytes=minimum)
     # The device is shown on the home screen only when training cannot start because of it.
-    return {"items": items, "trainingDevice": training_device.problem(request), "storageWarning": warning}
+    return {"items": items, "uncounted": uncounted, "trainingDevice": training_device.problem(request), "storageWarning": warning}

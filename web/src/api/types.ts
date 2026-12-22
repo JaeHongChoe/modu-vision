@@ -1152,6 +1152,18 @@ export interface Api {
     decision: Exclude<InspectionVerdict, 'REVIEW'> | string,
     guard: DecisionGuard,
   ): Promise<InspectionRow>;
+  /**
+   * 담당자의 이견 정리: 이견이 있는 사진에 남길 판정과 그 사유를 기록한다. 판정과 사유는 판정 이력에 남는다.
+   * 정리할 이견이 없으면 ApiError('nothing_to_settle').
+   */
+  settleInspection(
+    projectId: string,
+    runId: string,
+    rowId: number,
+    decision: string,
+    reason: string,
+    guard: DecisionGuard,
+  ): Promise<InspectionRow>;
   /** 기록한 확정을 되돌린다 (기계 판정은 재검으로 돌아간다). 되돌리기도 감사 기록이다. */
   undoInspection(
     projectId: string,

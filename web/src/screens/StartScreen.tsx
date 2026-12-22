@@ -177,6 +177,13 @@ export function StartScreen() {
         ) : null,
       )}
       <FieldNoticeLine notices={queue.notices} projects={projects.data ?? []} />
+      {queue.uncounted.map(({ projectId, name }) => (
+        <p className="held-note" key={projectId} role="status">
+          <Pill tone="warn">{H.passUnknown}</Pill>
+          <strong className="note-line">{name}</strong>
+          {H.uncounted}
+        </p>
+      ))}
       {queue.rejectStops.map(({ projectId, name }) => (
         <p className="held-note" key={projectId} role="status">
           <Pill tone="warn">{calibration.noticeTitle}</Pill>
@@ -214,7 +221,7 @@ export function StartScreen() {
           queue={reviewQueue}
           inspectionTotals={queue.summarized && !teamSettings ? queue.entries : []}
           {...(queue.summarized
-            ? { held: queue.held }
+            ? { held: queue.held, uncounted: queue.uncounted }
             : hasSummary && queue.failed
               ? { held: null }
               : {})}
@@ -239,6 +246,7 @@ export function StartScreen() {
           projects={projects.data ?? []}
           pending={pending}
           summaryFailed={hasSummary && queue.failed}
+          uncounted={queue.uncounted}
           next={queue.next}
           held={queue.held}
           passAuthority={queue.passAuthority}
@@ -597,6 +605,7 @@ function ResumeBlock({
   projects: everything,
   pending,
   summaryFailed,
+  uncounted,
   next,
   held,
   passAuthority,
@@ -607,6 +616,8 @@ function ResumeBlock({
   projects: ProjectSummary[];
   pending: boolean;
   summaryFailed: boolean;
+  /** 요약은 왔지만 이번에 세지 못한 프로젝트 */
+  uncounted: HomeState['uncounted'];
   next: Next;
   /** 프로젝트 요약의 자동 합격 보류 여부 (근거가 있는 프로젝트만) */
   held: ReadonlyMap<string, boolean>;
@@ -653,13 +664,15 @@ function ResumeBlock({
       </section>
     );
   const searching = query.trim() !== '';
+  const unread = (p: ProjectSummary) =>
+    summaryFailed || uncounted.some((u) => u.projectId === p.id);
   const unconfirmed = (p: ProjectSummary) =>
-    summaryFailed &&
+    unread(p) &&
     (p.activeModelId || p.resumeAt === 'result') &&
     p.task !== 'reading' &&
     p.task !== 'enhancement';
   const action = (p: ProjectSummary) =>
-    summaryFailed ? H.resume.openProject : nextStep(p, next).text;
+    unread(p) ? H.resume.openProject : nextStep(p, next).text;
   const shown = searching
     ? matchingProjects(everything, query)
     : resumeRows(everything, listed, all, RECENT_SHOWN);

@@ -65,12 +65,18 @@ export function inspectionSnapshot(r: Result) {
       : null;
   // 첫 사람의 확정은 두 번째 사람이 동의하기 전까지 확정한 판정이 아니다. 대조할 수 없는 확인도 끝난 것으로 보지 않는다.
   const checks = r.secondChecks as Result | null | undefined;
-  const second =
+  const allChecks =
     checks == null
       ? 0
       : count(checks.pending) && (checks.unmatched === undefined || count(checks.unmatched))
         ? checks.pending + (checks.unmatched ?? 0)
         : null;
+  // 두 번째 사람을 기다리는 합격은 확인 대기(reviewCount)에 이미 들어 있다. 여기서는 그 밖의 확인만 센다.
+  const passes = r.unconfirmedPassCount ?? 0;
+  const second =
+    allChecks === null || !count(passes) || passes > (pending ?? 0)
+      ? null
+      : Math.max(0, allChecks - passes);
   const rows = progress && pending !== null ? buckets(r, progress.processed, pending) : null;
   // 진행 중에는 아직 처리하지 않은 사진에도 이전 검사에서 이어받은 판정이 있을 수 있다.
   const inconsistent =

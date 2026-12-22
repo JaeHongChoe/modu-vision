@@ -148,6 +148,7 @@ function ReportJob({
   };
 
   const requestedAt = formatDateTime(job?.createdAt);
+  const issuedAt = !model && !sorting ? formatDateTime(job?.issuedAt) : null;
   const controls = job?.state === 'completed' && (
     <>
       <p className="small">{sorting ? (model ? P.sortingModel : P.sortingRun) : P.cover}</p>
@@ -215,6 +216,7 @@ function ReportJob({
                 .join(' · ')}
             </p>
           )}
+          {issuedAt && <p className="small muted">{M.issuedAt(issuedAt)}</p>}
           {changed ? (
             <>
               <p className="small warn">{model ? M.changedModel : M.changedRun}</p>
