@@ -311,9 +311,9 @@ journalctl --user -u modu-team -n 100 --no-pager
 | 확인한 시스템 | 쓰기 제한 |
 | --- | --- |
 | Ubuntu 22.04, systemd 249 (지원 시스템) | 적용됨 |
-| Ubuntu 24.04, systemd 255 (시험 장비에서만 확인) | 적용됨 |
+| Ubuntu 24.04, systemd 255, `kernel.apparmor_restrict_unprivileged_userns=0` | 적용됨 |
 
-다른 시스템에서는 확인하지 않았습니다. `deploy/install-service`가 등록할 때마다 같은 설정의 시험 서비스를 잠시 시작해 데이터 폴더 밖에 실제로 써 보고 결과를 알립니다.
+다른 시스템에서는 확인하지 않았습니다. Ubuntu 24.04의 기본값은 `kernel.apparmor_restrict_unprivileged_userns=1`이며 이 상태에서는 확인하지 않았습니다. `deploy/install-service`가 등록할 때마다 같은 설정의 시험 서비스를 잠시 시작해 데이터 폴더 밖에 실제로 써 보고 결과를 알립니다.
 
 - `쓰기 제한 확인`: 제한이 적용됩니다.
 - `systemd가 쓰기 제한을 적용하지 않습니다`: 서비스는 동작하지만 데이터 폴더 밖에도 쓸 수 있습니다. 표에 있는 시스템을 사용하십시오.

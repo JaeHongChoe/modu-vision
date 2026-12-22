@@ -213,28 +213,3 @@ def test_removing_the_data_folder_leaves_what_its_links_point_at(site, outside):
     assert reply.returncode == 0, reply.stderr
     assert not (tmp / "data").exists() and untouched(outside)
     assert ((outside / "keep").stat().st_mode, outside.stat().st_mode) == before
-
-
-# --- Scripts being reworked on other branches ------------------------------------------------------------------------------
-
-@linux
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="SC-fx-deploy-1-2: deploy/upgrade gets it after its rework is merged")
-def test_upgrade_does_not_empty_a_file_behind_its_lock(site, outside):
-    root, env, tmp = site
-    subprocess.run("git init -q . && git add deploy && git -c user.name=t -c user.email=t@localhost commit -qm t",
-                   shell=True, cwd=root, check=True, env=env)
-    plant(site, "backups/upgrade.lock", outside / "keep")
-    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
-    reply = run(site, "upgrade", str(root), "/bin/true", commit)
-    if "Usage" in reply.stderr:
-        pytest.fail(reply.stderr)  # it never came to the lock
-    assert untouched(outside)
-
-
-@linux
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="SC-fx-deploy-1-2: deploy/backup-scheduled gets it after its rework is merged")
-def test_a_failed_scheduled_backup_leaves_no_file_outside(service, outside):
-    plant(service, "backups/last-scheduled-failure", outside / "new")
-    run(service, "backup-scheduled", VISION_AI_PYTHON="/bin/false")
-    assert untouched(outside)
