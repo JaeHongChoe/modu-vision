@@ -11,6 +11,13 @@ until somebody has looked it up.
 What this cannot see: a defect in ONNX Runtime, a driver or a GPU kernel that leaves something behind between two runs;
 GPU arithmetic that rounds differently from run to run, with or without a kept session; and state in the product's own
 code around the graph, which is covered by naming the engine classes that were read for it (``ENGINES``).
+
+It is a check of operator names, not of the validity of the model. It sets no upper limit for the operator set and does
+not look at types, value ranges, duplicate indices of ScatterND or casts whose result the standard leaves open; such a
+model may answer wrongly or differently on another machine, with a kept session and with a fresh one alike. And nothing
+here guarantees that the code before and after the graph is still the one that was read: a person raises ``RULE`` when
+the product's code or a library changes in a way that matters, and the environment of a proof (``session_reuse``) names
+the versions of the runtime and the device, not of every library.
 """
 RULE = 1  # raise it with every change of the rule: a proof made under another one does not count
 OLDEST = 11  # older operator sets describe Dropout and BatchNormalization in other ways

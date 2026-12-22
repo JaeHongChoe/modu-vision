@@ -764,6 +764,28 @@ def test_the_package_uses_an_accelerated_runtime_only_after_its_own_check_passes
     assert module.predict(photo, runtime="openvino")["runtimeFallback"] == "check_outdated"
 
 
+def test_an_accelerated_verdict_of_a_package_is_marked_whatever_the_model(package):
+    """Review of 2026-12-23: the package of the operating model gave accelerated verdicts without the mark."""
+    from backend.api.v2.display_names import TRIAL_NOTICE
+    module, folder, photos = package
+    path = folder / "metadata.json"
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    del meta["trial"], meta["trialNotice"]  # as the package of the operating model
+    meta["policy"]["suspendOK"] = False
+    path.write_text(json.dumps(meta), encoding="utf-8")
+    photo = next(photos.iterdir())
+    reference = module.predict(photo)
+    fallback = module.predict(photo, runtime="openvino")
+    assert "trial" not in reference and fallback == dict(reference, runtime="cpu", runtimeFallback="not_checked")
+    report = module.check("openvino", photos)
+    assert report["state"] == "passed" and report["notice"] == "비교 측정 기록 · 현장 판정 아님"
+    assert json.loads((folder / module.CHECK).read_text(encoding="utf-8"))["notice"] == report["notice"]
+    for photo in photos.iterdir():
+        accelerated = module.predict(photo, runtime="openvino")
+        assert accelerated["runtime"] == "openvino" and accelerated["verdict"] != "OK"
+        assert accelerated["trial"] is True and accelerated["trialNotice"] == TRIAL_NOTICE
+
+
 def test_exported_classifier_replays_reject_stop(server, model, package, monkeypatch):
     import io
     import zipfile

@@ -268,3 +268,33 @@ def test_a_proven_model_keeps_its_session_and_a_changed_one_loses_the_proof(serv
     assert card["state"] == "reused" and card["photos"] == 4 and card["differing"] == 0 and card["checkedAt"]
     assert session_reuse.proven(project, model_id, files.digest)
     assert not session_reuse.proven(project, model_id, "other")
+
+
+def test_an_open_inspection_stops_keeping_its_session_when_the_proof_is_withdrawn(server, operating, monkeypatch):
+    from backend.api.v2 import routes
+
+    _, api = server
+    project, model_id, root = operating
+    digest = model_binding.load(project, model_id).digest
+    assert session_reuse.check(project, model_id) is True and not session_reuse.withdrawn(project, model_id, digest)
+    opened, before = [], []
+    bind, predict = model_files.bind, routes._predict
+    monkeypatch.setattr(model_files, "bind", lambda *args: opened.append(1) or bind(*args))
+
+    def then_another_check_finds_a_difference(*args, **kwargs):
+        before.append(len(opened))
+        if len(before) == 2:
+            with session_reuse._db(project) as db:
+                db.execute("update session_reuse set differing=1")
+                db.commit()
+        return predict(*args, **kwargs)
+
+    monkeypatch.setattr(routes, "_predict", then_another_check_finds_a_difference)
+    base = f"/api/v2/projects/{project['id']}"
+    started = api.post(f"{base}/models/{model_id}/inspections/upload",
+                       files=[("files", (f"{i}.png", png(dot=7000 + i), "image/png")) for i in range(4)])
+    assert started.status_code == 202, started.text
+    assert terminal(api, f"{base}/inspections/{started.json()['id']}")["processed"] == 4
+    assert session_reuse.withdrawn(project, model_id, digest)
+    # One session served the first two photos, each later photo got its own.
+    assert [count - before[0] for count in before] == [0, 0, 1, 2]

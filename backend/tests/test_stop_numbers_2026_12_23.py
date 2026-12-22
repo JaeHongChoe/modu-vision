@@ -67,3 +67,73 @@ def test_a_service_that_ends_first_leaves_the_stop_open(monkeypatch):
     ending.set()
     app = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(inspection_shutdown=ending)))
     assert inspection.finish_stop(app, {}, Path("run"), {}) is False
+
+
+def unwritable_lock(monkeypatch, root, blocked):
+    opened = Path.open
+
+    def read_only(path, *args, **kwargs):
+        if path == root / ".worker.lock" and blocked:
+            raise OSError(errno.EROFS, "read only")
+        return opened(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", read_only)
+
+
+def until(condition):
+    deadline = time.monotonic() + 20
+    while not condition():
+        assert time.monotonic() < deadline
+        time.sleep(.02)
+
+
+def end_worker(api, root):
+    """As when the service ends: the worker leaves everything as it is."""
+    api.app.state.inspection_shutdown.set()
+    until(lambda: root not in inspection._workers)
+    api.app.state.inspection_shutdown.clear()
+
+
+def test_a_live_inspection_that_cannot_be_owned_at_a_start_goes_on_once_it_can(quiet_watch, tmp_path, monkeypatch):
+    """Found by the generated sequences: it ended as failed for good, with a photo waiting in it."""
+    api, folder, base, run = quiet_watch
+    monkeypatch.setattr(inspection, "STOP_RETRY_SECONDS", .05)
+    root, blocked = folder_of(tmp_path, run), [1]
+    unwritable_lock(monkeypatch, root, blocked)
+    end_worker(api, root)
+    until(lambda: api.get(run).json()["state"] == "failed")
+    shown = api.get(run).json()
+    assert shown["stopReason"] == inspection.UNREAD_MESSAGE and shown["queueLength"] == 1
+    assert inspection.ledger().get(root.name).state == "running"
+    blocked.clear()
+    until(lambda: api.get(run).json()["state"] == "running")
+    api.post(run + "/cancel").raise_for_status()
+    ended = terminal(api, run)
+    assert (ended["state"], ended["total"], ended["processed"], ended["queueLength"]) == ("aborted", 1, 1, 0)
+
+
+def test_a_stop_whose_inspection_cannot_be_owned_ends_by_itself_once_it_can(quiet_watch, tmp_path, monkeypatch):
+    api, folder, base, run = quiet_watch
+    monkeypatch.setattr(inspection, "STOP_RETRY_SECONDS", .05)
+    root, blocked = folder_of(tmp_path, run), [1]
+    unwritable_lock(monkeypatch, root, blocked)
+    end_worker(api, root)
+    api.post(run + "/cancel").raise_for_status()
+    time.sleep(.5)
+    assert inspection.ledger().get(root.name).state == "stopping"
+    blocked.clear()
+    # Nobody asks for it meanwhile: the retry alone finishes it.
+    until(lambda: inspection.ledger().get(root.name).state == "aborted")
+    ended = api.get(run).json()
+    assert (ended["total"], ended["processed"], ended["queueLength"]) == (1, 1, 0)
+
+
+def test_a_stop_is_not_confirmed_while_a_count_disagrees(quiet_watch, monkeypatch):
+    api, folder, base, run = quiet_watch
+    monkeypatch.setattr(inspection, "STOP_RETRY_SECONDS", .05)
+    asked, unrecorded = [], watch.unrecorded
+    monkeypatch.setattr(watch, "unrecorded",
+                        lambda *args: asked.append(1) or (1 if len(asked) < 4 else unrecorded(*args)))
+    api.post(run + "/cancel").raise_for_status()
+    ended = terminal(api, run)
+    assert len(asked) == 4 and (ended["state"], ended["total"], ended["queueLength"]) == ("aborted", 1, 0)

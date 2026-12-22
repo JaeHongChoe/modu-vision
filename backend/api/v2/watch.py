@@ -98,7 +98,8 @@ PUBLICATION_TABLES = {
                            seen real, spool text, digest text, linked integer, cause text, reason text not null,
                            at real not null)""",
 }
-PUBLICATION_COLUMNS = {"arrivals": {**_COPY, "mark": "text", "returned": "integer"},
+PUBLICATION_COLUMNS = {"arrivals": {**_COPY, "mark": "text", "returned": "integer", "absent": "integer",
+                                    "access": "text"},
                        "watch_superseded": _COPY, "watch_replaced": {"cause": "text"}, "watch_skips": {"seen": "real"}}
 
 
@@ -107,7 +108,9 @@ def _ensure_publications(db):
     publication was first noted. ``spool``, ``digest``, ``linked``, ``cause``: its secured
     copy, or why there is none. ``mark``: the completion mark under which the bytes were last compared (``marked``),
     null while there is none. ``returned``: the photo was admitted before, its mark came back and its bytes could not be
-    read then. ``watch_superseded``: publications another one replaced, until they are recorded.
+    read then. ``absent``: a complete scan did not find the file any more; it is compared by content when it is there
+    again. ``access``: who may read the file (``access_of``), as the bytes were last compared.
+    ``watch_superseded``: publications another one replaced, until they are recorded.
     ``watch_skips.seen``: the same first sighting, for a publication that was skipped as a repeat.
 
     Each table, column and index is looked at by itself: another change may have added some of them already."""
@@ -129,6 +132,9 @@ def _missing_publications(db):
                         if name not in present]
     if "withdrawn_arrivals" not in names:
         missing.append("create index withdrawn_arrivals on arrivals(name) where done=2")
+    if "present_arrivals" not in names:
+        missing.append("""create index present_arrivals on arrivals(name)
+                          where done=1 and absent is null and signature!=''""")
     return missing
 
 
@@ -156,8 +162,14 @@ def _same_photo(a, b):
     return tuple(a[:4]) == tuple(b[:4])
 
 
-def _republished(row, sig, publication):
-    """Is this file another photo than the publication that ``row`` still waits to read?"""
+def access_of(info):
+    """Mode and owner. A change of the permissions moves the change time of a file and leaves its bytes alone."""
+    return json.dumps([info.st_mode, info.st_uid, info.st_gid])
+
+
+def _republished(row, sig, publication, begins_with):
+    """Is this file another photo than the publication that ``row`` still waits to read? ``begins_with(row)``: do the
+    first bytes of the file still have the digest of the copy that was kept?"""
     if publication == "settled" or not row or row["done"] == 1:
         return False
     earlier = json.loads(row["signature"])
@@ -165,7 +177,11 @@ def _republished(row, sig, publication):
         return False
     # A marker says the photo was complete. Whatever is written after it is another photo. A rename brings another
     # file; the same file that only grew is one a camera still writes under its final name.
-    return publication == "marker" or tuple(earlier[:2]) != tuple(sig[:2]) or sig[2] <= earlier[2]
+    if publication == "marker" or tuple(earlier[:2]) != tuple(sig[:2]) or sig[2] <= earlier[2]:
+        return True
+    # Our own link holds the file, so its number is still its own. Without a link the number of a deleted file may
+    # already belong to the next photo: only the bytes say that this one grew.
+    return not row["linked"] and not (row["digest"] and begins_with(row))
 
 
 def _waiting_since(row, quiet):
@@ -173,12 +189,25 @@ def _waiting_since(row, quiet):
     return row["seen"] if row["seen"] is not None else row["due"] - quiet * (row["attempts"] + 1)
 
 
+def _received(row, publication):
+    """Does this waiting row stand for a photo? Without a completion method a file may still be written until its quiet
+    time is over: it stands for one once a read of it was due, or when it came back unreadable over an admitted
+    photo."""
+    return publication != "settled" or bool(row["attempts"] or row["returned"])
+
+
+def unrecorded(db, options):
+    """How many received photos are neither recorded nor waiting for their inspection: none when a stop is complete."""
+    return superseded(db) + sum(_received(row, options["publication"])
+                                for row in db.execute("select * from arrivals where done!=1"))
+
+
 def _supersede(db, name, row, reason, now, quiet):
     """The photo of ``row`` is no longer in the folder. It keeps its own place in the queue, with or without a copy."""
     db.execute("""insert into watch_superseded(name,signature,seen,spool,digest,linked,cause,reason,at)
                   values(?,?,?,?,?,?,?,?,?)""", (name, row["signature"], _waiting_since(row, quiet), row["spool"],
                                                  row["digest"], row["linked"], row["cause"], reason, now))
-    db.execute("update arrivals set done=1,signature='',spool=null where name=?", (name,))
+    db.execute("update arrivals set done=1,signature='',spool=null,returned=null where name=?", (name,))
 
 
 def _read_secured(root, row, byte_limit):
@@ -204,6 +233,18 @@ def _read_secured(root, row, byte_limit):
 def _discard(root, spool):
     if spool:
         (root / SPOOL / spool).unlink(missing_ok=True)
+
+
+def _unlink(root, spool):
+    """Remove our own link and say what the attributes of the photo are afterwards: that moves its change time, and any
+    later move of it is somebody else's. None: they cannot be read."""
+    try:
+        with (root / SPOOL / spool).open("rb") as stream:
+            _discard(root, spool)
+            return json.dumps(signature(os.fstat(stream.fileno())))  # of this very file, whatever has its name now
+    except OSError:
+        _discard(root, spool)
+        return None
 
 
 def clean_spool(root, db=None):
@@ -273,15 +314,16 @@ def admit_stopped(root, db, options, byte_limit, record_skip, *, without_copy=Fa
     ``without_copy``: a photo whose copy cannot be written is recorded without one, so that no count misses it.
 
     A folder without a completion method ("settled") has no publication before its quiet time is over. Such a file stays
-    in the folder and belongs to no inspection yet."""
+    in the folder, belongs to no inspection yet and keeps its waiting row. One that was quiet and could not be read was
+    received."""
     ensure_activity(db)
     _ensure_frames(db)
     _ensure_publications(db)
     now = time.time()
-    if options["publication"] != "settled":
-        for row in db.execute("select * from arrivals where done!=1 order by coalesce(seen,due),name").fetchall():
+    for row in db.execute("select * from arrivals where done!=1 order by coalesce(seen,due),name").fetchall():
+        if _received(row, options["publication"]):
             _supersede(db, row["name"], row, STOPPED_WITHOUT_COPY, now, options["quietSeconds"])
-        db.commit()
+    db.commit()
     _admit_superseded(root, db, now, byte_limit, None, record_skip, without_copy=without_copy)
 
 
@@ -377,6 +419,28 @@ def _record_waiting(db, count):
 
 
 def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_admit=None, record_skip=None):
+    """Look through the folder once and note what is there.
+
+    THE RULE. Every photo that a complete scan saw in the folder ends as exactly one of
+      1. a judged record: its bytes were admitted once and stand in ``photos``;
+      2. a waiting row in ``arrivals`` or ``watch_superseded``, with its own copy or without;
+      3. a record "not inspected" that says why: replaced, removed, unreadable, too large or stopped.
+    Bytes that were admitted before are that photo again: the same file ends without a word, another file with an entry
+    in ``watch_skips``. A stop ends only when no photo is left in 2 and the total equals what was admitted
+    (``inspection.record_stopped``).
+
+    What follows from it:
+    - A photo is known by its bytes. Name, size, times and the attributes of a mark only save reading them again while
+      nothing happened. When a mark was away, when a complete scan missed the file (``absent``), or when its change time
+      moved, the bytes are compared.
+    - Bytes that cannot be read then are not the ones that were admitted: the file gets a waiting row of its own. Only a
+      change of its permissions explains a moved change time without another photo.
+    - A scan that could not read a folder has seen nothing there and says nothing about what is missing.
+
+    A photo has been seen when its sender said that it is complete: by a mark, by the rename, or without a completion
+    method by the end of its quiet time (``_received``); there a file that changes is one that is still written.
+    Outside the rule stay a file that came and went between two scans, one that was written again in place under the
+    rename method, and two unreadable files in a row that differ in nothing but their permissions."""
     ensure_activity(db)
     _ensure_frames(db)
     _ensure_publications(db)
@@ -384,11 +448,14 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
     quiet = options["quietSeconds"]
     missing = {r["name"] for r in db.execute("""select name from arrivals where done=0
                                                 union all select name from arrivals where done=2""")}
+    present = {r["name"] for r in db.execute("""select name from arrivals
+                                                where done=1 and absent is null and signature!=''""")}
     publication = options["publication"]
     uses_markers = publication == "marker"
     atomic = publication != "settled"
     waiting = 0
-    inspected = []  # (signature, mark) of photos inspected before, written together: one mark may cover thousands
+    inspected = []  # what photos inspected before look like now, written together: one mark may cover thousands
+    released = []  # and what they look like without our own link
     incomplete = held = False
 
     def scan_error(_):
@@ -401,13 +468,20 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
         if held:
             return
 
+        def discard():
+            if row["spool"] and row["linked"]:
+                if attributes := _unlink(root, row["spool"]):
+                    released.append((attributes, relative))
+            else:
+                _discard(root, row["spool"])
+
         def unchanged(photo):
             """The mark came back over the photo that was admitted before: it is no other one."""
             if not row["returned"] or photo.digest != row["previous_digest"]:
                 return False
             db.execute("update arrivals set done=1,returned=null,spool=null where name=?", (relative,))
             db.commit()
-            _discard(root, row["spool"])
+            discard()
             return True
 
         failure = data = digest = None
@@ -418,9 +492,9 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
             data, digest = arrived.data, arrived.digest
         except ApiV2Error:
             # A derived file stays in the source folder and never becomes an inspection snapshot.
-            db.execute("update arrivals set done=1,spool=null where name=?", (relative,))
+            db.execute("update arrivals set done=1,spool=null,returned=null where name=?", (relative,))
             db.commit()
-            _discard(root, row["spool"])
+            discard()
             return
         except (FileNotFoundError, FileChanged):
             if row["spool"]:
@@ -449,7 +523,7 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
         db.execute("update arrivals set done=1,previous_digest=?,spool=null,returned=null where name=?",
                    (digest, relative))
         db.commit()
-        _discard(root, row["spool"])
+        discard()
 
     _admit_superseded(root, db, now, byte_limit, may_admit, record_skip)
     for directory, _, names, fd in os.fwalk(folder, follow_symlinks=False, onerror=scan_error, dir_fd=dir_fd):
@@ -463,12 +537,15 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
             if not stat.S_ISREG(info.st_mode):
                 continue
             relative = str((Path(directory) / name).relative_to(folder))
+            present.discard(relative)
             sig = signature(info)
-            encoded = json.dumps(sig)
+            encoded, access = json.dumps(sig), access_of(info)
             row = db.execute("select * from arrivals where name=?", (relative,)).fetchone()
             mark = marked(fd, name, info) if uses_markers else None
             published = not uses_markers or mark is not None
-            if _republished(row, sig, publication):
+            if _republished(row, sig, publication,
+                            lambda row: digest_now(fd, name, sig, byte_limit, first=json.loads(row["signature"])[2])
+                            == row["digest"]):
                 _supersede(db, relative, row, REPLACED, now, quiet)
                 db.commit()
                 row = db.execute("select * from arrivals where name=?", (relative,)).fetchone()
@@ -486,7 +563,7 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
                         db.execute("update arrivals set done=2,mark=null where name=?", (relative,))
                         db.commit()
                 elif row["mark"] is not None:
-                    inspected.append((row["signature"], None, relative))
+                    inspected.append((row["signature"], None, row["access"], row["absent"], relative))
                 continue
             missing.discard(relative)
             away = bool(row) and row["done"] == 2
@@ -494,38 +571,43 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
                 db.execute("update arrivals set done=0,due=? where name=?", (now + quiet, relative))
                 db.commit()
                 row = db.execute("select * from arrivals where name=?", (relative,)).fetchone()
-            # A completion mark that was away, or was made again. A photo that an earlier version left waiting has none.
-            back = bool(row) and row["mark"] != mark and bool(row["done"] or away or row["mark"])
+            # A completion mark that was away, or was made again (a photo that an earlier version left waiting has
+            # none), or a file that was away itself: with its folder it may bring its old mark back.
+            back = bool(row) and (bool(row["absent"])
+                                  or row["mark"] != mark and bool(row["done"] or away or row["mark"]))
             changed = not row or row["signature"] != encoded or back
             returned = None
             if changed and row and row["signature"] and _same_photo(json.loads(row["signature"]), sig):
-                # Either a mark is back: it says that the photo is complete, not that it is the same one, and no size
-                # or time says it either. Or only the change time moved: making or removing our own link does that, and
-                # so does a change of the permissions. The bytes say whether this is another photo.
-                known = row["previous_digest"] if row["done"] else row["digest"]
-                if row["linked"] or row["returned"] and not back:
-                    same = True  # our own link, or a photo that is read and compared when it is due
+                # Either the photo or its mark is back: that says it is complete, not that it is the same one, and no
+                # size or time says it either. Or only the change time moved. The bytes say whether this is another.
+                done = row["done"] == 1
+                known = row["previous_digest"] if done else row["digest"]
+                allowed = not back and row["access"] not in (None, access)  # only its permissions are known to differ
+                if row["linked"] and (not done or row["access"] is None and not back):
+                    same = True  # our own link holds this file, or held it in an earlier version of the product
                 elif known is None:
-                    same = False
+                    same = not done and atomic and allowed
                 else:
                     now_there = digest_now(fd, name, sig, byte_limit)
-                    if now_there is None and back:
+                    if now_there is not None:
+                        same = now_there == known
+                    elif not allowed:
                         # Nobody can say whether this is the photo that was admitted. It waits as one of its own.
                         same, returned = False, known
-                    elif now_there is None and row["done"]:
-                        continue  # cannot be read at the moment: compared as soon as it can
+                    elif done:
+                        continue  # nobody may read it at the moment: compared as soon as somebody may
                     else:
-                        same = now_there in (None, known)
-                        if now_there is None:
-                            encoded = row["signature"]  # its copy is inspected, and the file is compared again later
+                        # Its copy is inspected, and the file is compared again later.
+                        same, encoded, access = True, row["signature"], row["access"]
                 if same:
                     changed = False
-                    if row["done"]:
-                        inspected.append((encoded, mark, relative))
+                    if done:
+                        inspected.append((encoded, mark, access, None, relative))
                     elif encoded != row["signature"] or back:
-                        db.execute("update arrivals set signature=?,mark=? where name=?", (encoded, mark, relative))
+                        db.execute("update arrivals set signature=?,mark=?,access=?,absent=null where name=?",
+                                   (encoded, mark, access, relative))
                         db.commit()
-                elif uses_markers and not row["done"]:
+                elif atomic and not done:
                     _supersede(db, relative, row, REPLACED, now, quiet)
                     db.commit()
                     row = db.execute("select * from arrivals where name=?", (relative,)).fetchone()
@@ -533,13 +615,15 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
                 # The same file that grew (rename) is still the photo that was seen first.
                 growing = atomic and row and not row["done"]
                 seen = _waiting_since(row, quiet) if growing else now
+                if row and not row["done"] and row["returned"] and not atomic:
+                    returned = returned or row["previous_digest"]  # it was received, and is still only one file
                 kept = secure(root / SPOOL, fd, name, sig, byte_limit, link=not uses_markers) if atomic else None
                 spool, digest, linked, cause = kept or (None, None, None, None)
                 db.execute("""insert or replace into
                               arrivals(name,signature,due,attempts,done,previous_digest,seen,spool,digest,linked,cause,
-                              mark,returned) values(?,?,?,0,0,?,?,?,?,?,?,?,?)""",
+                              mark,returned,access) values(?,?,?,0,0,?,?,?,?,?,?,?,?,?)""",
                            (relative, encoded, now + quiet, returned or (row["previous_digest"] if row else None), seen,
-                            spool, digest, linked, cause, mark, returned and 1))
+                            spool, digest, linked, cause, mark, returned and 1, access))
                 db.commit()
                 if growing:
                     _discard(root, row["spool"])
@@ -551,6 +635,11 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
             else:
                 receive(relative, row, lambda: snapshot(fd, name, sig, byte_limit))
     if not incomplete:
+        # Noted before anything else happens to them: whatever comes back under these names is compared by content.
+        db.executemany("update arrivals set absent=1,done=case done when 2 then 0 else done end where name=?",
+                       [(name,) for name in sorted(missing | present)])
+        if db.in_transaction:
+            db.commit()
         for name in sorted(missing):
             row = db.execute("select * from arrivals where name=?", (name,)).fetchone()
             if row["done"] == 1:
@@ -559,15 +648,17 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
                 # Published and secured, then taken out of the folder: it is inspected all the same.
                 if now >= row["due"]:
                     receive(name, row, lambda row=row: _read_secured(root, row, byte_limit))
-            elif atomic:
+            elif _received(row, publication):
                 _supersede(db, name, row, REMOVED, now, quiet)
                 db.commit()
             else:
                 db.execute("update arrivals set done=1,signature='' where name=?", (name,))
                 db.commit()
     _admit_superseded(root, db, now, byte_limit, may_admit, record_skip)
-    if inspected:
-        db.executemany("update arrivals set signature=?,mark=? where name=? and signature!=''", inspected)
+    if inspected or released:
+        db.executemany("""update arrivals set signature=?,mark=?,access=?,absent=? where name=? and signature!=''""",
+                       inspected)
+        db.executemany("update arrivals set signature=? where name=? and done=1 and signature!=''", released)
         db.commit()
     if uses_markers:
         _record_waiting(db, None if incomplete or held else waiting)

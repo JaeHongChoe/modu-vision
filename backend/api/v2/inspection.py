@@ -55,6 +55,9 @@ from .decision_reasons import reason_message
 router = APIRouter(prefix="/projects/{project_id}")
 _guard = threading.RLock()
 _workers = set()
+_later = set()  # inspections whose worker is started again after a while (launch_later)
+_unread = set()  # inspections whose worker could not own them or read their settings
+UNREAD_MESSAGE = "검사 기록을 열 수 없어 10초마다 다시 시도합니다. 서버 디스크의 상태와 쓰기 권한을 확인하십시오."
 LABEL = {"OK": "합격", "NG": "불합격", "REVIEW": "재검"}
 SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
 
@@ -586,6 +589,36 @@ def resume_inspections(app, request, project):
 STOP_RETRY_SECONDS = 10
 
 
+def unread(project, root):
+    """Did the worker of an open stop or of a live inspection end before it knew what the inspection had received? Then
+    nothing can be said about it yet. An inspection whose own folder is gone from a readable project has nothing
+    left."""
+    if ledger().get(root.name).state != "stopping" and not json.loads(
+            registered_job(project, root.name)["spec_json"]).get("watch"):
+        return False
+    return not root.parent.is_dir() or os.path.lexists(root)
+
+
+def launch_later(request, project, root):
+    """Start the worker again after a while, until the service stops; the next start of the service does it as well.
+    At most one try is waiting per inspection."""
+    with _guard:
+        if root in _later:
+            return
+        _later.add(root)
+
+    def again():
+        try:
+            if request.app.state.inspection_shutdown.wait(STOP_RETRY_SECONDS):
+                return
+        finally:
+            with _guard:
+                _later.discard(root)
+        launch(request, project, root)
+
+    threading.Thread(target=contextvars.copy_context().run, args=(again,), name="InspectionRetry", daemon=True).start()
+
+
 def finish_stop(request, project, root, recipe):
     """Record what was waiting at the stop, as often as it takes: the numbers of a finished stop agree with what was
     received. False when the service stops first; the inspection then stays in its stop and the next start goes on."""
@@ -640,6 +673,15 @@ def record_stopped(project, root, recipe, *, without_copy=False):
             decision_records.begin_run_write(db, root)
             decision_records.run_record(db, root, project["id"], photo_recipe(db, recipe, row["id"]), row["id"])
             db.commit()
+        # The stop is confirmed on this answer: the intake, the photos and the decision records say the same.
+        waiting = watch.unrecorded(db, recipe["watch"])
+        unjudged = db.execute("select count(*) from photos where result is null").fetchone()[0]
+        missing, = db.execute(
+            """select count(*) from photos where not exists
+               (select 1 from mes.decisions where id=? || '-' || photos.id)""", (root.name,)).fetchone()
+        if waiting or unjudged or missing:
+            raise RuntimeError(f"The stop does not agree yet: {waiting} waiting, {unjudged} not judged, "
+                               f"{missing} without a decision record")
     watch.clean_spool(root)
 
 
@@ -647,7 +689,7 @@ def work(request, project, root):
     jid = root.name
     owner = None
     recipe = {}
-    released = False
+    released = again = False
     try:
         if os.name == "posix":
             import fcntl
@@ -668,6 +710,7 @@ def work(request, project, root):
         inspection_counts.ensure(root)
         with connection(root) as db:
             recipe = json.loads(db.execute("select spec from run").fetchone()[0])
+            _unread.discard(root)
             if identity := recipe.pop("folderIdentity", None):
                 _receive_folder(request, db, root, recipe, identity)
             kind = "ocr" if project["task"] == "text_reading" and not recipe.get("watch") else "inspection"
@@ -786,7 +829,7 @@ def work(request, project, root):
                         raise refused
                     if model_binding.stopped(project, recipe["modelId"]):
                         raise model_binding.Changed()  # noted by a line, a card or another inspection meanwhile
-                    if used and not reuse:
+                    if used and (not reuse or session_reuse.withdrawn(project, recipe["modelId"], files.digest)):
                         reuse = session_reuse.proven(project, recipe["modelId"], files.digest)
                         if not reuse:
                             model_files.bind(runtime, files)
@@ -1000,6 +1043,10 @@ def work(request, project, root):
             )
     except Exception as exc:
         logging.exception("Inspection worker failed")
+        if not recipe and unread(project, root):
+            _unread.add(root)  # a stop stays open, a live inspection goes on
+            again = True
+            return
         if recipe.get("watch") and ledger().get(jid).state == "stopping":
             if not finish_stop(request, project, root, recipe):
                 return
@@ -1026,6 +1073,8 @@ def work(request, project, root):
         if not released:
             with _guard:
                 _workers.discard(root)
+        if again:
+            launch_later(request, project, root)
 
 
 def start(request, project, model_id, sources, folder=None, options=None, bundle_id=None, folder_identity=None):
@@ -1739,6 +1788,8 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
         if recipe.get("watch"):
             paused = db.execute("select paused from watch_state").fetchone()[0]
             error = watch_error(db)
+            if root in _unread:
+                error = UNREAD_MESSAGE
             if state == "running" and error:
                 state = "failed"
                 recipe["stopReason"] = error

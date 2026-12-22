@@ -478,6 +478,7 @@ def package_readme(summary, *, sorting=False):
         "   (3) python predict.py --runtime openvino photo.jpg",
         "       결과의 runtime이 실제로 쓴 실행 방식입니다. 기록과 그래프·판정 기준·버전·장치가 하나라도 다르거나",
         "       실행에 실패하면 CPU로 판정하고 runtimeFallback에 까닭을 적습니다.",
+        "       가속 실행의 결과에는 모델과 관계없이 trial=true와 trialNotice가 붙습니다. 현장 판정으로 쓰지 마십시오.",
         "   TensorRT는 --check tensorrt, --runtime tensorrt로 같은 방법을 씁니다. NVIDIA GPU와 TensorRT 설치가",
         "   필요하며 TensorRT는 NVIDIA 이용 조건을 따릅니다.",
         "",
