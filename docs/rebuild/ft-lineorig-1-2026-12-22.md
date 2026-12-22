@@ -212,3 +212,39 @@
 | `upgrade_comparison.py`의 `judged` | `elif which_kept(db, [digest]):` |
 | `deploy/upgrade`의 `tool_files` | `kept_line_photos.py`를 더하고, 도구는 `from kept_line_photos import …`를 먼저, 없으면 `from backend.kept_line_photos import …`를 씁니다. |
 | `carried.py`의 `keep_line_word` | `pixels = kept_picture(db, item["photoHash"])`; `if pixels: line_pixels(db, item, pixels)`. 접수할 때 저장한 값이 있으면 다시 읽지 않습니다. |
+
+## 11. 통합할 때 볼 것
+
+### 통합 지도에서 지금과 다른 문장
+
+- C3의 "옛 사진과 사람의 판정을 이어받은 합격 사진만 남깁니다": 이제 이어받은 합격의 사진도 파일입니다. 원장의 표에는 이전 버전의 사진만 있습니다.
+- C3의 `line_originals.read`와 D14의 `line_inference.py:705`: 두 함수는 없어졌습니다. `backend/kept_line_photos.py`를 부릅니다(10절).
+- C3의 `carried.py:396`: 이 브랜치에는 없는 `keep_line_word`입니다. 그 코드가 있는 브랜치에서 바꿉니다.
+- D13의 "모두 `access.audit`이나 `append_audit`을 씀": 이 브랜치의 보관 설정 변경은 `artifactAudit`에 적습니다.
+
+### 여러 브랜치가 고치는 파일에서 바꾼 줄
+
+| 파일 | 바꾼 곳의 시작 줄 |
+|---|---|
+| `backend/api/v2/line_inference.py` | 3, 20, 320, 360, 485–494, 680, 708(잠금 전에 사진을 읽는 함수), 757–805, 937, 958 |
+| `backend/api/v2/carried.py` | 42, 455, 460, 511, 1472–1479 |
+| `backend/api/v2/review_queue.py` | 654 |
+| `backend/api/v2/label_quality.py` | 354, 358 |
+| `backend/api/v2/routes.py` | 718, 725 |
+| `backend/api/v2/store.py` / `anomaly.py` | 395 / 21 |
+| `backend/api/v2/project_removal.py` | 5, 13, 19, 33–96, 139 |
+| `backend/assistant/decision_preview.py` | 9, 131, 268, 278 |
+| `backend/team_restore.py` | 23, 702–721, 780, 788, 933, 967–1000 |
+
+### 합칠 때 지켜야 하는 것
+
+- 사진 표를 직접 읽는 함수가 새로 들어오면 `test_kept_line_photos.py`가 그 이름을 대며 실패합니다.
+- `rc-perf-1`의 재검 목록은 사진이 바뀌었는지를 `Kept.mark`로 알 수 있습니다. 원장의 표에 있는 사진은 크기로만 구분하므로 그 브랜치의 쓰기 번호를 함께 가져와야 합니다.
+- 고정 평가에서 부품 번호를 요구하는 문장은 `ft-evalsheet-1`의 `unnumbered_parts.py`가 들어오면 그쪽을 따릅니다. 지금은 `field_learning.UNNUMBERED` 하나입니다.
+- `fieldImageAvailable`이 비어 있는데 사진이 파일로 있는 경우: 거둔 합격에는 남아 있지 않습니다. 자동 합격, 자동 불합격, 점수 없는 재검에는 설계대로 없습니다.
+- L-2, L-3, L-4의 시험 5건은 예상 실패입니다. 판정 보호 브랜치가 들어오면 통과하므로 그때 표시를 지워야 합니다.
+
+### 알고 남긴 것
+
+- 폴더·실시간 검사의 사진을 고정 평가에 넣거나 도우미가 판정을 미리 볼 때, 그 검사 사진은 여전히 잠금 안에서 읽습니다. 라인 사진이 아니며 이전과 같습니다.
+- 후보나 평가로 고르지 않은 라인 사진의 그림 식별자는 저장하지 않습니다. 같은 그림의 다른 파일이 받은 번호는 그 파일을 고를 때 알게 됩니다.
