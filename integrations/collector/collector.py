@@ -34,13 +34,13 @@ timestamp, or the stream timestamp FFmpeg reports for RTSP and UVC. It is mapped
 host's monotonic clock by the smallest delay seen (`Clock`), so a frame that sat in a queue
 is dated when it was made, not when it arrived. The mapping is verified only after several
 frames agree on that delay: the first frame's delay alone is never trusted, because that
-frame may itself have waited in a queue. Without a timestamp the arrival time is used and
-the stream must have run steadily (no gap, no burst of queued frames) since before arming.
+frame may itself have waited in a queue. Without a timestamp nothing
+shows when a frame was taken, and a part photographed by trigger or by a free-running stream gets none.
 The mapping dates a frame by when it would have arrived without queueing. A free-running stream is
 late by a time of its own on every connection (decoder, server, network), and no check of times shows a constant delay. So a
 frame of such a camera is used only when it is shown, for this connection, to be younger than the part
 (`Connection`): the first frame cannot have been on the way for longer than the connection was open,
-apart from the time a frame spends inside the camera, which `settle` has to cover and the commissioning checklist
+apart from the time a frame spends inside the camera or a relay behind it, which `settle` has to cover and the commissioning checklist
 measures. A connection that cannot show it gives the part no photo. A frame that fits no armed token is dropped and
 counted. Nothing here decides pass or reject; the gateway sends the frame to the server
 through the line inference request.
@@ -324,8 +324,8 @@ class Clock:
 class Connection:
     """The latest a frame of this connection can be, for a free-running stream.
 
-    Its first frame left the camera after the connection was opened, so it was on the way for `first arrival - opened`
-    at the most. A later frame was as late as the first one plus what its lag (arrival - camera time) had grown
+    Its first frame left the camera, or the relay the camera sends to, after the connection was opened, so it was on
+    the way for `first arrival - opened` at the most. What it spent there before is unknown here: `settle` covers it. A later frame was as late as the first one plus what its lag (arrival - camera time) had grown
     since. That bound uses no measured or assumed delay and holds for a constant one, which no comparison of
     times can show. `captured` gives the earliest moment a frame can have been taken. A frame without a camera
     time could have fallen behind unseen: nothing is known of it.

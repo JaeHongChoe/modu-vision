@@ -377,6 +377,7 @@ class SpoolFrames:
         self.folder = Path(folder)
         self.lock = threading.Lock()
         self.current = None
+        self.closing = None     # a part whose closing the disk did not let end
         self.retention = Retention(keep)
 
     def _publish(self, payload):
@@ -442,7 +443,20 @@ class SpoolFrames:
                 part.code_conflict or not (self.conflicting_code(part) or self.untimed(part)))
 
     def close(self, part):
+        self.closing = part
         self.withdraw(part)
+        self._clear(part)
+        self.closing = None
+
+    def close_again(self):
+        """What the disk refused when the last part closed. Until then its photo would lie where nobody looks."""
+        with self.lock:
+            if self.closing is not None and self.current is None:   # else that part's own closing clears the folder
+                self._publish({"part": 0, "token": None})
+                self._clear(self.closing)
+                self.closing = None
+
+    def _clear(self, part):
         # Nothing is armed now, so any frame or marker left in the spool is late or stray.
         for path in sorted((p for p in self.folder.iterdir() if p.suffix in self.SUFFIXES), key=lambda p: p.suffix != ".jpg"):
             # A marker that appeared after the confirmation. A code camera's marker seen before
@@ -839,18 +853,27 @@ class Unattributed:
         self.tried = ""                 # the photo that failed last: the others come first
         self.free = threading.Event()   # no part is being inspected
         self.free.set()
+        self.working = set()            # tokens whose inspection has not ended (Inspector)
         self.found = deque()            # rejects for serve(): (trigger or 0, photo, decision)
         self.count = None               # photos waiting; None until the folder was read
         self.stop = threading.Event()
+        self.close_again = lambda: None   # SpoolFrames.close_again (Inspector)
 
     def start(self):
-        for path in (self.folder / TAKEN).glob("*"):   # an earlier run ended while the server had it, or before
+        self.left_over()
+        self.separate()
+        threading.Thread(target=self._run, daemon=True, name="unattributed").start()
+
+    def left_over(self):
+        """Photos in taken/ no inspection works on: an earlier process ended while the server had one, or before, or
+        it could not be moved when its inspection ended."""
+        for path in (self.folder / TAKEN).glob("*"):
+            if path.stem in self.working:
+                continue
             record = self.receipts.find(path.stem)
             if record is not None:
                 self.receipts.identify(record, photo=True)
             _put_aside(path, self.folder, path.name, run=record and (record.run or PRODUCTION))
-        self.separate()
-        threading.Thread(target=self._run, daemon=True, name="unattributed").start()
 
     def separate(self):
         """Photos of production and of a commissioning run never mix. The server records a request of a run apart
@@ -884,6 +907,8 @@ class Unattributed:
                 self.stop.wait(self.RETRY)
 
     def once(self):
+        self.close_again()
+        self.left_over()
         try:
             waiting = sorted(entry.name for entry in os.scandir(self.folder / UNATTRIBUTED)
                              if entry.is_file() and not entry.name.startswith("."))
@@ -986,6 +1011,7 @@ class Inspector:
                                  getattr(client, "commissioning", None))
         self.apart = Unattributed(frames.folder, client, self.refusals, self.receipts, self.undelivered)
         frames.run = self.apart.run
+        self.apart.close_again = getattr(frames, "close_again", self.apart.close_again)
 
     def startup(self):
         self.frames.startup()
@@ -1045,6 +1071,9 @@ class Inspector:
     def __call__(self, part):
         """Returns the decision for this part when it is on record."""
         self.receipts.register(part)
+        if not getattr(self.frames, "part_code", None):   # else the code names the part, once it was read
+            self.receipts.identify(part.record, str(part.seq))
+        self.apart.working.add(part.token)
         try:
             decision = self._inspect(part)
             if self._keep(part, decision) and decision.decision_id:
@@ -1054,6 +1083,7 @@ class Inspector:
             if part.photo is not None:
                 self.receipts.identify(part.record, photo=True)
                 unacknowledged(self.frames.folder, part, self.apart.run)
+            self.apart.working.discard(part.token)
 
     def _keep(self, part, decision):
         """Whether the photo has done its duty. That of a reject which is not on disk by the deadline stays."""
@@ -1813,6 +1843,9 @@ async def main(config, power=None, commissioning=None):
         await _run_links(config, power, inspector, publisher, commissioning)
 
 
+RECONNECT = 1.0   # seconds until a lost PLC link is opened again
+
+
 async def _run_links(config, power, inspector, publisher, commissioning=None):
     health = Health(config.status_file, config.mode, commissioning)
     # The last result of an earlier run, or of an earlier version, is not one of this session.
@@ -1837,7 +1870,7 @@ async def _run_links(config, power, inspector, publisher, commissioning=None):
             LOG.warning("error=%d PLC link lost: %s: %s", E_SYNC, type(error).__name__, error)
             health.update(connected=False, lastError=E_SYNC, linkError=type(error).__name__)
             health.flush(force=True)
-            await asyncio.sleep(1)
+            await asyncio.sleep(RECONNECT)
 
 
 def load(path):

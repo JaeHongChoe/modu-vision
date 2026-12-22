@@ -11,7 +11,7 @@
 - **PLC 프로그램을 함께 바꿔야 합니다.** 명령은 2워드에서 9워드로, 상태는 13워드에서 18워드로 늘었고 기본 주소가 바뀌었습니다. 새 명령 워드 7과 8은 받은 결과와 프로그램 번호입니다. 이전 PLC 프로그램으로는 검사가 시작되지 않고 PLC의 부품 타이머가 재검을 정합니다.
 - 바뀐 주소와 교체 순서는 설명서의 [이전 버전에서 바뀐 주소](../manual/line-connection.md#62-방식별-주소)와 [설치 담당자가 확인할 것](../manual/line-connection.md#업데이트할-때-설치-담당자가-확인할-것)에 있습니다.
 - 시운전 점검 연결의 읽기 영역은 18워드에서 24워드로 늘었습니다([라인 시운전 기록](../manual/commissioning.md)). 요청 2워드의 주소는 그대로입니다.
-- 이전 버전에서 한글이나 공백이 든 이름 때문에 검사되지 못하고 `unattributed/`에 남아 있던 사진은 업데이트한 뒤 3초에 한 장씩 검사합니다. 오래된 사진의 불합격 알림(`unattributed_photo`)이 이때 나올 수 있습니다.
+- 이전 버전에서 한글이나 공백이 든 이름 때문에 검사되지 못하고 `unattributed/`에 남아 있던 사진은 언제 찍었는지 이름에 적혀 있지 않으므로 업데이트한 뒤 `held/`로 옮기고 자동으로 검사하지 않습니다. 점검 명령이 장수를 알립니다. 사람이 확인하십시오.
 - 합격 부품이 모두 재검으로 쌓입니다. 재검 인력과 자리를 준비해야 합니다.
 
 ## 사진을 받는 방법별 합격 가능 여부
@@ -20,7 +20,7 @@
 |---|---|---|
 | GenICam 하드웨어 트리거 | 없음 | 도착 시각과 카메라 시각은 일정한 지연을 구별하지 못함(X1) |
 | GenICam 소프트웨어 트리거 | 없음 | 재시작 앞뒤의 응답을 구별하지 못함(X2) |
-| GenICam, RTSP, ONVIF, UVC 자유 촬영 | 없음 | `settle_s`는 사람이 적은 값이며 측정값이 아님(X5) |
+| GenICam, RTSP, ONVIF, UVC 자유 촬영 | 없음 | `settle_s`는 사람이 적은 값이며 측정값이 아님(X5). 수집기는 연결마다 지연의 상한을 구해 등록 전 사진을 막지만(R11) 카메라나 중계 서버 안의 지연은 알 수 없음 |
 | `image` 사진 파일 | 없음 | 파일 시각은 촬영 시각이 아님(X4) |
 | 부품 코드를 함께 읽는 경우 | 없음 | 코드가 맞아도 새로 촬영한 사진이라는 증거는 아님 |
 | 같은 요청의 재전송, 시운전 | 없음 | 위와 같은 한 곳에서 낮춤 |
@@ -187,7 +187,7 @@
 | 내용 때문에 거절된 것은 한 번만 보내고, 세고, 사유를 보이고, 사람이 다시 보냄. 재시작해도 같음 | `test_a_refused_photo_is_put_aside_counted_and_sent_again_by_hand`, `test_a_refused_report_is_put_aside_and_sent_again_by_hand` |
 | 키가 거절되면 모두 멈추고 사진은 옮기지 않음. 그 부품은 재검 | `test_a_refused_key_stops_the_sending_and_moves_no_photo`, `test_a_part_whose_key_is_refused_gets_no_pass_and_says_so_at_once` |
 | 프로젝트 상태 때문인 409는 간격을 늘리며 다시 보냄 | `test_a_state_of_the_project_puts_no_photo_aside` |
-| 운영 사진과 시운전 사진은 섞이지 않음. 시운전을 시작할 때 기다리던 운영 사진은 `held/`에서 기다렸다가 운영으로 돌아온 뒤 검사 | `test_photos_of_production_and_of_a_commissioning_run_never_mix` |
+| 운영 사진과 시운전 사진은 섞이지 않음. 사진 이름이 찍은 때의 구분을 지니고, 시운전을 시작할 때 기다리던 운영 사진은 `unattributed/`에서 기다렸다가 운영으로 돌아온 뒤 검사. 구분을 알 수 없는 사진은 `held/`에서 사람을 기다림 | `test_photos_of_production_and_of_a_commissioning_run_never_mix`, `test_photos_the_camera_software_left_belong_to_the_run_before` |
 | 따로 보내는 사진은 3초에 한 장 이하 | `test_photos_that_fail_leave_the_requests_of_the_minute_to_the_parts` |
 
 ## 서버 기록 없이 끝나는 사진

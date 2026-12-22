@@ -5,6 +5,7 @@ from dataclasses import replace
 import hashlib
 import os
 import re
+import sqlite3
 import time
 from types import SimpleNamespace
 
@@ -138,6 +139,52 @@ def test_a_photo_the_server_never_got_is_kept_and_inspected_later(tmp_path, serv
     wait(lambda: not kept.exists())
     # It is asked for again as the photo of that part, with the key of its first request (R9).
     assert [(r["key"], r["part"], r["capture"]) for r in server.records] == [("aaaaaaaa-1-4", "4", "unproven")]
+
+
+def test_the_photo_of_a_reject_that_is_not_on_disk_stays_until_a_process_can_record_it(tmp_path, server, inspector, monkeypatch):
+    """The disk takes no writes until after the deadline. The reject stands in this process only, so its photo may not
+    count as dealt with: the next process asks with the same key and puts the reject on record."""
+    monkeypatch.setattr(gateway, "RECORD", .1)
+    inspect = inspector()
+    part = gateway.Part(4, "aaaaaaaa-1-4", time.monotonic() + .4, (4, 1, 1))
+    assert inspect.receipts.register(part).wait(5)
+    inspect.arm(part)
+    assert collector.Spool(tmp_path).deliver(collector.Spool(tmp_path).armed(), frame(4))
+    monkeypatch.setattr(inspect.receipts, "_record", lambda results: (_ for _ in ()).throw(sqlite3.OperationalError("full")))
+    assert inspect(part).verdict == "불합격"
+    inspect.apart.stop.set()
+    assert not (tmp_path / "inspected").exists() and [path.name for path in (tmp_path / "unattributed").iterdir()] == [
+        with_run("aaaaaaaa-1-4.jpg", "production")]
+    inspect = inspector()
+    wait(lambda: inspect.receipts.find("aaaaaaaa-1-4").rejected)
+    assert {r["key"] for r in server.records} == {"aaaaaaaa-1-4"} and len({r["decision"] for r in server.records}) == 1
+
+
+def test_a_photo_the_full_disk_kept_from_being_put_aside_is_inspected_without_another_part(tmp_path, server, inspector, monkeypatch):
+    """The closing of the part fails, and no other part comes: the photo may not lie where nobody looks."""
+    inspect = inspector()
+    part = gateway.Part(4, "aaaaaaaa-1-4", time.monotonic() + .3)
+    inspect.arm(part)
+    assert collector.Spool(tmp_path).deliver(collector.Spool(tmp_path).armed(), frame(4))
+    monkeypatch.setattr(inspect.frames, "take", lambda part: (_ for _ in ()).throw(PermissionError("marker not readable")))
+    with pytest.raises(PermissionError):
+        inspect(part)
+    publish, full = inspect.frames._publish, [True]
+
+    def refusing(payload):
+        if full[0]:
+            raise OSError("no space left on device")
+        publish(payload)
+
+    monkeypatch.setattr(inspect.frames, "_publish", refusing)
+    with pytest.raises(OSError):
+        inspect.close(part)
+    time.sleep(.1)
+    assert (tmp_path / "aaaaaaaa-1-4.jpg").exists() and not server.records
+    full[0] = False
+    wait(lambda: server.records)
+    assert [(r["key"], r["part"], r["verdict"]) for r in server.records] == [("aaaaaaaa-1-4", "4", "불합격")]
+    assert collector.Spool(tmp_path).armed() is None
 
 
 def test_a_crash_while_the_server_judges_leaves_the_photo_for_the_next_run(tmp_path, server, inspector):
@@ -540,6 +587,24 @@ def test_photos_of_production_and_of_a_commissioning_run_never_mix(tmp_path, qui
     monkeypatch.setattr(gateway.Unattributed, "LOOK", .01)
     restart(None)
     assert sent[-1] == (None, frame(6)) and [path.read_bytes() for path in (tmp_path / "held").iterdir()] == [frame(7)]
+
+
+
+
+@pytest.mark.parametrize("beside", [None, "{", '{"token": "run-1-1"}', '{"run": "yesterday"}'], ids=["missing", "damaged", "no run", "no such run"])
+@pytest.mark.parametrize("now", [None, "a" * 16], ids=["production", "trial"])
+def test_a_photo_whose_run_cannot_be_read_waits_for_a_person(tmp_path, quick, now, beside):
+    """A collector delivered it to an earlier gateway. Neither the present run nor production is guessed."""
+    (tmp_path / "run-1-1.jpg").write_bytes(frame(1))
+    if beside:
+        (tmp_path / "run-1-1.source").write_text(beside, encoding="utf-8")
+    server = Answers()
+    server.commissioning = now
+    inspect = gateway.Inspector(server, gateway.SpoolFrames(tmp_path))
+    inspect.frames.startup()
+    inspect.apart.left_over()
+    inspect.apart.once()
+    assert not server.asked and [path.name for path in (tmp_path / "held").iterdir()] == ["run-1-1.jpg"]
 
 
 @pytest.mark.parametrize("before,sent", [("production", True), ("a" * 16, False), (None, False)])

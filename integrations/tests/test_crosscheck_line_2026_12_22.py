@@ -39,6 +39,14 @@ def camera_at(folder, count=5, delay=.15, mode="hardware"):
     return camera, source
 
 
+@pytest.fixture(params=[True, False], ids=["server-passes", "server-rechecks"])
+def either(request, server):
+    """A server that knows nothing of `capture` stores and answers a pass for an unproven photo. A later one lowers it
+    to a recheck. The line may not depend on either."""
+    server.old = request.param
+    return server
+
+
 # X1: a trusted constant camera delay is added to the exposure time
 @pytest.mark.parametrize("count", [4, 5], ids=["fifth-is-overdue", "verified"])
 def test_hardware_photo_of_closed_part(tmp_path, count):
@@ -142,7 +150,8 @@ def test_duplicate_before_marker_lock(tmp_path, monkeypatch, failure):
 
 # X4: file modification after registration is not evidence of exposure after registration
 @pytest.mark.parametrize("event", ["late-copy", "fast-camera-clock", "late-original"])
-def test_reused_number_file_after_registration(tmp_path, server, event):
+def test_reused_number_file_after_registration(tmp_path, either, event):
+    """What the PLC gets. A file that was there at registration is put aside, so that part ends without a photo."""
     folder = tmp_path / "사진 폴더"
     folder.mkdir()
     original = tmp_path / "old.jpg"
@@ -155,20 +164,23 @@ def test_reused_number_file_after_registration(tmp_path, server, event):
         future = time.time() + 2
         os.utime(path, (future, future))
     before = time.time_ns()
-    part = gateway.Part(1, "again", time.monotonic() + 2)
-    frames.arm(part)
-    time.sleep(.03)
-    if event == "late-copy":
-        shutil.copyfile(original, path)
-    if event == "late-original":
-        path.write_bytes(original.read_bytes())
-    assert path.stat().st_mtime_ns > before
-    try:
-        verdict = gateway.Inspector(Client(server.url, "fixture"), frames)(part).verdict
-    except TimeoutError:   # the file that was there at registration is put aside and no other one came: recheck
-        assert event == "fast-camera-clock" and not server.records
-        verdict = "재검"
-    require(verdict != "합격", (event, verdict))
+
+    async def run():
+        inspect = gateway.Inspector(Client(either.url, "fixture"), frames)
+        async with running(config(tmp_path, None, deadline=.5), inspect) as link:
+            await begin(link, 1)
+            await asyncio.sleep(.03)
+            if event == "late-copy":
+                shutil.copyfile(original, path)
+            if event == "late-original":
+                path.write_bytes(original.read_bytes())
+            if event != "fast-camera-clock":
+                assert path.stat().st_mtime_ns > before
+            return await result(link)
+
+    code = asyncio.run(run())
+    require(code != 1, (event, code))
+    assert code == 3 and len(either.records) == (event != "fast-camera-clock")
 
 
 def test_file_rule_preserved_and_coarse_timestamps(tmp_path):
@@ -184,7 +196,7 @@ def test_file_rule_preserved_and_coarse_timestamps(tmp_path):
 
 # X5: even explicit settle allows a free-run photo to pass
 @pytest.mark.parametrize("code_only", [False, True], ids=["inspection", "code-camera"])
-def test_free_camera_pass(tmp_path, server, code_only):
+def test_free_camera_pass(tmp_path, either, code_only):
     mode = "camera" if code_only else None
     frames = gateway.SpoolFrames(tmp_path, part_code=mode)
     spool = collector.Spool(tmp_path, mode, code_only=code_only)
@@ -199,7 +211,7 @@ def test_free_camera_pass(tmp_path, server, code_only):
     assert camera.clock.trusted()
 
     async def run():
-        inspect = gateway.Inspector(Client(server.url, "fixture"), frames)
+        inspect = gateway.Inspector(Client(either.url, "fixture"), frames)
         async with running(config(tmp_path, None, deadline=2, part_code=mode), inspect) as link:
             await begin(link, 1)
             await asyncio.sleep(.05)
@@ -351,8 +363,14 @@ def test_ladder_scan_immediately_after_handoff():
     assert plc.scan([1, 1, 3, 11, 0])["Eject"] == 0
     assert plc.scan([1, 0, 1, 12, 0])["Step"] == 2 and plc.vars["Eject"] == 1
     state = plc.scan([1, 0, 1, 12, 0])
-    assert state["Step"] == 0 and state["Trig"] == state["CmdPart"] == 1   # held until the gateway has stored it
+    # The number stays until the gateway says that it stored what this occurrence took (manual, 6.2).
+    assert state["Step"] == 0 and state["Trig"] == state["CmdPart"] == 1
     assert (state["CmdPhase"], state["CmdReceived"]) == (3, 1)
+    require(state["Eject"] == 0, (state["Step"], state["Eject"]))
+    # Then it goes, and nothing of the pass comes back with the next part.
+    occurrence = state["Occurrence"]
+    state = plc.scan([0, 0, 3, 13, 0])
+    assert (state["Step"], state["Trig"], state["Occurrence"], state["CmdPhase"], state["CmdReceived"]) == (1, 2, occurrence + 1, 1, 0)
     require(state["Eject"] == 0, (state["Step"], state["Eject"]))
 
 
@@ -448,15 +466,21 @@ def test_status_after_repeated_number(tmp_path):
 
 
 # X12: the SDK trusts an answer from another named model
-def test_wrong_model_echo(tmp_path, server):
-    url = server.url.replace("/operating/", "/selected/")
+def test_wrong_model_echo(tmp_path, either):
+    url = either.url.replace("/operating/", "/selected/")
+    # The check of the model itself: a photo nobody calls unproven, an answer that is a pass but for the model.
+    direct = Client(url, "fixture").inspect_bytes(photo("A"), request_id="direct-1", part_id="1")
+    assert either.records.pop()["verdict"] == "합격"
+    require((direct.verdict, direct.reasons, direct.model_id) == ("재검", ["model_unverified"], "test"), direct)
+    named = Client(either.url.replace("/operating/", "/test/"), "fixture").inspect_bytes(photo("A"), request_id="direct-2", part_id="1")
+    assert named.verdict == "합격" and either.records.pop()["verdict"] == "합격"   # and only the model
     frames = gateway.SpoolFrames(tmp_path)
     part = gateway.Part(1, "run-1-1", time.monotonic() + 2)
     frames.arm(part)
     spool = collector.Spool(tmp_path)
     assert spool.deliver(spool.armed(), photo("A"))
     decision = gateway.Inspector(Client(url, "fixture"), frames)(part)
-    assert server.records[0]["part"] == "1"
+    assert either.records[0]["part"] == "1"
     require(decision.verdict != "합격", decision.model_id)
 
 
@@ -632,7 +656,11 @@ def test_server_unreachable_no_retained_evidence(tmp_path, server):
 
 
 # X23: a withdrawal precedes the request and never reaches the inspection server
-def test_closed_while_frame_read_is_pending(tmp_path, server):
+def test_closed_while_frame_read_is_pending(tmp_path, either, monkeypatch):
+    """The part itself asks for nothing any more. Its photo is asked for once, apart from the PLC, and is no pass."""
+    monkeypatch.setattr(gateway.Unattributed, "LOOK", .01)
+    monkeypatch.setattr(gateway.Unattributed, "PACE", .01)
+    server = either
     box = mqtt_output.Outbox(settings(tmp_path))
     paused, resume = threading.Event(), threading.Event()
 
@@ -658,10 +686,22 @@ def test_closed_while_frame_read_is_pending(tmp_path, server):
             finally:
                 resume.set()
             await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
+            await until(lambda: (tmp_path / "unattributed").is_dir() and any((tmp_path / "unattributed").glob("*.jpg")))
+            require(not server.records, server.records)      # the inspection has ended and sent nothing
+            inspect.startup()
+            try:
+                await until(lambda: any((tmp_path / "inspected").glob("*.jpg")))
+                await until(lambda: inspect.undelivered.waiting() == 0)
+                await asyncio.sleep(.2)
+            finally:
+                inspect.apart.stop.set()
+            assert not any(w[2] == 1 for _, w in link.writes)
 
     asyncio.run(run())
-    require(not any(m["verdict"] == "합격" for m in server.records),
-            [(m["part"], m["verdict"]) for m in server.records])
+    record, = server.records
+    assert (record["part"], record["capture"], record["verdict"]) == ("1", "unproven", "합격" if server.old else "재검")
+    require(record["final"] != "합격", (record["part"], record["final"]))
+    assert not any(message["verdict"] == "합격" for _, message in rows(box))
 
 
 def test_restart_with_held_trigger_never_arms(tmp_path):
@@ -679,12 +719,12 @@ def test_restart_with_held_trigger_never_arms(tmp_path):
 
 
 # X1: a late exposure of A passes an unphotographed B through the gateway
-def test_hardware_previous_exposure_passes_an_unphotographed_part(tmp_path, server):
+def test_hardware_previous_exposure_passes_an_unphotographed_part(tmp_path, either):
     from hashlib import sha256
 
     camera, source = camera_at(tmp_path, delay=.42)
     old = photo("A")
-    inspect = gateway.Inspector(Client(server.url, "fixture"), gateway.SpoolFrames(tmp_path))
+    inspect = gateway.Inspector(Client(either.url, "fixture"), gateway.SpoolFrames(tmp_path))
 
     async def run():
         async with running(config(tmp_path, None, deadline=.75), inspect) as link:
@@ -697,13 +737,13 @@ def test_hardware_previous_exposure_passes_an_unphotographed_part(tmp_path, serv
             b = camera.spool.armed()
             arrived = time.monotonic()
             assert a.armed_at < arrived - .42 < a.deadline_at < b.armed_at <= arrived
-            # Only A was exposed. There is no other input from either camera or server.
+            # Only A was exposed. There is no other input from server camera or server.
             source.shot(arrived, lag=.42, jpeg=old)
             camera.step(0)
             return await result(link)
 
     code = asyncio.run(run())
     if code == 1:
-        record, = server.records
+        record, = either.records
         assert record["part"] == "2" and record["photo"] == sha256(old).hexdigest()
-    require(code != 1, (code, len(server.records)))
+    require(code != 1, (code, len(either.records)))

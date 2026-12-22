@@ -14,7 +14,6 @@ exposure_us = 4000
 gain_db = 0.0
 pixel_format = "BayerRG8"        # Mono8, Mono10, Mono12, Mono16, Bayer{RG,GR,GB,BG}{8,10,12,16}, RGB8, BGR8
 # settle_s = SECONDS             # free run only: required, no default; how to measure it is in the manual, section 3
-stall_s = 0.5                    # free run: a gap this long means the stream is resynchronising
 
 # RTSP example
 # kind = "rtsp"

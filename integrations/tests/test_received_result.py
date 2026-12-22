@@ -274,7 +274,11 @@ def test_a_stored_reply_is_never_replaced(tmp_path):
     (dict(phase=0), "step_0"), (dict(received=0), "value_0"), (dict(received=4), "value_4"), (dict(seq=2), "other_number"),
     (dict(occurrence=9), "next_part"), (dict(session=9999), "plc_restart"), (dict(program=2), "program_changed")])
 def test_everything_else_is_unknown(tmp_path, change, why):
+    """The part has one row, and that says unknown. Where the PLC's words name another occurrence or program, they are a
+    result it holds that belongs to no open part: the gateway stores it as a row of its own before it lets the PLC go
+    on (manual, 6.2), with what the PLC says and nothing of the part."""
     inspect, health = Inspect(tmp_path, {1: "합격"}), gateway.Health(None, "modbus-server")
+    held = why in ("next_part", "plc_restart", "program_changed")
 
     async def run():
         link = Link()
@@ -284,19 +288,26 @@ def test_everything_else_is_unknown(tmp_path, change, why):
             link.take()
             words = Command(*await Link.read(link))._replace(**change)
             link.command = words._replace(begin=words.begin + 1, complete=words.complete + 1)
+            after = 0
             for beat in range(1000):
                 link.command = link.command._replace(heartbeat=beat)
-                if health.data["receivedUnknown"]:
+                after += bool(health.data["receivedUnknown"])
+                if after > 40 and len(table(tmp_path)) == 1 + held:
                     break
                 await asyncio.sleep(.005)
+            assert health.data["receivedUnknown"] == 1
+            return words
         finally:
             await stop(task)
 
-    asyncio.run(run())
-    # The PLC may hold a result of another occurrence by now: that is a row of its own (gateway.file_held).
+    words = asyncio.run(run())
     row, *others = table(tmp_path)
     assert (row["received"], row["unknown"]) == (None, why)
-    assert len(others) <= (why in ("next_part", "plc_restart", "program_changed"))
+    assert [{name: other[name] for name in ("part", "session", "occurrence", "program", "received", "unknown", "decision", "written")}
+            for other in others] == [dict(
+                part=1, session=words.session, occurrence=words.occurrence, program=words.program, received=1, unknown=None,
+                decision=None, written="[1]" if why == "program_changed" else "[]")] * held   # what this occurrence was offered
+    assert not others or "-held-" in others[0]["token"]
     assert not inspect.refused_ and len(inspect.settled_) == 1   # no word to the server that it was not delivered
 
 
@@ -613,6 +624,51 @@ def test_the_test_number_needs_the_switch_and_the_cut_infeed(switch, cut, number
     for beat in range(1, 4):
         plc.scan([0, 0, 3, beat, 0])
     assert plc.command[8] == number
+
+
+def test_a_reject_goes_out_only_when_it_is_on_disk(tmp_path, monkeypatch):
+    """The disk takes no writes for a while, within the deadline. No frame carries the reject before its record does."""
+    inspect, full = Inspect(tmp_path, {7: REJECT}), [False]
+    record = inspect.receipts._record
+
+    def refusing(results):
+        if full[0]:
+            raise sqlite3.OperationalError("database or disk is full")
+        record(results)
+
+    def on_disk():
+        db = sqlite3.connect(tmp_path / receipts.FILE)
+        try:
+            return [verdict for (verdict,) in db.execute("select verdict from results")]
+        finally:
+            db.close()
+
+    class Watching(Link):
+        async def write(self, words):
+            assert words[2] != 2 or on_disk() == [REJECT]
+            await super().write(words)
+
+    monkeypatch.setattr(inspect.receipts, "_record", refusing)
+    inspect.seconds = .1
+
+    async def run():
+        link = Watching()
+        task = await serving(tmp_path, link, inspect, deadline=5)
+        try:
+            link.take()
+            link.seq = 0
+            await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
+            link.seq = 7
+            await until(lambda: link.words[:2] == [7, 1] and on_disk() == [None])
+            full[0] = True
+            await asyncio.sleep(.5)
+            assert inspect.asked and link.words[:3] == [7, 1, 3]    # judged, and still in work
+            full[0] = False
+            await until(lambda: link.words[:3] == [7, 0, 2])
+        finally:
+            await stop(task)
+
+    asyncio.run(run())
 
 
 def test_no_waiting_and_no_next_part_before_the_receipt_is_stored(tmp_path, monkeypatch):

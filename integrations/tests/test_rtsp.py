@@ -7,16 +7,17 @@ carries its index as blocks along the top edge, and the publisher logs the monot
 made each frame. The collector reads the stream with the same ffmpeg program (FFmpeg's own
 H.264 and MJPEG decoders in libavcodec, LGPL) and delivers frames to the spool.
 
-The rule these tests assert is that no part photographed by such a free-running camera is ever passed.
-The model here passes everything; the gateway's own code takes each delivered frame from the spool and
-must answer recheck with the reason `capture_unproven`. That is checked while the stream runs steadily,
+These tests assert two rules. Every delivered frame was made after its part was armed: an earlier one would show
+the previous part. And no part photographed by such a free-running camera is ever passed: the model here passes
+everything; the gateway's own code takes each delivered frame from the spool and must answer recheck with the
+reason `capture_unproven`. Both are checked while the stream runs steadily,
 while the publisher stalls, while the network between collector and server is cut or reset, and while the
 RTSP server is killed and restarted. The tests also check that parts are served again after each fault and
 that no frame is delivered for two parts.
 
-Until 2026-12-22 the same tests asserted that every delivered frame was made after its part was armed. That
-is not true on a stream whose own delay is longer than `settle`, the delay changes from one connection to the
-next, and the collector cannot measure it (RL16), so it is recorded as information and no longer asserted.
+The delay of the stream changes from one connection to the next and can be longer than `settle` (RL16). The collector
+gives a frame to a part only when it can show for the present connection that the frame was made late enough
+(collector.Connection), so the first rule holds whatever the delay is. The delays are printed as information.
 
 The tests run when MODU_MEDIAMTX names the mediamtx program and MODU_FFMPEG an ffmpeg with
 the libopenh264 encoder.
@@ -244,12 +245,16 @@ def start_collector(rig, url):
 
 
 def audit(line, publisher, source):
-    """No part was passed, and no frame went to two parts. The delays are measured, not asserted."""
+    """Every delivered frame was made at or after its part was armed, no part was passed, and no frame went to two
+    parts. The delays are measured, not asserted."""
     made = publisher.made()
     delivered = [p for p in line.parts if p["jpeg"] is not None]
     for part in delivered:
         assert part["index"] is not None, f"part {part['seq']}: frame without a readable index"
         assert part["index"] in made, f"part {part['seq']}: frame {part['index']} was never published"
+        assert made[part["index"]] >= part["armed_at"], (
+            f"part {part['seq']}: frame {part['index']} was made {part['armed_at'] - made[part['index']]:.3f} s "
+            "before the part was armed")
         assert not part["ambiguous"]
         assert part["decision"].verdict == "재검", f"part {part['seq']} was passed on a free-running camera"
         assert part["decision"].reasons == ["capture_unproven", "OK"]
@@ -257,11 +262,9 @@ def audit(line, publisher, source):
     assert indices == sorted(set(indices)), "a frame was delivered for two parts or out of order"
     latency = [arrived - made[index] for arrived, index in source.seen if index in made]
     unreadable = sum(1 for _, index in source.seen if index is None)
-    # Frames made before their part was armed: what the rule above is for.
-    early = [round(p["armed_at"] - made[p["index"]], 3) for p in delivered if made[p["index"]] < p["armed_at"]]
     return {"delivered": len(delivered), "parts": len(line.parts), "frames": len(source.seen),
             "unreadable": unreadable, "latency_p50": statistics.median(latency) if latency else None,
-            "latency_max": max(latency) if latency else None, "early": len(early), "earliest": max(early, default=0)}
+            "latency_max": max(latency) if latency else None}
 
 
 CODECS = ["h264", "mjpeg"]
@@ -308,7 +311,7 @@ def test_stream_delay_is_recorded_for_several_connections(rig, record_property):
 
 
 @pytest.mark.parametrize("rig", CODECS, indirect=True)
-def test_publisher_stall_passes_no_part_and_the_line_recovers(rig):
+def test_publisher_stall_never_hands_an_old_frame_to_a_new_part(rig):
     line, collector, source = start_collector(rig, rig["server"].url())
     publisher = rig["publisher"]
     for stall in (.8, 3.0):
