@@ -28,13 +28,13 @@ export const siteErrors: Record<string, SiteError> = {
   direction_disabled:
     '방향 있음 설정이 꺼져 있어 머리 방향을 저장할 수 없습니다. 사진과 이름표에서 방향 있음을 먼저 켜십시오.',
   missing_rotated_box:
-    '확인한 사진의 모든 박스가 회전 박스여야 합니다(회전 박스 모델 학습, DOTA·YOLO OBB·LabelMe 회전 내보내기). 축 정렬 박스를 회전 박스로 바꾸거나 지우십시오.',
+    '회전 박스 모델을 학습하려면 확인한 사진의 모든 박스가 회전 박스여야 합니다. DOTA나 YOLO OBB로 내보내려면 내보낼 박스가 모두 회전 박스여야 합니다. 축 정렬 박스도 함께 내보내려면 LabelMe나 COCO를 고르십시오.',
   invalid_class:
     '클래스(불량 종류) 이름에 공백이 있어 DOTA로 내보낼 수 없습니다. 이름표에서 공백을 없애십시오.',
   missing_axis:
     '길쭉한 부품(긴 변이 짧은 변의 1.05배보다 긴 박스)의 회전 박스가 학습 사진에 하나 이상 필요합니다.',
   alignment_review:
-    '이 사진은 축을 맞출 수 없어 사람이 확인해야 합니다. 부품이 하나이고 길쭉하며 확신이 충분해야 축을 맞춥니다.',
+    '이 사진은 축을 맞출 수 없어 사람이 확인해야 합니다. 부품이 하나이고 길쭉하며 확신도가 충분해야 축을 맞춥니다.',
   webhook_disabled: '통보가 꺼져 있어 시험 전송을 보낼 수 없습니다. 주소를 저장해 통보를 켜십시오.',
   prelabel_stale:
     '사진이나 이름표가 다른 곳에서 바뀌었습니다. 최신 사진과 사전 박스를 다시 불러왔습니다. 확인한 뒤 다시 진행하십시오.',
@@ -57,13 +57,17 @@ export const siteErrors: Record<string, SiteError> = {
   preview_changed:
     '사진, 이름표 또는 프로젝트가 미리보기 뒤에 바뀌었습니다. 미리보기를 다시 실행하십시오.',
   invalid_labels: (_server, details) =>
-    details?.reason === 'file_too_large'
-      ? `사진과 이름표 파일은 각각 50 MiB까지 가져올 수 있습니다.${typeof details.relativePath === 'string' ? ` 한도를 넘는 파일은 ‘${details.relativePath}’입니다.` : ''}`
-      : `이름표의 형식 또는 사진 크기를 확인하십시오.${typeof details?.relativePath === 'string' ? ` 문제가 있는 파일: ${details.relativePath}` : ''}`,
+    details?.reason === 'unsupported_format'
+      ? exchange.unsupportedLabel
+      : details?.reason === 'file_too_large'
+        ? `사진과 이름표 파일은 각각 50 MiB까지 가져올 수 있습니다.${typeof details.relativePath === 'string' ? ` 한도를 넘는 파일은 ‘${details.relativePath}’입니다.` : ''}`
+        : `이름표의 형식 또는 사진 크기를 확인하십시오.${typeof details?.relativePath === 'string' ? ` 문제가 있는 파일: ${details.relativePath}` : ''}`,
   multiple_image_labels:
     '분류 사진 한 장에는 이름표가 하나만 있어야 합니다. 이름을 하나로 합치거나 건너뛰십시오.',
   invalid_mask_class: '마스크에 사용할 불량 종류가 너무 많습니다.',
   unsupported_task: '이 프로젝트 종류에서는 이름표를 가져올 수 없습니다.',
+  label_spellings:
+    '같게 보이는 이름표가 있어 가져오지 않았습니다. 각 철자의 새 이름을 정하거나 건너뛴 뒤 미리보기를 다시 실행하십시오.',
   too_many_files: tooManyFiles,
 };
 
@@ -218,13 +222,13 @@ export const exchange = {
   directionRestore:
     '방향을 보존해 다시 가져오려면 내보낼 때 함께 만들어진 photos.json도 같이 고르십시오(COCO·LabelMe·DOTA·YOLO OBB).',
   rotatedExportNote:
-    'DOTA·YOLO OBB·LabelMe(회전)는 모든 박스가 회전 박스일 때만 내보냅니다. 축 정렬 박스가 있으면 내보낼 수 없습니다. COCO는 일반 박스 좌표와 꼭짓점 4개를 함께 기록하고, 머리 방향은 함께 내려받는 photos.json에 남습니다.',
+    'LabelMe는 축 정렬 박스와 회전 박스를 함께 내보낼 수 있습니다. 축 정렬 박스는 직사각형으로, 회전 박스는 꼭짓점 4개의 다각형으로 기록합니다. DOTA와 YOLO OBB는 모든 박스가 회전 박스일 때만 내보낼 수 있습니다. 머리 방향은 photos.json에 남습니다.',
   exportLabel: {
     coco: 'COCO로 내보내기',
     yolo: 'YOLO로 내보내기',
     yolo_obb: 'YOLO OBB로 내보내기',
     dota: 'DOTA로 내보내기',
-    labelme: 'LabelMe(회전)로 내보내기',
+    labelme: 'LabelMe로 내보내기',
   } as Record<LabelExportFormat, string>,
   formatLabel: '파일 형식',
   source: '가져올 곳',
@@ -288,6 +292,13 @@ export const exchange = {
     source === existing
       ? `기존 ‘${existing}’ 이름표를 그대로 사용합니다.`
       : `‘${source}’ 이름표를 기존 ‘${existing}’ 이름표와 합칩니다.`,
+  /** 공백·대소문자·전각과 반각·유니코드 정규화만 다른 철자. 빈칸은 가운데점(·)으로 보인다. */
+  spelling: (source: string, count: number, other: string) =>
+    `‘${source}’ 이름표 ${num(count)}개는 ‘${other}’ 이름표와 같게 보입니다.`,
+  spellingBlocked:
+    '같게 보이는 이름표는 자동으로 합치지 않습니다. 각 철자의 새 이름을 입력하거나 건너뛰기를 선택한 뒤 미리보기를 다시 실행하십시오. 기존 이름표와 합치려면 그 이름을 입력하십시오.',
+  unsupportedLabel:
+    '이 형식은 지원하지 않습니다. 해당 도구에서 COCO 또는 YOLO로 내보낸 뒤 그 파일을 가져오십시오.',
   unmatched: (n: number) =>
     `짝을 찾지 못한 파일 ${num(n)}개가 있습니다. 분류에서 이름표가 둘 이상인 사진도 여기에 포함됩니다.`,
   clipped: (n: number, files: number) =>
@@ -368,9 +379,10 @@ export const exchange = {
   exportCoco: 'COCO로 내보내기',
   exportYolo: 'YOLO로 내보내기',
   exportNote: {
-    classification: '분류는 사진 수준의 이름표로 내보냅니다. YOLO는 이름표별 폴더 경로를 씁니다.',
+    classification:
+      '분류는 사진마다 이름표를 기록합니다. YOLO 형식에서는 photos.json에 사진 경로(images/파일명)와 이름표 번호(classId)를 기록합니다. 번호는 0부터 시작합니다. classes.txt나 data.yaml에서 이름을 확인하십시오. 이름표별 폴더와 사진별 .txt 파일은 만들지 않습니다.',
     detection:
-      '검출은 박스를 내보냅니다. 축 정렬 박스는 COCO·YOLO로, 회전 박스는 회전 형식으로 내보냅니다.',
+      'COCO와 YOLO는 축 정렬 박스 좌표를 기록합니다. 회전 박스가 있으면 COCO는 네 꼭짓점도 함께 기록합니다.',
     segmentation:
       '분할의 COCO는 마스크 픽셀을 보존합니다. YOLO는 바깥 윤곽 다각형으로 근사하며 내부 구멍은 채워집니다.',
   } as Record<string, string>,

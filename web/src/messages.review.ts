@@ -10,7 +10,8 @@ export const shape = {
 
 export const lineReview = {
   independent: '모델의 판단은 표시하지 않습니다. 사진을 확대해 전체를 확인한 뒤 판정하십시오.',
-  notice: '장비에 이미 보낸 응답은 바뀌지 않습니다.',
+  notice:
+    '장비에 이미 보낸 응답은 바뀌지 않습니다. 같은 요청을 다시 보내면 판정이 달라질 수 있습니다. 이미 내보낸 부품이 있는지 확인하십시오.',
   next: '다음 사진 확인',
   done: '직접 확인할 라인 재검 사진이 더 없습니다.',
   unavailable:
@@ -19,9 +20,39 @@ export const lineReview = {
   reload: '최신 상태 확인',
   stale: '판정이 바뀌었습니다. 최신 상태를 다시 확인하십시오.',
   saved: (ok: boolean) => (ok ? '합격으로 확정했습니다.' : '불합격으로 확정했습니다.'),
+  /** 두 사람 확인 대상인 라인 사진: 한 사람의 합격은 다른 사람이 확인할 때까지 재검으로 남는다. */
+  savedPending:
+    '합격으로 판정했습니다. 두 사람 확인 대상이어서 다른 사람이 확인할 때까지 재검으로 남습니다.',
+  savedDisagreed:
+    '앞선 사람의 판정과 달라 다른 의견으로 기록하고 재검으로 남겼습니다. 판정한 사람이 판정을 바꾸거나 담당자가 이견을 정리할 때까지 합격으로 처리하지 않습니다.',
   more: (n: number) => `확인 대기 ${num(n)}장`,
+  /** 사진을 보관하지 않은 라인 기록: 부품을 직접 확인하고 판정한다. */
+  noPhoto: {
+    tag: '사진 없음',
+    title: '사진이 보관되지 않은 기록입니다',
+    lead: '이 기록에는 볼 수 있는 사진이 없습니다. 아래 정보로 부품을 찾아 직접 확인한 뒤 판정하십시오.',
+    automatic: '라인에 자동으로 답한 판정',
+    reason: '재검이 된 사유',
+    part: '부품 번호',
+    received: '접수 시각',
+    unknown: '기록 없음',
+    /** 보관한 사진을 읽을 수 없는 기록: 사진 없는 기록과 똑같이 부품을 직접 확인하고 판정한다. */
+    unreadableTag: '사진을 읽을 수 없음',
+    unreadableTitle: '보관한 사진을 읽을 수 없는 기록입니다',
+    unreadableLead:
+      '보관한 사진이 손상되었거나 검사 당시의 사진과 달라 표시할 수 없습니다. 아래 정보로 부품을 찾아 직접 확인한 뒤 판정하십시오.',
+    /** 이 기록을 보낸 라인 키. 이 정보를 저장하기 전의 기록에는 없다. */
+    sender: '보낸 라인 키',
+    senderNamed: (name: string, id: string) => `${name} (키 번호 ${id})`,
+    senderNumber: (id: string) => `키 번호 ${id}`,
+    rule: '불합격은 바로 확정할 수 있습니다. 합격은 부품을 직접 확인했음을 표시하고 확인한 내용을 적어야 확정할 수 있습니다.',
+    checked: '부품을 직접 확인했습니다',
+    noteLabel: '확인한 내용',
+    noteHint: '확인한 방법과 결과를 적으십시오. 판정 기록과 CSV에 남습니다.',
+    required: '합격으로 확정하려면 부품을 직접 확인했음을 표시하고 확인한 내용을 입력하십시오.',
+  },
   list: '대기 목록 보기',
-  listTitle: '라인 재검 대기 목록',
+  listTitle: '라인 재검 목록',
   close: '대기 목록 닫기',
   listHint: '접수한 순서입니다. 다른 사진을 열어도 지금 사진은 재검으로 남습니다.',
   claimHint: '맡은 사진을 넘기려면 먼저 맡기를 해제하십시오.',
@@ -81,8 +112,8 @@ export const reviewFlow = {
   /** 불량 쪽 사진을 합격으로 바꿀 때: 한 번 더 누르기 */
   passArmed: (key: string) =>
     `모델 판단과 다르게 합격으로 확정합니다. 사진을 다시 보고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
-  passArmedRecheck: (key: string) =>
-    `이전 검사 이후 판정 근거가 바뀐 사진입니다. 이전 판정을 확인하고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+  passArmedRecheck: (reason: string, key: string) =>
+    `${reason} 원본 전체를 확인하고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
   passArmedCarried: (key: string) =>
     `이전 검사에서 사람이 불합격으로 확정한 사진입니다. 사진을 다시 보고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
   carriedTitle: (decision: string) => `이전 검사에서 사람이 확정한 판정 · ${decision}`,
@@ -90,8 +121,13 @@ export const reviewFlow = {
   passArmedUnknown: (key: string) =>
     `모델이 판정하지 못한 사진을 합격으로 확정합니다. 사진을 다시 보고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
   passArmedIndependent: (key: string) =>
-    `모델 판정 없이 합격으로 확정합니다. 원본 전체를 확인하고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+    `라인 재검은 모델의 판단을 표시하지 않으므로 합격을 한 번 더 확인합니다. 원본 전체를 확인하고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
   passConfirm: '한 번 더 누르면 합격으로 확정',
+  /** 사진이 절반 넘게 화면 밖에 있거나 다른 창에 가려져 확정을 받지 않는다 */
+  notInView:
+    '사진의 절반 이상이 보여야 확정할 수 있습니다. 사진이 보이도록 화면을 옮기거나 사진을 가린 창을 닫으십시오.',
+  /** 사진이 보인 지 0.4초가 지나기 전에 누른 확정은 받지 않는다 */
+  tooEarly: '사진이 화면에 나온 직후의 누름은 받지 않았습니다. 사진을 확인한 뒤 다시 누르십시오.',
   /** 확정 뒤의 분명한 저장 표시 */
   saved: '저장됨',
   savedNote: '서버에 저장했습니다. 판정을 바꾸려면 먼저 확정을 되돌리십시오.',
@@ -101,7 +137,7 @@ export const reviewFlow = {
   savedTeam: '다른 사람이 확인합니다. 의견이 갈리면 재검으로 돌아갑니다.',
   agreedTeam: '다른 사람이 이 판정에 동의했습니다.',
   overturned: '모델 판단과 다르게 확정',
-  remaining: (n: number) => (n === 0 ? '남은 재검 없음' : `남은 재검 ${num(n)}장`),
+  remaining: (n: number) => (n === 0 ? '확인 대기 없음' : `확인 대기 ${num(n)}장`),
   saving: (n: number) => `판정 ${num(n)}장 저장 중`,
   undoing: '확정을 되돌리는 중입니다.',
   doneTitle: '재검 사진을 모두 확정했습니다',
@@ -115,8 +151,8 @@ export const reviewFlow = {
   browse: '한 장씩 보기',
   doneBack: '검사 결과로 돌아가기',
   keys: (overlay: boolean) =>
-    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · P 합격으로 확정 (추가 확인 안내가 뜨면 사진을 다시 보고 한 번 더 누르십시오) · Z 방금 확정 되돌리기${overlay ? ' · O 찾은 영역 표시' : ''} · Esc 닫기`,
-  machine: (word: string) => `기계 판정 ${word}`,
+    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · P 합격으로 확정 (모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진 등은 안내가 뜬 뒤 한 번 더) · 확정은 사진이 나온 지 0.4초 뒤부터, 키를 뗐다가 다시 누를 때만 받습니다 · Z 방금 확정 되돌리기${overlay ? ' · O 찾은 영역 표시' : ''} · Esc 닫기`,
+  machine: (word: string) => `모델 판정 ${word}`,
   /** 처리하지 못한 사진(열 수 없거나 판정하지 못한 사진)을 사유와 함께 불합격으로 닫기 */
   closure: {
     label: '처리 불가 마감',
@@ -125,6 +161,18 @@ export const reviewFlow = {
     note: '처리 불가 사유를 적고 ‘불합격으로 마감’을 누르면 사유와 담당자, 시각을 서버에 기록합니다.',
     line: (reason: string) => `처리 불가 사유 · ${reason}`,
   },
+  /** 사진 없이 남은 기록을 닫기. 볼 사진이 없으므로 판정이 아니다. */
+  handled: {
+    title: '사진이 없는 기록',
+    reason: '부품 처리 내용',
+    submit: '처리 완료로 닫기',
+    note: '사진이 없어 판정할 수 없습니다. 부품을 어떻게 처리했는지 적고 ‘처리 완료로 닫기’를 누르십시오. 합격이나 불합격으로 세지 않고 검사하지 못한 사진으로 남깁니다.',
+    line: (note: string) => `부품 처리 내용 · ${note}`,
+    by: (who: string, when: string | null) => `${who}${when ? ` · ${when}` : ''} 처리 완료로 닫음`,
+  },
+  /** 화면에서 사진을 보고 확정한 판정이 아님을 밝힌다 */
+  partCheck: (who: string | null, note: string) =>
+    `화면의 사진이 아니라 부품을 직접 확인한 합격입니다${who ? ' · ' + who : ''} · ${note}`,
 } as const;
 
 /** 검사 실행: 확인할 사진이 있을 때의 첫 블록과 접힘 */
@@ -137,7 +185,7 @@ export const runStart = {
       ? '사진을 한 장씩 보고 종류를 확정합니다.'
       : '재검 사진을 한 장씩 확인합니다.';
     const closure = hasProcessingFailure
-      ? ' 처리 불가로 재검에 들어온 사진은 사유를 적어 불합격으로만 마감할 수 있습니다.'
+      ? ' 처리 불가로 재검에 들어온 사진은 사유를 적어 불합격으로만 마감할 수 있습니다. 사진이 없는 기록은 부품 처리 내용을 적고 닫습니다.'
       : '';
     return `${task}${closure} 판정은 즉시 서버에 기록됩니다.`;
   },
@@ -152,21 +200,19 @@ export const applyBar = {
     reason ? `운영 모델로 지정되어 있습니다. ${reason}` : '이미 운영 모델로 지정되어 있습니다.',
   canDesignate: '운영 모델로 지정할 수 있습니다.',
   candidate: '지정할 모델',
-  current: '지금 운영 모델',
+  current: '현재 운영 모델',
   newerDesignation: '새로 학습한 모델의 평가 결과를 확인한 뒤 지정할 수 있습니다.',
   checkBeforeDesignation: (reason: string) => `지정 전에 확인하십시오. ${reason}`,
   details: '운영 모델과 평가 기록 보기',
   otherActions: '다른 작업',
   addAndRetrain: '사진 추가 후 다시 학습',
-  missedLead: (n: number, unit = '개') =>
-    `이 모델은 평가 사진에서 불량 ${n}${unit}${unit === '곳' ? '을' : '를'} 놓쳤습니다. 오늘 현장에 그대로 쓰는 것은 권하지 않습니다. 놓친 불량과 비슷한 사진을 더 넣어 다시 학습하십시오.`,
   missedFigure: (n: number) => `놓친 불량 ${num(n)}장`,
   missedUnmeasured: '놓친 불량 미측정',
   missedShort: (n: number, unit = '개') => `평가 사진에서 놓친 불량이 ${n}${unit} 있습니다.`,
   /** 보류 중. 권하는 일(원인에 따른 단추)은 위 자동 합격 블록에 하나만 둔다 */
   heldLead: '자동 합격 보류 중이므로 폴더 검사의 합격 후보도 사람이 확인합니다.',
   cleanLead:
-    '평가 사진의 불량은 모두 찾았습니다. 현장에 쓰기 전에 현장 사진으로 한 번 더 확인하십시오.',
+    '평가 사진에서 놓친 불량이 없습니다. 현장에서도 놓치지 않는다는 뜻은 아니므로 사용하기 전에 현장 사진으로 확인하십시오.',
   /** 양품만으로 정해 불량을 확인하지 못한 모델 (자동 합격 알약의 "불량 검증 없음") */
   unverifiedLead:
     '불량 검증 없음: 이 모델이 불량을 얼마나 놓치는지는 확인하지 않았습니다. 폴더 검사의 합격은 불량이 없다는 확인이 아닙니다.',
@@ -223,7 +269,7 @@ export const heroes = {
     eyebrow: (name: string) => `결과 확인 · ${name}`,
     sentence: (crops: number, exact: number) =>
       `검증 영역 ${num(crops)}개 중 ${num(exact)}개를 한 글자도 틀리지 않고 읽었습니다`,
-    sentenceNone: '이 리더가 얼마나 정확히 읽는지 잰 기록이 아직 없습니다',
+    sentenceNone: '이 리더의 읽기 정확도를 아직 측정하지 않았습니다',
     factChars: (pct: string) => `글자 정확도 ${pct}`,
     factWhole: (pct: string) => `문자열 전체가 맞은 비율 ${pct}`,
     factAuto: (n: number) =>
@@ -248,9 +294,9 @@ export const heroes = {
       const scope = [validation && `검증 ${num(validation)}장`, test && `시험 ${num(test)}장`]
         .filter(Boolean)
         .join(' · ');
-      return `${scope} 중 복원 뒤 PSNR이 낮아진 사진 ${num(n)}장`;
+      return `${scope} 중 복원 후 PSNR이 낮아진 사진 ${num(n)}장`;
     },
-    worseTitle: '복원 뒤 오히려 나빠진 사진',
+    worseTitle: '복원 후 PSNR이 낮아진 사진',
     worseWhy: (before: string, after: string) =>
       `PSNR이 ${before} dB에서 ${after} dB로 낮아졌습니다.`,
     worseNext:
@@ -264,13 +310,15 @@ export const approvalTargets = {
   more: (n: number, rest: number) => `전체 ${num(n)}장 중 나머지 ${num(rest)}장 보기`,
   partial: (n: number) => `불러온 ${num(n)}장만 화면에서 보기`,
   open: '사진과 이름표 열기',
+  excluded: '제외한 사진 열기',
   missingImage: '미리 보기 불가',
   show: '화면에서 보기',
 } as const;
 
 /** 도우미 패널 */
 export const assistantUx = {
-  introOne: '요청을 적으면 도우미가 대신 진행합니다. 삭제는 승인 뒤에만 실행합니다.',
+  introOne:
+    '요청을 적으면 도우미가 대신 진행합니다. 자료나 설정을 바꾸는 작업은 건마다 승인을 받습니다.',
   moreInfo: '자세히',
   attach: '사진 첨부',
   attachOpen: '사진 첨부 열기',

@@ -14,7 +14,28 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
-def runtime_identity(root):
+def _model_files(root):
+    from backend.engine import model_files
+    applied = root / "acceleration.json"
+    return model_files.paths(root) + ([applied] if os.path.lexists(applied) else [])
+
+
+def runtime_stamp(root):
+    """A cheap sign, taken for every photo, that what ``runtime_identity`` names was replaced or that accelerated
+    inspection was applied, released or suspended. None (a file went away meanwhile) counts as changed."""
+    try:
+        files = tuple((str(path.relative_to(root)), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns,
+                       stat.st_ctime_ns) for path in _model_files(root) for stat in [path.lstat()])
+    except OSError:
+        return None
+    if any(name == "acceleration.json" for name, *_ in files):
+        from backend.engine import inspection_session
+        return files, inspection_session.record_problem(root, inspection_session.read_record(root))
+    return files, None
+
+
+def runtime_identity(root, held=None):
+    """``held`` (``model_files.ModelFiles``): the model as it was read for judging, instead of the files as they are."""
     files = {}
     from backend import engine
     modules = ["inspection_session", "patch_inspection", "dense_patch", "patch_runtime", "getitune_runtime",
@@ -26,10 +47,14 @@ def runtime_identity(root):
         modules.append("oriented_portable")
     sources = [Path(engine.__file__).parent / (name + ".py") for name in modules]
     sources.extend(Path(__file__).with_name(name + ".py") for name in ["routes", "segmentation", "verdict", "anomaly"])
-    models = sorted(p for p in root.glob("**/*") if p.suffix in {".onnx", ".bin", ".xml", ".pt", ".pth", ".ckpt"}
-                    or p.name in {"model_meta.json", "patchcore-input.json", "acceleration.json"})
-    if not any(path.suffix != ".json" for path in models) or any(path.is_symlink() for path in models):
+    models = _model_files(root)
+    if held is None and not any(path.suffix != ".json" for path in models) or any(path.is_symlink() for path in models):
         return None
+    if held is not None:
+        if all(name.endswith(".json") for name in held.digests):
+            return None  # a reader without weights of its own: the ones it uses are not named here
+        files.update(held.digests)
+        models = [path for path in models if path.name == "acceleration.json"]
     for path in models + sources:
         with path.open("rb") as stream:
             files[str(path.relative_to(root)) if path in models else path.name] = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -44,13 +69,18 @@ def runtime_identity(root):
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             pass
-    return digest([files, versions, os.getenv("MODU_PATCH_ORT_DEVICE", "cpu")]) if models else None
+    return digest([files, versions, os.getenv("MODU_PATCH_ORT_DEVICE", "cpu")])
+
+
+def pixel_identity(data):
+    """The photo as people saw it: the same for every file that decodes to the same picture."""
+    with Image.open(io.BytesIO(data)) as image:
+        rgb = ImageOps.exif_transpose(image).convert("RGB")
+        return digest([rgb.size, hashlib.sha256(rgb.tobytes()).hexdigest()])
 
 
 def evidence(data, spec, result, runtime):
-    with Image.open(io.BytesIO(data)) as image:
-        rgb = ImageOps.exif_transpose(image).convert("RGB")
-        pixels = digest([rgb.size, hashlib.sha256(rgb.tobytes()).hexdigest()])
+    pixels = pixel_identity(data)
     context = [pixels, spec["modelId"], runtime, spec["policyState"], spec["policy"], spec["mode"], spec["classes"]]
     regions = result.get("candidates", result.get("regions", result.get("boxes", [])))
     keys = [digest([context, region]) for region in regions]

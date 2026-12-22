@@ -112,9 +112,9 @@ def test_only_a_trusted_current_certificate_with_the_password_gets_a_session(cer
             client = await _session(port, certs)
             try:
                 ns = await client.get_namespace_index(NAMESPACE)
-                await client.get_node(ua.NodeId("Command", ns)).write_value(ua.Variant([7, 1], ua.VariantType.UInt16))
-                assert await link.read() == [7, 1]
-                await link.write([7, 0, 1, 1, 0] + [0] * 8)
+                await client.get_node(ua.NodeId("Command", ns)).write_value(ua.Variant([7, 1, 1, 1, 1, 1, 1], ua.VariantType.UInt16))
+                assert await link.read() == [7, 1, 1, 1, 1, 1, 1]
+                await link.write([7, 0, 1, 1, 0] + [0] * 13)
                 assert list(await client.get_node(ua.NodeId("Status", ns)).read_value())[:3] == [7, 0, 1]
                 endpoints = await client.get_endpoints()
                 assert {(e.SecurityPolicyUri.rsplit("#", 1)[-1], e.SecurityMode) for e in endpoints} == {
@@ -182,7 +182,7 @@ def test_an_unsecured_channel_gets_no_session_even_with_the_right_password(certs
                 try:
                     ns = await client.get_namespace_index(NAMESPACE)
                     await client.get_node(ua.NodeId("Command", ns)).write_value(
-                        ua.Variant([9, 9], ua.VariantType.UInt16))
+                        ua.Variant([9] * 7, ua.VariantType.UInt16))
                     written = True
                 except Exception as error:
                     written = error
@@ -193,7 +193,7 @@ def test_an_unsecured_channel_gets_no_session_even_with_the_right_password(certs
     refused, written, command = asyncio.run(body())
     assert _status(refused) == ua.StatusCodes.BadUserAccessDenied
     assert written is not True
-    assert command == [0, 0]
+    assert command == [0] * 7
 
 
 def test_an_empty_trust_list_accepts_no_client(certs, monkeypatch):
@@ -226,9 +226,9 @@ def test_signed_mode_does_not_start_without_a_password(certs, monkeypatch):
     {"opcua_trust": "/trust"},                                                       # trust without a server certificate
     {"mode": "modbus-server", "opcua_certificate": "/c.pem", "opcua_key": "/k.pem", "opcua_trust": "/t"},
 ])
-def test_incomplete_signed_settings_are_refused(settings):
+def test_incomplete_signed_settings_are_refused(settings, tmp_path):
     base = {"mode": "opcua-server", "host": "127.0.0.1", "port": 4840, "inference_url": "https://server.invalid/x",
-            "spool": "/spool"}
+            "spool": str(tmp_path)}
     with pytest.raises(ValueError, match="signed OPC UA"):
         Config(**{**base, **settings})
 
@@ -246,7 +246,7 @@ def test_the_gateway_serves_parts_over_signed_and_encrypted_opc_ua(certs, tmp_pa
 
     async def body():
         plan = lambda seq: ("pass" if seq % 3 else "reject", "now")  # noqa: E731
-        async with Line("opcua-server", tmp_path / "line", plan=plan, settings=settings, plc_security=security,
+        async with Line("opcua-server", tmp_path / "line", plan=plan, settings=settings, plc_security=security, proven=True,
                         watchdog=1.0, deadline=2.0) as line:
             await line.warm(40)
             for seq in range(1, 13):

@@ -1,5 +1,5 @@
 import type { SuspensionReason } from '../api/anomaly';
-import type { AssistantSettingsView } from '../api/generated';
+import type { AssistantSettingsView, PendingFiles, PendingTranscript } from '../api/generated';
 
 /**
  * 도우미 서버(/api/v2/assistant)의 계약. 서버의 backend/assistant/{api,runtime}.py 가 기준이다.
@@ -65,19 +65,31 @@ export interface ServerEvent {
   /** Server-declared tool and decision for approval events. */
   tool?: string;
   approved?: boolean;
+  /** 도우미에게 반환하지 않고, 승인할 사람이 실제 요청과 비교할 수 있는 값. */
+  writeValues?: unknown;
+  /** 첨부한 창에서 이번 승인에만 표시한다. 과거 사건이나 도우미 입력에 넣지 않는다. */
+  pendingFiles?: PendingFiles | null;
+  /** 확정 요청을 받은 창에서만 보이며 승인·거절 뒤에는 남기지 않는다. */
+  pendingTranscript?: PendingTranscript | null;
   /** approval */
   target?: {
     project_id?: string;
     projectName?: string;
     reindex?: unknown;
     removal?: unknown;
+    classChange?: unknown;
+    writeChange?: unknown;
+    comparisonSplit?: 'test' | 'val';
+    groupKey?: string | null;
     previousProject?: Record<string, unknown>;
+    fieldSettings?: Record<string, unknown>;
     previousSettings?: Record<string, unknown>;
     requestedSettings?: Record<string, unknown>;
     nextSettings?: Record<string, unknown>;
     expectedSettings?: Record<string, unknown>;
     defaultedThresholds?: string[];
     otherSamplePercent?: number;
+    waitingChecks?: unknown;
     sampleScope?: 'anomaly' | 'sorting' | 'inspection' | 'stored';
     name?: string;
     variant?: string | null;
@@ -132,6 +144,8 @@ export interface ServerEvent {
     kid?: string;
     lineKey?: { name: string | null; monitor: boolean; revoked: boolean };
     revision?: number | null;
+    transcriptRegions?: number;
+    replacesTranscript?: boolean;
     mode?: 'team' | 'assigned';
     previousMode?: 'team' | 'assigned';
     previousDefaultRole?: string;
@@ -184,6 +198,8 @@ export interface EventsPage {
   state: RunState;
   message: string;
   events: ServerEvent[];
+  pendingFiles?: PendingFiles | null;
+  pendingTranscript?: PendingTranscript | null;
   /** 질문을 기다리는 동안에만 온다: 실제 이름표 → 도우미에게 보이는 별칭 */
   labelChoices: Record<string, string>;
   cursor: number;
@@ -305,7 +321,12 @@ export interface AssistantApi {
   /** after 이후의 사건 한 쪽(최대 250개) */
   events(runId: string, after: number): Promise<EventsPage>;
   answer(runId: string, requestId: string, answer: string): Promise<void>;
-  approve(runId: string, requestId: string, approve: boolean): Promise<void | RemovalReceipt>;
+  approve(
+    runId: string,
+    requestId: string,
+    approve: boolean,
+    visibleMs?: number,
+  ): Promise<void | RemovalReceipt>;
   /** files 사건에 답한다: 올린 사진의 핸들을 실행에 붙이면 실행이 이어진다. */
   attachFiles(runId: string, requestId: string, handles: string[]): Promise<void>;
   cancel(runId: string): Promise<void>;

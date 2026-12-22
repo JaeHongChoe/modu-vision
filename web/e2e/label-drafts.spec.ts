@@ -241,7 +241,7 @@ test.describe('라벨 초안', () => {
     const bar = drafts(page);
     await bar.locator('summary', { hasText: '찾을 범위' }).click();
     await bar.getByRole('radio', { name: '이 사진과 다음 10장' }).check();
-    await expect(bar.getByText(/비공개 데이터 B의 불량 30장에서 찾은 비율 6% 이하/)).toBeVisible();
+    await expect(bar.getByText(/내부 평가의 불량 사진 30장에서 찾은 비율 6% 이하/)).toBeVisible();
     await expect(bar.getByText(/비슷한 곳: .*Apache-2.0/)).toBeVisible();
     await bar.getByRole('button', { name: /비슷한 곳 찾기/ }).click();
     await expect(bar.getByText(/사진 \d+장에서 초안 \d+개를 만들었습니다./)).toBeVisible();
