@@ -99,6 +99,14 @@ def test_a_map_never_lowers_the_contrast_of_a_scratch(grid):
     assert contrast(preview.getpixel((20, 100)), preview.getpixel((100, 62))) == plain
 
 
+def test_a_very_small_area_gets_an_open_ring():
+    values = np.zeros((64, 64), np.uint8)
+    values[30, 20] = 255
+    drawn = np.asarray(class_activation.outline(values, (512, 512))) > 0
+    spot = np.asarray(Image.fromarray(values).resize((512, 512), Image.Resampling.BILINEAR)) >= 128
+    assert spot.any() and drawn.any() and not (drawn & spot).any()
+
+
 # ---------------------------------------------------------------- notes and the records of management
 
 def test_notes_have_a_limit_of_their_own_and_one_line_for_one_photo(monkeypatch):

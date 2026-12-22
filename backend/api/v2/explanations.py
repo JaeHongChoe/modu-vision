@@ -8,7 +8,6 @@ project, a run or a decision. A photo without a map gets a plain reason with HTT
 import base64
 from collections import OrderedDict
 from contextlib import closing
-from functools import partial
 import hashlib
 import io
 import json
@@ -17,7 +16,6 @@ import os
 import sqlite3
 from pathlib import Path
 import threading
-import time
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Request, Response
@@ -28,7 +26,7 @@ from backend.assistant.catalogue import policy
 from backend.engine import linear_head_map, model_files
 from backend.engine.class_activation import CAM, GRAPH, Unavailable, bounded, check_deadline, explain, method, overlay, tint
 from backend.engine.getitune_runtime import Classifier, classifier
-from backend.engine.model_files import file_digest as _digest
+from backend.engine.model_files import file_digest as _digest  # noqa: F401 (the tests of the second review ask it)
 
 from backend.assistant.route_policy import EXCLUSIONS
 from . import access, explanation_access, image_cache, model_binding, response_models as output, routes, store
@@ -47,7 +45,7 @@ EXCLUSIONS.update(
 LABEL = "모델이 참고한 위치 · 판정 참고용"
 Content = Annotated[str | None, Query(pattern="^[0-9a-f]{64}$")]
 PNG = {200: {"content": {"image/png": {}}}}
-VERSION = "v5"
+VERSION = "v6"
 REASONS = {  # the same sentences as the screen (web/src/messages.explanation.ts)
     "unsupported_model": "이 모델은 모델이 본 곳을 표시하지 않습니다.",
     "model_missing": "검사에 쓴 모델을 찾을 수 없어 표시할 수 없습니다.",

@@ -216,18 +216,21 @@ def _explain(model, source, target):
 
 
 def outline(grid, size):
-    """The border, inside the area, of where the evidence reaches half of its peak.
+    """A line around where the evidence reaches half of its peak, a little outside it.
 
-    Nothing else is drawn: a colour over the area would hide a faint defect from the person who decides. An area that
-    fills the photo gets a frame along its edge."""
+    Nothing covers the area, however small it is: a colour over it would hide a faint defect from the person who
+    decides. Where the area reaches the edge of the photo the line runs along that edge."""
     strength = np.asarray(Image.fromarray(np.asarray(grid, dtype=np.uint8)).resize(size, Image.Resampling.BILINEAR))
     if not strength.any():
         return Image.new("L", size, 0)
     line = max(2, round(max(size) / 200))
-    area = np.pad(strength >= strength.max() / 2, line)
-    inner = np.asarray(Image.fromarray(area.astype(np.uint8) * 255).filter(ImageFilter.MinFilter(2 * line + 1))) > 0
-    border = (area & ~inner)[line:-line, line:-line]
-    return Image.fromarray(border.astype(np.uint8) * 255)
+    area = Image.fromarray((strength >= strength.max() / 2).astype(np.uint8) * 255)
+    inside = area.filter(ImageFilter.MaxFilter(4 * line + 1))
+    border = np.array(inside.filter(ImageFilter.MaxFilter(2 * line + 1)))
+    held = np.array(inside) > 0
+    held[:line] = held[-line:] = held[:, :line] = held[:, -line:] = False
+    border[held] = 0
+    return Image.fromarray(border)
 
 
 def overlay(grid, size, long_side=512):

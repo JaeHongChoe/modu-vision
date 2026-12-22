@@ -112,7 +112,7 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
   const again = await api<ExplanationResponse>(relative(explained[0]!.explanationUrl));
   expect({ ...again, milliseconds: null }).toEqual({ ...status, milliseconds: null });
 
-  // 결과 화면: 오판정 목록에서는 꺼져 있고, 크게 보기에서는 모델이 불량으로 답한 사진만 켜져 있다.
+  // 결과 화면: 오판정 목록에서는 꺼져 있고, 크게 보기도 어느 답이든 꺼진 채 열린다.
   await page.goto(`/p/${id}/result`);
   const ids = new Set(explained.map((p) => p.photoId));
   const wrong = results.mistakes.filter((m) => m.photo && ids.has(m.photo.id)).length;
@@ -215,6 +215,24 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
   await toggle.check();
   if (shown === 'map') await expect(layer).toBeVisible();
   await expect(heading).toHaveText(shownAt);
+
+  // 화면을 다시 열면 켜 두었던 표시가 이어지지 않는다. 모델이 불량으로 답한 사진도 그대로 열린다.
+  await openReview(page, id, start.body.id);
+  const rejected = photos.items.filter((r) => r.prediction !== '양품').map((r) => `No. ${r.id}`);
+  const number = async () => (await heading.innerText()).match(/No\. \d+/)?.[0] ?? '';
+  await expect(heading).toContainText('No.');
+  await expect(toggle).not.toBeChecked();
+  for (let i = 1; i < photos.items.length && !rejected.includes(await number()); i++) {
+    const left = await number();
+    await page.keyboard.press(']');
+    await expect.poll(number).not.toBe(left);
+    await expect(toggle).not.toBeChecked();
+  }
+  expect(rejected).toContain(await number());
+  await expect(layer).toHaveCount(0);
+  await capture(page, 'review-defect-map-off');
+  await toggle.check();
+  if ((await mapOrReason(review, layer)) === 'map') await capture(page, 'review-defect-map-on');
 
   // 지도를 열고 끄는 동안 서버의 판정·순서·확정은 하나도 바뀌지 않았다.
   expect(await rowsOf(run)).toEqual(before);
