@@ -33,7 +33,7 @@ class Model:
         self.files = files
         self.session = files.session("patchcore.onnx", _options())  # serves the first photo
 
-    def open(self):
+    def next_session(self):
         ready, self.session = self.session, None
         return ready or self.files.session("patchcore.onnx", _options())
 
@@ -44,7 +44,7 @@ def evaluate(root, source, shapes=(), model=None):
         engine = session(root)
     else:
         cfg = model.files.json("patchcore-input.json")
-        engine = model.open()
+        engine = model.next_session()
     a = score_map(
         source, cfg, lambda b: engine.run(None, {engine.get_inputs()[0].name: b})[0]
     )
