@@ -78,7 +78,7 @@ EXCLUSIONS["set_unnumbered_parts"] = "번호 없이 찍은 사진이 부품 하�
 INDEX = "evaluationSheets"
 CAPACITY = "reviewCapacity"
 CAPACITY_AT = "reviewCapacityAt"
-RULES = 2
+RULES = 3
 """Version of the counting rules. A sheet stored under earlier rules keeps its figures and is marked."""
 FOLDER = "evaluation-sheets"
 TASKS = ("classification", "anomaly", "detection", "segmentation")

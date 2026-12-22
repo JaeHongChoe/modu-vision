@@ -405,8 +405,9 @@ def test_a_blind_reader_is_refused_alike_by_every_route(team):  # noqa: F811
     assert api.post(base + missing + "/reports", headers=member).json()["code"] == "blind_second_check"
 
 
-@defect("decision_records.require_unmasked_summary still refuses for a waiting line pass; the guard branch "
-        "(rc-guard-1) leaves line records out. Remove this mark when it is merged")
+@defect("Part B (C4): decision_records.require_unmasked_summary still refuses for a waiting line pass. Ruling G9: a "
+        "live total for a hidden reader counts a waiting first opinion as undecided and is not refused. The guard branch "
+        "(rc-guard-1) brings that; remove this mark at its turn")
 def test_blind_refusal_is_independent_of_first_answer(team):  # noqa: F811
     api, project, pid, base, _ = blind_project(team)
     row = dict(decisionId="b" * 32, time=datetime.now(timezone.utc).isoformat(), name="test.png",

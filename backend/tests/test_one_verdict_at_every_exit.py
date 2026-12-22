@@ -491,7 +491,7 @@ def report(case):
     if said := _then(case, case.state):
         assert row[pass_stops.RECORDED_HEADING] == said, row
     facts = dict(next(t for t in tables if t.name == "보고서 정보").rows)
-    assert (facts["현재 재검"], row["처리 상태"] == "합격 보류 · 재검 필요") == (int(row["현재 판정"] == REVIEW), bool(stop)), facts
+    assert (facts["확인 대기"], row["처리 상태"] == "합격 보류 · 재검 필요") == (int(row["현재 판정"] == REVIEW), bool(stop)), facts
     return row["현재 판정"], stop
 
 
@@ -510,8 +510,11 @@ def evaluation_sheet(case):
         counted.setattr(evaluation_sheets, "read_records", lambda *_: chosen)
         counted.setattr(evaluation_sheets, "current_basis", lambda *_: ("model", evaluation_records.criterion_of(
             dict(reviewThreshold=.5, defectThreshold=.5, normalLabel="good"))))
+        # Every record is one of the selection, whatever a case did to the criterion after it was inspected.
+        start = min(r["arrived"] for r in chosen) - timedelta(seconds=1)
+        counted.setattr(evaluation_sheets, "fixed_at", lambda *_: (start, "designation", True))
         figures, rows, _ = evaluation_sheets.figures(case.project, state)
-    assert figures.load.waiting == sum(r["now"] == REVIEW for r in chosen)
+    assert (figures.load.records, figures.load.waiting) == (len(chosen), sum(r["now"] == REVIEW for r in chosen))
     assert {row["held"] for row in rows} <= {r["held"] for r in chosen}
     return record["now"], record["held"]
 
@@ -647,7 +650,7 @@ def test_the_cards_the_tabs_and_the_files_of_one_inspection_add_up(reviewers, mo
     monkeypatch.setattr(report_tables, "report_person", lambda request: lambda value: value)
     monkeypatch.setattr(report_tables, "display_zone", lambda request: timezone.utc)
     tables = report_tables.make_inspection(request, project, store.v2_dir(project) / "inspections" / run_id(run), datetime.now(timezone.utc))
-    printed = dict(next(t for t in tables if t.name == "보고서 정보").rows)["현재 재검"]
+    printed = dict(next(t for t in tables if t.name == "보고서 정보").rows)["확인 대기"]
     assert (shown.count("REVIEW"), filed.count(REVIEW), printed) == (5, 5, 5)
     counts = {verdict: cards["counts"].get(verdict, 0) for verdict in ("OK", "NG", "REVIEW")}
     assert counts == tabs == dict(OK=0, NG=1, REVIEW=5) and cards["reviewCount"] == 5

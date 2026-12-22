@@ -154,11 +154,11 @@ def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  
     page = cover_part(html)
     kpi = dict(re.findall(r'k-label">([^<]+)</p><p class="k-value">([^<]+)</p>', page))
     assert kpi == {"놓친 불량 정정": "1장", "재검률": "50.0%", "과검출 정정": "0장", "확인 없이 자동 합격": "1장"}
-    assert "자동 판정 재검 2장 / 처리 4장 · 재검 대기 1장" in page
-    assert "자동 판정 재검 2장 / 처리 4장 · 재검 대기 1장" in sheets
+    assert "자동 판정 재검 2장 / 처리 4장 · 확인 대기 1장" in page
+    assert "자동 판정 재검 2장 / 처리 4장 · 확인 대기 1장" in sheets
     # The photo a person settled still counts as sent to review, and no longer as waiting.
     text = re.sub(r"(<[^>]+>\s*)+", "|", html)
-    assert "|처음 재검|2|재검 대기|1|" in text and "현재 재검" not in text
+    assert "|처음 재검|2|확인 대기|1|" in text and "현재 재검" not in text
     # The live count is kept in SQL beside the settle paths; it must stay the report's 확인 대기.
     assert inspection.status(root, project=project)["reviewCount"] == 1
     assert "미처리 1장" not in page
@@ -202,7 +202,7 @@ def test_stopped_inspection_reports_review_among_processed_photos(server, proces
     page = cover_part(html)
     assert f'k-label">재검률</p><p class="k-value">{rate}</p>' in page
     assert "재검률" in sheets and rate in sheets
-    for words in (f"자동 판정 재검 {processed}장 / 처리 {processed}장", f"재검 대기 {processed}장",
+    for words in (f"자동 판정 재검 {processed}장 / 처리 {processed}장", f"확인 대기 {processed}장",
                   f"미처리 {3 - processed}장", "다시 검사하십시오"):
         assert words in page and words in sheets, words
     assert f"<td>미처리</td><td>미처리</td><td>{3 - processed}</td>" in html

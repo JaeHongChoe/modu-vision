@@ -1027,7 +1027,7 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
     kpis = [
         Kpi("놓친 불량 정정", f"{misses:,}장", "자동 합격을 사람이 불합격으로 고친 사진", "fail" if misses else "muted"),
         Kpi("재검률", percent(sent, processed),
-            f"자동 판정 재검 {sent:,}장 / 처리 {processed:,}장 · 재검 대기 {pending:,}장", "review"),
+            f"자동 판정 재검 {sent:,}장 / 처리 {processed:,}장 · 확인 대기 {pending:,}장", "review"),
         Kpi("과검출 정정", f"{false_rejects:,}장", "자동 불합격을 사람이 합격으로 고친 사진", "muted"),
         Kpi("확인 없이 자동 합격", f"{unseen:,}장", "사람이 보지 않은 사진의 불량 여부는 알 수 없습니다", "muted"),
     ]
@@ -1061,7 +1061,7 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
         Bar("과검출 정정", [("자동 불합격 → 합격", false_rejects, "muted")]),
         Bar("재검 → 합격", [("재검 → 합격", sum(p["final"] == "OK" for p in held_review), "pass")]),
         Bar("재검 → 불합격", [("재검 → 불합격", sum(p["final"] == "NG" for p in held_review), "fail")]),
-        Bar("재검 대기", [("재검 대기", pending, "review")]),
+        Bar("확인 대기", [("확인 대기", pending, "review")]),
         Bar("확인 없이 합격", [("확인 없이 자동 합격", unseen, "none")]),
     ]
     charts = [
@@ -1069,7 +1069,7 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
               legend=legend(("합격", "pass"), ("재검", "review"), ("불합격", "fail"), ("미처리", "none"))),
         Chart("사람 확인 결과", "사진 수 (장)", "장", second_bars,
               legend=legend(("유지", "accent"), ("놓친 불량 정정", "miss"), ("재검 → 합격", "pass"),
-                            ("재검 → 불합격", "fail"), ("재검 대기", "review"), ("확인 없음", "none")),
+                            ("재검 → 불합격", "fail"), ("확인 대기", "review"), ("확인 없음", "none")),
               note="놓친 불량·과검출은 사람이 자동 판정을 뒤집은 기록만 셉니다. 전체 사진에 독립 정답은 없습니다."),
     ]
     notes = (["시험 결과로 부품의 출하 여부를 결정하지 마십시오. 이 검사에는 독립 정답이 없습니다."]

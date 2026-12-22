@@ -865,11 +865,11 @@ def make_inspection(request, project, root, generated, job_id=None):
                 decisions.thumbnails[index] = image
         info.rows.append(["검사 사진",len(decisions.rows)])
         if sorting:
-            info.rows.extend([key, counts[key]] for key in ("자동 분류","사람 확정","재검 대기","불합격 마감","미처리"))
+            info.rows.extend([key, counts[key]] for key in ("자동 분류","사람 확정","확인 대기","불합격 마감","미처리"))
         else:
             counted = review_counts.inspected((row["automatic"], row["final"], row["processed"]) for row in outcomes)
             info.rows.extend([["처리한 사진", counted["judged"]], ["미처리", counted["unprocessed"]]])
-            info.rows.extend([["놓친 불량 정정",len(misses)],["과검출 정정",counts["falseRejects"]],["처음 재검",counted["sent"]],["재검 대기",counted["waiting"]]])
+            info.rows.extend([["놓친 불량 정정",len(misses)],["과검출 정정",counts["falseRejects"]],["처음 재검",counted["sent"]],["확인 대기",counted["waiting"]]])
         info.rows.append(["검사 검토자",", ".join(sorted(reviewers)) or None])
         classes = Table("종류·판정별 집계", ("모델 분류·판정","현재 판정","사진 수"))
         classes.rows.extend([label(k[1]),label(k[2]),count] for k,count in counts.items() if isinstance(k,tuple))
