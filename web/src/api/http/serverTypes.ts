@@ -14,7 +14,7 @@ import type {
 } from '../generated';
 import type { EffectiveAccess, InputIssueSample, InputIssues } from '../generated';
 import type { AnomalyReadiness } from '../anomaly';
-import type { Box } from '../types';
+import type { Box, DesignationBlocker, DuplicateConflicts, LargePhotoEstimate } from '../types';
 import type { AlignmentVerdict, OrientedMetrics } from '../oriented';
 
 /** /api/v2 의 응답 모양 (docs/rebuild/api-v2.md "계약"과 같다). 화면은 이 타입을 모른다. */
@@ -113,6 +113,9 @@ export interface ServerCountsOnly {
 }
 
 export interface ServerEstimate {
+  conflictingDuplicates?: DuplicateConflicts | null;
+  designationBlocker?: DesignationBlocker | null;
+  largePhotos?: LargePhotoEstimate | null;
   labelChecks?: TrainingLabelChecks | null;
   initializationWarning?: string;
   initializationReason?: 'file_missing' | 'hash_mismatch' | 'disabled' | 'server_disabled' | null;
@@ -141,7 +144,7 @@ export interface ServerPhotoPage {
 export interface ServerTimeEstimate {
   elapsedSeconds?: number | null;
   remainingSeconds?: number | null;
-  basis: 'pace' | 'history' | 'estimating' | 'finishing' | 'stopping' | 'done';
+  basis: 'pace' | 'history' | 'estimating' | 'unmeasured' | 'finishing' | 'stopping' | 'done';
   finishedCandidates?: number | null;
   totalCandidates?: number | null;
 }
@@ -205,6 +208,10 @@ export interface ServerEvaluation {
   validationPolicy?: Record<string, unknown> | null;
   /** 요청한 모델의 운영 근거 (지금 프로젝트 목표 적용). 있으면 validationPolicy보다 먼저 쓴다 */
   operatingEvidence?: Record<string, unknown> | null;
+  /** 분류 모델이 본 곳을 물을 수 있는 검증·시험 사진 (그 모델이 지도를 만들 수 있을 때만) */
+  explanationPhotos?: ModelResultsResponse['explanationPhotos'];
+  /** 저장한 평가가 검사와 다른 방향으로 읽은 사진 (이전에 평가한 분류 모델에만) */
+  evaluationOrientation?: ModelResultsResponse['evaluationOrientation'];
 }
 
 export interface ServerJudgment {

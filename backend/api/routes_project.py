@@ -21,7 +21,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from backend.engine.checkpoint_paths import set_active_project_models_dir, active_project_models_dir
 from backend.engine.annotation_storage import migrate_legacy_dataset_overlay
-from backend.engine.project_labelsets import activate_labelset, create_labelset, labelset_root, load_labelsets
+from backend.api.read_requests import reading
+from backend.engine.project_labelsets import (
+    activate_labelset, create_labelset, labelset_root, load_labelsets, recorded_labelset,
+)
 from backend.engine.project_archive import ArchiveError, create_archive, restore_archive
 from backend.engine.project_migration import preview_migration, legacy_preview_migration, apply_migration, normalize_legacy_manifest, restore_migration, finish_migration, MigrationError
 
@@ -96,7 +99,17 @@ def _activate_project(request: Request, project: Dict[str, Any]) -> Dict[str, An
         return _activate_project_locked(request, project)
 
 
+def _reconcile_pass_policy(project: Dict[str, Any]) -> None:
+    """A project opened or restored may carry automatic-pass releases or a looser target stored by an earlier version."""
+    try:
+        from backend.api.v2 import designation
+        designation.reconcile_pass_policy(project)
+    except Exception:
+        logging.getLogger(__name__).exception("Pass policy reconciliation failed for %s", project.get("id"))
+
+
 def _activate_project_locked(request: Request, project: Dict[str, Any]) -> Dict[str, Any]:
+    _reconcile_pass_policy(project)
     account=getattr(request.state,'account_user',None)
     accounts=getattr(request.app.state,'accounts',None)
     local_registry=getattr(request.app.state,'local_projects',None)
@@ -150,6 +163,17 @@ def _activate_project_locked(request: Request, project: Dict[str, Any]) -> Dict[
 
 class RemovedProjectTask(HTTPException):
     """Opening this saved project requires a model family that was discontinued."""
+
+
+class IncompleteProject(HTTPException):
+    """A project file is missing without which a read would silently answer for other settings.
+
+    ``project`` is the project as its own file describes it, for the access check and the project list."""
+
+    def __init__(self, project: Dict[str, Any]):
+        super().__init__(409, detail="프로젝트의 라벨 세트 목록 파일(labelsets.json)이 없어 선택한 라벨 세트를 확인할 수 없습니다. "
+                                     "아무것도 바꾸지 않았습니다. 백업에서 이 파일을 되돌린 뒤 다시 여십시오.")
+        self.project = project
 
 
 def _load_project(path: Path) -> Dict[str, Any]:
@@ -214,11 +238,13 @@ def _load_project_unfenced(path: Path) -> Dict[str, Any]:
         ProjectConfigResponse.model_validate(saved)
         _check_dataset_source(path, saved.get("source_dataset_dir"))
         stage = "legacy-normalization"
-        normalize_legacy_manifest(path)
+        if not reading():
+            normalize_legacy_manifest(path)
         stage = "normalized-manifest-read"
         saved = json.loads(manifest.read_text(encoding='utf-8'));data=dict(saved)
         stage = "labelset-read"
-        active_set = load_labelsets(path)["active_id"]
+        incomplete = reading() and not (path / "labelsets.json").exists() and recorded_labelset(saved) != "default"
+        active_set = recorded_labelset(saved) if incomplete else load_labelsets(path, create=not reading())["active_id"]
         data.update({
             "project_dir": str(path),
             "dataset_dir": str(path / "dataset"),
@@ -254,8 +280,10 @@ def _load_project_unfenced(path: Path) -> Dict[str, Any]:
                 break
             cause = cause.__cause__
         raise HTTPException(status_code=422, detail=f"프로젝트 파일(project.json)을 읽을 수 없습니다: {exc} [{';'.join(diagnostics)}]") from exc
-    if any(project[key] != saved.get(key) for key in
-           ("project_dir", "dataset_dir", "models_dir", "reports_dir", "annotations_dir")):
+    if incomplete:
+        raise IncompleteProject(project)
+    if not reading() and any(project[key] != saved.get(key) for key in
+                             ("project_dir", "dataset_dir", "models_dir", "reports_dir", "annotations_dir")):
         _write_json(manifest, project)
     for key in ("dataset_dir", "models_dir", "reports_dir", "annotations_dir"):
         Path(project[key]).mkdir(parents=True, exist_ok=True)

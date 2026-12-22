@@ -1,0 +1,150 @@
+"""Replay immutable classification scores at the effective pass criterion.
+
+The confusion matrix measures class errors. A defect with a good top class is a
+miss only if the criterion also lets it pass, before any operational hold. Keep
+the original class errors alongside this figure for the stricter approval rule.
+This module reads scores only. It never evaluates or selects a candidate.
+"""
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import verdict
+
+
+def test_rows(entry, classes):
+    """Use only a complete, already recorded held-out evaluation of this model."""
+    return replay(entry, classes)[0]
+
+
+def replay(entry, classes):
+    """``(scores, problem)`` for the recorded held-out evaluation.
+
+    ``problem`` is None when there is nothing to replay (no held-out record) or the replay
+    succeeded. Otherwise the held-out record exists but cannot be recomputed row by row, and
+    ``problem`` names why and how many of its rows could not be matched. Such a record is never
+    read as fewer misses than the stored evaluation: callers fall back to the stored figures.
+    """
+    evaluation = entry.get("evaluation") or {}
+    if evaluation.get("split") != "test":
+        return None, None
+    rows = evaluation.get("predictionRows")
+    matrix = evaluation.get("confusion") or {}
+    labels = matrix.get("labels")
+    listed = rows if isinstance(rows, list) else []
+    recorded = evaluation.get("total", len(listed))
+    count = max(recorded, len(listed)) if type(recorded) is int else len(listed)
+
+    def unusable(reason, unmatched=None):
+        return None, dict(reason=reason, rows=count, unmatched=count if unmatched is None else unmatched)
+
+    if not listed or not isinstance(labels, list) or not all(isinstance(name, str) for name in labels) \
+            or len(set(labels)) != len(labels) or set(labels) != set(classes):
+        return unusable("incomplete_record")
+    index = {name: i for i, name in enumerate(labels)}
+    cells = [[0 for _ in labels] for _ in labels]
+    seen = set()
+    scores = []
+    failures = dict(photo=0, confidence=0, duplicate=0, label=0)
+    for row in listed:
+        if not isinstance(row, dict):
+            failures["label"] += 1
+            continue
+        truth, pred, score = row.get("truth"), row.get("prediction"), row.get("confidence")
+        pid = row.get("photoId")
+        if not isinstance(truth, str) or not isinstance(pred, str) or truth not in index or pred not in index:
+            failures["label"] += 1
+        elif type(score) not in (int, float) or not 0 <= score <= 1:
+            failures["confidence"] += 1
+        elif not isinstance(pid, str) or not pid:
+            failures["photo"] += 1
+        elif pid in seen:
+            failures["duplicate"] += 1
+        else:
+            seen.add(pid)
+            cells[index[truth]][index[pred]] += 1
+            scores.append((truth, pred, score))
+    unmatched = sum(failures.values())
+    if unmatched:
+        reason = {"photo": "missing_photo", "confidence": "missing_confidence",
+                  "duplicate": "duplicate_photo", "label": "incomplete_record"}[max(failures, key=failures.get)]
+        return unusable(reason, unmatched)
+    if evaluation.get("usedForSelection"):
+        return unusable("used_for_selection")
+    if recorded != len(listed) or (entry.get("splitCounts") or {}).get("test", len(listed)) != len(listed):
+        return unusable("incomplete_record")
+    if cells != matrix.get("cells"):
+        return unusable("confusion_mismatch")
+    frozen = entry.get("frozenResults") or {}
+    if frozen and (frozen.get("split") != "test" or frozen.get("confusion") != matrix
+                   or frozen.get("total", len(listed)) != len(listed) or frozen.get("usedForSelection")):
+        return unusable("fixed_results_mismatch")
+    return scores, None
+
+
+@dataclass
+class Assessment:
+    policy: dict
+    normal: set
+    validation: list
+    test: list | None
+    held_out_problem: dict | None = None
+    classes: list | None = None
+
+    def unavailable(self, entry):
+        """Why this model's recorded held-out result could not be replayed, or None.
+
+        None also when there is no held-out record. Callers then keep the stored figures."""
+        if self.test is not None:
+            return None
+        if self.held_out_problem:
+            return self.held_out_problem
+        labels = self.classes or ((entry.get("evaluation") or {}).get("confusion") or {}).get("labels") or []
+        return replay(entry, labels)[1]
+
+    def scores(self, split):
+        return self.validation if split == "val" else self.test if split == "test" else None
+
+    def facts(self, split):
+        rows = self.scores(split)
+        if not rows:
+            return None
+        counts = self.policy["counts" if split == "val" else "testCounts"]
+        if not counts["defects"]:
+            return None
+        return dict(split=split, total=counts["total"], defects=counts["defects"], missed=counts["missed"],
+                    overcalls=counts["rejected"] if counts["good"] else None, missedLocations=None,
+                    misclassifiedDefects=sum(t not in self.normal and p in self.normal for t, p, _ in rows))
+
+
+def read(project, state, model_id, entry, *, recorded_roles=None):
+    """A shared read model for results, the model list, designation and reports."""
+    from backend.engine.getitune_runtime import classifier
+    from . import routes
+
+    if project["task"] != "classification" or entry.get("inputFormatBlocked") or entry.get("deletedAt"):
+        return None
+    model = classifier(model_id, Path(project["models_dir"]))
+    if model is None:
+        return None
+    if recorded_roles is not None:
+        from . import store
+        state = dict(state, normal_label=recorded_roles.get("normal_label"),
+                     explicit_roles=store.explicit_roles(recorded_roles),
+                     normal_aliases=recorded_roles.get("normal_aliases", []))
+    normal = verdict.project_normal_classes(model.metadata["classes"], state)
+    if not normal:
+        return None
+    rows = model.validation_scores()
+    if rows is None:
+        return None
+    policy = routes._validation_policy(model, state, scores=rows)
+    if not policy:
+        return None
+    cutoff, reject = policy["effectiveThreshold"], policy["effectiveDefectThreshold"]
+    held_out, problem = replay(entry, model.metadata["classes"])
+    policy["testCounts"] = verdict.validation_counts(held_out, normal, cutoff, reject) if held_out else None
+    from . import evaluation_orientation
+    if policy.get("reason") not in verdict.NO_VALID_CUTOFF and not evaluation_orientation.stands(project, model_id, entry):
+        # The recorded figures stay visible. They may not support an automatic pass.
+        policy = dict(policy, **routes.MISSING_EVALUATION)
+    return Assessment(policy, normal, rows, held_out, problem, list(model.metadata["classes"]))

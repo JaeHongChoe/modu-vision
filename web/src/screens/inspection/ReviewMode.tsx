@@ -8,6 +8,12 @@ import { CheckIcon, SortIcon } from '../../components/icons';
 import { evidence as E } from '../../messages.evidence';
 import { RunRejectNotice } from '../operation/RejectSafetyNotice';
 import { HeldNote } from '../result/PassEvidence';
+import {
+  ExplanationControls,
+  useMapSwitch,
+  ExplanationLayer,
+  useExplanation,
+} from '../../components/HeatmapOverlay';
 import { weak as W } from '../../messages.weak';
 import {
   type ReactNode,
@@ -33,6 +39,7 @@ import {
   type Project,
 } from '../../api';
 import { ZoomStage, type ZoomTiles } from '../../components/ZoomStage';
+import { mapStartsOn } from '../../domain/explanation';
 import { corners, type Rotated } from '../../domain/rotated';
 import { pixelsFor } from '../../domain/pixels';
 import { shortcuts as SC, stageNav as SN } from '../../messages.workscreen';
@@ -54,6 +61,7 @@ import {
   inspectionOutlines,
   isCarried,
   isPending,
+  previousDecisionLine,
   runHeadline,
   reviewPrefetchCount,
   reviewRunStatus,
@@ -70,18 +78,28 @@ import { formatTimeOfDay } from '../../domain/format';
 import { reviewFlow as RF } from '../../messages.review';
 import { reviewKeys as RK, watchHistory } from '../../messages.inspect';
 import { currentLast, latestRow, remainingReview, useDecisions } from './useDecisions';
+import { photoKey, type ConfirmToken } from './confirmGate';
+import {
+  ConfirmGuardContext,
+  confirmButtonHandlers,
+  useConfirmGate,
+  usePendingPass,
+} from './useConfirmGate';
 import {
   isProcessingFailed,
   modelOpinion,
   overturned,
+  passConfirmation,
   passNeedsConfirm,
 } from '../../domain/reviewOpinion';
 
 /**
  * 한 장씩 확인. 번호는 서버가 매긴 사진 번호라 바뀌지 않고, 순서는 재검 → 불합격 → 확정한 재검 → 합격이다.
  * 키보드: ← → (J K) 이전·다음, P 합격으로 확정, F 불합격으로 확정 (종류 분류는 1~9), Z 또는 Ctrl+Z 되돌리기, O 찾은 영역, Esc 목록.
- * 누르고 있어 반복되는 키는 받지 않는다 (한 번 누름이 한 장이다).
- * 불량을 합격으로 내보내지 않는다: 모델이 불량으로 보았거나 판정하지 못한 사진의 합격 확정은 한 번 더 눌러야 하고,
+ * 누르고 있어 반복되는 키는 받지 않고, 확정에 쓴 키는 뗀 뒤에야 다음 확정을 받는다 (한 번 누름이 한 장이다).
+ * 확정(키·마우스·터치, 두 사람 확인 포함)은 사진이 다 그려져 보인 지 0.4초가 지난 뒤에만 받고, 누른 순간의 사진에 묶인다
+ * (confirmGate.ts). 불량을 합격으로 내보내지 않는다: 모델이 양품으로 본 사진의 합격 확정은 한 번이고, 모델이 불량으로
+ * 보았거나 판정하지 못한 사진, 판정 근거가 바뀐 사진, 이전에 사람이 불합격으로 확정한 사진의 합격 확정은 한 번 더 눌러야 한다.
  * 불합격 확정은 늘 한 번이다. 확정은 누른 즉시 서버에 감사 기록으로 남고, 되돌리기도 기록으로 남는다. 큰 사진은 지금 것과 다음 두 장만 미리 받는다.
  * 찾은 영역·후보 표시는 끌 수 있고, 끄면 사진 원본 그대로 보인다.
  */
@@ -95,6 +113,7 @@ export function ReviewMode({
   rank,
   more,
   check,
+  hideDecision = false,
   assignment,
   listLabel = M.filterAll,
   returnToToday = false,
@@ -123,6 +142,8 @@ export function ReviewMode({
    * 사진·근거·확대는 그대로 쓴다.
    */
   check?: ReactNode;
+  /** 앞선 판정을 보지 않는 두 사람 확인: 사진의 지금 판정을 가리고, 단축키 안내도 직접 판정으로 바꾼다. */
+  hideDecision?: boolean;
   /** 오늘에서 맡은 사진을 보고 있을 때만 맡기 해제를 보인다. */
   assignment?: ReactNode;
   listLabel?: string;
@@ -153,6 +174,7 @@ export function ReviewMode({
   const periodFor = useMemo(() => watchPeriods(run, lastNormal), [run, lastNormal]);
   /** 합격 확정을 한 번 더 기다리는 사진 번호 (모델이 불량으로 본 사진) */
   const [armed, setArmed] = useState<number | null>(null);
+  const passReady = usePendingPass(armed);
   const urls = useInspectionUrls(project.id, run.id, '');
   const [overlay, setOverlay] = useState(true);
   const [highlight, setHighlight] = useState<{ rowId: number; index: number } | null>(null);
@@ -306,7 +328,7 @@ export function ReviewMode({
   // 미리 받은 사진이어도 현재 화면의 onLoad 전에는 확정할 수 없다.
   const prefetchView = usePrefetchInspectionPhotoView(project.id, run.id);
   const upcoming = useRef(new Map<string, HTMLImageElement>());
-  const lookahead = inFlight || events.length ? reviewPrefetchCount(photoView.data) : 2;
+  const lookahead = reviewPrefetchCount(photoView.data, inFlight + events.length);
   useEffect(() => {
     if (tiled === null) return;
     let active = true;
@@ -355,9 +377,26 @@ export function ReviewMode({
   );
   const view = photoView.isPending ? undefined : (photoView.data ?? null);
   const blind = !!row && isAuditSample(row);
-  const returned = row?.returnedForDisagreement && isPending(row);
   const independent = row?.reason === 'legacy_model_inputs';
+  // 이전 판정이 바뀌어 돌아온 사진은 처음 재검을 요청한 모델 사유와 지금의 사유를 구분한다.
+  const returned =
+    row?.returnedForDisagreement && isPending(row)
+      ? RF.returned
+      : row?.needsReview && !blind && !independent && !check
+        ? previousDecisionLine(row, 'row', sorting)
+        : null;
   const showOverlay = overlay && !blind && !independent;
+  // 모델이 본 곳 (분류): 불량으로 답한 사진은 처음에 켜 두고, 양품으로 답한 사진은 그 사진에서 켤 때만 보인다.
+  // 사진 준비·확정과 따로 겹치는 표시일 뿐이다.
+  const [mapOn, setMapOn] = useMapSwitch(
+    row?.id,
+    mapStartsOn(row?.prediction, [row?.appliedNormalLabel, lastNormal], sorting),
+  );
+  const [mapOpacity, setMapOpacity] = useState(60);
+  const mapShown = !check && !blind && !independent && Boolean(row?.explanationUrl);
+  // 확정이나 되돌리기로 판정 상태가 바뀌면 받아 둔 지도를 쓰지 않고 볼 수 있는지 다시 묻는다.
+  const map = useExplanation(row?.explanationUrl, mapShown && mapOn, row?.decisionRevision);
+  const mapUrl = mapShown && mapOn && map.data?.available ? (map.data.mapUrl ?? null) : null;
   const imageSrc = !row
     ? ''
     : view || (view === undefined && tiled)
@@ -370,6 +409,21 @@ export function ReviewMode({
   const processFailed = !!row && isProcessingFailed(row);
   const unavailable = processFailed || imageFailed;
   const rowPending = row !== undefined && canDecide(row) && !claimed.has(row.id) && !locked;
+  /** 확정이 적용될 사진의 식별 (같은 번호라도 판정 기록이 바뀌면 다른 사진) */
+  const rowKey = row ? photoKey(row.id, row.decisionRevision) : null;
+  /**
+   * 확정 보호가 기다리는 화면: 사진이 다 그려졌을 때. 처리하지 못한 사진을 열 수도 없으면 화면에 보이는 것은
+   * 그 안내이고 할 수 있는 확정은 사유를 적은 불합격 마감뿐(서버가 합격을 거절한다)이므로, 안내가 보인 때부터 같은 0.4초를 잰다.
+   */
+  const gateShown = imageReady || (processFailed && imageFailed);
+  const confirmGate = useConfirmGate(gateShown && rowKey !== null ? rowKey : null);
+  useEffect(() => {
+    if (!confirmGate.open) setArmed(null);
+  }, [confirmGate.open]);
+  const guard = useMemo(
+    () => ({ ...confirmGate, photo: gateShown ? rowKey : null }),
+    [confirmGate, gateShown, rowKey],
+  );
   useLayoutEffect(() => {
     // 근거로 삼은 판정이 바뀌면 이전의 합격 대기와 마감 사유를 재사용하지 않는다.
     setArmed(null);
@@ -389,7 +443,9 @@ export function ReviewMode({
   const countKeys = rowPending && !unavailable ? Math.min(9, choices.length) : 0;
   const digitKeys = countKeys === 0 ? null : countKeys === 1 ? '1' : `1–${countKeys}`;
   const shortcutRows = check
-    ? SC.reviewSecond(hasOverlay)
+    ? hideDecision
+      ? SC.reviewSecondBlind(hasOverlay)
+      : SC.reviewSecond(hasOverlay)
     : unavailable || locked
       ? SC.reviewUnavailable
       : sorting
@@ -428,15 +484,18 @@ export function ReviewMode({
   }, [armed]);
 
   const decide = useCallback(
-    (choice: { decision: string; label: string }) => {
+    (choice: { decision: string; label: string }, token: ConfirmToken) => {
       if (!imageReady || !row || !rowPending || undoing || processFailed) return;
+      // 누른 순간의 사진과 지금 적용할 사진이 다르면(그사이 사진이 바뀌었으면) 버린다.
+      if (token.photo !== rowKey || !confirmGate.gate.stillShown(token)) return;
       // 불량 쪽 사진의 합격은 두 번째 누름에서만 기록한다. 다른 확정은 대기 중인 합격을 지운다.
       if (!sorting && choice.decision === 'OK' && confirmPass && armed !== row.id) {
         setArmed(row.id);
         return;
       }
+      if (choice.decision === 'OK' && !passReady) return;
       setArmed(null);
-      record(row, choice);
+      record(row, choice, token.visibleMs);
       // 단추로 확정하면 단추가 꺼져 초점이 body로 빠지므로, 키로 확정할 때와 같이 사진 보기에 둔다.
       focusStage(true);
       // 확정을 누르면 다음 재검 대기 사진으로 넘어간다.
@@ -452,11 +511,15 @@ export function ReviewMode({
       sorting,
       confirmPass,
       armed,
+      passReady,
       processFailed,
       focusStage,
+      rowKey,
+      confirmGate.gate,
     ],
   );
 
+  const press = confirmGate.press;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
@@ -508,10 +571,21 @@ export function ReviewMode({
       } else if (key === 'o' && hasOverlay) toggleOverlay();
       else if (key === 'z') {
         if (last && !lastLocked && undo(last.row)) e.preventDefault();
-      } else if (!sorting && key === 'p') decide(choices[0] as { decision: string; label: string });
-      else if (!sorting && key === 'f') decide(choices[1] as { decision: string; label: string });
-      else if (sorting && /^[1-9]$/.test(e.key) && choices[Number(e.key) - 1])
-        decide(choices[Number(e.key) - 1] as { decision: string; label: string });
+      } else {
+        const choice =
+          !sorting && key === 'p'
+            ? choices[0]
+            : !sorting && key === 'f'
+              ? choices[1]
+              : sorting && /^[1-9]$/.test(e.key)
+                ? choices[Number(e.key) - 1]
+                : undefined;
+        if (!choice || rowKey === null) return;
+        // 확정 키는 사진을 본 뒤에만, 뗀 뒤에 다시 누를 때만 받는다. 받지 않은 키도 브라우저에 넘기지 않는다.
+        e.preventDefault();
+        const token = press(e, rowKey);
+        if (token) decide(choice, token);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -528,6 +602,8 @@ export function ReviewMode({
     check,
     hasOverlay,
     toggleOverlay,
+    press,
+    rowKey,
   ]);
 
   // 처음 열 때와 사진을 넘길 때마다 초점을 사진 보기에 둔다 (사진 보기는 사진 정보를 받은 뒤에 생긴다).
@@ -571,8 +647,15 @@ export function ReviewMode({
     </p>
   );
   return (
-    <div className="review" ref={root} tabIndex={-1} aria-label={M.reviewTitle}>
-      <div className="row between">
+    <div
+      className="review"
+      ref={root}
+      tabIndex={-1}
+      aria-label={M.reviewTitle}
+      // 확정을 받을 수 있는 사진 (브라우저 시험이 키를 누르기 전에 기다린다)
+      data-confirm-photo={confirmGate.open && passReady ? (rowKey ?? undefined) : undefined}
+    >
+      <div className="row between review-head">
         <div className="row">
           <h2>
             {M.reviewTitle} · <span className="mono">{M.rowNo(row.id)}</span>
@@ -595,7 +678,12 @@ export function ReviewMode({
             !claimed.has(row.id) &&
             run.reviewClaims?.[row.id] === 'mine' && <ReviewClaim owner="mine" />}
           {runStatus && (
-            <span role={runStatus.warning ? 'alert' : undefined}>
+            <span
+              role={runStatus.warning ? 'alert' : undefined}
+              // 진행 안내는 검사가 끝나면 사라진다. 줄을 바꾸게 두면 그 순간 사진과 확정 단추가 올라간다.
+              className={runStatus.warning ? undefined : 'review-progress'}
+              title={runStatus.warning ? undefined : runStatus.text}
+            >
               <Pill tone={runStatus.warning ? 'warn' : undefined}>{runStatus.text}</Pill>
             </span>
           )}
@@ -736,7 +824,11 @@ export function ReviewMode({
           </div>
         )}
       <div className="review-grid" ref={fit}>
-        <div className="review-image" aria-busy={!imageReady && !imageFailed}>
+        <div
+          ref={confirmGate.viewport}
+          className="review-image"
+          aria-busy={!imageReady && !imageFailed}
+        >
           {unsupported ? (
             <div className="stack review-image-failed">
               <p role="alert">{photoPreparation[unsupported]}</p>
@@ -765,6 +857,7 @@ export function ReviewMode({
               tiled={tiled === true}
               src={imageSrc}
               viewUrl={viewUrl}
+              layer={mapUrl ? <ExplanationLayer src={mapUrl} opacity={mapOpacity} /> : null}
               onLoad={() => setImageResult({ rowId: row.id, src: imageSrc, ready: true })}
               onError={() => {
                 setImageResult({ rowId: row.id, src: imageSrc, ready: false });
@@ -783,7 +876,11 @@ export function ReviewMode({
             {row.name}
           </p>
           <div className="row review-verdict">
-            <VerdictBadge tone={tone}>{word}</VerdictBadge>
+            {hideDecision ? (
+              <Pill>{SC.hiddenDecision}</Pill>
+            ) : (
+              <VerdictBadge tone={tone}>{word}</VerdictBadge>
+            )}
             {row.needsReview && <Pill tone="warn">{M.decisionRecheck}</Pill>}
             {patch && <Pill tone="warn">{M.experimentalTag}</Pill>}
             {!blind && !independent && project.task !== 'anomaly' && ranked && rank && (
@@ -797,7 +894,7 @@ export function ReviewMode({
           )}
           {returned && (
             <p className="small" role="note">
-              <strong>{RF.returned}</strong>
+              <strong>{returned}</strong>
             </p>
           )}
           {independent && (
@@ -844,7 +941,11 @@ export function ReviewMode({
           )}
           {/* 확정 단추와 방금 확정 줄은 사진을 넘기거나 확정해도 제자리에 있다 (높이가 고정되어 있다). */}
           {check ? (
-            <div className="review-decide">{imageReady && check}</div>
+            <div className="review-decide">
+              <ConfirmGuardContext.Provider value={guard}>
+                {imageReady && check}
+              </ConfirmGuardContext.Provider>
+            </div>
           ) : (
             <div className="review-decide">
               {processFailed && rowPending && (
@@ -852,12 +953,18 @@ export function ReviewMode({
                   className="stack"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    if (!rowPending || !closureReason.trim() || busy) return;
-                    record(row, {
-                      decision: 'NG',
-                      label: RF.closure.label,
-                      closureReason: closureReason.trim(),
-                    });
+                    if (!rowPending || !closureReason.trim() || busy || rowKey === null) return;
+                    const token = guard.point(rowKey);
+                    if (!token) return;
+                    record(
+                      row,
+                      {
+                        decision: 'NG',
+                        label: RF.closure.label,
+                        closureReason: closureReason.trim(),
+                      },
+                      token.visibleMs,
+                    );
                     advance(row.id);
                   }}
                 >
@@ -871,7 +978,10 @@ export function ReviewMode({
                     />
                   </label>
                   <div>
-                    <Button type="submit" disabled={!closureReason.trim() || busy}>
+                    <Button
+                      type="submit"
+                      disabled={!closureReason.trim() || busy || !confirmGate.open}
+                    >
                       {RF.closure.submit}
                     </Button>
                   </div>
@@ -900,17 +1010,22 @@ export function ReviewMode({
                         className={`btn decide-btn ${sorting ? 'kind' : i === 0 ? 'pass' : 'fail'}${
                           !sorting && i === 0 && armed === row.id ? ' armed' : ''
                         }`}
-                        disabled={undoing || !rowPending || !imageReady}
+                        disabled={
+                          undoing ||
+                          !rowPending ||
+                          !imageReady ||
+                          !confirmGate.open ||
+                          (c.decision === 'OK' && !passReady)
+                        }
                         aria-label={text}
                         aria-keyshortcuts={key}
                         aria-describedby={
                           !sorting && i === 0 && armed === row.id ? 'decide-armed-note' : undefined
                         }
                         title={!sorting && i === 0 && armed === row.id ? RF.passConfirm : undefined}
-                        onClick={(e) => {
-                          // 다음 사진이 이미 열려도 이전 사진을 두 번 누른 입력은 이어받지 않는다.
-                          if (e.detail <= 1 || armed === row.id) decide(c);
-                        }}
+                        // 다음 사진이 이미 열려도 이전 사진을 누른 입력은 이어받지 않는다: 누르기 시작한 순간에
+                        // 보인 지 0.4초가 지난 사진에만 적용한다 (마우스·터치·단추의 Enter·Space 모두).
+                        {...confirmButtonHandlers(guard, rowKey, (token) => decide(c, token))}
                       >
                         <span>{sorting ? M.sortedKind(c.label) : text}</span>
                         {key && <kbd aria-hidden="true">{key}</kbd>}
@@ -920,19 +1035,11 @@ export function ReviewMode({
                 </div>
               )}
               <div className="decide-status small" role="status">
-                {armed === row.id ? (
+                {confirmGate.early && rowPending && armed !== row.id ? (
+                  <span className="muted">{RF.tooEarly}</span>
+                ) : armed === row.id ? (
                   <span className="decide-armed" id="decide-armed-note">
-                    {independent
-                      ? RF.passArmedIndependent(RF.keyHint.pass)
-                      : row.needsReview
-                        ? RF.passArmedRecheck(RF.keyHint.pass)
-                        : carriedReject
-                          ? RF.passArmedCarried(RF.keyHint.pass)
-                          : changedNormal
-                            ? watchHistory.passAgain(RF.keyHint.pass)
-                            : opinion?.lean === 'unknown'
-                              ? RF.passArmedUnknown(RF.keyHint.pass)
-                              : RF.passArmed(RF.keyHint.pass)}
+                    {passConfirmation(row, opinion, changedNormal, normal)}
                   </span>
                 ) : isCarried(row) && row.decision !== null ? (
                   <>
@@ -1045,6 +1152,15 @@ export function ReviewMode({
               {!overlay && <p className="small muted">{M.overlayOff}</p>}
             </div>
           )}
+          {mapShown && (
+            <ExplanationControls
+              on={mapOn}
+              onChange={setMapOn}
+              opacity={mapOpacity}
+              onOpacity={setMapOpacity}
+              state={map}
+            />
+          )}
           {imageReady && !independent && (
             <CarryPanel
               projectId={project.id}
@@ -1153,9 +1269,12 @@ export function ReviewImage({
   onLoad,
   onError,
   tiled,
+  layer = null,
 }: {
   row: InspectionRow;
   overlay: boolean;
+  /** 사진 위에 겹치는 그림 (모델이 본 곳). 사진을 불러오는 것과 따로 그린다. */
+  layer?: ReactNode;
   highlightedRegion?: number | null;
   /** 앞 사진에서 조각을 주는 서버임을 알았다 (정보를 기다리는 동안에도 바탕을 바로 보인다) */
   tiled: boolean;
@@ -1199,7 +1318,9 @@ export function ReviewImage({
         pixels={view === null ? null : pixelsFor(viewUrl(row.id, 'base', false), null)}
         onImageLoad={onLoad}
         onImageError={onError}
-      />
+      >
+        {layer}
+      </ZoomStage>
     );
   const size = { width: view.width, height: view.height };
   return (
@@ -1220,6 +1341,7 @@ export function ReviewImage({
       onImageError={onError}
     >
       {overlay && <Outlines row={row} size={size} highlighted={highlightedRegion} />}
+      {layer}
     </ZoomStage>
   );
 }

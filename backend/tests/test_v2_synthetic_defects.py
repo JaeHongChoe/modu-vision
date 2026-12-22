@@ -133,7 +133,7 @@ def test_synthesis_model_record(tmp_path, model, mode):
                 mode=mode, targetClass="pit", pasteFraction=float(mode == "mixed")
             ),
         )
-        job = api.post(base + "/training", json=dict(advanced=opts))
+        job = api.post(base + "/training", json=dict(advanced=opts, confirmations=["pretrained_required"]))
         assert job.status_code == 202, job.text
         done = wait(api, pid, job.json()["id"], timeout=360)
         assert done["state"] == "done", done

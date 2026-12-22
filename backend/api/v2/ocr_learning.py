@@ -210,8 +210,8 @@ def fine_tune(project_id: str, model_id: str, request: Request, body: Tune):
     if project["task"] != "text_reading":
         raise ApiV2Error(422, "wrong_task", "문자 읽기 프로젝트를 선택하십시오.")
     recipe = family.read(project, model_id)
-    python = os.getenv("MODU_OCR_TRAIN_PYTHON")
-    if not python or not Path(python).is_file():
+    python = family.training_engine()
+    if not python:
         raise ApiV2Error(409, "ocr_engine_unavailable", "OCR 학습 환경을 설치하십시오.")
     if (
         recipe.get("automatic")
@@ -287,7 +287,8 @@ def train(project, model_id, body, model, recipe, python, stop):
                     ):
                         path = work / f"{key}-{i}.png"
                         im.crop(region["box"]).save(path)
-                        rows.append(dict(path=str(path), text=text, split=split))
+                        rows.append(dict(path=str(path), text=text, split=split,
+                                         policyVersion=recipe.get("policyVersion"), rule=region["rule"]))
             if len(rows) > 4096:
                 raise ApiV2Error(
                     422, "too_many_crops", "한 번에 학습할 영역은 4096개까지입니다."
@@ -387,6 +388,13 @@ def score_current(project, model_id, parent, photos):
                 wholeStringAccuracy=exact/crops if crops else None)
 
 
+def comparison_digest(jobs, model):
+    # A pretrained reader's baseline is the before score saved by its tuned child.
+    source = model if jobs[model].get("ocrTune") else next(
+        (child for child in jobs if jobs[child].get("parent") == model), None)
+    return jobs.get(source, {}).get("manifestDigest")
+
+
 def compare(request, project, models):
     if len(set(models)) != len(models):
         raise ApiV2Error(422, "invalid_models", "서로 다른 모델을 선택하십시오.")
@@ -398,10 +406,7 @@ def compare(request, project, models):
     children = [r for r in recipes.values() if r.get("splitDigest")]
     digests, cohorts, transcripts = [], [], []
     for mid in models:
-        # A pretrained reader's baseline is the before score saved by its tuned child.
-        source = mid if jobs[mid].get("ocrTune") else next(
-            (c for c in models if jobs[c].get("parent") == mid), None)
-        digest = jobs.get(source, {}).get("manifestDigest")
+        digest = comparison_digest(jobs, mid)
         if not digest:
             raise ApiV2Error(409, "different_split", "같은 시험 자료의 평가 기록이 없습니다.",
                              details={"comparability": "not_comparable"})

@@ -19,6 +19,7 @@ for split, start, amount in [("train", 2000, 256), ("test", 10000, 192)]:
                 style=["print", "contrast", "dot", "engraved"][i % 4],
                 text=text,
                 split=split,
+                policyVersion=3,  # A reader made now. No rule: the texts are free.
             )
         )
 (root / "samples.json").write_text(json.dumps(rows), encoding="utf-8")

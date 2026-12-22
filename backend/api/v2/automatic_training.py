@@ -107,21 +107,31 @@ def box_hits(predictions, targets, cutoff):
 
 def evaluation_rows(project, entry):
     from pathlib import Path
-    from . import model_manifests
+    from . import inspection_region, model_manifests
     from .errors import ApiV2Error
 
     digest = entry["manifestDigest"]
     source = model_manifests.directory(project, digest) / "photos"
     if source.resolve() != Path(entry["frozenSource"]).resolve():
         raise ApiV2Error(409, "manifest_integrity", "학습 입력 기록을 확인하십시오.")
-    photos = model_manifests.read(project, digest)["state"]["photos"].values()
+    state = model_manifests.read(project, digest)["state"]
+    photos, region = state["photos"].values(), state.get(inspection_region.APPLIED)
+
+    def intact(path, photo):
+        if store.sha256_file(path) == photo["sha256"]:
+            return True
+        # A photo that carries an orientation, or lies under a mask, is staged as an upright or masked copy.
+        original = model_manifests.object_path(project, photo["sha256"])
+        return (original.is_file() and store.sha256_file(original) == photo["sha256"]
+                and inspection_region.placed(original, path, region))
+
     split = "test" if any(p.get("label") and p.get("split") == "test" for p in photos) else "val"
     rows = []
     for photo in photos:
         if not photo.get("label") or photo.get("split") != split:
             continue
         path = source / store.photo_folder(photo) / photo["file"]
-        if path.resolve() != path or not path.is_relative_to(source) or not path.is_file() or store.sha256_file(path) != photo["sha256"]:
+        if path.resolve() != path or not path.is_relative_to(source) or not path.is_file() or not intact(path, photo):
             raise ApiV2Error(409, "photo_integrity", "평가 사진의 원본을 확인하십시오.")
         rows.append((str(path), photo["label"], split))
     return rows

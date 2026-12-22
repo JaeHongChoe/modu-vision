@@ -16,6 +16,12 @@ from . import store
 from .errors import ApiV2Error
 
 
+# What a staged classification input holds. It is part of the manifest, so an input staged before photos were turned
+# upright has another digest and is never reused, and a model can say which pixels it was trained on.
+PIXELS = "inputPixels"
+UPRIGHT = "upright"
+UPRIGHT_COPIES = "upright"
+
 _pins = Counter()
 _pin_lock = threading.Lock()
 
@@ -81,6 +87,38 @@ def preserve(project, photo, *, source=None):
     return dest
 
 
+def upright_copy(original):
+    """The file a training input holds for a sealed original: the original itself, or for a photo that carries an
+    orientation (EXIF) one lossless upright copy without it, shared by every training input that needs it."""
+    from PIL import Image, ImageOps
+
+    from .evaluation_orientation import turned
+
+    original = Path(original)
+    dest = original.parents[2] / UPRIGHT_COPIES / original.parent.name / original.name
+    if dest.is_file():
+        return dest
+    try:
+        if not turned(original):
+            return original
+        with Image.open(original) as opened:
+            image = ImageOps.exif_transpose(opened).convert("RGB")
+    except (OSError, SyntaxError):
+        return original  # Not an image that can be read here: training reports it, as before.
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    # A new image carries neither the orientation nor any other metadata of the original.
+    image.info.clear()
+    with tempfile.NamedTemporaryFile(dir=dest.parent) as tmp:
+        image.save(tmp, format="PNG", compress_level=1)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+        try:
+            os.link(tmp.name, dest)
+        except FileExistsError:
+            pass  # A concurrent training wrote the same copy.
+    return dest
+
+
 def seal_legacy_photo(project, photo):
     source = store.photo_path(project, photo)
     root = store.v2_dir(project)
@@ -107,6 +145,8 @@ def freeze(project, state, options, *, edit_baseline=None):
                   for pid, photo in photos.items()}
         snapshot["photos"] = photos
     manifest = dict(version=1, task=project["task"], state=snapshot, options=options)
+    if project["task"] == "classification":
+        manifest[PIXELS] = UPRIGHT
     from .field_evidence import excluded_inputs, prior_field_inputs
     parent = ((options.get("config_overrides") or {}).get("advanced") or {}).get("warmStart")
     if parent:
@@ -255,6 +295,9 @@ def collect(project, state, protected_source=None):
             shutil.rmtree(folder)
     for path in (root / "originals").glob("*/*"):
         if path.name not in live:
+            path.unlink(missing_ok=True)
+    for path in (root / UPRIGHT_COPIES).glob("*/*"):
+        if path.stat().st_nlink < 2:  # No kept training input holds it any more.
             path.unlink(missing_ok=True)
 
 

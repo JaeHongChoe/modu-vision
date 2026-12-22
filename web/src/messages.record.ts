@@ -64,6 +64,39 @@ export const record = {
   reviewDetails: '다시 평가한 기록 보기',
   testUse: (used: number, total: number) => `시험 사진 ${num(total)}장 중 ${num(used)}장 사용`,
 
+  /* 저장한 평가가 검사와 다른 방향으로 읽은 사진. 다시 평가하면 없어진다. */
+  orientation: ({
+    status,
+    photos,
+    unread,
+    canReevaluate,
+  }: {
+    status: 'affected' | 'unknown';
+    photos: number;
+    unread: number;
+    canReevaluate: boolean;
+  }) =>
+    (status === 'affected'
+      ? `평가 사진 중 방향 정보가 있는 ${num(photos)}장을 검사와 다른 방향으로 읽어 이 평가의 수치는 검사 성능을 나타내지 않습니다. `
+      : `평가 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 평가의 수치가 검사 성능을 나타내는지 알 수 없습니다. `) +
+    (canReevaluate
+      ? '다시 평가하면 검사가 보는 방향으로 수치를 계산합니다. 자동 합격에는 새 학습이 필요합니다.'
+      : '다시 평가할 시험 사진이 없고 자동 합격에는 새 학습이 필요하므로 다시 학습하십시오.'),
+  /* 학습 사진의 방향 정보를 반영하지 않은 모델. 새로 학습할 때까지 남는다. */
+  orientationTraining: ({
+    status,
+    photos,
+    unread,
+  }: {
+    status: 'affected' | 'unknown';
+    photos: number;
+    unread: number;
+  }) =>
+    (status === 'affected'
+      ? `이 모델은 학습 사진 중 ${num(photos)}장의 방향 정보가 반영되지 않은 상태로 학습되었습니다. 검사에서는 방향을 바로잡은 사진을 봅니다. `
+      : `학습 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 모델이 검사와 같은 방향의 사진으로 학습되었는지 알 수 없습니다. `) +
+    '자동 합격에는 새 학습이 필요하므로 다시 학습하십시오.',
+
   /* 현재 이름표로 다시 평가 */
   reevaluate: '현재 이름표로 다시 평가',
   reevaluateNote:
