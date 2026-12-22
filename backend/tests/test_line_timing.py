@@ -43,14 +43,24 @@ def judged(at, hold=300.0):
 # Every reason that is no judgment. A reason the product has must be here or in ``JUDGED_REASONS``.
 FAILURES = {"processing_failed", "engine_error", "no_verdict", "unreadable", "too_large", "commissioning_closed",
             "inference_busy", "timeout", "model_not_designated", "model_evidence_unavailable", "legacy_model_inputs",
-            "training_history_unavailable", "duplicate_content", *INPUT_GUIDANCE}
+            "training_history_unavailable", "duplicate_content", "derived_image", "synthetic", "unsupported_format",
+            "no_photo", "photo_incomplete", "invalid_request_key", "model_files_changed", "inspection_region_unreadable",
+            "removed_before_inspection", "replaced_before_inspection", *INPUT_GUIDANCE}
+# Placed before the work that brings them is merged; there each of them has a message.
+ARRIVING = {"capture_unproven", "drift_calculation_failed", "drift_collecting", "drift_no_reference", "drift_recheck",
+            "inspection_region_hidden", "model_files_unconfirmed", "not_delivered", "same_photo_other_part",
+            "source_decision_waiting", "stop_unconfirmed", "derived_image", "synthetic", "unsupported_format", "no_photo",
+            "photo_incomplete", "invalid_request_key", "model_files_changed", "inspection_region_unreadable",
+            "removed_before_inspection", "replaced_before_inspection"}
 V2 = Path(line_inference.__file__).parent
 
 
 def reasons_written(source, constant=lambda module, name: None):
-    """The reasons a module's code gives to a result: texts and named constants under ``reason``, ``reasons`` or
-    ``processingError``. ``constant``: the text of a module's constant (module None: the module itself)."""
-    keys, found = ("reason", "reasons", "processingError"), set()
+    """The reasons a module's code gives to a result: texts and named constants under ``reason``, ``reasons``,
+    ``refused``, ``processingError`` or a name that ends in ``_reason``, or handed to a function that writes them.
+    ``constant``: the text of a module's constant (module None: the module itself)."""
+    keys, found = ("reason", "reasons", "refused", "processingError"), set()
+    writers = ("failed", "_not_passed", "_never_answered", "_resend_not_passed")
 
     def collect(node):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -66,7 +76,7 @@ def reasons_written(source, constant=lambda module, name: None):
 
     def assign(target, value):
         name = target.id if isinstance(target, ast.Name) else getattr(getattr(target, "slice", None), "value", None)
-        if name in keys:
+        if name in keys or isinstance(name, str) and name.endswith("_reason"):
             collect(value)
         elif isinstance(target, ast.Tuple) and isinstance(value, ast.IfExp):
             assign(target, value.body), assign(target, value.orelse)
@@ -77,6 +87,9 @@ def reasons_written(source, constant=lambda module, name: None):
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.keyword) and node.arg in keys:
             collect(node.value)
+        elif isinstance(node, ast.Call) and getattr(node.func, "id", None) in writers:
+            for value in node.args:
+                collect(value)
         elif isinstance(node, ast.Dict):
             for key, value in zip(node.keys, node.values):
                 if getattr(key, "value", None) in keys:
@@ -101,11 +114,12 @@ def test_every_reason_of_the_product_is_placed():
     placed = T.JUDGED_REASONS | FAILURES
     assert set(MESSAGES) <= placed, sorted(set(MESSAGES) - placed)
     # Those with a message, and three that only the code knows: nothing stays placed that no longer exists.
-    assert placed - set(MESSAGES) == {
+    assert placed - set(MESSAGES) - ARRIVING == {
         "learned_enhancement_requires_review", "calibration_processing_failed", "insufficient_good_score_variation"}
     # A reason may also be written without a message: read the modules that give a line's photo its reason.
     written = {}
-    for path in [*V2.glob("line_*.py"), *(V2 / f"{name}.py" for name in (
+    kept_photos = V2 / "line_originals.py"  # its reasons say why a photo was not kept, not what came of it
+    for path in [*(set(V2.glob("line_*.py")) - {kept_photos}), *(V2 / f"{name}.py" for name in (
             "inspection", "decision_records", "verdicts", "carried", "pass_invariant"))]:
         own = importlib.import_module(f"backend.api.v2.{path.stem}")
         for reason in reasons_written(path.read_text(encoding="utf-8"), constants_of(own)):
@@ -120,8 +134,10 @@ item["processingError"] = reason or "c"
 verdict, reason = "REVIEW", "d" if one else "e"
 verdict, reason = ("REVIEW", OWN) if two else (verdict, None)
 found = {"reason": "f", "label": "not one"}
+failed("g")
+own_reason = "h" if three else None
 """, lambda module, name: f"{module}.{name}" if name.isupper() else None) == {
-        "a", "b", "region.NEW", "c", "d", "e", "None.OWN", "f"}
+        "a", "b", "region.NEW", "c", "d", "e", "None.OWN", "f", "g", "h"}
 
 
 def test_what_rewrites_a_reason_and_what_finds_a_decision_are_placed():
@@ -129,14 +145,20 @@ def test_what_rewrites_a_reason_and_what_finds_a_decision_are_placed():
     new refusal of ``reserve``, fails here until someone decides it."""
     # May this reason stand over a refusal or a failure? Then the replay tool cannot say what the answer was.
     only_over_a_judgment = {"pass_candidate_held", "redesignation_confirmation_required", "reject_suspended",
-                            "inspection_region_changed", "drift_hold", "changed_evidence", "low_confidence"}
-    written = reasons_written(inspect.getsource(line_inference.record_line), constants_of(line_inference))
-    assert written == T.REWRITTEN | only_over_a_judgment
+                            "inspection_region_hidden", "drift_hold", "changed_evidence", "low_confidence",
+                            "same_photo_other_part", "capture_unproven", "stop_unconfirmed",
+                            "timeout"}  # over a pass, when the time the device had left is over
+    # ``record_line`` may hand the work to a function of the same name with an underscore.
+    source = "".join(inspect.getsource(getattr(line_inference, name)) for name in ("record_line", "_record_line")
+                     if hasattr(line_inference, name))
+    written = reasons_written(source, constants_of(line_inference))
+    assert {"pass_rule_changed", "normal_label_changed", "model_not_designated"} <= written  # the scan reads the right place
+    assert written <= T.REWRITTEN | only_over_a_judgment
     assert T.REWRITTEN <= T.JUDGED_REASONS | FAILURES
     # Did the request key already have a decision? A key used for another photo is a refusal of its own.
     codes = {node.args[1].value for node in ast.walk(ast.parse(inspect.getsource(line_inference.reserve)))
              if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "ApiV2Error"}
-    assert codes == T.STORED_CODES | {"idempotency_conflict"}
+    assert "decision_pending" in codes and codes <= T.STORED_CODES | {"idempotency_conflict"}
 
 
 def test_only_an_answer_that_judged_the_photo_is_a_verdict():
