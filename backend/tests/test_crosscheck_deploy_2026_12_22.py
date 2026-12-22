@@ -56,6 +56,13 @@ def installed(root, name="보관함"):
     return server
 
 
+def in_force(server):
+    """The period was set before the copies were written: it applies to no earlier copy (ruling on retention)."""
+    with copy_records.connection(server.data) as db:
+        copy_records.period_since(db, 2, 0)
+    return server
+
+
 def publish(root, *, recorded=True, name="작업_복사 2026-12-01_120000"):
     """A batch of one copy, written and recorded as the product does. Earlier releases wrote no record."""
     folder = root / name
@@ -142,7 +149,7 @@ def test_first_sweep_reports_count_and_output_without_filenames(tmp_path, monkey
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(allowed))
     monkeypatch.setattr(retention.time, "time", lambda: 2**33)
     with caplog.at_level(logging.INFO):
-        run_loop(installed(allowed), monkeypatch)
+        run_loop(in_force(installed(allowed)), monkeypatch)
     assert not photo.exists()
     told, = (record.getMessage() for record in caplog.records if "검사 사본 정리" in record.getMessage())
     assert "보관함" in told and "지운 사본 1장" in told
@@ -673,7 +680,7 @@ def test_registered_input_inside_other_output(tmp_path, monkeypatch, registered)
         path.symlink_to(photo.parent, target_is_directory=True)
     server.register("입력", input=path)
     monkeypatch.setattr(retention.time, "time", lambda: 2**33)
-    run_loop(server, monkeypatch)
+    run_loop(in_force(server), monkeypatch)
     assert photo.exists() and not beside.exists()
     report = next(item for item in copy_records.copy_reports(server.request).items if item.name == "보관함")
     assert report.left == {"input": 1} and report.removed == 1

@@ -523,7 +523,7 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None, record
 def _copy_folder(output_fd, label, name, written):
     for folder in (label, LABEL["REVIEW"]):
         try:
-            if written.looks_like(os.stat(f"{folder}/{name}", dir_fd=output_fd, follow_symlinks=False)):
+            if written is not None and written.looks_like(os.stat(f"{folder}/{name}", dir_fd=output_fd, follow_symlinks=False)):
                 return folder
         except OSError:
             pass
