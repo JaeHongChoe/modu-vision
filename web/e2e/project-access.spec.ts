@@ -78,7 +78,9 @@ test('두 사람 확인: 앞선 판정 표시 안 함은 비율 옆에서 켜고
   await expect(page.getByRole('status').filter({ hasText: '20%로 적용했습니다' })).toBeVisible();
   await expect(blind).not.toBeChecked();
   await blind.check();
-  await expect(page.getByRole('status').filter({ hasText: '표시하지 않도록 바꿨습니다' })).toBeVisible();
+  await expect(
+    page.getByRole('status').filter({ hasText: '표시하지 않도록 바꿨습니다' }),
+  ).toBeVisible();
 
   const pace = page.getByRole('table', { name: '검토 속도' });
   await expect(pace.locator('thead')).toContainText('검토자판정1초 안측정 안 됨');
