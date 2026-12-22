@@ -1348,6 +1348,8 @@ def defect_score(item, spec):
 def passes_without_the_lock(result):
     """A pass, or a candidate that only the release lock holds: the later questions of its own (the stored evaluation,
     the region, a trial) are asked of it all the same, so that their reason is the one a person reads."""
+    from . import field_evidence
+
     return result.get("verdict") == "OK" or (
         result.get("verdict") == "REVIEW" and result.get("reason") == "pass_candidate_held"
         and field_evidence.held_by_release_only(result.get("fieldAssignment") or {}))
