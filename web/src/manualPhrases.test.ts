@@ -47,6 +47,8 @@ const FROM_SERVER: Record<string, string> = {
   '등록 폴더의 이름표 적용': 'backend/assistant/label_preview.py',
   '놓친 불량 정정': 'backend/api/v2/report_cover.py',
   '독립 시험 불량은 29장이며 최소 30장이 필요합니다.': 'backend/api/v2/designation.py',
+  '저장 평가를 같은 시험 사진으로 현재 판정 기준에서 다시 계산했습니다.':
+    'backend/api/v2/designation.py',
   '문자열 정확도': 'backend/api/v2/report_cover.py',
   '편집 거리': 'backend/api/v2/report_cover.py',
   '재설정 필요': 'backend/team_restore.py',
