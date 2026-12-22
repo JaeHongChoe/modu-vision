@@ -71,8 +71,15 @@ def test_the_number_is_never_lowered_by_an_older_copy(labelled):
     old = store.read_state(project)
     rename(api, path, "원형", "둥근 것")
     raised = store.metadata(project)[0]["labelRevision"]
-    with photo_pages.connection(project) as db:
+    # R6-4: a save made from an older read is refused as a whole, so it cannot lower the number either.
+    with pytest.raises(store.ApiV2Error) as refused, photo_pages.connection(project) as db:
         photo_pages.write_metadata(db, project, dict(old, labels=["둥근 것"]))
+    assert (refused.value.status, refused.value.code) == (409, "project_changed")
+    now = store.metadata(project)[0]
+    assert now["labelRevision"] == raised and "둥근 것" in now["labels"]
+    # A body that names the present state but an older label number does not lower it.
+    with photo_pages.connection(project) as db:
+        photo_pages.write_metadata(db, project, dict(old, labels=now["labels"], stateRevision=now["stateRevision"]))
     assert store.metadata(project)[0]["labelRevision"] >= raised
 
 
