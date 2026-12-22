@@ -36,7 +36,7 @@ it('프로젝트 설정 승인 전후의 이름, 초기화와 0을 구분한다'
   const lines = describeApproval(openApproval(timeline)!, timeline);
   expect(lines.slice(0, 7)).toEqual([
     '프로젝트 이름 · ‘검사 준비’ → ‘부품 검사’',
-    '양품 이름표 · ‘양품’ → 지정 해제',
+    '양품 라벨 · ‘양품’ → 지정 해제',
     '목표 미검률 · 2.5% → 기본값(5%)',
     '확인으로 보낼 양품 비율 · 12% → 0%',
     '방향 표시 · 사용 → 사용 안 함',

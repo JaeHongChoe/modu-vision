@@ -22,7 +22,7 @@ const fold = (page: Page, text: string) =>
 
 async function sampleToTrain(page: Page) {
   await page.locator('.sample-line').getByRole('button', { name: '샘플로 시작' }).click();
-  await h1('사진과 이름표')(page);
+  await h1('사진과 라벨')(page);
 }
 
 const STATES: State[] = [
@@ -60,7 +60,7 @@ const STATES: State[] = [
     ready: h1('학습된 모델이 있습니다'),
     prep: async (p) => {
       await p.getByRole('button', { name: '다시 학습' }).click();
-      await expect(p.getByText(/학습 중에도 사진과 이름표를 고칠 수 있습니다/)).toBeVisible();
+      await expect(p.getByText(/학습 중에도 사진과 라벨을 고칠 수 있습니다/)).toBeVisible();
     },
   },
   {
@@ -69,8 +69,8 @@ const STATES: State[] = [
     ready: h1('학습된 모델이 있습니다'),
     prep: async (p) => {
       await p.getByRole('button', { name: '다시 학습' }).click();
-      await p.getByRole('link', { name: '사진과 이름표로 돌아가기' }).click();
-      await p.getByRole('button', { name: '이름표 없는 사진 모두 선택' }).click();
+      await p.getByRole('link', { name: '사진과 라벨로 돌아가기' }).click();
+      await p.getByRole('button', { name: '라벨 없는 사진 모두 선택' }).click();
       await p.getByRole('button', { name: '→ 양품' }).click();
       await expect(p.locator('.quiet-line')).toContainText('고친 사진 4장', { timeout: 12_000 });
       await p.waitForTimeout(3500); // 이동 알림이 사라진 뒤
@@ -105,7 +105,7 @@ const STATES: State[] = [
     ready: (p) => expect(p.locator('.model-record')).toContainText('사진 3장'),
     prep: async (p) => {
       await p.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-      await p.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+      await p.getByRole('button', { name: '현재 라벨로 다시 평가' }).click();
       await expect(p.getByText('다시 평가했습니다.')).toBeVisible();
       await p.locator('details.record-history summary').click();
     },
@@ -116,7 +116,7 @@ const STATES: State[] = [
     ready: (p) => expect(p.locator('.model-record')).toContainText('사진 3장'),
     prep: async (p) => {
       await p.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-      await p.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+      await p.getByRole('button', { name: '현재 라벨로 다시 평가' }).click();
       await expect(p.getByText('서버의 평가 순서를 기다리는 중입니다.')).toBeVisible();
     },
   },
@@ -260,7 +260,7 @@ const STATES: State[] = [
   {
     name: 'upload-quota',
     path: '/p/recent-parts/data?fake=fast&record=upload-quota',
-    ready: h1('사진과 이름표'),
+    ready: h1('사진과 라벨'),
     prep: async (p) => {
       await p.getByRole('button', { name: '폴더 선택', exact: true }).first().click();
       await expect(p.getByText(/약 3시간 20분 뒤/)).toBeVisible();

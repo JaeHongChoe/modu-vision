@@ -290,8 +290,8 @@ def require_rotated_labels(photos):
         for box in photo["boxes"]:
             r = box.get("rotated")
             if not r:
-                raise ApiV2Error(422,"missing_rotated_box","검수한 사진의 모든 박스에 회전 이름표가 필요합니다.")
+                raise ApiV2Error(422,"missing_rotated_box","검수한 사진의 모든 박스에 회전 라벨이 필요합니다.")
             if photo.get("split")=="train" and r["width"] > 1.05*r["height"]:
                 trainable = True
     if not trainable:
-        raise ApiV2Error(422,"missing_axis","길쭉한 부품의 회전 이름표가 학습 분할에 필요합니다.")
+        raise ApiV2Error(422,"missing_axis","길쭉한 부품의 회전 라벨이 학습 분할에 필요합니다.")

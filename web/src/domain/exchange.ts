@@ -7,7 +7,7 @@ import type {
 import type { TaskKind } from '../api/types';
 import { IMAGE_EXTENSIONS, MAX_FILE_BYTES, relativePathOf } from './uploadPlan';
 
-/** 이름표 가져오기를 지원하는 프로젝트 종류 (이상 영역은 서버가 거절한다) */
+/** 라벨 가져오기를 지원하는 프로젝트 종류 (이상 영역은 서버가 거절한다) */
 export const canExchange = (task: TaskKind): boolean => task !== 'anomaly';
 
 /** 결함 생성(양품 합성) 미리보기를 지원하는 프로젝트 종류: 양품/불량 분류, 검출, 분할 */
@@ -18,7 +18,7 @@ export function formatsFor(task: TaskKind): LabelFormat[] {
   if (task === 'segmentation') return ['coco', 'yolo', 'labelme', 'folders'];
   // 검출은 회전 박스 형식(DOTA, YOLO OBB, 네 꼭짓점 LabelMe)도 읽는다
   if (task === 'location') return ['coco', 'yolo', 'voc', 'folders', 'dota', 'yolo_obb', 'labelme'];
-  // 분류는 폴더 이름이 곧 이름표다. 첫 형식(기본 선택)을 폴더 이름으로 둔다.
+  // 분류는 폴더 이름이 곧 라벨이다. 첫 형식(기본 선택)을 폴더 이름으로 둔다.
   return ['folders', 'coco', 'yolo', 'voc'];
 }
 
@@ -42,7 +42,7 @@ export function labelFormatHint(task: TaskKind, files: File[]): LabelFormat | nu
   return null;
 }
 
-/** 이름표 전송에서는 숨김 파일과 숨김 폴더를 제외한다. */
+/** 라벨 전송에서는 숨김 파일과 숨김 폴더를 제외한다. */
 export const labelUploadFiles = (files: readonly File[]) =>
   files.filter(
     (f) =>
@@ -51,7 +51,7 @@ export const labelUploadFiles = (files: readonly File[]) =>
         .some((part) => part.startsWith('.')),
   );
 
-/** 사진과 달리 한 이름표 묶음은 모든 짝을 함께 확인한다. 전송 정보까지 합쳐 256 MiB이므로 파일 합계만으로 한도에 닿아도 보낼 수 없다. */
+/** 사진과 달리 한 라벨 묶음은 모든 짝을 함께 확인한다. 전송 정보까지 합쳐 256 MiB이므로 파일 합계만으로 한도에 닿아도 보낼 수 없다. */
 export function labelUploadLimits(selected: readonly File[]) {
   const files = labelUploadFiles(selected);
   const hidden = selected.length - files.length;
@@ -101,7 +101,7 @@ export interface MappingRow {
 export type MappingRows = Record<string, MappingRow>;
 
 /**
- * 미리보기에 나온 이름표마다 그대로 가져오는 행을 만든다. 처음 나온 철자가 다른 철자와 같게 보이면
+ * 미리보기에 나온 라벨마다 그대로 가져오는 행을 만든다. 처음 나온 철자가 다른 철자와 같게 보이면
  * (미리보기의 classCollisions에서 다른 이름을 가리키면) 새 이름을 비워 두어 사람이 정하게 한다.
  */
 export function rowsFromPreview(
@@ -121,7 +121,7 @@ export function rowsFromPreview(
   );
 }
 
-/** 화면에 공백이 사라지지 않게, 이름표의 빈칸(전각 공백 등 포함)을 가운데점으로 보여 준다. */
+/** 화면에 공백이 사라지지 않게, 라벨의 빈칸(전각 공백 등 포함)을 가운데점으로 보여 준다. */
 export function visibleSpelling(name: string): string {
   return name.replace(/\s/gu, '·');
 }

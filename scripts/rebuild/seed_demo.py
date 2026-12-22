@@ -21,7 +21,7 @@ NAMES = {
     "anomaly": ("전자기판 양품 기준 이상 영역", "anomaly"),
     "boxes": ("부품 불량 위치 검출", "detection"),
     "polygons": ("세라믹 불량 영역 분할", "segmentation"),
-    "unfinished": ("캐슈너트 이름표 확인 연습", "classification"),
+    "unfinished": ("캐슈너트 라벨 확인 연습", "classification"),
 }
 
 

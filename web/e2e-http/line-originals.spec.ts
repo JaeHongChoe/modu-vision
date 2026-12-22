@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { api, call, fixture } from './site-helpers';
 
-// 진짜 백엔드: 사람에게 보낸 라인 사진을 다시 열고, 확정한 사진을 이름표 후보로 보내고,
+// 진짜 백엔드: 사람에게 보낸 라인 사진을 다시 열고, 확정한 사진을 라벨 후보로 보내고,
 // 원본이 없는 사진은 화면과 서버가 모두 거절한다. 사진은 line_originals_fixture가 제품의 기록 경로로 만든다.
 
 type Ids = Record<
@@ -34,9 +34,7 @@ async function loaded(page: Page, name: string) {
     .toBeGreaterThan(0);
 }
 
-test('사람에게 보낸 라인 사진을 다시 열고 확정한 사진만 이름표 후보로 보냅니다', async ({
-  page,
-}) => {
+test('사람에게 보낸 라인 사진을 다시 열고 확정한 사진만 라벨 후보로 보냅니다', async ({ page }) => {
   const { id } = await api<{ id: string }>('/projects', {
     name: '라인 사진 보관 확인',
     task: 'classification',
@@ -114,7 +112,7 @@ test('사람에게 보낸 라인 사진을 다시 열고 확정한 사진만 이
     .click();
   await page.getByRole('radio', { name: '라인', exact: true }).check();
   const pick = page.getByLabel('사람이 판정한 사진');
-  const toCandidate = page.getByRole('button', { name: '이름표 후보로 보내기' });
+  const toCandidate = page.getByRole('button', { name: '라벨 후보로 보내기' });
   const toHoldout = page.getByRole('button', { name: '평가 목록에 담기' });
 
   // 원본이 없는 사진: 이유를 보이고 두 단추를 모두 막는다. 서버도 같은 이유로 거절한다.
@@ -139,7 +137,7 @@ test('사람에게 보낸 라인 사진을 다시 열고 확정한 사진만 이
   await expect(toHoldout).toBeEnabled();
   await capture(page, 'field-picked', page.locator('main'));
   await toCandidate.click();
-  const sent = page.getByRole('status').filter({ hasText: '이름표 후보로 보냈습니다.' });
+  const sent = page.getByRole('status').filter({ hasText: '라벨 후보로 보냈습니다.' });
   await expect(sent).toContainText('제안한 판정: 불합격');
   await expect(sent.getByRole('link', { name: '결정 기록 보기' })).toBeVisible();
   await capture(page, 'field-sent', page.locator('main'));
@@ -147,7 +145,7 @@ test('사람에게 보낸 라인 사진을 다시 열고 확정한 사진만 이
     items: { pendingLabel: string; label: string | null; reviewed?: boolean }[];
   }>(`/projects/${id}/photos?label=&fieldPending=true`);
   expect(items).toHaveLength(1);
-  // 제안일 뿐이다. 사람이 이름표를 확인하기 전에는 학습에 쓰지 않는다.
+  // 제안일 뿐이다. 사람이 라벨을 확인하기 전에는 학습에 쓰지 않는다.
   expect(items[0]).toMatchObject({ pendingLabel: 'NG', label: null });
   expect(items[0]!.reviewed ?? false).toBe(false);
 

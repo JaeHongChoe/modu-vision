@@ -20,7 +20,7 @@ import { shownFor } from '../../api/inspection';
 /** 동의·다른 의견, 또는 앞선 판정을 보지 않는 확인에서 직접 고른 합격·불합격 */
 type Choice = 'agree' | 'disagree' | 'OK' | 'NG';
 
-/** 검사 사진의 두 사람 확인인가 (사진·이름표의 두 사람 확인은 다른 화면이다) */
+/** 검사 사진의 두 사람 확인인가 (사진·라벨의 두 사람 확인은 다른 화면이다) */
 export const isInspectionCheck = (item: QueueItem | undefined): item is QueueItem =>
   item?.kind === 'second' && item.source === 'inspection';
 

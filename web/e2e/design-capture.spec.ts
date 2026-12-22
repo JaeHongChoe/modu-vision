@@ -94,17 +94,17 @@ const STATES: State[] = [
     prep: async (p) => {
       const name = await claimSecond(p);
       await p.locator('.lq-classes input').first().check();
-      await p.getByRole('button', { name: /^내 (이름표|표시) 제출$/ }).click();
+      await p.getByRole('button', { name: /^내 (라벨|표시) 제출$/ }).click();
       await p.getByRole('alertdialog').getByRole('button', { name: '제출' }).click();
       await p.getByRole('button', { name: '반려…' }).click();
       await p.getByRole('checkbox', { name: '정의서 기준과 다름' }).check();
-      await p.getByLabel(/^의견/).fill('이름표를 다시 확인합니다.');
+      await p.getByLabel(/^의견/).fill('라벨을 다시 확인합니다.');
       await p.getByRole('button', { name: '반려 확정' }).click();
       await h1('오늘')(p);
       await p.getByRole('button', { name: "'" + name + "' 더보기", exact: true }).click();
       await p.getByRole('menuitem', { name: '프로젝트 설정' }).click();
       await open('두 사람 확인')(p);
-      await expect(p.getByRole('row', { name: /이름표를 다시 확인합니다/ })).toBeVisible();
+      await expect(p.getByRole('row', { name: /라벨을 다시 확인합니다/ })).toBeVisible();
     },
   },
   {
@@ -205,8 +205,8 @@ const STATES: State[] = [
     prep: async (p) => {
       await open('판정한 사진 보내기')(p);
       await p.getByLabel('사람이 판정한 사진').selectOption({ index: 1 });
-      await p.getByRole('button', { name: '이름표 후보로 보내기' }).click();
-      await expect(p.getByText(/이름표 후보로 보냈습니다/)).toBeVisible();
+      await p.getByRole('button', { name: '라벨 후보로 보내기' }).click();
+      await expect(p.getByText(/라벨 후보로 보냈습니다/)).toBeVisible();
     },
   },
   {
@@ -230,7 +230,7 @@ const STATES: State[] = [
     path: field(),
     ready: h1('현장에서 배운 것'),
     prep: async (p) => {
-      await open('제안된 이름표 검토')(p);
+      await open('제안된 라벨 검토')(p);
       await expect(p.getByRole('group', { name: '현장_001.jpg' })).toBeVisible();
     },
   },

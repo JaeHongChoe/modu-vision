@@ -365,7 +365,7 @@ def test_sorting_report_separates_prediction_quality_from_review_workload(server
     for document in (html, sheets):
         for word in ("맞게 분류", "다르게 분류", "재검 예상", "자동 분류 중 오류", "모델 선택", "바뀌었습니다"):
             assert word in document
-        for word in ("놓친 불량", "자동 합격", "양품 이름표", "불량 종류별", "위치 수", "과검출"):
+        for word in ("놓친 불량", "자동 합격", "양품 라벨", "불량 종류별", "위치 수", "과검출"):
             assert word not in document
     assert 'k-label">다르게 분류</p><p class="k-value">2장' in html
     if all_review:

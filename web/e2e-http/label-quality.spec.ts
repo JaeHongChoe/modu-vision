@@ -3,7 +3,7 @@ import { api, call, detectionImage, seedDetection, upload } from './site-helpers
 import { partImage } from './images';
 
 /**
- * 진짜 백엔드의 불량 정의서와 이름표 품질 화면. 사진은 시험이 만든 합성 PNG다.
+ * 진짜 백엔드의 불량 정의서와 라벨 품질 화면. 사진은 시험이 만든 합성 PNG다.
  * 이 시험 서버는 한 사람만 쓰므로 두 사람 확인의 독립 표시는 팀 서버 시험(e2e-team/label-quality)이 걷는다.
  */
 type Book = {
@@ -24,8 +24,8 @@ test('불량 정의서: 정의와 기준 사진은 서버에 판으로 남고, �
   page.on('pageerror', (e) => errors.push(e.message));
   const { id } = await seedDetection('정의서 시험', 6, 3);
   await page.goto(`/p/${id}/settings`);
-  await page.getByRole('link', { name: '이름표 품질 열기' }).click();
-  await expect(page.getByRole('heading', { name: '이름표 품질', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: '라벨 품질 열기' }).click();
+  await expect(page.getByRole('heading', { name: '라벨 품질', level: 1 })).toBeVisible();
   await expect(page.getByText('작성 전', { exact: true })).toBeVisible();
 
   const card = page.locator('.db-class', { hasText: '긁힘' });
@@ -199,7 +199,7 @@ test('불량 정의서에서 첫 120장 밖의 사진을 찾고 미리 보기가
   await expect(tagged).toHaveCSS('text-overflow', 'ellipsis');
   await expect(page.getByText('태그 ' + tag, { exact: true })).toBeVisible();
   await page.goto(`/p/${id}/settings`);
-  await page.getByRole('link', { name: '이름표 품질 열기' }).click();
+  await page.getByRole('link', { name: '라벨 품질 열기' }).click();
   await page.getByRole('button', { name: '‘불량’ 해당 예 추가' }).click();
   const dialog = page.getByRole('dialog');
   const search = dialog.getByLabel('사진 이름으로 찾기');
@@ -288,7 +288,7 @@ test('사진 분류의 기준 사진과 일치 점수는 양불이나 박스 겹
   await page.goto(`/p/${id}/data`);
   await expect(page.locator('#main .eyebrow').first()).toHaveText('종류 분류');
   await page.locator('.project-settings-link').click();
-  await page.getByRole('link', { name: '이름표 품질 열기' }).click();
+  await page.getByRole('link', { name: '라벨 품질 열기' }).click();
   await expect(page.locator('.project-settings-link')).toHaveAttribute('aria-current', 'page');
   const card = page.locator('.db-class', { hasText: '구리색' });
   await expect(card).not.toContainText('불량 예');
@@ -306,12 +306,12 @@ test('사진 분류의 기준 사진과 일치 점수는 양불이나 박스 겹
   await drawer.getByRole('button', { name: '추가', exact: true }).click();
   await expect(page.getByText('제2판', { exact: true })).toBeVisible();
   await page.getByText('일치 점수', { exact: true }).click();
-  await expect(page.getByText(/이름표가 같으면 100%, 다르면 0%/)).toBeVisible();
+  await expect(page.getByText(/라벨이 같으면 100%, 다르면 0%/)).toBeVisible();
   await expect(page.locator('#main')).not.toContainText('IoU');
   await expect(page.getByLabel('일치 기준')).not.toBeVisible();
   await page.getByText('평균 점수 막대의 기준선 설정').click();
   await expect(page.getByLabel('일치 기준')).toBeVisible();
   await page.getByText('사람별 작업량', { exact: true }).click();
-  await expect(page.getByText(/확인자 기록 없이 가져온 이름표는 제외/)).toBeVisible();
+  await expect(page.getByText(/확인자 기록 없이 가져온 라벨은 제외/)).toBeVisible();
   await expect(page.getByText(/확인자별로 집계할 기록이 없습니다/)).toBeVisible();
 });

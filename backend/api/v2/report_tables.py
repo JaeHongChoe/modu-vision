@@ -81,15 +81,15 @@ def policy_rows(policy, person, task=None):
         settings = ()
     elif task in ("classification", "detection", "segmentation"):
         if policy.get("normalLabel") and task == "classification":
-            rows.append(["양품 이름표", policy["normalLabel"]])
+            rows.append(["양품 라벨", policy["normalLabel"]])
             if "savedNormalLabel" in policy:
-                rows.append(["저장 평가의 양품 이름표", policy["savedNormalLabel"] or "지정 안 함"])
+                rows.append(["저장 평가의 양품 라벨", policy["savedNormalLabel"] or "지정 안 함"])
         rows.append(["판정 기준", report_cover.thresholds(policy, task)])
         if "savedThreshold" in policy:
             rows.append(["저장 평가 기준", report_cover.thresholds({"reviewThreshold": policy["savedThreshold"]}, task)])
         settings = ()
     else:
-        settings = (("normalLabel", "양품 이름표"), ("reviewThreshold", "판정 기준값"),
+        settings = (("normalLabel", "양품 라벨"), ("reviewThreshold", "판정 기준값"),
                     ("defectThreshold", "불량 판정 기준값"))
     for key, name in (*settings, ("automaticPassSuspended", "자동 합격 보류")):
         value = policy.get(key)
@@ -340,7 +340,7 @@ def model_rows(request, project, model_id):
             policy["regionNotice"] = (
                 f"{report_cover.region_label(live)}에서 다시 평가한 시험 사진 "
                 f"{summary['evaluated']:,} / {summary['originalTotal']:,}장 · 놓친 불량 {missed}. "
-                "사진별 점수는 학습 당시 이름표로 계산했습니다.")
+                "사진별 점수는 학습 당시 라벨로 계산했습니다.")
         elif saved:
             policy["regionNotice"] = report_cover.region_label(saved)
     if not entry.get("deletedAt") and designation.needs_pretrained_file(project, model_id):
@@ -436,7 +436,7 @@ def make_model(request, project, model_id, generated, job_id=None):
         info.rows.extend([["검사 구분", TRIAL_NOTICE], ["사용 제한", policy["trainingNotice"]]])
     evaluation = policy.get("regionEvaluation")
     if evaluation or policy.get("regionMismatch"):
-        scope = "학습 당시 검사 영역" if policy.get("regionMismatch") else "학습 당시 이름표"
+        scope = "학습 당시 검사 영역" if policy.get("regionMismatch") else "학습 당시 라벨"
         info.rows.append(["판정 집계 범위", scope])
         if evaluation:
             count = evaluation.get("missed")
@@ -494,7 +494,7 @@ def make_model(request, project, model_id, generated, job_id=None):
     if project["task"] in ("segmentation","anomaly") and (split == "test" or (entry.get("splitCounts") or {}).get("test")):
         info.rows.append(["자동 합격 기준 검토","시험 사진이 자동 합격 중지 여부에 사용될 수 있습니다."])
     if not policy_known:
-        info.rows.append(["판정 수 집계","양품 이름표 또는 사진별 판정 근거가 부족합니다."])
+        info.rows.append(["판정 수 집계","양품 라벨 또는 사진별 판정 근거가 부족합니다."])
     columns = ("사진", "정답", "이상 점수", "시험 기준 대비", "운영 판정") if is_anomaly else (
         "사진", "정답", "모델 분류", "기준값 판정", "운영 판정",
     )

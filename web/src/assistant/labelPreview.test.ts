@@ -29,7 +29,7 @@ const request: ApprovalItem = {
   target,
 };
 
-describe('도우미가 미리 본 이름표의 적용 범위', () => {
+describe('도우미가 미리 본 라벨의 적용 범위', () => {
   it('미리 본 자료가 바뀌었을 때 다른 작업이 진행 중이라고 단정하지 않는다', () => {
     const tool = 'import_labels_folder';
     const timeline = foldEvents(emptyTimeline(), [call(tool), failed(tool, 409)]);
@@ -38,18 +38,18 @@ describe('도우미가 미리 본 이름표의 적용 범위', () => {
       '현재 상태에서는 이 작업을 실행할 수 없습니다.',
     ]);
   });
-  it('프로젝트 전체 사진 수와 미리 본 사진 수를 분리해 빈 이름표·짝·잘림·누락·중복·합치기를 알린다', () => {
+  it('프로젝트 전체 사진 수와 미리 본 사진 수를 분리해 빈 라벨·짝·잘림·누락·중복·합치기를 알린다', () => {
     expect(describeApproval(request, emptyTimeline())).toEqual([
       '파일 형식 · LabelMe',
-      '사진 7장 중 이름표 자료와 연결된 사진 5장',
+      '사진 7장 중 라벨 자료와 연결된 사진 5장',
       '연결되지 않은 사진 2장은 확인 대기로 남습니다.',
       '짝을 찾지 못한 파일 4개',
-      '이름표가 없는 사진 2장',
+      '라벨이 없는 사진 2장',
       '가장자리에서 잘라 가져올 도형 6개',
       '제외할 도형 2개 · 해당 사진은 확인 대기로 남습니다.',
       '중복 사진 3장',
-      '기존 이름표와 이름이 겹치는 종류 1개',
-      '확인하지 않은 이름표로 가져오기 (권장)',
+      '기존 라벨과 이름이 겹치는 종류 1개',
+      '확인하지 않은 라벨로 가져오기 (권장)',
       '가져온 뒤에도 사람이 한 장씩 확인해야 학습에 쓰입니다.',
     ]);
   });
@@ -92,7 +92,7 @@ describe('도우미가 미리 본 이름표의 적용 범위', () => {
     expect(apply.join(' ')).toContain('첫 꼭짓점을 머리 쪽으로');
     expect(apply.join(' ')).not.toContain('가려야 할 값');
     expect(apply.slice(-2)).toEqual([
-      '확인한 이름표로 가져오기',
+      '확인한 라벨로 가져오기',
       '검토를 마친 자료만 승인하십시오. 확인한 상태로 저장된 사진은 바로 학습에 쓰입니다.',
     ]);
     const preview = labelChanges({
@@ -110,11 +110,11 @@ describe('도우미가 미리 본 이름표의 적용 범위', () => {
     '연결된 %i장 중 실제 표시가 없는 사진만 따로 설명한다',
     (matchedPhotos, linkedEmpty) => {
       const preview = { ...labelPreview, matchedPhotos };
-      const warning = '파일이 연결됐지만 적용할 이름표가 없습니다.';
+      const warning = '파일이 연결됐지만 적용할 라벨이 없습니다.';
       const lines = labelChanges({ ...request, target: { ...target, labelPreview: preview } })!;
       const receipt = labelReceipt({ applied: false, labelPreview: preview });
       for (const view of [lines, receipt]) {
-        expect(view).toContain('이름표가 없는 사진 2장');
+        expect(view).toContain('라벨이 없는 사진 2장');
         if (linkedEmpty)
           expect(view).toContain(
             `그중 ${linkedEmpty}장은 ${warning} 빠진 표시가 없는지 확인하십시오.`,
@@ -137,8 +137,8 @@ describe('도우미가 미리 본 이름표의 적용 범위', () => {
       const step = timeline.items.find((i): i is StepItem => i.kind === 'step')!;
       const { lines } = describeStep(step, timeline);
       if (!applied) {
-        expect(lines).toContain('이름표 없이 사진만 가져옵니다.');
-        expect(lines).toContain('이름표가 없는 사진 7장');
+        expect(lines).toContain('라벨 없이 사진만 가져옵니다.');
+        expect(lines).toContain('라벨이 없는 사진 7장');
         expect(lines.join(' ')).not.toContain('파일이 연결됐지만');
         expect(lines).toContain('아직 프로젝트에 가져오지 않았습니다.');
         expect(step.link).toBeNull();
@@ -147,7 +147,7 @@ describe('도우미가 미리 본 이름표의 적용 범위', () => {
         expect(lines).toEqual([
           '가져온 사진 4장',
           '가져오지 않은 파일 3개',
-          '학습 전에 사진마다 이름표를 검토하십시오.',
+          '학습 전에 사진마다 라벨을 검토하십시오.',
         ]);
         expect(step.link).toBe('data');
         expect(invalidationsFor([event], 'p')).toContainEqual(['dataset', 'p']);

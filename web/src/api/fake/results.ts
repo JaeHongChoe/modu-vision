@@ -88,7 +88,7 @@ export function buildResults(
             ? [{ shape: 'ellipse', x: 39, y: 38, w: 22, h: 24, tone: 'bad', dashed: true }]
             : [],
           actions: defective
-            ? [{ action: 'relabel', label: '이름표 바꾸기' }]
+            ? [{ action: 'relabel', label: '라벨 바꾸기' }]
             : [similar(G.wrongs[1].action)],
         })),
       ),

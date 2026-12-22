@@ -21,7 +21,7 @@ import { ProjectHeldNote } from '../result/PassEvidence';
 import { limitedHome as LH } from '../../messages.team';
 
 type Kind = QueueItem['kind'];
-/** 먼저 할 일부터: 두 사람 확인 → 이름표 변경 확인 → 전문가 확인 → 재검 → 다시 확인 → 이름표 확인 → 제안 확인 */
+/** 먼저 할 일부터: 두 사람 확인 → 라벨 변경 확인 → 전문가 확인 → 재검 → 다시 확인 → 라벨 확인 → 제안 확인 */
 const ORDER: Kind[] = [
   'second',
   'correction',
@@ -111,7 +111,7 @@ export function target(id: string, item: QueueItem) {
   };
 }
 
-/** 이름표와 종류명은 판정 코드와 철자가 같아도 원문 그대로 보여 준다. */
+/** 라벨과 종류명은 판정 코드와 철자가 같아도 원문 그대로 보여 준다. */
 export function firstDecision(item: Pick<QueueItem, 'decision' | 'source' | 'sorting'>): string {
   const value = item.decision;
   if (!value) return '';
@@ -123,7 +123,7 @@ export function firstDecision(item: Pick<QueueItem, 'decision' | 'source' | 'sor
 function detail(g: Group, first: QueueItem, person: ReturnType<typeof usePersonName>): string {
   const opening = (text: string) => (groupCount(g) > 1 ? M.firstPhoto(text) : text);
   if (g.kind === 'second' && first.firstReviewer) {
-    // 이전 서버의 응답에 첫 이름표가 있어도 독립 표시를 내기 전에는 가린다.
+    // 이전 서버의 응답에 첫 라벨이 있어도 독립 표시를 내기 전에는 가린다.
     const decision = first.source === 'photo' ? M.independent : firstDecision(first);
     return opening(M.firstBy(person(first.firstReviewer)) + (decision ? ` · ${decision}` : ''));
   }
@@ -206,7 +206,7 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
 }
 
 /**
- * 오늘의 확인할 일. 역할이 할 수 있는 일로 나눈다: 재검 확인(검사 사진)이 먼저, 그다음 이름표 확인.
+ * 오늘의 확인할 일. 역할이 할 수 있는 일로 나눈다: 재검 확인(검사 사진)이 먼저, 그다음 라벨 확인.
  * 두 목록을 한 줄로 섞지 않는다. 권하는 단추(주 단추)는 맨 위 목록의 첫 줄 하나다.
  */
 export function TodayQueue({

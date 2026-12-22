@@ -45,7 +45,7 @@ def render(root, partial=False):
         out.extend(["중간 집계다. 완료한 독립 시험만 실었다. 비어 있는 행과 품목은 아직 측정 중이다.", ""])
     choices = []
     for category in CATEGORIES:
-        out.extend([f"## {category}", "", "### 불량 이름표 또는 마스크를 사용한 학습", ""])
+        out.extend([f"## {category}", "", "### 불량 라벨 또는 마스크를 사용한 학습", ""])
         lines = []
         for model in SUPERVISED:
             if not available(category, model):

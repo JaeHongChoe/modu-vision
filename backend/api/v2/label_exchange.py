@@ -193,7 +193,7 @@ class SeekableSource:
         return data
 
 
-def invalid(path, message="이름표의 형식 또는 사진 크기를 확인하십시오."):
+def invalid(path, message="라벨의 형식 또는 사진 크기를 확인하십시오."):
     return ApiV2Error(422, "invalid_labels", message, details={"relativePath": str(path)})
 
 
@@ -249,7 +249,7 @@ def read(upload, path=None):
     data = upload.file.read(routes.MAX_FILE_BYTES + 1)
     if len(data) > routes.MAX_FILE_BYTES:
         if path is not None:
-            raise ApiV2Error(422, "invalid_labels", "사진과 이름표 파일은 각각 50 MiB까지 가져올 수 있습니다.",
+            raise ApiV2Error(422, "invalid_labels", "사진과 라벨 파일은 각각 50 MiB까지 가져올 수 있습니다.",
                              details={"relativePath": str(path), "reason": "file_too_large"})
         raise ValueError("file too large")
     return data
@@ -586,7 +586,7 @@ def photo_labels(task, size, mapped, reviewed, source, actor, ordered_head=False
     classes = list(dict.fromkeys(cls for cls, *_ in mapped))
     if task == "classification":
         if len(classes) > 1:
-            raise ApiV2Error(422, "multiple_image_labels", "분류 사진당 하나의 이름표가 필요합니다. 이름을 합치거나 건너뛰십시오.")
+            raise ApiV2Error(422, "multiple_image_labels", "분류 사진당 하나의 라벨이 필요합니다. 이름을 합치거나 건너뛰십시오.")
         data["label" if reviewed else "pendingLabel"] = classes[0] if classes else None
         return data
     data["boxes"] = [
@@ -679,7 +679,7 @@ def attachment_targets(request, project, state, images, hashes, rows, incoming, 
 def attach_labels(request, project, state, jid, payload, targets):
     """Commit under the same project lock as the repeated preview. No existing photo is an import undo target."""
     started = time.time_ns()
-    routes._refuse_while_busy(request, project, "이름표를 추가", allow_uploads=True)
+    routes._refuse_while_busy(request, project, "라벨을 추가", allow_uploads=True)
     for path, annotation in payload.items():
         photo = state["photos"][targets[path]]
         photo.update(annotation, revision=photo["revision"] + 1)
@@ -722,7 +722,7 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
                 # Parse exactly the annotation bytes included in the preview fingerprint.
                 label_bytes += len(raw)
                 if label_bytes > STAGE_BYTES:
-                    raise ApiV2Error(413, "too_large", "이름표 파일 합계가 256 MiB를 넘습니다.",
+                    raise ApiV2Error(413, "too_large", "라벨 파일 합계가 256 MiB를 넘습니다.",
                                      details={"scope": "labels", "limitBytes": STAGE_BYTES})
                 refuse_foreign(path, raw)
                 indexed[path] = SimpleNamespace(file=io.BytesIO(raw))
@@ -738,7 +738,7 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
     incoming = Counter(hashes[p] for p in images)
     targets = attachment_targets(request, project, state, images, hashes, rows, incoming, prior, checkpoint)
     if options.duplicatePolicy == "attach" and not targets:
-        raise ApiV2Error(409, "preview_changed", "기존 사진과 이름표 상태를 확인한 뒤 다시 미리보기를 실행하십시오.")
+        raise ApiV2Error(409, "preview_changed", "기존 사진과 라벨 상태를 확인한 뒤 다시 미리보기를 실행하십시오.")
     source_counts = Counter()
     project_labels = set(store.all_labels(state))
     project_names = {comparable_label(c): c for c in project_labels}
@@ -881,7 +881,7 @@ def unmapped_lookalikes(options, report):
                for source, existing in sorted(report.classCollisions.items())
                if source != existing and source not in options.mapping]
     if pending:
-        raise ApiV2Error(422, "label_spellings", "같게 보이는 이름표가 있어 가져오지 않았습니다. "
+        raise ApiV2Error(422, "label_spellings", "같게 보이는 라벨이 있어 가져오지 않았습니다. "
                          "각 철자의 새 이름을 정하거나 건너뛴 뒤 미리보기를 다시 실행하십시오. " + ", ".join(pending))
 
 
@@ -951,7 +951,7 @@ def run(request, project, options, entries, jid, *, stage=False, folder_revision
                 stage_upload(request, project, report, entries, checkpoint)
             return {"preview": report.model_dump(), "job": None}
         if options.previewToken != report.previewToken:
-            raise ApiV2Error(409, "preview_changed", "사진, 이름표 또는 프로젝트가 바뀌었습니다. 다시 미리보기를 실행하십시오.")
+            raise ApiV2Error(409, "preview_changed", "사진, 라벨 또는 프로젝트가 바뀌었습니다. 다시 미리보기를 실행하십시오.")
         unmapped_lookalikes(options, report)
         if not payload and report.duplicatePhotos:
             raise ApiV2Error(409, "duplicates_only", "중복 사진을 제외하면 가져올 사진이 없습니다.")
@@ -1010,7 +1010,7 @@ async def import_staged_labels(project_id: str, request: Request, body: StagedLa
 
 def require_label_task(project):
     if project["task"] not in ("classification","detection","segmentation"):
-        raise ApiV2Error(422, "unsupported_task", "분류, 검출, 영역 표시 프로젝트에서만 이름표를 가져올 수 있습니다.")
+        raise ApiV2Error(422, "unsupported_task", "분류, 검출, 영역 표시 프로젝트에서만 라벨을 가져올 수 있습니다.")
 
 
 async def execute(project, options, stage, operation, *, folder_request=None):

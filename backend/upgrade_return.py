@@ -438,7 +438,7 @@ def loss_digest(rows):
 
 
 KINDS = {"verdict": "새 판정", "decision": "기존 판정에 사람이 남긴 확인", "miss": "놓침으로 확인한 불량", "hold": "자동 판정 보류",
-         "photo": "추가한 사진", "label": "이름표를 바꾼 사진", "job": "학습·가져오기 작업", "project": "새 프로젝트",
+         "photo": "추가한 사진", "label": "라벨을 바꾼 사진", "job": "학습·가져오기 작업", "project": "새 프로젝트",
          "account": "추가하거나 바꾼 계정"}
 
 

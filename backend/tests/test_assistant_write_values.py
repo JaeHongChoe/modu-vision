@@ -273,14 +273,14 @@ def test_empty_label_approval_is_about_that_label_and_protects_the_reviewed_revi
     args = dict(project_id=project, label="a/표면")
     if rename:
         args["body"] = {"name": "B/표면"}
-    prompt = "A/표면 이름표를 B/표면으로 바꾸십시오." if rename else "A/표면 이름표를 삭제하십시오."
+    prompt = "A/표면 라벨을 B/표면으로 바꾸십시오." if rename else "A/표면 라벨을 삭제하십시오."
     rid, _ = start_journey(session, prompt, [(tool, args), ("final", {"text": "마쳤습니다."})], project=project)
     card = wait(client, rid, "approval", "failed")["events"][-1]
     assert card["type"] == "approval"
     assert card["target"]["label"] == "A/표면"
     assert card["target"]["writeChange"]["lines"] == (
-        ["이름표 이름 · ‘A/표면’ → ‘B/표면’", "이름표가 바뀌는 사진 0장"] if rename else
-        ["빈 이름표 ‘A/표면’을 삭제합니다.", "이 이름표를 쓰는 사진은 0장입니다. 사진은 삭제하지 않습니다."])
+        ["라벨 이름 · ‘A/표면’ → ‘B/표면’", "라벨이 바뀌는 사진 0장"] if rename else
+        ["빈 라벨 ‘A/표면’을 삭제합니다.", "이 라벨을 쓰는 사진은 0장입니다. 사진은 삭제하지 않습니다."])
     assert next(r for r in card["writeValues"]["rows"] if r["path"] == "label")["value"] == "A/표면"
     assert "A/표면" in client.get(path).json()["labels"]
     if change == "concurrent":
@@ -288,7 +288,7 @@ def test_empty_label_approval_is_about_that_label_and_protects_the_reviewed_revi
 
         def concurrent(request, selected, label, name):
             with store.transaction(selected) as state:
-                state["labels"].append("추가 이름표")
+                state["labels"].append("추가 라벨")
             return original(request, selected, label, name)
 
         monkeypatch.setattr(routes, "_rename_label", concurrent)
@@ -299,7 +299,7 @@ def test_empty_label_approval_is_about_that_label_and_protects_the_reviewed_revi
     assert ("A/표면" in current) == (change in {"decline", "concurrent"})
     assert ("B/표면" in current) == (change == "rename")
     if change == "concurrent":
-        assert "추가 이름표" in current
+        assert "추가 라벨" in current
         assert end["state"] == "failed" and end["events"][-1]["status"] == 412
     elif change != "decline":
         assert end["state"] == "done"
@@ -310,7 +310,7 @@ def test_used_label_cannot_reach_deletion_approval(session):  # noqa: F811
 
     _, client = session
     project, before, _ = two_classes(session)
-    rid, _ = start_journey(session, "불량 이름표를 삭제하십시오.", [
+    rid, _ = start_journey(session, "불량 라벨을 삭제하십시오.", [
         ("delete_label", dict(project_id=project, label="불량")),
     ], project=project)
     view = wait(client, rid, "approval", "failed")

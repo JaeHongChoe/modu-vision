@@ -48,12 +48,12 @@ def test_model_report_starts_with_signed_summary_page(server):  # noqa: F811
     assert "정답 종류별 분류 결과" in page and "사진 수 (장)" in page
     # The headline missed count is the model's recorded one (the same number every screen shows), even when
     # operating verdicts cannot be measured; those are never written as zero.
-    assert re.search(r'k-label">놓친 불량</p><p class="k-value">1장', page)
+    assert re.search(r'k-label">놓친 불량\(미검\)</p><p class="k-value">1장', page)
     assert re.search(r'k-label">평가 재검률</p><p class="k-value">미측정', page)
     assert "운영 모델이 아닙니다" in page and "보류" in page
     assert 'k-label">평가 사진</p><p class="k-value">4장' in page
     assert "삭제한 모델" in page and "모델 삭제 시각" in page
-    assert "이 모델로 검사하면" not in page and "양품 이름표가 없어" not in page
+    assert "이 모델로 검사하면" not in page and "양품 라벨이 없어" not in page
     assert "이 모델로 검사하면" not in sheets and "모델 삭제 시각" in sheets
     assert "@page{size:A4" in html and "break-after:page" in html and "counter(pages)" in html
     assert "보고서 &lt;검증&gt;" in page and "<검증>" not in html
@@ -93,11 +93,11 @@ def test_retained_model_does_not_recount_removed_photos(server, record, count): 
     assert "삭제한 모델" in sheets and "사진별 판정" in sheets
     if "evaluationFacts" in record:
         assert "모델 선택에도 사용한 검증 사진 6장" in page
-        assert 'k-label">과검출</p><p class="k-value">0장' in page
-        assert 'k-label">놓친 불량</p><p class="k-value">1장' in page
+        assert 'k-label">과검출(과검)</p><p class="k-value">0장' in page
+        assert 'k-label">놓친 불량(미검)</p><p class="k-value">1장' in page
     else:
-        assert 'k-label">과검출</p><p class="k-value">미측정' in page
-        assert 'k-label">놓친 불량</p><p class="k-value">미측정' in page
+        assert 'k-label">과검출(과검)</p><p class="k-value">미측정' in page
+        assert 'k-label">놓친 불량(미검)</p><p class="k-value">미측정' in page
 
 
 def test_deleted_category_model_keeps_class_counts_instead_of_defect_verdicts(server, monkeypatch):  # noqa: F811
@@ -410,7 +410,7 @@ def test_anomaly_report_separates_test_overcalls_from_rejected_good_photos(named
     monkeypatch.setattr(tables, "model_reference", display_names.model_reference)
     monkeypatch.setattr(tables.store, "metadata", lambda _: ({}, None))
     report = tables.make_model(None, dict(PROJECT, task="anomaly"), "m1", datetime.now(timezone.utc))
-    kpi = next(k for k in report.cover.kpis if k.label == "과검출")
+    kpi = next(k for k in report.cover.kpis if k.label == "과검출(과검)")
     assert kpi.value == ("1장" if complete else "미측정")
     assert "불합격 판정 0장" in kpi.detail
     info = dict(report[0].rows)
@@ -447,7 +447,7 @@ def test_partial_box_counts_are_unmeasured_on_cover_and_spreadsheet(named, monke
     report = tables.make_model(None, dict(PROJECT, task="detection"), "m1", datetime.now(timezone.utc))
     assert "박스 수 한도" in rc.html(report.cover)
     kpi = {k.label: k.value for k in report.cover.kpis}
-    assert kpi["놓친 불량"] == kpi["과검출"] == "미측정"
+    assert kpi["놓친 불량(미검)"] == kpi["과검출(과검)"] == "미측정"
     assert kpi["평가 재검률"] == "100.0%"
     assert "놓친 불량 (합격) 0장" not in str(report.cover.rows())
     assert "놓친 불량 (합격)" in str(rc.verdict_bar("불량 사진", ["OK", "REVIEW"], True, limited=True))
@@ -496,7 +496,7 @@ def test_previous_region_never_becomes_a_green_zero_or_the_current_headline(name
                          dict(defective=False, verdict="REVIEW", verdictAtThreshold="OK")], policy=policy,
                         evidence={"independentDefects": 0, "independentMisses": 0, "missRateTarget": .05})
     page, summary = rc.html(cover), dict(cover.rows())
-    for label in ("놓친 불량", "평가 재검률", "과검출", "평가 사진"):
+    for label in ("놓친 불량(미검)", "평가 재검률", "과검출(과검)", "평가 사진"):
         assert f"이전 영역 · {label}" in page and f"이전 영역 · {label}" in summary
         assert label not in summary
     assert cover.kpis[0].value == "0장" and cover.kpis[0].tone == "muted"
@@ -550,7 +550,7 @@ def test_model_cover_counts_missed_defects_and_never_claims_pass_when_held(named
     cover = model_cover(rows, policy={"automaticPassSuspended": True, "passCriterion": criterion},
                         evidence={"status": "open"})
     kpi = {k.label: k for k in cover.kpis}
-    assert kpi["놓친 불량"].value == "2장" and kpi["놓친 불량"].tone == "fail"
+    assert kpi["놓친 불량(미검)"].value == "2장" and kpi["놓친 불량(미검)"].tone == "fail"
     assert kpi["평가 재검률"].value == "5.0%"
     assert cover.basis_status.startswith("보류")
     page = rc.html(cover)
@@ -565,7 +565,7 @@ def test_model_cover_counts_missed_defects_and_never_claims_pass_when_held(named
     assert opened.basis_status.startswith("허용") and opened.tone == "pass"
     assert any("불량을 놓치는 비율 목표 5%" in value for _, value in opened.basis)
     unknown = model_cover(rows, known=False)
-    assert {k.label: k.value for k in unknown.kpis}["놓친 불량"] == "미측정"
+    assert {k.label: k.value for k in unknown.kpis}["놓친 불량(미검)"] == "미측정"
 
 
 @pytest.mark.parametrize("bound,expected", [
@@ -679,7 +679,7 @@ def test_original_geometry_with_corrected_labels_leads_with_the_reassessment(nam
     assert cover.kpis[0].value == value and cover.kpis[0].tone == tone
     assert not any(k.tone == "pass" for k in cover.kpis)
     assert dict(cover.rows())["재평가 · 놓친 불량"].startswith(value)
-    assert "학습 당시 이름표" in cover.charts[0].title
+    assert "학습 당시 라벨" in cover.charts[0].title
     assert "학습 당시 0장" in rc.html(cover)
 
 
@@ -708,7 +708,7 @@ def test_current_photo_edits_and_original_scores_remain_distinct_in_model_export
         report = tables.make_model(None, project, "m1", datetime.now(timezone.utc))
         info = dict(report[0].rows)
         assert info["데이터 변경"] == changes
-        assert info["판정 집계 범위"] == "학습 당시 이름표"
+        assert info["판정 집계 범위"] == "학습 당시 라벨"
         assert info["재평가 · 놓친 불량"] == 1
         assert "위치 수" not in " ".join(report[-1].columns)
         assert len(report[-1].columns) == len(report[-1].rows[0]) == 5
@@ -717,5 +717,5 @@ def test_current_photo_edits_and_original_scores_remain_distinct_in_model_export
         report_files.write_evaluation_csv(csv_path, report)
         with csv_path.open(encoding="utf-8-sig") as stream:
             record, = csv.DictReader(stream)
-        assert record["판정 집계 범위"] == "학습 당시 이름표"
+        assert record["판정 집계 범위"] == "학습 당시 라벨"
         assert record["놓친 불량"] == "0" and record["재평가 · 놓친 불량"] == "1"

@@ -8,7 +8,7 @@ import { partImage } from './images';
 import { api, call, trainFast, upload } from './site-helpers';
 
 /**
- * 모델이 놓친 불량의 이름표를 의심할 때: 바로 양품으로 바꾸지 못하고 다른 사람에게 확인을 맡긴다.
+ * 모델이 놓친 불량의 라벨을 의심할 때: 바로 양품으로 바꾸지 못하고 다른 사람에게 확인을 맡긴다.
  * 이 시험 서버는 한 사람만 쓰므로 요청은 확인 대기로 남고, 요청한 사람은 어떤 경로로도 확정할 수 없다.
  * 다른 사람이 확정하는 과정은 팀 서버 시험(e2e-team/label-confirmation)이 걷는다.
  */
@@ -17,14 +17,14 @@ const shot = async (page: Page, name: string) => {
   if (dir) await page.screenshot({ path: `${dir}/${name}.png` });
 };
 
-test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표를 유지하고, 요청한 사람은 확정할 수 없다', async ({
+test('놓친 불량은 다른 사람이 확정하기 전까지 원래 라벨을 유지하고, 요청한 사람은 확정할 수 없다', async ({
   page,
 }) => {
   test.setTimeout(420_000);
   page.setDefaultTimeout(60_000);
   await page.setViewportSize({ width: 1366, height: 900 });
   const { id } = await api<{ id: string }>('/projects', {
-    name: '이름표 확인 요청',
+    name: '라벨 확인 요청',
     task: 'classification',
     variant: 'goodbad',
   });
@@ -59,7 +59,7 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
   const photoId = (await card.locator('[data-photo]').getAttribute('data-photo'))!;
   const photo = `${base}/photos/${photoId}`;
   // 놓친 불량에는 바로 바꾸는 단추가 없다
-  await expect(card.getByRole('button', { name: '이름표 바꾸기' })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: '라벨 바꾸기' })).toHaveCount(0);
   await card.scrollIntoViewIfNeeded();
   await shot(page, 'result-missed');
 
@@ -89,12 +89,12 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
   });
 
   await card.getByRole('button', { name: '확인 요청', exact: true }).click();
-  await expect(dialog.getByRole('heading')).toHaveText('이름표 확인을 다른 사람에게 요청합니다');
+  await expect(dialog.getByRole('heading')).toHaveText('라벨 확인을 다른 사람에게 요청합니다');
   await expect(dialog).toContainText('모델이 찾지 못한 불량');
   await expect(dialog).toContainText(
     '한 사람이 쓰는 설치에서는 확정할 수 없으며, 팀 서버에서 다른 사람이 확정해야 합니다.',
   );
-  await expect(dialog.getByLabel('바꿀 이름표')).toHaveValue('정상');
+  await expect(dialog.getByLabel('바꿀 라벨')).toHaveValue('정상');
   const submit = dialog.getByRole('button', { name: '확인 요청', exact: true });
   await expect(submit).toBeDisabled();
   await dialog.getByLabel('요청 사유').fill('확대해 보니 긁힘이 아니라 조명 반사');
@@ -103,14 +103,14 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
   await expect(dialog).toHaveCount(0);
   await expect(card).toContainText('확인 대기');
   await expect(card).toContainText('불량 → 정상');
-  await expect(card).toContainText('다른 사람이 확정할 때까지 원래 이름표를 씁니다.');
+  await expect(card).toContainText('다른 사람이 확정할 때까지 원래 라벨을 씁니다.');
   await expect(card).toContainText(
     '한 사람이 쓰는 설치에서는 확정할 수 없으며, 팀 서버에서 다른 사람이 확정해야 합니다.',
   );
   await expect(card.getByRole('button', { name: '확인 요청', exact: true })).toHaveCount(0);
   await shot(page, 'result-open');
 
-  await test.step('요청한 사람은 어떤 경로로도 이름표를 바꾸거나 확정하지 못한다', async () => {
+  await test.step('요청한 사람은 어떤 경로로도 라벨을 바꾸거나 확정하지 못한다', async () => {
     const { items } = await api<LabelRequestPage>(`${base}/label-requests`);
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ photoId, state: 'open', missed: true, mine: true });
@@ -138,15 +138,15 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
     expect(after).toMatchObject({ label: '불량', revision });
   });
 
-  await test.step('다시 평가는 원래 이름표로 계산한 새 결과이고 이전 결과는 그대로다', async () => {
+  await test.step('다시 평가는 원래 라벨로 계산한 새 결과이고 이전 결과는 그대로다', async () => {
     await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-    await page.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+    await page.getByRole('button', { name: '현재 라벨로 다시 평가' }).click();
     const history = page.locator('.record-history');
     await expect(history).toBeVisible({ timeout: 120_000 });
     await history.locator('summary').first().click();
     const row = history.locator('tbody tr').first();
     await expect(row).toContainText(/0 \/ [\d,]+장/);
-    await expect(history.getByRole('columnheader', { name: '이름표 변경' })).toBeVisible();
+    await expect(history.getByRole('columnheader', { name: '라벨 변경' })).toBeVisible();
     await history.scrollIntoViewIfNeeded();
     await shot(page, 'reevaluation-history');
     const runs = await api<ManifestEvaluation[]>(`${base}/models/${model}/evaluations`);
@@ -164,7 +164,7 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
     expect(await counts()).toEqual(before);
   });
 
-  await test.step('이름표 품질의 목록에 남고, 취소하면 다시 요청할 수 있다', async () => {
+  await test.step('라벨 품질의 목록에 남고, 취소하면 다시 요청할 수 있다', async () => {
     await page.goto(`/p/${id}/label-quality?view=requests`);
     await expect(page.getByText('확인 대기 1건 · 변경 확정 0건')).toBeVisible();
     await expect(page.locator('table.label-requests tbody tr')).toHaveCount(1);

@@ -44,21 +44,21 @@ describe('서버의 작업 기록과 모델의 설명을 구분한다', () => {
     expect(spoken).not.toContain(text);
   });
 
-  it('문장과 수치와 이름표 원문을 보존한다', () => {
+  it('문장과 수치와 라벨 원문을 보존한다', () => {
     const text =
-      '검증 결과\n검증 사진 41장 중 불량 2장을 놓쳤습니다. ' + A.good + ' 이름표를 확인하십시오.';
+      '검증 결과\n검증 사진 41장 중 불량 2장을 놓쳤습니다. ' + A.good + ' 라벨을 확인하십시오.';
     const { display, spoken } = show({ type: 'final', text, replyKind: 'read_only' });
     const body = text.replace(A.good, '삭제해요/02');
     expect(display).toEqual({ body, note: L.readOnly });
     expect(spoken).toContain(body);
-    expect(show({ type: 'question', text: '어떤 이름표가 양품입니까?' }).display).toEqual({
-      body: '어떤 이름표가 양품입니까?',
+    expect(show({ type: 'question', text: '어떤 라벨이 양품입니까?' }).display).toEqual({
+      body: '어떤 라벨이 양품입니까?',
     });
   });
 
   it.each([
     '“검사 완료”가 표시됩니까? 확인한 결과를 알려 주십시오.',
-    '‘표시해요!’가 이름표입니다. 확인하십시오.',
+    '‘표시해요!’가 라벨입니다. 확인하십시오.',
     '검사 결과\n확인할 사진이 8장입니다.\n전체 18장 · 재검 8장',
     '수율은 9.1%입니다. 22장 중 2장만 합격했습니다.',
     '변경하지 않았습니다.담당자에게 요청하십시오.',

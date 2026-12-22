@@ -42,7 +42,7 @@ function server() {
   return { calls, fetchImpl };
 }
 
-describe('이름표 가져오기: 올려 둔 자료로 적용', () => {
+describe('라벨 가져오기: 올려 둔 자료로 적용', () => {
   const file = new File(['{}'], 'a.json', { type: 'application/json' });
   const options = { format: 'coco' as const, reviewed: false, mapping: { scratch: null } };
 

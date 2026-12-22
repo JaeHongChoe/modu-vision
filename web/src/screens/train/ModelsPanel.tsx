@@ -116,7 +116,7 @@ export function ModelsPanel({
     active: project.activeModelId,
     latest: project.latestModelId,
   }));
-  // 두 모델이 목록에 모두 남아 있을 때만 선택한다. 비교 묶음 점검은 직접 고른 때와 같다.
+  // 두 모델이 목록에 모두 남아 있을 때만 선택한다. 자료 구성 점검은 직접 고른 때와 같다.
   const pair =
     compareLatest &&
     entry.active &&

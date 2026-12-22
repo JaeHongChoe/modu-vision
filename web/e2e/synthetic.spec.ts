@@ -2,14 +2,14 @@ import { expect, test } from '@playwright/test';
 import { designate } from './designate';
 import { openTool } from './home';
 
-// 결함 생성: 사진과 이름표의 미리보기 패널, 고급 학습의 합성 전용·혼합 모드, 모델의 기록(수).
+// 결함 생성: 사진과 라벨의 미리보기 패널, 고급 학습의 합성 전용·혼합 모드, 모델의 기록(수).
 // 가짜 어댑터 위에서 돈다. 서버 규칙과의 일치는 e2e-http/synthetic.spec.ts가 실제 백엔드로 확인한다.
 
-test('결함 생성 패널: 양품을 골라 미리보기를 만들고 합성 표지와 마스크를 보며, 이름표로 세지 않는다', async ({
+test('결함 생성 패널: 양품을 골라 미리보기를 만들고 합성 표지와 마스크를 보며, 라벨로 세지 않는다', async ({
   page,
 }) => {
   await page.goto('/p/recent-screw/data?fake=fast');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
   const countBefore = await page.locator('.strip .thumb, [role=listitem]').count();
   await openTool(page, '불량 사진 합성');
   const panel = page.getByRole('dialog', { name: '불량 사진 합성' });
@@ -31,7 +31,7 @@ test('결함 생성 패널: 양품을 골라 미리보기를 만들고 합성 �
   await expect(preview).toBeVisible();
   await expect(preview.getByText('합성', { exact: true }).first()).toBeVisible();
   await expect(preview.getByRole('img', { name: /SYNTHETIC 표시/ })).toBeVisible();
-  await expect(preview).toContainText('이름표 수, 확인한 사진 수에 세지 않습니다');
+  await expect(preview).toContainText('라벨 수, 확인한 사진 수에 세지 않습니다');
   await expect(preview).toContainText('합성 출처가 들어 있어 일반 사진 가져오기는 거절');
 
   // 마스크를 미리보기 위에 겹쳐 본다
@@ -100,7 +100,7 @@ test('고급 학습: 합성 전용·혼합 모드와 규칙, 모델의 기록(�
   await expect(record).toContainText('양품 원본');
   await expect(record).toContainText('실제 불량');
   await expect(record).toContainText('합성한 불량');
-  await expect(record).toContainText('합성한 불량은 이름표나 실제 불량으로 세지 않습니다');
+  await expect(record).toContainText('합성한 불량은 라벨이나 실제 불량으로 세지 않습니다');
   void posted;
 });
 

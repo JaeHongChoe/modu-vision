@@ -17,7 +17,7 @@ import { limited } from '../../messages.access';
 const M = limited.photos;
 const PAGE = 24;
 
-/** 이름표 칸마다 앞부분을 읽는 편집기와 달리, 읽기 전용에서는 보고 있는 한 쪽만 받습니다. */
+/** 라벨 칸마다 앞부분을 읽는 편집기와 달리, 읽기 전용에서는 보고 있는 한 쪽만 받습니다. */
 export function PhotoGallery({ id }: { id: string }) {
   const [page, setPage] = useState(0);
   const [index, setIndex] = useState<number | null>(null);
@@ -137,7 +137,7 @@ function GalleryLabel({ dataset, photo: { id } }: Annotated) {
   const a = dataset.kind === 'detection' ? dataset.annotations[id] : dataset.masks[id];
   const boxes = a && 'boxes' in a ? a.boxes : undefined;
   const names = boxes ? [...new Set(boxes.map((b) => b.cls))] : maskKinds(dataset, id);
-  // 가져온 도형과 사람이 확인한 이름표는 구별한다. 팔레트만으로 칠한 영역을 추정하지 않는다.
+  // 가져온 도형과 사람이 확인한 라벨은 구별한다. 팔레트만으로 칠한 영역을 추정하지 않는다.
   return (
     <span className="gallery-label">
       <Tag small>{a?.reviewed ? M.reviewed : M.unreviewed}</Tag>

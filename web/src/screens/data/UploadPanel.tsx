@@ -67,7 +67,7 @@ export function UploadPanel({
   const { result } = state;
   const failed = result.failed ?? [];
   const skipped = result.skippedLines ?? [];
-  // 폴더 이름을 이름표로 쓰지 않은 경우만 알린다 (이름표와 같은 이름이면 늘 하던 대로다)
+  // 폴더 이름을 라벨로 쓰지 않은 경우만 알린다 (라벨과 같은 이름이면 늘 하던 대로다)
   const lone = result.loneFolder?.asLabel === false ? result.loneFolder : undefined;
   const recorded = result.recordedDefects ?? 0;
   if (!result.cancelled && failed.length === 0 && skipped.length === 0 && !lone && !recorded)

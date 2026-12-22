@@ -194,7 +194,7 @@ export function ImpactView({ project }: { project: Project }) {
     [models.data],
   );
   const [modelId, setModelId] = useState('');
-  // 프로젝트의 분류 방식은 현재 모델에 해당한다. 이전 모델은 저장된 이름표 구성이 다를 수 있다.
+  // 프로젝트의 분류 방식은 현재 모델에 해당한다. 이전 모델은 저장된 라벨 구성이 다를 수 있다.
   const otherClassifier =
     (project.task === 'goodbad' || project.task === 'kinds') && modelId && modelId !== current
       ? modelId

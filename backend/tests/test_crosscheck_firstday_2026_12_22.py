@@ -13,7 +13,7 @@ class Violation(AssertionError):
 
 
 def fresh(api):
-    response = api.post("/api/v2/projects", json=dict(task="classification", variant="goodbad", name="이름표 시험"))
+    response = api.post("/api/v2/projects", json=dict(task="classification", variant="goodbad", name="라벨 시험"))
     assert response.status_code == 201
     pid = response.json()["id"]
     imported(api, pid, labels=("원형", "찍힘"))

@@ -12,7 +12,7 @@ import { changeText, readRequests, RequestState } from './LabelRequest';
 
 const PAGE = 50;
 
-/** 이름표 품질의 확인 요청 목록: 기다리는 요청이 먼저, 그다음 끝난 요청. 끝난 요청도 지우지 않는다. */
+/** 라벨 품질의 확인 요청 목록: 기다리는 요청이 먼저, 그다음 끝난 요청. 끝난 요청도 지우지 않는다. */
 export function LabelRequestList({ projectId }: { projectId: string }) {
   const api = useApi().labelRequests!;
   const task = useProject(projectId).data?.task;

@@ -132,7 +132,7 @@ const SCENES: Scene[] = [
     go: async (p) => {
       await p.goto('/?fake=fast');
       await p.locator('.sample-line').getByRole('button', { name: '샘플로 시작' }).click();
-      await expect(h1(p)).toHaveText('사진과 이름표');
+      await expect(h1(p)).toHaveText('사진과 라벨');
       await p.waitForTimeout(300);
     },
   },
@@ -141,15 +141,15 @@ const SCENES: Scene[] = [
     go: async (p) => {
       await p.goto('/p/recent-screw/data?fake=fast');
       await p.locator('#main').getByRole('button', { name: '도구', exact: true }).click();
-      await p.getByRole('menuitem', { name: /^이름표 가져오기/ }).click();
-      await expect(p.getByRole('dialog', { name: '이름표 가져오기' })).toBeVisible();
+      await p.getByRole('menuitem', { name: /^라벨 가져오기/ }).click();
+      await expect(p.getByRole('dialog', { name: '라벨 가져오기' })).toBeVisible();
     },
   },
   {
     name: 'detection-editor',
     go: async (p) => {
       await p.goto('/p/recent-bracket/data?fake=fast');
-      await expect(h1(p)).toHaveText('사진과 이름표');
+      await expect(h1(p)).toHaveText('사진과 라벨');
       await p.waitForTimeout(400);
     },
   },

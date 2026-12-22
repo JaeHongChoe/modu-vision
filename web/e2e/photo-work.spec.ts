@@ -1,12 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// 사진 화면의 이름표 상태 조건과 일괄 작업(제외·되돌리기·영구 삭제·맡기기).
+// 사진 화면의 라벨 상태 조건과 일괄 작업(제외·되돌리기·영구 삭제·맡기기).
 // 가짜 어댑터(?fake=fast)의 샘플 프로젝트(양품 12장 · 불량 12장) 위에서 돈다.
 
 async function sample(page: Page, query = '') {
   await page.goto(`/?fake=fast${query}`);
   await page.getByRole('button', { name: '샘플로 시작' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
 }
 
 const bar = (page: Page) => page.getByRole('region', { name: '자료 정리' });
@@ -21,14 +21,14 @@ async function openTool(page: Page, tool: string) {
   await page.getByRole('menuitem', { name: tool }).click();
 }
 
-test('이름표 상태로 찾고, 조건 칩으로 지운다', async ({ page }) => {
+test('라벨 상태로 찾고, 조건 칩으로 지운다', async ({ page }) => {
   await sample(page);
-  await pick(page, '이름표 상태').selectOption({ label: '이름표 있음 (24)' });
+  await pick(page, '라벨 상태').selectOption({ label: '라벨 있음 (24)' });
   await expect(status(page)).toHaveText('조건에 맞는 사진 24장 · 전체 24장');
   await expect(page).toHaveURL(/[?&]state=labeled/);
-  await pick(page, '이름표 상태').selectOption('unlabeled');
+  await pick(page, '라벨 상태').selectOption('unlabeled');
   await expect(page.getByText('조건에 맞는 사진이 없습니다.', { exact: false })).toBeVisible();
-  await bar(page).getByRole('button', { name: '이름표 상태: 이름표 없음 조건 빼기' }).click();
+  await bar(page).getByRole('button', { name: '라벨 상태: 라벨 없음 조건 빼기' }).click();
   await expect(thumbs(page)).toHaveCount(24);
 });
 
@@ -149,7 +149,7 @@ for (const width of [1366, 1920]) {
       await page.emulateMedia({ colorScheme: scheme });
       await sample(page, '&record=team-people');
       await bar(page).getByRole('button', { name: '조건 더 보기' }).click();
-      await pick(page, '이름표 상태').selectOption('labeled');
+      await pick(page, '라벨 상태').selectOption('labeled');
       await thumbs(page).first().click();
       await expect(selbar(page).getByRole('button', { name: '제외' })).toBeVisible();
       const overflow = await page.evaluate(

@@ -53,7 +53,7 @@ function classification(
 }
 
 /**
- * 서버가 만드는 샘플 프로젝트와 같은 모양 (backend/api/v2/sample_project.py: 양품 12장 · 불량 12장, 모두 이름표가 있다).
+ * 서버가 만드는 샘플 프로젝트와 같은 모양 (backend/api/v2/sample_project.py: 양품 12장 · 불량 12장, 모두 라벨이 있다).
  * 연습용 자료가 경고로 시작하지 않도록 중복·미분류·큰 차이가 없다.
  */
 export function buildServerSample(f: PhotoFactory): ClassificationDataset {

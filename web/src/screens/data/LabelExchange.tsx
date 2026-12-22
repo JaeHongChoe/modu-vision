@@ -50,7 +50,7 @@ const L = photoWork.labelMatch;
 export type ExchangeMode = 'import' | 'export';
 
 /**
- * 이름표 가져오기(미리보기 → 매핑 → 가져오기) 또는 내보내기. 사진과 이름표 화면의 도구 메뉴가 서랍 안에 연다.
+ * 라벨 가져오기(미리보기 → 매핑 → 가져오기) 또는 내보내기. 사진과 라벨 화면의 도구 메뉴가 서랍 안에 연다.
  * 미리보기에서 올린 원본은 서버에 임시 보관하고 프로젝트 등록은 가져오기에서 한다.
  */
 export type LabelFolder = { files: File[]; format: LabelFormat };
@@ -60,7 +60,7 @@ type ExchangeProps = {
   mode: ExchangeMode;
   initial: LabelFolder | null;
   onPhotosOnly: (files: File[]) => void;
-  /** 가져오기를 마쳤다. 사진 가장자리에서 자른 도형 수를 이름표 보드 첫 줄에 다시 보이게 넘긴다 */
+  /** 가져오기를 마쳤다. 사진 가장자리에서 자른 도형 수를 라벨 보드 첫 줄에 다시 보이게 넘긴다 */
   onApplied?: (clipped: number) => void;
 };
 
@@ -550,7 +550,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                   <caption className="flabel">{skippedDuplicates ? M.mapAll : M.mapTitle}</caption>
                   <thead>
                     <tr>
-                      <th scope="col">원래 이름표</th>
+                      <th scope="col">원래 라벨</th>
                       <th scope="col">개수</th>
                       <th scope="col">새 이름</th>
                       <th scope="col">{M.mapSkip}</th>

@@ -21,7 +21,7 @@ export const evalCharts = {
     '저장한 판정 기준은 다음 접수부터 적용합니다. 현재 검사 영역에서 다시 평가한 결과를 먼저 확인하십시오.',
   previousPhotos: '학습 당시 검사 영역의 검증 사진',
   normalLabels: (names: readonly string[]) =>
-    `양품으로 계산한 이름표 · ${names.map((name) => `‘${name}’`).join(', ')}`,
+    `양품으로 계산한 라벨 · ${names.map((name) => `‘${name}’`).join(', ')}`,
   rejectHeld: '자동 불합격이 중지되어 불합격 후보는 모두 재검에 포함했습니다.',
   rejectCutoff: (v: string) =>
     `불합격 기준 ${v}는 불량으로 분류한 사진에만 적용하며, 아래 판정 기준과 별개입니다.`,
@@ -45,7 +45,7 @@ export const evalCharts = {
   loadFailed: '점수 분포를 불러오지 못했습니다. 화면을 새로 고친 뒤 다시 시도하십시오.',
   unavailable: {
     no_normal_label:
-      '양품에 해당하는 이름표를 지정하지 않아 합격·불합격 기준이 없습니다. 사진과 이름표 화면에서 양품 이름표를 정하면 점수 분포와 기준 미리 보기가 보입니다.',
+      '양품에 해당하는 라벨을 지정하지 않아 합격·불합격 기준이 없습니다. 사진과 라벨 화면에서 양품 라벨을 정하면 점수 분포와 기준 미리 보기가 보입니다.',
     no_validation_scores:
       '이 모델에는 검증 사진의 점수 기록이 없어 점수 분포를 그릴 수 없습니다. 다시 학습하면 기록됩니다.',
     unsupported_model: '이 모델 형식은 점수 분포를 제공하지 않습니다.',

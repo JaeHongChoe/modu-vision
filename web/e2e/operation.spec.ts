@@ -30,7 +30,7 @@ test('여정은 결과 확인과 운영을 나누고, 현황은 할 일 · 상�
   const journey = page.getByRole('navigation', { name: '진행 단계' });
   await expect(journey.getByRole('button')).toHaveText([
     /오늘/,
-    /사진과 이름표/,
+    /사진과 라벨/,
     /학습/,
     /결과 확인/,
     /운영/,

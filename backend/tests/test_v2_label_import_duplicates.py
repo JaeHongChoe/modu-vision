@@ -55,7 +55,7 @@ def test_skip_ignores_existing_and_each_ambiguous_copy_without_inflating_label_c
 @pytest.mark.parametrize("task", ["detection", "segmentation"])
 def test_attach_matches_pristine_originals_without_new_files_or_replacing_existing_labels(server, task):  # noqa: F811
     _, api = server
-    project = create(api, "기존 사진에 이름표", task)
+    project = create(api, "기존 사진에 라벨", task)
     root = f"/api/v2/projects/{project}"
     photos = [("a.png", png()), ("b.png", png(dot=1))]
     before = originals(api, root, photos)
@@ -90,7 +90,7 @@ def test_attach_matches_pristine_originals_without_new_files_or_replacing_existi
 
 def test_attach_refuses_ambiguous_incomplete_or_changed_originals_atomically(server):  # noqa: F811
     _, api = server
-    project = create(api, "이름표 충돌 방지", "detection")
+    project = create(api, "라벨 충돌 방지", "detection")
     root = f"/api/v2/projects/{project}"
     photos = [("a.png", png()), ("b.png", png(dot=1))]
     a, b = originals(api, root, photos)

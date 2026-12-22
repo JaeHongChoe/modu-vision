@@ -157,7 +157,7 @@ test('설정해서 학습: 읽을 수 있는 이름, 한 번만 말하는 이용
   await expect(cards.nth(2)).toContainText('원본 패치 경량형');
   await expect(cards.nth(2)).toContainText('실험용');
   await expect(cards.nth(2)).toContainText(
-    '실험용. 양품과 불량 이름표로 학습합니다. 사진에 불량 위치를 표시할 필요는 없습니다. 원본 해상도에서 불량 위치 후보를 표시합니다. 실제 사진 시험에서는 기본 모델보다 낫다는 근거를 얻지 못했습니다.',
+    '실험용. 양품과 불량 라벨로 학습합니다. 사진에 불량 위치를 표시할 필요는 없습니다. 원본 해상도에서 불량 위치 후보를 표시합니다. 실제 사진 시험에서는 기본 모델보다 낫다는 근거를 얻지 못했습니다.',
   );
   await expect(cards.nth(2)).not.toContainText('불량 위치를 칠한');
   await expect(cards.nth(2)).not.toContainText('Apache-2.0');
@@ -281,7 +281,7 @@ test('모델 목록과 비교: 개수는 음수가 아니고 전체 사진 수 �
   await page.goto('/p/recent-screw/operate/model?fake=fast');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 모델');
   const rows = advanced(page).locator('table.model-table tbody tr');
-  await expect(rows.first()).toContainText('묶음 A');
+  await expect(rows.first()).toContainText('구성 A');
   await expect(rows.first()).toContainText('분류 정밀형');
   // 레시피 식별자는 화면 글자에 없고 짧은 모델 번호로 구별한다
   await expect(rows.first()).not.toContainText('efficientnet_b3');

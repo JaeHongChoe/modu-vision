@@ -19,7 +19,7 @@ async function readout(scope: Page | Locator) {
 
 async function bracket(page: Page) {
   await page.goto('/p/recent-bracket/data?fake=fast');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
   await expect(editorStage(page)).toBeVisible();
   await expect.poll(() => zoomOf(viewport(page))).toBeGreaterThan(0);
 }
@@ -235,7 +235,7 @@ test.describe('크게 보기', () => {
   async function openLightbox(page: Page) {
     await page.goto('/?fake=fast');
     await page.getByRole('button', { name: '샘플로 시작' }).click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
     const first = page.locator('[id^="bin-"] .thumb-cell').first();
     await first.hover();
     await first.getByRole('button', { name: /크게 보기$/ }).click();

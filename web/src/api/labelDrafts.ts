@@ -27,7 +27,7 @@ export type {
 
 /**
  * 라벨 초안 (backend/api/v2/label_drafts.py): 비슷한 곳 찾기, 박스를 영역으로, 확인한 사진으로 만든 초안,
- * 여러 사진의 초안을 한 번에 채택·제외. 초안은 사람이 채택하기 전까지 이름표가 아니다.
+ * 여러 사진의 초안을 한 번에 채택·제외. 초안은 사람이 채택하기 전까지 라벨이 아니다.
  */
 export interface LabelDraftsApi {
   engines(project: string): Promise<DraftEngines>;

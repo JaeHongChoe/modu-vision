@@ -62,7 +62,7 @@ describe('사람이 확인할 양', () => {
     expect(html).toContain('‘표본 확인 비율’과 ‘두 사람 확인’ 중 높은 비율');
     expect(html).toContain('비교한 불량 사진 7장 / 필요 30장 · 놓친 불량 1장');
     expect(html).toContain('평가에서 놓친 불량이 있어');
-    expect(html).toContain('불량 사진 약 23장에 이름표를 붙여 추가하고 다시 학습하십시오');
+    expect(html).toContain('불량 사진 약 23장에 라벨을 지정해 추가하고 다시 학습하십시오');
     expect(html).toContain('현재 평가 비율로 추산한 양');
     expect(html).toContain('평가에 쓰는 불량 사진이 30장 이상인지 확인하십시오');
     expect(html).toContain('합격 후보를 자동으로 합격시키지 않습니다');

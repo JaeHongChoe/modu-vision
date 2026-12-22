@@ -118,7 +118,7 @@ test('놓친 불량과 위치를 찾지 못한 불량 사진: 모든 화면이 �
   await row.getByRole('button', { name: designationButton, exact: true }).click();
   const dialog = page.getByRole('alertdialog');
   const missedRow = dialog.locator('tr', {
-    has: page.getByRole('rowheader', { name: '놓친 불량', exact: true }),
+    has: page.getByRole('rowheader', { name: '놓친 불량(미검)', exact: true }),
   });
   await expect(missedRow).toContainText(`${facts.missed}장`);
   const locRow = dialog.locator('tr', {

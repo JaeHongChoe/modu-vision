@@ -385,7 +385,7 @@ def test_background_recovery_without_browser_and_pause(tmp_path, tmp_path_factor
             until(lambda: api.get(run).json()["state"] == "failed")
             stopped, = api.get(base + "/operations-status").json()["watches"]
             assert stopped["state"] == "stopped" and stopped["canResume"]
-            assert ("이름표" if replacement == "changed_classes" else "검사 방식") in stopped["stopReason"]
+            assert ("라벨" if replacement == "changed_classes" else "검사 방식") in stopped["stopReason"]
             mark_designated(tmp_path / "projects", pid, "test")
         if replacement == "load_failed":
             from backend.api.v2.errors import ApiV2Error

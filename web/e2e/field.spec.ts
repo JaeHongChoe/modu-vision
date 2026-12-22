@@ -112,20 +112,20 @@ test('현장에서 배운 것: 요약, 재학습 권유, 판정한 사진 보내
 }) => {
   await page.goto(field());
   await expect(page.getByRole('heading', { name: '현장에서 배운 것', level: 1 })).toBeVisible();
-  await expect(page.locator('.stat-row')).toContainText('이름표를 확인한 현장 사진');
+  await expect(page.locator('.stat-row')).toContainText('라벨을 확인한 현장 사진');
   await expect(page.getByRole('link', { name: '다시 학습하기' })).toBeVisible();
   await page.locator('summary', { hasText: '판정한 사진 보내기' }).click();
   const pick = page.getByLabel('사람이 판정한 사진');
   await pick.selectOption({ index: 1 });
-  await page.getByRole('button', { name: '이름표 후보로 보내기' }).click();
+  await page.getByRole('button', { name: '라벨 후보로 보내기' }).click();
   await expect(
-    page.getByRole('status').filter({ hasText: '이름표 후보로 보냈습니다' }),
+    page.getByRole('status').filter({ hasText: '라벨 후보로 보냈습니다' }),
   ).toContainText('판정한 사람: 민수');
   await expect(page.getByRole('button', { name: '평가 목록에 담기' })).toBeDisabled();
   await expect(page.getByText(/이미 프로젝트에 있거나 학습 자료에 포함된 사진/)).toBeVisible();
   await pick.selectOption({ index: 2 });
   await page.getByRole('button', { name: '평가 목록에 담기' }).click();
-  await expect(page.getByRole('button', { name: '이름표 후보로 보내기' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '라벨 후보로 보내기' })).toBeDisabled();
   await expect(page.getByRole('heading', { name: '평가 목록 1장' })).toBeVisible();
   await page.getByRole('button', { name: '평가 사진으로 고정' }).click();
   await page.getByRole('button', { name: '고정', exact: true }).click();
@@ -134,12 +134,12 @@ test('현장에서 배운 것: 요약, 재학습 권유, 판정한 사진 보내
   await expect(page.getByRole('heading', { name: '날짜별 판정 변화', level: 1 })).toBeVisible();
 });
 
-test('현장에서 배운 것의 빈 상태와 제안된 이름표 검토', async ({ page }) => {
+test('현장에서 배운 것의 빈 상태와 제안된 라벨 검토', async ({ page }) => {
   await page.goto(field('empty'));
-  await expect(page.getByText(/아직 이름표 후보로 보낸 현장 사진이 없습니다/)).toBeVisible();
+  await expect(page.getByText(/아직 라벨 후보로 보낸 현장 사진이 없습니다/)).toBeVisible();
   await expect(page.getByRole('link', { name: '다시 학습하기' })).toHaveCount(0);
   await page.goto(field());
-  await page.locator('summary', { hasText: '제안된 이름표 검토' }).click();
+  await page.locator('summary', { hasText: '제안된 라벨 검토' }).click();
   await expect(page.getByRole('group', { name: '현장_001.jpg' })).toBeVisible();
   await expect(page.getByText('제안한 판정: 불합격')).toBeVisible();
   await expect(page.getByText('1 / 4')).toBeVisible();

@@ -135,10 +135,10 @@ def test_label_save_uses_every_revision_the_assistant_read(session, two_photos, 
     client = session[1]
     response = client.patch(f"{API}/{project}/photos/{ids[-1]}", json=dict(label="확인", revision=0))
     response.raise_for_status()
-    rid, _ = start_journey(session, "사진의 이름표를 변경하십시오.", [
+    rid, _ = start_journey(session, "사진의 라벨을 변경하십시오.", [
         ("list_photos", dict(project_id=project, limit=2)),
         edit(project, ids, method),
-        ("final", {"text": "선택한 사진의 이름표를 변경했습니다."}),
+        ("final", {"text": "선택한 사진의 라벨을 변경했습니다."}),
     ], project=project)
     # Nothing is saved until a person approves a card that names the photo count and old → new class.
     card = wait(client, rid, "approval")["events"][-1]
@@ -162,7 +162,7 @@ def test_label_save_uses_every_revision_the_assistant_read(session, two_photos, 
 def test_no_label_write_to_an_unseen_photo_even_with_a_guessed_revision(session, two_photos, method, provided):
     project, ids = two_photos
     client = session[1]
-    rid, _ = start_journey(session, "선택한 사진의 이름표를 바꾸십시오.", [
+    rid, _ = start_journey(session, "선택한 사진의 라벨을 바꾸십시오.", [
         edit(project, ids, method, provided),
         ("final", {"text": "확인했습니다."}),
     ], project=project)
@@ -179,7 +179,7 @@ def test_no_label_write_to_an_unseen_photo_even_with_a_guessed_revision(session,
 def test_stale_label_edit_never_retries_with_the_other_persons_revision(session, two_photos, method, provided):
     project, ids = two_photos
     client = session[1]
-    rid, _ = start_journey(session, "확인 후 이름표를 바꾸십시오.", [
+    rid, _ = start_journey(session, "확인 후 라벨을 바꾸십시오.", [
         ("list_photos", dict(project_id=project, limit=2)),
         ("ask_user", {"text": "계속하시겠습니까?"}),
         edit(project, ids, method, provided),
@@ -249,7 +249,7 @@ def test_assistant_reports_storage_pressure_without_calling_the_save_again(sessi
         raise ApiV2Error(507, "disk_nearly_full", "비공개 정보")
 
     monkeypatch.setattr(routes, "_patch_photo", full)
-    rid, _ = start_journey(session, "이름표를 변경하십시오.", [
+    rid, _ = start_journey(session, "라벨을 변경하십시오.", [
         ("list_photos", dict(project_id=project, limit=2)),
         edit(project, ids[:1], "patch_photo", 0),
         ("final", {"text": "확인했습니다."}),
@@ -349,7 +349,7 @@ def test_only_the_job_status_read_resumes_after_storage_recovers(session, monkey
 def test_a_declined_class_change_saves_nothing(session, two_photos, method):
     project, ids = two_photos
     client = session[1]
-    rid, _ = start_journey(session, "사진의 이름표를 변경하십시오.", [
+    rid, _ = start_journey(session, "사진의 라벨을 변경하십시오.", [
         ("list_photos", dict(project_id=project, limit=2)),
         edit(project, ids, method),
         ("final", {"text": "변경하지 않았습니다."}),
@@ -413,7 +413,7 @@ def test_assistant_missed_defect_goes_to_a_second_person(session, two_photos, me
     else:
         _, target = edit(project, ids, method)
         target["body"].update(label="OK", reason=reason)
-    rid, _ = start_journey(session, "사진의 이름표를 변경하십시오. " + reason, [
+    rid, _ = start_journey(session, "사진의 라벨을 변경하십시오. " + reason, [
         ("list_photos", dict(project_id=project, limit=2)),
         (method, target),
         ("final", {"text": "처리했습니다."}),

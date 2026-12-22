@@ -284,7 +284,7 @@ function PreviewBody({
     p.source === 'project' && !resettable ? saveBlock(p, p.selectedThreshold, canManage) : null;
   const fmt = cutoff;
   const test = p.task === 'classification' && !p.previousRegion;
-  // 이름표로 본 오분류는 기준값을 옮겨도 바뀌지 않는다. 검증과 시험을 합치지 않는다.
+  // 라벨로 본 오분류는 기준값을 옮겨도 바뀌지 않는다. 검증과 시험을 합치지 않는다.
   const errors = useMemo(
     () =>
       p.task === 'classification' &&

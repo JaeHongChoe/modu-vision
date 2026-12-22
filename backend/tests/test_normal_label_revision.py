@@ -85,7 +85,7 @@ def test_the_assistant_approval_covers_the_labels(labelled):
         for old, new in (("원형", "임시"), ("찍힘", "원형"), ("임시", "찍힘")):
             rename(api, path, old, new)
         after = approval_revision.revision(store.read_state(project))
-    assert approval_revision.changed(before, after) == ["이름표 목록"]
+    assert approval_revision.changed(before, after) == ["라벨 목록"]
 
 
 def test_an_approved_answer_needs_the_reviewed_labels_instead_of_the_settings_revision(labelled):

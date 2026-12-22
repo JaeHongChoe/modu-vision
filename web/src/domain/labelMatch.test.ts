@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { matchLevel } from './labelMatch';
 import { photoWork } from '../messages.photowork';
 
-describe('이름표 짝 맞춤 정도', () => {
+describe('라벨 짝 맞춤 정도', () => {
   it('짝이 하나도 없으면 none, 절반 미만이면 few, 그 밖에는 ok', () => {
     expect(matchLevel({ photos: 240, matchedPhotos: 0 })).toBe('none');
     expect(matchLevel({ photos: 240, matchedPhotos: 119 })).toBe('few');
@@ -17,18 +17,18 @@ describe('이름표 짝 맞춤 정도', () => {
 
 describe('가져오기를 마친 문장은 실제로 일어난 일을 말한다', () => {
   const done = photoWork.labelMatch.done;
-  it('짝이 없으면 확인한 이름표로 가져왔다고 하지 않는다', () => {
+  it('짝이 없으면 확인한 라벨로 가져왔다고 하지 않는다', () => {
     expect(done(240, 0, true)).toBe(
-      '사진 240장을 이름표 없이 가져왔습니다. 이름표와 짝을 찾은 사진이 없었습니다.',
+      '사진 240장을 라벨 없이 가져왔습니다. 라벨과 짝을 찾은 사진이 없었습니다.',
     );
   });
   it('일부만 짝이 맞으면 두 수를 나누어 말한다', () => {
     expect(done(1200, 300, false)).toBe(
-      '사진 1,200장을 가져왔습니다. 이름표가 들어간 사진 300장(확인하지 않은 이름표), 이름표 없이 들어온 사진 900장입니다.',
+      '사진 1,200장을 가져왔습니다. 라벨이 들어간 사진 300장(확인하지 않은 라벨), 라벨 없이 들어온 사진 900장입니다.',
     );
   });
   it('모두 맞으면 기존 문장 그대로', () => {
-    expect(done(5000, 5000, true)).toBe('사진 5,000장을 확인한 이름표로 가져왔습니다.');
+    expect(done(5000, 5000, true)).toBe('사진 5,000장을 확인한 라벨로 가져왔습니다.');
   });
 });
 

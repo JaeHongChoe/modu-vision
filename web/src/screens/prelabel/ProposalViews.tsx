@@ -12,7 +12,7 @@ import type { useProposalReview } from './useProposalReview';
 
 type Review = ReturnType<typeof useProposalReview>;
 
-/** 사진 위의 사전 박스. 점선과 검수 순서 표지로 사람이 그린 박스와 구분하며 이름표로 세지 않는다. */
+/** 사진 위의 사전 박스. 점선과 검수 순서 표지로 사람이 그린 박스와 구분하며 라벨로 세지 않는다. */
 export function ProposalLayer({
   review,
   classes,

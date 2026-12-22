@@ -56,9 +56,9 @@ async function enterReview(p: Page) {
 async function sampleResult(p: Page) {
   await p.goto(`${BASE}/?fake=fast`);
   await p.getByRole('button', { name: '샘플로 시작' }).click();
-  await p.getByRole('button', { name: '이름표 없는 사진 모두 선택' }).click();
+  await p.getByRole('button', { name: '라벨 없는 사진 모두 선택' }).click();
   await p.getByRole('button', { name: '→ 양품' }).click();
-  await p.getByText('모든 사진에 이름표가 있습니다.').waitFor();
+  await p.getByText('모든 사진에 라벨이 있습니다.').waitFor();
   await p.getByRole('button', { name: /다음: 학습/ }).click();
   await p.getByRole('button', { name: '학습 시작', exact: true }).click();
   await p.waitForURL(/\/result$/, { timeout: 20_000 });
@@ -163,7 +163,7 @@ try {
       // 도우미: 승인 카드와 편집기 위의 시트
       await p.goto(`${BASE}/?fake=fast&assistant=approval`);
       await p.getByRole('button', { name: '샘플로 시작' }).click();
-      await p.getByRole('heading', { level: 1, name: '사진과 이름표' }).waitFor();
+      await p.getByRole('heading', { level: 1, name: '사진과 라벨' }).waitFor();
       await panelOpen(p);
       const panel = p.locator('[data-assistant-panel]');
       await shot('assistant-intro');

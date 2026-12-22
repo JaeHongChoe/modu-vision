@@ -135,7 +135,7 @@ def test_classification_pre_hold_counts_are_shared_across_surfaces(seeded):
             assert 'kpi t-review"><p class="k-label">놓친 불량' in html
             for report in (html, sheets):
                 assert "오분류한 불량을 모두 재검으로 보냅니다." in report
-        assert f'k-label">놓친 불량</p><p class="k-value">{held_out}장' in html
+        assert f'k-label">놓친 불량(미검)</p><p class="k-value">{held_out}장' in html
         assert f"검증에서 놓친 불량 {val}장" in html and f"검증에서 놓친 불량 {val}장" in sheets
         for report in (html, sheets):
             assert f"불량을 양품으로 오분류 2장 · 검증에서 놓친 불량 {val}장" in report

@@ -8,16 +8,16 @@ import type { LabelAgreementView } from '../api/labelQuality';
  *
  * - 박스: 같은 종류끼리 IoU가 큰 쌍부터 한 번씩 짝을 짓고(IoU 0.1 미만은 다른 결함), 점수 = 짝의 IoU 합 ÷ (먼저 수 + 다시 수 − 짝 수).
  *   짝이 없는 박스는 0점으로 들어가므로 빠뜨린 결함과 더 그린 박스가 모두 점수를 낮춘다.
- * - 사진 이름표: 같으면 1, 다르면 두 이름표 모두 0.
+ * - 사진 라벨: 같으면 1, 다르면 두 라벨 모두 0.
  * - 사진 전체 점수는 가장 낮은 종류의 점수다. 한쪽에만 있는 결함이 하나라도 있으면 기준 미달로 본다.
  */
 
-/** 분류와 이상 영역은 사진 전체에 하나의 이름표를 붙인다. */
+/** 분류와 이상 영역은 사진 전체에 하나의 라벨을 지정한다. */
 export function wholeImageLabel(task: string | undefined): boolean {
   return task === 'classification' || task === 'anomaly';
 }
 
-/** 사진 이름표의 missedByFirst는 두 번째만 고른 이름표 수다. 양품도 한 건이므로 누락 방향은 별도로 판단한다. */
+/** 사진 라벨의 missedByFirst는 두 번째만 고른 라벨 수다. 양품도 한 건이므로 누락 방향은 별도로 판단한다. */
 export function reviewDifference(
   result: Pick<LabelAgreementView, 'task' | 'missedByFirst' | 'firstLabel' | 'secondLabel'>,
   project?: Pick<Project, 'normalLabel' | 'legacyNormalLabels'>,

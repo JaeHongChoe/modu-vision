@@ -70,7 +70,7 @@ export interface Proposal {
   y: number;
   w: number;
   h: number;
-  /** 회전 제안(회전 박스 모델)이면 원본 픽셀 회전 박스. 채택하기 전에는 이름표가 아니다. */
+  /** 회전 제안(회전 박스 모델)이면 원본 픽셀 회전 박스. 채택하기 전에는 라벨이 아니다. */
   rotated?: Rotated;
   score: number;
   certainty: Certainty;

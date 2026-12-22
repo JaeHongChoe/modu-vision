@@ -72,7 +72,7 @@ describe('foldEvents: 단계', () => {
     }
   });
 
-  it('이전 승인에서 변경한 목표를 뒤에 저장한 이름표에 연결하지 않는다', () => {
+  it('이전 승인에서 변경한 목표를 뒤에 저장한 라벨에 연결하지 않는다', () => {
     const tool = 'patch_project';
     const t = foldEvents(emptyTimeline(), [
       {
@@ -115,14 +115,14 @@ describe('foldEvents: 단계', () => {
     expect(describeStep(steps(finished)[0]!, finished).lines.join(' ')).not.toContain('저장 공간');
   });
 
-  it('선택한 사진의 이름표를 함께 바꾼 뒤 사진 목록으로 연결한다', () => {
+  it('선택한 사진의 라벨을 함께 바꾼 뒤 사진 목록으로 연결한다', () => {
     const t = foldEvents(emptyTimeline(), [
       call('bulk_move'),
       ok('bulk_move', { items: [{ revision: 2 }] }),
     ]);
     const [step] = steps(t);
     expect(step).toMatchObject({ tool: 'bulk_move', status: 'done', link: 'data' });
-    expect(describeStep(step!, t).title).toBe('선택한 사진 이름표 변경');
+    expect(describeStep(step!, t).title).toBe('선택한 사진 라벨 변경');
   });
 
   it.each(['import_photos', 'get_job'])(
@@ -307,18 +307,18 @@ describe('foldEvents: 단계', () => {
 describe('foldEvents: 질문·승인·끝맺음', () => {
   const question: ServerEvent = {
     type: 'question',
-    text: '어떤 이름표가 정상입니까?',
+    text: '어떤 라벨이 정상입니까?',
     requestId: 'q1',
   };
 
-  it('일반 질문에는 이름표 선택지를 접고 이름표를 묻는 경우 바로 보인다', () => {
+  it('일반 질문에는 라벨 선택지를 접고 라벨을 묻는 경우 바로 보인다', () => {
     expect(asksForLabel('계속 진행하시겠습니까?')).toBe(false);
     expect(asksForLabel(question.text)).toBe(true);
     expect(asksForLabel('어떤 불량 종류입니까?')).toBe(true);
     expect(asksForLabel(A.bad + '에 해당합니까?')).toBe(true);
   });
 
-  it('일반 답변을 객체 속성과 혼동하지 않고 실제 이름표만 별칭으로 보낸다', () => {
+  it('일반 답변을 객체 속성과 혼동하지 않고 실제 라벨만 별칭으로 보낸다', () => {
     for (const answer of ['constructor', 'toString', '__proto__', '계속']) {
       expect(answerFor({}, answer)).toBe(answer);
       expect(labelName(emptyTimeline(), answer)).toBe(answer);
@@ -384,7 +384,7 @@ describe('foldEvents: 질문·승인·끝맺음', () => {
     expect(approval.tool).toBe('patch_project');
     expect(describeApproval(approval, pending)).toEqual([
       '프로젝트 설정 변경 작업을 실행합니다.',
-      '양품 이름표: 정상',
+      '양품 라벨: 정상',
     ]);
     const complete = foldEvents(pending, [
       { type: 'decision', requestId: 'a1', approved: false, text: '결정을 받았습니다.' },
@@ -466,7 +466,7 @@ describe('foldEvents: 질문·승인·끝맺음', () => {
   });
 });
 
-describe('이름표 별칭', () => {
+describe('라벨 별칭', () => {
   it('서버가 알려 준 별칭은 실제 이름으로, 모르는 별칭은 순서대로 번호로 보인다', () => {
     const known = foldEvents(emptyTimeline(), [], { 양품: A.good, 불량: A.bad });
     expect(labelName(known, A.good)).toBe('양품');
@@ -474,8 +474,8 @@ describe('이름표 별칭', () => {
       call('list_photos'),
       ok('list_photos', { counts: { total: 5, labels: { [A.bad]: 2, [A.good]: 3 } } }),
     ]);
-    expect(labelName(unknown, A.bad)).toBe('이름표 1');
-    expect(labelName(unknown, A.good)).toBe('이름표 2');
+    expect(labelName(unknown, A.bad)).toBe('라벨 1');
+    expect(labelName(unknown, A.good)).toBe('라벨 2');
     expect(withLabels(known, `정상은 ${A.good}입니다`)).toBe('정상은 양품입니다');
     expect(labelName(known, '이미 실제 이름')).toBe('이미 실제 이름');
   });
@@ -495,7 +495,7 @@ describe('평이한 문장', () => {
     steps(foldEvents(emptyTimeline(), events))[index] as StepItem;
   const labels = foldEvents(emptyTimeline(), [], { 양품: A.good, 불량: A.bad });
 
-  it('양품 이름표 설정과 실제로 등록된 이름표를 구분한다', () => {
+  it('양품 라벨 설정과 실제로 등록된 라벨을 구분한다', () => {
     const project = { photoCount: 0, modelCount: 0, normalLabel: A.good };
     for (const registered of [[], [A.bad]]) {
       const step = stepOf([
@@ -504,8 +504,8 @@ describe('평이한 문장', () => {
       ]);
       expect(describeStep(step, labels)).toMatchObject({
         lines: [
-          `사진 0장 · 모델 0개 · 이름표 ${registered.length}개`,
-          '양품 이름표 설정: 양품 · 등록된 이름표 목록에 없습니다.',
+          `사진 0장 · 모델 0개 · 라벨 ${registered.length}개`,
+          '양품 라벨 설정: 양품 · 등록된 라벨 목록에 없습니다.',
         ],
         warningLines: [1],
       });
@@ -515,12 +515,12 @@ describe('평이한 문장', () => {
       ok('get_project', { ...project, labels: [A.good] }),
     ]);
     expect(describeStep(current, labels)).toMatchObject({
-      lines: ['사진 0장 · 모델 0개 · 이름표 1개', '양품 이름표: 양품'],
+      lines: ['사진 0장 · 모델 0개 · 라벨 1개', '양품 라벨: 양품'],
       warningLines: [],
     });
   });
 
-  it('이전 요청에서 확인하지 못한 수를 0으로, 모르는 이름표를 미등록으로 표시하지 않는다', () => {
+  it('이전 요청에서 확인하지 못한 수를 0으로, 모르는 라벨을 미등록으로 표시하지 않는다', () => {
     for (const partial of [
       {},
       { modelCount: -1, labels: [null] },
@@ -532,15 +532,15 @@ describe('평이한 문장', () => {
       ]);
       expect(describeStep(step, labels)).toMatchObject({
         lines: [
-          '사진 5장 · 모델 수 미확인 · 이름표 수 미확인',
-          '양품 이름표 설정: 양품 · 등록 여부를 확인할 수 없습니다.',
+          '사진 5장 · 모델 수 미확인 · 라벨 수 미확인',
+          '양품 라벨 설정: 양품 · 등록 여부를 확인할 수 없습니다.',
         ],
         warningLines: [0, 1],
       });
     }
   });
 
-  it('사진과 이름표 현황을 숫자로 말한다', () => {
+  it('사진과 라벨 현황을 숫자로 말한다', () => {
     const s = stepOf([
       call('list_photos'),
       ok('list_photos', {
@@ -555,9 +555,9 @@ describe('평이한 문장', () => {
       }),
     ]);
     expect(describeStep(s, labels)).toEqual({
-      title: '사진과 이름표 확인',
+      title: '사진과 라벨 확인',
       lines: [
-        '사진 51장 · 이름표 없는 사진 4장',
+        '사진 51장 · 라벨 없는 사진 4장',
         '학습 36장 · 검증 9장 · 시험 2장',
         '양품 30장',
         '불량 17장',

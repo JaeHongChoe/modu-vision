@@ -169,7 +169,7 @@ for (const task of ['detection', 'segmentation'] as const)
       const confirm = bar.getByRole('button', { name: '변경 확정', exact: true });
       await test.step('다른 사람이 오늘에서 맡으면 그 사진의 편집기가 열리고, 고치기 전에는 확정할 수 없다', async () => {
         await second.goto('/');
-        const row = second.locator('.queue-row', { hasText: '이름표 변경 확인' });
+        const row = second.locator('.queue-row', { hasText: '라벨 변경 확인' });
         await expect(row).toContainText(name);
         await expect(row).toContainText('표시가 긁힘에서 벗어나 보임');
         await shot(second, `team-${task}-3-today`);
@@ -186,7 +186,7 @@ for (const task of ['detection', 'segmentation'] as const)
         await expect(bar).toContainText('모델이 찾지 못한 불량');
         await expect(bar).toContainText('맡은 사진이 화면에 열린 뒤에 결정할 수 있습니다.');
         await expect(confirm).toBeDisabled();
-        await expect(bar.getByRole('button', { name: '원래 이름표 유지' })).toBeDisabled();
+        await expect(bar.getByRole('button', { name: '원래 라벨 유지' })).toBeDisabled();
         show();
         await expect(confirm).toBeEnabled();
         await second.unroute(files);
@@ -197,7 +197,7 @@ for (const task of ['detection', 'segmentation'] as const)
         expect(await saved()).toEqual(original);
       });
 
-      await test.step('편집기에서 표시를 고쳐 저장해도 요청은 확인 대기이고, 다시 평가의 이름표는 바뀌지 않는다', async () => {
+      await test.step('편집기에서 표시를 고쳐 저장해도 요청은 확인 대기이고, 다시 평가의 라벨은 바뀌지 않는다', async () => {
         if (task === 'detection') {
           const box = second.locator('.stage').getByRole('button', { name: /긁힘 박스/ });
           await box.scrollIntoViewIfNeeded();

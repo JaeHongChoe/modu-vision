@@ -80,8 +80,8 @@ test('분류: 서버가 계산한 분포·놓친 불량을 보여 주고, 엄격
     await expect(card(page)).toBeVisible();
     await expect(card(page)).toContainText('검증 사진 16장(양품 8장, 불량 8장)');
     expect(p.normalLabels.length).toBeGreaterThan(0);
-    await expect(card(page)).toContainText('양품으로 계산한 이름표');
-    const basis = card(page).getByText(/양품으로 계산한 이름표/);
+    await expect(card(page)).toContainText('양품으로 계산한 라벨');
+    const basis = card(page).getByText(/양품으로 계산한 라벨/);
     const basisRect = (await basis.boundingBox())!;
     expect(basisRect.y + basisRect.height).toBeLessThanOrEqual(
       (await card(page).locator('.tp-tiles').boundingBox())!.y,
@@ -263,7 +263,7 @@ test('분류가 틀린 불량을 모두 재검하더라도 오분류를 먼저 �
   await expect(wrong.getByRole('button', { name: /사진 열기/ })).toHaveCount(2);
 });
 
-test('비교 묶음 기록이 없으면 서로 다른 묶음이라고 단정하지 않고 비교를 막는다', async ({
+test('자료 구성 기록이 없으면 서로 다른 묶음이라고 단정하지 않고 비교를 막는다', async ({
   page,
 }) => {
   const id = JSON.parse(
@@ -272,17 +272,17 @@ test('비교 묶음 기록이 없으면 서로 다른 묶음이라고 단정하�
   await page.goto(`/p/${id}/operate/model`);
   const picks = page.getByRole('checkbox', { name: /비교에 넣기/ });
   await expect(picks).toHaveCount(2);
-  await expect(page.getByText('묶음 기록 없음', { exact: true })).toHaveCount(2);
+  await expect(page.getByText('구성 기록 없음', { exact: true })).toHaveCount(2);
   const compare = page.getByRole('button', { name: '선택한 모델 비교' });
   await picks.first().check();
   await expect(compare).toBeDisabled();
-  const reason = page.getByText(/선택한 모델에 비교 묶음 기록이 없/);
+  const reason = page.getByText(/선택한 모델에 자료 구성 기록이 없/);
   await expect(reason).toBeVisible();
   await picks.last().check();
   await expect(compare).toBeDisabled();
   await expect(reason).toBeVisible();
-  await expect(page.getByText(/비교 묶음이 다른 모델/)).toHaveCount(0);
-  await expect(page.getByText(/같은 사진과 이름표로 다시 학습/)).toBeVisible();
+  await expect(page.getByText(/자료 구성이 다른 모델/)).toHaveCount(0);
+  await expect(page.getByText(/같은 사진과 라벨로 다시 학습/)).toBeVisible();
 });
 
 test('두 모델의 판정이 모두 같아도 오분류한 불량을 열고 전체 사진으로 돌아간다', async ({

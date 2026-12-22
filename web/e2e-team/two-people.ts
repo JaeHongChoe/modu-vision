@@ -53,7 +53,7 @@ export async function secondPerson(page: Page, browser: Browser) {
   return { context, second, username, userId: user.value.id as string };
 }
 
-/** 사진을 올리고 서버가 다 넣을 때까지 기다린다. folder가 있으면 폴더 이름이 이름표가 된다. */
+/** 사진을 올리고 서버가 다 넣을 때까지 기다린다. folder가 있으면 폴더 이름이 라벨이 된다. */
 export async function importPhotos(
   page: Page,
   id: string,

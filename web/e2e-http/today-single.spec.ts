@@ -22,7 +22,7 @@ test('오늘은 장수와 먼저 열 사진을 한 번에 읽고, 그 사진부�
     if (url.pathname.endsWith(base + '/review')) requests.push(url.search);
   });
   await page.goto('/');
-  const section = page.getByRole('region', { name: '이름표 확인' });
+  const section = page.getByRole('region', { name: '라벨 확인' });
   await expect(section).toHaveAttribute('aria-busy', 'false');
   const row = section.locator('.queue-row', { hasText: name });
   if (!(await row.isVisible()))

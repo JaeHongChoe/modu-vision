@@ -66,14 +66,14 @@ def test_file_label_and_project_instructions_are_local_and_card_uses_real_target
         ("select_tool_area", {"area": "photos"}),
         ("photo_thumbnail", dict(project_id=project, photo_id=photo["id"])),
         ("rename_label", rename),
-        ("final", "이름표를 변경했습니다."),
+        ("final", "라벨을 변경했습니다."),
     ], inspect)
-    rid = c.post(BASE + "/runs", json={"project": project, "message": "사진의 기존 이름표를 검수 대상으로 변경하십시오."}).json()["id"]
+    rid = c.post(BASE + "/runs", json={"project": project, "message": "사진의 기존 라벨을 검수 대상으로 변경하십시오."}).json()["id"]
     approve(c, rid, "rename_label", project_id=project, label=label_name, name="검수 대상")
     result = wait(c, rid, "done")
     assert [e["target"] for e in result["events"] if e["type"] == "approval"] == [
         {"project_id": project, "projectName": project_name, "label": label_name, "name": "검수 대상",
-         "writeChange": {"lines": [f"이름표 이름 · ‘{label_name}’ → ‘검수 대상’", "이름표가 바뀌는 사진 1장"]}},
+         "writeChange": {"lines": [f"라벨 이름 · ‘{label_name}’ → ‘검수 대상’", "라벨이 바뀌는 사진 1장"]}},
     ]
     assert c.get(base + "/photos").json()["items"][0]["label"] == "검수 대상"
 
@@ -149,7 +149,7 @@ def test_staged_label_change_cannot_misrepresent_the_preview(session, change):
         ("import_labels", dict(project_id=project, handle=handle, options=options)),
         ("import_staged_labels", altered),
     ]
-    rid, _ = start_journey(session, "이름표를 검토 전 상태로 가져오십시오.", steps, project=project, handles=[handle])
+    rid, _ = start_journey(session, "라벨을 검토 전 상태로 가져오십시오.", steps, project=project, handles=[handle])
     view = wait(c, rid, "failed", "approval")
     assert view["state"] == "failed"
     assert all(e["type"] != "approval" for e in view["events"])
@@ -230,7 +230,7 @@ def test_assistant_folder_has_two_approvals_and_rechecks_the_files(session, tmp_
     view = wait(client, rid, "approval")
     event = view["events"][-1]
     assert sum(row["type"] == "approval" for row in view["events"]) == 2
-    assert "등록 폴더의 이름표 적용" in event["text"] and "미리보기" not in event["text"]
+    assert "등록 폴더의 라벨 적용" in event["text"] and "미리보기" not in event["text"]
     assert event["target"]["labelPreview"] == dict(
         photos=2, matchedPhotos=2, emptyPhotos=1, duplicatePhotos=0, unmatchedFiles=0,
         mergedClasses=0, clipped=1, dropped=1,
@@ -270,10 +270,10 @@ def test_assistant_cannot_read_an_unavailable_or_changed_label_folder(session, t
         monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
     tool = "import_labels_folder"
     args = dict(project_id=project, body=dict(folder="inbox", format="folders", reviewed=False))
-    rid, _ = start_journey(session, "이름표를 미리 보십시오.", [(tool, args)], project=project)
+    rid, _ = start_journey(session, "라벨을 미리 보십시오.", [(tool, args)], project=project)
     if case != "unavailable":
         event = wait(client, rid, "approval")["events"][-1]
-        assert "등록 폴더의 이름표 미리보기" in event["text"] and "가져오기" not in event["text"]
+        assert "등록 폴더의 라벨 미리보기" in event["text"] and "가져오기" not in event["text"]
         if case == "removed":
             row = client.get(folders).json()["items"][0]
             client.delete(folders + "/" + row["id"]).raise_for_status()
@@ -294,7 +294,7 @@ def test_label_upload_preview_cannot_bypass_apply_approval(session):
     from backend.assistant.provider import FakeProvider
 
     app, c = session
-    project = c.post(API, json={"name": "이름표 교환"}).json()["id"]
+    project = c.post(API, json={"name": "라벨 교환"}).json()["id"]
     base = f"{API}/{project}"
     options = {"format": "folders", "reviewed": False}
 
@@ -317,7 +317,7 @@ def test_label_upload_preview_cannot_bypass_apply_approval(session):
         ("import_staged_labels", apply),
         ("final", {"text": "가져오기를 완료했습니다."}),
     ]
-    rid, _ = start_journey(session, "이름표를 미리 본 뒤 가져오십시오.", steps, project=project, handles=[handle])
+    rid, _ = start_journey(session, "라벨을 미리 본 뒤 가져오십시오.", steps, project=project, handles=[handle])
     event = wait(c, rid, "approval")["events"][-1]
     token = event["target"]["previewToken"]
     assert event["target"]["applying"] is True and event["target"]["reviewed"] is False

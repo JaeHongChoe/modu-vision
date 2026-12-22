@@ -49,7 +49,7 @@ export function splitJobId(id: string): { projectId: string; jobId: string } | n
   return { projectId: id.slice(0, i), jobId: id.slice(i + 1) };
 }
 
-/** 이름표 id = 이름 앞에 접두어를 붙인 것 (이름이 칸 이름 'unlabeled'와 겹쳐도 구분된다). */
+/** 라벨 id = 이름 앞에 접두어를 붙인 것 (이름이 칸 이름 'unlabeled'와 겹쳐도 구분된다). */
 const LABEL_PREFIX = 'l:';
 export const labelId = (name: string): string => `${LABEL_PREFIX}${name}`;
 export const labelNameOf = (id: string): string =>
@@ -217,7 +217,7 @@ export function summaryFromServer(
   };
 }
 
-/* ---------- 사진과 이름표 ---------- */
+/* ---------- 사진과 라벨 ---------- */
 /** 미리 보기 주소가 없는 이전 서버는 가장 큰 섬네일을 쓴다. */
 export function previewUrl(thumbnailUrl: string): string {
   if (!thumbnailUrl.includes('/thumbnail')) return thumbnailUrl;
@@ -259,7 +259,7 @@ export function photoFromServer(p: ServerPhoto, url: string, canExport = true): 
 }
 
 /**
- * 받아 둔 사진과 counts로 이름표 칸 데이터를 만든다. 이름표 순서는 counts.labels의 순서.
+ * 받아 둔 사진과 counts로 라벨 칸 데이터를 만든다. 라벨 순서는 counts.labels의 순서.
  * 칸마다 서버가 센 전체 수(count)를 함께 둔다. 받아 둔 사진은 그 앞쪽 일부일 수 있다.
  */
 export function datasetFromServer(
@@ -434,7 +434,7 @@ export function skippedLines(skipped: readonly { name: string; reason: string }[
 const pct = (n: number, d: number): number => (d > 0 ? Math.round((n / d) * 100) : 0);
 const splitWord = M.splitWord;
 
-/** 정답 줄마다 한 문장. 맞힌 수와 어느 이름표로 잘못 봤는지만 말한다. */
+/** 정답 줄마다 한 문장. 맞힌 수와 어느 라벨로 잘못 봤는지만 말한다. */
 export function confusionFacts(c: { labels: string[]; cells: number[][] }): Results['facts'] {
   const out: Results['facts'] = [];
   c.labels.forEach((name, i) => {
@@ -599,8 +599,8 @@ export function resultsFromServer(
 
 /* ---------- 판정 ---------- */
 /**
- * 서버는 예측한 이름표와 확신도를 늘 주고, 정상으로 아는 이름표가 있을 때만 합격/불합격(`verdict`)을 준다.
- * 판정이 없으면 예측한 이름표 자체를 도장으로 보여 주고 합격·불합격이라고 말하지 않는다.
+ * 서버는 예측한 라벨과 확신도를 늘 주고, 정상으로 아는 라벨이 있을 때만 합격/불합격(`verdict`)을 준다.
+ * 판정이 없으면 예측한 라벨 자체를 도장으로 보여 주고 합격·불합격이라고 말하지 않는다.
  */
 export function judgmentFromServer(
   j: ServerJudgment,

@@ -31,9 +31,9 @@ def model_tables():
                      note="불량 사진 막대의 진한 빨강이 합격으로 빠져나간 불량입니다.")
     cover = rc.Cover(
         title="모델 결과 보고서", document="RPT-0A1B2C3D4E", generated=GENERATED,
-        kpis=[rc.Kpi("놓친 불량", "0장", "불량 사진 36장 중 · 자동 합격 보류 전 판정", "pass"),
+        kpis=[rc.Kpi("놓친 불량(미검)", "0장", "불량 사진 36장 중 · 자동 합격 보류 전 판정", "pass"),
               rc.Kpi("재검률", rc.percent(61, 96), rc.model_review_detail(61, 96), "review"),
-              rc.Kpi("과검출", "2장", "양품을 불합격으로 판정한 사진", "muted"),
+              rc.Kpi("과검출(과검)", "2장", "양품을 불합격으로 판정한 사진", "muted"),
               rc.Kpi("평가 사진", "96장", "학습·모델 선택과 분리된 시험 사진", "muted")],
         facts=[["대상", f"{PROJECT} · 양품/불량 분류 · {MODEL}"],
                ["기간", f"모델 생성 2026-12-10 09:30 ~ 보고서 생성 {GENERATED}"],

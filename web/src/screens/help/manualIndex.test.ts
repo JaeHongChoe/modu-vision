@@ -8,15 +8,15 @@ const INDEX = readFileSync(
   'utf8',
 );
 
-it('품질 안내의 이름표 길이와 중복·빈 기록 처리는 가져오기 화면의 기준을 따른다', () => {
+it('품질 안내의 라벨 길이와 중복·빈 기록 처리는 가져오기 화면의 기준을 따른다', () => {
   const guide = readFileSync(
     resolve(import.meta.dirname, '../../../../docs/manual/quality.md'),
     'utf8',
   )
-    .split('### 기존 이름표 가져오기')[1]
+    .split('### 기존 라벨 가져오기')[1]
     ?.split('\n#')[0];
   expect(guide).toContain('1~100자');
-  expect(guide).toContain('기존 사진에 이름표만 추가');
+  expect(guide).toContain('기존 사진에 라벨만 추가');
   expect(guide).toContain('별도 확인란');
   expect(guide).toContain('중복 사진은 기본적으로 건너뜁니다.');
 });

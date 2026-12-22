@@ -30,7 +30,7 @@ test('분할의 실험용 패치 모델은 사전 학습 파일을 썼더라도 
   const setup = main.locator('.synthesis-training');
   await setup.getByRole('radio', { name: /혼합/ }).check();
   await expect(setup).toContainText('원본 패치 모델은 불량 종류를 구분하지 않고');
-  await expect(setup.getByLabel('합성할 불량의 이름표')).toHaveCount(0);
+  await expect(setup.getByLabel('합성할 불량의 라벨')).toHaveCount(0);
   await expect(setup.getByLabel('합성에 실제 불량을 붙여넣을 확률')).toBeEnabled();
   const right = setup.getByLabel('오른쪽', { exact: true });
   await right.fill('0.01');
@@ -296,8 +296,8 @@ for (const task of ['classification', 'segmentation'] as const) {
       await main.getByLabel('불량 종류 이름').fill('얼룩');
       await main.getByRole('button', { name: '저장', exact: true }).first().click();
     } else {
-      await expect(main).toContainText('양품 이름표를 지정하십시오.');
-      await main.getByLabel('양품 이름표', { exact: true }).selectOption({ label: '양품' });
+      await expect(main).toContainText('양품 라벨을 지정하십시오.');
+      await main.getByLabel('양품 라벨', { exact: true }).selectOption({ label: '양품' });
     }
     await expect(setup).toBeEnabled();
     await expect(main).toContainText('기본 학습에는 실제 불량 사진이 필요합니다.');
@@ -314,7 +314,7 @@ for (const task of ['classification', 'segmentation'] as const) {
     await expect(mode).toBeChecked();
     await expect(mode).toBeFocused();
     if (task === 'segmentation')
-      await expect(main.getByLabel('합성할 불량의 이름표')).toHaveValue('얼룩');
+      await expect(main.getByLabel('합성할 불량의 라벨')).toHaveValue('얼룩');
     await confirmScratchStart(page);
     await expect(start).toBeEnabled();
     await main.getByRole('radio', { name: /^사용 안 함/ }).check();

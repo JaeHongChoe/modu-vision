@@ -42,7 +42,7 @@ export const evidence = {
       redesignation_confirmation_required:
         '운영 모델을 다시 지정한 뒤 받은 사진을 확인하고 있습니다. 합격 후보도 사람이 확인합니다.',
       normal_label_changed:
-        '학습 당시와 양품 이름표가 달라 자동 합격을 보류합니다. 양품 이름표를 확인한 뒤 새 기준을 사용할 경우 다시 학습하십시오.',
+        '학습 당시와 양품 라벨이 달라 자동 합격을 보류합니다. 양품 라벨을 확인한 뒤 새 기준을 사용할 경우 다시 학습하십시오.',
       no_training_pass_cutoff:
         '판정 기준을 정할 불량 사진이 부족해, 모델이 양품으로 본 사진도 사람이 확인합니다.',
       confirmed_pass_miss:
@@ -103,8 +103,8 @@ export const evidence = {
   progressLabel: (have: number, goal: number) =>
     `자동 합격에 필요한 불량 부품 ${ko(goal)}개 중 ${ko(have)}개 확인`,
   /** 보류·불량 검증 없음의 주 단추 (사진을 바꿀 수 있는 사람에게만) */
-  checkRole: '양품 이름표 확인',
-  checkRoleAfter: '사진과 이름표에서 양품으로 지정한 이름표를 확인하십시오.',
+  checkRole: '양품 라벨 확인',
+  checkRoleAfter: '사진과 라벨에서 양품으로 지정한 라벨을 확인하십시오.',
   addDefects: '불량 사진 추가',
   addDefectsAfter:
     '추가해 다시 학습하면 새 모델이 되며, 자동 합격의 현장 근거는 처음부터 다시 모읍니다.',
@@ -130,7 +130,7 @@ export const evidence = {
     calibration_defect_missed: '판정 기준을 정한 사진에서 합격으로 빠져나간 불량이 있습니다.',
     no_independent_defect_check: '학습과 따로 확인한 불량 사진이 없습니다.',
     normal_label_changed:
-      '사진과 이름표에서 양품 이름표를 확인하십시오. 변경한 양품 이름표를 사용하려면 다시 학습하십시오.',
+      '사진과 라벨에서 양품 라벨을 확인하십시오. 변경한 양품 라벨을 사용하려면 다시 학습하십시오.',
     no_training_pass_cutoff:
       '학습 사진만으로 판정 기준을 정할 수 없습니다. 불량 사진을 추가하고 다시 학습하십시오.',
     confirmed_pass_miss:
@@ -359,7 +359,7 @@ export const evidence = {
     shareStep: '새 비율은 0~100 사이의 정수로 입력하십시오.',
     editTargets: '프로젝트 설정에서 목표와 표본 기준 편집',
     reviewShare: (pct: string) =>
-      `확인으로 보낼 양품 비율은 ${pct}입니다. 다음 학습에서 이름표 두 개로 ‘빠른 분류’를 사용할 때 적용합니다.`,
+      `확인으로 보낼 양품 비율은 ${pct}입니다. 다음 학습에서 라벨 두 개로 ‘빠른 분류’를 사용할 때 적용합니다.`,
     modeFixed:
       '불량 검증 없이 합격을 허용하는 시작 방식은 제공하지 않습니다. 불량이 합격될 위험을 불량 사진으로 확인할 수 없으므로 합격 후보도 모두 사람이 확인합니다.',
     /** 모든 유형에 같은 문장. 서버도 요청을 거절한다 (backend/api/v2/exception_policy.py) */
@@ -367,11 +367,11 @@ export const evidence = {
       '어떤 검사 유형에서도 자동 합격 예외를 허용하지 않습니다. 근거가 부족한 동안에는 합격 후보를 모두 사람이 확인합니다. 보류 사유와 필요한 근거는 결과 확인에서 볼 수 있습니다.',
     modelSampling: '양품만으로 학습한 모델의 시작 설정은 이상 영역 검사에서만 씁니다.',
     storedSampling: '문자 읽기와 사진 복원에서는 저장한 값으로 자동 합격을 결정하지 않습니다.',
-    savedSampling: '저장한 값이 실제로 적용되는지는 모델과 양품 이름표 설정에 따라 다릅니다.',
+    savedSampling: '저장한 값이 실제로 적용되는지는 모델과 양품 라벨 설정에 따라 다릅니다.',
     storedSamplingTitle: '저장한 표본 확인 기준',
     storedUnavailable: '저장한 표본 확인 기준을 읽지 못했습니다.',
     policyReadOnly:
-      '분류 모델에 저장된 목표입니다. 실제 적용 여부는 모델과 양품 이름표 설정에 따라 다릅니다.',
+      '분류 모델에 저장된 목표입니다. 실제 적용 여부는 모델과 양품 라벨 설정에 따라 다릅니다.',
     noRevision: '판정 기준의 버전을 확인할 수 없습니다. 현재 기준을 다시 읽으십시오.',
     criteriaChanged:
       '편집을 시작한 뒤 기준이 바뀌었습니다. 현재 기준을 불러오면 작성 중인 값은 지워집니다. 새 값을 확인한 뒤 다시 입력하십시오.',

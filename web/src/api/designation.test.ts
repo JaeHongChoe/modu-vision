@@ -15,7 +15,7 @@ describe('운영 모델 지정 경고 (서버와 같은 규칙)', () => {
     overcalls,
   });
 
-  it('기록이 없거나 양품 이름표의 순서만 바뀌었다면 기준 변경으로 추측하지 않는다', () => {
+  it('기록이 없거나 양품 라벨의 순서만 바뀌었다면 기준 변경으로 추측하지 않는다', () => {
     expect(differentNormalRole()).toBe(false);
     expect(differentNormalRole({ normal: ['가'] })).toBe(false);
     expect(differentNormalRole({ normal: ['나', '가'], designationNormal: ['가', '나'] })).toBe(

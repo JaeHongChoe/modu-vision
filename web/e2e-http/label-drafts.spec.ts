@@ -245,7 +245,7 @@ test('마스크 저장 직후 새로 고치지 않아도 초안 목록에 기존
     .click({ timeout: 60_000 });
   const preview = page.getByRole('dialog', { name: '초안 한꺼번에 확인' });
   await expect(preview.getByText('저장된 마스크 있음 · 이 목록에서는 숨김')).toBeVisible();
-  await expect(preview.getByText('저장된 이름표를 편집기에서 확인하십시오.')).toHaveCount(0);
+  await expect(preview.getByText('저장된 라벨을 편집기에서 확인하십시오.')).toHaveCount(0);
   expect((await photosOf(id))[0]).toEqual(saved);
 });
 

@@ -1,13 +1,13 @@
-/** 학습 시작 전 점검이 알리는 세 가지: 중복 사진의 이름표 충돌, 운영에 지정할 수 없는 시작, 큰 사진의 소요 시간. 합니다체. */
+/** 학습 시작 전 점검이 알리는 세 가지: 중복 사진의 라벨 충돌, 운영에 지정할 수 없는 시작, 큰 사진의 소요 시간. 합니다체. */
 import { num } from './domain/num';
 
 const minutes = (seconds: number) => `${num(Math.max(1, Math.round(seconds / 60)))}분`;
 
 export const startChecks = {
   duplicates: {
-    title: '같은 사진이 서로 다른 이름표로 들어 있습니다',
+    title: '같은 사진이 서로 다른 라벨로 들어 있습니다',
     body: (count: number) =>
-      `같은 사진 ${num(count)}건이 서로 다른 이름표를 갖고 있어 학습을 시작할 수 없습니다. 어느 이름표가 맞는지 정하지 않으면 불량이 양품으로 학습될 수 있습니다.`,
+      `같은 사진 ${num(count)}건이 서로 다른 라벨을 갖고 있어 학습을 시작할 수 없습니다. 어느 라벨이 맞는지 정하지 않으면 불량이 양품으로 학습될 수 있습니다.`,
     item: (photos: string[], labels: string[]) => `${photos.join(', ')} → ${labels.join(' / ')}`,
     more: (n: number) => `그 밖에 ${num(n)}건이 더 있습니다.`,
     link: '중복 사진 화면에서 정리',

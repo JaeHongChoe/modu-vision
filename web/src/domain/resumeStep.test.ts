@@ -54,7 +54,7 @@ describe('이어하기는 실제 할 수 있는 일로 보낸다', () => {
         const item = { ...p, badge: { ...p.badge, text: t } };
         for (const n of [new Map(), next('train_model')])
           expect(nextStep(item, n)).toEqual({
-            text: '다음: 사진과 이름표 보기',
+            text: '다음: 사진과 라벨 보기',
             path: '/p/p/data',
           });
       }

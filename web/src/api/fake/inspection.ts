@@ -132,7 +132,7 @@ export function fakeRows(
       row.reason = held;
     }
     if (task === 'goodbad' && r.reason !== 'processing_failed') {
-      // 양품/불량 분류는 예측한 이름표와 확신도를 준다. 사진마다 확신이 달라 불량 가능성 순위가 생긴다.
+      // 양품/불량 분류는 예측한 라벨과 확신도를 준다. 사진마다 확신이 달라 불량 가능성 순위가 생긴다.
       const doubtful = r.verdict === 'REVIEW';
       row.prediction = r.verdict === 'NG' || (doubtful && id % 10 === 0) ? '불량' : '양품';
       row.confidence =

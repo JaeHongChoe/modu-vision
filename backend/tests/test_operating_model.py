@@ -1414,7 +1414,7 @@ def seed_approved_dense_fixture(project, model, cache, monkeypatch=None):
 @pytest.mark.parametrize(("historic", "current"), [(2, 0), (0, 1)])
 def test_designation_checks_training_and_current_normal_roles(server, historic, current):
     app, api = server
-    pid = create(api, "지정 전 양품 이름표 변경")
+    pid = create(api, "지정 전 양품 라벨 변경")
     imported(api, pid)
     base = f"/api/v2/projects/{pid}"
     save_good_label(api, base, "OK").raise_for_status()

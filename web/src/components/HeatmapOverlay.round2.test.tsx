@@ -138,7 +138,7 @@ it('두 탭은 각각 12회에서 혼잡 재시도를 멈추고 서버 오류 �
   expect(other).toEqual(Array(12).fill(address('a')));
 });
 
-it('여러 이름표 중 어떤 답의 지도인지와 사진 전체를 볼 이유를 표시한다', async () => {
+it('여러 라벨 중 어떤 답의 지도인지와 사진 전체를 볼 이유를 표시한다', async () => {
   const view = screen(async (input) =>
     String(input).endsWith('.png') ? new Response(new Uint8Array([1])) : available(String(input)),
   );
