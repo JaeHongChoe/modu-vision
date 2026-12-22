@@ -58,6 +58,8 @@ import json
 import sqlite3
 import time
 
+import pytest
+
 from backend.api.v2 import access, carried, decision_records, inspection, line_inference, review_claims, store, verdicts
 from backend.api.v2.errors import ApiV2Error
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
@@ -1233,6 +1235,14 @@ def _check_lines(clients, base, project, models):
             index = int(identifier.rsplit("-", 1)[1])
             answer = line_inference.current_answer(project, dict(decisionId=identifier, verdict="합격", reasons=["OK"]),
                                                    data=png(dot=index), name=f"part-{index}.png")
+            if answer["verdict"] == "합격" and not answer.get("carriedDecision"):
+                # The exit is this answer AND the last look (``_pass_refused``), whose question about the picture is asked
+                # here: a pass people gave the record is held by a reject of the same picture, as the listing says.
+                with decision_records.connection(store.v2_dir(project)) as own:
+                    held = line_inference.contradicted(project, own, png(dot=index), f"part-{index}.png", line=identifier)
+                assert bool(held) == against, (path, record["verdict"], held)
+                if held:
+                    answer = dict(answer, verdict="재검")
             assert answer["verdict"] != "합격" or record["verdict"] == "합격", (path, answer)    # 3
             assert answer["verdict"] != "합격" or model.answer() == "합격", (path, answer)        # 3
             model.resend()                                                                        # what it stores
