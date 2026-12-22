@@ -3,9 +3,9 @@
 * ``file``: as ``duplicate_labels.pixel_digest`` stores it for imported photos;
 * ``shown``: as ``inspection_evidence.pixel_identity`` stores it for inspected photos.
 
-Both sides compare stored values, so the formulas are fixed; a test holds them against the two originals. This file
-imports nothing of the product: the line hands its photos to it as a process of its own, because decoding a large photo
-in the server's process slows the answer to the next one.
+Both sides compare stored values, so the formulas are fixed; a test holds them against the two originals. The helper
+process imports nothing of the product: the line hands its photos to it as a process of its own, because decoding a
+large photo in the server's process slows the answer to the next one.
 """
 from __future__ import annotations
 
@@ -48,9 +48,10 @@ class Helper:
             return identities(data)  # a packaged program has no interpreter to start this file with
         try:
             if self.child is None or self.child.poll() is not None:
+                from backend.engine.process_isolation import session_isolation
                 self.child = subprocess.Popen(
                     [sys.executable, "-I", os.path.abspath(__file__)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
+                    stderr=subprocess.DEVNULL, **session_isolation())
             self.child.stdin.write(len(data).to_bytes(8, "big") + data)
             self.child.stdin.flush()
             answer = json.loads(self.child.stdout.readline())
@@ -66,9 +67,20 @@ class Helper:
             child.communicate()
 
 
-def _serve(source, target):
+def _lower_priority():
+    """The photos of the line come first. Windows has no ``nice``: there the process lowers its own priority class."""
     if hasattr(os, "nice"):
         os.nice(10)
+    elif os.name == "nt":
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        kernel.SetPriorityClass(kernel.GetCurrentProcess(), subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+
+
+def _serve(source, target):
+    _lower_priority()
     while len(size := source.read(8)) == 8:
         target.write(json.dumps(identities(source.read(int.from_bytes(size, "big")))).encode() + b"\n")
         target.flush()
