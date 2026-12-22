@@ -60,7 +60,7 @@ export interface RunView {
   timeline: Timeline;
   /** 이 브라우저 탭에서 방금 시작한 실행인가 (지난 기록을 다시 여는 것과 구분) */
   live: boolean;
-  /** 질문 대기 중 서버가 알려 준 {실제 이름표: 별칭} */
+  /** 질문 대기 중 서버가 알려 준 {실제 라벨: 별칭} */
   choices: Record<string, string>;
 }
 
@@ -76,7 +76,7 @@ export interface RunControls {
   startError: ActionProblem | null;
   start(input: { message: string; handles: string[]; follow: boolean }): Promise<boolean>;
   answer(requestId: string, text: string): Promise<ActionProblem | null>;
-  decide(requestId: string, approve: boolean): Promise<ActionProblem | null>;
+  decide(requestId: string, approve: boolean, visibleMs?: number): Promise<ActionProblem | null>;
   attachFiles(requestId: string, handles: string[]): Promise<boolean>;
   stop(): Promise<void>;
   /** 지난 기록을 연다 (읽기 전용 보기이지만 진행 중이면 계속 따라간다) */
@@ -398,7 +398,7 @@ export function useAssistantRun(project: string | undefined, connection?: string
   );
 
   const decide = useCallback<RunControls['decide']>(
-    async (requestId, approve) => {
+    async (requestId, approve, visibleMs) => {
       const current = viewRef.current;
       if (!current || checkingRemoval) return M.approval.sendFailed;
       const { id, project: target } = current;
@@ -410,7 +410,7 @@ export function useAssistantRun(project: string | undefined, connection?: string
         setCheckingRemoval(id);
       }
       try {
-        const receipt = await api.approve(id, requestId, approve);
+        const receipt = await api.approve(id, requestId, approve, visibleMs);
         if (
           removing &&
           receipt &&

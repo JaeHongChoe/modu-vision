@@ -1,5 +1,5 @@
 /**
- * 로그인 뒤 첫 화면(오늘)의 문구. 남은 재검 → 이어하기 → 새 검사 순서로 읽힌다.
+ * 로그인 뒤 첫 화면(오늘)의 문구. 재검 확인 → 이어하기 → 새 검사 순서로 읽힌다.
  * 검사 유형의 제목은 messages.ts의 `tasks`를 그대로 쓰고, 첫 화면 카드의 한 줄 설명만 여기에 둔다.
  */
 import type { TaskKind } from './api/types';
@@ -7,9 +7,17 @@ import { num } from './domain/num';
 
 export const home = {
   title: '오늘',
-  summaryFailed:
-    '오늘의 검사 현황을 불러오지 못했습니다. 이어하기에는 프로젝트의 진행 상태만 반영합니다.',
+  summaryFailed: '오늘의 검사 현황을 불러오지 못했습니다.',
+  summaryUnreachable: '서버에 연결하지 못했습니다. 연결을 확인한 뒤 다시 시도하십시오.',
+  summaryCaution:
+    '이어하기에는 프로젝트의 진행 상태만 반영합니다. 자동 합격 표시가 없으면 합격 허용으로 판단하지 마십시오.',
+  passUnknown: '자동 합격 상태 미확인',
   retrySummary: '오늘 요약 다시 불러오기',
+  recent: {
+    title: '최근 프로젝트 열기',
+    checking: '전체 목록과 다음 할 일을 확인하고 있습니다.',
+    ready: '아래에서 다음 할 일을 확인하십시오.',
+  },
   /** 서버가 샘플로 표시한 프로젝트의 꼬리표 */
   sampleTag: '샘플',
   sampleTagTitle: '샘플 사진으로 만든 연습용 프로젝트입니다. 지워도 실제 검사에는 영향이 없습니다.',
@@ -21,7 +29,7 @@ export const home = {
     runAt: (when: string) => `${when} 검사`,
     runUnknown: '시각 기록이 없는 검사',
     latestRun: (shortId: string, count: number, trial: boolean) =>
-      `재검이 남은 최근 ${trial ? '시험 검사' : '운영 검사'} ${num(count)}장부터 확인 (번호 ${shortId})`,
+      `재검이 남은 최근 ${trial ? '비운영 검사' : '운영 검사'} ${num(count)}장부터 확인 (번호 ${shortId})`,
     openingRun: (shortId: string, count: number) =>
       `이 중 ${num(count)}장이 있는 검사부터 확인 (번호 ${shortId})`,
     otherRuns: (n: number) => `다른 검사 ${num(n)}건에도 재검이 남아 있습니다.`,
@@ -32,6 +40,7 @@ export const home = {
 
   resume: {
     title: '이어하기',
+    openProject: '프로젝트 열기',
     find: '프로젝트 찾기',
     projectName: '이름으로 찾기',
     keyword: '이름의 일부를 입력하십시오',
@@ -45,8 +54,8 @@ export const home = {
     showFewer: '프로젝트 목록 접기',
     /** 프로젝트가 지금 어디까지 왔는지에 따라 다음 할 일 */
     next: {
-      view: '다음: 사진과 이름표 보기',
-      data: '다음: 사진과 이름표 정리',
+      view: '다음: 사진과 라벨 보기',
+      data: '다음: 사진과 라벨 정리',
       train: '다음: 학습 시작',
       training: '다음: 학습 진행 확인',
       result: '다음: 결과 확인',
@@ -54,12 +63,12 @@ export const home = {
     /** 서버 요약(GET /home)의 nextAction */
     action: {
       add_photos: '다음: 사진 추가',
-      label_photos: '다음: 이름표 정리',
+      label_photos: '다음: 라벨 정리',
       train_model: '다음: 학습 시작',
       start_inspection: '다음: 결과 확인 후 검사 시작',
       retrain_model: '다음: 결과 확인 후 다시 학습',
       open_inspection: '다음: 최근 검사 결과 보기',
-      review_inspection: '다음: 남은 재검 확인',
+      review_inspection: '다음: 재검 확인',
     },
     openAria: (name: string, next: string) => `'${name}' 열기. ${next}`,
     manage: '더보기',
@@ -122,12 +131,12 @@ export const home = {
   /** 샘플 프로젝트 안내 (학습 화면과 결과 화면) */
   sampleGuide: {
     title: '샘플 프로젝트',
-    /** 다음 할 일은 화면 머리의 안내가 이미 말한다: 샘플이라는 사실과 이름표의 뜻만 더한다 */
+    /** 다음 할 일은 화면 머리의 안내가 이미 말한다: 샘플이라는 사실과 라벨의 뜻만 더한다 */
     data: '샘플 사진입니다.',
-    /** 샘플은 양품/불량 분류 예제이고, 묶어 둔 사진의 이름표는 OK·NG 그대로 둔다. 사진 화면에서 한 번만 안내한다. */
+    /** 샘플은 양품/불량 분류 예제이고, 묶어 둔 사진의 라벨은 OK·NG 그대로 둔다. 사진 화면에서 한 번만 안내한다. */
     okNg: 'OK는 양품, NG는 불량입니다.',
     train:
-      '양품 12장과 불량 12장에 이름표가 붙어 있습니다. 학습 시작을 누르면 이 서버에서 학습하고, 30초에서 몇 분 뒤 결과 화면으로 넘어갑니다.',
+      '양품 12장과 불량 12장에 라벨이 지정되어 있습니다. 학습 시작을 누르면 이 서버에서 학습하고, 30초에서 몇 분 뒤 결과 화면으로 넘어갑니다.',
     running: '샘플은 사진이 적어 이 서버에서 30초에서 몇 분 안에 끝납니다.',
     photos: '사진 먼저 보기',
     result:

@@ -68,9 +68,14 @@ ANNOTATION = ("json_array(p.label, json_extract(p.body,'$.boxes'), json_extract(
 TAGS_OF = "(SELECT json_group_array(tag) FROM (SELECT tag FROM photo_tags t WHERE t.id=p.id ORDER BY t.folded))"
 
 
+SNAPSHOT_COLUMNS = (f"p.id, json_extract(p.body,'$.file'), p.label, p.split, p.digest, "
+                    f"{ANNOTATION}, {TAGS_OF}, i.lot, i.camera, i.taken")
+
+
 def ensure(db) -> None:
     """Create the tables if needed. Statement by statement: executescript would commit an open import transaction."""
-    if db.execute("SELECT 1 FROM sqlite_master WHERE name='snapshot_photos'").fetchone():
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='snapshot_photos' "
+                  "UNION ALL SELECT 1 FROM sqlite_temp_master WHERE name='snapshot_photos'").fetchone():
         return
     for statement in SCHEMA.split(";"):
         if statement.strip():
@@ -220,13 +225,18 @@ def label_state(task: Optional[str], state: str) -> str:
         marked = f"coalesce({BOXES},0) > 0" if task == "detection" else PAINTED
         return {"unreviewed": f"NOT {REVIEWED}", "reviewed": REVIEWED,
                 "marked": f"{REVIEWED} AND {marked}", "empty": f"{REVIEWED} AND NOT ({marked})"}[state]
-    raise ApiV2Error(422, "invalid_filter", "이 검사 유형에서 고를 수 없는 이름표 상태입니다.")
+    raise ApiV2Error(422, "invalid_filter", "이 검사 유형에서 고를 수 없는 라벨 상태입니다.")
+
+
+ASSIGN_SCHEMA = """CREATE TABLE IF NOT EXISTS photo_assign(id TEXT PRIMARY KEY, person TEXT NOT NULL, at REAL,
+                                                        by TEXT);"""
 
 
 def ensure_work(db) -> None:
     """Assignment table (see photo_work); created here too so a filter on it works before the first assignment."""
-    db.execute("""CREATE TABLE IF NOT EXISTS photo_assign(id TEXT PRIMARY KEY, person TEXT NOT NULL, at REAL,
-                                                         by TEXT)""")
+    if db.execute("SELECT 1 FROM sqlite_temp_master WHERE name='photo_assign'").fetchone():
+        return
+    db.execute(ASSIGN_SCHEMA)
     db.execute("CREATE INDEX IF NOT EXISTS assign_person ON photo_assign(person, id)")
 
 
@@ -318,7 +328,7 @@ def bin_clause(task: Optional[str], bin_key: Optional[str]) -> list[tuple[str, t
     if bin_key is None:
         return []
     if task not in WHOLE_PHOTO:
-        raise ApiV2Error(422, "invalid_request", "이름표 칸은 사진 분류에서만 고를 수 있습니다.")
+        raise ApiV2Error(422, "invalid_request", "라벨 칸은 사진 분류에서만 고를 수 있습니다.")
     return [("p.label IS ?", (bin_key or None,))]
 
 
@@ -327,6 +337,7 @@ def bin_clause(task: Optional[str], bin_key: Optional[str]) -> list[tuple[str, t
 
 class PhotoSearchBody(OrganizeModel):
     filter: PhotoFilter = Field(default_factory=PhotoFilter)
+    order: Literal["added", "name"] = "added"
     cursor: Optional[str] = Field(default=None, max_length=200)
     limit: int = Field(default=100, ge=0, le=500)
     withIds: bool = False
@@ -380,7 +391,7 @@ def readable(request) -> dict:
 @router.post("/photo-search", response_model=PhotoSearchPage, response_model_exclude_unset=True,
              openapi_extra=policy("read", PhotoSearchBody))
 def photo_search(project_id: str, request: Request, body: PhotoSearchBody):
-    """Photos that meet every condition, in catalogue order. `ids` lists all matches when asked for."""
+    """Photos that meet every condition. `ids` follows the same order as the page."""
     project = readable(request)
     task = project.get("task")
     if body.syntheticSources:
@@ -394,9 +405,10 @@ def photo_search(project_id: str, request: Request, body: PhotoSearchBody):
         total = db.execute("SELECT count(*) FROM photos").fetchone()[0]
         ids = labels = counts = revision = None
         if body.bins and task not in WHOLE_PHOTO:
-            raise ApiV2Error(422, "invalid_request", "이름표 칸은 사진 분류에서만 고를 수 있습니다.")
+            raise ApiV2Error(422, "invalid_request", "라벨 칸은 사진 분류에서만 고를 수 있습니다.")
         if body.withIds:
-            rows = db.execute(f"SELECT p.id,p.label FROM photos p{sql} ORDER BY p.added,p.id", args).fetchall()
+            order = "p.filename,p.id" if body.order == "name" else "p.added,p.id"
+            rows = db.execute(f"SELECT p.id,p.label FROM photos p{sql} ORDER BY {order}", args).fetchall()
             ids, labels = [r[0] for r in rows], [r[1] for r in rows]
             matched = len(rows)
             revision = selection_revision(sorted(ids))
@@ -422,7 +434,7 @@ def photo_search(project_id: str, request: Request, body: PhotoSearchBody):
     items, cursor = [], None
     if body.limit:
         page = photo_pages.page(project, body.cursor, body.limit, None, None, None, None,
-                                actor=getattr(request.state, "team_actor", None), where=clauses)
+                                actor=getattr(request.state, "team_actor", None), where=clauses, order=body.order)
         items, cursor = page["items"], page["nextCursor"]
     result = dict(total=total, matched=matched, ids=ids, labels=labels, items=items, nextCursor=cursor,
                   binCounts=counts)
@@ -676,7 +688,10 @@ def apply_photo_info(project_id: str, request: Request, body: PhotoInfoChange):
     who = actor_name(request)
     with store.project_lock(project), photo_pages.connection(project) as db:
         ensure(db)
+        photo_pages.arrange(db, project)
         n = select(db, body.selection, project.get("task"))
+        from . import photo_approval
+        photo_approval.verify_selected(db, body)
         if not n:
             raise ApiV2Error(422, "no_photos", "조건에 맞는 사진이 없습니다.")
         for folded in removing:
@@ -927,8 +942,10 @@ def create_snapshot(project_id: str, request: Request, body: DataSnapshotBody):
             raise ApiV2Error(409, "snapshot_name_taken", "같은 이름의 스냅샷이 있습니다. 다른 이름을 입력하십시오.")
         if not db.execute("SELECT 1 FROM photos LIMIT 1").fetchone():
             raise ApiV2Error(422, "no_photos", "사진이 없어 스냅샷을 만들 수 없습니다.")
-        db.execute(f"""INSERT INTO snapshot_photos SELECT ?, p.id, json_extract(p.body,'$.file'), p.label, p.split,
-                       p.digest, {ANNOTATION}, {TAGS_OF}, i.lot, i.camera, i.taken
+        photo_pages.arrange(db, project)
+        from . import photo_approval
+        photo_approval.verify(photo_approval.snapshot, db)
+        db.execute(f"""INSERT INTO snapshot_photos SELECT ?, {SNAPSHOT_COLUMNS}
                        FROM photos p LEFT JOIN photo_info i ON i.id=p.id""", (sid,))
         summary = summarize(db, project, sid)
         row = (sid, name, note, time.time(), actor_name(request), json.dumps(summary))
@@ -969,13 +986,13 @@ def export_snapshot(project_id: str, snapshot_id: str, request: Request):
     project = readable(request)
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(("사진 번호", "파일", "이름표", "나눔", "SHA-256", "태그", "LOT", "카메라", "촬영 일시", "지금과 비교"))
+    writer.writerow(("사진 번호", "파일", "라벨", "나눔", "SHA-256", "태그", "LOT", "카메라", "촬영 일시", "지금과 비교"))
     split_names = dict(train="학습", val="검증", test="시험")
     with photo_pages.connection(project) as db:
         ensure(db)
         sid, name, *_ = require_snapshot(db, snapshot_id)
         rows = db.execute(f"""SELECT s.id, s.file, s.label, s.split, s.digest, s.tags, s.lot, s.camera, s.taken,
-                CASE WHEN p.id IS NULL THEN '삭제됨' WHEN s.annotation IS NOT {ANNOTATION} THEN '이름표 바뀜'
+                CASE WHEN p.id IS NULL THEN '삭제됨' WHEN s.annotation IS NOT {ANNOTATION} THEN '라벨 바뀜'
                      WHEN {INFO_THEN} IS NOT {INFO_NOW} THEN '태그·정보 바뀜' ELSE '같음' END
             FROM snapshot_photos s LEFT JOIN photos p ON p.id=s.id LEFT JOIN photo_info i ON i.id=s.id
             WHERE s.sid=? ORDER BY s.file COLLATE NOCASE, s.id""", (sid,))

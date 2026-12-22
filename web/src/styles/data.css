@@ -12,6 +12,9 @@
 .has-board .drop.compact {
   padding: var(--s-2) var(--s-4);
 }
+.has-board .title-row .eyebrow {
+  margin-bottom: 0;
+}
 .board-summary {
   display: flex;
   flex-wrap: wrap;
@@ -574,7 +577,7 @@
   color: var(--text-2);
 }
 /* 첫 누름으로 막대가 커져 사진 위에 이동 단추가 놓이면 두 번째 누름이
-   이름표까지 바꾼다. 같은 한 줄을 선택 동작과 다음 단계가 나누어 쓴다. */
+   라벨까지 바꾼다. 같은 한 줄을 선택 동작과 다음 단계가 나누어 쓴다. */
 .footdock {
   position: sticky;
   bottom: 0;

@@ -78,7 +78,7 @@ export function useHoldEditor(pending: boolean) {
   }, [pending, hold]);
 }
 
-/** 이름표·사진이 바뀌면 조건 결과도 다시 읽는다. 검출·분할을 배경에서 받는 동안에는 바뀌지 않는다. */
+/** 라벨·사진이 바뀌면 조건 결과도 다시 읽는다. 검출·분할을 배경에서 받는 동안에는 바뀌지 않는다. */
 function membership(ds: Dataset | undefined): string {
   if (!ds) return '';
   if (ds.kind === 'classification')

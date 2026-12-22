@@ -69,26 +69,49 @@ describe('ids', () => {
     expect(splitJobId(id)).toEqual({ projectId: 'p1', jobId: 'job_17_ab' });
     expect(splitJobId('nope')).toBeNull();
   });
-  it('이름표 id는 칸 이름과 겹치지 않는다', () => {
+  it('라벨 id는 칸 이름과 겹치지 않는다', () => {
     expect(labelId('unlabeled')).not.toBe('unlabeled');
     expect(labelNameOf(labelId('양품'))).toBe('양품');
   });
 });
 
 describe('프로젝트', () => {
+  it.each(['queued', 'running', 'stopping'] as const)(
+    '후보 작업 사이에도 오늘은 자동 학습 진행을 안내한다 (%s)',
+    (state) => {
+      const p = project({
+        photoCount: 24,
+        lastTraining: {
+          id: 'search-1',
+          kind: 'automatic',
+          state,
+          createdAt: null,
+          finishedAt: null,
+          durationSeconds: null,
+          createdBy: null,
+        },
+      });
+      expect(summaryFromServer(p, 'goodbad', null)).toMatchObject({
+        resumeAt: 'train',
+        statusText: expect.stringContaining('모델 학습 중'),
+        badge: { text: '학습 중' },
+      });
+    },
+  );
+
   it('설치의 작업 기록과 맞지 않는 검사 수를 오늘과 운영에서 함께 읽는다', () => {
     const saved = project({ unlinkedInspections: 3 });
     expect(projectFromServer(saved, 'goodbad').unlinkedInspections).toBe(3);
     expect(summaryFromServer(saved, 'goodbad', null).unlinkedInspections).toBe(3);
     expect(summaryFromServer(project(), 'goodbad', null).unlinkedInspections).toBeUndefined();
   });
-  it('갱신 때 정상 이름표를 정하지 못한 양품/불량 프로젝트를 구별한다', () => {
+  it('갱신 때 양품 라벨을 정하지 못한 양품/불량 프로젝트를 구별한다', () => {
     const saved = project({ normalLabel: null, normalLabelRequired: true, photoCount: 12 });
     expect(projectFromServer(saved, 'goodbad').normalLabelRequired).toBe(true);
     expect(summaryFromServer(saved, 'goodbad', null).task).toBe('goodbad');
     expect(projectFromServer(project(), 'goodbad').normalLabelRequired).toBeUndefined();
   });
-  it('이름표나 프로젝트 생성 방식 대신 검사에 쓸 모델의 분류 방식을 보존한다', () => {
+  it('라벨이나 프로젝트 생성 방식 대신 검사에 쓸 모델의 분류 방식을 보존한다', () => {
     expect(
       projectFromServer(project({ classificationMode: 'inspection', normalLabel: null }), 'kinds')
         .classificationMode,
@@ -193,7 +216,7 @@ describe('프로젝트', () => {
   });
 });
 
-describe('사진과 이름표', () => {
+describe('사진과 라벨', () => {
   const counts: ServerCounts = {
     total: 4,
     train: 3,
@@ -208,7 +231,7 @@ describe('사진과 이름표', () => {
     photo('c', '양품', { duplicateOf: 'a' }),
     photo('d', null),
   ];
-  it('모든 쪽의 사진과 counts로 칸을 만든다 (이름표 순서는 counts를 따른다)', () => {
+  it('모든 쪽의 사진과 counts로 칸을 만든다 (라벨 순서는 counts를 따른다)', () => {
     const ds = datasetFromServer(photos, counts, (p) => p.thumbnailUrl);
     expect(ds.labels.map((l) => l.name)).toEqual(['양품', '불량']);
     expect(ds.labels[0]?.photoIds).toEqual(['a', 'c']);
@@ -217,7 +240,7 @@ describe('사진과 이름표', () => {
     expect(ds.photos.a?.url).toBe('/api/v2/projects/p1/photos/a/thumbnail');
     expect(ds.labels[0]?.tone).toBeUndefined();
   });
-  it('사진이 한 장도 없는 이름표는 counts에만 있어도 칸이 된다', () => {
+  it('사진이 한 장도 없는 라벨은 counts에만 있어도 칸이 된다', () => {
     const ds = datasetFromServer([], { ...counts, labels: { 양품: 0 } }, () => '');
     expect(ds.labels).toHaveLength(1);
   });
@@ -283,7 +306,7 @@ describe('만들기 작업', () => {
     expect(blocked.deviceNote).toContain('관리자에게 장치 사용 여부를 문의하십시오.');
     expect(blocked.deviceNote).toContain('서버 관리자는 관리 → GPU에서 예약을 확인하십시오.');
     expect(blocked.deviceNote).not.toContain('바로 시작');
-    expect(waiting.deviceNote).toContain('남은 메모리가 이 학습에 모자라');
+    expect(waiting.deviceNote).toContain('남은 메모리가 이 학습에 부족해');
     expect(
       trainingJobFromServer(job({ state: 'queued', waitReason: 'new_code' })).deviceNote,
     ).toContain('장치가 배정되면');
@@ -325,10 +348,14 @@ describe('만들기 작업', () => {
     expect(t.preparation).toBeUndefined();
   });
   it('끝남과 실패', () => {
+    expect(
+      trainingJobFromServer(job({ state: 'running', stage: 'finishing', epoch: 44, epochs: 50 })),
+    ).toMatchObject({ stage: 3, round: 44, totalRounds: 50 });
     expect(trainingJobFromServer(job({ state: 'done', epoch: 4 }))).toMatchObject({
       status: 'done',
       stage: 4,
       stageFraction: 1,
+      round: 4,
     });
     const f = trainingJobFromServer(job({ state: 'failed', error: '메모리가 모자라요' }));
     expect(f).toMatchObject({ status: 'failed', error: '메모리가 모자라요' });
@@ -387,7 +414,7 @@ describe('결과 문장', () => {
     expect(r.advice).toContain('시험 사진으로 확인한 결과');
     expect(r.advice).not.toContain('뿐이어서');
   });
-  it('이름표별 문장은 혼동 행렬의 숫자에서만 나온다', () => {
+  it('라벨별 문장은 혼동 행렬의 숫자에서만 나온다', () => {
     const f = confusionFacts({
       labels: ['양품', '불량'],
       cells: [
@@ -406,14 +433,14 @@ describe('결과 문장', () => {
     expect(r.confusion).toBeUndefined();
     expect(r.metricsNote).toBeTruthy();
   });
-  it('틀린 사진의 이유는 서버 문장 그대로, 표시·이름표 의심은 없다', () => {
+  it('틀린 사진의 이유는 서버 문장 그대로, 표시·라벨 의심은 없다', () => {
     const w = resultsFromServer(evaluation(), none).wrong[0];
     expect(w?.reason).toBe('정답 불량, 모델 판정 양품 (확신도 55%). 검증 사진입니다.');
     expect(w?.marks).toEqual([]);
     expect(w?.suspectLabel).toBeUndefined();
     expect(w?.confidence).toBe(55);
     expect(w?.truth).toEqual({ label: '불량' });
-    expect(w?.actions).toEqual([{ action: 'relabel', label: "이름표를 '양품'으로 변경" }]);
+    expect(w?.actions).toEqual([{ action: 'relabel', label: "라벨을 '양품'으로 변경" }]);
   });
   it('저장한 오판정 사진은 현재 권한으로 같은 기록의 원본 또는 미리 보기만 연다', () => {
     const root = '/api/v2/projects/p1/models/m1/evidence/photos/a';
@@ -440,14 +467,14 @@ describe('결과 문장', () => {
     expect(w?.actions).toEqual([]);
     expect(w?.photo.file).toBe('x.png');
   });
-  it('보관된 정답·사진과 별도로 지금 보이는 이름표의 판을 저장하고 삭제·이름 변경과 수정 완료를 구별한다', () => {
+  it('보관된 정답·사진과 별도로 지금 보이는 라벨의 판을 저장하고 삭제·이름 변경과 수정 완료를 구별한다', () => {
     const target = { revision: 4, label: '보류', predictionAvailable: true };
     const read = (current: typeof target | null) =>
       resultsFromServer(evaluation({ currentLabels: { x: current } }), none, { x: '오래된 안내' })
         .wrong[0]!;
     const row = read(target);
     expect(row.truth.label).toBe('불량');
-    expect(row.currentLabelNote).toBe('현재 이름표 ‘보류’');
+    expect(row.currentLabelNote).toBe('현재 라벨 ‘보류’');
     expect(row.correction).toEqual({ revision: 4, label: '양품' });
     expect(row.resolution).toBeUndefined();
     expect(read(null).actions).toEqual([]);
@@ -496,7 +523,7 @@ describe('판정', () => {
       ),
     ).toMatchObject({ tone: 'ok', verdict: '합격' });
   });
-  it('판정(verdict)이 null이면 예측한 이름표만 보이고 합격·불합격은 말하지 않는다', () => {
+  it('판정(verdict)이 null이면 예측한 라벨만 보이고 합격·불합격은 말하지 않는다', () => {
     const j = judgmentFromServer(
       { modelId: 'm', name: 'a.png', prediction: '불량', confidence: 0.7, verdict: null },
       photo0,
@@ -636,7 +663,7 @@ describe('학습 뒤 사진이 바뀐 결과', () => {
       },
       (p) => p.thumbnailUrl,
     );
-    expect(r.advice.startsWith('학습 뒤 사진이나 이름표가 바뀌었습니다.')).toBe(true);
+    expect(r.advice.startsWith('학습 뒤 사진이나 라벨이 바뀌었습니다.')).toBe(true);
     expect(r.advice).toContain('학습할 때 고정한 자료 기준');
     expect(r.advice).toContain('다음 학습부터 반영됩니다');
   });

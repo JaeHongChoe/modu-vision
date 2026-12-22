@@ -18,7 +18,7 @@ test('팀원의 폴더 검사에서 모델 정보와 지정 권한은 서로 다
     '운영 권한이 있는 프로젝트 소유자 또는 관리자만 지정할 수 있습니다.',
   );
   await expect(model.getByText(/가장 최근 학습 운영 권한|번호 [a-z0-9]+ 운영 권한/)).toHaveCount(0);
-  await expect(page.locator('#main').getByText(/시험 검사.*자동 합격 근거/)).toHaveCount(1);
+  await expect(page.locator('#main').getByText(/비운영 검사.*자동 합격 근거/)).toHaveCount(1);
 });
 
 const tabs = (page: Page) => page.getByRole('navigation', { name: '운영 묶음' });
@@ -30,7 +30,7 @@ test('여정은 결과 확인과 운영을 나누고, 현황은 할 일 · 상�
   const journey = page.getByRole('navigation', { name: '진행 단계' });
   await expect(journey.getByRole('button')).toHaveText([
     /오늘/,
-    /사진과 이름표/,
+    /사진과 라벨/,
     /학습/,
     /결과 확인/,
     /운영/,
@@ -119,9 +119,9 @@ test('이전 주소는 운영의 새 주소로 넘어간다', async ({ page }) =
   );
   for (const column of [0, 1]) {
     const counts = dialog.getByRole('row', { name: /^평가 사진의 불량/ }).getByRole('cell');
-    await expect(counts.nth(column)).toHaveText(/^시험 \d+장검증 3장$/);
+    await expect(counts.nth(column)).toHaveText('시험 7장검증 7장');
     const overcalls = dialog.getByRole('row', { name: /^과검출/ }).getByRole('cell');
-    await expect(overcalls.nth(column)).toHaveText(/^시험 알 수 없음검증 \d+장$/);
+    await expect(overcalls.nth(column)).toHaveText('시험 1장검증 1장');
   }
   await page.keyboard.press('Escape');
   await expect(models.getByRole('button', { name: '운영 모델로 지정…' }).first()).toBeFocused();
@@ -131,7 +131,7 @@ test('이전 주소는 운영의 새 주소로 넘어간다', async ({ page }) =
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('모델 패키지');
   await page.goto('/p/recent-screw/result/drift?fake=fast');
   await expect(page).toHaveURL(/\/operate\/drift\?fake=fast$/);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('변화 감지');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('날짜별 판정 변화');
 });
 
 test('검사자는 운영에서 할 일과 검사 기록, 지정 이력, 이 프로젝트의 결정 기록을 읽는다', async ({
@@ -167,7 +167,7 @@ test('운영 모델이 없으면 현황은 다음 할 일 하나를 말한다', 
   await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
   await expect(page.locator('.result-model-line')).toContainText('운영 모델 아님');
   const pass = page.getByRole('region', { name: '자동 합격' });
-  await expect(pass).toContainText('시험 검사는 현장 근거에 포함되지 않습니다.');
+  await expect(pass).toContainText('비운영 검사는 현장 근거에 포함되지 않습니다.');
   const prepare = pass.getByRole('link', { name: '검사 결과 확인 준비', exact: true });
   await expect(prepare).toHaveClass(/primary/);
   await prepare.focus();
@@ -247,3 +247,54 @@ for (const theme of ['light', 'dark'] as const) {
     );
   });
 }
+
+test('자동 합격 예외는 어떤 유형에도 없다고 말하고, 올린 뒤 해제한 예외·되돌린 목표·다시 센 현장 확인을 현황이 알린다', async ({
+  page,
+}) => {
+  await page.goto(
+    '/p/recent-screw/operate?fake=fast&record=exception-unavailable,exception-withdrawn,miss-target-reset,minimum-reset,field-recount',
+  );
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 현황');
+  const main = page.locator('#main');
+  await expect(
+    main.getByText('이전에 허용한 예외를 해제했습니다.', { exact: false }),
+  ).toBeVisible();
+  await expect(main.getByText('14장', { exact: false })).toBeVisible();
+  await expect(
+    main.getByText(
+      '서버를 올릴 때 해제한 자동 합격 설정(예외, 허용 기록, 시작 조건)은 2개입니다.',
+      {
+        exact: false,
+      },
+    ),
+  ).toBeVisible();
+  await expect(main.getByText('목표 미검률을 기본값으로 되돌렸습니다')).toBeVisible();
+  await expect(
+    main.getByText('저장되어 있던 값 10% → 지금 값 5%.', { exact: false }),
+  ).toBeVisible();
+  await expect(
+    main
+      .getByText('되돌리기 전 기준에서 자동 합격으로 처리한 판정이 3건 있습니다.', {
+        exact: false,
+      })
+      .first(),
+  ).toBeVisible();
+  await expect(main.getByText('최소 불량 장수를 30장으로 올렸습니다')).toBeVisible();
+  await expect(
+    main.getByText('저장되어 있던 값 5장 → 지금 값 30장.', { exact: false }),
+  ).toBeVisible();
+  await expect(
+    main.getByText('현장 확인 결과를 다시 집계해 자동 합격을 보류했습니다'),
+  ).toBeVisible();
+  await expect(main.getByText('자동 합격 2개를 닫았습니다', { exact: false })).toBeVisible();
+  // 읽었다고 기록하면 세 알림이 빠진다. 다시 센 현장 확인 알림은 따로 남는다.
+  await main.getByRole('button', { name: '위 알림을 확인했습니다' }).click();
+  await expect(main.getByText('목표 미검률을 기본값으로 되돌렸습니다')).toHaveCount(0);
+  await expect(main.getByText('최소 불량 장수를 30장으로 올렸습니다')).toHaveCount(0);
+  await expect(main.getByText('이전에 허용한 예외를 해제했습니다.', { exact: false })).toHaveCount(
+    0,
+  );
+  await expect(
+    main.getByText('현장 확인 결과를 다시 집계해 자동 합격을 보류했습니다'),
+  ).toBeVisible();
+});

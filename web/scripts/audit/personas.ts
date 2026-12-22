@@ -52,14 +52,14 @@ async function quality(page: Page) {
   w.counts.choicesAfterCard = await page.locator('#main input[type=radio]:visible').count();
   await w.click(page.locator('#main').getByRole('button', { name: '시작', exact: true }));
   await page.waitForURL(/\/data$/);
-  await page.getByRole('heading', { level: 1, name: '사진과 이름표' }).waitFor();
+  await page.getByRole('heading', { level: 1, name: '사진과 라벨' }).waitFor();
   w.chars.empty = await chars(page);
   await w.click(home(page));
   await page.getByRole('heading', { level: 1 }).waitFor();
   await w.click(page.getByRole('button', { name: '샘플로 시작' }));
   await page.waitForURL(/\/data$/);
   await page
-    .getByText(/이름표 없는 사진/)
+    .getByText(/라벨 없는 사진/)
     .first()
     .waitFor();
   w.chars.arrange = await chars(page);

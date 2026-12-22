@@ -109,6 +109,8 @@ interface Props {
   startError: Error | null;
   /** 학습·시험이 진행 중이다 */
   busy: boolean;
+  /** 시작 전에 확인이 필요하다. 점검은 그대로 할 수 있고 시작만 막는다 */
+  confirmNeeded?: boolean;
 }
 
 /** 설정해서 학습: 서버 카탈로그가 알려 준 모델·범위로 설정을 그리고, 그 외 값은 서버 기본값으로 둔다. */
@@ -123,6 +125,7 @@ export function SettingsView({
   starting,
   startError,
   busy,
+  confirmNeeded = false,
 }: Props) {
   const catalogue = useTrainingCatalogue(project.id, true);
   const models = useModels(project.id, true);
@@ -434,6 +437,7 @@ export function SettingsView({
                 disabled={
                   starting ||
                   busy ||
+                  confirmNeeded ||
                   preflight.isPending ||
                   !current.trainable ||
                   checkWeights ||

@@ -57,6 +57,7 @@ describe('샘플 프로젝트', () => {
     expect(info.available).toBe(false);
     expect(info.unavailableTasks?.reading).toBeTruthy();
     expect(info.unavailableTasks?.enhancement).toBeTruthy();
+    expect(info.unavailableTasks?.anomaly).toBeTruthy();
   });
 });
 
@@ -171,7 +172,7 @@ describe('비교와 다시 평가의 202', () => {
         modelId: 'm1',
         manifestDigest: 'd2',
         trainingManifestDigest: 'd1',
-        label: '현재 이름표로 다시 평가',
+        label: '현재 라벨로 다시 평가',
         evaluatedAt: 1_700_000_000,
         evaluatedBy: '민수',
         originalTotal: 20,
@@ -332,10 +333,12 @@ describe('맡은 확인', () => {
     await access.queue('p1', { includeClaimed: true });
     expect((await access.checkSettings!('p1')).secondCheckPercent).toBe(30);
     await access.act('p1', { item: 'photo/a', action: 'takeover', note: '교대' });
+    await access.reviewPace!('p1', '2026-12-01T00:00:00.000Z', '2026-12-08T00:00:00.000Z');
     expect(s.calls).toEqual([
       'GET /projects/p1/review?includeClaimed=true',
       'GET /projects/p1/review/settings',
       'POST /projects/p1/review/actions',
+      'GET /projects/p1/review-pace?start=2026-12-01T00%3A00%3A00.000Z&end=2026-12-08T00%3A00%3A00.000Z',
     ]);
   });
 });
@@ -349,7 +352,7 @@ describe('허용량과 통보 주소 거절', () => {
     expect(friendlyMessage('upload_quota', '…', { retryAfterSeconds: null })).toContain(
       '폴더를 나눠',
     );
-    expect(friendlyMessage('job_quota', '…')).toContain('작업이 하나 끝나면');
+    expect(friendlyMessage('job_quota', '…')).toContain('작업이 하나 끝난 뒤');
   });
   it('사내망 수신 주소는 허용 목록 등록을 요청하라고 한다', () => {
     expect(

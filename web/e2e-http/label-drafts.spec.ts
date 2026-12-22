@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { readdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { api, upload, seedDetection } from './site-helpers';
@@ -8,6 +8,44 @@ import { SIDE, W, blobPhoto, iou, padPhoto, photosOf } from './label-photos';
 // 박스를 영역으로(관리자가 설치한 SAM 2.1이 있으면 그것, 없으면 GrabCut). 초안은 채택해도 사진을 확인하지 않는다.
 
 const bar = (page: Page) => page.getByRole('region', { name: '라벨링 보조' });
+
+test('초안이 보이는 순간 누른 채택 키는 다른 조회가 늦어도 버려지지 않는다', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { id } = await api<{ id: string }>('/projects', {
+    task: 'detection',
+    name: '늦은 조회 초안',
+  });
+  await api(`/projects/${id}/labels`, { name: '패드' });
+  const made = [0, 1].map((i) => ({ name: `pad-${i}.png`, ...padPhoto(i) }));
+  await upload(id, made);
+  const [first] = await photosOf(id);
+  const [x0, y0] = made[0]!.pads[0]!;
+  await api(
+    `/projects/${id}/photos/${first!.id}/annotation`,
+    {
+      revision: first!.revision,
+      reviewed: false,
+      boxes: [{ id: 'seed', cls: '패드', x: x0, y: y0, w: SIDE, h: SIDE }],
+    },
+    'PUT',
+  );
+  await page.addInitScript((p) => localStorage.setItem(`mv.drafts.auto.${p}`, 'off'), id);
+  await page.goto(`/p/${id}/data`);
+  const boxes = page.locator('.stage button.box:not(.proposal)');
+  await expect(boxes).toHaveCount(1, { timeout: 20_000 });
+  await boxes.first().click();
+  // 이 사진의 초안이 아닌 조회(예시 상태, 초안 목록)가 3초 늦게 도착한다.
+  const slow = async (route: Route) => {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await route.continue().catch(() => undefined);
+  };
+  await page.route('**/label-drafts/examples', slow);
+  await page.route('**/label-drafts?limit=*', slow);
+  await page.keyboard.press('f');
+  await expect(bar(page).getByText('이 사진의 초안 3개')).toBeVisible({ timeout: 20_000 });
+  await page.keyboard.press('Shift+A');
+  await expect(boxes).toHaveCount(4, { timeout: 20_000 });
+});
 
 test('검출: 고른 박스와 같은 패드를 이 사진과 다음 사진에서 찾아 채택한다 (사진은 확인 전으로 남는다)', async ({
   page,
@@ -43,6 +81,15 @@ test('검출: 고른 박스와 같은 패드를 이 사진과 다음 사진에�
 
   await page.keyboard.press('f');
   await expect(bar(page).getByText('이 사진의 초안 3개')).toBeVisible({ timeout: 20_000 });
+  await bar(page).getByRole('button', { name: '초안 한꺼번에 확인 (1장)' }).click();
+  const preview = page.getByRole('dialog', { name: '초안 한꺼번에 확인' });
+  await expect(preview.getByText(/처음에는 목록의 초안이 모두 선택/)).toBeVisible();
+  await expect(preview.getByText(/선택한 초안 3개/)).toBeVisible();
+  await expect(preview.locator('.draft-card')).toContainText('저장된 박스 1개');
+  await expect(preview.getByText(/편집기에서 기존 박스/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(preview).toHaveCount(0);
+  expect((await photosOf(id))[0]!.boxes).toHaveLength(1);
   await page.keyboard.press('Shift+A');
   await expect(boxes).toHaveCount(4);
   const after = (await photosOf(id))[0]!;
@@ -66,6 +113,7 @@ test('검출: 고른 박스와 같은 패드를 이 사진과 다음 사진에�
   await bar(page).getByRole('button', { name: '초안 한꺼번에 확인 (2장)' }).click();
   const drawer = page.getByRole('dialog', { name: '초안 한꺼번에 확인' });
   await expect(drawer.locator('.draft-card')).toHaveCount(2);
+  await expect(drawer.getByText(/저장된 박스/)).toHaveCount(0);
   await drawer.getByRole('button', { name: '선택한 초안 채택' }).click();
   await expect(drawer.getByText(/초안 \d+개를 채택하고 0개를 제외했습니다./)).toBeVisible();
   const all = await photosOf(id);
@@ -104,11 +152,20 @@ test('영역 분할: 박스를 영역으로 바꾼 초안이 결함 모양을 �
   const [bx, by, bw, bh] = blob.box;
   const pad = 8;
   const sx = r.width / W;
-  await page.mouse.move(r.x + (bx - pad) * sx, r.y + (by - pad) * sx);
-  await page.mouse.down();
-  await page.mouse.move(r.x + (bx + bw + pad) * sx, r.y + (by + bh + pad) * sx, { steps: 6 });
-  await page.mouse.up();
+  const draw = async () => {
+    await page.mouse.move(r.x + (bx - pad) * sx, r.y + (by - pad) * sx);
+    await page.mouse.down();
+    await page.mouse.move(r.x + (bx + bw + pad) * sx, r.y + (by + bh + pad) * sx, { steps: 6 });
+    await page.mouse.up();
+  };
+  await draw();
   await expect(bar(page).getByText('이 사진의 초안 1개')).toBeVisible({ timeout: 60_000 });
+  await bar(page).getByRole('button', { name: '초안 한꺼번에 확인 (1장)' }).click();
+  const preview = page.getByRole('dialog', { name: '초안 한꺼번에 확인' });
+  await expect(preview.getByText(/기존 마스크와 겹친 부분/)).toBeVisible();
+  await expect(preview.getByText(/기존 박스/)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(preview).toHaveCount(0);
   const view = await api<{
     revision: number;
     drafts: { x: number; y: number; w: number; h: number; polygons: number[][][] }[];
@@ -130,6 +187,66 @@ test('영역 분할: 박스를 영역으로 바꾼 초안이 결함 모양을 �
   expect(saved.revision).toBe(view.revision + 1);
   expect(saved.reviewed).toBe(false);
   expect(saved.maskClasses).toEqual(['얼룩']);
+
+  // 이미 칠한 같은 영역은 서버가 새 초안으로 돌려주지 않는다. 그리기 모드에서도 결과를 알려야 한다.
+  await page.keyboard.press('g');
+  const status = bar(page).getByRole('status');
+  await expect(mask).toHaveAttribute('data-picking', 'box');
+  await draw();
+  await expect(status).toContainText('새로 표시할 영역 초안이 없습니다.', { timeout: 20_000 });
+  await expect(status).toContainText('Esc로 끝냅니다.');
+  await expect(bar(page).getByText('이 사진에는 초안이 없습니다.')).toBeVisible();
+  await expect(bar(page).getByRole('button', { name: /박스를 영역으로/ })).toBeEnabled();
+  await page.route('**/label-drafts/convert', (route) => route.abort(), { times: 1 });
+  await draw();
+  await expect(status).toContainText('영역 초안을 만들었는지 확인할 수 없습니다.');
+  await expect(status).not.toContainText('영역으로 바꿀 박스를 그리십시오.');
+  await expect(status).toContainText('Esc로 끝냅니다.');
+  await page.keyboard.press('Escape');
+  await expect(status).not.toContainText('Esc로 끝냅니다.');
+  const after = (await photosOf(id))[0]!;
+  expect(after.revision).toBe(saved.revision);
+  expect(after.reviewed).toBe(false);
+  expect(after.maskClasses).toEqual(['얼룩']);
+});
+
+test('마스크 저장 직후 새로 고치지 않아도 초안 목록에 기존 마스크를 알린다', async ({ page }) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    task: 'segmentation',
+    name: '기존 영역과 초안',
+  });
+  await api(`/projects/${id}/labels`, { name: '눌림' });
+  const blob = blobPhoto();
+  await upload(id, [{ name: 'part.png', buffer: blob.buffer }]);
+  await page.goto(`/p/${id}/data`);
+  const mask = page.getByRole('application', { name: /마스크 편집 영역/ });
+  await expect(mask).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
+  const draw = async (x: number, y: number, w: number, h: number) => {
+    await mask.scrollIntoViewIfNeeded();
+    const r = (await mask.boundingBox())!;
+    const s = r.width / W;
+    await page.mouse.move(r.x + x * s, r.y + y * s);
+    await page.mouse.down();
+    await page.mouse.move(r.x + (x + w) * s, r.y + (y + h) * s, { steps: 6 });
+    await page.mouse.up();
+  };
+  await page.keyboard.press('1');
+  await draw(114, 77, 12, 6);
+  await page.keyboard.press('Control+s');
+  await expect(bar(page)).toContainText('지금은 1장입니다.');
+  const saved = (await photosOf(id))[0]!;
+  expect(saved.reviewed).toBe(true);
+  expect(saved.maskClasses).toEqual(['눌림']);
+  await page.keyboard.press('g');
+  const [x, y, w, h] = blob.box;
+  await draw(x - 8, y - 8, w + 16, h + 16);
+  await bar(page)
+    .getByRole('button', { name: '초안 한꺼번에 확인 (1장)' })
+    .click({ timeout: 60_000 });
+  const preview = page.getByRole('dialog', { name: '초안 한꺼번에 확인' });
+  await expect(preview.getByText('저장된 마스크 있음 · 이 목록에서는 숨김')).toBeVisible();
+  await expect(preview.getByText('저장된 라벨을 편집기에서 확인하십시오.')).toHaveCount(0);
+  expect((await photosOf(id))[0]).toEqual(saved);
 });
 
 test('다시 연 초안을 제외하면 자동 생성이 같은 초안을 되살리지 않는다', async ({ page }) => {

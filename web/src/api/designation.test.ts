@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { designationRows, designationWarning, differentNormalRole } from './designation';
+import {
+  changedFilesBesideWarning,
+  designationRows,
+  designationWarning,
+  differentNormalRole,
+} from './designation';
 
 describe('운영 모델 지정 경고 (서버와 같은 규칙)', () => {
   const facts = (defects: number, missed: number, overcalls: number | null = 0) => ({
@@ -10,7 +15,7 @@ describe('운영 모델 지정 경고 (서버와 같은 규칙)', () => {
     overcalls,
   });
 
-  it('기록이 없거나 정상 이름표의 순서만 바뀌었다면 기준 변경으로 추측하지 않는다', () => {
+  it('기록이 없거나 양품 라벨의 순서만 바뀌었다면 기준 변경으로 추측하지 않는다', () => {
     expect(differentNormalRole()).toBe(false);
     expect(differentNormalRole({ normal: ['가'] })).toBe(false);
     expect(differentNormalRole({ normal: ['나', '가'], designationNormal: ['가', '나'] })).toBe(
@@ -43,6 +48,19 @@ describe('운영 모델 지정 경고 (서버와 같은 규칙)', () => {
     expect(designationRows('overcalls', { ...val, defects: 1 }, null, counts)).toEqual([
       { split: 'val', value: null },
     ]);
+  });
+
+  it('놓친 불량을 먼저 경고해도 운영 모델의 파일이 바뀐 사실을 함께 알린다', () => {
+    const preview = {
+      modelId: 'a',
+      currentModelId: 'a',
+      alreadyDesignated: false,
+      warning: 'missed_defects' as const,
+    };
+    expect(changedFilesBesideWarning(preview)).toBe(true);
+    expect(changedFilesBesideWarning({ ...preview, warning: 'model_files_changed' })).toBe(false);
+    expect(changedFilesBesideWarning({ ...preview, alreadyDesignated: true })).toBe(false);
+    expect(changedFilesBesideWarning({ ...preview, currentModelId: 'b' })).toBe(false);
   });
 
   it('검증 불량을 하나라도 놓치면 경고하고 사유를 받는다', () => {

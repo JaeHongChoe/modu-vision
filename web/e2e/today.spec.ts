@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { chooseTask, openMoreTasks } from './home';
 
-// 첫 화면(오늘)·사진과 이름표의 도구 메뉴·관리의 권한. 가짜 어댑터 위에서 돈다.
+// 첫 화면(오늘)·사진과 라벨의 도구 메뉴·관리의 권한. 가짜 어댑터 위에서 돈다.
 
 test('새 검사는 세 카드이고, 다른 유형은 접혀 있으며, 고른 카드 바로 아래에서 이름을 정해 시작한다', async ({
   page,
@@ -57,7 +57,7 @@ test('새 검사는 세 카드이고, 다른 유형은 접혀 있으며, 고른 
   await expect(page).toHaveURL(/\/p\/[^/]+\/data$/);
   await expect(
     page.getByText(
-      '사진 폴더를 선택하십시오. 하위 폴더 이름으로 이름표를 만듭니다. 가져온 뒤 이름표 옆의 이름 변경에서 바꿀 수 있습니다.',
+      '사진 폴더를 선택하십시오. 하위 폴더 이름으로 라벨을 만듭니다. 가져온 뒤 라벨 옆의 이름 변경에서 바꿀 수 있습니다.',
     ),
   ).toBeVisible();
 });
@@ -81,9 +81,9 @@ test('재검이 남은 검사가 있으면 첫 블록이 재검이고, 확인 �
 
   await page.getByRole('link', { name: '모두비전 오늘' }).click();
   const blocks = page.locator('#main .home-block h2');
-  // 재검 확인이 먼저, 이름표 확인은 따로. 프로젝트가 다섯 개 이하이면 위에 나온 프로젝트도 이어하기에 남는다.
+  // 재검 확인이 먼저, 라벨 확인은 따로. 프로젝트가 다섯 개 이하이면 위에 나온 프로젝트도 이어하기에 남는다.
   await expect(blocks.first()).toHaveText('재검 확인');
-  await expect(blocks).toHaveText(['재검 확인', '이름표 확인', '이어하기', '새 검사']);
+  await expect(blocks).toHaveText(['재검 확인', '라벨 확인', '이어하기', '새 검사']);
   await expect(page.locator('.recent-row', { hasText: '2라인 나사 검사' })).toHaveCount(1);
   const item = page
     .locator('.queue-row', { hasText: '2라인 나사 검사' })
@@ -99,7 +99,7 @@ test('재검이 남은 검사가 있으면 첫 블록이 재검이고, 확인 �
       .getByRole('button', { name: /모두 보기/ }),
   ).toHaveCount(0);
   await expect(page.locator('.recent-row', { hasText: '포장 부품 종류' })).toContainText(
-    '다음: 사진과 이름표 정리',
+    '다음: 사진과 라벨 정리',
   );
   await item.getByRole('button', { name: /확인 시작/ }).click();
   await expect(page).toHaveURL(runUrl);
@@ -110,7 +110,7 @@ test('도구 메뉴는 제목 줄에 있고 키보드로 열고 닫으며, 고�
   page,
 }) => {
   await page.goto('/p/recent-screw/data?fake=fast');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
   const tools = page.locator('#main').getByRole('button', { name: '도구' });
   await expect(tools).toHaveAttribute('aria-haspopup', 'menu');
   // 제목 줄에 있다: 제목과 같은 높이
@@ -121,8 +121,8 @@ test('도구 메뉴는 제목 줄에 있고 키보드로 열고 닫으며, 고�
   await page.keyboard.press('Enter');
   const menu = page.getByRole('menu');
   await expect(menu.getByRole('menuitem')).toHaveText([
-    '이름표 가져오기',
-    '이름표 내보내기',
+    '라벨 가져오기',
+    '라벨 내보내기',
     '제외한 사진',
     '스냅샷',
     '촬영 정보 불러오기(CSV)',
@@ -149,7 +149,7 @@ test('820 폭의 여정 막대는 가지 않은 단계도 짧은 이름을 남�
   await page.goto('/p/recent-parts/data?fake=fast');
   const steps = page.getByRole('navigation', { name: '진행 단계' });
   await expect(steps.locator('.lb-short:visible')).toHaveText(['오늘', '학습', '결과', '운영']);
-  await expect(steps.locator('li.cur .lb')).toHaveText('사진과 이름표');
+  await expect(steps.locator('li.cur .lb')).toHaveText('사진과 라벨');
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(820);
 });
@@ -212,4 +212,20 @@ test('폴더 검사: 기본은 내 컴퓨터의 사진이고, 서버 폴더를 �
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
   await page.waitForTimeout(500);
   await expect(page.getByRole('radio', { name: '서버 폴더' })).toBeChecked();
+});
+
+test('학습 중에 오늘로 돌아오면 이어하기가 학습 진행 화면을 연다', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.sample-line').getByRole('button', { name: '샘플로 시작' }).click();
+  await page.getByRole('button', { name: /다음: 학습/ }).click();
+  await page.getByRole('button', { name: '학습 시작', exact: true }).click();
+  const heading = page.getByRole('heading', { level: 1 });
+  await expect(heading).toHaveText('모델 학습 중');
+  await page.getByRole('link', { name: /오늘로 · 현재 프로젝트/ }).click();
+  const row = page.locator('.recent-row', { hasText: '샘플' }).first();
+  await expect(row).toContainText('모델 학습 중');
+  await expect(row).toContainText('다음: 학습 진행 확인');
+  await row.getByRole('button', { name: /학습 진행 확인/ }).click();
+  await expect(page).toHaveURL(/\/train$/);
+  await expect(heading).toHaveText('모델 학습 중');
 });

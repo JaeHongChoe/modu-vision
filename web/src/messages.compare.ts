@@ -7,11 +7,11 @@ const ko = (n: number) => n.toLocaleString('ko-KR');
 export const comparePhotos = {
   title: '사진별 비교',
   lead: '사진을 누르면 두 모델의 판단과 근거를 크게 볼 수 있습니다.',
-  sortingLead: '정답 이름표와 두 모델이 분류한 종류를 비교합니다. 종류가 다른 사진부터 표시합니다.',
+  sortingLead: '정답 라벨과 두 모델이 분류한 종류를 비교합니다. 종류가 다른 사진부터 표시합니다.',
   anomalyLead:
     '이상 점수가 클수록 학습한 양품과 차이가 큽니다. 점수의 크기는 모델마다 다를 수 있습니다.',
   firstTruth: (model: string) =>
-    `정답은 ${model}의 학습 당시 이름표입니다. 같은 사진과 정답으로 비교할 수 없어 사진별 오판정 표시는 생략합니다.`,
+    `정답은 ${model}의 학습 당시 라벨입니다. 같은 사진과 정답으로 비교할 수 없어 사진별 오판정 표시는 생략합니다.`,
   disagreeSorting: '분류한 종류가 다른 사진만',
   sortDiff: (n: number) => `분류한 종류가 다른 사진 ${ko(n)}장`,
   noneSorting: '두 모델이 모두 같은 종류로 분류했습니다.',
@@ -21,6 +21,7 @@ export const comparePhotos = {
   pickA: '모델 A',
   pickB: '모델 B',
   disagreeOnly: '판정이 다른 사진만',
+  errorsOnly: (n: number) => `모델 A가 양품으로 오분류한 불량만 (${ko(n)}장)`,
   count: (shown: number, total: number) => `목록에 표시한 사진 ${ko(shown)} / ${ko(total)}장`,
   disagreements: (n: number) => `판정이 다른 사진 ${ko(n)}장`,
   colPhoto: '사진',

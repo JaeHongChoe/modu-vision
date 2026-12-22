@@ -128,7 +128,7 @@ describe('announcements: 스크린리더에는 달라진 것만 알린다', () =
       const status = announcements(before.next, received);
       expect(status.messages.join(' ')).toContain('시작 요청을 접수했습니다.');
       expect(status.messages.join(' ')).not.toMatch(/마쳤습니다|완료|검사를 시작했습니다/);
-      if (tool !== 'start_watch') expect(status.messages.join(' ')).toContain('시험 검사');
+      if (tool !== 'start_watch') expect(status.messages.join(' ')).toContain('비운영 검사');
       const final = foldEvents(received, [
         { type: 'final', text: '추가 확인은 필요하지 않습니다.', replyKind: 'requested' },
       ]);
@@ -167,7 +167,16 @@ describe('announcements: 스크린리더에는 달라진 것만 알린다', () =
         target: {
           project_id: 'demo',
           projectName: '정기 점검',
-          removal: { inspections: 1, decisions: 2, failed: 0, pending: 0 },
+          removal: {
+            photos: 4,
+            excluded: 1,
+            models: 1,
+            snapshots: 0,
+            inspections: 1,
+            decisions: 2,
+            failed: 0,
+            pending: 0,
+          },
         },
       },
     ]);
@@ -217,19 +226,15 @@ describe('announcements: 스크린리더에는 달라진 것만 알린다', () =
     const first = announcements(null, t0);
     const t1 = foldEvents(t0, [call('list_photos')]);
     const a = announcements(first.next, t1);
-    expect(a.messages).toEqual(['사진과 이름표 확인을 시작합니다.']);
+    expect(a.messages).toEqual(['사진과 라벨 확인을 시작합니다.']);
     const t2 = foldEvents(t1, [ok('list_photos', { counts: { total: 51, unlabeled: 0 } })]);
     const b = announcements(a.next, t2);
-    expect(b.messages).toEqual([
-      '사진과 이름표 확인을 마쳤습니다. 사진 51장 · 이름표 없는 사진 0장',
-    ]);
+    expect(b.messages).toEqual(['사진과 라벨 확인을 마쳤습니다. 사진 51장 · 라벨 없는 사진 0장']);
     expect(announcements(b.next, t2).messages).toEqual([]);
     const t3 = foldEvents(t2, [
-      { type: 'question', text: '정상 이름표는 무엇입니까?', requestId: 'q' },
+      { type: 'question', text: '양품 라벨은 무엇입니까?', requestId: 'q' },
     ]);
-    expect(announcements(b.next, t3).messages).toEqual([
-      '도우미가 묻습니다. 정상 이름표는 무엇입니까?',
-    ]);
+    expect(announcements(b.next, t3).messages).toEqual(['도우미의 질문. 양품 라벨은 무엇입니까?']);
     const t4 = foldEvents(t3, [
       {
         type: 'approval',
@@ -241,7 +246,16 @@ describe('announcements: 스크린리더에는 달라진 것만 알린다', () =
         target: {
           project_id: 'p',
           projectName: '정기 점검',
-          removal: { inspections: 1, decisions: 4, pending: 1, failed: 0 },
+          removal: {
+            photos: 51,
+            excluded: 0,
+            models: 1,
+            snapshots: 0,
+            inspections: 1,
+            decisions: 4,
+            pending: 1,
+            failed: 0,
+          },
         },
       },
     ]);
@@ -306,7 +320,7 @@ describe('announcements: 스크린리더에는 달라진 것만 알린다', () =
       const finish = foldEvents(result, [{ type: 'error', text: '별도 원인', reason, status }]);
       const initial = announcements(null, start).next;
       const first = announcements(initial, result);
-      expect(first.messages).toEqual(['사진 이름표 변경을 마치지 못했습니다.']);
+      expect(first.messages).toEqual(['사진 라벨 변경을 마치지 못했습니다.']);
       expect(announcements(first.next, finish).messages).toEqual([]);
       expect(announcements(initial, finish).messages).toEqual(first.messages);
     },

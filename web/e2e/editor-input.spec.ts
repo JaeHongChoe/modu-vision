@@ -9,7 +9,7 @@ const position = (page: Page) => page.locator('.det-main .navrow .nav-pos');
 
 async function bracket(page: Page, flags = 'fast,slow-save') {
   await page.goto(`/p/recent-bracket/data?fake=${flags}`);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
   await expect(stage(page)).toBeVisible();
 }
 
@@ -112,7 +112,7 @@ test('[ ]로 사진을 넘기고(박스를 고른 채로도), 1–9로 종류를
   await expect(page.locator('.strip').getByRole('button', { name: /, 확인됨$/ })).toHaveCount(16);
 });
 
-test('박스 색은 종류별이고 겹선의 바깥 검정은 중간 회색 사진 위에서 3:1 이상이며, 이름표는 박스 바깥 위에 있다', async ({
+test('박스 색은 종류별이고 겹선의 바깥 검정은 중간 회색 사진 위에서 3:1 이상이며, 라벨은 박스 바깥 위에 있다', async ({
   page,
 }) => {
   const lum = (c: number[]) => {
@@ -153,7 +153,7 @@ test('박스 색은 종류별이고 겹선의 바깥 검정은 중간 회색 사
     const ratio =
       (lum([grey, grey, grey]) + 0.05) / (lum([composite, composite, composite]) + 0.05);
     expect(ratio).toBeGreaterThanOrEqual(3);
-    // 이름표는 박스 바깥 위쪽 (작은 결함을 가리지 않는다)
+    // 라벨은 박스 바깥 위쪽 (작은 결함을 가리지 않는다)
     const b = (await scratch.boundingBox())!;
     const label = (await scratch.locator('.bl').boundingBox())!;
     expect(label.y + label.height).toBeLessThanOrEqual(b.y + 1);
@@ -243,11 +243,11 @@ test('빈 검출 프로젝트: 끌어다 놓기 옆의 한 단추로 박스가 �
   await chooseTask(page, '불량 위치 검출');
   await page.getByLabel('프로젝트 이름').fill('편집기 시험');
   await page.locator('#main').getByRole('button', { name: '프로젝트 만들기', exact: true }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
   await expect(page.getByText('COCO')).toHaveCount(0);
   await page.getByRole('button', { name: '박스가 있는 폴더 가져오기' }).click();
-  // 도구 메뉴의 이름표 가져오기 서랍이 열린다
-  const drawer = page.getByRole('dialog', { name: '이름표 가져오기' });
+  // 도구 메뉴의 라벨 가져오기 서랍이 열린다
+  const drawer = page.getByRole('dialog', { name: '라벨 가져오기' });
   await expect(drawer).toBeVisible();
   await expect(drawer.getByText(/COCO/).first()).toBeVisible();
 });

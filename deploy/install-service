@@ -3,16 +3,18 @@
 # real paths (the files in deploy/ assume ~/modu-vision and the default data folder).
 #
 #   deploy/install-service [--port 8443] [--host 0.0.0.0] [--origin https://vision.example.internal:8443]
-#                          [--cert FILE --key FILE] [--no-start]
+#                          [--cert FILE --key FILE | --self-signed] [--replace] [--no-start]
 #
 # Writes ~/.config/systemd/user/modu-team.service, modu-team-backup.{service,timer} and, when missing,
-# ~/.config/modu-team/env (mode 600). An existing env file is kept as it is.
+# ~/.config/modu-team/env (mode 600). Keep existing settings unless the operator explicitly supplies new roots.
+# --self-signed creates $MV_DATA/tls/server.{crt,key} for the --origin name when they do not exist (trials only).
+# Stops before writing anything when the port is taken or this account's service runs another checkout (--replace).
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 root=$PWD
 data=${MV_DATA:-"$HOME/.local/share/modu-team"}
-port=8443 host= origin= cert= key= start=1
+port=8443 host= origin= cert= key= start=1 self_signed=0 replace=()
 while (($#)); do
     case $1 in
         --port) port=$2; shift;;
@@ -21,11 +23,17 @@ while (($#)); do
         --cert) cert=$2; shift;;
         --key) key=$2; shift;;
         --no-start) start=0;;
+        --self-signed) self_signed=1;;
+        --replace) replace=(--replace);;
         *) echo "알 수 없는 인수: $1" >&2; exit 2;;
     esac
     shift
 done
 [[ $port =~ ^[0-9]+$ ]] || { echo "--port는 숫자여야 합니다." >&2; exit 2; }
+if ((self_signed)) && [[ -n $cert$key ]]; then
+    echo "--self-signed는 --cert, --key와 함께 쓸 수 없습니다. 발급받은 인증서가 있으면 --self-signed를 빼십시오." >&2
+    exit 2
+fi
 origin=${origin:-https://localhost:$port}
 cert=${cert:-$data/tls/server.crt}
 key=${key:-$data/tls/server.key}
@@ -33,16 +41,59 @@ for path in "$data" "$cert" "$key"; do
     [[ $path == /* ]] || { echo "절대 경로가 필요합니다: $path" >&2; exit 2; }
 done
 [[ -x .team-backend/bin/python ]] || { echo "먼저 deploy/install로 설치하십시오." >&2; exit 1; }
-for path in "$cert" "$key"; do
-    [[ -r $path ]] || { echo "인증서 파일을 읽을 수 없습니다: $path (2절 HTTPS 참고)" >&2; exit 1; }
-done
-case $root$data$cert$key in *[[:space:]%\$\\]*)
-    echo "체크아웃·데이터·인증서 경로에 공백이나 %, \$, \\ 글자가 있으면 서비스 파일에 쓸 수 없습니다." >&2
-    exit 2;;
-esac
-
+MV_DATA="$data" deploy/check-other-installation --service --port "$port" "${replace[@]}"
 units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 config=${XDG_CONFIG_HOME:-$HOME/.config}/modu-team
+roots_value=${MODU_INSPECTION_ROOTS:-}
+if [[ -f $config/env ]]; then
+    # Never combine the old data environment with another location's certificate and sandbox.
+    previous=$(sed -n 's/^MV_DATA=//p' "$config/env")
+    if [[ $previous != "$data" ]]; then
+        echo "기존 서비스 환경의 MV_DATA와 다릅니다. 데이터 폴더와 환경 파일의 경로를 먼저 확인하십시오. $config/env" >&2
+        exit 1
+    fi
+    if [[ ! -v MODU_INSPECTION_ROOTS ]]; then
+        roots_value=$(sed -n 's/^MODU_INSPECTION_ROOTS=//p' "$config/env")
+    fi
+fi
+for value in "$root" "$config" "$data" "$cert" "$key" "$roots_value" "$origin" "$host"; do
+    case $value in
+        *[[:cntrl:]%\$\\\"\']*|" "*|*" ")
+            echo "서비스 설정에서 제어 문자, 따옴표, %, 달러 기호, 역슬래시와 앞뒤 공백을 제거하십시오." >&2
+            exit 2;;
+    esac
+done
+# WorkingDirectory and EnvironmentFile take a single path. Exec* and ReadWritePaths split words.
+word() {
+    if [[ $1 == *" "* ]]; then printf '"%s"' "$1"; else printf '%s' "$1"; fi
+}
+writable=$(word "$data")
+IFS=: read -r -a roots <<< "$roots_value"
+for allowed in "${roots[@]}"; do
+    [[ -n $allowed ]] || continue
+    [[ $allowed == /* ]] || { echo "검사 폴더는 절대 경로로 지정하십시오." >&2; exit 2; }
+    writable+=" $(word "-$allowed")"
+done
+if ((self_signed)) && [[ ! -e $cert && ! -e $key ]]; then
+    name=${origin#*://}
+    name=${name%%/*}
+    if [[ $name == \[*\]* ]]; then
+        name=${name#\[}
+        name=${name%%\]*}
+    else
+        name=${name%%:*}
+    fi
+    MV_DATA="$data" deploy/self-signed-cert --name "$name" --cert "$cert" --key "$key"
+elif ((self_signed)); then
+    echo "인증서 파일이 이미 있어 자체 서명 인증서를 만들지 않고 그대로 씁니다: $cert"
+fi
+for path in "$cert" "$key"; do
+    [[ -r $path ]] || {
+        echo "인증서 파일을 읽을 수 없습니다: $path (docs/deploy.md 2절 HTTPS 참고)" >&2
+        echo "  발급받은 인증서는 --cert와 --key로 지정하고, 시험·시연이면 --self-signed로 자체 서명 인증서를 만들 수 있습니다." >&2
+        exit 1
+    }
+done
 mkdir -p -- "$units"
 install -d -m 700 -- "$config"
 if [[ ! -e $config/env ]]; then
@@ -51,37 +102,58 @@ if [[ ! -e $config/env ]]; then
     if [[ $device == cuda ]]; then
         visible=$(nvidia-smi --query-gpu=uuid --format=csv,noheader 2>/dev/null | paste -sd, - || true)
     fi
+    # Times are stored in UTC; the server shows and exports them in this named zone (MV_TIMEZONE=Asia/Seoul).
+    # Empty means the server's own zone, which is often UTC on a rented or virtual server.
+    zone=${MV_TIMEZONE:-}
+    if [[ -n $zone ]] && ! .team-backend/bin/python -c 'import sys, zoneinfo; zoneinfo.ZoneInfo(sys.argv[1])' "$zone" 2>/dev/null; then
+        echo "알 수 없는 시간대 이름입니다: $zone (예: Asia/Seoul)" >&2
+        exit 2
+    fi
     cat > "$config/env" <<EOF
 MV_DATA=$data
+MODU_INSPECTION_ROOTS=$roots_value
 MV_DEVICE=$device
+MV_TIMEZONE=$zone
 CUDA_VISIBLE_DEVICES=$visible
 PRETRAINED_WEIGHTS_CACHE_DIR=$data/state/getitune-weights
 MODU_INSPECTION_COPY_RETENTION_DAYS=0
+MODU_BACKUP_MAX_AGE_SECONDS=93600
 EOF
     chmod 600 "$config/env"
+    # No backup exists yet. The overdue alert counts from here instead of starting at once.
+    mkdir -p -- "$data/backups"
+    touch -- "$data/backups/schedule-started"
     echo "서비스 환경 파일을 만들었습니다: $config/env"
+    echo "  성공한 백업이 26시간 동안 없으면 알립니다(MODU_BACKUP_MAX_AGE_SECONDS=93600). 예약 주기를 바꾸면 그 간격에 맞춰 알립니다."
     [[ $device != cuda ]] || echo "  CUDA_VISIBLE_DEVICES에 이 서버의 GPU 전체를 적었습니다. 허용 범위가 다르면 고치십시오."
+    if [[ -z $zone ]]; then
+        echo "  MV_TIMEZONE이 비어 있어 서버 시계의 시간대로 시각을 표시합니다. 현장 시간대가 다르면 MV_TIMEZONE=Asia/Seoul처럼 적으십시오."
+    fi
 else
-    echo "기존 서비스 환경 파일을 그대로 씁니다: $config/env"
+    if [[ -v MODU_INSPECTION_ROOTS ]]; then
+        sed '/^MODU_INSPECTION_ROOTS=/d' "$config/env" > "$config/env.tmp"
+        printf '\nMODU_INSPECTION_ROOTS=%s\n' "$roots_value" >> "$config/env.tmp"
+        chmod 600 "$config/env.tmp"
+        mv -f -- "$config/env.tmp" "$config/env"
+        echo "서비스 환경 파일의 검사 경로를 갱신했습니다."
+    fi
+    echo "기존 서비스 환경 파일을 사용합니다. $config/env"
 fi
 
-args="--port $port --origin $origin --cert $cert --key $key"
-# The unit makes the file system read-only (ProtectSystem=strict) except these paths: the data folder and the
-# allowed inspection roots (output folders are written). A root added later goes in with `systemctl --user edit`.
-writable=$data
-IFS=: read -r -a roots <<< "${MODU_INSPECTION_ROOTS:-}"
-for allowed in "${roots[@]}"; do
-    case $allowed in
-        /*[[:space:]%\$\\]*|"") echo "서비스 파일에 쓸 수 없는 검사 루트를 건너뜁니다: $allowed" >&2;;
-        /*) writable="$writable -$allowed";;
-    esac
-done
-[[ -z $host ]] || args="--host $host $args"
-render() {  # file in deploy/ -> unit with this checkout's paths
-    sed -e "s#%h/modu-vision#$root#g" \
-        -e "s#^EnvironmentFile=.*#EnvironmentFile=$config/env#" \
-        -e "s#^ReadWritePaths=.*#ReadWritePaths=$writable#" \
-        -e "s#^ExecStart=$root/deploy/run .*#ExecStart=$root/deploy/run $args#" "deploy/$1" > "$units/$1.tmp"
+args="--port $port --origin $(word "$origin") --cert $(word "$cert") --key $(word "$key")"
+[[ -z $host ]] || args="--host $(word "$host") $args"
+render() {
+    local line
+    while IFS= read -r line || [[ -n $line ]]; do
+        case $line in
+            WorkingDirectory=*) line="WorkingDirectory=$root";;
+            EnvironmentFile=*) line="EnvironmentFile=$config/env";;
+            ReadWritePaths=*) line="ReadWritePaths=$writable";;
+            ExecStart=%h/modu-vision/deploy/run\ *) line="ExecStart=$(word "$root/deploy/run") $args";;
+            ExecStart=*|ExecStopPost=*) line="${line%%=*}=$(word "$root/${line#*%h/modu-vision/}")";;
+        esac
+        printf '%s\n' "$line"
+    done < "deploy/$1" > "$units/$1.tmp"
     mv -f -- "$units/$1.tmp" "$units/$1"
     echo "등록: $units/$1"
 }

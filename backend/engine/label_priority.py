@@ -84,7 +84,7 @@ def rank(candidates, training, limit):
         if order and diversity[i] >= .08:
             reasons.append("앞서 고른 사진들과 색과 무늬가 다릅니다.")
         if not reasons:
-            reasons.append("등록된 사진에 확인할 이름표가 남아 있습니다.")
+            reasons.append("등록된 사진에 확인할 라벨이 남아 있습니다.")
         order.append(dict(photoId=row.photo_id, reasons=reasons, uncertainty=round(row.uncertainty, 4),
                           disagreement=row.disagreement, novelty=round(float(novel[i]), 4) if len(training) else None,
                           diversity=round(float(diversity[i]), 4) if len(order) else None))

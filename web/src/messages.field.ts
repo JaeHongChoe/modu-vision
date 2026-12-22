@@ -1,6 +1,6 @@
 /**
  * 현장에서 배운 것 · 변화 감지 화면의 문구. 어조와 용어는 messages.ts 머리의 용어집을 따른다.
- * 날짜는 domain/drift.ts의 dayLabel로 이 컴퓨터 시간대의 월·일로 쓴다. 시간대 이름은 쓰지 않는다.
+ * 날짜는 설치 서버의 시간대를 따른다.
  */
 import type { Metric, MetricState } from './domain/drift';
 import { operation } from './messages.operation';
@@ -9,7 +9,7 @@ import { num } from './domain/num';
 const n = (v: number) => v.toLocaleString('ko-KR');
 
 export const drift = {
-  title: '변화 감지',
+  title: '날짜별 판정 변화',
   back: '현장에서 배운 것',
   backResult: '운영 현황',
   lead: '운영 모델의 현장 검사에서 판정이 평소와 달라졌는지 날마다 봅니다.',
@@ -29,8 +29,8 @@ export const drift = {
 
   volume: {
     title: '검사량과 현재 판정',
-    start: (stamp: string) =>
-      `이 컴퓨터 시각 ${stamp}부터 24시간씩 집계합니다. 마지막 날은 현재까지입니다.`,
+    start: (day: string, zone: string) =>
+      `서버 시간대 ${zone} · ${day}부터 매일 0시 기준으로 집계합니다. 마지막 날은 현재까지입니다.`,
     total: (count: number) => `${n(count)}장 검사`,
     perDay: (avg: number) => {
       if (avg > 0 && avg < 0.1) return '하루 평균 0.1장 미만';
@@ -57,7 +57,7 @@ export const drift = {
       return `${n(count)}장 · ${text}`;
     },
   },
-  verdict: { pass: '합격', review: '재검 대기', fail: '불합격', category: '종류 분류 완료' },
+  verdict: { pass: '합격', review: '확인 대기', fail: '불합격', category: '종류 분류 완료' },
 
   table: {
     caption: '허용 범위와 비교',
@@ -90,21 +90,21 @@ export const drift = {
   state: {
     ok: '정상 범위',
     out: (days: number) => `벗어남 · ${num(days)}일`,
-    unknown: '아직 알 수 없음',
+    unknown: '판단 전',
   },
   unknownWhy: {
     reviewRate: '재검률을 계산할 수 있는 날이 없습니다.',
     passToFailRate: '사람이 확인한 합격 판정이 아직 없습니다.',
-    input: '학습 사진의 기준값이 없거나 사진 특성을 재지 못했습니다.',
+    input: '학습 사진의 기준값이 없거나 사진 특성을 측정하지 못했습니다.',
   },
   rateSummary: (name: string, days: number, value: string, limit: string) =>
     `${name}, 최근 ${num(days)}일 ${value}, 허용 ${limit} 이하`,
   overturned: (reviewed: number, count: number) =>
     reviewed
-      ? `사람이 확인한 ${n(reviewed)}장 중 모델의 합격·불합격 판정을 뒤집은 사진은 ${n(count)}장입니다.`
+      ? `사람이 확인한 ${n(reviewed)}장 중 모델의 합격·불합격 판정과 다르게 확정한 사진은 ${n(count)}장입니다.`
       : '이 기간에는 합격·불합격 변경을 집계할 수 있는 기록이 없습니다.',
   directions: (pf: number, fp: number) =>
-    `(합격 → 불합격 ${n(pf)}장 · 불합격 → 합격 ${n(fp)}장) 재검으로 온 사진을 확정한 것은 뒤집은 것으로 세지 않습니다.`,
+    `(합격 → 불합격 ${n(pf)}장 · 불합격 → 합격 ${n(fp)}장) 재검으로 온 사진을 확정한 것은 이 수에 포함하지 않습니다.`,
   inputs: '사진 특성',
   inputsNote: '밝기 · 선명도 · 크기',
 
@@ -150,7 +150,7 @@ export const drift = {
     hints: {
       reviewRate: '기본 20%',
       passToFailRate: '기본 2%',
-      inputRelativeChange: '기본 25%. 밝기·선명도·크기에 같이 씁니다.',
+      inputRelativeChange: '기본 25%. 밝기·선명도·크기에 같은 값을 적용합니다.',
     },
     save: '허용 범위 저장',
     saving: '저장 중…',
@@ -192,15 +192,15 @@ export function fieldVerdict(
 export const field = {
   title: '현장에서 배운 것',
   back: '운영 모델',
-  lead: '판정한 사진을 이름표 후보로 보내고 다시 학습할 때를 확인합니다.',
+  lead: '판정한 사진을 라벨 후보로 보내고 다시 학습할 때를 확인합니다.',
   entry: '현장에서 배운 것',
 
   summary: {
-    title: '이름표 후보로 보낸 사진',
+    title: '라벨 후보로 보낸 사진',
     trial: operation.trial.tag,
     trialScope: (count: number) =>
-      `시험 검사 후보 ${n(count)}장 · 현장 후보와 재학습 권장 기준에서 제외했습니다.`,
-    trialConfirmed: '이름표를 확인한 시험 사진',
+      `비운영 검사 후보 ${n(count)}장 · 현장 후보와 재학습 권장 기준에서 제외했습니다.`,
+    trialConfirmed: '라벨을 확인한 시험 사진',
     originUnknown: '검사 출처 확인 불가',
     unverified: (count: number) =>
       `검사 출처를 확인할 수 없는 사진 ${n(count)}장은 집계에서 제외했습니다.`,
@@ -209,7 +209,7 @@ export const field = {
     since: (when: string) => `운영 모델을 학습한 ${when} 이후`,
     sinceAll: '지금까지',
     scope: (count: number) => `현장 후보 ${n(count)}장`,
-    confirmed: '이름표를 확인한 현장 사진',
+    confirmed: '라벨을 확인한 현장 사진',
     disagree: '사람과 모델의 판정이 다름',
     agree: '판정이 같음',
     unknown: (count: number) =>
@@ -217,26 +217,26 @@ export const field = {
     byDecision: '후보로 보낸 사진의 판정',
     count: (count: number) => `${n(count)}장`,
     empty:
-      '아직 이름표 후보로 보낸 현장 사진이 없습니다. 아래 ‘판정한 사진 보내기’에서 보내면 여기에 모입니다.',
+      '아직 라벨 후보로 보낸 현장 사진이 없습니다. 아래 ‘판정한 사진 보내기’에서 보내면 여기에 모입니다.',
   },
 
   retrain: {
     title: '다시 학습할 것을 권장합니다',
-    ten: '이름표를 확인한 현장 사진이 10장 이상입니다. 이 사진을 넣어 다시 학습하면 현장 조건을 배운 모델을 만들 수 있습니다.',
-    some: '새로 이름표를 확인한 현장 사진이 있습니다. 이 사진을 넣어 다시 학습할 수 있습니다.',
+    ten: '라벨을 확인한 현장 사진이 10장 이상입니다. 이 사진을 추가해 다시 학습한 뒤, 평가 결과를 현재 운영 모델과 비교하십시오.',
+    some: '새로 라벨을 확인한 현장 사진이 있습니다. 이 사진을 넣어 다시 학습할 수 있습니다.',
     action: '다시 학습하기',
   },
 
   driftCard: {
-    title: '변화 감지',
+    title: '날짜별 판정 변화',
     lead: '운영 모델의 현장 판정이 평소와 달라졌는지 날마다 봅니다.',
-    open: '변화 감지 보기',
+    open: '날짜별 판정 변화 보기',
   },
 
   send: {
     summary: '판정한 사진 보내기',
-    note: '이름표 후보 · 평가 사진',
-    lead: '사람이 판정한 사진을 이름표 후보로 보내거나, 모델을 비교할 평가 사진으로 모읍니다. 후보는 이름표를 확인한 뒤에 학습에 씁니다.',
+    note: '라벨 후보 · 평가 사진',
+    lead: '사람이 판정한 사진을 라벨 후보로 보내거나, 모델을 비교할 평가 사진으로 모읍니다. 후보는 라벨을 확인한 뒤에 학습에 씁니다.',
     photo: '사람이 판정한 사진',
     pick: '사진 선택',
     changed: (name: string) =>
@@ -247,11 +247,11 @@ export const field = {
     choice: (verdict: string, trial: boolean, number: string, name: string) =>
       `${trial ? operation.trial.tag + ' · ' : ''}${verdict} · ${number} · ${name}`,
     selection: (run: string, photo: string) => `검사 번호 ${run} · No. ${photo}`,
-    trialHold: '시험 검사에서 고른 사진이 있습니다. 현장 판정이나 출하 근거로 사용하지 마십시오.',
+    trialHold: '비운영 검사에서 고른 사진이 있습니다. 현장 판정이나 출하 근거로 사용하지 마십시오.',
     sorting: '종류만 분류한 사진은 합격·불합격 비교에 쓸 수 없습니다.',
     first: '처음 목록',
     more: '다음 목록',
-    toCandidate: '이름표 후보로 보내기',
+    toCandidate: '라벨 후보로 보내기',
     toHoldout: '평가 목록에 담기',
     fixed: '사진을 더 담을 수 없습니다.',
     reserved: '이미 고정한 평가 사진입니다. 학습에 쓸 수 없으므로 다른 사진을 선택하십시오.',
@@ -259,25 +259,25 @@ export const field = {
     training:
       '이미 프로젝트에 있거나 학습 자료에 포함된 사진입니다. 평가 목록에는 다른 사진을 담으십시오.',
     trainingTag: '평가 고정 불가',
-    listed: '평가 목록에 담은 사진입니다. 이름표 후보로 보내려면 먼저 목록에서 빼십시오.',
+    listed: '평가 목록에 담은 사진입니다. 라벨 후보로 보내려면 먼저 목록에서 빼십시오.',
     closedTag: '처리 불가로 마감',
     closed:
-      '처리하지 못해 불합격으로 마감한 사진은 이름표 후보나 평가 사진으로 쓸 수 없습니다. 다시 촬영한 사진을 사용하십시오.',
+      '처리하지 못해 불합격으로 마감한 사진은 라벨 후보나 평가 사진으로 쓸 수 없습니다. 다시 촬영한 사진을 사용하십시오.',
     unavailable: '원본과 대조할 수 없는 사진입니다. 다른 사진을 선택하십시오.',
     flagRequired: '검토 대상으로 표시해야 보낼 수 있습니다',
-    flagSorting: '종류만 분류한 사진입니다. 검토 대상으로 표시한 뒤 이름표를 확인하십시오.',
+    flagSorting: '종류만 분류한 사진입니다. 검토 대상으로 표시한 뒤 라벨을 확인하십시오.',
     flagged: '검토 대상으로 표시하고 보내기',
     sent: (verdict: string, who: string, pending: boolean | undefined) =>
       pending == null
-        ? `판정 이력을 보냈습니다. ‘사진과 이름표’에서 검토할 제안이 있는지 확인하십시오. 판정: ${verdict} · 판정한 사람: ${who}`
+        ? `판정 이력을 보냈습니다. ‘사진과 라벨’에서 검토할 제안이 있는지 확인하십시오. 판정: ${verdict} · 판정한 사람: ${who}`
         : pending
-          ? `이름표 후보로 보냈습니다. 제안한 판정: ${verdict} · 판정한 사람: ${who}`
-          : `기존 이름표와 주석을 유지하고 판정 이력만 보관했습니다. 새로 검토할 제안이 없습니다. 판정: ${verdict} · 판정한 사람: ${who}`,
+          ? `라벨 후보로 보냈습니다. 제안한 판정: ${verdict} · 판정한 사람: ${who}`
+          : `기존 라벨과 주석을 유지하고 판정 이력만 보관했습니다. 새로 검토할 제안이 없습니다. 판정: ${verdict} · 판정한 사람: ${who}`,
     lineUser: '현장 사용자',
     unknownWho: '기록 없음',
     source: '원래 검사 보기',
     destination: (pending: boolean | undefined) =>
-      pending == null ? '사진과 이름표' : pending ? '이름표 검토' : '기존 이름표 보기',
+      pending == null ? '사진과 라벨' : pending ? '라벨 검토' : '기존 라벨 보기',
     held: (count: number) => `평가 목록 ${n(count)}장`,
     remove: '빼기',
     removeAria: (name: string) => `${name} 평가 목록에서 빼기`,
@@ -291,11 +291,11 @@ export const field = {
   },
 
   review: {
-    summary: '제안된 이름표 검토',
-    note: '후보 사진의 이름표 확정',
+    summary: '제안된 라벨 검토',
+    note: '후보 사진의 라벨 확정',
     proposed: (verdict: string) => `제안한 판정: ${verdict}`,
-    label: '확정할 이름표',
-    pick: '이름표 선택',
+    label: '확정할 라벨',
+    pick: '라벨 선택',
     accept: '제안 채택',
     zoom: '크게 보기',
     dismiss: '안내 닫기',
@@ -305,11 +305,11 @@ export const field = {
     next: '다음 제안',
     position: (a: number, b: number) => `${num(a)} / ${b}`,
     empty:
-      '이 목록에는 확인할 이름표 후보가 없습니다. 판정한 사진을 이름표 후보로 보내면 여기에 나타납니다.',
+      '이 목록에는 확인할 라벨 후보가 없습니다. 판정한 사진을 라벨 후보로 보내면 여기에 나타납니다.',
     first: '처음 목록',
     more: '다음 목록',
     keys: [
-      ['A / R / E', '제안 채택 / 제외 / 이름표 고르기'],
+      ['A / R / E', '제안 채택 / 제외 / 라벨 고르기'],
       ['N / P', '다음 / 이전 제안'],
     ] as [string, string][],
   },
@@ -328,7 +328,7 @@ export const field = {
       '위의 ‘판정한 사진 보내기’에서 평가 사진을 먼저 고정하십시오. 그 뒤에 학습한 모델을 비교할 수 있습니다.',
     noActive: '비교할 기준이 되는 운영 모델이 없습니다. 모델 목록에서 먼저 지정하십시오.',
     noRecord:
-      '고정한 사진의 판정이나 출처를 확인할 수 없어 비교할 수 없습니다. 원래 검사 기록을 확인하십시오.',
+      '고정한 사진의 판정이나 출처를 확인할 수 없거나 두 사람 확인이 끝나지 않아 비교할 수 없습니다. 원래 검사 기록을 확인하십시오.',
     unavailable: (count: number) =>
       `고정한 원본 ${n(count)}장을 확인할 수 없어 비교를 중단했습니다. 관리자에게 원본을 복구해 달라고 요청한 뒤 다시 확인하십시오.`,
     checkAgain: '고정한 원본 다시 확인',
@@ -356,9 +356,9 @@ export const field = {
     modelTitle: '모델',
     current: '운영 모델',
     candidate: '새 모델',
-    misses: '놓친 불량',
+    misses: '놓친 불량(미검)',
     held: '그중 재검으로 보류',
-    falseRejects: '과검출',
+    falseRejects: '과검출(과검)',
     reviews: '재검',
     incomplete: '판정 불가',
     measured: (count: number, total: number) => `${n(total)}장 중 ${n(count)}장`,

@@ -144,7 +144,7 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   await shot(page, 'oriented-2-direction');
 
   // 내보내기: 서버의 DOTA·YOLO OBB zip을 내려받고 안을 본다
-  await openTool(page, '이름표 내보내기');
+  await openTool(page, '라벨 내보내기');
   const dl = page.waitForEvent('download');
   await page.getByRole('button', { name: 'DOTA로 내보내기' }).click();
   const file = await (await dl).path();
@@ -155,6 +155,7 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
 
   // 학습: 확인한 사진이 10장 이상이고 모든 박스가 회전 박스다. 첫 사진도 확인 완료 상태다.
   const job = await api<{ id: string }>(`/projects/${id}/training`, {
+    confirmations: ['pretrained_required'],
     advanced: { model: 'oriented_yolox_tiny', epochs: 40 },
   });
   const done = await until(
@@ -191,7 +192,7 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
     await expect(tr).toContainText(`${(Math.round(row.angleMedian * 10) / 10).toFixed(1)}°`);
   const decision = page.getByTestId('decision-strip');
   await expect(decision.locator('[data-figure="use"] strong')).toHaveText(
-    /^(이 모델로 검사하지 마십시오|시험 검사만 가능합니다)$/,
+    /^(이 모델로 검사하지 마십시오|비운영 검사만 가능합니다)$/,
   );
   await expect(decision).toContainText('승인된 사전 학습 파일을 사용하는 위치 검출 모델');
   await expect(page.locator('.usebar')).toContainText(
@@ -213,7 +214,11 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
     .click();
   await shot(page, 'oriented-4-results');
   const chart = page.getByTestId('threshold-preview');
-  const range = chart.getByRole('slider', { name: '기준값' });
+  // 놓친 불량이 없는 모델이면 판정 기준이 한 줄로 접혀 있다
+  await expect(chart).toBeAttached();
+  const folded = page.getByTestId('threshold-fold').locator('summary');
+  if (await folded.count()) await folded.click();
+  const range = chart.getByRole('slider', { name: '판정 기준' });
   await range.press('End');
   const scores = page.locator('.tp-cost-photos button > span:last-child');
   const missed = Number.parseInt(await chart.locator('[data-cell="defect-pass"]').innerText(), 10);
@@ -248,7 +253,7 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
     await scores.first().scrollIntoViewIfNeeded();
     await shot(page, 'oriented-4-missed', false);
   }
-  await chart.getByRole('button', { name: /^저장된 기준 / }).click();
+  await chart.getByRole('button', { name: /^저장된 판정 기준 / }).click();
 
   // 새 사진 판정: 축 정렬 판정과 정방향 불가를 서버 응답대로 보인다
   const fresh = barImage(77);
@@ -280,7 +285,7 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   await expect(section).toBeVisible({ timeout: 60_000 });
   await expect(section.getByText('사용할 수 없음')).toBeVisible();
   const output = page.locator('#testres');
-  const trial = output.getByText('시험 검사 · 현장 판정 아님');
+  const trial = output.getByText('비운영 검사 · 현장 판정 아님');
   await expect(trial).toBeVisible();
   const badge = (await trial.boundingBox())!;
   const image = (await output.locator('.ph').boundingBox())!;

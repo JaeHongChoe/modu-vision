@@ -4,11 +4,20 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { partImage } from './images';
 import type { ManifestEvaluation, PhotoResponse } from '../src/api/generated';
-import { api, call, resultWhileMoving, shot, trainFast, until, upload } from './site-helpers';
+import {
+  api,
+  call,
+  confirmScratchStart,
+  resultWhileMoving,
+  shot,
+  trainFast,
+  until,
+  upload,
+} from './site-helpers';
 
 /**
- * 진짜 백엔드로 걷는 새 계약: 서버가 알리는 샘플 프로젝트로 학습부터 결과까지, 학습 중에 이름표를 고치고
- * 그 장수가 다음 학습부터 반영된다는 안내, 사용 중인 모델의 기록 한 줄과 현재 이름표로 다시 평가, 두 모델 비교의 상태.
+ * 진짜 백엔드로 걷는 새 계약: 서버가 알리는 샘플 프로젝트로 학습부터 결과까지, 학습 중에 라벨을 고치고
+ * 그 장수가 다음 학습부터 반영된다는 안내, 사용 중인 모델의 기록 한 줄과 현재 라벨로 다시 평가, 두 모델 비교의 상태.
  * 학습은 제품 기본(GetiTune, CPU)이다. 사진은 모두 시험이 만든 합성 PNG다.
  */
 
@@ -78,7 +87,7 @@ test('샘플로 시작: 서버가 알리면 첫 화면에 보이고, 이 서버�
   await line.getByRole('button', { name: '샘플로 시작' }).click();
   await expect(page).toHaveURL(/\/p\/[^/]+\/data$/);
   const projectId = /\/p\/([^/]+)\//.exec(page.url())?.[1] as string;
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
   await expect(page.locator('.quiet-line')).toContainText('샘플 사진입니다.');
   await expect(page.locator('.quiet-line')).not.toContainText('다음: 학습');
   await expect(page.locator('#main .eyebrow').first()).toHaveText('양품/불량 분류');
@@ -91,18 +100,19 @@ test('샘플로 시작: 서버가 알리면 첫 화면에 보이고, 이 서버�
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await expect(page.locator('.guide-card')).toContainText('양품 12장과 불량 12장');
   await shots(page, 'contracts-3-sample-train');
+  await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/모델 학습 중|학습 완료/);
   await resultWhileMoving(page, 600_000);
   await expect(page.locator('.result-sample')).toContainText('샘플 결과입니다');
   await expect(page.locator('.usebar')).toContainText(
-    '숫자는 학습할 때 고정한 사진과 이름표로 낸 값입니다.',
+    '숫자는 학습할 때 고정한 사진과 라벨로 낸 값입니다.',
   );
   await shots(page, 'contracts-4-sample-result');
   expect(errors).toEqual([]);
 });
 
-test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 현재 이름표로 다시 평가를 본다', async ({
+test('학습 중에 라벨을 고치고, 사용 중인 모델의 기록과 현재 라벨로 다시 평가를 본다', async ({
   page,
 }) => {
   test.setTimeout(1_500_000);
@@ -123,14 +133,14 @@ test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 �
   await upload(projectId, files);
   const first = await trainFast(projectId);
   // 첫 모델을 운영 모델로 지정한다: 그 뒤 고친 사진이 이 모델의 기록과 견줘진다
-  await api(`/projects/${projectId}/models/${first}/active`, { reason: '이름표 시험' }, 'PUT');
+  await api(`/projects/${projectId}/models/${first}/active`, { reason: '라벨 시험' }, 'PUT');
 
-  // 두 번째 학습을 시작하고 바로 사진과 이름표로 가서 고친다 (학습 중 편집은 막지 않는다)
+  // 두 번째 학습을 시작하고 바로 사진과 라벨로 가서 고친다 (학습 중 편집은 막지 않는다)
   await page.goto(`/p/${projectId}/train`);
   await page.getByRole('button', { name: '다시 학습' }).click();
-  await expect(page.getByText(/학습 중에도 사진과 이름표를 고칠 수 있습니다/)).toBeVisible();
+  await expect(page.getByText(/학습 중에도 사진과 라벨을 고칠 수 있습니다/)).toBeVisible();
   await shots(page, 'contracts-5-train-running');
-  await page.getByRole('link', { name: '사진과 이름표로 돌아가기' }).click();
+  await page.getByRole('link', { name: '사진과 라벨로 돌아가기' }).click();
   await expect(page.locator('.quiet-line')).toContainText('다음 학습부터 반영됩니다');
   const good = page.locator('[id^="bin-"]', { has: page.locator('.tag', { hasText: /^정상$/ }) });
   await good.locator('button.thumb').nth(0).click();
@@ -139,7 +149,7 @@ test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 �
     .nth(1)
     .click({ modifiers: ['Shift'] });
   await page.getByRole('button', { name: '→ 불량' }).click();
-  await expect(page.getByText('이름표 변경 완료 · 불량 · 사진 2장')).toBeVisible();
+  await expect(page.getByText('라벨 변경 완료 · 불량 · 사진 2장')).toBeVisible();
   await expect(page.getByText(/변경할 수 없습니다/)).toHaveCount(0);
   await expect(page.locator('.quiet-line')).toContainText('고친 사진 2장은 다음 학습부터', {
     timeout: 15_000,
@@ -160,15 +170,15 @@ test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 �
   );
   await page.goto(`/p/${projectId}/result`);
   const bar = page.locator('.usebar');
-  await expect(bar).toContainText('그 뒤 사진 2장의 이름표나 파일이 바뀌었습니다.');
+  await expect(bar).toContainText('그 뒤 사진 2장의 라벨이나 파일이 바뀌었습니다.');
   await expect(bar).toContainText('다음 학습부터 반영됩니다.');
   const changeNotice = page.locator('.training-history-note');
-  await expect(changeNotice).toContainText('학습 후 사진 2장의 이름표나 파일이 바뀌었습니다.');
-  await expect(page.locator('.verdict-hero .eyebrow')).toContainText('학습 당시 이름표');
-  await expect(page.locator('.verdict-hero .score .cap')).toContainText('학습 당시 이름표');
-  await expect(page.getByRole('heading', { name: /학습 당시 이름표 · 오판정 사진/ })).toBeVisible();
+  await expect(changeNotice).toContainText('학습 후 사진 2장의 라벨이나 파일이 바뀌었습니다.');
+  await expect(page.locator('.verdict-hero .eyebrow')).toContainText('학습 당시 라벨');
+  await expect(page.locator('.verdict-hero .score .cap')).toContainText('학습 당시 라벨');
+  await expect(page.getByRole('heading', { name: /학습 당시 라벨 · 오판정 사진/ })).toBeVisible();
   await bar.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await bar.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+  await bar.getByRole('button', { name: '현재 라벨로 다시 평가' }).click();
   await expect(bar.getByText('다시 평가했습니다.')).toBeVisible({ timeout: 120_000 });
   const history = bar.locator('details.record-history');
   await expect(history.locator('summary')).toContainText('다시 평가한 기록 1건');
@@ -181,7 +191,7 @@ test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 �
     `${saved[0]!.evaluated} / ${saved[0]!.originalTotal}장`,
   );
   await expect(page.getByTestId('threshold-preview')).toContainText(
-    '양품에 해당하는 이름표를 지정하지 않아 합격·불합격 기준이 없습니다.',
+    '양품에 해당하는 라벨을 지정하지 않아 합격·불합격 기준이 없습니다.',
   );
   const { total, wrong } = saved[0]!.metrics;
   await expect(changeNotice).toContainText(
@@ -249,8 +259,8 @@ test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 �
       (direct.body.differentLabelPhotos ?? 0) > 0
         ? '순위를 매기지 않습니다'
         : direct.body.comparability === 'same_manifest'
-          ? '같은 사진·이름표·설정으로 학습한 모델들입니다.'
-          : '각 모델이 학습할 때의 이름표로 채점했습니다.',
+          ? '같은 사진·라벨·설정으로 학습한 모델들입니다.'
+          : '각 모델이 학습할 때의 라벨로 채점했습니다.',
     );
   }
   await shots(page, 'contracts-8-compare');
@@ -318,7 +328,7 @@ test('종류 분류에서 다시 평가한 오분류 사진은 그 기록의 원
   const result = page.waitForResponse(
     (r) => r.url().includes(path + '/evaluations') && r.request().method() === 'POST',
   );
-  await page.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+  await page.getByRole('button', { name: '현재 라벨로 다시 평가' }).click();
   const evaluation = (await (await result).json()) as ManifestEvaluation;
   const answers = await photos();
   const wrong = evaluation.metrics!.photos!.filter(
@@ -328,7 +338,7 @@ test('종류 분류에서 다시 평가한 오분류 사진은 그 기록의 원
   expect(index).toBeGreaterThanOrEqual(0);
   expect(evaluation.metrics!.wrong).toBe(wrong.length);
   expect(evaluation.metrics!.missed).toBeNull();
-  // 현재 정답이 바뀌어도 해당 평가에 사용한 원본과 이름표를 엽니다.
+  // 현재 정답이 바뀌어도 해당 평가에 사용한 원본과 라벨을 엽니다.
   await change(sample.prediction!);
   await page.goto(`/p/${id}/result`);
   await page.getByRole('link', { name: '다시 평가한 기록 보기' }).click();
@@ -348,7 +358,7 @@ test('종류 분류에서 다시 평가한 오분류 사진은 그 기록의 원
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('다시 평가할 때 잘못 분류한 사진');
   for (let i = 0; i < index; i++) await page.keyboard.press('ArrowRight');
-  await expect(dialog).toContainText(`다시 평가한 이름표 · ‘${replacement}’`);
+  await expect(dialog).toContainText(`다시 평가한 라벨 · ‘${replacement}’`);
   await expect(dialog).toContainText(`모델 예측 · ‘${sample.prediction}’`);
   await expect(dialog).not.toContainText('기준 판정');
   const image = dialog.locator('.lb-photo img').first();
@@ -379,8 +389,8 @@ test('저장한 결과 주소를 학습 전에 열면 사진으로 돌아가며 
   const empty = page.getByRole('status').filter({ hasText: '학습을 마친 모델이 없습니다' });
   await expect(empty).toContainText('다음: 학습');
   await expect(page.getByRole('button', { name: '다시 시도' })).toHaveCount(0);
-  await empty.getByRole('link', { name: '사진과 이름표로 이동' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+  await empty.getByRole('link', { name: '사진과 라벨로 이동' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
   await expect(page.locator('main .eyebrow').first()).toHaveText('양품/불량 분류');
   const nav = page.getByRole('navigation', { name: '진행 단계' });
   for (const name of ['결과 확인', '운영']) {

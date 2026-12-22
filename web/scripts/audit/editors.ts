@@ -95,7 +95,7 @@ async function trainedLocation(p: Page) {
   await p.getByRole('button', { name: '다음: 학습' }).click();
   await p.getByRole('button', { name: '학습 시작', exact: true }).click();
   await p.waitForURL(/\/result$/, { timeout: 60_000 });
-  await p.getByRole('button', { name: /사진과 이름표/ }).click();
+  await p.getByRole('button', { name: /사진과 라벨/ }).click();
   await stageOf(p).waitFor();
 }
 

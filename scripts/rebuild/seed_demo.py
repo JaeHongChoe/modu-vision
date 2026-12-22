@@ -21,7 +21,7 @@ NAMES = {
     "anomaly": ("전자기판 양품 기준 이상 영역", "anomaly"),
     "boxes": ("부품 불량 위치 검출", "detection"),
     "polygons": ("세라믹 불량 영역 분할", "segmentation"),
-    "unfinished": ("캐슈너트 이름표 확인 연습", "classification"),
+    "unfinished": ("캐슈너트 라벨 확인 연습", "classification"),
 }
 
 
@@ -245,6 +245,12 @@ def review(args, admin, base, run, truth):
                 base + "/review/actions",
                 json=dict(item=item["id"], action="claim"),
             )
+            # The server takes a pass only for a photo it sent to this account 0.4 s or more ago.
+            reviewer.http.get(
+                f"{reviewer.origin}{base}/inspections/{run['id']}/photos/{photo['id']}/image",
+                timeout=300,
+            ).raise_for_status()
+            time.sleep(0.5)
             reviewer.call(
                 "POST",
                 base + f"/inspections/{run['id']}/photos/{photo['id']}/decision",

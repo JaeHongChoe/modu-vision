@@ -17,10 +17,10 @@ export const watchHistory = {
     '검사 도중 적용 기준이 바뀌었습니다. 사진별 구간과 모델 번호는 목록에서, 이전 구간의 판정 기준은 검사 보고서에서 확인하십시오.',
   previous: (normal: string | null) =>
     normal
-      ? `이 사진의 정상 이름표는 ‘${normal}’입니다. 마지막 구간과 다릅니다.`
-      : '이 사진에 적용한 정상 이름표를 확인할 수 없습니다.',
+      ? `이 사진의 양품 라벨은 ‘${normal}’입니다. 마지막 구간과 다릅니다.`
+      : '이 사진에 적용한 양품 라벨을 확인할 수 없습니다.',
   passAgain: (key: string) =>
-    `정상 이름표가 바뀐 검사입니다. 사진과 기준을 확인한 뒤 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+    `양품 라벨이 바뀐 검사입니다. 사진과 기준을 확인한 뒤 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
   entireImage: '이 구간의 위치 검출 성능을 확인할 수 없습니다. 사진 전체를 확인하십시오.',
   suspended: '이 구간을 시작할 때 자동 불합격이 중지되어 있었습니다.',
   previousRules:
@@ -35,8 +35,8 @@ export const watchHistory = {
   sameModel: '지정 상태 또는 검사 기준 변경',
   normal: (before: string | null | undefined, after: string | null | undefined) =>
     before === after
-      ? '정상 이름표 변경 후 복귀'
-      : `정상 이름표 ${before ? `‘${before}’` : '지정 안 함'} → ${after ? `‘${after}’` : '지정 안 함'}`,
+      ? '양품 라벨 변경 후 복귀'
+      : `양품 라벨 ${before ? `‘${before}’` : '지정 안 함'} → ${after ? `‘${after}’` : '지정 안 함'}`,
   region: '검사 영역 변경',
 } as const;
 
@@ -51,9 +51,9 @@ export const serverFolders = {
   selected: '선택한 폴더',
   /** 판정별 복사 폴더에 따로 정한 표시 이름이 없을 때: 등록 이름만 쓰면 입력 폴더와 구별되지 않는다 */
   outputFallback: (name: string) => `${name} · 판정별 복사 폴더`,
-  /** 관리 → 서버 폴더: 등록할 수 있는 경로가 설치 설정에 없을 때 */
+  /** 관리 → 서버 폴더: 등록할 수 있는 경로가 하나도 없을 때 */
   noRoots:
-    '설치 설정에 등록할 수 있는 경로가 없어 새 폴더를 등록할 수 없습니다. 서버를 시작하는 환경에 허용할 폴더의 절대 경로를 지정한 뒤 서버를 다시 시작하십시오.',
+    '등록할 수 있는 경로가 없어 새 폴더를 등록할 수 없습니다. 아래 ‘등록할 수 있는 경로’에서 허용할 폴더의 절대 경로를 추가하십시오. 서버를 다시 시작하지 않아도 됩니다. 설치 설정으로 고정하려면 서버를 시작하는 환경에 지정합니다.',
   exampleLabel: '설정 예',
   example: 'MODU_INSPECTION_ROOTS=/srv/vision/incoming:/srv/vision/sorted',
   exampleNote:
@@ -65,6 +65,21 @@ export const serverFolders = {
  * 그 판정을 화면이 알 때만 "이어받지 않았다"고 말한다.
  */
 export const carryNotice = {
+  recheckReason: {
+    disagreement: '두 사람 확인에서 의견이 갈린 사진입니다.',
+    source_decision_changed: '원래 검사에서 판정이 바뀌었거나 취소되었습니다.',
+    conflicting_decisions: '같은 사진에 사람이 내린 판정이 서로 다릅니다.',
+    source_decision_waiting:
+      '앞선 검사의 판정이 아직 두 사람 확인을 기다리고 있어 이어받지 않았습니다.',
+    changed_evidence: '판정 근거가 바뀐 사진입니다.',
+    undone: '확정이 취소되어 판정 근거를 다시 확인해야 합니다.',
+    legacy_model_inputs: '학습 또는 평가 사진을 온전히 읽지 못해 모델 판정을 사용할 수 없습니다.',
+  },
+  unknownReason: '다시 확인해야 하는 구체적인 사유를 확인할 수 없습니다.',
+  recheckBody: (reason: string) =>
+    `${reason} 이 사진을 다시 판정하기 전에는 검사를 마치거나 결과를 복사할 수 없습니다.`,
+  bodyDisagreement:
+    '첫 판정에 다른 의견이 나와 확정이 취소되었습니다. 이 사진을 다시 판정하기 전에는 검사를 마치거나 결과를 복사할 수 없습니다.',
   rowDecision: (word: string, run: string) =>
     `이전 검사 ${run}에서 ${word}${particle(word, '으로/로')} 확정했지만 근거가 달라 다시 판정합니다.`,
   rowRegion: (run: string) =>
@@ -73,6 +88,24 @@ export const carryNotice = {
     `이전 검사 ${run}에서 ${word}${particle(word, '으로/로')} 확정한 사진입니다. 이번 검사는 사진이나 판정 근거가 달라 그 판정을 그대로 이어받지 않았습니다. 이 사진을 다시 판정하기 전에는 검사가 끝난 것으로 보지 않고 결과를 복사할 수 없습니다. 모델의 판정과 점수는 그대로 남아 있습니다.`,
   bodyRegion: (run: string) =>
     `이전 검사 ${run}에서 사람이 확인한 영역이 있는 사진입니다. 이번 검사는 사진이나 판정 근거가 달라 그 확인을 그대로 이어받지 않았습니다. 이 사진을 다시 판정하기 전에는 검사가 끝난 것으로 보지 않고 결과를 복사할 수 없습니다. 모델의 판정과 점수는 그대로 남아 있습니다.`,
+  /** 이어받은 판정의 원래 판정이 바뀌었거나 취소되어 거둔 사진 */
+  rowSourceChanged: (word: string, run: string) =>
+    `검사 ${run}의 ${word} 확정이 바뀌었거나 취소되어 다시 판정합니다.`,
+  bodySourceChanged: (word: string, run: string) =>
+    `검사 ${run}에서 ${word}${particle(word, '으로/로')} 확정한 판정을 이어받았던 사진입니다. 그 뒤 원래 검사에서 판정이 바뀌었거나 취소되어 이어받은 판정을 거두었습니다. 이 사진을 다시 판정하기 전에는 검사가 끝난 것으로 보지 않고 결과를 복사할 수 없습니다. 모델의 판정과 점수는 그대로 남아 있습니다.`,
+  /** 같은 사진에 사람이 내린 판정이 서로 달라 이어받지 않은 사진. 불합격이 있으면 그 판정을 말한다. */
+  rowConflict: (word: string, run: string) =>
+    `같은 사진에 사람이 내린 판정이 서로 달라 다시 판정합니다. 검사 ${run}의 판정은 ${word}입니다.`,
+  bodyConflict: (word: string, run: string) =>
+    `같은 사진에 사람이 내린 판정이 검사마다 서로 다릅니다. 검사 ${run}에서는 ${word}${particle(word, '으로/로')} 확정했습니다. 판정이 서로 다른 동안에는 어느 쪽도 이어받지 않습니다. 이 사진을 다시 판정하기 전에는 검사가 끝난 것으로 보지 않고 결과를 복사할 수 없습니다. 모델의 판정과 점수는 그대로 남아 있습니다.`,
+  /** 사람이 확정을 되돌려 모델의 자동 판정으로 돌아가지 않고 다시 판정을 기다리는 사진 */
+  rowUndone: '확정을 되돌린 사진이므로 자동 판정으로 돌아가지 않고 다시 판정합니다.',
+  bodyUndone:
+    '사람이 내린 확정을 되돌린 사진입니다. 사람이 한 번 판단한 사진은 모델의 자동 판정으로 돌아가지 않습니다. 이 사진을 다시 판정하기 전에는 검사가 끝난 것으로 보지 않고 결과를 복사할 수 없습니다. 모델의 판정과 점수는 그대로 남아 있습니다.',
+  /** 이전 버전이 남긴 판정 기록을 읽을 수 없어 다시 판정하는 사진 */
+  rowLegacy: '이전 버전의 판정 기록을 확인할 수 없어 다시 판정합니다.',
+  bodyLegacy:
+    '이전 버전에서 사람이 판정한 사진이지만 그 기록을 확인할 수 없습니다. 기록을 확인할 수 없는 동안에는 합격으로 보지 않습니다. 이 사진을 다시 판정하기 전에는 검사가 끝난 것으로 보지 않고 결과를 복사할 수 없습니다.',
   openPrevious: '이전 검사 열기',
   comparePrevious: '이전 사진과 비교',
   previousPhoto: '이전 검사 사진',
@@ -81,7 +114,7 @@ export const carryNotice = {
   photo: (run: string, id: number, previous: boolean) =>
     `${previous ? '이전' : '이번'} 검사 ${run} · 사진 ${num(id)}번`,
   readOnly: '비교 전용 · 긴 변 최대 2,560픽셀',
-  runLead: (n: number, invalid = 0, model = 0) =>
+  runLead: (n: number, invalid = 0, model = 0, changed = 0) =>
     (invalid > 0
       ? `이전 버전에서 사진 ${num(invalid)}장을 온전히 읽지 못해 기존 판정을 사용할 수 없습니다. 처리 불가 사유를 적어 불합격으로 마감하고, 사진 형식을 바꾼 뒤 다시 검사하십시오. `
       : '') +
@@ -89,7 +122,9 @@ export const carryNotice = {
       ? `학습 또는 평가 사진을 온전히 읽지 못한 모델의 사용을 중지했습니다. 이 모델로 검사한 사진 ${num(model)}장은 원본을 직접 확인하고 판정하십시오. `
       : '') +
     (n > invalid + model
-      ? `이전 검사에서 사람이 판정한 사진 ${num(n - invalid - model)}장은 이번 검사의 판정 근거가 달라 다시 판정해야 합니다. `
+      ? changed === n - invalid - model
+        ? `이전 검사에서 사람이 판정한 사진 ${num(changed)}장은 이번 검사의 판정 근거가 달라 다시 판정해야 합니다. `
+        : `사진 ${num(n - invalid - model)}장을 다시 판정해야 합니다. 목록에서 사진별 재검토 사유를 확인하십시오. `
       : '') +
     '다시 판정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
 } as const;
@@ -149,6 +184,9 @@ export const copyResult = {
       ? `복사 당시 · ${parts.join(' · ')} (모두 ${num(total)}장)`
       : '복사할 사진이 없었습니다.';
   },
+  /** 판정 당시의 합격이 지금 검사 영역에서는 합격 근거가 아닌 사진 */
+  regionHeld: (count: number) =>
+    `검사 뒤 검사 영역이 바뀌었거나 가린 곳이 있어, 자동 합격 ${num(count)}장을 합격 폴더 대신 재검 폴더에 넣었습니다.`,
 } as const;
 
 /** 검사 결과 목록: 수백 장을 한꺼번에 그리지 않고 쪽으로 나눈다 */
@@ -179,13 +217,27 @@ export const secondCheck = {
   agreeKey: 'A',
   disagreeKey: 'D',
   disagreeNote:
-    '다른 의견이면 판정이 갈린 사진으로 기록됩니다. 표본 확인으로 뽑힌 사진은 재검으로 돌아갑니다.',
+    '다른 의견을 남기면 첫 판정이 취소됩니다. 이 사진과 그 판정을 이어받은 사진은 재검으로 돌아갑니다.',
   saving: '기록하는 중…',
+  tooEarly: '사진이 화면에 나온 직후의 누름은 받지 않았습니다. 사진을 확인한 뒤 다시 누르십시오.',
   opening: '다음 두 사람 확인을 여는 중입니다.',
-  nextFailed: (action: 'agree' | 'disagree') =>
+  nextFailed: (action: 'agree' | 'disagree' | 'OK' | 'NG') =>
     action === 'agree'
       ? '동의를 기록했습니다. 다음 사진을 열지 못했습니다.'
-      : '다른 의견을 기록했습니다. 다음 사진을 열지 못했습니다.',
+      : action === 'disagree'
+        ? '다른 의견을 기록했습니다. 다음 사진을 열지 못했습니다.'
+        : '판정을 기록했습니다. 다음 사진을 열지 못했습니다.',
+  /** 앞선 판정을 보지 않고 확인하는 설정 (기본): 두 번째 사람이 먼저 자기 판정을 고른다 */
+  blind: {
+    first: (who: string) =>
+      `${who}님이 먼저 판정했습니다. 앞선 판정과 사유는 판정을 고른 뒤에 기록과 비교합니다.`,
+    question: '이 사진을 직접 판정하십시오.',
+    pass: '합격',
+    reject: '불합격',
+    passKey: 'P',
+    rejectKey: 'F',
+    note: '고른 판정이 앞선 판정과 같으면 동의로, 다르면 다른 의견으로 기록합니다. 다른 의견이면 첫 판정이 취소되고 이 사진과 그 판정을 이어받은 사진은 재검으로 돌아갑니다.',
+  },
   retryNext: '다음 사진 다시 열기',
   done: (n: number) => `두 사람 확인을 모두 마쳤습니다. 이번에 ${n}장을 확인했습니다.`,
 } as const;

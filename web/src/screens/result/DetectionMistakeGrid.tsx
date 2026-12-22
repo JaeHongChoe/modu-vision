@@ -5,6 +5,7 @@ import { Card } from '../../components/Card';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
 import { PhotoMarks, PhotoView } from '../../components/PhotoView';
 import { Segmented } from '../../components/Segmented';
+import { PhotoLabelRequest, PhotoRequestState, useLabelRequests } from '../access/LabelRequest';
 import { photoRenditions } from '../../domain/photoRenditions';
 import {
   filterMistakes,
@@ -36,10 +37,12 @@ const M = R2.mistakes;
  * 오류 종류와 불량 종류로 거를 수 있다. 거른 목록이 크게 보기의 넘김 순서다.
  */
 export function DetectionMistakeGrid({
+  projectId,
   mistakes,
   currentLabels = false,
   oriented = false,
 }: {
+  projectId: string;
   mistakes: readonly Mistake[];
   currentLabels?: boolean;
   oriented?: boolean;
@@ -49,6 +52,7 @@ export function DetectionMistakeGrid({
   const [cls, setCls] = useState<string>('');
   const [page, setPage] = useState(0);
   const [zoom, setZoom] = useState<number | null>(null);
+  const { latest } = useLabelRequests(projectId);
   const classes = useMemo(() => mistakeClasses(mistakes), [mistakes]);
   const list = useMemo(() => filterMistakes(mistakes, kind, cls || null), [mistakes, kind, cls]);
   const view = pageOf(list.length, page, MISTAKE_PAGE);
@@ -139,6 +143,7 @@ export function DetectionMistakeGrid({
                     <Thumb photo={m.photo} marks={marksOf(m)} />
                     <span className="dm-name">{m.photo.file}</span>
                     {m.truthUnavailable && <span className="small">{M.missingTruth}</span>}
+                    <PhotoRequestState request={latest.get(m.photo.id)} />
                     <span className={m.missed > 0 ? 'dm-counts is-missed' : 'dm-counts'}>
                       {M.counts(m.missed, m.false)}
                     </span>
@@ -177,8 +182,9 @@ export function DetectionMistakeGrid({
             setPage(Math.floor(i / MISTAKE_PAGE));
           }}
           onClose={() => setZoom(null)}
-          controls={() => (
+          controls={(p) => (
             <>
+              <PhotoLabelRequest projectId={projectId} photoId={p.id} />
               {controls}
               {currentLabels && <p className="small">{M.legacy}</p>}
             </>

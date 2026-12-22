@@ -6,7 +6,7 @@ import { api, detectionImage, upload } from './site-helpers';
 import { grayTiff, png, twoPageTiff } from './images';
 
 // 사진 화면을 진짜 백엔드와 함께: 하위 폴더 없는 폴더 가져오기, 건너뛴 파일의 상대 경로, 검출의 폴더 가져오기,
-// 크게 보기의 쪽 넘김(조건이 있을 때와 없을 때), 이름표 상태 조건, 제외·되돌리기·영구 삭제.
+// 크게 보기의 쪽 넘김(조건이 있을 때와 없을 때), 라벨 상태 조건, 제외·되돌리기·영구 삭제.
 
 const bar = (page: Page) => page.getByRole('region', { name: '자료 정리' });
 const status = (page: Page) => bar(page).getByRole('status');
@@ -28,7 +28,7 @@ async function goodbad(name: string) {
   return api<{ id: string }>('/projects', { name, task: 'classification', variant: 'goodbad' });
 }
 
-test('양품/불량: 하위 폴더 없는 폴더는 이름표 없이 가져오고 그렇게 알리며, 건너뛴 파일은 상대 경로로 보인다', async ({
+test('양품/불량: 하위 폴더 없는 폴더는 라벨 없이 가져오고 그렇게 알리며, 건너뛴 파일은 상대 경로로 보인다', async ({
   page,
 }) => {
   const { id } = await goodbad('폴더 하나');
@@ -53,7 +53,7 @@ test('양품/불량: 하위 폴더 없는 폴더는 이름표 없이 가져오�
     await (await chooser).setFiles(folder);
     const panel = page.locator('.upload.warn');
     await expect(panel).toContainText(
-      "'현장사진' 폴더에 하위 폴더가 없어 사진 3장을 이름표 없이 가져왔습니다.",
+      "'현장사진' 폴더에 하위 폴더가 없어 사진 3장을 라벨 없이 가져왔습니다.",
       { timeout: 60_000 },
     );
     // 브라우저가 건너뛴 파일과 서버가 건너뛴 파일이 같은 모양(넣은 폴더부터의 경로)으로 보인다
@@ -75,7 +75,7 @@ test('양품/불량: 하위 폴더 없는 폴더는 이름표 없이 가져오�
 test('자동 점검의 양품 추가에서도 불량 폴더를 양품으로 바꾸지 않고 먼저 확인한다', async ({
   page,
 }) => {
-  const { id } = await goodbad('이름표별 추가');
+  const { id } = await goodbad('라벨별 추가');
   await upload(id, [
     { name: 'seed-ok.png', path: '양품/seed-ok.png', buffer: detectionImage(1, false).buffer },
     { name: 'seed-ng.png', path: '불량/seed-ng.png', buffer: detectionImage(2, true).buffer },
@@ -97,10 +97,10 @@ test('자동 점검의 양품 추가에서도 불량 폴더를 양품으로 바�
     writeFileSync(join(flat, '일반.png'), detectionImage(9, false).buffer);
     await page.goto(`/p/${id}/data`);
     await open(mixed);
-    const dialog = page.getByRole('dialog', { name: '추가할 사진의 이름표 확인' });
-    await expect(dialog).toContainText('사진 전체에 ‘양품’ 이름표를 붙일 수 없습니다');
+    const dialog = page.getByRole('dialog', { name: '추가할 사진의 라벨 확인' });
+    await expect(dialog).toContainText('사진 전체에 ‘양품’ 라벨을 지정할 수 없습니다');
     await expect(dialog.getByRole('button', { name: /‘양품’에 추가/ })).toHaveCount(0);
-    await dialog.getByText('다른 이름표가 있는 경로 보기').click();
+    await dialog.getByText('다른 라벨이 있는 경로 보기').click();
     await expect(dialog).toContainText('입고/불량/불량.png');
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
@@ -118,7 +118,7 @@ test('자동 점검의 양품 추가에서도 불량 폴더를 양품으로 바�
   }
 });
 
-test('한글 이름표는 자모로 나뉜 폴더를 추가해도 처음 두 칸과 정상 기준을 보존한다', async ({
+test('한글 라벨은 자모로 나뉜 폴더를 추가해도 처음 두 칸과 정상 기준을 보존한다', async ({
   page,
 }) => {
   const { id } = await goodbad('다른 장치의 폴더');
@@ -135,7 +135,8 @@ test('한글 이름표는 자모로 나뉜 폴더를 추가해도 처음 두 칸
       writeFileSync(join(sub, name + '.png'), detectionImage(8, name === '불량').buffer);
     }
     await page.goto(`/p/${id}/data`);
-    const normal = page.getByRole('combobox', { name: '정상 이름표', exact: true });
+    const normal = page.getByRole('combobox', { name: '양품 라벨', exact: true });
+    await normal.selectOption({ label: '양품' });
     await expect(normal.locator('option:checked')).toHaveText('양품');
     for (const folder of [both, join(both, '불량'.normalize('NFD'))]) {
       const chooser = page.waitForEvent('filechooser');
@@ -151,7 +152,7 @@ test('한글 이름표는 자모로 나뉜 폴더를 추가해도 처음 두 칸
   }
 });
 
-test('일반 가져오기는 양품 폴더 안 불량 사진을 미리 알리고 그 사진만 이름표 없이 둔다', async ({
+test('일반 가져오기는 양품 폴더 안 불량 사진을 미리 알리고 그 사진만 라벨 없이 둔다', async ({
   page,
 }) => {
   const { id } = await goodbad('여러 깊이의 사진');
@@ -359,7 +360,7 @@ async function blockedPhoto(page: Page, large: boolean) {
     { name: 'ng.png', path: '불량/ng.png', buffer },
     { name: 'ok.png', path: '양품/ok.png', buffer: detectionImage(2, false).buffer },
   ]);
-  // 첫 정상 이름표를 저장하는 중에 원본이 먼저 열려도 잠긴 이유를 함께 표시한다.
+  // 양품 라벨을 저장하는 중에 원본이 먼저 열려도 잠긴 이유를 함께 표시한다.
   let finishSave!: () => void;
   const saving = new Promise<void>((resolve) => {
     finishSave = resolve;
@@ -372,6 +373,7 @@ async function blockedPhoto(page: Page, large: boolean) {
   await page.goto(`/p/${id}/data`);
   const preview = large ? '**/photos/*/preview*' : '**/photos/*/original*';
   await page.route(preview, (route) => route.abort('connectionreset'));
+  if (!large) await page.getByLabel('양품 라벨', { exact: true }).selectOption({ label: '양품' });
   await page.getByRole('button', { name: 'ng.png 크게 보기' }).click();
   const dialog = page.getByRole('dialog');
   const move = dialog.getByRole('button', { name: '양품으로 이동' });
@@ -388,7 +390,7 @@ async function blockedPhoto(page: Page, large: boolean) {
     try {
       await expect(dialog.locator('.zs-photo').first()).toHaveJSProperty('naturalWidth', 160);
       await expect(dialog.locator('.lb-photo')).toHaveAttribute('aria-busy', 'false');
-      await expect(dialog).toContainText('정상 이름표를 저장하고 있습니다.');
+      await expect(dialog).toContainText('양품 라벨을 저장하고 있습니다.');
       await expect(move).toBeDisabled();
     } finally {
       finishSave();
@@ -417,11 +419,11 @@ async function blockedPhoto(page: Page, large: boolean) {
   await expect(error).toHaveCount(0);
 }
 
-test('크게 보기의 사진이 열릴 때까지 단추와 숫자 키로 이름표를 바꿀 수 없다', async ({ page }) => {
+test('크게 보기의 사진이 열릴 때까지 단추와 숫자 키로 라벨을 바꿀 수 없다', async ({ page }) => {
   await blockedPhoto(page, true);
 });
 
-test('작은 분류 사진은 미리 보기 없이 원본을 읽고 실패하면 이름표 변경을 막는다', async ({
+test('작은 분류 사진은 미리 보기 없이 원본을 읽고 실패하면 라벨 변경을 막는다', async ({
   page,
 }) => {
   await blockedPhoto(page, false);
@@ -458,7 +460,8 @@ test('분류 사진 아래쪽을 두 번 눌러도 이동 단추가 사진 위�
   );
   await page.goto(`/p/${id}/data`);
   await expect(thumbs(page)).toHaveCount(28);
-  const thumb = page.locator('[id="bin-l:불량"] button.thumb').nth(9);
+  // 두 번째 줄은 스크롤하기 전부터 목표보다 위에 있습니다. 같은 열의 다음 줄을 끌어올립니다.
+  const thumb = page.locator('[id="bin-l:불량"] button.thumb').nth(15);
   const dock = page.locator('.footdock');
   const top = () => dock.evaluate((e) => e.getBoundingClientRect().top);
   const edge = await top();
@@ -467,7 +470,9 @@ test('분류 사진 아래쪽을 두 번 눌러도 이동 단추가 사진 위�
   const x = rect.x + rect.width * 0.82;
   const y = edge - 29;
   await page.mouse.move(x, y);
-  await page.mouse.wheel(0, Math.round(rect.y + rect.height / 2 - y));
+  const distance = Math.round(rect.y + rect.height / 2 - y);
+  expect(distance).toBeGreaterThan(0);
+  await page.mouse.wheel(0, distance);
   await expect
     .poll(async () => Math.abs((await thumb.boundingBox())!.y + rect.height / 2 - y))
     .toBeLessThan(2);
@@ -483,10 +488,10 @@ test('분류 사진 아래쪽을 두 번 눌러도 이동 단추가 사진 위�
   expect((await counts(id)).labels).toEqual({ 불량: 24, 정상: 4 });
 });
 
-test('긴 이름표가 많아도 마지막 이동 단추와 정리 동작에 닿고 취소하면 선택을 보존한다', async ({
+test('긴 라벨이 많아도 마지막 이동 단추와 정리 동작에 닿고 취소하면 선택을 보존한다', async ({
   page,
 }) => {
-  const { id } = await goodbad('이름표 많은 사진');
+  const { id } = await goodbad('라벨 많은 사진');
   await upload(
     id,
     Array.from({ length: 9 }, (_, i) => ({
@@ -503,7 +508,7 @@ test('긴 이름표가 많아도 마지막 이동 단추와 정리 동작에 닿
   for (const width of [1366, 390, 1920]) {
     await page.setViewportSize({ width, height: 768 });
     const open = selbar(page).getByRole('button', {
-      name: width === 390 ? '선택한 1장 정리' : '이름표 9개 중 선택…',
+      name: width === 390 ? '선택한 1장 정리' : '라벨 9개 중 선택…',
     });
     await expect(open).toBeInViewport({ ratio: 1 });
     await expect(selbar(page).getByRole('button', { name: '선택 해제' })).toHaveCount(
@@ -539,8 +544,8 @@ test('긴 이름표가 많아도 마지막 이동 단추와 정리 동작에 닿
     .toMatchObject({ '가장자리 변형 유형8': 1, '가장자리 변형 유형0': 1 });
 });
 
-test('크게 보기에서 이름표를 바꾸면 같은 칸의 다음 사진을 계속 확인한다', async ({ page }) => {
-  const { id, good, lightbox, move } = await moveBoard(page, '이름표 연속 변경', 6);
+test('크게 보기에서 라벨을 바꾸면 같은 칸의 다음 사진을 계속 확인한다', async ({ page }) => {
+  const { id, good, lightbox, move } = await moveBoard(page, '라벨 연속 변경', 6);
   for (const [round, query] of ['', '?q=part'].entries()) {
     await page.goto(`/p/${id}/data${query}`);
     await good.getByRole('button', { name: 'part-0.png 크게 보기' }).click();
@@ -573,7 +578,7 @@ test('크게 보기에서 이름표를 바꾸면 같은 칸의 다음 사진을 
   }
 });
 
-test('이름표를 옮기는 동안 다른 사진을 열거나 창을 닫아도 완료 뒤에 되돌리지 않는다', async ({
+test('라벨을 옮기는 동안 다른 사진을 열거나 창을 닫아도 완료 뒤에 되돌리지 않는다', async ({
   page,
 }) => {
   const { id, good, lightbox, move } = await moveBoard(page, '변경 응답 대기', 5);
@@ -654,7 +659,7 @@ test('숫자 키를 누른 채 다음 사진이 열려도 처음 한 장만 옮�
   await page.keyboard.press(key);
   await expect(lightbox.locator('.lb-title')).toHaveText('part-2.png');
   await expect(lightbox.locator('.lb-feedback')).toHaveText(
-    'part-3.png · 이름표 변경 완료 · 불량 · 사진 1장',
+    'part-3.png · 라벨 변경 완료 · 불량 · 사진 1장',
   );
   await expect(lightbox.locator('.lb-pos')).toHaveText('2 / 2');
   expect(writes).toHaveLength(2);
@@ -778,7 +783,7 @@ test('크게 보기는 받아 둔 쪽 끝에서 다음 쪽을 받아 칸의 참 
   await expect(selbar(page)).toContainText(`${total}장 선택`);
 });
 
-test('이름표 상태 조건, 고른 사진 제외와 되돌리기, 제외한 사진의 영구 삭제', async ({ page }) => {
+test('라벨 상태 조건, 고른 사진 제외와 되돌리기, 제외한 사진의 영구 삭제', async ({ page }) => {
   const { id } = await goodbad('제외');
   const root = `/projects/${id}`;
   await upload(id, [
@@ -790,7 +795,7 @@ test('이름표 상태 조건, 고른 사진 제외와 되돌리기, 제외한 �
 
   await page.goto(`/p/${id}/data`);
   await expect(thumbs(page)).toHaveCount(4);
-  await pick(page, '이름표 상태').selectOption({ label: '이름표 없음 (1)' });
+  await pick(page, '라벨 상태').selectOption({ label: '라벨 없음 (1)' });
   await expect(status(page)).toHaveText('조건에 맞는 사진 1장 · 전체 4장');
   await bar(page).getByRole('button', { name: '조건 지우기' }).click();
 
@@ -801,7 +806,7 @@ test('이름표 상태 조건, 고른 사진 제외와 되돌리기, 제외한 �
   await expect(toast(page)).toContainText('사진 2장을 제외했습니다.');
   await expect(thumbs(page)).toHaveCount(2);
   expect((await counts(id)).total).toBe(2);
-  // 비어도 이름표는 남는다 (양품/불량 학습 준비가 무너지지 않게)
+  // 비어도 라벨은 남는다 (양품/불량 학습 준비가 무너지지 않게)
   await expect(good).toBeVisible();
   await toast(page).getByRole('button', { name: '되돌리기' }).click();
   await expect(toast(page)).toContainText('사진 2장을 되돌렸습니다.');
@@ -895,10 +900,10 @@ test('밝기나 장수를 잃는 사진만 있으면 파일마다 보완 방법�
   }
 });
 
-test('분류의 첫 폴더에 이름표가 없으면 첫 이름표 만들기부터 안내하고 지원하지 않는 원본은 건너뛴다', async ({
+test('분류의 첫 폴더에 라벨이 없으면 첫 라벨 만들기부터 안내하고 지원하지 않는 원본은 건너뛴다', async ({
   page,
 }) => {
-  const { id } = await goodbad('첫 이름표');
+  const { id } = await goodbad('첫 라벨');
   const folder = mkdtempSync(join(tmpdir(), 'first-label-'));
   try {
     writeFileSync(join(folder, '사진.png'), detectionImage(11, false).buffer);
@@ -917,14 +922,14 @@ test('분류의 첫 폴더에 이름표가 없으면 첫 이름표 만들기부�
     await expect(panel).toContainText('PNG, JPEG, BMP, TIFF, WebP 형식이 아닙니다');
     await expect(panel).not.toContainText('양품 또는 불량으로 옮기십시오');
     await expect(page.locator('.data-screen .eyebrow').first()).toHaveText('양품/불량 분류');
-    const label = page.getByRole('combobox', { name: '정상 이름표', exact: true });
+    const label = page.getByRole('combobox', { name: '양품 라벨', exact: true });
     await expect(label).toBeDisabled();
-    await expect(page.locator('.data-screen .lead').first()).toContainText('이름표 추가');
+    await expect(page.locator('.data-screen .lead').first()).toContainText('라벨 추가');
     await expect(thumbs(page)).toHaveCount(1);
     await thumbs(page).first().click();
-    await expect(selbar(page)).not.toContainText('옮길 이름표를 누르십시오.');
-    await selbar(page).getByRole('button', { name: '첫 이름표 추가' }).click();
-    const input = page.getByLabel('새 이름표 이름');
+    await expect(selbar(page)).not.toContainText('옮길 라벨을 누르십시오.');
+    await selbar(page).getByRole('button', { name: '첫 라벨 추가' }).click();
+    const input = page.getByLabel('새 라벨 이름');
     await expect(input).toBeFocused();
     await expect(input).toBeInViewport();
     await input.fill('양품');
@@ -936,8 +941,8 @@ test('분류의 첫 폴더에 이름표가 없으면 첫 이름표 만들기부�
     expect((await counts(id)).total).toBe(1);
     await expect(selbar(page)).toHaveCount(0);
     await thumbs(page).first().click();
-    await expect(selbar(page)).not.toContainText('옮길 이름표를 누르십시오.');
-    await selbar(page).getByRole('button', { name: '두 번째 이름표 추가' }).click();
+    await expect(selbar(page)).not.toContainText('옮길 라벨을 누르십시오.');
+    await selbar(page).getByRole('button', { name: '두 번째 라벨 추가' }).click();
     await input.fill('불량');
     await input.press('Enter');
     await expect(selbar(page).getByRole('button', { name: '→ 불량' })).toBeEnabled();

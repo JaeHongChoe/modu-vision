@@ -1,3 +1,4 @@
+import type { binaryEvaluation } from './binaryEvaluation';
 import { pretrainingBlocks } from '../../domain/denseReading';
 import { inspectionNeedsPretrained } from '../../messages.weak';
 import type {
@@ -188,7 +189,7 @@ const SYNTHESIS_SCHEMA = {
 function patchEntry(model: string, base: CatalogueModel, task: string): CatalogueModel {
   const input =
     task === 'classification'
-      ? '양품과 불량 이름표로 학습합니다. 사진에 불량 위치를 표시할 필요는 없습니다.'
+      ? '양품과 불량 라벨로 학습합니다. 사진에 불량 위치를 표시할 필요는 없습니다.'
       : task === 'detection'
         ? '확인한 박스로 불량 위치를 학습합니다.'
         : '사진에 칠하고 확인한 불량 영역으로 학습합니다.';
@@ -383,6 +384,7 @@ export class FakeTraining {
   legacy = false;
   scene = new Set<string>();
   private readonly seeded = new Set<string>();
+  private readonly binary = new Map<string, ReturnType<typeof binaryEvaluation>>();
   private readonly savedValidation = new Map<string, ValidationFacts>();
 
   constructor(
@@ -393,6 +395,9 @@ export class FakeTraining {
       stopping: boolean,
     ) => TrainingJob,
     private readonly automaticFinished: (projectId: string, state: SearchJob['state']) => void,
+    private readonly binaryFor?: (
+      projectId: string,
+    ) => ReturnType<typeof binaryEvaluation> | undefined,
   ) {}
 
   private rec(id: string): Rec {
@@ -457,6 +462,9 @@ export class FakeTraining {
     const r = this.rec(projectId);
     r.seq += 1;
     const id = fixedId ?? fakeJobId(`${projectId}:${r.seq}`, `job_${projectId}_${r.seq}`);
+    const binary =
+      !searchId && !model.startsWith('patch_') ? this.binaryFor?.(projectId) : undefined;
+    if (binary) this.binary.set(id, binary);
     r.items.unshift({
       id,
       model,
@@ -467,7 +475,7 @@ export class FakeTraining {
         warm &&
         Object.entries(NAMES).some(([task, names]) => task !== 'anomaly' && names.includes(model)),
       options,
-      counts: { train: 33, val: 7, test: searchId ? 7 : 7 },
+      counts: { train: 33, val: binary?.total ?? 7, test: binary?.total ?? 7 },
       name: null,
       note: null,
       searchId,
@@ -590,6 +598,15 @@ export class FakeTraining {
   private facts(id: string): ValidationFacts {
     const saved = this.savedValidation.get(id);
     if (saved) return saved;
+    const binary = this.binary.get(id);
+    if (binary)
+      return {
+        split: 'val',
+        total: binary.total,
+        defects: binary.defects,
+        missed: binary.misses,
+        overcalls: binary.overcalls,
+      };
     const v = this.metrics(id);
     return { split: 'val', total: 7, defects: 3, missed: v.missed ?? 0, overcalls: v.falseRejects };
   }
@@ -975,12 +992,13 @@ export class FakeTraining {
 
   private metrics(id: string): CandidateValidation {
     const h = hash(metricSeeds.get(id) ?? id);
+    const binary = this.binary.get(id);
     return {
       modelId: id,
       // 개수는 음수일 수 없다: 부호 없는 시프트(>>>)를 쓴다.
-      missed: h % 3,
-      falseRejects: (h >>> 3) % 4,
-      review: (h >>> 5) % 12,
+      missed: binary?.misses ?? h % 3,
+      falseRejects: binary?.overcalls ?? (h >>> 3) % 4,
+      review: binary?.reviewList.length ?? (h >>> 5) % 12,
       wrong: null,
       msPerPhoto: 2 + (h % 20),
       sizeBytes: 17_000_000 + (h % 30_000_000),
@@ -996,8 +1014,9 @@ export class FakeTraining {
     if (digests.size > 1)
       throw new ApiError(
         'different_split',
-        '동일한 분할·이름표 기록으로 학습한 모델만 비교할 수 있습니다.',
+        '동일한 분할·라벨 기록으로 학습한 모델만 비교할 수 있습니다.',
       );
+    const total = this.binaryFor?.(projectId)?.total ?? 66;
     const labels = this.scene.has('labels');
     const samePhotos = labels || this.scene.has('same-photos');
     return {
@@ -1008,7 +1027,7 @@ export class FakeTraining {
       splitDigest: [...digests][0] as string,
       usedForSelection: false,
       usedForPassPolicy: false,
-      total: 66,
+      total,
       photoIdsHash: hash(
         [...ids]
           .map((id) => metricSeeds.get(id) ?? id)
@@ -1021,7 +1040,7 @@ export class FakeTraining {
       models: ids.map((id) => ({
         ...this.metrics(id),
         msPerPhoto: 3 + (hash(metricSeeds.get(id) ?? id) % 9),
-        total: 66,
+        total,
       })),
     };
   }

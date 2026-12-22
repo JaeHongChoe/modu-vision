@@ -3,6 +3,37 @@ import { invalidationsFor, shouldNavigate, startersFor } from './sync';
 import { call, failed, ok } from './testEvents';
 import type { ServerEvent } from './types';
 
+it('사전 박스를 검수하거나 직접 고치면 사진 수정 번호와 무관하게 제안과 저장한 박스를 함께 다시 읽는다', () => {
+  for (const event of [
+    ok('review_prelabel', {
+      photo: { revision: 0 },
+      batch: { proposals: [{ status: 'rejected' }] },
+    }),
+    ok('review_prelabel', { photo: { revision: 1, reviewed: true } }),
+    ok('put_annotation', {}),
+    {
+      type: 'error',
+      tool: 'review_prelabel',
+      reason: 'assistant_prelabel_unavailable',
+      text: '대상 변경',
+      status: 412,
+    } as ServerEvent,
+  ]) {
+    expect(invalidationsFor([event], 'p')).toEqual(
+      expect.arrayContaining([
+        ['prelabelPhoto', 'p'],
+        ['dataset', 'p'],
+        ['results', 'p'],
+        ['review-queue', 'p', 'label-claim'],
+      ]),
+    );
+  }
+  expect(invalidationsFor([ok('get_prelabel_photo', {})], 'p')).not.toContainEqual([
+    'prelabelPhoto',
+    'p',
+  ]);
+});
+
 it('삭제 결과와 삭제 직전 충돌 모두 현재 검사·전송 대기와 프로젝트 목록을 갱신한다', () => {
   const error: ServerEvent = {
     type: 'error',
@@ -101,8 +132,8 @@ it('재색인 완료와 변경으로 인한 거절 뒤에 사진, 모델 및 보
 });
 
 describe('검사별 도우미 예시', () => {
-  it('양품과 불량을 가르는 검사에서만 정상 이름표를 언급한다', () => {
-    expect(startersFor('data', 'goodbad').some((s) => s.text.includes('정상 이름표'))).toBe(true);
+  it('양품과 불량을 가르는 검사에서만 양품 라벨을 언급한다', () => {
+    expect(startersFor('data', 'goodbad').some((s) => s.text.includes('양품 라벨'))).toBe(true);
     for (const [task, subject] of [
       ['kinds', '종류'],
       ['location', '박스'],
@@ -118,7 +149,7 @@ describe('검사별 도우미 예시', () => {
         const items = startersFor(where, task);
         expect(items.length).toBeGreaterThan(0);
         for (const item of items) {
-          expect(item.text).not.toContain('정상 이름표');
+          expect(item.text).not.toContain('양품 라벨');
           expect(item.text).toMatch(/십시오\.$/);
         }
       }
@@ -162,7 +193,23 @@ describe('invalidationsFor: 도우미가 바꾼 것을 화면이 다시 읽는�
     ]);
   });
 
-  it('사진·이름표를 바꾸면 사진 목록, 학습 준비 상태, 프로젝트를 다시 읽는다', () => {
+  it.each(['exclude_photos', 'restore_photos', 'purge_excluded'])(
+    '%s 뒤에는 제외한 사진과 저장 공간을 갱신한다',
+    (tool) => {
+      expect(keys([ok(tool, {})])).toEqual(
+        expect.arrayContaining(['organize', 'disk'].map((key) => JSON.stringify([key, P]))),
+      );
+    },
+  );
+
+  it.each(['create_snapshot', 'delete_snapshot'])(
+    '%s 뒤 스냅샷 목록과 비교 결과를 다시 읽는다',
+    (tool) => {
+      expect(keys([ok(tool, {})])).toContain(JSON.stringify(['organize', P]));
+    },
+  );
+
+  it('사진·라벨을 바꾸면 사진 목록, 학습 준비 상태, 프로젝트를 다시 읽는다', () => {
     for (const tool of [
       'import_photos',
       'patch_photo',
@@ -183,7 +230,7 @@ describe('invalidationsFor: 도우미가 바꾼 것을 화면이 다시 읽는�
     expect(keys([ok('put_annotation', {})])).toContain('["results","a1b2c3d4"]');
   });
 
-  it('정상 이름표를 바꾸면 결과(합격/불합격 해석)도 다시 읽는다', () => {
+  it('양품 라벨을 바꾸면 결과(합격/불합격 해석)도 다시 읽는다', () => {
     expect(keys([ok('patch_project', { normalLabel: 'x' })])).toEqual(
       expect.arrayContaining(['["projects"]', '["project","a1b2c3d4"]', '["results","a1b2c3d4"]']),
     );
@@ -215,9 +262,13 @@ describe('invalidationsFor: 도우미가 바꾼 것을 화면이 다시 읽는�
     );
   });
 
-  it('판정은 시험 사진 목록을, 결과 확인은 결과를 다시 읽는다', () => {
+  it('판정은 시험 사진 목록을, 결과 확인과 모델 비교는 시험 사용 기록도 다시 읽는다', () => {
     expect(keys([ok('predict', { verdict: 'OK' })])).toContain('["samples","a1b2c3d4"]');
-    expect(keys([ok('model_results', { total: 1 })])).toEqual(['["results","a1b2c3d4"]']);
+    expect(keys([ok('model_results', { total: 1 })])).toEqual([
+      '["results","a1b2c3d4"]',
+      '["models","a1b2c3d4"]',
+    ]);
+    expect(keys([ok('compare_models', {})])).toEqual(['["models","a1b2c3d4"]']);
   });
 
   it('읽기만 한 단계와 실패한 단계는 아무것도 무효화하지 않는다', () => {

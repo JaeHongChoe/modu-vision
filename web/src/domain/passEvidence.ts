@@ -4,11 +4,10 @@ import type { CaptureRow, FieldCounts, PassEvidence } from '../api/passEvidence'
  * 자동 합격 근거의 화면 상태.
  * - open: 독립 검증으로 목표를 만족해 자동 합격이 열려 있다
  * - held: 근거가 모자라거나 놓친 불량이 있어 보류 중
- * - released: 보류 사유가 있지만 담당자가 먼저 허용했다 (감사 기록)
- * - goodOnly: 양품만으로 기준을 정했다. 불량 검증이 없다 (현장 근거 계약이 없는 이전 서버)
- * - unverified: 양품만으로 시작해 "미검증 상태에서 합격 허용"으로 열려 있다. 불량 검증은 아직 없다
+ * - goodOnly: 양품만으로 기준을 정했고 불량 검증이 없다. 보류 사유가 없어도 검증된 허용으로 표시하지 않는다
+ * 보류 사유가 있으면 언제나 held다. 담당자의 예외는 어떤 유형에도 없다 (backend/api/v2/exception_policy.py).
  */
-export type EvidenceState = 'open' | 'held' | 'released' | 'goodOnly' | 'unverified';
+export type EvidenceState = 'open' | 'held' | 'goodOnly';
 
 /** 영역이나 합격선이 달라져도 이전 중지 기록을 먼저 확인한다. */
 export function isModelStop(reason?: string | null): boolean {
@@ -23,20 +22,13 @@ export function evidenceState(e: PassEvidence): EvidenceState {
   if (isModelStop(e.reason)) return 'held';
   // 현장 근거를 계산하지 않은 모델(이전 서버·현장 설정 전): 양품만으로 정한 모델은 늘 "불량 검증 없음"
   if (e.onlyGood && typeof e.verified !== 'boolean') return 'goodOnly';
-  if (!e.reason) return e.onlyGood && e.verified !== true ? 'unverified' : 'open';
-  return e.override ? 'released' : 'held';
+  if (e.reason) return 'held';
+  return e.onlyGood && e.verified !== true ? 'goodOnly' : 'open';
 }
 
-/** 지정 전에 허용한 단일 사진 예외는 폴더 검사에 적용되지 않으며 지정하면서 해제된다. */
-export function folderPassHeld(
-  e: PassEvidence | null | undefined,
-  activeModelId: string | null | undefined,
-): boolean {
-  if (!e) return false;
-  const state = evidenceState(e);
-  return (
-    state === 'held' || (state === 'released' && (!activeModelId || activeModelId !== e.modelId))
-  );
+/** 폴더 검사에서 합격 후보를 모두 사람이 확인하는가 */
+export function folderPassHeld(e: PassEvidence | null | undefined): boolean {
+  return !!e && evidenceState(e) === 'held';
 }
 
 /** 목표와 비교해 보수적으로 읽도록 놓침 상한을 백분율 소수 첫째 자리에서 올린다. */

@@ -7,6 +7,7 @@ import { result, server as M } from '../../messages';
 import { trainingState as S } from '../../messages.trainingState';
 import { passEvidenceFromOperating, passEvidenceFromPolicy } from '../passEvidence';
 import { confidencePercent } from '../../domain/num';
+import { roundFraction } from '../../domain/progress';
 import { modelInputBlocked, setupTask } from '../../domain/tasks';
 import { UNLABELED } from '../../domain/dataset';
 import type {
@@ -48,7 +49,7 @@ export function splitJobId(id: string): { projectId: string; jobId: string } | n
   return { projectId: id.slice(0, i), jobId: id.slice(i + 1) };
 }
 
-/** 이름표 id = 이름 앞에 접두어를 붙인 것 (이름이 칸 이름 'unlabeled'와 겹쳐도 구분된다). */
+/** 라벨 id = 이름 앞에 접두어를 붙인 것 (이름이 칸 이름 'unlabeled'와 겹쳐도 구분된다). */
 const LABEL_PREFIX = 'l:';
 export const labelId = (name: string): string => `${LABEL_PREFIX}${name}`;
 export const labelNameOf = (id: string): string =>
@@ -142,7 +143,8 @@ export function summaryFromServer(
   cover: Photo | null,
 ): ProjectSummary {
   const p = withoutRestorationJob(source, task);
-  const status = projectStatus(p);
+  // 자동 학습과 후보 시험은 첫 작업이 생기기 전이나 후보 사이에도 진행 중이다.
+  const status = isActive(p.lastTraining?.state) ? 'training' : projectStatus(p);
   const day = monthDay(p.createdAt);
   const made = day ? M.madeOn(day) : '';
   let statusText: string;
@@ -206,7 +208,7 @@ export function summaryFromServer(
     ...(p.createdBy ? { createdBy: p.createdBy } : {}),
     ...(p.latestJob?.createdBy ? { latestTrainingBy: p.latestJob.createdBy } : {}),
     badge,
-    resumeAt: RESUME_AT[p.resume],
+    resumeAt: status === 'training' ? 'train' : RESUME_AT[p.resume],
     latestModelId: p.latestModelId,
     activeModelId: p.activeModelId ?? null,
     cover,
@@ -215,7 +217,7 @@ export function summaryFromServer(
   };
 }
 
-/* ---------- 사진과 이름표 ---------- */
+/* ---------- 사진과 라벨 ---------- */
 /** 미리 보기 주소가 없는 이전 서버는 가장 큰 섬네일을 쓴다. */
 export function previewUrl(thumbnailUrl: string): string {
   if (!thumbnailUrl.includes('/thumbnail')) return thumbnailUrl;
@@ -257,7 +259,7 @@ export function photoFromServer(p: ServerPhoto, url: string, canExport = true): 
 }
 
 /**
- * 받아 둔 사진과 counts로 이름표 칸 데이터를 만든다. 이름표 순서는 counts.labels의 순서.
+ * 받아 둔 사진과 counts로 라벨 칸 데이터를 만든다. 라벨 순서는 counts.labels의 순서.
  * 칸마다 서버가 센 전체 수(count)를 함께 둔다. 받아 둔 사진은 그 앞쪽 일부일 수 있다.
  */
 export function datasetFromServer(
@@ -292,6 +294,7 @@ export function datasetFromServer(
     unlabeled,
     unlabeledCount: Math.max(counts.unlabeled, unlabeled.length),
     ...(duplicateCount === undefined ? {} : { duplicateCount }),
+    settingsRevision: null,
   };
 }
 
@@ -366,13 +369,7 @@ export function trainingJobFromServer(
             ? 2
             : 1;
   // 한 회차가 몇 분씩 걸리는 긴 학습에서도 막대가 움직이도록, 서버가 회차 안의 단계(step/steps)를 주면 반영한다.
-  const inEpoch = j.steps && j.steps > 0 ? Math.min(1, Math.max(0, (j.step ?? 0) / j.steps)) : 0;
-  const fraction =
-    status === 'done'
-      ? 1
-      : epochs
-        ? Math.min(1, (epoch + (epoch < epochs ? inEpoch : 0)) / epochs)
-        : 0;
+  const fraction = status === 'done' ? 1 : roundFraction(j);
   const device = j.device ? M.deviceChosen(j.device) : M.deviceByServer;
   const out: TrainingJob = {
     id: composeJobId(j.projectId, j.id),
@@ -381,7 +378,8 @@ export function trainingJobFromServer(
     status,
     stage,
     stageFraction: fraction,
-    round: epochs ? Math.min(epochs, epoch + 1) : epoch + 1,
+    // 학습 중에는 현재 회차, 검증·저장 이후에는 실제 마친 회차다. 조기 종료 시 목표 횟수를 쓰지 않는다.
+    round: stage >= 3 ? epoch : epochs ? Math.min(epochs, epoch + 1) : epoch + 1,
     // 0이면 서버가 아직 총 횟수를 알려 주지 않은 것 (화면은 "총 N번"을 말하지 않는다)
     totalRounds: epochs,
     trainCount: split.train,
@@ -436,7 +434,7 @@ export function skippedLines(skipped: readonly { name: string; reason: string }[
 const pct = (n: number, d: number): number => (d > 0 ? Math.round((n / d) * 100) : 0);
 const splitWord = M.splitWord;
 
-/** 정답 줄마다 한 문장. 맞힌 수와 어느 이름표로 잘못 봤는지만 말한다. */
+/** 정답 줄마다 한 문장. 맞힌 수와 어느 라벨로 잘못 봤는지만 말한다. */
 export function confusionFacts(c: { labels: string[]; cells: number[][] }): Results['facts'] {
   const out: Results['facts'] = [];
   c.labels.forEach((name, i) => {
@@ -499,6 +497,8 @@ export function wrongFromMistake(
     confidence: m.confidence === null ? 0 : Math.round(m.confidence * 100),
     // 서버가 정답·예측·확신도로 지은 문장 그대로. 원인(조명·흠집 등)은 말하지 않는다.
     reason: m.summary,
+    ...(m.kind ? { kind: m.kind } : {}),
+    ...(current && !current.predictionAvailable ? { predictionGone: true } : {}),
     actions: m.photo ? [{ action: 'relabel', label: M.relabelAction(m.prediction) }] : [],
   };
   if (current === null) {
@@ -533,14 +533,19 @@ export function resultsFromServer(
   canExport = false,
 ): Results {
   const word = splitWord(e.split);
-  const wrong = e.mistakes.map((m) =>
-    wrongFromMistake(
+  const explained = new Map((e.explanationPhotos ?? []).map((p) => [p.photoId, p]));
+  const wrong = e.mistakes.map((m) => {
+    const w = wrongFromMistake(
       m,
       m.photo ? photoFromServer(m.photo, urlOf(m.photo), canExport) : undefined,
       resolved[wrongId(m)],
       e.currentLabels && m.photo ? (e.currentLabels[m.photo.id] ?? null) : undefined,
-    ),
-  );
+    );
+    const map = m.photo ? explained.get(m.photo.id) : undefined;
+    if (map) w.explanationUrl = map.explanationUrl;
+    if (typeof map?.answeredGood === 'boolean') w.answeredGood = map.answeredGood;
+    return w;
+  });
   const empty = e.total === 0;
   const facts = e.confusion
     ? confusionFacts(e.confusion)
@@ -594,8 +599,8 @@ export function resultsFromServer(
 
 /* ---------- 판정 ---------- */
 /**
- * 서버는 예측한 이름표와 확신도를 늘 주고, 정상으로 아는 이름표가 있을 때만 합격/불합격(`verdict`)을 준다.
- * 판정이 없으면 예측한 이름표 자체를 도장으로 보여 주고 합격·불합격이라고 말하지 않는다.
+ * 서버는 예측한 라벨과 확신도를 늘 주고, 정상으로 아는 라벨이 있을 때만 합격/불합격(`verdict`)을 준다.
+ * 판정이 없으면 예측한 라벨 자체를 도장으로 보여 주고 합격·불합격이라고 말하지 않는다.
  */
 export function judgmentFromServer(
   j: ServerJudgment,

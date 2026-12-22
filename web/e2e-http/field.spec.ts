@@ -7,7 +7,7 @@ import { designate } from '../e2e/designate';
 
 test.use({ actionTimeout: 20_000 });
 
-test('사진이 없는 양품과 불량 분류는 종류 분류 안내 없이 사진과 이름표 준비로 연결합니다', async ({
+test('사진이 없는 양품과 불량 분류는 종류 분류 안내 없이 사진과 라벨 준비로 연결합니다', async ({
   page,
 }) => {
   const { id } = await api<{ id: string }>('/projects', {
@@ -31,10 +31,10 @@ test('사진이 없는 양품과 불량 분류는 종류 분류 안내 없이 �
         /합격과 불합격은 판정하지 않습니다|종류별로 나누는 모델|운영 모델을 먼저 지정/,
       ),
     ).toHaveCount(0);
-    const name = path === '' ? '사진 추가' : '사진과 이름표로 이동';
+    const name = path === '' ? '사진 추가' : '사진과 라벨로 이동';
     await page.getByRole('button', { name, exact: true }).click();
     await expect(page).toHaveURL(`/p/${id}/data`);
-    await expect(page.getByRole('heading', { name: '사진과 이름표', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '사진과 라벨', exact: true })).toBeVisible();
   }
 });
 
@@ -44,7 +44,7 @@ test('현장 후보가 없는 프로젝트에서 변화 감지 기준을 저장�
     task: 'classification',
   });
   await page.goto(`/p/${id}/operate/model/field`);
-  await expect(page.getByText(/아직 이름표 후보로 보낸 현장 사진이 없습니다/)).toBeVisible();
+  await expect(page.getByText(/아직 라벨 후보로 보낸 현장 사진이 없습니다/)).toBeVisible();
   for (const width of [1280, 820]) {
     await page.setViewportSize({ width, height: 860 });
     for (const path of ['field', 'drift']) {
@@ -61,11 +61,11 @@ test('현장 후보가 없는 프로젝트에서 변화 감지 기준을 저장�
       await shot(page, `field-${path}-${width}`);
     }
   }
-  await expect(page.getByRole('button', { name: '사진과 이름표로 이동' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '사진과 라벨로 이동' })).toBeVisible();
   await expect(page.getByRole('link', { name: '결과 확인으로' })).toHaveCount(0);
   // 모델이 없는 프로젝트: 표 대신 무엇이 언제 생기는지 한 번 말하고, 허용 범위는 지금 정해 둔다
   await expect(page.getByRole('heading', { name: '운영 모델이 아직 없습니다' })).toBeVisible();
-  await expect(page.locator('#main')).not.toContainText('알 수 없음');
+  await expect(page.locator('#main')).not.toContainText('판단 전');
   await expect(page.locator('#main')).not.toContainText('표준시');
   await page
     .locator('summary')
@@ -80,7 +80,7 @@ test('현장 후보가 없는 프로젝트에서 변화 감지 기준을 저장�
   );
 });
 
-test('현장에서 제안된 이름표를 확인하고 고정한 사진에서 두 모델을 비교한 뒤 사람이 지정합니다', async ({
+test('현장에서 제안된 라벨을 확인하고 고정한 사진에서 두 모델을 비교한 뒤 사람이 지정합니다', async ({
   page,
 }) => {
   test.setTimeout(750_000);
@@ -140,7 +140,7 @@ test('현장에서 제안된 이름표를 확인하고 고정한 사진에서 �
     'value',
     start.body.id + '-' + rows.items.at(-1)!.id,
   );
-  const send = page.getByRole('button', { name: '이름표 후보로 보내기' });
+  const send = page.getByRole('button', { name: '라벨 후보로 보내기' });
   await pick.selectOption(start.body.id + '-' + rows.items[0]!.id);
   const choice = page.locator('.field-choice');
   const number = '검사 번호 ' + start.body.id.slice(0, 6) + ' · No. ' + rows.items[0]!.id;
@@ -171,7 +171,7 @@ test('현장에서 제안된 이름표를 확인하고 고정한 사진에서 �
   if (await flagged.isVisible()) await flagged.click();
   await expect(source).toBeVisible();
   const link = await page
-    .getByRole('link', { name: '이름표 검토', exact: true })
+    .getByRole('link', { name: '라벨 검토', exact: true })
     .getAttribute('href');
   expect(link).toMatch(/\/data\?photo=p_[a-f0-9]{32}$/);
   const linked = await page.context().newPage();
@@ -180,9 +180,9 @@ test('현장에서 제안된 이름표를 확인하고 고정한 사진에서 �
   await linked.close();
   await page
     .locator('summary')
-    .filter({ hasText: /^제안된 이름표 검토/ })
+    .filter({ hasText: /^제안된 라벨 검토/ })
     .click();
-  await page.getByLabel('확정할 이름표').selectOption('불량');
+  await page.getByLabel('확정할 라벨').selectOption('불량');
   await fieldCapture(page, 'proposal');
   const second = await page.context().newPage();
   await second.goto(page.url());
@@ -193,9 +193,9 @@ test('현장에서 제안된 이름표를 확인하고 고정한 사진에서 �
   );
   await second
     .locator('summary')
-    .filter({ hasText: /^제안된 이름표 검토/ })
+    .filter({ hasText: /^제안된 라벨 검토/ })
     .click();
-  await second.getByLabel('확정할 이름표').selectOption('양품');
+  await second.getByLabel('확정할 라벨').selectOption('양품');
   const proposal = second.getByRole('group', { name: '현장0.png' });
   await expect(proposal.getByRole('alert')).toContainText('사진을 불러오지 못했습니다.');
   const accept = proposal.getByRole('button', { name: '제안 채택' });
@@ -255,15 +255,15 @@ test('현장에서 제안된 이름표를 확인하고 고정한 사진에서 �
   const live = await api<{ items: { name: string; label: string }[] }>(base + '/photos?limit=100');
   expect(live.items.find((item) => item.name === '현장0.png')?.label).toBe('불량');
   await second.close();
-  // 이미 확정한 사진은 다시 보내도 기존 이름표를 보존하고 제안 이력만 돌려준다.
+  // 이미 확정한 사진은 다시 보내도 기존 라벨을 보존하고 제안 이력만 돌려준다.
   const resending = page.waitForResponse((r) => r.url().endsWith(base + '/field/candidates'));
   await send.click();
   if ((await resending).status() === 409) await flagged.click();
   await expect(
     page.getByRole('status').filter({ hasText: '판정 이력만 보관했습니다' }),
   ).toContainText('새로 검토할 제안이 없습니다.');
-  await expect(page.getByRole('link', { name: '기존 이름표 보기' })).toBeVisible();
-  await expect(page.getByRole('link', { name: '이름표 검토', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: '기존 라벨 보기' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '라벨 검토', exact: true })).toHaveCount(0);
   await expect(target).toHaveCount(0);
   await expect(page.locator('.stat-row b').first()).toHaveText('1장');
   await pick.selectOption(start.body.id + '-' + rows.items[1]!.id);
@@ -310,11 +310,11 @@ test('현장에서 제안된 이름표를 확인하고 고정한 사진에서 �
     .filter({ hasText: /^고정한 사진으로 모델 비교/ })
     .click();
   await expect(page.getByText(/평가 사진을 고정한 뒤 학습한 모델이 없습니다/)).toBeVisible();
-  await page.getByRole('link', { name: '변화 감지 보기' }).click();
+  await page.getByRole('link', { name: '날짜별 판정 변화 보기' }).click();
   await expect(page.getByText(/11장 검사/)).toBeVisible();
   await expect(page.getByRole('heading', { name: '검사량과 현재 판정' })).toBeVisible();
   await expect(page.locator('.drift-facts')).toContainText('하루 평균 약 1.6장');
-  await expect(page.locator('.drift-facts li').filter({ hasText: '재검 대기' })).toContainText(
+  await expect(page.locator('.drift-facts li').filter({ hasText: '확인 대기' })).toContainText(
     '0장 · 0%',
   );
   const initialReviews = rows.items.filter((r) => r.verdict === 'REVIEW').length;
@@ -363,7 +363,7 @@ test('현장에서 제안된 이름표를 확인하고 고정한 사진에서 �
   await page.reload();
   await expect(page.getByRole('link', { name: '다시 학습하기' })).toBeVisible();
   await expect(page.locator('.stat-row b').first()).toHaveText('10장');
-  await expect(page.getByText(/이름표를 확인한 현장 사진이 10장 이상입니다/)).toBeVisible();
+  await expect(page.getByText(/라벨을 확인한 현장 사진이 10장 이상입니다/)).toBeVisible();
   await fieldCapture(page, 'suggestion');
   const candidate = await trainFast(id);
   expect(candidate).not.toBe(original);
@@ -441,7 +441,7 @@ test('현장 화면에서 응답을 기다리거나 요청이 거절되면 해�
     release();
     await expect(page.getByRole('alert')).toBeVisible({ timeout: 20000 });
     await fieldCapture(page, path + '-error');
-    await page.unroute(endpoint);
+    await page.unrouteAll({ behavior: 'wait' });
     await page.getByRole('button', { name: '다시 시도' }).click();
     await expect(page.locator('#main .card').first()).toBeVisible();
   }

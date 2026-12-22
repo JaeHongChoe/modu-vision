@@ -3,7 +3,7 @@ import type { ModelResultsResponse } from '../src/api/generated';
 import { partImage } from './images';
 import { api, upload, trainFast } from './site-helpers';
 
-test('오판정 사진에서 다른 사람의 수정을 지키고 새로 읽은 이름표로만 다시 저장한다', async ({
+test('오판정 사진에서 다른 사람의 수정을 지키고 새로 읽은 라벨로만 다시 저장한다', async ({
   page,
 }) => {
   test.setTimeout(300_000);
@@ -13,13 +13,13 @@ test('오판정 사진에서 다른 사람의 수정을 지키고 새로 읽은 
     variant: 'goodbad',
   });
   const base = `/projects/${id}`;
-  // 정상과 불량을 같은 모양으로 준비해 오판정 사진이 생기게 한다.
+  // 정상 폴더에 불량과 같은 모양을 섞어 과검출 사진이 생기게 한다. 과검출은 한 사람이 바로 고칠 수 있다.
   await upload(
     id,
-    Array.from({ length: 160 }, (_, i) => ({
+    Array.from({ length: 220 }, (_, i) => ({
       name: `${i}.png`,
-      path: `${i % 2 ? '정상' : '불량'}/${i}.png`,
-      buffer: partImage(1900 + i, false),
+      path: `${i < 120 ? '불량' : '정상'}/${i}.png`,
+      buffer: partImage(1900 + i, i < 160),
     })),
   );
   await api(base, { normalLabel: '정상' }, 'PATCH');
@@ -29,9 +29,9 @@ test('오판정 사진에서 다른 사람의 수정을 지키고 새로 읽은 
   const recorded = await api<ModelResultsResponse>(path);
   expect(recorded.mistakes!.length).toBeGreaterThan(0);
   await page.goto(`/p/${id}/result`);
-  const card = page.locator('.wrong').first();
+  const card = page.locator('.wrong-group.falseAlarm .wrong').first();
   const photoId = await card.locator('[data-photo]').getAttribute('data-photo');
-  const update = card.getByRole('button', { name: '이름표 바꾸기' });
+  const update = card.getByRole('button', { name: '라벨 바꾸기' });
   const current = (await api<ModelResultsResponse>(editPath)).currentLabels![photoId!]!;
   const target = `${base}/photos/${photoId}`;
   await api(target, { label: null, revision: current.revision }, 'PATCH');
@@ -43,7 +43,7 @@ test('오판정 사진에서 다른 사람의 수정을 지키고 새로 읽은 
   expect(
     ((await (await conflict).json()) as ModelResultsResponse).currentLabels![photoId!]!,
   ).toMatchObject({ revision: current.revision + 1, label: null });
-  await expect(card).toContainText('현재 이름표 없음');
+  await expect(card).toContainText('현재 라벨 없음');
   await expect(page.locator('.wrong.fixed')).toHaveCount(0);
   // 이전 창이 읽은 판 없이 보낸 경우에도 서버가 거절하고 목록을 새로 읽는다.
   await page.route(

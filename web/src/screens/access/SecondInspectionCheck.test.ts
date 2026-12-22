@@ -56,7 +56,7 @@ describe('다음 두 사람 확인', () => {
       );
     },
   );
-  it('일반 판정과 같은 이름의 이름표를 구분한다', () => {
+  it('일반 판정과 같은 이름의 라벨을 구분한다', () => {
     expect(firstDecision({ decision: 'NG', source: 'inspection' })).toBe('불합격');
     expect(firstDecision({ decision: 'NG', source: 'photo' })).toBe('NG');
     expect(firstDecision({ decision: '__proto__', source: 'photo' })).toBe('__proto__');
@@ -67,7 +67,7 @@ describe('다음 두 사람 확인', () => {
     expect(nextCheck(items, 'a')?.id).toBe('c');
     expect(nextCheck([item('a'), item('b')], 'a')?.id).toBe('b');
   });
-  it('검사 사진의 두 사람 확인만 고른다 (이름표 확인·재검은 다른 화면이다)', () => {
+  it('검사 사진의 두 사람 확인만 고른다 (라벨 확인·재검은 다른 화면이다)', () => {
     const items = [
       item('p', { source: 'photo' }),
       item('r', { kind: 'inspection', source: undefined }),
@@ -76,7 +76,7 @@ describe('다음 두 사람 확인', () => {
     expect(nextCheck(items, 'done')?.id).toBe('x');
     expect(isInspectionCheck(items[0])).toBe(false);
   });
-  it('검사 사진의 두 사람 확인만 세고 실제와 시험 검사 묶음을 합칩니다', () => {
+  it('검사 사진의 두 사람 확인만 세고 실제와 비운영 검사 묶음을 합칩니다', () => {
     const group = (total: number) => ({ total, mine: 0, rejected: 0 });
     expect(
       checkCount([

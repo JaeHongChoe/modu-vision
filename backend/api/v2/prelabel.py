@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.assistant.catalogue import policy
 from backend.engine.getitune_detection import Detector
-from . import detection, photo_pages, prelabel_metrics as metrics, store
+from . import detection, model_version as reviewed_version, photo_pages, prelabel_metrics as metrics, store
 from .errors import ApiV2Error, not_found
 from .response_models import Extensible, JobResponse, PhotoResponse, PhotoBox, json_response
 
@@ -239,6 +239,8 @@ def start_prelabel(project_id: str, request: Request, body: PrelabelStart):
             routes._model(request, project, body.modelId)
             detector = load_detector(project, body.modelId)
             version = model_version(detector)
+            # After the file has been read: the detector in memory is the one the card was about, or nothing runs.
+            reviewed_version.require(project, body.modelId)
             routes._refuse_while_busy(request, project, "사전 박스를 만들")
             selected = {}
             calibration = read_calibration(db, body.modelId)
@@ -572,7 +574,7 @@ def check_training_reviews(project, state):
                     continue
                 number = _ordered(state).index(pid) + 1
                 raise ApiV2Error(409, "incomplete_prelabel_review",
-                                 f"사진과 이름표에서 {number}번 사진의 사전 박스를 검수하고 사진 확인을 완료한 뒤 학습하십시오.")
+                                 f"사진과 라벨에서 {number}번 사진의 사전 박스를 검수하고 사진 확인을 완료한 뒤 학습하십시오.")
 
 
 def review_view(db, project, state, pid, batch=None):
@@ -699,7 +701,10 @@ def review_prelabel(project_id: str, photo_id: str, job_id: str, request: Reques
                 or batch is not history[0]):
             raise ApiV2Error(409, "prelabel_stale", "사진 또는 라벨이 바뀌었습니다. 사진을 다시 여십시오.")
         at = now()
+        before = dict(photo)
         label_id = apply_review(photo, batch, body, state.get("labels", []), username, at)
+        from .label_requests import refuse_missed_to_good
+        refuse_missed_to_good(project, state, {photo_id: before}, {photo_id: photo}, db)
         db.execute("UPDATE prelabel_batches SET body=? WHERE job=? AND photo=?",
                    (json.dumps(batch), job_id, photo_id))
         event = dict(actor=username, at=at, request=payload, labelId=label_id)

@@ -15,6 +15,7 @@ import type {
 } from '../api/training';
 import { isPatchModel, isExperimentalModel } from '../api/training';
 import { missCounts as MC, training as M } from '../messages';
+import { classReview } from '../messages.routing';
 import { modelName, optionValueLabel } from './modelNames';
 
 type SearchModel = Pick<CatalogueModel, 'model' | 'trainable' | 'ranges' | 'defaults'>;
@@ -123,7 +124,7 @@ export function onlySelectedCandidate(job: Pick<SearchJob, 'selectedModelId' | '
   );
 }
 
-/** 현재의 정상 이름표와 독립적으로 당시 실제로 기록한 지표를 따른다. */
+/** 현재의 양품 라벨과 독립적으로 당시 실제로 기록한 지표를 따른다. */
 export function searchScores(
   rows: readonly Pick<CandidateValidation, 'failed' | 'missed' | 'wrong' | 'total'>[],
 ) {
@@ -154,7 +155,7 @@ export function secondsText(seconds: number): string {
   return s ? `${m}분 ${s}초` : `${m}분`;
 }
 
-/** 모델 기록이 동결 특징 분류기(이어 학습·위치 설명 없음)인가 */
+/** 모델 기록이 동결 특징 분류기(이어 학습 없음)인가 */
 export const isFastClassifier = (model: string | null | undefined): boolean =>
   typeof model === 'string' && model.startsWith('frozen_');
 
@@ -450,7 +451,7 @@ export function comparable(
   return !!digests[0]?.trim() && digests.every((d) => d === digests[0]);
 }
 
-/** 배열은 모델이 저장한 순서와 이름이 확인될 때만 대응시킨다. 현재 이름표는 바뀌었을 수 있다. */
+/** 배열은 모델이 저장한 순서와 이름이 확인될 때만 대응시킨다. 현재 라벨은 바뀌었을 수 있다. */
 export function recordedWeights(value: unknown, names: unknown, segmentation: boolean) {
   if (!value || typeof value !== 'object') return null;
   const ordered = Array.isArray(value);
@@ -585,7 +586,10 @@ export function metricLine(split: 'val' | 'test', m: MetricSummary | null): stri
   if (m.correct != null && m.missed == null && m.wrong == null)
     parts.push(M.metricCorrect(m.correct));
   if (m.failed) parts.push(M.metricFailed(m.failed));
-  return parts.length > 0 ? `${head}: ${parts.join(' · ')}` : head;
+  if (m.notRecomputed != null) parts.push(M.metricNotRecomputed(m.notRecomputed));
+  const errors =
+    m.misclassifiedDefects == null ? '' : `${classReview.count(m.misclassifiedDefects)} · `;
+  return errors + (parts.length > 0 ? `${head}: ${parts.join(' · ')}` : head);
 }
 
 /** 카탈로그의 기본값을 칸에 보일 문장으로. 서버가 정하는 값(null)이나 없는 값은 null이다. */

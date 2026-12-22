@@ -255,9 +255,9 @@ def test_snapshots_freeze_compare_filter_and_export(server, project):
     exported = api.get(base(project) + f"/snapshots/{snap['id']}/export")
     assert exported.status_code == 200 and exported.content.startswith(b"\xef\xbb\xbf")
     rows = exported.content.decode("utf-8-sig").splitlines()
-    assert rows[0].startswith("사진 번호,파일,이름표") and len(rows) == 17
+    assert rows[0].startswith("사진 번호,파일,라벨") and len(rows) == 17
     states = {row.split(",")[1]: row.split(",")[-1] for row in rows[1:]}
-    assert states["NG-7.png"] == "삭제됨" and states["OK-1.png"] == "이름표 바뀜"
+    assert states["NG-7.png"] == "삭제됨" and states["OK-1.png"] == "라벨 바뀜"
     assert states["OK-2.png"] == "태그·정보 바뀜" and states["OK-3.png"] == "같음"
     apply(api, project, {"ids": [tagged]}, lot={"mode": "clear"})
     assert set(search(api, project, **changed_info)["ids"]) == {info_only, tagged}
@@ -308,10 +308,17 @@ def test_today_reads_pending_work_without_initializing_unused_stores(server):
     assert summary["items"][0]["id"] == "photo/pending"
     assert stores() == (False, [])
 
-    # A later inspection must be visible on the next read, even after an empty first read.
+    # A later inspection must be visible on the next read, even after an empty first read. Its kept photo is
+    # stored with it: a record whose kept photo cannot be read is counted with the records without a photo.
+    from hashlib import sha256
+    from backend.tests.test_api_v2 import png
+    kept = png()
     with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("create table if not exists mes.field_images(digest text primary key, data blob not null)")
+        db.execute("insert into mes.field_images values(?,?)", (sha256(kept).hexdigest(), kept))
         decision_records.save(db, dict(decisionId="pending", source="api", name="part.png", verdict="재검",
-                                       fieldImageAvailable=True, time="2026-01-01T00:00:00Z", reasons=[]))
+                                       fieldImageAvailable=True, photoHash=sha256(kept).hexdigest(),
+                                       time="2026-01-01T00:00:00Z", reasons=[]))
     summary = api.get(base(pid) + "/review?summary=true").json()
     assert summary["counts"] == {"photo": 1, "line": 1}
     assert [item["id"] for item in summary["items"]] == ["line/pending", "photo/pending"]
@@ -400,3 +407,47 @@ def test_backup_restore_can_rewrite_the_organised_catalogue(server, project):
     catalogue, = Path(scoped(app, project)["project_dir"]).rglob("catalog.sqlite")
     rebind_db(catalogue, "/old-root", "/new-root")
     assert search(api, project, tags=["복원 확인"])["matched"] == 16
+
+
+def test_today_queue_includes_projects_beyond_the_first_page_and_isolates_errors(server, monkeypatch):
+    from backend.api.v2 import review_queue
+    from backend.api.v2.errors import ApiV2Error
+
+    _, api = server
+    # The module shares a server. Every earlier project visible to this single
+    # user must also be present, even when this test runs after the large catalogue.
+    existing = set()
+    while True:
+        page = api.get("/api/v2/projects", params={"offset": len(existing), "limit": 500})
+        rows = page.raise_for_status().json()["items"]
+        ids = {row["id"] for row in rows}
+        assert len(ids) == len(rows) and existing.isdisjoint(ids)
+        existing.update(ids)
+        if len(rows) < 500:
+            break
+    first, broken, missing, *empty, latest = [create(api, name=f"확인 {i}") for i in range(103)]
+    job = api.post(base(first) + "/imports", files=[
+        ("files", (f"part_{i}.png", png(dot=i))) for i in range(5)
+    ]).raise_for_status().json()
+    assert wait(api, first, job["id"])["state"] == "done"
+    individual = api.get(base(first) + "/review?summary=true").json()
+    original = review_queue.entries
+
+    def entries(project, *args, **kwargs):
+        if project["id"] == broken:
+            raise OSError("private storage path")
+        if project["id"] == missing:
+            raise ApiV2Error(409, "review_origin_missing", "unlinked")
+        yield from original(project, *args, **kwargs)
+
+    monkeypatch.setattr(review_queue, "entries", entries)
+    today = "/review?summary=true&includeOtherProjects=true"
+    for anchor in (latest, broken):
+        response = api.get(base(anchor) + today)
+        assert response.status_code == 200 and "private storage path" not in response.text
+        data = response.json()
+        assert data["unavailable"] == {broken: "unavailable", missing: "review_origin_missing"}
+        assert data["otherProjects"][first] == individual["items"]
+        assert data["otherProjects"][first][0]["group"]["total"] == 5
+        assert set(data["otherProjects"]) == {*existing, first, *empty, latest} - {anchor}
+        assert all(data["otherProjects"][pid] == [] for pid in empty)

@@ -29,6 +29,7 @@ import {
   mappingOf,
   mergedGroups,
   rowsFromPreview,
+  visibleSpelling,
   sameOptions,
   reservedMaskName,
   type MappingRow,
@@ -38,6 +39,7 @@ import { server, upload } from '../../messages';
 import { selectedFolder } from '../../domain/uploadPlan';
 import { formatBytes } from '../../domain/format';
 import { exchange as M } from '../../messages.site';
+import { recorded as recordedMiss } from '../../messages.labelRequests';
 import { photoWork } from '../../messages.photowork';
 import { matchLevel } from '../../domain/labelMatch';
 
@@ -48,7 +50,7 @@ const L = photoWork.labelMatch;
 export type ExchangeMode = 'import' | 'export';
 
 /**
- * 이름표 가져오기(미리보기 → 매핑 → 가져오기) 또는 내보내기. 사진과 이름표 화면의 도구 메뉴가 서랍 안에 연다.
+ * 라벨 가져오기(미리보기 → 매핑 → 가져오기) 또는 내보내기. 사진과 라벨 화면의 도구 메뉴가 서랍 안에 연다.
  * 미리보기에서 올린 원본은 서버에 임시 보관하고 프로젝트 등록은 가져오기에서 한다.
  */
 export type LabelFolder = { files: File[]; format: LabelFormat };
@@ -58,7 +60,7 @@ type ExchangeProps = {
   mode: ExchangeMode;
   initial: LabelFolder | null;
   onPhotosOnly: (files: File[]) => void;
-  /** 가져오기를 마쳤다. 사진 가장자리에서 자른 도형 수를 이름표 보드 첫 줄에 다시 보이게 넘긴다 */
+  /** 가져오기를 마쳤다. 사진 가장자리에서 자른 도형 수를 라벨 보드 첫 줄에 다시 보이게 넘긴다 */
   onApplied?: (clipped: number) => void;
 };
 
@@ -243,6 +245,10 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
   }, [clippedApplied]);
   // 적용한 뒤에는 미리보기를 닫는다 (같은 자료를 두 번 가져오는 단추가 남지 않게).
   const p = applied ? undefined : report?.preview;
+  // 같게 보이는 철자 중 미리보기 때 매핑하지 않은 것. 사람이 정하기 전에는 가져오지 않는다 (서버도 거절한다).
+  const lookalikes = Object.entries(p?.classCollisions ?? {}).filter(
+    ([s, e]) => s !== e && !(s in (report?.options.mapping ?? {})),
+  );
   const match = p ? matchLevel(p) : 'ok';
   const changed = report !== null && !fresh;
   const mappingChanged =
@@ -544,7 +550,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                   <caption className="flabel">{skippedDuplicates ? M.mapAll : M.mapTitle}</caption>
                   <thead>
                     <tr>
-                      <th scope="col">원래 이름표</th>
+                      <th scope="col">원래 라벨</th>
                       <th scope="col">개수</th>
                       <th scope="col">새 이름</th>
                       <th scope="col">{M.mapSkip}</th>
@@ -553,7 +559,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                   <tbody>
                     {Object.entries(rows).map(([name, row]) => (
                       <tr key={name}>
-                        <th scope="row">{name}</th>
+                        <th scope="row">{visibleSpelling(name)}</th>
                         <td>
                           {M.mapCount(
                             baseline.current?.sourceLabelsPerClass?.[name] ??
@@ -575,7 +581,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                                   ? 'exchange-name-error'
                                   : undefined
                             }
-                            aria-label={M.mapTarget(name)}
+                            aria-label={M.mapTarget(visibleSpelling(name))}
                             onChange={(e) =>
                               setRows({ ...rows, [name]: { ...row, target: e.target.value } })
                             }
@@ -586,7 +592,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                             type="checkbox"
                             checked={row.skip}
                             disabled={busy}
-                            aria-label={M.mapSkipAria(name)}
+                            aria-label={M.mapSkipAria(visibleSpelling(name))}
                             onChange={(e) =>
                               setRows({ ...rows, [name]: { ...row, skip: e.target.checked } })
                             }
@@ -603,7 +609,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
               {eligible > 0 && !invalid && Object.keys(mergedNote).length > 0 && (
                 <p className="small">
                   {Object.entries(mergedNote)
-                    .map(([target, from]) => `${from.join(', ')} → ${target}`)
+                    .map(([target, from]) => `${from.map(visibleSpelling).join(', ')} → ${target}`)
                     .join(' · ')}
                 </p>
               )}
@@ -621,12 +627,30 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                 </div>
               )}
 
-              {!mappingChanged &&
-                Object.entries(p.classCollisions).map(([s, e]) => (
-                  <p key={s} className="small">
-                    {M.collision(s, e)}
+              {lookalikes.length > 0 && (
+                <div role="alert">
+                  <p className="small">
+                    <b>{M.spellingBlocked}</b>
                   </p>
-                ))}
+                  {lookalikes.map(([s, e]) => (
+                    <p key={s} className="small">
+                      {M.spelling(
+                        visibleSpelling(s),
+                        p.sourceLabelsPerClass?.[s] ?? 0,
+                        visibleSpelling(e),
+                      )}
+                    </p>
+                  ))}
+                </div>
+              )}
+              {!mappingChanged &&
+                Object.entries(p.classCollisions)
+                  .filter(([s, e]) => s === e || s in (report?.options.mapping ?? {}))
+                  .map(([s, e]) => (
+                    <p key={s} className="small">
+                      {M.collision(visibleSpelling(s), e)}
+                    </p>
+                  ))}
               <FileWarning text={M.unmatched(p.unmatchedFiles.length)} files={p.unmatchedFiles} />
               {(p.boxesClipped > 0 || p.boxesDropped > 0) && (
                 <div className="exchange-geometry" role="note">
@@ -704,7 +728,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                 </Button>
                 <Button
                   variant={match === 'none' || changed || !eligible ? 'default' : 'primary'}
-                  disabled={!fresh || busy || !eligible}
+                  disabled={!fresh || busy || !eligible || lookalikes.length > 0}
                   onClick={runImport}
                 >
                   {duplicatePolicy === 'attach'
@@ -758,6 +782,9 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                 </b>
               </p>
               {skippedDuplicates > 0 && <p>{M.duplicateSkipped(skippedDuplicates)}</p>}
+              {!!applied.value.recordedDefects && (
+                <p>{recordedMiss.imported(applied.value.recordedDefects)}</p>
+              )}
               <p className="small">{M.appliedWhere(applyTask(task))}</p>
               {report && Object.keys(report.preview.labelsPerClass).length > 0 && (
                 <div>

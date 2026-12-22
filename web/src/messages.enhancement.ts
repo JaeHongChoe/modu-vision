@@ -67,7 +67,7 @@ export const enhancement = {
     exclusiveMin ? `${lo} 초과 ${hi} 이하` : `${lo} ~ ${hi}`,
   gridLegend: '평탄장 교정 밝기 (3×3, 1~255)',
   gridHint:
-    '카메라로 균일한 면을 찍어 잰 9칸의 밝기입니다. 왼쪽 위부터 오른쪽 아래까지 차례로 입력합니다.',
+    '카메라로 균일한 면을 찍어 측정한 9칸의 밝기입니다. 왼쪽 위부터 오른쪽 아래까지 차례로 입력합니다.',
   gridCell: (n: number) => `교정 밝기 ${n}번째 칸`,
   nameLabel: '설정 이름',
   nameHint: '비워 두면 방법 이름을 씁니다.',
@@ -113,10 +113,10 @@ export const enhancement = {
   recipeOff: '꺼짐',
   recipeOffDefault: '꺼짐 (기본)',
   recipeOn: '켜짐',
-  recipeCurrent: '지금 설정',
+  recipeCurrent: '현재 설정',
   recipeNone: '다음 학습부터는 보정을 쓰지 않습니다. 원본을 그대로 검사합니다.',
   recipeInUse: '이미 이 방법과 값으로 설정되어 있습니다.',
-  recipeMismatch: '저장 응답이 요청과 달라 설정을 다시 읽었습니다. ‘지금 설정’을 확인하십시오.',
+  recipeMismatch: '저장 응답이 요청과 달라 설정을 다시 읽었습니다. ‘현재 설정’을 확인하십시오.',
   recipeLearnedOffReason:
     '학습형 보정은 보정이 만든 얼룩과 실제 불량을 구별할 수 없어 자동 판정을 내리지 않고 재검으로 보냅니다.',
   recipeSet: '이 방법을 검사 전처리로 설정',
@@ -128,13 +128,13 @@ export const enhancement = {
   recipeOffSaved: '검사 전처리를 껐습니다. 다음 학습부터 원본을 씁니다.',
   recipeBusy: '학습이나 검사가 진행 중이면 바꿀 수 없습니다. 끝난 뒤에 바꾸십시오.',
   recipeExisting: '이미 학습한 모델은 학습할 때의 설정을 계속 씁니다.',
-  recipeCheck: '설정하기 전에 검사 영향 확인에서 놓친 불량이 늘지 않는지 보십시오.',
+  recipeCheck: '설정하기 전에 검사 영향 확인에서 양품으로 본 불량이 늘지 않는지 보십시오.',
   openImpact: '검사 영향 확인 열기',
-  recipeReadFailed: '지금 설정된 검사 전처리를 읽지 못했습니다.',
+  recipeReadFailed: '현재 설정된 검사 전처리를 읽지 못했습니다.',
   modelsFailed: '복원 모델 목록을 읽지 못했습니다.',
   jobMissing: '마지막 복원 학습 기록이 없습니다. 사진 쌍을 확인한 뒤 새로 학습할 수 있습니다.',
   jobFailed: '복원 학습 상태를 확인하지 못했습니다. 서버에서 계속 학습 중일 수 있습니다.',
-  cancelFailed: '복원 학습을 멈추지 못했습니다. 학습 상태를 다시 확인하십시오.',
+  cancelFailed: '복원 학습을 중지하지 못했습니다. 학습 상태를 다시 확인하십시오.',
   recipeFailed: '검사 전처리를 바꾸지 못했습니다.',
   unsupportedTask: '검사 전처리는 분류·검출·분할 프로젝트에서 설정합니다.',
 
@@ -194,15 +194,15 @@ export const enhancement = {
   trainingState: {
     queued: '대기 중',
     running: '학습하는 중',
-    stopping: '멈추는 중',
-    stopped: '멈췄습니다',
+    stopping: '중지하는 중',
+    stopped: '중지했습니다',
     done: '학습을 마쳤습니다',
     failed: '학습에 실패했습니다',
   } as Record<string, string>,
   progressLabel: '복원 학습 진행',
   progressNote: '진행률은 표시되지 않습니다. 끝나면 아래 결과에 나타납니다.',
   stop: '학습 멈추기',
-  stopping: '멈추는 중…',
+  stopping: '중지하는 중…',
   cpuNote: '복원 학습은 CPU에서 실행됩니다. 장면 수에 따라 시간이 걸립니다.',
 
   // 결과 (복원)
@@ -233,7 +233,7 @@ export const enhancement = {
   ssimNote: '1에 가까울수록 구조가 같습니다.',
   sharpnessNote: '잡음이 늘어도 커집니다. 선명해졌다는 뜻으로 읽지 마십시오.',
   metricsLimit:
-    '이 수치는 이 프로젝트의 검증·시험 사진에서 목표 사진과 얼마나 가까운지를 잰 것이며, 검사 정확도를 뜻하지 않습니다.',
+    '이 수치는 이 프로젝트의 검증·시험 사진에서 목표 사진과 얼마나 가까운지를 측정한 값이며, 검사 정확도를 뜻하지 않습니다.',
   degradationTrained: '합성 열화로 학습했습니다',
   realTrained: '실제 입력 사진으로 학습했습니다',
   trainedOnlyHere:
@@ -247,13 +247,13 @@ export const enhancement = {
   packageBody:
     '원본과 다른 파일 이름을 지정해 파생 사진을 저장하십시오. 사진 복원은 합격·불합격을 판정하지 않습니다.',
   previewRestored: '복원한 사진 미리보기',
-  previewTry: '사진에 직접 써 보기',
-  previewTryLead: '이 복원 모델을 올린 사진에 적용해 원본과 비교해 봅니다.',
+  previewTry: '사진에 적용해 확인',
+  previewTryLead: '이 복원 모델을 올린 사진에 적용해 원본과 비교합니다.',
 
-  // 사진과 이름표 (복원 프로젝트)
-  dataTitle: '사진과 이름표',
+  // 사진과 라벨 (복원 프로젝트)
+  dataTitle: '사진과 라벨',
   dataLead:
-    '복원에 쓸 사진을 올립니다. 이름표는 없고, 쌍을 짓는 일은 학습 단계에서 합니다. 올린 사진은 원본 그대로 보관됩니다.',
+    '복원에 쓸 사진을 올립니다. 라벨은 없고, 쌍을 짓는 일은 학습 단계에서 합니다. 올린 사진은 원본 그대로 보관됩니다.',
   dataCount: (n: number) => `올린 사진 ${num(n)}장`,
   dataEmpty: '아직 올린 사진이 없습니다.',
   dataNext: '다음: 학습에서 사진 쌍을 고릅니다',
@@ -274,7 +274,7 @@ export const enhancement = {
     `‘${name}’ 모델로 시험 사진 ${num(count)}장을 보정 전후에 각각 판정합니다.`,
   impactEvidence: '시험 결과를 보고 보정 방법을 정했다면 새 사진으로 최종 성능을 확인하십시오.',
   impactSorting:
-    '이 모델은 사진을 종류별로 분류합니다. 양품과 불량을 판정하지 않아 보정 전후의 놓친 불량과 과검출을 비교할 수 없습니다.',
+    '이 모델은 사진을 종류별로 분류합니다. 양품과 불량을 판정하지 않아 보정 전후의 불량 오분류와 과검출을 비교할 수 없습니다.',
   impactModelNone: '비교할 검사 모델이 없습니다. 먼저 학습하십시오.',
   impactModelUsed: '운영 모델',
   impactLatest: '최근 학습 · 운영 모델 미지정',
@@ -294,29 +294,29 @@ export const enhancement = {
   impactFirstSplit:
     '다른 모델을 고르거나 새 프로젝트의 첫 학습 전에 ‘학습 방식’에서 ‘학습·검증·시험 비율 정하기’를 선택하십시오. 첫 학습 뒤에는 비율을 바꿀 수 없습니다.',
   impactMorePhotos:
-    '다른 모델을 고르거나 양품과 불량 사진을 더 모아 다시 학습하십시오. 분류 기본 설정은 이름표가 있는 사진이 30장 이상일 때 시험 사진을 따로 둡니다.',
+    '다른 모델을 고르거나 양품과 불량 사진을 더 모아 다시 학습하십시오. 분류 기본 설정은 라벨이 있는 사진이 30장 이상일 때 시험 사진을 따로 둡니다.',
   impactFrozen:
-    '모델을 학습할 때 정해진 검증·시험 사진만 씁니다. 그 뒤에 사진이나 이름표를 바꿨다면 다시 학습하십시오.',
+    '모델을 학습할 때 정해진 검증·시험 사진만 씁니다. 그 뒤에 사진이나 라벨을 바꿨다면 다시 학습하십시오.',
   impactDescriptors: '시험 사진 수',
   impactTotals: (split: string, total: number, defects: number) =>
     `${split} ${num(total)}장 (불량 ${num(defects)}장)`,
-  impactNewTitle: '새로 놓친 불량',
+  impactNewTitle: '미검 위험이 커진 불량',
   impactNewLead:
-    '보정 후 새로 합격 후보가 되거나 양품으로 분류된 불량입니다. 재검하던 불량이 합격으로 바뀐 경우도 셉니다.',
-  impactNewNone: '새로 놓친 불량은 없습니다.',
-  impactNewSome: (n: number) => `새로 놓친 불량 ${num(n)}장`,
+    '보정 후 처음으로 양품으로 오분류하거나 합격 후보로 본 불량입니다. 재검에서 합격으로 바뀐 불량도 포함합니다.',
+  impactNewNone: '미검 위험이 커진 불량은 없습니다.',
+  impactNewSome: (n: number) => `미검 위험이 커진 불량 ${num(n)}장`,
   impactRecovered: (n: number) => `보정으로 다시 잡힌 불량 ${num(n)}장`,
   impactChanged: (n: number) => `판정이 바뀐 사진 ${num(n)}장`,
   impactActions: (n: number) => `판정이 바뀐 사진 ${num(n)}장 보기`,
   impactPhoto: '판정이 바뀐 사진',
   impactUnknownPhoto: '현재 목록에 없는 사진',
-  impactOriginal: '원본 이름표',
+  impactOriginal: '원본 라벨',
   impactDefective: '불량',
   impactNormal: '양품',
   impactVerdict: { OK: '합격', NG: '불합격', REVIEW: '재검' },
-  impactMissedReview: '재검(놓친 불량)',
+  impactMissedReview: '재검(양품으로 본 불량)',
   impactReviewNote:
-    '재검한 사진도 모델이 불량을 양품으로 분류했거나 합격 후보로 판단했으면 놓친 불량에 함께 셉니다.',
+    '양품으로 본 불량에는 판정 기준을 적용하면 합격 후보가 되는 불량과 양품으로 오분류해 재검으로 보낸 불량을 모두 포함합니다.',
   impactPreview: '보정 전후 보기',
   impactPrev: '이전 사진',
   impactNext: '다음 사진',
@@ -326,8 +326,8 @@ export const enhancement = {
     '표의 재검은 모델이 판정을 보류한 사진 수입니다. 학습형 보정을 적용한 모델로 실제 검사할 때는 모든 사진을 재검으로 보냅니다.',
   impactNoIds:
     '바뀐 사진의 목록은 나오지 않고 장수만 표시됩니다. 폴더 검사에는 해당 모델을 학습할 때 정한 보정이 적용됩니다.',
-  impactMissed: '놓친 불량',
-  impactMissedHelp: '불량인데 양품으로 분류하거나 합격 후보로 본 사진',
+  impactMissed: '양품으로 본 불량',
+  impactMissedHelp: '재검으로 보낸 오분류 포함',
   impactFalse: '과검출 (양품을 불합격)',
   impactFalseHelp: '양품인데 불합격으로 판정한 사진',
   impactReview: '재검',
@@ -365,23 +365,24 @@ export const enhancement = {
         : '준비 판정 기록 없음',
     ].join(' · '),
   impactMsNote:
-    '서버에서 사진을 읽기 시작해 판정을 마칠 때까지 잰 시간입니다. 서버 부하에 따라 달라집니다.',
+    '서버에서 사진을 읽기 시작해 판정을 마칠 때까지 측정한 시간입니다. 서버 부하에 따라 달라집니다.',
   worse: '늘었습니다',
   better: '줄었습니다',
   same: '같습니다',
-  verdictRecommended: '이 검증·시험 사진에서는 놓친 불량·과검출·재검이 늘지 않고 일부 줄었습니다',
+  verdictRecommended:
+    '이 검증·시험 사진에서는 양품으로 본 불량·과검출·재검이 늘지 않고 일부 줄었습니다',
   verdictRecommendedNote:
     '이 결과는 이 프로젝트의 검증·시험 사진에서만 확인했습니다. 새 사진에서도 같다는 보장은 없습니다.',
   verdictNot: '이 보정을 추천하지 않습니다',
   why: {
     incomplete:
-      '보정 전후의 검사 장수가 빠졌거나 서로 맞지 않아 놓친 불량을 확인할 수 없습니다. 이 보정을 적용하지 말고 검사 영향 확인을 다시 실행하십시오.',
-    missed_increased: '놓친 불량이 늘었습니다. 한 장이라도 늘면 추천하지 않습니다.',
+      '보정 전후의 검사 장수가 빠졌거나 서로 맞지 않아 양품으로 본 불량을 확인할 수 없습니다. 이 보정을 적용하지 말고 검사 영향 확인을 다시 실행하십시오.',
+    missed_increased: '양품으로 본 불량이 늘었습니다. 한 장이라도 늘면 추천하지 않습니다.',
     new_misses:
-      '보정 후 불량을 새로 놓쳤습니다. 놓친 불량 수가 같아도 새로 놓친 불량이 있으면 추천하지 않습니다.',
+      '보정 후 미검 위험이 커진 불량이 있습니다. 양품으로 본 불량의 전체 장수가 같아도 이런 사진이 있으면 추천하지 않습니다.',
     learned: '학습형 보정은 추천 대상이 아닙니다. 자동 판정 대신 재검으로 보냅니다.',
     no_benefit:
-      '검증·시험에서 놓친 불량·과검출·재검 중 하나라도 늘거나 모두 그대로이면 추천하지 않습니다.',
+      '검증·시험에서 양품으로 본 불량·과검출·재검 중 하나라도 늘거나 모두 그대로이면 추천하지 않습니다.',
     server_declined: '이 보정은 추천 조건을 채우지 못했습니다.',
   } as Record<NotRecommendedWhy, string>,
   contradiction: '서버의 추천이 검사 기준과 달라 추천으로 표시하지 않습니다.',
@@ -404,7 +405,7 @@ export const enhancementErrors: Record<string, string> = {
     '검출과 분할은 사진 크기를 바꾸는 보정을 쓸 수 없습니다. 크기를 유지하는 방법을 고르십시오.',
   enhancement_failed: '사진을 보정하지 못했습니다. 사진 파일을 확인하십시오.',
   enhancement_split_changed:
-    '모델이 학습한 때의 분할과 지금의 사진·이름표가 다릅니다. 이 모델로는 확인할 수 없으니 다시 학습하십시오.',
+    '모델이 학습할 때의 분할과 현재 사진·라벨이 다릅니다. 이 모델로는 확인할 수 없으니 다시 학습하십시오.',
   enhancement_split_overlap:
     '검증·시험 사진이 복원 학습에 쓰였습니다. 같은 사진으로 복원을 학습하고 검사 영향을 확인할 수 없습니다.',
   enhancement_audit_labels: '검증과 시험에 각각 양품과 불량 사진이 있어야 비교할 수 있습니다.',
@@ -418,7 +419,7 @@ export const enhancementErrors: Record<string, string> = {
   unsupported_model:
     '일반 분류·검출·분할 모델을 고르십시오. 패치 모델은 이 비교를 지원하지 않습니다.',
   normal_label_required:
-    '놓친 불량과 과검출을 비교하려면 양품과 불량을 판정하는 모델이 필요합니다.',
+    '불량 오분류와 과검출을 비교하려면 양품과 불량을 판정하는 모델이 필요합니다.',
   model_not_ready: '복원 모델 파일을 찾을 수 없습니다.',
   enhancement_options_required: '사진 쌍 복원 설정을 확인하십시오.',
 };

@@ -28,7 +28,7 @@ export const trainingState = {
   stoppedAt: (at: string) => `중지 시각 ${at}`,
   startedAt: (at: string) => `시작 시각 ${at}`,
   stoppedBy: (who: string) => `${who} 계정이 시작한 학습입니다.`,
-  stoppedLead: '사진과 이름표는 유지됩니다. 준비가 되면 다시 학습하십시오.',
+  stoppedLead: '사진과 라벨은 유지됩니다. 준비가 되면 다시 학습하십시오.',
   /** 실패·중지 앞에 만든 모델이 있을 때 (새 실패가 이전 모델을 가리지 않게 한다) */
   earlierModel: (active: boolean) =>
     active
@@ -37,7 +37,7 @@ export const trainingState = {
   noModel: '아직 사용할 수 있는 모델이 없습니다.',
   causeLabel: '원인',
   nextLabel: '할 일',
-  checkDataFirst: '다시 학습하기 전에 아래에서 사진과 이름표의 학습 조건을 확인하십시오.',
+  checkDataFirst: '다시 학습하기 전에 아래에서 사진과 라벨의 학습 조건을 확인하십시오.',
   causes: {
     gpu_unavailable: {
       reason: '서버가 학습 장치(GPU)를 쓸 수 없었습니다.',
@@ -175,7 +175,7 @@ export const trainingState = {
   home: {
     title: '확인이 필요한 학습',
     readOnly: (count: number) => `학습 실패·중지 기록 ${num(count)}건`,
-    readOnlyLead: '사진과 이름표는 유지됩니다. 다시 학습하려면 프로젝트 담당자에게 요청하십시오.',
+    readOnlyLead: '사진과 라벨은 유지됩니다. 다시 학습하려면 프로젝트 담당자에게 요청하십시오.',
     failedRow: (at: string) => (at ? `학습 실패 · ${at}` : '학습 실패'),
     stoppedRow: (at: string) => (at ? `학습 중지 · ${at}` : '학습 중지'),
     more: (failed: number, stopped: number) =>
@@ -194,11 +194,14 @@ export const trainingState = {
   /** 설정된 GPU를 쓸 수 없을 때 (GPU 화면·오늘·학습 화면 공통) */
   device: {
     title: '학습 장치(GPU)를 쓸 수 없습니다',
+    /** 그 유형의 학습 환경이나 사전 학습 파일이 서버에 없을 때 (장치 문제가 아니므로 GPU 화면을 열지 않는다) */
+    engineTitle: '학습 환경이 설치되지 않아 학습을 시작할 수 없습니다',
+    engineMember: '관리자에게 학습 환경 설치를 요청하십시오.',
     member:
       '관리자에게 서버 GPU 상태 확인을 요청하십시오. 확인이 끝날 때까지 학습을 시작할 수 없습니다.',
     configured: (preference: string, visible: number | null | undefined) =>
       visible == null
-        ? `서버 설정: ${preference} · 학습 환경에 GPU를 물어보지 못했습니다`
+        ? `서버 설정: ${preference} · 학습 환경의 GPU를 조회하지 못했습니다`
         : `서버 설정: ${preference} · 학습 환경에서 보이는 GPU ${ko(visible)}개`,
     openGpu: 'GPU 화면 열기',
   },

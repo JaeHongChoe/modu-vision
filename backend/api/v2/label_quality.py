@@ -301,7 +301,7 @@ def compare(project, state, photo, body):
     classes = class_names(project, state)
     if task in ("classification", "anomaly"):
         if body.label is None or body.label not in classes:
-            raise ApiV2Error(422, "invalid_label", "이름표를 선택하십시오.")
+            raise ApiV2Error(422, "invalid_label", "라벨을 선택하십시오.")
         first = photo.get("label")
         return label_agreement(first, body.label), dict(secondLabel=body.label)
     if task == "detection":
@@ -351,10 +351,12 @@ def trim_agreement_history(state):
 
 
 def second_item(project, state, request, item):
+    from .line_inference import without_photos
     from .review_queue import entries
     if not item.startswith("second/photo/"):
         raise ApiV2Error(404, "not_found", "검토 항목을 찾을 수 없습니다.")
-    row = next((r for r in entries(project, state, request) if r["id"] == item), None)
+    with without_photos():  # the caller holds the project's lock
+        row = next((r for r in entries(project, state, request) if r["id"] == item), None)
     if not row:
         raise ApiV2Error(404, "not_found", "검토 항목을 찾을 수 없습니다.")
     claim = review_claims.active_claim(state, item)

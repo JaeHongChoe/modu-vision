@@ -1,4 +1,11 @@
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import {
+  expect,
+  test,
+  type Browser,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from '@playwright/test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -65,6 +72,26 @@ async function toolsSpan(page: Page): Promise<[number, number]> {
     const boxes = els.map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
     return [Math.min(...boxes.map((r) => r.left)), Math.max(...boxes.map((r) => r.right))];
   });
+}
+
+// Every assistant action that changes stored data waits for a card listing exactly what it will write.
+async function approveWrite(panel: Locator, line: string | RegExp) {
+  const card = panel.locator('[data-approval]').filter({ hasText: line }).last();
+  await expect(card).toBeVisible({ timeout: 90000 });
+  await expect(card.locator('[data-approval-values] summary')).toContainText('실행할 값');
+  await card.getByRole('button', { name: '승인하고 실행' }).click();
+}
+
+async function approveTraining(panel: Locator, speed: '빠르게' | '정밀하게') {
+  const card = panel.locator('[data-approval]').filter({
+    hasText: '모델 학습 작업을 승인하시겠습니까?',
+  });
+  const values = card.locator('[data-approval-values]');
+  await expect(values.getByText('학습 방식', { exact: true })).toBeVisible({ timeout: 30000 });
+  const value = values.locator('dl > div').filter({ hasText: '학습 방식' }).locator('bdi');
+  await expect(value).toBeVisible();
+  await expect(value).toHaveText(speed);
+  await card.getByRole('button', { name: '승인하고 실행' }).click({ timeout: 30000 });
 }
 
 async function ask(page: Page, text: string) {
@@ -175,6 +202,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       await expect(panel.getByRole('button', { name: '보내기', exact: true })).toBeEnabled();
       await panel.getByLabel(/단계가 끝날 때마다 해당 화면으로 안내/).check();
       await panel.getByRole('button', { name: '보내기', exact: true }).click();
+      await approveWrite(panel, '새 프로젝트 ‘도우미 검사’를 만듭니다.');
       await expect(panel.getByRole('heading', { name: '사진이 필요합니다' })).toBeVisible({
         timeout: 90000,
       });
@@ -196,19 +224,28 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       await expect(request.getByText('제외한 파일 1개')).toBeVisible();
       await request.getByRole('button', { name: '첨부하고 계속' }).click();
       await expect(request).toContainText('사진 묶음 1개를 첨부했습니다.', { timeout: 60000 });
+      const photos = panel.locator('[data-approval-files]');
+      await expect(photos.locator('summary')).toContainText('첨부 파일 16개');
+      await photos.locator('summary').click();
+      await expect(photos.locator('bdi')).toHaveCount(16);
+      await expect(photos).toContainText('정상/p0-1.png');
+      await expect(photos).toContainText('불량/p1-8.png');
+      await expect(photos).not.toContainText('메모.txt');
+      await approveWrite(panel, '첨부한 사진 16장을 프로젝트에 넣습니다.');
+      await expect(photos).toHaveCount(0);
 
-      // 질문: 도우미는 어느 이름표가 정상인지 묻는다. 이름표 버튼은 실제 이름이다.
-      await expect(panel.getByRole('heading', { name: '도우미가 묻습니다' })).toBeVisible({
+      // 질문: 도우미는 어느 라벨이 정상인지 묻는다. 라벨 버튼은 실제 이름이다.
+      await expect(panel.getByRole('heading', { name: '도우미의 질문' })).toBeVisible({
         timeout: 90000,
       });
       const steps = panel.getByRole('list', { name: '도우미가 한 일' });
-      await expect(steps.getByText('프로젝트 만들기')).toBeVisible();
+      await expect(steps.getByText('프로젝트 만들기', { exact: true })).toBeVisible();
       await expect(steps.getByText('사진 가져오기', { exact: true })).toBeVisible();
       await expect(
         panel
           .getByRole('list', { name: '도우미가 한 일' })
           .last()
-          .getByText(/사진 16장 · 이름표 없는 사진 0장/),
+          .getByText(/사진 16장 · 라벨 없는 사진 0장/),
       ).toBeVisible();
       await expect(panel.getByRole('button', { name: '정상', exact: true })).toBeVisible();
       await expect(panel.getByRole('button', { name: '불량', exact: true })).toBeVisible();
@@ -221,12 +258,8 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
 
       // A label choice answers the question. Changing the verdict policy and starting
       // a training job each require their own approval before the server acts.
-      for (const operation of ['프로젝트 설정 변경', '모델 학습 시작']) {
-        const approval = panel.locator('[data-approval]').filter({
-          hasText: `${operation} 작업을 실행합니다.`,
-        });
-        await approval.getByRole('button', { name: '승인하고 실행' }).click({ timeout: 30000 });
-      }
+      await approveWrite(panel, '승인하면 프로젝트 설정 변경 작업을 실행합니다.');
+      await approveTraining(panel, '빠르게');
 
       await expect(panel.getByRole('heading', { name: '도우미의 답변' })).toBeVisible({
         timeout: 280000,
@@ -398,12 +431,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
         for (const [word, purpose, lead, receipt] of [
           ['묶음', 'inspect_uploaded', '묶음 검사', '사진 묶음 1개를 첨부했습니다.'],
           ['맞춤', 'crop', '축 정렬', '사진을 첨부했습니다.'],
-          [
-            '이름표',
-            'import_labels',
-            '이름표를 미리 볼',
-            '사진과 이름표 자료 1묶음을 첨부했습니다.',
-          ],
+          ['라벨', 'import_labels', '라벨을 미리 볼', '사진과 라벨 자료 1묶음을 첨부했습니다.'],
           ['한장', 'predict', '판정할 사진', '사진을 첨부했습니다.'],
         ] as const) {
           await ask(member, `[${word}] 필요한 자료를 요청해 주십시오.`);
@@ -427,9 +455,9 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           await choose();
           await expect(card).toContainText(batch ? '사진 2장' : '사진 1장');
           if (labels) {
-            await expect(card).toContainText('이름표 파일 1개');
+            await expect(card).toContainText('라벨 파일 1개');
             const confirm = card.getByRole('checkbox', {
-              name: '사진과 이름표 파일 목록을 확인했습니다.',
+              name: '사진과 라벨 파일 목록을 확인했습니다.',
             });
             await expect(send).toBeDisabled();
             await confirm.check();
@@ -462,7 +490,10 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
             expect(response.status()).toBe(200);
             return (await response.json()).items;
           };
-          await ask(member, '[사진 검사] 첨부한 두 장을 시험 검사해 주십시오.');
+          await ask(
+            member,
+            '[사진 검사] 첨부한 두 장을 묶음 번호 오전 확인으로 비운영 검사해 주십시오.',
+          );
           const card = dock.locator('[data-files]').last();
           const chooser = member.waitForEvent('filechooser');
           await card.getByRole('button', { name: '사진 선택' }).click();
@@ -470,11 +501,16 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           await card.getByRole('button', { name: '첨부하고 계속' }).click();
           const approval = dock.locator('[data-approval]').last();
           await expect(approval).toContainText('검사할 사진 2장');
+          await expect(approval).toContainText('묶음 번호 · 오전 확인');
+          await expect(approval.locator('[data-approval-files] bdi')).toHaveText([
+            photo.name,
+            other.name,
+          ]);
           await expect(approval).toContainText(
             '모델 번호 · ' + meta.latestModelId.replace(/^job_/, '').slice(0, 6),
           );
           await expect(approval).toContainText(
-            '시험 검사입니다. 결과는 자동 합격 근거가 되지 않습니다.',
+            '비운영 검사입니다. 결과는 자동 합격 근거가 되지 않습니다.',
           );
           await expect(approval).not.toContainText(/\b[a-f0-9]{32,}\b/);
           expect(await inspections()).toHaveLength(0);
@@ -488,6 +524,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           await shot(member, 'inspection-approval');
           await approval.getByRole('button', { name: '승인하고 실행' }).click();
           await expect(dock.getByLabel('도우미에게 요청')).toBeEnabled({ timeout: 60000 });
+          await expect(approval.locator('[data-approval-files]')).toHaveCount(0);
           const rows = await inspections();
           expect(rows).toHaveLength(1);
           const row = rows[0];
@@ -503,7 +540,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           await expect(receipt.locator('.tl-status')).toHaveText('접수됨');
           await expect(receipt.locator('.tl-mark')).not.toHaveText('✓');
           await expect(receipt).toContainText('검사 시작 요청을 접수했습니다.');
-          await expect(receipt).toContainText('시험 검사입니다.');
+          await expect(receipt).toContainText('비운영 검사입니다.');
           await receipt.scrollIntoViewIfNeeded();
           await shot(member, 'inspection-accepted');
           const progress = dock.locator('.tl-step').filter({ hasText: '검사 진행 확인' });
@@ -514,13 +551,13 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
             progress.getByRole('progressbar', { name: '사진 처리 진행률' }),
           ).toHaveAttribute('aria-valuenow', '100');
           if (row.reviewCount > 0) {
-            await expect(dock).toContainText(`재검 대기 ${row.reviewCount}장`);
-            await expect(progress.locator('.tl-status.attention')).toHaveText('재검 대기');
+            await expect(dock).toContainText(`확인 대기 ${row.reviewCount}장`);
+            await expect(progress.locator('.tl-status.attention')).toHaveText('확인 대기');
             await expect(progress).toContainText(
               '사람이 판정을 확정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
             );
             await expect(dock.locator('.tl-card.final .tl-reply')).toContainText(
-              `재검 대기 ${row.reviewCount}장`,
+              `확인 대기 ${row.reviewCount}장`,
             );
           } else {
             await expect(progress).toContainText('재검으로 남은 사진이 없습니다.');
@@ -557,7 +594,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       };
       const created = await page.request.post('/api/v2/projects', {
         headers,
-        data: { name: '이름표 확인', task: 'segmentation' },
+        data: { name: '라벨 확인', task: 'segmentation' },
       });
       expect(created.status()).toBe(201);
       const pid = (await created.json()).id;
@@ -576,24 +613,24 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           await ask(
             preview,
             choice === 'changed'
-              ? '[이름표 미리보기] [변경] 확인 상태를 다르게 적용하지 마십시오.'
+              ? '[라벨 미리보기] [변경] 확인 상태를 다르게 적용하지 마십시오.'
               : alreadyReviewed
-                ? '[이름표 미리보기] [검토 완료] 확인한 자료를 가져오십시오.'
-                : '[이름표 미리보기] 확인하지 않은 이름표로 가져오십시오.',
+                ? '[라벨 미리보기] [검토 완료] 확인한 자료를 가져오십시오.'
+                : '[라벨 미리보기] 확인하지 않은 라벨로 가져오십시오.',
           );
           const card = dock.locator('[data-files]').last();
           const chooser = preview.waitForEvent('filechooser');
           await card.getByRole('button', { name: '폴더 선택' }).click();
           await (await chooser).setFiles(folder);
           await expect(card).toContainText('사진 5장');
-          await expect(card).toContainText('이름표 파일 5개');
+          await expect(card).toContainText('라벨 파일 5개');
           await expect(dock).toContainText('확인한 사진 0장 / 0장');
           await expect(dock).not.toContainText('학습용 양품');
           await card.getByRole('checkbox').check();
           await card.getByRole('button', { name: '첨부하고 계속' }).click();
           if (choice === 'changed') {
             await expect(
-              dock.getByRole('heading', { name: '미리 본 이름표를 적용하지 않았습니다' }),
+              dock.getByRole('heading', { name: '미리 본 라벨을 적용하지 않았습니다' }),
             ).toBeVisible();
             await expect(dock.locator('[data-approval]')).toHaveCount(0);
             expect(await photos()).toHaveLength(0);
@@ -602,15 +639,15 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           }
           const approval = dock.locator('[data-approval]').last();
           await expect(approval).toContainText('파일 형식 · LabelMe');
-          await expect(approval).toContainText('사진 5장 중 이름표 자료와 연결된 사진 5장');
-          await expect(approval).toContainText('이름표가 없는 사진 2장');
+          await expect(approval).toContainText('사진 5장 중 라벨 자료와 연결된 사진 5장');
+          await expect(approval).toContainText('라벨이 없는 사진 2장');
           await expect(approval).toContainText(
-            '그중 2장은 파일이 연결됐지만 적용할 이름표가 없습니다.',
+            '그중 2장은 파일이 연결됐지만 적용할 라벨이 없습니다.',
           );
           await expect(approval).toContainText('빠진 표시가 없는지 확인하십시오.');
           await expect(approval).not.toContainText(/\b[a-f0-9]{32,}\b/);
           await expect(approval).toContainText(
-            alreadyReviewed ? '확인한 이름표로 가져오기' : '확인하지 않은 이름표로 가져오기 (권장)',
+            alreadyReviewed ? '확인한 라벨로 가져오기' : '확인하지 않은 라벨로 가져오기 (권장)',
           );
           expect(await photos()).toHaveLength(0);
           const decision = approval.getByRole('button', {
@@ -781,20 +818,20 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       await expect(
         panel.locator('[data-question]').getByText('계속 진행하시겠습니까?', { exact: true }),
       ).toBeVisible({ timeout: 30000 });
-      await expect(panel.getByRole('heading', { name: '도우미가 묻습니다' }).last()).toBeVisible({
+      await expect(panel.getByRole('heading', { name: '도우미의 질문' }).last()).toBeVisible({
         timeout: 30000,
       });
       const question = panel.locator('[data-question]').last();
-      const options = question.getByRole('group', { name: '이름표에서 고르기' });
+      const options = question.getByRole('group', { name: '라벨에서 고르기' });
       await expect(options).toBeHidden();
       await expect(question.getByLabel('답변', { exact: true })).toBeInViewport({ ratio: 1 });
       const note = panel.locator('.ap-stop .small.muted');
       await expect(note).toContainText('해당 작업 화면');
       await expect(note).not.toContainText('학습');
       await shot(page, 'question-continue');
-      await question.getByText('이름표에서 고르기', { exact: true }).click();
+      await question.getByText('라벨에서 고르기', { exact: true }).click();
       await expect(options.getByRole('button', { name: '정상', exact: true })).toBeVisible();
-      await question.getByText('이름표에서 고르기', { exact: true }).click();
+      await question.getByText('라벨에서 고르기', { exact: true }).click();
       await expect(options).toBeHidden();
       await panel.getByRole('button', { name: '도우미 멈추기' }).click();
       await expect(panel.getByRole('heading', { name: '도우미를 멈췄습니다' })).toBeVisible({
@@ -828,7 +865,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
         // 취소한 직전 요청에도 질문이 남습니다. 새 요청에 대한 답변만 입력합니다.
         await expect(panel.locator('.ap-ask')).toContainText(question);
         await expect(panel.getByRole('button', { name: '도우미 멈추기' })).toBeEnabled();
-        await expect(panel.getByRole('heading', { name: '도우미가 묻습니다' })).toBeVisible({
+        await expect(panel.getByRole('heading', { name: '도우미의 질문' })).toBeVisible({
           timeout: 30000,
         });
         const answer = panel.getByLabel('답변', { exact: true });
@@ -896,11 +933,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
 
     await test.step('긴 학습 중에도 패널을 접고 열 수 있고, 학습은 따로 중지한다', async () => {
       await ask(page, '[긴 학습] 꼼꼼하게 학습해 주십시오.');
-      await panel
-        .locator('[data-approval]')
-        .filter({ hasText: '모델 학습 시작 작업을 실행합니다.' })
-        .getByRole('button', { name: '승인하고 실행' })
-        .click({ timeout: 30000 });
+      await approveTraining(panel, '정밀하게');
       await expect(panel.getByRole('progressbar', { name: '작업 진행' }))
         .toBeVisible({ timeout: 90000 })
         .catch(() => undefined);
@@ -972,7 +1005,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
 
     await test.step('로그인이 끝나면 멈추고, 다시 로그인해도 기록이 이어 보인다', async () => {
       await ask(page, '[질문] 세션 확인');
-      await expect(panel.getByRole('heading', { name: '도우미가 묻습니다' }).last()).toBeVisible({
+      await expect(panel.getByRole('heading', { name: '도우미의 질문' }).last()).toBeVisible({
         timeout: 30000,
       });
       const csrf = (await ctx!.cookies()).find((c) => c.name === '__Host-mv-csrf')!.value;
@@ -984,7 +1017,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       await login(page, 'admin');
       // 같은 요청 기록이 질문 상태 그대로 이어진다
       await expect(
-        panelOf(page).getByRole('heading', { name: '도우미가 묻습니다' }).last(),
+        panelOf(page).getByRole('heading', { name: '도우미의 질문' }).last(),
       ).toBeVisible();
       await expect(panelOf(page).getByText('[질문] 세션 확인')).toBeVisible();
       await panelOf(page).getByLabel('답변', { exact: true }).fill('계속');
@@ -1523,7 +1556,9 @@ test('도우미는 내려받을 때 권한과 저장 상태를 다시 확인하�
     const data = await file.createReadStream();
     const content: Buffer[] = [];
     for await (const piece of data) content.push(piece);
-    expect(Buffer.concat(content).toString('utf8')).toMatch(/^\uFEFF판정 번호,시각,프로젝트,/);
+    expect(Buffer.concat(content).toString('utf8')).toMatch(
+      /^\uFEFF판정 번호,시각\([A-Za-z_/+-]+\),프로젝트,/,
+    );
     expect(await file.failure()).toBeNull();
     expect(saved).toHaveLength(1);
     expect(file.suggestedFilename()).toMatch(/결정 기록.+1쪽.+\.csv$/);
@@ -1594,7 +1629,7 @@ test('도우미는 공동 수정 중 다른 사람이 바꾼 판정과 아직 �
     const first = original[0]!;
     const unseen = original[1]!;
     await page.goto('/p/' + project + '/data');
-    await ask(page, '[공동 수정] 사진의 이름표를 변경하십시오.');
+    await ask(page, '[공동 수정] 사진의 라벨을 변경하십시오.');
     const answer = panel.getByLabel('답변', { exact: true });
     await expect(answer).toBeVisible();
     const saved = await page.request.patch(base + '/photos/' + first.id, {
@@ -1619,15 +1654,15 @@ test('도우미는 공동 수정 중 다른 사람이 바꾼 판정과 아직 �
     });
     await page.goto('/p/' + project + '/operate');
     const unseenReads = reads;
-    await ask(page, '[미확인 수정] 사진의 이름표를 변경하십시오. ' + unseen.id);
+    await ask(page, '[미확인 수정] 사진의 라벨을 변경하십시오. ' + unseen.id);
     await expect(panel.locator('.tl-card.ending')).toContainText(
       '화면을 새로 고쳐 사진을 다시 연 뒤 저장하십시오.',
     );
     await expect.poll(() => reads).toBeGreaterThan(unseenReads);
-    const dataLink = panel.getByRole('link', { name: '사진과 이름표 보기' });
+    const dataLink = panel.getByRole('link', { name: '사진과 라벨 보기' });
     await expect(dataLink).toHaveCount(1);
     await expect(dataLink).toHaveAttribute('href', '/p/' + project + '/data');
-    await expect(panel.locator('.tl-card.ending')).toContainText('사진과 이름표 보기');
+    await expect(panel.locator('.tl-card.ending')).toContainText('사진과 라벨 보기');
     await expect(panel).not.toContainText('현재 상태에서는 이 작업을 실행할 수 없습니다.');
     await dataLink.click();
     await expect(page).toHaveURL('/p/' + project + '/data');
@@ -1635,6 +1670,56 @@ test('도우미는 공동 수정 중 다른 사람이 바꾼 판정과 아직 �
       label: unseen.label,
       revision: unseen.revision,
     });
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('도우미는 분류를 바꾸기 전에 사진 수와 기존 → 새 분류를 승인받고, 조회 요청에서는 바꾸지 않는다', async ({
+  browser,
+}) => {
+  const { ctx, page, headers, panel } = await enabledAssistant(browser);
+  try {
+    const created = await page.request.post('/api/v2/projects', {
+      headers,
+      data: { name: '분류 승인', task: 'classification' },
+    });
+    expect(created.status()).toBe(201);
+    const project = (await created.json()).id;
+    const base = '/api/v2/projects/' + project;
+    const res = await page.request.post(base + '/imports', {
+      headers,
+      multipart: {
+        files: { name: 'sample.png', mimeType: 'image/png', buffer: partImage(520, false) },
+      },
+    });
+    expect(res.status()).toBe(202);
+    const label = async () =>
+      (
+        (await (await page.request.get(base + '/photos')).json()).items as {
+          label: string | null;
+        }[]
+      )[0]?.label;
+    await expect.poll(label).toBeNull();
+    await page.goto('/p/' + project + '/data');
+
+    await ask(page, '[분류 카드] 사진 현황을 알려 주십시오.');
+    await expect(panel.locator('.tl-card.ending')).toContainText('조회 요청이라 바꾸지 않았습니다');
+    await expect(panel.locator('.tl-card.ending')).toContainText(
+      '조회 요청에서는 사진, 라벨, 설정을 바꾸지 않습니다.',
+    );
+    await expect(panel.locator('.tl-card.approval')).toHaveCount(0);
+    expect(await label()).toBeNull();
+
+    await ask(page, '[분류 카드] 첫 사진의 라벨을 확인으로 바꾸십시오.');
+    const approval = panel.locator('.tl-card.approval');
+    await expect(approval).toContainText('사진 1장의 분류를 바꿉니다.');
+    await expect(approval).toContainText('‘라벨 없음’ → ‘확인’ · 사진 1장');
+    await expect(approval).toContainText('바뀐 분류는 다음 학습의 정답으로 쓰입니다.');
+    expect(await label()).toBeNull();
+    await approval.getByRole('button', { name: '승인하고 실행' }).click();
+    await expect(panel.locator('.tl-card.final')).toContainText('사진의 라벨을 변경했습니다.');
+    expect(await label()).toBe('확인');
   } finally {
     await ctx.close();
   }
@@ -1661,6 +1746,7 @@ test('도우미는 형식 때문에 제외한 사진과 가져온 수를 알려 
       { name: 'other.png', mimeType: 'image/png', buffer: Buffer.from('P6\n1 1\n255\nabc') },
     ]);
     await card.getByRole('button', { name: '첨부하고 계속' }).click();
+    await approveWrite(panel, /첨부한 사진 \d+장을 프로젝트에 넣습니다\./);
     await expect(panel).toContainText('가져온 사진 1장 · 가져오지 않은 파일 1개');
     await expect(
       panel.locator('.as-warn').filter({ hasText: 'PNG, JPEG, BMP, TIFF, WebP 형식이 아닙니다' }),
@@ -2394,6 +2480,106 @@ test('도우미가 재검률만 변경하고 승인 중에 바뀐 다른 허용 
   }
 });
 
+test('도우미 창을 줄여도 실패 사유와 다음 동작이 보이고 앞서 읽던 기록은 움직이지 않는다', async ({
+  browser,
+}) => {
+  const { ctx, page, headers, panel } = await enabledAssistant(browser);
+  try {
+    const large = { width: 1920, height: 1080 };
+    const small = { width: 1366, height: 768 };
+    await page.setViewportSize(large);
+    const created = await page.request.post('/api/v2/projects', {
+      headers,
+      data: { name: '입력 폴더 확인', task: 'classification' },
+    });
+    expect(created.status()).toBe(201);
+    await page.goto('/p/' + (await created.json()).id + '/data');
+    const request = '[등록 위치 확인] 등록 대기 폴더에서 확인 전 라벨을 미리 보십시오.';
+    await ask(page, request);
+    const end = panel.locator('.tl-card.ending');
+    await expect(end).toContainText('라벨을 가져오지 않았습니다.');
+    await expect(end).toContainText('등록 이름과 입력 경로를 확인하십시오.');
+    await expect(panel.locator('[data-approval]')).toHaveCount(0);
+    const action = end.getByRole('link', { name: '서버 폴더 확인' });
+    await expect(action).toHaveAttribute('href', '/admin/folders');
+    await expect(end).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize(small);
+    await expect(end).toBeInViewport({ ratio: 1 });
+    await expect(action).toBeInViewport({ ratio: 1 });
+    const body = panel.locator('.ap-body');
+    await body.hover();
+    await page.mouse.wheel(0, -1500);
+    await expect.poll(() => body.evaluate((e) => e.scrollTop)).toBe(0);
+    await expect(action).not.toBeInViewport();
+    await page.setViewportSize({ ...small, height: 720 });
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await expect(panel.getByText(request, { exact: true })).toBeInViewport({ ratio: 1 });
+    expect(await body.evaluate((e) => e.scrollTop)).toBe(0);
+    await expect(action).not.toBeInViewport();
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('승인할 값의 기본값과 마지막 사진까지 펼쳐 보고 거절할 수 있다', async ({ browser }) => {
+  const { ctx, page, headers, panel } = await enabledAssistant(browser);
+  try {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    const created = await page.request.post('/api/v2/projects', {
+      headers,
+      data: { name: '승인 대조', task: 'classification' },
+    });
+    expect(created.status()).toBe(201);
+    const project = (await created.json()).id;
+    await page.goto('/p/' + project + '/data');
+    const card = panel.locator('.tl-card.approval');
+    const values = card.locator('[data-approval-values]');
+    const summary = values.locator('summary');
+    const reject = card.getByRole('button', { name: '거절' });
+    await ask(page, '[예약 값 확인] 표면 사진 35장을 가져올 작업을 예약하십시오.');
+    await expect(summary).toContainText('실행할 값 36개');
+    await summary.click();
+    await expect(values.locator('dt')).toHaveCount(30);
+    await expect(values).toContainText('표면/01.png');
+    await values.getByRole('button', { name: '다음 항목' }).click();
+    await expect(summary).toBeFocused();
+    await expect(summary).toBeInViewport({ ratio: 1 });
+    await expect(values.locator('dt')).toHaveCount(6);
+    await expect(values).toContainText('표면/35.png');
+    await expect(values.getByRole('button', { name: '다음 항목' })).toBeDisabled();
+    await values.getByRole('button', { name: '이전 항목' }).click();
+    await expect(summary).toBeFocused();
+    await expect(summary).toBeInViewport({ ratio: 1 });
+    await expect(values).toContainText('표면/01.png');
+    await reject.click();
+    await expect(card).toHaveCount(0);
+    await ask(
+      page,
+      '[학습 값 확인] 정밀 학습 후보 2개, 입력 크기 256, 학습 8회, 사전 학습 없이 시작하십시오.',
+    );
+    await expect(summary).toContainText('기본값과 다른 항목 5개');
+    await expect(values.locator('dl')).toBeVisible();
+    await expect(values).toContainText('정밀하게');
+    await expect(values).toContainText('기본값과 다름 · 기본값 빠르게');
+    await expect(values).toContainText('사전 학습 사용');
+    await expect(values).toContainText('사용 안 함');
+    await expect(values).toContainText('256');
+    await expect(values).toContainText('학습 횟수');
+    await expect(values.getByText('8', { exact: true })).toBeVisible();
+    await reject.click();
+    await expect(card).toHaveCount(0);
+    const saved = await page.request.get('/api/v2/projects/' + project);
+    expect(await saved.json()).toMatchObject({ photoCount: 0, modelCount: 0 });
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('도우미의 기본 역할 승인에서 권한과 명단을 확인하고 그 사이에 바뀐 역할을 지킨다', async ({
   browser,
 }) => {
@@ -2490,7 +2676,7 @@ test('도우미가 미검률을 강화하면 열린 설정은 따라가고 작�
       await expect(approval).toContainText('목표 미검률 · 5% → 2%');
       await approval.getByRole('button', { name: '승인하고 실행' }).click();
       await expect(panel.locator('.tl-card.final')).toContainText('목표 미검률을 변경했습니다.');
-      await expect(card).toContainText('지금 목표 2%');
+      await expect(card).toContainText('현재 목표 2%');
       await expect(save).toBeDisabled();
       if (editing) {
         await expect(input).toHaveValue('8');
@@ -2507,7 +2693,7 @@ test('도우미가 미검률을 강화하면 열린 설정은 따라가고 작�
   }
 });
 
-test('정상 이름표 누락 시 도우미가 변경을 승인받지 않고 현재 이름표 목록을 안내한다', async ({
+test('양품 라벨 누락 시 도우미가 변경을 승인받지 않고 현재 라벨 목록을 안내한다', async ({
   browser,
 }) => {
   const { ctx, page, headers, panel } = await enabledAssistant(browser);
@@ -2519,12 +2705,12 @@ test('정상 이름표 누락 시 도우미가 변경을 승인받지 않고 현
     expect(created.status()).toBe(201);
     const project = (await created.json()).id;
     await page.goto('/p/' + project + '/operate');
-    await ask(page, '[이름표 누락] 이름과 정상 이름표를 변경하십시오.');
+    await ask(page, '[라벨 누락] 이름과 양품 라벨을 변경하십시오.');
     const end = panel.locator('.tl-card.ending');
-    await expect(end).toContainText('정상 이름표를 찾을 수 없습니다');
+    await expect(end).toContainText('양품 라벨을 찾을 수 없습니다');
     await expect(panel.locator('[data-approval]')).toHaveCount(0);
-    await expect(end).toContainText('등록된 이름표');
-    const view = end.getByRole('link', { name: '사진과 이름표 보기' });
+    await expect(end).toContainText('등록된 라벨');
+    const view = end.getByRole('link', { name: '사진과 라벨 보기' });
     await view.click();
     await expect(page).toHaveURL('/p/' + project + '/data');
     const current = await page.request.get('/api/v2/projects/' + project);

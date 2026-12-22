@@ -105,6 +105,11 @@ test('사용자를 추가하면서 프로젝트 역할을 정하고, 그 검사�
   await expect(entrance).toHaveAttribute('aria-current', 'page');
   // 다른 시험이 만든 사람이 많으면 목록이 10명씩 나뉘므로 이름으로 찾는다
   await expect(page.locator('.people-table tbody tr').first()).toBeVisible();
+  const copies = page.locator('details').filter({ hasText: '합격 사본 확인 이력' });
+  await expect(copies).not.toHaveAttribute('open');
+  await copies.locator('summary').click();
+  await expect(copies).toContainText('보관된 이력에 합격 사본을 확인한 기록이 없습니다.');
+  await copies.locator('summary').click();
   const find = page.getByLabel('이름으로 찾기');
   if (await find.count()) await find.fill(username);
   await expect(page.getByLabel(`${display} (${username}) 역할`)).toHaveValue('inspector');
@@ -156,7 +161,7 @@ test('사용자를 추가하면서 프로젝트 역할을 정하고, 그 검사�
     await expect(person.getByRole('button', { name: '샘플로 시작' })).toHaveCount(0);
     await expect(person.getByText(project)).toBeVisible();
     const resume = person.locator('.recent-open').filter({ hasText: project });
-    await expect(resume).toContainText('사진과 이름표 보기');
+    await expect(resume).toContainText('사진과 라벨 보기');
     await expect(resume).toContainText('아직 사진 없음');
     await expect(resume).not.toContainText(/학습 시작|사진 추가/);
     await resume.click();

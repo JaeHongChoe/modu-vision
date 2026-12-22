@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { storageWarning } from '../../api/errors';
 import { FolderSelect } from '../../components/FolderSelect';
 import { overview } from '../../messages.operation';
+import { operatePath } from '../operation/paths';
 import { paceLine } from '../../domain/progress';
 import { watchHistory } from '../../messages.inspect';
 import { permission } from '../../messages.access';
@@ -52,6 +53,7 @@ import {
   policyThreshold,
   runHeadline,
   reviewReason,
+  runReviewLead,
   unsupportedPhoto,
   reviewListLabel,
   runSource,
@@ -65,12 +67,19 @@ import {
   carriedDecisionOf,
   defaultRowFilter,
   rowVerdict,
+  rowVerdictSpoken,
   decisionStatus,
   filterCarried,
   isAuditSample,
   type CarriedView,
 } from '../../domain/inspection';
-import { formatDateTime, formatRunName, formatShortId, formatUnix } from '../../domain/format';
+import {
+  formatDateTime,
+  formatRunName,
+  formatShortId,
+  formatStampSeconds,
+  formatUnix,
+} from '../../domain/format';
 import { readingLine } from '../../domain/reading';
 import { inspection as M, training as T } from '../../messages';
 import { exportFileName } from '../../domain/download';
@@ -86,12 +95,7 @@ import { useFolderChoice } from './useFolderChoice';
 import { ReviewMode } from './ReviewMode';
 import { useReviewRows, type useRunRows } from './useRunRows';
 import { outputFolderLabel } from './folderNames';
-import {
-  carryNotice as CN,
-  copyResult as CR,
-  runPages as RP,
-  stoppedRun as SR,
-} from '../../messages.inspect';
+import { copyResult as CR, runPages as RP, stoppedRun as SR } from '../../messages.inspect';
 
 /** 검사 하나: 진행 → 요약·판정 기준 → 결과 목록(불합격·재검 먼저) → 한 장씩 확인 → 결과 저장 */
 export function RunView({ project, runId }: { project: Project; runId: string }) {
@@ -137,6 +141,8 @@ function Run({
   const active = isOpenRun(run);
   const interrupted = isInterruptedWatch(run);
   const manage = !project.access || project.access.actions.includes('manage');
+  const frames = run.duplicateFrames;
+  const replaced = run.replacedPhotos;
   // 확인 중에 남은 장수가 바뀌어도 확정한 사진과 되돌리기를 유지한다.
   const preferred = defaultRowFilter(run);
   const previousDefault = useRef(preferred);
@@ -207,11 +213,7 @@ function Run({
               ? SR.noneProcessed
               : SR.allProcessed
             : headline === 'needsReview'
-              ? CN.runLead(
-                  run.needsReviewCount ?? 0,
-                  run.invalidatedReviewCount,
-                  run.modelInputReviewCount,
-                )
+              ? runReviewLead(run, list.rows)
               : headline === 'accepted'
                 ? M.runLead.running
                 : M.runLead[headline];
@@ -300,6 +302,64 @@ function Run({
         )}
       </div>
 
+      {replaced && replaced.count > 0 && (
+        <section className="stack-sm replaced-photos" aria-label={L.live.replacedLabel}>
+          <WarningBox
+            tone="warn"
+            title={L.live.replaced(replaced.count)}
+            body={L.live.replacedNote}
+          />
+          <div className="small">
+            <b>{L.live.replacedNames(replaced.recent.length)}</b>
+            <ul className="keylist">
+              {replaced.recent.map((photo, i) => (
+                <li key={i} dir="auto">
+                  {L.live.replacedLine(
+                    photo.name,
+                    formatStampSeconds(photo.receivedAt),
+                    formatStampSeconds(photo.replacedAt),
+                    photo.removed,
+                    photo.cause ? (L.live.replacedCause[photo.cause] ?? null) : null,
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
+      {run.watch && frames && frames.skipped > 0 && (
+        <section className="stack-sm skipped-frames" aria-label={L.live.duplicateLabel}>
+          <WarningBox
+            tone="warn"
+            title={L.live.skipped(frames.skipped)}
+            body={
+              frames.consecutive >= 3
+                ? overview.alerts.frozen(frames.consecutive)
+                : L.live.skippedNote
+            }
+          >
+            <Link
+              to={
+                operatePath(project.id, 'records') +
+                '?verdict=' +
+                encodeURIComponent(L.live.skippedVerdict)
+              }
+            >
+              {L.live.skipRecords}
+            </Link>
+          </WarningBox>
+          <div className="small">
+            <b>{L.live.skippedNames(frames.recentNames.length)}</b>
+            <ul className="keylist">
+              {frames.recentNames.map((name, i) => (
+                <li key={i} dir="auto">
+                  {name}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
       {run.watch &&
         active &&
         (manage ? (
@@ -957,7 +1017,7 @@ function Row({
         <button
           type="button"
           className="link row-open"
-          aria-label={M.rowAria(row.id, row.name, word)}
+          aria-label={M.rowAria(row.id, row.name, rowVerdictSpoken(row, sorting))}
           title={row.name}
           onClick={onOpen}
         >
@@ -1010,7 +1070,10 @@ function Row({
           ) : null}
           {pendingRow && !isAuditSample(row) && row.reason ? (
             row.needsReview ? (
-              <span className="note-line">{reviewReason(row)}</span>
+              <span className="note-line">
+                {row.reason !== 'legacy_model_inputs' && <>{RF.firstReasonTitle} · </>}
+                {reviewReason(row)}
+              </span>
             ) : (
               ` · ${reviewReason(row)}`
             )
@@ -1022,6 +1085,15 @@ function Row({
           <details className="note-line">
             <summary>{RF.closure.reason}</summary>
             <p>{row.closureReason}</p>
+          </details>
+        )}
+        {row.handled && (
+          <details className="note-line">
+            <summary>{RF.handled.reason}</summary>
+            <p>{row.handled.note}</p>
+            <p className="muted">
+              {RF.handled.by(person(row.handled.by), formatStampSeconds(row.handled.at))}
+            </p>
           </details>
         )}
         {pendingRow && claim && (
@@ -1205,6 +1277,7 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
           </strong>
           <span className="mono">{CR.where(copy.data.snapshot)}</span>
           {copy.data.copied && <span>{CR.counts(copy.data.copied)}</span>}
+          {!!copy.data.regionHeld && <span>{CR.regionHeld(copy.data.regionHeld)}</span>}
         </div>
       )}
       {active && <p className="small muted">{M.copyActive}</p>}

@@ -6,21 +6,22 @@ import { Button } from '../../components/Button';
 import { Drawer } from '../../components/Dialogs';
 import { FormError } from '../../components/FormError';
 import { LoadingBlock } from '../../components/StateMessage';
-import { formatStampSeconds, formatShortId } from '../../domain/format';
+import { operationStamp } from '../../domain/operationTime';
+import { formatShortId } from '../../domain/format';
 import { common } from '../../messages';
 import { lineReview as M } from '../../messages.review';
+import { inputZone, type InputClock } from '../operation/inputAlerts';
 
 const PAGE = 8;
 
-export function LineIdentity({ item }: { item: QueueItem }) {
-  const date = formatStampSeconds(item.at);
+export function LineIdentity({ item, zone }: { item: QueueItem; zone: string | undefined }) {
+  const date = zone && operationStamp(item.at, zone, true);
   const id = item.id.slice('line/'.length);
   return (
     <span className="small muted" title={M.id(id)}>
       {date && (
         <>
-          {date}
-          <span className="line-separator"> · </span>
+          {date} ({zone})<span className="line-separator"> · </span>
         </>
       )}
       <span className="line-number">{M.id(formatShortId(id))}</span>
@@ -31,6 +32,7 @@ export function LineIdentity({ item }: { item: QueueItem }) {
 /** 손상된 원본을 미확정으로 남겨도 나머지 사진을 중단 없이 확인할 수 있게 한다. */
 export function LinePending({
   id,
+  clock,
   current,
   claimed,
   busy,
@@ -39,6 +41,7 @@ export function LinePending({
   close,
 }: {
   id: string;
+  clock?: InputClock;
   current: string;
   claimed: boolean;
   busy: boolean;
@@ -47,6 +50,7 @@ export function LinePending({
   close: () => void;
 }) {
   const api = useApi().projectAccess!;
+  const zone = clock?.legacy ? undefined : clock?.timeZone;
   const [page, setPage] = useState(0);
   const query = useQuery({
     queryKey: ['review-queue', id, 'line', 'page', page],
@@ -68,6 +72,7 @@ export function LinePending({
       <p className="small">
         {M.listHint} {claimed && M.claimHint}
       </p>
+      {zone && <p className="small muted">{inputZone(clock)}</p>}
       {message && (
         <div className="row">
           <FormError>{message.message}</FormError>
@@ -100,6 +105,13 @@ export function LinePending({
                     <tr key={item.id} aria-current={current === item.id || undefined}>
                       <th scope="row">
                         <div title={name}>{name}</div>
+                        {item.photoAvailable === false && (
+                          <p className="small muted">
+                            {item.photoUnreadable && !item.originalNote
+                              ? M.noPhoto.unreadableTag
+                              : M.noPhoto.tag}
+                          </p>
+                        )}
                         {item.partId && (
                           <p title={M.part(item.partId)} className="small muted">
                             {M.part(item.partId)}
@@ -107,7 +119,7 @@ export function LinePending({
                         )}
                       </th>
                       <td>
-                        <LineIdentity item={item} />
+                        <LineIdentity item={item} zone={zone} />
                       </td>
                       <td>
                         {current === item.id ? (

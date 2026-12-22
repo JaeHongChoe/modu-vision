@@ -14,7 +14,7 @@ def write(bundle, fmt, path, photo, ids):
             shapes.append(dict(label=b["cls"], shape_type="rectangle", points=[[x, y], [x + w, y + h]]))
             continue
         if not b.get("rotated"):
-            raise ApiV2Error(422,"missing_rotated_box","회전 이름표가 없는 박스가 있습니다.")
+            raise ApiV2Error(422,"missing_rotated_box","회전 라벨이 없는 박스가 있습니다.")
         r = RotatedBox.model_validate(b["rotated"])
         points = r.corners()
         if fmt == "dota" and any(ch.isspace() for ch in b["cls"]):

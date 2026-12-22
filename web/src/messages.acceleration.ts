@@ -1,4 +1,4 @@
-import { exactThreshold, thresholdPercent } from './domain/thresholdText';
+import { exactThreshold, exactThresholdPercent } from './domain/thresholdText';
 import { num } from './domain/num';
 /**
  * 운영 → 모델 → 검사 실행 가속. 어조는 합니다체, 버튼·제목은 짧은 명사구.
@@ -38,21 +38,21 @@ export const acceleration = {
   lead: '운영 모델의 판정 결과와 처리 속도를 실행 방식별로 비교합니다. 적용하기 전에 모델의 평가 사진을 기준 실행과 가속 실행으로 각각 판정해 비교하며, 불합격이 재검이나 합격으로 바뀐 사진이 한 장이라도 있으면 사용할 수 없습니다.',
   checkOnly: '동등성을 확인할 수 있습니다. 적용과 해제는 프로젝트 담당자에게 요청하십시오.',
   sorting: {
-    lead: '종류별로 나누는 모델이 고른 이름표와 처리 속도를 비교합니다. 이름표가 한 장이라도 달라지면 가속 실행을 사용할 수 없습니다.',
+    lead: '종류별로 나누는 모델이 고른 라벨과 처리 속도를 비교합니다. 라벨이 한 장이라도 달라지면 가속 실행을 사용할 수 없습니다.',
     passedBody: (n: number) =>
-      `평가 사진 ${num(n)}장에서 고른 이름표가 모두 같고, 확신도가 허용 오차보다 낮아진 사진이 없습니다.`,
+      `평가 사진 ${num(n)}장에서 고른 라벨이 모두 같고, 확신도가 허용 오차보다 낮아진 사진이 없습니다.`,
     compareCaption: '종류 분류 비교',
     score: '확신도',
-    examples: '이름표나 확신도가 달라진 사진',
+    examples: '라벨이나 확신도가 달라진 사진',
     reasons: {
-      lenient_verdict: '고른 이름표나 분류 결과가 바뀐 사진이 있습니다.',
+      lenient_verdict: '고른 라벨이나 분류 결과가 바뀐 사진이 있습니다.',
       score_shift: '확신도가 허용 오차보다 낮아진 사진이 있습니다.',
     } as Record<string, string>,
     rows: { scoreShiftExceeded: '확신도가 허용 오차보다 낮아진 사진' } as Record<string, string>,
     kind: { lenient: '분류 결과 변경', score_shift: '확신도 하락' } as Record<string, string>,
     methodBody: [
       '모델의 시험 사진(없으면 검증 사진)을 두 실행 방식으로 각각 분류합니다.',
-      '고른 이름표가 바뀌거나 확신도가 0.001보다 더 낮아지면 한 장이라도 거절합니다. 어느 한쪽에서 결과를 얻지 못해도 거절합니다.',
+      '고른 라벨이 바뀌거나 확신도가 0.001보다 더 낮아지면 한 장이라도 거절합니다. 어느 한쪽에서 결과를 얻지 못해도 거절합니다.',
       '적용한 뒤 모델 파일, 실행 프로그램 버전, 장치, 분류 기준이 바뀌거나 재확인이 거절되면 기준 실행으로 돌아갑니다.',
     ],
   },
@@ -83,6 +83,9 @@ export const acceleration = {
       `적용 ${when} · ${who} · 확인 번호 ${check}`,
     usage: (accelerated: number, reference: number) =>
       `서버가 시작된 뒤 가속 실행 ${accelerated.toLocaleString('ko-KR')}회, 기준 실행 ${reference.toLocaleString('ko-KR')}회 판정했습니다.`,
+    stricter: (n: number) =>
+      `적용하기 전 확인에서 기준 실행보다 엄격하게 판정한 평가 사진이 ${num(n)}장 있었습니다. 합격이 재검이나 불합격으로, 재검이 불합격으로 바뀐 사진입니다.`,
+    stricterList: '엄격하게 판정한 사진 보기',
     release: '기준 실행으로 되돌리기',
     releaseTitle: '기준 실행으로 되돌리시겠습니까?',
     releaseBody:
@@ -91,10 +94,25 @@ export const acceleration = {
     keep: '취소',
   },
 
+  /** 폴더·실시간 검사에서 모델 실행을 이어 쓰는지 (서버 sessionReuse) */
+  session: {
+    title: '모델 실행 준비',
+    checked: (n: number, when: string | null) =>
+      ` 평가 사진 ${num(n)}장을 이어서 두 번, 새로 준비해 한 번 판정해 비교했습니다${when ? ` (${when})` : ''}.`,
+    reused: '폴더 검사와 실시간 검사에서 한 번 준비한 모델로 여러 사진을 이어서 판정합니다.',
+    differs: (n: number) =>
+      `앞서 판정한 사진에 따라 결과가 달라진 평가 사진이 ${num(n)}장 있어, 사진마다 모델을 새로 준비해 판정합니다. 검사 시간이 더 걸릴 수 있습니다.`,
+    unchecked:
+      '이어서 판정해도 결과가 같은지 아직 확인하지 않아 사진마다 모델을 새로 준비해 판정합니다.',
+    checking:
+      '이어서 판정해도 결과가 같은지 확인하고 있습니다. 확인을 마칠 때까지 사진마다 모델을 새로 준비해 판정합니다.',
+    always_fresh: '이 검사 유형은 사진마다 모델을 새로 준비해 판정합니다.',
+  },
+
   /** 적용한 기록이 지금 맞지 않는 이유 (서버 코드) */
   problem: {
     criterion_changed:
-      '확인한 뒤 판정 기준(기준값·정상 이름표)이 바뀌었습니다. 새 기준으로 다시 확인한 뒤 적용하십시오.',
+      '확인한 뒤 판정 기준(기준값·양품 라벨)이 바뀌었습니다. 새 기준으로 다시 확인한 뒤 적용하십시오.',
     check_superseded:
       '이 실행 방식의 후속 확인이 거절되거나 중단되었습니다. 원인을 해결한 뒤 다시 확인하고 적용하십시오.',
     check_unreadable:
@@ -189,12 +207,13 @@ export const acceleration = {
     passedBody: (n: number) =>
       `평가 사진 ${n.toLocaleString('ko-KR')}장에서 불합격이 재검이나 합격으로 바뀐 사진이 없고, 점수가 허용 오차보다 합격 쪽으로 움직인 사진도 없습니다.`,
     refusedBody:
-      '아래 이유로 이 확인을 통과하지 못했습니다. 지금 쓰는 실행 방식은 ‘현재 실행 방식’에서 확인하십시오.',
+      '아래 이유로 이 확인을 통과하지 못했습니다. 사용 중인 실행 방식은 ‘현재 실행 방식’에서 확인하십시오.',
     failedBody:
       '확인을 마치지 못했습니다. 다시 확인하십시오. 계속 실패하면 서버 기록을 관리자에게 전달하십시오.',
     cancelledBody: '확인을 취소했습니다.',
     reasons: {
       criterion_changed: '확인 시작 전에 판정 기준이 바뀌었습니다. 새 기준으로 다시 확인하십시오.',
+      model_files_changed: '확인하는 동안 모델 파일이 바뀌었습니다. 다시 확인하십시오.',
       lenient_verdict: '불합격이 재검·합격으로, 또는 재검이 합격으로 바뀐 사진이 있습니다.',
       score_shift: '불량 점수가 허용 오차보다 합격 쪽으로 움직인 사진이 있습니다.',
       reference_failed: '기준 실행에서 결과를 얻지 못한 사진이 있습니다.',
@@ -214,13 +233,13 @@ export const acceleration = {
     rows: {
       compared: '비교한 사진',
       same: '아래 차이가 없는 사진',
-      stricter: '엄격해진 사진 (재검→불합격 등)',
+      stricter: '엄격해진 사진 (합격→재검·불합격, 재검→불합격)',
       lenient: '완화된 사진 (불합격→재검·합격, 재검→합격)',
       modelLenient: '모델만으로는 합격이 된 사진',
       referenceFailed: '기준 실행에서 처리하지 못한 사진',
       acceleratedFailed: '가속 실행에서 처리하지 못한 사진',
       scoreShiftExceeded: '점수가 허용 오차보다 합격 쪽으로 움직인 사진',
-      labelChanged: '고른 이름표가 바뀐 사진',
+      labelChanged: '고른 라벨이 바뀐 사진',
       regionCountChanged: '찾은 영역·박스 수가 바뀐 사진',
     } as Record<string, string>,
     rule: {
@@ -240,8 +259,7 @@ export const acceleration = {
     score,
     threshold: (value: number, asPercent: boolean) => {
       if (!asPercent) return exactThreshold(value, 2);
-      const text = thresholdPercent(value);
-      return Number.parseFloat(text) / 100 === value ? text : `${text} (${value})`;
+      return exactThresholdPercent(value);
     },
     noTimings: '비교를 마친 사진이 없어 처리 속도를 계산할 수 없습니다.',
     failedPairs:
@@ -271,10 +289,10 @@ export const acceleration = {
       referenceDevice: '기준 실행 장치',
       photoSize: '사진 크기 (넓이 순 가운데 사진)',
       photos: '평가 사진',
-      threshold: '판정 기준값',
+      threshold: '판정 기준',
       thresholds: {
         anomaly: '재검 기준(이상 점수)',
-        classification: '합격 후보 기준(양품 확신도)',
+        classification: '판정 기준(양품 확신도)',
         detection: '불합격 기준(박스 확신도)',
         segmentation: '불합격 기준(영역 확신도)',
         patch: '불량 점수 기준',
@@ -307,7 +325,7 @@ export const acceleration = {
       accelerated_failed: '가속 실행 실패',
       both_failed: '두 실행 모두 실패',
       stricter: '엄격',
-      label_changed: '이름표 변경',
+      label_changed: '라벨 변경',
       region_count_changed: '영역 수 변경',
     } as Record<string, string>,
     verdict: { OK: '합격', NG: '불합격', REVIEW: '재검' } as Record<string, string>,
@@ -323,9 +341,9 @@ export const acceleration = {
       '모델 파일, 실행 환경, 판정 기준 또는 최근 확인 결과가 달라져 이 결과는 적용할 수 없습니다. 다시 확인하십시오.',
     method: '확인 방법',
     methodBody: [
-      '모델의 시험 사진(없으면 검증 사진)을 지금의 판정 기준으로 기준 실행과 가속 실행에서 각각 판정합니다.',
+      '모델의 시험 사진(없으면 검증 사진)을 현재 판정 기준으로 기준 실행과 가속 실행에서 각각 판정합니다.',
       '불합격이 재검·합격으로, 재검이 합격으로 바뀐 사진, 자동 합격 보류를 빼면 모델만으로 합격이 되는 사진, 불량 점수가 허용 오차(0.001, 큰 점수는 기준값과 점수 중 큰 값의 0.1%)보다 합격 쪽으로 움직인 사진, 어느 한쪽에서라도 결과를 얻지 못한 사진이 한 장이라도 있으면 사용을 거절합니다.',
-      '재검이 불합격이 되는 것처럼 엄격해진 판정은 허용하고 결과에 표시합니다.',
+      '합격이 재검이나 불합격으로, 재검이 불합격으로 바뀐 것처럼 엄격해진 판정은 허용합니다. 해당 사진을 모두 결과에 표시하고 적용 이력에 장수를 남깁니다.',
       '적용 기록은 모델 파일, 실행 프로그램 버전, 장치, 판정 기준에 묶입니다. 하나라도 바뀌거나 재확인이 거절되면 다음 사진부터 기준 실행으로 판정하며, 다시 확인해야 적용할 수 있습니다.',
     ],
   },
@@ -349,7 +367,8 @@ export const acceleration = {
     eventsCaption: '가속 실행 적용과 해제',
     eventsHead: { when: '일시', actor: '사람', action: '내용', check: '확인 번호' },
     action: { applied: '적용', released: '기준 실행으로 되돌림' } as Record<string, string>,
-    eventLine: (action: string, runtime: string | null) =>
-      runtime ? `${runtime} ${action}` : action,
+    eventLine: (action: string, runtime: string | null, stricter?: number | null) =>
+      (runtime ? `${runtime} ${action}` : action) +
+      (stricter ? ` · 엄격해진 사진 ${num(stricter)}장` : ''),
   },
 } as const;

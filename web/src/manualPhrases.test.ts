@@ -8,11 +8,11 @@ import { book } from './messages.labelQuality';
 import { result2 } from './messages.result2';
 
 /**
- * 사용 설명서(docs/manual)에 `따옴표`로 인용한 화면 문구가 제품 문구(src/messages*.ts와 모델 이름표)에 있는지 기계적으로 대조한다.
+ * 사용 설명서(docs/manual)에 `따옴표`로 인용한 화면 문구가 제품 문구(src/messages*.ts와 모델 라벨)에 있는지 기계적으로 대조한다.
  *
  * - 한글이 들어간 인용만 본다. 영문 식별자·명령·키 이름은 화면 문구가 아니다.
  * - 설명서의 자리표시(N, n, M, K, H, P, ○○, 숫자, 14:02 같은 시각, …)는 제품 문구의 `${…}` 자리에 맞춘다.
- *   제품 문구의 `${…}` 자리는 설명서의 아무 글자에나 맞는다 (이름표·사람 이름처럼 화면이 채우는 값).
+ *   제품 문구의 `${…}` 자리는 설명서의 아무 글자에나 맞는다 (라벨·사람 이름처럼 화면이 채우는 값).
  * - `A → B`는 화면 이동 경로라서 이름 하나씩 따로 찾는다.
  * - 화면 문구가 아닌 인용(서버 출력, 예시 값)은 아래 NOT_SCREEN에 까닭과 함께 둔다.
  */
@@ -30,10 +30,9 @@ const NOT_SCREEN: Record<string, string> = {
   'curl --fail --cacert "$MV_DATA/tls/server.crt" https://<서버 주소>/health': '서버 명령',
   '사용자:암호@': '주소 형식의 예',
   '--camera-env 경로': '점검 명령의 선택 항목',
-  홍길동: '표시 이름의 예',
-  '홍길동 (inspector-kim)': '표시 이름과 로그인 아이디를 함께 보이는 형식의 예',
-  양품: '폴더 이름의 예 (분류의 이름표)',
-  불량: '폴더 이름의 예 (분류의 이름표)',
+  '/data/검사 사진/{trigger}/frame.jpg': '설정 경로의 예',
+  양품: '폴더 이름의 예 (분류의 라벨)',
+  불량: '폴더 이름의 예 (분류의 라벨)',
 };
 
 /**
@@ -41,15 +40,30 @@ const NOT_SCREEN: Record<string, string> = {
  * 파일 안의 문자열(f-문자열의 {…}는 자리)과 대조한다.
  */
 const FROM_SERVER: Record<string, string> = {
-  '등록 폴더의 이름표 미리보기': 'backend/assistant/label_preview.py',
+  '받은 사진의 판정이 끝나지 않습니다': 'backend/api/v2/operations_status.py',
+  '다른 프로젝트의 라인': 'backend/api/v2/operations_status.py',
+  '등록 폴더의 라벨 미리보기': 'backend/assistant/label_preview.py',
+  '라인 응답 기록을 읽을 수 없습니다.': 'backend/api/v2/line_response.py',
+  '요청 기한(초)': 'backend/api/v2/line_response.py',
+  '가정한 기한(초)': 'backend/api/v2/line_response.py',
+  '응답 시간(ms)': 'backend/api/v2/line_response.py',
+  '빠졌을 수 있는 구간': 'backend/api/v2/line_response.py',
+  '부품 직접 확인': 'backend/api/v2/decision_records.py',
+  '판정 당시 검사 영역': 'backend/api/v2/inspection.py',
+  '등록 해제한 폴더의 합격 사본': 'backend/api/v2/alert_mail.py',
+  '카메라 시각 확인': 'integrations/gateway/commission_report.py',
   '학습 분할의 사진만 선택하십시오.': 'backend/api/v2/synthetic_previews.py',
-  '등록 폴더의 이름표 적용': 'backend/assistant/label_preview.py',
+  '등록 폴더의 라벨 적용': 'backend/assistant/label_preview.py',
   '놓친 불량 정정': 'backend/api/v2/report_cover.py',
+  '평가 사진의 재검': 'backend/api/v2/report_tables.py',
   '문자열 정확도': 'backend/api/v2/report_cover.py',
   '편집 거리': 'backend/api/v2/report_cover.py',
   '재설정 필요': 'backend/team_restore.py',
+  '이 데이터 폴더를 쓰는 서버가 이미 실행 중입니다': 'backend/server_lock.py',
+  '변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는 것을 확인할 때까지 자동 합격을 보류합니다':
+    'backend/api/v2/decision_reasons.py',
   '데이터 디스크의 여유 공간이 부족합니다.': 'backend/api/v2/lifecycle.py',
-  '<프로젝트 ID> 일치 · 사진 N · 이름표 M · 모델 K · 판정 P · 모델 해시 H개':
+  '<프로젝트 ID> 일치 · 사진 N · 라벨 M · 모델 K · 판정 P · 모델 해시 H개':
     'backend/team_restore.py',
   '작업 중단 처리 · <작업 번호>': 'backend/team_restore.py',
   '장치 예약 해제 · N건': 'backend/team_restore.py',
@@ -59,6 +73,23 @@ const FROM_SERVER: Record<string, string> = {
   '결정 기록 파일의 해시 기록이 없습니다. 원본과 대조하십시오.': 'backend/team_restore.py',
   '재확인 필요 · 복원한 결정 기록 파일 SHA-256 불일치': 'backend/team_restore.py',
   '재확인 필요 · ... 불일치': 'backend/team_restore.py',
+  '계정과 권한 일치 · 계정 N개 · ...': 'backend/team_restore.py',
+  '관리자 계정 · <로그인 아이디> · 원래 서버의 관리자와 같은지 확인하십시오.':
+    'backend/team_restore.py',
+  '비교한 항목 · ...': 'backend/team_restore.py',
+  '비교하지 않은 항목 · ...': 'backend/team_restore.py',
+  '재확인 필요 · 계정·권한 비교 기준이 없는 이전 형식의 백업입니다.': 'backend/team_restore.py',
+  '재확인 필요 · 계정·권한 불일치': 'backend/team_restore.py',
+  '로그인 초기화 · ...': 'backend/team_restore.py',
+  'admin 계정의 로그인 차단을 해제했습니다': 'backend/accounts_cli.py',
+  '바뀐 판정을 이 검사에 반영하는 중입니다. 잠시 뒤 다시 시도하십시오.':
+    'backend/api/v2/carried.py',
+  '판정 기록이 사용 중이라 저장하지 못했습니다. 잠시 뒤 다시 시도하십시오.':
+    'backend/api/v2/inspection.py',
+  '업그레이드 시 라인 합격 확인 예정': 'backend/team_upgrade_precheck.py',
+  '업그레이드 시 라인 합격 두 사람 확인 안내 예정': 'backend/team_upgrade_precheck.py',
+  '한 사람이 합격으로 판정했습니다. 두 사람 확인 대상이어서 다른 사람이 확인할 때까지 재검으로 둡니다.':
+    'backend/api/v2/decision_reasons.py',
 };
 
 /** 파이썬 파일의 문자열. f-문자열의 {…}는 HOLE로 바꾼다. */
@@ -211,7 +242,7 @@ function manualQuotes(): { doc: string; quote: string }[] {
   return found;
 }
 
-/** 화면 문구가 있는 파일: messages*.ts와, 모델 이름표(domain/modelNames.ts) */
+/** 화면 문구가 있는 파일: messages*.ts와, 모델 라벨(domain/modelNames.ts) */
 const corpus = [
   ...readdirSync(SRC)
     .filter((f) => /^messages.*\.ts$/.test(f) && !f.includes('.test.'))

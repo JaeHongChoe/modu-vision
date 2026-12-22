@@ -14,7 +14,7 @@ const file = (name: string, size = 18) => {
 const a = file('자료/원본/한 장.png'),
   b = file('자료/둘.jpg');
 const labels = [
-  '자료/이름표/한 장.txt',
+  '자료/라벨/한 장.txt',
   '자료/classes.txt',
   '자료/사진.json',
   '자료/둘.xml',
@@ -56,7 +56,7 @@ describe('도우미 작업 도중의 파일 용도', () => {
       ).toBeTruthy();
     }
   });
-  it('이름표를 가져올 때 파일 순서와 상대경로를 그대로 보존하고 숨김·지원하지 않는 파일은 따로 알린다', () => {
+  it('라벨을 가져올 때 파일 순서와 상대경로를 그대로 보존하고 숨김·지원하지 않는 파일은 따로 알린다', () => {
     const files = [labels[0]!, a, b, ...labels.slice(1)];
     const { plan, form } = make('import_labels', [
       ...files,
@@ -75,7 +75,7 @@ describe('도우미 작업 도중의 파일 용도', () => {
       attachmentIssue(planAttachment([a, ...labels], 'import_labels', 'location'), 'import_labels'),
     ).toBeNull();
   });
-  it('이름표 묶음의 일부만 보내거나 중복 경로를 덮어쓰지 않는다', () => {
+  it('라벨 묶음의 일부만 보내거나 중복 경로를 덮어쓰지 않는다', () => {
     for (const files of [
       [a, a],
       [a, file('클래스.json', MAX_FILE_BYTES + 1)],
@@ -106,14 +106,14 @@ describe('도우미 작업 도중의 파일 용도', () => {
       ['inspect_uploaded', '묶음 검사'],
       ['predict', '판정할 사진'],
       ['crop', '축 정렬'],
-      ['import_labels', '이름표'],
+      ['import_labels', '라벨'],
     ] as const) {
       const t = foldEvents(emptyTimeline(), [{ type: 'files', text: '', requestId: 'i', purpose }]);
       const initial = announcements({}, t);
       expect(initial.messages.join(' ')).toContain(word);
       const done = foldEvents(t, [{ type: 'attached', text: '', count: 1 }]);
       expect(announcements(initial.next, done).messages.join(' ')).toContain(
-        purpose === 'import_labels' ? '이름표' : '사진',
+        purpose === 'import_labels' ? '라벨' : '사진',
       );
     }
   });

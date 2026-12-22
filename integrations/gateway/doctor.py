@@ -39,6 +39,8 @@ import time
 import tomllib
 from urllib.parse import quote, urlsplit
 
+import line_platform
+
 HERE = Path(__file__).resolve().parent
 FRESH_SECONDS = 5.0
 SERVER_ROLE = ("modbus-server", "opcua-server", "ethernet-ip-io")
@@ -49,12 +51,12 @@ CLOCK_WARN, CLOCK_FAIL = 5.0, 60.0
 class Context:
     def __init__(self, site_path, camera_path=None, key_file=None, now=time.time, camera_env=None):
         self.site_path, self.camera_path = Path(site_path), Path(camera_path) if camera_path else None
-        self.key_file = Path(key_file) if key_file else Path.home() / ".config" / "modu-line" / "key.env"
+        self.key_file = Path(key_file) if key_file else line_platform.config_dir() / "key.env"
         # camera.env sits next to key.env, where the installation puts both.
         self.camera_env = Path(camera_env) if camera_env else self.key_file.parent / "camera.env"
         self.now = now
         self.site = self.config = self.camera = None
-        self.key = self.plc_password = None
+        self.key = self.plc_password = self.mqtt_password = None
         self.camera_values = {}
         self.server_date = None
 
@@ -87,7 +89,7 @@ def read_env_file(path):
     """KEY=VALUE lines as systemd's EnvironmentFile reads them: blank lines and lines starting
     with # or ; are ignored, one pair of surrounding quotes is dropped, a later line wins."""
     values = {}
-    for line in Path(path).read_text().splitlines():
+    for line in Path(path).read_text(encoding="utf-8-sig").splitlines():
         line = line.strip()
         if not line or line[0] in "#;" or "=" not in line:
             continue
@@ -108,7 +110,7 @@ def _status_file(path, now):
     if not path:
         return None
     try:
-        data = json.loads(Path(path).read_text())
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     updated = data.get("updatedAt")
@@ -119,15 +121,26 @@ def _status_file(path, now):
 
 @check("config")
 def config_check(ctx):
+    if line_platform.WINDOWS:
+        try:
+            line_platform.require_python()
+            line_platform.require_system_path()
+        except (ValueError, OSError) as error:
+            return "fail", str(error)
     try:
-        with ctx.site_path.open("rb") as handle:
-            ctx.site = tomllib.load(handle)
+        if line_platform.WINDOWS:
+            line_platform.require_config(ctx.site_path)
+            if ctx.camera_path is not None:
+                line_platform.require_config(ctx.camera_path)
+        ctx.site = tomllib.loads(ctx.site_path.read_text(encoding="utf-8-sig"))
     except (OSError, tomllib.TOMLDecodeError) as error:
         return "fail", f"설정 파일을 읽지 못했습니다: {type(error).__name__}"
     _path(HERE)
     from gateway import Config
     try:
         ctx.config = Config(**ctx.site)
+    except line_platform.EndpointError as error:
+        return "fail", str(error)
     except (TypeError, ValueError) as error:
         return "fail", f"설정 값이 올바르지 않습니다: {error}"
     if ctx.camera_path is not None:
@@ -137,12 +150,21 @@ def config_check(ctx):
             ctx.camera = load(ctx.camera_path)
         except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
             return "fail", f"카메라 설정이 올바르지 않습니다: {error}"
+    if line_platform.WINDOWS:
+        try:
+            line_platform.require_gateway(ctx.config)
+            if ctx.camera:
+                line_platform.require_camera(ctx.camera)
+        except (PermissionError, ValueError) as error:
+            return "fail", str(error)
     return "pass", f"모드 {ctx.config.mode}, PLC {ctx.config.host}:{ctx.config.port}"
 
 
-def _secret_file(path, label, fix):
+def _secret_file(path, label, fix, reader=line_platform.GATEWAY):
     """Problems with a file that holds a secret, and its values when it can be read."""
-    if path.stat().st_mode & 0o077:
+    if not line_platform.private_file(path, reader):
+        if line_platform.WINDOWS:
+            return [f"{label}의 접근 권한을 확인하십시오. 서비스 계정과 관리자만 허용합니다."], {}
         return [f"{label}을 다른 계정이 읽을 수 있습니다. {fix}"], {}
     try:
         return [], read_env_file(path)
@@ -153,11 +175,17 @@ def _secret_file(path, label, fix):
 @check("key-file")
 def key_file_check(ctx):
     path = ctx.key_file
+    if line_platform.WINDOWS:
+        line_platform.local_path(path)
+        line_platform.local_path(ctx.camera_env)
     if not path.is_file():
         return "fail", f"키 파일이 없습니다: {path}"
     problems, values = _secret_file(path, "키 파일", "chmod 600으로 바꾸십시오.")
     ctx.key = values.get("MODU_LINE_KEY") or None
     ctx.plc_password = values.get("MODU_LINE_PLC_PASSWORD") or None
+    ctx.mqtt_password = values.get("MODU_LINE_MQTT_PASSWORD") or None
+    if not problems and ctx.config and ctx.config.mqtt and not ctx.mqtt_password:
+        problems.append("MQTT를 사용하려면 키 파일에 MODU_LINE_MQTT_PASSWORD를 지정하십시오.")
     if not problems and not ctx.key:
         problems.append("키 파일에 MODU_LINE_KEY 값이 없습니다.")
     if not problems and _signed_opc_ua(ctx.config) and not ctx.plc_password:
@@ -167,11 +195,11 @@ def key_file_check(ctx):
     # camera.env is optional (the service reads it with `EnvironmentFile=-`): cameras without a password.
     has_camera_env = ctx.camera_env.is_file()
     if has_camera_env:
-        found, ctx.camera_values = _secret_file(ctx.camera_env, "camera.env 파일", "chmod 600으로 바꾸십시오.")
+        found, ctx.camera_values = _secret_file(ctx.camera_env, "camera.env 파일", "chmod 600으로 바꾸십시오.", line_platform.COLLECTOR)
         problems += found
     if problems:
         return "fail", " ".join(problems)
-    return "pass", "키 파일이 있고 서비스 계정만 읽을 수 있습니다." + (
+    return "pass", "키 파일과 접근 권한을 확인했습니다." + (
         " camera.env도 같습니다." if has_camera_env else "")
 
 
@@ -250,7 +278,7 @@ def line_key_check(ctx):
         # The server treated the request as a screen request: the path is not a line address.
         return "fail", "라인 주소의 경로가 올바르지 않습니다. /api/v2/projects/<프로젝트>/models/<모델>/infer 형식인지 확인하십시오."
     if status == 401:
-        return "fail", "서버가 라인 키를 거부했습니다. 폐기되었거나 다른 프로젝트의 키입니다."
+        return "fail", "서버가 라인 키를 거부했습니다. 회수되었거나 다른 프로젝트의 키입니다."
     if status == 429:
         return "warn", "요청이 너무 많아 서버가 잠시 거절했습니다. 1분 뒤 다시 확인하십시오."
     if status == 404:
@@ -263,10 +291,10 @@ def clock_check(ctx):
     if ctx.now() < 1_735_689_600:  # 2025-01-01
         return "fail", "시계가 2025년 이전입니다. 시간 동기화(NTP)를 켜십시오."
     synchronized = None
-    if shutil.which("timedatectl"):
+    if not line_platform.WINDOWS and shutil.which("timedatectl"):
         try:
             out = subprocess.run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], capture_output=True,
-                                 text=True, timeout=5).stdout.strip()
+                                 encoding="utf-8", timeout=5).stdout.strip()
             synchronized = {"yes": True, "no": False}.get(out)
         except (OSError, subprocess.SubprocessError):
             pass
@@ -291,18 +319,20 @@ def _bind_problem(host, port, kind):
     except (OSError, IndexError):
         return f"{host} 주소를 찾지 못했습니다."
     with socket.socket(family, kind, proto) as sock:
-        if kind == socket.SOCK_STREAM:
+        if kind == socket.SOCK_STREAM and not line_platform.WINDOWS:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as the gateway's servers do
         try:
             sock.bind(address)
         except OSError as error:
             name = "UDP" if kind == socket.SOCK_DGRAM else "TCP"
-            if error.errno == errno.EADDRINUSE:
+            if error.errno in (errno.EADDRINUSE, 10048):
                 return (f"{name} 포트 {port}를 이미 사용 중입니다. 게이트웨이가 이미 실행 중이라면 site.toml에 "
                         "status_file을 지정해 상태를 확인하십시오.")
+            if line_platform.WINDOWS and error.errno in (errno.EACCES, 10013):
+                return f"{name} 포트 {port}의 사용 권한과 예약 여부를 확인하십시오."
             if error.errno == errno.EACCES:
                 return f"이 계정은 {name} 포트 {port}를 열 수 없습니다(1024 미만 포트는 권한이 필요합니다)."
-            if error.errno == errno.EADDRNOTAVAIL:
+            if error.errno in (errno.EADDRNOTAVAIL, 10049):
                 return f"{host}는 이 컴퓨터의 주소가 아닙니다. 게이트웨이의 host를 확인하십시오."
             return f"{name} 포트 {port}를 열 수 없습니다: {type(error).__name__}"
     return None
@@ -367,12 +397,22 @@ def plc_check(ctx):
         return "skip", "설정을 먼저 고치십시오."
     status = _status_file(config.status_file, ctx.now)
     if status is not None:
+        if status.get("commissioning"):
+            # Left over from an interrupted commissioning run: every part is a recheck until restarted.
+            return "fail", "게이트웨이가 시운전 모드로 실행 중입니다. 게이트웨이 서비스를 다시 시작하십시오."
         if not status.get("connected"):
             return "fail", f"게이트웨이가 PLC와 연결되지 않았습니다: {status.get('linkError') or '연결 끊김'}"
         age = status.get("heartbeatAge")
         if age is None or age >= config.watchdog:
             return "fail", "PLC 하트비트가 바뀌지 않습니다. PLC 프로그램의 하트비트 증가를 확인하십시오."
-        return "pass", f"게이트웨이가 PLC와 연결되어 있고 하트비트가 {age:.1f}초 전에 바뀌었습니다."
+        if status.get("marksMissing"):
+            return "fail", ("PLC가 명령 워드를 바꾸면서 시작 표시와 완료 표시를 바꾸지 않습니다. 이 명령은 처리하지 않습니다. PLC "
+                            "프로그램을 명령 7워드, 상태 18워드의 예제에 맞추십시오.")
+        detail = f"게이트웨이가 PLC와 연결되어 있고 하트비트가 {age:.1f}초 전에 바뀌었습니다."
+        if status.get("notTaken"):
+            return "warn", (f"{detail} 시작한 뒤 PLC가 결과를 받았다고 확인하지 않은 부품이 {status['notTaken']}건 있습니다. PLC 프로그램이 "
+                            "결과를 읽고 단계를 3으로 바꾸는지 확인하십시오.")
+        return "pass", detail
     if config.mode in SERVER_ROLE:
         return _before_start(config)
     _path(HERE)
@@ -390,21 +430,64 @@ def plc_check(ctx):
     return "pass", f"PLC 명령 워드를 읽었습니다: 부품 번호 {words[0]}, 하트비트 {words[1]}"
 
 
+# One fact about this version, not about the site: it is shown wherever photos come from.
+NO_PASS = (" 이 버전은 라인에서 합격을 내보내지 않습니다. 사진이 어느 트리거의 부품을 촬영한 것인지 증명하는 카메라가 아직 없으므로, "
+           "모델이 합격으로 본 부품은 재검입니다(사유 capture_unproven). 불합격은 그대로 PLC에 전달됩니다.")
+FILE_PHOTOS = ("사진 폴더에 쓸 수 있습니다. 카메라는 PLC가 '준비'를 받은 뒤에 촬영하고 저장해야 합니다. 그 전에 저장된 사진은 이 부품에 "
+               "사용하지 않고 따로 검사합니다.")
+
+
+def _waiting(folder, status):
+    """What the gateway still owes the server, and rejects that no PLC and no part number got."""
+    def photos(name):
+        try:
+            return sum(entry.name.lower().endswith((".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"))
+                       for entry in os.scandir(folder / name))
+        except OSError:
+            return 0
+
+    apart, old, status = photos("unattributed"), photos("discarded"), status or {}
+    if apart:
+        yield (f"어느 부품인지 확인되지 않은 사진 {apart}장이 unattributed 폴더에서 검사를 기다립니다. 게이트웨이가 부품 사이에 "
+               "부품 번호 없이 검사합니다. 줄지 않으면 검사 서버 연결을 확인하십시오.")
+    if old:
+        yield (f"이전 버전이 남긴 사진 {old}장이 discarded 폴더에 있습니다. 서버가 받았는지 알 수 없고 자동으로 검사하거나 지우지 "
+               "않으므로, 확인한 뒤 옮기거나 삭제하십시오.")
+    if status.get("undelivered"):
+        yield (f"PLC에 전달하지 않은 합격 {status['undelivered']}건을 서버에 아직 알리지 못했습니다. 서버 기록에는 합격으로 남아 있으므로 "
+               "서버 연결과 버전을 확인하십시오.")
+    if status.get("unattributedRejects"):
+        yield (f"부품을 알 수 없는 사진에서 불합격이 {status['unattributedRejects']}건 나왔습니다. PLC에는 전달되지 않습니다. 서버의 "
+               "결정 기록에서 부품 번호가 없는 불합격을 확인하십시오.")
+
+
 @check("spool")
 def spool_check(ctx):
     config = ctx.config
     if config is None:
         return "skip", "설정을 먼저 고치십시오."
     if config.spool is None:
-        return "skip", "카메라 수집기 대신 사진 경로(image)를 씁니다."
+        from gateway import TemplateFrames
+        folder = TemplateFrames(config.image, config.deadline).folder
+        if not folder.is_dir():
+            return "fail", f"사진 폴더가 없습니다: {folder}"
+        if not os.access(folder, os.W_OK | os.X_OK):
+            return "fail", f"이 계정이 사진 폴더의 파일을 옮길 수 없습니다: {folder}"
+        return "warn", " ".join([FILE_PHOTOS + NO_PASS, *_waiting(folder, _status_file(config.status_file, ctx.now))])
     folder = Path(config.spool)
     if not folder.is_dir():
         return "fail", f"스풀 폴더가 없습니다: {folder}"
-    if not os.access(folder, os.W_OK | os.X_OK):
+    if line_platform.WINDOWS:
+        try:
+            line_platform.require_spool(folder)
+        except OSError:
+            return "fail", "스풀 폴더의 소유자와 두 서비스의 수정 권한을 확인하십시오."
+    elif not os.access(folder, os.W_OK | os.X_OK):
         return "fail", "이 계정이 스풀 폴더에 쓸 수 없습니다."
     if ctx.camera is not None and Path(ctx.camera["spool"]) != folder:
         return "fail", "게이트웨이와 카메라 수집기의 스풀 폴더가 다릅니다."
-    return "pass", "스풀 폴더에 쓸 수 있습니다."
+    waiting = list(_waiting(folder, _status_file(config.status_file, ctx.now)))
+    return "warn" if waiting else "pass", " ".join(["스풀 폴더에 쓸 수 있습니다.", *waiting])
 
 
 @check("camera")
@@ -414,13 +497,41 @@ def camera_check(ctx):
         if ctx.config is not None and ctx.config.spool is None:
             return "skip", "카메라 수집기를 쓰지 않습니다."
         return "skip", "--camera 로 카메라 설정 파일을 지정하십시오."
-    status = _status_file(camera.get("status_file"), ctx.now)
+    return _camera_check(ctx, camera["camera"], camera.get("status_file"))
+
+
+NO_TIMESTAMP = ("하드웨어 트리거 카메라의 사진에 카메라 시각(타임스탬프)이 없습니다. 이 상태에서는 모든 부품이 "
+                "재검입니다. 카메라 설정 도구에서 장치 타임스탬프(청크 데이터의 Timestamp 또는 카메라의 타임스탬프 "
+                "기능)를 켜거나 camera.trigger를 software로 바꾸십시오.")
+
+
+def _hardware_trigger(settings):
+    return settings.get("trigger", "hardware" if settings["kind"] == "genicam" else "free") == "hardware"
+
+
+def _camera_check(ctx, settings, path):
+    state, detail = _camera_state(ctx, settings, path)
+    return ("warn", detail + NO_PASS) if state == "pass" else (state, detail)
+
+
+def _camera_state(ctx, settings, path):
+    status = _status_file(path, ctx.now)
     if status is not None:
         if status.get("camera") != "up":
             return "fail", f"카메라 수집기가 카메라를 열지 못했습니다: {_masked(status.get('lastError') or '원인 미상')}"
-        return "pass", f"카메라 수집기가 동작 중입니다(사진 {status.get('frames', 0)}장, 전달 {status.get('delivered', 0)}건)."
-    with _camera_environment(ctx.camera_values):
-        return _probe_camera(camera["camera"], ctx.camera_values)
+        if _hardware_trigger(settings) and status.get("timestamps") is False:
+            return "fail", NO_TIMESTAMP
+        detail = f"카메라 수집기가 동작 중입니다(사진 {status.get('frames', 0)}장, 전달 {status.get('delivered', 0)}건)."
+        if status.get("trigger") in ("hardware", "software") and not status.get("clockVerified"):
+            detail += " 카메라 시각 확인 전이므로 다음 부품 몇 개는 재검입니다(사유 camera_clock_unverified)."
+        return "pass", detail
+    values = ctx.camera_values
+    if line_platform.WINDOWS:
+        settings = settings.copy()
+        name = settings.pop("password_env", "MODU_CAMERA_PASSWORD")
+        values = {"MODU_CAMERA_PASSWORD": values.get(name, "")}
+    with _camera_environment(values):
+        return _probe_camera(settings, values)
 
 
 @contextmanager
@@ -458,6 +569,8 @@ def _probe_camera(settings, values):
             return "fail", f"일련번호 {wanted} 카메라가 없습니다. 찾은 카메라: {', '.join(map(str, serials)) or '없음'}"
         if not devices:
             return "fail", "GenICam 카메라가 응답하지 않습니다."
+        if _hardware_trigger(settings):
+            return _probe_timestamp(settings, masked, len(devices))
         return "pass", f"GenICam 카메라 {len(devices)}대를 찾았습니다."
     ffmpeg = settings.get("ffmpeg", "ffmpeg")
     if not (shutil.which(ffmpeg) or Path(ffmpeg).is_file()):
@@ -479,15 +592,105 @@ def _probe_camera(settings, values):
     return "pass", "카메라 영상을 받았습니다."
 
 
-def run(ctx):
+def _probe_timestamp(settings, masked, count):
+    """A hardware-triggered camera fires only for the PLC: take one software-triggered photo instead
+    and check that it carries the camera's own time. The collector sets the trigger again on start."""
+    from collector import open_source
+    try:
+        source = open_source(dict(settings, trigger="software"))
+        source.open()
+        try:
+            end, frame = time.monotonic() + 5, None
+            while frame is None and time.monotonic() < end:
+                source.trigger()
+                frame = source.next(.5)
+        finally:
+            source.close()
+    except Exception as error:
+        return "fail", f"카메라 시각을 확인할 사진을 받지 못했습니다: {type(error).__name__}: {masked(error)}"
+    if frame is None:
+        return "fail", "촬영 명령에 응답한 사진이 없어 카메라 시각(타임스탬프)을 확인하지 못했습니다."
+    if frame.device_seconds is None:
+        return "fail", NO_TIMESTAMP
+    return "pass", f"GenICam 카메라 {count}대를 찾았고 사진에 카메라 시각이 있습니다."
+
+
+def part_code_check(ctx):
+    if not ctx.camera or ctx.camera.get("part_code") != ctx.config.part_code:
+        return "fail", "두 설정 파일의 part_code를 맞추고 --camera로 카메라 설정을 지정하십시오."
+    try:
+        import zxingcpp
+        from part_code import decode
+        if not callable(zxingcpp.read_barcodes) or not callable(decode):
+            raise ImportError
+    except (ImportError, AttributeError):
+        return "fail", "부품 코드 판독기를 설치하십시오."
+    if "code_camera" in ctx.camera:
+        path = ctx.camera.get("status_file")
+        return _camera_check(ctx, ctx.camera["code_camera"], Path(path).with_suffix(".code.json") if path else None)
+    return "pass", "검사 사진에서 부품 코드를 읽도록 설정했습니다."
+
+
+def mqtt_check(ctx):
+    from mqtt_output import connection, Outbox
+    settings = ctx.config.mqtt
+    if not ctx.mqtt_password:
+        return "fail", "키 파일의 MQTT 암호와 접근 권한을 확인하십시오."
+    try:
+        if line_platform.WINDOWS:
+            line_platform.require_mqtt(settings)
+            # This check runs as an administrator; the gateway runs as its own service account.
+            line_platform.require_service_outbox(settings)
+        Outbox(settings)
+        with connection(settings, ctx.mqtt_password):
+            pass
+    except PermissionError as error:
+        return "fail", str(error)
+    except Exception as error:
+        return "fail", f"MQTT 대기열, 브로커 연결 및 인증을 확인하십시오({type(error).__name__})."
+    # A running gateway reports notifications it could not store (counted since it started).
+    state = (_status_file(getattr(ctx.config, "status_file", None), getattr(ctx, "now", None)) or {}).get("mqtt") or {}
+    if state.get("unavailable"):
+        return "fail", "실행 중인 게이트웨이가 MQTT 대기열을 열지 못했습니다. 게이트웨이 로그를 확인하십시오."
+    lost = state.get("lost")
+    if isinstance(lost, int) and lost > 0:
+        return "warn", (f"실행 중인 게이트웨이가 시작 후 MQTT 알림 {lost}건을 저장하지 못했습니다. "
+                        "해당 부품은 PLC 기록과 대조하고 게이트웨이 로그와 디스크를 확인하십시오.")
+    others = state.get("otherRecipients")
+    if isinstance(others, int) and others > 0:
+        return "warn", (f"MQTT 수신처를 바꾸기 전의 알림 {others}건이 이전 대기열에 남아 있습니다. 새 수신처로는 보내지 않습니다. "
+                        "해당 부품은 PLC 기록과 대조하거나 이전 수신처로 되돌려 전송을 마치십시오.")
+    return "pass", "MQTT 대기열과 브로커 인증을 확인했습니다. 메시지는 발행하지 않았습니다."
+
+
+def services_check(ctx):
+    return line_platform.service_status(ctx.camera_path is not None)
+
+
+def run(ctx, *, services=False):
     rows, failed = [], False
-    for name, func in CHECKS:
+    for name, func in CHECKS + ([("services", services_check)] if services else []):
         try:
             status, detail = func(ctx)
         except Exception as error:  # a check that breaks is a failed check, not a crash
             status, detail = "fail", f"확인 중 오류: {type(error).__name__}: {error}"
         rows.append((name, status, detail))
         failed = failed or status == "fail"
+        if line_platform.WINDOWS and status == "fail" and name in ("config", "key-file"):
+            # Never connect, launch a decoder or read a key on an untrusted site.
+            rows.extend((n, "skip", "설정과 키 파일을 먼저 확인하십시오.") for n, _ in CHECKS[len(rows):])
+            break
+    else:
+        if ctx.config and (ctx.config.part_code or (ctx.camera and ctx.camera.get("part_code"))):
+            status, detail = part_code_check(ctx)
+            rows.append(("part-code", status, detail))
+            failed |= status == "fail"
+        if ctx.config and ctx.config.mqtt:
+            if ctx.config.mqtt.get("insecure"):
+                rows.append(("mqtt-tls", "warn", "MQTT 암호와 결과가 평문으로 전송됩니다. TLS를 사용하십시오."))
+            status, detail = mqtt_check(ctx)
+            rows.append(("mqtt", status, detail))
+            failed |= status == "fail"
     return rows, failed
 
 
@@ -498,8 +701,17 @@ def main(argv):
     parser.add_argument("--key-file", type=Path)
     parser.add_argument("--camera-env", type=Path, help="default: camera.env next to the key file")
     parser.add_argument("--json", action="store_true")
+    if line_platform.WINDOWS:
+        parser.add_argument("--before-start", action="store_true", help="Windows 서비스 상태 점검만 생략합니다.")
     args = parser.parse_args(argv)
-    rows, failed = run(Context(args.config, args.camera, args.key_file, camera_env=args.camera_env))
+    try:
+        if line_platform.WINDOWS:
+            line_platform.require_cold_boot()
+        ctx = Context(args.config, args.camera, args.key_file, camera_env=args.camera_env)
+    except (OSError, ValueError, KeyError):
+        rows, failed = [("config", "fail", "Windows 빠른 시작을 끄고 설정 경로와 레지스트리 조회 권한을 확인하십시오.")], True
+    else:
+        rows, failed = run(ctx, services=line_platform.WINDOWS and not args.before_start)
     if args.json:
         print(json.dumps([{"check": n, "status": s, "detail": d} for n, s, d in rows], ensure_ascii=False))
     else:
@@ -509,4 +721,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     sys.exit(main(sys.argv[1:]))

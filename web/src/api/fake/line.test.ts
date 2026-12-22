@@ -47,7 +47,7 @@ describe('가짜 어댑터: 실시간 검사와 라인', () => {
       });
     });
     const site = api.site!;
-    // 운영 모델을 지정하지 않으면 감시를 시작할 수 없고, 일회 폴더 검사는 시험 검사가 된다.
+    // 운영 모델을 지정하지 않으면 감시를 시작할 수 없고, 일회 폴더 검사는 비운영 검사가 된다.
     await expect(site.startWatch(p.id, { folder: '2라인 입고' })).rejects.toMatchObject({
       code: 'model_not_designated',
     });
@@ -84,7 +84,7 @@ describe('가짜 어댑터: 실시간 검사와 라인', () => {
     });
   });
 
-  it('이름표 후보는 사람이 판정한 사진만 최근 순서로 이어 읽는다', async () => {
+  it('라벨 후보는 사람이 판정한 사진만 최근 순서로 이어 읽는다', async () => {
     const site = createFakeApi({ speedUp: 100 }).site!;
     const first = await site.listDecisions('p', { limit: 3, reviewedOnly: true });
     const next = await site.listDecisions('p', {

@@ -33,7 +33,7 @@ export function EmptyDrop({
   onPick: () => void;
   /** 검출: 사진 고르기 옆의 폴더 고르기 (폴더 안의 사진을 모두 가져온다) */
   onPickFolder?: () => void;
-  /** 검출·분할: 박스나 영역이 있는 폴더(다른 도구의 이름표)를 가져오는 입구. 형식 이름은 누른 뒤에 보인다. */
+  /** 검출·분할: 박스나 영역이 있는 폴더(다른 도구의 라벨)를 가져오는 입구. 형식 이름은 누른 뒤에 보인다. */
   onLabeled?: () => void;
 }) {
   const realDetection = useCapabilities().readFiles && task === 'location';

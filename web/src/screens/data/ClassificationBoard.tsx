@@ -1,3 +1,4 @@
+import { AskLabelDialog, type AskBatch } from '../access/LabelRequest';
 import { isRevisionConflict } from '../../api/errors';
 import { permission } from '../../messages.access';
 import { AllowanceLine } from '../../components/AllowanceLine';
@@ -49,6 +50,7 @@ import { Tag } from '../../components/Tag';
 import { usePageToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
 import {
+  asksNormalLabel,
   classificationReadiness,
   classificationWarnings,
   synthesisEntry,
@@ -77,11 +79,10 @@ import { organize as O } from '../../messages.organize';
 import { photoWork as W } from '../../messages.photowork';
 import { BIN_PAGE } from '../../domain/selection';
 import type { useNormalLabel } from './useNormalLabel';
+import { NormalQuestion } from './NormalQuestion';
 import { useOrganizeContext } from './useOrganize';
-import { UploadPanel } from './UploadPanel';
-import type { Uploader } from './useUpload';
 
-// 이름표가 많아도 자주 쓰는 정리 단추는 한 줄에서 바로 누를 수 있어야 한다.
+// 라벨이 많아도 자주 쓰는 정리 단추는 한 줄에서 바로 누를 수 있어야 한다.
 // 아주 좁은 화면은 이동과 나머지 동작을 같은 서랍에 둔다.
 function SelectionActions({
   count,
@@ -134,8 +135,8 @@ interface BoardProps {
   dataset: ClassificationDataset;
   /** 자료 정리 조건이 있을 때 조건 없는 전체 데이터 (준비 상태·점검은 전체로 판단한다) */
   base?: ClassificationDataset | undefined;
-  uploader: Uploader;
-  /** 폴더 고르기 창을 열어 올린다 (이름표를 주면 그 이름표로) */
+  uploading: boolean;
+  /** 폴더 고르기 창을 열어 올린다 (라벨을 주면 그 라벨로) */
   onImport: (files: File[]) => void;
   onReadError: () => void;
   onPick: (labelId?: string) => void;
@@ -203,25 +204,27 @@ interface Bin {
   total: number;
 }
 
-/** 이름표 칸 방식: 사진을 골라 옮기거나 칸 사이로 끌어 옮긴다. 사진을 크게 보고 그 자리에서 옮길 수도 있다. */
+/** 라벨 칸 방식: 사진을 골라 옮기거나 칸 사이로 끌어 옮긴다. 사진을 크게 보고 그 자리에서 옮길 수도 있다. */
 export function ClassificationBoard({
   normal,
   projectId,
   project,
   dataset,
   base,
-  uploader,
+  uploading,
   onPick,
   onImport,
   onReadError,
 }: BoardProps) {
-  /** 학습 준비·점검·정상 이름표 자동 지정은 조건과 관계없이 전체 사진으로 본다 */
+  /** 학습 준비·점검·양품 라벨 자동 지정은 조건과 관계없이 전체 사진으로 본다 */
   const full = base ?? dataset;
   const organize = useOrganizeContext();
   const navigate = useNavigate();
   const toast = usePageToast();
   const qc = useQueryClient();
-  const { setNormal, saveNormal } = normal;
+  const { setNormal, saveNormal, revision, declined } = normal;
+  /** 이 화면에서 양품을 답했으면 고른 뜻을 학습 단추 옆에 다시 보인다 */
+  const [answeredNormal, setAnsweredNormal] = useState(false);
   const group = useAnomalyGroup(projectId);
   const experiment = synthesisEntry(project, full);
   const trySynthesis = experiment === 'available';
@@ -240,7 +243,9 @@ export function ClassificationBoard({
   const binLoading = filtered ? Boolean(organize?.loadingBins) : loadBin.isPending;
   const work = organize?.work ?? null;
   const remove = useRemovePhotos(projectId);
-  const [reviewDuplicates, setReviewDuplicates] = useState(false);
+  // 학습 시작 전 점검이 라벨이 다른 중복 사진을 알리면 이 화면으로 와서 정리 창을 바로 연다 (?duplicates=1).
+  const openedWithDuplicates = new URLSearchParams(location.search).get('duplicates') === '1';
+  const [reviewDuplicates, setReviewDuplicates] = useState(openedWithDuplicates);
   const addLabel = useAddLabel(projectId);
   const renameLabel = useRenameLabel(projectId);
   const deleteLabel = useDeleteLabel(projectId);
@@ -307,12 +312,12 @@ export function ClassificationBoard({
     else toast(text);
   };
   const [confirmRemove, setConfirmRemove] = useState(false);
-  // 직접 연 사진은 한 번만 찾는다. 이름표를 옮겨 첫 쪽에서 사라져도 보드로 돌아갈 수 있다.
+  // 직접 연 사진은 한 번만 찾는다. 라벨을 옮겨 첫 쪽에서 사라져도 보드로 돌아갈 수 있다.
   useEffect(() => {
     if (requested && request?.linked && zoom?.id === requested)
       void navigate(location, { replace: true, state: null });
   }, [requested, request?.linked, zoom?.id, navigate, location]);
-  const [pendingRole, setPendingRole] = useState<string | undefined>();
+  const [pendingRole, setPendingRole] = useState<{ value: string; seen: string | undefined }>();
   const trained = Boolean(project.activeModelId || project.latestModelId);
   const dragIds = useRef<string[] | null>(null);
   const labelInput = useRef<HTMLInputElement>(null);
@@ -429,6 +434,8 @@ export function ClassificationBoard({
     },
   };
 
+  /** 놓친 불량을 양품으로 옮기려다 거절된 사진: 확인을 요청하고, 나머지는 그다음에 옮긴다 */
+  const [asking, setAsking] = useState<(AskBatch & { moveRest: () => void }) | null>(null);
   const moveTo = (ids: string[], target: string, label?: Label, advance?: Advance) => {
     if (moving || binLoading || work?.busy) return;
     const real = ids.filter((id) => binOf.get(id) !== target);
@@ -458,7 +465,19 @@ export function ClassificationBoard({
           if (advance) setZoom((z) => (z === advance.from ? advance.to : z));
         },
         onError: (err) => {
-          if (isRevisionConflict(err)) {
+          const missed =
+            err instanceof ApiError && err.code === 'label_confirmation_required'
+              ? real.filter((id) => err.details?.includes(id) && revisions[id] !== undefined)
+              : [];
+          if (missed.length && label) {
+            const rest = real.filter((id) => !missed.includes(id));
+            setAsking({
+              photos: missed.map((photoId) => ({ photoId, revision: revisions[photoId]! })),
+              label: label.name,
+              rest: rest.length,
+              moveRest: () => rest.length > 0 && moveTo(rest, target, label),
+            });
+          } else if (isRevisionConflict(err)) {
             setZoom(null);
             setRetryMove({
               ids: real,
@@ -554,7 +573,7 @@ export function ClassificationBoard({
   const readiness = full.inputIssues
     ? { ready: false, reason: W.format.blocked(full.inputIssues.total) }
     : (full.anomaly ?? classificationReadiness(full));
-  // 샘플은 일부러 작은 연습용 자료(양품 12 · 불량 12)라 "이름표당 20장 이상" 권고로 시작하지 않는다.
+  // 샘플은 일부러 작은 연습용 자료(양품 12 · 불량 12)라 "라벨당 20장 이상" 권고로 시작하지 않는다.
   const warnings = classificationWarnings(full, project.normalLabel).filter(
     (w) =>
       (!fixedRoles || w.action?.kind === 'dedupe' || w.action?.kind === 'selectUnlabeled') &&
@@ -564,7 +583,7 @@ export function ClassificationBoard({
   const ambiguous = warnings.some((w) => w.id === 'ambiguous');
   const busy =
     moving !== null ||
-    uploader.busy ||
+    uploading ||
     group.isPending ||
     binLoading ||
     setNormal.isPending ||
@@ -679,12 +698,42 @@ export function ClassificationBoard({
       </div>
     ));
 
+  const labelNames = full.labels.map((l) => l.name);
+  const asksNormal =
+    operate &&
+    !fixedRoles &&
+    !training.active &&
+    readiness.ready &&
+    asksNormalLabel(project, labelNames, { declined });
+  const askHere = asksNormal && manage;
+  const refused = setNormal.isError
+    ? !(setNormal.error instanceof ApiError)
+      ? M.normalFailed
+      : setNormal.error.code !== 'policy_changed'
+        ? setNormal.error.message
+        : askHere
+          ? M.normalAskChanged
+          : M.normalConflict
+    : null;
   const readinessNote = (
     <span className="why">
       {work?.progress ? (
         <b>{work.progress}</b>
       ) : setNormal.isPending ? (
         <span role="status">{M.normalSaving}</span>
+      ) : asksNormal ? (
+        manage ? (
+          <b>{M.normalAsk}</b>
+        ) : (
+          M.normalAskManager
+        )
+      ) : answeredNormal && readiness.ready && project.normalLabel && !training.readyNote ? (
+        <span role="status">
+          {M.normalAsked(
+            project.normalLabel,
+            labelNames.filter((name) => name !== project.normalLabel),
+          )}
+        </span>
       ) : (readiness.ready || trySynthesis) && training.readyNote ? (
         training.readyNote
       ) : experiment ? (
@@ -704,9 +753,15 @@ export function ClassificationBoard({
 
   return (
     <>
-      {/* 올리는 중·끝난 뒤에는 진행과 요약. 남은 허용량 줄은 아래 사진 추가 칸 안에 둔다 */}
-      <UploadPanel uploader={uploader} allowance={false} />
-      {uploader.state.phase !== 'running' && (
+      {asking && (
+        <AskLabelDialog
+          projectId={project.id}
+          batch={asking}
+          onClose={() => setAsking(null)}
+          onSent={asking.moveRest}
+        />
+      )}
+      {!uploading && (
         <DropZone compact id="dropzone" onFiles={onImport} onReadError={onReadError}>
           <span className="drop-row">
             <FolderIcon />
@@ -997,7 +1052,8 @@ export function ClassificationBoard({
                 disabled={!operate || !manage || setNormal.isPending || !full.labels.length}
                 onChange={(e) => {
                   const value = e.currentTarget.value;
-                  if (legacy || trained || project.task === 'kinds') setPendingRole(value);
+                  if (legacy || trained || project.task === 'kinds')
+                    setPendingRole({ value, seen: revision });
                   else saveNormal(value);
                 }}
               >
@@ -1020,17 +1076,17 @@ export function ClassificationBoard({
                       : M.normalUnset}
               </p>
               {legacy && operate && manage && (
-                <Button size="sm" disabled={setNormal.isPending} onClick={() => setPendingRole('')}>
+                <Button
+                  size="sm"
+                  disabled={setNormal.isPending}
+                  onClick={() => setPendingRole({ value: '', seen: revision })}
+                >
                   {M.normalLegacyStop}
                 </Button>
               )}
-              {setNormal.isError && (
+              {refused && !askHere && (
                 <p className="small" role="alert">
-                  {setNormal.error instanceof ApiError
-                    ? setNormal.error.code === 'policy_changed'
-                      ? M.normalConflict
-                      : setNormal.error.message
-                    : M.normalFailed}
+                  {refused}
                 </p>
               )}
             </div>
@@ -1186,17 +1242,32 @@ export function ClassificationBoard({
           </div>
         )}
         <div className="footbar sticky">
-          {selected.size === 0 && readinessNote}
-          <NextTrainingButton
-            variant={training.operate ? 'primary' : 'default'}
-            title={operate ? undefined : '이 작업에 필요한 권한이 없습니다.'}
-            disabled={!operate || (!readiness.ready && !trySynthesis) || busy}
-            onClick={() =>
-              navigate(`/p/${projectId}/train${training.settings ? '/advanced/settings' : ''}`)
-            }
-          >
-            {training.label}
-          </NextTrainingButton>
+          {askHere && selected.size === 0 && !setNormal.isPending ? (
+            <NormalQuestion
+              key={revision}
+              labels={full.labels}
+              disabled={busy}
+              error={refused}
+              onAnswer={(name) => {
+                setAnsweredNormal(true);
+                saveNormal(name);
+              }}
+            />
+          ) : (
+            <>
+              {selected.size === 0 && readinessNote}
+              <NextTrainingButton
+                variant={training.operate && !training.settings ? 'primary' : 'default'}
+                title={operate ? undefined : '이 작업에 필요한 권한이 없습니다.'}
+                disabled={!operate || (!readiness.ready && !trySynthesis) || busy || askHere}
+                onClick={() =>
+                  navigate(`/p/${projectId}/train${training.settings ? '/advanced/settings' : ''}`)
+                }
+              >
+                {training.label}
+              </NextTrainingButton>
+            </>
+          )}
         </div>
       </div>
 
@@ -1214,11 +1285,11 @@ export function ClassificationBoard({
           if (!open) setPendingRole(undefined);
         }}
         title={M.normalConfirm}
-        body={M.normalChange(project.normalLabel, pendingRole || null, legacy != null)}
+        body={M.normalChange(project.normalLabel, pendingRole?.value || null, legacy != null)}
         keepLabel={common.cancel}
         confirmLabel={M.normalSave}
         onConfirm={() => {
-          if (pendingRole !== undefined) saveNormal(pendingRole);
+          if (pendingRole) saveNormal(pendingRole.value, pendingRole.seen);
         }}
       />
       <ConfirmDialog

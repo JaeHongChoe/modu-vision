@@ -36,14 +36,14 @@ it('프로젝트 설정 승인 전후의 이름, 초기화와 0을 구분한다'
   const lines = describeApproval(openApproval(timeline)!, timeline);
   expect(lines.slice(0, 7)).toEqual([
     '프로젝트 이름 · ‘검사 준비’ → ‘부품 검사’',
-    '정상 이름표 · ‘양품’ → 지정 해제',
+    '양품 라벨 · ‘양품’ → 지정 해제',
     '목표 미검률 · 2.5% → 기본값(5%)',
     '확인으로 보낼 양품 비율 · 12% → 0%',
     '방향 표시 · 사용 → 사용 안 함',
     '재검 기준값 · 기본값 → 0.83275',
     '검사 구분 · ‘양불’ → 지정 해제',
   ]);
-  expect(lines.join(' ')).toContain('조기 허용을 해제합니다.');
+  expect(lines.join(' ')).toContain('남은 사진에도 새 목표를 적용합니다.');
   expect(lines.join(' ')).toContain('다음 학습부터 적용됩니다.');
 });
 
@@ -58,4 +58,28 @@ it('승인 값이 없거나 범위와 대상 이름이 다르면 승인할 수 �
     { ...scope, variant: null, previousProject: { variant: '양불' }, invalid: '값' },
   ])
     expect(projectChanges(target)).toBeNull();
+});
+
+it('현장 설정을 함께 승인하면 생략한 기한을 유지하고 다른 기준값을 거부한다', () => {
+  const expected = {
+    fieldPendingHours: 48,
+    fieldAuditPercent: 5,
+    goodOnlyStartingMode: 'hold_until_verified',
+  };
+  const target = {
+    ...scope,
+    previousProject: { fieldSettings: expected, targetReviewShare: 0.1 },
+    targetReviewShare: 0.12,
+    fieldSettings: { fieldAuditPercent: 10, goodOnlyStartingMode: 'hold_until_verified', expected },
+  };
+  const lines = projectChanges(target)?.join(' ');
+  expect(lines).toContain('5% → 10%');
+  expect(lines).toContain('48시간 → 48시간');
+  expect(lines).toContain('10% → 12%');
+  expect(
+    projectChanges({
+      ...target,
+      fieldSettings: { ...target.fieldSettings, expected: { ...expected, fieldPendingHours: 24 } },
+    }),
+  ).toBeNull();
 });

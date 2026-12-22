@@ -1,6 +1,6 @@
 import type { LabelPreview } from './generated';
 
-/** 이름표 가져오기·내보내기. 서버 계약: docs/rebuild/api-v2.md "외부 이름표 교환". */
+/** 라벨 가져오기·내보내기. 서버 계약: docs/rebuild/api-v2.md "외부 라벨 교환". */
 
 export type LabelFormat =
   | 'coco'
@@ -15,7 +15,7 @@ export type LabelExportFormat = 'coco' | 'yolo' | 'yolo_obb' | 'dota' | 'labelme
 
 export interface LabelImportOptions {
   format: LabelFormat;
-  /** 참이면 가져온 이름표를 사람이 확인한 것으로 기록한다. 거짓이면 검토를 기다린다. */
+  /** 참이면 가져온 라벨을 사람이 확인한 것으로 기록한다. 거짓이면 검토를 기다린다. */
   reviewed: boolean;
   /** 표시가 비어 있는 기록까지 불량 없음으로 별도 확인했다. */
   reviewEmpty?: boolean;
@@ -42,6 +42,8 @@ export interface LabelImportResult {
   state: 'done' | 'failed' | 'stopped';
   added: number;
   skipped: { name: string; reason: string }[];
+  /** 모델이 놓친 불량으로 기록된 사진과 같아 기록된 라벨이나 표시로 받은 수 */
+  recordedDefects?: number;
 }
 
 export interface LabelExportFile {

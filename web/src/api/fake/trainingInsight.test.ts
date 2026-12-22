@@ -31,7 +31,7 @@ describe('가짜 학습 곡선', () => {
     expect(s.points.map((p) => p.epoch)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(s.totalEpochs).toBe(30);
     expect(s.keptEpoch).toBeNull();
-    // 두 이름표 분류는 검증 사진의 놓친 불량·과검출을 회차마다 센다
+    // 두 라벨 분류는 검증 사진의 놓친 불량·과검출을 회차마다 센다
     expect(s.points[0]).toMatchObject({ defects: 4, goods: 3 });
     expect(typeof s.points[0]!.missed).toBe('number');
   });

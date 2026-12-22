@@ -31,7 +31,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from backend.engine import inspection_session as runtime_session
+from backend.engine import inspection_session as runtime_session, model_files
 from . import access, inspection, model_manifests, routes, store
 from .errors import ApiV2Error, not_found
 
@@ -153,6 +153,8 @@ class AppliedRuntime(BaseModel):
     appliedBy: str
     active: bool
     problem: str | None = None
+    stricter: int | None = None
+    """Evaluation photos the approved runtime judged more strictly. None: approved by an earlier version."""
 
 
 class AccelerationEvent(BaseModel):
@@ -161,6 +163,7 @@ class AccelerationEvent(BaseModel):
     action: Literal["applied", "released"]
     runtime: Runtime | None
     checkId: str | None = None
+    stricter: int | None = None
 
 
 class InspectionDevice(BaseModel):
@@ -226,6 +229,14 @@ def inspection_device_view():
     return {k: record.get(k) for k in ("device", "reason", "message", "fix", "gpuName", "checkedAt")}
 
 
+class SessionReuse(BaseModel):
+    """Whether an inspection keeps one session for many photos (``reused``) or opens one for each photo."""
+    state: Literal["reused", "differs", "unchecked", "checking", "always_fresh"]
+    photos: int = 0
+    differing: int = 0
+    checkedAt: str | None = None
+
+
 class AccelerationView(BaseModel):
     modelId: str
     task: str
@@ -245,6 +256,7 @@ class AccelerationView(BaseModel):
     events: list[AccelerationEvent] = []
     inspection: InspectionDevice | None = None
     install: list[RuntimeInstall] = []
+    sessionReuse: SessionReuse | None = None
 
 
 class CheckRequest(BaseModel):
@@ -262,6 +274,15 @@ def _db(project):
     db = sqlite3.connect(store.v2_dir(project) / "acceleration.sqlite", timeout=30)
     db.execute("CREATE TABLE IF NOT EXISTS checks(id TEXT PRIMARY KEY, model TEXT, started REAL, body TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS events(at REAL, model TEXT, body TEXT)")
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='checks_deleted'").fetchone():
+        # Every change of a check gives the store a new random revision in its own transaction, whoever writes it
+        # (_check_problem). Random, so that a store put back from a backup never repeats one.
+        with db:
+            db.execute("CREATE TABLE IF NOT EXISTS checks_revision(n INTEGER NOT NULL)")
+            db.execute("INSERT INTO checks_revision SELECT random() WHERE NOT EXISTS(SELECT 1 FROM checks_revision)")
+            for event in ("insert", "update", "delete"):
+                db.execute(f"""CREATE TRIGGER IF NOT EXISTS checks_{event}{'' if event == 'insert' else 'd'}
+                    AFTER {event} ON checks BEGIN UPDATE checks_revision SET n=random(); END""")
     return closing(db)
 
 
@@ -297,8 +318,8 @@ def _check(project, model_id, check_id):
     return report
 
 
-def _event(project, model_id, actor, action, runtime, check_id):
-    body = dict(at=_now(), actor=actor, action=action, runtime=runtime, checkId=check_id)
+def _event(project, model_id, actor, action, runtime, check_id, **facts):
+    body = dict(at=_now(), actor=actor, action=action, runtime=runtime, checkId=check_id, **facts)
     with _db(project) as db:
         db.execute("INSERT INTO events VALUES(?,?,?)", (time.time(), model_id, json.dumps(body, ensure_ascii=False)))
         db.commit()
@@ -334,22 +355,11 @@ def criterion_digest(state, model_id=None):
     return hashlib.sha256(json.dumps(keys, sort_keys=True, default=str).encode()).hexdigest()
 
 
-_criteria = {}
-
-
-def _db_stamp(path):
-    def stamp(path):
-        try:
-            stat = path.stat()
-        except FileNotFoundError:
-            return None
-        return stat.st_ino, stat.st_mtime_ns, stat.st_size
-
-    return (stamp(path), stamp(path.with_name(path.name + "-wal")))
+_criteria = {}  # (catalog, model) -> (the stored record, its digest)
 
 
 @lru_cache(maxsize=256)
-def _checked_runtime(path, model_id, runtime, check_id, stamp, running):
+def _checked_runtime(path, model_id, runtime, check_id, revision, running):
     """Inspect later evidence in write order, including checks outside the ten shown on screen."""
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
         rows = db.execute("""
@@ -358,6 +368,8 @@ def _checked_runtime(path, model_id, runtime, check_id, stamp, running):
               AND (id=? OR json_extract(body, '$.state') IN ('refused','failed','running'))
             ORDER BY rowid DESC
         """, (model_id, runtime, check_id))
+        if revision is not None and _checks_revision(db) != revision:
+            raise sqlite3.OperationalError("the checks changed while they were read")
         superseded = False
         for saved_id, state in rows:
             if saved_id == check_id:
@@ -369,24 +381,37 @@ def _checked_runtime(path, model_id, runtime, check_id, stamp, running):
     return "check_unreadable"
 
 
+def _checks_revision(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='checks_deleted'").fetchone():
+        return None
+    return db.execute("SELECT n FROM checks_revision").fetchone()[0]
+
+
 def _check_problem(catalog, model_id, runtime, check_id):
+    """The answer is kept under the revision stored with the checks, never under the times or size of the file. A
+    store of an earlier version has no revision: it is read every time."""
     path = catalog.with_name("acceleration.sqlite")
+    running = tuple(_running)
     try:
-        return _checked_runtime(path, model_id, runtime, check_id, _db_stamp(path), tuple(_running))
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+            revision = _checks_revision(db)
+        look = _checked_runtime if revision is not None else _checked_runtime.__wrapped__
+        return look(path, model_id, runtime, check_id, revision, running)
     except (TypeError, OSError, ValueError, sqlite3.Error):
         return "check_unreadable"
 
 
 def _criterion_now(catalog, model_id):
-    stats = _db_stamp(catalog)
+    """The project record has no revision of its own, so it is read for every photo. Only its digest is kept, for
+    exactly the text it was computed from."""
     key = (str(catalog), model_id)
-    cached = _criteria.get(key)
-    if cached and cached[0] == stats:
-        return cached[1]
     with closing(sqlite3.connect(catalog.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
-        state = json.loads(db.execute("SELECT body FROM meta").fetchone()[0])
-    digest = criterion_digest(state, model_id)
-    _criteria[key] = (stats, digest)
+        body = db.execute("SELECT body FROM meta").fetchone()[0]
+    cached = _criteria.get(key)
+    if cached and cached[0] == body:
+        return cached[1]
+    digest = criterion_digest(json.loads(body), model_id)
+    _criteria[key] = (body, digest)
     return digest
 
 
@@ -410,10 +435,11 @@ if _criterion_problem not in runtime_session.validators:
 
 
 def _graph_files(root):
-    names = sorted(p.name for p in root.iterdir() if p.suffix == ".onnx" and p.is_file() and not p.is_symlink())
-    extra = [n for n in ("model_meta.json", "patchcore-input.json", "anomaly-results.json", "getitune-input.json")
-             if (root / n).is_file() and not (root / n).is_symlink()]
-    return {name: runtime_session.sha256(root / name) for name in names + extra}
+    """Every file a session can read (an external tensor may have any name), and the recipe the check depends on."""
+    names = runtime_session.loaded_names(root)
+    if (root / "getitune-input.json").is_file() and not (root / "getitune-input.json").is_symlink():
+        names.append("getitune-input.json")
+    return {name: runtime_session.sha256(root / name) for name in names if not (root / name).is_symlink()}
 
 
 def package_summary(project, model_id):
@@ -517,19 +543,7 @@ def _read(project, photo):
 
 def _runtime(project, model_id):
     """A fresh runtime object, as the line API builds it; its sessions choose the forced runtime at every run."""
-    from backend.engine.patch_runtime import load
-    root = Path(project["models_dir"]) / model_id
-    loaded = load(root)
-    if loaded is not None:
-        return loaded
-    if project["task"] == "classification":
-        return inspection.classifier(model_id, root.parent)
-    if project["task"] == "detection":
-        return inspection.Detector(project, model_id)
-    if project["task"] == "segmentation":
-        from backend.engine.segmentation_runtime import Segmenter
-        return Segmenter(root)
-    return None
+    return inspection.open_runtime(project, model_id)
 
 
 def _normal(runtime, state):
@@ -580,6 +594,8 @@ def compare(reference, accelerated, normal, spec):
     if kinds:
         # A processing failure defaults to REVIEW. It isn't evidence of an equivalent verdict.
         return kinds, None, rs, ac
+    from .inspection_region import before_hold
+    reference, accelerated = before_hold(reference), before_hold(accelerated)
     rv, av = reference.get("verdict"), accelerated.get("verdict")
     if rv in SEVERITY and av in SEVERITY:
         if SEVERITY[av] < SEVERITY[rv]:
@@ -674,7 +690,12 @@ def _execute(request, project, model_id, report, runtime_name, cancel):
     if reason:
         report.update(state="refused", reasons=[reason])
         return
-    runtime = _runtime(project, model_id)
+    files = model_files.read(Path(project["models_dir"]) / model_id)
+    if any(files.digests.get(name, digest) != digest for name, digest in report["fingerprint"]["files"].items()):
+        report.update(state="refused", reasons=["model_files_changed"])
+        return
+    # The compared bytes are the ones named in the fingerprint, whatever happens in the folder during the check.
+    runtime = model_files.bind(_runtime(project, model_id), files)
     normal = _normal(runtime, policy_state)
     counts, examples, shifts, absolute = Counter(), [], [], []
     times = {"reference": [], "accelerated": []}
@@ -753,7 +774,8 @@ def _execute(request, project, model_id, report, runtime_name, cancel):
             counts[COUNTS[kind]] += 1
             if kind in REFUSING:
                 refusing.add(REFUSING[kind])
-        if kinds and len(examples) < EXAMPLES:
+        # A stricter verdict is allowed, so whoever approves the runtime sees every photo it concerns.
+        if kinds and (len(examples) < EXAMPLES or "stricter" in kinds):
             primary = next((k for k in kinds if k in REFUSING), kinds[0])
             if rs is None and ac is None:
                 primary = "both_failed"
@@ -821,13 +843,15 @@ def acceleration_status(project_id: str, model_id: str, request: Request):
     split, photos = _photos(project, model_id)
     with store.project_lock(project):
         state = store.metadata(project)[0]
+    from . import session_reuse
     prints = {} if unsupported else {name: fingerprint(project, model_id, name) for name in runtime_session.RUNTIMES}
     record = runtime_session.read_record(root)
     applied = None
     if record is not None and not record.get("invalid"):
         problem = runtime_session.record_problem(root, record)
         applied = dict(runtime=record["runtime"], checkId=record.get("checkId"), appliedAt=record.get("appliedAt"),
-                       appliedBy=record.get("appliedBy"), active=problem is None, problem=problem)
+                       appliedBy=record.get("appliedBy"), active=problem is None, problem=problem,
+                       stricter=(record.get("stricter") or {}).get("count"))
     assigned = access.role(state, getattr(request.state, "team_actor", None))
     used, fallback = runtime_session.usage(root)
     checks = [_view_report(project, model_id, r, prints) for r in _checks(project, model_id)]
@@ -841,7 +865,8 @@ def acceleration_status(project_id: str, model_id: str, request: Request):
                        device=runtime_session.device(name)) for name in runtime_session.RUNTIMES],
         applied=applied, usage=used, lastFallback=fallback, running=running,
         checks=[c for c in checks if not running or c["id"] != running["id"]], events=_events(project, model_id),
-        inspection=inspection_device_view(), install=install_guide(can_manage="manage" in access.allowed_actions(assigned)))
+        inspection=inspection_device_view(), install=install_guide(can_manage="manage" in access.allowed_actions(assigned)),
+        sessionReuse=session_reuse.state(project, model_id))
 
 
 @router.post("/checks", response_model=CheckReport, status_code=202, openapi_extra=policy("direct", CheckRequest))
@@ -910,9 +935,14 @@ def set_acceleration(project_id: str, model_id: str, request: Request, body: App
                          "모델 파일, 실행 환경, 판정 기준 또는 최근 확인 결과가 달라졌습니다. 다시 확인하십시오.")
     record = dict(version=1, runtime=body.runtime, checkId=report["id"], appliedAt=_now(), appliedBy=actor,
                   files=current["files"], versions=current["versions"], device=current["device"],
-                  criterion=dict(digest=current["criterion"]))
+                  criterion=dict(digest=current["criterion"]),
+                  # Verdicts this runtime makes stricter: allowed, never unnoticed.
+                  stricter=dict(count=report["counts"]["stricter"],
+                                photoIds=[e["photoId"] for e in report["examples"] if e["kind"] == "stricter"]))
     temporary = root / (runtime_session.RECORD + ".tmp")
     temporary.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
     temporary.replace(path)
-    _event(project, model_id, actor, "applied", body.runtime, report["id"])
+    _event(project, model_id, actor, "applied", body.runtime, report["id"], stricter=report["counts"]["stricter"])
+    from . import session_reuse
+    session_reuse.schedule(project, model_id)
     return acceleration_status(project_id, model_id, request)

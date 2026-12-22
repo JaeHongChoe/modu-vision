@@ -83,6 +83,8 @@ health() {
 
 "$root/controller" start
 health "$old"
+# This installation has no service environment file; a backup refuses unless that is said.
+export MODU_SERVICE_ENV=/dev/null
 git show "$new:deploy/upgrade" > "$root/upgrade"
 chmod 700 "$root/upgrade"
 set +e
@@ -96,7 +98,7 @@ if [[ $rc -eq 3 ]]; then
 elif [[ $rc -ne 0 ]]; then
     exit "$rc"
 fi
-grep -q '정상 이름표 확인 예정' "$root/upgrade.log"
+grep -q '양품 라벨 확인 예정' "$root/upgrade.log"
 health "$new"
 "$root/controller" stop
 .team-backend/bin/python "$here/repro_review_astra_2_upgrade.py" compare "$MV_DATA" "$root/snapshot.json" > "$root/compare.json" 2> "$root/compare.err"

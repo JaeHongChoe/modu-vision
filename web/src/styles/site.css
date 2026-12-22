@@ -551,6 +551,9 @@ details.prelabel-panel > summary {
 .region-rule.sel {
   border-color: var(--accent);
 }
+.reading-result #tr-title {
+  scroll-margin-top: calc(var(--header-h) + var(--s-4));
+}
 .read-preview {
   max-width: 480px;
   width: 100%;
@@ -1027,7 +1030,7 @@ details.prelabel-panel > summary {
 .carried-view .select {
   width: auto;
 }
-/* 이름표 가져오기 미리보기: 사진 밖 도형 (적용 전) */
+/* 라벨 가져오기 미리보기: 사진 밖 도형 (적용 전) */
 .exchange-geometry {
   display: grid;
   gap: var(--s-1);
@@ -1038,7 +1041,7 @@ details.prelabel-panel > summary {
 .exchange-geometry p {
   margin: 0;
 }
-/* 이름표 가져오기 미리보기: 사진과 이름표의 짝이 없거나 적을 때 (가져오기 전에 크게 알린다) */
+/* 라벨 가져오기 미리보기: 사진과 라벨의 짝이 없거나 적을 때 (가져오기 전에 크게 알린다) */
 .exchange-nomatch {
   display: grid;
   gap: var(--s-1);
@@ -1094,13 +1097,13 @@ details.prelabel-panel > summary {
 /* 긴 서버 경로와 폴더 이름이 상태와 작업 열을 밀어내지 않게 한다. */
 .folder-table {
   table-layout: fixed;
-  min-width: 46rem;
+  min-width: 38rem;
 }
 .folder-table thead th:first-child {
   width: 25%;
 }
 .folder-table thead th:nth-child(4) {
-  width: 17%;
+  width: 19%;
 }
 .folder-table thead th:last-child {
   width: 7rem;
@@ -1123,6 +1126,10 @@ details.prelabel-panel > summary {
 }
 .modal .folder-path {
   display: block;
+}
+.withdrawn-copies {
+  max-height: 20rem;
+  overflow-y: auto;
 }
 .folder-roots {
   margin: var(--s-1) 0 0;

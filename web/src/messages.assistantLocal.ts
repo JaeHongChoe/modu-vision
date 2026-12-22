@@ -14,10 +14,10 @@ export function assistantInputWarning(text: string) {
   return lengthWarning(trimmed, 4000);
 }
 
-/** 직접 확인이 필요한 이름표와 영역은 사용자가 정한다. */
+/** 직접 확인이 필요한 라벨과 영역은 사용자가 정한다. */
 export const taskRequests = {
   kinds: [
-    { text: '종류별 사진 수와 이름표 현황을 알려 주십시오.', photos: false },
+    { text: '종류별 사진 수와 라벨 현황을 알려 주십시오.', photos: false },
     { text: '이 폴더에서 종류별로 사진을 가져와 주십시오.', photos: true },
   ],
   location: [
@@ -42,7 +42,7 @@ export const taskRequests = {
       { text: '추가 학습에 쓸 정답의 확인 상태를 알려 주십시오.', photos: false },
     ],
     result: [
-      { text: '사용 중인 리더의 정보를 알려 주십시오.', photos: false },
+      { text: '운영 리더의 정보를 알려 주십시오.', photos: false },
       { text: '이 사진 한 장에서 문자를 읽어 주십시오.', photos: true },
     ],
   },
@@ -76,7 +76,7 @@ export const assistantLocal = {
     lost: '접근 권한을 잃는 사용자',
     gained: '접근 권한을 얻는 사용자',
     affected: '기본 역할이 바뀌는 사용자',
-    unchanged: '지금 적용되는 역할이 바뀌는 사용자는 없습니다.',
+    unchanged: '현재 적용되는 역할이 바뀌는 사용자는 없습니다.',
     assignedOnly: '지정한 사람만 접근할 때는 팀 전체 기본 역할이 적용되지 않습니다.',
     count: (label: string, n: number) => `${label} ${num(n)}명`,
     list: '전체 명단 보기',
@@ -91,7 +91,7 @@ export const assistantLocal = {
     approve: '승인하면 프로젝트 설정 변경 작업을 실행합니다.',
     fields: {
       name: '프로젝트 이름',
-      normalLabel: '정상 이름표',
+      normalLabel: '양품 라벨',
       variant: '검사 구분',
       directionEnabled: '방향 표시',
       missRateTarget: '목표 미검률',
@@ -106,8 +106,7 @@ export const assistantLocal = {
     reset: (base: string) => `기본값(${base})`,
     quote: (value: string) => `‘${value}’`,
     change: (name: string, before: string, after: string) => `${name} · ${before} → ${after}`,
-    missEffect:
-      '진행 중인 검사의 남은 사진에도 새 목표를 적용하며 담당자의 조기 허용을 해제합니다. 이미 내린 판정은 유지됩니다.',
+    missEffect: '진행 중인 검사의 남은 사진에도 새 목표를 적용합니다. 이미 내린 판정은 유지됩니다.',
     shareEffect: '확인으로 보낼 양품 비율은 다음 학습부터 적용됩니다.',
     missing: '변경 전후의 설정을 확인할 수 없습니다. 거절한 뒤 프로젝트 설정을 확인하십시오.',
   },
@@ -121,11 +120,16 @@ export const assistantLocal = {
     `제외한 파일 중 ${num(count)}개는 ${reason}.`,
   removal: {
     missing: '삭제 범위를 확인할 수 없습니다. 거절한 뒤 프로젝트와 기록을 확인하십시오.',
+    photos: (photos: number, excluded: number) =>
+      `사진 ${num(photos)}장 · 제외한 사진 ${num(excluded)}장. 원본 파일과 라벨도 함께 삭제합니다.`,
+    models: (models: number, snapshots: number) =>
+      `모델 ${num(models)}개와 평가 결과 · 스냅샷 ${num(snapshots)}개`,
     records: (inspections: number, decisions: number) =>
       `검사 ${num(inspections)}건(시험·보관 포함) · 결정 기록 ${num(decisions)}건`,
     alerts: (pending: number, failed: number) =>
       `통보·메일 전송 대기 ${num(pending)}건 · 실패 ${num(failed)}건`,
-    effect: '이 기록과 전송 목록도 삭제합니다. 이미 보낸 알림과 프로젝트 밖의 사본은 남습니다.',
+    effect:
+      '검사 사진과 결과, 결정 기록, 전송 목록도 삭제합니다. 이미 보낸 알림과 프로젝트 밖의 사본은 남습니다.',
     backup: '필요한 자료는 먼저 백업하십시오.',
     done: '프로젝트를 삭제했습니다.',
     leftover:
@@ -165,7 +169,7 @@ export const assistantLocal = {
     model: { name: '모델 패키지', receive: () => '모델 패키지 ZIP 내려받기' },
     report: { name: '보고서', receive: (format: string) => `보고서 ${format} 내려받기` },
     inspection: { name: '검사 결과', receive: () => '검사 결과 CSV 내려받기' },
-    labels: { name: '이름표', receive: () => '이름표 ZIP 내려받기' },
+    labels: { name: '라벨', receive: () => '라벨 ZIP 내려받기' },
     labelMe: { name: '영역 표시 LabelMe', receive: () => '영역 표시 LabelMe JSON 내려받기' },
     snapshot: { name: '스냅샷 사진 목록', receive: () => '스냅샷 사진 목록 CSV 내려받기' },
     run: (id: string) => '검사 번호 ' + id,
@@ -201,32 +205,39 @@ export const assistantLocal = {
     failed: '파일을 받지 못했습니다. 연결과 대상을 확인한 뒤 다시 시도하십시오.',
   },
   deletionMissing:
-    '삭제할 사진과 수량을 확인할 수 없습니다. 거절한 뒤 사진과 이름표에서 대상을 확인하고 다시 요청하십시오.',
+    '삭제할 사진과 수량을 확인할 수 없습니다. 거절한 뒤 사진과 라벨에서 대상을 확인하고 다시 요청하십시오.',
   inspectionStatus: {
     processed: '사진 처리 완료',
     empty: '처리한 사진이 없습니다. 검사 기록에서 검사 대상과 입력 상태를 확인하십시오.',
     multiple:
       '조회한 검사 중 확인이 필요한 검사가 있습니다. 검사별로 기록을 열어 최신 판정과 처리한 사진을 확인하십시오.',
     progress: '사진 처리 진행률',
-    pending: '재검 대기',
+    pending: '확인 대기',
     processingCheck: '처리 확인',
     reviewFirst: '사람이 판정을 확정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
     again: (n: number) => '재검토 필요 ' + num(n) + '장',
-    overlap: '재검토할 사진은 재검 대기에 포함됩니다.',
+    overlap: '재검토할 사진은 확인 대기에 포함됩니다.',
+    /** 첫 사람의 판정은 두 번째 사람이 동의하기 전에는 확정한 판정이 아니다 */
+    secondPending: (n: number) =>
+      '두 사람 확인 대기 ' + num(n) + '장. 두 번째 사람이 동의하기 전에는 확정한 판정이 아닙니다.',
+    secondAtCheck: (n: number) =>
+      '조회할 때 두 사람 확인 대기 ' +
+      num(n) +
+      '장이 있었습니다. 검사 기록에서 최신 판정을 확인하십시오.',
     checkOverlap:
-      '재검토할 사진이 재검 대기나 미처리 사진에 포함될 수 있습니다. 장수를 더하지 마십시오.',
+      '재검토할 사진이 확인 대기나 미처리 사진에 포함될 수 있습니다. 장수를 더하지 마십시오.',
     unknown:
-      '검사 수량을 확인할 수 없습니다. 검사 기록에서 처리한 사진과 재검 대기를 확인하십시오.',
+      '검사 수량을 확인할 수 없습니다. 검사 기록에서 처리한 사진과 확인 대기를 확인하십시오.',
     check: '검사 기록에서 최신 판정과 확인할 사진을 대조하십시오.',
     unprocessed: (left: string, pending: number | null) =>
       '조회 당시 ' +
       left +
-      (pending ? '과 재검 대기 ' + num(pending) + '장' : '') +
+      (pending ? '과 확인 대기 ' + num(pending) + '장' : '') +
       '이 있었습니다. 검사 기록을 대조한 뒤 판정하지 않은 사진은 다시 검사하십시오.',
     noStatus: '상태 확인 필요',
     atCheck: '조회 당시',
     noneAtCheck: '조회 당시 재검으로 남은 사진이 없습니다.',
-    checkCount: '입력한 사진과 검사 기록을 대조한 뒤 미처리 사진과 재검 대기를 확인하십시오.',
+    checkCount: '입력한 사진과 검사 기록을 대조한 뒤 미처리 사진과 확인 대기를 확인하십시오.',
     checkInput: '검사 대상이 빠지지 않았는지 입력 폴더나 첨부 목록과 대조하십시오.',
     received: '조회됨',
     noReceipt:
@@ -234,7 +245,7 @@ export const assistantLocal = {
     watchUnchecked:
       '실시간 검사 상태를 아직 확인하지 않았습니다. ‘검사 보기’에서 입력 폴더와 감시 상태를 확인하십시오.',
     batchUnchecked:
-      '검사 결과를 아직 확인하지 않았습니다. ‘검사 보기’에서 처리한 장수와 재검 대기를 확인하십시오.',
+      '검사 결과를 아직 확인하지 않았습니다. ‘검사 보기’에서 처리한 장수와 확인 대기를 확인하십시오.',
     unchecked:
       '시작을 요청한 검사 중 상태를 확인하지 않은 검사가 있습니다. 검사별로 기록을 열어 입력 상태와 처리한 장수를 확인하십시오.',
     watchChange: '실시간 검사 상태 변경',
@@ -249,17 +260,17 @@ export const assistantLocal = {
     filesAtCheck: (files: string, pending: number | null, stopped: boolean) =>
       '조회 당시 ' +
       files +
-      (pending ? '와 재검 대기 ' + num(pending) + '장이' : '가') +
+      (pending ? '와 확인 대기 ' + num(pending) + '장이' : '가') +
       ' 있었습니다. ' +
       (stopped
         ? '검사 기록을 대조한 뒤 판정하지 않은 파일은 다시 검사하십시오.'
         : '검사 기록에서 최신 판정을 확인하십시오.'),
     closedAtCheck:
-      '조회할 때는 재검 대기가 없었습니다. 판정은 바뀔 수 있으므로 검사 기록에서 최신 상태를 확인하십시오.',
+      '조회할 때는 확인 대기가 없었습니다. 판정은 바뀔 수 있으므로 검사 기록에서 최신 상태를 확인하십시오.',
     rawNotice: '모델 답변과 검사 기록이 다르면 검사 기록을 우선하십시오.',
-    trial: '시험 검사입니다. 결과는 자동 합격 근거가 되지 않습니다.',
+    trial: '비운영 검사입니다. 결과는 자동 합격 근거가 되지 않습니다.',
     pendingAtCheck: (n: number) =>
-      '조회할 때 재검 대기 ' + num(n) + '장이 있었습니다. 검사 기록에서 최신 판정을 확인하십시오.',
+      '조회할 때 확인 대기 ' + num(n) + '장이 있었습니다. 검사 기록에서 최신 판정을 확인하십시오.',
   },
   operation: {
     missing:
@@ -312,18 +323,35 @@ export const assistantLocal = {
       '사람의 판정 되돌리기 · 최초 판정인 ' + verdict + ' 상태가 유지됩니다.',
     undoPass:
       '되돌리면 이 사진은 합격으로 돌아갑니다. 불량을 놓치지 않도록 원본을 먼저 확인하십시오.',
+    /** 한 사람만 합격으로 판정해 두 번째 사람을 기다리는 사진의 상태 */
+    waiting: '재검(두 사람 확인 대기)',
+    undoWaits:
+      '되돌리면 앞선 합격 판정이 두 사람 확인을 다시 기다립니다. 다른 사람이 동의할 때까지 이 사진은 재검입니다.',
+    passWaiting: (from: string) => '합격 판정 기록 · ' + from + ' → 재검(두 사람 확인 대기)',
+    passWaits: '두 사람 확인 대상입니다. 승인해도 두 사람 확인이 끝날 때까지 이 사진은 재검입니다.',
+    disagreementPass:
+      '합격으로 확정되지 않습니다. 다른 사람의 판정이 합격에 반대하므로 그 판정에 대한 다른 의견으로 기록합니다. 의견이 정리될 때까지 이 사진은 재검입니다.',
+    undoneWaiting:
+      '확정을 되돌렸습니다. 앞선 합격 판정이 두 사람 확인을 기다립니다. 다른 사람이 동의할 때까지 이 사진은 재검입니다.',
+    savedWaiting: '합격 판정을 기록했습니다. 두 사람 확인이 끝날 때까지 이 사진은 재검입니다.',
+    /** 다른 사람이 확정한 판정에 되돌리기를 요청한 경우: 되돌리지 않고 다른 의견으로 기록한다 */
+    disagreement: (from: string, to: string) => '다른 의견으로 기록 · ' + from + ' → ' + to,
+    disagreementNote:
+      '되돌리기가 아닙니다. 다른 사람이 확정한 판정이므로 되돌리지 않고 그 판정에 대한 다른 의견으로 기록합니다. 그 판정과 다른 의견이 함께 남고 사람이 다시 판정해야 합니다.',
+    disagreed:
+      '다른 의견으로 기록했습니다. 다른 사람이 확정한 판정은 되돌리지 않았으며 함께 기록에 남았습니다. 사람이 다시 판정해야 합니다.',
     verifyRegion: '사진과 표시된 영역, 변경 내용을 확인했습니다.',
     verifyOriginal: '현장에서 원본과 변경 내용을 확인했습니다.',
     regionOnly: '이 영역만 기록합니다. 사진 전체의 판정은 바뀌지 않습니다.',
     regionSaved: '이 영역의 판정을 기록했습니다. 사진 전체의 판정은 바뀌지 않았습니다.',
     pass: '불량을 놓치지 않도록 사진 전체를 확인한 뒤 합격으로 확정하십시오.',
     inherited: '이전 검사에서 이어받은 판정입니다.',
-    trial: '시험 검사입니다. 자동 합격 근거에는 쓰이지 않습니다.',
+    trial: '비운영 검사입니다. 자동 합격 근거에는 쓰이지 않습니다.',
     undone: '확정을 되돌렸습니다. 검사 기록에서 현재 판정을 확인하십시오.',
     needsReview:
       '확정을 되돌렸습니다. 재검토가 필요합니다. 검사 화면에서 사진을 다시 확인하십시오.',
     automatic: (verdict: string) =>
-      `확정을 되돌렸습니다. 자동 판정(${verdict})으로 돌아갔으며 되돌린 기록이 남았습니다.`,
+      `확정을 되돌렸습니다. 자동 판정(${verdict})으로 돌아갔으며 되돌린 기록이 남았습니다. 이 확정 전에 사람이 확정한 판정이 있었다면 그 판정이 다시 적용됩니다.`,
     lineSaved: '라인 검사 판정을 기록했습니다.',
     lineUndone: '라인 검사에서 사람이 확정한 판정을 되돌렸습니다.',
   },
@@ -337,6 +365,14 @@ export const assistantLocal = {
     hold: '검증이 끝날 때까지는 합격 후보도 사람이 확인합니다.',
     secondChange: (before: number, after: number) =>
       `${before}% → ${after}%. ${after === 0 ? '두 번째 확인을 중지합니다.' : after < before ? '두 번째 확인을 줄입니다.' : '두 번째 확인을 늘립니다.'}`,
+    waiting: (n: number) =>
+      n === 0
+        ? '지금 두 사람 확인을 기다리는 검사 판정은 없습니다.'
+        : `이미 두 사람 확인을 기다리는 검사 판정 ${num(n)}건은 비율을 바꿔도 계속 기다립니다.`,
+    waitingLabels: (n: number) =>
+      `두 사람 확인을 기다리는 사진 라벨 ${num(n)}건은 새 비율에 따라 다시 정합니다.`,
+    waitingMissing:
+      '두 사람 확인을 기다리는 기존 판정의 건수를 확인할 수 없습니다. 거절한 뒤 다시 요청하십시오.',
     driftSaved: '저장한 허용 범위',
     readFresh: '열어 둔 입력란에는 이전 값이 남을 수 있습니다. 새 탭에서 허용 범위를 확인하십시오.',
     newTab: '새 탭',
@@ -389,6 +425,62 @@ export const assistantLocal = {
     missing:
       '통보 주소나 전송 대기 수를 확인할 수 없습니다. 거절한 뒤 현재 통보 설정을 확인하십시오.',
   },
+  classChange: {
+    photos: (n: number) => `사진 ${num(n)}장의 분류를 바꿉니다.`,
+    edit: (n: number) => `사진 ${num(n)}장의 정보를 바꿉니다.`,
+    box: (n: number) => `사진 ${num(n)}장의 박스를 저장합니다.`,
+    photoLine: (from: string, to: string, n: number) => `‘${from}’ → ‘${to}’ · 사진 ${num(n)}장`,
+    boxLine: (from: string, to: string, n: number) => `‘${from}’ → ‘${to}’ · 박스 ${num(n)}개`,
+    added: (to: string, n: number) => `새 박스 ‘${to}’ · ${num(n)}개`,
+    removed: (from: string, n: number) => `지우는 박스 ‘${from}’ · ${num(n)}개`,
+    none: '라벨 없음',
+    unchangedPhotos: (n: number) => `이미 같은 라벨인 사진 ${num(n)}장은 그대로 둡니다.`,
+    unchangedBoxes: (n: number) => `분류와 위치·크기가 그대로인 박스 ${num(n)}개`,
+    movedCount: (n: number) => `위치·크기가 바뀌는 박스 ${num(n)}개`,
+    movedLine: (cls: string, before: string, after: string) => `‘${cls}’ · ${before} → ${after}`,
+    place: (x: number, y: number, w: number, h: number) =>
+      `위치 (${num(x)}, ${num(y)}) 크기 ${num(w)}×${num(h)}`,
+    angle: (value: number) => `각도 ${num(value)}°`,
+    head: (value: boolean | null) =>
+      value === null ? '머리 방향 모름' : value ? '머리 방향 정방향' : '머리 방향 역방향',
+    rotated: (cx: number, cy: number, width: number, height: number) =>
+      `회전 중심 (${num(cx)}, ${num(cy)}) 크기 ${num(width)}×${num(height)}`,
+    extra: (text: string) => `그 밖 ${text}`,
+    movedTraining: '바뀐 박스 위치와 크기는 다음 학습의 정답으로 쓰입니다.',
+    noClassChange: '분류는 바뀌지 않습니다.',
+    groupKey: (key: string) => `부품 키 · ${key || '없음'}`,
+    reviewed: '저장하면서 확인 완료로 표시합니다.',
+    training: '바뀐 분류는 다음 학습의 정답으로 쓰입니다.',
+    missing: '바꿀 사진과 분류를 확인할 수 없습니다. 거절한 뒤 사진 목록을 다시 읽고 요청하십시오.',
+  },
+  prelabelMissing:
+    '사전 박스의 위치와 검수 내용을 확인할 수 없습니다. 거절한 뒤 최신 사진에서 다시 요청하십시오.',
+  transcript: {
+    missing:
+      '확정할 전사를 모두 확인할 수 없습니다. 거절한 뒤 결과 확인에서 최신 전사를 확인하십시오.',
+    title: (revision: number) => `확정할 전사 · 수정 번호 ${num(revision)}`,
+    region: (index: number) => `영역 ${num(index)}`,
+    previous: '기존 전사',
+    replaces: '승인하면 기존에 확정한 전사를 아래 내용으로 바꿉니다.',
+    open: '원본 사진과 전사 확인',
+  },
+  writeChange: {
+    otherWindow:
+      '파일을 첨부한 창에서 승인하십시오. 이 창에서는 거절하거나 작업을 중지할 수 있습니다.',
+    filesMissing: '첨부 파일을 모두 확인할 수 없습니다. 거절한 뒤 파일을 다시 선택하십시오.',
+    files: (total: number) => `첨부 파일 ${num(total)}개`,
+    file: (index: number) => `파일 ${num(index)}`,
+    bundle: (value: string) => `묶음 번호 · ${value}`,
+    missing: '무엇을 바꾸는지 확인할 수 없습니다. 거절한 뒤 대상을 다시 읽고 요청하십시오.',
+    values: (total: number, changed: number) =>
+      `실행할 값 ${num(total)}개` + (changed ? ` · 기본값과 다른 항목 ${num(changed)}개` : ''),
+    same: '기본값',
+    different: (base: string) => `기본값과 다름 · 기본값 ${base}`,
+    range: (start: number, end: number, total: number) =>
+      `전체 ${num(total)}개 중 ${num(start)}~${num(end)}`,
+    previous: '이전 항목',
+    next: '다음 항목',
+  },
   approvalProjectMissing:
     '대상 프로젝트를 확인할 수 없습니다. 거절한 뒤 프로젝트를 확인하고 다시 요청하십시오.',
   checkStatus: '상태 확인 불가',
@@ -411,7 +503,7 @@ export const assistantLocal = {
   stopUnknown:
     '멈춤 요청이 전달됐는지 확인할 수 없습니다. 작업 상태를 확인한 뒤 계속 실행 중이면 다시 멈추십시오.',
   statusUnknown: '마지막으로 읽은 내용입니다. 현재 상태를 확인할 수 없습니다.',
-  labelsRejected: '사진 이름표를 변경하지 못했습니다',
+  labelsRejected: '사진 라벨을 변경하지 못했습니다',
   storageRejected: '저장 공간이 부족합니다',
   sendingRequest: (title: string) => title + ' 요청을 보내고 있습니다.',
   jobApproval: {
@@ -438,7 +530,7 @@ export const assistantLocal = {
     number: (id: string) => '작업 번호 ' + id,
     effect: {
       train: '승인하면 중지를 요청합니다. ‘학습’에서 중지 전에 처리한 내용을 확인하십시오.',
-      data: '승인하면 중지를 요청합니다. ‘사진과 이름표’에서 중지 전에 처리한 내용을 확인하십시오.',
+      data: '승인하면 중지를 요청합니다. ‘사진과 라벨’에서 중지 전에 처리한 내용을 확인하십시오.',
     },
     missing: '중지할 작업의 번호와 상태를 확인할 수 없습니다. 거절한 뒤 작업 기록을 확인하십시오.',
     pending: '도우미만 멈추면 이 중지 요청은 승인되지 않습니다. 작업 화면에서 상태를 확인하십시오.',
@@ -446,7 +538,7 @@ export const assistantLocal = {
     endings: {
       jobUnavailable: {
         title: '중지할 작업을 확인할 수 없습니다',
-        body: '현재 프로젝트의 ‘학습’ 또는 ‘사진과 이름표’에서 중지할 작업이 대기 중이거나 진행 중인지 확인하십시오.',
+        body: '현재 프로젝트의 ‘학습’ 또는 ‘사진과 라벨’에서 중지할 작업이 대기 중이거나 진행 중인지 확인하십시오.',
       },
       jobChanged: {
         title: '프로젝트나 작업 상태가 바뀌었습니다',
@@ -457,6 +549,22 @@ export const assistantLocal = {
         body: '다시 요청하기 전에 해당 화면에서 작업 상태를 확인하십시오.',
       },
     },
+  },
+  featureJob: {
+    start:
+      '특징 계산 요청을 접수했습니다. 완료 여부는 도우미에게 작업 번호를 알려 상태를 다시 확인하십시오.',
+    cancel:
+      '중지 요청을 접수했습니다. 종료 여부는 도우미에게 작업 번호를 알려 상태를 다시 확인하십시오.',
+    running: '조회 시점에 계산 중이었습니다. 도우미에게 작업 번호를 알려 상태를 다시 확인하십시오.',
+    failed:
+      '특징 계산에 실패했습니다. 관리자에게 스마트 라벨 엔진 설치 상태와 원본 사진 확인을 요청하십시오.',
+    stopped: '특징 계산을 중지했습니다. 이미 계산한 특징은 지우지 않습니다.',
+    done: '모든 사진의 특징 계산을 마쳤습니다.',
+    unknown:
+      '특징 계산 상태를 확인할 수 없습니다. 같은 요청을 보내기 전에 작업 번호와 최신 상태를 확인하십시오.',
+    progress: (completed: number, total: number) =>
+      `확인 당시 사진 ${num(total)}장 중 ${num(completed)}장 처리`,
+    id: (id: string) => `작업 번호 ${id}`,
   },
   jobStatus: {
     startingSearch: '후보 학습 시작',
@@ -508,7 +616,7 @@ export const assistantLocal = {
   cannotCreate:
     '이 계정으로는 새 검사를 만들 수 없습니다. 기존 프로젝트에서 맡은 작업을 요청하거나 담당자에게 새 프로젝트를 요청하십시오.',
   requestFiles: {
-    labelsHeading: '사진과 이름표 파일이 필요합니다',
+    labelsHeading: '사진과 라벨 파일이 필요합니다',
     unknownHeading: '첨부 요청을 확인할 수 없습니다',
     unverified: '첨부한 파일의 용도를 확인할 수 없습니다.',
     photoAttached: '사진을 첨부했습니다.',
@@ -518,28 +626,27 @@ export const assistantLocal = {
     batch:
       '도우미가 묶음 검사를 할 사진을 요청했습니다. 사진 수와 파일 목록을 확인하십시오. 검사 시작은 따로 승인합니다.',
     labels:
-      '도우미가 이름표를 미리 볼 사진과 파일을 요청했습니다. 폴더 구조가 필요하면 폴더를 선택하십시오. 가져오기는 따로 승인합니다.',
+      '도우미가 라벨을 미리 볼 사진과 파일을 요청했습니다. 폴더 구조가 필요하면 폴더를 선택하십시오. 가져오기는 따로 승인합니다.',
     formats:
       '사진과 JSON, TXT, XML, data.yaml 또는 data.yml을 함께 보낼 수 있습니다. 업무와 무관한 자료가 없는지 확인하십시오.',
-    confirm: '사진과 이름표 파일 목록을 확인했습니다.',
+    confirm: '사진과 라벨 파일 목록을 확인했습니다.',
     pick: '파일 선택',
-    labelsAttached: '사진과 이름표 자료를 첨부했습니다. 도우미가 작업을 이어 갑니다.',
-    labelsHistory: '사진과 이름표 첨부 기록',
-    labelsCount: (n: number) =>
-      `사진과 이름표 자료 ${n.toLocaleString('ko-KR')}묶음을 첨부했습니다.`,
+    labelsAttached: '사진과 라벨 자료를 첨부했습니다. 도우미가 작업을 이어 갑니다.',
+    labelsHistory: '사진과 라벨 첨부 기록',
+    labelsCount: (n: number) => `사진과 라벨 자료 ${n.toLocaleString('ko-KR')}묶음을 첨부했습니다.`,
     batchHistory: '묶음 검사 사진 첨부 기록',
     cropHistory: '축 정렬 사진 첨부 기록',
     predictHistory: '판정 사진 첨부 기록',
     cropOne: '축 정렬용 사진을 한 장만 선택하십시오.',
     batchOnly: '빠진 사진이 없도록 제외한 파일을 확인하고 검사할 사진만 다시 선택하십시오.',
-    noPhotos: '이름표와 짝이 되는 사진을 함께 선택하십시오.',
+    noPhotos: '라벨과 짝이 되는 사진을 함께 선택하십시오.',
     singleBatch:
       '한 번에 파일 500개, 200 MiB까지 보낼 수 있습니다. 짝이 되는 자료를 같은 묶음으로 나누어 요청하십시오.',
     invalidPath:
       '파일 이름이나 폴더 이름이 너무 길거나 허용되지 않는 문자가 있습니다. 이름을 확인하고 다시 선택하십시오.',
     repeated: '상대 경로가 같은 파일이 있습니다. 중복된 파일을 확인하고 다시 선택하십시오.',
     large:
-      '50 MiB를 넘는 파일이 있습니다. 사진과 이름표가 빠지지 않도록 크기를 확인하고 다시 선택하십시오.',
+      '50 MiB를 넘는 파일이 있습니다. 사진과 라벨이 빠지지 않도록 크기를 확인하고 다시 선택하십시오.',
   },
   waitingDenied:
     '이 작업에 필요한 첨부 권한이 없습니다. ‘도우미 멈추기’를 누른 뒤 프로젝트 담당자에게 권한을 요청하십시오.',
@@ -557,7 +664,7 @@ export const assistantLocal = {
     '인터넷을 통해 외부 공급자에게 요청 내용과 작업 결과의 요약을 보냅니다. 회사 API 키가 필요합니다.',
   providerLocal: '사내 설치 모델 (OpenAI 호환 주소)',
   providerLocalHelp:
-    '사내망에 설치한 모델 서버(vLLM, Ollama, llama.cpp 서버 등)에만 요청을 보냅니다. 인터넷 연결이 없어도 쓸 수 있습니다.',
+    '허용 네트워크 안의 모델 서버(vLLM, Ollama, llama.cpp 서버 등)에만 요청을 보냅니다. 허용 네트워크의 기본값은 사설 주소와 이 서버 자신이며 설치 관리자가 바꿀 수 있습니다. 인터넷 연결이 없어도 쓸 수 있습니다.',
 
   /* ----- 설정: 사내 설치 모델 ----- */
   localTitle: '사내 설치 모델',
@@ -692,7 +799,9 @@ export const assistantLocal = {
 
   /* ----- 도우미 패널 ----- */
   panelLocal: (model: string) => `사내 설치 모델 · ${model}`,
-  panelLocalNote: '요청과 작업 결과는 사내 모델 서버로만 전달되며 사내망 밖으로 나가지 않습니다.',
+  /** 사내망 안에 머문다는 말은 허용 네트워크가 기본값일 때만 맞다 (backend/assistant/local_provider.py의 DEFAULT_NETWORKS) */
+  panelLocalNote:
+    '요청과 작업 결과는 관리자가 지정한 모델 서버로만 전달됩니다. 허용 네트워크가 기본 설정(사설 주소와 이 서버 자신)이면 사내망 밖으로 나가지 않습니다. 설치 관리자가 허용 네트워크를 바꾸면 전달 범위가 달라질 수 있습니다.',
   panelExternal: (model: string) => `외부 공급자 · ${model}`,
   panelExternalNote:
     '요청과 작업 결과의 요약이 외부 공급자에게 전달됩니다. 사진 파일은 보내지 않습니다.',

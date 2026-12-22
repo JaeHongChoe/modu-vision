@@ -1,3 +1,4 @@
+import { fakeExplanationUrl } from './explanation';
 import type {
   DecisionGuard,
   InspectionCopy,
@@ -13,7 +14,7 @@ import type {
   WatchSettings,
 } from '../inspection';
 import { canDecide, canOverride, isCarried, isPending } from '../../domain/inspection';
-import { isProcessingFailed } from '../../domain/reviewOpinion';
+import { isProcessingFailed, isWithoutPhoto } from '../../domain/reviewOpinion';
 import { friendlyMessage } from '../errors';
 import { buildZip } from '../../domain/zip';
 import type { FieldRow, Stream } from './fieldEvidence';
@@ -45,7 +46,7 @@ interface FakeRun {
   policy: InspectionPolicy;
   /** 실험용 패치 모델로 검사한다 */
   patch: boolean;
-  /** 운영 모델이 아닌 모델로 한 일회 검사 (시험 검사) */
+  /** 운영 모델이 아닌 모델로 한 일회 검사 (비운영 검사) */
   trial: boolean;
   /** 접수 때의 자동 합격 보류 사유 */
   held: string | null;
@@ -54,6 +55,8 @@ interface FakeRun {
   paused: boolean;
   /** 같은 프로젝트의 이전 검사 (그 판정을 이어받는 시험 장면) */
   carryFrom: string | null;
+  /** 원래 검사에서 판정이 바뀌어 이어받은 판정을 거둔 사진 (사진 번호 → 거둔 판정) */
+  withdrawn?: Map<number, string>;
   /** 현장 근거를 따르는 검사 (가짜 장면 record=field). 접수 때의 보류 여부·처음 연 적·표본 간격 */
   field: FieldMode | null;
   /** 현장 근거: 사진마다 모델이라면 합격시켰을까 (화면에는 보내지 않는다) */
@@ -61,10 +64,16 @@ interface FakeRun {
   /** 확정·되돌리기 기록 (감사 기록의 흉내) */
   audit: {
     rowId: number;
-    event: 'decision' | 'undo';
+    event: 'decision' | 'undo' | 'disagreement' | 'settlement';
     before: string | null;
     after: string | null;
   }[];
+}
+
+/** 시험 사용자가 되돌리기를 누르면 남는 기록 (서버 undoRecords): 다른 사람의 확정에는 다른 의견 */
+function undoRecords(row: InspectionRow): InspectionRow['undoRecords'] {
+  if (row.decision === null) return null;
+  return row.reviewer === '시험 사용자' && !row.decisionSourceRun ? 'undo' : 'disagreement';
 }
 
 const RESULT_BY: ((n: number) => { verdict: InspectionVerdict; reason?: string; score: number })[] =
@@ -123,7 +132,7 @@ export function fakeRows(
       row.reason = held;
     }
     if (task === 'goodbad' && r.reason !== 'processing_failed') {
-      // 양품/불량 분류는 예측한 이름표와 확신도를 준다. 사진마다 확신이 달라 불량 가능성 순위가 생긴다.
+      // 양품/불량 분류는 예측한 라벨과 확신도를 준다. 사진마다 확신이 달라 불량 가능성 순위가 생긴다.
       const doubtful = r.verdict === 'REVIEW';
       row.prediction = r.verdict === 'NG' || (doubtful && id % 10 === 0) ? '불량' : '양품';
       row.confidence =
@@ -132,6 +141,9 @@ export function fakeRows(
           : r.verdict === 'OK'
             ? 0.8 + ((id * 7) % 19) / 100
             : (row.confidence ?? null);
+      // 모델이 본 곳은 열 때만 묻는다. 7번째마다 지도가 없는 사진이다.
+      if (!patch)
+        row.explanationUrl = fakeExplanationUrl(`row-${id}`, row.prediction, id % 7 !== 0);
     }
     if (task === 'reading') {
       const text = `KA-${387600 + id}`;
@@ -231,7 +243,7 @@ export class FakeInspections {
    * 모델이 불합격으로 본 사진은 불합격으로 두되 표본 비율만큼은 사람이 확인한다. 연 뒤에는 표본만 재검이다.
    */
   private applyField(run: FakeRun, rows: InspectionRow[]): InspectionRow[] {
-    // 시험 검사: 현장 근거를 남기지 않고, 모델이 합격으로 본 사진도 사람이 확인한다.
+    // 비운영 검사: 현장 근거를 남기지 않고, 모델이 합격으로 본 사진도 사람이 확인한다.
     if (run.trial)
       return rows.map((row) =>
         row.verdict === 'OK' ? { ...row, verdict: 'REVIEW' as const, reason: 'trial_run' } : row,
@@ -389,11 +401,14 @@ export class FakeInspections {
     return rows.map((r) => {
       if (r.decision !== null || r.decisionRevision > 0 || r.decisionSourceRun !== undefined)
         return r;
+      const taken = run.withdrawn?.get(r.id);
+      if (taken !== undefined) return this.returned(r, from, taken);
       const hash = (k: number) => `${String(r.id).padStart(2, '0')}${k}`.padEnd(64, 'a');
       if (r.id % 9 === 0)
         return {
           ...r,
           needsReview: true,
+          reasonCode: 'changed_evidence',
           decisionSourceRun: null,
           // 서버처럼 이어받지 못한 이전 판정을 함께 준다 (이전 검사에서 사람이 불합격으로 확정)
           previousDecision: { sourceRun: from, decision: 'NG' },
@@ -432,6 +447,58 @@ export class FakeInspections {
         };
       return { ...r, needsReview: false, decisionSourceRun: null, regionDecisions: [] };
     });
+  }
+
+  /** 서버처럼: 원래 판정이 바뀌었거나 취소된 사진은 이어받은 판정을 거두고 그 이유와 함께 재검토로 돌려준다. */
+  private returned(row: InspectionRow, source: string, decision: string): InspectionRow {
+    return {
+      ...row,
+      decision: null,
+      reviewer: null,
+      reviewedAt: null,
+      needsReview: true,
+      decisionSourceRun: null,
+      carriedDecision: null,
+      returnedFor: 'source_decision_changed',
+      previousDecision: {
+        sourceRun: source,
+        sourcePhotoId: row.id,
+        sourceSorting: false,
+        decision,
+      },
+    };
+  }
+
+  /** 한 검사의 판정이 바뀌거나 취소되면 그 판정을 이어받은 다른 검사의 사진을 재검토로 되돌린다. */
+  private withdraw(source: FakeRun, rowId: number, after: string | null) {
+    for (const run of this.runs.values()) {
+      if (run.carryFrom !== source.id) continue;
+      const index = run.rows.findIndex(
+        (r) => r.id === rowId && r.decisionSourceRun === source.id && r.decision !== null,
+      );
+      const row = run.rows[index];
+      if (!row || row.decision === null || row.decision === after) continue;
+      (run.withdrawn ??= new Map()).set(rowId, row.decision);
+      run.rows[index] = {
+        ...this.returned(row, source.id, row.decision),
+        decisionRevision: row.decisionRevision + 2,
+      };
+    }
+  }
+
+  /** 두 사람 확인에서 다른 의견이 나오면 첫 확정을 풀어 재검으로 되돌린다 (현장 표본 배정이 없어도 같다). */
+  disagreed(projectId: string, runId: string, rowId: number) {
+    const run = this.runs.get(runId);
+    const row = run?.projectId === projectId ? run.rows.find((r) => r.id === rowId) : undefined;
+    if (!run || !row || row.decision === null) return;
+    run.audit.push({ rowId, event: 'undo', before: row.decision, after: null });
+    row.decision = null;
+    row.reviewer = null;
+    row.reviewedAt = null;
+    row.closureReason = null;
+    row.decisionRevision += 1;
+    row.returnedForDisagreement = true;
+    this.withdraw(run, rowId, null);
   }
 
   private tick(run: FakeRun) {
@@ -695,6 +762,7 @@ export class FakeInspections {
     const found = row.verdict === 'NG';
     return {
       ...row,
+      undoRecords: undoRecords(row),
       defectScore: fakeDefectScore(this.taskOf(run.projectId), row),
       thumbnailUrl: this.imageUrl(run.projectId, run.id, row.id, false),
       previewUrl: this.imageUrl(run.projectId, run.id, row.id, false),
@@ -724,23 +792,91 @@ export class FakeInspections {
       !canDecide(row) ||
       (canOverride(row) && !isPending(row) && !isCarried(row) && !guard.override)
     )
-      throw new ApiError('already_decided', '재검 대기 중인 사진만 확정할 수 있습니다.');
+      throw new ApiError('already_decided', '확인 대기 중인 사진만 확정할 수 있습니다.');
     if (decision !== 'OK' && decision !== 'NG')
       throw new ApiError('invalid_decision', '판정 값을 확인하세요.');
     if (isProcessingFailed(row) && decision === 'OK')
       throw new ApiError('processing_failed', '처리하지 못한 사진은 합격으로 확정할 수 없습니다.');
     const before = row.decision;
+    if (
+      decision === 'OK' &&
+      row.decision === 'NG' &&
+      row.reviewer &&
+      row.reviewer !== '시험 사용자'
+    ) {
+      // 서버처럼: 다른 사람의 불합격이 남아 있으면 합격은 확정이 아니라 그 불합격에 대한 다른 의견이다.
+      run.audit.push({ rowId, event: 'disagreement', before, after: null });
+      row.decision = null;
+      row.reviewer = null;
+      row.reviewedAt = null;
+      row.decisionRevision += 1;
+      row.needsReview = true;
+      row.returnedFor = null;
+      row.disputedDecision = 'NG';
+      row.disputedOpinion = 'OK';
+      this.withdraw(run, rowId, null);
+      return this.view(run, row);
+    }
     run.audit.push({ rowId, event: 'decision', before: row.decision, after: decision });
     row.needsReview = false;
+    row.disputedDecision = null;
+    row.disputedOpinion = null;
     row.decisionSourceRun = null;
     row.carriedDecision = null;
+    row.returnedFor = null;
+    row.returnedForDisagreement = false;
     row.decision = decision;
     row.closureReason = guard.closureReason ?? null;
     row.reviewer = '시험 사용자';
     row.reviewedAt = new Date().toISOString();
     row.decisionRevision += 1;
+    this.withdraw(run, rowId, decision);
     if (run.field && row.fieldAssignment)
       this.field?.changed(projectId, { runId, rowId, before, after: decision });
+    return this.view(run, row);
+  }
+
+  /** 담당자의 이견 정리 (서버처럼 이견이 없으면 거절한다) */
+  settle(
+    projectId: string,
+    runId: string,
+    rowId: number,
+    decision: string,
+    reason: string,
+    guard: DecisionGuard,
+  ): InspectionRow {
+    const run = this.get(projectId, runId);
+    const row = run.rows.find((r) => r.id === rowId);
+    if (!row) throw new ApiError('not_found', '검사 사진을 찾을 수 없습니다.');
+    this.guard(run, row, guard);
+    if (!row.needsReview || !row.disputedDecision)
+      throw new ApiError(
+        'nothing_to_settle',
+        '정리할 이견이 없습니다. 최신 판정을 다시 확인하십시오.',
+      );
+    if (!reason.trim()) throw new ApiError('invalid_request', '정리 사유를 입력하십시오.');
+    run.audit.push({ rowId, event: 'settlement', before: row.disputedDecision, after: decision });
+    row.needsReview = false;
+    row.returnedFor = null;
+    row.returnedForDisagreement = false;
+    row.disputedDecision = null;
+    row.disputedOpinion = null;
+    row.decision = decision;
+    row.reviewer = '시험 사용자';
+    row.reviewedAt = new Date().toISOString();
+    row.decisionRevision += 1;
+    this.withdraw(run, rowId, decision);
+    return this.view(run, row);
+  }
+
+  close(projectId: string, runId: string, rowId: number, note: string): InspectionRow {
+    const run = this.get(projectId, runId);
+    const row = run.rows.find((r) => r.id === rowId);
+    if (!row) throw new ApiError('not_found', '검사 사진을 찾을 수 없습니다.');
+    if (!isWithoutPhoto(row))
+      throw new ApiError('picture_exists', '사진이 있는 기록은 사진을 보고 판정하십시오.');
+    if (row.handled) throw new ApiError('already_handled', '이미 처리 완료로 닫은 기록입니다.');
+    row.handled = { note, by: '시험 사용자', at: new Date().toISOString() };
     return this.view(run, row);
   }
 
@@ -751,12 +887,39 @@ export class FakeInspections {
     this.guard(run, row, guard);
     if (row.decision === null) throw new ApiError('no_decision', '되돌릴 확정 판정이 없습니다.');
     const before = row.decision;
+    if (undoRecords(row) === 'disagreement') {
+      // 서버처럼: 다른 사람의 확정은 되돌리지 않고 다른 의견으로 기록한다. 사진은 재검 대기가 된다.
+      run.audit.push({ rowId, event: 'disagreement', before, after: null });
+      row.decision = null;
+      row.closureReason = null;
+      row.reviewer = null;
+      row.reviewedAt = null;
+      row.decisionRevision += 1;
+      row.decisionSourceRun = null;
+      row.carriedDecision = null;
+      row.needsReview = true;
+      row.returnedFor = null;
+      row.returnedForDisagreement = true;
+      row.disputedDecision = before;
+      row.disputedOpinion = null;
+      this.withdraw(run, rowId, null);
+      if (run.field && row.fieldAssignment)
+        this.field?.changed(projectId, { runId, rowId, before, after: null });
+      return this.view(run, row);
+    }
     run.audit.push({ rowId, event: 'undo', before: row.decision, after: null });
     row.decision = null;
     row.closureReason = null;
     row.reviewer = null;
     row.reviewedAt = null;
     row.decisionRevision += 1;
+    // 서버처럼: 사람이 판단한 뒤에는 모델의 자동 합격으로 돌아가지 않고(불합격을 되돌린 불량 판단 사진도)
+    // 다시 재검 대기가 된다.
+    if (row.verdict === 'OK' || (row.verdict === 'NG' && before === 'NG')) {
+      row.needsReview = true;
+      row.returnedFor = 'decision_undone';
+    }
+    this.withdraw(run, rowId, null);
     if (run.field && row.fieldAssignment)
       this.field?.changed(projectId, { runId, rowId, before, after: null });
     return this.view(run, row);

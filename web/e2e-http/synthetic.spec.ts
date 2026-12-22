@@ -1,11 +1,20 @@
 import { expect, test } from '@playwright/test';
 import { listZip } from '../src/domain/zip';
 import { partImage } from './images';
-import { api, backend, call, shot, token, until, upload } from './site-helpers';
+import {
+  api,
+  backend,
+  call,
+  confirmScratchStart,
+  shot,
+  token,
+  until,
+  upload,
+} from './site-helpers';
 import { openTool } from '../e2e/home';
 
 /**
- * 진짜 백엔드의 결함 생성: 사진과 이름표의 미리보기(SYNTHETIC 표지, 마스크), 합성 사진이 실제 사진·이름표에 세어지지 않음,
+ * 진짜 백엔드의 결함 생성: 사진과 라벨의 미리보기(SYNTHETIC 표지, 마스크), 합성 사진이 실제 사진·라벨에 세어지지 않음,
  * 고급 학습의 합성 전용 모드, 서버가 기록한 사진 수. 사진은 모두 시험이 만든 합성 값이다.
  */
 test('결함 생성: 양품에 만든 미리보기는 실제 사진에 세지 않고, 합성 전용으로 학습한 모델의 수를 서버 값 그대로 보인다', async ({
@@ -102,7 +111,7 @@ test('결함 생성: 양품에 만든 미리보기는 실제 사진에 세지 �
   await expect(preview.locator('.synthetic-mask')).toBeVisible({ timeout: 20_000 });
   await shot(page, 'synthetic-1-preview');
 
-  // 합성 사진은 실제 사진·이름표에 세어지지 않는다
+  // 합성 사진은 실제 사진·라벨에 세어지지 않는다
   const after = await api<{ items: unknown[] }>(`/projects/${id}/photos?limit=500`);
   expect(after.items.length).toBe(42);
   const exported = await fetch(`${backend()}/api/v2/projects/${id}/label-exports/coco`, {
@@ -122,6 +131,7 @@ test('결함 생성: 양품에 만든 미리보기는 실제 사진에 세지 �
 
   // 고급 학습: 패치 모델의 합성 전용 모드 (실제 불량은 기본적으로 평가에만 쓰인다)
   await page.goto(`/p/${id}/train/advanced/settings`);
+  await confirmScratchStart(page);
   const main = page.locator('#main');
   await main.getByText(/실험용 모델 \d+개 보기/).click();
   await main.getByRole('radio', { name: /원본 패치 경량형/ }).check({ force: true });
@@ -391,9 +401,9 @@ test('합성 원본은 전체에서 찾고 검증·시험 사진은 고를 수 �
   await api(path, { normalLabel: null }, 'PATCH');
   await page.reload();
   await openTool(page, '불량 사진 합성');
-  await expect(panel.getByRole('status')).toContainText('정상 이름표');
+  await expect(panel.getByRole('status')).toContainText('양품 라벨');
   await expect(panel.getByRole('status')).toContainText(
-    '양품에 해당하는 이름표를 지정하지 않았습니다.',
+    '양품에 해당하는 라벨을 지정하지 않았습니다.',
   );
   await expect(make).toHaveCount(0);
 });

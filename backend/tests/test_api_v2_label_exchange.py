@@ -4,6 +4,7 @@ import zipfile
 
 import pytest
 
+from backend.tests.folder_admin import admin_client
 from backend.tests.test_api_v2 import create, png, server
 
 
@@ -64,7 +65,7 @@ def test_preview_paths_cancel_and_bounds(server):
 
 def test_preview_collisions_only_compare_saved_project_labels(server):
     _, api = server
-    project = create(api, "이름표 충돌")
+    project = create(api, "라벨 충돌")
     entries = [("scratch/a.png", png()), ("scratch/b.png", png(dot=3))]
     options = dict(format="folders", reviewed=True, mapping={"scratch": "흠집"})
     preview = upload(api, project, entries, **options).json()["preview"]
@@ -161,6 +162,7 @@ def test_label_upload_and_folder_limits(server, tmp_path, monkeypatch):
     config = tmp_path / "folders.json"
     config.write_text(json.dumps({"input": {"inbox": str(folder)}}), encoding="utf-8")
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(folder))
     monkeypatch.setattr(routes, "MAX_FILE_BYTES", 12)
     options = dict(format="folders", reviewed=False)
     assert upload(api, pid, [("scratch/a.png", png())], **options).json()["code"] == "invalid_labels"
@@ -189,7 +191,7 @@ def test_folder_preview_and_apply_follow_the_administrator_registry(server, tmp_
     (source / "link").symlink_to(photo.parent, target_is_directory=True)
     (source / ".hidden.png").write_bytes(png(dot=4))
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path))
-    added = api.post(registry, json={"name": "원본", "input": str(source)})
+    added = admin_client(api.app).post(registry, json={"name": "원본", "input": str(source)})
     assert added.status_code == 201
     item = registry + "/" + added.json()["id"]
     assert "원본" in api.get(base + "/inspection-folders").json()["input"]
@@ -204,7 +206,7 @@ def test_folder_preview_and_apply_follow_the_administrator_registry(server, tmp_
     assert api.get(base + "/photos").json()["items"] == []
     photo.write_bytes(png())
     assert api.post(url, json=apply).json()["job"]["import"]["added"] == 1
-    assert api.patch(item, json={"name": "다른 이름"}).is_success
+    assert admin_client(api.app).patch(item, json={"name": "다른 이름"}).is_success
     assert api.post(url, json=options).status_code == 404
     renamed = dict(options, folder="다른 이름")
     assert api.post(url, json=renamed).json()["preview"]["photos"] == 1
@@ -212,7 +214,7 @@ def test_folder_preview_and_apply_follow_the_administrator_registry(server, tmp_
     source.rename(moved)
     source.symlink_to(moved, target_is_directory=True)
     assert api.post(url, json=renamed).json()["code"] == "folder_symlink"
-    assert api.delete(item).status_code == 204
+    assert admin_client(api.app).delete(item).status_code == 204
     assert api.post(url, json=renamed).status_code == 404
 
 
@@ -296,7 +298,7 @@ def test_partial_boxes_clip_and_remain_reviewed(server):
 @pytest.mark.parametrize("task", ["detection", "segmentation", "classification"])
 def test_skipping_a_defect_cannot_confirm_a_clean_photo(server, task):
     _, api = server
-    project = create(api, "건너뛴 이름표", task)
+    project = create(api, "건너뛴 라벨", task)
     entries = [(f"{i}.png", png(dot=3+i)) for i in range(4)]
     entries.append(("annotations.json", json.dumps({
         "images": [dict(id=i, file_name=f"{i}.png", width=64, height=64) for i in range(3)],
@@ -316,7 +318,7 @@ def test_skipping_a_defect_cannot_confirm_a_clean_photo(server, task):
     assert not photos["0.png"]["reviewed"]
     assert not photos["3.png"]["reviewed"]
     if task == "classification":
-        # 한 사진에 두 이름표가 있으면 하나를 골라 분류할 수 있다.
+        # 한 사진에 두 라벨이 있으면 하나를 골라 분류할 수 있다.
         assert photos["1.png"]["label"] == "흠집"
         assert photos["1.png"]["reviewed"] and not photos["2.png"]["reviewed"]
     else:
@@ -338,7 +340,7 @@ def test_skipping_a_defect_cannot_confirm_a_clean_photo(server, task):
 @pytest.mark.parametrize("review_empty", [False, True])
 def test_preview_counts_only_reviewable_photos_and_binds_empty_record_choice(server, task, review_empty):
     _, api = server
-    project = create(api, "확인한 이름표 수", task)
+    project = create(api, "확인한 라벨 수", task)
     entries = [(f"{i}.png", png(dot=1+i)) for i in range(6)]
     entries.append(("annotations.json", json.dumps({
         "images": [dict(id=i, file_name=f"{i}.png", width=64, height=64) for i in range(5)],

@@ -43,8 +43,7 @@ test('모델 자동 정리나 사진 원본을 열면 백업 기록과 사용량
     }
     await expect(page.locator('[aria-labelledby="disk-server"] table')).toBeVisible();
     await expect(page.locator('[aria-labelledby="backup-title"] .card')).toBeVisible();
-    await page.unroute('**/server/backups');
-    await page.unroute('**/server/disk-usage');
+    await page.unrouteAll({ behavior: 'wait' });
     await expect(heading).toBeFocused();
     await expect(heading).toBeInViewport({ ratio: 1 });
     await expect
@@ -237,14 +236,14 @@ test('재색인 전에 변경 수량을 확인하며 대상이 바뀌거나 확�
   );
   await start.click();
   await expect(dialog).toContainText('현재 0장 → 재색인 후 1장');
-  await expect(dialog).toContainText('이름표와 표시를 다시 확인하십시오.');
+  await expect(dialog).toContainText('라벨과 표시를 다시 확인하십시오.');
   await confirm.click();
-  await expect(card).toContainText('새 번호를 받은 사진 1장의 이름표와 표시를 확인하십시오.');
-  const open = card.getByRole('link', { name: '사진과 이름표 보기' });
+  await expect(card).toContainText('새 번호를 받은 사진 1장의 라벨과 표시를 확인하십시오.');
+  const open = card.getByRole('link', { name: '사진과 라벨 보기' });
   await expect(open).toHaveAttribute('href', '/p/' + id + '/data');
   await start.click();
   await expect(dialog).toContainText('사진 목록과 번호, 확인 기록은 그대로입니다.');
-  await expect(dialog).not.toContainText('이름표와 표시를 다시 확인하십시오.');
+  await expect(dialog).not.toContainText('라벨과 표시를 다시 확인하십시오.');
   await confirm.click();
   await expect(card).toContainText('사진 1장으로 색인을 다시 만들었습니다.');
   await expect(open).toHaveCount(0);
@@ -271,7 +270,7 @@ test('반올림하면 같아 보이는 최소 여유와 여유 공간을 관리 
       json: {
         ...(await response.json()),
         ...storage,
-        bytes: { photos: 123, caches: 2, models: 0, runs: 0 },
+        bytes: { photos: 123, caches: 2, models: 0, runs: 0, linePhotos: 0 },
       },
     });
   });
@@ -344,7 +343,7 @@ test('작은 파일, 제외한 프로젝트, 원본 이전 실패 21건을 빠�
       response,
       json: {
         ...report,
-        bytes: { photos: 123, models: 0, runs: 0, caches: 0 },
+        bytes: { photos: 123, models: 0, runs: 0, caches: 0, linePhotos: 0 },
         unavailableProjects: 2,
       },
     });
@@ -388,4 +387,60 @@ test('작은 파일, 제외한 프로젝트, 원본 이전 실패 21건을 빠�
   await originals.getByRole('button', { name: /더 보기/ }).click();
   await expect(originals.getByRole('listitem')).toHaveCount(21);
   await expect(originals.getByText('사진-21', { exact: true })).toBeVisible();
+});
+
+test('재색인 대상이 바뀌면 선택한 프로젝트만 다시 읽고 이름을 확인할 때까지 작업을 막는다', async ({
+  page,
+}) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '기존 확인 대상',
+    task: 'classification',
+  });
+  const base = '/projects/' + id;
+  await page.goto('/admin/storage?project=' + id + '#originals-title');
+  const section = page.locator('[aria-labelledby="disk-project"]');
+  const card = section.locator('[aria-labelledby="originals-title"]');
+  const start = card.getByRole('button', { name: '재색인', exact: true });
+  const dialog = page.getByRole('alertdialog');
+  await expect(card).toContainText('기존 확인 대상');
+  let lists = 0;
+  let submits = 0;
+  page.on('request', (r) => {
+    const path = new URL(r.url()).pathname;
+    if (path.endsWith('/projects')) lists++;
+    if (path.endsWith('/photos/reindex')) submits++;
+  });
+  await start.click();
+  await expect(dialog).toContainText('기존 확인 대상');
+  await api(base, { name: '변경한 대상' }, 'PATCH');
+  await page.route('**' + base, (route) => route.abort(), { times: 1 });
+  const sent = page.waitForResponse((r) => r.url().endsWith('/photos/reindex'));
+  await dialog.getByRole('button', { name: '재색인', exact: true }).click();
+  expect((await sent).status()).toBe(412);
+  const failure = section
+    .getByRole('alert')
+    .filter({ hasText: '선택한 프로젝트의 이름을 확인하지 못했습니다.' });
+  await expect(failure).toBeVisible();
+  await expect(section).not.toContainText('기존 확인 대상');
+  await expect(start).toBeDisabled();
+  await expect(card.getByRole('button', { name: '사진 폴더 확인' })).toBeDisabled();
+  await expect(section.getByRole('radio').first()).toBeDisabled();
+  await failure.getByRole('button', { name: '다시 시도' }).click();
+  await expect(card).toContainText('변경한 대상');
+  await expect(section.getByRole('combobox')).toHaveValue(id);
+  await expect(start).toBeEnabled();
+
+  // 미리 보기부터 이름이 다르면 새 이름을 읽은 뒤 직접 다시 요청해야 합니다.
+  await api(base, { name: '다시 확인할 대상' }, 'PATCH');
+  await start.click();
+  await expect(card).toContainText('다시 확인할 대상');
+  await expect(card.getByRole('alert')).toContainText(
+    '재색인할 프로젝트와 사진 수를 확인할 수 없습니다.',
+  );
+  await expect(dialog).toHaveCount(0);
+  await start.click();
+  await expect(dialog).toContainText('다시 확인할 대상');
+  await page.keyboard.press('Escape');
+  expect(lists).toBe(0);
+  expect(submits).toBe(1);
 });

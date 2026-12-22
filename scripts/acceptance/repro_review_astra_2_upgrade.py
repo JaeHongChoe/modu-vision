@@ -54,7 +54,7 @@ PROJECTS = (
     ("operating", {"name": "갱신 양불 운영", "task": "classification", "variant": "goodbad", "normalLabel": "OK"}, ("OK", "NG"), "RGB"),
     ("depth16", {"name": "갱신 16비트", "task": "classification", "variant": "goodbad", "normalLabel": "OK"}, ("OK", "NG"), "I;16"),
     ("camera", {"name": "갱신 카메라 JPEG", "task": "classification", "variant": "goodbad", "normalLabel": "OK"}, ("OK", "NG"), "MPO"),
-    ("implicit", {"name": "갱신 양불 이름표 미지정", "task": "classification", "variant": "goodbad"}, ("OK", "NG"), "RGB"),
+    ("implicit", {"name": "갱신 양불 라벨 미지정", "task": "classification", "variant": "goodbad"}, ("OK", "NG"), "RGB"),
 )
 
 
@@ -166,6 +166,8 @@ def seed(api, data):
             rows = api.get(f"{base}/inspections/{jid}/photos").json()["items"]
             # A person decides two photos: one pass and one reject.
             for row, decision in zip([r for r in rows if r.get("verdict") == "REVIEW"][:2], ("OK", "NG")):
+                api.get(f"{base}/inspections/{jid}/photos/{row['id']}/image")   # a pass needs the photo opened first
+                time.sleep(.5)
                 decided = api.post(f"{base}/inspections/{jid}/photos/{row['id']}/decision",
                                    json={"decision": decision, "revision": row.get("decisionRevision", 0),
                                          "policyRevision": summary.get("policyRevision")})
@@ -264,7 +266,7 @@ def verify_upgrade(snapshot, report):
             assert before["normalLabel"] is None and now["normalLabel"] == "OK"
             assert now["passCriterionHistory"][:-1] == before["passCriterionHistory"]
             origin, approval, reason = now["passCriterionHistory"][-1]
-            assert origin == "upgrade" and approval is None and "정상 이름표" in reason and "OK" in reason
+            assert origin == "upgrade" and approval is None and "양품 라벨" in reason and "OK" in reason
         if key == "operating":
             assert now["passCriterionHistory"][:-1] == before["passCriterionHistory"]
             assert now["passCriterionHistory"][-1][:2] == ["upgrade", False]

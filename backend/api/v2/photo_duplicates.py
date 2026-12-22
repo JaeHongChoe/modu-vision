@@ -7,6 +7,11 @@ from . import access, photo_pages, store
 from .errors import ApiV2Error
 
 
+def requested(state):
+    """A photo another person is asked to check must not disappear as a spare copy."""
+    return {record["photoId"] for record in state.get("labelRequests", {}).values()}
+
+
 def _organized(db, ids):
     """These records are keyed by photo id. Equal pixels do not make them interchangeable."""
     ids = list(ids)
@@ -43,7 +48,7 @@ def review_page(db, state, photos, duplicates):
     rows = db.execute(f"SELECT id,json_set(body,'$.split',split) FROM photos WHERE id IN ({marks})",
                       list(originals))
     first = {pid: json.loads(body) for pid, body in rows}
-    protected = _organized(db, originals | copies.keys()) | state.get("expertFlags", {}).keys()
+    protected = _organized(db, originals | copies.keys()) | state.get("expertFlags", {}).keys() | requested(state)
     return {pid: _info(other, first[other], pid, photos[pid], protected) for pid, other in copies.items()}
 
 
@@ -51,7 +56,7 @@ def verify(request, project, state, ids, checks, resolve):
     """Check the exact reviewed pairs under the project lock, before deleting even one file."""
     from .routes import _duplicates
 
-    changed = ApiV2Error(409, "duplicate_changed", "사진이나 이름표가 바뀌었습니다. 중복 사진을 다시 확인하십시오.")
+    changed = ApiV2Error(409, "duplicate_changed", "사진이나 라벨이 바뀌었습니다. 중복 사진을 다시 확인하십시오.")
     if (project["task"] not in ("classification", "anomaly") or not checks or len(checks) != len(ids)
             or (resolve and len(ids) != 1) or (not resolve and set(checks) != set(ids))):
         raise changed
@@ -62,7 +67,7 @@ def verify(request, project, state, ids, checks, resolve):
     if resolve and ids[0] not in checked:
         raise changed
     with photo_pages.connection(project) as db:
-        protected = _organized(db, checked) | state.get("expertFlags", {}).keys()
+        protected = _organized(db, checked) | state.get("expertFlags", {}).keys() | requested(state)
     photos = state["photos"]
     for pid, stamp in checks.items():
         other = first[pid]
@@ -72,7 +77,7 @@ def verify(request, project, state, ids, checks, resolve):
         if resolve and not photos[pid if ids[0] == other else other]["label"]:
             raise changed
         if info["label"] != photos[pid]["label"] and not resolve:
-            raise ApiV2Error(409, "duplicate_labels", "서로 다른 이름표가 있습니다. 남길 사진을 한 쌍씩 정하십시오.")
+            raise ApiV2Error(409, "duplicate_labels", "서로 다른 라벨이 있습니다. 남길 사진을 한 쌍씩 정하십시오.")
     for pid in checked:
         access.check_photo_claim(request, state, pid)
         photo = photos[pid]

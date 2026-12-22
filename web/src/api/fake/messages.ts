@@ -22,7 +22,7 @@ export const fake = {
     segmentation: '세라믹 불량 영역 분할 (예시)',
   },
   taskNotFound: {
-    noLabels: '이 프로젝트에는 이름표 칸이 없습니다.',
+    noLabels: '이 프로젝트에는 라벨 칸이 없습니다.',
     noBoxes: '이 프로젝트는 박스를 지정하지 않습니다.',
     noMasks: '이 프로젝트는 마스크를 지정하지 않습니다.',
   },
@@ -39,8 +39,8 @@ export const fake = {
     '학습 중인 프로젝트는 지울 수 없습니다. 학습이 끝나거나 중지된 뒤 다시 시도하십시오.',
   noModel: '학습을 마친 모델이 없습니다.',
   packageFailed: '이 모델에는 ONNX 파일이 없습니다.',
-  duplicateLabel: (name: string) => `'${name}' 이름표가 이미 있습니다.`,
-  labelNotEmpty: '사진이 남아 있는 이름표는 삭제할 수 없습니다.',
+  duplicateLabel: (name: string) => `'${name}' 라벨이 이미 있습니다.`,
+  labelNotEmpty: '사진이 남아 있는 라벨은 삭제할 수 없습니다.',
   sampleFile: (i: number) => `예시 ${i}.jpg`,
   judgedFile: '판정한 사진.jpg',
   wrongFile: (i: number) => `오판정 사진 ${i}`,
@@ -60,11 +60,9 @@ export const fake = {
   results: {
     goodbad: {
       headline: (total: number, hit: number) => `시험 사진 ${total}장 중 ${hit}장 정답`,
-      facts: [
-        '불량 7장 중 6장 검출',
-        '불량 1장 놓침 — 아래에서 확인하십시오.',
-        '양품 33장 중 1장을 불량으로 오판정',
-      ],
+      detected: (n: number, hit: number) => `불량 ${n}장 중 ${hit}장 검출`,
+      missed: (n: number) => `불량 ${n}장 놓침 — 아래에서 확인하십시오.`,
+      overcalls: (n: number, rejected: number) => `양품 ${n}장 중 ${rejected}장을 불량으로 오판정`,
       advice: '놓친 불량 사진에서 긁힘이 보이는지 확인하십시오.',
       wrongs: [
         {
@@ -83,13 +81,12 @@ export const fake = {
       ],
     },
     goodbadOpen: {
-      facts: ['불량 60장 중 60장 검출', '양품 100장 중 1장을 불량으로 오판정'],
       advice: '불량으로 오판정한 양품 사진의 조명을 확인하십시오.',
     },
     kinds: {
       headline: (total: number, hit: number) => `검증 사진 ${total}장 중 ${hit}장 정답`,
       facts: ['나사와 너트는 대부분 정답 (41장 중 40장)', '와셔 4장 중 2장을 너트로 오판정'],
-      advice: '너트로 판정한 와셔 사진의 이름표를 확인하십시오.',
+      advice: '너트로 판정한 와셔 사진의 라벨을 확인하십시오.',
       wrongs: [
         { reason: '검증 사진에서 와셔 4장 중 2장을 너트로 분류했습니다.' },
         { reason: '비스듬히 촬영되어 중앙 구멍이 작게 보여 혼동했습니다.' },
@@ -130,7 +127,7 @@ export const fake = {
   resolution: {
     relabel: '양품으로 변경 · 다음 학습에 반영',
     keep: '유지',
-    similar: '사진 추가 대기 중 · 사진과 이름표 화면에서 진행',
+    similar: '사진 추가 대기 중 · 사진과 라벨 화면에서 진행',
   },
   judge: {
     ok: { verdict: '합격', reason: '흠집이나 녹이 검출되지 않았습니다.' },

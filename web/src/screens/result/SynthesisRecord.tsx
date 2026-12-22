@@ -9,7 +9,7 @@ const n = (v: number | undefined) => (v === undefined ? '–' : v.toLocaleString
 
 /**
  * 결함 생성으로 학습한 모델의 기록: 설정과 서버가 센 사진 수(양품, 실제 불량, 생성한 결함).
- * 생성한 결함은 실제 불량이나 이름표로 세지 않는다. 결함 생성을 쓰지 않은 모델에는 그리지 않는다.
+ * 생성한 결함은 실제 불량이나 라벨로 세지 않는다. 결함 생성을 쓰지 않은 모델에는 그리지 않는다.
  */
 export function SynthesisRecordView({
   patch,

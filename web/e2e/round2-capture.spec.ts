@@ -70,43 +70,6 @@ const SCENES: Scene[] = [
     },
   },
   {
-    name: 'settings-release-dialog',
-    go: async (p) => {
-      await p.goto('/p/recent-screw/settings?fake=fast&role=manager#pass-targets');
-      await p.getByRole('button', { name: /먼저 허용/ }).click();
-      await p
-        .getByRole('alertdialog')
-        .getByLabel('자동 합격 예외 허용 사유')
-        .fill('평가 기록을 검토했습니다.');
-      await p
-        .getByRole('alertdialog')
-        .getByLabel(/그대로 입력하십시오/)
-        .fill('자동 합격 허용');
-    },
-  },
-  {
-    name: 'result-released',
-    go: async (p) => {
-      await p.goto('/p/recent-screw/result?fake=fast&role=manager#pass-evidence');
-      await evidence(p)
-        .getByRole('link', { name: /자동 합격 기준/ })
-        .click();
-      await p.getByRole('button', { name: /먼저 허용/ }).click();
-      await p
-        .getByRole('alertdialog')
-        .getByLabel('자동 합격 예외 허용 사유')
-        .fill('평가 기록을 검토했습니다.');
-      await p
-        .getByRole('alertdialog')
-        .getByLabel(/그대로 입력하십시오/)
-        .fill('자동 합격 허용');
-      await p.getByRole('alertdialog').getByRole('button', { name: '허용', exact: true }).click();
-      await p.getByRole('link', { name: '결과 확인으로 돌아가기' }).click();
-      await expect(evidence(p).getByText('담당자 허용', { exact: true })).toBeVisible();
-      await p.evaluate(() => window.scrollTo(0, 0));
-    },
-  },
-  {
     name: 'anomaly-result-held',
     go: async (p) => {
       await p.goto('/p/sample-anomaly/result?fake=fast');
@@ -169,7 +132,7 @@ const SCENES: Scene[] = [
     go: async (p) => {
       await p.goto('/?fake=fast');
       await p.locator('.sample-line').getByRole('button', { name: '샘플로 시작' }).click();
-      await expect(h1(p)).toHaveText('사진과 이름표');
+      await expect(h1(p)).toHaveText('사진과 라벨');
       await p.waitForTimeout(300);
     },
   },
@@ -178,15 +141,15 @@ const SCENES: Scene[] = [
     go: async (p) => {
       await p.goto('/p/recent-screw/data?fake=fast');
       await p.locator('#main').getByRole('button', { name: '도구', exact: true }).click();
-      await p.getByRole('menuitem', { name: /^이름표 가져오기/ }).click();
-      await expect(p.getByRole('dialog', { name: '이름표 가져오기' })).toBeVisible();
+      await p.getByRole('menuitem', { name: /^라벨 가져오기/ }).click();
+      await expect(p.getByRole('dialog', { name: '라벨 가져오기' })).toBeVisible();
     },
   },
   {
     name: 'detection-editor',
     go: async (p) => {
       await p.goto('/p/recent-bracket/data?fake=fast');
-      await expect(h1(p)).toHaveText('사진과 이름표');
+      await expect(h1(p)).toHaveText('사진과 라벨');
       await p.waitForTimeout(400);
     },
   },

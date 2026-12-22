@@ -8,7 +8,34 @@ import {
   reservedMaskName,
   rowsFromPreview,
   sameOptions,
+  visibleSpelling,
 } from './exchange';
+
+it('같게 보이는 철자는 빈 칸에서 시작하고, 정한 이름은 그대로여도 보낸다', () => {
+  const rows = rowsFromPreview({
+    labelsPerClass: {},
+    sourceLabelsPerClass: { 긁힘: 1, '긁힘 ': 1, Scratch: 1, 찍힘: 2 },
+    classCollisions: { 긁힘: '긁힘 ', '긁힘 ': '긁힘', Scratch: 'Scratch' },
+  });
+  expect(rows['긁힘']).toEqual({ skip: false, target: '', lookalike: true });
+  expect(rows['긁힘 ']).toEqual({ skip: false, target: '', lookalike: true });
+  expect(rows['Scratch']).toEqual({ skip: false, target: 'Scratch' });
+  // 정하기 전에는 보내지 않고, 오류로도 보지 않는다 (가져오기 단추만 막힌다)
+  expect(mappingOf(rows)).toEqual({});
+  expect(invalidTarget(rows['긁힘']!)).toBe(false);
+  rows['긁힘'] = { ...rows['긁힘']!, target: '긁힘' };
+  rows['긁힘 '] = { ...rows['긁힘 ']!, target: '긁힘' };
+  expect({ ...mappingOf(rows) }).toEqual({ 긁힘: '긁힘', '긁힘 ': '긁힘' });
+  // 앞뒤 공백만 다른 기본값은 매핑으로 보내지 않는다 (서버가 같은 이름으로 정리한다)
+  expect({ ...mappingOf({ '흠 ': { skip: false, target: '흠 ' } }) }).toEqual({});
+  expect({ ...mappingOf({ '흠 ': { skip: false, target: '얼룩' } }) }).toEqual({ '흠 ': '얼룩' });
+});
+
+it('라벨의 빈칸은 가운데점으로 보인다', () => {
+  expect(visibleSpelling('긁힘 ')).toBe('긁힘·');
+  expect(visibleSpelling('\u3000긁힘')).toBe('·긁힘');
+  expect(visibleSpelling('긁힘')).toBe('긁힘');
+});
 
 it('영역 분할에서 엔진의 배경 이름만 비워 둔다', () => {
   expect(reservedMaskName('segmentation', ' background ')).toBe(true);
@@ -20,7 +47,7 @@ it('영역 분할에서 엔진의 배경 이름만 비워 둔다', () => {
   expect(reservedMaskName('location', 'background')).toBe(false);
 });
 
-it('이름표를 보내기 전 파일별·전체 크기와 개수의 한계를 구별한다', () => {
+it('라벨을 보내기 전 파일별·전체 크기와 개수의 한계를 구별한다', () => {
   const file = (size: number) =>
     Object.defineProperty(new File([], '상자.json'), 'size', { value: size });
   const hidden = Object.defineProperty(file(1024 ** 3), 'webkitRelativePath', {
@@ -54,7 +81,7 @@ it('이름표를 보내기 전 파일별·전체 크기와 개수의 한계를 �
   });
 });
 
-it('기본 객체 속성과 같은 이름도 미리보기, 합치기, 건너뛰기와 전송에서 원래 이름표로 취급한다', () => {
+it('기본 객체 속성과 같은 이름도 미리보기, 합치기, 건너뛰기와 전송에서 원래 라벨로 취급한다', () => {
   const names = ['constructor', 'toString', '__proto__', '코팅/흠집'];
   const rows = rowsFromPreview({
     labelsPerClass: Object.fromEntries(names.map((name) => [name, 1])),
@@ -101,7 +128,7 @@ it('새 이름은 빈 칸이나 제어 문자를 허용하지 않고 앞뒤 공�
   expect(invalidTarget({ target: '', skip: true })).toBe(false);
 });
 
-it('검출·분할 폴더에 이름표가 있으면 형식을 제안하고 일반 사진·메모·숨김 파일은 그대로 둔다', () => {
+it('검출·분할 폴더에 라벨이 있으면 형식을 제안하고 일반 사진·메모·숨김 파일은 그대로 둔다', () => {
   const files = (...names: string[]) => names.map((name) => new File([''], name));
   const paired = files('a.JPG', 'a.JsOn');
   expect(labelFormatHint('location', paired)).toBe('labelme');

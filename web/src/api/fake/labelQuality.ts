@@ -305,7 +305,7 @@ export function fakeLabelQuality(
       let rows: ClassRow[];
       let extra: Partial<LabelAgreementView>;
       if (d.kind === 'classification') {
-        if (!input.label) throw new ApiError('invalid_label', '이름표를 선택하십시오.');
+        if (!input.label) throw new ApiError('invalid_label', '라벨을 선택하십시오.');
         rows = labelAgreement(firstLabel(d, pid), input.label);
         extra = { firstLabel: firstLabel(d, pid), secondLabel: input.label };
       } else if (d.kind === 'detection') {
@@ -526,7 +526,7 @@ export function fakeLabelQuality(
       const photo = photoOf(d, ref.photoId);
       if (!photo) throw new ApiError('not_found', '사진을 찾을 수 없습니다.');
       if (photo.inputIssue)
-        throw new ApiError(photo.inputIssue, '사진과 이름표에서 원본 형식을 확인하십시오.');
+        throw new ApiError(photo.inputIssue, '사진과 라벨에서 원본 형식을 확인하십시오.');
       touch(id);
       entry.references.push({
         id: 'ref' + ++refSeq,

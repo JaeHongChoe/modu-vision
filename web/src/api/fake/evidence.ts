@@ -1,3 +1,4 @@
+import { binaryEvaluation } from './binaryEvaluation';
 import type { CaptureRow, PassEvidence } from '../passEvidence';
 import { fieldNeeded, fieldUpper95 } from '../../domain/sequentialGate';
 
@@ -32,53 +33,37 @@ export function rankedCapture(ranking: readonly [number, boolean][]): CaptureRow
 }
 
 export interface FakeGate {
+  validation?: { defects: number; misses: number };
   defects: number;
   misses: number;
   /** 재검 목록: [불량 의심 점수, 실제 불량] */
   reviewList: [number, boolean][];
 }
 
-/**
- * 양품/불량 예시의 검증: 불량 7장 중 1장을 놓침(확신도 61%로 양품 판정), 양품 33장 중 1장 과검출.
- * 자동 불합격 6장(불량 5 · 양품 1)을 뺀 34장이 재검 목록이고 그중 불량은 2장이다.
- */
-export const HELD_GATE: FakeGate = {
-  defects: 7,
-  misses: 1,
-  reviewList: [
-    [0.52, true],
-    [0.45, false],
-    [0.39, true],
-    [0.31, false],
-    ...Array.from({ length: 30 }, (_, i): [number, boolean] => [0.28 - i * 0.008, false]),
-  ],
-};
+// 열린 예시는 별도 현장 확인에서 놓친 불량 없이 97묶음을 확인했다.
+export function binaryGate(open: boolean, threshold = 0.6, held = !open): FakeGate {
+  const { defects, misses, reviewList } = binaryEvaluation(open, threshold, held);
+  return open
+    ? { defects: 97, misses: 0, validation: { defects, misses }, reviewList }
+    : { defects, misses, reviewList };
+}
 
-/** 자동 합격이 열린 예시 (?record=auto-pass-open): 현장에서 확인한 불량 97묶음을 모두 막음 (목표 5%의 개방선) */
-export const OPEN_GATE: FakeGate = {
-  defects: 97,
-  misses: 0,
-  reviewList: [
-    [0.47, false],
-    [0.41, false],
-    [0.33, false],
-    ...Array.from({ length: 9 }, (_, i): [number, boolean] => [0.3 - i * 0.02, false]),
-  ],
-};
+export const HELD_GATE = binaryGate(false);
+export const OPEN_GATE = binaryGate(true);
 
 export function fakeEvidence(
   gate: FakeGate,
   missRateTarget: number,
-  override: PassEvidence['override'] = null,
   modelId: string | null = null,
+  threshold = 0.6,
 ): PassEvidence {
   const bound = upper95(gate.misses, gate.defects);
   const reason = bound === null || bound > missRateTarget ? 'miss_bound_exceeded' : null;
   return {
     modelId,
-    threshold: 0.9,
+    threshold,
+    ...(gate.validation ? { validation: gate.validation } : {}),
     reason,
-    override: reason ? override : null,
     missRateTarget,
     defects: gate.defects,
     misses: gate.misses,

@@ -137,7 +137,7 @@ function Report({ audit, projectId }: { audit: EnhancementAudit; projectId: stri
         {reading.contradiction && <p className="small">{M.contradiction}</p>}
       </div>
 
-      {/* 새로 놓친 불량을 가장 먼저 보인다 */}
+      {/* 미검 위험이 커진 불량을 가장 먼저 보인다 */}
       <section className={`enh-new${newTotal > 0 ? ' some' : ''}`} aria-labelledby="enh-new-title">
         <h3 id="enh-new-title" className="h4">
           {M.impactNewTitle}
@@ -194,7 +194,7 @@ export function ImpactView({ project }: { project: Project }) {
     [models.data],
   );
   const [modelId, setModelId] = useState('');
-  // 프로젝트의 분류 방식은 현재 모델에 해당한다. 이전 모델은 저장된 이름표 구성이 다를 수 있다.
+  // 프로젝트의 분류 방식은 현재 모델에 해당한다. 이전 모델은 저장된 라벨 구성이 다를 수 있다.
   const otherClassifier =
     (project.task === 'goodbad' || project.task === 'kinds') && modelId && modelId !== current
       ? modelId

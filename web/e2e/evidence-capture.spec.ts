@@ -24,32 +24,18 @@ const evidence = (page: Page) => page.getByRole('region', { name: '자동 합격
 
 async function sampleTrain(page: Page) {
   await page.locator('.sample-line').getByRole('button', { name: '샘플로 시작' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
-  await page.getByRole('button', { name: '이름표 없는 사진 모두 선택' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
+  await page.getByRole('button', { name: '라벨 없는 사진 모두 선택' }).click();
   await page.getByRole('button', { name: '→ 양품' }).click();
   await page.getByRole('button', { name: /다음: 학습/ }).click();
 }
 
-test('결과: 보류·허용·조기 허용 확인·담당자 허용·보기 전용', async ({ page }) => {
+test('결과: 보류·허용·보기 전용', async ({ page }) => {
   await page.goto('/p/recent-screw/result?fake=fast');
   await expect(evidence(page)).toBeVisible();
   await shot(page, 'result-held');
   await evidence(page).scrollIntoViewIfNeeded();
   await shot(page, 'result-held-evidence', false);
-  await evidence(page).getByRole('button', { name: '먼저 허용…' }).click();
-  await page
-    .getByRole('alertdialog')
-    .getByLabel('자동 합격 예외 허용 사유')
-    .fill('평가 기록을 검토했습니다.');
-  await page
-    .getByRole('alertdialog')
-    .getByLabel(/그대로 입력하십시오/)
-    .fill('자동 합격 허용');
-  await shot(page, 'result-release-dialog', false);
-  await page.getByRole('alertdialog').getByRole('button', { name: '허용', exact: true }).click();
-  await expect(evidence(page).getByText('담당자 허용', { exact: true })).toBeVisible();
-  await evidence(page).scrollIntoViewIfNeeded();
-  await shot(page, 'result-released', false);
 
   await page.goto('/p/recent-screw/result?fake=fast&record=auto-pass-open');
   await expect(evidence(page).getByText('허용', { exact: true })).toBeVisible();

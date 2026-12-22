@@ -61,7 +61,7 @@ const ph = (id: string, over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-describe('HTTP 어댑터: 사진·이름표 관리', () => {
+describe('HTTP 어댑터: 사진·라벨 관리', () => {
   it('사진 빼기는 한 번의 삭제 호출, 중복 정리는 서버가 고른 중복 사진만 보낸다', async () => {
     const s = fakeServer((k) =>
       k.startsWith('POST')
@@ -91,7 +91,7 @@ describe('HTTP 어댑터: 사진·이름표 관리', () => {
       ['/projects/p1/photos/delete', { ids: ['b'], duplicateChecks: { b: 'same' } }],
     ]);
   });
-  it('이름표 만들기·이름 바꾸기·지우기는 이름으로 부르고, 같은 이름은 duplicate-label', async () => {
+  it('라벨 만들기·이름 바꾸기·지우기는 이름으로 부르고, 같은 이름은 duplicate-label', async () => {
     const s = fakeServer((k) => {
       if (k.startsWith('PATCH') && k.includes('/labels?'))
         return new Response(JSON.stringify({ code: 'label_exists', message: '이미 있어요' }), {
@@ -170,7 +170,7 @@ describe('HTTP 어댑터', () => {
     expect(await api.listTestSamples('p1')).toEqual([]);
   });
 
-  it('여러 장 옮기기는 한 번의 이동 요청이고, 칸 이름이 아니라 이름표 이름을 보낸다', async () => {
+  it('여러 장 옮기기는 한 번의 이동 요청이고, 칸 이름이 아니라 라벨 이름을 보낸다', async () => {
     const s = fakeServer((k) => (k.startsWith('POST') ? { items: [], counts: {} } : emptyPage));
     const api = createHttpApi({ fetch: s.fetchImpl });
     const seen: string[] = [];
@@ -237,7 +237,7 @@ describe('HTTP 어댑터', () => {
     if (more?.kind !== 'classification') throw new Error('kind');
     expect(more.labels[0]?.photoIds).toHaveLength(120);
     expect(more.labels[0]?.photoIds).toEqual(ids('ok', 120).map((p) => p.id));
-    // 이름표가 없는 칸은 비어 있으므로 묻지 않는다
+    // 라벨이 없는 칸은 비어 있으므로 묻지 않는다
     expect(s.calls.some((c) => c.url.includes('label=&'))).toBe(false);
   });
 
@@ -432,9 +432,27 @@ describe('HTTP 어댑터', () => {
       });
     }
   });
+
+  it('후보를 직접 고르는 후보 시험도 화면이 받은 확인을 서버에 그대로 전달한다', async () => {
+    const s = fakeServer((k) =>
+      k.startsWith('POST')
+        ? { id: 'j9', projectId: 'p1', kind: 'search', state: 'queued', stage: 'queued' }
+        : emptyPage,
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    const candidates = [{ epochs: 5 }];
+    await api.startSearch(
+      'p1',
+      { maxRuns: 1, candidates, confirmations: ['pretrained_required'] },
+      'manual-1',
+    );
+    const sent = s.calls.at(-1);
+    expect(sent?.url).toContain('/projects/p1/training/search');
+    expect(sent?.body).toMatchObject({ confirmations: ['pretrained_required'] });
+  });
 });
 
-describe('HTTP 어댑터: 프로젝트 관리와 정상 이름표', () => {
+describe('HTTP 어댑터: 프로젝트 관리와 양품 라벨', () => {
   it('이름 바꾸기는 PATCH, 삭제는 DELETE이며 서버가 지운 양을 돌려준다', async () => {
     const s = fakeServer((k) =>
       k.startsWith('DELETE')
@@ -469,13 +487,13 @@ describe('HTTP 어댑터: 프로젝트 관리와 정상 이름표', () => {
       message: expect.stringContaining('끝난 뒤에 할 수 있습니다') as string,
     });
   });
-  it('정상 이름표는 PATCH normalLabel로 보내고 null이면 지운다', async () => {
+  it('양품 라벨은 PATCH normalLabel로 보내고 null이면 지운다', async () => {
     const s = fakeServer((k) =>
       project({ normalLabel: k.includes('PATCH') ? '양품' : null, latestJob: null }),
     );
     const api = createHttpApi({ fetch: s.fetchImpl });
-    expect((await api.setNormalLabel('p1', '양품')).normalLabel).toBe('양품');
-    await api.setNormalLabel('p1', null);
+    expect((await api.setNormalLabel('p1', '양품', '"seen"')).normalLabel).toBe('양품');
+    await api.setNormalLabel('p1', null, '"seen"');
     expect(s.calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([
       { normalLabel: '양품' },
       { normalLabel: null },
@@ -651,7 +669,7 @@ describe('HTTP 어댑터: 묶음 업로드', () => {
     expect(s.calls.filter(isUpload).map(keyOf)).toEqual(['k.0', 'k.1', 'k.1', 'k.1', 'k.2']);
     expect(r.added).toBe(2);
     expect(r.failed?.map((f) => f.name)).toEqual(['d/ng/b.png']);
-    // 다시 보낼 파일에는 처음 정한 이름표 경로가 붙어 있다
+    // 다시 보낼 파일에는 처음 정한 라벨 경로가 붙어 있다
     expect(r.failed?.[0]?.file.webkitRelativePath).toBe('ng/b.png');
     expect(seen.at(-1)).toBe('3/3');
   });
@@ -820,6 +838,7 @@ describe('사이트 기능', () => {
       'acceleration',
       'trainingInsight',
       'labelQuality',
+      'labelRequests',
       'projectAccess',
       'drafts',
     ] as const;
@@ -830,42 +849,4 @@ describe('사이트 기능', () => {
     for (const [adapter, api] of Object.entries(adapters))
       for (const part of parts) expect(api[part], `${adapter}.${part}`).toBeTruthy();
   });
-});
-
-it('나중에 프로젝트를 다시 읽어도 허용을 요청한 창에서 확인한 근거만 보낸다', async () => {
-  const shown = '"release-first"';
-  const s = fakeServer((request) =>
-    request.startsWith('GET')
-      ? new Response(
-          JSON.stringify(
-            project({
-              latestJob: { id: 'j1', kind: 'training', state: 'done' },
-              latestModelId: 'j1',
-              validationPolicy: {
-                releaseRevision: shown,
-                missRateUpper95: null,
-                reason: 'miss_bound_exceeded',
-                effectiveThreshold: 0.8,
-              },
-            }),
-          ),
-          { headers: { etag: '"changed"' } },
-        )
-      : {},
-  );
-  const api = createHttpApi({ fetch: s.fetchImpl });
-  const before = await api.getProject('p1');
-  const releaseRevision = before.passEvidence?.releaseRevision;
-  expect(releaseRevision).toBe(shown);
-  await api.getProject('p1');
-  const input = {
-    enabled: true,
-    reason: 'miss_bound_exceeded' as const,
-    threshold: 0.8,
-    writtenReason: '검증 기준을 확인했습니다.',
-  };
-  await api.setAnomalyOverride!('p1', 'j1', { ...input, releaseRevision });
-  const call = s.calls.at(-1)!;
-  expect(new Headers(call.headers).get('if-match')).toBe(shown);
-  expect(call.body).toEqual(input);
 });

@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 // 2차 2-B: 마스크 편집기와 보조 도구도 공용 사진 보기 안에 있고(확대·이동·밝기·대비·좌표),
 // 라벨 초안(비슷한 곳 찾기, 박스를 영역으로, 확인한 사진으로 만든 초안, 한꺼번에 채택)을 쓴다.
-// 가짜 어댑터 위에서 돈다. 초안은 채택하기 전까지 이름표가 아니며, 채택해도 사진은 확인 전 상태다.
+// 가짜 어댑터 위에서 돈다. 초안은 채택하기 전까지 라벨이 아니며, 채택해도 사진은 확인 전 상태다.
 
 const viewport = (page: Page) => page.getByRole('group', { name: /사진 보기\. 휠로 확대·축소/ });
 const toolbar = (page: Page) => page.getByRole('toolbar', { name: '사진 보기 도구' });
@@ -170,7 +170,7 @@ test.describe('라벨 초안', () => {
     await expect(drafts(page).getByText('이 사진의 초안 1개')).toBeVisible();
     await expect(page.locator('.draft-layer .draft-shape')).toHaveCount(1);
     await expect(page.locator('.draft-layer .draft-tag')).toHaveText('초안 1');
-    // 초안은 이름표가 아니다: 아직 칠하지 않았다
+    // 초안은 라벨이 아니다: 아직 칠하지 않았다
     await expect(page.getByText('칠한 영역이 없습니다.')).toBeVisible();
     await page.keyboard.press('Escape');
     await page.keyboard.press('a');
@@ -227,7 +227,7 @@ test.describe('라벨 초안', () => {
     await expect(page.locator('.draft-layer .draft-shape')).toHaveCount(n);
     await expect(page.locator('.draft-layer .draft-tag').first()).toHaveText('초안 1');
     await expect(bar.getByText(`초안 ${n}개를 만들었습니다.`)).toBeVisible();
-    await expect(bar.getByText(/초안은 채택하기 전까지 이름표가 아닙니다/)).toBeVisible();
+    await expect(bar.getByText(/초안은 채택하기 전까지 라벨이 아닙니다/)).toBeVisible();
     await page.keyboard.press('Shift+A');
     await expect(boxes).toHaveCount(count + n);
     await expect(bar.getByText('이 사진에는 초안이 없습니다.')).toBeVisible();
@@ -241,7 +241,7 @@ test.describe('라벨 초안', () => {
     const bar = drafts(page);
     await bar.locator('summary', { hasText: '찾을 범위' }).click();
     await bar.getByRole('radio', { name: '이 사진과 다음 10장' }).check();
-    await expect(bar.getByText(/비공개 데이터 B의 불량 30장에서 찾은 비율 6% 이하/)).toBeVisible();
+    await expect(bar.getByText(/내부 평가의 불량 사진 30장에서 찾은 비율 6% 이하/)).toBeVisible();
     await expect(bar.getByText(/비슷한 곳: .*Apache-2.0/)).toBeVisible();
     await bar.getByRole('button', { name: /비슷한 곳 찾기/ }).click();
     await expect(bar.getByText(/사진 \d+장에서 초안 \d+개를 만들었습니다./)).toBeVisible();

@@ -31,7 +31,7 @@ metadata.json의 pretrained, pretrained_source 또는 backbone을 확인하십�
 
 FILE_ROLES = {
     "model.onnx": "추론 그래프",
-    "metadata.json": "입력 크기, 정규화 값, 이름표, 판정 기준 (predict.py가 읽습니다)",
+    "metadata.json": "입력 크기, 정규화 값, 라벨, 판정 기준 (predict.py가 읽습니다)",
     "LICENCE.txt": "가중치와 구성요소의 이용 조건",
     "requirements.txt": "필요한 Python 패키지와 버전",
     "README.txt": "이 안내",
@@ -69,8 +69,8 @@ def _criteria(meta):
     if task == "classification":
         normal = ", ".join(policy["normal"])
         defect = policy["defectThreshold"]
-        return [f"양품 이름표({normal})로 분류하고 확신도가 {threshold} 이상이면 합격 후보입니다.",
-                f"불량 이름표로 분류하고 확신도가 {defect} 이상이면 불합격 후보입니다.",
+        return [f"양품 라벨({normal})로 분류하고 확신도가 {threshold} 이상이면 합격 후보입니다.",
+                f"불량 라벨로 분류하고 확신도가 {defect} 이상이면 불합격 후보입니다.",
                 "확신도가 해당 기준보다 낮으면 재검으로 보냅니다."]
     floor = min(threshold, max(0.3, threshold - 0.2))
     item = "박스" if task == "detection" else "영역"
@@ -96,7 +96,7 @@ def readme(project, meta, files):
         f"검사 유형: {title}",
     ]
     if classes := meta.get("classes"):
-        lines.append("이름표: " + ", ".join(f"{i}={name}" for i, name in enumerate(classes)))
+        lines.append("라벨: " + ", ".join(f"{i}={name}" for i, name in enumerate(classes)))
     if size := meta.get("input_size"):
         lines.append(f"입력 크기: {size[0]} x {size[1]} 픽셀")
     lines += [
@@ -147,9 +147,9 @@ def readme(project, meta, files):
             "   파생·합성 표지가 있거나 읽을 수 없는 사진은 재검입니다. 원본으로 다시 실행하십시오.",
         ]
         detail = {
-            "classification": "   prediction은 고른 이름표, confidence는 0~1의 확신도입니다.",
-            "detection": "   boxes는 찾은 위치 목록이며 각 항목에 이름표 번호(cls), 위치(x, y, w, h), confidence가 있습니다.",
-            "segmentation": "   regions는 찾은 영역 목록이며 각 항목에 이름표, 면적, confidence가 있습니다.",
+            "classification": "   prediction은 고른 라벨, confidence는 0~1의 확신도입니다.",
+            "detection": "   boxes는 찾은 위치 목록이며 각 항목에 라벨 번호(cls), 위치(x, y, w, h), confidence가 있습니다.",
+            "segmentation": "   regions는 찾은 영역 목록이며 각 항목에 라벨, 면적, confidence가 있습니다.",
             "anomaly": "   score는 이상 점수입니다. 클수록 양품과 다릅니다. 불량 확률로 해석하지 마십시오.",
         }.get(task)
         if detail:
@@ -166,10 +166,10 @@ def readme(project, meta, files):
                      + (" 가린 영역은 회색으로 칠합니다." if masked else ""))
         if not sorting and not restoration:
             if masked:
-                lines.append("   가린 곳의 불량은 검사하지 않습니다.")
+                lines.append("   가린 곳의 불량은 검사하지 않습니다. 가린 곳이 있으므로 합격을 내지 않고 합격 후보를 모두 REVIEW로 보냅니다.")
             lines.append("   검사 영역 밖에서만 찾은 불량 후보는 REVIEW(outside_inspection_region)로 나옵니다.")
         if not sorting and region.get("approvalBlockedBy") == "inspection_region_normal_changed":
-            lines.append("   자동 합격 보류 · 영역 평가 이후 정상 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오.")
+            lines.append("   자동 합격 보류 · 영역 평가 이후 양품 라벨이 바뀌었습니다. 현재 라벨로 다시 평가하십시오.")
         elif not region.get("evaluated"):
             lines.append("   이 모델은 이 검사 영역으로 평가되지 않았습니다. 서버에서 다시 평가한 뒤 쓰십시오.")
         if summary := region.get("latestEvaluation"):
@@ -178,12 +178,12 @@ def readme(project, meta, files):
                 missed = summary.get("missed")
                 measured += f" · 놓친 불량 {missed:,}장" if missed is not None else " · 놓친 불량 미측정"
                 if region.get("approvalBlockedBy") == "inspection_region_missed":
-                    lines.append("   자동 합격 보류 · 현재 검사 영역에서 불량을 놓쳤습니다. 놓친 사진의 이름표와 검사 영역을 확인하십시오.")
+                    lines.append("   자동 합격 보류 · 현재 검사 영역에서 불량을 놓쳤습니다. 놓친 사진의 라벨과 검사 영역을 확인하십시오.")
                 elif region.get("approvalBlockedBy") == "inspection_region_incomplete":
                     lines.append("   자동 합격 보류 · 시험 사진 전체의 놓친 불량을 확인하지 못했습니다.")
             lines.append(measured)
     if not restoration:
-        lines.append("   서버의 변경 사항은 반영되지 않습니다. 정상 이름표, 판정 기준, 검사 영역이나 자동 판정 상태가 바뀌면 새로 만든 패키지를 다시 내려받으십시오.")
+        lines.append("   서버의 변경 사항은 반영되지 않습니다. 양품 라벨, 판정 기준, 검사 영역이나 자동 판정 상태가 바뀌면 새로 만든 패키지를 다시 내려받으십시오.")
     if meta.get("trial"):
         lines.append("   모든 결과에 trial=true와 trialNotice가 표시됩니다. 현장 판정으로 사용하지 마십시오.")
     lines += ["", "5. 들어 있는 파일"]
@@ -374,6 +374,10 @@ def download_model_package(project_id: str, model_id: str, request: Request):
         return package(project, model_id)
     graph, meta = metadata(project, model_id)
     meta = portable_metadata(meta)
+    from . import access
+    if (project["task"] == "anomaly"
+            and access.hides_field_figures(project, store.metadata(project)[0], getattr(request.state, "team_actor", None))):
+        meta["policy"] = dict(meta["policy"], **{key: None for key in access.FIELD_FIGURES if key in meta["policy"]})
     if region := inspection_region.package_record(project, model_id):
         meta["inspectionRegion"] = region
         if project["task"] == "anomaly":

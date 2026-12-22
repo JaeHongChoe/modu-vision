@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 /**
- * 이름표 품질 (가짜 어댑터): 두 사람 확인의 독립 표시와 종류별 일치 점수, 반려 사유,
+ * 라벨 품질 (가짜 어댑터): 두 사람 확인의 독립 표시와 종류별 일치 점수, 반려 사유,
  * 사람별 작업량, 화면 안 불량 정의서.
  */
 
@@ -10,7 +10,7 @@ async function claimSecond(page: Page, project: string) {
   await page.getByRole('radio', { name: /^두 사람 확인/ }).check({ force: true });
   const row = page.locator('.queue-row', { hasText: project });
   await expect(row).toContainText('민수님이 먼저 확인함');
-  // 이전 서버가 첫 이름표를 보내도 표시 전에 답을 드러내지 않는다.
+  // 이전 서버가 첫 라벨을 보내도 표시 전에 답을 드러내지 않는다.
   await expect(row.locator('.st')).toContainText('독립 표시');
   await expect(row.locator('.st')).not.toContainText('양품');
   await expect(row.locator('.st')).not.toContainText('확인 완료');
@@ -26,33 +26,33 @@ async function drawBox(page: Page, from: [number, number], to: [number, number])
   await page.mouse.up();
 }
 
-test('이름표 두 사람 확인: 먼저 이름표를 가린 채 고르고, 다르면 반려 사유를 남긴다', async ({
+test('라벨 두 사람 확인: 먼저 라벨을 가린 채 고르고, 다르면 반려 사유를 남긴다', async ({
   page,
 }) => {
   await claimSecond(page, '2라인 나사 검사');
   const bar = page.locator('.claim-bar');
-  // 제출 전에는 먼저 이름표와 점수가 보이지 않고 결정할 수 없다
+  // 제출 전에는 먼저 라벨과 점수가 보이지 않고 결정할 수 없다
   await expect(bar).toContainText('독립 표시를 제출하면 일치 점수가 여기에 나오고');
   await expect(bar).not.toContainText('먼저 확인한 판정');
   await expect(bar.getByRole('button', { name: '동의' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: '내 이름표 제출' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '내 라벨 제출' })).toBeDisabled();
   await expect(page.locator('.lq-photo .zs-photo')).toBeVisible();
   await expect(page.locator('.lq-photo .zs-viewport')).toBeInViewport({ ratio: 1 });
   await page.locator('.lq-photo').getByRole('button', { name: '100%', exact: true }).click();
   await page.locator('.lq-photo').getByRole('button', { name: '맞춤', exact: true }).click();
   // 판정 자리 옆에 불량 정의서가 있다
   await expect(page.getByRole('heading', { name: /불량 정의서/ })).toBeVisible();
-  // 가짜 어댑터의 먼저 이름표는 양품이다. 불량으로 골라 판정이 갈리게 한다.
+  // 가짜 어댑터의 먼저 라벨은 양품이다. 불량으로 골라 판정이 갈리게 한다.
   await page.getByRole('radio', { name: '불량', exact: true }).check();
-  await page.getByRole('button', { name: '내 이름표 제출' }).click();
+  await page.getByRole('button', { name: '내 라벨 제출' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '제출' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('종류별 일치 점수');
   await expect(bar.getByText('사진 점수 0% · 기준 50%')).toBeFocused();
   await expect(page.locator('.lq-result')).toContainText('먼저: 양품 · 나: 불량');
   await expect(page.locator('.lq-result')).toContainText('첫 확인자 민수님');
-  await expect(page.getByText(/두 사람이 고른 이름표가 같으면 100%/)).toBeVisible();
+  await expect(page.getByText(/두 사람이 고른 라벨이 같으면 100%/)).toBeVisible();
   await expect(
-    page.locator('.lq-result').getByRole('columnheader', { name: '이름표' }),
+    page.locator('.lq-result').getByRole('columnheader', { name: '라벨' }),
   ).toBeVisible();
   await expect(page.locator('.lq-result')).not.toContainText('내 표시에 없음');
   for (const width of [1366, 1920]) {
@@ -78,14 +78,14 @@ test('이름표 두 사람 확인: 먼저 이름표를 가린 채 고르고, 다
   await bar.getByLabel('의견').fill('녹 자국은 정의서의 불량 예와 같습니다.');
   await bar.getByRole('button', { name: '반려 확정' }).click();
   await expect(page.locator('#main h1')).toHaveText('오늘');
-  // 반려한 사진은 이름표 확인으로 돌아가 사유와 함께 보인다 (가짜 어댑터는 새로 고치면 처음으로 돌아가므로 화면 안에서 본다)
+  // 반려한 사진은 라벨 확인으로 돌아가 사유와 함께 보인다 (가짜 어댑터는 새로 고치면 처음으로 돌아가므로 화면 안에서 본다)
   const back = page
     .locator('section[aria-labelledby="home-labels"] .queue-row')
     .filter({ hasText: '2라인 나사 검사' })
-    .filter({ hasText: '이름표 확인' });
+    .filter({ hasText: '라벨 확인' });
   await expect(back).toContainText('반려 1건 · 나님 · 불량 누락, 정의서 기준과 다름');
   await back.getByRole('button', { name: /맡고 확인 시작/ }).click();
-  await expect(page.locator('.lq-rejection')).toContainText('반려 전 이름표: 양품');
+  await expect(page.locator('.lq-rejection')).toContainText('반려 전 라벨: 양품');
   await expect(page.locator('.lightbox .lq-rejection')).toBeVisible();
   await expect(page.locator('.lightbox')).toContainText('전문가 확인 요청');
   await expect(page.locator('.lq-rejection')).toContainText(
@@ -129,7 +129,7 @@ test('박스 두 사람 확인: 직접 그린 박스와 먼저 박스를 종류�
 
   // 담당자: 일치 점수와 사람별 작업량
   await page.goto('/p/recent-bracket/label-quality?fake=fast&role=manager&view=agreement');
-  await expect(page.getByRole('heading', { name: '이름표 품질', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '라벨 품질', level: 1 })).toBeVisible();
   // 가짜 어댑터의 지난 기록 6건 (새로 열면 방금 낸 기록은 사라진다)
   await expect(page.getByText('독립 표시 6건 · 결정 6건 · 반려 2건')).toBeVisible();
   await expect(page.getByRole('row', { name: /작은 찍힘이 빠졌습니다/ })).toContainText(
@@ -139,8 +139,8 @@ test('박스 두 사람 확인: 직접 그린 박스와 먼저 박스를 종류�
 
 test('불량 정의서: 담당자가 정의와 기준 사진을 고치고, 라벨러는 읽기만 한다', async ({ page }) => {
   await page.goto('/p/recent-bracket/settings?fake=fast&role=manager');
-  await page.getByRole('link', { name: '이름표 품질 열기' }).click();
-  await expect(page.getByRole('heading', { name: '이름표 품질', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: '라벨 품질 열기' }).click();
+  await expect(page.getByRole('heading', { name: '라벨 품질', level: 1 })).toBeVisible();
   await expect(page.getByText('제4판')).toBeVisible();
   const scratch = page.locator('.db-class', { hasText: '긁힘' });
   await expect(scratch).toContainText('정의가 없습니다.');

@@ -34,7 +34,7 @@ describe('운영 모델 지정에서 고정한 사진의 결과', () => {
     expect(text).toContain('과검출 미측정');
     expect(text).not.toContain('과검출 0장');
     expect(text).toContain('판정 불가 11장');
-    expect(text).toContain('시험 검사 1장');
+    expect(text).toContain('비운영 검사 1장');
     expect(text).toContain('이 중 1장은 재검으로 보류');
     expect(
       operation.dialog.fieldResult({ ...full, goods: 0, overcalls: null, total: 11 }),
@@ -64,20 +64,20 @@ describe('검사 출처와 종류 이름', () => {
     expect(fieldVerdict('REVIEW', false)).toBe('재검');
     expect(fieldVerdict(null, false)).toBe('판정 없음');
   });
-  it('긴 파일 이름 앞에 시험 검사임을 표시합니다', () => {
+  it('긴 파일 이름 앞에 비운영 검사임을 표시합니다', () => {
     expect(field.send.option('사진.png', '불합격', true)).toBe(
-      '시험 검사 · 현장 판정 아님 · 사진.png · 불합격',
+      '비운영 검사 · 현장 판정 아님 · 사진.png · 불합격',
     );
     expect(field.send.option('사진.png', '분류 · NG', false)).toBe('사진.png · 분류 · NG');
   });
 });
 
-it('이전 서버가 제안 여부를 보내지 않으면 기존 이름표나 새 제안이 있다고 단정하지 않습니다', () => {
+it('이전 서버가 제안 여부를 보내지 않으면 기존 라벨이나 새 제안이 있다고 단정하지 않습니다', () => {
   const text = field.send.sent('불합격', '검사자', undefined);
   expect(text).toContain('검토할 제안이 있는지 확인');
-  expect(text).not.toContain('기존 이름표');
-  expect(text).not.toContain('이름표 후보로 보냈습니다');
-  expect(field.send.destination(undefined)).toBe('사진과 이름표');
-  expect(field.send.destination(true)).toBe('이름표 검토');
-  expect(field.send.destination(false)).toBe('기존 이름표 보기');
+  expect(text).not.toContain('기존 라벨');
+  expect(text).not.toContain('라벨 후보로 보냈습니다');
+  expect(field.send.destination(undefined)).toBe('사진과 라벨');
+  expect(field.send.destination(true)).toBe('라벨 검토');
+  expect(field.send.destination(false)).toBe('기존 라벨 보기');
 });

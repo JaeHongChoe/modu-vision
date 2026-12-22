@@ -12,7 +12,7 @@ from backend import team_upgrade_precheck
 from backend.api.v2 import designation, inspection, line_inference, line_keys, routes, store, verdict
 from backend.api.v2.errors import ApiV2Error
 from backend.engine import getitune_runtime
-from backend.tests.test_api_v2 import server
+from backend.tests.test_api_v2 import save_good_label, server
 from backend.tests.test_day_one_routing import FakeClassifier, _held_project, _image, _inspect
 
 
@@ -76,12 +76,15 @@ def test_unresolved_role_stops_line_and_never_inherits_a_pass_until_chosen(serve
     assert status["normalLabelRequired"] and status["activeModelId"] == "model"
     assert status["passCriterion"]["rule"] == "held"
     source, = status["lineKeys"]
-    assert source["state"] == "stopped" and not source["canResume"] and "정상 이름표" in source["stopReason"]
+    assert source["state"] == "stopped" and not source["canResume"] and "양품 라벨" in source["stopReason"]
     approval = dict(expectedModelId="model", allowException=True, reason="예외 신청",
                     expectedRevision=status["passCriterionRevision"],
-                    expectedRuleRevision=state["passRuleRevision"], confirmation="자동 합격 허용")
+                    expectedRuleRevision=state["passRuleRevision"], confirmation="자동 합격 예외 허용")
     refused = api.put(base + "/pass-criterion", json=approval)
-    assert refused.status_code == 409 and refused.json()["code"] == "normal_label_required"
+    # A classification project has no exception at all now (it is refused before the label is looked at); the
+    # point of this test is that an unresolved role never carries or gets an exception.
+    assert refused.status_code == 409 and refused.json()["code"] in ("normal_label_required",
+                                                                     "exception_miss_bound_exceeded")
     recipe = inspection.freeze_policy(project, "model")
     assert recipe["mode"] == "inspection" and recipe["policy"]["automaticPassSuspended"]
     result = routes._predict(None, project, "model", _image(80), "check.png", runtime=fake)
@@ -102,7 +105,7 @@ def test_unresolved_role_stops_line_and_never_inherits_a_pass_until_chosen(serve
     with pytest.raises(ApiV2Error) as refused:
         line_inference.prepare_line_model(request, project, "model")
     assert refused.value.code == "line_model_mode"
-    api.patch(base, json={"normalLabel": labels[0]}).raise_for_status()
+    save_good_label(api, base, labels[0]).raise_for_status()
     designation.migrate_all(app)
     resolved = api.get(base + "/operations-status").json()
     assert not resolved["normalLabelRequired"] and resolved["lineKeys"][0]["state"] == "running"
@@ -143,7 +146,7 @@ def test_standalone_precheck_finds_legacy_goodbad_in_both_catalogues_without_wri
     result = subprocess.run([sys.executable, "-I", "-", str(tmp_path)], input=script, capture_output=True,
                             text=True, timeout=20)
     assert result.returncode == 0
-    lines = [line for line in result.stderr.splitlines() if "정상 이름표" in line]
+    lines = [line for line in result.stderr.splitlines() if "양품 라벨" in line]
     assert len(lines) == 2 and "one" in lines[0] and "two" in lines[1]
     assert all("재검" in line and "라인" in line for line in lines)
     assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == files

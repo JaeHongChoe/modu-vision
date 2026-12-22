@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { StagePx } from '../../domain/boxEdit';
 
-/** 화면에 그려진 사진(편집 무대)의 크기. 키보드 이동을 화면 픽셀로 맞추고 이름표 위치를 정할 때 쓴다. */
+/** 화면에 그려진 사진(편집 무대)의 크기. 키보드 이동을 화면 픽셀로 맞추고 라벨 위치를 정할 때 쓴다. */
 export function useStageSize(ref: RefObject<HTMLElement>): {
   size: StagePx | null;
   read: () => StagePx | null;

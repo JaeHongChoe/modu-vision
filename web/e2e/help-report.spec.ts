@@ -80,14 +80,14 @@ test('머리글의 도움말이 지금 화면을 설명하는 설명서 절을 �
   await expect(manual.getByRole('link', { name: /^도움말:/ })).toHaveCount(0);
   await manual.close();
 
-  // F1: 사진과 이름표 화면은 품질 담당자 안내의 3절을 연다
+  // F1: 사진과 라벨 화면은 품질 담당자 안내의 3절을 연다
   await page.goto('/p/recent-screw/data?fake=fast');
-  await expect(page.getByRole('heading', { level: 1, name: '사진과 이름표' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: '사진과 라벨' })).toBeVisible();
   const byKey = context.waitForEvent('page');
   await page.keyboard.press('F1');
   const keyed = await byKey;
   await expect(
-    keyed.getByRole('heading', { level: 2, name: '3. 사진과 이름표 등록' }),
+    keyed.getByRole('heading', { level: 2, name: '3. 사진과 라벨 등록' }),
   ).toBeInViewport();
   expect(outside).toEqual([]);
 });
@@ -97,7 +97,9 @@ test('검사 작업자 안내에 처리 불가·원본 크기·확정 되돌리�
   const manual = page.locator('.help-doc');
   await expect(manual).toContainText('처리하지 못한 사진은 합격으로 확정할 수 없습니다.');
   await expect(manual).not.toContainText('판정하지 못한 사진을 합격으로 확정');
-  await expect(manual).toContainText('원래 자동 판정으로 돌아갑니다.');
+  await expect(manual).toContainText('원래 자동 불합격으로 돌아갑니다.');
+  await expect(manual).toContainText('되돌려도 모델의 자동 합격으로 돌아가지 않습니다.');
+  await expect(manual).toContainText('되돌리기는 자신이 내린 확정만 취소합니다.');
   await expect(manual).toContainText('긴 변이 최대 2,560픽셀');
   await expect(manual).toContainText('처리 불가 사유');
 });
@@ -167,9 +169,9 @@ test('설명서 화면: 목차와 절 이동, 쪽 사이 링크, 없는 쪽, 두
   await page.goto('/help');
   await expect(page.getByRole('heading', { level: 1, name: '사용 설명서' })).toBeVisible();
   const contents = page.getByRole('navigation', { name: '설명서 목차' });
-  // 첫 화면과 목차의 15쪽 모두 확인한다. 다른 쪽이 새 항목으로 바뀐 경우도 감지한다.
+  // 첫 화면과 목차의 18쪽 모두 확인한다. 다른 쪽이 새 항목으로 바뀐 경우도 감지한다.
   const links = contents.locator('.help-pages a');
-  await expect(links).toHaveCount(15);
+  await expect(links).toHaveCount(18);
   await expect(links).toHaveText([
     '설명서 처음',
     '처음 10분',
@@ -177,15 +179,18 @@ test('설명서 화면: 목차와 절 이동, 쪽 사이 링크, 없는 쪽, 두
     '자료 정리: 사진 찾기, 태그, 촬영 정보, 스냅샷',
     '검사 작업자 안내',
     '자동 합격이 열리기까지',
+    '변화 감지와 자동 합격 보류',
     '보고서와 서명',
     '관리자 안내',
     '가능한 범위와 한계',
     '시범 운영 안내',
     '촬영 안내',
-    '이름표 기준 안내',
+    '라벨링 기준 안내',
     '용어집',
     '라인 연결',
+    '라인 시운전 기록',
     '설치와 평가 참고 자료',
+    '모델이 본 곳',
   ]);
   await contents.getByRole('link', { name: '관리자 안내', exact: true }).click();
   await page
@@ -372,14 +377,12 @@ test('아래 단계 절도 목차에 표시하고, 위로 움직인 뒤 같은 �
     .poll(() => heading.evaluate((node) => node.getBoundingClientRect().top))
     .toBeGreaterThan(60);
 });
-test('품질 담당자 안내의 목차에서 초안 검토와 기존 이름표 가져오기를 바로 연다', async ({
-  page,
-}) => {
+test('품질 담당자 안내의 목차에서 초안 검토와 기존 라벨 가져오기를 바로 연다', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto('/help');
   const nav = page.getByRole('navigation', { name: '설명서 목차' });
   await nav.getByRole('link', { name: '품질 담당자 안내', exact: true }).click();
-  for (const name of ['라벨링 보조: 초안', '기존 이름표 가져오기']) {
+  for (const name of ['라벨링 보조: 초안', '기존 라벨 가져오기']) {
     const link = nav.locator('.help-outline').getByRole('link', { name, exact: true });
     await link.click();
     const heading = page.locator('article.help-doc').getByRole('heading', { name, exact: true });
@@ -424,7 +427,7 @@ test('도움말에서 선택한 제목 바로 위를 조금 보더라도 목차�
   await expect(selected).toHaveCount(1);
   await expect(selected).not.toHaveText('운영 추이');
   // 줄바꿈에 따라 같은 거리에서 보이는 문단이 다르므로 앞의 세 절을 차례로 맨 위에 놓는다.
-  for (const title of ['남은 재검과 오늘 판정 확인', '미처리 내역 대조', '운영 영역']) {
+  for (const title of ['확인 대기와 오늘 판정 확인', '미처리 내역 대조', '운영 영역']) {
     const earlier = page
       .locator('article.help-doc')
       .getByRole('heading', { name: title, exact: true });
@@ -889,12 +892,12 @@ test('늦게 읽힌 그림 위아래에서 제목이 밀려나지 않고 스크�
   }
 });
 
-test('열람·접근 제한 화면과 이름표 품질 탭에서 지금 할 수 있는 일의 도움말이 열린다', async ({
+test('열람·접근 제한 화면과 라벨 품질 탭에서 지금 할 수 있는 일의 도움말이 열린다', async ({
   page,
   context,
 }) => {
   for (const [sub, role, anchor] of [
-    ['data', 'viewer', '사진과-이름표-보기'],
+    ['data', 'viewer', '사진과-라벨-보기'],
     ['result', 'viewer', '학습-결과-보기'],
     ['operate/inspect', 'inspector', '검사-기록-열기'],
     ['train', 'inspector', '권한-요청'],

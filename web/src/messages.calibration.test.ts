@@ -35,9 +35,12 @@ describe('첫날 기준 맞춤 문구', () => {
     expect(pct(0)).toBe('0%');
     expect(pct(null)).toBe('—');
     expect(cutoff(0.9976)).toBe('99.76%');
-    expect(cutoff(0.6)).toBe('60.00%');
+    expect(cutoff(0.6)).toBe('60%');
+    expect(cutoff(0.8739)).toBe('87.39%');
+    expect(M.passCutoff).toBe('판정 기준(양품 확신도)');
+    expect(M.trainingCutoff(cutoff(0.93))).toBe('학습 때 정한 판정 기준 93%');
     expect(cutoff(0.99996)).toBe('99.996%');
-    expect(cutoff(1)).toBe('100.00%');
+    expect(cutoff(1)).toBe('100%');
     expect(pct(0.99996)).toBe('99.996%');
     expect(pct(1 / 5000)).toBe('0.1% 미만');
   });
@@ -71,8 +74,8 @@ describe('첫날 기준 맞춤 문구', () => {
   });
 
   it('기준 맞춤 이력도 자동 불합격 중지로 표시합니다', () => {
-    expect(M.settingText(0.98, 0.88, true)).toBe('합격 후보 98.00% · 불합격 88.00%');
-    expect(M.settingText(0.98, 0.88, false)).toBe('합격 후보 98.00% · 자동 불합격 중지');
+    expect(M.settingText(0.98, 0.88, true)).toBe('판정 기준 98% · 불합격 기준 88%');
+    expect(M.settingText(0.98, 0.88, false)).toBe('판정 기준 98% · 자동 불합격 중지');
   });
 
   it('두 사람 확인을 기다리지 않고 중지한 당시 표본을 현재 확인 수와 구분합니다', () => {
@@ -232,15 +235,13 @@ describe('결과 화면 예측의 단서', () => {
     expect(html).toContain('예측 보류');
     expect(html).toContain('재검량을 예측할 수 없습니다');
     expect(html).not.toContain(region.status.hold.inspection_region_normal_changed);
-    expect(result.noWrongOriginal(region.status.originalScope(f))).toContain(
-      '학습 당시 이름표 기준',
-    );
+    expect(result.noWrongOriginal(region.status.originalScope(f))).toContain('학습 당시 라벨 기준');
     expect(
       result.noWrongOriginal(region.status.originalScope({ ...f, regionMismatch: 'held' })),
     ).toContain('학습 당시 검사 영역 기준');
   });
 
-  it('영역은 그대로이고 정답을 바로잡은 경우 재검량은 학습 당시 이름표로 예측하지 않습니다', () => {
+  it('영역은 그대로이고 정답을 바로잡은 경우 재검량은 학습 당시 라벨로 예측하지 않습니다', () => {
     const f: RoutingForecast = {
       ...base,
       held: true,
@@ -256,12 +257,12 @@ describe('결과 화면 예측의 단서', () => {
       },
     };
     const html = text(renderToStaticMarkup(createElement(ReviewFigure, { query, trial: false })));
-    expect(region.status.originalScope(f)).toBe('학습 당시 이름표');
+    expect(region.status.originalScope(f)).toBe('학습 당시 라벨');
     expect(region.status.originalScope({ ...f, regionMismatch: 'evaluated' })).toBe(
       '학습 당시 검사 영역',
     );
     expect(html).toContain('예측 보류');
-    expect(html).toContain('학습 당시 이름표');
+    expect(html).toContain('학습 당시 라벨');
     expect(html).not.toContain(region.status.hold.inspection_region_missed);
   });
 
@@ -310,7 +311,7 @@ describe('결과 화면 예측의 단서', () => {
       expect(html).toContain(`검증 사진에 ${label}이 없어 현장 재검량을 예측할 수 없습니다.`);
       expect(html).not.toMatch(/하루 1,000장|95% 범위|놓친 불량 0장|설정이면|비율은 평가/);
       if (variant !== 'summary') {
-        expect(html).toContain('시험 검사는 제외합니다');
+        expect(html).toContain('비운영 검사는 제외합니다');
         expect(html).toContain('저장 평가가 없습니다');
         expect(html).toContain('불량 사진 30장 이상');
       }
@@ -331,7 +332,7 @@ describe('결과 화면 예측의 단서', () => {
   });
 
   it.each([
-    ['normal_label_changed', '정상 이름표를 확인'],
+    ['normal_label_changed', '양품 라벨을 확인'],
     ['unmeasured_pass_miss', '다른 모델을 지정'],
     ['confirmed_pass_miss', '당시 검사 조건'],
     ['overdue_audit', '대기 중인 표본을 확인'],
@@ -441,7 +442,7 @@ describe('결과 화면 예측의 단서', () => {
     expect(html).not.toContain('1,000장');
     expect(html).toContain('표본 확인에 적용하는 비율이 100%');
     expect(html.match(/표본 확인에 적용하는 비율/g)).toHaveLength(1);
-    expect(html).toContain('같은 부품으로 묶인 사진은 처음 정한 표본 구분을 따를 수 있습니다.');
+    expect(html).toContain('한 번 확인 대상이 된 사진은 다시 검사해도 사람이 확인합니다.');
     expect(html).not.toContain('표본 설정');
     expect(html).toContain('‘표본 확인 비율’과 ‘두 사람 확인’ 중 높은 비율을 씁니다.');
     expect(html).toContain('모두 사람이 확인합니다');
@@ -525,7 +526,7 @@ describe('결과 화면 예측의 단서', () => {
       fieldBatch: { photos: 335, personShare: 0.83, goodRejected: 29, goodRejectShare: 0.097 },
     } as unknown as RoutingForecast);
     expect(html).toContain(
-      '현장 기준: 사람이 확인한 현장 사진 335장에 지금 설정을 적용하면 재검과 표본 확인을 합한 비율 83%',
+      '현장 기준: 사람이 확인한 현장 사진 335장에 현재 설정을 적용하면 재검과 표본 확인을 합한 비율 83%',
     );
     expect(html).toContain('확인 없이 불합격되는 양품 29장(양품의 9.7%)');
     expect(html).toContain(M.fieldBatchLink);

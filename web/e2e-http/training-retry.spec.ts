@@ -3,12 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { writeSegmentationSet } from './images';
-import { api, seedDetection, until, upload } from './site-helpers';
+import { api, confirmScratchStart, seedDetection, until, upload } from './site-helpers';
 
 test('학습을 중지한 뒤 사진이 부족해지면 현재의 이유와 돌아갈 곳을 표시한다', async ({ page }) => {
   const { id } = await seedDetection('학습 조건 변경', 10, 6);
   const root = `/projects/${id}`;
-  const job = await api<{ id: string }>(root + '/training', {});
+  const job = await api<{ id: string }>(root + '/training', {
+    confirmations: ['pretrained_required'],
+  });
   const url = root + '/jobs/' + job.id;
   await api(url + '/cancel', {});
   await until(
@@ -30,9 +32,12 @@ test('학습을 중지한 뒤 사진이 부족해지면 현재의 이유와 돌�
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { level: 1 })).toContainText('중지');
   await expect(main.getByRole('button', { name: '다시 학습', exact: true })).toBeDisabled();
+  await expect(
+    main.getByRole('button', { name: '다시 학습', exact: true }),
+  ).toHaveAccessibleDescription(/보통.*후보를 최대 2개/);
   await expect(main.getByText('아직 학습할 수 없습니다')).toBeVisible();
   await expect(main.getByText('학습하려면 사진을 10장 이상 확인해야 합니다.')).toBeVisible();
-  await main.getByRole('button', { name: '사진과 이름표로 돌아가기', exact: true }).click();
+  await main.getByRole('button', { name: '사진과 라벨로 돌아가기', exact: true }).click();
   await expect(page).toHaveURL(`/p/${id}/data`);
 });
 
@@ -42,7 +47,10 @@ test('고급 학습 중지 후 새로 열어 설정을 불러오고 되돌려도
   const { id } = await seedDetection('중지한 고급 학습', 12, 8);
   const root = `/projects/${id}`;
   const advanced = { model: 'yolox_tiny', epochs: 11, seed: 0, batchSize: 4 };
-  const job = await api<{ id: string }>(root + '/training', { advanced });
+  const job = await api<{ id: string }>(root + '/training', {
+    advanced,
+    confirmations: ['pretrained_required'],
+  });
   const url = root + '/jobs/' + job.id;
   await api(url + '/cancel', {});
   await until(
@@ -97,6 +105,7 @@ for (const task of ['detection', 'segmentation'] as const) {
     }
     await api(root + '/labels', { name: '기타' });
     await page.goto(`/p/${id}/train/advanced/settings`);
+    await confirmScratchStart(page);
     await page.getByText('학습 설정 바꾸기', { exact: true }).click();
     const main = page.getByRole('main');
     const pit = main.getByRole('textbox', { name: /'pit' 가중치/ });

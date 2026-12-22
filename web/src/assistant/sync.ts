@@ -4,6 +4,7 @@ import { revokedKey } from './deliveryApproval';
 import { trendPeriod } from './trendSummary';
 import { assistantFile } from './downloads';
 import type { TaskKind } from '../api/types';
+import { comparisonIds } from '../domain/modelNames';
 import { assistant as M } from '../messages';
 import { taskRequests as R } from '../messages.assistantLocal';
 import { toolOf, progressTool, type Screen, type StepItem } from './timeline';
@@ -11,7 +12,7 @@ import type { ServerEvent } from './types';
 
 /**
  * 도우미가 한 일을 화면이 따라가게 하는 규칙 (순수 함수).
- * 사진·이름표·학습·결과를 바꾼 작업이 끝나면 그 화면이 읽는 쿼리를 무효화한다.
+ * 사진·라벨·학습·결과를 바꾼 작업이 끝나면 그 화면이 읽는 쿼리를 무효화한다.
  * 키 모양은 api/hooks.ts 의 keys 와 같다 (접두어로 지운다).
  */
 
@@ -22,12 +23,16 @@ const WRITES_DATA = new Set([
   'bulk_move',
   'delete_photo',
   'delete_photos',
+  'exclude_photos',
+  'restore_photos',
+  'purge_excluded',
   'reindex_photos',
   'create_label',
   'rename_label',
   'delete_label',
   'put_annotation',
   'put_mask',
+  'review_prelabel',
 ]);
 
 /** 폴더 검사를 바꾸거나 진행을 알려 주는 작업 (검사 화면이 읽는 쿼리를 다시 읽게 한다) */
@@ -155,6 +160,13 @@ export function invalidationsFor(
   };
   let lastJobSignature = '';
   for (const ev of events) {
+    // 제안을 제외해도 사진의 수정 번호는 그대로다. 열려 있는 검수 기록을 별도로 갱신한다.
+    const edit =
+      ev.type === 'result' ? toolOf(ev.operationId) : ev.type === 'error' ? ev.tool : null;
+    if (project && (edit === 'review_prelabel' || edit === 'put_annotation')) {
+      add(['prelabelPhoto', project]);
+      add(['review-queue', project, 'label-claim']);
+    }
     if (ev.type === 'final' || ev.type === 'error') {
       // 실행이 끝나면 이 프로젝트가 읽는 것을 모두 다시 읽는다 (놓친 변화를 메우는 안전망).
       add(['projects']);
@@ -202,6 +214,8 @@ export function invalidationsFor(
       add(['projects']);
     } else if (project && tool === 'configure') {
       add(['webhook', project]);
+    } else if (project && (tool === 'create_snapshot' || tool === 'delete_snapshot')) {
+      add(['organize', project]);
     } else if (tool === 'create_project' || tool === 'delete_project' || tool === 'patch_project') {
       add(['projects']);
       const id = tool === 'create_project' ? (ev.result.id as string | undefined) : project;
@@ -217,14 +231,16 @@ export function invalidationsFor(
       (WRITES_DATA.has(tool) || (tool === 'import_labels_folder' && ev.result.applied === true))
     ) {
       add(['dataset', project]);
-      if (tool === 'reindex_photos') refreshPhotos(project);
+      if (['reindex_photos', 'exclude_photos', 'restore_photos', 'purge_excluded'].includes(tool))
+        refreshPhotos(project);
       if (tool === 'patch_photo' || tool === 'bulk_move')
         for (const key of ['organize', 'fieldPending', 'prelabelPhoto', 'results'])
           add([key, project]);
       add(['plan', project]);
       add(['project', project]);
       add(['projects']);
-      if (tool === 'put_annotation' || tool === 'put_mask') add(['results', project]);
+      if (tool === 'put_annotation' || tool === 'put_mask' || tool === 'review_prelabel')
+        add(['results', project]);
     } else if (project && (tool === 'start_training' || tool === 'cancel_job')) {
       add(['project', project]);
       add(['projects']);
@@ -256,10 +272,11 @@ export function invalidationsFor(
     } else if (project && tool === 'activate_model') {
       for (const key of ['project', 'models', 'designations', 'operations-status', 'results'])
         add([key, project]);
-    } else if (project && tool === 'describe_model') {
+    } else if (project && (tool === 'describe_model' || tool === 'compare_models')) {
       add(['models', project]);
     } else if (project && (tool === 'model_results' || tool === 'anomaly_auto_ok')) {
       add(['results', project]);
+      if (tool === 'model_results') add(['models', project]);
     } else if (project && DECISIONS.has(tool)) {
       refreshDecisions(project);
     } else if (project && INSPECTION_CHANGES.has(tool)) {
@@ -281,6 +298,11 @@ export function invalidationsFor(
 
 export function screenPath(project: string, screen: Screen, step?: StepItem): string {
   const path = `/p/${project}/${screen}`;
+  if (screen === 'operate/model' && step?.tool === 'compare_models' && step.status === 'done') {
+    const models = step.result?.models;
+    const ids = Array.isArray(models) && comparisonIds(models.map((m) => m?.modelId));
+    if (ids) return `${path}?compare=${ids.join(',')}`;
+  }
   if (screen === 'operate/inspect' && step?.tool === 'inspection_csv') {
     const run = assistantFile(project, step.tool, step.result?.downloadUrl)?.run;
     return run ? path + '/' + run : path;

@@ -54,7 +54,7 @@ describe('이어하기는 실제 할 수 있는 일로 보낸다', () => {
         const item = { ...p, badge: { ...p.badge, text: t } };
         for (const n of [new Map(), next('train_model')])
           expect(nextStep(item, n)).toEqual({
-            text: '다음: 사진과 이름표 보기',
+            text: '다음: 사진과 라벨 보기',
             path: '/p/p/data',
           });
       }
@@ -63,7 +63,7 @@ describe('이어하기는 실제 할 수 있는 일로 보낸다', () => {
       for (const action of ['label_photos', 'add_photos'] as const)
         expect(nextStep(p, next(action)).text.includes('보기')).toBe(role !== 'labeller');
       expect(nextStep(p, next('review_inspection'))).toEqual({
-        text: role === 'inspector' ? '다음: 남은 재검 확인' : '다음: 최근 검사 결과 보기',
+        text: role === 'inspector' ? '다음: 재검 확인' : '다음: 최근 검사 결과 보기',
         path: '/p/p/operate/inspect/1',
       });
     });

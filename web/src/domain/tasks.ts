@@ -27,8 +27,8 @@ export function trainingTask(
   return project.normalLabel || project.legacyNormalLabels?.length ? 'goodbad' : 'kinds';
 }
 
-/** 양품/불량 분류에서 처음 두 이름표를 준비하는 동안에는 처음 고른 유형을 유지한다.
- * 제목에만 사용한다. 실제 판정 방식은 정상 이름표와 운영 모델을 따른다.
+/** 양품/불량 분류에서 처음 두 라벨을 준비하는 동안에는 처음 고른 유형을 유지한다.
+ * 제목에만 사용한다. 실제 판정 방식은 양품 라벨과 운영 모델을 따른다.
  */
 export function setupTask(
   project: Pick<
@@ -103,6 +103,12 @@ export function supportsCalibration(
   return project.classificationMode
     ? project.classificationMode === 'inspection'
     : project.task === 'goodbad';
+}
+
+/** 양품과 불량을 판정하는 검사. 문자 읽기·복원과 종류만 나누는 분류에는 합격 후보와 놓친 불량이 없다. */
+export function judgesQuality(project: Pick<Project, 'task' | 'classificationMode'>): boolean {
+  if (project.task === 'goodbad' || project.task === 'kinds') return supportsCalibration(project);
+  return ['anomaly', 'location', 'segmentation'].includes(project.task);
 }
 
 export const isDetection = (task: TaskKind): boolean => task === 'location';

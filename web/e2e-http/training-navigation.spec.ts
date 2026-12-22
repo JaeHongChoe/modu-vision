@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { api, seedDetection } from './site-helpers';
+import { api, confirmScratchStart, seedDetection } from './site-helpers';
 
 test('첫 검출 학습 전에 시험 사진을 따로 둘 수 있고 비워 둔 칸을 0으로 보내지 않는다', async ({
   page,
@@ -7,6 +7,7 @@ test('첫 검출 학습 전에 시험 사진을 따로 둘 수 있고 비워 둔
   await page.setViewportSize({ width: 1366, height: 768 });
   const { id } = await seedDetection('시험 사진 분리', 40, 20);
   await page.goto(`/p/${id}/train`);
+  await confirmScratchStart(page);
   await expect(page.getByRole('button', { name: '학습 시작', exact: true })).toBeEnabled();
   await expect(page.getByText(/기본 학습은 검증 사진만 따로 둡니다/)).toBeInViewport();
   await expect(page.locator('.recap')).toContainText('확인한 사진');
@@ -36,12 +37,16 @@ test('첫 검출 학습 전에 시험 사진을 따로 둘 수 있고 비워 둔
   await expect(page.getByText('학습·검증·시험 비율 60% / 20% / 20%')).toBeVisible();
   await expect(train.locator('../../..')).not.toContainText('자동으로 정함');
   await page.getByRole('button', { name: /학습으로 돌아가기/ }).click();
+  // 이동이 끝나기 전의 고급 화면에 있는 확인 상자를 누르지 않도록 기다린다
+  await expect(page).toHaveURL(/\/train$/);
+  await confirmScratchStart(page);
   await expect(page.getByRole('button', { name: '학습 시작', exact: true })).toBeEnabled();
 });
 
 test('검출 타일을 줄이면 기본 겹침만 맞추고 직접 입력한 폭은 그대로 검증한다', async ({ page }) => {
   const { id } = await seedDetection('타일 점검', 12, 5);
   await page.goto(`/p/${id}/train/advanced/settings`);
+  await confirmScratchStart(page);
   const tiles = page.locator('details.adv').filter({ hasText: '작은 불량용 타일 학습' });
   await tiles.locator('summary').click();
   await tiles.getByLabel('사진을 타일로 나눠 학습').check();
@@ -117,7 +122,7 @@ test('위치 검출의 위·아래 학습 단추는 함께 열리며 저장이 �
 test('저장 실패 뒤 오늘과 뒤로 가기에서 박스를 지키고 저장 후 이동한다', async ({ page }) => {
   const { id } = await seedDetection('저장 확인', 12, 5);
   await page.goto(`/p/${id}/train`);
-  await page.getByRole('button', { name: '사진과 이름표', exact: true }).click();
+  await page.getByRole('button', { name: '사진과 라벨', exact: true }).click();
   await page.locator('.boxlist li button[data-key^="bs-"]').first().click();
   const path = '**/photos/*/annotation';
   let attempts = 0;
@@ -175,4 +180,54 @@ test('저장되지 않은 박스를 버리기로 결정한 뒤에는 다시 보�
   await expect(page).toHaveURL('/');
   await expect(page.getByRole('heading', { name: '오늘', exact: true })).toBeVisible();
   expect(attempts).toBe(before);
+});
+
+test('고급 화면에서 돌아오면 새 학습 조건을 기다리고 장치가 복구되면 다시 시작할 수 있다', async ({
+  page,
+}) => {
+  const { id } = await seedDetection('학습 장치 재확인', 16, 12);
+  await page.clock.install();
+  await page.goto(`/p/${id}/train/advanced/settings`);
+  await confirmScratchStart(page);
+  await expect(page.locator('.start-confirm input')).toBeChecked();
+
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let recovered = false;
+  await page.route('**/training/estimate?*', async (route) => {
+    if (recovered) return route.continue();
+    const response = await route.fetch();
+    await wait;
+    await route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        trainingDevice: {
+          state: 'unchecked',
+          preference: 'cuda',
+          message: '학습 장치를 확인하지 못했습니다.',
+          action: '장치 상태를 확인하십시오.',
+        },
+      },
+    });
+  });
+  const start = page.getByRole('button', { name: '학습 시작', exact: true });
+  try {
+    await page.getByRole('button', { name: /학습으로 돌아가기/ }).click();
+    await expect(page).toHaveURL(/\/train$/);
+    await expect(page.getByText(/현재 사진 수와 학습 조건을 확인/)).toBeVisible();
+    await expect(start).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(page.locator('.device-note')).toContainText('학습 장치를 확인하지 못했습니다.');
+  await page.locator('.start-confirm input').check();
+  await expect(start).toBeDisabled();
+  await expect(page.getByRole('button', { name: '학습 조건 다시 확인' })).toBeEnabled();
+  recovered = true;
+  await page.clock.fastForward(61_000);
+  await expect(page.locator('.device-note')).toHaveCount(0);
+  await expect(start).toBeEnabled();
 });

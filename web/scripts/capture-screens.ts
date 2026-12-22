@@ -49,7 +49,7 @@ const toResult = async (p: Page) => {
 const sampleData = async (p: Page) => {
   await p.goto(`${BASE}/?fake=fast`);
   await p.getByRole('button', { name: '샘플로 시작' }).click();
-  await p.getByRole('heading', { name: '사진과 이름표' }).waitFor();
+  await p.getByRole('heading', { name: '사진과 라벨' }).waitFor();
 };
 
 const segmentationEditor = async (p: Page) => {
@@ -122,7 +122,7 @@ const shots: {
     setup: async (p) => {
       await p.goto(`${BASE}/?fake=fast`);
       await p.getByRole('button', { name: '샘플로 시작' }).click();
-      await p.getByRole('heading', { name: '사진과 이름표' }).waitFor();
+      await p.getByRole('heading', { name: '사진과 라벨' }).waitFor();
       await p.locator('.thumb').first().click();
     },
   },
@@ -131,7 +131,7 @@ const shots: {
     setup: async (p) => {
       await p.goto(`${BASE}/?fake=fast`);
       await p.locator('.recent-open').nth(2).click();
-      await p.getByRole('heading', { name: '사진과 이름표' }).waitFor();
+      await p.getByRole('heading', { name: '사진과 라벨' }).waitFor();
     },
   },
   {
@@ -197,7 +197,7 @@ const shots: {
     name: '4-result-missed-first',
     widths: [1280, 390],
     setup: async (p) => {
-      // 샘플은 '양품'을 정상 이름표로 알아보므로 놓친 불량이 먼저 묶인다.
+      // 샘플은 '양품'을 정상 라벨로 알아보므로 놓친 불량이 먼저 묶인다.
       await sampleData(p);
       await p.getByRole('button', { name: /다음: 학습/ }).click();
       await p.getByRole('button', { name: '학습 시작', exact: true }).click();
@@ -530,7 +530,7 @@ const shots: {
     fullPage: false,
     setup: async (p) => {
       await p.goto(`${BASE}/p/recent-screw/data?fake=fast`);
-      await p.getByRole('heading', { level: 1, name: '사진과 이름표' }).waitFor();
+      await p.getByRole('heading', { level: 1, name: '사진과 라벨' }).waitFor();
       await p.locator('#main').getByRole('button', { name: '도구' }).click();
       await p.getByRole('menu').waitFor();
     },
@@ -541,10 +541,10 @@ const shots: {
     fullPage: false,
     setup: async (p) => {
       await p.goto(`${BASE}/p/recent-bracket/data?fake=fast`);
-      await p.getByRole('heading', { level: 1, name: '사진과 이름표' }).waitFor();
+      await p.getByRole('heading', { level: 1, name: '사진과 라벨' }).waitFor();
       await p.locator('#main').getByRole('button', { name: '도구' }).click();
-      await p.getByRole('menuitem', { name: '이름표 가져오기' }).click();
-      await p.getByRole('dialog', { name: '이름표 가져오기' }).waitFor();
+      await p.getByRole('menuitem', { name: '라벨 가져오기' }).click();
+      await p.getByRole('dialog', { name: '라벨 가져오기' }).waitFor();
       await p.waitForTimeout(300);
     },
   },

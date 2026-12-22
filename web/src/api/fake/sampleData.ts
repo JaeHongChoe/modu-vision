@@ -33,7 +33,7 @@ export class PhotoFactory {
 export const emptyDataset = (task: TaskKind): ClassificationDataset | DetectionDataset =>
   task === 'location'
     ? { kind: 'detection', photos: [], classes: ['긁힘', '찍힘'], annotations: {} }
-    : { kind: 'classification', photos: {}, labels: [], unlabeled: [] };
+    : { kind: 'classification', photos: {}, labels: [], unlabeled: [], settingsRevision: null };
 
 function classification(
   photos: Photo[],
@@ -43,11 +43,17 @@ function classification(
   const map: Record<string, Photo> = {};
   for (const p of photos) map[p.id] = p;
   for (const p of unlabeled) map[p.id] = p;
-  return { kind: 'classification', photos: map, labels, unlabeled: unlabeled.map((p) => p.id) };
+  return {
+    kind: 'classification',
+    photos: map,
+    labels,
+    unlabeled: unlabeled.map((p) => p.id),
+    settingsRevision: null,
+  };
 }
 
 /**
- * 서버가 만드는 샘플 프로젝트와 같은 모양 (backend/api/v2/sample_project.py: 양품 12장 · 불량 12장, 모두 이름표가 있다).
+ * 서버가 만드는 샘플 프로젝트와 같은 모양 (backend/api/v2/sample_project.py: 양품 12장 · 불량 12장, 모두 라벨이 있다).
  * 연습용 자료가 경고로 시작하지 않도록 중복·미분류·큰 차이가 없다.
  */
 export function buildServerSample(f: PhotoFactory): ClassificationDataset {

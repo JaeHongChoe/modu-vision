@@ -122,8 +122,8 @@ export function partImage(seed: number, defect: boolean): Buffer {
 }
 
 /**
- * dir/dataset/<이름표>/*.png 와 사진이 아닌 파일 하나. 반환: 올릴 폴더 경로.
- * labels: 이름표 폴더 이름들(기본 정상·불량). duplicate: 첫 이름표의 첫 사진을 다른 이름으로 한 번 더 넣는다.
+ * dir/dataset/<라벨>/*.png 와 사진이 아닌 파일 하나. 반환: 올릴 폴더 경로.
+ * labels: 라벨 폴더 이름들(기본 정상·불량). duplicate: 첫 라벨의 첫 사진을 다른 이름으로 한 번 더 넣는다.
  */
 export function writeFolder(
   dir: string,

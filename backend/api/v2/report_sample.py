@@ -31,9 +31,9 @@ def model_tables():
                      note="불량 사진 막대의 진한 빨강이 합격으로 빠져나간 불량입니다.")
     cover = rc.Cover(
         title="모델 결과 보고서", document="RPT-0A1B2C3D4E", generated=GENERATED,
-        kpis=[rc.Kpi("놓친 불량", "0장", "불량 사진 36장 중 · 자동 합격 보류 전 판정", "pass"),
+        kpis=[rc.Kpi("놓친 불량(미검)", "0장", "불량 사진 36장 중 · 자동 합격 보류 전 판정", "pass"),
               rc.Kpi("재검률", rc.percent(61, 96), rc.model_review_detail(61, 96), "review"),
-              rc.Kpi("과검출", "2장", "양품을 불합격으로 판정한 사진", "muted"),
+              rc.Kpi("과검출(과검)", "2장", "양품을 불합격으로 판정한 사진", "muted"),
               rc.Kpi("평가 사진", "96장", "학습·모델 선택과 분리된 시험 사진", "muted")],
         facts=[["대상", f"{PROJECT} · 양품/불량 분류 · {MODEL}"],
                ["기간", f"모델 생성 2026-12-10 09:30 ~ 보고서 생성 {GENERATED}"],
@@ -68,7 +68,7 @@ def inspection_tables():
     cover = rc.Cover(
         title="현장 검사 보고서", document="RPT-5F6A7B8C9D", generated=GENERATED,
         kpis=[rc.Kpi("놓친 불량 정정", "1장", "자동 합격을 사람이 불합격으로 고친 사진", "fail"),
-              rc.Kpi("재검률", rc.percent(35, 190), "자동 판정 재검 35장 / 처리 190장 · 재검 대기 4장", "review"),
+              rc.Kpi("재검률", rc.percent(35, 190), "자동 판정 재검 35장 / 처리 190장 · 확인 대기 4장", "review"),
               rc.Kpi("과검출 정정", "2장", "자동 불합격을 사람이 합격으로 고친 사진", "muted"),
               rc.Kpi("확인 없이 자동 합격", "140장", "사람이 보지 않은 사진의 불량 여부는 알 수 없습니다", "muted")],
         facts=[["대상", f"{PROJECT} · 양품/불량 분류 · 폴더 검사 · 2026-12-11 08:00 · 사진 190장"],
@@ -93,10 +93,10 @@ def inspection_tables():
                           rc.Bar("과검출 정정", [("자동 불합격 → 합격", 2, "muted")]),
                           rc.Bar("재검 → 합격", [("재검 → 합격", 22, "pass")]),
                           rc.Bar("재검 → 불합격", [("재검 → 불합격", 9, "fail")]),
-                          rc.Bar("재검 대기", [("재검 대기", 4, "review")]),
+                          rc.Bar("확인 대기", [("확인 대기", 4, "review")]),
                           rc.Bar("확인 없이 합격", [("확인 없이 자동 합격", 140, "none")])],
                          legend=rc.legend(("유지", "accent"), ("놓친 불량 정정", "miss"), ("재검 → 합격", "pass"),
-                                          ("재검 → 불합격", "fail"), ("재검 대기", "review"), ("확인 없음", "none")),
+                                          ("재검 → 불합격", "fail"), ("확인 대기", "review"), ("확인 없음", "none")),
                          note="놓친 불량·과검출은 사람이 자동 판정을 뒤집은 기록만 셉니다. 전체 사진에 독립 정답은 없습니다.")],
         notes=["현장 검사에는 독립 정답이 없습니다. 놓친 불량 정정은 사람이 본 사진에서만 셀 수 있습니다.",
                "사람 확인 없이 자동 합격한 140장은 표본 확인 외에는 다시 보지 않았습니다."],

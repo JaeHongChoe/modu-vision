@@ -28,7 +28,7 @@ export interface PackageContract {
     latestEvaluation?: RegionEvaluation;
     approvalBlockedBy?: RegionModelStatus['approvalBlockedBy'];
   } | null;
-  /** 양품 이름표가 없는 분류 모델은 종류만 고른다. */
+  /** 양품 라벨이 없는 분류 모델은 종류만 고른다. */
   sorting: boolean | null;
   /** 패키지를 만들 때의 판정 기준 */
   threshold: number | null;

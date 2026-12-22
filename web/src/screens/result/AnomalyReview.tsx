@@ -1,21 +1,21 @@
 import { JudgeError } from './JudgeError';
 import { useResultModel } from './useResultModel';
 import { JudgmentNotice, JudgmentPhoto } from './JudgmentPhoto';
-import { overview } from '../../messages.operation';
 import { permission } from '../../messages.access';
-import { usePersonName } from '../TeamSession';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { record as REC } from '../../messages.record';
 import { ApiError, useAnomalyChange, useJudgePhoto, type Photo, type Project } from '../../api';
-import type { AnomalyPhoto, AnomalyPrediction, AnomalyResults } from '../../api/anomaly';
+import type { AnomalyPhoto, AnomalyResults } from '../../api/anomaly';
 import type { PassEvidence } from '../../api/passEvidence';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
-import { ConfirmDialog } from '../../components/Dialogs';
 import { DropZone } from '../../components/DropZone';
 import { pickFiles } from '../../components/files';
 import { PageHeading } from '../../components/PageHeading';
+import { PhotoLabelRequest, PhotoRequestState, useLabelRequests } from '../access/LabelRequest';
+import type { LabelRequestView } from '../../api/labelRequests';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
+import { HeatmapControls, HeatmapImage } from '../../components/HeatmapOverlay';
 import { Tag } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
 import { VerdictBadge } from '../../components/VerdictBadge';
@@ -29,6 +29,7 @@ import {
   missStatement,
   previewAnomalyCounts,
   scoreDigits,
+  scoreRelation,
   thresholdRange,
   moveThreshold,
   thresholdFormatter,
@@ -36,7 +37,6 @@ import {
   type ThresholdRange,
 } from '../../domain/anomaly';
 import { TASKS } from '../../domain/tasks';
-import { formatUnix } from '../../domain/format';
 import { evidenceState, folderPassHeld } from '../../domain/passEvidence';
 import { anomaly as M, app, common, result as R } from '../../messages';
 import { mistake as MK } from '../../messages.review';
@@ -63,7 +63,7 @@ export function AnomalyReview({ project, facts }: { project: Project; facts: Ano
     : project.passEvidence && project.passEvidence.modelId === facts.modelId
       ? project.passEvidence
       : (facts.passEvidence ?? null);
-  const held = folderPassHeld(evidence, project.activeModelId);
+  const held = folderPassHeld(evidence);
   const anomalyMissed =
     facts.evaluationFacts === undefined
       ? facts.independent.defects > 0
@@ -105,14 +105,14 @@ export function AnomalyReview({ project, facts }: { project: Project; facts: Ano
           }
         />
       ) : (
-        <AutoOkNotice project={project} facts={facts} fmt={fmt} />
+        <SuspendedNotice project={project} facts={facts} />
       )}
       <Fold summary={M.detailFold}>
         {!evidence && (
           <p className="small muted">{M.matrixCaption(fmt(facts.threshold), facts.threshold)}</p>
         )}
         <div className="s4-grid">
-          <AnomalyPhotos facts={facts} fmt={fmt} />
+          <AnomalyPhotos projectId={project.id} facts={facts} fmt={fmt} />
           <div className="s4-side">
             <ThresholdCard
               key={`${facts.modelId}:${facts.threshold}`}
@@ -149,11 +149,7 @@ export function AnomalyReview({ project, facts }: { project: Project; facts: Ano
  */
 function unverified(facts: AnomalyResults, evidence: PassEvidence | null): boolean {
   const state = evidence ? evidenceState(evidence) : null;
-  return (
-    (facts.independent.defects === 0 && facts.independent.good > 0) ||
-    state === 'goodOnly' ||
-    state === 'unverified'
-  );
+  return (facts.independent.defects === 0 && facts.independent.good > 0) || state === 'goodOnly';
 }
 
 /* ---------- 요약 ---------- */
@@ -161,10 +157,13 @@ function unverified(facts: AnomalyResults, evidence: PassEvidence | null): boole
 function useAnomalyScore(facts: AnomalyResults) {
   const digits = useMemo(
     () =>
-      scoreDigits([
-        ...facts.photos.map((p) => p.score).filter((s): s is number => s !== null),
-        facts.threshold,
-      ]),
+      scoreDigits(
+        [
+          ...facts.photos.map((p) => p.score).filter((s): s is number => s !== null),
+          facts.threshold,
+        ],
+        [facts.threshold, facts.failThreshold],
+      ),
     [facts],
   );
   return { digits, fmt: (n: number) => formatScore(n, digits) };
@@ -294,108 +293,14 @@ function AnomalySummary({
   );
 }
 
-/* ---------- 자동 합격 보류·허용 ---------- */
+/* ---------- 자동 합격 보류 ---------- */
 
-function AutoOkNotice({
-  project,
-  facts,
-  fmt,
-}: {
-  project: Project;
-  facts: AnomalyResults;
-  fmt: (n: number) => string;
-}) {
-  const person = usePersonName();
-  const change = useAnomalyChange(project.id);
-  const toast = useToast();
-  const [confirming, setConfirming] = useState(false);
-  const [writtenReason, setWrittenReason] = useState('');
-  const trigger = useRef<HTMLButtonElement>(null);
-  // 보류 이유와 허용 기록은 지금 기준의 것(프로젝트)을 읽는다. 결과의 값은 학습 때 기준이다.
+/** 근거 표가 없는 이전 정책의 보류 안내. 지금 기준의 이유(프로젝트)를 결과의 학습 때 이유보다 먼저 읽는다. */
+function SuspendedNotice({ project, facts }: { project: Project; facts: AnomalyResults }) {
   const policy = project.anomalyPolicy;
   const reason = (policy ? policy.reason : facts.reason) as AnomalyResults['reason'];
-  const override = (policy ? policy.autoOkOverride : facts.autoOkOverride) as
-    AnomalyResults['autoOkOverride'] | null;
   if (!reason || !M.reasons[reason]) return null;
-  const manage = project.access?.canDesignate ?? true;
-  const locked = !manage || change.isPending || project.status === 'training';
-  const save = (enabled: boolean) =>
-    change.mutate(
-      {
-        modelId: facts.modelId,
-        // 허용은 지금 기준에 대한 결정이다 (결과의 기준은 학습 때 값으로 고정되어 있다)
-        override: {
-          enabled,
-          writtenReason: writtenReason.trim(),
-          releaseRevision: project.passEvidence?.releaseRevision ?? policy?.releaseRevision,
-          expectedRegionRevision: project.passEvidence?.regionRevision,
-          reason,
-          threshold:
-            typeof project.reviewThreshold === 'number' ? project.reviewThreshold : facts.threshold,
-        },
-      },
-      { onError: (e) => toast(e instanceof ApiError ? e.message : M.saveFailed) },
-    );
-  return (
-    <>
-      <WarningBox
-        tone="warn"
-        title={override ? M.overridden : M.suspended}
-        body={override ? M.overriddenBody(M.reasons[reason]) : M.suspendedBody(M.reasons[reason])}
-      >
-        {override && (
-          <p className="small">
-            {
-              overview.passCriterion[
-                override.writtenReason ? 'manager_exception' : 'legacy_allowance'
-              ]
-            }{' '}
-            · {M.recorded(person(override.actor), formatUnix(override.at) ?? '—')}
-            {override.writtenReason && ` · ${override.writtenReason}`}
-          </p>
-        )}
-        {!override && manage && (
-          <label className="field">
-            <span className="flabel">자동 합격 예외 허용 사유</span>
-            <textarea
-              className="input"
-              required
-              maxLength={500}
-              value={writtenReason}
-              onChange={(event) => setWrittenReason(event.target.value)}
-            />
-          </label>
-        )}
-        <Button
-          size="sm"
-          ref={trigger}
-          disabled={locked || (!override && !writtenReason.trim())}
-          onClick={() => (override ? save(false) : setConfirming(true))}
-        >
-          {override ? M.disable : M.enable}
-        </Button>
-      </WarningBox>
-      <ConfirmDialog
-        open={confirming}
-        onOpenChange={(open) => {
-          if (!open) {
-            setConfirming(false);
-            requestAnimationFrame(() => trigger.current?.focus());
-          }
-        }}
-        title={M.confirmTitle}
-        body={M.confirmation(
-          M.reasons[reason],
-          fmt(
-            typeof project.reviewThreshold === 'number' ? project.reviewThreshold : facts.threshold,
-          ),
-        )}
-        keepLabel={common.cancel}
-        confirmLabel={M.confirm}
-        onConfirm={() => !locked && writtenReason.trim() && save(true)}
-      />
-    </>
-  );
+  return <WarningBox tone="warn" title={M.suspended} body={M.suspendedBody(M.reasons[reason])} />;
 }
 
 /* ---------- 사진 ---------- */
@@ -416,7 +321,16 @@ function PhotoCounts({ photos }: { photos: AnomalyPhoto[] }) {
   );
 }
 
-function AnomalyPhotos({ facts, fmt }: { facts: AnomalyResults; fmt: (n: number) => string }) {
+function AnomalyPhotos({
+  projectId,
+  facts,
+  fmt,
+}: {
+  projectId: string;
+  facts: AnomalyResults;
+  fmt: (n: number) => string;
+}) {
+  const { latest } = useLabelRequests(projectId);
   const groups = groupAnomalyPhotos(facts.photos, facts.threshold);
   const flat = groups.flatMap((g) => g.items);
   const openable = flat.filter((p) => photoOf(p) !== null);
@@ -441,6 +355,7 @@ function AnomalyPhotos({ facts, fmt }: { facts: AnomalyResults; fmt: (n: number)
           threshold={facts.threshold}
           startIndex={((index += g.items.length), index - g.items.length)}
           shown={shown}
+          requests={latest}
           onZoom={(p) => {
             const i = openable.indexOf(p);
             if (i >= 0) setZoom(i);
@@ -462,16 +377,23 @@ function AnomalyPhotos({ facts, fmt }: { facts: AnomalyResults; fmt: (n: number)
           onIndex={setZoom}
           onClose={() => setZoom(null)}
           caption={() => <PhotoFacts p={row} fmt={fmt} threshold={facts.threshold} inline />}
-          controls={() =>
-            row.heatmapUrl ? (
-              <HeatmapControls
-                overlay={overlay}
-                opacity={opacity}
-                onOverlay={setOverlay}
-                onOpacity={setOpacity}
+          controls={() => (
+            <>
+              <PhotoLabelRequest
+                projectId={projectId}
+                photoId={row.photoId}
+                mistake={groups.some((g) => g.kind !== 'correct' && g.items.includes(row))}
               />
-            ) : null
-          }
+              {row.heatmapUrl && (
+                <HeatmapControls
+                  overlay={overlay}
+                  opacity={opacity}
+                  onOverlay={setOverlay}
+                  onOpacity={setOpacity}
+                />
+              )}
+            </>
+          )}
           image={(photo) => (
             <HeatmapImage
               src={photo.preview ?? photo.url}
@@ -500,9 +422,11 @@ function PhotoGroup({
   threshold,
   startIndex,
   shown,
+  requests,
   onZoom,
 }: {
   group: AnomalyGroup;
+  requests: ReadonlyMap<string, LabelRequestView>;
   fmt: (n: number) => string;
   threshold: number;
   startIndex: number;
@@ -527,6 +451,7 @@ function PhotoGroup({
       <div className={compact ? 'anomaly-grid' : 'wrongs'}>
         {visible.map((p) => {
           const photo = photoOf(p);
+          const relation = scoreRelation(p.score, threshold, fmt);
           const thumb = (
             <button
               type="button"
@@ -551,6 +476,7 @@ function PhotoGroup({
                 <span className="muted">
                   {p.score === null ? M.scoreMissing : fmt(p.score)} ·{' '}
                   {p.split === 'test' ? M.splitTest : M.splitVal}
+                  {relation && ` · ${relation}`}
                 </span>
               </figcaption>
             </figure>
@@ -560,6 +486,7 @@ function PhotoGroup({
               <div>
                 <p className="mono name">{p.name}</p>
                 <PhotoFacts p={p} fmt={fmt} threshold={threshold} />
+                <PhotoRequestState request={requests.get(p.photoId)} />
               </div>
             </article>
           );
@@ -610,14 +537,14 @@ function PhotoFacts({
       </VerdictBadge>
     </>
   );
+  const relation = scoreRelation(p.score, threshold, fmt);
   const score =
     p.score === null ? (
       M.scoreMissing
     ) : (
       <span title={M.scoreLine(String(p.score), String(threshold))}>
         {M.scoreLine(fmt(p.score), fmt(threshold))}
-        {fmt(p.score) === fmt(threshold) &&
-          ` · ${p.score === threshold ? M.scoreEqual : M.scoreRounded}`}
+        {relation && ` · ${relation}`}
       </span>
     );
   const split = p.split === 'test' ? M.splitTest : M.splitVal;
@@ -637,126 +564,6 @@ function PhotoFacts({
         {score} · {split}
       </p>
     </>
-  );
-}
-
-function HeatmapControls({
-  overlay,
-  opacity,
-  onOverlay,
-  onOpacity,
-}: {
-  overlay: boolean;
-  opacity: number;
-  onOverlay: (v: boolean) => void;
-  onOpacity: (v: number) => void;
-}) {
-  return (
-    <div className="heatmap-controls">
-      <label className="check">
-        <input type="checkbox" checked={overlay} onChange={(e) => onOverlay(e.target.checked)} />
-        {M.heatmap}
-      </label>
-      <label className="range-field">
-        {M.opacity}
-        <input
-          type="range"
-          min={10}
-          max={100}
-          step={5}
-          value={opacity}
-          disabled={!overlay}
-          onChange={(e) => onOpacity(e.target.valueAsNumber)}
-        />
-        <span className="small muted">{opacity}%</span>
-      </label>
-      <span className="small muted">{M.heatmapHint}</span>
-    </div>
-  );
-}
-
-/** 원본(또는 크게 보기용) 사진 위에 같은 크기의 이상 영역 PNG를 겹친다. 사진 비율을 지켜 두 장이 어긋나지 않는다. */
-function HeatmapImage({
-  src,
-  name,
-  heatmap,
-  opacity,
-  prediction,
-  fill = false,
-  outline = null,
-}: {
-  src: string;
-  name: string;
-  heatmap: string | null;
-  opacity: number;
-  prediction?: AnomalyPrediction;
-  fill?: boolean;
-  /** 크게 보기: 기준 이상 영역의 원본 해상도 경계(축소된 열지도에서 사라지는 작은 영역도 남는다). */
-  outline?: string | null;
-}) {
-  const [ratio, setRatio] = useState<number | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const [outlineFailed, setOutlineFailed] = useState<string | null>(null);
-  const { width, height, regions } = prediction ?? {};
-  const r = ratio ?? (width && height ? width / height : 1);
-  return (
-    <div
-      className={fill ? 'heat-frame fill' : 'heat-frame'}
-      style={{ ['--ratio' as string]: String(r) }}
-    >
-      <div className="heat-image">
-        <img
-          src={src}
-          alt={name}
-          draggable={false}
-          onLoad={(e) => setRatio(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight)}
-        />
-        {heatmap && failed !== heatmap && (
-          <img
-            className="heat-overlay"
-            src={heatmap}
-            alt={M.heatmap}
-            style={{ opacity: opacity / 100 }}
-            onError={() => setFailed(heatmap)}
-          />
-        )}
-        {outline && outlineFailed !== outline && (
-          <img
-            className="heat-overlay heat-outline"
-            src={outline}
-            alt=""
-            onError={() => setOutlineFailed(outline)}
-          />
-        )}
-        {heatmap && width && height && regions && (
-          <svg
-            className="heat-overlay"
-            viewBox={`0 0 ${width} ${height}`}
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          >
-            {regions.map(({ x, y, w, h }, i) => (
-              <rect
-                key={i}
-                x={x}
-                y={y}
-                width={w}
-                height={h}
-                fill="none"
-                stroke="#fff"
-                strokeWidth="1.5"
-                vectorEffect="non-scaling-stroke"
-              />
-            ))}
-          </svg>
-        )}
-        {heatmap && failed === heatmap && (
-          <span className="heatmap-error small" role="status">
-            {M.heatmapFailed}
-          </span>
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -930,11 +737,6 @@ function ThresholdCard({
             <p className="small muted">{M.factFailures(preview.processingFailures)}</p>
           )}
         </div>
-        {!frozen && project.passEvidence?.passCriterion?.exceptionEnabled && (
-          <p className="small" role="note">
-            {common.revokePassException}
-          </p>
-        )}
         <div className="threshold-acts">
           {frozen ? (
             <Button type="button" disabled={draft === initial} onClick={() => setDraft(initial)}>
@@ -1018,7 +820,6 @@ function ScoreStrip({
 /* ---------- 단일 사진 판정 ---------- */
 
 function AnomalyJudge({ project, fmt }: { project: Project; fmt: (n: number) => string }) {
-  const person = usePersonName();
   const judge = useJudgePhoto(project.id, useResultModel(project).choice);
   const [overlay, setOverlay] = useState(true);
   const [opacity, setOpacity] = useState(60);
@@ -1085,22 +886,6 @@ function AnomalyJudge({ project, fmt }: { project: Project; fmt: (n: number) => 
               prediction.reason !== 'model_evidence_unavailable' && (
                 <p className="small muted">{M.reasons[prediction.reason]}</p>
               )}
-            {prediction.autoOkOverride && (
-              <p className="small muted">
-                {
-                  overview.passCriterion[
-                    prediction.autoOkOverride.writtenReason
-                      ? 'manager_exception'
-                      : 'legacy_allowance'
-                  ]
-                }{' '}
-                ·{' '}
-                {M.recorded(
-                  person(prediction.autoOkOverride.actor),
-                  formatUnix(prediction.autoOkOverride.at) ?? '—',
-                )}
-              </p>
-            )}
             <JudgmentNotice judged={judge.data} project={project} />
             <p className="small muted judged-name">{judge.data.photo.file}</p>
             <JudgmentPhoto

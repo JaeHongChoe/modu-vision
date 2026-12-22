@@ -40,7 +40,7 @@ async function openTool(page: Page, tool: string) {
 test('자료 정리 그림', async ({ page }) => {
   await page.goto('/?fake=fast');
   await page.getByRole('button', { name: '샘플로 시작' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
 
   // 조건으로 좁힌 화면
   await pick(page, '카메라').selectOption('시험 카메라 1');
@@ -80,7 +80,7 @@ test('자료 정리 그림', async ({ page }) => {
   await drawer(page).getByRole('button', { name: '3장에 적용' }).click();
   await page.keyboard.press('Escape');
 
-  // 스냅샷을 만들고 이름표를 옮긴 뒤 비교
+  // 스냅샷을 만들고 라벨을 옮긴 뒤 비교
   await openTool(page, '스냅샷');
   await drawer(page).getByLabel('스냅샷 이름').fill('1차 학습 전');
   await drawer(page).getByLabel('메모 (선택)').fill('조명 점검 사진 확인 전');
@@ -98,7 +98,7 @@ test('자료 정리 그림', async ({ page }) => {
     .getByRole('button', { name: /불량/ })
     .first()
     .click();
-  await expect(page.getByText(/^이름표 변경 완료/)).toBeVisible();
+  await expect(page.getByText(/^라벨 변경 완료/)).toBeVisible();
   await openTool(page, '스냅샷');
   await drawer(page).getByRole('button', { name: '지금과 비교' }).click();
   await expect(drawer(page).locator('.snapshot-counts')).toBeVisible();
@@ -109,7 +109,7 @@ test('사진 맡기기와 제외한 사진 그림', async ({ page }) => {
   // 팀 서버처럼 맡길 라벨러가 있는 가짜 어댑터
   await page.goto('/?fake=fast&record=team-people');
   await page.getByRole('button', { name: '샘플로 시작' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
   const thumbs = page.locator('[id^="bin-"] button.thumb');
   const selbar = page.getByRole('region', { name: '선택한 사진' });
 

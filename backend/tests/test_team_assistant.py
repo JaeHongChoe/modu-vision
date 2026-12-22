@@ -5,6 +5,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.assistant import intent
 from backend.assistant.catalogue import catalogue, operation_coverage
 from backend.assistant.provider import FakeProvider, OpenAIProvider
 from backend.tests.test_api_v2 import folder_drop, png
@@ -80,6 +81,22 @@ def test_evaluation_summary_keeps_only_consistent_aggregate_counts():
     assert evaluation_summary({"task": "text_reading"}) == {}
 
 
+def test_assistant_distinguishes_classification_errors_from_saved_pass_candidates():
+    from backend.assistant.runtime import evaluation_summary
+
+    saved = dict(defects=4, missed=0, total=8, split="test", misclassifiedDefects=4)
+    assert evaluation_summary({"evaluationFacts": dict(saved, photos=[{"name": "숨김"}])}) == {
+        "evaluationFacts": saved,
+    }
+    for invalid in (True, -1, 5, 1.2, "4"):
+        assert evaluation_summary({"evaluationFacts": dict(saved, misclassifiedDefects=invalid)}) == {
+            "evaluationFacts": None,
+        }
+    assert evaluation_summary({"evaluationFacts": dict(saved, missed=3, misclassifiedDefects=2)}) == {
+        "evaluationFacts": None,
+    }
+
+
 def test_journey(session):
     app, c = session
     files, data = folder_drop()
@@ -119,13 +136,14 @@ def test_journey(session):
         return "final", {"text": "검증 사진 네 장과 새 사진의 판정을 확인했습니다."}
 
     rid = start(app, c, scenario, handles=[folder, sample])
-    for tool in ("patch_project", "start_training"):
+    # Every write waits for a card, the new project and the import included (security review RV-8).
+    for tool in ("create_project", "import_photos", "patch_project", "start_training"):
         event = wait(c, rid, "approval")["events"][-1]
         assert event["tool"] == tool
         assert c.post(f"{BASE}/runs/{rid}/approval", json={
             "requestId": event["requestId"], "approve": True,
         }).is_success
-        if tool == "patch_project":
+        if tool != "start_training":
             while c.get(f"{BASE}/runs/{rid}/events").json()["events"][-1] == event:
                 time.sleep(0.01)
     events = wait(c, rid, "done")["events"]
@@ -288,7 +306,7 @@ def test_question_and_secret(session):
 
     def scenario(ctx):
         if not ctx["history"]:
-            return "ask_user", {"text": "어떤 이름표가 정상입니까?"}
+            return "ask_user", {"text": "어떤 라벨이 정상입니까?"}
         assert ctx["history"][-1]["answer"] == "정상"
         return "final", {"text": "확인했습니다."}
 
@@ -465,7 +483,7 @@ def test_stale_approval_and_rejection(session):
         event = wait(c, rid, "approval")["events"][-1]
         if approve:
             assert c.post(
-                f"/api/v2/projects/{pid}/labels", json={"name": "새 이름표"}
+                f"/api/v2/projects/{pid}/labels", json={"name": "새 라벨"}
             ).is_success
         decision = {"requestId": event["requestId"], "approve": approve}
         assert c.post(f"{BASE}/runs/{rid}/approval", json=decision).is_success
@@ -486,9 +504,12 @@ def test_time_and_token_limits(session):
     assert len([e for e in ledger["events"] if e["type"] == "call"]) == 1
 
 
-def test_recorded_provider_run(session):
+@pytest.mark.parametrize("message", ["secret-file.png 프로젝트를 확인해 주십시오.",
+                                     "secret-file.png 사진으로 새 프로젝트를 만들어 주십시오."])
+def test_recorded_provider_run(session, message):
     app, c = session
     turns = []
+    read_only = intent.classify(message) == intent.READ_ONLY
 
     def respond(request):
         payload = json.loads(request.content)
@@ -496,13 +517,18 @@ def test_recorded_provider_run(session):
         assert payload["store"] is False and payload["parallel_tool_calls"] is False
         specs = {t["name"]: t for t in payload["tools"]}
         assert "approval" not in specs and "settings" not in specs
-        assert "handle" in specs["import_photos"]["parameters"]["required"]
-        assert (
-            specs["create_project"]["parameters"]["properties"]["body"]["properties"][
-                "name"
-            ]["type"]
-            == "string"
-        )
+        if read_only:
+            # A question is offered no tool that writes (security review RV-8).
+            assert "import_photos" not in specs and "create_project" not in specs
+            assert "list_projects" in specs
+        else:
+            assert "handle" in specs["import_photos"]["parameters"]["required"]
+            assert (
+                specs["create_project"]["parameters"]["properties"]["body"]["properties"][
+                    "name"
+                ]["type"]
+                == "string"
+            )
         assert "secret-file.png" not in payload["input"]
         if turns:
             assert ctx["history"][-1] == {
@@ -534,7 +560,7 @@ def test_recorded_provider_run(session):
         "recorded", "gpt-4.1-mini", httpx.MockTransport(respond)
     )
     rid = c.post(
-        BASE + "/runs", json={"message": "secret-file.png 프로젝트를 확인해 주십시오."}
+        BASE + "/runs", json={"message": message}
     ).json()["id"]
     assert wait(c, rid, "done")["events"][-1]["usage"] == 202
 
@@ -561,6 +587,12 @@ def test_subject_bound_upload_and_revoked_session(session):
     )
     prompt = wait(c, rid, "approval")["events"][-1]
     assert c.post("/api/session/logout").is_success
+    unseen = peer.post(
+        f"{BASE}/runs/{rid}/approval",
+        json={"requestId": prompt["requestId"], "approve": True},
+    )
+    assert unseen.status_code == 409 and "승인 내용" in unseen.text
+    assert wait(peer, rid, "approval")["events"][-1] == prompt
     response = peer.post(
         f"{BASE}/runs/{rid}/approval",
         json={"requestId": prompt["requestId"], "approve": True},

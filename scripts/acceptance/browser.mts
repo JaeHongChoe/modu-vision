@@ -117,7 +117,7 @@ try {
       mkdirSync(folder);
       writeFileSync(join(folder, 'sample.png'), partImage(123, true));
       await create('신규 검출 프로젝트', '불량 위치 검출');
-      await choose('사진 더 넣기', [join(folder, 'sample.png')]);
+      await choose('사진 추가', [join(folder, 'sample.png')]);
       await page.getByText(/사진 1장을 가져왔습니다/).waitFor();
       await page.goto('/');
       const response = await page.request.get('/api/v2/home');
@@ -292,7 +292,7 @@ try {
     const folder = join(scratch, 'classification');
     dataset(folder, 60, 12);
     await step(activeEdit ? '46-cpu-import' : '41-gpu-import', async () => {
-      project = await create(activeEdit ? '인수 연산 중 이름표 편집' : '인수 GPU 분류 60+12');
+      project = await create(activeEdit ? '인수 연산 중 라벨 편집' : '인수 GPU 분류 60+12');
       await choose('폴더 선택', folder);
       await page.getByText(/사진 72장을 가져왔습니다/).waitFor();
       await role(/다음: 학습/).click();
@@ -553,17 +553,17 @@ try {
       if (await direct.count()) await direct.click();
       else {
         await role('도구').click();
-        await role(/^이름표 가져오기/, 'menuitem').click();
+        await role(/^라벨 가져오기/, 'menuitem').click();
       }
       await page.getByText('YOLO', { exact: true }).click();
       await choose('폴더 고르기', data);
-      await page.getByText('확인한 이름표로 가져오기', { exact: true }).click();
+      await page.getByText('확인한 라벨로 가져오기', { exact: true }).click();
       await role('미리보기').click();
       await page.getByRole('group', { name: '미리보기 결과' }).waitFor({ timeout: 35_000 });
     });
     await step('23-yolo-import', async () => {
       await role('가져오기').click();
-      await page.getByText(/사진 12장을 확인한 이름표로 가져왔습니다/).waitFor();
+      await page.getByText(/사진 12장을 확인한 라벨로 가져왔습니다/).waitFor();
       await page.keyboard.press('Escape');
     });
     await step('24-yolo-readiness', async () => {

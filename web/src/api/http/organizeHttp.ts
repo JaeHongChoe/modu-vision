@@ -36,7 +36,7 @@ function filenameOf(headers: Headers, fallback: string): string {
   return /filename="([^"]+)"/i.exec(value)?.[1] ?? fallback;
 }
 
-/** 화면의 칸 열쇠 → 서버의 칸 (이름표 이름, 양품 기준은 good·defect, 이름표 없음은 '') */
+/** 화면의 칸 열쇠 → 서버의 칸 (라벨 이름, 양품 기준은 good·defect, 라벨 없음은 '') */
 const serverBin = (bin: string) => (bin === UNLABELED ? '' : labelNameOf(bin));
 
 export function createHttpOrganize(http: Http): OrganizeApi {
@@ -44,7 +44,7 @@ export function createHttpOrganize(http: Http): OrganizeApi {
     http.json<PhotoSearchPage>(`${base(projectId)}/photo-search`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, order: 'name' }),
       ...(signal ? { signal } : {}),
     });
   return {
@@ -59,6 +59,7 @@ export function createHttpOrganize(http: Http): OrganizeApi {
             filter,
             cursor,
             limit: withPhotos ? PAGE : 0,
+            order: 'name',
             withIds: first,
           }),
           ...(signal ? { signal } : {}),

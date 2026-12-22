@@ -106,7 +106,7 @@ describe('가속 실행 · 가짜 서버', () => {
 
 describe('가속 실행 · 문구', () => {
   it('종류 분류, 미세한 차이, 경계와 처리 속도를 구별한다', () => {
-    expect(X.sorting.passedBody(48)).toContain('고른 이름표가 모두 같고');
+    expect(X.sorting.passedBody(48)).toContain('고른 라벨이 모두 같고');
     expect(X.sorting.passedBody(48)).not.toMatch(/합격|재검/);
     expect(X.report.shift(0.000001, 0.000001, 0.001)).toContain('0.000001');
     expect(X.report.shift(0.0001, 0.0002, 0.001, true)).toContain('확신도');
@@ -116,6 +116,8 @@ describe('가속 실행 · 문구', () => {
     expect(X.report.score(0.00000011920928955078125)).toBe('0.00000011920928955078125');
     expect(X.report.threshold(0.8859336376190186, false)).toBe('0.8859336376190186');
     expect(X.report.threshold(0.6, true)).toBe('60%');
+    expect(X.report.threshold(0.8859336376190186, true)).toBe('88.59336376190186%');
+    expect(X.report.cond.thresholds.classification).toBe('판정 기준(양품 확신도)');
     expect(X.report.speedWarning(1.1)).toBeNull();
     expect(X.report.speedWarning(1)).toContain('같습니다');
     expect(X.report.speedWarning(0.82)).toContain('느렸습니다');
