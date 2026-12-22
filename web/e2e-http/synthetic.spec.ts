@@ -1,7 +1,16 @@
 import { expect, test } from '@playwright/test';
 import { listZip } from '../src/domain/zip';
 import { partImage } from './images';
-import { api, backend, call, shot, token, until, upload } from './site-helpers';
+import {
+  api,
+  backend,
+  call,
+  confirmScratchStart,
+  shot,
+  token,
+  until,
+  upload,
+} from './site-helpers';
 import { openTool } from '../e2e/home';
 
 /**
@@ -122,6 +131,7 @@ test('결함 생성: 양품에 만든 미리보기는 실제 사진에 세지 �
 
   // 고급 학습: 패치 모델의 합성 전용 모드 (실제 불량은 기본적으로 평가에만 쓰인다)
   await page.goto(`/p/${id}/train/advanced/settings`);
+  await confirmScratchStart(page);
   const main = page.locator('#main');
   await main.getByText(/실험용 모델 \d+개 보기/).click();
   await main.getByRole('radio', { name: /원본 패치 경량형/ }).check({ force: true });
@@ -391,7 +401,7 @@ test('합성 원본은 전체에서 찾고 검증·시험 사진은 고를 수 �
   await api(path, { normalLabel: null }, 'PATCH');
   await page.reload();
   await openTool(page, '불량 사진 합성');
-  await expect(panel.getByRole('status')).toContainText('정상 이름표');
+  await expect(panel.getByRole('status')).toContainText('양품 이름표');
   await expect(panel.getByRole('status')).toContainText(
     '양품에 해당하는 이름표를 지정하지 않았습니다.',
   );

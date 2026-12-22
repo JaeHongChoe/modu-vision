@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { modelNumber } from '../../domain/modelNames';
 import {
   ApiError,
   isTuneActive,
   useCancelTune,
   useCompareReaders,
+  useReader,
+  useReaderCatalogue,
   useReaders,
   useStartTune,
   useTune,
@@ -12,20 +15,20 @@ import {
   type ReaderRecord,
 } from '../../api';
 import { DesignateDialog } from '../operation/DesignateDialog';
-import { useReader } from '../../api';
 import { Button } from '../../components/Button';
 import { FormError } from '../../components/FormError';
 import { Card } from '../../components/Card';
 import { ProgressBar } from '../../components/ProgressBar';
 import { LoadingBlock } from '../../components/StateMessage';
+import { common } from '../../messages';
 import { reading as M } from '../../messages.reading';
-import { percent } from '../../domain/reading';
+import { percent, readerResultPath } from '../../domain/reading';
 
 const R = M.train.readers;
 const TU = M.train.tune;
 const CM = M.train.compare;
 
-/** 리더 목록(사용할 리더 지정), 추가 학습, 리더 비교. 리더가 없으면 아무것도 보이지 않는다. */
+/** 리더 목록(운영 리더 지정), 추가 학습, 리더 비교. 리더가 없으면 아무것도 보이지 않는다. */
 export function ReaderTools({ project }: { project: Project }) {
   const readers = useReaders(project.id);
   const items = readers.data?.items ?? [];
@@ -55,6 +58,7 @@ function ReaderRow({
   busy: boolean;
 }) {
   const reader = useReader(projectId, id).data;
+  const navigate = useNavigate();
   return (
     <li className="row between">
       <span>
@@ -66,9 +70,14 @@ function ReaderRow({
           {reader?.parent ? ` · ${R.tuned(modelNumber(reader.parent))}` : ''}
         </span>
       </span>
-      <Button size="sm" disabled={active || busy || !onUse} onClick={onUse}>
-        {busy ? R.using : R.use}
-      </Button>
+      <div className="row">
+        <Button size="sm" onClick={() => navigate(readerResultPath(projectId, id))}>
+          {R.results}
+        </Button>
+        <Button size="sm" disabled={active || busy || !onUse} onClick={onUse}>
+          {busy ? R.using : R.use}
+        </Button>
+      </div>
     </li>
   );
 }
@@ -118,6 +127,8 @@ function Tune({ project }: { project: Project }) {
     if (!parent && items[0]) setParent(readers.data?.activeModelId ?? items[0].id);
   }, [items, parent, readers.data?.activeModelId]);
   const start = useStartTune(project.id, parent);
+  const catalogue = useReaderCatalogue(project.id);
+  const reader = useReader(project.id, parent || null);
   const cancel = useCancelTune(project.id);
   const job = useTune(project.id, jobId);
   const n = Number(epochs);
@@ -128,12 +139,41 @@ function Tune({ project }: { project: Project }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job.data?.state]);
   const error = start.error instanceof ApiError ? start.error : null;
+  const loading = catalogue.isPending || reader.isPending;
+  const failed = catalogue.isError || reader.isError;
+  const source = reader.data;
+  const unsupported =
+    source && (source.automatic || source.recognizer === 'server' || source.parent);
+  const available = catalogue.data?.models.some((model) => model.trainable);
+  const problem = loading
+    ? M.train.engineChecking
+    : failed
+      ? M.train.engineUnknown
+      : unsupported
+        ? TU.unsupported
+        : available
+          ? ''
+          : TU.missing;
   return (
-    <Card pad className="stack" aria-labelledby="tune-title">
+    <Card pad className="stack" role="region" aria-labelledby="tune-title">
       <h2 id="tune-title" className="h3">
         {TU.title}
       </h2>
       <p className="small">{TU.lead}</p>
+      {problem && <p role="status">{problem}</p>}
+      {failed && (
+        <div>
+          <Button
+            size="sm"
+            onClick={() => {
+              if (catalogue.isError) void catalogue.refetch();
+              if (reader.isError) void reader.refetch();
+            }}
+          >
+            {common.retry}
+          </Button>
+        </div>
+      )}
       <div className="grid-fields">
         <div className="field">
           <label htmlFor="tune-parent">{TU.parent}</label>
@@ -166,7 +206,7 @@ function Tune({ project }: { project: Project }) {
       <div className="row">
         <Button
           size="sm"
-          disabled={!valid || !parent || start.isPending || running}
+          disabled={!valid || !parent || Boolean(problem) || start.isPending || running}
           onClick={() => start.mutate(n, { onSuccess: (j) => setJobId(j.id) })}
         >
           {start.isPending ? TU.starting : TU.start}
@@ -194,7 +234,13 @@ function Tune({ project }: { project: Project }) {
           {job.data.error && <FormError>{job.data.error}</FormError>}
         </div>
       )}
-      {start.isError && <FormError>{error?.message ?? TU.states.failed}</FormError>}
+      {start.isError && (
+        <FormError>
+          {error?.code === 'ocr_engine_unavailable'
+            ? TU.missing
+            : (error?.message ?? TU.states.failed)}
+        </FormError>
+      )}
       <p className="small muted">{TU.split}</p>
       <p className="small muted">{TU.needTranscripts}</p>
     </Card>
