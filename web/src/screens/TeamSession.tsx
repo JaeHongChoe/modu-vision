@@ -688,9 +688,11 @@ export function UsersScreen() {
         afterOwnReset();
         return;
       }
-      const text =
-        action === 'reset' ? M.doneTemporary : action === 'unlink' ? S.unlinkDone : M.done;
-      setMessage({ ok: true, text });
+      let text: string = M.done;
+      if (action === 'reset') text = M.doneTemporary;
+      if (action === 'unlink') text = S.unlinkDone;
+      if (change.kind === 'access' && !change.disabled && !user.sso_pending) text = M.resumed;
+      setMessage({ ok: true, text: user.username + ' · ' + text });
       await afterWrite();
     } finally {
       setSaving(false);
@@ -770,6 +772,11 @@ export function UsersScreen() {
                 )}
               </p>
               {message.review && reload}
+              {message.ok && !message.review && (
+                <Button size="sm" onClick={() => setMessage(null)}>
+                  {M.dismiss}
+                </Button>
+              )}
             </div>
           )}
           {directory.isError && !message?.review && (

@@ -1,6 +1,12 @@
 import { permission } from '../../messages.access';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { useApi, useModels, useProject, useTrainingCatalogue, type Project } from '../../api';
+import {
+  useApi,
+  useOperatingModels,
+  useProject,
+  useTrainingCatalogue,
+  type Project,
+} from '../../api';
 import { MovedTo } from '../../components/MovedTo';
 import { PageHeading } from '../../components/PageHeading';
 import { hasTrainedModel, modelInputBlocked } from '../../domain/tasks';
@@ -62,7 +68,7 @@ function tabOf(sub: string): Tab | null {
 export function OperationScreen() {
   const { projectId = '', '*': sub = '' } = useParams();
   const { search } = useLocation();
-  const project = useProject(projectId);
+  const project = useProject(projectId, { watchModels: sub === 'model' });
   const field = useApi().field;
   const tab = tabOf(sub);
   if (project.error)
@@ -137,7 +143,7 @@ export function OperationScreen() {
  */
 function ModelView({ project, operate }: { project: Project; operate: boolean }) {
   usePageTitle(OM.title, project.name);
-  const models = useModels(project.id, operate);
+  const models = useOperatingModels(project, operate);
   const catalogue = useTrainingCatalogue(project.id, operate);
   const canDesignate = operate && (!project.access || !!project.access.canDesignate);
   const lead = canDesignate ? OM.lead : operate ? OM.compareLead : OM.historyLead;
