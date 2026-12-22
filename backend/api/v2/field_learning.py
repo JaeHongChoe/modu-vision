@@ -121,7 +121,8 @@ def _legacy_records(project, entries):
 
 def _closed(row, photo):
     history = row.get("overrideHistory") or []
-    return bool(photo.get("closureReason") or (history and history[-1].get("closureReason")))
+    return bool(photo.get("closureReason") or (history and isinstance(history[-1], dict)
+                                                 and history[-1].get("closureReason")))
 
 
 def _origin(row, photo):
@@ -236,6 +237,8 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
     project=routes._project(request)
     d,photo,file=record(project, body.decisionId, body.decisionRevision,
                         require_revision=bool(getattr(request.state, "team_actor", None)))
+    if decision_records.hidden_review(d, store.metadata(project)[0], getattr(request.state, "blind_reader", None)):
+        raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 이름표 후보로 보낼 수 있습니다.")
     if inspection.failed(photo) or _closed(d, photo):
         raise ApiV2Error(409, "invalid_field_candidate",
                          "처리하지 못한 사진은 이름표 후보로 보낼 수 없습니다. 다시 촬영한 사진을 사용하십시오.")

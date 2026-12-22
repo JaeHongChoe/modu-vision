@@ -27,10 +27,10 @@ ADMISSION_PATHS = {
         r"training(?:/search)?|prelabel-jobs|imports(?:/reserve)?|label-imports(?:/folder|/apply)?|"
         r"models/[^/]+/(?:inspections/(?:upload|folder|watch)|reports|infer|ocr/transcripts/import)|"
         r"labels|photos/(?:move|[^/]+/prelabel/[^/]+/review)|review/(?:actions|flag)|"
-        r"inspections/[^/]+/(?:reports|copy|photos/[^/]+/decision)"
+        r"inspections/[^/]+/(?:reports|copy|photos/[^/]+/(?:decision|settlement))"
     ),
     "PUT": (
-        r"photos/[^/]+/(?:annotation|mask)|line-decisions/[^/]+/confirmation|"
+        r"photos/[^/]+/(?:annotation|mask)|line-decisions/[^/]+/(?:confirmation|settlement)|"
         r"inspections/[^/]+/photos/[^/]+/regions/[^/]+/decision"
     ),
     "PATCH": r"labels(?:/[^/]+)?|photos/[^/]+",
