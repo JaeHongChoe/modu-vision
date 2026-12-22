@@ -174,7 +174,12 @@ def summarize(project, actor=None):
                 or root.is_symlink() or not (root / "run.sqlite").is_file()):
             continue
         try:
-            run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names)
+            run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names,
+                                    check_state=state, reader=(actor["username"] if actor and
+                                    access.role(state, actor) not in ("admin", "manager") else None))
+            # This is the work of the first decision. A pass that waits for its second person is offered as a
+            # second check (review_queue.py) and is not counted here once more.
+            run["reviewCount"] -= run.pop("unconfirmedPassCount", 0)
             if root.name not in archives or run["reviewCount"]:
                 runs.append(run)
         except inspection.UnlinkedInspection:
@@ -256,7 +261,12 @@ def summarize(project, actor=None):
 def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> HomeSummary:
     actor = getattr(request.state, "team_actor", None)
     items = []
+    from . import carried
     for project in project_page(request, offset, limit):
+        # Counts, passes and the next review are not answered from a project whose inspections are still
+        # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.
+        if not carried.ready(project) and access.role(store.metadata(project)[0], actor):
+            carried.require_ready(project, named=True)
         item = summarize(project, actor)
         if item is not None:
             items.append(item)
