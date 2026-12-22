@@ -228,19 +228,17 @@ REASON_CODES = MESSAGES.keys() | {
 
 
 def standing_verdicts(shown, rows):
-    """Give each listed inspection photo the verdict that stands. A row's own ``verdict`` is the model's: what the
-    assistant reads out is the person's decision, and a re-check while that decision is withdrawn or a pass waits
-    for its second person. A class of a sorting run may be named OK or NG: with a prediction only a pass or fail
-    verdict is replaced."""
+    """Give each inspection photo the verdict that stands: the person's decision before the model's word, and a
+    re-check while that decision is withdrawn. The rows say re-check themselves for a pass that is none now
+    (``inspection.current_verdicts``). A class of a sorting run may be named OK or NG: with a prediction only a pass
+    or fail verdict is replaced."""
     for item, row in zip(shown, rows):
         judged = row.get("verdict") in ("OK", "NG") or (row.get("verdict") == "REVIEW" and not row.get("prediction"))
-        waits = (row.get("verdict") is not None and row.get("decision") == "OK"
-                 and row.get("secondCheck") in ("pending", "unmatched"))
-        if row.get("needsReview") or waits:
+        if row.get("needsReview"):
             item["verdict"] = "REVIEW"
         elif row.get("closureReason"):
             item["verdict"] = "NG"
-        elif judged and row.get("decision") in ("OK", "NG"):
+        elif judged and row.get("decision") in ("OK", "NG", "REVIEW"):
             item["verdict"] = row["decision"]
 
 
@@ -604,7 +602,7 @@ class Runtime:
                 out[k] = v
             elif k == "secondCheck" and isinstance(v, str) and v in ("pending", "agreed", "disagreed", "unmatched"):
                 out[k] = v
-            elif k == "verdict" and isinstance(v, str) and v in INSPECTION_VERDICTS:
+            elif k in ("verdict", "recordedVerdict") and isinstance(v, str) and v in INSPECTION_VERDICTS:
                 out[k] = INSPECTION_VERDICTS[v]
             elif k in (
                 "id",
@@ -651,6 +649,7 @@ class Runtime:
                 "stage",
                 "detector",
                 "recognizer",
+                "recordedVerdict",
             ):
                 if isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", v):
                     out[k] = v
@@ -1221,6 +1220,8 @@ class Runtime:
                 result = self.compact(r, {"items": raw} if name == "model_evaluations" else raw)
             if name == "inspection_results":
                 standing_verdicts(result.get("items", []), raw["items"])
+            if name in ("review_inspection", "undo_inspection", "review_region"):
+                standing_verdicts([result], [raw])
             if name == "reindex_photos":
                 result = {"indexed": raw["indexed"]}
             if name in {"start_embeddings", "embedding_status", "cancel_embeddings"}:
@@ -1239,7 +1240,7 @@ class Runtime:
                 # What the server recorded: a pass that still waits for its second person is no pass yet. An
                 # agreement or a reject needs no word here.
                 waiting = (raw.get("lineSecondCheck") or {}).get("state") if name == "confirm_line" else (
-                    raw.get("secondCheck") if raw.get("decision") == "OK" else None)
+                    raw.get("secondCheck") if raw.get("recordedVerdict") == "OK" else None)
                 result.pop("secondCheck", None)
                 if waiting in ("pending", "unmatched"):
                     result["secondCheck"] = waiting

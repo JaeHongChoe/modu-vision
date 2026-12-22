@@ -238,11 +238,12 @@ def _from_line(raw, target, user=None, db=None, state=None, project=None):
 
 def _inspection_after(db, project, state, target, recipe, spec, actor, *, decision=None, previous=None, revision=0):
     """What a decision or an undo (``decision`` None) would leave on an inspected photo: the recorded action, what
-    stands after it, and whether that is a pass a second person still has to confirm. By the derivation, the
+    stands after it (a pass that may not leave now is a re-check), and whether that is a pass a second person still
+    has to confirm. By the derivation, the
     comparison with a repeat's original and the draw that the change itself applies; nothing is written."""
     from datetime import datetime, timezone
 
-    from backend.api.v2 import carried, inspection, review_claims, verdicts
+    from backend.api.v2 import carried, inspection, pass_stops, review_claims, verdicts
 
     pid, jid, trial = target["pid"], target["jid"], bool(spec.get("trial"))
     at = datetime.now(timezone.utc).isoformat()
@@ -252,6 +253,12 @@ def _inspection_after(db, project, state, target, recipe, spec, actor, *, decisi
                            lambda: inspection.deleted_run_ids(state), state=state):
         # The repeat that would stand again has lost its original: the server returns it at once.
         out = dict(out, decision=None, needsReview=True)
+    if out["decision"] == "OK" and not out["needsReview"] and out["sourceRun"] and not out["sorting"]:
+        # The repeat that would stand again may not leave now (``pass_stops``): it is a re-check.
+        with_result = inspection.photo(db, pid)
+        facts = dict(sourceRun=out["sourceRun"], pixels=(inspection.carry.read(db, pid) or {}).get("pixels"))
+        if pass_stops.Stops(project, state, db).photo(recipe, dict(with_result, decision="OK"), facts, jid, waiting=False):
+            out = dict(out, needsReview=True)
     waits = False
     standing = history.standing([event])
     if out["decision"] == "OK" and not out["needsReview"] and not out["sorting"] and standing["kind"] == "decided":
@@ -264,7 +271,7 @@ def _inspection_after(db, project, state, target, recipe, spec, actor, *, decisi
 
 
 def _from_inspection(db, target, name, project=None, user=None, state=None):
-    from backend.api.v2 import inspection
+    from backend.api.v2 import inspection, pass_stops, review_claims
 
     pid, jid = target["pid"], target["jid"]
     row = inspection.photo(db, pid)
@@ -321,6 +328,13 @@ def _from_inspection(db, target, name, project=None, user=None, state=None):
                 view["reviewAfterUndo"] = False
         return view
 
+    if (project is not None and not sorting and not failed and not view["needsReview"] and (previous or initial) == "OK"
+            and (review_claims.unconfirmed_passes(db, state or {}, jid, [pid])
+                 or inspection.stopped_passes(db, project, jid, spec, [pid], db))):
+        # The card shows the verdict of now, as every other exit does, and what was said at the time beside it.
+        now = pass_stops.put(dict(previous=previous, initial=initial), True, ("previous", "initial"))
+        view.update(now)
+        initial = now["initial"]
     decision = target["decision"]
     closure = target["closureReason"]
     if failed:

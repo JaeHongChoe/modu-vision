@@ -932,6 +932,7 @@ export type DecisionRecord = {
   overrideHistory: Array<{ [key: string]: unknown }>;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
   handoutStop?: DecisionReason | null;
+  recordedVerdict?: string | null;
   partCheck?: PartCheck | null;
   sorting?: boolean | null;
   regionDecisions?: Array<{ [key: string]: unknown }> | null;
@@ -1938,6 +1939,7 @@ export type InspectionPhoto = {
   returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "decision_undone" | "legacy_history" | "settlement_open" | "region_defect" | null;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
   handoutStop?: DecisionReason | null;
+  recordedVerdict?: string | null;
   undoRecords?: "undo" | "disagreement" | null;
   disputedDecision?: string | null;
   disputedOpinion?: string | null;
@@ -3951,6 +3953,7 @@ export type ReportStatus = {
   kind: "model" | "inspection";
   targetId: string;
   createdAt: string | null;
+  issuedAt?: string | null;
   downloadUrls?: {
     [key: string]: string;
   } | null;

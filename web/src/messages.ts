@@ -2693,8 +2693,8 @@ export const inspection = {
     needs_review: '재검토 필요',
   },
   processingDone: '처리 완료 · 재검 대기',
-  /** 합격으로 답했지만 그 뒤의 변경 때문에 사본·통보·재전송에서는 재검이 되는 기록 (서버 handoutStop) */
-  handoutStop: '지금은 합격으로 내보내지 않습니다.',
+  /** 지금은 재검인 합격이 판정 당시에 받은 판정 (서버 recordedVerdict, 파일의 열 이름은 ‘당시 판정’) */
+  recordedVerdict: (word: string) => `당시 판정 ${word}`,
   secondCheckPending: '두 사람 확인 대기',
   secondCheckAgreed: '두 사람 확인 동의',
   secondCheckDifference: '두 사람 확인 · 다른 의견',

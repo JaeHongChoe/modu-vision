@@ -267,8 +267,10 @@ export interface InspectionRow extends AnomalyThresholds {
     | null;
   /** 현재 확정 차수에서 두 사람 확인 대상으로 뽑힌 사진입니다. */
   secondCheck?: 'pending' | 'agreed' | 'disagreed' | 'unmatched' | null;
-  /** 합격으로 답했지만 지금 사본이나 통보로 내보내면 재검이 되는 까닭. 막힘이 없으면 없다. */
+  /** 답한 뒤의 변경으로 합격이 재검이 된 까닭. 없으면 없다. */
   handoutStop?: { code: string; message: string } | null;
+  /** 지금은 재검인 합격이 판정 당시에 받은 판정(OK). verdict와 decision은 지금의 판정(REVIEW)이다. */
+  recordedVerdict?: string | null;
   /**
    * 요청한 사람이 이 확정을 되돌리면 남는 기록. undo는 자기 확정을 되돌린 기록이고, disagreement는 다른
    * 사람의 확정에 대한 다른 의견이다 (되돌리지 않으며 사진은 재검 대기가 된다). 확정이 없거나 이전 서버면 비어 있다.

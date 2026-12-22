@@ -339,7 +339,10 @@ def test_change_during_a_running_inspection_stops_later_passes(server, monkeypat
         gate.set()
     terminal(api, run)
     result = rows(api, run)
-    assert result["a.png"] == ("OK", None, None)  # decided before the change
+    # Decided before the change: a re-check since, and what was said then stands beside it.
+    first = next(row for row in api.get(run + "/photos").json()["items"] if row["name"] == "a.png")
+    assert result["a.png"] == ("REVIEW", None, None)
+    assert (first["recordedVerdict"], first["reasonCode"]) == ("OK", first["handoutStop"]["code"])
     assert result["b.png"] == result["c.png"] == ("REVIEW", reason, None)
     # A reject stands, except when the meaning of the labels themselves changed.
     assert result["ng.png"] == (("REVIEW", reason, None) if change == "normal" else ("NG", None, None))

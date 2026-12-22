@@ -5,9 +5,14 @@ Two kinds of condition keep a stored pass from being one:
 - Something about the part: a second person is missing, a person rejected the same picture, the repeated decision was
   taken back. Such a record is no pass anywhere, in lists and counts as well (``decision_records.PASS_CONDITIONS``).
 - A stop: the project, the model or the input changed after the answer (a drift hold, another operating model, a
-  changed criterion, good label or region, a stop of the model after a miss). It does not rewrite what was answered:
-  lists, reports and counts keep the pass and name the stop beside it (``handoutStop``). Wherever the pass is handed
-  out or repeated from now on (a notice, a copy), the answer is re-check with the stop as its reason.
+  changed criterion, good label or region, a stop of the model after a miss). The ledger and the inspection keep what
+  was answered.
+
+Either way THE CURRENT VERDICT OF THE PASS IS RE-CHECK, with the reason of the condition, at every exit: lists, search,
+photos, files, a new report, the assistant, the answer to a change, notices and copies. ``current`` is the one function
+that says it, for the word a record holds and what holds it; no exit says it for itself. What was said at the time is
+given beside it under one name only, ``recordedVerdict`` (``당시 판정`` in files and tables), never in the place of the
+current verdict. A report that was issued is not issued again: it stays the record of its day.
 
 THIS MODULE IS THE ONE PLACE that answers whether a stored pass may leave now: ``Stops.reason`` for a record of the
 ledger, ``Stops.photo`` for a photo as its inspection holds it. Both ask the one list ``CONDITIONS``; no exit keeps
@@ -38,6 +43,9 @@ BASIS_UNKNOWN = "pass_basis_unknown"   # the record does not keep what it was ju
 UNREADABLE = "pass_unconfirmed"        # something the question needs cannot be read now
 FIELD = "handoutStop"                  # the field of a listed row: why its pass is not handed out now
 HEADING = "지금 합격으로 내보내지 않는 이유"  # the same in a file people open
+RECORDED = "recordedVerdict"           # what the model or a person said at the time, of a pass that is none now
+RECORDED_HEADING = "당시 판정"           # the same in a file people open
+RECHECK = {"OK": "REVIEW", "합격": "재검"}   # an inspection's words and the ledger's
 SECOND_PERSON = "second_check_pending"
 
 LINE, PHOTO = "line", "photo"                             # where the pass was given: a line answer, an inspected photo
@@ -65,7 +73,7 @@ class Condition:
     ask: Callable                       # ``(stops, given) -> reason code or None``
 
 # The heading of a file made while the settings cannot be read, whatever its rows say.
-HEADING_UNREAD = HEADING + " (프로젝트 설정을 읽지 못했습니다. 이 파일의 합격은 지금 합격으로 내보내지 않습니다)"
+HEADING_UNREAD = HEADING + " (프로젝트 설정을 읽지 못해 이 파일의 합격을 모두 재검으로 표시했습니다)"
 
 # The same codes hold a photo while it is judged; here the pass had been given before.
 SINCE = {
@@ -90,6 +98,23 @@ def basis(recipe, item):
                 designationRevision=recipe.get("designationRevision"), normalRevision=frozen.get("normalRevision", 0),
                 passRuleRevision=frozen.get("passRuleRevision", 0),
                 region=inspection_region.digest_of(frozen.get(inspection_region.KEY)))
+
+
+def current(word, held):
+    """THE current verdict: the word a record holds, and re-check for a pass that ``held`` (a stop, a missing second
+    person) keeps from being one now. Any other word stays: only a pass can be held."""
+    return RECHECK.get(word, word) if held else word
+
+
+def put(row, held, keys=("verdict",)):
+    """Write the current verdict over the words of a row that is shown (``keys``, the one that counts first), and what
+    that one said at the time into ``recordedVerdict``."""
+    said = next((row[key] for key in keys if row.get(key) is not None), None)
+    row.pop(RECORDED, None)
+    if held and said in RECHECK:
+        row.update({key: current(row[key], held) for key in keys if row.get(key) is not None})
+        row[RECORDED] = said
+    return row
 
 
 def shown(code, assignment=None):

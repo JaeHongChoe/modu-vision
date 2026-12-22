@@ -82,8 +82,10 @@ class InspectionPhoto(BaseModel):
     returnedFor: Literal["source_decision_changed", "conflicting_decisions", "source_decision_waiting", "decision_undone",
                          "legacy_history", "settlement_open", "region_defect"] | None = None
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
-    # 합격으로 남아 있지만 지금 사본이나 통보로 내보내면 재검이 되는 까닭 (pass_stops). 없으면 그대로 내보낸다.
+    # 답한 뒤의 변화로 합격이 재검이 된 까닭 (pass_stops). reasonCode와 같은 사유다.
     handoutStop: DecisionReason | None = None
+    # 지금은 재검인 합격이 판정 당시에 받은 판정(OK). verdict와 decision은 지금의 판정(REVIEW)이다.
+    recordedVerdict: str | None = None
     # What an undo by the person asking would record: ``undo`` takes back their own decision;
     # ``disagreement`` is recorded for someone else's decision (it is not taken back, and the photo waits
     # for a person). None when no decision a person can act on stands.

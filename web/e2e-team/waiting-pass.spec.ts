@@ -169,7 +169,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         ).toBe(200);
       await shown('합격', /part\.png, 합격$/);
     });
-    await test.step('이어받은 합격은 검사 영역이 바뀌어도 답한 그대로이고, 지금 내보내지 않는 이유를 적는다', async () => {
+    await test.step('이어받은 합격은 검사 영역이 바뀌면 재검이고, 당시 판정과 이유를 옆에 적는다', async () => {
       const again = await upload(
         page,
         `${project}/models/${modelId}/inspections/upload`,
@@ -194,9 +194,17 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       });
       expect(region.status).toBe(200);
       await page.goto(`/p/${id}/operate/inspect/${again.value.id}`);
-      await expect(row.locator('.vbadge')).toHaveText('합격');
-      await expect(row).toContainText('지금은 합격으로 내보내지 않습니다.');
-      expect((await send(page, later)).value.counts).toEqual({ OK: 1 });
+      await expect(row.locator('.vbadge')).toHaveText('재검');
+      await expect(row.locator('.vbadge.ok')).toHaveCount(0);
+      await expect(row).toContainText('당시 판정 합격');
+      await expect(row).toContainText('검사 영역이 바뀌었');
+      const [photo] = (await send(page, later + '/photos')).value.items;
+      expect(photo).toMatchObject({
+        verdict: 'REVIEW',
+        decision: 'REVIEW',
+        recordedVerdict: 'OK',
+        reasonCode: 'inspection_region_changed',
+      });
     });
   } finally {
     await ctx.close();

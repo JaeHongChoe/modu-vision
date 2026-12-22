@@ -3,6 +3,7 @@
 the assistant. The cross-check of round five found the outputs that still said pass (R5-3, 4, 5, 9, 13, 16)."""
 from __future__ import annotations
 
+import csv
 import io
 import json
 import time
@@ -404,7 +405,8 @@ def test_listings_read_a_line_pass_through_the_derivation_of_a_resend(reviewers,
     monkeypatch.setattr(verdicts, "line", lambda item, **facts: dict(unconfirmed(item, **facts), reasons=[]))
     assert ledger(api, base)["line-pass"]["verdict"] == "재검"   # also when it gives no reason
     text = api.get(base + "/decisions", params={"format": "csv"}).raise_for_status().text
-    assert "합격" not in [cell for row in text.splitlines() if "line-pass" in row for cell in row.split(",")]
+    row, = [row for row in csv.DictReader(io.StringIO(text.removeprefix("\ufeff"))) if row["판정 번호"] == "line-pass"]
+    assert [heading for heading, cell in row.items() if cell == "합격"] == ["당시 판정"]   # nowhere but in the history
 
 
 def test_a_queued_pass_without_a_record_is_dropped_and_a_reject_is_still_sent(server, monkeypatch):
@@ -687,8 +689,8 @@ def test_the_assistant_reads_out_the_verdict_that_stands():
 
     rows = [
         dict(verdict="OK", decision=None),
-        dict(verdict="OK", decision="OK", secondCheck="pending"),
-        dict(verdict="REVIEW", decision="OK", secondCheck="unmatched"),
+        dict(verdict="REVIEW", decision="REVIEW", recordedVerdict="OK", secondCheck="pending"),   # as every photo is given
+        dict(verdict="NG", decision="REVIEW", recordedVerdict="OK", secondCheck="unmatched"),
         dict(verdict="OK", decision="OK", secondCheck="agreed"),
         dict(verdict="OK", decision="NG"),
         dict(verdict="OK", decision="OK", needsReview=True),

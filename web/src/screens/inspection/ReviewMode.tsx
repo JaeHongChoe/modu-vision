@@ -51,13 +51,14 @@ import { operation as O } from '../../messages.operation';
 import { Pill } from '../../components/Tag';
 import { useDismissibleToast } from '../../components/Toast';
 import { Readings } from '../reading/Readings';
-import { HandoutStop } from '../../components/HandoutStop';
+import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import {
   canDecide,
   decisionWord,
   watchPeriods,
   rowVerdict,
+  saidDecision,
   isAuditSample,
   inspectionOutlines,
   isCarried,
@@ -492,6 +493,7 @@ export function ReviewMode({
   const confirmPass =
     independent ||
     row?.needsReview ||
+    Boolean(row?.handoutStop) ||
     carriedReject ||
     changedNormal ||
     row?.verdict === 'NG' ||
@@ -907,7 +909,7 @@ export function ReviewMode({
               <Suspicion score={rank(row)} />
             )}
           </div>
-          {!hideDecision && <HandoutStop stop={row.handoutStop} />}
+          {!hideDecision && <RecordedVerdict row={row} />}
           {changedNormal && !independent && !blind && !check && (
             <p className="small warn-text" role="note">
               {watchHistory.previous(normal)}
@@ -1064,7 +1066,7 @@ export function ReviewMode({
                   </span>
                 ) : isCarried(row) && row.decision !== null ? (
                   <>
-                    <strong>{RF.carriedTitle(word)}</strong>
+                    <strong>{RF.carriedTitle(decisionWord(saidDecision(row) ?? '', sorting))}</strong>
                     <span className="muted">{RF.carriedNote}</span>
                   </>
                 ) : confirmed ? (
@@ -1082,7 +1084,7 @@ export function ReviewMode({
                         RF.savedNote
                       )}
                     </span>
-                    {opinion && overturned(opinion, row.decision) && (
+                    {opinion && overturned(opinion, saidDecision(row)) && (
                       <span>
                         <Pill tone="warn">{RF.overturned}</Pill>
                       </span>

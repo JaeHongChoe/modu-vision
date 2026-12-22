@@ -1932,22 +1932,45 @@ def handout_stops(db, stops, spec, jid, rows, waiting):
     return found
 
 
-def attach_handout_stops(db, project, jid, items):
-    """Beside a pass that stays one in the list: why a copy or a notice made now would not say pass
-    (``pass_stops``). A photo whose row says anything but pass carries nothing."""
-    passes = [item["id"] for item in items if not item.get("needsReview") and (item.get("decision") or item.get("verdict")) == "OK"
-              and item.get("secondCheck") not in review_claims.UNCONFIRMED]
+SAID = ("decision", "verdict")   # the words of a photo: a person's counts before the model's
+
+
+def current_verdicts(db, project, jid, items, *, ledger=None):
+    """Give each photo that is shown the verdict of now (``pass_stops``). A pass that was returned to a person, waits
+    for its second person or is held by something since is re-check with the reason; what was said at the time goes to
+    ``recordedVerdict``.
+    The last step of an answer: whatever else is attached reads the decision as it is recorded.
+    ``ledger``: a connection with the decision ledger attached (``db`` itself inside a change)."""
+    passes = [item for item in items if (item.get("decision") or item.get("verdict")) == "OK"]
     spec = json.loads(db.execute("select spec from run").fetchone()[0]) if passes else {}
     if not passes or spec.get("mode") == "sorting":
         return
+    asked = []
+    for item in passes:
+        if item.get("needsReview"):
+            pass_stops.put(item, True, SAID)   # it names its own reason
+        elif item.get("secondCheck") in review_claims.UNCONFIRMED:
+            code = pass_stops.SECOND_PERSON
+            if item.get("decision") is not None:   # a blind reader is not told what the first person said
+                item.update(reasonCode=code, reasonMessage=reason_message(code))
+            pass_stops.put(item, code, SAID)
+        else:
+            asked.append(item)
+    if not asked:
+        return
+    found = stopped_passes(db, project, jid, spec, [item["id"] for item in asked], ledger)
+    for item in asked:
+        if stop := found.get(item["id"]):
+            pass_stops.put(item, stop, SAID).update(
+                {pass_stops.FIELD: stop}, reasonCode=stop["code"], reasonMessage=stop["message"])
+
+
+def stopped_passes(db, project, jid, spec, pids, ledger=None):
+    """``handout_stops`` of these photos, whose passes wait for nobody."""
     joined = f"{PASS_FACTS} from photos p left join evidence e on e.pid=p.id" if _has_evidence(db) else NO_FACTS
-    rows = db.execute(f"select p.*, {joined} where p.id in (select value from json_each(?))", (json.dumps(passes),)).fetchall()
-    with decision_records.connection(store.v2_dir(project)) as ledger:
-        stops = pass_stops.Stops(project, store.metadata(project)[0], ledger)
-        found = handout_stops(db, stops, spec, jid, rows, ())
-    for item in items:
-        if item["id"] in found:
-            item[pass_stops.FIELD] = found[item["id"]]
+    rows = db.execute(f"select p.*, {joined} where p.id in (select value from json_each(?))", (json.dumps(pids),)).fetchall()
+    with nullcontext(ledger) if ledger else decision_records.connection(store.v2_dir(project)) as book:
+        return handout_stops(db, pass_stops.Stops(project, store.metadata(project)[0], book), spec, jid, rows, ())
 
 
 @router.get("/inspections/{jid}/rows", responses={200: {"model": InspectionPage}}, openapi_extra=policy("read"), name="inspection_rows")
@@ -1978,8 +2001,8 @@ def inspection_results(
         attach_settlements(db, request, jid, items)
         attach_region_answers(db, request, items)
         attach_second_checks(db, request, jid, items)
-        attach_handout_stops(db, routes._project(request), jid, items)
         attach_undo_records(db, request, items)
+        current_verdicts(db, routes._project(request), jid, items)
         return items
 
     with connection(root) as db:
@@ -2508,7 +2531,9 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         row = checked_result(row, details or {})
         editable = details and (details["needsReview"] or details["sourceRun"])
         if decision is not None:
-            if not editable and not override and (row["verdict"] != "REVIEW" or previous is not None):
+            # A pass of the model that is re-check now is a photo a person has to confirm, like any other.
+            if not editable and not override and (previous is not None or row["verdict"] != "REVIEW" and not (
+                    row["verdict"] == "OK" and stopped_passes(db, project, jid, spec, [pid], db))):
                 raise ApiV2Error(409, "already_decided", "확인 대기 중인 사진만 확정할 수 있습니다. 최신 판정을 확인하십시오.")
             if closure_reason and (not failed(row) or decision != "NG" or override):
                 raise ApiV2Error(422, "invalid_closure", "처리하지 못한 사진만 사유를 남겨 불합격으로 마감할 수 있습니다.")
@@ -2567,6 +2592,7 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         attach_region_answers(db, request, [result])
         attach_second_checks(db, request, jid, [result])
         attach_undo_records(db, request, [result])
+        current_verdicts(db, project, jid, [result], ledger=db)
         return result
 
     # Undo and overrides (including a second-person disagreement) take their own turn.
@@ -2640,6 +2666,7 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
         attach_region_answers(db, request, [result])
         attach_second_checks(db, request, jid, [result])
         attach_undo_records(db, request, [result])
+        current_verdicts(db, project, jid, [result], ledger=db)
         return result
 
 
@@ -2739,6 +2766,8 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
         spec = json.loads(db.execute("select spec from run").fetchone()[0])
         trial = spec.get("trial")
         sorting = spec.get("mode") == "sorting"
+        if not sorting:
+            header.append(pass_stops.RECORDED_HEADING)
         if trial:
             header.append("검사 구분")
         has_criterion = not sorting and db.execute("select 1 from photos where json_type(result, '$.passCriterion')='object' limit 1").fetchone()
@@ -2749,7 +2778,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
             header.append("두 사람 확인")
         stops = None
         if project is not None and not sorting:
-            # The row keeps the pass that was given. What a copy made now would say instead is named beside it.
+            # Every verdict of a row is the one of now; why a pass is none any more is named beside it.
             stops = pass_stops.Stops(project, store.metadata(project)[0], None)
             header.append(stops.heading)
         periods = InspectionPeriods(db, spec, zone)
@@ -2801,20 +2830,24 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                     # A blind row says nothing of the decision it hides.
                     unconfirmed = (not masked and show_checks and item.get("decision") == "OK"
                                    and checks.get(row["id"]) in review_claims.UNCONFIRMED)
-                    current = label("REVIEW" if blocked or masked or unconfirmed
-                                    else (item.get("decision") or item.get("verdict")))
+                    stop = stopped.get(row["id"])
+                    pass_stops.put(item, blocked or masked or unconfirmed or stop, SAID)
+                    current = label("REVIEW" if blocked or masked else (item.get("decision") or item.get("verdict")))
                     for key in ("verdict", "decision"):
                         if item.get(key) is not None:
                             item[key] = label(item[key])
                 reason = row["issue"] or ("legacy_model_inputs" if row["model_issue"] else row["returned"] or "changed_evidence")
                 hold_reason = (reason_message(reason) if blocked else
-                               reason_message("second_check_pending") if not sorting and unconfirmed else None)
+                               None if sorting else reason_message("second_check_pending") if unconfirmed else
+                               stop["message"] if stop else None)
                 if row["model_issue"] and not blocked and item.get("decision"):
                     item["reason"] = reason_message("legacy_model_reviewed")
                 elif item.get("reason"):
                     item["reason"] = reason_message(item["reason"], item.get("fieldAssignment"))
                 item["reviewedAt"] = local_timestamp(item.get("reviewedAt"), zone)
                 cells = [item.get(k) for k in columns] + [current, hold_reason]
+                if not sorting:
+                    cells.append(label(item[pass_stops.RECORDED]) if item.get(pass_stops.RECORDED) else None)
                 if trial:
                     cells.append(display_names.TRIAL_NOTICE)
                 if has_criterion:

@@ -19,7 +19,7 @@ import { Card } from '../../components/Card';
 import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { useToast } from '../../components/Toast';
 import { saveBlob } from '../../domain/download';
-import { HandoutStop } from '../../components/HandoutStop';
+import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { secondCheckText } from '../../domain/inspection';
 import { operationBound, operationStamp } from '../../domain/operationTime';
 import { useOperationDay } from '../../api/operationDay';
@@ -476,7 +476,7 @@ function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }
         {M.current} · <b>{verdictLabel(d.verdict)}</b>
         {d.secondCheck && <> · {secondCheckText(d.secondCheck)}</>}
       </p>
-      <HandoutStop stop={d.handoutStop} />
+      <RecordedVerdict row={d} />
       {d.partCheck && (
         <p className="small">
           {M.partCheck(
@@ -551,7 +551,7 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
           ? d.reasonDetails.map((r) => r.message || reasonText(r.code))
           : d.reasons.map(reasonText)
         ).join(' ')}
-        <HandoutStop stop={d.handoutStop} />
+        <RecordedVerdict row={d} reason={false} />
         {d.secondCheck && (
           <div>
             <b>{secondCheckText(d.secondCheck)}</b>

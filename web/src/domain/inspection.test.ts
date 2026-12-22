@@ -22,6 +22,9 @@ import {
   previousDecisionLine,
   rowVerdict,
   rowVerdictSpoken,
+  recheckReason,
+  saidDecision,
+  carriedDecisionOf,
   defaultRowFilter,
   sortingCounts,
   decisionWord,
@@ -468,7 +471,16 @@ describe('필터와 기준', () => {
       ['pending', '두 사람 확인 대기'],
       ['unmatched', '기록 대조 필요'],
     ] as const) {
-      const waiting = { ...pass, secondCheck };
+      // 서버는 지금의 판정을 verdict와 decision에, 당시 판정을 recordedVerdict에 준다.
+      const waiting = {
+        ...pass,
+        verdict: 'REVIEW' as const,
+        decision: 'REVIEW',
+        recordedVerdict: 'OK',
+        reasonCode: 'second_check_pending',
+        reasonMessage: '두 사람 확인 대상입니다.',
+        secondCheck,
+      };
       expect(rowVerdict(waiting, false)).toMatchObject({
         tone: 'recheck',
         text: '재검',
@@ -479,6 +491,8 @@ describe('필터와 기준', () => {
       // 첫 사람의 판정은 보조 문구로 남는다.
       expect(decisionStatus(waiting, null)).toContain('합격으로 확정');
       expect(decisionStatus(waiting, null)).toContain(why);
+      expect(isPending(waiting)).toBe(false); // 첫 사람의 재검 목록에는 다시 넣지 않는다
+      expect(recheckReason(waiting)).toBeNull();
     }
     for (const settled of [pass, { ...pass, secondCheck: 'agreed' as const }]) {
       expect(rowVerdict(settled, false)).toEqual({ tone: 'ok', text: '합격', machineWord: '합격' });
@@ -493,6 +507,31 @@ describe('필터와 기준', () => {
       secondCheck: 'pending',
     });
     expect(rowVerdict(kind, true).tone).toBe('kind');
+  });
+  it('답한 뒤의 변경으로 재검이 된 합격은 재검이고 이유를 낭독하며, 자동 합격이면 확인할 사진이다', () => {
+    const stop = { code: 'drift_hold', message: '변화 감지로 자동 합격을 보류했습니다.' };
+    const held = {
+      verdict: 'REVIEW' as const,
+      recordedVerdict: 'OK',
+      handoutStop: stop,
+      reasonCode: stop.code,
+      reasonMessage: stop.message,
+    };
+    const own = row(1, held);
+    expect(rowVerdict(own, false)).toMatchObject({ tone: 'recheck', text: '재검' });
+    expect(rowVerdictSpoken(own, false)).toBe('재검 · ' + stop.message);
+    expect(isPending(own)).toBe(true);
+    expect(saidDecision(own)).toBeNull();
+    const repeated = row(2, {
+      ...held,
+      decision: 'REVIEW',
+      decisionSourceRun: 'a'.repeat(32),
+      reviewer: 'A',
+    });
+    expect(rowVerdict(repeated, false)).toMatchObject({ tone: 'recheck', text: '재검' });
+    expect(saidDecision(repeated)).toBe('OK');
+    expect(carriedDecisionOf(repeated)?.decision).toBe('OK');
+    expect(canDecide(own) && canDecide(repeated)).toBe(true);
   });
   it('확정한 판정은 화면 용어로 바꾸고 종류 이름은 그대로 둔다', () => {
     expect(decisionWord('OK')).toBe('합격');

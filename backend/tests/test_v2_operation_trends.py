@@ -504,7 +504,7 @@ def test_previously_indexed_sorting_keeps_labels_and_pending_work_distinct(serve
     assert sum(day["verdictMix"].get("분류 · 재검", 0) for day in days) == 1
     assert sum(day["verdictMix"].get("분류 · NG", 0) for day in days) == 1
     assert [item["verdict"] for item in api.get(base + "/decisions").json()["items"]] == [
-        "분류 · 재검", "분류 · NG", "재검", "재검", "불합격", "합격"
+        "분류 · 재검", "분류 · NG", "재검", "재검", "불합격", "재검"   # no operating model: that pass may not leave now
     ]
     assert {item["decisionId"] for item in api.get(base + "/decision-search?verdict=재검").json()["items"]} == {
         "categories-3", "categories-4"

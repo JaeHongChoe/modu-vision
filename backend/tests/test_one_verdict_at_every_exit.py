@@ -2,14 +2,17 @@
 
 Rows (``STATES``) are what can happen to a pass that was given. Columns are the exits, of two kinds:
 
-- ``HANDING_OUT``: the pass is given to somebody now (a notice, a copy). They agree with one another.
-- ``HISTORY``: what was answered (lists, files, reports, counts). They agree with one another, and wherever a
-  handing-out exit would say something else they name why in ``handoutStop``.
+- ``HANDING_OUT``: the pass is given to somebody now (a notice, a copy).
+- ``SHOWN``: the current verdict is read (lists, search, photos, files, a new report).
+
+All of them say the same: a pass that may not leave now is re-check, with the reason of the condition. What was said at
+the time stands in one place only, ``recordedVerdict`` (``당시 판정``). ``COUNTS`` and the filters read the stored word
+until the holds are kept with the records: their rows are strict and open.
 
 A branch that adds a condition adds a named entry to ``pass_stops.CONDITIONS`` and a row to ``STATES``, and to
 ``NOT_ASKED`` the reason for each kind of pass it leaves out; one that adds an exit adds a function to its table and to ``WAYS_OUT``. The
-expected values are ``(history, handing out, reason)``. A record that is no pass because of something about the part
-(a missing second person) is none in either kind and carries no stop."""
+expected values are ``(shown, handed out, stop)``. A record that is no pass because of something about the part
+(a missing second person) carries no stop; its own reason says it."""
 from __future__ import annotations
 
 import csv
@@ -53,6 +56,7 @@ class Case:
         self.api, self.other, self.base, self.project = reviewers
         self.monkeypatch = monkeypatch
         self.receiver = Receiver(monkeypatch, self.project)
+        self.state = self.happened = None
 
     def automatic(self, answer=model_pass):
         stand._STORED_EVALUATION_PASSES["on"] = True
@@ -200,26 +204,26 @@ def not_evaluated(case):
 
 STATES = {
     "the model's pass": (Case.automatic, None, (PASS, PASS, None)),
-    "held by the drift watch": (Case.automatic, lambda case: hold(case.project), (PASS, REVIEW, "drift_hold")),
-    "held and released since it arrived": (Case.automatic, released_hold, (PASS, REVIEW, "drift_hold")),
-    "another operating model": (Case.automatic, another_model, (PASS, REVIEW, "model_not_designated")),
-    "another pass criterion": (Case.automatic, lambda case: case.settings(passRuleRevision=7), (PASS, REVIEW, "pass_rule_changed")),
-    "another good label": (Case.automatic, lambda case: case.settings(normalRevision=99), (PASS, REVIEW, "normal_label_changed")),
-    "no good label": (Case.automatic, lambda case: case.settings(normalLabelRequired=True), (PASS, REVIEW, "normal_label_required")),
+    "held by the drift watch": (Case.automatic, lambda case: hold(case.project), (REVIEW, REVIEW, "drift_hold")),
+    "held and released since it arrived": (Case.automatic, released_hold, (REVIEW, REVIEW, "drift_hold")),
+    "another operating model": (Case.automatic, another_model, (REVIEW, REVIEW, "model_not_designated")),
+    "another pass criterion": (Case.automatic, lambda case: case.settings(passRuleRevision=7), (REVIEW, REVIEW, "pass_rule_changed")),
+    "another good label": (Case.automatic, lambda case: case.settings(normalRevision=99), (REVIEW, REVIEW, "normal_label_changed")),
+    "no good label": (Case.automatic, lambda case: case.settings(normalLabelRequired=True), (REVIEW, REVIEW, "normal_label_required")),
     "another inspection region": (Case.automatic, lambda case: case.settings(**{inspection_region.KEY: dict(
-        revision=1, include=[dict(kind="rect", points=[[0, 0], [.5, .5]])], exclude=[])}), (PASS, REVIEW, inspection_region.CHANGED_REASON)),
-    "the evaluation no longer allows it": (Case.automatic, not_evaluated, (PASS, REVIEW, "pass_candidate_held")),
-    "no basis kept": (Case.automatic, without_basis, (PASS, REVIEW, pass_stops.BASIS_UNKNOWN)),
-    "the hold cannot be read": (Case.automatic, unreadable, (PASS, None, pass_stops.UNREADABLE)),
-    "the same picture rejected in another inspection": (Case.automatic, rejected_elsewhere, (PASS, REVIEW, "conflicting_decisions")),
+        revision=1, include=[dict(kind="rect", points=[[0, 0], [.5, .5]])], exclude=[])}), (REVIEW, REVIEW, inspection_region.CHANGED_REASON)),
+    "the evaluation no longer allows it": (Case.automatic, not_evaluated, (REVIEW, REVIEW, "pass_candidate_held")),
+    "no basis kept": (Case.automatic, without_basis, (REVIEW, REVIEW, pass_stops.BASIS_UNKNOWN)),
+    "the hold cannot be read": (Case.automatic, unreadable, (REVIEW, None, pass_stops.UNREADABLE)),
+    "the same picture rejected in another inspection": (Case.automatic, rejected_elsewhere, (REVIEW, REVIEW, "conflicting_decisions")),
     "a person's pass": (Case.by_person, None, (PASS, PASS, None)),
     "a person's pass while the model is held": (Case.by_person, lambda case: hold(case.project), (PASS, PASS, None)),
     "a person's pass, another operating model": (Case.by_person, another_model, (PASS, PASS, None)),
     "a person's pass, then the same picture rejected in another inspection": (
         Case.by_person, rejected_elsewhere, (REVIEW, REVIEW, None)),
-    "a person's pass given after that reject": (Case.by_person, passed_again, (PASS, REVIEW, "conflicting_decisions")),
+    "a person's pass given after that reject": (Case.by_person, passed_again, (REVIEW, REVIEW, "conflicting_decisions")),
     "a person's pass, no identity of the picture, then rejected": (
-        Case.by_person, rejected_without_identity, (PASS, REVIEW, "conflicting_decisions")),
+        Case.by_person, rejected_without_identity, (REVIEW, REVIEW, "conflicting_decisions")),
     "waits for its second person": (Case.by_person, waiting, (REVIEW, REVIEW, None)),
     "both people agreed": (Case.by_person, agreed, (PASS, PASS, None)),
     # A region confirmed as a defect is a defect opinion on the photo (V4).
@@ -284,19 +288,61 @@ def _stop(row):
     return (row.get("handoutStop") or {}).get("code")
 
 
+def _then(case, state=None):
+    """What a row has to say in the place of the history: the pass, when it is none now and the record still says it."""
+    listed, _, reason = case.expected
+    return PASS if listed == REVIEW and (reason or state in WAITING) else None
+
+
+WAITING = ("waits for its second person",)
+# A person's answer took the pass back in the record itself. The photo keeps the model's own word beside it.
+WORDS = {"OK": PASS, "NG": "불합격", "REVIEW": REVIEW, None: None}
+
+
+def _one_word(row, stop, said):
+    """A photo in JSON: no field says pass while the current verdict is none."""
+    now = REVIEW if row["needsReview"] or row.get("secondCheck") in ("pending", "unmatched") and row["decision"] != "NG" else WORDS.get(
+        row["decision"] or row["verdict"], REVIEW)
+    if now != PASS:
+        assert "OK" not in (row["verdict"], row["decision"]), row
+    if stop:
+        assert row["reasonCode"] == stop and row["reasonMessage"] == row["handoutStop"]["message"]
+    assert (said or None) == (WORDS[row.get("recordedVerdict")] if stop or said else None), row
+    return now
+
+
 def decision_list(case):
     row, = [r for r in case.api.get(case.base + "/decisions?newestFirst=true").raise_for_status().json()["items"]
             if r["decisionId"] == case.id]
+    return _ledger_row(case, row)
+
+
+def _ledger_row(case, row):
+    if stop := _stop(row):
+        assert row["reasons"] == [stop] and [detail["code"] for detail in row["reasonDetails"]] == [stop]
+    assert row.get("recordedVerdict") == _then(case, case.state), row
     return row["verdict"], _stop(row)
+
+
+def exported(case):
+    text = case.api.get(case.base + "/decisions?format=jsonl").raise_for_status().text
+    row, = [r for r in map(json.loads, text.splitlines()) if r["decisionId"] == case.id]
+    return _ledger_row(case, row)
 
 
 def search(case):
     found = {}
     for verdict in (PASS, REVIEW, "불합격"):
         page = case.api.get(case.base + "/decision-search", params=dict(verdict=verdict)).raise_for_status().json()
-        found.update({verdict: _stop(r) for r in page["items"] if r["decisionId"] == case.id})
-    (verdict, stop), = found.items()
-    return verdict, stop
+        found.update({verdict: _ledger_row(case, r) for r in page["items"] if r["decisionId"] == case.id})
+    (case.found_under, row), = found.items()
+    return row
+
+
+def search_filter(case):
+    """The verdict under which the search finds it."""
+    search(case)
+    return case.found_under
 
 
 def _csv(case, url, number):
@@ -315,18 +361,31 @@ def _named(case, message):
 
 def decision_file(case):
     row = _csv(case, case.base + "/decisions?format=csv", ("판정 번호", case.id))
-    return row["판정"], _named(case, row[pass_stops.HEADING])
+    stop = _named(case, row[pass_stops.HEADING])
+    assert row[pass_stops.RECORDED_HEADING] == (_then(case, case.state) or ""), row
+    assert not stop or row["사유"] == row[pass_stops.HEADING]
+    return row["판정"], stop
 
 
 def photo_list(case):
     row, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
-    waits = row["needsReview"] or row.get("secondCheck") in ("pending", "unmatched")
-    return REVIEW if waits else {"OK": PASS, "NG": "불합격"}.get(row["decision"] or row["verdict"], REVIEW), _stop(row)
+    return _one_word(row, _stop(row), _then(case, case.state)), _stop(row)
+
+
+def photo_rows(case):
+    row, = case.api.get(case.run + "/rows").raise_for_status().json()["items"]
+    return _one_word(row, _stop(row), _then(case, case.state)), _stop(row)
 
 
 def inspection_file(case):
     row = _csv(case, case.run + "/results.csv", ("번호", "1"))
-    return row["현재 판정"], _named(case, row[pass_stops.HEADING])
+    stop = _named(case, row[pass_stops.HEADING])
+    if row["현재 판정"] != PASS:
+        assert PASS not in (row["자동 판정"], row["수정 판정"]) and row["재검토 사유"], row
+    if said := _then(case, case.state):
+        assert row[pass_stops.RECORDED_HEADING] == said, row
+    assert not stop or row["재검토 사유"] == row[pass_stops.HEADING]
+    return row["현재 판정"], stop
 
 
 def report(case):
@@ -339,7 +398,14 @@ def report(case):
     tables = report_tables.make_inspection(request, case.project, case.root, datetime.now(timezone.utc))
     table, = [t for t in tables if t.name == "사진별 판정"]
     row = dict(zip(table.columns, table.rows[0]))
-    return row["현재 판정"], _named(case, row.get(pass_stops.HEADING))
+    stop = _named(case, row.get(pass_stops.HEADING))
+    if row["현재 판정"] != PASS:
+        assert PASS not in (row["자동 판정"], row["수정 판정"]) and row["처리 상태"] != "처리 완료", row
+    if said := _then(case, case.state):
+        assert row[pass_stops.RECORDED_HEADING] == said, row
+    facts = dict(next(t for t in tables if t.name == "보고서 정보").rows)
+    assert (facts["현재 재검"], row["처리 상태"] == "합격 보류 · 재검 필요") == (int(row["현재 판정"] == REVIEW), bool(stop)), facts
+    return row["현재 판정"], stop
 
 
 def _count(passed, waits):
@@ -353,28 +419,71 @@ def summary_count(case):
 
 
 HANDING_OUT = (notice, sorted_folder, live_folder)
-HISTORY = (decision_list, search, decision_file, photo_list, inspection_file, report)
-COUNTS = (summary_count,)
+SHOWN = (decision_list, search, exported, decision_file, photo_list, photo_rows, inspection_file, report)
+
+
+def day_count(case):
+    day = trends(case.api, case.base)
+    others = int(case.happened in (rejected_elsewhere, passed_again, rejected_without_identity))
+    assert day["failed"] == others, day
+    return _count(day["passed"], day["pending"])
+
+
+def pass_filter(case):
+    """The photos of the run that its filter gives for a pass and for a re-check."""
+    found = [verdict for verdict in ("OK", "REVIEW") if case.api.get(
+        case.run + "/photos", params=dict(verdict=verdict, current=True)).raise_for_status().json()["items"]]
+    word, = found
+    return WORDS[word]
+
+
+def to_confirm(case):
+    """Is the photo in the list of what a person has to confirm?"""
+    items = case.api.get(case.base + "/review").raise_for_status().json()["items"]
+    return REVIEW if any(str(item["id"]).endswith(case.id) for item in items) else PASS
+
+
+COUNTS = (summary_count, day_count, search_filter, pass_filter, to_confirm)
+OPEN = "open, locks series: the counts, filters and the queue read the stored word; it needs the holds kept with the records"
 
 
 @pytest.mark.parametrize("state", STATES)
 def test_every_exit_says_the_same(state, reviewers, monkeypatch):
     make, happen, expected = STATES[state]
     case = make(Case(reviewers, monkeypatch))
-    case.expected = expected
+    case.expected, case.state = expected, state
     if happen is not None:
         happen(case)
     listed, handed, reason = expected
-    said = {exit.__name__: exit(case) for exit in (*HISTORY, *COUNTS, *HANDING_OUT)}
-    wanted = {**{exit.__name__: (listed, reason) for exit in HISTORY}, **{exit.__name__: listed for exit in COUNTS},
-              **{exit.__name__: handed for exit in HANDING_OUT}}
+    said = {exit.__name__: exit(case) for exit in (*SHOWN, *HANDING_OUT)}
+    wanted = {**{exit.__name__: (listed, reason) for exit in SHOWN}, **{exit.__name__: handed for exit in HANDING_OUT}}
     if handed is None:   # it cannot be told: a notice waits, a copy goes to the re-check folder
         wanted.update({exit.__name__: REVIEW for exit in HANDING_OUT if exit is not notice})
     assert said == wanted
-    # The day's counts are the lists': a stop moves neither.
-    day = trends(case.api, case.base)
-    others = int(happen in (rejected_elsewhere, passed_again, rejected_without_identity))
-    assert (day["passed"], day["pending"], day["failed"]) == (int(listed == PASS), int(listed == REVIEW), others)
+
+
+STILL_OPEN = pytest.mark.xfail(strict=True, raises=AssertionError, reason=OPEN)
+
+
+def _counted(state, counts, reviewers, monkeypatch):
+    make, happen, expected = STATES[state]
+    case = make(Case(reviewers, monkeypatch))
+    case.expected, case.state, case.happened = expected, state, happen
+    if happen is not None:
+        happen(case)
+    assert {count.__name__: count(case) for count in counts} == {count.__name__: expected[0] for count in counts}
+
+
+@pytest.mark.parametrize("state", [pytest.param(state, marks=STILL_OPEN if expected[2] else ())
+                                   for state, (_, _, expected) in STATES.items()])
+def test_every_count_and_filter_says_the_same(state, reviewers, monkeypatch):
+    _counted(state, COUNTS, reviewers, monkeypatch)
+
+
+@pytest.mark.parametrize("count", [pytest.param(count, marks=STILL_OPEN) for count in COUNTS])
+def test_each_count_and_filter_follows_a_stop(count, reviewers, monkeypatch):
+    """One by one, so that none is forgotten when the others agree."""
+    _counted("held by the drift watch", (count,), reviewers, monkeypatch)
 
 
 @pytest.mark.parametrize("damage", ("no project file", "broken project file", "no settings", "both"))
@@ -429,11 +538,11 @@ def test_a_notice_waits_while_its_pass_cannot_be_compared_with_the_project(damag
 
 @pytest.mark.parametrize("make", (Case.automatic, Case.by_person), ids=("the model's pass", "a person's pass"))
 def test_a_file_made_without_the_settings_says_that_no_pass_in_it_is_handed_out(make, reviewers, monkeypatch):
-    """The settings are lost and a page left empty ones behind. What was answered stays in the lists with the stop
-    beside it, and the heading of a file says why; a copy goes to the re-check folder, also of a person's pass: the
-    share of passes that need a second person is one of the lost settings."""
+    """The settings are lost and a page left empty ones behind. No pass is shown as one, and the heading of a file says
+    why; a copy goes to the re-check folder, also of a person's pass: the share of passes that need a second person is
+    one of the lost settings."""
     case = make(Case(reviewers, monkeypatch))
-    case.expected = (PASS, REVIEW, pass_stops.UNREADABLE)
+    case.expected = (REVIEW, REVIEW, pass_stops.UNREADABLE)
     urls = (case.base + "/decisions?format=csv", case.run + "/results.csv")
     names = lambda url: next(csv.reader(io.StringIO(case.api.get(url).raise_for_status().content.decode("utf-8-sig"))))  # noqa: E731
     assert all(pass_stops.HEADING in names(url) for url in urls)
@@ -441,8 +550,8 @@ def test_a_file_made_without_the_settings_says_that_no_pass_in_it_is_handed_out(
         db.execute("delete from jobs")
     monkeypatch.setattr(pass_stops, "HEADING", pass_stops.HEADING_UNREAD)
     assert all(pass_stops.HEADING_UNREAD in names(url) for url in urls)
-    assert decision_list(case) == decision_file(case) == (PASS, pass_stops.UNREADABLE)
-    assert photo_list(case) == inspection_file(case) == report(case) == (PASS, pass_stops.UNREADABLE)
+    assert decision_list(case) == exported(case) == decision_file(case) == (REVIEW, pass_stops.UNREADABLE)
+    assert photo_list(case) == inspection_file(case) == report(case) == (REVIEW, pass_stops.UNREADABLE)
     assert live_folder(case) == REVIEW and sorted_folder(case) == REVIEW
 
 
@@ -472,10 +581,10 @@ def test_a_line_pass_that_is_not_released_is_a_re_check_at_every_exit(reviewers,
 def test_settings_from_before_the_pass_do_not_let_it_out(reviewers, monkeypatch):
     """The ledger is newer than the settings: the designation the pass was judged under is not known to them."""
     case = Case(reviewers, monkeypatch).automatic()
-    case.expected = (PASS, REVIEW, "model_not_designated")
+    case.expected = (REVIEW, REVIEW, "model_not_designated")
     case.settings(activeModelId=None, designationHistory=[])
     assert notice(case) == REVIEW and sorted_folder(case) == REVIEW
-    assert decision_list(case) == (PASS, "model_not_designated")
+    assert decision_list(case) == (REVIEW, "model_not_designated")
 
 
 def test_a_pass_stopped_while_the_copy_is_made_does_not_reach_the_pass_folder(reviewers, monkeypatch):
@@ -999,6 +1108,14 @@ def line_resend(case):
     return answer.json()["verdict"] if answer.is_success else REVIEW   # refused: no pass left
 
 
+def change_answer(case, row):
+    """The answer to a decision, an undo or a region answer is the row of the list."""
+    listed, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
+    words = ("verdict", "decision", "recordedVerdict", "handoutStop", "needsReview")
+    assert {key: row.get(key) for key in words} == {key: listed.get(key) for key in words}
+    return _one_word(row, _stop(row), _then(case, case.state)), _stop(row)
+
+
 ON_PHOTOS, ON_THE_LINE = (notice, sorted_folder, live_folder), (line_notice, line_answer, line_resend)
 # Every function of the product through which a stored pass leaves or is shown, and the exits above that go through it.
 # ``test_every_way_out_has_a_row`` finds them in the code: a new one without a row here fails.
@@ -1010,9 +1127,13 @@ WAYS_OUT = {
     "inspection.copy_watch_results": (live_folder,),
     "inspection._copy_label_now": (sorted_folder,),
     "inspection.sorted_copy": (sorted_folder,),
-    "decision_records._name_stops": (decision_list, search, decision_file, line_list),
-    "decision_records.decision_response": (decision_list, search, decision_file, line_list),
-    "inspection.attach_handout_stops": (photo_list,),
+    "decision_records._stops": (decision_list, search, exported, decision_file, line_list),
+    "decision_records.decision_response": (decision_list, search, exported, decision_file, line_list),
+    "inspection.stopped_passes": (photo_list, photo_rows, change_answer),
+    "inspection.current_verdicts": (photo_list, photo_rows, change_answer),
+    "inspection.inspection_results": (photo_list, photo_rows),
+    "inspection.change_decision": (change_answer,),
+    "inspection.review_region": (change_answer,),
     "inspection.csv_chunks": (inspection_file,),
     "report_tables.make_inspection": (report,),
     "line_inference.infer": (line_answer, line_resend),
@@ -1037,13 +1158,14 @@ def test_every_way_out_has_a_row():
                        getattr(getattr(call.func, "value", None), "id", None))
                       for call in ast.walk(part) if isinstance(call, ast.Call)}
             answers = [*getattr(part, "decorator_list", ()), *filter(None, [getattr(part, "returns", None)])]
-            if ({"Stops", "handout_stops", "copy_verdict", "copy_file"} & {name for name, _ in called}
+            if ({"Stops", "handout_stops", "stopped_passes", "current_verdicts", "copy_verdict", "copy_file"}
+                    & {name for name, _ in called}
                     or ("post", "webhook_transport") in called
                     or any(isinstance(node, ast.Name) and node.id == "LineDecision" for answer in answers for node in ast.walk(answer))):
                 found.add(f"{file.stem}.{part.name}")
     assert found == set(WAYS_OUT)
     named = {exit for exits in WAYS_OUT.values() for exit in exits}
-    assert named == {*HANDING_OUT, *HISTORY, *ON_THE_LINE, line_list} and set(HANDING_OUT) == set(ON_PHOTOS)
+    assert named == {*HANDING_OUT, *SHOWN, *ON_THE_LINE, line_list, change_answer} and set(HANDING_OUT) == set(ON_PHOTOS)
 
 
 @pytest.fixture
@@ -1073,17 +1195,17 @@ def test_a_named_condition_reaches_every_exit_of_an_inspected_photo(given, revie
         case.summary = terminal(case.api, case.run)
         row, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
         assert row["decisionSourceRun"], row
-    case.expected = (PASS, REVIEW, LATER)
+    case.expected = (REVIEW, REVIEW, LATER)
     before = {exit.__name__: exit(case) for exit in HANDING_OUT}
     assert set(before.values()) == {PASS}, before
     asked = later_condition()
     assert {exit.__name__: exit(case) for exit in HANDING_OUT} == {exit.__name__: REVIEW for exit in HANDING_OUT}
-    assert {exit.__name__: exit(case) for exit in HISTORY} == {exit.__name__: (PASS, LATER) for exit in HISTORY}
+    assert {exit.__name__: exit(case) for exit in SHOWN} == {exit.__name__: (REVIEW, LATER) for exit in SHOWN}
     assert ("photo", given) in asked   # the lists ask it of the original of a repeat as well
 
 
-# An undo is a way out too: what it brings back is asked at that moment. The verdict of the record comes back (that is
-# what the undo is for); whether it leaves is asked again of a pass that rests on the model or repeats a decision.
+# An undo is a way out too: what it brings back is asked at that moment, of a pass that rests on the model or repeats a
+# decision. The answer to the undo says it at once.
 SINCE_THE_REPEAT = {
     "nothing": (None, None),
     "a hold": (lambda case: hold(case.project), "drift_hold"),
@@ -1121,12 +1243,13 @@ def test_an_undo_that_brings_a_repeated_pass_back_is_asked_what_changed_since(si
         change(case)
     case.expected = (PASS, PASS, None)
     assert {exit.__name__: exit(case) for exit in HANDING_OUT} == {exit.__name__: PASS for exit in HANDING_OUT}
+    now = REVIEW if reason else PASS
+    case.expected = (now, now, reason)
     back = _undo(case.other, case, row["decisionRevision"] + 1)
-    assert back["decision"] == "OK" and back["decisionSourceRun"], back
-    handed = REVIEW if reason else PASS
-    case.expected = (PASS, handed, reason)
-    assert {exit.__name__: exit(case) for exit in HANDING_OUT} == {exit.__name__: handed for exit in HANDING_OUT}
-    assert {exit.__name__: exit(case) for exit in HISTORY} == {exit.__name__: (PASS, reason) for exit in HISTORY}
+    assert back["decision"] == ("REVIEW" if reason else "OK") and back["decisionSourceRun"], back
+    assert change_answer(case, back) == (now, reason)
+    assert {exit.__name__: exit(case) for exit in HANDING_OUT} == {exit.__name__: now for exit in HANDING_OUT}
+    assert {exit.__name__: exit(case) for exit in SHOWN} == {exit.__name__: (now, reason) for exit in SHOWN}
 
 
 def test_the_undo_of_a_settlement_brings_back_the_reject_never_a_pass(reviewers, monkeypatch):
@@ -1158,7 +1281,7 @@ def test_an_undo_that_brings_a_repeated_line_pass_back_is_asked_of_the_hold(held
     back = answer("alice", 1, None).json()
     assert back["verdict"] == PASS and back["carriedDecision"], back
     assert line_notice(case) == (REVIEW if held else PASS)
-    assert line_list(case) == (PASS, "drift_hold" if held else None)
+    assert line_list(case) == ((REVIEW, "drift_hold") if held else (PASS, None))
 
 
 # Every condition of ``pass_stops.CONDITIONS`` against every kind of pass: it is asked, or the reason why not stands here.
@@ -1232,4 +1355,4 @@ def test_a_named_condition_reaches_every_exit_of_a_line_pass(exit, reviewers, li
     if exit is not line_list and exit(case) != PASS:
         pytest.fail("the exit does not say pass before the condition is there", pytrace=False)
     later_condition()
-    assert exit(case) == ((PASS, LATER) if exit is line_list else REVIEW)
+    assert exit(case) == ((REVIEW, LATER) if exit is line_list else REVIEW)

@@ -1,6 +1,7 @@
 import { formatEventTime } from '../domain/format';
 import { modelNumber } from '../domain/modelNames';
 import { num } from '../domain/num';
+import { inspection as I } from '../messages';
 import { assistantLocal as L } from '../messages.assistantLocal';
 import { carry } from '../messages.line';
 import type { ApprovalItem } from './timeline';
@@ -18,6 +19,8 @@ const recordedAs = (v: unknown) => v === 'undo' || v === 'disagreement';
 /** 승인한 뒤에도 두 번째 사람을 기다리는 합격이면 true. 서버는 해당할 때만 이 값을 보낸다. */
 const validWait = (v: unknown) => v === undefined || v === true;
 const asVerdict = (v: unknown) => (v === 'OK' ? '합격' : v === 'NG' ? '불합격' : null);
+/** 지금의 판정. 합격이 지금은 재검이면 서버가 REVIEW와 당시 판정(recordedVerdict)을 함께 보낸다. */
+const asCurrent = (v: unknown) => (v === 'REVIEW' ? '재검' : asVerdict(v));
 const label = (v: unknown) => (readable(v) ? '이름표 ‘' + v + '’' : null);
 const regionState = (v: unknown) =>
   v === 'confirm' ? carry.stateConfirm : v === 'dismiss' ? carry.stateDismiss : null;
@@ -214,6 +217,7 @@ export function decisionChange({ tool, target }: ApprovalItem) {
     processingFailed: failed,
     reviewAfterUndo,
     inherited,
+    recordedVerdict,
   } = review;
   if (
     !runId(jid) ||
@@ -226,16 +230,18 @@ export function decisionChange({ tool, target }: ApprovalItem) {
     failed === review.imageAvailable ||
     (initialClass && mode !== 'sorting') ||
     (failed && initial !== 'REVIEW') ||
-    (previous !== null && review.revision === 0)
+    (previous !== null && review.revision === 0) ||
+    (recordedVerdict !== undefined &&
+      (recordedVerdict !== 'OK' ||
+        tool !== 'review_inspection' ||
+        mode !== 'inspection' ||
+        (previous ?? initial) !== 'REVIEW')) ||
+    (previous === 'REVIEW' && recordedVerdict === undefined)
   )
     return null;
   const sorting = mode === 'sorting' && !failed;
-  const machine = initialClass
-    ? label(initial)
-    : initial === 'REVIEW'
-      ? '재검'
-      : asVerdict(initial);
-  const human = previous === null ? null : sorting ? label(previous) : asVerdict(previous);
+  const machine = initialClass ? label(initial) : asCurrent(initial);
+  const human = previous === null ? null : sorting ? label(previous) : asCurrent(previous);
   if (!machine || (previous !== null && !human)) return null;
   const current = needsReview ? '재검토 필요' : (human ?? machine);
   const lines = [
@@ -316,7 +322,9 @@ export function decisionChange({ tool, target }: ApprovalItem) {
     } else return null;
     if (inherited) lines.push(D.inherited);
     if (failed) lines.push(D.failed);
-    if (needsReview || (human && tool !== 'undo_inspection')) lines.push('최초 판정 · ' + machine);
+    if (recordedVerdict) lines.push(I.recordedVerdict(asVerdict(recordedVerdict)!));
+    else if (needsReview || (human && tool !== 'undo_inspection'))
+      lines.push('최초 판정 · ' + machine);
   }
   if (trial) lines.push(D.trial);
   return { lines, verification };

@@ -19,7 +19,7 @@ class Moment:
     """What the conditions read besides the photo itself, taken at one moment (``moment``)."""
     run: str              # the inspection
     recipe: dict          # what it ran with (``inspection.photo_recipe``)
-    state: dict | None    # the project's settings as they are now; None: there is no project to ask
+    state: dict | None    # the project's settings as they are now; None: there is no project to ask, and no pass
     waiting: frozenset    # the photos whose pass waits for its second person
     stops: pass_stops.Stops | None
 
@@ -38,7 +38,8 @@ def copy_verdict(label, item, facts, now):
     """``(label, reason)``: the folder the copy goes to, and why it is not the one the result says (None: it is).
     ``label`` is the folder of the stored result, ``item`` the photo with its result (``inspection.checked_result``),
     ``facts`` its evidence (``sourceRun``, ``pixels``). Only a pass of a pass/fail inspection is ever changed."""
-    if label != PASS or now.recipe.get("mode") == "sorting" or now.state is None:
+    if label != PASS or now.recipe.get("mode") == "sorting":
         return label, None
-    reason = now.stops.photo(now.recipe, item, facts, now.run, waiting=item["id"] in now.waiting)
-    return (REVIEW, reason) if reason else (label, None)
+    reason = (pass_stops.UNREADABLE if now.state is None   # what cannot be asked is not "nothing in the way"
+              else now.stops.photo(now.recipe, item, facts, now.run, waiting=item["id"] in now.waiting))
+    return pass_stops.current(label, reason), reason

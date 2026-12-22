@@ -128,7 +128,9 @@ AREAS = {
         "acceleration_status": "Show the model's inspection runtime, accelerated runtime options, checks and fallbacks.",
         "acceleration_check": "Read one accelerated-runtime equivalence check report.",
         "cancel_inspection": "Request cancellation of a specified inspection run after approval.",
-        "inspection_results": "Page through inspection photo IDs, verdicts, and evidence reason codes.",
+        "inspection_results": "Page through inspection photo IDs, verdicts, and evidence reason codes. verdict is the "
+                              "current one; recordedVerdict is what was said at the time of a pass that is a "
+                              "re-check now (reasonCode says why). Never report recordedVerdict as the verdict.",
         "inspection_image": "Get a server-only handle for an inspected photo and optional overlay.",
         "review_region": "Use the requested photo's regionDecisions index and evidenceHash to record the human's explicit region decision after approval. A confirmed region is that person's defect opinion on the photo, so a passed photo waits for a check; dismissing a region does not decide the photo.",
         "review_inspection": "Record the human's explicit photo decision after approval. Use the photo's decisionRevision and the run's policyRevision together. Never infer a pass.",
@@ -139,7 +141,8 @@ AREAS = {
         "decisions": (
             "Read decision records including trials, or prepare an authenticated CSV or JSONL download. "
             "These are paged files. The user must click to download each page. "
-            "Do not claim a file was saved, read or delivered."
+            "Do not claim a file was saved, read or delivered. verdict is the current one; recordedVerdict is what was "
+            "said at the time of a pass that is a re-check now. Never report recordedVerdict as the verdict."
         ),
     },
     "exports": {
@@ -201,7 +204,8 @@ AREAS = {
             "Pareto lists the top 20 defect aliases (one photo may count in several). "
             "Hold compares confirmed outcomes for would-pass photos. Never infer safety from zero misses."
         ),
-        "search_decisions": "Find decision records by part number, photo name, defect type or verdict, newest first.",
+        "search_decisions": "Find decision records by part number, photo name, defect type or verdict, newest first. "
+                            "verdict is the current one; recordedVerdict is history.",
         "drift_thresholds": "Read drift_report first. After approval, send thresholds.revision and only the changed alert limits.",
         "send_candidate": "Send the photo for one field decision ID into the project's candidate queue after approval.",
         "field_summary": "Read the counts of field candidates and whether retraining is suggested.",

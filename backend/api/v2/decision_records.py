@@ -489,8 +489,10 @@ class DecisionRecord(BaseModel):
     regions: list[dict]
     overrideHistory: list[dict]
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
-    # 합격으로 남아 있지만 지금 사본이나 통보로 내보내면 재검이 되는 까닭 (pass_stops). 없으면 그대로 내보낸다.
+    # 답한 뒤의 변화로 합격이 재검이 된 까닭 (pass_stops). reasons와 같은 사유다.
     handoutStop: DecisionReason | None = None
+    # 지금은 재검인 합격이 판정 당시에 받은 판정. verdict는 언제나 지금의 판정이다.
+    recordedVerdict: str | None = None
 
     @field_validator("overrideHistory", mode="before")
     @classmethod
@@ -863,7 +865,7 @@ def _good_is_an_opinion(row):
 
 
 def _stands_now(row, state):
-    from . import verdicts
+    from . import pass_stops, verdicts
 
     row.pop("secondCheck", None)
     if verdicts.rejected_first(row) and row.get("verdict") != "불합격":
@@ -882,8 +884,10 @@ def _stands_now(row, state):
             "pending", "agreed", "disagreed"):
         # A line photo carries its own second confirmation (line_inference.confirm_line).
         row["secondCheck"] = row["lineSecondCheck"]["state"]
+    row.pop(pass_stops.RECORDED, None)
     if (reasons := pass_held(row, state)) is not None:
-        row.update(verdict="재검", reasons=reasons)
+        pass_stops.put(row, True)
+        row["reasons"] = reasons
     return row
 
 
@@ -937,11 +941,12 @@ def require_unmasked_summary(project, state, reader):
 OWN_FACTS = ("passBasis", "pixels")   # what the record keeps for the server's own later questions
 
 
-def _name_stops(project, rows, modes):
-    """Beside a stored pass that stays one in the list: why it would not be handed out now (``pass_stops``)."""
+def _stops(project, rows, modes):
+    """``{decision: stop}`` of the stored passes that are none now (``pass_stops``). Asked of the records as they are
+    kept, before anything in them is changed for the reader."""
     from . import pass_stops
 
-    directory = store.v2_dir(project)
+    directory, found = store.v2_dir(project), {}
     passes = []
     for row in rows:
         row.pop(pass_stops.FIELD, None)
@@ -949,17 +954,20 @@ def _name_stops(project, rows, modes):
         if row.get("verdict") == "합격" and not row.get("sorting"):
             passes.append(row)
     if not passes:
-        return
+        return found
     state = store.metadata(project)[0]
     with connection(directory) as db:
         stops = pass_stops.Stops(project, state, db)
         for row in passes:
             if pass_held(row, state) is None and (code := stops.reason(row)):
-                row[pass_stops.FIELD] = pass_stops.shown(code, row.get("fieldAssignment"))
+                found[row["decisionId"]] = pass_stops.shown(code, row.get("fieldAssignment"))
+    return found
 
 
 def decision_response(request, project, rows, limit, format):
     """Use the same page and display policy for browsing, searching and downloading."""
+    from . import pass_stops
+
     directory = store.v2_dir(project)
     more = len(rows) > limit
     rows = rows[:limit]
@@ -968,7 +976,7 @@ def decision_response(request, project, rows, limit, format):
     modes = {}
     reader = getattr(request.state, "review_reader", None)
     review_state = store.metadata(project)[0] if reader else None
-    _name_stops(project, rows, modes)
+    stops = _stops(project, rows, modes)
     for row in rows:
         restore_sorting(row, directory, modes)
         if isinstance(row.get("overrideHistory"), list):
@@ -989,13 +997,17 @@ def decision_response(request, project, rows, limit, format):
                 # Keep the revision count for line confirmations, without a note or decision.
                 row.update(verdict="재검", humanVerdict=None, reasons=[], overrideHistory=[
                     {"revision": index + 1} for index in range(len(row.get("overrideHistory") or []))])
-                for key in ("partCheck", "lineSecondCheck", "secondCheck", "carriedDecision", "handoutStop"):
+                for key in ("partCheck", "lineSecondCheck", "secondCheck", "carriedDecision", pass_stops.RECORDED):
                     row.pop(key, None)
         if (row.get("fieldAssignment") or {}).get("withdrawn"):
             row["fieldAssignment"] = None
         elif (row.get("fieldAssignment") or {}).get("stream") == "audit" and audit_pending(row):
             hide_pending_prediction(row)
-        row["reasonDetails"] = reason_details(row.get("reasons", []), row.get("fieldAssignment"))
+        stop = stops.get(row["decisionId"]) if row.get("verdict") == "합격" else None
+        if stop:
+            pass_stops.put(row, stop)
+            row.update({"reasons": [stop["code"]], pass_stops.FIELD: stop})
+        row["reasonDetails"] = [stop] if stop else reason_details(row.get("reasons", []), row.get("fieldAssignment"))
         model_id = row["modelId"]
         if row.get("modelDisplayName"):
             row["modelDisplayName"] = saved_model_name(row["modelDisplayName"], row.get("modelVersion"), zone)
@@ -1016,16 +1028,15 @@ def decision_response(request, project, rows, limit, format):
     out = io.StringIO(newline="")
     # 사람이 읽는 모델 이름과 짧은 모델 번호를 앞에 두고, 지원 문의용 전체 식별자는 맨 끝에 둔다.
     columns = ("decisionId","time","project","source","modelDisplayName","modelNumber","modelVersion","policyVersion",
-               "policy","photoHash","name","verdict","reasons","regions","overrideHistory","regionDecisions",
+               "policy","photoHash","name","verdict","recordedVerdict","reasons","regions","overrideHistory","regionDecisions",
                "decisionSourceRun","publication","discovery","reasonDetails","passRule","exceptionReason","trial","secondCheck","handoutStop","partCheck","partId","modelId")
-    from . import pass_stops
     from .report_tables import PASS_RULE_LABELS, label, local_timestamp
     from .display_names import zone_label
 
     writer = csv.writer(out)
     shown = zone_label(zone)
     writer.writerow(("판정 번호", f"시각({shown})", "프로젝트", "출처", "모델", "모델 번호", f"모델 생성 시각({shown})",
-                     "판정 기준 버전", "판정 기준", "사진 해시", "사진", "판정", "사유",
+                     "판정 기준 버전", "판정 기준", "사진 해시", "사진", "판정", pass_stops.RECORDED_HEADING, "사유",
                      "영역", "판정 변경 이력", "영역 판정", "이전 검사 번호",
                      "게시", "검사 설정", "사유 상세", "자동 합격 기준", "자동 합격 예외 사유", "검사 구분", "두 사람 확인", pass_stops.Stops(project, None, None).heading, "부품 직접 확인", "부품 번호", "모델 식별자(지원용)"))
     for row in rows:
@@ -1050,8 +1061,8 @@ def decision_response(request, project, rows, limit, format):
             elif col == "partCheck":
                 val = (f"{val['note']} ({val.get('by') or ''} · {local_timestamp(val.get('at'), zone)})"
                        if val else "")
-            elif col == "verdict":
-                val = label(val)
+            elif col in ("verdict", "recordedVerdict"):
+                val = label(val) if val else val
             elif col in ("reasons", "reasonDetails"):
                 val = " / ".join(detail["message"] for detail in row["reasonDetails"])
             if isinstance(val,(dict,list)):
@@ -1551,13 +1562,13 @@ def _published(directory, notice):
         raise CannotTell(stopped)
     if stopped and item.get("verdict") == "합격":
         # A stop that came after the answer does not change the record, but its pass is not handed out any more.
-        item.update(verdict="재검", reasons=[stopped], humanVerdict=None)
+        item.update(verdict=pass_stops.current(item["verdict"], stopped), reasons=[stopped], humanVerdict=None)
         item["reasonDetails"] = [pass_stops.shown(stopped, item.get("fieldAssignment"))]
     if held or item.get("reasons") == [SECOND_CHECK_PENDING]:
         # One person's word is in the history. It is not the verdict of the part.
         item["humanVerdict"] = None
         item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"))
-    for key in OWN_FACTS:
+    for key in (*OWN_FACTS, pass_stops.RECORDED):   # a notice says the verdict of now; the history of the record says the rest
         item.pop(key, None)
     return item
 
