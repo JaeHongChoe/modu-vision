@@ -160,6 +160,53 @@ test('불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 �
   });
 });
 
+test('학습 시작 단추는 안내가 얼마나 길어도 화면 안에 있고 확인란을 가리지 않는다', async ({
+  page,
+}) => {
+  const main = page.locator('#main');
+  const start = main.getByRole('button', { name: '학습 시작', exact: true });
+  const confirm = main.getByRole('checkbox', { name: /운영에 지정할 수 없는 모델임을 알고/ });
+  const reachable = async () => {
+    await expect(start).toBeInViewport({ ratio: 1 });
+    expect(
+      await start.evaluate((button) => {
+        const r = button.getBoundingClientRect();
+        const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return button.contains(top);
+      }),
+    ).toBe(true);
+  };
+  for (const [width, height] of [
+    [1366, 768],
+    [1280, 900],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto('/p/recent-bracket/train?fake=fast,no-pretrained');
+    await expect(confirm).toBeVisible();
+    await expect(start).toBeDisabled();
+    await expect(main.getByText('위의 확인란을 선택하면 학습을 시작할 수 있습니다.')).toBeVisible();
+    await reachable();
+    await capture(page, `train-start-${width}`);
+    // 어떤 글꼴보다도 줄이 높을 때: 안내만으로 창보다 길다
+    await page.addStyleTag({ content: '#main .warn, #main .recap { line-height: 3 !important; }' });
+    const below = await main
+      .locator('.warn')
+      .evaluateAll((notes) => Math.max(...notes.map((n) => n.getBoundingClientRect().bottom)));
+    expect(below).toBeGreaterThan(height);
+    await reachable();
+    await confirm.focus();
+    const [box, bar] = await Promise.all([
+      confirm.boundingBox(),
+      main.locator('.train-acts').boundingBox(),
+    ]);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(bar!.y);
+    await page.keyboard.press('Space');
+    await expect(start).toBeEnabled();
+    await reachable();
+  }
+});
+
 test('사진을 고른 동안 선택 막대가 다음: 학습 단추를 가리지 않는다', async ({ page }) => {
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });

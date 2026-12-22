@@ -315,13 +315,13 @@ function GenericTrainScreen() {
   const deviceProblem = plan.data?.deviceProblem && (
     <DeviceProblemNote device={plan.data.deviceProblem} />
   );
-  const cannotStart =
+  const unavailable =
     plan.isError ||
     !plan.data ||
-    Boolean(
-      plan.data.blockedReason || plan.data.deviceProblem || plan.data.conflictingDuplicates,
-    ) ||
-    (Boolean(blocker) && !confirmed);
+    Boolean(plan.data.blockedReason || plan.data.deviceProblem || plan.data.conflictingDuplicates);
+  const cannotStart = unavailable || (Boolean(blocker) && !confirmed);
+  // 남은 조건이 확인란뿐이면 단추 옆에 적는다. 확인란이 화면 밖에 있을 수 있다.
+  const needsConfirmation = cannotStart && !unavailable;
   const dataProblem =
     !plan.isError && plan.data?.blockedReason ? (
       <TrainingBlocked projectId={projectId} reason={plan.data.blockedReason} />
@@ -393,7 +393,10 @@ function GenericTrainScreen() {
   const retryActions = (integrity = false) => (
     <>
       {!settings && retrainPlan}
-      <div className="center">
+      <div
+        className={integrity ? 'center' : 'center train-acts'}
+        data-bottom-bar={integrity ? undefined : ''}
+      >
         {!integrity && checkSettings}
         <Button
           variant={settings || (integrity && admin) ? 'default' : 'primary'}
@@ -411,6 +414,7 @@ function GenericTrainScreen() {
         {!dataProblem && (
           <LinkButton onClick={() => navigate(`/p/${projectId}/data`)}>{M.backToData}</LinkButton>
         )}
+        {needsConfirmation && <span className="hint">{S.confirmFirst}</span>}
       </div>
     </>
   );
@@ -834,7 +838,8 @@ function GenericTrainScreen() {
       )}
       {startNotice}
       {showRetrain && retrainPlan}
-      <div className="center train-acts">
+      {/* 안내가 길어져도 시작 단추는 늘 화면 안에 있다 */}
+      <div className="center train-acts" data-bottom-bar="">
         {alreadyBuilt && !lastEnded && (
           <>
             {compareLatest && (
@@ -877,7 +882,9 @@ function GenericTrainScreen() {
         {alreadyBuilt && lastEnded && (
           <LinkButton onClick={() => navigate(`/p/${projectId}/result`)}>{viewResult}</LinkButton>
         )}
-        {!alreadyBuilt && <span className="hint">{M.startHint}</span>}
+        {(needsConfirmation || !alreadyBuilt) && (
+          <span className="hint">{needsConfirmation ? S.confirmFirst : M.startHint}</span>
+        )}
       </div>
       <AllowanceLine kind="jobs" />
       {alreadyBuilt && searchBanner}
