@@ -270,7 +270,7 @@ test('반올림하면 같아 보이는 최소 여유와 여유 공간을 관리 
       json: {
         ...(await response.json()),
         ...storage,
-        bytes: { photos: 123, caches: 2, models: 0, runs: 0, linePhotos: 0 },
+        bytes: { photos: 123, caches: 2, models: 0, runs: 0 },
       },
     });
   });
@@ -343,7 +343,7 @@ test('작은 파일, 제외한 프로젝트, 원본 이전 실패 21건을 빠�
       response,
       json: {
         ...report,
-        bytes: { photos: 123, models: 0, runs: 0, caches: 0, linePhotos: 0 },
+        bytes: { photos: 123, models: 0, runs: 0, caches: 0 },
         unavailableProjects: 2,
       },
     });

@@ -107,7 +107,7 @@ function retiredRun(item: ApprovalItem, run: Record<string, unknown>) {
       '장 처리 · 미처리 ' +
       num(total - processed) +
       '장',
-    '확인 대기 ' + num(reviewCount) + '장 · 재검토 필요 ' + num(needsReviewCount) + '장',
+    '재검 대기 ' + num(reviewCount) + '장 · 재검토 필요 ' + num(needsReviewCount) + '장',
     '사람의 판정 이력 · 사진 ' + num(decisions) + '건 · 영역 ' + num(regionDecisions) + '건',
   ];
   switch (item.tool) {

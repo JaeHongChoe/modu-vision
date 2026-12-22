@@ -492,8 +492,8 @@ describe('HTTP 어댑터: 프로젝트 관리와 양품 이름표', () => {
       project({ normalLabel: k.includes('PATCH') ? '양품' : null, latestJob: null }),
     );
     const api = createHttpApi({ fetch: s.fetchImpl });
-    expect((await api.setNormalLabel('p1', '양품', '"seen"')).normalLabel).toBe('양품');
-    await api.setNormalLabel('p1', null, '"seen"');
+    expect((await api.setNormalLabel('p1', '양품')).normalLabel).toBe('양품');
+    await api.setNormalLabel('p1', null);
     expect(s.calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([
       { normalLabel: '양품' },
       { normalLabel: null },
@@ -838,7 +838,6 @@ describe('사이트 기능', () => {
       'acceleration',
       'trainingInsight',
       'labelQuality',
-      'labelRequests',
       'projectAccess',
       'drafts',
     ] as const;
@@ -849,4 +848,42 @@ describe('사이트 기능', () => {
     for (const [adapter, api] of Object.entries(adapters))
       for (const part of parts) expect(api[part], `${adapter}.${part}`).toBeTruthy();
   });
+});
+
+it('나중에 프로젝트를 다시 읽어도 허용을 요청한 창에서 확인한 근거만 보낸다', async () => {
+  const shown = '"release-first"';
+  const s = fakeServer((request) =>
+    request.startsWith('GET')
+      ? new Response(
+          JSON.stringify(
+            project({
+              latestJob: { id: 'j1', kind: 'training', state: 'done' },
+              latestModelId: 'j1',
+              validationPolicy: {
+                releaseRevision: shown,
+                missRateUpper95: null,
+                reason: 'miss_bound_exceeded',
+                effectiveThreshold: 0.8,
+              },
+            }),
+          ),
+          { headers: { etag: '"changed"' } },
+        )
+      : {},
+  );
+  const api = createHttpApi({ fetch: s.fetchImpl });
+  const before = await api.getProject('p1');
+  const releaseRevision = before.passEvidence?.releaseRevision;
+  expect(releaseRevision).toBe(shown);
+  await api.getProject('p1');
+  const input = {
+    enabled: true,
+    reason: 'miss_bound_exceeded' as const,
+    threshold: 0.8,
+    writtenReason: '검증 기준을 확인했습니다.',
+  };
+  await api.setAnomalyOverride!('p1', 'j1', { ...input, releaseRevision });
+  const call = s.calls.at(-1)!;
+  expect(new Headers(call.headers).get('if-match')).toBe(shown);
+  expect(call.body).toEqual(input);
 });

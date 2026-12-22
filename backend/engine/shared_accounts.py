@@ -169,12 +169,8 @@ class AccountStore:
         public['password_change_required']=bool(row['must_change_password'])
         return public
 
-    # Written into audit records for a request without a session. An account that has the name already keeps it.
-    RESERVED=frozenset({'anonymous'})
-
     @staticmethod
     def _check_username(username):
-        if isinstance(username,str) and username.casefold() in AccountStore.RESERVED:raise AccountError('username_taken', 'Username is unavailable', field='username')
         if not isinstance(username,str) or not re.fullmatch(r'[A-Za-z0-9_.@-]{3,80}',username):raise AccountError('invalid_username', 'Username must contain 3 to 80 safe characters', field='username', minLength=3, maxLength=80)
 
     def check_new_account(self,username,display_name=None):
@@ -568,11 +564,6 @@ class AccountStore:
         row = db.execute('INSERT INTO audit VALUES(?,?,?,?,?)',(identifier,time.time(),actor,action,json.dumps({'project':project,'decision':decision,**details})))
 
         db.execute("DELETE FROM audit WHERE rowid<=?", (row.lastrowid - 100000,))
-
-    def record_action(self, actor, action, decision='allowed', **details):
-        """A server-wide action of an administrator, in the same record as permission changes."""
-        with self._db() as db:
-            self._audit(db, actor, action, None, decision, **details)
 
     def _require_session(self,db,actor,token,action,project):
         # Internal administration calls retain their explicit trusted boundary;

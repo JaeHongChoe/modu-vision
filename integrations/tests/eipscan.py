@@ -17,7 +17,6 @@ import time
 from enip import (CONNECTION_MANAGER, ENCAP, FORWARD_CLOSE, FORWARD_OPEN, ITEM_CONNECTED_DATA, ITEM_NULL,
                   ITEM_UNCONNECTED_DATA, REGISTER, SEND_RR, UNREGISTER, cpf, encapsulate, parse_cpf)
 from enip_io import CONFIG, INPUT, ITEM_SEQUENCED_ADDRESS, ITEM_SOCKADDR_TO, OT_SIZE, OUTPUT, TO_SIZE, newer
-from line_platform import COMMAND_WORDS, STATUS_WORDS
 
 VENDOR = 0x4D4F
 _serials = itertools.count(random.randrange(1, 30000))
@@ -118,7 +117,7 @@ class Scanner:
             while True:
                 self.ot_sequence = (self.ot_sequence + 1) % (1 << 32)
                 data = (struct.pack("<H", self.ot_sequence & 0xFFFF) + struct.pack("<I", 1 if self.run else 0)
-                        + struct.pack(f"<{COMMAND_WORDS}H", *self.command, *[0] * (COMMAND_WORDS - len(self.command))))
+                        + struct.pack("<2H", *self.command))
                 self.udp.sendto(cpf([(ITEM_SEQUENCED_ADDRESS, struct.pack("<II", self.ot_id, self.ot_sequence)),
                                      (ITEM_CONNECTED_DATA, data)]), self.io_address)
                 self.counts["produced"] += 1
@@ -143,7 +142,7 @@ class Scanner:
             self.counts["stale"] += 1
             return
         self.last_to = sequence
-        self.status = list(struct.unpack_from(f"<{STATUS_WORDS}H", payload, 2))
+        self.status = list(struct.unpack_from("<13H", payload, 2))
         self.status_at = time.monotonic()
         self.counts["consumed"] += 1
 

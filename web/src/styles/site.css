@@ -1127,10 +1127,6 @@ details.prelabel-panel > summary {
 .modal .folder-path {
   display: block;
 }
-.withdrawn-copies {
-  max-height: 20rem;
-  overflow-y: auto;
-}
 .folder-roots {
   margin: var(--s-1) 0 0;
   padding-left: var(--s-4);

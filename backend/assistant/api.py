@@ -566,32 +566,6 @@ def install(app, core, data, origin):
 
             return decision_preview(core, user, name, target)
 
-        def check_model(project_id, model_id):
-            from backend.api.v2 import model_version
-
-            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
-            project = core.state.context_registry.local_project(project_id, scoped)
-            if not isinstance(model_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", model_id):
-                return None  # the tool's own check refuses it
-            return model_version.version(project, model_id)
-
-        def check_threshold(project_id, changes):
-            from backend.api.v2 import routes, store
-
-            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
-            project = core.state.context_registry.local_project(project_id, scoped)
-            return routes.default_review_threshold(project, store.read_state(project), changes)
-
-        def check_waiting(project_id, state=None):
-            from .settings_preview import waiting_checks
-
-            return waiting_checks(core, user, project_id, state)
-
-        def check_rules(project_id):
-            from .decision_preview import project_revision
-
-            return project_revision(core, user, project_id)
-
         def check_deletion(name, target):
             if name == "delete_project":
                 from .project_deletion import preview
@@ -618,10 +592,6 @@ def install(app, core, data, origin):
             check_destination=check_destination,
             check_deletion=check_deletion,
             check_decision=check_decision,
-            check_rules=check_rules,
-            check_threshold=check_threshold,
-            check_waiting=check_waiting,
-            check_model=check_model,
             check_operation=check_operation,
             check_label_source=check_label_source,
             check_creation=can_create,
@@ -642,10 +612,8 @@ def install(app, core, data, origin):
         )
         rt.event(run, "plan", "요청 내용을 확인하고 실행할 수 있는 작업인지 판단합니다.",
                  before_commit=bind_uploads)
-        from backend.api.v2 import shown
-
         run["client"] = httpx.AsyncClient(
-            transport=httpx.ASGITransport(shown.assistant_app(app)), base_url=origin, headers=headers
+            transport=httpx.ASGITransport(app), base_url=origin, headers=headers
         )
         rt.tasks[run["id"]] = run
         run["task"] = asyncio.create_task(rt.loop(run))

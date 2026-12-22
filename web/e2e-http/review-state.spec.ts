@@ -7,7 +7,6 @@ import {
   api,
   call,
   detectionImage,
-  openPhotos,
   seedDetection,
   shot,
   trainFast,
@@ -93,20 +92,20 @@ test('서버 GPU 화면은 서버가 보고한 장치와 같고, 관리자 설�
   if (usable === 0) {
     // 학습에 쓸 수 있는 GPU가 없으면 적용되지 않는 설정 칸을 내놓지 않는다
     await expect(page.getByText(/GPU 선택과 동시 학습 수 설정은 적용되지 않습니다/)).toBeVisible();
-    await expect(page.getByLabel('동시 학습 수')).toHaveCount(0);
+    await expect(page.getByLabel('동시에 돌 학습 수')).toHaveCount(0);
     await expect(page.getByText('학습에 사용', { exact: true })).toHaveCount(0);
     await expect(page.getByText('학습에 사용 허용', { exact: true })).toHaveCount(0);
     expect(errors).toEqual([]);
     return;
   }
-  // 설정: 동시 학습 수를 바꾸고 되돌린다
+  // 설정: 동시에 돌 학습 수를 바꾸고 되돌린다
   // 칸에는 서버가 준 값(정하지 않았으면 GPU 수)이 들어 있고, 기본값이 쓸 수 있는 GPU 수라고 말한다
-  await expect(page.getByLabel('동시 학습 수')).toHaveValue(String(maxConcurrentJobs));
+  await expect(page.getByLabel('동시에 돌 학습 수')).toHaveValue(String(maxConcurrentJobs));
   if (defaultConcurrency === usable)
     await expect(
       page.getByText(`정하지 않으면 학습에 쓸 수 있는 GPU 수(${usable})가 기본값입니다.`),
     ).toBeVisible();
-  await page.getByLabel('동시 학습 수').fill('3');
+  await page.getByLabel('동시에 돌 학습 수').fill('3');
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await expect(
     page.getByText('저장했습니다. 대기 중인 학습을 포함해 다음 GPU 배정부터 적용됩니다.', {
@@ -294,8 +293,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
     'href',
     `/p/${id}/operate/inspect/${first}`,
   );
-  // 비교 창이 사진을 가려 확정을 받지 않는 동안이므로, 받을 때까지 기다리지 않고 바로 누른다.
-  await page.keyboard.press('f');
+  await confirmKey(page, 'f');
   await page.keyboard.press('ArrowRight');
   await verify(second, blocked.id, '이번');
   await dialog.getByRole('button', { name: '이전 검사 사진', exact: true }).click();
@@ -431,7 +429,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   await expect(other.locator('.held-list')).toHaveCount(0);
   await expect(other.getByRole('button', { name: '평가 목록에 담기' })).toBeDisabled();
   await other.close();
-  await page.getByRole('link', { name: '날짜별 판정 변화 보기' }).click();
+  await page.getByRole('link', { name: '변화 감지 보기' }).click();
   // 이 프로젝트는 운영 모델을 지정하지 않았으므로 변화 감지는 그 이유와 할 일을 한 번 말한다
   await expect(page.getByRole('heading', { name: '운영 모델이 아직 없습니다' })).toBeVisible();
   await fieldCapture(page, 'inspected');
@@ -616,12 +614,7 @@ test('같은 사진 두 장을 키보드로 연달아 확정하면 이전 근거
     );
   };
   const original = await inspect(701, 703);
-  const shown = await rows(original.id);
-  await openPhotos(
-    runPath(original.id),
-    shown.map((row) => row.id),
-  );
-  for (const row of shown) {
+  for (const row of await rows(original.id)) {
     await api(`${runPath(original.id)}/photos/${row.id}/decision`, {
       decision: 'OK',
       revision: row.decisionRevision,
@@ -766,7 +759,6 @@ test('원래 검사에서 판정이 바뀌거나 같은 사진의 판정이 서�
   };
   const decide = async (run: string, row: Row, decision: string, override = false) => {
     const { policyRevision } = await api<Run>(`/projects/${id}/inspections/${run}`);
-    if (decision !== 'NG') await openPhotos(`/projects/${id}/inspections/${run}`, [row.id]);
     await api(`/projects/${id}/inspections/${run}/photos/${row.id}/decision`, {
       decision,
       revision: row.decisionRevision,

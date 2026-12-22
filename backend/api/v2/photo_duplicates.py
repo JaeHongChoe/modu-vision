@@ -7,11 +7,6 @@ from . import access, photo_pages, store
 from .errors import ApiV2Error
 
 
-def requested(state):
-    """A photo another person is asked to check must not disappear as a spare copy."""
-    return {record["photoId"] for record in state.get("labelRequests", {}).values()}
-
-
 def _organized(db, ids):
     """These records are keyed by photo id. Equal pixels do not make them interchangeable."""
     ids = list(ids)
@@ -48,7 +43,7 @@ def review_page(db, state, photos, duplicates):
     rows = db.execute(f"SELECT id,json_set(body,'$.split',split) FROM photos WHERE id IN ({marks})",
                       list(originals))
     first = {pid: json.loads(body) for pid, body in rows}
-    protected = _organized(db, originals | copies.keys()) | state.get("expertFlags", {}).keys() | requested(state)
+    protected = _organized(db, originals | copies.keys()) | state.get("expertFlags", {}).keys()
     return {pid: _info(other, first[other], pid, photos[pid], protected) for pid, other in copies.items()}
 
 
@@ -67,7 +62,7 @@ def verify(request, project, state, ids, checks, resolve):
     if resolve and ids[0] not in checked:
         raise changed
     with photo_pages.connection(project) as db:
-        protected = _organized(db, checked) | state.get("expertFlags", {}).keys() | requested(state)
+        protected = _organized(db, checked) | state.get("expertFlags", {}).keys()
     photos = state["photos"]
     for pid, stamp in checks.items():
         other = first[pid]

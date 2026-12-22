@@ -30,7 +30,6 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
   const busy = control.isPending || cancel.isPending || confirm;
   const marker = watch.publication === 'marker';
   const stopping = run.state === 'stopping';
-  const replaced = run.replacedPhotos?.count ?? 0;
   const error = control.error ?? cancel.error;
   return (
     <Card pad className="stack watch-panel" aria-labelledby="watch-title">
@@ -69,15 +68,9 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
       </div>
       <div className="run-counts" role="group" aria-label={L.live.title} aria-live="polite">
         <div className="n">
-          <b>{run.processed - replaced}</b>
+          <b>{run.processed}</b>
           <span>{L.live.processed}</span>
         </div>
-        {replaced > 0 && (
-          <div className="c">
-            <b>{replaced}</b>
-            <span>{L.live.replacedLabel}</span>
-          </div>
-        )}
         {run.duplicateFrames && (
           <div className="c">
             <b>{run.duplicateFrames.skipped}</b>

@@ -360,7 +360,7 @@ test('검사 프로젝트: 미리보기, 검사 전처리 설정·끄기, 검사
   const recipePath = '**/enhancement/recipe';
   await page.route(recipePath, (route) => route.abort('connectionreset'));
   await page.reload();
-  await expect(page.getByText('현재 설정된 검사 전처리를 읽지 못했습니다.')).toBeVisible();
+  await expect(page.getByText('지금 설정된 검사 전처리를 읽지 못했습니다.')).toBeVisible();
   await expect(page.getByText('꺼짐 (기본)')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '이 방법을 검사 전처리로 설정' })).toHaveCount(0);
   await page.unroute(recipePath);

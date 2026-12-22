@@ -2,7 +2,7 @@
  * 관리자 설정 문구: 관리 요약, 사전 학습 파일(올리기·승인), 백업 기록, GPU 화면의 장치 안내.
  * 어조는 합니다체, 버튼·제목은 짧은 명사구. 용어는 messages.ts의 용어집을 따른다.
  */
-import type { BackupOverview, PretrainedFile } from './api/generated';
+import type { PretrainedFile } from './api/generated';
 import { num } from './domain/num';
 
 type FileState = PretrainedFile['state'];
@@ -13,7 +13,7 @@ export const summary = {
   group: '개요',
   nav: '요약',
   title: '관리 요약',
-  lead: '사용자, 저장 공간, 백업, GPU, 알림과 사전 학습 파일의 현재 상태입니다. 확인이 필요한 항목이 먼저 보입니다. 30초마다 새로 읽습니다.',
+  lead: '사용자, 저장 공간, 백업, GPU, 알림과 사전 학습 파일의 지금 상태입니다. 확인이 필요한 항목이 먼저 보입니다. 30초마다 새로 읽습니다.',
   loading: '관리 요약을 읽는 중입니다.',
   failed: '관리 요약을 읽지 못했습니다. 각 관리 화면에서 상태를 확인하십시오.',
   open: '열기',
@@ -48,11 +48,8 @@ export const summary = {
       '단일 사용자 설치에는 서버 백업 예약이 없습니다. 백업 방법은 관리자 안내를 확인하십시오.',
     last: (when: string | null) => (when ? `마지막 성공 ${when}` : '성공한 백업 기록 없음'),
     next: (when: string | null) => (when ? `다음 예약 ${when}` : '예약 켜짐 · 다음 시각 확인 불가'),
-    lowSpace: '디스크 여유 공간이 부족해 다음 백업이 실패할 수 있습니다.',
     off: '예약 꺼짐. 시범 운영에는 예약 백업이 필요합니다.',
     unknown: '예약 상태를 확인할 수 없습니다.',
-    missing: '설치된 백업 예약이 없습니다. 저장 공간에서 설치 명령을 확인하십시오.',
-    other: '설치된 백업 예약이 다른 데이터 폴더를 백업합니다.',
     latestFailed: (when: string | null) =>
       when ? `최근 백업 실패 · 종료 ${when}` : '최근 백업 실패 · 종료 시각 확인 불가',
     unfinished: (when: string | null) =>
@@ -100,6 +97,7 @@ export const summary = {
     failed: (n: number) => `전송하지 못한 운영 알림 ${ko(n)}건`,
     retrying: (n: number) => `재전송 대기 중인 운영 알림 ${ko(n)}건`,
     held: (n: number) => `웹훅 전송을 보류한 운영 알림 ${ko(n)}건`,
+    heldNotices: (n: number) => `프로젝트 설정을 읽을 수 없어 보류한 합격 통보 ${ko(n)}건`,
     suspended: (n: number) => `운영 모델의 자동 불합격이 중지된 프로젝트 ${ko(n)}개`,
     blockedMail: (n: number) => `메일 중계 서버 설정 확인이 필요한 프로젝트 ${ko(n)}개`,
     stopped: (n: number) => `멈춘 검사 입력 ${ko(n)}곳`,
@@ -124,7 +122,6 @@ export const summary = {
       backup_overdue: '예정된 시간 안에 백업이 끝나지 않음',
       low_disk_space: '데이터 디스크 여유 공간 부족',
       designation_removed: '운영 모델 지정 해제',
-      model_files_changed: '운영 모델 파일 변경',
     } as Record<string, string>,
   },
   pretrained: {
@@ -142,7 +139,7 @@ export const pretrained = {
   nav: '사전 학습 파일',
   title: '사전 학습 파일',
   lead: '불량 위치 검출과 영역 분할은 승인된 사전 학습 파일에서 학습을 시작해야 운영 검사에 쓸 수 있습니다. 제품에는 이 파일이 들어 있지 않으며 서버가 자동으로 받지 않습니다. 사용 조건을 검토한 파일을 올리고 검토 내용을 기록하십시오.',
-  rule: '서버는 받은 파일의 전체 SHA-256을 다시 계산해 승인 대상 파일과 같을 때만 설치합니다. 해시가 다르면 설치를 거절하고 임시 파일의 삭제 여부를 표시합니다.',
+  rule: '서버는 받은 파일의 전체 SHA-256을 다시 계산해 승인 대상 파일과 같을 때만 설치합니다. 해시가 다르면 설치를 거절하고 임시 파일을 지웠는지 알려 드립니다.',
   disabled:
     '승인한 파일도 학습에 쓰지 않도록 설정되어 있습니다. 서버 실행 설정에서 사전 학습을 켠 뒤 승인된 파일로 다시 학습하십시오.',
   loading: '사전 학습 파일 상태를 읽는 중입니다.',
@@ -213,7 +210,7 @@ export const pretrained = {
   sending: '보내는 중',
   pause: '멈춤',
   resume: '이어 올리기',
-  paused: '전송을 멈췄습니다. 받은 부분은 서버에 남아 있습니다.',
+  paused: '멈췄습니다. 받은 부분은 서버에 남아 있습니다.',
   pending: (name: string, received: string, total: string) =>
     `이전에 올리다 멈춘 파일이 있습니다: ${name} · ${num(received)} / ${total}. 같은 파일을 고르면 이어서 올립니다.`,
   selected: (file: string) => `고른 파일 · ${file}`,
@@ -268,43 +265,7 @@ export const pretrainedPath = {
     '승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 사용할 수 없습니다. 서버 실행 설정에서 사전 학습을 켠 뒤 승인된 파일로 다시 학습하십시오.',
 };
 
-/** 저장 공간: 출력 폴더의 검사 사본 정리 결과. 서버가 기록한 사본만 자동으로 지운다. */
-export const copyReports = {
-  title: '검사 사본 정리',
-  lead: '서버가 출력 폴더에 직접 기록한 사본만 보관 기한이 지나면 지웁니다. 기록이 없는 사본은 자동으로 지우지 않으므로 필요 없으면 서버에서 직접 지우십시오.',
-  loading: '검사 사본 정리 결과를 읽는 중입니다.',
-  failed: '검사 사본 정리 결과를 읽지 못했습니다.',
-  empty: '등록한 출력 폴더가 없습니다.',
-  days: '보관 기한',
-  daysValue: (days: number) => (days ? `${ko(days)}일` : '자동으로 지우지 않음'),
-  checked: '마지막 점검',
-  notChecked: '아직 점검하지 않음',
-  removed: '지운 사본',
-  removedValue: (last: number, total: number, when: string | null) =>
-    total
-      ? `마지막 점검 ${ko(last)}장 · 누적 ${ko(total)}장${when ? ` · 최근 삭제 ${when}` : ''}`
-      : '없음',
-  left: '남긴 사본',
-  leftNone: '없음',
-  reasons: {
-    not_expired: '보관 기한 전',
-    changed: '저장한 뒤 바뀌었거나 다른 파일로 교체됨',
-    input: '입력 폴더 안에 있음',
-    folder_changed: '출력 폴더가 다른 폴더로 바뀜',
-    unavailable: '읽거나 지울 수 없음',
-  } as Record<string, string>,
-  leftValue: (reason: string, count: number) => `${reason} ${ko(count)}장`,
-  unrecorded: '기록이 없는 사본',
-  unrecordedValue: (count: number | null, when: string | null) =>
-    count === null ? '아직 세지 않음' : `${ko(count)}장${when ? ` · ${when} 확인` : ''}`,
-  unrecordedNote:
-    '이전 버전이 만들었거나 사람이 옮긴 사본입니다. 자동으로 지우지 않습니다. 필요 없는 사본은 아래 위치에서 확인한 뒤 직접 지우십시오.',
-  folders: (names: string[], more: boolean) => `위치: ${names.join(', ')}${more ? ' 등' : ''}`,
-};
-
 export const backups = {
-  skipped: (count: number) =>
-    `제품이 만든 자료가 아닌 파일 ${ko(count)}개 제외. 이름은 백업을 실행한 서버의 출력에 있습니다.`,
   title: '백업',
   lead: '서버에서 실행한 수동·예약·업그레이드 전 백업을 최근 20건까지 표시합니다. 복원 시점과 백업 성공 시점은 별도입니다.',
   single:
@@ -315,31 +276,20 @@ export const backups = {
   failed: '백업 기록을 읽지 못했습니다.',
   lastSuccess: '마지막 성공',
   schedule: '예약',
-  scheduleState: (state: BackupOverview['schedule'], next: string | null) =>
+  scheduleState: (state: 'active' | 'inactive' | 'unknown', next: string | null) =>
     state === 'active'
       ? next
         ? `켜짐 · 다음 ${next}`
         : '켜짐 · 다음 시각 확인 불가'
       : state === 'inactive'
         ? '꺼짐'
-        : state === 'missing'
-          ? '설치되지 않음'
-          : state === 'other'
-            ? '다른 데이터 폴더의 예약'
-            : '상태 확인 불가',
+        : '상태 확인 불가',
   scheduledFailure: '예약 실패',
-  files: '백업 파일 전체 크기',
-  filesTotal: (count: number, size: string) => (count ? `${ko(count)}개 · ${size}` : '없음'),
-  filesKept: (count: number, size: string) =>
-    `이 중 직접 실행한 백업과 업그레이드 전 백업 ${ko(count)}개 · ${size}는 자동으로 지우지 않습니다. 필요한 백업을 다른 디스크에 옮겨 확인한 뒤 서버에서 정리하십시오.`,
-  filesScope: '서버의 기본 백업 폴더만 셉니다. 다른 위치에 만든 백업은 따로 확인하십시오.',
-  filesUnknown: '백업 폴더를 읽지 못해 크기를 확인할 수 없습니다. 서버에서 확인하십시오.',
-  lowSpace:
-    '디스크 여유 공간이 부족해 다음 백업이 실패할 수 있습니다. 오래된 백업을 다른 디스크로 옮겨 공간을 확보하십시오.',
   none: '기록 없음',
   unknownTime: '확인 불가',
+  off: '예약이 꺼져 있습니다. 시범 운영에는 예약 백업이 필요합니다. 관리자 안내의 백업 절에 따라 예약을 켜십시오.',
   issue: {
-    backup_failed: '마지막 예약 백업이 실패했습니다. 실패 사유를 확인하십시오.',
+    backup_failed: '마지막 예약 백업이 실패했습니다. 서버의 백업 로그를 확인하십시오.',
     backup_overdue: '예정된 시간 안에 백업이 끝나지 않았습니다. 예약과 서버 상태를 확인하십시오.',
   } as Record<string, string>,
   empty: '아직 백업 기록이 없습니다. 첫 백업 후 이곳에서 성공 시각과 사진·판정 수를 확인하십시오.',
@@ -351,6 +301,8 @@ export const backups = {
   interrupted:
     '완료 미확인은 시작 기록만 있는 백업입니다. 서버에서 진행 여부와 로그를 확인하십시오. 중단됐으면 새 파일 이름으로 다시 백업하십시오.',
   nextStep: '서버에서 실패 사유를 해결하고 새 파일 이름으로 다시 백업하십시오.',
+  unknownSchedule:
+    '예약 상태를 확인하지 못했습니다. 서버에서 예약 실행 상태와 다음 시각을 확인하십시오.',
   restoreTitle: '마지막 복원',
   archiveDigest: '복원에 사용한 파일의 SHA-256',
   checkDigest:
@@ -382,10 +334,6 @@ export const backups = {
   restoreFailed: '복원 결과를 읽지 못했습니다. 서버의 복원 로그를 확인하고 원본과 대조하십시오.',
   restoreCounts: (projects: number, photos: number, models: number, decisions: number) =>
     `복원 당시 프로젝트 ${ko(projects)}개 · 사진 ${ko(photos)}장 · 모델 ${ko(models)}개 · 판정 ${ko(decisions)}건`,
-  linePhotosMissing: (project: string, n: number | null, decisions: readonly string[]) =>
-    n === null
-      ? `프로젝트 ${project} · 라인 사진의 보관 기록을 읽지 못해 빠진 사진이 있는지 확인하지 못했습니다. 서버의 로그를 확인하십시오.`
-      : `프로젝트 ${project} · 재검·불합격이거나 사람이 판정한 라인 기록 ${ko(n)}건의 보관한 사진이 없거나 검사 당시와 다릅니다. 부품을 직접 확인하십시오. 결정 번호 ${decisions.slice(0, 5).join(', ')}${n > 5 ? ` 외 ${ko(n - Math.min(5, decisions.length))}건` : ''}`,
   resetTitle: '복원 당시 제외된 항목',
   resetUnknown:
     '이 복원 기록에서는 제외 항목을 확인할 수 없습니다. 서버의 복원 출력과 연결 설정을 대조하십시오.',
@@ -412,122 +360,6 @@ export const backups = {
     const t = Math.round(s);
     return t >= 60 ? `${Math.floor(t / 60)}분 ${t % 60}초` : `${t}초`;
   },
-};
-
-/** 저장 공간 화면: 업그레이드 전후에 같은 사진의 판정을 대조한 결과, 기준 자료, 막힌 전환의 승인. */
-export const upgradeComparison = {
-  title: '업그레이드 전후 판정 대조',
-  lead: '서버를 업그레이드할 때 같은 사진을 이전 버전과 새 버전으로 판정해 대조합니다. 불합격이나 재검이던 사진이 합격으로 바뀌거나 대조하지 못하면 전환을 막고 이전 버전으로 되돌립니다.',
-  treatment:
-    '모델의 답만 대조합니다. 자동 합격 보류와 사람의 판정은 넣지 않으므로 두 번째 사람의 확인을 기다리는 합격도 합격의 근거로 쓰지 않습니다. 사진 수에 적은 이전 판정은 저장된 기록 그대로이며, 폴더 검사와 실시간 검사에서 두 번째 확인을 기다리는지는 반영하지 않습니다.',
-  loading: '업그레이드 대조 기록을 읽는 중입니다.',
-  failed: '업그레이드 대조 기록을 읽지 못했습니다.',
-  unreadable: (n: number) =>
-    `읽지 못한 대조 보고서가 ${ko(n)}건 있습니다. 서버의 backups/upgrades 폴더를 확인하십시오.`,
-  empty: '아직 업그레이드 전후를 대조한 기록이 없습니다.',
-  latest: '마지막 대조',
-  earlier: '이전 대조',
-  earlierCount: (n: number) => `이전 대조 ${ko(n)}건`,
-  release: (sha: string) => `새 버전 ${sha.slice(0, 12)}`,
-  result: {
-    passed: '새로 합격한 사진 없음',
-    blocked: '전환 차단',
-    overridden: '관리자 승인 후 계속',
-  },
-  outcome: {
-    opened: '새 버전으로 전환했습니다.',
-    returned: '이전 버전의 코드와 데이터로 자동으로 되돌렸습니다.',
-    kept: '새 버전이 이미 기록을 남겨 자동으로 되돌리지 않았습니다. 되돌릴지 담당자가 정해야 합니다.',
-    return_failed:
-      '자동으로 되돌리지 못했습니다. 서버에서 업그레이드 출력과 서비스 상태를 확인하십시오.',
-    returned_by_person: '담당자가 이전 버전으로 되돌렸습니다.',
-  },
-  notSwitched: '전환하지 않았습니다.',
-  finding: {
-    new_pass: '불합격이나 재검이던 사진이 합격으로 바뀜',
-    pass_released: '자동 합격 보류가 풀림',
-    not_compared: '새 버전이 모델 판정을 내지 못한 사진',
-    too_few: '모델 판정을 대조한 사진이 부족함',
-    no_photos: '대조할 사진이 없는 운영 모델',
-    reference_missing: '고정한 기준 자료를 읽을 수 없음',
-    model_changed: '운영 모델이 바뀜',
-    capture_failed: '이전 버전의 답을 기록하지 못함',
-    comparison_failed: '새 버전에서 대조를 마치지 못함',
-  },
-  findingsTitle: '전환을 막은 항목',
-  photosTitle: '판정이 바뀐 사진',
-  change: {
-    new_pass: '새로 합격',
-    not_compared: '대조하지 못함',
-    both_none: '두 버전 모두 판정 없음',
-    lost_pass: '합격에서 재검·불합격',
-    changed: '그 밖의 변화',
-  },
-  shown: (shown: number, total: number) =>
-    `${ko(total)}건 가운데 ${ko(shown)}건을 표시합니다. 전체 목록은 서버의 보고서에 있습니다.`,
-  modelCols: [
-    '프로젝트',
-    '대조한 사진',
-    '새로 합격',
-    '합격에서 재검·불합격',
-    '그 밖의 변화',
-    '대조하지 못함',
-    '점수 이동',
-  ],
-  photoCols: ['프로젝트', '사진', '이전 버전', '새 버전', '변화'],
-  photos: (judged: number, photos: number) => `${ko(judged)} / ${ko(photos)}장`,
-  notPassed: (n: number) =>
-    n ? `이전 판정이 불합격·재검 ${ko(n)}장` : '이전 판정이 불합격·재검인 사진 없음',
-  count: (n: number) => `${ko(n)}장`,
-  score: (n: number, most: number) => (n ? `${ko(n)}장 · 최대 ${most.toFixed(4)}` : '없음'),
-  basis: {
-    pinned: '고정한 기준 자료',
-    recent: '최근 판정한 사진',
-    other_model: '다른 모델로 최근 판정한 사진',
-    registered: '프로젝트에 등록한 사진',
-  },
-  approvedBy: (by: string, when: string) => `승인 ${by} · ${when}`,
-  approve: '이 결과를 승인하고 전환 허용…',
-  approveTitle: '막힌 전환 승인',
-  approveBody:
-    '표시된 항목만 승인합니다. 승인한 뒤 서버에서 같은 버전으로 업그레이드를 다시 실행하십시오. 그때 승인하지 않은 변화가 나오면 다시 막습니다. 승인한 사람과 사유는 기록에 남습니다.',
-  reason: '승인 사유',
-  reasonHint: '확인한 사진과 판단 근거를 10자 이상 적으십시오.',
-  password: '본인 비밀번호',
-  submit: '승인',
-  submitting: '승인하는 중',
-  cancel: '취소',
-  approveFailed: '승인하지 못했습니다. 잠시 뒤 다시 시도하십시오.',
-  approved: '승인을 기록했습니다. 서버에서 같은 버전으로 업그레이드를 다시 실행하십시오.',
-  referenceTitle: '대조할 기준 자료',
-  referenceLead: (recent: number, notPassed: number) =>
-    `고정하지 않으면 운영 모델마다 최근 판정한 사진 ${ko(recent)}장과, 그 밖의 불합격·재검 사진을 최근 순으로 ${ko(notPassed)}장까지 대조합니다. 불량 사진이 들어 있는 검사를 고정하면 업그레이드마다 같은 사진으로 대조합니다.`,
-  noModels: '운영 모델을 지정한 프로젝트가 없습니다.',
-  defaultSet: '최근 판정한 사진',
-  pinnedSet: (photos: number, when: string | null, by: string | null) =>
-    `고정한 검사 · 사진 ${ko(photos)}장${when ? ` · ${when}` : ''}${by ? ` · ${by}` : ''}`,
-  referenceUnreadable:
-    '고정한 검사의 사진을 모두 읽을 수 없습니다. 이대로 업그레이드하면 전환이 막힙니다. 다른 검사를 고정하십시오.',
-  referenceCols: ['프로젝트', '기준 자료', '작업'],
-  choose: '검사 선택…',
-  chooseAria: (name: string) => `${name} 기준 자료로 쓸 검사 선택`,
-  chooseLabel: '기준 자료로 쓸 검사',
-  chooseLoading: '검사 목록을 읽는 중입니다.',
-  chooseFailed: '검사 목록을 읽지 못했습니다.',
-  chooseEmpty: '끝난 검사가 없습니다.',
-  run: (when: string | null, total: number, notPassed: number) =>
-    `${when ?? '시각 미확인'} · 사진 ${ko(total)}장 · 불합격·재검 ${ko(notPassed)}장`,
-  pin: '기준 자료로 고정',
-  unpin: '고정 해제',
-  unpinAria: (name: string) => `${name} 기준 자료 고정 해제`,
-  referenceFailed: '기준 자료를 바꾸지 못했습니다. 잠시 뒤 다시 시도하십시오.',
-  keptTitle: '되돌리기용 사본',
-  kept: (previous: string, when: string | null) =>
-    `이전 버전 ${previous.slice(0, 12)}의 코드와 데이터를 ${when ?? '확인하지 못한 시각'}까지 보관합니다.`,
-  keptOpen:
-    '라인 입력을 다시 연 뒤에는 자동으로 되돌리지 않습니다. 서버에서 아래 명령을 실행하면 먼저 사라질 판정, 놓침, 보류의 목록을 표시하고, 그 목록을 확인한 사람이 다시 실행해야 되돌립니다.',
-  keptUnfinished:
-    '끝나지 않은 업그레이드의 사본입니다. 서버에서 아래 명령으로 이전 버전으로 되돌린 뒤 다시 업그레이드하십시오.',
 };
 
 /** GPU 화면: 학습 장치가 GPU가 아닐 때 한 번만 말하고, 쓸 수 없는 설정은 감춘다. */

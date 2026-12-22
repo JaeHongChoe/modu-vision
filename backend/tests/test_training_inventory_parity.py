@@ -83,7 +83,7 @@ def test_unreadable_eligible_image_does_not_silently_disappear(tmp_path, monkeyp
     image(path)
     dataset = ClassificationDataset(source)
     assert [p for p, _ in dataset.samples] == [path]
-    def denied_read(candidate, **options):
+    def denied_read(candidate):
         raise PermissionError('fixture unreadable image')
     monkeypatch.setattr('backend.engine.dataset_loaders._read_image_rgb', denied_read)
     with pytest.raises(PermissionError, match='fixture unreadable image'):

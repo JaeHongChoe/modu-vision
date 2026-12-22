@@ -1,7 +1,6 @@
 """Operation trends: daily yield and review rate, defect Pareto, held-pass comparison and search."""
 import csv
 from datetime import datetime, timedelta, timezone
-import hashlib
 import io
 import json
 import os
@@ -11,8 +10,8 @@ from unicodedata import normalize
 
 import pytest
 
-from backend.api.v2 import line_originals, operation_trends as trends
-from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixture)
+from backend.api.v2 import operation_trends as trends
+from backend.tests.test_api_v2 import create, server  # noqa: F401  (fixture)
 
 
 def at(days_ago=0, hour=3):
@@ -37,6 +36,12 @@ def line(did, verdict, *, model_verdict="OK", human=None, when=None, part=None, 
     if human:
         item["initialVerdict"] = extra.get("initialVerdict", "재검")
     return item
+
+
+def decided(item):
+    """The record with the action its person's verdict comes from: a verdict nobody gave is none (``verdicts.line``)."""
+    return dict(item, overrideHistory=[dict(actor="reviewer", at=item["time"], revision=1, event="decision",
+                                            decision=item["humanVerdict"], previous=None)])
 
 
 def test_fact_of_line_and_folder_records():
@@ -248,18 +253,13 @@ def test_trends_days_pareto_and_hold(server, monkeypatch):
         line("p1", "합격", when=at(0)), line("p2", "합격", when=at(0)),
         line("f1", "불합격", model_verdict="NG", regions=[{"cls": "scratch"}], when=at(0)),
         line("f2", "불합격", model_verdict="NG", regions=[{"cls": "scratch"}, {"cls": "dent"}], when=at(1)),
-        line("h1", "합격", human="OK", when=at(1)),
-        line("h2", "불합격", human="NG", when=at(1), part="LOT-7781-A", fieldImageAvailable=True),
+        decided(line("h1", "합격", human="OK", when=at(1))),
+        decided(line("h2", "불합격", human="NG", when=at(1), part="LOT-7781-A", fieldImageAvailable=True)),
         line("h3", "재검", when=at(2)),
-        line("audit", "합격", human="OK", stream="audit", when=at(2)),
+        line("audit", "합격", stream="audit", initialVerdict="재검", when=at(2)),
         line("trial", "불합격", model_verdict="NG", trial=True, when=at(0)),
         line("old", "합격", when=at(40)),
     ]
-    photo = png(1)
-    records[5]["photoHash"] = hashlib.sha256(photo).hexdigest()
-    line_originals.folder(directory).mkdir()
-    kept = line_originals.folder(directory) / records[5]["photoHash"]
-    kept.write_bytes(photo)
     with ledger.connection(directory) as db:
         for item in records:
             put(ledger, db, item)
@@ -278,9 +278,6 @@ def test_trends_days_pareto_and_hold(server, monkeypatch):
     assert hold["lastMissDay"] == yesterday["day"] and hold["firstHeldDay"] == before["day"]
     miss, = hold["misses"]
     assert miss["decisionId"] == "h2" and miss["imageUrl"].endswith("/line-decisions/h2/photo")
-    kept.unlink()  # a photo that is no longer kept is not linked to
-    again = api.get(f"/api/v2/projects/{pid}/operation-trends?days=7", headers={"X-Modu-Timezone": "UTC"}).json()
-    assert again["hold"]["misses"][0]["imageUrl"] is None
     # The reader cannot change a shift's date. Only the installation determines the day.
     late = line("late", "합격", when=(datetime.now(timezone.utc).replace(hour=23, minute=30) - timedelta(days=3)).isoformat())
     with ledger.connection(directory) as db:
@@ -295,6 +292,27 @@ def test_trends_days_pareto_and_hold(server, monkeypatch):
     assert any(day["day"] == (datetime.fromisoformat(late["time"]) + timedelta(hours=9)).date().isoformat()
                and day["total"] >= 1 for day in local["days"])
     assert api.get(f"/api/v2/projects/{pid}/operation-trends?days=367").status_code == 422
+
+
+@pytest.mark.parametrize("counted", ("held_ok", "held_ng"))
+def test_a_waiting_pass_leaves_the_passed_only_when_it_was_counted_there(server, monkeypatch, counted):
+    """A held photo whose pass waits for a second person is open. A rule that already counts it as a miss (a defect
+    opinion on it stands) is not corrected a second time: no count goes below nothing."""
+    app, api = server
+    pid, project, directory, ledger = seed(app, api)
+    from backend.api.v2 import store
+    with store.transaction(project) as state:
+        state["secondCheckPercent"] = 100
+    if counted == "held_ng":
+        monkeypatch.setattr(trends, "held_as", lambda row: "held_ng" if row["held"] else None)
+    when = at(0)
+    row = dict(line("run-1", "합격", human="OK", when=when), source="run", runId="run", rowId=1, modelWouldPass=True,
+               overrideHistory=[dict(event="decision", pid=1, revision=1, actor="one", at=when, decision="OK")])
+    with ledger.connection(directory) as db:
+        ledger.save(db, row)
+    hold = api.get(f"/api/v2/projects/{pid}/operation-trends?days=2").json()["hold"]
+    assert (hold["held"], hold["confirmedPass"], hold["confirmedFail"], hold["open"]) == (
+        (1, 0, 0, 1) if counted == "held_ok" else (1, 0, 1, 0)), hold
 
 
 @pytest.mark.parametrize(("setting", "offset"), [("Asia/Seoul", 540), ("Asia/Kathmandu", 345)])
@@ -486,7 +504,7 @@ def test_previously_indexed_sorting_keeps_labels_and_pending_work_distinct(serve
     assert sum(day["verdictMix"].get("분류 · 재검", 0) for day in days) == 1
     assert sum(day["verdictMix"].get("분류 · NG", 0) for day in days) == 1
     assert [item["verdict"] for item in api.get(base + "/decisions").json()["items"]] == [
-        "분류 · 재검", "분류 · NG", "재검", "재검", "불합격", "합격"
+        "분류 · 재검", "분류 · NG", "재검", "재검", "불합격", "재검"   # no operating model: that pass may not leave now
     ]
     assert {item["decisionId"] for item in api.get(base + "/decision-search?verdict=재검").json()["items"]} == {
         "categories-3", "categories-4"

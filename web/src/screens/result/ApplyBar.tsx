@@ -9,7 +9,7 @@ import { inspectionNeedsPretrained, weak as W } from '../../messages.weak';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
 import type { ValidationFacts } from '../../api/generated';
 import type { DenseReading } from '../../domain/denseReading';
-import { improveFirst, inspectionBlock } from '../../domain/nextStep';
+import { inspectionBlock } from '../../domain/nextStep';
 import { operation } from '../../messages.operation';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { region } from '../../messages.region';
@@ -64,14 +64,6 @@ export function ApplyBar({
       : missed !== undefined && missed > 0;
   const block = inspectionBlock(reading);
   const forbidden = block !== null;
-  const improving = improveFirst({
-    designated: Boolean(project?.activeModelId),
-    forbidden,
-    quiet,
-    missed: missedSome,
-    recordedMissed: missed !== undefined && missed > 0,
-    checking,
-  });
   const needsPretrained = usePretrainedNeedsText(inspectionNeedsPretrained);
   const lead = forbidden
     ? block === 'pretrainedFile'
@@ -98,7 +90,7 @@ export function ApplyBar({
                     : M.readyLead;
   const inspect = (
     <Button
-      variant={missedSome || improving || quiet ? 'default' : 'primary'}
+      variant={missedSome || quiet ? 'default' : 'primary'}
       size="big"
       disabled={!caps.inspection}
       onClick={() => navigate(`/p/${projectId}/operate/inspect`)}
@@ -113,11 +105,7 @@ export function ApplyBar({
     </Button>
   );
   const retrain = (
-    <Button
-      variant={quiet ? 'default' : 'primary'}
-      size="big"
-      onClick={() => navigate(`/p/${projectId}/data`)}
-    >
+    <Button variant="primary" size="big" onClick={() => navigate(`/p/${projectId}/data`)}>
       {AB.addAndRetrain}
     </Button>
   );
@@ -198,12 +186,12 @@ export function ApplyBar({
                 ) : (
                   improve
                 )
-              ) : improving ? (
+              ) : missedSome && !quiet ? (
                 retrain
               ) : (
                 inspect
               ),
-              secondary: improving ? inspect : null,
+              secondary: !forbidden && missedSome && !quiet ? inspect : null,
             }}
           />
         )}

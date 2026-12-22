@@ -4,7 +4,6 @@ import { createFakeOrganize } from './organize';
 
 const dataset = (): ClassificationDataset => ({
   kind: 'classification',
-  settingsRevision: null,
   photos: Object.fromEntries(
     ['a', 'b', 'c', 'd'].map((id) => [id, { id, file: `${id}-part.png`, url: `u/${id}` }]),
   ),

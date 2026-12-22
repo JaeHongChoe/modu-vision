@@ -7,11 +7,8 @@ import { fakeLabelDrafts } from './labelDrafts';
 import { simulatedAccess, fakeProjectAccess } from './access';
 import type { QueueItem } from '../projectAccess';
 import { fakeLabelQuality } from './labelQuality';
-import { fakeLabelRequests } from './labelRequests';
 import { createFakeField } from './field';
 import { createFakeTrends } from './trends';
-import { createFakeLineOriginals } from './lineOriginals';
-import { createFakeLineResponse } from './lineResponse';
 import { createFakeAcceleration, sceneFromLocation } from './acceleration';
 import {
   addLabel,
@@ -137,8 +134,6 @@ export interface FakeOptions {
   reviewScene?: string;
   /** 현장 학습·변화 감지 장면 (fake/field.ts) */
   fieldScene?: string;
-  /** 라인 사진 보관 장면 (주소의 `line-photos=`, fake/lineOriginals.ts) */
-  linePhotoScene?: string;
   /** 운영 현황 변화 감지 장면 (fake/driftWatch.ts) */
   watchScene?: string;
   role?: string;
@@ -200,7 +195,6 @@ export interface FakeOptions {
    *   today 결정 기록을 오늘 0시부터 쌓인 것으로 둔다 (운영 현황의 오늘 검사·마지막 시각)
    *   training-cutoff 양품/불량 결과의 판정 기준이 학습 때 정한 값이라 미리 보기만 되고 저장할 수 없다
    *   team-backups 팀 서버 설치처럼 백업 예약·기록과 사용자 수를 관리 요약과 저장 공간에 준다
-   *   upgrade-blocked 새로 합격한 사진이 나와 업그레이드 전환이 막힌 보고서 (team-backups와 함께)
    *   team-people 팀 서버처럼 사진을 맡길 수 있는 라벨러 두 사람을 준다 (사진 화면의 `맡기기`)
    *   label-spellings 이름표 미리보기에 공백만 다른 두 철자를 준다 · foreign-labels 지원하지 않는 이름표 형식을 거절한다
    *   training-cutoff 양품/불량 모델이 학습 때 합격 기준을 정하지 못해 미리 보기만 되고 저장할 수 없다
@@ -218,7 +212,6 @@ export function parseFakeOptions(search: string): FakeOptions {
   return {
     reviewScene: new URLSearchParams(search).get('review') ?? '',
     fieldScene: new URLSearchParams(search).get('field') ?? '',
-    linePhotoScene: new URLSearchParams(search).get('line-photos') ?? '',
     watchScene: new URLSearchParams(search).get('watch') ?? '',
     role: new URLSearchParams(search).get('role') ?? 'admin',
     importError: flags.has('import-error'),
@@ -825,6 +818,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     return out;
   };
   /** 담당자가 근거 부족을 알고 먼저 허용한 기록 (프로젝트 id → 계정·시각). 목표를 바꾸면 지운다. */
+  const autoOk = new Map<string, { actor: string; at: number; writtenReason?: string }>();
   /** 양품/불량 분류의 학습한 모델에만 근거가 있다 (실험용 패치 모델은 따로 보류한다). */
   const evidenceOf = (p: Project) =>
     denseScene && (p.id === DENSE_DETECTION_ID || p.id === DENSE_SEGMENTATION_ID)
@@ -845,8 +839,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             )
           : p.task === 'goodbad' && p.status === 'trained' && !training.isPatch(p.id)
             ? fakeEvidence(
-                binaryGate(openExample, rec(p.id).threshold, !openExample),
+                binaryGate(openExample, rec(p.id).threshold, !openExample && !autoOk.has(p.id)),
                 p.missRateTarget ?? 0.05,
+                autoOk.get(p.id) ?? null,
                 training.latest(p.id) ?? null,
                 rec(p.id).threshold,
               )
@@ -861,12 +856,14 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     const field = fieldSummary(inspections.fieldRows(p.id));
     const gate = permission(field, target);
     const st = fieldStateOf(p.id);
-    if (!gate.reviewAllNormal) st.everOpen = true;
+    const override = gate.reason ? (autoOk.get(p.id) ?? null) : null;
+    if (!gate.reviewAllNormal || override) st.everOpen = true;
     const noticeType = typeof st.notice?.type === 'string' ? st.notice.type : null;
     return {
       modelId: training.latest(p.id) ?? null,
       threshold: rec(p.id).threshold,
       reason: gate.reason,
+      override,
       missRateTarget: target,
       defects: gate.independentDefects,
       misses: gate.independentMisses,
@@ -875,7 +872,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       onlyGood: false,
       targetReviewShare: 0.1,
       reviewRanking: rankedCapture(
-        binaryGate(true, rec(p.id).threshold, gate.reviewAllNormal).reviewList,
+        binaryGate(true, rec(p.id).threshold, gate.reviewAllNormal && !override).reviewList,
       ),
       validation: OPEN_GATE.validation ?? null,
       field,
@@ -885,22 +882,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         : null,
     };
   }
-  /** 이름표의 생성·이름 변경·삭제와 양품 이름표 변경마다 달라지는 설정 번호 (실제 서버의 설정 ETag에 해당) */
-  const settingsRevisionOf = (r: ProjectRecord): string =>
-    JSON.stringify([
-      r.dataset.kind === 'classification' ? r.dataset.labels.map((l) => [l.id, l.name]) : [],
-      r.project.normalLabel,
-      !!r.project.normalLabelCleared,
-    ]);
-  /** 화면에 주는 데이터에는 그때의 설정 번호가 들어간다. 받은 뒤에 바뀌면 번호가 어긋난다. */
-  const seenDataset = (r: ProjectRecord): Dataset =>
-    r.dataset.kind === 'classification'
-      ? { ...r.dataset, settingsRevision: settingsRevisionOf(r) }
-      : r.dataset;
-
   const snapshot = (p: Project): Project => ({
     ...p,
-    settingsRevision: settingsRevisionOf(rec(p.id)),
     photoCount: Object.keys(rec(p.id).dataset.photos).length,
     ...(passesBefore.has(p.id) && access.actions.includes('manage')
       ? { passesBeforeTightening: passesBefore.get(p.id)! }
@@ -1153,11 +1136,6 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     },
   });
   const labelQuality = fakeLabelQuality((id) => rec(id).dataset, organize);
-  const labelRequests = fakeLabelRequests(
-    (id) => rec(id).dataset,
-    (id) => api.getResults(id),
-    (id) => rec(id).project.normalLabel,
-  );
   const fieldReservations = new Map<string, Map<string, 'training' | 'holdout'>>();
   const reservations = (id: string) => {
     let rows = fieldReservations.get(id);
@@ -1243,7 +1221,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return fakeEvaluationCharts(
         r.project.task,
         r.threshold,
-        evidence ? !!evidence.reason : !openExample,
+        evidence ? !!evidence.reason && !evidence.override : !openExample,
         !scene.has('training-cutoff'),
         openExample,
       );
@@ -1251,6 +1229,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     async routingForecast(projectId, modelId) {
       const r = rec(projectId);
       const evidence = evidenceOf(r.project);
+      const trial = training.activeOf(projectId) !== modelId;
       const labelled =
         r.project.task === 'goodbad' && r.dataset.kind === 'classification' && r.project.normalLabel
           ? r.dataset.labels.reduce(
@@ -1260,7 +1239,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           : undefined;
       return fakeRoutingForecast(
         modelId,
-        evidence,
+        trial && evidence?.override ? { ...evidence, override: null } : evidence,
         fieldSettingsOf(projectId).fieldAuditPercent,
         projectId === DENSE_DETECTION_ID && modelId === training.latest(projectId)
           ? savedDetection
@@ -1298,17 +1277,6 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           })),
       };
     },
-    lineOriginals: createFakeLineOriginals({
-      scene: opts.linePhotoScene ?? '',
-      speedUp: opts.speedUp,
-      isAdmin: () => (opts.role ?? 'admin') === 'admin',
-      photoUrls: (id) => {
-        const photos = rec(id).dataset.photos;
-        return (Array.isArray(photos) ? photos : Object.values(photos)).map((p) => p.url);
-      },
-      reservations,
-    }),
-    lineResponse: createFakeLineResponse(opts.fieldScene ?? ''),
     trends: createFakeTrends({
       scene: opts.fieldScene ?? '',
       speedUp: opts.speedUp,
@@ -1409,7 +1377,6 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       },
     ),
     labelQuality: labelQuality.api,
-    labelRequests,
     capabilities: {
       teamSettings: true,
       simulatedAdministrator: access.role === 'admin',
@@ -1545,13 +1512,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return { name: r.project.name, photos, models };
     },
 
-    async setNormalLabel(id, label, revision) {
+    async setNormalLabel(id, label) {
       const r = rec(id);
-      // 실제 서버와 같은 순서로 거절한다: 번호 없음, 달라진 번호, 없는 이름표.
-      if (revision === null)
-        throw new ApiError('revision_required', friendlyMessage('revision_required', ''));
-      if (revision !== settingsRevisionOf(r))
-        throw new ApiError('policy_changed', friendlyMessage('policy_changed', ''));
       if (label !== null) {
         const known =
           r.dataset.kind === 'classification' && r.dataset.labels.some((l) => l.name === label);
@@ -1605,7 +1567,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
 
     async getDataset(projectId, targetPhoto) {
       if (opts.slow) await sleep(600);
-      const d = seenDataset(rec(projectId));
+      const d = rec(projectId).dataset;
       // 실제 서버처럼 첫 쪽과 첫 미확인 사진이 든 쪽까지만 주고 나머지는 이어 받게 한다 (many).
       if (!targetPhoto && opts.manyPhotos > 0 && d.kind === 'detection') return firstPages(d);
       return d;
@@ -1675,14 +1637,14 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       onProgress?.(photoIds.length, photoIds.length);
       r.dataset = movePhotos(classification(projectId), photoIds, target);
       touch(projectId, photoIds);
-      return seenDataset(r);
+      return r.dataset;
     },
 
     async removePhotos(projectId, photoIds) {
       const r = rec(projectId);
       r.dataset = removePhotos(classification(projectId), photoIds);
       touch(projectId, photoIds);
-      return seenDataset(r);
+      return r.dataset;
     },
 
     async listDuplicates(projectId) {
@@ -1693,7 +1655,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const r = rec(projectId);
       const out = removeDuplicates(classification(projectId), choice);
       r.dataset = out.dataset;
-      return { removed: out.removed, dataset: seenDataset(r) };
+      return { removed: out.removed, dataset: out.dataset };
     },
 
     async addLabel(projectId, name) {
@@ -1704,14 +1666,14 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           throw new ApiError('duplicate-label', F.duplicateLabel(next));
         r.dataset = { ...r.dataset, classes: [...r.dataset.classes, next] };
         r.dataset.readiness = readinessOf(r.dataset, r.masks);
-        return seenDataset(r);
+        return r.dataset;
       }
       const ds = classification(projectId);
       if (ds.labels.some((l) => l.name === name.trim()))
         throw new ApiError('duplicate-label', F.duplicateLabel(name.trim()));
       labelSeq += 1;
       r.dataset = addLabel(ds, name, `L-new-${labelSeq}`);
-      return seenDataset(r);
+      return r.dataset;
     },
 
     async renameLabel(projectId, labelId, name) {
@@ -1733,7 +1695,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           ),
         };
         r.dataset.readiness = readinessOf(r.dataset, r.masks);
-        return seenDataset(r);
+        return r.dataset;
       }
       const ds = classification(projectId);
       const next = name.trim();
@@ -1743,7 +1705,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         ...ds,
         labels: ds.labels.map((l) => (l.id === labelId ? { ...l, name: next } : l)),
       };
-      return seenDataset(r);
+      return r.dataset;
     },
 
     async deleteLabel(projectId, labelId) {
@@ -1754,13 +1716,13 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         if (used) throw new ApiError('label-not-empty', F.labelNotEmpty);
         r.dataset = { ...r.dataset, classes: r.dataset.classes.filter((c) => c !== name) };
         r.dataset.readiness = readinessOf(r.dataset, r.masks);
-        return seenDataset(r);
+        return r.dataset;
       }
       const ds = classification(projectId);
       const l = ds.labels.find((x) => x.id === labelId);
       if (l && l.photoIds.length > 0) throw new ApiError('label-not-empty', F.labelNotEmpty);
       r.dataset = { ...ds, labels: ds.labels.filter((x) => x.id !== labelId) };
-      return seenDataset(r);
+      return r.dataset;
     },
 
     async saveAnnotation(projectId, photo, annotation: Annotation) {
@@ -1955,21 +1917,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const results = buildResults(r.project.task, r.resolved, openExample);
       const evidence = evidenceOf(r.project);
       if (evidence) results.passEvidence = evidence;
-      // 이전 버전에서 방향 정보가 있는 사진을 그대로 읽은 평가: 다시 평가하면 안내가 없어진다.
-      const measured = [...reevaluations.values()].flat().some((e) => !e.partial);
-      if (scene.has('turned-photos') && !measured)
-        results.evaluationOrientation = {
-          status: 'affected',
-          photos: 3,
-          unread: 0,
-          canReevaluate: true,
-        };
       return training.isOriented(projectId) ? fakeOrientedResults(results) : results;
     },
 
-    async resolveWrongPhoto(projectId, wrongId, action: WrongAction) {
+    async resolveWrongPhoto(projectId, wrongId, action: WrongAction, _correction, reason) {
       const r = rec(projectId);
-      r.resolved[wrongId] = resolutionText(action);
+      r.resolved[wrongId] = resolutionText(action) + (reason ? ' · ' + reason : '');
       const results = buildResults(r.project.task, r.resolved, openExample);
       const evidence = evidenceOf(r.project);
       if (evidence) results.passEvidence = evidence;
@@ -2107,11 +2060,6 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       await sleep(120 / opts.speedUp);
       return training.estimateCandidate(advanced);
     },
-    async estimateAutomatic(projectId) {
-      void projectId;
-      await sleep(120 / opts.speedUp);
-      return { estimatedSeconds: null, basis: null };
-    },
     async describeModel(projectId, modelId, description) {
       await sleep(100 / opts.speedUp);
       return training.describe(projectId, modelId, description);
@@ -2122,6 +2070,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const reader = rec(projectId).project.task === 'reading';
       if (reader) await reading.getReader(projectId, modelId);
       const active = training.setActive(projectId, modelId, input, reader);
+      autoOk.delete(projectId);
       if (reader) await reading.setActiveReader(projectId, active);
       return active;
     },
@@ -2161,13 +2110,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           '프로젝트 담당자 또는 서버 관리자만 이 작업을 할 수 있습니다.',
         );
       if (!input.note.trim()) throw new ApiError('note_required', '확인한 내용을 입력하십시오.');
-      const known = scene.has('pass-copy-missing') ? ['run-live-3-14', 'run-live-2-8'] : [];
+      const known = scene.has('pass-copy-missing') ? ['run-live-3-14'] : [];
       const keys = input.items.map((item) => `${item.run}-${item.photoId}`);
-      if (keys.includes('run-live-2-8') && !input.removed)
-        throw new ApiError(
-          'copy_removal_required',
-          '등록을 해제한 폴더의 사본은 합격 폴더에서 꺼냈는지 확인한 뒤 기록하십시오.',
-        );
       if (keys.some((key) => !known.includes(key) || acknowledgedCopies.has(key)))
         throw new ApiError(
           'pass_copy_changed',
@@ -2233,24 +2177,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
               passCopyIssues: {
                 missing: acknowledgedCopies.has('run-live-3-14') ? 0 : 1,
                 waiting: 1,
-                released: acknowledgedCopies.has('run-live-2-8') ? 0 : 1,
                 moved: 2,
-                acknowledged: acknowledgedCopies.size,
+                acknowledged: acknowledgedCopies.has('run-live-3-14') ? 1 : 0,
                 items: [
-                  ...(acknowledgedCopies.has('run-live-2-8')
-                    ? []
-                    : [
-                        {
-                          run: 'run-live-2',
-                          photoId: 8,
-                          name: 'cam1-000219.png',
-                          folder: '1라인 입고',
-                          state: 'released' as const,
-                          at: '2026-12-01T05:20:00Z',
-                          file: 'run-live-2-8-cam1-000219.png',
-                          path: '/srv/vision/line1/out',
-                        },
-                      ]),
                   ...(acknowledgedCopies.has('run-live-3-14')
                     ? []
                     : [
@@ -2467,17 +2396,6 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           partial: evaluated / 7 < 0.9,
           // 분류 모델의 채점: 맞힌 수와 틀린 수
           metrics: { total: evaluated, correct: evaluated - 1, wrong: 1 },
-          recordedMisses: { total: 0, unreadable: 0, photos: [] },
-          labelChanges: {
-            since: reevaluations.get(modelId)?.length ? 'evaluation' : 'training',
-            compared: evaluated,
-            changed: 0,
-            toGood: 0,
-            toDefect: 0,
-            renamed: 0,
-            people: [],
-            openRequests: (await labelRequests.list(projectId, 'open', 1)).total,
-          },
         };
         const list = [item, ...(await api.evaluations!.list(projectId, modelId))];
         reevaluations.set(modelId, list);
@@ -2528,6 +2446,21 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       rec(projectId).threshold = threshold ?? 0.6;
     },
 
+    async setAnomalyOverride(projectId, _modelId, input) {
+      const r = rec(projectId);
+      const now = evidenceOf(r.project);
+      // 서버처럼 지금의 보류 이유와 같을 때만 받는다 (그 사이 근거가 바뀌었으면 거절).
+      if (input.enabled && (!now || now.reason !== input.reason))
+        throw new ApiError('limitation_changed', F.evidenceChanged);
+      if (input.enabled)
+        autoOk.set(projectId, {
+          actor: F.me,
+          at: Date.now() / 1000,
+          writtenReason: input.writtenReason,
+        });
+      else autoOk.delete(projectId);
+    },
+
     async setPassTargets(projectId, targets) {
       const r = rec(projectId);
       // 서버처럼 목표 미검률과 확인할 양품 비율은 담당자(또는 관리자)만 바꾼다.
@@ -2537,6 +2470,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       if (targets.missRateTarget !== undefined) {
         const previous = r.project.missRateTarget ?? 0.05;
         r.project.missRateTarget = targets.missRateTarget;
+        autoOk.delete(projectId);
         // 서버처럼 목표를 강화하면 그 전에 사람 확인 없이 합격한 판정 번호를 담당자에게 남긴다
         if (targets.missRateTarget < previous)
           passesBefore.set(
@@ -2640,10 +2574,6 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     async settleInspection(projectId, runId, rowId, decision, reason, guard) {
       await sleep(80 / opts.speedUp);
       return inspections.settle(projectId, runId, rowId, decision, reason, guard);
-    },
-    async closeInspectionRecord(projectId, runId, rowId, note) {
-      await sleep(80 / opts.speedUp);
-      return inspections.close(projectId, runId, rowId, note);
     },
     async undoInspection(projectId, runId, rowId, guard) {
       await sleep(80 / opts.speedUp);
@@ -2801,12 +2731,6 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       noPretrained: Boolean(opts.noPretrained),
       diskFull: opts.diskFull,
       team: scene.has('team-backups'),
-      upgradeBlocked: scene.has('upgrade-blocked'),
-      operating: () =>
-        [...records.values()].flatMap(({ project }) => {
-          const modelId = training.activeOf(project.id);
-          return modelId ? [{ projectId: project.id, projectName: project.name, modelId }] : [];
-        }),
     }),
     createFakeRegion({
       speedUp: opts.speedUp,

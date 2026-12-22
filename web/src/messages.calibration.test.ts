@@ -444,7 +444,7 @@ describe('결과 화면 예측의 단서', () => {
     expect(html).not.toContain('1,000장');
     expect(html).toContain('표본 확인에 적용하는 비율이 100%');
     expect(html.match(/표본 확인에 적용하는 비율/g)).toHaveLength(1);
-    expect(html).toContain('한 번 확인 대상이 된 사진은 다시 검사해도 사람이 확인합니다.');
+    expect(html).toContain('같은 부품으로 묶인 사진은 처음 정한 표본 구분을 따를 수 있습니다.');
     expect(html).not.toContain('표본 설정');
     expect(html).toContain('‘표본 확인 비율’과 ‘두 사람 확인’ 중 높은 비율을 씁니다.');
     expect(html).toContain('모두 사람이 확인합니다');
@@ -528,7 +528,7 @@ describe('결과 화면 예측의 단서', () => {
       fieldBatch: { photos: 335, personShare: 0.83, goodRejected: 29, goodRejectShare: 0.097 },
     } as unknown as RoutingForecast);
     expect(html).toContain(
-      '현장 기준: 사람이 확인한 현장 사진 335장에 현재 설정을 적용하면 재검과 표본 확인을 합한 비율 83%',
+      '현장 기준: 사람이 확인한 현장 사진 335장에 지금 설정을 적용하면 재검과 표본 확인을 합한 비율 83%',
     );
     expect(html).toContain('확인 없이 불합격되는 양품 29장(양품의 9.7%)');
     expect(html).toContain(M.fieldBatchLink);

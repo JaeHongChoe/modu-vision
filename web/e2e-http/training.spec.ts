@@ -6,7 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { ModelComparison, ModelList, SearchJob } from '../src/api/training';
 import { writeFolder } from './images';
 import { designate } from '../e2e/designate';
-import { answerNormal, confirmScratchStart } from './site-helpers';
+import { confirmScratchStart } from './site-helpers';
 
 /**
  * 진짜 백엔드로 걷는 고급 학습: 카탈로그, 고급 설정으로 학습, 이어 학습과 서버의 거절 이유, 모델 목록·기록된 설정·비교,
@@ -66,7 +66,6 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   await page.getByRole('button', { name: '폴더 선택' }).click();
   await (await chooser).setFiles(writeFolder(work, 10, ['정상', '불량']));
   await expect(page.getByText(/사진 20장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
-  await answerNormal(page, '정상');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('학습 시작');
   // 기본 버튼은 그대로이고 권장 표시가 보인다

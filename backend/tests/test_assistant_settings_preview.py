@@ -21,8 +21,9 @@ CASES = {
         dict(fieldPendingHours=48, fieldAuditPercent=97, goodOnlyStartingMode="hold_until_verified"),
     ),
     "review_settings": (
-        "/review/settings", dict(secondCheckPercent=88, secondCheckBlind=True, partCheckAllowed=True),
-        dict(secondCheckPercent=0), dict(secondCheckPercent=0, secondCheckBlind=True, partCheckAllowed=True),
+        # C3 (adjusted by the worker): the check is off (0) or every pass (100); 88 is refused with 422.
+        "/review/settings", dict(secondCheckPercent=100, secondCheckBlind=True),
+        dict(secondCheckPercent=0), dict(secondCheckPercent=0, secondCheckBlind=True),
     ),
     "drift_thresholds": (
         "/drift/thresholds",

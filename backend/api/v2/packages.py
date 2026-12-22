@@ -166,7 +166,7 @@ def readme(project, meta, files):
                      + (" 가린 영역은 회색으로 칠합니다." if masked else ""))
         if not sorting and not restoration:
             if masked:
-                lines.append("   가린 곳의 불량은 검사하지 않습니다. 가린 곳이 있으므로 합격을 내지 않고 합격 후보를 모두 REVIEW로 보냅니다.")
+                lines.append("   가린 곳의 불량은 검사하지 않습니다.")
             lines.append("   검사 영역 밖에서만 찾은 불량 후보는 REVIEW(outside_inspection_region)로 나옵니다.")
         if not sorting and region.get("approvalBlockedBy") == "inspection_region_normal_changed":
             lines.append("   자동 합격 보류 · 영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오.")
@@ -374,10 +374,6 @@ def download_model_package(project_id: str, model_id: str, request: Request):
         return package(project, model_id)
     graph, meta = metadata(project, model_id)
     meta = portable_metadata(meta)
-    from . import access
-    if (project["task"] == "anomaly"
-            and access.hides_field_figures(project, store.metadata(project)[0], getattr(request.state, "team_actor", None))):
-        meta["policy"] = dict(meta["policy"], **{key: None for key in access.FIELD_FIGURES if key in meta["policy"]})
     if region := inspection_region.package_record(project, model_id):
         meta["inspectionRegion"] = region
         if project["task"] == "anomaly":

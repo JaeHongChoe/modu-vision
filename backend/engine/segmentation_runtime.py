@@ -55,31 +55,15 @@ def compare(truth, pred, classes, confidence):
 
 
 class Segmenter:
-    files = None  # model_files.ModelFiles once bound
-
     def __init__(self, root):
+        import onnxruntime as ort
+
         self.root = root
         self.meta = json.loads((root / "model_meta.json").read_text(encoding="utf-8"))
-
-    @staticmethod
-    def _options():
-        import onnxruntime as ort
         options = ort.SessionOptions()
         options.intra_op_num_threads = 4
-        return options
-
-    def load_files(self, files):
-        """Judge from these bytes only: the settings and every session are taken from them now."""
-        from .enhancement_runtime import from_files
-        self.meta = files.json("model_meta.json")
-        self.files = files
-        self.session = files.session("segmenter.onnx", self._options())
-        self.enhancement = from_files(files, self.meta)
-
-    @cached_property
-    def session(self):
         from .inspection_session import session
-        return session(self.root / "segmenter.onnx", self._options())
+        self.session = session(root / "segmenter.onnx", options)
 
     @cached_property
     def enhancement(self):

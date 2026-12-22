@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { ArchivedInspection, InspectionPage } from '../src/api/generated';
 import { partImage } from './images';
-import { api, call, openPhotos, trainFast, until, upload } from './site-helpers';
+import { api, call, trainFast, until, upload } from './site-helpers';
 
 test('운영과 비운영 검사에 재검이 남으면 운영 검사부터 열고 비운영 검사 수를 표시합니다', async ({
   page,
@@ -37,7 +37,7 @@ test('운영과 비운영 검사에 재검이 남으면 운영 검사부터 열�
     expect(status).toBe(202);
     expect(body.trial).toBe(trial);
     const result = await until(
-      '확인 대기',
+      '재검 대기',
       () => api<{ state: string; reviewCount: number }>(base + '/inspections/' + body.id),
       (v) => ['completed', 'needs_review', 'aborted', 'failed'].includes(v.state),
     );
@@ -72,7 +72,6 @@ test('운영과 비운영 검사에 재검이 남으면 운영 검사부터 열�
   const part = items.find((row) => row.name === '부품.png');
   expect(part).toBeDefined();
   const { policyRevision } = await api<{ policyRevision: string }>(record);
-  await openPhotos(record, [part!.id]);
   await api(`${record}/photos/${part!.id}/decision`, {
     decision: 'OK',
     revision: part!.decisionRevision,
@@ -87,7 +86,7 @@ test('운영과 비운영 검사에 재검이 남으면 운영 검사부터 열�
   await page.goto(path);
   await expect(todo).toContainText('재검 ' + trial.n + '장');
   await expect(todo).toContainText('모두 비운영 검사입니다. 운영 추이에 포함되지 않습니다.');
-  const warning = '삭제한 검사의 확인 대기 ' + pending.length + '장';
+  const warning = '삭제한 검사에 남은 재검 ' + pending.length + '장';
   await expect(todo).toContainText(warning);
   await expect(todo).toContainText('출하 전에 결정 기록을 현장 기록 및 백업과 대조하십시오.');
   const summary = page.getByRole('region', { name: '운영 추이' });

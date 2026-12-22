@@ -16,7 +16,7 @@ import { DataSkeleton } from './DataSkeleton';
 import { DetectionEditor } from './DetectionEditor';
 import { LabelExchange, type LabelFolder } from './LabelExchange';
 import { synthesisEntry } from '../../domain/checks';
-import { GoodOnlyLead } from './GoodOnlyLead';
+import { synthetic as SY } from '../../messages.synthetic';
 import { canExchange, canSynthesize, labelFormatHint } from '../../domain/exchange';
 import { Button } from '../../components/Button';
 import { Drawer } from '../../components/Dialogs';
@@ -203,13 +203,7 @@ function GenericDataScreen() {
     const l = state.labelId ? labelsRef.current.find((x) => x.id === state.labelId) : undefined;
     if (r.added > 0 && !r.failed?.length)
       toast(l ? U.doneLabel(l.name, r.added, r.skipped) : U.done(r.added, r.skipped, r.unlabeled));
-    if (
-      !r.failed?.length &&
-      !r.skippedLines?.length &&
-      !r.recordedDefects &&
-      r.loneFolder?.asLabel !== false
-    )
-      dismiss();
+    if (!r.failed?.length && !r.skippedLines?.length && r.loneFolder?.asLabel !== false) dismiss();
   }, [state, toast, dismiss]);
 
   if (project.isError || dataset.isError)
@@ -456,8 +450,6 @@ function GenericDataScreen() {
     });
 
   const experiment = synthesisEntry(project.data, ds);
-  /** 양품만 있거나 이름표가 하나뿐이다: 불량 사진 추가를 먼저 권한다 */
-  const goodOnly = experiment === 'available' || experiment === 'needNormal';
   const showBoard = ds.kind === 'classification' && (!empty || openingBoard);
   const needsLabels = showBoard && !ds.anomaly && labels.length < 2 && caps.emptyLabels;
   return (
@@ -500,26 +492,27 @@ function GenericDataScreen() {
             {U.openingBoard}
           </p>
         )}
-        {!openingBoard && !ds.inputIssues && goodOnly && (
-          <GoodOnlyLead confirmed={experiment === 'available'} />
-        )}
-        {!openingBoard && !ds.inputIssues && !goodOnly && (
+        {!openingBoard && !ds.inputIssues && (
           <p className="lead">
             {task === 'anomaly'
               ? A.lead
-              : task === 'segmentation'
-                ? S.lead
-                : task === 'location'
-                  ? M.leadLocation
-                  : empty
-                    ? M.leadClassify
-                    : needsLabels
-                      ? labels.length
-                        ? M.leadSecondLabel
-                        : M.leadFirstLabel
-                      : training.active || !training.operate
-                        ? M.leadClassifyEdit
-                        : M.leadClassifyFilled}
+              : experiment === 'available'
+                ? SY.prepareNote
+                : experiment === 'needNormal'
+                  ? SY.needNormal
+                  : task === 'segmentation'
+                    ? S.lead
+                    : task === 'location'
+                      ? M.leadLocation
+                      : empty
+                        ? M.leadClassify
+                        : needsLabels
+                          ? labels.length
+                            ? M.leadSecondLabel
+                            : M.leadFirstLabel
+                          : training.active || !training.operate
+                            ? M.leadClassifyEdit
+                            : M.leadClassifyFilled}
           </p>
         )}
       </div>

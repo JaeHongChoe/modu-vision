@@ -30,16 +30,6 @@ def scope(name, args, *, preview=False):
         _scope.reset(token)
 
 
-@contextmanager
-def recording():
-    """Let a card keep one of READ_RECORDS below. Everything else it reads stays read-only."""
-    token = previewing.set(False)
-    try:
-        yield
-    finally:
-        previewing.reset(token)
-
-
 # Job fields written by reads. Each one is a copy of something that already exists, and an
 # approval is never about it.
 READ_RECORDS = frozenset({"frozenResults", "evaluation", "comparisonScores", "durationRecorded"})
@@ -50,12 +40,12 @@ PARTS = (
         "photos", "photoTombstones", "replacedPhotos", "partitionsPending", "customSplit", "frozenTrainingSplits",
     })),
     ("labels", "이름표", frozenset({
-        "labels", "labelRevision", "normal_label", "normal_aliases", "normalRevision", "normalLabelRequired", "normalLabelCleared",
+        "labels", "normal_label", "normal_aliases", "normalRevision", "normalLabelRequired", "normalLabelCleared",
         "explicit_roles", "labelAgreements", "labelAgreementThreshold", "labelRejections", "labelClaimsReconciled",
-        "expertFlags", "defectBook", "labelRequests",
+        "expertFlags", "defectBook",
     })),
     ("models", "모델과 작업 기록", frozenset({
-        "jobs", "activeModelId", "designationHistory", "designationRemoval", "keepRecentModels", "modelFiles",
+        "jobs", "activeModelId", "designationHistory", "designationRemoval", "keepRecentModels",
         "calibrations", "calibrationHistory", "enhancementRecipe",
     })),
     ("criterion", "판정 기준", frozenset({
@@ -65,7 +55,7 @@ PARTS = (
         "inspectionRegion",
     })),
     ("field", "현장 확인 설정", frozenset({
-        "secondCheckPercent", "secondCheckBlind", "partCheckAllowed", "goodOnlyStartingMode", "fieldAuditPercent", "fieldPendingHours", "fieldHoldout",
+        "secondCheckPercent", "secondCheckFollow", "secondCheckBlind", "goodOnlyStartingMode", "fieldAuditPercent", "fieldPendingHours", "fieldHoldout",
         "fieldCandidates", "fieldComparisons", "fieldFrozenAt",
     })),
     ("reviews", "재검 기록", frozenset({"reviewResults", "reviewClaims", "archivedInspections"})),
@@ -92,36 +82,27 @@ def parts(state):
     grouped = {code: {} for code, _, _ in PARTS} | {OTHER[0]: {}}
     owner = {key: code for code, _, keys in PARTS for key in keys}
     for key, value in state.items():
+        if key == "stateRevision":
+            continue  # counts every save, also of unrelated parts; the parts themselves are compared
         grouped[owner.get(key, OTHER[0])][key] = _jobs(value) if key == "jobs" and isinstance(value, dict) else value
     return {code: _digest(values) for code, values in grouped.items()}
 
 
 FIELDS = {
     "secondCheckPercent": "두 사람 확인 비율", "secondCheckBlind": "첫 판정 가리기",
-    "partCheckAllowed": "부품 직접 확인 합격",
     "fieldAuditPercent": "현장 표본 확인 비율",
     "fieldPendingHours": "현장 표본 확인 기한", "goodOnlyStartingMode": "양품만으로 학습한 모델의 시작 조건",
     "driftThresholds": "변화 감지 기준", "keepRecentModels": "최근 모델 보관 수",
     "activeModelId": "운영 모델 지정", "directionEnabled": "방향 표시", "variant": "분류 방식",
-    "normal_label": "양품 이름표", "labelRevision": "이름표 목록", "normalRevision": "양품 이름표 지정", "review_threshold": "판정 기준",
+    "normal_label": "양품 이름표", "normalRevision": "양품 이름표 지정", "review_threshold": "판정 기준",
     "missRateTarget": "목표 미검률", "targetReviewShare": "확인으로 보낼 양품 비율",
     "passRuleRevision": "자동 합격 기준", "autoPassException": "자동 합격 예외", "autoOkOverride": "자동 합격 허용",
     "reader": "운영 리더 지정", "source": "리더 기준 사진과 보정 사진",
-    "designationHistory": "운영 모델 지정 이력", "inspectionRegion": "검사 영역",
 }
 NAMES.update(FIELDS)
 FIELD_KEYS = {"fieldAuditPercent", "fieldPendingHours", "goodOnlyStartingMode"}
-# inspection.freeze_policy keeps these for the whole run, and they decide what the operating model may pass.
-SAMPLING = tuple(sorted(FIELD_KEYS | {"secondCheckPercent"}))
-# Alert and retention settings, the deletion log and upload receipts change neither a training nor an inspection.
-UNRELATED = ("keepRecentModels", "driftThresholds", "artifactAudit", "artifactAuditOffset", "import_keys")
-STARTS = {"inspect_folder", "inspect_uploaded", "start_watch", "activate_model"}
-# What an inspection decision is judged by. The history is bound as well as the model: a model that was replaced
-# and designated again is the same model under a new designation.
-JUDGED_BY = ("secondCheckPercent", "secondCheckBlind", "fieldAuditPercent", "passRuleRevision", "missRateTarget",
-             "normalRevision", "inspectionRegion", "activeModelId", "designationHistory")
 SETTINGS = {
-    "review_settings": {"secondCheckPercent", "secondCheckBlind", "partCheckAllowed", "fieldAuditPercent"},
+    "review_settings": {"secondCheckPercent", "secondCheckBlind", "fieldAuditPercent"},
     "field_settings": FIELD_KEYS | {"secondCheckPercent", "variant"},
     "drift_thresholds": {"driftThresholds"}, "set_retention": {"keepRecentModels"},
 }
@@ -141,8 +122,7 @@ def _scoped_parts(state, name, args):
     elif name == "patch_project":
         keys = set(body) & FIELDS.keys()
         if "normalLabel" in body:
-            # The answer is about the labels the person saw, not only about their present names.
-            keys.update(("normal_label", "normalRevision", "labelRevision"))
+            keys.update(("normal_label", "normalRevision"))
         if "reviewThreshold" in body:
             keys.add("review_threshold")
         if "fieldSettings" in body:
@@ -167,20 +147,17 @@ def _scoped_parts(state, name, args):
             return {"models": _digest(_jobs({jid: state.get("jobs", {}).get(jid)})),
                     "activeModelId": _digest(state.get("activeModelId"))}
         if name in {"review_inspection", "undo_inspection", "review_region", "confirm_line"}:
-            return {key: _digest(state.get(key)) for key in JUDGED_BY}
+            return {key: _digest(state.get(key)) for key in
+                    ("secondCheckPercent", "secondCheckBlind", "fieldAuditPercent", "passRuleRevision", "activeModelId")}
         if name in {"cancel_inspection", "delete_inspection", "archive_inspection", "watch_control",
                     "copy_inspection", "create_inspection_report"}:
             return {"reviews": _digest(state.get("archivedInspections", {}).get(args.get("jid")))}
         if name in {"review_action", "flag_expert", "send_candidate", "freeze_holdout", "cancel_embeddings"}:
             grouped = parts(relevant)
-            bound = {k: grouped[k] for k in ("photos", "labels", "reviews", "field")}
-            if name == "review_action":
-                # A second opinion on an inspected photo is a decision like the first one.
-                bound.update((key, _digest(state.get(key))) for key in JUDGED_BY)
-            return bound
+            return {k: grouped[k] for k in ("photos", "labels", "reviews", "field")}
         if name in {"create_label", "delete_label", "rename_label", "create_snapshot", "import_photos",
                     "import_labels_folder", "import_staged_labels", "start_embeddings", "reindex_photos",
-                    "ask_label_confirmation", "reserve_import", "propagate_smart_prompt", "generate_synthetic_preview"}:
+                    "reserve_import", "propagate_smart_prompt", "generate_synthetic_preview"}:
             grouped = parts(relevant)
             return {k: grouped[k] for k in ("photos", "labels")}
         if name in {"set_access", "assign_role", "configure", "revoke_inference_key", "put_region_draft",
@@ -191,24 +168,14 @@ def _scoped_parts(state, name, args):
                     "search_models", "start_training", "start_prelabel", "paired_training", "set_recipe"}:
             # Training and inspection depend on the inputs, model and policy. Job status reads
             # outside the selected model and independent review settings cannot change them.
-            chosen = {args.get("model_id"), body.get("modelId"), state.get("activeModelId"), *body.get("models", [])}
+            chosen = {args.get("model_id"), state.get("activeModelId"), *body.get("models", [])}
             relevant["jobs"] = {key: job for key, job in state.get("jobs", {}).items() if key in chosen}
-            for key in UNRELATED:
-                relevant.pop(key, None)
+            relevant.pop("keepRecentModels", None)
+            relevant.pop("driftThresholds", None)
             grouped = parts(relevant)
-            # OTHER keeps the rule of parts(): a key that nobody has classified yet is still covered.
-            bound = {k: grouped[k] for k in ("photos", "labels", "models", "criterion", OTHER[0])}
-            if name in STARTS:
-                bound.update((k, _digest(state.get(k))) for k in SAMPLING)
-            return bound
+            return {k: grouped[k] for k in ("photos", "labels", "models", "criterion")}
         return parts(relevant)
-    bound = {key: _digest(state.get(key)) for key in sorted(keys)} or {"settings": _digest(name)}
-    if name == "patch_project" and "reviewThreshold" in body:
-        # The default threshold is the model's own. Without an operating model it is the latest finished one's.
-        bound["models"] = _digest(sorted(jid for jid, job in state.get("jobs", {}).items()
-                                         if job.get("kind") == "training" and job.get("last_state") == "done"
-                                         and not job.get("deletedAt")))
-    return bound
+    return {key: _digest(state.get(key)) for key in sorted(keys)} or {"settings": _digest(name)}
 
 
 def revision(state):

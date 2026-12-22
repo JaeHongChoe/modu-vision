@@ -77,17 +77,6 @@ def init_project(project: dict, *, team_default_role: str = "viewer") -> None:
         state_file(project).write_text(json.dumps(dict(_empty_state(), teamDefaultRole=team_default_role)), encoding="utf-8")
 
 
-class State(dict):
-    """A project's settings as they were read, and the project's ``v2`` folder. Facts about the project that are kept
-    outside its settings are found through it (drift_gate); a plain copy does not have it and finds none."""
-    directory: Path | None = None
-
-    def extended(self, **more):
-        state = State(self, **more)
-        state.directory = self.directory
-        return state
-
-
 def read_legacy(project: dict) -> dict:
     path = state_file(project)
     if not path.is_file():
@@ -100,19 +89,21 @@ def read_legacy(project: dict) -> dict:
 
 def preview_state(project: dict) -> dict:
     """Do not finalize partitions, migrate a legacy catalogue or refresh indexes for a card."""
-    from .photo_pages import arranged_connection, metadata, records
+    from .photo_pages import preview_connection, metadata, records
 
-    with project_lock(project), arranged_connection(project) as db:
+    with project_lock(project), preview_connection(project) as db:
         state, _ = metadata(db)
-        return state.extended(photos=records(db, "photos"), jobs=records(db, "jobs"))
+        return dict(state, photos=records(db, "photos"), jobs=records(db, "jobs"))
 
 
 def read_state(project: dict) -> dict:
     from .photo_pages import connection, metadata, records, finish_partitions
     with project_lock(project), connection(project) as db:
         state, _ = metadata(db)
-        finish_partitions(db,project,state)
-        return state.extended(photos=records(db,"photos"), jobs=records(db,"jobs"))
+        from .approval_revision import previewing
+        if not previewing.get():
+            finish_partitions(db,project,state)
+        return dict(state, photos=records(db,"photos"), jobs=records(db,"jobs"))
 
 
 def write_state(project: dict, state: dict) -> None:
@@ -228,23 +219,8 @@ def normal_names(state: dict) -> Optional[List[str]]:
     return None if explicit_roles(state) else []
 
 
-CRITERION_EVENTS = "criterionEvents"
-
-
-def criterion_event(state: dict, kind: str, actor: str) -> None:
-    """Record when a part of the criterion in use was changed (evaluation_sheets.py counts only later evidence).
-
-    A change back is one more event. Without an operating model nothing is judged by the setting yet, and its
-    designation is an event of its own."""
-    from datetime import datetime, timezone
-    if state.get("activeModelId"):
-        state[CRITERION_EVENTS] = [*state.get(CRITERION_EVENTS, []), dict(
-            kind=kind, at=datetime.now(timezone.utc).isoformat(), actor=actor)][-200:]
-
-
 def invalidate_normal_role(state: dict, actor: str) -> None:
     """A return to an old role must not revive its approval or a pending automatic pass."""
-    criterion_event(state, "normal_label", actor)
     state["normalRevision"] = state.get("normalRevision", 0) + 1
     invalidate_pass_exceptions(state, actor, "양품 이름표가 바뀌어 자동 합격 예외를 해제했습니다.",
                                changed_rule=bool(state.get("normal_label") or state["normalRevision"] > 1))
@@ -319,7 +295,6 @@ def rename_label(project: dict, state: dict, old: str, new: str) -> None:
     state["labels"] = [new if name == old else name for name in state.get("labels", [])]
     label_taken(state, new)
     if was_normal:
-        criterion_event(state, "normal_label", "server")
         aliases = [a for a in [old, *state.get("normal_aliases", [])] if a.casefold() != new.casefold()]
         state["normal_label"], state["normal_aliases"] = new, list(dict.fromkeys(aliases))
     apply(project, state, selected, new, keep_old_labels=False)
@@ -414,35 +389,28 @@ def assign_splits(state: dict) -> bool:
     by_label: Dict[str, List[str]] = {}
     for pid in sorted(labeled):
         by_label.setdefault(state["photos"][pid]["label"], []).append(pid)
-    # Previously assigned photos retain their split. Route identical bytes and the photos of one part to the
-    # same split on future imports, even if a user gives one of them another label.
-    def same(photo):
-        return [(field, photo[field]) for field in ("sha256", "pixelSha256", "groupKey") if photo.get(field)]
+    # Previously assigned photos retain their split. Route identical bytes to the
+    # same split on future imports, even if a user gives a duplicate another label.
     prior = {}
     for pid in sorted(labeled):
         photo = state["photos"][pid]
-        if photo.get("split") in ratios:
-            for key in same(photo):
-                prior.setdefault(key, photo["split"])
+        if photo.get("sha256") and photo.get("split") in ratios:
+            prior.setdefault(photo["sha256"], photo["split"])
     for label, ids in sorted(by_label.items()):
         pending = [pid for pid in ids if state["photos"][pid].get("split") not in ("train", "val", "test")]
         if not pending:
             continue
         random.Random(f"{SPLIT_SEED}:{label}").shuffle(pending)
         counts = {name: sum(state["photos"][pid].get("split") == name for pid in ids) for name in ratios}
-        parts = {state["photos"][pid].get("groupKey") for pid in ids}
         for pid in pending:
             total = sum(counts.values()) + 1
             # The split furthest below its share takes the photo; validation first so a small label gets one.
             order = ["val", "test", "train"]
             best = max((name for name in order if ratios[name] > 0),
                        key=lambda name: (ratios[name] * total - counts[name], -order.index(name)))
-            keys = same(state["photos"][pid])
-            if len(parts) == 1 and None not in parts:
-                best = "train"  # every photo of this label shows one part: without it the label could not be learned
-            best = next((prior[key] for key in keys if key in prior), best)
-            for key in keys:
-                prior.setdefault(key, best)
+            digest = state["photos"][pid].get("sha256")
+            if digest:
+                best = prior.setdefault(digest, best)
             state["photos"][pid]["split"] = best
             counts[best] += 1
             changed = True
@@ -499,7 +467,7 @@ def edit_job(project, jid):
         entry = job_entry(project,jid)
         yield entry
         db.execute("DELETE FROM jobs WHERE id=?", (jid,))
-        photo_pages.insert_jobs(db,{jid:entry},project)
+        photo_pages.insert_jobs(db,{jid:entry})
 
 
 def metadata(project):
@@ -514,4 +482,4 @@ def snapshot_state(project):
     with photo_pages.connection(project) as db:
         db.execute("BEGIN")
         state, _ = photo_pages.metadata(db)
-        return state.extended(photos=photo_pages.records(db,"photos"),jobs=photo_pages.records(db,"jobs"))
+        return dict(state,photos=photo_pages.records(db,"photos"),jobs=photo_pages.records(db,"jobs"))

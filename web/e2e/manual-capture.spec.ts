@@ -214,7 +214,7 @@ test('실시간 검사와 재검토 필요', async ({ page }) => {
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await page
-      .getByRole('heading', { level: 1, name: /^검사를 마쳤|다시 판정할 사진이 있습니다$/ })
+      .getByRole('heading', { level: 1, name: /^검사를 마쳤/ })
       .waitFor({ timeout: 30_000 });
     if (i === 0) await page.getByRole('button', { name: '← 검사 목록' }).click();
   }

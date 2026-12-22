@@ -1,4 +1,4 @@
-import type { DriftWatch, WatchMeasure, WatchPassList, WatchSettings } from '../generated';
+import type { DriftWatch, WatchMeasure, WatchSettings } from '../generated';
 import { ApiError } from '../types';
 
 /**
@@ -8,7 +8,6 @@ import { ApiError } from '../types';
  *   held         자동 합격 보류: 모델 점수와 밝기가 크게 달라져 보류, 담당자가 확인 후 해제
  *   recovered    자동 합격 보류 중이지만 측정값은 범위로 돌아옴
  *   collecting   판단 전: 사진 37장
- * 사진은 라인 하나와 올린 사진으로 들어오며, 달라지는 것은 라인의 사진이다.
  *   no-reference 비교 기준 없음 (지정 때 기준을 만들지 못한 모델)
  * `role=team`이면 보류 해제와 보류 시점 변경 단추가 없다.
  */
@@ -95,9 +94,7 @@ function measures(scene: string, n: number): WatchMeasure[] {
 export function createFakeWatch(deps: FakeWatchDeps) {
   const scenes = new Map<string, string>();
   const settings = new Map<string, WatchSettings>();
-  const released = new Map<string, { at: string; note: string; photos: number }>();
-  const rechecked = new Map<string, { at: string; photos: number }>();
-  const EARLIER = 42;
+  const released = new Map<string, { at: string; note: string }>();
   const sceneOf = (id: string) => scenes.get(id) ?? deps.scene;
 
   const view = (id: string): DriftWatch => {
@@ -137,61 +134,6 @@ export function createFakeWatch(deps: FakeWatchDeps) {
             : scene === 'caution'
               ? 1
               : 0,
-      input: 'line:1',
-      inputName: '검사대 1',
-      inputs:
-        scene === 'no-reference'
-          ? []
-          : [
-              {
-                key: 'line:1',
-                name: '검사대 1',
-                state:
-                  scene === 'collecting'
-                    ? 'collecting'
-                    : scene === 'held'
-                      ? 'severe'
-                      : scene === 'caution'
-                        ? 'caution'
-                        : 'normal',
-                level:
-                  scene === 'collecting'
-                    ? null
-                    : scene === 'held'
-                      ? 2
-                      : scene === 'caution'
-                        ? 1
-                        : 0,
-                photos: n,
-                unscored: 1,
-                issues: [],
-                windowFrom: ago(180),
-                windowTo: ago(2),
-                changedAt: null,
-                cleared: scene !== 'collecting',
-              },
-              {
-                key: 'run',
-                name: null,
-                state: 'normal',
-                level: 0,
-                photos: 200,
-                unscored: 0,
-                issues: [],
-                windowFrom: ago(600),
-                windowTo: ago(90),
-                changedAt: null,
-                cleared: scene !== 'collecting',
-              },
-            ],
-      passHold:
-        scene === 'collecting'
-          ? 'drift_collecting'
-          : scene === 'no-reference'
-            ? 'drift_no_reference'
-            : null,
-      issues: [],
-      unscored: scene === 'no-reference' ? 0 : 1,
       photos: n,
       required: 100,
       window: 200,
@@ -206,17 +148,6 @@ export function createFakeWatch(deps: FakeWatchDeps) {
             level: 2,
             measures: ['score', 'brightness'],
             photos: 200,
-            inputs: [
-              {
-                key: 'line:1',
-                name: '검사대 1',
-                measures: ['score', 'brightness'],
-                startedAt: ago(75),
-                estimated: true,
-              },
-            ],
-            passes: { photos: rechecked.has(id) ? 0 : EARLIER, unavailable: 0 },
-            recheck: rechecked.has(id) ? { ...rechecked.get(id)!, actor: 'admin' } : null,
           }
         : null,
       recovered: scene === 'recovered',
@@ -236,10 +167,9 @@ export function createFakeWatch(deps: FakeWatchDeps) {
             },
       history: [
         ...(held ? [{ event: 'placed' as const, at: ago(35), level: 2 }] : []),
-        ...(rechecked.has(id)
-          ? [{ event: 'rechecked' as const, actor: 'admin', ...rechecked.get(id)! }]
+        ...(release
+          ? [{ event: 'released' as const, at: release.at, actor: 'admin', note: release.note }]
           : []),
-        ...(release ? [{ event: 'released' as const, actor: 'admin', ...release }] : []),
       ],
     };
   };
@@ -274,38 +204,8 @@ export function createFakeWatch(deps: FakeWatchDeps) {
           'not_held',
           '변화 감지로 보류한 자동 합격이 없습니다. 화면을 새로 고치십시오.',
         );
-      released.set(id, {
-        at: new Date().toISOString(),
-        note,
-        photos: rechecked.has(id) ? 0 : EARLIER,
-      });
+      released.set(id, { at: new Date().toISOString(), note });
       scenes.set(id, 'collecting');
-      return view(id);
-    },
-    async earlierPasses(id: string): Promise<WatchPassList> {
-      await deps.wait();
-      const total = view(id).hold?.passes?.photos ?? 0;
-      return {
-        total,
-        photos: Array.from({ length: total }, (_, i) => ({
-          decisionId: `pass-${i + 1}`,
-          name: `part-${String(total - i).padStart(3, '0')}.png`,
-          time: ago(36 + i),
-          input: 'line:1',
-          inputName: '검사대 1',
-          partId: `P-${1000 + total - i}`,
-          imageUrl: null,
-        })),
-      };
-    },
-    async recheckPasses(id: string, holdId: string) {
-      await deps.wait();
-      if (!deps.canManage || view(id).hold?.holdId !== holdId)
-        throw new ApiError(
-          'not_held',
-          '보류 상태가 바뀌었습니다. 화면을 새로 고치고 현재 보류 사유를 확인하십시오.',
-        );
-      if (!rechecked.has(id)) rechecked.set(id, { at: new Date().toISOString(), photos: EARLIER });
       return view(id);
     },
     async buildReference(id: string) {

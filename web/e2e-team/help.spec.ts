@@ -11,24 +11,8 @@ async function login(page: Page) {
   await expect(page.getByRole('heading', { name: '오늘', level: 1 })).toBeVisible();
 }
 
-/** 업무용 프로젝트를 하나 만든다. 없으면 관리자는 첫 모델 안내를 본다 (first-guide.spec.ts). */
-async function createProject(page: Page) {
-  const status = await page.evaluate(async () => {
-    const csrf = document.cookie.split('; ').find((part) => part.startsWith('__Host-mv-csrf='));
-    const response = await fetch('/api/v2/projects', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf!.split('=')[1]! },
-      body: JSON.stringify({ name: '처음 안내 확인', task: 'classification' }),
-    });
-    return response.status;
-  });
-  expect(status).toBe(201);
-}
-
 test('처음 로그인하면 역할별 세 줄 안내가 보이고, 닫으면 다시 보이지 않는다', async ({ page }) => {
   await login(page);
-  await createProject(page);
-  await page.reload();
   const guide = page.getByRole('region', { name: /^처음 오셨습니다 · 관리자 안내/ });
   await expect(guide).toBeVisible();
   await expect(guide.getByRole('listitem')).toHaveCount(3);

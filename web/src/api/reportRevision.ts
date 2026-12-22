@@ -19,6 +19,7 @@ export function modelReportRevision(project?: Project) {
     evidence?.threshold,
     evidence?.defects,
     evidence?.misses,
+    evidence?.override?.at,
   ]);
 }
 

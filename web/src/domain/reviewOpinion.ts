@@ -11,7 +11,13 @@ import { anomalyBand } from './anomaly';
 import { reviewFlow as RF } from '../messages.review';
 import { carryNotice, watchHistory } from '../messages.inspect';
 import { scorePercentText } from './thresholdText';
-import { isAuditSample, isCarried, isProcessingFailed, recheckReason } from './inspection';
+import {
+  isAuditSample,
+  isCarried,
+  isProcessingFailed,
+  recheckReason,
+  saidDecision,
+} from './inspection';
 
 /** 모델(또는 이어받은 판정)이 기운 쪽: 불량, 양품, 알 수 없음 */
 export type Lean = 'defect' | 'good' | 'unknown';
@@ -25,7 +31,7 @@ export interface Opinion {
   exactLine?: string;
 }
 
-export { isProcessingFailed, isWithoutPhoto } from './inspection';
+export { isProcessingFailed } from './inspection';
 
 /** 서버가 준 값만으로 모델의 판단을 읽는다. 종류 분류(분류 모드)는 합격·불합격이 아니므로 다루지 않는다. */
 export function modelOpinion(
@@ -36,10 +42,11 @@ export function modelOpinion(
   if (isAuditSample(row)) return { lean: 'good', line: RF.opinion.hidden, hidden: true };
   if (isProcessingFailed(row)) return { lean: 'unknown', line: RF.opinion.none, hidden: false };
   // 이어받은 판정을 바꾸는 행은 사람이 앞서 정한 값이 기준이다.
-  if (isCarried(row) && (row.decision === 'NG' || row.decision === 'OK'))
+  const carried = isCarried(row) ? saidDecision(row) : null;
+  if (carried === 'NG' || carried === 'OK')
     return {
-      lean: row.decision === 'NG' ? 'defect' : 'good',
-      line: RF.opinion.carried(row.decision === 'NG'),
+      lean: carried === 'NG' ? 'defect' : 'good',
+      line: RF.opinion.carried(carried === 'NG'),
       hidden: false,
     };
   const conf = typeof row.confidence === 'number' ? row.confidence : null;
@@ -108,6 +115,7 @@ export function passConfirmation(
   const key = RF.keyHint.pass;
   if (row.returnedForDisagreement || row.needsReview || row.reason === 'legacy_model_inputs')
     return RF.passArmedRecheck(recheckReason(row) ?? carryNotice.unknownReason, key);
+  if (row.handoutStop) return RF.passArmedRecheck(row.handoutStop.message, key);
   if (isCarried(row) && row.decision === 'NG') return RF.passArmedCarried(key);
   if (changedNormal)
     return normal

@@ -1,36 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
+keep=${MV_BACKUP_KEEP:-7}
+if [[ ! $keep =~ ^[1-9][0-9]{0,3}$ ]]; then
+    echo "MV_BACKUP_KEEP에 1부터 9999까지의 보관 개수를 지정하십시오." >&2
+    exit 2
+fi
 root=$(realpath -e "${MV_DATA:?MV_DATA를 지정하십시오.}")
 cd "$(dirname "$0")/.."
-python=${VISION_AI_PYTHON:-.team-backend/bin/python}
 folder="$root/backups/scheduled"
 mkdir -p "$folder"
 failure="$root/backups/last-scheduled-failure"
-log=$(mktemp) || log=/dev/null
-trap '[[ $log == /dev/null ]] || rm -f -- "$log"' EXIT
-
-# The administration screen shows the last line of what went wrong. A full disk still leaves the time of the failure.
-record_failure() {
-    local reason=${1:-}
-    [[ -n $reason ]] || reason=$(grep -v '^[[:space:]]*$' "$log" 2>/dev/null | tail -n 1) || reason=
-    printf '%s\n' "${reason:0:500}" 2>/dev/null > "$failure" || touch -- "$failure" || true
-}
-trap record_failure ERR
-# A server that shuts down during the backup ends it here. Say so instead of leaving only a missing success.
-trap 'record_failure "서버가 종료되거나 백업 서비스가 중지되어 백업을 마치지 못했습니다."; exit 143' TERM INT HUP
-run() {
-    local status=0
-    "$@" 2>"$log" || status=$?
-    cat -- "$log" >&2 || true
-    return "$status"
-}
-
-# How many to keep, and whether another backup fits: both are settled while the service still runs.
-keep=$(run "$python" -m backend.backup_schedule prepare "$root")
+trap 'touch -- "$failure"' ERR
 stamp=$(date -u +%Y%m%dT%H%M%S%NZ)
-run env MV_BACKUP_KIND=scheduled deploy/backup --stop-service "$folder/$stamp.tar.gz"
+MV_BACKUP_KIND=scheduled deploy/backup --stop-service "$folder/$stamp.tar.gz"
 rm -f -- "$failure"
-# Only scheduled archives rotate, after a successful backup, in the order of their success and never the one just made.
-run "$python" -m backend.backup_rotation "$root" "$keep" "$stamp.tar.gz"
-run "$python" -m backend.upgrade_return expire "$root" "$PWD"
+# Only rotate timestamp-named scheduled archives, after successful backup.
+"${VISION_AI_PYTHON:-.team-backend/bin/python}" -c '
+from pathlib import Path
+import re
+import sys
+
+backups = sorted(
+    (path for path in Path(sys.argv[1]).iterdir()
+     if not path.is_symlink() and path.is_file()
+     and re.fullmatch(r"\d{8}T\d{15}Z\.tar\.gz", path.name)),
+    reverse=True,
+)
+for expired in backups[int(sys.argv[2]):]:
+    expired.unlink()
+' "$folder" "$keep"

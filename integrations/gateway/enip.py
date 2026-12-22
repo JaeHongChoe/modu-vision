@@ -19,8 +19,6 @@ import itertools
 import re
 import struct
 
-from line_platform import COMMAND_WORDS, STATUS_WORDS
-
 ENCAP = struct.Struct("<HHII8sI")
 NOP, LIST_IDENTITY, REGISTER, UNREGISTER, SEND_RR, SEND_UNIT = 0x00, 0x63, 0x65, 0x66, 0x6F, 0x70
 ITEM_NULL, ITEM_CONNECTED_ADDRESS, ITEM_CONNECTED_DATA, ITEM_UNCONNECTED_DATA, ITEM_IDENTITY = 0x00, 0xA1, 0xB1, 0xB2, 0x0C
@@ -197,11 +195,11 @@ class EipLink:
         return reply
 
     async def read(self):
-        reply = await self.request(read_tag(self.command, COMMAND_WORDS), READ_TAG)
+        reply = await self.request(read_tag(self.command, 2), READ_TAG)
         code = struct.unpack_from("<H", reply)[0]
-        if code not in (TYPES["INT"][0], TYPES["UINT"][0]) or len(reply) != 2 + 2 * COMMAND_WORDS:
-            raise EipFrameError(f"command tag must be INT[{COMMAND_WORDS}] or UINT[{COMMAND_WORDS}]")
-        return list(struct.unpack_from(f"<{COMMAND_WORDS}H", reply, 2))
+        if code not in (TYPES["INT"][0], TYPES["UINT"][0]) or len(reply) != 6:
+            raise EipFrameError("command tag must be INT[2] or UINT[2]")
+        return list(struct.unpack_from("<2H", reply, 2))
 
     async def write(self, words):
         signed = [w - 0x10000 if w > 0x7FFF else w for w in words]
@@ -256,7 +254,7 @@ class LogixPlc:
     """A controller with symbolic tags, reached directly or through backplane slot `slot`."""
 
     def __init__(self, tags=None, *, slot=0):
-        self.tags = tags or {"ModuCommand": Tag("INT", COMMAND_WORDS), "ModuStatus": Tag("INT", STATUS_WORDS)}
+        self.tags = tags or {"ModuCommand": Tag("INT", 2), "ModuStatus": Tag("INT", 13)}
         self.slot = slot
         self.sessions = itertools.count(0x4D4F0001)
         self.connections = itertools.count(0x10000001)

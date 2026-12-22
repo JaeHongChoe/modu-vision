@@ -27,9 +27,7 @@ def recorded(project, ref):
     with contextlib.closing(sqlite3.connect(path(project, ref).as_uri() + "?mode=rw", uri=True)) as db:
         state, _ = photo_pages.metadata(db)
         photo_pages.finish_partitions(db, project, state)
-        from .missed_evidence import overlay
-        state = dict(state, photos=photo_pages.records(db,"photos"), jobs=photo_pages.records(db,"jobs"))
-        return overlay(project, state, db)
+        return dict(state, photos=photo_pages.records(db,"photos"), jobs=photo_pages.records(db,"jobs"))
 
 
 def update(project, jid, **fields):
@@ -206,8 +204,6 @@ def submit(request, project, speed, advanced):
                 raise ApiV2Error(422,"not_enough_photos","이름표마다 사진이 두 장 이상 있어야 합니다.")
         elif counts.get("ready") is False and not meta.get("partitionsPending") and not (advanced and advanced.synthesis):
             raise ApiV2Error(422,counts["code"],counts["reason"])
-        from .task_availability import require_engine
-        require_engine(project)
         scope = dict(request.scope,state=dict(request.scope.get("state",{})))
         scope["headers"] = [(k,v) for k,v in scope["headers"] if k.lower() != b"idempotency-key"]
         worker_request = Request(scope)

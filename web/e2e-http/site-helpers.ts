@@ -28,22 +28,6 @@ export async function switchableRoute(page: Page, url: string) {
 }
 
 /**
- * 걸어 둔 가로채기를 모두 푼다. 실행 중인 처리기는 끝까지 기다린다.
- *
- * page.unrouteAll({ behavior: 'wait' })만 부르면 처리기 둘이 함께 실행 중일 때 하나를 잃는다. Playwright 1.63은 경로
- * 목록을 먼저 비우고 기다리는데, 먼저 끝난 처리기가 빈 목록을 보고 서버의 가로채기를 없앤다. 그러면 아직 실행 중인
- * 처리기의 요청은 그대로 서버로 나가고, 그 처리기의 fulfill이 'Route is already handled!'로 실패한다.
- * 기다리는 동안 어떤 요청과도 맞지 않는 경로를 하나 두어 목록이 비지 않게 한다.
- */
-export async function unrouteSettled(page: Page) {
-  const none = () => false;
-  const settled = page.unrouteAll({ behavior: 'wait' });
-  await page.route(none, (route) => route.fallback());
-  await settled;
-  await page.unroute(none);
-}
-
-/**
  * 시험 자료를 만드는 Python 모듈(web/e2e-http/*_fixture.py)을 돌리고 표준 출력을 돌려준다.
  *
  * execFileSync로 돌리면 안 된다. 그동안 Node가 멈춰 fetch가 다시 쓰려고 둔 연결이 닫힌 것을 알지 못한다.
@@ -86,14 +70,8 @@ export async function call<T = unknown>(
 }
 
 export async function api<T = unknown>(path: string, json?: unknown, method?: string): Promise<T> {
-  // 양품 이름표는 화면이 본 설정 번호와 함께만 저장된다. 시험 자료를 만들 때는 바로 앞에서 읽은 번호를 쓴다.
-  const seen =
-    method === 'PATCH' && json !== null && typeof json === 'object' && 'normalLabel' in json
-      ? (await call(path)).headers.get('etag')
-      : null;
   const r = await call<T>(path, {
     ...(json === undefined ? {} : { json }),
-    ...(seen ? { headers: { 'If-Match': seen } } : {}),
     ...(method ? { method } : json === undefined ? {} : { method: 'POST' }),
   });
   if (r.status >= 400)
@@ -104,12 +82,6 @@ export async function api<T = unknown>(path: string, json?: unknown, method?: st
 }
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
-/** 합격을 API로 바로 보내기 전에 사진을 연다: 서버는 이 계정에 사진을 보낸 지 0.4초가 지난 합격만 받는다. */
-export async function openPhotos(run: string, ids: readonly (number | string)[]) {
-  for (const id of ids) await call(`${run}/photos/${id}/image`);
-  await sleep(500);
-}
 
 export async function until<T>(
   what: string,
@@ -270,19 +242,6 @@ export async function seedDetection(name: string, count = 160, defects = 112) {
     );
   }
   return { id, items };
-}
-
-/**
- * 학습 전의 `어느 이름표가 양품입니까?`에 답한다. 양품처럼 보이는 이름도 제안일 뿐이라 한 번은 눌러야 저장된다.
- * 빈 값은 종류만 분류. 답한 뒤에는 `다음: 학습`이 열린다.
- */
-export async function answerNormal(page: Page, label: string) {
-  const question = page.getByRole('group', { name: /^어느 이름표가 양품입니까/ });
-  await question
-    .getByRole('button', { name: label ? new RegExp(`^${label} · `) : '종류만 분류' })
-    .click();
-  await expect(question).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '다음: 학습', exact: true })).toBeEnabled();
 }
 
 /**

@@ -155,15 +155,15 @@ def test_no_statement_before_the_minimum_and_without_a_reference():
     ("lighting", 2, {"score", "brightness"}),
     ("lens_dirt", 2, {"sharpness"}),
     ("part_variant", 2, {"score"}),
-    ("camera_change", 2, {"pixels"}),
+    ("camera_change", 1, {"pixels"}),
 ])
 def test_a_shifted_window_raises_its_level_and_names_the_measure(scenario, level, keys):
     reference = sim.reference(random.Random(11))
     result = watch.assess(reference, _rows(12, scenario, watch.WINDOW), "anomaly")
     raised = {m["key"] for m in result["measures"] if m["level"]}
     assert result["level"] == level and keys <= raised, result
-    if scenario == "camera_change":   # a different resolution alone is enough: the model was not evaluated on it
-        assert [m["key"] for m in result["measures"] if m["level"] == 2] == ["pixels"]
+    if scenario == "camera_change":   # a different resolution alone is a caution, never a hold
+        assert next(m for m in result["measures"] if m["key"] == "pixels")["level"] == 1
 
 
 def test_an_unshifted_window_of_the_same_size_stays_normal():
@@ -195,7 +195,7 @@ def verify_watch_gate():
     """Every statistical or lifecycle scenario must run with both safety connections intact."""
     from backend.api.v2 import designation
     state = dict(activeModelId="m", driftHold=dict(modelId="m"))
-    assert evidence.permission(evidence.current_controls(_config(), state, stream="run"),
+    assert evidence.permission(evidence.current_controls(_config(), state),
                                dict(evidence.empty(), caught=97))["reason"] == evidence.DRIFT_HOLD
     assert designation.pass_criterion(state, "m", {"defects": 10000, "missed": 0})["reason"] == watch.CRITERION_REASON
 
@@ -216,13 +216,13 @@ def test_the_drift_hold_never_opens_or_replaces_another_reason():
     base = _config()
     seen_open = 0
     for _ in range(3000):
-        config = dict(base, watchHeld=None, baseReason=rng.choice((None, None, "miss_bound_exceeded", "scratch_initialization")),
+        config = dict(base, baseReason=rng.choice((None, None, "miss_bound_exceeded", "scratch_initialization")),
                       storedPassHeld=rng.random() < .2, designationMismatch=rng.random() < .1,
                       inputsKnown=rng.choice((True, True, False)), version=rng.choice((2, 2, 2, 1)),
                       target=rng.choice((.05, .1)))
         field = _random_field(rng)
         without = evidence.permission(dict(config, driftHeld=False), field, at=1.)
-        controls = evidence.current_controls(config, dict(activeModelId="m", driftHold=dict(modelId="m")), stream="run")
+        controls = evidence.current_controls(config, dict(activeModelId="m", driftHold=dict(modelId="m")))
         held = evidence.permission(dict(config, driftHeld=controls["driftHeld"]), field, at=1.)
         assert held["reviewAllNormal"] or not without["reviewAllNormal"]
         assert held["verified"] <= without["verified"]
@@ -235,9 +235,9 @@ def test_the_drift_hold_never_opens_or_replaces_another_reason():
 
 
 def test_current_controls_read_the_hold_of_the_same_model_only():
-    assert evidence.current_controls(_config(), dict(activeModelId="m", driftHold=dict(modelId="m")), stream="run")["driftHeld"]
-    assert not evidence.current_controls(_config(), dict(activeModelId="m", driftHold=dict(modelId="x")), stream="run")["driftHeld"]
-    assert not evidence.current_controls(_config(), dict(activeModelId="m"), stream="run")["driftHeld"]
+    assert evidence.current_controls(_config(), dict(activeModelId="m", driftHold=dict(modelId="m")))["driftHeld"]
+    assert not evidence.current_controls(_config(), dict(activeModelId="m", driftHold=dict(modelId="x")))["driftHeld"]
+    assert not evidence.current_controls(_config(), dict(activeModelId="m"))["driftHeld"]
 
 
 def test_held_photos_that_would_pass_go_to_review_and_rejects_stay_rejects(tmp_path):
@@ -246,12 +246,11 @@ def test_held_photos_that_would_pass_go_to_review_and_rejects_stay_rejects(tmp_p
         key = _config()["key"]
         db.execute("insert into mes.field_summary(key,body) values(?,?)", (key, json.dumps(verified)))
         open_state, held_state = dict(activeModelId="m"), dict(activeModelId="m", driftHold=dict(modelId="m"))
-        # Only the hold itself is asked about here: the input counts as confirmed by the watch.
-        free = [evidence.assign(db, dict(evidence.current_controls(_config(), open_state, stream="run"), watchHeld=None), f"{i:064x}",
-                                None, "run", None, False, True) for i in range(40)]
+        free = [evidence.assign(db, evidence.current_controls(_config(), open_state), f"{i:064x}", None, "run", None,
+                                False, True) for i in range(40)]
         assert sum(a["automaticPass"] for a in free) >= 30   # the gate is open without the hold
         for i in range(40):
-            config = dict(evidence.current_controls(_config(), held_state, stream="run"), watchHeld=None)
+            config = evidence.current_controls(_config(), held_state)
             passing = evidence.assign(db, config, f"{1000 + i:064x}", None, "run", None, False, True)
             assert passing["automaticPass"] is False and passing["reason"] == evidence.DRIFT_HOLD
             assert evidence.route("OK", passing)["verdict"] == "REVIEW"
@@ -356,7 +355,7 @@ def test_a_shifted_stream_holds_automatic_pass_and_an_unshifted_one_does_not(ser
     alert, = _alerts(directory)
     assert alert["state"] == "held" and alert["modelId"] == "active" and "최근 사진 200장" in alert["message"]
     # The hold reaches the automatic-pass gate of every inspection path through the stored project state.
-    assert evidence.current_controls(_config("active"), store.read_state(project), stream="run")["driftHeld"]
+    assert evidence.current_controls(_config("active"), store.read_state(project))["driftHeld"]
     # A recovered measure does not lift the hold.
     _save(directory, _rows(23, "none", 200, start + timedelta(hours=1, minutes=30)))
     watch.tick(directory, force=True)
@@ -369,10 +368,7 @@ def test_a_caution_warns_and_holds_only_when_configured(server, request):  # noq
     pid, project, directory = _operating_project(app, api)
     _hook(directory, request)
     base = f"/api/v2/projects/{pid}/drift/watch"
-    changed = _rows(31, "none", 200)
-    for row in changed[:40]:                                # one photo in five out of the brightness range
-        row["inputStats"] = dict(row["inputStats"], brightness=0)
-    _save(directory, changed)
+    _save(directory, _rows(31, "camera_change", 200))
     watch.tick(directory, force=True)
     shown = api.get(base).json()
     assert shown["state"] == "caution" and shown["level"] == 1 and shown["hold"] is None, shown
@@ -428,7 +424,7 @@ def test_designation_builds_a_reference_and_clears_a_hold(server):  # noqa: F811
     assert watch.HOLD not in state and state[watch.REFERENCE]["modelId"] == second
 
 
-def test_the_hold_survives_restart_backup_and_restore(tmp_path, monkeypatch):
+def test_the_hold_survives_restart_backup_and_restore(tmp_path):
     from fastapi.testclient import TestClient
     from backend.team_restore import backup, restore
     from backend.team_server import make_app
@@ -452,7 +448,6 @@ def test_the_hold_survives_restart_backup_and_restore(tmp_path, monkeypatch):
     app = make_app(data, dist, origin)
     app.state.accounts.bootstrap("admin", password)
     app, api = client(data)
-    monkeypatch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
     pid = api.post("/api/v2/projects", json={"name": "보류 유지", "task": "anomaly"}).json()["id"]
     project = _project(SimpleNamespace(state=SimpleNamespace(project_dir=data / "projects")), pid)
     model = Path(project["project_dir"]) / "models" / "active"
@@ -473,4 +468,4 @@ def test_the_hold_survives_restart_backup_and_restore(tmp_path, monkeypatch):
     shown = restored.get(path).json()
     assert shown["state"] == "held" and shown["hold"]["measures"] == ["score"]
     restored_project = _project(SimpleNamespace(state=SimpleNamespace(project_dir=tmp_path / "restored" / "projects")), pid)
-    assert evidence.current_controls(_config("active"), store.read_state(restored_project), stream="run")["driftHeld"]
+    assert evidence.current_controls(_config("active"), store.read_state(restored_project))["driftHeld"]

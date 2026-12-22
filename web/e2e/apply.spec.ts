@@ -274,9 +274,9 @@ test.describe('폴더 검사', () => {
       '검사를 마쳤지만 확인할 사진이 남아 있습니다',
       { timeout: 15_000 },
     );
-    // 합격 수만으로 끝난 것으로 읽히지 않는다: 확인 대기와 확인 필요가 먼저 보인다
+    // 합격 수만으로 끝난 것으로 읽히지 않는다: 재검 대기와 확인 필요가 먼저 보인다
     const counts = page.getByRole('group', { name: '판정별 사진 수' });
-    await expect(counts).toContainText('확인 대기 8장');
+    await expect(counts).toContainText('재검 대기 8장');
     // 불합격과 재검이 먼저: 기본 필터는 확인 필요
     const first = page.locator('table.run-table tbody tr').first();
     await expect(first).toContainText('재검');
@@ -291,7 +291,7 @@ test.describe('폴더 검사', () => {
     await page.getByRole('radio', { name: /^불합격/ }).check({ force: true });
     await expect(page.locator('table.run-table tbody tr').first()).toContainText('불합격');
     await page.getByRole('button', { name: '확인 시작', exact: true }).click();
-    await expect(page.locator('.review-remaining')).toHaveText('확인 대기 8장');
+    await expect(page.locator('.review-remaining')).toHaveText('남은 재검 8장');
     await expect(page.locator('.review h2')).toContainText('No. 13');
     await page.keyboard.press('Escape');
     await page.getByRole('radio', { name: /^재검·불합격/ }).check({ force: true });
@@ -329,7 +329,7 @@ test.describe('폴더 검사', () => {
     await expect(page.getByText('합격으로 확정해 서버에 기록했습니다.')).toBeVisible();
     await page.keyboard.press('z');
     await expect(
-      page.getByText(/확정을 되돌렸습니다\. 이 사진은 다시 확인 대기이며/).first(),
+      page.getByText(/확정을 되돌렸습니다\. 이 사진은 다시 재검 대기이며/).first(),
     ).toBeVisible();
     // 확정을 연달아 누르면 다음 재검으로 넘어가며 하나씩 기록된다 (처리하지 못한 사진은 합격으로 확정할 수 없어 불합격으로 확정한다)
     for (let i = 0; i < 8; i++) {
@@ -358,7 +358,7 @@ test.describe('폴더 검사', () => {
       timeout: 15_000,
     });
     await expect(page.getByRole('group', { name: '판정별 사진 수' })).toContainText(
-      '확인 대기 0장',
+      '재검 대기 0장',
     );
     await page.getByRole('radio', { name: '재검 0', exact: true }).check();
     const rows = page.locator('table.run-table tbody tr');

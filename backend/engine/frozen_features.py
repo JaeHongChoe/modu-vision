@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image
 import torch
 from torch import nn
 from torch.nn import functional as F
@@ -48,8 +48,7 @@ def extract(model, paths, device):
         batch = []
         for path in paths[offset:offset+8]:
             with Image.open(path) as image:
-                # Upright, as evaluation and inspection read the photo.
-                resized = ImageOps.exif_transpose(image).convert("RGB").resize((256, 256), Image.Resampling.BILINEAR)
+                resized = image.convert("RGB").resize((256, 256), Image.Resampling.BILINEAR)
                 pixels = np.asarray(resized, dtype=np.float32) / 255
             batch.append(((pixels - np.float32(MEAN)) / np.float32(STD)).transpose(2, 0, 1))
         features.append(model(torch.from_numpy(np.stack(batch)).to(device)).cpu().numpy())

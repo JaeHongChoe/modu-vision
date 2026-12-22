@@ -197,7 +197,6 @@ def assign_photos(project_id: str, request: Request, body: PhotoAssign, prepareU
             return _undo_assignment(db, body.undoRevision, who, eligible)
         if body.person is not None and body.person not in eligible:
             raise ApiV2Error(422, "invalid_person", "이 프로젝트에서 라벨링할 수 있는 사람에게만 맡길 수 있습니다.")
-        photo_pages.arrange(db, project)
         n = photo_tags.select(db, body.selection, project["task"])
         photo_approval.verify_selected(db, body)
         if not n:

@@ -3,7 +3,7 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.v2 import inspection, lifecycle
+from backend.api.v2 import inspection, inspection_retention, lifecycle
 from backend.api.v2.errors import ApiV2Error
 from backend.team_restore import data_lock
 from backend.tests.test_api_v2 import create, server
@@ -312,19 +312,38 @@ def test_today_storage_warning_is_visible_only_to_project_managers_and_admins(te
     assert api.get("/api/v2/home").json()["storageWarning"]
 
 
-def test_a_full_output_disk_leaves_no_partial_copy(tmp_path, monkeypatch):
+def test_output_space_and_retention_only_delete_marked_copies(tmp_path, monkeypatch):
+    if not hasattr(os, "setxattr"):
+        pytest.skip("Linux output filesystem required")
     source = tmp_path / "source.png"
     source.write_bytes(b"example")
+    label = tmp_path / "합격"
+    label.mkdir()
     filename = "a" * 32 + "-1-원본.png"
-    fd = os.open(tmp_path, os.O_RDONLY)
+    legacy_name = "a" * 32 + "-2.png"
+    fd = os.open(label, os.O_RDONLY)
     try:
         monkeypatch.setattr(lifecycle, "capacity", lambda path: (1024, 10, 10))
         with pytest.raises(ApiV2Error, match=lifecycle.DISK_MESSAGE):
             inspection.copy_file(source, fd, filename)
-        assert not (tmp_path / filename).exists()
+        assert not (label / filename).exists()
         monkeypatch.setattr(lifecycle, "capacity", lambda path: (1024, 100, 10))
-        assert inspection.copy_file(source, fd, filename).size == len(b"example")
-        assert (tmp_path / filename).read_bytes() == source.read_bytes() == b"example"
+        monkeypatch.setenv("MODU_INSPECTION_COPY_RETENTION_DAYS", "2")
+        inspection.copy_file(source, fd, filename)
+        inspection.copy_file(source, fd, legacy_name)
+        external = label / ("b" * 32 + "-1.png")
+        external.write_bytes(b"example")
+    finally:
+        os.close(fd)
+    fd = os.open(tmp_path, os.O_RDONLY)
+    try:
+        inspection_retention.sweep(fd, 0)
+        assert (label / filename).is_file()
+        inspection_retention.sweep(fd, 2**62)
+        assert not (label / filename).exists()
+        assert not (label / legacy_name).exists()
+        assert external.read_bytes() == b"example"
+        assert source.read_bytes() == b"example"
     finally:
         os.close(fd)
 
@@ -401,16 +420,19 @@ def test_boot_check_names_missing_settings(tmp_path, unit_state, linger, timer_s
     assert called.exists()
 
 
-def test_backup_row_trusts_a_recorded_success_and_never_the_name_of_an_archive(tmp_path):
-    """A cut archive has the name of a whole one. Until a backup records its success, none is claimed."""
+def test_backup_row_counts_the_archive_an_upgrade_made_with_an_older_release(tmp_path):
     import json
     from datetime import datetime, timezone
 
     backups = tmp_path / "backups"
-    (backups / "scheduled").mkdir(parents=True)
-    for name in ("20261201T010203Z-0123456789ab-Ab12Cd34.tar.gz", "scheduled/20261201T010203123456789Z.tar.gz"):
-        (backups / name).write_bytes(b"")
+    backups.mkdir()
     assert lifecycle.backup_status(tmp_path).finishedAt is None
+    (backups / "manual-copy.tar.gz").write_bytes(b"")
+    assert lifecycle.backup_status(tmp_path).finishedAt is None
+    archive = backups / "20261201T010203Z-0123456789ab-Ab12Cd34.tar.gz"
+    archive.write_bytes(b"")
+    os.utime(archive, (1_800_000_000, 1_800_000_000))
+    assert lifecycle.backup_status(tmp_path).finishedAt == datetime.fromtimestamp(1_800_000_000, timezone.utc)
     (backups / "last-success.json").write_text(json.dumps({"finishedAt": "2027-02-01T00:00:00+00:00"}), encoding="utf-8")
     assert lifecycle.backup_status(tmp_path).finishedAt == datetime(2027, 2, 1, tzinfo=timezone.utc)
 

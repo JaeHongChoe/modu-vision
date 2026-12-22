@@ -6,14 +6,11 @@ export type WrongKind = 'missed' | 'falseAlarm' | 'other';
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 export function wrongKind(w: WrongPhoto, normalLabel: string | null): WrongKind {
-  if (w.kind) return w.kind;
   if (!normalLabel) return 'other';
   const truthOk = same(w.truth.label, normalLabel);
   const aiOk = same(w.ai.label, normalLabel);
   if (!truthOk && aiOk) return 'missed';
   if (truthOk && !aiOk) return 'falseAlarm';
-  // 답한 이름표가 지금은 없어 양품이었는지 알 수 없으면 가장 위험한 쪽에 둔다
-  if (w.predictionGone) return 'missed';
   return 'other';
 }
 

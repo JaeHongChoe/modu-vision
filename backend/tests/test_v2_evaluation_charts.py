@@ -3,7 +3,6 @@
 Models are seeded as saved files only (no engine): the classifier's validation scores, the detector's saved
 evaluation, and the training recipe's validation rows. Counts must equal verdict.py at every threshold.
 """
-import hashlib
 import json
 import os
 import random
@@ -50,10 +49,7 @@ def seed_classifier(project, meta, scores=CLASSIFICATION_ROWS):
     root.mkdir(parents=True)
     (root / "classifier.onnx").touch()
     (root / "model_meta.json").write_text(json.dumps(meta))
-    data = json.dumps([list(r) for r in scores]).encode()
-    (root / "validation_scores.json").write_bytes(data)
-    # These figures were measured on upright photos, as training writes them now.
-    (root / "validation-scores-upright.json").write_text(json.dumps({"sha256": hashlib.sha256(data).hexdigest()}))
+    (root / "validation_scores.json").write_text(json.dumps([list(r) for r in scores]))
     source = store.photos_dir(project)
     files = [str(source / f"{truth}/photo-{i}.png") for i, (truth, _, _) in enumerate(scores)]
     rows = [[path, truth, "val"] for path, (truth, _, _) in zip(files, scores)]
@@ -64,7 +60,7 @@ def seed_classifier(project, meta, scores=CLASSIFICATION_ROWS):
         state["normal_label"] = "OK"
         store.add_job(state, MODEL, "training", last_state="done", frozenSource=str(source),
                       photos={f"{truth}/photo-{i}.png": PIDS[i] for i, (truth, _, _) in enumerate(scores)},
-                      evaluation=dict(split="test", readUpright=True, predictionRows=prediction_rows,
+                      evaluation=dict(split="test", predictionRows=prediction_rows,
                                       confusion=dict(labels=["NG", "OK"], cells=[[2, 1], [1, 3]])))
 
 
@@ -90,7 +86,7 @@ def test_classification_pre_hold_counts_are_shared_across_surfaces(seeded):
     with store.transaction(project) as state:
         entry = state["jobs"][MODEL]
         entry["splitCounts"] = dict(train=12, val=4, test=4)
-        entry["evaluation"] = dict(split="test", total=4, correct=2, usedForSelection=False, readUpright=True,
+        entry["evaluation"] = dict(split="test", total=4, correct=2, usedForSelection=False,
                                     confusion=dict(labels=["NG", "OK"], cells=[[1, 2], [0, 1]]),
                                     predictionRows=[dict(photoId=PIDS[10+i], name=f"test-{i}.png", truth=t,
                                                          prediction=p, confidence=c) for i, (t, p, c) in enumerate(test)])

@@ -21,11 +21,6 @@ import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { ReadFailure } from '../StorageReadNotice';
 import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
 import { BackupCard } from './BackupCard';
-import { LineOriginalsCard } from './LineOriginalsCard';
-import { CopyReportCard } from './CopyReportCard';
-import { CopyRetentionCard } from './CopyRetentionCard';
-import { useAccount } from '../TeamSession';
-import { UpgradeComparisonCard } from './UpgradeComparisonCard';
 import { useSettingsAnchor } from './useSettingsAnchor';
 import {
   diskCapacity,
@@ -38,14 +33,12 @@ import {
 import { ConfirmDialog } from '../../components/Dialogs';
 import { FormError } from '../../components/FormError';
 import { durationText, record } from '../../messages.record';
-import { lineOriginals } from '../../messages.lineOriginals';
 import { reviewedReindex } from '../../domain/reindex';
 
 const M = lifecycle.disk;
 const R = lifecycle.retention;
 
 export function StoragePanel() {
-  const account = useAccount();
   const server = useServerDisk();
   const { hash } = useLocation();
   const projects = useProjects();
@@ -97,9 +90,6 @@ export function StoragePanel() {
         )}
       </section>
       <BackupCard />
-      <CopyRetentionCard team={Boolean(account)} />
-      <CopyReportCard />
-      <UpgradeComparisonCard />
       <section aria-labelledby="disk-project" className="stack">
         <h2 id="disk-project" className="h3">
           {requestedMissing ? (
@@ -192,7 +182,6 @@ function ProjectStorage({
         projectName={projectName}
         transfer={retention.isSuccess ? retention.data.originalTransfer : undefined}
       />
-      <LineOriginalsCard key={projectId} projectId={projectId} targetKnown={!!projectName} />
       <RetentionCard projectId={projectId} retention={retention} targetKnown={!!projectName} />
     </>
   );
@@ -215,7 +204,6 @@ function DiskCard({
     [M.photos, b?.photos],
     [M.models, b?.models],
     [M.runs, b?.runs],
-    [lineOriginals.diskRow, b?.linePhotos],
     [M.caches, b?.caches],
   ];
   const complete = rows.every(([, n]) => knownSize(n));

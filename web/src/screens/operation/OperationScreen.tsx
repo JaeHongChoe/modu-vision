@@ -25,16 +25,13 @@ import { InspectionScreen } from '../inspection/InspectionScreen';
 import { PackageScreen } from '../result/PackageScreen';
 import { AccelerationScreen } from './AccelerationScreen';
 import { CalibrationPanel } from './CalibrationPanel';
-import { EvaluationSheets } from './EvaluationSheets';
 import { calibration as C } from '../../messages.calibration';
-import { evaluation as E } from '../../messages.evaluation';
 import { acceleration as X } from '../../messages.acceleration';
 import { ModelsPanel } from '../train/ModelsPanel';
 import { DesignationHistory } from './DesignationHistory';
 import { OperationOverview } from './OperationOverview';
 import { TrendsScreen } from './TrendsScreen';
-import { LineResponseScreen } from './LineResponseScreen';
-import { judgesQuality, supportsCalibration } from '../../domain/tasks';
+import { supportsCalibration } from '../../domain/tasks';
 import { operatePath } from './paths';
 
 type Tab = 'overview' | 'inspect' | 'model' | 'records';
@@ -48,17 +45,14 @@ const PART: Record<Tab, string> = {
 
 /** 주소 → 묶음. 변화 감지는 현황, 현장에서 배운 것·모델 패키지는 모델에 속한다. */
 function tabOf(sub: string): Tab | null {
-  if (sub === '' || sub === 'drift' || sub === 'trends' || sub === 'line-response')
-    return 'overview';
+  if (sub === '' || sub === 'drift' || sub === 'trends') return 'overview';
   if (sub === 'inspect' || sub.startsWith('inspect/')) return 'inspect';
   if (
     sub === 'model' ||
     sub === 'model/field' ||
     sub === 'model/package' ||
     sub === 'model/acceleration' ||
-    sub === 'model/calibration' ||
-    sub === 'model/evaluation' ||
-    sub.startsWith('model/evaluation/')
+    sub === 'model/calibration'
   )
     return 'model';
   if (sub === 'records') return 'records';
@@ -96,14 +90,11 @@ export function OperationScreen() {
   if (!field && sub === 'drift') return <MovedTo to={operatePath(projectId)} />;
 
   const runId = sub.startsWith('inspect/') ? sub.slice('inspect/'.length) : undefined;
-  const sheetId = sub.slice('model/evaluation/'.length);
   const body =
     sub === 'drift' ? (
       <DriftScreen key={projectId} id={projectId} />
     ) : sub === 'trends' ? (
       <TrendsScreen key={projectId} project={p} />
-    ) : sub === 'line-response' ? (
-      <LineResponseScreen key={projectId} project={p} />
     ) : tab === 'overview' ? (
       <OperationOverview project={p} />
     ) : tab === 'inspect' ? (
@@ -122,8 +113,6 @@ export function OperationScreen() {
       <AccelerationScreen project={p} />
     ) : sub === 'model/calibration' ? (
       <CalibrationPanel key={projectId} project={p} />
-    ) : sub.startsWith('model/evaluation') ? (
-      <EvaluationSheets key={projectId + sub} project={p} {...(sheetId ? { sheetId } : {})} />
     ) : tab === 'model' ? (
       <ModelView project={p} operate={operate} />
     ) : (
@@ -159,7 +148,6 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
   const canDesignate = operate && (!project.access || !!project.access.canDesignate);
   const lead = canDesignate ? OM.lead : operate ? OM.compareLead : OM.historyLead;
   const field = useApi().field;
-  const sheets = useApi().evaluationSheets && judgesQuality(project);
   const held = modelInputBlocked(project);
   const hasModel = hasTrainedModel(project) || !!models.data?.items.length;
   return (
@@ -194,11 +182,6 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
                   {C.open}
                 </Link>
               )}
-              {sheets && (
-                <Link className="btn" to={operatePath(project.id, 'model/evaluation')}>
-                  {E.open}
-                </Link>
-              )}
             </div>
           </section>
         </>
@@ -210,11 +193,6 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
           {supportsCalibration(project) && (
             <p>
               <Link to={operatePath(project.id, 'model/calibration')}>{C.open}</Link>
-            </p>
-          )}
-          {sheets && (
-            <p>
-              <Link to={operatePath(project.id, 'model/evaluation')}>{E.open}</Link>
             </p>
           )}
         </>

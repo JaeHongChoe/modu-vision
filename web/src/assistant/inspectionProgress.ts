@@ -28,7 +28,7 @@ export function inspectionReceipt(title: string, tool: string, r: Result): StepT
 export const isInspectionReading = (tool: string) =>
   tool === 'inspection_status' || tool === 'watch_control' || tool === 'cancel_inspection';
 
-// 종류 분류의 counts에는 확인 대기가 들어 있지 않다. 나머지 검사의 REVIEW는 대기 장수와 같다.
+// 종류 분류의 counts에는 재검 대기가 들어 있지 않다. 나머지 검사의 REVIEW는 대기 장수와 같다.
 function buckets(r: Result, processed: number, pending: number) {
   const { mode, counts } = r;
   if (!counts || typeof counts !== 'object' || Array.isArray(counts)) return null;
@@ -63,14 +63,6 @@ export function inspectionSnapshot(r: Result) {
     progress && count(needsReviewCount) && needsReviewCount <= progress.total
       ? needsReviewCount
       : null;
-  // 첫 사람의 확정은 두 번째 사람이 동의하기 전까지 확정한 판정이 아니다. 대조할 수 없는 확인도 끝난 것으로 보지 않는다.
-  const checks = r.secondChecks as Result | null | undefined;
-  const second =
-    checks == null
-      ? 0
-      : count(checks.pending) && (checks.unmatched === undefined || count(checks.unmatched))
-        ? checks.pending + (checks.unmatched ?? 0)
-        : null;
   const rows = progress && pending !== null ? buckets(r, progress.processed, pending) : null;
   // 진행 중에는 아직 처리하지 않은 사진에도 이전 검사에서 이어받은 판정이 있을 수 있다.
   const inconsistent =
@@ -78,8 +70,6 @@ export function inspectionSnapshot(r: Result) {
     !progress ||
     (reviewCount !== undefined && pending === null) ||
     (needsReviewCount !== undefined && blocked === null) ||
-    second === null ||
-    (progress !== null && second > progress.processed) ||
     (blocked !== null && pending !== null && blocked > pending + progress.left) ||
     (r.counts !== undefined && rows === null) ||
     (state === 'completed' &&
@@ -102,25 +92,12 @@ export function inspectionSnapshot(r: Result) {
     !inconsistent &&
     !empty &&
     progress.left === 0 &&
-    pending === 0 &&
-    second === 0;
+    pending === 0;
   const value =
     progress && progress.total && clear && !inconsistent
       ? progress.processed / progress.total
       : null;
-  return {
-    state,
-    progress,
-    pending,
-    second,
-    blocked,
-    rows,
-    queue,
-    inconsistent,
-    empty,
-    closed,
-    value,
-  };
+  return { state, progress, pending, blocked, rows, queue, inconsistent, empty, closed, value };
 }
 
 export function inspectionText(
@@ -129,7 +106,7 @@ export function inspectionText(
   labelName: (label: string) => string,
   cancelling: boolean,
 ): StepText {
-  const { state, progress, pending, second, blocked, rows, queue, inconsistent, empty, closed } =
+  const { state, progress, pending, blocked, rows, queue, inconsistent, empty, closed } =
     inspectionSnapshot(r);
   const finished = state === 'completed';
   const stopped = state === 'aborted' || state === 'failed';
@@ -181,7 +158,6 @@ export function inspectionText(
     lines.push(I.counts(r.mode === 'sorting' ? labelName(label) : M.results.verdict[label]!, n));
   }
   if (pending) warn(I.review(pending));
-  if (second) warn(S.secondPending(second));
   if (blocked) {
     warn(S.again(blocked));
     warn(progress?.left === 0 ? S.overlap : S.checkOverlap);
@@ -189,7 +165,7 @@ export function inspectionText(
   if (left && !queue) warn(inspection.unprocessed(left));
   if (cancelling && state === 'aborted') lines.push(I.stopped);
   if (closed) lines.push(S.noneAtCheck);
-  else if (finished && (pending || second)) warn(S.reviewFirst);
+  else if (finished && pending) warn(S.reviewFirst);
   if (queue === null) return { title, lines, warningLines, attention: L.operation.checkCount };
   if (!active && !closed) {
     if (!finished || left) warningLines.unshift(0);
@@ -224,7 +200,7 @@ export function inspectionNotice(items: TimelineItem[]) {
   if (!last || !isInspectionReading(last.tool) || last.status !== 'done') return null;
   for (const { result } of readings) {
     if (!result || result.readProblem) return warn(S.check);
-    const { state, pending, second, progress, queue, inconsistent, empty, closed } =
+    const { state, pending, progress, queue, inconsistent, empty, closed } =
       inspectionSnapshot(result);
     if (closed) continue;
     if (readings.length > 1) return warn(S.multiple);
@@ -243,7 +219,6 @@ export function inspectionNotice(items: TimelineItem[]) {
     )
       return warn(S.unprocessed(inspection.unprocessed(progress.left), pending));
     if (pending) return warn(S.pendingAtCheck(pending));
-    if (second) return warn(S.secondAtCheck(second));
     return warn(S.check);
   }
   return { body: S.closedAtCheck, warning: false };

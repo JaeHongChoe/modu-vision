@@ -2,7 +2,7 @@ import { errorReferences, friendlyMessage } from '../errors';
 import { csrfHeaders, sessionCheck } from '../session';
 import { reportStartCheck, START_CHECK_CODE } from '../startCheck';
 import { common } from '../../messages';
-import { AllowedFolderInUse, ApiError, WithdrawnCopiesRemain, type WithdrawnCopy } from '../types';
+import { AllowedFolderInUse, ApiError } from '../types';
 
 export type Fetch = typeof fetch;
 
@@ -54,17 +54,10 @@ function serverError(code: string, message: string, details?: Record<string, unk
           project: typeof run.project === 'string' ? run.project : '',
           watch: run.watch === true,
           ...(run.importing === true && { importing: true }),
-          ...(run.copying === true && { copying: true }),
           folders: strings(run.folders),
         })),
     );
   }
-  if (
-    (code === 'withdrawn_copies_remain' || code === 'withdrawn_copies_changed') &&
-    Array.isArray(details?.items) &&
-    typeof details.copies === 'string'
-  )
-    return new WithdrawnCopiesRemain(code, text, details.items as WithdrawnCopy[], details.copies);
   return new ApiError(code, text, errorReferences(code, details));
 }
 
@@ -156,8 +149,8 @@ export class Http {
     return { blob: await res.blob(), headers: res.headers };
   }
 
-  get<T>(path: string, signal?: AbortSignal): Promise<T> {
-    return this.json<T>(path, signal ? { signal } : {});
+  get<T>(path: string): Promise<T> {
+    return this.json<T>(path);
   }
 
   /** POST하고 응답 상태와 본문을 함께 받는다 (202로 작업을 넘겨받는 요청). */
@@ -258,19 +251,6 @@ export class Http {
   }
 
   /** 본문 없이 204로 답하는 삭제 */
-  /** 204로 답하는 POST */
-  async postEmpty(
-    path: string,
-    body: unknown,
-    headers: Record<string, string> = {},
-  ): Promise<void> {
-    await this.send(path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-    });
-  }
-
   async deleteEmpty(path: string, headers: Record<string, string> = {}): Promise<void> {
     await this.send(path, { method: 'DELETE', headers });
   }

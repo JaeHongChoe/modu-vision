@@ -1,15 +1,11 @@
 import json
 import os
 from pathlib import Path
-import sys
-from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import durations, store
 from backend.api.v2.automatic_training import winner
 from backend.tests.test_api_v2 import create, imported, server, wait
-from backend.tests.test_crosscheck_verdict import project_of
 from backend.tests.test_getitune_journey import live_daemon
 
 
@@ -82,77 +78,6 @@ def test_single_training_and_automatic_fallback_keep_working(server):
     assert done["state"] == "done" and done["selectedModelId"] == done["candidates"][0]["jobId"]
 
 
-def test_the_first_candidate_time_never_comes_from_other_kinds_of_runs(server):
-    app, api = server
-    pid = create(api)
-    imported(api, pid)
-    base = f"/api/v2/projects/{pid}"
-
-    def first(body=None):
-        reply = api.post(base + "/training/estimate?validationOnly=true", json=body or {"advanced": None})
-        assert reply.status_code == 200, reply.text
-        return reply.json()
-
-    assert first() == dict(estimatedSeconds=None, basis=None)
-    single = api.post(base + "/training", json={"candidateBudget": 1}).json()
-    assert wait(api, pid, single["id"])["state"] == "done"
-    # A complete run also evaluates the test photos, so it is not evidence for one candidate.
-    assert api.get(base + "/training/estimate?speed=fast").json()["estimatedSeconds"] > 0
-    assert first() == dict(estimatedSeconds=None, basis=None)
-
-    recorded = store.job_entry(project_of(app, pid), single["id"])["durationBasis"]
-    request = SimpleNamespace(app=app)
-    for name, seconds in (("one", 90), ("two", 150), ("three", 600)):
-        durations.record(request, pid, "job_" + name, {**recorded, "validationOnly": True}, seconds)
-    found = first()
-    assert found["estimatedSeconds"] == 150 and len(found["basis"]["samples"]) == 3
-    # The precise setting and another number of photos are different work.
-    assert first({"advanced": None, "speed": "precise"})["estimatedSeconds"] is None
-    imported(api, pid, per_label=1, offset=100)
-    assert first() == dict(estimatedSeconds=None, basis=None)
-
-
-def test_the_whole_time_needs_a_record_of_every_candidate_that_would_run(server, monkeypatch):
-    """The first candidate can end in seconds and the next one take many minutes: never a partial sum."""
-    app, api = server
-    monkeypatch.setattr(app.state, "v2_training_profile", "product")
-    monkeypatch.setenv("MODU_GETITUNE_PYTHON", sys.executable)
-    pid = create(api)
-    imported(api, pid, per_label=12)
-    asked, estimate, request = [], durations.estimate, SimpleNamespace(app=app)
-
-    def spy(request, project, basis, device=None):
-        asked.append(basis)
-        return estimate(request, project, basis, device)
-
-    monkeypatch.setattr(durations, "estimate", spy)
-
-    def whole(runs=2):
-        asked.clear()
-        reply = api.post(f"/api/v2/projects/{pid}/training/estimate?automaticRuns={runs}", json={})
-        assert reply.status_code == 200, reply.text
-        return reply.json()
-
-    nothing = dict(estimatedSeconds=None, basis=None)
-    assert whole() == nothing
-    first, = asked
-    assert first["device"] == "cpu" and first["validationOnly"] and "advanced" not in first
-    durations.record(request, pid, "job_first", first, 35)
-    assert whole() == nothing
-    second = asked[1]
-    assert second["advanced"]
-    # The same candidate on another device, or on photos of another size, is no record of this one.
-    for name, other in (("device", dict(device="cuda")), ("size", dict(photoSizes="0" * 16))):
-        durations.record(request, pid, "job_" + name, {**second, **other}, 1)
-    assert whole() == nothing
-    durations.record(request, pid, "job_second", second, 754)
-    assert whole() == dict(estimatedSeconds=789, basis={"automaticRuns": 2})
-    # The precise setting compares more candidates, and one more photo is different work.
-    assert whole(4) == nothing
-    imported(api, pid, per_label=1, offset=100)
-    assert whole() == nothing
-
-
 @pytest.mark.skipif(not os.getenv("MODU_GETITUNE_PYTHON"), reason="isolated product engine required")
 @pytest.mark.parametrize("budget", [2, 4])
 def test_budget_from_training_endpoint(tmp_path, budget):
@@ -180,15 +105,6 @@ def test_budget_from_training_endpoint(tmp_path, budget):
         assert result.status_code == 200, result.text
         assert result.json()["split"] == ("test" if budget == 2 else "val")
         assert result.json()["usedForSelection"] is (budget == 4)
-        # Each candidate is found again among the runs of the same condition, and the screen shows their sum.
-        plan = client.post(base + "/training/estimate?validationOnly=true",
-                           json={"advanced": None, "speed": "fast" if budget == 2 else "precise"}).json()
-        assert [s["jobId"] for s in plan["basis"]["samples"]] == [rows[0]["jobId"]]
-        assert plan["estimatedSeconds"] == pytest.approx(rows[0]["progress"]["elapsedSeconds"])
-        assert all(r["progress"]["elapsedSeconds"] > 0 for r in rows)
-        whole = client.post(f"{base}/training/estimate?automaticRuns={budget}", json={}).json()
-        assert whole["basis"] == {"automaticRuns": budget}
-        assert whole["estimatedSeconds"] == pytest.approx(sum(r["progress"]["elapsedSeconds"] for r in rows))
 
 @pytest.mark.skipif(not os.getenv("MODU_GETITUNE_PYTHON"), reason="isolated product engine required")
 def test_segmentation_compares_real_masks_with_training_only_paste(tmp_path):

@@ -158,12 +158,10 @@ def detection(api, project_dir, limited=False):
     return project_id
 
 
-def seed(project_dir, *, limited=False, held_out=False, paired=False, legacy=False, caught=False):
+def seed(project_dir, *, limited=False, held_out=False, paired=False, legacy=False):
     app = create_app(project_dir=project_dir)
     api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
     try:
-        if caught:
-            return dict(classification=classification(api, project_dir, True))
         if held_out:
             return dict(classification=classification(api, project_dir, held_out=True, paired=paired, legacy=legacy))
         return dict(classification=classification(api, project_dir), detection=detection(api, project_dir, limited))
@@ -173,5 +171,4 @@ def seed(project_dir, *, limited=False, held_out=False, paired=False, legacy=Fal
 
 if __name__ == "__main__":
     print(json.dumps(seed(sys.argv[1], limited='--limit' in sys.argv[2:], held_out='--test' in sys.argv[2:],
-                          paired='--paired' in sys.argv[2:], legacy='--legacy' in sys.argv[2:],
-                          caught='--caught' in sys.argv[2:])))
+                          paired='--paired' in sys.argv[2:], legacy='--legacy' in sys.argv[2:])))

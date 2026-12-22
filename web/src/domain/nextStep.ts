@@ -128,54 +128,6 @@ export function modelGate(input: {
   return e.reason === 'scratch_initialization' ? 'scratch' : 'held';
 }
 
-/**
- * 결과 화면 `운영 준비`에서 모델 개선(사진 추가 후 다시 학습)을 폴더 검사보다 먼저 권하는가.
- * 운영 모델을 지정하기 전에는 보류 중이어도 놓친 불량이 있으면 개선이 먼저다. 그러지 않으면 보이는 단추가
- * 지정과 검사뿐이라 불량을 놓친 모델을 그대로 쓰는 길만 남는다. 영역 상태를 읽는 동안에도 이미 아는 놓친 수를 쓴다.
- * 지정한 뒤에는 보류 이유에 맞는 단추가 자동 합격 블록에 있으므로 이 줄에서 되풀이하지 않는다.
- */
-export function improveFirst(input: {
-  designated: boolean;
-  forbidden: boolean;
-  /** 자동 합격 블록이 이미 할 일을 권한다 (보류, 불량 검증 없음) */
-  quiet: boolean;
-  /** 지금 기준에서 놓친 불량이 있다. 읽는 중이면 false */
-  missed: boolean;
-  /** 저장된 평가에서 놓친 불량이 있다. 읽는 중에도 안다 */
-  recordedMissed: boolean;
-  checking: boolean;
-}): boolean {
-  if (input.forbidden) return false;
-  if (input.designated) return input.missed && !input.quiet;
-  return input.checking ? input.recordedMissed : input.missed;
-}
-
-/**
- * 운영 모델을 지정하지 않은 프로젝트의 현황에 `폴더 검사 시작`을 둘 수 있는가.
- * 검사 시작 화면과 같은 금지 조건을 쓴다. 읽는 중이거나 읽지 못했으면 두지 않는다.
- * 사전 학습 파일이 없어 지정할 수 없는 모델은 결과 화면과 같이 검사를 권하지 않는다.
- */
-export function offersFirstInspection(
-  state: {
-    blocked: boolean;
-    hasModel: boolean;
-    pending: boolean;
-    failed: boolean;
-    gate: ModelGate;
-  },
-  model: { operate: boolean; pretrainingBlocked: boolean },
-): boolean {
-  return (
-    model.operate &&
-    !model.pretrainingBlocked &&
-    state.hasModel &&
-    !state.blocked &&
-    !state.pending &&
-    !state.failed &&
-    !gateForbids(state.gate)
-  );
-}
-
 /** 자동 합격 기준 한 폼의 항목. 성공 문장이 바뀐 항목의 이름을 말한다. */
 export type CriteriaField = 'miss' | 'share' | 'audit' | 'hours' | 'mode';
 

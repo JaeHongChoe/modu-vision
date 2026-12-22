@@ -153,27 +153,3 @@ def rate_test(reference_count, reference_total, count, n):
     a, b = reference_count + .5, reference_total - reference_count + .5
     return dict(n=n, count=count, rate=count / n, reference=reference_count / reference_total,
                 p=betabinom_sf(count, n, a, b))
-
-
-def change_index(reference_counts, bins, tail=50, slack=8.):
-    """The earliest position from which a sequence of bin numbers (oldest first; None: not measured) plausibly
-    follows its own last ``tail`` values rather than the reference.
-
-    Each value adds the log likelihood ratio of the two; the sum over everything from a position on is largest
-    where the change began. Every position within ``slack`` of the largest sum is as good as that one, and the
-    earliest of them is returned (rather a few photos too many than one too few). None when the evidence for a
-    change is too weak (below three times ``slack``) to say where it began."""
-    seen = [b for b in bins if b is not None]
-    k, m, recent = len(reference_counts), sum(reference_counts), seen[-tail:]
-    if not m or not recent or k < 2:
-        return None
-    gain = [log((recent.count(b) + .5) / (len(recent) + .5 * k) * (m + .5 * k) / (reference_counts[b] + .5))
-            for b in range(k)]
-    total, sums = 0., []
-    for b in reversed(bins):
-        total += 0. if b is None else gain[b]
-        sums.append(total)
-    top = max(sums)
-    if top <= 3 * slack:
-        return None
-    return min(len(bins) - 1 - i for i, value in enumerate(sums) if value >= top - slack)

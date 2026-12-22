@@ -56,7 +56,7 @@ export function buildResults(
       if (s.suspectLabel) w.suspectLabel = true;
       // 분류 모델이 본 곳: 둘째 사진은 지도가 없는 경우(이유만 보인다)를 보인다.
       if (task === 'goodbad' || task === 'kinds')
-        w.explanationUrl = fakeExplanationUrl(id, s.ai.label, i !== 1);
+        w.explanationUrl = fakeExplanationUrl(id, i !== 1);
       const done = resolved[id];
       if (done) w.resolution = done;
       return w;

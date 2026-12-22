@@ -46,14 +46,11 @@ def restore_candidates(project, root, state, job, rows):
 
 def evaluation_photos(project, digest, result):
     """Use only the verified training snapshot, including for already frozen result rows."""
-    from .missed_evidence import flag
     photos = model_manifests.read(project, digest)["state"]["photos"]
     by_label = {}
     if project["task"] == "classification":
         # Display labels can contain a slash. Do not split path strings or match bare file names.
         for pid, photo in photos.items():
-            if flag(photo, "carried"):
-                continue  # Never scored by the engine; a later photo may have the same name.
             key = (photo.get("label"), photo.get("file"))
             by_label[key] = pid if key not in by_label else None
     rows = []

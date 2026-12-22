@@ -22,6 +22,9 @@ import {
   previousDecisionLine,
   rowVerdict,
   rowVerdictSpoken,
+  recheckReason,
+  saidDecision,
+  carriedDecisionOf,
   defaultRowFilter,
   sortingCounts,
   decisionWord,
@@ -215,7 +218,7 @@ describe('검사 목록의 판정 출처', () => {
       returnedForDisagreement: true,
       decisionRevision: 2,
     });
-    expect(decisionStatus(returned, null)).toBe('두 사람 확인에서 의견이 갈려 확인 대기');
+    expect(decisionStatus(returned, null)).toBe('두 사람 확인에서 의견이 갈려 재검 대기');
     expect(decisionStatus({ ...returned, decision: 'NG' }, null)).toBe('불합격으로 확정');
     expect(decisionStatus({ ...returned, needsReview: true }, null)).toBe('재검토 필요');
   });
@@ -232,10 +235,10 @@ describe('검사 목록의 판정 출처', () => {
     expect(decisionStatus({ ...decision, needsReview: true }, null)).toBe('재검토 필요');
     expect(decisionStatus({ ...decision, closureReason: '오류' }, null)).not.toContain('두 사람');
   });
-  it('자동 판정·확인 대기·재검토·사람의 확정을 구분한다', () => {
+  it('자동 판정·확정 대기·재검토·사람의 확정을 구분한다', () => {
     expect(decisionStatus(row(1), null)).toBe('자동 합격');
     expect(decisionStatus(row(2, { verdict: 'NG' }), null)).toBe('자동 불합격');
-    expect(decisionStatus(row(3, { verdict: 'REVIEW' }), null)).toBe('확인 대기');
+    expect(decisionStatus(row(3, { verdict: 'REVIEW' }), null)).toBe('확정 대기');
     expect(decisionStatus(row(4, { verdict: null }), null)).toBe('판정 대기');
     expect(decisionStatus(row(5, { verdict: null, prediction: '큰 나사' }), null)).toBe(
       '자동 분류',
@@ -350,11 +353,11 @@ describe('검토 순서와 번호', () => {
   it('번호는 정렬해도 바뀌지 않는다', () => {
     expect(sortForReview(rows).find((r) => r.name === '5.png')?.id).toBe(5);
   });
-  it('확인 대기는 확정하지 않은 재검만이다', () => {
+  it('재검 대기는 확정하지 않은 재검만이다', () => {
     expect(isPending(rows[1] as InspectionRow)).toBe(false);
     expect(isPending(rows[3] as InspectionRow)).toBe(true);
   });
-  it('다음 확인 대기 사진으로 넘어가며 처음으로 돌아간다', () => {
+  it('다음 재검 대기 사진으로 넘어가며 처음으로 돌아간다', () => {
     const sorted = sortForReview(rows);
     expect(nextPending(sorted, 0)).toBe(1);
     expect(nextPending(sorted, 1)).toBe(0);
@@ -468,7 +471,16 @@ describe('필터와 기준', () => {
       ['pending', '두 사람 확인 대기'],
       ['unmatched', '기록 대조 필요'],
     ] as const) {
-      const waiting = { ...pass, secondCheck };
+      // 서버는 지금의 판정을 verdict와 decision에, 당시 판정을 recordedVerdict에 준다.
+      const waiting = {
+        ...pass,
+        verdict: 'REVIEW' as const,
+        decision: 'REVIEW',
+        recordedVerdict: 'OK',
+        reasonCode: 'second_check_pending',
+        reasonMessage: '두 사람 확인 대상입니다.',
+        secondCheck,
+      };
       expect(rowVerdict(waiting, false)).toMatchObject({
         tone: 'recheck',
         text: '재검',
@@ -479,6 +491,8 @@ describe('필터와 기준', () => {
       // 첫 사람의 판정은 보조 문구로 남는다.
       expect(decisionStatus(waiting, null)).toContain('합격으로 확정');
       expect(decisionStatus(waiting, null)).toContain(why);
+      expect(isPending(waiting)).toBe(false); // 첫 사람의 재검 목록에는 다시 넣지 않는다
+      expect(recheckReason(waiting)).toBeNull();
     }
     for (const settled of [pass, { ...pass, secondCheck: 'agreed' as const }]) {
       expect(rowVerdict(settled, false)).toEqual({ tone: 'ok', text: '합격', machineWord: '합격' });
@@ -493,6 +507,31 @@ describe('필터와 기준', () => {
       secondCheck: 'pending',
     });
     expect(rowVerdict(kind, true).tone).toBe('kind');
+  });
+  it('답한 뒤의 변경으로 재검이 된 합격은 재검이고 이유를 낭독하며, 자동 합격이면 확인할 사진이다', () => {
+    const stop = { code: 'drift_hold', message: '변화 감지로 자동 합격을 보류했습니다.' };
+    const held = {
+      verdict: 'REVIEW' as const,
+      recordedVerdict: 'OK',
+      handoutStop: stop,
+      reasonCode: stop.code,
+      reasonMessage: stop.message,
+    };
+    const own = row(1, held);
+    expect(rowVerdict(own, false)).toMatchObject({ tone: 'recheck', text: '재검' });
+    expect(rowVerdictSpoken(own, false)).toBe('재검 · ' + stop.message);
+    expect(isPending(own)).toBe(true);
+    expect(saidDecision(own)).toBeNull();
+    const repeated = row(2, {
+      ...held,
+      decision: 'REVIEW',
+      decisionSourceRun: 'a'.repeat(32),
+      reviewer: 'A',
+    });
+    expect(rowVerdict(repeated, false)).toMatchObject({ tone: 'recheck', text: '재검' });
+    expect(saidDecision(repeated)).toBe('OK');
+    expect(carriedDecisionOf(repeated)?.decision).toBe('OK');
+    expect(canDecide(own) && canDecide(repeated)).toBe(true);
   });
   it('확정한 판정은 화면 용어로 바꾸고 종류 이름은 그대로 둔다', () => {
     expect(decisionWord('OK')).toBe('합격');
@@ -1002,10 +1041,25 @@ it('확정을 되돌린 사진과 이전 버전 기록을 읽지 못한 사진�
   expect(previousDecisionLine(legacy, 'body', false)).toContain('합격으로 보지 않습니다.');
 });
 
+it('양품으로 정리했지만 불량 의견이 남은 사진은 이전 검사의 근거가 아니라 남은 의견을 말한다', () => {
+  const open = row(1, {
+    needsReview: true,
+    returnedFor: 'settlement_open',
+    previousDecision: { sourceRun: 'abcdef', sourceSorting: false, decision: 'NG' },
+  });
+  expect(previousDecisionLine(open, 'row', false)).toBe(
+    '이견 정리(양품)를 저장했습니다. 불량 의견이 남아 있어 아직 합격이 아닙니다. 다시 판정합니다.',
+  );
+  expect(previousDecisionLine(open, 'body', false)).toContain(
+    '불량 의견을 낸 사람이 철회한 뒤 다시 합격으로 판정하거나, 다른 한 사람이 양품으로 확인하면 합격이 됩니다.',
+  );
+  expect(decisionStatus(open, null)).toBe('재검토 필요');
+});
+
 it('첫 검사의 다른 의견은 이전 검사나 과거 판정이 없어도 재검 사유를 말한다', () => {
   const disputed = row(1, { needsReview: true, returnedForDisagreement: true });
   expect(previousDecisionLine(disputed, 'row', false)).toBe(
-    '두 사람 확인에서 의견이 갈려 확인 대기',
+    '두 사람 확인에서 의견이 갈려 재검 대기',
   );
   expect(previousDecisionLine(disputed, 'body', false)).toContain(
     '첫 판정에 다른 의견이 나와 확정이 취소되었습니다.',

@@ -171,7 +171,7 @@ for (const role of [
       }
       if (role === 'viewer' || role === 'labeller') {
         const screen = person.locator('.op-overview');
-        await expect(screen).toContainText('검사 기록과 확인 대기 장수를 볼 수 있습니다.');
+        await expect(screen).toContainText('검사 기록과 남은 재검 수를 볼 수 있습니다.');
         await expect(screen).not.toContainText('재검할 사진을 확인할 수 있습니다');
         expect(effective.actions).toContain('read');
         expect(effective.actions).not.toContain('inspect');
@@ -470,7 +470,7 @@ test('표본 비율과 기한만 바꿀 때 다른 담당자의 더 엄격한 �
     const { admin, quality, path } = await openCriteria(page, manager);
     await quality.miss.fill('0.1');
     await quality.save.click();
-    await expect(quality.card).toContainText('현재 목표 0.1%');
+    await expect(quality.card).toContainText('지금 목표 0.1%');
     const targetWrites: string[] = [];
     page.on('request', (r) => {
       if (r.method() === 'PATCH' && r.url().endsWith(path)) targetWrites.push(r.method());
@@ -478,7 +478,7 @@ test('표본 비율과 기한만 바꿀 때 다른 담당자의 더 엄격한 �
     await admin.audit.fill('30');
     await admin.save.click();
     await expect(admin.card).toContainText('저장했습니다: 표본 확인 비율.');
-    await expect(admin.card).toContainText('현재 목표 0.1%');
+    await expect(admin.card).toContainText('지금 목표 0.1%');
     await admin.hours.fill('12');
     await admin.save.click();
     await expect(admin.card).toContainText('저장했습니다:');

@@ -354,9 +354,8 @@ def test_threshold_setting_is_managed_and_audited(team):
     ("classification", "silver", "good", "defect"),
     ("anomaly", "good", "defect", "good"),
 ])
-def test_opposite_full_image_examples_do_not_change_the_book(team, task, cls, first, opposite, monkeypatch):
+def test_opposite_full_image_examples_do_not_change_the_book(team, task, cls, first, opposite):
     app, client = team
-    monkeypatch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
     labels = ("silver", "gold") if task == "classification" else ()
     path, photo = setup(app, client, task, labels=labels)
     admin = login(client, "admin")

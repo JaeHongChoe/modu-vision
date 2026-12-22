@@ -1,4 +1,4 @@
-import { resultInspection } from '../e2e/result-actions';
+import { relabelWrong, resultInspection } from '../e2e/result-actions';
 import type { ModelResultsResponse, ModelsResponse } from '../src/api/generated';
 import type { SearchJob } from '../src/api/training';
 import type { AnomalyResults } from '../src/api/anomaly';
@@ -24,7 +24,7 @@ import type {
 import { expect, test, type Page } from '@playwright/test';
 import { partImage, png, writeFolder } from './images';
 import { chooseTask, openMoreTasks } from '../e2e/home';
-import { answerNormal, call, confirmScratchStart, resultWhileMoving } from './site-helpers';
+import { call, confirmScratchStart, resultWhileMoving } from './site-helpers';
 
 /**
  * 진짜 백엔드(/api/v2)와 HTTP 어댑터로 걷는 네 화면.
@@ -135,9 +135,7 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   );
   await expect(bin(page, '정상').getByText('8장', { exact: true })).toBeVisible();
   await expect(bin(page, '불량').getByText('8장', { exact: true })).toBeVisible();
-  // 폴더 이름 '정상'은 제안일 뿐이다. 사람이 확인해야 저장하고 학습으로 넘어간다.
-  await answerNormal(page, '정상');
-  await expect(page.getByText(/^양품은 ‘정상’, 불량은 ‘불량’입니다\./)).toBeVisible();
+  await expect(page.getByText('사진 16장 · 이름표 2개로 학습할 수 있습니다.')).toBeVisible();
   // 서버가 준 썸네일이 프록시를 거쳐 실제로 그려진다
   await expect
     .poll(() =>
@@ -218,10 +216,8 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
 
   // 틀린 사진을 id로 처리: 서버에서 이름표가 옮겨진다. 결과는 학습할 때 고정한 자료의 값이라 숫자는 그대로이고
   // (model-manifests.md), 화면은 숫자가 학습 때 기록이라는 것과 바뀐 것은 다음 학습부터라는 것을 말한다.
-  // 놓친 불량은 다른 사람이 확정해야 바뀌므로 과검출 사진이 있을 때만 확인한다 (label-confirmation.spec.ts).
-  const relabel = page.getByRole('button', { name: '이름표 바꾸기' }).first();
-  if (await relabel.count()) {
-    await relabel.click();
+  if (ev.mistakes.length > 0) {
+    await relabelWrong(page, page.getByRole('button', { name: '이름표 바꾸기' }).first());
     await expect(page.locator('.wrong.fixed')).toHaveCount(1);
     await expect(page.locator('.wrong.fixed')).toContainText('다음 학습에 반영');
     await expect(page.locator('.usebar')).toContainText(
@@ -278,7 +274,6 @@ test('만들기를 멈추면 서버가 확인할 때까지 "학습을 중지하�
   await expect(bin(page, '불량').getByText('8장', { exact: true })).toBeVisible({
     timeout: 60_000,
   });
-  await answerNormal(page, '정상');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
 
   // 꼼꼼하게는 최대 네 후보를 비교한다. 실제 후보가 학습 중일 때 탐색을 멈춘다.
@@ -370,11 +365,9 @@ test('만들기를 멈추면 서버가 확인할 때까지 "학습을 중지하�
 });
 
 /** 폴더를 올려 가장 빠르게 학습하고 결과 화면까지 간다. */
-async function trainFast(page: Page, folder: string, normal?: string) {
+async function trainFast(page: Page, folder: string) {
   await pickFolder(page, folder);
   await expect(page.getByText(/사진 \d+장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
-  // 양품/불량 분류는 학습 전에 한 번 묻는다 (빈 값은 종류만 분류)
-  if (normal !== undefined) await answerNormal(page, normal);
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
@@ -460,7 +453,7 @@ test('좋음/나쁨 폴더 이름: 학습·판정이 되고, 판정은 합격/�
   page.on('pageerror', (e) => errors.push(e.message));
   const projectId = await startProject(page, 'e2e 좋음나쁨 폴더');
   await expect(page.locator('.eyebrow').first()).toHaveText('양품/불량 분류');
-  await trainFast(page, writeFolder(join(work, 'goodbad'), 8, ['좋음', '나쁨']), '');
+  await trainFast(page, writeFolder(join(work, 'goodbad'), 8, ['좋음', '나쁨']));
   expect((await api<{ variant: string }>(`/projects/${projectId}`)).variant).toBe('goodbad');
   await judgeWithoutVerdict(page, projectId, ['좋음', '나쁨']);
   await shot(page, '4-result-goodbad-names');
@@ -583,22 +576,13 @@ test('양품 이름표를 저장하는 동안 학습으로 넘어가지 않고 �
   });
   const saving = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith(path));
   const next = page.getByRole('button', { name: '다음: 학습' });
-  const question = page.getByRole('group', { name: /^어느 이름표가 양품입니까/ });
   try {
     await pickFolder(page, writeFolder(join(work, 'normal-conflict'), 6));
-    await question.getByRole('button', { name: '정상 · 6장' }).click();
     const first = await saving;
     expect(first.postDataJSON()).toMatchObject({ normalLabel: '정상' });
     await expect(next).toBeDisabled();
     await expect(page.getByText('양품 이름표를 저장하고 있습니다.')).toBeVisible();
-    // 다른 창은 자기가 읽은 설정 번호로 저장한다. 번호가 없는 저장은 서버가 거절한다.
-    const blind = await request.patch(path, { data: { normalLabel: '불량' } });
-    expect(blind.status()).toBe(409);
-    const seen = (await request.get(path)).headers()['etag']!;
-    const other = await request.patch(path, {
-      data: { normalLabel: '불량' },
-      headers: { 'If-Match': seen },
-    });
+    const other = await request.patch(path, { data: { normalLabel: '불량' } });
     expect(other.ok()).toBe(true);
   } finally {
     release();
@@ -614,7 +598,7 @@ test('양품 이름표를 저장하는 동안 학습으로 넘어가지 않고 �
   expect(await api('/projects/' + project)).toMatchObject({ normalLabel: '불량' });
 });
 
-test('양품 이름표: 이름은 제안만 하고, 확인하면 저장하며, 바꾸거나 지울 수 있다', async ({
+test('양품 이름표: 이름으로 알아보면 지정해 두고, 바꾸거나 지울 수 있으며 서버에 저장된다', async ({
   page,
 }) => {
   const projectId = await startProject(page, 'e2e 양품 이름표');
@@ -639,12 +623,8 @@ test('양품 이름표: 이름은 제안만 하고, 확인하면 저장하며, �
   const normalOf = async () =>
     (await api<{ normalLabel: string | null }>(`/projects/${projectId}`)).normalLabel;
 
-  // 폴더 이름 '정상'을 제안하지만 확인하기 전에는 저장하지 않는다
+  // 폴더 이름 '정상'을 알아보고 사용자가 묻기 전에 지정한다
   const select = page.getByLabel('양품 이름표', { exact: true });
-  await expect(page.getByText(/이름으로 보아 ‘정상’을 제안합니다/)).toBeVisible();
-  await expect(select).toHaveValue('');
-  expect(await normalOf()).toBeNull();
-  await answerNormal(page, '정상');
   await expect(select).toHaveValue('정상');
   await expect.poll(normalOf).toBe('정상');
   await expect(
@@ -985,7 +965,6 @@ test('엔진이 설정되지 않은 서버의 503은 관리자에게 문의하�
   await startProject(page, 'e2e 엔진 없음');
   await pickFolder(page, writeFolder(join(work, 'noengine'), 6));
   await expect(page.getByText(/사진 12장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
-  await answerNormal(page, '정상');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await page.route('**/api/v2/projects/*/training', (route) =>
     route.fulfill({

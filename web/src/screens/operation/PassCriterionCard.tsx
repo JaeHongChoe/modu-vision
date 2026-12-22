@@ -40,9 +40,9 @@ function ComparedPhotos({ criterion, task }: { criterion: PassCriterion; task: P
   ) : (
     <>
       <p className="small">
-        {(different || regionHold === 'inspection_region_hidden') && (
+        {different && (
           <>
-            {different && copy.differentArea} {region.status.originalMiss} ·{' '}
+            {copy.differentArea} {region.status.originalMiss} ·{' '}
           </>
         )}
         {facts.misclassifiedDefects != null && (

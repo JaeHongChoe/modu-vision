@@ -7,10 +7,8 @@ const ORDER: RoleKey[] = ['manager', 'team', 'labeller', 'inspector', 'viewer'];
 export function guideRole(
   administrator: boolean,
   projects: Pick<ProjectSummary, 'access' | 'sample'>[] | undefined,
-): RoleKey | 'sample' | 'adminFirst' {
-  // 목록을 읽지 못했으면 업무용 프로젝트가 없다고 단정하지 않는다.
-  if (administrator)
-    return projects && projects.every((project) => project.sample) ? 'adminFirst' : 'admin';
+): RoleKey | 'sample' {
+  if (administrator) return 'admin';
   if (!projects?.length) return 'none';
   // 연습용 샘플의 소유권은 업무용 프로젝트에 대한 권한이 아니다.
   const work = projects.filter((project) => !project.sample);
@@ -21,11 +19,6 @@ export function guideRole(
 }
 
 export const guideKey = (userId: string) => `mv-first-guide:v1:${userId}`;
-
-/**
- * 첫 모델 안내를 닫은 기록은 따로 둔다. 업무용 프로젝트가 생기면 계정·폴더·백업 안내를 한 번 더 보여야 한다.
- */
-export const firstModelGuide = (userId: string) => `${userId}:first-model`;
 
 /** 저장소를 쓸 수 없는 브라우저(사생활 보호 창 등)에서는 매번 보이는 쪽을 택한다 */
 export function guideSeen(userId: string): boolean {
@@ -48,7 +41,6 @@ export function markGuideSeen(userId: string): void {
 export function forgetGuideSeen(userId: string): void {
   try {
     window.localStorage.removeItem(guideKey(userId));
-    window.localStorage.removeItem(guideKey(firstModelGuide(userId)));
   } catch {
     /* 저장소를 쓸 수 없으면 원래 매번 보인다 */
   }

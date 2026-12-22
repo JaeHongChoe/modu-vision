@@ -1,10 +1,8 @@
 """Server-local training durations. Only successful runs with a terminal ledger event contribute."""
 
-import hashlib
 import json
 import socket
 import sqlite3
-from collections import Counter
 from contextlib import closing
 from pathlib import Path
 from statistics import median
@@ -12,12 +10,10 @@ from statistics import median
 
 def basis(request, project, state, speed, profile):
     task = project["task"]
-    photos = [
-        p for p in state["photos"].values()
-        if (p.get("reviewed") if task in ("detection", "segmentation") else p["label"])
-    ]
-    # A photo of 4096 pixels is hundreds of tiles for an anomaly model and slower to read for every other one.
-    sizes = sorted(Counter(f"{p.get('width')}x{p.get('height')}" for p in photos).items())
+    photos = state["photos"].values()
+    count = sum(
+        bool(p.get("reviewed") if task in ("detection", "segmentation") else p["label"]) for p in photos
+    )
     engine = (
         "anomalib"
         if task == "anomaly"
@@ -28,9 +24,7 @@ def basis(request, project, state, speed, profile):
     return dict(
         task=task,
         preset=speed,
-        photoCount=len(photos),
-        photoSizes=hashlib.sha256(json.dumps(sizes).encode()).hexdigest()[:16],
-        labelCount=len({p["label"] for p in photos if p.get("label")}),
+        photoCount=count,
         engine=engine,
         profile=profile,
         host=socket.gethostname(),
@@ -59,23 +53,12 @@ def record(request, project_id, jid, basis, seconds):
         db.commit()
 
 
-def device_kind(device):
-    return "cuda" if str(device).startswith("cuda") else "cpu"
-
-
-def estimate(request, project_id, basis, device=None):
-    """``device`` asks what a training would run on now. It takes seconds, so it is called only when a finished
-    training exists that differs in nothing else."""
+def estimate(request, project_id, basis):
     with closing(_db(request)) as db:
-        def found(basis):
-            return db.execute(
-                "SELECT job,project,seconds FROM durations WHERE basis=? ORDER BY rowid",
-                (json.dumps(basis, sort_keys=True),),
-            ).fetchall()
-        if device is not None:
-            known = any(found({**basis, "device": kind}) for kind in ("cpu", "cuda"))
-            basis = {**basis, "device": device()} if known else basis
-        rows = found(basis)
+        rows = db.execute(
+            "SELECT job,project,seconds FROM durations WHERE basis=? ORDER BY rowid",
+            (json.dumps(basis, sort_keys=True),),
+        ).fetchall()
     if not rows:
         return dict(estimatedSeconds=None, basis=None)
     samples = [

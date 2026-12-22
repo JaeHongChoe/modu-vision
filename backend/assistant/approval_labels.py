@@ -12,7 +12,7 @@ FIELDS = {
     "modelId": "모델 번호", "job_id": "작업 번호", "jobId": "작업 번호", "snapshot_id": "스냅샷 번호",
     "decision_id": "결정 번호", "decisionId": "결정 번호", "decisionIds": "결정 번호", "kid": "라인 키 번호",
     "jid": "작업 번호", "pid": "사진 순번", "index": "영역 순번", "id": "번호", "name": "이름",
-    "photos": "사진", "revision": "사진 수정 번호", "proposal": "제안", "kind": "제안 종류", "note": "메모", "partChecked": "부품 직접 확인", "action": "처리 방법", "reason": "사유", "reasons": "사유", "item": "대상 항목",
+    "note": "메모", "partChecked": "부품 직접 확인", "action": "처리 방법", "reason": "사유", "reasons": "사유", "item": "대상 항목",
     "task": "작업 종류", "variant": "검사 구분", "directionEnabled": "방향 표시", "normalLabel": "양품 이름표",
     "missRateTarget": "목표 미검률", "targetReviewShare": "확인으로 보낼 양품 비율", "reviewThreshold": "재검 기준값",
     "defaultRole": "팀 전체 기본 역할", "teamDefaultRole": "팀 전체 기본 역할", "role": "역할",
@@ -20,7 +20,7 @@ FIELDS = {
     "allowedGpuIndices": "허용할 GPU 번호", "maxConcurrentJobs": "동시 작업 수", "keepRecentModels": "최근 모델 보관 수",
     "fieldSettings": "현장 설정", "fieldAuditPercent": "표본 확인 비율", "fieldPendingHours": "표본 확인 기한",
     "goodOnlyStartingMode": "불량 검증 전 처리", "secondCheckPercent": "두 사람 확인 비율",
-    "secondCheckBlind": "첫 판정 가리기", "partCheckAllowed": "부품 직접 확인 합격", "visibleMs": "사진 표시 시간",
+    "secondCheckBlind": "첫 판정 가리기", "visibleMs": "사진 표시 시간",
     "reviewRate": "재검 비율", "passToFailRate": "합격에서 불합격으로 바뀐 비율",
     "inputRelativeChange": "입력 변화율", "publication": "사진 도착 확인 방법", "quietSeconds": "쓰기 완료 대기 시간",
     "temporaryPattern": "임시 파일 규칙", "expectedIntervalSeconds": "예상 도착 간격", "maxAttempts": "최대 시도 횟수",
@@ -57,7 +57,6 @@ FIELDS = {
     "recipe": "전처리 설정", "method": "처리 방법", "scale": "배율", "strength": "강도", "sigma": "흐림 폭",
     "regularization": "정규화", "clipLimit": "대비 한도", "gamma": "감마", "referenceGrid": "기준 격자",
     "positive": "포함할 점", "negative": "제외할 점", "refine": "다듬기", "refineClass": "다듬을 종류",
-    "waitingChecks": "두 사람 확인을 기다리는 판정",
     "tile": "타일 사용", "seeds": "기준 표시", "target": "적용 대상", "falsePerPhoto": "사진당 잘못된 제안 수",
     "options": "설정", "synthesis": "불량 합성", "seed": "무작위 시작값", "confirmations": "확인한 제한", "roi": "관심 영역", "donorId": "참조 사진 번호",
     "donorClass": "참조 불량 종류", "targetClass": "적용할 불량 종류", "realFraction": "실제 사진 비율",
@@ -74,7 +73,6 @@ CHOICES = {
     **{key: label for key, (label, _) in {**TASKS, **VARIANTS, **ROLES}.items()},
     "manager": "담당자", "assigned": "지정한 사람만", "keep": "유지", "set": "지정", "clear": "지우기",
     "OK": "합격", "NG": "불합격", "confirm": "확정", "dismiss": "해제", "agree": "동의", "disagree": "의견 다름",
-    "decide": "두 번째 판정 기록",
     "claim": "맡기", "release": "맡기 해제", "takeover": "인계받기", "resolve": "해결", "add": "추가",
     "accept": "수락", "edit_accept": "수정 후 수락", "reject": "거절", "certainty": "확신도",
     "shown": "표시", "pause": "일시 정지", "resume": "다시 시작", "settled": "파일 크기 확인", "marker": "완료 표시",
@@ -86,7 +84,6 @@ CHOICES = {
     "certain": "확실함", "ambiguous": "모호함", "syntheticOnly": "합성 사진만", "folders": "폴더",
     "hold_until_verified": "불량 검증 전까지 보류", "pass_while_unverified": "불량 검증 전 합격 허용",
     "marked": "확인함 · 표시 있음", "combined": "사진 전체와 타일", "lot": "LOT", "camera": "카메라", "taken": "촬영 시각",
-    "no_defect": "불량 없음", "revise": "표시 고치기",
     "missed_defect": "불량 누락", "extra_label": "불량이 아닌 곳 표시", "wrong_class": "불량 종류 다름",
     "inaccurate_region": "위치·크기 부정확", "definition_mismatch": "정의서 기준과 다름",
     "unclear_photo": "사진으로 판단 불가", "other": "기타",
@@ -114,8 +111,6 @@ def display(field, value, schema):
             return "팀 전체"
         if field == "action" and "edit_accept" in schema.get("enum", ()):
             return PRELABEL_ACTIONS.get(value, value)
-        if field == "verdict" and value in ("OK", "NG"):
-            return CHOICES[value]   # a verdict of a part; a sorting class called "NG" is a decision, not a verdict
         if field == "certainty":
             return PRELABEL_ORDER.get(value, value)
         if field == "variant" or schema.get("enum"):

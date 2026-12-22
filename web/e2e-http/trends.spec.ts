@@ -1,15 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { partImage } from './images';
-import {
-  api,
-  call,
-  openPhotos,
-  switchableRoute,
-  trainFast,
-  unrouteSettled,
-  until,
-  upload,
-} from './site-helpers';
+import { api, call, switchableRoute, trainFast, until, upload } from './site-helpers';
 
 /**
  * 진짜 백엔드의 운영 추이: 운영 모델로 검사하고 사람이 재검을 마친 뒤, 화면의 숫자(검사·수율·재검률·불합격·확인 대기,
@@ -100,7 +91,7 @@ test('운영 추이에서 기간을 바꾸다 조회가 끊겨도 검색어가 �
   await expect(submit).toBeDisabled();
   await input.press('Enter');
   await expect(page).toHaveURL(/trends\?days=7/);
-  await unrouteSettled(page);
+  await page.unrouteAll({ behavior: 'wait' });
   const response = page.waitForResponse(seven);
   await warning.getByRole('button', { name: '다시 시도' }).click();
   const { start, end }: Trends = await (await response).json();
@@ -167,10 +158,6 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   const info = await api<{ policyRevision: string }>(run);
   const review = (await api<{ items: Row[] }>(`${run}/photos?verdict=REVIEW&limit=100`)).items;
   const decided = review.slice(0, Math.max(0, review.length - 1));
-  await openPhotos(
-    run,
-    decided.map((r) => r.id),
-  );
   for (const [k, r] of decided.entries())
     await api(`${run}/photos/${r.id}/decision`, {
       decision: k % 2 === 0 ? 'NG' : 'OK',
@@ -421,7 +408,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   }
   await expect(page.locator('table.decision-table tbody tr')).toHaveCount(1);
   await expect(page.locator('table.decision-table tbody tr')).toContainText('추이9.png');
-  await unrouteSettled(page);
+  await page.unrouteAll({ behavior: 'wait' });
   await page.goto(`/p/${id}/operate/records`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('결정 기록');
   await expect(
@@ -461,7 +448,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   await expect(today.getByRole('alert')).toContainText('오늘 판정을 불러오지 못했습니다.');
   await expect(inputs).toContainText('판정 기록을 읽지 못해 마지막 시각을 알 수 없습니다.');
   await expect(fortnight.getByRole('alert')).toContainText('14일');
-  await unrouteSettled(page);
+  await page.unrouteAll({ behavior: 'wait' });
   await today.getByRole('button', { name: '다시 시도', exact: true }).click();
   await expect(today.locator('.op-stats b')).toHaveText(
     [11, trends.totals.passed, trends.totals.failed, trends.totals.pending, decided.length].map(
@@ -500,7 +487,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   await expect(fortnight).toContainText('전체 기간의 결정 기록 1건');
   await expect(fortnight).toContainText('현장 기록과 대조');
   await expect(fortnight.locator('.op-trend-stats')).toBeHidden();
-  await unrouteSettled(page);
+  await page.unrouteAll({ behavior: 'wait' });
   await page.reload();
   await expect(today.locator('.op-stats b').first()).toHaveText('11장');
   await expect(fortnight.locator('.op-trend-stats')).toBeVisible();
@@ -588,7 +575,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
     await route.fulfill({ response, json: data });
   });
   const field = { ...fieldEvidence, caught: 120, missed: 0 };
-  const proof = '놓칠 수 있는 비율(95% 신뢰)이 목표 이내입니다.';
+  const proof = '목표 범위 안에 있음을 확인했습니다.';
   for (const change of [
     null,
     { fieldEvidence: { ...field, caught: 1, missed: 1 } },
@@ -657,7 +644,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
       await expect(evidence).toContainText('합격 후보도 사람이 확인하십시오.');
     } else await expect(evidence).toContainText(proof);
   }
-  await unrouteSettled(page);
+  await page.unrouteAll({ behavior: 'wait' });
   // 한도를 넘는 날에는 끝 쪽을 모르므로 마지막 시각과 일부 수를 전체처럼 말하지 않는다.
   const status = await api<{ passCriterion: { rule: string } }>(base + '/operations-status');
   expect(status.passCriterion.rule).toBe('held');

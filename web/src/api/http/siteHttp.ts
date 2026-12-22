@@ -34,11 +34,7 @@ interface ServerImportJob {
   id: string;
   state: string;
   stage?: string;
-  import?: {
-    added: number;
-    skipped: { name: string; reason: string }[];
-    recordedDefects?: number;
-  };
+  import?: { added: number; skipped: { name: string; reason: string }[] };
 }
 
 interface ImportResponse {
@@ -141,9 +137,6 @@ export function createHttpExchange(http: Http): ExchangeApi {
               state: job.state,
               added: job.import?.added ?? 0,
               skipped: job.import?.skipped ?? [],
-              ...(job.import?.recordedDefects
-                ? { recordedDefects: job.import.recordedDefects }
-                : {}),
             };
           }
           if (job.stage === 'waiting' && i >= 4) throw unknown();
@@ -271,13 +264,6 @@ export function createHttpSite(
     async removeServerFolder(id, revision) {
       await http.deleteEmpty(
         `/server/inspection-folders/${encodeURIComponent(id)}`,
-        revision != null ? { 'X-Modu-Folder-Revision': revision } : {},
-      );
-    },
-    async releaseServerFolder(id, body, revision) {
-      await http.postEmpty(
-        `/server/inspection-folders/${encodeURIComponent(id)}/release`,
-        body,
         revision != null ? { 'X-Modu-Folder-Revision': revision } : {},
       );
     },

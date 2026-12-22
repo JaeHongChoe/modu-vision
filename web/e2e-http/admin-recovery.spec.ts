@@ -244,7 +244,7 @@ test('보이지 않는 GPU를 고를 수 없고 대기 한도·저장 여부와 
   });
   await page.goto('/admin/gpus');
   const form = page.locator('[aria-labelledby="gpu-settings"]');
-  const max = form.getByLabel('동시 학습 수');
+  const max = form.getByLabel('동시에 돌 학습 수');
   const save = form.getByRole('button', { name: '저장', exact: true });
   await expect(max).toHaveValue('2');
   await form.getByRole('radio', { name: '고른 GPU만 사용' }).check();

@@ -21,14 +21,3 @@ export function NextTrainingButton(props: ComponentPropsWithoutRef<typeof Button
   }, [share, props.disabled]);
   return <Button {...props} ref={button} />;
 }
-
-/** 학습 전에 답할 것이 남아 단추를 내지 않는 동안 위쪽의 학습도 막는다. */
-export function TrainingBlocked() {
-  const share = useContext(TrainingLinkContext);
-  useLayoutEffect(() => {
-    if (!share) return;
-    share('blocked');
-    return () => share(null);
-  }, [share]);
-  return null;
-}

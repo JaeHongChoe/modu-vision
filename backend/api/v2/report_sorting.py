@@ -57,7 +57,7 @@ def inspection_outcome(value, blocked, failed):
     prediction = value.get("prediction")
     automatic = "재검" if sent else category(prediction)
     if blocked or (sent and decision is None):
-        status, final = "확인 대기", "재검"
+        status, final = "재검 대기", "재검"
     elif failed and decision == "NG":
         status, final = "불합격 마감", "불합격"
     elif decision is not None:
@@ -88,18 +88,18 @@ def inspection_cover(*, spec, photos, facts, title, document, generated):
         Kpi("종류 분류 완료", f"{sum(classes.values()):,}장",
             f"자동 분류 {counts['자동 분류']:,}장 · 사람 확정 {counts['사람 확정']:,}장", "muted"),
         Kpi("재검률", percent(sent, processed), f"자동 판정 재검 {sent:,}장 / 처리 {processed:,}장", "review"),
-        Kpi("확인 대기", f"{counts['확인 대기']:,}장", "사람이 아직 확정하지 않은 사진", "review" if counts["확인 대기"] else "muted"),
+        Kpi("재검 대기", f"{counts['재검 대기']:,}장", "사람이 아직 확정하지 않은 사진", "review" if counts["재검 대기"] else "muted"),
         Kpi("미처리", f"{counts['미처리']:,}장", f"접수 {total:,}장 중 결과가 없는 사진", "muted"),
     ]
     basis = [["재검", "확신도가 낮거나 처리에 실패한 사진은 사람이 확인합니다."],
              ["처리 실패", f"사유를 적어 불합격으로 마감한 사진 {counts['불합격 마감']:,}장"]]
-    states = [("자동 분류", "accent"), ("사람 확정", "accent"), ("확인 대기", "review"),
+    states = [("자동 분류", "accent"), ("사람 확정", "accent"), ("재검 대기", "review"),
               ("불합격 마감", "fail"), ("미처리", "none")]
     first = Chart("현재 처리 상태", "사진 수 (장)", "장",
                   [Bar(name, [(name, counts[name], tone)]) for name, tone in states])
     second = Chart("분류를 마친 사진의 종류", "사진 수 (장)", "장",
                    category_bars(classes) or [Bar("분류 완료", [], text="없음")],
-                   note="확인 대기, 불합격 마감, 미처리 사진은 제외합니다. 모든 종류는 상세 기록에서 확인하십시오.")
+                   note="재검 대기, 불합격 마감, 미처리 사진은 제외합니다. 모든 종류는 상세 기록에서 확인하십시오.")
     notes = ["종류별 장수는 일치율이나 불량 수를 뜻하지 않습니다. 이 검사에는 독립 정답이 없습니다."]
     if spec.get("trial"):
         notes.insert(0, "시험 결과로 부품의 출하 여부를 결정하지 마십시오.")

@@ -67,7 +67,7 @@ export const enhancement = {
     exclusiveMin ? `${lo} 초과 ${hi} 이하` : `${lo} ~ ${hi}`,
   gridLegend: '평탄장 교정 밝기 (3×3, 1~255)',
   gridHint:
-    '카메라로 균일한 면을 찍어 측정한 9칸의 밝기입니다. 왼쪽 위부터 오른쪽 아래까지 차례로 입력합니다.',
+    '카메라로 균일한 면을 찍어 잰 9칸의 밝기입니다. 왼쪽 위부터 오른쪽 아래까지 차례로 입력합니다.',
   gridCell: (n: number) => `교정 밝기 ${n}번째 칸`,
   nameLabel: '설정 이름',
   nameHint: '비워 두면 방법 이름을 씁니다.',
@@ -113,10 +113,10 @@ export const enhancement = {
   recipeOff: '꺼짐',
   recipeOffDefault: '꺼짐 (기본)',
   recipeOn: '켜짐',
-  recipeCurrent: '현재 설정',
+  recipeCurrent: '지금 설정',
   recipeNone: '다음 학습부터는 보정을 쓰지 않습니다. 원본을 그대로 검사합니다.',
   recipeInUse: '이미 이 방법과 값으로 설정되어 있습니다.',
-  recipeMismatch: '저장 응답이 요청과 달라 설정을 다시 읽었습니다. ‘현재 설정’을 확인하십시오.',
+  recipeMismatch: '저장 응답이 요청과 달라 설정을 다시 읽었습니다. ‘지금 설정’을 확인하십시오.',
   recipeLearnedOffReason:
     '학습형 보정은 보정이 만든 얼룩과 실제 불량을 구별할 수 없어 자동 판정을 내리지 않고 재검으로 보냅니다.',
   recipeSet: '이 방법을 검사 전처리로 설정',
@@ -130,11 +130,11 @@ export const enhancement = {
   recipeExisting: '이미 학습한 모델은 학습할 때의 설정을 계속 씁니다.',
   recipeCheck: '설정하기 전에 검사 영향 확인에서 양품으로 본 불량이 늘지 않는지 보십시오.',
   openImpact: '검사 영향 확인 열기',
-  recipeReadFailed: '현재 설정된 검사 전처리를 읽지 못했습니다.',
+  recipeReadFailed: '지금 설정된 검사 전처리를 읽지 못했습니다.',
   modelsFailed: '복원 모델 목록을 읽지 못했습니다.',
   jobMissing: '마지막 복원 학습 기록이 없습니다. 사진 쌍을 확인한 뒤 새로 학습할 수 있습니다.',
   jobFailed: '복원 학습 상태를 확인하지 못했습니다. 서버에서 계속 학습 중일 수 있습니다.',
-  cancelFailed: '복원 학습을 중지하지 못했습니다. 학습 상태를 다시 확인하십시오.',
+  cancelFailed: '복원 학습을 멈추지 못했습니다. 학습 상태를 다시 확인하십시오.',
   recipeFailed: '검사 전처리를 바꾸지 못했습니다.',
   unsupportedTask: '검사 전처리는 분류·검출·분할 프로젝트에서 설정합니다.',
 
@@ -194,15 +194,15 @@ export const enhancement = {
   trainingState: {
     queued: '대기 중',
     running: '학습하는 중',
-    stopping: '중지하는 중',
-    stopped: '중지했습니다',
+    stopping: '멈추는 중',
+    stopped: '멈췄습니다',
     done: '학습을 마쳤습니다',
     failed: '학습에 실패했습니다',
   } as Record<string, string>,
   progressLabel: '복원 학습 진행',
   progressNote: '진행률은 표시되지 않습니다. 끝나면 아래 결과에 나타납니다.',
   stop: '학습 멈추기',
-  stopping: '중지하는 중…',
+  stopping: '멈추는 중…',
   cpuNote: '복원 학습은 CPU에서 실행됩니다. 장면 수에 따라 시간이 걸립니다.',
 
   // 결과 (복원)
@@ -233,7 +233,7 @@ export const enhancement = {
   ssimNote: '1에 가까울수록 구조가 같습니다.',
   sharpnessNote: '잡음이 늘어도 커집니다. 선명해졌다는 뜻으로 읽지 마십시오.',
   metricsLimit:
-    '이 수치는 이 프로젝트의 검증·시험 사진에서 목표 사진과 얼마나 가까운지를 측정한 값이며, 검사 정확도를 뜻하지 않습니다.',
+    '이 수치는 이 프로젝트의 검증·시험 사진에서 목표 사진과 얼마나 가까운지를 잰 것이며, 검사 정확도를 뜻하지 않습니다.',
   degradationTrained: '합성 열화로 학습했습니다',
   realTrained: '실제 입력 사진으로 학습했습니다',
   trainedOnlyHere:
@@ -247,8 +247,8 @@ export const enhancement = {
   packageBody:
     '원본과 다른 파일 이름을 지정해 파생 사진을 저장하십시오. 사진 복원은 합격·불합격을 판정하지 않습니다.',
   previewRestored: '복원한 사진 미리보기',
-  previewTry: '사진에 적용해 확인',
-  previewTryLead: '이 복원 모델을 올린 사진에 적용해 원본과 비교합니다.',
+  previewTry: '사진에 직접 써 보기',
+  previewTryLead: '이 복원 모델을 올린 사진에 적용해 원본과 비교해 봅니다.',
 
   // 사진과 이름표 (복원 프로젝트)
   dataTitle: '사진과 이름표',
@@ -365,7 +365,7 @@ export const enhancement = {
         : '준비 판정 기록 없음',
     ].join(' · '),
   impactMsNote:
-    '서버에서 사진을 읽기 시작해 판정을 마칠 때까지 측정한 시간입니다. 서버 부하에 따라 달라집니다.',
+    '서버에서 사진을 읽기 시작해 판정을 마칠 때까지 잰 시간입니다. 서버 부하에 따라 달라집니다.',
   worse: '늘었습니다',
   better: '줄었습니다',
   same: '같습니다',
@@ -405,7 +405,7 @@ export const enhancementErrors: Record<string, string> = {
     '검출과 분할은 사진 크기를 바꾸는 보정을 쓸 수 없습니다. 크기를 유지하는 방법을 고르십시오.',
   enhancement_failed: '사진을 보정하지 못했습니다. 사진 파일을 확인하십시오.',
   enhancement_split_changed:
-    '모델이 학습할 때의 분할과 현재 사진·이름표가 다릅니다. 이 모델로는 확인할 수 없으니 다시 학습하십시오.',
+    '모델이 학습한 때의 분할과 지금의 사진·이름표가 다릅니다. 이 모델로는 확인할 수 없으니 다시 학습하십시오.',
   enhancement_split_overlap:
     '검증·시험 사진이 복원 학습에 쓰였습니다. 같은 사진으로 복원을 학습하고 검사 영향을 확인할 수 없습니다.',
   enhancement_audit_labels: '검증과 시험에 각각 양품과 불량 사진이 있어야 비교할 수 있습니다.',

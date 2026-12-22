@@ -174,15 +174,6 @@ def import_counts(raw):
 # Writes that can change the class of a photo or of a detection box. Each one waits for a human approval card that
 # shows how many photos change and from which class to which (owner decision, security cross-check XS-4).
 CLASS_CHANGES = ("patch_photo", "bulk_move", "put_annotation")
-LABEL_REQUEST_DECISION = "이름표 확인 요청은 다른 사람이 사진을 직접 보고 화면에서 확정합니다. 도우미는 맡기와 맡기 해제만 할 수 있습니다."
-
-
-def decides_label_request(body):
-    """A person confirms a requested label while looking at the photo, never through a card without it."""
-    return (isinstance(body, dict) and str(body.get("item", "")).startswith("correction/")
-            and body.get("action") not in ("claim", "release", "takeover"))
-
-
 CLASS_CHANGE_UNAVAILABLE = "바꿀 사진과 이름표를 확인할 수 없습니다. 사진 목록을 다시 읽은 뒤 요청하십시오."
 CLASS_CHANGE_CHANGED = "확인한 뒤 사진의 이름표나 박스가 바뀌어 저장하지 않았습니다. 최신 내용을 다시 읽은 뒤 요청하십시오."
 
@@ -224,7 +215,7 @@ def class_change_preview(core, user, name, args):
     """Current classes of exactly the photos in the request, read under the project lock with the caller's access."""
     from collections import Counter
 
-    from backend.api.v2 import access, label_requests, photo_pages, store
+    from backend.api.v2 import access, photo_pages, store
     from backend.api.v2.errors import ApiV2Error
 
     parsed, ids, label, relabel = _class_request(name, args)
@@ -238,12 +229,11 @@ def class_change_preview(core, user, name, args):
             access.require_action(access.role(state, user), "label")
             photos = {pid: json.loads(raw) for pid, raw in db.execute(
                 "SELECT id,body FROM photos WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))}
-            # The routes refuse to turn a defect that a model missed into a good photo. Refuse it before the card
-            # too, so nobody is asked to approve what only a second person may confirm.
-            clears = name == "put_annotation" and parsed.reviewed and not parsed.boxes
-            if clears or relabel and label:
+            if relabel and label and project["task"] == "classification":
                 state["photos"] = photos
-                state["jobs"] = photo_pages.records(db, "jobs")
+                state["jobs"] = {key: json.loads(raw) for key, raw in db.execute(
+                    "SELECT id,body FROM jobs WHERE json_extract(body,'$.frozenResults.mistakes') IS NOT NULL "
+                    "OR json_extract(body,'$.evaluation.mistakes') IS NOT NULL")}
             for pid in photos:
                 access.check_photo_claim(scoped, state, pid)
             if relabel and label is not None and project["task"] != "anomaly":
@@ -255,12 +245,6 @@ def class_change_preview(core, user, name, args):
                     # The same matching the route uses (store.find_label) on the catalogue's labels.
                     key = store.label_key(label)
                     label = store.distinct_labels([n for n in names if store.label_key(n) == key]).get(key) or label
-            if len(photos) == len(ids):
-                if relabel:
-                    label_requests.refuse_label(project, state, ids, label)
-                elif clears:
-                    label_requests.refuse_missed_to_good(
-                        project, state, photos, {ids[0]: dict(photos[ids[0]], boxes=[], reviewed=True)})
     except ApiV2Error as exc:
         raise HTTPException(exc.status, exc.message) from None
     if len(photos) != len(ids):
@@ -303,8 +287,12 @@ def class_change_preview(core, user, name, args):
                  for (old, new), count in sorted(changes.items(), key=lambda item: (item[0][0] or "", item[0][1] or ""))],
         unchanged=unchanged,
     )
-    if relabel and label and parsed.reason:
-        summary["reason"] = parsed.reason.strip()
+    if relabel and label:
+        from backend.api.v2.routes import missed_corrections
+        if len((parsed.reason or "").strip()) < 2 and missed_corrections(project, state, ids, label):
+            summary["reasonRequired"] = True
+        if parsed.reason:
+            summary["reason"] = parsed.reason.strip()
     if name == "put_annotation":
         summary["boxCount"] = len(parsed.boxes)
         summary["moved"] = sorted(moved, key=lambda row: (row["cls"] or "", json.dumps(row, sort_keys=True)))

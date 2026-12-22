@@ -136,7 +136,6 @@ test('한글 이름표는 자모로 나뉜 폴더를 추가해도 처음 두 칸
     }
     await page.goto(`/p/${id}/data`);
     const normal = page.getByRole('combobox', { name: '양품 이름표', exact: true });
-    await normal.selectOption({ label: '양품' });
     await expect(normal.locator('option:checked')).toHaveText('양품');
     for (const folder of [both, join(both, '불량'.normalize('NFD'))]) {
       const chooser = page.waitForEvent('filechooser');
@@ -360,7 +359,7 @@ async function blockedPhoto(page: Page, large: boolean) {
     { name: 'ng.png', path: '불량/ng.png', buffer },
     { name: 'ok.png', path: '양품/ok.png', buffer: detectionImage(2, false).buffer },
   ]);
-  // 양품 이름표를 저장하는 중에 원본이 먼저 열려도 잠긴 이유를 함께 표시한다.
+  // 첫 양품 이름표를 저장하는 중에 원본이 먼저 열려도 잠긴 이유를 함께 표시한다.
   let finishSave!: () => void;
   const saving = new Promise<void>((resolve) => {
     finishSave = resolve;
@@ -373,7 +372,6 @@ async function blockedPhoto(page: Page, large: boolean) {
   await page.goto(`/p/${id}/data`);
   const preview = large ? '**/photos/*/preview*' : '**/photos/*/original*';
   await page.route(preview, (route) => route.abort('connectionreset'));
-  if (!large) await page.getByLabel('양품 이름표', { exact: true }).selectOption({ label: '양품' });
   await page.getByRole('button', { name: 'ng.png 크게 보기' }).click();
   const dialog = page.getByRole('dialog');
   const move = dialog.getByRole('button', { name: '양품으로 이동' });

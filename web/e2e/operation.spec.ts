@@ -131,7 +131,7 @@ test('이전 주소는 운영의 새 주소로 넘어간다', async ({ page }) =
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('모델 패키지');
   await page.goto('/p/recent-screw/result/drift?fake=fast');
   await expect(page).toHaveURL(/\/operate\/drift\?fake=fast$/);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('날짜별 판정 변화');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('변화 감지');
 });
 
 test('검사자는 운영에서 할 일과 검사 기록, 지정 이력, 이 프로젝트의 결정 기록을 읽는다', async ({
@@ -274,7 +274,7 @@ test('자동 합격 예외는 어떤 유형에도 없다고 말하고, 올린 �
   ).toBeVisible();
   await expect(
     main
-      .getByText('되돌리기 전 기준에서 자동 합격으로 처리한 판정이 3건 있습니다.', {
+      .getByText('되돌리기 전 기준에서 자동 합격으로 나간 판정이 3건 있습니다.', {
         exact: false,
       })
       .first(),
@@ -283,9 +283,7 @@ test('자동 합격 예외는 어떤 유형에도 없다고 말하고, 올린 �
   await expect(
     main.getByText('저장되어 있던 값 5장 → 지금 값 30장.', { exact: false }),
   ).toBeVisible();
-  await expect(
-    main.getByText('현장 확인 결과를 다시 집계해 자동 합격을 보류했습니다'),
-  ).toBeVisible();
+  await expect(main.getByText('현장 확인 결과를 다시 세어 자동 합격을 닫았습니다')).toBeVisible();
   await expect(main.getByText('자동 합격 2개를 닫았습니다', { exact: false })).toBeVisible();
   // 읽었다고 기록하면 세 알림이 빠진다. 다시 센 현장 확인 알림은 따로 남는다.
   await main.getByRole('button', { name: '위 알림을 확인했습니다' }).click();
@@ -294,7 +292,5 @@ test('자동 합격 예외는 어떤 유형에도 없다고 말하고, 올린 �
   await expect(main.getByText('이전에 허용한 예외를 해제했습니다.', { exact: false })).toHaveCount(
     0,
   );
-  await expect(
-    main.getByText('현장 확인 결과를 다시 집계해 자동 합격을 보류했습니다'),
-  ).toBeVisible();
+  await expect(main.getByText('현장 확인 결과를 다시 세어 자동 합격을 닫았습니다')).toBeVisible();
 });

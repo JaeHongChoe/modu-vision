@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { confirmKey, slowContinuation } from './confirm';
 
 // 두 사람 확인(검사 사진): 오늘에서 한 번 맡으면 한 장을 판정할 때마다 다음 두 사람 확인을 맡아 바로 연다.
-// 첫 확인의 확정 단추·되돌리기·이전/다음·확인 대기를 빌려 쓰지 않고, 자기 위치를 보인다. 다 보면 오늘로 돌아간다.
+// 첫 확인의 확정 단추·되돌리기·이전/다음·남은 재검을 빌려 쓰지 않고, 자기 위치를 보인다. 다 보면 오늘로 돌아간다.
 // 처음 설정(앞선 판정 가림)에서는 첫 판정을 보이지 않고 합격(P)·불합격(F)을 직접 고른다.
 // 가림을 끈 프로젝트(?review=second-inspection-shown)에서는 첫 판정을 보이고 동의(A)·다른 의견(D)을 고른다.
 
@@ -52,7 +52,7 @@ async function expectReturned(page: Page, run: string) {
   await page.getByRole('radio', { name: /^전체/ }).check({ force: true });
   const back = page
     .locator('table.run-table tbody tr')
-    .filter({ hasText: '두 사람 확인에서 의견이 갈려 확인 대기' });
+    .filter({ hasText: '두 사람 확인에서 의견이 갈려 재검 대기' });
   await expect(back).toHaveCount(2);
   await back.first().locator('.row-open').click();
   await expect(
@@ -126,7 +126,7 @@ test('두 사람 확인: 가림을 끈 프로젝트는 첫 판정을 보이고 �
   const position = page.getByLabel('두 사람 확인 위치');
   await expect(position).toHaveText('1번째 · 남은 3장');
   await expect(review).toContainText('민수님이 먼저 확정한 판정: 불합격');
-  // 첫 확인의 단추·되돌리기·넘기기·확인 대기는 없다
+  // 첫 확인의 단추·되돌리기·넘기기·남은 재검은 없다
   await expect(review.getByRole('button', { name: '불합격으로 확정' })).toHaveCount(0);
   await expect(review.getByRole('button', { name: '확정 되돌리기' })).toHaveCount(0);
   await expect(review.getByRole('group', { name: '사진 넘기기' })).toHaveCount(0);
