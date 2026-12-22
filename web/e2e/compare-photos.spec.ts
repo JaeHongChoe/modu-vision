@@ -7,7 +7,8 @@ test('사진별 비교: 판정이 다른 사진만 보이고, 두 모델의 판�
   page,
 }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
-  await page.goto('/p/recent-screw/operate/model?fake=fast&record=none');
+  // 검출 예시는 박스가 있고 비교 사진이 한 쪽(40장)보다 많다.
+  await page.goto('/p/sample-detection/operate/model?fake=fast&record=dense-moderate');
   const boxes = page.getByRole('checkbox', { name: /비교에 넣기/ });
   await boxes.nth(0).check();
   await boxes.nth(1).check();

@@ -4,6 +4,8 @@ import type { Http } from './http/client';
 import type {
   PhotoPageResponse,
   DriftReport,
+  DriftWatch,
+  WatchSettings,
   FieldSummary,
   FieldCandidate,
   FieldComparison,
@@ -41,6 +43,17 @@ export function fieldService(http: Http, pollMs: number) {
         pollMs,
         onWait,
       ),
+    watch: (id: string) => http.get<DriftWatch>(project(id) + '/drift/watch'),
+    saveWatch: (id: string, settings: WatchSettings) =>
+      http.json<WatchSettings>(project(id) + '/drift/watch/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(settings),
+      }),
+    releaseHold: (id: string, note: string, holdId: string) =>
+      http.post<DriftWatch>(project(id) + '/drift/watch/release', { note, holdId }),
+    buildReference: (id: string) =>
+      http.post<DriftWatch>(project(id) + '/drift/watch/reference', {}),
     save: (id: string, thresholds: Thresholds) =>
       http.json<Thresholds>(project(id) + '/drift/thresholds', {
         method: 'PUT',

@@ -402,7 +402,7 @@ test('수신과 삭제의 응답이 불확실하면 받은 파일을 대조하�
     }
     await close();
     expect(deletes).toBe(before + 1);
-    await page.unroute(remove);
+    await page.unrouteAll({ behavior: 'wait' });
   }
   expect(errors).toEqual([]);
 });
@@ -521,7 +521,7 @@ test('승인 응답이 비었거나 실제 상태와 다르면 설치 성공으�
     expect(await pending()).toEqual(original);
     await close();
     expect(requests).toBe(before + 1);
-    await page.unroute(path);
+    await page.unrouteAll({ behavior: 'wait' });
   }
   // 실제 서버도 임의의 파일은 해시를 대조한 뒤 거부한다.
   await finish.click();

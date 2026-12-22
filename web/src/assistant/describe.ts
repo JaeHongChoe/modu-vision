@@ -9,13 +9,13 @@ import { modelNumber } from '../domain/modelNames';
 import { lifecycle } from '../messages.lifecycle';
 import { record } from '../messages.record';
 import { copyReceipt } from './operationApproval';
-import { modelSummary } from './modelSummary';
+import { comparisonSummary, modelSummary } from './modelSummary';
 import { trendLines } from './trendSummary';
 import { countLines, projectLines } from './photoSummary';
 import { labelChanges, labelReceipt, missingPreview } from './labelPreview';
 import { inspectionChanges, missingInspection } from './inspectionApproval';
 import { jobApproval } from './jobApproval';
-import { jobText, startJobKind } from './jobProgress';
+import { featureJobText, jobText, startJobKind } from './jobProgress';
 import { inspectionReceipt, inspectionText, isInspectionStart } from './inspectionProgress';
 import { gpuChange, gpuSummary, incompleteSettings, roleName } from './settingsSummary';
 
@@ -59,6 +59,8 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
   if (!step.result || (step.status === 'running' && !(step.tool === 'get_job' && step.progress)))
     return { title, lines: [] };
   const r = step.result;
+  const featureJob = featureJobText(title, step);
+  if (featureJob) return featureJob;
   if (isInspectionStart(step.tool)) return inspectionReceipt(title, step.tool, r);
   const lines: string[] = [];
   if (
@@ -134,6 +136,8 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
     }
     case 'model_results':
       return modelSummary(r, labels);
+    case 'compare_models':
+      return comparisonSummary(title, r);
     case 'predict': {
       const verdict = typeof r.verdict === 'string' ? r.verdict : null;
       if (verdict)
@@ -310,7 +314,7 @@ export function describeApproval(
       lines.push(M.approval.photoDelete(a.photoCount));
       break;
     case 'delete_label':
-      lines.push(M.approval.labelDelete(labelName(labels, a.target.label ?? ''), a.photoCount));
+      lines.push(M.approval.labelDelete(labelName(labels, a.target.label ?? '')));
       break;
     case 'cancel_job':
       lines.push(...(jobApproval(a)?.lines ?? [L.jobApproval.missing]));
@@ -344,7 +348,9 @@ export function describeApproval(
       break;
     default: {
       const title = toolTitle(a.tool, a.operationTitle);
-      if (title !== M.unknownTool) lines.push(M.approval.generic(title));
+      // Older records may only carry an action title. New cards show the values of the call itself.
+      if (a.writeValues === undefined && title !== M.unknownTool)
+        lines.push(M.approval.generic(title));
     }
   }
   const target = a.target;
