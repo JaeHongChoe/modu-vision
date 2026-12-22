@@ -2723,7 +2723,8 @@ export const inspection = {
   /** 사람이 아직 확정하지 않은 재검(처리하지 못한 사진 포함). 자동 불합격은 세지 않는다 */
   needsAttention: (n: number) => `확인 대기 ${num(n)}장`,
   atDeletion: (state: string) => `삭제 당시 ${state}`,
-  unconfirmedReviews: (n: number) => `확인 대기 ${num(n)}장`,
+  /** 삭제한 검사에는 확인할 일이 남아 있지 않다. 지금 남은 수로 읽히지 않게 지난 때를 함께 적는다 */
+  unconfirmedReviews: (n: number) => `삭제 당시 확인 대기 ${num(n)}장`,
   /* 상태 */
   state: {
     accepted: '접수됨',
