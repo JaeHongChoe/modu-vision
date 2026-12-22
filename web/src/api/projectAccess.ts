@@ -18,6 +18,7 @@ import type {
 import { permission, settings } from '../messages.access';
 import { ApiError } from './types';
 import type { Http } from './http/client';
+import type { SettlementState } from './inspection';
 
 export type Member = {
   userId: string;
@@ -50,7 +51,11 @@ export type QueueItem = {
   /** 이 기록을 보낸 라인 키와 그때의 장비 이름. 저장하기 전의 기록에는 없다. */
   lineSender?: { id: string; name?: string | null } | null;
   /** 라인 기록이 기다리는 이견: 효력이 남아 있는 판정과 다른 의견 (담당자가 이견 정리로 정리한다) */
-  disagreement?: { decision: 'OK' | 'NG'; opinion?: 'OK' | 'NG' | null } | null;
+  disagreement?: {
+    decision: 'OK' | 'NG';
+    opinion?: 'OK' | 'NG' | null;
+    settlement?: SettlementState | null;
+  } | null;
   /** 사진 없는 라인 기록: 라인에 자동으로 답한 판정과 재검이 된 사유 */
   automaticResult?: '합격' | '불합격' | '재검' | null;
   reasonText?: string | null;

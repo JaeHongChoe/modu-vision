@@ -203,26 +203,24 @@ def test_live_copy_leaves_the_pass_folder_in_the_same_operation_as_the_pass(watc
     assert copies() == {"재검": ["a.png"]}
 
 
-def test_a_pass_taken_back_while_its_copy_is_being_written_still_leaves_the_pass_folder(watching, monkeypatch):
+def test_a_pass_taken_back_while_its_copy_is_being_written_never_reaches_the_pass_folder(watching, monkeypatch):
     api, base, project, start, drop, copies = watching
     assert allow_exception(api, base).status_code == 200
     run = start()
-    name_copy, rejected = inspection.copy_photo_name, []
+    write, rejected = inspection.copy_file, []
 
-    def reject_first(dest, prefix, original):
-        # The watch has read the photo as a pass and is about to write it into the pass folder.
+    def reject_first(*args):
+        # The photo is a pass and its bytes are being written. The verdict is read only after that, under the
+        # locks of a decision, so none can be saved between the reading and the file being visible.
+        write(*args)
         if not rejected:
             rejected.append(decide(api, run, api.get(run).json(), 1, "NG", 0, override=True).status_code)
-        return name_copy(dest, prefix, original)
 
-    monkeypatch.setattr(inspection, "copy_photo_name", reject_first)
+    monkeypatch.setattr(inspection, "copy_file", reject_first)
     drop("a.png", 200)
-    # R6-25 (adjusted by the worker): the last check and the publication are one step, so the reject made during the
-    # copy is read before anything is visible: the file goes to the reject folder and never passes through the pass
-    # folder, and there is nothing to take back. Before C5 it was published as a pass and then moved to 재검.
     until(lambda: copies() == {"불합격": ["a.png"]})
     assert rejected == [200] and passed(api, run) == 0
-    assert returns(project) == []
+    assert returns(project) == []   # nothing had to be taken back
 
 
 def test_a_photo_whose_original_was_gone_at_copy_time_raises_no_missing_copy_notice(watching, monkeypatch):
@@ -417,14 +415,16 @@ def test_upgrade_that_holds_a_stored_pass_takes_its_copy_out_of_the_pass_folder_
 
 
 def test_upgrade_that_returns_a_stale_repeat_takes_its_copy_out_of_the_pass_folder_once(watching, monkeypatch):
-    from backend.api.v2 import carried
+    from backend.api.v2 import carried, copy_verdict
     from backend.tests.test_carried_decisions import forget_index, legacy
     api, base, project, start, drop, copies = watching
     first, summary = decided_before(api, base, 200)
     # C1 (adjusted by the worker): an earlier version carried the person's pass into the watch and copied it as a
-    # pass (simulated by letting a pass be carried); this version ends that carry at its first start.
+    # pass (simulated by letting a pass be carried and by asking no stop for its copy); this version ends that carry
+    # at its first start, and puts no such copy into the pass folder in the first place.
     with monkeypatch.context() as earlier:
         earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        earlier.setattr(copy_verdict, "copy_verdict", lambda label, item, facts, now: (label, None))
         run = start()
         drop("a.png", 200, "a")
         until(lambda: copies() == {"합격": ["a.png"]})
@@ -648,13 +648,21 @@ def test_disagreement_with_a_reject_does_not_restore_the_models_automatic_pass(s
     # Two people disagree about a part the first called defective: a person decides, not the model.
     row = in_review(api, run)
     # A manager settles it, with a reason (a person's pass over the reject would be one more disagreement).
-    # Only then does the photo leave review, and a plain undo of the settlement returns it there.
-    assert api.post(f"{run}/photos/1/settlement", json=dict(
-        decision="OK", reason="부품을 다시 확인했습니다.", revision=row["decisionRevision"],
-        policyRevision=summary["policyRevision"])).status_code == 200
+    # The second person is a stand-in for no login here, which nobody can tell from the manager. Only when another
+    # identified person says good too does the photo leave review; a plain undo of the settlement returns it there.
+    with monkeypatch.context() as person:
+        person.setattr(inspection, "actor", lambda request: "manager")
+        assert api.post(f"{run}/photos/1/settlement", json=dict(
+            decision="OK", reason="부품을 다시 확인했습니다.", revision=row["decisionRevision"],
+            policyRevision=summary["policyRevision"])).status_code == 200
+        assert api.get(run).json()["counts"] == {"REVIEW": 1}
+        person.setattr(inspection, "actor", lambda request: "third")
+        assert decide(api, run, summary, 1, "OK", row["decisionRevision"] + 1).status_code == 200
     assert api.get(run).json()["counts"] == {"OK": 1}
-    undone = api.delete(f"{run}/photos/1/decision", params=dict(
-        revision=photo_of(api, run)["decisionRevision"], policyRevision=summary["policyRevision"]))
+    with monkeypatch.context() as person:
+        person.setattr(inspection, "actor", lambda request: "manager")
+        undone = api.delete(f"{run}/photos/1/decision", params=dict(
+            revision=photo_of(api, run)["decisionRevision"], policyRevision=summary["policyRevision"]))
     assert undone.status_code == 200, undone.text
     assert api.get(run).json()["counts"] == {"REVIEW": 1}
 
@@ -915,12 +923,8 @@ def good_only(api, pid, base):
     return [files[0][1], files[1][1]]
 
 
-@pytest.mark.parametrize("task,prepare,repeats", [
-    ("detection", boxes, True), ("segmentation", masks, True),
-    # A person's decision on a good-only model changes the calibration the next photo is scored against, so
-    # the evidence is no longer identical and nothing is repeated: every photo waits for a person again.
-    ("anomaly", good_only, False)])
-def test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decision(daemon, task, prepare, repeats):  # noqa: F811
+@pytest.mark.parametrize("task,prepare", [("detection", boxes), ("segmentation", masks), ("anomaly", good_only)])
+def test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decision(daemon, task, prepare):  # noqa: F811
     if not Path(os.environ.get("MODU_GETITUNE_PYTHON", "")).is_file():
         pytest.skip("MODU_GETITUNE_PYTHON is not configured with the isolated engine interpreter")
     if task == "anomaly" and not (Path(os.environ.get("MODU_ANOMALY_PYTHON", "")).is_file()
@@ -966,17 +970,11 @@ def test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decisio
     copy = again[chosen["name"]]
     others = [p for p in again.values() if p["name"] != chosen["name"]]
     assert all(p["decision"] is None and p["verdict"] in ("REVIEW", "NG") for p in others), others
-    if repeats:
-        # The same photo in the next inspection repeats that pass on identical evidence, and only that photo.
-        assert copy["decision"] == "OK" and copy["decisionSourceRun"] == first.rsplit("/", 1)[1], copy
-        assert after["counts"].get("OK", 0) == 1
-    else:
-        assert copy["decision"] is None and copy["verdict"] == "REVIEW" and after["counts"].get("OK", 0) == 0, copy
-    # The person takes the pass back: a repeat returns to review, and the next inspection passes nothing.
+    # No pass is carried (C1): the same photo in the next inspection waits for a person again, on identical evidence too.
+    assert copy["decision"] is None and copy["verdict"] in ("REVIEW", "NG") and copy["decisionSourceRun"] is None, copy
+    assert after["counts"].get("OK", 0) == 0
+    # The person rejects it after all: nothing becomes a pass, here or in the next inspection.
     assert decide(api, first, status, chosen["id"], "NG", 1, override=True).status_code == 200
-    if repeats:
-        returned = next(p for p in api.get(second + "/photos").json()["items"] if p["id"] == copy["id"])
-        assert returned["decision"] is None and returned["returnedFor"] == "source_decision_changed", returned
     assert api.get(second).json()["counts"].get("OK", 0) == 0
     third, final, last = inspect()
     row = last[chosen["name"]]
@@ -1189,13 +1187,20 @@ def test_a_line_reject_takes_effect_at_once_and_a_disagreement_waits_for_a_perso
     assert undone.status_code == 409 and undone.json()["code"] == "revision_conflict", undone.text
     assert send("k-2", dot=2)["verdict"] == "재검" and len(stored(decision)["overrideHistory"]) == 2
     # A person's pass over the other's word against it is one more disagreement; a manager settles it, with
-    # a reason. Two people have looked at the part by then: the settlement stands without a third.
+    # a reason. Both good opinions are the same person's: the other's reject counts until its author takes it back.
     again = confirm(decision, 2, "OK")
     assert again.status_code == 200 and again.json()["reasons"] == ["conflicting_decisions"], again.text
     settled = api.put(f"{base}/line-decisions/{decision}/settlement",
                       json=dict(revision=3, verdict="OK", reason="부품을 다시 확인했습니다."))
-    assert settled.status_code == 200 and settled.json()["verdict"] == "합격", settled.text
+    assert (settled.status_code, settled.json()["verdict"], settled.json()["reasons"]) == (200, "재검", ["settlement_open"])
     by("member")
+    assert send("k-2", dot=2)["verdict"] == "재검"
+    # No undo makes a pass (C2): with the reject withdrawn the photo waits until a person states a pass again.
+    assert confirm(decision, 4, None).json()["verdict"] == "재검"
+    assert send("k-2", dot=2)["verdict"] == "재검"
+    assert confirm(decision, 5, "OK").json()["reasons"] == ["second_check_pending"]
+    by("admin")
+    assert confirm(decision, 6, "OK").json()["verdict"] == "합격"
     assert send("k-2", dot=2)["verdict"] == "합격"
     assert today(api, base) == dict(inspected=2, passed=1, failed=1, waiting=0)
 
@@ -1268,6 +1273,37 @@ def test_line_photos_are_selected_by_the_same_sampling_as_other_photos_when_the_
             again = confirm(decision, 2, "OK")
             assert again.status_code == 200 and again.json()["reasons"] == ["second_check_pending"], again.text
             assert send(f"k-{number}", dot=number)["verdict"] == "재검"
+
+
+def test_the_list_of_one_persons_line_passes_follows_the_present_setting(two_people):
+    """V10, whose scenario C3 removed: no pass is drawn, and no earlier setting is remembered. While the check is off one
+    person's pass is final and nothing is listed; while it is on, every such pass is listed by both readers, also one
+    that was given before it was turned on."""
+    from backend import team_upgrade_precheck
+    from backend.api.v2 import carried
+
+    api, base, project, send, by, confirm, queued, stored = two_people
+    share = lambda percent: api.put(base + "/review/settings", json={"secondCheckPercent": percent}).raise_for_status()  # noqa: E731
+
+    def listed_after_a_start():
+        with decision_records.connection(store.v2_dir(project)) as db:
+            db.execute("delete from mes.line_single_checked")
+            db.execute("delete from mes.line_single_passes")
+        before = team_upgrade_precheck.single_person_line_passes(Path(project["project_dir"]))
+        carried._built.clear()
+        carried.ensure(project)
+        found = api.get(base + "/operations-status").json()["singlePersonLinePasses"]
+        return before, sorted(item["decisionId"] for item in found["items"]) if found else []
+
+    decisions = [send(f"k-{number}", dot=number)["decisionId"] for number in range(2)]
+    share(0)
+    assert confirm(decisions[0], 0, "OK").json()["verdict"] == "합격"
+    share(100)
+    share(0)
+    assert confirm(decisions[1], 0, "OK").json()["verdict"] == "합격"
+    assert listed_after_a_start() == (0, [])
+    share(100)
+    assert listed_after_a_start() == (2, sorted(decisions))
 
 
 def test_upgrade_lists_line_passes_one_person_made_under_the_setting_and_leaves_them(two_people):

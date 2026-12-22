@@ -1094,7 +1094,9 @@ test('두 사람 확인 설정을 덮기 전에 현재 값을 대조하고 변�
   await expect(card).toContainText('두 사람 확인을 켰습니다');
   expect(await get()).toBe(100);
   // 그 사이 값은 서버가 받지 않는다
-  expect((await send(page, base + '/settings', 'PUT', { secondCheckPercent: 35 })).status).toBe(422);
+  expect((await send(page, base + '/settings', 'PUT', { secondCheckPercent: 35 })).status).toBe(
+    422,
+  );
   expect(await get()).toBe(100);
 });
 

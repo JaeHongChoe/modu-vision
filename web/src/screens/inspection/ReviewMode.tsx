@@ -51,17 +51,21 @@ import { operation as O } from '../../messages.operation';
 import { Pill } from '../../components/Tag';
 import { useDismissibleToast } from '../../components/Toast';
 import { Readings } from '../reading/Readings';
+import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import {
   canDecide,
   decisionWord,
   watchPeriods,
   rowVerdict,
+  saidDecision,
   isAuditSample,
   inspectionOutlines,
   isCarried,
   isPending,
+  openReviewCount,
   previousDecisionLine,
+  recheckReason,
   runHeadline,
   reviewPrefetchCount,
   reviewRunStatus,
@@ -72,12 +76,12 @@ import {
   suspicionLevel,
 } from '../../domain/inspection';
 import { CarryPanel } from './CarryPanel';
-import { SettlePanel } from './SettlePanel';
+import { LastSettlement, SettlePanel } from './SettlePanel';
 import { common, inspection as M, photoPreparation } from '../../messages';
 import { scorePercentText } from '../../domain/thresholdText';
 import { formatTimeOfDay } from '../../domain/format';
 import { reviewFlow as RF } from '../../messages.review';
-import { reviewKeys as RK, watchHistory } from '../../messages.inspect';
+import { carryNotice, reviewKeys as RK, watchHistory } from '../../messages.inspect';
 import { currentLast, latestRow, remainingReview, useDecisions } from './useDecisions';
 import { photoKey, type ConfirmToken } from './confirmGate';
 import {
@@ -266,7 +270,7 @@ export function ReviewMode({
   const remaining = remainingReview({
     loaded: loadedRemaining,
     hasMore: hasMore || more?.includesPending === false,
-    serverCount: run.reviewCount,
+    serverCount: openReviewCount(run),
     summaryAt,
     inFlight,
     events,
@@ -489,6 +493,7 @@ export function ReviewMode({
   const confirmPass =
     independent ||
     row?.needsReview ||
+    Boolean(row?.handoutStop) ||
     carriedReject ||
     changedNormal ||
     row?.verdict === 'NG' ||
@@ -904,6 +909,7 @@ export function ReviewMode({
               <Suspicion score={rank(row)} />
             )}
           </div>
+          {!hideDecision && <RecordedVerdict row={row} />}
           {changedNormal && !independent && !blind && !check && (
             <p className="small warn-text" role="note">
               {watchHistory.previous(normal)}
@@ -1060,7 +1066,9 @@ export function ReviewMode({
                   </span>
                 ) : isCarried(row) && row.decision !== null ? (
                   <>
-                    <strong>{RF.carriedTitle(word)}</strong>
+                    <strong>
+                      {RF.carriedTitle(decisionWord(saidDecision(row) ?? '', sorting))}
+                    </strong>
                     <span className="muted">{RF.carriedNote}</span>
                   </>
                 ) : confirmed ? (
@@ -1078,7 +1086,7 @@ export function ReviewMode({
                         RF.savedNote
                       )}
                     </span>
-                    {opinion && overturned(opinion, row.decision) && (
+                    {opinion && overturned(opinion, saidDecision(row)) && (
                       <span>
                         <Pill tone="warn">{RF.overturned}</Pill>
                       </span>
@@ -1115,11 +1123,12 @@ export function ReviewMode({
                   <span className="muted">{RF.notDecidable}</span>
                 ) : null}
               </div>
-              {manager && row.needsReview && row.disputedDecision && !sorting && (
+              {manager && !sorting && <LastSettlement state={row.settlement} />}
+              {manager && !sorting && row.settlement?.toSettle && (
                 <SettlePanel
                   key={`${row.id}-${row.decisionRevision}`}
-                  standing={row.disputedDecision}
-                  opinion={row.disputedOpinion}
+                  standing={row.disputedDecision ?? row.decision ?? 'NG'}
+                  opinion={row.disputedDecision ? row.disputedOpinion : 'OK'}
                   busy={settling.isPending}
                   error={settling.variables?.rowId === row.id ? settling.error : null}
                   onSettle={(decision, reason) =>
@@ -1133,7 +1142,17 @@ export function ReviewMode({
                           policyRevision: run.policyRevision,
                         },
                       },
-                      { onSuccess: () => void notify(M.settle.done(decisionWord(decision))) },
+                      {
+                        // 양품으로 정리해도 불량 의견이 남아 있으면 합격이 아니다. 서버가 답한 상태를 말한다.
+                        onSuccess: (settled) =>
+                          void notify(
+                            settled.decision === decision
+                              ? M.settle.done(decisionWord(decision))
+                              : settled.reasonCode === 'second_check_pending'
+                                ? M.settle.waiting
+                                : (recheckReason(settled) ?? carryNotice.unknownReason),
+                          ),
+                      },
                     )
                   }
                 />

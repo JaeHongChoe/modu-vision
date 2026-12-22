@@ -15,10 +15,11 @@ from pydantic import BaseModel, Field
 from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
-from . import access, carried, decision_records, display_names, inspection, label_quality, line_inference, moves, photo_pages, prelabel, review_claims, routes, store
+from . import access, carried, decision_records, display_names, inspection, label_quality, line_inference, moves, opinions, photo_pages, prelabel, review_claims, routes, store, verdicts
 from . import second_check_raise
 from .decision_reasons import reason_message
 from .errors import ApiV2Error
+from .inspection_contract import SettlementState
 from .legacy_inputs import require_readable
 
 router = APIRouter(prefix="/projects/{project_id}/review")
@@ -64,6 +65,7 @@ class Disagreement(BaseModel):
     (None when the disagreement was an undo of someone else's decision). A manager settles it."""
     decision: Literal["OK", "NG"]
     opinion: Literal["OK", "NG"] | None = None
+    settlement: SettlementState | None = None
 
 
 class ReviewItem(ClaimView):
@@ -197,11 +199,15 @@ _LINE_COLUMNS = f"""{line_inference.BASIS_SQL} AS basis,
          WHEN json_extract(body,'$.modelVerdict')='NG' THEN '불합격' ELSE '재검' END AS automatic,
     CASE WHEN json_extract(body,'$.lineSecondCheck.state')='pending'
          THEN json_extract(body,'$.initialReasons[0]') ELSE json_extract(body,'$.reasons[0]') END AS reason,
-    CASE WHEN json_extract(body,'$.overrideHistory[#-1].event')='disagreement'
+    CASE WHEN json_extract(body,'$.reasons[0]')='{verdicts.SETTLEMENT_OPEN}' THEN 'NG'
+         WHEN json_extract(body,'$.overrideHistory[#-1].event')='disagreement'
          THEN coalesce(json_extract(body,'$.overrideHistory[#-1].act.verdict'),
                        json_extract(body,'$.overrideHistory[#-1].previous')) END AS disputed,
-    CASE WHEN json_extract(body,'$.overrideHistory[#-1].event')='disagreement'
-         THEN json_extract(body,'$.overrideHistory[#-1].opinion') END AS opinion"""
+    CASE WHEN json_extract(body,'$.reasons[0]')='{verdicts.SETTLEMENT_OPEN}' THEN 'OK'
+         WHEN json_extract(body,'$.overrideHistory[#-1].event')='disagreement'
+         THEN json_extract(body,'$.overrideHistory[#-1].opinion') END AS opinion,
+    CASE WHEN json_extract(body,'$.source')='api' AND (json_extract(body,'$.reasons[0]')='{verdicts.SETTLEMENT_OPEN}'
+              OR json_extract(body,'$.overrideHistory[#-1].event')='disagreement') THEN body END AS said"""
 UNREADABLE = "unreadable"  # ``basis`` of a record whose kept photo cannot be read: decided like ``part``
 
 
@@ -244,18 +250,23 @@ def _inspection_snapshot(db, *, second_checks, only_line=False):
                json_extract(body,'$.defectScore') AS score,
                json_array_length(body,'$.overrideHistory') AS revision,
                CASE WHEN json_type(body,'$.overrideHistory[#-1]')='object'
-                    THEN coalesce(CASE WHEN json_extract(body,'$.overrideHistory[#-1].event')='undo' THEN (
-                        -- After an undo, the decision it brought back (decision_records.checked_entry).
+                    THEN coalesce(CASE WHEN json_extract(body,'$.overrideHistory[#-1].event') IN ('undo','disagreement') THEN (
+                        -- After an undo or a disagreement, the decision it let stand (decision_records.checked_entry).
                         SELECT value FROM json_each(body,'$.overrideHistory')
                         WHERE json_extract(value,'$.stands') ORDER BY key DESC LIMIT 1) END,
                         json_extract(body,'$.overrideHistory[#-1]')) END AS latest,
                json_extract(body,'$.name') AS name, json_extract(body,'$.partId') AS part,
                {_LINE_COLUMNS},
-               json_extract(body,{paths}) AS summary
+               json_extract(body,{paths}) AS summary,
+               -- A person's pass whose history holds a manager's settlement: checked by who stands behind it (J5).
+               CASE WHEN json_extract(body,'$.source')!='api' AND json_extract(body,'$.humanVerdict')='OK' AND EXISTS (
+                    SELECT 1 FROM json_each(body,'$.overrideHistory')
+                    WHERE json_extract(value,'$.event')='settlement') THEN body END AS settled
         FROM mes.decisions
         WHERE (source='api' AND basis IS NOT NULL AND json_extract(body,'$.verdict')='재검')
            OR (source!='api' AND (json_extract(body,'$.verdict')='재검'
-               OR (? AND json_extract(latest,'$.event')='decision')))""", (second_checks,))
+               OR (? AND json_extract(latest,'$.event')='decision')
+               OR (? AND settled IS NOT NULL)))""", (second_checks, second_checks))
     _unreadable_photos(db)
     db.execute("DETACH DATABASE mes")
 
@@ -329,17 +340,19 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
             _inspection_snapshot(db, second_checks=review_claims.checking(state), only_line=only_line)
             # The records with a photo first, then the ones whose photo was not kept, each in arrival order.
             for (did, name, revision, at, part, first, basis, automatic, reason, sender, sender_name, disputed,
-                 opinion) in db.execute(
+                 opinion, body) in db.execute(
                     """SELECT id, name, revision, at, part, first, basis, automatic, reason, sender, sender_name,
-                              disputed, opinion
+                              disputed, opinion, said
                        FROM review_items WHERE source='api' ORDER BY basis!='photo', at, id"""):
                 if first is not None and first == actor:
                     # Their own pass waits for a different person: it is not theirs to confirm again.
                     continue
                 fields = dict(photoName=name, revision=revision, at=at, **({"partId": part} if part else {}))
                 if disputed in ("OK", "NG"):
-                    # The record waits on a disagreement: both decisions, for the manager who settles it.
-                    fields["disagreement"] = dict(decision=disputed, opinion=opinion if opinion in ("OK", "NG") else None)
+                    # The record waits on a disagreement: both decisions, for the manager who settles it, and what the
+                    # last settlement answered already.
+                    fields["disagreement"] = dict(decision=disputed, opinion=opinion if opinion in ("OK", "NG") else None,
+                                                  settlement=opinions.settlement_state(opinions.reading(json.loads(body), state)))
                 if basis == "photo":
                     fields["originalUrl"] = f"/api/v2/projects/{project['id']}/line-decisions/{did}/photo"
                 else:
@@ -371,10 +384,11 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                         score = inspection.defect_score(json.loads(saved[0]), spec) if saved and saved[0] else None
                         db.execute("INSERT INTO legacy_ranks VALUES(?,?,?,?)", (did, run_id, pid, score))
             records = db.execute("""SELECT d.id, summary, latest,
-                       CASE WHEN d.audit THEN NULL WHEN l.id IS NULL THEN d.score ELSE l.score END AS rank_score
+                       CASE WHEN d.audit THEN NULL WHEN l.id IS NULL THEN d.score ELSE l.score END AS rank_score,
+                       d.settled
                 FROM review_items d LEFT JOIN legacy_ranks l ON d.id=l.id WHERE d.source!='api'
                 ORDER BY rank_score DESC NULLS FIRST, coalesce(l.run,d.run), coalesce(l.pid,d.pid), d.id""")
-            for did, summary, latest, score in records:
+            for did, summary, latest, score, settled in records:
                 d = dict(zip(_QUEUE_FIELDS, json.loads(summary)))
                 d["overrideHistory"] = [json.loads(latest)] if latest else []
                 run, pid = _run_photo(did)
@@ -400,6 +414,15 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     fields["trial"] = True
                 if run in sorting_runs and not d.get("sorting"):
                     decision_records.sorting_result(d)
+                if d["verdict"] != "재검" and settled is not None:
+                    # J5: a settled pass that fewer than two people stand behind waits for a person's own decision;
+                    # not of one whose good already stands on it.
+                    record = json.loads(settled)
+                    if (decision_records.settled_check(record, state) in review_claims.UNCONFIRMED
+                            and actor not in decision_records.settled_goods(record, state)):
+                        yield row("inspection", did, **fields)
+                    if decision_records.settled_check(record, state) is not None:
+                        continue
                 if d["verdict"] == "재검":
                     yield row("blocked" if "changed_evidence" in d["reasons"] else "inspection", did, **fields)
                 else:
@@ -759,8 +782,21 @@ def review_action(project_id:str,request:Request,body:Action) -> dict:
                     # sample statistics depend on the assignment (change_decision reads it from the row).
                     inspection.change_decision(request, project_id, row["run"], int(row["photoId"]), None,
                                                int(body.item.rsplit("/", 1)[1]), None, override=True, disagreement=True,
-                                               visible_ms=body.visibleMs)
+                                               opinion=body.verdict, visible_ms=body.visibleMs)
+                if (row["kind"] == "second" and row.get("source") == "inspection" and body.action == "agree"
+                        and row.get("decision") == "OK" and not row.get("sorting")):
+                    # The pass stands from the commit below on. Its notice is queued first and rendered under
+                    # the project lock (decision_records._published), so a stop in between loses nothing.
+                    decision_records.announce(store.v2_dir(project), f"{row['run']}-{row['photoId']}")
                 state.setdefault("reviewResults",{})[body.item]={**row,**body.model_dump(exclude={"expectedClaim"}),"who":user,"at":now()}
+                if (row["kind"] == "second" and row.get("source") == "inspection" and body.action == "agree"
+                        and body.verdict is None):
+                    # J2: an agreement given after seeing the first decision is that decision in the second person's
+                    # own words: the value agreed with is stored with it, so that it can be compared.
+                    state["reviewResults"][body.item]["verdict"] = row.get("decision")
+                if row["kind"] == "second" and row.get("source") == "inspection" and body.action == "agree":
+                    # Its place among the photo's actions: a clock does not say what came first (``opinions``).
+                    state["reviewResults"][body.item].update(inspection.answer_place(request, row["run"], int(row["photoId"])))
                 if row["kind"] == "second" and row.get("source") == "photo":
                     if body.action == "disagree":
                         label_quality.reject(project, state, row, body, user)

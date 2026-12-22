@@ -128,6 +128,7 @@ export type AlertsOverview = {
   failedAlerts?: number;
   retryingAlerts?: number;
   heldAlerts?: number;
+  heldNotices?: number;
   suspendedRejectProjects?: number;
   blockedMailProjects?: number;
   stoppedInputs?: number;
@@ -930,6 +931,8 @@ export type DecisionRecord = {
   regions: Array<{ [key: string]: unknown }>;
   overrideHistory: Array<{ [key: string]: unknown }>;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
+  handoutStop?: DecisionReason | null;
+  recordedVerdict?: string | null;
   partCheck?: PartCheck | null;
   sorting?: boolean | null;
   regionDecisions?: Array<{ [key: string]: unknown }> | null;
@@ -1107,6 +1110,7 @@ export type Device = {
 export type Disagreement = {
   decision: "OK" | "NG";
   opinion?: "OK" | "NG" | null;
+  settlement?: SettlementState | null;
 };
 
 export type DiskCategories = {
@@ -1723,6 +1727,12 @@ export type HTTPValidationError = {
   detail?: Array<ValidationError>;
 };
 
+export type HeldNotices = {
+  count: number;
+  reason: "project_unreadable";
+  message: string;
+};
+
 export type HeldOutReplay = {
   reason: "missing_photo" | "missing_confidence" | "duplicate_photo" | "incomplete_record" | "confusion_mismatch" | "fixed_results_mismatch" | "used_for_selection";
   rows: number;
@@ -1926,11 +1936,14 @@ export type InspectionPhoto = {
   defectScore?: number | null;
   decisionRevision: number;
   returnedForDisagreement?: boolean;
-  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | null;
+  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "decision_undone" | "legacy_history" | "settlement_open" | "region_defect" | null;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
+  handoutStop?: DecisionReason | null;
+  recordedVerdict?: string | null;
   undoRecords?: "undo" | "disagreement" | null;
   disputedDecision?: string | null;
   disputedOpinion?: string | null;
+  settlement?: SettlementState | null;
   reviewer: string | null;
   reviewedAt: string | null;
   evidenceHash: string | null;
@@ -2008,6 +2021,7 @@ export type InspectionStatus = {
   invalidatedReviewCount?: number;
   modelInputReviewCount?: number;
   reviewCount: number;
+  unconfirmedPassCount?: number | null;
   decisionVersion?: number;
   secondCheckVersion?: number | null;
   secondChecks?: InspectionSecondChecks | null;
@@ -2330,6 +2344,14 @@ export type LargePhotoEstimate = {
   inspectionSecondsPerPhotoLow: number;
   inspectionSecondsPerPhotoHigh: number;
   warning?: string | null;
+};
+
+export type LastSettlement = {
+  decision: string;
+  reason: string | null;
+  by: string | null;
+  at: string | null;
+  disputedSince: boolean;
 };
 
 export type LastTraining = {
@@ -2831,6 +2853,7 @@ export type OperationsStatus = {
   retryingAlerts?: Array<RetryingAlert>;
   heldAlerts?: Array<RetryingAlert>;
   webhookBlocked?: boolean;
+  heldNotices?: HeldNotices | null;
   activeRejectStop?: RejectStop | null;
   exceptionWithdrawal?: ExceptionWithdrawal | null;
   missTargetReset?: MissTargetReset | null;
@@ -3867,6 +3890,8 @@ export type RegionReview = {
   sourcePhotoId?: number | null;
   reviewer?: string | null;
   reviewedAt?: string | null;
+  defectStands?: boolean;
+  ownDefect?: boolean;
 };
 
 export type RegionShape = {
@@ -3928,6 +3953,7 @@ export type ReportStatus = {
   kind: "model" | "inspection";
   targetId: string;
   createdAt: string | null;
+  issuedAt?: string | null;
   downloadUrls?: {
     [key: string]: string;
   } | null;
@@ -4306,6 +4332,12 @@ export type Settlement = {
   reason: string;
   revision: number;
   policyRevision: string;
+};
+
+export type SettlementState = {
+  canSettle: boolean;
+  toSettle: boolean;
+  last?: LastSettlement | null;
 };
 
 export type SimilarRequest = {

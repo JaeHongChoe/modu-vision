@@ -94,8 +94,6 @@ def test_copy_of_newly_drawn_pass(reviewers, team, output):
     check(value not in ("합격", "OK") and (not isinstance(value, int) or value == 0), (output, value))
 
 
-# Left on this branch: the output side is the output worker's (fx-verdictout-1), by the coordinator's split.
-@finding("R5-3 합격 검색에 대기가 들어가고 재검 검색에서는 빠집니다")
 def test_search_by_current_verdict(waiting):
     api, base, _, run, _ = waiting
     did = run_id(run) + "-1"
@@ -106,8 +104,6 @@ def test_search_by_current_verdict(waiting):
     check(results == {"합격": [], "재검": ["재검"]}, results)
 
 
-# Left on this branch: the output side is the output worker's (fx-verdictout-1), by the coordinator's split.
-@finding("R5-4 대기 합격을 고정 평가의 정답으로 저장합니다")
 def test_holdout_does_not_use_waiting_pass_as_truth(waiting):
     api, base, project, run, _ = waiting
     did = run_id(run) + "-1"
@@ -117,8 +113,7 @@ def test_holdout_does_not_use_waiting_pass_as_truth(waiting):
     check("OK" not in truth, (response.status_code, truth))
 
 
-# R5-5 (the output worker's, fx-verdictout-1) passes at this head: by C2 an undo leaves a re-check, and the
-# assistant's preview derives through the same rule, so it says so. The strict mark is removed (listed in the report).
+# R5-5: by C2 an undo leaves a re-check, and the assistant's preview derives through the same rule, so it says so.
 def test_assistant_undo_into_waiting_pass(server, monkeypatch):
     from backend.assistant.decision_preview import decision_preview
 
@@ -200,8 +195,6 @@ def test_upgrade_needs_two_identifiable_people(reviewers, line, first, second):
     check(response.status_code != 200 or response.json()["verdict"] != "합격", (first, second, "합격"))
 
 
-# Left on this branch: the output side is the output worker's (fx-verdictout-1), by the coordinator's split.
-@finding("R5-9 두 사람 확인 대기 중에 합격 웹훅을 발행합니다")
 def test_webhook_payload_of_waiting_pass(reviewers, monkeypatch):
     """Stop at the transport boundary. No network destination is configured or contacted."""
     api, _, base, project = reviewers
@@ -266,7 +259,8 @@ def test_disabled_reviewer_reject_manager_settlement_and_undo(reviewers, team):
     decide(api, run, summary, 1, "OK", 1, override=True).raise_for_status()
     assert not passed(api, run)
     settle(api, run, summary, "OK", 2).raise_for_status()
-    assert passed(api, run) == 1
+    # Both good opinions are the manager's: the reject still counts, although its author cannot answer any more.
+    assert not passed(api, run) and photo(api, run)["returnedFor"] == "settlement_open"
     undo(api, run, summary, 3).raise_for_status()
     _restart(project)
     assert not passed(api, run) and photo(api, run)["disputedDecision"] == "NG"
@@ -306,8 +300,6 @@ def test_old_pass_without_journal_is_not_a_confirmed_pass(reviewers):
     check(not passed(api, run), (row["verdict"], passed(api, run)))
 
 
-# Left on this branch: the output side is the output worker's (fx-verdictout-1), by the coordinator's split.
-@finding("R5-13 검사 표가 확인 대기 중인 사람의 합격을 합격 배지로 표시합니다")
 def test_badge_of_waiting_pass(waiting):
     import subprocess
     from pathlib import Path
@@ -404,8 +396,6 @@ def test_undo_against_second_check(reviewers):
         assert agreed.is_success and photo(api, run)["secondCheck"] == "agreed"
 
 
-# Left on this branch: the output side is the output worker's (fx-verdictout-1), by the coordinator's split.
-@finding("R5-16 두 사람 확인을 마치지 않은 후보가 COCO 정답에 합격으로 들어갑니다")
 def test_pending_pass_is_not_an_exported_annotation(waiting):
     import io
     import zipfile

@@ -609,7 +609,12 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
             row = event(request,"delete_inspection",inspectionId=jid,modelId=archive["modelId"])
             # Preserve accounting and actor history in the project catalogue before removing files.
             with store.transaction(project) as fresh:
-                fresh["archivedInspections"][jid].update(deletedAt=row["at"], summary=inspection.status(root))
+                # A pass that still waits for its second person is kept as waiting, never as a pass: nobody can
+                # confirm it any more once the photos are gone.
+                summary = inspection.status(root, check_state=fresh)
+                for field in ("secondChecks", "unconfirmedPassCount"):   # no check is left to do
+                    summary.pop(field, None)
+                fresh["archivedInspections"][jid].update(deletedAt=row["at"], summary=summary)
                 append_audit(fresh, row)
         root = inspection.home(project) / jid
         if root.parent.is_symlink():

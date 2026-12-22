@@ -58,7 +58,9 @@ test('설정의 입력과 단추는 페이지 폭으로 늘어나지 않고, 저
   await page.locator('summary', { hasText: '두 사람 확인' }).click();
   await page.getByRole('radio', { name: '모든 합격을 두 사람이 확인' }).check();
   await page.getByRole('button', { name: '설정 적용' }).click();
-  await expect(page.getByRole('status').filter({ hasText: '두 사람 확인을 켰습니다' })).toBeVisible();
+  await expect(
+    page.getByRole('status').filter({ hasText: '두 사람 확인을 켰습니다' }),
+  ).toBeVisible();
   await expect(page.getByText('저장했습니다.')).toHaveCount(0);
 });
 
@@ -75,7 +77,9 @@ test('두 사람 확인: 앞선 판정 가림은 확인 설정 옆에서 켜고 
   // 두 사람 확인을 켜도 가림 설정은 그대로다
   await page.getByRole('radio', { name: '모든 합격을 두 사람이 확인' }).check();
   await page.getByRole('button', { name: '설정 적용' }).click();
-  await expect(page.getByRole('status').filter({ hasText: '두 사람 확인을 켰습니다' })).toBeVisible();
+  await expect(
+    page.getByRole('status').filter({ hasText: '두 사람 확인을 켰습니다' }),
+  ).toBeVisible();
   await expect(blind).not.toBeChecked();
   await blind.check();
   await expect(page.getByRole('status').filter({ hasText: '가리도록 바꿨습니다' })).toBeVisible();

@@ -149,6 +149,7 @@ export type AlertsOverview = {
   failedAlerts?: number;
   retryingAlerts?: number;
   heldAlerts?: number;
+  heldNotices?: number;
   suspendedRejectProjects?: number;
   blockedMailProjects?: number;
   stoppedInputs?: number;
@@ -1042,6 +1043,8 @@ export type DecisionRecord = {
   regions: Array<{ [key: string]: unknown }>;
   overrideHistory: Array<{ [key: string]: unknown }>;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
+  handoutStop?: DecisionReason | null;
+  recordedVerdict?: string | null;
   partCheck?: PartCheck | null;
   sorting?: boolean | null;
   regionDecisions?: Array<{ [key: string]: unknown }> | null;
@@ -1245,6 +1248,7 @@ export type DiagnosticsOptions = {
 export type Disagreement = {
   decision: "OK" | "NG";
   opinion?: "OK" | "NG" | null;
+  settlement?: SettlementState | null;
 };
 
 export type DiskCategories = {
@@ -2073,6 +2077,12 @@ export type GoldPolicyRequest = {
   actor?: string;
 };
 
+export type HeldNotices = {
+  count: number;
+  reason: "project_unreadable";
+  message: string;
+};
+
 export type HeldOutReplay = {
   reason: "missing_photo" | "missing_confidence" | "duplicate_photo" | "incomplete_record" | "confusion_mismatch" | "fixed_results_mismatch" | "used_for_selection";
   rows: number;
@@ -2507,6 +2517,14 @@ export type LabellerStat = {
   lastAt: string | null;
 };
 
+export type LastSettlement = {
+  decision: string;
+  reason: string | null;
+  by: string | null;
+  at: string | null;
+  disputedSince: boolean;
+};
+
 export type LeaseRequest = {
   actor?: string;
   expected_revision: number;
@@ -2844,6 +2862,7 @@ export type OperationsStatus = {
   retryingAlerts?: Array<RetryingAlert>;
   heldAlerts?: Array<RetryingAlert>;
   webhookBlocked?: boolean;
+  heldNotices?: HeldNotices | null;
   activeRejectStop?: RejectStop | null;
   exceptionWithdrawal?: ExceptionWithdrawal | null;
   missTargetReset?: MissTargetReset | null;
@@ -3624,6 +3643,7 @@ export type ReportStatus = {
   kind: "model" | "inspection";
   targetId: string;
   createdAt: string | null;
+  issuedAt?: string | null;
   downloadUrls?: {
     [key: string]: string;
   } | null;
@@ -4019,6 +4039,12 @@ export type Settlement = {
   reason: string;
   revision: number;
   policyRevision: string;
+};
+
+export type SettlementState = {
+  canSettle: boolean;
+  toSettle: boolean;
+  last?: LastSettlement | null;
 };
 
 export type SetupRequest = {

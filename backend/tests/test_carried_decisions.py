@@ -109,23 +109,47 @@ def test_conflicting_decisions_return_copies_and_name_the_reject(server, monkeyp
     row = photo(api, third)
     assert row["decision"] is None and row["verdict"] == "REVIEW", row  # it waited for a person and still does
     reject = dict(sourceRun=run_id(second), sourcePhotoId=1, sourceSorting=False, decision="NG")
-    assert passed(api, third) == 0 and passed(api, first) == 1  # a person's own decision is never rewritten
+    assert passed(api, third) == 0
+    # The person who passed the first photo did not know of the defect: they are asked again, and it is no pass until
+    # they have answered. What they decided stays in its history.
+    assert carried.idle(30)
+    row = photo(api, first)
+    assert row["decision"] is None and row["needsReview"] and row["returnedFor"] == "conflicting_decisions"
+    assert row["previousDecision"] == reject and passed(api, first) == 0
     fourth = upload(api, base, ["part.png"])
     terminal(api, fourth)
     row = photo(api, fourth)
-    assert row["verdict"] == "REVIEW" and row["decision"] is None and row["returnedFor"] == "conflicting_decisions"
-    assert row["previousDecision"] == reject
-    # The first inspection is corrected: everyone now says reject. The photos already waiting are not
-    # decided for the reviewer, and while one of them waits a new inspection waits with it.
-    assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
-    assert photo(api, third)["verdict"] == "REVIEW" and photo(api, fourth)["needsReview"]
+    # Only the reject stands now (the first photo waits for its person's new answer): it is repeated, a pass never is.
+    assert row["decision"] == "NG" and row["decisionSourceRun"] == run_id(second) and passed(api, fourth) == 0, row
+    # The first inspection is corrected: everyone now says reject. The photo already waiting is not decided for the
+    # reviewer.
+    assert decide(api, first, summary, 1, "NG", photo(api, first)["decisionRevision"], override=True).status_code == 200
+    assert photo(api, third)["verdict"] == "REVIEW" and photo(api, fourth)["decision"] == "NG"
     assert decide(api, third, api.get(third).json(), 1, "NG", 0).status_code == 200
-    assert decide(api, fourth, api.get(fourth).json(), 1, "NG", 0).status_code == 200
     # With every hold closed and one word from the people, the reject is repeated again.
     fifth = upload(api, base, ["part.png"])
     terminal(api, fifth)
     row = photo(api, fifth)
     assert row["decision"] == "NG" and not row["needsReview"] and passed(api, fifth) == 0
+
+
+def test_a_reject_given_by_mistake_on_a_repeat_is_corrected_with_one_answer(server, monkeypatch):  # noqa: F811
+    """The reject sent the original back to a person as well. Its author's pass here is then their own decision: it
+    stands at once, and falls when somebody rejects the picture after it."""
+    app, api = server
+    _, base, _ = goodbad(app, api, "반복 사진에서 고친 판정")
+    stand_in(monkeypatch, held_pass)
+    first, summary, (second, third) = three_runs(api, base)
+    assert decide(api, second, api.get(second).json(), 1, "NG", 0).status_code == 200
+    assert carried.idle(30) and passed(api, first) == passed(api, second) == passed(api, third) == 0
+    assert decide(api, second, api.get(second).json(), 1, "OK", 1, override=True).status_code == 200
+    assert carried.idle(30)
+    row = photo(api, second)
+    assert row["decision"] == "OK" and not row["needsReview"] and passed(api, second) == 1, row
+    assert passed(api, first) == passed(api, third) == 0   # each waits for its own answer
+    assert decide(api, first, summary, 1, "NG", photo(api, first)["decisionRevision"], override=True).status_code == 200
+    assert carried.idle(30) and passed(api, second) == 0
+    assert photo(api, second)["returnedFor"] == "conflicting_decisions"
 
 
 def test_a_later_pass_does_not_lift_a_standing_reject(server, monkeypatch):  # noqa: F811
@@ -210,7 +234,7 @@ def test_upgrade_returns_stale_stored_copies_once_and_reports_the_count(server, 
     line, = lines
     assert "| 3장 |" in line
     assert {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in folder.rglob("*") if p.is_file()} == files
-    assert passed(api, copies[0]) == 1  # nothing has been corrected yet
+    assert passed(api, copies[0]) == 0  # the first request already waits for the comparison
     status = api.get(base + "/operations-status").json()
     assert status["returnedInheritedDecisions"]["count"] == 3 and status["returnedInheritedDecisions"]["at"]
     for run in copies + [kept_copy]:

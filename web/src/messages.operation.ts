@@ -869,6 +869,8 @@ export const overview = {
   },
   deliveryFailures: {
     title: '운영 알림 전송 실패',
+    /** 프로젝트 설정을 읽지 못해 보내지도 고치지도 않고 기다리는 합격 통보 */
+    heldNotices: (n: number) => `보류한 합격 통보 ${ko(n)}건`,
     retried: '운영 알림 전송 실패 후 재전송',
     retrying: '웹훅 재전송 대기',
     blocked: '웹훅 전송 보류',

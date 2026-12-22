@@ -368,7 +368,8 @@ def test_missing_journal_actor(reviewers):
     check(not passed(api, run), passed(api, run))
 
 
-@finding("Part B (C4): R6-14 가려진 첫 판정을 검사의 재검 건수로 구별할 수 있습니다")
+# R6-14 (listed under C4): passes since the exits read one current verdict: a first pass that waits for its second person
+# counts as a re-check like a first reject the reader may not see yet; the strict mark is removed.
 def test_blind_review_count(reviewers):
     api, other, base, _ = reviewers
     percent(api, base, 100)
@@ -381,8 +382,8 @@ def test_blind_review_count(reviewers):
 
 
 # R6-15 (listed under C4): passes at this head. C2 removed the undo's look at other records, so an undo names
-# no other record's decision; the strict mark is removed. The blind-leak class stays in Part B (R6-14, 22,
-# 27, 29, 30).
+# no other record's decision; the strict mark is removed. The blind-leak class stays in Part B (R6-22, 27,
+# 29, 30).
 @pytest.mark.parametrize("first", ["OK", "NG"])
 def test_other_undo_names_the_blind_decision(reviewers, first):
     api, other, base, _ = reviewers
@@ -466,7 +467,8 @@ def test_line_undo_without_picture_index(reviewers, line):
     check(answer["verdict"] != "합격", answer["verdict"])
 
 
-# R6-20: fixed by C2 (an undo never brings a pass back) at this head; the strict mark is removed and the test stands as written.
+# R6-20: fixed by C2 (an undo never brings a pass back). The manager's settlement is their one good opinion, so the
+# folder's photo is no pass before the undo either; after it, neither exit says one.
 def test_undo_to_folder_settlement(reviewers):
     api, other, base, project = reviewers
     run = later(api, base)
@@ -475,12 +477,12 @@ def test_undo_to_folder_settlement(reviewers):
     decide(other, run, summary, 1, "NG", 0).raise_for_status()
     decide(api, run, summary, 1, "OK", 1, override=True, visibleMs=700).raise_for_status()
     settle(api, run, summary, "OK", 2).raise_for_status()
-    assert passed(api, run) == 1
+    assert passed(api, run) == 0
     decide(api, run, summary, 1, "NG", 3, override=True).raise_for_status()
     undo(api, run, summary, 4).raise_for_status()
     _restart(project)
     current = ledger(api, base)[run_id(run) + "-1"]["verdict"]
-    check(not passed(api, run) or current == "합격", (passed(api, run), current))
+    check(not passed(api, run) and current != "합격", (passed(api, run), current))
 
 
 # R6-21 (listed under C4): passes at this head for the same reason as R6-15 (C2); the strict mark is removed.
@@ -660,7 +662,9 @@ def test_concurrent_settings_and_decision(reviewers):
     assert not passed(api, run)
     race(lambda: percent(api, base, 0), lambda: percent(api, base, 100))
     _restart(project)
-    assert not passed(api, run)
+    # C3: the setting that was saved last is the one that is read, whichever it was.
+    on = api.get(base + "/review/settings").raise_for_status().json()["secondCheckPercent"] == 100
+    assert passed(api, run) == (0 if on else 1)
 
 
 def test_settlement_and_dispute_same_revision(reviewers):
@@ -675,7 +679,7 @@ def test_settlement_and_dispute_same_revision(reviewers):
     assert sorted(response.status_code for response in responses) == [200, 409]
     _restart(project)
     assert photo(api, run)["decisionRevision"] == 3
-    assert bool(passed(api, run)) == responses[1].is_success
+    assert not passed(api, run)   # either way both good opinions are the manager's: the reject counts
 
 
 # R6-24: fixed by the widened stop of the model's pass (ruling 2) at this head; the strict mark is removed and the test stands as written.
@@ -695,7 +699,8 @@ def test_same_watch_repeated_pixels(watching, share, first):
     check(not passed(api, run) and not copies().get("합격"), (passed(api, run), copies()))
 
 
-# R6-25: fixed by C5 (the last check and the publication are one step) at this head; the strict mark is removed and the test stands as written.
+# R6-25: fixed by C5 (the last check and the publication are one step); the strict mark is removed. The decision arrives
+# while the bytes are written: the name is given inside that one step, where no decision can be saved.
 def test_watch_does_not_offer_even_a_transient_pass(watching, monkeypatch):
     import os
 
@@ -703,13 +708,13 @@ def test_watch_does_not_offer_even_a_transient_pass(watching, monkeypatch):
     allow_exception(api, base)
     percent(api, base, 100)
     run = start()
-    original, rename = inspection.copy_photo_name, os.replace
+    write, rename = inspection.copy_file, os.replace
     saved, observed = [], []
 
-    def decide_during_copy(dest, prefix, name):
+    def decide_during_copy(*args):
+        write(*args)
         if not saved:
             saved.append(decide(api, run, api.get(run).json(), 1, "OK", 0, override=True, visibleMs=700).status_code)
-        return original(dest, prefix, name)
 
     def publish(src, dst, *args, **kwargs):
         result = rename(src, dst, *args, **kwargs)
@@ -717,7 +722,7 @@ def test_watch_does_not_offer_even_a_transient_pass(watching, monkeypatch):
             observed.extend(copies().get("합격", []))
         return result
 
-    monkeypatch.setattr(inspection, "copy_photo_name", decide_during_copy)
+    monkeypatch.setattr(inspection, "copy_file", decide_during_copy)
     monkeypatch.setattr(os, "replace", publish)
     drop("a.png", 200)
     until(lambda: copies() == {"재검": ["a.png"]}, 30)

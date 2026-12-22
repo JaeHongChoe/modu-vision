@@ -239,6 +239,13 @@ class LegacyHistoryHeld(BaseModel):
     at: str | None
 
 
+class HeldNotices(BaseModel):
+    """Decision notices that are held back because the project cannot be read (``decision_records.CannotTell``)."""
+    count: int
+    reason: Literal["project_unreadable"]
+    message: str
+
+
 class OperationsStatus(BaseModel):
     activeModelId: str | None
     watches: list[InputSource]
@@ -255,6 +262,7 @@ class OperationsStatus(BaseModel):
     retryingAlerts: list[alert_retries.RetryingAlert] = Field(default_factory=list)
     heldAlerts: list[alert_retries.RetryingAlert] = Field(default_factory=list)
     webhookBlocked: bool = False
+    heldNotices: HeldNotices | None = None
     activeRejectStop: RejectStop | None = None
     exceptionWithdrawal: ExceptionWithdrawal | None = None
     missTargetReset: MissTargetReset | None = None
@@ -458,6 +466,9 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                     "select id,type,failed_at,attempts from mes.failed_alerts order by failed_at desc,id desc"
                 )
             ]
+            if held := decision_records.held_notices(db):
+                result["heldNotices"] = dict(count=held, reason=decision_records.NOTICE_UNREADABLE,
+                                             message=decision_records.NOTICES_HELD)
             if alert_retries.webhook_enabled(db):
                 result["retryingAlerts"] = alert_retries.pending(db, mail=False)
             else:
