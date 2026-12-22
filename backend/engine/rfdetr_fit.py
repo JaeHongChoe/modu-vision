@@ -13,11 +13,13 @@ import yaml
 
 if __package__:
     from .oriented_geometry import RotatedBox
+    from .training_recipes import RFDETR_OBB_WEIGHTS
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from oriented_geometry import RotatedBox
+    from training_recipes import RFDETR_OBB_WEIGHTS
 
-WEIGHTS_SHA256 = "3d259462916d07ec32c0c777eae8f48986497df625e8830070e80ab4fb1bccf2"
+WEIGHTS_SHA256 = RFDETR_OBB_WEIGHTS[1]
 
 
 def prepare(recipe, directory):
@@ -54,6 +56,15 @@ def verify_weights(path):
             raise ValueError("Unexpected initialization checkpoint")
 
 
+def record(cfg, num_select):
+    """What the model says about itself. ``fit`` starts only from the file with this digest (``verify_weights``)."""
+    return dict(engine="rfdetr_obb", family="oriented", recipe="rfdetr_nano_obb", task="detection",
+                input_size=[384, 384], classes=cfg["classes"], score_floor=.01, confidence=.5,
+                pretrained=True, pretrained_source="https://huggingface.co/LibreYOLO/LibreRFDETRn-obb",
+                initialWeightsSha256=WEIGHTS_SHA256,
+                numSelect=num_select, trainingOptions=cfg["advanced"])
+
+
 class TrainingProgress:
     def on_train_epoch_end(self, event):
         print("MODU_STEP " + json.dumps([0, 1, event.train_loss, event.epoch - 1]), flush=True)
@@ -75,10 +86,7 @@ def fit(path, work):
     selected = LibreYOLO(str(work / "fit/weights/best.pt"))
     graph = selected.export(format="onnx", imgsz=384)
     shutil.copyfile(graph, path.parent / "detector.onnx")
-    meta = dict(engine="rfdetr_obb", family="oriented", recipe="rfdetr_nano_obb", task="detection",
-                input_size=[384, 384], classes=cfg["classes"], score_floor=.01, confidence=.5,
-                pretrained=True, pretrained_source="https://huggingface.co/LibreYOLO/LibreRFDETRn-obb",
-                numSelect=int(selected.model.num_select), trainingOptions=cfg["advanced"])
+    meta = record(cfg, int(selected.model.num_select))
     summary = json.loads((work / "fit/summary.json").read_text(encoding="utf-8"))
     meta["trainingOptions"].update(epochsRun=summary["completed_epochs"],
                                    checkpointSelection=dict(metric="mAP50-95", epoch=summary["best_epoch"]))

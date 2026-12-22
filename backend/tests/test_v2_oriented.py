@@ -84,6 +84,71 @@ def test_oriented_export_import(tmp_path, fmt):
     assert back.direction is False
 
 
+def register_weights(monkeypatch, digest):
+    """The approval as an administrator records it: the installation command with the full digest and a review."""
+    import sys
+    from backend import team_pretrained
+
+    monkeypatch.setattr(sys, "argv", ["register-pretrained", digest, "--licence-note", "시험: 사용 조건 확인"])
+    team_pretrained.main()
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_rotated_model_is_designated_only_with_its_recorded_and_approved_weights(server, tmp_path, monkeypatch, known):
+    """No worker needed: the record is the one the RF-DETR worker writes, the weight file a synthetic stand-in."""
+    import hashlib
+    import json
+    from pathlib import Path
+    from backend import team_pretrained
+    from backend.api.v2 import designation, routes, store
+    from backend.engine import rfdetr_fit
+    from backend.tests.test_crosscheck_verdict import project_of
+
+    app, api = server
+    pid = create(api, "회전 모델 지정", "detection")
+    project = project_of(app, pid)
+    weights = tmp_path / "rotated.pt"
+    weights.write_bytes(b"synthetic rotated weights")
+    digest = hashlib.sha256(weights.read_bytes()).hexdigest()
+    cache = tmp_path / "approvals"   # absent: this server uses no other approved file
+    monkeypatch.setenv("PRETRAINED_WEIGHTS_CACHE_DIR", str(cache))
+    monkeypatch.setenv("MODU_RFDETR_OBB_WEIGHTS", str(weights))
+    monkeypatch.setattr(team_pretrained, "RFDETR_OBB_WEIGHTS", (weights.name, digest))
+    monkeypatch.setattr(rfdetr_fit, "WEIGHTS_SHA256", digest)
+    rfdetr_fit.verify_weights(weights)
+    record = rfdetr_fit.record(dict(classes=["part"], advanced=dict(model="rfdetr_nano_obb")), 300)
+    if not known:   # a model of a version whose worker did not record the file
+        del record["initialWeightsSha256"]
+    folder = Path(project["models_dir"]) / "rotated"
+    folder.mkdir(parents=True)
+    (folder / "model_meta.json").write_text(json.dumps(record), encoding="utf-8")
+    with store.transaction(project) as state:
+        store.add_job(state, "rotated", "training", last_state="done",
+                      frozenResults=dict(modelId="rotated", task="detection"))
+    monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
+    monkeypatch.setattr(designation, "validation_facts", lambda *args: None)
+    model = f"/api/v2/projects/{pid}/models/rotated"
+
+    def required():
+        answer = api.get(model + "/designation-preview")
+        answer.raise_for_status()
+        return answer.json()["pretrainedRequired"]
+
+    def designate():
+        return api.put(model + "/active", json={"reason": "회전 박스 시험"})
+
+    assert required() and designate().json()["code"] == "pretrained_required"
+    weights.write_bytes(b"another file")
+    with pytest.raises(SystemExit):
+        register_weights(monkeypatch, digest)
+    assert required()
+    weights.write_bytes(b"synthetic rotated weights")
+    register_weights(monkeypatch, digest)
+    assert required() is not known
+    answer = designate()
+    assert answer.status_code == (200 if known else 409), answer.text
+
+
 @pytest.mark.parametrize(("recipe", "size"), [("oriented_yolox_tiny", 320), ("rfdetr_nano_obb", 384)])
 def test_oriented_worker_journey(tmp_path, tmp_path_factory, recipe, size, monkeypatch):
     import json
@@ -109,6 +174,8 @@ def test_oriented_worker_journey(tmp_path, tmp_path_factory, recipe, size, monke
         config.write_text(json.dumps({"input": {"camera": str(camera)}}), encoding="utf-8")
         monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
         monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(camera))
+        monkeypatch.setenv("PRETRAINED_WEIGHTS_CACHE_DIR", str(tmp_path / "approvals"))
+        from backend.engine import rfdetr_fit
     from contextlib import ExitStack
     with ExitStack() as stack:
         if native:
@@ -186,6 +253,10 @@ def test_oriented_worker_journey(tmp_path, tmp_path_factory, recipe, size, monke
             proposals = [box for photo in photos for box in
                          api.get(base+"/photos/"+photo+"/prelabel").json()["batch"]["proposals"]]
             assert proposals and all("rotated" in item for item in proposals)
+            # The worker started from the configured file; without its recorded approval the model stays refused.
+            refused = api.put(model+"/active", json={"reason": "승인 기록 전"})
+            assert refused.status_code == 409 and refused.json()["code"] == "pretrained_required"
+            register_weights(monkeypatch, rfdetr_fit.WEIGHTS_SHA256)
             api.put(model+"/active", json={"reason": "회전 박스 시험"}).raise_for_status()
             watched = api.post(model+"/inspections/watch", json={"folder": "camera", "quietSeconds": .1})
             watched.raise_for_status()

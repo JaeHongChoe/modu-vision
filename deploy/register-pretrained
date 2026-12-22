@@ -4,4 +4,5 @@ umask 077
 cd "$(dirname "$0")/.."
 data=${MV_DATA:-"$HOME/.local/share/modu-team"}
 export PRETRAINED_WEIGHTS_CACHE_DIR=${PRETRAINED_WEIGHTS_CACHE_DIR:-"$data/state/getitune-weights"}
+export MODU_RFDETR_OBB_WEIGHTS=${MODU_RFDETR_OBB_WEIGHTS:-"$data/weights/rfdetr/LibreRFDETRn-obb.pt"}
 exec .team-backend/bin/python -m backend.team_pretrained "$@"

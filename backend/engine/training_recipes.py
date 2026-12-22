@@ -31,6 +31,10 @@ PINNED_WEIGHTS = {
     "yolox_s": ("yolox_s_8x8_300e_coco_20211121_095711-4592a793.pth", "4592a793b95f18f62fd73fbb6cfe61dd445f71a8e072366e114e7134d4492760"),
 }
 
+# The rotated detector starts from this file only. It stays where MODU_RFDETR_OBB_WEIGHTS points, not in the cache;
+# its approval is recorded in the cache like the others.
+RFDETR_OBB_WEIGHTS = ("LibreRFDETRn-obb.pt", "3d259462916d07ec32c0c777eae8f48986497df625e8830070e80ab4fb1bccf2")
+
 
 def dense_cache():
     import os
