@@ -1,0 +1,174 @@
+import { expect, test, type Page } from '@playwright/test';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { partImage, writeFolder } from '../e2e-http/images';
+
+/**
+ * 한 사람만 합격으로 판정한 사진은 두 번째 사람이 동의할 때까지 검사 표에서 재검이다 (배지와 낭독 문구 모두).
+ * 첫 사람의 판정은 보조 문구로만 보인다. 되돌려 되살아난 합격도 같다. 사진은 시험이 만든 합성 PNG다.
+ */
+test.skip(!process.env.MV_TEAM_TEST_PASSWORD, 'Requires an isolated team server.');
+test.use({ viewport: { width: 1366, height: 900 } });
+
+async function send(page: Page, path: string, method = 'GET', body?: object) {
+  return page.evaluate(
+    async ({ path, method, body }) => {
+      const csrf = document.cookie.split('; ').find((part) => part.startsWith('__Host-mv-csrf='));
+      const response = await fetch(path.startsWith('/api/') ? path : '/api/v2' + path, {
+        method,
+        headers: {
+          ...(csrf ? { 'X-CSRF-Token': csrf.split('=')[1]! } : {}),
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      return { status: response.status, value: await response.json().catch(() => null) };
+    },
+    { path, method, body },
+  );
+}
+
+async function upload(page: Page, path: string, name: string, data: string) {
+  return page.evaluate(
+    async ({ path, name, data }) => {
+      const csrf = document.cookie.split('; ').find((p) => p.startsWith('__Host-mv-csrf='));
+      const form = new FormData();
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      form.append('files', new Blob([bytes], { type: 'image/png' }), name);
+      const response = await fetch('/api/v2' + path, {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': csrf!.split('=')[1]! },
+        body: form,
+      });
+      return { status: response.status, value: await response.json().catch(() => null) };
+    },
+    { path, name, data },
+  );
+}
+
+async function login(page: Page, username: string, password: string) {
+  await page.goto('/');
+  await page.getByLabel('로그인 아이디').fill(username);
+  await page.getByLabel('비밀번호', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '로그인', exact: true }).click();
+}
+
+test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고, 두 번째 사람이 동의하면 합격이다', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(600_000);
+  const work = mkdtempSync(join(tmpdir(), 'waiting-pass-'));
+  await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
+  await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
+  const username = 'inspector-' + randomBytes(4).toString('hex');
+  const temporary = 'harbour ' + randomBytes(10).toString('hex');
+  const password = 'lantern ' + randomBytes(10).toString('hex');
+  const user = await send(page, '/api/session/users', 'POST', { username, password: temporary });
+  expect(user.status).toBeLessThan(300);
+  const ctx = await browser.newContext({
+    baseURL: new URL(page.url()).origin,
+    ignoreHTTPSErrors: true,
+  });
+  const second = await ctx.newPage();
+  await login(second, username, temporary);
+  await second.getByLabel('새 비밀번호', { exact: true }).fill(password);
+  await second.getByLabel('새 비밀번호 확인').fill(password);
+  await second.getByRole('button', { name: '비밀번호 바꾸기' }).click();
+  await expect(second.getByRole('heading', { name: '오늘' })).toBeVisible();
+  try {
+    const created = await send(page, '/projects', 'POST', {
+      name: '대기 합격 표시 ' + randomBytes(3).toString('hex'),
+      task: 'classification',
+    });
+    expect(created.status).toBe(201);
+    const id: string = created.value.id;
+    const project = '/projects/' + id;
+    await page.goto(`/p/${id}/data`);
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: '폴더 선택' }).click();
+    await (await chooser).setFiles(writeFolder(join(work, 'train'), 8, ['OK', 'NG'], false, 2100));
+    await expect(page.getByText(/사진 16장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
+    const training = await send(page, project + '/training', 'POST', { speed: 'fast' });
+    expect(training.status).toBeLessThan(300);
+    await expect
+      .poll(async () => (await send(page, `${project}/jobs/${training.value.id}`)).value?.state, {
+        timeout: 300_000,
+        intervals: [2_000],
+      })
+      .toBe('done');
+    const modelId: string = (await send(page, project)).value.latestModelId;
+    for (const [path, method, body] of [
+      ['/access/assignment', 'PUT', { userId: user.value.id, role: 'inspector' }],
+      ['/review/settings', 'PUT', { secondCheckPercent: 100, secondCheckBlind: false }],
+      ['', 'PATCH', { reviewThreshold: 1 }],
+    ] as const)
+      expect((await send(page, project + path, method, body)).status).toBe(200);
+
+    const image = partImage(3100, false).toString('base64');
+    const sent = await upload(
+      page,
+      `${project}/models/${modelId}/inspections/upload`,
+      'part.png',
+      image,
+    );
+    expect(sent.status).toBe(202);
+    const run = `${project}/inspections/${sent.value.id}`;
+    await expect
+      .poll(async () => (await send(page, run)).value?.state, { timeout: 120_000 })
+      .toMatch(/^(completed|needs_review)$/);
+    const policyRevision: string = (await send(page, run)).value.policyRevision;
+    const decide = (decision: string, revision: number) =>
+      send(page, `${run}/photos/1/decision`, 'POST', {
+        decision,
+        revision,
+        policyRevision,
+        override: revision > 0,
+      });
+    expect((await decide('OK', 0)).status).toBe(200);
+
+    const row = page.locator('[data-inspection-row="1"]');
+    const shown = async (badge: string, spoken: RegExp) => {
+      await page.goto(`/p/${id}/operate/inspect/${sent.value.id}`);
+      await expect(row.locator('.vbadge')).toHaveText(badge);
+      await expect(row.getByRole('button', { name: spoken })).toBeVisible();
+    };
+    const waiting = /part\.png, 재검 · 두 사람 확인 대기$/;
+    await test.step('첫 사람의 합격: 배지와 낭독 문구는 재검, 판정은 보조 문구', async () => {
+      await shown('재검', waiting);
+      await expect(row).toContainText('합격으로 확정');
+      await expect(row).toContainText('두 사람 확인 대기');
+      await expect(row.locator('.vbadge.ok')).toHaveCount(0);
+    });
+    await test.step('검사 담당자의 표도 같다', async () => {
+      await second.goto(`/p/${id}/operate/inspect/${sent.value.id}`);
+      const other = second.locator('[data-inspection-row="1"]');
+      await expect(other.locator('.vbadge')).toHaveText('재검');
+    });
+    await test.step('불합격으로 바꿨다가 되돌려 되살아난 합격도 재검이다', async () => {
+      expect((await decide('NG', 1)).status).toBe(200);
+      await shown('불합격', /part\.png, 불합격$/);
+      const query = new URLSearchParams({ revision: '2', policyRevision });
+      const undone = await send(page, `${run}/photos/1/decision?${query}`, 'DELETE');
+      expect(undone.status).toBe(200);
+      await shown('재검', waiting);
+    });
+    await test.step('두 번째 사람이 동의하면 합격이다', async () => {
+      const items = (await send(second, project + '/review')).value.items as {
+        id: string;
+        kind: string;
+      }[];
+      const item = items.find((entry) => entry.kind === 'second')!.id;
+      for (const action of ['claim', 'agree'])
+        expect(
+          (await send(second, project + '/review/actions', 'POST', { item, action })).status,
+        ).toBe(200);
+      await shown('합격', /part\.png, 합격$/);
+    });
+  } finally {
+    await ctx.close();
+    rmSync(work, { recursive: true, force: true });
+  }
+});

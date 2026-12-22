@@ -83,7 +83,7 @@ export const settings = {
   access: {
     title: '프로젝트 접근',
     legend: '프로젝트를 열 수 있는 사람',
-    current: '지금 설정',
+    current: '현재 설정',
     team: {
       label: '팀 전체',
       body: '로그인한 팀원 모두가 프로젝트를 열 수 있습니다.',
@@ -143,7 +143,7 @@ export const settings = {
     samples:
       '이 비율은 불합격 표본에도 쓰입니다. 현장 검증의 표본 확인 비율보다 크면, 사람 확인 없이 불합격으로 확정될 사진도 이 비율만큼 뽑아 재검으로 보냅니다. 그만큼 재검이 늘어납니다.',
     percent: '다시 확인할 비율',
-    hint: '0~100%. 0%이면 두 번째 확인을 하지 않습니다.',
+    hint: '0~100%. 0%이면 그 뒤에 내린 판정은 두 번째 확인을 하지 않습니다. 이미 대상이 된 판정은 계속 확인합니다.',
     unread: '비율 확인 필요',
     current: '현재 비율을 확인할 수 없어 설정을 바꿀 수 없습니다. 서버 관리자에게 문의하십시오.',
     invalid: '0부터 100까지의 정수를 입력하십시오.',
@@ -154,6 +154,17 @@ export const settings = {
     change: (before: number, after: number) =>
       `${before}% → ${after}%. ${after === 0 ? '두 번째 확인을 중지합니다. 불합격 표본에 적용할 비율도 낮아질 수 있습니다.' : after < before ? '두 번째 확인이 줄고 불합격 표본에 적용할 비율도 낮아질 수 있습니다.' : '두 번째 확인이 늘고 불합격 표본에 적용할 비율도 높아질 수 있습니다.'}`,
     malformed: '서버에서 올바른 비율을 받지 못했습니다.',
+    /** 비율을 올리기 전에 이미 내린 판정에 미치는 건수 (second_check_raise) */
+    raise: (r: { waiting: number; passFolder: number; copies: number; lineAnswers: number }) =>
+      r.waiting === 0
+        ? '이미 내린 판정 중 두 번째 확인을 새로 기다리게 되는 판정은 없습니다. 올린 비율은 앞으로 내릴 판정에도 적용되며, 나중에 비율을 낮추어도 이미 대상이 된 판정은 계속 확인합니다.'
+        : `이미 한 사람이 합격으로 확정한 판정 ${r.waiting}건이 두 번째 확인을 기다리게 됩니다. 나중에 비율을 낮추어도 이 판정은 합격으로 돌아가지 않습니다. 합격 폴더에 있는 이 판정의 사본 ${r.passFolder}건은 재검 폴더로 옮깁니다.` +
+          (r.copies || r.lineAnswers
+            ? ` 이 판정을 이어받은 다른 검사의 사진 ${r.copies}건과 라인 기록 ${r.lineAnswers}건도 사람이 다시 확인합니다.`
+            : ''),
+    raiseLoading: '이 비율이 이미 내린 판정에 미치는 건수를 계산하는 중…',
+    raiseUnknown:
+      '이 비율로 올릴 때 두 번째 확인을 새로 기다리게 되는 이전 판정의 건수를 확인하지 못했습니다. 적용하면 그 판정은 나중에 비율을 낮추어도 합격으로 돌아가지 않고, 합격 폴더의 사본은 재검 폴더로 옮깁니다.',
     now: (p: number) => `지금 ${p}%`,
     nowHint: (p: number) => `지금 적용된 비율은 ${p}%입니다.`,
     apply: '비율 적용',
@@ -165,8 +176,50 @@ export const settings = {
     comment: '의견',
     noComment: '의견 없음',
     empty: '판정이 갈린 사진이 없습니다. 두 번째 확인에서 판정이 다르면 여기에 표시됩니다.',
+    blind: '앞선 판정을 가리고 확인',
+    blindHint:
+      '켜 두면 두 번째로 확인하는 사람은 먼저 확인한 사람의 판정과 사유를 보지 않고 합격·불합격을 직접 고릅니다. 고른 판정이 앞선 판정과 같으면 동의로, 다르면 다른 의견으로 기록합니다. 선별 검사의 두 사람 확인에는 적용하지 않습니다.',
+    blindNow: (on: boolean) => (on ? '앞선 판정 가림' : '앞선 판정 표시'),
+    blindSaved: (on: boolean, time: string) =>
+      `앞선 판정을 ${on ? '가리도록' : '보이도록'} 바꿨습니다 · ${time}`,
+    blindChanged:
+      '설정이 다른 곳에서 바뀌었습니다. 현재 설정을 불러왔습니다. 다시 확인한 뒤 바꾸십시오.',
+    part: '부품 직접 확인만으로 합격 허용',
+    partHint:
+      '켜 두면 사진을 보지 않고 부품을 직접 확인한 사람이 확인한 내용을 적어 첫 합격을 기록할 수 있습니다. 사진을 보관하지 않은 라인 기록과 외부 시스템의 판정 요청에 쓰이며, 기록에는 부품 직접 확인으로 표시됩니다. 끄면 이 계정에 사진을 보여 준 기록이 있는 합격만 받습니다. 두 번째 확인에는 켜져 있어도 적용하지 않습니다.',
+    partNow: (on: boolean) => (on ? '부품 직접 확인 합격 허용' : '부품 직접 확인 합격 허용 안 함'),
+    partSaved: (on: boolean, time: string) =>
+      `부품 직접 확인만으로 합격을 ${on ? '허용하도록' : '허용하지 않도록'} 바꿨습니다 · ${time}`,
   },
 
+  pace: {
+    title: '검토 속도',
+    lead: '사람별로 기간 안에 내린 판정 수, 사진이 화면에 나온 뒤 1초 안에 내린 판정 수, 표시 시간을 측정하지 않은 판정 수(표시 시간이 없는 API 요청이나 이전 화면에서 내린 판정)를 셉니다. 1초 안의 판정이 많으면 사진을 충분히 보지 않았을 수 있습니다. 표시 시간은 참고 값이며, 합격은 서버가 이 계정에 사진을 보낸 지 0.4초가 지난 뒤에만 받습니다.',
+    period: '기간',
+    days: (n: number) => `최근 ${n}일`,
+    reviewer: '검토자',
+    decisions: '판정',
+    fast: '1초 안',
+    unmeasured: '측정 안 됨',
+    count: (n: number) => n.toLocaleString('ko-KR'),
+    empty: '이 기간에 기록된 사람의 판정이 없습니다.',
+    readError: (reason: string) => `검토 속도 기록을 읽지 못했습니다. ${reason}`,
+  },
+
+  copies: {
+    summary: '합격 사본 확인 이력',
+    note: '합격 폴더에 없던 사본과 등록 해제한 폴더에 남은 사본의 조치 내용을 봅니다.',
+    removed: (folder: string, file: string) =>
+      `등록 해제한 폴더 '${folder}'에서 꺼낸 사본 · ${file}`,
+    lead: '프로젝트 접근 이력에 남은 최근 최대 10,000건 중 확인 기록을 최신순으로 표시합니다.',
+    failed: '합격 사본 확인 이력을 읽지 못했습니다.',
+    empty: '보관된 이력에 합격 사본을 확인한 기록이 없습니다.',
+    when: '기록 시각',
+    who: '기록한 사람',
+    target: '검사와 사진',
+    action: '확인한 내용',
+    more: (n: number) => `이전 기록 ${num(n)}건 더 보기`,
+  },
   claims: {
     summary: '맡은 확인',
     note: '누가 언제부터 맡았는지 봅니다.',
@@ -179,7 +232,7 @@ export const settings = {
     what: '확인할 일',
     target: '대상',
     who: '맡은 사람',
-    since: '맡은 때',
+    since: '맡은 시각',
     until: '자동 해제',
     me: '나',
     sinceValue: (time: string, minutes: number) =>
@@ -234,11 +287,12 @@ export const queue = {
   /** 오늘의 확인 목록은 할 수 있는 일로 나눈다: 검사 사진(재검)이 먼저, 그다음 이름표 */
   loading: '재검과 이름표 확인 목록을 불러오고 있습니다.',
   partial: '불러온 항목',
+  totalsOnly: '불러온 항목만 표시합니다. 검사 요약에서 확인한 재검 수입니다.',
   progress: (loaded: number, total: number) =>
     `프로젝트 ${num(total)}개 중 ${num(loaded)}개를 불러왔습니다. 불러온 항목만 표시합니다.`,
   titleReview: '재검 확인',
   scope:
-    '이 목록에서는 다른 사람이 맡은 사진을 뺍니다. 검사를 열면 그 검사에 남은 재검을 모두 셉니다.',
+    '이 목록에서는 다른 사람이 맡은 사진을 뺍니다. 검사를 열면 그 검사의 확인 대기 사진을 모두 셉니다.',
   titleLabels: '이름표 확인',
   claimRule: '맡은 항목은 다른 사람의 목록에서 빠지고, 맡은 지 30분이 지나면 자동으로 풀립니다.',
   filter: '확인할 일',
@@ -251,7 +305,11 @@ export const queue = {
     blocked: '다시 확인',
     expert: '전문가 확인',
     second: '두 사람 확인',
+    correction: '이름표 변경 확인',
   },
+  /** 사진을 보관하지 않은 라인 기록의 묶음. 사진이 있는 라인 재검과 따로 센다. */
+  lineNoPhoto: '사진 없는 라인 재검',
+  lineNoPhotoWhy: '사진이 보관되지 않았거나 읽을 수 없어 부품을 직접 확인합니다',
   count: (n: number) => `${n.toLocaleString('ko-KR')}건`,
   countPhotos: (n: number) => `${n.toLocaleString('ko-KR')}장`,
   mine: (n: number) => (n > 1 ? `내가 맡음 ${num(n)}건` : '내가 맡음'),
@@ -275,6 +333,7 @@ export const queue = {
   missing: '확인하지 못한 프로젝트',
   missingCount: (n: number) => `확인하지 못한 프로젝트 ${num(n)}개 보기`,
   missingPhoto: '재검할 사진의 검사 기록을 확인할 수 없습니다. 담당자에게 문의하십시오.',
+  missingChecking: '업그레이드 확인을 진행하는 중입니다. 확인이 끝난 뒤 다시 읽으십시오.',
   failed: '일부 프로젝트의 할 일을 불러오지 못했습니다.',
   allFailed: '재검과 이름표 확인 목록을 불러오지 못했습니다.',
 } as const;
@@ -352,7 +411,7 @@ export const limited = {
     run: '검사',
     source: '사진',
     when: '시작',
-    review: '남은 재검',
+    review: '확인 대기',
     open: '열기',
     folder: (name: string) => `폴더 ${name}`,
     uploaded: (n: number) => `올린 사진 ${num(n)}장`,
@@ -364,9 +423,9 @@ export const limited = {
     operate: '운영',
     operateLead: '검사 기록, 재검 확인, 운영 모델과 결정 기록은 운영에서 봅니다.',
     operateOpen: '운영으로',
-    drift: '변화 감지',
+    drift: '날짜별 판정 변화',
     driftLead: '운영 모델의 현장 판정이 평소와 달라졌는지 날마다 봅니다.',
-    driftOpen: '변화 감지 보기',
+    driftOpen: '날짜별 판정 변화 보기',
     none: '없음',
   },
   rows: {

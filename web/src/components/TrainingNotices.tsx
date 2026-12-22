@@ -1,4 +1,4 @@
-import { Fragment, useId, useRef, useState } from 'react';
+import { Fragment, useId, useRef, useState, type ReactNode } from 'react';
 import { registrationHelps } from '../domain/denseReading';
 import { candidateTitle } from '../domain/training';
 import { trainingRunNumber } from '../domain/modelNames';
@@ -175,12 +175,13 @@ export function DeviceProblemNote({
   link?: boolean;
 }) {
   const admin = useCanAdminister();
+  const engine = device.state === 'engine_missing';
   return (
     <div className="warn device-note" role="alert">
-      <b>{S.device.title}</b>
+      <b>{engine ? S.device.engineTitle : S.device.title}</b>
       <p>{device.message}</p>
-      <p>{admin ? device.action : S.device.member}</p>
-      {admin && (
+      <p>{admin ? device.action : engine ? S.device.engineMember : S.device.member}</p>
+      {admin && !engine && (
         <>
           <p className="small muted">
             {S.device.configured(device.preference, device.visibleDevices)}
@@ -201,8 +202,10 @@ export function DeviceProblemNote({
 /** 사전 학습 파일 없이 처음부터 학습하는 검출·영역 분할: 그 사실과 관리자의 다음 할 일 */
 export function PretrainedMissingNote({
   reason,
+  children,
 }: {
   reason: 'file_missing' | 'hash_mismatch' | 'disabled' | 'server_disabled';
+  children?: ReactNode;
 }) {
   const admin = useCanAdminister();
   const advice = usePretrainedNeedsText(inspectionNeedsPretrained, reason);
@@ -219,6 +222,7 @@ export function PretrainedMissingNote({
           </Link>
         </div>
       )}
+      {children}
     </div>
   );
 }

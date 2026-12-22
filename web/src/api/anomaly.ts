@@ -35,16 +35,12 @@ export interface AnomalyCounts {
   processingFailures: number;
 }
 
-export interface OverrideInput {
-  releaseRevision?: string;
-  expectedRegionRevision?: number;
+/** 이전 서버가 남긴 담당자 허용 기록. 지금 서버는 언제나 null을 보낸다. */
+export interface AutoOkOverride {
   enabled: boolean;
   writtenReason?: string;
   reason: SuspensionReason;
   threshold: number;
-}
-
-export interface AutoOkOverride extends OverrideInput {
   modelId: string;
   actor: string;
   at: number;

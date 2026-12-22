@@ -6,12 +6,17 @@ import type {
   WebhookState,
   Action,
   Flag,
+  LabelCorrection,
   LabelRejection,
   LineConfirmation,
-  LineDecision,
+  LineConfirmed,
+  PassCopyRef,
   ReviewGroup,
+  ReviewPacePage,
+  ReviewQueueView,
   backend__api__v2__review_queue__Settings as CheckSettings,
 } from './generated';
+import type { QueryClient } from '@tanstack/react-query';
 import { permission, settings } from '../messages.access';
 import { ApiError } from './types';
 import type { Http } from './http/client';
@@ -35,11 +40,25 @@ export type Snapshot = {
 };
 export type QueueItem = {
   id: string;
-  kind: 'photo' | 'inspection' | 'line' | 'blocked' | 'proposal' | 'expert' | 'second';
+  kind:
+    'photo' | 'inspection' | 'line' | 'blocked' | 'proposal' | 'expert' | 'second' | 'correction';
   revision?: number | null;
   originalUrl?: string | null;
   at?: string | null;
   partId?: string | null;
+  /** 사진을 보관하지 않았거나 보관한 사진을 읽을 수 없는 라인 기록이면 false. 부품을 직접 확인하고 판정한다. */
+  photoAvailable?: boolean | null;
+  /** 보관한 사진을 읽을 수 없는 기록이면 true */
+  photoUnreadable?: boolean | null;
+  /** 이 기록을 보낸 라인 키와 그때의 장비 이름. 저장하기 전의 기록에는 없다. */
+  lineSender?: { id: string; name?: string | null } | null;
+  /** 라인 기록이 기다리는 이견: 효력이 남아 있는 판정과 다른 의견 (담당자가 이견 정리로 정리한다) */
+  disagreement?: { decision: 'OK' | 'NG'; opinion?: 'OK' | 'NG' | null } | null;
+  /** 사진 없는 라인 기록: 라인에 자동으로 답한 판정과 재검이 된 사유 */
+  automaticResult?: '합격' | '불합격' | '재검' | null;
+  reasonText?: string | null;
+  /** 볼 사진이 없는 라인 기록: 원본을 보관하지 않은 이유 */
+  originalNote?: string | null;
   photoId?: string;
   run?: string;
   claimedBy: string | null;
@@ -59,10 +78,15 @@ export type QueueItem = {
   firstReviewer?: string;
   source?: 'photo' | 'inspection';
   decision?: string;
+  /** 앞선 판정을 보지 않는 두 사람 확인: 서버가 첫 판정(decision)을 보내지 않는다. 판정을 직접 고른다. */
+  blind?: boolean;
   /** 종류 분류의 확정 이름은 OK·NG도 판정 코드로 해석하지 않는다. */
   sorting?: boolean;
   /** 두 번째 확인에서 반려되어 다시 확인할 사진 (반려 사유와 반려 전 이름표) */
   rejection?: LabelRejection | null;
+  /** 다른 사람이 맡긴 이름표 확인: 원래 이름표와 제안. 확정 전에는 사진이 원래 이름표를 그대로 쓴다. */
+  correction?: LabelCorrection | null;
+  flaggedBy?: string | null;
 };
 /** 맡은 지 이 시간이 지나면 서버가 맡기를 자동으로 푼다 (review_claims.CLAIM_TTL) */
 export const CLAIM_MINUTES = 30;
@@ -74,9 +98,52 @@ export function expectedClaim(item: Pick<QueueItem, 'claimedBy' | 'claimedAt'>) 
     : ('mine' as const);
 }
 
+/**
+ * 두 번째 확인을 맡는 동안에는 담당자에게도 앞선 판정을 보내지 않는다. 맡기 전에 받아 둔 이 프로젝트의 화면 자료를
+ * 버려, 이어서 여는 화면이 서버의 가린 답을 다시 읽게 한다.
+ */
+export function forgetVerdicts(cache: QueryClient, id: string) {
+  cache.removeQueries({
+    type: 'inactive',
+    predicate: ({ queryKey }) => queryKey[0] !== 'review-queue' && queryKey.includes(id),
+  });
+}
+
+export type TodayReview = {
+  groups: Record<string, QueueItem[]>;
+  unavailable: NonNullable<ReviewQueueView['unavailable']>;
+};
+
+export type PassCopyRecord = {
+  event: 'pass_copy_acknowledged';
+  at: string;
+  actor: string;
+  note: string;
+  items: PassCopyRef[];
+  /** 등록을 해제한 폴더에서 사람이 꺼낸 사본 */
+  removedCopies?: { run: string; photoId: number; file: string; folder: string }[];
+};
+
+/** 두 사람 확인 비율을 올리면 이미 내린 판정 중 몇 건에 미치는지 (서버 second_check_raise.preview) */
+export type RaisePreview = {
+  secondCheckPercent: number;
+  current: number;
+  /** 한 사람이 합격으로 확정했고, 올린 비율에서 두 번째 확인을 새로 기다리게 되는 판정 */
+  waiting: number;
+  /** 그 판정의 실시간 검사 사본 중 합격 폴더에 있는 것 (재검 폴더로 옮긴다) */
+  passFolder: number;
+  /** 그 판정을 이어받은 다른 검사의 사진 */
+  copies: number;
+  /** 그 판정을 이어받아 합격으로 답한 라인 기록 */
+  lineAnswers: number;
+};
+
 export interface ProjectAccessApi {
+  /** 오늘 화면의 모든 프로젝트에서 확인할 수량과 먼저 열 사진을 한 번에 읽습니다. */
+  today(ids: readonly string[]): Promise<TodayReview>;
   flag(id: string, body: Flag): Promise<unknown>;
   members(id: string): Promise<Snapshot>;
+  passCopyHistory?(id: string): Promise<PassCopyRecord[]>;
   assign(id: string, assignment: Assignment, revision: Snapshot['revision']): Promise<unknown>;
   change(id: string, change: AccessChange, revision: Snapshot['revision']): Promise<unknown>;
   transferOwnership?(id: string, userId: string, revision: Snapshot['revision']): Promise<unknown>;
@@ -84,6 +151,10 @@ export interface ProjectAccessApi {
   secondCheck(id: string, settings: CheckSettings): Promise<unknown>;
   /** 지금 적용된 두 사람 확인 비율 (담당자·관리자) */
   checkSettings?(id: string): Promise<CheckSettings>;
+  /** 비율을 percent로 올리면 이미 내린 판정 중 몇 건에 미치는지 (담당자·관리자) */
+  raisePreview?(id: string, percent: number): Promise<RaisePreview>;
+  /** 기간 안의 사람별 판정 수와 1초 안의 판정·측정하지 않은 판정 수 (담당자·관리자). start 포함, end 제외 */
+  reviewPace?(id: string, start: string, end: string): Promise<ReviewPacePage>;
   disagreements(
     id: string,
   ): Promise<{ items: { who: string; firstReviewer: string; note: string; at: string }[] }>;
@@ -102,7 +173,17 @@ export interface ProjectAccessApi {
   ): Promise<{ items: QueueItem[] }>;
   act(id: string, action: Action): Promise<unknown>;
   linePhotoUrl?(id: string, decisionId: string): string;
-  confirmLine?(id: string, decisionId: string, body: LineConfirmation): Promise<LineDecision>;
+  /** 업그레이드 확인(이전 검사 기록 다시 읽기)이 진행 중인지와 진행 정도. 확인 중에도 답하는 유일한 요청 */
+  startCheck?(
+    id: string,
+  ): Promise<{ running: boolean; done?: number | null; total?: number | null }>;
+  confirmLine?(id: string, decisionId: string, body: LineConfirmation): Promise<LineConfirmed>;
+  /** 담당자의 이견 정리: 라인 기록에 남길 판정과 사유. 정리할 이견이 없으면 ApiError('nothing_to_settle'). */
+  settleLine?(
+    id: string,
+    decisionId: string,
+    body: { revision: number; verdict: 'OK' | 'NG'; reason: string },
+  ): Promise<LineDecision>;
 }
 /** 서버의 member_revision과 같은 순서. 서버는 저장 잠금 안에서 현재 명단으로 다시 계산한다. */
 async function review(snapshot: Snapshot) {
@@ -115,6 +196,40 @@ async function review(snapshot: Snapshot) {
   return Array.from(new Uint8Array(bytes), (n) => n.toString(16).padStart(2, '0')).join('');
 }
 const outdated = () => new ApiError('revision_changed', permission.membersChanged);
+
+/** 명단과 이력은 같은 응답에서 따로 쪽을 나눈다. 마지막 사람 뒤에도 확인 기록이 남을 수 있다. */
+async function readPassCopyHistory(http: Http, path: string): Promise<PassCopyRecord[]> {
+  const records: PassCopyRecord[] = [];
+  const invalid = () => new ApiError('invalid_copy_history', settings.copies.failed);
+  const limit = 500;
+  for (let offset = 0; offset < 10_000; offset += limit) {
+    const { history } = await http.get<{ history?: Partial<PassCopyRecord>[] }>(
+      `${path}?limit=${limit}&offset=${offset}`,
+    );
+    if (!Array.isArray(history)) throw invalid();
+    for (const row of history) {
+      if (row?.event !== 'pass_copy_acknowledged') continue;
+      const { event, at, actor, note, items, removedCopies } = row;
+      if (
+        typeof at !== 'string' ||
+        !Number.isFinite(Date.parse(at)) ||
+        typeof actor !== 'string' ||
+        !actor ||
+        typeof note !== 'string' ||
+        !note.trim() ||
+        !Array.isArray(items) ||
+        !items.length ||
+        !items.every(
+          (item) => typeof item?.run === 'string' && item.run && Number.isInteger(item.photoId),
+        )
+      )
+        throw invalid();
+      records.push({ event, at, actor, note, items, ...(removedCopies && { removedCopies }) });
+    }
+    if (history.length < limit) break;
+  }
+  return records.reverse();
+}
 
 export function projectAccessHttp(http: Http): ProjectAccessApi {
   const base = (id: string) => '/projects/' + encodeURIComponent(id);
@@ -141,6 +256,7 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
   };
   return {
     flag: (id, body) => http.post(base(id) + '/review/flag', body),
+    passCopyHistory: (id) => readPassCopyHistory(http, base(id) + '/access'),
     members: async (id) => {
       const members: Member[] = [];
       const seen = new Set<string>();
@@ -189,7 +305,28 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
         throw new ApiError('invalid_second_check', settings.second.malformed);
       return data;
     },
+    raisePreview: (id, percent) =>
+      http.get<RaisePreview>(
+        base(id) + '/review/settings/raise?' + new URLSearchParams({ percent: String(percent) }),
+      ),
     disagreements: (id) => http.collection(base(id) + '/review/disagreements'),
+    reviewPace: (id, start, end) =>
+      http.get<ReviewPacePage>(
+        base(id) + '/review-pace?' + new URLSearchParams({ start, end }).toString(),
+      ),
+    async today(ids) {
+      const first = ids[0];
+      if (!first) return { groups: {}, unavailable: {} };
+      const result = await http.get<{
+        items: QueueItem[];
+        otherProjects?: Record<string, QueueItem[]>;
+        unavailable?: TodayReview['unavailable'];
+      }>(base(first) + '/review?summary=true&includeOtherProjects=true');
+      return {
+        groups: { ...result.otherProjects, [first]: result.items },
+        unavailable: result.unavailable ?? {},
+      };
+    },
     queue: (id, options) => {
       const q = new URLSearchParams();
       if (options?.includeClaimed) q.set('includeClaimed', 'true');
@@ -213,7 +350,10 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
         b.action === 'release' && !b.expectedClaim ? { ...b, expectedClaim: 'mine' } : b,
       ),
     linePhotoUrl: (id, decisionId) => http.url(line(id, decisionId) + '/photo'),
+    startCheck: (id) => http.get(base(id) + '/start-check'),
     confirmLine: (id, decisionId, body) =>
-      put<LineDecision>(line(id, decisionId) + '/confirmation', body),
+      put<LineConfirmed>(line(id, decisionId) + '/confirmation', body),
+    settleLine: (id, decisionId, body) =>
+      put<LineDecision>(line(id, decisionId) + '/settlement', body),
   };
 }

@@ -30,12 +30,20 @@ class Runtime:
         self.graph = graph
         self.meta = meta
 
-    @cached_property
-    def session(self):
+    @staticmethod
+    def _options():
         options = ort.SessionOptions()
         options.intra_op_num_threads = 4
+        return options
+
+    def load_files(self, files):
+        self.meta = files.json("model_meta.json")
+        self.session = files.session("patch.onnx", self._options())
+
+    @cached_property
+    def session(self):
         from .inspection_session import session
-        return session(self.graph, options)
+        return session(self.graph, self._options())
 
     def predict(self, source, overlay=True):
         return inspect(
@@ -58,7 +66,7 @@ def save_overlay(root, result):
     path = folder / (key + ".jpg")
     if any(p.is_symlink() for p in (root.parent, root, folder, path)):
         raise ValueError("Invalid heatmap path")
-    if not path.is_file():
+    if not path.is_file() or path.read_bytes() != data:
         write(path, data)
     return key
 

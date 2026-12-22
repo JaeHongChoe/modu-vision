@@ -101,12 +101,24 @@ describe('사진별 두 모델 비교', () => {
     expect(callEvidence({ ...a, score: null }, false)).toBe('');
   });
 
-  it('분류 모델이 양품으로 분류한 불량은 재검이어도 서버 합계의 놓친 불량이다', () => {
+  it('이전 기록에서 서버가 놓친 불량으로 집계한 사진은 재검이어도 집계를 그대로 표시한다', () => {
     const held = call('a', 'REVIEW', { prediction: '양품', missed: true });
     expect(callOutcome(photo('a', true), held)).toBe('miss');
     expect(callLabel(held)).toBe('재검');
     expect(callProblem(photo('a', true), held, false)).toBe('놓친 불량');
     expect(callEvidence(held, false)).toBe('판단 양품 · 분류 확신도 73.4%');
+  });
+
+  it('두 모델이 모두 재검한 사진에서 불량 오분류와 판정 기준상 합격을 각각 표시한다', () => {
+    const a = call('a', 'REVIEW', { prediction: '양품', misclassifiedDefect: true, missed: false });
+    const b = call('a', 'OK', { prediction: '양품', misclassifiedDefect: true, missed: true });
+    const answer = photo('a', true);
+    expect(callOutcome(answer, a)).toBeNull();
+    expect(callProblem(answer, a, false)).toBe('불량을 양품으로 오분류');
+    expect(callProblem(answer, b, false)).toBe(
+      '불량을 양품으로 오분류 · 저장한 판정 기준에서 놓친 불량',
+    );
+    expect(callProblem(answer, { ...a, misclassifiedDefect: false }, false)).toBeNull();
   });
 
   it('박스 없음과 보류, 영역 확률, 이상 점수와 기록 없음을 구별한다', () => {

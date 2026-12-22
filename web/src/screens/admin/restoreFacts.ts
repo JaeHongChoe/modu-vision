@@ -22,6 +22,8 @@ export function restoreFacts(receipt: Receipt) {
   if (checked && receipt.decisions > 0 && !latest)
     warnings.push(M.undated(receipt.undatedDecisions || null));
   if (receipt.clockMismatch) warnings.push(M.clockMismatch);
+  for (const item of receipt.warnings ?? [])
+    warnings.push(M.linePhotosMissing(item.project, item.count, item.decisions));
   return {
     digest,
     snapshot,

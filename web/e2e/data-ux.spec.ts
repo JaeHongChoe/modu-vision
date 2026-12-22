@@ -101,9 +101,13 @@ test('결과는 놓친 불량(불량을 양품으로 판정)을 먼저 보여 �
   await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
   await expect(page).toHaveTitle(/^결과 확인 · /);
   const groups = page.locator('.wrong-group');
-  await expect(groups.first()).toHaveAttribute('aria-label', '놓친 불량 (불량을 양품으로 판정)');
+  await expect(groups.first()).toHaveAttribute('aria-label', '불량을 양품으로 오분류');
   await expect(groups.first().locator('.wrong').first()).toContainText(/정답\s*불량.*모델\s*양품/);
-  await groups.first().locator('button.ph-zoom').first().click();
+  const first = groups.first().locator('.wrong').first();
+  const open = first.getByRole('button', { name: /사진 열기/ });
+  await expect(open).toBeVisible();
+  await expect(open.locator('span').first()).not.toHaveText('');
+  await open.click();
   await expect(page.getByRole('dialog')).toContainText('정답');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: '사진 선택' })).toHaveCount(0); // 가짜 어댑터는 파일을 읽지 않는다
@@ -124,4 +128,16 @@ test('자동 점검의 중복 사진은 어떤 파일 둘이 같은지와 이름
   await expect(dups).toBeVisible();
   await expect(dups.getByRole('listitem')).toHaveCount(2);
   await expect(dups.getByRole('listitem').first()).toContainText('양품');
+});
+
+test('양품 이름표는 화면에 보인 이름표의 번호와 함께 저장한다', async ({ page }) => {
+  // 가짜 어댑터도 실제 서버처럼 번호가 없거나 달라진 저장을 거절한다. 번호를 빠뜨리면 첫 저장부터 실패한다.
+  await sample(page);
+  const normal = page.getByLabel('양품 이름표', { exact: true });
+  await expect(normal).toHaveValue('양품');
+  for (const label of ['', '불량', '양품']) {
+    await normal.selectOption(label);
+    await expect(normal).toHaveValue(label);
+    await expect(normal).toBeEnabled();
+  }
 });
