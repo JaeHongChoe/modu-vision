@@ -61,7 +61,7 @@ jobs:
           MODU_GETITUNE_PRETRAINED: '0'
           PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-http-browser-${{ matrix.shard }}.xml
         run: |
-          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" npx playwright test -c playwright.http.config.ts 'e2e-http/review-state.spec.ts' 'e2e-http/lifecycle.spec.ts' 'e2e-http/operation.spec.ts' 'e2e-http/journey.spec.ts' 'e2e-http/report-cover.spec.ts' 'e2e-http/field.spec.ts' --shard=${{ matrix.shard }}/1 --pass-with-no-tests --reporter=line,junit
+          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" npx playwright test -c playwright.http.config.ts 'e2e-http/apply.spec.ts' --shard=${{ matrix.shard }}/1 --pass-with-no-tests --reporter=line,junit
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
