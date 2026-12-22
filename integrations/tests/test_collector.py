@@ -7,6 +7,7 @@ ffmpeg).
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import base64
+import os
 import hashlib
 from io import BytesIO
 import json
@@ -88,6 +89,10 @@ def test_rgb_and_bgr_and_jpeg():
 
 # --------------------------------------------------------------------------- binding
 
+EPOCH = 1000.0  # host monotonic time minus camera time
+LAG = .004      # exposure to arrival on an idle link
+
+
 class ScriptedSource:
     """A camera whose frames the test places in time. Offsets are seconds after arming."""
 
@@ -137,17 +142,27 @@ class ScriptedSource:
         self.queue.append(Frame(arrived=arrived, jpeg=f"frame-{label}".encode(), pixel_format="JPEG",
                                 device_seconds=device))
 
+    def shot(self, arrived, *, label="x", jpeg=None, lag=LAG):
+        """A frame stamped by the camera, `lag` seconds before it arrived."""
+        self.queue.append(Frame(arrived=arrived, jpeg=jpeg if jpeg is not None else f"frame-{label}".encode(),
+                                pixel_format="JPEG", device_seconds=arrived - lag - EPOCH))
+
+    def warm(self, before, count=5):
+        """Earlier frames of a running camera: they verify its clock before `before`."""
+        for i in range(count):
+            self.shot(before - .05 + i * .005, label="warm")
+
 
 def arm(spool_dir, part, token, *, deadline=1.0):
     now = time.monotonic()
     payload = {"part": part, "token": token, "armedAt": now, "deadlineAt": now + deadline}
-    (spool_dir / ".armed.tmp").write_text(json.dumps(payload))
+    (spool_dir / ".armed.tmp").write_text(json.dumps(payload), encoding="utf-8")
     (spool_dir / ".armed.tmp").replace(spool_dir / "armed.json")
     return now
 
 
 def disarm(spool_dir):
-    (spool_dir / "armed.json").write_text(json.dumps({"part": 0, "token": None}))
+    (spool_dir / "armed.json").write_text(json.dumps({"part": 0, "token": None}), encoding="utf-8")
 
 
 def run_for(collector, seconds):
@@ -173,14 +188,32 @@ def make(line, trigger, **kw):
 
 def test_hardware_trigger_takes_the_first_frame_after_arming_and_marks_a_second(line):
     source, collector = make(line, "hardware")
+    source.warm(time.monotonic() - .1)
+    run_for(collector, .02)
     at = arm(line, 7, "run-1-7")
-    source.add(at - .05, label="before")         # captured before the part was armed
-    source.add(at + .02, label="ours")
-    source.add(at + .06, label="second")
+    source.shot(at - .05, label="before")        # captured before the part was armed
+    source.shot(at + .02, label="ours")
+    source.shot(at + .06, label="second")
     run_for(collector, .15)
     assert (line / "run-1-7.jpg").read_bytes() == b"frame-ours"
     assert (line / "run-1-7.ambiguous").exists()
     assert collector.counts["too_early"] == 1 and collector.counts["ambiguous"] == 1
+
+
+@pytest.mark.parametrize("stamped", [False, True])
+def test_hardware_trigger_without_a_verified_camera_clock_is_a_recheck(line, stamped):
+    """No camera timestamp, or too few frames to verify the delay: the exposure time is unknown,
+    so a frame that may come from an earlier trigger is never handed to this part."""
+    source, collector = make(line, "hardware")
+    at = arm(line, 7, "run-1-7")
+    add = source.shot if stamped else source.add
+    add(at + .02, label="ours")
+    add(at + .04, label="second")
+    run_for(collector, .1)
+    assert not (line / "run-1-7.jpg").exists()
+    assert (line / "run-1-7.untimed").exists() and (line / "run-1-7.ambiguous").exists()
+    assert collector.counts["untimed"] == 1 and collector.counts["delivered"] == 0
+    assert collector.timestamps is stamped and not collector.clock.trusted()
 
 
 def test_frames_without_an_armed_part_are_dropped(line):
@@ -193,21 +226,30 @@ def test_frames_without_an_armed_part_are_dropped(line):
     assert not list(line.glob("*.jpg"))
 
 
-def test_camera_timestamp_decides_capture_time_not_arrival(line):
-    """A frame exposed before arming but transferred late belongs to no part."""
+@pytest.mark.parametrize("warm", [True, False])
+def test_camera_timestamp_decides_capture_time_not_arrival(line, warm):
+    """A frame exposed before arming but transferred late belongs to no part.
+
+    Without earlier frames the late frame is the first the clock sees: its whole delay would
+    be taken for the path's delay and the frame dated after arming. It is a recheck instead."""
     source, collector = make(line, "hardware")
-    # Teach the clock the camera's offset with frames that arrive 5 ms after capture.
-    now = time.monotonic()
     offset = 1000.0
-    for i in range(5):
-        source.add(now + .005 + i * .004, device=now + i * .004 - offset)
-    run_for(collector, .05)
+    if warm:
+        # Teach the clock the camera's offset with frames that arrive 5 ms after capture.
+        now = time.monotonic()
+        for i in range(5):
+            source.add(now + .005 + i * .004, device=now + i * .004 - offset)
+        run_for(collector, .05)
     at = arm(line, 8, "run-1-8")
     source.add(at + .03, device=at - .02 - offset, label="old")     # captured 20 ms before arming
     source.add(at + .05, device=at + .04 - offset, label="ours")
     run_for(collector, .12)
-    assert (line / "run-1-8.jpg").read_bytes() == b"frame-ours"
-    assert not (line / "run-1-8.ambiguous").exists()
+    if warm:
+        assert (line / "run-1-8.jpg").read_bytes() == b"frame-ours"
+        assert not (line / "run-1-8.ambiguous").exists()
+    else:
+        assert not (line / "run-1-8.jpg").exists()
+        assert (line / "run-1-8.untimed").exists()
 
 
 def stamped(arrived, device):
@@ -228,6 +270,35 @@ def test_clock_dates_a_queued_frame_by_its_timestamp_and_its_floor_rises_slowly(
     # Camera time going backwards means the camera or stream restarted: the mapping starts again.
     clock.captured(stamped(200, 3.0))
     assert clock.trusted_since() == float("inf")
+
+
+def test_clock_is_not_verified_by_a_first_frame_that_waited_in_a_queue():
+    clock = Clock()
+    # The first frame, made at camera time 0, sat 0.3 s in a buffer. The next ones arrive 4 ms
+    # after capture. Taking the first delay as the path's would date old frames 0.3 s too late.
+    assert clock.captured(stamped(100.3, 0.0)) == pytest.approx(100.3)
+    for i in range(4, 8):
+        clock.captured(stamped(100 + i * .1 + .004, i * .1))
+    assert not clock.trusted()                    # the drop discarded the agreement so far
+    clock.captured(stamped(100.804, .8))
+    assert clock.trusted() and clock.trusted_since() == pytest.approx(100.804)
+    # Dated with the verified delay, a frame made at camera time 0.85 and held 0.35 s is old.
+    assert clock.captured(stamped(101.2, .85)) == pytest.approx(100.854, abs=.005)
+
+
+def test_hardware_frame_of_an_expired_part_is_not_taken_for_the_next(line):
+    """Part 1 closed without its frame; the frame arrives while part 2 is armed."""
+    source, collector = make(line, "hardware")
+    source.warm(time.monotonic() - .1)
+    run_for(collector, .02)
+    first = arm(line, 1, "run-1-1", deadline=.05)
+    run_for(collector, .06)
+    second = arm(line, 2, "run-1-2")
+    source.queue.append(Frame(arrived=second + .01, jpeg=b"frame-old", pixel_format="JPEG",
+                              device_seconds=first + .01 - LAG - EPOCH))
+    run_for(collector, .05)
+    assert not list(line.glob("run-1-2.*"))
+    assert collector.counts["too_early"] == 1
 
 
 def test_free_run_refuses_frames_that_waited_in_a_queue_even_when_they_arrive_late(line):
@@ -348,28 +419,32 @@ def test_a_part_closed_before_the_frame_is_written_gets_nothing(line):
 def test_delivered_frame_is_copied_to_the_watched_folder(line, tmp_path):
     watched = tmp_path / "watched"
     source, collector = make(line, "hardware", mirror_folder=watched, status_file=tmp_path / "collector.json")
+    source.warm(time.monotonic() - .1)
+    run_for(collector, .02)
     at = arm(line, 14, "run-1-14")
-    source.add(at + .01, label="ours")
+    source.shot(at + .01, label="ours")
     run_for(collector, .05)
     assert (watched / "part-14-run-1-14.jpg").read_bytes() == b"frame-ours"
     assert not list(watched.glob(".*"))
     collector.write_status(force=True)
-    status = json.loads((tmp_path / "collector.json").read_text())
+    status = json.loads((tmp_path / "collector.json").read_text(encoding="utf-8"))
     assert status["camera"] == "up" and status["delivered"] == 1
+    assert status["timestamps"] is True and status["clockVerified"] is True
 
 
 def test_status_is_written_into_a_folder_that_does_not_exist_yet(line, tmp_path):
     status = tmp_path / "state" / "modu-line" / "collector-status.json"
     source, collector = make(line, "hardware", status_file=status)
     collector.write_status(force=True)
-    assert json.loads(status.read_text())["camera"] in ("up", "down")
-    assert status.parent.stat().st_mode & 0o777 == 0o700
+    assert json.loads(status.read_text(encoding="utf-8"))["camera"] in ("up", "down")
+    if os.name != "nt":
+        assert status.parent.stat().st_mode & 0o777 == 0o700
 
 
 def test_a_status_file_that_cannot_be_written_is_logged_once_with_its_relative_path(line, tmp_path, caplog):
     blocked = tmp_path / "config" / "state"
     blocked.parent.mkdir()
-    blocked.write_text("a file where the status folder should be")
+    blocked.write_text("a file where the status folder should be", encoding="utf-8")
     with caplog.at_level("WARNING", logger="modu.collector"):
         source, collector = make(line, "hardware", status_file=blocked / "collector-status.json",
                                  config_dir=blocked.parent)
@@ -377,7 +452,7 @@ def test_a_status_file_that_cannot_be_written_is_logged_once_with_its_relative_p
             collector.write_status(force=True)
     messages = [record.getMessage() for record in caplog.records if "status" in record.getMessage()]
     assert len(messages) == 1, messages
-    assert "state/collector-status.json" in messages[0] and str(tmp_path) not in messages[0]
+    assert os.path.join("state", "collector-status.json") in messages[0] and str(tmp_path) not in messages[0]
     # Once the folder can be created again the status is written, and a later failure is reported again.
     blocked.unlink()
     collector.write_status(force=True)
@@ -387,15 +462,15 @@ def test_a_status_file_that_cannot_be_written_is_logged_once_with_its_relative_p
 def test_config_is_checked(tmp_path):
     def write(text):
         path = tmp_path / "c.toml"
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
         return path
-    good = f'spool = "{tmp_path}/spool"\n[camera]\nkind = "genicam"\nproducer = "/x.cti"\ntrigger = "software"\npixel_format = "BayerRG8"\n'
+    good = f'spool = "{tmp_path.as_posix()}/spool"\n[camera]\nkind = "genicam"\nproducer = "/x.cti"\ntrigger = "software"\npixel_format = "BayerRG8"\n'
     assert load(write(good))["camera"]["trigger"] == "software"
     for bad in ['spool = "relative"\n[camera]\nkind = "genicam"\n',
-                f'spool = "{tmp_path}"\n[camera]\nkind = "gige"\n',
-                f'spool = "{tmp_path}"\n[camera]\nkind = "rtsp"\nurl = "rtsp://127.0.0.1/x"\ntrigger = "software"\n',
-                f'spool = "{tmp_path}"\n[camera]\nkind = "genicam"\npixel_format = "Mono12Packed"\n',
-                f'spool = "{tmp_path}"\n[camera]\nkind = "rtsp"\nsettle_s = -1\n']:
+                f'spool = "{tmp_path.as_posix()}"\n[camera]\nkind = "gige"\n',
+                f'spool = "{tmp_path.as_posix()}"\n[camera]\nkind = "rtsp"\nurl = "rtsp://localhost/x"\ntrigger = "software"\n',
+                f'spool = "{tmp_path.as_posix()}"\n[camera]\nkind = "genicam"\npixel_format = "Mono12Packed"\n',
+                f'spool = "{tmp_path.as_posix()}"\n[camera]\nkind = "rtsp"\nsettle_s = -1\n']:
         with pytest.raises(ValueError):
             load(write(bad))
 
@@ -443,3 +518,78 @@ def test_onvif_stream_uri_sends_a_password_digest_and_stays_on_the_configured_ho
     assert [path for path, _ in seen] == ["/onvif/device_service", "/onvif/media", "/onvif/media"]
     assert "operator" in username_token("operator", "x")
     assert with_credentials("rtsp://127.0.0.1:8554/a", "op", "p@ss") == "rtsp://op:p%40ss@127.0.0.1:8554/a"
+
+
+def test_clock_after_a_long_pause_starts_again_instead_of_taking_the_delay_for_drift():
+    clock = Clock()
+    for i in range(5):
+        clock.captured(stamped(100 + i * .1 + .05, i * .1))
+    assert clock.trusted()
+    # Half an hour later a frame is 0.6 s late: drift could explain it, a queue as well.
+    clock.captured(stamped(1900 + .65, 1800))
+    assert not clock.trusted()
+    # Drift within the agreement needs no new check.
+    clock.reset()
+    for i in range(5):
+        clock.captured(stamped(100 + i * .1 + .05, i * .1))
+    clock.captured(stamped(1900 + .065, 1800))
+    assert clock.trusted() and not clock.behind(1900.1)
+
+
+def test_clock_follows_a_nominal_frame_rate_that_is_slightly_off():
+    clock = Clock()
+    for i in range(20000):   # 11 minutes; the camera counts 1/30 s per frame and makes 29.97 per second
+        captured = clock.captured(stamped(100 + i / 29.97, i / 30))
+        assert captured == pytest.approx(100 + i / 29.97, abs=.001)
+    assert clock.trusted_since() < 101
+
+
+def test_software_triggered_camera_that_stays_one_photo_behind_is_never_verified(line):
+    """Each trigger brings the previous part's photo, always with the same delay (RL2)."""
+    source, collector = make(line, "software", retrigger=0)
+    held = None   # (exposure, label, opening) waiting in the camera path
+    for n in range(1, 10):
+        arm(line, n, f"run-1-{n}", deadline=.08)
+        run_for(collector, .02)
+        exposure, opening = time.monotonic(), source.opens
+        if held and held[2] == source.opens:
+            source.add(exposure, device=held[0] - EPOCH, label=held[1])
+        held = exposure, f"part-{n}", opening
+        run_for(collector, .08)
+    wrong = [path.name for path in line.glob("run-1-*.jpg")
+             if path.read_bytes() != f"frame-part-{path.stem.rsplit('-', 1)[1]}".encode()]
+    assert not wrong and collector.counts["reconnects"] >= 1
+
+
+def test_a_stream_delayed_for_a_while_keeps_its_verified_clock(line):
+    """A busy computer delays every frame by 0.3 s for half a minute. The delay is never taken for the
+    path's own: frames stay dated when they were made, and the stream is not opened again."""
+    source, collector = make(line, "free")
+    start = time.monotonic() - 60
+    for i in range(600):
+        at = i / 10
+        source.add(start + at + (.35 if at > 25 else .05), device=start + at - EPOCH)
+        collector.step(wait=0)
+        if at > 25:
+            assert collector.clock.trusted() and collector.clock.floor - EPOCH < .06
+    assert source.opens == 1
+
+
+@pytest.mark.parametrize("step", [.003, .008, .015])
+def test_clock_is_not_verified_while_a_backlog_drains(step):
+    """After opening, frames arrive 0.6 s late and each a little less so: that delay is not the path's."""
+    clock, unsafe = Clock(), 0
+    for i in range(600):
+        made = i / 15
+        delay = .05 + max(0, .6 - i * step)
+        captured = clock.captured(stamped(100 + made + delay, made))
+        unsafe = unsafe + 1 if clock.trusted() and captured - (100 + made + .05) > .1 else 0
+        assert unsafe <= 5, i   # a third of a second: shorter than any settle time plus one frame
+    assert clock.trusted()
+
+
+def test_clock_stays_verified_while_the_camera_oscillator_is_fast():
+    clock = Clock()
+    for i in range(20000):   # 22 minutes; the delay seems to shrink by 0.1 %
+        clock.captured(stamped(100 + i / 15 * .999, i / 15))
+        assert clock.trusted() or i < 4

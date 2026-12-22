@@ -1,10 +1,12 @@
 # 라인 PC와 PLC에서 사진 한 장 검사하기
 
-라인 PC가 사진을 이미 가지고 있으면 SDK(`integrations/python`, `integrations/dotnet/Modu.Line`, `integrations/cpp/inspect.cpp`)로 추론 API를 바로 호출합니다. PLC가 검사 시점을 결정하는 설비에는 같은 라인 PC에서 카메라 수집기(`integrations/collector/collector.py`, `modu-collector.service`)와 PLC 게이트웨이(`integrations/gateway/gateway.py`, `modu-line.service`) 두 독립 프로세스를 함께 실행해 같은 단조 시계(`CLOCK_MONOTONIC`)와 스풀 폴더로 부품과 사진을 묶습니다(수집기를 쓰지 않을 때만 게이트웨이의 `image` 경로·URL을 사용). 두 프로그램은 자체 판정을 만들지 않으며 프로젝트에 발급한 라인 키(`MODU_LINE_KEY`)로 공개 추론 API를 호출합니다. 생산 설비, 실물 PLC, 현장 카메라와 배출기는 이번 서버 시험에 사용하지 않았습니다.
+라인 PC가 사진을 이미 가지고 있으면 SDK(`integrations/python`, `integrations/dotnet/Modu.Line`, `integrations/cpp/inspect.cpp`)로 추론 API를 바로 호출합니다. PLC가 검사 시점을 결정하는 설비에는 같은 라인 PC에서 카메라 수집기(`integrations/collector/collector.py`, `modu-collector.service`)와 PLC 게이트웨이(`integrations/gateway/gateway.py`, `modu-line.service`) 두 독립 프로세스를 함께 실행해 같은 단조 시계(`time.monotonic()`)와 스풀 폴더로 부품과 사진을 묶습니다(수집기를 쓰지 않을 때만 게이트웨이의 `image` 경로·URL을 사용). 두 프로그램은 자체 판정을 만들지 않으며 프로젝트에 발급한 라인 키(`MODU_LINE_KEY`)로 공개 추론 API를 호출합니다. 생산 설비, 실물 PLC, 현장 카메라와 배출기는 이번 서버 시험에 사용하지 않았습니다.
 
 ## 연결과 설치
 
-[라인 연결 설명서 2절 설치](../manual/line-connection.md#2-설치)에 따라 같은 라인 PC에 카메라 수집기와 PLC 게이트웨이를 설치합니다. 그 절에 있는 해시 고정 휠 17개(`integrations/gateway/constraints-linux-py313.txt`)의 오프라인 설치 명령, 파일 권한(`site.toml`·`camera.toml`·`key.env` 0600, `modu-line.service`·`modu-collector.service` 0644)과 서비스 시작 순서를 따르십시오. Python SDK(`integrations/python/modu_line`)는 별도 패키지 빌드 없이 `$HOME/.local/share/modu-line/gateway/modu_line`으로 복사됩니다. [사용한 의존성](../../integrations/DEPENDENCIES.md)에서 배포본의 파일 내역을 확인할 수 있습니다.
+Windows 10/11 x64에서는 [설명서 2절의 Windows 절차](../manual/line-connection.md#2-설치)와 [Windows 점검표](line-windows.md)를 따릅니다. Windows 서비스 중지 시에도 게이트웨이가 비준비 프레임을 쓰고 진행 중인 요청을 정리합니다. 아래 설치 예시와 서버 검증 기록은 Linux 기준입니다.
+
+[라인 연결 설명서 2절 설치](../manual/line-connection.md#2-설치)에 따라 같은 라인 PC에 카메라 수집기와 PLC 게이트웨이를 설치합니다. 그 절에 있는 해시 고정 휠 19개(`integrations/gateway/constraints-linux-py313.txt`)의 오프라인 설치 명령, 파일 권한(`site.toml`·`camera.toml`·`key.env` 0600, `modu-line.service`·`modu-collector.service` 0644)과 서비스 시작 순서를 따르십시오. Python SDK(`integrations/python/modu_line`)는 별도 패키지 빌드 없이 `$HOME/.local/share/modu-line/gateway/modu_line`으로 복사됩니다. [사용한 의존성](../../integrations/DEPENDENCIES.md)에서 배포본의 파일 내역을 확인할 수 있습니다.
 
 1. [라인 API 키와 장비 연결](../manual/administrator.md#4-라인-api-키와-장비-연결)에서 지정한 운영 모델과 프로젝트를 확인하고 라인 키를 발급해 `$HOME/.config/modu-line/key.env`에 `MODU_LINE_KEY=` 한 줄로 저장합니다(권한 0600). 서명·암호화 OPC UA를 쓰면 같은 `key.env`에 `MODU_LINE_PLC_PASSWORD=`도 넣습니다. RTSP·ONVIF 카메라 암호는 `$HOME/.config/modu-line/camera.env`(권한 0600)의 `MODU_CAMERA_PASSWORD=`에 둡니다. 점검 명령은 `key.env`와 같은 폴더의 `camera.env`(`--camera-env`로 다른 위치 지정)를 수집기 서비스처럼 읽고, 서명·암호화 OPC UA에서 `MODU_LINE_PLC_PASSWORD`가 `key.env`에 없으면 `key-file` 항목이 실패합니다. HTTPS 서버의 인증서 이름과 신뢰할 CA 파일(`certificate`, 생략 시 운영 체제 신뢰 저장소)을 확인합니다.
 2. [수집기 설정](../manual/line-connection.md#3-카메라-수집기-설정)(`camera.toml`)과 [게이트웨이 설정](../manual/line-connection.md#4-plc-게이트웨이-설정)(`site.toml`)을 확인하고 [점검 명령](../manual/line-connection.md#5-점검-명령)(`doctor.py site.toml --camera camera.toml`)을 실행합니다. PLC에 맞는 통신 방식(`mode` 8종)과 주소는 [PLC 연결](../manual/line-connection.md#6-plc-연결)을 참조하십시오.
@@ -41,11 +43,11 @@
 | `ethernet-ip` | 게이트웨이가 PLC 접속(TCP 44818) | 기본 태그 `ModuCommand` `INT[2]` | 기본 태그 `ModuStatus` `INT[13]` | `command`, `status`, 백플레인 `route`(기본 `"1,0"`, 경로 없으면 `""`) |
 | `ethernet-ip-io` | 게이트웨이 어댑터(TCP `port` 예: 44818, UDP `io_port` 기본 2222) | 출력 조립체 `150`, `INT` 2개(32비트 Run/Idle 헤더 뒤) | 입력 조립체 `100`, `INT` 13개 | 구성 조립체 `151`(크기 0), 입력 유니캐스트, 전자 키 미사용, 제조사 번호 0 |
 
-재시작 시 최근 결정 ID는 0입니다. 결정 응답을 받으면 새 ID로 바뀌며 같은 연결의 대기 중에도 보존합니다. 오류가 발생하면 이전 ID가 남을 수 있으므로 현재 부품에 대한 정상 완료(`검사 중 = 0`, `오류 코드 = 0`) 프레임에서만 해당 ID를 사용합니다.
+재시작 시 최근 결정 ID는 0입니다. 결정 응답을 받으면 새 ID로 바뀌며 같은 연결의 대기 중에도 보존합니다. 부품 번호에 응답하는 프레임에는 그 부품의 ID만 쓰므로 기한 초과, 검사 오류, 대기 확인 없는 트리거의 프레임에서는 0입니다. 현재 부품에 대한 정상 완료(`검사 중 = 0`, `오류 코드 = 0`) 프레임에서만 해당 ID를 사용합니다.
 
 ## PLC 한 사이클
 
-- 기본 `poll` 0.05초(`0.01 <= poll < watchdog / 3`), `watchdog` 2초(`0.1 ~ 30`), `deadline` 7초(`poll < deadline <= 120`)입니다. PLC는 트리거와 관계없이 예를 들어 250 ms마다 하트비트를 증가시킵니다. PLC 자체에도 게이트웨이 하트비트 감시 타이머와 부품별 완료 타이머(`deadline`보다 길고 배출기 이동 시간보다 짧게)를 둡니다.
+- 기본 `poll` 0.05초(`0.01 <= poll < watchdog / 3`), `watchdog` 2초(`0.1 ~ 30`), `deadline` 7초(`poll < deadline <= 120`)입니다. `send_margin`(기본 0.3초와 `deadline`의 10분의 1 중 작은 값)만큼 먼저 촬영 대기, 요청, 합격 쓰기를 끝내며, 그때까지 PLC가 확인하지 않은 합격은 기한 초과 재검으로 기록합니다. PLC는 트리거와 관계없이 예를 들어 250 ms마다 하트비트를 증가시킵니다. PLC 자체에도 게이트웨이 하트비트 감시 타이머와 부품별 완료 타이머(`deadline`보다 길고 배출기 이동 시간보다 짧게)를 둡니다.
 - 기동·복구 시 배출 분기를 재검으로 두고 트리거 0을 씁니다. 연결한 뒤 게이트웨이 하트비트가 실제로 변하고 응답 번호 0, 검사 중 0, 오류 0인 대기 확인을 받아야 합니다(게이트웨이가 `SIGTERM`으로 정상 정지할 때는 `[0, 0, 3, 0, 1, …]` 비준비 프레임을 남깁니다).
 - 부품이 촬영 위치에 오면 다음 부품 번호를 쓰고 완료를 받을 때까지 유지합니다. 짧은 펄스는 사용할 수 없으며 한 번에 한 부품만 검사합니다. 수집기(`spool`)의 하드웨어 트리거 카메라는 `응답 번호 = 부품 번호`이고 `검사 중 = 1`이 처음 참이 된 스캔에서 카메라 트리거를 한 번 내고, `image` 방식은 트리거에 대응하는 사진이 기한 안에 완성되어야 합니다.
 - PLC가 보관한 미완료 번호와 응답 번호가 같고, 검사 중 0, 오류 0, 하트비트 정상이며 해당 부품의 기한 안일 때만 결과를 **한 번** 소비합니다. 결과 1이면 합격, 2이면 불합격, 3 및 그 밖의 값(또는 오류 코드가 0이 아닌 모든 경우)이면 재검으로 보냅니다. 매 스캔에서 유지된 합격 값을 반복 소비하면 안 됩니다.
@@ -76,6 +78,8 @@ line = Client(os.environ["MODU_INFER_URL"], os.environ["MODU_LINE_KEY"],
 result = line.inspect_file(Path("part-417.jpg"), request_id="batch7-part417")
 # 메모리 사진은 line.inspect_bytes(data, "part-417.jpg", request_id="batch7-part417")
 print(result.verdict, result.reasons, result.regions, result.decision_id)
+# 부품 번호를 함께 보내면: line.inspect_file(path, request_id="batch7-part417", part_id="417")
+# 합격은 응답의 partId가 보낸 번호와 같을 때만 돌아옵니다(result.part_id). 다르면 재검(part_unverified)입니다.
 ```
 
 ```csharp
@@ -102,7 +106,7 @@ URL의 모델 자리에 `operating`을 쓰면 새 요청을 받을 때의 운영
 
 - [ ] `"$dest/venv/bin/python" "$dest/gateway/doctor.py" "$cfg/site.toml" --camera "$cfg/camera.toml"` 점검 명령의 여덟 항목(`config`, `key-file`, `certificate`, `line-key`, `clock`, `plc`, `spool`, `camera`)이 모두 `pass`인지 확인합니다. PLC가 접속하는 방식(`modbus-server`, `opcua-server`, `ethernet-ip-io`)은 서비스 시작 전에 `plc` 항목이 설정·포트·OPC UA 파일만 확인하고(연결과 하트비트는 확인하지 못했다고 명시) 통과하며, 서비스를 시작한 뒤 같은 명령을 다시 실행해 연결과 하트비트를 확인합니다.
 - [ ] 설비 정지 상태에서 장치 번호·주소 기점·워드 수(명령 2, 상태 13)·바이트 순서·시간 설정을 대조하고, 트리거에 1을 써 게이트웨이 로그의 `part=1`을 확인합니다.
-- [ ] `camera.toml`의 노출(`exposure_us`), 이득(`gain_db`), 픽셀 형식(`pixel_format`)이 카메라에 반영되었는지 확인하고, 자유 촬영 카메라는 노출부터 도착까지의 최소 지연보다 크게 `settle_s`를 정합니다.
+- [ ] `camera.toml`의 노출(`exposure_us`), 이득(`gain_db`), 픽셀 형식(`pixel_format`)이 카메라에 반영되었는지 확인하고, 자유 촬영 카메라는 여러 번 다시 연결하며 잰 노출부터 도착까지의 지연 가운데 가장 긴 값보다 크게 `settle_s`를 정합니다.
 - [ ] 좁은 펄스 대신 완료 응답까지 트리거가 유지되는지, 트리거를 0으로 내리지 않고 다음 번호를 올리거나 트리거가 올라간 채 게이트웨이를 재시작하면 오류 2와 재검으로 향하는지 확인합니다.
 - [ ] 알려진 합격·불합격·재검 부품에 대해 PLC 출력, 부품 번호(`partId`), 게이트웨이 `token`, 서버 결정 기록의 `decisionId`를 한 건씩 대조합니다.
 - [ ] 카메라 케이블 분리·미발행(오류 3), 한 부품 두 장 촬영·키 회수·잘못된 인증서(오류 4), 추론 지연, PLC 케이블 분리, 게이트웨이·수집기·PLC 재시작을 각각 시험해 배출 시점 이전에 재검이 확정되는지 측정합니다.
@@ -118,11 +122,12 @@ URL의 모델 자리에 `operating`을 쓰면 새 요청을 받을 때의 운영
 - `integrations/tests/systemd_check.py`로 `modu-line.service`와 `modu-collector.service` 두 유닛에 `systemd-analyze --user verify`를 실행하고, 사용자 systemd에 임시 유닛으로 두 서비스를 함께 띄워 RTSP 카메라·Modbus(`modbus-client`) 시뮬레이터로 11개 부품 판정, `SIGKILL` 뒤 자동 재시작(`Restart=on-failure`), 상태 파일 권한 `0600`(`UMask=0077`), 정지 시 대기 프레임(`[0, 0, 3, 0, 1, …]`) 기록을 확인했습니다(현재 코드에서 사진 미도착은 기한까지 대기한 뒤 오류 3 `E_DEADLINE`과 재검 3을 출력하며, 초기 2026-12-02 단일 유닛 시험 당시의 즉시 누락 오류 4와 다름). `loginctl enable-linger` 부팅 자동 시작, UVC 장치, 실물 PLC·카메라·배출기는 시험하지 않았습니다.
 - 장시간 시험(`integrations/tests/test_soak.py`)은 PLC 트리거를 쓰기 직전부터 동일한 응답 번호와 완료 상태를 읽을 때까지의 왕복 시간을 측정합니다. 매 부품마다 생성 JPEG 한 장을 폴더에 쓰고 실제 라인 키로 POST한 뒤 결정 목록과 부품별 `decisionId`·결과 코드를 대조합니다. 프로토콜별 소켓 지연·분당 처리량과 2시간 지속 실행은 `integrations/tests/test_measure.py`(`MODU_MEASURE_SECONDS`)로 측정합니다.
 
-개발 서버의 재현 명령은 다음과 같습니다. 해시 고정 잠금 파일(`constraints-linux-py313.txt`)은 게이트웨이와 수집기의 휠 17개를 모두 포함하므로 `-c` 제약이 아니라 `--require-hashes -r`로 설치합니다(오프라인 휠 폴더가 있으면 `--no-index --find-links "$MODU_WHEELS"`를 추가). `MODU_CPP_EXAMPLE`에 빌드한 C++ 예제의 절대 경로를 넣으면 `test_client.py`의 응답 유실 재시도 시험을 C++에도 적용하고, 가짜 GigE·RTSP·독립 프로토콜 대조 도구 변수를 모두 설정하면 `integrations/tests` 346건이 실행됩니다.
+개발 서버의 재현 명령은 다음과 같습니다. 해시 고정 잠금 파일(`constraints-linux-py313.txt`)은 게이트웨이와 수집기의 휠 19개를 모두 포함하므로 `-c` 제약이 아니라 `--require-hashes -r`로 설치합니다(오프라인 휠 폴더가 있으면 `--no-index --find-links "$MODU_WHEELS"`를 추가). `MODU_CPP_EXAMPLE`에 빌드한 C++ 예제의 절대 경로를 넣으면 `test_client.py`의 응답 유실 재시도 시험을 C++에도 적용하고, 가짜 GigE·RTSP·독립 프로토콜 대조 도구 변수를 모두 설정하면 `integrations/tests` 346건이 실행됩니다.
 
 ```sh
 "$VISION_AI_PYTHON" -m venv "$TMPDIR/line-env"
 "$TMPDIR/line-env/bin/python" -m pip install --require-hashes -r integrations/gateway/constraints-linux-py313.txt
+"$TMPDIR/line-env/bin/python" -m pip install --only-binary=:all: --require-hashes -r integrations/tests/constraints-linux-py313.txt
 sh integrations/tests/server-test.sh -q integrations/tests backend/tests/test_line_inference.py --basetemp="$TMPDIR/release"
 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MODU_SOAK_TRAIN=1 MODU_SOAK_SECONDS=1200 \
   sh integrations/tests/server-test.sh -sq integrations/tests/test_soak.py --basetemp="$TMPDIR/model"
@@ -147,3 +152,24 @@ CPU 분류 모델, 생성 JPEG, 로컬 Modbus TCP, 20 ms 폴링에서 측정했�
 초기 게이트웨이 도입 시점(2026-12-02, 커밋 `dea2ec45`)의 회귀 기록이다(2026-12-14 라인 연결 병합 시점 커밋 `5315e4e6`의 백엔드 7,565 통과·웹 944 통과 기록은 [라인 연결 검증 장부 마지막 확인](line-connection-2026-12-14.md#마지막-확인) 참조). 코드 커밋 `dea2ec45`의 별도 서버 체크아웃에서 루트와 web의 `npm ci`를 끝내고 `bash scripts/rebuild/run_backend_tests.sh`를 실행했다. 실행 중 소스 동기화는 하지 않았다. CPU 전용 8개 샤드의 합계는 **5,496 통과, 60 건너뜀, 26 실패**, 경과 2,482초였다. 라인 API 시험은 이 실행에서 통과했다. 실패는 다른 학습·패키지 내보내기·런타임 프로세스·취소·기한 시험에 있었다. 일부 하위 프로세스가 60초 제한을 초과했다. 앞선 단일 프로세스 실행은 거부된 모델의 멱등 키 처리 결함을 발견해 312건 통과 시점에서 중단했으며 위 집계에서 제외했다.
 
 실패한 노드 ID 26개만 새 pytest 임시 디렉터리에서 순차 재실행한 결과 **26 통과, 491.78초**였다. 전체 회귀 첫 실행의 실패 기록은 그대로 유지한다. 전체 스위트를 두 번째로 실행하지 않았다.
+
+## 부품 코드와 MQTT 결과 알림
+
+[수집기와 게이트웨이 설정](../manual/line-connection.md#3-카메라-수집기-설정)을 참고하십시오. 두 기능은 기본으로 꺼져 있습니다.
+
+- 수집기는 요청 토큰이 일치하는 사진에 한해 판독합니다. 첫 번째 카메라는 검사 사진을 공개하기 전에 판독 결과를 원자적으로 저장합니다. 별도 카메라는 같은 토큰으로 병렬 촬영하고 판독 결과만 전달합니다. 코드를 읽지 못하거나 서로 다르면 부품 번호 없이 검사 사진을 보내고 라인 판정을 재검으로 제한합니다. 서버의 부품 번호 응답을 확인할 수 없는 합격도 재검입니다. 구버전 서버와 연결할 때는 이 동작을 먼저 확인하십시오.
+- PLC 주기는 결과 프레임을 쓴 뒤 알림을 메모리 큐에 넣기만 합니다(기다리지 않음). 저장 스레드 하나가 넣은 순서대로 SQLite 대기열에 저장합니다(잠금 대기 2초, 최대 3번). 그래도 저장하지 못한 알림은 개수를 세어 로그, 상태 파일 `mqtt.lost`, 점검 명령 경고, 다음 메시지의 `missed`로 알립니다. 발행 스레드는 커밋된 첫 행만 QoS 1, RETAIN 0으로 전송하고 PUBACK 뒤에 삭제합니다. 모든 부품 결과(기한 초과, 검사 오류, 부품 번호 불일치, 사진 두 장, 코드 문제, 대기 확인 없는 트리거의 재검과 PLC 연결 문제의 준비 안 됨 포함)를 검사 시도 식별자 `cycle`과 함께 알립니다. 대기열마다 `stream` 식별자를 만들어 순번과 함께 보냅니다. 연결마다 새 클라이언트와 임의 식별자를 써서 재접속 전 행을 지연 건으로 구별합니다. 판정이 준비된 때부터 발행까지 1초가 넘으면(PLC 쓰기, 저장, 브로커 지연 포함) 지연 건입니다. 알림의 `partId`는 서버 응답이 아니라 게이트웨이가 읽은 코드 또는 코드를 쓰지 않을 때의 트리거 번호이며, `missed`는 누락 직후 첫 메시지에 담깁니다. 손실 로그는 별도 스레드가 씁니다. 응답을 받기 전에 끊기면 같은 순번이 다시 도착할 수 있습니다. PLC 쓰기 직후의 전원 차단으로 알림이 누락될 수 있습니다. MES가 누락을 합격으로 해석해서는 안 됩니다.
+- 브로커는 시험 잠금 파일(`integrations/tests/constraints-linux-py313.txt`, Windows는 `constraints-windows-py313.txt`)로 시험용 가상 환경에만 설치하십시오. `integrations/tests/test_mqtt_output.py`가 루프백에서 브로커를 열고 TLS 인증, 중단·재연결, 확인 응답 지연·유실과 중복 전송을 시험합니다. 실제 브로커 없이 실행할 수 있습니다.
+
+### 판독 시간 측정
+
+개발 서버에서 `integrations/tests/bench_part_code.py`로 측정했습니다. JPEG 품질 90, 흰 바탕에 합성한 코드 하나 또는 빈 화면입니다. 한 번 예열한 뒤 각 100회, JPEG 압축 해제와 전체 화면 검색을 포함한 CPU 시간의 경과값입니다. 카메라 전송·디스크·서버 판정은 제외했습니다.
+
+| 종류 | 960×540 중앙값 / p95 (ms) | 1920×1080 중앙값 / p95 (ms) |
+| --- | --- | --- |
+| DataMatrix | 6.00 / 6.46 | 13.08 / 15.34 |
+| QR 코드 | 7.61 / 10.79 | 15.88 / 21.11 |
+| Code 128 | 7.88 / 13.02 | 18.42 / 23.20 |
+| 코드 없음 | 5.81 / 6.83 | 16.12 / 18.22 |
+
+검사 사진 자체를 읽으면 이 시간이 더 걸립니다. 별도 카메라 판독이 먼저 끝나면 추가 대기가 없으며, 뒤늦게 끝나면 검사 사진 도착 뒤 기본 최대 100 ms 또는 남은 기한의 1/4까지 기다립니다. 실제 소재, 반사, 초점, 해상도에 따라 달라지므로 현장에서 다시 측정하십시오.
