@@ -131,6 +131,7 @@ def test_a_reference_outside_the_list_is_refused_in_one_way(line, team):  # noqa
 def test_photos_of_the_line_are_read_before_the_lock(line, monkeypatch):
     """A folder that stands still while photos are frozen does not hold the lock that every answer takes."""
     item = line.confirmed(png(93), partId="one")
+    assert photos.drain()  # until then the photo is read from memory, and nothing waits for the folder
     reached, go = threading.Event(), threading.Event()
     real = kept_line_photos.file_bytes
 
