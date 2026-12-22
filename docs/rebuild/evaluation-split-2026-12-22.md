@@ -145,6 +145,9 @@
 | 기준 맞춤 `after.*.personShareLow`, `personShareHigh` | 항상 null |
 | 검출 학습 레시피 `heldOutRows`, 저장 평가 `testScores`, `validation` | 추가 (서버 안에서만 사용) |
 | 학습 예상·시작 전 점검 `heldOutOutlook` | 추가. `notice`는 첫 학습 뒤 시험 불량이 모자랄 때의 문장 |
+| 학습 예상·시작 전 점검·모델 목록 `passLineNotice`, 학습 예상 `comparisonPassLineNotice` | 추가. 합격선을 정할 수 없는 모델을 학습하기 전의 문장 |
+| `operatingEvidence.passLine`, `validationPolicy.passLine` | 추가. `{cause, retrain, advice}`. `no_training_pass_cutoff`일 때만 |
+| 모델 목록의 빠른 분류 `ranges.splitRatios`, `defaults.splitRatios` | 추가 |
 | 검출 저장 평가 `measuredWith` | 추가 (서버 안에서만 사용) |
 | 오류 `split_record_changed`, `split_group_divided` | 422, 두 학습 경로가 같이 씁니다 |
 
