@@ -195,6 +195,7 @@ def test_failed_source_read_is_not_evidence_of_a_standing_pass(server, monkeypat
 
 # X7 두 사람 확인 대기 중인 합격을 라인으로 보냅니다. 합격은 다른 기록으로 이어지지 않으므로(C1) 설정을 끈 뒤에도 나가지
 # 않습니다. 두 사람 확인은 끄거나 모든 합격에 적용합니다(C3). 중간 비율은 저장되지 않거나 전체로 읽습니다.
+@finding("X7 두 사람 확인 대기 중인 합격을 라인으로 보냅니다")
 @pytest.mark.parametrize("later", [100, 40, 0])
 def test_pending_inspection_is_not_line_authority(reviewers, line, monkeypatch, later):
     from backend.tests.test_review_verdict_fixes_2026_12_18 import carried_line_pass
@@ -507,9 +508,8 @@ def test_unsettled_pass_is_not_exported_or_counted(reviewers, team):  # noqa: F8
     check("합격" not in (exported, reported) and not any(totals), (exported, reported, totals))
 
 
-# X18: 불합격으로 남은 자동 합격은 놓침으로 세어 그 기준의 자동 합격을 멈춥니다. 되돌린 판정은 아직 다음 요청을 막지 않습니다.
-@pytest.mark.parametrize("taken_back", [False, pytest.param(True, marks=finding(
-    "X18 같은 사진을 새 요청 키로 보내면 라인 판정을 되돌린 뒤 자동 합격합니다"))], ids=["reject", "undo"])
+@finding("X18 같은 사진을 새 요청 키로 보내면 라인 불합격 후에도 자동 합격합니다")
+@pytest.mark.parametrize("taken_back", [False, True], ids=["reject", "undo"])
 def test_new_key_does_not_reset_line_review(reviewers, line, monkeypatch, taken_back):
     api, _, _, project = reviewers
     url, send = line
