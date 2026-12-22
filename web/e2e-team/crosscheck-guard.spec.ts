@@ -165,7 +165,7 @@ test('첫 판정을 볼 수 있던 관리자의 의견은 그 조건으로 기�
     expect(settled).toMatchObject({ secondCheck: 'agreed', secondOpinionBasis: 'readable' });
     await page.goto('/p/' + id + '/operate/inspect/' + upload.value.id);
     await expect(page.locator('[data-inspection-row="1"]')).toContainText(
-      '첫 판정을 볼 수 있는 상태에서 제출',
+      '첫 확인자의 이름과 의견을 표시했거나 확인할 수 없음',
     );
   } finally {
     await ctx.close();

@@ -80,7 +80,7 @@ export type QueueItem = {
   firstReviewer?: string;
   source?: 'photo' | 'inspection';
   decision?: string;
-  /** 앞선 판정을 보지 않는 두 사람 확인: 서버가 첫 판정(decision)을 보내지 않는다. 판정을 직접 고른다. */
+  /** 첫 확인자의 이름과 의견(firstReviewer·decision)을 보내지 않은 두 사람 확인. 판정을 직접 고른다. */
   blind?: boolean;
   /** 종류 분류의 확정 이름은 OK·NG도 판정 코드로 해석하지 않는다. */
   sorting?: boolean;
@@ -98,8 +98,8 @@ export function expectedClaim(item: Pick<QueueItem, 'claimedBy' | 'claimedAt'>) 
 }
 
 /**
- * 두 번째 확인을 맡는 동안에는 담당자에게도 앞선 판정을 보내지 않는다. 맡기 전에 받아 둔 이 프로젝트의 화면 자료를
- * 버려, 이어서 여는 화면이 서버의 가린 답을 다시 읽게 한다.
+ * 두 번째 확인을 맡는 동안에는 담당자에게도 첫 확인자의 이름과 의견을 보내지 않는다. 맡기 전에 받아 둔 이 프로젝트의 화면 자료를
+ * 버려, 이어서 여는 화면이 서버의 답을 다시 읽게 한다.
  */
 export function forgetVerdicts(cache: QueryClient, id: string) {
   cache.removeQueries({
@@ -159,7 +159,7 @@ export interface ProjectAccessApi {
       note: string;
       at: string;
       source?: string;
-      /** 첫 판정을 모르는 상태에서 낸 의견인가 (저장하지 않은 이전 의견은 없음) */
+      /** 의견을 저장할 때까지 첫 확인자의 이름과 의견을 이 계정에 표시하지 않았는가 (저장하지 않은 이전 의견은 없음) */
       firstOpinionHidden?: boolean;
     }[];
   }>;

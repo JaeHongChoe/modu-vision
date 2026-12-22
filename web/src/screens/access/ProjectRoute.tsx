@@ -684,7 +684,7 @@ function ClaimedReview({
   const item = (location.state as { assignment?: QueueItem } | null)?.assignment;
   if (
     isInspectionCheck(item) &&
-    // 앞선 판정을 보지 않는 확인은 판정 없이 온다. 그때는 확정 차례만 맞춰 본다.
+    // 첫 확인자의 의견을 표시하지 않는 확인은 판정 없이 온다. 그때는 확정 차례만 맞춰 본다.
     ((item.blind !== true && (!item.decision || item.decision !== claimed.decision)) ||
       !item.id.endsWith('/' + claimed.decisionRevision))
   )
@@ -709,7 +709,7 @@ function ClaimedReview({
           startId={claimed.id}
           rank={rank}
           check={<SecondInspectionCheck projectId={project.id} item={item} />}
-          hideDecision={item.blind === true}
+          ownDecision={item.blind === true}
           returnToToday
           onClose={() => navigate('/')}
         />

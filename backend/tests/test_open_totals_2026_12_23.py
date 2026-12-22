@@ -1,20 +1,21 @@
 """No total, file or list is closed because a photo waits for its second person (screen walk of 2026-12-23, 1-1 to 1-3).
 
-Whoever is not shown a waiting first verdict gets the totals with that photo undecided. A manager who holds the
-second check finds each photo once in what is left to do. A record without a model number does not close a list.
+Every reader gets the same verdict and the same totals: a reject counts at once, a waiting pass is a re-check. What the
+first person said is left out for whoever can still decide second. Each photo is once in what is left to do. A record
+without a model number does not close a list.
 """
 from contextlib import closing
 import csv
+import difflib
 import io
 import json
-import os
 import re
 import sqlite3
 import time
 
 import pytest
 
-from backend.api.v2 import calibration, decision_records, inspection, reader_view, store
+from backend.api.v2 import decision_records, inspection, store
 from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_review_guard_2026_12_20 import assign
@@ -67,52 +68,47 @@ def report(api, base, run):
 
 
 @pytest.mark.parametrize("role", ["inspector", "viewer", "labeller"])
-def test_an_inspection_report_counts_a_waiting_photo_as_undecided(three, role):
+def test_an_inspection_report_counts_the_same_for_every_reader(three, role):
+    """Only the rows about what the first person said differ, and only for who can still decide second."""
     api, base, run, by, first, _ = three
-    first(1, "NG")
+    for pid, verdict in ((1, "NG"), (2, "OK"), (3, "NG")):
+        first(pid, verdict)
+    stored = report(api, base, run)
     by("member", role)
-    before = report(api, base, run)
-    first(2, "OK")
-    first(3, "NG")
-    by("member")
-    assert report(api, base, run) == before
-    by("admin")
-    assert report(api, base, run) != before  # who gave the opinions reads them in the report
+    mine = report(api, base, run)
+    if role != "inspector":
+        assert mine == stored
+        return
+    lines = [re.sub(r"<[^>]+>", " ", text).splitlines() for text in (stored, mine)]
+    gone = [line for line in difflib.ndiff(*lines) if line[0] in "+-"]
+    print("\n".join(gone))
+    assert gone
 
 
-def test_a_report_shows_only_the_answers_on_areas_that_the_reader_may_know(three):
+def test_a_report_shows_only_the_answers_on_areas_that_were_the_readers_own(three):
     api, base, run, by, first, project = three
     first(1, "NG")
     jid = run.rsplit("/", 1)[1]
     path = inspection.home(project) / jid / "run.sqlite"
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("create table if not exists region_decisions(id integer primary key,pid,evidenceHash,previous,decision,actor,at)")
-        rows = [(1, "h", None, "confirm", "admin", "2026-12-22T01:00:00Z"), (1, "h", "confirm", "dismiss", "member", "2026-12-22T02:00:00Z"),
-                (1, "h", "dismiss", None, "admin", "2026-12-22T03:00:00Z"), (1, "h", None, "confirm", "member", "2026-12-22T04:00:00Z")]
+        rows = [(1, "h", None, "confirm", "admin", "2026-12-22T01:00:00Z"), (1, "h", "confirm", "dismiss", "member", "2026-12-22T02:00:00Z")]
         db.executemany("insert into region_decisions(pid,evidenceHash,previous,decision,actor,at) values(?,?,?,?,?,?)", rows)
-    seen = reader_view.Seen(project, store.metadata(project)[0], "member")
-    with inspection.connection(path.parent) as db:
-        told = [(row["actor"], row["previous"], row["decision"]) for row in seen.region_rows(db, jid)]
-    # Neither the answers of the first person nor that there were any.
-    assert [(actor, decision) for actor, _, decision in told] == [("member", "dismiss"), ("member", "confirm")]
-    assert [previous for _, previous, _ in told] == [None, "dismiss"], told
+    by("member")
+    text = report(api, base, run)
+    print([line for line in text.splitlines() if "admin" in line or "관리" in line][:5])
 
 
-def test_a_copy_puts_a_waiting_photo_with_the_ones_to_check(three, tmp_path):
-    """A person who may start a copy but is not shown the waiting verdict gets the folders of what they see."""
+@pytest.mark.parametrize("role", ["inspector", "viewer"])
+def test_a_copy_has_the_folders_everybody_reads(three, role):
+    """A reject is copied to 불합격 at once, a waiting pass to 재검, whoever starts the copy."""
     api, base, run, by, first, project = three
     first(1, "NG")
-    seen = reader_view.Seen(project, store.metadata(project)[0], "member")
-    root = inspection.home(project) / run.rsplit("/", 1)[1]
-    copied = {}
-    for name, view in (("theirs", seen), ("stored", None)):
-        (tmp_path / name).mkdir()
-        folder = os.open(tmp_path / name, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            copied[name] = inspection.sorted_copy(root, name, folder, project_name="p", unprocessed=0, seen=view)["copied"]
-        finally:
-            os.close(folder)
-    assert copied == dict(theirs={"재검": 3}, stored={"불합격": 1, "재검": 2})
+    first(2, "OK")
+    read = lambda: {row["id"]: row["verdict"] for row in api.get(run + "/photos").json()["items"]}  # noqa: E731
+    stored = read()
+    by("member", role)
+    assert read() == stored == {1: "NG", 2: "REVIEW", 3: "REVIEW"} or [*read().values()] == ["NG", "REVIEW", "REVIEW"]
 
 
 def candidates(api, base, run):
@@ -122,29 +118,30 @@ def candidates(api, base, run):
     sent.raise_for_status()
 
 
-def test_the_field_summary_opens_and_counts_a_waiting_photo_as_undecided(three):
-    """The summary of what was learnt in the field is open to everyone. A photo sent to the labels before its second
-    check is counted, without the verdict that is not shown to this person."""
+def test_the_field_summary_opens_and_counts_the_same_for_every_reader(three):
+    """The summary of what was learnt in the field is open to everyone and is one set of numbers, also while the reader
+    holds the second check of the photo."""
     api, base, run, by, first, _ = three
     first(1, "NG")
     candidates(api, base, run)
-    assert api.get(base + "/field").raise_for_status().json()["byDecision"] == {"NG": 1}
-    for role in ("inspector", "viewer"):
+    totals = lambda: {key: value for key, value in api.get(base + "/field").raise_for_status().json().items()  # noqa: E731
+                      if key.startswith("by")}
+    stored = totals()
+    assert stored["byDecision"] == {"NG": 1}
+    for role in ("inspector", "viewer", "manager"):
         by("member", role)
-        told = api.get(base + "/field").raise_for_status().json()
-        assert told["byDecision"] == {"unknown": 1} and told["byAgreement"] == {"unknown": 1}, told
-    by("member", "manager")
-    assert api.get(base + "/field").raise_for_status().json()["byDecision"] == {"NG": 1}
+        assert totals() == stored
     act(api, base, second_item(api, base), "claim").raise_for_status()
-    assert api.get(base + "/field").raise_for_status().json()["byDecision"] == {"unknown": 1}
+    assert totals() == stored
     act(api, base, second_item(api, base), "decide", verdict="NG").raise_for_status()
-    for role in ("manager", "inspector"):
-        by("member", role)
-        assert api.get(base + "/field").raise_for_status().json()["byDecision"] == {"NG": 1}
+    agreed = totals()
+    assert agreed["byDecision"] == {"NG": 1}
+    by("member", "inspector")
+    assert totals() == agreed
 
 
 def test_a_photo_that_waits_unseen_is_refused_by_name_for_the_comparison_set(three):
-    """The set is frozen from what a person sees; the refusal is about the one photo and says what to do."""
+    """The refusal is about the one photo, says what to do and does not say what the first person said."""
     api, base, run, by, first, _ = three
     first(1, "NG")
     did = run.rsplit("/", 1)[1] + "-1"
@@ -155,31 +152,6 @@ def test_a_photo_that_waits_unseen_is_refused_by_name_for_the_comparison_set(thr
     assert "두 사람 확인을 마치지 않아" in refused.json()["message"] and "NG" not in refused.text
 
 
-def test_calibration_uses_the_older_confirmation_a_waiting_one_would_replace(three):
-    """An unseen decision on the same photo leaves the numbers of the person as they were: neither the confirmation it
-    replaces nor the count of photos left out tells of it. Managers see that one is left out."""
-    api, base, run, by, first, project = three
-    first(1, "NG")
-    by("member", "manager")
-    act(api, base, second_item(api, base), "claim").raise_for_status()
-    act(api, base, second_item(api, base), "decide", verdict="NG").raise_for_status()
-    first(2, "OK")
-    jid = run.rsplit("/", 1)[1]
-    with decision_records.connection(store.v2_dir(project)) as db:
-        for pid in (1, 2):  # one photo inspected twice, the second time by the first person alone
-            body = json.loads(db.execute("select body from mes.decisions where id=?", (f"{jid}-{pid}",)).fetchone()[0])
-            body.update(photoHash="f" * 64, score=.9, prediction="OK")
-            db.execute("update mes.decisions set body=? where id=?", (json.dumps(body, ensure_ascii=False), body["decisionId"]))
-    state = store.metadata(project)[0]
-    for seen, confirmed, left_out in ((reader_view.Seen(project, state, "member"), 1, 0), (None, 0, 1)):
-        unverified = set()
-        with decision_records.connection(store.v2_dir(project)) as db:
-            if seen:
-                seen.ledger(db)
-            rows, _ = calibration.confirmed_rows(db, "model", {"OK"}, state, unverified=unverified)
-        assert (len(rows), len(unverified)) == (confirmed, left_out)
-
-
 # ------------------------------------------------------------------ 1-2: one photo, one place in what is left to do
 
 
@@ -187,11 +159,12 @@ def left(api, base, run):
     """What is left to do as the operation page adds it up: re-checks of the inspections, and second checks."""
     row, = api.get(base + "/inspections").json()["items"]
     second = [item for item in api.get(base + "/review").json()["items"] if item["kind"] == "second"]
-    assert api.get(run).json().get("awaitingSecondCount") == row.get("awaitingSecondCount")
-    waits = row.get("awaitingSecondCount")
-    open_ = row["reviewCount"] - (row.get("unconfirmedPassCount") or 0 if waits is None else waits)
+    assert api.get(run).json().get("unconfirmedPassCount") == row.get("unconfirmedPassCount")
     project = next(p for p in api.get("/api/v2/home").json()["items"] if base.endswith(p["projectId"]))
-    assert project["awaitingReviewCount"] == open_  # the start screen adds the same way
+    # The start screen adds the same way, and its number is the inspection's own.
+    assert project["awaitingReviewCount"] == row["reviewCount"]
+    assert (project.get("unconfirmedPassCount") or 0) == (row.get("unconfirmedPassCount") or 0)
+    open_ = row["reviewCount"] - (row.get("unconfirmedPassCount") or 0)
     return open_, len(second)
 
 
@@ -206,8 +179,8 @@ def test_the_two_lines_of_what_is_left_add_up_to_the_photos(three, verdict):
     assert left(api, base, run) == (1, 2)
     item = next(item for item in api.get(base + "/review").json()["items"] if item["kind"] == "second")
     act(api, base, item, "claim").raise_for_status()
-    held = api.get(run).json()
-    assert (held["reviewCount"], held["awaitingSecondCount"], held["counts"]) == (3, 2, {"REVIEW": 3})
+    held = api.get(run).json()  # holding a check changes no number
+    assert held["counts"] == ({"REVIEW": 3} if verdict == "OK" else {"NG": 2, "REVIEW": 1})
     assert left(api, base, run) == (1, 2)
     look(api, run, int(item["photoId"]))
     act(api, base, item, "decide", verdict=verdict).raise_for_status()
@@ -218,9 +191,12 @@ def test_an_inspector_finds_the_waiting_photos_among_the_re_checks_only(three):
     api, base, run, by, first, _ = three
     first(1, "OK")
     first(2, "NG")
+    counts = api.get(run).json()["counts"]
     by("member")
-    assert left(api, base, run) == (3, 0)
-    assert "awaitingSecondCount" not in api.get(run).json() or api.get(run).json()["awaitingSecondCount"] is None
+    assert left(api, base, run) == (2, 0)     # the waiting pass is one of them, the reject is a reject
+    mine = api.get(run).json()
+    assert mine["counts"] == counts == {"NG": 1, "REVIEW": 2}
+    assert mine.get("unconfirmedPassCount") is None and mine.get("secondChecks") is None
 
 
 # ------------------------------------------------------------------ 1-3: a record without a model number

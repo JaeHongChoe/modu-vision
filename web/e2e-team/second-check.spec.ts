@@ -129,7 +129,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
         })
       ).status,
     ).toBe(200);
-    // 이 시험은 앞선 판정을 보이는 확인(동의·다른 의견)을 걷는다. 가린 확인(처음 설정)은
+    // 이 시험은 첫 의견을 표시하는 확인(동의·다른 의견)을 걷는다. 표시하지 않는 확인(처음 설정)은
     // e2e/second-check.spec.ts와 서버 시험(test_review_pace_2026_12_20)이 확인한다.
     expect(
       (
@@ -465,7 +465,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       });
       expect(decided.status).toBe(200);
     }
-    await test.step('앞선 판정을 표시하지 않으면 검사자의 응답은 그 판정이 없던 때와 같다', async () => {
+    await test.step('첫 확인자의 이름과 의견을 표시하지 않아도 검사자가 보는 판정과 장수는 관리자와 같다', async () => {
       const settings = project + '/review/settings';
       const change = (secondCheckBlind: boolean) =>
         send(page, settings, 'PUT', { secondCheckPercent: 100, secondCheckBlind });
@@ -473,23 +473,29 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       expect(JSON.stringify((await send(page, project + '/decisions')).value)).toContain(
         '"visibleMs":617',
       );
+      // 검사자에게는 두 사람 확인 항목도, 기다리는 사진의 목록도 없다.
       const pending = (await send(second, project + '/review?kind=second&source=inspection')).value
         .items;
       expect(pending).toHaveLength(0);
-      expect((await send(second, run + '/photos?awaitingSecond=true')).value.items).toHaveLength(0);
+      expect((await send(second, run + '/photos?awaitingSecond=true')).status).toBe(403);
+      const read = async (who: typeof page) =>
+        (await send(who, run + '/photos')).value.items as (typeof held)[number][];
+      const told = await read(page);
+      const mine = await read(second);
+      const verdicts = (rows: typeof told) =>
+        rows.map(({ id: photo, verdict, decisionRevision }) => [photo, verdict, decisionRevision]);
+      expect(verdicts(mine)).toEqual(verdicts(told));
       const waiting = held.slice(0, 3).map((row) => row.id);
-      const photos = (
-        (await send(second, run + '/photos')).value.items as (typeof held)[number][]
-      ).filter((photo) => waiting.includes(photo.id));
-      expect(photos).toHaveLength(3);
-      for (const photo of photos)
-        expect(photo).toMatchObject({
-          decision: null,
-          reviewer: null,
-          decisionRevision: held.find((row) => row.id === photo.id)!.decisionRevision,
-        });
-      expect((await send(second, run)).value.reviewCount).toBe(held.length);
-      expect((await send(second, run + '/photos?current=true&verdict=NG')).value.total).toBe(0);
+      for (const photo of mine.filter((row) => waiting.includes(row.id)))
+        expect(photo).toMatchObject({ verdict: 'NG', decision: null, reviewer: null });
+      const [counted, theirs] = [await send(page, run), await send(second, run)];
+      expect(theirs.value.counts).toEqual(counted.value.counts);
+      expect(theirs.value.reviewCount).toBe(held.length - 3);
+      expect(theirs.value.secondChecks ?? null).toBeNull();
+      const rejects = run + '/photos?current=true&verdict=NG';
+      expect((await send(second, rejects)).value.total).toBe(
+        (await send(page, rejects)).value.total,
+      );
       expect(JSON.stringify((await send(second, project + '/decisions')).value)).not.toContain(
         'visibleMs',
       );

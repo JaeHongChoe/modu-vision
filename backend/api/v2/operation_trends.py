@@ -16,7 +16,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import decision_records, reader_view, review_claims, routes, store, verdicts
+from . import decision_records, review_claims, routes, store, verdicts
 from .decision_records import DecisionRecord
 from .operation_time import midnight_utc, server_zone, zone_name
 from .errors import ApiV2Error
@@ -55,7 +55,6 @@ def schema(db):
     db.execute("""create table if not exists mes.trend_run_reviews(
         run text not null, photo text not null, q text not null, model text not null,
         pending integer not null, held_open integer not null, primary key(run, photo)) without rowid""")
-    db.execute(reader_view.ACTED)
     # Progress of the one-time fill for records written before the facts were kept.
     db.execute("""create table if not exists mes.trend_ready(id integer primary key,
         last integer not null default 0, done integer not null default 0)""")
@@ -195,7 +194,7 @@ def held_as(row):
     return {"OK": "held_ok", "NG": "held_ng"}.get(row["human"], "held_open")
 
 
-def _apply(db, row, sign, *, totals="mes.trend_totals", types="mes.trend_types"):
+def _apply(db, row, sign):
     if row["trial"] or row["final"] in ("Q", "S", "X"):
         return
     held, counted = row["held"], held_as(row)
@@ -204,13 +203,13 @@ def _apply(db, row, sign, *, totals="mes.trend_totals", types="mes.trend_types")
                   held_ng=counted == "held_ng", held_open=counted == "held_open",
                   basis_unknown=bool(row["routed"] and row["would_pass"] is None))
     numbers = [sign * int(bool(values["pass_" if column == "pass" else column])) for column in TOTALS]
-    db.execute(f"""insert into {totals}(q, model, {", ".join(TOTALS)}) values(?, ?, {", ".join("?" * len(TOTALS))})
+    db.execute(f"""insert into mes.trend_totals(q, model, {", ".join(TOTALS)}) values(?, ?, {", ".join("?" * len(TOTALS))})
                    on conflict(q, model) do update set {", ".join(f"{c}={c}+excluded.{c}" for c in TOTALS)}""",
                (row["q"], row["model"], *numbers))
     if row["final"] != "F":
         return
     for name in json.loads(row["types"]) or [""]:
-        db.execute(f"""insert into {types} values(?, ?, ?, ?)
+        db.execute("""insert into mes.trend_types values(?, ?, ?, ?)
                       on conflict(q, model, type) do update set n=n+excluded.n""", (row["q"], row["model"], name, sign))
 
 
@@ -259,7 +258,6 @@ def _reconcile(db, identifier, item):
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         row = None
     source = item["source"] if row else None
-    reader_view.note(db, identifier, item)
     _index_line_review(db, identifier, row, source)
     _index_run_review(db, identifier, row, source)
     if old:
@@ -276,45 +274,6 @@ def _reconcile(db, identifier, item):
     _apply(db, row, 1)
 
 
-def shadow(db, records):
-    """Put the facts and totals of ``records`` (the changed ledger records of a reader's view, ``reader_view``) in
-    front of the stored ones: ``trend_facts``, ``trend_totals``, ``trend_types`` and ``trend_run_reviews``."""
-    db.execute(f"create temp table seen_facts({', '.join(COLUMNS)}, primary key(id))")
-    db.execute(f"""create temp table seen_totals(q text not null, model text not null,
-        {", ".join(f"{column} integer not null default 0" for column in TOTALS)}, primary key(q, model))""")
-    db.execute("create temp table seen_types(q text not null, model text not null, type text not null, n integer not null, primary key(q, model, type))")
-    db.execute("create temp table seen_runs(run text, photo text, q text, model text, pending integer, held_open integer, primary key(run, photo))")
-    into = dict(totals="temp.seen_totals", types="temp.seen_types")
-    for identifier, item in records.items():
-        stored = db.execute(f"select {', '.join(COLUMNS)} from mes.trend_facts where id=?", (identifier,)).fetchone()
-        if not stored:
-            continue  # a record the totals could not read is not in them
-        try:
-            row = fact(item)
-        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
-            continue
-        _apply(db, _row(stored), -1, **into)
-        _apply(db, row, 1, **into)
-        db.execute(f"insert into temp.seen_facts values({', '.join('?' * len(COLUMNS))})", tuple(row[c] for c in COLUMNS))
-        if item["source"] != "api":
-            run, _, photo = identifier.rpartition("-")
-            counted = not row["trial"]
-            db.execute("insert into temp.seen_runs values(?,?,?,?,?,?)",
-                       (run, photo, row["q"], row["model"], int(counted and row["final"] == "R"),
-                        int(counted and bool(row["held"]) and row["human"] is None)))
-    seen = ", ".join(f"case when s.id is null then f.{c} else s.{c} end as {c}" if c not in ("id", "at") else f"f.{c} as {c}"
-                     for c in COLUMNS)
-    db.execute(f"create temp view trend_facts as select {seen} from mes.trend_facts f left join temp.seen_facts s on s.id=f.id")
-    db.execute(f"""create temp view trend_totals as select q, model, {", ".join(f"sum({c}) as {c}" for c in TOTALS)}
-                   from (select * from mes.trend_totals union all select * from temp.seen_totals) group by q, model""")
-    db.execute("""create temp view trend_types as select q, model, type, sum(n) as n
-                  from (select * from mes.trend_types union all select * from temp.seen_types) group by q, model, type""")
-    db.execute("""create temp view trend_run_reviews as
-        select run, photo, q, model, pending, held_open from mes.trend_run_reviews r
-            where not exists (select 1 from temp.seen_runs s where s.run=r.run and s.photo=r.photo)
-        union all select * from temp.seen_runs where pending or held_open""")
-
-
 def record(db, item):
     """Keep the original decision even when the trend report cannot interpret it."""
     identifier = item.get("decisionId")
@@ -323,9 +282,8 @@ def record(db, item):
 
 
 # Reconcile both older indexes. Revision 5 truncated long labels and revision 6
-# did not distinguish historical sorting runs from yield decisions. Revision 7 did not list the
-# records somebody acted on (``reader_view.ACTED``).
-FILL_REVISION = 9
+# did not distinguish historical sorting runs from yield decisions.
+FILL_REVISION = 7
 FILL_CHUNK = 2000
 FILL_SECONDS = 4.0
 # Pause after each chunk, longer than SQLite's longest busy-retry sleep (100 ms), so a line
@@ -476,7 +434,7 @@ def _deleted_reviews(db, deleted, lower, upper, model):
         """select coalesce(sum(pending), 0),
                   coalesce(sum(case when q>=? and q<? then pending end), 0),
                   coalesce(sum(case when q>=? and q<? and model=? then held_open end), 0)
-           from json_each(?) as d cross join trend_run_reviews as r where r.run=d.value""",
+           from json_each(?) as d cross join mes.trend_run_reviews as r where r.run=d.value""",
         (lower, upper, lower, upper, model, json.dumps(sorted(deleted)))).fetchone()
 
 
@@ -484,14 +442,14 @@ def hold_comparison(db, project_id, model, lower, upper, zone, deleted, deleted_
     """``waiting``: how many of the confirmed passes still wait for their second person (they are open)."""
     columns = ", ".join(f"coalesce(sum({c}),0)" for c in ("held", "held_ok", "held_ng", "held_open", "basis_unknown"))
     held, ok, ng, open_, unknown = db.execute(
-        f"select {columns} from trend_totals where model=? and q>=? and q<?", (model, lower, upper)).fetchone()
-    first = db.execute("select min(q) from trend_totals where model=? and held>0", (model,)).fetchone()[0]
-    last = db.execute("select max(at) from trend_facts where model=? and held=1 and human='NG' and trial=0",
+        f"select {columns} from mes.trend_totals where model=? and q>=? and q<?", (model, lower, upper)).fetchone()
+    first = db.execute("select min(q) from mes.trend_totals where model=? and held>0", (model,)).fetchone()[0]
+    last = db.execute("select max(at) from mes.trend_facts where model=? and held=1 and human='NG' and trial=0",
                       (model,)).fetchone()[0]
     cache = {}
     misses = []
     for (body,) in db.execute(
-            """select d.body from trend_facts f join decisions d on d.id=f.id
+            """select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id
                where f.model=? and f.held=1 and f.human='NG' and f.trial=0 and f.q>=? and f.q<?
                order by f.at desc limit ?""", (model, lower, upper, MISS_EVIDENCE)):
         item = json.loads(body)
@@ -528,10 +486,8 @@ def operation_trends(project_id: str, request: Request,
                         start=start, end=end, activeModelId=model, days=[], totals=counts({}), pareto=[],
                         failedPhotos=0, hold=None)
         db.execute("begin")
-        if seen := reader_view.of(request, project):
-            seen.ledger(db)
         for key, *values in db.execute(
-                f"select q, {', '.join(f'sum({c})' for c in TOTALS)} from trend_totals where q>=? and q<? group by q",
+                f"select q, {', '.join(f'sum({c})' for c in TOTALS)} from mes.trend_totals where q>=? and q<? group by q",
                 (lower, upper)):
             bucket = buckets.get(local_day(key, zone, cache))
             if bucket is None:
@@ -545,7 +501,7 @@ def operation_trends(project_id: str, request: Request,
         # photo is not proven to show the part) is counted as waiting, like the daily counts.
         for body, *fact in db.execute(
                 f"""select d.body, {", ".join("f." + column for column in COLUMNS)}
-                    from trend_facts f join decisions d on d.id=f.id
+                    from mes.trend_facts f join mes.decisions d on d.id=f.id
                    where f.q>=? and f.q<? and f.final='P' and f.trial=0 and f.human='OK'
                    and (? or json_extract(d.body,'$.source')='api')""",
                 (lower, upper, review_claims.checking(checks))):
@@ -558,7 +514,7 @@ def operation_trends(project_id: str, request: Request,
                 values["pass"] -= 1
                 values["pending"] += 1
         for name, count in db.execute(
-                "select type, sum(n) from trend_types where q>=? and q<? group by type", (lower, upper)):
+                "select type, sum(n) from mes.trend_types where q>=? and q<? group by type", (lower, upper)):
             if count > 0:
                 types[name or None] = count
         all_deleted, deleted_pending, deleted_open = _deleted_reviews(db, deleted, lower, upper, model)
@@ -625,15 +581,12 @@ def search_decisions(project_id: str, request: Request,
     if defectType is not None:
         filters.append("f.final='F' and (exists(select 1 from json_each(f.types) where value=?) or (?='' and f.types='[]'))")
         args.extend((defectType, defectType))
-    # The verdict searched for is the one the page shows (``decision_records.show_verdict``): a pass that waits
-    # for its second person is found under 재검, never under 합격.
+    # The verdict searched for is the one the page shows to every reader (``decision_records.show_verdict``): a pass
+    # that waits for its second person is found under 재검, never under 합격, and a reject under 불합격 at once.
     waiting = ("((f.final='P' and f.human='OK' or f.final='S' and json_extract(d.body,'$.humanVerdict')='OK')"
                " and pass_held(d.body))")
-    blind = getattr(request.state, "blind_reader", None) if verdict or defectType is not None else None
     if verdict == "재검":
-        # A blind reader sees anyone else's undecided check as 재검 as well, whatever was decided.
-        hidden = " or hidden_review(d.body)" if blind else ""
-        filters.append(f"(f.final in ('R','Q') or {waiting}{hidden})")
+        filters.append(f"(f.final in ('R','Q') or {waiting})")
     elif verdict == "건너뜀":
         filters.append("f.final='X'")
     elif verdict is not None:
@@ -655,26 +608,17 @@ def search_decisions(project_id: str, request: Request,
             # A search over part of the records could report a part as absent.
             raise ApiV2Error(503, "records_preparing", "이전 결정 기록을 정리하는 중입니다. 잠시 후 다시 검색하십시오.")
         db.execute("begin")
-        if seen := reader_view.of(request, project):
-            seen.ledger(db)
         state = store.metadata(project)[0] if verdict or defectType is not None else None
         db.create_function("pass_held", 1, lambda body: int(decision_records.pass_held(json.loads(body), state) is not None))
-        if blind:
-            db.create_function("hidden_review", 1, lambda body: int(decision_records.hidden_review(
-                json.loads(body), state, blind)))
-            if verdict != "재검" or defectType is not None:
-                # Shown as a re-check, so neither its verdict nor its defect type finds it. A line pass that waits is
-                # a re-check for everyone already.
-                filters.append("(json_extract(d.body,'$.source')='api' or not hidden_review(d.body))")
         if not text.isascii():
             store.register_search(db)
         if after:
-            cursor = db.execute("select at,id from trend_facts where id=?", (after,)).fetchone()
+            cursor = db.execute("select at,id from mes.trend_facts where id=?", (after,)).fetchone()
             if not cursor:
                 raise ApiV2Error(422, "invalid_cursor", "결정 ID를 확인하십시오.")
             filters.append("(f.at,f.id) < (?,?)")
             args.extend(cursor)
         rows = [json.loads(body) for (body,) in db.execute(
-            "select d.body from trend_facts f join decisions d on d.id=f.id where "
+            "select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id where "
             + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1))]
     return decision_records.decision_response(request, project, rows, limit, format)

@@ -163,8 +163,8 @@ def _check_image(db, target, raw, view):
         raise HTTPException(422, IMAGE) from None
 
 
-def _snapshot(db, ident, table="mes.decisions"):
-    row = db.execute(f"select body from {table} where id=?", (ident,)).fetchone()
+def _snapshot(db, ident):
+    row = db.execute("select body from mes.decisions where id=?", (ident,)).fetchone()
     return row[0] if row else None
 
 
@@ -245,13 +245,11 @@ def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=
     return view
 
 
-def _inspection_after(db, project, state, target, recipe, spec, actor, *, decision=None, previous=None, revision=0,
-                      seen=None):
+def _inspection_after(db, project, state, target, recipe, spec, actor, *, decision=None, previous=None, revision=0):
     """What a decision or an undo (``decision`` None) would leave on an inspected photo: the recorded action, what
     stands after it, and whether that is a pass a second person still
     has to confirm. By the derivation, the
-    comparison with a repeat's original that the change itself applies; nothing is written. ``seen``: the photo as this
-    person sees it (``reader_view``). The card then says what would follow without the decision hidden from them."""
+    comparison with a repeat's original that the change itself applies; nothing is written."""
     from datetime import datetime, timezone
 
     from backend.api.v2 import carried, inspection, review_claims, verdicts
@@ -259,22 +257,13 @@ def _inspection_after(db, project, state, target, recipe, spec, actor, *, decisi
     pid, jid, trial = target["pid"], target["jid"], bool(spec.get("trial"))
     at = datetime.now(timezone.utc).isoformat()
     history, event, meta, out = inspection.photo_action(
-        db, project, jid, pid, recipe, trial, actor, decision=decision, previous=previous, revision=revision + 1, at=at,
-        seen=seen)
-    actions = history.actions()
-    if seen:
-        actions = seen.actions(history)
-        if decision is not None and meta["kind"] == verdicts.DISAGREE and verdicts.decide_action(
-                verdicts.fold(actions), actor, decision)[0] == verdicts.DECIDE:
-            meta = dict(kind=verdicts.DECIDE, verdict=decision, sorting=False)
-            event = dict(rev=event["rev"], actor=actor, at=at, **meta)
-        out = verdicts.photo(history.base, [*actions, event], dict(history.facts, **({"hold": False} if decision else {})))
+        db, project, jid, pid, recipe, trial, actor, decision=decision, previous=previous, revision=revision + 1, at=at)
     if carried.copy_reason(db, jid, pid, out, inspection.carry.read(db, pid), trial,
                            lambda: inspection.deleted_run_ids(state), state=state):
         # The repeat that would stand again has lost its original: the server returns it at once.
         out = dict(out, decision=None, needsReview=True)
     waits = False
-    standing = verdicts.fold([*actions, event])
+    standing = history.standing([event])
     if out["decision"] == "OK" and not out["needsReview"] and not out["sorting"] and standing["kind"] == "decided":
         made = standing["decision"]
         if made["kind"] == verdicts.DECIDE:
@@ -284,8 +273,10 @@ def _inspection_after(db, project, state, target, recipe, spec, actor, *, decisi
     return meta, out, waits
 
 
-def _from_inspection(db, target, name, project=None, user=None, state=None, seen=None):
-    from backend.api.v2 import inspection, pass_stops, reader_view, review_claims
+def _from_inspection(db, target, name, project=None, user=None, state=None, plain=None):
+    """``plain``: this account, when it is not told that somebody's opinion on the photo waits for the second one
+    (``access.plain_reader``). The card and every refusal are then made from the photo as it is shown to them."""
+    from backend.api.v2 import decision_records, inspection, pass_stops, review_claims
 
     pid, jid = target["pid"], target["jid"]
     row = inspection.photo(db, pid)
@@ -295,6 +286,9 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, seen
     policy = inspection.policy_revision(jid, spec)
     # An older photo from a live input can belong to a different model.
     recipe = inspection.photo_recipe(db, spec, pid)
+    if plain:
+        row = dict(row, verdict="NG" if row["decision"] == "NG" else "REVIEW", decision=None, reviewer=None, reviewedAt=None)
+        evidence = dict(evidence, regions=decision_records.unanswered_regions(evidence.get("regions"), plain))
     previous = row.get("decision")
     failed = inspection.failed(row)
     sorting = recipe.get("mode") == "sorting"
@@ -328,7 +322,7 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, seen
             # rule the undo itself applies.
             meta, out, waits = _inspection_after(
                 db, project, state or {}, target, recipe, spec, (user or {}).get("username", "process-token"),
-                previous=previous, revision=revision, seen=seen)
+                previous=previous, revision=revision)
             # On someone else's decision the undo is recorded as a disagreement: the card says so.
             view["recordedAs"] = "disagreement" if meta["kind"] == inspection.verdicts.DISAGREE else "undo"
             if out["needsReview"]:
@@ -343,7 +337,7 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, seen
         return view
 
     if (project is not None and not sorting and not failed and not view["needsReview"] and (previous or initial) == "OK"
-            and (review_claims.unconfirmed_passes(db, state or {}, jid, [pid], outcomes=reader_view.outcomes)
+            and (review_claims.unconfirmed_passes(db, state or {}, jid, [pid])
                  or inspection.stopped_passes(db, project, jid, spec, [pid], db))):
         # The card shows the verdict of now, as every other exit does, and what was said at the time beside it.
         now = pass_stops.put(dict(previous=previous, initial=initial), True, ("previous", "initial"))
@@ -358,10 +352,13 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, seen
         _require(not closure and decision in (recipe["classes"] if sorting else ("OK", "NG")))
     if not target["override"] and not (view["needsReview"] or view["inherited"]):
         _require(not class_prediction and initial == "REVIEW" and previous is None, CHANGED)
-    if project is not None and decision == "OK" and not sorting and not failed:
+    if plain:
+        if decision == "OK":
+            view["waitsForSecond"] = True   # whatever stands, this is no pass on its own
+    elif project is not None and decision == "OK" and not sorting and not failed:
         meta, _, waits = _inspection_after(
             db, project, state or {}, target, recipe, spec, (user or {}).get("username", "process-token"),
-            decision=decision, previous=previous, revision=revision, seen=seen)
+            decision=decision, previous=previous, revision=revision)
         if meta["kind"] == inspection.verdicts.DISAGREE:
             view["recordedAs"] = "disagreement"   # someone else's reject stands: this pass does not replace it
         elif waits:
@@ -386,7 +383,7 @@ def require_own_screen(name, args):
 
 def decision_preview(core, user, name, target):
     """Read the human-only context in one snapshot. Nothing here starts a stopped worker."""
-    from backend.api.v2 import access, decision_records, inspection, pass_stops, reader_view, review_claims, store
+    from backend.api.v2 import access, decision_records, inspection, pass_stops, review_claims, store
     from backend.api.v2.errors import ApiV2Error
 
     request = Request({"type": "http", "app": core, "state": {"team_actor": user}})
@@ -410,32 +407,25 @@ def decision_preview(core, user, name, target):
                 with decision_records.connection(directory) as db:
                     raw = _snapshot(db, ident)
                     view = _from_line(raw, target, user, db, state, project,
-                                      access.second_person_reader(project, state, user))
+                                      access.blind_reader(project, state, user))
                     _check_image(db, target, raw, view)
             else:
                 root = inspection.receipt(project, target["jid"])
                 with inspection.connection(root) as db:
                     decision_records.attach(db, directory)
                     db.execute("begin")
-                    seen = reader_view.for_account(project, state, user)
-                    if seen:
-                        # The card and every refusal are made from the photo as this person sees it.
-                        seen.run(db, target["jid"])
-                    hidden = set() if seen else review_claims.hidden_checks(
-                        db, state, target["jid"], access.review_reader(project, state, user), [target["pid"]])
-                    sorting = json.loads(db.execute("select spec from run").fetchone()[0]).get("mode") == "sorting"
-                    if hidden and name == "review_region" and not sorting:
+                    plain = access.plain_reader(state, user)
+                    waits = (json.loads(db.execute("select spec from run").fetchone()[0]).get("mode") != "sorting"
+                             and bool(review_claims.hidden_checks(db, state, target["jid"], access.blind_reader(
+                                 project, state, user), [target["pid"]])))
+                    hidden = waits and not plain   # a manager who holds a second check: their opinion is given there
+                    if hidden and name == "review_region":
                         # Also the refusal of an unchanged answer would tell what the first person said.
                         raise HTTPException(409, HIDDEN)
                     view = _from_inspection(db, target, name, project, user, state,
-                                            seen.views.get(target["pid"]) if seen else None)
+                                            plain if waits else None)
                     raw = _snapshot(db, ident)
-                    if seen and not sorting:
-                        with decision_records.connection(directory) as ledger:
-                            seen.ledger(ledger)
-                            raw = _snapshot(ledger, ident, "decisions")
-                        view["seen"] = True
-                    if hidden and not sorting:
+                    if hidden:
                         view.update(previous=None, initial="REVIEW", reviewAfterUndo=True, blind=True)
                         # Neither may tell what the hidden decision is.
                         view.pop("waitsForSecond", None)
@@ -458,13 +448,6 @@ def decision_preview(core, user, name, target):
 def guard_save(name, target, options):
     """A region hash identifies the geometry only. Bind the outbox write to the previous human decision too."""
     if name not in DECISIONS:
-        yield
-        return
-    if target["review"].get("seen"):
-        # The card was made from what this person can read, and made again just now with the same content. The
-        # stored record may say more. The revision and the policy go with the decision and the route compares them.
-        options["json"] = {**options["json"], "revision": target["review"]["revision"],
-                           "policyRevision": target["review"]["policyRevision"]} if name == "review_inspection" else options.get("json")
         yield
         return
     from backend.api.v2 import decision_records, inspection

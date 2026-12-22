@@ -1390,7 +1390,7 @@ function SecondCheck({
       save.reset();
     }
   };
-  // 앞선 판정 표시 안 함. 서버는 처음에 켜 둔다. 저장 경로는 비율을 함께 받으므로 방금 읽은 비율을 그대로 보낸다.
+  // 첫 확인자의 이름과 의견 표시 안 함. 서버는 처음에 켜 둔다. 저장 경로는 비율을 함께 받으므로 방금 읽은 비율을 그대로 보낸다.
   const blind = current.isSuccess ? current.data.secondCheckBlind !== false : undefined;
   const partCheck = current.isSuccess ? current.data.partCheckAllowed !== false : undefined;
   const [switchDone, setSwitchDone] = useState<{ name: CheckSwitch; message: string }>();

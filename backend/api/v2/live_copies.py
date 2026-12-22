@@ -501,9 +501,8 @@ def _notify(db, project, row, at):
     alert_mail.enqueue(db, body)
 
 
-def issues(project, seen=None):
-    """Copies that are not confirmed out of the pass folder, for the operation status. A copy taken back because of a
-    decision that is hidden from the person asking (``seen``) is not listed: it would tell that decision.
+def issues(project):
+    """Copies that are not confirmed out of the pass folder, for the operation status.
 
     A copy that was gone stays here until someone answerable for the project acknowledges it."""
     directory = store.v2_dir(project)
@@ -511,16 +510,14 @@ def issues(project, seen=None):
         return None
     with decision_records.connection(directory) as db:
         # A per-verdict copy's file is shown with the watch copies: it is a pass file that left or has to leave.
-        told = """(select run,pid,photo,folder,state,at,ackAt from mes.live_copy_returns
-                  union all select run,pid,photo,folder,state,at,ackAt from mes.export_copy_returns)"""
-        if seen and seen.ledger(db):
-            told = f"(select * from {told} where run||'-'||pid not in (select id from temp.seen_records))"
+        both = """select run,pid,photo,folder,state,at,ackAt from mes.live_copy_returns
+                  union all select run,pid,photo,folder,state,at,ackAt from mes.export_copy_returns"""
         counts = dict(db.execute(f"""select case when state=? and ackAt is not null then 'acknowledged' else state end,
-                                     count(*) from {told} group by 1""", (MISSING,)))
+                                     count(*) from ({both}) group by 1""", (MISSING,)))
         waiting = counts.get(FAILED, 0) + counts.get(PENDING, 0)
         if not counts.get(MISSING) and not waiting:
             return None
-        rows = db.execute(f"""select run,pid,photo,folder,state,at from {told}
+        rows = db.execute(f"""select run,pid,photo,folder,state,at from ({both})
                               where (state=? and ackAt is null) or state in (?,?) order by at desc, run, pid limit ?""",
                           (MISSING, FAILED, PENDING, SHOWN)).fetchall()
     return dict(missing=counts.get(MISSING, 0), waiting=waiting, moved=counts.get(MOVED, 0),

@@ -374,10 +374,6 @@ def download_model_package(project_id: str, model_id: str, request: Request):
         return package(project, model_id)
     graph, meta = metadata(project, model_id)
     meta = portable_metadata(meta)
-    from . import access
-    if (project["task"] == "anomaly"
-            and access.hides_field_figures(project, store.metadata(project)[0], getattr(request.state, "team_actor", None))):
-        meta["policy"] = dict(meta["policy"], **{key: None for key in access.FIELD_FIGURES if key in meta["policy"]})
     if region := inspection_region.package_record(project, model_id):
         meta["inspectionRegion"] = region
         if project["task"] == "anomaly":

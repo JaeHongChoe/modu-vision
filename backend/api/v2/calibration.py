@@ -41,7 +41,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
-from . import field_reviews, reader_view, review_claims, store
+from . import field_reviews, review_claims, store
 from .errors import ApiV2Error
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -149,15 +149,14 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
     """Line photos of ``model_id`` a person confirmed, newest decision per photo.
 
     Only real decisions count: not trial runs, not a decision carried from an earlier run, not a photo the model
-    was trained or evaluated on (``fieldAssignment.excluded``). ``db`` may have a person's view in front of the
-    ledger (``reader_view.Seen.ledger``)."""
+    was trained or evaluated on (``fieldAssignment.excluded``)."""
     from . import decision_records, inspection_region
     region = state.get(inspection_region.KEY)
     digest = inspection_region.digest_of(region)
     candidates, excluded = {}, set()
     if conflicts is None:
         conflicts = set()
-    for body, in db.execute(f"""select body from decisions
+    for body, in db.execute(f"""select body from mes.decisions
             where json_extract(body,'$.modelId')=? and json_extract(body,'$.humanVerdict') in ('OK','NG')
             and {_DIRECT} and coalesce(json_extract(body,'$.trial'),0)=0
             and json_array_length(coalesce(json_extract(body,'$.overrideHistory'),'[]'))>0
@@ -225,7 +224,7 @@ def _conflict_details(db, directory, state, samples):
     for ids in samples.values():
         records = []
         for identifier in ids:
-            body = db.execute("select body from decisions where id=?", (identifier,)).fetchone()
+            body = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
             if body is None:
                 continue
             item = json.loads(body[0])
@@ -658,8 +657,7 @@ def _setting(facts, saved):
                 automaticReject=(saved or {}).get("automaticReject", True) is not False)
 
 
-def proposal(project, model_id, state, *, actor=None, seen=None):
-    """``seen`` (``reader_view``): fit to the confirmations as that person sees them."""
+def proposal(project, model_id, state, *, actor=None):
     from . import decision_records, designation, inspection_region
     visible, targets = _history_and_targets(state, model_id)
     out = dict(regionRevision=inspection_region.current(state)["revision"], excludedByRegion=0,
@@ -684,8 +682,6 @@ def proposal(project, model_id, state, *, actor=None, seen=None):
     directory = store.v2_dir(project)
     if (directory / decision_records.FILE).is_file():
         with decision_records.connection(directory) as db:
-            if seen:
-                seen.ledger(db)
             rows, out["excludedByRegion"] = confirmed_rows(
                 db, model_id, normal, state, revision=revision, conflicts=conflicts, samples=samples,
                 unverified=unverified,
@@ -763,8 +759,7 @@ def calibration_preview(project_id: str, model_id: str, request: Request):
     from . import routes
     project = routes._project(request)
     routes._model(request, project, model_id)
-    return proposal(project, model_id, store.read_state(project), actor=_actor(request),
-                    seen=reader_view.of(request, project))
+    return proposal(project, model_id, store.read_state(project), actor=_actor(request))
 
 
 def _entry(request, project, model_id, action, reason, before, after, facts=None):
@@ -797,7 +792,7 @@ def _proposal_for_write(db, project, model_id, request, body):
         if state.get("activeModelId") != model_id:
             raise ApiV2Error(409, "designation_changed", "현재 운영 모델을 다시 확인하십시오.")
         _check_region(state, body.expectedRegionRevision)
-        shown = proposal(project, model_id, state, actor=_actor(request), seen=reader_view.of(request, project))
+        shown = proposal(project, model_id, state, actor=_actor(request))
         db.execute("begin immediate")
         if versions() == before:
             return state, shown
@@ -852,8 +847,7 @@ def apply_calibration(project_id: str, model_id: str, request: Request, body: Ca
             db.execute("update meta set body=? where id=1", (json.dumps(meta),))
         if fresh_fit:
             reset_safety(project, model_id, at, checked=safety)
-    return proposal(project, model_id, store.read_state(project), actor=_actor(request),
-                    seen=reader_view.of(request, project))
+    return proposal(project, model_id, store.read_state(project), actor=_actor(request))
 
 
 @router.post("/models/{model_id}/calibration/rollback", response_model=Calibration,
@@ -898,8 +892,7 @@ def rollback_calibration(project_id: str, model_id: str, request: Request, body:
         # Reinstate an earlier stop before restoring its thresholds. Never clear an outstanding one.
         if applied and applied.get("refitRejects", True):
             reset_safety(project, model_id, at, rollback=True, restore=applied.get("previousSuspension"))
-    return proposal(project, model_id, store.read_state(project), actor=_actor(request),
-                    seen=reader_view.of(request, project))
+    return proposal(project, model_id, store.read_state(project), actor=_actor(request))
 
 
 @router.get("/reject-safety", response_model=RejectSafetyList, openapi_extra=policy("read"))

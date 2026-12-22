@@ -116,7 +116,7 @@ test('가려진 불합격을 검사자가 화면에서 합격으로 덮어쓰지
     await second.locator(`[data-inspection-row="${photo.id}"]`).getByRole('button').first().click();
     const review = second.locator('.review');
     await expect(review.locator('h2 .mono')).toBeVisible();
-    // 화면은 앞선 불합격을 알리지 않고, 모델의 판정만 있는 사진처럼 확정 단추를 켠다.
+    // 화면은 누가 먼저 판정했는지 알리지 않고 확정 단추를 켠다. 현재 판정은 모두에게 불합격이다.
     await expect(review).not.toContainText('admin');
     const answered = second.waitForResponse(
       (r) => r.request().method() === 'POST' && r.url().endsWith('/decision'),

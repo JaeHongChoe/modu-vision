@@ -89,7 +89,7 @@ def parts(state):
 
 
 FIELDS = {
-    "secondCheckPercent": "두 사람 확인 비율", "secondCheckBlind": "첫 판정 표시 안 함",
+    "secondCheckPercent": "두 사람 확인 비율", "secondCheckBlind": "첫 확인자의 이름과 의견 표시 안 함",
     "partCheckAllowed": "부품 직접 확인 합격",
     "fieldAuditPercent": "현장 표본 확인 비율",
     "fieldPendingHours": "현장 표본 확인 기한", "goodOnlyStartingMode": "양품만으로 학습한 모델의 시작 조건",

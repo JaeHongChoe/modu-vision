@@ -79,14 +79,7 @@ export interface InspectionRun {
   closedFailureCount?: number | null;
   /** 사람을 기다리는 재검 수: 아직 판정하지 않은 사진과 두 번째 사람이 확인하지 않은 합격 */
   reviewCount: number;
-  /**
-   * reviewCount 중 첫 판정이 끝나 두 번째 사람의 확인만 남은 사진. 두 사람 확인을 맡은 담당자에게만 보내며,
-   * 같은 사진이 두 사람 확인 목록에도 있으므로 할 일을 셀 때 한 번 뺀다.
-   */
-  awaitingSecondCount?: number | null;
-  /** 삭제한 검사에서 판정별 장수를 확인할 수 없는 경우. counts와 reviewCount는 장수가 아니다. */
-  countsHidden?: boolean | null;
-  /** reviewCount 가운데 두 번째 사람의 확인만 남은 합격. 첫 판정을 가려야 하는 사람에게는 오지 않는다. */
+  /** reviewCount 가운데 두 번째 사람의 확인만 남은 합격. 그 사진이 일반 재검으로 나오는 검사자에게는 오지 않는다. */
   unconfirmedPassCount?: number | null;
   /** 합계가 그대로여도 다른 사람이 확인한 사진이 있으면 달라지는 검사별 판정 기록 번호 */
   decisionVersion?: number;
@@ -275,7 +268,7 @@ export interface InspectionRow extends AnomalyThresholds {
     | null;
   /** 현재 확정 차수에서 두 사람 확인 대상으로 뽑힌 사진입니다. */
   secondCheck?: 'pending' | 'agreed' | 'disagreed' | 'unmatched' | null;
-  /** 두 번째 의견을 낸 사람이 첫 판정을 알 수 있었는지 (서버가 의견과 함께 저장한 사실) */
+  /** 두 번째 의견을 저장할 때까지 그 계정에 첫 확인자의 이름과 의견을 표시했는지 (서버가 의견과 함께 저장한 사실) */
   secondOpinionBasis?: 'hidden' | 'readable' | 'unknown' | null;
   /** 답한 뒤의 변경으로 합격이 재검이 된 까닭. 없으면 없다. */
   handoutStop?: { code: string; message: string } | null;

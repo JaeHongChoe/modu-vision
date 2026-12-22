@@ -168,7 +168,8 @@ test('두 번째 사람을 기다리는 사진이 있어도 운영 화면이 열
             await expect(todo).toContainText(`재검 ${open}장`);
             await expect(todo).toContainText('두 사람 확인 1장');
           } else {
-            await expect(todo).toContainText(`재검 ${open + 1}장`);
+            // 검사자에게 기다리는 사진은 일반 재검이고, 보기 전용에는 첫 판정이 필요한 사진만 센다.
+            await expect(todo).toContainText(`재검 ${role === 'inspector' ? open + 1 : open}장`);
             await expect(todo).not.toContainText('두 사람 확인');
           }
         });

@@ -2685,7 +2685,6 @@ export const inspection = {
   needsAttention: (n: number) => `남은 재검 ${num(n)}장`,
   atDeletion: (state: string) => `삭제 당시 ${state}`,
   unconfirmedReviews: (n: number) => `미확정 재검 ${num(n)}장`,
-  deletedCountsHidden: '판정별 장수는 두 사람 확인 여부를 확인할 수 없어 표시하지 않습니다',
   /* 상태 */
   state: {
     accepted: '접수됨',
@@ -2713,11 +2712,11 @@ export const inspection = {
     ]
       .filter(Boolean)
       .join(' · '),
-  /** 두 번째 의견을 낸 사람이 첫 판정을 알 수 있었는지 (서버가 의견과 함께 저장한 사실) */
+  /** 두 번째 의견을 저장할 때까지 그 계정에 첫 확인자의 이름과 의견을 표시했는지 (서버가 의견과 함께 저장한 사실) */
   secondOpinionBasis: {
-    hidden: '첫 판정이 가려진 상태에서 제출',
-    readable: '첫 판정을 볼 수 있는 상태에서 제출',
-    unknown: '제출 조건 기록 없음',
+    hidden: '첫 확인자의 이름과 의견을 표시하지 않음',
+    readable: '첫 확인자의 이름과 의견을 표시했거나 확인할 수 없음',
+    unknown: '첫 확인자의 이름과 의견 표시 여부 기록 없음',
   },
   secondCheckNext: '다른 사람이 두 번째로 확인합니다.',
   secondCheckList: '두 사람 확인 대기 사진',

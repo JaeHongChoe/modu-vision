@@ -88,7 +88,8 @@ class InspectionPhoto(BaseModel):
     returnedFor: Literal["source_decision_changed", "conflicting_decisions", "source_decision_waiting", "carried_pass_ended",
                          "decision_undone", "legacy_history", "settlement_open", "region_defect"] | None = None
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
-    # Whether the second opinion was given without knowledge of the first one, as stored with it.
+    # Whether the first person's name and opinion were displayed to the account until its second opinion was stored:
+    # hidden (not displayed), readable (displayed, or not known), unknown (not recorded).
     secondOpinionBasis: Literal["hidden", "readable", "unknown"] | None = None
     # 답한 뒤의 변화로 합격이 재검이 된 까닭 (pass_stops). reasonCode와 같은 사유다.
     handoutStop: DecisionReason | None = None
@@ -188,12 +189,6 @@ class InspectionStatus(BaseModel):
     modelInputReviewCount: int = 0
     # Photos that wait for a person: no decision yet, or a pass whose second person has not agreed yet.
     reviewCount: int
-    # The part of reviewCount that nobody has to decide first: it waits for a second person and is named in this
-    # account's list of second checks as well. Only for a manager who holds a second check.
-    awaitingSecondCount: int | None = None
-    # A deleted inspection read by a person who may be a second one, and whose verdicts can no longer be told apart
-    # from hidden first ones: ``counts`` is empty and ``reviewCount`` is not a count.
-    countsHidden: bool | None = None
     # The second part of reviewCount alone. Absent when there is none, and for a reader who must not know it.
     unconfirmedPassCount: int | None = None
     # Changes on every photo decision or undo, including confirmation of the machine verdict.

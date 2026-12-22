@@ -631,7 +631,7 @@ def _required_photo(a):
             or (a["stream"] == REJECTED_STREAM and a.get("sampled") and not a.get("withdrawn")))
 
 
-def pending_archives(project, run_ids, seen=None):
+def pending_archives(project, run_ids):
     """Archive hides ordinary work, never a required sample. Second opinions use their own queue."""
     from . import decision_records, photo_pages, store
 
@@ -642,11 +642,9 @@ def pending_archives(project, run_ids, seen=None):
         retired = {mid for mid, in db.execute("select id from jobs where json_extract(body,'$.deletedAt') is not null")}
     pending = set()
     with decision_records.connection(directory) as db:
-        if seen:
-            seen.ledger(db)
         for run in run_ids:
             rows = db.execute(f"""select json_extract(body,'$.modelId'),json_extract(body,'$.fieldAssignment')
-                                  from decisions where {_WAITING_REVIEW} and id>=? and id<?""",
+                                  from mes.decisions where {_WAITING_REVIEW} and id>=? and id<?""",
                               (run + "-", run + "."))
             if any(mid not in retired and _required_photo(json.loads(raw)) for mid, raw in rows):
                 pending.add(run)

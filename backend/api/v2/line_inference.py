@@ -8,7 +8,6 @@ import logging
 import re
 from pathlib import Path
 import threading
-from types import SimpleNamespace
 import uuid
 from typing import Annotated, Literal
 
@@ -18,7 +17,7 @@ from fastapi import APIRouter, File, Header, Query, Request, UploadFile
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from backend.assistant.catalogue import policy
-from . import calibration, decision_records, designation, drift_watch, field_evidence, inspection, inspection_region, line_commissioning, line_keys, pass_invariant, reader_view, review_claims, routes, shown, store, verdicts
+from . import calibration, decision_records, designation, drift_watch, field_evidence, inspection, inspection_region, line_commissioning, line_keys, pass_invariant, review_claims, routes, shown, store, verdicts
 from . import carried as repeats
 from .errors import ApiV2Error, not_found
 from .decision_reasons import DecisionReason, reason_details
@@ -1054,16 +1053,12 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
         user = inspection.actor(request)
         waiting = item.get("lineSecondCheck") or {}
         second = waiting.get("state") == "pending" and waiting.get("first") != user
-        from .access import second_person_reader, unaware
+        from .access import blind_reader, unaware
         actor = getattr(request.state, "team_actor", None)
-        blind = second_person_reader(project, state, actor)
-        # A second person's number counts what they can read: a waiting pass of someone else does not move it, and
-        # their decision on the record is then its second opinion. (A manager is one while they hold a second check.)
-        view = reader_view.Seen(project, state, blind) if blind else None
-        read = view.line(item) if view else item
-        if (body.revision != len(read["overrideHistory"])
-                # Nobody told this person that there is a decision to take back.
-                or (blind and (second or read is not item) and body.verdict is None)):
+        blind = blind_reader(project, state, actor)
+        if (body.revision != len(history)
+                # This account is not told that there is a decision to take back: the answer of an undecided record.
+                or (blind and second and body.verdict is None)):
             raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.")
         unreadable = False
         if basis == "photo" and body.verdict is not None:
@@ -1081,9 +1076,9 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
         event = line_action(item, user, body.verdict, percent=review_claims.percent(state),
                             decision_id=decision_id, checked=rests == "part", note=body.note.strip(), unreadable=unreadable)
         if event.get("secondCheck") in ("agreed", "disagreed"):
-            kept, hidden, _ = reader_view.visible(reader_view.entries_of(item), user, reader_view.weigh_line)
-            event["firstOpinionHidden"] = unaware(state, actor, SimpleNamespace(
-                kept=kept, hidden=hidden, waiting=hidden[-1] if hidden else None), decision_id, kind=None)
+            said = [entry for entry in history if isinstance(entry, dict)]
+            event["firstOpinionHidden"] = unaware(state, actor, next(
+                (entry for entry in reversed(said) if entry.get("actor") == waiting.get("first")), {}), said)
         if basis == "part" and body.verdict == "OK" and item.get("verdict") != "합격" and rests is None:
             if not shown.part_check_allowed(state):
                 raise ApiV2Error(422, "part_check_off", shown.PART_OFF)
@@ -1108,9 +1103,7 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
             for change in history:
                 if isinstance(change, dict):
                     change.pop("visibleMs", None)
-        if view:
-            item = view.line(item)
-        return dict(item, revision=len(item["overrideHistory"]))
+        return dict(item, revision=len(history))
 
 
 class LineSettlement(BaseModel):

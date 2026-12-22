@@ -171,12 +171,12 @@ it('현장 재검을 비운영 검사보다 먼저 열고 시험 건수를 별�
 });
 
 it('두 사람 확인만 남은 사진은 재검 수에서 한 번 뺀다', () => {
-  const holder = run({ id: 'h', reviewCount: 33, awaitingSecondCount: 7 });
+  const holder = run({ id: 'h', reviewCount: 33, unconfirmedPassCount: 7 });
   expect(openReviewCount(holder)).toBe(26);
   expect(openReviewCount(run({ reviewCount: 33 }))).toBe(33);
-  expect(openReviewCount(run({ reviewCount: 33, awaitingSecondCount: null }))).toBe(33);
+  expect(openReviewCount(run({ reviewCount: 33, unconfirmedPassCount: null }))).toBe(33);
   // 두 사람 확인만 남은 검사는 재검으로 열지 않는다.
-  const waiting = run({ id: 'w', reviewCount: 2, awaitingSecondCount: 2 });
+  const waiting = run({ id: 'w', reviewCount: 2, unconfirmedPassCount: 2 });
   expect(reviewQueue([waiting, holder])).toEqual({
     first: holder,
     total: 26,
@@ -1152,10 +1152,12 @@ it('사용 중지 모델의 사진은 처리 불가와 이전 판정 변경을 �
 
 it('두 번째 의견은 어떤 조건에서 낸 것인지 함께 적는다', () => {
   expect(secondCheckText('agreed')).toBe('두 사람 확인 동의');
-  expect(secondCheckText('agreed', 'hidden')).toContain('첫 판정이 가려진 상태에서 제출');
-  expect(secondCheckText('disagreed', 'readable')).toContain('첫 판정을 볼 수 있는 상태에서 제출');
+  expect(secondCheckText('agreed', 'hidden')).toContain('첫 확인자의 이름과 의견을 표시하지 않음');
+  expect(secondCheckText('disagreed', 'readable')).toContain(
+    '첫 확인자의 이름과 의견을 표시했거나 확인할 수 없음',
+  );
   // 모르는 것은 어느 쪽으로도 적지 않는다.
   const unknown = secondCheckText('agreed', 'unknown');
   expect(unknown).toContain('기록 없음');
-  expect(unknown).not.toMatch(/가려진|볼 수 있는/);
+  expect(unknown).not.toMatch(/표시하지 않음|표시했거나/);
 });

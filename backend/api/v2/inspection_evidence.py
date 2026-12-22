@@ -192,20 +192,17 @@ def read(db, pid):
 
 REGION_ANSWERS = """create table if not exists region_decisions(
     id integer primary key, pid integer, evidenceHash text, previous text,
-    decision text, actor text, at text, place text, before text)"""
+    decision text, actor text, at text, place text)"""
 
 
 def region_schema(db):
     """The history of people's answers to the regions of a photo. ``place`` (JSON) says where an answer stands among
     the actions on the photo: ``after`` (the photo's latest revision when it was given), ``seq`` (its number in the
     project's order) and ``held`` (what stood against a pass that it brought back). An answer of an earlier version
-    has none until the first start gives it one (``place_answers``): its time is no order. ``before`` (JSON) is the
-    answer repeated from an earlier inspection, before anyone answered here (``reader_view``)."""
+    has none until the first start gives it one (``place_answers``): its time is no order."""
     db.execute(REGION_ANSWERS)
-    known = {row[1] for row in db.execute("pragma main.table_info(region_decisions)")}
-    for column in ("place", "before"):
-        if column not in known:
-            db.execute(f"alter table main.region_decisions add column {column} text")
+    if "place" not in {row[1] for row in db.execute("pragma main.table_info(region_decisions)")}:
+        db.execute("alter table main.region_decisions add column place text")
 
 
 def region_answers(db, pid, tables=None):
@@ -252,9 +249,8 @@ def write(db, pid, details, *, seq=None):
             region_schema(db)
             rows = db.execute("select 1 from main.sqlite_master where name='decisions'").fetchone()
             after = db.execute("select max(revision) from main.decisions where pid=?", (pid,)).fetchone()[0] if rows else None
-            db.execute("""insert into region_decisions(pid,evidenceHash,previous,decision,actor,at,place,before)
-                          values(?,?,?,?,?,?,?,?)""",
+            db.execute("""insert into region_decisions(pid,evidenceHash,previous,decision,actor,at,place)
+                          values(?,?,?,?,?,?,?)""",
                        (pid,region["evidenceHash"],old.get("decision"),region["decision"],region.get("reviewer"),
-                        region["reviewedAt"],json.dumps(dict(after=after or 0, seq=seq)),
-                        json.dumps(old) if old.get("sourceRun") else None))
+                        region["reviewedAt"],json.dumps(dict(after=after or 0, seq=seq))))
     db.execute("insert or replace into evidence values(?,?)", (pid, json.dumps(details)))

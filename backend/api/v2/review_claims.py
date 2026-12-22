@@ -131,13 +131,13 @@ def second_check_matches(check, key, jid, row):
 
 
 def basis_of(opinion):
-    """``hidden`` or ``readable``: what the second person could know of the first opinion, as it was stored with
-    theirs; ``unknown`` for an opinion of a version that did not store it."""
+    """Whether the first person's name and opinion were displayed to the account that gave this second opinion, as it
+    was stored with it: ``hidden`` (not displayed), ``readable`` (displayed, or the server cannot say that they were
+    not) or ``unknown`` for an opinion of a version that did not store it. It says nothing of what the person knew."""
     return {True: "hidden", False: "readable"}.get(opinion.get("firstOpinionHidden"), "unknown")
 
 
-# The word for hiding stands only where the fact was stored with the opinion.
-BASIS_LABELS = {"hidden": "첫 판정이 가려진 상태에서 제출", "readable": "첫 판정을 볼 수 있는 상태에서 제출", "unknown": "기록 없음"}
+BASIS_LABELS = {"hidden": "표시하지 않음", "readable": "표시했거나 확인할 수 없음", "unknown": "기록 없음"}
 
 
 def photo_basis(state, jid, pid, revision):
@@ -220,12 +220,11 @@ def answered(check, source):
 UNCONFIRMED = ("pending", "unmatched")
 
 
-def unconfirmed_passes(db, state, run_id, photo_ids=None, *, outcomes=None):
-    """The photos of a run whose pass waits for its second person. ``outcomes``: ``reader_view.outcomes`` where the
-    connection shows the run as one person sees it."""
+def unconfirmed_passes(db, state, run_id, photo_ids=None):
+    """The photos of a run whose pass waits for its second person."""
     if not checking(state):
         return set()
-    waiting = {pid for pid, outcome in (outcomes or inspection_check_outcomes)(db, state, run_id, photo_ids) if outcome in UNCONFIRMED}
+    waiting = {pid for pid, outcome in inspection_check_outcomes(db, state, run_id, photo_ids) if outcome in UNCONFIRMED}
     if not waiting:
         return set()
     marks = ",".join("?" * len(waiting))
@@ -264,12 +263,12 @@ def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=Fals
     # (a decision without an author is not asked about, as below).
     if "photos" in tables and decided_columns(db):
         indexed = db.execute("select 1 from sqlite_master where type='index' and name=?", (DECIDED_INDEX,)).fetchone()
-        legacy = f"""select p.id, p.reviewer from main.photos p {f"indexed by {DECIDED_INDEX}" if indexed else ""}
-                     join main.status_items s on s.id=p.id
+        legacy = f"""select p.id, p.reviewer from photos p {f"indexed by {DECIDED_INDEX}" if indexed else ""}
+                     join status_items s on s.id=p.id
                      where p.decision is not null and trim(p.decision)!='' and coalesce(p.reviewer,'')!=''
                        and s.blocked=0 and s.pending=0 and s.processed=1 and s.bucket=json_quote(p.decision)
-                       {"and not exists (select 1 from main.decisions d where d.pid=p.id)" if "decisions" in tables else ""}
-                       {"and not exists (select 1 from main.evidence e where e.pid=p.id and json_extract(e.details,'$.sourceRun') is not null)"
+                       {"and not exists (select 1 from decisions d where d.pid=p.id)" if "decisions" in tables else ""}
+                       {"and not exists (select 1 from evidence e where e.pid=p.id and json_extract(e.details,'$.sourceRun') is not null)"
                         if "evidence" in tables else ""}"""
         if photo_ids is not None:
             legacy += " and p.id in (" + ",".join("?" for _ in photo_ids) + ")"
@@ -288,7 +287,7 @@ def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=Fals
 
 def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor):
     sql = """select d.pid, d.revision, d.event, d.decision, d.actor, d.at
-             from main.decisions d join main.status_items s on s.id=d.pid
+             from decisions d join status_items s on s.id=d.pid
              where d.event='decision' and d.revision>0
                and trim(d.decision)!='' and s.blocked=0 and s.pending=0 and s.processed=1
                and s.bucket=json_quote(d.decision)"""
@@ -297,23 +296,23 @@ def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_act
         # rule 2): undo rows and the actions they took back come after it without replacing it.
         # A repeated decision (the first row a repeat gets, ``photo_history.carried_row``) is the original's,
         # checked there; an undo that brings it back does not make it a new confirmation to check here.
-        sql += """ and not exists (select 1 from main.decision_actions c where c.pid=d.pid and c.revision=d.revision
+        sql += """ and not exists (select 1 from decision_actions c where c.pid=d.pid and c.revision=d.revision
                                      and json_extract(c.body,'$.kind')='carried')
-               and not exists (select 1 from main.decision_actions u where u.pid=d.pid
+               and not exists (select 1 from decision_actions u where u.pid=d.pid
                                      and json_extract(u.body,'$.kind')='undo'
                                      and json_extract(u.body,'$.target')=d.revision)
-               and not exists (select 1 from main.decisions newer
+               and not exists (select 1 from decisions newer
                                where newer.pid=d.pid and newer.revision>d.revision
-                                 and not exists (select 1 from main.decision_actions a where a.pid=newer.pid
+                                 and not exists (select 1 from decision_actions a where a.pid=newer.pid
                                                  and a.revision=newer.revision and json_extract(a.body,'$.kind')='undo')
-                                 and not exists (select 1 from main.decision_actions u where u.pid=newer.pid
+                                 and not exists (select 1 from decision_actions u where u.pid=newer.pid
                                                  and json_extract(u.body,'$.kind')='undo'
                                                  and json_extract(u.body,'$.target')=newer.revision))"""
     else:
-        sql += """ and not exists (select 1 from main.decisions newer
+        sql += """ and not exists (select 1 from decisions newer
                                    where newer.pid=d.pid and newer.revision>d.revision)"""
     if "decision_notes" in tables:
-        sql += """ and not exists (select 1 from main.decision_notes n
+        sql += """ and not exists (select 1 from decision_notes n
                                    where n.pid=d.pid and n.revision=d.revision)"""
     if photo_ids is not None:
         sql += " and d.pid in (" + ",".join("?" for _ in photo_ids) + ")"
@@ -331,11 +330,11 @@ def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_act
             yield row["pid"], outcome
 
 
-def pending_check_page(db, state, run_id, *, after, before, limit, outcomes=inspection_check_outcomes):
+def pending_check_page(db, state, run_id, *, after, before, limit):
     """Count the current range and keep only one page, even when earlier rows have disappeared."""
     ids = deque(maxlen=limit)
     total = preceding = 0
-    for pid, outcome in outcomes(db, state, run_id, ordered=True):
+    for pid, outcome in inspection_check_outcomes(db, state, run_id, ordered=True):
         if outcome != "pending":
             continue
         total += 1
@@ -353,10 +352,10 @@ def pending_check_page(db, state, run_id, *, after, before, limit, outcomes=insp
 CHECK_LABELS = {"pending": "대기", "agreed": "동의", "disagreed": "다른 의견", "unmatched": "대조 불가"}
 
 
-def inspection_check_progress(db, state, run_id, *, by_photo=None, outcomes=inspection_check_outcomes):
+def inspection_check_progress(db, state, run_id, *, by_photo=None):
     """Count the same sample for every role, including the first reviewer."""
     counts = dict(pending=0, agreed=0, disagreed=0, unmatched=0)
-    for pid, outcome in outcomes(db, state, run_id):
+    for pid, outcome in inspection_check_outcomes(db, state, run_id):
         counts[outcome] += 1
         if by_photo is not None:
             by_photo[pid] = CHECK_LABELS[outcome]

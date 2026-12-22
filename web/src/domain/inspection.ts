@@ -147,11 +147,11 @@ export function watchPeriods(
 
 /**
  * 첫 판정이 필요한 재검 수. 두 번째 사람의 확인만 남은 사진은 재검으로 세지만 여기서 다시 판정하지 않는다.
- * 두 사람 확인을 맡은 담당자에게는 그 사진 수가, 그 밖의 사람에게는 확인을 기다리는 합격 수가 온다.
+ * 그 사진이 일반 재검으로 나오는 검사자에게는 이 수가 오지 않으며, 재검 수 전체가 할 일이다.
  */
 export const openReviewCount = (
-  run: Pick<InspectionRun, 'reviewCount' | 'awaitingSecondCount' | 'unconfirmedPassCount'>,
-): number => run.reviewCount - (run.awaitingSecondCount ?? run.unconfirmedPassCount ?? 0);
+  run: Pick<InspectionRun, 'reviewCount' | 'unconfirmedPassCount'>,
+): number => run.reviewCount - (run.unconfirmedPassCount ?? 0);
 
 /** 열려 있는 재검 중 현장 검사가 먼저다. 같은 용도 안에서는 최근 접수한 검사부터 연다. */
 export function reviewQueue(runs: readonly InspectionRun[]) {
@@ -407,6 +407,8 @@ export function decisionStatus(row: InspectionRow, who: string | null, sorting =
   }
   if (row.verdict === 'REVIEW')
     return row.returnedForDisagreement ? M.decisionReturned : M.decisionPending;
+  // 확정 이력이 있는 사진의 불합격은 모델의 판정이라고 적지 않는다 (표시하지 않는 첫 의견일 수 있다).
+  if (row.verdict === 'NG' && row.decisionRevision) return M.verdict.NG;
   if (row.verdict) return M.decisionAutomatic[row.verdict];
   return row.prediction ? M.decisionSorted : M.decisionWaiting;
 }

@@ -202,15 +202,17 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
           manager: item.access.actions.includes('manage'),
         });
       const project = byId.get(item.projectId);
-      if (!project || !item.reviewRunId || item.awaitingReviewCount <= 0) continue;
+      // 두 번째 확인만 남은 사진은 두 사람 확인 줄에서 세므로 재검에서 한 번 뺀다.
+      const total = item.awaitingReviewCount - (item.unconfirmedPassCount ?? 0);
+      if (!project || !item.reviewRunId || total <= 0) continue;
       entries.push({
         project,
         runId: item.reviewRunId,
         runCount: review ? openReviewCount(review) : null,
         runName: review?.displayName ?? null,
         runCreatedAt: review?.createdAt ?? null,
-        total: item.awaitingReviewCount,
-        trialCount: item.trialReviewCount ?? 0,
+        total,
+        trialCount: (item.trialReviewCount ?? 0) - (item.trialUnconfirmedPassCount ?? 0),
         runs: null,
       });
     }

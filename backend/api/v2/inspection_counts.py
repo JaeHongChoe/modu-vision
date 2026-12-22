@@ -82,24 +82,19 @@ def model_inputs_checked(db):
     return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='invalidated_model_ids'").fetchone())
 
 
-def _by(db, index):
-    """Name the index of the stored table. A reader's view in front of it (``reader_view``) has none to name."""
-    return "" if db.execute("SELECT 1 FROM sqlite_temp_master WHERE name='evidence'").fetchone() else "INDEXED BY " + index
-
-
 def has_model_hold(db):
-    return bool(db.execute(f"""SELECT 1 FROM evidence {_by(db, 'invalidated_model_ids')}
+    return bool(db.execute("""SELECT 1 FROM evidence INDEXED BY invalidated_model_ids
                               WHERE json_extract(details,'$.modelInputIssue')=1 LIMIT 1""").fetchone())
 
 
 def model_review_count(db):
-    return db.execute(f"""SELECT count(*) FROM evidence {_by(db, 'invalidated_model_ids')}
+    return db.execute("""SELECT count(*) FROM evidence INDEXED BY invalidated_model_ids
                          WHERE json_extract(details,'$.modelInputIssue')=1
                          AND json_extract(details,'$.needsReview')=1""").fetchone()[0]
 
 
 def invalidated_review_count(db):
-    return db.execute(f"""SELECT count(*) FROM evidence {_by(db, 'invalidated_input_ids')}
+    return db.execute("""SELECT count(*) FROM evidence INDEXED BY invalidated_input_ids
                          WHERE json_extract(details,'$.inputIssue') IS NOT NULL
                          AND json_extract(details,'$.needsReview')=1""").fetchone()[0]
 
@@ -174,19 +169,6 @@ def _check_old_models(db, root):
                   WHERE json_extract(details,'$.modelInputIssue')=1""")
 
 
-def status_sql(photos="photos"):
-    """How each photo counts: processed, its verdict, waiting for a person, held."""
-    return f"""SELECT id, processed, json_quote(coalesce(decision, verdict, prediction)) AS bucket,
-               (decision IS NULL AND verdict='REVIEW') IS 1 AS pending, blocked
-          FROM (SELECT id, result IS NOT NULL AS processed, json_extract(result,'$.prediction') AS prediction,
-                  CASE WHEN blocked OR errored THEN 'REVIEW' ELSE json_extract(result,'$.verdict') END AS verdict,
-                  CASE WHEN blocked OR (errored AND decision!='NG') THEN NULL ELSE decision END AS decision, blocked
-             FROM (SELECT p.*, coalesce(json_extract(e.details,'$.needsReview'),0)=1 AS blocked,
-                     (json_extract(result,'$.processingError') IS NOT NULL OR json_extract(result,'$.reason') IN
-                     ('processing_failed','unreadable','too_large','engine_error','model_evidence_unavailable')) AS errored
-                     FROM {photos} p LEFT JOIN evidence e ON p.id=e.pid))"""
-
-
 def initialize(db, *, legacy_root=None):
     db.execute("CREATE TABLE IF NOT EXISTS evidence(pid INTEGER PRIMARY KEY, details TEXT NOT NULL)")
     db.execute("CREATE INDEX IF NOT EXISTS completed_photo_ids ON photos(id) WHERE result IS NOT NULL")
@@ -201,7 +183,16 @@ def initialize(db, *, legacy_root=None):
                   WHERE json_extract(details,'$.needsReview')=1""")
     _check_old_inputs(db, legacy_root)
     _check_old_models(db, legacy_root)
-    db.execute("CREATE VIEW status_values AS " + status_sql())
+    db.execute("""CREATE VIEW status_values AS
+        SELECT id, processed, json_quote(coalesce(decision, verdict, prediction)) AS bucket,
+               (decision IS NULL AND verdict='REVIEW') IS 1 AS pending, blocked
+          FROM (SELECT id, result IS NOT NULL AS processed, json_extract(result,'$.prediction') AS prediction,
+                  CASE WHEN blocked OR errored THEN 'REVIEW' ELSE json_extract(result,'$.verdict') END AS verdict,
+                  CASE WHEN blocked OR (errored AND decision!='NG') THEN NULL ELSE decision END AS decision, blocked
+             FROM (SELECT p.*, coalesce(json_extract(e.details,'$.needsReview'),0)=1 AS blocked,
+                     (json_extract(result,'$.processingError') IS NOT NULL OR json_extract(result,'$.reason') IN
+                     ('processing_failed','unreadable','too_large','engine_error','model_evidence_unavailable')) AS errored
+                     FROM photos p LEFT JOIN evidence e ON p.id=e.pid))""")
     db.execute("""CREATE TABLE status_items(id INTEGER PRIMARY KEY, processed, bucket, pending, blocked)""")
     db.execute("""CREATE TABLE status_counts(processed, bucket, pending, blocked, n INTEGER NOT NULL,
                                               PRIMARY KEY(processed,bucket,pending,blocked)) WITHOUT ROWID""")

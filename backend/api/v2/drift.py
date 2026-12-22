@@ -12,7 +12,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
-from . import alert_mail, decision_records, reader_view, routes, store, verdicts
+from . import alert_mail, decision_records, routes, store, verdicts
 from .errors import ApiV2Error
 from .operation_time import midnight_utc, server_zone, zone_name
 
@@ -192,7 +192,7 @@ def day_rows(db, day, model, directory, modes, zone, checks=None):
     lower = decision_records._ledger_bound(midnight_utc(day, zone))
     upper = decision_records._ledger_bound(midnight_utc(day + timedelta(days=1), zone))
     rows = [json.loads(r[0]) for r in db.execute(
-        "select body from decisions where at>=? and at<? and json_extract(body,'$.modelId')=? "
+        "select body from mes.decisions where at>=? and at<? and json_extract(body,'$.modelId')=? "
         "and coalesce(json_extract(body,'$.trial'),0)=0 and json_extract(body,'$.verdict') is not '건너뜀' order by at,id",
         (lower, upper, model))]
     for row in rows:
@@ -222,8 +222,6 @@ def drift_report(project_id: str, request: Request, days: int = Query(7, ge=1, l
     today = datetime.now(zone).date()
     directory = store.v2_dir(project)
     with decision_records.connection(directory) as db:
-        if seen := reader_view.of(request, project):
-            seen.ledger(db)
         buckets = []
         modes = {}
         for offset in reversed(range(days)):

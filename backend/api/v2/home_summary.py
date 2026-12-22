@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
-from . import access, inspection, photo_pages, reader_view, routes, store
+from . import access, inspection, photo_pages, routes, store
 from .errors import ApiV2Error
 from . import operations_status
 
@@ -24,6 +24,9 @@ class HomeRun(BaseModel):
     id: str
     # Only this inspection. HomeProject.awaitingReviewCount covers every active run.
     reviewCount: int
+    # The part of reviewCount that waits for a second person and is offered as a second check. Absent when there is
+    # none, and for an account for which such a photo is an ordinary re-check (``access.plain_reader``).
+    unconfirmedPassCount: int | None = None
     trial: bool = False
     displayName: str
     modelId: str
@@ -67,8 +70,11 @@ class HomeProject(BaseModel):
     passCriterion: PassCriterion | None = None
     latestFieldNotice: FieldNotice | dict | None = None
     latestInputNotice: operations_status.InputStoppedNotice | None = None
+    # The same number for every reader. To list a photo once among the things to do, take unconfirmedPassCount from it.
     awaitingReviewCount: int
     trialReviewCount: int = 0
+    unconfirmedPassCount: int | None = None
+    trialUnconfirmedPassCount: int | None = None
 
 
 class StorageWarning(BaseModel):
@@ -138,17 +144,15 @@ def should_retrain(project, model_id, *, approval_missing=False):
 
 
 def open_reviews(run):
-    """The re-checks somebody has to decide first. Those that wait for a second person are listed as second checks.
-    Who may still be asked for a second opinion gets the number of those photos, everybody else that of the passes."""
-    waiting = run.get("awaitingSecondCount")
-    return run["reviewCount"] - (run.get("unconfirmedPassCount") or 0 if waiting is None else waiting)
+    """What of a run somebody has to decide first. The rest is offered as second checks (``review_queue``)."""
+    return run["reviewCount"] - (run.get("unconfirmedPassCount") or 0)
 
 
 def review_queue(runs):
     """Prefer real inspection work while preserving newest-first order within each group."""
     pending = [run for run in runs if open_reviews(run)]
     first = next((run for run in pending if not run.get("trial")), next(iter(pending), None))
-    return first, sum(open_reviews(run) for run in pending if run.get("trial"))
+    return first, sum(run["reviewCount"] for run in runs if run.get("trial"))
 
 
 def _ready_for_training(task, counts):
@@ -174,18 +178,15 @@ def summarize(project, actor=None):
                               ORDER BY added,id LIMIT 1""").fetchone()
         state["jobs"] = dict((jid, json.loads(body)) for jid, body in db.execute("select id, body from jobs"))
     archives = state.get("archivedInspections", {})
-    seen = reader_view.for_account(project, state, actor)
-    required = field_evidence.pending_archives(project, {jid for jid, info in archives.items() if not info.get("deletedAt")},
-                                               seen)
+    required = field_evidence.pending_archives(project, {jid for jid, info in archives.items() if not info.get("deletedAt")})
     runs, names = [], {}
-    reader = None if seen else access.review_reader(project, state, actor)
     for root in inspection.home(project).glob("[!.]*"):
         if ((root.name in archives and root.name not in required)
                 or root.is_symlink() or not (root / "run.sqlite").is_file()):
             continue
         try:
             run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names,
-                                    check_state=state, reader=reader, seen=seen)
+                                    check_state=state, told=access.plain_reader(state, actor) is None)
             if root.name not in archives or run["reviewCount"]:
                 runs.append(run)
         except inspection.UnlinkedInspection:
@@ -197,7 +198,9 @@ def summarize(project, actor=None):
     latest = next(iter(runs), None)
     review_run, trials = review_queue(runs)
     blocked = sum(run["needsReviewCount"] for run in runs)
-    awaiting = sum(open_reviews(run) for run in runs)
+    awaiting = sum(run["reviewCount"] for run in runs)
+    waiting = {name: sum(run.get("unconfirmedPassCount") or 0 for run in runs if run.get("trial") or name != "trial") or None
+               for name in ("all", "trial")}
     designated = routes.active_model(project, state)
     model_id = designated or routes._latest_model(state, kind=project_model_kind(project))
     if latest:
@@ -235,8 +238,6 @@ def summarize(project, actor=None):
                 notice = json.loads(last[0]) if last else None
                 if facts.get("fieldReason") in field_evidence.MODEL_STOPS:
                     notice = field_evidence.stop_notice(db, designated, config["target"], facts["fieldReason"])
-            if access.hides_field_figures(project, state, actor):
-                notice = None  # it names the photo and carries the counts; that the pass is held stays visible
         # Show the operating classifier's current role. A category-only run
         # never issues pass/fail decisions, even if a previous role left a
         # hold in the field evidence. Keep historical notices and run counts.
@@ -262,7 +263,8 @@ def summarize(project, actor=None):
                 passCriterion=criterion or None, passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
                 latestRun=latest, reviewRunId=review_run["id"] if review_run else None, reviewRun=review_run,
                 task=project["task"], coverUrl=routes._thumbnail_url(project, cover[0]) if cover else None,
-                reviewCount=awaiting - blocked, needsReviewCount=blocked, awaitingReviewCount=awaiting)
+                reviewCount=awaiting - blocked, needsReviewCount=blocked, awaitingReviewCount=awaiting,
+                unconfirmedPassCount=waiting["all"], trialUnconfirmedPassCount=waiting["trial"])
 
 
 @router.get("/home", openapi_extra=policy("read"))

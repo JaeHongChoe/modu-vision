@@ -407,9 +407,9 @@ def test_second_check_belongs_only_to_the_current_human_sorting_decision(server,
             assert photo["secondCheck"] == ("agreed" if action == "agree" else "pending")
             assert photo["decision"] == kind and "firstReviewer" not in photo
         exported = api.get(run + "/results.csv").content.decode("utf-8-sig").splitlines()
-        assert exported[0].endswith(",두 사람 확인,두 번째 의견 제출 조건")
+        assert exported[0].endswith(",두 사람 확인,첫 확인자의 이름과 의견 표시 여부")
         assert exported[1].endswith(
-            ",동의,첫 판정을 볼 수 있는 상태에서 제출" if action == "agree" else ",대기,")
+            ",동의,표시했거나 확인할 수 없음" if action == "agree" else ",대기,")
     assert not second()
 
 

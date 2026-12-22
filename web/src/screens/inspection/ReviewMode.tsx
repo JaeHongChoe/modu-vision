@@ -120,7 +120,7 @@ export function ReviewMode({
   rank,
   more,
   check,
-  hideDecision = false,
+  ownDecision = false,
   assignment,
   listLabel = M.filterAll,
   returnToToday = false,
@@ -149,8 +149,8 @@ export function ReviewMode({
    * 사진·근거·확대는 그대로 쓴다.
    */
   check?: ReactNode;
-  /** 앞선 판정을 보지 않는 두 사람 확인: 사진의 지금 판정을 가리고, 단축키 안내도 직접 판정으로 바꾼다. */
-  hideDecision?: boolean;
+  /** 동의 여부가 아니라 합격·불합격을 직접 고르는 두 사람 확인: 단축키 안내를 직접 판정으로 바꾼다. */
+  ownDecision?: boolean;
   /** 오늘에서 맡은 사진을 보고 있을 때만 맡기 해제를 보인다. */
   assignment?: ReactNode;
   listLabel?: string;
@@ -467,7 +467,7 @@ export function ReviewMode({
   const countKeys = rowPending && !unavailable ? Math.min(9, choices.length) : 0;
   const digitKeys = countKeys === 0 ? null : countKeys === 1 ? '1' : `1–${countKeys}`;
   const shortcutRows = check
-    ? hideDecision
+    ? ownDecision
       ? SC.reviewSecondBlind(hasOverlay)
       : SC.reviewSecond(hasOverlay)
     : unavailable || locked
@@ -901,18 +901,14 @@ export function ReviewMode({
             {row.name}
           </p>
           <div className="row review-verdict">
-            {hideDecision ? (
-              <Pill>{SC.hiddenDecision}</Pill>
-            ) : (
-              <VerdictBadge tone={tone}>{word}</VerdictBadge>
-            )}
+            <VerdictBadge tone={tone}>{word}</VerdictBadge>
             {row.needsReview && <Pill tone="warn">{M.decisionRecheck}</Pill>}
             {patch && <Pill tone="warn">{M.experimentalTag}</Pill>}
             {!blind && !independent && project.task !== 'anomaly' && ranked && rank && (
               <Suspicion score={rank(row)} />
             )}
           </div>
-          {!hideDecision && <RecordedVerdict row={row} />}
+          <RecordedVerdict row={row} />
           {changedNormal && !independent && !blind && !check && (
             <p className="small warn-text" role="note">
               {watchHistory.previous(normal)}

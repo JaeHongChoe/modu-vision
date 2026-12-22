@@ -223,9 +223,6 @@ def _project_view(project: dict, state: dict, actor=None, *, request=None, detec
     cover = min((item for item in photos.items() if not item[1].get("inputIssue")),
                 key=lambda item: item[1]["added_at"], default=None)
     roles = _roles(project, state, detector_counts=detector_counts)
-    from . import access as team_access
-    if team_access.hides_field_figures(project, state, actor) and roles.get("validationPolicy"):
-        roles["validationPolicy"] = team_access.without_field_figures(roles["validationPolicy"])
     if missing := unlinked_inspections(request, project):
         roles["unlinkedInspections"] = len(missing)
     if project["task"] == "classification" and store.normal_names(state) == []:
@@ -2691,6 +2688,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     if project["task"] not in ("detection","anomaly","segmentation","text_reading","image_enhancement"):
         _classification(project)
     entry = require_model_kind(project, model_id, kind="managed")
+    told = getattr(request.state, "plain_reader", None) is None    # inspection.told
     from .display_names import display_zone, model_reference
     name = model_reference(project, model_id, entry=entry, zone=display_zone(request))
     if entry.get("deletedAt"):
@@ -2746,7 +2744,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
             criterion = designation.operating_criterion(project, state, model_id)
             facts = designation.describe_field_policy(facts, criterion)
         result = dict(result, validationRecall=validation_recall(project["task"], result, counts),
-                      operatingEvidence=_evidence_view(model_id, facts, store.miss_rate_target(state)),
+                      operatingEvidence=_evidence_view(model_id, facts, store.miss_rate_target(state), told=told),
                       passEvidence=dict(result.get("passEvidence") or {}, allowAutomaticPass=not facts["reviewAllNormal"]))
         result.pop("fieldConfig", None)
     assessment = None
@@ -2758,7 +2756,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
             assessment = classification_assessment.read(project, live, model_id, live["jobs"][model_id])
             if assessment:
                 result = dict(result, validationPolicy=assessment.policy)
-        result = dict(result, operatingEvidence=_operating_evidence(project, model_id, result, live))
+        result = dict(result, operatingEvidence=_operating_evidence(project, model_id, result, live, told=told))
         if includeCurrentLabels and project["task"] == "classification":
             # Keep frozenResults and every mistake's training answer unchanged. The correction UI
             # needs a separate, current revision even when the photo was relabelled or removed.
@@ -2780,15 +2778,10 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     # A held-out result that cannot be replayed keeps its stored figures (never fewer misses).
     replayed = assessment and not (result.get("split") == "test" and assessment.unavailable(live["jobs"][model_id]))
     evaluation = assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, result)
-    from . import access as team_access
-    if team_access.hides_field_figures(project, state, getattr(request.state, "team_actor", None)):
-        result = team_access.without_field_figures(result)
-        result = dict(result, **{key: team_access.without_field_figures(result[key])
-                                 for key in ("operatingEvidence", "validationPolicy") if key in result})
     return dict(result, evaluationFacts=evaluation)
 
 
-def _operating_evidence(project, model_id, result, state=None):
+def _operating_evidence(project, model_id, result, state=None, *, told=True):
     if state is None:
         state = store.read_state(project)
     target = store.miss_rate_target(state)
@@ -2815,10 +2808,17 @@ def _operating_evidence(project, model_id, result, state=None):
         from . import designation
         criterion = designation.operating_criterion(project, state, model_id)
         facts = designation.describe_field_policy(facts, criterion)
-    return _evidence_view(model_id, facts, target)
+    return _evidence_view(model_id, facts, target, told=told)
 
 
-def _evidence_view(model_id, facts, target):
+def _evidence_view(model_id, facts, target, *, told=True):
+    """``told``: whether the account asking is told which photos wait for their second person
+    (``inspection.told``). For the others such a photo is one more photo to decide."""
+    if not told and (field := facts.get("fieldEvidence")):
+        field = {key: value for key, value in field.items() if key != "secondChecksPending"}
+        if field.get("waitingForReview"):
+            field["waitingForReview"] = {key: value for key, value in field["waitingForReview"].items() if key != "secondCheck"}
+        facts = dict(facts, fieldEvidence=field)
     n = facts.get("independentDefects", 0)
     misses = facts.get("independentMisses", 0)
     held = bool(facts.get("reason") and not facts.get("autoOkOverride"))

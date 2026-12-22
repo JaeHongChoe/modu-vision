@@ -340,10 +340,4 @@ def routing_forecast(project_id: str, model_id: str, request: Request):
     """With the current setting, how many photos per day go to a person, and what automatic pass still needs."""
     project = routes._project(request)
     routes._model(request, project, model_id)
-    answer = forecast(request, project, model_id)
-    from . import access
-    if access.hides_field_figures(project, store.metadata(project)[0], getattr(request.state, "team_actor", None)):
-        # What the confirmed photos add up to, and the steps that follow from it.
-        answer.update(field=None, fieldBatch=None, fastest=[
-            step for step in answer["fastest"] if step not in ("finish_pass_candidates", "confirm_defects")])
-    return answer
+    return forecast(request, project, model_id)

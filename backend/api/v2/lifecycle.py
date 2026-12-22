@@ -333,14 +333,7 @@ def disk_report(path, categories):
 @router.get(PROJECT + "/disk-usage", openapi_extra=policy("read"))
 def project_disk_usage(project_id: str, request: Request) -> DiskReport:
     project = routes._project(request)
-    counted = set()
-    if getattr(request.state, "hidden_reader", None):
-        # The size of an inspection's store tells how many decisions it holds. It is left out for whoever must not
-        # know that there is one, whether there is or not.
-        for path in inspection.home(project).glob("*/run.sqlite*"):
-            size = path.lstat()
-            counted.add((size.st_dev, size.st_ino))
-    return disk_report(project["project_dir"], project_bytes(project,counted,include_shared=True))
+    return disk_report(project["project_dir"], project_bytes(project,set(),include_shared=True))
 
 
 @router.get("/server/disk-usage", openapi_extra=policy("read", role="admin"))

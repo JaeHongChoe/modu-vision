@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
-from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, photo_pages, reader_view, routes, store
+from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, photo_pages, routes, store
 from .model_kind import active_model
 from . import watch
 from .errors import ApiV2Error, not_found
@@ -392,24 +392,6 @@ def save_reviewed_criterion(project_id: str, request: Request, body: ReviewedCri
     return designation.save_pass_criterion(project_id, request, body)
 
 
-def withdrawn_line_passes(directory, reader):
-    """``carried.waiting`` for whoever must not learn a first verdict: a record another person passed again, and
-    that waits for a second person, is still listed. Its absence would tell that it was passed."""
-    from . import carried
-    waits = """from mes.line_copies c left join mes.decisions d on d.id=c.id
-               where c.state=? or (json_extract(d.body,'$.lineSecondCheck.state')='pending'
-                                   and json_extract(d.body,'$.lineSecondCheck.first') is not ?
-                                   and json_type(d.body,'$.sourceDecisionChanged')='object')"""
-    with decision_records.connection(directory) as db:
-        count = db.execute("select count(*) " + waits, (carried.WITHDRAWN, reader)).fetchone()[0]
-        rows = db.execute("""select c.id,c.reason,c.at,json_extract(d.body,'$.name'),json_extract(d.body,'$.partId'),
-                             coalesce(json_extract(d.body,'$.fieldImageAvailable'),0) """ + waits
-                          + " order by c.at desc, c.id limit ?", (carried.WITHDRAWN, reader, carried.SHOWN)).fetchall()
-    return dict(count=count, items=[
-        dict(decisionId=identifier, reason=reason, at=at, name=name, reviewable=bool(kept),
-             **({"partId": part} if part else {})) for identifier, reason, at, name, part, kept in rows]) if count else None
-
-
 @router.get("/operations-status", openapi_extra=policy("read"))
 def operations_status(project_id: str, request: Request) -> OperationsStatus:
     project = routes._project(request)
@@ -453,18 +435,14 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
         carried.ensure(project)
         result["returnedInheritedDecisions"] = carried.returned(project)
         result["pendingInheritedReturns"], result["withdrawnLinePasses"] = carried.waiting(project)
-        if reader := getattr(request.state, "blind_reader", None) or getattr(request.state, "hidden_reader", None):
-            result["withdrawnLinePasses"] = withdrawn_line_passes(directory, reader)
         result["upgradedLinePasses"] = carried.adopted(project)
         result["singlePersonLinePasses"] = carried.single_passes(project)
         result["legacyHistoryHeld"] = carried.legacy_held(project)
         from . import live_copies
-        result["passCopyIssues"] = live_copies.issues(project, reader_view.of(request, project))
+        result["passCopyIssues"] = live_copies.issues(project)
         result["upgradedPassCopies"] = live_copies.upgraded(project)
         with decision_records.connection(directory) as db:
             db.execute("begin")
-            if seen := reader_view.of(request, project):
-                seen.ledger(db)
             if window := line_commissioning.current(db):
                 result["lineCommissioning"] = dict(keyName=window["keyName"], openedAt=window["openedAt"],
                                                    expiresAt=window["expiresAt"])
@@ -477,7 +455,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
             if withdrawal and model and withdrawal.get("modelId") == model:
                 from .operation_trends import quarter
                 held_open = db.execute(
-                    "select coalesce(sum(held_open),0) from trend_totals where model=? and q>=?",
+                    "select coalesce(sum(held_open),0) from mes.trend_totals where model=? and q>=?",
                     (model, quarter(withdrawal["at"]))).fetchone()[0]
                 result["exceptionWithdrawal"] = dict(modelId=model, at=withdrawal["at"], message=withdrawal["reason"],
                                                      heldOpenCount=held_open,

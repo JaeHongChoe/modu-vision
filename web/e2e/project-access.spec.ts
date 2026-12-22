@@ -64,12 +64,12 @@ test('설정의 입력과 단추는 페이지 폭으로 늘어나지 않고, 저
   await expect(page.getByText('저장했습니다.')).toHaveCount(0);
 });
 
-test('두 사람 확인: 앞선 판정 표시 안 함은 확인 설정 옆에서 켜고 끄며, 담당자는 사람별 검토 속도를 본다', async ({
+test('두 사람 확인: 첫 확인자의 이름과 의견 표시 안 함은 확인 설정 옆에서 켜고 끄며, 담당자는 사람별 검토 속도를 본다', async ({
   page,
 }) => {
   await page.goto(settings('manager'));
   await page.locator('summary', { hasText: '두 사람 확인' }).click();
-  const blind = page.getByRole('checkbox', { name: '앞선 판정을 표시하지 않고 확인' });
+  const blind = page.getByRole('checkbox', { name: '첫 확인자의 이름과 의견을 표시하지 않고 확인' });
   // 처음에는 켜져 있다
   await expect(blind).toBeChecked();
   await blind.uncheck();
