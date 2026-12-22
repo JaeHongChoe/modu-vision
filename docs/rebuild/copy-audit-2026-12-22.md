@@ -307,3 +307,46 @@
 | 설명서 | `inspector.md`의 라인 두 사람 확인(`앞선 판정이 표시되지 않으므로 사진만 보고 판정합니다`), `quality.md`의 단축키와 승인 카드 |
 
 이 작업의 화면과 보고서는 두 번째 의견이 가려진 채 나왔다는 기록을 새로 남기거나 표시하지 않습니다.
+
+### 10.9 독립 검토 뒤에 실행한 확인
+
+`mvr`은 개발 서버, `mvl`은 작업용 컴퓨터, `mvg`는 GitHub Actions에서 돌린 것입니다. `62ff7757b` 뒤의 커밋은 이 보고서만 바꿉니다.
+
+| 확인 | 커밋 | 실행한 곳 | 통과 | 실패 | 건너뜀 |
+| --- | --- | --- | --- | --- | --- |
+| 형 검사, eslint와 prettier, 빌드 | `62ff7757b` | `mvg` 51146114753 | 오류 없음 | | |
+| 웹 단위 시험 전체(203개 파일) | `62ff7757b` | `mvg` 51146114753 | 2075 | 0 | 0 |
+| 그 가운데 `crosscheckCopy20261222.test.ts` | `62ff7757b` | `mvg` 51146114753 | 29 | 0 | 0 |
+| 그 가운데 `manualPhrases.test.ts` / `hygiene.test.ts` / `manual.test.ts` | `62ff7757b` | `mvg` 51146114753 | 7 / 3 / 117 | 0 | 0 |
+| 웹 단위 시험 전체 | `70ad9440d` | `mvr` | 2075 | 0 | 0 |
+| `test_crosscheck_copy_2026_12_22.py` | `f7a8aa0bb` | `mvl` | 6 | 0 | 0 |
+| 서버 시험 9개 파일(위 파일 포함) | `dfffc8861` | `mvl` | 293 | 0 | 0 |
+| 가짜 서버 브라우저 시험 전체 | `62ff7757b` | `mvg` 51150147583 | 493 | 1 | 53 |
+| 팀 서버 전체 | `f7a8aa0bb` | `mvg` 51143466160 | 74 | 3 | 2 |
+| 팀 서버: admin-setup 전체, `roles:557`, `photo-work:681` | `62ff7757b` | `mvr` | 16 | 0 | 0 |
+| 실제 서버: line, line-review, line-confirm-click, operation 5개 파일 | `70ad9440d` | `mvr` | 12 | 2 | 0 |
+| 실제 서버: setting-criteria, today 2개 파일, trends, `review-state:578` | `f7a8aa0bb` | `mvr` | 20 | 0 | 0 |
+| 실제 서버: status-reads, watch-markers | `f7a8aa0bb` | `mvr` | 14 | 0 | 0 |
+| 실제 서버: field, journey(`:1018` 제외) | `f7a8aa0bb` | `mvr` | 23 | 0 | 0 |
+| 실제 서버: `report-cover:77`, `operation:921`, `apply:715` | `f7a8aa0bb` | `mvr` | 3 | 0 | 0 |
+| 실제 서버: review-state, lifecycle, operation, journey, report-cover, field | `62ff7757b` | `mvg` 51155050563 | 35 | 0 | 1 |
+| 실제 서버: apply | `62ff7757b` | `mvg` 51162067154 | 2 | 0 | 0 |
+| 도우미 전체 | `f7a8aa0bb` | `mvr` | 43 | 0 | 0 |
+
+서버 코드는 `dfffc8861` 뒤로 바뀌지 않았습니다. crosscheck-drift, organize, pass-progress는 아래에서 멈춘 `70ad9440d`의 실행에서 통과했습니다.
+
+`mvg` 51155050563의 건너뜀 1건은 `journey:1380`(이상 영역 찾기, 그 기계에 이상 탐지 엔진이 없음)이며 개발 서버에서 통과했습니다.
+
+**마지막 실행에 남은 실패**
+
+- `e2e/training-state.spec.ts:106` `불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 품질이 모자랄 때 하는 일을 말한다`: 병합 후보에서도 그 기계에서 실패하는 알려진 경우입니다. 개발 서버의 `70ad9440d` 실행에서는 실패하지 않았습니다.
+- 팀 서버의 3건은 GitHub Actions 기계에 이상 탐지 엔진과 사전 학습 설정이 없어 실패했고, 개발 서버에서 모두 통과했습니다: `admin-setup.spec.ts` `관리자: 요약은 서버의 계정·백업·사전 학습 상태와 같고, 구성원은 승인 정보를 읽기만 한다`, `photo-work.spec.ts:681` `보기 전용은 분할과 실험용 모델의 평가를 다시 읽고 원본 없이 위치 후보를 확인한다`, `roles.spec.ts:557` `표본 설정을 불러오지 못하면 목표를 보존하고 설정 카드에서 재시도한다`.
+
+**앞선 실행의 실패(모두 뒤의 실행에서 통과)**
+
+- 개발 서버의 부하가 70~100일 때 CPU 학습 하나가 제한 시간 안에 끝나지 않아, 같은 서버에서 뒤에 도는 시험이 학습 차례를 받지 못했습니다. `70ad9440d`의 실행 두 번을 이 때문에 중간에 멈췄습니다. 첫 실행은 통과 56, 실패 14, 중단 2, 미실행 59였고, 나눠 돌린 둘째 묶음은 통과 19, 실패 5, 중단 1, 미실행 33이었습니다.
+- 첫 실행의 실패: `apply:103`, `apply:715`, `field:83`, `journey:111`, `journey:267`, `journey:423`, `journey:455`, `journey:1018`, `journey:1380`, `lifecycle:28`, `operation-reentry:8`, `line:42`, `operation-review-order:6`, `operation-samples:9`
+- 둘째 실행의 실패: `operation:799`, `operation:921`, `lifecycle:28`, `report-cover:77`, `review-state:143`, `review-state:441`, `review-state:578`. `review-state:729`는 멈출 때 중단했습니다.
+- 가짜 서버(`70ad9440d`, 통과 492, 실패 2, 건너뜀 53): `oriented.spec.ts:7`은 다시 3회 모두 통과했고, `review-state.spec.ts:86`은 3회 중 1회 실패했습니다. `62ff7757b`의 전체 실행에서는 둘 다 통과했습니다. `review-state.spec.ts:86`은 부하가 높으면 다시 실패할 수 있습니다.
+
+**실행하지 않은 것**: 서버 시험 전체(수정 단계에서는 돌리지 않는 규칙), 이번에 문구를 바꾸지 않은 나머지 `e2e-http` 시험, `scripts/acceptance/browser.mts`.

@@ -201,11 +201,11 @@ const STATES: State[] = [
     ready: h1('프로젝트 설정'),
     prep: async (p) => {
       const f = fold(p, '두 사람 확인');
-      await expect(f.locator('summary')).toContainText('지금 0%');
+      await expect(f.locator('summary')).toContainText('지금 꺼짐');
       await f.locator('summary').click();
-      await f.getByLabel('다시 확인할 비율').fill('30');
-      await f.getByRole('button', { name: '비율 적용' }).click();
-      await expect(f.locator('summary')).toContainText('지금 30%');
+      await f.getByRole('radio', { name: '모든 합격을 두 사람이 확인' }).check();
+      await f.getByRole('button', { name: '설정 적용' }).click();
+      await expect(f.locator('summary')).toContainText('지금 켜짐');
     },
   },
   {

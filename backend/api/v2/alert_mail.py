@@ -14,7 +14,6 @@ from email.utils import format_datetime, make_msgid
 import json
 import logging
 from pathlib import Path
-import sqlite3
 import threading
 import time
 import unicodedata
@@ -340,7 +339,7 @@ def dispatch(app):
                     if file.is_symlink() or file.parent.parent.is_symlink():
                         continue
                     deliver(file.parent, origin)
-                except (OSError, sqlite3.Error, ValueError, KeyError):
+                except Exception:  # one damaged project never ends every project's mail
                     logging.exception("Alert mail ledger unavailable")
 
     thread = threading.Thread(target=loop, name="AlertMail", daemon=True)

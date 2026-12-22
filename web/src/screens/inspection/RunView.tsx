@@ -39,6 +39,7 @@ import { ProgressBar } from '../../components/ProgressBar';
 import { Pill } from '../../components/Tag';
 import { Segmented } from '../../components/Segmented';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { SortIcon, VerdictShape, type ShapeTone } from '../../components/icons';
 import { evidence as E } from '../../messages.evidence';
@@ -48,6 +49,7 @@ import { HeldNote } from '../result/PassEvidence';
 import { WarningBox } from '../../components/Warning';
 import {
   isPending,
+  openReviewCount,
   sortingCounts,
   policyLines,
   policyThreshold,
@@ -67,6 +69,7 @@ import {
   carriedDecisionOf,
   defaultRowFilter,
   rowVerdict,
+  rowVerdictSpoken,
   decisionStatus,
   filterCarried,
   isAuditSample,
@@ -171,7 +174,8 @@ function Run({
     ? list.rows.filter((row) => period(row).number === lastPeriod)
     : list.rows;
   const policy = policyThreshold(lastRows, project.task);
-  const pendingStart = run.reviewCount > 0;
+  const open = openReviewCount(run);
+  const pendingStart = open > 0;
   const first = list.firstPending;
   useReviewEntry(list.rows, first, setReview);
   const openRow = useReviewReturn(review, setReview);
@@ -195,16 +199,16 @@ function Run({
       : 0;
   const lead =
     queued > 0
-      ? SR.queued(queued, run.reviewCount)
+      ? SR.queued(queued, open)
       : headline === 'attention'
         ? run.secondChecks
-          ? M.runLead.attentionWithSecond(run.reviewCount)
-          : M.runLead.attention(run.reviewCount)
+          ? M.runLead.attentionWithSecond(open)
+          : M.runLead.attention(open)
         : headline === 'abortedAttention'
           ? // 처리하지 못한 사진이 없으면(실시간 검사를 멈춘 경우 등) 그 말을 하지 않는다
             unprocessed > 0
-            ? M.runLead.abortedAttention(run.reviewCount)
-            : SR.attentionAllProcessed(run.reviewCount)
+            ? M.runLead.abortedAttention(open)
+            : SR.attentionAllProcessed(open)
           : headline === 'aborted' && unprocessed === 0
             ? run.processed === 0
               ? SR.noneProcessed
@@ -416,7 +420,7 @@ function Run({
           {pendingStart && (
             <StartBlock
               sorting={run.mode === 'sorting'}
-              count={run.reviewCount}
+              count={open}
               allClaimed={list.allClaimed}
               hasProcessingFailure={list.hasProcessingFailure}
               disabled={!first || !!list.pendingError}
@@ -991,7 +995,7 @@ function Row({
         <button
           type="button"
           className="link row-open"
-          aria-label={M.rowAria(row.id, row.name, word)}
+          aria-label={M.rowAria(row.id, row.name, rowVerdictSpoken(row, sorting))}
           title={row.name}
           onClick={onOpen}
         >
@@ -1055,6 +1059,7 @@ function Row({
             ''
           )}
         </span>
+        <RecordedVerdict row={row} />
         {decided === 'NG' && row.closureReason && (
           <details className="note-line">
             <summary>{RF.closure.reason}</summary>
