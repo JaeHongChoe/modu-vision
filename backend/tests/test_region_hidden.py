@@ -6,6 +6,7 @@ with one fixed reason. ... Projects without a hidden area are unaffected." And: 
 results states the region revision it was computed under and is not used as present evidence under another revision."
 """
 import csv
+import importlib.util
 import io
 import json
 import time
@@ -20,7 +21,7 @@ from fastapi import Request, UploadFile
 from PIL import Image
 
 from backend.api.v2 import (acceleration, decision_reasons, decision_records, designation, inspection,
-                            inspection_folders, inspection_region, line_inference, localization_gate, model_manifests, packages,
+                            inspection_folders, inspection_region, line_inference, localization_gate, model_manifests, packages, pass_stops,
                             report_cover, report_tables, routes, store, training_options)
 from backend.api.v2.errors import ApiV2Error
 from backend.api.v2.sample_project import PHOTOS
@@ -34,7 +35,7 @@ MODEL = "job_hidden"
 PREDICT = routes._predict_model
 HIDDEN, CHANGED = inspection_region.HIDDEN_REASON, inspection_region.CHANGED_REASON
 UNREADABLE = inspection_region.UNREADABLE_REASON
-STOP = "지금은 합격으로 내보내지 않는 이유"
+STOP, SAID = pass_stops.HEADING, pass_stops.RECORDED_HEADING
 SOURCES = ("single", "upload", "folder", "watch", "line")
 REGIONS = {
     "excluded": dict(exclude=[COVER]),
@@ -90,6 +91,9 @@ def operating(server, monkeypatch):  # noqa: F811
     monkeypatch.setattr(inspection.carry, "runtime_identity", lambda *_: "fixture")
     monkeypatch.setattr(localization_gate, "current", lambda *_: dict(threshold=.5, reviewAllNormal=False))
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: dict(defects=30, missed=0))
+    # The release of line passes is a switch of its own (``line_answers``, where that module exists); here it is on.
+    if importlib.util.find_spec("backend.api.v2.line_answers"):
+        monkeypatch.setattr("backend.api.v2.line_answers.PASS_RELEASED", True)
     # The model was evaluated with whatever region is in force: only the hidden area can hold a pass here.
     monkeypatch.setattr(inspection_region, "held", lambda *_: False)
 
@@ -125,6 +129,8 @@ def upload(api, base, name="piece.png", data=None):
 
 def decide(api, run, decision, **extra):
     photo, = api.get(run + "/photos").json()["items"]
+    if decision == "OK":
+        extra["visibleMs"] = 600   # a person who passes a photo has it open first
     api.post(run + "/photos/1/decision", json=dict(
         decision=decision, revision=photo["decisionRevision"], policyRevision=api.get(run).json()["policyRevision"],
         **extra)).raise_for_status()
@@ -197,37 +203,27 @@ def test_an_area_hidden_while_the_model_runs_holds_that_photo(operating, camera_
     assert inspect(operating, source, "ok.png", part(), camera_root, monkeypatch) == ("재검", HIDDEN)
 
 
-@pytest.mark.parametrize("hidden", ["before the decision", "after it"])
+@pytest.mark.parametrize("hidden", [False, True])
 @pytest.mark.parametrize("source", ["upload", "line"])
-def test_a_repeated_pass_of_a_person_waits_for_a_person_again(operating, monkeypatch, source, hidden):
+def test_a_pass_of_a_person_is_not_repeated_for_the_next_photo(operating, monkeypatch, source, hidden):
+    """No pass goes from one record to another (C1), whether something is hidden or not."""
     _, api, pid, project = operating
     base = f"/api/v2/projects/{pid}"
     # The model is not sure, so only the earlier decision of a person could pass the photo.
     monkeypatch.setattr(routes, "_predict_model", lambda request, project, model_id, data, name, **_: dict(
         modelId=model_id, name=name, boxes=[], threshold=.5, width=160, height=128,
         verdict="REVIEW", reason="low_confidence"))
-    activate(project, exclude=[KEEP])
-    if hidden == "before the decision":
-        activate(project, 2)
+    activate(project, exclude=[COVER if hidden else KEEP])
     first = upload(api, base)
-    row, = api.get(first + "/photos").json()["items"]
-    assert row["verdict"] == "REVIEW"
     decide(api, first, "OK")
-
-    def again():
-        if source == "line":
-            result = line(operating, part())
-            return result["verdict"], bool(result.get("carriedDecision"))
+    row, = api.get(first + "/photos").json()["items"]
+    assert row["decision"] == "OK"
+    if source == "line":
+        result = line(operating, part())
+        assert result["verdict"] == "재검" and not result.get("carriedDecision")
+    else:
         repeated, = api.get(upload(api, base) + "/photos").json()["items"]
-        return inspection.LABEL[repeated["decision"] or repeated["verdict"]], bool(repeated["decisionSourceRun"])
-
-    if hidden == "after it":
-        assert again() == ("합격", True)
-        activate(project, 2)
-    assert again() == ("재검", False)
-    # A decision is repeated only under the very settings it was made with, so lifting the hidden area brings none back.
-    activate(project, 3, exclude=[KEEP])
-    assert again() == ("재검", False)
+        assert (repeated["decision"], repeated["verdict"], repeated["decisionSourceRun"]) == (None, "REVIEW", None)
 
 
 @pytest.mark.parametrize("task", ["classification", "detection", "segmentation", "anomaly"])
@@ -347,20 +343,19 @@ def region_column(row):
     (dict(exclude=[KEEP]), dict(include=[INNER]), CHANGED),
     (dict(exclude=[KEEP]), {}, CHANGED),
 ])
-def test_a_copy_made_after_the_change_holds_the_pass_and_the_csv_names_the_stop(operating, output, before, after, reason):
-    """Ruling: a stop that came later does not rewrite what was answered. It is asked where a pass is handed out (the
-    copy); the CSV of the list keeps the row and names the stop in a field of its own."""
+def test_after_the_change_the_csv_and_a_copy_say_recheck_with_the_reason(operating, output, before, after, reason):
+    """One current verdict at every exit: a pass that is none now reads 재검, and what was said is named beside it."""
     _, api, pid, project = operating
     base = f"/api/v2/projects/{pid}"
     if before:
         put(api, base, 0, **before).raise_for_status()
     run = upload(api, base)
     first = exported(api, run)
-    assert first["현재 판정"] == "합격" and not first.get(STOP)
+    assert (first["현재 판정"], first[SAID], first[STOP]) == ("합격", "", "")
     put(api, base, 1 if before else 0, **after).raise_for_status()
     row = exported(api, run)
-    assert (row["자동 판정"], row["현재 판정"], row["재검토 사유"]) == ("합격", "합격", "")
-    assert row[STOP] == decision_reasons.reason_message(reason)
+    assert (row["자동 판정"], row["현재 판정"], row[SAID]) == ("재검", "재검", "합격")
+    assert row[STOP] == pass_stops.shown(reason)["message"]
     column = region_column(row)
     assert column["value"] == ("판 1" if before else "사진 전체")
     assert f"현재: 판 {2 if before else 1}" in column["header"]
@@ -387,24 +382,21 @@ def judged_before_the_change(operating, output):
     return api, base, run, project
 
 
-def test_the_csv_and_the_report_keep_an_outlived_pass_and_say_why_a_copy_would_not(operating, judged_before_the_change, output):
+def test_the_report_says_recheck_for_an_outlived_pass_and_what_was_said(operating, judged_before_the_change, output):
     from datetime import datetime, timezone
     api, base, run, project = judged_before_the_change
-    row = exported(api, run)
-    assert (row["현재 판정"], row[STOP]) == ("합격", decision_reasons.reason_message(CHANGED))
-    assert api.post(run + "/copy", json={"folder": "target"}).json()["copied"] == {"재검": 1}
     request = Request(dict(type="http", app=operating[0], headers=[], query_string=b"", path_params={"project_id": operating[2]}))
     request.state.scoped_project = project
     tables = report_tables.make_inspection(request, project, inspection.home(project) / run.rsplit("/", 1)[1],
                                            datetime.now(timezone.utc))
     photos = next(t for t in tables if t.name == "사진별 판정")
     row, = (dict(zip(photos.columns, cells)) for cells in photos.rows)
-    assert (row["자동 판정"], row["현재 판정"], row["처리 상태"]) == ("합격", "합격", "처리 완료")
-    assert row[STOP] == decision_reasons.reason_message(CHANGED)
+    assert (row["자동 판정"], row["현재 판정"], row[SAID]) == ("재검", "재검", "합격")
+    assert row[STOP] == pass_stops.shown(CHANGED)["message"]
     summary = dict(cells[:2] for t in tables if t.name != "사진별 판정" for cells in t.rows if len(cells) == 2)
-    assert summary["현재 재검"] == 0 and "검사 뒤 영역이 바뀌었습니다" in summary["현재 검사 영역"]
-    # What the list has to ask, for the branch that owns the list (decision_records.show_verdict).
-    record = ledger_row(api, base)
+    assert summary["현재 재검"] == 1 and "검사 뒤 영역이 바뀌었습니다" in summary["현재 검사 영역"]
+    # What ``pass_stops`` asks of a line answer.
+    record = dict(ledger_row(api, base), verdict="합격")   # as it is kept
     assert inspection_region.outlived_record(record, store.metadata(project)[0]) == CHANGED
     assert inspection_region.outlived_record(record, None) == UNREADABLE
     assert inspection_region.outlived_record(dict(record, humanVerdict="OK"), store.metadata(project)[0]) is None
@@ -412,18 +404,15 @@ def test_the_csv_and_the_report_keep_an_outlived_pass_and_say_why_a_copy_would_n
                                              store.metadata(project)[0]) == CHANGED
 
 
-def test_a_ledger_record_and_its_photo_get_the_same_answer():
+def test_a_line_answer_and_a_photo_get_the_same_answer():
     region = dict(inspection_region.empty(1), exclude=[KEEP])
     record = dict(verdict="합격", policy=dict(inspectionRegion=inspection_region.receipt({inspection_region.KEY: region})))
-    photo = dict(verdict="OK", inspectionRegion=record["policy"]["inspectionRegion"])
+    photo = dict(inspectionRegion=record["policy"]["inspectionRegion"])
     states = [{}, {inspection_region.KEY: region}, {inspection_region.KEY: dict(region, exclude=[COVER])},
               {inspection_region.KEY: dict(region, revision=2, exclude=[], include=[INNER])}, None]
     expected = [CHANGED, None, HIDDEN, CHANGED, UNREADABLE]
     assert [inspection_region.outlived_record(record, s) for s in states] == expected
-    assert [inspection_region.outlived_pass(photo, {}, s, "inspection") for s in states] == expected
-    # The ledger's own form is refused, not read as "nothing in the way".
-    with pytest.raises(ValueError):
-        inspection_region.outlived_pass(record, {}, states[2], "inspection")
+    assert [inspection_region.outlived(inspection_region.scored_digest(photo), s) for s in states] == expected
     # A record that lost its policy: unknown, unless the project never had a region.
     lost = dict(record, policy=None)
     assert [inspection_region.outlived_record(lost, s) for s in states] == [None, UNREADABLE, HIDDEN, UNREADABLE, UNREADABLE]
@@ -485,30 +474,16 @@ def listed(api, base, run, place):
     if place == "export":
         return json.loads(api.get(base + "/decisions?format=jsonl").raise_for_status().text.splitlines()[-1])
     if place == "search":
-        return api.get(base + "/decision-search", params={"verdict": "합격"}).raise_for_status().json()["items"][0]
+        return api.get(base + "/decision-search", params={"q": "piece"}).raise_for_status().json()["items"][0]
     return api.get(run + "/photos").raise_for_status().json()["items"][0]
 
 
 @pytest.mark.parametrize("place", ["list", "export", "search", "photos"])
-def test_a_list_keeps_an_outlived_pass(judged_before_the_change, place):
+def test_a_list_says_recheck_for_an_outlived_pass_and_names_the_stop(judged_before_the_change, place):
     api, base, run, _ = judged_before_the_change
-    assert listed(api, base, run, place)["verdict"] == ("OK" if place == "photos" else "합격")
-
-
-@pytest.mark.parametrize("place", ["list", "export", "search", "photos"])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="The separate field is named by the branch that owns "
-                   "decision_records.show_verdict. At that merge outlived_record and outlived_pass fill it.")
-def test_a_list_names_the_stop_beside_an_outlived_pass(judged_before_the_change, place):
-    api, base, run, _ = judged_before_the_change
-    assert CHANGED in json.dumps(listed(api, base, run, place))
-
-
-class StillPasses(AssertionError):
-    """The one failure expected until the merge; every step before it has to work."""
-
-
-def waits_for_the_merge(who):
-    return pytest.mark.xfail(strict=True, raises=StillPasses, reason="Closed at the merge with " + who)
+    row = listed(api, base, run, place)
+    said = ("REVIEW", "OK") if place == "photos" else ("재검", "합격")
+    assert (row["verdict"], row[pass_stops.RECORDED], row[pass_stops.FIELD]["code"]) == (*said, CHANGED)
 
 
 AFTER = pytest.mark.parametrize(("after", "reason"), [(dict(exclude=[COVER]), HIDDEN), (dict(include=[INNER]), CHANGED)],
@@ -539,28 +514,22 @@ def receiver(project, monkeypatch):
     return delivered
 
 
-def verify_nothing_leaves(verdicts, record, reason):
-    """The record may say 합격 again, as history, when it names the stop. What is sent now is a re-check."""
-    if "합격" in verdicts or (record["verdict"] == "합격" and reason not in json.dumps(record)):
-        raise StillPasses(verdicts, record["verdict"])
-    assert verdicts == ["재검"]
+def verify_nothing_leaves(verdicts, record):
+    """Neither the notice nor the record says 합격 now."""
+    assert (verdicts, record["verdict"]) == (["재검"], "재검")
 
 
 @AFTER
 @pytest.mark.parametrize("source", ["upload", "line"])
-@waits_for_the_merge("the branch of pass_stops: a repeated pass that an undo brings back is asked about the region")
-def test_an_undo_sends_no_repeated_pass_out_again(operating, monkeypatch, source, after, reason):
+def test_an_undo_brings_no_pass_back(operating, monkeypatch, source, after, reason):
+    """An undo never brings a pass back (C2), the model's own included; nor does the region that changed since."""
     _, api, pid, project = operating
     base = f"/api/v2/projects/{pid}"
-    monkeypatch.setattr(routes, "_predict_model", lambda request, project, model_id, data, name, **_: dict(
-        modelId=model_id, name=name, boxes=[], threshold=.5, width=160, height=128,
-        verdict="REVIEW", reason="low_confidence"))
     put(api, base, 0, exclude=[KEEP]).raise_for_status()
-    decide(api, upload(api, base), "OK")
     if source == "upload":
         run = upload(api, base)
-        repeated, = api.get(run + "/photos").json()["items"]
-        assert repeated["decision"] == "OK" and repeated["decisionSourceRun"]
+        passed, = api.get(run + "/photos").json()["items"]
+        assert passed["verdict"] == "OK"
         put(api, base, 1, **after).raise_for_status()
         decide(api, run, "NG", override=True)
         rejected, = api.get(run + "/photos").json()["items"]
@@ -570,7 +539,7 @@ def test_an_undo_sends_no_repeated_pass_out_again(operating, monkeypatch, source
             revision=rejected["decisionRevision"], policyRevision=api.get(run).json()["policyRevision"])).raise_for_status()
     else:
         first = line(operating, part())
-        assert first["verdict"] == "합격" and first["carriedDecision"]
+        assert first["verdict"] == "합격"
         with decision_records.connection(store.v2_dir(project)) as db:
             # A person can decide a line record whose photo was kept (or that a classification or anomaly line assigned).
             db.execute("update mes.decisions set body=json_set(body,'$.fieldImageAvailable',json('true')) where id=?",
@@ -582,20 +551,56 @@ def test_an_undo_sends_no_repeated_pass_out_again(operating, monkeypatch, source
         delivered = receiver(project, monkeypatch)
         undone = api.put(path, json=dict(revision=1, verdict=None))
         assert undone.is_success, undone.text
-    verify_nothing_leaves(delivered(), ledger_row(api, base), reason)
+    verify_nothing_leaves(delivered(), ledger_row(api, base))
 
 
 @AFTER
-@waits_for_the_merge("the branch of pass_stops: a notice asks before it leaves")
-def test_a_notice_that_waited_brings_no_earlier_pass(operating, monkeypatch, after, reason):
+@pytest.mark.parametrize("source", ["upload", "line"])
+def test_a_notice_that_waited_brings_no_earlier_pass(operating, monkeypatch, source, after, reason):
+    """The question is asked at the moment of sending, not only when the notice was made."""
     _, api, pid, project = operating
     base = f"/api/v2/projects/{pid}"
     delivered = receiver(project, monkeypatch)
     put(api, base, 0, exclude=[KEEP]).raise_for_status()
-    upload(api, base)
+    if source == "line":
+        assert line(operating, part())["verdict"] == "합격"
+    else:
+        upload(api, base)
     assert ledger_row(api, base)["verdict"] == "합격"
     put(api, base, 1, **after).raise_for_status()
-    verify_nothing_leaves(delivered(), ledger_row(api, base), reason)
+    record = ledger_row(api, base)
+    verify_nothing_leaves(delivered(), record)
+    assert (record[pass_stops.RECORDED], record[pass_stops.FIELD]["code"]) == ("합격", reason)
+
+
+@pytest.fixture
+def judged_with_it_hidden(operating):
+    """A line pass of an earlier version, given while the place that is hidden now was hidden already."""
+    _, api, pid, project = operating
+    base = f"/api/v2/projects/{pid}"
+    first = line(operating, part(), key="first")
+    assert first["verdict"] == "합격"
+    activate(project)
+    region = json.dumps(inspection_region.receipt(store.metadata(project)[0]))
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("update mes.decisions set body=json_set(body,'$.policy.inspectionRegion',json(?)) where id=?",
+                   (region, first["decisionId"]))
+        db.execute("update mes.line_requests set decision=json_set(decision,'$.policy.inspectionRegion',json(?))", (region,))
+    return api, base
+
+
+def test_a_line_pass_judged_with_the_same_place_hidden_is_none(judged_with_it_hidden):
+    row = ledger_row(*judged_with_it_hidden)
+    assert (row["verdict"], row[pass_stops.RECORDED], row[pass_stops.FIELD]["code"]) == ("재검", "합격", HIDDEN)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="fx-linehard-1 at its turn: a resend asks pass_stops")
+def test_a_resend_of_a_line_pass_judged_with_the_same_place_hidden(operating, judged_with_it_hidden):
+    try:
+        verdict = line(operating, part(), key="first")["verdict"]
+    except ApiV2Error as refused:
+        verdict = refused.status
+    assert verdict in ("재검", 409)
 
 
 def test_an_unchanged_region_and_a_person_keep_their_pass(operating, output):
@@ -627,13 +632,12 @@ def test_a_copy_never_keeps_a_pass_when_the_region_cannot_be_told(operating, out
     base = f"/api/v2/projects/{pid}"
     run = upload(api, base)
     if moment == "before":
-        monkeypatch.setattr(inspection_region, "live", lambda project: None)
+        monkeypatch.setattr(pass_stops, "settings_read", lambda project: False)
         assert api.post(run + "/copy", json={"folder": "target"}).json()["copied"] == {"재검": 1}
-        # Not a stop: nobody can tell what stands in the way, so the row itself shows no pass.
         row = exported(api, run)
-        assert (row["현재 판정"], row["재검토 사유"], row[STOP]) == ("재검", decision_reasons.reason_message(UNREADABLE), "")
-        row = exported(api, run)
-        assert (row["현재 판정"], row["재검토 사유"]) == ("재검", decision_reasons.reason_message(UNREADABLE))
+        assert (row["현재 판정"], row[SAID], row[pass_stops.HEADING_UNREAD]) == (
+            "재검", "합격", pass_stops.shown(pass_stops.UNREADABLE)["message"])
+        assert "현재: 확인 불가" in region_column(row)["header"]
         return
     copy_file = inspection.copy_file
 

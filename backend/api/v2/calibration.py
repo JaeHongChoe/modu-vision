@@ -41,7 +41,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
-from . import field_reviews, store
+from . import field_reviews, review_claims, store
 from .errors import ApiV2Error
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -672,7 +672,7 @@ def proposal(project, model_id, state, *, actor=None):
     if not facts or "effectiveThreshold" not in facts or facts.get("reason") in NO_VALID_CUTOFF:
         return dict(out, unavailableReason="no_pass_gate")
     normal = project_normal_classes(model.metadata["classes"], state)
-    percent = max(state.get("fieldAuditPercent", 5), state.get("secondCheckPercent", 0))
+    percent = max(state.get("fieldAuditPercent", 5), review_claims.percent(state))
     saved = saved_setting(state, model_id) or {}
     current = _setting(facts, saved)
     # Nothing passes under a hidden area, whatever the cut-off: no preview may promise a pass there.

@@ -64,6 +64,7 @@ HIDDEN_REASON = "inspection_region_hidden"
 """Something is hidden from the model: every photo it would pass goes to a person."""
 UNREADABLE_REASON = "inspection_region_unreadable"
 """The region could not be read: nobody knows what the model may see, or whether a pass still stands."""
+STOPS = frozenset((HIDDEN_REASON, CHANGED_REASON, UNREADABLE_REASON))   # why a stored pass is none any more
 READ_ERRORS = (OSError, ValueError, sqlite3.Error)
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 GRID = 1024
@@ -258,12 +259,6 @@ def live(project):
         return None
 
 
-def same(first, second):
-    """Whether two readings of the settings (see ``live``) hold the same region."""
-    return (first is None) == (second is None) and (
-        first is None or digest_of(first.get(KEY)) == digest_of(second.get(KEY)))
-
-
 def ever_set(state):
     """Whether the project has, or ever had, a region: without one every photo was judged whole."""
     return bool(state.get(KEY) or state.get(HISTORY))
@@ -289,9 +284,7 @@ def outlived(digest, state):
     """Why an automatic pass given under the region ``digest`` (None: not known) is not handed out under the region in
     ``state`` (see ``live``), or None.
 
-    A region that changed after the answer is a stop: a copy, a resend or a notice made now answers 재검, while a list,
-    its CSV, a report and the counts keep the row and name this reason beside it. Only when the settings cannot be read
-    (``state`` is None) does a row show 재검 too."""
+    ``pass_stops.CONDITIONS`` asks this for every exit: the current verdict of such a pass is 재검 with this reason."""
     if state is None:
         return UNREADABLE_REASON
     if hidden(state):
@@ -301,22 +294,9 @@ def outlived(digest, state):
     return CHANGED_REASON if digest != digest_of(state.get(KEY)) else None
 
 
-def outlived_pass(item, details, state, mode):
-    """The same for one stored photo of an inspection. A person's own decision and a sorted class are no
-    automatic pass; a decision repeated from an earlier inspection is."""
-    if mode == "sorting":
-        return None
-    if item.get("verdict") not in ("OK", "NG", "REVIEW", None):
-        # Another form of the verdict (the ledger's 합격) would read as "no pass, nothing to hold".
-        raise ValueError(f"Not a result of an inspection: {item.get('verdict')!r}")
-    if (item.get("decision") or item.get("verdict")) != "OK" or (
-            item.get("decision") and not details.get("sourceRun")):
-        return None
-    return outlived(scored_digest(item), state)
-
-
 def outlived_record(row, state):
-    """The same for one record of the decision ledger, whose verdict is in Korean and whose region is in its policy."""
+    """The same for one line answer of the decision ledger, whose region is in its policy. A pass that a person gave
+    here is not the model's; one that repeats an earlier decision is asked."""
     if row.get("verdict") != "합격" or (row.get("humanVerdict") and not repeats_decision(row)):
         return None
     return outlived(recorded_digest(row), state)

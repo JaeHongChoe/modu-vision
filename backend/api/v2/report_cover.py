@@ -582,19 +582,15 @@ def scored_region_label(stamp):
     return f"판 {stamp['revision']}" if stamp.get("revision") is not None else "영역 적용"
 
 
-# A pass keeps its row; the cell beside it says why the same pass would not be handed out now.
-STOP_COLUMN = "지금은 합격으로 내보내지 않는 이유"
-
-
 def outlived_region(spec, state):
-    """What a reader must know when an inspection's passes are not passes under the region in force."""
+    """What a reader must know when the passes of an inspection are none under the region in force."""
     from . import inspection_region
     now = region_label(state.get(inspection_region.KEY))
     if inspection_region.hidden(state):
-        return f"{now} · 가린 곳이 있어 자동 합격이 없습니다. 이 보고서의 자동 합격은 검사 당시 기록이며 현재 합격 근거로 쓸 수 없습니다."
+        return f"{now} · 가린 곳이 있어 자동 합격이 없습니다. 검사 당시의 자동 합격은 이 보고서에서 재검으로 표시하고, 당시 판정은 따로 적습니다."
     judged = (spec.get("policyState") or {}).get(inspection_region.KEY)
     if inspection_region.digest_of(judged) != inspection_region.digest_of(state.get(inspection_region.KEY)):
-        return f"{now} · 검사 뒤 영역이 바뀌었습니다. 이 보고서의 자동 합격은 검사 당시 기록이며 현재 합격 근거로 쓸 수 없습니다."
+        return f"{now} · 검사 뒤 영역이 바뀌었습니다. 검사 당시의 자동 합격은 이 보고서에서 재검으로 표시하고, 당시 판정은 따로 적습니다."
     return None
 
 
@@ -987,8 +983,9 @@ def class_bars(result):
 
 
 def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended, generated, document, person,
-                     zone, current, title, switches=0):
-    """photos: dicts with automatic, final, override (human decision or None), blocked, processed."""
+                     zone, current, title, switches=0, stopped=0):
+    """photos: dicts with automatic, final, override (human decision or None), blocked, processed. ``stopped``: how many
+    passes are re-check now for what changed since (``pass_stops``)."""
     from .display_names import inspection_model_name, model_reference, task_title
     total = len(photos)
     sorting = spec.get("mode") == "sorting"
@@ -1041,7 +1038,7 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
     false_rejects = sum(p["automatic"] == "NG" and p["final"] == "OK" for p in photos)
     sent = sum(a == "REVIEW" for a in auto)
     pending = sum(f == "REVIEW" for f in final)
-    unseen = sum(p["automatic"] == "OK" and not p["override"] for p in photos)
+    unseen = sum(p["automatic"] == "OK" and not p["override"] and p["final"] == "OK" for p in photos)
     kpis = [
         Kpi("놓친 불량 정정", f"{misses:,}장", "자동 합격을 사람이 불합격으로 고친 사진", "fail" if misses else "muted"),
         Kpi("재검률", percent(sent, processed),
@@ -1092,6 +1089,9 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
     ]
     notes = (["시험 결과로 부품의 출하 여부를 결정하지 마십시오. 이 검사에는 독립 정답이 없습니다."]
              if spec.get("trial") else ["현장 검사에는 독립 정답이 없습니다. 놓친 불량 정정은 사람이 본 사진에서만 셀 수 있습니다."])
+    notes.append("‘현재 판정’은 이 보고서를 만든 시각의 판정입니다. 그 뒤에 바뀐 판정은 새로 만든 보고서에서 확인하십시오.")
+    if stopped:
+        notes.append(f"판정한 뒤의 변경으로 합격 {stopped:,}장을 재검으로 표시했습니다. 당시 판정과 이유는 ‘사진별 판정’에 있습니다.")
     if unprocessed:
         notes.insert(0, f"접수 {total:,}장 중 미처리 {unprocessed:,}장은 판정 결과가 없습니다. 원본을 다시 검사하십시오.")
     elif not total:

@@ -15,8 +15,7 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.api.v2 import decision_records, inspection_region as region, routes, store, training_options
-from backend.api.v2.decision_reasons import reason_message
+from backend.api.v2 import decision_records, inspection_region as region, pass_stops, routes, store, training_options
 from backend.api.v2.errors import ApiV2Error
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_crosscheck_regionalign_2026_12_22 import DEEP
@@ -164,7 +163,6 @@ def test_keyed_deep_input(operating):
            (results, reservations, records, len(visible)))
 
 
-@defect("Open, for the branch that owns the line resend: a keyed replay returns the automatic pass of an earlier region")
 @pytest.mark.parametrize(("before", "after"), [
     (None, [COVER]), ([KEEP], [COVER]), (None, [KEEP]), ([KEEP], []),
 ], ids=["add_hidden", "hide_kept", "add_kept", "remove"])
@@ -263,17 +261,16 @@ def test_mixed_comparison(evaluation, monkeypatch):
 
 
 def test_copy_after_change(operating, output):
-    """Coordinator, after this review: "a pass whose region changed later keeps 합격 in the list, in the export of the
-    list, in the search and in a report about the finished inspection, and carries the field; a copy made now says 재검."
-    """
+    """One current verdict at every exit (ruling of 2026-12-23, which replaced "keeps 합격 in the list"): a pass that is
+    none now reads 재검, with what was said at the time beside it."""
     _, api, pid, _ = operating
     base = f"/api/v2/projects/{pid}"
     run = upload(api, base)
     assert exported(api, run)["현재 판정"] == "합격"
     put(api, base, 0, exclude=[COVER]).raise_for_status()
     row = exported(api, run)
-    assert (row["자동 판정"], row["현재 판정"]) == ("합격", "합격")
-    assert row["지금은 합격으로 내보내지 않는 이유"] == reason_message(HIDDEN)
+    assert (row["자동 판정"], row["현재 판정"], row["당시 판정"]) == ("재검", "재검", "합격")
+    assert row[pass_stops.HEADING] == pass_stops.shown(HIDDEN)["message"]
     api.post(run + "/copy", json={"folder": "target"}).raise_for_status()
     file, = output.rglob("*.png")
     assert file.parent.name == "재검"
