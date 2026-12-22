@@ -112,6 +112,7 @@ def test_team_line_authentication_and_export(team, monkeypatch):
     assert response.json()["reasons"] == ["not_found"]
     assert client.get(base+"/decisions",headers=token).status_code == 401
     assert client.get(base + "/decision-summary", headers=token).status_code == 401
+    assert client.get(base + "/operation-day", headers=token).status_code == 401
     headers = login(client, "admin")
     summary, = client.get(base + "/inference-keys").json()["items"]
     assert summary["useCount"] == 1 and summary["lastUsedAt"]
@@ -228,7 +229,8 @@ def test_line_rechecks_if_source_deleted_before_commit(server, source):
 
 def test_line_queue_includes_scored_rechecks_without_field_evidence_and_verifies_the_original(team):
     import hashlib
-    from backend.api.v2 import decision_records, line_inference, store
+    from backend.api.v2 import line_inference
+    from backend.tests.line_photos import damage, lose
     from backend.tests.test_api_v2 import png
     from backend.tests.test_api_v2_lifecycle import routes_project
     from backend.tests.test_team_server import login
@@ -271,15 +273,23 @@ def test_line_queue_includes_scored_rechecks_without_field_evidence_and_verifies
     assert api.put(path, headers=admin, json={"revision": 1, "verdict": None}).is_success
     assert api.put(base + "/line-decisions/b/confirmation", headers=admin,
                    json={"revision": 0, "verdict": "OK"}).status_code == 404
-    with decision_records.connection(store.v2_dir(project)) as db:
-        db.execute("UPDATE mes.field_images SET data=? WHERE digest=?", (png(8), digest))
+    damage(project, digest, png(8))
     assert api.get(first["originalUrl"]).status_code == 409
-    assert api.put(path, headers=admin, json={"revision": 2, "verdict": "OK"}).status_code == 409
-    assert [r["revision"] for r in api.get(queue).json()["items"]] == [2, 0]
-    with decision_records.connection(store.v2_dir(project)) as db:
-        db.execute("DELETE FROM mes.field_images WHERE digest=?", (digest,))
+    # The kept bytes are not the photo that was judged: the photo is refused, and the record is decided like one
+    # whose photo was not kept. A pass without the statement that the part itself was checked is not taken.
+    unchecked = api.put(path, headers=admin, json={"revision": 2, "verdict": "OK"})
+    assert unchecked.status_code == 422 and unchecked.json()["code"] == "part_check_required"
+    # Both stored bytes are that digest's (records a and c): they are listed after the records with a photo,
+    # marked, in arrival order.
+    listed = api.get(queue).json()["items"]
+    assert [(r["id"], r["revision"], r.get("photoUnreadable")) for r in listed] == [("line/a", 2, True), ("line/c", 0, True)]
+    assert all(r["photoAvailable"] is False and "originalUrl" not in r for r in listed)
+    lose(project, digest)
     assert api.get(first["originalUrl"]).status_code == 404
-    assert api.put(path, headers=admin, json={"revision": 2, "verdict": "NG"}).status_code == 404
+    # The photo is gone: a reject is still one action, and it is recorded as made without the photo.
+    rejected = api.put(path, headers=admin, json={"revision": 2, "verdict": "NG"})
+    assert rejected.status_code == 200 and rejected.json()["verdict"] == "불합격"
+    assert rejected.json()["overrideHistory"][-1]["photoUnreadable"] is True
 
 
 def test_idempotent_replay_and_conflict(team):

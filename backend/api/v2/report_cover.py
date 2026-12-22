@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from html import escape
 import math
 
+from . import review_counts
+
 SPLIT_NAMES = {"train": "학습", "val": "검증", "test": "시험"}
 
 PASS_STATUS = {
@@ -23,15 +25,19 @@ HELD_REASONS = {
     "insufficient_localization": "검증에서 불량 위치를 찾는 성능을 충분히 확인하지 못했습니다.",
     "miss_bound_exceeded": "현재 근거로는 불량을 놓칠 위험이 목표 이내라고 확인할 수 없습니다.",
     "independent_defect_missed": "따로 확인한 불량 중 합격으로 빠져나간 것이 있습니다.",
-    "calibration_defect_missed": "합격 기준을 정한 사진에서 합격으로 빠져나간 불량이 있습니다.",
+    "calibration_defect_missed": "판정 기준을 정한 사진에서 합격으로 빠져나간 불량이 있습니다.",
     "no_independent_defect_check": "학습과 따로 확인한 불량 사진이 없습니다.",
-    "normal_label_changed": "학습 당시와 정상 이름표가 달라 합격 기준을 적용할 수 없습니다.",
-    "no_training_pass_cutoff": "학습 사진만으로 합격 기준을 정할 수 없습니다.",
-    "confirmed_pass_miss": "합격 후보에서 불량을 확인했습니다. 해당 검사 조건의 놓침 상한이 목표를 넘습니다.",
+    "normal_label_changed": "학습 당시와 양품 이름표가 달라 판정 기준을 적용할 수 없습니다.",
+    "no_training_pass_cutoff": "학습 사진만으로 판정 기준을 정할 수 없습니다.",
+    "confirmed_pass_miss": "합격 후보에서 불량을 확인했습니다. 해당 검사 조건에서 놓칠 수 있는 비율(95% 신뢰)이 목표를 넘습니다.",
     "unmeasured_pass_miss": "통계에서 제외된 합격 후보에서 불량을 확인해 자동 합격을 보류했습니다.",
     "overdue_audit": "확인 기한을 넘긴 무작위 표본이 남아 있습니다.",
     "unverifiable_inputs": "학습과 기준 설정에 사용한 사진의 해시를 확인할 수 없습니다.",
     "stored_evaluation_required": "저장 평가의 자동 합격 기준을 충족하지 못했습니다.",
+    "drift_hold": "최근 사진이 평가 사진과 달라져 변화 감지가 자동 합격을 보류했습니다.",
+    "drift_no_reference": "운영 모델에 변화 감지의 비교 기준이 없습니다.",
+    "drift_calculation_failed": "변화 감지가 최근 사진을 확인하지 못했습니다.",
+    "drift_collecting": "변화 감지가 최근 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중입니다.",
     "model_not_designated": "운영 모델이 아닙니다.",
 }
 MODEL_CHART = "정답별 운영 판정 구성 · 표본 확인 전"
@@ -56,7 +62,7 @@ def held_reason(reason, fresh):
 
     if reason != REENTRY_REASON:
         return HELD_REASONS.get(reason)
-    fallback = "재지정 뒤 새 부품의 양품과 불량을 확인하고, 불량을 놓치지 않으면서 놓침 상한을 목표 이내로 낮춰야 합니다."
+    fallback = "재지정 뒤 새 부품의 양품과 불량을 확인하고, 불량을 놓치지 않으면서 놓칠 수 있는 비율(95% 신뢰)을 목표 이내로 낮춰야 합니다."
     counts = reentry_counts(fresh)
     if not counts:
         return fallback
@@ -141,13 +147,14 @@ class Cover:
     sorting: bool = False
     restoration: bool = False
     deleted: bool = False
+    evaluation: bool = False
 
     def rows(self):
         """The same page as label/value rows for the spreadsheet's first sheet."""
         rows = [["문서", self.title], ["문서 번호", self.document], ["생성 시각", self.generated]]
         rows += [[k.label, f"{k.value} ({k.detail})" if k.detail else k.value] for k in self.kpis]
         rows += [[label, value] for label, value in self.facts]
-        subject = "분류 방식" if self.sorting else "평가 범위" if self.restoration else "자동 합격 상태"
+        subject = "분류 방식" if self.sorting else "평가 범위" if self.restoration else "결론" if self.evaluation else "자동 합격 상태"
         rows.append([subject, self.basis_status])
         rows += [[label, value] for label, value in self.basis]
         for chart in self.charts:
@@ -275,6 +282,9 @@ def html(cover):
     if cover.restoration:
         basis_title = "평가 범위"
         sign_note = "복원 사진은 파생 사진입니다. 검사 근거로는 원본을 보관하십시오."
+    if cover.evaluation:
+        basis_title = "확대 판단"
+        sign_note = "‘확대 가능’은 정한 기준을 충족했다는 뜻이며 불량을 한 건도 놓치지 않는다는 보증이 아닙니다."
     if cover.deleted:
         sign_note = "모델 번호와 삭제 시각을 대조하십시오. 삭제한 모델의 평가 기록을 출하 판정에 쓰지 마십시오."
     signers = "".join(f'<tr><th scope="row">{role}</th><td></td><td></td><td></td><td></td></tr>'
@@ -329,6 +339,7 @@ padding-bottom:.5rem}
 .doc-id{display:grid;grid-template-columns:auto auto;gap:.1rem .6rem;margin:0;font-size:.8rem}
 .doc-id dt{color:var(--text-3)}.doc-id dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
 .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:.5rem;margin:.8rem 0}
+@media print,screen and (min-width:761px){.kpis:has(>:nth-child(5)){grid-template-columns:repeat(5,minmax(0,1fr))}}
 .kpi{border:1px solid var(--line);border-top:4px solid var(--muted);padding:.45rem .6rem;background:var(--bg)}
 .kpi p{margin:0;word-break:keep-all;overflow-wrap:anywhere}.k-label{font-size:.78rem;color:var(--text-2);font-weight:600}
 .k-value{font-size:1.45rem;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.25}
@@ -481,6 +492,10 @@ def stored_line(criterion):
         return "자동 합격 기준에 쓸 평가 기록이 없습니다."
     need = f" · 기준: 최소 {minimum}장, 놓친 불량 0장" if minimum is not None else ""
     line = f"비교 불량 사진 {facts.get('defects', 0):,}장 중 놓친 불량 {facts.get('missed', 0):,}장"
+    if facts.get("misclassifiedDefects") is not None:
+        line = f"불량을 양품으로 오분류 {facts['misclassifiedDefects']:,}장 · " + line
+        if minimum is not None:
+            need = f" · 기준: 최소 {minimum}장, 불량을 양품으로 오분류 0장, 놓친 불량 0장"
     if facts.get("missedLocations") is not None:
         line += f" · 위치를 찾지 못한 불량 사진 {facts['missedLocations']:,}장"
     return line + need
@@ -569,6 +584,29 @@ def region_label(region):
     return f"판 {rule['revision']} · {scope}"
 
 
+def scored_region_label(stamp):
+    """The region one photo was judged under. A photo judged on its whole keeps no stamp."""
+    if not stamp:
+        return "사진 전체"
+    return f"판 {stamp['revision']}" if stamp.get("revision") is not None else "영역 적용"
+
+
+# A pass keeps its row; the cell beside it says why the same pass would not be handed out now.
+STOP_COLUMN = "지금은 합격으로 내보내지 않는 이유"
+
+
+def outlived_region(spec, state):
+    """What a reader must know when an inspection's passes are not passes under the region in force."""
+    from . import inspection_region
+    now = region_label(state.get(inspection_region.KEY))
+    if inspection_region.hidden(state):
+        return f"{now} · 가린 곳이 있어 자동 합격이 없습니다. 이 보고서의 자동 합격은 검사 당시 기록이며 현재 합격 근거로 쓸 수 없습니다."
+    judged = (spec.get("policyState") or {}).get(inspection_region.KEY)
+    if inspection_region.digest_of(judged) != inspection_region.digest_of(state.get(inspection_region.KEY)):
+        return f"{now} · 검사 뒤 영역이 바뀌었습니다. 이 보고서의 자동 합격은 검사 당시 기록이며 현재 합격 근거로 쓸 수 없습니다."
+    return None
+
+
 def changed_region(saved, live, held, summary=None):
     status = "평가 전" if held else "별도 평가 완료"
     if summary:
@@ -583,8 +621,10 @@ def changed_region(saved, live, held, summary=None):
 def model_status(policy, evidence, active):
     if policy.get("trainingNotice"):
         return "held", policy["trainingNotice"]
+    if policy.get("regionHold") == "inspection_region_hidden":
+        return "held", "가린 곳이 있는 프로젝트라 합격 후보를 모두 재검으로 보냅니다."
     if policy.get("regionHold") == "inspection_region_normal_changed":
-        return "held", "영역 평가 이후 정상 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오."
+        return "held", "영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오."
     if policy.get("regionHold") == "inspection_region_missed":
         return "held", "현재 검사 영역에서 불량을 놓쳤습니다. 놓친 사진의 이름표와 검사 영역을 확인하십시오."
     if policy.get("regionHold") == "inspection_region_incomplete":
@@ -675,6 +715,19 @@ def model_facts(project, model_id, entry, current, person, zone, generated, sour
     return facts, active
 
 
+def classification_kpis(kpis, facts):
+    """Keep the raw count and the saved criterion together, on the same cohort."""
+    errors = facts.get("misclassifiedDefects")
+    if errors is None or not facts.get("defects"):
+        return kpis
+    detail = f"{SPLIT_NAMES.get(facts.get('split'), '평가')} 불량 사진 {facts['defects']:,}장 중 · 재검 포함"
+    raw = Kpi("불량을 양품으로 오분류", f"{errors:,}장", detail, "fail" if errors else "muted")
+    missed = kpis[0]
+    if errors and facts.get("missed") == 0:
+        missed = Kpi(missed.label, missed.value, "저장한 판정 기준에 따라 오분류한 불량을 모두 재검으로 보냅니다.", "review")
+    return [raw, missed, *kpis[1:]]
+
+
 def scoped_kpis(kpis, policy):
     """Keep the cohort attached to every figure, including the first sheet and the printed cover."""
     if policy.get("regionMismatch"):
@@ -683,9 +736,11 @@ def scoped_kpis(kpis, policy):
     if evaluation := policy.get("regionEvaluation"):
         missed = evaluation.get("missed")
         measured = f"{missed:,}장" if missed is not None else "미측정"
-        detail = f"시험 사진 {evaluation['evaluated']:,} / {evaluation['originalTotal']:,}장 · 학습 당시 {kpis[0].value}"
+        index = 1 if kpis[0].label == "불량을 양품으로 오분류" else 0
+        detail = f"시험 사진 {evaluation['evaluated']:,} / {evaluation['originalTotal']:,}장 · 학습 당시 {kpis[index].value}"
         current = Kpi("재평가 · 놓친 불량", measured, detail, "fail" if missed else "muted")
-        return [current, *(Kpi(f"학습 당시 이름표 · {k.label}", k.value, k.detail, k.tone) for k in kpis[1:])]
+        return [current if i == index else Kpi(f"학습 당시 이름표 · {k.label}", k.value, k.detail, k.tone)
+                for i, k in enumerate(kpis)]
     return kpis
 
 
@@ -763,10 +818,11 @@ def retained_cover(project, model_id, entry, result, current, person, zone, gene
     else:
         kpis = [
             Kpi("놓친 불량", missed_value, missed_note, "fail" if not limited and recorded.get("missed") else "muted"),
-            Kpi("재검률", "미측정", "삭제한 모델은 운영 판정 불가"),
+            Kpi("평가 재검률", "미측정", "삭제한 모델은 운영 판정 불가"),
             Kpi("과검출", f"{overcalls:,}장" if overcalls is not None else "미측정", "저장 평가에서 불량으로 본 양품"),
             Kpi("평가 사진", count, sources),
         ]
+        kpis = classification_kpis(kpis, recorded)
     facts, _ = model_facts(project, model_id, entry, current, person, zone, generated, sources, total,
                            ["판정 기준", "삭제 전 저장한 평가입니다. 현재 기준으로 다시 계산하지 않습니다."])
     if categories is not None or result.get("confusion"):
@@ -841,11 +897,12 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
         overcall_value = f"{count:,}장" if count is not None else "미측정"
     kpis = [
         Kpi("놓친 불량", missed_value, missed_note, missed_tone),
-        Kpi("재검률", percent(review, total) if policy_known else "미측정",
+        Kpi("평가 재검률", percent(review, total) if policy_known else "미측정",
             model_review_detail(review, total) if policy_known else "판정 근거 부족", "review"),
         Kpi("과검출", overcall_value, overcall_note, "muted"),
         Kpi("평가 사진", f"{total:,}장", sources, "muted"),
     ]
+    kpis = classification_kpis(kpis, facts)
     facts, active = model_facts(project, model_id, entry, current, person, zone, generated, sources, total,
                                 ["판정 기준", thresholds(policy, project.get("task"))])
     if "savedNormalLabel" in policy:
@@ -872,6 +929,11 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
         target = evidence.get("missRateTarget")
         if evidence["independentDefects"] == 0:
             line = "확인한 불량 부품 0개 · 놓친 불량 미측정"
+        elif evidence.get("missedRecords") is not None:
+            missed = evidence["missedRecords"] + (evidence.get("missedRecordsOfOtherRules") or 0)
+            line = f"막은 불량 부품 {evidence.get('caughtParts') or 0:,}개 · 놓친 불량 검사 기록 {missed:,}건"
+            if unknown := evidence.get("missUnknownRecords"):
+                line += f" · 놓쳤는지 확인할 수 없는 기록 {unknown:,}건"
         elif evidence.get("independentMisses") is None:
             line = f"확인한 불량 부품 {evidence['independentDefects']:,}개 · 놓친 불량 기록 없음"
         else:
@@ -894,13 +956,13 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
             verdict_bar("불량 사진", [r["verdict"] for r in defects], True, limited=limited)]
     if defects or goods:
         if policy.get("regionMismatch"):
-            chart_title = "이전 검사 영역의 판정 구성" + (" · 시험 검사" if trial else "")
+            chart_title = "이전 검사 영역의 판정 구성" + (" · 비운영 검사" if trial else "")
         elif policy.get("regionEvaluation"):
-            chart_title = "학습 당시 이름표별 판정 구성" + (" · 시험 검사" if trial else "")
+            chart_title = "학습 당시 이름표별 판정 구성" + (" · 비운영 검사" if trial else "")
         elif trial:
             # A trial inspection is a deployment restriction, not evidence of a held-out test set.
             scope = "검증" if result.get("usedForSelection") else SPLIT_NAMES.get(result.get("split"), "평가")
-            chart_title = f"{scope} 사진의 정답별 판정 · 시험 검사"
+            chart_title = f"{scope} 사진의 정답별 판정 · 비운영 검사"
         else:
             chart_title = MODEL_CHART
         first = Chart(chart_title, "사진 수 (장)", "장", bars,
@@ -921,7 +983,7 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
         notes.append("평가 뒤 학습 데이터가 바뀌었습니다. 최신 데이터로 다시 평가한 결과가 아닙니다.")
     if "검증" in sources and "분리" not in sources:
         notes.append("모델 선택에도 쓴 검증 사진의 수치이므로 실제보다 좋게 보일 수 있습니다.")
-    status_line = "시험 검사 · 현장 판정 아님 — 운영 모델로 지정할 수 없습니다." if trial else status_text(status)
+    status_line = "비운영 검사 · 현장 판정 아님 — 운영 모델로 지정할 수 없습니다." if trial else status_text(status)
     return Cover(title=title, document=document, generated=generated, kpis=scoped_kpis(kpis, policy),
                  facts=facts, trial=trial, basis_status=status_line, basis=basis,
                  charts=[first, evidence_chart(criterion, evidence, reevaluated=reevaluated)],
@@ -940,7 +1002,8 @@ def class_bars(result):
 
 def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended, generated, document, person,
                      zone, current, title, switches=0):
-    """photos: dicts with automatic, final, override (human decision or None), blocked, processed."""
+    """photos: dicts with automatic, first (what the inspection did with it), final, override (human decision or
+    None) and processed. A photo without a result keeps no verdict here, not even one from an earlier inspection."""
     from .display_names import inspection_model_name, model_reference, task_title
     total = len(photos)
     sorting = spec.get("mode") == "sorting"
@@ -953,7 +1016,7 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
             model = "기록 없음"
     model = numbered(model, model_id)
     if spec.get("trial"):
-        title = "시험 검사 보고서 · 현장 판정 아님"
+        title = "비운영 검사 보고서 · 현장 판정 아님"
         operating = f"{model} — 운영 모델이 아닙니다. 사람이 확정한 결과도 현장 판정이나 자동 합격 근거로 사용하지 마십시오."
     else:
         operating = model if switches else f"{model} — 검사를 접수할 때의 운영 모델입니다."
@@ -987,17 +1050,18 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
                                                document=document, generated=generated)
     processed = sum(p["processed"] for p in photos)
     unprocessed = total - processed
+    photos = [p if p["processed"] else dict(p, automatic=None, first=None, final=None, override=None) for p in photos]
     auto = [p["automatic"] for p in photos]
     final = [p["final"] for p in photos]
     misses = sum(p["automatic"] == "OK" and p["final"] == "NG" for p in photos)
     false_rejects = sum(p["automatic"] == "NG" and p["final"] == "OK" for p in photos)
-    sent = sum(a == "REVIEW" for a in auto)
-    pending = sum(f == "REVIEW" for f in final)
-    unseen = sum(p["automatic"] == "OK" and not p["override"] for p in photos)
+    counted = review_counts.inspected((p.get("first", p["automatic"]), p["final"], p["processed"]) for p in photos)
+    sent, pending = counted["sent"], counted["waiting"]
+    unseen = sum(p["automatic"] == "OK" == p["final"] and not p["override"] for p in photos)
     kpis = [
         Kpi("놓친 불량 정정", f"{misses:,}장", "자동 합격을 사람이 불합격으로 고친 사진", "fail" if misses else "muted"),
         Kpi("재검률", percent(sent, processed),
-            f"자동 판정 재검 {sent:,}장 / 처리 {processed:,}장 · 재검 대기 {pending:,}장", "review"),
+            f"자동 판정 재검 {sent:,}장 / 처리 {processed:,}장 · 확인 대기 {pending:,}장", "review"),
         Kpi("과검출 정정", f"{false_rejects:,}장", "자동 불합격을 사람이 합격으로 고친 사진", "muted"),
         Kpi("확인 없이 자동 합격", f"{unseen:,}장", "사람이 보지 않은 사진의 불량 여부는 알 수 없습니다", "muted"),
     ]
@@ -1025,13 +1089,13 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
                               text=f"{len(values):,}장"))
     held_review = [p for p in photos if p["automatic"] == "REVIEW"]
     second_bars = [
-        Bar("확인 후 유지", [("자동 판정 유지", sum(bool(p["override"]) and p["override"] == p["automatic"]
+        Bar("확인 후 유지", [("자동 판정 유지", sum(bool(p["override"]) and p["override"] == p["automatic"] == p["final"]
                                               for p in photos), "accent")]),
         Bar("놓친 불량 정정", [("자동 합격 → 불합격", misses, "miss")]),
         Bar("과검출 정정", [("자동 불합격 → 합격", false_rejects, "muted")]),
         Bar("재검 → 합격", [("재검 → 합격", sum(p["final"] == "OK" for p in held_review), "pass")]),
         Bar("재검 → 불합격", [("재검 → 불합격", sum(p["final"] == "NG" for p in held_review), "fail")]),
-        Bar("재검 대기", [("재검 대기", pending, "review")]),
+        Bar("확인 대기", [("확인 대기", pending, "review")]),
         Bar("확인 없이 합격", [("확인 없이 자동 합격", unseen, "none")]),
     ]
     charts = [
@@ -1039,7 +1103,7 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
               legend=legend(("합격", "pass"), ("재검", "review"), ("불합격", "fail"), ("미처리", "none"))),
         Chart("사람 확인 결과", "사진 수 (장)", "장", second_bars,
               legend=legend(("유지", "accent"), ("놓친 불량 정정", "miss"), ("재검 → 합격", "pass"),
-                            ("재검 → 불합격", "fail"), ("재검 대기", "review"), ("확인 없음", "none")),
+                            ("재검 → 불합격", "fail"), ("확인 대기", "review"), ("확인 없음", "none")),
               note="놓친 불량·과검출은 사람이 자동 판정을 뒤집은 기록만 셉니다. 전체 사진에 독립 정답은 없습니다."),
     ]
     notes = (["시험 결과로 부품의 출하 여부를 결정하지 마십시오. 이 검사에는 독립 정답이 없습니다."]

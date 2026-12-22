@@ -1,0 +1,38 @@
+"""What tests do to the kept photo of a line record, on the disk (backend/api/v2/line_originals.py)."""
+from datetime import datetime, timezone
+import hashlib
+from unittest import mock
+
+from backend.api.v2 import designation, line_inference, line_originals, store
+
+
+def record_pass(project, identifier, data, name="part.png", **fields):
+    """A part that the product passed by itself, written by its own ``record_line``. The model's evaluation is the
+    only stand-in: without a sufficient one ``record_line`` itself turns the pass into a recheck."""
+    item = dict(decisionId=identifier, source="api", project=project["id"], time=datetime.now(timezone.utc).isoformat(),
+                modelId=store.metadata(project)[0].get("activeModelId"), modelVersion=None, policyVersion=None, name=name,
+                photoHash=hashlib.sha256(data).hexdigest(), overrideHistory=[], policy={}, regions=[], reasons=["OK"],
+                verdict="합격", fieldScoreValid=True, modelVerdict="OK", **fields)
+    allowed = dict(rule="stored_evaluation", reason=None, minimumDefects=0, facts=None, ruleRevision=0,
+                   exceptionEnabled=False, exceptionReason=None)
+    with mock.patch.object(designation, "pass_criterion", return_value=allowed):
+        line_inference.record_line(project, item, data=data)
+    assert item["verdict"] == "합격", item["reasons"]
+    return item
+
+
+def file_of(project, digest):
+    assert line_originals.drain()
+    home = store.v2_dir(project)
+    passed = line_originals.folder(home, line_originals.PASSES) / digest
+    return passed if passed.exists() else line_originals.folder(home) / digest
+
+
+def damage(project, digest, data=None):
+    """Other bytes in the place of the kept ones; without ``data``, as many zeros (only reading them tells)."""
+    path = file_of(project, digest)
+    path.write_bytes(bytes(path.stat().st_size) if data is None else data)
+
+
+def lose(project, digest):
+    file_of(project, digest).unlink()

@@ -65,7 +65,7 @@ test('현장 후보가 없는 프로젝트에서 변화 감지 기준을 저장�
   await expect(page.getByRole('link', { name: '결과 확인으로' })).toHaveCount(0);
   // 모델이 없는 프로젝트: 표 대신 무엇이 언제 생기는지 한 번 말하고, 허용 범위는 지금 정해 둔다
   await expect(page.getByRole('heading', { name: '운영 모델이 아직 없습니다' })).toBeVisible();
-  await expect(page.locator('#main')).not.toContainText('알 수 없음');
+  await expect(page.locator('#main')).not.toContainText('판단 전');
   await expect(page.locator('#main')).not.toContainText('표준시');
   await page
     .locator('summary')
@@ -310,11 +310,11 @@ test('현장에서 제안된 이름표를 확인하고 고정한 사진에서 �
     .filter({ hasText: /^고정한 사진으로 모델 비교/ })
     .click();
   await expect(page.getByText(/평가 사진을 고정한 뒤 학습한 모델이 없습니다/)).toBeVisible();
-  await page.getByRole('link', { name: '변화 감지 보기' }).click();
+  await page.getByRole('link', { name: '날짜별 판정 변화 보기' }).click();
   await expect(page.getByText(/11장 검사/)).toBeVisible();
   await expect(page.getByRole('heading', { name: '검사량과 현재 판정' })).toBeVisible();
   await expect(page.locator('.drift-facts')).toContainText('하루 평균 약 1.6장');
-  await expect(page.locator('.drift-facts li').filter({ hasText: '재검 대기' })).toContainText(
+  await expect(page.locator('.drift-facts li').filter({ hasText: '확인 대기' })).toContainText(
     '0장 · 0%',
   );
   const initialReviews = rows.items.filter((r) => r.verdict === 'REVIEW').length;
@@ -441,7 +441,7 @@ test('현장 화면에서 응답을 기다리거나 요청이 거절되면 해�
     release();
     await expect(page.getByRole('alert')).toBeVisible({ timeout: 20000 });
     await fieldCapture(page, path + '-error');
-    await page.unroute(endpoint);
+    await page.unrouteAll({ behavior: 'wait' });
     await page.getByRole('button', { name: '다시 시도' }).click();
     await expect(page.locator('#main .card').first()).toBeVisible();
   }

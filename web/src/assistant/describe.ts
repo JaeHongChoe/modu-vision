@@ -9,13 +9,13 @@ import { modelNumber } from '../domain/modelNames';
 import { lifecycle } from '../messages.lifecycle';
 import { record } from '../messages.record';
 import { copyReceipt } from './operationApproval';
-import { modelSummary } from './modelSummary';
+import { comparisonSummary, modelSummary } from './modelSummary';
 import { trendLines } from './trendSummary';
 import { countLines, projectLines } from './photoSummary';
 import { labelChanges, labelReceipt, missingPreview } from './labelPreview';
 import { inspectionChanges, missingInspection } from './inspectionApproval';
 import { jobApproval } from './jobApproval';
-import { jobText, startJobKind } from './jobProgress';
+import { featureJobText, jobText, startJobKind } from './jobProgress';
 import { inspectionReceipt, inspectionText, isInspectionStart } from './inspectionProgress';
 import { gpuChange, gpuSummary, incompleteSettings, roleName } from './settingsSummary';
 
@@ -33,6 +33,10 @@ const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const obj = (v: unknown): Record<string, unknown> | null =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
+/** 방금 기록한 합격이 두 번째 사람을 기다리는가 (서버는 합격일 때만 이 값을 넘긴다). */
+const secondWaits = (r: Record<string, unknown>) =>
+  r.secondCheck === 'pending' || r.secondCheck === 'unmatched';
 
 export function jobTitle(step: StepItem): string {
   if (step.tool === 'watch_control') return L.inspectionStatus.watchChange;
@@ -59,6 +63,8 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
   if (!step.result || (step.status === 'running' && !(step.tool === 'get_job' && step.progress)))
     return { title, lines: [] };
   const r = step.result;
+  const featureJob = featureJobText(title, step);
+  if (featureJob) return featureJob;
   if (isInspectionStart(step.tool)) return inspectionReceipt(title, step.tool, r);
   const lines: string[] = [];
   if (
@@ -134,6 +140,8 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
     }
     case 'model_results':
       return modelSummary(r, labels);
+    case 'compare_models':
+      return comparisonSummary(title, r);
     case 'predict': {
       const verdict = typeof r.verdict === 'string' ? r.verdict : null;
       if (verdict)
@@ -211,20 +219,34 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
       lines.push(L.decision.regionSaved);
       break;
     case 'confirm_line':
-      lines.push(r.undone === true ? L.decision.lineUndone : L.decision.lineSaved);
+      lines.push(
+        r.recordedAs === 'disagreement'
+          ? L.decision.disagreed
+          : secondWaits(r)
+            ? r.undone === true
+              ? L.decision.undoneWaiting
+              : L.decision.savedWaiting
+            : r.undone === true
+              ? L.decision.lineUndone
+              : L.decision.lineSaved,
+      );
       break;
     case 'review_inspection':
-      lines.push(M.results.inspection.decided);
+      lines.push(secondWaits(r) ? L.decision.savedWaiting : M.results.inspection.decided);
       break;
     case 'undo_inspection':
       lines.push(
-        r.needsReview === true
-          ? L.decision.needsReview
-          : r.verdict === 'REVIEW'
-            ? M.results.inspection.undone
-            : r.needsReview === false && (r.verdict === 'OK' || r.verdict === 'NG')
-              ? L.decision.automatic(M.results.verdict[r.verdict]!)
-              : L.decision.undone,
+        r.recordedAs === 'disagreement'
+          ? L.decision.disagreed
+          : secondWaits(r)
+            ? L.decision.undoneWaiting
+            : r.needsReview === true
+              ? L.decision.needsReview
+              : r.verdict === 'REVIEW'
+                ? M.results.inspection.undone
+                : r.needsReview === false && (r.verdict === 'OK' || r.verdict === 'NG')
+                  ? L.decision.automatic(M.results.verdict[r.verdict]!)
+                  : L.decision.undone,
       );
       break;
     case 'describe_model':
@@ -310,7 +332,7 @@ export function describeApproval(
       lines.push(M.approval.photoDelete(a.photoCount));
       break;
     case 'delete_label':
-      lines.push(M.approval.labelDelete(labelName(labels, a.target.label ?? ''), a.photoCount));
+      lines.push(M.approval.labelDelete(labelName(labels, a.target.label ?? '')));
       break;
     case 'cancel_job':
       lines.push(...(jobApproval(a)?.lines ?? [L.jobApproval.missing]));
@@ -344,7 +366,9 @@ export function describeApproval(
       break;
     default: {
       const title = toolTitle(a.tool, a.operationTitle);
-      if (title !== M.unknownTool) lines.push(M.approval.generic(title));
+      // Older records may only carry an action title. New cards show the values of the call itself.
+      if (a.writeValues === undefined && title !== M.unknownTool)
+        lines.push(M.approval.generic(title));
     }
   }
   const target = a.target;
@@ -380,9 +404,12 @@ export function describeApproval(
         resolve: '전문가 검토 완료',
         agree: '첫 검토에 동의',
         disagree: '첫 검토에 이의 제기',
+        decide: '두 번째 판정 기록',
       };
       if (target.item) lines.push(`검토 항목 · ${target.item}`);
       if (target.action) lines.push(actions[target.action] ?? target.action);
+      if (target.action === 'decide' && target.verdict)
+        lines.push(`판정 · ${M.results.verdict[target.verdict] ?? target.verdict}`);
       break;
     }
     case 'revoke_inference_key':

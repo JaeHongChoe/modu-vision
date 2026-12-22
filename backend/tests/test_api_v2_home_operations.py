@@ -8,12 +8,12 @@ from backend.tests.test_api_v2 import installed_optional_task_engines
 from backend.tests.test_team_server import ORIGIN, login, team
 
 
-def test_folder_registration_permissions_and_paths(team, tmp_path, monkeypatch):
+def test_folder_registration_permissions_and_paths(team, tmp_path, tmp_path_factory, monkeypatch):
     app, admin = team
     auth = login(admin, "admin")
     member = TestClient(app, base_url=ORIGIN)
     member_auth = login(member, "member")
-    root = tmp_path / "allowed"
+    root = tmp_path_factory.mktemp("allowed") / "share"
     source = root / "images"
     source.mkdir(parents=True)
     outside = tmp_path / "outside"
@@ -67,7 +67,8 @@ def test_folder_registration_permissions_and_paths(team, tmp_path, monkeypatch):
     assert source.is_dir()
     with closing(sqlite3.connect(tmp_path / "inspection-folders.sqlite")) as db:
         assert db.execute("select event,actor from audit order by rowid").fetchall() == [
-            ("migrate", "installation"), ("add", "admin"), ("rename", "admin"), ("remove", "admin")]
+            ("refused", "member"), ("migrate", "installation"), ("refused", "member"), ("refused", "member"),
+            *[("refused", "admin")] * 5, ("add", "admin"), ("rename", "admin"), ("remove", "admin")]
     source.rename(root / "moved")
     source.symlink_to(outside, target_is_directory=True)
     assert "input" in admin.get(path).json()["items"][0]["issues"]

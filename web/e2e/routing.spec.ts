@@ -17,7 +17,7 @@ test('결과 확인의 자동 합격 카드는 접혀서 하루에 사람이 확
     const card = page.getByRole('region', { name: '자동 합격' });
     const workload = page.locator('[data-figure="review"]');
     await expect(workload).toContainText('운영 검사 예상');
-    await expect(workload).toContainText('시험 52장 중 재검 34장 + 표본 약 0.9장');
+    await expect(workload).toContainText('시험 40장 중 재검 34장 + 표본 약 0.3장');
     const box = card.getByTestId('routing-forecast');
     // 접힌 카드는 짧은 상태 표시다: 하루 양 한 줄만 더하고, 남은 근거와 방법은 근거 보기 안에 있다
     await expect(card).toContainText(
@@ -31,8 +31,8 @@ test('결과 확인의 자동 합격 카드는 접혀서 하루에 사람이 확
     await expect(box).toContainText('비교한 불량 사진 7장 / 필요 30장 · 놓친 불량 1장');
     await expect(box.getByRole('heading', { name: '가장 빠른 방법' })).toBeVisible();
     await expect(box).toContainText('합격 후보를 자동으로 합격시키지 않습니다');
-    await expect(box).toContainText('시험 사진 52장의 판정');
-    await expect(box).toContainText('불합격 18장');
+    await expect(box).toContainText('시험 사진 40장의 판정');
+    await expect(box).toContainText('불합격 6장');
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
     );
@@ -49,7 +49,7 @@ test('현장 확인 전에 저장 평가가 모자라면 불량 사진부터 보
   await expect(card).toContainText('검증 불량 사진 19장 / 필요 30장');
   await expect(card).toContainText('위치를 찾지 못한 불량 사진 3장');
   await expect(card).toContainText('다시 학습하면 새 모델의 현장 근거는 처음부터 모읍니다.');
-  await expect(card).not.toContainText('하나도 놓치지 않으면 자동 합격이 열립니다');
+  await expect(card).not.toContainText('하나도 놓치지 않으면 자동 합격을 허용합니다');
   await expect(card.getByRole('link', { name: /검사 결과 확인/ })).toHaveCount(0);
   const add = card.getByRole('link', { name: '불량 사진 추가' });
   await expect(add).toHaveClass(/primary/);
@@ -79,14 +79,14 @@ test('운영 모델 지정 대화상자에도 지금 설정의 재검 양과 남
     '자동 합격 보류 중입니다. 합격 후보도 사람이 확인합니다.',
   );
   const workload = dialog.getByTestId('designation-daily');
-  await expect(workload).toContainText('시험 52장 중 재검 34장 + 표본 약 0.9장');
-  await expect(workload).toContainText('시험 검사에서는 현장 확인 표본을 뽑지 않습니다.');
+  await expect(workload).toContainText('시험 40장 중 재검 34장 + 표본 약 0.3장');
+  await expect(workload).toContainText('비운영 검사에서는 현장 확인 표본을 뽑지 않습니다.');
   expect((await workload.boundingBox())!.width).toBeGreaterThanOrEqual(228);
   await expect(dialog.getByRole('button', { name: '취소' })).toBeInViewport({ ratio: 1 });
   const box = dialog.getByTestId('routing-forecast');
   await expect(box).toContainText(/약 \d+장을 사람이 확인합니다/);
   await expect(box).toContainText('자동 합격에 아직 필요한 근거');
-  await expect(box).not.toContainText('시험 사진 52장의 판정');
+  await expect(box).not.toContainText('시험 사진 40장의 판정');
 });
 
 test('자동 합격이 열린 결과는 재검과 무작위 확인 표본을 사람이 본다고 말하고 남은 근거를 보이지 않는다', async ({
@@ -99,7 +99,7 @@ test('자동 합격이 열린 결과는 재검과 무작위 확인 표본을 사
     .click();
   const box = forecast(page);
   await expect(page.locator('[data-figure="review"]')).toContainText(
-    '시험 52장 중 재검 4장 + 표본 약 2.4장',
+    '시험 160장 중 재검 4장 + 표본 약 7.8장',
   );
   await expect(box).toContainText('재검 4장');
   await expect(box).toContainText('재검 사진은 모두 사람이 확인합니다');

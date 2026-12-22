@@ -104,6 +104,7 @@ def listener(tmp_path, monkeypatch):
     from backend.team_server import make_app
 
     monkeypatch.delenv("MODU_INSPECTION_FOLDERS", raising=False)
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path / "camera"))
     (tmp_path / "dist" / "assets").mkdir(parents=True)
     (tmp_path / "dist" / "index.html").write_text("frontend", encoding="utf-8")
     app = make_app(tmp_path / "data", tmp_path / "dist", h.ORIGIN)
