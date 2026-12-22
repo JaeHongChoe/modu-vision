@@ -54,10 +54,7 @@ async function login(page: Page, username: string, password: string) {
   await page.getByRole('button', { name: '로그인', exact: true }).click();
 }
 
-test('첫 판정을 볼 수 있던 관리자의 의견은 그 조건으로 기록된다', async ({
-  page,
-  browser,
-}) => {
+test('첫 판정을 볼 수 있던 관리자의 의견은 그 조건으로 기록된다', async ({ page, browser }) => {
   test.setTimeout(900_000);
   const work = mkdtempSync(join(tmpdir(), 'crosscheck-'));
   await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
@@ -143,7 +140,8 @@ test('첫 판정을 볼 수 있던 관리자의 의견은 그 조건으로 기�
     await summary.click();
     const row = page.locator('.second-check-table tbody tr');
     await expect(row).toContainText('probe.png');
-    const item = (await send(page, project + '/review?kind=second&source=inspection')).value.items[0];
+    const item = (await send(page, project + '/review?kind=second&source=inspection')).value
+      .items[0];
     expect(item.blind).toBe(true);
     // 관리자는 맡기 전에 첫 판정을 볼 수 있었습니다. 맡은 뒤의 응답에는 판정이 없지만, 의견은 가려진 상태에서 낸
     // 것으로 기록하지 않습니다.

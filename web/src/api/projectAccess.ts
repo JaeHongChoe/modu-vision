@@ -128,9 +128,7 @@ export interface ProjectAccessApi {
   checkSettings?(id: string): Promise<CheckSettings>;
   /** 기간 안의 사람별 판정 수와 1초 안의 판정·측정하지 않은 판정 수 (담당자·관리자). start 포함, end 제외 */
   reviewPace?(id: string, start: string, end: string): Promise<ReviewPacePage>;
-  disagreements(
-    id: string,
-  ): Promise<{
+  disagreements(id: string): Promise<{
     items: {
       who: string;
       firstReviewer: string;

@@ -17,6 +17,7 @@ import {
   reviewRunStatus,
   reviewListLabel,
   reviewReason,
+  secondCheckText,
   runReviewLead,
   decisionStatus,
   previousDecisionLine,
@@ -1043,4 +1044,14 @@ it('사용 중지 모델의 사진은 처리 불가와 이전 판정 변경을 �
   expect(sortForReview(rows, (r) => suspicion(r, 'goodbad', 'OK')).map((r) => r.id)).toEqual([
     1, 3, 2,
   ]);
+});
+
+it('두 번째 의견은 어떤 조건에서 낸 것인지 함께 적는다', () => {
+  expect(secondCheckText('agreed')).toBe('두 사람 확인 동의');
+  expect(secondCheckText('agreed', 'hidden')).toContain('첫 판정이 가려진 상태에서 제출');
+  expect(secondCheckText('disagreed', 'readable')).toContain('첫 판정을 볼 수 있는 상태에서 제출');
+  // 모르는 것은 어느 쪽으로도 적지 않는다.
+  const unknown = secondCheckText('agreed', 'unknown');
+  expect(unknown).toContain('기록 없음');
+  expect(unknown).not.toMatch(/가려진|볼 수 있는/);
 });

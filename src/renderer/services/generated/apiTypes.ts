@@ -1042,6 +1042,7 @@ export type DecisionRecord = {
   regions: Array<{ [key: string]: unknown }>;
   overrideHistory: Array<{ [key: string]: unknown }>;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
+  secondOpinionBasis?: "hidden" | "readable" | "unknown" | null;
   partCheck?: PartCheck | null;
   sorting?: boolean | null;
   regionDecisions?: Array<{ [key: string]: unknown }> | null;

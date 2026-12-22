@@ -478,9 +478,9 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       expect(pending).toHaveLength(0);
       expect((await send(second, run + '/photos?awaitingSecond=true')).value.items).toHaveLength(0);
       const waiting = held.slice(0, 3).map((row) => row.id);
-      const photos = ((await send(second, run + '/photos')).value.items as (typeof held)[number][]).filter(
-        (photo) => waiting.includes(photo.id),
-      );
+      const photos = (
+        (await send(second, run + '/photos')).value.items as (typeof held)[number][]
+      ).filter((photo) => waiting.includes(photo.id));
       expect(photos).toHaveLength(3);
       for (const photo of photos)
         expect(photo).toMatchObject({

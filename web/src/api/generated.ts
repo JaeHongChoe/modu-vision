@@ -930,6 +930,7 @@ export type DecisionRecord = {
   regions: Array<{ [key: string]: unknown }>;
   overrideHistory: Array<{ [key: string]: unknown }>;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
+  secondOpinionBasis?: "hidden" | "readable" | "unknown" | null;
   partCheck?: PartCheck | null;
   sorting?: boolean | null;
   regionDecisions?: Array<{ [key: string]: unknown }> | null;
@@ -1923,6 +1924,7 @@ export type InspectionPhoto = {
   returnedForDisagreement?: boolean;
   returnedFor?: "source_decision_changed" | "conflicting_decisions" | "decision_undone" | "legacy_history" | null;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
+  secondOpinionBasis?: "hidden" | "readable" | "unknown" | null;
   reviewer: string | null;
   reviewedAt: string | null;
   evidenceHash: string | null;

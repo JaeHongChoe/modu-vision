@@ -42,6 +42,7 @@ const NOT_SCREEN: Record<string, string> = {
 const FROM_SERVER: Record<string, string> = {
   '등록 폴더의 이름표 미리보기': 'backend/assistant/label_preview.py',
   '부품 직접 확인': 'backend/api/v2/decision_records.py',
+  '두 번째 의견 제출 조건': 'backend/api/v2/decision_records.py',
   '카메라 시각 확인': 'integrations/gateway/commission_report.py',
   '학습 분할의 사진만 선택하십시오.': 'backend/api/v2/synthetic_previews.py',
   '등록 폴더의 이름표 적용': 'backend/assistant/label_preview.py',

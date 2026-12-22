@@ -8,7 +8,8 @@ import { partImage, writeFolder } from '../e2e-http/images';
 
 /**
  * 앞선 판정을 가린 두 사람 확인: 모델이 불합격으로 본 사진을 관리자가 불합격으로 확정했다. 검사자가 검사 화면에서
- * 평소처럼 그 사진을 열고 합격 키를 누른다. 요청을 만들지 않고 화면만 쓴다. 관리자의 불합격은 사라지지 않아야 한다.
+ * 평소처럼 그 사진을 열고 합격 키를 누른다. 요청을 만들지 않고 화면만 쓴다. 두 사람의 의견이 다르므로 합격이 되지 않고
+ * 이견으로 남아야 한다.
  */
 test.skip(!process.env.MV_TEAM_TEST_PASSWORD, 'Requires an isolated team server.');
 test.use({ viewport: { width: 1366, height: 900 } });
@@ -133,8 +134,8 @@ test('가려진 불합격을 검사자가 화면에서 합격으로 덮어쓰지
       type: 'recorded',
       description: JSON.stringify({ status: response.status(), counts, disputes: disputes.length }),
     });
-    test.fail(true, 'B2. 일반 확정 경로가 가려진 불합격을 이견 기록 없이 합격으로 바꾼다.');
-    expect((counts.OK ?? 0) === 0 || disputes.length > 0).toBe(true);
+    expect(counts.OK ?? 0).toBe(0);
+    expect(disputes).toHaveLength(1);
   } finally {
     await people.close();
     rmSync(work, { recursive: true, force: true });

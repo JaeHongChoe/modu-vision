@@ -1238,7 +1238,9 @@ it('두 사람 확인 중지와 불합격 표본이 줄어드는 범위를 구�
     previousSettings: { ...target.previousSettings, secondCheckBlind: true },
     nextSettings: { ...requested, secondCheckBlind: true },
   };
-  expect(roleChange('review_settings', masked)).toContain('앞선 판정 표시 안 함 → 앞선 판정 표시 안 함');
+  expect(roleChange('review_settings', masked)).toContain(
+    '앞선 판정 표시 안 함 → 앞선 판정 표시 안 함',
+  );
   const reveal = { ...masked, nextSettings: { ...requested, secondCheckBlind: false } };
   expect(roleChange('review_settings', reveal)).toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
   const explicit = roleChange('review_settings', {

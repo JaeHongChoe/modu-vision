@@ -23,8 +23,11 @@ export function useInspectionViewUrl(projectId: string, runId: string) {
   const api = useApi();
   const ask = usePhotoAsk();
   return useCallback(
-    (rowId: number, part: 'base' | { level: number; col: number; row: number }, overlay: boolean) =>
-{
+    (
+      rowId: number,
+      part: 'base' | { level: number; col: number; row: number },
+      overlay: boolean,
+    ) => {
       const url = api.inspectionViewUrl(projectId, runId, rowId, part, overlay);
       return part === 'base' ? photoToCheck(url, ask) : url;
     },

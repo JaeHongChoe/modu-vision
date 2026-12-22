@@ -82,7 +82,7 @@ export function fakeProjectAccess(
   /** 서버처럼: 앞선 판정을 보지 않는 확인이면 합격·불합격 검사의 첫 판정을 보내지 않는다. */
   function hideFirst(id: string, item: QueueItem): QueueItem {
     if (item.kind !== 'second' || item.source !== 'inspection' || item.sorting) return item;
-    // ?review=second-inspection-shown: 가림을 끈 프로젝트
+    // ?review=second-inspection-shown: 앞선 판정을 표시하는 프로젝트
     if ((blindChecks.get(id) ?? scene !== 'second-inspection-shown') === false) return item;
     const rest = { ...item, blind: true };
     delete rest.decision;

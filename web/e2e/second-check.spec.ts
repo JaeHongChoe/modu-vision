@@ -4,7 +4,7 @@ import { confirmKey, slowContinuation } from './confirm';
 // 두 사람 확인(검사 사진): 오늘에서 한 번 맡으면 한 장을 판정할 때마다 다음 두 사람 확인을 맡아 바로 연다.
 // 첫 확인의 확정 단추·되돌리기·이전/다음·남은 재검을 빌려 쓰지 않고, 자기 위치를 보인다. 다 보면 오늘로 돌아간다.
 // 처음 설정(앞선 판정 표시 안 함)에서는 첫 판정을 보이지 않고 합격(P)·불합격(F)을 직접 고른다.
-// 가림을 끈 프로젝트(?review=second-inspection-shown)에서는 첫 판정을 보이고 동의(A)·다른 의견(D)을 고른다.
+// 앞선 판정을 표시하는 프로젝트(?review=second-inspection-shown)에서는 첫 판정을 보이고 동의(A)·다른 의견(D)을 고른다.
 
 /** 세 장을 불합격으로 먼저 확정하고(가짜 서버는 민수가 확정한 것으로 본다) 오늘에서 두 사람 확인을 맡는다. */
 async function openSecondCheck(page: Page, scene: string) {
@@ -112,7 +112,7 @@ test('두 사람 확인: 앞선 판정을 보이지 않고 합격·불합격을 
   await expectReturned(page, run);
 });
 
-test('두 사람 확인: 가림을 끈 프로젝트는 첫 판정을 보이고 동의·다른 의견을 받는다', async ({
+test('두 사람 확인: 앞선 판정을 표시하는 프로젝트는 첫 판정을 보이고 동의·다른 의견을 받는다', async ({
   page,
 }) => {
   const run = await openSecondCheck(page, 'second-inspection-shown');

@@ -901,7 +901,7 @@ def decision_response(request, project, rows, limit, format):
     modes = {}
     reader = getattr(request.state, "review_reader", None)
     hidden_reader = getattr(request.state, "hidden_reader", None)
-    review_state = store.metadata(project)[0] if reader else None
+    review_state = store.metadata(project)[0] if rows else None    # once for the whole answer
     from .inspection import home
     kept_runs = {}
     for row in rows:
@@ -909,8 +909,6 @@ def decision_response(request, project, rows, limit, format):
         row.pop("secondCheck", None)
         if (row.get("source") in ("run", "watch") and row.get("humanVerdict")
                 and row.get("verdict") not in ("재검", "REVIEW")):
-            if review_state is None:
-                review_state = store.metadata(project)[0]
             if outcome := current_check(row, review_state):
                 row["secondCheck"] = outcome
         elif row.get("source") == "api" and (row.get("lineSecondCheck") or {}).get("state") in (
@@ -921,7 +919,7 @@ def decision_response(request, project, rows, limit, format):
             row.pop("partCheck", None)
             if checked := part_check(row.get("overrideHistory")):
                 row["partCheck"] = checked
-        if basis := opinion_basis(row, review_state if review_state is not None else store.metadata(project)[0]):
+        if basis := opinion_basis(row, review_state):
             row["secondOpinionBasis"] = basis
         row.pop("seenCheck", None)
         if hidden_reader and row.get("source") != "api" and not row.get("humanVerdict") and not row.get("sorting"):
