@@ -688,6 +688,21 @@ def inspection_prediction(value, task, *, processed=True):
     return len(findings)
 
 
+REJECT_CHECKS = {review_claims.CHECK_LABELS["pending"]: "두 사람 확인 대기",
+                 review_claims.CHECK_LABELS["unmatched"]: "두 사람 확인 · 기록 대조 필요"}
+
+
+def settled_state(final, check):
+    """What a photo without a hold is waiting for, in the words of the screen. ``check``: its second-person word.
+
+    A reject stands and stops the part at once, but it is not finished while its second person has not answered."""
+    if final == "REVIEW":
+        return "확인 대기"
+    if final == "NG" and check in REJECT_CHECKS:
+        return f"불합격으로 확정 · {REJECT_CHECKS[check]}"
+    return "처리 완료"
+
+
 def make_inspection(request, project, root, generated, job_id=None):
     inspection.inspection_counts.ensure(root)
     person = report_person(request)
@@ -821,7 +836,7 @@ def make_inspection(request, project, root, generated, job_id=None):
                 continue
             row = [pid,value["name"],model_value,label(automatic),label(final),label(override),
                    actor,timestamp(value["reviewedAt"]),details.get("sourceRun"),inspection.decision_revision(db,value),
-                   state or ("확인 대기" if final == "REVIEW" else "처리 완료")]
+                   state or settled_state(final, by_photo.get(pid))]
             criterion = value.get("passCriterion") or {}
             row.extend([PASS_RULE_LABELS.get(criterion.get("rule")), criterion.get("reason")])
             (misses if automatic == "OK" and final == "NG" else others).append(row)

@@ -377,6 +377,82 @@ def test_sorting_report_separates_prediction_quality_from_review_workload(server
     assert ("59.99%" in sheets) is complete
 
 
+@pytest.mark.parametrize("deleted", [False, True])
+@pytest.mark.parametrize("split,total,selected,shared", [
+    ("test", 20, False, True),    # enough photos that did not choose the model
+    ("test", 19, False, False),   # fewer than 20 photos
+    ("val", 40, False, False),    # the photos that chose the model
+    ("test", 40, True, False),    # test photos that also chose the model
+    (None, 40, False, False),     # nothing says which photos these were
+])
+def test_sorting_report_prints_a_share_only_for_enough_photos_that_did_not_choose_the_model(
+        server, monkeypatch, deleted, split, total, selected, shared):
+    from backend.api.v2 import model_manifests
+    api, project, prefix = context(server)
+    model_id = uuid.uuid4().hex
+    result = dict(split=split, usedForSelection=selected, total=total, correct=total - 1, stale=True,
+                  confusion={"labels": ["A", "B"], "cells": [[total - 2, 1], [0, 1]]})
+    with store.transaction(project) as state:
+        state["variant"] = "kinds"
+        store.add_job(state, model_id, "training", last_state="done", splitCounts={"train": 8, "test": total},
+                      **(dict(deletedAt="2026-12-02T00:00:00Z", resultSummary=result) if deleted else {}))
+    if not deleted:
+        monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
+        monkeypatch.setattr(model_manifests, "model_state", lambda *_: {
+            "jobs": {model_id: dict(manifestDigest="digest", evaluation={})}, "photos": {}})
+        monkeypatch.setattr(routes, "model_results", lambda *_: result)
+        monkeypatch.setattr(inspection, "freeze_policy", lambda *_: {
+            "mode": "sorting", "policy": {"reviewThreshold": .6}, "policyState": {"review_threshold": .6}})
+    response = api.post(prefix + f"/models/{model_id}/reports")
+    row = {"집계 구분": {"test": "시험", "val": "검증"}.get(split, "기록 없음"), "평가 사진": str(total)}
+    html, _, sheets = files(api, response, expected_csv=Contains(row))
+    share = f"{(total - 1) / total:.1%}"
+    for document in (html, sheets):
+        assert ("일치율" in document) is shared and (share in document) is shared
+        assert (f"{total}장 중 {total - 1}장 일치" in document) is not shared
+
+
+class Contains(dict):
+    """A CSV of one row that has at least these cells."""
+    def __eq__(self, rows):
+        return len(rows) == 1 and self.items() <= rows[0].items()
+
+
+@pytest.mark.parametrize("decision,agreed,expected", [
+    ("NG", False, "불합격으로 확정 · 두 사람 확인 대기"),
+    ("NG", True, "처리 완료"),
+])
+def test_signed_report_does_not_call_a_reject_finished_while_its_second_person_is_awaited(
+        server, decision, agreed, expected):
+    api, project, prefix = context(server)
+    jid, model = uuid.uuid4().hex, uuid.uuid4().hex
+    root = inspection.home(project) / jid
+    root.mkdir(parents=True)
+    with inspection.connection(root) as db:
+        db.execute("create table run(spec text)")
+        db.execute("insert into run values(?)", (json.dumps(dict(
+            modelId=model, createdAt="2026-12-02T00:00:00Z", policy={"normalLabel": "정상"})),))
+        db.execute("create table photos(id integer primary key,name text,result text,decision text,reviewer text,reviewedAt text)")
+        db.execute("create table decisions(pid integer,revision integer,event text,previous text,decision text,actor text,at text)")
+        db.execute("insert into photos values(1,'가.png',?,?,'첫검사자','2026-12-02T01:00:00Z')",
+                   (json.dumps(dict(verdict="REVIEW", prediction="정상")), decision))
+        db.execute("insert into decisions values(1,1,'decision',null,?,'첫검사자','2026-12-02T01:00:00Z')", (decision,))
+    key = f"second/inspection/{jid}-1/1"
+    with store.transaction(project) as state:
+        state["secondCheckPercent"] = 100
+        state["reviewResults"] = {key: dict(
+            kind="second", id=key, item=key, source="inspection", run=jid, photoId="1", decision=decision,
+            firstReviewer="첫검사자", who="재확인자", action="agree", at="2026-12-02T02:00:00Z")} if agreed else {}
+    book = ledger()
+    ref = book.submit(dict(workspace_id="local", project_id=project["id"], actor_id="test", mode="local"),
+                      project["project_dir"], "inspection", {}, job_id=jid)
+    book.transition(jid, ref.revision, "complete")
+    html, _, sheets = files(api, api.post(prefix + f"/inspections/{jid}/reports"))
+    rows = html.split("<h2>사진별 판정</h2>")[1].split("</table>")[0]
+    assert "<td>불합격</td>" in rows and f"<td>{expected}</td>" in rows
+    assert ("처리 완료" in rows) is agreed and expected in sheets
+
+
 def test_model_report_retained_summary_and_disk_refusal(server, monkeypatch):
     api, project, prefix = context(server)
     model_id = uuid.uuid4().hex

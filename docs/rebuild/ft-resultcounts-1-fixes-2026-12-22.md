@@ -1,0 +1,134 @@
+# 집계 교차 점검의 조치 보고 (2026-12-22)
+
+대상은 [교차 점검](crosscheck-resultcounts-2026-12-22.md)의 지적 열네 건과 평가 검토 7번입니다. 정의와 이유는 [설계 문서](ft-resultcounts-1-2026-12-22.md) 6절과 7절에 있습니다. 판정, 기준, 임계값, 판정에 쓰는 수는 바꾸지 않았습니다.
+
+## 지적별 상태
+
+| 지적 | 상태 | 남은 일과 맡은 곳 |
+|---|---|---|
+| C3, C4, C5, C6, C7, C9, C11, C13, C14 | 고침 | 해당 시험 13건의 예상 실패 표시를 지웠고 모두 통과 |
+| 화면 스타일 점검(`hygiene.test.ts`) | 고침 | 없음 |
+| C1 | 일부 고침 | 거르기, 오늘, 추이, CSV, 검사 보고서, 결정 기록은 판정 정리 병합으로 닫힘. 검사 상세와 도우미의 짧은 답(`run-*`, `test_assistant_keeps_second_check_pending`)은 판정 출력을 맡은 작업의 몫 |
+| C2 | 맡은 곳에 남김 | 판정 정리 병합으로 닫힘 |
+| C8, C10 | 맡은 곳에 남김 | 첫 판정을 가리는 작업의 몫. 부를 자리는 아래에 적음 |
+| C12 | 맡은 곳에 남김 | 합격 관문을 맡은 작업이 통합 뒤에 다룸 |
+
+받아들이지 않은 지적은 없습니다. 예상된 실패 20건은 C1 15건, C2 2건, C8, C10, C12 각 1건입니다.
+
+C1에서 이 브랜치에 넣은 것은 둘입니다. `review_counts.inspected`가 두 번째 사람을 기다리는 첫 합격을 확인 대기로 셀 수 있고, 도우미의 진행 표시(`web/src/assistant/inspectionProgress.ts`)가 남은 두 번째 확인을 알립니다.
+
+### 판단한 것
+
+- 두 번째 확인을 기다리는 첫 합격은 확인 대기 하나로 셉니다. 첫 불합격은 불합격으로 둡니다. 확인 대기로 옮기면 놓친 불량이 덜 보입니다.
+- 종류 분류 검사에서 두 번째 사람을 기다리는 첫 분류는 확인 대기로 세지 않습니다. 공용 판정 함수와 같습니다.
+- 삭제한 검사의 목록에는 `삭제 당시 확인 대기 N장`이라고 적습니다. 지금 확인할 일이 남은 수로 읽히지 않게 하기 위해서입니다.
+- 사진 한 장이 재검으로 돌아간다는 문장의 `재검 대기`는 그대로 두었습니다. `messages.evaluation.ts:114`는 평가표 작업의 몫이라 고치지 않았습니다.
+- `evaluation_sheets.py:563`은 두 번째 사람을 기다리는지를 `inspected`에 넘기지 않습니다. C3의 고침은 `initial_verdict`를 거쳐 적용됩니다.
+- 사용 설명서의 검사자 쪽 화면 그림 하나에는 예전 이름이 남아 있습니다.
+
+## 두 파일에서 바꾼 줄
+
+줄 번호는 이 브랜치 기준입니다.
+
+- `backend/api/v2/pass_progress.py`: 53–54, 130–134, 142–143, 173, 184–198, 200–201, 204–205, 212–215, 222, 274–275, 281–282, 284–285, 그리고 쓰지 않게 된 `import json` 삭제.
+  - `hasRecords`(C7), 읽지 못한 근거의 구분과 한 번만 읽은 근거(C6), 분모가 없는 놓침(C11), 관문의 표본에 든 부품만 세는 속도(C5).
+- `backend/api/v2/operation_trends.py`: 83–90, 92–101, 153–154, 180, 252–255, 258–261, 290–291, 294–296.
+  - 처음 판정의 보존과 되돌리기(C3), 색인 개정 번호 7→8.
+
+## 첫 판정을 가리는 함수를 부를 자리 (C8, C10)
+
+- C8: `routing_forecast` 경로가 `pass_progress.build`의 결과를 답하는 곳. `progress.fieldMissed`와 여기서 나온 `raised`, `required`, `pace`, `field.missed`를 함께 가려야 합니다. `fieldMissed`는 `pass_progress.py:276`에서 들어갑니다. 가릴 사람은 `access.py:96`의 `review_reader`입니다.
+- C10: 삭제한 검사의 요약을 저장하는 `lifecycle.py:612`와, 그 요약(`info["summary"]`)을 답하는 `inspection.py:1729-1749`(`_inspection_page`).
+
+## 본선을 병합할 때 할 일
+
+1. 대조 시험 `test_disagreement_and_settlement`를 담당자의 명시적 정리로 다시 쓰고, 이 브랜치의 집계를 그 위에서 확인합니다.
+2. `operation_trends.py:19`의 `review_claims`와 `review_counts`를 모두 남깁니다. 정리 쪽의 중복 계산(그쪽 파일의 `operation_trends.py:387-391`)은 이 브랜치의 414줄처럼 `review_counts.rates` 호출로 바꿉니다.
+3. 닫힌 C1 12건과 C2 2건의 예상 실패 표시를 지웁니다.
+
+### 사진 없는 재검을 처리로 닫았을 때 (`handled`)
+
+처리로 닫은 재검은 판정한 사진과 `counts.REVIEW`에는 남고 확인 대기에서만 빠집니다. 고칠 자리는 다음과 같으며, 각각 시험을 더합니다.
+
+- `review_counts.inspected`: 확인 대기와 수율에서 빠짐
+- `report_tables.make_inspection`, `report_cover.py`, `report_sorting.py`, `report_sample.py`
+- `operation_trends.py`: 확인 대기, 보류 목록, 삭제한 검사, 라인 재검
+- `evaluation_sheets.py:563`에서 `inspected`를 부르는 곳 (평가표 작업)
+- `web/src/assistant/inspectionProgress.ts`의 `buckets()`: `counts.REVIEW`와 `reviewCount`가 같아야 한다는 조건을 `REVIEW ≥ 확인 대기`로 바꿈. 그대로 두면 수량을 확인할 수 없다고 답함
+- 용어집의 `확인 대기`와 설명서 `reports.md`
+
+`useDecisions.ts`, `ReviewMode.tsx`, 홈 요약은 `isPending`과 `reviewCount`를 읽으므로 따로 고치지 않아도 됩니다.
+
+## 이번 출시의 정리 규칙이 닿는 자리
+
+규칙은 넷입니다. (1) 합격은 다른 기록으로 이어받지 않고 불합격만 이어받습니다. (2) 되돌리면 재검으로 돌아가고 합격이 되살아나지 않습니다. (3) 두 번째 확인은 끄거나 모든 합격에 적용하며 비율과 추첨이 없습니다. (4) 두 번째 사람이 앞선 판정을 보지 않았다고 주장하지 않습니다.
+
+이 브랜치는 네 가지에 기대는 기능을 새로 만들지 않았습니다. 아래는 본선에서 이을 자리입니다. 파일은 따로 적지 않으면 `backend/api/v2/` 아래입니다.
+
+| 규칙 | 자리 | 할 일 |
+|---|---|---|
+| 1 | `operation_trends.py` `repeated_decision`, `initial_verdict` | 이어받은 판정을 처음 판정으로 세지 않는 함수. 불합격과 예전 기록에 계속 필요하므로 그대로 둠 |
+| 1 | `web/src/messages.assistantLocal.ts:327` `inherited`, 용어집 `이전 판정을 이어받음`, 설명서 `inspector.md:83` | 문구를 불합격만 이어받는 것으로 바꿈 |
+| 2 | `operation_trends.py` `_reconcile(keep_first)`, `record`, `initial_verdict`, `report_tables.py` `held_at_intake` | 되돌려도 처음 판정은 바뀌지 않는다는 규칙. 새 규칙과 맞으므로 그대로 둠 |
+| 2 | `review_counts.py` `inspected` | 되돌린 사진은 지금 판정이 재검이면 확인 대기로 셈. 고칠 것 없음 |
+| 2 | `web/src/assistant/decisionApproval.ts:139,243`(`undoPass`), `messages.assistantLocal.ts:319-333`(`sameUndo`, `undoPass`, `automatic`) | 합격이나 자동 판정으로 돌아간다는 안내가 틀리게 됨. 재검으로 돌아간다고 바꿈. 이 브랜치가 쓴 문장은 아님 |
+| 3 | `review_counts.py` `verdict_now(awaiting)`, `inspected`의 넷째 값 | 켜져 있으면 두 번째 사람을 기다리는 모든 합격에 참을 넘김. 함수는 비율을 모름 |
+| 3 | `review_claims.py` `second_key`, `inspection_check_outcome(s)`, `check_settings` | `secondCheckPercent`를 읽음. 켬과 끔으로 바꿈. `check_settings`는 홈과 검사 화면이 한 시점으로 세는 데 쓰므로 새 설정 값도 넣어야 함 |
+| 3 | `routing_forecast.py` `forecast`(215), `field_evidence.py` `current_controls`(210) | 표본 확인 비율과 `secondCheckPercent` 중 큰 값을 씀. 두 번째 확인을 여기서 빼고 표본 확인 비율만 남김 |
+| 3 | `routing_forecast.py` `reject_draw`, `field_batch`, `review_counts.py` `routed_counts(percent)`, `pass_progress.py` `opened` | 위에서 구한 비율을 받음. 표본 확인 비율로는 계속 필요함. 켜져 있을 때 합격마다 드는 두 번째 확인은 `사람이 확인할 양`에 들어 있지 않음 |
+| 3 | `report_tables.py` `make_inspection`(767-778, 878), `web/src/assistant/inspectionProgress.ts` | 두 사람 확인의 대상, 대기, 동의 장수. 비율 없이 장수만 쓰므로 그대로 쓸 수 있음 |
+| 3 | `web/src/messages.routing.ts:91,150`, `messages.evidence.ts:421,457`, `messages.assistantLocal.ts:346`, 용어집 `표본 확인`과 `두 사람 확인`, `reports.md:70` | 비율과 추첨을 말하는 문구를 바꿈 |
+| 4 | `review_claims.py` `check_settings`, `blind_reader`, `hidden_checks`, `inspection.py`의 `_status_at_one_moment`, `_inspection_page` | `secondCheckBlind`에 따라 가림. 가림을 보장한다고 말하는 곳은 없음 |
+| 4 | 이 문서의 C2, C8, C10과 해당 시험 | 가림 자체를 다룸. 근거 규칙의 다음 부분과 함께 다시 정함 |
+
+`report_tables.py`의 `blind_sample`은 무작위 표본에 모델 판단을 보이지 않는 표시입니다. 두 번째 확인과는 관계가 없습니다.
+
+시험 가운데 `test_review_counts.py`와 `test_crosscheck_resultcounts_2026_12_22.py`는 `secondCheckPercent`를 0과 100으로만 바꿉니다. 끔과 켬으로 옮기면 됩니다.
+
+## 전체 시험에서 이 브랜치로 분류된 항목
+
+- **하위 프로세스의 분리(`photo_identity.py:51`): 고침, 커밋 `94809b767`.** 고치기 전의 파일로 `test_every_owned_child_is_launched_through_session_isolation`이 실패하고 고친 뒤에 통과하는 것을 확인했습니다. 파일은 평가표 브랜치의 커밋 `23a2a6bb6`에서 왔고 병합으로 이 브랜치에 들어왔습니다. 평가표 브랜치에서 따로 고치면 같은 줄이 겹칩니다.
+- Windows의 낮은 우선순위는 이제 그 프로세스가 스스로 정합니다. Windows에서 실행해 보지는 않았습니다.
+- 글자 인코딩: 이 브랜치에 해당하는 줄이 없고 `test_service_text_encoding.py`가 통과합니다.
+- 같은 줄에 있는 `backup_drill.py:210`과 `upgrade_readiness.py:201`은 목록대로 `ft-adminops-1`의 몫이며 이 브랜치에는 없습니다.
+
+## 시험
+
+`mvg`는 GitHub Actions, `mvr`는 개발 서버, `mvl`은 이 Mac입니다. 백엔드 전체 시험은 돌리지 않았습니다.
+
+| 시험 | 실행 | 대상 | 통과 | 실패 | 예상된 실패 | 건너뜀 |
+|---|---|---|---:|---:|---:|---:|
+| 관련 백엔드 23개 파일 | `mvg` 51140795537 | `c457e1861` | 602 | 0 | 21 | 2 |
+| 웹 형식·문법 검사, 단위 시험, 빌드 | `mvg` 51168893319 | `949e12453` | 2,080 | 0 | 0 | 0 |
+| 가짜 서버 브라우저 17개 파일 | `mvg` 51150146964 | `c457e1861` | 170 | 0 | 0 | 0 |
+| 팀 서버 브라우저 5개 파일 | `mvg` 51142475822 | `c457e1861` | 18 | 1 | 0 | 0 |
+| 실제 서버 브라우저 13개 파일 | `mvg` 51154538033 | `c457e1861` | 51 | 4 | 0 | 1 |
+| 고친 `lifecycle.spec.ts` | `mvg` 51169702195 | `949e12453` | 1 | 0 | 0 | 0 |
+| 학습이 오래 걸린 실제 서버 브라우저 15건 | `mvr` | `0b4f923fc`, `94809b767` | 13 | 2 | 0 | 0 |
+
+`c457e1861` 뒤로 바뀐 것은 삭제한 검사의 문구 하나, 관리자 설명서의 한 문장, 시험 두 파일입니다. 예상된 실패 21건은 이 교차 점검의 20건과 평가표 교차 점검의 1건입니다.
+
+실패한 시험은 다음과 같습니다.
+
+| 시험 | 실행 | 원인 |
+|---|---|---|
+| `roles.spec.ts:557` | 팀 서버 | 그 기계에 이상 탐지 엔진이 없어 프로젝트를 만들지 못함(409). 개발 서버에서는 `8f6f4d178`로 통과 |
+| `lifecycle.spec.ts:28` | 실제 서버, 개발 서버 | **이 브랜치의 결함.** 이름을 하나로 바꾸면서 삭제한 검사에 지금 확인할 일이 남은 것처럼 적음. `f53708e32`와 `949e12453`에서 고침 |
+| `operation-samples.spec.ts:9`, `operation-review-order.spec.ts:6` | 실제 서버 | 기준 커밋에서도 그 기계에서 실패하는 시험. 개발 서버에서는 통과 |
+| `evaluation-sheet.spec.ts:195` | 실제 서버(두 번) | 평가표 작업의 시험. 개발 서버에서는 통과. 서버는 바뀐 확인으로 평가표를 만드는 요청을 거절하므로 판정의 결함은 아님. 화면이 새 값을 먼저 다시 읽어 충돌 안내가 없었던 것으로 추정하며 확인하지는 않음 |
+| `apply.spec.ts:103` | 개발 서버 | 붐비는 서버에서 학습이 끝나지 않음. `mvg` 51154538033에서는 통과 |
+
+개발 서버의 15건은 마지막 결과로 셌습니다. 6건은 처음에 학습이 끝나지 않아 서버 사본에서만 대기 시간을 늘려 다시 돌렸고, 그중 5건이 통과했습니다. 남은 실패 2건은 `lifecycle.spec.ts:28`과 `apply.spec.ts:103`입니다.
+
+## evaluation review 7
+
+세 경우 모두 사실이었고 고쳤습니다. 경우마다 `web/src/api/http/mapping.test.ts`에 시험이 있습니다.
+
+1. 큰 숫자와 제목은 놓친 불량(불량 사진 중), 과검출(양품 사진 중) 순서입니다. 정확도는 보조 수치입니다.
+2. 평가 사진이 20장보다 적으면 장수만 적고, 어느 칸에도 비율이 없습니다.
+3. 모델을 고르는 데 쓴 사진이면 `metrics`를 포함해 어느 칸에도 비율이 없습니다.
+
+어느 묶음인지는 검사 유형이 아니라 서버가 이름 붙인 묶음으로 정합니다. 함께 찾은 세 곳도 고쳤습니다. 제목이 전체 정답 수였고, 설명이 늘 `검증`이라고 했으며, 도우미의 모델 요약이 어느 묶음에나 비율을 적었습니다.
+
+- 평가표 브랜치는 `mapping.ts`를 고치지 않아 겹치는 줄이 없습니다.
+- **결정이 필요합니다.** 종류 분류 모델 보고서의 `일치율`(`report_cover.py:788`, `report_sorting.py:191`)은 적은 사진과 선택에 쓴 사진에도 비율을 적습니다. 학습 회차별 그래프의 검증 정확도도 그대로입니다. 지시한 범위 밖이라 바꾸지 않았습니다.

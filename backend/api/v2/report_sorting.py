@@ -124,6 +124,24 @@ def classification_counts(result, total):
     return correct, wrong
 
 
+FEW_PHOTOS = 20
+"""Fewer evaluation photos than this are told as counts only, as on the result screen (resultOutcome.ts)."""
+
+
+def match_share(result, correct, total):
+    """The share of photos classified as their answer, or None when it may not be printed: too few photos, photos
+    that also chose the model, or a record that does not say which photos were evaluated."""
+    from .report_cover import retained_scope
+    if (not total or correct is None or total < FEW_PHOTOS or result.get("usedForSelection")
+            or retained_scope(result)[0] != "test"):
+        return None
+    return percent(correct, total)
+
+
+def match_counts(correct, total):
+    return "미측정" if not total or correct is None else f"{total:,}장 중 {correct:,}장 일치"
+
+
 def retained_model(info, sources, **context):
     """Without a saved defect count, a class name alone cannot establish a pass or a reject."""
     from .report_cover import retained_cover, retained_scope
@@ -150,6 +168,7 @@ def make_model(info, rows, policy, sources, *, project, model_id, entry, result,
     cells = (result.get("confusion") or {}).get("cells") or []
     total = result.get("total")
     correct, wrong = classification_counts(result, total)
+    share = match_share(result, correct, total)
     full = total and len(rows) == total
     comparable = full and all(r.get("truth") and r.get("prediction") for r in rows)
     measured = comparable and valid_score(cutoff) and all(valid_score(r.get("confidence")) for r in rows)
@@ -188,7 +207,7 @@ def make_model(info, rows, policy, sources, *, project, model_id, entry, result,
     tables = Tables([info, summary, counts, evidence])
     kpis = [
         Kpi("평가 사진", photos(total), sources),
-        Kpi("맞게 분류", photos(correct), f"일치율 {percent(correct, total)}"),
+        Kpi("맞게 분류", photos(correct), f"일치율 {share}" if share else match_counts(correct, total)),
         Kpi("다르게 분류", photos(wrong), "모델 분류와 정답이 다른 사진", "fail" if wrong else "muted"),
         Kpi("재검 예상", photos(review), threshold_text if measured else "사진별 확신도 또는 재검 기준 부족", "review"),
     ]

@@ -780,12 +780,14 @@ def retained_cover(project, model_id, entry, result, current, person, zone, gene
     overcalls = retained_overcalls(result, limited)
     if categories is not None:
         correct, wrong = categories
-        from .report_sorting import photos
+        from .report_sorting import match_counts, match_share, photos
+        share = match_share(result, correct, total)
         kpis = [
             Kpi("평가 사진", count, sources),
             Kpi("맞게 분류", photos(correct), "모델 분류와 정답이 같은 사진"),
             Kpi("다르게 분류", photos(wrong), "모델 분류와 정답이 다른 사진", "fail" if wrong else "muted"),
-            Kpi("일치율", percent(correct, total), "평가 사진 중 맞게 분류한 비율"),
+            Kpi("일치율", share, "평가 사진 중 맞게 분류한 비율") if share else
+            Kpi("정답과 일치", match_counts(correct, total), "비율은 시험 사진이 20장 이상일 때만 적습니다."),
         ]
     else:
         kpis = [

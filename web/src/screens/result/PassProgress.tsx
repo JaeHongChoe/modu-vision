@@ -12,6 +12,15 @@ import { reviewLoad } from '../../domain/resultDecision';
 import { progress as M } from '../../messages.counts';
 import '../../styles/pass-progress.css';
 
+/** 허용 뒤의 양 한 줄. 줄지 않으면 화살표 대신 말과 이유로 적는다. */
+function openedText(p: Progress, now: number | null): string | null {
+  const load = openedLoad(p, now);
+  if (!load || !p.opened) return null;
+  return load.noGain
+    ? M.opened.noGain(p.opened.photos, p.opened.passed, p.opened.sample)
+    : M.opened.short(now, load.per);
+}
+
 /**
  * 자동 합격까지 남은 조건. 조건과 수는 서버가 자동 합격을 막는 규칙에서 읽은 값이다(backend/api/v2/pass_progress.py).
  * 보여 주기만 하며 어떤 판정도 바꾸지 않는다. 예상 시점과 허용 뒤의 양은 예상값으로 표시하고 근거를 함께 적는다.
@@ -22,14 +31,14 @@ export function PassProgressLine({ forecast }: { forecast?: RoutingForecast }) {
   const p = forecast?.progress;
   if (!p || !forecast.held) return null;
   const { met, total } = progressSummary(p);
-  const load = openedLoad(p);
+  const opened = openedText(p, reviewLoad(forecast).per);
   const pace = p.pace;
   return (
     <p className="small pass-progress-line" data-testid="pass-progress-line">
       <strong>{M.summary(met, total)}</strong>
       {pace?.status === 'estimate' && ` · ${M.pace.short(withinYear(pace.days))}`}
       {pace?.status === 'not_enough' && ` · ${M.pace.shortNone}`}
-      {load && ` · ${M.opened.short(reviewLoad(forecast).per, load.per, load.low, load.high)}`}
+      {opened && ` · ${opened}`}
     </p>
   );
 }
@@ -148,19 +157,17 @@ function Pace({ pace }: { pace: Progress['pace'] }) {
 
 function Opened({ forecast, progress: p }: { forecast: RoutingForecast; progress: Progress }) {
   const T = M.opened;
-  const load = openedLoad(p);
-  const now = reviewLoad(forecast).per;
+  const line = openedText(p, reviewLoad(forecast).per);
   const why = p.openedUnavailable && T.unavailable[p.openedUnavailable];
-  if (!load && !why) return null;
+  if (!line && !why) return null;
   return (
     <div className="pass-estimate" data-testid="pass-opened">
       <h4 className="routing-sub">{T.title}</h4>
-      {load && p.opened ? (
+      {line && p.opened ? (
         <>
           <p>
-            <strong>{T.short(now, load.per, load.low, load.high)}</strong>
+            <strong>{line}</strong>
           </p>
-          {now !== null && load.per >= now && <p>{T.noGain}</p>}
           <p className="small muted">
             {T.basis(p.opened.split, p.opened.photos, p.opened.review, p.opened.sample)} {T.caution}
           </p>

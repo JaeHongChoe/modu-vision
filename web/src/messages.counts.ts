@@ -122,15 +122,14 @@ export const progress = {
 
   opened: {
     title: '자동 합격을 허용한 뒤 사람이 확인할 양',
-    /** 평가 사진이 적으면 범위가 넓다. 접힌 한 줄에서도 값만 보이지 않게 범위를 함께 적는다. */
-    short: (now: number | null, after: number, low: number | null, high: number | null) =>
-      (now === null
-        ? `허용 후 사람이 확인할 양: 1,000장 중 약 ${num(after)}장`
-        : `사람이 확인할 양: 1,000장 중 약 ${num(now)}장 → 허용 후 약 ${num(after)}장`) +
-      (low === null || high === null ? '(예상)' : `(예상, 95% 범위 ${num(low)}~${num(high)}장)`),
-    /** 허용해도 표본 확인이 더해져 줄지 않는 경우. 절감이 있는 것처럼 보이지 않게 먼저 적는다. */
-    noGain:
-      '현재 판정 기준에서는 합격 후보가 적어, 자동 합격을 허용해도 사람이 확인할 양이 줄지 않을 것으로 예상합니다.',
+    /** 95% 범위는 지금 확인할 양의 줄(messages.calibration의 dailyRange) 한 곳에만 적는다. */
+    short: (now: number | null, after: number) =>
+      now === null
+        ? `허용 후 사람이 확인할 양: 1,000장 중 약 ${num(after)}장(예상)`
+        : `사람이 확인할 양: 1,000장 중 약 ${num(now)}장 → 허용 후 약 ${num(after)}장(예상)`,
+    /** 허용해도 줄지 않는 경우. 늘어난 수로 화살표를 그리지 않고 말과 이유로 적는다. */
+    noGain: (photos: number, passed: number, sample: number) =>
+      `허용 후 사람이 확인할 양(예상): 지금 판정 기준에서는 줄지 않습니다. 평가 사진 ${num(photos)}장 중 합격 후보가 ${num(passed)}장${sample > 0 ? `이고, 표본으로 확인할 사진 약 ${one(sample)}장이 더해지기 때문입니다.` : '이기 때문입니다.'}`,
     basis: (split: string | null | undefined, photos: number, review: number, sample: number) =>
       `${evaluationName(split)} 사진 ${num(photos)}장에 현재 판정 기준을 적용한 예상입니다. 재검 ${num(review)}장과 표본 확인 약 ${one(sample)}장을 더했습니다(${countScope.assumed}).`,
     caution:

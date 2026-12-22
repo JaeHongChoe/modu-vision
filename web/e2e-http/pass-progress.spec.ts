@@ -78,7 +78,7 @@ test('남은 조건과 예상값을 서버의 수 그대로 보이고, 조건을
   await expect(row(page, 'field_defects')).toContainText('77개');
   await expect(page.getByTestId('pass-pace')).toContainText('최근 10일 동안 확정한 불량 부품 20개');
   await expect(page.getByTestId('pass-pace')).toContainText('허용한다는 뜻이 아닙니다');
-  await expect(page.getByTestId('pass-opened')).toContainText(/예상, 95% 범위 [\d,]+~[\d,]+장/);
+  await expect(page.getByTestId('pass-opened')).toContainText(/허용 후 약 [\d,]+장\(예상\)/);
   await expect(page.getByTestId('pass-opened')).toContainText('자동 합격 허용 가정');
   await expect(page.getByTestId('pass-opened')).toContainText('검증 사진 16장');
   await expect(card(page)).toContainText('0개부터 다시 셉니다');
@@ -102,7 +102,7 @@ test('불량 부품이 모자라면 예상 시점을 자료 부족으로 표시�
   await expect(page.getByTestId('pass-pace')).toContainText('자료 부족');
   await expect(page.getByTestId('pass-pace')).not.toContainText(/약 [\d,]+일/);
   // 이 모델은 합격 후보가 적다. 허용해도 줄지 않는다는 예상을 숨기지 않는다.
-  await expect(page.getByTestId('pass-opened')).toContainText('줄지 않을 것으로 예상합니다');
+  await expect(page.getByTestId('pass-opened')).toContainText('지금 판정 기준에서는 줄지 않습니다');
   await capture(page, 'not-enough');
 });
 
