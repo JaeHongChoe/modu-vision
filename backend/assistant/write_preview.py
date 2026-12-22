@@ -25,8 +25,8 @@ WRITES = (
     "reserve_import", "import_photos", "rename_label", "delete_label",
 )
 UNAVAILABLE = "바꿀 내용을 확인할 수 없습니다. 대상을 다시 읽은 뒤 요청하십시오."
-LABEL_IN_USE = "사용 중인 이름표는 삭제할 수 없습니다. 사진과 이름표에서 사용 중인 사진을 확인하십시오."
-LABEL_UNAVAILABLE = "이름표를 바꾸지 않았습니다. 등록된 이름과 새 이름이 겹치지 않는지 확인하십시오."
+LABEL_IN_USE = "사용 중인 라벨은 삭제할 수 없습니다. 사진과 라벨에서 사용 중인 사진을 확인하십시오."
+LABEL_UNAVAILABLE = "라벨을 바꾸지 않았습니다. 등록된 이름과 새 이름이 겹치지 않는지 확인하십시오."
 ROLES = {"good": "양품", "defect": "불량"}
 # The names the screens use (web/src/messages.synthetic.ts, web/src/messages.enhancement.ts).
 KINDS = {"scratch": "긁힘", "crack": "균열", "spot": "반점", "stain": "얼룩", "chip": "깨짐", "dent": "눌림",
@@ -81,7 +81,7 @@ def _label_lines(task, bodies):
     if task in ("classification", "anomaly"):
         labels = Counter(body.get("label") for body in bodies)
         for label, n in sorted(labels.items(), key=lambda item: (item[0] is None, str(item[0] or ""))):
-            name = "이름표 없음" if label is None else ROLES.get(label, label) if task == "anomaly" else label
+            name = "라벨 없음" if label is None else ROLES.get(label, label) if task == "anomaly" else label
             lines.append(f"{_quote(name)} · {_count(n)}")
     else:
         boxed = sum(bool(body.get("boxes")) for body in bodies)
@@ -187,15 +187,15 @@ def _label_request(core, user, project_id, body):
         raise HTTPException(exc.status, exc.message) from None
 
     def named(label):
-        return _quote(ROLES.get(label, label) if project["task"] == "anomaly" else label) if label else "이름표 없음"
+        return _quote(ROLES.get(label, label) if project["task"] == "anomaly" else label) if label else "라벨 없음"
 
-    lines = [f"사진 {_count(len(rows))}의 이름표 확인을 다른 사람에게 요청합니다."]
+    lines = [f"사진 {_count(len(rows))}의 라벨 확인을 다른 사람에게 요청합니다."]
     for photo, proposal, missed in rows:
         change = (f"{named(photo.get('label'))} → {named(proposal['label'])}" if proposal["kind"] == "label"
                   else "불량 표시를 모두 지움" if proposal["kind"] == "no_defect" else "불량 표시를 고침")
         lines.append(f"{_quote(photo['file'])} · {change}" + (" · 모델이 찾지 못한 불량" if missed else ""))
     lines.append("사유 · " + " ".join(asked.reason.split()))
-    lines.append("다른 사람이 확정하기 전에는 이름표가 바뀌지 않습니다.")
+    lines.append("다른 사람이 확정하기 전에는 라벨이 바뀌지 않습니다.")
     return lines
 
 
@@ -221,24 +221,24 @@ def _label_change(core, user, name, args):
             affected = f"영역 이름이 바뀌는 사진 {_count(count)}"
         else:
             count = sum(photo["label"] == old for photo in photos)
-            affected = f"이름표가 바뀌는 사진 {_count(count)}"
+            affected = f"라벨이 바뀌는 사진 {_count(count)}"
         if name == "delete_label":
             if count or (task == "segmentation" and any(old in p.get("defectPixels", {}) for p in photos)):
                 raise HTTPException(409, LABEL_IN_USE)
-            lines = [f"빈 이름표 {josa(_quote(old), '을/를')} 삭제합니다.",
-                     "이 이름표를 쓰는 사진은 0장입니다. 사진은 삭제하지 않습니다."]
+            lines = [f"빈 라벨 {josa(_quote(old), '을/를')} 삭제합니다.",
+                     "이 라벨을 쓰는 사진은 0장입니다. 사진은 삭제하지 않습니다."]
             if normal:
                 access.require_action(access.role(state, user), "manage")
-                lines.append("프로젝트의 양품 이름표 지정도 해제합니다.")
+                lines.append("프로젝트의 양품 라벨 지정도 해제합니다.")
         else:
             new = store.clean_label(_parse(routes.LabelBody, args.get("body")).name)
             if task == "segmentation":
                 segmentation.require_classes([new])
             if new == old or store.find_label(state, new) not in (None, old):
                 raise HTTPException(409, LABEL_UNAVAILABLE)
-            lines = [f"이름표 이름 · {_quote(old)} → {_quote(new)}", affected]
+            lines = [f"라벨 이름 · {_quote(old)} → {_quote(new)}", affected]
             if normal:
-                lines.append("새 이름표도 양품으로 사용합니다.")
+                lines.append("새 라벨도 양품으로 사용합니다.")
     except ApiV2Error as exc:
         if exc.status == 403:
             raise HTTPException(403, exc.message) from None
@@ -299,7 +299,7 @@ def preview(core, user, name, args, upload=None):
                 lines.append(f"{title} · 지웁니다")
         if len(lines) == 1:
             raise HTTPException(422, UNAVAILABLE)
-        lines.append("이름표와 박스는 바뀌지 않습니다.")
+        lines.append("라벨과 박스는 바뀌지 않습니다.")
     elif name == "assign_photos":
         assign = _parse(photo_work.PhotoAssign, body)
         if assign.undoRevision is not None:
@@ -313,14 +313,14 @@ def preview(core, user, name, args, upload=None):
                 raise HTTPException(422, UNAVAILABLE)
             lines = [f"사진 {_count(len(bodies))}을 {_quote(assign.person)}에게 라벨링을 맡깁니다." if assign.person
                      else f"사진 {_count(len(bodies))}의 라벨링 담당을 해제합니다.",
-                     "이름표와 박스는 바뀌지 않습니다."]
+                     "라벨과 박스는 바뀌지 않습니다."]
     elif name in {"rename_label", "delete_label"}:
         return _label_change(core, user, name, args)
     elif name == "ask_label_confirmation":
         lines = _label_request(core, user, project_id, body)
     elif name == "create_label":
-        lines = [f"이름표 {josa(_quote(_parse(_LabelBody, body).name.strip()), '을/를')} 추가합니다.",
-                 "사진의 이름표는 바뀌지 않습니다."]
+        lines = [f"라벨 {josa(_quote(_parse(_LabelBody, body).name.strip()), '을/를')} 추가합니다.",
+                 "사진의 라벨은 바뀌지 않습니다."]
     elif name == "create_project":
         from backend.api.v2.routes import CreateProjectBody
 
@@ -337,14 +337,14 @@ def preview(core, user, name, args, upload=None):
         title = " ".join(snapshot.name.split())
         if not title:
             raise HTTPException(422, UNAVAILABLE)
-        lines = [f"지금의 사진과 이름표로 스냅샷 {josa(_quote(title), '을/를')} 만듭니다."]
+        lines = [f"지금의 사진과 라벨로 스냅샷 {josa(_quote(title), '을/를')} 만듭니다."]
         if snapshot.note and snapshot.note.strip():
             lines.append("메모 · " + " ".join(snapshot.note.split()))
-        lines.append("사진과 이름표는 바뀌지 않습니다.")
+        lines.append("사진과 라벨은 바뀌지 않습니다.")
     elif name == "delete_snapshot":
         title, count = _snapshot_for_removal(core, user, project_id, args.get("snapshot_id"))
         lines = [f"스냅샷 {josa(_quote(title), '을/를')} 지웁니다. 기록한 사진은 {_count(count)}입니다.",
-                 "스냅샷 기록만 지워지며 사진과 이름표는 그대로입니다. 지운 스냅샷은 되돌릴 수 없습니다."]
+                 "스냅샷 기록만 지워지며 사진과 라벨은 그대로입니다. 지운 스냅샷은 되돌릴 수 없습니다."]
     elif name == "describe_model":
         from backend.api.v2.training_options import ModelDescription
         from backend.api.v2.display_names import model_number
@@ -378,13 +378,13 @@ def preview(core, user, name, args, upload=None):
         lines = [f"모델 {model_number(args.get('model_id'))}의 보고서 파일을 만듭니다.", "모델과 평가 결과는 바뀌지 않습니다."]
     elif name == "create_smart_proposal":
         lines = [f"사진 {args.get('photo_id')}에 검토 전 자동 제안을 만듭니다.",
-                 "제안은 사람이 검토해 받아들이기 전까지 이름표와 영역을 바꾸지 않습니다."]
+                 "제안은 사람이 검토해 받아들이기 전까지 라벨과 영역을 바꾸지 않습니다."]
     elif name == "propagate_smart_prompt":
         from backend.api.v2.smartlabel_transfer import SmartTransfer
 
         transfer = _parse(SmartTransfer, body)
         lines = [f"예시 사진 {_count(len(transfer.seeds))}을 바탕으로 사진 {transfer.target}에 검토 전 자동 제안을 만듭니다.",
-                 "제안은 사람이 검토해 받아들이기 전까지 이름표와 영역을 바꾸지 않습니다."]
+                 "제안은 사람이 검토해 받아들이기 전까지 라벨과 영역을 바꾸지 않습니다."]
     elif name == "generate_synthetic_preview":
         if not isinstance(body, dict) or not isinstance(body.get("photoId"), str):
             raise HTTPException(422, UNAVAILABLE)
@@ -404,7 +404,7 @@ def preview(core, user, name, args, upload=None):
             raise HTTPException(422, UNAVAILABLE)
         files, label = len(upload.names), upload.label
         lines = [f"첨부한 사진 {_count(files)}을 프로젝트에 넣습니다.",
-                 f"이름표 · {_quote(label)}" if label else "이름표 · 폴더 이름을 따르거나 이름표 없이 넣습니다.",
+                 f"라벨 · {_quote(label)}" if label else "라벨 · 폴더 이름을 따르거나 라벨 없이 넣습니다.",
                  "넣은 사진은 다음 학습과 평가에 쓰입니다."]
     else:
         raise HTTPException(422, UNAVAILABLE)

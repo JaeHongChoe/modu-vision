@@ -42,7 +42,7 @@ describe('자료 정리 어댑터', () => {
       },
     ]);
   });
-  it('칸 방식은 맞는 사진을 쪽마다 이어 받고, 모든 id와 이름표는 첫 쪽에서만 받는다', async () => {
+  it('칸 방식은 맞는 사진을 쪽마다 이어 받고, 모든 id와 라벨은 첫 쪽에서만 받는다', async () => {
     const { organize, calls } = setup((_, body) => {
       const cursor = (body as { cursor: string | null }).cursor;
       return cursor
@@ -122,7 +122,7 @@ describe('자료 정리 어댑터', () => {
     expect(calls[1]?.body).toEqual({ selection: { filter: { lot: 'L1' } } });
   });
 
-  it('칸 방식의 수·쪽·번호는 칸을 서버 이름표 이름으로 보내고, 단일 설치의 맡길 사람은 null이다', async () => {
+  it('칸 방식의 수·쪽·번호는 칸을 서버 라벨 이름으로 보내고, 단일 설치의 맡길 사람은 null이다', async () => {
     const { organize, calls } = setup((key, body) => {
       if (key.startsWith('GET ') && key.includes('/people'))
         return new Response(

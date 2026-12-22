@@ -1,13 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// 사진과 이름표·결과 화면의 다루기: 범위 선택, 칸 전체 선택, 크게 보기, 업로드 취소, 놓친 불량 먼저, 404.
+// 사진과 라벨·결과 화면의 다루기: 범위 선택, 칸 전체 선택, 크게 보기, 업로드 취소, 놓친 불량 먼저, 404.
 // 가짜 어댑터(?fake=fast) 위에서 돈다.
 
 async function sample(page: Page) {
   await page.goto('/?fake=fast');
   await page.getByRole('button', { name: '샘플로 시작' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
-  await expect(page).toHaveTitle(/^사진과 이름표 · .+ · 모두비전$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
+  await expect(page).toHaveTitle(/^사진과 라벨 · .+ · 모두비전$/);
 }
 
 const selbar = (page: Page) => page.getByRole('region', { name: '선택한 사진' });
@@ -33,9 +33,7 @@ test('Shift로 범위를 고르고, 칸 전체를 고르고 풀 수 있다', asy
   await expect(selbar(page)).toHaveCount(0);
 });
 
-test('사진을 크게 보고 화살표로 넘기며, 숫자 키로 그 자리에서 이름표를 옮긴다', async ({
-  page,
-}) => {
+test('사진을 크게 보고 화살표로 넘기며, 숫자 키로 그 자리에서 라벨을 옮긴다', async ({ page }) => {
   await sample(page);
   const first = page.locator('[id^="bin-"] .thumb-cell').first();
   const name = await first.locator('button.thumb').getAttribute('aria-label');
@@ -48,7 +46,7 @@ test('사진을 크게 보고 화살표로 넘기며, 숫자 키로 그 자리�
   await expect(dialog.locator('.lb-pos')).toHaveText(/^2 \/ \d+$/);
   await page.keyboard.press('ArrowLeft');
   await expect(dialog.locator('.lb-pos')).toHaveText(/^1 \/ \d+$/);
-  // 위치는 사진보다 먼저 바뀔 수 있다. 새 사진이 보일 때만 선택과 이름표 이동이 허용된다.
+  // 위치는 사진보다 먼저 바뀔 수 있다. 새 사진이 보일 때만 선택과 라벨 이동이 허용된다.
   await expect(dialog.locator('.lb-photo')).toHaveAttribute('aria-busy', 'false');
   await expect(dialog.getByRole('button', { name: /^선택/ })).toBeEnabled();
   await page.keyboard.press('s');
@@ -62,7 +60,7 @@ test('사진을 크게 보고 화살표로 넘기며, 숫자 키로 그 자리�
   await expect(page.locator(`button.thumb[aria-label="${name}"]`)).toBeFocused();
   await expect(selbar(page)).toContainText('1장 선택');
 
-  // 두 번 눌러도 크게 본다. 다른 이름표의 숫자 키를 누르면 옮기고 같은 칸의 다음 사진을 보여 준다.
+  // 두 번 눌러도 크게 본다. 다른 라벨의 숫자 키를 누르면 옮기고 같은 칸의 다음 사진을 보여 준다.
   await page.keyboard.press('Escape');
   const good = page.locator('[id^="bin-"]', { has: page.locator('.tag', { hasText: /^양품$/ }) });
   const before = await good.locator('button.thumb').count();
@@ -71,7 +69,7 @@ test('사진을 크게 보고 화살표로 넘기며, 숫자 키로 그 자리�
   const toBad = dialog.getByRole('button', { name: /^불량으로 이동/ });
   await expect(toBad).toBeEnabled();
   await page.keyboard.press(await toBad.locator('kbd').innerText());
-  await expect(page.getByText(/^이름표 변경 완료 · .+ · 사진 1장$/)).toBeVisible();
+  await expect(page.getByText(/^라벨 변경 완료 · .+ · 사진 1장$/)).toBeVisible();
   await expect(dialog.locator('.lb-pos')).toHaveText(new RegExp(`^1 / ${before - 1}$`));
 });
 
@@ -121,7 +119,7 @@ test('없는 주소는 404 화면과 처음 화면으로 가는 길을 보여 �
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('오늘');
 });
 
-test('자동 점검의 중복 사진은 어떤 파일 둘이 같은지와 이름표를 보여 준다', async ({ page }) => {
+test('자동 점검의 중복 사진은 어떤 파일 둘이 같은지와 라벨을 보여 준다', async ({ page }) => {
   // 샘플은 서버의 샘플처럼 중복이 없다. 중복이 있는 예시 프로젝트로 본다.
   await page.goto('/p/recent-screw/data?fake=fast');
   const dups = page.getByRole('group', { name: '중복 사진 목록' });
@@ -130,10 +128,10 @@ test('자동 점검의 중복 사진은 어떤 파일 둘이 같은지와 이름
   await expect(dups.getByRole('listitem').first()).toContainText('양품');
 });
 
-test('양품 이름표는 화면에 보인 이름표의 번호와 함께 저장한다', async ({ page }) => {
+test('양품 라벨은 화면에 보인 라벨의 번호와 함께 저장한다', async ({ page }) => {
   // 가짜 어댑터도 실제 서버처럼 번호가 없거나 달라진 저장을 거절한다. 번호를 빠뜨리면 첫 저장부터 실패한다.
   await sample(page);
-  const normal = page.getByLabel('양품 이름표', { exact: true });
+  const normal = page.getByLabel('양품 라벨', { exact: true });
   await expect(normal).toHaveValue('양품');
   for (const label of ['', '불량', '양품']) {
     await normal.selectOption(label);

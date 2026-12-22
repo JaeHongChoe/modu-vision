@@ -6,7 +6,7 @@ import { overview as M } from '../../messages.operation';
 import { checkCount, isInspectionCheck, nextCheck } from '../access/SecondInspectionCheck';
 import { target } from '../access/TodayQueue';
 
-/** 첫 판정자와 다른 사람에게만 보이는 검사 사진. 이름표 확인은 오늘에 따로 모은다. */
+/** 첫 판정자와 다른 사람에게만 보이는 검사 사진. 라벨 확인은 오늘에 따로 모은다. */
 export function useSecondQueue(project: Project) {
   const api = useApi().projectAccess;
   const cache = useQueryClient();

@@ -4,12 +4,12 @@ import { expect, test, type Page } from '@playwright/test';
 
 async function trainedLocation(page: Page, flags = 'fast') {
   await page.goto(`/p/recent-bracket/data?fake=${flags}`);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
   await page.getByRole('button', { name: '다음: 학습' }).click();
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/result$/, { timeout: 30_000 });
-  await page.getByRole('button', { name: /사진과 이름표/ }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+  await page.getByRole('button', { name: /사진과 라벨/ }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
 }
 
 async function makeProposals(page: Page) {
@@ -111,7 +111,7 @@ test('만드는 중에 중지할 수 있다', async ({ page }) => {
   await expect(page.locator('.prelabel-panel')).toContainText(/사진 \d+장 중 \d+장을 처리했습니다/);
 });
 
-test('편집기: 제안은 점선으로 사람 박스와 구분하고 이름표로 세지 않으며 키보드로 검수한다', async ({
+test('편집기: 제안은 점선으로 사람 박스와 구분하고 라벨로 세지 않으며 키보드로 검수한다', async ({
   page,
 }) => {
   await trainedLocation(page);
@@ -139,7 +139,7 @@ test('편집기: 제안은 점선으로 사람 박스와 구분하고 이름표�
   await expect(proposals).toHaveCount(2);
   const humanCount = await page.locator('.boxlist li button[data-key^="bs-"]').count();
   await expect(page.locator('.proposal-side')).toContainText(
-    '채택하기 전까지 이름표로 세지 않습니다.',
+    '채택하기 전까지 라벨로 세지 않습니다.',
   );
 
   // 측면의 제안 단추는 채택·제외·수정 후 채택 세 개. 사진 확인 완료는 대기 제안을 모두 정한 뒤에 나온다.
@@ -267,7 +267,7 @@ test('앞 사진의 늦은 저장 오류는 번호를 알리고 현재 수정 �
   const moved = await editing.boundingBox();
   await expect(
     page.getByText(
-      /15번 사진의 사전 박스 검수 기록을 확인하십시오.*사진이나 이름표가 다른 곳에서 바뀌었습니다/,
+      /15번 사진의 사전 박스 검수 기록을 확인하십시오.*사진이나 라벨이 다른 곳에서 바뀌었습니다/,
     ),
   ).toBeVisible();
   await expect(editing).toHaveCount(1);
@@ -282,7 +282,7 @@ test('서버가 오래된 사진이라고 거절하면 최신 상태를 다시 �
   await makeProposals(page);
   await expect(page.locator('.box.proposal').first()).toBeVisible();
   await page.keyboard.press('a');
-  await expect(page.getByText(/사진이나 이름표가 다른 곳에서 바뀌었습니다/).first()).toBeVisible();
+  await expect(page.getByText(/사진이나 라벨이 다른 곳에서 바뀌었습니다/).first()).toBeVisible();
   // 다시 읽은 뒤에는 같은 동작이 통한다
   const before = await page.locator('.box.proposal').count();
   await page.keyboard.press('a');

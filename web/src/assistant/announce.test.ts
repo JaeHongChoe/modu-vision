@@ -226,19 +226,15 @@ describe('announcements: 스크린리더에는 달라진 것만 알린다', () =
     const first = announcements(null, t0);
     const t1 = foldEvents(t0, [call('list_photos')]);
     const a = announcements(first.next, t1);
-    expect(a.messages).toEqual(['사진과 이름표 확인을 시작합니다.']);
+    expect(a.messages).toEqual(['사진과 라벨 확인을 시작합니다.']);
     const t2 = foldEvents(t1, [ok('list_photos', { counts: { total: 51, unlabeled: 0 } })]);
     const b = announcements(a.next, t2);
-    expect(b.messages).toEqual([
-      '사진과 이름표 확인을 마쳤습니다. 사진 51장 · 이름표 없는 사진 0장',
-    ]);
+    expect(b.messages).toEqual(['사진과 라벨 확인을 마쳤습니다. 사진 51장 · 라벨 없는 사진 0장']);
     expect(announcements(b.next, t2).messages).toEqual([]);
     const t3 = foldEvents(t2, [
-      { type: 'question', text: '양품 이름표는 무엇입니까?', requestId: 'q' },
+      { type: 'question', text: '양품 라벨은 무엇입니까?', requestId: 'q' },
     ]);
-    expect(announcements(b.next, t3).messages).toEqual([
-      '도우미의 질문. 양품 이름표는 무엇입니까?',
-    ]);
+    expect(announcements(b.next, t3).messages).toEqual(['도우미의 질문. 양품 라벨은 무엇입니까?']);
     const t4 = foldEvents(t3, [
       {
         type: 'approval',
@@ -324,7 +320,7 @@ describe('announcements: 스크린리더에는 달라진 것만 알린다', () =
       const finish = foldEvents(result, [{ type: 'error', text: '별도 원인', reason, status }]);
       const initial = announcements(null, start).next;
       const first = announcements(initial, result);
-      expect(first.messages).toEqual(['사진 이름표 변경을 마치지 못했습니다.']);
+      expect(first.messages).toEqual(['사진 라벨 변경을 마치지 못했습니다.']);
       expect(announcements(first.next, finish).messages).toEqual([]);
       expect(announcements(initial, finish).messages).toEqual(first.messages);
     },

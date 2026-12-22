@@ -8,7 +8,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const fold = (name: string) => name.normalize('NFKC').trim().toLocaleLowerCase();
 
 /**
- * 가짜 어댑터의 이름표 교환: 고른 파일 수에서 합성 이름표를 만든다 (서버 검증은 실제 백엔드 시험이 한다).
+ * 가짜 어댑터의 라벨 교환: 고른 파일 수에서 합성 라벨을 만든다 (서버 검증은 실제 백엔드 시험이 한다).
  * 장면 label-spellings는 공백만 다른 두 철자를, foreign-labels는 지원하지 않는 형식의 거절을 보여 준다.
  */
 export function createFakeExchange(

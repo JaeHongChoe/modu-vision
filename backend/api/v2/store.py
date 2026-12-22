@@ -145,7 +145,7 @@ def clean_label(name: object) -> str:
             or any(unicodedata.category(ch) in {"Cc", "Cs"} for ch in name)):
         # Escape malformed Unicode scalars so the refusal itself remains serializable.
         detail = name.encode("utf-8", errors="backslashreplace").decode("utf-8") if isinstance(name, str) else None
-        raise ApiV2Error(422, "invalid_label", f"이름표는 제어 문자 없이 1~{MAX_LABEL}자로 입력하십시오.",
+        raise ApiV2Error(422, "invalid_label", f"라벨은 제어 문자 없이 1~{MAX_LABEL}자로 입력하십시오.",
                          details={"label": detail})
     return name.strip()
 
@@ -187,7 +187,7 @@ def distinct_labels(names):
     for name in names:
         if index.setdefault(label_key(name), name) != name:
             raise ApiV2Error(422, "ambiguous_label",
-                             "같게 보이는 이름표가 있습니다. 사진과 이름표에서 한쪽의 이름을 바꾸십시오.")
+                             "같게 보이는 라벨이 있습니다. 사진과 라벨에서 한쪽의 이름을 바꾸십시오.")
     return index
 
 
@@ -246,7 +246,7 @@ def invalidate_normal_role(state: dict, actor: str) -> None:
     """A return to an old role must not revive its approval or a pending automatic pass."""
     criterion_event(state, "normal_label", actor)
     state["normalRevision"] = state.get("normalRevision", 0) + 1
-    invalidate_pass_exceptions(state, actor, "양품 이름표가 바뀌어 자동 합격 예외를 해제했습니다.",
+    invalidate_pass_exceptions(state, actor, "양품 라벨이 바뀌어 자동 합격 예외를 해제했습니다.",
                                changed_rule=bool(state.get("normal_label") or state["normalRevision"] > 1))
 
 

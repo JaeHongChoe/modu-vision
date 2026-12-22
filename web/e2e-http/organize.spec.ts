@@ -3,7 +3,7 @@ import { api, detectionImage, seedDetection, upload } from './site-helpers';
 import { blobPhoto } from './label-photos';
 
 // 자료 정리를 진짜 백엔드와 함께: 가져온 묶음 조건, 태그·촬영 정보 지정, CSV 불러오기, 스냅샷 비교,
-// 그리고 정리해도 학습에 쓰는 사진과 이름표가 바뀌지 않는지.
+// 그리고 정리해도 학습에 쓰는 사진과 라벨이 바뀌지 않는지.
 
 const bar = (page: Page) => page.getByRole('region', { name: '자료 정리' });
 const status = (page: Page) => bar(page).getByRole('status');
@@ -43,7 +43,7 @@ test('사진 칸은 첫 두 줄을 가리지 않고 더 보기와 검색에서�
   const shown = () => photos.evaluateAll((cells) => cells.map((c) => c.getAttribute('title')));
   await expect(photos).toHaveCount(60);
   expect(await shown()).toEqual(names.slice(0, 60));
-  await expect(page.getByRole('combobox', { name: '양품 이름표', exact: true })).toBeEnabled();
+  await expect(page.getByRole('combobox', { name: '양품 라벨', exact: true })).toBeEnabled();
   // 칸 순서와 관계없이 화면 맨 위 칸에서 한 장을 선택한다.
   const topPhoto = thumbs(page).first();
   await topPhoto.click();
@@ -387,7 +387,7 @@ test('날짜 일부를 지우거나 기간을 거꾸로 넣어도 일괄 변경 
 });
 
 for (const task of ['classification', 'anomaly', 'detection', 'segmentation']) {
-  test(`사진 바로 열기 · ${task}에서 다른 사진을 대신 열거나 다른 사진의 이름표를 바꾸지 않는다`, async ({
+  test(`사진 바로 열기 · ${task}에서 다른 사진을 대신 열거나 다른 사진의 라벨을 바꾸지 않는다`, async ({
     page,
   }) => {
     const { id } = await api<{ id: string }>('/projects', { name: '사진 바로 열기', task });
@@ -559,7 +559,7 @@ test('분류 프로젝트: 묶음·이름·태그로 찾고, CSV와 스냅샷을
   await expect(status(page)).toHaveText('조건에 맞는 사진 2장 · 전체 5장');
   await openTool(page, '스냅샷');
   await drawer(page).getByRole('button', { name: '지금과 비교' }).click();
-  await expect(drawer(page).getByRole('button', { name: '이름표 수정 보기' })).toBeDisabled();
+  await expect(drawer(page).getByRole('button', { name: '라벨 수정 보기' })).toBeDisabled();
   await drawer(page).getByRole('button', { name: '태그·촬영 정보 변경 보기' }).click();
   await expect(status(page)).toHaveText('조건에 맞는 사진 1장 · 전체 5장');
   await expect(thumbs(page)).toHaveAccessibleName('part-a1.png');
@@ -576,21 +576,21 @@ test('분류 프로젝트: 묶음·이름·태그로 찾고, CSV와 스냅샷을
     .getByRole('button', { name: 'line2-c1.png', exact: true })
     .click();
   await page.getByRole('button', { name: '→ 불량' }).click();
-  await expect(page.getByText('이름표 변경 완료 · 불량 · 사진 1장')).toBeVisible();
+  await expect(page.getByText('라벨 변경 완료 · 불량 · 사진 1장')).toBeVisible();
 
   await openTool(page, '스냅샷');
   await drawer(page).getByRole('button', { name: '지금과 비교' }).click();
   const counts = drawer(page).locator('.snapshot-counts');
-  await expect(counts.locator('div', { hasText: '이름표를 수정한 사진' })).toContainText('1장');
+  await expect(counts.locator('div', { hasText: '라벨을 수정한 사진' })).toContainText('1장');
   await expect(counts.locator('div', { hasText: '태그·촬영 정보만 바뀐 사진' })).toContainText(
     '1장',
   );
-  await drawer(page).getByRole('button', { name: '이름표 수정 보기' }).click();
+  await drawer(page).getByRole('button', { name: '라벨 수정 보기' }).click();
   await expect(status(page)).toHaveText('조건에 맞는 사진 1장 · 전체 5장');
 
   await expect(thumbs(page)).toHaveAccessibleName('line2-c1.png');
 
-  // 정리는 사진 목록과 이름표에 손대지 않는다 (옮긴 1장만 다르다)
+  // 정리는 사진 목록과 라벨에 손대지 않는다 (옮긴 1장만 다르다)
   const after = await api<Listed>(`${root}/photos`);
   expect(after.items.map((p) => p.id).sort()).toEqual(before.items.map((p) => p.id).sort());
   const moved = after.items.filter(

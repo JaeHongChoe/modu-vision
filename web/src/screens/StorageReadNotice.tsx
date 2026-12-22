@@ -38,7 +38,7 @@ export function useStorageReadNotice(projectId?: string) {
   );
   const detail = useSyncExternalStore(subscribe, () => {
     const failures = cache.findAll(filter);
-    // 이름표 수만 읽지 못했으면 운영 준비 칸에서 안내한다. 함께 실패했을 때는 한 번에 다시 읽는다.
+    // 라벨 수만 읽지 못했으면 운영 준비 칸에서 안내한다. 함께 실패했을 때는 한 번에 다시 읽는다.
     if (
       !failures.length ||
       (projectId &&

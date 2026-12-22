@@ -63,22 +63,22 @@ test('오늘, 새 검사, 샘플로 시작', async ({ page }) => {
   await shot(page, 'types', create);
 });
 
-test('분류: 사진과 이름표, 중복 사진 점검', async ({ page }) => {
+test('분류: 사진과 라벨, 중복 사진 점검', async ({ page }) => {
   await page.goto('/p/recent-screw/data?fake=fast');
-  await h1(page, '사진과 이름표');
+  await h1(page, '사진과 라벨');
   await shot(page, 'photos');
   await page.locator('aside.side').scrollIntoViewIfNeeded();
   await shot(page, 'photos-checks', page.locator('aside.side'));
 });
 
-test('검출: 박스 편집과 이름표 가져오기', async ({ page }) => {
+test('검출: 박스 편집과 라벨 가져오기', async ({ page }) => {
   await page.goto('/p/recent-bracket/data?fake=fast');
-  await h1(page, '사진과 이름표');
+  await h1(page, '사진과 라벨');
   await shot(page, 'boxes');
-  await openTool(page, '이름표 가져오기');
+  await openTool(page, '라벨 가져오기');
   await page.getByRole('radio', { name: 'YOLO', exact: true }).check({ force: true });
   await pickYolo(page);
-  await page.getByRole('radio', { name: /확인한 이름표로 가져오기/ }).check({ force: true });
+  await page.getByRole('radio', { name: /확인한 라벨로 가져오기/ }).check({ force: true });
   await page.getByRole('button', { name: '미리보기', exact: true }).click();
   const drawer = page.getByRole('dialog');
   await expect(drawer.getByRole('group', { name: '미리보기 결과' })).toBeVisible();
@@ -90,7 +90,7 @@ test('검출: 박스 편집과 이름표 가져오기', async ({ page }) => {
 
 test('사진 보기: 400%로 키우고 밝기·대비를 연 박스 편집기', async ({ page }) => {
   await page.goto('/p/recent-bracket/data?fake=fast');
-  await h1(page, '사진과 이름표');
+  await h1(page, '사진과 라벨');
   const stage = page.locator('.zs').first();
   await expect(stage.locator('.zs-viewport')).toBeVisible();
   await page.keyboard.press('Shift+0');
@@ -106,7 +106,7 @@ test('사진 보기: 400%로 키우고 밝기·대비를 연 박스 편집기', 
 
 test('단축키 목록: 박스 편집기에서 ?', async ({ page }) => {
   await page.goto('/p/recent-bracket/data?fake=fast');
-  await h1(page, '사진과 이름표');
+  await h1(page, '사진과 라벨');
   await expect(page.locator('.zs-viewport')).toBeVisible();
   await page.keyboard.press('?');
   const sheet = page.getByRole('dialog', { name: '단축키' });
@@ -118,7 +118,7 @@ test('분할: 마스크 편집', async ({ page }) => {
   await page.goto('/?fake=fast');
   await page.getByRole('radio', { name: /^불량 영역 분할/ }).check({ force: true });
   await page.locator('#main').getByRole('button', { name: '프로젝트 만들기', exact: true }).click();
-  await h1(page, '사진과 이름표');
+  await h1(page, '사진과 라벨');
   await page.getByRole('button', { name: '폴더 선택' }).click();
   const stage = page.getByRole('application', { name: /마스크 편집 영역/ });
   await expect(stage).toBeVisible({ timeout: 15_000 });
@@ -136,7 +136,7 @@ test.describe('편집기: 1366×768에서 도우미 창을 열어 양옆 칸이 
       .locator('#main')
       .getByRole('button', { name: '프로젝트 만들기', exact: true })
       .click();
-    await h1(page, '사진과 이름표');
+    await h1(page, '사진과 라벨');
     await page.getByRole('button', { name: '폴더 선택' }).click();
     const stage = page.getByRole('application', { name: /마스크 편집 영역/ });
     await expect(stage).toHaveAttribute('aria-busy', 'false', { timeout: 15_000 });
@@ -149,7 +149,7 @@ test.describe('편집기: 1366×768에서 도우미 창을 열어 양옆 칸이 
 test('라벨링 보조: 비슷한 곳 초안과 한꺼번에 확인', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('mv.drafts.auto.recent-bracket', 'off'));
   await page.goto('/p/recent-bracket/data?fake=fast');
-  await h1(page, '사진과 이름표');
+  await h1(page, '사진과 라벨');
   await page.getByRole('button', { name: 'IMG_001.jpg, 확인됨' }).click();
   const bar = page.getByRole('region', { name: '라벨링 보조' });
   await page.locator('.stage button.box:not(.proposal)').first().click();
@@ -171,12 +171,12 @@ test('라벨링 보조: 비슷한 곳 초안과 한꺼번에 확인', async ({ p
 
 test('사전 박스', async ({ page }) => {
   await page.goto('/p/recent-bracket/data?fake=fast');
-  await h1(page, '사진과 이름표');
+  await h1(page, '사진과 라벨');
   await page.getByRole('button', { name: '다음: 학습' }).click();
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/result$/, { timeout: 30_000 });
-  await page.getByRole('button', { name: /사진과 이름표/ }).click();
-  await h1(page, '사진과 이름표');
+  await page.getByRole('button', { name: /사진과 라벨/ }).click();
+  await h1(page, '사진과 라벨');
   await page
     .getByRole('button', { name: '검증 사진으로 사전 박스 기준 계산', exact: true })
     .click();
@@ -192,7 +192,7 @@ test('도우미 승인 카드', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?fake=fast&assistant=approval');
   await page.getByRole('button', { name: '샘플로 시작' }).click();
-  await h1(page, '사진과 이름표');
+  await h1(page, '사진과 라벨');
   const toggle = page.locator('.assistant-toggle');
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
   const panel = page.locator('[data-assistant-panel]');
@@ -227,10 +227,10 @@ test('학습, 학습 중 편집, 결과, 다시 평가', async ({ page }) => {
   await page.goto('/p/recent-screw/train?fake=fast');
   await page.goto('/p/recent-screw/train');
   await page.getByRole('button', { name: '다시 학습' }).click();
-  await expect(page.getByText(/학습 중에도 사진과 이름표를 고칠 수 있습니다/)).toBeVisible();
+  await expect(page.getByText(/학습 중에도 사진과 라벨을 고칠 수 있습니다/)).toBeVisible();
   await shot(page, 'train-running');
-  await page.getByRole('link', { name: '사진과 이름표로 돌아가기' }).click();
-  await page.getByRole('button', { name: '이름표 없는 사진 모두 선택' }).click();
+  await page.getByRole('link', { name: '사진과 라벨로 돌아가기' }).click();
+  await page.getByRole('button', { name: '라벨 없는 사진 모두 선택' }).click();
   await page.getByRole('button', { name: '→ 양품' }).click();
   await expect(page.locator('.quiet-line')).toContainText('고친 사진 4장', { timeout: 12_000 });
   await shot(page, 'data-during-training');
@@ -240,7 +240,7 @@ test('학습, 학습 중 편집, 결과, 다시 평가', async ({ page }) => {
   await page.goto('/p/recent-screw/result?fake=fast&record=changed,partial');
   await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
   await expect(page.locator('.model-record')).toContainText('사진 3장');
-  await page.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+  await page.getByRole('button', { name: '현재 라벨로 다시 평가' }).click();
   await expect(page.getByText('다시 평가했습니다.')).toBeVisible();
   await page.locator('details.record-history summary').click();
   await shot(page, 'result-reevaluated', page.locator('.model-record'));
@@ -352,7 +352,7 @@ test('운영 추이', async ({ page }) => {
 test('샘플로 시작한 학습 화면과 결과', async ({ page }) => {
   await page.goto('/?fake=fast');
   await page.locator('.sample-line').getByRole('button', { name: '샘플로 시작' }).click();
-  await h1(page, '사진과 이름표');
+  await h1(page, '사진과 라벨');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await expect(page.locator('.guide-card')).toBeVisible();
   await shot(page, 'sample-train');
@@ -484,9 +484,7 @@ test('프로젝트 설정의 맡은 확인과 두 사람 확인, 맡은 항목�
   );
 });
 
-test('이름표 품질: 독립 표시, 반려 사유, 불량 정의서, 일치 점수, 사람별 작업량', async ({
-  page,
-}) => {
+test('라벨 품질: 독립 표시, 반려 사유, 불량 정의서, 일치 점수, 사람별 작업량', async ({ page }) => {
   // 박스 두 사람 확인: 먼저 박스를 가린 채 그리고 제출한 뒤
   await page.goto('/?fake=fast&role=manager&review=second');
   await page.getByRole('radio', { name: /^두 사람 확인/ }).check({ force: true });
@@ -508,7 +506,7 @@ test('이름표 품질: 독립 표시, 반려 사유, 불량 정의서, 일치 �
   await expect(page.locator('.lq-table')).toBeVisible();
   await shot(page, 'label-check');
 
-  // 이름표 두 사람 확인: 반려 사유
+  // 라벨 두 사람 확인: 반려 사유
   await page.goto('/?fake=fast&role=manager&review=second');
   await page.getByRole('radio', { name: /^두 사람 확인/ }).check({ force: true });
   await page
@@ -516,7 +514,7 @@ test('이름표 품질: 독립 표시, 반려 사유, 불량 정의서, 일치 �
     .getByRole('button', { name: /맡고 확인 시작/ })
     .click();
   await page.getByRole('radio', { name: '불량', exact: true }).check();
-  await page.getByRole('button', { name: '내 이름표 제출' }).click();
+  await page.getByRole('button', { name: '내 라벨 제출' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '제출' }).click();
   const bar = page.locator('.claim-bar');
   await bar.getByRole('button', { name: '반려…' }).click();
@@ -525,7 +523,7 @@ test('이름표 품질: 독립 표시, 반려 사유, 불량 정의서, 일치 �
 
   // 담당자 화면: 불량 정의서, 일치 점수, 사람별 작업량
   await page.goto('/p/recent-bracket/label-quality?fake=fast&role=manager');
-  await h1(page, '이름표 품질');
+  await h1(page, '라벨 품질');
   await shot(page, 'defect-book');
   await page.goto('/p/recent-bracket/label-quality?fake=fast&role=manager&view=agreement');
   await expect(page.locator('.lq-page table').first()).toBeVisible();

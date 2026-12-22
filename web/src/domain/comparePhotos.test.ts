@@ -87,7 +87,7 @@ describe('사진별 두 모델 비교', () => {
     expect(callOutcome(photo('d', null), call('d', 'OK'))).toBeNull();
   });
 
-  it('판정이 없는 종류 분류는 예측한 이름표를 비교한다', () => {
+  it('판정이 없는 종류 분류는 예측한 라벨을 비교한다', () => {
     const answer = { ...photo('x', null), truth: ['판형'] };
     const a = call('x', null, { prediction: '판형' });
     const b = call('x', null, { prediction: '원판형' });

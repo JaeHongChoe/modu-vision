@@ -384,7 +384,7 @@ def line_sources(project, active, default, needs_label, *, now):
             reason = f"{whose}에서 받은 사진의 판정이 끝나지 않습니다. {STUCK_MESSAGE}"
             row["standing"] = "evaluation:" + timestamp(stuck["since"])  # one alert for this evaluation, not one a photo
         elif needs_label and not revoked:
-            reason = "양품 이름표를 지정할 때까지 라인 검사를 중지합니다."
+            reason = "양품 라벨을 지정할 때까지 라인 검사를 중지합니다."
         elif error and not revoked:
             reason = f"{error} 운영 모델을 확인한 뒤 라인 입력을 재개하십시오."
         items.append(dict(row, displayName=names[kid], stopReason=reason,

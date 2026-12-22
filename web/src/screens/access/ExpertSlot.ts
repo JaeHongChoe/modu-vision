@@ -25,7 +25,7 @@ export function useClaimedPhoto(
   }, [report, shown, unsaved, revision]);
 }
 
-/** 이름표 변경을 결정할 수 없는 까닭. 사진을 본 뒤 저장한 표시로만 결정한다. */
+/** 라벨 변경을 결정할 수 없는 까닭. 사진을 본 뒤 저장한 표시로만 결정한다. */
 export function correctionHold(
   host: Pick<ExpertHost, 'ready'> | null,
   editor: EditorPhoto | null,

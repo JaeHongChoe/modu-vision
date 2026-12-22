@@ -31,7 +31,7 @@ describe('parseFakeOptions', () => {
 });
 
 describe('가짜 어댑터', () => {
-  it('최근 양품·불량 예시에는 학습 당시의 양품 이름표가 있고 종류 분류에는 없다', async () => {
+  it('최근 양품·불량 예시에는 학습 당시의 양품 라벨이 있고 종류 분류에는 없다', async () => {
     const api = createFakeApi();
     const project = await api.getProject('recent-screw');
     expect(project.normalLabel).toBe('양품');
@@ -44,7 +44,7 @@ describe('가짜 어댑터', () => {
     expect((await api.getProject(project.id)).normalLabel).toBeNull();
   });
 
-  it('샘플 프로젝트는 서버의 샘플과 같다: 양품 12 · 불량 12, 모두 이름표가 있고 경고할 것이 없다', async () => {
+  it('샘플 프로젝트는 서버의 샘플과 같다: 양품 12 · 불량 12, 모두 라벨이 있고 경고할 것이 없다', async () => {
     const api = createFakeApi();
     const p = await api.createSampleProject();
     const ds = await api.getDataset(p.id);
@@ -132,7 +132,7 @@ describe('가짜 어댑터', () => {
     expect((err as ApiError).details.length).toBeGreaterThan(0);
   });
 
-  it('같은 이름의 이름표는 거절한다', async () => {
+  it('같은 이름의 라벨은 거절한다', async () => {
     const api = createFakeApi();
     const p = await api.createSampleProject();
     await expect(api.addLabel(p.id, '양품')).rejects.toMatchObject({ code: 'duplicate-label' });
@@ -196,7 +196,7 @@ describe('가짜 어댑터', () => {
     expect(after.wrong[0]?.resolution).toBe('양품으로 변경 · 다음 학습에 반영');
   });
 
-  it('양품 이름표는 실제 서버처럼 본 번호가 없거나 그 뒤에 이름표가 바뀌었으면 거절한다', async () => {
+  it('양품 라벨은 실제 서버처럼 본 번호가 없거나 그 뒤에 라벨이 바뀌었으면 거절한다', async () => {
     const api = createFakeApi();
     const id = 'recent-parts';
     const read = async () => {
@@ -210,7 +210,7 @@ describe('가짜 어댑터', () => {
     await expect(api.setNormalLabel(id, a.name, null)).rejects.toMatchObject({
       code: 'revision_required',
     });
-    // 두 이름을 맞바꾸면 이름은 같지만 본 이름표가 아니다.
+    // 두 이름을 맞바꾸면 이름은 같지만 본 라벨이 아니다.
     await api.renameLabel(id, a.id, '임시');
     await api.renameLabel(id, b.id, a.name);
     await api.renameLabel(id, a.id, b.name);
@@ -220,22 +220,22 @@ describe('가짜 어댑터', () => {
     expect((await api.getProject(id)).normalLabel).toBeNull();
     const saved = await api.setNormalLabel(id, a.name, (await read()).settingsRevision);
     expect(saved.normalLabel).toBe(a.name);
-    // 저장한 답의 번호는 다시 읽은 번호와 같다. 이름표를 더하면 그 번호로는 저장할 수 없다.
+    // 저장한 답의 번호는 다시 읽은 번호와 같다. 라벨을 더하면 그 번호로는 저장할 수 없다.
     const after = (await read()).settingsRevision;
     expect(after).toBe(saved.settingsRevision);
-    await api.addLabel(id, '새 이름표');
+    await api.addLabel(id, '새 라벨');
     await expect(api.setNormalLabel(id, null, after)).rejects.toMatchObject({
       code: 'policy_changed',
     });
   });
 
-  it('프로젝트 이름 바꾸기·양품 이름표·삭제', async () => {
+  it('프로젝트 이름 바꾸기·양품 라벨·삭제', async () => {
     const api = createFakeApi();
     const p = await api.createSampleProject();
     expect((await api.renameProject(p.id, ' 새 이름 ')).name).toBe('새 이름');
     const seen = p.settingsRevision ?? null;
     expect((await api.setNormalLabel(p.id, '양품', seen)).normalLabel).toBe('양품');
-    await expect(api.setNormalLabel(p.id, '없는 이름표', seen)).rejects.toMatchObject({
+    await expect(api.setNormalLabel(p.id, '없는 라벨', seen)).rejects.toMatchObject({
       code: 'not-found',
     });
     const r = await api.deleteProject(p.id);

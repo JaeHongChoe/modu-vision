@@ -272,7 +272,7 @@ def _resaved(data):
 
 def test_the_same_pixels_saved_again_under_two_class_names_block_the_training(server):
     _, api = server
-    pid = create(api, "다시 저장한 모순 이름표")
+    pid = create(api, "다시 저장한 모순 라벨")
     base = f"/api/v2/projects/{pid}"
     entries = [("OK", f"ok-{i}.png", png(dot=i)) for i in range(10)]
     entries += [("NG", f"ng-{i}.png", png(dot=100 + i)) for i in range(5)]
@@ -547,7 +547,7 @@ def _copy_under_the_other_name(app, api, name, *, earlier_version):
 
 def test_a_copy_of_a_photo_stored_without_a_pixel_hash_still_blocks_the_training(server):
     app, api = server
-    must(_copy_under_the_other_name(app, api, "같은 파일 모순 이름표", earlier_version=False)
+    must(_copy_under_the_other_name(app, api, "같은 파일 모순 라벨", earlier_version=False)
          == (409, "conflicting_duplicates"), "control: two imports of this version are compared")
     answer = _copy_under_the_other_name(app, api, "이전 판 사진과 같은 파일", earlier_version=True)
     assert answer == (409, "conflicting_duplicates"), answer

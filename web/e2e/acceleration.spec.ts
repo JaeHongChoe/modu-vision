@@ -128,7 +128,7 @@ test('판정 기준이 바뀌면 적용한 가속 실행 대신 기준 실행으
   await open(page, '&accel=stale');
   const current = page.getByRole('region', { name: '현재 실행 방식' });
   await expect(current).toContainText('적용했지만 기준 실행으로 판정 중');
-  await expect(current).toContainText('확인한 뒤 판정 기준(기준값·양품 이름표)이 바뀌었습니다.');
+  await expect(current).toContainText('확인한 뒤 판정 기준(기준값·양품 라벨)이 바뀌었습니다.');
   await expect(current).toContainText('가속 실행 1,204회, 기준 실행 37회');
   await expect(page.getByText('이 결과는 적용할 수 없습니다', { exact: false })).toBeVisible();
   await expect(row(page, 'OpenVINO')).toContainText('이전 통과 · 재확인 필요');

@@ -107,7 +107,7 @@ function MarkOverlay({ marks }: { marks: Mark[] }) {
   );
 }
 
-/** 표시 이름표: 사진 위 글자 (SVG 글자는 비율이 늘어나므로 HTML로 얹는다) */
+/** 표시 라벨: 사진 위 글자 (SVG 글자는 비율이 늘어나므로 HTML로 얹는다) */
 function MarkCaptions({ marks }: { marks: Mark[] }) {
   return (
     <>

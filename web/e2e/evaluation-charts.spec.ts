@@ -217,14 +217,14 @@ test('위치 검출: 박스 없음 칸이 있고 판정 기준을 내리는 쪽�
   }
 });
 
-test('종류 분류: 양품 이름표가 없으면 기준 미리 보기 대신 이유를 말하고, 혼동 행렬 칸은 열린다', async ({
+test('종류 분류: 양품 라벨이 없으면 기준 미리 보기 대신 이유를 말하고, 혼동 행렬 칸은 열린다', async ({
   page,
 }) => {
   await page.goto('/p/recent-parts/result?fake=fast');
   await expect(card(page)).toContainText('합격과 불합격은 판정하지 않습니다.');
   await expect(page.locator('.usebar')).not.toContainText('합격 후보도 사람이 확인');
   await expect(card(page)).toContainText(
-    '양품에 해당하는 이름표를 지정하지 않아 합격·불합격 기준이 없습니다.',
+    '양품에 해당하는 라벨을 지정하지 않아 합격·불합격 기준이 없습니다.',
   );
   await expect(card(page).getByRole('slider')).toHaveCount(0);
   await page

@@ -163,7 +163,7 @@ def revoke_inference_key(project_id: str, kid: str, request: Request) -> KeyRevo
 
 def _require_line_role(state):
     if state.get("normalLabelRequired"):
-        raise ApiV2Error(409, "line_model_mode", "‘사진과 이름표’에서 양품 이름표를 지정한 뒤 라인 검사를 시작하십시오.")
+        raise ApiV2Error(409, "line_model_mode", "‘사진과 라벨’에서 양품 라벨을 지정한 뒤 라인 검사를 시작하십시오.")
 
 
 def _line_status(*args):

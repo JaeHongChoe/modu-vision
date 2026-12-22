@@ -4,7 +4,7 @@ test('오판정 목록에서 지도와 사진의 잘림과 투명도가 일치�
   // 불량으로 답한 사진의 지도만 목록에 겹친다.
   await page.goto('/p/recent-screw/result?fake=fast&record=auto-pass-open');
   await page
-    .getByRole('checkbox', { name: '목록 사진에 모델이 본 곳 표시' })
+    .getByRole('checkbox', { name: '목록 사진에 모델이 본 곳(히트맵) 표시' })
     .check({ timeout: 20000 });
   const button = page.locator('.wrong .ph-zoom').first();
   await expect(button.locator('.explanation-thumb')).toBeVisible();
@@ -96,7 +96,8 @@ for (const visible of [true, false]) {
       await page.keyboard.press('ArrowRight');
     await expect(heading).toContainText('No. 10');
     await expect(review.locator('.explanation-layer')).toBeVisible();
-    if (!visible) await review.getByRole('checkbox', { name: '모델이 본 곳 표시' }).uncheck();
+    if (!visible)
+      await review.getByRole('checkbox', { name: '모델이 본 곳(히트맵) 표시' }).uncheck();
     await review.locator('.zs-viewport').focus();
     await expect(review.getByRole('button', { name: '합격으로 확정', exact: true })).toBeEnabled();
     await page.evaluate(() => {

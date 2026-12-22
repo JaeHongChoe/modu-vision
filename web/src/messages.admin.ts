@@ -229,7 +229,7 @@ export const admin = {
       copying?: boolean;
       folders: string[];
     }) =>
-      `${run.project && `프로젝트 '${run.project}' · `}${run.importing ? '이름표 가져오기' : run.copying ? '검사 사본 처리' : run.watch ? '실시간 검사' : '폴더 검사'} (${run.folders.join(', ')})`,
+      `${run.project && `프로젝트 '${run.project}' · `}${run.importing ? '라벨 가져오기' : run.copying ? '검사 사본 처리' : run.watch ? '실시간 검사' : '폴더 검사'} (${run.folders.join(', ')})`,
     inUseNext: '검사와 가져오기가 끝나면 위 목록의 등록 폴더를 해제한 뒤 다시 시도하십시오.',
   },
   users: '사용자 관리',

@@ -19,7 +19,7 @@ export const MIN_PHOTOS_TO_BUILD = 5;
 export const RECOMMENDED_PHOTOS = 20;
 export const MIN_REVIEWED_PHOTOS = 10;
 export const RECOMMENDED_BOXES = 15;
-/** 가장 많은 이름표가 가장 적은 이름표의 이 배수 이상이면 불균형으로 알린다. */
+/** 가장 많은 라벨이 가장 적은 라벨의 이 배수 이상이면 불균형으로 알린다. */
 export const IMBALANCE_RATIO = 3;
 
 export type WarningAction =
@@ -35,7 +35,7 @@ export interface DataWarning {
   action?: WarningAction;
 }
 
-/** 사진 수가 가장 많은 이름표와 가장 적은 이름표의 차이 (둘 다 사진이 있을 때만) */
+/** 사진 수가 가장 많은 라벨과 가장 적은 라벨의 차이 (둘 다 사진이 있을 때만) */
 export function labelImbalance(
   ds: ClassificationDataset,
 ): { most: Label; least: Label; ratio: number } | null {
@@ -48,7 +48,7 @@ export function labelImbalance(
   return ratio >= IMBALANCE_RATIO ? { most, least, ratio } : null;
 }
 
-/** 자동 점검: 중복, 불균형, 적은 이름표, 이름표 없는 사진. 문제가 없으면 "준비 완료" 하나. */
+/** 자동 점검: 중복, 불균형, 적은 라벨, 라벨 없는 사진. 문제가 없으면 "준비 완료" 하나. */
 export function classificationWarnings(
   ds: ClassificationDataset,
   normalLabel: string | null = null,
@@ -98,7 +98,7 @@ export function classificationWarnings(
       tone: 'warn',
       title: M.fewTitle(l.name, n),
       body: M.fewBody(RECOMMENDED_PHOTOS, MIN_PHOTOS_TO_BUILD, n),
-      // 불균형 경고가 같은 이름표에 사진 추가를 이미 권하면 단추를 겹치지 않는다.
+      // 불균형 경고가 같은 라벨에 사진 추가를 이미 권하면 단추를 겹치지 않는다.
       ...(imb?.least.id === l.id
         ? {}
         : { action: { kind: 'addMore', label: M.addMore(l.name), labelId: l.id } as const }),
@@ -194,7 +194,7 @@ export function synthesisEntry(
 }
 
 /**
- * 학습 전에 양품 이름표를 물어야 하는가: 양품/불량 분류를 골랐는데 양품이 정해지지 않았고 아직 학습하지 않았을 때.
+ * 학습 전에 양품 라벨을 물어야 하는가: 양품/불량 분류를 골랐는데 양품이 정해지지 않았고 아직 학습하지 않았을 때.
  * 이름이 양품처럼 보여도 묻는다. 그 이름은 질문에서 제안할 뿐이다 (NormalQuestion).
  */
 export function asksNormalLabel(
@@ -222,7 +222,7 @@ export function asksNormalLabel(
   );
 }
 
-/** 다음 단계로 갈 수 있는지: 이름표 2개 이상, 모든 이름표에 5장 이상. */
+/** 다음 단계로 갈 수 있는지: 라벨 2개 이상, 모든 라벨에 5장 이상. */
 export function classificationReadiness(ds: ClassificationDataset): Readiness {
   return classificationReadinessByCount(ds.labels.map((l) => [l.name, labelSize(l)]));
 }

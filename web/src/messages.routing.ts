@@ -8,7 +8,7 @@ import { calibrationReasons, evaluationName } from './messages.calibration';
 const ko = (n: number) => Math.round(n).toLocaleString('ko-KR');
 const estimate = (n: number) => n.toLocaleString('ko-KR', { maximumFractionDigits: 1 });
 
-/** 모델의 최상위 이름표와 판정 기준의 합격 후보를 구분한다. 두 수는 같은 묶음에서 읽는다. */
+/** 모델의 최상위 라벨과 판정 기준의 합격 후보를 구분한다. 두 수는 같은 묶음에서 읽는다. */
 export const classReview = {
   errors: '불량을 양품으로 오분류',
   count: (n: number | null | undefined) =>
@@ -75,8 +75,8 @@ export const routing = {
   volumeExample: '검사량 예시',
   volumeRecent: (days: number) => `최근 14일 중 운영 검사 ${ko(days)}일 평균`,
   deferred: '예측 보류',
-  normalChanged: '양품 이름표가 바뀌어 이전 평가로는 재검량을 예측할 수 없습니다.',
-  previousLabels: '학습 당시 이름표로는 현재 재검량을 예측할 수 없습니다.',
+  normalChanged: '양품 라벨이 바뀌어 이전 평가로는 재검량을 예측할 수 없습니다.',
+  previousLabels: '학습 당시 라벨로는 현재 재검량을 예측할 수 없습니다.',
   regionMismatch: {
     held: '학습 때와 검사 영역이 다릅니다. 다시 평가하거나 학습할 때까지 자동 합격을 보류합니다.',
     evaluated:
@@ -150,7 +150,7 @@ export const routing = {
   fastest: {
     add_defects_and_retrain: (photos: number | null, minimum: number) =>
       photos
-        ? `불량 사진 약 ${ko(photos)}장에 이름표를 붙여 추가하고 다시 학습하십시오. 현재 평가 비율로 추산한 양입니다. 다시 나눈 뒤 평가에 쓰는 불량 사진이 ${ko(minimum)}장 이상인지 확인하십시오.`
+        ? `불량 사진 약 ${ko(photos)}장에 라벨을 지정해 추가하고 다시 학습하십시오. 현재 평가 비율로 추산한 양입니다. 다시 나눈 뒤 평가에 쓰는 불량 사진이 ${ko(minimum)}장 이상인지 확인하십시오.`
         : `불량 사진을 더 추가하고 다시 학습해 평가에 쓰는 불량 사진을 ${ko(minimum)}장 이상으로 만드십시오.`,
     retrain_without_misses:
       '놓친 불량이나 오분류한 불량과 같은 종류의 사진을 더 추가하고 다시 학습하십시오. 놓친 불량과 불량을 양품으로 오분류한 사진이 없어야 합니다.',

@@ -118,7 +118,7 @@ from backend.contracts.context import (
 # live in its catalogue, where a recorded miss, a second person's confirmation and the change history are enforced.
 OLDER_EDITOR = ('/api/annotations', '/api/dataset', '/api/class-rename', '/api/label-candidates', '/api/label-suggestions',
                 '/api/project/update', '/api/project/labelsets', '/api/project/retention', '/api/project/compatibility')
-OLDER_EDITOR_REFUSED = '웹 화면에서 관리하는 프로젝트입니다. 사진과 이름표는 웹 화면에서 변경하십시오.'
+OLDER_EDITOR_REFUSED = '웹 화면에서 관리하는 프로젝트입니다. 사진과 라벨은 웹 화면에서 변경하십시오.'
 
 
 def older_editor_write(path, method, project):

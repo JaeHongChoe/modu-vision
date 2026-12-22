@@ -144,7 +144,7 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   await shot(page, 'oriented-2-direction');
 
   // 내보내기: 서버의 DOTA·YOLO OBB zip을 내려받고 안을 본다
-  await openTool(page, '이름표 내보내기');
+  await openTool(page, '라벨 내보내기');
   const dl = page.waitForEvent('download');
   await page.getByRole('button', { name: 'DOTA로 내보내기' }).click();
   const file = await (await dl).path();

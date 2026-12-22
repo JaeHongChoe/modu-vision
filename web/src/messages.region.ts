@@ -25,11 +25,11 @@ export const regionHold = {
     '가린 곳이 있어 자동 합격이 없습니다. 합격 후보도 모두 사람이 확인합니다. 자동 합격을 쓰려면 검사 영역에서 가림을 해제하십시오.',
   inspection_region_changed: '현재 검사 영역으로 평가하기 전에는 합격 후보도 사람이 확인합니다.',
   inspection_region_normal_changed:
-    '영역 평가 이후 양품 이름표가 바뀌어 자동 합격을 보류합니다. 현재 이름표로 다시 평가하십시오.',
+    '영역 평가 이후 양품 라벨이 바뀌어 자동 합격을 보류합니다. 현재 라벨로 다시 평가하십시오.',
   inspection_region_incomplete:
     '현재 검사 영역에서 시험 사진 전체의 놓친 불량 여부를 확인하지 못해 자동 합격을 보류합니다.',
   inspection_region_missed:
-    '현재 검사 영역에서 불량을 놓쳐 자동 합격을 보류합니다. 놓친 사진의 이름표와 검사 영역을 확인하십시오.',
+    '현재 검사 영역에서 불량을 놓쳐 자동 합격을 보류합니다. 놓친 사진의 라벨과 검사 영역을 확인하십시오.',
 } as const;
 
 const checkDefects = (test?: RegionEvaluation | null) =>
@@ -84,7 +84,7 @@ export const region = {
     changed: '학습할 때와 검사 영역이 다릅니다.',
     checkArea: '현재 영역에서 다시 평가한 결과를 확인하십시오.',
     areaUnknown: '현재 검사 영역과 같은지 확인하지 못했습니다. 아래 수치는 학습 당시의 평가입니다.',
-    originalLabels: '아래의 학습 결과와 사진별 점수는 학습 당시 이름표로 계산했습니다.',
+    originalLabels: '아래의 학습 결과와 사진별 점수는 학습 당시 라벨로 계산했습니다.',
     originalScores: '아래의 학습 결과와 사진별 점수는 이전 검사 영역의 값입니다.',
     originalMiss: '학습 당시 검사 영역',
     originalScope: (
@@ -93,10 +93,10 @@ export const region = {
       forecast?.regionHold &&
       (forecast.regionEvaluation || forecast.regionHold === 'inspection_region_normal_changed') &&
       !forecast.regionMismatch
-        ? '학습 당시 이름표'
+        ? '학습 당시 라벨'
         : '학습 당시 검사 영역',
-    normalChanged: '검사 영역을 평가한 뒤 양품 이름표를 변경했습니다.',
-    checkReassessment: '다시 평가한 시험 사진과 이름표를 확인하십시오.',
+    normalChanged: '검사 영역을 평가한 뒤 양품 라벨을 변경했습니다.',
+    checkReassessment: '다시 평가한 시험 사진과 라벨을 확인하십시오.',
     currentShort: '현재 영역',
     currentMiss: '현재 검사 영역에서 놓친 불량',
     notMeasured: '아직 확인하지 못했습니다.',
@@ -129,17 +129,17 @@ export const region = {
         .join(' · '),
     sortingMissing: '현재 검사 영역에서 종류를 올바르게 분류하는지 확인하십시오.',
     checkPass: '자동 합격 여부는 운영 현황에서 확인하십시오.',
-    evaluatedLabels: '평가 당시의 이름표로 계산했습니다. 이름표를 고쳤다면 다시 평가하십시오.',
+    evaluatedLabels: '평가 당시의 라벨로 계산했습니다. 라벨을 고쳤다면 다시 평가하십시오.',
     operations: '자동 합격 상태 확인',
     evaluatedTitle: '운영 모델이 지금 검사 영역으로 평가되었습니다',
     incompleteTitle: '자동 합격 보류 중 · 평가 기록을 확인하십시오',
     checkDefects,
-    labels: '사진과 이름표 확인',
+    labels: '사진과 라벨 확인',
     incomplete: (retry: boolean, test?: RegionEvaluation | null) =>
       !retry
         ? '관리자에게 운영 모델과 평가 기록의 복구를 요청하십시오.'
         : checkDefects(test)
-          ? '시험 사진의 불량 이름표를 확인하십시오. 시험에 불량 사진이 없으면 불량 사진을 포함해 다시 학습하십시오.'
+          ? '시험 사진의 불량 라벨을 확인하십시오. 시험에 불량 사진이 없으면 불량 사진을 포함해 다시 학습하십시오.'
           : '원본 사진과 모델 저장 상태를 확인한 뒤 다시 평가하십시오.',
     hiddenTitle: '자동 합격 없음 · 가린 곳이 있습니다',
     heldTitle: '자동 합격 보류 중 · 운영 모델을 다시 평가하십시오',

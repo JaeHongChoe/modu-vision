@@ -123,9 +123,9 @@ export type TimelineItem =
 
 export interface Timeline {
   items: TimelineItem[];
-  /** 별칭 → 실제 이름표 (질문 대기 중에 서버가 알려 준 것) */
+  /** 별칭 → 실제 라벨 (질문 대기 중에 서버가 알려 준 것) */
   aliases: Record<string, string>;
-  /** 이름표 별칭이 처음 나온 순서 (모르는 별칭에 번호를 붙이는 데 쓴다) */
+  /** 라벨 별칭이 처음 나온 순서 (모르는 별칭에 번호를 붙이는 데 쓴다) */
   aliasOrder: string[];
   /** 사진 ID → 파일 이름 (서버가 결과와 함께 알려 준 것) */
   names: Record<string, string>;
@@ -328,18 +328,18 @@ function registerAliases(t: Timeline, value: unknown): void {
     }
 }
 
-/** 질문이 이름표를 묻지 않으면 종류 목록을 접어 둔다. */
+/** 질문이 라벨을 묻지 않으면 종류 목록을 접어 둔다. */
 export function asksForLabel(text: string) {
   return /이름표|라벨|불량\s*종류|label_[0-9a-f]{12}/.test(text);
 }
 
-/** 일반 답변은 그대로 보내고 직접 입력한 이름표만 별칭으로 바꾼다. */
+/** 일반 답변은 그대로 보내고 직접 입력한 라벨만 별칭으로 바꾼다. */
 export function answerFor(choices: Record<string, string>, text: string) {
   const answer = text.trim();
   return Object.hasOwn(choices, answer) ? choices[answer]! : answer;
 }
 
-/** 사용자에게 보일 이름표: 알면 실제 이름, 모르면 순서대로 '이름표 1'. 별칭이 아니면 그대로. */
+/** 사용자에게 보일 라벨: 알면 실제 이름, 모르면 순서대로 '라벨 1'. 별칭이 아니면 그대로. */
 export function labelName(t: Pick<Timeline, 'aliases' | 'aliasOrder'>, value: string): string {
   const real = Object.hasOwn(t.aliases, value) ? t.aliases[value] : undefined;
   if (real !== undefined) return real;
@@ -361,7 +361,7 @@ export function withLabels(
     .replace(/job_(?:[a-z]+_)*[0-9a-f]{8,}/g, (m) => t.names?.[m] ?? recordedModelName(null, m));
 }
 
-/** 서버가 결과와 함께 준 표시 이름: 별칭 → 이름표, 사진 ID → 파일 이름 */
+/** 서버가 결과와 함께 준 표시 이름: 별칭 → 라벨, 사진 ID → 파일 이름 */
 function registerNames(t: Timeline, names: Record<string, string> | undefined): void {
   if (!names) return;
   for (const [key, name] of Object.entries(names)) {
@@ -382,7 +382,7 @@ function providerText(event: ServerEvent) {
 
 /**
  * 새로 받은 사건을 목록에 반영한 새 Timeline을 돌려준다. 입력은 바꾸지 않는다.
- * choices: 질문 대기 중 서버가 알려 준 {실제 이름표: 별칭}.
+ * choices: 질문 대기 중 서버가 알려 준 {실제 라벨: 별칭}.
  */
 export function foldEvents(
   prev: Timeline,

@@ -70,7 +70,7 @@ export const shortcuts = {
     ['Home  /  End', '처음·마지막 사진'],
     ['Esc', '크게 보기 닫기'],
   ] as readonly KeyRow[],
-  lightboxDigits: ['1–9', '아래 단추에 적힌 이름표로 옮기기'] as KeyRow,
+  lightboxDigits: ['1–9', '아래 단추에 적힌 라벨로 옮기기'] as KeyRow,
   reviewUnavailable: [
     ['←  →  /  [  ]', '이전·다음 사진 (J·K도 가능)'],
     ['Z  /  Ctrl+Z', '방금 확정한 것 되돌리기'],

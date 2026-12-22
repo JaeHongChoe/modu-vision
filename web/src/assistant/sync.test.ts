@@ -132,8 +132,8 @@ it('재색인 완료와 변경으로 인한 거절 뒤에 사진, 모델 및 보
 });
 
 describe('검사별 도우미 예시', () => {
-  it('양품과 불량을 가르는 검사에서만 양품 이름표를 언급한다', () => {
-    expect(startersFor('data', 'goodbad').some((s) => s.text.includes('양품 이름표'))).toBe(true);
+  it('양품과 불량을 가르는 검사에서만 양품 라벨을 언급한다', () => {
+    expect(startersFor('data', 'goodbad').some((s) => s.text.includes('양품 라벨'))).toBe(true);
     for (const [task, subject] of [
       ['kinds', '종류'],
       ['location', '박스'],
@@ -149,7 +149,7 @@ describe('검사별 도우미 예시', () => {
         const items = startersFor(where, task);
         expect(items.length).toBeGreaterThan(0);
         for (const item of items) {
-          expect(item.text).not.toContain('양품 이름표');
+          expect(item.text).not.toContain('양품 라벨');
           expect(item.text).toMatch(/십시오\.$/);
         }
       }
@@ -209,7 +209,7 @@ describe('invalidationsFor: 도우미가 바꾼 것을 화면이 다시 읽는�
     },
   );
 
-  it('사진·이름표를 바꾸면 사진 목록, 학습 준비 상태, 프로젝트를 다시 읽는다', () => {
+  it('사진·라벨을 바꾸면 사진 목록, 학습 준비 상태, 프로젝트를 다시 읽는다', () => {
     for (const tool of [
       'import_photos',
       'patch_photo',
@@ -230,7 +230,7 @@ describe('invalidationsFor: 도우미가 바꾼 것을 화면이 다시 읽는�
     expect(keys([ok('put_annotation', {})])).toContain('["results","a1b2c3d4"]');
   });
 
-  it('양품 이름표를 바꾸면 결과(합격/불합격 해석)도 다시 읽는다', () => {
+  it('양품 라벨을 바꾸면 결과(합격/불합격 해석)도 다시 읽는다', () => {
     expect(keys([ok('patch_project', { normalLabel: 'x' })])).toEqual(
       expect.arrayContaining(['["projects"]', '["project","a1b2c3d4"]', '["results","a1b2c3d4"]']),
     );

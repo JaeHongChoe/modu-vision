@@ -23,7 +23,7 @@ import { usePersonName } from '../TeamSession';
 
 export const requestsKey = (projectId: string) => ['label-requests', projectId] as const;
 
-/** 정상 참조 검사의 역할 이름만 화면 말로 바꾼다. 사용자가 지은 이름표는 철자 그대로 쓴다. */
+/** 정상 참조 검사의 역할 이름만 화면 말로 바꾼다. 사용자가 지은 라벨은 철자 그대로 쓴다. */
 const labelName = (task: Project['task'] | undefined, name: string) =>
   task === 'anomaly' ? (anomalyNames[name] ?? name) : name;
 
@@ -112,7 +112,7 @@ export function useCanAsk(projectId: string) {
   return Boolean(useApi().labelRequests) && (project?.access?.actions.includes('review') ?? true);
 }
 
-/** 요청 하나의 상태: 무엇을, 누가, 왜. 끝나지 않은 요청에는 원래 이름표를 쓴다는 말을 함께 둔다. */
+/** 요청 하나의 상태: 무엇을, 누가, 왜. 끝나지 않은 요청에는 원래 라벨을 쓴다는 말을 함께 둔다. */
 export function RequestNote({
   projectId,
   request,
@@ -225,8 +225,8 @@ export interface AskBatch {
 }
 
 /**
- * 이름표 확인 요청 창. 지금 이름표와 제안, 사유를 적어 다른 사람에게 맡긴다.
- * 이름표는 여기서 바뀌지 않는다. 확정은 다른 사람이 오늘 화면에서 사진을 열어 한다.
+ * 라벨 확인 요청 창. 지금 라벨과 제안, 사유를 적어 다른 사람에게 맡긴다.
+ * 라벨은 여기서 바뀌지 않는다. 확정은 다른 사람이 오늘 화면에서 사진을 열어 한다.
  */
 export function AskLabelDialog({
   projectId,
@@ -254,7 +254,7 @@ export function AskLabelDialog({
     queryKey: [...requestsKey(projectId), 'photo', photo?.id],
     queryFn: () => api.photo(projectId, photo!.id),
     enabled: Boolean(photo),
-    // 다른 사람이 방금 고친 이름표로 요청하지 않도록 열 때마다 읽는다
+    // 다른 사람이 방금 고친 라벨로 요청하지 않도록 열 때마다 읽는다
     staleTime: 0,
     gcTime: 0,
   });

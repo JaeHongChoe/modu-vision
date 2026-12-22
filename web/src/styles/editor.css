@@ -53,7 +53,7 @@
   pointer-events: none;
   box-shadow: 0 0 0 1px var(--box-halo);
 }
-/* 겹친 제안의 점선이 채택한 이름표 글자를 가로지르지 않게 한다. */
+/* 겹친 제안의 점선이 채택한 라벨 글자를 가로지르지 않게 한다. */
 .box-caption,
 .box[data-box-id] .bl {
   z-index: 3;

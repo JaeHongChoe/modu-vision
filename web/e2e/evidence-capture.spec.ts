@@ -24,8 +24,8 @@ const evidence = (page: Page) => page.getByRole('region', { name: '자동 합격
 
 async function sampleTrain(page: Page) {
   await page.locator('.sample-line').getByRole('button', { name: '샘플로 시작' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
-  await page.getByRole('button', { name: '이름표 없는 사진 모두 선택' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
+  await page.getByRole('button', { name: '라벨 없는 사진 모두 선택' }).click();
   await page.getByRole('button', { name: '→ 양품' }).click();
   await page.getByRole('button', { name: /다음: 학습/ }).click();
 }

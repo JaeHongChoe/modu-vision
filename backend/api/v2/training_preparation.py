@@ -201,9 +201,9 @@ def submit(request, project, speed, advanced):
             labels = counts["labels"]
             store.distinct_labels(labels)
             if len(labels) < 2 and not (advanced and advanced.synthesis and len(labels)==1):
-                raise ApiV2Error(422,"not_enough_labels","이름표가 두 개 이상 있어야 학습할 수 있습니다.")
+                raise ApiV2Error(422,"not_enough_labels","라벨이 두 개 이상 있어야 학습할 수 있습니다.")
             if any(n < 2 for n in labels.values()):
-                raise ApiV2Error(422,"not_enough_photos","이름표마다 사진이 두 장 이상 있어야 합니다.")
+                raise ApiV2Error(422,"not_enough_photos","라벨마다 사진이 두 장 이상 있어야 합니다.")
         elif counts.get("ready") is False and not meta.get("partitionsPending") and not (advanced and advanced.synthesis):
             raise ApiV2Error(422,counts["code"],counts["reason"])
         from .task_availability import require_engine

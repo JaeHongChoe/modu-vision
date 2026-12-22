@@ -98,7 +98,7 @@ def require_none(project, state):
     if found:
         raise ApiV2Error(
             409, "conflicting_duplicates",
-            f"같은 사진이 서로 다른 이름표로 {len(found)}건 들어 있어 학습을 시작할 수 없습니다. "
+            f"같은 사진이 서로 다른 라벨로 {len(found)}건 들어 있어 학습을 시작할 수 없습니다. "
             "중복 사진 화면에서 남길 사진을 정한 뒤 다시 시작하십시오.",
             details=dict(count=len(found), groups=found[:LISTED], reviewPath=review_path(project["id"])))
 

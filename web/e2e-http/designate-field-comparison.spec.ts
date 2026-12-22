@@ -3,7 +3,7 @@ import type { InspectionPhoto } from '../src/api/generated';
 import { partImage } from './images';
 import { api, call, trainFast, until, upload } from './site-helpers';
 
-// 진짜 백엔드의 지정 창: 현장에서 보낸 이름표 후보로 학습한 모델은 고정한 평가 사진에서 현재 운영 모델과 비교하기 전까지
+// 진짜 백엔드의 지정 창: 현장에서 보낸 라벨 후보로 학습한 모델은 고정한 평가 사진에서 현재 운영 모델과 비교하기 전까지
 // 지정할 수 없다. 서버의 지정 미리 보기가 비교를 요구하면 창은 안내를 보이고 사유 입력과 지정 단추를 막는다.
 
 type Preview = {
@@ -33,7 +33,7 @@ test('현장 후보로 학습한 모델은 고정 평가 사진 비교 전에는
   const original = await trainFast(id);
   await api(base + '/models/' + original + '/active', { reason: '현장 후보 수집' }, 'PUT');
 
-  // 운영 모델로 현장 사진 두 장을 검사하고, 사람이 이름표 후보로 보내 불량 이름표를 붙인다.
+  // 운영 모델로 현장 사진 두 장을 검사하고, 사람이 라벨 후보로 보내 불량 라벨을 지정한다.
   const form = new FormData();
   for (const i of [0, 1])
     form.append('files', new Blob([new Uint8Array(partImage(900 + i, true))]), '현장' + i + '.png');

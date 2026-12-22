@@ -64,7 +64,7 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
   await (await chooser).setFiles(writeFolder(work, 10, ['정상', '불량'], false, 410));
   await expect(page.getByText(/사진 20장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
   await answerNormal(page, '정상');
-  await expect(page.getByLabel('양품 이름표', { exact: true })).toHaveValue('정상');
+  await expect(page.getByLabel('양품 라벨', { exact: true })).toHaveValue('정상');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   expect(await api(`/projects/${projectId}`)).toMatchObject({ normalLabel: '정상' });
   await confirmScratchStart(page);
@@ -137,13 +137,13 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
     ).toBeVisible();
   await expect(
     card.getByText(
-      '3회차에는 불량 3장과 양품 3장으로 검증했습니다. 오분류는 판정 기준을 적용하기 전, 확신도가 가장 높은 이름표로 집계합니다.',
+      '3회차에는 불량 3장과 양품 3장으로 검증했습니다. 오분류는 판정 기준을 적용하기 전, 확신도가 가장 높은 라벨로 집계합니다.',
       { exact: true },
     ),
   ).toBeVisible();
   const definitions = card.locator('details').filter({ hasText: '검증 점수 읽는 법' });
   await definitions.locator('summary').click();
-  await expect(definitions).toContainText('이름표를 맞힌 사진의 비율');
+  await expect(definitions).toContainText('라벨을 맞힌 사진의 비율');
   await expect(definitions).not.toContainText('mAP');
   await expect(definitions).toContainText('놓친 불량');
   await definitions.locator('summary').click();

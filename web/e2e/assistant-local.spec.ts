@@ -114,7 +114,7 @@ test('검출과 운영에서 해당 화면의 도우미 예시만 보여 준다'
     const dock = page.locator('[data-assistant-panel]');
     const example = dock.locator('.ap-chip').filter({ hasText: word }).first();
     await expect(example).toBeVisible();
-    await expect(dock).not.toContainText('양품 이름표');
+    await expect(dock).not.toContainText('양품 라벨');
     await expect(dock.getByLabel('도우미에게 요청')).toHaveAttribute(
       'placeholder',
       new RegExp(word),

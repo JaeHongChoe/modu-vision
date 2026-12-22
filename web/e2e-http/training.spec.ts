@@ -101,7 +101,7 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   await expect(candidates.getByText('최근 학습')).toHaveCount(0);
   const hideCandidates = page.getByRole('checkbox', { name: /다른 후보 숨기기/ });
   const reveal = page.getByText(
-    '‘다른 후보 숨기기’를 해제하면 같은 묶음의 모델을 비교할 수 있습니다.',
+    '‘다른 후보 숨기기’를 해제하면 자료 구성이 같은 모델을 비교할 수 있습니다.',
   );
   await expect(reveal).toHaveCount(0);
   await hideCandidates.check();

@@ -225,7 +225,7 @@ def label_state(task: Optional[str], state: str) -> str:
         marked = f"coalesce({BOXES},0) > 0" if task == "detection" else PAINTED
         return {"unreviewed": f"NOT {REVIEWED}", "reviewed": REVIEWED,
                 "marked": f"{REVIEWED} AND {marked}", "empty": f"{REVIEWED} AND NOT ({marked})"}[state]
-    raise ApiV2Error(422, "invalid_filter", "이 검사 유형에서 고를 수 없는 이름표 상태입니다.")
+    raise ApiV2Error(422, "invalid_filter", "이 검사 유형에서 고를 수 없는 라벨 상태입니다.")
 
 
 ASSIGN_SCHEMA = """CREATE TABLE IF NOT EXISTS photo_assign(id TEXT PRIMARY KEY, person TEXT NOT NULL, at REAL,
@@ -328,7 +328,7 @@ def bin_clause(task: Optional[str], bin_key: Optional[str]) -> list[tuple[str, t
     if bin_key is None:
         return []
     if task not in WHOLE_PHOTO:
-        raise ApiV2Error(422, "invalid_request", "이름표 칸은 사진 분류에서만 고를 수 있습니다.")
+        raise ApiV2Error(422, "invalid_request", "라벨 칸은 사진 분류에서만 고를 수 있습니다.")
     return [("p.label IS ?", (bin_key or None,))]
 
 
@@ -405,7 +405,7 @@ def photo_search(project_id: str, request: Request, body: PhotoSearchBody):
         total = db.execute("SELECT count(*) FROM photos").fetchone()[0]
         ids = labels = counts = revision = None
         if body.bins and task not in WHOLE_PHOTO:
-            raise ApiV2Error(422, "invalid_request", "이름표 칸은 사진 분류에서만 고를 수 있습니다.")
+            raise ApiV2Error(422, "invalid_request", "라벨 칸은 사진 분류에서만 고를 수 있습니다.")
         if body.withIds:
             order = "p.filename,p.id" if body.order == "name" else "p.added,p.id"
             rows = db.execute(f"SELECT p.id,p.label FROM photos p{sql} ORDER BY {order}", args).fetchall()
@@ -986,13 +986,13 @@ def export_snapshot(project_id: str, snapshot_id: str, request: Request):
     project = readable(request)
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(("사진 번호", "파일", "이름표", "나눔", "SHA-256", "태그", "LOT", "카메라", "촬영 일시", "지금과 비교"))
+    writer.writerow(("사진 번호", "파일", "라벨", "나눔", "SHA-256", "태그", "LOT", "카메라", "촬영 일시", "지금과 비교"))
     split_names = dict(train="학습", val="검증", test="시험")
     with photo_pages.connection(project) as db:
         ensure(db)
         sid, name, *_ = require_snapshot(db, snapshot_id)
         rows = db.execute(f"""SELECT s.id, s.file, s.label, s.split, s.digest, s.tags, s.lot, s.camera, s.taken,
-                CASE WHEN p.id IS NULL THEN '삭제됨' WHEN s.annotation IS NOT {ANNOTATION} THEN '이름표 바뀜'
+                CASE WHEN p.id IS NULL THEN '삭제됨' WHEN s.annotation IS NOT {ANNOTATION} THEN '라벨 바뀜'
                      WHEN {INFO_THEN} IS NOT {INFO_NOW} THEN '태그·정보 바뀜' ELSE '같음' END
             FROM snapshot_photos s LEFT JOIN photos p ON p.id=s.id LEFT JOIN photo_info i ON i.id=s.id
             WHERE s.sid=? ORDER BY s.file COLLATE NOCASE, s.id""", (sid,))

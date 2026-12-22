@@ -67,7 +67,7 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
     }),
   );
   // 가로줄의 각 행은 한 색이다. 폭만 다른 두 사진은 분류 입력 크기로 맞추면 같아진다.
-  // 서로 다른 이름표를 붙이면 모델이 어느 쪽을 예측해도 한 쌍에 한 장은 틀린다.
+  // 서로 다른 라벨을 지정하면 모델이 어느 쪽을 예측해도 한 쌍에 한 장은 틀린다.
   const pairs = [20, 40].flatMap((line) =>
     ['양품', '불량'].map((label, i) => {
       const name = `stripe-${line}-${i}.png`;
@@ -110,15 +110,15 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
   const ids = new Set(explained.map((p) => p.photoId));
   const wrong = results.mistakes.filter((m) => m.photo && ids.has(m.photo.id)).length;
   if (wrong === 0) {
-    await expect(page.getByRole('checkbox', { name: '목록 사진에 모델이 본 곳 표시' })).toHaveCount(
-      0,
-    );
+    await expect(
+      page.getByRole('checkbox', { name: '목록 사진에 모델이 본 곳(히트맵) 표시' }),
+    ).toHaveCount(0);
   }
   expect(wrong).toBeGreaterThan(0);
   expect(wrong).toBe(results.mistakes.length);
   expect(wrong).toBe(pairs.length / 2);
 
-  const listToggle = page.getByRole('checkbox', { name: '목록 사진에 모델이 본 곳 표시' });
+  const listToggle = page.getByRole('checkbox', { name: '목록 사진에 모델이 본 곳(히트맵) 표시' });
   await expect(listToggle).not.toBeChecked();
   await expect(page.locator('.wrong .explanation-thumb')).toHaveCount(0);
   // 서버는 한 번에 한 장만 만들지만, 한꺼번에 켠 목록에서도 지도가 있는 사진은 모두 받는다.
@@ -150,7 +150,7 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
     if (!m) continue;
     await page.getByRole('button', { name: `${m.name} 크게 보기` }).click();
     const dialog = page.getByRole('dialog');
-    const zoomToggle = dialog.getByRole('checkbox', { name: '모델이 본 곳 표시' });
+    const zoomToggle = dialog.getByRole('checkbox', { name: '모델이 본 곳(히트맵) 표시' });
     await expect(zoomToggle).toBeChecked({ checked: !good });
     await expect(dialog.getByText(NOTE)).toBeVisible();
     await zoomToggle.check();
@@ -187,7 +187,7 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
   const heading = review.getByRole('heading');
   await expect(heading).toContainText('No.');
   const shownAt = await heading.innerText();
-  const toggle = review.getByRole('checkbox', { name: '모델이 본 곳 표시' });
+  const toggle = review.getByRole('checkbox', { name: '모델이 본 곳(히트맵) 표시' });
   // 양품으로 답한 사진이면 꺼진 채 열린다. 켜서 이어 본다.
   const row = photos.items.find((r) => shownAt.includes(`No. ${r.id}`))!;
   await expect(toggle).toBeChecked({ checked: row.prediction !== '양품' });

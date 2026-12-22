@@ -141,7 +141,7 @@ test('첫 모델의 결과에서 바로 시작한 폴더 검사는 비운영 검
   await capture(page, '1-first-inspection');
 });
 
-/** 이름표마다 count장씩 올린 양품/불량 분류 프로젝트 */
+/** 라벨마다 count장씩 올린 양품/불량 분류 프로젝트 */
 async function goodbadProject(labels: Record<string, number>) {
   const { id } = await api<{ id: string }>('/projects', {
     name: `첫날 사진 ${Date.now()}`,
@@ -173,11 +173,11 @@ test('양품만 있으면 불량 사진 추가를 먼저 권하고 합성 실험
   const id = await goodbadProject({ 양품: 5 });
   await page.goto(`/p/${id}/data`);
   const main = page.locator('#main');
-  await expect(main.locator('.lead')).toContainText('이름표가 한 종류뿐입니다.');
+  await expect(main.locator('.lead')).toContainText('라벨이 한 종류뿐입니다.');
   await expect(main.locator('.footbar')).toContainText('먼저 불량 사진을 추가하십시오.');
   await expect(main.getByRole('button', { name: '다음: 학습' })).toBeDisabled();
   await capture(page, '2-one-label');
-  await main.getByLabel('양품 이름표', { exact: true }).selectOption({ label: '양품' });
+  await main.getByLabel('양품 라벨', { exact: true }).selectOption({ label: '양품' });
   await expect(main.locator('.lead')).toContainText(
     '확인한 사진이 모두 양품입니다. 먼저 불량 사진을 추가하십시오.',
   );
@@ -364,15 +364,15 @@ function normalQuestion(page: Page) {
   return {
     main,
     bar: main.locator('.footbar'),
-    question: main.getByRole('group', { name: /^어느 이름표가 양품입니까/ }),
+    question: main.getByRole('group', { name: /^어느 라벨이 양품입니까/ }),
     next: main.getByRole('button', { name: '다음: 학습', exact: true }),
-    normal: main.getByLabel('양품 이름표', { exact: true }),
+    normal: main.getByLabel('양품 라벨', { exact: true }),
     saved: (id: string) =>
       api<{ normalLabel: string | null; normalLabelCleared: boolean }>(`/projects/${id}`),
   };
 }
 
-test('학습 전에 어느 이름표가 양품인지 한 번 묻고, 답한 이름표나 종류만 분류로 진행한다', async ({
+test('학습 전에 어느 라벨이 양품인지 한 번 묻고, 답한 라벨이나 종류만 분류로 진행한다', async ({
   page,
 }) => {
   const { main, bar, question, next, normal, saved } = normalQuestion(page);
@@ -385,7 +385,7 @@ test('학습 전에 어느 이름표가 양품인지 한 번 묻고, 답한 이�
     '종류만 분류',
   ]);
   await expect(next).toHaveCount(0);
-  await expect(bar).toContainText('나머지 이름표는 모두 불량으로 봅니다.');
+  await expect(bar).toContainText('나머지 라벨은 모두 불량으로 봅니다.');
   await expect(bar).not.toContainText('제안합니다');
   // 위쪽의 학습 단계로도 물음을 건너뛰지 않는다
   await expect(
@@ -469,14 +469,14 @@ test('양품으로 보이는 이름은 제안만 하고, 확인하기 전에는 
     await route.fulfill({ response, json: { ...project, access: { role: 'team', actions } } });
   });
   await page.goto(`/p/${asked}/data`);
-  await expect(bar).toContainText('양품 이름표가 없어 이대로 학습하면');
+  await expect(bar).toContainText('양품 라벨이 없어 이대로 학습하면');
   await expect(bar).toContainText('프로젝트 담당자에게 지정을 요청하십시오.');
   await expect(bar).not.toContainText('학습할 수 있습니다');
   await expect(question).toHaveCount(0);
   await capture(page, '5-member');
 });
 
-test('묻는 사이 다른 사람이 이름표를 맞바꾸면 답을 저장하지 않고 지금의 이름표로 다시 묻는다', async ({
+test('묻는 사이 다른 사람이 라벨을 맞바꾸면 답을 저장하지 않고 지금의 라벨로 다시 묻는다', async ({
   page,
 }) => {
   const { bar, question, next, saved } = normalQuestion(page);
@@ -497,7 +497,7 @@ test('묻는 사이 다른 사람이 이름표를 맞바꾸면 답을 저장하�
   // 화면에는 아직 6장짜리 ‘원형’이 보인다. 서버의 ‘원형’은 불량 사진 8장이다.
   await question.getByRole('button', { name: '원형 · 6장' }).click();
   await expect(bar.getByRole('alert')).toContainText(
-    '그사이 이름표나 설정이 바뀌어 저장하지 않았습니다.',
+    '그사이 라벨이나 설정이 바뀌어 저장하지 않았습니다.',
   );
   await expect(question.getByRole('button')).toHaveText([
     '원형 · 8장',

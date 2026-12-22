@@ -98,7 +98,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
   await expect(second.getByRole('heading', { name: '오늘' })).toBeVisible();
 
   try {
-    // 관리자: 합격·불합격 분류 프로젝트에 사진 16장(폴더 이름이 이름표), 빠른 학습
+    // 관리자: 합격·불합격 분류 프로젝트에 사진 16장(폴더 이름이 라벨), 빠른 학습
     const name = '연속 확인 시험 ' + randomBytes(3).toString('hex');
     const created = await send(page, '/projects', 'POST', { name, task: 'classification' });
     expect(created.status).toBe(201);
@@ -418,9 +418,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
         await expect(second.locator('.queue-row', { hasText: name })).toHaveCount(0, {
           timeout: 1500,
         });
-        await expect(
-          second.getByText('재검과 이름표 확인 목록을 불러오고 있습니다.'),
-        ).toBeVisible();
+        await expect(second.getByText('재검과 라벨 확인 목록을 불러오고 있습니다.')).toBeVisible();
       } finally {
         fail();
       }
@@ -432,9 +430,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       await expect(
         second.getByText(/이어하기에는 프로젝트의 진행 상태만 반영합니다/),
       ).toBeVisible();
-      await expect(
-        second.getByText('재검과 이름표 확인 목록을 불러오지 못했습니다.'),
-      ).toBeVisible();
+      await expect(second.getByText('재검과 라벨 확인 목록을 불러오지 못했습니다.')).toBeVisible();
       const retryWork = second.getByRole('button', { name: '다시 시도', exact: true });
       await expect(retryWork).toBeVisible();
       await expect(second.locator('.queue-row', { hasText: name })).toHaveCount(0);
@@ -804,7 +800,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
         // 사전 학습 파일 없는 팀 시험의 분류 모델에는 합격 기준이 없을 수 있습니다.
         expect(calibration.value.unavailableReason).toBe('no_pass_gate');
         await expect(
-          second.getByText(/품질 담당자에게 양품 이름표와 학습 결과 확인을 요청하십시오/),
+          second.getByText(/품질 담당자에게 양품 라벨과 학습 결과 확인을 요청하십시오/),
         ).toBeVisible();
         await expect(second.getByText(/다시 학습하십시오/)).toHaveCount(0);
         await expect(second.getByRole('link', { name: '모델 결과 확인' })).toHaveAttribute(

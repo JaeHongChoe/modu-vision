@@ -424,7 +424,7 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await expect(contract).toContainText(`놓친 불량 ${measurement!.missed}장`);
   if (measurement!.missed) {
     await expect(exported.locator('.package-ready')).toContainText(
-      '현재 검사 영역에서 불량을 놓쳐 자동 합격을 보류합니다. 놓친 사진의 이름표와 검사 영역을 확인하십시오.',
+      '현재 검사 영역에서 불량을 놓쳐 자동 합격을 보류합니다. 놓친 사진의 라벨과 검사 영역을 확인하십시오.',
     );
   }
   await exported.goto(`/p/${id}/operate`);
@@ -460,11 +460,11 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
     `/projects/${id}/inspections/${runId}/photos`,
   );
   expect(rows.items[0]?.decision).toBeNull();
-  // 영역은 같아도 양품 이름표가 바뀌면 이전 평가로는 보류를 해제할 수 없다.
+  // 영역은 같아도 양품 라벨이 바뀌면 이전 평가로는 보류를 해제할 수 없다.
   await api(`/projects/${id}`, { normalLabel: '불량' }, 'PATCH');
   await exported.goto(`/p/${id}/settings/region`);
   await expect(exported.locator('.rg-side')).toContainText(
-    '영역 평가 이후 양품 이름표가 바뀌어 자동 합격을 보류합니다.',
+    '영역 평가 이후 양품 라벨이 바뀌어 자동 합격을 보류합니다.',
   );
   await expect(exported.locator('.rg-side')).not.toContainText(
     '현재 영역에서 다시 평가한 시험 사진',
@@ -481,37 +481,37 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await revised.goto(`/p/${id}/result`);
   const decisions = revised.getByTestId('decision-strip');
   await expect(decisions.locator('[data-figure="review"]')).toContainText(
-    '양품 이름표가 바뀌어 이전 평가로는 재검량을 예측할 수 없습니다.',
+    '양품 라벨이 바뀌어 이전 평가로는 재검량을 예측할 수 없습니다.',
   );
   await expect(decisions).not.toContainText(
-    '영역 평가 이후 양품 이름표가 바뀌어 자동 합격을 보류합니다.',
+    '영역 평가 이후 양품 라벨이 바뀌어 자동 합격을 보류합니다.',
   );
   await expect(revised.locator('.pass-evidence .evidence-lead')).toContainText(
-    '영역 평가 이후 양품 이름표가 바뀌어 자동 합격을 보류합니다. 현재 이름표로 다시 평가하십시오.',
+    '영역 평가 이후 양품 라벨이 바뀌어 자동 합격을 보류합니다. 현재 라벨로 다시 평가하십시오.',
   );
   await revised.goto(`/p/${id}/operate/model/package`);
   await revised.getByRole('button', { name: '패키지 만들기' }).click();
   const ready = revised.locator('.package-ready');
-  await expect(ready).toContainText('영역 평가 이후 양품 이름표가 바뀌어 자동 합격을 보류합니다.');
+  await expect(ready).toContainText('영역 평가 이후 양품 라벨이 바뀌어 자동 합격을 보류합니다.');
   await expect(ready).not.toContainText('이 검사 영역으로 평가하지 않은 모델입니다');
   await expect(revised.getByTestId('package-contract')).toContainText(
-    '판 1 · 양품 이름표 변경 후 재평가 필요',
+    '판 1 · 양품 라벨 변경 후 재평가 필요',
   );
   await api(`/projects/${id}`, { normalLabel: '정상' }, 'PATCH');
   // 양품 기준을 되돌려도 영역 평가 이후의 변경 기록이 남습니다.
   await revised.goto(`/p/${id}/result`);
   await expect(decisions.locator('[data-figure="use"]')).toContainText(
-    '검사 영역을 평가한 뒤 양품 이름표를 변경했습니다.',
+    '검사 영역을 평가한 뒤 양품 라벨을 변경했습니다.',
   );
   await expect(decisions.locator('[data-figure="review"]')).toContainText(
-    '양품 이름표가 바뀌어 이전 평가로는 재검량을 예측할 수 없습니다.',
+    '양품 라벨이 바뀌어 이전 평가로는 재검량을 예측할 수 없습니다.',
   );
   await expect(revised.locator('.pass-evidence .evidence-lead')).toContainText(
-    '현재 이름표로 다시 평가하십시오.',
+    '현재 라벨로 다시 평가하십시오.',
   );
   await revised.close();
   await exported.reload();
-  await expect(exported.locator('.rg-side')).toContainText('현재 이름표로 다시 평가하십시오.');
+  await expect(exported.locator('.rg-side')).toContainText('현재 라벨로 다시 평가하십시오.');
   await exported.getByRole('button', { name: '운영 모델 다시 평가' }).click();
   await expect(exported.locator('.rg-side')).toContainText(`놓친 불량 ${measurement!.missed}장`, {
     timeout: 60000,
@@ -763,7 +763,7 @@ test('검사 영역은 파일 이름순으로 마지막 사진까지 열고 다�
   await expect(page.getByRole('button', { name: '검사 영역 저장' })).toBeEnabled();
 });
 
-test('검사 영역과 결과에서 재평가가 놓친 정확한 사진을 열고 이전 기록의 이름표를 유지한다', async ({
+test('검사 영역과 결과에서 재평가가 놓친 정확한 사진을 열고 이전 기록의 라벨을 유지한다', async ({
   page,
 }) => {
   test.setTimeout(600_000);
@@ -803,7 +803,7 @@ test('검사 영역과 결과에서 재평가가 놓친 정확한 사진을 열�
   await page.goto(`/p/${id}/settings/region`);
   await expect(page.getByRole('button', { name: '운영 모델 다시 평가' })).toBeEnabled();
   if (first.metrics?.missed === 0)
-    await expect(page.getByText(/평가 당시의 이름표로 계산했습니다/)).toBeVisible();
+    await expect(page.getByText(/평가 당시의 라벨로 계산했습니다/)).toBeVisible();
   const response = page.waitForResponse(
     (r) => r.url().includes(path + '/evaluations') && r.request().method() === 'POST',
   );
@@ -836,7 +836,7 @@ test('검사 영역과 결과에서 재평가가 놓친 정확한 사진을 열�
     await expect(dialog).toBeVisible();
     for (let i = 0; i < at; i++) await page.keyboard.press('ArrowRight');
     await expect(dialog).toContainText(selected.name);
-    await expect(dialog).toContainText('다시 평가한 이름표 · 불량');
+    await expect(dialog).toContainText('다시 평가한 라벨 · 불량');
     await expect(dialog).toContainText('모델 예측 · 정상');
     const original = dialog.locator('.lb-photo img').first();
     await expect(original).toHaveAttribute(

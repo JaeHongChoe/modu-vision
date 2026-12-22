@@ -28,7 +28,7 @@ export const assist = {
     reject: ['R', '제안을 제외합니다. 제안이 있을 때는 Esc로도 제외합니다.'],
   },
   busy: '제안을 확인하고 있습니다.',
-  ready: '점을 눌러 영역을 더합니다. 채택하면 이름표에 반영합니다.',
+  ready: '점을 눌러 영역을 더합니다. 채택하면 라벨에 반영합니다.',
   first: '첫 제안은 서버에서 사진을 준비하는 동안 시간이 걸릴 수 있습니다.',
 } as const;
 
@@ -52,7 +52,7 @@ export const drafts = {
     `초안 ${n.toLocaleString('ko-KR')}개를 채택했습니다. 사진 확인은 따로 하십시오.`,
   rejectedSome: (n: number) => `초안 ${n.toLocaleString('ko-KR')}개를 제외했습니다.`,
   notLabels:
-    '초안은 채택하기 전까지 이름표가 아닙니다. 채택해도 사진은 확인 전 상태로 남으므로 사진 전체를 보고 확인하십시오.',
+    '초안은 채택하기 전까지 라벨이 아닙니다. 채택해도 사진은 확인 전 상태로 남으므로 사진 전체를 보고 확인하십시오.',
   similar: '비슷한 곳 찾기',
   similarTitleBox: '고른 박스와 모양이 같은 곳을 찾습니다 (F)',
   similarTitleArea: '칠한 영역을 누르면 모양이 같은 곳을 찾습니다 (F)',
@@ -94,7 +94,7 @@ export const drafts = {
     `확인한 사진 중 ${source}가 저장된 사진은 ${num(n)}장입니다. 이 사진을 바탕으로 초안을 시험할 수 있습니다.`,
   examplesRun: '시험하고 초안 만들기',
   examplesChecking: (done: number, total: number) =>
-    `확인한 사진의 이름표와 초안을 비교하고 있습니다 (${num(done)} / ${num(total)}장).`,
+    `확인한 사진의 라벨과 초안을 비교하고 있습니다 (${num(done)} / ${num(total)}장).`,
   examplesResult: (
     photos: number | undefined,
     correct: number,
@@ -105,7 +105,7 @@ export const drafts = {
     `${photos == null ? '확인한 사진' : '확인한 사진 ' + num(photos) + '장'}에서 시험한 결과 초안 ${num(drafts)}개 중 ${num(correct)}개가 맞았고, 불량 표시 ${num(labels)}개 중 ${num(found)}개를 찾았습니다.`,
   examplesUnavailable: (checked: number, unreadable: number) =>
     `사진 ${num(checked + unreadable)}장 중 ${num(checked)}장을 시험했습니다. 나머지 ${num(unreadable)}장은 읽지 못했습니다. 자동으로 초안을 만들지 않습니다. 원본 사진을 확인한 후 다시 시험하십시오.`,
-  examplesOn: '아직 이름표가 없는 미확인 사진을 열면 초안을 자동으로 만듭니다.',
+  examplesOn: '아직 라벨이 없는 미확인 사진을 열면 초안을 자동으로 만듭니다.',
   examplesPaused: '자동 초안 만들기를 껐습니다.',
   examplesOff: '시험 기준을 충족하지 못해 자동으로 초안을 만들지 않습니다.',
   examplesRule: (precision: number, recall: number) =>
@@ -116,7 +116,7 @@ export const drafts = {
     photos === 0
       ? '이 묶음에는 초안을 만들 미확인 사진이 없습니다.'
       : n
-        ? `확인한 사진의 이름표로 미확인 사진 ${num(photos)}장에 초안 ${num(n)}개를 만들었습니다.`
+        ? `확인한 사진의 라벨로 미확인 사진 ${num(photos)}장에 초안 ${num(n)}개를 만들었습니다.`
         : `미확인 사진 ${num(photos)}장에서 만들 초안이 없었습니다.`,
   review: (photos: number) => `초안 한꺼번에 확인 (${photos.toLocaleString('ko-KR')}장)`,
   reviewTitle: '초안 한꺼번에 확인',
@@ -126,7 +126,7 @@ export const drafts = {
   reviewMasks: '기존 마스크와 겹친 부분은 채택한 초안의 불량 종류로 바뀝니다.',
   reviewSavedBoxes: (n: number) => `저장된 박스 ${num(n)}개 · 이 목록에서는 숨김`,
   reviewSavedMask: '저장된 마스크 있음 · 이 목록에서는 숨김',
-  reviewUnknown: '저장된 이름표를 편집기에서 확인하십시오.',
+  reviewUnknown: '저장된 라벨을 편집기에서 확인하십시오.',
   reviewEmpty: '확인할 초안이 없습니다.',
   reviewLoading: '초안을 불러오는 중입니다.',
   reviewSelected: (drafts: number, photos: number) =>
@@ -141,7 +141,7 @@ export const drafts = {
   reviewDone: (accepted: number, rejected: number) =>
     `초안 ${accepted.toLocaleString('ko-KR')}개를 채택하고 ${rejected.toLocaleString('ko-KR')}개를 제외했습니다.`,
   reviewConflicts: (n: number) =>
-    `사진 ${n.toLocaleString('ko-KR')}장은 다른 곳에서 이름표가 바뀌어 처리하지 않았습니다. 목록을 새로 고쳤습니다.`,
+    `사진 ${n.toLocaleString('ko-KR')}장은 다른 곳에서 라벨이 바뀌어 처리하지 않았습니다. 목록을 새로 고쳤습니다.`,
   reviewMore: (shown: number, total: number) =>
     `초안이 있는 사진 ${total.toLocaleString('ko-KR')}장 중 ${shown.toLocaleString('ko-KR')}장을 보입니다. 처리하면 다음 사진이 이어서 보입니다.`,
   close: '닫기',

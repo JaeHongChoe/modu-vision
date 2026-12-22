@@ -10,7 +10,7 @@ from .display_names import display_zone, local_timestamp, shown_zone, zone_label
 
 TITLE = "품목 평가표"
 CONCLUSION = {"hold": "확대 보류", "expandable": "확대 가능"}
-FIXED_BY = {"designation": "운영 모델 지정", "threshold": "판정 기준 변경", "normal_label": "양품 이름표 변경",
+FIXED_BY = {"designation": "운영 모델 지정", "threshold": "판정 기준 변경", "normal_label": "양품 라벨 변경",
             "region": "검사 영역 변경", "enhancement": "전처리 변경", "criterion_change": "다른 기준으로 한 마지막 검사",
             "unknown": "지정 시각 기록 없음"}
 OUTDATED = {"rules": "이전 집계 방법으로 작성", "restore": "복원 전 작성"}
@@ -198,7 +198,7 @@ def make(request, project, identifier, generated, job_id):
     peak = "한도를 정하지 않아 계산하지 않음" if load.peakShift is None else f"{load.peakShift:,}장"
     bound = "불량 부품이 없어 계산 불가" if e.upper95 is None else upper_percent(e.upper95)
     kpis = [
-        Kpi("놓친 불량 부품", f"{m.missedParts:,}개" if m.defectiveParts else "미측정",
+        Kpi("놓친 불량(미검) 부품", f"{m.missedParts:,}개" if m.defectiveParts else "미측정",
             f"불량 부품 {m.defectiveParts:,}개 중 합격 후보 · 상한 {bound}", "fail" if m.missedParts or m.elsewhere else "muted"),
         Kpi("사람 확인 전 사진", f"{waiting:,}장", f"서로 다른 사진 {p.total:,}장 중 · 확인 대기 {load.waiting:,}장", "review" if waiting else "muted"),
         Kpi("총 재검 시간", duration(took.seconds), f"사람이 확인한 재검 {took.reviewed:,}장 중 {took.measured:,}장의 측정값", "muted"),
@@ -268,7 +268,7 @@ def make(request, project, identifier, generated, job_id):
     limit_table = Table("이 평가표의 한계", ("번호", "내용"), [[i, text] for i, text in enumerate(known_limits, 1)])
     record = Table("작성 근거", ("항목", "내용"), [
         *facts, ["모델 생성 시각", stamp(basis.modelCreatedAt)], ["모델 번호 전체", basis.modelId],
-        ["양품 이름표", basis.criterion.normalLabel], ["사진 묶음 대조 값 (SHA-256)", s.photoSet],
+        ["양품 라벨", basis.criterion.normalLabel], ["사진 묶음 대조 값 (SHA-256)", s.photoSet],
         ["날짜 구분 시간대", s.timeZone], ["시각 표시 시간대", zone_label(shown_zone(zone))]])
     groups = Table("사진 구분", ("구분", "사진 수", "설명"),
                    [[name, "기록 없음" if getattr(p, key) is None else getattr(p, key), note] for key, name, note in GROUPS] + [["합계", p.total, "서로 다른 사진의 수입니다."]])

@@ -39,7 +39,7 @@ from .label_preview import (
 )
 from .tool_help import AREAS, HELP, PROVIDER_NAMES, ROUTE_NAMES, TOOL_AREA, provider_schema
 
-NORMAL_LABEL_MISSING = "양품 이름표를 찾을 수 없습니다. 사진과 이름표에서 등록된 이름표를 확인한 뒤 다시 요청하십시오."
+NORMAL_LABEL_MISSING = "양품 라벨을 찾을 수 없습니다. 사진과 라벨에서 등록된 라벨을 확인한 뒤 다시 요청하십시오."
 DESTINATION_CHANGED = "도우미 연결이 바뀌었습니다. 처리한 단계와 요청을 보낼 곳을 확인한 뒤 다시 요청하십시오."
 SETTING_UNAVAILABLE = "현재 프로젝트에서 확인할 수 없는 설정입니다. 프로젝트와 변경할 항목을 확인하십시오."
 STORAGE_WARNING = "서버의 저장 공간이 부족합니다. 관리자에게 공간 확보를 요청하십시오. 이미 접수된 작업은 작업 화면에서 확인하십시오."
@@ -47,7 +47,7 @@ STORAGE_WARNING = "서버의 저장 공간이 부족합니다. 관리자에게 �
 
 TITLES = dict(
     reindex_photos="사진 전체 재색인",
-    bulk_move="선택 사진 이름표 변경",
+    bulk_move="선택 사진 라벨 변경",
     reserve_import="가져오기 준비",
     verify_photos="사진 무결성 검사",
     project_models="완료한 모델 목록",
@@ -74,9 +74,9 @@ TITLES = dict(
     patch_project="프로젝트 설정 변경",
     delete_project="프로젝트 삭제",
     import_photos="사진 가져오기",
-    import_labels="이름표 파일 미리보기",
-    import_labels_folder="등록 폴더에서 이름표 미리보기 및 가져오기",
-    export_labels="프로젝트 이름표 내려받기",
+    import_labels="라벨 파일 미리보기",
+    import_labels_folder="등록 폴더에서 라벨 미리보기 및 가져오기",
+    export_labels="프로젝트 라벨 내려받기",
     delete_model="모델 파일 삭제",
     project_disk_usage="프로젝트 디스크 사용량",
     server_disk_usage="서버 디스크 사용량",
@@ -86,14 +86,14 @@ TITLES = dict(
     artifact_audit="산출물 변경 기록 확인",
     retention_settings="모델 자동 정리 설정 확인",
     set_retention="모델 자동 정리 설정 변경",
-    list_photos="사진·이름표 확인",
+    list_photos="사진·라벨 확인",
     photo_thumbnail="미리보기",
-    patch_photo="사진 이름표 변경",
+    patch_photo="사진 라벨 변경",
     delete_photo="사진 삭제",
     delete_photos="선택 사진 삭제",
-    create_label="이름표 만들기",
-    rename_label="이름표 변경",
-    delete_label="이름표 삭제",
+    create_label="라벨 만들기",
+    rename_label="라벨 변경",
+    delete_label="라벨 삭제",
     start_training="모델 학습",
     get_job="작업 상태 확인",
     cancel_job="작업 중지",
@@ -116,7 +116,7 @@ TITLES = dict(
     model_photo="학습 당시 사진 보기",
     model_evaluations="추가 평가 이력 확인",
     missed_evaluation_photos="다시 평가한 사진의 놓친 불량과 오분류 확인",
-    reevaluate="현재 이름표로 다시 평가",
+    reevaluate="현재 라벨로 다시 평가",
     create_model_report="모델 결과 보고서 생성",
     create_inspection_report="현장 검사 보고서 생성",
     report_status="보고서 생성 상태 확인",
@@ -140,7 +140,7 @@ TITLES = dict(
     audit_enhancement="검증·시험 사진의 보정 전후 판정 비교",
     home_summary="시작 화면 요약",
     operations_status="운영 입력과 모델 상태 확인",
-    photo_counts="사진과 이름표 수 확인",
+    photo_counts="사진과 라벨 수 확인",
     get_gpu_settings="GPU 허용 범위와 동시 작업 수 확인",
     server_queue="서버 작업 대기열",
     list_inference_keys="생산 라인 키 목록",
@@ -161,7 +161,7 @@ TITLES = dict(
     converted_labels="회전 박스 미리보기",
     generate_synthetic_preview="인공 결함 미리보기 생성",
     synthetic_asset="인공 결함 미리보기 조회",
-    import_staged_labels="미리 본 이름표 적용",
+    import_staged_labels="미리 본 라벨 적용",
     create_smart_proposal="스마트 마스크 초안 생성",
     get_smart_proposal="스마트 마스크 초안 조회",
     propagate_smart_prompt="확정 마스크로 다른 사진의 초안 생성",
@@ -190,8 +190,8 @@ TITLES = dict(
     flag_expert="전문가 검토 요청",
     disagreements="교차 검토 불일치 조회",
     review_action="검토 대기열 항목 처리",
-    ask_label_confirmation="이름표 확인 요청",
-    list_label_requests="이름표 확인 요청 목록",
+    ask_label_confirmation="라벨 확인 요청",
+    list_label_requests="라벨 확인 요청 목록",
     result_heatmap="모델 판정 근거 이미지 확인",
     label_queue="라벨링 우선순위 조회",
     photo_search="조건으로 사진 찾기",
@@ -1724,7 +1724,7 @@ class Runtime:
                 "predict": "판정할 사진 한 장을 첨부하십시오.",
                 "crop": "축 정렬에 사용할 사진 한 장을 첨부하십시오.",
                 "inspect_uploaded": "묶음 검사에 사용할 사진을 첨부하십시오.",
-                "import_labels": "미리 볼 사진과 이름표 자료를 첨부하십시오.",
+                "import_labels": "미리 볼 사진과 라벨 자료를 첨부하십시오.",
                 "import_photos": "프로젝트에 넣을 사진을 첨부하십시오.",
             }
             handles = await self.pause(r, "files", instruction[purpose], purpose=purpose)

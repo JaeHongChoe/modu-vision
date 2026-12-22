@@ -362,7 +362,7 @@ def test_errors_have_code_message_and_meaningful_status(server, trained):
 
 def test_fewer_than_two_labels_unlabeled_and_duplicates(server):
     app, api = server
-    project = create(api, "이름표 하나")
+    project = create(api, "라벨 하나")
     imported(api, project, labels=("OK",), per_label=3, root="")
     refused = api.post(f"/api/v2/projects/{project}/training", json={})
     assert refused.status_code == 422 and refused.json()["code"] == "not_enough_labels"
@@ -756,7 +756,7 @@ def test_wrong_photo_keeps_its_photo_after_it_is_moved(server):
     label_url = f"/api/v2/projects/{project}/photos/{wrong['id']}"
     stale = api.patch(label_url, json=dict(label=wrong["label"], revision=wrong["revision"], existingLabelOnly=True))
     assert stale.status_code == 409 and stale.json()["code"] == "revision_conflict"
-    renamed = api.patch(label_url, json=dict(label="없는 이름표", revision=target["revision"], existingLabelOnly=True))
+    renamed = api.patch(label_url, json=dict(label="없는 라벨", revision=target["revision"], existingLabelOnly=True))
     assert renamed.status_code == 409 and renamed.json()["code"] == "revision_conflict"
     assert api.get(edit_url).json()["currentLabels"][wrong["id"]] == target
     assert len(first["splitDigest"]) == 64

@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { writeSegmentationSet } from './images';
 import { api, detectionImage, upload } from './site-helpers';
 
-// 진짜 백엔드와 함께: 다른 도구의 이름표를 파일 이름으로 짝 맞추기, 짝이 없을 때 가져오기 전에 크게 알리기,
+// 진짜 백엔드와 함께: 다른 도구의 라벨을 파일 이름으로 짝 맞추기, 짝이 없을 때 가져오기 전에 크게 알리기,
 // 가져온 뒤 실제로 일어난 일을 말하기, 이상 영역 가져오기 미리 보기가 알아본 폴더와 다른 안내를 하지 않기,
 // 분할 편집기에서 가져오기 완료 알림이 다음: 학습 단추를 가리지 않기.
 
@@ -55,9 +55,9 @@ async function detectionProject(name: string) {
   return id;
 }
 
-test('이름표 미리보기 전에 전송 한도와 파일 한 개의 한도를 따로 안내한다', async ({ page }) => {
+test('라벨 미리보기 전에 전송 한도와 파일 한 개의 한도를 따로 안내한다', async ({ page }) => {
   const { id } = await api<{ id: string }>('/projects', {
-    name: '이름표 묶음 크기',
+    name: '라벨 묶음 크기',
     task: 'detection',
   });
   const { work, dir } = await cocoFolder(['part_0.png'], 6);
@@ -100,9 +100,9 @@ test('이름표 미리보기 전에 전송 한도와 파일 한 개의 한도를
 
 async function previewCoco(page: Page, id: string, dir: string) {
   await page.goto(`/p/${id}/data`);
-  await openTool(page, '이름표 가져오기');
+  await openTool(page, '라벨 가져오기');
   const format = page.getByRole('radio', { name: 'COCO', exact: true });
-  const reviewed = page.getByRole('radio', { name: /^확인한 이름표로 가져오기/ });
+  const reviewed = page.getByRole('radio', { name: /^확인한 라벨로 가져오기/ });
   await format.check();
   await expect(format).toBeChecked();
   await reviewed.check();
@@ -112,7 +112,7 @@ async function previewCoco(page: Page, id: string, dir: string) {
   await (await chooser).setFiles(dir);
   await page.getByRole('button', { name: '미리보기', exact: true }).click();
   const report = page.getByRole('group', { name: '미리보기 결과' });
-  await expect(report).toContainText('사진과 이름표를 프로젝트에 아직 등록하지 않았습니다.', {
+  await expect(report).toContainText('사진과 라벨을 프로젝트에 아직 등록하지 않았습니다.', {
     timeout: 60_000,
   });
   return report;
@@ -152,7 +152,7 @@ test('작업 번호 대기 중 취소하면 적용을 보내지 않고, 저장 �
       release();
     }
     await expect(
-      page.getByText('가져오기를 취소했습니다. 프로젝트에 사진과 이름표를 등록하지 않았습니다.'),
+      page.getByText('가져오기를 취소했습니다. 프로젝트에 사진과 라벨을 등록하지 않았습니다.'),
     ).toBeVisible();
     expect(applied).toEqual([]);
     expect(await list()).toHaveLength(1);
@@ -183,7 +183,7 @@ test('작업 번호 대기 중 취소하면 적용을 보내지 않고, 저장 �
       release();
     }
     const done = page.getByRole('status', { name: '가져오기를 마쳤습니다' });
-    await expect(done).toContainText('사진 3장을 확인한 이름표로 가져왔습니다.');
+    await expect(done).toContainText('사진 3장을 확인한 라벨로 가져왔습니다.');
     await expect(done).toContainText('취소가 늦어 가져오기가 이미 끝났습니다.');
     await expect(start).toHaveCount(0);
     expect(applied).toEqual(['POST']);
@@ -230,7 +230,7 @@ test('COCO의 사진 경로가 고른 폴더와 달라도 파일 이름이 하�
     await expect(report).toContainText('scratch · 3개');
     await expect(report.getByRole('alert')).toHaveCount(0);
     await page.getByRole('button', { name: '가져오기', exact: true }).click();
-    await expect(page.getByText('사진 3장을 확인한 이름표로 가져왔습니다.')).toBeVisible({
+    await expect(page.getByText('사진 3장을 확인한 라벨로 가져왔습니다.')).toBeVisible({
       timeout: 60_000,
     });
     const { items } = await api<Listed>(`/projects/${id}/photos?limit=500`);
@@ -242,7 +242,7 @@ test('COCO의 사진 경로가 고른 폴더와 달라도 파일 이름이 하�
   }
 });
 
-test('짝이 하나도 없으면 가져오기 전에 크게 알리고, 가져온 뒤에는 이름표 없이 들어왔다고 말한다', async ({
+test('짝이 하나도 없으면 가져오기 전에 크게 알리고, 가져온 뒤에는 라벨 없이 들어왔다고 말한다', async ({
   page,
 }) => {
   const id = await detectionProject('짝 없는 COCO');
@@ -250,19 +250,19 @@ test('짝이 하나도 없으면 가져오기 전에 크게 알리고, 가져온
   try {
     const report = await previewCoco(page, id, dir);
     const alert = report.getByRole('alert');
-    await expect(alert).toContainText('이름표와 짝을 찾은 사진이 없습니다.');
-    await expect(alert).toContainText('사진 3장이 박스·영역·이름표 없이 들어옵니다.');
-    // 짝 없는 이름표 기록 3개와 이름표 없는 사진 3장을 한 번씩만 센다 (전에는 6개로 셌다)
+    await expect(alert).toContainText('라벨과 짝을 찾은 사진이 없습니다.');
+    await expect(alert).toContainText('사진 3장이 박스·영역·라벨 없이 들어옵니다.');
+    // 짝 없는 라벨 기록 3개와 라벨 없는 사진 3장을 한 번씩만 센다 (전에는 6개로 셌다)
     await expect(report).toContainText('짝을 찾지 못한 파일 3개');
-    await expect(report).toContainText('이름표가 없는 사진 3장');
+    await expect(report).toContainText('라벨이 없는 사진 3장');
     await expect(page.getByRole('button', { name: '가져오기', exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: '이름표 없이 사진만 가져오기' }).click();
+    await page.getByRole('button', { name: '라벨 없이 사진만 가져오기' }).click();
     const done = page.getByRole('status', { name: '가져오기를 마쳤습니다' });
     await expect(done).toContainText(
-      '사진 3장을 이름표 없이 가져왔습니다. 이름표와 짝을 찾은 사진이 없었습니다.',
+      '사진 3장을 라벨 없이 가져왔습니다. 라벨과 짝을 찾은 사진이 없었습니다.',
       { timeout: 60_000 },
     );
-    await expect(done).not.toContainText('확인한 이름표로 들어갔습니다');
+    await expect(done).not.toContainText('확인한 라벨로 들어갔습니다');
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -376,7 +376,7 @@ for (const [width, height] of [
 }
 
 for (const confirm of [false, true]) {
-  test(`검출의 빈 이름표는 별도 확인해야 불량 없음으로 가져온다 (${confirm ? '확인' : '미확인'})`, async ({
+  test(`검출의 빈 라벨은 별도 확인해야 불량 없음으로 가져온다 (${confirm ? '확인' : '미확인'})`, async ({
     page,
   }) => {
     const id = await detectionProject('불량 없음 확인');
@@ -391,7 +391,7 @@ for (const confirm of [false, true]) {
         name: '이 사진 1장을 모두 확인했으며 불량이 없습니다.',
       });
       const apply = page.getByRole('button', { name: '가져오기', exact: true });
-      await expect(report.getByText(/이름표가 없는 사진 1장/)).toBeVisible();
+      await expect(report.getByText(/라벨이 없는 사진 1장/)).toBeVisible();
       await expect(report).toContainText('확인 1장 · 미확인 2장');
       await expect(empty).not.toBeChecked();
       if (confirm) {
@@ -405,8 +405,8 @@ for (const confirm of [false, true]) {
       await apply.click();
       const done = page.getByRole('status', { name: '가져오기를 마쳤습니다' });
       await expect(done).toContainText(confirm ? '확인 2장 · 미확인 1장' : '확인 1장 · 미확인 2장');
-      await expect(done).not.toContainText('사진 3장을 확인한 이름표로');
-      await expect(page.getByRole('radio', { name: /확인한 이름표로/ })).toHaveCount(0);
+      await expect(done).not.toContainText('사진 3장을 확인한 라벨로');
+      await expect(page.getByRole('radio', { name: /확인한 라벨로/ })).toHaveCount(0);
       const { items } = await api<Listed>(`/projects/${id}/photos`);
       expect(
         items
@@ -415,7 +415,7 @@ for (const confirm of [false, true]) {
           .sort(),
       ).toEqual(confirm ? names : [names[0]]);
       await done.getByRole('button', { name: '다른 자료 가져오기' }).click();
-      await expect(page.getByRole('radio', { name: /확인하지 않은 이름표로/ })).toBeChecked();
+      await expect(page.getByRole('radio', { name: /확인하지 않은 라벨로/ })).toBeChecked();
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
@@ -423,7 +423,7 @@ for (const confirm of [false, true]) {
 }
 
 test('빈 기록이 50장보다 많아도 마지막 파일까지 넘기고 검색할 수 있다', async ({ page }) => {
-  const id = await detectionProject('긴 이름표 목록');
+  const id = await detectionProject('긴 라벨 목록');
   const names = Array.from({ length: 54 }, (_, i) => `part_${i}.png`);
   const { work, dir } = await cocoFolder(names);
   try {
@@ -453,7 +453,7 @@ test('빈 기록이 50장보다 많아도 마지막 파일까지 넘기고 검�
   }
 });
 
-test('이미 올린 사진은 중복으로 추가하지 않고 미편집 원본에만 이름표를 붙인다', async ({
+test('이미 올린 사진은 중복으로 추가하지 않고 미편집 원본에만 라벨을 지정한다', async ({
   page,
 }) => {
   const { id } = await api<{ id: string }>('/projects', {
@@ -473,14 +473,14 @@ test('이미 올린 사진은 중복으로 추가하지 않고 미편집 원본�
     await expect(report).toContainText('중복 사진을 제외하면 가져올 사진이 없습니다.');
     await expect(report.getByRole('button', { name: '가져오기', exact: true })).toBeDisabled();
     await expect(report.getByText(/이름을 바꾸거나/)).toHaveCount(0);
-    await report.getByRole('radio', { name: '기존 사진에 이름표만 추가' }).check();
-    const attach = report.getByRole('button', { name: '이름표만 가져오기' });
+    await report.getByRole('radio', { name: '기존 사진에 라벨만 추가' }).check();
+    const attach = report.getByRole('button', { name: '라벨만 가져오기' });
     await expect(attach).toBeDisabled();
     await report.getByRole('button', { name: '설정을 적용해 다시 미리보기' }).click();
     await expect(report).toContainText('확인 3장 · 미확인 0장');
     await attach.click();
     const done = page.getByRole('status', { name: '가져오기를 마쳤습니다' });
-    await expect(done).toContainText('기존 사진 3장에 이름표를 저장했습니다.');
+    await expect(done).toContainText('기존 사진 3장에 라벨을 저장했습니다.');
     await expect(done).toContainText('확인 3장 · 미확인 0장');
     const after = await api<Listed>(`/projects/${id}/photos`);
     expect(after.items.map((p) => p.id).sort()).toEqual(initial.items.map((p) => p.id).sort());
@@ -488,7 +488,7 @@ test('이미 올린 사진은 중복으로 추가하지 않고 미편집 원본�
     await page.keyboard.press('Escape');
     const again = await previewCoco(page, id, dir);
     await expect(again).toContainText('중복 사진을 제외하면 가져올 사진이 없습니다.');
-    await expect(again.getByRole('radio', { name: '기존 사진에 이름표만 추가' })).toHaveCount(0);
+    await expect(again.getByRole('radio', { name: '기존 사진에 라벨만 추가' })).toHaveCount(0);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -506,7 +506,7 @@ test('영역 분할의 배경 이름을 가져오기와 편집에서 바로잡�
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: '폴더 선택', exact: true }).click();
     await (await chooser).setFiles(dir);
-    const dialog = page.getByRole('dialog', { name: '이름표 가져오기' });
+    const dialog = page.getByRole('dialog', { name: '라벨 가져오기' });
     await dialog.getByRole('button', { name: '미리보기', exact: true }).click();
     const target = dialog.getByRole('textbox', { name: 'pit의 새 이름' });
     const preview = dialog.getByRole('button', { name: '매핑을 적용해 다시 미리보기' });
@@ -514,7 +514,7 @@ test('영역 분할의 배경 이름을 가져오기와 편집에서 바로잡�
     await target.fill(' background ');
     await expect(target).toHaveAttribute('aria-invalid', 'true');
     await expect(dialog.getByRole('alert').filter({ hasText: 'background' })).toContainText('배경');
-    await expect(dialog.getByText('가져온 뒤의 이름표')).toHaveCount(0);
+    await expect(dialog.getByText('가져온 뒤의 라벨')).toHaveCount(0);
     await expect(preview).toBeDisabled();
     await expect(apply).toBeDisabled();
     const skip = dialog.getByRole('checkbox', { name: 'pit 건너뛰기' });
@@ -543,7 +543,7 @@ test('영역 분할의 배경 이름을 가져오기와 편집에서 바로잡�
   }
 });
 
-test('분할 폴더에서 사진만 가져와도 암묵적으로 확인하지 않고 이름표를 나중에 붙일 수 있다', async ({
+test('분할 폴더에서 사진만 가져와도 암묵적으로 확인하지 않고 라벨을 나중에 지정할 수 있다', async ({
   page,
 }) => {
   const { id } = await api<{ id: string }>('/projects', {
@@ -561,7 +561,7 @@ test('분할 폴더에서 사진만 가져와도 암묵적으로 확인하지 �
       await expect(page.getByText('선택한 폴더 ‘seg’')).toBeVisible();
       await expect(page.getByText(/다각형을 불량 영역으로 읽습니다/)).toBeVisible();
       await expect(page.getByText(/회전 박스로 읽습니다/)).toHaveCount(0);
-      await expect(page.getByRole('radio', { name: /^확인하지 않은 이름표로/ })).toBeChecked();
+      await expect(page.getByRole('radio', { name: /^확인하지 않은 라벨로/ })).toBeChecked();
     };
     await page.goto(`/p/${id}/data`);
     await choose('폴더 선택');
@@ -579,13 +579,13 @@ test('분할 폴더에서 사진만 가져와도 암묵적으로 확인하지 �
     expect(before.items.every((p) => !p.reviewed)).toBe(true);
     await choose('사진 추가');
     await page.getByRole('button', { name: '미리보기', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: '이름표 가져오기' });
+    const dialog = page.getByRole('dialog', { name: '라벨 가져오기' });
     await expect(dialog).toContainText('중복 사진을 제외하면 가져올 사진이 없습니다.');
-    await dialog.getByRole('radio', { name: '기존 사진에 이름표만 추가' }).check();
+    await dialog.getByRole('radio', { name: '기존 사진에 라벨만 추가' }).check();
     await dialog.getByRole('button', { name: '설정을 적용해 다시 미리보기' }).click();
     await expect(dialog).toContainText('확인 0장 · 미확인 12장');
-    await dialog.getByRole('button', { name: '이름표만 가져오기' }).click();
-    await expect(dialog).toContainText('기존 사진 12장에 이름표를 저장했습니다.');
+    await dialog.getByRole('button', { name: '라벨만 가져오기' }).click();
+    await expect(dialog).toContainText('기존 사진 12장에 라벨을 저장했습니다.');
     await page.keyboard.press('Escape');
     await expect(page.locator('.upload.warn')).toHaveCount(0);
     const after = await api<{ items: { id: string; reviewed: boolean; maskClasses: string[] }[] }>(
@@ -625,7 +625,7 @@ test('다른 폴더에 앞의 확인을 넘기지 않고 빈 폴더를 고르면
     await page.keyboard.press('Escape');
     await pick('폴더 선택', dir);
     await expect(warning).toHaveCount(0);
-    const review = page.getByRole('radio', { name: /^확인한 이름표로 가져오기/ });
+    const review = page.getByRole('radio', { name: /^확인한 라벨로 가져오기/ });
     await review.check();
     const preview = page.getByRole('button', { name: '미리보기', exact: true });
     await preview.click();
@@ -782,11 +782,11 @@ test('양품 폴더만 있는 이상 영역 프로젝트에서는 사진 전체�
   }
 });
 
-test('이상 영역에서 이름표 없는 원본 때문에 불량을 지우지 않고 확인한 중복만 정리한다', async ({
+test('이상 영역에서 라벨 없는 원본 때문에 불량을 지우지 않고 확인한 중복만 정리한다', async ({
   page,
 }) => {
   const { id } = await api<{ id: string }>('/projects', {
-    name: '중복과 불량 이름표',
+    name: '중복과 불량 라벨',
     task: 'anomaly',
   });
   const picture = (path: string, i: number) => ({
@@ -806,7 +806,7 @@ test('이상 영역에서 이름표 없는 원본 때문에 불량을 지우지 
   await page.getByRole('button', { name: '중복 사진 삭제' }).click();
   const dialog = page.getByRole('dialog', { name: '중복 사진 확인' });
   const confirm = page.getByRole('alertdialog');
-  await expect(dialog).toContainText('전체 13쌍 · 이름표가 다른 사진 1쌍');
+  await expect(dialog).toContainText('전체 13쌍 · 라벨이 다른 사진 1쌍');
   await expect(dialog.getByRole('button', { name: '사본 12장 삭제' })).toBeVisible();
   expect(await photos()).toHaveLength(26);
   await dialog.getByRole('button', { name: '다음', exact: true }).click();
@@ -839,7 +839,7 @@ test('이상 영역에서 이름표 없는 원본 때문에 불량을 지우지 
   await expect(confirm).toContainText('복구할 수 없습니다');
   await confirm.getByRole('button', { name: '취소' }).click();
   expect(await photos()).toHaveLength(14);
-  // 다른 작업자가 이름표를 바꾸면 방금 읽은 쌍도 다시 확인한다.
+  // 다른 작업자가 라벨을 바꾸면 방금 읽은 쌍도 다시 확인한다.
   const first = rows.find((p) => p.name === '확인전.png')!;
   expect(Number.isInteger(first.revision)).toBe(true);
   await api(`/projects/${id}/photos/move`, {
@@ -849,7 +849,7 @@ test('이상 영역에서 이름표 없는 원본 때문에 불량을 지우지 
   });
   await choose.click();
   await confirm.getByRole('button', { name: '영구 삭제' }).click();
-  await expect(dialog.getByRole('alert')).toContainText('사진이나 이름표가 바뀌었습니다');
+  await expect(dialog.getByRole('alert')).toContainText('사진이나 라벨이 바뀌었습니다');
   expect(await photos()).toHaveLength(14);
   await dialog.getByRole('button', { name: '목록 다시 불러오기' }).click();
   await expect(dialog.getByRole('button', { name: /양품.*맞습니다/ })).toBeVisible();

@@ -541,7 +541,7 @@ describe('이 검사가 쓴 판정 기준과 출처', () => {
     const line = policyLines(receipt, 'goodbad', null, null).lines.join(' ');
     expect(line).toContain('종류 예측: 확신도 80% 미만이면 재검');
     expect(line).toContain('비운영 검사');
-    expect(line).not.toMatch(/합격 후보|자동 합격|양품 이름표|불량으로/);
+    expect(line).not.toMatch(/합격 후보|자동 합격|양품 라벨|불량으로/);
     expect(policyLines({ ...receipt, policy: null }, 'goodbad', 0.7, null).lines).toContain(
       '종류 예측: 확신도 70% 미만이면 재검',
     );
@@ -592,7 +592,7 @@ describe('이 검사가 쓴 판정 기준과 출처', () => {
     expect(policyLines(r, 'goodbad', null, null).lines[0]).toBe(
       '모델 목록에서 이 모델을 찾지 못했습니다',
     );
-    expect(lines).toContain('양품 이름표: 양품');
+    expect(lines).toContain('양품 라벨: 양품');
     expect(lines).toContain('합격으로 예측한 사진: 확신도 80% 미만이면 재검');
     expect(lines).toContain('불량으로 예측한 사진: 확신도 60% 미만이면 재검');
   });
@@ -887,7 +887,7 @@ describe('실시간 검사의 사진별 기준', () => {
       differentNormal: false,
     });
   });
-  it('바뀐 뒤 돌아온 양품 이름표와 찍을 당시 서버에서 확인한 이름표를 대조한다', () => {
+  it('바뀐 뒤 돌아온 양품 라벨과 찍을 당시 서버에서 확인한 라벨을 대조한다', () => {
     const period = watchPeriods({ modelId: next, modelSwitches }, '표면');
     expect(period(row(1, { appliedNormalLabel: '양품' }))).toMatchObject({
       normal: '양품',
@@ -928,10 +928,10 @@ it('실시간 검사 기록에서 같은 모델의 기준 변경과 실제 모�
     previousNormalLabel: '앞면',
     normalLabel: '뒷면',
   });
-  expect(criteria).toBe('사진 7번부터 · 모델 abcdef · 양품 이름표 ‘앞면’ → ‘뒷면’');
+  expect(criteria).toBe('사진 7번부터 · 모델 abcdef · 양품 라벨 ‘앞면’ → ‘뒷면’');
   expect(
     watchChange({ ...same, normalChanged: true, normalLabel: '양품', previousNormalLabel: '양품' }),
-  ).toContain('양품 이름표 변경 후 복귀');
+  ).toContain('양품 라벨 변경 후 복귀');
   expect(
     watchChange({ ...same, modelId: 'job_123456abc', lastPhotoNumber: 0, regionChanged: true }),
   ).toBe('첫 사진부터 · 모델 abcdef → 모델 123456 · 검사 영역 변경');

@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import type { DesignationBlocker, DuplicateConflicts, LargePhotoEstimate } from '../../api/types';
 import { startChecks as C } from '../../messages.startChecks';
 
-/** 같은 사진이 서로 다른 이름표로 들어 있어 학습을 시작할 수 없다. 중복 사진 화면으로 이어진다. */
+/** 같은 사진이 서로 다른 라벨로 들어 있어 학습을 시작할 수 없다. 중복 사진 화면으로 이어진다. */
 export function DuplicateConflictNote({ conflicts }: { conflicts: DuplicateConflicts }) {
   const listed = conflicts.groups.slice(0, 5);
   return (

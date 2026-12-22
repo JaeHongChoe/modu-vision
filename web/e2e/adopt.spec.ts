@@ -12,7 +12,7 @@ async function stepTo(page: Page, heading: Locator, no: string) {
 }
 
 // 백엔드가 새로 준 계약을 화면이 쓰는지: 검사 기준·감사 되돌리기·409, 모델 목록의 기록·후보 표시·이름,
-// 영역 분할의 예측 마스크와 이름표 내보내기, 실험용 패치 모델의 후보·점수 분포. 가짜 어댑터 위에서 돈다.
+// 영역 분할의 예측 마스크와 라벨 내보내기, 실험용 패치 모델의 후보·점수 분포. 가짜 어댑터 위에서 돈다.
 
 async function judgeFile(page: Page, scope: string) {
   const [chooser] = await Promise.all([
@@ -53,7 +53,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     await expect(page.getByText(/서버 폴더 '2라인 입고'/).first()).toBeVisible();
     await expect(page.getByRole('heading', { name: '이 검사가 쓴 판정 기준' })).toBeVisible();
     await expect(page.getByText(/각 사진의 자동 합격 여부는 판정 시점의 운영 모델/)).toBeVisible();
-    await expect(page.getByText('양품 이름표: 양품')).toBeVisible();
+    await expect(page.getByText('양품 라벨: 양품')).toBeVisible();
     await expect(page.getByText(/합격으로 예측한 사진: 확신도 60% 미만이면 재검/)).toBeVisible();
     const thumbs = page.locator('table.run-table img.run-thumb');
     await expect(thumbs.first()).toBeVisible();
@@ -312,7 +312,7 @@ test.describe('모델 목록: 기록·후보 표시·이름', () => {
   });
 });
 
-test.describe('영역 분할: 예측 마스크와 이름표 내보내기', () => {
+test.describe('영역 분할: 예측 마스크와 라벨 내보내기', () => {
   async function trained(page: Page) {
     await page.goto('/?fake=fast');
     await page.getByRole('radio', { name: /^불량 영역 분할/ }).check({ force: true });

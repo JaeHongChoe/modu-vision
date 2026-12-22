@@ -23,7 +23,7 @@ test('업데이트로 해제한 이전 예외는 지정 이력에서 담당자�
   }
 });
 
-test('갱신 때 정하지 못한 양품 이름표는 운영 현황에서 지정하고 자동 기록은 이력에서 확인한다', async ({
+test('갱신 때 정하지 못한 양품 라벨은 운영 현황에서 지정하고 자동 기록은 이력에서 확인한다', async ({
   page,
   request,
 }) => {
@@ -38,7 +38,7 @@ test('갱신 때 정하지 못한 양품 이름표는 운영 현황에서 지정
     return (await result.json()) as OperationsStatus;
   };
   expect((await status()).normalLabelRequired).toBe(true);
-  const warning = page.getByText('양품 이름표를 지정하십시오', { exact: true });
+  const warning = page.getByText('양품 라벨을 지정하십시오', { exact: true });
   for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await page.setViewportSize(
@@ -51,7 +51,7 @@ test('갱신 때 정하지 못한 양품 이름표는 운영 현황에서 지정
     await expect(
       page.getByText(/지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다/),
     ).toBeVisible();
-    const link = page.getByRole('link', { name: '사진과 이름표에서 양품 이름표 확인' });
+    const link = page.getByRole('link', { name: '사진과 라벨에서 양품 라벨 확인' });
     await expect(link).toHaveAttribute('href', `/p/${pending}/data#normal-label`);
     if (process.env.MV_CAPTURE_DIR) {
       await page.screenshot({
@@ -59,19 +59,19 @@ test('갱신 때 정하지 못한 양품 이름표는 운영 현황에서 지정
       });
     }
     await link.click();
-    const choice = page.getByRole('combobox', { name: '양품 이름표' });
+    const choice = page.getByRole('combobox', { name: '양품 라벨' });
     await expect(choice).toBeInViewport();
     await expect(choice).toHaveValue('');
     await expect(
-      page.getByText('양품 이름표를 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.'),
+      page.getByText('양품 라벨을 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.'),
     ).toBeVisible();
     if (theme === 'dark') {
       await choice.selectOption('OK');
       const confirmation = page.getByRole('alertdialog', {
-        name: '양품 이름표를 변경하시겠습니까?',
+        name: '양품 라벨을 변경하시겠습니까?',
       });
       await expect(confirmation).toBeVisible();
-      await confirmation.getByRole('button', { name: '양품 이름표 변경', exact: true }).click();
+      await confirmation.getByRole('button', { name: '양품 라벨 변경', exact: true }).click();
       await expect(choice).toHaveValue('OK');
     }
   }
@@ -83,7 +83,7 @@ test('갱신 때 정하지 못한 양품 이름표는 운영 현황에서 지정
   const history = page.getByRole('region', { name: '자동 합격 기준 변경 이력' });
   await expect(history.getByRole('listitem')).toHaveCount(1);
   await expect(history).toContainText('서버 업데이트');
-  await expect(history).toContainText('갱신 시 기존 판정에 쓰던 양품 이름표를 기록했습니다(‘OK’).');
+  await expect(history).toContainText('갱신 시 기존 판정에 쓰던 양품 라벨을 기록했습니다(‘OK’).');
 });
 
 for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly']) {

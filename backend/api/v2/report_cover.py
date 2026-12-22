@@ -27,7 +27,7 @@ HELD_REASONS = {
     "independent_defect_missed": "따로 확인한 불량 중 합격으로 빠져나간 것이 있습니다.",
     "calibration_defect_missed": "판정 기준을 정한 사진에서 합격으로 빠져나간 불량이 있습니다.",
     "no_independent_defect_check": "학습과 따로 확인한 불량 사진이 없습니다.",
-    "normal_label_changed": "학습 당시와 양품 이름표가 달라 판정 기준을 적용할 수 없습니다.",
+    "normal_label_changed": "학습 당시와 양품 라벨이 달라 판정 기준을 적용할 수 없습니다.",
     "no_training_pass_cutoff": "학습 사진만으로 판정 기준을 정할 수 없습니다.",
     "confirmed_pass_miss": "합격 후보에서 불량을 확인했습니다. 해당 검사 조건에서 놓칠 수 있는 비율(95% 신뢰)이 목표를 넘습니다.",
     "unmeasured_pass_miss": "통계에서 제외된 합격 후보에서 불량을 확인해 자동 합격을 보류했습니다.",
@@ -481,7 +481,7 @@ def thresholds(policy, task=None):
     if isinstance(policy.get("defectThreshold"), (int, float)):
         parts.append(f"불량 판정 기준값 {policy['defectThreshold']:.6g}")
     if policy.get("normalLabel"):
-        parts.append(f"양품 이름표 ‘{policy['normalLabel']}’")
+        parts.append(f"양품 라벨 ‘{policy['normalLabel']}’")
     return " · ".join(parts) or "기록 없음"
 
 
@@ -624,9 +624,9 @@ def model_status(policy, evidence, active):
     if policy.get("regionHold") == "inspection_region_hidden":
         return "held", "가린 곳이 있는 프로젝트라 합격 후보를 모두 재검으로 보냅니다."
     if policy.get("regionHold") == "inspection_region_normal_changed":
-        return "held", "영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오."
+        return "held", "영역 평가 이후 양품 라벨이 바뀌었습니다. 현재 라벨로 다시 평가하십시오."
     if policy.get("regionHold") == "inspection_region_missed":
-        return "held", "현재 검사 영역에서 불량을 놓쳤습니다. 놓친 사진의 이름표와 검사 영역을 확인하십시오."
+        return "held", "현재 검사 영역에서 불량을 놓쳤습니다. 놓친 사진의 라벨과 검사 영역을 확인하십시오."
     if policy.get("regionHold") == "inspection_region_incomplete":
         return "held", "현재 검사 영역에서 시험 사진 전체의 놓침 여부를 확인하지 못했습니다."
     if policy.get("regionMismatch") == "held":
@@ -739,7 +739,7 @@ def scoped_kpis(kpis, policy):
         index = 1 if kpis[0].label == "불량을 양품으로 오분류" else 0
         detail = f"시험 사진 {evaluation['evaluated']:,} / {evaluation['originalTotal']:,}장 · 학습 당시 {kpis[index].value}"
         current = Kpi("재평가 · 놓친 불량", measured, detail, "fail" if missed else "muted")
-        return [current if i == index else Kpi(f"학습 당시 이름표 · {k.label}", k.value, k.detail, k.tone)
+        return [current if i == index else Kpi(f"학습 당시 라벨 · {k.label}", k.value, k.detail, k.tone)
                 for i, k in enumerate(kpis)]
     return kpis
 
@@ -817,9 +817,9 @@ def retained_cover(project, model_id, entry, result, current, person, zone, gene
         ]
     else:
         kpis = [
-            Kpi("놓친 불량", missed_value, missed_note, "fail" if not limited and recorded.get("missed") else "muted"),
+            Kpi("놓친 불량(미검)", missed_value, missed_note, "fail" if not limited and recorded.get("missed") else "muted"),
             Kpi("평가 재검률", "미측정", "삭제한 모델은 운영 판정 불가"),
-            Kpi("과검출", f"{overcalls:,}장" if overcalls is not None else "미측정", "저장 평가에서 불량으로 본 양품"),
+            Kpi("과검출(과검)", f"{overcalls:,}장" if overcalls is not None else "미측정", "저장 평가에서 불량으로 본 양품"),
             Kpi("평가 사진", count, sources),
         ]
         kpis = classification_kpis(kpis, recorded)
@@ -896,10 +896,10 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
         overcall_note = f"시험 기준 이상인 양품 · 운영 불합격 판정 {overcall_value}"
         overcall_value = f"{count:,}장" if count is not None else "미측정"
     kpis = [
-        Kpi("놓친 불량", missed_value, missed_note, missed_tone),
+        Kpi("놓친 불량(미검)", missed_value, missed_note, missed_tone),
         Kpi("평가 재검률", percent(review, total) if policy_known else "미측정",
             model_review_detail(review, total) if policy_known else "판정 근거 부족", "review"),
-        Kpi("과검출", overcall_value, overcall_note, "muted"),
+        Kpi("과검출(과검)", overcall_value, overcall_note, "muted"),
         Kpi("평가 사진", f"{total:,}장", sources, "muted"),
     ]
     kpis = classification_kpis(kpis, facts)
@@ -907,7 +907,7 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
                                 ["판정 기준", thresholds(policy, project.get("task"))])
     if "savedNormalLabel" in policy:
         trained = policy["savedNormalLabel"] or "지정 안 함"
-        facts.insert(-1, ["양품 이름표", f"저장 평가 ‘{trained}’ · 운영 판정 ‘{policy['normalLabel']}’"])
+        facts.insert(-1, ["양품 라벨", f"저장 평가 ‘{trained}’ · 운영 판정 ‘{policy['normalLabel']}’"])
     if "savedThreshold" in policy:
         from .report_sorting import confidence
         facts.insert(-1, ["학습 당시 기준", f"학습 당시 불합격 기준 {confidence(policy['savedThreshold'])} · "
@@ -958,7 +958,7 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
         if policy.get("regionMismatch"):
             chart_title = "이전 검사 영역의 판정 구성" + (" · 비운영 검사" if trial else "")
         elif policy.get("regionEvaluation"):
-            chart_title = "학습 당시 이름표별 판정 구성" + (" · 비운영 검사" if trial else "")
+            chart_title = "학습 당시 라벨별 판정 구성" + (" · 비운영 검사" if trial else "")
         elif trial:
             # A trial inspection is a deployment restriction, not evidence of a held-out test set.
             scope = "검증" if result.get("usedForSelection") else SPLIT_NAMES.get(result.get("split"), "평가")
@@ -975,10 +975,10 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
         bars = class_bars(result)
         first = Chart("정답 종류별 분류 결과", "사진 수 (장)", "장", bars,
                       legend=legend(("맞게 분류", "accent"), ("다르게 분류", "fail")),
-                      note="양품 이름표가 없어 정답 종류별 분류 결과를 그렸습니다.")
+                      note="양품 라벨이 없어 정답 종류별 분류 결과를 그렸습니다.")
     notes = []
     if not policy_known:
-        notes.append("양품 이름표 또는 사진별 판정 근거가 부족해 운영 판정 수를 미측정으로 표시했습니다.")
+        notes.append("양품 라벨 또는 사진별 판정 근거가 부족해 운영 판정 수를 미측정으로 표시했습니다.")
     if result.get("stale"):
         notes.append("평가 뒤 학습 데이터가 바뀌었습니다. 최신 데이터로 다시 평가한 결과가 아닙니다.")
     if "검증" in sources and "분리" not in sources:

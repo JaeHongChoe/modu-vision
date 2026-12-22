@@ -343,7 +343,7 @@ def test_label_upload_over_the_limit_names_the_registered_folder_route(server, m
     from backend.api.v2 import routes
 
     _, api = server
-    pid = create(api, "큰 이름표 묶음", "detection")
+    pid = create(api, "큰 라벨 묶음", "detection")
     monkeypatch.setattr(routes, "MAX_UPLOAD_BYTES", 20)
     answer = api.post(f"/api/v2/projects/{pid}/label-imports",
                       params={"options": json.dumps(dict(format="yolo", reviewed=False))},

@@ -82,7 +82,7 @@ import type { useNormalLabel } from './useNormalLabel';
 import { NormalQuestion } from './NormalQuestion';
 import { useOrganizeContext } from './useOrganize';
 
-// 이름표가 많아도 자주 쓰는 정리 단추는 한 줄에서 바로 누를 수 있어야 한다.
+// 라벨이 많아도 자주 쓰는 정리 단추는 한 줄에서 바로 누를 수 있어야 한다.
 // 아주 좁은 화면은 이동과 나머지 동작을 같은 서랍에 둔다.
 function SelectionActions({
   count,
@@ -136,7 +136,7 @@ interface BoardProps {
   /** 자료 정리 조건이 있을 때 조건 없는 전체 데이터 (준비 상태·점검은 전체로 판단한다) */
   base?: ClassificationDataset | undefined;
   uploading: boolean;
-  /** 폴더 고르기 창을 열어 올린다 (이름표를 주면 그 이름표로) */
+  /** 폴더 고르기 창을 열어 올린다 (라벨을 주면 그 라벨로) */
   onImport: (files: File[]) => void;
   onReadError: () => void;
   onPick: (labelId?: string) => void;
@@ -204,7 +204,7 @@ interface Bin {
   total: number;
 }
 
-/** 이름표 칸 방식: 사진을 골라 옮기거나 칸 사이로 끌어 옮긴다. 사진을 크게 보고 그 자리에서 옮길 수도 있다. */
+/** 라벨 칸 방식: 사진을 골라 옮기거나 칸 사이로 끌어 옮긴다. 사진을 크게 보고 그 자리에서 옮길 수도 있다. */
 export function ClassificationBoard({
   normal,
   projectId,
@@ -216,7 +216,7 @@ export function ClassificationBoard({
   onImport,
   onReadError,
 }: BoardProps) {
-  /** 학습 준비·점검·양품 이름표 자동 지정은 조건과 관계없이 전체 사진으로 본다 */
+  /** 학습 준비·점검·양품 라벨 자동 지정은 조건과 관계없이 전체 사진으로 본다 */
   const full = base ?? dataset;
   const organize = useOrganizeContext();
   const navigate = useNavigate();
@@ -243,7 +243,7 @@ export function ClassificationBoard({
   const binLoading = filtered ? Boolean(organize?.loadingBins) : loadBin.isPending;
   const work = organize?.work ?? null;
   const remove = useRemovePhotos(projectId);
-  // 학습 시작 전 점검이 이름표가 다른 중복 사진을 알리면 이 화면으로 와서 정리 창을 바로 연다 (?duplicates=1).
+  // 학습 시작 전 점검이 라벨이 다른 중복 사진을 알리면 이 화면으로 와서 정리 창을 바로 연다 (?duplicates=1).
   const openedWithDuplicates = new URLSearchParams(location.search).get('duplicates') === '1';
   const [reviewDuplicates, setReviewDuplicates] = useState(openedWithDuplicates);
   const addLabel = useAddLabel(projectId);
@@ -312,7 +312,7 @@ export function ClassificationBoard({
     else toast(text);
   };
   const [confirmRemove, setConfirmRemove] = useState(false);
-  // 직접 연 사진은 한 번만 찾는다. 이름표를 옮겨 첫 쪽에서 사라져도 보드로 돌아갈 수 있다.
+  // 직접 연 사진은 한 번만 찾는다. 라벨을 옮겨 첫 쪽에서 사라져도 보드로 돌아갈 수 있다.
   useEffect(() => {
     if (requested && request?.linked && zoom?.id === requested)
       void navigate(location, { replace: true, state: null });
@@ -573,7 +573,7 @@ export function ClassificationBoard({
   const readiness = full.inputIssues
     ? { ready: false, reason: W.format.blocked(full.inputIssues.total) }
     : (full.anomaly ?? classificationReadiness(full));
-  // 샘플은 일부러 작은 연습용 자료(양품 12 · 불량 12)라 "이름표당 20장 이상" 권고로 시작하지 않는다.
+  // 샘플은 일부러 작은 연습용 자료(양품 12 · 불량 12)라 "라벨당 20장 이상" 권고로 시작하지 않는다.
   const warnings = classificationWarnings(full, project.normalLabel).filter(
     (w) =>
       (!fixedRoles || w.action?.kind === 'dedupe' || w.action?.kind === 'selectUnlabeled') &&

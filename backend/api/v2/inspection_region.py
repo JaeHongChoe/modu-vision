@@ -558,7 +558,7 @@ def check_approval(project, model_id, state, expected_revision):
             gate = runtime.metadata.get("passGate")
             if len(normal) != 1 or (gate is not None and gate.get("normalClass") not in normal):
                 raise ApiV2Error(409, "normal_label_changed",
-                                 "양품 이름표가 학습 당시와 다릅니다. 이름표를 확인하거나 다시 학습하십시오.")
+                                 "양품 라벨이 학습 당시와 다릅니다. 라벨을 확인하거나 다시 학습하십시오.")
     reason = pass_context(project, model_id, state).get("regionHold")
     if reason == HIDDEN_REASON:
         raise ApiV2Error(409, "limitation_changed",

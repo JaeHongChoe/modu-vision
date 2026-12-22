@@ -80,7 +80,7 @@ def cohort(project, model_id, state):
     counted = missed_evidence.overlay(project, state)
     digest = training_options.split_digest(missed_evidence.trainable(project, counted))
     if entry.get("splitDigest") != digest:
-        raise ApiV2Error(409, "enhancement_split_changed", "모델의 동결 분할과 현재 사진·이름표가 다릅니다.")
+        raise ApiV2Error(409, "enhancement_split_changed", "모델의 동결 분할과 현재 사진·라벨이 다릅니다.")
     base, alternative = runtime_pair(project, model_id)
     normals = set()
     if task == "classification":

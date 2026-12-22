@@ -1,7 +1,7 @@
 import type { SyntheticSourceCounts } from './generated';
 import type { SynthesisCounts, SynthesisSettings } from '../domain/synthesis';
 
-/** 결함 생성. 서버 계약: docs/rebuild/synthetic-defects.md. 합성 사진은 실제 사진 목록·이름표·내보내기 밖에 있다. */
+/** 결함 생성. 서버 계약: docs/rebuild/synthetic-defects.md. 합성 사진은 실제 사진 목록·라벨·내보내기 밖에 있다. */
 export interface SyntheticRequest {
   /** 학습 분할의 확인한 양품 */
   photoId: string;

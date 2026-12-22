@@ -301,7 +301,7 @@ def compare(project, state, photo, body):
     classes = class_names(project, state)
     if task in ("classification", "anomaly"):
         if body.label is None or body.label not in classes:
-            raise ApiV2Error(422, "invalid_label", "이름표를 선택하십시오.")
+            raise ApiV2Error(422, "invalid_label", "라벨을 선택하십시오.")
         first = photo.get("label")
         return label_agreement(first, body.label), dict(secondLabel=body.label)
     if task == "detection":

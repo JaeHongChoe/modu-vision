@@ -61,10 +61,10 @@ export const roles: Record<RoleKey, { name: string; can: string }> = {
     name: '담당자',
     can: '사진과 학습, 검사 판정, 프로젝트 설정과 역할을 관리합니다. 운영 모델 지정은 소유자와 관리자만 합니다.',
   },
-  labeller: { name: '라벨러', can: '사진에 이름표를 붙이고 확인 요청을 처리합니다.' },
+  labeller: { name: '라벨러', can: '사진에 라벨을 지정하고 확인 요청을 처리합니다.' },
   inspector: { name: '검사자', can: '검사 결과를 확인하고 판정을 확정합니다.' },
   viewer: { name: '보기 전용', can: '사진과 결과를 확인하고 결정 기록과 보고서를 내려받습니다.' },
-  team: { name: '팀원', can: '사진을 추가하고 이름표 지정, 학습, 검사 판정을 합니다.' },
+  team: { name: '팀원', can: '사진을 추가하고 라벨 지정, 학습, 검사 판정을 합니다.' },
   admin: { name: '관리자', can: '모든 프로젝트와 서버 설정을 관리합니다.' },
   none: { name: '역할 없음', can: '이 프로젝트를 열 수 없습니다.' },
 };
@@ -73,7 +73,7 @@ export const assignable = ['manager', 'labeller', 'inspector', 'viewer'] as cons
 
 export const settings = {
   title: '프로젝트 설정',
-  singleLead: '이 프로젝트의 검사 기준, 이름표 품질과 검사 영역을 관리합니다.',
+  singleLead: '이 프로젝트의 검사 기준, 라벨 품질과 검사 영역을 관리합니다.',
   teamLead: '이 프로젝트의 검사 기준, 접근 권한, 확인 규칙과 현장 연동을 관리합니다.',
   back: '오늘',
   backToResult: '결과 확인으로 돌아가기',
@@ -284,8 +284,8 @@ export const settings = {
 } as const;
 
 export const queue = {
-  /** 오늘의 확인 목록은 할 수 있는 일로 나눈다: 검사 사진(재검)이 먼저, 그다음 이름표 */
-  loading: '재검과 이름표 확인 목록을 불러오고 있습니다.',
+  /** 오늘의 확인 목록은 할 수 있는 일로 나눈다: 검사 사진(재검)이 먼저, 그다음 라벨 */
+  loading: '재검과 라벨 확인 목록을 불러오고 있습니다.',
   partial: '불러온 항목',
   totalsOnly: '불러온 항목만 표시합니다. 검사 요약에서 확인한 재검 수입니다.',
   progress: (loaded: number, total: number) =>
@@ -293,19 +293,19 @@ export const queue = {
   titleReview: '재검 확인',
   scope:
     '이 목록에서는 다른 사람이 맡은 사진을 뺍니다. 검사를 열면 그 검사의 확인 대기 사진을 모두 셉니다.',
-  titleLabels: '이름표 확인',
+  titleLabels: '라벨 확인',
   claimRule: '맡은 항목은 다른 사람의 목록에서 빠지고, 맡은 지 30분이 지나면 자동으로 풀립니다.',
   filter: '확인할 일',
   all: '전체',
   kinds: {
-    photo: '이름표 확인',
+    photo: '라벨 확인',
     proposal: '제안 확인',
     inspection: '재검',
     line: '라인 재검',
     blocked: '다시 확인',
     expert: '전문가 확인',
     second: '두 사람 확인',
-    correction: '이름표 변경 확인',
+    correction: '라벨 변경 확인',
   },
   /** 사진을 보관하지 않은 라인 기록의 묶음. 사진이 있는 라인 재검과 따로 센다. */
   lineNoPhoto: '사진 없는 라인 재검',
@@ -335,7 +335,7 @@ export const queue = {
   missingPhoto: '재검할 사진의 검사 기록을 확인할 수 없습니다. 담당자에게 문의하십시오.',
   missingChecking: '업그레이드 확인을 진행하는 중입니다. 확인이 끝난 뒤 다시 읽으십시오.',
   failed: '일부 프로젝트의 할 일을 불러오지 못했습니다.',
-  allFailed: '재검과 이름표 확인 목록을 불러오지 못했습니다.',
+  allFailed: '재검과 라벨 확인 목록을 불러오지 못했습니다.',
 } as const;
 
 export const expertCheck = {
@@ -373,12 +373,12 @@ export const limited = {
     title: '학습',
     heading: '학습은 담당자와 팀원이 시작합니다',
     body: '이 역할로는 학습을 시작하거나 설정을 바꿀 수 없습니다. 사진과 결과는 볼 수 있습니다.',
-    photos: '사진과 이름표 보기',
+    photos: '사진과 라벨 보기',
     result: '결과 확인',
   },
   photos: {
-    title: '사진과 이름표',
-    lead: '사진과 이름표를 볼 수 있습니다. 바꾸는 일은 라벨러와 담당자가 합니다.',
+    title: '사진과 라벨',
+    lead: '사진과 라벨을 볼 수 있습니다. 바꾸는 일은 라벨러와 담당자가 합니다.',
     jump: '사진 번호',
     show: '사진 열기',
     unreviewed: '미확인',
@@ -395,8 +395,8 @@ export const limited = {
     changed: '사진 목록이 바뀌어 이 쪽에 표시할 사진이 없습니다.',
     reset: '처음부터 보기',
     target: '두 번째로 확인할 사진입니다. 위에서 판정에 동의하거나 다른 의견을 남기십시오.',
-    label: '이름표',
-    noLabel: '이름표 없음',
+    label: '라벨',
+    noLabel: '라벨 없음',
     empty: '아직 사진이 없습니다. 담당자가 사진을 올리면 여기에 표시됩니다.',
     range: (a: number, b: number, n: number) =>
       `${num(a)}–${num(b)} / ${n.toLocaleString('ko-KR')}장`,

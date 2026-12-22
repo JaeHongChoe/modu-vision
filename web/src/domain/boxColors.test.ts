@@ -14,7 +14,7 @@ describe('박스 색', () => {
     const dark: [number, number, number] = [0x30, 0x30, 0x30];
     expect(contrast(over([255, 255, 255], 0.7, dark), dark)).toBeGreaterThanOrEqual(3);
   });
-  it('종류 색 위의 이름표 글자는 4.5:1 이상이다', () => {
+  it('종류 색 위의 라벨 글자는 4.5:1 이상이다', () => {
     for (const c of CLASS_COLORS) expect(contrast(c, inkOn(c))).toBeGreaterThanOrEqual(4.5);
   });
 });

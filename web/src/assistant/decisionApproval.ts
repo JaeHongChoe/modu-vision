@@ -18,7 +18,7 @@ const recordedAs = (v: unknown) => v === 'undo' || v === 'disagreement';
 /** 승인한 뒤에도 두 번째 사람을 기다리는 합격이면 true. 서버는 해당할 때만 이 값을 보낸다. */
 const validWait = (v: unknown) => v === undefined || v === true;
 const asVerdict = (v: unknown) => (v === 'OK' ? '합격' : v === 'NG' ? '불합격' : null);
-const label = (v: unknown) => (readable(v) ? '이름표 ‘' + v + '’' : null);
+const label = (v: unknown) => (readable(v) ? '라벨 ‘' + v + '’' : null);
 const regionState = (v: unknown) =>
   v === 'confirm' ? carry.stateConfirm : v === 'dismiss' ? carry.stateDismiss : null;
 

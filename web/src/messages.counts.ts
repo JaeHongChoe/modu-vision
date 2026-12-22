@@ -31,7 +31,7 @@ export const progress = {
   allMet: '조건을 모두 충족했습니다.',
   condition: {
     designated: '운영 모델 지정',
-    normal_label: '학습 때의 양품 이름표 유지',
+    normal_label: '학습 때의 양품 라벨 유지',
     training_basis: '모델의 학습·판정 기준 근거',
     stored_defects: '저장 평가에서 비교한 불량 사진',
     stored_missed: '저장 평가에서 놓친 불량',
@@ -97,7 +97,7 @@ export const progress = {
     `놓친 불량 부품 ${num(missed)}개가 있어 필요한 불량 부품이 ${num(base)}개에서 ${num(required)}개로 늘었습니다. 이미 확인한 수는 유지됩니다.`,
   missRule: '불량을 놓치면 필요한 수가 늘고, 자동 합격이 중지될 수 있습니다.',
   resetRule:
-    '모델, 합격 기준, 양품 이름표, 검사 영역 중 하나를 바꾸면 현장에서 확정한 불량 부품을 0개부터 다시 셉니다.',
+    '모델, 합격 기준, 양품 라벨, 검사 영역 중 하나를 바꾸면 현장에서 확정한 불량 부품을 0개부터 다시 셉니다.',
 
   pace: {
     title: '예상 시점',

@@ -65,7 +65,7 @@ describe('처음 사용자 안내의 역할', () => {
     expect(inspector.lines[0]).toContain('검사 기록이 생기면');
     expect(inspector.lines[0]).toContain('운영');
     expect(viewer.lines[0]).toContain(home.resume.title);
-    expect(viewer.lines[0]).toContain('사진과 이름표');
+    expect(viewer.lines[0]).toContain('사진과 라벨');
   });
 });
 

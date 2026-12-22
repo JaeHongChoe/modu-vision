@@ -106,7 +106,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
     project.classificationMode === 'sorting' ||
     (!project.classificationMode && charts.data?.previewUnavailable === 'no_normal_label');
   const [cellPhotos, setCellPhotos] = useState<ComponentProps<typeof PhotoSet>['opened']>(null);
-  // 혼동 행렬의 칸 사진: 서버가 같은 행렬(이름표·칸 수)에 사진을 붙여 줄 때만 칸을 누를 수 있다.
+  // 혼동 행렬의 칸 사진: 서버가 같은 행렬(라벨·칸 수)에 사진을 붙여 줄 때만 칸을 누를 수 있다.
   const cellSource =
     charts.data?.confusion &&
     R.confusion &&
@@ -129,7 +129,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
   const evidence = R.passEvidence ?? (R.detection ? null : (project.passEvidence ?? null));
 
   // 놓친 불량: 검출은 사진마다 센 놓친 박스 수, 양품/불량 분류는 불량을 양품으로 본 사진 수.
-  // 양품 이름표가 아직 없으면 오판정을 가를 수 없으므로 자동 합격 근거의 놓친 불량 수를 쓴다(첫 문장의 미검과 같은 검증).
+  // 양품 라벨이 아직 없으면 오판정을 가를 수 없으므로 자동 합격 근거의 놓친 불량 수를 쓴다(첫 문장의 미검과 같은 검증).
   // 검출은 서버의 검증 재현율(정답 박스 기준)이 있으면 그 놓친 수를 쓴다 (오판정 사진 목록은 일부만 온다).
   const legacyMissedDefects = R.dense?.object
     ? R.dense.object.total - R.dense.object.hit
@@ -713,7 +713,7 @@ function WrongCard({
   issue?: string;
   w: WrongPhoto;
   projectId: string;
-  /** 이 사진의 마지막 이름표 확인 요청 */
+  /** 이 사진의 마지막 라벨 확인 요청 */
   request?: LabelRequestView;
   canAsk: boolean;
   /** 모델이 놓친 불량. 양품으로 바로 바꾸는 단추를 두지 않고 다른 사람에게 확인을 맡긴다. */
