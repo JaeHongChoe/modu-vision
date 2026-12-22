@@ -9,6 +9,7 @@ import { EvaluationMisses } from '../../components/EvaluationMisses';
 import { Button } from '../../components/Button';
 import { shareText, type DecisionVerdict } from '../../domain/resultDecision';
 import { missCounts as C } from '../../messages';
+import { classReview } from '../../messages.routing';
 import { region } from '../../messages.region';
 import { useResultModel } from './useResultModel';
 import { operatePath } from '../operation/paths';
@@ -29,6 +30,7 @@ export interface MissedFigure {
   unknown?: boolean;
   /** 검출·분할의 둘째 수: 위치를 찾지 못한 불량 사진 (놓친 불량과 다른 이름으로 따로 적는다) */
   locations?: string | null;
+  classification?: { errors: number; defects: number };
 }
 
 /**
@@ -39,6 +41,7 @@ export function DecisionStrip({
   project,
   verdict,
   missed,
+  errorsLink,
   reviewFallback,
   pretrained,
   pretraining,
@@ -48,6 +51,7 @@ export function DecisionStrip({
   project: Project;
   verdict: DecisionVerdict;
   missed: MissedFigure | null;
+  errorsLink?: string;
   /** 승인된 사전 학습 파일 없이 학습해 지정할 수 없는 모델: 이유를 불량을 찾는 비율이 아니라 그 사실로 말한다 */
   pretrained?: boolean;
   pretraining?: PretrainedState | null;
@@ -76,13 +80,31 @@ export function DecisionStrip({
   const checking = query.isFetching || query.isError;
   const changed = checking || forecast?.regionMismatch || forecast?.regionHold;
   const measured = forecast?.regionEvaluation;
+  const classification = missed?.classification;
+  const hasErrors = !!classification?.errors;
+  const warning = (changed ? measured?.missed : missed?.bad)
+    ? ' is-bad'
+    : hasErrors
+      ? ' is-warn'
+      : '';
+  const photos = hasErrors && (
+    <span className="decision-sub">
+      {errorsLink ? (
+        <a className="link" href={errorsLink}>
+          {classReview.inspect}
+        </a>
+      ) : (
+        classReview.unavailable
+      )}
+    </span>
+  );
   if (changed && forecast?.regionHold && verdict === 'ready') verdict = 'held';
   const pending = query.isError ? region.status.failed : region.status.loading;
   const unsure = checking && verdict === 'ready' && !trialOnly;
   const restricted = project.access?.canDesignate === false;
   const title = project.activeModelId ? D.active : restricted ? D.requestDesignation : null;
   const tone =
-    trialOnly || unsure
+    trialOnly || unsure || (hasErrors && verdict === 'ready')
       ? 'warn'
       : verdict === 'ready'
         ? 'ok'
@@ -91,7 +113,7 @@ export function DecisionStrip({
           : 'warn';
   return (
     <section className="decision" aria-label={D.label} data-testid="decision-strip">
-      <div className="decision-cards">
+      <div className={classification ? 'decision-cards has-classification' : 'decision-cards'}>
         <div className={`decision-card is-${tone}`} data-figure="use">
           <span className="decision-q">{D.use}</span>
           <strong className="decision-verdict" data-verdict={verdict}>
@@ -116,23 +138,24 @@ export function DecisionStrip({
                     : D.verdictWhyPretrained
                 : unsure
                   ? region.status.checkArea
-                  : forecast?.regionHold && verdict !== 'improve'
-                    ? forecast.regionHold === 'inspection_region_normal_changed'
-                      ? region.status.normalChanged
-                      : forecast.regionMismatch
-                        ? region.status.changed
-                        : measured
-                          ? region.status.checkReassessment
-                          : region.status.hold[forecast.regionHold]
-                    : verdict === 'caution' && (!missed || missed.unknown)
-                      ? D.verdictWhyNoDefects
-                      : D.verdictWhy[verdict]}
+                  : forecast?.regionHold === 'inspection_region_hidden' && verdict !== 'improve'
+                    ? region.status.hold[forecast.regionHold]
+                    : forecast?.regionHold && verdict !== 'improve'
+                      ? forecast.regionHold === 'inspection_region_normal_changed'
+                        ? region.status.normalChanged
+                        : forecast.regionMismatch
+                          ? region.status.changed
+                          : measured
+                            ? region.status.checkReassessment
+                            : region.status.hold[forecast.regionHold]
+                      : verdict === 'caution' && (!missed || missed.unknown)
+                        ? D.verdictWhyNoDefects
+                        : hasErrors && verdict === 'ready'
+                          ? classReview.reviewed
+                          : D.verdictWhy[verdict]}
           </span>
         </div>
-        <div
-          className={`decision-card${(changed ? measured?.missed : missed?.bad) ? ' is-bad' : ''}`}
-          data-figure="miss"
-        >
+        <div className={`decision-card${warning}`} data-figure="miss">
           <span className="decision-q">{changed ? region.status.currentMiss : D.miss}</span>
           {changed ? (
             <>
@@ -162,14 +185,33 @@ export function DecisionStrip({
               )}
               {missed && (
                 <span className="decision-sub">
-                  {region.status.originalScope(forecast)} · {missed.value}
+                  {region.status.originalScope(forecast)} ·{' '}
+                  {classification && (
+                    <>
+                      {classReview.count(classification.errors)} · {classReview.criterion}{' '}
+                    </>
+                  )}
+                  {missed.value}
                 </span>
               )}
+              {photos}
             </>
           ) : missed ? (
             <>
-              <strong className="decision-num">{missed.value}</strong>
+              {classification ? (
+                <div className="decision-classification">
+                  <span>{classReview.errors}</span>
+                  <strong className={hasErrors ? 'warn-text' : undefined}>
+                    {D.missedValue(classification.errors, classification.defects, '장')}
+                  </strong>
+                  <span>{classReview.criterion}</span>
+                  <strong className="decision-num">{missed.value}</strong>
+                </div>
+              ) : (
+                <strong className="decision-num">{missed.value}</strong>
+              )}
               <span className="decision-sub">{missed.line}</span>
+              {photos}
               {missed.note && <span className="decision-sub">{missed.note}</span>}
               {missed.locations && (
                 <span className="decision-sub" data-figure="locations">

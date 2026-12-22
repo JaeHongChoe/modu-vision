@@ -7,6 +7,8 @@ import shutil
 import tempfile
 import uuid
 import zipfile
+from collections.abc import Callable
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Literal
 
@@ -135,27 +137,33 @@ def read(project, model):
     )
 
 
-def catalogue():
+def installed_pair(detector, recognizer):
     from backend.engine.ocr_runtime import files
 
+    return bool(os.getenv("MODU_OCR_WEIGHTS") and all(
+        (assets() / name).is_file() for name in files(detector, recognizer)
+    ))
+
+
+def training_engine():
+    python = os.getenv("MODU_OCR_TRAIN_PYTHON")
+    return python if python and Path(python).is_file() else None
+
+
+def catalogue():
     models = []
     for rec, model, use in [
         ("mobile", ENGINE, "한글·영문·숫자"),
         ("server", "PP-OCRv5_server_rec", "영문·중문·일문·숫자"),
     ]:
-        choices = {}
-        for det in ("mobile", "server"):
-            choices[det] = bool(
-                os.getenv("MODU_OCR_WEIGHTS")
-                and all((assets() / n).is_file() for n in files(det, rec))
-            )
+        choices = {det: installed_pair(det, rec) for det in ("mobile", "server")}
         models.append(
             dict(
                 id=model,
                 engine="PaddleOCR",
                 model=model,
                 engineAvailable=any(choices.values()),
-                trainable=rec == "mobile" and bool(os.getenv("MODU_OCR_TRAIN_PYTHON")),
+                trainable=rec == "mobile" and bool(training_engine()),
                 typicalUse=use,
                 pretrainedAvailable=any(choices.values()),
                 pretrainedChoices=[True],
@@ -310,6 +318,7 @@ def create_reader(project_id: str, request: Request, body: Reader):
             encoding="utf-8",
         )
         with store.transaction(project) as fresh:
+            routes._check_approval_revision(request, fresh)
             if any(
                 (current := fresh["photos"].get(pid)) is None
                 or current["sha256"] != original["sha256"]
@@ -319,16 +328,21 @@ def create_reader(project_id: str, request: Request, body: Reader):
                 for pid, original in evidence.items()
             ):
                 raise ApiV2Error(409, "calibration_changed", "보정 사진과 확정 전사를 다시 확인하십시오.")
+            from . import designation, model_binding
             store.add_job(fresh, model, "training", last_state="done", ocr=True)
             for sample in body.calibration:
                 fresh["photos"][sample.photoId].setdefault("ocrTranscripts", {})[model] = dict(
                     revision=1, draft=sample.texts, accepted=None, trainingTexts=sample.texts
                 )
-            from . import designation
-            if not fresh.get("activeModelId") and designation.can_designate(
+            designate = not fresh.get("activeModelId") and designation.can_designate(
                 fresh, getattr(request.state, "team_actor", None)
-            ):
-                designation.record_designation(project, fresh, request, model, origin="reader")
+            )
+            expected = request.headers.get("x-mv-designate-reader")
+            if expected is not None and expected != ("1" if designate else "0"):
+                raise ApiV2Error(412, "revision_changed", "운영 리더 지정 상태나 지정 권한이 바뀌어 리더를 만들지 않았습니다.")
+            if designate:
+                designation.record_designation(project, fresh, request, model, origin="reader",
+                                               files=model_binding.identity(project, model))
     except BaseException:
         shutil.rmtree(root)
         raise
@@ -479,6 +493,11 @@ def transcript_context(request, project, model_id, state, photo_id):
 
 TRANSCRIPT = "/projects/{project_id}/models/{model_id}/photos/{photo_id}/transcript"
 
+# A local approval can pin the exact draft in addition to the public revision check.
+check_before_accept: ContextVar[Callable[[str, str, str, dict], None] | None] = ContextVar(
+    "check_before_accept", default=None
+)
+
 
 @router.get(TRANSCRIPT, responses=json_response(TranscriptResponse), openapi_extra=policy("read"))
 def transcript(project_id: str, model_id: str, photo_id: str, request: Request):
@@ -523,5 +542,7 @@ def accept(
             raise ApiV2Error(
                 409, "revision_conflict", "확정할 전사를 다시 확인하십시오."
             )
+        if check := check_before_accept.get():
+            check(project_id, model_id, photo_id, record)
         record.update(revision=body.revision + 1, accepted=record["draft"], draft=None)
         return dict(record)

@@ -55,7 +55,6 @@ describe('자동 합격 근거: 서버 정책 → 화면', () => {
       modelId: 'job_1',
       threshold: 0.83,
       reason: 'miss_bound_exceeded',
-      override: null,
       missRateTarget: 0.05,
       defects: 12,
       misses: 0,
@@ -106,7 +105,7 @@ describe('자동 합격 근거: 서버 정책 → 화면', () => {
     expect(passEvidenceFromPolicy(undefined)).toBeNull();
   });
 
-  it('허용 기록은 켠 것만, 순위의 잘못된 행은 버린다', () => {
+  it('이전 서버의 허용 기록은 보류를 풀지 않고, 순위의 잘못된 행은 버린다', () => {
     const e = passEvidenceFromPolicy({
       ...classification,
       autoOkOverride: {
@@ -117,14 +116,9 @@ describe('자동 합격 근거: 서버 정책 → 화면', () => {
       },
       validationReviewRanking: [{ fraction: 0.1 }, ...classification.validationReviewRanking],
     });
-    expect(e?.override).toEqual({ actor: 'kim', at: 1_796_000_000 });
+    expect(e?.reason).toBe('miss_bound_exceeded');
+    expect(e).not.toHaveProperty('override');
     expect(e?.reviewRanking).toHaveLength(4);
-    expect(
-      passEvidenceFromPolicy({
-        ...classification,
-        autoOkOverride: { enabled: false, actor: 'kim' },
-      })?.override,
-    ).toBeNull();
   });
 });
 
@@ -154,7 +148,7 @@ describe('결과의 운영 근거(operatingEvidence)', () => {
     expect(e?.needed).toBe(86);
     expect(e?.reviewRanking).toHaveLength(1);
   });
-  it('open은 사유가 없고, 담당자 허용은 사유와 허용 기록을 함께 남긴다', () => {
+  it('open은 사유가 없고, 사유가 있으면 허용 기록이 있어도 사유를 남긴다', () => {
     expect(passEvidenceFromOperating({ ...base, status: 'open', reason: null })?.reason).toBeNull();
     const verified = passEvidenceFromOperating({
       ...base,
@@ -175,7 +169,6 @@ describe('결과의 운영 근거(operatingEvidence)', () => {
       reason: 'miss_bound_exceeded',
       autoOkOverride: { enabled: true, actor: 'kim', at: 1764600000 },
     });
-    expect(released?.override?.actor).toBe('kim');
     expect(released?.reason).toBe('miss_bound_exceeded');
   });
   it('no_evidence는 근거가 없다 (짐작하지 않는다). 양품만으로 정한 모델은 불량 검증 없음이다', () => {

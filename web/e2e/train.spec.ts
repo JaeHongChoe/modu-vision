@@ -19,7 +19,7 @@ test('학습 화면은 한 번에 시작하는 길이 짧고, 고급은 첫 모�
   await page.goto('/p/recent-parts/train?fake=fast');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await expect(page.getByRole('button', { name: '학습 시작' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '결과가 만족스럽지 않으면' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '결과가 기준에 미치지 못하면' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /고급|화질 개선/ })).toHaveCount(0);
   await page.getByText('학습 방식', { exact: false }).first().click();
   await expect(page.locator('details.adv')).toContainText('첫 모델을 만든 뒤에는 ‘고급’');
@@ -38,7 +38,7 @@ test('학습 화면은 한 번에 시작하는 길이 짧고, 고급은 첫 모�
   // 이름이 하나: 접는 박스는 '학습 방식', '고급'은 고급 학습 하나
   await expect(page.getByText('고급 설정')).toHaveCount(0);
   await expect(page.locator('details.adv summary')).toContainText('학습 방식');
-  await expect(page.getByRole('heading', { name: '결과가 만족스럽지 않으면' })).toHaveCount(1);
+  await expect(page.getByRole('heading', { name: '결과가 기준에 미치지 못하면' })).toHaveCount(1);
   await expect(page.getByRole('button', { name: '화질 개선 열기' })).toHaveCount(0);
   // 모델 카드·목록·후보 시험은 이 화면에 없다
   await expect(page.locator('.model-card, table, .candidate')).toHaveCount(0);
@@ -52,6 +52,34 @@ test('학습 화면은 한 번에 시작하는 길이 짧고, 고급은 첫 모�
   // 뒤로 가기는 만들기로 돌아온다
   await page.goBack();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('학습된 모델이 있습니다');
+});
+
+test('다시 학습을 누르기 전에 현재 강도와 후보 수, 이전 고급 학습 조건의 적용 여부를 알린다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/train?fake=fast');
+  const again = page.getByRole('button', { name: '다시 학습', exact: true });
+  const note = page.getByText(/^다시 학습 · /);
+  await expect(note).toBeVisible();
+  await expect(again).toHaveAccessibleDescription(
+    /보통.*후보를 최대 2개.*고급 학습 조건을 자동으로 불러오지 않습니다/,
+  );
+  const fold = page.locator('details.adv summary');
+  for (const [speed, plan] of [
+    ['꼼꼼하게', /꼼꼼하게.*후보를 최대 4개/],
+    ['빠르게', /빠르게.*기본 모델 1개/],
+    ['보통', /보통.*후보를 최대 2개/],
+  ] as const) {
+    await fold.click();
+    await page
+      .getByRole('radiogroup', { name: '학습 강도' })
+      .getByRole('radio', { name: speed })
+      .check();
+    await fold.click();
+    await expect(note).toBeVisible();
+    await expect(note).toHaveText(plan);
+    await expect(again).toHaveAccessibleDescription(plan);
+  }
 });
 
 test('운영 모델을 둔 채 다시 학습하면 최근 모델과 운영 모델을 함께 고를 수 있다', async ({
@@ -122,7 +150,7 @@ test('설정해서 학습: 읽을 수 있는 이름, 한 번만 말하는 이용
   page,
 }) => {
   await open(page);
-  await expect(advanced(page).getByText(/학습 시작 버튼이 씁니다/)).toBeVisible();
+  await expect(advanced(page).getByText(/학습 시작 단추에 적용됩니다/)).toBeVisible();
   const cards = advanced(page).locator('.model-card');
   // 서버 카탈로그: 기본 모델 둘과 실험용 패치 모델 넷
   await expect(cards).toHaveCount(6);
@@ -181,7 +209,7 @@ test('범위를 벗어난 값은 보내지 않고, 서버가 GPU 메모리를 �
   await open(page);
   const start = advanced(page).getByRole('button', { name: '이 설정으로 학습' });
   await expect(
-    advanced(page).getByText('고친 설정이 없습니다. 기본 버튼과 같은 설정으로 학습합니다.'),
+    advanced(page).getByText('고친 설정이 없습니다. 기본 단추와 같은 설정으로 학습합니다.'),
   ).toBeVisible();
   await advanced(page).getByText('학습 설정 바꾸기').click();
   await advanced(page).getByLabel('최대 회차').fill('500');
@@ -199,7 +227,7 @@ test('범위를 벗어난 값은 보내지 않고, 서버가 GPU 메모리를 �
   });
   await start.click();
   const refusal = advanced(page).getByRole('alert').filter({ hasText: '시작 전 점검 결과' });
-  await expect(refusal).toContainText('GPU 메모리가 모자랍니다');
+  await expect(refusal).toContainText('GPU 메모리가 부족합니다');
   await expect(refusal).toContainText('예상 사용량');
   await expect(refusal).toContainText('다시 점검하십시오');
   expect(started).toBe(0);
@@ -262,7 +290,7 @@ test('모델 목록과 비교: 개수는 음수가 아니고 전체 사진 수 �
   await advanced(page).getByRole('button', { name: '기록된 설정 보기' }).first().click();
   await expect(advanced(page).getByText('기록된 학습 설정')).toBeVisible();
   await expect(
-    advanced(page).getByText('사진 분할: 학습 33장 · 검증 7장 · 시험 7장'),
+    advanced(page).getByText('사진 분할: 학습 33장 · 검증 40장 · 시험 40장'),
   ).toBeVisible();
   // 운영 모델 지정: 확인 창에서 검증 결과를 보고 사유와 함께 지정한다
   await designate(page, advanced(page).getByRole('button', { name: '운영 모델로 지정…' }).first());
@@ -306,7 +334,7 @@ test('모델 목록과 비교: 개수는 음수가 아니고 전체 사진 수 �
   );
   expect(counts.length).toBeGreaterThanOrEqual(6);
   for (const n of counts) expect(n).toBeGreaterThanOrEqual(0);
-  await expect(advanced(page).getByText(/같은 66장 가운데 해당하는 사진 수/)).toBeVisible();
+  await expect(advanced(page).getByText(/같은 40장 가운데 해당하는 사진 수/)).toBeVisible();
   // 운영 모델과의 차이는 작은 참고 글자이고, 운영 모델 줄에는 없다
   await expect(table.locator('.diff').first()).toContainText(/운영 모델(보다|과)/);
   for (const width of [1366, 1920]) {
@@ -327,7 +355,7 @@ test('모델 목록과 비교: 개수는 음수가 아니고 전체 사진 수 �
   await expect(
     advanced(page).getByText(/독립적인 최종 성능 근거로 다시 쓸 수 없습니다/),
   ).toBeVisible();
-  await expect(table.locator('tbody tr').first()).toContainText('놓친 불량이 가장 적음');
+  await expect(table.getByText('놓친 불량 공동 최소')).toHaveCount(2);
   // 결과·검사·패키지는 지정한 모델을 쓴다고 알린다
   await page
     .getByRole('navigation', { name: '진행 단계' })
@@ -380,9 +408,13 @@ test('후보 시험이 끝나면 검증으로 고른 후보를 보이고, 검증
   });
   await expect(search.getByText('검증에서 고른 후보')).toBeVisible();
   await expect(search.getByText(/후보 \d+개 중 \d+개 학습 완료/)).toBeVisible();
-  await expect(search.getByText(/놓친 불량과 재검에 함께 셀 수 있습니다/)).toBeVisible();
   await expect(
-    search.getByText(/검증: 놓친 불량 \d+장 · 과검출 \d+장 · 재검 \d+장/).first(),
+    search.getByText(
+      /불량을 양품으로 오분류한 사진을 모두 셉니다. 확신도가 낮아 재검으로 보낸 사진도 포함합니다/,
+    ),
+  ).toBeVisible();
+  await expect(
+    search.getByText(/검증: 불량을 양품으로 오분류 \d+장 · 과검출 \d+장 · 재검 \d+장/).first(),
   ).toBeVisible();
   await expect(search.getByText(/이 숫자는 검증 사진으로 구한 것이며/)).toBeVisible();
   // 후보 직접 지정: 2~4개

@@ -27,10 +27,10 @@ ADMISSION_PATHS = {
         r"training(?:/search)?|prelabel-jobs|imports(?:/reserve)?|label-imports(?:/folder|/apply)?|"
         r"models/[^/]+/(?:inspections/(?:upload|folder|watch)|reports|infer|ocr/transcripts/import)|"
         r"labels|photos/(?:move|[^/]+/prelabel/[^/]+/review)|review/(?:actions|flag)|"
-        r"inspections/[^/]+/(?:reports|copy|photos/[^/]+/decision)"
+        r"inspections/[^/]+/(?:reports|copy|photos/[^/]+/(?:decision|settlement))"
     ),
     "PUT": (
-        r"photos/[^/]+/(?:annotation|mask)|line-decisions/[^/]+/confirmation|"
+        r"photos/[^/]+/(?:annotation|mask)|line-decisions/[^/]+/(?:confirmation|settlement)|"
         r"inspections/[^/]+/photos/[^/]+/regions/[^/]+/decision"
     ),
     "PATCH": r"labels(?:/[^/]+)?|photos/[^/]+",
@@ -117,6 +117,7 @@ class DiskCategories(BaseModel):
     models: int
     runs: int
     caches: int
+    linePhotos: int
 
 
 class DiskReport(BaseModel):
@@ -137,9 +138,10 @@ class ServerDiskReport(DiskReport):
 
 
 def backup_finished_at(root):
+    """When the last backup succeeded, as that backup recorded it. The name of an archive proves nothing: a cut one has
+    the same name. An installation without a record is told that its backup is overdue until the next one succeeds."""
     from backend.team_restore import BACKUP_STATUS, read_backup_metadata
 
-    finished = None
     try:
         record = read_backup_metadata(root, BACKUP_STATUS)
         if record is not None:
@@ -149,23 +151,7 @@ def backup_finished_at(root):
             return recorded if recorded.tzinfo is not None else None
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
-    # Before the status record existed, the timer and upgrade tool used these archive names.
-    backups = root / "backups"
-    for folder, pattern in (
-        (backups / "scheduled", r"\d{8}T\d{15}Z\.tar\.gz"),
-        (backups, r"\d{8}T\d{6}Z-[0-9a-f]{12}-\w+\.tar\.gz"),
-    ):
-        if folder.is_symlink():
-            continue
-        for archive in folder.glob("*.tar.gz"):
-            if archive.is_symlink() or not archive.is_file() or not re.fullmatch(pattern, archive.name):
-                continue
-            try:
-                at = datetime.fromtimestamp(archive.stat().st_mtime, timezone.utc)
-            except (OSError, ValueError, OverflowError):
-                continue
-            finished = max(finished, at) if finished is not None else at
-    return finished
+    return None
 
 
 def backup_timer_enabled():
@@ -321,6 +307,7 @@ def project_bytes(project, seen, *, include_shared):
         models=sum(file_bytes(path, seen) for path in (Path(project["models_dir"]), root / "manifests", root / "family-inputs",
                                                        *root.glob("model-input-segmentation-*"))),
         runs=sum(file_bytes(path, seen) for path in (inspection.home(project),root / "reports")),
+        linePhotos=file_bytes(root / "line-originals", seen) + file_bytes(root / "line-passes", seen),
         caches=sum(file_bytes(path, seen) for path in (root / "training", root / ".uploads", root / "label-staging", *caches)),
     )
 
@@ -339,7 +326,7 @@ def project_disk_usage(project_id: str, request: Request) -> DiskReport:
 @router.get("/server/disk-usage", openapi_extra=policy("read", role="admin"))
 def server_disk_usage(request: Request) -> ServerDiskReport:
     root = Path(request.app.state.project_dir)
-    totals = dict(photos=0,models=0,runs=0,caches=0)
+    totals = dict(photos=0,models=0,runs=0,caches=0,linePhotos=0)
     unavailable = 0
     seen = set()
     for path in root.iterdir():
@@ -609,7 +596,11 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
             row = event(request,"delete_inspection",inspectionId=jid,modelId=archive["modelId"])
             # Preserve accounting and actor history in the project catalogue before removing files.
             with store.transaction(project) as fresh:
-                fresh["archivedInspections"][jid].update(deletedAt=row["at"], summary=inspection.status(root))
+                # A pass that still waits for its second person is kept as waiting, never as a pass: nobody can
+                # confirm it any more once the photos are gone.
+                summary = inspection.status(root, check_state=fresh)
+                summary.pop("secondChecks", None)   # no check is left to do
+                fresh["archivedInspections"][jid].update(deletedAt=row["at"], summary=summary)
                 append_audit(fresh, row)
         root = inspection.home(project) / jid
         if root.parent.is_symlink():

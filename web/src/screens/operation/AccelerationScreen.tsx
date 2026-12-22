@@ -21,6 +21,7 @@ import { VerdictBadge } from '../../components/VerdictBadge';
 import { WarningBox } from '../../components/Warning';
 import { formatStampSeconds, formatUnix } from '../../domain/format';
 import { inspectionTask } from '../../domain/tasks';
+import { sessionReuseText } from '../../domain/sessionReuse';
 import { acceleration as X } from '../../messages.acceleration';
 import { area as A } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
@@ -303,6 +304,10 @@ function Current({
   const accelerated = Object.entries(usage)
     .filter(([k]) => k !== 'reference')
     .reduce((n, [, v]) => n + v, 0);
+  // 엄격해진 판정은 허용하되, 어떤 사진인지 적용한 뒤에도 볼 수 있어야 한다.
+  const stricter = (view.checks?.find((c) => c.id === applied?.checkId)?.examples ?? []).filter(
+    (e) => e.kind === 'stricter',
+  );
   const problem = applied?.problem
     ? (X.problem[applied.problem] ?? X.problemOther(applied.problem))
     : null;
@@ -349,6 +354,30 @@ function Current({
           <span className="muted"> · {X.device(view.referenceDevice)}</span>
           <br />
           {X.current.referenceBody}
+        </p>
+      )}
+      {applied?.stricter ? (
+        <div className="small">
+          <p>{X.current.stricter(applied.stricter)}</p>
+          {stricter.length > 0 && (
+            <details>
+              <summary>{X.current.stricterList}</summary>
+              <ul className="keylist">
+                {stricter.map((e) => (
+                  <li key={e.photoId} dir="auto">
+                    {e.name ?? e.photoId} ·{' '}
+                    {X.report.verdict[e.referenceVerdict ?? ''] ?? X.report.noVerdict} →{' '}
+                    {X.report.verdict[e.acceleratedVerdict ?? ''] ?? X.report.noVerdict}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      ) : null}
+      {view.sessionReuse && (
+        <p className="small muted">
+          <b>{X.session.title}</b> · {sessionReuseText(view.sessionReuse)}
         </p>
       )}
       {(accelerated > 0 || (usage.reference ?? 0) > 0) && (
@@ -832,6 +861,7 @@ function History({
                     {X.history.eventLine(
                       X.history.action[e.action] ?? e.action,
                       e.action === 'applied' && e.runtime ? runtimeName(e.runtime) : null,
+                      e.stricter,
                     )}
                   </td>
                   <td className="mono">{e.checkId ?? '—'}</td>

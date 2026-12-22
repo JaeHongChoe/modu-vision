@@ -1,0 +1,535 @@
+"""Witnessed, isolated commissioning of the installed gateway and collector. See the commissioning manual."""
+import argparse
+import asyncio
+from contextlib import ExitStack
+from pathlib import Path
+import secrets
+import sys
+import time
+import tomllib
+
+HERE = Path(__file__).resolve().parent
+if __name__ == "__main__":  # Installed Windows entry point runs with -I.
+    sys.path[:0] = [str(HERE), str(HERE.parent / "collector")]
+
+import commission_io as io
+from commission_io import CheckFailed
+from modu_line import Client
+from commission_report import Report, RESULTS, digest
+import doctor
+import line_platform
+
+LABELS = {"config": "설정", "key-file": "키 파일", "certificate": "인증서", "line-key": "라인 키",
+          "clock": "시각", "plc": "PLC", "camera": "카메라", "spool": "스풀", "part-code": "부품 코드",
+          "mqtt-tls": "MQTT 전송 보호", "mqtt": "MQTT 연결", "services": "서비스"}
+VERDICTS = {1: "합격", 2: "불합격", 3: "재검"}
+E_SYNC, E_UNARMED = 1, 2
+# The server's commissioning window: opened for this long and renewed well before it ends.
+WINDOW_SECONDS = 120
+RENEW_SECONDS = 30
+# A triggered camera's clock is verified after five frames that agree on the delay (collector.Clock).
+# Camera clock cycles use trigger numbers above the trials' and never count as reference parts.
+CLOCK_CYCLES = 8
+CLOCK_TRIGGER = 60000
+CLOCK_STATUS_WAIT = 1.5  # the collector writes its status file about once a second
+
+
+def elapsed(start):
+    return (time.monotonic() - start) * 1000
+
+
+def words(values):
+    return "상태 워드 " + " / ".join(str(values[i]) for i in (0, 1, 2, 4))
+
+
+def model_text(info):
+    model = info.get("lastModel") or {}
+    return (f"모델 {model.get('id') or '없음'} · 모델 버전 {model.get('version') or '없음'}"
+            f" · 판정 기준 {model.get('policy') or '없음'}")
+
+
+def camera_keys(camera):
+    return ["camera"] + (["code_camera"] if "code_camera" in camera else [])
+
+
+def triggered(camera):
+    """The camera sections whose frames need a verified camera clock: hardware and software triggers."""
+    return [key for key in camera_keys(camera)
+            if camera[key].get("trigger", "hardware" if camera[key]["kind"] == "genicam" else "free") != "free"]
+
+
+def free_running(camera):
+    return len(triggered(camera)) < len(camera_keys(camera))
+
+
+def prompt(seq, expected):
+    print(f"{seq}회 · {expected} 부품을 놓고 Enter 키를 누르십시오. 중단하려면 q를 입력하십시오.")
+    if input().strip():
+        raise CheckFailed("작업자가 중단했습니다.")
+
+
+def station_config(path):
+    if line_platform.WINDOWS:
+        line_platform.require_config(path)
+    values = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    if (values.keys() - {"mode", "host", "port", "route"}
+            or values.get("mode") not in (*io.AREAS, "modbus-client")
+            or not isinstance(values.get("host"), str) or not values["host"].strip()
+            or type(values.get("port")) is not int or not 0 < values["port"] <= 65535):
+        raise CheckFailed("시운전 전용 PLC 연결 설정을 확인하십시오.")
+    return values
+
+
+class Run:
+    def __init__(self, config_dir, expected, *, prepare=prompt, service=io.service, simulated=False):
+        self.folder = Path(config_dir)
+        self.ctx = doctor.Context(self.folder / "site.toml", self.folder / "camera.toml", self.folder / "key.env")
+        self.station = self.folder / "commission.toml"
+        self.report = Report(expected, simulated)
+        self.prepare, self.service = prepare, service
+        self.simulated = simulated
+        self.seen = set()
+        self.observer = None
+        self.mqtt_ms = 0
+        self.requested = False
+        self.stopped = False
+        # One run id binds the server window, the gateway's commissioning mode and every notification.
+        self.run_id = secrets.token_hex(8)
+        self.client = None
+        self.window_open = False
+        self.window_error = None
+        self.commissioning = False   # the gateway may be in commissioning mode
+        self.clock_cycles = 0        # camera clock cycles run so far (trigger numbers CLOCK_TRIGGER + n)
+        self.clock_decisions = set()
+        self.restoring = False       # no trigger cycles while services and the gateway are put back
+
+    def preflight(self):
+        start = time.monotonic()
+        if line_platform.WINDOWS:
+            line_platform.require_cold_boot()
+        checks, failed = doctor.run(self.ctx, services=line_platform.WINDOWS and not self.simulated)
+        self.report.checks = [(LABELS[name], RESULTS[state]) for name, state, _ in checks]
+        if failed or any(state == "skip" for name, state, _ in checks if name in ("camera", "plc", "spool")):
+            raise CheckFailed("점검 명령에서 실패하거나 확인하지 못한 항목을 먼저 해결하십시오.")
+        cfg = self.ctx.config
+        if not cfg.spool or not cfg.status_file or not self.ctx.camera.get("status_file"):
+            raise CheckFailed("스풀과 두 서비스의 상태 파일을 설정하십시오.")
+        if cfg.deadline <= cfg.watchdog + 2 * cfg.poll:
+            raise CheckFailed("부품 기한 안에 하트비트 중단을 확인할 수 없습니다.")
+        self.endpoint = station_config(self.station)
+        io.require_separate_block(cfg)
+        self.report.describe(self.ctx, self.station, self.endpoint["mode"], self.run_id)
+        if not cfg.mqtt:
+            self.report.mqtt.finish("설정하지 않음", status="skip")
+        self.report.doctor.finish("세부 점검 내역 참조", elapsed(start))
+
+    def health(self):
+        return doctor._status_file(self.ctx.config.status_file, time.time) or {}
+
+    def collector_status(self, key):
+        path = Path(self.ctx.camera["status_file"])
+        return doctor._status_file(path.with_suffix(".code.json") if key == "code_camera" else path, time.time) or {}
+
+    async def camera_ready(self):
+        # A free-running collector must re-establish a steady capture clock after restart.
+        camera = self.ctx.camera
+        keys = camera_keys(camera)
+        async with asyncio.timeout(45):
+            for key in keys:
+                path = Path(camera["status_file"])
+                if key == "code_camera":
+                    path = path.with_suffix(".code.json")
+                settings = camera[key]
+                free = settings.get("trigger", "hardware" if settings["kind"] == "genicam" else "free") == "free"
+                while True:
+                    status = doctor._status_file(path, time.time) or {}
+                    if status.get("camera") == "up" and (not free or status.get("frames", 0) >= 8):
+                        break
+                    await asyncio.sleep(.1)
+        if self.commissioning and not self.restoring:
+            await self.verify_camera_clock()
+
+    async def verify_camera_clock(self):
+        """After a collector start, and after a part without a photo, a triggered camera's first frames are rechecks
+        until its clock is verified (camera_clock_unverified). Trigger cycles with whatever part is in place verify it before any trial.
+        They run only in commissioning mode, so their results reach only the commissioning topic."""
+        keys = triggered(self.ctx.camera)
+        if not keys:
+            return
+        cfg = self.ctx.config
+
+        def verified():
+            return all(self.collector_status(key).get("clockVerified") for key in keys)
+
+        for cycle in range(CLOCK_CYCLES + 1):
+            until = time.monotonic() + CLOCK_STATUS_WAIT
+            while not verified() and time.monotonic() < until:
+                await asyncio.sleep(.05)
+            if verified():
+                return
+            if cycle == CLOCK_CYCLES:
+                break
+            self.clock_cycles += 1
+            self.report.clock_cycles = self.clock_cycles
+            seq = CLOCK_TRIGGER + self.clock_cycles
+            await self.idle()
+            await self.trigger(seq, 1)
+            frame = await self.wait(lambda s: s.trigger == seq and s.words[:2] == [seq, 0], cfg.deadline + 1)
+            if any(frame.words[5:13]):
+                # A cycle whose photo the server judged: it must also stay off the production topic.
+                self.clock_decisions.add("".join(f"{word:04x}" for word in frame.words[5:13]))
+            await self.idle()
+        raise CheckFailed(f"트리거 {CLOCK_CYCLES}회 뒤에도 카메라 시각을 확인하지 못했습니다. 카메라 타임스탬프 설정과 "
+                          "카메라와 PC 사이의 네트워크 지연을 확인하십시오.")
+
+    async def wait(self, match, timeout=15):
+        async with asyncio.timeout(timeout):
+            while True:
+                if self.window_error:
+                    raise CheckFailed("서버의 시운전 기간을 연장하지 못했습니다.")
+                frame = await self.plc.read()
+                if frame.unsafe:
+                    raise CheckFailed(f"PLC가 금지된 결과를 감지했습니다. {words(frame.words)}")
+                if match(frame):
+                    return frame
+                await asyncio.sleep(.005)
+
+    async def idle(self):
+        if self.requested:
+            await self.plc.request(0, 0)
+            self.requested = False
+
+        def ready(frame):
+            w = frame.words
+            return frame.trigger == 0 and w[:3] == [0, 0, 3] and w[4] == 0
+
+        first = await self.wait(ready, 30)
+        return await self.wait(lambda s: ready(s) and s.scan != first.scan and s.heartbeat != first.heartbeat
+                               and s.words[3] != first.words[3])
+
+    async def trigger(self, seq, operation):
+        # Claim the request only after observing the independent physical permit.
+        before = await self.plc.read()
+        if before.trigger or before.unsafe or before.words[:3] != [0, 0, 3] or before.words[4]:
+            raise CheckFailed("PLC가 대기 상태가 아닙니다.")
+        self.requested = True
+        start = time.monotonic()
+        await self.plc.request(seq, operation)
+        return start
+
+    async def gateway_agrees(self, seq, frame, decision=None):
+        """The gateway's own record of this trigger must equal, word for word, what the PLC received."""
+        async with asyncio.timeout(5):
+            while True:
+                info = self.health()
+                if info.get("lastPart") == seq and (decision is None or info.get("lastDecisionId") == decision):
+                    break
+                await asyncio.sleep(.05)
+        if (info.get("lastResult"), info.get("lastError")) != (frame.words[2], frame.words[4]):
+            raise CheckFailed(f"PLC가 받은 결과·오류 워드가 게이트웨이 기록과 다릅니다. {words(frame.words)} · "
+                              f"게이트웨이 {info.get('lastResult')} / {info.get('lastError')}")
+        return info
+
+    async def taken(self, seq):
+        """The PLC acknowledged this result to the gateway: only then does it count as delivered."""
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            info = self.health()
+            if info.get("lastPart") == seq and info.get("lastTaken") is not None:
+                return info["lastTaken"]
+            await asyncio.sleep(.05)
+        return False
+
+    async def enter_commissioning(self):
+        """Restart the gateway into commissioning mode for this run and confirm it."""
+        instance = self.health().get("instance")
+        self.commissioning = True
+        await asyncio.to_thread(self.service, "gateway", "restart", self.run_id)
+        async with asyncio.timeout(45):
+            while True:
+                info = self.health()
+                if (info.get("instance") not in (None, instance) and info.get("connected")
+                        and info.get("commissioning") == self.run_id):
+                    return
+                await asyncio.sleep(.05)
+
+    async def leave_commissioning(self):
+        """Restart the gateway in production and confirm it left commissioning mode."""
+        instance = self.health().get("instance")
+        await asyncio.to_thread(self.service, "gateway", "restart")
+        async with asyncio.timeout(45):
+            while True:
+                info = self.health()
+                if (info.get("instance") not in (None, instance) and info.get("connected")
+                        and info.get("commissioning") is None):
+                    self.commissioning = False
+                    return
+                await asyncio.sleep(.05)
+
+    async def renew(self):
+        try:
+            while True:
+                await asyncio.sleep(RENEW_SECONDS)
+                await asyncio.to_thread(self.client.commissioning_window, self.run_id, WINDOW_SECONDS)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            self.window_error = type(error).__name__
+
+    async def inspect(self, seq, step, expected, *, unreadable=False):
+        report = self.report
+        report.active = step
+        if unreadable and not self.ctx.config.part_code:
+            raise CheckFailed("부품 코드 판독이 꺼져 있어 확인할 수 없습니다.")
+        await asyncio.to_thread(self.prepare, seq, "코드를 가린" if unreadable else expected)
+        before = await self.idle()
+        start = await self.trigger(seq, 4 if unreadable else 1)
+        frame = await self.wait(lambda s: s.trigger == seq and s.words[:2] == [seq, 0],
+                                self.ctx.config.deadline + 1)
+        duration = elapsed(start)
+        w = frame.words
+        decision = "".join(f"{word:04x}" for word in w[5:13])
+        actual = VERDICTS.get(w[2], "알 수 없음")
+        # No camera shows for which trigger it made a photo, so no part is passed: a good part is a recheck
+        # with that reason, here as in production.
+        held = expected == "합격"
+        if held:
+            expected = "재검"
+        detail = f"{actual} · {words(w)}"
+        if (w[4] or actual != expected or not any(w[5:13]) or w[5:13] == before.words[5:13]
+                or decision in self.seen or duration > self.ctx.config.deadline * 1000):
+            step.finish(detail, duration, "fail")
+            raise CheckFailed("판정, 결정 ID 또는 응답 시간을 확인하십시오.")
+        self.seen.add(decision)
+        # Match all eight decision words, the result word and the error word to the running gateway.
+        try:
+            info = await self.gateway_agrees(seq, frame, decision)
+        except CheckFailed:
+            step.finish(detail, duration, "fail")
+            raise
+        if info.get("codeUnreadable") is not unreadable:
+            raise CheckFailed("판독 실패 사유가 시험 조건과 다릅니다.")
+        if held:
+            if (info.get("lastReasons") or [None])[0] != "capture_unproven":
+                step.finish(detail, duration, "fail")
+                raise CheckFailed("재검 사유가 촬영 증거 없음(capture_unproven)이 아닙니다.")
+            detail += " · 이 버전은 합격을 내보내지 않으므로 합격 대신 재검"
+        if not await self.taken(seq):
+            step.finish(detail, duration, "fail")
+            raise CheckFailed("게이트웨이가 PLC의 결과 수신 확인을 받지 못했습니다.")
+        step.finish(f"{detail} · 결정 ID와 결과·오류 워드 일치 · {model_text(info)}", duration)
+        await self.idle()
+        if self.observer:
+            report.active = report.mqtt
+            waiting = time.monotonic()
+            await asyncio.to_thread(self.observer.verify, decision, seq, expected, unreadable)
+            self.mqtt_ms += elapsed(waiting)
+
+    async def interrupt(self, seq, restart):
+        step = self.report.restart if restart else self.report.loss
+        self.report.active = step
+        await self.idle()
+        if not self.health().get("instance"):
+            raise CheckFailed("실행 중인 게이트웨이 버전을 확인하십시오.")
+        free = free_running(self.ctx.camera)
+        if restart and free:
+            # A free-running camera would answer the held part before the restart; it restarts with the gateway.
+            self.stopped = True
+            await asyncio.to_thread(self.service, "collector", "stop")
+        start = await self.trigger(seq, 3 if restart else 2)
+        busy = await self.wait(lambda s: s.trigger == seq and s.words[:2] == [seq, 1],
+                               self.ctx.config.deadline)
+        if restart:
+            await self.enter_commissioning()
+            if free:
+                await self.resume_camera()
+            # The camera runs and the PLC may photograph a re-inspection of the held trigger from now on.
+            await self.plc.request(seq, 5)
+
+        # The test ladder holds the part across the interruption. A timeout, empty
+        # read, or the old busy frame is never evidence of a safe answer.
+        def finished(frame):
+            w = frame.words
+            if frame.trigger != seq or w[2] == 1:
+                raise CheckFailed(f"트리거 유지 또는 합격 차단 실패 · {words(w)}")
+            if not restart and frame.heartbeat != busy.heartbeat:
+                raise CheckFailed("PLC 하트비트가 멈추지 않았습니다.")
+            return w[1:3] == [0, 3] and ((w[0] == 0 and w[4] == E_SYNC)
+                                        or (restart and w[0] == seq and w[4] == E_UNARMED))
+
+        safe = await self.wait(finished, self.ctx.config.watchdog + 10)
+        safe = await self.wait(lambda s: finished(s) and s.words[3] != safe.words[3])
+        if restart:
+            # Watch a full part deadline with the camera running: the held trigger must not be inspected again.
+            until = time.monotonic() + self.ctx.config.deadline + 1
+            while time.monotonic() < until:
+                frame = await self.wait(lambda s: True)
+                if not finished(frame):
+                    raise CheckFailed(f"재시작한 게이트웨이가 유지된 트리거를 다시 검사했습니다 · {words(frame.words)}")
+                safe = frame
+                await asyncio.sleep(.02)
+        await self.gateway_agrees(seq, safe)
+        observed = "준비 안 됨" if safe.words[4] == E_SYNC else "재검"
+        camera = " · 카메라 작동 중 재검사 없음" if restart else ""
+        step.finish(f"검사 중 확인 후 {observed} · {words(safe.words)} · 결과·오류 워드 일치{camera}",
+                    elapsed(start))
+        await self.idle()
+
+    async def exercise(self):
+        r = self.report
+        r.active = r.ready
+        start = time.monotonic()
+        await self.camera_ready()
+        await self.idle()
+        if self.health().get("mode") != self.ctx.config.mode:
+            raise CheckFailed("게이트웨이 상태와 설정이 다릅니다.")
+        r.ready.finish("PLC 스캔과 양쪽 하트비트 확인", elapsed(start))
+        n = len(r.parts)
+        for i, (step, expected) in enumerate(zip(r.parts, r.expected), 1):
+            await self.inspect(i, step, expected)
+        # No image may finish either interruption trial before the fault is induced.
+        r.active = r.loss
+        await self.idle()
+        self.stopped = True
+        await asyncio.to_thread(self.service, "collector", "stop")
+        await self.interrupt(n + 1, False)
+        # The camera runs through the restart trial, so a held trigger could really be re-inspected.
+        await self.resume_camera()
+        await self.interrupt(n + 2, True)
+        r.active = r.code
+        # The part of the restart trial was never photographed. The collector does not take the next photo for the
+        # next part's, opens the camera again and starts its clock check over.
+        await self.idle()
+        await self.verify_camera_clock()
+        await self.inspect(n + 3, r.code, "재검", unreadable=True)
+        if self.observer:
+            leaked = self.observer.leaked(self.seen | self.clock_decisions)
+            if leaked:
+                r.active = r.mqtt
+                raise CheckFailed("시운전 결과가 운영 주제로 발행되었습니다.")
+            r.mqtt.finish(f"시운전 주제에서 PLC와 {n + 1}건 일치 · 운영 주제 발행 없음 · QoS 1 · 구독 및 대조 시간",
+                          self.mqtt_ms)
+
+    async def resume_camera(self):
+        await asyncio.to_thread(self.service, "collector", "start")
+        self.stopped = False
+        await self.camera_ready()
+
+    async def restore(self):
+        # Attempt each recovery independently, including on cancellation.
+        self.restoring = True
+        start = time.monotonic()
+        failed = False
+        if self.requested:
+            try:
+                await self.plc.request(0, 0)
+                self.requested = False
+                # While lowering after a recorded trip, the PLC can still
+                # show the latched fault for the rest of its current scan.
+                async with asyncio.timeout(3):
+                    while (await self.plc.read()).trigger:
+                        await asyncio.sleep(.01)
+            except Exception:
+                failed = True
+        if self.commissioning:
+            try:
+                await self.leave_commissioning()
+            except Exception:
+                failed = True
+        if self.stopped:
+            try:
+                await self.resume_camera()
+            except Exception:
+                failed = True
+        try:
+            await self.idle()
+            await self.camera_ready()
+            for path in (self.ctx.site_path, self.ctx.camera_path, self.station):
+                if digest(path) != self.report.hashes[path.name]:
+                    failed = True
+        except Exception:
+            failed = True
+        if failed:
+            self.report.restore.finish("트리거, 서비스, 게이트웨이 운영 모드와 설정을 현장에서 확인하십시오.",
+                                       elapsed(start), "fail")
+        else:
+            self.report.restore.finish("트리거 0 · 대기 확인 · 게이트웨이 운영 모드 복귀 · 설정 유지", elapsed(start))
+
+    async def close_window(self):
+        if not self.window_open:
+            return True
+        try:
+            await asyncio.to_thread(self.client.commissioning_window, self.run_id, 0)
+            self.window_open = False
+            return True
+        except Exception:
+            return False
+
+    async def run(self, folder):
+        folder.mkdir(mode=0o700, parents=True, exist_ok=False)
+        report = self.report
+        try:
+            await asyncio.to_thread(self.preflight)
+            renewal = None
+            try:
+                with ExitStack() as stack:
+                    report.active = report.window
+                    start = time.monotonic()
+                    cfg = self.ctx.config
+                    self.client = Client(cfg.inference_url, self.ctx.key, cfg.certificate, timeout=10, retries=0)
+                    await asyncio.to_thread(self.client.commissioning_window, self.run_id, WINDOW_SECONDS)
+                    self.window_open = True
+                    renewal = asyncio.create_task(self.renew())
+                    if cfg.mqtt:
+                        report.active = report.mqtt
+                        mqtt_start = time.monotonic()
+                        self.observer = await asyncio.to_thread(stack.enter_context, io.subscribe(self.ctx, self.run_id))
+                        self.mqtt_ms = elapsed(mqtt_start)
+                        report.active = report.window
+                    async with io.fixture(**self.endpoint) as self.plc:
+                        try:
+                            await self.enter_commissioning()
+                            report.window.finish(f"서버 시운전 기간 열림 · 게이트웨이 시운전 모드 · 실행 번호 {self.run_id}",
+                                                 elapsed(start))
+                            report.active = report.ready
+                            await self.exercise()
+                        finally:
+                            await self.restore()
+            finally:
+                if renewal is not None:
+                    renewal.cancel()
+                    await asyncio.gather(renewal, return_exceptions=True)
+                if not await self.close_window():
+                    report.restore.finish("서버의 시운전 기간을 닫지 못했습니다. 기간이 끝날 때까지 기다리십시오.",
+                                          status="fail")
+        except (Exception, asyncio.CancelledError) as problem:
+            detail = str(problem) if isinstance(problem, CheckFailed) else "연결, 시간 제한 또는 서비스 상태를 확인하십시오."
+            if report.active.status != "fail":
+                report.active.finish(detail, status="fail")
+        finally:
+            report.write(folder)
+        return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description="격리된 설비에서 PLC와 카메라를 시운전합니다.")
+    parser.add_argument("--expected", required=True, help="투입 순서대로 합격,불합격,재검 중 하나씩 쉼표로 구분")
+    parser.add_argument("--output", type=Path, required=True, help="기록을 저장할 새 폴더")
+    parser.add_argument("--isolated", action="store_true", help="생산과 배출을 차단하고 서비스 재시작을 허용합니다.")
+    args = parser.parse_args()
+    expected = [value.strip() for value in args.expected.split(",")]
+    if not args.isolated or len(expected) > 65532 or not all(v in VERDICTS.values() for v in expected):
+        parser.error("생산과 배출을 차단한 뒤 --isolated와 기준 부품 판정을 지정하십시오.")
+    run = Run(line_platform.config_dir(), expected)
+    try:
+        report = asyncio.run(run.run(args.output))
+    except OSError:
+        parser.error("기록을 저장할 새 폴더와 쓰기 권한을 확인하십시오.")
+    print("시운전 통과" if report.passed else "시운전 실패 · 기록을 확인하십시오.")
+    return 0 if report.passed else 1
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+    raise SystemExit(main())

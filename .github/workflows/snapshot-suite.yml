@@ -1,0 +1,114 @@
+# Generated for a snapshot branch. Runs the whole suite of the tree it sits in, on pushes to ci/** only.
+name: Snapshot suite
+
+"on":
+  push:
+    branches: ['ci/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snapshot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integrations:
+    name: line integrations on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - name: Install pinned dependencies
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r integrations/gateway/constraints-linux-py313.txt
+          python -m pip install --only-binary=:all: --require-hashes -r integrations/tests/constraints-linux-py313.txt
+          python -m pip install --only-binary=:all: pytest==9.2.0
+      - name: Line integration tests
+        env:
+          PYTHONPATH: integrations/python:integrations/gateway:integrations/collector:integrations/tests
+        run: python -m pytest -q -rs integrations/tests --junitxml=junit-integrations.xml
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: junit-integrations
+          path: junit-integrations.xml
+          retention-days: 7
+          if-no-files-found: ignore
+
+  win-diagnose:
+    name: Windows install diagnosis
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Where the install script stops
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          'PowerShell ' + $PSVersionTable.PSVersion.ToString()
+          [Environment]::OSVersion.VersionString
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path .\integrations\windows\install.ps1))
+          'first bytes of install.ps1: ' + (($bytes[0..2] | ForEach-Object { '{0:X2}' -f $_ }) -join ' ')
+          $unsafe = Join-Path $env:ProgramFiles 'Line ACL Fixture'
+          New-Item -ItemType Directory -Path $unsafe | Out-Null
+          $probe = Join-Path $unsafe 'python.exe'
+          New-Item -ItemType File -Path $probe | Out-Null
+          & icacls.exe $unsafe /grant '*S-1-5-11:W'
+          $wheels = Join-Path $env:RUNNER_TEMP 'wheels'
+          New-Item -ItemType Directory -Path $wheels | Out-Null
+          $dest = Join-Path $env:ProgramFiles 'Modu Diagnose'
+          try {
+            & .\integrations\windows\install.ps1 -Python $probe -Wheels $wheels -Destination $dest
+            'RESULT: accepted'
+          } catch {
+            'MESSAGE: ' + $_.Exception.Message
+            'TYPE: ' + $_.Exception.GetType().FullName
+            'ERRORID: ' + $_.FullyQualifiedErrorId
+            'SCRIPT STACK:'
+            $_.ScriptStackTrace
+            'POSITION:'
+            $_.InvocationInfo.PositionMessage
+            'NET STACK:'
+            $_.Exception.StackTrace
+            if ($_.Exception.InnerException) { 'INNER: ' + $_.Exception.InnerException.ToString() }
+          }
+          'ACES of the fixture folder and its parents:'
+          foreach ($p in $unsafe, $env:ProgramFiles, ($env:SystemDrive + '\')) {
+            $p
+            try {
+              $acl = Get-Acl -LiteralPath $p
+              $sd = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+              '  owner ' + $sd.Owner.Value
+              foreach ($ace in $sd.DiscretionaryAcl) {
+                '  ' + $ace.GetType().Name + ' ' + $ace.AceType + ' flags=' + [int]$ace.AceFlags + ' mask=' + ('{0:X}' -f $ace.AccessMask) + ' sid=' + $ace.SecurityIdentifier
+              }
+            } catch { '  FAILED: ' + $_.Exception.Message + ' @ ' + $_.InvocationInfo.PositionMessage }
+          }
+          'Each test of the access check on the fixture folder, one at a time:'
+          $acl = Get-Acl -LiteralPath $unsafe
+          $sd = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+          foreach ($ace in $sd.DiscretionaryAcl) {
+            foreach ($name in 'flags', 'type', 'sid', 'mask-a', 'mask-b', 'mask-c') {
+              try {
+                switch ($name) {
+                  'flags' { $r = $ace.AceFlags -band [Security.AccessControl.AceFlags]::InheritOnly }
+                  'type' { $r = $ace.AceType.ToString() -ne 'AccessAllowed' }
+                  'sid' { $r = $ace.SecurityIdentifier.Value -notin @('S-1-5-18') }
+                  'mask-a' { $r = $ace.AccessMask -band 0xD0040 }
+                  'mask-b' { $r = $ace.AccessMask -band 0x10000000 }
+                  'mask-c' { $r = $ace.AccessMask -band 0x40000000 }
+                }
+                '  ' + $name + ' ok: ' + $r
+              } catch { '  ' + $name + ' FAILED: ' + $_.Exception.GetType().Name + ' ' + $_.Exception.Message }
+            }
+          }
+          exit 0
+

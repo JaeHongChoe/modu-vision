@@ -351,10 +351,12 @@ def trim_agreement_history(state):
 
 
 def second_item(project, state, request, item):
+    from .line_inference import without_photos
     from .review_queue import entries
     if not item.startswith("second/photo/"):
         raise ApiV2Error(404, "not_found", "검토 항목을 찾을 수 없습니다.")
-    row = next((r for r in entries(project, state, request) if r["id"] == item), None)
+    with without_photos():  # the caller holds the project's lock
+        row = next((r for r in entries(project, state, request) if r["id"] == item), None)
     if not row:
         raise ApiV2Error(404, "not_found", "검토 항목을 찾을 수 없습니다.")
     claim = review_claims.active_claim(state, item)

@@ -51,7 +51,17 @@ test('동등성 확인을 통과한 실행 방식을 적용하고 기준 실행�
   await expect(row(page, 'OpenVINO')).toContainText('적용 중');
   await expect(report).toContainText('적용 중인 확인입니다.');
   const history = page.getByRole('region', { name: '확인 기록' });
-  await expect(history.getByRole('table', { name: '적용 이력' })).toContainText('OpenVINO 적용');
+  await expect(history.getByRole('table', { name: '적용 이력' })).toContainText(
+    'OpenVINO 적용 · 엄격해진 사진 2장',
+  );
+  // 엄격해진 판정은 허용하지만, 적용한 뒤에도 몇 장인지와 어느 사진인지 보인다.
+  await expect(current).toContainText('엄격하게 판정한 평가 사진이 2장');
+  await current.getByText('엄격하게 판정한 사진 보기').click();
+  await expect(current.getByRole('listitem')).toHaveText([
+    'part-0218.png · 재검 → 불합격',
+    'part-0244.png · 합격 → 재검',
+  ]);
+  await expect(current).toContainText('한 번 준비한 모델로 여러 사진을 이어서 판정합니다');
 
   await current.getByRole('button', { name: '기준 실행으로 되돌리기' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '되돌리기' }).click();
@@ -59,6 +69,18 @@ test('동등성 확인을 통과한 실행 방식을 적용하고 기준 실행�
   await expect(history.getByRole('table', { name: '적용 이력' })).toContainText(
     '기준 실행으로 되돌림',
   );
+});
+
+test('이어서 판정하면 결과가 달라지는 모델은 모델 목록과 실행 방식에 사진마다 새로 준비한다고 알린다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/operate/model?fake=fast&accel=stateful');
+  const note = '사진마다 모델을 새로 준비해 판정합니다';
+  await expect(page.locator('.in-use').first()).toContainText(note);
+  await page.getByRole('link', { name: '검사 실행 가속' }).click();
+  await expect(page.getByRole('region', { name: '현재 실행 방식' })).toContainText(note);
+  if (process.env.MV_E2E_SHOTS)
+    await page.screenshot({ path: `${process.env.MV_E2E_SHOTS}/stateful.png`, fullPage: true });
 });
 
 test('동등성을 통과해도 느려진 실행은 결과와 적용 전에 모두 알린다', async ({ page }) => {
@@ -69,7 +91,7 @@ test('동등성을 통과해도 느려진 실행은 결과와 적용 전에 모�
   await expect(report).toContainText('기준 실행 대비 0.82배');
   await expect(report).toContainText('기준 실행보다 느렸습니다');
   await expect(report).toContainText('가속 실행의 중앙값으로 나눈 값');
-  await expect(report).toContainText('합격 후보 기준(양품 확신도)50%');
+  await expect(report).toContainText('판정 기준(양품 확신도)50%');
   await expect(report).toContainText('불합격 기준(불량 확신도)60%');
   await report.getByRole('button', { name: '이 실행 방식 적용…' }).click();
   const dialog = page.getByRole('alertdialog');
@@ -106,7 +128,7 @@ test('판정 기준이 바뀌면 적용한 가속 실행 대신 기준 실행으
   await open(page, '&accel=stale');
   const current = page.getByRole('region', { name: '현재 실행 방식' });
   await expect(current).toContainText('적용했지만 기준 실행으로 판정 중');
-  await expect(current).toContainText('확인한 뒤 판정 기준(기준값·정상 이름표)이 바뀌었습니다.');
+  await expect(current).toContainText('확인한 뒤 판정 기준(기준값·양품 이름표)이 바뀌었습니다.');
   await expect(current).toContainText('가속 실행 1,204회, 기준 실행 37회');
   await expect(page.getByText('이 결과는 적용할 수 없습니다', { exact: false })).toBeVisible();
   await expect(row(page, 'OpenVINO')).toContainText('이전 통과 · 재확인 필요');

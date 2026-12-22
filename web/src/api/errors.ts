@@ -13,6 +13,10 @@ export function errorReferences(code: string, details?: Record<string, unknown>)
       ),
     ];
   }
+  if (code === 'label_confirmation_required') {
+    const ids = details?.photoIds;
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+  }
   const stale = details?.staleDecisionId;
   return typeof stale === 'string' ? [stale] : [];
 }

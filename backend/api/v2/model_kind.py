@@ -44,6 +44,12 @@ def require_model_kind(project, model_id, *, kind=None):
 
 
 def active_model(project, state):
+    """The operating model. A project from before designations were recorded has none until its record is made
+    (``designation.migrate``: at start, and when a project is brought in)."""
+    return designated(project, state) if "designationHistory" in state else None
+
+
+def designated(project, state):
     model_id = state.get("activeModelId")
     entry = state["jobs"].get(model_id, {})
     if (entry.get("kind") == "training" and not entry.get("deletedAt") and not entry.get("inputFormatBlocked")
