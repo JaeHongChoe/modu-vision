@@ -1,6 +1,10 @@
 import { inspection as M } from '../messages';
 
-const WORD: Record<string, string> = { OK: M.verdict.OK, NG: M.verdict.NG, REVIEW: M.verdict.REVIEW };
+const WORD: Record<string, string> = {
+  OK: M.verdict.OK,
+  NG: M.verdict.NG,
+  REVIEW: M.verdict.REVIEW,
+};
 
 /**
  * 지금은 재검인 합격이 판정 당시에 받은 판정(서버 recordedVerdict)과 재검이 된 이유. 지금의 판정이 아니므로

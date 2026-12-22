@@ -815,7 +815,11 @@ URL의 모델 자리에 `operating`을 사용하면 서버가 현재 운영 모�
 
 결정 목록과 검색의 JSON·CSV·JSONL은 무작위 표본 확인(`fieldAssignment.stream=audit`)이 끝나기 전에는 예측 이름표, 점수, 합격 후보 여부와 후보 위치를 가립니다. 해당하는 두 사람 확인은 같은 판정 차수에 두 번째 사람이 동의해야 끝납니다. 가린 값은 없거나 비어 있으므로 0이나 검출 없음으로 세지 마십시오. 원장과 이미 보낸 통보는 바뀌지 않습니다. `GET /decision-search`의 `verdict`는 목록에 표시되는 판정으로 거릅니다. 두 사람 확인을 기다리는 합격은 `재검`으로 찾습니다.
 
-`handoutStop`은 합격으로 답했지만 지금 통보나 사본으로 내보내면 재검이 되는 이유 `{code,message}`입니다. 결정 목록과 검색, `GET /inspections/{id}/photos`에 있으며 막힘이 없으면 null입니다. `verdict`와 집계는 답한 판정 그대로입니다. 합격 기록을 다른 시스템의 기준으로 쓸 때는 이 값이 없는지 함께 확인하십시오.
+지금 내보내지 않는 합격은 결정 목록과 검색(JSON, CSV, JSONL), `GET /inspections/{id}/photos`, 검사 결과 CSV, 새 보고서에서 재검입니다. 결정 기록의 `verdict`는 `재검`이고 `reasons`와 `reasonDetails`에 이유가 있습니다. 검사 사진은 `verdict`와 사람이 답한 `decision`이 `REVIEW`이고 `reasonCode`와 `reasonMessage`에 이유가 있습니다. `handoutStop`은 같은 이유 `{code,message}`이며 막힘이 없으면 null입니다. 두 번째 사람을 기다리는 합격은 `handoutStop` 없이 `secondCheck: "pending"`으로 구별합니다.
+
+`recordedVerdict`는 그때 답한 판정(결정 기록은 `합격`, 검사 사진은 `OK`)이며 현재 판정과 다를 때만 있습니다. CSV의 열 제목은 `당시 판정`입니다. 이력이므로 부품을 내보내는 기준으로 쓰지 마십시오. 첫 판정을 가려야 하는 사용자에게는 보내지 않습니다. 검사 요약의 수량, `GET /decision-search`의 `verdict` 거르기, 하루 집계, 추이와 확인할 일 목록은 저장된 판정으로 세므로, 답한 뒤에 막힌 합격을 아직 합격으로 셉니다.
+
+이미 발행한 보고서의 상태에는 `issuedAt`(발행 시각, UTC)이 있고 파일 응답에는 `X-Issued-At`이 있습니다. 그 안의 현재 판정은 발행할 때의 판정입니다. 지금의 판정이 필요하면 보고서를 새로 만드십시오.
 
 `GET /projects/{p}/decision-search`도 `format=csv`와 `format=jsonl`을 지원한다. 검색 조건과 기간, 최신순을 그대로 적용하며 한 번에 최대 200건이다. 다음 쪽은 X-Next-Cursor 값을 `after`에 넣고 기간과 검색 조건을 유지한다. 결정 목록과 검색이 반환하는 CSV와 JSON 줄 파일의 X-Record-Count 응답 헤더는 해당 파일의 결정 건수다. 결정 목록과 검색 CSV의 끝에서 두 번째 열은 `부품 번호`다. 자동으로 붙인 모델 이름의 생성 시각도 X-Modu-Timezone에 맞춘다. CSV의 `시각`과 `모델 생성 시각` 열 제목은 그 표시 시간대를 괄호에 적는다(예: `시각(Asia/Seoul)`). 요청에 시간대가 없으면 설치 시간대(`MV_TIMEZONE`, 없으면 서버 시계)다. JSON과 JSON 줄은 UTC ISO 8601 그대로다.
 

@@ -55,11 +55,11 @@ Open: a line resend asks `line_inference.py`'s own conditions; the approval card
 
 Conflicts today with `957a4f587`: `carried.py`, `verdicts.py`, `inspection.py`, `inspection_contract.py`, `web/src/domain/inspection.ts`. Both sides set `carried.VERSION` to 5, so the joined tree needs 6. The exits table must then also say that a file in the pass folder of a per-verdict copy is taken back when the second check is turned on, and that a model's pass is a re-check while a person's word on an identical picture is not a confirmed pass.
 
-**Changes with the join (ruling of 2026-12-23).** Wherever one current verdict is read, a pass that may not leave now will read 재검 with its reason: list, search and their filters, photo lists and rows, CSV, JSONL, the table for signature and its processing state, counts, the review queue, the assistant and the answer to a change. What was said at the time moves to a field or column named as history. On this head these exits still give the pass of that time with `handoutStop`; only notices, sorted folders and live folders give 재검.
+**One current verdict at every exit (ruling of 2026-12-23): built, except the places that count or filter by the stored word.** See section 9.
 
 For the other branches:
 
-- fx-linehard-1: the first line answer and the resend call `Stops(project, state, ledger).reason(record)`; the two rows `line_answer` and `line_resend` are strict expected failures until then. On this head a stop does not rewrite the listed verdict and `handoutStop` names it; the ruling below changes that, and one function then does it for every exit. Reading settlements brought back by an undo and a person's own line pass against a later reject elsewhere are also its part.
+- fx-linehard-1: the first line answer and the resend call `Stops(project, state, ledger).reason(record)`; the two rows `line_answer` and `line_resend` are strict expected failures until then. The answer of a line decision or of its undo (`line_inference.confirm_line`, `settle_line`) still gives the stored word: an undo that brings a repeated line pass back under a hold answers 합격 while every list gives 재검. It should put the answer through `pass_stops.current`. Reading settlements brought back by an undo and a person's own line pass against a later reject elsewhere are also its part.
 - rc-perf-1: `model_files` is one entry in `CONDITIONS`; it needs `modelFingerprint` in `basis` and in the line record.
 - rc-drift-1: `field_reviews.py` copies `afterRevision` and `afterRegion` into its `secondOpinion` and uses `opinions.with_agreements`; its miss rule belongs in `operation_trends.held_as`; the renamed drift functions are read in `pass_stops._change_watch` and `_line`. Line records keep no hold state from their arrival, so only the present hold is read.
 - ft-regionalign-1: a region hidden since the verdict becomes a condition at the join.
@@ -124,3 +124,32 @@ Product code last changed at `88f74f950`; later commits are documents only.
 The one hosted failure is `test_tls_and_supplied_pair`, which fails there on the base as well. The four `mvl` failures pass hosted and come from the Mac: `test_api_v2.py::test_same_class_across_korean_folder_spellings_keeps_its_first_name[NFC]` and `[NFD]`, `test_crosscheck_allowed_folders_2026_12_20.py::test_exact_filesystem_names`, `test_inspection_runs.py::test_inspection_upload_limit_counts_photo_bytes_and_bounds_multipart`.
 
 Not run: the whole backend suite, the other browser specs, anything on a GPU, and the join with the finished cut.
+
+## 9. One current verdict at every exit
+
+Built in `0923b99a9` and `0f4cdd432`. A pass that `pass_stops` does not let out reads 재검 with the reason of its condition at every exit that shows one verdict. `pass_stops.current(word, held)` is the one function; `pass_stops.put(row, held, keys)` writes it into a row. What was said at the time is `recordedVerdict` in JSON and JSONL and `당시 판정` as a column and on the screens.
+
+| Part | State | Functions |
+| --- | --- | --- |
+| (a) the table for signature, its processing state, the cover | built; the state is `합격 보류 · 재검 필요` | `report_tables.py`, `report_cover.py` |
+| (a) a report already issued | same bytes as issued; `issuedAt`, `X-Issued-At`, the moment in the file name and on the screen | `reports.py` |
+| (b) list, search rows, photos, rows, CSV, JSONL | built | `decision_records.decision_response`, `inspection.current_verdicts` |
+| (b) a copy for a project that cannot be read | 재검 | `copy_verdict.copy_verdict` |
+| (c) the assistant, its approval card | built | `runtime.standing_verdicts`, `decision_preview.py` |
+| (c) the answer to a change of a photo or region | built | `inspection.change_decision`, `review_region` |
+| (c) the answer to a change of a line record | open, `line_inference.py` | `confirm_line`, `settle_line` |
+| (d) counts, filters, trends, drift, review queue | not built, needs a stored table | strict expected failures `open, locks series:` |
+
+For a photo both `verdict` and a person's `decision` become `REVIEW`; `decision` stays null when nobody answered. A person can confirm such a pass directly, without marking it as a change of the model's answer. A pass that waits for its second person reads the same and has `secondCheck: "pending"` in place of `handoutStop`. `humanVerdict`, `modelVerdict` and `overrideHistory` stay as they are: each names whose answer it is.
+
+**(d): size and smallest design.** The counts are kept by triggers in the inspection's own database, and the filters, the day summary, the trends and the queue select in SQL by the stored word. To agree, the stops have to be stored. Smallest design: a table `current_holds(id, code)` in the decision ledger, and one stamp over the settings the conditions read and the highest reject number. When the stamp differs, the thread that compares a project at its start rebuilds the table; a decision updates its own records in its transaction. Counts subtract the held passes, filters and the queue join the table. Estimate 2 to 3 days with tests. The time `Stops.reason` takes per record has not been measured and decides whether the rebuild is short enough.
+
+**Expectations that changed in `test_one_verdict_at_every_exit.py`.**
+
+- `STATES`: every state with a stop gives `(재검, 재검, reason)` where it gave `(합격, 재검, reason)`; unreadable settings give `(재검, none sent, reason)`.
+- `HISTORY` is now `SHOWN`, with new columns for JSONL, photo rows and the assistant's photos and records; each also checks `recordedVerdict` or `당시 판정`.
+- `COUNTS` is apart from it: five counts and filters, strict expected failures for the states that stop a pass.
+- Settings that cannot be read, settings from before the pass, the named condition, and the undo cases: the lists give 재검 with the reason.
+- New: the answer to a change, the approval card, an issued report, the direct confirmation of a held pass.
+
+**The list of the review.** `review_counts.py` does not exist at `59674d8dc` or here. `report_files.py:36-57` writes the evaluation file of a model report, which holds no verdict of an inspected photo. The other places were as described.

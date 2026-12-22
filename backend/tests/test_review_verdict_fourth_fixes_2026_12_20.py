@@ -146,7 +146,9 @@ def test_a_second_person_who_takes_a_disagreement_back_is_asked_again(team, monk
         revision=shown["decisionRevision"], policyRevision=summary["policyRevision"]))
     assert undone.status_code == 200, undone.text
     shown = photo(api, run)
-    assert shown["decision"] == "OK" and not shown["needsReview"] and shown["secondCheck"] == "pending", shown
+    # The pass that waits reads as a re-check; what the person said stands in the field of the history.
+    assert (shown["decision"], shown["recordedVerdict"]) == ("REVIEW", "OK"), shown
+    assert not shown["needsReview"] and shown["secondCheck"] == "pending", shown
     assert passed(api, run) == 0
     # The check is blind again: the second person's record list does not show the first decision.
     record = next(row for row in clients["member"].get(base + "/decisions").json()["items"]

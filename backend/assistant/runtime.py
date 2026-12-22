@@ -233,7 +233,9 @@ def standing_verdicts(shown, rows):
     (``inspection.current_verdicts``). A class of a sorting run may be named OK or NG: with a prediction only a pass
     or fail verdict is replaced."""
     for item, row in zip(shown, rows):
-        judged = row.get("verdict") in ("OK", "NG") or (row.get("verdict") == "REVIEW" and not row.get("prediction"))
+        # A photo judged as pass or fail names its good label; a photo of a sorting run has none.
+        judged = row.get("verdict") in ("OK", "NG") or (row.get("verdict") == "REVIEW" and (
+            not row.get("prediction") or row.get("appliedNormalLabel") is not None))
         if row.get("needsReview"):
             item["verdict"] = "REVIEW"
         elif row.get("closureReason"):

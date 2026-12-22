@@ -408,6 +408,33 @@ def report(case):
     return row["현재 판정"], stop
 
 
+def _for_the_assistant(answer):
+    """The page as the assistant's model gets it: known fields only (``Runtime.compact``)."""
+    from backend.assistant import runtime
+
+    known = object.__new__(runtime.Runtime).compact(dict(labels={}), answer)
+    if "decisionId" not in answer["items"][0]:
+        runtime.standing_verdicts(known["items"], answer["items"])
+    return known["items"]
+
+
+def _told(case, row, reason):
+    listed, _, stop = case.expected
+    assert WORDS[row.get("recordedVerdict")] == _then(case, case.state) or not stop and case.state not in WAITING, row
+    return WORDS[row["verdict"]], stop if stop and reason == stop else None
+
+
+def assistant_photos(case):
+    row, = _for_the_assistant(case.api.get(case.run + "/photos").raise_for_status().json())
+    return _told(case, row, row.get("reasonCode"))
+
+
+def assistant_records(case):
+    row, = [row for row in _for_the_assistant(case.api.get(case.base + "/decisions?newestFirst=true").raise_for_status().json())
+            if row["decisionId"] == case.id]
+    return _told(case, row, next(iter(row["reasons"]), None))
+
+
 def _count(passed, waits):
     assert passed + waits == 1, (passed, waits)
     return PASS if passed else REVIEW
@@ -419,7 +446,8 @@ def summary_count(case):
 
 
 HANDING_OUT = (notice, sorted_folder, live_folder)
-SHOWN = (decision_list, search, exported, decision_file, photo_list, photo_rows, inspection_file, report)
+SHOWN = (decision_list, search, exported, decision_file, photo_list, photo_rows, inspection_file, report, assistant_photos,
+         assistant_records)
 
 
 def day_count(case):
@@ -438,9 +466,11 @@ def pass_filter(case):
 
 
 def to_confirm(case):
-    """Is the photo in the list of what a person has to confirm?"""
-    items = case.api.get(case.base + "/review").raise_for_status().json()["items"]
-    return REVIEW if any(str(item["id"]).endswith(case.id) for item in items) else PASS
+    """Is the photo in the list of what a person has to confirm? A second check is in the list of the other person."""
+    items = [item for reader in (case.api, case.other)
+             for item in reader.get(case.base + "/review").raise_for_status().json()["items"]]
+    return REVIEW if any(str(item["id"]).endswith(case.id) or item["kind"] == "second" and item["run"] == run_id(case.run)
+                         for item in items) else PASS
 
 
 COUNTS = (summary_count, day_count, search_filter, pass_filter, to_confirm)
@@ -1116,6 +1146,17 @@ def change_answer(case, row):
     return _one_word(row, _stop(row), _then(case, case.state)), _stop(row)
 
 
+def approval_card(case, tool, revision, *, who="admin", **more):
+    """What the assistant shows a person before they approve a change."""
+    from backend.assistant.decision_preview import decision_preview
+
+    app = case.api.app
+    user = next(user for user in app.state.accounts.users() if user["username"] == who)
+    target = dict(project_id=case.base.rsplit("/", 1)[1], jid=run_id(case.run), pid=1, revision=revision,
+                  policyRevision=case.api.get(case.run).json()["policyRevision"], **more)
+    return decision_preview(app.state.core, user, tool, target)["review"]
+
+
 ON_PHOTOS, ON_THE_LINE = (notice, sorted_folder, live_folder), (line_notice, line_answer, line_resend)
 # Every function of the product through which a stored pass leaves or is shown, and the exits above that go through it.
 # ``test_every_way_out_has_a_row`` finds them in the code: a new one without a row here fails.
@@ -1136,6 +1177,9 @@ WAYS_OUT = {
     "inspection.review_region": (change_answer,),
     "inspection.csv_chunks": (inspection_file,),
     "report_tables.make_inspection": (report,),
+    "runtime.Runtime": (assistant_photos, assistant_records),
+    "decision_preview._inspection_after": (approval_card,),
+    "decision_preview._from_inspection": (approval_card,),
     "line_inference.infer": (line_answer, line_resend),
     # They answer the person who has just decided on a screen, not the line: the record as it now stands.
     "line_inference.confirm_line": (line_list,),
@@ -1158,14 +1202,14 @@ def test_every_way_out_has_a_row():
                        getattr(getattr(call.func, "value", None), "id", None))
                       for call in ast.walk(part) if isinstance(call, ast.Call)}
             answers = [*getattr(part, "decorator_list", ()), *filter(None, [getattr(part, "returns", None)])]
-            if ({"Stops", "handout_stops", "stopped_passes", "current_verdicts", "copy_verdict", "copy_file"}
+            if ({"Stops", "handout_stops", "stopped_passes", "current_verdicts", "standing_verdicts", "copy_verdict", "copy_file"}
                     & {name for name, _ in called}
                     or ("post", "webhook_transport") in called
                     or any(isinstance(node, ast.Name) and node.id == "LineDecision" for answer in answers for node in ast.walk(answer))):
                 found.add(f"{file.stem}.{part.name}")
     assert found == set(WAYS_OUT)
     named = {exit for exits in WAYS_OUT.values() for exit in exits}
-    assert named == {*HANDING_OUT, *SHOWN, *ON_THE_LINE, line_list, change_answer} and set(HANDING_OUT) == set(ON_PHOTOS)
+    assert named == {*HANDING_OUT, *SHOWN, *ON_THE_LINE, line_list, change_answer, approval_card} and set(HANDING_OUT) == set(ON_PHOTOS)
 
 
 @pytest.fixture
@@ -1245,11 +1289,58 @@ def test_an_undo_that_brings_a_repeated_pass_back_is_asked_what_changed_since(si
     assert {exit.__name__: exit(case) for exit in HANDING_OUT} == {exit.__name__: PASS for exit in HANDING_OUT}
     now = REVIEW if reason else PASS
     case.expected = (now, now, reason)
+    card = approval_card(case, "undo_inspection", row["decisionRevision"] + 1, who="member")
+    assert card["reviewAfterUndo"] == bool(reason) and card["previous"] == "OK", card
     back = _undo(case.other, case, row["decisionRevision"] + 1)
     assert back["decision"] == ("REVIEW" if reason else "OK") and back["decisionSourceRun"], back
     assert change_answer(case, back) == (now, reason)
     assert {exit.__name__: exit(case) for exit in HANDING_OUT} == {exit.__name__: now for exit in HANDING_OUT}
     assert {exit.__name__: exit(case) for exit in SHOWN} == {exit.__name__: (now, reason) for exit in SHOWN}
+
+
+def test_a_pass_that_is_a_re_check_now_is_confirmed_like_any_other_photo(reviewers, monkeypatch):
+    """The model's pass under a hold is a photo a person has to confirm: no override is asked for, the card before it
+    says so, and a person's pass stands."""
+    case = Case(reviewers, monkeypatch).automatic()
+    refused = stand.decide(case.api, case.run, case.summary, 1, "OK", 0, visibleMs=600)
+    assert (refused.status_code, refused.json()["code"]) == (409, "already_decided")
+    hold(case.project)
+    card = approval_card(case, "review_inspection", 0, decision="OK", override=False, closureReason=None)
+    assert (card["previous"], card["initial"], card["recordedVerdict"]) == (None, "REVIEW", "OK"), card
+    answer = stand.decide(case.api, case.run, case.summary, 1, "OK", 0, visibleMs=600)
+    assert answer.status_code == 200, answer.text
+    case.expected = (PASS, PASS, None)
+    assert change_answer(case, answer.json()) == (PASS, None)
+    assert {exit.__name__: exit(case) for exit in SHOWN} == {exit.__name__: (PASS, None) for exit in SHOWN}
+
+
+def test_an_issued_report_stays_the_record_of_its_day(reviewers, monkeypatch):
+    """It is not written again when a pass in it is none any more, and it says when it was issued."""
+    case = Case(reviewers, monkeypatch).automatic()
+
+    def issue():
+        job = case.api.post(case.run + "/reports").raise_for_status().json()
+        for _ in range(600):
+            job = case.api.get(f"{case.base}/report-jobs/{job['id']}").raise_for_status().json()
+            if job["state"] not in ("accepted", "running"):
+                break
+            time.sleep(.05)
+        assert job["state"] == "completed", job
+        return job
+
+    def file(job):
+        return case.api.get(job["downloadUrls"]["html"]).raise_for_status()
+
+    first = issue()
+    given = file(first)
+    assert "합격 보류 · 재검 필요" not in given.text and "이 보고서를 만든 시각의 판정" in given.text
+    hold(case.project)
+    again = file(first)
+    assert again.content == given.content
+    assert again.headers["x-issued-at"] == first["issuedAt"] and "report-issued-" in again.headers["content-disposition"]
+    assert case.api.get(f"{case.base}/report-jobs/{first['id']}").json() == first
+    new = file(issue()).text
+    assert all(words in new for words in ("합격 보류 · 재검 필요", pass_stops.RECORDED_HEADING, pass_stops.SINCE["drift_hold"]))
 
 
 def test_the_undo_of_a_settlement_brings_back_the_reject_never_a_pass(reviewers, monkeypatch):

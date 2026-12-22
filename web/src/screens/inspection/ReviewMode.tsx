@@ -1066,7 +1066,9 @@ export function ReviewMode({
                   </span>
                 ) : isCarried(row) && row.decision !== null ? (
                   <>
-                    <strong>{RF.carriedTitle(decisionWord(saidDecision(row) ?? '', sorting))}</strong>
+                    <strong>
+                      {RF.carriedTitle(decisionWord(saidDecision(row) ?? '', sorting))}
+                    </strong>
                     <span className="muted">{RF.carriedNote}</span>
                   </>
                 ) : confirmed ? (

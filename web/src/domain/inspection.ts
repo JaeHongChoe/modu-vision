@@ -390,9 +390,7 @@ export function decisionStatus(row: InspectionRow, who: string | null, sorting =
   const said = saidDecision(row);
   if (said !== null) {
     const first =
-      sorting && !row.closureReason
-        ? M.sorted(said, who)
-        : M.decisionDone(decisionWord(said), who);
+      sorting && !row.closureReason ? M.sorted(said, who) : M.decisionDone(decisionWord(said), who);
     if (!row.secondCheck) return first;
     const opinion = secondCheckText(row.secondCheck);
     return opinion ? `${first} · ${opinion}` : first;

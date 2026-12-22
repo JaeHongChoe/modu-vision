@@ -159,4 +159,9 @@ def test_a_repeated_reject_is_the_word_of_its_author_until_they_take_it_back(tak
     answer = decide(second, run, author.get(run).json(), 1, "OK", row["decisionRevision"], visibleMs=600)
     assert answer.status_code == 200, answer.text
     ended = taken_back in ("here", "on the original")
-    assert passed(author, run) == int(ended) and photo(author, run)["decision"] == ("OK" if ended else None)
+    row = photo(author, run)
+    # Taken back only here, the original still rejects the same picture: the pass is a re-check at every exit.
+    assert (row["decision"], row.get("recordedVerdict"), row["reasonCode"] == "conflicting_decisions") == {
+        "here": ("REVIEW", "OK", True), "on the original": ("OK", None, False)}.get(
+            taken_back, (None, None, row["reasonCode"] == "conflicting_decisions")), row
+    assert passed(author, run) == int(ended)

@@ -1388,6 +1388,12 @@ def _stored_equals_rebuild(project, run):
             assert stored == set(rows), (table, stored, rows)
 
 
+def said(row, key="decision"):
+    """What was said of a listed photo. A pass that waits for its second person or may not leave now reads as a
+    re-check (``pass_stops.put``); the history field holds the word that the derivation gives."""
+    return row.get("recordedVerdict", row[key]) if row[key] == "REVIEW" else row[key]
+
+
 def _check_photos(api, base, project, run, models, clients=None):
     from backend.tests.test_carried_decisions import run_id
 
@@ -1401,13 +1407,14 @@ def _check_photos(api, base, project, run, models, clients=None):
     for pid, (model, path) in models.items():
         row = items[pid]
         out = model.stored
-        assert (row["decision"], bool(row["needsReview"])) == (out["decision"], out["needsReview"]), (path, row, out)
+        assert (said(row), bool(row["needsReview"])) == (out["decision"], out["needsReview"]), (path, row, out)
         passing = photo_passes(out, model.base)
         model.check(path)                                                   # 1, 2 (with the history)
         if out["needsReview"] or (out["decision"] is None and model.base["verdict"] == "REVIEW"):
             assert (run_id(run), str(pid)) in queue, (path, row)            # 4
-        counted = not row["needsReview"] and (row["decision"] == "OK" or (row["decision"] is None and row["verdict"] == "OK"))
-        assert counted == passing, (path, row)                              # 3 (what a count and a report read)
+        counted = not row["needsReview"] and (said(row) == "OK" or (row["decision"] is None and said(row, "verdict") == "OK"))
+        assert counted == passing, (path, row)                              # 3 (what a count reads)
+        assert row.get("recordedVerdict") is None or "OK" not in (row["decision"], row["verdict"]), (path, row)
         if clients and row["decision"] and not row["needsReview"] and row.get("secondCheck") not in (None, "agreed"):
             # 4: a decision that waits for its second person is asked of one, also after an undo brought it
             # back and after the second person took a disagreement back (RV4-7).
@@ -1454,7 +1461,7 @@ def _real_photo_act(clients, run, summary, pid, action, source_run=None):
     # verdict; giving the other one of pass and reject is recorded as a disagreement.
     assert found[0].get("blind") and "decision" not in found[0], found[0]
     # Construct the opposite vote from the manager's view. The inspector's photo is also blind.
-    first = photo(clients["admin"], run, pid)["decision"]
+    first = said(photo(clients["admin"], run, pid))
     assert first in ("OK", "NG")
     if action[1] == "member":
         assert current["decision"] is None

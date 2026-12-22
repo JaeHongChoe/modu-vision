@@ -385,6 +385,8 @@ def test_the_folder_of_a_copy_is_one_decision_that_takes_further_conditions(monk
     assert decide_copy("합격", photo, {}, now()) == ("재검", "region")
     assert decide_copy("불합격", photo, {}, now()) == ("불합격", None)
     assert decide_copy("합격", photo, {}, now("sorting")) == ("합격", None)
+    # No project to ask is no pass: what cannot be asked is not "nothing in the way".
+    assert decide_copy("합격", photo, {}, now(state=None, stops=None)) == ("재검", pass_stops.UNREADABLE)
 
 
 def test_listings_read_a_line_pass_through_the_derivation_of_a_resend(reviewers, line, monkeypatch):
@@ -697,7 +699,8 @@ def test_the_assistant_reads_out_the_verdict_that_stands():
         dict(verdict="REVIEW", decision="NG", closureReason="파손"),
         dict(verdict="REVIEW", decision="OK", prediction="OK"),   # a class named OK in a sorting run
         dict(verdict=None, decision="OK", prediction="OK"),
+        dict(verdict="REVIEW", decision="OK", prediction="OK", appliedNormalLabel="OK"),   # judged as pass or fail
     ]
     shown = [{k: r[k] for k in ("verdict",) if r[k]} for r in rows]
     standing_verdicts(shown, rows)
-    assert [r.get("verdict") for r in shown] == ["OK", "REVIEW", "REVIEW", "OK", "NG", "REVIEW", "NG", "REVIEW", None]
+    assert [r.get("verdict") for r in shown] == ["OK", "REVIEW", "REVIEW", "OK", "NG", "REVIEW", "NG", "REVIEW", None, "OK"]

@@ -1430,6 +1430,13 @@ def checking(project):
         return dict(state)
 
 
+def _nothing_kept(project):
+    """No ledger and no inspection yet: there is nothing to compare, and a page that is only read creates neither."""
+    directory = store.v2_dir(project)
+    runs = directory / "inspections"
+    return not (directory / decision_records.FILE).exists() and (not runs.is_dir() or next(runs.iterdir(), None) is None)
+
+
 def ready(project):
     """Has this process compared the project's records with its inspections, and does that still hold?"""
     key = _key(project)
@@ -1447,7 +1454,8 @@ def compare(project):
     with _guard:
         running = _comparing.get(key)
         if running is None:
-            if (key in _built and key not in _stale) or key in _checking or not store.v2_dir(project).is_dir():
+            if ((key in _built and key not in _stale) or key in _checking or not store.v2_dir(project).is_dir()
+                    or _nothing_kept(project)):
                 return False
             if key in _failed and time.monotonic() < _failed[key][0]:
                 return False
@@ -1484,7 +1492,7 @@ def require_ready(project, *, named=False):
     (the first start after an upgrade or a restore can take a while): it is told to come back, with how far
     the check is. While the comparison cannot be done, nothing is answered either. ``named``: a request outside the
     project's own paths (the home summary) also names it."""
-    if ready(project) or not store.v2_dir(project).is_dir():
+    if ready(project) or not store.v2_dir(project).is_dir() or _nothing_kept(project):
         return
     compare(project)
     with _guard:
