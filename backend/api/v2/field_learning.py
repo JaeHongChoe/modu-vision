@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
 from backend.assistant.catalogue import policy
-from . import decision_records, evaluation_jobs, inspection, model_manifests, photo_pages, receiving, response_models, routes, store
+from . import decision_records, evaluation_jobs, inspection, model_manifests, photo_pages, reader_view, receiving, response_models, routes, store
 from .designation import FieldAssessment
 from .errors import ApiV2Error, not_found
 from .original_input import require_original
@@ -194,9 +194,11 @@ def annotate_pending(project, state, items, photos):
             item.update(pendingTrial=event["trial"], pendingSorting=event["sorting"])
 
 
-def record(project, did, expected=None, *, require_revision=False):
+def record(project, did, expected=None, *, require_revision=False, seen=None):
     with decision_records.connection(store.v2_dir(project)) as db:
-        row = db.execute("select body from mes.decisions where id=?", (did,)).fetchone()
+        if seen:
+            seen.ledger(db)
+        row = db.execute("select body from decisions where id=?", (did,)).fetchone()
     if not row:
         raise ApiV2Error(404,"unknown_decision","판정 기록을 찾을 수 없습니다.")
     d=json.loads(row[0])
@@ -207,6 +209,8 @@ def record(project, did, expected=None, *, require_revision=False):
     root=inspection.receipt(project,run)
     with inspection.connection(root) as db:
         db.execute("BEGIN")
+        if seen:
+            seen.run(db, run)
         photo=inspection.photo(db,int(pid))
         details = inspection.carry.read(db, int(pid)) or {}
         if details.get("needsReview") and (details.get("inputIssue") or details.get("modelInputIssue")):
@@ -235,7 +239,10 @@ def record(project, did, expected=None, *, require_revision=False):
 def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate:
     project=routes._project(request)
     d,photo,file=record(project, body.decisionId, body.decisionRevision,
-                        require_revision=bool(getattr(request.state, "team_actor", None)))
+                        require_revision=bool(getattr(request.state, "team_actor", None)),
+                        seen=reader_view.of(request, project))
+    if decision_records.hidden_review(d, store.metadata(project)[0], getattr(request.state, "blind_reader", None)):
+        raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 이름표 후보로 보낼 수 있습니다.")
     if inspection.failed(photo) or _closed(d, photo):
         raise ApiV2Error(409, "invalid_field_candidate",
                          "처리하지 못한 사진은 이름표 후보로 보낼 수 없습니다. 다시 촬영한 사진을 사용하십시오.")

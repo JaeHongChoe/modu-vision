@@ -119,6 +119,23 @@ def second_check_matches(check, key, jid, row):
         return False
 
 
+def basis_of(opinion):
+    """``hidden`` or ``readable``: what the second person could know of the first opinion, as it was stored with
+    theirs; ``unknown`` for an opinion of a version that did not store it."""
+    return {True: "hidden", False: "readable"}.get(opinion.get("firstOpinionHidden"), "unknown")
+
+
+# The word for hiding stands only where the fact was stored with the opinion.
+BASIS_LABELS = {"hidden": "첫 판정이 가려진 상태에서 제출", "readable": "첫 판정을 볼 수 있는 상태에서 제출", "unknown": "기록 없음"}
+
+
+def photo_basis(state, jid, pid, revision):
+    """``basis_of`` the second opinion on this decision of an inspected photo, None without one."""
+    results = state.get("reviewResults")
+    found = results.get(f"second/inspection/{jid}-{pid}/{revision}") if isinstance(results, dict) else None
+    return basis_of(found) if isinstance(found, dict) else None
+
+
 def second_key(kind, identifier, revision, percent):
     key = f"{kind}/{identifier}/{revision}"
     return key if percent == 100 or int(hashlib.sha256(key.encode()).hexdigest(), 16) % 100 < percent else None
@@ -141,7 +158,15 @@ def inspection_check_outcome(state, run_id, row):
     return "agreed" if results[key]["action"] == "agree" else "disagreed"
 
 
-def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False):
+def hidden_checks(db, state, run_id, reader, photo_ids=None):
+    """Pending confirmations by someone else. The caller holds the run snapshot."""
+    if not reader or state.get("secondCheckBlind", True) is False:
+        return set()
+    return {pid for pid, outcome in inspection_check_outcomes(
+        db, state, run_id, photo_ids, exclude_actor=reader) if outcome == "pending"}
+
+
+def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False, exclude_actor=None):
     """Sample the current confirmations, optionally only the visible page.
 
     Use the run's compact journal and status index, without reading photos, model
@@ -155,29 +180,31 @@ def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=Fals
     if "decisions" not in tables:
         return
     sql = """select d.pid, d.revision, d.event, d.decision, d.actor, d.at
-             from decisions d join status_items s on s.id=d.pid
+             from main.decisions d join main.status_items s on s.id=d.pid
              where d.event='decision' and d.revision>0 and d.actor!=''
                and trim(d.decision)!='' and s.blocked=0 and s.pending=0 and s.processed=1
                and s.bucket=json_quote(d.decision)
-               and not exists (select 1 from decisions newer
+               and not exists (select 1 from main.decisions newer
                                where newer.pid=d.pid and newer.revision>d.revision)"""
     if "decision_notes" in tables:
-        sql += """ and not exists (select 1 from decision_notes n
+        sql += """ and not exists (select 1 from main.decision_notes n
                                    where n.pid=d.pid and n.revision=d.revision)"""
     if photo_ids is not None:
         sql += " and d.pid in (" + ",".join("?" for _ in photo_ids) + ")"
     if ordered:
         sql += " order by d.pid"
     for row in db.execute(sql, photo_ids or ()):
+        if row["actor"] == exclude_actor:
+            continue
         if outcome := inspection_check_outcome(state, run_id, row):
             yield row["pid"], outcome
 
 
-def pending_check_page(db, state, run_id, *, after, before, limit):
+def pending_check_page(db, state, run_id, *, after, before, limit, outcomes=inspection_check_outcomes):
     """Count the current range and keep only one page, even when earlier rows have disappeared."""
     ids = deque(maxlen=limit)
     total = preceding = 0
-    for pid, outcome in inspection_check_outcomes(db, state, run_id, ordered=True):
+    for pid, outcome in outcomes(db, state, run_id, ordered=True):
         if outcome != "pending":
             continue
         total += 1
@@ -195,10 +222,10 @@ def pending_check_page(db, state, run_id, *, after, before, limit):
 CHECK_LABELS = {"pending": "대기", "agreed": "동의", "disagreed": "다른 의견", "unmatched": "대조 불가"}
 
 
-def inspection_check_progress(db, state, run_id, *, by_photo=None):
+def inspection_check_progress(db, state, run_id, *, by_photo=None, outcomes=inspection_check_outcomes):
     """Count the same sample for every role, including the first reviewer."""
     counts = dict(pending=0, agreed=0, disagreed=0, unmatched=0)
-    for pid, outcome in inspection_check_outcomes(db, state, run_id):
+    for pid, outcome in outcomes(db, state, run_id):
         counts[outcome] += 1
         if by_photo is not None:
             by_photo[pid] = CHECK_LABELS[outcome]

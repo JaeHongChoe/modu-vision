@@ -1,4 +1,5 @@
 """Project access policy shared by the core router and the team listener."""
+import json
 import sys
 from contextlib import nullcontext
 from datetime import datetime, timezone
@@ -92,11 +93,29 @@ def enforce(request: Request):
 
     if project:
         params = request.path_params
+        if reader := review_reader(project, state, actor, assigned):
+            request.state.review_reader = reader
+            if hidden := hidden_reader(state, actor, assigned):
+                # Every record is read through ``reader_view``: nothing is left to blank out afterwards.
+                request.state.hidden_reader, request.state.hidden_state = hidden, state
+            elif state.get("secondCheckBlind", True):
+                request.state.blind_reader = reader
+            if state.get("secondCheckBlind", True) and not (hidden and route_name in OPEN_TOTALS):
+                if route_name in {"operation_trends", "drift_report", "copy_inspection",
+                                  "create_inspection_report", "create_model_report", "download_report",
+                                  "field_summary", "compare_field", "decision_summary", "freeze_holdout",
+                                  "calibration_preview", "reject_safety", "apply_calibration"}:
+                    from .decision_records import require_settled_photos
+                    require_settled_photos(project, state, reader, lines=route_name not in LINE_BLIND_TOTALS,
+                                           run=reported_run(project, route_name, params))
+        if (route_name == "review_region" and getattr(request.state, "blind_reader", None)
+                and str(params.get("pid")).isdecimal()):  # anything else is refused by the route's own check
+            require_open_regions(project, state, params, actor["username"])
         if "jid" in params:
             request.state.inspection_archives = state.get("archivedInspections", {})
         # Use the same project snapshot as the permission check, including on status polls.
         if route_name in ("inspection_status", "inspection_results", "inspection_rows", "inspection_csv",
-                          "review_inspection", "review_region") and "jid" in params:
+                          "review_inspection", "review_region", "undo_inspection", "cancel_inspection") and "jid" in params:
             request.state.inspection_check_state = state
             if route_name == "inspection_status" and actor and "inspect" in allowed_actions(assigned):
                 request.state.inspection_claims = review_claims.inspection_claims(state, params["jid"], actor["username"])
@@ -115,6 +134,160 @@ def enforce(request: Request):
         if any(review_claims.active_claim(state, key).get("owner") not in (None,user) for key in item_keys):
             raise ApiV2Error(409,"claimed","다른 사람이 검토 중입니다.")
 
+
+def review_reader(project, state, actor, assigned=None):
+    """Who must not be told another person's verdict that still waits for a second person; None for a manager.
+
+    A manager who takes a second check is its second person like anyone else: while they hold one, every pending
+    first verdict is hidden from them too (one rule for every answer, so no total or list gives it away). What they
+    read before taking it is not tracked."""
+    if not actor:
+        return None  # a single-user installation has no second person
+    name = actor["username"]
+    if (assigned or role(state, actor)) not in ("manager", "admin") or holds_second_check(project, state, name):
+        return name
+    return None
+
+
+def hidden_reader(state, actor, assigned=None):
+    """Who may be asked for a second opinion without knowing the first one: every account of a project that hides
+    first verdicts and draws decisions, except its managers and the administrators. This account reads every record
+    as if a waiting decision of someone else had not been made (``reader_view``)."""
+    if not actor or not state.get("secondCheckBlind", True) or not second_checks(state):
+        return None
+    return None if (assigned or role(state, actor)) in ("manager", "admin") else actor["username"]
+
+
+def reported_run(project, route_name, params):
+    """The one inspection a stored report or a copy is about, or None when it is about more."""
+    if route_name in ("copy_inspection", "create_inspection_report"):
+        return params.get("jid")
+    if route_name == "download_report":
+        from . import reports
+        try:
+            spec = json.loads(reports.record(project, params["job_id"])["spec_json"])
+        except (ApiV2Error, KeyError, ValueError):
+            return None
+        return spec["targetId"] if spec.get("kind") == "inspection" else None
+    return None
+
+
+def blind_reader(project, state, actor):
+    """The same account while the project hides first verdicts, else None."""
+    return review_reader(project, state, actor) if state.get("secondCheckBlind", True) else None
+
+
+def second_checks(state):
+    """Whether a decision of this project may be drawn for a second person: now, or since a time when the percentage
+    was above 0, because a decision drawn once stays drawn. A record of changes that may be incomplete counts as
+    yes. The one place this branch asks it; the settlement rules answer it with ``review_claims.checking``."""
+    history = state.get("accessHistory") or []
+    return bool(state.get("secondCheckPercent")) or len(history) >= HISTORY_LIMIT or any(
+        entry.get("event") == "second_check_percent" and entry.get("previous") for entry in history)
+
+
+def second_person_reader(project, state, actor):
+    """``blind_reader`` where decisions are drawn for a second person. Elsewhere there is nothing to hide, and the
+    number of a line record stays the plain count that the documents give to integrations."""
+    return blind_reader(project, state, actor) if second_checks(state) else None
+
+
+def unaware(state, actor, seen, identifier, *, kind="inspection"):
+    """Whether a second opinion was given without knowledge of the first one, as it is stored with the opinion
+    (``firstOpinionHidden``). True only when both hold:
+
+    - the account was a hidden reader without interruption since the first opinion was stored, and has not answered
+      on this record in the meantime (what is told after an answer may tell the first one);
+    - the first opinion was drawn when it was stored, not by a later raise of the percentage.
+
+    Decided from the project's record of access and setting changes. Where that record may be incomplete, it is
+    False. ``kind`` is None for a line record. ``seen`` has the account's view: ``hidden``, ``kept`` and ``waiting`` (``reader_view``)."""
+    if hidden_reader(state, actor) is None or not seen.hidden or seen.waiting is None:
+        return False
+    since = seen.hidden[0].at
+    history = state.get("accessHistory") or []
+    if not since or (len(history) >= HISTORY_LIMIT and history[0]["at"] > since):
+        return False
+    name = actor["username"]
+    if any(entry.actor == name and (entry.at or "") > since for entry in seen.kept):
+        return False
+    before = [entry for entry in history if entry["at"] <= since]
+    after = [entry for entry in history if entry["at"] > since]
+    given = [entry.get("role") for entry in before if entry["event"] == "assign" and entry.get("userId") == actor["id"]][-1:]
+    given += [entry.get("role") for entry in after if entry["event"] == "assign" and entry.get("userId") == actor["id"]]
+    if "manager" in given or any(entry["event"] == "second_check_blind" for entry in after):
+        return False
+    if is_owner(state, actor) or any(entry["event"] == "transfer_ownership" and name in (entry.get("previous"), entry.get("owner"))
+                                     for entry in after):
+        return False    # an owner without a role of their own is a manager
+    waiting = seen.waiting
+    if kind is None:
+        return True    # a line record keeps with the pass itself that it was drawn
+    changes = [entry for entry in history if entry["event"] == "second_check_percent" and entry["at"] > waiting.at]
+    percent = changes[0].get("previous") or 0 if changes else state.get("secondCheckPercent", 0)
+    return review_claims.second_key(kind, identifier, waiting.rev, percent) is not None
+
+
+FIELD_FIGURES = ("independentDefects", "independentMisses", "caught", "missRateUpper95",
+                 "additionalZeroMissDefectsNeeded", "fieldEvidence", "reentryEvidence", "registeredUnits",
+                 "verifiedOpenedUnits", "closedAgainReason", "releaseRevision")
+
+
+def hides_field_figures(project, state, actor):
+    """A first reject of a photo the model would pass counts as a miss at once, for safety. The count and everything
+    computed from it would tell the second person how the first one decided, so it is not sent to them at all where
+    decisions are drawn. Whether the automatic pass is held, and why, stays visible."""
+    return second_person_reader(project, state, actor) is not None
+
+
+def without_field_figures(facts):
+    """The evidence for the automatic pass with its counted figures unknown (None, never 0)."""
+    if not facts or facts.get("fieldEvidence") is None:
+        return facts
+    return dict(facts, **{key: None for key in FIELD_FIGURES if key in facts})
+
+
+def holds_second_check(project, state, username):
+    held = [item for item in state.get("reviewClaims", {})
+            if review_claims.active_claim(state, item).get("owner") == username]
+    if any(item.startswith("second/inspection/") for item in held):
+        return True
+    lines = [item.removeprefix("line/") for item in held if item.startswith("line/")]
+    if not lines:
+        return False
+    from . import decision_records
+    if not (store.v2_dir(project) / decision_records.FILE).is_file():
+        return False
+    # Only a pass waits for a second person here. Hiding things from the holder of a waiting record alone would
+    # tell them so: where second checks are drawn, a record in re-check nobody decided counts the same.
+    drawn = second_checks(state)
+    with decision_records.connection(store.v2_dir(project)) as db:
+        return any(first != username and (waits == "pending" or (drawn and verdict == "재검" and human is None))
+                   for first, waits, verdict, human in db.execute(
+            f"""select json_extract(body,'$.lineSecondCheck.first'), json_extract(body,'$.lineSecondCheck.state'),
+                       json_extract(body,'$.verdict'), json_extract(body,'$.humanVerdict')
+                from mes.decisions where id in ({",".join("?" for _ in lines)})""", lines))
+
+
+def require_open_regions(project, state, params, reader):
+    """The second person is not sent the first person's answers on the marked areas (``attach_second_checks``),
+    so saving one here would replace an answer nobody showed them."""
+    from . import inspection
+    with inspection.connection(inspection.receipt(project, params["jid"])) as db:
+        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        if spec.get("mode") != "sorting" and review_claims.hidden_checks(
+                db, state, params["jid"], reader, [int(params["pid"])]):
+            raise ApiV2Error(409, "blind_second_check",
+                             "두 사람 확인을 기다리는 사진입니다. 두 사람 확인을 마친 뒤 영역을 확인하십시오.")
+
+
+HISTORY_LIMIT = 10_000
+# Totals that count a line pass waiting for its second person exactly like a record nobody decided. Only these stay
+# open while line records wait; ``test_an_open_total_counts_a_waiting_line_pass_as_undecided`` holds for each.
+LINE_BLIND_TOTALS = frozenset({"operation_trends", "drift_report", "decision_summary"})
+# Totals counted for a hidden reader over the records as that person sees them (``reader_view``). They tell nothing
+# and are never refused to that person.
+OPEN_TOTALS = LINE_BLIND_TOTALS
 
 CREATING_ROUTES = ("create_project", "create_sample_project")
 CREATE_DENIAL = ("이 계정은 검사자·라벨러·보기 전용 역할만 받아 새 검사를 만들 수 없습니다. "
@@ -311,7 +484,7 @@ def audit(state, request, event, **details):
     history = state.setdefault("accessHistory", [])
     history.append(dict(event=event, at=datetime.now(timezone.utc).isoformat(),
         actor=getattr(request.state, "team_actor", {}).get("username", "process-token"), **details))
-    del history[:-10000]
+    del history[:-HISTORY_LIMIT]
 
 
 def check_new_user_projects(app, administrator, expected):
@@ -461,7 +634,10 @@ ROUTES = {
     "put_region_draft": "label", "delete_region_draft": "label",
     "list_registered_folders": "admin", "add_registered_folder": "admin",
     "rename_registered_folder": "admin", "remove_registered_folder": "admin",
+    "add_allowed_folder": "admin", "remove_allowed_folder": "admin",
     "drift_report":"read", "drift_thresholds":"manage", "operation_trends":"read", "search_decisions":"read",
+    "drift_watch_status": "read", "drift_watch_settings": "manage", "release_drift_hold": "manage",
+    "build_drift_reference": "manage",
     "send_candidate":"review","field_summary":"read","freeze_holdout":"operate","compare_field":"operate",
     "holdout_image":"operate",
     "review_queue":"read", "review_settings":"manage", "get_review_settings":"manage", "flag_expert":"label",
@@ -490,7 +666,7 @@ ROUTES = {
     "subscription_force_disconnect": "admin",
     "test_connection": "admin",
     "test_webhook": "manage",
-    "retry_operational_alert": "admin",
+    "retry_operational_alert": "admin", "acknowledge_pass_copies": "manage", "acknowledge_upgrade_notices": "manage",
     "alert_mail_state": "manage", "set_alert_mail": "manage", "test_alert_mail": "manage",
     "alert_mail_failures": "read", "retry_alert_mail": "admin",
     "line_review_photo": "read",
@@ -561,6 +737,7 @@ ROUTES = {
     "fine_tune": "operate",
     "generate_synthetic_preview": "operate",
     "infer": "operate",
+    "line_commissioning_window": "operate",
     "inspect_folder": "operate",
     "inspect_uploaded": "operate",
     "paired_training": "operate",
@@ -582,7 +759,9 @@ ROUTES = {
     "availability": "read",
     "converted_labels": "export",
     "decisions": "read",
+    "operation_day": "read",
     "decision_summary": "read",
+    "review_pace": "manage",
     "designations": "read",
     "designation_preview": "read",
     "detection_original": "export",
@@ -595,7 +774,7 @@ ROUTES = {
     "get_mask": "read",
     "get_prelabel_calibration": "read",
     "get_prelabel_photo": "read",
-    "get_project": "read",
+    "get_project": "read", "project_start_check": "read",
     "get_recipe": "read",
     "inspection_archive_status": "read",
     "inspection_csv": "read",

@@ -16,11 +16,13 @@ CASES = {
     "field_settings": (
         "/review/field-settings",
         dict(fieldPendingHours=48, fieldAuditPercent=15, goodOnlyStartingMode="hold_until_verified"),
-        dict(fieldAuditPercent=97, goodOnlyStartingMode="pass_while_unverified"),
-        dict(fieldPendingHours=48, fieldAuditPercent=97, goodOnlyStartingMode="pass_while_unverified"),
+        # The "pass while unverified" start is refused for every model type, so the edit keeps the holding start.
+        dict(fieldAuditPercent=97, goodOnlyStartingMode="hold_until_verified"),
+        dict(fieldPendingHours=48, fieldAuditPercent=97, goodOnlyStartingMode="hold_until_verified"),
     ),
     "review_settings": (
-        "/review/settings", dict(secondCheckPercent=88), dict(secondCheckPercent=0), dict(secondCheckPercent=0)
+        "/review/settings", dict(secondCheckPercent=88, secondCheckBlind=True, partCheckAllowed=True),
+        dict(secondCheckPercent=0), dict(secondCheckPercent=0, secondCheckBlind=True, partCheckAllowed=True),
     ),
     "drift_thresholds": (
         "/drift/thresholds",
@@ -37,6 +39,14 @@ CASES = {
 @pytest.mark.parametrize("tool", CASES)
 @pytest.mark.parametrize("when", ["approved", "waiting", "writing"])
 def test_approval_binds_current_settings_and_effective_defaults(session, monkeypatch, tool, when):
+    check_settings_approval(session, monkeypatch, tool, when)
+
+
+def test_mask_change_alone_invalidates_the_approval_inside_the_write(session, monkeypatch):
+    check_settings_approval(session, monkeypatch, "review_settings", "writing", change_mask=True)
+
+
+def check_settings_approval(session, monkeypatch, tool, when, *, change_mask=False):
     _, client = session
     path, previous, requested, after = CASES[tool]
     pid = client.post(API, json={"name": "설정 대조"}).json()["id"]
@@ -59,6 +69,10 @@ def test_approval_binds_current_settings_and_effective_defaults(session, monkeyp
         return data
 
     initial = current()
+    if change_mask:
+        # The card explicitly keeps masking on. Only that setting changes after the last GET.
+        requested = dict(requested, secondCheckBlind=True)
+        initial = dict(previous, secondCheckBlind=False)
     previous = save(previous)
     if tool == "drift_thresholds":
         assert initial["revision"] == 0 and previous["revision"] == 1
@@ -77,6 +91,9 @@ def test_approval_binds_current_settings_and_effective_defaults(session, monkeyp
         assert target["sampleScope"] == "sorting"
     elif tool == "review_settings":
         assert target["otherSamplePercent"] == 5
+        rows = {row["path"]: row for row in notice["writeValues"]["rows"]}
+        assert rows["body.secondCheckBlind"]["label"] == "첫 판정 표시 안 함"
+        assert rows["body.secondCheckBlind"]["value"] == "사용"
     if tool == "drift_thresholds":
         assert target["defaultedThresholds"] == []
         for field in ("inputRelativeChange", "passToFailRate"):
@@ -126,6 +143,8 @@ def test_approval_binds_current_settings_and_effective_defaults(session, monkeyp
         failure = wait(client, rid, "failed", "done")["events"][-1]
         assert failure["tool"] == tool
         assert failure["status"] == 412 and failure["reason"] == "assistant_settings_changed"
+        if change_mask:
+            assert "첫 판정 표시 안 함" in failure["text"]
         assert scripted.calls == [tool]
         assert writes == ([pid] if when == "writing" else [])
         assert current() == initial
@@ -164,6 +183,7 @@ def test_drift_rejects_an_old_revision_before_approval_and_keeps_the_revision_fo
     ("set_retention", {"keepRecentModels": True}),
     ("review_settings", {"secondCheckPercent": "0"}),
     ("review_settings", {"secondCheckPercent": 101}),
+    ("review_settings", {"secondCheckPercent": 10, "secondCheckBlind": None}),
     ("review_settings", {"secondCheckPercent": 10, "nextSettings": {}}),
     ("field_settings", {"fieldAuditPercent": 0, "goodOnlyStartingMode": "hold_until_verified"}),
     ("field_settings", {"fieldAuditPercent": 11, "goodOnlyStartingMode": "unknown"}),

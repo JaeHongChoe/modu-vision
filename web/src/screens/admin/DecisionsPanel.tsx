@@ -16,29 +16,19 @@ import {
 import { Drawer } from '../../components/Dialogs';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
-import { LoadingBlock } from '../../components/StateMessage';
+import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { useToast } from '../../components/Toast';
 import { saveBlob } from '../../domain/download';
 import { secondCheckText } from '../../domain/inspection';
-import { formatStamp, formatStampSeconds, parseDay } from '../../domain/format';
+import { operationBound, operationStamp } from '../../domain/operationTime';
+import { useOperationDay } from '../../api/operationDay';
+import { overview } from '../../messages.operation';
 import { carry, line as L } from '../../messages.line';
 import { inspection as I, verdictWord } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 import { ProjectPicker, useProjectPick } from './ProjectPicker';
 
 const PAGE = 50;
-const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-/**
- * "yyyy-mm-dd"(브라우저 시간대)를 UTC ISO로. 서버는 시작 이상·끝 미만이므로 종료일은 다음 날 0시로 보낸다.
- * 비어 있거나 읽을 수 없으면 undefined.
- */
-const dayToUtc = (text: string, end: boolean): string | undefined => {
-  const d = parseDay(text);
-  if (!d) return undefined;
-  if (end) d.setDate(d.getDate() + 1);
-  return d.toISOString();
-};
 
 export function DecisionsPanel() {
   const { projects, loaded, projectId, setProjectId } = useProjectPick();
@@ -66,20 +56,39 @@ function searchFrom(params: URLSearchParams): DecisionSearchQuery | null {
   if (text) q.q = text;
   if (params.has('type')) q.defectType = params.get('type') ?? '';
   const verdict = params.get('verdict');
-  if (verdict === '합격' || verdict === '불합격' || verdict === '재검') q.verdict = verdict;
+  if (verdict === '합격' || verdict === '불합격' || verdict === '재검' || verdict === '건너뜀')
+    q.verdict = verdict;
   if (params.get('held') === '1') q.held = true;
   return Object.keys(q).length ? q : null;
 }
 
 export function DecisionRecords({ projectId }: { projectId: string }) {
+  const day = useOperationDay(projectId);
+  if (day.isError)
+    return <RetryNotice message={L.decisions.dayFailed} onRetry={() => void day.refetch()} />;
+  if (!day.data) return <LoadingBlock />;
+  const { timeZone, legacy } = day.data;
+  return (
+    <RecordListing
+      key={timeZone}
+      projectId={projectId}
+      timeZone={timeZone}
+      zoneLabel={overview.today.zone(timeZone, legacy)}
+    />
+  );
+}
+
+type RecordClock = { timeZone: string; zoneLabel: string };
+
+function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { projectId: string }) {
   const toast = useToast();
   const [params] = useSearchParams();
   const canSearch = Boolean(useApi().trends);
-  const [newestFirst, setNewestFirst] = useState(() => params.get('newest') === '1');
+  const [newestFirst, setNewestFirst] = useState(() => params.get('newest') !== '0');
   const [startIn, setStartIn] = useState(() => params.get('from') ?? '');
   const [endIn, setEndIn] = useState(() => params.get('to') ?? '');
-  const start = dayToUtc(startIn, false);
-  const end = dayToUtc(endIn, true);
+  const start = operationBound(startIn, false, timeZone);
+  const end = operationBound(endIn, true, timeZone);
   const [range, setRange] = useState({ start, end });
   const [search, setSearch] = useState<DecisionSearchQuery | null>(() =>
     canSearch ? searchFrom(params) : null,
@@ -97,6 +106,7 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
   /** 쪽마다 시작 위치(이전 쪽의 nextCursor). 첫 쪽은 빈 값 */
   const [cursors, setCursors] = useState<string[]>(['']);
   const query: DecisionQuery = {
+    timeZone,
     ...(range.start ? { start: range.start } : {}),
     ...(range.end ? { end: range.end } : {}),
     ...(cursors.at(-1) ? { after: cursors.at(-1) as string } : {}),
@@ -156,6 +166,7 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
     exporter.mutate(
       {
         query: {
+          timeZone,
           ...(range.start ? { start: range.start } : {}),
           ...(range.end ? { end: range.end } : {}),
           ...(search ? { search } : newestFirst ? { newestFirst: true } : {}),
@@ -193,7 +204,7 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
               inputMode="numeric"
               className="input day-input"
               placeholder={L.decisions.dayPlaceholder}
-              aria-invalid={startIn.trim() !== '' && !parseDay(startIn)}
+              aria-invalid={startIn.trim() !== '' && !start}
               value={startIn}
               onChange={(e) => setStartIn(e.target.value)}
             />
@@ -205,7 +216,7 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
               inputMode="numeric"
               className="input day-input"
               placeholder={L.decisions.dayPlaceholder}
-              aria-invalid={endIn.trim() !== '' && !parseDay(endIn)}
+              aria-invalid={endIn.trim() !== '' && !end}
               value={endIn}
               onChange={(e) => setEndIn(e.target.value)}
             />
@@ -214,7 +225,7 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
             {L.decisions.query}
           </Button>
         </form>
-        <p className="small muted">{L.decisions.rangeNote(zone())}</p>
+        <p className="small muted">{L.decisions.rangeNote(zoneLabel)}</p>
         {invalid && (
           <p role="alert" className="form-error">
             {L.decisions.dayInvalid}
@@ -323,7 +334,7 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
               </thead>
               <tbody>
                 {data.items.map((d) => (
-                  <DecisionRow key={d.decisionId} d={d} />
+                  <DecisionRow key={d.decisionId} d={d} timeZone={timeZone} zoneLabel={zoneLabel} />
                 ))}
               </tbody>
             </table>
@@ -424,7 +435,7 @@ function changeLabel(event: Change, { source, sorting }: Decision) {
   );
 }
 
-function ChangeHistory({ d }: { d: Decision }) {
+function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) {
   const person = usePersonName();
   const { decisions: M } = L;
   const edited = d.overrideHistory.length > 0;
@@ -435,7 +446,7 @@ function ChangeHistory({ d }: { d: Decision }) {
         {d.trial && <p className="small">{S.trial}</p>}
         <p className="small muted">
           {M.sourceWord[d.source] ?? d.source} · {M.firstDecision}{' '}
-          {formatStampSeconds(d.time) ?? d.time}
+          {operationStamp(d.time, timeZone, true) ?? d.time}
         </p>
         <p className="small">
           {M.decisionNumber} · <span className="mono">{d.decisionId}</span>
@@ -453,14 +464,24 @@ function ChangeHistory({ d }: { d: Decision }) {
       </div>
       <p>
         {M.current} · <b>{verdictLabel(d.verdict)}</b>
-        {d.secondCheck && <> · {secondCheckText(d.secondCheck)}</>}
+        {d.secondCheck && <> · {secondCheckText(d.secondCheck, d.secondOpinionBasis)}</>}
       </p>
+      {d.partCheck && (
+        <p className="small">
+          {M.partCheck(
+            person(d.partCheck.by ?? null) || M.noActor,
+            operationStamp(d.partCheck.at, timeZone, true) ?? d.partCheck.at ?? M.noTime,
+          )}
+          <br />
+          {d.partCheck.note}
+        </p>
+      )}
       {(d.carriedDecision || d.decisionSourceRun) && (
         <p className="small">
           {carry.carriedLine(person(d.carriedDecision?.reviewer ?? null) || null)}
         </p>
       )}
-      <p className="small muted">{edited ? M.editOrder(zone()) : M.clock(zone())}</p>
+      <p className="small muted">{edited ? M.editOrder(zoneLabel) : M.clock(zoneLabel)}</p>
       {edited ? (
         <ol className="decision-history">
           {d.overrideHistory.map((event, index) => (
@@ -468,7 +489,7 @@ function ChangeHistory({ d }: { d: Decision }) {
               <b>{changeLabel(event, d)}</b>
               <p className="small">
                 {typeof event.at === 'string'
-                  ? (formatStampSeconds(event.at) ?? M.noTime)
+                  ? (operationStamp(event.at, timeZone, true) ?? M.noTime)
                   : M.noTime}{' '}
                 · {person(editor(event)) || M.noActor}
               </p>
@@ -491,7 +512,7 @@ function ChangeHistory({ d }: { d: Decision }) {
   );
 }
 
-function DecisionRow({ d }: { d: Decision }) {
+function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) {
   const person = usePersonName();
   const [open, setOpen] = useState(false);
   const editors = [
@@ -501,7 +522,7 @@ function DecisionRow({ d }: { d: Decision }) {
   const count = d.overrideHistory.length;
   return (
     <tr>
-      <td className="mono">{formatStamp(d.time) ?? d.time}</td>
+      <td className="mono">{operationStamp(d.time, timeZone) ?? d.time}</td>
       <td>
         {d.name}
         {d.trial && <div className="small muted">{S.trial}</div>}
@@ -516,7 +537,17 @@ function DecisionRow({ d }: { d: Decision }) {
         ).join(' ')}
         {d.secondCheck && (
           <div>
-            <b>{secondCheckText(d.secondCheck)}</b>
+            <b>{secondCheckText(d.secondCheck, d.secondOpinionBasis)}</b>
+          </div>
+        )}
+        {d.partCheck && (
+          <div>
+            {L.decisions.partCheck(
+              person(d.partCheck.by ?? null) || L.decisions.noActor,
+              operationStamp(d.partCheck.at, timeZone) ?? d.partCheck.at ?? L.decisions.noTime,
+            )}
+            <br />
+            {d.partCheck.note}
           </div>
         )}
       </td>
@@ -541,7 +572,7 @@ function DecisionRow({ d }: { d: Decision }) {
           title={count ? L.decisions.editTitle : L.decisions.detailsTitle}
           closeLabel={count ? L.decisions.closeHistory : L.decisions.closeDetails}
         >
-          <ChangeHistory d={d} />
+          <ChangeHistory d={d} timeZone={timeZone} zoneLabel={zoneLabel} />
         </Drawer>
       </td>
     </tr>

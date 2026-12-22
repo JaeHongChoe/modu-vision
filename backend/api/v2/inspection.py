@@ -1,9 +1,10 @@
 """Project-owned inspection receipts. Inputs and per-photo commits survive a restart."""
 
+from collections import Counter
 from concurrent.futures import Future
 import contextvars
 import csv
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 import hashlib
 import io
@@ -33,10 +34,10 @@ from PIL import Image, ImageDraw, ImageOps
 from pydantic import BaseModel, Field, StringConstraints
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob, ledger
-from . import inspection_counts, inspection_evidence as carry, review_claims
+from . import carried, inspection_counts, inspection_evidence as carry, live_copies, photo_history, reader_view, review_claims, shown, verdicts
 from .original_input import INPUT_GUIDANCE, require_original
 from .watch_intake import FileChanged, signature
-from . import anomaly, calibration, designation, model_kind, routes, store, watch, decision_records, inspection_folders as registry
+from . import anomaly, calibration, designation, model_kind, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry
 from .errors import ApiV2Error, not_found
 from .inspection_contract import (
     InspectionCopy, InspectionFolders, InspectionList, InspectionPage, InspectionPhoto,
@@ -148,7 +149,7 @@ def ensure_run_available(project, jid, archives=None):
         raise not_found("검사 작업")
 
 
-def receipt(project, jid, *, archives=None):
+def receipt(project, jid, *, archives=None, read_only=False):
     if not re.fullmatch("[a-f0-9]{32}", jid):
         raise not_found("검사 작업")
     ensure_run_available(project, jid, archives)
@@ -156,16 +157,22 @@ def receipt(project, jid, *, archives=None):
     # Published runs are read directly. A reviewer's next tile must not queue behind
     # an unrelated, durable decision commit just to check for unpublished runs.
     # Missing receipts and project-wide lists still recover staging under the lock.
-    if not root.exists():
+    if not read_only and not root.exists():
         recover_staging(project)
     if root.is_symlink() or not (root / "run.sqlite").is_file():
         raise not_found("검사 작업")
+    # A repeated decision in this inspection whose basis has changed is returned before anything reads it.
+    if read_only:
+        if carried.pending_in(root):
+            raise ApiV2Error(503, "decision_change_pending", "바뀐 판정을 반영한 뒤 다시 시도하십시오.")
+    else:
+        carried.require_returned(project, jid)
     return root
 
 
 @contextmanager
-def connection(root):
-    db = sqlite3.connect(root / "run.sqlite", timeout=30)
+def connection(root, *, timeout=None):
+    db = sqlite3.connect(root / "run.sqlite", timeout=timeout or 30)
     db.row_factory = sqlite3.Row
     try:
         with db:
@@ -174,13 +181,44 @@ def connection(root):
         db.close()
 
 
+def after_decision(project):
+    """The decision is durable. Repeats of it in other inspections now return to review, and a live copy of
+    a withdrawn pass leaves the pass folder.
+
+    Called without the project lock: neither an inspection that is busy nor an output folder that does not
+    answer may hold up the next decision. The repeats are already marked as review in the decision's own
+    transaction and none is read before it is returned, so the request does not wait for their inspection
+    files: those are corrected in the background. Whatever cannot be done at once is on record and is tried
+    again (carried.follow_up), so nothing here fails the request whose decision is already saved."""
+    try:
+        carried.flush(project, wait=False)
+        live_copies.settle(project)
+    except Exception:
+        logging.getLogger(__name__).exception("Follow-up of a saved decision is left to the retry")
+
+
+@contextmanager
+def store_busy():
+    """A decision that cannot get the stores in time is refused as a whole, with a reason the screen can show."""
+    try:
+        yield
+    except sqlite3.OperationalError as exc:
+        if "locked" not in str(exc) and "busy" not in str(exc):
+            raise
+        raise ApiV2Error(503, "decision_store_busy",
+                         "판정 기록이 사용 중이라 저장하지 못했습니다. 잠시 뒤 다시 시도하십시오.") from exc
+
+
 @contextmanager
 def review_write(project, root):
-    with store.project_lock(project):
-        ensure_run_available(project, root.name)
-        with connection(root) as db:
-            decision_records.begin_run_write(db, root)
-            yield db
+    try:
+        with store_busy(), store.project_lock(project):
+            ensure_run_available(project, root.name)
+            with connection(root) as db:
+                decision_records.begin_run_write(db, root)
+                yield db
+    finally:
+        after_decision(project)
 
 
 def actor(request):
@@ -358,7 +396,8 @@ def pending_rows(request, project, root, recipe, db, load_model):
                     if identity and identity != [st.st_dev, st.st_ino]:
                         raise ApiV2Error(409, "folder_changed", "등록한 검사 폴더가 변경되었습니다.")
                     watch.scan(root, db, ".", options, SUFFIXES, routes.MAX_FILE_BYTES, dir_fd=fd,
-                               may_admit=lambda: not watch_policy_changed(store.metadata(project)[0], recipe))
+                               may_admit=lambda: not watch_policy_changed(store.metadata(project)[0], recipe),
+                               record_skip=lambda *args: decision_records.skipped_frame(db, root, recipe, *args))
             elif not loaded:
                 load_model(recipe)
                 loaded = True
@@ -369,16 +408,16 @@ def pending_rows(request, project, root, recipe, db, load_model):
             decision_records.run_record(db, root, recipe["projectId"], photo_recipe(db, recipe, row["id"]), row["id"])
             db.commit()
         for row in db.execute(pending).fetchall():
-            if options and (request.app.state.inspection_shutdown.is_set() or
-                            db.execute("select paused from watch_state").fetchone()[0]):
+            if request.app.state.inspection_shutdown.is_set() or (
+                    options and db.execute("select paused from watch_state").fetchone()[0]):
                 break
             yield row
-        if not options:
+        if not options or request.app.state.inspection_shutdown.is_set():
             return
         if options.get("copyTo"):
             with registry.registered(request, "output", options["copyTo"]) as (_, fd):
                 try:
-                    copy_watch_results(root, db, fd, recipe=recipe)
+                    copy_watch_results(root, db, fd, recipe=recipe, project=project)
                 except ApiV2Error as exc:
                     if exc.code != "disk_nearly_full":
                         raise
@@ -424,10 +463,12 @@ def live_copy_label(item, facts, recipe, limit):
     return label
 
 
-def copy_watch_results(root, db, output_fd, *, recipe=None):
+def copy_watch_results(root, db, output_fd, *, recipe=None, project=None):
+    from . import drift_watch
     from .lifecycle import check_space
 
     limit = os.fpathconf(output_fd, "PC_NAME_MAX")
+    live_copies.run_columns(db)
     for row in db.execute("""select photos.* from photos join snapshots on photos.id=snapshots.pid
                              where result is not null and copied=0""").fetchall():
         item = values(row)
@@ -435,27 +476,44 @@ def copy_watch_results(root, db, output_fd, *, recipe=None):
         item = checked_result(item, facts)
         label = live_copy_label(item, facts, recipe or {}, limit)
         src = root / str(item["id"])
+        name = None
         if src.is_file():
             check_space(output_fd, required=src.stat().st_size)
-            with child_directory(output_fd, label) as dest:
-                name = copy_photo_name(dest, f"{root.name}-{item['id']}-", item["name"])
-                temporary = "." + uuid.uuid4().hex
+            # Stage outside the pass directory. A hold can arrive during a slow copy.
+            temporary = "." + uuid.uuid4().hex
+            guarded = project is not None and label == LABEL["OK"] and (
+                not item.get("decision") or facts.get("sourceRun"))
+            try:
+                copy_file(src, output_fd, temporary)
+                with child_directory(output_fd, label) as dest:
+                    name = copy_photo_name(dest, f"{root.name}-{item['id']}-", item["name"])
+                with store.project_lock(project) if guarded else nullcontext():
+                    if guarded and drift_watch.overlaps(store.metadata(project)[0], (recipe or {}).get("modelId"),
+                                                       item.get("receivedAt")):
+                        label = LABEL["REVIEW"]
+                    with child_directory(output_fd, label) as dest:
+                        os.replace(temporary, name, src_dir_fd=output_fd, dst_dir_fd=dest)
+            finally:
                 try:
-                    copy_file(src, dest, temporary)
-                    os.replace(temporary, name, src_dir_fd=dest, dst_dir_fd=dest)
-                finally:
-                    try:
-                        os.unlink(temporary, dir_fd=dest)
-                    except FileNotFoundError:
-                        pass
-        db.execute("update snapshots set copied=1 where pid=?", (item["id"],))
+                    os.unlink(temporary, dir_fd=output_fd)
+                except FileNotFoundError:
+                    pass
+        live_copies.copied(db, item["id"], label if name else "", name)
         db.commit()
+        if project is not None and name and label == LABEL["OK"]:
+            # The pass may have been taken back between reading the row and writing the file.
+            decision_records.begin_run_write(db, root)
+            queued = live_copies.take_back(project, db, root, item["id"], "changed_before_copy")
+            db.commit()
+            if queued:
+                live_copies.settle(project)
 
 
 def recover_watches(app):
     from backend.api.routes_project import _load_project_unfenced
     app.state.inspection_shutdown = threading.Event()
     app.state.unlinked_inspections = {}
+    waiting = []
     for directory in Path(app.state.project_dir).glob("*"):
         if directory.is_symlink() or not store.is_v2_project(directory):
             continue
@@ -466,26 +524,57 @@ def recover_watches(app):
         request = Request(dict(type="http", app=app, headers=[], state={"scoped_project":project},
                                path_params={"project_id":project["id"]}))
         recover_staging(project)
-        # Look up all ids for this project once. The installation ledger is outside the
-        # project folder and may be missing from a partial restore.
-        with ledger()._connect() as jobs:
-            registered = {row[0] for row in jobs.execute(
-                "SELECT id FROM jobs WHERE kind='inspection' AND project_key=?", (project["project_dir"],))}
-        deleted = deleted_run_ids(store.metadata(project)[0])
-        for root in home(project).glob("[!.]*"):
-            if root.name in deleted or root.is_symlink() or (root / "run.sqlite").is_symlink() or not (root / "run.sqlite").is_file():
-                continue
-            if root.name not in registered:
-                app.state.unlinked_inspections.setdefault(project["project_dir"], set()).add(root.name)
-                continue
-            with connection(root) as db:
-                # Make the decision log and assignments safe even before anyone opens a run.
-                # Old, unnumbered receipts have no per-photo decision ID to reconcile.
-                if not inspection_counts.ready(db) and db.execute(
-                        "select 1 from pragma_table_info('photos') where name='id'").fetchone():
-                    inspection_counts.ensure(root)
-                if db.execute("select 1 from sqlite_master where name='watch_state'").fetchone():
-                    launch(request, project, root)
+        # Decisions stored by an earlier version: find the ones repeated on a basis that no longer stands.
+        # An ordinary start waits for it. The first start after an upgrade or a restore reads every
+        # inspection again: the service then starts without waiting, the project answers "not ready"
+        # with its progress (carried.require_ready), and its inspections resume when the check is done.
+        check = carried.start_check(project, stop=app.state.inspection_shutdown.is_set)
+        if check is not None:
+            waiting.append((check, request, project))
+            continue
+        resume_inspections(app, request, project)
+    if waiting:
+        def follow():
+            for check, request, project in waiting:
+                check.join()
+                if app.state.inspection_shutdown.is_set():
+                    return
+                try:
+                    resume_inspections(app, request, project)
+                except Exception:
+                    logging.getLogger(__name__).exception("Inspections could not be resumed after the start check")
+
+        thread = threading.Thread(target=follow, name="StartCheckFollowUp", daemon=True)
+        decision_records.background(app, thread)  # waited for when the service stops
+        thread.start()
+
+
+def resume_inspections(app, request, project):
+    """At service start, after the project's carried decisions were checked: its watches resume, and so do
+    the inspections the last stop left unfinished."""
+    # Look up all ids for this project once. The installation ledger is outside the
+    # project folder and may be missing from a partial restore.
+    with ledger()._connect() as jobs:
+        registered = dict(jobs.execute(
+            "SELECT id,state FROM jobs WHERE kind='inspection' AND project_key=?", (project["project_dir"],)))
+    deleted = deleted_run_ids(store.metadata(project)[0])
+    for root in home(project).glob("[!.]*"):
+        if root.name in deleted or root.is_symlink() or (root / "run.sqlite").is_symlink() or not (root / "run.sqlite").is_file():
+            continue
+        if root.name not in registered:
+            app.state.unlinked_inspections.setdefault(project["project_dir"], set()).add(root.name)
+            continue
+        with connection(root) as db:
+            # Make the decision log and assignments safe even before anyone opens a run.
+            # Old, unnumbered receipts have no per-photo decision ID to reconcile.
+            if not inspection_counts.ready(db) and db.execute(
+                    "select 1 from pragma_table_info('photos') where name='id'").fetchone():
+                inspection_counts.ensure(root)
+            # A watch resumes. So does an inspection that the last stop left unfinished: the photos it
+            # had not judged are processed now.
+            if (db.execute("select 1 from sqlite_master where name='watch_state'").fetchone()
+                    or registered[root.name] in ("accepted", "running", "stopping")):
+                launch(request, project, root)
 
 
 def work(request, project, root):
@@ -522,7 +611,7 @@ def work(request, project, root):
                     db.commit()
             kind = "ocr" if project["task"] == "text_reading" and not recipe.get("watch") else "inspection"
             from backend.engine.patch_runtime import load
-            from . import field_evidence
+            from . import drift_watch, field_evidence
             runtime = identity = field_config = None
             scoring_state = recipe["policyState"]
             hashes, groups, known = (), (), False
@@ -548,26 +637,39 @@ def work(request, project, root):
 
             if not recipe.get("watch"):
                 load_model(recipe, live=False)
+            carried.ensure(project)
             previous = (carry.history(root, recipe["createdAt"], trial=bool(recipe.get("trial")),
                                       deleted=deleted_run_ids(store.metadata(project)[0]))
                         if recipe.get("createdAt") else {})
             db.execute("create table if not exists evidence(pid integer primary key, details text not null)")
+            decision_records.attach(db, root.parent.parent)
+            use = dict(trial=bool(recipe.get("trial")), sorting=recipe.get("mode") == "sorting")
             # Unusable inputs already have a processing error recorded during staging.
             # They can still correspond by filename to a previously rejected photo.
-            for item in db.execute("""select id,name from photos where json_extract(result,'$.processingError') is not null
-                                      and not exists(select 1 from evidence where pid=photos.id)""").fetchall():
+            unusable = db.execute("""select id,name from photos where json_extract(result,'$.processingError') is not null
+                                     and not exists(select 1 from evidence where pid=photos.id)""").fetchall()
+            if unusable:
+                decision_records.begin_run_write(db, root)
+            for item in unusable:
                 prior = previous.get(("name", item["name"]))
+                facts = dict(pixels=None, fingerprint=None, regions=[], sourceRun=None, needsReview=False, blockOnUndo=False)
                 if prior:
-                    facts = dict(pixels=None, fingerprint=None, regions=[], sourceRun=None, needsReview=False, blockOnUndo=False)
-                    carry.inherit(facts, (prior[2], prior[3]), prior[1])
+                    # Holds and regions come from the earlier inspection; decisions only from the people's current word.
+                    carry.inherit(facts, (prior[2], None), prior[1])
+                word = carried.standing(db, None, item["name"], own=root.name,
+                                        deleted=deleted_run_ids(store.metadata(project)[0]), **use)
+                carried.apply(project, facts, word)
+                if prior or facts["needsReview"]:
                     carry.write(db, item["id"], facts)
+            if unusable:
+                carried.sync(db, root)
             db.commit()
             # Materialize only the IDs. A live SELECT cursor would hold a read
             # transaction across inference and concurrent operator decisions.
-            decision_records.attach(db, root.parent.parent)
             recipe.setdefault("projectId", project["id"])
+            stopping = request.app.state.inspection_shutdown
             for row in pending_rows(request, project, root, recipe, db, load_model):
-                if ledger().get(jid).state == "stopping":
+                if stopping.is_set() or ledger().get(jid).state == "stopping":
                     break
                 data = None
                 try:
@@ -587,15 +689,6 @@ def work(request, project, root):
                         policy_state=scoring_state,
                         runtime=runtime,
                     )
-                    if project["task"] == "classification" and result.get("prediction"):
-                        from .explanations import inspection_grid
-                        try:
-                            model_input, _ = inspection_region.prepare(project, data, scoring_state)
-                            grid = inspection_grid(project, recipe["modelId"], model_input, result["prediction"], runtime)
-                            if grid is not None:
-                                result["classificationCAM"] = grid
-                        except Exception:
-                            logging.getLogger(__name__).exception("Classification explanation unavailable")
                     override = recipe["policyState"].get("autoOkOverride")
                     if override and result.get("verdict") == "OK":
                         current = store.metadata(project)[0].get("autoOkOverride")
@@ -627,13 +720,27 @@ def work(request, project, root):
                 by_name = previous.get(("name", row["name"]))
                 if by_name and (not prior or by_name[0] > prior[0]):
                     prior = by_name
-                if prior and not details:
-                    details = dict(pixels=None, fingerprint=None, regions=[], sourceRun=None,
-                                   needsReview=False, blockOnUndo=False)
                 # Order decision commits against an operating-model change.
                 with store.project_lock(project):
+                    if stopping.is_set():
+                        # The service began to stop while this photo was being scored. Nothing is judged
+                        # after that: the photo stays unprocessed and is scored again after the next start.
+                        break
                     decision_records.begin_run_write(db, root)
                     current_state = store.metadata(project)[0]
+                    # What the people who decided this photo say now, read with the commit it leads to.
+                    word = carried.standing(db, (details or {}).get("pixels"), row["name"],
+                                            fingerprint=(details or {}).get("fingerprint"), own=root.name,
+                                            deleted=deleted_run_ids(current_state),
+                                            trial=bool(recipe.get("trial")), sorting=recipe.get("mode") == "sorting")
+                    decided = bool(prior) or word["kind"] is not None
+                    if decided and not details:
+                        details = dict(pixels=None, fingerprint=None, regions=[], sourceRun=None,
+                                       needsReview=False, blockOnUndo=False)
+                    received_at = row["receivedAt"] or recipe.get("receivedAt") or (
+                        datetime.fromisoformat(recipe["createdAt"]).timestamp() if recipe.get("createdAt") else 0.)
+                    result["receivedAt"] = received_at
+                    drift_held = drift_watch.overlaps(current_state, recipe["modelId"], received_at)
                     reentry = designation.reentry_at(current_state, recipe["modelId"])
                     crossed = not recipe.get("trial") and crossed_designation(current_state, recipe)
                     role_changed = crossed_normal_role(current_state, recipe)
@@ -642,8 +749,8 @@ def work(request, project, root):
                     # A target change still needs the current target on a held candidate's
                     # record. Never credit a score admitted under the old rule or resample
                     # an existing rejection. The publication check below still forces review.
-                    target_changed = (recipe["policyState"].get("missRateTarget", .05)
-                                      != current_state.get("missRateTarget", .05))
+                    target_changed = (store.miss_rate_target(recipe["policyState"])
+                                      != store.miss_rate_target(current_state))
                     if (not crossed and not role_changed and not missing_label and field_config and data and details
                             and (not rule_changed or (target_changed and result.get("verdict") != "NG"))
                             and not failed(result) and field_evidence.score_valid(result, recipe)):
@@ -654,24 +761,22 @@ def work(request, project, root):
                             group = next((part for part in reversed(Path(parent).parts) if part in groups), Path(parent).name)
                         config = field_evidence.current_controls(field_config, current_state, enforce_designation=True)
                         config["inputsKnown"] = known
+                        config["driftHeld"] = drift_held or config.get("driftHeld", False)
                         field_evidence.sync_reviews(db, current_state)
                         assignment = field_evidence.assign(db, config, digest, group, root.name,
                             field_evidence.fingerprint(data), rule_changed or not known or digest in hashes or group in groups,
                             field_evidence.would_pass(result, recipe),
                             photo_score=field_evidence.photo_score(result, recipe),
                             rejected=result.get("verdict") == "NG",
-                            received_at=row["receivedAt"] or (datetime.fromisoformat(recipe["createdAt"]).timestamp()
-                                                              if recipe.get("createdAt") else 0.))
+                            received_at=received_at)
                         result["fieldAssignment"] = assignment
                         routed = field_evidence.route(result.get("verdict"), assignment,
-                                                      held_good=held_model_good(result, recipe) and not prior)
+                                                      held_good=held_model_good(result, recipe) and not decided)
                         if routed:
                             result.update(routed)
-                        # A random audit draw is always looked at again by a person. A held
-                        # model still carries the person's earlier decision on identical
-                        # evidence: that decision is not an automatic pass by the model.
+                        # A random audit draw is always looked at again by a person.
                         if field_evidence.requires_new_review(assignment):
-                            prior = None
+                            prior = decided = None
                     if not recipe.get("trial"):
                         # Automatic rejection held for this model (calibration.py): the reject goes to a person.
                         calibration.hold_reject(result, db, current_state, recipe["modelId"])
@@ -695,27 +800,43 @@ def work(request, project, root):
                     if missing_label:
                         if not failed(result):
                             result.update(verdict="REVIEW", reason="normal_label_required", heldModelGood=False)
-                        prior = None
+                        prior = decided = None
                     elif role_changed:
                         # A stale class is neither a good nor a bad judgement. Do not inherit one either.
                         if not failed(result):
                             result.update(verdict="REVIEW", reason="normal_label_changed", heldModelGood=False)
-                        prior = None
+                        prior = decided = None
                     elif crossed or rule_changed:
                         # A -> B -> A invalidates the original admission too. A reject stands: only a
                         # result that could still pass is held for a person.
                         if not failed(result) and result.get("verdict") != "NG":
                             reason = "model_not_designated" if crossed else "pass_rule_changed"
                             result.update(verdict="REVIEW", reason=reason, heldModelGood=False)
-                        prior = None
+                        prior = decided = None
+                    if drift_held:
+                        inherited_pass = decided and word["kind"] == "carry" and word["decision"] == "OK"
+                        if inherited_pass:
+                            prior = decided = None
+                        if not failed(result) and (inherited_pass or result.get("verdict") == "OK"
+                                                   or result.get("reason") == "pass_candidate_held"):
+                            result.update(verdict="REVIEW", reason=field_evidence.DRIFT_HOLD,
+                                          heldModelGood=bool(result.get("heldModelGood") or result.get("verdict") == "OK"))
                     if prior:
-                        _, source, old, decision, reviewer, at = prior
-                        # A deletion after the initial history read invalidates a carried pass.
-                        decision = carry.inherit(details, (old, decision), source,
-                                                 archives=current_state.get("archivedInspections"))
-                        if decision:
+                        # Holds and reviewed regions follow the earlier inspection. A deletion after the
+                        # initial history read still invalidates what it would have passed on.
+                        carry.inherit(details, (prior[2], None), prior[1],
+                                      archives=current_state.get("archivedInspections"))
+                    if decided:
+                        # The decision itself is repeated only while every person's current decision agrees.
+                        repeated = carried.apply(project, details, word)
+                        if repeated:
                             db.execute("update photos set decision=?,reviewer=?,reviewedAt=? where id=? and decision is null",
-                                       (decision, reviewer, at, row["id"]))
+                                       (*repeated, row["id"]))
+                            carried.record_copy(db, root.name, row["id"], details, repeated[0],
+                                                trial=bool(recipe.get("trial")), sorting=recipe.get("mode") == "sorting")
+                    # Both rules must allow an automatic pass: a carried decision that stands (above) and the pass
+                    # invariant of the task type (here). Either one withdrawing leaves the photo with a person.
+                    pass_invariant.enforce(result, project["task"])
                     if result.get("fieldAssignment"):
                         result["fieldAssignment"]["automaticPass"] = result["verdict"] == "OK" and not (
                             details.get("needsReview") or details.get("sourceRun"))
@@ -739,7 +860,8 @@ def work(request, project, root):
                     )
                     decision_records.run_record(db, root, project["id"], recipe, row["id"], data)
                     db.commit()
-        if recipe.get("watch") and request.app.state.inspection_shutdown.is_set():
+        if request.app.state.inspection_shutdown.is_set():
+            # Left as it is, running: the photos not judged yet are processed after the next start.
             return
         with _guard:
             transition(
@@ -821,7 +943,7 @@ def freeze_policy(project, model_id, folder=None, *, defer=False):
         for key in ("review_threshold", "normal_label", "autoOkOverride","directionEnabled", "calibrations")
     }
     frozen.update(
-        missRateTarget=state.get("missRateTarget", .05),
+        missRateTarget=store.miss_rate_target(state),
         fieldPendingHours=state.get("fieldPendingHours", 24),
         fieldAuditPercent=state.get("fieldAuditPercent", field_evidence.DEFAULT_AUDIT_PERCENT),
         goodOnlyStartingMode=state.get("goodOnlyStartingMode", field_evidence.DEFAULT_GOOD_ONLY_MODE),
@@ -893,11 +1015,12 @@ def _stage_photos(db, stage, sources):
 
 
 def is_trial(project, model_id):
-    """A one-off inspection with any model but the operating one is a trial (시험 검사)."""
+    """A one-off inspection with any model but the operating one is a trial (비운영 검사)."""
     return model_id != model_kind.active_model(project, store.read_state(project))
 
 
 def stage_run(request, project, model_id, sources, folder=None, options=None, bundle_id=None, folder_identity=None):
+    received = getattr(getattr(request, "state", None), "inspection_received_at", time.time())
     # Text-reading projects support explicit batch reading through the folder/upload adapter.
     kind = "ocr" if project["task"] == "text_reading" and not options else "inspection"
     routes._model(request, project, model_id, kind=kind)
@@ -907,7 +1030,8 @@ def stage_run(request, project, model_id, sources, folder=None, options=None, bu
         if expected := request.headers.get("if-match"):
             if request.headers.get("x-mv-approval-preview") == "1":
                 # The assistant confirmed the full project, including its photos and jobs.
-                current = routes._approval_revision(store.read_state(project))
+                from .approval_revision import revision
+                current = revision(store.read_state(project))
             else:
                 from . import photo_pages
                 with photo_pages.connection(project) as db:
@@ -922,6 +1046,7 @@ def stage_run(request, project, model_id, sources, folder=None, options=None, bu
         else:
             designation.migrate(project)
         spec = freeze_policy(project, model_id, folder, defer=True)
+        spec["receivedAt"] = received
         spec["designationRevision"] = watch_designation(store.metadata(project)[0])[1]
         if not options:
             spec["trial"] = is_trial(project, model_id)
@@ -929,9 +1054,7 @@ def stage_run(request, project, model_id, sources, folder=None, options=None, bu
         spec["bundleId"] = bundle_id
     spec["policyPending"] = True
     if sources is None:
-        with registry.registered(request, "input",folder) as (_,fd):
-            st = os.fstat(fd)
-            spec["folderIdentity"] = [st.st_dev,st.st_ino]
+        spec["folderIdentity"] = folder_identity
     if options:
         spec["watch"] = options
         spec["watchFolderIdentity"] = folder_identity
@@ -951,6 +1074,7 @@ def stage_run(request, project, model_id, sources, folder=None, options=None, bu
             )
             inspection_counts.initialize(db)
             count = _stage_photos(db,stage,sources or ())
+            carried.mark_schema(db)  # after the photos are stored: nothing before this needs following
             if options:
                 watch.initialize(db)
             elif sources is not None and not count:
@@ -986,6 +1110,7 @@ class InspectionUploadRoute(APIRoute):
         handle = super().get_route_handler()
 
         async def receive_photos(request: Request):
+            request.state.inspection_received_at = time.time()
             received = 0
             limit = MAX_INSPECTION_BYTES + MAX_MULTIPART_OVERHEAD
 
@@ -1122,8 +1247,14 @@ def _receive_folder(request, db, root, recipe, identity):
     openapi_extra=policy("write", Folder),
 )
 def inspect_folder(project_id: str, model_id: str, request: Request, body: Folder):
+    request.state.inspection_received_at = time.time()
     project = routes._project(request)
-    return start(request, project, model_id, None, folder=body.folder, bundle_id=body.bundleId)
+    # Serialize intake identity and ledger submission with registration removal, as for watches.
+    with registry.registry(request) as db:
+        with registry.registered(request, "input", body.folder, db=db) as (_, fd):
+            st = os.fstat(fd)
+        return start(request, project, model_id, None, folder=body.folder, bundle_id=body.bundleId,
+                     folder_identity=[st.st_dev, st.st_ino])
 
 
 @router.post("/models/{model_id}/inspections/watch", status_code=202, response_model=InspectionReceipt,
@@ -1400,7 +1531,9 @@ def watch_changes(db, latest_policy):
     return changes[::-1]
 
 
-def status(root, *, project=None, model_entries=None, model_names=None, check_state=None):
+def status(root, *, project=None, model_entries=None, model_names=None, check_state=None, reader=None, seen=None):
+    """``seen``: count the inspection as that person sees it (``reader_view``). ``reader``: the account of a manager
+    who holds a second check, for whom waiting first decisions are taken out of the counts."""
     # The worker commits per-photo results and evidence before publishing its
     # terminal ledger state. Observe that state before opening the snapshot.
     state = registered_job(project, root.name)["state"] if project else ledger().get(root.name).state
@@ -1411,6 +1544,8 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
     inspection_counts.ensure(root)
     with connection(root) as db:
         db.execute("begin")
+        if seen:
+            seen.run(db, root.name)
         recipe = json.loads(db.execute("select spec from run").fetchone()[0])
         recipe["policyRevision"] = policy_revision(root.name, recipe, db)
         frozen = recipe.pop("policyState", None) or {}
@@ -1436,15 +1571,31 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
             recipe["heldGoodReviewCount"] = 0 if held is False else None
         recipe["uploadedCount"] = None
         total, blocked, buckets = inspection_counts.read(db)
+        # A repeat whose basis changed and that this file still shows as decided (the inspection was busy
+        # when the decision changed) is counted as what it is about to become: a photo waiting for a person.
+        waiting = Counter()
+        for pid in carried.pending_in(root):
+            item = db.execute("select bucket,pending from status_items where id=? and processed=1 and blocked=0",
+                              (pid,)).fetchone()
+            if item:
+                waiting[json.loads(item["bucket"]), item["pending"]] += 1
+        for (bucket, pending), n in waiting.items():
+            for entry in buckets:
+                if (entry["bucket"], entry["pending"]) == (bucket, pending):
+                    entry["n"] -= n
+            buckets.append(dict(bucket="REVIEW", pending=1, n=n))
+            blocked += n
+        buckets = [entry for entry in buckets if entry["n"] > 0]
         if blocked:
             recipe["invalidatedReviewCount"] = inspection_counts.invalidated_review_count(db)
             recipe["modelInputReviewCount"] = inspection_counts.model_review_count(db)
         # The decisions log is append-only. Its last row can be found without scanning the photos
         # and changes even when a person confirms the automatic verdict and the totals stay equal.
+        # For a hidden reader the rows are the visible ones, in the order they became visible.
         has_log = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='decisions'").fetchone()
         decision_version = db.execute("SELECT coalesce(max(rowid),0) FROM decisions").fetchone()[0] if has_log else 0
         if check_state is not None and has_log:
-            if checks := review_claims.inspection_check_progress(db, check_state, root.name):
+            if checks := review_claims.inspection_check_progress(db, check_state, root.name, outcomes=reader_view.outcomes):
                 recipe["secondChecks"] = checks
         if recipe["createdAt"] and recipe["folder"] is None:
             recipe["uploadedCount"] = total
@@ -1459,6 +1610,7 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
                 recipe["modelSwitches"] = watch_changes(db, frozen)
             arrivals = db.execute("SELECT count(*) FROM arrivals WHERE done=0").fetchone()[0]
             recipe["queueLength"] = arrivals + total - sum(r["n"] for r in buckets)
+            recipe["duplicateFrames"] = watch.duplicate_frames(db)
             if recipe["watch"].get("publication") == "marker":
                 recipe["waitingForMarker"] = watch.waiting_for_marker(db)
         counts = {}
@@ -1469,6 +1621,17 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
                 review_count += n
             if recipe["mode"] != "sorting" or not pending:
                 counts[bucket] = counts.get(bucket, 0) + n
+        if reader and recipe["mode"] != "sorting" and check_state:
+            hidden = review_claims.hidden_checks(db, check_state, root.name, reader)
+            if hidden:
+                for decision, n in db.execute("""select decision,count(*) from photos
+                        where id in (select value from json_each(?)) group by decision""",
+                        (json.dumps(list(hidden)),)):
+                    counts[decision] -= n
+                    if not counts[decision]:
+                        del counts[decision]
+                counts["REVIEW"] = counts.get("REVIEW", 0) + len(hidden)
+                review_count += len(hidden)
         if recipe["mode"] == "sorting":
             # Keep the historical counts wire format. A customer's own "NG" class and
             # a failure closed with a reason otherwise share the same bucket. Start
@@ -1564,13 +1727,15 @@ def list_inspections(project_id: str, request: Request,
                     continue
                 if category == "deleted":
                     summary = info["summary"]
+                    if reader := getattr(request.state, "blind_reader", None) or getattr(request.state, "hidden_reader", None):
+                        summary = decision_records.without_hidden(project, state, reader, jid, summary)
                 else:
                     # What ``context`` does, without loading the project and recovering staging again for every
                     # run: this request did both above, and the run folder was checked just now.
                     if not re.fullmatch("[a-f0-9]{32}", jid):
                         raise not_found("검사 작업")
                     launch(request, project, root)
-                    summary = status(root, project=project, check_state=state)
+                    summary = status(root, project=project, check_state=state, **reading(request, project))
             except (ApiV2Error, sqlite3.OperationalError):
                 if (root / "run.sqlite").is_file():
                     raise
@@ -1583,7 +1748,7 @@ def list_inspections(project_id: str, request: Request,
     candidates = {row["id"] for row in items if row["archivedAt"] and not row["deletedAt"] and row["reviewCount"]}
     if candidates:
         from . import field_evidence
-        required = field_evidence.pending_archives(project, candidates)
+        required = field_evidence.pending_archives(project, candidates, reader_view.of(request, project))
         for row in items:
             if row["id"] in required:
                 row["pendingFieldReview"] = True
@@ -1593,7 +1758,8 @@ def list_inspections(project_id: str, request: Request,
 @router.get("/inspections/{jid}", responses={200: {"model": InspectionStatus}}, openapi_extra=policy("read"))
 def inspection_status(project_id: str, jid: str, request: Request):
     state = getattr(request.state, "inspection_check_state", {})
-    summary = status(context(request, jid), project=routes._project(request), check_state=state)
+    project = routes._project(request)
+    summary = status(context(request, jid), project=project, check_state=state, **reading(request, project))
     summary["secondCheckVersion"] = review_claims.inspection_check_version(state, jid)
     claims = getattr(request.state, "inspection_claims", None)
     if claims is not None:
@@ -1616,17 +1782,48 @@ def cancel_inspection(project_id: str, jid: str, request: Request):
             transition(jid, "abort")
         elif state == "running":
             transition(jid, "stop")
-    return _status_for_reader(status(root, project=project), display_names.display_zone(request))
+    return _status_for_reader(status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
+                                     **reading(request, project)), display_names.display_zone(request))
 
 
-def attach_second_checks(db, request, jid, items):
-    """Expose only the state of this revision, never the other person's notes or identity."""
+def reading(request, project):
+    """How the account asking reads an inspection (arguments of ``status``)."""
+    return dict(reader=getattr(request.state, "blind_reader", None), seen=reader_view.of(request, project))
+
+
+def attach_second_checks(db, request, jid, items, *, seen=None):
+    """Expose only the state of this revision, never the other person's notes or identity. ``seen``: the one item was
+    read through ``reader_view.Photo``."""
+    checked = decision_records.photo_part_checks(db, {row["id"]: row for row in items if row.get("decision")})
+    for row in items:
+        if row["id"] in checked:
+            row["partCheck"] = checked[row["id"]]
     state = getattr(request.state, "inspection_check_state", {})
     if not state.get("secondCheckPercent"):
         return
+    if seen and seen.hidden:
+        if seen.outcome and not items[0].get("needsReview"):
+            items[0]["secondCheck"] = seen.outcome
+            if seen.outcome in ("agreed", "disagreed"):
+                items[0]["secondOpinionBasis"] = review_claims.photo_basis(
+                    state, jid, items[0]["id"], items[0]["decisionRevision"])
+        return
     confirmed = {row["id"]: row for row in items if row.get("decision") and not row.get("needsReview")}
-    for pid, outcome in review_claims.inspection_check_outcomes(db, state, jid, list(confirmed)):
+    for pid, outcome in reader_view.outcomes(db, state, jid, list(confirmed)):
         confirmed[pid]["secondCheck"] = outcome
+        if outcome in ("agreed", "disagreed"):
+            confirmed[pid]["secondOpinionBasis"] = review_claims.photo_basis(
+                state, jid, pid, confirmed[pid]["decisionRevision"])
+    reader = getattr(request.state, "blind_reader", None)
+    if reader and confirmed and json.loads(db.execute("select spec from run").fetchone()[0])["mode"] != "sorting":
+        for pid in review_claims.hidden_checks(db, state, jid, reader, list(confirmed)):
+            row = confirmed[pid]
+            # The answers on the marked areas tell the verdict as well. The areas themselves are the model's.
+            row.update(decision=None, previousDecision=None, reviewer=None, reviewedAt=None, partCheck=None,
+                       regionDecisions=decision_records.unanswered_regions(row.get("regionDecisions")))
+            if row.get("reasonCode") == "operator_decision":  # the model's own reason, as before that decision
+                code = row.get("reason") or row.get("processingError")
+                row.update(reasonCode=code, reasonMessage=reason_message(code, row.get("fieldAssignment")) if code else None)
 
 
 @router.get("/inspections/{jid}/rows", responses={200: {"model": InspectionPage}}, openapi_extra=policy("read"), name="inspection_rows")
@@ -1661,6 +1858,8 @@ def inspection_results(
         if order == "defect":
             inspection_counts.ensure_review_order(db)
         db.execute("BEGIN")
+        if seen := reader_view.of(request, routes._project(request)):
+            seen.run(db, jid)
         spec = json.loads(db.execute("SELECT spec FROM run").fetchone()[0])
         if before is not None and (not awaitingSecond or after):
             raise ApiV2Error(422, "invalid_filter", "두 사람 확인 대기의 이전 쪽은 첫 사진 번호로만 조회하십시오.")
@@ -1671,7 +1870,7 @@ def inspection_results(
             # the list is open, so the cursor must survive removal of the last row.
             state = getattr(request.state, "inspection_check_state", {})
             ids, preceding, total = review_claims.pending_check_page(
-                db, state, jid, after=after, before=before, limit=limit)
+                db, state, jid, after=after, before=before, limit=limit, outcomes=reader_view.outcomes)
             rows = db.execute("select * from photos where id in (" + ",".join("?" for _ in ids) +
                               ") order by id", ids).fetchall() if ids else []
             more = ids and preceding + len(ids) < total
@@ -1721,6 +1920,16 @@ def inspection_results(
             if not after:
                 total = db.execute(f"SELECT coalesce(sum(n),0) FROM status_counts WHERE processed=1 AND {condition}",
                                    params).fetchone()[0]
+            reader = getattr(request.state, "blind_reader", None)
+            if reader and spec["mode"] != "sorting":
+                hidden = review_claims.hidden_checks(db, request.state.inspection_check_state, jid, reader)
+                if hidden:
+                    clause = "id IN (SELECT value FROM json_each(?))"
+                    condition = f"({condition} OR {clause})" if verdict == "REVIEW" else f"({condition}) AND NOT ({clause})"
+                    params = (*params, json.dumps(list(hidden)))
+                    if not after:
+                        total = db.execute(f"SELECT count(*) FROM status_items WHERE processed=1 AND {condition}",
+                                           params).fetchone()[0]
             if order == "defect":
                 position, sequence = f"({ranked}, id) > (?,?)", f"{ranked}, id"
             else:
@@ -1793,11 +2002,15 @@ def scored_region(spec, item):
     return None
 
 
-def photo_view(db, root, project_id, item, spec=None, *, reviews=None):
+def photo_view(db, root, project_id, item, spec=None, *, reviews=None, seen=None):
+    """``seen`` (``reader_view.Photo``): show the photo as that person sees it. Lists read through the view of the
+    whole inspection (``Seen.run``) and pass none."""
     if spec is None:
         spec = json.loads(db.execute("SELECT spec FROM run").fetchone()[0])
     spec = photo_recipe(db, spec, item["id"])
-    details = carry.read(db, item["id"]) or {}
+    details = (seen.details if seen else carry.read(db, item["id"])) or {}
+    if seen:
+        item = dict(item, decision=seen.decision, reviewer=seen.reviewer, reviewedAt=seen.reviewedAt)
     item = checked_result(item, details)
     if details.get("inputIssue") or details.get("modelInputIssue"):
         details = dict(details, fingerprint=None, regions=[], sourceRun=None, previousDecision=None)
@@ -1811,16 +2024,17 @@ def photo_view(db, root, project_id, item, spec=None, *, reviews=None):
         item = dict(item, appliedRegion=applied)
         if applied["masked"]:
             item["modelInputUrl"] = url + "?size=2560&modelInput=true"
-    if item.get("classificationCAM"):
-        from .explanations import LABEL
-        item = {**item, "heatmapLabel": LABEL, "heatmapUrl": url + "?size=2048&overlay=true"}
+    if (spec.get("task") == "classification" and item.get("prediction") and not failed(item)
+            and not {"candidates", "scoreMap", "denseScoreMap"} & item.keys()):
+        # Computed only when someone opens it, never during the inspection itself.
+        item["explanationUrl"] = url.removesuffix("/image") + "/explanation"
     item = {k: v for k, v in item.items() if k not in {"denseScoreMap", "scoreMap", "heatmapOverlay", "classificationCAM"}
             and not (k == "overlayUrl" and str(v).startswith("data:"))}
     if "candidates" in item:
         item["heatmapUrl"] = url + "?size=2048&overlay=true"
     code = details.get("inputIssue") or decision_records.inspection_reason(item, details)
-    revision = decision_revision(db, item)
-    if (reviews is not None and item.get("fieldAssignment") and item.get("decision") is None
+    revision = seen.revision if seen else decision_revision(db, item)
+    if (reviews is not None and item.get("decision") is None
             and revision >= 2 and (details.get("needsReview") or item.get("verdict") == "REVIEW")):
         # Only this exact decision's undo is a handoff. Do not disclose the other
         # person's identity, their note or the original verdict to an inspector.
@@ -1832,7 +2046,9 @@ def photo_view(db, root, project_id, item, spec=None, *, reviews=None):
                           (item["id"], revision)).fetchone()
         if note:
             item["closureReason"] = note[0]
-    return dict(item, reasonCode=code, reasonMessage=reason_message(code, item.get("fieldAssignment")) if code else None, needsReview=details.get("needsReview", False), decisionSourceRun=details.get("sourceRun"),
+    returned = details.get("returnedFor") if details.get("needsReview") and code == "changed_evidence" else None
+    return dict(item, reasonCode=code, returnedFor=returned,
+                reasonMessage=reason_message(returned or code, item.get("fieldAssignment")) if code else None, needsReview=details.get("needsReview", False), decisionSourceRun=details.get("sourceRun"),
                 decisionSourcePhotoId=details.get("sourcePhotoId") if details.get("sourceRun") else None,
                 previousDecision=details.get("previousDecision") if details.get("needsReview") else None,
                 evidenceHash=details.get("fingerprint"), regionDecisions=details.get("regions", []),
@@ -1868,8 +2084,9 @@ def inspection_image(
     from .image_cache import cached
     variant = inspection_region.digest_of(region) if region else int(overlay)
     key = f"inspection-v2/{project_id}/{jid}/{pid}-{size}-{variant}.jpg"
-    return Response(cached(key, lambda: render_image(root, item, size, overlay, region=region)),
-                    media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+    return shown.photo_response(request, routes._project(request), shown.inspected(jid, pid),
+                                cached(key, lambda: render_image(root, item, size, overlay, region=region)),
+                                counts=size >= shown.MIN_SIDE and not region)
 
 
 def render_image(root, item, size, overlay, *, region=None):
@@ -1901,9 +2118,6 @@ def render_image(root, item, size, overlay, *, region=None):
         elif item.get("scoreMap"):
             from backend.engine.patch_inspection import tint_heatmap
             tint_heatmap(image, item["scoreMap"], width, height)
-        if grid := item.get("classificationCAM"):
-            from backend.engine.class_activation import tint
-            image = tint(image, grid)
         draw = ImageDraw.Draw(image)
         for box in item.get("boxes", []) + item.get("regions", []):
             if box.get("rotated"):
@@ -1924,6 +2138,13 @@ class Review(BaseModel):
     revision: int | None = Field(default=None, ge=0)
     policyRevision: str | None = None
     closureReason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)] | None = None
+    # A pass without the photo on screen: the person states that the part itself was checked, and how. Both are
+    # required and kept with the decision. Without them a pass needs the server's record of the photo (``shown``).
+    partChecked: bool = False
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
+    # How long the photo had been fully drawn on the reviewer's screen when the decision was made (ms).
+    # Recorded with the action for the review pace. It decides nothing. Absent means unmeasured.
+    visibleMs: int | None = Field(default=None, ge=0, le=86_400_000)
 
 
 _review_guard = threading.Lock()
@@ -1951,52 +2172,211 @@ def _commit_review(project, root, reviewer, apply):
         try:
             answers = []
             ensure_run_available(project, root.name)
+            # Join the group before reading the schema. A separate SQLite reader
+            # per photo can wait behind the previous sync and miss its turn.
+            inspection_counts.ensure(root)
             with connection(root) as db:
                 decision_records.begin_run_write(db, root)
                 for _, write in waiting:
                     db.execute("savepoint review_photo")
                     try:
                         answers.append(write(db))
-                    except ApiV2Error as exc:
+                    except (ApiV2Error, SecondPersonAsked) as exc:
                         db.execute("rollback to review_photo")
                         answers.append(exc)
                     db.execute("release review_photo")
         except BaseException as exc:
+            if isinstance(exc, sqlite3.OperationalError) and ("locked" in str(exc) or "busy" in str(exc)):
+                busy = ApiV2Error(503, "decision_store_busy",
+                                  "판정 기록이 사용 중이라 저장하지 못했습니다. 잠시 뒤 다시 시도하십시오.")
+                busy.__cause__ = exc
+                exc = busy
             for pending, _ in waiting:
                 pending.set_exception(exc)
-            raise
+            raise exc
         for (pending, _), answer in zip(waiting, answers, strict=True):
-            if isinstance(answer, ApiV2Error):
+            if isinstance(answer, (ApiV2Error, SecondPersonAsked)):
                 pending.set_exception(answer)
             else:
                 pending.set_result(answer)
         return result.result()
 
 
+def undo_target(standing, base, user, previous):
+    """What pressing undo on a photo is about: ``(kind, target, verdict, sorting)`` or None (nothing a person
+    can take back stands). ``standing`` is ``verdicts.fold`` of the photo's history and ``base`` the photo
+    before anyone acted. A person takes back only their own action (``verdicts.UNDO``). Pressed on someone
+    else's decision, on the repeated decision of the automatic result, or on what an earlier version left,
+    it is a disagreement with that decision (``verdicts.DISAGREE``): the photo waits for a person and a
+    disputed reject keeps its weight."""
+    if previous is None:
+        return None
+    found = verdicts.undo_action(standing, user)
+    if found is not None:
+        top = standing["top"]
+        return found[0], found[1], top.get("verdict"), bool(top.get("sorting"))
+    if standing["kind"] == "legacy":
+        state = standing["by"].get("state") or {}
+        if state.get("decision") is not None:
+            return verdicts.DISAGREE, standing["by"]["rev"], state["decision"], bool(state.get("sorting"))
+    if standing["kind"] is None and base.get("source"):
+        return verdicts.DISAGREE, None, previous, bool(base.get("sorting"))
+    return None
+
+
+def photo_action(db, project, jid, pid, spec, trial, user, *, decision=None, closure_reason=None,
+                 disagreement=False, revision=None, previous=None, at=None, seq=None, seen=None):
+    """The action a request appends to the photo's history, and what then stands (``verdicts.photo``).
+
+    Returns ``(history, event, meta, out)``; nothing is written. ``revision`` is the action's own revision.
+    For an undo, rule 6 of ``verdicts`` is applied here: a pass that the undo brings back is held when
+    someone else's reject or a dispute stands on the same picture now (recorded with the undo).
+    ``seen``: an undo is about what stands for the person asking (``reader_view``), never about a decision that is
+    hidden from them."""
+    raw = photo(db, pid)
+    details = carry.read(db, pid)
+    history = photo_history.History(db, pid, raw, details, spec)
+    if decision is not None:
+        sorting = carried.is_category(spec["mode"], decision, failed(raw), bool(closure_reason))
+        meta = dict(kind=verdicts.DECIDE, verdict=decision, sorting=sorting)
+    else:
+        kept = {entry.rev for entry in seen.kept} if seen else None
+        standing = verdicts.fold([e for e in history.events if kept is None or e["rev"] in kept])
+        found = undo_target(standing, history.base, user, previous)
+        if found is None:
+            raise ApiV2Error(409, "no_decision", "되돌릴 확정 판정이 없습니다.")
+        kind, target, verdict, sorting = found
+        if disagreement:
+            kind = verdicts.DISAGREE
+        meta = dict(kind=kind, target=target)
+        if kind == verdicts.DISAGREE:
+            meta.update(verdict=verdict, sorting=sorting, via="second" if disagreement else "undo")
+    if seq is not None:
+        meta["seq"] = seq
+    event = dict(rev=revision, actor=user, at=at, **meta)
+    facts = dict(hold=False) if decision is not None else None
+    out = history.derive([event], facts)
+    if meta["kind"] == verdicts.UNDO:
+        standing = history.standing([event])
+        if (standing["kind"] == "decided" and verdicts.passes(standing["decision"])
+                and not history.facts["withdrawn"]):
+            word = carried.standing(
+                db, (details or {}).get("pixels"), raw["name"], trial=trial, own=jid,
+                deleted=deleted_run_ids(store.metadata(project)[0]),
+                sorting=bool(standing["decision"].get("sorting")), fingerprint=(details or {}).get("fingerprint"))
+            if word["kind"] in ("reject", "conflict"):
+                meta["held"] = event["held"] = dict(carried.origin(word["row"]), decision=word["row"]["decision"])
+                out = history.derive([event], facts)
+    return history, event, meta, out
+
+
+class SecondPersonAsked(Exception):
+    """A valid decision of a hidden reader on a photo where someone else's decision waits for its second person."""
+
+    def __init__(self, seen, revision, part, record):
+        super().__init__()
+        self.seen, self.revision, self.part, self.record = seen, revision, part, record
+
+
+def view_for(request, project):
+    """The view of the account asking by the project as it is now (the caller holds the project lock)."""
+    if reader_view.of(request, project) is None:
+        return None
+    return reader_view.for_account(project, store.metadata(project)[0], getattr(request.state, "team_actor", None))
+
+
+def answer_as_second(request, project, root, pid, decision, apply, *, visible_ms=None, part_note=None):
+    """A hidden reader decided a photo that looks undecided to them while someone else's decision waits. Their
+    decision is the second opinion: it confirms the first one or disputes it, and is stored with whether the first
+    one was unknown to them (``access.unaware``). ``apply(db, beside=False)`` is the ordinary decision; it raises
+    ``SecondPersonAsked`` after every check of an ordinary decision has passed.
+
+    A pass that only states that the part itself was checked confirms nothing. Beside a waiting pass it is stored as
+    a decision of its own, which waits like the first one."""
+    from types import SimpleNamespace
+    from . import access, field_reviews, moves
+
+    user, jid = actor(request), root.name
+    opinion = SimpleNamespace(action=None, item="")
+    with store.project_lock(project), moves.journaled(project), field_reviews.transaction(project, opinion) as state:
+        try:
+            with review_write(project, root) as db:
+                return apply(db)    # the other decision was settled or taken back meanwhile
+        except SecondPersonAsked as found:
+            asked = found
+        first = asked.seen.waiting
+        if asked.part and first.decision == decision:
+            with review_write(project, root) as db:
+                return apply(db, beside=True)
+        key = f"second/inspection/{jid}-{pid}/{first.rev}"
+        opinion.item, opinion.action = key, "agree" if first.decision == decision else "disagree"
+        unaware = access.unaware(state, getattr(request.state, "team_actor", None), asked.seen,
+                                 f"{jid}-{pid}")
+        if opinion.action == "disagree":
+            change_decision(request, project["id"], jid, pid, None, asked.revision, None, override=True, disagreement=True,
+                            visible_ms=visible_ms)
+        state.setdefault("reviewResults", {})[key] = dict(
+            asked.record, id=key, item=key, kind="second", source="inspection", run=jid, photoId=str(pid),
+            firstReviewer=first.actor, decision=first.decision, action=opinion.action, verdict=decision,
+            note=part_note or "", reasons=[], visibleMs=visible_ms, firstOpinionHidden=unaware,
+            who=user, at=datetime.now(timezone.utc).isoformat(), **({"partChecked": True} if asked.part else {}))
+        state.get("reviewClaims", {}).pop(key, None)
+    return seen_photo(request, project, root, pid)
+
+
+def seen_photo(request, project, root, pid):
+    """One photo as the account asking sees it now."""
+    with store.project_lock(project), connection(root) as db:
+        db.execute("begin")
+        view = view_for(request, project)
+        spec = photo_recipe(db, json.loads(db.execute("select spec from run").fetchone()[0]), pid)
+        return photo_answer(db, request, root, project["id"], pid, view and view.photo(db, root.name, pid, spec))
+
+
+def photo_answer(db, request, root, project_id, pid, seen):
+    result = photo_view(db, root, project_id, photo(db, pid), seen=seen,
+                        reviews=getattr(request.state, "inspection_review_results", None))
+    attach_second_checks(db, request, root.name, [result], seen=seen)
+    return result
+
+
 def change_decision(request, project_id, jid, pid, decision, revision, expected_policy, override=False, *,
-                    closure_reason=None, disagreement=False):
+                    closure_reason=None, disagreement=False, visible_ms=None, part_note=None):
     root = context(request, jid)
-    inspection_counts.ensure(root)
     project = routes._project(request)
     user = actor(request)
+    carried.ensure(project)
 
-    def apply(db):
+    def apply(db, beside=False):
         row = photo(db, pid)
         spec = json.loads(db.execute("select spec from run").fetchone()[0])
         if expected_policy is not None and expected_policy != policy_revision(jid, spec, db):
             raise ApiV2Error(409, "policy_changed", "검사 기준이 변경되었습니다. 다시 확인하십시오.")
+        trial = bool(spec.get("trial"))
         spec = photo_recipe(db, spec, pid)
-        current = decision_revision(db, row)
+        stored = current = decision_revision(db, row)
+        stood = previous = db.execute("select decision from photos where id=?", (pid,)).fetchone()[0]
+        details = said = carry.read(db, pid)
+        view = None if disagreement else view_for(request, project)
+        seen = view and view.photo(db, jid, pid, spec)
+        if seen:
+            # Every check below is made on the photo as this person sees it, and answers as it would without the
+            # decision that is hidden from them.
+            row.update(decision=seen.decision, reviewer=seen.reviewer, reviewedAt=seen.reviewedAt)
+            current, previous, said = seen.revision, seen.decision, seen.details
+        if view and revision is None and decision is not None and disputed_by(db, pid, details, user):
+            raise ApiV2Error(409, "already_decided", "재검 대기 중인 사진만 확정할 수 있습니다.")
         if (revision is None and current > 1) or (revision is not None and revision != current):
             raise ApiV2Error(409, "revision_conflict", "최신 검사 결과를 다시 확인하십시오.")
-        previous = db.execute("select decision from photos where id=?", (pid,)).fetchone()[0]
         if decision is None and previous is None:
             raise ApiV2Error(409, "no_decision", "되돌릴 확정 판정이 없습니다.")
-        details = carry.read(db, pid)
+        checked_part = False
         if details and details.get("modelInputIssue") and expected_policy is None:
             raise ApiV2Error(409, "revision_required", "모델 사용이 중지되었습니다. 사진을 다시 확인하십시오.")
-        row = checked_result(row, details or {})
-        editable = details and (details["needsReview"] or details["sourceRun"])
+        # A repeat whose original changed is taken back first; a decision on what it showed is stale.
+        carried.require_not_queued(db, jid, pid)
+        row = checked_result(row, said or {})
+        editable = said and (said["needsReview"] or said["sourceRun"])
         if decision is not None:
             if not editable and not override and (row["verdict"] != "REVIEW" or previous is not None):
                 raise ApiV2Error(409, "already_decided", "재검 대기 중인 사진만 확정할 수 있습니다.")
@@ -2010,47 +2390,89 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
             }
             if (failed(row) or legacy_error) and (decision == "OK" or (spec["mode"] == "sorting" and not closure_reason)):
                 raise ApiV2Error(422, "processing_failed", "처리하지 못한 사진은 합격으로 확정할 수 없습니다.")
-        db.execute("""create table if not exists decisions(
-            pid integer, revision integer, event text, previous text, decision text,
-            actor text, at text, primary key(pid, revision))""")
-        if current == 1 and previous is not None:
-            reviewer, reviewed_at = db.execute("select reviewer,reviewedAt from photos where id=?", (pid,)).fetchone()
-            db.execute("insert or ignore into decisions values(?,?,?,?,?,?,?)",
-                       (pid, 1, "decision", None, previous, reviewer, reviewed_at))
+            # A sorting class lets the part go on like a pass (verdicts.passes); a closure is a reject.
+            if not disagreement and (decision == "OK" or (spec["mode"] == "sorting" and not closure_reason)):
+                state = store.metadata(project)[0] if part_note else {}
+                # While someone else's decision waits for its second person, that statement is no way around it. A
+                # hidden reader gets no other answer because of it; their statement confirms nothing (below).
+                waits = part_note and not view and any(outcome == "pending" for _, outcome in
+                    review_claims.inspection_check_outcomes(db, state, jid, [pid], exclude_actor=user))
+                checked_part = shown.require(project, state, user, shown.inspected(jid, pid),
+                                             stated=bool(part_note) and not waits) == "part"
+            if seen and seen.waiting and not beside:
+                raise SecondPersonAsked(seen, stored, checked_part, dict(
+                    runDisplayName=spec.get("displayName") or display_names.run_name(spec), photoName=row["name"],
+                    defectScore=None if (row.get("fieldAssignment") or {}).get("stream") == "audit" else defect_score(row, spec),
+                    **({"trial": True} if trial else {})))
         at = datetime.now(timezone.utc).isoformat()
-        db.execute("insert into decisions values(?,?,?,?,?,?,?)",
-                   (pid, current + 1, "undo" if decision is None else "decision",
-                    previous, decision, user, at))
+        # Every action is appended to the photo's history and what stands is derived from the whole history
+        # (verdicts.photo). Nothing is restored from a saved earlier state.
+        seq = carried.next_seq(db)
+        history, event, meta, out = photo_action(
+            db, project, jid, pid, spec, trial, user, decision=decision, closure_reason=closure_reason,
+            disagreement=disagreement, revision=stored + 1, previous=previous, at=at, seq=seq, seen=seen)
+        history.keep_frozen()
+        history.carried_row()
+        history.keep_base()
+        name = "decision" if decision is not None or disagreement else "undo"
+        if visible_ms is not None and (decision is not None or disagreement):
+            meta["visibleMs"] = visible_ms   # appended with the action, never changed afterwards
+        if checked_part:
+            meta.update(partChecked=True, note=part_note)
+        history.append(stored + 1, name, stood, out["decision"], user, at, meta)
+        deleted = lambda: deleted_run_ids(store.metadata(project)[0])  # noqa: E731 (read only when needed)
+        reason = carried.copy_reason(db, jid, pid, out, details, trial, deleted)
+        if reason:
+            # The undo brings back a repeat whose original no longer stands: the server takes it back in the
+            # same transaction (verdicts rule 5), as it would have when the original changed.
+            history.append(stored + 2, "undo", out["decision"], None, "server", at,
+                           dict(kind=verdicts.RETURN, reason=reason, seq=carried.next_seq(db),
+                                previous=dict(sourceRun=out["sourceRun"], decision=out["decision"],
+                                              **({"sourcePhotoId": out["sourcePhotoId"]} if out.get("sourcePhotoId") else {}))))
+            out = history.derive()
         if closure_reason:
             db.execute("""create table if not exists decision_notes(
                 pid integer, revision integer, reason text not null, primary key(pid, revision))""")
-            db.execute("insert into decision_notes values(?,?,?)", (pid, current + 1, closure_reason))
-        db.execute("update photos set decision=?,reviewer=?,reviewedAt=? where id=?",
-                   (decision, user if decision is not None else None,
-                    at if decision is not None else None, pid))
+            db.execute("insert into decision_notes values(?,?,?)", (pid, stored + 1, closure_reason))
+        if decision is not None and details and (details.get("inputIssue") or details.get("modelInputIssue")):
+            details["inputHold"] = False   # a person has looked at the photo since its result was withdrawn
+        details = photo_history.write(db, pid, out, details)
+        # The same transaction tells the project which decisions stand, in the order they were made,
+        # and queues every inspection that repeated the previous one for another look.
+        carried.reindex(project, db, jid, pid, row["name"], out, details, trial=trial, actor=user, deleted=deleted)
         if details:
             db.execute("create table if not exists decision_evidence(pid integer, revision integer, fingerprint text, primary key(pid,revision))")
-            db.execute("insert into decision_evidence values(?,?,?)", (pid, current + 1, details["fingerprint"]))
-            # A status poll can see the decision revision before the project transaction commits.
-            if disagreement:
-                details["disagreedRevision"] = current + 1
-            else:
-                details.pop("disagreedRevision", None)
-            details.pop("sourcePhotoId", None)
-            details.pop("sourceSorting", None)
-            details.update(sourceRun=None, needsReview=details["blockOnUndo"] if decision is None else False)
-            carry.write(db, pid, details)
+            db.execute("insert into decision_evidence values(?,?,?)", (pid, stored + 1, details["fingerprint"]))
         field_state = store.metadata(project)[0] if row.get("fieldAssignment") or (details or {}).get("inputIssue") else None
         decision_records.run_record(db, root, project_id, spec, pid, field_state=field_state)
-        result = photo_view(db, root, project_id, photo(db, pid))
-        attach_second_checks(db, request, jid, [result])
-        return result
+        # A watch may have copied this photo as a pass. If it is no pass any more, that copy leaves the pass folder.
+        live_copies.take_back(project, db, root, pid,
+                              "second_check_disagreement" if disagreement else "decision_changed", user)
+        return photo_answer(db, request, root, project_id, pid, view and view.photo(db, jid, pid, spec))
 
     # Undo and overrides (including a second-person disagreement) take their own turn.
-    if decision is None or override:
-        with review_write(project, root) as db:
-            return apply(db)
-    return _commit_review(project, root, user, apply)
+    try:
+        if decision is None or override:
+            inspection_counts.ensure(root)
+            with review_write(project, root) as db:
+                return apply(db)
+        return _commit_review(project, root, user, apply)
+    except SecondPersonAsked:
+        return answer_as_second(request, project, root, pid, decision, apply, visible_ms=visible_ms, part_note=part_note)
+    finally:
+        # Every decision of the batch is durable once the lock is released. Each caller does its own
+        # follow-up (a no-op for all but the one that queued something).
+        after_decision(project)
+
+
+def disputed_by(db, pid, details, user):
+    """Whether this account's own other opinion is the last word on the photo: the same answer sent once more
+    without a revision is a repeat, not a new decision."""
+    last = (details or {}).get("disagreedRevision")
+    if last is None:
+        return False
+    row = db.execute("select actor,revision from main.decisions where pid=? order by revision desc limit 1", (pid,)).fetchone()
+    return bool(row and row[0] == user and row[1] == last)
 
 
 class RegionDecision(BaseModel):
@@ -2078,9 +2500,11 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
         carry.write(db, pid, details)
         spec = json.loads(db.execute("select spec from run").fetchone()[0])
         decision_records.run_record(db, root, project_id, photo_recipe(db, spec, pid), pid)
-        result = photo_view(db, root, project_id, item)
-        attach_second_checks(db, request, jid, [result])
-        return result
+        # A region a person confirms as a defect ends the photo's pass like any other change.
+        live_copies.take_back(routes._project(request), db, root, pid, "region_decision_changed", actor(request))
+        view = view_for(request, routes._project(request))
+        seen = view and view.photo(db, jid, pid, photo_recipe(db, spec, pid))
+        return photo_answer(db, request, root, project_id, pid, seen)
 
 
 @router.post(
@@ -2092,7 +2516,8 @@ def review_inspection(project_id: str, jid: str, pid: int, request: Request, bod
     if body.override and body.revision is None:
         raise ApiV2Error(422, "invalid_request", "번복 시 현재 리비전이 필요합니다.")
     return change_decision(request, project_id, jid, pid, body.decision, body.revision, body.policyRevision,
-                           body.override, closure_reason=body.closureReason)
+                           body.override, closure_reason=body.closureReason, visible_ms=body.visibleMs,
+                           part_note=body.note if body.partChecked else None)
 
 
 @router.delete("/inspections/{jid}/photos/{pid}/decision", responses={200: {"model": InspectionPhoto}}, openapi_extra=policy("write"))
@@ -2111,7 +2536,7 @@ def inspection_csv(project_id: str, jid: str, request: Request, timeZone: str | 
     # The number of unfinished photos is stable only once processing has stopped.
     live = ledger().get(jid).state in ("accepted", "running", "stopping")
     inspection_counts.ensure(root)
-    # Native downloads stream directly to disk and cannot send the normal X-Modu-Timezone header.
+    # Retain the legacy query parameter for old links.
     zone = display_names.display_zone(request, fallback=timeZone)
     with connection(root) as db:
         spec = json.loads(db.execute("select spec from run").fetchone()[0])
@@ -2125,11 +2550,12 @@ def inspection_csv(project_id: str, jid: str, request: Request, timeZone: str | 
     name = display_names.run_export_name(project["name"], spec, zone, scope=scope) + "_검사 결과.csv"
     disposition = f"attachment; filename=\"{jid}.csv\"; filename*=UTF-8''{quote(name)}"
     checks = getattr(request.state, "inspection_check_state", {})
-    return StreamingResponse(csv_chunks(root, person_formatter(request), zone, checks, task=project["task"]), media_type="text/csv",
+    return StreamingResponse(csv_chunks(root, person_formatter(request), zone, checks, task=project["task"],
+                                        **reading(request, project)), media_type="text/csv",
                              headers={"Content-Disposition": disposition})
 
 
-def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *, task=None):
+def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *, task=None, reader=None, seen=None):
     out = io.StringIO(newline="")
     columns = [
         "id",
@@ -2149,14 +2575,16 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                                 inspection_prediction, label, local_timestamp, table_exists)
 
     writer = csv.writer(out)
-    header = ["번호", "사진", "모델 분류", "확신도", "점수", "자동 판정", "사유", "수정 판정", "검토자", "검토 시각",
-              "현재 판정", "재검토 사유"]
+    header = ["번호", "사진", "모델 분류", "확신도", "점수", "자동 판정", "사유", "수정 판정", "검토자",
+              f"검토 시각({display_names.zone_label(zone)})", "현재 판정", "재검토 사유"]
     # StreamingResponse advances the iterator serially in its thread pool. Keep one
     # SQLite snapshot while sending bounded chunks even if consecutive threads differ.
     with closing(sqlite3.connect((root/"run.sqlite").resolve().as_uri()+"?mode=ro",
                                  uri=True, check_same_thread=False, timeout=30)) as db:
         db.row_factory = sqlite3.Row
         db.execute("begin")
+        if seen:
+            seen.run(db, root.name)
         spec = json.loads(db.execute("select spec from run").fetchone()[0])
         trial = spec.get("trial")
         sorting = spec.get("mode") == "sorting"
@@ -2167,7 +2595,15 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
             header += ["자동 합격 기준", "자동 합격 예외 사유"]
         show_checks = (check_state or {}).get("secondCheckPercent")
         if show_checks:
-            header.append("두 사람 확인")
+            header += ["두 사람 확인", "두 번째 의견 제출 조건"]
+        has_actions = table_exists(db, "decision_actions")
+        part_checked = has_actions and {row[0] for row in db.execute(
+            "select distinct pid from decision_actions where json_extract(body,'$.partChecked')")}
+        if part_checked and reader and show_checks and not sorting:
+            # The column itself would tell that a hidden decision is a pass.
+            part_checked -= review_claims.hidden_checks(db, check_state, root.name, reader, list(part_checked))
+        if part_checked:
+            header.append("부품 직접 확인")
         periods = InspectionPeriods(db, spec, zone)
         if periods.ends:
             header.extend(["구간", "모델 번호", "모델 이름"])
@@ -2179,15 +2615,21 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
         if table_exists(db, "evidence"):
             cursor = db.execute("""select p.*, json_extract(e.details, '$.needsReview') as blocked,
                                    json_extract(e.details, '$.inputIssue') as issue,
-                                   json_extract(e.details, '$.modelInputIssue') as model_issue
+                                   json_extract(e.details, '$.modelInputIssue') as model_issue,
+                                   json_extract(e.details, '$.returnedFor') as returned
                                    from photos p left join evidence e on e.pid=p.id
                                    where p.result is not null order by p.id""")
         else:
-            cursor = db.execute("select *, 0 as blocked, null as issue, null as model_issue from photos where result is not null order by id")
+            cursor = db.execute("select *, 0 as blocked, null as issue, null as model_issue, null as returned from photos where result is not null order by id")
         while batch := cursor.fetchmany(256):
             if show_checks:
                 ids = [row["id"] for row in batch if row["decision"]]
-                checks = dict(review_claims.inspection_check_outcomes(db, check_state, root.name, ids))
+                checks = dict(reader_view.outcomes(db, check_state, root.name, ids))
+                given = [pid for pid, outcome in checks.items() if outcome in ("agreed", "disagreed")]
+                bases = {pid: review_claims.photo_basis(check_state, root.name, pid, revision) for pid, revision in db.execute(
+                    "select pid,max(revision) from decisions where pid in (" + ",".join("?" * len(given)) + ") group by pid", given)} if given else {}
+            statements = decision_records.photo_part_checks(db, {
+                row["id"]: dict(row) for row in batch if row["id"] in part_checked}) if part_checked else {}
             out.seek(0)
             out.truncate()
             for row in batch:
@@ -2198,6 +2640,10 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                     item.update(prediction="표본 확인" if task == "classification" else None, confidence=None, score=None)
                 count = inspection_prediction(item, task) if task in SPATIAL_COLUMNS else None
                 blocked = bool(row["blocked"])
+                masked = (not sorting and reader and show_checks and checks.get(row["id"]) == "pending"
+                          and row["reviewer"] != reader)
+                if masked:
+                    item.update(decision=None, reviewer=None)
                 if sorting:
                     # Keep the raw class in 모델 분류. Every verdict column disambiguates it from a system state.
                     outcome = report_sorting.inspection_outcome(item, blocked, failed(item))
@@ -2206,11 +2652,11 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                     item["decision"] = (label(item["decision"]) if failed(item)
                                         else report_sorting.category(item["decision"]))
                 else:
-                    current = label("REVIEW" if blocked else (item.get("decision") or item.get("verdict")))
+                    current = label("REVIEW" if blocked or masked else (item.get("decision") or item.get("verdict")))
                     for key in ("verdict", "decision"):
                         if item.get(key) is not None:
                             item[key] = label(item[key])
-                reason = row["issue"] or ("legacy_model_inputs" if row["model_issue"] else "changed_evidence")
+                reason = row["issue"] or ("legacy_model_inputs" if row["model_issue"] else row["returned"] or "changed_evidence")
                 hold_reason = reason_message(reason) if blocked else None
                 if row["model_issue"] and not blocked and item.get("decision"):
                     item["reason"] = reason_message("legacy_model_reviewed")
@@ -2225,6 +2671,9 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                     cells.extend([PASS_RULE_LABELS.get(criterion.get("rule")), criterion.get("reason")])
                 if show_checks:
                     cells.append(review_claims.CHECK_LABELS.get(checks.get(row["id"])))
+                    cells.append(review_claims.BASIS_LABELS.get(bases.get(row["id"])))
+                if part_checked:
+                    cells.append((statements.get(row["id"]) or {}).get("note"))
                 if periods.ends:
                     cells.extend(periods.photo(row["id"]))
                 if task in SPATIAL_COLUMNS:

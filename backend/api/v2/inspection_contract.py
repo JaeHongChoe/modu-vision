@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .progress_estimate import InspectionPace
+from .watch import DuplicateFrames
 
 
 class PatchCandidate(BaseModel):
@@ -33,6 +34,12 @@ class PreviousDecision(BaseModel):
     decision: str | None
 
 
+class PartStatement(BaseModel):
+    by: str | None = None
+    at: str | None = None
+    note: str
+
+
 class AppliedInspectionRegion(BaseModel):
     revision: int
     digest: str
@@ -53,7 +60,11 @@ class InspectionPhoto(BaseModel):
     defectScore: float | None = None
     decisionRevision: int
     returnedForDisagreement: bool = False
+    # Why an inherited decision was taken back: its original changed, or people decided the photo differently.
+    returnedFor: Literal["source_decision_changed", "conflicting_decisions", "decision_undone", "legacy_history"] | None = None
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
+    # Whether the second opinion was given without knowledge of the first one, as stored with it.
+    secondOpinionBasis: Literal["hidden", "readable", "unknown"] | None = None
     reviewer: str | None
     reviewedAt: str | None
     evidenceHash: str | None
@@ -66,6 +77,7 @@ class InspectionPhoto(BaseModel):
     candidates: list[PatchCandidate] | None = None
     heatmapUrl: str | None = None
     heatmapLabel: str | None = None
+    explanationUrl: str | None = None
     previewUrl: str
     overlayPreviewUrl: str
     thumbnailUrl: str
@@ -76,6 +88,8 @@ class InspectionPhoto(BaseModel):
     reasonMessage: str | None = None
     processingError: str | None = None
     closureReason: str | None = None
+    # A pass given without the photo: who stated that the part itself was checked, and how.
+    partCheck: PartStatement | None = None
     boxes: list[dict] | None = None
     regions: list[dict] | None = None
     readings: list[dict] | None = None
@@ -116,7 +130,7 @@ class InspectionStatus(BaseModel):
     modelId: str
     displayName: str | None = None
     modelDisplayName: str | None = None
-    # 시험 검사: started with a model that was not the operating model; never field evidence.
+    # 비운영 검사: started with a model that was not the operating model; never field evidence.
     trial: bool = False
     mode: Literal["sorting", "inspection"]
     state: Literal["accepted", "running", "paused", "stopping", "aborted", "completed", "failed", "needs_review"]
@@ -134,6 +148,9 @@ class InspectionStatus(BaseModel):
     # Readable photos whose model used an unsupported training or evaluation image.
     modelInputReviewCount: int = 0
     reviewCount: int
+    # A deleted inspection read by a person who may be a second one, and whose verdicts can no longer be told apart
+    # from hidden first ones: ``counts`` is empty and ``reviewCount`` is not a count.
+    countsHidden: bool | None = None
     # Changes on every photo decision or undo, including confirmation of the machine verdict.
     decisionVersion: int = 0
     # Status reads include the size of this run's second-opinion history, independent of photo updates.
@@ -153,6 +170,7 @@ class InspectionStatus(BaseModel):
     queueLength: int | None = None
     # Files without a current completion marker are not yet in the inspection queue.
     waitingForMarker: int | None = None
+    duplicateFrames: DuplicateFrames | None = None
     # Active runs: photos per minute and the time for the photos still waiting (progress_estimate.py)
     pace: InspectionPace | None = None
     archivedAt: str | None = None

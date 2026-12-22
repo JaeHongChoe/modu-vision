@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
+import { photoToCheck, usePhotoAsk } from './photoAsk';
 
 /** 한 장씩 확인의 사진 보기 정보. 사진 크기는 바뀌지 않으므로 다시 읽지 않는다. */
 const viewKey = (projectId: string, runId: string, rowId: number | null) =>
@@ -17,13 +18,17 @@ export function useInspectionPhotoView(projectId: string, runId: string, rowId: 
   });
 }
 
-/** 사진 보기의 바탕·조각 주소 */
+/** 사진 보기의 바탕·조각 주소. 바탕은 서버가 보낸 기록이 남도록 이 페이지의 주소로 요청한다. */
 export function useInspectionViewUrl(projectId: string, runId: string) {
   const api = useApi();
+  const ask = usePhotoAsk();
   return useCallback(
     (rowId: number, part: 'base' | { level: number; col: number; row: number }, overlay: boolean) =>
-      api.inspectionViewUrl(projectId, runId, rowId, part, overlay),
-    [api, projectId, runId],
+{
+      const url = api.inspectionViewUrl(projectId, runId, rowId, part, overlay);
+      return part === 'base' ? photoToCheck(url, ask) : url;
+    },
+    [api, projectId, runId, ask],
   );
 }
 

@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
-from . import access, inspection, photo_pages, routes, store
+from . import access, inspection, photo_pages, reader_view, routes, store
 from .errors import ApiV2Error
 from . import operations_status
 
@@ -167,14 +167,18 @@ def summarize(project, actor=None):
                               ORDER BY added,id LIMIT 1""").fetchone()
         state["jobs"] = dict((jid, json.loads(body)) for jid, body in db.execute("select id, body from jobs"))
     archives = state.get("archivedInspections", {})
-    required = field_evidence.pending_archives(project, {jid for jid, info in archives.items() if not info.get("deletedAt")})
+    seen = reader_view.for_account(project, state, actor)
+    required = field_evidence.pending_archives(project, {jid for jid, info in archives.items() if not info.get("deletedAt")},
+                                               seen)
     runs, names = [], {}
+    reader = None if seen else access.review_reader(project, state, actor)
     for root in inspection.home(project).glob("[!.]*"):
         if ((root.name in archives and root.name not in required)
                 or root.is_symlink() or not (root / "run.sqlite").is_file()):
             continue
         try:
-            run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names)
+            run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names,
+                                    check_state=state, reader=reader, seen=seen)
             if root.name not in archives or run["reviewCount"]:
                 runs.append(run)
         except inspection.UnlinkedInspection:
@@ -224,6 +228,8 @@ def summarize(project, actor=None):
                 notice = json.loads(last[0]) if last else None
                 if facts.get("fieldReason") in field_evidence.MODEL_STOPS:
                     notice = field_evidence.stop_notice(db, designated, config["target"], facts["fieldReason"])
+            if access.hides_field_figures(project, state, actor):
+                notice = None  # it names the photo and carries the counts; that the pass is held stays visible
         # Show the operating classifier's current role. A category-only run
         # never issues pass/fail decisions, even if a previous role left a
         # hold in the field evidence. Keep historical notices and run counts.
@@ -256,7 +262,12 @@ def summarize(project, actor=None):
 def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> HomeSummary:
     actor = getattr(request.state, "team_actor", None)
     items = []
+    from . import carried
     for project in project_page(request, offset, limit):
+        # Counts, passes and the next review are not answered from a project whose inspections are still
+        # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.
+        if carried.checking(project) and access.role(store.metadata(project)[0], actor):
+            carried.require_ready(project, named=True)
         item = summarize(project, actor)
         if item is not None:
             items.append(item)

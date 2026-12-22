@@ -1,4 +1,4 @@
-import { exactThreshold, thresholdPercent } from './domain/thresholdText';
+import { exactThreshold, exactThresholdPercent } from './domain/thresholdText';
 import { num } from './domain/num';
 /**
  * 운영 → 모델 → 검사 실행 가속. 어조는 합니다체, 버튼·제목은 짧은 명사구.
@@ -94,7 +94,7 @@ export const acceleration = {
   /** 적용한 기록이 지금 맞지 않는 이유 (서버 코드) */
   problem: {
     criterion_changed:
-      '확인한 뒤 판정 기준(기준값·정상 이름표)이 바뀌었습니다. 새 기준으로 다시 확인한 뒤 적용하십시오.',
+      '확인한 뒤 판정 기준(기준값·양품 이름표)이 바뀌었습니다. 새 기준으로 다시 확인한 뒤 적용하십시오.',
     check_superseded:
       '이 실행 방식의 후속 확인이 거절되거나 중단되었습니다. 원인을 해결한 뒤 다시 확인하고 적용하십시오.',
     check_unreadable:
@@ -240,8 +240,7 @@ export const acceleration = {
     score,
     threshold: (value: number, asPercent: boolean) => {
       if (!asPercent) return exactThreshold(value, 2);
-      const text = thresholdPercent(value);
-      return Number.parseFloat(text) / 100 === value ? text : `${text} (${value})`;
+      return exactThresholdPercent(value);
     },
     noTimings: '비교를 마친 사진이 없어 처리 속도를 계산할 수 없습니다.',
     failedPairs:
@@ -271,10 +270,10 @@ export const acceleration = {
       referenceDevice: '기준 실행 장치',
       photoSize: '사진 크기 (넓이 순 가운데 사진)',
       photos: '평가 사진',
-      threshold: '판정 기준값',
+      threshold: '판정 기준',
       thresholds: {
         anomaly: '재검 기준(이상 점수)',
-        classification: '합격 후보 기준(양품 확신도)',
+        classification: '판정 기준(양품 확신도)',
         detection: '불합격 기준(박스 확신도)',
         segmentation: '불합격 기준(영역 확신도)',
         patch: '불량 점수 기준',
