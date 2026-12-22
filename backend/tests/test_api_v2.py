@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import unicodedata
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 
@@ -92,6 +93,16 @@ def wait(api, project, job, until=("done", "failed", "stopped"), timeout=180, co
         time.sleep(0.5)
 
 
+@contextmanager
+def anomaly_engine_installed():
+    """State the anomaly engine as installed. Most tests of photos, evidence and policy need an anomaly project, not its
+    optional training engine, and must not depend on the machine they run on. A test that trains checks the real
+    installation instead, and the refusal without the engine has its own tests (test_v2_data_readiness.py)."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
+        yield
+
+
 @pytest.fixture
 def installed_optional_task_engines(monkeypatch, tmp_path):
     """Advertise installations for tests that stub inference or seed saved models."""
@@ -101,6 +112,8 @@ def installed_optional_task_engines(monkeypatch, tmp_path):
         (tmp_path / filename).touch()
     monkeypatch.setenv("MODU_OCR_WEIGHTS", str(tmp_path))
     monkeypatch.setenv("MODU_ENHANCEMENT_PYTHON", sys.executable)
+    with anomaly_engine_installed():
+        yield
 
 
 def seen(api, path):
@@ -115,11 +128,7 @@ def save_good_label(api, path, label):
 
 
 def create(api, name="분류", task="classification"):
-    # Most tests of photos, evidence and policy need an anomaly project, not its optional training engine.
-    # The refusal without the engine has its own tests (test_v2_data_readiness.py).
-    with pytest.MonkeyPatch.context() as patch:
-        if task == "anomaly":
-            patch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
+    with anomaly_engine_installed() if task == "anomaly" else nullcontext():
         response = api.post("/api/v2/projects", json={"name": name, "task": task})
     assert response.status_code == 201, response.text
     return response.json()["id"]

@@ -6,7 +6,7 @@ import json
 import pytest
 from PIL import Image
 
-from backend.tests.test_api_v2 import save_good_label, png
+from backend.tests.test_api_v2 import installed_optional_task_engines, png, save_good_label  # noqa: F401
 from backend.tests.test_assistant_product_journeys import API, approve, respond, result, start_journey
 from backend.tests.test_team_assistant import BASE, session, wait
 
@@ -265,7 +265,7 @@ def test_assistant_reports_storage_pressure_without_calling_the_save_again(sessi
 
 
 @pytest.mark.parametrize("task", ["anomaly", "classification"])
-def test_changing_only_a_group_key_preserves_labels(session, task):
+def test_changing_only_a_group_key_preserves_labels(session, installed_optional_task_engines, task):  # noqa: F811
     _, client = session
     project = client.post(API, json={"name": "묶음", "task": task}).json()["id"]
     client.post(f"{API}/{project}/imports", files=[("files", ("sample.png", png()))]).raise_for_status()
