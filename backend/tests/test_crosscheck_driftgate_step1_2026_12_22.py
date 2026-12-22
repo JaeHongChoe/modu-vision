@@ -231,14 +231,13 @@ def test_interleavings(full):
     p, old = full
     before = p.term()
     one, two, three = sample(p), sample(p), sample(p)
-    known = p.known
     ready = threading.Barrier(2)
 
     def submit(item):
         with p.open() as db:
             ready.wait(timeout=20)
-            with g.writing(db) as write:
-                return g.gate(write, item, basis=BASIS, known=known, now=p.now + 1)
+            with g.writing(db, note=p.keep) as write:
+                return g.gate(write, item, basis=BASIS, known=p.known, now=p.now + 1)
 
     with ThreadPoolExecutor(2) as pool:
         answers = list(pool.map(submit, (one, replace(two, digest=one.digest))))
@@ -545,7 +544,7 @@ def _cut(payload):
         if operation == "initial":
             g.migrate(probe)
         else:
-            with g.writing(probe) as write:
+            with g.writing(probe, note=lambda new: None) as write:
                 if operation in ("first", "next"):
                     g.begin(write, cause=g.UPDATED, model="m", basis=BASIS, reference=REFERENCE, now=now,
                             request="start", expected=known and known["term"], known=known)
@@ -601,7 +600,7 @@ def test_kill(tmp_path, operation, cut):
         assert p.term().endedCause == (g.DRIFT if committed else None)
         for table in ("outbox", "mail_outbox"):
             assert len(p.rows(f"select body from mes.{table}")) == int(committed)
-        assert p.judge(g.Photo(**photo)).reason == (g.REPEATED if committed else g.CHANGED)
+        assert p.judge(g.Photo(**photo)).reason == (g.SEPARATED if committed else g.CHANGED)
 
 
 def test_restart_across_boundaries(fresh, tmp_path):
@@ -618,7 +617,7 @@ import json, sys
 from pathlib import Path
 from backend.api.v2 import decision_records as ledger, drift_terms as gate
 folder, known, photo, basis, now = json.loads(sys.argv[1])
-with ledger.connection(Path(folder)) as db, gate.writing(db) as write:
+with ledger.connection(Path(folder)) as db, gate.writing(db, note=lambda new: None) as write:
     answer = gate.gate(write, gate.Photo(**photo), known=known, basis=basis, now=now)
 print(json.dumps([answer.allowed, answer.reason, answer.level, answer.seq]))
 """

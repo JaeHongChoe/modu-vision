@@ -19,7 +19,8 @@ before it and of what is stored now. A receipt carries two, of the receipt and o
 row and the end of the term when the photo closed it. So the last digest names everything stored up to it.
 
 Everything that writes, and everything that hands a pass out, happens inside ``writing``: it takes the project's lock and
-the ledger's write lock itself, takes one verdict or one new term, looks at the rows again and commits.
+the ledger's write lock itself, takes one verdict or one new term, looks at the rows again, tells the settings where the
+ledger is about to be, and commits.
 
 - ``receive``: a photo came in.
 - ``gate``: may this photo pass by itself? Adds its row, and ends the term when the input has changed severely.
@@ -27,26 +28,33 @@ the ledger's write lock itself, takes one verdict or one new term, looks at the 
 - ``begin``: starts a term.
 - ``migrate``: the only function that creates or repairs the tables.
 
-``gate`` and ``leave`` look at an input through one function (``_look``): its last 200 places, which are the photos in
-the order they were received, with what was lost in between, and its last 200 judged photos alone. The stricter of the
-two counts, so a lost photo never makes an input look better.
+``gate`` and ``leave`` look at an input through one function (``_look``): its last 200 judged photos, by themselves and
+with the newest one, two, ... of the photos that were lost in between, up to all of them. The strictest of these counts.
+So a loss, and one more loss, can only add re-checks; what lowers a caution is new judged photos, or a new term.
 
-What the project's settings, a different file, last knew of the ledger is its ``anchor``: the number and the digest of the
-last write. A ledger that does not hold that write, or that is more than one write further, lets nothing pass until a
-person releases it. Whatever is missing, unknown, damaged or cannot be computed means no pass.
+The project's settings, a different file, hold the ``anchor``: the number and the digest of the last write. They are
+written first and the ledger commits second, so the ledger can never hold a write the settings do not name. Only a ledger
+that ends with exactly that write lets anything pass: not one after a stop between the two, not an earlier copy, not a
+later one beside older settings. Where a difference is seen, the settings take a mark that stays, whatever file comes
+next, until a new term takes the hold over, and only a person ends that. The settings also hold how many receipts the
+ledger should have, so that the release can name how many photos may be missing.
+Whatever is missing, unknown, damaged or cannot be computed means no pass.
 The tables are protected against the product's own statements, not against a person who has the file.
 """
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 import time
 import uuid
+from bisect import bisect_left, bisect_right
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache, wraps
-from math import inf, isfinite
+from itertools import accumulate
+from math import isfinite, isqrt
 from pathlib import Path
 
 from . import drift_measures as dm, store
@@ -77,6 +85,7 @@ CHANGED, NO_REFERENCE, FAILED, COLLECTING = "changed", "no_reference", "calculat
 CAUTION, GAPS, OVERTAKEN, UNMEASURED = "caution", "gaps", "overtaken", "unmeasured"
 OUTSIDE, NO_CANDIDATE, NOT_ALLOWED = "outside", "no_candidate", "not_allowed"
 SOURCE_MISMATCH = "source_mismatch"
+INCOMPLETE, UNNOTED = "incomplete", "settings_unwritable"
 
 # On trunk this is ``opinions.NOBODY`` (fx-verdictout-1); use that one from step 2 on.
 NOBODY = ("process-token", "server")
@@ -97,6 +106,11 @@ class Refused(Stale):
     """The request can never start a term as it is."""
 
 
+class Unnoted(RuntimeError):
+    """The settings could not be told, so nothing of the block is stored: there is no receipt, no verdict, no pass."""
+    reason = UNNOTED
+
+
 @dataclass(frozen=True)
 class Term:
     id: int
@@ -113,6 +127,7 @@ class Term:
     actor: str | None
     note: str | None
     request: str
+    missing: int            # receipts the settings knew of and the ledger lacked when this term began; a release names them
     at: float
     step: int               # the number of the write that began it, and the digest of everything up to it
     chain: str
@@ -170,7 +185,7 @@ class Receipt:
 @dataclass(frozen=True)
 class Begun:
     term: Term
-    settings: dict              # what the settings must hold now
+    settings: dict              # what the settings hold now
 
 
 # ---------------------------------------------------------------- tables
@@ -183,8 +198,8 @@ def _create(db):
         id integer primary key autoincrement check(id>0), uid text not null unique, version integer not null, before text,
         model text, basis text, reference text, hold text, holdKind text check(holdKind in ('drift','restore')),
         olderHold integer, cause text not null, actor text, note text, request text not null unique check(trim(request)<>''),
-        at real not null, step integer not null unique check(step>0), chain text not null, ended real, endedCause text,
-        photo text, input text, first integer, last integer, allowed integer,
+        missing integer not null check(missing>=0), at real not null, step integer not null unique check(step>0),
+        chain text not null, ended real, endedCause text, photo text, input text, first integer, last integer, allowed integer,
         check((ended is null)=(endedCause is null)), check((hold is null)=(holdKind is null)),
         check(hold is null or ended is not null), check((model is null)=(basis is null)))""")
     # ``endStep`` and ``endChain``: the write that judged the photo or settled the receipt.
@@ -201,7 +216,8 @@ def _create(db):
         allowed integer not null check(allowed in (0,1)),
         score real, brightness real, contrast real, sharpness real, pixels real,
         check(allowed=0 or digest is not null and trim(digest)<>'' and score is not null))""")
-    db.execute("create index mes.watch_intake_input on watch_intake(term,input,id)")
+    # Only the receipts that ended: the newest of them is found without reading those that wait behind it.
+    db.execute("create index mes.watch_intake_input on watch_intake(term,input,id) where endStep is not null")
     db.execute("create index mes.watch_photo_input on watch_photo(term,input,intake)")
     db.execute("create index mes.watch_photo_digest on watch_photo(term,digest)")
 
@@ -261,13 +277,14 @@ def _expected():
         return _stored(db)
 
 
-def migrate(db, *, now=None):
+def migrate(db, *, now=None, known=None, note=None):
     """Give the ledger the tables of this version. Called where a project is opened, updated or restored; nothing else
     creates or changes them. Returns whether it repaired something.
 
     Tables that are not exactly these (a trigger, an index or a column differs) cannot have protected their rows: the rows
     that still fit are taken over and a restore hold follows. The old table goes only when every column and every row of
-    it is in the new one; otherwise it stays beside it."""
+    it is in the new one; otherwise it stays beside it. ``known``, ``note``: the settings, as for ``writing``; a repair
+    marks them, so that the hold does not depend on the file that was repaired."""
     if db.in_transaction:
         raise RuntimeError("the migration takes the transaction itself")
     with _project(db):
@@ -277,6 +294,8 @@ def migrate(db, *, now=None):
             damaged = bool(found) and found != _expected()
             if damaged:
                 _repair(db, found, time.time() if now is None else now)
+                if note is not None:
+                    note(_mark(db, known))
             elif not found:
                 _create(db)
                 _protect(db)
@@ -319,7 +338,7 @@ def _repair(db, found, now):
     step, chain = _head(db)
     _append(db, last, now, lambda *stored: (step + 1, _digest(chain, *stored)), model=last.model if whole else None,
             basis=last.basis if whole else None, reference=last.reference if whole else None, cause=REPAIRED,
-            request=f"repair-{uuid.uuid4().hex}", hold=None, kind=BY_RESTORE)
+            request=f"repair-{uuid.uuid4().hex}", hold=None, kind=BY_RESTORE, missing=last.missing if last and last.hold else 0)
 
 
 def _read(db, sql, values=()):
@@ -357,17 +376,57 @@ def _project(db):
 _OPEN = {}      # id(connection): the one write that goes on there
 
 
+# What a caller may not send: the block begins and ends the transaction. SQLite skips blanks and comments before a word.
+_CONTROL = re.compile(r"(?:[\s;\ufeff]|--[^\n]*(?:\n|$)|/\*.*?(?:\*/|$))*(?:begin|commit|end|rollback|savepoint|release)\b",
+                      re.IGNORECASE | re.DOTALL)
+
+
+class Rows:
+    """The cursor of a statement of the block. A statement can fail at any row it is asked for, so it is watched until
+    the block ends; then it is closed."""
+
+    def __init__(self, write, cursor):
+        self._write, self._cursor = write, cursor
+
+    rowcount = property(lambda self: self._cursor.rowcount)
+    lastrowid = property(lambda self: self._cursor.lastrowid)
+    description = property(lambda self: self._cursor.description)
+
+    def fetchone(self):
+        with self._write._whole():
+            return self._cursor.fetchone()
+
+    def fetchmany(self, *size):
+        with self._write._whole():
+            return self._cursor.fetchmany(*size)
+
+    def fetchall(self):
+        with self._write._whole():
+            return self._cursor.fetchall()
+
+    def __iter__(self):
+        while (row := self.fetchone()) is not None:
+            yield row
+
+    def close(self):
+        self._cursor.close()
+
+
 class Write:
     """One transaction, handed out by ``writing`` and by nothing else: an object made in another way writes nothing.
-    ``execute`` is the connection's, for the caller's own rows. Whatever fails in here takes all of it along, also when
-    the caller goes on after the error."""
+    ``execute`` is the connection's, for the caller's own rows; it takes no statement that begins or ends a transaction,
+    and nothing once the block or its transaction is over. Whatever fails in here, also while rows are read, takes all of
+    it along, also when the caller goes on after the error."""
 
     def __init__(self, db):
-        self.db, self.kind, self.settings = db, None, None
+        self.db, self.kind = db, None
+        self.settings = None                # what the settings are told before the commit
         self._photo = self._term = None     # what must still be so at the end: (photo, allowed), (term, open)
-        self._last = None                   # (number, digest) of the last thing written
+        self._last = self._before = None    # (number, digest) of the last thing written, and of the write before this one
         self._own = self._failed = False    # this write has its number; something went wrong
-        self.lags = False                   # the settings do not match the ledger, and must not after this either
+        self._apart, self._marked = None, False     # the mark, when the ledger is not the settings'; whether they have it
+        self._came = 0                      # receipts added
+        self._cursors = []
 
     @property
     def in_transaction(self):
@@ -381,9 +440,15 @@ class Write:
             self._failed = True
             raise
 
-    def execute(self, *args):
+    def execute(self, sql, *args):
         with self._whole():
-            return self.db.execute(*args)
+            if _OPEN.get(id(self.db)) is not self or not self.db.in_transaction:
+                raise RuntimeError("the transaction is over")
+            if _CONTROL.match(sql):
+                raise RuntimeError("the block begins and ends its transaction itself")
+            rows = Rows(self, self.db.execute(sql, *args))
+        self._cursors.append(rows)
+        return rows
 
     def _take(self, kind):
         """One verdict or one new term, never both: a term must not end after a pass was allowed in it, nor begin
@@ -399,23 +464,33 @@ class Write:
         a ledger that lost some (``after``: what the settings know)."""
         step, chain = self._last or _head(self)
         if not self._own:
+            self._before = step, chain
             step, self._own = max(step, after) + 1, True
         self._last = step, _digest(chain, *stored)
         return self._last
 
     def _finish(self):
+        if self.db.in_transaction:
+            if self._photo and _read(self, "select id,allowed from mes.watch_photo where id=?", self._photo[:1]) != self._photo:
+                raise RuntimeError("the ledger does not hold the photo as it was answered")
+            if self._term:
+                last = current(self)
+                if last is None or (last.uid, last.ended is None) != self._term:
+                    raise RuntimeError("the term changed after it was looked at")
+            if self._own and _head(self) != self._last:
+                raise RuntimeError("the ledger does not end with what was written")
+            if self._apart:
+                if self._own or not self._marked:
+                    self.settings = dict(self._apart, receipts=self._apart["receipts"] + self._came)
+            elif self._own and self.settings is None:
+                self.settings = anchor(self)
         if not self.db.in_transaction:
             raise RuntimeError("the transaction ended inside its block")
-        if self._photo and _read(self, "select id,allowed from mes.watch_photo where id=?", self._photo[:1]) != self._photo:
-            raise RuntimeError("the ledger does not hold the photo as it was answered")
-        if self._term:
-            last = current(self)
-            if last is None or (last.uid, last.ended is None) != self._term:
-                raise RuntimeError("the term changed after it was looked at")
-        if self._own:
-            if _head(self) != self._last:
-                raise RuntimeError("the ledger does not end with what was written")
-            self.settings = None if self.lags else anchor(self)
+
+    def _close(self):
+        """Nothing of an open cursor can fail after the commit, nor keep the file locked after a rollback."""
+        for rows in self._cursors:
+            rows.close()
 
 
 def _inside(do):
@@ -430,44 +505,68 @@ def _inside(do):
     return call
 
 
+_UNMARKED = "The settings did not take the mark of a ledger that is not theirs"
+
+
 @contextmanager
-def writing(db, *, note=None):
+def writing(db, *, note):
     """The only way to write here or to hand a pass out: the project's lock, then the ledger's write lock, one verdict
-    or one new term with the caller's own rows, a last look at them, the commit. One at a time on a connection.
+    or one new term with the caller's own rows, a last look at them, the settings, the commit. One at a time on a
+    connection.
+
+    ``note`` stores what the settings must hold from now on (through ``advance``), under the project's lock and before the
+    ledger commits. When it raises, nothing of the block is stored and the caller gets ``Unnoted``. A stop, or a failing
+    commit, after it leaves the settings ahead of the ledger: nothing passes until a person releases. Where the block only
+    saw a difference and stored nothing of this module, a mark that cannot be kept is logged: its answer is no pass anyway.
+    A block that fails after it saw a difference leaves the mark all the same.
+
+    What the caller passes on as ``known`` is read from the settings inside the block. A value read before the lock may be
+    an older one: that is a difference like any other, with the mark and the release that follow.
 
     An error inside takes back all of it at the end, whoever caught it. When there was an answer in it, a verdict or a
-    term or a receipt, the block says so with a ``RuntimeError``: that answer is not stored and must not be given.
-
-    ``note``: tells the settings what they must hold now (``Write.settings``; through ``advance``), after the commit and
-    before the lock is given back. When it fails the settings lag by one write; with the second one the ledger no longer
-    matches them and nothing passes."""
+    term or a receipt, the block says so with a ``RuntimeError``: that answer is not stored and must not be given."""
+    if not callable(note):
+        raise TypeError("a write that the settings are not told of cannot be told from another ledger")
     if db.in_transaction or id(db) in _OPEN:
         raise RuntimeError("the drift watch takes the transaction itself, one at a time")
     with _project(db):
         db.execute("begin immediate")
-        write = _OPEN[id(db)] = Write(db)
+        write, told = Write(db), False
+        _OPEN[id(db)] = write
         try:
             yield write
+            if not write._failed:
+                write._finish()
             if write._failed:
                 if write.kind is not None:
                     raise RuntimeError("something failed in this transaction, so none of it is stored")
                 logger.warning("A statement failed inside a ledger transaction; all of it was taken back")
+                write._close()
                 if db.in_transaction:
                     db.execute("rollback")
                 return
-            write._finish()
+            if write.settings is not None:
+                told = True
+                try:
+                    note(write.settings)
+                except Exception as exc:
+                    if write._own:
+                        raise Unnoted("the settings could not be told, so none of it is stored") from exc
+                    logger.warning(_UNMARKED, exc_info=True)
+            write._close()
             db.execute("commit")
         except BaseException:
+            write._close()
             if db.in_transaction:
                 db.execute("rollback")
+            if write._apart and not write._marked and not told:
+                try:                        # what was seen stays seen, whatever became of the block
+                    note(write._apart)
+                except Exception:
+                    logger.warning(_UNMARKED, exc_info=True)
             raise
         finally:
             del _OPEN[id(db)]
-        if note is not None and write.settings is not None:
-            try:
-                note(write.settings)
-            except Exception:
-                logger.warning("The settings were not told how far the ledger is", exc_info=True)
 
 
 # ---------------------------------------------------------------- the ledger and the settings
@@ -494,17 +593,51 @@ def _link_at(db, step):
     return row and row[0]
 
 
-_ANCHOR = {"term", "number", "ended", "seq", "digest"}
+_ANCHOR = {"term", "number", "ended", "seq", "digest", "receipts"}
+_MARK = {"apart", "number", "seq", "receipts"}
+
+
+def _receipts(db):
+    """How many photos the ledger received. Receipts are numbered from 1 without a gap and never removed."""
+    return db.execute("select coalesce(max(id),0) from mes.watch_intake").fetchone()[0]
 
 
 def anchor(db):
-    """What the settings keep of the ledger: the last term, its place in the order of terms, whether it has ended, and
-    the number and the running digest of the last write."""
+    """What the settings keep of the ledger: the last term, its place in the order of terms, whether it has ended, the
+    number and the running digest of the last write, and the number of receipts."""
     term = current(db)
     if term is None:
         return None
     step, chain = _head(db)
-    return dict(term=term.uid, number=term.id, ended=term.ended is not None, seq=step, digest=chain)
+    return dict(term=term.uid, number=term.id, ended=term.ended is not None, seq=step, digest=chain, receipts=_receipts(db))
+
+
+def _mark(db, known):
+    """What the settings keep once the ledger was seen not to be theirs: no ledger matches it. It keeps how far either of
+    the two was, for the numbers of the next term and for what may be missing."""
+    here = dict(number=0, seq=0, receipts=0)
+    try:
+        term = current(db)
+        here = dict(number=term.id if term else 0, seq=_head(db)[0], receipts=_receipts(db))
+    except sqlite3.OperationalError as exc:
+        if "no such" not in str(exc):
+            raise
+    known = known if _wellformed(known) else here
+    return dict(apart=True, **{key: max(here[key], known[key]) for key in here})
+
+
+def missing(db, known):
+    """How many photos may have been received without a row in this ledger, as far as the settings know: what a person has
+    to be told, and to name, before a release. It may be too high, for a ledger exchanged twice, and says nothing about a
+    ledger that never belonged to these settings."""
+    return _missing(db, current(db), known)
+
+
+def _missing(db, last, known):
+    held = last.missing if last and last.hold else 0
+    if _matches(db, last, known) or not _wellformed(known):
+        return held
+    return held + max(0, known["receipts"] - _receipts(db))
 
 
 def _count(value):
@@ -516,60 +649,59 @@ def _name(value):
 
 
 def _wellformed(known):
-    return (isinstance(known, dict) and known.keys() == _ANCHOR and _name(known["term"]) and _name(known["digest"])
-            and _count(known["number"]) and _count(known["seq"]) and type(known["ended"]) is bool)
+    if not isinstance(known, dict) or not all(_count(known.get(key)) for key in ("number", "seq", "receipts")):
+        return False
+    return known.keys() == _MARK and known["apart"] is True or known.keys() == _ANCHOR and (
+        _name(known["term"]) and _name(known["digest"]) and type(known["ended"]) is bool)
 
 
 def advance(kept, new):
     """What the settings hold after ``new``, which came from this module. The only way to change them: a step back (an
-    earlier term, an ended term open again, an earlier write) raises ``Stale`` and leaves them as they are."""
+    earlier term, an ended term open again, an earlier write, a mark taken off without a new term) raises ``Stale`` and
+    leaves them as they are."""
     if not _wellformed(new):
         raise Stale("not a position of the ledger")
-    if _wellformed(kept) and new != kept and (
-            new["seq"] <= kept["seq"] or new["number"] < kept["number"]
-            or new["number"] == kept["number"] and (new["term"] != kept["term"] or kept["ended"] and not new["ended"])):
+    if not _wellformed(kept) or new == kept:
+        return new
+    if "apart" in new:
+        back = any(new[key] < kept[key] for key in ("number", "seq", "receipts"))
+    elif "apart" in kept:
+        back = new["seq"] <= kept["seq"] or new["number"] <= kept["number"]
+    else:
+        back = new["seq"] <= kept["seq"] or new["number"] < kept["number"] or new["number"] == kept["number"] and (
+            new["term"] != kept["term"] or kept["ended"] and not new["ended"])
+    if back:
         raise Stale("the settings never go back")
     return new
 
 
-def _matches(db, term, known, most=1):
-    """Whether the ledger is the one the settings know: it holds the write they name with everything stored up to it,
-    and is at most ``most`` writes further, under the same term. One is a stop between the commit and the note."""
+def _matches(db, term, known):
+    """Whether the ledger is the one the settings know: it ends with the write they name, with everything stored up to
+    it. In a block, before what the block itself has written. A project without either has a ledger to begin with."""
     if term is None or known is None:
         return term is None and known is None
-    if not _wellformed(known) or (known["term"], known["number"]) != (term.uid, term.id):
-        return False
-    ahead = _head(db)[0] - known["seq"]
-    ended = term.ended is not None
-    return (ahead == 0 and known["ended"] == ended or 0 < ahead <= most and (ended or not known["ended"])) and (
-        _link_at(db, known["seq"]) == known["digest"])
+    return (_wellformed(known) and "apart" not in known
+            and (known["term"], known["number"], known["ended"]) == (term.uid, term.id, term.ended is not None)
+            and (known["seq"], known["digest"]) == (getattr(db, "_before", None) or _head(db)))
 
 
-def _just_before(db, done, known):
-    """Whether the settings are at the state this last term was begun from, and nothing was stored since it began."""
-    if _head(db)[0] != done.step:
-        return False
-    if done.before is None or known is None:
-        return done.before is None and known is None
-    before = current(db, where="where uid=?", values=(done.before,))
-    return (before is not None and _wellformed(known)
-            and (known["term"], known["number"], known["ended"]) == (before.uid, before.id, before.endedCause != REPLACED)
-            and known["seq"] == done.step - 1 and _link_at(db, known["seq"]) == known["digest"])
-
-
-def _in_force(db, basis, known, most=1):
-    """(the last term, why nothing can be said under it)"""
-    found = _stored(db)
+def _in_force(write, basis, known):
+    """(the last term, why nothing can be said under it). A ledger that is not the one the settings know leaves its mark
+    with them, whichever reason is given."""
+    found = _stored(write)
+    whole = found == _expected()
+    term = current(write) if whole else None
+    apart = not _matches(write, term, known) if whole else bool(found) or known is not None
+    if apart and not write._apart:
+        write._apart = _mark(write.db, known)     # not through the write: a missing table is no failure of it
+        write._marked = write._apart == known
     if not found:
         return None, NO_TERM
-    if found != _expected():
+    if not whole:
         return None, UNSOUND
-    term = current(db)
-    if term is None:
-        return None, NO_TERM
-    if term.version != VERSION:
+    if term is None or term.version != VERSION:
         return term, NO_TERM
-    if not _matches(db, term, known, most):
+    if apart:
         return term, SEPARATED
     if term.model is None or basis != term.basis:
         return term, OTHER_BASIS
@@ -583,17 +715,54 @@ def _number(value, low, high):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high
 
 
+SIDE = 128      # brightness, contrast and sharpness are taken from the picture reduced to this (``drift.image_stats``)
+
+
+@lru_cache(maxsize=4096)
+def _inner(pixels):
+    """The most points sharpness can have been measured on (all but the border) in a picture of this many pixels; 0 when
+    no picture of that size, both sides at least 3 also after it was reduced, is measured at all."""
+    most = 0
+    for short in range(3, isqrt(pixels) + 1):
+        long, rest = divmod(pixels, short)
+        if not rest:
+            a, b = (short, long) if long <= SIDE else (-(-short * SIDE // long), SIDE)
+            most = max(most, (a - 2) * (b - 2))         # not above 0 where the shorter side is below 3
+    return most
+
+
 def _possible(key, value, exact=True):
     """``exact`` False: a value between two measured ones."""
-    return _number(value, *POSSIBLE[key]) and (key != "pixels" or not exact or value == int(value))
+    return _number(value, *POSSIBLE[key]) and (
+        key != "pixels" or not exact or value == int(value) and _inner(int(value)) > 0)
+
+
+def _ranks(m, q):
+    """The two order statistics (from 0) a quantile of ``m`` values lies between."""
+    low = int((m - 1) * q)
+    return low, min(low + ((m - 1) * q > low), m - 1)
+
+
+def _between(part, value, low, high):
+    """Whether ``value`` can lie between the ``low``-th and the ``high``-th smallest of what these bins hold."""
+    ends = list(accumulate(part["counts"]))
+    return bisect_right(ends, low) <= bisect_left(part["edges"], value) <= bisect_right(ends, high)
 
 
 def _counted(part, key):
-    """Whether the bins of one measure are whole: rising cuts, a count for each bin, all photos in them."""
+    """Whether the bins of one measure are whole: rising cuts, a count for each bin, all photos in them, and the median
+    and every cut where the bins themselves put them (the cuts are the deciles, equal ones once)."""
     m, edges, counts = part["m"], part["edges"], part["counts"]
-    return (type(m) is int and m >= MIN_REFERENCE and len(edges) > 0 and len(counts) == len(edges) + 1
+    if not (type(m) is int and m >= MIN_REFERENCE and len(edges) > 0 and len(counts) == len(edges) + 1
             and all(_possible(key, v, exact=False) for v in (*edges, part["median"]))
-            and all(a < b for a, b in zip(edges, edges[1:])) and all(_count(c) for c in counts) and sum(counts) == m)
+            and all(a < b for a, b in zip(edges, edges[1:])) and all(_count(c) for c in counts) and sum(counts) == m):
+        return False
+    ends = list(accumulate(counts))
+    cuts = {-1}         # which cut a decile can be: the one of the decile before it or the next
+    for i in range(1, 10):
+        low, high = (bisect_right(ends, rank) for rank in _ranks(m, i / 10))
+        cuts = {cut for last in cuts for cut in (last, last + 1) if low <= cut <= high}
+    return _between(part, part["median"], *_ranks(m, .5)) and len(edges) - 1 in cuts
 
 
 def _whole(reference, model):
@@ -609,12 +778,16 @@ def _whole(reference, model):
         if m == len(sample) and (score["edges"], score["counts"], score["median"]) != (
                 dm.edges(sample), dm.counts(sample, score["edges"]), dm.quantile(sample, .5)):
             return False            # every score is there: it is counted again
+        if not all(_between(score, v, *_ranks(m, i / (len(sample) - 1))) for i, v in enumerate(sample)):
+            return False            # a shortened sample: evenly spaced quantiles of what the bins hold
         for key in FEATURES:
             part, central = inputs[key], inputs[key]["range"]
             m = part["m"]
             if (not _counted(part, key) or type(central["m"]) is not int or central["m"] != m
                     or type(central["k"]) is not int or central["k"] != dm.range_reference(range(m))["k"]
                     or not all(_possible(key, central[end]) for end in ("lo", "hi"))
+                    or not _between(part, central["lo"], central["k"] - 1, central["k"] - 1)
+                    or not _between(part, central["hi"], m - central["k"], m - central["k"])
                     or not central["lo"] <= part["median"] <= central["hi"]):
                 return False
         return True
@@ -639,12 +812,14 @@ def _reference(term):
 
 def _checked(found):
     """The five numbers as they are stored, or ``_LOST`` for the photo as a whole when one is missing or cannot be, by
-    itself or beside the others: grey values between 0 and 255 with this mean do not spread further than this, and a
-    picture of one grey has no edges."""
+    itself or beside the others. Whole grey values from 0 to 255 with this mean spread at least and at most so far; a
+    picture of one grey has no edges; edge values on this few points vary at most so far."""
     if not all(_possible(key, v) for key, v in zip(_VALUES, found, strict=True)):
         return _LOST
-    _, mean, spread, sharpness, _ = found
-    if spread ** 2 > mean * (255 - mean) + 1e-6 or sharpness > 0 and spread == 0:
+    _, mean, spread, sharpness, pixels = found
+    inner, part = _inner(int(pixels)), mean % 1
+    if (not part * (1 - part) - 1e-6 <= spread ** 2 <= mean * (255 - mean) + 1e-6 or sharpness > 0 and spread == 0
+            or sharpness > 255 ** 2 * (inner ** 2 - inner % 2) / (4 * inner ** 2) + 1e-6):
         return _LOST
     return tuple(map(float, found))
 
@@ -718,76 +893,85 @@ class Look:
     places: tuple = ()      # what was looked at
 
 
-class _Run:
-    """Places from the newest back to where the input starts again: a pause longer than ``IDLE``, or a clock that went
-    back, so that a photo was received after the one that followed it or judged later than now."""
-
-    def __init__(self, now):
-        self.places, self.later, self.now, self.over = [], now, now, False
-
-    def add(self, place, at, judged_at):
-        self.over = (self.over or not -CLOCK_SLACK <= self.later - at <= IDLE
-                     or judged_at is not None and self.now - judged_at < -CLOCK_SLACK)
-        if not self.over:
-            self.later = at
-            self.places.append(place)
-
-
-def _places(db, term, name, now, own, stored):
-    """(all places of an input, its judged photos alone), newest first, in the order the photos were received; as far
-    back as a decision needs.
+def _reached(db, term, name, now):
+    """The newest receipt of an input that nothing waits before: each one up to it has ended or is lost.
 
     One rule says when a receipt without a verdict is lost: a later receipt of the same input has ended, by a verdict or
     as one that says nothing, or it is a line request, or one before such a request, older than any is answered. The same
-    rows give the same places after a restart. Until then the newest photos only wait for their turn."""
-    every, alone, over, mine = _Run(now), _Run(now), False, None
-    for intake, at, source, settled, allowed, judged_at, *values in db.execute(
-            f"""select i.id,i.at,i.source,i.settled,p.allowed,p.at,{','.join('p.' + c for c in _VALUES)}
+    rows give the same answer after a restart. Until then the newest photos only wait for their turn."""
+    ended = db.execute("select max(id) from mes.watch_intake where term=? and input=? and endStep is not null",
+                       (term.id, name)).fetchone()[0] or 0
+    source = db.execute("select source from mes.watch_intake where input=? limit 1", (name,)).fetchone()
+    if source != (LINE,):
+        return ended            # what waits is not read: a folder may hand over thousands at once
+    return db.execute("select max(id) from mes.watch_intake where term=? and input=? and id>? and at<?",
+                      (term.id, name, ended, now - LINE_ANSWERED)).fetchone()[0] or ended
+
+
+def _places(db, term, name, now, own, stored):
+    """(judged photos of an input, lost ones), newest first in the order they were received, as far back as a decision
+    needs; a lost one comes with the number of judged photos after it.
+
+    It ends where the input starts again: at a pause longer than ``IDLE`` between judged photos, or at a clock that went
+    back, so that a photo was received after the one that followed it or judged later than now."""
+    judged, lost, later, need = [], [], now, WINDOW
+    for intake, of, at, settled, ended, allowed, digest, judged_at, *values in db.execute(
+            f"""select i.id,i.term,i.at,i.settled,i.endStep,p.allowed,p.digest,p.at,{','.join('p.' + c for c in _VALUES)}
             from mes.watch_intake i left join mes.watch_photo p on p.intake=i.id
-            where i.term=? and i.input=? order by i.id desc""", (term.id, name)):
-        judged = intake == own or judged_at is not None
-        over = over or judged or settled is not None or source == LINE and at < now - LINE_ANSWERED
-        if not over or settled is not None:
-            continue
-        place = Place(intake, judged, bool(allowed), stored if intake == own else _checked(values) if judged else _LOST)
-        if intake == own:
-            mine = len(every.places)
-        every.add(place, at, judged_at)
-        if judged:
-            alone.add(place, at, judged_at)
-        if (every.over or len(every.places) >= WINDOW + (mine or 0)) and (alone.over or len(alone.places) >= WINDOW):
+            where i.input=? and i.id<=? order by i.id desc""", (name, max(_reached(db, term, name, now), own or 0))):
+        if of != term.id:
             break
-    return every.places, alone.places
+        if settled is not None:
+            continue
+        mine = intake == own
+        seen = mine or ended is not None and judged_at is not None
+        if not -CLOCK_SLACK <= later - at <= IDLE or seen and not mine and now - judged_at < -CLOCK_SLACK:
+            break
+        if seen:
+            later = at
+            need += len(judged) if mine else 0
+            judged.append(Place(intake, True, bool(allowed), stored if mine else
+                                _checked(values) if _name(digest) else _LOST))
+        else:
+            lost.append((len(judged), Place(intake, False, False, _LOST)))
+        if len(judged) >= need or len(lost) >= WINDOW:
+            break
+    return judged, lost
 
 
 def _look(db, term, ref, name, now, own=None, stored=None):
     """What an input looks like now; ``own`` is the receipt of a photo that is being judged, ``stored`` its measures.
     The one computation behind storing a pass and handing one out.
 
-    The last 200 places say what is missing, the last 200 judged photos what was seen: a lost photo may push a dark one
-    out of the first window but not out of the second, and the stricter answer of the two stands."""
-    every, alone = _places(db, term, name, now, own, stored)
-    window, judged = every[:WINDOW], alone[:WINDOW]
-    seen = tuple({p.intake: p for p in (*window, *judged)}.values())
+    The last 200 places are worked out with none, one, ... and all of the lost photos that reach into them, the newest
+    first, and the strictest answer stands. One more loss adds an answer to these and takes none away."""
+    photos, gone = _places(db, term, name, now, own, stored)
+    judged = photos[:WINDOW]
+    lost = [place for n, (after, place) in enumerate(gone, 1) if after <= WINDOW - n]
+    seen = (*judged, *lost)
     if ref is None:
         return Look(None, None, NO_REFERENCE, places=seen)
+    level = top = None
+    size = 0
     try:
-        level, top, size = max(((*_assess(ref, [p.values for p in part]), len(part))
-                                for part in ((window,) if window == judged else (window, judged))),
-                               key=lambda found: -1 if found[0] is None else found[0])
+        for n in range(len(lost), -1, -1):
+            part = [p.values for p in (*judged[:WINDOW - n], *lost[:n])]
+            found, what = _assess(ref, part)
+            if found is not None and (level is None or found > level):
+                level, top, size = found, what, len(part)
+            if level == 2:
+                break
     except (ArithmeticError, LookupError, TypeError, ValueError):
         return Look(None, None, FAILED, places=seen)
-    mine = 0 if own is None else next((i for i, p in enumerate(every) if p.intake == own), WINDOW)
+    mine = 0 if own is None else next((i for i, p in enumerate(photos) if p.intake == own), WINDOW)
     if level:
         reason = CAUTION
-    elif len(window) < WINDOW or len(judged) < sum(p.judged for p in window):
-        reason = COLLECTING     # the second: only lost photos bridge a pause
     elif mine >= WINDOW:
         reason = OVERTAKEN
-    elif len(every) - mine < WINDOW:
-        reason = COLLECTING     # not 200 places up to this photo
-    elif sum(None in p.values for p in window) >= GAP_SHARE * WINDOW and not any(
-            p.allowed and None not in p.values for p in window):
+    elif len(photos) - mine < WINDOW:
+        reason = COLLECTING     # not 200 judged photos up to this one; lost ones do not stand in for them
+    elif len(lost) + sum(None in p.values for p in judged) >= GAP_SHARE * WINDOW and not any(
+            p.allowed and None not in p.values for p in judged):
         reason = GAPS           # the first pass of an input needs a window that was measured
     else:
         reason = None
@@ -804,14 +988,16 @@ def receive(write, *, source, input, request, part=None, basis, known, now=None)
     ``request`` is what tells this photo from every other: the request key of a line, the run and photo of a live folder.
     The same one again gives the first receipt, also from an earlier term. The caller stores the number with the photo;
     a file that was there before the folder was first looked through in full, or whose arrival is not known for certain,
-    is not received. A ledger that is further than the settings by more than one write still takes the receipt, so that
-    nothing is lost, but nothing passes there and the write does not move the settings. An input has the source of its first receipt for good (``SOURCE_MISMATCH``), whatever it is called."""
+    is not received. A ledger that is not the one the settings know still takes the receipt, so that nothing is lost, but
+    nothing passes there. An input has the source of its first receipt for good (``SOURCE_MISMATCH``), whatever it is
+    called."""
     if source not in (LIVE, LINE) or not _name(input) or not _name(request):
         return Receipt(None, SOURCE)
-    term, problem = _in_force(write, basis, known, most=inf)
+    term, problem = _in_force(write, basis, known)
+    if problem == SEPARATED:
+        problem = OTHER_BASIS if term.model is None or basis != term.basis else None
     if problem:
         return Receipt(None, problem)
-    write.lags = _head(write)[0] - known["seq"] > 1
     first = write.execute("select source from mes.watch_intake where input=? order by id limit 1", (input,)).fetchone()
     if first and first[0] != source:
         return Receipt(None, SOURCE_MISMATCH)
@@ -821,6 +1007,7 @@ def receive(write, *, source, input, request, part=None, basis, known, now=None)
     row = (uuid.uuid4().hex, term.id, input, source, request, part, float(time.time() if now is None else now))
     _one(write.execute("insert into mes.watch_intake(uid,term,input,source,request,part,at,step,chain) "
                        "values(?,?,?,?,?,?,?,?,?)", (*row, *write._link("receipt", *row))))
+    write._came += 1
     return Receipt(row[0])
 
 
@@ -842,7 +1029,7 @@ def gate(write, photo, *, basis, known, own_range=True, notice=None, now=None):
     transaction, and the pass with it, is gone."""
     now = float(time.time() if now is None else now)
     term, problem = _in_force(write, basis, known)
-    if problem is None and (photo.source not in (LIVE, LINE) or not _name(photo.request)):
+    if problem is None and (photo.source not in (LIVE, LINE) or not _name(photo.input) or not _name(photo.request)):
         problem = SOURCE
     if problem:
         return Answer(False, problem)
@@ -862,8 +1049,10 @@ def gate(write, photo, *, basis, known, own_range=True, notice=None, now=None):
                        (photo.id, term.id, digest)).fetchone():
         problem = REPEATED     # the same photo again is no further evidence, on this input or another
     if problem:
-        # It has its verdict, and that says nothing about the input: not a lost photo.
-        _end(write, intake, problem)
+        # It has its verdict, and that says nothing about the input: not a lost photo. One that was counted as lost
+        # already stays so: such an answer must not take a loss back.
+        if intake > _reached(write, term, photo.input, now):
+            _end(write, intake, problem)
         return Answer(False, problem)
 
     # Without its hash a photo cannot be told from one already counted: it takes a place like one not measured.
@@ -913,22 +1102,32 @@ def leave(write, claims, *, basis, known, now=None):
         return {claim["id"]: problem for claim in claims}
     ref, refused, inputs = _reference(term), {}, {}
     for claim in claims:
-        row = write.execute(f"""select p.term,p.allowed,i.input,i.source,i.request,i.part,i.uid,p.digest,
-            {','.join('p.' + c for c in _VALUES)}
+        row = write.execute(f"""select i.input,i.source,i.request,i.part,i.uid,p.digest,
+            i.id,i.settled,i.endStep,i.endChain,p.seq,
+            p.id,p.term,p.input,p.intake,p.digest,p.at,p.allowed,{','.join('p.' + c for c in _VALUES)}
             from mes.watch_photo p join mes.watch_intake i on i.id=p.intake where p.id=?""", (claim["id"],)).fetchone()
-        if row is None or not row[1]:
+        if row is None:
             refused[claim["id"]] = NOT_ALLOWED
-        elif row[0] != term.id:
-            refused[claim["id"]] = CLOSED
-        elif any(key not in claim for key in _CLAIM) or row[2:8] != tuple(claim[key] for key in _CLAIM):
-            refused[claim["id"]] = OTHER_PHOTO
-        elif None in _checked(row[8:]):
-            refused[claim["id"]] = UNMEASURED     # what is stored cannot have been measured
+            continue
+        received, (intake, settled, step, chain, seq), photo = row[:6], row[6:11], row[11:]
+        if not photo[6]:
+            problem = NOT_ALLOWED
+        elif photo[1] != term.id:
+            problem = CLOSED
+        elif (any(key not in claim for key in _CLAIM) or received != tuple(claim[key] for key in _CLAIM)
+              or not all(_name(claim[key]) for key in ("input", "request", "intake"))):
+            problem = OTHER_PHOTO
+        elif not _name(claim["digest"]) or None in _checked(photo[7:]):
+            problem = UNMEASURED        # what is stored is no hash, or cannot have been measured
+        elif settled is not None or step is None or chain != _digest(
+                _link_at(write, step - 1), "end", intake, None, seq, *photo):
+            problem = INCOMPLETE        # only ``gate`` writes both rows, and the end says what the photo's row holds
         else:
-            if row[2] not in inputs:
-                inputs[row[2]] = _look(write, term, ref, row[2], now).reason
-            if inputs[row[2]]:
-                refused[claim["id"]] = inputs[row[2]]
+            if photo[2] not in inputs:
+                inputs[photo[2]] = _look(write, term, ref, photo[2], now).reason
+            problem = inputs[photo[2]]
+        if problem:
+            refused[claim["id"]] = problem
     write._term = (term.uid, True)
     return refused
 
@@ -942,15 +1141,17 @@ def person(actor):
 
 @_inside
 def begin(write, *, cause, model, basis, reference, request, expected, known, actor=None, note=None, older_hold=None,
-          now=None):
+          missing=None, now=None):
     """Start a term and end the one before, in a transaction of its own. Returns the last term and what the settings
-    must hold now.
+    hold now.
 
     ``request`` names the event. The same request with the same content gives the stored term again, as long as that is
-    the last one and the settings are at it. When they are still at the state just before it (a stop between the two
-    files) it finishes what it began, but only while nothing was received, judged or ended since: it never adopts a
-    ledger that went on without the settings. ``expected`` is the term the caller looked at (None: there was none).
-    Anything else raises ``Stale``.
+    the last one and the settings are exactly at the ledger. It never finishes anything: after a stop, or with other
+    settings than the ledger's, a person releases with a request of its own. ``expected`` is the term the caller looked at
+    (None: there was none). Anything else raises ``Stale``.
+
+    ``missing``: how many photos may be missing from the ledger, as the person who releases was told (``missing()``). A
+    release that does not name that number is refused; every hold keeps it until then.
 
     A hold that began with a change is lifted by ``RELEASED`` (a person, a note, the same model) or by a person who
     designates another model and says why. A restore, and a ledger that does not match the settings, start a hold only
@@ -979,9 +1180,9 @@ def begin(write, *, cause, model, basis, reference, request, expected, known, ac
     if done:
         same = (cause, model, basis, reference, actor, note, older_hold, expected) == (
             done.cause, done.model, done.basis, done.reference, done.actor, done.note, done.olderHold, done.before)
-        if not same or done.uid != last.uid or not (matches or _just_before(write, done, known)):
+        if not same or done.uid != last.uid or not matches:
             raise Stale("this request was answered before, and something has changed since")
-        return Begun(done, known if matches else anchor(write))
+        return Begun(done, known)
     if (last.uid if last else None) != expected:
         raise Stale("another term has begun")
 
@@ -990,8 +1191,10 @@ def begin(write, *, cause, model, basis, reference, request, expected, known, ac
         hold, kind = last.hold, last.holdKind
     elif last and last.endedCause == DRIFT:
         hold, kind = last.uid, BY_DRIFT
-    by_person = person(actor) and _name(note)
+    by_person, gone = person(actor) and _name(note), _missing(write, last, known)
     if cause == RELEASED:
+        if missing != gone and (gone or missing is not None):
+            raise Refused(f"the release has to say that {gone} photos may be missing from the ledger")
         if not (last and by_person and last.model == model and (hold or not matches)):
             raise Refused("nothing to release for this model, or no person or note")
         hold = kind = None
@@ -1003,16 +1206,20 @@ def begin(write, *, cause, model, basis, reference, request, expected, known, ac
         started = current(write, where="where uid=?", values=(hold,))
         if started and started.model != model:
             hold = kind = None
-    position = known if _wellformed(known) else dict(number=0, seq=0)
+    position = known if _wellformed(known) else dict(number=0, seq=0, receipts=0)
     term = _append(write, last, now, lambda *stored: write._link(*stored, after=position["seq"]), model=model,
                    basis=basis, reference=reference, hold=hold, kind=kind, cause=cause, actor=actor, note=note,
-                   request=request, older_hold=older_hold, after=position["number"])
+                   request=request, older_hold=older_hold, missing=gone if kind or cause == RELEASED else 0,
+                   after=position["number"])
     write._term = term.uid, term.ended is None
-    return Begun(term, anchor(write))
+    write.settings = anchor(write)
+    if not matches:         # should the ledger not get this term, the settings still know what it lacks
+        write.settings["receipts"] = max(write.settings["receipts"], position["receipts"])
+    return Begun(term, write.settings)
 
 
-def _append(db, last, now, link, *, model, basis, reference, hold, kind, cause, request, actor=None, note=None, older_hold=None,
-            after=0):
+def _append(db, last, now, link, *, model, basis, reference, hold, kind, cause, request, actor=None, note=None,
+            older_hold=None, missing=0, after=0):
     """``link`` gives the number and the digest of this write; ``after`` is the number of the last term the settings
     know. The next one is higher, also in a ledger that lost some, so that the settings only ever move forward."""
     if last and last.ended is None:
@@ -1021,8 +1228,8 @@ def _append(db, last, now, link, *, model, basis, reference, hold, kind, cause, 
     ended = UNDESIGNATED if model is None else HELD if kind else None
     row = dict(id=max(last.id if last else 0, after) + 1, uid=uid, version=VERSION, before=last.uid if last else None,
                model=model, basis=basis, reference=reference, hold=(hold or uid) if kind else None, holdKind=kind,
-               olderHold=older_hold, cause=cause, actor=actor, note=note, request=request, at=now,
-               ended=now if ended else None, endedCause=ended)
+               olderHold=older_hold, cause=cause, actor=actor, note=note, request=request, missing=missing,
+               at=now, ended=now if ended else None, endedCause=ended)
     row["step"], row["chain"] = link("term", *row.values())
     _one(db.execute(f"insert into mes.watch_term({','.join(row)}) values({','.join('?' * len(row))})", tuple(row.values())))
     return current(db)

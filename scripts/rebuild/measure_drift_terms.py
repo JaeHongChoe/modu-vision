@@ -9,6 +9,8 @@ of 30 runs is their maximum.
 
     python -m scripts.rebuild.measure_drift_terms one 1 20 50     one photo at a time over 1, 20 and 50 projects
     python -m scripts.rebuild.measure_drift_terms pace 1 20 50    photos that arrive at a fixed pace, waiting included
+    python -m scripts.rebuild.measure_drift_terms batch 200 2000  so many photos of a folder received in one block, then judged
+    python -m scripts.rebuild.measure_drift_terms lost 0 9 50     so many lost photos in the window of each verdict
 """
 import json
 import random
@@ -203,6 +205,50 @@ def pace(count, seconds=20):
                       f"  over {DEADLINE:g} s: {late} of {total}" + (f"  gate {shown([f[0] for f in found])}" if with_gate else ""), flush=True)
 
 
+def batch(size):
+    """The photos of one look at a live folder: all receipts in one write, then a verdict for each in its order."""
+    with tempfile.TemporaryDirectory() as folder:
+        project = Project(Path(folder) / "p", OTHERS)
+        with ledger.connection(project.folder) as db:
+            begun = time.perf_counter()
+            with gate.writing(db, note=project.keep) as write:
+                numbers = [gate.receive(write, source=gate.LIVE, input="folder:1", request=f"b-{i}", basis="b",
+                                        known=project.known).intake for i in range(size)]
+            received, spent = time.perf_counter() - begun, []
+            for i, number in enumerate(numbers):
+                photo = gate.Photo(id=f"b-{i}", model="m", basis="b", input="folder:1", source=gate.LIVE, request=f"b-{i}",
+                                   part=None, intake=number, digest=f"b-{i}", values=PHOTOS[i % 3000], candidate=True)
+                with gate.writing(db, note=project.keep) as write:
+                    before = time.perf_counter()
+                    gate.gate(write, photo, basis="b", known=project.known)
+                    spent.append(time.perf_counter() - before)
+        tenth = max(1, size // 10)
+        print(f"\n{size} photos in one block: received in {1000 * received:.0f} ms, all verdicts {sum(spent):.2f} s\n"
+              f"  gate, each       {shown(spent)}\n  the first tenth  {shown(spent[:tenth])}\n"
+              f"  the last tenth   {shown(spent[-tenth:])}", flush=True)
+
+
+def lost(count):
+    """``count`` photos that never got a verdict, evenly spread behind the newest 200 judged ones."""
+    with tempfile.TemporaryDirectory() as folder:
+        project = Project(Path(folder) / "p", OTHERS)
+        with ledger.connection(project.folder) as db:
+            spent = []
+            for i in range(400):
+                for k in range((i + 1) * count // 200 - i * count // 200):
+                    project.receive(db, f"lost-{i}-{k}", "line:2")
+                photo = project.photo(f"l-{i}", "line:2", project.receive(db, f"l-{i}", "line:2"), PHOTOS[i])
+                if gate.current(db).ended is not None:
+                    project.begin(db, gate.RELEASED)
+                    continue
+                with gate.writing(db, note=project.keep) as write:
+                    before = time.perf_counter()
+                    answer = gate.gate(write, photo, basis="b", known=project.known)
+                    spent.append((time.perf_counter() - before, answer.reason))
+        print(f"\n{count} lost photos for 200 judged ones\n  gate             {shown([t for t, _ in spent[-150:]])}  "
+              f"{sorted({str(reason) for _, reason in spent[-150:]})}", flush=True)
+
+
 if __name__ == "__main__":
     for size in map(int, sys.argv[2:]):
-        dict(one=one, pace=pace)[sys.argv[1]](size)
+        dict(one=one, pace=pace, batch=batch, lost=lost)[sys.argv[1]](size)

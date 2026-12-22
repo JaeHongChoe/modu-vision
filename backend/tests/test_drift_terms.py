@@ -16,6 +16,7 @@ import time
 from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import asdict, replace
+from functools import lru_cache
 from pathlib import Path
 
 import pytest
@@ -76,7 +77,8 @@ class Project:
 
     @contextmanager
     def write(self, *, keep=True):
-        with self.open() as db, gate.writing(db, note=self.keep if keep else None) as write:
+        """``keep`` False: the settings take what they are told, and lose it (an older settings file comes back)."""
+        with self.open() as db, gate.writing(db, note=self.keep if keep else lambda new: None) as write:
             yield write
 
     def begin(self, cause=gate.DESIGNATED, *, keep=True, **facts):
@@ -84,10 +86,11 @@ class Project:
         last = self.term()
         facts = dict(dict(model="m", basis=self.basis, reference=REFERENCE, request=f"request-{self.count}",
                           expected=last.uid if last else None, known=self.known, now=self.now), **facts)
-        with self.write(keep=False) as write:
+        with self.write(keep=keep) as write:
+            if cause == gate.RELEASED:          # the person was told the number and names it
+                facts = dict(dict(missing=gate.missing(write, facts["known"]) or None), **facts)
             begun = gate.begin(write, cause=cause, **facts)
-        if keep:
-            self.keep(begun.settings)
+        assert not keep or begun.settings == self.known
         return begun.term
 
     def release(self, **facts):
@@ -104,7 +107,8 @@ class Project:
         return self.receipt.intake
 
     def admitted(self):
-        """The term a photo received now would belong to; nothing of the question stays."""
+        """The term a photo received now could pass in: none when the ledger is not the one the settings know, although such
+        a ledger keeps the receipt. Nothing of the question stays."""
         class Undo(Exception):
             pass
         found = []
@@ -112,7 +116,7 @@ class Project:
             with self.write() as write:
                 uid = gate.receive(write, source=gate.LIVE, input="folder:asked", request="asked", basis=self.basis,
                                    known=self.known, now=self.now)
-                found += [gate.current(write).uid] if uid else []
+                found += [gate.current(write).uid] if uid and not write._apart else []
                 raise Undo
         except Undo:
             return found[0] if found else None
@@ -227,7 +231,7 @@ def test_1_nothing_is_asked_or_written_outside_its_own_transaction(ready):
                      lambda: gate.receive(db, source=gate.LINE, input="line:1", request="r", basis=BASIS, known=project.known),
                      lambda: gate.begin(db, cause=gate.UPDATED, model="m", basis=BASIS, reference=REFERENCE, request="r",
                                         expected=project.term().uid, known=project.known),
-                     lambda: gate.migrate(db), lambda: gate.writing(db).__enter__()):
+                     lambda: gate.migrate(db), lambda: gate.writing(db, note=project.keep).__enter__()):
             with pytest.raises(RuntimeError):
                 call()
         db.rollback()
@@ -237,7 +241,7 @@ def test_1_nothing_is_asked_or_written_outside_its_own_transaction(ready):
         gate.leave(write, [asdict(photo)], basis=BASIS, known=project.known)
     before, later = project.rows(), project.photo(normal(1, seed=17)[0])
     with pytest.raises(RuntimeError, match="the transaction is over"), project.write() as write:
-        write.execute("commit")            # nor after its end inside the block: the row would be there without its verdict
+        write.db.execute("commit")         # nor after its end inside the block: the row would be there without its verdict
         gate.gate(write, later, basis=BASIS, known=project.known, now=project.now + 1)
     assert project.rows() == before
 
@@ -587,9 +591,9 @@ def test_2_too_few_scores_in_a_full_window_are_a_severe_change_by_themselves():
     whole = [tuple(found[key] for key in gate._VALUES) for found in normal(99)]
     for m in (30, 49, 50, 99, 100, 200, 300, 1000):
         ref = deepcopy(REFERENCE)
-        for part in ref["inputs"].values():
-            part.update(m=m, counts=[m, *[0] * len(part["edges"])])
-            part["range"].update(m=m, k=gate.dm.range_reference(range(m))["k"])
+        for key, part in ref["inputs"].items():
+            lo, hi = part["range"]["lo"], part["range"]["hi"]
+            ref["inputs"][key] = summary([lo] * (m // 2) + [hi] * (m - m // 2))
         assert gate._whole(ref, "m") and gate._assess(ref, whole + [gate._LOST] * 101)[0] == 2
 
 
@@ -743,7 +747,7 @@ def test_4_a_write_that_did_not_happen_is_an_error(ready, statement):
     begin = lambda w: gate.begin(w, cause=gate.UPDATED, model="m", basis=BASIS, reference=REFERENCE, request="r",  # noqa: E731
                                  expected=term.uid, known=known)
     with pytest.raises(RuntimeError, match="did not take"), project.open() as db:
-        with gate.writing(Between(db, statement, "nothing")) as write:
+        with gate.writing(Between(db, statement, "nothing"), note=project.keep) as write:
             calls.get(statement, begin)(write)
     assert project.term() == term and len(project.rows()) == 200
 
@@ -755,8 +759,12 @@ from backend.api.v2 import decision_records as ledger, drift_terms as gate
 where, known, photo, now = json.loads(sys.argv[1])
 def stop(*_, **__):
     os.kill(os.getpid(), signal.SIGKILL)
-with ledger.connection(Path(where)) as db, gate.writing(db) as write:
-    stage = sys.argv[2]
+stage = sys.argv[2]
+def note(new):
+    (Path(where) / "position.json").write_text(json.dumps(gate.advance(known, new)), encoding="utf-8")
+    if stage == "noted":
+        stop()
+with ledger.connection(Path(where)) as db, gate.writing(db, note=note) as write:
     if stage == "computed":
         original = gate._assess
         gate._assess = lambda *a: (original(*a), stop())
@@ -771,7 +779,7 @@ stop()                          # committed, and the answer never sent
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="SIGKILL")
-@pytest.mark.parametrize("stage", ["computed", "closed", "announced", "committed"])
+@pytest.mark.parametrize("stage", ["computed", "closed", "announced", "noted", "committed"])
 def test_4_7_a_stop_at_any_point_leaves_all_of_it_or_nothing(ready, stage):
     project, photo = ready
     project.feed([dark(f) for f in normal(59, seed=55)])
@@ -780,9 +788,17 @@ def test_4_7_a_stop_at_any_point_leaves_all_of_it_or_nothing(ready, stage):
         [str(project.directory), project.known, last.__dict__, project.now + 1]), stage],
         capture_output=True, text=True, cwd=Path(__file__).resolve().parents[2], timeout=120, env=os.environ)
     assert done.returncode == -signal.SIGKILL, done.stderr
-    term = project.term()
-    if stage == "committed":
-        assert done.stdout.strip() == gate.CHANGED and term.endedCause == gate.DRIFT and project.known["ended"] is False
+    term, told = project.term(), project.directory / "position.json"
+    assert told.exists() == (stage in ("noted", "committed"))
+    if told.exists():
+        project.known = json.loads(told.read_text(encoding="utf-8"))
+        assert project.known["ended"] is True
+    if stage == "noted":                        # the settings know of a closing the ledger does not have
+        assert term.ended is None and project.rows() == before
+        assert project.leave(photo) == {photo.id: gate.SEPARATED} and project.judge(last).reason == gate.SEPARATED
+        assert project.begin(gate.UPDATED).holdKind == gate.BY_RESTORE and project.release().ended is None
+    elif stage == "committed":
+        assert done.stdout.strip() == gate.CHANGED and term.endedCause == gate.DRIFT
         assert project.rows() == [*before, (last.id, 0)]
         assert project.judge(last).reason == gate.REPEATED    # the request again: one row, one closing
         assert project.leave(photo) == {photo.id: gate.CLOSED}
@@ -853,7 +869,8 @@ def test_4_a_lost_photo_that_comes_back_takes_its_place(ready):
 # ---------------------------------------------------------------- 1, 7: two at a time, and restarts
 
 def test_1_two_photos_at_once_take_two_places(project):
-    """Both start from 198: one becomes the 199th, only the other the 200th."""
+    """Both start from 198: one becomes the 199th, only the other the 200th. Where the one received later comes first, the
+    other has only 199 up to it, and the next photo is the first to pass."""
     project.feed(normal(198, seed=60))
     photos = [project.photo(found) for found in normal(2, seed=61)]
     start, answers = threading.Barrier(2), {}
@@ -861,12 +878,15 @@ def test_1_two_photos_at_once_take_two_places(project):
     def work(photo):
         with project.open() as db:
             start.wait()
-            with gate.writing(db) as write:
+            with gate.writing(db, note=project.keep) as write:
                 answers[photo.id] = gate.gate(write, photo, basis=BASIS, known=project.known, now=project.now + 1)
                 time.sleep(.05)
     threads = [threading.Thread(target=work, args=(photo,)) for photo in photos]
     [t.start() for t in threads], [t.join(30) for t in threads]
-    assert sorted(a.allowed for a in answers.values()) == [False, True] and len(project.rows()) == 200
+    rows, first, second = project.rows(), *(p.id for p in photos)
+    assert len(rows) == 200 and {k: int(a.allowed) for k, a in answers.items()} == dict(rows[-2:])
+    assert rows[-2:] in ([(first, 0), (second, 1)], [(second, 0), (first, 0)])
+    assert project.judge(project.photo(normal(1, seed=62)[0]), now=project.now + 2).allowed
 
 
 def test_4_a_pass_waiting_for_the_lock_of_the_closing_photo_is_refused(ready):
@@ -974,7 +994,9 @@ def test_3_both_lookups_of_every_photo_use_their_index(project):
     with project.open() as db:
         for sql, index in (("select max(intake) from mes.watch_photo where term=1 and input='i'", "watch_photo_input"),
                            ("select 1 from mes.watch_photo where term=1 and digest='d'", "watch_photo_digest"),
-                           ("select id from mes.watch_intake where term=1 and input='i' and id<9 order by id desc", "watch_intake_input")):
+                           ("select max(id) from mes.watch_intake where term=1 and input='i' and endStep is not null",
+                            "watch_intake_input"),
+                           ("select id from mes.watch_intake where input='i' and id<=9 order by id desc", "autoindex_watch_intake")):
             assert index in str(db.execute("explain query plan " + sql).fetchall())
 
 
@@ -1213,13 +1235,11 @@ def test_a_stop_between_the_settings_and_the_ledger_leaves_the_project_closed(re
     # The ledger has the new term, the settings were not written.
     begun = project.begin(gate.REFERENCED, keep=False, request="reference-1")
     assert project.known == kept and project.admitted() is None and project.leave(photo) == {photo.id: gate.SEPARATED}
-    # The same request again completes it, and tells what to write; it writes nothing by itself.
-    with project.write() as write:
-        again = gate.begin(write, cause=gate.REFERENCED, model="m", basis=BASIS, reference=REFERENCE, request="reference-1",
-                           expected=kept["term"], known=project.known)
-    assert again.term == begun and write.settings is None and project.known == kept
-    project.keep(again.settings)
-    assert project.feed(normal(1, seed=76))[1][0].reason == gate.COLLECTING
+    # The same request again finishes nothing; a person looks first.
+    with pytest.raises(gate.Stale):
+        project.begin(gate.REFERENCED, request="reference-1", expected=kept["term"])
+    assert project.term() == begun and "apart" in project.known
+    assert project.release().ended is None and project.feed(normal(1, seed=76))[1][0].reason == gate.COLLECTING
 
 
 @pytest.mark.parametrize("state", ["before the closing", "another ledger", "two photos behind"])
@@ -1296,8 +1316,8 @@ def keep(project, name):
 
 
 def nothing_passes(project, photo):
-    fresh = project.photo(normal(1, seed=90)[0])
-    assert fresh.intake is None and project.judge(fresh).reason in (gate.SEPARATED, gate.NO_TERM)
+    fresh = project.photo(normal(1, seed=90)[0])        # a ledger with a term keeps the receipt, and gives no pass for it
+    assert project.judge(fresh).reason in (gate.SEPARATED, gate.NO_TERM) and project.admitted() is None
     if photo:
         assert project.leave(photo) == {photo.id: project.judge(fresh).reason}
 
@@ -1338,42 +1358,22 @@ def test_a_copy_that_went_another_way_is_noticed_although_it_is_as_long(ready):
     nothing_passes(project, photo)
 
 
-def test_the_ledger_may_be_ahead_by_one_write_and_a_note_that_keeps_failing_closes(ready):
-    project, photo = ready
-    fresh, note = project.photo(normal(1, seed=94)[0]), project.keep
-    kept = project.known
-
-    def full(_):
-        raise OSError("no space")
-    project.keep = full
-    assert project.judge(fresh).allowed and project.known == kept       # stored and answered; the settings lag
-    assert project.leave(photo, fresh) == {}
-    more = project.photo(normal(1, seed=95)[0])
-    assert more.intake and project.judge(more).reason == gate.SEPARATED
-    # When the settings can be written again they do not catch up by themselves: a person looks first.
-    project.keep = note
-    late = project.photo(normal(1, seed=96)[0])
-    assert late.intake and project.known == kept and project.judge(late).reason == gate.SEPARATED
-    assert project.leave(photo) == {photo.id: gate.SEPARATED}
-    assert project.begin(gate.REFERENCED).holdKind == gate.BY_RESTORE and project.release().ended is None
-
-
 @pytest.mark.parametrize("behind", [1, 2])
-def test_a_term_that_begins_two_writes_after_the_settings_waits_for_a_person(ready, behind):
+def test_a_term_that_begins_any_write_after_the_settings_waits_for_a_person(ready, behind):
     project, _ = ready
     kept = project.known
     for n in range(behind):
         project.receive(f"unnoted-{n}", known=project.known)
     project.known = kept
     term = project.begin(gate.REFERENCED)
-    assert (term.ended is None, term.holdKind) == ((True, None) if behind == 1 else (False, gate.BY_RESTORE))
+    assert (term.endedCause, term.holdKind) == (gate.HELD, gate.BY_RESTORE)
 
 
 @pytest.mark.parametrize("known", [
     None, {}, "text", [], dict(term=""), dict(term=1), dict(term="foreign"), dict(number=True), dict(number=9), dict(number=-1),
     dict(ended=0), dict(ended=None), dict(ended=True), dict(seq=-1), dict(seq=402.), dict(seq=402.9), dict(seq=True),
     dict(seq="402"), dict(seq=0), dict(seq=401), dict(seq=403), dict(seq=10 ** 30), dict(digest=None), dict(digest=""),
-    dict(digest="another"), dict(more=1), "without digest"])
+    dict(digest="another"), dict(more=1), dict(receipts=-1), dict(receipts=None), "without digest"])
 def test_8_a_position_that_is_not_exactly_the_ledgers_lets_nothing_pass(ready, known):
     project, photo = ready
     fresh = project.photo(normal(1, seed=95)[0])
@@ -1382,10 +1382,12 @@ def test_8_a_position_that_is_not_exactly_the_ledgers_lets_nothing_pass(ready, k
         known = {k: v for k, v in project.known.items() if k != "digest"}
     elif isinstance(known, dict) and known:
         known = dict(project.known, **known)
-    assert project.leave(photo, known=known) == {photo.id: gate.SEPARATED}
+    own = project.known
+    assert project.leave(photo, known=known) == {photo.id: gate.SEPARATED} and "apart" in project.known
     assert project.judge(fresh, known=known).reason == gate.SEPARATED
-    assert project.receive("asked", known=known) is None
-    assert project.leave(photo) == {}
+    assert project.leave(photo) == {photo.id: gate.SEPARATED}       # the mark stays, also with the right ledger
+    project.known = own
+    assert project.leave(photo) == {} and project.judge(fresh).allowed
 
 
 def test_8_the_settings_only_move_forward(ready):
@@ -1452,6 +1454,255 @@ def test_a_ledger_of_another_version_does_not_pass_and_an_update_starts_a_term_o
     assert (begun.version, begun.ended) == (gate.VERSION, None) and project.leave(photo) == {photo.id: gate.CLOSED}
 
 
+# ---------------------------------------------------------------- the settings first, the ledger second (ruling D4-2)
+
+def full(_):
+    raise OSError("no space")
+
+
+def test_d2_without_the_settings_nothing_is_stored_and_the_caller_gets_the_error(ready):
+    project, photo = ready
+    fresh, kept = project.photo(normal(1, seed=94)[0]), project.known
+    before = {t: project.rows(f"select * from mes.{t}") for t in (*gate.TABLES, "decisions")}
+    project.keep = full
+    with pytest.raises(gate.Unnoted) as error, project.write() as write:
+        write.execute("insert into mes.decisions values('with it','2026-12-22','{}')")
+        assert gate.gate(write, fresh, basis=BASIS, known=project.known, now=project.now).allowed
+    assert error.value.reason == gate.UNNOTED
+    for call in (lambda: project.receive("later"), lambda: project.begin(gate.REFERENCED)):
+        with pytest.raises(gate.Unnoted):
+            call()
+    assert {t: project.rows(f"select * from mes.{t}") for t in before} == before and project.known == kept
+    assert project.leave(fresh) == {fresh.id: gate.NOT_ALLOWED} and project.leave(photo) == {}
+    del project.keep
+    assert project.judge(fresh).allowed         # nothing was seen or lost: it goes on where it was
+
+
+def test_d2_a_mark_that_cannot_be_kept_changes_no_answer_and_keeps_no_receipt(ready):
+    project, photo = ready
+    kept, project.keep = project.known, full
+    project.known = dict(kept, digest="another")
+    assert project.leave(photo) == {photo.id: gate.SEPARATED}
+    with project.write() as write:              # the caller's own record of a photo without a pass is stored
+        write.execute("insert into mes.decisions values('recheck','2026-12-22','{}')")
+        assert gate.gate(write, photo, basis=BASIS, known=project.known, now=project.now).reason == gate.SEPARATED
+    assert project.rows("select 1 from mes.decisions where id='recheck'") == [(1,)]
+    with pytest.raises(gate.Unnoted):
+        project.receive("later")
+    assert project.rows("select count(*) from mes.watch_intake") == [(200,)]
+
+
+class Stopped(BaseException):
+    """The process ends here."""
+
+
+@pytest.mark.parametrize("receipts", [0, 3])
+def test_d2_after_a_stop_between_the_two_nothing_passes_until_a_release_that_names_the_number(ready, receipts):
+    project, photo = ready
+    fresh, tell = project.photo(normal(1, seed=94)[0]), project.keep
+
+    def stops(new):
+        tell(new)
+        raise Stopped
+    project.keep = stops
+    with pytest.raises(Stopped), project.write() as write:
+        if not receipts:
+            gate.gate(write, fresh, basis=BASIS, known=project.known, now=project.now)
+        for n in range(receipts):
+            gate.receive(write, source=gate.LIVE, input=CAMERA, request=f"lost-{n}", basis=BASIS, known=project.known)
+    project.keep = tell
+    assert project.rows("select count(*) from mes.watch_intake") == [(201,)]
+    assert project.leave(photo) == {photo.id: gate.SEPARATED} and project.judge(fresh).reason == gate.SEPARATED
+    assert not any(a.allowed for a in project.feed(normal(201, seed=95))[1])     # nor does more of the same open it
+    term = project.begin(gate.REFERENCED)       # another term keeps the hold and the number
+    assert (term.holdKind, term.missing) == (gate.BY_RESTORE, receipts)
+    with project.open() as db:
+        assert gate.missing(db, project.known) == receipts
+    for wrong in (receipts + 1, *([None, 0] if receipts else [])):
+        with pytest.raises(gate.Refused, match=f"{receipts} photos may be missing"):
+            project.release(missing=wrong)
+    released = project.release(missing=receipts)
+    assert (released.ended, released.missing) == (None, receipts)
+    with project.open() as db:
+        assert gate.missing(db, project.known) == 0
+    assert project.feed(normal(200, seed=96))[1][-1].allowed
+
+
+@pytest.mark.parametrize("copy", ["before the release", "the last", "one more", "all of them"])
+def test_d2_no_earlier_copy_of_the_ledger_takes_a_hold_away(ready, copy):
+    """The settings lose the update of one write. The difference is seen once; then the file is exchanged for each
+    earlier copy, the one the settings belong to among them."""
+    project, _ = ready
+    keep(project, "before the release")
+    project.begin(gate.RESTORED)
+    project.release()
+    photo = project.feed(normal(200, seed=97))[0][-1]
+    assert project.leave(photo) == {}
+    keep(project, "the last")
+    kept = project.known
+    project.receive("unknown to the settings")
+    project.known = kept
+    keep(project, "one more")
+    assert project.leave(photo) == {photo.id: gate.SEPARATED} and "apart" in project.known
+    assert project.receive("kept all the same")
+    for name in ("before the release", "the last", "one more") if copy == "all of them" else (copy,):
+        swap(project, name)
+        assert project.leave(photo) == {photo.id: gate.SEPARATED}, name
+        assert project.photo(normal(1, seed=98)[0]).intake and project.admitted() is None
+    assert project.begin(gate.UPDATED).holdKind == gate.BY_RESTORE and project.leave(photo) == {photo.id: gate.CLOSED}
+    assert project.release().ended is None
+
+
+def test_d2_the_hold_a_term_took_over_is_not_lost_with_its_file(ready):
+    """The mark gives way to a term that is held; without that term's ledger there is a difference again."""
+    project, photo = ready
+    keep(project, "theirs")
+    kept = project.known
+    project.receive("unknown to the settings")
+    project.known = kept
+    assert project.leave(photo) == {photo.id: gate.SEPARATED}
+    assert project.begin(gate.UPDATED).holdKind == gate.BY_RESTORE and "apart" not in project.known
+    swap(project, "theirs")
+    assert project.leave(photo) == {photo.id: gate.SEPARATED}
+
+
+@pytest.mark.parametrize("what", ["a receipt", "a verdict", "a closing", "a release"])
+def test_d2_earlier_settings_beside_the_same_ledger_pass_nothing_until_a_release(ready, what):
+    project, photo = ready
+    if what == "a release":
+        project.begin(gate.RESTORED)
+    fresh, earlier = project.photo(normal(1, seed=99)[0]), project.known
+    if what == "a receipt":
+        project.receive("one more")
+    elif what == "a verdict":
+        photo = fresh
+        assert project.judge(fresh).allowed
+    elif what == "a closing":
+        project.close()
+    else:
+        project.release()
+        photo = project.feed(normal(200, seed=99))[0][-1]
+    project.known = earlier
+    assert project.leave(photo) == {photo.id: gate.SEPARATED}
+    assert not any(a.allowed for a in project.feed(normal(201, seed=100))[1])
+    assert project.release().ended is None and project.leave(photo) == {photo.id: gate.CLOSED}
+
+
+def test_d2_settings_that_were_read_before_the_lock_pass_nothing(ready):
+    """Two photos are judged at once and both took the settings before their turn: the second has an older state."""
+    project, photo = ready
+    first, second, early = *(project.photo(found) for found in normal(2, seed=101)), project.known
+    assert project.judge(first, known=early).allowed
+    assert project.judge(second, known=early).reason == gate.SEPARATED
+    assert project.leave(photo, first) == dict.fromkeys((photo.id, first.id), gate.SEPARATED)
+    assert project.release().ended is None
+
+
+@pytest.mark.parametrize("seen", ["before the repair", "by the repair"])
+def test_d2_a_repair_holds_also_when_the_file_from_before_it_comes_back(ready, seen):
+    project, photo = ready
+    keep(project, "whole")
+    with project.open() as db:
+        db.execute("drop trigger mes.watch_photo_kept")
+    if seen == "before the repair":
+        assert project.leave(photo) == {photo.id: gate.UNSOUND} and "apart" in project.known
+    with project.open() as db:
+        assert gate.migrate(db, now=project.now, known=project.known, note=project.keep)
+    swap(project, "whole")
+    assert project.leave(photo) == {photo.id: gate.SEPARATED}
+
+
+def test_d2_a_difference_stays_seen_when_the_block_fails_after_it(ready):
+    project, photo = ready
+    keep(project, "theirs")
+    kept = project.known
+    project.receive("unknown to the settings")
+    project.known = kept
+    with pytest.raises(LookupError), project.write() as write:
+        assert gate.leave(write, [asdict(photo)], basis=BASIS, known=project.known, now=project.now) == {photo.id: gate.SEPARATED}
+        raise LookupError("of the caller")
+    swap(project, "theirs")
+    assert project.leave(photo) == {photo.id: gate.SEPARATED}
+
+
+def test_d2_a_separated_ledger_takes_receipts_of_its_own_basis_only(ready):
+    project, _ = ready
+    project.known = dict(project.known, digest="another")
+    with project.write() as write:
+        for basis, wanted in (("another", gate.OTHER_BASIS), (BASIS, None)):
+            assert gate.receive(write, source=gate.LIVE, input=CAMERA, request=basis, basis=basis,
+                                known=project.known).reason == wanted
+    assert project.rows("select request from mes.watch_intake where id>200") == [(BASIS,)]
+
+
+def test_d2_what_is_missing_is_known_also_when_the_held_term_is_lost(ready):
+    """Four receipts are missing in the copy. The hold names them; without the ledger of the hold the settings do."""
+    project, _ = ready
+    keep(project, "theirs")
+    for n in range(4):
+        project.receive(f"later-{n}")
+    swap(project, "theirs")
+    assert project.begin(gate.UPDATED).missing == 4
+    swap(project, "theirs")
+    with project.open() as db:
+        assert gate.missing(db, project.known) == 4
+    with pytest.raises(gate.Refused, match="4 photos"):
+        project.release(missing=0)
+
+
+def test_d2_a_repair_hands_the_number_of_a_hold_on(ready):
+    project, _ = ready
+    keep(project, "theirs")
+    for n in range(4):
+        project.receive(f"later-{n}")
+    swap(project, "theirs")
+    project.begin(gate.UPDATED)
+    with project.open() as db:
+        db.execute("drop trigger mes.watch_photo_kept")
+        assert gate.migrate(db, now=project.now, known=project.known, note=project.keep)
+        assert (gate.current(db).cause, gate.current(db).missing) == (gate.REPAIRED, 4)
+        named = gate.missing(db, project.known)
+    assert named >= 4           # never too low; counted twice where two differences followed each other
+    with pytest.raises(gate.Refused):
+        project.release(missing=0)
+    assert project.release(missing=named).ended is None
+
+
+def test_d2_only_a_new_term_takes_a_mark_off_the_settings():
+    anchor = dict(term="t", number=3, ended=False, seq=10, digest="d", receipts=5)
+    mark = dict(apart=True, number=3, seq=10, receipts=5)
+    fine = [(anchor, mark), (mark, dict(mark, receipts=6)), (mark, dict(mark, seq=11)), (mark, mark),
+            (mark, dict(anchor, term="u", number=4, seq=11)), (None, mark)]
+    back = [(anchor, dict(mark, seq=9)), (anchor, dict(mark, number=2)), (anchor, dict(mark, receipts=4)),
+            (mark, dict(mark, seq=9)), (mark, dict(mark, receipts=4)),
+            (mark, anchor), (mark, dict(anchor, seq=11)),                # the same term, further on
+            (mark, dict(anchor, number=4)), (mark, dict(anchor, number=2, seq=11)),
+            (mark, dict(mark, apart=False)), (mark, dict(mark, apart=1, seq=11)), (mark, {k: mark[k] for k in ("apart", "seq")})]
+    for kept, new in fine:
+        assert gate.advance(kept, new) == new, (kept, new)
+    for kept, new in back:
+        with pytest.raises(gate.Stale):
+            gate.advance(kept, new)
+
+
+def test_d2_a_lost_ledger_file_leaves_its_mark(ready):
+    project, photo = ready
+    keep(project, "theirs")
+    (project.directory / ledger.FILE).unlink()
+    assert project.leave(photo) == {photo.id: gate.NO_TERM} and "apart" in project.known
+    swap(project, "theirs")
+    assert project.leave(photo) == {photo.id: gate.SEPARATED}
+
+
+def test_d2_a_write_that_tells_nobody_is_not_begun(ready):
+    project, _ = ready
+    with project.open() as db:
+        with pytest.raises(TypeError), gate.writing(db):
+            pass
+        with pytest.raises(TypeError, match="not told"), gate.writing(db, note=None):
+            pass
+
+
 # ---------------------------------------------------------------- the eight sentences of the second review
 # Each through the ledger file and a new connection for every step, as the settings and the ledger are used.
 
@@ -1514,12 +1765,13 @@ def test_r2_an_input_keeps_the_one_source_of_its_first_receipt(ready):
     assert project.rows("select * from mes.watch_intake") == before
     # The other answers without a receipt can be told from it.
     assert project.receive("u", "upload:1") is None and project.receipt.reason == gate.SOURCE
-    assert project.receive("k", known=None) is None and project.receipt.reason == gate.SEPARATED
+    assert project.receive("k", basis="another") is None and project.receipt.reason == gate.OTHER_BASIS
 
 
 @pytest.mark.parametrize("since", ["nothing", "a receipt", "a verdict", "an end"])
 @pytest.mark.parametrize("cause", ["the first term", gate.REFERENCED, gate.RELEASED])
-def test_r3_a_repeated_request_finishes_only_what_it_began(tmp_path, cause, since):
+def test_r3_a_repeated_request_finishes_nothing(tmp_path, cause, since):
+    """It is answered where the settings and the ledger agree. Settings from before it, or none, need a person."""
     project = Project(tmp_path / "v2")
     sent = dict(request="asked")
     if cause != "the first term":
@@ -1530,26 +1782,19 @@ def test_r3_a_repeated_request_finishes_only_what_it_began(tmp_path, cause, sinc
         sent = dict(sent, cause=cause, actor="manager", note="확인")
     before, expected = project.known, project.term() and project.term().uid
     begun = project.begin(**sent)               # the settings that know this are lost below
-    began = project.known
     if since != "nothing":
         photo = project.photo(normal(1, seed=9)[0])
         if since != "a receipt":
             project.judge(photo)
         if since == "an end":
             project.close()
-    after, project.known = project.known, before
-    if since == "nothing":
-        assert project.begin(**sent, expected=expected) == begun and project.known == after
-    else:
+    after = project.known
+    assert project.begin(**sent, expected=expected).uid == begun.uid and project.known == after     # changes nothing
+    for lost in (before, None, dict(after, digest="another")):
+        project.known = lost
         with pytest.raises(gate.Stale):
             project.begin(**sent, expected=expected)
-        assert project.known == before and project.admitted() is None
-    # At its own state the request changes nothing.
-    project.known = after
-    assert project.begin(**sent, expected=expected).uid == begun.uid and project.known == after
-    if since == "a receipt":                    # nor does it take the settings over the one write they may be behind
-        project.known = began
-        assert project.begin(**sent, expected=expected).uid == begun.uid and project.known == began != after
+        assert project.known == lost and project.admitted() is None
 
 
 def recomputed(project):
@@ -1562,7 +1807,7 @@ def recomputed(project):
     facts = []
     for t in terms:
         began = {k: t[k] for k in ("id uid version before model basis reference hold holdKind olderHold cause actor note "
-                                   "request at").split()}
+                                   "request missing at").split()}
         closed = (t["at"], t["endedCause"]) if t["endedCause"] in (gate.HELD, gate.UNDESIGNATED) else (None, None)
         facts.append(((t["step"], 0), t["chain"], ("term", *began.values(), *closed)))
     for i in intakes:
@@ -1681,16 +1926,16 @@ def test_r6_a_hash_of_blanks_is_no_hash(ready, digest):
 def test_r7_one_write_at_a_time_and_only_the_one_that_was_handed_out(ready):
     project, _ = ready
     photo, before = project.photo(normal(1, seed=14)[0]), project.known
-    with project.open() as db, gate.writing(db) as write:
+    with project.open() as db, gate.writing(db, note=project.keep) as write:
         with pytest.raises(RuntimeError, match="belongs in"):
             gate.gate(gate.Write(db), photo, basis=BASIS, known=project.known, now=project.now)
-        write.execute("commit")                 # the transaction is over, the block is not
-        with pytest.raises(RuntimeError, match="one at a time"), gate.writing(db):
+        db.execute("commit")                    # the transaction is over, the block is not
+        with pytest.raises(RuntimeError, match="one at a time"), gate.writing(db, note=project.keep):
             pass
-        write.execute("begin immediate")
+        db.execute("begin immediate")
     with project.open() as db:                  # one after the other on one connection
         for _ in range(2):
-            with gate.writing(db) as write:
+            with gate.writing(db, note=project.keep) as write:
                 assert gate.leave(write, [], basis=BASIS, known=project.known) == {}
     assert project.known == before and project.judge(photo).allowed
 
@@ -1798,44 +2043,54 @@ class Model:
     def term(self, opened):
         self.received, self.open, self.seen = [], opened, set()
 
-    def places(self, camera, now, own, alone):
+    def reached(self, camera, now, own=None):
+        """How many of the first receipts of an input nothing waits for any more."""
         mine = [e for e in self.received if e["camera"] == camera]
-        settled = [i for i, e in enumerate(mine) if e is own or e["judged"] or e.get("gone")
-                   or camera.startswith("line:") and now - e["at"] > 60]
+        return max((i + 1 for i, e in enumerate(mine) if e is own or e["judged"] or e.get("gone")
+                    or camera.startswith("line:") and now - e["at"] > 60), default=0)
+
+    def places(self, camera, now, own):
         found, later = [], now
-        for e in reversed(mine[:max(settled, default=-1) + 1]):
-            if e.get("gone") or alone and not e["judged"] and e is not own:
+        for e in reversed([e for e in self.received if e["camera"] == camera][:self.reached(camera, now, own)]):
+            if e.get("gone"):
                 continue
+            seen = e["judged"] or e is own
             if not -300 <= later - e["at"] <= 7 * 86400 or e["judged"] and now - e["judged"] < -300:
                 break
-            later = e["at"]
-            found.append(e)
+            later = e["at"] if seen else later
+            found.append((e, seen))
         return found
 
-    def look(self, camera, now, own=None):
-        """(level, whether the input is in order for ``own``, or for handing out)"""
-        found, alone = self.places(camera, now, own, False), self.places(camera, now, own, True)
-        window = found[:200]
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def level(rows):
+        rows = [dict(defectScore=None if e is None else e[0], inputStats=dict.fromkeys(gate.FEATURES, -1e9) if e is None
+                     else dict(zip(gate.FEATURES, e[1:], strict=True))) for e in rows]
+        return None if len(rows) < 100 else max(watch.score_measure(REFERENCE, rows, "anomaly")["level"] or 0, *(
+            watch.input_measure(REFERENCE, rows, key)["level"] for key in gate.FEATURES))
 
-        def blank(e):
-            return e["values"] is None or not e["judged"] and e is not own
-        levels = []
-        for part in (window, alone[:200]):
-            rows = [dict(defectScore=None if blank(e) else e["values"]["score"],
-                         inputStats=dict.fromkeys(gate.FEATURES, -1e9) if blank(e) else e["values"]) for e in part]
-            levels += [] if len(part) < 100 else [
-                watch.score_measure(REFERENCE, rows, "anomaly")["level"] or 0,
-                *(watch.input_measure(REFERENCE, rows, key)["level"] for key in gate.FEATURES)]
-        level = max(levels, default=None)
-        at = 0 if own is None else next((i for i, e in enumerate(found) if e is own), None)
-        first = sum(map(blank, window)) < 10 or any(e["allowed"] for e in window)
-        return level, level == 0 and at is not None and at < 200 and len(found) - at >= 200 and first and (
-            len(alone) >= sum(e["judged"] is not False or e is own for e in window))
+    def look(self, camera, now, own=None):
+        """(level, whether the input is in order for ``own``, or for handing out). The level is the strictest over every
+        way to count only the newest ones of the lost photos."""
+        found = self.places(camera, now, own)
+        photos, lost = [e for e, seen in found if seen], [e for e, seen in found if not seen]
+        levels, reach = [], 0
+        for n in range(len(lost) + 1):
+            window = [(e, seen) for e, seen in found if seen or any(e is o for o in lost[:n])][:200]
+            reach = max(reach, sum(not seen for _, seen in window))
+            levels.append(self.level(tuple(tuple(e["values"][k] for k in ("score", *gate.FEATURES))
+                                           if seen and e["values"] else None for e, seen in window)))
+        level = max((v for v in levels if v is not None), default=None)
+        at = 0 if own is None else next((i for i, e in enumerate(photos) if e is own), None)
+        first = reach + sum(e["values"] is None for e in photos[:200]) < 10 or any(e["allowed"] for e in photos[:200])
+        return level, level == 0 and at is not None and at < 200 and len(photos) - at >= 200 and first
 
     def judge(self, event, now, own_range=True):
         if event not in self.received or event["photo"].digest in self.seen:
-            event["gone"] = True        # it has its answer: no place, but nothing before it waits any more
-            return False, False
+            mine = [e for e in self.received if e["camera"] == event["camera"]]
+            if event in mine and mine.index(event) >= self.reached(event["camera"], now):
+                event["gone"] = True    # it has its answer: no place, but nothing before it waits any more
+            return False, False         # one that was lost by then stays lost
         level, fine = self.look(event["camera"], now, event)
         values, ranges = event["values"], REFERENCE["inputs"]
         inside = values is not None and all(ranges[k]["range"]["lo"] <= values[k] <= ranges[k]["range"]["hi"] for k in gate.FEATURES)
@@ -1874,16 +2129,16 @@ def test_1_to_10_hold_over_random_orders_of_events(tmp_path, seed):
         elif event < .03 and not model.open:
             renew(gate.RELEASED, actor="manager", note="확인")
             dim = 0
-        elif event < .031:
+        elif .03 <= event < .031:
             project.now += rng.choice([8 * 86400, -400, 3600])
-        elif event < .0325 and passed:
+        elif .031 <= event < .0325 and passed:
             # Another file in place of the ledger: an older copy of it, which the settings do not match.
             swap(project, "copy")
             refused = project.leave(*(e["photo"] for e in passed[-3:]))
-            assert len(refused) == len(passed[-3:]) and project.receive(f"swapped-{step}", "line:1") is None
+            assert len(refused) == len(passed[-3:]) and project.receive(f"swapped-{step}", "line:1") and not project.admitted()
             assert renew(gate.UPDATED).holdKind == gate.BY_RESTORE
             counted["swapped"] += 1
-        elif event < .08 and waiting:
+        elif .0325 <= event < .08 and waiting:
             late = waiting.pop(rng.randrange(len(waiting)))
             answer, wanted = project.judge(late["photo"]), model.judge(late, project.now)
             assert (answer.allowed, bool(answer.ended)) == wanted, (step, answer)
@@ -1929,3 +2184,258 @@ def test_1_to_10_hold_over_random_orders_of_events(tmp_path, seed):
 
 
 TOTAL = []
+
+
+# ---------------------------------------------------------------- the third review
+# D4-1 and D4-3 to D4-8. (D4-2 stands beside the settings above.)
+
+@pytest.mark.parametrize("camera", ["line:1", CAMERA])
+def test_d1_no_number_of_losses_and_no_time_lowers_a_caution(tmp_path, camera):
+    """153 of 200 high scores pass, one loss makes 153 of 199, a second 152 of 198. After every further loss the caution
+    stands, also a month later; a photo that is judged with a low score lowers it again."""
+    project = Project(tmp_path / "v2")
+    project.begin(reference=dict(REFERENCE, score=summary([LOW, HIGH] * 50, sample=True)))
+    scores = [LOW, HIGH] * 47 + [HIGH] * 106
+    photos, answers = project.feed([dict(f, score=v) for f, v in zip(normal(200), scores, strict=True)], camera=camera)
+    old = photos[-1]
+    assert answers[-1].allowed and project.leave(old) == {}
+    for lost in range(1, 30):
+        assert project.receive(f"lost-{lost}", camera)
+        if camera == CAMERA:                    # a photo already counted comes again: the one before it is lost
+            assert project.judge(project.photo(old.values, digest=old.digest)).reason == gate.REPEATED
+        else:
+            project.now += gate.LINE_ANSWERED + 1
+        assert project.leave(old) == {old.id: gate.CAUTION}, lost
+    for days in (1, 3, 6):
+        assert project.leave(old, now=project.now + days * 86400) == {old.id: gate.CAUTION}
+    assert project.leave(old, now=project.now + 30 * 86400) == {old.id: gate.COLLECTING}
+    assert len(project.rows()) == 200
+
+
+def test_d1_a_repeated_verdict_that_comes_late_does_not_take_a_loss_back(ready):
+    """20 line requests are lost after a minute. Then their verdicts come, all of a photo that was counted before."""
+    project, _ = ready
+    photo = project.feed(normal(200, seed=102), camera="line:1")[0][-1]
+    late = [project.photo(photo.values, camera="line:1", digest=photo.digest) for _ in range(20)]
+    project.now += gate.LINE_ANSWERED + 1
+    assert project.leave(photo) == {photo.id: gate.CAUTION}
+    for again in late:
+        assert project.judge(again).reason == gate.REPEATED
+        assert project.leave(photo) == {photo.id: gate.CAUTION}
+    assert project.rows("select count(*) from mes.watch_intake where settled is not null") == [(0,)]
+
+
+def test_d1_lost_photos_fill_no_window(ready):
+    """199 judged photos do not pass; that some were lost beside them must not help."""
+    project, _ = ready
+    for found in normal(5, seed=103):
+        project.photo(found, camera="line:1")
+    answers = project.feed(normal(200, seed=104), camera="line:1")[1]
+    assert {a.reason for a in answers[:199]} == {gate.COLLECTING} and answers[199].allowed
+
+
+def test_d1_a_photo_that_was_received_early_needs_200_before_it(ready):
+    """It is judged last, but only 199 judged photos with it came before it: those after it do not stand in for them."""
+    project = ready[0]
+    early = project.photo(normal(1, seed=109)[0], camera="line:1")
+    project.feed(normal(1, seed=110), camera="line:1")
+    project.feed(normal(198, seed=111), camera="line:1")
+    assert project.judge(early).reason == gate.COLLECTING
+
+
+def test_d3_a_pass_leaves_only_with_the_end_that_belongs_to_it(ready):
+    """Rows put in by a statement of the caller, with every trigger in force, and rows changed without them."""
+    project, _ = ready
+    photo = project.photo(normal(1, seed=105)[0])
+    with project.write() as write:
+        write.execute("""insert into mes.watch_photo(id,term,input,intake,digest,at,allowed,score,brightness,contrast,sharpness,
+                         pixels) select ?,term,input,id,?,?,1,?,?,?,?,? from mes.watch_intake where uid=?""",
+                      (photo.id, photo.digest, project.now, *(float(photo.values[k]) for k in gate._VALUES), photo.intake))
+    assert project.leave(photo) == {photo.id: gate.INCOMPLETE}
+    project.tamper(f"update mes.watch_intake set endStep={project.known['seq'] + 1},endChain='c' where id=201")
+    project.known = dict(project.known, seq=project.known["seq"] + 1, digest="c")
+    assert project.leave(photo) == {photo.id: gate.INCOMPLETE}
+
+
+@pytest.mark.parametrize("change", ["score=score/2", "brightness=brightness+1", "at=at+1", "input='line:1'"])
+def test_d3_a_photo_that_is_not_what_its_end_says_does_not_leave(ready, change):
+    project, photo = ready
+    project.tamper(f"update mes.watch_photo set {change} where seq=200")
+    assert project.leave(photo) == {photo.id: gate.INCOMPLETE}
+
+
+def test_d3_a_photo_without_its_end_is_a_lost_place(ready):
+    project, _ = ready
+    project.tamper("update mes.watch_intake set endStep=null,endChain=null where id between 150 and 170")
+    project.known = None
+    with project.open() as db:
+        term = gate.current(db)
+        look = gate._look(db, term, gate._reference(term), CAMERA, project.now)
+    assert look.reason == gate.CAUTION and sum(not place.judged for place in look.places) == 21
+
+
+@pytest.mark.parametrize("pixels", [10, 11, 13, 14, 1228801, 3 * 1000003, 3 * 401])
+def test_d4_a_number_of_pixels_no_measured_picture_has_is_not_measured(ready, pixels):
+    """Primes, twice a prime, and strips that are thinner than 3 once the picture is reduced to 128."""
+    project, _ = ready
+    assert gate._measured(dict(normal(1)[0], pixels=pixels)) == gate._LOST
+    assert not project.judge(project.photo(dict(normal(1)[0], pixels=pixels)), own_range=False).allowed
+
+
+@pytest.mark.parametrize("found", [
+    dict(pixels=9, sharpness=1), dict(pixels=12, sharpness=127.5 ** 2 + 1), dict(pixels=15, sharpness=15000),
+    dict(brightness=127.5, contrast=.4), dict(brightness=100.2, contrast=0, sharpness=0),
+    dict(brightness=100, contrast=0, sharpness=5)])
+def test_d4_measures_that_exclude_each_other_are_not_measured(found):
+    assert gate._measured(dict(dict(score=.1, brightness=100, contrast=20, sharpness=0, pixels=640), **found)) == gate._LOST
+
+
+@pytest.mark.parametrize("size", [(3, 3), (3, 4), (5, 3), (7, 9), (128, 3), (300, 200), (640, 480), (1000, 24), (4000, 3000)])
+def test_d4_every_picture_the_product_measures_can_be(size):
+    """The two hardest pictures for each bound: noise of black and white, and one white point."""
+    rng = random.Random(size[0])
+    noise = Image.frombytes("L", size, bytes(rng.choice((0, 255)) for _ in range(size[0] * size[1])))
+    point = Image.new("L", size)
+    point.putpixel((size[0] // 2, size[1] // 2), 255)
+    for picture in (noise, point, Image.new("L", size, 77)):
+        kept = io.BytesIO()
+        picture.save(kept, "PNG")
+        found = image_stats(io.BytesIO(kept.getvalue()))
+        assert found and None not in gate._measured(dict(found, score=.1)), (size, found)
+
+
+@pytest.mark.parametrize("damage", ["histogram", "median", "range low", "range high", "a cut", "long sample"])
+def test_d4_a_reference_whose_bins_exclude_what_it_says_is_refused(damage):
+    rng = random.Random(3)
+    values = sorted(rng.random() for _ in range(800))
+    ref = deepcopy(REFERENCE)
+    part, score = ref["inputs"]["brightness"], summary(values, sample=True)
+    ref["score"] = score
+    assert gate._whole(ref, "m")
+    if damage == "histogram":
+        part["counts"] = [part["m"]] + [0] * len(part["edges"])
+    elif damage == "median":
+        part["median"] = (part["edges"][5] + part["edges"][6]) / 2
+    elif damage == "range low":
+        part["range"]["lo"] = part["edges"][0] + .01
+    elif damage == "range high":
+        part["range"]["hi"] = part["edges"][-1] - .01
+    elif damage == "a cut":                     # the median and the ends still fit
+        part["counts"][1:3] = [part["counts"][1] - 20, part["counts"][2] + 20]
+    else:
+        score["sample"] = sorted(v ** 2 for v in score["sample"])
+    assert not gate._whole(ref, "m")
+
+
+def test_d4_every_reference_the_product_makes_is_taken():
+    rng = random.Random(5)
+    draw = [rng.random, lambda: rng.choice((LOW, HIGH)), lambda: round(rng.random(), 1), lambda: rng.betavariate(.3, 6), lambda: .5]
+    for turn in range(300):
+        made = summary([draw[turn % 5]() for _ in range(rng.choice((30, 31, 50, 99, 100, 101, 499, 500, 501, 900)))], sample=True)
+        assert gate._whole(dict(REFERENCE, score=made), "m"), (turn, made["m"])
+
+
+@pytest.mark.parametrize("blank", ["\t\n", "\u00a0", "\u2003 ", "\x0b\x0c", ""])
+def test_d5_a_stored_blank_hash_is_no_hash_when_it_is_read(ready, blank):
+    """SQLite's trim takes only spaces; the rule on reading is the one on writing."""
+    project, photo = ready
+    if blank:
+        project.tamper(("update mes.watch_photo set digest=? where seq=200", (blank,)))
+    assert project.leave(replace(photo, digest=blank)) == {photo.id: gate.UNMEASURED if blank else gate.OTHER_PHOTO}
+    if blank:
+        with project.open() as db:              # and its place in the window is one that was not measured
+            term = gate.current(db)
+            assert gate._look(db, term, gate._reference(term), CAMERA, project.now).places[0].values == gate._LOST
+
+
+@pytest.mark.parametrize("key,column", [("input", "input"), ("request", "request"), ("intake", "uid")])
+def test_d5_two_blank_names_are_no_match(ready, key, column):
+    project, photo = ready
+    project.tamper(f"update mes.watch_intake set {column}=char(9) where id=200")
+    assert project.leave(replace(photo, **{key: "\t"})) == {photo.id: gate.OTHER_PHOTO}
+
+
+@pytest.mark.parametrize("read", ["fetchall", "fetchmany", "fetchone", "for"])
+def test_d6_an_error_on_a_later_row_takes_everything_back(ready, read):
+    project, _ = ready
+    photo = project.photo(normal(1, seed=106)[0])
+    with pytest.raises(RuntimeError, match="none of it"), project.write() as write:
+        assert gate.gate(write, photo, basis=BASIS, known=project.known, now=project.now).allowed
+        rows = write.execute("select 1 union all select 2 union all select abs(-9223372036854775808)")
+        with pytest.raises(sqlite3.OperationalError):
+            if read == "for":
+                list(rows)
+            else:
+                assert rows.fetchone() == (1,)
+                getattr(rows, read)()
+    assert len(project.rows()) == 200
+
+
+def test_d6_a_cursor_ends_with_the_block(ready):
+    project, _ = ready
+    photo = project.photo(normal(1, seed=106)[0])
+    with project.open() as db:
+        with gate.writing(db, note=project.keep) as write:
+            assert gate.gate(write, photo, basis=BASIS, known=project.known, now=project.now + 1).allowed
+            rows = write.execute("select 1 union all select 2 union all select abs(-9223372036854775808)")
+            assert rows.fetchone() == (1,) and rows.description[0][0] == "1"
+        with pytest.raises(sqlite3.ProgrammingError):
+            rows.fetchone()
+        with pytest.raises(RuntimeError, match="is over"):
+            write.execute("insert into mes.decisions values('after it','2026-12-22','{}')")
+    assert len(project.rows()) == 201
+
+
+@pytest.mark.parametrize("statement", [
+    "commit", "COMMIT", "end", "end transaction", "rollback", "savepoint a", "release a", "begin", "begin immediate",
+    " \n;commit", "-- a word\ncommit", "/* one */ /* two\n*/commit", "\ufeffcommit", "/**/;--\n;\trollback"])
+@pytest.mark.parametrize("empty", [True, False])
+def test_d6_a_statement_that_ends_or_begins_a_transaction_is_refused(ready, statement, empty):
+    project, _ = ready
+    photo = project.photo(normal(1, seed=107)[0])
+    before, known = project.rows(), project.known
+    with nullcontext() if empty else pytest.raises(RuntimeError, match="none of it"), project.write() as write:
+        write.execute("insert into mes.decisions values('kept?','2026-12-22','{}')")
+        if not empty:
+            assert gate.gate(write, photo, basis=BASIS, known=project.known, now=project.now).allowed
+        with pytest.raises(RuntimeError, match="itself"):
+            write.execute(statement)
+    assert project.rows() == before and project.known == known
+    assert not project.rows("select 1 from mes.decisions where id='kept?'")
+
+
+def test_d6_nothing_is_stored_after_a_statement_that_ended_the_transaction(ready):
+    """A conflict that rolls back leaves the connection without a transaction: what follows would be stored by itself."""
+    project, _ = ready
+    photo = project.photo(normal(1, seed=108)[0])
+    with pytest.raises(RuntimeError, match="none of it"), project.write() as write:
+        assert gate.gate(write, photo, basis=BASIS, known=project.known, now=project.now).allowed
+        write.execute("insert into mes.decisions values('twice','2026-12-22','{}')")
+        with pytest.raises(sqlite3.IntegrityError):
+            write.execute("insert or rollback into mes.decisions values('twice','2026-12-22','{}')")
+        assert not write.in_transaction
+        with pytest.raises(RuntimeError, match="is over"):
+            write.execute("insert into mes.decisions values('after it','2026-12-22','{}')")
+    assert len(project.rows()) == 200 and not project.rows("select 1 from mes.decisions where id='after it'")
+
+
+def test_d8_what_waits_is_not_read_for_each_photo(ready):
+    """2,000 photos in one block, judged in order: a verdict costs what it costs when nothing waits."""
+    project, _ = ready
+
+    def cost(intake, name):
+        work = [0]
+        photo = gate.Photo(id=name, model="m", basis=BASIS, input=CAMERA, source=gate.LIVE, request=name, part=None,
+                           intake=intake, digest=name, values=normal(1)[0], candidate=True)
+        with project.write() as write:
+            write.db.set_progress_handler(lambda: work.__setitem__(0, work[0] + 1), 10)
+            assert gate.gate(write, photo, basis=BASIS, known=project.known, now=project.now).allowed
+            write.db.set_progress_handler(None, 0)
+        return work[0]
+
+    alone = cost(project.receive("alone"), "alone")
+    with project.write() as write:
+        waiting = [gate.receive(write, source=gate.LIVE, input=CAMERA, request=f"batch-{n}", basis=BASIS, known=project.known,
+                                now=project.now).intake for n in range(2000)]
+    found = [cost(intake, f"batch-{n}") for n, intake in enumerate(waiting[:3])]
+    assert max(found) < alone * 1.05, (alone, found)       # one step for each of the 2,000 would add 200

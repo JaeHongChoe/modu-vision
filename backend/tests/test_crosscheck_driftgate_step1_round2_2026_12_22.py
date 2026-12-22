@@ -301,15 +301,19 @@ def test_intake_commit_and_note_after_process_exit(ready, cut):
     assert written.exists() == (cut == "note")
     if written.exists():
         p.known = json.loads(written.read_text(encoding="utf-8"))
-    committed = cut in ("commit", "note")
-    assert p.rows("select count(*) from mes.watch_intake") == [(202 if committed else 200,)]
+    # Ruling D4-2: the settings are told first, so neither stop leaves anything of the block in the ledger.
+    assert p.rows("select count(*) from mes.watch_intake") == [(200,)]
     with p.open() as db:
-        assert (p.known == g.anchor(db)) == (cut != "commit")
+        assert (p.known == g.anchor(db)) == (cut != "note")
+    if cut == "note":
+        assert p.leave(old) == {old.id: g.SEPARATED}
+        assert p.release().ended is None
+        return
     assert p.leave(old) == {}
-    # 18 dark photos alone do not reach 10%. Two lost receipts put this window at 20/200.
+    # 18 dark photos alone do not reach 10%, and no receipt of the block is there to be lost.
     answer = p.feed([dark(f) for f in normal(18)])[1][-1]
-    assert (answer.reason == g.CAUTION) == committed
-    assert (old.id in p.leave(old)) == committed
+    assert answer.reason != g.CAUTION
+    assert old.id not in p.leave(old)
 
 
 def test_interruption_after_each_repair_write_preserves_the_old_tables(ready):
