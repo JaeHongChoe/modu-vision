@@ -248,7 +248,7 @@ test('복원한 백업의 기준 시각과 첫 판정 시각을 대조한 뒤 �
   await expect(box).toContainText('백업 기준 시각 ' + (await stamp(full.snapshotAt)));
   await expect(box).toContainText('마지막 판정 시각 ' + (await stamp(full.latestDecisionAt)));
   await expect(box).toContainText('판정 번호별 첫 판정 기준');
-  await expect(box).toContainText('시험 검사 포함');
+  await expect(box).toContainText('비운영 검사 포함');
   await expect(box).toContainText('판정 수정 시각 제외');
   await expect(box).toContainText('백업 기준 시각부터 복원 완료까지');
   await expect(box).toContainText('출하를 보류');
