@@ -50,19 +50,20 @@ JUDGED = "judged"
 OUTCOMES = ("judged", "busy", "timeout", "resent", "limited", "failed")
 # First reasons of an evaluation that did judge the photo. Any other reason, also an unknown one, is a failure.
 JUDGED_REASONS = frozenset({
-    "OK", "NG", "REVIEW", "anomaly_no_reject", "anomaly_review_band", "audit_sample",
+    "OK", "NG", "REVIEW", "anomaly_no_reject", "anomaly_review_band", "answer_unconfirmed", "audit_sample",
     "automatic_pass_override_revoked", "automatic_pass_suspended", "box_limit", "calibration_defect_missed",
-    "calibration_processing_failed", "capture_unproven", "changed_evidence", "confirmed_pass_miss",
-    "conflicting_decisions", "decision_undone", "drift_calculation_failed", "drift_collecting", "drift_hold",
-    "drift_no_reference", "drift_recheck", "field_confirmation", "independent_defect_missed", "inherited_review",
-    "inspection_region_changed", "inspection_region_hidden", "insufficient_good_score_variation",
-    "learned_enhancement_requires_review", "legacy_history", "legacy_model_reviewed", "low_confidence",
-    "miss_bound_exceeded", "model_files_unconfirmed", "no_independent_defect_check", "normal_label_changed",
-    "normal_label_required", "not_delivered", "operator_decision", "outside_inspection_region", "overdue_audit",
-    "pass_candidate_held", "pass_rule_changed", "redesignation_confirmation_required", "reject_sample",
-    "reject_suspended", "same_photo_other_part", "second_check_pending", "sorted_by_model",
-    "source_decision_changed", "source_decision_waiting", "stop_unconfirmed", "suspected_capture_fault",
-    "trial_run", "unmeasured_pass_miss", "unverifiable_inputs", "unverified_empty_detection", "unverified_source"})
+    "calibration_processing_failed", "capture_unproven", "carried_pass_ended", "changed_evidence",
+    "confirmed_pass_miss", "conflicting_decisions", "decision_undone", "drift_calculation_failed", "drift_collecting",
+    "drift_hold", "drift_no_reference", "drift_recheck", "field_confirmation", "first_answer_unknown",
+    "independent_defect_missed", "inherited_review", "inspection_region_changed", "inspection_region_hidden",
+    "insufficient_good_score_variation", "learned_enhancement_requires_review", "legacy_history",
+    "legacy_model_reviewed", "low_confidence", "miss_bound_exceeded", "model_files_unconfirmed",
+    "no_independent_defect_check", "normal_label_changed", "normal_label_required", "not_delivered",
+    "operator_decision", "outside_inspection_region", "overdue_audit", "pass_basis_unknown", "pass_candidate_held",
+    "pass_rule_changed", "pass_unconfirmed", "redesignation_confirmation_required", "region_defect", "reject_sample",
+    "reject_suspended", "same_photo_other_part", "second_check_pending", "settlement_open", "sorted_by_model",
+    "source_decision_changed", "source_decision_waiting", "stop_unconfirmed", "suspected_capture_fault", "trial_run",
+    "unmeasured_pass_miss", "unverifiable_inputs", "unverified_empty_detection", "unverified_source"})
 VERDICTS = ("OK", "NG", "REVIEW")  # of the model
 # Refusals of ``reserve`` that mean: the request key was used before and its decision cannot be given yet.
 STORED_CODES = frozenset({"decision_pending"})
