@@ -6,6 +6,8 @@ import io
 import json
 import os
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -183,38 +185,76 @@ OPENED = [said("first", "OK", 1, act=dict(kind="decide", verdict="OK", pending=T
           said("second", None, 2, event="disagreement", opinion="NG", act=dict(kind="disagree", verdict="OK"))]
 
 
-@pytest.mark.parametrize("history,missed", [
-    ([said("a", "NG", 1), said("b", "OK", 2)], True),
-    ([*OPENED, said("third", "NG", 3)], True),
-    (OPENED[1:] + [said("third", "OK", 3)], True),
-    ([*OPENED, said("third", "OK", 3)], False),
-    ([said("a", "NG", 1), said("b", "OK", 2), said("c", "OK", 3)], False),
-    ([said("a", "NG", 1), said("a", None, 2, event="undo", act=dict(kind="undo")), said("b", "OK", 3)], False),
-    ([said("a", "NG", 1), said("a", "OK", 2)], False),
+MISSED, WAITS, CLEAR = ("hold", 1), ("hold", 0), ("expandable", 0)
+
+
+@pytest.mark.parametrize("history,expected", [
+    ([said("a", "NG", 1), said("b", "OK", 2)], MISSED),
+    ([*OPENED, said("third", "NG", 3)], MISSED),
+    (OPENED[1:] + [said("third", "OK", 3)], MISSED),
+    ([*OPENED, said("third", "OK", 3)], MISSED),
+    ([said("a", "NG", 1), said("b", "OK", 2), said("c", "OK", 3)], WAITS),
+    ([said("a", "NG", 1), said("lead", "OK", 2, event="settlement", act=dict(kind="settle", verdict="OK"))], MISSED),
+    ([said("a", "NG", 1), said("lead", "OK", 2, event="settlement", act=dict(kind="settle", verdict="OK")),
+      said("c", "OK", 3)], CLEAR),
+    ([said("a", "NG", 1), said("a", None, 2, event="undo", act=dict(kind="undo", target=1)), said("b", "OK", 3)], CLEAR),
+    ([said("a", "NG", 1), said("a", "OK", 2)], CLEAR),
     ([said("a", "NG", 1), said("b", None, 2, event="undo", act=dict(kind="disagree", verdict="NG", via="undo")),
-      said("c", "OK", 3)], True),
+      said("c", "OK", 3)], MISSED),
     ([said("a", "NG", 1), said("b", None, 2, event="disagreement", act=dict(kind="disagree", verdict="NG")),
-      said("c", "OK", 3)], True),
-    ([said("a", "NG", 1), said("", "OK", 2), said("c", "OK", 3)], True),
-    ([said("a", "NG", 1), said("process-token", "OK", 2), said("c", "OK", 3)], True),
-    ([said("process-token", "NG", 1), said("process-token", "OK", 2)], True),
+      said("c", "OK", 3)], MISSED),
+    ([said("a", "NG", 1), said("", "OK", 2), said("c", "OK", 3)], MISSED),
+    ([said("a", "NG", 1), said("process-token", "OK", 2), said("c", "OK", 3)], MISSED),
+    ([said("process-token", "NG", 1), said("process-token", "OK", 2)], CLEAR),
+    ([said("", "NG", 1), said("", "OK", 2)], MISSED),
     ([said("a", "NG", 1), said("a", None, 2, event="disagreement", act=dict(kind="disagree", verdict="NG")),
-      said("a", None, 3, event="undo", act=dict(kind="undo")), said("c", "OK", 4)], True),
+      said("a", None, 3, event="undo", act=dict(kind="undo", target=2)), said("c", "OK", 4)], MISSED),
     ([said("c", "NG", 1), said("a", "OK", 2), said("a", "NG", 3),
-      said("a", None, 4, event="undo", act=dict(kind="undo")), said("b", "OK", 5)], True)],
-    ids=["one-settles", "confirmed", "one-settles-a-dispute", "two-said-good", "two-settle", "taken-back", "own-correction",
-         "undo-is-no-pass", "dispute-is-no-pass", "nameless-pass", "shared-access-pass",
+      said("a", None, 4, event="undo", act=dict(kind="undo", target=3)), said("b", "OK", 5)], WAITS)],
+    ids=["one-passes", "confirmed", "one-passes-a-dispute", "one-good-came-before", "two-pass-and-nobody-settles",
+         "one-settles", "two-settle", "taken-back", "own-correction",
+         "undo-is-no-pass", "dispute-is-no-pass", "nameless-pass", "shared-access-pass", "the-one-user-corrects",
          "nameless-correction", "undo-of-a-dispute", "undo-brings-no-pass-back"])
-def test_one_person_cannot_settle_a_missed_defect_as_good(item, history, missed):
+def test_one_person_cannot_settle_a_missed_defect_as_good(item, history, expected):
+    """The rules are those of ``opinions``: two people with accounts of their own say good after the defect opinion."""
     ready(item)
     verdict = history[-1]["decision"]
     item.add(verdict, candidate=True, name="settled.png", partId="settled", overrideHistory=history)
     sheet = item.preview()
-    assert (sheet["conclusion"], sheet["misses"]["elsewhere"] + sheet["misses"]["missedParts"]) == (
-        ("hold", 1) if missed else ("expandable", 0))
-    if missed:
+    assert (sheet["conclusion"], sheet["misses"]["elsewhere"] + sheet["misses"]["missedParts"]) == expected
+    if expected is MISSED:
         html, _, xml = files(item.api, item.api.post(f"{item.base}/evaluation-sheets/{item.create()['id']}/reports"))
         assert "settled.png" in html and "settled.png" in xml
+
+
+SETTLED = said("lead", "NG", 3, event="settlement", act=dict(kind="settle", verdict="NG"))
+
+
+@pytest.mark.parametrize("history,initial,group,holds", [
+    ([said("a", "OK", 1), said("b", "NG", 2)], "재검", "conflicting", ["conflicting"]),
+    ([said("a", "OK", 1), said("b", "NG", 2), SETTLED], "재검", "opposed", []),
+    ([said("a", "NG", 1), said("a", "OK", 2), said("a", "NG", 3)], "재검", "defect", []),
+    ([said("a", "OK", 1)], "불합격", "good", []),
+    ([said("a", "OK", 1), said("b", "NG", 2)], "불합격", "conflicting", ["conflicting"]),
+    ([said("a", "NG", 1)], "불합격", "defect", [])],
+    ids=["people-disagree", "a-manager-settled-it", "own-corrections", "a-reject-nobody-needed",
+         "disagree-about-a-reject", "a-reject-confirmed"])
+def test_a_caught_defect_is_one_that_nobody_speaks_against(item, history, initial, group, holds):
+    """``opinions.undisputed_defect_stands`` and ``undisputed_good_stands``. A record whose first answer was a reject
+    stays one whatever people say, so a good on it answers the record: it does not wait for a person for ever."""
+    ready(item)
+    before = item.preview()["photos"]
+    item.add(history[-1]["decision"], verdict="불합격" if initial == "불합격" else "재검", initialVerdict=initial,
+             modelVerdict="NG" if initial == "불합격" else "REVIEW", overrideHistory=history)
+    with ledger.connection(store.v2_dir(item.project)) as db:  # as the product stores what it derives
+        row = json.loads(db.execute("select body from mes.decisions where id=?", (f"line-{item.n}",)).fetchone()[0])
+        from backend.api.v2 import verdicts
+        out = verdicts.line(row)
+        ledger.save(db, dict(row, **{key: out[key] for key in ("verdict", "reasons", "humanVerdict")}))
+    sheet = item.preview()
+    assert {key: n - before[key] for key, n in sheet["photos"].items() if n != before[key]} == {group: 1, "total": 1}
+    assert codes(sheet) == holds
+    assert sheet["load"]["waiting"] == 0
 
 
 def test_missed_photos_and_missed_records_are_two_figures(item):
@@ -407,8 +447,94 @@ def test_the_ledger_is_read_in_pages(item, monkeypatch):
     item.add("OK", count=3, modelId="other", partId="P")
     directory = store.v2_dir(item.project)
     with ledger.connection(directory) as db:
-        whole, links = evaluation_records.read_records(db, "model"), []
+        read = lambda *links: evaluation_records.read_records(  # noqa: E731
+            db, item.project, store.read_state(item.project), "model", *links)
+        whole, links = read(), []
         monkeypatch.setattr(evaluation_records, "PAGE", 3)
         monkeypatch.setattr(evaluation_records, "_READ", evaluation_records._READ.replace("limit 500", "limit 3"))
-        assert evaluation_records.read_records(db, "model", links) == whole and len(whole) == 7
+        assert read(links) == whole and len(whole) == 7
     assert [link["partId"] for link in links] == ["P"] * 3
+
+
+# ---------------------------------------------------------------- one computation at a time (SB-ft-evalsheet-1-1)
+
+def settle_files():
+    """Longer than one tick of the file system, so that the stored state counts as unchanged."""
+    time.sleep(sheets.TICK * 3)
+
+
+def test_requests_share_one_computation_until_something_changes(item, monkeypatch):
+    ready(item)
+    settle_files()
+    begun, release, runs, original = threading.Event(), threading.Event(), [], sheets.figures
+
+    def counted(*args, **kw):
+        runs.append(args[2:])
+        begun.set()
+        assert release.wait(30)
+        return original(*args, **kw)
+
+    monkeypatch.setattr(sheets, "figures", counted)
+    with ThreadPoolExecutor(4) as pool:
+        first = pool.submit(item.preview)
+        assert begun.wait(30)
+        others = [pool.submit(item.preview) for _ in range(3)]
+        time.sleep(.3)
+        assert len(runs) == 1 and not any(other.done() for other in others)  # nobody starts another one
+        release.set()
+        answers = [first.result(60), *(other.result(60) for other in others)]
+    assert len(runs) == 1 and all(answer == answers[0] for answer in answers)
+    assert item.preview() == answers[0] and len(runs) == 1  # a later request reads the kept result
+
+    today = datetime.now(timezone.utc).astimezone().date().isoformat()
+    item.preview(firstDay=today, lastDay=today)
+    assert len(runs) == 2  # another period is another question
+
+    changes = [lambda: item.add("NG", candidate=True), lambda: item.capacity(shiftHours=4, reviewsPerShift=3),
+               lambda: evaluation_newness.put(item.project, {"f" * 64: (None, None)}), lambda: restored(item)]
+    for change in changes:
+        settle_files()
+        item.preview()
+        before = len(runs)
+        change()
+        item.preview()
+        assert len(runs) == before + 1, change
+    assert {"missed_defects", "restore_unconfirmed"} <= set(codes(item.preview()))
+    # A sheet that is stored is counted anew, never copied from a kept result.
+    settle_files()
+    expected, before = item.preview()["inputs"], len(runs)
+    assert item.api.post(item.base + "/evaluation-sheets", json=dict(expected=expected)).status_code == 201
+    assert len(runs) == before + 1
+
+
+def test_under_a_line_that_never_stops_writing_those_who_waited_share_one_more_computation(item, monkeypatch):
+    ready(item, defects=3)
+    begun, release, runs, original = threading.Event(), threading.Event(), [], sheets.figures
+
+    def counted(*args, **kw):
+        runs.append(len(runs))
+        begun.set()
+        assert release.wait(30)
+        item.add("OK", candidate=True)  # the ledger has changed before the next one asks
+        return original(*args, **kw)
+
+    monkeypatch.setattr(sheets, "figures", counted)
+    with ThreadPoolExecutor(5) as pool:
+        asked = [pool.submit(sheets.computed, item.project)]
+        assert begun.wait(30)
+        asked += [pool.submit(sheets.computed, item.project) for _ in range(4)]
+        time.sleep(.3)
+        release.set()
+        [one.result(60) for one in asked]
+    assert len(runs) == 2
+
+
+def test_a_failed_computation_is_not_kept(item, monkeypatch):
+    item.add("NG")
+    settle_files()
+    original = sheets.figures
+    monkeypatch.setattr(sheets, "figures", lambda *_: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        sheets.computed(item.project)
+    monkeypatch.setattr(sheets, "figures", original)
+    assert item.preview()["photos"]["total"] == 1

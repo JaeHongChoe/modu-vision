@@ -40,7 +40,10 @@ import hashlib
 import json
 import os
 import re
+import threading
+import time
 import uuid
+from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
 from statistics import median
 from typing import Literal
@@ -53,8 +56,8 @@ from backend.assistant.route_policy import EXCLUSIONS
 from . import (access, decision_records, field_evidence, inspection_region, restored_state, review_counts, routes, store,
                unnumbered_parts)
 from .errors import ApiV2Error, not_found
-from .evaluation_records import (REVIEW, criterion_of, instant, judged, mark_risks, numbered, person_said,
-                                 read_records, recorded_pass, regions_of, group_of, units_of, verdict_state)
+from .evaluation_records import (OPEN, REVIEW, criterion_of, instant, judged, mark_risks, numbered, read_records,
+                                 recorded_pass, regions_of, group_of, units_of)
 from .reports import ReportStatus, submit as submit_report
 from .sequential_gate import needed, upper95
 
@@ -87,7 +90,7 @@ HoldCode = Literal[
     "undetermined", "insufficient_defects", "safety_stop", "limit_unset", "load_unobserved", "load_over_limit",
     "unresolved_risk", "uncompared_defects", "comparing", "restore_unconfirmed"]
 Category = Literal["defect", "good", "unconfirmed", "conflicting", "unjudged", "undetermined",
-                   "training", "before_fixed", "repeated", "ineligible", "linked", "missed_part", "unidentified"]
+                   "training", "before_fixed", "repeated", "ineligible", "linked", "missed_part", "opposed", "unidentified"]
 FixedBy = Literal["designation", "threshold", "normal_label", "region", "enhancement", "criterion_change", "unknown"]
 
 
@@ -163,6 +166,8 @@ class SheetPhotos(BaseModel):
     ineligible: int
     linked: int
     missed_part: int | None = None
+    opposed: int | None = None
+    """A manager settled the verdict and somebody's other opinion stands. No favourable evidence."""
     unidentified: int
 
 
@@ -412,7 +417,7 @@ def review_time(rows, state):
     seconds = []
     reviewed = 0
     for item in rows:
-        if verdict_state(item, state) in ("none", "pending"):
+        if item["state"] in OPEN:
             continue
         events = [e for e in item["history"] if e.get("event") != "undo"
                   and (e.get("decision") is not None or e.get("event") == "disagreement")]
@@ -493,7 +498,7 @@ def figures(project, state, first=None, last=None, *, now=None):
 
     with decision_records.connection(directory) as db:
         links = []
-        records = read_records(db, model, links)
+        records = read_records(db, project, state, model, links)
     fixed, fixed_by, designated = fixed_at(state, model, criterion, records, now)
     known = known and designated
     start, end, zone = _bounds(first, last, fixed, now)
@@ -511,12 +516,12 @@ def figures(project, state, first=None, last=None, *, now=None):
 
     # What is known, over the whole ledger. The period plays no part in it.
     copies, same, compared, newness = evaluation_newness.compare(
-        project, state, model, hashes, seen, [i for i in chosen if person_said(i) == "NG"],
-        [i for i in eligible if not (inside(i) and person_said(i) == "NG")])
+        project, state, model, hashes, seen, [i for i in chosen if i["person"] == "NG"],
+        [i for i in eligible if not (inside(i) and i["person"] == "NG")])
     picture = (lambda item: same.get(item.get("photoHash"), item.get("photoHash")) or item["decisionId"])
     with decision_records.connection(directory) as db:
-        mark_risks(project["task"], records, criterion, state, picture, regions_of(db))
-    rows, tally = classify(chosen, seen, hashes, groups, state, copies, same, [*records, *links])
+        mark_risks(project["task"], records, criterion, picture, regions_of(db))
+    rows, tally = classify(chosen, seen, hashes, groups, copies, same, [*records, *links])
 
     for row in rows:
         row["compared"] = all(digest in compared for digest in row.pop("files"))
@@ -560,7 +565,7 @@ def figures(project, state, first=None, last=None, *, now=None):
 
     from .operation_trends import initial_verdict
     # As in the operation trends, a request that ended without a model verdict is one that a person must judge.
-    counted = review_counts.inspected((initial_verdict(i), i.get("verdict"), True) for i in chosen)
+    counted = review_counts.inspected((initial_verdict(i), i["now"], True) for i in chosen)
     reviews = [i for i in chosen if initial_verdict(i) in review_counts.REVIEW]
     capacity = ReviewCapacity(**(state.get(CAPACITY) or {}))
     times = [i["arrived"].timestamp() for i in chosen]
@@ -616,7 +621,7 @@ def figures(project, state, first=None, last=None, *, now=None):
         selection=dict(kind="period" if first else "all", firstDay=first, lastDay=last, start=start.isoformat(),
                        end=end.isoformat(), timeZone=zone_name(zone), records=len(chosen), skipped=len(skipped),
                        outsideRecords=len(outside),
-                       outsideUnconfirmed=sum(verdict_state(i, state) in ("none", "pending") for i in outside),
+                       outsideUnconfirmed=sum(i["state"] in OPEN for i in outside),
                        photoSet=hashlib.sha256(json.dumps(chosen_ids).encode()).hexdigest(),
                        lineRecords=sum(i.get("source") == "api" for i in chosen)),
         inputsVerified=known and not tally["unidentified"], statement=statement,
@@ -637,7 +642,7 @@ def figures(project, state, first=None, last=None, *, now=None):
     return SheetFigures(**sheet), rows, sorted(others.values(), key=lambda row: (row["kind"], row["time"]))
 
 
-def classify(chosen, before, hashes, groups, state, copies=None, same=None, known=None):
+def classify(chosen, before, hashes, groups, copies=None, same=None, known=None):
     """Put every distinct photo of the selection in one group. Returns (rows, counts per group). ``copies`` and
     ``same`` name the photos that are another file of a known photo or of each other (evaluation_newness.compare).
     ``known`` is every record that may link two of them to one part, inside the selection or not."""
@@ -647,7 +652,7 @@ def classify(chosen, before, hashes, groups, state, copies=None, same=None, know
     units = units_of(known, picture)
     unit_of = (lambda item: units[item["decisionId"]])
     passed = (lambda item: item["pass"] if "pass" in item else recorded_pass(item))
-    is_miss = (lambda item: item["miss"] if "miss" in item else person_said(item) == "NG" and passed(item) is True)
+    is_miss = (lambda item: item["miss"] if "miss" in item else item.get("person") == "NG" and passed(item) is True)
     seen_photos = {picture(i) for i in before if i.get("photoHash")}
     seen_parts = {value for i in before for value in group_of(i)}
 
@@ -676,10 +681,14 @@ def classify(chosen, before, hashes, groups, state, copies=None, same=None, know
         if any(s in ("none", "pending") for s in states):
             return "unconfirmed"
         truths = {s for s in states if s in ("OK", "NG")}
-        if len(truths) > 1:
+        if len(truths) > 1 or "disputed" in states:
             return "conflicting"
-        if truths and any(person_said(i) not in (None, *truths) for i in items):
+        if truths and any(i["person"] not in (None, *truths) for i in items):
             return "conflicting"
+        if "settled" in states:
+            return "opposed"  # the verdict holds; somebody's other opinion stands, so it speaks for nothing
+        if "unproven" in states:
+            return "ineligible"
         if "closed" in states or not all(map(judged, items)):
             return "unjudged"
         if not truths:
@@ -698,7 +707,7 @@ def classify(chosen, before, hashes, groups, state, copies=None, same=None, know
     tally = {name: 0 for name in Category.__args__}
     numbers, rows = {}, []
     for key, items in photos.items():
-        states = [verdict_state(i, state) for i in items]
+        states = [i["state"] for i in items]
         category = group(key, items, states)
         tally[category] += 1
         truths = [s for s in states if s in ("OK", "NG")]
@@ -715,11 +724,82 @@ def classify(chosen, before, hashes, groups, state, copies=None, same=None, know
                          numbered=own, category=category, passCandidate=candidate,
                          files=sorted({i["photoHash"] for i in items if i.get("photoHash")}),
                          waiting=category == "unconfirmed" or any(
-                             s in ("none", "pending") and i.get("verdict") in REVIEW for i, s in zip(items, states)),
+                             s in OPEN and i["now"] in REVIEW for i, s in zip(items, states)),
                          model="pass" if candidate else "none" if not any(map(judged, items)) else
                                "reject" if rejected else "review",
-                         person=truths[-1] if truths and category != "unconfirmed" else None))
+                         person=truths[-1] if truths and category != "unconfirmed" else None,
+                         held=next((i["held"] for i in items if i["held"]), None)))
     return rows, tally
+
+
+# ---------------------------------------------------------------- one computation at a time
+
+SHARED = 8
+"""Results that are kept, over all projects. Only the figures: a sheet that is stored is always counted anew."""
+TICK = .05
+"""Seconds within which a file could be written twice without showing it."""
+_guard = threading.Lock()
+_turns = {}
+_shared = OrderedDict()
+
+
+def _stamp(project):
+    """What the figures are computed from, as the files say it: the ledger, the settings, the stored pixels, the receipt
+    of a restore, and the day. Also whether all of it is older than one tick of the file system."""
+    from backend.team_restore import RESTORE_STATUS
+    from .evaluation_newness import FILE as PIXELS
+    from .operation_time import server_zone
+    directory = store.v2_dir(project)
+    files = [directory / decision_records.FILE, directory / "catalog.sqlite", directory / PIXELS,
+             store.state_file(project), directory.parent / "project.json",
+             directory.resolve().parents[2] / "backups" / RESTORE_STATUS]
+    found, newest = [], 0.
+    for path in [variant for path in files for variant in (path, path.with_name(path.name + "-wal"))]:
+        try:
+            at = path.stat()
+        except OSError:
+            found.append(None)
+            continue
+        if at.st_size or not path.name.endswith("-wal"):  # reading alone can leave an empty log beside a store
+            found.append((at.st_ino, at.st_size, at.st_mtime_ns))
+            newest = max(newest, at.st_mtime)
+        else:
+            found.append(None)
+    zone = server_zone()
+    return (str(zone), datetime.now(zone).date(), *found), newest + TICK < time.time()
+
+
+def computed(project, first=None, last=None):
+    """``figures`` for whoever only reads them. One computation per project runs at a time; who asks meanwhile waits for
+    it, and gets its result unless something it was computed from has changed since. Under a line that writes all the
+    time, everybody who waited shares the one computation that started after they asked."""
+    asked = time.monotonic()
+    key = str(store.v2_dir(project)), first, last
+    with _guard:
+        turn = _turns.setdefault(key[0], threading.Lock())
+    with turn:
+        stamp, settled = _stamp(project)
+        with _guard:
+            kept = _shared.get(key)
+        if kept and (kept[0] is not None and kept[0] == stamp or kept[1] >= asked):
+            return kept[2]
+        began = time.monotonic()
+        found = figures(project, store.read_state(project), first, last)[0]
+        with _guard:
+            # Whatever was written during the computation shows as another stamp to the next one who asks.
+            _shared[key] = stamp if settled else None, began, found
+            _shared.move_to_end(key)
+            while len(_shared) > SHARED:
+                _shared.popitem(last=False)
+        return found
+
+
+def computed_whole(project, state, first, last):
+    """``figures`` with every row, for a sheet that is stored: never a kept result, and in the same turn."""
+    with _guard:
+        turn = _turns.setdefault(str(store.v2_dir(project)), threading.Lock())
+    with turn:
+        return figures(project, state, first, last)
 
 
 # ---------------------------------------------------------------- the record
@@ -821,8 +901,8 @@ def list_evaluation_sheets(project_id: str, request: Request) -> EvaluationSheet
 def preview_evaluation_sheet(project_id: str, request: Request, firstDay: date | None = Query(None),
                              lastDay: date | None = Query(None)) -> SheetFigures:
     """What a sheet made now would say. Nothing is stored."""
-    project, state = _open(project_id, request)
-    return figures(project, state, firstDay, lastDay)[0]
+    project, _ = _open(project_id, request)
+    return computed(project, firstDay, lastDay)
 
 
 CHANGED = (
@@ -858,7 +938,7 @@ def create_evaluation_sheet(project_id: str, request: Request, body: SheetReques
     if (model, version_of(criterion)) != (body.expected.modelId, body.expected.criterion):
         require_unchanged(body.expected.model_copy(update=dict(modelId=model, criterion=version_of(criterion))),
                           body.expected)
-    result, rows, outside = figures(project, state, body.firstDay, body.lastDay)
+    result, rows, outside = computed_whole(project, state, body.firstDay, body.lastDay)
     require_unchanged(result.inputs, body.expected)
     identifier, actor = uuid.uuid4().hex, inspection.actor(request)
     made = datetime.now(timezone.utc).isoformat()

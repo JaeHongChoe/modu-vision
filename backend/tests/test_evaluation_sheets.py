@@ -55,10 +55,13 @@ class Item:
                             modelVerdict="REVIEW", modelWouldPass=candidate, initialVerdict="재검",
                             prediction="good" if candidate else "defect", score=.9999 if candidate else .7,
                             humanVerdict=truth, verdict={"OK": "합격", "NG": "불합격", None: "재검"}[truth],
-                            overrideHistory=[dict(at=at, actor="inspector", decision=truth, revision=1)] if truth else [])
+                            overrideHistory=[dict(at=at, actor="inspector", decision=truth, revision=1,
+                                                  act=dict(kind="decide", verdict=truth))] if truth else [])
                 if truth == "NG":
                     item["partId"] = f"part-{self.n}"
                 item.update({k: v for k, v in changes.items() if k != "time"})
+                if pixels and item["photoHash"]:
+                    item["pixels"] = "shown:" + item["photoHash"]
                 ledger.save(db, item)
                 made.append(item)
         if pixels:
@@ -187,7 +190,8 @@ def test_run_verdicts_wait_for_the_required_second_check(item, decision, group):
     before = item.preview()["photos"][group]
     run = "c" * 32
     item.add(decision, source="run", runId=run, rowId=1, decisionId=f"{run}-1", overrideHistory=[
-        dict(pid=1, revision=1, event="decision", decision=decision, actor="inspector", at=item.clock.isoformat())])
+        dict(pid=1, revision=1, event="decision", decision=decision, actor="inspector", at=item.clock.isoformat(),
+             act=dict(kind="decide", verdict=decision))])
     assert item.preview()["photos"][group] == before + 1
     with store.transaction(item.project) as state:
         state["secondCheckPercent"] = 100

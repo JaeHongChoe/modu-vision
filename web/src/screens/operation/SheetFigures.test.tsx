@@ -68,6 +68,7 @@ function sheet(changes: Partial<SheetFigures> = {}): SheetFigures {
       ineligible: 0,
       linked: 0,
       missed_part: 0,
+      opposed: 0,
       unidentified: 0,
     },
     misses: {

@@ -248,6 +248,10 @@ test('부품 번호가 없는 불량 사진은 프로젝트에 한 장씩 찍는
 
   // 화면을 연 뒤 다른 담당자가 철회하면 그 결론으로 평가표를 만들지 못하고, 새 결론을 보인다.
   await page.getByRole('link', { name: '품목 평가표 목록' }).click();
+  // 만든 평가표의 화면에도 같은 결론이 있다. 목록 화면이 결론을 다시 읽은 뒤(단추가 켜진 뒤)에 철회해야, 늦은
+  // 기계에서도 화면이 철회 전의 결론을 들고 있다.
+  await expect(page).toHaveURL(/operate\/model\/evaluation$/);
+  await expect(make).toBeEnabled();
   await expect(conclusion(page)).toContainText('확대 가능');
   const { unnumberedParts } = await api<EvaluationSheetList>(
     `/projects/${project}/evaluation-sheets`,

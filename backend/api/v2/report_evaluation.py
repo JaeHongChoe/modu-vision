@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 
+from . import pass_stops
 from .report_cover import Bar, Chart, Cover, Kpi, percent
 from .report_tables import Table, Tables, document_number, report_person
 from .display_names import display_zone, local_timestamp, shown_zone, zone_label
@@ -28,6 +29,7 @@ GROUPS = (
     ("before_fixed", "제외 · 기준 고정 전에 검사한 사진·부품", "새 사진이 아닙니다."),
     ("linked", "제외 · 위 부품을 찍은 다른 사진", "새 부품이 아닙니다."),
     ("missed_part", "제외 · 놓친 부품을 찍은 다른 사진", "같은 부품의 다른 사진을 놓쳤으므로 찾아낸 불량으로 세지 않습니다."),
+    ("opposed", "제외 · 이견을 정리한 사진", "담당자가 판정을 정리했지만 다른 의견이 남아 있습니다. 찾아낸 불량이나 확정한 양품으로 세지 않습니다."),
     ("repeated", "제외 · 이전 판정을 이어받은 사진", "이 검사에서 사람이 새로 확인하지 않았습니다."),
     ("ineligible", "제외 · 검사 때 근거에서 빠진 사진", "입력, 운영 모델, 사진이 어느 부품인지 가운데 하나를 확인할 수 없던 사진입니다."),
     ("unidentified", "사진 대조 불가", "사진 기록이 없어 새 사진인지 확인할 수 없습니다."),
@@ -276,10 +278,13 @@ def make(request, project, identifier, generated, job_id):
     word = {"OK": "합격", "NG": "불합격"}
 
     def table(title, wanted):
-        return Table(title, ("번호", "사진", "부품", "부품 번호", "접수 시각", "모델", "사람", "구분"),
+        chosen = [(i, r) for i, r in enumerate(rows, 1) if wanted(r)]
+        held = any(r.get("held") for _, r in chosen)
+        return Table(title, ("번호", "사진", "부품", "부품 번호", "접수 시각", "모델", "사람", "구분",
+                             *([pass_stops.HEADING] if held else [])),
                      [[i, r["name"], r["part"], r["partId"], stamp(r["time"]), MODEL[r["model"]],
-                       word.get(r["person"]), names[r["category"]]]
-                      for i, r in enumerate(rows, 1) if wanted(r)])
+                       word.get(r["person"]), names[r["category"]],
+                       *([(pass_stops.shown(r.get("held")) or {}).get("message")] if held else [])] for i, r in chosen])
 
     missed = table("놓친 불량 사진", lambda r: r["category"] == "defect" and r["passCandidate"])
     kinds = {"miss": "놓친 불량", "risk": "확정되지 않은 합격 후보", "unanswered": "현재 기준으로 다시 판정하지 못한 불량"}
