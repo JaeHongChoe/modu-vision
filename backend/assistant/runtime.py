@@ -227,6 +227,23 @@ REASON_CODES = MESSAGES.keys() | {
 }
 
 
+def standing_verdicts(shown, rows):
+    """Give each inspection photo the verdict that stands: the person's decision before the model's word, and a
+    re-check while that decision is withdrawn. The rows say re-check themselves for a pass that is none now
+    (``inspection.current_verdicts``). A class of a sorting run may be named OK or NG: with a prediction only a pass
+    or fail verdict is replaced."""
+    for item, row in zip(shown, rows):
+        # A photo judged as pass or fail names its good label; a photo of a sorting run has none.
+        judged = row.get("verdict") in ("OK", "NG") or (row.get("verdict") == "REVIEW" and (
+            not row.get("prediction") or row.get("appliedNormalLabel") is not None))
+        if row.get("needsReview"):
+            item["verdict"] = "REVIEW"
+        elif row.get("closureReason"):
+            item["verdict"] = "NG"
+        elif judged and row.get("decision") in ("OK", "NG", "REVIEW"):
+            item["verdict"] = row["decision"]
+
+
 def reject(status=409, detail="현재 요청을 수행할 수 없습니다."):
     raise HTTPException(status, detail)
 
@@ -563,6 +580,10 @@ class Runtime:
                 out[k] = v
             elif k in ("input","output","classes") and isinstance(v,list):
                 out[k]=[self.alias(r,label) for label in v if isinstance(label,str)]
+            elif k == "secondChecks" and isinstance(v, dict):
+                # Without it a finished first round reads like a finished inspection.
+                out[k] = {name: v[name] for name in ("pending", "agreed", "disagreed", "unmatched")
+                          if type(v.get(name)) is int}
             elif k in ("nextCursor","id") and type(v) is int:
                 out[k]=v
             elif k=="counts" and obj.get("mode") in ("sorting","inspection") and isinstance(v,dict):
@@ -586,7 +607,9 @@ class Runtime:
                 out[k] = v
             elif k == "previewToken" and isinstance(v, str) and re.fullmatch(r"[a-f0-9]{64}", v):
                 out[k] = v
-            elif k == "verdict" and isinstance(v, str) and v in INSPECTION_VERDICTS:
+            elif k == "secondCheck" and isinstance(v, str) and v in ("pending", "agreed", "disagreed", "unmatched"):
+                out[k] = v
+            elif k in ("verdict", "recordedVerdict") and isinstance(v, str) and v in INSPECTION_VERDICTS:
                 out[k] = INSPECTION_VERDICTS[v]
             elif k in (
                 "id",
@@ -633,6 +656,7 @@ class Runtime:
                 "stage",
                 "detector",
                 "recognizer",
+                "recordedVerdict",
             ):
                 if isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", v):
                     out[k] = v
@@ -750,6 +774,7 @@ class Runtime:
                 "iouThreshold",
                 "confidenceThreshold",
                 "reviewCount",
+                "unconfirmedPassCount",
                 "trial",
                 "decisionRevision",
                 "reviewThreshold",
@@ -1002,6 +1027,7 @@ class Runtime:
             and not (isinstance(body, dict) and body.get("previewToken"))
         )
         operation = r.pop("reviewed_operation", None)
+        reviewed_decision = r.pop("reviewed_decision", None)
         replay = staged_replay.set(op["risk"] == "upload")
         try:
             with (approval_revision.scope(name, original_args) if op["approval"] else nullcontext(),
@@ -1011,7 +1037,7 @@ class Runtime:
                   operation_preview.guard_folders(name, operation),
                   operation_preview.guard_retirement(name, operation, revision),
                   transcript_preview.guard_save(name, r),
-                  decision_preview.guard_save(name, r.pop("reviewed_decision", None), kw)):
+                  decision_preview.guard_save(name, reviewed_decision, kw)):
                 if op["approval"]:
                     payload = {**path_args, **args}
                     if "json" in kw:
@@ -1199,6 +1225,10 @@ class Runtime:
                 result = self.compact(r, {k: v for k, v in raw.items() if k != "timeZone"})
             else:
                 result = self.compact(r, {"items": raw} if name == "model_evaluations" else raw)
+            if name == "inspection_results":
+                standing_verdicts(result.get("items", []), raw["items"])
+            if name in ("review_inspection", "undo_inspection", "review_region"):
+                standing_verdicts([result], [raw])
             if name == "reindex_photos":
                 result = {"indexed": raw["indexed"]}
             if name in {"start_embeddings", "embedding_status", "cancel_embeddings"}:
@@ -1213,6 +1243,18 @@ class Runtime:
                 result["undone"] = body["verdict"] is None
             elif name in decision_preview.DECISIONS or name == "inspection_results":
                 result["runId"] = run_id
+            if name in ("confirm_line", "undo_inspection", "review_inspection"):
+                # What the server recorded: a pass that still waits for its second person is no pass yet. An
+                # agreement or a reject needs no word here.
+                waiting = (raw.get("lineSecondCheck") or {}).get("state") if name == "confirm_line" else (
+                    raw.get("secondCheck") if raw.get("recordedVerdict") == "OK" else None)
+                result.pop("secondCheck", None)
+                if waiting in ("pending", "unmatched"):
+                    result["secondCheck"] = waiting
+            if name in ("confirm_line", "undo_inspection", "review_inspection") and (reviewed_decision or {}).get(
+                    "review", {}).get("recordedAs") == "disagreement":
+                # What the person approved: someone else's decision was not taken back but disputed.
+                result["recordedAs"] = "disagreement"
             if name in {"import_photos", "get_job"} and raw.get("kind") == "import":
                 result.update(import_counts(raw))
             if name == "model_results":

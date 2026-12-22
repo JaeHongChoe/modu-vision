@@ -17,7 +17,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import designation, evaluation_orientation, field_evidence, inspection_region, routes, store
+from . import designation, evaluation_orientation, field_evidence, inspection_region, review_claims, routes, store
 
 router = APIRouter(prefix="/projects/{project_id}")
 
@@ -245,7 +245,7 @@ def forecast(request, project, model_id):
     from . import calibration
     from .report_tables import model_rows
     state = store.read_state(project)  # the label helpers read the photo table
-    percent = max(state.get("fieldAuditPercent", field_evidence.DEFAULT_AUDIT_PERCENT), state.get("secondCheckPercent", 0))
+    percent = max(state.get("fieldAuditPercent", field_evidence.DEFAULT_AUDIT_PERCENT), review_claims.percent(state))
     result, model_state, _, applied, rows, known = model_rows(request, project, model_id)
     held = applied.get("automaticPassSuspended") is not False
     split = result.get("split") or (rows[0].get("split") if rows else None)

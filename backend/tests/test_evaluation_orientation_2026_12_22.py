@@ -12,7 +12,7 @@ from PIL import Image
 import pytest
 
 from backend.api.v2 import (classification_assessment, designation, evaluation_orientation as orientation,
-                            model_manifests, routes, store, training_options)
+                            model_manifests, pass_stops, routes, store, training_options)
 from backend.engine import class_activation as cam
 from backend.tests.test_api_v2 import create, server  # noqa: F401
 from backend.tests.test_crosscheck_explain_2026_12_20 import JOB, project_of, saved_result
@@ -295,6 +295,19 @@ def test_a_run_in_progress_is_asked_again_when_it_is_settled(prepared, verified,
     run = upload(api, base, ["part.png"], model=MODEL)
     terminal(api, run)
     assert passed(api, run) == 0
+
+
+@pytest.mark.parametrize("affected", [False, True])
+def test_a_pass_given_before_the_photos_were_examined_is_held_wherever_it_leaves(prepared, affected):
+    """Every exit asks ``pass_stops`` about a stored pass: the model's own, of an inspection and of the line."""
+    _, project, _ = prepared
+    model_from_before(project, turned=TURNED_TEST if affected else ())
+    started(project)
+    stops = pass_stops.Stops(project, store.read_state(project), None)
+    given = {name: pass_stops.Pass(source, pass_stops.OWN, MODEL, record={})
+             for name, source in (("stored_evaluation", pass_stops.PHOTO), ("line", pass_stops.LINE))}
+    asked = {c.name: c.ask(stops, given[c.name]) for c in pass_stops.CONDITIONS if c.name in given}
+    assert asked == dict.fromkeys(given, "pass_candidate_held" if affected else None)
 
 
 def test_every_policy_view_holds_and_the_figures_stay(prepared):

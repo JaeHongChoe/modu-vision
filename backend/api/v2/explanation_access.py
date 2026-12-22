@@ -69,7 +69,7 @@ def withhold(db, request, jid, items):
     from .inspection import actor
     state = getattr(request.state, "inspection_check_state", {})
     offered = [item["id"] for item in items if item.get("explanationUrl")]
-    if offered and state.get("secondCheckPercent"):
+    if offered and review_claims.checking(state):
         waiting = awaiting_second(db, state, jid, actor(request), offered)
         for item in items:
             if item["id"] in waiting:
@@ -114,7 +114,7 @@ def waiting_rows(project, state, reader, content, *, file=None):
     with closing(ledger) as db:
         tables = _tables(db)
         found = []
-        if state.get("secondCheckPercent") and "photo_decisions" in tables:
+        if review_claims.checking(state) and "photo_decisions" in tables:
             gone = deleted_run_ids(state)
             decided = {}
             for run, pid in db.execute("SELECT run, pid FROM mes.photo_decisions WHERE pixels=?", (content,)).fetchall():
@@ -152,7 +152,7 @@ def require_free(project, reader, data, *, row=None):
 
 def two_person_check_in_use(project):
     """Whether anything here can be waiting: asked only when the picture behind an address is unknown."""
-    if store.metadata(project)[0].get("secondCheckPercent"):
+    if review_claims.checking(store.metadata(project)[0]):
         return True
     ledger = _ledger(project)
     if ledger is None:

@@ -881,6 +881,13 @@ function OperationalNotices({
           )}
         </WarningBox>
       )}
+      {status.data?.heldNotices && (
+        <WarningBox
+          tone="warn"
+          title={M.deliveryFailures.heldNotices(status.data.heldNotices.count)}
+          body={status.data.heldNotices.message}
+        />
+      )}
       <DeliveryFailures
         projectId={project.id}
         admin={admin}

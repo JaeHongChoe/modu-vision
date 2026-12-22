@@ -833,13 +833,13 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
 
     from backend.api.v2 import inspection, line_inference, store
     from backend.tests.test_api_v2 import create, png
-    from backend.tests.test_operating_model import _project, mark_designated
+    from backend.tests.test_operating_model import _project, mark_designated, stand_in_weights
 
     app, api = server
     pid = create(api, task="detection")
     project = _project(app, pid)
     base, model = f"/api/v2/projects/{pid}", "job_publication"
-    (Path(project["models_dir"]) / model).mkdir(parents=True)
+    stand_in_weights(project, model)
     with store.transaction(project) as state:
         store.add_job(state, model, "training", last_state="done",
                       resultSummary=dict(defectivePhotos=30, photosWithMatchedDefect=30))
@@ -943,7 +943,7 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
 def test_quality_webhook_alerts_keep_their_body_and_delivery_id_on_retry(server, monkeypatch, kind):
     import json
 
-    from backend.api.v2 import decision_records, store
+    from backend.api.v2 import decision_records, notice_body, store
     from backend.tests.test_api_v2 import create
     from backend.tests.test_operating_model import _project
 
@@ -951,7 +951,9 @@ def test_quality_webhook_alerts_keep_their_body_and_delivery_id_on_retry(server,
     pid = create(api)
     directory = store.v2_dir(_project(app, pid))
     base = f"/api/v2/projects/{pid}/operations-status"
-    body = json.dumps(dict(type=kind, project=pid, modelId="active", message="판정 기준을 확인하십시오."))
+    # The fields this kind of notice is made with (``notice_body.ALERTS``).
+    fields = dict(type=kind, project=pid, modelId="active", message="판정 기준을 확인하십시오.")
+    body = json.dumps({key: value for key, value in fields.items() if key in notice_body.ALERTS[kind]})
     if kind == "frozen_camera":
         body = json.dumps(dict(type=kind, project=pid, modelId="active", message=decision_records.FROZEN_CAMERA,
                                inputType="watch", consecutive=3), ensure_ascii=False)
@@ -1026,7 +1028,8 @@ def test_webhook_attempts_distinguish_alerts_from_decisions_and_tests_after_upgr
     with records.connection(directory) as db:
         payloads = [
             ({"decisionId": "synthetic", "overrideHistory": []}, "decision"),
-            ({"decisionId": "synthetic", "overrideHistory": [{}]}, "decision"),
+            # Another decision: of two notices about one decision only the newer one is sent.
+            ({"decisionId": "synthetic-2", "overrideHistory": [{}]}, "decision"),
             ({"type": "not-a-known-kind"}, None),
             ({}, None),
             *[({"type": kind}, kind) for kind in sorted(records.RETRYABLE_ALERTS)],
@@ -1037,7 +1040,8 @@ def test_webhook_attempts_distinguish_alerts_from_decisions_and_tests_after_upgr
     for _ in expected:
         records.deliver(directory)
     assert [key for key, _ in received] == list(expected)
-    assert received[1][1] == payloads[0][0] and received[2][1] == payloads[1][0]
+    for (_, sent), (stored, _) in zip(received[1:3], payloads):
+        assert type(sent.pop("noticeRevision")) is int and sent == stored
     attempts = api.get(path).json()["attempts"]
     assert len(attempts) == len(expected) + 1
     assert attempts[-1] == row
