@@ -1,13 +1,63 @@
+import { execFile } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Page } from '@playwright/test';
+import { promisify } from 'node:util';
+import { expect, type Page, type Route } from '@playwright/test';
 import { png } from './images';
 
 /** 실제 백엔드로 도는 사이트 기능 시험의 공통 도구. 사진은 모두 시험이 만든 합성 PNG다. */
 export const DOCS = resolve(fileURLToPath(new URL('../docs', import.meta.url)));
 export const backend = () => process.env.MV_E2E_BACKEND_URL as string;
 export const token = () => process.env.MV_E2E_BACKEND_TOKEN as string;
+
+const run = promisify(execFile);
+
+/**
+ * 같은 주소의 응답을 바꿔 가며 화면을 다시 열 때 사용한다. 마지막 경로를 해제하면
+ * Playwright가 fetch 중인 요청도 서버로 보내 뒤따르는 fulfill과 충돌할 수 있다.
+ * 한 번 등록하고 새 요청에 적용할 처리기만 바꾼다. 인수 없이 호출하면 원래 요청을 보낸다.
+ */
+export async function switchableRoute(page: Page, url: string) {
+  type Handler = (route: Route) => Promise<void>;
+  let current: Handler | undefined;
+  await page.route(url, (route) => (current ? current(route) : route.fallback()));
+  return (handler?: Handler) => {
+    current = handler;
+  };
+}
+
+/**
+ * 걸어 둔 가로채기를 모두 푼다. 실행 중인 처리기는 끝까지 기다린다.
+ *
+ * page.unrouteAll({ behavior: 'wait' })만 부르면 처리기 둘이 함께 실행 중일 때 하나를 잃는다. Playwright 1.63은 경로
+ * 목록을 먼저 비우고 기다리는데, 먼저 끝난 처리기가 빈 목록을 보고 서버의 가로채기를 없앤다. 그러면 아직 실행 중인
+ * 처리기의 요청은 그대로 서버로 나가고, 그 처리기의 fulfill이 'Route is already handled!'로 실패한다.
+ * 기다리는 동안 어떤 요청과도 맞지 않는 경로를 하나 두어 목록이 비지 않게 한다.
+ */
+export async function unrouteSettled(page: Page) {
+  const none = () => false;
+  const settled = page.unrouteAll({ behavior: 'wait' });
+  await page.route(none, (route) => route.fallback());
+  await settled;
+  await page.unroute(none);
+}
+
+/**
+ * 시험 자료를 만드는 Python 모듈(web/e2e-http/*_fixture.py)을 돌리고 표준 출력을 돌려준다.
+ *
+ * execFileSync로 돌리면 안 된다. 그동안 Node가 멈춰 fetch가 다시 쓰려고 둔 연결이 닫힌 것을 알지 못한다.
+ * 모듈이 5초(서버가 쉬는 연결을 닫는 시간) 넘게 걸리면 바로 다음 fetch가 닫힌 연결로 나가
+ * 'fetch failed (other side closed)'로 실패한다. 서버가 바쁠 때만 5초를 넘으므로 가끔만 실패했다.
+ */
+export async function fixture(module: string, ...args: string[]): Promise<string> {
+  const { stdout } = await run(
+    (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
+    ['-m', 'web.e2e-http.' + module, join(process.env.MV_E2E_TMP!, 'projects'), ...args],
+    { cwd: resolve('..'), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+  );
+  return stdout;
+}
 
 export async function call<T = unknown>(
   path: string,
@@ -18,7 +68,9 @@ export async function call<T = unknown>(
     ...rest,
     ...(json === undefined ? {} : { body: JSON.stringify(json) }),
     headers: {
-      'X-Vision-Token': token(),
+      ...(path.startsWith('/server/inspection-folders')
+        ? (JSON.parse(process.env.MV_E2E_FOLDER_HEADERS!) as Record<string, string>)
+        : { 'X-Vision-Token': token() }),
       ...(json === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(rest.headers as Record<string, string> | undefined),
     },
@@ -208,9 +260,35 @@ export async function seedDetection(name: string, count = 160, defects = 112) {
   return { id, items };
 }
 
+/**
+ * 승인된 사전 학습 파일 없이 검출·분할을 처음부터 학습할 때 시작 전 점검이 요구하는 확인을 체크한다.
+ * 그 확인이 없는 화면(분류, 이상 탐지 등)에서는 아무것도 하지 않는다.
+ */
+export async function confirmScratchStart(page: Page, waitMs = 15_000) {
+  // 주소가 먼저 바뀌어도 이전 화면의 확인 상자나 시작 단추를 사용하지 않는다.
+  await page.waitForURL(/\/train(?:\/advanced\/[^/?#]+)?(?:[?#].*)?$/, { timeout: waitMs });
+  const advanced = new URL(page.url()).pathname.includes('/train/advanced/');
+  const screen = advanced
+    ? page.locator('.adv-screen').filter({
+        hasNot: page.getByText('현재 사진 수와 학습 조건을 확인하고 있습니다.'),
+      })
+    : page.locator('.s3:not(.adv-screen):has(.recap)');
+  const selector = '.start-confirm input[type=checkbox]';
+  const required = await screen.evaluate((el, css) => !!el.querySelector(css), selector, {
+    timeout: waitMs,
+  });
+  if (required) await screen.locator(selector).check({ timeout: waitMs });
+  // 고급 화면에서는 일부러 시작할 수 없는 설정과 진행 중인 후보도 검사한다.
+  const start = screen.getByRole('button', { name: '학습 시작', exact: true });
+  if (!advanced && (await start.count())) await expect(start).toBeEnabled({ timeout: waitMs });
+}
+
 /** 학습을 시작하고 끝날 때까지 기다린다. 끝난 모델 id를 돌려준다. */
 export async function trainFast(projectId: string): Promise<string> {
-  const job = await api<{ id: string }>(`/projects/${projectId}/training`, { speed: 'fast' });
+  const job = await api<{ id: string }>(`/projects/${projectId}/training`, {
+    speed: 'fast',
+    confirmations: ['pretrained_required'],
+  });
   await untilWhileMoving(
     '학습',
     () =>

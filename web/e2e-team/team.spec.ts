@@ -23,7 +23,7 @@ test('팀 계정으로 사진 가져오기부터 새 사진 판정과 로그아�
     await page.getByRole('button', { name: '폴더 선택' }).click();
     await (await chooser).setFiles(writeFolder(work, 8));
     await expect(page.getByText(/사진 16장을 가져왔습니다/)).toBeVisible({ timeout: 60000 });
-    await expect(page.getByLabel('정상 이름표', { exact: true })).toHaveValue('정상');
+    await expect(page.getByLabel('양품 이름표', { exact: true })).toHaveValue('정상');
     const imageUrl = await page.locator('.thumb img').first().getAttribute('src');
     expect((await page.request.get(imageUrl!)).ok()).toBeTruthy();
     await page.getByRole('button', { name: /다음: 학습/ }).click();

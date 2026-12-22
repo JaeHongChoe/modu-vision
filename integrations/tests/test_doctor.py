@@ -208,9 +208,8 @@ class Plc:
 
 
 def free_port(kind="tcp"):
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM if kind == "tcp" else socket.SOCK_DGRAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+    from linesim import free_port as unused_port
+    return unused_port(socket.SOCK_STREAM if kind == "tcp" else socket.SOCK_DGRAM)
 
 
 def toml(values):
@@ -224,6 +223,20 @@ def toml(values):
         lines.append(f"[{name}]")
         lines += [f"{key} = {json.dumps(value)}" for key, value in table.items() if value is not None]
     return "\n".join(lines) + "\n"
+
+
+def secret_permissions(path, mode):
+    if os.name != "nt":
+        path.chmod(mode)
+        return
+    import line_platform
+    reader = line_platform.COLLECTOR if path.name in ("camera.env", "elsewhere.env") else line_platform.GATEWAY
+    grants = ["*S-1-5-32-544:F", f"*{reader}:R"]
+    subprocess.run(["icacls", str(path), "/setowner", "*S-1-5-32-544"], check=True)
+    if mode & 0o077:
+        grants.append("*S-1-1-0:R")
+    subprocess.run(["icacls", str(path), "/reset"], check=True)
+    subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", *grants], check=True)
 
 
 class Site:
@@ -240,32 +253,39 @@ class Site:
         self.camera = {"spool": str(self.spool), "status_file": str(self.collector_status),
                        "camera": {"kind": "rtsp", "url": "rtsp://127.0.0.1:9/cam"}}
         self.key = self.folder / "key.env"
-        self.key.write_text(f"# line key\nMODU_LINE_KEY={KEY}\n")
-        self.key.chmod(0o600)
+        self.key.write_text(f"# line key\nMODU_LINE_KEY={KEY}\n", encoding="utf-8")
+        secret_permissions(self.key, 0o600)
         self.bin = self.folder / "bin"
         self.bin.mkdir(exist_ok=True)
+        self.decoder = sys.executable
+        if os.name == "nt":
+            self.decoder = str(self.bin / "ffmpeg.exe")
+            Path(self.decoder).touch()
+            self.camera["camera"]["ffmpeg"] = self.decoder
         self.ntp(True)
         self.collector(camera="up")
 
     def ntp(self, synchronized):
+        if os.name == "nt":
+            return
         script = self.bin / "timedatectl"
-        script.write_text(f"#!/bin/sh\necho {'yes' if synchronized else 'no'}\n")
+        script.write_text(f"#!/bin/sh\necho {'yes' if synchronized else 'no'}\n", encoding="utf-8")
         script.chmod(0o755)
 
     def collector(self, *, age=0.0, **values):
         data = {"camera": "up", "kind": "ffmpeg", "trigger": "free", "lastError": None, "frames": 120,
                 "delivered": 4, "updatedAt": time.time() - age, **values}
-        self.collector_status.write_text(json.dumps(data))
+        self.collector_status.write_text(json.dumps(data), encoding="utf-8")
 
     def gateway(self, *, age=0.0, **values):
         data = {"mode": self.settings["mode"], "connected": True, "linkError": None, "heartbeatAge": .1,
                 "updatedAt": time.time() - age, **values}
-        self.gateway_status.write_text(json.dumps(data))
+        self.gateway_status.write_text(json.dumps(data), encoding="utf-8")
 
     def write(self):
         site, camera = self.folder / "site.toml", self.folder / "camera.toml"
-        site.write_text(toml(self.settings))
-        camera.write_text(toml(self.camera))
+        site.write_text(toml(self.settings), encoding="utf-8")
+        camera.write_text(toml(self.camera), encoding="utf-8")
         return site, camera
 
     def check(self, monkeypatch, *, camera=True):
@@ -291,8 +311,8 @@ def test_a_healthy_line_passes_every_check_and_never_prints_the_key(line_pc):
     site = line_pc.site
     config, camera = site.write()
     env = {**os.environ, "PATH": f"{site.bin}{os.pathsep}{os.environ['PATH']}"}
-    done = subprocess.run([sys.executable, str(DOCTOR), str(config), "--camera", str(camera), "--key-file",
-                           str(site.key), "--json"], capture_output=True, text=True, env=env, timeout=60)
+    done = subprocess.run([sys.executable, str(DOCTOR), *(["--before-start"] if os.name == "nt" else []), str(config), "--camera", str(camera), "--key-file",
+                           str(site.key), "--json"], capture_output=True, encoding="utf-8", env=env, timeout=60)
     assert done.returncode == 0, done.stdout + done.stderr
     rows = json.loads(done.stdout)
     assert [row["check"] for row in rows] == ["config", "key-file", "certificate", "line-key", "clock", "plc",
@@ -304,19 +324,19 @@ def test_a_healthy_line_passes_every_check_and_never_prints_the_key(line_pc):
     assert KEY not in done.stdout + done.stderr
     assert line_pc.server.requests == 1
 
-    text = subprocess.run([sys.executable, str(DOCTOR), str(config), "--camera", str(camera), "--key-file",
-                           str(site.key)], capture_output=True, text=True, env=env, timeout=60)
+    text = subprocess.run([sys.executable, str(DOCTOR), *(["--before-start"] if os.name == "nt" else []), str(config), "--camera", str(camera), "--key-file",
+                           str(site.key)], capture_output=True, encoding="utf-8", env=env, timeout=60)
     assert text.returncode == 0 and len(text.stdout.splitlines()) == 8
     assert all(line.split("\t")[1] == "pass" for line in text.stdout.splitlines())
 
 
 def test_the_command_exits_1_when_a_check_fails(line_pc):
     site = line_pc.site
-    site.key.chmod(0o644)
+    secret_permissions(site.key, 0o644)
     config, camera = site.write()
     env = {**os.environ, "PATH": f"{site.bin}{os.pathsep}{os.environ['PATH']}"}
-    done = subprocess.run([sys.executable, str(DOCTOR), str(config), "--camera", str(camera), "--key-file",
-                           str(site.key)], capture_output=True, text=True, env=env, timeout=60)
+    done = subprocess.run([sys.executable, str(DOCTOR), *(["--before-start"] if os.name == "nt" else []), str(config), "--camera", str(camera), "--key-file",
+                           str(site.key)], capture_output=True, encoding="utf-8", env=env, timeout=60)
     assert done.returncode == 1
     assert "key-file\tfail\t" in done.stdout and KEY not in done.stdout + done.stderr
 
@@ -347,7 +367,7 @@ def test_configuration_faults(line_pc, monkeypatch):
 
 @pytest.mark.parametrize("state, phrase", [
     ("missing", "키 파일이 없습니다"),
-    ("readable", "다른 계정이 읽을 수 있습니다"),
+    ("readable", "접근 권한" if os.name == "nt" else "다른 계정이 읽을 수 있습니다"),
     ("empty", "MODU_LINE_KEY 값이 없습니다"),
 ])
 def test_key_file_faults(line_pc, monkeypatch, state, phrase):
@@ -355,9 +375,9 @@ def test_key_file_faults(line_pc, monkeypatch, state, phrase):
     if state == "missing":
         site.key.unlink()
     elif state == "readable":
-        site.key.chmod(0o640)
+        secret_permissions(site.key, 0o640)
     else:
-        site.key.write_text("MODU_LINE_KEY=\n")
+        site.key.write_text("MODU_LINE_KEY=\n", encoding="utf-8")
     rows, failed = site.check(monkeypatch)
     assert failed
     _expect(rows, "key-file", "fail", phrase)
@@ -384,12 +404,15 @@ def test_server_certificate_faults(line_pc, pki, servers, monkeypatch, certifica
 
 def test_a_quoted_key_and_a_missing_ca_file(line_pc, monkeypatch, tmp_path):
     site = line_pc.site
-    site.key.write_text(f'MODU_LINE_KEY="{KEY}"\n')
+    site.key.write_text(f'MODU_LINE_KEY="{KEY}"\n', encoding="utf-8")
     rows, failed = site.check(monkeypatch)
     _expect(rows, "line-key", "pass", "받아들였습니다")
     site.settings["certificate"] = str(tmp_path / "no-such-ca.pem")
     rows, failed = site.check(monkeypatch)
-    _expect(rows, "certificate", "fail", "CA 파일을 읽지 못했습니다")
+    if os.name == "nt":
+        _expect(rows, "config", "fail", "CA 파일")  # blocked before any connection
+    else:
+        _expect(rows, "certificate", "fail", "CA 파일을 읽지 못했습니다")
     assert failed
 
 
@@ -407,9 +430,13 @@ def test_server_unreachable_and_plain_http(line_pc, servers, monkeypatch):
     plain = servers()
     site.settings["inference_url"], site.settings["certificate"] = plain.url(), None
     rows, failed = site.check(monkeypatch)
-    _expect(rows, "certificate", "warn", "HTTP")
-    _expect(rows, "line-key", "pass", "받아들였습니다")
-    assert not failed
+    if os.name == "nt":
+        _expect(rows, "config", "fail", "HTTPS")
+        assert failed and plain.requests == 0
+    else:
+        _expect(rows, "certificate", "warn", "HTTP")
+        _expect(rows, "line-key", "pass", "받아들였습니다")
+        assert not failed
 
 
 @pytest.mark.parametrize("change, status, phrase", [
@@ -420,7 +447,7 @@ def test_server_unreachable_and_plain_http(line_pc, servers, monkeypatch):
 def test_line_key_faults(line_pc, monkeypatch, change, status, phrase):
     site = line_pc.site
     if "key" in change:
-        site.key.write_text(f"MODU_LINE_KEY={change['key']}\n")
+        site.key.write_text(f"MODU_LINE_KEY={change['key']}\n", encoding="utf-8")
     if "path" in change:
         site.settings["inference_url"] = line_pc.server.url(change["path"])
     rows, failed = site.check(monkeypatch)
@@ -438,6 +465,8 @@ def test_line_key_faults(line_pc, monkeypatch, change, status, phrase):
 def test_clock_faults(line_pc, pki, servers, monkeypatch, skew, ntp, status, phrase):
     site = line_pc.site
     site.settings["inference_url"] = servers(pki["good"], skew=skew).url()
+    if os.name == "nt" and not ntp:
+        pytest.skip("timedatectl is Linux-only")
     site.ntp(ntp)
     rows, failed = site.check(monkeypatch)
     _expect(rows, "clock", status, phrase)
@@ -499,7 +528,7 @@ def test_spool_faults(line_pc, monkeypatch, tmp_path):
     rows, _ = site.check(monkeypatch)
     _expect(rows, "spool", "fail", "스풀 폴더가 다릅니다")
     site.camera["spool"] = str(site.spool)
-    if os.geteuid() != 0:
+    if os.name != "nt" and os.geteuid() != 0:
         site.spool.chmod(0o500)
         try:
             rows, _ = site.check(monkeypatch)
@@ -508,7 +537,10 @@ def test_spool_faults(line_pc, monkeypatch, tmp_path):
             site.spool.chmod(0o700)
     site.spool.rmdir()
     rows, failed = site.check(monkeypatch)
-    _expect(rows, "spool", "fail", "스풀 폴더가 없습니다")
+    if os.name == "nt":
+        _expect(rows, "config", "fail", "스풀 폴더")  # blocked before any connection
+    else:
+        _expect(rows, "spool", "fail", "스풀 폴더가 없습니다")
     assert failed
 
 
@@ -520,13 +552,19 @@ def test_camera_faults_without_hardware(line_pc, monkeypatch, tmp_path):
     assert "secret-word" not in rows["camera"][1] and "***@" in rows["camera"][1]
 
     site.collector(age=60)  # the collector is stopped: the doctor looks for the camera itself
-    site.camera["camera"] = {"kind": "rtsp", "url": "rtsp://127.0.0.1:9/cam", "ffmpeg": str(tmp_path / "no-ffmpeg")}
+    site.camera["camera"] = {"kind": "rtsp", "url": "rtsp://127.0.0.1:9/cam", "ffmpeg": str(tmp_path / "no-ffmpeg.exe")}
     rows, _ = site.check(monkeypatch)
-    _expect(rows, "camera", "fail", "ffmpeg 프로그램이 없습니다")
+    if os.name == "nt":
+        _expect(rows, "config", "fail", "ffmpeg 프로그램")  # blocked before any connection
+    else:
+        _expect(rows, "camera", "fail", "ffmpeg 프로그램이 없습니다")
 
     site.camera["camera"] = {"kind": "genicam", "producer": str(tmp_path / "missing.cti"), "trigger": "software"}
     rows, failed = site.check(monkeypatch)
-    _expect(rows, "camera", "fail", "GenTL 생산자(.cti) 파일이 없습니다")
+    if os.name == "nt":
+        _expect(rows, "config", "fail", "GenTL 생산자")  # blocked before any connection
+    else:
+        _expect(rows, "camera", "fail", "GenTL 생산자(.cti) 파일이 없습니다")
     assert failed
 
     rows, _ = site.check(monkeypatch, camera=False)
@@ -551,9 +589,9 @@ def test_the_doctor_reads_camera_env_like_the_collector_service(line_pc, monkeyp
     site = line_pc.site
     site.collector(age=60)  # the collector is stopped: the doctor opens the camera itself
     site.camera["camera"] = {"kind": "rtsp", "url": "rtsp://127.0.0.1:9/cam", "user": "operator",
-                             "ffmpeg": sys.executable}
-    (site.folder / "camera.env").write_text('# camera\nMODU_CAMERA_PASSWORD="secret-word"\n')
-    (site.folder / "camera.env").chmod(0o600)
+                             "ffmpeg": site.decoder}
+    (site.folder / "camera.env").write_text('# camera\nMODU_CAMERA_PASSWORD="secret-word"\n', encoding="utf-8")
+    secret_permissions((site.folder / "camera.env"), 0o600)
     monkeypatch.delenv("MODU_CAMERA_PASSWORD", raising=False)
     seen = []
     _camera_with_password(monkeypatch, seen)
@@ -571,13 +609,13 @@ def test_camera_env_is_optional_and_checked_like_key_env(line_pc, monkeypatch):
     _expect(rows, "key-file", "pass", "")  # no camera.env: cameras without a password
     assert not failed
     camera_env = site.folder / "camera.env"
-    camera_env.write_text("MODU_CAMERA_PASSWORD=secret-word\n")
-    camera_env.chmod(0o644)
+    camera_env.write_text("MODU_CAMERA_PASSWORD=secret-word\n", encoding="utf-8")
+    secret_permissions(camera_env, 0o644)
     rows, failed = site.check(monkeypatch)
     _expect(rows, "key-file", "fail", "camera.env")
-    _expect(rows, "key-file", "fail", "다른 계정이 읽을 수 있습니다")
+    _expect(rows, "key-file", "fail", "접근 권한" if os.name == "nt" else "다른 계정이 읽을 수 있습니다")
     assert failed and "secret-word" not in " ".join(detail for _, detail in rows.values())
-    camera_env.chmod(0o600)
+    secret_permissions(camera_env, 0o600)
     rows, failed = site.check(monkeypatch)
     assert rows["key-file"][0] == "pass" and not failed
 
@@ -586,10 +624,10 @@ def test_the_camera_env_option_names_another_file(line_pc, monkeypatch, tmp_path
     site = line_pc.site
     site.collector(age=60)
     site.camera["camera"] = {"kind": "rtsp", "url": "rtsp://127.0.0.1:9/cam", "user": "operator",
-                             "ffmpeg": sys.executable}
+                             "ffmpeg": site.decoder}
     other = tmp_path / "elsewhere.env"
-    other.write_text("MODU_CAMERA_PASSWORD=other-word\n")
-    other.chmod(0o600)
+    other.write_text("MODU_CAMERA_PASSWORD=other-word\n", encoding="utf-8")
+    secret_permissions(other, 0o600)
     monkeypatch.delenv("MODU_CAMERA_PASSWORD", raising=False)
     seen = []
     _camera_with_password(monkeypatch, seen)
@@ -602,6 +640,8 @@ SECURE = {"opcua_certificate": "server.pem", "opcua_key": "server-key.pem", "opc
 
 
 def _secure_opc_ua(site, pki):
+    if os.name == "nt":
+        secret_permissions(pki["good"][1], 0o600)
     trust = site.folder / "trusted"
     trust.mkdir(exist_ok=True)
     (trust / "plc.pem").write_bytes(pki["ca"].read_bytes())
@@ -618,11 +658,11 @@ def test_signed_opc_ua_needs_the_plc_password_in_the_key_file(line_pc, pki, monk
     monkeypatch.setenv("MODU_LINE_PLC_PASSWORD", "from-the-shell")
     rows, failed = site.check(monkeypatch)
     _expect(rows, "key-file", "fail", "MODU_LINE_PLC_PASSWORD")
-    assert failed and rows["line-key"][0] == "pass"  # the line key itself is still checked
-    site.key.write_text(f"MODU_LINE_KEY={KEY}\nMODU_LINE_PLC_PASSWORD=\n")
+    assert failed and rows["line-key"][0] == ("skip" if os.name == "nt" else "pass")
+    site.key.write_text(f"MODU_LINE_KEY={KEY}\nMODU_LINE_PLC_PASSWORD=\n", encoding="utf-8")
     rows, failed = site.check(monkeypatch)
     _expect(rows, "key-file", "fail", "MODU_LINE_PLC_PASSWORD")
-    site.key.write_text(f"MODU_LINE_KEY={KEY}\nMODU_LINE_PLC_PASSWORD='plc-password-9'\n")
+    site.key.write_text(f"MODU_LINE_KEY={KEY}\nMODU_LINE_PLC_PASSWORD='plc-password-9'\n", encoding="utf-8")
     rows, failed = site.check(monkeypatch)
     _expect(rows, "key-file", "pass", "")
     _expect(rows, "plc", "pass", "게이트웨이를 시작한 뒤")
@@ -685,7 +725,7 @@ def test_the_gateway_is_not_taken_for_stopped_when_its_status_is_fresh(line_pc, 
 
 def test_signed_opc_ua_files_are_verified_before_the_start(line_pc, pki, monkeypatch, tmp_path):
     site = line_pc.site
-    site.key.write_text(f"MODU_LINE_KEY={KEY}\nMODU_LINE_PLC_PASSWORD=plc-password-9\n")
+    site.key.write_text(f"MODU_LINE_KEY={KEY}\nMODU_LINE_PLC_PASSWORD=plc-password-9\n", encoding="utf-8")
     trust = _secure_opc_ua(site, pki)
     rows, failed = site.check(monkeypatch)
     _expect(rows, "plc", "pass", "인증서")
@@ -693,18 +733,24 @@ def test_signed_opc_ua_files_are_verified_before_the_start(line_pc, pki, monkeyp
 
     site.settings["opcua_key"] = str(tmp_path / "missing-key.pem")
     rows, failed = site.check(monkeypatch)
-    _expect(rows, "plc", "fail", "개인 키")
+    if os.name == "nt":
+        _expect(rows, "config", "fail", "개인 키")  # blocked before any connection
+    else:
+        _expect(rows, "plc", "fail", "개인 키")
     assert failed
     site.settings["opcua_key"] = str(pki["good"][1])
 
-    (trust / "broken.pem").write_text("not a certificate\n")
+    (trust / "broken.pem").write_text("not a certificate\n", encoding="utf-8")
     rows, failed = site.check(monkeypatch)
     _expect(rows, "plc", "fail", "broken.pem")
     (trust / "broken.pem").unlink()
 
     site.settings["opcua_trust"] = str(tmp_path / "no-trust-folder")
     rows, failed = site.check(monkeypatch)
-    _expect(rows, "plc", "fail", "신뢰")
+    if os.name == "nt":
+        _expect(rows, "config", "fail", "신뢰")  # blocked before any connection
+    else:
+        _expect(rows, "plc", "fail", "신뢰")
     assert failed
 
     empty = tmp_path / "empty-trust"
@@ -772,8 +818,9 @@ def test_camera_discovery_finds_the_fake_gige_camera(line_pc, monkeypatch):
     site.camera["camera"] = {"kind": "genicam", "producer": PRODUCER, "serial": SERIAL, "trigger": "software"}
     rows, _ = site.check(monkeypatch)
     _expect(rows, "camera", "fail", "")
-    camera = FakeCamera().start()
+    camera = FakeCamera()
     try:
+        camera.start()
         rows, failed = site.check(monkeypatch)
         _expect(rows, "camera", "pass", "GenICam 카메라")
         assert not failed
@@ -781,7 +828,7 @@ def test_camera_discovery_finds_the_fake_gige_camera(line_pc, monkeypatch):
         rows, _ = site.check(monkeypatch)
         _expect(rows, "camera", "fail", SERIAL)
     finally:
-        camera.stop()
+        camera.close()
 
 
 @pytest.mark.skipif(not (MEDIAMTX and FFMPEG), reason="set MODU_MEDIAMTX and MODU_FFMPEG")
@@ -814,6 +861,7 @@ def test_camera_probe_reads_a_frame_from_an_rtsp_server(line_pc, monkeypatch, tm
 
 # --------------------------------------------------------------------------- contract with the real server
 
+@pytest.mark.skipif(os.name == "nt", reason="Linux inspection server")
 def test_the_line_key_probe_against_the_real_team_server(team, tmp_path):
     """The doctor's request, sent to the real application over a socket: 422 means a valid key."""
     import uvicorn
@@ -867,4 +915,68 @@ def test_the_line_key_probe_against_the_real_team_server(team, tmp_path):
         thread.join(10)
 
 
-from backend.tests.test_team_server import team  # noqa: E402  (fixture)
+if os.name != "nt":
+    from backend.tests.test_team_server import team  # noqa: E402  (fixture)
+
+
+# --------------------------------------------------------------------------- camera timestamps (hardware trigger)
+
+class _StampProbe:
+    """A GenICam camera found by discovery that answers a software trigger with one photo."""
+
+    def __init__(self, settings, stamped, opened):
+        self.settings, self.stamped, self.opened = settings, stamped, opened
+
+    def discover(self):
+        return [{"serial": "S1"}]
+
+    def open(self):
+        self.opened.append(self.settings.get("trigger"))
+
+    def trigger(self):
+        pass
+
+    def next(self, timeout):
+        from sources import Frame
+        return Frame(arrived=time.monotonic(), jpeg=b"x", pixel_format="JPEG",
+                     device_seconds=12.5 if self.stamped else None)
+
+    def close(self):
+        pass
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the Windows configuration check needs an installed, protected producer")
+@pytest.mark.parametrize("stamped", [False, True])
+def test_a_hardware_triggered_camera_without_timestamps_fails_before_start(line_pc, monkeypatch, stamped):
+    import collector
+    site = line_pc.site
+    site.collector(age=60)  # the collector is not running yet: the doctor probes the camera itself
+    producer = site.bin / "producer.cti"
+    producer.touch()
+    site.camera["camera"] = {"kind": "genicam", "producer": str(producer), "trigger": "hardware"}
+    opened = []
+    monkeypatch.setattr(collector, "open_source", lambda settings: _StampProbe(settings, stamped, opened))
+    rows, failed = site.check(monkeypatch)
+    assert opened == ["software"]  # one software-triggered photo, never the PLC's hardware line
+    if stamped:
+        _expect(rows, "camera", "pass", "카메라 시각이 있습니다")
+    else:
+        _expect(rows, "camera", "fail", "타임스탬프")
+        assert "software" in rows["camera"][1] and failed
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the Windows configuration check needs an installed, protected producer")
+def test_the_running_collector_reports_missing_timestamps_and_the_clock_check(line_pc, monkeypatch):
+    site = line_pc.site
+    producer = site.bin / "producer.cti"
+    producer.touch()
+    site.camera["camera"] = {"kind": "genicam", "producer": str(producer), "trigger": "hardware"}
+    site.collector(trigger="hardware", timestamps=False, clockVerified=False)
+    rows, failed = site.check(monkeypatch)
+    _expect(rows, "camera", "fail", "타임스탬프")
+    site.collector(trigger="hardware", timestamps=True, clockVerified=False)
+    rows, _ = site.check(monkeypatch)
+    _expect(rows, "camera", "pass", "camera_clock_unverified")
+    site.collector(trigger="hardware", timestamps=True, clockVerified=True)
+    rows, _ = site.check(monkeypatch)
+    assert rows["camera"][0] == "pass" and "camera_clock_unverified" not in rows["camera"][1]

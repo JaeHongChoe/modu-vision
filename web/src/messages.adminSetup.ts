@@ -31,6 +31,8 @@ export const summary = {
     withoutLogin: (count: number) =>
       `사용 허용 계정 중 로그인 방법 없음 ${ko(count)}명 · 임시 비밀번호가 필요합니다.`,
     pending: (n: number) => `임시 비밀번호 변경 대기 ${ko(n)}명`,
+    proxyAddress:
+      '역방향 프록시가 접속한 기기의 주소를 보내지 않습니다. 로그인 시도 한도를 모든 사용자가 함께 씁니다. 프록시 설정에 X-Forwarded-For 머리글을 추가하십시오.',
   },
   storage: {
     title: '저장 공간',
@@ -217,9 +219,8 @@ export const pretrained = {
   received: '파일을 모두 받았습니다. 승인 근거를 기록하면 서버가 전체 해시를 확인하고 설치합니다.',
   noteLabel: '라이선스와 승인 근거',
   noteHint:
-    '게시자의 라이선스 표기, 검토한 사람과 날짜, 사용 범위를 적으십시오. 앞뒤 공백을 뺀 1~1,000자가 승인 기록에 남습니다.',
-  notePlaceholder:
-    '예: 게시자의 Apache-2.0 표기 확인(2026-12-12, 품질팀). 사내 검사 모델 학습에만 사용.',
+    '모델 코드와 가중치, 학습 자료의 사용 조건을 각각 확인한 뒤 게시자 표기, 검토한 사람과 날짜, 허용된 사용 범위를 적으십시오. 앞뒤 공백을 뺀 1~1,000자가 승인 기록에 남습니다.',
+  notePlaceholder: '모델 코드 … / 가중치 … / 학습 자료 … / 검토자와 검토일 … / 허용된 사용 범위 …',
   noteMissing: '라이선스와 승인 근거를 입력하십시오.',
   noteUnreadable: '승인 근거에 읽을 수 있는 문자를 입력하십시오.',
   approve: '해시 확인 후 승인',
@@ -308,7 +309,7 @@ export const backups = {
   unknownDigest: '백업 파일 해시 미확인',
   snapshot: (when: string | null) => `백업 기준 시각 ${when ?? '확인 불가'}`,
   latestDecision: (when: string) => `마지막 판정 시각 ${when}`,
-  decisionScope: '판정 번호별 첫 판정 기준 · 시험 검사 포함 · 판정 수정 시각 제외',
+  decisionScope: '판정 번호별 첫 판정 기준 · 비운영 검사 포함 · 판정 수정 시각 제외',
   decisionsVerified: '결정 기록 파일 해시 일치',
   decisionsUnknown: '결정 기록 파일 해시 미확인',
   noDecisions: '복원한 판정 없음',
@@ -339,6 +340,8 @@ export const backups = {
   resetItems: {
     assistant: '도우미 설정에서 도우미 키를 다시 저장하고 연결을 시험하십시오.',
     service: '서비스 설정에서 메일과 사내 계정 로그인 등에 쓰는 비밀 파일과 폴더를 확인하십시오.',
+    subscription:
+      '개인 도우미 구독 연결은 백업하지 않았습니다. 개인 구독을 쓰던 구성원에게 도우미 설정에서 각자 다시 연결하도록 알리십시오.',
     tls: 'TLS 개인 키 등 제외된 개인 키를 서비스 설정에 맞게 준비하십시오.',
     webhook:
       '판정 통보 주소를 다시 저장하고 새 서명 암호를 수신 시스템에 등록한 뒤 ‘시험 전송’을 눌러 시험 통보가 수신 서버에 도착했는지 확인하십시오.',

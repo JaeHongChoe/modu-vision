@@ -26,9 +26,10 @@ export function createFakeSite(
   failedMail = false,
   setup: SetupApi,
   region: RegionApi,
+  scene: ReadonlySet<string> = new Set(),
 ): SiteApi {
   return {
-    ...createFakeExchange(speedUp, labelNames),
+    ...createFakeExchange(speedUp, labelNames, scene),
     ...createFakeLifecycle(lifecycle),
     ...createFakeLine(line),
     ...reading,
