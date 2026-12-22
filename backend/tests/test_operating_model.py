@@ -1206,6 +1206,8 @@ def test_team_weight_registration_and_upgrade(server, tmp_path, monkeypatch, tas
     monkeypatch.setattr(sys, "argv", ["register", digest, "--licence-note", "합성 파일 사용 조건 확인"])
     team_pretrained.main()
     assert training_recipes.weight_state(recipe, cache) == "verified"
+    # An upgrade copies the data of a stopped service: no background check may write while the folder is copied.
+    monkeypatch.setattr("backend.api.v2.session_reuse.schedule", lambda *args: None)
     _designate(api, pid, model).raise_for_status()
     before = store.read_state(project)
     (cache / f"{digest}.approval.json").unlink()

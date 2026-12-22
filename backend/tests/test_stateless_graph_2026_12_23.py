@@ -46,7 +46,8 @@ def branch(op):
 def loop(op):
     inner = helper.make_graph(
         [helper.make_node("Identity", ["go"], ["on"]), helper.make_node(op, ["carried"], ["next"])], "body",
-        [helper.make_tensor_value_info("i", TensorProto.INT64, []), helper.make_tensor_value_info("go", TensorProto.BOOL, []),
+        [helper.make_tensor_value_info("i", TensorProto.INT64, []),
+         helper.make_tensor_value_info("go", TensorProto.BOOL, []),
          value("carried")], [helper.make_tensor_value_info("on", TensorProto.BOOL, []), value("next")])
     times = numpy_helper.from_array(np.array(2, np.int64), "times")
     return model(helper.make_node("Loop", ["times", "", "x"], ["y"], body=inner), initializers=[times])

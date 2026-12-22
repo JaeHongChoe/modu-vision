@@ -124,7 +124,7 @@ AREAS = {
         "list_inspections": "List inspection runs and their current states.",
         "inspection_status": "Get counts, progress, and the state of a single inspection run.",
         "operations_status": "Show operating-model mismatches and latest photo arrivals for watches and line keys.",
-        "acceleration_status": "Show which accelerated runtimes this server can measure and the measurements. None of them gives a verdict.",
+        "acceleration_status": "Show the accelerated runtimes this server can measure. None gives a verdict.",
         "acceleration_check": "Read one measurement of an accelerated runtime (speed and differing answers).",
         "cancel_inspection": "Request cancellation of a specified inspection run after approval.",
         "inspection_results": "Page through inspection photo IDs, verdicts, and evidence reason codes.",

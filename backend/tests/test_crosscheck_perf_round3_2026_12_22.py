@@ -626,7 +626,7 @@ def test_applied_check_falls_out_of_status(server, operating, fake_openvino, mon
     report = finish(api, pid, mid, start.json())
     assert report["state"] == "passed", report
     reply = api.put(url(pid, mid), json=dict(runtime="openvino", checkId=report["id"]))
-    # Ruling P4-2 of 2026-12-23: no runtime can be applied in this version, so no applied check can fall out of the list.
+    # Ruling P4-2 of 2026-12-23: no runtime can be applied in this version, so no applied check can fall out of it.
     # What followed here (a PUT with 200, then the photos of the applied check beside ten newer ones) has no subject.
     assert reply.status_code == 409 and reply.json()["code"] == "measurement_only", reply.text
     assert api.get(url(pid, mid)).json()["earlierApproval"] is None

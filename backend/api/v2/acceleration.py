@@ -699,9 +699,9 @@ def _execute(request, project, model_id, report, runtime_name, cancel):
     inference = {"reference": 0.0, "accelerated": 0.0}
     sizes, refusing = [], set()
     unavailable = 0
-    # A line request, and an inspection without a reuse proof, judges every photo with the first answer of a new session.
-    # Both runtimes are therefore also asked in new sessions, first answer against first answer. Defects come first,
-    # because there a wrong first answer would be a missed part.
+    # A line request, and an inspection without a reuse proof, judges every photo with the first answer of a new
+    # session. Both runtimes are therefore also asked in new sessions, first answer against first answer. Defects
+    # come first, because there a wrong first answer would be a missed part.
     order = sorted(photos.items(), key=lambda item: (is_defect(project, item[1], normal) is not True, item[0]))
     opened = 0
 

@@ -98,8 +98,8 @@ PUBLICATION_TABLES = {
                            seen real, spool text, digest text, linked integer, cause text, reason text not null,
                            at real not null)""",
 }
-PUBLICATION_COLUMNS = {"arrivals": {**_COPY, "mark": "text", "returned": "integer"}, "watch_superseded": _COPY, "watch_replaced": {"cause": "text"},
-                       "watch_skips": {"seen": "real"}}
+PUBLICATION_COLUMNS = {"arrivals": {**_COPY, "mark": "text", "returned": "integer"},
+                       "watch_superseded": _COPY, "watch_replaced": {"cause": "text"}, "watch_skips": {"seen": "real"}}
 
 
 def _ensure_publications(db):
@@ -223,7 +223,7 @@ def clean_spool(root, db=None):
 
 
 def _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, *, without_copy=False):
-    """Inspect every secured publication that another one replaced, oldest first, and record the others as not inspected.
+    """Inspect every secured publication that another one replaced, oldest first; record the others as not inspected.
 
     ``without_copy``: record a photo also when its copy cannot be written, instead of raising."""
     for row in db.execute("select * from watch_superseded order by id").fetchall():
@@ -446,7 +446,8 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
             held = True
             return
         _admit(root, db, relative, data, digest, failure, _waiting_since(row, quiet), now, record_skip)
-        db.execute("update arrivals set done=1,previous_digest=?,spool=null,returned=null where name=?", (digest, relative))
+        db.execute("update arrivals set done=1,previous_digest=?,spool=null,returned=null where name=?",
+                   (digest, relative))
         db.commit()
         _discard(root, row["spool"])
 

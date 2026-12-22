@@ -7,7 +7,8 @@ inspections keep one session for many photos only for a model for which two thin
    cannot show that: state may become visible only with a photo that was not among them.
 2. Up to ``LIMIT`` evaluation photos, judged twice in one session and once more with a fresh session for each, got
    exactly equal answers. This finds a real difference that the construction does not show. It needs at least one
-   defect photo and one good photo that were really decoded, names the photos it used and falls when one of them changes.
+   defect photo and one good photo that were really decoded, names the photos it used and falls when one of them
+   changes.
 
 Without both, and after any difference, every photo gets a fresh session. A line request always does, and so does every
 photo of an anomaly model.
@@ -96,8 +97,8 @@ def state(project, model_id):
         return dict(state="checking" if (project["id"], model_id) in _checking else "unchecked")
     return dict(state="differs" if found["differing"] else "not_shown" if found["refused"] else
                 "reused" if _holds(project, found) else "insufficient",
-                refused=found["refused"], photos=found["photos"], differing=found["differing"], defects=found["defects"], goods=found["goods"],
-                checkedAt=found["at"])
+                refused=found["refused"], photos=found["photos"], differing=found["differing"],
+                defects=found["defects"], goods=found["goods"], checkedAt=found["at"])
 
 
 def _answer(project, runtime, data):
@@ -170,8 +171,8 @@ def check(project, model_id):
             defects += kinds[pid] is True
             goods += kinds[pid] is False
     with _db(project) as db:
-        db.execute("""insert or replace into session_reuse(model,digest,environment,photos,differing,at,defects,goods,pictures,
-                      rule,refused) values(?,?,?,?,?,?,?,?,?,?,?)""",
+        db.execute("""insert or replace into session_reuse(model,digest,environment,photos,differing,at,defects,goods,
+                      pictures,rule,refused) values(?,?,?,?,?,?,?,?,?,?,?)""",
                    (model_id, files.digest, environment, compared, differing, datetime.now(timezone.utc).isoformat(),
                     defects, goods, json.dumps(used), stateless_graph.RULE, json.dumps(refused)))
         db.commit()

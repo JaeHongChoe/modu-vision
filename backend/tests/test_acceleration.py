@@ -236,7 +236,8 @@ def test_without_a_record_every_photo_uses_the_reference_runtime(tmp_path, fake_
     assert session.get_inputs()[0].name == "x"
 
 
-def test_an_approval_is_never_used_and_names_what_it_no_longer_matches(tmp_path, fake_openvino, no_criterion, monkeypatch):
+def test_an_approval_is_never_used_and_names_what_it_no_longer_matches(
+        tmp_path, fake_openvino, no_criterion, monkeypatch):
     graph = tiny_graph(tmp_path / "classifier.onnx")
     session = runtime.session(graph)
     fake_openvino["bias"] = 100.
@@ -470,7 +471,8 @@ def test_an_approval_of_an_earlier_version_decides_nothing_is_shown_and_can_be_r
     from backend.tests.test_operating_model import _project
     owner = _project(app, project)
     current = acceleration.fingerprint(owner, model_id, "openvino")
-    check = finish(api, project, model_id, api.post(url(project, model_id, "/checks"), json={"runtime": "openvino"}).json())
+    started = api.post(url(project, model_id, "/checks"), json={"runtime": "openvino"}).json()
+    check = finish(api, project, model_id, started)
     assert check["state"] == "passed" and check["current"], check
     record = apply_record(root, root / "classifier.onnx", checkId=check["id"], appliedAt="2026-12-10T01:00:00+00:00",
                           appliedBy="manager", files=current["files"], criterion=dict(digest=current["criterion"]))
