@@ -580,6 +580,8 @@ def compare(reference, accelerated, normal, spec):
     if kinds:
         # A processing failure defaults to REVIEW. It isn't evidence of an equivalent verdict.
         return kinds, None, rs, ac
+    from .inspection_region import before_hold
+    reference, accelerated = before_hold(reference), before_hold(accelerated)
     rv, av = reference.get("verdict"), accelerated.get("verdict")
     if rv in SEVERITY and av in SEVERITY:
         if SEVERITY[av] < SEVERITY[rv]:

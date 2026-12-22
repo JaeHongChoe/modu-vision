@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .progress_estimate import InspectionPace
+from .watch import DuplicateFrames
 
 
 class PatchCandidate(BaseModel):
@@ -53,6 +54,8 @@ class InspectionPhoto(BaseModel):
     defectScore: float | None = None
     decisionRevision: int
     returnedForDisagreement: bool = False
+    # Why an inherited decision was taken back: its original changed, or people decided the photo differently.
+    returnedFor: Literal["source_decision_changed", "conflicting_decisions", "decision_undone", "legacy_history"] | None = None
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
     reviewer: str | None
     reviewedAt: str | None
@@ -66,6 +69,7 @@ class InspectionPhoto(BaseModel):
     candidates: list[PatchCandidate] | None = None
     heatmapUrl: str | None = None
     heatmapLabel: str | None = None
+    explanationUrl: str | None = None
     previewUrl: str
     overlayPreviewUrl: str
     thumbnailUrl: str
@@ -116,7 +120,7 @@ class InspectionStatus(BaseModel):
     modelId: str
     displayName: str | None = None
     modelDisplayName: str | None = None
-    # 시험 검사: started with a model that was not the operating model; never field evidence.
+    # 비운영 검사: started with a model that was not the operating model; never field evidence.
     trial: bool = False
     mode: Literal["sorting", "inspection"]
     state: Literal["accepted", "running", "paused", "stopping", "aborted", "completed", "failed", "needs_review"]
@@ -153,6 +157,7 @@ class InspectionStatus(BaseModel):
     queueLength: int | None = None
     # Files without a current completion marker are not yet in the inspection queue.
     waitingForMarker: int | None = None
+    duplicateFrames: DuplicateFrames | None = None
     # Active runs: photos per minute and the time for the photos still waiting (progress_estimate.py)
     pace: InspectionPace | None = None
     archivedAt: str | None = None
@@ -182,6 +187,8 @@ class InspectionCopy(BaseModel):
     snapshot: str
     # 하위 폴더마다(합격·불합격·재검 또는 종류) 복사한 사진 수
     copied: dict[str, int] = {}
+    # 판정한 뒤 검사 영역이 바뀌었거나 가린 곳이 있어 합격 대신 재검 폴더에 넣은 사진 수
+    regionHeld: int = 0
 
 
 class InspectionList(BaseModel):

@@ -797,7 +797,7 @@ def test_the_package_uses_an_accelerated_runtime_only_after_its_own_check_passes
     photo = next(photos.iterdir())
     before = module.predict(photo, runtime="openvino")
     assert before["runtime"] == "cpu" and before["runtimeFallback"] == "not_checked"
-    assert before["trial"] is True and before["trialNotice"] == "시험 검사 · 현장 판정 아님"
+    assert before["trial"] is True and before["trialNotice"] == "비운영 검사 · 현장 판정 아님"
     assert module.predict(photo) == {k: v for k, v in before.items() if k not in ("runtime", "runtimeFallback")}
     report = module.check("openvino", photos)
     assert report["state"] == "passed", report
@@ -865,6 +865,46 @@ def test_the_package_checks_and_runs_the_same_masked_photos(package, monkeypatch
     assert module.predict(photo, runtime="openvino") == dict(standard, runtime="openvino")
 
 
+@pytest.mark.parametrize("suspended", [True, False])
+def test_the_package_answers_a_hidden_area_like_the_product(package, monkeypatch, suspended):
+    """No pass while something is hidden from the model, whatever metadata.json says about automatic passes."""
+    from PIL import Image
+
+    module, folder, photos = package
+    meta = folder / "metadata.json"
+    payload = json.loads(meta.read_text(encoding="utf-8"))
+    payload["policy"]["suspendOK"] = suspended
+    corner = {"kind": "rect", "points": [[0, 0], [0.1, 0.1]]}
+
+    def answers(handling):
+        payload["inspectionRegion"] = {"revision": 3, "outside": "review", "include": [],
+                                       "exclude": [dict(corner, handling=handling)]}
+        meta.write_text(json.dumps(payload), encoding="utf-8")
+        return [module.predict(photo) for photo in (good, bad)]
+
+    good, bad = photos / "good.png", photos / "bad.png"
+    Image.new("RGB", (64, 64), (0, 255, 0)).save(good)
+    Image.new("RGB", (64, 64), (255, 0, 0)).save(bad)
+    passed, failed = answers("review")
+    assert passed["prediction"] in payload["policy"]["normal"] and passed.get("reason") != "inspection_region_hidden"
+    assert failed["verdict"] == "NG"
+    held, failed = answers("mask")
+    assert (held["verdict"], held["reason"]) == ("REVIEW", "inspection_region_hidden")
+    assert held["inspectionRegion"]["heldVerdict"] == ("REVIEW" if suspended else "OK")
+    assert failed["verdict"] == "NG" and "reason" not in failed and "heldVerdict" not in failed["inspectionRegion"]
+    assert module.check("openvino", photos)["state"] == "passed"
+    assert module.predict(good, runtime="openvino") == dict(held, runtime="openvino")
+    # Not a pass candidate: it keeps its own answer.
+    monkeypatch.setattr(module, "_predict", lambda *_: dict(prediction="good", confidence=.1, verdict="REVIEW"))
+    assert "reason" not in module.predict(good)
+    # The runtime check compares what the two runtimes would have said, as the server does.
+    if not suspended:
+        monkeypatch.setattr(module, "_predict", lambda photo, crop, meta, root: dict(
+            prediction="good", confidence=.9, verdict="OK" if module._providers != ["CPUExecutionProvider"] else "REVIEW"))
+        monkeypatch.setitem(module.RUNTIMES, "openvino", ("OpenVINOExecutionProvider", {}))
+        assert module.check("openvino", photos)["reasons"] == ["lenient_verdict"]
+
+
 @pytest.mark.parametrize("marker,reason", [("modu.enhanced", "derived_image"), ("modu.synthetic", "synthetic")])
 def test_package_only_inspects_originals_across_engines_and_regions(package, marker, reason, monkeypatch):
     from PIL import Image, PngImagePlugin
@@ -881,7 +921,7 @@ def test_package_only_inspects_originals_across_engines_and_regions(package, mar
         (folder / "metadata.json").write_text(json.dumps({**meta, **kind}))
         result = module.predict(photo)
         assert result["verdict"] == "REVIEW" and result["reason"] == reason
-        assert result["trial"] is True and result["trialNotice"] == "시험 검사 · 현장 판정 아님"
+        assert result["trial"] is True and result["trialNotice"] == "비운영 검사 · 현장 판정 아님"
         assert "confidence" not in result and "score" not in result
         assert module.predict(photo, runtime="openvino") == dict(result, runtime="cpu", runtimeFallback="not_checked")
         report = module.check("openvino", photos)
@@ -994,7 +1034,7 @@ def test_package_guide_describes_the_exported_model_decision():
     moved = readme({"task": "classification"}, {
         "task": "classification", "policy": dict(normal=["양품"], threshold=1., defectThreshold=.6),
         "inspectionRegion": dict(revision=3, evaluated=False, approvalBlockedBy="inspection_region_normal_changed")}, [])
-    assert "영역 평가 이후 정상 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오." in moved
+    assert "영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오." in moved
     assert "놓친 불량 0장" not in moved
     anomaly = guide("anomaly", threshold=.8901, failThreshold=.9145)
     assert "이상 점수가 0.8901 미만" in anomaly and "이상 점수가 0.9145 이상" in anomaly
