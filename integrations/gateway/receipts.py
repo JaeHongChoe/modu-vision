@@ -156,18 +156,23 @@ class Receipts:
 
     def startup(self):
         """Reads the file. ``opened`` is then the part an earlier run left open, as a dict, or None. What the PLC took
-        of any older open one can no longer be told."""
+        of any older open one can no longer be told. A part is registered in ``results`` before it stands in ``parts``: a
+        disk that failed in between leaves the last part in ``results`` only, and it is still the one the PLC holds."""
         for attempt in (1, 2):
             try:
                 with self.files, self._open() as db:
                     db.row_factory = sqlite3.Row
                     rows = db.execute("select * from parts where received is null and unknown is null order by id").fetchall()
-                    db.execute("update parts set unknown='restart' where received is null and unknown is null and id<?",
-                               (rows[-1]["id"] if rows else 0,))
+                    row = db.execute(
+                        "select * from results r where id=(select max(id) from results where session is not null) and not exists("
+                        "select 1 from parts p where (p.part,p.session,p.occurrence)=(r.part,r.session,r.occurrence))").fetchone()
+                    rows = [] if row else rows   # every part in ``parts`` is an older one
+                    db.execute("update parts set unknown='restart' where received is null and unknown is null and (? or id<?)",
+                               (row is not None, rows[-1]["id"] if rows else 0))
                     last = db.execute("select part,session,occurrence,received from parts order by id desc limit 1").fetchone()
-                    self.last = tuple(last)[1:3] if last else (0, 0)
+                    self.last = (row["session"], row["occurrence"]) if row else tuple(last)[1:3] if last else (0, 0)
                     self.held = tuple(last) if last and last["received"] else None
-                    row = last and db.execute("select * from results where part=? and session=? and occurrence=? order by id desc "
+                    row = row or last and db.execute("select * from results where part=? and session=? and occurrence=? order by id desc "
                                               "limit 1", (last["part"], *self.last)).fetchone()
                     untold = db.execute("select * from results where told=0 and run is ? order by id", (self.run,)).fetchall()
                 self.newest = self._result(row) if row else None
@@ -218,9 +223,10 @@ class Receipts:
 
     def find(self, token):
         """The record of any part, or None. Reads the file: never on the PLC cycle."""
-        for record in (self.newest, *list(self.recent), *self.rejects):
-            if record is not None and record.token == token:
-                return record
+        for records in (lambda: (self.newest, *list(self.recent), *self.rejects), lambda: [item[2] for item in self.queue[:]]):
+            for record in records():       # the queue last: what is on its way to the file is newer than its row there
+                if record is not None and record.token == token:
+                    return record
         with self.files:
             db = self._open()
             db.row_factory = sqlite3.Row
@@ -270,10 +276,11 @@ class Receipts:
         return found
 
     def untold(self):
-        """Rejects the outbox has to store. They stay on this list until it has (`told`), however often it is full."""
+        """Rejects the outbox has to store. They stay on this list until it has (`told`), however often it is full. Only the
+        PLC cannot wait for the disk (`give_out`): a reject somebody was told of is on record."""
         now = time.monotonic()
         found = [record for record in self.rejects if record.final and record.seen_by_line and record.told == 0
-                 and record.again is not None and now >= record.again]
+                 and record.stored.done() and record.again is not None and now >= record.again]
         for record in found:
             record.again = None
         return found

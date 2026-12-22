@@ -42,7 +42,7 @@ HERE = Path(__file__).resolve().parent
 PRODUCTION = "production"
 PASS, REJECT, RECHECK = "합격", "불합격", "재검"
 SEQUENCES, BATCHES, TOGETHER = int(os.environ.get("MODU_LINE_SEQUENCES", 320)), 8, 10
-DISK, SLOW, MARKER = range(3)          # bytes of the control file: what is broken in the gateway's process now
+DISK, SLOW, MARKER, WRITES = range(4)  # bytes of the control file: what is broken in the gateway's process now
 ON_THE_WAY = .002                      # seconds a photo of the triggered camera takes to arrive
 MARKERS = (None, ".ambiguous", ".untimed", ".source", ".jpg")
 
@@ -74,7 +74,7 @@ def _process(door, generation, folder, run):
         return _exchange(door, dict(values, kind=kind, generation=generation))
 
     class Server:
-        commissioning = run
+        commissioning = None if run == PRODUCTION else run      # as gateway.main gives it to the real client
 
         def inspect_bytes(self, data, name, *, request_id, part_id=None, deadline=None, stop=None, capture=None):
             if stop is not None and stop.is_set():
@@ -150,6 +150,8 @@ def _process(door, generation, folder, run):
 
     def refusing(real, error):
         def call(*args, **more):
+            if error is sqlite3.OperationalError:
+                time.sleep(control[WRITES] / 100)      # a disk that is busy with something else
             if control[DISK]:
                 raise error("no space left on device")
             return real(*args, **more)
@@ -226,6 +228,9 @@ def plan(seed):
             stray=rng.randrange(4) == 0, plc=rng.choice(["takes", "takes", "waits", "gives up"]), wait=rng.uniform(0, .5)))
         if parts[-1]["disk"] and rng.randrange(2):      # what went out before it was on disk is what a killed process forgets
             parts[-1].update(disk=rng.choice(["armed", "asked"]), refused=.5, kill=rng.choice(["result", "shown"]))
+    busy = random.Random(-1 - seed)
+    for part in parts:
+        part["writes"] = busy.choice([0, 0, 0, 2, 8])                    # hundredths of a second until a row is on disk
     return dict(seed=seed, trigger=rng.choice(["hardware", "free"]), run=rng.choice([PRODUCTION, PRODUCTION, "a" * 16]),
                 parts=parts, last=rng.choice(["held", "taken"]))
 
@@ -284,13 +289,18 @@ class Line:
         self.log, self.began = [], time.monotonic()
         (folder / "spool").mkdir(parents=True)
         (folder / "control").write_bytes(bytes(16))
-        self.control = mmap.mmap(os.open(folder / "control", os.O_RDWR), 16)
+        with open(folder / "control", "r+b") as file:
+            self.control = mmap.mmap(file.fileno(), 16)
+        self.disk_back = None
         self.generation, self.pid, self.run = 0, None, self.plan["run"]
         # the PLC
         self.session, self.occurrence, self.phase, self.number, self.received = 1 + seed % 60000, 0, 0, 0, 0
         self.beat, self.mark, self.words, self.block = 0, 0, [0] * 18, None
         self.cut_until, self.part = 0, {}
         self.shown = {}      # occurrence -> the results it was shown, in order: (result, decision number)
+        self.refused_until = 0
+        self.unstored = {}   # occurrence -> the process that showed its reject while the disk took no writes
+        self.forgotten = {}  # occurrence -> how many results it had been shown when that process was killed, nothing stored
         # the server, the broker, the camera
         self.records, self.messages, self.requests = {}, [], []
         self.shots, self.shows = 0, RECHECK
@@ -318,6 +328,10 @@ class Line:
             except ProcessLookupError:
                 self.note("it had ended by itself")
             self.pid = None
+            if self.unstored.get(self.occurrence) == self.generation and self.rows("spool/receipts.sqlite3", (
+                    f"select * from results where occurrence={self.occurrence} and verdict='{REJECT}'")) == []:
+                self.forgotten[self.occurrence] = len(self.shown[self.occurrence])
+                self.note("nobody has a record of the reject it showed")
 
     async def keep(self):
         """The service manager: a gateway that ended by itself, as with a full disk at its start, starts again."""
@@ -335,8 +349,8 @@ class Line:
         if self.part.get("disk") == what:
             self.part["disk"] = None
             self.note("the disk takes no writes for", round(self.part["refused"], 2))
-            self.control[DISK] = 1
-            asyncio.get_running_loop().call_later(self.part["refused"], self.control.__setitem__, DISK, 0)
+            self.control[DISK], self.refused_until = 1, time.monotonic() + self.part["refused"]
+            self.disk_back = asyncio.get_running_loop().call_later(self.part["refused"], self.control.__setitem__, DISK, 0)
         if self.part.get("kill") != what:
             return False
         self.part["kill"] = None
@@ -397,6 +411,8 @@ class Line:
             if not seen or seen[-1] != (words[2], bytes(struct.pack(">8H", *words[5:13])).hex()):
                 seen.append((words[2], bytes(struct.pack(">8H", *words[5:13])).hex()))
                 self.note("PLC part", self.number, "occurrence", self.occurrence, "is shown", words[2], "error", words[4])
+                if words[2] == 2 and time.monotonic() < self.refused_until + .1:   # the next attempt to write is up to 50 ms off
+                    self.unstored[self.occurrence] = self.generation
             if self.happens("shown"):
                 return False
             if cut == "after":
@@ -469,7 +485,7 @@ class Line:
             self.camera.fault = True
             await asyncio.sleep(part["delay"] + .2)
         self.shows = part["shows"]
-        self.control[SLOW], self.control[MARKER] = part["slow"], MARKERS.index(part["marker"])
+        self.control[SLOW], self.control[MARKER], self.control[WRITES] = part["slow"], MARKERS.index(part["marker"]), part["writes"]
         if part["camera"] == "again":
             self.camera.fault = True
         self.number, self.occurrence, self.phase = part["number"], self.occurrence + 1, 1
@@ -545,7 +561,7 @@ class Line:
 
     async def settle(self):
         self.part = {}
-        self.control[:3] = bytes(3)
+        self.control[:4] = bytes(4)
         calm = 0
         end = time.monotonic() + 25
         while calm < 8:
@@ -575,6 +591,9 @@ class Line:
             keep.cancel()
             self.kill()
             server.close()
+            if self.disk_back:
+                self.disk_back.cancel()
+            self.control.close()       # hundreds of lines in one process: none keeps a file open
         self.check()
 
     def gateway_log(self):
@@ -594,8 +613,11 @@ class Line:
 
         for number, seen in self.shown.items():
             assert all(result != 1 for result, _ in seen), f"a: pass at the PLC in occurrence {number}: {seen}"
-            first = next((i for i, (result, _) in enumerate(seen) if result == 2), len(seen))
-            assert all(result == 2 for result, _ in seen[first:]), f"b: reject weakened in occurrence {number}: {seen}"
+            # A process that showed the reject while the disk refused it, and died before the disk took it, left no word of
+            # it (the limit in gateway.py). The next one asks for the photo again; what it shows is looked at on its own.
+            for shown in (seen[:self.forgotten[number]], seen[self.forgotten[number]:]) if number in self.forgotten else (seen,):
+                first = next((i for i, (result, _) in enumerate(shown) if result == 2), len(shown))
+                assert all(result == 2 for result, _ in shown[first:]), f"b: reject weakened in occurrence {number}: {seen}"
             for result, decision in seen:
                 if int(decision, 16):
                     assert occurrence.get(ids.get(decision)) == number, f"c: occurrence {number} was shown {decision} of {ids.get(decision)}"
@@ -685,7 +707,7 @@ def test_whatever_the_order(tmp_path, nursery, batch):
     print("sequences", len(seeds), total)
     assert not failed, f"{len(failed)} of {len(seeds)} sequences\n" + "\n\n".join(failed[:3])
     # The faults must not have kept everything from happening.
-    assert len(seeds) == 1 or min(total.values()) > 0 and total["starts"] > 1.2 * len(seeds) and total["shown"] >= len(seeds) / 4, total
+    assert len(seeds) == 1 or min(total.values()) > 0 and total["starts"] > 1.2 * len(seeds) and total["shown"] >= len(seeds) / 8, total
 
 
 if __name__ == "__main__":

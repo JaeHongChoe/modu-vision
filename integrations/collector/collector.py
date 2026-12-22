@@ -418,9 +418,13 @@ class Collector:
         # timestamps: whether the last frame carried the camera's own time (None before the first frame);
         # clockVerified: whether the camera clock check passed since the camera was opened, and no triggered
         # part closed without its frame since then: the next frame could be that one (_verified).
+        # photoAfterSeconds: free run only, how long after its registration a part's photo is taken at the latest while
+        # the stream runs steadily; None as long as this connection shows nothing (Connection.slack).
+        after = self.settle + self.connection.slack(self.clock.floor) if self.trigger == "free" else float("inf")
         data = {"camera": self.camera, "kind": getattr(self.source, "kind", "?"), "trigger": self.trigger,
                 "lastError": self.last_error, "updatedAt": time.time(), "timestamps": self.timestamps,
-                "clockVerified": self.clock.trusted() and not self.owed, **self.counts}
+                "clockVerified": self.clock.trusted() and not self.owed,
+                "photoAfterSeconds": round(after, 3) if after < float("inf") else None, **self.counts}
         temporary = self.status_file.with_suffix(".tmp")
         try:
             self.status_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

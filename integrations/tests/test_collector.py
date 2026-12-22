@@ -518,6 +518,27 @@ def test_free_run_waits_for_settle_and_a_steady_stream(line):
     assert start + index * .01 >= at + .05
 
 
+def test_the_status_says_how_long_a_part_has_to_stay_before_a_free_running_camera(line, tmp_path):
+    source, collector = make(line, "free", settle=.05, status_file=tmp_path / "collector.json")
+
+    def told():
+        collector.write_status(force=True)
+        return json.loads((tmp_path / "collector.json").read_text(encoding="utf-8"))["photoAfterSeconds"]
+
+    run_for(collector, .02)
+    assert told() is None                        # no frame yet: this connection shows nothing
+    start = time.monotonic()
+    for i in range(80):                          # the stream begins 0.2 s after it was opened
+        source.shot(start + .2 + i * .01, label=f"f{i}")
+    run_for(collector, .4)
+    after = told()
+    assert .25 <= after < .45
+    at = arm(line, 11, "run-1-11")
+    run_for(collector, after + .1)
+    index = int((line / "run-1-11.jpg").read_bytes().decode().split("-f")[1])
+    assert at + .05 <= start + .2 + index * .01 <= at + after + .02
+
+
 def test_free_run_refuses_frames_after_a_stall_or_a_burst(line):
     source, collector = make(line, "free", settle=.02, stall=.05)
     start = time.monotonic()

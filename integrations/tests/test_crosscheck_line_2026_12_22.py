@@ -174,13 +174,14 @@ def test_reused_number_file_after_registration(tmp_path, either, event):
                 shutil.copyfile(original, path)
             if event == "late-original":
                 path.write_bytes(original.read_bytes())
-            if event != "fast-camera-clock":
-                assert path.stat().st_mtime_ns > before
             return await result(link)
 
     code = asyncio.run(run())
     require(code != 1, (event, code))
     assert code == 3 and len(either.records) == (event != "fast-camera-clock")
+    # Looked at here and not in the cycle: the gateway moves the file as soon as it has taken it.
+    if event != "fast-camera-clock":
+        assert any(file.stat().st_mtime_ns > before for file in tmp_path.rglob("*.jpg"))
 
 
 def test_file_rule_preserved_and_coarse_timestamps(tmp_path):

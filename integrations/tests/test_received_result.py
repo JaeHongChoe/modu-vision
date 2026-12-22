@@ -524,7 +524,7 @@ def test_a_held_result_without_an_open_part_is_stored_and_released(tmp_path, kno
                     await until(lambda: link.released)
                 link.received = received
             await until(lambda: any(row["received"] == received for row in table(tmp_path)))
-            await until(lambda: link.released and link.words[4] == 0)
+            await until(lambda: link.words[13:16] == [link.session, link.occurrence, 0] and link.words[4] == 0)
             await cycle(link, 2)
             assert link.words[2] == 2
         finally:
@@ -626,6 +626,33 @@ def test_the_test_number_needs_the_switch_and_the_cut_infeed(switch, cut, number
     assert plc.command[8] == number
 
 
+def test_a_reject_whose_last_check_fails_is_one_reject_and_nothing_else(tmp_path, caplog):
+    """The spool cannot be read when the part closes. The PLC, the state file and its counters all say reject, once."""
+    inspect, health = Inspect(tmp_path, {7: REJECT}), gateway.Health(None, "modbus-server")
+
+    def confirm(part):
+        raise PermissionError("not readable")
+
+    inspect.confirm = confirm
+    caplog.set_level("INFO", "modu.gateway")
+
+    async def run():
+        link = Link()
+        task = await serving(tmp_path, link, inspect, health=health, deadline=5)
+        try:
+            await cycle(link, 7)
+            assert link.words[2] == 2 and link.words[4] == 0
+            await until(lambda: health.data["lastResult"] == 2)
+        finally:
+            await stop(task)
+        assert not any(words[0] == 7 and words[1] == 0 and words[2] != 2 for _, words in link.writes)
+
+    asyncio.run(run())
+    assert [health.data[name] for name in ("parts", "rejects", "rechecks", "late", "lastError")] == [1, 1, 0, 0, 0]
+    closed = [entry.getMessage() for entry in caplog.records if " result=" in entry.getMessage() or "late reject" in entry.getMessage()]
+    assert len(closed) == 1 and "result=2 error=0" in closed[0], closed   # not a recheck first that was put right later
+
+
 def test_a_reject_goes_out_only_when_it_is_on_disk(tmp_path, monkeypatch):
     """The disk takes no writes for a while, within the deadline. No frame carries the reject before its record does."""
     inspect, full = Inspect(tmp_path, {7: REJECT}), [False]
@@ -669,6 +696,131 @@ def test_a_reject_goes_out_only_when_it_is_on_disk(tmp_path, monkeypatch):
             await stop(task)
 
     asyncio.run(run())
+
+
+def test_the_part_the_disk_took_only_the_result_of_is_still_the_one_the_plc_holds(tmp_path):
+    """The disk fails between the two tables: part 2 has its reject on record and no row of what was shown. The next
+    process finds that part still raised and answers its reject, not a recheck."""
+    link, first = Link(), Receipts(tmp_path)
+    link.seq, link.seq = 1, 2
+    old, held = [gateway.Part(n, f"t-{n}", 0, (n, link.session, n)) for n in (1, 2)]
+    first.register(old)
+    first.end(old, 3)
+    first.decide(first.register(held), replace(passed(2), verdict=REJECT))   # and no first.show(held)
+    wait(lambda: first.writer is None)
+    assert [(row["part"], row["received"]) for row in table(tmp_path)] == [(1, 3)]
+    second = Inspect(tmp_path)
+    assert second.receipts.last == (link.session, link.occurrence)
+
+    async def after():
+        task = await serving(tmp_path, link, second, deadline=5)
+        try:
+            await until(lambda: link.words[:2] == [2, 0] and link.words[15] == 2)
+            assert link.words[2] == 2 and not any(words[:3] == [2, 0, 3] and words[15] == 2 for _, words in link.writes)
+            link.take()
+            await until(lambda: link.words[13:16] == [link.session, link.occurrence, 0])
+        finally:
+            await stop(task)
+
+    asyncio.run(after())
+    wait(lambda: second.receipts.writer is None)
+    assert [(row["part"], row["received"], row["unknown"]) for row in table(tmp_path)] == [(1, 3, None), (2, 2, None)]
+
+
+@pytest.mark.parametrize("refused", [.3, 9], ids=["for a while", "past the deadline"])
+def test_no_photo_is_asked_for_before_the_part_is_registered_on_disk(tmp_path, monkeypatch, refused):
+    """Else a process that ends there leaves a photo, and a reject at the server, of a part nobody has a record of."""
+    monkeypatch.setattr(Receipts, "RETRY", .02)
+    inspect, armed, until_then = Inspect(tmp_path, {7: REJECT}), [], [None]
+    record = inspect.receipts._record
+
+    def refusing(results):
+        if until_then[0] is not None and time.monotonic() < until_then[0]:
+            raise sqlite3.OperationalError("database or disk is full")
+        record(results)
+
+    monkeypatch.setattr(inspect.receipts, "_record", refusing)
+    inspect.arm = lambda part: armed.append((time.monotonic(), part.record.stored.done()))
+
+    async def run():
+        link = Link()
+        task = await serving(tmp_path, link, inspect, deadline=.8)
+        try:
+            await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
+            until_then[0] = time.monotonic() + refused
+            link.seq = 7
+            await until(lambda: link.words[:2] == [7, 0] and link.words[15] == 2)
+            assert (link.words[2], link.words[4]) == ((2, 0) if refused < 1 else (3, 3))
+            assert (7, 1) in [tuple(words[:2]) for _, words in link.writes] or refused > 1
+        finally:
+            until_then[0] = 0
+            await stop(task)
+
+    asyncio.run(run())
+    assert [done for _, done in armed] == ([True] if refused < 1 else [])
+    assert not armed or armed[0][0] >= until_then[0]
+    assert len(inspect.asked) == len(armed)
+
+
+def test_a_record_read_while_its_change_waits_for_the_disk_is_that_same_record(tmp_path, monkeypatch):
+    """Else the older copy in the file is written back over it: a reject that was told would wait for ever."""
+    monkeypatch.setattr(Receipts, "RETRY", .02)
+    store, reject = Receipts(tmp_path), replace(passed(0), verdict=REJECT)
+    record = store.photo("apart-x", "photo", 0, reject)
+    wait(lambda: store.fresh() == [record])
+    write, full = store._record, [True]
+
+    def refusing(results):
+        if full[0]:
+            raise sqlite3.OperationalError("database or disk is full")
+        write(results)
+
+    monkeypatch.setattr(store, "_record", refusing)
+    assert store.untold() == [record]
+    store.told("photo", True)
+    store.photo("apart-x", "photo", 0, replace(reject, reasons=["again"]))      # the photo is inspected once more
+    full[0] = False
+    wait(lambda: store.writer is None)
+    again = Receipts(tmp_path)
+    again.startup()
+    assert again.rejects == [] and again.find("apart-x").told == 1
+
+
+def test_nobody_is_told_of_a_reject_before_it_is_on_disk(tmp_path, monkeypatch):
+    """The PLC gets it at the deadline all the same. The notification has no deadline."""
+    monkeypatch.setattr(Receipts, "RETRY", .02)
+    store, full = Receipts(tmp_path), [False]
+    write = store._record
+
+    def refusing(results):
+        if full[0]:
+            raise sqlite3.OperationalError("database or disk is full")
+        write(results)
+
+    monkeypatch.setattr(store, "_record", refusing)
+    record = store.register(gateway.Part(1, "a", 0, (1, 3, 40)))
+    wait(lambda: store.writer is None)
+    full[0] = True
+    store.decide(record, replace(passed(1), verdict=REJECT))
+    store.give_out(record)
+    assert store.fresh() == [record] and store.untold() == []
+    full[0] = False
+    wait(lambda: store.writer is None)
+    assert store.untold() == [record]
+
+
+def test_a_part_left_open_before_the_last_registered_one_is_not_opened_again(tmp_path):
+    first = Receipts(tmp_path)
+    old, new = gateway.Part(1, "a", 0, (1, 3, 40)), gateway.Part(2, "b", 0, (2, 3, 41))
+    first.register(old)
+    first.show(old)
+    first.register(new)       # and the process ends before the row of what was shown
+    wait(lambda: first.writer is None)
+    again = Receipts(tmp_path)
+    again.startup()
+    assert again.opened is None and again.last == (3, 41)
+    assert again.known(new.key).token == "b" and again.known(old.key) is None
+    assert [(row["token"], row["unknown"]) for row in table(tmp_path)] == [("a", "restart")]
 
 
 def test_no_waiting_and_no_next_part_before_the_receipt_is_stored(tmp_path, monkeypatch):

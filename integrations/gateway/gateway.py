@@ -12,8 +12,9 @@ PLC still holding this occurrence before the deadline. It is written only by `se
 and only until the deadline. Everything else is recheck.
 
 One rule for the result of a part. A part is its trigger number, session and occurrence.
-  1. There is one durable record per part (receipts.Result), and its result is on disk before any output is tried. The PLC
-     word, the notification and the state file are made from that record. No record of a result means recheck.
+  1. There is one durable record per part (receipts.Result). It is on disk before the camera is asked for a photo of the
+     part, and its result before any output is tried. The PLC word, the notification and the state file are made from that
+     record. No record of a result means recheck.
   2. A reject is final. Whatever brings it (the first answer, a late one, a photo sent again) and whatever happens
      afterwards (a restart, another part's answer, a file that cannot be read, a full queue), no recheck replaces it and
      nothing loses it. While the PLC holds the occurrence it is shown the reject, by a new process too. The notification
@@ -22,7 +23,8 @@ One rule for the result of a part. A part is its trigger number, session and occ
   4. A photo keeps the part it was taken for (its request key names the record) and the run it was written in (its file name
      carries it) for as long as it waits. It is sent for that part and in that run, or put aside for a person
      (`HELD`). Only a photo whose part is really unknown is inspected without one.
-Where the rule has a limit: a disk that takes no writes until the part's deadline. The reject then goes out from memory and the
+Where the rule has a limit: a disk that takes no writes until the part's deadline. A part it did not register gets no photo
+and is a recheck. A reject that came after the registration goes to the PLC from memory, to nobody else, and the
 photo stays, so that a later process asks for the same answer again (`Inspector._keep`). With the record file lost
 or damaged, a part the PLC still holds is a recheck; its reject stands in the server's record only.
 A PLC that has taken a result, or has gone on, is not called back: the reject is then notified and on record.
@@ -1526,6 +1528,14 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
             return None
         return reject_words(record.decision)
 
+    def ask():
+        """Asks for the photo of the part: its record is on disk, so whatever comes of the photo finds its part, in a
+        later process too."""
+        nonlocal pending
+        arm_hook(part)
+        pending = asyncio.create_task(asyncio.to_thread(judge, part))
+        answer(READY, RESULT[RECHECK], OK, [0] * 8)
+
     async def finish():
         """The inspection of the current part is done: answer it."""
         nonlocal pending, passing, last_id, command
@@ -1540,8 +1550,8 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
                 second = False
                 try:
                     second = not confirm_hook(target)
-                except Exception as error:   # nothing that can turn up now changes a reject
-                    LOG.warning("part=%d reject stands, the last check failed (%s)", target.seq, type(error).__name__)
+                except Exception as fault:   # nothing that can turn up now changes a reject
+                    LOG.warning("part=%d reject stands, the last check failed (%s)", target.seq, type(fault).__name__)
                 try:
                     release(RESULT[REJECT])
                 finally:
@@ -1697,17 +1707,20 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
                     # Without part codes the trigger is the part number, known before any photo arrives.
                     part.identity = None if codes else str(part.seq)
                     begin(part)
-                    arm_hook(part)
-                    pending = asyncio.create_task(asyncio.to_thread(judge, part))
-                    answer(READY, RESULT[RECHECK], OK, [0] * 8)
+                    if await asyncio.to_thread(part.record.wait, config.poll):
+                        ask()
                 else:
                     unarmed += 1
                     not_armed(f"{run}-u{unarmed}-{command.seq}")
                 armed = False
             elif part is not None:
                 late = clock() >= part.deadline_at
+                if pending is None and not late:
+                    if part.record.stored.done():
+                        ask()
                 # The PLC takes "ready" before "complete", so that a slow one misses neither.
-                if (pending.done() or late and part.judged is not None) and (late or command.phase == READY_TAKEN):
+                elif pending is not None and (pending.done() or late and part.judged is not None) and (
+                        late or command.phase == READY_TAKEN):
                     await finish()
                 elif late:
                     answer(COMPLETE, RESULT[RECHECK], E_DEADLINE, [0] * 8)

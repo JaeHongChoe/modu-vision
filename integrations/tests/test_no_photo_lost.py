@@ -133,7 +133,8 @@ def test_a_photo_the_server_never_got_is_kept_and_inspected_later(tmp_path, serv
     inspect = inspector(gateway.SpoolFrames(tmp_path, keep=0))
     server.mode = "ok"
     found = []
-    wait(lambda: found.extend(inspect.unattributed_rejects()) or found)
+    # Asked again at growing intervals (up to 10 minutes on a line). How soon is no promise, so a slow machine gets time.
+    wait(lambda: found.extend(inspect.unattributed_rejects()) or found, 30)
     trigger, name, decision = found[0]
     assert (trigger, name, decision.verdict) == (4, "aaaaaaaa-1-4", "불합격")
     wait(lambda: not kept.exists())

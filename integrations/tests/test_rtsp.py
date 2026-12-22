@@ -39,7 +39,7 @@ from PIL import Image
 import pytest
 
 from collector import Collector, Spool
-from gateway import Inspector, Part, SpoolFrames
+from gateway import Inspector, Part, Refused, SpoolFrames
 from linesim import FaultProxy
 from modu_line import Decision
 from rtsp_publisher import read_stamp
@@ -202,8 +202,8 @@ class Line:
         self.gateway.arm(part)
         try:
             decision = self.gateway(part)
-        except TimeoutError:
-            pass  # no frame within the deadline: the gateway answers recheck
+        except Refused:
+            pass  # no frame in time, or none that can be shown to be of this part: the gateway answers recheck
         ambiguous = self.gateway.frames.ambiguous(part)
         self.gateway.close(part)
         jpeg = self.model.photo
@@ -274,7 +274,7 @@ CODECS = ["h264", "mjpeg"]
 def test_steady_stream_serves_every_part_and_passes_none(rig):
     line, collector, source = start_collector(rig, rig["server"].url())
     for _ in range(30):
-        line.part()
+        line.part(hold=6)   # near the default deadline: opening an H.264 stream takes seconds, and every part waits as long
         time.sleep(.15)
     result = audit(line, rig["publisher"], source)
     print("rtsp steady", rig["codec"], result, collector.counts)
