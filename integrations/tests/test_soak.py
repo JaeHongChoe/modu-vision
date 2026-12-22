@@ -140,7 +140,10 @@ def test_code_pass_requires_the_http_response_to_echo_the_identity(own_pass, rev
                 camera = Spool(tmp_path, "photo")
                 assert camera.deliver(camera.armed(), photo("P-1234"))
                 result = await asyncio.to_thread(inspector, part)
-                record = recorded(project, dict(decisionId=result.decision_id))
+                # The ledger says 합격 once the answer has left (``line_answers.finish``), which can be just after the client has it.
+                async with asyncio.timeout(5):
+                    while (record := recorded(project, dict(decisionId=result.decision_id))).get("answerState") == "unconfirmed":
+                        await asyncio.sleep(.02)
                 assert (record["partId"], record["verdict"]) == ("P-1234", "합격"), record["reasons"]
                 assert result.policy_version == record["policyVersion"]
                 # The server now echoes the stored part number, so the pass stands.
