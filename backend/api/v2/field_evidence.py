@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import designation, drift_watch, field_reviews, inspection_region, store, verdicts
+from . import designation, drift_watch, field_reviews, inspection_region, review_claims, store, verdicts
 from .field_reviews import sync as sync_reviews
 from .sequential_gate import needed, upper95
 from .verdict import NO_VALID_CUTOFF
@@ -207,7 +207,7 @@ def current_controls(config, state, *, enforce_designation=False):
         pendingHours=state.get("fieldPendingHours", 24),
         target=store.miss_rate_target(state),
         mode=state.get("goodOnlyStartingMode", DEFAULT_GOOD_ONLY_MODE),
-        percent=max(state.get("fieldAuditPercent", DEFAULT_AUDIT_PERCENT), state.get("secondCheckPercent", 0)),
+        percent=max(state.get("fieldAuditPercent", DEFAULT_AUDIT_PERCENT), review_claims.percent(state)),
     )
 
 
@@ -404,7 +404,7 @@ def assignments(db, key):
         'overrideHistory',json_extract(body,'$.overrideHistory'),
         'driftReviewHeld',coalesce(json_extract(body,'$.driftReviewHeld'),json_extract(body,'$.fieldReviewPolicy.driftHeld'),0),
         'photoHash',json_extract(body,'$.photoHash'),
-        'humanVerdict',json_extract(body,'$.humanVerdict'),{verdicts.UNPROVEN_FIELDS},
+        'humanVerdict',json_extract(body,'$.humanVerdict'),{verdicts.CAPTURE_FIELDS},
         'decisionSourceRun',json_extract(body,'$.decisionSourceRun'),
         'carriedDecision',json_extract(body,'$.carriedDecision'),
         'runId',json_extract(body,'$.runId'),'rowId',json_extract(body,'$.rowId'),
@@ -761,7 +761,7 @@ def summarize(rows, *, complete_good=False):
             a["stream"] == "audit" or _model_passed(a))))
         b = bundle["streams"].setdefault(a["stream"], dict(good=False, defect=False, missed=False, pending=False))
         # A person passed it, and nothing proves that the photo shows the part they passed: reviewed, no favorable evidence.
-        b["good"] |= truth == "OK" and not verdicts.unproven(row)
+        b["good"] |= truth == "OK" and not verdicts.capture_unproven(row)
         b["defect"] |= truth == "NG"
         b["missed"] |= miss
         b["pending"] |= truth is None or second

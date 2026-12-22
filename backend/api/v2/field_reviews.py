@@ -21,7 +21,6 @@ def schema(db):
 
 
 def _version(state):
-    percent = state.get("secondCheckPercent", 0)
     if not review_claims.checking(state):
         return "off"
     generation = state.get("inspectionReviewRevision")
@@ -31,8 +30,7 @@ def _version(state):
         if isinstance(results, dict):
             results = {k: v for k, v in results.items() if k.startswith("second/inspection/")}
         generation = hashlib.sha256(json.dumps(results, sort_keys=True).encode()).hexdigest()
-    # A recorded change of the percentage changes which earlier decisions are drawn (review_claims.draw_percent).
-    return f"{percent}/{len(review_claims.percent_trail(state)[0])}/{generation}"
+    return f"{review_claims.percent(state)}/{generation}"
 
 
 def _check(item, state):

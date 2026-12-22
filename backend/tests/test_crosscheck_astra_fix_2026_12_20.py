@@ -175,9 +175,10 @@ def test_unrelated_write_does_not_refuse_a_rename(session):
     _, client = session
     base, rid, view = ordinary(session)
     with second_window(client) as peer:
-        peer.put(base + "/review/settings", json=dict(secondCheckPercent=37)).raise_for_status()
+        # C3 (adjusted by the worker): the check is off or every pass (37 is refused with 422).
+        peer.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
     end = finish(client, rid, view["events"][-1])
-    assert client.get(base + "/review/settings").json()["secondCheckPercent"] == 37
+    assert client.get(base + "/review/settings").json()["secondCheckPercent"] == 100
     if end["events"][-1].get("status") == 412:
         raise Mismatch(end["events"][-1]["text"])
     assert end["state"] == "done", end["events"][-1]
@@ -190,10 +191,11 @@ def test_refusal_names_the_changed_setting(session):
     base = f"{API}/{pid}/review/settings"
     rid, card = propose(session, pid, "review_settings", {"secondCheckPercent": 100})
     with second_window(client) as peer:
-        peer.put(base, json=dict(secondCheckPercent=33)).raise_for_status()
+        # C3 (adjusted by the worker): another window turns the check on first (33 is refused with 422).
+        peer.put(base, json=dict(secondCheckPercent=100)).raise_for_status()
     error = finish(client, rid, card)["events"][-1]
     assert error["status"] == 412
-    assert client.get(base).json()["secondCheckPercent"] == 33
+    assert client.get(base).json()["secondCheckPercent"] == 100
     check("두 사람 확인 비율" in error["text"], error["text"])
 
 

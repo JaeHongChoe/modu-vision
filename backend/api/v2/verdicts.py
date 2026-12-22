@@ -19,6 +19,8 @@ Kinds of action (``kind``):
 - ``undo``: a person takes back one of their own actions (``target``, its revision).
 - ``return``: the server takes back a repeated decision whose original no longer stands (``reason``).
 - ``carried``: the history entry of a repeated decision itself (part of the automatic first result).
+- ``region``: a person's answer to one region of an inspected photo (``evidenceHash``): a defect (``verdict`` NG) or
+  no defect (none). It is no row of the photo's history: ``photo_history`` puts it at its place among the actions.
 - ``legacy``: an entry written by an earlier version whose meaning cannot be recovered. What that version
   stored after it (``state``) stands, never as a pass.
 
@@ -30,6 +32,12 @@ The rules (a defective part is never passed; more review is acceptable):
    it (``settle``: an explicit action with a written reason, kept in the history). A pass by anyone else,
    with or without override, is a disagreement with that reject: the item waits for a person, with both
    decisions shown. A disagreement with a pass is such a word against passing as well (``objections``).
+   A settlement as good is the manager's own stated good opinion and lifts no reject alone: the item is a pass
+   only when no defect opinion counts any more by the reading of ``opinions`` (its author took it back, or two
+   different identified people said good in so many words after it, the manager included). Until then the dispute stands
+   with the manager's opinion in it (``SETTLEMENT_OPEN``); a later stated good by another identified person
+   makes it a pass without a second settlement, unless a new word against passing came after it; when the author
+   withdraws the reject, a pass has to be stated again (rule 6). A settlement as reject stands at once.
    Otherwise what stands is the latest action that is not undone; when it is undone the earlier one stands
    again, because it was never undone itself.
 3. A disagreement leaves the item waiting for a person, and the disputed decision keeps its weight. It never
@@ -37,31 +45,45 @@ The rules (a defective part is never passed; more review is acceptable):
 4. After any person's action the item never falls back to the model's automatic pass.
 5. A repeated decision stands only while its original stands. Once the server took it back, no decision made
    before that moment counts as a pass (a reject made before it stays a reject).
-6. A pass that an undo brings back is not a pass when, at that moment, a reject, a dispute or a pass waiting
-   for its second person stood on the same picture anywhere (``held``, recorded with the undo), when the
-   photo's model result was withdrawn, or when the pass was read from an earlier version's history
-   (``unverified``: it may have been a repeat).
-7. An agreement counts only when both people can be identified (each account name is present and not empty)
-   and it comes from a different person than the decision it confirms (``two_people``); otherwise the decision
-   still waits for its second person.
-8. On a line record, a pass that an undo brings back is not a pass when, at that moment, rule 6 holds against
-   it, or the record was drawn for the two-person check (now or by an earlier decision) and nobody else agreed
-   with that pass (``held`` with ``kind="second_check"``, recorded with the undo): the record waits for a person.
+6. An undo never brings a pass back. When what stands after an undo is a pass (a person's decision, an
+   agreed decision or a manager's settlement that the undone action had replaced), it stands as that person's
+   opinion only: the item waits for a person, and a pass has to be stated again. A line record whose first
+   answer was a reject is a reject then. ``held``, which an earlier version recorded with an undo, is still
+   read to name what stood against the pass.
+7. An agreement counts only when both people can be identified (each account name is present and not empty
+   after trimming), they differ after trimming, it comes from a different person than the decision it
+   confirms (``two_people``) and the second person's own verdict is that decision; otherwise the decision still
+   waits for its second person.
+8. (Merged into rule 6.)
+9. A line record whose first answer was a reject is a reject for ever (``line``). The part went to the reject side
+   and its number may already belong to another part, which the server cannot know. What people do on such a record
+   changes opinions and evidence only, and nothing on it waits for anybody; the part is inspected again with a new
+   request. A record of which nobody can say what the line was first told (``firstAnswerUnknown``) is never a pass.
+10. An entry without an actor matches nothing: no undo and no later decision takes it back or replaces it.
+11. A repeated reject is the word of the person who gave it: on a photo that repeats it, someone else's pass is a
+    disagreement with it as on the original photo. Its author can take it back here, and it ends when they no longer
+    hold it on the original (``repeat_ended``).
+12. Nothing is a pass while a defect opinion counts (``opinions.defect_opinion_stands``): the last question of ``fold``.
+13. A region a person confirms as a defect is their defect opinion on the photo (``opinions``): the photo is no pass,
+    also not the automatic one. Taking such a region back is an undo (rule 6): no pass stands again by it, not a
+    person's and not the automatic one (rule 4).
 """
 from __future__ import annotations
 
 DECIDE, AGREE, DISAGREE, UNDO, RETURN, CARRIED, LEGACY = "decide", "agree", "disagree", "undo", "return", "carried", "legacy"
 SETTLE = "settle"
+REGION = "region"
 PERSON = (DECIDE, AGREE, DISAGREE, UNDO, LEGACY, SETTLE)
 OWN = (DECIDE, AGREE, DISAGREE, SETTLE)   # the actions a person can take back
 CONFLICT = "conflicting_decisions"
-CAPTURE_UNPROVEN = "capture_unproven"
-# What ``unproven`` and ``passed_unproven`` read, for a caller that takes only parts of the stored records.
-UNPROVEN_FIELDS = "'source',json_extract(body,'$.source'),'capture',json_extract(body,'$.capture')"
 SOURCE_CHANGED = "source_decision_changed"
 SECOND_CHECK_PENDING = "second_check_pending"
 BLOCKED = "REVIEW"               # line reason: a person's decision was taken back and none is left
 UNDONE = "decision_undone"       # photo: the same, never the automatic result again (rule 4)
+SETTLEMENT_OPEN = "settlement_open"   # settled as good while a defect opinion still counts (rule 2)
+REGION_DEFECT = "region_defect"       # a person confirmed a region of the photo as a defect (rule 13)
+CAPTURE_UNPROVEN = "capture_unproven"
+FIRST_ANSWER_UNKNOWN = "first_answer_unknown"   # nobody can say what the line was first told (rule 9)
 LEGACY_HELD = "legacy_history"   # an earlier version's history that cannot be read as actions, held for a person
 LABEL = {"OK": "합격", "NG": "불합격", "REVIEW": "재검"}
 WORD = {value: key for key, value in LABEL.items()}
@@ -71,6 +93,11 @@ def two_people(first, second):
     """Rule 7: two account names, each present and not empty, that differ."""
     return (isinstance(first, str) and isinstance(second, str) and bool(first.strip()) and bool(second.strip())
             and first.strip() != second.strip())
+
+
+def same_person(first, second):
+    """Rule 10: is this the same named person? An entry without an actor is nobody's."""
+    return isinstance(first, str) and bool(first.strip()) and first == second
 
 
 def rejects(event):
@@ -87,7 +114,7 @@ def objects(event):
     """A person's word against passing the item (rule 2): their reject, their disagreement with a pass, or a
     reject an earlier version left."""
     kind = event["kind"]
-    if kind in (DECIDE, SETTLE):
+    if kind in (DECIDE, SETTLE, CARRIED):
         return rejects(event)
     if kind == DISAGREE:
         # A pass given while someone else's word against passing stands is recorded as a disagreement with that
@@ -114,38 +141,67 @@ def fold(events):
     ``human``: a person acted at any time (an undone action counts); ``rejected``: a person rejected at any
     time; ``restored``: the decision that stands was brought back by an undo; ``held``: what that undo found
     standing against a pass on the same picture; ``returned``: the latest return event, if any; ``seq``: the
-    order number of the latest action that has one.
+    order number of the latest action that has one; ``events``: what was given; ``defects``: the revisions of the
+    defect opinions that count; ``regions``: did a person ever confirm a region as a defect.
     """
     by_rev, live, undone = {}, [], set()
+    confirmed, withdrawn = {}, []   # rule 13: each person's confirmed regions; the answers that took one back
+    said = []   # every action nobody took back, also from before what an earlier version left (for ``opinions``)
     human = rejected = False
     seq = None
     for event in events:
         kind = event["kind"]
         by_rev[event["rev"]] = event
-        if event.get("seq") is not None:
+        if event.get("seq") is not None and kind != REGION:
             seq = event["seq"]
+        if kind == REGION:
+            said.append(event)
+            who = _key(event.get("actor"), event)
+            before = confirmed.setdefault(who, {}).pop(event["evidenceHash"], None)
+            if event.get("seq") is not None and (before is not None or rejects(event)):
+                seq = event["seq"]   # no other answer to a region changes what stands
+            if before is not None:
+                live = [entry for entry in live if entry is not before]
+            if rejects(event):
+                confirmed[who][event["evidenceHash"]] = event
+                live.append(event)
+            elif before is not None:
+                withdrawn.append(event)
+            continue
         if kind in PERSON:
             human = True
         if kind == DECIDE and rejects(event):
             rejected = True
         if kind == UNDO:
             target = by_rev.get(event.get("target"))
-            if (target is not None and target["rev"] not in undone and target["kind"] in OWN
-                    and target.get("actor") == event.get("actor") and target in live):
+            if (target is not None and target["rev"] not in undone and target["kind"] in (*OWN, CARRIED)
+                    and same_person(target.get("actor"), event.get("actor")) and target in live):
                 undone.add(target["rev"])
                 live.remove(target)
+                said.remove(target)
             continue
+        said.append(event)
         if kind == LEGACY:
             live = [event]   # what the earlier version left stands as stored; nothing before it is reopened
             continue
-        if kind == CARRIED:
+        if kind == CARRIED and not rejects(event):
             continue
         live.append(event)
     current = dict(kind=None, decision=None, agreed=None, by=None, returned=None, over=None)
     objections = {}   # rule 2: each person's word against passing that stands, by person
+    settled = None    # rule 2: the settlement as good that waits until no defect opinion counts
     for event in live:
         kind = event["kind"]
-        actor = event.get("actor")
+        actor = _key(event.get("actor"), event)
+        if kind == REGION:
+            settled = None   # the settlement did not see it; whether it counts is asked at the end
+            continue
+        if objects(event) or kind in (RETURN, LEGACY) or kind == DISAGREE and event.get("via") != "decide":
+            settled = None   # a new dispute, which that settlement did not see
+        if repeat_ended(event):
+            objections = {who: word for who, word in objections.items() if word["kind"] != CARRIED}
+        if kind == CARRIED:
+            objections[actor] = event
         if kind == DECIDE:
             objections.pop(actor, None)   # a person's later decision replaces their own earlier word
             if passes(event) and objections:
@@ -155,15 +211,16 @@ def fold(events):
                 current = dict(current, kind="disputed", decision=None, agreed=None, by=dict(
                     event, kind=DISAGREE, via="decide", opinion=event.get("verdict"), verdict=objected(blocking),
                     sorting=False, target=blocking["rev"]))
-                continue
-            if objects(event):
-                objections[actor] = event
-            current = dict(current, kind="pending" if event.get("pending") else "decided", decision=event,
-                           agreed=None, by=None)
+            else:
+                if objects(event):
+                    objections[actor] = event
+                current = dict(current, kind="pending" if event.get("pending") else "decided", decision=event,
+                               agreed=None, by=None)
         elif kind == AGREE:
             decision = current["decision"]
             if (current["kind"] == "pending" and event.get("target") in (None, decision["rev"])
-                    and two_people(decision.get("actor"), actor)):   # rule 7
+                    and two_people(decision.get("actor"), event.get("actor"))
+                    and event.get("verdict") in (None, decision.get("verdict"))):   # rule 7
                 current = dict(current, kind="decided", agreed=event)
         elif kind == DISAGREE:
             if event.get("via") == "decide":
@@ -172,7 +229,11 @@ def fold(events):
                 objections[actor] = event
             current = dict(current, kind="disputed", by=event)
         elif kind == SETTLE:
-            objections = {actor: event} if objects(event) else {}
+            if passes(event):
+                objections.pop(actor, None)
+                settled = event
+            else:
+                objections = {actor: event} if objects(event) else {}
             current = dict(current, kind="decided", decision=event, agreed=None, by=None)
         elif kind == RETURN:
             current["returned"] = event
@@ -182,17 +243,62 @@ def fold(events):
                 current = dict(current, kind="returned", decision=None, agreed=None, by=event, over=over)
         elif kind == LEGACY:
             state = event.get("state") or {}
-            objections = {state.get("reviewer") or actor: event} if objects(event) else {}
+            objections = {_key(state.get("reviewer") or event.get("actor"), event): event} if objects(event) else {}
             current = dict(current, kind="legacy", decision=None, agreed=None, by=event)
+        if settled is not None and (event is settled or current["kind"] == "disputed"):
+            against = _defects_that_count(said[:said.index(event) + 1])
+            if against:
+                current = dict(current, kind="disputed", decision=None, agreed=None, by=dict(
+                    settled, kind=DISAGREE, via="settle", opinion="OK", verdict="NG", sorting=False, target=against[-1]))
+            else:
+                objections = {}
+                current = dict(current, kind="decided", decision=settled, agreed=None, by=None)
+    against = _defects_that_count(said)
+    if current["kind"] == "decided" and passes(current["decision"]) and against:
+        # Rule 12. What gets here is a region confirmed as a defect, or a word against passing in an earlier version's
+        # history that no action of it kept.
+        event = current["agreed"] or current["decision"]
+        current = dict(current, kind="disputed", decision=None, agreed=None, by=dict(
+            event, kind=DISAGREE, via="decide", opinion=event.get("verdict"), verdict="NG", sorting=False, target=against[-1]))
+    for event in _said_at(said, against):
+        # A defect opinion that counts is a word against passing, whatever settlement or change of mind came over it:
+        # its author can take it back, and the same picture is held for it elsewhere.
+        objections.setdefault(_key(event.get("actor"), event), event)
     top = None
     if current["kind"] in ("decided", "pending"):
         top = current["agreed"] or current["decision"]
-    anchor = top["rev"] if top else None
-    later = [event for event in events if anchor is not None and event["kind"] == UNDO and event["rev"] > anchor]
+    place = next((index for index, event in enumerate(events) if event is top), len(events))
+    later = [event for event in events[place + 1:] if event["kind"] == UNDO or any(event is one for one in withdrawn)]
     restored = bool(later)
     held = later[-1].get("held") if later else None
     return dict(current, top=top, human=human, rejected=rejected, restored=restored, held=held, seq=seq,
-                undone=undone, objections=objections)
+                undone=undone, objections=objections, events=events, defects=against, regions=any(
+                    event["kind"] == REGION and rejects(event) for event in events))
+
+
+def repeat_ended(event):
+    """Rule 11: does this entry say that the person who gave the repeated reject no longer holds it on the original?
+    Either the action found it so (``repeatEnded``), or the server took the repeat back for it."""
+    return bool(event.get("repeatEnded") or event["kind"] == RETURN and not event.get("unverified")
+                and event.get("reason") in (None, SOURCE_CHANGED))
+
+
+def _key(actor, event):
+    """Whose word this is: the account name, or this entry alone when it names nobody (rule 10)."""
+    return actor if isinstance(actor, str) and actor.strip() else (None, event["rev"])
+
+
+def _said_at(said, revisions):
+    return [event for event in said if event["rev"] in revisions]
+
+
+def _defects_that_count(said):
+    """The revisions of the defect opinions that still count among the actions nobody took back, or []."""
+    if not any(event["kind"] in (DISAGREE, LEGACY) or rejects(event) for event in said):   # the usual case, at no cost
+        return []
+    from . import opinions
+
+    return opinions.defects_that_count(said)
 
 
 def objected(event):
@@ -212,13 +318,13 @@ def undo_action(standing, user):
     if top is None:
         by = standing["by"]
         if standing["kind"] == "disputed":
-            if by is not None and by.get("actor") == user:
+            if by is not None and same_person(by.get("actor"), user):
                 return UNDO, by["rev"]
             own = standing["objections"].get(user)
-            if own is not None and own["kind"] in OWN:
+            if own is not None and own["kind"] in (*OWN, CARRIED):
                 return UNDO, own["rev"]   # the person takes back their own reject that is disputed
         return None
-    if top.get("actor") == user:
+    if same_person(top.get("actor"), user):
         return UNDO, top["rev"]
     return DISAGREE, top["rev"]
 
@@ -234,9 +340,13 @@ def decide_action(standing, user, verdict, sorting=False):
 
 
 def unsettled(standing):
-    """A disagreement stands that a manager may settle (``settle``). A reject nobody disputes is no
-    disagreement: a manager who would pass it records their pass, which is one, and then settles it."""
-    return standing["kind"] == "disputed"
+    """A disagreement stands that a manager may settle (``settle``): a good and a defect opinion stand together, in
+    whatever order they came, or a dispute is open (``opinions.Reading.can_be_settled``). The state of the item does
+    not say it: a pass that somebody rejects, and a reject that somebody passes, are the same disagreement. A reject
+    nobody disputes is none: a manager who would pass it records their pass, which is one, and then settles it."""
+    from . import opinions
+
+    return opinions.read(opinions.from_fold(standing["events"])).can_be_settled
 
 
 def against_pass(word):
@@ -252,7 +362,7 @@ def against_pass(word):
 PHOTO_FIELDS = ("decision", "reviewer", "reviewedAt")
 DETAIL_FIELDS = ("needsReview", "blockOnUndo", "returnedFor", "previousDecision", "disagreedRevision",
                  "disputedDecision", "disputedOpinion", "sourceRun", "sourcePhotoId", "sourceSorting", "decisionSeq",
-                 "legacyHeld")
+                 "legacyHeld", "saidPass")
 
 
 def photo(base, events, facts):
@@ -266,14 +376,23 @@ def photo(base, events, facts):
 
     Returns the photo's columns (``decision``, ``reviewer``, ``reviewedAt``) and the derived fields of its
     evidence (``DETAIL_FIELDS``); ``disputedDecision`` is the decision that keeps its weight in a dispute,
-    with ``disputedSorting``; ``sorting`` says whether the standing decision is a sorting class."""
+    with ``disputedSorting``; ``sorting`` says whether the standing decision is a sorting class; ``regionDefect``:
+    a region confirmed as a defect counts, whatever else stands (the index holds the same picture for it);
+    ``saidPass``: what waits for a person now had been a pass, which was taken back or which an undo does not bring back
+    (``pass_stops.ended``)."""
     standing = fold(events)
     kind = standing["kind"]
     out = dict(decision=None, reviewer=None, reviewedAt=None, needsReview=False, blockOnUndo=False,
                returnedFor=None, previousDecision=base.get("previousDecision"), disagreedRevision=None,
                disputedDecision=None, disputedOpinion=None, disputedSorting=False, sourceRun=None, sourcePhotoId=None,
                sourceSorting=None, decisionSeq=standing["seq"] if standing["seq"] is not None else facts.get("seq"),
-               legacyHeld=False, sorting=False, confirms=None)
+               legacyHeld=False, sorting=False, confirms=None, saidPass=False,
+               regionDefect=any(event["rev"] in standing["defects"] for event in events if event["kind"] == REGION))
+    regions_only = out["regionDefect"] and all(event["kind"] == REGION for event in _said_at(events, standing["defects"]))
+    # Rule 13 on the photo's automatic or repeated pass, which the events themselves do not hold.
+    automatic = not base.get("needsReview") and (
+        passes(dict(verdict=base.get("decision"), sorting=base.get("sorting"))) if base.get("source")
+        else base.get("verdict") == "OK")
 
     def hold(reason=None, previous=None):
         out.update(needsReview=True, blockOnUndo=True)
@@ -290,25 +409,33 @@ def photo(base, events, facts):
             # decision itself is left as it was (an earlier version's hold).
             out.update(decision=event["verdict"], reviewer=event.get("actor"), reviewedAt=event.get("at"))
             hold()
-        elif standing["restored"] and passes(event) and (standing["held"] or facts.get("withdrawn") or event.get("unverified")):
+        elif standing["restored"] and passes(event):
+            # Rule 6: an undo never brings a pass back. What an earlier version found standing against it is
+            # named when it was an inspected photo (a line record has no inspection to show).
             held = standing["held"]
-            # What stood against the pass is named when it was an inspected photo (a line record has no
-            # inspection to show).
-            hold(CONFLICT if held else None, held if (held or {}).get("sourceRun") else None)
+            out["saidPass"] = event["verdict"] == "OK" and not event.get("sorting")
+            hold(CONFLICT if held else UNDONE, held if (held or {}).get("sourceRun") else None)
         else:
             # ``confirms``: the person confirmed the pass this photo repeated; it follows that original too.
             out.update(decision=event["verdict"], reviewer=event.get("actor"), reviewedAt=event.get("at"),
                        confirms=event.get("confirms") or None)
     elif kind == "disputed":
         event = standing["by"]
-        hold()
+        hold(SETTLEMENT_OPEN if event.get("via") == "settle" else REGION_DEFECT if regions_only else None)
         out.update(disagreedRevision=event["rev"], disputedDecision=event.get("verdict"),
                    disputedOpinion=event.get("opinion"), disputedSorting=bool(event.get("sorting")))
     elif kind == "returned":
         event = standing["by"]
+        said = next((word for word in reversed(events[:events.index(event)]) if word["kind"] in (CARRIED, DECIDE, SETTLE)
+                     and word["rev"] not in standing["undone"]), None)
+        last = said or dict(verdict=base.get("decision"), sorting=base.get("sorting"))
+        out["saidPass"] = last["verdict"] == "OK" and not last.get("sorting")
         hold(event.get("reason") or SOURCE_CHANGED, event.get("previous"))
     elif kind == "legacy":
         _legacy_photo(out, standing["by"].get("state") or {}, base)
+    elif standing["regions"] and automatic and base.get("known"):
+        out["saidPass"] = not base.get("sorting")
+        hold(REGION_DEFECT if out["regionDefect"] else UNDONE)
     elif not standing["human"]:
         _base_photo(out, base, facts)
     elif not base.get("known"):
@@ -316,11 +443,14 @@ def photo(base, events, facts):
         # return to. It waits for a person.
         hold(LEGACY_HELD)
         out["legacyHeld"] = True
+    elif any(event["kind"] == CARRIED and event["rev"] in standing["undone"] for event in events):
+        hold(UNDONE)   # the author of the repeated reject took it back here
     elif base.get("source") and standing["returned"] is None:
         # The repeated decision of the automatic result stands again (rule 5 is applied by the caller, which
         # compares it with its original before it is kept).
         _base_photo(out, base, facts)
     elif base.get("verdict") == "OK" or (base.get("verdict") == "NG" and standing["rejected"]) or facts.get("withdrawn"):
+        out["saidPass"] = base.get("verdict") == "OK" and not facts.get("withdrawn")
         hold(UNDONE)   # rule 4: never the model's automatic pass again (nor its reject, once a person rejected)
     else:
         out.update(needsReview=bool(base.get("needsReview")), blockOnUndo=bool(base.get("blockOnUndo")),
@@ -371,7 +501,8 @@ def line_events(item):
         event = dict(rev=rev, actor=entry.get("actor") if readable else None,
                      at=entry.get("at") if readable else None, seq=None)
         if barrier and index + 1 == barrier.get("revision"):
-            events.append(dict(event, kind=LEGACY, state=barrier.get("state") or {}))
+            events.append(dict(event, kind=LEGACY, state=barrier.get("state") or {},
+                               previous=entry.get("previous") if readable else None))
             continue
         if not readable:
             # An entry that cannot be read at all: what it did is unknown, so the record waits for a person
@@ -387,14 +518,14 @@ def line_events(item):
                          pending=bool(act.get("pending")), via=act.get("via"), part=bool(entry.get("partChecked")),
                          opinion=entry.get("opinion"), reason=entry.get("reason"), confirms=bool(act.get("confirms")))
             if act["kind"] == UNDO and isinstance(act.get("held"), dict):
-                event["held"] = act["held"]   # rule 6 and rule 8 on a line record (``line_inference.restore_held``)
+                event["held"] = act["held"]   # what an earlier version recorded with an undo (rule 6)
         elif kind == "disagreement" or (kind is None and entry.get("secondCheck") == "disagreed"):
             event.update(kind=DISAGREE, verdict="OK", via="second", target=None)
         elif entry.get("secondCheck") == "agreed":
             event.update(kind=AGREE, verdict=entry.get("decision"), target=None)
         elif kind == UNDO or entry.get("decision") is None:
             # An undo of an earlier version: it said what stood after it, not what it took back.
-            event.update(kind=LEGACY, state=None)
+            event.update(kind=LEGACY, state=None, previous=entry.get("previous"))
         else:
             event.update(kind=DECIDE, verdict=entry.get("decision"), pending=entry.get("secondCheck") == "pending",
                          part=bool(entry.get("partChecked")))
@@ -436,6 +567,92 @@ def line_base(item):
 
 
 def line(item, *, source_stands=True, contradicted=False):
+    """What stands on one line record: ``_line_stands``, under rule 9. The derivation decides, not the shape of the
+    entry: a pass on a rejected record may be stored as a decision or as a disagreement with the reject."""
+    out = _line_stands(item, source_stands=source_stands, contradicted=contradicted)
+    base = line_base(item)
+    if out["verdict"] == LABEL["OK"]:
+        reason = (FIRST_ANSWER_UNKNOWN if first_answer_unknown(item) else
+                  CAPTURE_UNPROVEN if capture_unproven(item) else None)
+        if reason:
+            out.update(verdict=LABEL["REVIEW"], reasons=[reason], carriedDecision=None, decisionSourceRun=None)
+            if reason == FIRST_ANSWER_UNKNOWN:
+                out["humanVerdict"] = None   # no verdict of a person confirms a record nobody can place
+    if base["verdict"] == LABEL["NG"]:
+        by_person = out["humanVerdict"] == "NG"
+        out.update(verdict=LABEL["NG"], humanVerdict="NG" if by_person else None,
+                   reasons=out["reasons"] if by_person and out["reasons"] else list(base["reasons"]),
+                   carriedDecision=None, decisionSourceRun=None, lineSecondCheck=None, withdraw=None)
+    return out
+
+
+CAPTURE_FIELD = "capture"   # what ``capture_unproven`` reads, for a query that loads single fields of a record
+CAPTURE_FIELDS = f"'source',json_extract(body,'$.source'),'{CAPTURE_FIELD}',json_extract(body,'$.{CAPTURE_FIELD}')"
+
+
+def capture_unproven(item):
+    """Is it not proven that the photo of this line record shows the part the record names? The only place that knows
+    what "not proven" means: every other module asks here and never reads the field itself. Nobody who looks at the
+    photo can tell either, so a person's good is their opinion and no verdict: such a record is never a pass."""
+    return item.get("source") == "api" and bool(item.get(CAPTURE_FIELD))
+
+
+def first_answer_unknown(item):
+    """Rule 9: people acted on this line record, and nothing says what the line had been told before that. A record
+    stored without its first answer is one until the start compares it with the answer kept for its request
+    (``carried._first_answer_kept``)."""
+    return bool(item.get("firstAnswerUnknown") or (item.get("source") == "api" and "initialVerdict" not in item
+                                                   and item.get("overrideHistory")))
+
+
+def rejected_first(item):
+    """Rule 9: was this line record's first answer a reject?"""
+    return item.get("source") == "api" and line_base(item)["verdict"] == LABEL["NG"]
+
+
+def _opinions_only(events):
+    """Rule 9: the actions on a record whose first answer was a reject, each as what the person said. Nothing on it
+    waits for a second person, so a pass that waited, an agreement with it and a pass stored as a disagreement
+    with the reject are each that person's own pass, and a second person's stated reject is their own reject."""
+    found = []
+    for event in events:
+        if event["kind"] == DECIDE and event.get("pending"):
+            event = dict(event, pending=False)
+        elif event["kind"] == AGREE:
+            event = dict(event, kind=DECIDE)
+        elif event["kind"] == DISAGREE and event.get("opinion") is not None and event.get("via") in ("decide", "second"):
+            event = dict(event, kind=DECIDE, verdict=event["opinion"], via=None, target=None)
+        found.append(event)
+    return found
+
+
+def word_after_reject(item, standing):
+    """What people say on a line record whose first answer was a reject against passing the same picture elsewhere:
+    ``reject``, ``review`` or None. Read from what each person's word is now, because the verdict of such a record
+    never changes. The first question is whether a defect opinion counts (``fold`` keeps each as an objection): it
+    weighs whatever others say. Only then a reject that was taken back while its author did not decide again (and
+    nobody settled) leaves the picture waiting for a person; good opinions alone say nothing."""
+    words = set()
+    for event in standing["objections"].values():
+        if event["kind"] != LEGACY:
+            words.add("review" if event["kind"] == DISAGREE else "reject")
+        elif "NG" in ((event.get("state") or {}).get("humanVerdict"), (event.get("state") or {}).get("decision")):
+            words.add("reject")   # an earlier version kept a person's reject; its first answer is nobody's word
+    if words:
+        return "reject" if "reject" in words else "review"
+    if standing["kind"] == "legacy" and (standing["by"].get("state") or {}).get("verdict") != LABEL["NG"]:
+        return "review"
+    events = _opinions_only(line_events(item))
+    barrier = max((index for index, event in enumerate(events) if event["kind"] == LEGACY), default=-1)
+    for index, event in enumerate(events):
+        if (event["kind"] in (DECIDE, SETTLE) and rejects(event) and (event["rev"] in standing["undone"] or index < barrier)
+                and not any(later["rev"] not in standing["undone"] and (later["kind"] == SETTLE or later["kind"] == DECIDE
+                            and later.get("actor") == event.get("actor")) for later in events[index + 1:])):
+            return "review"
+    return None
+
+
+def _line_stands(item, *, source_stands, contradicted):
     """What stands on one line record.
 
     ``source_stands``: the decision its first answer repeated still stands (rule 5); ``contradicted``: a
@@ -445,6 +662,8 @@ def line(item, *, source_stands=True, contradicted=False):
     caller records that and derives again), ``copyState`` (what ``line_copies`` says) and ``legacy``."""
     base = line_base(item)
     events = line_events(item)
+    if base["verdict"] == LABEL["NG"]:
+        events = _opinions_only(events)
     standing = fold(events)
     kind = standing["kind"]
     out = dict(verdict="재검", reasons=[], humanVerdict=None, carriedDecision=None, decisionSourceRun=None,
@@ -460,14 +679,14 @@ def line(item, *, source_stands=True, contradicted=False):
             out.update(reasons=[SECOND_CHECK_PENDING],
                        lineSecondCheck=dict(state="pending", decision=event["verdict"], first=event.get("actor"),
                                             revision=event["rev"], at=event.get("at")))
-        elif (standing["restored"] and passes(event) and standing["held"]
-              and (standing["held"].get("kind") != "second_check" or not standing["agreed"])):
-            # Rules 6 and 8: the undo brought back a pass that a decision made now would not give (a person's
-            # word against passing the same picture stood, whoever had agreed; or the record is drawn for the
-            # two-person check and nobody else agreed). The record waits for a person; the pass stays in the
-            # history and is shown as the one that was undone.
-            held = standing["held"]
-            out.update(reasons=[SECOND_CHECK_PENDING if held.get("kind") == "second_check" else CONFLICT])
+        elif standing["restored"] and passes(event):
+            # Rule 6: an undo never brings a pass back. The record waits for a person (a reject when its first
+            # answer was one); the pass stays in the history and is shown as the one that was undone.
+            held = standing["held"] or {}
+            if base["verdict"] == "불합격":
+                out.update(verdict="불합격", reasons=list(base["reasons"]))
+            else:
+                out.update(reasons=[CONFLICT if held and held.get("kind") != "second_check" else BLOCKED])
         else:
             out.update(verdict=LABEL[event["verdict"]], humanVerdict=event["verdict"], reasons=["operator_decision"])
             if event.get("confirms") and passes(event) and contradicted and not marked:
@@ -482,7 +701,7 @@ def line(item, *, source_stands=True, contradicted=False):
         out["copyState"] = "settled" if marked else "decided"
     elif kind == "disputed":
         event = standing["by"]
-        out["reasons"] = [CONFLICT]
+        out["reasons"] = [SETTLEMENT_OPEN if event.get("via") == "settle" else CONFLICT]
         if event.get("via") == "second":
             first = next((e for e in events if e["rev"] == event.get("target")), None) or _last_pending(events, event)
             out["lineSecondCheck"] = dict(state="disagreed", decision=event.get("verdict") or "OK", first=(first or {}).get("actor"),
@@ -522,22 +741,12 @@ def line(item, *, source_stands=True, contradicted=False):
         if marked and base["verdict"] == "합격":
             out.update(verdict="재검", reasons=[standing["returned"].get("reason") or SOURCE_CHANGED],
                        carriedDecision=None, decisionSourceRun=None, copyState="withdrawn")
-    if unproven(item) and out["verdict"] == LABEL["OK"]:
-        # Nothing proves that the photo shows this part (``line_answers.CAPTURE_UNPROVEN``): no pass at any exit. A person's
-        # pass stays their opinion (``humanVerdict``, the history). Nobody's reject is touched.
-        out.update(verdict="재검", reasons=[CAPTURE_UNPROVEN], carriedDecision=None, decisionSourceRun=None)
     return out
-
-
-def unproven(item):
-    """Does nothing prove that the photo of this line record shows its part? THE ONE PLACE that says which records those are:
-    what a line is told, what leaves the product and every count ask here."""
-    return bool(item.get("capture"))
 
 
 def passed_unproven(item):
     """A person passed such a record: their opinion is kept, and it is no pass and no good part in any count."""
-    return item.get("humanVerdict") == "OK" and unproven(item)
+    return item.get("humanVerdict") == "OK" and capture_unproven(item)
 
 
 def _last_pending(events, before):

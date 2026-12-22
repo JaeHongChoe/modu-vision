@@ -6,7 +6,7 @@ import {
   type InspectionRow,
   type InspectionRun,
 } from '../../api';
-import { canOverride, isCarried, isPending } from '../../domain/inspection';
+import { canOverride, isCarried, isPending, rowVerdict } from '../../domain/inspection';
 import { inspection as M } from '../../messages';
 
 export interface LastDecision {
@@ -242,7 +242,9 @@ export function useDecisions(
               row.undoRecords === 'disagreement'
                 ? M.undoDisagreed
                 : restored.decision !== null && !restored.needsReview
-                  ? M.undoRestored
+                  ? rowVerdict(restored, run.mode === 'sorting').waiting
+                    ? M.undoRestoredWaiting
+                    : M.undoRestored
                   : restored.verdict === 'REVIEW' || restored.needsReview
                     ? M.undone
                     : M.undoAutomatic;
@@ -259,7 +261,7 @@ export function useDecisions(
       );
       return true;
     },
-    [undoMutation, release, notify, settle],
+    [undoMutation, release, notify, settle, run.mode],
   );
 
   return {

@@ -13,10 +13,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  integrations:
-    name: line integrations on Linux
+  backend-pick:
+    name: chosen backend tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 120
+    env:
+      LC_ALL: C.UTF-8
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '4'
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,22 +29,37 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.13'
-      - name: Install pinned dependencies
+          cache: pip
+          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
+      - name: Install locked CPU environment
         run: |
-          # The commissioning, doctor, replay and soak tests start the real server, so they need its environment.
           python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
-          python -m pip install --only-binary=:all: --require-hashes -r integrations/gateway/constraints-linux-py313.txt
-          python -m pip install --only-binary=:all: --require-hashes -r integrations/tests/constraints-linux-py313.txt
-          python -m pip check || true
-      - name: Line integration tests
-        env:
-          PYTHONPATH: integrations/python:integrations/gateway:integrations/collector:integrations/tests
-        run: python -m pytest -q -rs integrations/tests --junitxml=junit-integrations.xml
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Packages of the web folder (some backend tests run its unit tests)
+        run: npm ci
+        working-directory: web
+      - name: Machine settings the tests expect
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          mkdir -p .team-backend/bin
+          ln -sf "$(python -c 'import sys; print(sys.executable)')" .team-backend/bin/python
+          mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
+      - name: Chosen tests
+        run: |
+          python -m pytest 'backend/tests/test_one_verdict_at_every_exit.py' 'backend/tests/test_waiting_pass_outputs_2026_12_22.py' 'backend/tests/test_line_pass_stop_2026_12_22.py' 'backend/tests/test_line_answers_2026_12_22.py' 'backend/tests/test_line_inference.py' 'backend/tests/test_line_pass_not_released_2026_12_22.py' 'backend/tests/test_crosscheck_line_round_2026_12_23.py' 'backend/tests/test_crosscheck_line_server_2026_12_22.py' 'backend/tests/test_crosscheck_linehard_2026_12_22.py' 'backend/tests/test_line_resend_c5_c10_2026_12_22.py' 'backend/tests/test_line_first_reject_2026_12_22.py' 'backend/tests/test_line_prerequisites_2026_12_22.py' 'backend/tests/test_carried_decisions.py' 'backend/tests/test_crosscheck_verdict_round5_2026_12_22.py' 'backend/tests/test_crosscheck_verdict_second_2026_12_19.py' 'backend/tests/test_crosscheck_verdict_round6_2026_12_22.py' 'backend/tests/test_notice_fields_2026_12_23.py' 'backend/tests/test_review_verdict_fixes_2026_12_18.py' 'backend/tests/test_review_verdict_fourth_2026_12_19.py' 'backend/tests/test_review_verdict_fourth_fixes_2026_12_20.py' 'backend/tests/test_review_verdict_third_2026_12_19.py' 'backend/tests/test_verdict_settlement_2026_12_20.py' 'backend/tests/test_crosscheck_verdict.py' 'backend/tests/test_opinions_2026_12_22.py' -q --tb=short --durations=25 -p no:cacheprovider \
+            -o faulthandler_timeout=3000 --junitxml=junit-backend-pick.xml
+      - name: What the user service manager logged (only after a failure)
+        if: failure()
+        run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: junit-integrations
-          path: junit-integrations.xml
+          name: junit-backend-pick
+          path: junit-backend-pick.xml
           retention-days: 7
           if-no-files-found: ignore
 

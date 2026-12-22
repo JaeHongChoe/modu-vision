@@ -134,7 +134,7 @@ def test_a_proven_pass_of_a_person_is_favourable_evidence_and_an_unproven_one_is
     def counted(**more):
         given = dict(stream="audit", bundle="one", group="part", excluded=False, wouldPass=True, automaticPass=False,
                      assignedAt=1., config={})
-        return field_evidence.summarize([dict(fieldAssignment=given, photoHash="p", humanVerdict="OK", decisionSourceRun=None,
+        return field_evidence.summarize([dict(fieldAssignment=given, source="api", photoHash="p", humanVerdict="OK", decisionSourceRun=None,
                                               carriedDecision=None, needsSecondCheck=False, secondCheckedAt=None,
                                               overrideHistory=[dict(decision="OK", at="2026-12-22T00:00:00+00:00")], **more)])
 
@@ -162,8 +162,9 @@ def test_a_resend_that_first_says_so_ends_a_persons_pass_too(sender, monkeypatch
     check(said(infer("part").raise_for_status().json()) == HELD, "the next resend is a pass")
 
 
-def test_a_pass_repeated_from_a_person_is_no_way_around_it(reviewers):  # noqa: F811
-    """The model alone never passes this photo (the fixture's ``held_pass``): only the person's decision could."""
+def test_a_pass_a_person_gave_the_same_picture_is_no_way_around_it(reviewers):  # noqa: F811
+    """The model alone never passes this photo (the fixture's ``held_pass``): only the person's decision could, and no pass is
+    taken over from another record (C1), with the statement about the capture or without it."""
     api, other, base, project = reviewers
     run = upload(api, base, ["part.png"])
     decide(other, run, terminal(api, run), 1, "OK", 0).raise_for_status()
@@ -173,12 +174,11 @@ def test_a_pass_repeated_from_a_person_is_no_way_around_it(reviewers):  # noqa: 
         return infer(api, base, key, png(dot=0), request=name, **params).raise_for_status().json()
 
     plain = send("plain")
-    must(plain["verdict"] == "합격" and plain["carriedDecision"], said(plain))
-    answer = send("part", capture="unproven")
-    check(said(answer) == HELD and not answer["decisionSourceRun"], said(answer))
-    check(said(recorded(project, answer)) == HELD, "recorded as a pass")
-    # The one answered before the device said so stops being a pass with the first resend that says it.
-    check(said(send("plain", capture="unproven")) == HELD and said(recorded(project, plain)) == HELD, "still a pass")
+    for answer in plain, send("part", capture="unproven"), send("plain", capture="unproven"):
+        record = recorded(project, answer)
+        check((answer["verdict"], record["verdict"]) == ("재검", "재검"), said(answer))
+        check(not (answer["decisionSourceRun"] or record.get("carriedDecision")), "the pass of the other record is repeated")
+    check(recorded(project, plain)["capture"] == "unproven", "the resend that says so is not kept")
 
 
 def test_a_resend_that_carries_it_takes_an_earlier_pass_back(sender):  # noqa: F811

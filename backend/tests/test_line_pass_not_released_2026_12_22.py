@@ -16,6 +16,7 @@ import pytest
 
 from backend.api.v2 import decision_records, line_answers, line_inference, store
 from backend.tests.test_api_v2 import png
+from backend.tests.test_carried_decisions import as_an_earlier_release_answered
 from backend.tests.test_crosscheck_linehard_2026_12_22 import encoding, view, writing_fails
 from backend.tests.test_crosscheck_verdict import DESIGNATED, decide, stand_in, terminal, upload
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401  (fixtures)
@@ -118,12 +119,15 @@ def test_a_photo_people_passed_in_an_inspection_is_no_pass_on_the_line(reviewers
         return api.post(base + "/models/operating/infer", files={"file": ("part.png", png(), "image/png")},
                         headers={"Authorization": "Bearer " + key["key"], "Idempotency-Key": request}).raise_for_status().json()
 
-    monkeypatch.setattr(line_answers, "PASS_RELEASED", True)
-    earlier = send("earlier")
-    must(earlier["verdict"] == "합격" and earlier["decisionSourceRun"], said(earlier))
+    with monkeypatch.context() as patch:
+        patch.setattr(line_answers, "PASS_RELEASED", True)
+        as_an_earlier_release_answered(patch)
+        earlier = send("earlier")
+        must(earlier["verdict"] == "합격" and earlier["decisionSourceRun"], said(earlier))
     switch_off(monkeypatch)
     for request in ("earlier", "new", "new"):
-        check(said(send(request)) == HELD, request)
+        answer = send(request)  # no pass is taken over from another record (C1), whatever is released
+        check(answer["verdict"] == "재검" and not answer["decisionSourceRun"], (request, said(answer)))
 
 
 def test_a_reject_goes_out_as_before(shipped, monkeypatch):

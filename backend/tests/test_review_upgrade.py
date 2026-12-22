@@ -161,7 +161,8 @@ def test_t02_passes_before_a_mid_run_tightening_are_still_listed(server, monkeyp
         return dict(verdict="OK", boxes=[])
     monkeypatch.setattr(inspection.routes, "_predict", predict)
     run, _, rows = inspect("frozen", [("first.png", small_png(10)), ("second.png", small_png(200))])
-    assert rows["first.png"]["verdict"] == "OK"
-    assert rows["second.png"]["verdict"] == "REVIEW"
+    # The first pass was given; under the tighter target it may not leave and reads as a re-check.
+    assert (rows["first.png"]["verdict"], rows["first.png"]["recordedVerdict"]) == ("REVIEW", "OK")
+    assert rows["second.png"]["verdict"] == "REVIEW" and rows["second.png"].get("recordedVerdict") is None
     old_id = run.rsplit("/", 1)[1] + "-" + str(rows["first.png"]["id"])
     assert api.get(base).json()["passesBeforeTightening"] == [old_id]

@@ -296,9 +296,9 @@ def keep_first(item, told):
 
 def keep_refusal(project, decision_id, reason, *, data=None):
     """A line asked for its pass again and was told re-check for ``reason`` (``line_inference._pass_refused``). A fact about
-    the part makes the model's own record a re-check. A stop that came after the answer never rewrites the row: what was
-    answered stays, in lists and counts, and ``passStopped`` beside it says what the line was told since. Either way the
-    receiver of the notices hears the re-check. Returns the record as it stands after it, or None when it could not be
+    the part makes the model's own record a re-check. A stop that came after the answer never rewrites the record: what was
+    answered stays there, and ``passStopped`` beside it says what the line was told since. Every exit reads that
+    (``pass_stops``, the entry ``refused``), and the receiver of the notices hears the re-check. Returns the record as it stands after it, or None when it could not be
     written; the answer is the re-check all the same."""
     kept = []
 

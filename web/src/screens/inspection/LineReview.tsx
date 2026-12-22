@@ -14,6 +14,7 @@ import { LoadingBlock } from '../../components/StateMessage';
 import { ZoomStage } from '../../components/ZoomStage';
 import { common, inspection as I } from '../../messages';
 import { queue as Q } from '../../messages.access';
+import { carryNotice } from '../../messages.inspect';
 import { lineReview as M, reviewFlow as R } from '../../messages.review';
 import { shortcuts } from '../../messages.workscreen';
 import { usePageTitle } from '../../usePageTitle';
@@ -21,7 +22,7 @@ import { useFitHeight } from '../data/useFitHeight';
 import { operationStamp } from '../../domain/operationTime';
 import { inputZone } from '../operation/inputAlerts';
 import { LineIdentity, LinePending } from './LinePending';
-import { SettlePanel } from './SettlePanel';
+import { LastSettlement, SettlePanel } from './SettlePanel';
 import { useLineQueue } from './useLineQueue';
 import { shownFor } from '../../api/inspection';
 import type { ConfirmToken } from './confirmGate';
@@ -31,7 +32,7 @@ type Verdict = LineConfirmation['verdict'];
 type Change = { item: QueueItem; body: LineConfirmation };
 /** 두 사람 확인 대상이면 한 사람의 합격은 대기로, 다른 사람의 다른 판정은 갈린 의견으로 남는다.
  *  저장한 양품 의견으로 판정이 바뀌지 않는 기록은 의견(또는 부품 확인)만 남는다. */
-type Outcome = 'pending' | 'disagreed' | 'opinion' | 'checked' | null;
+type Outcome = 'pending' | 'disagreed' | 'open' | 'opinion' | 'checked' | null;
 
 /** 라인 사진은 검사 묶음의 행 번호가 없다. 배정과 판정은 같은 결정 번호로 다시 대조한다. */
 export function LineReview({ project, decisionId }: { project: Project; decisionId: string }) {
@@ -106,12 +107,22 @@ export function LineReview({ project, decisionId }: { project: Project; decision
     },
   });
 
-  /** 담당자의 이견 정리: 남길 판정과 사유를 기록하면 기록은 대기 목록에서 빠진다. */
+  /**
+   * 담당자의 이견 정리: 남길 판정과 사유를 기록하면 기록은 대기 목록에서 빠진다. 양품으로 정리해도 불량
+   * 의견이 남아 있으면 합격이 아니므로 화면에 남아 그 까닭을 보인다.
+   */
   const manager = !project.access || project.access.actions.includes('manage');
   const settle = useMutation({
     mutationFn: (v: { revision: number; verdict: 'OK' | 'NG'; reason: string }) =>
       api!.settleLine!(id, decisionId, v),
-    onSuccess: leave,
+    onSuccess: (result, { verdict }) => {
+      if (!current || !result.reasons.includes('settlement_open')) return void leave();
+      setSaved({
+        item: current,
+        outcome: 'open',
+        body: { verdict, revision: result.overrideHistory.length },
+      });
+    },
     onSettled: async () => {
       await Promise.all(
         ['review-queue', 'decisions', 'project', 'projects', 'operations-status', 'results'].map(
@@ -154,7 +165,13 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   }, [gate.open]);
   const guard = { ...gate, photo: shownKey };
   // 의견이 갈린 사진에는 되돌릴 확정이 남아 있지 않다.
-  const canUndo = ready && !!saved && saved.outcome !== 'disagreed' && !busy && !failed;
+  const canUndo =
+    ready &&
+    !!saved &&
+    saved.outcome !== 'disagreed' &&
+    saved.outcome !== 'open' &&
+    !busy &&
+    !failed;
   const decide = (verdict: Verdict, token?: ConfirmToken | null) => {
     if (!item) return;
     if (verdict === null) {
@@ -452,24 +469,30 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                         ? M.savedPending
                         : saved.outcome === 'disagreed'
                           ? M.savedDisagreed
-                          : saved.outcome === 'opinion'
-                            ? M.savedOpinion
-                            : saved.outcome === 'checked'
-                              ? M.savedCheck
-                              : M.saved(saved.body.verdict === 'OK')}
+                          : saved.outcome === 'open'
+                            ? carryNotice.recheckReason.settlement_open
+                            : saved.outcome === 'opinion'
+                              ? M.savedOpinion
+                              : saved.outcome === 'checked'
+                                ? M.savedCheck
+                                : M.saved(saved.body.verdict === 'OK')}
                     </strong>
                   ) : null}
                 </div>
               </div>
-              {manager && item.disagreement && !saved && typeof revision === 'number' && (
-                <SettlePanel
-                  standing={item.disagreement.decision}
-                  opinion={item.disagreement.opinion}
-                  busy={settle.isPending}
-                  error={settle.error}
-                  onSettle={(verdict, reason) => settle.mutate({ revision, verdict, reason })}
-                />
-              )}
+              {manager && !saved && <LastSettlement state={item.disagreement?.settlement} />}
+              {manager &&
+                item.disagreement?.settlement?.toSettle &&
+                !saved &&
+                typeof revision === 'number' && (
+                  <SettlePanel
+                    standing={item.disagreement.decision}
+                    opinion={item.disagreement.opinion}
+                    busy={settle.isPending}
+                    error={settle.error}
+                    onSettle={(verdict, reason) => settle.mutate({ revision, verdict, reason })}
+                  />
+                )}
               {error && (
                 <div className="stack">
                   <FormError>{isRevisionConflict(error) ? M.stale : error.message}</FormError>

@@ -149,8 +149,10 @@ def test_timeout_keeps_late_reject_evidence(line_site, monkeypatch):
             [(m["verdict"], m.get("modelVerdict")) for m in ledger(project)])
 
 
-@finding("X21, closed on the branch of the verdict outputs: webhook retry can deliver the original pass after its correction")
 def test_webhook_retry_after_reject(tmp_path, monkeypatch):
+    from backend.tests.test_waiting_pass_outputs_2026_12_22 import around
+
+    tmp_path = around(tmp_path)   # no pass is sent for a ledger without its project
     sent = []
 
     def receiver(url, data, headers):
@@ -158,7 +160,7 @@ def test_webhook_retry_after_reject(tmp_path, monkeypatch):
         return 503 if len(sent) == 1 else 200
 
     monkeypatch.setattr(decision_records.webhook_transport, "post", receiver)
-    item = dict(decisionId="one", time="2026-01-01T00:00:00+00:00", verdict="합격")
+    item = dict(decisionId="one-1", source="run", time="2026-01-01T00:00:00+00:00", verdict="합격", humanVerdict="OK", pixels="p")
     with decision_records.connection(tmp_path) as db:
         db.execute("insert into mes.hook values(1,'https://localhost','fixture')")
         decision_records.save(db, item)

@@ -301,27 +301,31 @@ export const carry = {
     `재검토가 필요한 사진 ${num(n)}장을 다시 판정하기 전에는 결과를 복사할 수 없습니다.`,
   regionsTitle: '찾은 영역별 확인',
   regionsLead:
-    '영역마다 이전 검사의 확인을 이어받았는지 보고, 이번 검사에서 확인하거나 해제합니다. 근거가 달라진 영역은 확인한 기록이 이어지지 않습니다.',
+    '영역마다 이전 검사의 확인을 이어받았는지 보고, 이번 검사에서 불량으로 확인하거나 해제합니다. 근거가 달라진 영역은 확인한 기록이 이어지지 않습니다.',
   regionLine: (n: number) => `영역 ${n}`,
   regionLocate: (n: number) => `영역 ${n} 위치 보기`,
   regionFocus: '영역을 가리키거나 선택하면 사진에 파란 실선으로 표시합니다.',
   regionHidden: '영역을 확인하거나 해제하려면 ‘찾은 영역 표시’를 켜십시오.',
   regionUnmapped:
-    '이 사진에서 영역 번호와 위치를 대조할 수 없어 영역을 확인하거나 해제할 수 없습니다.',
-  stateConfirm: '확인함',
+    '이 사진에서 영역 번호와 위치를 대조할 수 없어 영역을 불량으로 확인하거나 해제할 수 없습니다.',
+  stateConfirm: '불량으로 확인함',
   stateDismiss: '해제함',
+  /** 마지막 답은 해제지만 앞서 불량으로 확인한 다른 사람이 아직 해제하지 않은 영역 */
+  stateDefectStands: '다른 사람의 불량 확인이 남아 있음',
+  /** 마지막 답은 다른 사람의 해제이고 이 사용자의 불량 확인이 남아 있는 영역 */
+  stateOwnDefect: '내가 남긴 불량 확인이 유지됨',
   stateNone: '아직 정하지 않음',
   fromRun: (source: string) => `검사 ${source}에서 이어받음`,
   direct: '이 검사에서 직접 정함',
-  confirm: '확인',
+  confirm: '불량 확인',
   dismiss: '해제',
-  confirmAria: (n: number) => `영역 ${n} 확인`,
+  confirmAria: (n: number) => `영역 ${n} 불량 확인`,
   dismissAria: (n: number) => `영역 ${n} 해제`,
   regionNote:
-    '영역을 확인하거나 해제해도 사진 판정은 바뀌지 않습니다. 사진의 합격·불합격은 위에서 따로 정합니다.',
+    '영역을 불량으로 확인하면 그 사진에 대한 불량 의견으로 기록되어, 합격이던 사진은 재검 대기가 됩니다. 불량 확인은 확인한 사람만 해제할 수 있습니다. 사진의 합격·불합격은 위에서 따로 정합니다.',
   regionFailed: '영역을 기록하지 못했습니다.',
   regionRecorded: (n: number, decision: 'confirm' | 'dismiss') =>
-    `영역 ${n} ${decision === 'confirm' ? '확인을' : '해제를'} 기록했습니다.`,
+    `영역 ${n} ${decision === 'confirm' ? '불량 확인을' : '해제를'} 기록했습니다.`,
   regionMessage: (photo: string, message: string) => `${photo} · ${message}`,
   regionCheckAgain: (n: number) =>
     `영역 ${n}의 위치를 확인한 뒤 같은 단추를 다시 누르십시오. 아직 기록하지 않았습니다.`,
@@ -644,8 +648,8 @@ export const line = {
     /** 담당자가 서로 다른 판정 중 남길 판정과 사유를 기록했다 */
     settlement: (word: string) => `이견 정리 · ${word}`,
     decision: (word: string) => `${word} 확정`,
-    /** 판정을 바꾸지 않는 사람의 의견: 사진이 해당 부품의 것임을 증명할 수 없는 라인 기록 */
-    opinion: '사람 의견 · 양품',
+    /** 판정에 반영하지 않는 사람의 의견: 사진이 해당 부품의 것임을 증명할 수 없는 라인 기록 */
+    goodOpinion: '양품 의견 (판정에 반영하지 않음)',
     settlementOpinion: '이견 정리 · 양품 의견',
     model: '모델',
     noActor: '작업자 기록 없음',
@@ -782,6 +786,10 @@ export const line = {
     attemptText: (status: number | null, error: string | null) => {
       if (status !== null && status >= 200 && status < 300 && !error)
         return `성공 (HTTP ${status})`;
+      // 보내지 않고 내린 통보다. 실패가 아니므로 다시 보낼 필요가 없다.
+      if (error === 'superseded') return '보내지 않음: 같은 사진의 최신 판정 통보로 대신합니다';
+      if (error === 'record_missing')
+        return '보내지 않음: 판정 기록이 없어 합격으로 통보할 근거가 없습니다';
       if (error === 'timeout') return '실패: 응답 시간이 지났습니다';
       if (error === 'request_failed') return '실패: 수신 주소에 연결하지 못했습니다';
       if (error === 'http_error' || status !== null) return `실패: HTTP ${status ?? '?'} 응답`;

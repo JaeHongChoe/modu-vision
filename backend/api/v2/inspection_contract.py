@@ -3,6 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .decision_reasons import DecisionReason
 from .progress_estimate import InspectionPace
 from .watch import DuplicateFrames
 
@@ -24,6 +25,29 @@ class RegionReview(BaseModel):
     sourcePhotoId: int | None = None
     reviewer: str | None = None
     reviewedAt: str | None = None
+    # 이 사진에서 이 영역을 불량으로 확인한 사람이 아직 해제하지 않았는지. decision은 마지막 답이라 다른 사람이
+    # 해제한 뒤에는 이 값과 다를 수 있다. ownDefect는 요청한 사람이 그 사람인지다.
+    defectStands: bool = False
+    ownDefect: bool = False
+
+
+class LastSettlement(BaseModel):
+    """The last settlement of a manager that nobody took back."""
+    decision: str
+    reason: str | None
+    by: str | None
+    at: str | None
+    # Somebody gave another opinion than the settled one, or disputed again, after it.
+    disputedSince: bool
+
+
+class SettlementState(BaseModel):
+    """People disagree on this item, or did when a manager settled it (``opinions.Reading``). A settlement takes
+    nobody's opinion away: ``canSettle`` stays true after it while both opinions stand, and ``toSettle`` says whether
+    a manager is asked now (never again for what ``last`` answered)."""
+    canSettle: bool
+    toSettle: bool
+    last: LastSettlement | None = None
 
 
 class PreviousDecision(BaseModel):
@@ -55,9 +79,13 @@ class InspectionPhoto(BaseModel):
     decisionRevision: int
     returnedForDisagreement: bool = False
     # Why an inherited decision was taken back: its original changed, or people decided the photo differently.
-    returnedFor: Literal["source_decision_changed", "conflicting_decisions", "source_decision_waiting", "decision_undone",
-                         "legacy_history"] | None = None
+    returnedFor: Literal["source_decision_changed", "conflicting_decisions", "source_decision_waiting", "carried_pass_ended",
+                         "decision_undone", "legacy_history", "settlement_open", "region_defect"] | None = None
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
+    # 답한 뒤의 변화로 합격이 재검이 된 까닭 (pass_stops). reasonCode와 같은 사유다.
+    handoutStop: DecisionReason | None = None
+    # 지금은 재검인 합격이 판정 당시에 받은 판정(OK). verdict와 decision은 지금의 판정(REVIEW)이다.
+    recordedVerdict: str | None = None
     # What an undo by the person asking would record: ``undo`` takes back their own decision;
     # ``disagreement`` is recorded for someone else's decision (it is not taken back, and the photo waits
     # for a person). None when no decision a person can act on stands.
@@ -66,6 +94,8 @@ class InspectionPhoto(BaseModel):
     # other person's opinion (None when that was an undo or a second person's check). A manager settles it.
     disputedDecision: str | None = None
     disputedOpinion: str | None = None
+    # 이견과 담당자의 마지막 정리. 담당자와 관리자의 요청에만 있다 (이견도 정리도 없으면 null).
+    settlement: SettlementState | None = None
     reviewer: str | None
     reviewedAt: str | None
     evidenceHash: str | None
@@ -146,7 +176,10 @@ class InspectionStatus(BaseModel):
     invalidatedReviewCount: int = 0
     # Readable photos whose model used an unsupported training or evaluation image.
     modelInputReviewCount: int = 0
+    # Photos that wait for a person: no decision yet, or a pass whose second person has not agreed yet.
     reviewCount: int
+    # The second part of reviewCount alone. Absent when there is none, and for a reader who must not know it.
+    unconfirmedPassCount: int | None = None
     # Changes on every photo decision or undo, including confirmation of the machine verdict.
     decisionVersion: int = 0
     # Status reads include the size of this run's second-opinion history, independent of photo updates.

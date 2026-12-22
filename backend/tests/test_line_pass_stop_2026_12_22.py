@@ -1,6 +1,7 @@
-"""One question decides whether a stored pass of a line may still be handed out (``line_inference.automatic_pass_stop``). Under
-every kind of stop a resend is HTTP 200 with a re-check and one reason code. The row keeps what was answered first and names
-the stop beside it; the notice says what the line was told. A stop that is lifted later does not bring the pass back."""
+"""One list decides whether a stored pass of a line may still be handed out (``pass_stops.CONDITIONS``, asked by
+``line_inference.automatic_pass_stop``). Under every kind of stop a resend is HTTP 200 with a re-check and one reason code, and
+every list, file and notice says the same, with what was answered first beside it. The ledger keeps the first answer. A stop
+that is lifted later does not bring the pass back."""
 from __future__ import annotations
 
 from contextlib import closing, contextmanager
@@ -10,7 +11,7 @@ import pytest
 
 from backend.api.v2 import (
     decision_reasons, decision_records, designation, drift_watch, inspection_region, line_answers, line_inference, line_keys,
-    line_stops, store,
+    line_stops, pass_stops, store,
 )
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401  (fixtures)
@@ -80,9 +81,10 @@ def test_a_resend_under_a_stop_is_a_recheck_and_every_output_agrees(sender, monk
     with stopped(project, monkeypatch, kind):
         reason = line_inference.automatic_pass_stop(project, store.metadata(project)[0], recorded(project, first))
         check(reason == REASONS[kind], reason)
-        # A stop that came after the answer rewrites no row: the listing keeps what was answered and names the stop.
-        check(outputs(api, base, first["decisionId"]) == ("합격", "합격"), "a later stop rewrote the row")
-        check(listed(api, base, first)["handoutStop"]["code"] == reason, listed(api, base, first)["handoutStop"])
+        # One current verdict at every exit: the row says what a resend would, before anybody asks again.
+        row = listed(api, base, first)
+        check(outputs(api, base, first["decisionId"]) == ("재검", "재검"), "a stopped pass is shown as one")
+        check((row["handoutStop"]["code"], row["reasons"], row["recordedVerdict"]) == (reason, [reason], "합격"), row)
         again = infer("part")
         check(again.status_code == 200, again.text[:300])
         answer = again.json()
@@ -96,8 +98,8 @@ def test_a_resend_under_a_stop_is_a_recheck_and_every_output_agrees(sender, monk
     # The resend stores the derived form of the record once, which repeats the notice of the answer; the re-check is the last word.
     said = [verdict for verdict, _ in told]
     check(said[-1] == "재검" and set(said[:-1]) == {"합격"}, told)
-    # The row, its count and its field go on saying the same after the stop has ended.
-    check(outputs(api, base, first["decisionId"]) == ("합격", "합격"), "the row was rewritten")
+    # The row goes on saying what the line was told after the stop has ended.
+    check(outputs(api, base, first["decisionId"]) == ("재검", "재검"), "shown as a pass again")
     check(listed(api, base, first)["handoutStop"]["code"] == REASONS[kind], listed(api, base, first)["handoutStop"])
     later = infer("part").raise_for_status().json()  # nothing stops it any more, or still
     check((later["verdict"], later["reasons"]) == expected, (later["verdict"], later["reasons"]))
@@ -137,6 +139,7 @@ def test_a_persons_pass_on_the_record_stays_theirs(sender, monkeypatch, kind):  
     check(after.pop("passStopped")["reason"] == REASONS[kind] and after == before, "what the person decided changed")
     # Told a re-check once, the line gets no pass until somebody decides the record again.
     check(infer("part").raise_for_status().json()["verdict"] == "재검", "the pass came back by itself")
+    check(outputs(api, base, first["decisionId"]) == ("재검", "재검"), "a refused pass is shown as one")
     for revision, verdict in ((1, "NG"), (2, "OK")):
         vote(api, base, first, verdict, revision).raise_for_status()
     if kind == "stop being written":  # the others go on: another rule number, a hold placed since the photo arrived
@@ -173,8 +176,8 @@ def test_a_record_that_does_not_say_what_it_was_judged_with_is_no_pass(sender, m
     first = infer("part").raise_for_status().json()
     must(first["verdict"] == "합격", first["reasons"])
     change_record(project, first["decisionId"], f"json_remove(body,'{missing}')")
-    row = listed(api, base, first)  # its row keeps what was answered and says that the pass cannot be repeated
-    check((row["verdict"], row["handoutStop"]["code"]) == ("합격", "stop_unconfirmed"), row["handoutStop"])
+    row = listed(api, base, first)
+    check((row["verdict"], row["handoutStop"]["code"], row["recordedVerdict"]) == ("재검", "stop_unconfirmed", "합격"), row["handoutStop"])
     answer = infer("part").raise_for_status().json()
     check((answer["verdict"], answer["reasons"]) == ("재검", ["stop_unconfirmed"]), answer["reasons"])
     check(recorded(project, first)["verdict"] == "합격", "the first answer was rewritten")
@@ -190,10 +193,10 @@ def test_what_cannot_be_read_is_no_pass_at_any_exit(sender, monkeypatch):  # noq
     with monkeypatch.context() as patch:
         patch.setattr(designation, "stored_pass_facts", unreadable)
         check(line_inference.automatic_pass_stop(project, store.metadata(project)[0], recorded(project, first))
-              == "stop_unconfirmed", "an error is read as nothing in the way")
+              == pass_stops.UNREADABLE, "an error is read as nothing in the way")
         check(outputs(api, base, first["decisionId"]) == ("재검", "재검"), "shown as a pass")
         answer = infer("part")
-        check(answer.status_code == 200 and answer.json()["reasons"] == ["stop_unconfirmed"], answer.text[:300])
+        check(answer.status_code == 200 and answer.json()["reasons"] == [pass_stops.UNREADABLE], answer.text[:300])
 
 
 def test_a_record_of_another_input_is_never_the_answer(sender, monkeypatch):  # noqa: F811
@@ -206,26 +209,28 @@ def test_a_record_of_another_input_is_never_the_answer(sender, monkeypatch):  # 
     check((answer.status_code, answer.json()["code"]) == (409, "idempotency_conflict"), answer.text[:300])
 
 
-def test_a_listing_asks_again_for_another_input_and_after_a_change_of_the_evidence(sender, monkeypatch):  # noqa: F811
+def test_a_listing_asks_once_for_each_input_and_again_for_the_next_page(sender, monkeypatch):  # noqa: F811
     _, _, project, infer, _ = sender
     first = recorded(project, infer("part").raise_for_status().json())
     other = dict(first, lineKey=dict(id="another", name="다른 라인"))
     asked = []
 
-    def held(project, state, item, intake, *, sync):
-        asked.append(intake.line_key)
-        return "pass_candidate_held" if intake.line_key == "another" else None
+    def held(project, state, record, ledger):
+        asked.append(record["lineKey"]["id"])
+        return "pass_candidate_held" if record["lineKey"]["id"] == "another" else None
 
-    monkeypatch.setattr(line_inference, "_own_pass_held", held)
-    cache, rows = {}, [dict(first), dict(first), dict(other)]
-    for row in rows:
-        line_inference.show_standing_pass(project, row, cache)
-    check([(row.get("handoutStop") or {}).get("code") for row in rows] == [None, None, "pass_candidate_held"], rows)
+    monkeypatch.setattr(line_inference, "automatic_pass_held", held)
+
+    def page(*rows):
+        with decision_records.connection(store.v2_dir(project)) as db:
+            stops = pass_stops.Stops(project, store.metadata(project)[0], db)
+            return [stops.reason(dict(row)) for row in rows]
+
+    said = page(first, first, other)
+    check(said == [None, None, "pass_candidate_held"], said)
     check(asked == [first["lineKey"]["id"], "another"], asked)
-    with store.transaction(project) as state:
-        state["anything"] = 1
-    line_inference.show_standing_pass(project, dict(first), cache)
-    check(len(asked) == 3, "an answer of the earlier evidence is reused")
+    page(first)
+    check(len(asked) == 3, "an answer of the earlier page is reused")
 
 
 def test_a_withheld_pass_keeps_the_evidence_of_the_models_answer(sender):  # noqa: F811
@@ -251,21 +256,21 @@ def test_an_error_table_with_only_one_of_the_two_added_columns_is_completed(tmp_
             check(db.execute("select id,at,message,found,number from key_errors").fetchall() == [("k", 1., "before", None, 0)], left)
 
 
-@pytest.mark.parametrize("part", ["_generation", "_part_against", "_basis_changed"])
-@pytest.mark.parametrize("error", [OSError("storage interrupted"), sqlite3.OperationalError("disk I/O error"), TypeError("no such field")],
-                         ids=["storage", "ledger", "record"])
+@pytest.mark.parametrize("part", ["basis_changed", "automatic_pass_held", "held_since_time"])
+@pytest.mark.parametrize("error", [OSError("storage interrupted"), sqlite3.OperationalError("disk I/O error"), TypeError("no such field"),
+                                   AttributeError("a field of another kind")], ids=["storage", "ledger", "record", "kind"])
 def test_a_list_that_cannot_read_what_it_asks_shows_no_pass(sender, monkeypatch, part, error):  # noqa: F811
     """Whatever fails, and wherever: what is not known is never shown as a pass."""
-    _, _, project, infer, _ = sender
-    row = recorded(project, infer("part").raise_for_status().json())
-    must(row["verdict"] == "합격", row["reasons"])
+    api, base, project, infer, _ = sender
+    first = infer("part").raise_for_status().json()
+    must(first["verdict"] == "합격", first["reasons"])
 
     def broken(*_, **__):
         raise error
 
     monkeypatch.setattr(line_inference, part, broken)
-    line_inference.show_standing_pass(project, row, {})
-    check((row["verdict"], row["reasons"]) == ("재검", ["stop_unconfirmed"]), row["reasons"])
+    row = listed(api, base, first)
+    check((row["verdict"], row["reasons"]) == ("재검", [pass_stops.UNREADABLE]), row["reasons"])
 
 
 def test_a_record_that_names_no_decision_has_no_reject_to_take_over(sender):  # noqa: F811

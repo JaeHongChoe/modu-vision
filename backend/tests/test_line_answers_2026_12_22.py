@@ -285,9 +285,10 @@ def test_a_line_is_told_what_was_decided_and_nothing_about_who_did(sender, revie
     kept = recorded(project, answer)["overrideHistory"]
     again = infer("part").raise_for_status().json()
     must(len(kept) == 3 and kept[-1]["decision"] == "OK", kept)
-    check(again["verdict"] == "합격", again["reasons"])
+    # A settlement as good while the defect opinion still counts waits (``verdicts`` rule 2); it is told without saying whose.
+    check((again["verdict"], again["reasons"]) == ("재검", ["settlement_open"]), again["reasons"])
     text = json.dumps(again, ensure_ascii=False)
-    told = [word for word in ("overrideHistory", '"previous"', "settlement", "actor", "visibleMs", "두 사람이 함께", STATED["note"], *(f'"{entry["actor"]}"' for entry in kept))
+    told = [word for word in ("overrideHistory", '"previous"', '"settlement"', "actor", "visibleMs", "두 사람이 함께", STATED["note"], *(f'"{entry["actor"]}"' for entry in kept))
             if word in text]
     check(not told, told)
 

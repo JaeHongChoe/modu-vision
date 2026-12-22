@@ -87,6 +87,13 @@ def enforce(request: Request):
         require_designation_owner(request, state)
     else:
         require_action(assigned, action)
+    if project and route_name != "project_start_check":
+        # The records are compared with the inspections first, here on a worker thread and never in the route, which
+        # may run on the event loop. ``_project`` refuses the request when the comparison is not finished.
+        from . import carried
+        if carried.compare(project):
+            with connection(project) as db:
+                state, _ = metadata(db)
     if route_name in CREATING_ROUTES and not may_create_project(request, actor):
         raise ApiV2Error(403, "project_creation_not_allowed", CREATE_DENIAL)
 
@@ -107,7 +114,7 @@ def enforce(request: Request):
         # Use the same project snapshot as the permission check, including on status polls.
         if route_name in ("inspection_status", "inspection_results", "inspection_rows", "inspection_csv",
                           "review_inspection", "review_region", "settle_inspection", "undo_inspection",
-                          "cancel_inspection") and "jid" in params:
+                          "cancel_inspection", "watch_control") and "jid" in params:
             request.state.inspection_check_state = state
             if route_name == "inspection_status" and actor and "inspect" in allowed_actions(assigned):
                 request.state.inspection_claims = review_claims.inspection_claims(state, params["jid"], actor["username"])
@@ -327,11 +334,7 @@ def audit(state, request, event, **details):
     history.append(dict(event=event, at=datetime.now(timezone.utc).isoformat(),
         actor=getattr(request.state, "team_actor", {}).get("username", "process-token"), **details))
     if len(history) > HISTORY_LIMIT:
-        # The oldest entries go, except the changes of the two-person percentage: they say which percentage
-        # every earlier decision was drawn with (review_claims.draw_percent).
-        cut = len(history) - HISTORY_LIMIT
-        history[:cut] = [entry for entry in history[:cut]
-                         if isinstance(entry, dict) and entry.get("event") == PERCENT_EVENT]
+        del history[:len(history) - HISTORY_LIMIT]
 
 
 def check_new_user_projects(app, administrator, expected):
