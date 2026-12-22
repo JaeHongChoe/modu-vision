@@ -38,9 +38,7 @@ test('운영 상태 읽기 중 저장 공간이 차면 진행으로 단정하지
   const disk = alert.getByRole('link', { name: '저장 공간 확인 (새 탭)' });
   await expect(disk).toHaveAttribute('href', '/admin/storage?project=' + id);
   await expect(disk).toHaveAttribute('target', '_blank');
-  await expect(
-    page.getByText(/확인 대기 사진과 실시간 검사 상태를 확인할 수 없습니다/),
-  ).toBeVisible();
+  await expect(page.getByText(/남은 재검과 실시간 검사 상태를 확인할 수 없습니다/)).toBeVisible();
   await expect(page.getByText(/장치 오류|No space/)).toHaveCount(0);
   expect(readBefore.size).toBe(4);
   await expect(page.getByRole('button', { name: '다시 시도' })).toHaveCount(0);
@@ -136,7 +134,7 @@ test('설정 저장 거절의 507은 입력을 남기고 임의로 다시 쓰지
   });
   await page.goto('/admin/gpus');
   const form = page.locator('[aria-labelledby="gpu-settings"]');
-  const limit = form.getByLabel('동시 학습 수');
+  const limit = form.getByLabel('동시에 돌 학습 수');
   await limit.fill('1');
   await form.getByRole('button', { name: '저장', exact: true }).click();
   await expect(form.getByRole('alert')).toContainText(warning);

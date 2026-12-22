@@ -6,18 +6,16 @@ import json
 from pathlib import Path
 import re
 import stat
-import tempfile
 import time
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Request, Response
 from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
 from backend.assistant.catalogue import policy
-from backend.kept_line_photos import unverified_photo
-from . import (decision_records, duplicate_labels, evaluation_jobs, field_evidence, inspection, line_originals,
-               model_manifests, photo_pages, receiving, response_models, review_claims, routes, store, verdicts)
+from . import (decision_records, evaluation_jobs, inspection, model_manifests, photo_pages, receiving, response_models,
+               review_claims, routes, store)
 from .designation import FieldAssessment
 from .errors import ApiV2Error, not_found
 from .original_input import require_original
@@ -230,11 +228,8 @@ def record(project, did, expected=None, *, require_revision=False):
     if not row:
         raise ApiV2Error(404,"unknown_decision","판정 기록을 찾을 수 없습니다.")
     d=json.loads(row[0])
-    if field_evidence.capture_unproven(d):
-        raise ApiV2Error(409, field_evidence.CAPTURE_UNPROVEN,
-                         "사진이 해당 부품의 것임을 확인할 수 없어 학습이나 평가에 사용할 수 없습니다.")
     if d["source"] == "api":
-        return _line_record(project, d, expected, require_revision)
+        raise ApiV2Error(409,"original_unavailable","라인 API는 원본을 보관하지 않습니다.")
     decision_records.restore_sorting(d, store.v2_dir(project), {})
     run,pid=did.rsplit("-",1)
     root=inspection.receipt(project,run)
@@ -264,222 +259,6 @@ def record(project, did, expected=None, *, require_revision=False):
     return d,photo,file
 
 
-class _LineOriginal:
-    """The kept bytes of a line photo, read the way the stored file of an inspection photo is read here."""
-
-    def __init__(self, data):
-        self.data = data
-
-    def open(self, mode="rb"):
-        return io.BytesIO(self.data)
-
-    def read_bytes(self):
-        return self.data
-
-
-def _line_record(project, d, expected, require_revision):
-    """A line photo that a person decided, with its kept original, in the shape ``record`` gives for an inspection
-    photo. Verdicts are read here, never changed: what stands is what ``verdicts.line`` derives."""
-    from .line_inference import _photo_fault
-    stale = {"staleDecisionId": d["decisionId"]}
-    standing = verdicts.line(d)["standing"]
-    human = d.get("humanVerdict")
-    if (human not in ("OK", "NG") or d["verdict"] != inspection.LABEL[human] or standing["kind"] != "decided"
-            or standing["decision"]["verdict"] != human or d.get("carriedDecision") or d.get("decisionSourceRun")):
-        # One answer for every decision that is not final, and before anything else is compared: whoever is to give
-        # the second opinion must not learn from this refusal that there is a first one, or what it was.
-        raise ApiV2Error(409, "line_not_confirmed",
-                         "판정이 끝난 라인 사진만 사용할 수 있습니다. 재검 화면에서 합격 또는 불합격으로 확정된 뒤 사용하십시오.", details=stale)
-    revision = len(d.get("overrideHistory") or [])
-    if expected is None and (require_revision or revision > 1):
-        raise ApiV2Error(409, "revision_required", "판정을 다시 확인하십시오.", details=stale)
-    if expected is not None and expected != revision:
-        raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.", details=stale)
-    with decision_records.connection(store.v2_dir(project)) as db:
-        data = unverified_photo(db, d.get("photoHash"))
-        state = line_originals.state_of(store.v2_dir(project), d, ledger=db)
-    if data is None:
-        raise ApiV2Error(409, "original_unavailable", f"원본이 없어 사용할 수 없습니다. {state.message or ''}".strip(), details=stale)
-    if _photo_fault(data, d["photoHash"]):  # also refuses the inputs that ``record`` refuses for a stored file
-        raise ApiV2Error(409, "original_unavailable", "기록과 일치하는 원본을 찾을 수 없습니다.", details=stale)
-    by = standing["decision"]
-    photo = dict(verdict=d.get("modelVerdict"), reason=(d.get("initialReasons") or d.get("reasons") or [None])[0],
-                 decision=human, reviewer=by.get("actor"), reviewedAt=by.get("at"))
-    return d, photo, _LineOriginal(data)
-
-
-def _part(d):
-    """The part a photo shows, when the sender named it. Without that, only the photo itself is known."""
-    assignment = d.get("fieldAssignment") or {}
-    return d.get("partId") or (assignment.get("group") if assignment.get("approximate") is False else None)
-
-
-def _sent_parts(project, digests):
-    """``{digest: parts}``: every number under which the line sent these photos, whatever became of the records."""
-    directory, found = store.v2_dir(project), {}
-    if not digests or not (directory / decision_records.FILE).is_file():
-        return found
-    ids = line_originals.decisions_of(directory, digests)
-    with decision_records.connection(directory) as db:
-        for digest, group in ids.items():
-            for start in range(0, len(group), 400):
-                part = group[start:start + 400]
-                found.setdefault(digest, set()).update(_part(json.loads(body)) for body, in db.execute(
-                    f"select body from mes.decisions where id in ({','.join('?' * len(part))})", part))
-    return {digest: parts - {None} for digest, parts in found.items()}
-
-
-def _known_parts(project, entries):
-    """``{digest: parts}`` of frozen photos or proposals (``{digest: entry}``): the numbers kept with them, and every
-    number the same photo was sent under. Entries made before the part was kept are looked up in the ledger."""
-    found = _sent_parts(project, set(entries))
-    old = {entry["decisionId"]: digest for digest, entry in entries.items() if "partId" not in entry}
-    if old:
-        with decision_records.connection(store.v2_dir(project)) as db:
-            for start in range(0, len(old), 400):
-                ids = list(old)[start:start + 400]
-                for did, body in db.execute(f"select id,body from mes.decisions where id in ({','.join('?' * len(ids))})", ids):
-                    found.setdefault(old[did], set()).add(_part(json.loads(body)))
-    return {digest: (found.get(digest, set()) | set(entry.get("parts") or ()) | {entry.get("partId")}) - {None}
-            for digest, entry in entries.items()}
-
-
-# What says that two photos show the same part: the same file, the same picture in another file, the same number.
-# Photos that agree in none of these may still show one part: this lowers the chance, it does not exclude it.
-
-def _frozen_marks(project, frozen):
-    parts, marks = _known_parts(project, frozen), set()
-    for digest, entry in frozen.items():
-        pixels = entry.get("pixelSha256") or _frozen_pixels(project, digest)
-        marks |= {("file", digest), ("picture", pixels), *(("part", part) for part in parts[digest])}
-    return marks - {("picture", None)}
-
-
-def _training_marks(project, state):
-    known = {p.get("sha256") for p in state["photos"].values()} | set(state.get("frozenTrainingSplits", {}))
-    sent = {digest: dict(decisionId=item["events"][-1]["decisionId"], parts=item.get("parts"),
-                         **({"partId": item["partId"]} if "partId" in item else {}))
-            for digest, item in state.get("fieldCandidates", {}).items() if digest in known and item["events"]}
-    marks = {("file", digest) for digest in known}
-    marks |= {("part", part) for parts in _known_parts(project, sent).values() for part in parts}
-    for photo in state["photos"].values():
-        marks |= {("picture", photo.get("pixelSha256")), ("part", photo.get("groupKey"))}
-    return {(kind, value) for kind, value in marks if value}
-
-
-@lru_cache(maxsize=4096)
-def _pixels_of(path, identity):
-    try:
-        with Image.open(path) as image:
-            return duplicate_labels.pixel_digest(image)
-    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
-        return None
-
-
-def _frozen_pixels(project, digest):
-    """Of a photo frozen before its picture was kept with it."""
-    try:
-        return _pixels_of(*_holdout_path(project, digest))
-    except OSError:
-        return None
-
-
-def shares_a_part(project, state):
-    """Whether the catalogue and the frozen evaluation show the same part. The part decides, not the file."""
-    frozen = state.get("fieldHoldout", {})
-    return bool(frozen) and not _frozen_marks(project, frozen).isdisjoint(_training_marks(project, state))
-
-
-def _require_unchanged(project, d):
-    """The caller holds the project's lock, under which a line decision changes: the decision that was checked before
-    must still be the one that stands."""
-    with decision_records.connection(store.v2_dir(project)) as db:
-        row = db.execute("select body from mes.decisions where id=?", (d["decisionId"],)).fetchone()
-    now = json.loads(row[0]) if row else {}
-    if (any(now.get(key) != d.get(key) for key in ("verdict", "humanVerdict", "lineSecondCheck"))
-            or len(now.get("overrideHistory") or []) != len(d.get("overrideHistory") or [])):
-        raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.",
-                         details={"staleDecisionId": d["decisionId"]})
-
-
-def _import_name(name, file):
-    """The import chooses files by extension. A camera may send none, or a wrong one: the content decides."""
-    from backend.engine.dataset_loaders import SUPPORTED_IMAGE_EXTENSIONS
-    name = Path(name).name or "photo"
-    suffix = Path(name).suffix
-    with file.open("rb") as stream, Image.open(stream) as image:
-        usual = {"PNG": (".png",), "BMP": (".bmp",), "TIFF": (".tif", ".tiff"), "WEBP": (".webp",)}.get(
-            image.format, (".jpg", ".jpeg"))
-    if suffix.lower() in usual:
-        return name
-    return (name[:-len(suffix)] if suffix.lower() in SUPPORTED_IMAGE_EXTENSIONS else name) + usual[0]
-
-
-class LinePhoto(BaseModel):
-    """A line photo a person decided. ``originalReason`` says why its photo cannot be used, when it cannot."""
-    decision: decision_records.DecisionRecord
-    originalAvailable: bool
-    originalReason: str | None = None
-    # Why this photo cannot be put into the fixed evaluation set although it was decided.
-    holdoutReason: str | None = None
-
-
-class LinePhotoPage(BaseModel):
-    items: list[LinePhoto]
-    nextCursor: str | None
-
-
-@router.get("/line-photos", openapi_extra=policy("read"))
-def decided_line_photos(project_id: str, request: Request, after: str = "",
-                        limit: int = Query(default=20, ge=1, le=100)) -> LinePhotoPage:
-    """The line's counterpart of ``GET /decisions?reviewedOnly=true``: the latest decision of a person first."""
-    from .line_inference import unreadable_photos
-    project = routes._project(request)
-    directory = store.v2_dir(project)
-    order = "coalesce(json_extract(body,'$.overrideHistory[#-1].at'),at)"
-    filters = ["json_extract(body,'$.source')='api'", "json_extract(body,'$.humanVerdict') in ('OK','NG')",
-               "json_extract(body,'$.verdict') in ('합격','불합격')", "json_extract(body,'$.decisionSourceRun') is null",
-               "json_extract(body,'$.carriedDecision') is null"]
-    args = []
-    with decision_records.connection(directory) as db:
-        if after:
-            # Only a photo of this list has a place in it. Anything else is refused in one way: when an open record got
-            # its first opinion is not to be learned from what comes after it.
-            cursor = db.execute(f"select {order},id from mes.decisions where id=? and {' and '.join(filters)}",
-                                (after,)).fetchone()
-            if not cursor:
-                raise ApiV2Error(422, "invalid_cursor", "확정된 라인 사진의 목록이 바뀌었습니다. 목록을 처음부터 다시 여십시오.")
-            filters.append(f"({order},id) < (?,?)")
-            args.extend(cursor)
-        rows = [json.loads(body) for body, in db.execute(
-            f"select body from mes.decisions where {' and '.join(filters)} order by {order} desc,id desc limit ?",
-            (*args, limit + 1))]
-        originals = {row["decisionId"]: line_originals.state_of(directory, row, ledger=db) for row in rows[:limit]}
-        unreadable = unreadable_photos(db, {row["photoHash"] for row in rows[:limit]
-                                            if originals[row["decisionId"]].state == "kept"})
-        for row in rows[:limit]:
-            if row.get("photoHash") in unreadable:
-                originals[row["decisionId"]] = line_originals.checked(project, db, row, originals[row["decisionId"]])
-    with photo_pages.connection(project) as db:
-        db.execute("BEGIN")
-        state, _ = photo_pages.metadata(db)
-        for row in rows[:limit]:
-            if digest := row.get("photoHash"):
-                row["reservedHoldout"] = digest in state.get("fieldHoldout", {})
-                row["reservedTraining"] = digest in state.get("frozenTrainingSplits", {}) or db.execute(
-                    "SELECT 1 FROM photos WHERE digest=? LIMIT 1", (digest,)).fetchone() is not None
-    parts = _sent_parts(project, {row["photoHash"] for row in rows[:limit] if row.get("photoHash")})
-    page = decision_records.decision_response(request, project, rows, limit, "json")
-    return dict(nextCursor=page["nextCursor"], items=[
-        dict(decision=row, originalAvailable=(originals[row["decisionId"]].state == "kept"
-                                              and originals[row["decisionId"]].reason is None),
-             originalReason=originals[row["decisionId"]].message,
-             holdoutReason=None if parts.get(row.get("photoHash")) else UNNUMBERED) for row in page["items"]])
-
-
-UNNUMBERED = "부품 번호 없이 받은 사진이라 고정 평가에 넣을 수 없습니다. 학습에 쓰는 다른 사진이 같은 부품인지 확인할 수 없기 때문입니다. 이름표 후보로는 보낼 수 있습니다."
-
-
 @router.post("/candidates",openapi_extra=policy("write",Send))
 def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate:
     project=routes._project(request)
@@ -497,29 +276,20 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
                          "검사에서 불합격이나 재검으로 분류한 뒤 사람이 판정한 사진만 바로 보낼 수 있습니다. 그 밖의 사진은 검토 대상으로 표시하십시오.")
     proposed=photo.get("decision") or photo.get("verdict") or photo.get("prediction")
     actor=inspection.actor(request)
-    run = "line" if d["source"] == "api" else file.parent.name
-    event=dict(run=run,decisionId=d["decisionId"],decision=proposed,**_origin(d,photo),
+    event=dict(run=file.parent.name,decisionId=d["decisionId"],decision=proposed,**_origin(d,photo),
                reviewer=photo.get("reviewer"),reviewedAt=photo.get("reviewedAt"),sentBy=actor,flagged=body.flagged)
-    part = _part(d)
-    pixels = _picture(file)
-    _frozen_marks(project, store.metadata(project)[0].get("fieldHoldout", {}))  # photos read here are remembered
     with store.project_lock(project):
-        _require_unchanged(project, d)
         state=store.read_state(project)
         digest=d["photoHash"]
         if digest in state.get("fieldHoldout",{}):
             raise ApiV2Error(409,"reserved_holdout","고정 평가 사진은 학습에 사용할 수 없습니다.")
-        parts = _sent_parts(project, {digest}).get(digest, set()) | ({part} - {None})
-        if not {("picture", pixels), *(("part", name) for name in parts)}.isdisjoint(
-                _frozen_marks(project, state.get("fieldHoldout", {}))):
-            raise ApiV2Error(409, "reserved_holdout", "같은 부품의 사진이 고정 평가에 있어 학습에 사용할 수 없습니다.")
         pid=next((k for k,p in state["photos"].items() if p.get("sha256")==digest),None)
         existing = pid is not None
         if not pid:
             jid=receiving.reserve(project)["id"]
             receiving.advance(project,jid,"queued","waiting")
+            name=Path(d["name"]).name
             try:
-                name = _import_name(d["name"], file)
                 with file.open("rb") as stream:
                     job=routes._import(request,project,[(Path(name),UploadFile(stream,filename=name))],None,None,jid)
                 pid=job["keptPhotoIds"][0]
@@ -530,9 +300,7 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
                 receiving.finish(project,jid,True)
         with store.transaction(project) as state:
             item=state.setdefault("fieldCandidates",{}).setdefault(digest,dict(photoId=pid,events=[],sentAt=time.time()))
-            # A number that was once known is never forgotten, whichever request comes again.
-            item.update(photoId=pid, partId=part or item.get("partId"),
-                        parts=sorted(parts | set(item.get("parts") or ()) | ({item.get("partId")} - {None})))
+            item["photoId"]=pid
             # A retry of the latest send is idempotent. A → B → A is a new
             # proposal, otherwise the history would still describe B.
             previous = _restore(item["events"][-1], {d["decisionId"]: d}) if item["events"] else {}
@@ -540,8 +308,6 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
             if changed:
                 item["events"].append({**event, "sentAt": time.time()})
             p=state["photos"][pid]
-            if part and not existing:
-                p["groupKey"] = part  # the photos of one part stay together in every split
             pending = not p.get("label") and not p.get("reviewed") and proposed is not None
             if pending:
                 if existing and (changed or p.get("pendingLabel") != proposed):
@@ -603,19 +369,6 @@ def field_summary(project_id:str,request:Request) -> FieldSummary:
                 reasons=["confirmed_field_photos_at_least_10"] if suggest else [])
 
 
-def _picture(file):
-    with file.open("rb") as stream, Image.open(stream) as image:
-        return duplicate_labels.pixel_digest(image)
-
-
-class _Staged:
-    """The checked bytes of a line photo in a file of their own, ready to be moved into the evaluation set."""
-
-    def __init__(self, path, data):
-        self.path = path
-        path.write_bytes(data)
-
-
 @router.post("/holdout",openapi_extra=policy("write",Freeze))
 def freeze_holdout(project_id:str,request:Request,body:Freeze) -> HoldoutSize:
     project=routes._project(request)
@@ -632,75 +385,45 @@ def freeze_holdout(project_id:str,request:Request,body:Freeze) -> HoldoutSize:
         return ApiV2Error(409, code, f"평가 목록 {index}번 사진은 {reason} 이 사진을 목록에서 빼고 다시 시도하십시오.",
                           details={"staleDecisionId": did})
 
-    if store.metadata(project)[0].get("fieldHoldout"):
-        raise ApiV2Error(409,"already_frozen","평가 사진이 이미 고정되었습니다.")
-    folder=store.v2_dir(project)/"field-holdout"
-    folder.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".line-", dir=folder) as aside:
-        # The photos of line records are read here, before the lock that every answer to the line takes.
-        lines, pictures, numbers = {}, {}, {}
-        for index, did in enumerate(dict.fromkeys(body.decisionIds)):
-            d, p, file = selected(did)
-            pictures[d["photoHash"]] = _picture(file)
-            if d["source"] == "api":
-                lines[did] = d, p, _Staged(Path(aside) / str(index), file.read_bytes())
-        numbers = _sent_parts(project, set(pictures))
-
-        with store.transaction(project) as state:
-            if state.get("fieldHoldout"):
-                raise ApiV2Error(409,"already_frozen","평가 사진이 이미 고정되었습니다.")
-            catalog = {p.get("sha256") for p in state["photos"].values()}
-            trained = _training_marks(project, state)
-            frozen, truths = {}, {}
-            for index, did in enumerate(body.decisionIds, 1):
-                if did in lines:
-                    d, p, _ = lines[did]
-                    _require_unchanged(project, d)
-                else:
-                    d,p,_=selected(did)
-                digest=d["photoHash"]
-                parts = numbers.get(digest, set()) | ({_part(d)} - {None})
-                if inspection.failed(p) or _closed(d, p):
-                    raise invalid(index, did, "처리하지 못해 비교에 쓸 수 없습니다.")
-                if d.get("sorting"):
-                    raise invalid(index, did, "종류만 분류해 합격·불합격 비교에 쓸 수 없습니다.")
-                if digest in catalog or ("picture", pictures[digest]) in trained:
-                    raise invalid(index, did, "이미 프로젝트에 있습니다.")
-                if digest in state.get("frozenTrainingSplits", {}):
-                    raise invalid(index, did, "이미 학습 자료에 포함되었습니다.")
-                if did in lines and not parts:
-                    raise invalid(index, did, "부품 번호가 없어 같은 부품의 다른 사진이 학습에 있는지 확인할 수 없습니다.",
-                                  "part_unnumbered")
-                if not trained.isdisjoint(("part", part) for part in parts):
-                    raise invalid(index, did, "같은 부품의 다른 사진이 이미 프로젝트에 있습니다.")
-                if not p.get("reviewer") or p.get("decision") not in ("OK","NG"):
-                    raise invalid(index, did, "사람의 합격·불합격 판정이 없습니다.")
-                if _unsettled(d, state):
-                    raise ApiV2Error(409, decision_records.SECOND_CHECK_PENDING,
-                                     f"평가 목록 {index}번 사진은 두 사람 확인을 마친 뒤에 고정할 수 있습니다.",
-                                     details={"staleDecisionId": did})
-                if truths.setdefault(pictures[digest], p["decision"]) != p["decision"]:
+    with store.transaction(project) as state:
+        if state.get("fieldHoldout"):
+            raise ApiV2Error(409,"already_frozen","평가 사진이 이미 고정되었습니다.")
+        catalog = {p.get("sha256") for p in state["photos"].values()}
+        frozen={}
+        folder=store.v2_dir(project)/"field-holdout"
+        folder.mkdir(exist_ok=True)
+        for index, did in enumerate(body.decisionIds, 1):
+            d,p,file=selected(did)
+            digest=d["photoHash"]
+            if inspection.failed(p) or _closed(d, p):
+                raise invalid(index, did, "처리하지 못해 비교에 쓸 수 없습니다.")
+            if d.get("sorting"):
+                raise invalid(index, did, "종류만 분류해 합격·불합격 비교에 쓸 수 없습니다.")
+            if digest in catalog:
+                raise invalid(index, did, "이미 프로젝트에 있습니다.")
+            if digest in state.get("frozenTrainingSplits", {}):
+                raise invalid(index, did, "이미 학습 자료에 포함되었습니다.")
+            if not p.get("reviewer") or p.get("decision") not in ("OK","NG"):
+                raise invalid(index, did, "사람의 합격·불합격 판정이 없습니다.")
+            if _unsettled(d, state):
+                raise ApiV2Error(409, decision_records.SECOND_CHECK_PENDING,
+                                 f"평가 목록 {index}번 사진은 두 사람 확인을 마친 뒤에 고정할 수 있습니다.",
+                                 details={"staleDecisionId": did})
+            if digest in frozen:
+                if frozen[digest]["decision"] != p["decision"]:
                     raise invalid(index, did, "목록에 있는 같은 사진과 판정이 다릅니다.", "conflicting_truth")
-                if digest in frozen:
-                    # Whichever of them stays, the photo keeps every number it was sent under.
-                    parts |= set(frozen[digest]["parts"])
-                    frozen[digest]["parts"] = sorted(parts)
-                    # A duplicate must not erase a trial marker based on selection order.
-                    if not d.get("trial"):
-                        continue
-                frozen[digest]=dict(decision=p["decision"], decisionId=did, name=d["name"], reviewer=p["reviewer"],
-                                    partId=_part(d), parts=sorted(parts), pixelSha256=pictures[digest],
-                                    trial=bool(d.get("trial")), sorting=False)
-            for digest,item in frozen.items():
-                if item["decisionId"] in lines:
-                    lines[item["decisionId"]][2].path.replace(folder/digest)
+                # A duplicate must not erase a trial marker based on selection order.
+                if not d.get("trial"):
                     continue
-                _,_,src=selected(item["decisionId"])
-                data=src.read_bytes()
-                if hashlib.sha256(data).hexdigest()!=digest:
-                    raise ApiV2Error(409,"original_changed","평가 원본이 변경되었습니다.")
-                (folder/digest).write_bytes(data)
-            state.update(fieldHoldout=frozen,fieldFrozenAt=time.time())
+            frozen[digest]=dict(decision=p["decision"], decisionId=did, name=d["name"], reviewer=p["reviewer"],
+                                trial=bool(d.get("trial")), sorting=False)
+        for digest,item in frozen.items():
+            _,_,src=selected(item["decisionId"])
+            data=src.read_bytes()
+            if hashlib.sha256(data).hexdigest()!=digest:
+                raise ApiV2Error(409,"original_changed","평가 원본이 변경되었습니다.")
+            (folder/digest).write_bytes(data)
+        state.update(fieldHoldout=frozen,fieldFrozenAt=time.time())
     return {"count":len(frozen)}
 
 

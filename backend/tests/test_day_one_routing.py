@@ -18,8 +18,7 @@ from PIL import Image
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
 from backend.api.v2 import verdict
-from backend.tests.photo_shown import look
-from backend.tests.test_api_v2 import save_good_label, seen, create, png, server  # noqa: F401  (fixtures)
+from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixtures)
 from backend.tests.test_field_evidence import config, confirm
 
 
@@ -89,12 +88,12 @@ def test_reinspection_explains_an_inherited_review_after_the_gate_opens(tmp_path
         paired = evidence.assign(db, opened, "paired", "same", "run", None, False, True)
         fresh = evidence.assign(db, opened, "new", None, "run", None, False, True)
     assert evidence.route("OK", before)["reason"] == "pass_candidate_held"
-    assert repeated["stream"] == "held" and not repeated["newBundle"] and not repeated["suspended"]
-    assert not repeated["automaticPass"]
-    assert evidence.route("OK", repeated) == dict(verdict="REVIEW", heldModelGood=False, reason="inherited_review")
-    assert "같은 사진" in reason_message("inherited_review")
-    # Another photo under the same number may be another part: it has a draw of its own (0% here).
-    assert paired["stream"] == "unsampled" and not paired["newBundle"] and paired["automaticPass"]
+    for item in (repeated, paired):
+        assert item["stream"] == "held" and not item["newBundle"] and not item["suspended"]
+        assert not item["automaticPass"]
+        assert evidence.route("OK", item) == dict(
+            verdict="REVIEW", heldModelGood=False, reason="inherited_review")
+    assert "같은 부품" in reason_message("inherited_review")
     assert fresh["automaticPass"] and evidence.route("OK", fresh) is None
 
 
@@ -254,7 +253,7 @@ def test_classification_report_and_inspection_agree_photo_by_photo(server, monke
     for name in ("good", "defect"):
         api.post(f"/api/v2/projects/{pid}/labels", json={"name": name})
     patch = {"normalLabel": "good"} if stricter is None else {"normalLabel": "good", "reviewThreshold": stricter}
-    assert api.patch(f"/api/v2/projects/{pid}", headers=seen(api, f"/api/v2/projects/{pid}"), json=patch).status_code == 200
+    assert api.patch(f"/api/v2/projects/{pid}", json=patch).status_code == 200
     root = tmp_path / "model"
     root.mkdir()
     fake = FakeClassifier(root, {shade: out for shade, (_, out) in CLASSIFIED.items()})
@@ -284,7 +283,7 @@ def test_classification_report_and_inspection_agree_photo_by_photo(server, monke
 
     # Replaying today's policy still reads the original test photos and class names. The two normal
     # labels can exchange roles with no change to the confusion matrix or even the total review count.
-    save_good_label(api, f"/api/v2/projects/{pid}", "defect").raise_for_status()
+    api.patch(f"/api/v2/projects/{pid}", json={"normalLabel": "defect"}).raise_for_status()
     live = dict(store.metadata(project)[0], photos={})
     current = inspection.run_policy(project, "model", live)
     assert current["normalLabel"] == "defect" and current["automaticPassSuspended"]
@@ -339,8 +338,6 @@ def _fake_predict(monkeypatch, outputs):
         with Image.open(io.BytesIO(data)) as image:
             return dict(outputs[_shade(image.convert("RGB"))], modelId=model_id, name=name)
     monkeypatch.setattr(inspection.routes, "_predict", predict)
-    # The faked prediction is the engine: the stand-in model has no folder that could be opened before the first photo.
-    monkeypatch.setattr(inspection, "open_runtime", lambda *_: None)
 
 
 def _fake_policy(monkeypatch, threshold):
@@ -548,16 +545,12 @@ def test_delete_preserves_pending_field_reviews_until_last_agreement(server, mon
     assert row["verdict"] == "REVIEW"
     retained()
     waiting(True)
-    second_person = inspection.actor
     monkeypatch.setattr(inspection, "actor", lambda request: "first")
-    look(api, run, 1)
     api.post(run + "/photos/1/decision", json={"decision": candidate, "revision": 0,
                                                "policyRevision": policy}).raise_for_status()
     retained()
     waiting(False)
     item, = api.get(base + "/review?summary=true&kind=second&source=inspection").json()["items"]
-    monkeypatch.setattr(inspection, "actor", second_person)
-    look(api, run, 1)
     for action in ("claim", "agree"):
         api.post(base + "/review/actions", json={"item": item["id"], "action": action}).raise_for_status()
     assert api.delete(run).json()["deletedAt"] and not root.exists()
@@ -718,7 +711,7 @@ def test_forecast_reject_sample_is_the_inspection_draw_photo_by_photo(server, mo
     app, api, pid, project = _held_project(server, monkeypatch, "classification", percent=50)
     for name in ("good", "defect"):
         api.post(f"/api/v2/projects/{pid}/labels", json={"name": name})
-    assert save_good_label(api, f"/api/v2/projects/{pid}", "good").status_code == 200
+    assert api.patch(f"/api/v2/projects/{pid}", json={"normalLabel": "good"}).status_code == 200
     shades = list(range(100, 140))
     outputs = {shade: ("defect", .9999) for shade in shades}
     root = tmp_path / "model"
@@ -821,7 +814,7 @@ def test_project_normal_role_never_falls_back_to_a_previous_model_class(server, 
     (folder / "model_meta.json").write_text(json.dumps(fake.metadata))
     monkeypatch.setattr(runtime, "classifier", lambda *a, **k: fake)
     monkeypatch.setattr(inspection, "classifier", lambda *a, **k: fake)
-    save_good_label(api, base, "good").raise_for_status()
+    api.patch(base, json={"normalLabel": "good"}).raise_for_status()
     approval = dict(expectedModelId=model_id, allowException=True, reason="최초 조건 확인",
                     expectedRevision=api.get(base + "/operations-status").json()["passCriterionRevision"],
                     confirmation="자동 합격 허용")
@@ -834,7 +827,7 @@ def test_project_normal_role_never_falls_back_to_a_previous_model_class(server, 
     before = inspection.freeze_policy(project, model_id)
     assert before["mode"] == "inspection"
     assert not inspection.crossed_normal_role(store.metadata(project)[0], before)
-    save_good_label(api, base, "new").raise_for_status()
+    api.patch(base, json={"normalLabel": "new"}).raise_for_status()
     state = store.read_state(project)
     assert not state.get("autoPassException") and not state.get("autoOkOverride")
     assert state["passCriterionHistory"][-1]["allowException"] is False
@@ -846,11 +839,11 @@ def test_project_normal_role_never_falls_back_to_a_previous_model_class(server, 
     rejected = api.put(base + "/pass-criterion", json=approval)
     assert rejected.status_code == 409 and rejected.json()["code"] == "exception_miss_bound_exceeded"
     # A real role switch must not be accepted as a renaming of the original good label.
-    save_good_label(api, base, "defect").raise_for_status()
+    api.patch(base, json={"normalLabel": "defect"}).raise_for_status()
     switched = routes._field_policy(project, model_id, fake, store.read_state(project))
     assert switched["reviewAllNormal"] and switched["reason"] == "normal_label_changed"
     assert api.put(base + "/pass-criterion", json=approval).status_code == 409
-    save_good_label(api, base, "good").raise_for_status()
+    api.patch(base, json={"normalLabel": "good"}).raise_for_status()
     state = store.read_state(project)
     assert inspection.crossed_normal_role(state, before)
     assert designation.pass_criterion(state, model_id, None)["rule"] == "held"
@@ -868,7 +861,7 @@ def test_role_change_between_prediction_and_publication_holds_folder_and_line(se
     fake = FakeClassifier(tmp_path, {80: ("good", .9999)})
     monkeypatch.setattr(runtime, "classifier", lambda *a, **k: fake)
     monkeypatch.setattr(inspection, "classifier", lambda *a, **k: fake)
-    save_good_label(api, base, "good").raise_for_status()
+    api.patch(base, json={"normalLabel": "good"}).raise_for_status()
     admitted = store.metadata(project)[0]["normalRevision"]
 
     def change_during_prediction(*args, **kwargs):

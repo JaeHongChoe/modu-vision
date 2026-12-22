@@ -6,10 +6,8 @@ import type {
   WebhookState,
   Action,
   Flag,
-  LabelCorrection,
   LabelRejection,
   LineConfirmation,
-  LineConfirmed,
   LineDecision,
   PassCopyRef,
   ReviewGroup,
@@ -17,10 +15,10 @@ import type {
   ReviewQueueView,
   backend__api__v2__review_queue__Settings as CheckSettings,
 } from './generated';
-import type { QueryClient } from '@tanstack/react-query';
 import { permission, settings } from '../messages.access';
 import { ApiError } from './types';
 import type { Http } from './http/client';
+import type { SettlementState } from './inspection';
 
 export type Member = {
   userId: string;
@@ -41,8 +39,7 @@ export type Snapshot = {
 };
 export type QueueItem = {
   id: string;
-  kind:
-    'photo' | 'inspection' | 'line' | 'blocked' | 'proposal' | 'expert' | 'second' | 'correction';
+  kind: 'photo' | 'inspection' | 'line' | 'blocked' | 'proposal' | 'expert' | 'second';
   revision?: number | null;
   originalUrl?: string | null;
   at?: string | null;
@@ -54,12 +51,14 @@ export type QueueItem = {
   /** 이 기록을 보낸 라인 키와 그때의 장비 이름. 저장하기 전의 기록에는 없다. */
   lineSender?: { id: string; name?: string | null } | null;
   /** 라인 기록이 기다리는 이견: 효력이 남아 있는 판정과 다른 의견 (담당자가 이견 정리로 정리한다) */
-  disagreement?: { decision: 'OK' | 'NG'; opinion?: 'OK' | 'NG' | null } | null;
+  disagreement?: {
+    decision: 'OK' | 'NG';
+    opinion?: 'OK' | 'NG' | null;
+    settlement?: SettlementState | null;
+  } | null;
   /** 사진 없는 라인 기록: 라인에 자동으로 답한 판정과 재검이 된 사유 */
   automaticResult?: '합격' | '불합격' | '재검' | null;
   reasonText?: string | null;
-  /** 볼 사진이 없는 라인 기록: 원본을 보관하지 않은 이유 */
-  originalNote?: string | null;
   photoId?: string;
   run?: string;
   claimedBy: string | null;
@@ -85,9 +84,6 @@ export type QueueItem = {
   sorting?: boolean;
   /** 두 번째 확인에서 반려되어 다시 확인할 사진 (반려 사유와 반려 전 이름표) */
   rejection?: LabelRejection | null;
-  /** 다른 사람이 맡긴 이름표 확인: 원래 이름표와 제안. 확정 전에는 사진이 원래 이름표를 그대로 쓴다. */
-  correction?: LabelCorrection | null;
-  flaggedBy?: string | null;
 };
 /** 맡은 지 이 시간이 지나면 서버가 맡기를 자동으로 푼다 (review_claims.CLAIM_TTL) */
 export const CLAIM_MINUTES = 30;
@@ -97,17 +93,6 @@ export function expectedClaim(item: Pick<QueueItem, 'claimedBy' | 'claimedAt'>) 
   return item.claimedBy && item.claimedAt
     ? { claimedBy: item.claimedBy, claimedAt: item.claimedAt }
     : ('mine' as const);
-}
-
-/**
- * 두 번째 확인을 맡는 동안에는 담당자에게도 앞선 판정을 보내지 않는다. 맡기 전에 받아 둔 이 프로젝트의 화면 자료를
- * 버려, 이어서 여는 화면이 서버의 가린 답을 다시 읽게 한다.
- */
-export function forgetVerdicts(cache: QueryClient, id: string) {
-  cache.removeQueries({
-    type: 'inactive',
-    predicate: ({ queryKey }) => queryKey[0] !== 'review-queue' && queryKey.includes(id),
-  });
 }
 
 export type TodayReview = {
@@ -121,8 +106,6 @@ export type PassCopyRecord = {
   actor: string;
   note: string;
   items: PassCopyRef[];
-  /** 등록을 해제한 폴더에서 사람이 꺼낸 사본 */
-  removedCopies?: { run: string; photoId: number; file: string; folder: string }[];
 };
 
 /** 두 사람 확인 비율을 올리면 이미 내린 판정 중 몇 건에 미치는지 (서버 second_check_raise.preview) */
@@ -178,7 +161,7 @@ export interface ProjectAccessApi {
   startCheck?(
     id: string,
   ): Promise<{ running: boolean; done?: number | null; total?: number | null }>;
-  confirmLine?(id: string, decisionId: string, body: LineConfirmation): Promise<LineConfirmed>;
+  confirmLine?(id: string, decisionId: string, body: LineConfirmation): Promise<LineDecision>;
   /** 담당자의 이견 정리: 라인 기록에 남길 판정과 사유. 정리할 이견이 없으면 ApiError('nothing_to_settle'). */
   settleLine?(
     id: string,
@@ -210,7 +193,7 @@ async function readPassCopyHistory(http: Http, path: string): Promise<PassCopyRe
     if (!Array.isArray(history)) throw invalid();
     for (const row of history) {
       if (row?.event !== 'pass_copy_acknowledged') continue;
-      const { event, at, actor, note, items, removedCopies } = row;
+      const { event, at, actor, note, items } = row;
       if (
         typeof at !== 'string' ||
         !Number.isFinite(Date.parse(at)) ||
@@ -225,7 +208,7 @@ async function readPassCopyHistory(http: Http, path: string): Promise<PassCopyRe
         )
       )
         throw invalid();
-      records.push({ event, at, actor, note, items, ...(removedCopies && { removedCopies }) });
+      records.push({ event, at, actor, note, items });
     }
     if (history.length < limit) break;
   }
@@ -353,7 +336,7 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
     linePhotoUrl: (id, decisionId) => http.url(line(id, decisionId) + '/photo'),
     startCheck: (id) => http.get(base(id) + '/start-check'),
     confirmLine: (id, decisionId, body) =>
-      put<LineConfirmed>(line(id, decisionId) + '/confirmation', body),
+      put<LineDecision>(line(id, decisionId) + '/confirmation', body),
     settleLine: (id, decisionId, body) =>
       put<LineDecision>(line(id, decisionId) + '/settlement', body),
   };

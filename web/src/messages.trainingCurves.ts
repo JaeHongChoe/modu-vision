@@ -76,7 +76,7 @@ export const curves = {
   progress: (done: number, total: number | null | undefined) =>
     total ? `${ko(total)}회 중 ${ko(done)}회 기록` : `${ko(done)}회 기록`,
   validationOnly:
-    '검증 점수는 검증 사진으로만 측정합니다. 시험 사진은 학습 중에 쓰지 않으므로 모델 목록의 시험 결과와 다를 수 있습니다.',
+    '검증 점수는 검증 사진으로만 잽니다. 시험 사진은 학습 중에 쓰지 않으므로 모델 목록의 시험 결과와 다를 수 있습니다.',
   live: '학습 중에는 몇 초마다 새 회차를 더합니다.',
   waiting: '회차별 기록을 기다리는 중입니다. 학습 진행보다 몇 초 늦게 표시될 수 있습니다.',
   partialRecord:

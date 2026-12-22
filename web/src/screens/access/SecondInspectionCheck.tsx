@@ -10,7 +10,6 @@ import { FormError } from '../../components/FormError';
 import { useToast } from '../../components/Toast';
 import { claim as C } from '../../messages.access';
 import { secondCheck as M } from '../../messages.inspect';
-import { reviewFlow as RF } from '../../messages.review';
 import { usePersonName } from '../TeamSession';
 import { firstDecision, target } from './TodayQueue';
 import { confirmButtonHandlers, useConfirmGuard } from '../inspection/useConfirmGate';
@@ -257,13 +256,11 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
       <p className="small muted" role="status">
         {save.isPending
           ? M.saving
-          : guard?.covered
-            ? RF.notInView
-            : guard?.early
-              ? M.tooEarly
-              : blind
-                ? M.blind.note
-                : M.disagreeNote}
+          : guard?.early
+            ? M.tooEarly
+            : blind
+              ? M.blind.note
+              : M.disagreeNote}
       </p>
       <div>
         <LinkButton disabled={save.isPending || release.isPending} onClick={() => release.mutate()}>

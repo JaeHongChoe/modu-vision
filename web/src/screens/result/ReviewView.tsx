@@ -1,6 +1,5 @@
 import { JudgeError } from './JudgeError';
-import { AskLabelButton, RequestNote, useCanAsk, useLabelRequests } from '../access/LabelRequest';
-import type { LabelRequestView } from '../../api/labelRequests';
+import { RelabelGoodDialog, isMissedDefectToGood } from './RelabelGoodDialog';
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import {
   useCapabilities,
@@ -32,7 +31,6 @@ import {
   HeatmapImage,
   useExplanation,
   useExplanationAvailable,
-  useMapSwitch,
 } from '../../components/HeatmapOverlay';
 import { PhotoMarks } from '../../components/PhotoView';
 import { explanation as X } from '../../messages.explanation';
@@ -46,7 +44,6 @@ import { ScoreBlock } from '../../components/ScoreBlock';
 import { Pill, Tag } from '../../components/Tag';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { labelTone } from '../../domain/dataset';
-import { mapStartsOn } from '../../domain/explanation';
 import { inspectionTask, TASKS } from '../../domain/tasks';
 import { groupWrong, wrongKind } from '../../domain/wrong';
 import { classReview } from '../../messages.routing';
@@ -97,6 +94,8 @@ export function ReviewView({ project, results: R }: ReviewProps) {
     : areaScope;
   usePageTitle(app.steps.result, project.name);
   const resolve = useResolveWrongPhoto(project.id);
+  /** 이름표를 양품으로 바꾸려는 놓친 불량 사진 (사유를 적어 확인한 뒤에만 바꾼다) */
+  const [toGood, setToGood] = useState<WrongPhoto | null>(null);
   const samples = useTestSamples(project.id);
   const judge = useJudgePhoto(project.id, choice);
   const judgeBox = useRef<HTMLDivElement>(null);
@@ -142,7 +141,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
           ? // 현장 확인의 놓침은 검증 사진의 놓침이 아니다 (현장 근거가 있으면 검증 몫만)
             (evidence.validation?.misses ?? (evidence.field ? undefined : evidence.misses))
           : undefined;
-  const held = folderPassHeld(evidence);
+  const held = folderPassHeld(evidence, project.activeModelId);
   const missedNow =
     R.dense?.next === 'boxLimit'
       ? undefined
@@ -265,18 +264,12 @@ export function ReviewView({ project, results: R }: ReviewProps) {
       <ThresholdPreviewCard
         project={project}
         testFacts={R.evaluationFacts?.split === 'test' ? R.evaluationFacts : undefined}
-        decided={{
-          missed: missedNow,
-          misclassifiedDefects: classErrors,
-          missedLocations: R.evaluationFacts?.missedLocations,
-        }}
       />
       <PhotoSet opened={cellPhotos} onClose={() => setCellPhotos(null)} />
 
       {R.detection && (
         // 검출의 오판정 사진은 본문 폭 전체의 격자로 둔다 (좁은 왼쪽 열에 쌓으면 화면이 끝없이 길어진다)
         <DetectionMistakeGrid
-          projectId={project.id}
           mistakes={R.detection.mistakes}
           currentLabels={Boolean(R.detection.currentLabels)}
           oriented={Boolean(R.detection.oriented)}
@@ -297,7 +290,6 @@ export function ReviewView({ project, results: R }: ReviewProps) {
               original={original}
               wrong={R.wrong}
               task={task}
-              sorting={sorting || task === 'kinds'}
               normalLabel={sorting ? null : project.normalLabel}
               projectId={project.id}
               busy={resolve.isPending}
@@ -307,10 +299,33 @@ export function ReviewView({ project, results: R }: ReviewProps) {
                   ? { id: resolve.variables.wrongId, message: resolve.error.message }
                   : null
               }
-              onAction={(w, action) =>
-                resolve.mutate({ wrongId: w.id, action, correction: w.correction })
-              }
+              onAction={(w, action) => {
+                if (
+                  action === 'relabel' &&
+                  isMissedDefectToGood(w, sorting ? null : project.normalLabel)
+                )
+                  setToGood(w);
+                else resolve.mutate({ wrongId: w.id, action, correction: w.correction });
+              }}
             />
+            {!sorting && project.normalLabel && (
+              <RelabelGoodDialog
+                photo={toGood}
+                normalLabel={project.normalLabel}
+                busy={resolve.isPending}
+                onCancel={() => setToGood(null)}
+                onConfirm={(reason) => {
+                  if (!toGood) return;
+                  resolve.mutate({
+                    wrongId: toGood.id,
+                    action: 'relabel',
+                    correction: toGood.correction,
+                    reason,
+                  });
+                  setToGood(null);
+                }}
+              />
+            )}
             <details className="adv detail-metrics">
               <summary>{M.detailSummary}</summary>
               <div className="body">
@@ -513,7 +528,6 @@ function WrongList({
   original,
   wrong,
   task,
-  sorting,
   normalLabel,
   projectId,
   busy,
@@ -527,7 +541,6 @@ function WrongList({
   original?: string;
   wrong: WrongPhoto[];
   task: Project['task'];
-  sorting: boolean;
   normalLabel: string | null;
   projectId: string;
   busy: boolean;
@@ -535,17 +548,13 @@ function WrongList({
 }) {
   const groups = groupWrong(wrong, normalLabel);
   const flat = groups.flatMap((g) => g.items);
-  const { latest } = useLabelRequests(projectId);
-  const canAsk = useCanAsk(projectId);
   const [zoom, setZoom] = useState<number | null>(null);
   const [shown, setShown] = useState(WRONG_PAGE);
-  // 모델이 본 곳: 목록에서는 꺼 두고, 크게 보기에서는 불량으로 답한 사진만 켜 둔다. 판정·점수·순서와 무관하다.
-  const startsOn = (w: WrongPhoto) =>
-    mapStartsOn(w.ai.label, [normalLabel], sorting, w.answeredGood);
+  // 모델이 본 곳: 목록에서는 꺼 두고, 크게 보기에서는 켜 둔다. 판정·점수·순서와 무관한 표시다.
   const [listMaps, setListMaps] = useState(false);
+  const [zoomMap, setZoomMap] = useState(true);
   const [opacity, setOpacity] = useState(60);
   const zoomed = zoom !== null ? flat[zoom] : undefined;
-  const [zoomMap, setZoomMap] = useMapSwitch(zoomed?.id, zoomed !== undefined && startsOn(zoomed));
   const explained = useExplanationAvailable(flat.find((w) => w.explanationUrl)?.explanationUrl);
   const map = useExplanation(zoomed?.explanationUrl, zoomMap && zoomed !== undefined);
   const mapUrl = zoomMap && map.data?.available ? (map.data.mapUrl ?? null) : null;
@@ -582,7 +591,6 @@ function WrongList({
             {X.listToggle}
           </label>
           <span className="small muted">{X.note}</span>
-          {!sorting && <span className="small muted">{X.listSkipsGood}</span>}
         </div>
       )}
       {groups.map((g) => (
@@ -610,11 +618,7 @@ function WrongList({
                 <WrongCard
                   key={w.id}
                   w={w}
-                  projectId={projectId}
-                  request={latest.get(w.photo.id)}
-                  canAsk={canAsk && w.actions.some((a) => a.action === 'relabel')}
-                  missed={g.kind === 'missed'}
-                  showMap={listMaps && startsOn(w)}
+                  showMap={listMaps}
                   index={i}
                   normalLabel={normalLabel}
                   busy={busy}
@@ -696,10 +700,6 @@ function WrongList({
 
 function WrongCard({
   w,
-  projectId,
-  request,
-  canAsk,
-  missed,
   showMap,
   index,
   normalLabel,
@@ -712,12 +712,6 @@ function WrongCard({
   canEdit: boolean;
   issue?: string;
   w: WrongPhoto;
-  projectId: string;
-  /** 이 사진의 마지막 이름표 확인 요청 */
-  request?: LabelRequestView;
-  canAsk: boolean;
-  /** 모델이 놓친 불량. 양품으로 바로 바꾸는 단추를 두지 않고 다른 사람에게 확인을 맡긴다. */
-  missed: boolean;
   /** 목록 사진에 모델이 본 곳을 겹친다 */
   showMap: boolean;
   index: number;
@@ -758,7 +752,6 @@ function WrongCard({
         </div>
         <p className="why">{w.reason}</p>
         {w.currentLabelNote && <p className="small">{w.currentLabelNote}</p>}
-        {request && <RequestNote projectId={projectId} request={request} />}
         {issue && (
           <p className="small wrong-issue" role="alert">
             {issue}
@@ -767,33 +760,22 @@ function WrongCard({
         <div className="acts">
           {w.resolution ? (
             <Pill>{w.resolution}</Pill>
-          ) : request?.state === 'open' ? null : (
-            <>
-              {!missed &&
-                w.actions
-                  .filter((a) => canEdit && a.action === 'relabel')
-                  .map((a) => (
-                    <div className="row" key={a.action}>
-                      <Button
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => onAction(a.action)}
-                        title={a.label}
-                      >
-                        {AB.relabelOnly}
-                      </Button>
-                      <span className="small muted">{a.label}</span>
-                    </div>
-                  ))}
-              {canAsk && (
-                <AskLabelButton
-                  projectId={projectId}
-                  photoId={w.photo.id}
-                  suggested={w.ai.label}
-                  disabled={busy}
-                />
-              )}
-            </>
+          ) : (
+            w.actions
+              .filter((a) => canEdit && a.action === 'relabel')
+              .map((a) => (
+                <div className="row" key={a.action}>
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => onAction(a.action)}
+                    title={a.label}
+                  >
+                    {AB.relabelOnly}
+                  </Button>
+                  <span className="small muted">{a.label}</span>
+                </div>
+              ))
           )}
         </div>
       </div>

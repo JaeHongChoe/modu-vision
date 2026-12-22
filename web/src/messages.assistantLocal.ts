@@ -76,7 +76,7 @@ export const assistantLocal = {
     lost: '접근 권한을 잃는 사용자',
     gained: '접근 권한을 얻는 사용자',
     affected: '기본 역할이 바뀌는 사용자',
-    unchanged: '현재 적용되는 역할이 바뀌는 사용자는 없습니다.',
+    unchanged: '지금 적용되는 역할이 바뀌는 사용자는 없습니다.',
     assignedOnly: '지정한 사람만 접근할 때는 팀 전체 기본 역할이 적용되지 않습니다.',
     count: (label: string, n: number) => `${label} ${num(n)}명`,
     list: '전체 명단 보기',
@@ -106,7 +106,8 @@ export const assistantLocal = {
     reset: (base: string) => `기본값(${base})`,
     quote: (value: string) => `‘${value}’`,
     change: (name: string, before: string, after: string) => `${name} · ${before} → ${after}`,
-    missEffect: '진행 중인 검사의 남은 사진에도 새 목표를 적용합니다. 이미 내린 판정은 유지됩니다.',
+    missEffect:
+      '진행 중인 검사의 남은 사진에도 새 목표를 적용하며 담당자의 조기 허용을 해제합니다. 이미 내린 판정은 유지됩니다.',
     shareEffect: '확인으로 보낼 양품 비율은 다음 학습부터 적용됩니다.',
     missing: '변경 전후의 설정을 확인할 수 없습니다. 거절한 뒤 프로젝트 설정을 확인하십시오.',
   },
@@ -120,16 +121,11 @@ export const assistantLocal = {
     `제외한 파일 중 ${num(count)}개는 ${reason}.`,
   removal: {
     missing: '삭제 범위를 확인할 수 없습니다. 거절한 뒤 프로젝트와 기록을 확인하십시오.',
-    photos: (photos: number, excluded: number) =>
-      `사진 ${num(photos)}장 · 제외한 사진 ${num(excluded)}장. 원본 파일과 이름표도 함께 삭제합니다.`,
-    models: (models: number, snapshots: number) =>
-      `모델 ${num(models)}개와 평가 결과 · 스냅샷 ${num(snapshots)}개`,
     records: (inspections: number, decisions: number) =>
       `검사 ${num(inspections)}건(시험·보관 포함) · 결정 기록 ${num(decisions)}건`,
     alerts: (pending: number, failed: number) =>
       `통보·메일 전송 대기 ${num(pending)}건 · 실패 ${num(failed)}건`,
-    effect:
-      '검사 사진과 결과, 결정 기록, 전송 목록도 삭제합니다. 이미 보낸 알림과 프로젝트 밖의 사본은 남습니다.',
+    effect: '이 기록과 전송 목록도 삭제합니다. 이미 보낸 알림과 프로젝트 밖의 사본은 남습니다.',
     backup: '필요한 자료는 먼저 백업하십시오.',
     done: '프로젝트를 삭제했습니다.',
     leftover:
@@ -212,32 +208,25 @@ export const assistantLocal = {
     multiple:
       '조회한 검사 중 확인이 필요한 검사가 있습니다. 검사별로 기록을 열어 최신 판정과 처리한 사진을 확인하십시오.',
     progress: '사진 처리 진행률',
-    pending: '확인 대기',
+    pending: '재검 대기',
     processingCheck: '처리 확인',
     reviewFirst: '사람이 판정을 확정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
     again: (n: number) => '재검토 필요 ' + num(n) + '장',
-    overlap: '재검토할 사진은 확인 대기에 포함됩니다.',
-    /** 첫 사람의 판정은 두 번째 사람이 동의하기 전에는 확정한 판정이 아니다 */
-    secondPending: (n: number) =>
-      '두 사람 확인 대기 ' + num(n) + '장. 두 번째 사람이 동의하기 전에는 확정한 판정이 아닙니다.',
-    secondAtCheck: (n: number) =>
-      '조회할 때 두 사람 확인 대기 ' +
-      num(n) +
-      '장이 있었습니다. 검사 기록에서 최신 판정을 확인하십시오.',
+    overlap: '재검토할 사진은 재검 대기에 포함됩니다.',
     checkOverlap:
-      '재검토할 사진이 확인 대기나 미처리 사진에 포함될 수 있습니다. 장수를 더하지 마십시오.',
+      '재검토할 사진이 재검 대기나 미처리 사진에 포함될 수 있습니다. 장수를 더하지 마십시오.',
     unknown:
-      '검사 수량을 확인할 수 없습니다. 검사 기록에서 처리한 사진과 확인 대기를 확인하십시오.',
+      '검사 수량을 확인할 수 없습니다. 검사 기록에서 처리한 사진과 재검 대기를 확인하십시오.',
     check: '검사 기록에서 최신 판정과 확인할 사진을 대조하십시오.',
     unprocessed: (left: string, pending: number | null) =>
       '조회 당시 ' +
       left +
-      (pending ? '과 확인 대기 ' + num(pending) + '장' : '') +
+      (pending ? '과 재검 대기 ' + num(pending) + '장' : '') +
       '이 있었습니다. 검사 기록을 대조한 뒤 판정하지 않은 사진은 다시 검사하십시오.',
     noStatus: '상태 확인 필요',
     atCheck: '조회 당시',
     noneAtCheck: '조회 당시 재검으로 남은 사진이 없습니다.',
-    checkCount: '입력한 사진과 검사 기록을 대조한 뒤 미처리 사진과 확인 대기를 확인하십시오.',
+    checkCount: '입력한 사진과 검사 기록을 대조한 뒤 미처리 사진과 재검 대기를 확인하십시오.',
     checkInput: '검사 대상이 빠지지 않았는지 입력 폴더나 첨부 목록과 대조하십시오.',
     received: '조회됨',
     noReceipt:
@@ -245,7 +234,7 @@ export const assistantLocal = {
     watchUnchecked:
       '실시간 검사 상태를 아직 확인하지 않았습니다. ‘검사 보기’에서 입력 폴더와 감시 상태를 확인하십시오.',
     batchUnchecked:
-      '검사 결과를 아직 확인하지 않았습니다. ‘검사 보기’에서 처리한 장수와 확인 대기를 확인하십시오.',
+      '검사 결과를 아직 확인하지 않았습니다. ‘검사 보기’에서 처리한 장수와 재검 대기를 확인하십시오.',
     unchecked:
       '시작을 요청한 검사 중 상태를 확인하지 않은 검사가 있습니다. 검사별로 기록을 열어 입력 상태와 처리한 장수를 확인하십시오.',
     watchChange: '실시간 검사 상태 변경',
@@ -260,17 +249,17 @@ export const assistantLocal = {
     filesAtCheck: (files: string, pending: number | null, stopped: boolean) =>
       '조회 당시 ' +
       files +
-      (pending ? '와 확인 대기 ' + num(pending) + '장이' : '가') +
+      (pending ? '와 재검 대기 ' + num(pending) + '장이' : '가') +
       ' 있었습니다. ' +
       (stopped
         ? '검사 기록을 대조한 뒤 판정하지 않은 파일은 다시 검사하십시오.'
         : '검사 기록에서 최신 판정을 확인하십시오.'),
     closedAtCheck:
-      '조회할 때는 확인 대기가 없었습니다. 판정은 바뀔 수 있으므로 검사 기록에서 최신 상태를 확인하십시오.',
+      '조회할 때는 재검 대기가 없었습니다. 판정은 바뀔 수 있으므로 검사 기록에서 최신 상태를 확인하십시오.',
     rawNotice: '모델 답변과 검사 기록이 다르면 검사 기록을 우선하십시오.',
     trial: '비운영 검사입니다. 결과는 자동 합격 근거가 되지 않습니다.',
     pendingAtCheck: (n: number) =>
-      '조회할 때 확인 대기 ' + num(n) + '장이 있었습니다. 검사 기록에서 최신 판정을 확인하십시오.',
+      '조회할 때 재검 대기 ' + num(n) + '장이 있었습니다. 검사 기록에서 최신 판정을 확인하십시오.',
   },
   operation: {
     missing:
@@ -363,16 +352,9 @@ export const assistantLocal = {
     fieldRisk: '표본 확인 비율을 낮추면 사람이 확인하는 사진이 줄어들 수 있습니다.',
     deadline: '이미 뽑은 표본의 기한은 늘어나지 않습니다.',
     hold: '검증이 끝날 때까지는 합격 후보도 사람이 확인합니다.',
+    /** 두 사람 확인은 꺼짐(0) 또는 켜짐(100)이다. 저장된 그 사이 값은 켜짐으로 읽는다 (review_claims.percent) */
     secondChange: (before: number, after: number) =>
-      `${before}% → ${after}%. ${after === 0 ? '두 번째 확인을 중지합니다.' : after < before ? '두 번째 확인을 줄입니다.' : '두 번째 확인을 늘립니다.'}`,
-    waiting: (n: number) =>
-      n === 0
-        ? '지금 두 사람 확인을 기다리는 검사 판정은 없습니다.'
-        : `이미 두 사람 확인을 기다리는 검사 판정 ${num(n)}건은 비율을 바꿔도 계속 기다립니다.`,
-    waitingLabels: (n: number) =>
-      `두 사람 확인을 기다리는 사진 이름표 ${num(n)}건은 새 비율에 따라 다시 정합니다.`,
-    waitingMissing:
-      '두 사람 확인을 기다리는 기존 판정의 건수를 확인할 수 없습니다. 거절한 뒤 다시 요청하십시오.',
+      `${before ? '켜짐' : '꺼짐'} → ${after ? '켜짐' : '꺼짐'}. ${after === 0 ? '두 번째 확인을 중지합니다. 기다리던 합격도 한 사람의 판정으로 확정됩니다.' : '사람이 내린 합격은 모두 두 번째 확인을 기다립니다.'}`,
     driftSaved: '저장한 허용 범위',
     readFresh: '열어 둔 입력란에는 이전 값이 남을 수 있습니다. 새 탭에서 허용 범위를 확인하십시오.',
     newTab: '새 탭',
@@ -665,7 +647,7 @@ export const assistantLocal = {
     '인터넷을 통해 외부 공급자에게 요청 내용과 작업 결과의 요약을 보냅니다. 회사 API 키가 필요합니다.',
   providerLocal: '사내 설치 모델 (OpenAI 호환 주소)',
   providerLocalHelp:
-    '허용 네트워크 안의 모델 서버(vLLM, Ollama, llama.cpp 서버 등)에만 요청을 보냅니다. 허용 네트워크의 기본값은 사설 주소와 이 서버 자신이며 설치 관리자가 바꿀 수 있습니다. 인터넷 연결이 없어도 쓸 수 있습니다.',
+    '사내망에 설치한 모델 서버(vLLM, Ollama, llama.cpp 서버 등)에만 요청을 보냅니다. 인터넷 연결이 없어도 쓸 수 있습니다.',
 
   /* ----- 설정: 사내 설치 모델 ----- */
   localTitle: '사내 설치 모델',
@@ -800,9 +782,7 @@ export const assistantLocal = {
 
   /* ----- 도우미 패널 ----- */
   panelLocal: (model: string) => `사내 설치 모델 · ${model}`,
-  /** 사내망 안에 머문다는 말은 허용 네트워크가 기본값일 때만 맞다 (backend/assistant/local_provider.py의 DEFAULT_NETWORKS) */
-  panelLocalNote:
-    '요청과 작업 결과는 관리자가 지정한 모델 서버로만 전달됩니다. 허용 네트워크가 기본 설정(사설 주소와 이 서버 자신)이면 사내망 밖으로 나가지 않습니다. 설치 관리자가 허용 네트워크를 바꾸면 전달 범위가 달라질 수 있습니다.',
+  panelLocalNote: '요청과 작업 결과는 사내 모델 서버로만 전달되며 사내망 밖으로 나가지 않습니다.',
   panelExternal: (model: string) => `외부 공급자 · ${model}`,
   panelExternalNote:
     '요청과 작업 결과의 요약이 외부 공급자에게 전달됩니다. 사진 파일은 보내지 않습니다.',

@@ -17,8 +17,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import designation, field_evidence, inspection_region, pass_progress, review_counts, routes, store
-from .review_counts import routed_counts
+from . import designation, field_evidence, inspection_region, review_claims, routes, store
 
 router = APIRouter(prefix="/projects/{project_id}")
 
@@ -34,8 +33,6 @@ class RoutedCounts(BaseModel):
     review: int
     reviewDefects: int
     reviewGood: int
-    reviewUnknown: int = 0
-    """Re-checked evaluation photos whose true answer is not on record: neither good nor defective."""
     rejectSample: float
     toPerson: float
     personShare: float
@@ -75,8 +72,7 @@ class DailyLoad(BaseModel):
 class StoredEvidence(BaseModel):
     split: str | None = None
     defects: int
-    missed: int | None = None
-    """None: no defective photo was compared, so whether one is missed was not measured. Never shown as zero."""
+    missed: int
     misclassifiedDefects: int | None = None
     missedLocations: int | None = None
     """Detection and segmentation: defective photos whose marked location was not found (separate from missed)."""
@@ -120,8 +116,44 @@ class RoutingForecast(BaseModel):
     defectPhotosToAdd: int | None = None
     fastest: list[Literal["add_defects_and_retrain", "retrain_without_misses", "confirm_defects",
                           "finish_pass_candidates"]] = []
-    progress: pass_progress.PassProgress | None = None
-    """Each condition of automatic pass with what is left, and two labelled estimates (pass_progress.py)."""
+
+
+def routed_counts(rows, held, percent, split=None, sampled=None):
+    """Counts of the evaluation photos by operating verdict and the share that reaches a person.
+
+    Held: rejects are sampled by the inspection's own draw (field_evidence.reject_sampled). ``sampled(row)`` answers
+    it for one reject row (True/False), or None when the photo's content is unknown, which counts the expected share.
+    Without ``sampled`` every reject counts the expected share. Open: the random audit is drawn per bundle at
+    inspection time, so the forecast counts its expected share of every scored photo."""
+    passed = sum(row["verdict"] == "OK" for row in rows)
+    rejected = sum(row["verdict"] == "NG" for row in rows)
+    review = sum(row["verdict"] == "REVIEW" for row in rows)
+    defects = sum(row["verdict"] == "REVIEW" and row.get("defective") is True for row in rows)
+    draws = []
+    if held:
+        draws = [sampled(row) if sampled else None for row in rows if row["verdict"] == "NG"]
+        sample = sum(1 for d in draws if d is True) + sum(d is None for d in draws) * percent / 100
+    else:
+        sample = (passed + rejected) * percent / 100
+    total = len(rows)
+    to_person = review + sample
+    from .calibration import interval95, person_interval95, upper95
+    selected = sum(d is True for d in draws)
+    unknown = sum(d is None for d in draws)
+    if unknown == len(draws) or (percent == 100 and selected + unknown == rejected):
+        low, high = person_interval95(review, total, percent)
+    else:
+        # With recorded draws the outcome is observed. If only some photo hashes
+        # are missing, span the possible outcomes instead of rounding an expectation.
+        low = interval95(review + selected, total)[0]
+        high = interval95(review + selected + (unknown if percent else 0), total)[1]
+    good = sum(row.get("defective") is False for row in rows)
+    good_rejected = sum(row.get("defective") is False and row["verdict"] == "NG" for row in rows)
+    return dict(split=split, photos=total, passed=passed, rejected=rejected, review=review, reviewDefects=defects,
+                reviewGood=review - defects, rejectSample=round(sample, 1), toPerson=round(to_person, 1),
+                personShare=to_person / total if total else 0.,
+                personShareLow=low, personShareHigh=high,
+                good=good, goodRejected=good_rejected, goodRejectUpper95=upper95(good_rejected, good))
 
 
 def reject_draw(applied, model_state, percent):
@@ -207,21 +239,16 @@ def field_batch(project, model_id, state, gate, percent):
     return {k: routed[k] for k in FieldBatch.model_fields}
 
 
-def forecast(request, project, model_id, seen=None):
-    """``seen`` collects what this answer was computed from, for the progress shown beside it (pass_progress.py)."""
+def forecast(request, project, model_id):
     from . import calibration
     from .report_tables import model_rows
     state = store.read_state(project)  # the label helpers read the photo table
-    percent = max(state.get("fieldAuditPercent", field_evidence.DEFAULT_AUDIT_PERCENT), state.get("secondCheckPercent", 0))
+    percent = max(state.get("fieldAuditPercent", field_evidence.DEFAULT_AUDIT_PERCENT), review_claims.percent(state))
     result, model_state, _, applied, rows, known = model_rows(request, project, model_id)
     held = applied.get("automaticPassSuspended") is not False
     split = result.get("split") or (rows[0].get("split") if rows else None)
     out = dict(modelId=model_id, held=held, auditPercent=percent, fastest=[])
     gate = field_gate(project, model_id, state) or {}
-    facts = designation.stored_pass_facts(project, state, model_id)
-    if seen is not None:
-        seen.update(state=state, applied=applied, gate=gate, percent=percent, split=split, facts=facts, rejectHeld=False,
-                    known=False, rows=[])
     reasons = (applied.get("fieldReason"), gate.get("reason"))
     # A previous model starts a fresh confirmation period when designated again.
     # The stored scores can describe its workload, but cannot authorize an immediate pass.
@@ -247,10 +274,7 @@ def forecast(request, project, model_id, seen=None):
         out.update(regionMismatch=mismatch, regionEvaluation=applied.get("regionEvaluation"),
                    regionHold=applied.get("regionHold"))
         known = False
-    reject_held = bool(known and rows and calibration.project_reject_hold(project, state, model_id))
-    if seen is not None:
-        seen.update(rows=rows, known=known, rejectHeld=reject_held)
-    if reject_held:
+    if known and rows and calibration.project_reject_hold(project, state, model_id):
         # automatic rejection is stopped for this model: its rejects go to a person, as in inspection
         rows = [dict(row, verdict="REVIEW") if row["verdict"] == "NG" else row for row in rows]
     if known and rows:
@@ -267,9 +291,10 @@ def forecast(request, project, model_id, seen=None):
                             toPersonLow=round(photos * counts["personShareLow"]) if counts["personShareLow"] is not None else None,
                             toPersonHigh=round(photos * counts["personShareHigh"]) if counts["personShareHigh"] is not None else None,
                             source="recent" if recent else "example", days=days)
+    facts = designation.stored_pass_facts(project, state, model_id)
     minimum = designation.minimum_defects(state)
     defects = facts["defects"] if facts else 0
-    missed = facts["missed"] if defects else None
+    missed = facts["missed"] if facts else 0
     located = (facts.get("missedLocations") if facts else None) or 0
     class_errors = (facts or {}).get("misclassifiedDefects")
     out["stored"] = dict(split=facts.get("split") if facts else None, defects=defects, missed=missed,
@@ -315,10 +340,4 @@ def routing_forecast(project_id: str, model_id: str, request: Request):
     """With the current setting, how many photos per day go to a person, and what automatic pass still needs."""
     project = routes._project(request)
     routes._model(request, project, model_id)
-    answer = review_counts.model_outlook(request, project, model_id)
-    from . import access
-    if access.hides_field_figures(project, store.metadata(project)[0], getattr(request.state, "team_actor", None)):
-        # What the confirmed photos add up to, and the steps that follow from it.
-        answer.update(field=None, fieldBatch=None, progress=None, fastest=[
-            step for step in answer["fastest"] if step not in ("finish_pass_candidates", "confirm_defects")])
-    return answer
+    return forecast(request, project, model_id)

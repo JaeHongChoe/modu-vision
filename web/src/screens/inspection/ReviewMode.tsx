@@ -10,7 +10,6 @@ import { RunRejectNotice } from '../operation/RejectSafetyNotice';
 import { HeldNote } from '../result/PassEvidence';
 import {
   ExplanationControls,
-  useMapSwitch,
   ExplanationLayer,
   useExplanation,
 } from '../../components/HeatmapOverlay';
@@ -27,6 +26,7 @@ import {
 import {
   ROW_PAGE,
   useCapabilities,
+  useInspection,
   useInspectionPhotoView,
   useInspectionUrls,
   useInspectionViewUrl,
@@ -39,7 +39,6 @@ import {
   type Project,
 } from '../../api';
 import { ZoomStage, type ZoomTiles } from '../../components/ZoomStage';
-import { mapStartsOn } from '../../domain/explanation';
 import { corners, type Rotated } from '../../domain/rotated';
 import { pixelsFor } from '../../domain/pixels';
 import { shortcuts as SC, stageNav as SN } from '../../messages.workscreen';
@@ -52,17 +51,21 @@ import { operation as O } from '../../messages.operation';
 import { Pill } from '../../components/Tag';
 import { useDismissibleToast } from '../../components/Toast';
 import { Readings } from '../reading/Readings';
+import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import {
   canDecide,
   decisionWord,
   watchPeriods,
   rowVerdict,
+  saidDecision,
   isAuditSample,
   inspectionOutlines,
   isCarried,
   isPending,
+  openReviewCount,
   previousDecisionLine,
+  recheckReason,
   runHeadline,
   reviewPrefetchCount,
   reviewRunStatus,
@@ -73,12 +76,12 @@ import {
   suspicionLevel,
 } from '../../domain/inspection';
 import { CarryPanel } from './CarryPanel';
-import { SettlePanel } from './SettlePanel';
+import { LastSettlement, SettlePanel } from './SettlePanel';
 import { common, inspection as M, photoPreparation } from '../../messages';
 import { scorePercentText } from '../../domain/thresholdText';
-import { formatStampSeconds, formatTimeOfDay } from '../../domain/format';
+import { formatTimeOfDay } from '../../domain/format';
 import { reviewFlow as RF } from '../../messages.review';
-import { reviewKeys as RK, watchHistory } from '../../messages.inspect';
+import { carryNotice, reviewKeys as RK, watchHistory } from '../../messages.inspect';
 import { currentLast, latestRow, remainingReview, useDecisions } from './useDecisions';
 import { photoKey, type ConfirmToken } from './confirmGate';
 import {
@@ -89,7 +92,6 @@ import {
 } from './useConfirmGate';
 import {
   isProcessingFailed,
-  isWithoutPhoto,
   modelOpinion,
   overturned,
   passConfirmation,
@@ -164,7 +166,6 @@ export function ReviewMode({
     claimed,
     saved,
     record,
-    close,
     undo,
     busy,
     undoing,
@@ -172,6 +173,8 @@ export function ReviewMode({
     events,
   } = useDecisions(project.id, run, rows, notify);
   const last = currentLast(recorded, rows);
+  /** 검사 요약을 받은 시각: 그 뒤에 기록한 확정은 요약의 재검 수에 아직 들어 있지 않다 */
+  const summaryAt = useInspection(project.id, run.id).dataUpdatedAt;
   const lastNormal = run.policy?.normalLabel ?? project.normalLabel;
   const periodFor = useMemo(() => watchPeriods(run, lastNormal), [run, lastNormal]);
   /** 합격 확정을 한 번 더 기다리는 사진 번호 (모델이 불량으로 본 사진) */
@@ -263,11 +266,14 @@ export function ReviewMode({
   const hasMore = more?.hasMore ?? false;
   const position = reviewPosition(at, rows.length, hasMore, more?.total, prepended);
   // 아직 읽지 않은 쪽이 있으면 읽은 줄만 세면 적게 보이므로 서버가 센 재검 수를 쓴다
-  // (연달아 확정하는 동안에는 다음 요약을 받을 때 줄어든다. 저장 중인 장수는 따로 보인다).
+  // (요약을 다시 읽기 전에 기록한 확정은 빼서, 빠르게 확정하는 동안에도 수가 멈추지 않는다).
   const remaining = remainingReview({
     loaded: loadedRemaining,
     hasMore: hasMore || more?.includesPending === false,
-    serverCount: run.reviewCount,
+    serverCount: openReviewCount(run),
+    summaryAt,
+    inFlight,
+    events,
   });
   const loadMore = more?.loadMore;
   // 다음 쪽은 한 쪽 앞서 읽어 둔다: 앞으로 갈 재검 대기 사진이 한 쪽보다 적어지면(그 쪽을 확정하기 시작하면)
@@ -405,16 +411,11 @@ export function ReviewMode({
         ? previousDecisionLine(row, 'row', sorting)
         : null;
   const showOverlay = overlay && !blind && !independent;
-  // 모델이 본 곳 (분류): 불량으로 답한 사진은 처음에 켜 두고, 양품으로 답한 사진은 그 사진에서 켤 때만 보인다.
-  // 사진 준비·확정과 따로 겹치는 표시일 뿐이다.
-  const [mapOn, setMapOn] = useMapSwitch(
-    row?.id,
-    mapStartsOn(row?.prediction, [row?.appliedNormalLabel, lastNormal], sorting),
-  );
+  // 모델이 본 곳 (분류): 크게 보는 사진이므로 처음에 켜 둔다. 사진 준비·확정과 따로 겹치는 표시일 뿐이다.
+  const [mapOn, setMapOn] = useState(true);
   const [mapOpacity, setMapOpacity] = useState(60);
   const mapShown = !check && !blind && !independent && Boolean(row?.explanationUrl);
-  // 확정이나 되돌리기로 판정 상태가 바뀌면 받아 둔 지도를 쓰지 않고 볼 수 있는지 다시 묻는다.
-  const map = useExplanation(row?.explanationUrl, mapShown && mapOn, row?.decisionRevision);
+  const map = useExplanation(row?.explanationUrl, mapShown && mapOn);
   const mapUrl = mapShown && mapOn && map.data?.available ? (map.data.mapUrl ?? null) : null;
   const imageSrc = !row
     ? ''
@@ -424,10 +425,7 @@ export function ReviewMode({
   const forCurrentImage =
     imageResult && imageResult.rowId === row?.id && imageResult.src === imageSrc;
   const imageReady = !unsupported && Boolean(forCurrentImage && imageResult.ready);
-  const withoutPhoto = !!row && isWithoutPhoto(row);
-  const imageFailed = Boolean(
-    unsupported || withoutPhoto || (forCurrentImage && !imageResult.ready),
-  );
+  const imageFailed = Boolean(unsupported || (forCurrentImage && !imageResult.ready));
   const processFailed = !!row && isProcessingFailed(row);
   const unavailable = processFailed || imageFailed;
   const rowPending = row !== undefined && canDecide(row) && !claimed.has(row.id) && !locked;
@@ -495,6 +493,7 @@ export function ReviewMode({
   const confirmPass =
     independent ||
     row?.needsReview ||
+    Boolean(row?.handoutStop) ||
     carriedReject ||
     changedNormal ||
     row?.verdict === 'NG' ||
@@ -859,21 +858,17 @@ export function ReviewMode({
           ) : imageFailed ? (
             <div className="stack review-image-failed">
               <p role="alert" className="small">
-                {withoutPhoto
-                  ? RF.handled.title
-                  : `${M.photoLoadFailed} ${processFailed ? M.checkSource : M.photoDecisionBlocked}`}
+                {M.photoLoadFailed} {processFailed ? M.checkSource : M.photoDecisionBlocked}
               </p>
-              {!withoutPhoto && (
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    setImageResult(null);
-                    setArmed(null);
-                  }}
-                >
-                  {common.retry}
-                </Button>
-              )}
+              <Button
+                size="sm"
+                onClick={() => {
+                  setImageResult(null);
+                  setArmed(null);
+                }}
+              >
+                {common.retry}
+              </Button>
             </div>
           ) : (
             <ReviewImage
@@ -914,6 +909,7 @@ export function ReviewMode({
               <Suspicion score={rank(row)} />
             )}
           </div>
+          {!hideDecision && <RecordedVerdict row={row} />}
           {changedNormal && !independent && !blind && !check && (
             <p className="small warn-text" role="note">
               {watchHistory.previous(normal)}
@@ -981,11 +977,6 @@ export function ReviewMode({
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (!rowPending || !closureReason.trim() || busy || rowKey === null) return;
-                    if (withoutPhoto) {
-                      close(row, closureReason.trim());
-                      advance(row.id);
-                      return;
-                    }
                     const token = guard.point(rowKey);
                     if (!token) return;
                     record(
@@ -1001,7 +992,7 @@ export function ReviewMode({
                   }}
                 >
                   <label className="field">
-                    {withoutPhoto ? RF.handled.reason : RF.closure.reason}
+                    {RF.closure.reason}
                     <textarea
                       className="input"
                       maxLength={500}
@@ -1014,26 +1005,12 @@ export function ReviewMode({
                       type="submit"
                       disabled={!closureReason.trim() || busy || !confirmGate.open}
                     >
-                      {withoutPhoto ? RF.handled.submit : RF.closure.submit}
+                      {RF.closure.submit}
                     </Button>
                   </div>
                 </form>
               )}
               {row.closureReason && <p className="small">{RF.closure.line(row.closureReason)}</p>}
-              {row.handled && (
-                <p className="small">
-                  {RF.handled.line(row.handled.note)}
-                  <span className="muted">
-                    {' '}
-                    {RF.handled.by(person(row.handled.by), formatStampSeconds(row.handled.at))}
-                  </span>
-                </p>
-              )}
-              {row.partCheck && !row.needsReview && (
-                <p className="small">
-                  {RF.partCheck(person(row.partCheck.by ?? null) || null, row.partCheck.note)}
-                </p>
-              )}
               {!processFailed && (
                 <div className="row decide-buttons">
                   {choices.map((c, i) => {
@@ -1081,9 +1058,7 @@ export function ReviewMode({
                 </div>
               )}
               <div className="decide-status small" role="status">
-                {confirmGate.covered && rowPending && imageReady ? (
-                  <span className="muted">{RF.notInView}</span>
-                ) : confirmGate.early && rowPending && armed !== row.id ? (
+                {confirmGate.early && rowPending && armed !== row.id ? (
                   <span className="muted">{RF.tooEarly}</span>
                 ) : armed === row.id ? (
                   <span className="decide-armed" id="decide-armed-note">
@@ -1091,7 +1066,9 @@ export function ReviewMode({
                   </span>
                 ) : isCarried(row) && row.decision !== null ? (
                   <>
-                    <strong>{RF.carriedTitle(word)}</strong>
+                    <strong>
+                      {RF.carriedTitle(decisionWord(saidDecision(row) ?? '', sorting))}
+                    </strong>
                     <span className="muted">{RF.carriedNote}</span>
                   </>
                 ) : confirmed ? (
@@ -1109,7 +1086,7 @@ export function ReviewMode({
                         RF.savedNote
                       )}
                     </span>
-                    {opinion && overturned(opinion, row.decision) && (
+                    {opinion && overturned(opinion, saidDecision(row)) && (
                       <span>
                         <Pill tone="warn">{RF.overturned}</Pill>
                       </span>
@@ -1135,12 +1112,8 @@ export function ReviewMode({
                       </>
                     )}
                   </>
-                ) : row.handled ? (
-                  <span className="muted">{M.handledStatus}</span>
                 ) : claimed.has(row.id) ? (
                   <span className="muted">{M.recording}</span>
-                ) : withoutPhoto ? (
-                  <span className="muted">{RF.handled.note}</span>
                 ) : processFailed ? (
                   <span className="muted">
                     {sorting ? RF.failedSort : RF.failedPass}
@@ -1150,11 +1123,12 @@ export function ReviewMode({
                   <span className="muted">{RF.notDecidable}</span>
                 ) : null}
               </div>
-              {manager && row.needsReview && row.disputedDecision && !sorting && (
+              {manager && !sorting && <LastSettlement state={row.settlement} />}
+              {manager && !sorting && row.settlement?.toSettle && (
                 <SettlePanel
                   key={`${row.id}-${row.decisionRevision}`}
-                  standing={row.disputedDecision}
-                  opinion={row.disputedOpinion}
+                  standing={row.disputedDecision ?? row.decision ?? 'NG'}
+                  opinion={row.disputedDecision ? row.disputedOpinion : 'OK'}
                   busy={settling.isPending}
                   error={settling.variables?.rowId === row.id ? settling.error : null}
                   onSettle={(decision, reason) =>
@@ -1168,7 +1142,15 @@ export function ReviewMode({
                           policyRevision: run.policyRevision,
                         },
                       },
-                      { onSuccess: () => void notify(M.settle.done(decisionWord(decision))) },
+                      {
+                        // 양품으로 정리해도 불량 의견이 남아 있으면 합격이 아니다. 서버가 답한 상태를 말한다.
+                        onSuccess: (settled) =>
+                          void notify(
+                            settled.decision === decision
+                              ? M.settle.done(decisionWord(decision))
+                              : (recheckReason(settled) ?? carryNotice.unknownReason),
+                          ),
+                      },
                     )
                   }
                 />

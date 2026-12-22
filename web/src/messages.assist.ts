@@ -65,14 +65,14 @@ export const drafts = {
   sensitivityOptions: { low: '엄격하게', normal: '보통', high: '넓게' },
   turns: '90° 돌린 모양도 찾기',
   similarNote:
-    '같은 모양이 반복되는 부품·패드·표시에 맞습니다. 모양이 제각각인 불량은 거의 찾지 못합니다(내부 평가의 불량 사진 30장에서 찾은 비율 6% 이하).',
+    '같은 모양이 반복되는 부품·패드·표시에 맞습니다. 모양이 제각각인 불량은 거의 찾지 못합니다(비공개 데이터 B의 불량 30장에서 찾은 비율 6% 이하).',
   finding: '비슷한 곳을 찾는 중입니다.',
   found: (n: number) =>
     n ? `초안 ${n.toLocaleString('ko-KR')}개를 만들었습니다.` : '비슷한 곳을 찾지 못했습니다.',
   foundMany: (n: number, photos: number) =>
     `사진 ${photos.toLocaleString('ko-KR')}장에서 초안 ${n.toLocaleString('ko-KR')}개를 만들었습니다.`,
   progress: (done: number, total: number) =>
-    `사진 ${done.toLocaleString('ko-KR')} / ${total.toLocaleString('ko-KR')}장을 확인했습니다.`,
+    `사진 ${done.toLocaleString('ko-KR')} / ${total.toLocaleString('ko-KR')}장을 살폈습니다.`,
   stop: '중지',
   stopped: '중지했습니다. 그때까지 만든 초안은 남아 있습니다.',
   convert: '박스를 영역으로',

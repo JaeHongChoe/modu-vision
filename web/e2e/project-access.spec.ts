@@ -56,13 +56,15 @@ test('설정의 입력과 단추는 페이지 폭으로 늘어나지 않고, 저
     expect(box.width).toBeLessThan(main!.width * 0.5);
   }
   await page.locator('summary', { hasText: '두 사람 확인' }).click();
-  await page.getByLabel('다시 확인할 비율').fill('30');
-  await page.getByRole('button', { name: '비율 적용' }).click();
-  await expect(page.getByRole('status').filter({ hasText: '30%로 적용했습니다' })).toBeVisible();
+  await page.getByRole('radio', { name: '모든 합격을 두 사람이 확인' }).check();
+  await page.getByRole('button', { name: '설정 적용' }).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: '두 사람 확인을 켰습니다' }),
+  ).toBeVisible();
   await expect(page.getByText('저장했습니다.')).toHaveCount(0);
 });
 
-test('두 사람 확인: 앞선 판정 가림은 비율 옆에서 켜고 끄며, 담당자는 사람별 검토 속도를 본다', async ({
+test('두 사람 확인: 앞선 판정 가림은 확인 설정 옆에서 켜고 끄며, 담당자는 사람별 검토 속도를 본다', async ({
   page,
 }) => {
   await page.goto(settings('manager'));
@@ -72,10 +74,12 @@ test('두 사람 확인: 앞선 판정 가림은 비율 옆에서 켜고 끄며,
   await expect(blind).toBeChecked();
   await blind.uncheck();
   await expect(page.getByRole('status').filter({ hasText: '보이도록 바꿨습니다' })).toBeVisible();
-  // 비율을 바꿔도 가림 설정은 그대로다
-  await page.getByLabel('다시 확인할 비율').fill('20');
-  await page.getByRole('button', { name: '비율 적용' }).click();
-  await expect(page.getByRole('status').filter({ hasText: '20%로 적용했습니다' })).toBeVisible();
+  // 두 사람 확인을 켜도 가림 설정은 그대로다
+  await page.getByRole('radio', { name: '모든 합격을 두 사람이 확인' }).check();
+  await page.getByRole('button', { name: '설정 적용' }).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: '두 사람 확인을 켰습니다' }),
+  ).toBeVisible();
   await expect(blind).not.toBeChecked();
   await blind.check();
   await expect(page.getByRole('status').filter({ hasText: '가리도록 바꿨습니다' })).toBeVisible();
@@ -212,7 +216,7 @@ test('보기 전용은 사진·결과·변화 감지를 읽기만 한다', async
   await expect(page.getByRole('heading', { name: '운영 현황', level: 1 })).toBeVisible();
   // 운영 현황의 변화 감지 카드에서 날짜별 판정 변화 화면으로 간다
   await page.getByRole('link', { name: '날짜별 판정 변화' }).click();
-  await expect(page.getByRole('heading', { name: '날짜별 판정 변화', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '변화 감지', level: 1 })).toBeVisible();
   await page.locator('summary', { hasText: '허용 범위' }).click();
   await expect(page.getByText('허용 범위는 프로젝트 담당자가 바꿉니다.')).toBeVisible();
   await expect(page.getByRole('link', { name: '운영 현황' })).toBeVisible();
@@ -244,7 +248,7 @@ test('재검 맡기: 맡은 사진을 확정하면 같은 검사의 다음 재�
   await page.keyboard.press('[');
   await expect(heading).toHaveText(first);
   await expect(claim).toBeVisible();
-  await expect(page.locator('.review-remaining')).not.toHaveText('확인 대기 없음');
+  await expect(page.locator('.review-remaining')).not.toHaveText('남은 재검 없음');
   await expect(page.getByRole('button', { name: '불합격으로 확정', exact: true })).toBeEnabled();
   await confirmKey(page, 'f');
   await expect(page.getByText(/불합격으로 확정해 서버에 기록했습니다/).first()).toBeVisible();

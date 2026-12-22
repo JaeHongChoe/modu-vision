@@ -11,9 +11,6 @@ const percent = new Intl.NumberFormat('ko-KR', { style: 'percent', maximumSignif
 type Values = Record<string, unknown>;
 const record = (value: unknown): value is Values =>
   !!value && typeof value === 'object' && !Array.isArray(value);
-/** 지금 두 번째 사람을 기다리는 건수. 비율을 바꿔도 검사 판정은 계속 기다린다. */
-export const waitingChecks = (value: unknown): value is { inspections: number; labels: number } =>
-  record(value) && int(value.inspections, 0, 1e9) && int(value.labels, 0, 1e9);
 const sameKeys = (value: Values, keys: readonly string[]) =>
   keys.length === Object.keys(value).length && keys.every((k) => Object.hasOwn(value, k));
 const int = (value: unknown, min: number, max: number): value is number =>
@@ -77,8 +74,10 @@ function fieldChange(
   if (scope !== 'anomaly' && scope !== 'inspection' && scope !== 'sorting' && scope !== 'stored')
     return null;
   const { lines, h1, h2, p1, p2, m1, m2 } = values;
+  // 두 사람 확인은 꺼짐(0) 또는 모든 합격(100)이다. 이전 판이 저장한 1–99도 켜짐으로 읽는다.
+  const on = second ? 100 : 0;
   lines.push(
-    `${settings.second.summary} ${second}%. ${M.actual(Math.max(second, p1), Math.max(second, p2))}`,
+    `${settings.second.summary} ${settings.second.state(second)}. ${M.actual(Math.max(on, p1), Math.max(on, p2))}`,
   );
   if (scope === 'stored') return [...lines, F.storedSampling];
   if (scope === 'sorting') lines.push(F.savedSampling);
@@ -162,7 +161,7 @@ export function settingsChange({ tool, target }: ApprovalItem): string[] | null 
         : b[k] !== a[k] ||
           !(
             (tool === 'field_settings' && k === 'fieldPendingHours') ||
-            (tool === 'review_settings' && (k === 'secondCheckBlind' || k === 'partCheckAllowed'))
+            (tool === 'review_settings' && k === 'secondCheckBlind')
           ),
     ) ||
     (expected !== undefined &&
@@ -184,29 +183,16 @@ export function settingsChange({ tool, target }: ApprovalItem): string[] | null 
       const S = settings.second;
       const lines: string[] = [];
       if (!int(before, 0, 100) || !int(after, 0, 100)) return null;
-      // 이전 서버의 응답에는 가림이나 부품 직접 확인 설정이 없을 수 있다.
-      const extra = Object.keys(a).filter((k) => k !== 'secondCheckPercent');
-      if (extra.some((k) => k !== 'secondCheckBlind' && k !== 'partCheckAllowed')) return null;
-      if (extra.includes('secondCheckBlind')) {
+      if (sameKeys(a, ['secondCheckPercent', 'secondCheckBlind'])) {
         if (typeof blind !== 'boolean' || typeof next !== 'boolean') return null;
         lines.push(S.blindNow(blind) + ' → ' + S.blindNow(next));
-      }
-      if (extra.includes('partCheckAllowed')) {
-        const part = a.partCheckAllowed;
-        const partNext = b.partCheckAllowed;
-        if (typeof part !== 'boolean' || typeof partNext !== 'boolean') return null;
-        lines.push(S.partNow(part) + ' → ' + S.partNow(partNext));
-      }
+      } else if (!sameKeys(a, ['secondCheckPercent'])) return null;
       const audit = target.otherSamplePercent;
       if (!int(audit, 1, 100)) return null;
-      const waiting = target.waitingChecks;
-      if (!waitingChecks(waiting)) return null;
       return [
-        `${S.percent} · ${before === after ? S.now(before) + ' · ' + M.same : M.secondChange(before, after)}`,
-        M.waiting(waiting.inspections),
-        ...(waiting.labels ? [M.waitingLabels(waiting.labels)] : []),
+        `${S.percent} · ${Boolean(before) === Boolean(after) ? S.now(before) + ' · ' + M.same : M.secondChange(before, after)}`,
         ...lines,
-        `${F.fieldName.audit} ${audit}%. ${M.actual(Math.max(audit, before), Math.max(audit, after))}`,
+        `${F.fieldName.audit} ${audit}%. ${M.actual(Math.max(audit, before ? 100 : 0), Math.max(audit, after ? 100 : 0))}`,
       ];
     }
     case 'set_retention': {

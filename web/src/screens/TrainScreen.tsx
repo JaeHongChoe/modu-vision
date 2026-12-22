@@ -21,7 +21,6 @@ import {
   useStartTraining,
   useStartSearch,
   useTrainingJob,
-  useAutomaticEstimate,
   useTrainingPlan,
   type Speed,
   type TrainingRun,
@@ -129,16 +128,6 @@ function GenericTrainScreen() {
     if (searchJob?.automatic && searchActive) setOwnSearch(searchJob.id);
   }, [searchJob, searchActive]);
   const plan = useTrainingPlan(projectId, speed);
-  const maxRuns = speed === '빠르게' ? 1 : speed === '보통' ? 2 : 4;
-  const automatic = useAutomaticEstimate(
-    projectId,
-    maxRuns,
-    maxRuns > 1 &&
-      caps.trainingEstimate &&
-      plan.data !== undefined &&
-      !plan.data.blockedReason &&
-      !plan.data.conflictingDuplicates?.count,
-  );
   const dataset = useDataset(projectId);
   const imbalanceWarning =
     dataset.data?.kind === 'classification' && !dataset.data.anomaly
@@ -236,6 +225,7 @@ function GenericTrainScreen() {
     );
 
   // 다시 학습 안내와 실제 요청이 같은 후보 수를 사용한다.
+  const maxRuns = speed === '빠르게' ? 1 : speed === '보통' ? 2 : 4;
   // 운영에 지정할 수 없는 모델이 되는 시작은 확인한 뒤에만 보낸다 (서버도 확인이 없으면 거절한다).
   const blocker = plan.data?.designationBlocker;
   const confirmations = blocker && confirmed ? { confirmations: [blocker.code] } : {};
@@ -469,13 +459,6 @@ function GenericTrainScreen() {
             {plan.data.estimateRuns ? (
               <span className="small muted">{M.estimateBasis(plan.data.estimateRuns)}</span>
             ) : null}
-          </div>
-        )}
-        {automatic?.estimatedSeconds != null && automatic.basis && (
-          <div>
-            <b>{M.recapEstimateValue(automatic.estimatedSeconds)}</b>
-            <span>{M.recapEstimateAll(automatic.basis.automaticRuns)}</span>
-            <span className="small muted">{M.estimateAllBasis}</span>
           </div>
         )}
       </div>

@@ -20,7 +20,7 @@ from backend.engine.training_recipes import SOURCES
 from backend.assistant.catalogue import policy
 from backend.api.v2.errors import ApiV2Error
 from . import response_models as output
-from . import designation, missed_evidence
+from . import designation
 from .model_kind import ModelKind, active_model, available_model_kinds, job_model_kind, project_model_kind
 
 router = APIRouter()
@@ -588,7 +588,6 @@ def check_memory(task, batch, size, device):
 
 def split_digest(state):
     import hashlib
-    from .missed_evidence import flag
 
     rows = [
         (
@@ -600,8 +599,6 @@ def split_digest(state):
             p.get("groupKey"),
         )
         for pid, p in sorted(state["photos"].items())
-        # Kept in the input record for evaluations, never part of the split a model was trained on.
-        if not flag(p, "carried")
     ]
     return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
 
@@ -630,23 +627,15 @@ def comparison_cohort(state, split=None):
 
 
 def compare(request, project, models, split=None, policy_snapshot=None):
-    from . import evaluation_orientation, inspection_region, model_manifests, routes, store, verdict
+    from . import model_manifests, routes, store, verdict
 
     if len(models) != len(set(models)):
         invalid("비교할 모델을 서로 다르게 선택하십시오.")
     snapshots, metrics, digests = [], [], []
     at_saved_criterion = split is None and project["task"] == "classification"
-    regional = project["task"] in inspection_region.SUPPORTED
-    settings = policy_snapshot
-    if settings is None or regional and inspection_region.KEY not in settings:
-        live = inspection_region.live(project)
-        if live is None:
-            raise ApiV2Error(503, "settings_unreadable",
-                             "프로젝트 설정을 읽지 못해 모델을 비교하지 않았습니다. 잠시 후 다시 비교하십시오.")
-        settings = live if settings is None else dict(settings, **{inspection_region.KEY: live.get(inspection_region.KEY)})
-    override = settings.get("review_threshold")
-    # Read once: every model is scored under the same region, also when it changes during the comparison.
-    region = settings.get(inspection_region.KEY) if regional else None
+    if project["task"] == "detection" or at_saved_criterion:
+        settings = store.metadata(project)[0] if policy_snapshot is None else policy_snapshot
+        override = settings.get("review_threshold")
     for model in models:
         routes._model(request, project, model)
         job = store.job_entry(project, model)
@@ -680,17 +669,9 @@ def compare(request, project, models, split=None, policy_snapshot=None):
                              calibrations={model: {k: calibration.get(k) for k in ("passCutoff", "rejectCutoff")}})
             state.update(criterion)
             cache_key += "-saved-criterion"
-        if regional:
-            state[inspection_region.KEY] = region
-        if region:
-            # Scores belong to the pixels the model saw and to what may pass under them.
-            cache_key += "-region-" + inspection_region.digest_of(region)
         if project.get("models_dir") and (Path(project["models_dir"]) / model / "patch.onnx").is_file():
             # Older patch comparisons only kept the highest local score.
             cache_key += "-patch-photo"
-        if not evaluation_orientation.stands(project, model, job):
-            # Kept scores may repeat an evaluation that read turned photos as stored.
-            cache_key += "-upright"
         cached = job.get("comparisonScores", {}).get(cache_key)
         if at_saved_criterion and cached and cached.get("classificationCriterion") != criterion:
             cached = None
@@ -730,7 +711,6 @@ def compare(request, project, models, split=None, policy_snapshot=None):
               for pid in sorted(first)]
     return {**{k: v for k, v in metrics[0].items() if k not in ("reviewThresholdOverride", "classificationCriterion")},
             "models": [r["models"][0] for r in metrics],
-            "regionRevision": inspection_region.revision(settings) if region else None,
             "photos": photos,
             "comparability": "same_manifest" if len(set(digests)) == 1 else "same_photos",
             "manifestDigests": digests, "differentLabelPhotos": len(changes),
@@ -752,8 +732,6 @@ def compared_photo(task, photo_id, photo, normal):
         label = photo.get("label")
         truth = [label] if label else []
         defective = None if not normal or label is None else label not in normal
-    if photo.get("recordedMiss"):
-        defective = True
     return dict(id=photo_id, name=photo.get("file") or photo.get("name") or photo_id, defective=defective, truth=truth,
                 width=photo.get("width"), height=photo.get("height"))
 
@@ -865,7 +843,7 @@ def _classification_comparison_facts(project, model, state, cohort, normal, reco
         return recorded
     if not predicted_good:
         return recorded
-    defective = {pid for pid, photo in cohort.items() if photo["label"] not in normal or photo.get("recordedMiss")}
+    defective = {pid for pid, photo in cohort.items() if photo["label"] not in normal}
     annotated = [dict(call, misclassifiedDefect=call["photoId"] in defective and call["prediction"] in predicted_good)
                  for call in calls]
     errors = sum(call["misclassifiedDefect"] for call in annotated)
@@ -894,8 +872,7 @@ def classification_comparison(state):
 
 def _score(request, project, models, split, state, ranking_candidates=False, *, comparison=False):
     import time
-    from . import evaluation_orientation, inspection_region, model_manifests, model_timing, routes, store, verdict
-    from .missed_evidence import flag
+    from . import inspection_region, model_manifests, model_timing, routes, store, verdict
     from backend.engine.getitune_runtime import classifier
     from backend.engine.getitune_detection import Detector
 
@@ -918,15 +895,13 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
     for model in models:
         root = Path(project["models_dir"]) / model
         task = project["task"]
-        if (ranking_candidates and (root / "validation-only.json").is_file()
-                and inspection_region.same_as_training(project, model, state)):
+        if ranking_candidates and (root / "validation-only.json").is_file():
             entries.append(validation_metrics(project, model, root, state))
             continue
         entry = state["jobs"].get(model, {})
         evaluation = entry.get("evaluation") or {}
         if (task == "classification" and evaluation.get("split") == split and not entry.get("enhancement")
-                and inspection_region.same_as_training(project, model, state)
-                and evaluation_orientation.stands(project, model, entry)):
+                and inspection_region.same_as_training(project, model, state)):
             predictions = {r["photoId"]: r for r in evaluation.get("predictionRows", [])
                            if _scorable(task, r)}
             if predictions.keys() >= set(ids) and not (root / "patch.onnx").exists():
@@ -941,19 +916,18 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                     pred = predictions[pid]["prediction"]
                     cutoff = policy.get("effectiveThreshold" if pred in policy_normal else "effectiveDefectThreshold",threshold)
                     decision = raw = verdict.verdict(pred,predictions[pid]["confidence"],policy_normal,cutoff)
-                    if decision == "OK" and (policy.get("reviewAllNormal") or inspection_region.hidden(state)):
+                    if decision == "OK" and policy.get("reviewAllNormal"):
                         decision = "REVIEW"
                     # Ranking and safety checks still count every defect classified as good.
-                    recorded = bool(state["photos"][pid].get("recordedMiss"))
-                    miss = (recorded or truth not in normal) and (raw == "OK" if comparison and not ranking_candidates
-                                                                  else pred in policy_normal)
+                    miss = truth not in normal and (raw == "OK" if comparison and not ranking_candidates
+                                                    else pred in policy_normal)
                     calls.append(photo_call(pid, dict(prediction=pred, confidence=predictions[pid]["confidence"],
                                                       verdict=decision), raw, missed=miss if normal else None))
                     missed += miss
-                    flagged_good += not recorded and truth in normal and decision != "OK"
-                    rejected += not recorded and truth in normal and decision == "NG"
+                    flagged_good += truth in normal and decision != "OK"
+                    rejected += truth in normal and decision == "NG"
                     review += decision == "REVIEW"
-                    wrong += miss or misclassified(truth, pred)
+                    wrong += misclassified(truth, pred)
                 entries.append(dict(modelId=model,total=len(ids),photoIdsHash=photo_digest,photos=calls,
                                     missed=missed if normal else None,falseRejects=rejected if normal else None,
                                     flaggedGood=flagged_good,review=review,wrong=wrong,msPerPhoto=None,
@@ -977,15 +951,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
         location_hits = 0
         missed = rejected = review = wrong = flagged_good = 0
         durations, sizes, calls = [], [], []
-        failed = limited = unreadable = 0
+        failed = limited = 0
         for photo, pid in zip(photos, ids):
-            if flag(photo, "unreadable"):
-                # The picture of a recorded miss is gone. It cannot be shown to pass inspection now, so it is a miss.
-                unreadable += 1
-                missed += 1
-                wrong += 1
-                calls.append(photo_call(pid, {}, None, missed=True))
-                continue
             try:
                 data = model_manifests.object_path(project, photo["sha256"]).read_bytes()
                 begin = time.perf_counter()
@@ -1028,7 +995,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                 else photo["label"] != "good"
                 if task == "anomaly"
                 else photo["label"] not in normal
-            ) or bool(photo.get("recordedMiss"))
+            )
             raw = model_verdict(result)
             # Keep the per-photo flags and model totals tied to the same recorded decision.
             miss = defect and (raw == "OK" if task == "classification" and comparison and not ranking_candidates
@@ -1039,8 +1006,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             flagged_good += not defect and decision != "OK"
             rejected += not defect and decision == "NG"
             review += decision == "REVIEW"
-            wrong += task == "classification" and (miss or misclassified(photo["label"], result["prediction"]))
-        extra = dict(unreadableMisses=unreadable) if unreadable else {}
+            wrong += task == "classification" and misclassified(photo["label"], result["prediction"])
+        extra = {}
         if failed:
             if comparison and failed != limited:
                 invalid("판정하지 못한 사진이 있어 모델을 비교할 수 없습니다. 원본 사진과 모델 상태를 확인한 뒤 다시 시도하십시오.")
@@ -1556,9 +1523,6 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 canReevaluate=not entry.get("inputFormatBlocked") and model_manifests.can_reevaluate(project, entry),
                 searchId=entry.get("searchId") or legacy_searches.get(model),
                 validationOnly=bool(entry.get("validationOnly")),
-                # None: trained before evaluations kept this record, so nobody counted.
-                recordedMissesLeftOut=(entry.get("recordedMissesLeftOut") if project["task"] in missed_evidence.SUPPORTED
-                                       else 0),
                 metrics=metrics,
                 recordedClassificationMode=recorded_mode,
                 currentClassificationMode=inspection.classification_mode(project, model, facts_state, meta=meta),

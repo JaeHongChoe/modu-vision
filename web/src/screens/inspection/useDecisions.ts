@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ApiError,
-  useCloseInspectionRecord,
   useDecideInspection,
   useUndoInspection,
   type InspectionRow,
@@ -18,23 +17,30 @@ export interface LastDecision {
   row: InspectionRow;
 }
 
-/** 이 화면에서 기록을 마친 확정(-1)과 되돌리기(+1) */
+/** 이 화면에서 기록한 확정·되돌리기가 남은 재검 수를 바꾼 값(-1, +1)과 서버가 기록을 돌려준 시각 */
 export interface DecisionEvent {
+  at: number;
   delta: number;
 }
 
 /**
- * 한 장씩 확인의 확인 대기 수. 읽은 쪽이 전부면 읽은 행에서 센다.
- * 아직 읽지 않은 쪽이 있으면 서버가 센 수(검사 요약)를 그대로 쓴다. 확정 응답의 번호는 사진마다 1부터 시작해 그 확정이
- * 요약에 이미 들어갔는지 알 수 없다. 추정해서 빼면 같은 한 장을 두 번 뺄 수 있으므로 새 요약을 기다린다.
- * 읽은 행에서 센 수보다 작게 보이지 않는다.
+ * 한 장씩 확인의 남은 재검 수. 읽은 쪽이 전부면 읽은 행에서 센다.
+ * 아직 읽지 않은 쪽이 있으면 서버가 센 수(검사 요약)를 쓰되, 요약을 받은 뒤에 기록한 확정과 아직 기록 중인 확정을 빼서
+ * 빠르게 확정하는 동안 요약을 다시 읽기를 기다리지 않고 수가 줄어든다. 읽은 행에서 센 수보다 작게 보이지 않는다.
  */
 export function remainingReview(input: {
   loaded: number;
   hasMore: boolean;
   serverCount: number;
+  /** 검사 요약을 받은 시각 (react-query dataUpdatedAt) */
+  summaryAt: number;
+  /** 보낸 뒤 아직 서버 응답이 없는 확정 수 (재검 대기였던 사진만) */
+  inFlight: number;
+  events: readonly DecisionEvent[];
 }): number {
-  return input.hasMore ? Math.max(input.loaded, input.serverCount) : input.loaded;
+  if (!input.hasMore) return input.loaded;
+  const unseen = input.events.reduce((n, e) => (e.at > input.summaryAt ? n + e.delta : n), 0);
+  return Math.max(input.loaded, input.serverCount - input.inFlight + unseen, 0);
 }
 
 /**
@@ -104,7 +110,6 @@ export function useDecisions(
   notify: (message: string) => () => void,
 ) {
   const decide = useDecideInspection(projectId, run.id);
-  const closeMutation = useCloseInspectionRecord(projectId, run.id);
   const undoMutation = useUndoInspection(projectId, run.id);
   /** 방금 기록한 확정 (Z로 되돌릴 수 있다) */
   const [last, setLast] = useState<LastDecision | null>(null);
@@ -136,7 +141,7 @@ export function useDecisions(
   }, [rows, saved]);
   /** 보낸 뒤 응답을 기다리는 확정 중 재검 대기였던 사진 번호 */
   const [inFlight, setInFlight] = useState<ReadonlySet<number>>(new Set());
-  /** 기록을 마친 확정·되돌리기. 표시하는 수에는 쓰지 않고, 미리 읽을 사진 수와 마친 뒤의 안내에만 쓴다. */
+  /** 기록을 마친 확정·되돌리기가 남은 재검 수를 바꾼 값 (요약을 다시 읽기 전의 수를 맞춘다) */
   const [events, setEvents] = useState<readonly DecisionEvent[]>([]);
   const settle = useCallback((rowId: number, delta: number) => {
     setInFlight((s) => {
@@ -145,7 +150,7 @@ export function useDecisions(
       next.delete(rowId);
       return next;
     });
-    if (delta !== 0) setEvents((list) => [...list, { delta }]);
+    if (delta !== 0) setEvents((list) => [...list, { at: Date.now(), delta }]);
   }, []);
   const policy = useRef(run.policyRevision);
   policy.current = run.policyRevision;
@@ -212,30 +217,6 @@ export function useDecisions(
     [claimed, decide, notify, release, settle],
   );
 
-  /** 사진 없이 남은 기록을 닫는다. 판정이 아니므로 '방금 확정'과 되돌리기에는 남기지 않는다. */
-  const close = useCallback(
-    (row: InspectionRow, note: string) => {
-      if (claimed.has(row.id)) return;
-      setClaimed((c) => new Set(c).add(row.id));
-      setInFlight((s) => new Set(s).add(row.id));
-      closeMutation.mutateAsync({ rowId: row.id, note }).then(
-        (closed) => {
-          settle(row.id, -1);
-          setSaved((m) => new Map(m).set(row.id, closed));
-        },
-        (e: unknown) => {
-          settle(row.id, 0);
-          release(row.id);
-          rowNotice.current = {
-            id: row.id,
-            dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e, row)}`),
-          };
-        },
-      );
-    },
-    [claimed, closeMutation, notify, release, settle],
-  );
-
   /** 확정한 행을 되돌린다. 행의 최신 기록 번호가 필요하다. */
   const undo = useCallback(
     (row: InspectionRow) => {
@@ -291,9 +272,8 @@ export function useDecisions(
     inFlight: inFlight.size,
     events,
     record,
-    close,
     undo,
     undoing: undoMutation.isPending,
-    busy: decide.isPending || closeMutation.isPending || undoMutation.isPending,
+    busy: decide.isPending || undoMutation.isPending,
   };
 }

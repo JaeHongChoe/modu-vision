@@ -21,15 +21,6 @@
  *   불량           ← 결함 (불량 영역 분할, 불량 사진 합성, 작은 불량용 타일 학습)
  *   불량 부품 N개   ← N묶음 (현장 근거의 단위). 놓칠 수 있는 비율 ← 단측 95% 상한 ("95% 신뢰"로 풀어 쓴다)
  *   재검           ← 확인 목록, 확인 필요, 확인할 사진 (사람에게 보낸 사진). 그 목록은 `재검 목록`
- *   재검 장수       ← `재검 N장`만 단독으로 적기. `재검`은 판정 이름이며, 장수에는 아래 이름 중 하나와 분모를 함께 쓴다
- *     처음 재검      검사할 때 재검으로 보낸 사진. 나중에 확정해도 줄지 않는다. ÷ 판정한 사진 = 재검률
- *     확인 대기      ← 재검 대기, 남은 재검, 미확정 재검. 현재 사람이 확정해야 하는 사진 (확정하면 준다). 두 번째 사람의
- *                    동의를 기다리는 합격과 되돌린 사진도 넣는다. 목록은 `재검 목록`, 할 일은 `재검 확인`이다
- *     평가 사진의 재검  저장한 평가 사진에 판정 기준을 적용한 수. 검증·시험 중 어느 사진인지, 전체 장수,
- *                    `보류 적용`인지 `자동 합격 허용 가정`인지 적는다. 비율은 `평가 재검률` (운영 기록의 재검률과 다르다)
- *   사람이 확인할 양  ← 재검 예상량. 재검 + 표본 확인. 예상값이므로 `약`과 근거가 된 사진을 함께 쓴다
- *   자동 판정 / 현재 판정 ← 합격·불합격 장수의 두 기준. 사람이 확정하기 전의 모델 판정 / 확정을 반영한 지금의 판정
- *   미처리          ← 판정 결과가 없는 사진. 확인 대기에 넣지 않는다
  *   따로 확인한 불량 ← 독립 불량, 독립 검증 (학습과 따로 둔 검증의 불량)
  *   오늘           ← 처음 화면, 시작 화면 (첫 화면의 이름)
  *   날짜·시각       ← 화면마다 다른 형식. 모두 domain/format의 formatDateTime·formatUnix("2026-12-02 15:07")
@@ -208,6 +199,10 @@ export const errors = {
     revision_conflict:
       '다른 곳에서 먼저 바뀌었습니다. 최신 내용을 다시 불러온 뒤 확인하고 다시 시도하십시오.',
     revision_required: '화면을 새로 고쳐 사진을 다시 연 뒤 저장하십시오.',
+    project_changed:
+      '다른 곳에서 프로젝트가 먼저 바뀌어 저장하지 않았습니다. 최신 내용을 다시 불러온 뒤 다시 시도하십시오.',
+    second_check_value:
+      '두 사람 확인은 사용하지 않거나 모든 합격에 사용하는 것만 설정할 수 있습니다. 설정 화면에서 둘 중 하나를 고르십시오.',
     invalid_mask_class: '마스크의 불량 종류를 확인하십시오. 불량 종류는 254개까지입니다.',
     invalid_mask: '마스크의 좌표나 도형이 올바르지 않습니다. 사진 안에서 다시 그리십시오.',
     not_enough_groups:
@@ -426,9 +421,9 @@ export const data = {
   folderConflict: (count: number) =>
     `양품과 불량 폴더에 모두 속한 사진 ${num(count)}장은 이름표 없이 가져옵니다. 사진을 한 장씩 확인하십시오.`,
   onlyGood: (count: number) =>
-    `폴더 이름으로 양품 ${num(count)}장을 구분했습니다. 모두 양품인지 확인한 뒤 가져오십시오.`,
+    `폴더 이름으로 양품 ${num(count)}장을 알아보았습니다. 모두 양품인지 확인한 뒤 가져오십시오.`,
   onlyDefect: (count: number) =>
-    `폴더 이름으로 불량 ${num(count)}장을 구분했습니다. 판정 기준 설정과 시험에만 씁니다.`,
+    `폴더 이름으로 불량 ${num(count)}장을 알아보았습니다. 판정 기준 설정과 시험에만 씁니다.`,
   importAllDefect: '이 사진 전체를 불량으로 가져오기',
   anomalyImportHint:
     '폴더 이름으로 양품과 불량을 구분할 수 없어 이름표 없이 가져옵니다. 사진이 모두 양품일 때만 전체를 양품으로 지정하십시오.',
@@ -604,27 +599,6 @@ export const board = {
     `‘${name}’${particle(name, '이/가')} 양품 이름표입니다. 자동 합격은 별도 조건을 충족해야 합니다.`,
   normalRequired: '양품 이름표를 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.',
   normalUnset: '지정하지 않으면 모델이 판단한 이름표만 표시되며 합격 / 불합격은 표시되지 않습니다.',
-  /** 학습 전에 한 번 묻는다 (양품/불량 분류인데 양품 이름표가 없을 때) */
-  normalAsk: '어느 이름표가 양품입니까?',
-  normalAskRest:
-    '나머지 이름표는 모두 불량으로 봅니다. 종류만 분류하면 합격과 불합격을 판정하지 않습니다.',
-  /** 이름이 양품처럼 보이는 이름표가 하나일 때의 제안. 확인하기 전에는 저장하지 않는다 */
-  normalSuggest: (name: string) =>
-    `이름으로 보아 ‘${name}’${particle(name, '을/를')} 제안합니다. 사진이 양품인지 확인한 뒤 누르십시오.`,
-  normalChoice: (name: string, photos: number) => `${name} · ${num(photos)}장`,
-  normalAskChanged:
-    '그사이 이름표나 설정이 바뀌어 저장하지 않았습니다. 지금의 이름표와 사진 수를 보고 다시 고르십시오.',
-  normalAskPick: '이름표 선택',
-  normalAskSave: '양품으로 지정',
-  normalAskKinds: '종류만 분류',
-  normalAsked: (name: string, others: string[]) =>
-    `양품은 ‘${name}’, 불량은 ${
-      others.length > 4
-        ? `나머지 이름표 ${num(others.length)}개`
-        : others.map((o) => '‘' + o + '’').join(', ')
-    }입니다. 틀리면 양품 이름표에서 바꾸십시오.`,
-  normalAskManager:
-    '양품 이름표가 없어 이대로 학습하면 합격과 불합격을 판정하지 않습니다. 프로젝트 담당자에게 지정을 요청하십시오.',
   normalSaving: '양품 이름표를 저장하고 있습니다.',
   normalConflict: '다른 곳에서 프로젝트 설정을 변경했습니다. 양품 이름표를 다시 확인하십시오.',
   normalFailed: '양품 이름표를 지정하지 못했습니다.',
@@ -760,7 +734,7 @@ export const detection = {
   /** 빈 프로젝트: 학습에 쓸 사진을 처음 넣는다 (검사할 사진이 아니다) */
   empty: '사진을 여기에 끌어다 놓으십시오',
   pickPhotos: '사진 선택',
-  addPhotos: '사진 추가',
+  addPhotos: '사진 더 넣기',
   labeledFolderNote:
     'COCO·YOLO 주석 폴더 가져오기는 제공하지 않습니다. 사진을 올린 뒤 이 화면에서 박스를 직접 그리십시오.',
   fewerBoxes: (cls: string, count: number) =>
@@ -844,7 +818,7 @@ export const train = {
   progressLabel: '학습 진행',
   loadFailed: '프로젝트를 불러오지 못했습니다.',
   toastStopped: '학습을 중지했습니다.',
-  toastStopping: '중지 요청을 전달했습니다. 서버가 중지를 확인하면 알림을 표시합니다.',
+  toastStopping: '중지 요청을 전달했습니다. 서버가 중지를 확인하면 알려 드립니다.',
   stopFailed: '중지하지 못했습니다.',
   doneToast: '모델 학습이 완료되었습니다. 결과를 확인하십시오.',
   recapPhotos: '학습·검증·시험용 사진',
@@ -866,12 +840,8 @@ export const train = {
   recapEstimateValue: (seconds: number) => `약 ${durationText(seconds)}`,
   estimateBasis: (runs: number) =>
     runs === 1
-      ? '이 서버에서 같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습 1번의 기록입니다. 실제 시간은 달라질 수 있습니다.'
-      : `이 서버에서 같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습 ${num(runs)}번의 중앙값입니다.`,
-  /** 자동 학습: 이번에 학습할 모든 후보에 같은 조건의 기록이 있을 때만, 합한 시간을 말한다 */
-  recapEstimateAll: (candidates: number) => `예상 시간 · 후보 ${num(candidates)}개 전체`,
-  estimateAllBasis:
-    '이 서버에서 후보마다 같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습의 기록을 더했습니다. 대기 시간은 넣지 않았고 실제 시간은 달라질 수 있습니다.',
+      ? '이 서버에서 같은 조건(사진 수·속도·장치)으로 끝난 학습 1번의 기록입니다. 실제 시간은 달라질 수 있습니다.'
+      : `이 서버에서 같은 조건(사진 수·속도·장치)으로 끝난 학습 ${num(runs)}번의 중앙값입니다.`,
   titleDone: '학습 완료',
   titleStopping: '학습을 중지하는 중',
   titleRunning: '모델 학습 중',
@@ -1014,7 +984,7 @@ export const result = {
     falseAlarm: '양품을 버리거나 다시 검사하게 되는 오류입니다.',
     other: '',
   },
-  setNormalForOrder: '양품 이름표를 지정하면 불량을 양품으로 오분류한 사진을 먼저 표시합니다.',
+  setNormalForOrder: '양품 이름표를 지정하면 불량을 양품으로 오분류한 사진을 먼저 보여 드립니다.',
   setNormalLink: '사진과 이름표에서 지정',
   wrongShown: (shown: number, total: number) => `${num(total)}장 중 ${num(shown)}장 표시`,
   wrongShowAll: (n: number) => `모두 보기 (${num(n)}장)`,
@@ -1023,7 +993,7 @@ export const result = {
   testerDrop: '사진을 여기에 끌어다 놓으십시오',
   testerNote: '즉시 판정합니다. 이 사진은 학습에 사용되지 않습니다.',
   noRecord: '이 판정은 검사 기록에 남지 않습니다.',
-  noReview: '이 판정은 검사 기록과 재검 목록에 남지 않습니다.',
+  noReview: '이 판정은 검사 기록과 재검 대기 목록에 남지 않습니다.',
   recordInFolder: '기록을 남기려면 폴더 검사를 시작하십시오.',
   singleOnly: '단일 사진 판정 · 검사 기록 없음',
   testerPick: '사진 선택',
@@ -1089,7 +1059,7 @@ export const server = {
     no_free_gpu:
       '지금 사용할 수 있는 GPU가 없어 대기 중입니다. 다른 작업의 장치 사용이 끝나면 시작합니다.',
     insufficient_gpu_memory:
-      '쓸 수 있는 GPU의 남은 메모리가 이 학습에 부족해 대기 중입니다. 다른 작업이 메모리를 풀면 시작합니다.',
+      '쓸 수 있는 GPU의 남은 메모리가 이 학습에 모자라 대기 중입니다. 다른 작업이 메모리를 풀면 시작합니다.',
     gpu_concurrency_limit:
       '관리자가 정한 동시 학습 수에 이르러 대기 중입니다. 진행 중인 학습이 끝나면 시작합니다.',
     gpu_inventory_unavailable:
@@ -1232,7 +1202,7 @@ export const accounts = {
   temporaryTitle: '새 비밀번호 정하기',
   /** 관리자가 정한 임시 비밀번호, 또는 지금의 기준에 맞지 않는 이전 비밀번호로 로그인했을 때 */
   temporaryLead:
-    '관리자가 정한 임시 비밀번호이거나 현재 비밀번호 기준에 맞지 않는 비밀번호로 로그인했습니다. 방금 입력한 비밀번호를 임시 비밀번호 칸에 넣고, 본인만 아는 새 비밀번호로 바꾸십시오.',
+    '관리자가 정한 임시 비밀번호이거나 지금의 비밀번호 기준에 맞지 않는 비밀번호로 로그인했습니다. 방금 입력한 비밀번호를 임시 비밀번호 칸에 넣고, 본인만 아는 새 비밀번호로 바꾸십시오.',
   temporaryCurrent: '임시 비밀번호',
   savePassword: '비밀번호 바꾸기',
   stateTemporary: '임시 비밀번호\n(첫 로그인 때 변경)',
@@ -1323,7 +1293,7 @@ export const assistant = {
   inputHint: 'Enter로 보내고, Shift+Enter로 줄을 바꿉니다.',
   send: '보내기',
   sending: '보내는 중…',
-  starters: '요청 예시',
+  starters: '이렇게 요청해 보십시오',
   starterSets: {
     start: [
       { text: '이 폴더의 사진으로 양품/불량 검사 모델을 만들어 주십시오.', photos: true },
@@ -1345,7 +1315,7 @@ export const assistant = {
   },
   followLabel: '단계가 끝날 때마다 해당 화면으로 안내해 주십시오',
   followHint:
-    '선택하지 않으면 화면은 바뀌지 않고, 단계가 끝날 때 이동 링크만 표시합니다. 입력 중이거나 방금 작업했다면 선택해도 이동하지 않습니다.',
+    '선택하지 않으면 화면은 바뀌지 않고, 단계가 끝날 때 이동 링크만 보여 드립니다. 입력 중이거나 방금 작업했다면 선택해도 이동하지 않습니다.',
   attachTitle: '사진 첨부',
   attachHelp: '첨부 방법',
   attachLead:
@@ -1388,7 +1358,7 @@ export const assistant = {
     '요청에 파일 경로나 긴 문자열, 키처럼 보이는 내용이 있어 보내지 않았습니다. 해당 부분을 빼고 다시 적으십시오.',
   loadingRun: '요청을 접수하는 중입니다…',
   stop: '도우미 멈추기',
-  stopping: '중지하는 중…',
+  stopping: '멈추는 중…',
   stopNote:
     '도우미를 멈춰도 이미 접수한 작업은 계속될 수 있습니다. 해당 작업 화면에서 상태를 확인하십시오.',
   newRequest: '새 요청',
@@ -1471,7 +1441,7 @@ export const assistant = {
     copy_inspection: '판정별 폴더로 사진 복사',
     download_model_package: '모델 패키지 내려받기',
     training_preflight: '학습 시작 전 GPU 메모리 점검',
-    candidate_training_estimate: '후보 학습 시간 추정',
+    candidate_training_estimate: '후보 학습 시간 어림',
     describe_model: '모델 이름·메모 변경',
     undo_inspection: '재검 확정 되돌리기',
     mask_labelme: '영역 표시 LabelMe 내려받기',
@@ -1497,14 +1467,14 @@ export const assistant = {
       status === 'fits'
         ? '시작 전 점검 결과 예상 사용량은 GPU 메모리에 들어갑니다. 학습은 시작하지 않았습니다.'
         : status === 'insufficient'
-          ? '시작 전 점검: GPU 메모리가 부족합니다. 학습은 시작하지 않았습니다.'
+          ? '시작 전 점검: GPU 메모리가 모자랍니다. 학습은 시작하지 않았습니다.'
           : status === 'cpu'
             ? '이 서버는 CPU로 학습하므로 GPU 메모리 점검은 생략했습니다. 학습은 시작하지 않았습니다.'
             : '시작 전 점검: 이 모델은 메모리를 미리 계산하지 않습니다.',
     candidateEstimate: (seconds: number | null) =>
       seconds === null
-        ? '같은 조건으로 끝난 학습 기록이 없어 시간을 추정하지 않았습니다.'
-        : `같은 조건으로 끝난 학습 기록으로 추정하면 약 ${Math.max(1, Math.round(seconds / 60))}분입니다.`,
+        ? '같은 조건으로 끝난 학습 기록이 없어 시간을 어림하지 않았습니다.'
+        : `같은 조건으로 끝난 학습 기록으로 어림하면 약 ${Math.max(1, Math.round(seconds / 60))}분입니다.`,
     labelCount: (label: string, n: number) => `${label} ${num(n)}장`,
     boxes: (reviewed: number, total: number) => `확인한 사진 ${num(reviewed)}장 / ${num(total)}장`,
     boxCount: (label: string, n: number) => `${label} 박스 ${num(n)}개`,
@@ -1529,10 +1499,10 @@ export const assistant = {
         `등록 폴더: 입력 ${num(input)}개 · 보관 ${num(output)}개`,
       list: (n: number) => `이번에 검사 기록 ${num(n)}건을 확인했습니다.`,
       started:
-        '검사 시작 요청을 접수했습니다. 검사 화면에서 처리한 장수와 확인 대기를 확인하십시오.',
+        '검사 시작 요청을 접수했습니다. 검사 화면에서 처리한 장수와 재검 대기를 확인하십시오.',
       progress: (state: string, processed: number, total: number) =>
         `${state} · ${num(total)}장 중 ${num(processed)}장 처리`,
-      review: (n: number) => `확인 대기 ${num(n)}장`,
+      review: (n: number) => `재검 대기 ${num(n)}장`,
       counts: (label: string, n: number) => `${label} ${num(n)}장`,
       rows: (n: number, total: number | null) =>
         total != null && total > n
@@ -1544,7 +1514,7 @@ export const assistant = {
       mayContinue: '다음 쪽에 기록이 더 있는지 확인하십시오.',
       missingCount: '이번에 조회한 수량을 확인할 수 없습니다.',
       decided: '재검 사진의 판정을 확정해 기록했습니다.',
-      undone: '확정을 되돌렸습니다. 이 사진은 다시 확인 대기이며, 되돌린 기록이 남았습니다.',
+      undone: '확정을 되돌렸습니다. 이 사진은 다시 재검 대기이며, 되돌린 기록이 남았습니다.',
       stopped: '검사를 중지했습니다.',
       copied: '판정별 폴더로 복사했습니다.',
       state: {
@@ -1608,7 +1578,7 @@ export const assistant = {
     'result/package': '패키지 만들기 화면 보기',
     'settings#pass-targets': '자동 합격 기준 보기',
     'settings#second-check': '두 사람 확인 보기',
-    'operate/drift': '날짜별 판정 변화 보기',
+    'operate/drift': '변화 감지 보기',
     'settings#project-access': '프로젝트 접근 보기',
     'settings#project-members': '사람과 역할 보기',
   },
@@ -1629,7 +1599,7 @@ export const assistant = {
       '파일을 첨부하지 못했습니다. 요청이 만료되었거나 실행이 끝났을 수 있습니다. 다시 시도하십시오.',
   },
   question: {
-    heading: '도우미의 질문',
+    heading: '도우미가 묻습니다',
     history: '질문 기록',
     closed: '답변을 받기 전에 요청이 끝났습니다.',
     answerLabel: '답변',
@@ -1724,7 +1694,7 @@ export const assistant = {
     },
     operationWatchBusy: {
       title: '이 폴더는 이미 실시간 검사에 사용 중입니다',
-      body: '새 검사를 시작하지 않았습니다. 검사 목록에서 이 폴더를 감시하는 검사를 확인하십시오.',
+      body: '새 검사를 시작하지 않았습니다. 검사 목록에서 이 폴더를 지켜보는 검사를 확인하십시오.',
     },
     operationIncomplete: {
       title: '처리한 사진 수와 복사한 사진 수가 다릅니다',
@@ -1741,10 +1711,6 @@ export const assistant = {
     decisionClaimed: {
       title: '다른 사람이 검토 중입니다',
       body: '해당 판정을 바꾸지 않았습니다. 검토가 끝난 뒤 최신 기록을 확인하십시오.',
-    },
-    decisionSecondCheck: {
-      title: '두 사람 확인을 기다리는 사진입니다',
-      body: '해당 판정을 바꾸지 않았습니다. 검토 목록에서 이 항목을 맡아 두 번째 판정을 기록하십시오. 먼저 한 판정과 다르면 먼저 한 판정이 취소되고 다시 검토합니다.',
     },
     decisionImage: {
       title: '사진과 검사 기록을 대조할 수 없습니다',
@@ -2144,15 +2110,15 @@ export const anomaly = {
     `점수를 계산하지 못한 ${num(n)}장은 위 집계에서 제외했습니다. 직접 확인하십시오.`,
   /** 시험 수로 말할 수 있는 것. 부품 단위 단측 95% 상한을 평이하게 */
   /** 사실만 말한다. 권하는 일은 자동 합격 블록의 주 단추 하나다 */
-  missNone: '불량 부품 수와 놓친 부품 수를 확인할 수 없어 놓칠 수 있는 비율을 계산하지 못했습니다.',
+  missNone: '불량 부품 수와 놓친 부품 수로 놓침 비율의 상한을 확인할 수 없습니다.',
   factNoDefectScores: '시험 불량 사진의 점수를 계산하지 못해 불량을 놓치는지 확인하지 못했습니다.',
   noCalibrationDefect: '검증에 쓸 불량 점수가 없어 양품만으로 기준을 정했습니다.',
   missUnbounded: (parts: number) =>
     `시험한 불량 부품이 ${num(parts)}개뿐이어서, 이 결과로는 실제로 불량을 놓치는 비율에 대해 판단할 수 없습니다. 운영에 쓰기 전에 더 많은 불량 사진으로 확인하십시오.`,
   missCaught: (parts: number, upper: number) =>
-    `시험한 불량 부품 ${num(parts)}개를 모두 찾았습니다. 시험한 부품 수를 고려하면 놓칠 수 있는 비율은 ${upper}% 이하입니다(95% 신뢰). 실제 불량을 모두 찾는다는 뜻은 아닙니다.`,
+    `시험한 불량 부품 ${num(parts)}개를 모두 찾았습니다. 시험한 부품 수를 고려한 놓침 비율의 95% 상한은 ${upper}%입니다. 실제 불량을 모두 찾는다는 뜻은 아닙니다.`,
   missMissed: (parts: number, missed: number, upper: number) =>
-    `시험한 불량 부품 ${num(parts)}개 중 ${num(missed)}개를 놓쳤습니다. 시험한 부품 수를 고려하면 놓칠 수 있는 비율은 ${upper}% 이하입니다(95% 신뢰).`,
+    `시험한 불량 부품 ${num(parts)}개 중 ${num(missed)}개를 놓쳤습니다. 시험한 부품 수를 고려한 놓침 비율의 95% 상한은 ${upper}%입니다.`,
   limitation:
     '이상 영역 표시는 양품과 다른 곳을 가리킬 뿐이며 불량의 종류나 크기를 판정하지 않습니다. 실제 불량인지는 원본 사진에서 확인하십시오.',
   retrainNote: '사진을 추가하거나 이름표를 바꾼 뒤에는 다시 학습해야 결과에 반영됩니다.',
@@ -2242,19 +2208,27 @@ export const anomaly = {
 
   suspended: '자동 합격 보류 중',
   suspendedBody: (reason: string) =>
-    `${reason} 점수가 기준보다 낮은 사진도 합격 대신 재검으로 판정합니다.`,
+    `${reason} 그래서 점수가 기준보다 낮은 사진도 합격 대신 재검으로 판정합니다.`,
+  overridden: '자동 합격 허용 중',
+  overriddenBody: (reason: string) =>
+    `${reason} 그런데도 점수가 기준보다 낮은 사진을 합격으로 판정하도록 허용되어 있습니다.`,
   reasons: {
     insufficient_good_score_variation: '양품의 이상 점수 분포를 확인할 수 없습니다.',
     calibration_processing_failed: '검증 사진 중에 점수를 계산하지 못한 사진이 있습니다.',
-    miss_bound_exceeded: '확인한 불량이 적어 놓칠 수 있는 비율이 목표 이내라고 판단할 수 없습니다.',
+    miss_bound_exceeded: '확인한 불량이 아직 적어 놓치는 비율이 목표 안에 든다고 말할 수 없습니다.',
     independent_defect_missed: '시험에서 놓친 불량이 있습니다.',
     no_independent_defect_check: '시험에 점수를 계산한 불량 사진이 없습니다.',
     calibration_defect_missed: '검증 사진에서 놓친 불량이 있습니다.',
     model_evidence_unavailable: '모델의 평가 기록을 읽을 수 없습니다.',
   },
-  /** 도우미의 자동 합격 허용 변경 요청(지난 요청 포함)을 표시할 때만 쓴다. 서버는 허용 요청을 거절한다. */
   enable: '자동 합격 허용',
   disable: '허용 해제',
+  confirmTitle: '자동 합격을 허용하시겠습니까?',
+  confirm: '허용',
+  confirmation: (reason: string, threshold: string) =>
+    `${reason} 허용하면 점수가 기준 ${threshold}보다 낮은 사진은 사람의 확인 없이 합격으로 판정되므로 불량이 통과할 수 있습니다. 허용한 계정과 시각이 기록됩니다.`,
+  /** at: 화면 공통 형식으로 바꾼 시각 (formatUnix) */
+  recorded: (actor: string, at: string) => `${actor} 계정이 ${at}에 허용했습니다.`,
 
   heatmap: '이상 영역 표시',
   opacity: '표시 진하기',
@@ -2320,7 +2294,7 @@ export const segmentation = {
   emptyBody: '양품만 든 폴더는 미리 보기에서 전체를 양품으로 지정할 수 있습니다.',
   tree: ['부품_사진/', '├ IMG_0001.png', '├ IMG_0001.json', '└ …'],
   treeLabel: '폴더 예시',
-  addPhotos: '사진 추가',
+  addPhotos: '사진 더 넣기',
   importNote:
     'LabelMe JSON은 사진과 같은 폴더에 같은 이름으로 넣고 미리보기에서 짝을 확인하십시오.',
   photoList: '사진 목록',
@@ -2431,7 +2405,7 @@ export const segResult = {
   limitation:
     '판정은 모델이 불량으로 분류한 연결 영역의 최대 확률로 합니다. 영역을 놓친 사진은 합격이 되기 쉬우므로 놓친 불량을 가장 먼저 확인하십시오.',
   staleNote:
-    '학습 뒤에 사진이나 마스크가 바뀌었습니다. 아래 숫자는 학습할 때의 사진 기준이며, 보이는 정답 마스크는 현재 마스크입니다. 다시 학습하면 새 기준으로 계산합니다.',
+    '학습 뒤에 사진이나 마스크가 바뀌었습니다. 아래 숫자는 학습할 때의 사진 기준이며, 보이는 정답 마스크는 지금의 마스크입니다. 다시 학습하면 새 기준으로 계산합니다.',
   retrainNote:
     '사진이나 마스크를 고치면 다시 학습해야 결과에 반영됩니다. 기준을 바꾸면 모델의 기존 점수로 판정을 다시 계산합니다.',
   bigCaption: '시험 불량 검출',
@@ -2485,7 +2459,7 @@ export const segResult = {
     missed: '놓친 불량 (판정 기준으로는 합격인 불량)',
     review: '재검 (사람이 확인해야 함)',
     falseAlarm: '과검출 (양품을 불합격으로 판정)',
-    missedRegions: '영역을 놓친 사진 (불합격·재검이지만 정답 영역을 찾지 못함)',
+    missedRegions: '영역을 놓친 사진 (불합격·재검이지만 정답 영역을 못 찾음)',
     correct: '맞게 판정한 사진',
   },
   groupBody: {
@@ -2493,8 +2467,7 @@ export const segResult = {
       '모델이 찾지 못한 불량입니다. 자동 합격을 보류 중이면 재검이 되고, 허용 중이면 합격으로 나갈 수 있습니다. 가장 먼저 확인하십시오.',
     review: '',
     falseAlarm: '양품을 버리거나 다시 검사하게 되는 오류입니다.',
-    missedRegions:
-      '불량 사진은 재검 또는 불합격으로 처리했지만 표시한 영역 중 일부를 모델이 찾지 못했습니다.',
+    missedRegions: '불량 사진은 잡았지만 칠해 둔 영역 중 일부를 모델이 찾지 못했습니다.',
     correct: '',
   },
   photoAria: (name: string) => `${name} 크게 보기`,
@@ -2709,11 +2682,9 @@ export const inspection = {
   runOpen: '열기',
   runProgress: (done: number, total: number) => `${num(done)} / ${num(total)}장`,
   /** 사람이 아직 확정하지 않은 재검(처리하지 못한 사진 포함). 자동 불합격은 세지 않는다 */
-  needsAttention: (n: number) => `확인 대기 ${num(n)}장`,
-  /** 삭제한 검사: 더 확정할 수 없으므로 지금 할 일로 읽히지 않게 삭제 당시의 수라고 적는다 */
-  unconfirmedReviews: (n: number) => `삭제 당시 확인 대기 ${num(n)}장`,
+  needsAttention: (n: number) => `남은 재검 ${num(n)}장`,
   atDeletion: (state: string) => `삭제 당시 ${state}`,
-  deletedCountsHidden: '판정별 장수는 두 사람 확인 여부를 확인할 수 없어 표시하지 않습니다',
+  unconfirmedReviews: (n: number) => `미확정 재검 ${num(n)}장`,
   /* 상태 */
   state: {
     accepted: '접수됨',
@@ -2725,7 +2696,9 @@ export const inspection = {
     failed: '실패',
     needs_review: '재검토 필요',
   },
-  processingDone: '처리 완료 · 확인 대기',
+  processingDone: '처리 완료 · 재검 대기',
+  /** 지금은 재검인 합격이 판정 당시에 받은 판정 (서버 recordedVerdict, 파일의 열 이름은 ‘당시 판정’) */
+  recordedVerdict: (word: string) => `당시 판정 ${word}`,
   secondCheckPending: '두 사람 확인 대기',
   secondCheckAgreed: '두 사람 확인 동의',
   secondCheckDifference: '두 사람 확인 · 다른 의견',
@@ -2775,7 +2748,7 @@ export const inspection = {
     attention: (n: number) =>
       `자동 검사는 끝났습니다. 재검 ${num(n)}장을 사람이 모두 확인해야 최종 판정이 끝납니다. 아래 ‘확인 시작’을 눌러 한 장씩 판정을 기록하십시오.`,
     watching:
-      '화면을 닫아도 서버가 폴더를 계속 감시합니다. 불합격과 재검은 아래에서 바로 확인하십시오.',
+      '화면을 닫아도 서버가 폴더를 계속 지켜봅니다. 불합격과 재검은 아래에서 바로 확인하십시오.',
     paused: '일시 정지를 풀기 전에는 새 사진을 판정하지 않습니다.',
     needsReview: (n: number) =>
       `이전 검사에서 이어받은 판정 중 ${num(n)}장은 판정의 근거가 바뀌었습니다. 사람이 이 사진을 모두 다시 확인해야 최종 판정이 끝납니다.`,
@@ -2802,7 +2775,7 @@ export const inspection = {
   /* 요약 */
   summaryAria: '판정별 사진 수',
   verdict: { OK: '합격', NG: '불합격', REVIEW: '재검' },
-  reviewPending: (n: number) => `확인 대기 ${num(n)}장`,
+  reviewPending: (n: number) => `재검 대기 ${num(n)}장`,
   decided: (n: number) => `확정 ${num(n)}장`,
   policyTitle: '이 검사가 쓴 판정 기준',
   policyModel: (id: string) => `모델 ${id}`,
@@ -2819,7 +2792,7 @@ export const inspection = {
   policyAnomalyNormal: '참조 사진: 양품',
   policyMode: {
     inspection: '합격/불합격/재검으로 판정합니다.',
-    sorting: '종류를 분류하고, 확신도가 낮거나 처리하지 못한 사진은 재검으로 보냅니다.',
+    sorting: '종류를 분류하고, 확신이 낮거나 처리하지 못한 사진은 재검으로 보냅니다.',
   },
   policyUnknown:
     '이 검사에 쓴 판정 기준의 값은 표시할 수 없습니다. 기준은 결과 화면에서 확인하십시오.',
@@ -2844,7 +2817,7 @@ export const inspection = {
   policyFrozen:
     '위 기준은 검사 접수 시점의 기록입니다. 각 사진의 자동 합격 여부는 판정 시점의 운영 모델, 저장 평가와 현장 검증 설정에 따라 결정됩니다. 자동 불합격이 중지되면 이후의 불합격 후보를 재검으로 보냅니다.',
   policyMissing:
-    '이 검사는 접수 시점의 판정 기준이 기록되지 않았습니다. 현재 기준은 결과 화면에서 확인하십시오.',
+    '이 검사는 접수 시점의 판정 기준이 기록되지 않았습니다. 지금의 기준은 결과 화면에서 확인하십시오.',
   runSourceFolder: (folder: string) => `서버 폴더 '${folder}'`,
   runSourceWatch: (folder: string) => `실시간 검사 · 서버 폴더 '${folder}'`,
   runSourceUpload: (n: number) => `올린 사진 ${num(n)}장`,
@@ -2881,11 +2854,8 @@ export const inspection = {
     `${decision}으로 확정${who ? ` · ${who}` : ''}`,
   decisionClosed: (who: string | null) =>
     `처리 불가 마감 · 불합격으로 확정${who ? ` · ${who}` : ''}`,
-  /** 사진 없이 남은 기록을 사람이 닫은 상태. 판정이 아니다. */
-  handledStatus: '처리 완료 · 검사하지 못함',
-  decisionPart: '부품 직접 확인',
-  decisionPending: '확인 대기',
-  decisionReturned: '두 사람 확인에서 의견이 갈려 확인 대기',
+  decisionPending: '확정 대기',
+  decisionReturned: '두 사람 확인에서 의견이 갈려 재검 대기',
   decisionRecheck: '재검토 필요',
   decisionAutomatic: { OK: '자동 합격', NG: '자동 불합격' },
   decisionSorted: '자동 분류',
@@ -2902,14 +2872,6 @@ export const inspection = {
     too_large: '사진이 너무 커서 판정하지 못했습니다.',
     processing_failed: '모델이 이 사진을 처리하지 못했습니다.',
     unreadable: '사진을 열 수 없습니다.',
-    replaced_before_inspection:
-      '검사하기 전에 같은 이름의 새 사진으로 바뀌어 이 사진을 검사하지 못했습니다.',
-    removed_before_inspection:
-      '검사하기 전에 폴더에서 사진이 없어져 이 사진을 검사하지 못했습니다.',
-    model_files_changed:
-      '운영 모델의 파일이 지정한 뒤에 바뀌어 판정하지 않았습니다. 운영 모델을 다시 지정할 때까지 사람이 판정합니다.',
-    model_files_unconfirmed:
-      '운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.',
     automatic_pass_suspended:
       '사진 점수가 불합격 기준보다 낮습니다. 실험용 모델은 자동 합격을 보류하므로 이 사진을 재검으로 보냈습니다.',
     unverified_empty_detection: '불량이 없다고 확인할 근거가 부족해 재검으로 보냈습니다.',
@@ -2957,7 +2919,7 @@ export const inspection = {
   reviewDirect: '바로 연 사진',
   reviewDirectHelp: '목록 순서와 관계없이 먼저 연 사진입니다.',
   reviewListHelp:
-    '확정한 재검 사진은 대기 사진 뒤로 이동합니다. 확인할 장수는 ‘확인 대기’를 보십시오.',
+    '확정한 재검 사진은 대기 사진 뒤로 이동합니다. 확인할 장수는 남은 재검을 보십시오.',
   reviewPosition: (i: number, n: number) => `${num(i)} / ${num(n)}`,
   /** 다음 쪽을 아직 읽지 않았을 때: 읽은 장수 뒤에 '+' */
   reviewPositionMore: (i: number, n: number) => `${num(i)} / ${n}+`,
@@ -3016,15 +2978,15 @@ export const inspection = {
   /** 다른 사람이 확정한 판정에서 되돌리기 대신 보이는 단추. 되돌리지 않고 다른 의견으로 기록한다. */
   undoAsDisagreement: '다른 의견으로 기록',
   undoDisagreementHint:
-    '다른 사람이 확정한 판정은 되돌리지 않습니다. 단추를 누르면 되돌리기가 아니라 그 판정에 대한 다른 의견으로 기록되며, 그 판정과 다른 의견이 함께 남고 이 사진은 다시 확인 대기가 됩니다.',
+    '다른 사람이 확정한 판정은 되돌리지 않습니다. 단추를 누르면 되돌리기가 아니라 그 판정에 대한 다른 의견으로 기록되며, 그 판정과 다른 의견이 함께 남고 이 사진은 다시 재검 대기가 됩니다.',
   undoDisagreementArmed:
     '되돌리기가 아닙니다. 다른 사람이 확정한 판정에 대한 다른 의견으로 기록합니다. 기록하려면 한 번 더 누르십시오.',
   undoDisagreed:
-    '다른 의견으로 기록했습니다. 확정을 되돌린 것이 아니며, 앞선 판정과 다른 의견이 함께 기록에 남았습니다. 이 사진은 다시 확인 대기입니다.',
-  undoHint: '되돌리면 이 사진은 다시 확인 대기가 되고, 되돌린 기록이 남습니다.',
+    '다른 의견으로 기록했습니다. 확정을 되돌린 것이 아니며, 앞선 판정과 다른 의견이 함께 기록에 남았습니다. 이 사진은 다시 재검 대기입니다.',
+  undoHint: '되돌리면 이 사진은 다시 재검 대기가 되고, 되돌린 기록이 남습니다.',
   /** 다른 사람의 불합격이 남아 있는 사진에 합격을 누르면 확정이 아니라 다른 의견으로 기록된다. */
   decidedAsDisagreement:
-    '다른 사람의 불합격 판정이 남아 있어 합격을 확정하지 않고 다른 의견으로 기록했습니다. 그 판정을 한 사람이 바꾸거나 담당자가 이견을 정리할 때까지 이 사진은 확인 대기입니다.',
+    '다른 사람의 불합격 판정이 남아 있어 합격을 확정하지 않고 다른 의견으로 기록했습니다. 그 판정을 한 사람이 바꾸거나 담당자가 이견을 정리할 때까지 이 사진은 재검 대기입니다.',
   /** 담당자의 이견 정리 (서로 다른 두 판정 중 남길 판정과 사유를 기록한다) */
   settle: {
     title: '이견 정리',
@@ -3040,12 +3002,18 @@ export const inspection = {
     done: (decision: string) =>
       `이견을 정리했습니다. ${decision} 판정과 사유를 판정 이력에 기록했습니다.`,
     nothing: '정리할 이견이 없습니다. 최신 판정을 다시 확인하십시오.',
+    lastTitle: '마지막 이견 정리',
+    last: (decision: string, who: string | null, at: string | null) =>
+      [decision, who, at].filter(Boolean).join(' · '),
+    lastReason: (reason: string) => `정리 사유: ${reason}`,
+    changedSince: '이 정리 뒤에 다른 의견이 기록되었습니다. 남길 판정을 다시 정하십시오.',
+    unchanged: '정리한 판정과 다른 의견이 새로 기록되면 다시 정리할 수 있습니다.',
   },
   undoAutomaticHint:
-    '되돌리면 이 확정 전에 사람이 확정한 판정이 다시 적용되고, 없으면 확인 대기가 됩니다. 사람이 판단한 사진은 모델의 자동 합격으로 돌아가지 않습니다. 모델이 불합격으로 본 사진의 합격을 되돌리면 자동 불합격으로 돌아갑니다. 판정 근거가 바뀌어 재검토가 필요한 사진도 확인 대기가 됩니다. 되돌린 기록은 남습니다.',
+    '되돌리면 이 확정 전에 사람이 확정한 판정이 다시 적용되고, 없으면 재검 대기가 됩니다. 사람이 판단한 사진은 모델의 자동 합격으로 돌아가지 않습니다. 모델이 불합격으로 본 사진의 합격을 되돌리면 자동 불합격으로 돌아갑니다. 판정 근거가 바뀌어 재검토가 필요한 사진도 재검 대기가 됩니다. 되돌린 기록은 남습니다.',
   undoing: '되돌리는 중…',
   dismiss: '닫기',
-  undone: '확정을 되돌렸습니다. 이 사진은 다시 확인 대기이며, 되돌린 기록이 남았습니다.',
+  undone: '확정을 되돌렸습니다. 이 사진은 다시 재검 대기이며, 되돌린 기록이 남았습니다.',
   undoAutomatic: '확정을 되돌렸습니다. 자동 판정으로 돌아갔으며 되돌린 기록이 남았습니다.',
   /** 되살아난 합격이 두 사람 확인을 다시 기다린다. 적용되었다고 하지 않는다. */
   undoRestoredWaiting:
@@ -3060,8 +3028,7 @@ export const inspection = {
   claimOther: '다른 사람이 맡음',
   claimMine: '내가 맡음',
   mineHint: '오늘의 재검 확인에서 맡기를 해제할 수 있습니다.',
-  allClaimed:
-    '확인 대기 사진은 모두 다른 사람이 맡았습니다. 맡기가 해제되면 확인을 시작할 수 있습니다.',
+  allClaimed: '남은 재검은 모두 다른 사람이 맡았습니다. 맡기가 해제되면 확인을 시작할 수 있습니다.',
   otherClaim: '다른 사람이 맡은 사진입니다. 확인할 다른 사진으로 이동하십시오.',
   otherUndo: '다른 사람이 맡은 사진은 되돌릴 수 없습니다.',
   changedReviewFailed:
@@ -3075,7 +3042,7 @@ export const inspection = {
     '이어받은 판정이 바뀌어 기록하지 않았습니다. 사진을 다시 확인한 뒤 확정하십시오.',
   noDecision: '되돌릴 확정이 없습니다. 이미 되돌려졌을 수 있어 최신 내용을 다시 불러왔습니다.',
   alreadyDecided:
-    '이 사진은 이미 확정되었거나 확인 대기 상태가 아닙니다. 최신 상태를 다시 불러왔습니다.',
+    '이 사진은 이미 확정되었거나 재검 대기 상태가 아닙니다. 최신 상태를 다시 불러왔습니다.',
   decisionFailed: '확정을 기록하지 못했습니다.',
   runChanged: '검사 상태가 바뀌어 최신 내용을 다시 불러왔습니다. 다시 확인하십시오.',
   notReview: '이미 확정한 사진입니다. 바꾸려면 먼저 확정을 되돌리십시오.',
@@ -3098,7 +3065,7 @@ export const inspection = {
   csvFileKind: '검사 결과',
   copyTitle: '판정별 폴더로 복사',
   copySorted:
-    '검사가 끝나거나 중지된 뒤 사진을 종류별로 복사합니다. 처리하지 못해 불합격으로 마감한 사진은 ‘불합격 마감’ 폴더에, 확인 대기 중인 사진은 ‘재검’ 폴더에 담습니다. 복사할 때마다 새 하위 폴더를 만듭니다.',
+    '검사가 끝나거나 중지된 뒤 사진을 종류별로 복사합니다. 처리하지 못해 불합격으로 마감한 사진은 ‘불합격 마감’ 폴더에, 재검 대기 중인 사진은 ‘재검’ 폴더에 담습니다. 복사할 때마다 새 하위 폴더를 만듭니다.',
   copyNote:
     '검사가 끝나거나 중지된 뒤, 현재 판정대로 사진을 합격·불합격·재검 폴더로 복사합니다. 요청마다 새 하위 폴더를 만들고 이전 사본은 그대로 둡니다.',
   copyFolderLabel: '판정별 복사 폴더',
@@ -3133,10 +3100,6 @@ export const patch = {
   scoreHint:
     '사진 점수는 불량이 의심되는 정도입니다. 점수가 높을수록 불량에 가깝습니다. 판정에는 반올림 전 점수를 사용합니다.',
   reasons: {
-    model_files_changed:
-      '운영 모델의 파일이 지정한 뒤에 바뀌어 판정하지 않았습니다. 운영 모델을 다시 지정할 때까지 사람이 판정합니다.',
-    model_files_unconfirmed:
-      '운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.',
     automatic_pass_suspended:
       '사진 점수가 불합격 기준보다 낮습니다. 실험용 모델은 자동 합격을 보류하므로 재검으로 판정했습니다.',
     processing_failed: '모델이 이 사진을 처리하지 못했습니다. 원본을 직접 확인하십시오.',
@@ -3369,7 +3332,7 @@ export const training = {
     '모델과 학습 설정을 직접 고르고 여러 조건을 시험할 수 있습니다. 학습을 마친 모델은 모델 목록에서 비교하십시오.',
   advancedEntryNote: '모델과 설정을 직접 정하거나, 만든 모델을 비교하거나, 후보를 시험합니다.',
   advancedOpen: '고급 학습 열기',
-  improveTitle: '결과가 기준에 미치지 못하면',
+  improveTitle: '결과가 만족스럽지 않으면',
   improveLead:
     '고급에서 학습 기록을 비교하고 모델과 설정을 직접 정하거나 화질 개선을 시험할 수 있습니다.',
   improveOpen: '고급',
@@ -3381,7 +3344,7 @@ export const training = {
   tabSearch: '후보 시험',
   recommended: '권장',
   recommendedNote:
-    '권장 설정은 학습 화면의 학습 시작 단추에 적용됩니다. 결과가 기준에 미치지 못할 때만 바꾸십시오.',
+    '권장 설정은 학습 화면의 학습 시작 버튼이 씁니다. 결과가 만족스럽지 않을 때만 바꾸십시오.',
   searchBanner: (runs: number, max: number) =>
     `후보 시험이 진행 중입니다 (후보 ${num(max)}개 중 ${runs}번째 학습). 끝나거나 중지될 때까지 새 학습을 시작할 수 없습니다.`,
   searchBannerOpen: '진행 보기',
@@ -3401,7 +3364,7 @@ export const training = {
   engineMissing: '서버에 학습 환경이 설치되어 있지 않습니다. 관리자에게 문의하십시오.',
   weightsMissing: '서버에 이 모델의 사전 학습 파일이 없습니다. 관리자에게 문의하십시오.',
   measurement: (ms: number, mb: string, size: number) =>
-    `속도 ${ms}ms/장 · 크기 ${mb} (CPU에서 ${size}픽셀로 측정한 값)`,
+    `속도 ${ms}ms/장 · 크기 ${mb} (CPU에서 ${size}픽셀로 잰 값)`,
   measurementNone: '참고용 속도와 크기 자료가 없습니다.',
   licenceCode: (name: string | null, status: string) =>
     `코드 이용 허락: ${name ?? '알 수 없음'}${status === 'approved' ? '' : ' (확인 필요)'}`,
@@ -3555,7 +3518,7 @@ export const training = {
   /* 시작 */
   startAdvanced: '이 설정으로 학습',
   startAdvancedSummary: (n: number) => `고친 설정 ${num(n)}개로 학습합니다.`,
-  startAdvancedDefault: '고친 설정이 없습니다. 기본 단추와 같은 설정으로 학습합니다.',
+  startAdvancedDefault: '고친 설정이 없습니다. 기본 버튼과 같은 설정으로 학습합니다.',
   resetSettings: '설정 비우기',
   refusedTitle: '서버가 이 설정으로 학습을 시작하지 않았습니다',
   refusedMemory:
@@ -3593,7 +3556,7 @@ export const training = {
   preflightFits: (estimated: string, limit: string) =>
     `예상대로라면 GPU 메모리에 들어갑니다. 예상 사용량은 ${estimated}, 한도는 ${limit}입니다. 실제 사용량은 다를 수 있습니다.`,
   preflightInsufficient: (estimated: string, limit: string) =>
-    `GPU 메모리가 부족합니다. 예상 사용량 ${estimated}가 한도 ${limit}를 넘습니다. 한 번에 보는 사진 수나 입력 크기를 줄인 뒤 다시 점검하십시오.`,
+    `GPU 메모리가 모자랍니다. 예상 사용량 ${estimated}가 한도 ${limit}를 넘습니다. 한 번에 보는 사진 수나 입력 크기를 줄인 뒤 다시 점검하십시오.`,
   preflightDevice: (device: string) => `점검한 장치: ${device}`,
   preflightStale: '설정을 바꿨습니다. 시작 전에 다시 점검합니다.',
   /* 이어 학습 */
@@ -3626,7 +3589,7 @@ export const training = {
   /** 좁은 화면의 모델 카드: 비교 선택 */
   pickForCompare: '비교에 넣기',
   colModel: '모델',
-  colMade: '만든 시각',
+  colMade: '만든 때',
   colSplit: '비교 묶음',
   colState: '상태',
   colMetrics: '기록된 평가',
@@ -3731,13 +3694,13 @@ export const training = {
   budgetPer: (seconds: number, runs: number) =>
     `한 번에 약 ${durationText(seconds)}씩 걸린다면 전체 예상 시간은 약 ${durationText(seconds * runs)}입니다. 후보마다 달라질 수 있습니다.`,
   budgetTotal: (seconds: number) =>
-    `후보마다 같은 조건으로 끝난 학습 기록으로 추정하면 모두 약 ${durationText(seconds)}입니다.`,
-  budgetEstimating: '후보별 걸리는 시간을 서버에서 추정하는 중입니다…',
+    `후보마다 같은 조건으로 끝난 학습 기록으로 어림하면 모두 약 ${durationText(seconds)}입니다.`,
+  budgetEstimating: '후보별 걸리는 시간을 서버에서 어림하는 중입니다…',
   budgetFailed: '후보별 예상 시간을 확인하지 못했습니다.',
   budgetRetry: '예상 시간 다시 확인',
-  budgetPartial: '일부 후보는 같은 조건으로 끝난 학습 기록이 없어 총 시간을 추정하지 않습니다.',
+  budgetPartial: '일부 후보는 같은 조건으로 끝난 학습 기록이 없어 총 시간을 어림하지 않습니다.',
   budgetUnknown:
-    '걸리는 시간을 미리 알 수 없습니다. 한 번 학습한 시간에 후보 수를 곱해 추정하십시오.',
+    '걸리는 시간을 미리 알 수 없습니다. 한 번 학습한 시간에 후보 수를 곱해 어림하십시오.',
   budgetBlocked:
     '시험이나 학습이 진행 중이면 시작할 수 없습니다. 끝나거나 중지된 뒤 다시 시도하십시오.',
   maxRuns: '학습 횟수(예산)',
@@ -3925,5 +3888,5 @@ export const training = {
     `박스 수 한도 초과 ${num(n)}장 · 놓친 불량을 측정할 수 없어 순위에서 제외했습니다.`,
   compareNoHash: '모델들이 같은 사진으로 판정되었는지 확인하지 못했습니다.',
   timeNote:
-    '같은 조건의 비교 기록이 있으면 다시 측정하지 않습니다. 저장한 판정을 그대로 쓰면 이 비교의 처리 시간 기록이 없을 수 있습니다. 모델 목록은 별도 측정값을 우선하고, 없으면 처음 비교할 때 측정한 값을 표시합니다.',
+    '같은 조건의 비교 기록이 있으면 다시 재지 않습니다. 저장한 판정을 그대로 쓰면 이 비교의 처리 시간 기록이 없을 수 있습니다. 모델 목록은 별도 측정값을 우선하고, 없으면 처음 비교할 때 잰 값을 표시합니다.',
 } as const;

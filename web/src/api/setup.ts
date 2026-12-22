@@ -1,40 +1,25 @@
 import type {
   AdminSummary,
-  BackupControls,
   BackupOverview,
   BackupRecord,
-  CopyReport,
-  CopyReports,
-  CopyRetention,
   PendingUpload,
   PretrainedFile,
   PretrainedFiles,
-  UpgradeReadiness,
-  UpgradeComparisons,
 } from './generated';
 
 /**
  * 관리자 설정: 검출·분할의 승인된 사전 학습 파일(올리기·서버 경로 등록), 관리 요약, 백업 기록.
  * 서버 계약: GET /server/pretrained, POST /server/pretrained/{recipe}/uploads,
  * PUT /server/pretrained/uploads/{id}?offset=, POST …/complete, POST /server/pretrained/{recipe}/approval,
- * GET /server/admin-summary, GET /server/backups, /server/backups/controls·start·keep·drill,
- * /server/copy-reports, /server/copy-retention, /server/upgrade-readiness,
- * GET /server/upgrade-comparisons,
- * POST /server/upgrade-comparisons/{id}/approval, PUT /projects/{id}/upgrade-reference.
+ * GET /server/admin-summary, GET /server/backups.
  */
 export type {
   AdminSummary,
-  BackupControls,
   BackupOverview,
   BackupRecord,
-  CopyReport,
-  CopyReports,
-  CopyRetention,
   PendingUpload,
   PretrainedFile,
   PretrainedFiles,
-  UpgradeReadiness,
-  UpgradeComparisons,
 };
 
 export type PretrainedRecipe = 'yolox_tiny' | 'segnext_t';
@@ -64,28 +49,4 @@ export interface SetupApi {
   approveInstalledPretrained(recipe: string, licenceNote: string): Promise<PretrainedFiles>;
   getAdminSummary(alertOffset?: number): Promise<AdminSummary>;
   getBackups(): Promise<BackupOverview>;
-  /** 관리자 전용. 출력 폴더마다 마지막 점검에서 지운 사본과 남긴 사본 */
-  getCopyReports(): Promise<CopyReports>;
-  /** 아래는 모두 관리자 전용이며 비밀번호가 있는 요청은 서버가 본인 확인을 다시 한다. */
-  getBackupControls(): Promise<BackupControls>;
-  /** 예약 백업과 같은 작업을 시작한다. 응답한 뒤 서버가 멈춘다. */
-  startBackup(password: string, acceptInterruption: boolean): Promise<BackupControls>;
-  /** null이면 저장한 값을 지우고 서비스 환경 값을 쓴다. */
-  setBackupKeep(password: string, count: number | null): Promise<BackupControls>;
-  startBackupDrill(password: string): Promise<BackupControls>;
-  cancelBackupDrill(): Promise<BackupControls>;
-  getCopyRetention(): Promise<CopyRetention>;
-  setCopyRetention(password: string, days: number | null): Promise<CopyRetention>;
-  getUpgradeReadiness(): Promise<UpgradeReadiness>;
-  runUpgradeCheck(): Promise<UpgradeReadiness>;
-  /** 관리자 전용. 업그레이드 전후 판정 대조 보고서, 대조에 쓸 기준 자료, 되돌리기용 사본. */
-  getUpgradeComparisons(): Promise<UpgradeComparisons>;
-  /** 관리자 전용. 전환을 막은 보고서의 항목만 승인한다. 비밀번호를 다시 확인한다. */
-  approveUpgradeComparison(
-    reportId: string,
-    reason: string,
-    password: string,
-  ): Promise<UpgradeComparisons>;
-  /** 관리자 전용. runId가 null이면 최근 판정한 사진으로 되돌린다. */
-  setUpgradeReference(projectId: string, runId: string | null): Promise<UpgradeComparisons>;
 }

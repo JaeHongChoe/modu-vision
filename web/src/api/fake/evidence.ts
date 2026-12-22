@@ -54,6 +54,7 @@ export const OPEN_GATE = binaryGate(true);
 export function fakeEvidence(
   gate: FakeGate,
   missRateTarget: number,
+  override: PassEvidence['override'] = null,
   modelId: string | null = null,
   threshold = 0.6,
 ): PassEvidence {
@@ -64,6 +65,7 @@ export function fakeEvidence(
     threshold,
     ...(gate.validation ? { validation: gate.validation } : {}),
     reason,
+    override: reason ? override : null,
     missRateTarget,
     defects: gate.defects,
     misses: gate.misses,

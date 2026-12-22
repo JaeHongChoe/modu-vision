@@ -16,7 +16,6 @@ import { ApiError } from '../types';
  *   applied  OpenVINO를 이미 적용했고 적용 중이다.
  *   stale    적용했지만 판정 기준이 바뀌어 기준 실행으로 판정하고 있다.
  *   none     가속 실행을 하나도 쓸 수 없다.
- *   stateful 앞서 판정한 사진에 따라 결과가 달라져 사진마다 모델을 새로 준비한다.
  *   slow     동등성은 통과하지만 한 장 처리 시간은 늘어난다.
  */
 export interface FakeAccelerationOptions {
@@ -86,16 +85,6 @@ function passedReport(id: string, modelId: string, runtime: AccelerationRuntime,
         acceleratedVerdict: 'NG',
         referenceScore: 0.61204,
         acceleratedScore: 0.61211,
-      },
-      {
-        photoId: 'p-0244',
-        name: 'part-0244.png',
-        truth: '양품',
-        kind: 'stricter',
-        referenceVerdict: 'OK',
-        acceleratedVerdict: 'REVIEW',
-        referenceScore: 0.49996,
-        acceleratedScore: 0.50003,
       },
     ],
     reference: { medianMs: 184.2, p95Ms: 231.5, inferenceMs: 151.8 },
@@ -179,7 +168,6 @@ export function createFakeAcceleration(options: FakeAccelerationOptions): Accele
           action: 'applied',
           runtime: 'openvino',
           checkId: report.id,
-          stricter: report.counts?.stricter ?? null,
         });
         s.usage = scene.has('stale') ? { openvino: 1204, reference: 37 } : { openvino: 1241 };
       }
@@ -224,15 +212,8 @@ export function createFakeAcceleration(options: FakeAccelerationOptions): Accele
             appliedBy: 'admin',
             active: !s.stale,
             problem: s.stale ? 'criterion_changed' : null,
-            stricter: s.checks.find((c) => c.id === s.applied!.checkId)?.counts?.stricter ?? null,
           }
         : null,
-      sessionReuse: {
-        state: scene.has('stateful') ? 'differs' : 'reused',
-        photos: total,
-        differing: scene.has('stateful') ? 7 : 0,
-        checkedAt: '2026-12-12T01:10:00+00:00',
-      },
       usage: { ...s.usage },
       lastFallback: s.stale ? { reason: 'criterion_changed', at: 1765503000 } : null,
       inspection: scene.has('gpu')
@@ -370,8 +351,7 @@ export function createFakeAcceleration(options: FakeAccelerationOptions): Accele
       const at = new Date().toISOString();
       s.applied = { runtime, checkId, at };
       s.stale = false;
-      const stricter = s.checks.find((c) => c.id === checkId)?.counts?.stricter ?? null;
-      s.events.push({ at, actor: 'admin', action: 'applied', runtime, checkId, stricter });
+      s.events.push({ at, actor: 'admin', action: 'applied', runtime, checkId });
       return view(p, m);
     },
     release: async (p, m) => {

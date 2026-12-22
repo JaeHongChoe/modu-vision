@@ -81,7 +81,6 @@ test('검사 영역을 그려 저장하면 운영 모델의 자동 합격을 보
     .getByRole('radio', { name: /가리고 검사하지 않음/ })
     .first()
     .check();
-  await expect(page.getByText('가린 곳이 있으면 자동 합격이 없습니다.')).toBeVisible();
   await page.getByRole('button', { name: '검사 영역 저장' }).click();
   await expect(page.getByText('가리는 곳마다 사유를 적으십시오.')).toBeVisible();
   await page.getByLabel('가리는 사유').first().fill('고정 지그. 제품이 놓이지 않는 자리입니다.');
@@ -99,12 +98,11 @@ test('검사 영역을 그려 저장하면 운영 모델의 자동 합격을 보
   // 가리는 곳이 새로 생기면 한 번 더 확인한다
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText('가린 곳의 불량은 검사하지 않습니다');
-  await expect(dialog).toContainText('합격 후보를 모두 재검으로 보냅니다');
   await dialog.getByRole('button', { name: '가린 채로 저장' }).click();
   await expect(page.getByText('검사 영역 판 1을 저장했습니다.')).toBeVisible();
 
-  // 가린 곳이 있는 동안에는 다시 평가해도 자동 합격이 없다
-  await expect(page.getByText('자동 합격 없음 · 가린 곳이 있습니다')).toBeVisible();
+  // 운영 모델은 새 판으로 평가되지 않았다: 자동 합격 보류
+  await expect(page.getByText('자동 합격 보류 중 · 운영 모델을 다시 평가하십시오')).toBeVisible();
   const history = page.getByRole('table');
   await expect(history.getByRole('row').nth(1)).toContainText('검사 영역 1곳 · 제외 1곳 · 가림');
   await expect(history.getByRole('row').nth(1)).toContainText('지그 교체');
@@ -119,17 +117,6 @@ test('검사 영역을 그려 저장하면 운영 모델의 자동 합격을 보
   await expect(recheck).toHaveCount(0);
   await page.getByRole('button', { name: '변경 취소' }).click();
   await recheck.click();
-  await expect(page.getByText('검사 영역 판 1의 평가 결과를 저장했습니다.')).toBeVisible({
-    timeout: 20_000,
-  });
-  await expect(page.getByText('자동 합격 없음 · 가린 곳이 있습니다')).toBeVisible();
-  // 가림을 해제한 판은 다시 평가하면 된다
-  await page.getByRole('radio', { name: '가리지 않고 함께 판정' }).first().check();
-  await expect(page.getByText('가린 곳이 있으면 자동 합격이 없습니다.')).toHaveCount(0);
-  await page.getByRole('button', { name: '검사 영역 저장' }).click();
-  await expect(page.getByText('검사 영역 판 2를 저장했습니다.')).toBeVisible();
-  await expect(page.getByText('자동 합격 보류 중 · 운영 모델을 다시 평가하십시오')).toBeVisible();
-  await recheck.click();
   await expect(page.getByText('운영 모델이 지금 검사 영역으로 평가되었습니다')).toBeVisible({
     timeout: 20_000,
   });
@@ -137,7 +124,7 @@ test('검사 영역을 그려 저장하면 운영 모델의 자동 합격을 보
   // 설정 카드에도 판과 요약이 보인다
   await page.locator('#main').getByRole('link', { name: '프로젝트 설정' }).click();
   await expect(page.locator('[aria-labelledby="region-card-title"]')).toContainText(
-    '판 2 · 검사 영역 1곳 · 제외 영역 1곳',
+    '판 1 · 검사 영역 1곳 · 제외 영역 1곳 · 가린 곳 있음',
   );
 });
 

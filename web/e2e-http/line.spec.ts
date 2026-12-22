@@ -174,7 +174,7 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
       expect(six.reviewCount).toBeGreaterThan(0);
       const missing = async () => {
         await expect(todo.getByRole('alert')).toContainText(
-          '확인 대기 사진과 실시간 검사 상태를 확인할 수 없습니다.',
+          '남은 재검과 실시간 검사 상태를 확인할 수 없습니다.',
         );
         await expect(inputs.getByRole('alert')).toContainText(
           '실시간 검사가 실행 중인지 확인할 수 없습니다.',

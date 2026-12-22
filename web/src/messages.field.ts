@@ -9,7 +9,7 @@ import { num } from './domain/num';
 const n = (v: number) => v.toLocaleString('ko-KR');
 
 export const drift = {
-  title: '날짜별 판정 변화',
+  title: '변화 감지',
   back: '현장에서 배운 것',
   backResult: '운영 현황',
   lead: '운영 모델의 현장 검사에서 판정이 평소와 달라졌는지 날마다 봅니다.',
@@ -57,7 +57,7 @@ export const drift = {
       return `${n(count)}장 · ${text}`;
     },
   },
-  verdict: { pass: '합격', review: '확인 대기', fail: '불합격', category: '종류 분류 완료' },
+  verdict: { pass: '합격', review: '재검 대기', fail: '불합격', category: '종류 분류 완료' },
 
   table: {
     caption: '허용 범위와 비교',
@@ -90,21 +90,21 @@ export const drift = {
   state: {
     ok: '정상 범위',
     out: (days: number) => `벗어남 · ${num(days)}일`,
-    unknown: '판단 전',
+    unknown: '아직 알 수 없음',
   },
   unknownWhy: {
     reviewRate: '재검률을 계산할 수 있는 날이 없습니다.',
     passToFailRate: '사람이 확인한 합격 판정이 아직 없습니다.',
-    input: '학습 사진의 기준값이 없거나 사진 특성을 측정하지 못했습니다.',
+    input: '학습 사진의 기준값이 없거나 사진 특성을 재지 못했습니다.',
   },
   rateSummary: (name: string, days: number, value: string, limit: string) =>
     `${name}, 최근 ${num(days)}일 ${value}, 허용 ${limit} 이하`,
   overturned: (reviewed: number, count: number) =>
     reviewed
-      ? `사람이 확인한 ${n(reviewed)}장 중 모델의 합격·불합격 판정과 다르게 확정한 사진은 ${n(count)}장입니다.`
+      ? `사람이 확인한 ${n(reviewed)}장 중 모델의 합격·불합격 판정을 뒤집은 사진은 ${n(count)}장입니다.`
       : '이 기간에는 합격·불합격 변경을 집계할 수 있는 기록이 없습니다.',
   directions: (pf: number, fp: number) =>
-    `(합격 → 불합격 ${n(pf)}장 · 불합격 → 합격 ${n(fp)}장) 재검으로 온 사진을 확정한 것은 이 수에 포함하지 않습니다.`,
+    `(합격 → 불합격 ${n(pf)}장 · 불합격 → 합격 ${n(fp)}장) 재검으로 온 사진을 확정한 것은 뒤집은 것으로 세지 않습니다.`,
   inputs: '사진 특성',
   inputsNote: '밝기 · 선명도 · 크기',
 
@@ -150,7 +150,7 @@ export const drift = {
     hints: {
       reviewRate: '기본 20%',
       passToFailRate: '기본 2%',
-      inputRelativeChange: '기본 25%. 밝기·선명도·크기에 같은 값을 적용합니다.',
+      inputRelativeChange: '기본 25%. 밝기·선명도·크기에 같이 씁니다.',
     },
     save: '허용 범위 저장',
     saving: '저장 중…',
@@ -222,15 +222,15 @@ export const field = {
 
   retrain: {
     title: '다시 학습할 것을 권장합니다',
-    ten: '이름표를 확인한 현장 사진이 10장 이상입니다. 이 사진을 추가해 다시 학습한 뒤, 평가 결과를 현재 운영 모델과 비교하십시오.',
+    ten: '이름표를 확인한 현장 사진이 10장 이상입니다. 이 사진을 넣어 다시 학습하면 현장 조건을 배운 모델을 만들 수 있습니다.',
     some: '새로 이름표를 확인한 현장 사진이 있습니다. 이 사진을 넣어 다시 학습할 수 있습니다.',
     action: '다시 학습하기',
   },
 
   driftCard: {
-    title: '날짜별 판정 변화',
+    title: '변화 감지',
     lead: '운영 모델의 현장 판정이 평소와 달라졌는지 날마다 봅니다.',
-    open: '날짜별 판정 변화 보기',
+    open: '변화 감지 보기',
   },
 
   send: {

@@ -15,6 +15,7 @@ const base: PassEvidence = {
   modelId: 'm',
   threshold: 0.8,
   reason: 'miss_bound_exceeded',
+  override: null,
   missRateTarget: 0.05,
   defects: 7,
   misses: 1,
@@ -26,16 +27,21 @@ const base: PassEvidence = {
 };
 
 describe('자동 합격 근거의 화면 상태', () => {
-  it('보류 사유가 하나라도 있으면 폴더 검사의 합격 후보를 모두 사람이 확인한다', () => {
-    expect(folderPassHeld(null)).toBe(false);
-    expect(folderPassHeld(base)).toBe(true);
-    expect(folderPassHeld({ ...base, reason: 'confirmed_pass_miss' })).toBe(true);
-    expect(folderPassHeld({ ...base, reason: null })).toBe(false);
+  it('예외는 지정된 같은 모델에서만 폴더 검사에 적용한다', () => {
+    const released = { ...base, override: { actor: '담당자', at: 1 } };
+    expect(folderPassHeld(released, null)).toBe(true);
+    expect(folderPassHeld(released, undefined)).toBe(true);
+    expect(folderPassHeld(released, 'other')).toBe(true);
+    expect(folderPassHeld(released, 'm')).toBe(false);
+    expect(folderPassHeld({ ...released, reason: 'confirmed_pass_miss' }, 'm')).toBe(true);
+    expect(folderPassHeld(base, 'm')).toBe(true);
+    expect(folderPassHeld({ ...base, reason: null }, 'm')).toBe(false);
   });
 
-  it('보류·허용·불량 검증 없음을 구별한다', () => {
+  it('보류·허용·담당자 허용·불량 검증 없음을 구별한다', () => {
     expect(evidenceState(base)).toBe('held');
     expect(evidenceState({ ...base, reason: null })).toBe('open');
+    expect(evidenceState({ ...base, override: { actor: 'kim', at: 1 } })).toBe('released');
     expect(evidenceState({ ...base, reason: null, onlyGood: true })).toBe('goodOnly');
   });
 
@@ -125,11 +131,11 @@ describe('현장 근거의 상태와 숫자', () => {
     observedPassMiss: true,
     lastChange: null,
   };
-  it('양품만으로 시작한 모델은 보류 사유가 없어도 검증되기 전에는 "불량 검증 없음"이다', () => {
+  it('양품만으로 시작해 열린 모델은 "미검증 허용", 현장 근거가 없는 모델은 이전처럼 "불량 검증 없음"', () => {
     const good = { ...base, onlyGood: true, reason: null };
     expect(evidenceState(good)).toBe('goodOnly');
     expect(evidenceState({ ...good, verified: null })).toBe('goodOnly');
-    expect(evidenceState({ ...good, verified: false })).toBe('goodOnly');
+    expect(evidenceState({ ...good, verified: false })).toBe('unverified');
     expect(evidenceState({ ...good, verified: false, reason: 'miss_bound_exceeded' })).toBe('held');
     expect(evidenceState({ ...good, verified: true })).toBe('open');
   });

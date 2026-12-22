@@ -13,7 +13,7 @@ from uuid import uuid4
 import httpx
 from fastapi import HTTPException
 
-from backend.api.v2 import approval_revision, line_keys, model_version, photo_approval, photo_tags, project_removal
+from backend.api.v2 import approval_revision, line_keys, photo_approval, photo_tags, project_removal
 from backend.api.v2.access import ACTION_DENIAL, CREATE_DENIAL, CREATING_ROUTES, PATCH_MANAGED_FIELDS
 from backend.api.v2.decision_reasons import MESSAGES
 from backend.api.v2.errors import ApiV2Error, storage_full
@@ -29,7 +29,7 @@ from .provider import BudgetExceeded, MODELS, OpenAIProvider
 from .route_policy import APPROVAL_FIELDS
 from .usage import snapshot as usage_snapshot
 from . import (
-    approval_delivery, approval_values, collection_pages, decision_preview, designation_preview, intent, job_preview, operation_preview, photo_edits, project_deletion,
+    approval_delivery, approval_values, collection_pages, decision_preview, intent, job_preview, operation_preview, photo_edits, project_deletion,
     comparison_preview, prelabel_preview, project_creation, write_preview,
     settings_preview, task_preview, transcript_preview, trend_summary,
 )
@@ -131,7 +131,7 @@ TITLES = dict(
     get_prelabel_photo="사진별 사전 박스와 검수 이력 조회",
     review_prelabel="사전 박스 검수 기록",
     anomaly_heatmap="이상 영역 확인",
-    anomaly_auto_ok="자동 합격 허용 변경",
+    anomaly_auto_ok="자동 양품 통과 예외 변경",
     enhancement_catalogue="화질 개선 방법과 설치 상태 확인",
     get_recipe="프로젝트 화질 개선 설정 확인",
     set_recipe="다음 학습의 화질 개선 전처리 설정",
@@ -174,7 +174,6 @@ TITLES = dict(
     configure="결정 통보 주소 변경",
     drift_report="현장 데이터 변화 확인",
     drift_watch_status="변화 감지 상태 확인",
-    line_response="라인 응답 시간과 과부하 확인",
     operation_trends="운영 추이 확인", search_decisions="부품 번호·사진 이름으로 결정 기록 검색",
     drift_thresholds="변화 감지 허용 범위 변경",
     send_candidate="현장 사진을 학습 후보로 보내기",
@@ -190,8 +189,6 @@ TITLES = dict(
     flag_expert="전문가 검토 요청",
     disagreements="교차 검토 불일치 조회",
     review_action="검토 대기열 항목 처리",
-    ask_label_confirmation="이름표 확인 요청",
-    list_label_requests="이름표 확인 요청 목록",
     result_heatmap="모델 판정 근거 이미지 확인",
     label_queue="라벨링 우선순위 조회",
     photo_search="조건으로 사진 찾기",
@@ -201,7 +198,7 @@ TITLES = dict(
     list_snapshots="스냅샷 목록",
     create_snapshot="스냅샷 만들기",
     snapshot_detail="스냅샷과 지금 비교",
-    delete_snapshot="스냅샷 삭제",
+    delete_snapshot="스냅샷 지우기",
     export_snapshot="스냅샷 사진 목록 내려받기",
     assignable_people="사진을 맡을 수 있는 사람 조회",
     assign_photos="사진 맡기기",
@@ -231,19 +228,19 @@ REASON_CODES = MESSAGES.keys() | {
 
 
 def standing_verdicts(shown, rows):
-    """Give each listed inspection photo the verdict that stands. A row's own ``verdict`` is the model's: what the
-    assistant reads out is the person's decision, and a re-check while that decision is withdrawn or a pass waits
-    for its second person. A class of a sorting run may be named OK or NG: with a prediction only a pass or fail
-    verdict is replaced."""
+    """Give each inspection photo the verdict that stands: the person's decision before the model's word, and a
+    re-check while that decision is withdrawn. The rows say re-check themselves for a pass that is none now
+    (``inspection.current_verdicts``). A class of a sorting run may be named OK or NG: with a prediction only a pass
+    or fail verdict is replaced."""
     for item, row in zip(shown, rows):
-        judged = row.get("verdict") in ("OK", "NG") or (row.get("verdict") == "REVIEW" and not row.get("prediction"))
-        waits = (row.get("verdict") is not None and row.get("decision") == "OK"
-                 and row.get("secondCheck") in ("pending", "unmatched"))
-        if row.get("needsReview") or waits:
+        # A photo judged as pass or fail names its good label; a photo of a sorting run has none.
+        judged = row.get("verdict") in ("OK", "NG") or (row.get("verdict") == "REVIEW" and (
+            not row.get("prediction") or row.get("appliedNormalLabel") is not None))
+        if row.get("needsReview"):
             item["verdict"] = "REVIEW"
         elif row.get("closureReason"):
             item["verdict"] = "NG"
-        elif judged and row.get("decision") in ("OK", "NG"):
+        elif judged and row.get("decision") in ("OK", "NG", "REVIEW"):
             item["verdict"] = row["decision"]
 
 
@@ -578,13 +575,14 @@ class Runtime:
                 out[k] = v
             elif k in ("input","output","classes") and isinstance(v,list):
                 out[k]=[self.alias(r,label) for label in v if isinstance(label,str)]
+            elif k == "secondChecks" and isinstance(v, dict):
+                # Without it a finished first round reads like a finished inspection.
+                out[k] = {name: v[name] for name in ("pending", "agreed", "disagreed", "unmatched")
+                          if type(v.get(name)) is int}
             elif k in ("nextCursor","id") and type(v) is int:
                 out[k]=v
             elif k=="counts" and obj.get("mode") in ("sorting","inspection") and isinstance(v,dict):
                 out[k]={(self.alias(r,key) if obj["mode"]=="sorting" else key):count for key,count in v.items()}
-            elif k == "region" and isinstance(v, dict) and type(v.get("masked")) is bool:
-                # Whether something is hidden decides if anything can pass. Drawings and their free text stay here.
-                out[k] = {name: v[name] for name in ("revision", "masked", "whole") if type(v.get(name)) in (int, bool)}
             elif k == "regionDecisions" and isinstance(v, list):
                 # Providers can refer to a region only by a run-local alias, without an image fingerprint.
                 aliases = r.setdefault("region_aliases", {})
@@ -606,7 +604,7 @@ class Runtime:
                 out[k] = v
             elif k == "secondCheck" and isinstance(v, str) and v in ("pending", "agreed", "disagreed", "unmatched"):
                 out[k] = v
-            elif k == "verdict" and isinstance(v, str) and v in INSPECTION_VERDICTS:
+            elif k in ("verdict", "recordedVerdict") and isinstance(v, str) and v in INSPECTION_VERDICTS:
                 out[k] = INSPECTION_VERDICTS[v]
             elif k in (
                 "id",
@@ -653,6 +651,7 @@ class Runtime:
                 "stage",
                 "detector",
                 "recognizer",
+                "recordedVerdict",
             ):
                 if isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", v):
                     out[k] = v
@@ -770,6 +769,7 @@ class Runtime:
                 "iouThreshold",
                 "confidenceThreshold",
                 "reviewCount",
+                "unconfirmedPassCount",
                 "trial",
                 "decisionRevision",
                 "reviewThreshold",
@@ -979,9 +979,7 @@ class Runtime:
             kw["headers"] = r.pop("reviewed_webhook")
         if name == "reindex_photos":
             kw["headers"] = {"X-Modu-Photo-Revision": r.pop("reviewed_reindex")}
-        waiting = None
         if name in settings_preview.SETTINGS:
-            waiting = r["reviewed_settings"].get("waitingChecks")
             kw = settings_preview.write_options(name, r.pop("reviewed_settings"))
         revision = None
         if op["approval"]:
@@ -1000,12 +998,10 @@ class Runtime:
                 if name in {"start_watch", "inspect_folder", "inspect_uploaded"}:
                     # Use the same revision scope as the get_project approval preview.
                     kw["headers"]["x-mv-approval-preview"] = "1"
-                if name == "activate_model":
-                    kw["headers"][designation_preview.EVIDENCE_HEADER] = r.pop("reviewed_evidence")
                 if name in {"set_access", "assign_role"}:
                     kw["headers"]["x-mv-access-review"] = r.pop("reviewed_members")
         download = name in DOWNLOADS or (
-            name in {"decisions", "line_response"} and args.get("format") in {"csv", "jsonl"}
+            name == "decisions" and args.get("format") in {"csv", "jsonl"}
         )
         if download:
             from urllib.parse import urlencode
@@ -1029,19 +1025,14 @@ class Runtime:
         reviewed_decision = r.pop("reviewed_decision", None)
         replay = staged_replay.set(op["risk"] == "upload")
         try:
-            # A question about the project or its photos reads them as a card does: it finishes no split,
-            # registers no field unit and designates no model. A card's own scope stays in force.
-            reading = (name in {"get_project", "list_photos"} and not approval_revision.previewing.get())
-            with (approval_revision.scope(name, original_args) if op["approval"] else
-                  approval_revision.scope("overview", {}, preview=True) if reading else nullcontext(),
+            with (approval_revision.scope(name, original_args) if op["approval"] else nullcontext(),
                   photo_approval.guard(name, r.pop("approved_photos", None)) if name in photo_approval.TOOLS else nullcontext(),
-                  settings_preview.guard_update(name, r.get("project"), revision, waiting, r.get("check_waiting")),
+                  settings_preview.guard_update(name, r.get("project"), revision),
                   project_deletion.dispatch(name, r, revision),
-                  model_version.guard(r.pop("reviewed_model", None) if name in model_version.TOOLS else None),
                   operation_preview.guard_folders(name, operation),
                   operation_preview.guard_retirement(name, operation, revision),
                   transcript_preview.guard_save(name, r),
-                  decision_preview.guard_save(name, reviewed_decision, kw, revision, r.get("check_rules"))):
+                  decision_preview.guard_save(name, reviewed_decision, kw)):
                 if op["approval"]:
                     payload = {**path_args, **args}
                     if "json" in kw:
@@ -1050,7 +1041,7 @@ class Runtime:
                     if reviewed is None:
                         reject(412, approval_values.CHANGED)
                     reviewed.check(name, payload, r.get("pending_event"))
-                    if name in approval_values.SCREEN_MEASURED:
+                    if name in ("review_inspection", "confirm_line"):
                         # The screen measures exposure while the card is open. Check every
                         # approved tool value first, then attach only that screen measurement.
                         measured = r.pop("approval_visible_ms", None)
@@ -1225,19 +1216,14 @@ class Runtime:
                 result["hold"] = ({k: raw["hold"][k] for k in ("level", "measures", "placedAt", "photos")}
                                   if raw.get("hold") else None)
                 result["history"] = [{k: e[k] for k in ("event", "at", "level")} for e in raw["history"]]
-            elif name == "line_response":
-                # The marks travel with the counts. A line is named like a label: its real name stays on the server.
-                result = {k: raw[k] for k in ("state", "hours", "start", "end", "assumedSeconds", "withoutDeadline",
-                                               "incomplete", "commissioning", "keyLimitPerMinute", "totals")}
-                result["lines"] = [
-                    {"line": self.alias(r, row["keyName"] or row["keyId"][:8]),
-                     **{k: v for k, v in row.items() if k not in {"keyId", "keyName"}}} for row in raw["lines"][:100]]
             elif name == "drift_report":
                 result = self.compact(r, {k: v for k, v in raw.items() if k != "timeZone"})
             else:
                 result = self.compact(r, {"items": raw} if name == "model_evaluations" else raw)
             if name == "inspection_results":
                 standing_verdicts(result.get("items", []), raw["items"])
+            if name in ("review_inspection", "undo_inspection", "review_region"):
+                standing_verdicts([result], [raw])
             if name == "reindex_photos":
                 result = {"indexed": raw["indexed"]}
             if name in {"start_embeddings", "embedding_status", "cancel_embeddings"}:
@@ -1256,7 +1242,7 @@ class Runtime:
                 # What the server recorded: a pass that still waits for its second person is no pass yet. An
                 # agreement or a reject needs no word here.
                 waiting = (raw.get("lineSecondCheck") or {}).get("state") if name == "confirm_line" else (
-                    raw.get("secondCheck") if raw.get("decision") == "OK" else None)
+                    raw.get("secondCheck") if raw.get("recordedVerdict") == "OK" else None)
                 result.pop("secondCheck", None)
                 if waiting in ("pending", "unmatched"):
                     result["secondCheck"] = waiting
@@ -1297,15 +1283,6 @@ class Runtime:
                 ]
                 if "counts" in raw:
                     result["counts"] = raw["counts"]
-            if name in {"ask_label_confirmation", "list_label_requests"}:
-                # The reason, the people and the photo names stay on the server.
-                result["items"] = [
-                    {**self.compact(r, item), "missed": item["missed"], "mine": item["mine"],
-                     "proposal": self.compact(r, item["proposal"])}
-                    for item in raw["items"][:collection_pages.SIZE]
-                ]
-                if "totals" in raw:
-                    result["totals"] = raw["totals"]
             collection_pages.check(name, args, raw, result, r.get("project"))
             if name == "review_action":
                 result = {"item": raw["item"], "claimed": bool(raw["claimedBy"])}
@@ -1504,16 +1481,8 @@ class Runtime:
         base = f"/api/v2/projects/{quote(r['project'], safe='')}"
         if name in task_preview.NEEDED:
             await asyncio.to_thread(task_preview.check, name, project.get("task"), args)
-        if name in model_version.TOOLS:
-            found = await asyncio.to_thread(r["check_model"], r["project"], model_version.requested(args))
-            if r.setdefault("reviewed_model", found) != found:
-                reject(412, model_version.CHANGED)
         if name in {"start_embeddings", "cancel_embeddings"}:
             return await task_preview.embedding_change(r, base, name, target, project)
-        if name == "activate_model":
-            if not isinstance(args["model_id"], str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", args["model_id"]):
-                reject(422)
-            return await designation_preview.preview(r, base, name, args)
         if name == "accept":
             return await transcript_preview.preview(r, base, target)
         if name == "review_prelabel":
@@ -1524,20 +1493,12 @@ class Runtime:
             return task_preview.reader_change(r, project, args["body"])
         if name in write_preview.WRITES:
             return await self.write_target(r, name, args)
-        if name == "review_action" and photo_edits.decides_label_request(args.get("body")):
-            reject(403, photo_edits.LABEL_REQUEST_DECISION)
         if name in photo_edits.CLASS_CHANGES:
             return await asyncio.to_thread(r["check_class_change"], name, args)
         if name == "cancel_job":
             return await job_preview.preview(r, base, target)
-        if name == "review_action":
-            decision_preview.require_own_screen(name, args)
         if name in decision_preview.DECISIONS:
-            decided = await asyncio.to_thread(r["check_decision"], name, target)
-            if decided["review"].get("blind"):
-                # The card cannot say that it would replace someone's hidden verdict.
-                reject(409, decision_preview.HIDDEN)
-            return decided
+            return await asyncio.to_thread(r["check_decision"], name, target)
         if name == "revoke_inference_key":
             key = await asyncio.to_thread(r["check_operation"], name, target)
             if not key or key["revoked"]:
@@ -1587,10 +1548,6 @@ class Runtime:
                 if found is None:
                     reject(422, NORMAL_LABEL_MISSING)
                 target["normalLabel"] = found
-            if "reviewThreshold" in target:
-                known = {"body.reviewThreshold": await asyncio.to_thread(r["check_threshold"], r["project"], target)}
-                if r.setdefault("known_defaults", known) != known:
-                    reject(412, approval_revision.message([approval_revision.FIELDS["review_threshold"]]))
             previous = {key: value for key, value in r["project_settings"].items() if key in target}
             return {"previousProject": previous}
         if name in {"import_staged_labels", "import_labels_folder"}:
@@ -1791,14 +1748,15 @@ class Runtime:
                 # sensitive_target selected the project's canonical spelling, which is what the route stores.
                 resolved = dict(resolved, body={**resolved["body"], "normalLabel": target["normalLabel"]})
             args = resolved
-            reviewed = approval_values.ReviewedWrite.prepare(name, op["schema"], resolved, target, preview.get("task"),
-                                                             r.get("known_defaults"))
+            reviewed = approval_values.ReviewedWrite.prepare(name, op["schema"], resolved, target, preview.get("task"))
             digest = hashlib.sha256(
                 json.dumps([r["id"], name, args, revision, target, reviewed.fields], sort_keys=True).encode()
             ).hexdigest()
             title = label_folder_title(target) if name == "import_labels_folder" else self.entries[name]["title"]
             if name == "watch_control":
                 title = "실시간 검사 일시 정지" if target["action"] == "pause" else "실시간 검사 다시 시작"
+            if (target.get("classChange") or {}).get("reasonRequired"):
+                reject(422, "놓친 불량을 양품으로 바꾸는 사유를 두 글자 이상 적으십시오.")
             approved = await self.pause(
                 r,
                 "approval",
@@ -1891,7 +1849,6 @@ class Runtime:
                 )
             r["approved_revision"] = revision
             r["approved_write"] = reviewed
-            r.pop("known_defaults", None)
         result = await self.step(r, name, args)
         if name in ("start_training", "import_photos", "search_models", "start_prelabel"):
             while result["state"] in ("running", "queued", "stopping"):
@@ -2065,8 +2022,6 @@ class Runtime:
                 extra.update(reason=operation_preview.ERRORS[detail], tool=r.get("active_tool"))
             elif status == 409 and detail == decision_preview.CLAIMED:
                 extra.update(reason="assistant_decision_claimed", tool=r.get("active_tool"))
-            elif status == 409 and detail == decision_preview.HELD:
-                extra.update(reason="assistant_decision_second_check", tool=r.get("active_tool"))
             elif status == 422 and detail == decision_preview.IMAGE:
                 extra.update(reason="assistant_decision_image", tool=r.get("active_tool"))
             elif status in (422, 412) and detail in (

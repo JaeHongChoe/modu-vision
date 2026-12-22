@@ -235,7 +235,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       await expect(photos).toHaveCount(0);
 
       // 질문: 도우미는 어느 이름표가 정상인지 묻는다. 이름표 버튼은 실제 이름이다.
-      await expect(panel.getByRole('heading', { name: '도우미의 질문' })).toBeVisible({
+      await expect(panel.getByRole('heading', { name: '도우미가 묻습니다' })).toBeVisible({
         timeout: 90000,
       });
       const steps = panel.getByRole('list', { name: '도우미가 한 일' });
@@ -556,13 +556,13 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
             progress.getByRole('progressbar', { name: '사진 처리 진행률' }),
           ).toHaveAttribute('aria-valuenow', '100');
           if (row.reviewCount > 0) {
-            await expect(dock).toContainText(`확인 대기 ${row.reviewCount}장`);
-            await expect(progress.locator('.tl-status.attention')).toHaveText('확인 대기');
+            await expect(dock).toContainText(`재검 대기 ${row.reviewCount}장`);
+            await expect(progress.locator('.tl-status.attention')).toHaveText('재검 대기');
             await expect(progress).toContainText(
               '사람이 판정을 확정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
             );
             await expect(dock.locator('.tl-card.final .tl-reply')).toContainText(
-              `확인 대기 ${row.reviewCount}장`,
+              `재검 대기 ${row.reviewCount}장`,
             );
           } else {
             await expect(progress).toContainText('재검으로 남은 사진이 없습니다.');
@@ -823,7 +823,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       await expect(
         panel.locator('[data-question]').getByText('계속 진행하시겠습니까?', { exact: true }),
       ).toBeVisible({ timeout: 30000 });
-      await expect(panel.getByRole('heading', { name: '도우미의 질문' }).last()).toBeVisible({
+      await expect(panel.getByRole('heading', { name: '도우미가 묻습니다' }).last()).toBeVisible({
         timeout: 30000,
       });
       const question = panel.locator('[data-question]').last();
@@ -870,7 +870,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
         // 취소한 직전 요청에도 질문이 남습니다. 새 요청에 대한 답변만 입력합니다.
         await expect(panel.locator('.ap-ask')).toContainText(question);
         await expect(panel.getByRole('button', { name: '도우미 멈추기' })).toBeEnabled();
-        await expect(panel.getByRole('heading', { name: '도우미의 질문' })).toBeVisible({
+        await expect(panel.getByRole('heading', { name: '도우미가 묻습니다' })).toBeVisible({
           timeout: 30000,
         });
         const answer = panel.getByLabel('답변', { exact: true });
@@ -1010,7 +1010,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
 
     await test.step('로그인이 끝나면 멈추고, 다시 로그인해도 기록이 이어 보인다', async () => {
       await ask(page, '[질문] 세션 확인');
-      await expect(panel.getByRole('heading', { name: '도우미의 질문' }).last()).toBeVisible({
+      await expect(panel.getByRole('heading', { name: '도우미가 묻습니다' }).last()).toBeVisible({
         timeout: 30000,
       });
       const csrf = (await ctx!.cookies()).find((c) => c.name === '__Host-mv-csrf')!.value;
@@ -1022,7 +1022,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       await login(page, 'admin');
       // 같은 요청 기록이 질문 상태 그대로 이어진다
       await expect(
-        panelOf(page).getByRole('heading', { name: '도우미의 질문' }).last(),
+        panelOf(page).getByRole('heading', { name: '도우미가 묻습니다' }).last(),
       ).toBeVisible();
       await expect(panelOf(page).getByText('[질문] 세션 확인')).toBeVisible();
       await panelOf(page).getByLabel('답변', { exact: true }).fill('계속');
@@ -2681,7 +2681,7 @@ test('도우미가 미검률을 강화하면 열린 설정은 따라가고 작�
       await expect(approval).toContainText('목표 미검률 · 5% → 2%');
       await approval.getByRole('button', { name: '승인하고 실행' }).click();
       await expect(panel.locator('.tl-card.final')).toContainText('목표 미검률을 변경했습니다.');
-      await expect(card).toContainText('현재 목표 2%');
+      await expect(card).toContainText('지금 목표 2%');
       await expect(save).toBeDisabled();
       if (editing) {
         await expect(input).toHaveValue('8');

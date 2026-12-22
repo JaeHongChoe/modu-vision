@@ -52,7 +52,6 @@ export function createFakeLifecycle(deps: Deps): LifecycleApi & ReportsApi {
       models: Math.round(2.6 * GB * scale),
       runs: Math.round(1.1 * GB * scale),
       caches: Math.round(0.4 * GB * scale),
-      linePhotos: Math.round(3.1 * GB * scale),
     },
     totalBytes: 500 * GB,
     freeBytes: (deps.diskFull ? 8 : 312) * GB,
@@ -165,12 +164,7 @@ export function createFakeLifecycle(deps: Deps): LifecycleApi & ReportsApi {
         id: `report_${++seq}`,
         state: 'accepted' as ReportJob['state'],
         kind: target.kind,
-        targetId:
-          target.kind === 'model'
-            ? target.modelId
-            : target.kind === 'evaluation'
-              ? target.sheetId
-              : target.runId,
+        targetId: target.kind === 'model' ? target.modelId : target.runId,
         createdAt: now(),
         downloadUrls: null,
         error: null,

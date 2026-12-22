@@ -1,4 +1,4 @@
-"""The command words of the PLC and the status words of the gateway (handshake.py) over Modbus TCP and OPC UA."""
+"""Two PLC-owned words and one coherent thirteen-word gateway status frame."""
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
@@ -7,10 +7,8 @@ from pymodbus.datastore import ModbusDeviceContext, ModbusSequentialDataBlock, M
 from pymodbus.server import ModbusTcpServer
 from asyncua import Server, ua
 
-from line_platform import COMMAND_WORDS, IDLE_FRAME
-
 NAMESPACE = "urn:modu:line:v1"
-INITIAL = IDLE_FRAME
+INITIAL = [0, 0, 3, 0, 1] + [0] * 8
 
 
 class ClientTrust:
@@ -77,11 +75,11 @@ class PlcSession:
 
 class LocalModbus:
     def __init__(self):
-        self.device = ModbusDeviceContext(hr=ModbusSequentialDataBlock(1, [0] * COMMAND_WORDS),
+        self.device = ModbusDeviceContext(hr=ModbusSequentialDataBlock(1, [0, 0]),
                                           ir=ModbusSequentialDataBlock(1, INITIAL.copy()))
 
     async def read(self):
-        return self.device.getValues(3, 0, COMMAND_WORDS)
+        return self.device.getValues(3, 0, 2)
 
     async def write(self, frame):
         self.device.setValues(4, 0, frame)
@@ -92,13 +90,13 @@ class RemoteModbus:
         self.client = client
 
     async def read(self):
-        reply = await self.client.read_holding_registers(0, count=COMMAND_WORDS, device_id=1)
+        reply = await self.client.read_holding_registers(0, count=2, device_id=1)
         if reply.isError():
             raise ConnectionError(str(reply))
         return reply.registers
 
     async def write(self, frame):
-        reply = await self.client.write_registers(COMMAND_WORDS, frame, device_id=1)
+        reply = await self.client.write_registers(2, frame, device_id=1)
         if reply.isError():
             raise ConnectionError(str(reply))
 
@@ -166,7 +164,7 @@ async def transport(mode, host, port, *, certificate=None, private_key=None, tru
         async def node(name, value):
             return await server.nodes.objects.add_variable(ua.NodeId(name, ns), name,
                                                            ua.Variant(value, ua.VariantType.UInt16))
-        command = await node("Command", [0] * COMMAND_WORDS)
+        command = await node("Command", [0, 0])
         await command.set_writable()
         status = await node("Status", INITIAL)
         async with server:

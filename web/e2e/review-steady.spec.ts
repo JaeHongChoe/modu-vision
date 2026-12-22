@@ -132,7 +132,7 @@ test.describe('한 장씩 확인', () => {
       page.getByText(`${restoredNumber} · 확정을 되돌렸습니다.`, { exact: false }),
     ).toBeVisible();
     await expect(
-      page.getByText(/확정을 되돌렸습니다\. 이 사진은 다시 확인 대기이며/).first(),
+      page.getByText(/확정을 되돌렸습니다\. 이 사진은 다시 재검 대기이며/).first(),
     ).toBeVisible();
     await expect(page.getByRole('button', { name: '합격으로 확정', exact: true })).toBeEnabled();
     await confirmKey(page, 'f');
@@ -165,7 +165,7 @@ test.describe('한 장씩 확인', () => {
     await expect(decided).toContainText(no);
     // 판정 칸은 사람의 확정이고, 기계 판정은 상태 칸에 따로 있다
     await expect(decided.locator('td').nth(2)).toHaveText('불합격');
-    await expect(decided).toContainText('모델 판정 재검');
+    await expect(decided).toContainText('기계 판정 재검');
     // 확정한 사진을 다시 열면 저장 표시가 분명하다
     await decided.getByRole('button').click();
     await expect(review.locator('.saved-mark')).toHaveText('저장됨');
@@ -271,10 +271,7 @@ test.describe('결과 화면', () => {
       page.getByRole('region', { name: '자동 합격' }).getByRole('link', { name: '검사 결과 확인' }),
     ).toHaveClass(/primary/);
     await expect(bar.getByRole('button', { name: '폴더 검사 시작' })).not.toHaveClass(/primary/);
-    // 지정 전이고 놓친 불량이 있으면 모델 개선이 지정보다 먼저 보인다. 주 단추는 여전히 위 블록 하나다
-    const row = bar.locator('.model-note > .row').getByRole('button');
-    await expect(row).toHaveText(['사진 추가 후 다시 학습', '운영 모델로 지정…']);
-    await expect(row.first()).not.toHaveClass(/primary/);
+    await expect(bar.getByRole('button', { name: '사진 추가 후 다시 학습' })).toHaveCount(0);
     // 보고서·검사 영향 확인은 접힘 안. 모델 패키지는 운영 → 모델에 있다
     const fold = bar.locator('details.other-actions');
     await expect(fold).not.toHaveAttribute('open', '');
@@ -292,11 +289,13 @@ test.describe('결과 화면', () => {
     await expect(bar.getByRole('button', { name: '폴더 검사 시작' })).toHaveClass(/primary/);
   });
 
-  test('놓친 불량의 조치는 확인 요청 하나이고, 이유와 함께 보인다', async ({ page }) => {
+  test('오판정 사진의 조치는 이름표 바꾸기 하나이고, 이유와 함께 보인다', async ({ page }) => {
     await sampleResult(page);
     const first = page.locator('article.wrong').first();
     await expect(first.locator('.why').first()).not.toBeEmpty();
-    await expect(first.locator('.acts').getByRole('button')).toHaveText(['확인 요청']);
+    const relabel = first.getByRole('button', { name: '이름표 바꾸기', exact: true });
+    await expect(relabel).toHaveCount(1);
+    await expect(relabel).toBeVisible();
     await expect(first.getByRole('button', { name: /크게 보기/ })).toBeVisible();
   });
 

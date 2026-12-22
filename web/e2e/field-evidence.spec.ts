@@ -71,7 +71,7 @@ test('보류 → 현장 확인으로 열림 → 표본에서 놓친 불량으로
   // 1. 보류: 한 줄은 그대로 짧다 (현장 확인도 센다)
   await expect(box.getByText('보류', { exact: true })).toBeVisible();
   await expect(box).toContainText(
-    '불량 부품 1개를 더 확인하고 하나도 놓치지 않으면 자동 합격을 허용합니다',
+    '불량 부품 1개를 더 확인하고 하나도 놓치지 않으면 자동 합격이 열립니다',
   );
   await expect(box.getByRole('progressbar')).toHaveAttribute(
     'aria-label',
@@ -86,7 +86,7 @@ test('보류 → 현장 확인으로 열림 → 표본에서 놓친 불량으로
   await expect(box).toContainText('현장에서 확인한 불량');
   await expect(box).toContainText('부품 100개 (모두 막음)');
   // 처음 열기 전에는 표본 줄이 없다
-  await expect(box).not.toContainText('허용 후 표본 확인');
+  await expect(box).not.toContainText('연 뒤의 표본 확인');
 
   // 2. 보류 중 검사: 모든 사진을 사람이 확인한다
   await (await resultInspection(page)).click();
@@ -113,7 +113,7 @@ test('보류 → 현장 확인으로 열림 → 표본에서 놓친 불량으로
   // 3-1. 오늘: 열림 알림(field_gate_opened)이 무엇에 근거했는지 말한다
   await page.getByRole('link', { name: '모두비전 오늘로' }).click();
   const opened = page.locator('.field-notice');
-  await expect(opened).toContainText('자동 합격을 허용했습니다');
+  await expect(opened).toContainText('자동 합격을 열었습니다');
   await expect(opened).toContainText('근거: 현장에서 확인한 불량 부품 101개, 놓친 것 없음.');
   await opened.getByRole('link', { name: '근거 보기' }).click();
   await expect(box.getByText('허용', { exact: true })).toBeVisible();
@@ -147,7 +147,7 @@ test('보류 → 현장 확인으로 열림 → 표본에서 놓친 불량으로
   const notice = page.locator('.field-notice');
   await expect(notice).toHaveCount(1);
   await expect(notice).toContainText(
-    '표본 확인에서 놓친 불량이 확인되어 자동 합격을 다시 보류했습니다',
+    '표본 확인에서 놓친 불량이 확인되어 자동 합격을 다시 닫았습니다',
   );
   // 담당자에게는 보류를 첫 화면 맨 위의 자동 합격 줄에서 한 번만 말한다 (이어하기 줄은 되풀이하지 않는다)
   await expect(page.locator('.pass-line').filter({ hasText: '2라인 나사 검사' })).toContainText(
@@ -159,10 +159,10 @@ test('보류 → 현장 확인으로 열림 → 표본에서 놓친 불량으로
   // 6. 근거 보기: 쉬운 이유, 날짜, 그 사진으로
   await notice.getByRole('link', { name: '근거 보기' }).click();
   await expect(box.getByText('보류', { exact: true })).toBeVisible();
-  await expect(box).toContainText('현장 확인에서 놓친 불량이 나와 자동 합격을 다시 보류했습니다');
+  await expect(box).toContainText('현장 확인에서 놓친 불량이 나와 자동 합격을 다시 닫았습니다');
   const closed = box.locator('.evidence-closed');
   await expect(closed).toContainText(
-    '표본 확인에서 놓친 불량 1개가 확인되어 자동 합격을 보류했습니다',
+    '표본 확인에서 놓친 불량 1개가 확인되어 자동 합격을 닫았습니다',
   );
   await expect(closed).toContainText(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}에 확인/);
   await expect(box).toContainText('1개 뽑음 · 불량 0개 막음 · 1개 놓침 · 양품 0개');
@@ -240,7 +240,7 @@ test('프로젝트 설정: 표본 비율의 뜻과 한계, 양품만 시작의 �
   await expect(hold).toHaveAccessibleDescription(/목표 미검률을 올바르게 입력하면/);
   await target.fill('5');
   await expect(anomaly).toContainText(
-    '놓친 불량 없이 불량 부품 97개를 확인해야 자동 합격을 허용합니다',
+    '놓친 불량 없이 불량 부품 97개를 확인해야 자동 합격이 열립니다',
   );
 });
 

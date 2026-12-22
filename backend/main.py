@@ -114,24 +114,6 @@ from backend.contracts.context import (
 )
 
 
-# The older editor's routes keep their own labels, splits and backups in the project folder. A web project's labels
-# live in its catalogue, where a recorded miss, a second person's confirmation and the change history are enforced.
-OLDER_EDITOR = ('/api/annotations', '/api/dataset', '/api/class-rename', '/api/label-candidates', '/api/label-suggestions',
-                '/api/project/update', '/api/project/labelsets', '/api/project/retention', '/api/project/compatibility')
-OLDER_EDITOR_REFUSED = '웹 화면에서 관리하는 프로젝트입니다. 사진과 이름표는 웹 화면에서 변경하십시오.'
-
-
-def older_editor_write(path, method, project):
-    """A write through the older editor's routes into a project that the web catalogue owns."""
-    from pathlib import Path
-    from backend.api.v2.store import is_v2_project
-    return (method in ('POST', 'PUT', 'PATCH', 'DELETE') and bool(project)
-            and any(path == prefix or path.startswith(prefix + '/') for prefix in OLDER_EDITOR)
-            # Copying the project elsewhere changes nothing in it.
-            and not path.startswith('/api/dataset/operations/')
-            and is_v2_project(Path(project['project_dir'])))
-
-
 class ProjectContextMiddleware:
     """Freeze project/actor identity before the existing storage scopes run."""
     def __init__(self, app, project_app):
@@ -148,23 +130,11 @@ class ProjectContextMiddleware:
         selection = path in {'/api/project/create', '/api/project/open', '/api/project/restore'}
         # /api/v2 names its project in the path; client project/context headers are ignored there (backend/api/v2/scope.py).
         v2_project = v2_path_project_id(path) if scope['type'] == 'http' else None
-        async def readable(project):
-            """Only people who may open the project learn more than that it was not found."""
-            if not state.get('team_actor'):
-                return True
-            from backend.api.v2.access import visible
-            from starlette.concurrency import run_in_threadpool
-            return project['id'] == v2_project and await run_in_threadpool(visible, project, state['team_actor'])
         async def reject(exc):
             if scope['type'] == 'websocket':
                 await send({'type': 'websocket.close', 'code': 1008})
             elif v2_project is not None:
                 from backend.api.v2.scope import not_found_body
-                from backend.api.routes_project import IncompleteProject
-                if isinstance(exc, IncompleteProject) and await readable(exc.project):
-                    await JSONResponse(dict(code='project_incomplete', message=exc.detail),
-                                       status_code=exc.status_code)(scope, receive, send)
-                    return
                 await JSONResponse(not_found_body(), status_code=404)(scope, receive, send)
             else:
                 await JSONResponse({'detail': exc.detail}, status_code=exc.status_code)(scope, receive, send)
@@ -185,12 +155,13 @@ class ProjectContextMiddleware:
                 if project is None:
                     identifier = v2_project or (explicit.project_id if explicit else headers.get('x-vision-project'))
                     project = registry.local_project(identifier, HTTPConnection(scope),workspace_id=explicit.workspace_id if explicit else None) if identifier else get_current_project(HTTPConnection(scope))
-                if v2_project and not await readable(project):
-                    raise HTTPException(404, 'Unknown project')
+                if v2_project and state.get('team_actor'):
+                    from backend.api.v2.access import visible
+                    from starlette.concurrency import run_in_threadpool
+                    if not await run_in_threadpool(visible, project, state['team_actor']):
+                        raise HTTPException(404, 'Unknown project')
                 if explicit and explicit.project_id != project['id']:
                     raise HTTPException(403, 'Explicit context project is not authorized')
-                if scope['type'] == 'http' and v2_project is None and older_editor_write(path, scope.get('method'), project):
-                    raise HTTPException(409, OLDER_EDITOR_REFUSED)
                 registry.register_project(project)
                 state['scoped_project'] = project
                 state['project_context'] = validated_local or registry.context(project, account)
@@ -324,10 +295,8 @@ class ProjectStorageScopeMiddleware:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from backend.engine.global_store_paths import startup_admission
-    from backend.server_lock import only_server
     with startup_admission():
-        # A second server on the same projects folder must not get as far as recovering its work.
-        async with only_server(app.state.project_dir), _admitted_lifespan(app):yield
+        async with _admitted_lifespan(app):yield
 
 
 
@@ -350,18 +319,11 @@ async def _admitted_lifespan(app: FastAPI):
         prelabel.recover(app)
         from backend.api.v2 import inspection
         if hasattr(app.state, "project_dir"):
-            from backend.api.v2 import designation, drift_watch, inspection_retention, line_originals
+            from backend.api.v2 import designation, inspection_retention
             # Before any watch resumes: projects from before the explicit 운영 모델 contract are migrated.
             designation.migrate_all(app)
-            # The drift watch looks at every project first. Until its look every input is closed (drift_gate), and the
-            # inspections that resume below would send their photos to people. Other projects' looks go on beside this.
-            app.state.inspection_shutdown = threading.Event()
-            drift_watch.dispatch(app).wait(drift_watch.START_WAIT)
-            inspection.recover_watches(app, app.state.inspection_shutdown)
+            inspection.recover_watches(app)
             inspection_retention.start(app)
-            line_originals.start(app)
-            from backend.api.v2 import server_care
-            server_care.recover(app)
             inspection.decision_records.dispatch(app)
             # Away from the delivery loop: a busy inspection or an output folder that does not answer
             # must not hold up the alerts.
@@ -512,8 +474,6 @@ def _admitted_create_app(project_dir: Optional[str] = None, shared_auth_dir: Opt
         except (ValueError, TypeError) as exc:
             raise ValueError("MODU_BROWSER_ORIGINS must be a JSON array of exact HTTPS origins") from exc
     app.add_middleware(CORSMiddleware, **cors_options)
-    from backend.api.read_requests import ReadRequestMiddleware
-    app.add_middleware(ReadRequestMiddleware)
 
     # A health readback is data only and uses the existing process capability.
     # Health check endpoint strictly conforming to PROJECT.md line 144

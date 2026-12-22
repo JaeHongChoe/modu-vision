@@ -105,10 +105,4 @@ export function supportsCalibration(
     : project.task === 'goodbad';
 }
 
-/** 양품과 불량을 판정하는 검사. 문자 읽기·복원과 종류만 나누는 분류에는 합격 후보와 놓친 불량이 없다. */
-export function judgesQuality(project: Pick<Project, 'task' | 'classificationMode'>): boolean {
-  if (project.task === 'goodbad' || project.task === 'kinds') return supportsCalibration(project);
-  return ['anomaly', 'location', 'segmentation'].includes(project.task);
-}
-
 export const isDetection = (task: TaskKind): boolean => task === 'location';

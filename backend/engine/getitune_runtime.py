@@ -1,20 +1,13 @@
 """Serve the single-image GetiTune ONNX contract in the backend."""
 from functools import cached_property
-import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image
 
 from backend.engine.checkpoint_paths import trusted_job_dir
-
-
-def upright(path):
-    """The photo as inspection hands it to a model: EXIF orientation applied."""
-    with Image.open(path) as image:
-        return ImageOps.exif_transpose(image).convert("RGB")
 
 
 def classifier(job_id, models_dir):
@@ -30,22 +23,12 @@ def classifier(job_id, models_dir):
 
 
 class Classifier:
-    files = None  # model_files.ModelFiles once bound
-
     def __init__(self, root):
         path = root / "classifier.onnx"
         if path.is_symlink() or not path.is_file():
             raise ValueError("ONNX 모델 파일을 찾을 수 없습니다.")
         self.root = root
         self.metadata = json.loads((root / "model_meta.json").read_text(encoding="utf-8"))
-
-    def load_files(self, files):
-        """Judge from these bytes only: settings, scores and every session are taken from them now."""
-        from .enhancement_runtime import from_files
-        self.metadata = files.json("model_meta.json")
-        self.files = files
-        self.session = files.session("classifier.onnx")
-        self.enhancement = from_files(files, self.metadata)
 
     @cached_property
     def session(self):
@@ -60,6 +43,7 @@ class Classifier:
         import onnxruntime as ort
         options = ort.SessionOptions()
         options.intra_op_num_threads = 2
+        import hashlib
         data = path.read_bytes()
         expected = getattr(self, "map_digests", {}).get(path.name)
         if expected and hashlib.sha256(data).hexdigest() != expected:
@@ -81,30 +65,12 @@ class Classifier:
         scores = []
         for path, truth, split in rows:
             if split == "val":
-                prediction, confidence = self.predict(upright(path))
+                with Image.open(path) as image:
+                    prediction, confidence = self.predict(image)
                 scores.append([truth, prediction, round(confidence, 4)])
-        data = json.dumps(scores).encode()
-        (self.root / "validation_scores.json").write_bytes(data)
-        # Scores written before this receipt existed read the photos as stored.
-        (self.root / "validation-scores-upright.json").write_text(
-            json.dumps(dict(sha256=hashlib.sha256(data).hexdigest())), encoding="utf-8")
-
-    @staticmethod
-    def scores_read_upright(root):
-        """True without scores, or when their receipt says that every photo was read upright."""
-        scores, receipt = root / "validation_scores.json", root / "validation-scores-upright.json"
-        if not scores.exists() and not scores.is_symlink():
-            return True
-        try:
-            return (not scores.is_symlink() and not receipt.is_symlink()
-                    and json.loads(receipt.read_text(encoding="utf-8"))["sha256"]
-                    == hashlib.sha256(scores.read_bytes()).hexdigest())
-        except (OSError, ValueError, KeyError, TypeError):
-            return False
+        (self.root / "validation_scores.json").write_text(json.dumps(scores), encoding="utf-8")
 
     def validation_scores(self):
-        if self.files is not None:
-            return self.files.json("validation_scores.json") if "validation_scores.json" in self.files else None
         path = self.root / "validation_scores.json"
         if path.is_symlink() or not path.is_file():
             return None
@@ -127,7 +93,8 @@ class Classifier:
             path = Path(name).resolve()
             if not path.is_relative_to(source):
                 raise ValueError("학습 분할에 프로젝트 외부 사진이 있습니다.")
-            prediction, confidence = self.predict(upright(path))
+            with Image.open(path) as image:
+                prediction, confidence = self.predict(image)
             cells[labels.index(truth)][labels.index(prediction)] += 1
             predictions.append(dict(file_path=str(path), file_name=path.name, ground_truth=truth,
                                     predicted_class=prediction, confidence=confidence, is_correct=prediction == truth))

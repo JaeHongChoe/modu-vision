@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AllowedFolderInUse, WithdrawnCopiesRemain } from '../types';
+import { AllowedFolderInUse } from '../types';
 import { Http } from './client';
 import { createHttpSite } from './siteHttp';
 
@@ -100,39 +100,6 @@ describe('관리 · 서버 폴더와 첫 화면 요약', () => {
     const error = await site.removeAllowedFolder('r1').catch((e: unknown) => e);
     expect(error).toBeInstanceOf(AllowedFolderInUse);
     expect(error).toMatchObject({ code: 'allowed_folder_in_use', ...details });
-  });
-
-  it('합격 사본이 남아 해제를 거절하면 목록을 돌려주고, 그 목록과 처리 내용으로 해제한다', async () => {
-    const items = [
-      {
-        project: '외관 검사',
-        projectId: 'p1',
-        run: 'run-1',
-        photoId: 4,
-        file: 'run-1-4-part.png',
-        name: 'part.png',
-        folder: '2라인 입고',
-        at: '2026-12-22T00:00:00+00:00',
-      },
-    ];
-    const { site } = setup((key) =>
-      key.startsWith('DELETE')
-        ? new Response(
-            JSON.stringify({
-              code: 'withdrawn_copies_remain',
-              message: '사본이 남아 있습니다.',
-              details: { count: 1, items, copies: 'seen' },
-            }),
-            { status: 409, headers: { 'Content-Type': 'application/json' } },
-          )
-        : new Response(null, { status: 204 }),
-    );
-    const error = await site.removeServerFolder('f1').catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(WithdrawnCopiesRemain);
-    expect(error).toMatchObject({ code: 'withdrawn_copies_remain', items, copies: 'seen' });
-    await expect(
-      site.releaseServerFolder('f1', { password: 'x', statement: '꺼냈습니다.', copies: 'seen' }),
-    ).resolves.toBeUndefined();
   });
 
   it('첫 쪽을 읽고 등록이 해제되면 빈 마지막 쪽도 대조하고 첫 쪽을 다시 읽는다', async () => {

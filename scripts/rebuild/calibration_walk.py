@@ -126,11 +126,6 @@ def counts(rows, truth):
 def confirm_all(client, base, run_id, status, rows, truth):
     policy = status.get("policyRevision")
     done = 0
-    # A pass is taken only for a photo this account was sent 0.4 s or more ago.
-    for r in rows:
-        if truth[r["name"]] == "OK":
-            client.http.get(f"{client.url}{base}/inspections/{run_id}/photos/{r['id']}/image", timeout=600)
-    time.sleep(.5)
     for r in rows:
         body = dict(decision=truth[r["name"]])
         if r.get("verdict") != "REVIEW":

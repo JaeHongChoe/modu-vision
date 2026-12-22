@@ -52,12 +52,15 @@ test('분류: 결과 확인의 자동 합격 카드가 서버가 계산한 하�
         `하루 1,000장을 검사할 때 약 ${f.daily.toPerson.toLocaleString('ko-KR')}장을 사람이 확인합니다`,
       );
     else await expect(box(page)).not.toContainText('사람이 확인합니다');
-    // 남은 근거는 같은 카드의 조건 표가 서버의 수로 보인다. 재지 않은 값은 0장이 아니다.
-    const stored = page.locator('[data-condition="stored_defects"]');
-    await expect(stored).toContainText(`${f.stored!.minimum}장 이상`);
-    await expect(stored).toContainText(f.stored!.defects ? `${f.stored!.defects}장` : /미측정|0장/);
-    if (f.stored!.defects === 0)
-      await expect(page.locator('[data-condition="stored_missed"]')).toContainText('미측정');
+    if (f.stored!.defects === 0) {
+      await expect(box(page)).toContainText(
+        `자동 합격 기준에 쓸 수 있는 저장 평가가 없습니다. 불량 사진 ${f.stored!.minimum}장 이상에서 놓친 불량이 없어야 합니다.`,
+      );
+      await expect(box(page)).not.toContainText('놓친 불량 0장');
+    } else
+      await expect(box(page)).toContainText(
+        `비교한 불량 사진 ${f.stored!.defects}장 / 필요 ${f.stored!.minimum}장 · 놓친 불량 ${f.stored!.missed}장`,
+      );
     await expect(box(page).getByRole('heading', { name: '가장 빠른 방법' })).toBeVisible();
     if (process.env.MV_CAPTURE_DIR)
       await card.screenshot({

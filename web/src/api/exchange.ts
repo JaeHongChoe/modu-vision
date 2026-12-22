@@ -42,8 +42,6 @@ export interface LabelImportResult {
   state: 'done' | 'failed' | 'stopped';
   added: number;
   skipped: { name: string; reason: string }[];
-  /** 모델이 놓친 불량으로 기록된 사진과 같아 기록된 이름표나 표시로 받은 수 */
-  recordedDefects?: number;
 }
 
 export interface LabelExportFile {

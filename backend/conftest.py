@@ -27,10 +27,6 @@ os.environ.pop('MV_TIMEZONE', None)
 if hasattr(time, 'tzset'):
     time.tzset()
 
-# A backup asks the installed service which secret files to leave out. No test may read this account's own service:
-# a test about that names its own environment file.
-os.environ['MODU_SERVICE_ENV'] = os.devnull
-
 # MODU_TEST_DATA_DIR names an explicit folder for this session (a reviewer's or CI run); it is used, never removed.
 # Exporting it makes any second run of this block in the same process reuse the folder.
 _SESSION_DATA = os.environ.get('MODU_TEST_DATA_DIR')
@@ -86,49 +82,39 @@ def pytest_runtest_teardown(item, nextitem):
         carried.idle(60, drop=True)
 
 
-@pytest.fixture(autouse=True)
-def drift_watch_already_satisfied(request, monkeypatch):
-    """No test sends the 200 photos an input needs before it passes by itself, and most have no watch loop running.
-
-    Where the shipped rule answers "not confirmed yet", and only then, the watch's own store is given what the watch
-    writes after a full window in range, and the shipped rule is asked again. A model a test names in the settings
-    directly, without a designation, gets a comparison baseline with that first write. Everything else stays as
-    shipped: a missing baseline, a failed look, a stalled watch and a change that waits to be stored close the input
-    here too. A test about the 200 photos themselves asks for ``real_watch``."""
-    watch = sys.modules.get('backend.api.v2.drift_watch')
-    if watch is None or 'real_watch' in request.fixturenames:
-        return
-    from backend.api.v2 import photo_pages
-    from backend.tests.drift_seed import baseline, confirm_inputs
-    shipped, write, based = watch.unwatched, photo_pages.write_metadata, set()
-
-    def with_baseline(db, project, state):
-        model, key = state.get('activeModelId'), (str(project['project_dir']), state.get('activeModelId'))
-        if model and watch.START not in state and key not in based:
-            based.add(key)
-            if (state.get(watch.REFERENCE) or {}).get('modelId') != model:
-                state[watch.REFERENCE] = baseline(model)
-        return write(db, project, state)
-
-    def unwatched(state, model_id, stream, *, ledger=None, gate=None):
-        reason = shipped(state, model_id, stream, ledger=ledger, gate=gate)
-        if reason != watch.COLLECTING or gate is not None or getattr(state, 'directory', None) is None:
-            return reason
-        confirm_inputs(state, model_id, watch.RUN if stream == watch.ANY_INPUT else stream, ledger=ledger)
-        return shipped(state, model_id, stream, ledger=ledger, gate=gate)
-
-    monkeypatch.setattr(photo_pages, 'write_metadata', with_baseline)
-    monkeypatch.setattr(watch, 'unwatched', unwatched)
-
-
-@pytest.fixture
-def real_watch():
-    """The shipped rule: nothing passes by itself until the drift watch can vouch for the input."""
-
-
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+
+SHIPPED = '--shipped-release'
+
+
+def pytest_addoption(parser):
+    parser.addoption(SHIPPED, action='store_true', default=False, help=(
+        'the fixture opened_release opens nothing: every test meets the values this release ships with'))
+
+
+@pytest.fixture(scope='session', autouse=True)
+def _release_mode_on_record(request, record_testsuite_property):
+    """Which of the two ways this run (this shard) went, in its result file."""
+    record_testsuite_property('release_values', 'shipped' if request.config.getoption(SHIPPED) else 'opened by name')
+
+
+@pytest.fixture
+def opened_release(request):
+    """Both values of backend/release_gate.py open for one test, for what this release ships closed and a later one
+    opens: a pass by the model alone, an answer to the line. Never on by itself: a test (or a file, with
+    ``pytestmark = pytest.mark.usefixtures("opened_release")``) names it. A child process does not inherit it."""
+    if request.config.getoption(SHIPPED):
+        yield
+        return
+    from backend import release_gate
+
+    with pytest.MonkeyPatch.context() as values:
+        values.setattr(release_gate, 'LINE', True)
+        values.setattr(release_gate, 'AUTOMATIC_PASS', True)
+        yield
 
 
 @pytest.fixture

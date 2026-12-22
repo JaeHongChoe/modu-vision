@@ -501,14 +501,12 @@ describe('학습 시작 전 점검·후보 시간 어림·모델 이름', () => 
     );
     const api = createHttpApi({ fetch: s.fetchImpl });
     await api.estimateCandidate('p1', { model: 'efficientnet_b3' });
-    await api.estimateAutomatic('p1', 2);
     await api.describeModel('p1', 'job_1', { name: 'x', note: null });
     expect(s.calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       'POST /projects/p1/training/estimate?validationOnly=true',
-      'POST /projects/p1/training/estimate?automaticRuns=2',
       'PATCH /projects/p1/models/job_1',
     ]);
-    expect(s.calls[2]?.body).toEqual({ name: 'x', note: null });
+    expect(s.calls[1]?.body).toEqual({ name: 'x', note: null });
   });
 });
 
@@ -527,44 +525,14 @@ describe('판정 기준 저장은 읽은 상태(ETag)와 함께 보낸다', () =
       );
     }) as typeof fetch;
     const api = createHttpApi({ fetch: fetchImpl });
-    const opened = await api.getProject('p1');
-    const saved = await api.setNormalLabel('p1', '양품', opened.settingsRevision ?? null);
-    expect(saved.normalLabel).toBe('양품');
-    await api.setNormalLabel('p1', null, saved.settingsRevision ?? null);
+    await api.getProject('p1');
+    expect((await api.setNormalLabel('p1', '양품')).normalLabel).toBe('양품');
+    await api.setNormalLabel('p1', null);
     expect(calls).toEqual([
       ['GET', null],
       ['PATCH', '"before"'],
       ['PATCH', '"after"'],
     ]);
-  });
-  it('양품 이름표는 이름표와 사진 수를 센 때의 번호로만 저장하고 나중에 읽은 번호로 대신하지 않는다', async () => {
-    const sent: (string | null)[] = [];
-    const counts = {
-      total: 0,
-      train: 0,
-      val: 0,
-      test: 0,
-      unlabeled: 0,
-      labels: { 원형: 0, 찍힘: 0 },
-    };
-    const fetchImpl = (async (i: RequestInfo | URL, init: RequestInit = {}) => {
-      if (String(i).endsWith('/photos/counts'))
-        return Response.json(
-          { counts, duplicateCount: 0 },
-          { headers: { 'x-mv-settings-revision': '"counted"' } },
-        );
-      if (init.method === 'PATCH') sent.push(new Headers(init.headers).get('If-Match'));
-      return Response.json(project({ task: 'classification' }), {
-        headers: { etag: '"read-later"' },
-      });
-    }) as typeof fetch;
-    const api = createHttpApi({ fetch: fetchImpl });
-    const shown = await api.getDataset('p1');
-    await api.getProject('p1');
-    if (shown.kind !== 'classification') throw new Error(shown.kind);
-    await api.setNormalLabel('p1', '원형', shown.settingsRevision);
-    await api.setNormalLabel('p1', '원형', null);
-    expect(sent).toEqual(['"counted"', null]);
   });
   it('목표와 표본을 한 번에 저장할 때 다른 조회가 와도 편집 시점의 수정 번호를 보낸다', async () => {
     let etag = '"opened"';

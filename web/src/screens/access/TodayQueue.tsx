@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { useApi, useCapabilities, type ProjectSummary, type ReviewEntry } from '../../api';
 import type { Action } from '../../api/generated';
-import { expectedClaim, forgetVerdicts, type QueueItem } from '../../api/projectAccess';
+import { expectedClaim, type QueueItem } from '../../api/projectAccess';
 import { Button, LinkButton } from '../../components/Button';
 import { FormError } from '../../components/FormError';
 import { Segmented } from '../../components/Segmented';
@@ -21,17 +21,8 @@ import { ProjectHeldNote } from '../result/PassEvidence';
 import { limitedHome as LH } from '../../messages.team';
 
 type Kind = QueueItem['kind'];
-/** 먼저 할 일부터: 두 사람 확인 → 이름표 변경 확인 → 전문가 확인 → 재검 → 다시 확인 → 이름표 확인 → 제안 확인 */
-const ORDER: Kind[] = [
-  'second',
-  'correction',
-  'expert',
-  'inspection',
-  'line',
-  'blocked',
-  'photo',
-  'proposal',
-];
+/** 먼저 할 일부터: 두 사람 확인 → 전문가 확인 → 재검 → 다시 확인 → 이름표 확인 → 제안 확인 */
+const ORDER: Kind[] = ['second', 'expert', 'inspection', 'line', 'blocked', 'photo', 'proposal'];
 const SHOWN = 5;
 
 interface Group {
@@ -127,8 +118,7 @@ function detail(g: Group, first: QueueItem, person: ReturnType<typeof usePersonN
     const decision = first.source === 'photo' ? M.independent : firstDecision(first);
     return opening(M.firstBy(person(first.firstReviewer)) + (decision ? ` · ${decision}` : ''));
   }
-  if ((g.kind === 'expert' || g.kind === 'correction') && first.reason)
-    return opening(M.because(first.reason));
+  if (g.kind === 'expert' && first.reason) return opening(M.because(first.reason));
   if (g.kind === 'blocked') return M.blockedWhy;
   if (g.noPhoto) return M.lineNoPhotoWhy;
   const rejected = g.items.filter((i) => i.rejection);
@@ -337,9 +327,6 @@ function QueueBlock({
   const [all, setAll] = useState(false);
   const mutation = useMutation({
     mutationFn: ({ id, action }: { id: string; action: Action }) => api.act(id, action),
-    onSuccess: (_data, { id, action }) => {
-      if (action.action === 'claim' && action.item.startsWith('second/')) forgetVerdicts(cache, id);
-    },
     // 맡기를 마친 사진은 바로 엽니다. 오늘로 돌아오면 새 집계를 읽습니다.
     onSettled: (_data, error, { action }) =>
       cache.invalidateQueries({

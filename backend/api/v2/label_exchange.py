@@ -916,9 +916,7 @@ def server_entries(request, project, folder, *, preview=False):
 
     with inspection_folders.label_input(request, project, folder, preview=preview) as (root_fd, revision):
         entries = []
-        own = inspection_folders.own_folders(request)
         for directory, dirs, files, fd in os.fwalk(".", dir_fd=root_fd, follow_symlinks=False, onerror=unavailable):
-            own.refuse(fd)
             dirs[:] = sorted(d for d in dirs if not d.startswith("."))
             for name in sorted(files):
                 if name.startswith("."):

@@ -48,7 +48,7 @@ export const operation = {
     liveReview:
       '확신도가 낮거나 처리하지 못한 사진은 재검합니다. 서버를 다시 시작해도 감시는 이어집니다.',
     watching:
-      '화면을 닫아도 서버가 폴더를 계속 감시합니다. 아래에서 분류 결과와 재검할 사진을 확인하십시오.',
+      '화면을 닫아도 서버가 폴더를 계속 지켜봅니다. 아래에서 분류 결과와 재검할 사진을 확인하십시오.',
     scratch:
       '사전 학습 파일 없이 만든 모델입니다. 시험 결과를 현장 판정이나 출하 근거로 사용하지 마십시오.',
     use: '종류 분류에만 사용하십시오. 운영 전에는 종류별로 분류 결과를 확인하십시오.',
@@ -79,7 +79,6 @@ export const operation = {
   designationLimited: '운영 권한이 있는 프로젝트 소유자 또는 관리자만 지정할 수 있습니다.',
   /** 확인 창을 여는 단추 (지정 동작) */
   designate: '운영 모델로 지정…',
-  designateAgain: '운영 모델 다시 지정…',
   checkRestriction: '지정 제한 확인…',
   /** 모델 목록으로 이동하는 링크 (지정하지 않는다) */
   goToList: '모델 목록에서 고르기',
@@ -97,7 +96,7 @@ export const operation = {
     loading: '평가 결과를 불러오는 중…',
     failed: '지정 전 확인 내용을 불러오지 못했습니다.',
     changes: '바뀌는 것',
-    from: '현재 운영 모델',
+    from: '지금 운영 모델',
     to: '새 운영 모델',
     noneYet: '없음',
     effects: [
@@ -110,14 +109,14 @@ export const operation = {
     passStopped: '보류 · 저장 평가 기준을 충족해도 합격 후보는 사람이 확인합니다.',
     validation: '평가 결과',
     validationNote:
-      '각 모델이 학습 때 기록한 평가 사진의 판정입니다. 두 모델의 사진 구성이 다르면 숫자를 직접 비교할 수 없습니다.',
+      '각 모델이 학습 때 기록한 평가 사진의 판정입니다. 두 모델의 사진 구성이 다르면 숫자를 직접 견줄 수 없습니다.',
     colItem: '항목',
     colCandidate: '새 운영 모델',
-    colCurrent: '현재 운영 모델',
+    colCurrent: '지금 운영 모델',
     differentGroup: '비교 묶음이 다릅니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
     unknownGroup:
       '같은 비교 묶음인지 확인하지 못했습니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
-    retryCurrent: '현재 운영 모델의 검사 영역 다시 확인',
+    retryCurrent: '지금 운영 모델의 검사 영역 다시 확인',
     rowDefects: '평가 사진의 불량',
     rowMissed: '놓친 불량',
     roleNow: '현재 기준',
@@ -159,7 +158,7 @@ export const operation = {
     warnPartialBody: (n: number) =>
       `검증 사진 ${num(n)}장을 판정하지 못해 놓친 불량과 과검출은 미측정입니다. 결과 확인에서 원인을 확인하십시오.`,
     warnNoneTitle: '비교할 검증 불량이 없습니다',
-    warnNoneBody: '이 모델이 불량을 놓치는지 평가 사진으로 확인하지 못했습니다.',
+    warnNoneBody: '이 모델이 불량을 잡는지 평가 사진으로 확인하지 못했습니다.',
     clean:
       '평가 사진의 불량을 놓치지 않았습니다. 자동 불합격을 사용하면 양품도 사람 확인 없이 불합격 처리될 수 있습니다.',
     reason: '지정 사유',
@@ -197,9 +196,6 @@ export const operation = {
     fieldComparison:
       '지정하려면 ‘현장에서 배운 것’에서 고정한 평가 사진을 확인하고 현재 운영 모델과 비교하십시오.',
     already: '이미 운영 모델입니다.',
-    filesChangedTitle: '지정한 뒤에 모델 파일이 바뀌었습니다',
-    filesChanged:
-      '표시한 평가는 바뀌기 전 파일의 결과입니다. 다시 지정하면 지금 파일로 검사하고, 새 부품의 판정을 확인할 때까지 자동 합격을 보류합니다. 지정하려면 사유를 적으십시오.',
     confirm: '운영 모델로 지정',
     confirmRollback: '이전 모델로 되돌리기',
     confirming: '지정하는 중…',
@@ -330,7 +326,7 @@ export const overview = {
   statusFailed:
     '운영 상태를 불러오지 못했습니다. 자동 합격 기준, 검사 입력 상태와 운영 알림을 확인하지 못했습니다.',
   reloadStatus: '운영 상태 다시 불러오기',
-  runsFailed: '검사 목록을 읽지 못해 확인 대기 사진과 실시간 검사 상태를 확인할 수 없습니다.',
+  runsFailed: '검사 목록을 읽지 못해 남은 재검과 실시간 검사 상태를 확인할 수 없습니다.',
   restoration: {
     lead: '사진 복원 프로젝트입니다. 복원 전후의 화질을 비교합니다.',
     empty: '등록한 사진이 없습니다. 복원 학습에 쓸 기준 사진을 추가하십시오.',
@@ -357,7 +353,7 @@ export const overview = {
       '프로젝트 담당자에게 모델 학습과 운영 준비 상태를 확인하십시오. ' +
       (inspect
         ? '재검이 남아 있으면 이곳에서 확인을 시작할 수 있습니다.'
-        : '검사 후에는 검사 기록과 확인 대기 장수를 볼 수 있습니다.'),
+        : '검사 후에는 검사 기록과 남은 재검 수를 볼 수 있습니다.'),
     empty: '등록한 사진이 없습니다. 먼저 사진을 추가하고 학습에 쓸 이름표를 확인하십시오.',
     add: '사진 추가',
     after: '사진을 준비한 뒤',
@@ -414,7 +410,7 @@ export const overview = {
     lineStartAria: (n: number) => `라인 재검 ${ko(n)}장 확인 시작`,
     lineRecordsStartAria: (n: number) => `라인 재검 ${ko(n)}건 확인 시작`,
     lineError: '라인 재검 목록을 불러오지 못했습니다.',
-    failed: '검사 목록을 불러오지 못해 확인 대기 장수를 알 수 없습니다.',
+    failed: '검사 목록을 불러오지 못해 남은 재검 수를 확인할 수 없습니다.',
     reload: '검사 목록 다시 불러오기',
     archivedReview: '보관한 검사의 현장 확인이 남아 있습니다.',
     reviewRuns: (n: number) => `검사 ${ko(n)}건에 남아 있습니다`,
@@ -451,7 +447,7 @@ export const overview = {
     moreRuns: (n: number) => `다른 미처리 내역 ${ko(n)}건 보기`,
     currentPage: (current: number, pages: number) => ko(current) + ' / ' + ko(pages) + '쪽',
     deleted: (n: number, partial: boolean) =>
-      '삭제한 검사의 확인 대기 ' + (partial ? '최소 ' : '') + ko(n) + '장',
+      '삭제한 검사에 남은 재검 ' + (partial ? '최소 ' : '') + ko(n) + '장',
     deletedNote: (admin: boolean) =>
       '해당 검사에서 사진을 열거나 판정을 확정할 수 없습니다. ' +
       (admin
@@ -478,7 +474,7 @@ export const overview = {
     samplesUnknown: '표본 확인 대기 여부를 알 수 없습니다. 자동 합격 근거를 다시 확인하십시오.',
     samplesNote: '부품 하나에 여러 사진이 있을 수 있습니다. 기한을 넘기면 자동 합격을 보류합니다.',
     samplesElsewhere:
-      '검사 목록의 확인 대기는 0장입니다. 결정 기록에서 라인 판정과 보관한 검사를 확인하십시오.',
+      '검사 목록에 남은 재검은 없습니다. 결정 기록에서 라인 판정과 보관한 검사를 확인하십시오.',
     pendingOnly: '표본 확인 대기',
     records: '결정 기록 보기',
   },
@@ -543,9 +539,9 @@ export const overview = {
     watch: '실시간 검사',
     watchState: {
       accepted: '시작하는 중',
-      running: '감시 중',
+      running: '지켜보는 중',
       paused: '일시 정지',
-      stopping: '중지하는 중',
+      stopping: '멈추는 중',
       failed: '입력 중단',
     } as Record<string, string>,
     watchLast: (t: string) => `오늘 마지막 판정 ${t}`,
@@ -650,7 +646,7 @@ export const overview = {
       '기준의 변경 여부를 확인할 수 없습니다. 다시 확인해도 같으면 서버 관리자에게 업데이트 여부를 문의하십시오.',
     digits: '소수점과 기호를 빼고 숫자만 입력하십시오.',
     belowFloor:
-      '최소 불량 사진 수는 30장보다 적게 정할 수 없습니다. 불량 사진 30장보다 적은 평가로는 자동 합격을 허용할 수 없습니다. 30장 이상으로 입력하십시오.',
+      '최소 불량 사진 수는 30장보다 적게 정할 수 없습니다. 불량 사진 30장보다 적은 평가로는 자동 합격을 열 수 없습니다. 30장 이상으로 입력하십시오.',
     tooMany: '정확히 저장할 수 있는 장수를 넘었습니다. 더 작은 수를 입력하십시오.',
     noChange: '장수가 현재 기준과 같습니다.',
     oldMinimum:
@@ -725,7 +721,7 @@ export const overview = {
   /** 되돌리기 전의 느슨한 기준에서 자동 합격으로 나간 판정: 설정 화면에서 판정 번호를 본다 */
   passedEarlier: (count: number) =>
     count > 0
-      ? `되돌리기 전 기준에서 자동 합격으로 처리한 판정이 ${num(count)}건 있습니다. 프로젝트 설정에서 판정 번호를 보고 다시 확인하십시오.`
+      ? `되돌리기 전 기준에서 자동 합격으로 나간 판정이 ${num(count)}건 있습니다. 프로젝트 설정에서 판정 번호를 보고 다시 확인하십시오.`
       : '',
   /** 담당자가 위 알림을 읽었다고 기록하는 단추 */
   upgradeNotices: {
@@ -741,13 +737,13 @@ export const overview = {
   },
   /** 서버를 올릴 때 저장된 현장 확인 결과를 다시 세어 자동 합격을 닫았다는 알림 */
   fieldRecount: {
-    title: '현장 확인 결과를 다시 집계해 자동 합격을 보류했습니다',
-    units: (count: number) => `다시 집계한 검사 조건은 ${num(count)}개입니다.`,
+    title: '현장 확인 결과를 다시 세어 자동 합격을 닫았습니다',
+    units: (count: number) => `다시 센 검사 조건은 ${num(count)}개입니다.`,
   },
   returnedInherited: {
     title: '이어받은 판정 일부를 재검으로 되돌렸습니다',
     body: (count: number, when: string | null) =>
-      `업데이트하면서 이어받은 판정 ${num(count)}건을 재검으로 되돌렸습니다${when ? ` (${when})` : ''}. 원래 검사에서 판정이 바뀌었거나 취소되었고, 또는 같은 사진에 사람이 내린 판정이 서로 달랐습니다. 검사 목록에서 해당 사진을 다시 판정하십시오.`,
+      `업데이트하면서 이어받은 판정 ${num(count)}건을 재검으로 되돌렸습니다${when ? ` (${when})` : ''}. 이 판부터 합격은 이어받지 않으므로 이전 버전에서 이어받은 합격은 원래 판정과 관계없이 재검으로 돌렸습니다. 이어받은 불합격은 원래 검사에서 판정이 바뀌었거나 취소되었고, 또는 같은 사진에 사람이 내린 판정이 서로 달랐던 경우입니다. 검사 목록에서 해당 사진을 다시 판정하십시오.`,
     link: '검사 목록 보기',
   },
   pendingReturns: {
@@ -783,7 +779,7 @@ export const overview = {
   withdrawnLine: {
     title: '라인에 합격으로 답한 부품을 확인하십시오',
     body: (count: number) =>
-      `라인에 합격으로 답한 사진 ${num(count)}장의 근거가 된 사람의 판정이 바뀌었거나, 같은 사진에 사람이 내린 판정이 서로 달라졌거나, 이전 버전에서 이어받은 원래 판정을 확인할 수 없거나, 장비가 합격을 전달하지 못했다고 알렸거나, 변화 감지가 자동 합격을 보류하기 전의 합격을 담당자가 다시 확인하도록 보냈습니다. 라인이 이미 받은 답은 바꿀 수 없으므로 해당 부품이 다음 공정으로 넘어갔을 수 있습니다. 부품을 확인한 뒤 사진을 다시 판정하십시오. 다시 판정할 때까지 집계에서는 합격이 아닌 재검으로 셉니다.`,
+      `라인에 합격으로 답한 사진 ${num(count)}장의 근거가 된 사람의 판정이 바뀌었거나, 같은 사진에 사람이 내린 판정이 서로 달라졌거나, 이전 버전에서 이어받은 원래 판정을 확인할 수 없습니다. 라인이 이미 받은 답은 바꿀 수 없으므로 해당 부품이 다음 공정으로 넘어갔을 수 있습니다. 부품을 확인한 뒤 사진을 다시 판정하십시오. 다시 판정할 때까지 집계에서는 합격이 아닌 재검으로 셉니다.`,
     listLabel: '다시 판정할 라인 사진',
     item: (name: string | null, part: string | null, when: string | null) =>
       `${name ?? '이름 없는 사진'}${part ? ` · 부품 번호 ${part}` : ''}${when ? ` · ${when}` : ''}`,
@@ -791,8 +787,8 @@ export const overview = {
       source_decision_changed: '원래 판정 변경',
       conflicting_decisions: '판정이 서로 다름',
       unverified_source: '원래 판정 확인 불가',
-      not_delivered: '장비에 전달하지 못함',
-      drift_recheck: '변화 감지로 다시 확인',
+      same_photo_other_part: '다른 부품 번호의 같은 사진',
+      carried_pass_ended: '이어받은 합격 종료',
     } as Record<string, string>,
     link: '다시 판정',
     noPhoto: '사진이 보관되지 않은 기록입니다. 부품을 직접 확인한 뒤 판정하십시오.',
@@ -804,29 +800,19 @@ export const overview = {
       `합격 판정을 거둔 사진 ${num(count)}장의 사본이 판정별 복사 폴더의 합격 폴더에 없습니다. 다음 공정에서 이미 가져갔을 수 있으니 해당 부품을 확인하십시오.`,
     waiting: (count: number) =>
       `합격 판정을 거둔 사진 ${num(count)}장의 사본을 합격 폴더에서 아직 옮기지 못했습니다. 판정별 복사 폴더에 연결할 수 있는지 확인하십시오. 서버가 1분마다 다시 시도합니다.`,
-    folderChanged: (count: number) =>
-      `그 가운데 ${num(count)}장은 사본을 넣었던 폴더가 아닌 폴더가 연결되어 있어 사본이 있는지 확인하지 못했습니다. 원래의 판정별 복사 폴더를 다시 연결하십시오. 부품이 이미 다음 공정으로 넘어갔을 수 있으니 해당 부품도 확인하십시오. 원래 폴더를 확인하기 전에는 확인 내용을 기록할 수 없습니다.`,
-    released: (count: number) =>
-      `합격 판정을 거둔 사진 ${num(count)}장의 사본을 서버가 옮길 수 없습니다. 판정별 복사 폴더의 등록이 해제되었습니다. 다음 공정은 합격 폴더의 파일을 양품으로 읽으므로 아래 파일을 합격 폴더에서 직접 꺼내고 해당 부품을 확인하십시오. 같은 폴더를 다시 등록하면 서버가 1분 안에 옮깁니다.`,
     moved: (count: number) =>
       `그 밖에 ${num(count)}장의 사본은 합격 폴더에서 재검 폴더로 옮겼습니다.`,
     listLabel: '사본을 확인할 사진',
     stateMissing: '합격 폴더에 없음',
     stateWaiting: '옮기지 못함',
-    stateFolderChanged: '원래 복사 폴더가 연결되지 않음',
-    stateReleased: '등록 해제한 폴더에 남음',
-    file: (path: string, file: string) => `합격 폴더의 파일: ${path} · ${file}`,
     item: (name: string | null, folder: string, when: string | null) =>
       `${name ?? '이름 없는 사진'} · ${folder}${when ? ` · ${when}` : ''}`,
     more: (count: number) => `그 밖에 ${num(count)}장이 더 있습니다.`,
     link: '검사 보기',
     acknowledged: (count: number) =>
-      `합격 폴더에 없거나 등록 해제한 폴더에 남은 사본 가운데 ${num(count)}장은 담당자가 확인한 내용을 기록했습니다.`,
+      `합격 폴더에 없던 사본 가운데 ${num(count)}장은 담당자가 확인한 내용을 기록했습니다.`,
     acknowledge: '확인 내용 기록',
     acknowledgeShown: (count: number) => `합격 폴더에 없는 ${num(count)}장 한꺼번에 기록`,
-    acknowledgeRemoval: '사본을 꺼냈음을 기록',
-    removalLabel: '이 사본을 합격 폴더에서 꺼냈거나, 합격 폴더에 없는 것을 직접 확인했습니다.',
-    removalRequired: '사본을 꺼냈는지 확인한 뒤 표시하십시오.',
     askManager:
       '해당 부품을 확인한 뒤 프로젝트 담당자 또는 서버 관리자에게 확인 내용 기록을 요청하십시오. 기록하기 전에는 이 알림이 남습니다.',
     formLabel: '확인 내용 기록',
@@ -883,6 +869,8 @@ export const overview = {
   },
   deliveryFailures: {
     title: '운영 알림 전송 실패',
+    /** 프로젝트 설정을 읽지 못해 보내지도 고치지도 않고 기다리는 합격 통보 */
+    heldNotices: (n: number) => `보류한 합격 통보 ${ko(n)}건`,
     retried: '운영 알림 전송 실패 후 재전송',
     retrying: '웹훅 재전송 대기',
     blocked: '웹훅 전송 보류',
@@ -899,7 +887,6 @@ export const overview = {
       frozen_camera: '카메라 멈춤 의심',
       backup_failed: '예약 백업 실패',
       designation_removed: '운영 모델 지정 해제',
-      model_files_changed: '운영 모델 파일 변경',
       backup_overdue: '백업 기한 초과',
       low_disk_space: '저장 공간 부족',
       drift_alert: '현장 판정 변화 감지',
@@ -920,8 +907,6 @@ export const overview = {
       backup_failed: '예약 백업이 실패했습니다. 백업 로그를 확인하십시오.',
       designation_removed:
         '승인된 사전 학습 파일 사용을 확인할 수 없어 운영 모델 지정이 해제되었습니다.',
-      model_files_changed:
-        '운영 모델의 파일이 지정한 뒤에 바뀌어 자동 판정을 멈췄습니다. 들어오는 사진은 모두 재검으로 보냅니다. 파일이 바뀐 이유를 확인하고, 운영 → 현황에서 운영 모델을 다시 지정하십시오.',
       backup_overdue: '예정된 시간 안에 백업이 완료되지 않았습니다.',
       low_disk_space: '데이터 디스크의 여유 공간이 부족합니다.',
     },
@@ -990,9 +975,9 @@ export const overview = {
     records: '기록 보기',
   },
   drift: {
-    title: '날짜별 판정 변화',
+    title: '변화 감지',
     lead: '운영 모델의 현장 판정이 평소와 달라졌는지 날마다 봅니다.',
-    open: '날짜별 판정 변화 보기',
+    open: '변화 감지 보기',
   },
 } as const;
 

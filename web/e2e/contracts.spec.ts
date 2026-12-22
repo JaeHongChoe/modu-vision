@@ -108,7 +108,7 @@ test('현재 이름표로 다시 평가: 처음 결과는 그대로 두고 기�
   await expect(history.locator('summary')).toContainText('부분 평가');
   await history.locator('summary').click();
   await expect(history.getByRole('row').nth(1)).toContainText('6 / 7장');
-  await expect(history.getByRole('row').nth(1)).toContainText('제외한 사진: 파일이 바뀜 1장');
+  await expect(history.getByRole('row').nth(1)).toContainText('뺀 사진: 파일이 바뀜 1');
   // 학습 당시 숫자(제목)는 바뀌지 않는다
   await expect(page.getByRole('heading', { level: 1 })).toContainText(
     '시험 사진 40장 중 38장 정답',
@@ -229,17 +229,18 @@ test('맡은 확인: 누가 언제부터 맡았는지 보고 담당자가 넘겨
   await expect(claims.getByRole('row').nth(1)).toContainText('나');
 
   const second = page.locator('details.adv').filter({ hasText: '두 사람 확인' });
-  await expect(second.locator('summary')).toContainText('지금 0%');
+  await expect(second.locator('summary')).toContainText('지금 꺼짐');
   await second.locator('summary').click();
-  await expect(second.getByLabel('다시 확인할 비율')).toHaveValue('0');
-  // 이 비율이 불합격 표본 비율도 올린다는 것을 설정 화면에서 말한다
+  // 두 사람 확인은 꺼짐 또는 모든 합격이다 (비율 입력 없음)
+  await expect(second.getByRole('radio', { name: '사용 안 함' })).toBeChecked();
+  // 켜면 불합격 표본도 모두 사람이 확인한다는 것을 설정 화면에서 말한다
   await expect(second.getByTestId('second-samples')).toContainText(
-    '사람 확인 없이 불합격으로 확정될 사진도 이 비율만큼 뽑아 재검으로 보냅니다',
+    '사람 확인 없이 불합격으로 확정될 사진도 모두 재검으로 보내 사람이 확인합니다',
   );
-  await second.getByLabel('다시 확인할 비율').fill('30');
-  await second.getByRole('button', { name: '비율 적용' }).click();
-  await expect(second.locator('summary')).toContainText('지금 30%');
-  await expect(second.getByText('지금 적용된 비율은 30%입니다.')).toBeVisible();
+  await second.getByRole('radio', { name: '모든 합격을 두 사람이 확인' }).check();
+  await second.getByRole('button', { name: '설정 적용' }).click();
+  await expect(second.locator('summary')).toContainText('지금 켜짐');
+  await expect(second.getByText('지금은 켜져 있습니다.')).toBeVisible();
 
   // 넘겨받은 항목은 오늘의 내 목록에서 맡은 시각과 함께 보인다 (같은 가짜 서버를 쓰도록 화면 안에서 옮긴다)
   await page.getByRole('link', { name: '모두비전 오늘로' }).click();
@@ -284,7 +285,7 @@ test('허용량에 닿으면 언제 풀리는지 말한다', async ({ page }) =>
   await page.goto('/p/recent-parts/train?fake=fast&record=job-quota');
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(
-    page.getByRole('alert').filter({ hasText: '진행 중인 작업이 하나 끝난 뒤 다시' }),
+    page.getByRole('alert').filter({ hasText: '진행 중인 작업이 하나 끝나면 바로' }),
   ).toBeVisible();
   // 시작하기 전에도 이 계정의 작업 허용량을 다 썼다고 말한다
   await expect(page.locator('.allowance-line.out')).toContainText('지금 모두 쓰고 있습니다');

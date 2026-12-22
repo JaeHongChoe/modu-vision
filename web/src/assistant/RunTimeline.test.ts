@@ -62,8 +62,7 @@ it('검사 유형이나 설치 환경이 맞지 않으면 승인 대신 작업�
 });
 
 it('프로젝트 삭제 범위나 영구 삭제 여부가 불명확하면 승인하지 못한다', () => {
-  const stored = { photos: 100, excluded: 6, models: 2, snapshots: 1 };
-  const counts = { ...stored, inspections: 4, decisions: 63, pending: 1, failed: 3 };
+  const counts = { inspections: 4, decisions: 63, pending: 1, failed: 3 };
   const view = (removal: unknown, changes: Partial<ServerEvent> = {}, projectName = '정기 점검') =>
     render(
       [
@@ -85,9 +84,6 @@ it('프로젝트 삭제 범위나 영구 삭제 여부가 불명확하면 승인
   for (const line of [
     '프로젝트 번호 demo',
     '사진 100장과 모델 2개',
-    '제외한 사진 6장',
-    '원본 파일',
-    '스냅샷 1개',
     '검사 4건',
     '시험·보관 포함',
     '결정 기록 63건',
@@ -103,7 +99,6 @@ it('프로젝트 삭제 범위나 영구 삭제 여부가 불명확하면 승인
     view(undefined),
     view({}),
     view(null),
-    view({ ...counts, excluded: undefined }),
     view({ ...counts, failed: 2.1 }),
     view({ ...counts, pending: -1 }),
     view({ ...counts, decisions: '63' }),
@@ -748,14 +743,14 @@ it('접수 번호가 없거나 다른 검사만 조회했다면 새 검사의 �
     'done',
   );
   expect(other).toContain('검사별');
-  expect(other).not.toContain('조회할 때는 확인 대기가 없었습니다.');
+  expect(other).not.toContain('조회할 때는 재검 대기가 없었습니다.');
   const saved = render([...start, call('get_project'), ok('get_project', {}), unsafeReply], 'done');
   expect(saved).not.toContain('tl-reply">추가 확인');
   const checked = render(
     [...start, call('inspection_status'), ok('inspection_status', snapshotResult), unsafeReply],
     'done',
   );
-  expect(checked).toContain('조회할 때는 확인 대기가 없었습니다.');
+  expect(checked).toContain('조회할 때는 재검 대기가 없었습니다.');
   expect(checked).not.toContain('tl-card final warn');
 });
 
@@ -767,7 +762,7 @@ it('조회 당시 재검이 없었던 검사도 나중에 바뀔 수 있음을 �
   expect(view).toContain('조회 당시');
   expect(view).toContain('재검으로 남은 사진이 없습니다.');
   expect(view).toContain('조회 당시 재검으로 남은 사진이 없습니다.');
-  expect(view).toContain('조회할 때는 확인 대기가 없었습니다.');
+  expect(view).toContain('조회할 때는 재검 대기가 없었습니다.');
   expect(view).toContain('검사 기록에서 최신');
   expect(view).toContain('검사 기록을 우선');
   expect(view).toContain('<blockquote>추가 확인은 필요하지 않습니다.</blockquote>');
@@ -797,7 +792,7 @@ it.each([
     const [step, answer] = view.split('tl-card final warn');
     for (const card of [step, answer]) {
       expect(card).toContain(label + ' 2개');
-      expect(card).toContain('확인 대기 2장');
+      expect(card).toContain('재검 대기 2장');
     }
     expect(step).toContain('4장 중 4장 처리');
     expect(step).toContain('접수한 사진 4장 중 4장 처리');
@@ -870,7 +865,7 @@ it('접수 전 파일만 있는 실시간 검사를 빈 검사나 처리 완료�
   expect(view).not.toMatch(/접수한 사진이 없습니다|대상 사진이 없습니다/);
   expect(view).toContain('판정하지 않은 파일 2개');
   expect(view).toContain('다시 검사하십시오.');
-  expect(view).not.toMatch(/0장 중 0장|확인 대기 0장|처리 완료|100%/);
+  expect(view).not.toMatch(/0장 중 0장|재검 대기 0장|처리 완료|100%/);
 });
 
 it.each(['completed', 'aborted', 'failed', 'needs_review'])(
@@ -890,7 +885,7 @@ it.each(['completed', 'aborted', 'failed', 'needs_review'])(
     );
     const answer = view.split('tl-card final warn')[1];
     expect(answer).toContain('처리하지 못한 사진 1장');
-    expect(answer).toContain('확인 대기 1장');
+    expect(answer).toContain('재검 대기 1장');
     expect(answer).toContain('검사 기록');
     expect(answer).not.toContain('tl-reply">추가 확인');
   },
@@ -951,9 +946,9 @@ it.each([
     expect(view).toContain(status + ' · 2장 중 2장 처리');
     expect(view).toContain('검사 번호 333333');
     expect(view).toContain('href="/p/demo/operate/inspect/' + id + '"');
-    expect(view).toContain('class="as-warn">확인 대기 2장');
+    expect(view).toContain('class="as-warn">재검 대기 2장');
     expect(view).not.toContain('재검 2장');
-    expect(view).toContain('조회할 때 확인 대기 2장이 있었습니다.');
+    expect(view).toContain('조회할 때 재검 대기 2장이 있었습니다.');
     expect(view).toContain('검사 기록을 우선');
     expect(view).toContain('<blockquote>추가 확인은 필요하지 않습니다.</blockquote>');
     expect(view).not.toContain('tl-reply">추가 확인');
@@ -995,10 +990,10 @@ it('조회한 뒤 다른 작업을 마치면 이전 재검 수량이 마지막 �
     'done',
   );
   expect(view).toContain('tl-reply">판정을 기록했습니다.');
-  expect(view).not.toContain('조회할 때 확인 대기 2장이 있었습니다.');
+  expect(view).not.toContain('조회할 때 재검 대기 2장이 있었습니다.');
 });
 
-it('사진 처리가 끝나도 확인 대기나 확인할 수 없는 수량이 있으면 검사 보기를 남기고 완료 표시를 하지 않는다', () => {
+it('사진 처리가 끝나도 재검 대기나 확인할 수 없는 수량이 있으면 검사 보기를 남기고 완료 표시를 하지 않는다', () => {
   const id = '3'.repeat(32);
   const result = {
     id,
@@ -1025,9 +1020,9 @@ it('사진 처리가 끝나도 확인 대기나 확인할 수 없는 수량이 �
   for (const live of [true, false]) {
     const html = view({}, live);
     expect(html).toContain('tl-mark attention');
-    expect(html).toContain('tl-status attention">확인 대기');
+    expect(html).toContain('tl-status attention">재검 대기');
     expect(html).toContain('사진 처리 완료 · 2장 중 2장 처리');
-    expect(html).toContain('class="as-warn">확인 대기 2장');
+    expect(html).toContain('class="as-warn">재검 대기 2장');
     expect(html).toContain('href="/p/demo/operate/inspect/' + id + '"');
     expect(html).toContain('tl-card final warn');
     expect(html).toContain('모델 응답 원문');
@@ -1191,8 +1186,9 @@ it('표본 확인 비율을 줄여도 두 사람 확인이 더 크면 그 비율
     '표본 확인 기한 · 48시간 → 48시간',
     '검증될 때까지 보류 (기본) → 불량 검증 없음 · 합격 허용',
     '불량이 합격으로 나갈 수 있습니다',
-    '두 사람 확인 37%',
-    '60% → 37%',
+    // 두 사람 확인은 꺼짐 또는 모든 합격이다. 이전 판이 저장한 37%는 켜짐(100%)으로 읽는다.
+    '두 사람 확인 켜짐',
+    '100% → 100%',
   ])
     expect(result).toContain(item);
   for (const [sampleScope, description] of [
@@ -1228,24 +1224,17 @@ it('두 사람 확인 중지와 불합격 표본이 줄어드는 범위를 구�
     requestedSettings: requested,
     nextSettings: requested,
     otherSamplePercent: 10,
-    waitingChecks: { inspections: 3, labels: 2 },
   };
   const html = roleChange('review_settings', target);
   for (const item of [
-    '이미 두 사람 확인을 기다리는 검사 판정 3건은 비율을 바꿔도 계속 기다립니다.',
-    '사진 이름표 2건은 새 비율에 따라 다시 정합니다.',
-    '다시 확인할 비율 · 81% → 0%',
+    // 저장된 81%는 켜짐으로 읽는다 (이 판의 두 사람 확인은 꺼짐 또는 모든 합격)
+    '두 사람 확인 · 켜짐 → 꺼짐',
     '두 번째 확인을 중지합니다.',
     '표본 확인 비율 10%',
-    '81% → 10%',
+    '100% → 10%',
   ])
     expect(html).toContain(item);
   expect(html).not.toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
-  for (const waitingChecks of [undefined, {}, { inspections: -1, labels: 0 }]) {
-    const unknown = roleChange('review_settings', { ...target, waitingChecks });
-    expect(unknown).toContain('기존 판정의 건수를 확인할 수 없습니다.');
-    expect(unknown).toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
-  }
   const masked = {
     ...target,
     previousSettings: { ...target.previousSettings, secondCheckBlind: true },
@@ -1262,7 +1251,8 @@ it('두 사람 확인 중지와 불합격 표본이 줄어드는 범위를 구�
   expect(explicit).not.toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
   const unchangedRate = roleChange('review_settings', { ...target, otherSamplePercent: 99 });
   expect(unchangedRate).toContain('두 번째 확인을 중지합니다.');
-  expect(unchangedRate).toContain('99% → 99%');
+  // 저장된 81%는 켜짐(100%)으로 읽으므로 실제 불합격 표본은 100%에서 99%가 된다.
+  expect(unchangedRate).toContain('100% → 99%');
   expect(unchangedRate).not.toContain('낮아질 수 있습니다.');
   expect(roleChange('review_settings', { ...target, otherSamplePercent: 0 })).toMatch(
     /<button[^>]*disabled[^>]*>승인하고 실행/,
@@ -1668,7 +1658,7 @@ it('판정할 영역의 위치와 현재 확인 상태가 없으면 실행할 �
     review: { ...storedPhoto, region },
   };
   const html = roleChange('review_region', target);
-  expect(html).toContain('영역 2 / 9 · 확인함 → 해제함');
+  expect(html).toContain('영역 2 / 9 · 불량으로 확인함 → 해제함');
   expect(html).toContain('사진 전체의 판정은 바뀌지 않습니다.');
   expect(html).toContain('사진과 표시된 영역');
   const timeline = foldEvents(emptyTimeline(), [
@@ -1992,7 +1982,7 @@ it('복사·보관·삭제할 검사 수량과 영향을 확인하며 대상이�
   ]) {
     expect(html).toContain('검사 번호 aaaaaa');
     expect(html).toContain('전체 17장 중 12장 처리 · 미처리 5장');
-    expect(html).toContain('확인 대기 2장');
+    expect(html).toContain('재검 대기 2장');
     expect(html).toContain('판정 이력 · 사진 6건 · 영역 9건');
     expect(html).not.toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
   }
@@ -2141,23 +2131,6 @@ function roleChange(tool: string, target: ServerEvent['target']) {
     'approval',
   );
 }
-
-it('평가 결과가 카드에 없으면 운영 모델 지정을 승인할 수 없다', () => {
-  const lines = [
-    '지금 운영 모델 · 없음',
-    '바뀐 뒤 운영 모델 · 표면 검사 2차',
-    '검증 결과 · 불량 20장 · 놓친 불량 7장',
-  ];
-  const target = { project_id: 'demo', model_id: 'job_b', writeChange: { lines } };
-  const card = roleChange('activate_model', target);
-  for (const line of lines) expect(card).toContain(line);
-  expect(card).not.toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
-  for (const writeChange of [undefined, { lines: lines.slice(0, 2) }]) {
-    const html = roleChange('activate_model', { ...target, writeChange });
-    expect(html).toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
-    expect(html).not.toMatch(/<button[^>]*disabled[^>]*>거절/);
-  }
-});
 
 it('비교할 사진과 시험 사진 사용의 영향이 카드에 없으면 모델 비교를 승인할 수 없다', () => {
   const lines = [
@@ -2833,63 +2806,4 @@ it('실행 직전에 대상이 바뀌어도 승인 대기 중에만 바뀐 것�
   expect(html).not.toContain('확인한 뒤 대상이 바뀌어 실행하지 않았습니다.');
   expect(html).toContain('확인한 뒤 프로젝트가 바뀌었습니다.');
   expect(html.split('role="alert"')).toHaveLength(2);
-});
-
-it('가림 상태의 두 번째 불합격 판정을 승인 전에 한글로 표시한다', () => {
-  const html = roleChange('review_action', {
-    project_id: 'demo',
-    item: 'second/inspection/abc-1/1',
-    action: 'decide',
-    verdict: 'NG',
-  });
-  expect(html).toContain('불합격');
-  expect(html).not.toContain('>decide<');
-});
-
-it('두 사람 확인을 끌 때 이미 대기 중인 판정에 미치는 영향을 알린다', () => {
-  const html = roleChange('review_settings', {
-    project_id: 'demo',
-    previousSettings: { secondCheckPercent: 100, secondCheckBlind: true },
-    requestedSettings: { secondCheckPercent: 0 },
-    nextSettings: { secondCheckPercent: 0, secondCheckBlind: true },
-    otherSamplePercent: 5,
-  });
-  expect(html).toMatch(/대기 중|이미 맡|기존 판정/);
-});
-
-it('프로젝트 삭제 요약에서 보관 중인 제외 사진의 삭제 여부도 확인한다', () => {
-  const html = render(
-    [
-      {
-        type: 'approval',
-        requestId: 'remove',
-        text: '삭제하시겠습니까?',
-        tool: 'delete_project',
-        projectPhotoCount: 0,
-        projectModelCount: 0,
-        recoverable: false,
-        target: {
-          project_id: 'demo',
-          projectName: '검사',
-          removal: { inspections: 0, decisions: 0, pending: 0, failed: 0 },
-        },
-      },
-    ],
-    'approval',
-  );
-  expect(html).toMatch(/제외한 사진|제외 사진|<button[^>]*disabled[^>]*>승인하고 실행/);
-});
-
-it('같은 이름의 운영 모델을 바꾸는 지정 요약에서 모델 번호를 보인다', () => {
-  const lines = [
-    '지금 운영 모델 · 표면 검사',
-    '바뀐 뒤 운영 모델 · 표면 검사',
-    '검증 결과 · 불량 20장 · 놓친 불량 0장',
-  ];
-  const html = roleChange('activate_model', {
-    project_id: 'demo',
-    model_id: 'job_abc123456789',
-    writeChange: { lines },
-  });
-  expect(html).toMatch(/abc123|<button[^>]*disabled[^>]*>승인하고 실행/);
 });

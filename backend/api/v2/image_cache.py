@@ -41,18 +41,13 @@ def mask_path(project_root, model_id, key):
 MASK_LIMIT = (2560, 2560)
 
 
-def save_mask(project_root, model_id, image, *, record=None):
-    """``record``: text entries kept inside the PNG, so that they live and are deleted with it."""
+def save_mask(project_root, model_id, image):
     import io
-    from PIL import Image, PngImagePlugin
-
-    info = PngImagePlugin.PngInfo() if record else None
-    for key, value in (record or {}).items():
-        info.add_text(key, value)
+    from PIL import Image
 
     image.thumbnail(MASK_LIMIT, Image.Resampling.NEAREST)
     out = io.BytesIO()
-    image.save(out, "PNG", pnginfo=info)
+    image.save(out, "PNG")
     return _store_mask(project_root, model_id, out.getvalue())
 
 
@@ -73,20 +68,9 @@ def save_encoded_mask(project_root, model_id, png, size):
 def _store_mask(project_root, model_id, data):
     key = hashlib.sha256(data).hexdigest()
     path = mask_path(project_root, model_id, key)
-    if not path.is_file() or path.read_bytes() != data:
+    if not path.is_file():
         write(path, data)
     return key
-
-
-def read_intact(path, key):
-    """The bytes of a stored map, or None when they are gone or are no longer the ones its key names.
-
-    ``key`` is the start of the SHA-256 of the map. A changed map is not shown; the next photo that draws the same
-    map stores it again."""
-    if path.is_symlink() or not path.is_file():
-        return None
-    data = path.read_bytes()
-    return data if hashlib.sha256(data).hexdigest().startswith(key) else None
 
 
 # One global budget for classification maps. The first hash matches model_cache_files.

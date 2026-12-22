@@ -305,6 +305,14 @@ def predict(data, recipe, directory, provider="CPUExecutionProvider"):
         )
 
 
+def without_a_final_pass(result, recipe):
+    """What the package answers: a pass only when its recipe says that passes are not suspended. The readings of each
+    place, a reject and a failure stay as they are."""
+    if result["verdict"] == "OK" and recipe.get("suspendOK") is not False:
+        return dict(result, verdict="REVIEW", reason="automatic_pass_not_offered")
+    return result
+
+
 if __name__ == "__main__":
     import sys
 
@@ -314,7 +322,8 @@ if __name__ == "__main__":
         recipe["tuned"] = str(root / "tuned.onnx")
     print(
         json.dumps(
-            predict(Path(sys.argv[1]).read_bytes(), recipe, root, recipe["provider"]),
+            without_a_final_pass(
+                predict(Path(sys.argv[1]).read_bytes(), recipe, root, recipe["provider"]), recipe),
             ensure_ascii=False,
         )
     )

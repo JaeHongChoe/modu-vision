@@ -26,7 +26,7 @@ export const result2 = {
     verdictWhy: {
       ready: '평가에서 놓친 불량이 없습니다.',
       caution: '평가에서 놓친 불량이 있습니다. 지정하려면 사유를 남겨야 합니다.',
-      held: '자동 합격의 근거가 아직 부족합니다.',
+      held: '자동 합격의 근거가 아직 모자랍니다.',
       improve: '불량을 찾는 비율이 낮아 폴더 검사 화면에서 시험·운영 검사를 시작할 수 없습니다.',
     },
     /** 승인된 사전 학습 파일 없이 학습해 지정할 수 없는 모델의 이유 (불량을 찾는 비율과 무관) */
@@ -43,7 +43,7 @@ export const result2 = {
       total > 0 ? `${n(missed)} / ${n(total)}${unit}` : `${n(missed)}${unit}`,
     missedNone: '평가에서 놓친 불량 없음',
     missedSome: (pct: string) => `평가한 불량 중 놓친 비율 ${pct}`,
-    missedUnknown: '평가 사진에 불량이 없어 측정할 수 없습니다',
+    missedUnknown: '평가 사진에 불량이 없어 잴 수 없습니다',
     missedAbsent: '저장된 평가에서 놓친 불량 수를 확인할 수 없습니다.',
     missedNoTotal: '평가에서 놓친 불량이 있습니다. 전체 불량 수는 알 수 없습니다.',
     unmeasured: '측정 불가',
@@ -56,7 +56,7 @@ export const result2 = {
     reviewAllSub:
       '적용 비율 100% · 새 부품 사진은 모두 사람이 확인합니다. 팀에서는 표본 확인과 두 사람 확인 중 높은 비율을 씁니다.',
     reviewSub: '1,000장 중 · 불량 비율이 평가 사진과 같을 때',
-    reviewDense: (pct: string) => `검증 사진의 ${pct}가 재검 또는 불합격이 됩니다`,
+    reviewDense: (pct: string) => `검증 사진의 ${pct}가 재검 또는 불합격으로 갑니다`,
     improveTitle: '모델 개선',
     improveLead: '이 결과로는 검사를 시작하지 않습니다. 아래 중 하나부터 하십시오.',
     improveAdd: '놓친 불량과 비슷한 사진 더하기',
@@ -133,7 +133,7 @@ export const result2 = {
     overcalls: '과검출',
     defects: '검증 불량',
     candidate: '새 모델',
-    current: '현재 운영 모델',
+    current: '지금 운영 모델',
     verdictOk: '평가에서 놓친 불량이 없습니다.',
     verdictHeld: '자동 합격 보류 중입니다. 합격 후보도 사람이 확인합니다.',
     verdictMissed: (missed: number, needsReason: boolean) =>
@@ -144,7 +144,7 @@ export const result2 = {
     verdictLocations: (photos: number) =>
       `놓친 불량은 없지만 불량 사진 ${n(photos)}장에서 표시한 불량 자리를 찾지 못했습니다.`,
     verdictReason: '지정하려면 사유를 적으십시오.',
-    verdictNone: '이 모델이 불량을 놓치는지 확인하지 못했습니다.',
+    verdictNone: '이 모델이 불량을 잡는지 확인하지 못했습니다.',
     details: '자세히: 바뀌는 것과 판정 기준',
     vs: (a: string, b: string) => `${a} → ${josa(b, '으로/로')}`,
   },

@@ -64,27 +64,6 @@ export const record = {
   reviewDetails: '다시 평가한 기록 보기',
   testUse: (used: number, total: number) => `시험 사진 ${num(total)}장 중 ${num(used)}장 사용`,
 
-  /* 저장한 평가가 검사와 다른 방향으로 읽은 사진 */
-  orientation: ({
-    status,
-    photos,
-    unread,
-    canReevaluate,
-  }: {
-    status: 'affected' | 'unknown';
-    photos: number;
-    unread: number;
-    canReevaluate: boolean;
-  }) => {
-    if (status === 'affected')
-      return canReevaluate
-        ? `평가 사진 중 방향 정보가 있는 ${num(photos)}장을 검사와 다른 방향으로 읽어 이 평가는 검사 성능을 나타내지 않으므로, 다시 평가하고 새 수치가 부족하면 다시 학습하십시오.`
-        : `평가 사진 중 방향 정보가 있는 ${num(photos)}장을 검사와 다른 방향으로 읽어 이 평가는 검사 성능을 나타내지 않으므로, 다시 평가할 시험 사진이 없는 이 모델은 다시 학습하십시오.`;
-    return canReevaluate
-      ? `평가 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 평가가 검사 성능을 나타내는지 알 수 없으므로, 다시 평가하고 새 수치가 부족하면 다시 학습하십시오.`
-      : `평가 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 평가가 검사 성능을 나타내는지 알 수 없으므로, 다시 평가할 시험 사진이 없는 이 모델은 다시 학습하십시오.`;
-  },
-
   /* 현재 이름표로 다시 평가 */
   reevaluate: '현재 이름표로 다시 평가',
   reevaluateNote:
@@ -112,13 +91,13 @@ export const record = {
   missedPrediction: '모델 예측',
   missedVerdict: '기준 판정',
   missedRouting: '당시 설정 반영',
-  colWhen: '평가 시각',
+  colWhen: '때',
   colWho: '평가한 사람',
-  colPhotos: '사용한 시험 사진',
+  colPhotos: '쓴 시험 사진',
   colResult: '결과',
   photos: (used: number, total: number) =>
     `${used.toLocaleString('ko-KR')} / ${total.toLocaleString('ko-KR')}장`,
-  excluded: (parts: string) => `제외한 사진: ${parts}`,
+  excluded: (parts: string) => `뺀 사진: ${parts}`,
   exclusionCounts: (reasons: Record<string, string>) => {
     const counts = new Map<string, number>();
     for (const r of Object.values(reasons)) counts.set(r, (counts.get(r) ?? 0) + 1);
@@ -287,5 +266,5 @@ export const allowance = {
     seconds === null
       ? '한 번에 보낼 수 있는 파일 수나 용량을 넘었습니다. 폴더를 나눠 올리십시오.'
       : `이 계정에서 ${window ? window + ' 동안 ' : ''}올린 파일 수나 용량이 한도를 넘었습니다. 약 ${durationText(seconds)} 뒤(${clockAfter(seconds)})부터 다시 올릴 수 있습니다.`,
-  jobs: '이 계정이 동시에 맡길 수 있는 학습·검사 작업 수의 한도에 도달했습니다. 진행 중인 작업이 하나 끝난 뒤 다시 시작하십시오.',
+  jobs: '이 계정이 동시에 맡길 수 있는 학습·검사 작업 수에 닿았습니다. 진행 중인 작업이 하나 끝나면 바로 다시 시작할 수 있습니다.',
 } as const;

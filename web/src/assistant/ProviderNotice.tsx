@@ -17,7 +17,7 @@ export function providerKnown(state: AssistantStatus | undefined) {
 
 /**
  * 패널 머리 아래의 한 줄: 지금 어느 공급자에게 요청이 가는지, 자료가 어디까지 가는지.
- * 사내 설치 모델이면 지정한 모델 서버로만 보내며 어느 조건에서 사내망 안에 머무는지 말하고, 도구 호출이 없으면 설명만 한다고 알린다.
+ * 사내 설치 모델이면 사내망 밖으로 나가지 않는다고 말하고, 도구 호출이 없으면 설명만 한다고 알린다.
  */
 export function ProviderNotice({
   project,

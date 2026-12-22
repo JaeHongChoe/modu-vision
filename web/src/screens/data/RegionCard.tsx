@@ -15,7 +15,6 @@ export function RegionCard({ projectId }: { projectId: string }) {
   if (!data?.supported) return null;
   const r = data.region;
   const model = data.activeModel;
-  const hidden = r.masked && !sorting;
   const name = model ? (model.modelDisplayName ?? formatShortId(model.modelId)) : '';
   return (
     <Card pad className="stack" aria-labelledby="region-card-title">
@@ -27,11 +26,7 @@ export function RegionCard({ projectId }: { projectId: string }) {
           ? M.card.whole
           : M.card.summary(r.revision, r.include.length, r.exclude.length, r.masked)}
       </p>
-      {hidden ? (
-        <p className="small" role="status">
-          <b>{M.status.hiddenTitle}.</b> {M.status.hold.inspection_region_hidden}
-        </p>
-      ) : sorting && model ? (
+      {sorting && model ? (
         <p className="small" role="status">
           <b>{M.status.sortingScope}</b>{' '}
           {model.latestEvaluation
@@ -59,7 +54,6 @@ export function RegionCard({ projectId }: { projectId: string }) {
         <p className="small" role="status">
           {M.status.evaluation(model.latestEvaluation)}
           {model.approvalBlockedBy &&
-            !hidden &&
             model.approvalBlockedBy !== 'inspection_region_incomplete' && (
               <>
                 {' '}

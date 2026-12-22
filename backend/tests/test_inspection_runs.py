@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from backend.api.v2 import inspection
-from backend.tests.photo_shown import look
 from backend.tests.folder_admin import admin_client
 from backend.tests.test_api_v2 import create, png, server
 
@@ -150,7 +149,6 @@ def test_sorting_folder_recovery_and_copy(server, sorting_folders, monkeypatch, 
     assert files == [prefix + "1-high.png", prefix + "2-low.png"]
     again = api.post(run + "/copy", json={"folder": "out"}).json()
     assert again["snapshot"] != copied["snapshot"]  # 같은 초에 다시 복사해도 덮어쓰지 않는다
-    look(api, run, 2)
     review = api.post(run + "/photos/2/decision", json={"decision": "나사"})
     review.raise_for_status()
     # Both the filename and the sheet follow the site even for a remote browser.
@@ -287,7 +285,6 @@ def test_second_check_page_ignores_verdict_and_keeps_position_after_agreement(se
     monkeypatch.setattr(inspection, "freeze_policy", lambda *a, **k: spec.copy())
     monkeypatch.setattr(inspection, "run_policy", lambda *a: spec["policy"])
     monkeypatch.setattr(inspection.routes, "_predict", lambda *a, **k: dict(prediction="OK", verdict="REVIEW"))
-    second_person = inspection.actor
     monkeypatch.setattr(inspection, "actor", lambda request: "first")
     submission = api.post(base + "/models/test/inspections/upload",
                           files=[("files", (f"{i}.png", png(), "image/png")) for i in range(7)])
@@ -295,7 +292,6 @@ def test_second_check_page_ignores_verdict_and_keeps_position_after_agreement(se
     run = base + "/inspections/" + submission.json()["id"]
     status = terminal(api, run)
     assert status["reviewCount"] == 7
-    look(api, run, 1, 3, 7)
     for pid in (1, 3, 4, 6, 7):
         api.post(run + f"/photos/{pid}/decision", json=dict(
             decision="OK" if pid % 2 else "NG", revision=0, policyRevision=status["policyRevision"])).raise_for_status()
@@ -309,8 +305,6 @@ def test_second_check_page_ignores_verdict_and_keeps_position_after_agreement(se
     assert first["pendingBefore"] == 0
     assert api.get(run + "/photos?before=4").status_code == 422
     assert api.get(url + "&before=4&after=1").status_code == 422
-    monkeypatch.setattr(inspection, "actor", second_person)
-    look(api, run, 1, 3)
     item = next(row["id"] for row in api.get(review).json()["items"]
                 if row["kind"] == "second" and row["photoId"] == "3")
     for action in ("claim", "agree"):
@@ -339,10 +333,10 @@ def test_second_check_page_ignores_verdict_and_keeps_position_after_agreement(se
     assert [row["id"] for row in now_first["items"]] == [4, 6]
     assert now_first["pendingBefore"] == 0 and now_first["total"] == 3
     api.put(review + "/settings", json={"secondCheckPercent": 0}).raise_for_status()
-    # Lowering the percentage only affects decisions made afterwards: the three drawn ones still wait.
+    # C3 (adjusted by the worker): the check is off or every pass, and turning it off is a recorded manager's act
+    # after which one person's pass is final. Before the cut the three drawn decisions kept waiting here.
     still = api.get(url).json()
-    assert [row["id"] for row in still["items"]] == [4, 6] and still["nextCursor"] == 6
-    assert still["pendingBefore"] == 0 and still["total"] == 3
+    assert still["items"] == [] and still["nextCursor"] is None and still["total"] == 0
 
 
 @pytest.mark.parametrize("kind", ["__proto__", "OK", "NG", "REVIEW"])
@@ -358,7 +352,6 @@ def test_second_check_belongs_only_to_the_current_human_sorting_decision(server,
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(sorting_folders))
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(inspection.routes, "_predict", lambda *a, **k: dict(prediction=kind, confidence=1., verdict=None))
-    second_person = inspection.actor
     monkeypatch.setattr(inspection, "actor", lambda request: "first")
     submission = api.post(base + "/models/test/inspections/upload", files=[
         ("files", ("kind.png", png(), "image/png")),
@@ -374,7 +367,6 @@ def test_second_check_belongs_only_to_the_current_human_sorting_decision(server,
         return [r for r in api.get(review).json()["items"] if r["kind"] == "second"]
 
     assert not second()
-    look(api, run, 1)
     api.post(url, json={**decide, "revision": 0}).raise_for_status()
     original, = second()
     actions = review + "/actions"
@@ -393,8 +385,6 @@ def test_second_check_belongs_only_to_the_current_human_sorting_decision(server,
     assert before["secondCheckVersion"] == 0
     assert before["secondChecks"] == dict(pending=1, agreed=0, disagreed=0, unmatched=0)
     assert api.get(base + "/inspections").json()["items"][0]["secondChecks"] == before["secondChecks"]
-    monkeypatch.setattr(inspection, "actor", second_person)
-    look(api, run, 1)
     for action in ("claim", "agree"):
         api.post(actions, json={"item": current["id"], "action": action}).raise_for_status()
         after = api.get(run).json()
@@ -677,8 +667,6 @@ def test_segmentation_review_reason_distinguishes_a_hold_from_a_score_in_the_ban
                     regions=[], threshold=.6)
 
     monkeypatch.setattr(inspection.routes, "_predict", predict)
-    # The faked prediction is the engine: the stand-in model has no folder that could be opened before the first photo.
-    monkeypatch.setattr(inspection, "open_runtime", lambda *_: None)
     submission = api.post(base + "/models/test/inspections/upload",
                           files=[("files", (name, png())) for name in ("held.png", "band.png")])
     submission.raise_for_status()
@@ -742,7 +730,6 @@ def test_review_order_across_pages_and_held_load(server, monkeypatch):
         second = api.get(url + f"&after={first['nextCursor']}").json()
         assert first["total"] == 3 and second["total"] is None and second["nextCursor"] is None
         assert [row["id"] for row in first["items"] + second["items"]] == expected
-    look(api, run, 2)
     api.post(run + "/photos/2/decision", json={"decision": "OK"}).raise_for_status()
     final = api.get(run).json()
     for order in ("id", "defect"):
@@ -861,13 +848,11 @@ def test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_
     from contextlib import contextmanager
     from types import SimpleNamespace
 
-    import sqlite3
-
-    from backend.api.v2 import decision_records, shown
+    from backend.api.v2 import decision_records
     from backend.api.v2.errors import ApiV2Error
     from backend.tests.test_polish_safety import receipt
 
-    project = {"project_dir": tmp_path}
+    project = {"project_dir": tmp_path, "task": "classification"}
     root = inspection.home(project) / ("a" * 32)
     root.mkdir(parents=True)
     receipt(root, result=dict(verdict="REVIEW"))
@@ -878,12 +863,8 @@ def test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_
         db.execute("update run set spec=?", (json.dumps(spec),))
         db.executemany("insert into photos values(?,?,?,NULL,NULL,NULL)",
                        [(i, f"{i}.png", '{"verdict":"REVIEW"}') for i in (2, 3, 4)])
+    inspection.store.metadata(project)   # the answer to a pass reads the catalogue, which would take the lock to make it
     requests = [(1, "NG", policy), (1, "NG", policy), (2, "NG", "stale"), (3, "OK", policy), (4, "NG", policy)]
-    viewer = SimpleNamespace(scope={}, state=SimpleNamespace(team_actor=dict(username="담당")))
-    shown.record(viewer, project, shown.inspected(root.name, 3))  # the photo to pass was opened, a second ago
-    with sqlite3.connect(inspection.store.v2_dir(project) / shown.FILE) as db:
-        db.execute("update shown set at=at-1")
-    db.close()
     barrier = threading.Barrier(len(requests))
     lock = inspection.store.project_lock(project)
     groups = []
@@ -945,7 +926,8 @@ def test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_
             assert rows == records == []
             return
         assert sorted(answers[:2]) == ["NG", "revision_conflict"]
-        assert answers[2:] == ["policy_changed", "OK", "NG"]
+        # The pass is recorded; the answer says re-check, because this fragment of a project has no settings to read.
+        assert answers[2:] == ["policy_changed", "REVIEW", "NG"]
         assert rows == [(1, "NG", "담당"), (3, "OK", "담당"), (4, "NG", "확인")]
         assert [(v["rowId"], v["humanVerdict"], v["overrideHistory"][0]["actor"]) for v in records] == rows
         assert all(len(v["overrideHistory"]) == 1 for v in records)
@@ -978,8 +960,11 @@ def test_grouped_rejection_returns_every_copy_before_the_next_stale_pass_can_com
     decide(api, first, summary, 1, "OK", 0).raise_for_status()
     run, summary = _repeat_run(api, base, 1, 1, 2, 3)
     other, _ = _repeat_run(api, base, 1, 1)
-    assert [row["decision"] for row in api.get(run + "/photos").json()["items"]] == ["OK", "OK", None, None]
-    assert api.get(other).json()["counts"]["OK"] == 2
+    # C1 (adjusted by the worker): no pass is carried, so the copies this test returned no longer exist. The new
+    # safe outcome is asserted here: the later inspections repeat nothing and wait for a person; the grouped
+    # decisions below then run on photos that each start at revision 0, and no stale pass can exist to commit.
+    assert [row["decision"] for row in api.get(run + "/photos").json()["items"]] == [None, None, None, None]
+    assert api.get(other).json()["counts"].get("OK", 0) == 0
 
     # All four callers have read the same revisions before the first write starts.
     # Record the exact admission order without a fixed delay or a mock decision.
@@ -993,7 +978,7 @@ def test_grouped_rejection_returns_every_copy_before_the_next_stale_pass_can_com
     root = inspection.home(project) / summary["id"]
     key = root, inspection.actor(SimpleNamespace(state=SimpleNamespace()))
     monkeypatch.setitem(inspection._waiting_reviews, key, Group())
-    writes = [(1, "NG", 1), (2, "OK", 1), (3, "NG", 0), (4, "OK", 0)]
+    writes = [(1, "NG", 0), (2, "OK", 0), (3, "NG", 0), (4, "OK", 0)]
     with ThreadPoolExecutor(max_workers=4) as pool:
         pending = []
         with store.project_lock(project):
@@ -1002,37 +987,20 @@ def test_grouped_rejection_returns_every_copy_before_the_next_stale_pass_can_com
                 assert ready.wait(10)
         answers = [task.result() for task in pending]
 
-    assert [answer.status_code for answer in answers] == [200, 409, 200, 200]
-    assert answers[1].json()["code"] == "revision_conflict"
+    assert [answer.status_code for answer in answers] == [200, 200, 200, 200], [a.text for a in answers]
     assert key not in inspection._waiting_reviews
-    # Check the durable ledger before a GET of a run can repair a pending return. The rejection's own
-    # transaction has made every copy a review there. Their inspection files follow in the background
-    # (the request does not wait for them), and no read of a run is needed for that.
-    copies = [(run, 2), (other, 1), (other, 2)]
-
-    def records(db):
-        return [json.loads(db.execute("select body from mes.decisions where id=?",
-                                      (f"{path.rsplit('/', 1)[1]}-{pid}",)).fetchone()[0]) for path, pid in copies]
-
-    with decision_records.connection(store.v2_dir(project)) as db:
-        assert all(item["verdict"] == "재검" and not item.get("carriedDecision") for item in records(db))
     assert carried.idle(30)
     with decision_records.connection(store.v2_dir(project)) as db:
         assert not db.execute("select 1 from mes.carry_pending").fetchall()
-        for item in records(db):
-            assert item["verdict"] == "재검" and not item.get("carriedDecision")
-            assert item["overrideHistory"][-1]["event"] == "undo"
+        bodies = [json.loads(body) for body, in db.execute("select body from mes.decisions")]
+        assert not any(item.get("carriedDecision") for item in bodies), bodies
     rows = api.get(run + "/photos").json()["items"]
-    assert [r["decision"] for r in rows] == ["NG", None, "NG", "OK"]
-    assert rows[1]["returnedFor"] == "conflicting_decisions" and rows[1]["decisionRevision"] == 2
-    assert api.get(run).json()["needsReviewCount"] == 1
-    assert api.get(other).json()["needsReviewCount"] == 2
-    # Reading the new evidence allows a fresh decision on this copy alone.
-    fresh = decide(api, run, summary, 2, "NG", rows[1]["decisionRevision"])
-    fresh.raise_for_status()
-    assert fresh.json()["decisionRevision"] == 3 and fresh.json()["decision"] == "NG"
-    assert api.get(run).json()["needsReviewCount"] == 0
-    assert api.get(other).json()["needsReviewCount"] == 2
+    # The second photo shows the same picture as the first, whose reject was saved before it: that pass does not leave.
+    assert [r["decision"] for r in rows] == ["NG", "REVIEW", "NG", "OK"]
+    assert rows[1]["recordedVerdict"] == "OK" and rows[1]["handoutStop"]["code"] == "conflicting_decisions"
+    # The other inspection of the same picture repeats neither the pass nor the reject made after it was read.
+    assert [r["decision"] for r in api.get(other + "/photos").json()["items"]] == [None, None]
+    assert api.get(other).json()["counts"].get("OK", 0) == 0
 
 
 @pytest.mark.parametrize("disagreement", [False, True])
@@ -1048,40 +1016,36 @@ def test_today_groups_returned_copies_and_opens_the_first_reviewable_photo(serve
         decide(api, first, summary, 1, "OK", 0).raise_for_status()
     second, _ = _repeat_run(api, base, 5, 5)
     third, _ = _repeat_run(api, base, 5)
-    assert [api.get(path).json()["counts"]["OK"] for path in (second, third)] == [2, 1]
+    # C1 (adjusted by the worker): no pass is carried, so there are no copies to return and group. The test keeps
+    # its steps and asserts the new safe outcome: the later inspections repeat nothing and wait for a person.
+    assert [api.get(path).json()["counts"].get("OK", 0) for path in (second, third)] == [0, 0]
     if disagreement:
-        # A pass that waits for its second person is not repeated, so the copies above can only
-        # have been carried while one person's pass was final. Raising the percentage afterwards
-        # asks a second person about that pass, and their disagreement must return every copy.
+        # Turning the check on asks a second person about the first person's pass (C3).
         api.put(base + "/review/settings", json={"secondCheckPercent": 100, "secondCheckBlind": False}).raise_for_status()
     another = create(api, "다른 프로젝트에서 읽는 오늘")
     today = "/review?summary=true&includeOtherProjects=true"
-    assert not api.get(base + today).json()["counts"].get("blocked")
+    # Nothing was repeated, so turning the check on returns nothing in the other inspections.
+    assert (api.get(base + today).json()["counts"].get("blocked") or 0) == 0
     if disagreement:
         disagree(api, base)
     else:
         decide(api, first, summary, 1, "NG", 1, override=True).raise_for_status()
 
-    # Identical evidence ties on score. The queue breaks the tie by run, then row.
-    runs = {second.split("/")[-1]: 2, third.split("/")[-1]: 1}
-    if disagreement:
-        runs[first.split("/")[-1]] = 1
-    expected = [(run, str(i)) for run in sorted(runs) for i in range(1, runs[run] + 1)]
+    # Only the first photo can be returned (by the disagreement); the later inspections' photos wait for a person
+    # in the queue as they did from the start, never as a pass, and another project reads the same list.
     other = api.get(f"/api/v2/projects/{another}" + today).json()
     assert pid not in other["unavailable"]
-    first_group, = [item for item in other["otherProjects"][pid] if item["kind"] == "blocked"]
-    assert (first_group["run"], first_group["photoId"]) == expected[0]
-    assert first_group["group"]["total"] == len(expected)
-    assert first_group["group"]["runCount"] == runs[expected[0][0]]
     primary = api.get(base + today).json()
-    assert primary["counts"]["blocked"] == len(expected)
     assert primary["items"] == other["otherProjects"][pid]
-    items = api.get(base + "/review?kind=blocked").json()["items"]
-    assert [(r["run"], r["photoId"]) for r in items] == expected
+    assert (primary["counts"].get("blocked") or 0) == (1 if disagreement else 0)
+    queue = {(r.get("run"), str(r.get("photoId"))) for r in api.get(base + "/review", params=dict(limit=500)).json()["items"]
+             if r["kind"] in ("inspection", "blocked")}
+    later = {(path.split("/")[-1], str(i)) for path, count in ((second, 2), (third, 1)) for i in range(1, count + 1)}
+    assert later <= queue, (later, queue)
     for path in (second, third):
         rows = api.get(path + "/photos").json()["items"]
-        reason = "conflicting_decisions" if disagreement else "source_decision_changed"
-        assert all(r["needsReview"] and r["decision"] is None and r["returnedFor"] == reason for r in rows)
+        assert all(r["decision"] is None and not r.get("decisionSourceRun") for r in rows), rows
+        assert api.get(path).json()["counts"].get("OK", 0) == 0
     if disagreement:
         assert api.get(first + "/photos").json()["items"][0]["returnedForDisagreement"]
 

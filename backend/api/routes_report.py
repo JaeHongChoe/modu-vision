@@ -12,7 +12,6 @@ Features:
 from __future__ import annotations
 
 import base64
-from contextlib import suppress
 import json
 import logging
 import os
@@ -37,8 +36,7 @@ logger = logging.getLogger("vision_ai_studio.routes_report")
 router = APIRouter(prefix="/api/report", tags=["report"])
 
 REPORTS_DIR = Path("./reports")
-with suppress(OSError):  # read-only for the team service; writing a report creates the folder it uses
-    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 class ReportExportRequest(BaseModel):

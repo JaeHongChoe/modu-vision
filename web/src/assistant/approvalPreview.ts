@@ -1,4 +1,3 @@
-import { modelNumber } from '../domain/modelNames';
 import { knownReindex } from '../domain/reindex';
 import { record } from '../messages.record';
 import { assistantLocal as L } from '../messages.assistantLocal';
@@ -12,7 +11,7 @@ import { classChangeLines } from './classChange';
 import { removalPreview } from './removal';
 import { projectChanges } from './projectChanges';
 import { keyChange, webhookChange } from './deliveryApproval';
-import { settingsChange, waitingChecks } from './settingsApproval';
+import { settingsChange } from './settingsApproval';
 import { gpuChange, incompleteSettings } from './settingsSummary';
 import type { ApprovalItem } from './timeline';
 
@@ -254,14 +253,6 @@ function specificPreview(
     case 'cancel_embeddings':
     case 'delete_region_draft':
       return writeChange(target, 2);
-    // 지금 모델과 새 모델, 평가 결과가 모두 있어야 한다. 이름이 같은 모델이 있으므로 새 모델의 번호를 함께 보인다.
-    case 'activate_model': {
-      const preview = writeChange(target, 3);
-      const number = target.model_id && modelNumber(target.model_id);
-      if (!preview.lines || !number || preview.lines.some((line) => line.includes(number)))
-        return preview;
-      return { lines: [`지정할 모델 번호 · ${number}`, ...preview.lines] };
-    }
     case 'put_region_draft':
       return writeChange(target, 3);
     case 'rename_label':
@@ -352,13 +343,7 @@ function specificPreview(
     case 'drift_thresholds':
     case 'set_retention': {
       const lines = settingsChange(item);
-      if (lines) return { lines };
-      return {
-        warning:
-          tool === 'review_settings' && !waitingChecks(target.waitingChecks)
-            ? L.settingsChange.waitingMissing
-            : L.settingsChange.missing,
-      };
+      return lines ? { lines } : { warning: L.settingsChange.missing };
     }
     case 'configure': {
       const lines = webhookChange(target);

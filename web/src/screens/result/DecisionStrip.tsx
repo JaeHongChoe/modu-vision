@@ -138,21 +138,19 @@ export function DecisionStrip({
                     : D.verdictWhyPretrained
                 : unsure
                   ? region.status.checkArea
-                  : forecast?.regionHold === 'inspection_region_hidden' && verdict !== 'improve'
-                    ? region.status.hold[forecast.regionHold]
-                    : forecast?.regionHold && verdict !== 'improve'
-                      ? forecast.regionHold === 'inspection_region_normal_changed'
-                        ? region.status.normalChanged
-                        : forecast.regionMismatch
-                          ? region.status.changed
-                          : measured
-                            ? region.status.checkReassessment
-                            : region.status.hold[forecast.regionHold]
-                      : verdict === 'caution' && (!missed || missed.unknown)
-                        ? D.verdictWhyNoDefects
-                        : hasErrors && verdict === 'ready'
-                          ? classReview.reviewed
-                          : D.verdictWhy[verdict]}
+                  : forecast?.regionHold && verdict !== 'improve'
+                    ? forecast.regionHold === 'inspection_region_normal_changed'
+                      ? region.status.normalChanged
+                      : forecast.regionMismatch
+                        ? region.status.changed
+                        : measured
+                          ? region.status.checkReassessment
+                          : region.status.hold[forecast.regionHold]
+                    : verdict === 'caution' && (!missed || missed.unknown)
+                      ? D.verdictWhyNoDefects
+                      : hasErrors && verdict === 'ready'
+                        ? classReview.reviewed
+                        : D.verdictWhy[verdict]}
           </span>
         </div>
         <div className={`decision-card${warning}`} data-figure="miss">

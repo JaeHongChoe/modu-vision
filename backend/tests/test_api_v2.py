@@ -103,24 +103,8 @@ def installed_optional_task_engines(monkeypatch, tmp_path):
     monkeypatch.setenv("MODU_ENHANCEMENT_PYTHON", sys.executable)
 
 
-def seen(api, path):
-    """The settings revision a person has on the screen: choosing the good label must name it."""
-    return {"If-Match": api.get(path).headers["etag"]}
-
-
-def save_good_label(api, path, label):
-    """Choose the good label of the project at ``path`` (``/api/v2/projects/{id}``), or None for no good label, as a
-    person does who has just read the labels. The server refuses the choice without the revision they read."""
-    return api.patch(path, headers=seen(api, path), json={"normalLabel": label})
-
-
 def create(api, name="분류", task="classification"):
-    # Most tests of photos, evidence and policy need an anomaly project, not its optional training engine.
-    # The refusal without the engine has its own tests (test_v2_data_readiness.py).
-    with pytest.MonkeyPatch.context() as patch:
-        if task == "anomaly":
-            patch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
-        response = api.post("/api/v2/projects", json={"name": name, "task": task})
+    response = api.post("/api/v2/projects", json={"name": name, "task": task})
     assert response.status_code == 201, response.text
     return response.json()["id"]
 
@@ -166,7 +150,7 @@ def trained(server):
     app, api = server
     project = create(api, "검사 분류")
     job = imported(api, project)
-    assert job["import"] == {"added": 16, "skipped": [], "recordedDefects": 0}
+    assert job["import"] == {"added": 16, "skipped": []}
     listing = photos(api, project)
     assert listing["counts"] == {"total": 16, "train": 12, "val": 4, "test": 0, "unlabeled": 0,
                                  "labels": {"NG": 8, "OK": 8}}
@@ -527,7 +511,7 @@ def test_same_class_across_korean_folder_spellings_keeps_its_first_name(server, 
     assert duplicate.status_code == 409 and duplicate.json()["code"] == "label_exists"
     renamed = api.patch(base + "/labels/" + initial[1], json={"name": other[0]})
     assert renamed.status_code == 409 and renamed.json()["code"] == "label_exists"
-    assert save_good_label(api, base, other[0]).json()["normalLabel"] == initial[0]
+    assert api.patch(base, json={"normalLabel": other[0]}).json()["normalLabel"] == initial[0]
     assert photos(api, project)["counts"]["labels"] == dict.fromkeys(initial, 2)
 
 
@@ -557,7 +541,7 @@ def test_legacy_equivalent_labels_stay_separate_until_the_operator_renames_one(s
         state["normal_label"] = "양품"
     before = photos(api, project)["counts"]["labels"]
     assert before == {"양품": 3, alias: 0, "불량": 3}
-    selection = save_good_label(api, base, alias)
+    selection = api.patch(base, json={"normalLabel": alias})
     assert selection.status_code == 422 and selection.json()["code"] == "ambiguous_label"
     automatic = api.post(base + "/training", json={"candidateBudget": 2})
     assert automatic.status_code == 422 and automatic.json()["code"] == "ambiguous_label"
@@ -737,11 +721,8 @@ def test_wrong_photo_keeps_its_photo_after_it_is_moved(server):
     wrong = first["mistakes"][0]["photo"]
     other = "NG" if wrong["label"] == "OK" else "OK"
     if other == "OK":
-        # A missed defect becomes good only with a second person. Another defect label is an ordinary correction.
-        refused = relabel(api, project, wrong, other, reason="원본의 표면을 다시 확인했습니다.")
-        assert refused.status_code == 409 and refused.json()["code"] == "label_confirmation_required"
-        other = "긁힘"
-        assert api.post(f"/api/v2/projects/{project}/labels", json={"name": other}).status_code in (200, 201)
+        refused = relabel(api, project, wrong, other)
+        assert refused.status_code == 422 and refused.json()["code"] == "correction_reason_required"
     assert relabel(api, project, wrong, other, reason="원본의 표면을 다시 확인했습니다.").status_code == 200
     after = api.get(f"/api/v2/projects/{project}/models/{model}/results")
     assert after.status_code == 200, after.text
@@ -835,22 +816,18 @@ def test_recorded_normal_label_drives_pass_fail_and_review(server):
     assert renamed.json()["normalLabel"] == "합격"
     body = judge()
     assert body["prediction"] in {"좋음", "나쁨"} and body["verdict"] == ("REVIEW" if body["prediction"] == "좋음" else "NG")
-    # The model still answers with the old name of the good label. A defect label that took it would make every
-    # defect passed under that name look correct, so the rename is refused.
-    refused = api.patch(f"/api/v2/projects/{project}/labels/나쁨", json={"name": "좋음"})
-    assert refused.status_code == 409 and refused.json()["code"] == "label_exists"
-    # A new label with the old name is not normal
-    api.post(f"/api/v2/projects/{project}/labels", json={"name": "좋음"}).raise_for_status()
+    # Another label taking the old name is not normal
+    api.patch(f"/api/v2/projects/{project}/labels/나쁨", json={"name": "좋음"})
     assert "좋음" not in state_of(app, project)["normal_aliases"]
     assert api.get(f"/api/v2/projects/{project}").json()["normalLabel"] == "합격"
     # Changing the role later must name an existing label; null clears it
-    assert save_good_label(api, f"/api/v2/projects/{project}", "없는것").status_code == 404
-    assert save_good_label(api, f"/api/v2/projects/{project}", "좋음").json()["normalLabel"] == "좋음"
-    assert save_good_label(api, f"/api/v2/projects/{project}", None).json()["normalLabel"] is None
+    assert api.patch(f"/api/v2/projects/{project}", json={"normalLabel": "없는것"}).status_code == 404
+    assert api.patch(f"/api/v2/projects/{project}", json={"normalLabel": "좋음"}).json()["normalLabel"] == "좋음"
+    assert api.patch(f"/api/v2/projects/{project}", json={"normalLabel": None}).json()["normalLabel"] is None
     assert judge()["verdict"] is None  # 합격/좋음 are not built-in normal names
     # Deleting the (empty) normal label removes the role
     api.post(f"/api/v2/projects/{project}/labels", json={"name": "보류"})
-    save_good_label(api, f"/api/v2/projects/{project}", "보류")
+    api.patch(f"/api/v2/projects/{project}", json={"normalLabel": "보류"})
     deleted = api.delete(f"/api/v2/projects/{project}/labels/보류")
     assert deleted.json()["normalLabel"] is None
 
@@ -878,9 +855,9 @@ def test_no_good_label_is_distinct_from_legacy_automatic_roles(server, variant):
     # Merely changing display metadata must not change the policy.
     api.patch(url, json={"variant": None if variant else "kinds"}).raise_for_status()
     roles(set() if variant else {"합격"})
-    save_good_label(api, url, "REVIEW").raise_for_status()
+    api.patch(url, json={"normalLabel": "REVIEW"}).raise_for_status()
     roles({"REVIEW"})
-    save_good_label(api, url, None).raise_for_status()
+    api.patch(url, json={"normalLabel": None}).raise_for_status()
     roles(set())
 
 

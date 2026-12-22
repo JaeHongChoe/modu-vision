@@ -4,7 +4,7 @@ import { partImage, png } from './images';
 import { api, call, trainFast, until, upload } from './site-helpers';
 
 // 진짜 백엔드: 분류 모델이 본 곳을 결과 화면의 크게 보기와 재검 화면에 겹친다. 서버는 켤 때만 계산하고,
-// 표시를 켜고 꺼도 검사의 판정·순서·확인 대기는 그대로다. 지도가 없으면 이유 한 줄만 보인다.
+// 표시를 켜고 꺼도 검사의 판정·순서·남은 재검은 그대로다. 지도가 없으면 이유 한 줄만 보인다.
 
 const NOTE = '이 표시는 모델이 본 곳이며, 불량의 위치가 아닙니다.';
 const relative = (url: string) => url.replace(/^\/api\/v2(?=\/)/, '');
@@ -89,9 +89,8 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
 
   // 서버: 결과의 검증·시험 사진마다 묻는 주소가 있고, 묻는 동안만 계산해 같은 답을 다시 준다.
   const results = await api<{
-    explanationPhotos?:
-      { photoId: string; explanationUrl: string; answeredGood?: boolean | null }[] | null;
-    mistakes: { photo?: { id: string } | null; name: string; prediction: string }[];
+    explanationPhotos?: { photoId: string; explanationUrl: string }[] | null;
+    mistakes: { photo?: { id: string } | null }[];
   }>(`${base}/models/${model}/results`);
   const explained = results.explanationPhotos ?? [];
   expect(explained.length).toBeGreaterThan(0);
@@ -105,7 +104,7 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
   const again = await api<ExplanationResponse>(relative(explained[0]!.explanationUrl));
   expect({ ...again, milliseconds: null }).toEqual({ ...status, milliseconds: null });
 
-  // 결과 화면: 오판정 목록에서는 꺼져 있고, 크게 보기에서는 모델이 불량으로 답한 사진만 켜져 있다.
+  // 결과 화면: 오판정 목록에서는 꺼져 있고, 크게 보기에서는 켜져 있다.
   await page.goto(`/p/${id}/result`);
   const ids = new Set(explained.map((p) => p.photoId));
   const wrong = results.mistakes.filter((m) => m.photo && ids.has(m.photo.id)).length;
@@ -121,44 +120,14 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
   const listToggle = page.getByRole('checkbox', { name: '목록 사진에 모델이 본 곳 표시' });
   await expect(listToggle).not.toBeChecked();
   await expect(page.locator('.wrong .explanation-thumb')).toHaveCount(0);
-  // 서버는 한 번에 한 장만 만들지만, 한꺼번에 켠 목록에서도 지도가 있는 사진은 모두 받는다.
-  await listToggle.check();
-  let mapped = 0;
-  let defects = 0;
-  for (const m of results.mistakes) {
-    const row = explained.find((p) => p.photoId === m.photo?.id)!;
-    expect(row.answeredGood).toBe(m.prediction === '양품');
-    if (row.answeredGood) continue;
-    defects += 1;
-    const answer = await until(
-      '목록 사진의 지도',
-      () => api<ExplanationResponse>(relative(row.explanationUrl)),
-      (r) => r.reasonCode !== 'busy',
-    );
-    if (answer.available) mapped += 1;
-  }
-  // 양품으로 답한 사진에는 그림도 안내도 없다.
-  await expect(page.locator('.wrong .explanation-thumb')).toHaveCount(mapped);
-  await expect(page.locator('.wrong .ph-zoom').getByText('표시 없음')).toHaveCount(
-    defects - mapped,
+  await page.locator('.wrong .ph-zoom').first().click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('checkbox', { name: '모델이 본 곳 표시' })).toBeChecked();
+  await expect(dialog.getByText(NOTE)).toBeVisible();
+  expect(await mapOrReason(dialog, dialog.locator('.heat-overlay[alt="모델이 본 곳"]'))).toBe(
+    'map',
   );
-  await listToggle.uncheck();
-  // 두 답을 한 장씩 크게 열어 처음 상태를 확인한다. 모델이 한 가지로만 답했으면 그 답만 연다.
-  let drawn = 0;
-  for (const good of [true, false]) {
-    const m = results.mistakes.find((x) => (x.prediction === '양품') === good);
-    if (!m) continue;
-    await page.getByRole('button', { name: `${m.name} 크게 보기` }).click();
-    const dialog = page.getByRole('dialog');
-    const zoomToggle = dialog.getByRole('checkbox', { name: '모델이 본 곳 표시' });
-    await expect(zoomToggle).toBeChecked({ checked: !good });
-    await expect(dialog.getByText(NOTE)).toBeVisible();
-    await zoomToggle.check();
-    if ((await mapOrReason(dialog, dialog.locator('.heat-overlay[alt="모델이 본 곳"]'))) === 'map')
-      drawn += 1;
-    await page.keyboard.press('Escape');
-  }
-  expect(drawn).toBeGreaterThan(0);
+  await page.keyboard.press('Escape');
 
   // 검사: 사진 넉 장을 검사하고 재검 화면에서 연다. 검사하는 동안에는 지도를 만들지 않는다.
   const form = new FormData();
@@ -188,10 +157,7 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
   await expect(heading).toContainText('No.');
   const shownAt = await heading.innerText();
   const toggle = review.getByRole('checkbox', { name: '모델이 본 곳 표시' });
-  // 양품으로 답한 사진이면 꺼진 채 열린다. 켜서 이어 본다.
-  const row = photos.items.find((r) => shownAt.includes(`No. ${r.id}`))!;
-  await expect(toggle).toBeChecked({ checked: row.prediction !== '양품' });
-  await toggle.check();
+  await expect(toggle).toBeChecked();
   await expect(review.getByText(NOTE)).toBeVisible();
   const layer = review.locator('.review-image img.explanation-layer');
   const shown = await mapOrReason(review, layer);

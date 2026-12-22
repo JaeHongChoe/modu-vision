@@ -175,13 +175,12 @@ export function DeviceProblemNote({
   link?: boolean;
 }) {
   const admin = useCanAdminister();
-  const engine = device.state === 'engine_missing';
   return (
     <div className="warn device-note" role="alert">
-      <b>{engine ? S.device.engineTitle : S.device.title}</b>
+      <b>{S.device.title}</b>
       <p>{device.message}</p>
-      <p>{admin ? device.action : engine ? S.device.engineMember : S.device.member}</p>
-      {admin && !engine && (
+      <p>{admin ? device.action : S.device.member}</p>
+      {admin && (
         <>
           <p className="small muted">
             {S.device.configured(device.preference, device.visibleDevices)}

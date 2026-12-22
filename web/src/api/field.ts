@@ -5,7 +5,6 @@ import type {
   PhotoPageResponse,
   DriftReport,
   DriftWatch,
-  WatchPassList,
   WatchSettings,
   FieldSummary,
   FieldCandidate,
@@ -53,9 +52,6 @@ export function fieldService(http: Http, pollMs: number) {
       }),
     releaseHold: (id: string, note: string, holdId: string) =>
       http.post<DriftWatch>(project(id) + '/drift/watch/release', { note, holdId }),
-    earlierPasses: (id: string) => http.get<WatchPassList>(project(id) + '/drift/watch/passes'),
-    recheckPasses: (id: string, holdId: string) =>
-      http.post<DriftWatch>(project(id) + '/drift/watch/recheck', { holdId }),
     buildReference: (id: string) =>
       http.post<DriftWatch>(project(id) + '/drift/watch/reference', {}),
     save: (id: string, thresholds: Thresholds) =>

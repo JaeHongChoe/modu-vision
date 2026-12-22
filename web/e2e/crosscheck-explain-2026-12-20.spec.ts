@@ -1,8 +1,10 @@
 import { expect, test } from '@playwright/test';
 
 test('오판정 목록에서 지도와 사진의 잘림과 투명도가 일치합니다', async ({ page }) => {
-  // 불량으로 답한 사진의 지도만 목록에 겹친다.
-  await page.goto('/p/recent-screw/result?fake=fast&record=auto-pass-open');
+  await page.goto('/?fake=fast');
+  await page.getByRole('button', { name: '샘플로 시작' }).click();
+  await page.getByRole('button', { name: /다음: 학습/ }).click();
+  await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await page
     .getByRole('checkbox', { name: '목록 사진에 모델이 본 곳 표시' })
     .check({ timeout: 20000 });

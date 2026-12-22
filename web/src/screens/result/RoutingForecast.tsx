@@ -10,7 +10,6 @@ import { evidence as E, routingHold } from '../../messages.evidence';
 import '../../styles/routing.css';
 import { ForecastBasis } from '../operation/ForecastBasis';
 import { calibration as C } from '../../messages.calibration';
-import { countScope } from '../../messages.counts';
 
 /**
  * 지금 설정이 사람에게 보내는 양과 자동 합격에 아직 없는 근거, 그 근거를 얻는 가장 빠른 정당한 방법.
@@ -77,13 +76,11 @@ export function ReviewFigure({
         <>
           <strong className="decision-num">{M.deferred}</strong>
           <span className="decision-sub">
-            {f.regionHold === 'inspection_region_hidden'
-              ? regionHold[f.regionHold]
-              : f.regionMismatch
-                ? M.regionMismatch[f.regionMismatch]
-                : f.regionEvaluation
-                  ? M.previousLabels
-                  : regionHold[f.regionHold!]}
+            {f.regionMismatch
+              ? M.regionMismatch[f.regionMismatch]
+              : f.regionEvaluation
+                ? M.previousLabels
+                : regionHold[f.regionHold!]}
           </span>
         </>
       ) : gap ? (
@@ -112,8 +109,7 @@ export function ReviewFigure({
             )}
           {!all && ev && ev.photos > 0 && (
             <span className="decision-sub">
-              {M.workload(ev.photos, ev.review, ev.rejectSample, ev.split)} (
-              {f?.held ? countScope.held : countScope.allowed})
+              {M.workload(ev.photos, ev.review, ev.rejectSample, ev.split)}
             </span>
           )}
           {trial && (f?.auditPercent ?? 0) > 0 && <span className="decision-sub">{M.trial}</span>}
@@ -130,7 +126,9 @@ export function RoutingForecastBlock({
   modelId,
   variant,
   designationBlocked,
+  afterDesignation,
 }: {
+  afterDesignation?: boolean;
   designationBlocked?: string;
   projectId: string;
   modelId: string | null | undefined;
@@ -148,6 +146,7 @@ export function RoutingForecastBlock({
   if (!query.data) return null;
   return (
     <ForecastView
+      afterDesignation={afterDesignation}
       designationBlocked={designationBlocked}
       forecast={query.data}
       variant={variant}
@@ -163,7 +162,9 @@ export function ForecastView({
   titleId,
   projectId,
   designationBlocked,
+  afterDesignation,
 }: {
+  afterDesignation?: boolean;
   designationBlocked?: string;
   forecast: RoutingForecast;
   variant: ForecastVariant;
@@ -193,12 +194,12 @@ export function ForecastView({
           ? M.dailyAll(daily.photos)
           : M.dailyHeldAll(daily.photos)
         : daily.source === 'recent'
-          ? M.daily(daily.toPerson, daily.photos)
-          : M.dailyExample(daily.toPerson, daily.photos));
+          ? M.daily(daily.toPerson, daily.photos, afterDesignation)
+          : M.dailyExample(daily.toPerson, daily.photos, afterDesignation));
   const regionNote = (f.regionMismatch || f.regionHold) && (
     <>
       {variant !== 'summary' &&
-        (f.regionMismatch && f.regionHold !== 'inspection_region_hidden'
+        (f.regionMismatch
           ? M.regionMismatch[f.regionMismatch]
           : f.regionHold && regionHold[f.regionHold])}
       {projectId && variant !== 'dialog' && (
@@ -236,7 +237,6 @@ export function ForecastView({
   const stored = f.stored;
   const field = f.field;
   const fastest = holdNotice || designationBlocked ? [] : (f.fastest ?? []);
-  const tabled = !compact && !!f.progress;
   const missing = (!!stored && !stored.met) || (!!field && !field.met);
   return (
     <section className="routing-forecast" aria-labelledby={titleId} data-testid="routing-forecast">
@@ -268,10 +268,7 @@ export function ForecastView({
       {ev && !compact && (
         <dl className="routing-breakdown" aria-label={M.breakdownTitle(ev.photos, ev.split)}>
           <div>
-            <dt>
-              {M.breakdownTitle(ev.photos, ev.split)} (
-              {f.held ? countScope.held : countScope.allowed})
-            </dt>
+            <dt>{M.breakdownTitle(ev.photos, ev.split)}</dt>
             <dd>
               <span className="routing-count pass">
                 {all ? M.passCandidates(ev.passed) : M.breakdownPass(ev.passed)}
@@ -305,14 +302,13 @@ export function ForecastView({
       {f.held &&
         (missing || (!designationBlocked && !holdNotice && !f.regionMismatch && !f.regionHold)) && (
           <div className="routing-missing">
-            {/* 결과 화면은 같은 카드의 조건 표(PassProgress)가 남은 근거를 보인다. 두 번 적지 않는다. */}
-            {!tabled && <h4 className="routing-sub">{M.missingTitle}</h4>}
-            {tabled ? null : !missing ? (
+            <h4 className="routing-sub">{M.missingTitle}</h4>
+            {!missing ? (
               f.regionMismatch !== 'held' && <p className="small">{M.nothingMissing}</p>
             ) : (
               <ul className="routing-list small">
                 {stored &&
-                  (stored.defects === 0 || stored.missed == null ? (
+                  (stored.defects === 0 ? (
                     <li>{M.storedUnmeasured(stored.minimum)}</li>
                   ) : (
                     <li>

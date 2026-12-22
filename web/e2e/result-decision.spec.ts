@@ -80,7 +80,7 @@ test('평가 사진에 불량이 없으면 놓친 수 대신 잴 수 없다고 �
     '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다',
   );
   await expect(strip(page).locator('[data-figure="miss"]')).toContainText(
-    '평가 사진에 불량이 없어 측정할 수 없습니다',
+    '평가 사진에 불량이 없어 잴 수 없습니다',
   );
 });
 

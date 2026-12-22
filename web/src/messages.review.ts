@@ -1,3 +1,4 @@
+import { particle } from './domain/josa';
 import { num } from './domain/num';
 /**
  * 확인·결과 화면의 안전하고 일정한 동작 (검토 4·7·10번, 상세 흐름 검토 6·7번).
@@ -52,7 +53,7 @@ export const lineReview = {
     required: '합격으로 확정하려면 부품을 직접 확인했음을 표시하고 확인한 내용을 입력하십시오.',
   },
   list: '대기 목록 보기',
-  listTitle: '라인 재검 목록',
+  listTitle: '라인 재검 대기 목록',
   close: '대기 목록 닫기',
   listHint: '접수한 순서입니다. 다른 사진을 열어도 지금 사진은 재검으로 남습니다.',
   claimHint: '맡은 사진을 넘기려면 먼저 맡기를 해제하십시오.',
@@ -123,9 +124,6 @@ export const reviewFlow = {
   passArmedIndependent: (key: string) =>
     `라인 재검은 모델의 판단을 표시하지 않으므로 합격을 한 번 더 확인합니다. 원본 전체를 확인하고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
   passConfirm: '한 번 더 누르면 합격으로 확정',
-  /** 사진이 절반 넘게 화면 밖에 있거나 다른 창에 가려져 확정을 받지 않는다 */
-  notInView:
-    '사진의 절반 이상이 보여야 확정할 수 있습니다. 사진이 보이도록 화면을 옮기거나 사진을 가린 창을 닫으십시오.',
   /** 사진이 보인 지 0.4초가 지나기 전에 누른 확정은 받지 않는다 */
   tooEarly: '사진이 화면에 나온 직후의 누름은 받지 않았습니다. 사진을 확인한 뒤 다시 누르십시오.',
   /** 확정 뒤의 분명한 저장 표시 */
@@ -137,7 +135,7 @@ export const reviewFlow = {
   savedTeam: '다른 사람이 확인합니다. 의견이 갈리면 재검으로 돌아갑니다.',
   agreedTeam: '다른 사람이 이 판정에 동의했습니다.',
   overturned: '모델 판단과 다르게 확정',
-  remaining: (n: number) => (n === 0 ? '확인 대기 없음' : `확인 대기 ${num(n)}장`),
+  remaining: (n: number) => (n === 0 ? '남은 재검 없음' : `남은 재검 ${num(n)}장`),
   saving: (n: number) => `판정 ${num(n)}장 저장 중`,
   undoing: '확정을 되돌리는 중입니다.',
   doneTitle: '재검 사진을 모두 확정했습니다',
@@ -152,7 +150,7 @@ export const reviewFlow = {
   doneBack: '검사 결과로 돌아가기',
   keys: (overlay: boolean) =>
     `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · P 합격으로 확정 (모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진 등은 안내가 뜬 뒤 한 번 더) · 확정은 사진이 나온 지 0.4초 뒤부터, 키를 뗐다가 다시 누를 때만 받습니다 · Z 방금 확정 되돌리기${overlay ? ' · O 찾은 영역 표시' : ''} · Esc 닫기`,
-  machine: (word: string) => `모델 판정 ${word}`,
+  machine: (word: string) => `기계 판정 ${word}`,
   /** 처리하지 못한 사진(열 수 없거나 판정하지 못한 사진)을 사유와 함께 불합격으로 닫기 */
   closure: {
     label: '처리 불가 마감',
@@ -161,18 +159,6 @@ export const reviewFlow = {
     note: '처리 불가 사유를 적고 ‘불합격으로 마감’을 누르면 사유와 담당자, 시각을 서버에 기록합니다.',
     line: (reason: string) => `처리 불가 사유 · ${reason}`,
   },
-  /** 사진 없이 남은 기록을 닫기. 볼 사진이 없으므로 판정이 아니다. */
-  handled: {
-    title: '사진이 없는 기록',
-    reason: '부품 처리 내용',
-    submit: '처리 완료로 닫기',
-    note: '사진이 없어 판정할 수 없습니다. 부품을 어떻게 처리했는지 적고 ‘처리 완료로 닫기’를 누르십시오. 합격이나 불합격으로 세지 않고 검사하지 못한 사진으로 남깁니다.',
-    line: (note: string) => `부품 처리 내용 · ${note}`,
-    by: (who: string, when: string | null) => `${who}${when ? ` · ${when}` : ''} 처리 완료로 닫음`,
-  },
-  /** 화면에서 사진을 보고 확정한 판정이 아님을 밝힌다 */
-  partCheck: (who: string | null, note: string) =>
-    `화면의 사진이 아니라 부품을 직접 확인한 합격입니다${who ? ' · ' + who : ''} · ${note}`,
 } as const;
 
 /** 검사 실행: 확인할 사진이 있을 때의 첫 블록과 접힘 */
@@ -185,7 +171,7 @@ export const runStart = {
       ? '사진을 한 장씩 보고 종류를 확정합니다.'
       : '재검 사진을 한 장씩 확인합니다.';
     const closure = hasProcessingFailure
-      ? ' 처리 불가로 재검에 들어온 사진은 사유를 적어 불합격으로만 마감할 수 있습니다. 사진이 없는 기록은 부품 처리 내용을 적고 닫습니다.'
+      ? ' 처리 불가로 재검에 들어온 사진은 사유를 적어 불합격으로만 마감할 수 있습니다.'
       : '';
     return `${task}${closure} 판정은 즉시 서버에 기록됩니다.`;
   },
@@ -200,19 +186,21 @@ export const applyBar = {
     reason ? `운영 모델로 지정되어 있습니다. ${reason}` : '이미 운영 모델로 지정되어 있습니다.',
   canDesignate: '운영 모델로 지정할 수 있습니다.',
   candidate: '지정할 모델',
-  current: '현재 운영 모델',
+  current: '지금 운영 모델',
   newerDesignation: '새로 학습한 모델의 평가 결과를 확인한 뒤 지정할 수 있습니다.',
   checkBeforeDesignation: (reason: string) => `지정 전에 확인하십시오. ${reason}`,
   details: '운영 모델과 평가 기록 보기',
   otherActions: '다른 작업',
   addAndRetrain: '사진 추가 후 다시 학습',
+  missedLead: (n: number, unit = '개') =>
+    `이 모델은 평가 사진에서 불량 ${n}${unit}${unit === '곳' ? '을' : '를'} 놓쳤습니다. 오늘 현장에 그대로 쓰는 것은 권하지 않습니다. 놓친 불량과 비슷한 사진을 더 넣어 다시 학습하십시오.`,
   missedFigure: (n: number) => `놓친 불량 ${num(n)}장`,
   missedUnmeasured: '놓친 불량 미측정',
   missedShort: (n: number, unit = '개') => `평가 사진에서 놓친 불량이 ${n}${unit} 있습니다.`,
   /** 보류 중. 권하는 일(원인에 따른 단추)은 위 자동 합격 블록에 하나만 둔다 */
   heldLead: '자동 합격 보류 중이므로 폴더 검사의 합격 후보도 사람이 확인합니다.',
   cleanLead:
-    '평가 사진에서 놓친 불량이 없습니다. 현장에서도 놓치지 않는다는 뜻은 아니므로 사용하기 전에 현장 사진으로 확인하십시오.',
+    '평가 사진의 불량은 모두 찾았습니다. 현장에 쓰기 전에 현장 사진으로 한 번 더 확인하십시오.',
   /** 양품만으로 정해 불량을 확인하지 못한 모델 (자동 합격 알약의 "불량 검증 없음") */
   unverifiedLead:
     '불량 검증 없음: 이 모델이 불량을 얼마나 놓치는지는 확인하지 않았습니다. 폴더 검사의 합격은 불량이 없다는 확인이 아닙니다.',
@@ -269,7 +257,7 @@ export const heroes = {
     eyebrow: (name: string) => `결과 확인 · ${name}`,
     sentence: (crops: number, exact: number) =>
       `검증 영역 ${num(crops)}개 중 ${num(exact)}개를 한 글자도 틀리지 않고 읽었습니다`,
-    sentenceNone: '이 리더의 읽기 정확도를 아직 측정하지 않았습니다',
+    sentenceNone: '이 리더가 얼마나 정확히 읽는지 잰 기록이 아직 없습니다',
     factChars: (pct: string) => `글자 정확도 ${pct}`,
     factWhole: (pct: string) => `문자열 전체가 맞은 비율 ${pct}`,
     factAuto: (n: number) =>
@@ -294,9 +282,9 @@ export const heroes = {
       const scope = [validation && `검증 ${num(validation)}장`, test && `시험 ${num(test)}장`]
         .filter(Boolean)
         .join(' · ');
-      return `${scope} 중 복원 후 PSNR이 낮아진 사진 ${num(n)}장`;
+      return `${scope} 중 복원 뒤 PSNR이 낮아진 사진 ${num(n)}장`;
     },
-    worseTitle: '복원 후 PSNR이 낮아진 사진',
+    worseTitle: '복원 뒤 오히려 나빠진 사진',
     worseWhy: (before: string, after: string) =>
       `PSNR이 ${before} dB에서 ${after} dB로 낮아졌습니다.`,
     worseNext:
@@ -322,4 +310,19 @@ export const assistantUx = {
   moreInfo: '자세히',
   attach: '사진 첨부',
   attachOpen: '사진 첨부 열기',
+} as const;
+
+/** 결과 화면: 놓친 불량의 이름표를 양품으로 바꾸기 전 확인 */
+export const relabelGood = {
+  bulk: (n: number) =>
+    `선택한 사진 ${n}장에 모델이 놓친 불량이 포함되어 있습니다. 모두 양품으로 바꾸면 다음 학습부터 양품으로 쓰입니다.`,
+  title: (good: string) => `놓친 불량의 이름표를 '${good}'${particle(good, '으로/로')} 바꿉니다`,
+  body: (defect: string, good: string) =>
+    `이 사진은 지금 '${defect}' 사진입니다. '${good}'${particle(good, '으로/로')} 바꾸면 모델이 놓친 불량이 학습과 평가 자료에서 빠지고, 다음 학습부터 양품으로 쓰입니다.`,
+  when: '사진을 크게 보고 실제로 양품이며 처음 이름표가 잘못 붙었다고 확인한 때에만 바꾸십시오. 판단이 어려우면 바꾸지 말고 담당자에게 확인을 요청하십시오.',
+  reason: '바꾸는 사유',
+  reasonHint: '예: 확대해 보니 이물이 아니라 조명 반사임. 두 글자 이상 적어야 바꿀 수 있습니다.',
+  minReason: 2,
+  keep: '바꾸지 않음',
+  confirm: (good: string) => `'${good}'${particle(good, '으로/로')} 변경`,
 } as const;

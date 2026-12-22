@@ -12,11 +12,10 @@ import { region } from '../../messages.region';
 import { markerWait, reviewQueue } from '../../domain/inspection';
 import { stoppedRun } from '../../messages.inspect';
 import { FormError } from '../../components/FormError';
-import { useModelGate } from '../inspection/ModelGateNote';
 import { useLineQueue } from '../inspection/useLineQueue';
 import { useSecondQueue } from '../inspection/useSecondQueue';
 import { recordsQuery } from '../../domain/trends';
-import { Fragment, useId, useState } from 'react';
+import { Fragment, useId } from 'react';
 import { ActionMessage, ReadFailure, useStorageReadNotice } from '../StorageReadNotice';
 import { storageWarning } from '../../api/storageWarning';
 import { RejectSafetyNotice } from './RejectSafetyNotice';
@@ -41,7 +40,6 @@ import {
   keys,
   useApi,
   useCanAdminister,
-  useCapabilities,
   useDesignations,
   useInspections,
   useModels,
@@ -60,9 +58,7 @@ import { formatDateTime, formatRunName, formatUnix } from '../../domain/format';
 import { MIN_PHOTOS_TO_BUILD, MIN_REVIEWED_PHOTOS } from '../../domain/checks';
 import { modelTitle, recordedModelName } from '../../domain/modelNames';
 import { evidenceState } from '../../domain/passEvidence';
-import { offersFirstInspection } from '../../domain/nextStep';
 import { evidence as E } from '../../messages.evidence';
-import { countScope } from '../../messages.counts';
 import { area as A, operation as O, overview as M } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
 import type { OperationsStatus } from '../../api/generated';
@@ -75,9 +71,7 @@ import { helpPath } from '../help/manual';
 import { useAccount, usePersonName } from '../TeamSession';
 import { PassCriterionCard } from './PassCriterionCard';
 import { PassCopyNotice } from './PassCopyNotice';
-import { LineOriginalsNotice } from './LineOriginalsNotice';
 import { UpgradeNotices } from './UpgradeNotices';
-import { DesignateDialog } from './DesignateDialog';
 import { criterionConflict, readableCriterion } from './criterion';
 import { operatePath } from './paths';
 import { DeliveryFailures } from './DeliveryFailures';
@@ -85,7 +79,6 @@ import { FailedMailAlerts } from './FailedMailAlerts';
 import { useToday, type TodayState } from './useToday';
 import { useReviewUpdates } from './useReviewUpdates';
 import { useOverviewTrends } from '../../api/trendsHooks';
-import { LineResponseLink } from './LineResponseScreen';
 import { fieldSample, supportsOpenSummary } from './evidenceSample';
 import { FieldGroupingNote, ReadOnlyEvidence } from './ReadOnlyEvidence';
 import { TrendsLink, TrendsSummary } from './TrendsSummary';
@@ -288,11 +281,6 @@ export function OperationOverview({ project }: { project: Project }) {
               </Button>
             )}
             {pretrainedMissing && registrationHelps(cause) && <PretrainedAdminLink button />}
-            <FirstInspection
-              project={project}
-              operate={operate}
-              pretrainingBlocked={pretrainingBlocks(latest)}
-            />
           </WarningBox>
         </div>
       )}
@@ -325,28 +313,6 @@ export function OperationOverview({ project }: { project: Project }) {
         </>
       )}
     </section>
-  );
-}
-
-/** 지정 전에도 할 수 있는 폴더 검사(비운영 검사)로 바로 간다. 검사할 수 없거나 아직 모르면 아무것도 두지 않는다. */
-function FirstInspection({
-  project,
-  operate,
-  pretrainingBlocked,
-}: {
-  project: Project;
-  operate: boolean;
-  pretrainingBlocked: boolean;
-}) {
-  const navigate = useNavigate();
-  const caps = useCapabilities();
-  const gate = useModelGate(project);
-  if (!caps.inspection || !offersFirstInspection(gate, { operate, pretrainingBlocked }))
-    return null;
-  return (
-    <Button size="sm" onClick={() => navigate(operatePath(project.id, 'inspect'))}>
-      {M.todo.startInspection}
-    </Button>
   );
 }
 
@@ -681,7 +647,6 @@ function OperationalNotices({
   status: UseQueryResult<OperationsStatus>;
 }) {
   const api = useApi();
-  const [again, setAgain] = useState<string | null>(null);
   const copy = M.deliveryFailures;
   const retry = useMutation({
     mutationFn: (id: number) => api.retryOperationalAlert(project.id, id),
@@ -722,27 +687,6 @@ function OperationalNotices({
           />
         )
       )}
-      {current?.modelFilesChangedAt && activeId && (
-        <WarningBox
-          tone="warn"
-          title={`${copy.types.model_files_changed} · ${formatDateTime(current.modelFilesChangedAt)}`}
-          body={M.alerts.storage.model_files_changed}
-        >
-          {(project.access?.canDesignate ?? true) && (
-            <Button size="sm" onClick={() => setAgain(activeId)}>
-              {O.designateAgain}
-            </Button>
-          )}
-        </WarningBox>
-      )}
-      <DesignateDialog
-        projectId={project.id}
-        modelId={again}
-        onClose={() => {
-          setAgain(null);
-          void status.refetch();
-        }}
-      />
       <UpgradeNotices project={project} status={current} onChanged={() => status.refetch()} />
       {current?.lineCommissioning && (
         <WarningBox
@@ -901,7 +845,6 @@ function OperationalNotices({
           onChanged={() => status.refetch()}
         />
       )}
-      <LineOriginalsNotice projectId={project.id} admin={admin} />
       {current?.backupScheduleRequired && (
         <WarningBox
           tone="warn"
@@ -914,6 +857,13 @@ function OperationalNotices({
             </Link>
           )}
         </WarningBox>
+      )}
+      {status.data?.heldNotices && (
+        <WarningBox
+          tone="warn"
+          title={M.deliveryFailures.heldNotices(status.data.heldNotices.count)}
+          body={status.data.heldNotices.message}
+        />
       )}
       <DeliveryFailures
         projectId={project.id}
@@ -1028,7 +978,7 @@ function Todo({
           <div>
             <p className="op-big">{M.todo.review(total)}</p>
             <p className="small muted">
-              {M.todo.reviewRuns(openCount)} · {countScope.inspections}
+              {M.todo.reviewRuns(openCount)}
               {first.pendingFieldReview && <> · {M.todo.archivedReview}</>}
             </p>
             {unknownReviews && <p className="small">{M.todo.knownOnly}</p>}
@@ -1214,9 +1164,6 @@ function Todo({
                   <span className="small muted">{M.todo.lineScope}</span>
                 </p>
                 <p className="small muted">{M.todo.lineDetails}</p>
-                {line.total > 0 && line.total !== lineCount && (
-                  <p className="small muted">{countScope.lineAll}</p>
-                )}
                 <p className="small">{M.todo.lineHold}</p>
               </div>
             ) : (
@@ -1312,7 +1259,7 @@ function Status({
   // 저장 평가의 사진 수와 분리한다. 재지정 보류 중에는 재지정 이후의 확인 수만 먼저 보인다.
   const field = !reentry && activeId && e?.modelId === activeId ? e.field : null;
   const sample = own ? fieldSample(e) : null;
-  const suggestsPass = state === 'open' || (state === 'goodOnly' && e?.verified === false);
+  const suggestsPass = state === 'open' || state === 'released' || state === 'unverified';
   const openUncertain =
     !!checkCriterion ||
     (suggestsPass && (!inputs.isSuccess || inputs.data.passCriterion?.rule === 'held')) ||
@@ -1461,7 +1408,7 @@ function Status({
                         )}
                       </>
                     ) : (
-                      evidenceSummary(e)
+                      evidenceSummary(e, person)
                     )}{' '}
                     {missed !== null && missed > 0 && (
                       <p role="status">
@@ -1632,8 +1579,7 @@ function Inputs({
                         ) ?? M.inputs.unknown,
                       )
                     : M.inputs.lineNone}
-          </span>{' '}
-          <LineResponseLink projectId={project.id} />
+          </span>
         </p>
       )}
     </Card>

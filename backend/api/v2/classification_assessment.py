@@ -143,8 +143,4 @@ def read(project, state, model_id, entry, *, recorded_roles=None):
     cutoff, reject = policy["effectiveThreshold"], policy["effectiveDefectThreshold"]
     held_out, problem = replay(entry, model.metadata["classes"])
     policy["testCounts"] = verdict.validation_counts(held_out, normal, cutoff, reject) if held_out else None
-    from . import evaluation_orientation
-    if policy.get("reason") not in verdict.NO_VALID_CUTOFF and not evaluation_orientation.stands(project, model_id, entry):
-        # The recorded figures stay visible. They may not support an automatic pass.
-        policy = dict(policy, **routes.MISSING_EVALUATION)
     return Assessment(policy, normal, rows, held_out, problem, list(model.metadata["classes"]))

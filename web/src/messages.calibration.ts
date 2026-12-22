@@ -156,14 +156,14 @@ export const calibration = {
   goodRejected: (n: number, percent: number): string =>
     n && percent ? `후보 ${ko(n)}장 중 ${calibration.remaining(n, percent)}` : `${ko(n)}장`,
   photos: (n: number) => `${ko(n)}장`,
-  unchanged: '현재 기준이 확인한 사진에 맞습니다. 변경할 항목이 없습니다.',
-  fittedKeep: '현재 기준이 확인한 사진에 맞습니다. 재검 비율을 낮추려면 아래 권고를 확인하십시오.',
+  unchanged: '지금 기준이 확인한 사진에 맞습니다. 바꿀 것이 없습니다.',
+  fittedKeep: '지금 기준이 확인한 사진에 맞습니다. 재검 비율을 낮추려면 아래 권고를 확인하십시오.',
   /** 규칙 */
   rulesTitle: '맞추는 규칙',
   rules: (limit: number, minimum: number, flagged: number) => [
     `불합격 기준: 표본 확인 전 불합격 후보 가운데 양품이 ${pct(limit)} 이하가 되는 가장 낮은 값을 고릅니다(50%부터). 그런 값이 없으면 자동 불합격을 중지하고 불합격 판정을 모두 재검으로 보냅니다. 모델이 불량으로 본 사진 중 확신도 50% 이상인 사진을 ${ko(flagged)}장 이상 확인해야 바꿉니다.`,
     '판정 기준은 낮추지 않습니다. 합격 후보가 된 불량의 양품 확신도보다 높게만 올립니다.',
-    '자동 합격: 기준 맞춤만으로는 허용하지 않습니다. 놓친 불량 없이 확정한 불량 부품이 쌓여야 허용하는 기존 근거 규칙을 그대로 따르며, 판정 기준을 올리면 그 근거는 새 기준으로 다시 모읍니다.',
+    '자동 합격: 기준 맞춤으로 열리지 않습니다. 놓친 불량 없이 확정한 불량 부품이 쌓여야 열리는 기존 근거 규칙을 그대로 따르며, 판정 기준을 올리면 그 근거는 새 기준으로 다시 모읍니다.',
     `확인한 현장 사진이 ${ko(minimum)}장 이상일 때만 제안합니다. 학습·평가에 쓴 사진, 비운영 검사, 이전 판정을 이어받은 사진은 세지 않습니다.`,
   ],
   /** 이유 */
@@ -274,7 +274,7 @@ export const calibration = {
             ? ` 당시 두 사람 확인을 마치지 않은 ${ko(pendingAtStop)}장도 포함했습니다.`
             : '')
         : '불합격 표본에서 양품 비율이 중지 기준을 넘었습니다.';
-    return why + ' 이 모델의 불합격 판정은 기준을 다시 맞출 때까지 모두 재검으로 보냅니다.';
+    return why + ' 이 모델의 불합격 판정은 기준을 다시 맞출 때까지 모두 재검으로 갑니다.';
   },
   noticeModel: (active: boolean, model: string) =>
     active ? `자동 불합격 중지 · 운영 ${model}` : `자동 불합격 중지 · ${model} (운영 모델 아님)`,
@@ -293,10 +293,10 @@ export const calibration = {
   noticePrevious: '마지막으로 확인한 표본 집계입니다.',
   noticeSample: (samples: number, overturned: number, current: boolean) =>
     samples === 0
-      ? '확인한 불합격 표본 기록이 없습니다. 이 모델의 불합격 판정은 기준을 다시 맞출 때까지 모두 재검으로 보냅니다.'
-      : `${current ? '현재까지 확인한' : '확인한'} 불합격 표본 ${ko(samples)}장 중 ${ko(overturned)}장이 양품이었습니다. 이 모델의 불합격 판정은 기준을 다시 맞출 때까지 모두 재검으로 보냅니다.`,
+      ? '확인한 불합격 표본 기록이 없습니다. 이 모델의 불합격 판정은 기준을 다시 맞출 때까지 모두 재검으로 갑니다.'
+      : `${current ? '현재까지 확인한' : '확인한'} 불합격 표본 ${ko(samples)}장 중 ${ko(overturned)}장이 양품이었습니다. 이 모델의 불합격 판정은 기준을 다시 맞출 때까지 모두 재검으로 갑니다.`,
   noticeCalibration:
-    '기준 맞춤에서 자동 불합격을 중지했습니다. 불합격 판정은 모두 재검으로 보냅니다.',
+    '기준 맞춤에서 자동 불합격을 중지했습니다. 불합격 판정은 모두 재검으로 갑니다.',
   noticeAction: '기준 다시 맞추기',
   /** 결과 화면의 예측 */
   basis: (split: string | null | undefined, random: boolean) =>
@@ -320,6 +320,6 @@ export const calibration = {
     goodShare: number | null | undefined,
     sampled = false,
   ) =>
-    `현장 기준: 사람이 확인한 현장 사진 ${ko(photos)}장에 현재 설정을 적용하면 재검과 표본 확인을 합한 비율 ${pct(share)}, ${sampled ? '표본 확인 전 불합격 후보인' : '확인 없이 불합격되는'} 양품 ${ko(goodRejected)}장${goodShare == null ? '' : `(양품의 ${pct(goodShare)})`}.`,
+    `현장 기준: 사람이 확인한 현장 사진 ${ko(photos)}장에 지금 설정을 적용하면 재검과 표본 확인을 합한 비율 ${pct(share)}, ${sampled ? '표본 확인 전 불합격 후보인' : '확인 없이 불합격되는'} 양품 ${ko(goodRejected)}장${goodShare == null ? '' : `(양품의 ${pct(goodShare)})`}.`,
   fieldBatchLink: '첫날 기준 맞춤에서 보기',
 } as const;

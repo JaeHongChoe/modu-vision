@@ -1,5 +1,5 @@
 /**
- * 로그인 뒤 첫 화면(오늘)의 문구. 재검 확인 → 이어하기 → 새 검사 순서로 읽힌다.
+ * 로그인 뒤 첫 화면(오늘)의 문구. 남은 재검 → 이어하기 → 새 검사 순서로 읽힌다.
  * 검사 유형의 제목은 messages.ts의 `tasks`를 그대로 쓰고, 첫 화면 카드의 한 줄 설명만 여기에 둔다.
  */
 import type { TaskKind } from './api/types';
@@ -68,7 +68,7 @@ export const home = {
       start_inspection: '다음: 결과 확인 후 검사 시작',
       retrain_model: '다음: 결과 확인 후 다시 학습',
       open_inspection: '다음: 최근 검사 결과 보기',
-      review_inspection: '다음: 재검 확인',
+      review_inspection: '다음: 남은 재검 확인',
     },
     openAria: (name: string, next: string) => `'${name}' 열기. ${next}`,
     manage: '더보기',

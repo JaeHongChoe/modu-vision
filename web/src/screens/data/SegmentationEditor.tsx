@@ -56,7 +56,6 @@ import { useMaskRecovery } from './useMaskRecovery';
 import { MaskRecoveryNotice } from './MaskRecoveryNotice';
 import { MaskExitGuard } from './MaskExitGuard';
 import { useHoldEditor } from './useOrganize';
-import { useClaimedPhoto } from '../access/ExpertSlot';
 import { maskRecovery as R } from '../../messages.editorFrame';
 
 interface Props {
@@ -165,11 +164,6 @@ export function SegmentationEditor({
       : idle;
   const dirty = canvasState.count > 0;
   useHoldEditor(dirty || canvasState.drawing || busySaving || assistBusy);
-  useClaimedPhoto(photo?.id, {
-    shown: canvasState.ready,
-    unsaved: dirty || canvasState.drawing || busySaving,
-    revision: info?.revision ?? 0,
-  });
   const pendingHidden = dirty && !showMask;
   // 저장하지 않은 획의 복구본 (새로 고치거나 창이 닫혀도 이 브라우저에서 다시 물어본다)
   const recovery = useMaskRecovery({
@@ -839,7 +833,7 @@ export function SegmentationEditor({
                   : (readiness.reason ?? M.ready(done))}
         </span>
         <NextTrainingButton
-          variant={training.operate && !training.settings ? 'primary' : 'default'}
+          variant={training.operate ? 'primary' : 'default'}
           disabled={
             !operate || uploading || locked || pendingHidden || (!readiness.ready && !trySynthesis)
           }

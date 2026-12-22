@@ -154,7 +154,7 @@ test('운영 현황에서 이미 뽑힌 표본의 묶음 수와 고정 기한을
   await page.goto(home);
   await expect(todo).toContainText('표본 확인 대기');
   await expect(todo).not.toContainText('재검 8장');
-  await expect(todo).toContainText('검사 목록의 확인 대기는 0장입니다.');
+  await expect(todo).toContainText('검사 목록에 남은 재검은 없습니다.');
   await expect.soft(todo).not.toContainText('확인할 사진이 없습니다');
   await expect
     .soft(todo.getByRole('link', { name: '결정 기록 보기' }))

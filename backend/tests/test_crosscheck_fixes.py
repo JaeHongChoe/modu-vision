@@ -10,7 +10,6 @@ from PIL import Image
 
 from backend.api.v2 import designation, exception_policy, field_evidence as evidence, pass_invariant, store, training_cost
 from backend.api.v2.anomaly import capture_fault
-from backend.tests.drift_seed import WATCH_OFF
 from backend.tests.test_api_v2 import create, png, server, wait  # noqa: F401  (server is a module fixture)
 from backend.tests.test_field_evidence import config
 from backend.tests.test_operating_model import _project, mark_designated
@@ -75,7 +74,7 @@ def test_no_type_and_no_model_has_an_exception(task, model):
     code, message = exception_policy.refusal(dict(task=task), entry)
     assert code == ("exception_miss_bound_exceeded" if task == "classification" else "exception_unavailable")
     assert message
-    assert {"text_reading": "문자 읽기", "image_enhancement": "사진 복원"}.get(task, "") in message
+    assert {"text_reading": "문자 읽기", "image_enhancement": "이미지 개선"}.get(task, "") in message
     # The dialog offers nothing and says why, whatever the evaluation shows.
     jobs = dict(jobs=dict(m={}))
     for facts in (dict(defects=40, missed=0), dict(defects=3, missed=3), dict(defects=0), None):
@@ -213,7 +212,7 @@ def test_no_stored_exception_or_release_opens_a_miss_bound_exceeded_row(dense):
     # Gate level: the same evidence and the stored approvals that used to open the row now leave it held.
     facts = dict(independentDefects=12, independentMisses=0, missRateUpper95=None, threshold=.8,
                  reason="miss_bound_exceeded", onlyGoodCalibration=True, dense=dense)
-    cfg = evidence.configuration("m", facts, dict(activeModelId="m", fieldAuditPercent=100, **WATCH_OFF))
+    cfg = evidence.configuration("m", facts, dict(activeModelId="m", fieldAuditPercent=100))
     exception = dict(modelId="m", enabled=True, reason="서면 예외", ruleRevision=0)
     override = dict(enabled=True, modelId="m", threshold=cfg["cutoff"], reason="miss_bound_exceeded",
                     independentDefects=0, independentMisses=0, missRateTarget=cfg["target"])

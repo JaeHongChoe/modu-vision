@@ -3,7 +3,7 @@ import { confirmKey, slowContinuation } from './confirm';
 
 // 확정 입력 보호 (src/screens/inspection/confirmGate.ts). 구매자 평가(2026-12-19)에서 잰 순서를 그대로 재현한다:
 // 모델이 양품으로 본 사진에서 P를 누르자 다음 사진이 26 ms 뒤에 열렸고, 첫 누름 50 ms 뒤의 두 번째 P가
-// 보지 않은 다음 사진을 합격으로 확정했다. 이제 두 번째 P는 버려지고 다음 사진은 확인 대기로 남는다.
+// 보지 않은 다음 사진을 합격으로 확정했다. 이제 두 번째 P는 버려지고 다음 사진은 재검 대기로 남는다.
 // 가짜 어댑터 위에서 돈다 (사진을 바로 그려 다음 사진이 수 ms 안에 열린다).
 
 async function openReview(page: Page) {
@@ -104,7 +104,7 @@ test.describe('확정 입력 보호', () => {
     // 첫 사진만 기록되었다
     await expect(page.locator('.review-last')).toContainText(`${first} · 합격으로 확정`);
     await expect.poll(() => remaining(page)).toBe(before - 1);
-    // 보지 않은 다음 사진은 그대로 확인 대기다
+    // 보지 않은 다음 사진은 그대로 재검 대기다
     await expect(number).toHaveText(timing.unseen);
     await expect(review.locator('.decide-saved')).toHaveCount(0);
     await expect(review.getByRole('button', { name: '합격으로 확정', exact: true })).toBeEnabled();

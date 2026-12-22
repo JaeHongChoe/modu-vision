@@ -7,6 +7,7 @@ import type {
   InspectionRow,
   InspectionRowPage,
   InspectionRowQuery,
+  SettlementState,
   InspectionRun,
   InspectionSource,
   InspectionState,
@@ -14,7 +15,7 @@ import type {
   WatchSettings,
 } from '../inspection';
 import { canDecide, canOverride, isCarried, isPending } from '../../domain/inspection';
-import { isProcessingFailed, isWithoutPhoto } from '../../domain/reviewOpinion';
+import { isProcessingFailed } from '../../domain/reviewOpinion';
 import { friendlyMessage } from '../errors';
 import { buildZip } from '../../domain/zip';
 import type { FieldRow, Stream } from './fieldEvidence';
@@ -74,6 +75,12 @@ interface FakeRun {
 function undoRecords(row: InspectionRow): InspectionRow['undoRecords'] {
   if (row.decision === null) return null;
   return row.reviewer === '시험 사용자' && !row.decisionSourceRun ? 'undo' : 'disagreement';
+}
+
+/** 이견이 새로 기록된 사진: 담당자의 정리를 기다린다. 앞서 정리한 것이 있으면 함께 보인다. */
+function disputeAgain(row: InspectionRow): SettlementState {
+  const last = row.settlement?.last;
+  return { canSettle: true, toSettle: true, last: last ? { ...last, disputedSince: true } : null };
 }
 
 const RESULT_BY: ((n: number) => { verdict: InspectionVerdict; reason?: string; score: number })[] =
@@ -142,8 +149,7 @@ export function fakeRows(
             ? 0.8 + ((id * 7) % 19) / 100
             : (row.confidence ?? null);
       // 모델이 본 곳은 열 때만 묻는다. 7번째마다 지도가 없는 사진이다.
-      if (!patch)
-        row.explanationUrl = fakeExplanationUrl(`row-${id}`, row.prediction, id % 7 !== 0);
+      if (!patch) row.explanationUrl = fakeExplanationUrl(`row-${id}`, id % 7 !== 0);
     }
     if (task === 'reading') {
       const text = `KA-${387600 + id}`;
@@ -792,7 +798,10 @@ export class FakeInspections {
       !canDecide(row) ||
       (canOverride(row) && !isPending(row) && !isCarried(row) && !guard.override)
     )
-      throw new ApiError('already_decided', '확인 대기 중인 사진만 확정할 수 있습니다.');
+      throw new ApiError(
+        'already_decided',
+        '확인 대기 중인 사진만 확정할 수 있습니다. 최신 판정을 확인하십시오.',
+      );
     if (decision !== 'OK' && decision !== 'NG')
       throw new ApiError('invalid_decision', '판정 값을 확인하세요.');
     if (isProcessingFailed(row) && decision === 'OK')
@@ -814,6 +823,7 @@ export class FakeInspections {
       row.returnedFor = null;
       row.disputedDecision = 'NG';
       row.disputedOpinion = 'OK';
+      row.settlement = disputeAgain(row);
       this.withdraw(run, rowId, null);
       return this.view(run, row);
     }
@@ -821,6 +831,7 @@ export class FakeInspections {
     row.needsReview = false;
     row.disputedDecision = null;
     row.disputedOpinion = null;
+    row.settlement = null;
     row.decisionSourceRun = null;
     row.carriedDecision = null;
     row.returnedFor = null;
@@ -849,13 +860,34 @@ export class FakeInspections {
     const row = run.rows.find((r) => r.id === rowId);
     if (!row) throw new ApiError('not_found', '검사 사진을 찾을 수 없습니다.');
     this.guard(run, row, guard);
-    if (!row.needsReview || !row.disputedDecision)
+    if (!row.settlement?.canSettle || !row.disputedDecision)
       throw new ApiError(
         'nothing_to_settle',
         '정리할 이견이 없습니다. 최신 판정을 다시 확인하십시오.',
       );
     if (!reason.trim()) throw new ApiError('invalid_request', '정리 사유를 입력하십시오.');
     run.audit.push({ rowId, event: 'settlement', before: row.disputedDecision, after: decision });
+    // 정리해도 사람마다의 의견은 남는다. 같은 정리를 다시 묻지 않는다.
+    row.settlement = {
+      canSettle: true,
+      toSettle: false,
+      last: {
+        decision,
+        reason: reason.trim(),
+        by: '시험 사용자',
+        at: new Date().toISOString(),
+        disputedSince: false,
+      },
+    };
+    if (decision === 'OK' && row.disputedDecision === 'NG') {
+      // 서버처럼: 양품 정리는 담당자 한 사람의 양품 의견이다. 불량 의견이 남아 있으면 합격이 아니다.
+      // 시험용 서버에는 사용자가 한 사람이므로 다른 의견도 같은 사람의 것이다.
+      row.returnedFor = 'settlement_open';
+      row.returnedForDisagreement = false;
+      row.disputedOpinion = 'OK';
+      row.decisionRevision += 1;
+      return this.view(run, row);
+    }
     row.needsReview = false;
     row.returnedFor = null;
     row.returnedForDisagreement = false;
@@ -866,17 +898,6 @@ export class FakeInspections {
     row.reviewedAt = new Date().toISOString();
     row.decisionRevision += 1;
     this.withdraw(run, rowId, decision);
-    return this.view(run, row);
-  }
-
-  close(projectId: string, runId: string, rowId: number, note: string): InspectionRow {
-    const run = this.get(projectId, runId);
-    const row = run.rows.find((r) => r.id === rowId);
-    if (!row) throw new ApiError('not_found', '검사 사진을 찾을 수 없습니다.');
-    if (!isWithoutPhoto(row))
-      throw new ApiError('picture_exists', '사진이 있는 기록은 사진을 보고 판정하십시오.');
-    if (row.handled) throw new ApiError('already_handled', '이미 처리 완료로 닫은 기록입니다.');
-    row.handled = { note, by: '시험 사용자', at: new Date().toISOString() };
     return this.view(run, row);
   }
 
@@ -902,6 +923,7 @@ export class FakeInspections {
       row.returnedForDisagreement = true;
       row.disputedDecision = before;
       row.disputedOpinion = null;
+      row.settlement = disputeAgain(row);
       this.withdraw(run, rowId, null);
       if (run.field && row.fieldAssignment)
         this.field?.changed(projectId, { runId, rowId, before, after: null });
@@ -943,6 +965,19 @@ export class FakeInspections {
     region.sourceRun = null;
     region.reviewer = '시험 사용자';
     region.reviewedAt = new Date().toISOString();
+    // 서버처럼: 불량으로 확인한 영역은 그 사진에 대한 불량 의견이다. 합격이던 사진은 재검 대기가 된다.
+    const confirmed = decision === 'confirm';
+    region.defectStands = confirmed;
+    region.ownDefect = confirmed;
+    const passes = row.decision === 'OK' || (row.decision === null && row.verdict === 'OK');
+    if (confirmed && !row.needsReview && passes) {
+      row.decision = null;
+      row.reviewer = null;
+      row.reviewedAt = null;
+      row.needsReview = true;
+      row.returnedFor = 'region_defect';
+      this.withdraw(run, rowId, null);
+    }
     return this.view(run, row);
   }
 

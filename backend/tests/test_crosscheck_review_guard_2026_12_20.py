@@ -4,7 +4,6 @@ import io
 import json
 
 import pytest
-from fastapi import HTTPException
 
 from backend.api.v2 import store
 from backend.assistant.decision_preview import decision_preview
@@ -86,12 +85,7 @@ def test_second_reviewer_cannot_read_first_verdict(blind, path):
     else:
         target = dict(project_id=pid, jid=item["run"], pid=photo, revision=1, override=True,
                       policyRevision=summary["policyRevision"], decision="OK", closureReason=None)
-        try:
-            preview = decision_preview(core, user, "review_inspection", target)
-        except HTTPException as refused:
-            # The second person gives an opinion by the second-check route only. The refusal says nothing of the first one.
-            assert refused.status_code == 409 and "합격" not in refused.detail and "NG" not in refused.detail
-            return
+        preview = decision_preview(core, user, "review_inspection", target)
         require(preview["review"].get("previous") != "NG", preview["review"].get("previous"))
 
 
@@ -210,7 +204,7 @@ def test_line_pending_pass_does_not_reveal_first_opinion(pending_line):
         response = api.get(base + "/decisions?format=" + fmt)
         response.raise_for_status()
         assert note not in response.text and "visibleMs" not in response.text
-    require(note not in json.dumps(row, ensure_ascii=False) and not any(event.get("decision") for event in row["overrideHistory"]),
+    require(note not in json.dumps(row, ensure_ascii=False) and row["overrideHistory"][-1].get("decision") != "OK",
             "first decision or part check visible")
 
 
@@ -224,8 +218,7 @@ def test_selected_line_stays_selected_after_ratio_change(pending_line):
 
 
 @pytest.mark.parametrize("method", ["patch", "bulk", "reason", "assistant"])
-def test_missed_defect_requires_a_second_person(server, method):
-    """A reason alone was enough before 2026-12-22. Now a different person has to confirm (test_label_requests)."""
+def test_missed_defect_requires_a_durable_reason(server, method):
     app, api = server
     pid, base, project = goodbad(app, api, "오답 사유 " + method)
     imported(api, pid, per_label=4)
@@ -236,21 +229,37 @@ def test_missed_defect_requires_a_second_person(server, method):
         state["jobs"]["model"]["frozenResults"] = dict(
             modelId="model", split="test", total=1, correct=0, mistakes=[mistake],
             confusion=dict(labels=["NG", "OK"], cells=[[0, 1], [0, 0]]))
+    assert store.read_state(project)["jobs"]["model"]["frozenResults"]["mistakes"][0]["truth"] == "NG"
     reason = "원본을 확대하여 반사광임을 확인했습니다."
     if method == "bulk":
         reply = move_photos(api, pid, [key], "OK")
     else:
         body = dict(label="OK", revision=photo["revision"], existingLabelOnly=True)
-        if method != "patch":
+        if method == "reason":
             body["reason"] = reason
         if method == "assistant":
-            with pytest.raises(HTTPException) as refused:
-                class_change_preview(app, {}, "patch_photo", {"project_id": pid, "photo_id": key, "body": body})
-            assert refused.value.status_code == 409
+            preview = class_change_preview(app, {}, "patch_photo", {
+                "project_id": pid, "photo_id": key, "body": body})
+            assert preview["classChange"]["reasonRequired"]
+            assert preview["classChange"]["changes"] == [{"from": "NG", "to": "OK", "count": 1}]
         reply = api.patch(base + "/photos/" + key, json=body)
-    saved = store.read_state(project)["photos"][key]
-    require(saved["label"] == "NG" and reply.status_code == 409, reply.status_code)
-    assert reply.json()["code"] == "label_confirmation_required" and "labelCorrections" not in saved
+    saved = store.read_state(project)
+    if method == "reason":
+        require(reply.status_code == 200 and reason in json.dumps(saved, ensure_ascii=False), reply.status_code)
+    else:
+        assert reply.status_code in (200, 409, 422)
+        require(saved["photos"][key]["label"] == "NG" and reply.status_code != 200, reply.status_code)
+        assert reply.json()["code"] == "correction_reason_required"
+        if method == "bulk":
+            payload = dict(ids=[key], revisions={key: photo["revision"]}, label="OK", reason=reason)
+            preview = class_change_preview(app, {}, "bulk_move", {"project_id": pid, "body": payload})
+            assert preview["classChange"]["reason"] == reason
+            api.post(base + "/photos/move", json=payload).raise_for_status()
+    if method in ("bulk", "reason"):
+        changed = store.read_state(project)["photos"][key]
+        event, = changed["labelCorrections"]
+        assert event["reason"] == reason and event["previous"] == "NG" and changed["label"] == "OK"
+        assert event["revision"] == changed["revision"]
 
 
 def test_changed_site_zone_and_csv_midnight(server, monkeypatch):

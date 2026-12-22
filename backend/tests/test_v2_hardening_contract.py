@@ -14,7 +14,7 @@ def test_v2_browser_route_table_rejects_missing_csrf(team):
             if not template.startswith("/api/v2/") or method in ("GET", "HEAD"):
                 continue
             path = re.sub(r"\{[^}]+\}", "12345678", template)
-            expected = 401 if path.endswith(("/infer", "/line-commissioning", "/line-answers/not-delivered")) else 403
+            expected = 401 if path.endswith(("/infer", "/line-commissioning")) else 403
             assert client.request(method, path).status_code == expected, (method, path)
 
 

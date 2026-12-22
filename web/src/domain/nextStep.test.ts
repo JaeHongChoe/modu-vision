@@ -6,8 +6,6 @@ import {
   changedCriteria,
   gateForbids,
   holdAction,
-  improveFirst,
-  offersFirstInspection,
   storedFirst,
   inspectionBlock,
   pretrainedForbids,
@@ -24,6 +22,7 @@ const evidence = (over: Partial<PassEvidence>): PassEvidence => ({
   modelId: 'm',
   threshold: 0.5,
   reason: 'miss_bound_exceeded',
+  override: null,
   missRateTarget: 0.05,
   defects: 1,
   misses: 0,
@@ -70,6 +69,10 @@ describe('검사 금지인 모델은 어디서도 검사를 권하지 않는다'
     );
     expect(modelGate({})).toBe(null);
   });
+
+  it('담당자가 먼저 허용한 모델은 보류 한 줄을 두지 않는다', () => {
+    expect(modelGate({ evidence: evidence({ override: { actor: 'a', at: 1 } }) })).toBe(null);
+  });
 });
 
 describe('보류의 주 행동은 원인을 따른다', () => {
@@ -103,10 +106,6 @@ describe('보류의 주 행동은 원인을 따른다', () => {
       'unverifiable_inputs',
       'scratch_initialization',
       'insufficient_localization',
-      'drift_hold',
-      'drift_no_reference',
-      'drift_calculation_failed',
-      'drift_collecting',
     ]) {
       expect(E.reason[r]).toBeTruthy();
       expect(E.summary.held[r]).toBeTruthy();
@@ -119,8 +118,8 @@ describe('불량 검증 없음은 한 낱말이다', () => {
   it('결과 알약, 설정의 시작 방식, 이상 영역 큰 숫자, 현장 적용이 같은 말을 쓴다', () => {
     const term = E.state.goodOnly;
     expect(term).toBe('불량 검증 없음');
-    // 이전 버전의 설정과 도우미 요청 기록을 표시하는 이름
-    expect(E.settings.mode.pass_while_unverified.label).toContain(term);
+    expect(E.state.unverified).toContain(term);
+    expect(E.settings.mode.pass_while_unverified.label).toContain(E.state.unverified);
     expect(anomaly.bigCaptionUnverified).toBe(term);
     expect(anomaly.headlineUnverified(36)).toContain(term);
     expect(applyBar.unverifiedLead).toContain(term);
@@ -195,6 +194,8 @@ describe('단위는 제목과 같다', () => {
   });
 
   it('현장 적용의 놓친 수는 검출 곳, 그 밖 개이고 조사가 맞는다', () => {
+    expect(applyBar.missedLead(58, weak.unit.detection)).toContain('불량 58곳을 놓쳤습니다');
+    expect(applyBar.missedLead(3)).toContain('불량 3개를 놓쳤습니다');
     expect(applyBar.missedShort(2, weak.unit.detection)).toBe(
       '평가 사진에서 놓친 불량이 2곳 있습니다.',
     );
@@ -285,47 +286,5 @@ describe('저장 평가와 현장 확인이 동시에 부족할 때', () => {
     ]) {
       expect(storedFirst({ ...held, reason }, forecast)).toBeNull();
     }
-  });
-});
-
-describe('결과에서 첫 검사로 가는 단추', () => {
-  const base = {
-    designated: false,
-    forbidden: false,
-    quiet: true,
-    missed: false,
-    recordedMissed: false,
-    checking: false,
-  };
-  it('지정 전에 놓친 불량이 있으면 보류 중이어도 모델 개선이 먼저다', () => {
-    expect(improveFirst(base)).toBe(false);
-    expect(improveFirst({ ...base, missed: true, recordedMissed: true })).toBe(true);
-    // 영역 상태를 읽는 동안에도 저장된 평가의 놓친 불량을 숨기지 않는다
-    expect(improveFirst({ ...base, checking: true, recordedMissed: true })).toBe(true);
-    // 바뀐 영역으로 다시 재어 놓친 불량이 없으면 지금 값을 따른다
-    expect(improveFirst({ ...base, recordedMissed: true })).toBe(false);
-  });
-  it('검사 금지이면 검사도 이 단추도 권하지 않고, 지정한 뒤에는 보류 블록의 단추를 되풀이하지 않는다', () => {
-    expect(improveFirst({ ...base, forbidden: true, missed: true })).toBe(false);
-    expect(improveFirst({ ...base, designated: true, missed: true })).toBe(false);
-    expect(improveFirst({ ...base, designated: true, missed: true, quiet: false })).toBe(true);
-  });
-
-  const ready = { blocked: false, hasModel: true, pending: false, failed: false, gate: null };
-  const may = { operate: true, pretrainingBlocked: false };
-  it('현황은 검사할 수 있다고 확인했을 때만 폴더 검사를 권한다', () => {
-    expect(offersFirstInspection(ready, may)).toBe(true);
-    expect(offersFirstInspection({ ...ready, gate: 'held' }, may)).toBe(true);
-    for (const state of [
-      { ...ready, pending: true },
-      { ...ready, failed: true },
-      { ...ready, blocked: true },
-      { ...ready, hasModel: false },
-      { ...ready, gate: 'recall' as const },
-      { ...ready, gate: 'pretrainedFile' as const },
-    ])
-      expect(offersFirstInspection(state, may)).toBe(false);
-    expect(offersFirstInspection(ready, { ...may, operate: false })).toBe(false);
-    expect(offersFirstInspection(ready, { ...may, pretrainingBlocked: true })).toBe(false);
   });
 });

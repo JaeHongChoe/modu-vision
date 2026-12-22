@@ -140,42 +140,25 @@ export function HeatmapImage({
 
 /* ---------- 모델이 본 곳 (분류) ---------- */
 
+const RETRY: ReadonlySet<string> = new Set(['time_limit', 'busy', 'failed']);
+
 /**
  * 모델이 본 곳을 켰을 때만 서버에 묻는다. 서버는 처음 열 때 계산하고 저장해 두므로 같은 사진은 다시 계산하지 않는다.
- * 볼 수 있는지는 판정과 두 사람 확인에 따라 달라지므로 답을 화면에 남겨 두지 않는다. 열 때마다 다시 묻고,
- * 닫으면 답과 남은 요청을 함께 버린다. `version`은 그 행의 판정 상태로, 바뀌면 받아 둔 그림을 쓰지 않는다.
- * 다시 묻기에 실패하면 어느 답의 근거인지 말할 수 없으므로 그림도 함께 거둔다.
+ * 시간 초과·혼잡처럼 다시 하면 될 수 있는 경우만 다음에 켤 때 다시 묻는다.
  */
-export function useExplanation(
-  url: string | null | undefined,
-  enabled: boolean,
-  version?: string | number,
-) {
+export function useExplanation(url: string | null | undefined, enabled: boolean) {
   const read = useApi().explanation;
-  const { data, isFetching, isError } = useQuery<Explanation>({
-    queryKey: version === undefined ? ['explanation', url] : ['explanation', url, version],
-    queryFn: ({ signal }) => (read as NonNullable<typeof read>)(url as string, signal),
+  return useQuery<Explanation>({
+    queryKey: ['explanation', url],
+    queryFn: () => (read as NonNullable<typeof read>)(url as string),
     enabled: enabled && Boolean(url && read),
-    staleTime: 0,
-    gcTime: 0,
+    staleTime: (q) =>
+      q.state.data && !q.state.data.available && RETRY.has(q.state.data.reasonCode ?? '')
+        ? 0
+        : Infinity,
     retry: false,
     refetchOnWindowFocus: false,
   });
-  return { data: isError ? undefined : data, isFetching, isError };
-}
-
-/**
- * 지도를 켰는지. 처음부터 켜 두는 사진(불량이라는 답)에서 고른 상태는 그런 사진끼리 이어지고,
- * 꺼 두는 사진(양품이라는 답)은 켠 사진 한 장에서만 켜진다. 다른 사진으로 넘어가면 다시 꺼진 상태다.
- */
-export function useMapSwitch(photo: string | number | null | undefined, startsOn: boolean) {
-  const [kept, setKept] = useState(true);
-  const [opened, setOpened] = useState<string | number | null>(null);
-  if (opened !== null && opened !== photo) setOpened(null);
-  const on = startsOn ? kept : photo != null && opened === photo;
-  const change = (next: boolean) =>
-    startsOn ? setKept(next) : setOpened(next && photo != null ? photo : null);
-  return [on, change] as const;
 }
 
 /** 켤 수 있는 사진인가 (서버가 묻는 주소를 주고, 이 어댑터가 물을 수 있다) */
@@ -184,7 +167,7 @@ export function useExplanationAvailable(url: string | null | undefined): boolean
   return Boolean(url && read);
 }
 
-/** 켠 동안의 상태: 계산 중이거나, 표시할 수 없는 이유. 표시할 수 있으면 어느 답의 근거인지와 한계를 쓴다. */
+/** 켠 동안의 상태 한 줄: 계산 중이거나, 표시할 수 없는 이유. 표시할 수 있으면 아무것도 쓰지 않는다. */
 export function ExplanationStatus({ state }: { state: ReturnType<typeof useExplanation> }) {
   if (state.isFetching && !state.data)
     return (
@@ -199,18 +182,7 @@ export function ExplanationStatus({ state }: { state: ReturnType<typeof useExpla
       </p>
     );
   const data = state.data;
-  if (!data) return null;
-  if (data.available)
-    return (
-      <>
-        {data.target && <p className="small muted">{X.target(data.target)}</p>}
-        {data.method === 'patch_similarity' && (
-          <p className="small warn-text" role="note">
-            {X.oftenMisses}
-          </p>
-        )}
-      </>
-    );
+  if (!data || data.available) return null;
   return (
     <p className="small muted" role="status" data-reason={data.reasonCode ?? undefined}>
       {(data.reasonCode && X.reasons[data.reasonCode]) || data.reason || X.reasons.failed}
@@ -272,9 +244,7 @@ export function ExplanationLayer({ src, opacity }: { src: string; opacity: numbe
 export function ExplanationThumb({ url }: { url: string }) {
   const state = useExplanation(url, true);
   const src = state.data?.available ? state.data.mapUrl : null;
-  // 빈 칸을 '모델이 본 곳이 없다'로 읽지 않도록, 받지 못한 사진은 받지 못했다고 쓴다.
-  if (!src)
-    return state.isFetching ? null : <span className="heatmap-error small">{X.thumbMissing}</span>;
+  if (!src) return null;
   return (
     <img
       className="heat-overlay explanation-thumb"

@@ -1,6 +1,5 @@
 import copy
 import pytest
-from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import server
 from backend.api.v2.inspection_evidence import inherit
 
@@ -189,7 +188,6 @@ def test_worker_carry_block_and_resolution(server, monkeypatch):
     assert row["decision"] == "NG" and row["decisionSourceRun"] == first.split("/")[-1]
     assert row["regionDecisions"][0]["sourceRun"] == row["decisionSourceRun"]
     assert row["decisionSourcePhotoId"] == row["regionDecisions"][0]["sourcePhotoId"] == 1
-    look(api, second, 1)
     api.post(second + "/photos/1/decision", json=dict(decision="OK")).raise_for_status()
     assert api.get(second + "/photos").json()["items"][0]["decisionSourceRun"] is None
     assert api.get(second + "/photos").json()["items"][0]["decisionSourcePhotoId"] is None
@@ -213,7 +211,6 @@ def test_worker_carry_block_and_resolution(server, monkeypatch):
     assert blocked["자동 판정"] == "합격" and not blocked["수정 판정"]
     assert blocked["현재 판정"] == "재검" and blocked["재검토 사유"] == row["reasonMessage"]
     assert "판정이 서로 달라" in blocked["재검토 사유"]
-    look(api, third, 1)
     api.post(third + "/photos/1/decision", json=dict(decision="OK")).raise_for_status()
     reviewed = export()
     assert reviewed["자동 판정"] == reviewed["수정 판정"] == reviewed["현재 판정"] == "합격"
@@ -370,7 +367,6 @@ def test_held_model_carries_identical_decision_without_new_evidence(server, monk
     first, status, rows = inspect("held", photos)
     assert status["automaticPassHeld"] and status["heldGoodReviewCount"] == 2
     assert all(r["verdict"] == "REVIEW" and r["reason"] == "pass_candidate_held" for r in rows.values())
-    look(api, first, rows["y.png"]["id"])
     for name, decision in (("x.png", "NG"), ("y.png", "OK")):
         api.post(first + f"/photos/{rows[name]['id']}/decision", json=dict(decision=decision)).raise_for_status()
     decided = {r["name"]: r for r in api.get(first + "/photos").json()["items"]}
@@ -378,14 +374,18 @@ def test_held_model_carries_identical_decision_without_new_evidence(server, monk
     # The model would have passed the defect: one miss, counted once.
     assert before == recomputed and before["missed"] == 1
 
-    # Rule 1: identical content, model, cutoff and criteria carry the person's decision.
+    # Rule 1: identical content, model, cutoff and criteria carry the person's reject. C1 (round 6; adjusted by
+    # the worker): a pass is not carried, so y.png waits for a person as a held candidate (before C1 both carried).
     second, status, rows = inspect("held", photos)
     first_id, second_id = first.rsplit("/", 1)[1], second.rsplit("/", 1)[1]
-    assert status["state"] == "completed" and status["needsReviewCount"] == 0
-    # Rule 5: carried rows add no held review load.
-    assert status["heldGoodReviewCount"] == 0
+    assert status["needsReviewCount"] == 0
+    # Rule 5: carried rows add no held review load; the pass that is not carried is the one held photo.
+    assert status["heldGoodReviewCount"] == 1
+    assert rows["y.png"]["decision"] is None and rows["y.png"]["decisionSourceRun"] is None
+    assert rows["y.png"]["verdict"] == "REVIEW" and rows["y.png"]["reason"] == "pass_candidate_held"
     records = ledger_rows()
-    for name in ("x.png", "y.png"):
+    assert records[f"{second_id}-{rows['y.png']['id']}"]["carriedDecision"] is None
+    for name in ("x.png",):
         row = rows[name]
         # Rule 2: marked as carried with the original decider and time.
         assert row["decision"] == decided[name]["decision"] and row["decisionSourceRun"] == first_id
@@ -400,7 +400,7 @@ def test_held_model_carries_identical_decision_without_new_evidence(server, monk
                                                without=lambda r: r["decisionSourceRun"] == first_id)
     assert after == before == recomputed == without
 
-    # A person may still decide again; that becomes their own decision on this run.
+    # A person decides the waiting photo; that is their own decision on this run.
     api.post(second + f"/photos/{rows['y.png']['id']}/decision", json=dict(decision="NG")).raise_for_status()
     redecided = ledger_rows()[f"{second_id}-{rows['y.png']['id']}"]
     assert redecided["carriedDecision"] is None and redecided["decisionSourceRun"] is None
@@ -449,7 +449,6 @@ def test_audit_sample_is_reviewed_again_and_recorded_separately(server, monkeypa
     # Rule 4: the earlier decision exists, but the sample is looked at again by a person.
     assert row["fieldAssignment"]["stream"] == "audit"
     assert row["decision"] is None and row["decisionSourceRun"] is None and row["verdict"] == "REVIEW"
-    look(api, second, row["id"])
     api.post(second + f"/photos/{row['id']}/decision", json=dict(decision="OK")).raise_for_status()
     records = ledger_rows()
     first_id, second_id = first.rsplit("/", 1)[1], second.rsplit("/", 1)[1]
@@ -537,7 +536,6 @@ def test_review_can_confirm_or_overturn_an_automatic_detection_reject(server, mo
         path = run + f"/photos/{row['id']}/decision"
         decision = dict(decision=verdict, revision=row["decisionRevision"], policyRevision=status["policyRevision"])
         assert api.post(path, json=decision).json()["code"] == "already_decided"
-        look(api, run, row["id"])
         before = api.get(run).json()
         barrier = Barrier(2)
         def overturn():
@@ -598,12 +596,10 @@ def test_an_automatic_pass_needs_the_carried_decision_rule_and_the_pass_invarian
     # Two parts. "stands": one person decided it, nobody disagrees. "disputed": two people disagree.
     stands, disputed = ("stands.png", png(20)), ("disputed.png", png(120))
     first, _, row = inspect("a", *stands)
-    look(api, first, 1)
     api.post(first + "/photos/1/decision", json=dict(decision="OK")).raise_for_status()
     first, _, row = inspect("a", *disputed)
     api.post(first + "/photos/1/decision", json=dict(decision="NG")).raise_for_status()
     second, _, row = inspect("a", *disputed)
-    look(api, second, 1)
     api.post(second + "/photos/1/decision", json=dict(decision="OK")).raise_for_status()
     predicted.update(verdict="OK", boxes=[])
 

@@ -74,5 +74,7 @@ describe('가짜 화면의 숫자는 서로 맞는다', () => {
       reason: 'miss_bound_exceeded',
       needed: 55,
     });
+    // 열린 근거에는 먼저 허용한 기록이 의미가 없다
+    expect(fakeEvidence(OPEN_GATE, 0.05, { actor: 'kim', at: 1 }).override).toBeNull();
   });
 });

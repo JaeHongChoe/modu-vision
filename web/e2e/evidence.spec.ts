@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// 자동 합격(결과 확인), 목표 미검률(프로젝트 설정), 보류 한 줄과 재검 순서, 두 단계 멈춤, 샘플 표지. 가짜 어댑터 위에서 돈다.
+// 자동 합격(결과 확인), 목표 미검률·먼저 허용(프로젝트 설정), 보류 한 줄과 재검 순서, 두 단계 멈춤, 샘플 표지. 가짜 어댑터 위에서 돈다.
 // 가짜 양품/불량 결과: 검증 불량 7장 중 1장 놓침(보류). ?record=auto-pass-open 이면 60장 모두 막음(허용).
 
 const evidence = (page: Page) => page.getByRole('region', { name: '자동 합격' });
@@ -29,7 +29,7 @@ test('보류: 상태 낱말·한 문장·진행 한 줄·주 단추 하나, 숫�
     '합격 후보도 사람이 확인하십시오. 현장에서 확인한 결과만으로는 놓친 불량이 목표 범위 안에 있다고 판단할 수 없습니다.',
   );
   await expect(box).toContainText(
-    '불량 부품 120개를 더 확인하고 하나도 놓치지 않으면 자동 합격을 허용합니다',
+    '불량 부품 120개를 더 확인하고 하나도 놓치지 않으면 자동 합격이 열립니다',
   );
   await expect(box.getByRole('progressbar')).toHaveAttribute(
     'aria-label',
@@ -57,7 +57,7 @@ test('보류: 상태 낱말·한 문장·진행 한 줄·주 단추 하나, 숫�
   // 숫자끼리 맞는다: 결과의 불량 7장 중 6장 검출 ↔ 근거의 7개 중 6개 막음·1개 놓침
   await expect(page.locator('.facts')).toContainText('불량 7장 중 6장 검출');
   await expect(box).toContainText('부품 7개 (6개 막음 · 1개 놓침)');
-  await expect(box).toContainText('현재 근거로 60.6% 이하 (목표 5% 이하 · 미충족)');
+  await expect(box).toContainText('지금 근거로는 60.6% 이하라고만 말할 수 있습니다 (목표 5% 이하)');
   await expect(box).toContainText('불량 부품 120개 더');
   await expect(box).toContainText('95% 신뢰 수준에서 말할 수 있는 최댓값입니다');
   await expect(box).toContainText('상위 10%(4장)만 보아도 목록에 있던 불량 2장 중 2장');
@@ -78,7 +78,7 @@ test('허용: 무엇을 확인했는지와 애매한 사진은 계속 재검이�
   await expect(box.getByText('허용', { exact: true })).toBeVisible();
   await expect(page.locator('.facts')).toContainText('불량 60장 중 60장 검출');
   await expect(box).toContainText(
-    '현장에서 확인한 불량 부품 97개를 근거로 놓칠 수 있는 비율(95% 신뢰)이 목표 이내입니다',
+    '현장에서 확인한 불량 부품 97개로 놓친 불량이 목표 범위 안에 있음을 확인했습니다',
   );
   await expect(box).toContainText('무작위 표본은 사람이 확인하며');
   await expect(box.getByRole('progressbar')).toHaveCount(0);
@@ -90,7 +90,7 @@ test('허용: 무엇을 확인했는지와 애매한 사진은 계속 재검이�
   await expect(page.locator('.usebar .btn.primary')).toHaveText('폴더 검사 시작');
 });
 
-test('근거가 모자란 보류는 어떤 담당자 허용으로도 풀 수 없고, 설정은 예외가 없다고 안내한다', async ({
+test('근거가 모자란 보류는 어떤 담당자 허용으로도 풀 수 없고, 결과와 설정이 같은 이유와 풀리는 길을 말한다', async ({
   page,
 }) => {
   await page.goto('/p/recent-screw/result?fake=fast&role=manager');
@@ -106,7 +106,9 @@ test('근거가 모자란 보류는 어떤 담당자 허용으로도 풀 수 없
   expect(top).toBeGreaterThanOrEqual(header);
   // 불량을 놓칠 위험이 목표 이내라고 확인되지 않은 결과는 담당자가 풀 수 없다. 어디에도 허용 단추가 없다.
   await expect(card.getByRole('button', { name: /먼저 허용/ })).toHaveCount(0);
-  await expect(card).toContainText('어떤 검사 유형에서도 자동 합격 예외를 허용하지 않습니다');
+  await expect(card).toContainText(
+    '불량을 놓칠 위험이 목표 이내라고 확인되지 않은 모델은 담당자가 먼저 허용할 수 없습니다',
+  );
   await page.getByRole('link', { name: '결과 확인으로 돌아가기' }).click();
   await expect(box.getByText('보류', { exact: true })).toBeVisible();
 });
@@ -124,7 +126,7 @@ test('담당자가 목표 미검률을 바꾸면 허용 여부와 필요한 불�
   const field = card.getByLabel('목표 미검률 (%)');
   await expect(field).toHaveValue('5');
   await expect(card).toContainText('불량 100개 중 합격으로 빠져나갈 수 있는 수를 5개 이하로');
-  await expect(card).toContainText('진행 중인 검사의 남은 사진에도 새 목표를 적용합니다.');
+  await expect(card).toContainText('진행 중인 검사의 남은 사진에도 새 목표를 적용하며');
   await expect(card.getByLabel('확인으로 보낼 양품 비율 (%)')).toHaveCount(0);
   await field.fill('0.1');
   await expect(card).toContainText('불량 1,000개 중 합격으로 빠져나갈 수 있는 수를 1개 이하로');
@@ -141,15 +143,15 @@ test('담당자가 목표 미검률을 바꾸면 허용 여부와 필요한 불�
   await expect(card).toContainText('수를 3개 이하로');
   await card.getByRole('button', { name: '저장', exact: true }).click();
   await expect(card.getByText('저장했습니다: 목표 미검률.')).toBeVisible();
-  await expect(card.getByText('현재 목표 3%')).toBeVisible();
+  await expect(card.getByText('지금 목표 3%')).toBeVisible();
   // 같은 근거, 새 목표: 상한은 그대로이고 필요한 불량 수만 달라진다
   await page.getByRole('link', { name: '결과 확인으로 이동' }).click();
   const box = evidence(page);
   await expect(box).toContainText(
-    '불량 부품 207개를 더 확인하고 하나도 놓치지 않으면 자동 합격을 허용합니다',
+    '불량 부품 207개를 더 확인하고 하나도 놓치지 않으면 자동 합격이 열립니다',
   );
   await box.getByRole('button', { name: /근거 보기/ }).click();
-  await expect(box).toContainText('현재 근거로 60.6% 이하 (목표 3% 이하 · 미충족)');
+  await expect(box).toContainText('60.6% 이하라고만 말할 수 있습니다 (목표 3% 이하)');
 });
 
 test('담당자가 아니면 근거는 보이지만 기준으로 가는 길은 없고 담당자가 정한다고 말한다', async ({
@@ -186,7 +188,7 @@ test('보류 중에는 폴더 검사도 합격 후보를 재검으로 보내고,
     .getByRole('button', { name: /확인 시작/ })
     .first()
     .click();
-  await expect(page.locator('.review .order-note')).toContainText('확인 대기 순서');
+  await expect(page.locator('.review .order-note')).toContainText('재검 대기 순서');
   await expect(page.locator('.review .order-note')).toContainText('표본과 점수 없는 사진부터');
   await expect(page.locator('.review .order-note')).toContainText('불량 가능성이 높은 순서');
   await expect(page.locator('.review .order-note')).not.toContainText('보류하는 동안');
@@ -291,7 +293,7 @@ test('이상 영역: 보류 근거와, 양품만으로 정한 모델의 불량 �
   await expect(page.locator('.usebar .btn.primary')).toHaveCount(0);
   await expect(page.locator('.usebar')).toContainText('불량 검증 없음');
   await expect(box).toContainText('현장 확인만으로는 저장 평가 기준을 충족할 수 없습니다.');
-  await expect(box).not.toContainText('하나도 놓치지 않으면 자동 합격을 허용합니다');
+  await expect(box).not.toContainText('하나도 놓치지 않으면 자동 합격이 열립니다');
   // 이상 영역에는 담당자 예외가 없다: 설정에 불량 검증 없이 합격하는 시작 방식이 없고 그 이유가 적혀 있다
   await box.getByRole('button', { name: /근거 보기/ }).click();
   await box.getByRole('link', { name: /자동 합격 기준/ }).click();

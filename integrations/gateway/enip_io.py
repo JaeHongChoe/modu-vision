@@ -5,9 +5,9 @@ Open over TCP 44818 (ODVA Vol. 2 encapsulation, CIP Vol. 1 Connection Manager). 
 connection path names the gateway's Assembly object (class 0x04) and three instances:
 
 - 151 configuration, no data;
-- 150 output, O->T: the seven command words (handshake.py) as INT, 14 bytes,
+- 150 output, O->T: the two command words (part number, heartbeat) as INT, 4 bytes,
   preceded on the wire by the 32-bit run/idle header;
-- 100 input, T->O: the eighteen status words, 36 bytes, no header.
+- 100 input, T->O: the thirteen status words, 26 bytes, no header.
 
 Both directions are cyclic at the RPI the scanner asks for (1 ms to 10 s) and travel as UDP
 datagrams to port 2222: a sequenced address item (connection id, 32-bit sequence number)
@@ -40,14 +40,13 @@ from enip import (CONNECTION_FAILURE, CONNECTION_MANAGER, ENCAP, FORWARD_CLOSE, 
                   IDENTITY, ITEM_CONNECTED_DATA, ITEM_IDENTITY, ITEM_NULL, ITEM_UNCONNECTED_DATA, LARGE_FORWARD_OPEN,
                   LIST_IDENTITY, NOP, NOT_ENOUGH_DATA, NOT_SUPPORTED, OK, PATH_DESTINATION, REGISTER, SEND_RR,
                   UNREGISTER, EipFrameError, cpf, encapsulate, frame_size, parse_cpf)
-from line_platform import COMMAND_WORDS, IDLE_FRAME, STATUS_WORDS
 
 LOG = logging.getLogger("modu.line.enip_io")
 
 ITEM_SOCKADDR_OT, ITEM_SOCKADDR_TO, ITEM_SEQUENCED_ADDRESS = 0x8000, 0x8001, 0x8002
 ASSEMBLY = 0x04
 INPUT, OUTPUT, CONFIG = 100, 150, 151
-COMMAND_BYTES, STATUS_BYTES = 2 * COMMAND_WORDS, 2 * STATUS_WORDS
+COMMAND_BYTES, STATUS_BYTES = 4, 26
 OT_SIZE = 2 + 4 + COMMAND_BYTES   # sequence count, run/idle header, command words
 TO_SIZE = 2 + STATUS_BYTES        # sequence count, status words
 MIN_RPI_US, MAX_RPI_US = 1_000, 10_000_000
@@ -58,7 +57,7 @@ BAD_APPLICATION_PATH, BAD_CONFIG_PATH = 0x0117, 0x0118
 BAD_OT_TYPE, BAD_TO_TYPE, BAD_OT_SIZE, BAD_TO_SIZE = 0x0123, 0x0124, 0x0127, 0x0128
 BAD_SEGMENT = 0x0315
 POINT_TO_POINT, MULTICAST = 2, 1
-IDLE_STATUS = struct.pack(f"<{STATUS_WORDS}H", *IDLE_FRAME)
+IDLE_STATUS = struct.pack("<13H", 0, 0, 3, 0, 1, *([0] * 8))
 
 
 class OpenRefused(Exception):
@@ -188,7 +187,7 @@ class Adapter:
         return list(connection.command)
 
     async def write(self, frame):
-        self.status = struct.pack(f"<{STATUS_WORDS}H", *frame)
+        self.status = struct.pack("<13H", *frame)
 
     # -- cyclic data ------------------------------------------------------------------------------
 
@@ -215,7 +214,7 @@ class Adapter:
             return
         header = struct.unpack_from("<I", payload, 2)[0]
         connection.last_sequence = sequence
-        connection.command = struct.unpack_from(f"<{COMMAND_WORDS}H", payload, 6)
+        connection.command = struct.unpack_from("<2H", payload, 6)
         connection.run = bool(header & 1)
         connection.last_ot = time.monotonic()
         connection.accepted += 1

@@ -131,8 +131,6 @@ def submit(request, project, candidates, budget, *, automatic=False, confirmatio
                 for candidate in candidates:
                     require_class_weights(project["task"], counts, candidate)
                     require_synthesis_catalogue(db, candidate)
-        from .task_availability import require_engine
-        require_engine(project)
         if confirmations is not None:
             # A manual search asks what a single training asks, after the options are known to be valid.
             routes.search_gate(project, candidates, confirmations)
@@ -163,7 +161,7 @@ def submit(request, project, candidates, budget, *, automatic=False, confirmatio
                 meta, _ = photo_pages.metadata(db)
             entry["policy"] = {
                 k: meta.get(k)
-                for k in ("normal_label", "review_threshold", "autoOkOverride", "inspectionRegion")
+                for k in ("normal_label", "review_threshold", "autoOkOverride")
             }
             entry["policy"]["normal_aliases"] = meta.get("normal_aliases", [])
             save(project, jid, entry)

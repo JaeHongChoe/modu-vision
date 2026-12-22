@@ -153,7 +153,7 @@ test('사진 쌍 학습: 장면이 모자라면 시작할 수 없고, 기준 사
   ).toContainText('26.33');
   await expect(page.locator('.verdict-hero')).toContainText('검증 사진 쌍 1개 · PSNR');
   await expect(page.locator('.verdict-hero')).toContainText(
-    '검증 1장 · 시험 1장 중 복원 후 PSNR이 낮아진 사진 0장',
+    '검증 1장 · 시험 1장 중 복원 뒤 PSNR이 낮아진 사진 0장',
   );
   await checkReportThemes(page);
   await page.getByRole('button', { name: '모델 패키지 열기' }).click();

@@ -83,30 +83,12 @@ export const acceleration = {
       `적용 ${when} · ${who} · 확인 번호 ${check}`,
     usage: (accelerated: number, reference: number) =>
       `서버가 시작된 뒤 가속 실행 ${accelerated.toLocaleString('ko-KR')}회, 기준 실행 ${reference.toLocaleString('ko-KR')}회 판정했습니다.`,
-    stricter: (n: number) =>
-      `적용하기 전 확인에서 기준 실행보다 엄격하게 판정한 평가 사진이 ${num(n)}장 있었습니다. 합격이 재검이나 불합격으로, 재검이 불합격으로 바뀐 사진입니다.`,
-    stricterList: '엄격하게 판정한 사진 보기',
     release: '기준 실행으로 되돌리기',
     releaseTitle: '기준 실행으로 되돌리시겠습니까?',
     releaseBody:
       '다음 사진부터 기준 실행으로 판정합니다. 확인 기록은 남습니다. 판정 기준과 실행 환경이 같을 때 다시 적용할 수 있습니다.',
     releaseConfirm: '되돌리기',
     keep: '취소',
-  },
-
-  /** 폴더·실시간 검사에서 모델 실행을 이어 쓰는지 (서버 sessionReuse) */
-  session: {
-    title: '모델 실행 준비',
-    checked: (n: number, when: string | null) =>
-      ` 평가 사진 ${num(n)}장을 이어서 두 번, 새로 준비해 한 번 판정해 비교했습니다${when ? ` (${when})` : ''}.`,
-    reused: '폴더 검사와 실시간 검사에서 한 번 준비한 모델로 여러 사진을 이어서 판정합니다.',
-    differs: (n: number) =>
-      `앞서 판정한 사진에 따라 결과가 달라진 평가 사진이 ${num(n)}장 있어, 사진마다 모델을 새로 준비해 판정합니다. 검사 시간이 더 걸릴 수 있습니다.`,
-    unchecked:
-      '이어서 판정해도 결과가 같은지 아직 확인하지 않아 사진마다 모델을 새로 준비해 판정합니다.',
-    checking:
-      '이어서 판정해도 결과가 같은지 확인하고 있습니다. 확인을 마칠 때까지 사진마다 모델을 새로 준비해 판정합니다.',
-    always_fresh: '이 검사 유형은 사진마다 모델을 새로 준비해 판정합니다.',
   },
 
   /** 적용한 기록이 지금 맞지 않는 이유 (서버 코드) */
@@ -207,13 +189,12 @@ export const acceleration = {
     passedBody: (n: number) =>
       `평가 사진 ${n.toLocaleString('ko-KR')}장에서 불합격이 재검이나 합격으로 바뀐 사진이 없고, 점수가 허용 오차보다 합격 쪽으로 움직인 사진도 없습니다.`,
     refusedBody:
-      '아래 이유로 이 확인을 통과하지 못했습니다. 사용 중인 실행 방식은 ‘현재 실행 방식’에서 확인하십시오.',
+      '아래 이유로 이 확인을 통과하지 못했습니다. 지금 쓰는 실행 방식은 ‘현재 실행 방식’에서 확인하십시오.',
     failedBody:
       '확인을 마치지 못했습니다. 다시 확인하십시오. 계속 실패하면 서버 기록을 관리자에게 전달하십시오.',
     cancelledBody: '확인을 취소했습니다.',
     reasons: {
       criterion_changed: '확인 시작 전에 판정 기준이 바뀌었습니다. 새 기준으로 다시 확인하십시오.',
-      model_files_changed: '확인하는 동안 모델 파일이 바뀌었습니다. 다시 확인하십시오.',
       lenient_verdict: '불합격이 재검·합격으로, 또는 재검이 합격으로 바뀐 사진이 있습니다.',
       score_shift: '불량 점수가 허용 오차보다 합격 쪽으로 움직인 사진이 있습니다.',
       reference_failed: '기준 실행에서 결과를 얻지 못한 사진이 있습니다.',
@@ -233,7 +214,7 @@ export const acceleration = {
     rows: {
       compared: '비교한 사진',
       same: '아래 차이가 없는 사진',
-      stricter: '엄격해진 사진 (합격→재검·불합격, 재검→불합격)',
+      stricter: '엄격해진 사진 (재검→불합격 등)',
       lenient: '완화된 사진 (불합격→재검·합격, 재검→합격)',
       modelLenient: '모델만으로는 합격이 된 사진',
       referenceFailed: '기준 실행에서 처리하지 못한 사진',
@@ -341,9 +322,9 @@ export const acceleration = {
       '모델 파일, 실행 환경, 판정 기준 또는 최근 확인 결과가 달라져 이 결과는 적용할 수 없습니다. 다시 확인하십시오.',
     method: '확인 방법',
     methodBody: [
-      '모델의 시험 사진(없으면 검증 사진)을 현재 판정 기준으로 기준 실행과 가속 실행에서 각각 판정합니다.',
+      '모델의 시험 사진(없으면 검증 사진)을 지금의 판정 기준으로 기준 실행과 가속 실행에서 각각 판정합니다.',
       '불합격이 재검·합격으로, 재검이 합격으로 바뀐 사진, 자동 합격 보류를 빼면 모델만으로 합격이 되는 사진, 불량 점수가 허용 오차(0.001, 큰 점수는 기준값과 점수 중 큰 값의 0.1%)보다 합격 쪽으로 움직인 사진, 어느 한쪽에서라도 결과를 얻지 못한 사진이 한 장이라도 있으면 사용을 거절합니다.',
-      '합격이 재검이나 불합격으로, 재검이 불합격으로 바뀐 것처럼 엄격해진 판정은 허용합니다. 해당 사진을 모두 결과에 표시하고 적용 이력에 장수를 남깁니다.',
+      '재검이 불합격이 되는 것처럼 엄격해진 판정은 허용하고 결과에 표시합니다.',
       '적용 기록은 모델 파일, 실행 프로그램 버전, 장치, 판정 기준에 묶입니다. 하나라도 바뀌거나 재확인이 거절되면 다음 사진부터 기준 실행으로 판정하며, 다시 확인해야 적용할 수 있습니다.',
     ],
   },
@@ -367,8 +348,7 @@ export const acceleration = {
     eventsCaption: '가속 실행 적용과 해제',
     eventsHead: { when: '일시', actor: '사람', action: '내용', check: '확인 번호' },
     action: { applied: '적용', released: '기준 실행으로 되돌림' } as Record<string, string>,
-    eventLine: (action: string, runtime: string | null, stricter?: number | null) =>
-      (runtime ? `${runtime} ${action}` : action) +
-      (stricter ? ` · 엄격해진 사진 ${num(stricter)}장` : ''),
+    eventLine: (action: string, runtime: string | null) =>
+      runtime ? `${runtime} ${action}` : action,
   },
 } as const;

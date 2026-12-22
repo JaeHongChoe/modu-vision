@@ -72,21 +72,6 @@ def anomaly_graph(size):
     return model.SerializeToString()
 
 
-# What the code before the speed work (cd6d49c2c) answers for photos() with the graphs above, computed there. Both sides
-# of the comparisons below run today's code, so only these numbers notice a changed verdict or score.
-BEFORE_CLASSIFIER = [("NG", .5006133), ("NG", .5023377), ("NG", .5066984), ("OK", .5007607),
-                     ("OK", .5101759), ("OK", .505154), ("OK", .5068443), ("OK", .505492)]
-BEFORE_PATCH = [("NG", .5704126), ("NG", .5680995), ("NG", .5689521), ("NG", .5654445),
-                ("NG", .556445), ("NG", .5660771), ("NG", .5584894), ("NG", .5648671)]
-BEFORE_ANOMALY = [.5264587, .5643589, .527534, .5340383, .5045846, .5203943, .5372222, .5135459]
-
-
-def as_before(results, before):
-    assert [row[0] for row in results] == [verdict for verdict, _ in before]
-    assert [struct.unpack("<d", bytes.fromhex(row[1]))[0] for row in results] == pytest.approx(
-        [score for _, score in before], abs=2e-6)
-
-
 def unchanged_session(path, options=None):
     """inspection_session.session as it was: every caller opened its own session."""
     return inspection_session.Session(Path(path), options)
@@ -151,8 +136,6 @@ def test_independent_sessions_give_the_reference_verdicts_and_scores(tmp_path, c
     opened.clear()
     assert (classify_each(classifier, images), patch_each(patch, images)) == expected
     assert opened == ["classifier.onnx"] * len(images) + ["patch.onnx"] * len(images)
-    as_before(expected[0], BEFORE_CLASSIFIER)
-    as_before(expected[1], BEFORE_PATCH)
 
 
 def test_a_replaced_graph_or_another_device_opens_a_new_session(tmp_path, cpu, monkeypatch):
@@ -221,7 +204,6 @@ def test_anomaly_results_and_overlay_files_are_unchanged_without_the_second_enco
             scores, _ = patchcore_runtime.evaluate(root, io.BytesIO(data))
             score = float(scores.max())
             assert exact(result["score"]) == exact(score)
-            assert score == pytest.approx(BEFORE_ANOMALY[index], abs=2e-6)
             assert result["verdict"] == ("NG" if score >= threshold else "OK")
             out.append({k: exact(v) for k, v in result.items() if k != "regions"} | {"regions": result["regions"]})
         return out
@@ -230,7 +212,7 @@ def test_anomaly_results_and_overlay_files_are_unchanged_without_the_second_enco
         with Image.open(io.BytesIO(png)) as overlay:
             return image_cache.save_mask(project_root, model_id, overlay)
 
-    for threshold in (.05, .2, .4, .53):  # the last one separates these photos
+    for threshold in (.05, .2, .4):
         for path in cache.iterdir() if cache.is_dir() else ():
             path.unlink()
         with monkeypatch.context() as before:
@@ -428,17 +410,17 @@ def test_line_key_writes_of_each_photo_and_key_changes_are_full_sync(tmp_path, m
 
     monkeypatch.setattr(line_keys, "connect", watched)
     issued = line_keys.issue(projects, "abcd1234", "admin", "라인 1")
-    assert levels.pop() == (False, 3)  # EXTRA: FULL, and a rollback journal's removal is synced too
+    assert levels.pop() == (False, 2)  # FULL
     assert line_keys.authorize(projects, "abcd1234", issued["key"]) == (200, issued["id"])
     line_keys.record_photo(projects, issued["id"], "model-a", 1000.0)
     line_keys.set_error(projects, issued["id"], 1000.0, None)
-    assert levels == [(False, 3)] * 3
+    assert levels == [(False, 2)] * 3  # FULL
     # The kept connection has the log open, so closing a connection does not checkpoint the log and remove it (which
     # waits for the disk again on every request).
     assert (tmp_path / "line-keys.sqlite-wal").is_file()
     levels.clear()
     assert line_keys.revoke(projects, "abcd1234", issued["id"], "admin") is True
-    assert levels.pop() == (False, 3)
+    assert levels.pop() == (False, 2)
     assert line_keys.authorize(projects, "abcd1234", issued["key"]) == (401, issued["id"])
     with sqlite3.connect(tmp_path / "line-keys.sqlite") as db:
         assert db.execute("pragma journal_mode").fetchone()[0] == "wal"

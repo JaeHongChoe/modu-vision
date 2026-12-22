@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
+from backend import release_gate
 from backend.assistant.catalogue import policy
 from . import routes, store
 from .display_names import model_number, model_reference
@@ -328,12 +329,12 @@ def create_reader(project_id: str, request: Request, body: Reader):
                 for pid, original in evidence.items()
             ):
                 raise ApiV2Error(409, "calibration_changed", "보정 사진과 확정 전사를 다시 확인하십시오.")
-            from . import designation, model_binding
             store.add_job(fresh, model, "training", last_state="done", ocr=True)
             for sample in body.calibration:
                 fresh["photos"][sample.photoId].setdefault("ocrTranscripts", {})[model] = dict(
                     revision=1, draft=sample.texts, accepted=None, trainingTexts=sample.texts
                 )
+            from . import designation
             designate = not fresh.get("activeModelId") and designation.can_designate(
                 fresh, getattr(request.state, "team_actor", None)
             )
@@ -341,8 +342,7 @@ def create_reader(project_id: str, request: Request, body: Reader):
             if expected is not None and expected != ("1" if designate else "0"):
                 raise ApiV2Error(412, "revision_changed", "운영 리더 지정 상태나 지정 권한이 바뀌어 리더를 만들지 않았습니다.")
             if designate:
-                designation.record_designation(project, fresh, request, model, origin="reader",
-                                               files=model_binding.identity(project, model))
+                designation.record_designation(project, fresh, request, model, origin="reader")
     except BaseException:
         shutil.rmtree(root)
         raise
@@ -376,7 +376,10 @@ def _readme(project, model, files):
         "2. 읽기", "   python predict.py photo.jpg", "   결과는 한 줄의 JSON으로 표준 출력에 나옵니다.", "",
         "3. 결과 읽기",
         "   readings는 위치별로 읽은 글자와 confidence입니다.",
-        "   verdict는 OK(합격), NG(불량), REVIEW(사람이 확인해야 함) 중 하나이며, reason에 까닭이 있습니다.", "",
+        *(["   verdict는 OK(합격), NG(불량), REVIEW(사람이 확인해야 함) 중 하나이며, reason에 까닭이 있습니다."]
+          if release_gate.automatic_pass() else
+          ["   verdict는 NG(불량), REVIEW(사람이 확인해야 함) 중 하나이며, reason에 까닭이 있습니다.",
+           "   이번 버전의 묶음은 합격을 내지 않습니다. 모든 위치가 맞아도 verdict는 REVIEW입니다."]), "",
         "4. 들어 있는 파일",
         *(f"   {name.ljust(width)}  {roles.get(name, 'PP-OCRv5 검출·인식 모델 파일')}" for name in sorted(set(files))), "",
         "5. 이용 조건",
@@ -391,6 +394,7 @@ def package(project, model):
     try:
         recipe = read(project, model)
         recipe["manifestDigest"] = store.job_entry(project, model).get("manifestDigest")
+        recipe["suspendOK"] = not release_gate.automatic_pass()   # read by the standalone part of predict.py
         det, rec = recipe.get("detector", "mobile"), recipe.get("recognizer", "mobile")
         tuned = (
             Path(project["models_dir"]) / model / "tuned.onnx"

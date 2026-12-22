@@ -11,8 +11,7 @@ import json
 import sys
 from uuid import uuid4
 
-from backend.api.v2 import line_inference
-from backend.tests.line_photos import damage
+from backend.api.v2 import decision_records, line_inference, store
 from backend.tests.test_api_v2 import png
 
 from .evaluation_charts_fixture import project_of
@@ -51,7 +50,8 @@ def seed(project_dir, project_id, count, without_photo=0, damaged=0):
             partId=f"DAMAGED-{i}", lineKey=dict(id=f"{i:032x}", name=f"검사 라인 {i + 1}"),
             photoHash=digest, overrideHistory=[], policy={}, regions=[],
             reasons=["low_confidence"], verdict="재검", fieldScoreValid=True, modelVerdict="REVIEW"), data=data)
-        damage(project, digest, b"damaged")
+        with decision_records.connection(store.v2_dir(project)) as db:
+            db.execute("update mes.field_images set data=? where digest=?", (b"damaged", digest))
         ids.append(decision)
     return ids
 

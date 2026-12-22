@@ -96,8 +96,7 @@ def exercise(api, origin, base, family, model):
     wait(api, base, call(api, "POST", base + "/imports", files=upload, data=data))
     photos = call(api, "GET", base + "/photos")["items"]
     if family in ("patch", "synthetic"):
-        seen = api.request("GET", base, timeout=120).headers["etag"]
-        call(api, "PATCH", base, json={"normalLabel": "OK"}, headers={"If-Match": seen})
+        call(api, "PATCH", base, json={"normalLabel": "OK"})
     if family in ("oriented", "detection"):
         from backend.engine.oriented_geometry import RotatedBox
         for photo in photos:

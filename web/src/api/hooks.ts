@@ -12,6 +12,7 @@ import {
 } from '@tanstack/react-query';
 import type { DuplicateChoice } from '../domain/dataset';
 import { trainingInProgress } from '../domain/tasks';
+import type { OverrideInput } from './anomaly';
 import type { DesignationInput } from './designation';
 import { common, detection, segmentation } from '../messages';
 import { useApi } from './context';
@@ -98,17 +99,18 @@ export function useAnomalyGroup(projectId: string) {
   });
 }
 
-interface AnomalyChange {
-  threshold: number | null;
-  expectedRevision?: string;
-}
+type AnomalyChange =
+  | { threshold: number | null; expectedRevision?: string }
+  | { modelId: string; override: OverrideInput };
 
 export function useAnomalyChange(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (change: AnomalyChange) => {
-      if (api.setAnomalyThreshold)
+      if ('override' in change && api.setAnomalyOverride)
+        return api.setAnomalyOverride(projectId, change.modelId, change.override);
+      if ('threshold' in change && api.setAnomalyThreshold)
         return api.setAnomalyThreshold(projectId, change.threshold, change.expectedRevision);
       throw new ApiError('not-available', common.soon);
     },
@@ -312,22 +314,11 @@ export function useSetNormalLabel(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ label, revision }: { label: string | null; revision: string | null }) =>
-      api.setNormalLabel(projectId, label, revision),
-    // 저장하지 못한 설정을 자동으로 다시 보내지 않는다. 다음 조작 전에 다른 창의 선택과 지금의 이름표를 읽는다.
-    onError: () =>
-      Promise.all([
-        qc.invalidateQueries({ queryKey: keys.project(projectId) }),
-        qc.invalidateQueries({ queryKey: keys.dataset(projectId) }),
-      ]),
+    mutationFn: (label: string | null) => api.setNormalLabel(projectId, label),
+    // 저장하지 못한 설정을 자동으로 다시 보내지 않는다. 다음 조작 전에 다른 창의 선택을 읽는다.
+    onError: () => qc.invalidateQueries({ queryKey: keys.project(projectId) }),
     onSuccess: (p) => {
       qc.setQueryData(keys.project(projectId), p);
-      // 본 번호 그대로 저장했으므로 화면의 이름표는 저장한 뒤의 번호에서도 같다.
-      qc.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
-        d?.kind === 'classification' && p.settingsRevision
-          ? { ...d, settingsRevision: p.settingsRevision }
-          : d,
-      );
       void qc.invalidateQueries({ queryKey: keys.projects });
       void qc.invalidateQueries({ queryKey: keys.results(projectId) });
       void qc.invalidateQueries({ queryKey: keys.models(projectId) });
@@ -476,7 +467,8 @@ export function useMovePhotos(projectId: string) {
       target: string;
       onProgress?: (done: number, total: number) => void;
       revisions?: Record<string, number>;
-    }) => api.movePhotos(projectId, v.ids, v.target, v.onProgress, v.revisions),
+      reason?: string | undefined;
+    }) => api.movePhotos(projectId, v.ids, v.target, v.onProgress, v.revisions, v.reason),
     onSuccess: (d) => {
       qc.setQueryData(keys.dataset(projectId), d);
       void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
@@ -742,7 +734,9 @@ export function useResolveWrongPhoto(projectId: string) {
       wrongId: string;
       action: WrongAction;
       correction?: WrongPhoto['correction'];
-    }) => api.resolveWrongPhoto(projectId, v.wrongId, v.action, v.correction),
+      /** 놓친 불량을 양품으로 바꿀 때 사람이 적은 사유 */
+      reason?: string;
+    }) => api.resolveWrongPhoto(projectId, v.wrongId, v.action, v.correction, v.reason),
     onSuccess: (r) => {
       qc.setQueryData(keys.results(projectId), r);
       void qc.invalidateQueries({ queryKey: keys.dataset(projectId) });
@@ -999,8 +993,6 @@ function invalidateEvidence(qc: ReturnType<typeof useQueryClient>, projectId: st
   void qc.invalidateQueries({ queryKey: keys.results(projectId) });
   void qc.invalidateQueries({ queryKey: ['rejectSafety', projectId] });
   void qc.invalidateQueries({ queryKey: ['calibration', projectId] });
-  // 되돌린 합격이 운영 추이와 결정 기록에 다음 주기까지 남지 않게 한다.
-  void qc.invalidateQueries({ queryKey: ['decisions', projectId] });
 }
 
 /**
@@ -1128,16 +1120,6 @@ export function useSettleInspection(projectId: string, runId: string) {
   return useMutation({
     mutationFn: (v: { rowId: number; decision: string; reason: string; guard: DecisionGuard }) =>
       api.settleInspection(projectId, runId, v.rowId, v.decision, v.reason, v.guard),
-    onSettled: (row) => settleDecision(qc, projectId, runId, row),
-  });
-}
-
-export function useCloseInspectionRecord(projectId: string, runId: string) {
-  const api = useApi();
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (v: { rowId: number; note: string }) =>
-      api.closeInspectionRecord(projectId, runId, v.rowId, v.note),
     onSettled: (row) => settleDecision(qc, projectId, runId, row),
   });
 }
@@ -1281,23 +1263,6 @@ export function useCandidateEstimates(projectId: string, candidates: AdvancedOpt
     })),
   });
   return indices.map((i) => estimates[i]!);
-}
-
-/**
- * 지금 시작할 자동 학습 전체의 예상 시간. 서버가 모든 후보의 기록을 찾았을 때만 값이 있다.
- * 읽지 못하면 말하지 않는다: 예상 시간이 없어도 학습은 시작할 수 있어야 한다.
- */
-export function useAutomaticEstimate(projectId: string, runs: number, enabled: boolean) {
-  const api = useApi();
-  const query = useQuery({
-    queryKey: ['automaticEstimate', projectId, runs] as const,
-    queryFn: () => api.estimateAutomatic(projectId, runs),
-    enabled,
-    retry: false,
-    refetchOnMount: 'always',
-  });
-  // 사진 수가 바뀐 뒤 다시 들어오면 새 값을 읽을 때까지 이전 값을 보이지 않는다.
-  return enabled && query.isSuccess && query.fetchStatus === 'idle' ? query.data : undefined;
 }
 
 /** 모델에 이름·메모를 붙인다 */

@@ -19,7 +19,8 @@ export function fakeRoutingForecast(
   open = false,
   labelled?: number,
 ): RoutingForecast {
-  const held = !evidence || evidence.validation?.misses === null || !!evidence.reason;
+  const held =
+    !evidence || evidence.validation?.misses === null || (!!evidence.reason && !evidence.override);
   const split = saved?.split ?? 'test';
   const binary = binaryEvaluation(open, evidence?.threshold ?? 0.6, held);
   const photos = saved?.total ?? binary.total;
@@ -73,8 +74,7 @@ export function fakeRoutingForecast(
         : {
             split,
             defects: stored.defects,
-            // 비교한 불량이 없으면 놓침은 0장이 아니라 미측정이다
-            missed: stored.defects ? stored.misses : null,
+            missed: stored.misses,
             missedLocations: saved?.missedLocations,
             minimum: MINIMUM,
             needed: Math.max(0, MINIMUM - stored.defects),

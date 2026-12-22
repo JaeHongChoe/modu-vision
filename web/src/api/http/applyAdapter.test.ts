@@ -479,7 +479,7 @@ describe('폴더 검사 어댑터', () => {
   it('이미 확정된 재검은 formal 문장과 code를 그대로 알린다', async () => {
     const s = fakeServer(
       () =>
-        new Response(JSON.stringify({ code: 'already_decided', message: '확인 대기 중인...' }), {
+        new Response(JSON.stringify({ code: 'already_decided', message: '재검 대기 중인...' }), {
           status: 409,
         }),
     );

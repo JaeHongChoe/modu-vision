@@ -227,9 +227,7 @@ def inspection(job_id, status, now=None):
         return None
     processed, total = status.get("processed") or 0, status.get("total") or 0
     if status.get("watch"):
-        # A photo that was replaced before it was read took no inspection time.
-        judged = max(0, processed - (status.get("replacedPhotos") or {}).get("count", 0))
-        return _watch(job_id, judged, status.get("queueLength"), state, now)
+        return _watch(job_id, processed, status.get("queueLength"), state, now)
     started = _started_ns(job_id)
     now_ns = time.time_ns() if now is None else int(now * 1e9)
     elapsed = (now_ns - started) / 1e9 if started else None

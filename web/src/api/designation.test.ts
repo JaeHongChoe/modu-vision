@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  changedFilesBesideWarning,
-  designationRows,
-  designationWarning,
-  differentNormalRole,
-} from './designation';
+import { designationRows, designationWarning, differentNormalRole } from './designation';
 
 describe('운영 모델 지정 경고 (서버와 같은 규칙)', () => {
   const facts = (defects: number, missed: number, overcalls: number | null = 0) => ({
@@ -48,19 +43,6 @@ describe('운영 모델 지정 경고 (서버와 같은 규칙)', () => {
     expect(designationRows('overcalls', { ...val, defects: 1 }, null, counts)).toEqual([
       { split: 'val', value: null },
     ]);
-  });
-
-  it('놓친 불량을 먼저 경고해도 운영 모델의 파일이 바뀐 사실을 함께 알린다', () => {
-    const preview = {
-      modelId: 'a',
-      currentModelId: 'a',
-      alreadyDesignated: false,
-      warning: 'missed_defects' as const,
-    };
-    expect(changedFilesBesideWarning(preview)).toBe(true);
-    expect(changedFilesBesideWarning({ ...preview, warning: 'model_files_changed' })).toBe(false);
-    expect(changedFilesBesideWarning({ ...preview, alreadyDesignated: true })).toBe(false);
-    expect(changedFilesBesideWarning({ ...preview, currentModelId: 'b' })).toBe(false);
   });
 
   it('검증 불량을 하나라도 놓치면 경고하고 사유를 받는다', () => {

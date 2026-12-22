@@ -129,14 +129,16 @@ test('검사 금지인 모델은 검사 시작 화면에서 시작하지 못한�
   await expect(page.getByRole('button', { name: '검사 시작', exact: true })).toBeEnabled();
 });
 
-test('검출·분할 설정: 목표 미검률과 표본 비율이 보이고, 자동 합격 예외는 없다', async ({
+test('검출·분할 설정: 목표 미검률과 표본 비율이 보이고, 먼저 허용은 서버가 받는 사유에만', async ({
   page,
 }) => {
   await page.goto('/p/sample-detection/settings?fake=fast&record=dense-moderate&role=manager');
   const card = page.getByRole('region', { name: '자동 합격 기준' });
   await expect(card.getByRole('spinbutton', { name: '목표 미검률 (%)' })).toBeVisible();
   await expect(card.getByRole('spinbutton', { name: '표본 확인 비율 (%)' })).toBeVisible();
-  // 근거가 부족해도 담당자가 먼저 허용하는 단추는 없다
+  // 근거 부족(miss_bound_exceeded)은 검출에서 먼저 허용을 받지 않는다
   await expect(card.getByRole('button', { name: /먼저 허용/ })).toHaveCount(0);
-  await expect(card).toContainText('어떤 검사 유형에서도 자동 합격 예외를 허용하지 않습니다');
+  await expect(card).toContainText(
+    '불량을 놓칠 위험이 목표 이내라고 확인되지 않은 모델은 담당자가 먼저 허용할 수 없습니다',
+  );
 });

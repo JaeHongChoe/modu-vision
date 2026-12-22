@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from http.client import HTTPConnection, HTTPSConnection
 import errno
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -139,8 +140,6 @@ def config_check(ctx):
     from gateway import Config
     try:
         ctx.config = Config(**ctx.site)
-    except line_platform.EndpointError as error:
-        return "fail", str(error)
     except (TypeError, ValueError) as error:
         return "fail", f"설정 값이 올바르지 않습니다: {error}"
     if ctx.camera_path is not None:
@@ -278,7 +277,7 @@ def line_key_check(ctx):
         # The server treated the request as a screen request: the path is not a line address.
         return "fail", "라인 주소의 경로가 올바르지 않습니다. /api/v2/projects/<프로젝트>/models/<모델>/infer 형식인지 확인하십시오."
     if status == 401:
-        return "fail", "서버가 라인 키를 거부했습니다. 회수되었거나 다른 프로젝트의 키입니다."
+        return "fail", "서버가 라인 키를 거부했습니다. 폐기되었거나 다른 프로젝트의 키입니다."
     if status == 429:
         return "warn", "요청이 너무 많아 서버가 잠시 거절했습니다. 1분 뒤 다시 확인하십시오."
     if status == 404:
@@ -405,14 +404,7 @@ def plc_check(ctx):
         age = status.get("heartbeatAge")
         if age is None or age >= config.watchdog:
             return "fail", "PLC 하트비트가 바뀌지 않습니다. PLC 프로그램의 하트비트 증가를 확인하십시오."
-        if status.get("marksMissing"):
-            return "fail", ("PLC가 명령 워드를 바꾸면서 시작 표시와 완료 표시를 바꾸지 않습니다. 이 명령은 처리하지 않습니다. PLC "
-                            "프로그램을 명령 7워드, 상태 18워드의 예제에 맞추십시오.")
-        detail = f"게이트웨이가 PLC와 연결되어 있고 하트비트가 {age:.1f}초 전에 바뀌었습니다."
-        if status.get("notTaken"):
-            return "warn", (f"{detail} 시작한 뒤 PLC가 결과를 받았다고 확인하지 않은 부품이 {status['notTaken']}건 있습니다. PLC 프로그램이 "
-                            "결과를 읽고 단계를 3으로 바꾸는지 확인하십시오.")
-        return "pass", detail
+        return "pass", f"게이트웨이가 PLC와 연결되어 있고 하트비트가 {age:.1f}초 전에 바뀌었습니다."
     if config.mode in SERVER_ROLE:
         return _before_start(config)
     _path(HERE)
@@ -430,35 +422,18 @@ def plc_check(ctx):
     return "pass", f"PLC 명령 워드를 읽었습니다: 부품 번호 {words[0]}, 하트비트 {words[1]}"
 
 
-# One fact about this version, not about the site: it is shown wherever photos come from.
-NO_PASS = (" 이 버전은 라인에서 합격을 내보내지 않습니다. 사진이 어느 트리거의 부품을 촬영한 것인지 증명하는 카메라가 아직 없으므로, "
-           "모델이 합격으로 본 부품은 재검입니다(사유 capture_unproven). 불합격은 그대로 PLC에 전달됩니다.")
-FILE_PHOTOS = ("사진 폴더에 쓸 수 있습니다. 카메라는 PLC가 '준비'를 받은 뒤에 촬영하고 저장해야 합니다. 그 전에 저장된 사진은 이 부품에 "
-               "사용하지 않고 따로 검사합니다.")
-
-
-def _waiting(folder, status):
-    """What the gateway still owes the server, and rejects that no PLC and no part number got."""
-    def photos(name):
-        try:
-            return sum(entry.name.lower().endswith((".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"))
-                       for entry in os.scandir(folder / name))
-        except OSError:
-            return 0
-
-    apart, old, status = photos("unattributed"), photos("discarded"), status or {}
-    if apart:
-        yield (f"어느 부품인지 확인되지 않은 사진 {apart}장이 unattributed 폴더에서 검사를 기다립니다. 게이트웨이가 부품 사이에 "
-               "부품 번호 없이 검사합니다. 줄지 않으면 검사 서버 연결을 확인하십시오.")
-    if old:
-        yield (f"이전 버전이 남긴 사진 {old}장이 discarded 폴더에 있습니다. 서버가 받았는지 알 수 없고 자동으로 검사하거나 지우지 "
-               "않으므로, 확인한 뒤 옮기거나 삭제하십시오.")
-    if status.get("undelivered"):
-        yield (f"PLC에 전달하지 않은 합격 {status['undelivered']}건을 서버에 아직 알리지 못했습니다. 서버 기록에는 합격으로 남아 있으므로 "
-               "서버 연결과 버전을 확인하십시오.")
-    if status.get("unattributedRejects"):
-        yield (f"부품을 알 수 없는 사진에서 불합격이 {status['unattributedRejects']}건 나왔습니다. PLC에는 전달되지 않습니다. 서버의 "
-               "결정 기록에서 부품 번호가 없는 불합격을 확인하십시오.")
+def _loopback_photo(image):
+    url = urlsplit(image)
+    if url.scheme != "http" or not url.hostname:
+        return False
+    host = url.hostname.rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return address.is_loopback or bool(getattr(address, "ipv4_mapped", None) and address.ipv4_mapped.is_loopback)
 
 
 @check("spool")
@@ -467,13 +442,9 @@ def spool_check(ctx):
     if config is None:
         return "skip", "설정을 먼저 고치십시오."
     if config.spool is None:
-        from gateway import TemplateFrames
-        folder = TemplateFrames(config.image, config.deadline).folder
-        if not folder.is_dir():
-            return "fail", f"사진 폴더가 없습니다: {folder}"
-        if not os.access(folder, os.W_OK | os.X_OK):
-            return "fail", f"이 계정이 사진 폴더의 파일을 옮길 수 없습니다: {folder}"
-        return "warn", " ".join([FILE_PHOTOS + NO_PASS, *_waiting(folder, _status_file(config.status_file, ctx.now))])
+        if not line_platform.WINDOWS and _loopback_photo(config.image):
+            return "warn", "루프백 HTTP 사진 주소입니다. 다른 계정이 사진 서버를 대신할 수 있으므로 보호된 스풀을 사용하십시오."
+        return "skip", "카메라 수집기 대신 사진 경로(image)를 씁니다."
     folder = Path(config.spool)
     if not folder.is_dir():
         return "fail", f"스풀 폴더가 없습니다: {folder}"
@@ -486,8 +457,7 @@ def spool_check(ctx):
         return "fail", "이 계정이 스풀 폴더에 쓸 수 없습니다."
     if ctx.camera is not None and Path(ctx.camera["spool"]) != folder:
         return "fail", "게이트웨이와 카메라 수집기의 스풀 폴더가 다릅니다."
-    waiting = list(_waiting(folder, _status_file(config.status_file, ctx.now)))
-    return "warn" if waiting else "pass", " ".join(["스풀 폴더에 쓸 수 있습니다.", *waiting])
+    return "pass", "스풀 폴더에 쓸 수 있습니다."
 
 
 @check("camera")
@@ -510,11 +480,6 @@ def _hardware_trigger(settings):
 
 
 def _camera_check(ctx, settings, path):
-    state, detail = _camera_state(ctx, settings, path)
-    return ("warn", detail + NO_PASS) if state == "pass" else (state, detail)
-
-
-def _camera_state(ctx, settings, path):
     status = _status_file(path, ctx.now)
     if status is not None:
         if status.get("camera") != "up":
@@ -656,10 +621,6 @@ def mqtt_check(ctx):
     if isinstance(lost, int) and lost > 0:
         return "warn", (f"실행 중인 게이트웨이가 시작 후 MQTT 알림 {lost}건을 저장하지 못했습니다. "
                         "해당 부품은 PLC 기록과 대조하고 게이트웨이 로그와 디스크를 확인하십시오.")
-    others = state.get("otherRecipients")
-    if isinstance(others, int) and others > 0:
-        return "warn", (f"MQTT 수신처를 바꾸기 전의 알림 {others}건이 이전 대기열에 남아 있습니다. 새 수신처로는 보내지 않습니다. "
-                        "해당 부품은 PLC 기록과 대조하거나 이전 수신처로 되돌려 전송을 마치십시오.")
     return "pass", "MQTT 대기열과 브로커 인증을 확인했습니다. 메시지는 발행하지 않았습니다."
 
 

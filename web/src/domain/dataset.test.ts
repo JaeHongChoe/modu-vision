@@ -149,15 +149,9 @@ describe('개수와 빈 상태', () => {
   });
 
   it('사진이 하나도 없으면 비어 있다', () => {
-    expect(
-      isEmptyDataset({
-        kind: 'classification',
-        photos: {},
-        labels: [],
-        unlabeled: [],
-        settingsRevision: null,
-      }),
-    ).toBe(true);
+    expect(isEmptyDataset({ kind: 'classification', photos: {}, labels: [], unlabeled: [] })).toBe(
+      true,
+    );
     expect(isEmptyDataset(smallDataset())).toBe(false);
     expect(isEmptyDataset(detectionDataset(0, 0))).toBe(true);
   });

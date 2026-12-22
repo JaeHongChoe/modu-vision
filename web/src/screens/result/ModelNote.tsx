@@ -116,10 +116,6 @@ export function ModelNote({
   const canOffer = !activeId || newer !== undefined;
   const canStart = canOffer && canOperate && !blocked;
   const forbidden = readiness?.forbidden ?? false;
-  // 아직 운영 모델이 없으면 첫 검사(놓친 불량이 있으면 모델 개선)를 지정 단추보다 먼저 보인다.
-  // 폴더 검사는 지정 없이 할 수 있고 그 합격 후보는 재검으로 남는다.
-  // 운영 모델이 있고 새 모델을 권할 때는 접어 둔다: 그때 폴더 검사는 새 모델이 아니라 운영 모델로 돈다.
-  const actionFirst = canStart && !forbidden && !activeId;
   // 승인된 사전 학습 파일 없이 학습해 운영 모델로 지정할 수 없는 모델: 평가 숫자가 좋아도 이 줄은 폴더 검사를 권하지 않는다.
   // "운영 검사에 사용할 수 없습니다" 바로 아래에 검사 시작 단추가 놓이지 않게, 관리자에게 갈 곳(파일 등록)만 둔다.
   const unusable = canOffer && blocked;
@@ -300,11 +296,9 @@ export function ModelNote({
             )
           ) : (
             <div className="row">
-              {actionFirst && readiness.action}
               {canStart && !forbidden ? (
                 <Button
-                  size={actionFirst ? 'big' : undefined}
-                  variant={actionFirst || readiness.caution || newerMissed ? 'default' : 'primary'}
+                  variant={readiness.caution || newerMissed ? 'default' : 'primary'}
                   onClick={() => setDesignating(target?.id ?? usedId)}
                 >
                   {M.designate}
@@ -317,7 +311,7 @@ export function ModelNote({
           <Fold summary={AB.details} open={requestedReport || undefined}>
             {details}
             <div className="row">
-              {canStart && !forbidden && !actionFirst && readiness.action}
+              {canStart && !forbidden && readiness.action}
               {canStart && forbidden && (
                 <Button size="sm" onClick={() => setDesignating(target?.id ?? usedId)}>
                   {M.designate}
