@@ -34,6 +34,10 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 const obj = (v: unknown): Record<string, unknown> | null =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 
+/** 방금 기록한 합격이 두 번째 사람을 기다리는가 (서버는 합격일 때만 이 값을 넘긴다). */
+const secondWaits = (r: Record<string, unknown>) =>
+  r.secondCheck === 'pending' || r.secondCheck === 'unmatched';
+
 export function jobTitle(step: StepItem): string {
   if (step.tool === 'watch_control') return L.inspectionStatus.watchChange;
   if (step.tool === 'search_models') return L.jobStatus.startingSearch;
@@ -215,21 +219,42 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
       lines.push(L.decision.regionSaved);
       break;
     case 'confirm_line':
-      lines.push(r.undone === true ? L.decision.lineUndone : L.decision.lineSaved);
-      lines.push(...recorded(r));
+      lines.push(
+        r.recordedAs === 'disagreement'
+          ? L.decision.disagreed
+          : secondWaits(r)
+            ? r.undone === true
+              ? L.decision.undoneWaiting
+              : L.decision.savedWaiting
+            : r.undone === true
+              ? L.decision.lineUndone
+              : L.decision.lineSaved,
+        ...recorded(r),
+      );
       break;
     case 'review_inspection':
-      lines.push(L.decision.saved, ...recorded(r));
+      lines.push(
+        r.recordedAs === 'disagreement'
+          ? L.decision.disagreed
+          : secondWaits(r)
+            ? L.decision.savedWaiting
+            : L.decision.saved,
+        ...recorded(r),
+      );
       break;
     case 'undo_inspection':
       lines.push(
-        r.needsReview === true
-          ? L.decision.needsReview
-          : r.verdict === 'REVIEW'
-            ? M.results.inspection.undone
-            : r.needsReview === false && (r.verdict === 'OK' || r.verdict === 'NG')
-              ? L.decision.automatic(M.results.verdict[r.verdict]!)
-              : L.decision.undone,
+        r.recordedAs === 'disagreement'
+          ? L.decision.disagreed
+          : secondWaits(r)
+            ? L.decision.undoneWaiting
+            : r.needsReview === true
+              ? L.decision.needsReview
+              : r.verdict === 'REVIEW'
+                ? M.results.inspection.undone
+                : r.needsReview === false && (r.verdict === 'OK' || r.verdict === 'NG')
+                  ? L.decision.automatic(M.results.verdict[r.verdict]!)
+                  : L.decision.undone,
       );
       break;
     case 'describe_model':
@@ -295,12 +320,10 @@ export const REVIEW_ACTIONS: Record<string, string> = {
   decide: '두 번째 판정 기록',
 };
 
-/** 저장한 뒤 서버가 답한 판정. 의견과 다를 수 있다(두 사람 확인 대기). */
+/** 저장한 뒤 서버가 답한 지금 판정. 의견과 다를 수 있다. */
 function recorded(r: Record<string, unknown>): string[] {
   const verdict = typeof r.standing === 'string' ? M.results.verdict[r.standing] : undefined;
-  return verdict
-    ? [L.decision.recorded(verdict), ...(r.waits === true ? [L.decision.waits] : [])]
-    : [];
+  return verdict ? [L.decision.recorded(verdict)] : [];
 }
 
 /** 승인 카드가 말해야 할 것: 무엇이 영향을 받는가. 서버가 알려 준 값만 쓰고 모르는 값은 '?'로 둔다. */

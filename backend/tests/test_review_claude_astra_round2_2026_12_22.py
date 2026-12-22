@@ -32,7 +32,7 @@ def test_settings_card_counts_the_decisions_that_already_wait(session, monkeypat
     app, client = session
     pid, base, run, summary, _ = held_run(app.state.core, client, monkeypatch, "대기 건수", ["a.png"])
     client.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
-    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=50))
+    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=0))
     assert card["target"]["waitingChecks"] == dict(inspections=0, labels=0)
     assert finish(client, rid, card)["state"] == "done"
     client.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
@@ -56,13 +56,9 @@ def test_settings_are_refused_when_a_decision_starts_to_wait_at_the_write(sessio
     assert waiting(client, base) == "pending"
 
 
-class Released(AssertionError):
-    pass
-
-
-@pytest.mark.xfail(strict=True, raises=Released, reason=(
-    "비율을 낮추어도 이미 뽑힌 판정이 계속 기다리게 하는 추첨 규칙은 판정 정리 브랜치에 있습니다. 병합하면 이 표시를 지웁니다."))
-def test_lowering_the_percentage_keeps_the_decisions_the_card_said_keep_waiting(session, monkeypatch):  # noqa: F811
+def test_turning_the_check_off_releases_exactly_what_the_card_said(session, monkeypatch):  # noqa: F811
+    """C3: 두 사람 확인은 꺼짐 또는 모든 합격입니다. 낮춘 비율에서 계속 기다리는 판정은 없으므로, 끄면 풀리는 건수를 카드가
+    먼저 말하고, 담당자의 조치로 기록하며, 다시 켜면 같은 합격이 다시 기다립니다."""
     app, client = session
     pid, base, run, summary, _ = held_run(app.state.core, client, monkeypatch, "대기 유지", ["a.png"])
     client.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
@@ -71,8 +67,24 @@ def test_lowering_the_percentage_keeps_the_decisions_the_card_said_keep_waiting(
     rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=0))
     assert card["target"]["waitingChecks"]["inspections"] == 1
     assert finish(client, rid, card)["state"] == "done"
-    if waiting(client, base) != "pending":
-        raise Released(waiting(client, base))
+    row, = client.get(base + "/decisions").json()["items"]
+    assert row.get("secondCheck") is None and row["verdict"] == "합격" and row["humanVerdict"] == "OK"
+    last = store.metadata(project_of(app.state.core, pid))[0]["accessHistory"][-1]
+    assert (last["event"], last["previous"], last["current"]) == ("second_check_percent", 100, 0)
+    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=100))
+    assert card["target"]["waitingChecks"]["inspections"] == 0 and card["target"]["checkChange"]["added"] == 1
+    assert finish(client, rid, card)["state"] == "done"
+    row, = client.get(base + "/decisions").json()["items"]
+    assert (row["secondCheck"], row["verdict"], row["recordedVerdict"]) == ("pending", "재검", "합격")
+
+
+@pytest.mark.parametrize("percent", [1, 50, 99])
+def test_no_card_for_a_share_of_the_passes(session, percent):  # noqa: F811
+    """C3: 설정 화면이 받지 않는 중간 비율은 도우미도 카드로 만들지 않습니다."""
+    _, client = session
+    pid = client.post(API, json=dict(name="중간 비율")).json()["id"]
+    _, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=percent))
+    assert (card["type"], card["status"]) == ("error", 422) and "0%" in card["text"], card
 
 
 def test_each_waiting_decision_is_checked_by_its_own_approval(session, inspection_project):  # noqa: F811

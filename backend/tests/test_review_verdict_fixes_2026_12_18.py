@@ -24,7 +24,7 @@ from backend import team_upgrade_precheck
 from backend.api.v2 import carried, inspection, live_copies
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import (
-    forget_index, ledger, legacy, other, photo, run_id, three_runs, trends)
+    earlier_runs, forget_index, ledger, legacy, other, photo, run_id, three_runs, trends)
 from backend.tests.test_crosscheck_paths import line_pass, returns, stop, until, watching  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import (
@@ -57,7 +57,9 @@ def test_a_reject_made_while_a_backup_runs_still_holds_after_the_restore(tmp_pat
         if where == "copy":
             second = upload(api, base, ["part.png"])
             terminal(api, second)
-            assert passed(api, second) == 1  # the person's pass is repeated
+            # C1 (round 6; adjusted by the worker): the person's pass is not repeated, the photo waits for a person
+            # (before C1: a repeated pass, which the person then rejected).
+            assert passed(api, second) == 0 and photo(api, second)["decision"] is None
         scrubbed, made = team_restore._scrubbed_copy, []
 
         @contextmanager
@@ -68,7 +70,7 @@ def test_a_reject_made_while_a_backup_runs_still_holds_after_the_restore(tmp_pat
                 # A person keeps working while the backup runs. The project's decision ledger (and the index
                 # in it) is already in the archive; the inspection folders are archived after it.
                 if where == "copy":
-                    made.append(decide(api, second, api.get(second).json(), 1, "NG", 1).status_code)
+                    made.append(decide(api, second, api.get(second).json(), 1, "NG", 0).status_code)
                 else:
                     made.append(decide(api, first, summary, 1, "NG", 1, override=True).status_code)
 
@@ -84,8 +86,7 @@ def test_a_reject_made_while_a_backup_runs_still_holds_after_the_restore(tmp_pat
         assert photo(api, rejected)["decision"] == "NG"  # the restored inspection holds the person's reject
         # The same photo is inspected again after the restore, twice. A person rejected it, so it is no pass,
         # and each inspection finishes normally. The index is read from the restored inspections, so the
-        # outcome is the one the people's decisions give: the reject of a repeat stands against the pass it
-        # repeated (the photo waits for a person); the reject of the original is itself repeated.
+        # outcome is the one the people's decisions give: the reject is repeated, wherever it was given.
         results = []
         for _ in range(2):
             later = upload(api, base, ["part.png"])
@@ -96,10 +97,9 @@ def test_a_reject_made_while_a_backup_runs_still_holds_after_the_restore(tmp_pat
             assert state in ("completed", "needs_review"), results
             row = photo(api, f"{base}/inspections/{later}")
             assert passed(api, f"{base}/inspections/{later}") == 0, row
-            if where == "copy":
-                assert row["decision"] is None and row["needsReview"], row
-            else:
-                assert row["decision"] == "NG" and row["decisionSourceRun"] == run_id(first), row
+            # The pass the rejected photo had repeated came before that reject: its photo went back to a person at
+            # the start, and the reject is the one decision left to repeat.
+            assert row["decision"] == "NG" and row["decisionSourceRun"] == run_id(rejected), row
             assert took < 10, results
     until(lambda: not inspection._workers, 30)
 
@@ -165,7 +165,8 @@ def test_an_upgrade_interrupted_after_the_index_is_written_still_reports_what_it
     app, api = server
     _, base, project = goodbad(app, api, "중단된 갱신")
     stand_in(monkeypatch, held_pass)
-    first, _, copies = three_runs(api, base)
+    # C1 (round 6; adjusted by the worker): the repeats are made as an earlier release made them.
+    first, _, copies = earlier_runs(api, base, monkeypatch)
     with monkeypatch.context() as earlier:  # the earlier version did not tell the repeats
         earlier.setattr(carried, "reindex", lambda *args, **kwargs: None)
         earlier.setattr(carried, "flush", lambda *args, **kwargs: 0)
@@ -191,7 +192,8 @@ def test_precheck_counts_stored_copies_of_an_undone_decision(server, monkeypatch
     app, api = server
     _, base, project = goodbad(app, api, "이전 판의 취소")
     stand_in(monkeypatch, held_pass)
-    first, summary, copies = three_runs(api, base)
+    # C1 (round 6; adjusted by the worker): the repeats are made as an earlier release made them.
+    first, summary, copies = earlier_runs(api, base, monkeypatch)
     with monkeypatch.context() as earlier:  # the earlier version did not tell the repeats
         earlier.setattr(carried, "reindex", lambda *args, **kwargs: None)
         earlier.setattr(carried, "flush", lambda *args, **kwargs: 0)
@@ -258,15 +260,14 @@ def test_a_line_pass_repeated_from_a_reversed_decision_is_not_left_counted_as_a_
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
     answer = api.post(base + "/models/operating/infer", files={"file": ("part.png", png(dot=0), "image/png")},
                       headers={"Authorization": "Bearer " + key, "Idempotency-Key": "part-1"}).json()
-    assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(first), answer
+    # C1 (round 6; adjusted by the worker): the line is not answered with the person's pass. Its answer is the
+    # held model pass, a re-check (before C1: a repeated 합격 that the reversal below had to take back).
+    assert answer["verdict"] == "재검" and answer.get("carriedDecision") is None, answer
     before = trends(api, base)
-    assert before["passed"] == 2, before  # the inspection's pass and the line's repeat of it
-    # The inspector takes the pass back. The part the line released on it has already moved on.
+    assert before["passed"] == 1, before  # the inspection's pass only
     assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
     totals, record = trends(api, base), ledger(api, base)[answer["decisionId"]]
-    waiting = [item for item in api.get(base + "/review").json()["items"] if answer["decisionId"] in item["id"]]
-    # Either the record stops counting as a pass, or a person is asked to check the released part.
-    assert totals["passed"] == 0 or waiting, (totals, record["verdict"], record["reasons"])
+    assert totals["passed"] == 0 and record["verdict"] != "합격", (totals, record["verdict"], record["reasons"])
 
 
 # ------------------------------------------------------------------ RV-8: a repeat that could not be returned at once
@@ -412,19 +413,30 @@ def test_an_index_that_disagrees_with_an_inspection_holds_the_photo_and_is_read_
         outdated.setattr(carried, "flush", lambda *args, **kwargs: 0)
         assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
     assert index_rows(project, "photo_decisions")[0][4] == "OK"
-    read = []
-    rebuild = carried.rebuild
-    monkeypatch.setattr(carried, "rebuild", lambda project, **how: read.append(1) or rebuild(project, **how))
+    read, worker = [], threading.local()
+    rebuild, apply = carried.rebuild, carried.apply
+
+    def applying(*args):
+        worker.writes = True   # in the middle of the worker's own transaction on the ledger
+        try:
+            return apply(*args)
+        finally:
+            worker.writes = False
+
+    monkeypatch.setattr(carried, "apply", applying)
+    monkeypatch.setattr(carried, "rebuild", lambda project, **how: read.append(getattr(worker, "writes", False))
+                        or rebuild(project, **how))
     later = upload(api, base, ["part.png"])
     finished = terminal(api, later)
     row = photo(api, later)
     # Nothing is repeated on the word of an index the inspection contradicts, and the inspection finishes.
     assert finished["state"] in ("completed", "needs_review") and passed(api, later) == 0
     assert row["decision"] is None and row["needsReview"] and row["returnedFor"] == "source_decision_changed", row
-    assert not read  # nothing is written to the ledger in the middle of the worker's own transaction
+    # Read again from the inspections before the next request is answered, never in the worker's own transaction.
+    assert read == [False]
     again = upload(api, base, ["part.png"])
     assert terminal(api, again)["state"] in ("completed", "needs_review") and passed(api, again) == 0
-    assert read == [1]  # read again from the inspections before its next use
+    assert read == [False]  # once
     assert index_rows(project, "photo_decisions", f"run='{run_id(first)}'")[0][4] == "NG"
 
 
@@ -432,7 +444,14 @@ def test_every_start_reads_the_index_from_the_inspections_before_requests_are_se
     app, api = server
     _, base, project = goodbad(app, api, "시작할 때 다시 읽는 색인")
     stand_in(monkeypatch, held_pass)
-    first, _, copies = three_runs(api, base)
+    # C1 (round 6; adjusted by the worker): no pass is repeated, so the repeats read back here are of a reject.
+    first = upload(api, base, ["part.png"])
+    assert decide(api, first, terminal(api, first), 1, "NG", 0).status_code == 200
+    copies = []
+    for _ in range(2):
+        copies.append(upload(api, base, ["part.png"]))
+        terminal(api, copies[-1])
+        assert photo(api, copies[-1])["decisionSourceRun"] == run_id(first)
     # What a backup taken mid-decision leaves behind: an index that knows nothing of the inspections.
     forget_index(project)
     read = []
@@ -444,7 +463,7 @@ def test_every_start_reads_the_index_from_the_inspections_before_requests_are_se
     assert {row[0] for row in index_rows(project, "photo_copies")} == {run_id(run) for run in copies}
     again = upload(api, base, ["part.png"])  # the first request after the start pays nothing for it
     terminal(api, again)
-    assert read == [1] and passed(api, again) == 1 and photo(api, again)["decisionSourceRun"] == run_id(first)
+    assert read == [1] and photo(api, again)["decision"] == "NG" and photo(api, again)["decisionSourceRun"] == run_id(first)
 
 
 # ------------------------------------------------------------------ RV-2: a decision in dispute
@@ -463,9 +482,10 @@ def test_a_disputed_decision_returns_its_repeats_and_weighs_until_a_person_settl
     assert [row[4] for row in index_rows(project, "photo_decisions")] == ["OK"]
     assert index_rows(project, "photo_disputes") == [(run_id(first), 1)]
     for run in copies:
+        # C1 (round 6; adjusted by the worker): the later inspections never repeated the pass; they wait for a
+        # person on their own (before C1 they were returned here with conflicting_decisions).
         row = photo(api, run)
-        assert passed(api, run) == 0 and row["decision"] is None and row["needsReview"], row
-        assert row["returnedFor"] == "conflicting_decisions", row
+        assert passed(api, run) == 0 and row["decision"] is None and row["verdict"] == "REVIEW", row
     carried._built.clear()  # the service starts again: the dispute is read back from the inspection
     later = upload(api, base, ["part.png"])
     terminal(api, later)
@@ -491,16 +511,21 @@ def test_precheck_counts_a_repeat_of_a_decision_left_in_dispute(server, monkeypa
     stand_in(monkeypatch, held_pass)
     with monkeypatch.context() as person:
         person.setattr(inspection, "actor", lambda request: "first")
-        first, summary, copies = three_runs(api, base)
-    api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
+        # C1 (round 6; adjusted by the worker): the repeats are made as an earlier release made them.
+        first, summary, copies = earlier_runs(api, base, monkeypatch)
     with monkeypatch.context() as earlier:  # the earlier version did not tell the repeats
+        from backend.api.v2 import second_check_raise
+
+        earlier.setattr(second_check_raise, "follow", lambda *args, **kwargs: (0, 0, 0))   # nor of a raise
+        api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
         earlier.setattr(carried, "reindex", lambda *args, **kwargs: None)
         earlier.setattr(carried, "flush", lambda *args, **kwargs: 0)
         disagree(api, base, vote="NG")
     forget_index(project)
     estimate = team_upgrade_precheck.unsupported_copies(
         team_upgrade_precheck.inspection_rows(Path(project["project_dir"])))
-    assert sorted(estimate) == sorted((run_id(run), 1, "conflicting_decisions") for run in copies)
+    # C1: a repeat of a pass ends in any case (before C1: conflicting_decisions, for the dispute).
+    assert sorted(estimate) == sorted((run_id(run), 1, "carried_pass_ended") for run in copies)
     status = api.get(base + "/operations-status").json()
     assert status["returnedInheritedDecisions"]["count"] == 2  # the server returns the same two
     assert [passed(api, run) for run in copies] == [0, 0]
@@ -527,19 +552,24 @@ def test_a_withdrawn_line_pass_waits_for_a_person_is_announced_and_leaves_the_se
         return api.post(base + "/models/operating/infer", files={"file": ("part.png", png(dot=0), "image/png")},
                         headers={"Authorization": "Bearer " + key, "Idempotency-Key": request_key})
 
-    answer = send().json()
+    with monkeypatch.context() as earlier:
+        # C1 (round 6; adjusted by the worker): no pass is carried now. The line pass is answered as an earlier
+        # release answered it; what follows is this release's handling of such a record.
+        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        answer = send().json()
     assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(first)
     assert api.get(base + "/operations-status").json()["withdrawnLinePasses"] is None
     assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
     record = ledger(api, base)[answer["decisionId"]]
-    assert record["verdict"] == "재검" and record["reasons"] == ["source_decision_changed"], record
+    # C1 (round 6): a carried pass ends whatever its original says (before C1: source_decision_changed).
+    assert record["verdict"] == "재검" and record["reasons"] == ["carried_pass_ended"], record
     assert record["carriedDecision"] is None
     assert record["sourceDecisionChanged"]["carriedDecision"]["sourceRun"] == run_id(first)
     totals = trends(api, base)
     assert (totals["passed"], totals["failed"], totals["pending"]) == (0, 1, 1), totals
     status = api.get(base + "/operations-status").json()["withdrawnLinePasses"]
     assert status["count"] == 1 and status["items"][0]["decisionId"] == answer["decisionId"], status
-    assert status["items"][0]["reviewable"] and status["items"][0]["reason"] == "source_decision_changed"
+    assert status["items"][0]["reviewable"] and status["items"][0]["reason"] == "carried_pass_ended"
     with decision_records.connection(store.v2_dir(project)) as db:
         sent = [json.loads(body) for body, in db.execute("select body from mes.outbox")]
         mailed = [json.loads(body) for body, in db.execute("select body from mes.mail_outbox")]
@@ -575,7 +605,8 @@ def test_an_inspection_whose_repeat_is_not_returned_yet_is_not_shown_and_the_wai
     app, api = server
     _, base, project = goodbad(app, api, "되돌림을 기다리는 검사")
     stand_in(monkeypatch, held_pass)
-    first, summary, copies = three_runs(api, base)
+    # C1 (round 6; adjusted by the worker): the repeats are made as an earlier release made them.
+    first, summary, copies = earlier_runs(api, base, monkeypatch)
     before = trends(api, base)
     assert before["passed"] == 3
     reader = sqlite3.connect(inspection.home(project) / run_id(copies[0]) / "run.sqlite", timeout=1)
@@ -615,10 +646,12 @@ def test_a_decision_that_cannot_get_the_stores_is_refused_with_a_reason_and_not_
             raise sqlite3.OperationalError("database is locked")
         busy.setattr(decision_records, "begin_run_write", locked)
         refused = decide(api, first, summary, 1, "NG", 1, override=True)
-        ordinary = decide(api, copies[0], api.get(copies[0]).json(), 1, "NG", 1)
+        ordinary = decide(api, copies[0], api.get(copies[0]).json(), 1, "NG", 0)
     for answer in (refused, ordinary):
         assert answer.status_code == 503 and answer.json()["code"] == "decision_store_busy", answer.text
-    assert photo(api, first)["decision"] == "OK" and [passed(api, run) for run in copies] == [1, 1]
+    # C1 (round 6; adjusted by the worker): the later inspections wait for a person (before C1: repeated passes).
+    assert photo(api, first)["decision"] == "OK" and [passed(api, run) for run in copies] == [0, 0]
+    assert [photo(api, run)["decision"] for run in copies] == [None, None]
 
 
 # ------------------------------------------------------------------ RV-6: a folder that does not answer
@@ -746,14 +779,25 @@ def test_a_carried_line_pass_whose_confirmation_was_undone_is_withdrawn_when_its
     first = upload(api, base, ["part.png"])
     summary = terminal(api, first)
     assert decide(api, first, summary, 1, "OK", 0).status_code == 200
-    item = carried_line_pass(project, monkeypatch, first, png(dot=0), "line-carried")
+    with monkeypatch.context() as earlier:
+        # C1 (round 6; adjusted by the worker): no pass is carried now. The line pass is recorded as an earlier
+        # release recorded it.
+        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        item = carried_line_pass(project, monkeypatch, first, png(dot=0), "line-carried")
     assert item["verdict"] == "합격" and item["carriedDecision"]["sourceRun"] == run_id(first), item["reasons"]
     assert index_rows(project, "line_copies")[0][5] == "carried"  # tracked as a repeat of that decision
+    # C1: the upgraded service starts and ends the carried pass before anyone acts on it.
+    carried._built.clear()
+    carried.ensure(project)
+    ended = ledger(api, base)["line-carried"]
+    assert ended["verdict"] == "재검" and ended["reasons"] == ["carried_pass_ended"], ended
     # Someone confirms the line record and takes the confirmation back (a slip of the hand, or a second look).
     url = base + "/line-decisions/line-carried/confirmation"
-    assert api.put(url, json={"revision": 0, "verdict": "OK"}).status_code == 200
-    undone = api.put(url, json={"revision": 1, "verdict": None})
-    assert undone.status_code == 200 and undone.json()["verdict"] == "합격", undone.text  # the carried pass again
+    revision = len(ended["overrideHistory"])
+    assert api.put(url, json={"revision": revision, "verdict": "OK"}).status_code == 200
+    undone = api.put(url, json={"revision": revision + 1, "verdict": None})
+    # C2 (round 6): an undo never brings a pass back (before C2: the carried pass again).
+    assert undone.status_code == 200 and undone.json()["verdict"] == "재검", undone.text
     # The person who made the original decision now rejects the part.
     assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
     record = ledger(api, base)["line-carried"]
@@ -767,7 +811,8 @@ def test_the_inspection_list_does_not_count_a_repeat_still_waiting_to_be_returne
     app, api = server
     _, base, project = goodbad(app, api, "목록의 되돌림 대기")
     stand_in(monkeypatch, held_pass)
-    first, summary, copies = three_runs(api, base)
+    # C1 (round 6; adjusted by the worker): the repeats are made as an earlier release made them.
+    first, summary, copies = earlier_runs(api, base, monkeypatch)
     reader = sqlite3.connect(inspection.home(project) / run_id(copies[0]) / "run.sqlite", timeout=1)
     try:
         reader.execute("begin")
@@ -793,8 +838,11 @@ def test_a_carried_line_pass_from_before_the_upgrade_is_not_left_a_pass_when_its
     summary = terminal(api, first)
     assert decide(api, first, summary, 1, "OK", 0).status_code == 200
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
-    answer = api.post(base + "/models/operating/infer", files={"file": ("part.png", png(dot=0), "image/png")},
-                      headers={"Authorization": "Bearer " + key, "Idempotency-Key": "part-1"}).json()
+    with monkeypatch.context() as earlier:
+        # C1 (round 6; adjusted by the worker): the line pass is answered as an earlier release answered it.
+        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        answer = api.post(base + "/models/operating/infer", files={"file": ("part.png", png(dot=0), "image/png")},
+                          headers={"Authorization": "Bearer " + key, "Idempotency-Key": "part-1"}).json()
     assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(first)
     # What an installation of the earlier version holds: the record names the original inspection, the person
     # and the time of the decision, but nothing tracks it as a repeat.
@@ -803,6 +851,9 @@ def test_a_carried_line_pass_from_before_the_upgrade_is_not_left_a_pass_when_its
         db.execute("delete from mes.field_images")
     carried._built.clear()  # the upgraded service starts
     carried.ensure(project)
+    # C1: the upgrade itself ends the carried pass, before the original changes.
+    ended = ledger(api, base)[answer["decisionId"]]
+    assert ended["verdict"] == "재검" and ended["reasons"] == ["carried_pass_ended"], ended
     assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
     record = ledger(api, base)[answer["decisionId"]]
     withdrawn = api.get(base + "/operations-status").json()["withdrawnLinePasses"]
@@ -1043,7 +1094,9 @@ def test_one_routine_rebuilds_every_derived_store_and_each_matches_a_recount_fro
     # confirmation of one of them, an undo and a first decision.
     assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
     until(lambda: [passed(api, run) for run in copies] == [0, 0], 30)
-    assert decide(api, copies[0], api.get(copies[0]).json(), 1, "OK", 2).status_code == 200
+    # C1 (round 6; adjusted by the worker): the later inspections never repeated the pass, so this is the first
+    # decision on copies[0] (revision 0; before C1, a confirmation of its returned repeat at revision 2).
+    assert decide(api, copies[0], api.get(copies[0]).json(), 1, "OK", 0).status_code == 200
     undone = api.delete(f"{rejected}/photos/1/decision",
                         params=dict(revision=1, policyRevision=api.get(rejected).json()["policyRevision"]))
     assert undone.status_code == 200, undone.text
@@ -1065,8 +1118,11 @@ def test_one_routine_rebuilds_every_derived_store_and_each_matches_a_recount_fro
     totals = trends(api, base)
     assert (totals["total"], totals["passed"], totals["failed"], totals["pending"]) == history["totals"]
     shown = ledger(api, base)
-    assert {key: shown[key]["verdict"] for key in history["records"]} == {
+    # A pass that may not leave now is listed as a re-check; the word the history gives stands beside it.
+    assert {key: shown[key].get("recordedVerdict") or shown[key]["verdict"] for key in history["records"]} == {
         key: record[0] for key, record in history["records"].items()}
+    held = {key: shown[key]["reasons"] for key in history["records"] if shown[key].get("recordedVerdict")}
+    assert held == {run_id(copies[0]) + "-1": ["conflicting_decisions"]}   # confirmed while the original rejects it
 
 
 def test_a_start_reads_again_only_the_inspections_whose_mark_the_ledger_does_not_follow(server, monkeypatch):  # noqa: F811
@@ -1129,8 +1185,19 @@ def test_an_undo_never_turns_another_persons_reject_into_the_models_pass(server,
     assert passed(api, later) == 0, photo(api, later)  # the reject still weighs on the same picture elsewhere
     with monkeypatch.context() as person:
         person.setattr(inspection, "actor", lambda request: "third")
-        assert decide(api, run, summary, 1, "OK", 6).status_code == 200  # a person settles it
-    assert passed(api, run) == 1
+        # A third person's pass is one more disagreement with the first person's reject (verdicts rule 2) ...
+        assert decide(api, run, summary, 1, "OK", 6).status_code == 200
+        assert passed(api, run) == 0
+        # ... and a manager settles it, with a reason.
+        assert api.post(f"{run}/photos/1/settlement", json=dict(
+            decision="OK", reason="부품을 다시 확인했습니다.", revision=7,
+            policyRevision=summary["policyRevision"])).status_code == 200
+        # Both good opinions are the same person's: the reject still counts until a fourth person says good too.
+        assert passed(api, run) == 0 and photo(api, run)["returnedFor"] == "settlement_open"
+        person.setattr(inspection, "actor", lambda request: "fourth")
+        assert decide(api, run, summary, 1, "OK", 8).status_code == 200
+    row = photo(api, run)
+    assert (row["decision"], row["reviewer"], row["needsReview"]) == ("OK", "third", False) and passed(api, run) == 1, row
 
 
 def test_a_reject_that_its_own_author_takes_back_leaves_the_photo_waiting_here_and_in_new_inspections(server, monkeypatch):  # noqa: F811
@@ -1203,15 +1270,19 @@ def test_a_line_undo_restores_the_decision_before_it_and_never_drops_another_per
             return api.put(url, json=dict(revision=revision, verdict=verdict, **stated))
 
     assert confirm("first", 0, "NG").json()["verdict"] == "불합격"
-    assert confirm("second", 1, "OK").json()["verdict"] == "합격"
-    restored = confirm("second", 2, None)  # the pass is taken back: the first person's reject stands again
+    # Another person's pass over a standing reject is a disagreement: the record waits with both decisions.
+    disputed = confirm("second", 1, "OK")
+    assert disputed.status_code == 200 and disputed.json()["verdict"] == "재검", disputed.text
+    assert disputed.json()["reasons"] == ["conflicting_decisions"]
+    restored = confirm("second", 2, None)  # the disagreement is taken back: the first person's reject stands again
     assert restored.status_code == 200 and restored.json()["verdict"] == "불합격", restored.text
     assert ledger(api, base)["line-pass"]["overrideHistory"][-1]["decision"] == "NG"
-    dropped = confirm("second", 3, None)  # the other person's reject is taken away: no automatic pass
+    dropped = confirm("second", 3, None)  # an undo of the other person's reject is a disagreement: no pass
     assert dropped.status_code == 200 and dropped.json()["verdict"] == "재검", dropped.text
     assert dropped.json()["reasons"] == ["conflicting_decisions"]
-    assert confirm("third", 4, "OK").json()["verdict"] == "합격"
-    again = confirm("third", 5, None)  # and no later undo brings the first answer back either
+    # A third person's pass does not settle it either; only the reject's author or a manager's settlement does.
+    assert confirm("third", 4, "OK").json()["verdict"] == "재검"
+    again = confirm("third", 5, None)  # and no later undo brings the first answer back
     assert again.status_code == 200 and again.json()["verdict"] == "재검", again.text
     assert trends(api, base)["passed"] == 0
 
@@ -1230,8 +1301,11 @@ def test_the_upgrade_follows_withdraws_or_marks_unverified_each_line_pass_of_an_
         assert decide(api, run, summary, 1, "OK", 0).status_code == 200
         sources.append((run, summary))
         name, data = (("part0.png", png(dot=0)) if number == 0 else (f"other{number}.png", png(dot=10 + number)))
-        answer = api.post(base + "/models/operating/infer", files={"file": (name, data, "image/png")},
-                          headers={"Authorization": "Bearer " + key, "Idempotency-Key": f"part-{number}"}).json()
+        with monkeypatch.context() as earlier:
+            # C1 (round 6; adjusted by the worker): the line passes are answered as an earlier release answered them.
+            earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+            answer = api.post(base + "/models/operating/infer", files={"file": (name, data, "image/png")},
+                              headers={"Authorization": "Bearer " + key, "Idempotency-Key": f"part-{number}"}).json()
         assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(run), answer
         answers.append(answer["decisionId"])
     # What an installation of the earlier version holds: nothing follows these passes. Since then the second
@@ -1245,24 +1319,18 @@ def test_the_upgrade_follows_withdraws_or_marks_unverified_each_line_pass_of_an_
         db.execute("update mes.decisions set body=? where id=?", (json.dumps(body, ensure_ascii=False), answers[2]))
     assert decide(api, sources[1][0], sources[1][1], 1, "NG", 1, override=True).status_code == 200
     assert ledger(api, base)[answers[1]]["verdict"] == "합격"  # the earlier version left it a pass
-    assert team_upgrade_precheck.line_passes(folder) == (1, 1, 1)  # the administrator sees this before upgrading
-    assert [row for row in team_upgrade_precheck.line_passes_to_review(folder.parent.parent)] == [(folder, (1, 1, 1))]
+    # C1 (round 6): no pass is carried, so the upgrade withdraws all three (before C1 it followed the first,
+    # withdrew the second and marked the third unverified). The administrator sees the count before upgrading.
+    assert team_upgrade_precheck.line_passes(folder) == (0, 3, 0)
+    assert [row for row in team_upgrade_precheck.line_passes_to_review(folder.parent.parent)] == [(folder, (0, 3, 0))]
     for _ in range(2):  # the upgrade step, and the same step again
         carried._built.clear()
         carried.ensure(project)
         records = ledger(api, base)
-        assert [records[answer]["verdict"] for answer in answers] == ["합격", "재검", "재검"]
-        assert records[answers[1]]["reasons"] == ["source_decision_changed"]
-        assert records[answers[2]]["reasons"] == ["unverified_source"]
-        status = api.get(base + "/operations-status").json()
-        assert {key: status["upgradedLinePasses"][key] for key in ("tracked", "withdrawn", "unverified")} == dict(
-            tracked=1, withdrawn=1, unverified=1)
-        assert status["withdrawnLinePasses"]["count"] == 2
-        assert {item["reason"] for item in status["withdrawnLinePasses"]["items"]} == {
-            "source_decision_changed", "unverified_source"}
+        assert [records[answer]["verdict"] for answer in answers] == ["재검", "재검", "재검"]
+        assert [records[answer]["reasons"] for answer in answers] == [["carried_pass_ended"]] * 3
         assert team_upgrade_precheck.line_passes(folder) == (0, 0, 0)
-    assert trends(api, base)["passed"] == 3 + 1 - 1  # three decided photos and one line pass, less the reversal
-    # The pass that is followed now is withdrawn like any other when its original is reversed.
+    assert trends(api, base)["passed"] == 3 - 1  # three decided photos less the reversal; no line pass
     assert decide(api, sources[0][0], sources[0][1], 1, "NG", 1, override=True).status_code == 200
     assert ledger(api, base)[answers[0]]["verdict"] == "재검"
     # A withdrawn record without a kept photo can still be decided by the person who checked the part.

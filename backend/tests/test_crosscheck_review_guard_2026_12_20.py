@@ -95,7 +95,6 @@ def test_second_reviewer_cannot_read_first_verdict(blind, path):
         require(preview["review"].get("previous") != "NG", preview["review"].get("previous"))
 
 
-@known("B2. The ordinary decision route replaces a pending rejection without recording the disagreement")
 def test_second_pass_must_dispute_the_first_reject(blind):
     _, api, _, base, run, summary, photo, item, _ = blind
     result = decide(api, run, summary, photo, "OK", 1, override=True, visibleMs=550)
@@ -105,7 +104,7 @@ def test_second_pass_must_dispute_the_first_reject(blind):
     status = api.get(run).json()
     row, = records(api.get(run + "/results.csv"))
     require(not status["counts"].get("OK") or row["현재 판정"] != "합격",
-            (status["counts"], status["secondChecks"], row["현재 판정"]))
+            (status["counts"], status.get("secondChecks"), row["현재 판정"]))
 
 
 def test_blind_search_and_aggregate_cannot_reconstruct_the_first_verdict(blind):
@@ -215,7 +214,6 @@ def test_line_pending_pass_does_not_reveal_first_opinion(pending_line):
             "first decision or part check visible")
 
 
-@known("B4. Setting the ratio to zero lets the same person undo and pass an already selected line part")
 def test_selected_line_stays_selected_after_ratio_change(pending_line):
     api, base, url, note = pending_line
     api.put(base + "/review/settings", json={"secondCheckPercent": 0}).raise_for_status()

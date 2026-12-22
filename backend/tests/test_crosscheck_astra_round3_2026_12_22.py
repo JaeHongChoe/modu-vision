@@ -77,6 +77,7 @@ def test_second_reject_is_not_an_agreement(session, monkeypatch):
 
 
 def test_manager_second_region_card_does_not_disclose(session, inspection_project):
+    """Part B (C4): the card of a region shows no first verdict that is hidden from this person."""
     app, client = session
     args, path, policy = inspection_project
     pid = args["project_id"]
@@ -158,7 +159,7 @@ def test_missing_run_does_not_recover_other_staging(session, inspection_project)
 def test_rejected_write_does_not_finish_partitions(session, monkeypatch):
     app, client = session
     pid, project, _ = imported_good(session)
-    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=80))
+    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=100))
 
     def concurrent():
         # 분할과 무관한 설정 한 개만 별도 쓰기로 변경합니다.
@@ -351,7 +352,7 @@ def test_restart_after_approval_before_dispatch(session, monkeypatch, tmp_path):
 
     app, client = session
     pid = client.post(API, json=dict(name="승인 직후 재시작")).json()["id"]
-    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=60))
+    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=100))
     runtime = app.state.assistant
     folder = tmp_path / "restart"
     copy = Runtime(runtime.core, folder)
@@ -382,8 +383,8 @@ def test_two_approved_settings_race(session, monkeypatch):
     app, client = session
     pid = client.post(API, json=dict(name="설정 동시 승인")).json()["id"]
     with second_window(client) as peer:
-        first = propose(session, pid, "review_settings", body=dict(secondCheckPercent=20))
-        second = propose((app, peer), pid, "review_settings", body=dict(secondCheckPercent=80))
+        first = propose(session, pid, "review_settings", body=dict(secondCheckPercent=100, secondCheckBlind=True))
+        second = propose((app, peer), pid, "review_settings", body=dict(secondCheckPercent=100, secondCheckBlind=False))
         barrier = Barrier(2, timeout=10)
         invoke = app.state.assistant.invoke
 
@@ -397,9 +398,10 @@ def test_two_approved_settings_race(session, monkeypatch):
             jobs = [pool.submit(finish, window, *proposal) for window, proposal in ((client, first), (peer, second))]
             results = [job.result(timeout=30) for job in jobs]
     assert sorted(end["state"] for end in results) == ["done", "failed"]
-    for end, percent in zip(results, [20, 80]):
+    for end, blind in zip(results, [True, False]):
         if end["state"] == "done":
-            assert client.get(f"{API}/{pid}/review/settings").json()["secondCheckPercent"] == percent
+            assert client.get(f"{API}/{pid}/review/settings").json() == dict(
+                secondCheckPercent=100, secondCheckBlind=blind)
         else:
             assert end["events"][-1]["status"] == 412
 

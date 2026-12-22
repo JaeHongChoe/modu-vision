@@ -65,6 +65,14 @@ def request_settings(name, body):
     if name == "review_settings" and values.get("secondCheckBlind", True) is None:
         raise HTTPException(422, UNAVAILABLE)
     target["requestedSettings"] = _checked(schema, values)
+    if name == "review_settings":
+        from backend.api.v2.errors import ApiV2Error
+        from backend.api.v2.review_queue import require_check_value
+
+        try:
+            require_check_value(target["requestedSettings"].get("secondCheckPercent"))
+        except ApiV2Error as exc:  # as the route: off or every pass, before a card is shown
+            raise HTTPException(exc.status, exc.message) from None
     if name == "drift_thresholds":
         if "revision" not in values or len(values) < 2:
             raise HTTPException(422, UNAVAILABLE)
@@ -88,9 +96,10 @@ async def current(run, base, name):
 
 def waiting_checks(core, user, project_id, percent=None, state=None):
     """Decisions that wait for their second person now, whoever made them, by the definition of the decision records.
-    ``waitingChecks``: inspected photos, which keep waiting whatever the percentage becomes, and photo labels, which are
-    drawn again with the new one. ``checkChange``: those of the inspected photos whose original is gone, so no screen
-    can show them; the decisions that a change to ``percent`` would newly send to a second person; line records."""
+    ``waitingChecks``: inspected photos, which wait while the check is on and no longer once it is off, and photo labels,
+    which are drawn again with the new setting. ``checkChange``: those of the inspected photos whose original is gone,
+    so no screen can show them; the decisions that turning the check on would newly send to a second person; line
+    records, which keep waiting whatever the setting becomes."""
     from contextlib import closing
 
     from backend.api.v2 import decision_records, photo_pages, read_form, review_queue

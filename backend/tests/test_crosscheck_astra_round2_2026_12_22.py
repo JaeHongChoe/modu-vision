@@ -389,14 +389,14 @@ def test_competing_owner_write_survives_admin_approval(session, monkeypatch, too
 def test_two_tabs_and_replay_only_apply_once(session):
     _, client = session
     pid = client.post(API, json=dict(name="두 창")).json()["id"]
-    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=60))
+    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=100))
     with second_window(client) as peer:
         assert submit(peer, rid, card).status_code == 409
         assert wait(peer, rid, "approval")["events"][-1] == card
         assert finish(peer, rid, card)["state"] == "done"
         for window in (client, peer):
             assert submit(window, rid, card).status_code in (404, 409)
-    assert client.get(f"{API}/{pid}/review/settings").json()["secondCheckPercent"] == 60
+    assert client.get(f"{API}/{pid}/review/settings").json()["secondCheckPercent"] == 100
 
 
 def test_restart_interrupts_pending_card(session, tmp_path):
@@ -404,7 +404,7 @@ def test_restart_interrupts_pending_card(session, tmp_path):
 
     app, client = session
     pid = client.post(API, json=dict(name="다시 시작")).json()["id"]
-    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=60))
+    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=100))
     assert card["type"] == "approval"
     # 대기 상태의 실행과 사건만 복사하여 재기동 경로를 독립적으로 엽니다.
     runtime = app.state.assistant

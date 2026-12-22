@@ -100,6 +100,7 @@ def test_decision_and_undo_preview_matches_a_single_stored_photo(session, inspec
     assert current()["decision"] == "NG"
     undo = pending(session, "undo_inspection", dict(args, policyRevision=policy, revision=1))
     assert undo[-1]["target"]["review"]["previous"] == "NG"
+    assert undo[-1]["target"]["review"]["recordedAs"] == "undo"   # the same person's own decision
     assert undo[-1]["target"]["policyRevision"] == policy
     approve(client, undo)
     assert current()["decision"] is None and current()["decisionRevision"] == 2

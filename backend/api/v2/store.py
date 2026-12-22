@@ -131,7 +131,8 @@ def _next_state(project: dict) -> dict:
         state, _ = metadata(db)
         if not state.get("partitionsPending"):
             return dict(state, photos=records(db, "photos"), jobs=records(db, "jobs"))
-    return preview_state(project)
+    # The copy counted its own writes. The change is stored over the revision that the catalogue has.
+    return dict(preview_state(project), stateRevision=state.get("stateRevision", 0))
 
 
 @contextmanager

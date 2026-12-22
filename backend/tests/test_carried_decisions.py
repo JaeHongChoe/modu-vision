@@ -53,7 +53,9 @@ def other(api, base):
 
 
 def three_runs(api, base):
-    """One confirmed pass and two later inspections of the same photo that repeat it."""
+    """One confirmed pass and two later inspections of the same photo. No pass is carried (C1, round 6): each
+    later inspection has its own verdict, which with a held model pass waits for a person, and names no source.
+    (Before C1 they repeated the pass; the tests built on that now assert this safe outcome.)"""
     first = upload(api, base, ["part.png"])
     summary = terminal(api, first)
     assert decide(api, first, summary, 1, "OK", 0).status_code == 200
@@ -61,17 +63,20 @@ def three_runs(api, base):
     for _ in range(2):
         copies.append(upload(api, base, ["part.png"]))
         terminal(api, copies[-1])
-        assert passed(api, copies[-1]) == 1 and photo(api, copies[-1])["decisionSourceRun"] == run_id(first)
+        row = photo(api, copies[-1])
+        assert passed(api, copies[-1]) == 0 and row["decision"] is None and row["decisionSourceRun"] is None, row
     return first, summary, copies
 
 
 def test_reversal_returns_every_copy_and_corrects_records_counts_and_yield(server, monkeypatch):  # noqa: F811
+    # C1: the later inspections never took the pass over, so reversing the first changes only the first. Kept,
+    # asserting the safe outcome: the later inspections wait for a person before and after, and nothing is queued.
     app, api = server
     _, base, project = goodbad(app, api, "번복 뒤 복사본")
     stand_in(monkeypatch, held_pass)
     first, summary, copies = three_runs(api, base)
     before = trends(api, base)
-    assert (before["passed"], before["failed"], before["pending"], before["yieldRate"]) == (3, 0, 0, 1.0)
+    assert (before["passed"], before["failed"], before["pending"]) == (1, 0, 2), before
     assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
     after = trends(api, base)
     assert (after["passed"], after["failed"], after["pending"], after["yieldRate"]) == (0, 1, 2, 0.0)
@@ -80,27 +85,15 @@ def test_reversal_returns_every_copy_and_corrects_records_counts_and_yield(serve
         status = api.get(run).json()
         assert status["counts"].get("OK", 0) == 0 and status["reviewCount"] == 1
         row = photo(api, run)
-        assert row["decision"] is None and row["needsReview"] and row["decisionSourceRun"] is None
-        assert row["reasonCode"] == "changed_evidence" and row["returnedFor"] == "source_decision_changed"
-        assert "원래 검사에서 그 판정이 바뀌었거나 취소" in row["reasonMessage"]
-        assert row["previousDecision"] == dict(sourceRun=run_id(first), sourcePhotoId=1, sourceSorting=False,
-                                               decision="OK")
-        record = records[f"{run_id(run)}-1"]
-        assert record["verdict"] == "재검" and record["reasons"] == ["changed_evidence"]
-        # The withdrawal is on the copy's own decision log, by the person who changed the original.
-        with sqlite3.connect(Path(project["project_dir"]) / "v2/inspections" / run_id(run) / "run.sqlite") as db:
-            assert db.execute("select revision,event,previous,decision,actor from decisions order by revision"
-                              ).fetchall() == [(1, "decision", None, "OK", "process-token"),
-                                               (2, "undo", "OK", None, "process-token")]
-        csv = api.get(run + "/results.csv").content.decode("utf-8-sig")
-        assert "원래 검사에서 그 판정이 바뀌었거나 취소" in csv
-    # The reviewer decides the returned photo like any other; the reason then goes away.
+        assert row["decision"] is None and row["decisionSourceRun"] is None and row["previousDecision"] is None
+        assert records[f"{run_id(run)}-1"]["verdict"] == "재검"
+    # The reviewer decides a waiting photo like any other.
     again = copies[0]
-    assert decide(api, again, api.get(again).json(), 1, "NG", 2).status_code == 200
-    assert photo(api, again)["returnedFor"] is None and photo(api, again)["decision"] == "NG"
-    # Nothing is left queued, and a repeated request changes nothing.
+    assert decide(api, again, api.get(again).json(), 1, "NG", 0).status_code == 200
+    assert photo(api, again)["decision"] == "NG"
     with decision_records.connection(store.v2_dir(project)) as db:
         assert db.execute("select count(*) from mes.carry_pending").fetchone()[0] == 0
+        assert db.execute("select count(*) from mes.photo_copies").fetchone()[0] == 0
     assert trends(api, base)["passed"] == 0
 
 
@@ -109,31 +102,54 @@ def test_conflicting_decisions_return_copies_and_name_the_reject(server, monkeyp
     _, base, _ = goodbad(app, api, "서로 다른 판정")
     stand_in(monkeypatch, held_pass)
     first, summary, (second, third) = three_runs(api, base)
-    # A person looks at the repeated pass in the second inspection and rejects it there. The first
-    # inspection still says pass: two people's decisions on one photo now differ.
-    assert decide(api, second, api.get(second).json(), 1, "NG", 1).status_code == 200
+    # A person looks at the photo waiting in the second inspection and rejects it there (C1: it had no repeated
+    # pass to change, so this is its first decision). The first inspection still says pass: two people's
+    # decisions on one photo now differ.
+    assert decide(api, second, api.get(second).json(), 1, "NG", 0).status_code == 200
     row = photo(api, third)
-    assert row["decision"] is None and row["needsReview"] and row["returnedFor"] == "conflicting_decisions"
-    assert "판정이 서로 달라" in row["reasonMessage"]
+    assert row["decision"] is None and row["verdict"] == "REVIEW", row  # it waited for a person and still does
     reject = dict(sourceRun=run_id(second), sourcePhotoId=1, sourceSorting=False, decision="NG")
-    assert row["previousDecision"] == reject  # reject wins: it is the one named
-    assert passed(api, third) == 0 and passed(api, first) == 1  # a person's own decision is never rewritten
+    assert passed(api, third) == 0
+    # The person who passed the first photo did not know of the defect: they are asked again, and it is no pass until
+    # they have answered. What they decided stays in its history.
+    assert carried.idle(30)
+    row = photo(api, first)
+    assert row["decision"] is None and row["needsReview"] and row["returnedFor"] == "conflicting_decisions"
+    assert row["previousDecision"] == reject and passed(api, first) == 0
     fourth = upload(api, base, ["part.png"])
     terminal(api, fourth)
     row = photo(api, fourth)
-    assert row["verdict"] == "REVIEW" and row["decision"] is None and row["returnedFor"] == "conflicting_decisions"
-    assert row["previousDecision"] == reject
-    # The first inspection is corrected: everyone now says reject. The photos already waiting are not
-    # decided for the reviewer, and while one of them waits a new inspection waits with it.
-    assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
-    assert photo(api, third)["needsReview"] and photo(api, fourth)["needsReview"]
-    assert decide(api, third, api.get(third).json(), 1, "NG", 2).status_code == 200
-    assert decide(api, fourth, api.get(fourth).json(), 1, "NG", 0).status_code == 200
+    # Only the reject stands now (the first photo waits for its person's new answer): it is repeated, a pass never is.
+    assert row["decision"] == "NG" and row["decisionSourceRun"] == run_id(second) and passed(api, fourth) == 0, row
+    # The first inspection is corrected: everyone now says reject. The photo already waiting is not decided for the
+    # reviewer.
+    assert decide(api, first, summary, 1, "NG", photo(api, first)["decisionRevision"], override=True).status_code == 200
+    assert photo(api, third)["verdict"] == "REVIEW" and photo(api, fourth)["decision"] == "NG"
+    assert decide(api, third, api.get(third).json(), 1, "NG", 0).status_code == 200
     # With every hold closed and one word from the people, the reject is repeated again.
     fifth = upload(api, base, ["part.png"])
     terminal(api, fifth)
     row = photo(api, fifth)
     assert row["decision"] == "NG" and not row["needsReview"] and passed(api, fifth) == 0
+
+
+def test_a_reject_given_by_mistake_on_a_repeat_is_corrected_with_one_answer(server, monkeypatch):  # noqa: F811
+    """The reject sent the original back to a person as well. Its author's pass here is then their own decision: it
+    stands at once, and falls when somebody rejects the picture after it."""
+    app, api = server
+    _, base, _ = goodbad(app, api, "반복 사진에서 고친 판정")
+    stand_in(monkeypatch, held_pass)
+    first, summary, (second, third) = three_runs(api, base)
+    assert decide(api, second, api.get(second).json(), 1, "NG", 0).status_code == 200
+    assert carried.idle(30) and passed(api, first) == passed(api, second) == passed(api, third) == 0
+    assert decide(api, second, api.get(second).json(), 1, "OK", 1, override=True).status_code == 200
+    assert carried.idle(30)
+    row = photo(api, second)
+    assert row["decision"] == "OK" and not row["needsReview"] and passed(api, second) == 1, row
+    assert passed(api, first) == passed(api, third) == 0   # each waits for its own answer
+    assert decide(api, first, summary, 1, "NG", photo(api, first)["decisionRevision"], override=True).status_code == 200
+    assert carried.idle(30) and passed(api, second) == 0
+    assert photo(api, second)["returnedFor"] == "conflicting_decisions"
 
 
 def test_a_later_pass_does_not_lift_a_standing_reject(server, monkeypatch):  # noqa: F811
@@ -167,17 +183,38 @@ def forget_index(project):
     carried._built.clear()
 
 
+def earlier_runs(api, base, monkeypatch):
+    """``three_runs`` as an earlier release left it: the two later inspections repeated the person's pass
+    (simulated by letting a pass be carried; C1, round 6, ended that)."""
+    with monkeypatch.context() as earlier:
+        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        first = upload(api, base, ["part.png"])
+        summary = terminal(api, first)
+        assert decide(api, first, summary, 1, "OK", 0).status_code == 200
+        copies = []
+        for _ in range(2):
+            copies.append(upload(api, base, ["part.png"]))
+            terminal(api, copies[-1])
+            assert passed(api, copies[-1]) == 1 and photo(api, copies[-1])["decisionSourceRun"] == run_id(first)
+    return first, summary, copies
+
+
 def test_upgrade_returns_stale_stored_copies_once_and_reports_the_count(server, monkeypatch):  # noqa: F811
+    # C1 (round 6): no pass is carried. At the upgrade every pass an earlier release carried becomes a re-check
+    # (``carried_pass_ended``), the stale ones and the one whose original still stands (``kept_copy``; before
+    # C1 it was left alone). The precheck counts all three, and the operation status reports them once.
     app, api = server
     _, base, project = goodbad(app, api, "이전 판의 이어받은 합격")
     stand_in(monkeypatch, held_pass)
-    first, _, copies = three_runs(api, base)
-    kept = other(api, base)  # a pass whose original still stands is left alone
+    first, _, copies = earlier_runs(api, base, monkeypatch)
+    kept = other(api, base)
     assert decide(api, kept, terminal(api, kept), 1, "OK", 0).status_code == 200
-    kept_copy = other(api, base)
-    terminal(api, kept_copy)
-    # The earlier version changed the original without telling the inspections that repeated it.
     with monkeypatch.context() as earlier:
+        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        kept_copy = other(api, base)
+        terminal(api, kept_copy)
+        assert passed(api, kept_copy) == 1 and photo(api, kept_copy)["decisionSourceRun"] == run_id(kept)
+        # The earlier version changed the original without telling the inspections that repeated it.
         earlier.setattr(carried, "reindex", lambda *args, **kwargs: None)
         earlier.setattr(carried, "flush", lambda *args, **kwargs: 0)
         assert decide(api, first, api.get(first).json(), 1, "NG", 1, override=True).status_code == 200
@@ -195,20 +232,19 @@ def test_upgrade_returns_stale_stored_copies_once_and_reports_the_count(server, 
     lines = [text for text in checked.stderr.splitlines() if "이어받은 판정 재검 예정" in text and folder.name in text]
     assert len(lines) == 1, checked.stderr
     line, = lines
-    assert "| 2장 |" in line
+    assert "| 3장 |" in line
     assert {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in folder.rglob("*") if p.is_file()} == files
-    assert passed(api, copies[0]) == 1  # nothing has been corrected yet
+    assert passed(api, copies[0]) == 0  # the first request already waits for the comparison
     status = api.get(base + "/operations-status").json()
-    assert status["returnedInheritedDecisions"]["count"] == 2 and status["returnedInheritedDecisions"]["at"]
-    for run in copies:
+    assert status["returnedInheritedDecisions"]["count"] == 3 and status["returnedInheritedDecisions"]["at"]
+    for run in copies + [kept_copy]:
         row = photo(api, run)
-        assert passed(api, run) == 0 and row["needsReview"] and row["returnedFor"] == "source_decision_changed"
-    assert passed(api, kept_copy) == 1 and photo(api, kept_copy)["decisionSourceRun"] == run_id(kept)
+        assert passed(api, run) == 0 and row["needsReview"] and row["returnedFor"] == "carried_pass_ended", row
     totals = trends(api, base)
-    assert (totals["passed"], totals["pending"]) == (2, 2)
+    assert (totals["passed"], totals["pending"]) == (1, 3)  # kept is a person's own pass; first is now a reject
     # A restart reads the stored index: nothing is counted or returned twice.
     carried._built.clear()
-    assert api.get(base + "/operations-status").json()["returnedInheritedDecisions"]["count"] == 2
+    assert api.get(base + "/operations-status").json()["returnedInheritedDecisions"]["count"] == 3
     # A new inspection of that photo passes nothing: it waits with the returned photos, naming the reject.
     later = upload(api, base, ["part.png"])
     terminal(api, later)
@@ -218,16 +254,27 @@ def test_upgrade_returns_stale_stored_copies_once_and_reports_the_count(server, 
 
 
 def test_upgrade_with_nothing_stale_reports_nothing(server, monkeypatch):  # noqa: F811
+    # C1 (round 6): a carried pass is never "nothing stale" now (the upgrade test above returns one whose
+    # original stands). The scenario stays with what is still carried, a reject: repeats of a reject that still
+    # stands are left as they are, and nothing is reported.
     app, api = server
     _, base, project = goodbad(app, api, "이전 판의 온전한 판정")
     stand_in(monkeypatch, held_pass)
-    first, _, copies = three_runs(api, base)
+    first = upload(api, base, ["part.png"])
+    assert decide(api, first, terminal(api, first), 1, "NG", 0).status_code == 200
+    copies = []
+    for _ in range(2):
+        copies.append(upload(api, base, ["part.png"]))
+        terminal(api, copies[-1])
+    assert [photo(api, run)["decision"] for run in copies] == ["NG", "NG"]
     legacy(project, first)
     forget_index(project)
-    assert api.get(base + "/operations-status").json().get("returnedInheritedDecisions") is None
-    assert [passed(api, run) for run in copies] == [1, 1]
     assert team_upgrade_precheck.unsupported_copies(
         team_upgrade_precheck.inspection_rows(Path(project["project_dir"]))) == []
+    assert api.get(base + "/operations-status").json().get("returnedInheritedDecisions") is None
+    for run in copies:
+        row = photo(api, run)
+        assert row["decision"] == "NG" and row["decisionSourceRun"] == run_id(first) and not row["needsReview"], row
 
 
 def test_precheck_applies_the_same_rule_as_the_server():
@@ -236,26 +283,37 @@ def test_precheck_applies_the_same_rule_as_the_server():
                          source_pid=source_pid, held=False, trial=False, sorting=False), **more)
 
     stale = team_upgrade_precheck.unsupported_copies
+    ended = [("b", 1, "carried_pass_ended")]
+    # C1 (round 6): a repeat of a pass is returned in any case, whatever its original says now (the server:
+    # carried.supported and end_carried_passes). Before C1 the first and fourth of these were left alone.
     original = row("a", 1, "OK")
-    assert stale([original, row("b", 1, "OK", source="a", source_pid=1)]) == []
-    assert stale([row("a", 1, "NG"), row("b", 1, "OK", source="a", source_pid=1)]) == [
-        ("b", 1, "source_decision_changed")]
-    assert stale([row("a", 1, None), row("b", 1, "OK", source="a", source_pid=1)]) == [
-        ("b", 1, "source_decision_changed")]  # undone
-    # A copy stored before photo numbers were kept is matched by its pixels.
-    assert stale([original, row("b", 1, "OK", source="a")]) == []
-    assert stale([row("a", 1, "NG"), row("b", 1, "OK", source="a")]) == [("b", 1, "source_decision_changed")]
-    # Another person's reject on the same pixels, from any use, is a conflict.
-    assert stale([original, row("c", 4, "NG", trial=True), row("b", 1, "OK", source="a", source_pid=1)]) == [
-        ("b", 1, "conflicting_decisions")]
-    # A trial pass says nothing about production, and a category named NG is not a reject.
-    assert stale([row("a", 1, "NG"), row("c", 4, "OK", trial=True),
-                  row("b", 1, "NG", source="a", source_pid=1)]) == []
+    assert stale([original, row("b", 1, "OK", source="a", source_pid=1)]) == ended
+    assert stale([row("a", 1, "NG"), row("b", 1, "OK", source="a", source_pid=1)]) == ended
+    assert stale([row("a", 1, None), row("b", 1, "OK", source="a", source_pid=1)]) == ended  # undone
+    assert stale([original, row("b", 1, "OK", source="a")]) == ended
+    assert stale([original, row("c", 4, "NG", trial=True), row("b", 1, "OK", source="a", source_pid=1)]) == ended
+    # In sorting no category is a reject: every repeat there ends as a pass would.
     assert stale([row("a", 1, "OK", sorting=True), row("c", 4, "NG", sorting=True),
-                  row("b", 1, "OK", source="a", source_pid=1, sorting=True)]) == [("b", 1, "conflicting_decisions")]
+                  row("b", 1, "OK", source="a", source_pid=1, sorting=True)]) == ended
+    assert stale([row("b", 1, "OK", source="gone", source_pid=1)]) == ended
+    # A repeat of a reject stands while its original says the same and no other person's word on the pixels
+    # differs. A copy stored before photo numbers were kept is matched by its pixels.
+    reject = row("a", 1, "NG")
+    assert stale([reject, row("b", 1, "NG", source="a", source_pid=1)]) == []
+    assert stale([reject, row("b", 1, "NG", source="a")]) == []
+    assert stale([original, row("b", 1, "NG", source="a", source_pid=1)]) == [("b", 1, "source_decision_changed")]
+    assert stale([row("a", 1, None), row("b", 1, "NG", source="a", source_pid=1)]) == [
+        ("b", 1, "source_decision_changed")]  # undone
+    assert stale([original, row("b", 1, "NG", source="a")]) == [("b", 1, "source_decision_changed")]
+    # Another person's pass on the same pixels in the same use is a conflict; a trial pass says nothing
+    # about production.
+    assert stale([reject, row("c", 4, "OK"), row("b", 1, "NG", source="a", source_pid=1)]) == [
+        ("b", 1, "conflicting_decisions")]
+    assert stale([reject, row("c", 4, "OK", trial=True), row("b", 1, "NG", source="a", source_pid=1)]) == []
     # An inspection that no longer exists cannot be compared; a photo already waiting is not counted.
-    assert stale([row("b", 1, "OK", source="gone", source_pid=1)]) == []
-    assert stale([row("a", 1, "NG"), row("b", 1, "OK", source="a", source_pid=1, held=True)]) == []
+    assert stale([row("b", 1, "NG", source="gone", source_pid=1)]) == []
+    assert stale([original, row("b", 1, "NG", source="a", source_pid=1, held=True)]) == []
+    assert stale([original, row("b", 1, "OK", source="a", source_pid=1, held=True)]) == []
 
 
 def test_order_of_decisions_is_their_sequence_and_a_tie_is_a_reject(tmp_path):
@@ -318,13 +376,15 @@ def test_line_replay_of_a_carried_pass_is_refused_after_the_reversal(team, monke
         return api.post(base + "/models/operating/infer", files={"file": ("part.png", png(dot=0), "image/png")},
                         headers={"Authorization": "Bearer " + key, "Idempotency-Key": request_key})
 
+    # C1 (round 6): the line is not answered with the person's pass (before C1: 합격 carried from the first
+    # inspection, and its replay was refused after the reversal). The answer is the model's held pass, a
+    # re-check, and stays one when sent again, before and after the reversal.
     answer = line("part-1")
-    assert answer.status_code == 200 and answer.json()["verdict"] == "합격", answer.text
-    assert answer.json()["carriedDecision"]["sourceRun"] == run_id(first)
-    assert "carriedCheck" not in answer.json()
-    assert line("part-1").json() == answer.json()  # an honest replay while the decision stands
+    assert answer.status_code == 200 and answer.json()["verdict"] == "재검", answer.text
+    assert answer.json().get("carriedDecision") is None
+    assert line("part-1").json() == answer.json()  # an honest replay
     assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
-    refused = line("part-1")
-    assert refused.status_code == 409 and refused.json()["code"] == "source_decision_changed", refused.text
+    again = line("part-1")
+    assert again.status_code == 200 and again.json() == answer.json(), again.text
     fresh = line("part-2")
-    assert fresh.status_code == 200 and fresh.json()["verdict"] != "합격", fresh.text
+    assert fresh.status_code == 200 and fresh.json()["verdict"] == "불합격", fresh.text  # the reject is carried

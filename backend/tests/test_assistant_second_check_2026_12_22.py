@@ -71,6 +71,7 @@ def verdict_calls(it, item):
 @pytest.mark.parametrize("role", ["manager", "inspector"])
 def test_no_tool_tells_the_first_verdict_to_whoever_holds_the_second_check(  # noqa: F811
         session, prelabel_project, monkeypatch, tmp_path, role):
+    """Part B (C4): what the assistant itself tells. No screen or document says that the second person cannot know."""
     it = Everything(session, prelabel_project, monkeypatch)
     it.client.put(it.base + "/access/assignment", json=dict(userId=it.member, role=role)).raise_for_status()
     it.client.put(it.base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()

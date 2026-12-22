@@ -239,7 +239,7 @@ class Everything:
             "photo_selection_summary": dict(selection=dict(ids=self.photos[:1])),
             "review_region": dict(decision="dismiss",
                                   evidenceHash=self.region["regionDecisions"][0]["evidenceHash"]),
-            "review_settings": dict(secondCheckPercent=50),
+            "review_settings": dict(secondCheckPercent=100),
             "search_models": dict(maxRuns=2),
             "send_candidate": dict(decisionId=self.line),
             "set_access": dict(mode="team"),

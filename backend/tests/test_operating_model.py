@@ -349,6 +349,10 @@ def test_older_designated_project_keeps_its_model_and_empty_one_stays_empty(two_
         assert state["activeModelId"] == second and state[designation.HISTORY][0]["modelId"] == second
     finally:
         with photo_pages.connection(project) as db:
+            # R6-4 (adjusted by the worker): a body from an older read is refused, so the saved state goes back at the
+            # revision that stands now.
+            current, _ = photo_pages.metadata(db)
+            saved[photo_pages.REVISION] = current.get(photo_pages.REVISION, 0)
             db.execute("UPDATE meta SET body=? WHERE id=1", (json.dumps(saved),))
     empty = create(api, "빈 프로젝트")
     _forget_contract(_project(app, empty))

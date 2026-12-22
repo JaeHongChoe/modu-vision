@@ -8,13 +8,16 @@ const M = assistantLocal.settingsChange;
 const F = evidence.settings;
 const percent = new Intl.NumberFormat('ko-KR', { style: 'percent', maximumSignificantDigits: 17 });
 
+/** 두 사람 확인은 꺼짐(0) 또는 켜짐이다. 이전 판이 저장한 1–99도 켜짐으로 읽는다. */
+const on = (value: number) => value !== 0;
+
 type Values = Record<string, unknown>;
 const record = (value: unknown): value is Values =>
   !!value && typeof value === 'object' && !Array.isArray(value);
-/** 지금 두 번째 사람을 기다리는 건수. 비율을 바꿔도 검사 판정은 계속 기다린다. */
+/** 지금 두 번째 사람을 기다리는 건수. 두 사람 확인을 끄면 검사 판정은 더 기다리지 않는다. */
 export const waitingChecks = (value: unknown): value is { inspections: number; labels: number } =>
   record(value) && int(value.inspections, 0, 1e9) && int(value.labels, 0, 1e9);
-/** 원본이 없는 대기, 새 비율이 새로 뽑는 판정, 라인 기록의 대기. */
+/** 원본이 없는 대기, 켜면 새로 기다릴 판정, 라인 기록의 대기. */
 const checkChange = (
   value: unknown,
 ): value is { unreadable: number; added: number; lines: number } =>
@@ -82,8 +85,10 @@ function fieldChange(
   if (scope !== 'anomaly' && scope !== 'inspection' && scope !== 'sorting' && scope !== 'stored')
     return null;
   const { lines, h1, h2, p1, p2, m1, m2 } = values;
+  // 두 사람 확인은 꺼짐(0) 또는 모든 합격(100)이다. 이전 판이 저장한 1–99도 켜짐으로 읽는다.
+  const checked = second ? 100 : 0;
   lines.push(
-    `${settings.second.summary} ${second}%. ${M.actual(Math.max(second, p1), Math.max(second, p2))}`,
+    `${settings.second.summary} ${settings.second.state(second)}. ${M.actual(Math.max(checked, p1), Math.max(checked, p2))}`,
   );
   if (scope === 'stored') return [...lines, F.storedSampling];
   if (scope === 'sorting') lines.push(F.savedSampling);
@@ -199,14 +204,16 @@ export function settingsChange({ tool, target }: ApprovalItem): string[] | null 
       const changed = target.checkChange;
       if (!waitingChecks(waiting) || !checkChange(changed)) return null;
       return [
-        `${S.percent} · ${before === after ? S.now(before) + ' · ' + M.same : M.secondChange(before, after)}`,
-        M.waiting(waiting.inspections),
+        `${S.percent} · ${on(before) === on(after) ? S.now(before) + ' · ' + M.same : M.secondChange(before, after)}`,
+        on(before) && !on(after)
+          ? M.waitingSettled(waiting.inspections)
+          : M.waiting(waiting.inspections),
         ...(changed.unreadable ? [M.waitingUnreadable(changed.unreadable)] : []),
-        ...(changed.added ? [M.newlyDrawn(changed.added)] : []),
+        ...(changed.added ? [M.newlyChecked(changed.added)] : []),
         ...(changed.lines ? [M.waitingLines(changed.lines)] : []),
         ...(waiting.labels ? [M.waitingLabels(waiting.labels)] : []),
         ...lines,
-        `${F.fieldName.audit} ${audit}%. ${M.actual(Math.max(audit, before), Math.max(audit, after))}`,
+        `${F.fieldName.audit} ${audit}%. ${M.actual(Math.max(audit, before ? 100 : 0), Math.max(audit, after ? 100 : 0))}`,
       ];
     }
     case 'set_retention': {

@@ -35,10 +35,10 @@ def line_record(project, pid, ident, verdict, dot):
             regions=[], reasons=[], verdict=verdict, fieldImageAvailable=True))
 
 
-@pytest.mark.parametrize("percent", [0, 50, 100])
+@pytest.mark.parametrize("percent", [0, 100])
 @pytest.mark.parametrize("first", [None, "OK", "NG"])
 def test_line_card_tells_the_verdict_that_the_record_will_have(session, percent, first):  # noqa: F811
-    """처음 답한 판정, 앞선 사람의 의견, 두 사람 확인 비율, 요청한 동작을 모두 조합합니다."""
+    """처음 답한 판정, 앞선 사람의 의견, 두 사람 확인의 켜짐과 꺼짐, 요청한 동작을 모두 조합합니다."""
     app, client = session
     pid, base, project = goodbad(app.state.core, client, "라인 카드")
     assign(app, client, base)
@@ -60,8 +60,12 @@ def test_line_card_tells_the_verdict_that_the_record_will_have(session, percent,
         with decision_records.preview_connection(store.v2_dir(project)) as db:
             return json.loads(db.execute("select body from mes.decisions where id=?", (ident,)).fetchone()[0])
 
+    def listed(ident):
+        """목록이 말하는 지금 판정입니다. 멈춘 합격은 저장된 말이 합격이어도 재검입니다."""
+        return next(row for row in client.get(base + "/decisions").json()["items"] if row["decisionId"] == ident)["verdict"]
+
     for ident, action in cases:
-        before = saved(ident)
+        before, now = saved(ident), listed(ident)
         rid, card = propose(session, pid, "confirm_line", decision_id=ident,
                             body=dict(revision=int(bool(first)), verdict=action))
         if card["type"] == "error":
@@ -69,20 +73,17 @@ def test_line_card_tells_the_verdict_that_the_record_will_have(session, percent,
             assert saved(ident) == before
             continue
         view = card["target"]["review"]
-        assert view["standing"] == SHORT[before["verdict"]]
+        assert view["standing"] == SHORT[now]
         end = finish(client, rid, card, **({} if action is None else dict(visibleMs=900)))
         assert end["state"] == "done", end["events"][-1]
         after = saved(ident)
+        assert listed(ident) == after["verdict"]
         waits = (after.get("lineSecondCheck") or {}).get("state") == "pending"
         told = view["outcome"]
-        if told["secondCheck"] == "drawn":
-            assert 0 < percent < 100
-            assert waits and after["verdict"] == "재검" or SHORT[after["verdict"]] == told["verdict"], (told, after)
-        else:
-            assert told["verdict"] == SHORT[after["verdict"]], (told, after)
-            assert (told["secondCheck"] == "pending") == waits or action is None, (told, after)
+        assert told["verdict"] == SHORT[after["verdict"]], (told, after)
+        assert (told["secondCheck"] == "pending") == waits == view.get("waitsForSecond", False), (told, after)
         shown = [event["result"] for event in end["events"] if event["type"] == "result" and event.get("result")][-1]
-        assert shown["standing"] == SHORT[after["verdict"]] and shown["waits"] == waits
+        assert shown["standing"] == SHORT[after["verdict"]] and (shown.get("secondCheck") == "pending") == waits
         compared += 1
     assert compared >= 2
 
@@ -147,7 +148,7 @@ def model(it):
 
 
 def setting(it):
-    it.peer.put(it.base + "/review/settings", json=dict(secondCheckPercent=30)).raise_for_status()
+    it.peer.put(it.base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
 
 
 def model_name(it):

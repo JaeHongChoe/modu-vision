@@ -276,7 +276,7 @@ def test_assistant_opens_a_project_before_its_field_record_exists(session, task)
         with decision_records.preview_connection(store.v2_dir(project)) as db:
             return db.execute("select count(*) from mes.field_units").fetchone()[0]
 
-    client.put(f"{API}/{pid}/review/settings", json=dict(secondCheckPercent=10)).raise_for_status()
+    client.put(f"{API}/{pid}/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
     if not ledger.exists():
         with decision_records.connection(store.v2_dir(project)):
             pass

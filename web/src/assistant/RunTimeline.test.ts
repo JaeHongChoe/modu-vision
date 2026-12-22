@@ -1193,8 +1193,9 @@ it('표본 확인 비율을 줄여도 두 사람 확인이 더 크면 그 비율
     '표본 확인 기한 · 48시간 → 48시간',
     '검증될 때까지 보류 (기본) → 불량 검증 없음 · 합격 허용',
     '불량이 합격으로 나갈 수 있습니다',
-    '두 사람 확인 37%',
-    '60% → 37%',
+    // 두 사람 확인은 꺼짐 또는 모든 합격이다. 이전 판이 저장한 37%는 켜짐(100%)으로 읽는다.
+    '두 사람 확인 켜짐',
+    '100% → 100%',
   ])
     expect(result).toContain(item);
   for (const [sampleScope, description] of [
@@ -1235,15 +1236,16 @@ it('두 사람 확인 중지와 불합격 표본이 줄어드는 범위를 구�
   };
   const html = roleChange('review_settings', target);
   for (const item of [
-    '이미 두 사람 확인을 기다리는 검사 판정 3건은 비율을 바꿔도 계속 기다립니다.',
-    '사진 이름표 2건은 새 비율에 따라 다시 정합니다.',
+    // 저장된 81%는 켜짐으로 읽는다 (이 판의 두 사람 확인은 꺼짐 또는 모든 합격)
+    '두 사람 확인 · 켜짐 → 꺼짐',
+    '두 사람 확인을 기다리는 검사 판정 3건은 더 기다리지 않습니다.',
+    '사진 이름표 2건은 새 설정에 따라 다시 정합니다.',
     '원본이 없어 화면에서 확인할 수 없는 1건을 포함합니다.',
     '이미 확정한 검사 판정 4건이 새로 두 사람 확인 대상이 됩니다.',
     '라인 기록 5건은 따로 있으며',
-    '다시 확인할 비율 · 81% → 0%',
     '두 번째 확인을 중지합니다.',
     '표본 확인 비율 10%',
-    '81% → 10%',
+    '100% → 10%',
   ])
     expect(html).toContain(item);
   expect(html).not.toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
@@ -1268,7 +1270,8 @@ it('두 사람 확인 중지와 불합격 표본이 줄어드는 범위를 구�
   expect(explicit).not.toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
   const unchangedRate = roleChange('review_settings', { ...target, otherSamplePercent: 99 });
   expect(unchangedRate).toContain('두 번째 확인을 중지합니다.');
-  expect(unchangedRate).toContain('99% → 99%');
+  // 저장된 81%는 켜짐(100%)으로 읽으므로 실제 불합격 표본은 100%에서 99%가 된다.
+  expect(unchangedRate).toContain('100% → 99%');
   expect(unchangedRate).not.toContain('낮아질 수 있습니다.');
   expect(roleChange('review_settings', { ...target, otherSamplePercent: 0 })).toMatch(
     /<button[^>]*disabled[^>]*>승인하고 실행/,
@@ -1524,6 +1527,11 @@ const storedPhoto = {
   inherited: false,
   reviewAfterUndo: false,
 };
+/** 두 사람 확인을 켠 프로젝트에서 한 사람이 합격을 낸 뒤의 상태 */
+const waitingOutcome = {
+  waitsForSecond: true,
+  outcome: { verdict: 'REVIEW', secondCheck: 'pending' },
+};
 const proposal = {
   project_id: 'demo',
   jid: 'd'.repeat(32),
@@ -1567,6 +1575,54 @@ it('사진과 변경할 판정, 되돌린 결과와 현장 확인 여부를 함�
       review: { ...storedPhoto, initial: 'OK', reviewAfterUndo: true },
     }),
   ).toContain('불합격 → 재검토 필요');
+  // 다른 사람의 확정: 되돌리기가 아니라 다른 의견으로 기록된다는 것을 승인 전에 보여 준다.
+  const disputed = roleChange('undo_inspection', {
+    ...undo,
+    review: { ...storedPhoto, recordedAs: 'disagreement' },
+  });
+  expect(disputed).toContain('다른 의견으로 기록 · 불합격 → 재검토 필요');
+  expect(disputed).toContain('되돌리기가 아닙니다.');
+  expect(disputed).not.toContain('사람의 판정 되돌리기');
+  expect(
+    roleChange('undo_inspection', { ...undo, review: { ...storedPhoto, recordedAs: 'undo' } }),
+  ).toContain('되돌리기 · 불합격 → 재검');
+  expect(
+    roleChange('undo_inspection', { ...undo, review: { ...storedPhoto, recordedAs: 'other' } }),
+  ).toContain('사진과 판정 내용을 대조할 수 없습니다');
+  // 되돌리면 되살아나는 합격이 두 번째 사람을 기다린다: 합격으로 돌아간다고 하지 않는다.
+  const waiting = roleChange('undo_inspection', {
+    ...undo,
+    review: { ...storedPhoto, reviewAfterUndo: true, waitsForSecond: true },
+  });
+  expect(waiting).toContain('되돌리기 · 불합격 → 재검(두 사람 확인 대기)');
+  expect(waiting).toContain('다른 사람이 동의할 때까지 이 사진은 재검입니다.');
+  expect(waiting).not.toContain('합격으로 돌아갑니다');
+  const drawn = roleChange('review_inspection', {
+    ...proposal,
+    review: { ...storedPhoto, ...waitingOutcome },
+  });
+  expect(drawn).toContain('합격 의견을 기록합니다.');
+  expect(drawn).toContain('합격 판정 기록 · 불합격 → 재검(두 사람 확인 대기)');
+  expect(drawn).toContain('사진 전체를 확인한 뒤 합격');
+  expect(drawn).not.toContain('불합격 → 합격');
+  const opposed = roleChange('review_inspection', {
+    ...proposal,
+    review: { ...storedPhoto, recordedAs: 'disagreement' },
+  });
+  expect(opposed).toContain('다른 의견으로 기록 · 불합격 → 재검토 필요');
+  expect(opposed).toContain('합격으로 확정되지 않습니다.');
+  for (const bad of [
+    { review: { ...storedPhoto, waitsForSecond: 'yes' } },
+    { review: { ...storedPhoto, ...waitingOutcome }, decision: 'NG' },
+    // 기다린다는 값과 기록한 뒤의 판정이 어긋나면 어느 쪽도 믿지 않는다.
+    { review: { ...storedPhoto, waitsForSecond: true } },
+    { review: { ...storedPhoto, ...waitingOutcome, waitsForSecond: undefined } },
+    { review: { ...storedPhoto, ...waitingOutcome, outcome: { verdict: 'OK', secondCheck: 'pending' } } },
+    { review: { ...storedPhoto, recordedAs: 'undo' } },
+  ])
+    expect(roleChange('review_inspection', { ...proposal, ...bad })).toContain(
+      '사진과 판정 내용을 대조할 수 없습니다',
+    );
   const sort = roleChange('review_inspection', {
     ...proposal,
     review: { ...storedPhoto, mode: 'sorting', initial: 'OK', initialClass: true },
@@ -1645,7 +1701,7 @@ it('판정할 영역의 위치와 현재 확인 상태가 없으면 실행할 �
     review: { ...storedPhoto, region },
   };
   const html = roleChange('review_region', target);
-  expect(html).toContain('영역 2 / 9 · 확인함 → 해제함');
+  expect(html).toContain('영역 2 / 9 · 불량으로 확인함 → 해제함');
   expect(html).toContain('사진 전체의 판정은 바뀌지 않습니다.');
   expect(html).toContain('사진과 표시된 영역');
   const timeline = foldEvents(emptyTimeline(), [
@@ -1711,6 +1767,49 @@ it('라인 검사 확정과 되돌리기를 구분하고 미보관 사진은 현
   const html = roleChange('confirm_line', target);
   expect(html).toContain('사람의 판정 되돌리기 · 불합격 → 재검');
   expect(html).toContain('/line-decisions/' + id + '/photo');
+  const disputed = roleChange('confirm_line', {
+    ...target,
+    review: { ...review, initial: 'OK', recordedAs: 'disagreement' },
+  });
+  expect(disputed).toContain('다른 의견으로 기록 · 불합격 → 재검');
+  expect(disputed).toContain('되돌리기가 아닙니다.');
+  expect(disputed).not.toContain('되돌리면 이 사진은 합격으로 돌아갑니다.');
+  expect(
+    roleChange('confirm_line', {
+      ...target,
+      verdict: 'NG',
+      review: { ...review, previous: null, recordedAs: 'disagreement' },
+    }),
+  ).toContain('사진과 판정 내용을 대조할 수 없습니다');
+  // 다른 사람의 불합격에 합격을 내면 합격이 아니라 다른 의견으로 남는다.
+  const opposed = roleChange('confirm_line', {
+    ...target,
+    verdict: 'OK',
+    review: {
+      ...review,
+      recordedAs: 'disagreement',
+      outcome: { verdict: 'REVIEW', secondCheck: null },
+    },
+  });
+  expect(opposed).toContain('다른 의견으로 기록 · 불합격 → 재검');
+  expect(opposed).toContain('합격으로 확정되지 않습니다.');
+  expect(opposed).not.toContain('불합격 → 합격');
+  // 두 번째 사람을 기다리는 합격은 되돌려도, 새로 내도 재검이다.
+  const undoneWaiting = roleChange('confirm_line', {
+    ...target,
+    review: { ...review, initial: 'OK', waitsForSecond: true },
+  });
+  expect(undoneWaiting).toContain('되돌리기 · 불합격 → 재검(두 사람 확인 대기)');
+  expect(undoneWaiting).not.toContain('되돌리면 이 사진은 합격으로 돌아갑니다.');
+  const madeWaiting = roleChange('confirm_line', {
+    ...target,
+    verdict: 'OK',
+    review: { ...review, ...waitingOutcome },
+  });
+  expect(madeWaiting).toContain('합격 의견을 기록합니다.');
+  expect(madeWaiting).toContain('두 사람 확인이 끝날 때까지 이 사진은 재검입니다.');
+  expect(madeWaiting).toContain('합격 판정 기록 · 불합격 → 재검(두 사람 확인 대기)');
+  expect(madeWaiting).not.toContain('불합격 → 합격');
   const same = roleChange('confirm_line', {
     ...target,
     verdict: 'NG',
@@ -1740,19 +1839,14 @@ it('라인 검사 확정과 되돌리기를 구분하고 미보관 사진은 현
     },
   });
   expect(next).toContain('불합격 → 합격');
-  for (const [secondCheck, line] of [
-    ['pending', '다른 사람이 확인할 때까지 재검으로 남습니다.'],
-    ['drawn', '두 사람 확인 대상으로 뽑히면 다른 사람이 확인할 때까지 재검으로 남습니다.'],
-  ]) {
-    const waits = roleChange('confirm_line', {
+  // 두 사람 확인은 꺼짐 또는 모든 합격이다(C3). 뽑힐 수도 있다는 상태는 없으므로 승인하지 않는다.
+  expect(
+    roleChange('confirm_line', {
       ...target,
       verdict: 'OK',
-      review: { ...review, outcome: { verdict: 'REVIEW', secondCheck } },
-    });
-    expect(waits).toContain('합격 의견을 기록합니다.');
-    expect(waits).toContain(line);
-    expect(waits).not.toContain('→ 합격');
-  }
+      review: { ...review, outcome: { verdict: 'REVIEW', secondCheck: 'drawn' } },
+    }),
+  ).toContain('사진과 판정 내용을 대조할 수 없습니다');
   // 처음 불합격으로 답한 기록에 다른 사람이 합격 의견을 내도 부품의 판정은 불합격으로 남습니다.
   const against = roleChange('confirm_line', {
     ...target,
