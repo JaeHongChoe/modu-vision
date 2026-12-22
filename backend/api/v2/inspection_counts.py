@@ -13,10 +13,12 @@ def installed(db):
 
 
 def ready(db):
-    return db.execute("""SELECT count(*) FROM sqlite_master
+    found = {row[0] for row in db.execute("""SELECT name FROM sqlite_master
         WHERE (type='table' AND name IN ('status_counts','withdrawn_records','preview_repairs','held_copies_checked'))
-        OR (type='index' AND name IN ('held_reject_ids','invalidated_input_ids','invalidated_model_ids','handled_ids'))"""
-    ).fetchone()[0] == 8
+        OR (type='index' AND name IN ('held_reject_ids','invalidated_input_ids','invalidated_model_ids',
+                                      'handled_ids','decided_photo_ids'))""")}
+    # The index of decided photos exists only where the photos table records who decided (``index_decided``).
+    return len(found - {DECIDED_INDEX}) == 8 and (DECIDED_INDEX in found or not decided_columns(db))
 
 
 # Audit choices must not leak through their relative position, including at a page boundary.
@@ -36,6 +38,23 @@ def ensure_review_order(db):
     with db:
         create_review_order(db)
         db.execute("DROP INDEX IF EXISTS defect_order")
+
+
+DECIDED_INDEX = "decided_photo_ids"
+
+
+def decided_columns(db):
+    """Whether the photos table records a decision and who made it (a run of an early version may not)."""
+    return {"id", "decision", "reviewer"} <= {row[1] for row in db.execute("PRAGMA table_info(photos)")}
+
+
+def index_decided(db):
+    """The photos a person decided, with the decision and its author, readable without the model results
+    (``review_claims``: a decision an earlier version left without history rows). Older runs get it in the
+    upgrade step (``ready``); a photos table without those columns gets none."""
+    if decided_columns(db):
+        db.execute(f"CREATE INDEX IF NOT EXISTS {DECIDED_INDEX} ON photos(id, decision, reviewer) "
+                   "WHERE decision IS NOT NULL")
 
 
 def _index_reject_stop(db):
@@ -227,6 +246,7 @@ def initialize(db, *, legacy_root=None):
     db.execute("CREATE TABLE IF NOT EXISTS evidence(pid INTEGER PRIMARY KEY, details TEXT NOT NULL)")
     db.execute("CREATE INDEX IF NOT EXISTS completed_photo_ids ON photos(id) WHERE result IS NOT NULL")
     create_review_order(db)
+    index_decided(db)
     _index_reject_stop(db)
     _index_handled(db)
     db.execute("""CREATE INDEX IF NOT EXISTS held_good_ids ON photos(id)
@@ -283,6 +303,7 @@ def _upgrade(root):
         else:
             _index_reject_stop(db)
             _index_handled(db)
+            index_decided(db)
             _check_old_inputs(db, root)
             _check_old_models(db, root)
         db.execute("CREATE TABLE IF NOT EXISTS withdrawn_records(pid INTEGER PRIMARY KEY, body TEXT NOT NULL)")

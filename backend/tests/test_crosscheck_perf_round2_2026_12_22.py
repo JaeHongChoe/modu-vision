@@ -187,7 +187,7 @@ def test_timeout_retries_do_not_mask_a_stuck_worker(station, monkeypatch):
         line._executor.submit(lambda: None).result(10)
 
 
-@defect("C5: activity write prevents replay of a completed answer (resend block of line_inference.py: fixed on JaeHongChoe/fx-linehard-1)")
+@defect("C5: activity write prevents replay of a completed answer (resend block of line_inference.py: fixed on fx-linehard-1)")
 def test_status_write_does_not_prevent_replay(station, monkeypatch):
     monkeypatch.setattr(line, "evaluate", lambda *_: dict(REJECT))
     first = station.send("a", key="retry")
@@ -304,7 +304,7 @@ def change_region(station):
            include=[dict(kind="rect", points=[[0, 0], [.5, 1]])])
 
 
-@defect("C10: replay still returns a pass under the superseded region (resend block of line_inference.py: fixed on JaeHongChoe/fx-linehard-1)")
+@defect("C10: replay still returns a pass under the superseded region (resend block of line_inference.py: fixed on fx-linehard-1)")
 def test_region_changed_after_pass(station, monkeypatch):
     allow_initial_pass(monkeypatch)
     assert station.send("a", key="original")["verdict"] == "합격"

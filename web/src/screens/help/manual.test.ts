@@ -2177,7 +2177,8 @@ describe('화면 안의 사용 설명서', () => {
     expect(guide).toContain(settings.access.fullList);
     expect(guide).toContain(settings.refused.refresh);
     expect(guide).toContain(settings.second.readCurrent);
-    expect(guide).toContain('지금 비율을 읽을 수 없으면 변경할 수 없습니다.');
+    // 두 사람 확인은 꺼짐 또는 모든 합격이다(비율 입력 없음).
+    expect(guide).toContain('지금 설정을 읽을 수 없으면 바꿀 수 없습니다.');
     expect(guide).toContain('새 소유자와 이전 소유자 두 사람');
     expect(guide).toContain('이전 소유자에게 지정한 개별 역할은 유지');
     expect(guide).not.toContain('소유자는 늘 담당자');

@@ -122,23 +122,27 @@ AREAS = {
         "start_watch": "Start continuous inspection of a registered input folder with a frozen model and policy after approval.",
         "watch_control": "Pause or resume a specified watch inspection after approval.",
         "list_inspections": "List inspection runs and their current states.",
-        "inspection_status": "Get counts, progress, and the state of a single inspection run.",
+        "inspection_status": "Get counts, progress, and the state of a single inspection run. reviewCount already contains "
+                             "unconfirmedPassCount, the passes that wait for a second person; never add secondChecks to it.",
         "operations_status": "Show operating-model mismatches and latest photo arrivals for watches and line keys.",
         "acceleration_status": "Show the accelerated runtimes this server can measure. None gives a verdict.",
         "acceleration_check": "Read one measurement of an accelerated runtime (speed and differing answers).",
         "cancel_inspection": "Request cancellation of a specified inspection run after approval.",
-        "inspection_results": "Page through inspection photo IDs, verdicts, and evidence reason codes.",
+        "inspection_results": "Page through inspection photo IDs, verdicts, and evidence reason codes. verdict is the "
+                              "current one; recordedVerdict is what was said at the time of a pass that is a "
+                              "re-check now (reasonCode says why). Never report recordedVerdict as the verdict.",
         "inspection_image": "Get a server-only handle for an inspected photo and optional overlay.",
-        "review_region": "Use the requested photo's regionDecisions index and evidenceHash to record the human's explicit region decision after approval. This does not decide the photo.",
+        "review_region": "Use the requested photo's regionDecisions index and evidenceHash to record the human's explicit region decision after approval. A confirmed region is that person's defect opinion on the photo, so a passed photo waits for a check; dismissing a region does not decide the photo.",
         "review_inspection": "Record the human's explicit photo decision after approval. Use the photo's decisionRevision and the run's policyRevision together. Never infer a pass.",
-        "undo_inspection": "Revert a specified inspection photo's human decision after approval. Use its decisionRevision and the run's policyRevision together.",
+        "undo_inspection": "Revert a specified inspection photo's human decision after approval. Use its decisionRevision and the run's policyRevision together. On someone else's decision it is recorded as a disagreement, not an undo, and the photo waits for review; say so.",
         "copy_inspection": "Copy inspected photos by verdict to the approved registered output folder.",
         "operation_day": "Read today's inspection date on the server and its inclusive start and exclusive end in UTC.",
         "decision_summary": "Count production verdicts and direct confirmations. For today use start and end from operation_day. Trials are separate.",
         "decisions": (
             "Read decision records including trials, or prepare an authenticated CSV or JSONL download. "
             "These are paged files. The user must click to download each page. "
-            "Do not claim a file was saved, read or delivered."
+            "Do not claim a file was saved, read or delivered. verdict is the current one; recordedVerdict is what was "
+            "said at the time of a pass that is a re-check now. Never report recordedVerdict as the verdict."
         ),
     },
     "exports": {
@@ -176,8 +180,8 @@ AREAS = {
         "get_field_settings": "Read the audit sample floor and the good-only model starting mode.",
         "field_settings": "Change the sample floor and unverified-pass mode after manager approval.",
         "confirm_line": "Record or revert the human reviewer's explicit line verdict at the specified revision after approval.",
-        "get_review_settings": "Read the percentage of work sampled for second-person review.",
-        "review_settings": "Change the percentage of work sampled for second-person review after approval.",
+        "get_review_settings": "Read whether the two-person check is on (secondCheckPercent 100: every person's pass waits for a second person who agrees) or off (0).",
+        "review_settings": "After approval, turn the two-person check on (secondCheckPercent 100) or off (0). No other value is accepted. Turning it off makes a pass that waited one person's final pass; it is recorded as the manager's act.",
         "flag_expert": "Flag one photo for expert review with a reason after approval.",
         "disagreements": "List second-review disagreements and their item IDs.",
         "review_action": "After approval, claim or release an item or record the user’s explicit review decision. For releases use expectedClaim \"mine\". For a manager's approved handoff or release of someone else's claim send the displayed claimedBy and claimedAt together in expectedClaim. Never act as a second person for the first reviewer.",
@@ -200,7 +204,8 @@ AREAS = {
             "Pareto lists the top 20 defect aliases (one photo may count in several). "
             "Hold compares confirmed outcomes for would-pass photos. Never infer safety from zero misses."
         ),
-        "search_decisions": "Find decision records by part number, photo name, defect type or verdict, newest first.",
+        "search_decisions": "Find decision records by part number, photo name, defect type or verdict, newest first. "
+                            "verdict is the current one; recordedVerdict is history.",
         "drift_thresholds": "Read drift_report first. After approval, send thresholds.revision and only the changed alert limits.",
         "send_candidate": "Send the photo for one field decision ID into the project's candidate queue after approval.",
         "field_summary": "Read the counts of field candidates and whether retraining is suggested.",

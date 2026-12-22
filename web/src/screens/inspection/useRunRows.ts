@@ -18,6 +18,7 @@ import {
   isPending,
   isProcessingFailed,
   mergeRows,
+  openReviewCount,
   sortForReview,
   rankedForReview,
   suspicion,
@@ -161,7 +162,7 @@ export function useRunRows(
   const includesPending = !machine && wants.has('REVIEW');
   const extra = useInspectionRows(
     projectId,
-    id(!reviewing && !includesPending && run.reviewCount > 0),
+    id(!reviewing && !includesPending && openReviewCount(run) > 0),
     'REVIEW',
     order,
     true,

@@ -13,7 +13,8 @@ Every other part of the product that asks whether a model file changed asks here
 - Is the operating model still the one that was designated? ``load`` for judging, ``changed_at`` for showing.
 - Is a model still the one I noted earlier (on a card, in an inspection, before an upgrade)? Note ``fingerprint``, or
   ``ModelFiles.digest`` where the model was read anyway, and ask ``matches``.
-- May a pass that the operating model gave earlier still be handed out? ``pass_stop``, with the record of that pass.
+- May a pass that the operating model gave earlier still be a pass? ``pass_stop``, with the record of that pass. It is
+  asked in one place, the condition ``model_files`` of ``pass_stops``, which every exit asks.
 
 All compare the same identity. The reason a caller reports is ``REASON``, with its own sentence; ``pass_stop`` names its
 reason itself.
@@ -148,15 +149,12 @@ def pass_stop(state, record, current):
     """May this stored pass that the operating model gave by itself still be handed out, as far as the model is concerned?
     None, or the one reason code of the re-check it is instead.
 
-    A stop, not a fact about the part: ask wherever a pass is handed out or repeated (the line's answer, its resend, a
-    notice that has not gone out, a copy or an export taken as the truth about the part). A list, a count or a report of
-    what was answered keeps its row and names this reason beside it.
+    The condition ``model_files`` of ``pass_stops``: a stop, not a fact about the part. No exit calls this by itself.
 
     ``record`` says what judged the photo: ``modelId``, ``modelFingerprint`` and ``designationRevision``, stored with the
     decision and never filled in later. ``state`` is the project's state now, and ``current`` is
-    ``fingerprint(project, state["activeModelId"])`` taken just before the pass leaves the server. An export takes it once
-    before the first record and once after the last, and starts again when the two are not ``model_files.same``. Notes
-    nothing: the next photo does. A pass that a person gave does not rest on the model's files: do not ask for one."""
+    ``fingerprint(project, state["activeModelId"])`` taken now, once for one ``pass_stops.Stops``. Notes nothing: the next
+    photo does. A pass that a person gave does not rest on the model's files: do not ask for one."""
     from . import designation
     from .field_evidence import REENTRY_REASON
 
