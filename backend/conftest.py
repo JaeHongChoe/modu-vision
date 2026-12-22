@@ -101,6 +101,14 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 
+def pytest_configure(config):
+    """Load the switches for iteration runs only when one of their variables is set (backend/tests/iteration_switches.py)."""
+    if os.environ.get('MV_TEST_NO_FSYNC') or os.environ.get('MV_TEST_ONE_API_DESCRIPTION'):
+        from backend.tests import iteration_switches
+
+        config.pluginmanager.register(iteration_switches, 'iteration-switches')
+
+
 @pytest.fixture
 def device_module():
     from backend.engine import device

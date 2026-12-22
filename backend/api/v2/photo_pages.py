@@ -23,6 +23,25 @@ CREATE INDEX IF NOT EXISTS pending_jobs ON jobs(pending);
 """
 
 
+def complete(db):
+    """Whether every table exists and the first row is in. `pending_jobs` is the last thing SCHEMA creates."""
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='pending_jobs'").fetchone()
+                and db.execute("SELECT 1 FROM meta").fetchone())
+
+
+def create(db, project):
+    """Create and fill the catalogue in one transaction, so that nobody ever opens part of one.
+
+    Versions that created it statement by statement left part of one behind when the process stopped in between.
+    Such a catalogue is completed here. An existing first row is never replaced.
+    """
+    with store.project_lock(project):
+        db.executescript("BEGIN IMMEDIATE;" + SCHEMA)
+        if not db.execute("SELECT 1 FROM meta").fetchone():
+            replace(db, project, store.read_legacy(project))
+        db.commit()
+
+
 @contextmanager
 def preview_connection(project):
     """Use a read-only catalogue, with missing work tables local to this connection."""
@@ -32,7 +51,7 @@ def preview_connection(project):
     try:
         store.register_search(db)
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if "meta" not in tables:
+        if not complete(db):
             if path.exists():
                 raise store.ApiV2Error(409, "catalog_unavailable", "사진 목록을 다시 확인하십시오.")
             db.executescript(SCHEMA)
@@ -55,13 +74,8 @@ def connection(project):
         return
     db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=30)
     try:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone():
-            db.executescript(SCHEMA)
-        if not db.execute("SELECT 1 FROM meta").fetchone():
-            with store.project_lock(project):
-                if not db.execute("SELECT 1 FROM meta").fetchone():
-                    replace(db, project, store.read_legacy(project))
-                    db.commit()
+        if not complete(db):
+            create(db, project)
         legacy_inputs.ensure_index(db, project)
         if project.get("task") == "detection":
             ensure_reviewed_boxes(db, project)
