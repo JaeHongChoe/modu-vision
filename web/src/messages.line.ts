@@ -29,7 +29,9 @@ export const lineErrors: Record<string, Err> = {
   not_watching: '실시간 검사가 아닙니다.',
   // 이미 등록한 다른 폴더와 겹치면 서버가 그 이름을 알려 준다
   overlapping_folders: (server: string) =>
-    server.includes('이미 등록한') ? server : '입력 폴더와 결과를 복사할 폴더가 겹칩니다. 서로 다른 폴더를 고르십시오.',
+    server.includes('이미 등록한')
+      ? server
+      : '입력 폴더와 결과를 복사할 폴더가 겹칩니다. 서로 다른 폴더를 고르십시오.',
   // 서버는 저장할 때 수신 주소의 실제 접속 대역을 확인한다 (security-review.md "웹훅의 내부망 접근")
   invalid_url: (server: string) =>
     server.includes('허용 목록')
