@@ -69,6 +69,8 @@ from .drift import router as drift_router
 router.include_router(drift_router)
 from backend.api.v2.inspection_folders import router as inspection_folder_router
 router.include_router(inspection_folder_router)
+from backend.api.v2.copy_records import router as copy_record_router
+router.include_router(copy_record_router)
 
 from backend.api.v2.home_summary import router as home_router
 from backend.api.v2.region_drafts import router as draft_router
@@ -81,8 +83,9 @@ from backend.api.v2.smartlabel import router as smartlabel_router
 from backend.api.v2 import smartlabel_transfer
 router.include_router(smartlabel_router)
 
-from backend.api.v2.explanations import router as explanation_router
+from backend.api.v2.explanations import router as explanation_router, inspection_router as inspection_explanation_router
 router.include_router(explanation_router)
+router.include_router(inspection_explanation_router)
 
 from backend.api.v2.label_queue import router as label_queue_router
 router.include_router(label_queue_router)
@@ -127,10 +130,20 @@ router.include_router(model_timing_router)
 
 from .server_setup import router as server_setup_router
 router.include_router(server_setup_router)
+from .server_care import router as server_care_router
+router.include_router(server_care_router)
+from .upgrade_comparisons import router as upgrade_comparisons_router
+router.include_router(upgrade_comparisons_router)
 
 from .photo_pixels import router as photo_pixels_router; router.include_router(photo_pixels_router)
 from .anomaly_flagged import router as anomaly_flagged_router; router.include_router(anomaly_flagged_router)
 
 from .label_drafts import router as label_drafts_router; router.include_router(label_drafts_router)
 
+from .label_requests import router as label_requests_router; router.include_router(label_requests_router)
+
 from .inspection_region import router as inspection_region_router; router.include_router(inspection_region_router)
+
+from .line_originals import router as line_originals_router; router.include_router(line_originals_router)
+from .line_response import router as line_response_router; router.include_router(line_response_router)
+from .evaluation_sheets import router as evaluation_sheets_router; router.include_router(evaluation_sheets_router)

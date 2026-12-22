@@ -28,7 +28,9 @@ export type ReportState = ReportStatus['state'];
 export type ReportFormat = 'html' | 'xlsx' | 'csv';
 
 export type ReportTarget =
-  { kind: 'model'; modelId: string } | { kind: 'inspection'; runId: string };
+  | { kind: 'model'; modelId: string }
+  | { kind: 'inspection'; runId: string }
+  | { kind: 'evaluation'; sheetId: string };
 
 export const isActiveReport = (s: ReportState): boolean => s === 'accepted' || s === 'running';
 

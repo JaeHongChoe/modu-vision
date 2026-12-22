@@ -210,11 +210,11 @@ test('스냅샷을 만들고 이름표를 옮긴 뒤 지금과 비교해 바뀐 
   const file = await download;
   expect(file.suggestedFilename()).toMatch(/\.csv$/);
 
-  // 지우기는 확인을 거친다
-  await drawer(page).getByRole('button', { name: '1차 학습 전 스냅샷 지우기' }).click();
-  await expect(page.getByText('스냅샷 ‘1차 학습 전’을 지울까요?')).toBeVisible();
-  await page.getByRole('button', { name: '지우기', exact: true }).last().click();
-  await expect(page.getByText('스냅샷을 지웠습니다.')).toBeVisible();
+  // 삭제는 확인을 거친다
+  await drawer(page).getByRole('button', { name: '1차 학습 전 스냅샷 삭제' }).click();
+  await expect(page.getByText('스냅샷 ‘1차 학습 전’을 삭제하시겠습니까?')).toBeVisible();
+  await page.getByRole('button', { name: '삭제', exact: true }).last().click();
+  await expect(page.getByText('스냅샷을 삭제했습니다.')).toBeVisible();
   await expect(drawer(page)).toContainText('아직 스냅샷이 없습니다.');
 });
 

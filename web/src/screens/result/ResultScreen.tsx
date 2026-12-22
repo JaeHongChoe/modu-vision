@@ -18,6 +18,7 @@ import { canTrain } from '../../domain/resumeStep';
 import { modelInputBlocked, trainingInProgress } from '../../domain/tasks';
 import { DeletedResult, lastDeletedModel } from './DeletedModel';
 import { HeldResult } from './ModelInputHold';
+import { EvaluationOrientationNotice } from './EvaluationOrientationNotice';
 import { usePageTitle } from '../../usePageTitle';
 import type { Project } from '../../api';
 import { AnomalyReview } from './AnomalyReview';
@@ -192,7 +193,7 @@ function GenericResultScreen() {
   ) : (
     <ReviewView key="review" project={project.data} results={data} />
   );
-  // 결과 아래 "결과가 만족스럽지 않으면": 고급 학습·화질 개선으로 가는 입구 하나
+  // 결과 아래 "결과가 기준에 미치지 못하면": 고급 학습·화질 개선으로 가는 입구 하나
   return (
     <div key={data.selection?.modelId} className="result-page">
       {project.data.sample && (
@@ -214,6 +215,18 @@ function GenericResultScreen() {
           modelId={project.data.activeModelId ?? project.data.latestModelId}
         />
       </div>
+      {data.evaluationOrientation && (
+        <EvaluationOrientationNotice
+          projectId={projectId}
+          modelId={
+            data.selection?.modelId ??
+            project.data.activeModelId ??
+            project.data.latestModelId ??
+            null
+          }
+          facts={data.evaluationOrientation}
+        />
+      )}
       {view}
       <div className="result-improve">
         <ImproveEntry project={project.data} />

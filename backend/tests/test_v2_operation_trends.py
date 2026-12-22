@@ -1,16 +1,18 @@
 """Operation trends: daily yield and review rate, defect Pareto, held-pass comparison and search."""
 import csv
 from datetime import datetime, timedelta, timezone
+import hashlib
 import io
 import json
+import os
 import unicodedata
 from zoneinfo import ZoneInfo
 from unicodedata import normalize
 
 import pytest
 
-from backend.api.v2 import operation_trends as trends
-from backend.tests.test_api_v2 import create, server  # noqa: F401  (fixture)
+from backend.api.v2 import line_originals, operation_trends as trends
+from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixture)
 
 
 def at(days_ago=0, hour=3):
@@ -238,7 +240,8 @@ def test_existing_partial_facts_are_reconciled_without_reclassifying_valid_decis
         assert db.execute("select body from mes.decisions where id='damaged'").fetchone()[0] == "{"
 
 
-def test_trends_days_pareto_and_hold(server):
+def test_trends_days_pareto_and_hold(server, monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
     app, api = server
     pid, _, directory, ledger = seed(app, api)
     records = [
@@ -252,6 +255,11 @@ def test_trends_days_pareto_and_hold(server):
         line("trial", "불합격", model_verdict="NG", trial=True, when=at(0)),
         line("old", "합격", when=at(40)),
     ]
+    photo = png(1)
+    records[5]["photoHash"] = hashlib.sha256(photo).hexdigest()
+    line_originals.folder(directory).mkdir()
+    kept = line_originals.folder(directory) / records[5]["photoHash"]
+    kept.write_bytes(photo)
     with ledger.connection(directory) as db:
         for item in records:
             put(ledger, db, item)
@@ -270,16 +278,97 @@ def test_trends_days_pareto_and_hold(server):
     assert hold["lastMissDay"] == yesterday["day"] and hold["firstHeldDay"] == before["day"]
     miss, = hold["misses"]
     assert miss["decisionId"] == "h2" and miss["imageUrl"].endswith("/line-decisions/h2/photo")
-    # The same instant is counted on the viewer's day.
+    kept.unlink()  # a photo that is no longer kept is not linked to
+    again = api.get(f"/api/v2/projects/{pid}/operation-trends?days=7", headers={"X-Modu-Timezone": "UTC"}).json()
+    assert again["hold"]["misses"][0]["imageUrl"] is None
+    # The reader cannot change a shift's date. Only the installation determines the day.
     late = line("late", "합격", when=(datetime.now(timezone.utc).replace(hour=23, minute=30) - timedelta(days=3)).isoformat())
     with ledger.connection(directory) as db:
         ledger.save(db, late)
     utc = api.get(f"/api/v2/projects/{pid}/operation-trends?days=7", headers={"X-Modu-Timezone": "UTC"}).json()
     seoul = api.get(f"/api/v2/projects/{pid}/operation-trends?days=7", headers={"X-Modu-Timezone": "Asia/Seoul"}).json()
     assert utc["days"][-4]["total"] == 1
+    assert seoul == utc
+    monkeypatch.setenv("TZ", "Asia/Seoul")
+    local = api.get(f"/api/v2/projects/{pid}/operation-trends?days=7", headers={"X-Modu-Timezone": "UTC"}).json()
+    assert local["timeZone"] == "Asia/Seoul"
     assert any(day["day"] == (datetime.fromisoformat(late["time"]) + timedelta(hours=9)).date().isoformat()
-               and day["total"] >= 1 for day in seoul["days"])
+               and day["total"] >= 1 for day in local["days"])
     assert api.get(f"/api/v2/projects/{pid}/operation-trends?days=367").status_code == 422
+
+
+@pytest.mark.parametrize(("setting", "offset"), [("Asia/Seoul", 540), ("Asia/Kathmandu", 345)])
+def test_server_midnight_is_shared_by_totals_ledger_search_and_drift(server, monkeypatch, setting, offset):
+    from backend.api.v2.routing_forecast import daily_volume
+
+    monkeypatch.setenv("TZ", setting)
+    _, api = server
+    pid, project, directory, ledger = seed(*server)
+    base = f"/api/v2/projects/{pid}"
+    headers = {"X-Modu-Timezone": "America/Los_Angeles"}
+    stamp = api.get(base + "/operation-day", headers=headers)
+    assert stamp.status_code == 200, stamp.text[:180]
+    clock = stamp.json()
+    assert clock["timeZone"] == setting
+    lower, upper = (datetime.fromisoformat(clock[k]) for k in ("start", "end"))
+    assert lower <= datetime.fromisoformat(clock["now"]) < upper
+    assert lower + timedelta(minutes=offset) == datetime.fromisoformat(clock["day"] + "T00:00:00+00:00")
+    assert upper - lower == timedelta(days=1)
+    tick = timedelta(microseconds=1)
+    with ledger.connection(directory) as db:
+        for key, when in (("before", lower - tick), ("first", lower), ("last", upper - tick), ("after", upper)):
+            ledger.save(db, line(key, "재검", when=when.isoformat()))
+    bounds = dict(start=clock["start"], end=clock["end"])
+    assert api.get(base + "/decision-summary", params=bounds, headers=headers).json()["inspected"] == 2
+    for path, params in (("/decisions", dict(newestFirst=True)), ("/decision-search", dict(q=".png"))):
+        records = api.get(base + path, params=dict(bounds, **params), headers=headers).json()["items"]
+        assert [r["decisionId"] for r in records] == ["last", "first"]
+    for path, count in (("/operation-trends", "total"), ("/drift", "volume")):
+        result = api.get(base + path, params=dict(days=2), headers=headers).json()
+        assert result["timeZone"] == setting and result["days"][-1]["day"] == clock["day"]
+        assert [d[count] for d in result["days"]] == [1, 2]
+    assert daily_volume(project) == (2, 2)
+
+
+def test_a_korean_site_counts_its_own_days_across_the_utc_midnight(server, monkeypatch):
+    """The server runs in UTC (as the tests do, see backend/conftest.py) and MV_TIMEZONE names the site's zone.
+    A Korean day runs from 15:00 UTC to 15:00 UTC; the UTC midnight (09:00 in Korea) splits nothing."""
+    from datetime import date, time as clock_time
+
+    assert os.environ["TZ"] == "UTC"
+    monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
+    _, api = server
+    pid, _, directory, ledger = seed(*server)
+    base = f"/api/v2/projects/{pid}"
+    clock = api.get(base + "/operation-day").json()
+    assert clock["timeZone"] == "Asia/Seoul"
+    today = date.fromisoformat(clock["day"])
+    midnight = datetime.combine(today, clock_time(0), ZoneInfo("Asia/Seoul"))
+    stamps = {"yesterday-last": midnight - timedelta(minutes=1), "today-first": midnight + timedelta(minutes=1),
+              "before-utc-midnight": midnight + timedelta(hours=8, minutes=59),
+              "after-utc-midnight": midnight + timedelta(hours=9, minutes=1)}
+    utc = {key: when.astimezone(timezone.utc) for key, when in stamps.items()}
+    assert utc["before-utc-midnight"].date() != utc["after-utc-midnight"].date()
+    assert utc["yesterday-last"].date() == utc["today-first"].date()
+    with ledger.connection(directory) as db:
+        for key, when in utc.items():
+            ledger.save(db, line(key, "재검", when=when.isoformat()))
+    result = api.get(base + "/operation-trends", params=dict(days=2)).json()
+    assert result["timeZone"] == "Asia/Seoul"
+    assert [(d["day"], d["total"]) for d in result["days"]] == [
+        ((today - timedelta(days=1)).isoformat(), 1), (today.isoformat(), 3)]
+
+
+@pytest.mark.parametrize(("day", "hours"), [("2026-03-08", 23), ("2026-11-01", 25)])
+def test_server_midnight_uses_the_zone_rules_on_each_date(monkeypatch, day, hours):
+    from backend.api.v2.operation_time import midnight_utc, server_zone
+
+    monkeypatch.setenv("TZ", "America/New_York")
+    first = datetime.fromisoformat(day).date()
+    after = first + timedelta(days=1)
+    zone = server_zone()
+    assert midnight_utc(after, zone) - midnight_utc(first, zone) == timedelta(hours=hours)
+    assert trends.utc_bound(first, zone) == midnight_utc(first, zone).strftime("%Y-%m-%dT%H:%M")
 
 
 def test_deleted_inspections_retain_totals_but_identify_unavailable_reviews_and_evidence(server):
@@ -494,7 +583,9 @@ def test_blind_export_waits_for_current_audit_and_its_second_reviewer(server, en
         ({"decision": "NG"}, "unmatched"),
         ({"who": "첫검토"}, "unmatched"),
         ({"id": check_id[:-1] + "1"}, "unmatched"),
-        ({"action": "disagree"}, "disagreed"),
+        # A disagreement undoes the decision it answers; on a decision that stands it was taken back, and the
+        # decision waits for its second person again (review_claims.answered).
+        ({"action": "disagree"}, "pending"),
         ({}, "agreed"),
     ]:
         with store.transaction(project) as state:
@@ -515,7 +606,8 @@ def test_blind_export_waits_for_current_audit_and_its_second_reviewer(server, en
         assert stored["modelWouldPass"] and stored["prediction"] == "검사 후보"
 
 
-def test_search_download_follows_filters_cursor_and_reader_time_zone(server):
+def test_search_download_follows_filters_cursor_and_site_time_zone(server, monkeypatch):
+    monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
     from backend.api.v2.display_names import timed_name
     app, api = server
     pid, _, directory, ledger = seed(app, api)
@@ -532,7 +624,8 @@ def test_search_download_follows_filters_cursor_and_reader_time_zone(server):
     base = f"/api/v2/projects/{pid}"
     query = dict(q="검사-", field="part", limit=1, start=at(0, 0), verdict="불합격")
     for zone in ("Asia/Seoul", "UTC"):
-        headers = {"X-Modu-Timezone": zone}
+        monkeypatch.setenv("MV_TIMEZONE", zone)
+        headers = {"X-Modu-Timezone": "Europe/Berlin"}
         localized = timed_name("빠른 분류", created, ZoneInfo(zone))
         listed = api.get(base + "/decisions", headers=headers).json()["items"]
         assert listed[-1]["modelDisplayName"] == localized
@@ -543,8 +636,8 @@ def test_search_download_follows_filters_cursor_and_reader_time_zone(server):
         assert downloaded.headers["X-Next-Cursor"] == "3"
         assert downloaded.headers["X-Record-Count"] == "1"
         row, = csv.DictReader(io.StringIO(downloaded.content.decode("utf-8-sig")))
-        assert (row["사진"], row["부품 번호"], row["검사 구분"]) == ("3.png", "검사-3", "시험 검사 · 현장 판정 아님")
-        assert row["모델"] == localized and row["모델"].endswith(row["모델 생성 시각"])
+        assert (row["사진"], row["부품 번호"], row["검사 구분"]) == ("3.png", "검사-3", "비운영 검사 · 현장 판정 아님")
+        assert row["모델"] == localized and row["모델"].endswith(row[f"모델 생성 시각({zone})"])
         next_page = api.get(search, params=dict(query, format="jsonl", after=first["nextCursor"]), headers=headers)
         assert next_page.headers["X-Next-Cursor"] == ""
         assert next_page.headers["X-Record-Count"] == "1"

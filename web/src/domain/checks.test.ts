@@ -2,6 +2,7 @@ import type { SegmentationDataset } from '../api';
 import { describe, expect, it } from 'vitest';
 import {
   classificationReadiness,
+  asksNormalLabel,
   synthesisEntry,
   classificationWarnings,
   labelImbalance,
@@ -68,7 +69,7 @@ describe('classificationWarnings', () => {
     expect(w[0]?.body).toContain("'양품' 406장, '불량' 32장으로 약 13배 차이입니다.");
     expect(w[0]?.body).toContain('불량을 양품으로 판정하기 쉬운 모델이 됩니다');
     expect(w[0]?.action).toEqual({ kind: 'addMore', label: "'불량' 사진 추가", labelId: 'L1' });
-    // 정상 이름표를 모르면 불량이라고 단정하지 않는다
+    // 양품 이름표를 모르면 불량이라고 단정하지 않는다
     expect(classificationWarnings(ds)[0]?.body).toContain("'불량'을 놓치기 쉬운 모델");
     // 적은 이름표의 "20장 미만" 경고는 같은 단추를 겹쳐 달지 않는다
     expect(classificationWarnings(datasetWithCounts({ 양품: 60, 불량: 10 }))[1]?.action).toBe(
@@ -184,5 +185,29 @@ describe('양품만 있는 경우의 합성 학습 안내', () => {
         synthesisEntry(project, { ...ds, readiness: { ...ds.readiness, ...changes } }),
       ).toBeNull();
     }
+  });
+});
+
+describe('학습 전에 양품 이름표 묻기', () => {
+  const project = { task: 'goodbad' as const, normalLabel: null };
+  const fresh = { declined: false };
+  it('이름표가 두 개 이상이면 양품처럼 보이는 이름이 있어도 묻는다', () => {
+    expect(asksNormalLabel(project, ['원형', '긁힘'], fresh)).toBe(true);
+    expect(asksNormalLabel(project, ['양품', 'OK', '긁힘'], fresh)).toBe(true);
+    expect(asksNormalLabel(project, ['원형'], fresh)).toBe(false);
+    expect(asksNormalLabel(project, ['양품', '긁힘'], fresh)).toBe(true);
+  });
+  it('답했거나 종류 분류이거나 이미 학습했으면 묻지 않는다', () => {
+    const labels = ['원형', '긁힘'];
+    expect(asksNormalLabel(project, labels, { declined: true })).toBe(false);
+    for (const change of [
+      { normalLabel: '원형' },
+      { task: 'kinds' as const },
+      { latestModelId: 'm1' },
+      { activeModelId: 'm1' },
+      { normalLabelRequired: true },
+      { legacyNormalLabels: [] },
+    ])
+      expect(asksNormalLabel({ ...project, ...change }, labels, fresh)).toBe(false);
   });
 });

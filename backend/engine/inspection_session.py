@@ -17,7 +17,7 @@ import json
 import locale
 import logging
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import threading
 import time
@@ -50,19 +50,37 @@ class Unavailable(Exception):
 
 
 def session(path, options=None):
-    return Session(Path(path), options)
+    """``path`` may be a ``model_files.Held``: its bytes are loaded then, and the file is not opened again."""
+    return Session(path if isinstance(path, Path) else Path(path), options)
+
+
+def _source(path, options):
+    """What ONNX Runtime loads: the bytes that were hashed where the caller holds them, else the file."""
+    data = getattr(path, "data", None)
+    if data is None:
+        return str(path), options
+    if path.external:
+        if path.options is None:
+            import onnxruntime as ort
+            path.options = options or ort.SessionOptions()
+            names, tensors = zip(*path.external)
+            path.options.add_external_initializers_from_files_in_memory(
+                list(names), list(tensors), [len(raw) for raw in tensors])
+        options = path.options
+    return data, options
 
 
 def _reference(path, options):
     import onnxruntime as ort
     device = os.getenv("MODU_PATCH_ORT_DEVICE", "cpu")
+    source, options = _source(path, options)
     if device == "cpu":
-        return ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
+        return ort.InferenceSession(source, options, providers=["CPUExecutionProvider"])
     kind, _, index = device.partition(":")
     if kind != "cuda" or not index.isdecimal() or "CUDAExecutionProvider" not in ort.get_available_providers():
         raise ValueError("설정한 검사 전용 GPU를 사용할 수 없습니다.")
     _preload_cuda()
-    engine = ort.InferenceSession(str(path), options, providers=[
+    engine = ort.InferenceSession(source, options, providers=[
         ("CUDAExecutionProvider", {"device_id":int(index), "gpu_mem_limit":2 * 1024**3}),
         "CPUExecutionProvider"])
     if "CUDAExecutionProvider" not in engine.get_providers():
@@ -200,7 +218,8 @@ def open_accelerated(path, options, runtime):
     if runtime == "tensorrt":
         _preload_cuda()
     try:
-        engine = ort.InferenceSession(str(path), options, providers=_providers(runtime, Path(path).parent))
+        source, options = _source(path, options)
+        engine = ort.InferenceSession(source, options, providers=_providers(runtime, Path(path).parent))
     except Exception as exc:  # ONNX Runtime raises several unrelated types for provider failures.
         raise Unavailable("initialisation_failed", str(exc)[:300]) from exc
     if engine.get_providers()[0] != RUNTIMES[runtime]:
@@ -213,7 +232,8 @@ def open_accelerated(path, options, runtime):
 def sha256(path):
     path = Path(path)
     stat = path.stat()
-    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    # The change time moves on every write and cannot be set back, unlike the modification time.
+    key = (str(path), stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
     with _guard:
         if key in _hashes:
             return _hashes[key]
@@ -235,6 +255,30 @@ def read_record(root):
     return record if isinstance(record, dict) else {"invalid": True}
 
 
+def _member(root, name):
+    """A file of the model folder named by a record; never a link and never outside the folder."""
+    parts = PurePosixPath(name).parts
+    if not parts or PurePosixPath(name).is_absolute() or ".." in parts:
+        return None
+    path = Path(root)
+    for part in parts:
+        path = path / part
+        if path.is_symlink():
+            return None
+    return path
+
+
+def _loaded(name):
+    """Settings and scores are compared too, but an earlier record may not list every one of them."""
+    return not name.endswith(".json")
+
+
+def loaded_names(root):
+    from .model_files import paths
+    return [path.relative_to(root).as_posix() for path in paths(root)
+            if path.is_symlink() or path.is_file()]
+
+
 def record_problem(root, record, graph=None):
     """Why an applied record does not hold now (a reason code), or None when photos may use it."""
     if not record or record.get("invalid"):
@@ -245,9 +289,18 @@ def record_problem(root, record, graph=None):
     files = record.get("files") or {}
     if graph is not None and graph.name not in files:
         return "graph_not_checked"
-    for name, digest in files.items():
-        path = Path(root) / name
-        if Path(name).name != name or path.is_symlink() or not path.is_file() or sha256(path) != digest:
+    held = getattr(graph, "digests", None)
+    if held is not None:
+        # The session runs these bytes. What the folder holds by now does not matter to the route.
+        if any(held.get(name, None if _loaded(name) else digest) != digest for name, digest in files.items()) or any(
+                name not in files for name in held if _loaded(name)):
+            return "model_files_changed"
+    else:
+        for name, digest in files.items():
+            path = _member(root, name)
+            if path is None or not path.is_file() or sha256(path) != digest:
+                return "model_files_changed"
+        if any(_loaded(name) and name not in files for name in loaded_names(root)):
             return "model_files_changed"
     if record.get("versions") != versions():
         return "runtime_version_changed"
@@ -316,11 +369,9 @@ class Session:
         record = read_record(self.root)
         if record is None:
             return None, None
-        try:
-            stat = (self.root / RECORD).stat()
-        except OSError:
-            return None, "record_unreadable"
-        key = (stat.st_ino, stat.st_mtime_ns, stat.st_size, int(time.monotonic()))
+        # The record itself is the key, never the times of its file. The versions, the device and the files are
+        # compared again every second, the criterion and the later checks for every photo.
+        key = json.dumps(record, sort_keys=True), int(time.monotonic())
         if self._checked and self._checked[0] == key:
             # An operator can change a cutoff between two photos within the graph cache interval.
             selected, problem = self._checked[1]

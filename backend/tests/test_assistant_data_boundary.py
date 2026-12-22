@@ -72,7 +72,8 @@ def test_file_label_and_project_instructions_are_local_and_card_uses_real_target
     approve(c, rid, "rename_label", project_id=project, label=label_name, name="검수 대상")
     result = wait(c, rid, "done")
     assert [e["target"] for e in result["events"] if e["type"] == "approval"] == [
-        {"project_id": project, "projectName": project_name, "label": label_name, "name": "검수 대상"},
+        {"project_id": project, "projectName": project_name, "label": label_name, "name": "검수 대상",
+         "writeChange": {"lines": [f"이름표 이름 · ‘{label_name}’ → ‘검수 대상’", "이름표가 바뀌는 사진 1장"]}},
     ]
     assert c.get(base + "/photos").json()["items"][0]["label"] == "검수 대상"
 
@@ -180,7 +181,8 @@ def test_label_preview_only_uses_counts_and_cannot_cross_projects():
     assert preview == dict(labelPreview=counts, applied=False, reviewed=True)
     target = dict(options, previewToken=raw["preview"]["previewToken"])
     assert label_target(run, target) == dict(labelPreview=counts, applying=True)
-    for key, value in (("folder", "다른 입력"), ("firstCornerAtHead", True)):
+    for key, value in (("folder", "다른 입력"), ("firstCornerAtHead", True),
+                       ("duplicatePolicy", "skip"), ("reviewEmpty", True)):
         with pytest.raises(HTTPException) as changed:
             label_target(run, {**target, key: value})
         assert changed.value.status_code == 409
@@ -193,7 +195,9 @@ def test_label_preview_only_uses_counts_and_cannot_cross_projects():
 
 
 @pytest.mark.parametrize("replace_after_preview", [False, True])
-def test_assistant_folder_has_two_approvals_and_rechecks_the_files(session, tmp_path, monkeypatch, replace_after_preview):
+def test_assistant_folder_has_two_approvals_and_rechecks_the_files(session, tmp_path_factory, monkeypatch, replace_after_preview):
+    tmp_path = tmp_path_factory.mktemp("share")
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path))
     _, client = session
     project = client.post(API, json={"name": "폴더 미리보기", "task": "detection"}).json()["id"]
     source = tmp_path / "source"
@@ -247,7 +251,8 @@ def test_assistant_folder_has_two_approvals_and_rechecks_the_files(session, tmp_
 
 
 @pytest.mark.parametrize("case", ["unavailable", "removed", "replaced"])
-def test_assistant_cannot_read_an_unavailable_or_changed_label_folder(session, tmp_path, monkeypatch, case):
+def test_assistant_cannot_read_an_unavailable_or_changed_label_folder(session, tmp_path_factory, monkeypatch, case):
+    tmp_path = tmp_path_factory.mktemp("share")
     _, client = session
     project = client.post(API, json={"name": "등록 대조"}).json()["id"]
     source = tmp_path / "source"
@@ -260,6 +265,7 @@ def test_assistant_cannot_read_an_unavailable_or_changed_label_folder(session, t
     if case == "unavailable":
         monkeypatch.delenv("MODU_INSPECTION_FOLDERS", raising=False)
         client.post(folders, json=dict(name="inbox", input=str(source))).raise_for_status()
+        source.rename(tmp_path / "offline")
     else:
         monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
     tool = "import_labels_folder"
