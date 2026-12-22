@@ -1,10 +1,13 @@
 import { ApiError } from '../types';
 import type {
   AdminSummary,
+  BackupControls,
   BackupOverview,
+  CopyRetention,
   PendingUpload,
   PretrainedFiles,
   SetupApi,
+  UpgradeReadiness,
 } from '../setup';
 import type { Http } from './client';
 import { pretrained as M } from '../../messages.adminSetup';
@@ -174,5 +177,18 @@ export function createHttpSetup(http: Http): SetupApi {
         alertOffset ? `/server/admin-summary?alertOffset=${alertOffset}` : '/server/admin-summary',
       ),
     getBackups: () => http.get<BackupOverview>('/server/backups'),
+    getBackupControls: () => http.get<BackupControls>('/server/backups/controls'),
+    startBackup: (password, acceptInterruption) =>
+      json<BackupControls>('/server/backups/start', 'POST', { password, acceptInterruption }),
+    setBackupKeep: (password, count) =>
+      json<BackupControls>('/server/backups/keep', 'PUT', { password, count }),
+    startBackupDrill: (password) =>
+      json<BackupControls>('/server/backups/drill', 'POST', { password }),
+    cancelBackupDrill: () => json<BackupControls>('/server/backups/drill', 'DELETE'),
+    getCopyRetention: () => http.get<CopyRetention>('/server/copy-retention'),
+    setCopyRetention: (password, days) =>
+      json<CopyRetention>('/server/copy-retention', 'PUT', { password, days }),
+    getUpgradeReadiness: () => http.get<UpgradeReadiness>('/server/upgrade-readiness'),
+    runUpgradeCheck: () => json<UpgradeReadiness>('/server/upgrade-readiness/check', 'POST'),
   };
 }

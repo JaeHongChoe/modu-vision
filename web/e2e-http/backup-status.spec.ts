@@ -70,8 +70,8 @@ test('백업의 마지막 성공과 그 뒤의 미완료를 구분하고 새 설
   const tile = page.locator('[aria-labelledby="summary-backup"]');
   await expect(tile).toHaveAttribute('data-tone', 'warn');
   await expect(tile).toContainText(/마지막 성공 2026-05-0[12]/);
-  await expect(tile).toContainText('완료 미확인');
-  await expect(tile).toContainText(/완료 미확인 · 시작 [\d-]+ \d\d:\d\d:07/);
+  await expect(tile).toContainText('결과 없이 끝남');
+  await expect(tile).toContainText(/결과 없이 끝남 · 시작 [\d-]+ \d\d:\d\d:07/);
   const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   await expect(tile).toContainText(zone);
   await expect(tile).toContainText(/마지막 성공 [\d-]+ \d\d:\d\d:46/);
@@ -99,7 +99,7 @@ test('백업의 마지막 성공과 그 뒤의 미완료를 구분하고 새 설
   const region = page.getByRole('region', { name: '백업' });
   const history = region.locator('table.backup-history tbody tr');
   await expect(history).toHaveCount(2);
-  await expect(history.first()).toContainText('완료 미확인');
+  await expect(history.first()).toContainText('결과 없이 끝남');
   await expect(history.first()).toContainText('시작');
   await expect(history.first()).not.toContainText(/0장|0건|0초|0 Mi?B|성공/);
   await expect(history.last()).toContainText('1초 미만');
@@ -139,7 +139,7 @@ test('백업의 마지막 성공과 그 뒤의 미완료를 구분하고 새 설
   await expect(region).not.toContainText(/아직 백업 기록이 없습니다|수량과 해시 일치/);
 });
 
-test('관리 요약은 최근 성공 뒤 실패의 종료와 완료 미확인의 시작을 각각 한 번만 표시한다', async ({
+test('관리 요약은 최근 성공 뒤 실패의 종료와 결과 없이 끝남의 시작을 각각 한 번만 표시한다', async ({
   page,
 }) => {
   const success = '2026-05-01T01:00:20+00:00';
@@ -167,17 +167,17 @@ test('관리 요약은 최근 성공 뒤 실패의 종료와 완료 미확인의
   const card = page.locator('[aria-labelledby="summary-backup"]');
   await expect(card).toHaveAttribute('data-tone', 'warn');
   await expect(card).toContainText(/마지막 성공 [\d-]+ \d\d:\d\d:20/);
-  await expect(card).toContainText(/완료 미확인 · 시작 [\d-]+ \d\d:\d\d:55/);
+  await expect(card).toContainText(/결과 없이 끝남 · 시작 [\d-]+ \d\d:\d\d:55/);
   await expect(card).toContainText(/백업 실패 · 종료 [\d-]+ \d\d:\d\d:42/);
-  await expect(card.getByText(/완료 미확인/)).toHaveCount(1);
-  await expect(card.getByText(/백업 실패/)).toHaveCount(1);
+  await expect(card.getByText(/결과 없이 끝남/)).toHaveCount(1);
+  await expect(card.getByText(/백업 실패 · 종료/)).toHaveCount(1);
   const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   await expect(card).toContainText('브라우저 시간대 · ' + zone);
   expect((await card.innerText()).split(zone)).toHaveLength(2);
   history = results.slice(4);
   await page.reload();
   await expect(card).toHaveAttribute('data-tone', 'ok');
-  await expect(card).not.toContainText(/백업 실패|완료 미확인/);
+  await expect(card).not.toContainText(/백업 실패|결과 없이 끝남/);
 });
 
 test('복원한 백업의 기준 시각과 첫 판정 시각을 대조한 뒤 전체 기간의 결정 기록을 연다', async ({
@@ -200,6 +200,23 @@ test('복원한 백업의 기준 시각과 첫 판정 시각을 대조한 뒤 �
     finishedAt: '2026-05-06T04:05:36Z',
     undatedDecisions: 0,
     clockMismatch: false,
+    access: {
+      backedUpAt: '2026-05-02T14:59:55Z',
+      listed: true,
+      lineKeysCount: 1,
+      accountsCount: 1,
+      openProjectsCount: 0,
+      lineKeys: [{ id: 'k1', name: '1호기', project: '하우징', issuedAt: '2026-05-01T00:00:00Z' }],
+      accounts: [
+        {
+          username: 'member',
+          administrator: false,
+          disabled: false,
+          roles: [{ project: '하우징', role: 'inspector' }],
+        },
+      ],
+      openProjects: [],
+    },
   };
   let receipt: Record<string, unknown> = full;
   const backup = () => ({
@@ -248,10 +265,20 @@ test('복원한 백업의 기준 시각과 첫 판정 시각을 대조한 뒤 �
   await expect(box).toContainText('백업 기준 시각 ' + (await stamp(full.snapshotAt)));
   await expect(box).toContainText('마지막 판정 시각 ' + (await stamp(full.latestDecisionAt)));
   await expect(box).toContainText('판정 번호별 첫 판정 기준');
-  await expect(box).toContainText('시험 검사 포함');
+  await expect(box).toContainText('비운영 검사 포함');
   await expect(box).toContainText('판정 수정 시각 제외');
   await expect(box).toContainText('백업 기준 시각부터 복원 완료까지');
   await expect(box).toContainText('출하를 보류');
+  await expect(box).toContainText(
+    '백업 시각 ' + (await stamp(full.access.backedUpAt)) + ' 뒤에 회수한 라인 키',
+  );
+  await box.getByText('사용할 수 있는 라인 키 1개', { exact: true }).click();
+  await expect(box.getByText('1호기', { exact: true })).toBeVisible();
+  await box.getByText('계정과 역할 1개', { exact: true }).click();
+  await expect(box.getByRole('listitem').filter({ hasText: 'member' })).toContainText(
+    '사용 중 · 하우징 검사자',
+  );
+  await expect(box).toContainText('팀 전체에 열린 프로젝트 없음');
   const file = box.getByText(hash, { exact: true });
   await expect(file).toBeHidden();
   await box.getByText('복원에 사용한 파일의 SHA-256', { exact: true }).click();

@@ -67,6 +67,23 @@ precheck() {
 }
 precheck
 
+# This shell does not have the service's settings, and an older release's backup only leaves out the mail password
+# and the single sign-on secret when their settings are present. Look them up before anything stops.
+service_environment() {
+    git show "$next:backend/service_environment.py" | .team-backend/bin/python - "$@"
+}
+if git cat-file -e "$next:backend/service_environment.py" 2>/dev/null; then
+    settings=$(service_environment env "$data")
+    while IFS= read -r setting; do
+        if [[ -n $setting ]]; then export "${setting?}"; fi
+    done <<< "$settings"
+    excluded=$(service_environment exclude "$data")
+    alert_notice=$(service_environment backup-alert "$data")
+else
+    echo "This upgrade tool needs a target release that contains backend/service_environment.py." >&2
+    exit 1
+fi
+
 echo "Stopping team service to upgrade $previous to $next."
 "$controller" stop
 if ! precheck; then
@@ -82,8 +99,16 @@ if [[ -x deploy/backup ]]; then
     MV_DATA="$data" MV_BACKUP_KIND=upgrade deploy/backup "$partial"
     tar -tzf "$partial" >/dev/null
 else
-    tar -C "$data" --exclude='./backups' --exclude='./tmp' --exclude='./admin-password' -czf "$partial" .
+    withhold=()
+    while IFS= read -r name; do withhold+=(--exclude="$name"); done <<< "$excluded"
+    tar -C "$data" --exclude='./backups' --exclude='./tmp' --exclude='./admin-password' \
+        --anchored --no-wildcards "${withhold[@]}" -czf "$partial" .
     tar -C "$data" -dzf "$partial"
+fi
+# The backup above ran the old release's code. Never keep an archive that holds one of the secret files.
+if ! service_environment verify "$data" "$partial"; then
+    "$controller" start
+    exit 1
 fi
 mv -- "$partial" "$archive"
 echo "Verified pre-upgrade backup: $archive"
@@ -98,3 +123,4 @@ if [[ -f backend/webhook_transport.py ]]; then
 fi
 "$controller" start
 echo "Team service started at $next."
+if [[ -n $alert_notice ]]; then echo "$alert_notice"; fi

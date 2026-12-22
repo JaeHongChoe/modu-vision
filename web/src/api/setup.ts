@@ -1,25 +1,32 @@
 import type {
   AdminSummary,
+  BackupControls,
   BackupOverview,
   BackupRecord,
+  CopyRetention,
   PendingUpload,
   PretrainedFile,
   PretrainedFiles,
+  UpgradeReadiness,
 } from './generated';
 
 /**
  * 관리자 설정: 검출·분할의 승인된 사전 학습 파일(올리기·서버 경로 등록), 관리 요약, 백업 기록.
  * 서버 계약: GET /server/pretrained, POST /server/pretrained/{recipe}/uploads,
  * PUT /server/pretrained/uploads/{id}?offset=, POST …/complete, POST /server/pretrained/{recipe}/approval,
- * GET /server/admin-summary, GET /server/backups.
+ * GET /server/admin-summary, GET /server/backups, /server/backups/controls·start·keep·drill,
+ * /server/copy-retention, /server/upgrade-readiness.
  */
 export type {
   AdminSummary,
+  BackupControls,
   BackupOverview,
   BackupRecord,
+  CopyRetention,
   PendingUpload,
   PretrainedFile,
   PretrainedFiles,
+  UpgradeReadiness,
 };
 
 export type PretrainedRecipe = 'yolox_tiny' | 'segnext_t';
@@ -49,4 +56,16 @@ export interface SetupApi {
   approveInstalledPretrained(recipe: string, licenceNote: string): Promise<PretrainedFiles>;
   getAdminSummary(alertOffset?: number): Promise<AdminSummary>;
   getBackups(): Promise<BackupOverview>;
+  /** 아래는 모두 관리자 전용이며 비밀번호가 있는 요청은 서버가 본인 확인을 다시 한다. */
+  getBackupControls(): Promise<BackupControls>;
+  /** 예약 백업과 같은 작업을 시작한다. 응답한 뒤 서버가 멈춘다. */
+  startBackup(password: string, acceptInterruption: boolean): Promise<BackupControls>;
+  /** null이면 저장한 값을 지우고 서비스 환경 값을 쓴다. */
+  setBackupKeep(password: string, count: number | null): Promise<BackupControls>;
+  startBackupDrill(password: string): Promise<BackupControls>;
+  cancelBackupDrill(): Promise<BackupControls>;
+  getCopyRetention(): Promise<CopyRetention>;
+  setCopyRetention(password: string, days: number | null): Promise<CopyRetention>;
+  getUpgradeReadiness(): Promise<UpgradeReadiness>;
+  runUpgradeCheck(): Promise<UpgradeReadiness>;
 }

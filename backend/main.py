@@ -21,6 +21,7 @@ import secrets
 import socket
 import sys
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
@@ -47,6 +48,7 @@ httpx.Client.__init__ = _compat_httpx_init
 
 from backend.api.routes_automation import router as automation_router
 from backend.automation.catalog import is_catalog_metadata
+from backend.product_version import VERSION
 from backend.api.routes_annotation import router as annotation_router
 from backend.api.routes_compute import router as compute_router
 from backend.api.routes_dataset import router as dataset_router
@@ -105,7 +107,6 @@ from backend.utils.error_catalog import (
 
 logger = logging.getLogger("vision_ai_studio.daemon")
 
-VERSION = "0.1.0"
 
 from backend.contracts.context import (
     ArtifactRef, ArtifactRegistration, ContextRegistry, current_project_context,
@@ -323,7 +324,15 @@ async def _admitted_lifespan(app: FastAPI):
             designation.migrate_all(app)
             inspection.recover_watches(app)
             inspection_retention.start(app)
+            from backend.api.v2 import server_care
+            server_care.recover(app)
             inspection.decision_records.dispatch(app)
+            # Away from the delivery loop: a busy inspection or an output folder that does not answer
+            # must not hold up the alerts.
+            inspection.carried.follow_up(app)
+            # Photos stored without a pixel hash get one, so copies of them are recognized by pixels too.
+            from backend.api.v2 import duplicate_labels
+            duplicate_labels.start_filling(app)
         from backend.api.routes_dataset_imports import recover_imports_at_startup
         recover_imports_at_startup(app)
         from backend.engine.worker_preflight import sweep_stale_runs
@@ -334,6 +343,15 @@ async def _admitted_lifespan(app: FastAPI):
     finally:
         if hasattr(app.state, "inspection_shutdown"):
             app.state.inspection_shutdown.set()
+            # The delivery, mail, retention and follow-up loops open project stores. Give the pass they
+            # are in a moment to end, so nothing of this service touches a store after it has stopped.
+            until = time.monotonic() + 5
+            for worker in getattr(app.state, "inspection_threads", ()):
+                worker.join(max(0, until - time.monotonic()))
+            app.state.inspection_threads = []
+            # Repeats still to be returned stay queued in the ledger and are returned at the next start.
+            from backend.api.v2 import carried
+            carried.idle(max(0, until - time.monotonic()), drop=True)
         app.state.search_shutdown = True
         logger.info("Initiating Vision AI Studio backend shutdown...")
         try:
@@ -407,6 +425,8 @@ def _admitted_create_app(project_dir: Optional[str] = None, shared_auth_dir: Opt
     p_dir.mkdir(parents=True, exist_ok=True)
     app.state.inspection_shutdown = threading.Event()
     app.state.project_dir = p_dir
+    from backend.api.v2.inspection_folders import validate_startup
+    validate_startup(app)
     app.state.context_registry = ContextRegistry(p_dir)
 
     # The Electron supervisor provides a fresh capability for each daemon process.

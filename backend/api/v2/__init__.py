@@ -81,8 +81,9 @@ from backend.api.v2.smartlabel import router as smartlabel_router
 from backend.api.v2 import smartlabel_transfer
 router.include_router(smartlabel_router)
 
-from backend.api.v2.explanations import router as explanation_router
+from backend.api.v2.explanations import router as explanation_router, inspection_router as inspection_explanation_router
 router.include_router(explanation_router)
+router.include_router(inspection_explanation_router)
 
 from backend.api.v2.label_queue import router as label_queue_router
 router.include_router(label_queue_router)
@@ -127,6 +128,8 @@ router.include_router(model_timing_router)
 
 from .server_setup import router as server_setup_router
 router.include_router(server_setup_router)
+from .server_care import router as server_care_router
+router.include_router(server_care_router)
 
 from .photo_pixels import router as photo_pixels_router; router.include_router(photo_pixels_router)
 from .anomaly_flagged import router as anomaly_flagged_router; router.include_router(anomaly_flagged_router)

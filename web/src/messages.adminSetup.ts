@@ -2,7 +2,7 @@
  * 관리자 설정 문구: 관리 요약, 사전 학습 파일(올리기·승인), 백업 기록, GPU 화면의 장치 안내.
  * 어조는 합니다체, 버튼·제목은 짧은 명사구. 용어는 messages.ts의 용어집을 따른다.
  */
-import type { PretrainedFile } from './api/generated';
+import type { BackupOverview, PretrainedFile } from './api/generated';
 import { num } from './domain/num';
 
 type FileState = PretrainedFile['state'];
@@ -31,6 +31,8 @@ export const summary = {
     withoutLogin: (count: number) =>
       `사용 허용 계정 중 로그인 방법 없음 ${ko(count)}명 · 임시 비밀번호가 필요합니다.`,
     pending: (n: number) => `임시 비밀번호 변경 대기 ${ko(n)}명`,
+    proxyAddress:
+      '역방향 프록시가 접속한 기기의 주소를 보내지 않습니다. 로그인 시도 한도를 모든 사용자가 함께 씁니다. 프록시 설정에 X-Forwarded-For 머리글을 추가하십시오.',
   },
   storage: {
     title: '저장 공간',
@@ -46,12 +48,17 @@ export const summary = {
       '단일 사용자 설치에는 서버 백업 예약이 없습니다. 백업 방법은 관리자 안내를 확인하십시오.',
     last: (when: string | null) => (when ? `마지막 성공 ${when}` : '성공한 백업 기록 없음'),
     next: (when: string | null) => (when ? `다음 예약 ${when}` : '예약 켜짐 · 다음 시각 확인 불가'),
+    lowSpace: '디스크 여유 공간이 부족해 다음 백업이 실패할 수 있습니다.',
     off: '예약 꺼짐. 시범 운영에는 예약 백업이 필요합니다.',
     unknown: '예약 상태를 확인할 수 없습니다.',
+    missing: '설치된 백업 예약이 없습니다. 저장 공간에서 설치 명령을 확인하십시오.',
+    other: '설치된 백업 예약이 다른 데이터 폴더를 백업합니다.',
     latestFailed: (when: string | null) =>
       when ? `최근 백업 실패 · 종료 ${when}` : '최근 백업 실패 · 종료 시각 확인 불가',
     unfinished: (when: string | null) =>
-      when ? `최근 백업 완료 미확인 · 시작 ${when}` : '최근 백업 완료 미확인 · 시작 시각 확인 불가',
+      when
+        ? `최근 백업 실패 · 결과 없이 끝남 · 시작 ${when}`
+        : '최근 백업 실패 · 결과 없이 끝남 · 시작 시각 확인 불가',
     damaged: '읽지 못한 백업 기록이 있습니다.',
     lastUnknown: '마지막 성공 시각 확인 불가',
     restoreDamaged: '복원 결과를 읽지 못했습니다.',
@@ -217,9 +224,8 @@ export const pretrained = {
   received: '파일을 모두 받았습니다. 승인 근거를 기록하면 서버가 전체 해시를 확인하고 설치합니다.',
   noteLabel: '라이선스와 승인 근거',
   noteHint:
-    '게시자의 라이선스 표기, 검토한 사람과 날짜, 사용 범위를 적으십시오. 앞뒤 공백을 뺀 1~1,000자가 승인 기록에 남습니다.',
-  notePlaceholder:
-    '예: 게시자의 Apache-2.0 표기 확인(2026-12-12, 품질팀). 사내 검사 모델 학습에만 사용.',
+    '모델 코드와 가중치, 학습 자료의 사용 조건을 각각 확인한 뒤 게시자 표기, 검토한 사람과 날짜, 허용된 사용 범위를 적으십시오. 앞뒤 공백을 뺀 1~1,000자가 승인 기록에 남습니다.',
+  notePlaceholder: '모델 코드 … / 가중치 … / 학습 자료 … / 검토자와 검토일 … / 허용된 사용 범위 …',
   noteMissing: '라이선스와 승인 근거를 입력하십시오.',
   noteUnreadable: '승인 근거에 읽을 수 있는 문자를 입력하십시오.',
   approve: '해시 확인 후 승인',
@@ -274,20 +280,41 @@ export const backups = {
   failed: '백업 기록을 읽지 못했습니다.',
   lastSuccess: '마지막 성공',
   schedule: '예약',
-  scheduleState: (state: 'active' | 'inactive' | 'unknown', next: string | null) =>
+  scheduleState: (state: BackupOverview['schedule'], next: string | null) =>
     state === 'active'
       ? next
         ? `켜짐 · 다음 ${next}`
         : '켜짐 · 다음 시각 확인 불가'
       : state === 'inactive'
         ? '꺼짐'
-        : '상태 확인 불가',
+        : state === 'missing'
+          ? '설치되지 않음'
+          : state === 'other'
+            ? '다른 데이터 폴더의 예약'
+            : '상태 확인 불가',
   scheduledFailure: '예약 실패',
+  files: '백업 파일 전체 크기',
+  filesTotal: (count: number, size: string) => (count ? `${ko(count)}개 · ${size}` : '없음'),
+  filesKept: (count: number, size: string) =>
+    `이 중 직접 만든 백업 ${ko(count)}개 · ${size}는 자동으로 지우지 않습니다. 필요한 백업을 다른 디스크에 옮겨 확인한 뒤 서버에서 정리하십시오.`,
+  filesScope: '서버의 기본 백업 폴더만 셉니다. 다른 위치에 만든 백업은 따로 확인하십시오.',
+  firstSize:
+    '아직 백업이 없어 필요한 공간을 미리 알 수 없습니다. 첫 백업을 시작할 때 데이터 크기와 여유 공간을 비교합니다.',
+  place: '백업 위치',
+  placeState: (same: boolean | null | undefined) =>
+    same == null ? '확인 불가' : same ? '데이터와 같은 파일 시스템' : '데이터와 다른 파일 시스템',
+  sameDisk:
+    '데이터와 같은 디스크에 둔 백업은 그 디스크가 고장 나면 데이터와 함께 사라지므로 다른 디스크나 서버에도 사본을 보관하십시오.',
+  lastDigest: '마지막 백업의 SHA-256',
+  lastDigestHint:
+    '이 값을 백업 파일과 다른 곳에 적어 두십시오. 복원할 때 deploy/restore의 두 번째 값으로 지정하면 바뀐 파일을 복원하지 않습니다.',
+  filesUnknown: '백업 폴더를 읽지 못해 크기를 확인할 수 없습니다. 서버에서 확인하십시오.',
+  lowSpace:
+    '디스크 여유 공간이 부족해 다음 백업이 실패할 수 있습니다. 오래된 백업을 다른 디스크로 옮겨 공간을 확보하십시오.',
   none: '기록 없음',
   unknownTime: '확인 불가',
-  off: '예약이 꺼져 있습니다. 시범 운영에는 예약 백업이 필요합니다. 관리자 안내의 백업 절에 따라 예약을 켜십시오.',
   issue: {
-    backup_failed: '마지막 예약 백업이 실패했습니다. 서버의 백업 로그를 확인하십시오.',
+    backup_failed: '마지막 예약 백업이 실패했습니다. 실패 사유를 확인하십시오.',
     backup_overdue: '예정된 시간 안에 백업이 끝나지 않았습니다. 예약과 서버 상태를 확인하십시오.',
   } as Record<string, string>,
   empty: '아직 백업 기록이 없습니다. 첫 백업 후 이곳에서 성공 시각과 사진·판정 수를 확인하십시오.',
@@ -297,10 +324,8 @@ export const backups = {
     '백업 기록 일부를 읽지 못했습니다. 서버에서 백업 로그와 완료한 파일을 확인하십시오.',
   started: '시작',
   interrupted:
-    '완료 미확인은 시작 기록만 있는 백업입니다. 서버에서 진행 여부와 로그를 확인하십시오. 중단됐으면 새 파일 이름으로 다시 백업하십시오.',
+    '‘결과 없이 끝남’은 시작 기록만 있고 성공도 실패도 기록하지 못한 백업입니다. 전원이 꺼졌거나 강제로 종료되었을 수 있습니다. 서버의 백업 로그를 확인하고 새 파일 이름으로 다시 백업하십시오.',
   nextStep: '서버에서 실패 사유를 해결하고 새 파일 이름으로 다시 백업하십시오.',
-  unknownSchedule:
-    '예약 상태를 확인하지 못했습니다. 서버에서 예약 실행 상태와 다음 시각을 확인하십시오.',
   restoreTitle: '마지막 복원',
   archiveDigest: '복원에 사용한 파일의 SHA-256',
   checkDigest:
@@ -308,9 +333,13 @@ export const backups = {
   unknownDigest: '백업 파일 해시 미확인',
   snapshot: (when: string | null) => `백업 기준 시각 ${when ?? '확인 불가'}`,
   latestDecision: (when: string) => `마지막 판정 시각 ${when}`,
-  decisionScope: '판정 번호별 첫 판정 기준 · 시험 검사 포함 · 판정 수정 시각 제외',
+  decisionScope: '판정 번호별 첫 판정 기준 · 비운영 검사 포함 · 판정 수정 시각 제외',
   decisionsVerified: '결정 기록 파일 해시 일치',
   decisionsUnknown: '결정 기록 파일 해시 미확인',
+  storesVerified: '검사 기록과 감사 기록 저장소 해시 일치',
+  storesUnknown: '검사 기록과 감사 기록 저장소 해시 미확인',
+  versionUnknown:
+    '백업을 만든 제품과 복원한 제품의 버전 순서 미확인. 이 서버의 제품이 백업을 만든 서버보다 이전 버전이 아닌지 확인하십시오.',
   noDecisions: '복원한 판정 없음',
   undated: (n: number | null | undefined) =>
     n == null ? '판정 시각 미확인' : `판정 시각 미확인 ${ko(n)}건`,
@@ -332,6 +361,32 @@ export const backups = {
   restoreFailed: '복원 결과를 읽지 못했습니다. 서버의 복원 로그를 확인하고 원본과 대조하십시오.',
   restoreCounts: (projects: number, photos: number, models: number, decisions: number) =>
     `복원 당시 프로젝트 ${ko(projects)}개 · 사진 ${ko(photos)}장 · 모델 ${ko(models)}개 · 판정 ${ko(decisions)}건`,
+  accessTitle: '백업할 때로 되돌아온 접근 권한',
+  accessLead: (when: string | null) =>
+    `${when ? `백업 시각 ${when}` : '백업 시각(확인 불가)'} 뒤에 회수한 라인 키, 사용 중지한 계정, 변경한 비밀번호와 회수한 역할은 모두 백업할 때의 상태로 되돌아왔습니다. 회수했던 라인 키로 다시 판정을 요청할 수 있고, 사용 중지했던 계정과 이전 비밀번호로 다시 로그인할 수 있습니다. 목록을 확인하고 라인 키 회수, 계정 사용 중지, 비밀번호와 역할 변경을 다시 하십시오.`,
+  accessMissing:
+    '이 복원 기록에는 되돌아온 라인 키와 계정의 목록이 없습니다. 라인 연동과 사용자 화면에서 직접 확인하십시오.',
+  accessScope: '아래는 복원 당시의 목록입니다. 그 뒤에 바꾼 내용은 반영하지 않습니다.',
+  accessKeys: (n: number | null) =>
+    n == null
+      ? '사용할 수 있는 라인 키 · 확인 불가'
+      : `사용할 수 있는 라인 키 ${n ? `${ko(n)}개` : '없음'}`,
+  accessAccounts: (n: number | null) =>
+    n == null ? '계정과 역할 · 확인 불가' : `계정과 역할 ${n ? `${ko(n)}개` : '없음'}`,
+  accessOpen: (n: number | null) =>
+    n == null
+      ? '팀 전체에 열린 프로젝트 · 확인 불가'
+      : `팀 전체에 열린 프로젝트 ${n ? `${ko(n)}개` : '없음'}`,
+  accessTooLong: '목록이 길어 여기에 표시하지 않습니다. 서버의 복원 출력에서 확인하십시오.',
+  accessKey: (project: string, issued: string | null) =>
+    `프로젝트 ${project} · 발급 ${issued ?? '시각 확인 불가'}`,
+  accessUnnamed: (id: string) => `이름 없음 (키 번호 ${id})`,
+  accessState: (disabled: boolean) => (disabled ? '사용 중지' : '사용 중'),
+  accessNoRole: '개별 역할 없음',
+  accessRoleUnknown: '역할 확인 불가',
+  accessDefault: (role: string) => `기본 역할 ${role}`,
+  accessKeysLink: '라인 키 확인',
+  accessUsersLink: '계정 확인',
   resetTitle: '복원 당시 제외된 항목',
   resetUnknown:
     '이 복원 기록에서는 제외 항목을 확인할 수 없습니다. 서버의 복원 출력과 연결 설정을 대조하십시오.',
@@ -339,6 +394,8 @@ export const backups = {
   resetItems: {
     assistant: '도우미 설정에서 도우미 키를 다시 저장하고 연결을 시험하십시오.',
     service: '서비스 설정에서 메일과 사내 계정 로그인 등에 쓰는 비밀 파일과 폴더를 확인하십시오.',
+    subscription:
+      '개인 도우미 구독 연결은 백업하지 않았습니다. 개인 구독을 쓰던 구성원에게 도우미 설정에서 각자 다시 연결하도록 알리십시오.',
     tls: 'TLS 개인 키 등 제외된 개인 키를 서비스 설정에 맞게 준비하십시오.',
     webhook:
       '판정 통보 주소를 다시 저장하고 새 서명 암호를 수신 시스템에 등록한 뒤 ‘시험 전송’을 눌러 시험 통보가 수신 서버에 도착했는지 확인하십시오.',
@@ -348,7 +405,7 @@ export const backups = {
   noDetails: '최근 백업의 상세 기록이 없습니다.',
   cols: ['기록 시각', '종류', '결과', '크기', '프로젝트', '사진', '모델', '판정', '소요 시간'],
   kind: { manual: '수동', scheduled: '예약', upgrade: '업그레이드 전' } as Record<Kind, string>,
-  result: { succeeded: '성공', failed: '실패', unconfirmed: '완료 미확인' },
+  result: { succeeded: '성공', failed: '실패', unconfirmed: '실패 · 결과 없이 끝남' },
   count: (n: number | null | undefined, unit: string) => (n == null ? '—' : `${ko(n)}${unit}`),
   seconds: (s: number | null | undefined) => {
     if (s == null) return '—';

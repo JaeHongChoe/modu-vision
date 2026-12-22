@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
+from backend.disk_space import capacity
 from backend.engine.job_state import ACTIVE
 from . import image_cache, inspection, routes, store, training_options
 from .errors import ApiV2Error, not_found
@@ -198,13 +199,6 @@ def backup_status(root):
     except (OSError, subprocess.TimeoutExpired):
         pass
     return BackupStatus(finishedAt=backup_finished_at(root), schedule=schedule)
-
-
-def capacity(path):
-    total, _, free = shutil.disk_usage(path)
-    # Leave space for SQLite and logs even on small volumes; cap the proportional reserve.
-    minimum = min(5 * 1024**3, max(256 * 1024**2, total // 50))
-    return total, free, minimum
 
 
 def check_space(path, required=0):

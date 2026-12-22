@@ -20,14 +20,18 @@ import time
 from types import SimpleNamespace
 from urllib.parse import quote
 
+from backend import restored_access
+
 MANIFEST = ".team-backup.json"
+# 2: names the version that wrote it. Releases from before that read only 1, so they refuse it instead of dropping
+# what they do not know; this release reads both.
+FORMAT = 2
 # Present from the first byte of a restore until its last check passes. A server refuses to start on a folder
 # that has it, and a new restore to the same folder removes the cut attempt first.
 INCOMPLETE = ".team-restore-incomplete"
-# Secrets stay with the installation, never in a backup: secret files named by the service environment, the
-# conventional secrets folder, any PEM private key (the TLS key lives in the data folder by default), and the
-# secret columns of these stores. Restore lists what has to be entered again.
-SECRET_FILE_ENV = ("MODU_SMTP_PASSWORD_FILE", "MODU_OIDC_CLIENT_SECRET_FILE")
+# Secrets stay with the installation, never in a backup: secret files named by the service environment (see
+# backend/service_environment.py), the conventional secrets folder, any PEM private key (the TLS key lives in the data
+# folder by default), and the secret columns of these stores. Restore ends by listing what has to be entered again.
 SECRET_STORES = {
     "assistant/assistant.sqlite": (("settings", "update settings set secret=null where secret is not null"),
                                    ("local_secret", "delete from local_secret")),
@@ -44,6 +48,8 @@ MIGRATE_REQUIRED = (
     '설치 폴더에서 .team-backend/bin/python -m backend.team_restore migrate "$MV_DATA"를 실행하고 다시 백업하십시오.'
 )
 SKIP = {"backups", "tmp", "admin-password", MANIFEST}
+# Personal assistant subscription credentials, one folder per member (see assistant/subscription_sandbox.py).
+SUBSCRIPTIONS = "assistant-subscriptions"
 ACTIVE = {
     "launching",
     "started",
@@ -58,21 +64,50 @@ ACTIVE = {
 
 
 @contextmanager
-def data_lock(root, *, busy=None):
-    """Exclusive installation lock, held through service shutdown or archiving."""
+def data_lock(root, *, busy=None, wait=0.0, waiting=None):
+    """Exclusive installation lock, held through service shutdown or archiving.
+
+    ``wait`` seconds: a server that was just stopped can still hold the lock while it shuts down.
+    A caller that may follow a stop (backup) waits that long, saying so once, before giving up.
+    """
     import fcntl
 
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise ValueError(
-                busy or "팀 서버 또는 백업이 실행 중입니다. 서비스를 중지하고 다시 실행하십시오."
-            ) from exc
+        deadline = time.monotonic() + max(0.0, wait)
+        told = False
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as exc:
+                if time.monotonic() >= deadline:
+                    raise ValueError(
+                        busy or "팀 서버 또는 백업이 실행 중입니다. 서비스를 중지하고 다시 실행하십시오."
+                    ) from exc
+                if waiting and not told:
+                    print(waiting, file=sys.stderr, flush=True)
+                    told = True
+                time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
         yield
     finally:
         os.close(fd)
+
+
+# A stopped server releases the installation lock only when its shutdown finishes (a few seconds
+# after `deploy/teamctl stop` returns). A backup started in that window waits instead of failing.
+BACKUP_LOCK_WAIT = 30.0
+BACKUP_BUSY = ("팀 서버가 실행 중이거나 아직 종료되는 중이거나, 다른 백업·복원이 실행 중입니다. "
+               "deploy/teamctl status로 서비스가 완전히 멈춘 것을 확인한 뒤 다시 실행하십시오.")
+BACKUP_WAITING = "팀 서버가 종료되는 중이면 끝날 때까지 기다립니다 (최대 {}초)."
+
+
+def backup_lock_wait():
+    try:
+        value = float(os.environ.get("MV_BACKUP_LOCK_WAIT", BACKUP_LOCK_WAIT))
+    except ValueError:
+        return BACKUP_LOCK_WAIT
+    return value if 0 <= value <= 600 else BACKUP_LOCK_WAIT
 
 
 def digest(path):
@@ -256,6 +291,15 @@ def old_root(root):
     return roots.pop() if roots else str(root)
 
 
+def _unreadable_store(root, path):
+    """Name the project by the end of its folder, as project_manifests does, and the file inside it."""
+    parts = path.relative_to(root).parts
+    if parts[0] == "projects" and len(parts) > 2:
+        suffix = re.search(r"[0-9a-f]{8}$", parts[1])
+        return f"재확인 필요 · 프로젝트 {suffix.group() if suffix else parts[1]} · 저장소를 읽을 수 없습니다 · {'/'.join(parts[2:])}"
+    return f"재확인 필요 · 저장소를 읽을 수 없습니다 · {'/'.join(parts)}"
+
+
 def migrate(root, old, restore=False):
     new = str(root)
     if old != new and (not Path(old).is_absolute() or old == "/"):
@@ -292,7 +336,12 @@ def migrate(root, old, restore=False):
             ):
                 continue
             if path.suffix in {".sqlite", ".sqlite3", ".db"} and old != new:
-                rebind_db(path, old, new)
+                try:
+                    rebind_db(path, old, new)
+                except sqlite3.DatabaseError as exc:
+                    if isinstance(exc, sqlite3.OperationalError):
+                        raise  # a full disk or a lock says nothing about the file
+                    raise ValueError(_unreadable_store(root, path)) from exc
             if path.suffix != ".json" or (old == new and not restore):
                 continue
             journal = (
@@ -363,11 +412,18 @@ def migrate(root, old, restore=False):
     if folders.exists():
         if old != new:
             rebind_db(folders, old, new)
-        with closing(sqlite3.connect(folders)) as db:
-            for name, source, target in db.execute("select name,input,output from folders"):
-                for folder in (source, target):
-                    if folder and not Path(folder).is_dir():
-                        print(f"재확인 필요 · {name} · {folder}")
+        if restore:
+            with closing(sqlite3.connect(folders)) as db, db:
+                # External paths belong to the target installation. Report them without probing the filesystem.
+                for name, source, target in db.execute("select name,input,output from folders"):
+                    for folder in (source, target):
+                        if folder:
+                            print(f"재확인 필요 · {name} · {folder}")
+                if db.execute("select 1 from sqlite_schema where type='table' and name='roots'").fetchone():
+                    if "pending" not in {row[1] for row in db.execute("pragma table_info(roots)")}:
+                        db.execute("alter table roots add column pending integer not null default 0")
+                    if db.execute("update roots set pending=1").rowcount:
+                        print("승인 대기 · 관리 → 서버 폴더에서 복원한 경로를 확인하고 비밀번호로 다시 승인하십시오.")
     registry = root / "projects/.context.sqlite3"
     if registry.exists():
         with closing(sqlite3.connect(registry)) as db, db:
@@ -438,7 +494,7 @@ def inventory(root):
             raise ValueError(MIGRATE_REQUIRED)
         if Path(project["project_dir"]) != path.parent:
             raise ValueError(f"프로젝트 위치 불일치 · {pid}")
-        photo_count, label_count, photo_hash, models = team_photo_inventory.inspect(project)
+        photo_count, label_count, photo_hash, models, access = team_photo_inventory.inspect(project)
         hashes = {}
         for key in models:
             folder = path.parent / "models" / key
@@ -467,8 +523,106 @@ def inventory(root):
             models=len(models),
             decisions=count,
             hashes=hashes,
+            access=access,
         )
     return result
+
+
+# Rows that decide who can sign in and with what authority. Sessions, audit and pending sign-ins are not included.
+ACCOUNT_TABLES = (
+    ("users", ("id", "username", "administrator", "disabled", "salt", "password_hash", "must_change_password")),
+    ("members", ("project_id", "user_id", "role")),
+    ("legacy_admin_grants", ("project_id", "user_id")),
+    ("external_identities", ("provider", "issuer", "subject", "user_id")),
+    ("sso_accounts", ("user_id", "approved", "password_login")),
+)
+
+
+def account_summary(root):
+    """Account count, enabled administrators and one hash over the account and role rows, or None without a store."""
+    path = root / "accounts" / "accounts.sqlite"
+    if path.is_symlink():
+        raise ValueError("계정 저장소는 바로 가기를 사용할 수 없습니다.")
+    if not path.is_file():
+        return None
+    content = hashlib.sha256()
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+            for table, wanted in ACCOUNT_TABLES:
+                if table not in tables:
+                    continue
+                present = {row[1] for row in db.execute(f"pragma table_info({table})")}
+                columns = [column for column in wanted if column in present]
+                rows = db.execute(f"select {','.join(columns)} from {table} order by {','.join(columns)}").fetchall()
+                content.update(json.dumps([table, columns, rows], ensure_ascii=False).encode() + b"\n")
+            users = (db.execute("select username, administrator, disabled from users order by username").fetchall()
+                     if "users" in tables else [])
+    except sqlite3.Error as exc:
+        raise ValueError("재확인 필요 · 계정 저장소를 읽을 수 없습니다.") from exc
+    return dict(accounts=len(users), administrators=[name for name, admin, off in users if admin and not off],
+                sha256=content.hexdigest())
+
+
+SUBSCRIPTION_NOTICE = ("재설정 필요 · 이전 백업에 들어 있던 개인 도우미 구독 연결(assistant/" + SUBSCRIPTIONS + ")을 "
+                       "복원하지 않고 지웠습니다. 개인 구독을 쓰던 구성원은 각자 도우미 설정에서 개인 구독에 다시 로그인하십시오.")
+SIGN_IN_NOTICE = ("로그인 초기화 · 백업에 있던 로그인 세션과 진행 중이던 사내 계정 로그인을 모두 지웠습니다. "
+                  "복원한 서버에서는 모든 사람이 다시 로그인해야 합니다.")
+
+
+def _drop_subscriptions(root):
+    """Personal subscription credentials never come back from an archive, whatever its age (security review RV-6).
+
+    Archives made before 2026-12-17 still contain them; new archives leave them out."""
+    folder = root / "assistant" / SUBSCRIPTIONS
+    if not os.path.lexists(folder):
+        return False
+    if folder.is_symlink() or not folder.is_dir():
+        folder.unlink()
+    else:
+        shutil.rmtree(folder)
+    return True
+
+
+def _end_sign_ins(root):
+    """Sessions never survive a restore (security review RV-7): every session row, every sign-in in progress and every
+    recorded wrong password is removed, so a session row planted in an archive opens nothing."""
+    path = root / "accounts" / "accounts.sqlite"
+    if path.is_symlink() or not path.is_file():
+        return
+    try:
+        with closing(sqlite3.connect(path)) as db:
+            tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+            for table in ("sessions", "oidc_pending", "sso_pending", "login_failures", "failures"):
+                if table in tables:
+                    db.execute(f"delete from {table}")
+            db.commit()
+            db.execute("pragma wal_checkpoint(truncate)")
+    except sqlite3.Error as exc:
+        raise ValueError("재확인 필요 · 계정 저장소의 로그인 세션을 지우지 못했습니다.") from exc
+
+
+def _distrust_derived(root):
+    """Nothing derived from the inspections is trusted from an archive (carried.rebuild).
+
+    Each project's ledger notes which state of every inspection it follows. Those notes are removed, so the
+    first start reads every inspection again and writes the index of standing decisions, the decision
+    records, the trends and the totals from them."""
+    for path in sorted((root / "projects").glob("*/v2/line-decisions.sqlite")):
+        if path.is_symlink() or path.parent.is_symlink() or path.parent.parent.is_symlink() or not path.is_file():
+            continue
+        try:
+            with closing(sqlite3.connect(path)) as db:
+                if db.execute("select 1 from sqlite_master where name='carry_runs'").fetchone():
+                    db.execute("delete from carry_runs")
+                    db.commit()
+        except sqlite3.Error as exc:
+            raise ValueError("재확인 필요 · 결정 기록 저장소를 다시 읽도록 표시하지 못했습니다.") from exc
+
+
+def _administrators(summary):
+    names = summary["administrators"] if summary else []
+    return ", ".join(names) if names else "없음"
 
 
 def model_files(root):
@@ -561,14 +715,15 @@ def _scrubbed_copy(path, statements, folder, prefix):
 
 
 def _archive_tree(tar, root, folder, prefix):
-    """Record exclusions and hash only the redacted copies of the decision stores."""
-    withheld = []
-    decision_files = {}
-    named = set()
-    for variable in SECRET_FILE_ENV:
-        value = os.environ.get(variable, "").strip()
-        if value:
-            named.add(Path(value).resolve())
+    """Record exclusions, and the hash of every store as archived. Redacted stores are hashed as redacted."""
+    from backend.service_environment import SECRET_FILE_ENV, inside, secret_files
+
+    found = secret_files(root)
+    named = {path for _, path in found}
+    # Recorded even when the file lies outside the data folder: a restore has to ask for it either way.
+    withheld = [{"kind": "secret_file", "path": inside(root, path) or str(path), "secret": SECRET_FILE_ENV[variable]}
+                for variable, path in found]
+    decision_files, stores = {}, {}
     _check_protected_links(root, named)
     for directory, dirs, files in os.walk(root, onerror=_scan_error):
         here = Path(directory)
@@ -581,6 +736,10 @@ def _archive_tree(tar, root, folder, prefix):
         else:
             tar.add(here, arcname=str(relative_dir), recursive=False)
             dirs.sort()
+            if relative_dir == Path("assistant") and SUBSCRIPTIONS in dirs:
+                # Each member's personal assistant subscription sign-in (refresh tokens) stays with that member.
+                dirs.remove(SUBSCRIPTIONS)
+                withheld.append({"kind": "secret_folder", "path": f"assistant/{SUBSCRIPTIONS}"})
         for child in dirs:
             linked = here / child
             if linked.is_symlink():
@@ -602,15 +761,15 @@ def _archive_tree(tar, root, folder, prefix):
             if not path.is_symlink() and path.resolve() in named:
                 if name == "line-decisions.sqlite" and _secret_store(relative):
                     raise ValueError("결정 기록 저장소와 비밀 파일의 위치가 같습니다. 설정을 확인하십시오.")
-                withheld.append({"kind": "secret_file", "path": relative})
                 continue
             statements = _secret_store(relative)
             if statements and path.is_file() and not path.is_symlink():
                 with _scrubbed_copy(path, statements, folder, prefix) as (copy, removed):
                     if _private_key(copy):
                         raise ValueError(f"설정 저장소 {relative}에 개인 키가 남아 있습니다. 내용을 점검한 뒤 다시 백업하십시오.")
+                    stores[relative] = digest(copy)
                     if name == "line-decisions.sqlite":
-                        decision_files[relative] = digest(copy)
+                        decision_files[relative] = stores[relative]
                     info = tar.gettarinfo(str(copy), arcname=relative)
                     info.mode, info.mtime = path.stat().st_mode & 0o7777, int(path.stat().st_mtime)
                     with copy.open("rb") as stream:
@@ -625,8 +784,10 @@ def _archive_tree(tar, root, folder, prefix):
                     raise ValueError(f"보관할 파일 {relative}에 개인 키가 있습니다. 내용을 점검한 뒤 다시 백업하십시오.")
                 withheld.append({"kind": "private_key", "path": relative})
                 continue
+            if _is_store(relative) and not path.is_symlink():
+                stores[relative] = digest(path)
             tar.add(path, arcname=relative, recursive=False)
-    return withheld, decision_files
+    return withheld, decision_files, stores
 
 
 def _begin_staging(root, archive):
@@ -690,6 +851,47 @@ def _verify_decision_files(root, manifest):
     return True
 
 
+STORE_SUFFIXES = (".sqlite", ".sqlite3", ".db")
+
+
+def _is_store(relative):
+    """Every SQLite store, with the log it may have left: inspection receipts, audit records, settings, job ledger.
+    By suffix and not by name, so that a store added later is compared without anyone remembering this list."""
+    return re.sub(r"-(?:wal|shm|journal)$", "", relative).endswith(STORE_SUFFIXES)
+
+
+def _altered_store(root, manifest):
+    """The first store that is missing, changed or added since the backup, compared before anything opens one.
+    None: the backup lists no stores. Empty: all of them are the archived ones."""
+    if "stores" not in manifest:
+        return None
+    actual = {}
+    for directory, _, files in os.walk(root, onerror=_scan_error):
+        for name in files:
+            path = Path(directory, name)
+            relative = str(path.relative_to(root))
+            if _is_store(relative) and not path.is_symlink():
+                actual[relative] = digest(path)
+    expected = manifest["stores"]
+    return next((name for name in sorted(actual.keys() | expected.keys()) if actual.get(name) != expected.get(name)), "")
+
+
+def _check_product(manifest):
+    """Refuse the backup of a newer version. Returns False for one that is not newer, None when it cannot be told."""
+    from backend import product_version
+
+    wrote, here = manifest.get("product"), product_version.current()
+    if wrote is None and manifest["version"] < FORMAT:
+        return False  # made before backups named their version, so by an older one
+    newer = product_version.newer(wrote, here)
+    if newer:
+        raise ValueError(
+            f"이 백업은 제품 버전 {product_version.name(wrote)}에서 만들었고 이 서버의 제품은 그보다 이전 버전 "
+            f"{product_version.name(here)}입니다. 이전 버전으로 복원하면 새 버전이 추가한 기록과 제한이 적용되지 않습니다. "
+            "백업을 만든 버전이나 그 이후 버전을 설치한 뒤 복원하십시오.")
+    return newer
+
+
 def _check_protected_links(root, named):
     # Check before opening the archive for data. A second name for a secret store would otherwise
     # bypass redaction, even if it sorted before the store's usual name.
@@ -728,7 +930,39 @@ def _scan_error(error):
     raise error
 
 
-def backup(root, archive, kind="manual", *, started=None):
+class _ArchiveFile:
+    """Hashes the archive while it is written, and gives up before it takes the space the server needs."""
+    CHECK = 64 * 1024**2
+
+    def __init__(self, out, root):
+        self.out, self.root, self.sha256, self.unchecked = out, root, hashlib.sha256(), self.CHECK
+
+    def write(self, data):
+        self.unchecked += len(data)
+        if self.unchecked >= self.CHECK:
+            self.unchecked = 0
+            _keep_room(self.root, Path(self.out.name).parent)
+        self.sha256.update(data)
+        return self.out.write(data)
+
+    def flush(self):
+        self.out.flush()
+
+
+def _keep_room(root, folder, needed=0):
+    """A backup on the data's own file system must leave what the server needs to accept photos and sign-ins."""
+    from backend import disk_space
+
+    if folder.stat().st_dev != root.stat().st_dev:
+        return
+    _, free, minimum = disk_space.capacity(root)
+    if free - needed < minimum:
+        expected = f"백업에 필요한 공간 약 {human_size(needed)}, " if needed else ""
+        raise ValueError(f"디스크 여유 공간이 부족하여 백업을 중단했습니다. {expected}여유 공간 {human_size(free)}이며 서버가 "
+                         f"{human_size(minimum)}를 항상 남겨 둡니다. 공간을 확보하거나 다른 디스크에 백업하십시오.")
+
+
+def backup(root, archive, kind="manual", *, started=None, requested_by=None):
     if (root / INCOMPLETE).exists() or (root / INCOMPLETE).is_symlink():
         raise ValueError("복원이 끝나지 않은 폴더입니다. 복원을 완료한 뒤 백업하십시오.")
     binding = root / BINDING
@@ -741,37 +975,47 @@ def backup(root, archive, kind="manual", *, started=None):
     if archive.is_relative_to(root) and not archive.is_relative_to(root / "backups"):
         raise ValueError("백업 파일은 데이터 외부 또는 backups 안에 저장하십시오.")
     if archive.parent == root / "backups" and archive.name in {
-        BACKUP_HISTORY, BACKUP_STATUS, RESTORE_STATUS, "last-scheduled-failure", "upgrade.lock",
+        BACKUP_HISTORY, BACKUP_STATUS, RESTORE_STATUS, "last-scheduled-failure", "schedule-started", "upgrade.lock",
+        "requested.json", "last-drill.json", "last-upgrade-check.json",
     }:
         raise ValueError("백업 기록과 다른 파일 이름을 지정하십시오.")
     if archive.exists():
         raise ValueError("백업 파일이 이미 있습니다. 다른 이름을 지정하십시오.")
+    _keep_room(root, archive.parent)
     # Persist the start before taking inventory. Forced termination can't run a signal handler.
     record_backup(root, dict(result="unconfirmed", kind=kind, startedAt=started.isoformat()))
     snapshot_at = datetime.now(timezone.utc).isoformat()
     expected = inventory(root)
+    accounts = account_summary(root)
     # Publish the final name only after the archive is closed. A racing writer
     # cannot replace an existing backup. The partial file is named after this installation: a backup cut by a power
     # failure leaves one behind, and the next backup of the same installation (under the same data lock) removes it.
+    from backend import product_version
+
     prefix, receipt = _begin_staging(root, archive)
     with tempfile.NamedTemporaryFile(dir=archive.parent, prefix=prefix, delete=False) as out:
         stage = Path(out.name)
         try:
-            with tarfile.open(fileobj=out, mode="w:gz", compresslevel=1) as tar:
-                withheld, decision_files = _archive_tree(tar, root, archive.parent, prefix)
+            written = _ArchiveFile(out, root)
+            with tarfile.open(fileobj=written, mode="w:gz", compresslevel=1) as tar:
+                withheld, decision_files, stores = _archive_tree(tar, root, archive.parent, prefix)
                 check_members(tar.members)
                 data = json.dumps(
                     dict(
-                        version=1,
+                        version=FORMAT,
+                        product=product_version.current(),
                         root=str(root),
                         snapshot_at=snapshot_at,
                         decision_files=decision_files,
+                        stores=stores,
                         projects=expected,
                         weights=weights(root),
                         model_files=model_files(root),
                         withheld=withheld,
+                        accounts=accounts,
                     )
                 ).encode()
+                content = sum(member.size for member in tar.members if member.isfile())
                 item = tarfile.TarInfo(MANIFEST)
                 item.size = len(data)
                 tar.addfile(item, io.BytesIO(data))
@@ -790,9 +1034,13 @@ def backup(root, archive, kind="manual", *, started=None):
         finishedAt=finished.isoformat(),
         durationSeconds=round(time.monotonic() - clock, 1),
         sizeBytes=archive.stat().st_size,
+        contentBytes=content,
         archive=archive.name,
+        archiveSha256=written.sha256.hexdigest(),
         **totals(expected),
     )
+    if requested_by:
+        record["requestedBy"] = requested_by
     write_json(_backup_folder(root) / BACKUP_STATUS, record, durable=True)
     record_backup(root, record)
     return record
@@ -885,14 +1133,15 @@ def _decision_times(root, count):
     return (latest.isoformat() if latest and not undated else None), undated
 
 
-def _record_restore(root, archive_sha256, actual, model_files_checked=None, reset_items=None, *, photos_verified=None,
-                    snapshot_at=None, decisions_verified=False):
+def _record_restore(root, archive_sha256, actual, model_files_checked=None, reset_items=None, *, access, photos_verified=None,
+                    snapshot_at=None, decisions_verified=False, stores_verified=False, newer=False):
     verified = model_files_checked is not None
     counts = totals(actual)
     latest, undated = _decision_times(root, counts["decisions"]) if decisions_verified else (None, None)
     receipt = dict(finishedAt=datetime.now(timezone.utc).isoformat(), verified=verified,
                    archiveSha256=archive_sha256, snapshotAt=snapshot_at, decisionFilesVerified=decisions_verified,
-                   latestDecisionAt=latest, undatedDecisions=undated,
+                   latestDecisionAt=latest, undatedDecisions=undated, storesVerified=stores_verified,
+                   newerThanServer=newer, access=restored_access.for_receipt(access),
                    modelFiles=model_files_checked, photosVerified=photos_verified,
                    resetItems=reset_items, **counts)
     write_json(_backup_folder(root) / RESTORE_STATUS, receipt, durable=True)
@@ -921,7 +1170,8 @@ def backup_summary(record):
     return (
         f"백업 완료 · {record['archive']} · 크기 {human_size(record['sizeBytes'])} · "
         f"프로젝트 {record['projects']:,}개 · 사진 {record['photos']:,}장 · 모델 {record['models']:,}개 · "
-        f"판정 {record['decisions']:,}건 · 소요 {human_duration(record['durationSeconds'])}"
+        f"판정 {record['decisions']:,}건 · 소요 {human_duration(record['durationSeconds'])}\n"
+        f"SHA-256 · {record['archiveSha256']} · 이 값을 백업 파일과 다른 곳에 적어 두고 복원할 때 deploy/restore의 두 번째 값으로 지정하십시오."
     )
 
 
@@ -938,13 +1188,20 @@ def restore_legacy(root, archive_sha256):
             for child in inner.iterdir():
                 child.rename(root / child.name)
     migrate(root, old_root(root), restore=True)
+    dropped = _drop_subscriptions(root)
+    _end_sign_ins(root)
+    _distrust_derived(root)
     actual = inventory(root)
-    _record_restore(root, archive_sha256, actual)
-    print("재확인 필요 · 구형 백업에는 수량과 해시 비교 기준이 없습니다.")
+    access = restored_access.collect(root, None)
+    _record_restore(root, archive_sha256, actual, access=access)
+    print("재확인 필요 · 구형 백업에는 수량과 해시 비교 기준이 없습니다. 사진, 모델, 판정, 계정과 권한을 비교하지 않았습니다.")
+    print(SIGN_IN_NOTICE)
+    print(f"관리자 계정 · {_administrators(account_summary(root))} · 원래 서버의 관리자와 같은지 확인하십시오.")
     for pid, item in actual.items():
         print(
             f"{pid} 열림 · 사진 {item['photos']} · 이름표 {item['labels']} · 모델 {item['models']} · 판정 {item['decisions']}"
         )
+    return [*restored_access.told(access), *_reenter(None, dropped)]
 
 
 def _reset_item(item):
@@ -953,15 +1210,42 @@ def _reset_item(item):
         return "assistant" if item.get("path") == "assistant/assistant.sqlite" else "webhook"
     if kind == "private_key":
         return "tls"
+    if item.get("path") == f"assistant/{SUBSCRIPTIONS}":
+        return "subscription"
     return "service"
 
 
 WITHHELD_NOTICE = {
-    "tls": "개인 키 {path} 파일은 백업에서 제외했습니다. 원래 서버의 키를 같은 위치에 다시 두십시오.",
+    "mail": "메일 중계 서버 암호({path})를 제외했습니다. 서비스 환경의 MODU_SMTP_PASSWORD_FILE이 가리키는 파일을 다시 만드십시오.",
+    "sso": "사내 계정 로그인의 클라이언트 암호({path})를 제외했습니다. 서비스 환경의 MODU_OIDC_CLIENT_SECRET_FILE이 가리키는 파일을 다시 만드십시오.",
+    "tls": "개인 키 {path} 파일은 백업에서 제외했습니다. 원래 서버의 키를 같은 위치에 다시 두십시오. HTTPS 인증서의 개인 키가 없으면 서버가 시작하지 않습니다.",
     "service": "비밀 파일 또는 폴더 {path} 항목을 제외했습니다. 서비스 설정에서 지정한 위치에 필요한 파일을 두십시오.",
     "assistant": "{path}에서 도우미 키를 제외했습니다. 도우미 설정에서 키를 다시 저장하고 연결을 시험하십시오.",
+    "subscription": "{path}의 개인 도우미 구독 연결을 제외했습니다. 개인 구독을 쓰던 구성원은 각자 도우미 설정에서 개인 구독을 다시 연결해야 합니다.",
     "webhook": "{path}에서 판정 통보 주소와 서명 암호를 제외했습니다. 주소를 다시 저장하고 새 서명 암호를 수신 시스템에 등록한 뒤 ‘시험 전송’을 눌러 시험 통보가 수신 서버에 도착했는지 확인하십시오.",
 }
+
+
+RESTORED = "복원 완료 · 서비스 시작 후 검사 화면에서 실시간 검사를 다시 시작하십시오."
+REENTER = "다음은 백업에 들어 있지 않습니다. 서비스를 시작하기 전에 준비하십시오."
+REENTER_UNKNOWN = ("재확인 필요 · 이 백업에는 제외한 비밀 항목의 기록이 없습니다. HTTPS 개인 키, 도우미 키, 메일 중계 서버 암호, "
+                   "사내 계정 로그인의 클라이언트 암호와 판정 통보 주소가 남아 있는지 확인하고 없으면 다시 준비하십시오.")
+REENTER_OUTSIDE = ("별도 준비 · 서비스 환경 파일과 데이터 폴더 밖에 둔 HTTPS 인증서·개인 키는 어느 백업에도 들어 있지 않습니다. "
+                   "새 서버로 옮길 때는 따로 준비하십시오.")
+
+
+def _reenter(withheld, dropped):
+    """The last lines of a restore: what the backup did not hold and the administrator has to supply again."""
+    yield REENTER
+    if withheld is None:
+        yield REENTER_UNKNOWN
+    for item in withheld or ():
+        kind = item.get("secret")
+        notice = WITHHELD_NOTICE[kind if kind in ("mail", "sso") else _reset_item(item)]
+        yield "재설정 필요 · " + notice.format(path=item.get("path"))
+    if dropped:
+        yield SUBSCRIPTION_NOTICE
+    yield REENTER_OUTSIDE
 
 
 def check_members(tar):
@@ -1068,36 +1352,48 @@ def finish_restore(root):
         os.close(fd)
 
 
-def restore(root, archive):
+def restore(root, archive, expected_sha256=None):
+    if expected_sha256 is not None:
+        expected_sha256 = expected_sha256.strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+            raise ValueError("SHA-256은 0부터 9와 a부터 f로 된 64자리로 지정하십시오. 백업할 때 출력한 값을 그대로 쓰십시오.")
     if archive.resolve().is_relative_to(root.resolve()):
         raise ValueError("백업 파일이 복원 대상 안에 있습니다. 백업 파일과 분리된 새 경로에 복원하십시오.")
     # Serialize from admission until publication. A second command cannot distinguish a live restore
     # from a cut one by looking at the marker alone.
     with data_lock(root.parent, busy="같은 상위 폴더에서 다른 작업이 진행 중입니다. 완료 후 다시 확인하십시오."):
-        _restore_locked(root, archive)
+        notices = _restore_locked(root, archive, expected_sha256)
+    print(RESTORED)
+    for line in notices:
+        print(line)
 
 
-def _restore_locked(root, archive):
+def _restore_locked(root, archive, expected_sha256):
     begin_restore(root)
     try:
         # Use one open file for extraction and the administrator's receipt, even if the path is replaced.
         with archive.open("rb") as source:
             before = os.fstat(source.fileno())
+            archive_sha256 = hashlib.file_digest(source, "sha256").hexdigest()
+            if expected_sha256 not in (None, archive_sha256):
+                raise ValueError(f"백업 파일의 SHA-256이 지정한 값과 다릅니다. 파일 {archive_sha256}, 지정한 값 {expected_sha256}. "
+                                 "다른 백업이거나 옮기는 동안 바뀐 파일입니다.")
+            source.seek(0)
             with tarfile.open(fileobj=source) as tar:
                 check_members(tar)
                 tar.extractall(root, filter="data")
-            source.seek(0)
-            archive_sha256 = hashlib.file_digest(source, "sha256").hexdigest()
             after = os.fstat(source.fileno())
             if (before.st_size, before.st_ctime_ns) != (after.st_size, after.st_ctime_ns):
                 raise ValueError("복원 중 백업 파일이 바뀌었습니다. 파일을 대조한 뒤 다시 복원하십시오.")
         if not (root / MANIFEST).exists():
-            restore_legacy(root, archive_sha256)
+            notices = restore_legacy(root, archive_sha256)
             finish_restore(root)
-            return
+            return notices
         manifest = json.loads((root / MANIFEST).read_bytes())
-        if manifest["version"] != 1:
+        if manifest["version"] not in (1, FORMAT):
             raise ValueError("지원하지 않는 백업 버전")
+        newer = _check_product(manifest)
+        altered = _altered_store(root, manifest)
         if model_files(root) != manifest["model_files"]:
             raise ValueError("재확인 필요 · 복원한 모델 파일 SHA-256 불일치")
         decisions_verified = _verify_decision_files(root, manifest)
@@ -1109,7 +1405,18 @@ def _restore_locked(root, archive):
                 snapshot_at = decision_time_utc(snapshot_at).isoformat()
             except (ValueError, OverflowError) as exc:
                 raise ValueError("재확인 필요 · 백업 기준 시각을 확인할 수 없습니다.") from exc
+        # Compare the account store as archived, before path translation touches it.
+        compared_accounts = "accounts" in manifest  # backups made before the summary existed do not have it
+        found_accounts = account_summary(root)
+        if compared_accounts and found_accounts != manifest["accounts"]:
+            raise ValueError("재확인 필요 · 계정·권한 불일치 · 계정 수, 관리자, 비밀번호 해시 또는 프로젝트 역할이 "
+                             "백업할 때와 다릅니다. 백업 파일을 원본과 대조하십시오.")
+        if altered:
+            raise ValueError(f"재확인 필요 · 기록 저장소 SHA-256 불일치 · {altered}")
         migrate(root, manifest["root"], restore=True)
+        dropped = _drop_subscriptions(root)
+        _end_sign_ins(root)
+        _distrust_derived(root)
         actual = inventory(root)
         for pid in actual.keys() | manifest["projects"].keys():
             expected = manifest["projects"].get(pid, {})
@@ -1119,16 +1426,45 @@ def _restore_locked(root, archive):
             for field in ("photos", "labels", "models", "decisions", "hashes"):
                 if found.get(field) != expected.get(field):
                     raise ValueError(f"재확인 필요 · 프로젝트 {pid} · {field} 불일치")
+            if "access" in expected and expected["access"] != found.get("access"):
+                raise ValueError(f"재확인 필요 · 프로젝트 {pid} · 접근 설정과 역할 불일치")
         if weights(root) != manifest["weights"]:
             raise ValueError("재확인 필요 · 설치 가중치 SHA-256 불일치")
         for pid, item in actual.items():
             print(
                 f"{pid} 일치 · 사진 {item['photos']} · 이름표 {item['labels']} · 모델 {item['models']} · 판정 {item['decisions']} · 모델 해시 {len(item['hashes'])}개"
             )
+        if compared_accounts and found_accounts is None:
+            print("계정 저장소 없음 · 로그인 없이 쓰는 설치의 백업입니다. 프로젝트 접근 설정과 역할을 비교했습니다.")
+        elif compared_accounts:
+            print(f"계정과 권한 일치 · 계정 {found_accounts['accounts']}개 · 관리자, 비밀번호 해시, 사내 계정 연결, "
+                  "프로젝트 접근 설정과 역할을 비교했습니다.")
+        else:
+            print("재확인 필요 · 계정·권한 비교 기준이 없는 이전 형식의 백업입니다. 계정, 관리자, 프로젝트 접근 설정과 "
+                  "역할은 비교하지 않았습니다.")
+        print(f"관리자 계정 · {_administrators(found_accounts)} · 원래 서버의 관리자와 같은지 확인하십시오.")
+        compared = ["프로젝트별 사진·이름표·모델·판정 수량", "모델 파일과 설치 가중치 SHA-256"]
+        not_compared = ["썸네일 등 다시 만드는 파일", "백업에서 제외한 비밀 항목"]
+        recorded = ["검사 기록", "감사 기록", "표시 이름", "작업 원장", "도우미 대화 기록"]
+        if altered is None:
+            not_compared = [*recorded, *not_compared]
+            print("재확인 필요 · 검사 기록과 감사 기록의 비교 기준이 없는 이전 형식의 백업입니다. 원본과 대조하십시오.")
+        else:
+            compared.append(f"{'·'.join(recorded)} 저장소 {len(manifest['stores'])}개의 SHA-256")
+        if newer is None:
+            print("재확인 필요 · 백업을 만든 제품과 이 서버의 제품 중 하나의 커밋을 알 수 없어 버전의 앞뒤를 확인하지 못했습니다. "
+                  "이 서버가 백업을 만든 서버보다 이전 버전이 아닌지 확인하십시오.")
+        if compared_accounts:
+            compared += ["계정 수·관리자·비밀번호 해시·사내 계정 연결", "프로젝트 접근 설정과 역할"]
+        else:
+            not_compared = ["계정과 관리자", "프로젝트 접근 설정과 역할", *not_compared]
+        print(f"비교한 항목 · {', '.join(compared)}")
+        print(f"비교하지 않은 항목 · {', '.join(not_compared)}")
         excluded = manifest.get("withheld")
-        for item in excluded or []:
-            print("재설정 필요 · " + WITHHELD_NOTICE[_reset_item(item)].format(path=item.get("path")))
+        print(SIGN_IN_NOTICE)
         categories = sorted({_reset_item(item) for item in excluded}) if excluded is not None else None
+        if dropped and categories is not None and "subscription" not in categories:
+            categories = sorted({*categories, "subscription"})
         (root / MANIFEST).unlink()
         photos_verified = None
         if sum(p["photos"] for p in actual.values()):
@@ -1136,9 +1472,13 @@ def _restore_locked(root, archive):
             print("사진 목록과 파일 해시 일치" if photos_verified else "사진 목록의 해시 기록이 없습니다. 사진을 원본과 대조하십시오.")
         if sum(p["decisions"] for p in actual.values()):
             print("결정 기록 파일 해시 일치" if decisions_verified else "결정 기록 파일의 해시 기록이 없습니다. 원본과 대조하십시오.")
-        _record_restore(root, archive_sha256, actual, len(manifest["model_files"]), categories,
-                        photos_verified=photos_verified, snapshot_at=snapshot_at, decisions_verified=decisions_verified)
+        # Read from the backup's own record even when nothing else in it could be compared.
+        access = restored_access.collect(root, manifest.get("snapshot_at"))
+        _record_restore(root, archive_sha256, actual, len(manifest["model_files"]), categories, access=access,
+                        photos_verified=photos_verified, snapshot_at=snapshot_at, decisions_verified=decisions_verified,
+                        stores_verified=altered is not None, newer=newer)
         finish_restore(root)
+        return [*restored_access.told(access), *_reenter(excluded, dropped)]
     except BaseException:
         if _interrupted(root, root):
             _retire_interrupted(root)
@@ -1169,6 +1509,7 @@ def main():
     parser.add_argument("action", choices=["backup", "restore", "migrate"])
     parser.add_argument("root", type=Path)
     parser.add_argument("archive", type=Path, nargs="?")
+    parser.add_argument("sha256", nargs="?", help="restore: the archive's expected SHA-256, as printed by the backup")
     # deploy/backup-scheduled and deploy/upgrade name their runs so the storage screen can tell them apart.
     parser.add_argument("--kind", choices=BACKUP_KINDS, default=os.environ.get("MV_BACKUP_KIND") or "manual")
     args = parser.parse_args()
@@ -1188,9 +1529,16 @@ def main():
             archive = args.archive.resolve()
             if args.action == "backup":
                 started = datetime.now(timezone.utc)
+                requested_by = None
+                if args.kind == "scheduled" and root.is_dir():
+                    from backend.backup_schedule import take_request
+
+                    requested_by = take_request(root, started)
                 try:
-                    with data_lock(root), interruptible_backup():
-                        result = backup(root, archive, args.kind, started=started)
+                    wait = backup_lock_wait()
+                    with data_lock(root, busy=BACKUP_BUSY, wait=wait,
+                                   waiting=BACKUP_WAITING.format(int(wait))), interruptible_backup():
+                        result = backup(root, archive, args.kind, started=started, requested_by=requested_by)
                     print(backup_summary(result))
                 except Exception as exc:
                     if root.is_dir() and not (root / INCOMPLETE).exists():
@@ -1201,6 +1549,8 @@ def main():
                                 result="failed", kind=args.kind, startedAt=started.isoformat(),
                                 finishedAt=datetime.now(timezone.utc).isoformat(), error=str(exc)[:500],
                             )
+                            if requested_by:
+                                failure["requestedBy"] = requested_by
                             if isinstance(exc, OriginalIntegrityError):
                                 failure["photoProjectId"] = exc.project_id
                             record_backup(root, failure)
@@ -1210,8 +1560,7 @@ def main():
             else:
                 if root.exists() and not (root / INCOMPLETE).is_file():
                     raise ValueError("복원 대상이 이미 있습니다. 아직 없는 새 데이터 경로를 지정하십시오.")
-                restore(root, archive)
-                print("복원 완료 · 서비스 시작 후 검사 화면에서 실시간 검사를 다시 시작하십시오.")
+                restore(root, archive, args.sha256)
     except Exception as exc:
         print(f"{'복원' if args.action == 'restore' else '백업·이관'} 실패 · {exc}", file=sys.stderr)
         sys.exit(1)
