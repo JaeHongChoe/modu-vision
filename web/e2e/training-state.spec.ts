@@ -185,7 +185,9 @@ test('학습 시작 단추는 안내가 얼마나 길어도 화면 안에 있고
     await page.goto('/p/recent-bracket/train?fake=fast,no-pretrained');
     await expect(confirm).toBeVisible();
     await expect(start).toBeDisabled();
-    await expect(main.getByText('위의 확인란을 선택하면 학습을 시작할 수 있습니다.')).toBeVisible();
+    await expect(
+      main.getByText('안내에 있는 확인란을 선택하면 학습을 시작할 수 있습니다.'),
+    ).toBeVisible();
     await reachable();
     await capture(page, `train-start-${width}`);
     // 어떤 글꼴보다도 줄이 높을 때: 안내만으로 창보다 길다
