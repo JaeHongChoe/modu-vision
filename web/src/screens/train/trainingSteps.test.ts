@@ -19,6 +19,11 @@ const job: TrainingJob = {
 };
 const second = { candidate: 2, total: 2 };
 describe('학습 작업의 확인된 상태와 장수', () => {
+  it('학습을 일찍 마치면 계획한 회차가 아니라 실제 마친 회차까지 보인다', () => {
+    const early = { ...job, round: 44, totalRounds: 50 };
+    expect(stepItems({ ...early, stage: 3 }, false)[2]?.detail).toBe('44회차 완료');
+    expect(stepItems({ ...early, stage: 4, status: 'done' }, false)[2]?.detail).toBe('44회차 완료');
+  });
   it('중지 요청이 접수되면 장치 대기 안내를 감춘다', () => {
     expect(stepItems({ ...job, queued: true }, false, undefined, true)[0]?.detail).toBeUndefined();
     const queued = { ...job, stage: 1 };

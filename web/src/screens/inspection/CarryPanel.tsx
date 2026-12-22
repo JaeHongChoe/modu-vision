@@ -8,21 +8,14 @@ import { Pill } from '../../components/Tag';
 import { useDismissibleToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
 import { formatDateTime, formatShortId } from '../../domain/format';
-import { carriedDecisionOf, decisionWord } from '../../domain/inspection';
+import {
+  carriedDecisionOf,
+  decisionWord,
+  previousDecisionLine as previousLine,
+} from '../../domain/inspection';
 import { inspection } from '../../messages';
 import { carry as C } from '../../messages.line';
 import { carryNotice as N } from '../../messages.inspect';
-
-/** 재검토가 필요한 사진의 이전 판정 문장 (목록 한 줄, 설명 본문). 이전 판정을 모르는 이전 서버는 null */
-function previousLine(row: InspectionRow, kind: 'row' | 'body', sorting: boolean): string | null {
-  const p = row.previousDecision;
-  if (!p) return null;
-  const run = formatShortId(p.sourceRun);
-  if (p.decision === null) return kind === 'row' ? N.rowRegion(run) : N.bodyRegion(run);
-  const word =
-    (p.sourceSorting ?? sorting) ? inspection.sortedKind(p.decision) : decisionWord(p.decision);
-  return kind === 'row' ? N.rowDecision(word, run) : N.bodyDecision(word, run);
-}
 
 function CarriedLine({ who, when }: { who: string | null; when: string | null | undefined }) {
   const stamp = formatDateTime(when);
@@ -134,7 +127,7 @@ export function CarryPanel({
           <WarningBox
             tone="warn"
             title={C.needsReviewTitle}
-            body={previousLine(row, 'body', sorting) ?? C.needsReviewBody}
+            body={previousLine(row, 'body', sorting) ?? N.recheckBody(N.unknownReason)}
           >
             {row.previousDecision && (
               <SourcePhoto
