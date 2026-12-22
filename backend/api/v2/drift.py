@@ -12,7 +12,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
-from . import alert_mail, decision_records, field_evidence, routes, store
+from . import alert_mail, decision_records, routes, store, verdicts
 from .errors import ApiV2Error
 from .operation_time import midnight_utc, server_zone, zone_name
 
@@ -137,7 +137,7 @@ def summarize(rows, baseline, limits):
     sorted_by_person = sum(bool(r.get("humanVerdict")) and r["verdict"].startswith("분류 · ") for r in sorting)
     reviewed = [r for r in rows if not r.get("sorting") and r.get("humanVerdict") in ("OK", "NG")
                 and r.get("modelVerdict") in ("OK", "NG", "REVIEW")
-                and not (r["humanVerdict"] == "OK" and field_evidence.capture_unproven(r))]
+                and not (r["humanVerdict"] == "OK" and verdicts.capture_unproven(r))]
     passes = [r for r in reviewed if r["modelVerdict"] == "OK"]
     pass_fail = [r for r in passes if r["humanVerdict"] == "NG"]
     fail_pass = [r for r in reviewed if r["modelVerdict"] == "NG" and r["humanVerdict"] == "OK"]
@@ -187,7 +187,9 @@ def _with_active_job(db, state):
     return state.extended(jobs={state["activeModelId"]: json.loads(job[0])} if job else {})
 
 
-def day_rows(db, day, model, directory, modes, zone):
+def day_rows(db, day, model, directory, modes, zone, checks=None):
+    """The day's records as they are shown (``decision_records.show_verdict``). ``checks``: catalogue state. A
+    pass that waits for its second person counts as a review, and as reviewed by nobody yet."""
     lower = decision_records._ledger_bound(midnight_utc(day, zone))
     upper = decision_records._ledger_bound(midnight_utc(day + timedelta(days=1), zone))
     rows = [json.loads(r[0]) for r in db.execute(
@@ -196,6 +198,9 @@ def day_rows(db, day, model, directory, modes, zone):
         (lower, upper, model))]
     for row in rows:
         decision_records.restore_sorting(row, directory, modes)
+        if decision_records.pass_held(row, checks or {}) is not None or verdicts.capture_unproven(row):
+            decision_records.show_verdict(row, checks or {})
+            row["humanVerdict"] = row["humanVerdict"] if row["verdict"] == "불합격" else None
     return rows
 
 
@@ -222,7 +227,7 @@ def drift_report(project_id: str, request: Request, days: int = Query(7, ge=1, l
         modes = {}
         for offset in reversed(range(days)):
             day = today-timedelta(days=offset)
-            rows = _dated(day_rows(db, day, model, directory, modes, zone))
+            rows = _dated(day_rows(db, day, model, directory, modes, zone, state))
             buckets.append(dict(day=day.isoformat(), **summarize(rows, baseline, limits)))
     return dict(timeZone=zone_name(zone), activeModelId=model, thresholds=limits.model_dump(), days=buckets)
 
@@ -285,7 +290,7 @@ def queue_alerts(directory):
         last = first + timedelta(days=1) - timedelta(microseconds=1)
         modes = {}
         for local in sorted({first.astimezone(zone).date(), last.astimezone(zone).date()}):
-            rows = _dated(day_rows(db, local, model, directory, modes, zone))
+            rows = _dated(day_rows(db, local, model, directory, modes, zone, state))
             if not any(row["time"].startswith(day) for row in rows):
                 continue
             summary = summarize(rows, baseline, limits)

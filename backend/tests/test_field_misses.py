@@ -59,8 +59,24 @@ def test_a_miss_of_a_reused_number_counts_after_a_new_designation(tmp_path):
     assert field.summarize_reentry([row(1, "old", False), row(9, "new", False)], 5)["caught"] == 0
 
 
+NOW = "2026-12-22T00:00:00+00:00"
+
+
 def person(actor, verdict, **more):
-    return dict(actor=actor, decision=verdict, at="now", **more)
+    return dict(actor=actor, decision=verdict, at=NOW, **more)
+
+
+def inspected(history, **more):
+    """The record of an inspected photo whose decisions these are, in their order (the revision counts them)."""
+    rows = [dict(dict(event="decision", revision=n, pid=1), **row) for n, row in enumerate(history, 1)]
+    return dict(dict(source="run", decisionId="run-1", runId="run", rowId=1, overrideHistory=rows), **more)
+
+
+def agreement(who, revision=2, first="b", decision="OK"):
+    """What the record keeps of a second person's agreement (``opinions.agreements``)."""
+    key = f"second/inspection/run-1/{revision}"
+    return dict(id=key, item=key, kind="second", source="inspection", run="run", photoId="1", decision=decision,
+                firstReviewer=first, who=who, action="agree", at=NOW)
 
 
 @pytest.mark.parametrize("history,verdict,counts", [
@@ -69,7 +85,7 @@ def person(actor, verdict, **more):
     ([person("a", "NG"), person("b", "OK")], "OK", True),                                # one against one
     ([person("a", "NG"), person("b", "OK"), person("c", "OK")], "OK", False),            # two settle it as pass
     ([person("a", "NG"), person("b", None, event="undo", act=dict(kind="disagree"))], None, True),
-    ([person("a", "NG"), person("a", None, event="undo", act=dict(kind="undo"))], None, False),
+    ([person("a", "NG"), person("a", None, event="undo", act=dict(kind="undo", target=1))], None, False),
     ([person("a", "OK"), person("b", None, event="disagreement", opinion="NG")], None, True),
     ([person("a", "OK"), person("b", None, event="decision", previous="OK")], None, True),   # an inspection's record
     ([person("a", "OK")], "OK", False),
@@ -92,7 +108,7 @@ def person(actor, verdict, **more):
       person("m", "OK")], "OK", True),
 ])
 def test_a_defect_opinion_counts_until_two_people_settle_the_part(history, verdict, counts):
-    row = dict(fieldAssignment=dict(wouldPass=True), overrideHistory=history, humanVerdict=verdict)
+    row = inspected(history, fieldAssignment=dict(wouldPass=True), humanVerdict=verdict)
     assert field.missed_defect(row) is counts and field.defect_stands(row) is counts
     assert not field.missed_defect(dict(row, fieldAssignment=dict(wouldPass=False)))
 
@@ -163,12 +179,14 @@ def test_a_defect_never_leaves_a_gate_open_that_the_same_photo_as_a_pass_would_c
 
 @pytest.mark.parametrize("who,settles", [("c", True), ("b", False), ("a", True), ("process-token", False), (None, False)])
 def test_a_second_check_counts_only_with_the_name_of_somebody_else(who, settles):
-    history = [person("a", "NG", revision=1), person("b", "OK", revision=2)]
-    row = dict(fieldAssignment=dict(wouldPass=True), overrideHistory=history, humanVerdict="OK", secondCheckedAt="now")
+    history = [person("a", "NG"), person("b", "OK")]
+    row = inspected(history, fieldAssignment=dict(wouldPass=True), humanVerdict="OK", secondCheckedAt=NOW)
     assert field.missed_defect(row)                                                       # a time names nobody
-    agreed = dict(row, secondOpinion=dict(actor=who, decision="OK", at="now", revision=2))
+    agreed = dict(row, secondOpinions=[agreement(who)])
     assert field.missed_defect(agreed) is not settles
-    assert field.missed_defect(dict(agreed, overrideHistory=history + [person("b", "OK", revision=3)]))  # an older decision
+    # Agreeing with somebody else's decision, or with one that is not in the history, is no word about this one.
+    for other in (agreement(who, first="d"), agreement(who, revision=3)):
+        assert field.missed_defect(dict(row, secondOpinions=[other]))
 
 
 @pytest.mark.parametrize("restart", [False, True])
@@ -194,20 +212,19 @@ def test_the_agreement_on_a_photo_is_named_in_its_record_for_every_reader(tmp_pa
                            opinion=None if restart else result)
         assert field.read(db, cfg["key"])["missed"] == 0
         whole, = (ledger.json.loads(raw) for raw, in db.execute("select body from mes.decisions where id='run-1'"))
-        assert whole["secondOpinion"]["actor"] == "c"
+        assert [check["who"] for check in whole["secondOpinions"]] == ["c"]
         assert [field.missed_defect(row) for row in (whole, *(r for r in field.assignments(db, cfg["key"])
                                                               if r["decisionId"] == "run-1"))] == [False, False]
         assert db.execute("select human,miss from mes.trend_facts where id='run-1'").fetchone() == ("OK", 0)
-        ledger.save(db, {k: v for k, v in item.items() if k != "secondOpinion"}, field_state=agreed)   # written again
+        ledger.save(db, {k: v for k, v in item.items() if k != "secondOpinions"}, field_state=agreed)   # written again
         assert field.read(db, cfg["key"])["missed"] == 0
 
 
 FORMS = dict(
     human=[dict(humanVerdict="NG"), dict(humanVerdict="OK"), dict(humanVerdict=None)],
-    history=[dict(overrideHistory=[person("a", "NG", revision=1)]),
-             dict(overrideHistory=[person("a", "NG", revision=1), person("b", "OK", revision=2)]),
-             dict(overrideHistory=[person("a", "NG", revision=1), person("b", "OK", revision=2)],
-                  secondOpinion=dict(actor="c", decision="OK", at="now", revision=2)), dict()],
+    history=[inspected([person("a", "NG")]), inspected([person("a", "NG"), person("b", "OK")]),
+             inspected([person("a", "NG"), person("b", "OK")], secondOpinions=[agreement("c")]),
+             dict(decisionId="run-1")],
     assignment=[dict(wouldPass=True), dict(wouldPass=False), dict(wouldPass=False, withdrawn=True),
                 dict(wouldPass=True, withdrawn=True), dict()],
     model=[dict(modelWouldPass=True), dict(modelWouldPass=False), dict(modelWouldPass=None), dict(modelWouldPass=1),
@@ -225,7 +242,7 @@ def test_the_excerpt_and_the_whole_record_give_one_answer(tmp_path):
     forms, seen = list(itertools.product(*FORMS.values())), set()
     with ledger.connection(tmp_path) as db:
         for n, (human, history, assignment, model, source) in enumerate(forms):
-            body = dict(human, **history, **model, **source, modelId="m", fieldAssignment=dict(assignment, key="k"))
+            body = {**human, **history, **model, **source, "modelId": "m", "fieldAssignment": dict(assignment, key="k")}
             db.execute("insert into mes.decisions values(?,?,?)", (f"{n:05}", "2026-01-01", json.dumps(body)))
         excerpts = list(field.assignments(db, "k"))
         whole = [json.loads(raw) for raw, in db.execute("select body from mes.decisions order by id")]

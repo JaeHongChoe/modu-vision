@@ -46,6 +46,7 @@ const FROM_SERVER: Record<string, string> = {
   '학습 분할의 사진만 선택하십시오.': 'backend/api/v2/synthetic_previews.py',
   '등록 폴더의 이름표 적용': 'backend/assistant/label_preview.py',
   '놓친 불량 정정': 'backend/api/v2/report_cover.py',
+  '합격 보류 · 재검 필요': 'backend/api/v2/report_tables.py',
   '문자열 정확도': 'backend/api/v2/report_cover.py',
   '편집 거리': 'backend/api/v2/report_cover.py',
   '재설정 필요': 'backend/team_restore.py',
@@ -74,9 +75,11 @@ const FROM_SERVER: Record<string, string> = {
   'admin 계정의 로그인 차단을 해제했습니다': 'backend/accounts_cli.py',
   '바뀐 판정을 이 검사에 반영하는 중입니다. 잠시 뒤 다시 시도하십시오.':
     'backend/api/v2/carried.py',
+  '이 프로젝트의 검사 기록과 판정을 대조하지 못했습니다.': 'backend/api/v2/carried.py',
   '판정 기록이 사용 중이라 저장하지 못했습니다. 잠시 뒤 다시 시도하십시오.':
     'backend/api/v2/inspection.py',
   '업그레이드 시 라인 합격 확인 예정': 'backend/team_upgrade_precheck.py',
+  '업그레이드 시 이어받은 판정 재검 예정': 'backend/team_upgrade_precheck.py',
   '업그레이드 시 라인 합격 두 사람 확인 안내 예정': 'backend/team_upgrade_precheck.py',
   '한 사람이 합격으로 판정했습니다. 두 사람 확인 대상이어서 다른 사람이 확인할 때까지 재검으로 둡니다.':
     'backend/api/v2/decision_reasons.py',

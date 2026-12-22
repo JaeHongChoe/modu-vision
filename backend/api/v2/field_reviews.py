@@ -9,7 +9,7 @@ import hashlib
 import json
 from uuid import uuid4
 
-from . import store
+from . import opinions, review_claims, store
 
 
 def schema(db):
@@ -21,9 +21,9 @@ def schema(db):
 
 
 def _version(state):
-    percent = state.get("secondCheckPercent", 0)
-    if not percent:
-        return "off"
+    # The prefix names what the receipts and records hold: since 2 a record keeps who agreed. Older ones are filled once.
+    if not review_claims.checking(state):
+        return "2/off"
     generation = state.get("inspectionReviewRevision")
     if not generation:
         # A legacy project gets a permanent marker on its next inspection review.
@@ -31,8 +31,7 @@ def _version(state):
         if isinstance(results, dict):
             results = {k: v for k, v in results.items() if k.startswith("second/inspection/")}
         generation = hashlib.sha256(json.dumps(results, sort_keys=True).encode()).hexdigest()
-    # The prefix names what the receipts and records hold: since 2 a record names who agreed. Older ones are filled once.
-    return f"2/{percent}/{generation}"
+    return f"2/{review_claims.percent(state)}/{generation}"
 
 
 def _check(item, state):
@@ -45,28 +44,24 @@ def _check(item, state):
         return
     agreed = None
     if outcome == "agreed":
-        event = item["overrideHistory"][-1]
+        event = decision_records.checked_entry(item["overrideHistory"])
         key = f"second/inspection/{item['runId']}-{event['pid']}/{event['revision']}"
         agreed = state["reviewResults"][key]["at"]
     return item["fieldAssignment"]["key"], agreed
 
 
-def _keep_opinion(db, item, state, agreed):
-    """Name the person who agreed in the record itself. The agreement lives in the catalog, which the evidence, the
-    trends and an export do not read; a time alone does not say that two people looked."""
-    opinion = None
-    if agreed:
-        event = item["overrideHistory"][-1]
-        result = state["reviewResults"][f"second/inspection/{item['runId']}-{event['pid']}/{event['revision']}"]
-        opinion = dict(actor=result["who"], decision=event["decision"], at=result["at"], revision=event["revision"])
-    if item.get("secondOpinion") == opinion:
+def _keep_agreements(db, item, state):
+    """Keep in the record itself who agreed with its decisions, and after what. The agreements live in the catalog, which
+    the evidence and the trends do not read; a time alone does not say that two people looked."""
+    said = opinions.agreements(item, state)
+    if (item.get(opinions.KEPT) or []) == said:
         return False
-    item.pop("secondOpinion", None)
-    if opinion:
-        item["secondOpinion"] = opinion
-    db.execute("update mes.decisions set body=" + ("json_set(body,'$.secondOpinion',json(?))" if opinion else
-               "json_remove(body,'$.secondOpinion')") + " where id=?",
-               (*([json.dumps(opinion, ensure_ascii=False)] if opinion else []), item["decisionId"]))
+    item.pop(opinions.KEPT, None)
+    if said:
+        item[opinions.KEPT] = said
+    db.execute("update mes.decisions set body=" + (f"json_set(body,'$.{opinions.KEPT}',json(?))" if said else
+               f"json_remove(body,'$.{opinions.KEPT}')") + " where id=?",
+               (*([json.dumps(said, ensure_ascii=False)] if said else []), item["decisionId"]))
     return True
 
 
@@ -82,38 +77,34 @@ def update(db, item, state):
     """In the same transaction as a new, corrected or undone verdict, before counting it."""
     identifier = item["decisionId"]
     check = _check(item, state)
+    kept = _keep_agreements(db, item, state)
     if check:
-        _keep_opinion(db, item, state, check[1])
         _mark_held(db, item, state, check[1])
         return db.execute("""insert into mes.field_checks values(?,?,?)
             on conflict(check_id) do update set rule=excluded.rule, agreed_at=excluded.agreed_at
-            where rule!=excluded.rule or agreed_at is not excluded.agreed_at""", (identifier, *check)).rowcount
-    return db.execute("delete from mes.field_checks where check_id=?", (identifier,)).rowcount
+            where rule!=excluded.rule or agreed_at is not excluded.agreed_at""", (identifier, *check)).rowcount or kept
+    return db.execute("delete from mes.field_checks where check_id=?", (identifier,)).rowcount or kept
 
 
 def _rebuild(db, state):
     from . import field_evidence, operation_trends
 
     previous = {i: (rule, at) for i, rule, at in db.execute("select check_id,rule,agreed_at from mes.field_checks")}
-    checks, named = {}, []
-    if state.get("secondCheckPercent"):
-        # Use the partial index, not a scan of every unreviewed arrival.
-        for identifier, body in db.execute(f"""select id,body from mes.decisions where {field_evidence._REQUIRES_REPLAY}
-                and json_extract(body,'$.humanVerdict') in ('OK','NG')
-                and json_extract(body,'$.source') is not 'api'"""):
-            item = json.loads(body)
-            if check := _check(item, state):
-                if check[1] or item.get("secondOpinion"):
-                    named.append((item, check[1]))
-                if previous.get(identifier) != check:
-                    _mark_held(db, item, state, check[1])
-                checks[identifier] = check
-    changed = previous.items() ^ checks.items()
-    renamed = set()
-    for item, agreed in named:
-        if _keep_opinion(db, item, state, agreed):
+    checks, renamed = {}, set()
+    # Use the partial index, not a scan of every unreviewed arrival. A record whose decision was taken back keeps what
+    # was agreed with it.
+    for identifier, body in db.execute(f"""select id,body from mes.decisions where {field_evidence._REQUIRES_REPLAY}
+            and json_array_length(body,'$.overrideHistory')>0
+            and json_extract(body,'$.source') is not 'api'""").fetchall():
+        item = json.loads(body)
+        if check := _check(item, state) if review_claims.checking(state) else None:
+            if previous.get(identifier) != check:
+                _mark_held(db, item, state, check[1])
+            checks[identifier] = check
+        if _keep_agreements(db, item, state):
             renamed.add(item["fieldAssignment"]["key"])
             operation_trends.record(db, item)
+    changed = previous.items() ^ checks.items()
     if not changed and not renamed:
         return False
     db.execute("delete from mes.field_checks")
@@ -133,7 +124,7 @@ def _rebuild(db, state):
 
 def _cached(db):
     saved = db.execute("select version from mes.field_review_state where slot=1").fetchone()
-    return saved[0] if saved else "off"
+    return saved[0] if saved else None
 
 
 def sync(db, state, *, previous=None, opinion=None, verify=False):

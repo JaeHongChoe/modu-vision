@@ -41,7 +41,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
-from . import field_reviews, store
+from . import field_reviews, review_claims, store, verdicts
 from .errors import ApiV2Error
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -164,7 +164,7 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
         item = json.loads(body)
         assignment = item.get("fieldAssignment") or {}
         prediction, score = item.get("prediction"), item.get("score")
-        if item["humanVerdict"] == "OK" and field_evidence.capture_unproven(item):
+        if item["humanVerdict"] == "OK" and verdicts.capture_unproven(item):
             continue
         if item.get("sorting") or assignment.get("excluded") or not isinstance(prediction, str) or type(score) not in (int, float):
             continue
@@ -340,7 +340,7 @@ def _reject_counts(db, model_id, since):
             and json_array_length(coalesce(json_extract(body,'$.overrideHistory'),'[]'))>0
             and coalesce(json_extract(body,'$.fieldAssignment.receivedAt'),json_extract(body,'$.fieldAssignment.assignedAt'),0)>=?""",
             (model_id, since)):
-        if good and field_evidence.capture_unproven(json.loads(good)):
+        if good and verdicts.capture_unproven(json.loads(good)):
             continue  # nobody knows which part they passed; a reject counts like any other
         if waiting:
             pending += 1
@@ -679,7 +679,7 @@ def proposal(project, model_id, state, *, actor=None):
     if not facts or "effectiveThreshold" not in facts or facts.get("reason") in NO_VALID_CUTOFF:
         return dict(out, unavailableReason="no_pass_gate")
     normal = project_normal_classes(model.metadata["classes"], state)
-    percent = max(state.get("fieldAuditPercent", 5), state.get("secondCheckPercent", 0))
+    percent = max(state.get("fieldAuditPercent", 5), review_claims.percent(state))
     saved = saved_setting(state, model_id) or {}
     current = _setting(facts, saved)
     held = bool(facts.get("reviewAllNormal", True))

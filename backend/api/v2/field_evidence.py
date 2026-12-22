@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import designation, drift_watch, field_reviews, inspection_region, store
+from . import designation, drift_watch, field_reviews, inspection_region, opinions, review_claims, store, verdicts
 from .field_reviews import sync as sync_reviews
 from .sequential_gate import needed, upper95
 from .verdict import NO_VALID_CUTOFF
@@ -218,7 +218,7 @@ def current_controls(config, state, *, stream, enforce_designation=False):
         pendingHours=state.get("fieldPendingHours", 24),
         target=store.miss_rate_target(state),
         mode=state.get("goodOnlyStartingMode", DEFAULT_GOOD_ONLY_MODE),
-        percent=max(state.get("fieldAuditPercent", DEFAULT_AUDIT_PERCENT), state.get("secondCheckPercent", 0)),
+        percent=max(state.get("fieldAuditPercent", DEFAULT_AUDIT_PERCENT), review_claims.percent(state)),
     )
 
 
@@ -333,7 +333,7 @@ def stop_notice(db, model, target, reason):
             history = item.get("overrideHistory") or []
             return dict(type="overdue_audit" if overdue else "field_pass_miss",
                         gate=dict(reviewAllNormal=True, reason=reason), modelId=model,
-                        time=history[-1]["at"] if history else item.get("time"),
+                        time=changed_at(history, item.get("time")),
                         decisionId=item["decisionId"], runId=item.get("runId"), rowId=item.get("rowId"),
                         lineDecisionId=item["decisionId"] if item.get("source") == "api" else None)
     return None
@@ -451,7 +451,11 @@ def assignments(db, key):
         'carriedDecision',json_extract(body,'$.carriedDecision'),
         'runId',json_extract(body,'$.runId'),'rowId',json_extract(body,'$.rowId'),
         'needsSecondCheck',c.check_id is not null and c.agreed_at is null,
-        'secondCheckedAt',c.agreed_at,'secondOpinion',json_extract(body,'$.secondOpinion'),'decisionId',id,
+        'secondCheckedAt',c.agreed_at,'secondOpinions',json_extract(body,'$.secondOpinions'),'decisionId',id,
+        'regionHistory',json_extract(body,'$.regionHistory'),'regionDecisions',json_extract(body,'$.regionDecisions'),
+        'initialCarriedDecision',json_extract(body,'$.initialCarriedDecision'),'legacyState',json_extract(body,'$.legacyState'),
+        'sourceDecisionChanged',json_extract(body,'$.sourceDecisionChanged'),
+        'sorting',case json_type(body,'$.sorting') when 'true' then json('true') end,
         'modelWouldPass',case json_type(body,'$.modelWouldPass') when 'true' then json('true') when 'false' then json('false') end,
         'wouldPass',case json_type(body,'$.wouldPass') when 'true' then json('true') when 'false' then json('false') end,
         'modelVerdict',json_extract(body,'$.modelVerdict'),
@@ -667,6 +671,12 @@ def unified_bundles(rows):
     return {unit:root(unit) for unit in parents}
 
 
+def changed_at(history, fallback=None):
+    """When the last readable history entry was made; an entry an earlier version left unreadable says nothing."""
+    times = [entry.get("at") for entry in history or () if isinstance(entry, dict) and entry.get("at")]
+    return times[-1] if times else fallback
+
+
 def _direct(row):
     return row.get("decisionSourceRun") is None and row.get("carriedDecision") is None
 
@@ -682,40 +692,6 @@ def passed_automatically(row):
     record's own first answer is kept once and never changed, so it is what a line record is asked."""
     return bool(row["fieldAssignment"].get("automaticPass")
                 or (row.get("source") == "api" and row.get("initialVerdict") == "합격"))
-
-
-def _person(actor):
-    """The account behind an entry, or None when nobody can be named. ``process-token`` is this computer without
-    accounts: it can take back what it said itself, and it is never one of two people."""
-    return actor if isinstance(actor, str) and actor.strip() else None
-
-
-def _stated(history):
-    """What people say about the part now, from either kind of history: whether somebody still calls it defective, and
-    the accounts that said in so many words that it is good.
-
-    An undo, a dispute or a missing name is no statement that the part is good. An entry nobody signed can be taken back
-    by nobody. A dispute of a pass that names no opinion is kept as a defect; a dispute of a reject says nothing."""
-    said = []
-    for index, event in enumerate(history):
-        if not isinstance(event, dict):
-            continue
-        person, act = _person(event.get("actor")), event.get("act") or {}
-        opinion = event.get("decision")
-        if event.get("event") == "disagreement" or (event.get("event") == "decision" and opinion is None):
-            opinion = event.get("opinion") or act.get("opinion") or (
-                "NG" if (act.get("verdict") or event.get("previous")) == "OK" else None)
-        elif event.get("event") == "undo" or opinion is None:
-            opinion, target = None, act.get("target")
-            if person and act.get("kind", "undo") == "undo":
-                taken = next((entry for entry in reversed(said) if target is None or entry[1] == target), None)
-                if taken and taken[0] == person:
-                    said.remove(taken)
-                    continue
-        said.append((person, event.get("revision", index + 1), opinion))
-    latest = {person or (None, index): opinion for index, (person, _, opinion) in enumerate(said) if opinion}
-    return ("NG" in latest.values(),
-            {who for who, opinion in latest.items() if opinion == "OK" and isinstance(who, str) and who != "process-token"})
 
 
 def model_passed(row):
@@ -739,28 +715,11 @@ def model_passed(row):
     return True if set(row.get("initialReasons") or row.get("reasons") or []) & HELD_REASONS else None
 
 
-def capture_unproven(row):
-    """Whether nothing proves which part the photo of this line record shows. A person's good on it is then nobody's good
-    part: every count of goods, and whatever is derived from one, leaves it out. A person's reject counts like any other:
-    the photo shows a defect, whichever part it belongs to. The one place that says how such a record is recognized."""
-    return bool(row.get("capture"))
-
-
 def defect_stands(row):
-    """Whether a person found this record's part defective and that still counts.
-
-    While people disagree about the part, any defect opinion somebody still holds counts. It stops counting when
-    that person takes it back, or when two people with different accounts have each said that the part is good: one
-    manager alone does not settle it. That a second check has a time proves neither; the record names who agreed."""
-    if row.get("humanVerdict") == "NG":
-        return True
-    history = [event for event in row.get("overrideHistory") or [] if isinstance(event, dict)]
-    second = row.get("secondOpinion") or {}
-    if history and second and (second.get("revision"), second.get("decision")) == (
-            history[-1].get("revision"), history[-1].get("decision")):
-        history.append(dict(second, event="decision"))   # an agreement leaves no entry of its own in a photo's history
-    defect, goods = _stated(history)
-    return defect and not (row.get("humanVerdict") == "OK" and len(goods) > 1)
+    """Whether a person found this record's part defective and that still counts: the reading of ``opinions``, which
+    says when a defect opinion ends. A record that stands as a person's reject is one in any case. ``row`` says itself
+    who agreed with a decision on an inspected photo (``field_reviews``)."""
+    return row.get("humanVerdict") == "NG" or opinions.defect_opinion_stands(row, opinions.kept(row))
 
 
 def missed_defect(row):
@@ -776,9 +735,9 @@ def missed_defect(row):
 
 
 def _charged(row):
-    """A miss that this very record adds to its rule's evidence. A record nobody decided repeats another one's decision,
-    and that one is charged."""
-    return bool(row.get("overrideHistory")) and missed_defect(row) is True
+    """A miss that this very record adds to its rule's evidence. A record nobody spoke about repeats another one's
+    decision, and that one is charged."""
+    return opinions.own_words(row) and missed_defect(row) is True
 
 
 def _required_photo(a):
@@ -885,8 +844,9 @@ def summarize(rows, *, complete_good=False):
         bundle["excluded"] |= a["excluded"]
         history = row.get("overrideHistory") or []
         if history:
-            at = row.get("secondCheckedAt") or history[-1]["at"]
-            totals["lastChange"] = max(totals["lastChange"] or at, at)
+            at = row.get("secondCheckedAt") or changed_at(history)
+            if at:
+                totals["lastChange"] = max(totals["lastChange"] or at, at)
         truth = row.get("humanVerdict") if history else None
         if a["config"].get("dense") and (a.get("photoScore") is None or type(a.get("wouldPass")) is not bool):
             bundle["excluded"] = True
@@ -922,7 +882,7 @@ def summarize(rows, *, complete_good=False):
         bundle["unmeasured"] = bundle.get("unmeasured", False) or (passed and a["stream"] != "audit")
         bundle["unseen"] |= a["stream"] == "unsampled" and bool(a.get("wouldPass") or passed_automatically(row))
         b = bundle["streams"].setdefault(a["stream"], dict(good=False, defect=False, missed=0, pending=False))
-        b["good"] |= truth == "OK" and not capture_unproven(row)
+        b["good"] |= truth == "OK" and not verdicts.capture_unproven(row)
         b["defect"] |= truth == "NG"
         b["missed"] += miss
         b["pending"] |= truth is None or second
@@ -1139,7 +1099,7 @@ def refresh(db, item, previous, *, reviewed_at=None):
                                 or a["config"].get("driftHeld") or item.get("driftReviewHeld"))):
         kinds.append("field_pass_miss" if new_miss else "field_gate_closed")
     if kinds:
-        at = reviewed_at or (item["overrideHistory"][-1]["at"] if item.get("overrideHistory") else item["time"])
+        at = reviewed_at or changed_at(item.get("overrideHistory"), item["time"])
         unverified = (config["goodOnly"] and config["mode"] == "pass_while_unverified"
                       and not prior["verified"] and not prior["reviewAllNormal"] and not prior["reason"])
         first_miss = ("field_pass_miss" in kinds and unverified and not before["observedPassMiss"]

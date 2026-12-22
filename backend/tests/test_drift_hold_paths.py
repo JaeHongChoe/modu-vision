@@ -52,6 +52,15 @@ def passes_in_ledger(api, base):
     return {key for key, row in ledger(api, base).items() if row["verdict"] in ("합격", "OK")}
 
 
+def said_pass(api, base):
+    """Passes from before the hold: re-check now, the pass is named as what was said then."""
+    return {key for key, row in ledger(api, base).items()
+            if (row["verdict"], row.get("recordedVerdict"), row["reasons"]) == ("재검", "합격", ["drift_hold"])}
+
+
+HELD_SINCE = ("REVIEW", None, None)   # a pass of the model from before the hold; nobody has answered it
+
+
 def test_the_pass_criterion_with_a_hold_never_allows_what_it_would_not_allow_without():
     rng = random.Random(7)
     for _ in range(3000):
@@ -87,7 +96,8 @@ def test_the_hold_stops_folder_passes_through_the_upgrade_check_and_release_chan
     assert held_review(result["a.png"]) and held_review(result["b.png"]), result
     assert result["ng.png"] == ("NG", None, None)            # a reject stays a reject
     assert passed(api, held) == 0
-    assert passes_in_ledger(api, base) == open_passes       # nothing held was recorded as passed
+    assert not passes_in_ledger(api, base) and said_pass(api, base) == open_passes   # nothing held was recorded as passed
+    assert rows(api, before) == {"a.png": HELD_SINCE, "ng.png": ("NG", None, None)}
     waiting = json.dumps(api.get(base + "/review").json()["items"], ensure_ascii=False)
     assert '"a.png"' in waiting and '"b.png"' in waiting, waiting
 
@@ -96,12 +106,12 @@ def test_the_hold_stops_folder_passes_through_the_upgrade_check_and_release_chan
     inspection.recover_watches(app)
     until(lambda: not api.get(base + "/start-check").json()["running"], 60)
     assert carried.checking(project) is None
-    assert rows(api, before) == {"a.png": ("OK", None, None), "ng.png": ("NG", None, None)}
+    assert rows(api, before) == {"a.png": HELD_SINCE, "ng.png": ("NG", None, None)}
     assert rows(api, held) == result and passed(api, held) == 0
     after_check = upload(api, base, ["a.png", "ng.png"])
     terminal(api, after_check)
     assert held_review(rows(api, after_check)["a.png"]) and passed(api, after_check) == 0
-    assert passes_in_ledger(api, base) == open_passes
+    assert not passes_in_ledger(api, base) and said_pass(api, base) == open_passes
     derived = {run: rows(api, run) for run in (before, held, after_check)}
 
     # A manager's release: only photos inspected afterwards may pass again.
@@ -227,8 +237,8 @@ def test_the_hold_stops_passes_after_a_restart_and_after_a_backup_restore(tmp_pa
         result = rows(api, run)
         assert held_review(result["a.png"]) and result["ng.png"] == ("NG", None, None), result
         assert passed(api, run) == 0
-        if earlier:                                          # the earlier pass is still the pass it was
-            assert rows(api, control) == {"a.png": ("OK", None, None)}
+        if earlier:                                          # the earlier pass may not leave either
+            assert rows(api, control) == {"a.png": HELD_SINCE}
 
     still_held(api)
     _, restarted = client(data)                              # a restart reads the same project record

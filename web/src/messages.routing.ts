@@ -50,6 +50,10 @@ export const routingReasons: Record<string, string> = {
     '모델이 불합격으로 본 사진 중 무작위로 고른 확인 표본입니다. 판정이 맞는지 확인하십시오.',
   audit_sample: '무작위로 고른 확인 표본입니다. 판정이 맞는지 확인하십시오.',
   low_confidence: '모델의 확신도가 판정 기준에 못 미쳐 사람이 판정합니다.',
+  answer_unconfirmed:
+    '판정을 기록한 뒤 응답 전에 결정 기록과 같은 사진의 다른 판정을 다시 대조하지 못해 사람이 확인합니다.',
+  same_photo_other_part:
+    '사람이 판정한 사진과 같은 사진이 다른 부품 번호로 들어왔습니다. 카메라가 멈추었거나 같은 사진을 다시 보내고 있는지 확인하십시오.',
   ...calibrationReasons,
 };
 
