@@ -515,9 +515,10 @@ def test_plc_states_from_the_gateway_status_file(line_pc, monkeypatch):
     site.settings["io_port"] = free_port("udp")
     for mode in SERVER_MODES:
         site.settings["mode"] = mode
+        site.collector()  # each check starts PowerShell on Windows: the first status is over five seconds old by now
         rows, failed = site.check(monkeypatch)
         _expect(rows, "plc", "pass", "게이트웨이를 시작한 뒤")
-        assert not failed
+        assert not failed, rows
 
 
 def test_spool_faults(line_pc, monkeypatch, tmp_path):

@@ -135,7 +135,10 @@ def test_both_queries_read_the_same_access_list(tmp_path, monkeypatch):
     monkeypatch.setenv("PSModulePath", str(Path(os.environ["ProgramFiles"]) / "PowerShell" / "7" / "Modules"))
     path = tmp_path / "key.env"
     path.touch()
+
+    def plain(chain):  # Get-Acl sorts the entries; the rule adds them up per account, so their order says nothing
+        return [(item["owner"], sorted(item["entries"])) for item in chain]
+
     chain = platform._path_chain(path)
-    assert [{"owner": item["owner"], "entries": item["entries"]} for item in chain] == platform._powershell(
-        platform._ACL, MODU_ACL_PATH=str(path))
+    assert plain(chain) == plain(platform._powershell(platform._ACL, MODU_ACL_PATH=str(path)))
 
