@@ -551,6 +551,9 @@ details.prelabel-panel > summary {
 .region-rule.sel {
   border-color: var(--accent);
 }
+.reading-result #tr-title {
+  scroll-margin-top: calc(var(--header-h) + var(--s-4));
+}
 .read-preview {
   max-width: 480px;
   width: 100%;
@@ -1094,13 +1097,13 @@ details.prelabel-panel > summary {
 /* 긴 서버 경로와 폴더 이름이 상태와 작업 열을 밀어내지 않게 한다. */
 .folder-table {
   table-layout: fixed;
-  min-width: 46rem;
+  min-width: 38rem;
 }
 .folder-table thead th:first-child {
   width: 25%;
 }
 .folder-table thead th:nth-child(4) {
-  width: 17%;
+  width: 19%;
 }
 .folder-table thead th:last-child {
   width: 7rem;
