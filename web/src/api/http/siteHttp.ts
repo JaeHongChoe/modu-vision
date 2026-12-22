@@ -7,6 +7,7 @@ import type { ExchangeApi, LabelImportOptions, LabelPreview, LabelSource } from 
 import type { SiteApi } from '../site';
 import type { GPUInventory, GPUSettings } from '../gpu';
 import type {
+  AllowedFolder,
   FolderRegistry,
   HomeSummary,
   RegisteredFolder,
@@ -251,18 +252,39 @@ export function createHttpSite(
         },
         body: JSON.stringify({ name, outputName }),
       }),
+    addAllowedFolder: (body) =>
+      http.json<AllowedFolder>('/server/inspection-folders/roots', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    async removeAllowedFolder(id) {
+      await http.deleteEmpty(`/server/inspection-folders/roots/${encodeURIComponent(id)}`, {});
+    },
     async removeServerFolder(id, revision) {
       await http.deleteEmpty(
         `/server/inspection-folders/${encodeURIComponent(id)}`,
         revision != null ? { 'X-Modu-Folder-Revision': revision } : {},
       );
     },
-    async getHome() {
+    async releaseServerFolder(id, body, revision) {
+      await http.postEmpty(
+        `/server/inspection-folders/${encodeURIComponent(id)}/release`,
+        body,
+        revision != null ? { 'X-Modu-Folder-Revision': revision } : {},
+      );
+    },
+    async getHome(signal) {
       // 라인 결정의 알림은 저장된 라인 사진을 연다 (GET /projects/{id}/line-decisions/{lineDecisionId}/photo).
       const projects: HomeSummary['items'] = [];
       let storageWarning: HomeSummary['storageWarning'] = null;
       let trainingDevice: HomeSummary['trainingDevice'] = null;
-      for await (const page of http.pages<HomeSummary>('/home', (p) => p.items.length, 500)) {
+      for await (const page of http.pages<HomeSummary>(
+        '/home',
+        (p) => p.items.length,
+        500,
+        signal,
+      )) {
         projects.push(...page.items);
         storageWarning ??= page.storageWarning;
         trainingDevice ??= page.trainingDevice;

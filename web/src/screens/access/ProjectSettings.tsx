@@ -18,6 +18,8 @@ import {
   type Project,
 } from '../../api';
 import { ApiError } from '../../api/types';
+import { useOperationDay } from '../../api/operationDay';
+import { operationStamp } from '../../domain/operationTime';
 import { storageWarning } from '../../api/storageWarning';
 import { evidence as E } from '../../messages.evidence';
 import { AutoPassRelease } from '../result/PassEvidence';
@@ -29,7 +31,10 @@ import {
   type Draft,
   type Input,
 } from './criteriaDraft';
-import type { Assignment } from '../../api/generated';
+import type {
+  Assignment,
+  backend__api__v2__review_queue__Settings as CheckSettings,
+} from '../../api/generated';
 import {
   CLAIM_MINUTES,
   expectedClaim,
@@ -38,7 +43,8 @@ import {
   type QueueItem,
   type Snapshot,
 } from '../../api/projectAccess';
-import { operation as O } from '../../messages.operation';
+import { operation as O, overview } from '../../messages.operation';
+import { field } from '../../messages.field';
 import { Pill } from '../../components/Tag';
 import { useAccount, usePersonName } from '../TeamSession';
 import { target } from './TodayQueue';
@@ -220,6 +226,9 @@ export function ProjectSettings() {
             )}
             <Claims key={'claims-' + id} id={id} api={api} />
             <SecondCheck key={id} id={id} projectName={project.data.name} api={api} />
+            {api.passCopyHistory && (
+              <PassCopyHistory key={'copies-' + id} id={id} read={api.passCopyHistory} />
+            )}
             <Connections id={id} api={api} admin={access?.role === 'admin'} />
             {access?.role !== 'admin' && (
               <details className="adv line-settings">
@@ -653,7 +662,7 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
                   role="radiogroup"
                   aria-labelledby={modeName + '-label'}
                 >
-                  {(['pass_while_unverified', 'hold_until_verified'] as const).map((m) => (
+                  {(['hold_until_verified'] as const).map((m) => (
                     <label key={m} className="pass-start-mode">
                       <input
                         disabled={pending || stale}
@@ -667,17 +676,13 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
                       />
                       <span id={`${modeName}-${m}-label`}>{E.settings.mode[m].label}</span>
                       <span className="hint" id={`${modeName}-${m}`}>
-                        {m === 'pass_while_unverified'
-                          ? E.settings.mode[m].cost()
-                          : missValid
-                            ? E.settings.mode[m].cost(
-                                fieldNeeded(0, 0, missRate),
-                                rateText(missRate),
-                              )
-                            : E.settings.mode[m].needTarget}
+                        {missValid
+                          ? E.settings.mode[m].cost(fieldNeeded(0, 0, missRate), rateText(missRate))
+                          : E.settings.mode[m].needTarget}
                       </span>
                     </label>
                   ))}
+                  <p className="hint">{E.settings.modeFixed}</p>
                 </div>
               </>
             )}
@@ -685,12 +690,6 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
         )}
         <span className="form-label" />
         <div className="form-control">
-          {project.passEvidence?.passCriterion?.exceptionEnabled &&
-            changed.some((k) => k === 'miss' || k === 'share' || k === 'mode') && (
-              <p className="small" role="note">
-                {common.revokePassException}
-              </p>
-            )}
           <Button type="submit" disabled={blocked}>
             {E.settings.save}
           </Button>
@@ -1371,7 +1370,8 @@ function SecondCheck({
     onSuccess: (confirmed, { value }) => {
       if (!confirmed) return;
       setSaved({ value, message: M.second.saved(value, now()) });
-      cache.setQueryData(key, { secondCheckPercent: value });
+      // 비율만 보냈으므로 서버는 가림 설정을 그대로 둔다. 캐시도 그 값을 남긴다.
+      cache.setQueryData<CheckSettings>(key, (old) => ({ ...old, secondCheckPercent: value }));
       setDraft(undefined);
     },
     onError: async () => {
@@ -1386,6 +1386,34 @@ function SecondCheck({
       save.reset();
     }
   };
+  // 앞선 판정 가림. 서버는 처음에 켜 둔다. 저장 경로는 비율을 함께 받으므로 방금 읽은 비율을 그대로 보낸다.
+  const blind = current.isSuccess ? current.data.secondCheckBlind !== false : undefined;
+  const [blindDone, setBlindDone] = useState<{ on: boolean; message: string }>();
+  const saveBlind = useMutation({
+    mutationFn: async ({ before, on }: { before: boolean; on: boolean }) => {
+      const checked = await current.refetch();
+      if (!checked.isSuccess) throw checked.error ?? new Error(M.second.malformed);
+      if ((checked.data.secondCheckBlind !== false) !== before) return false;
+      await api.secondCheck(id, {
+        secondCheckPercent: checked.data.secondCheckPercent,
+        secondCheckBlind: on,
+      });
+      return true;
+    },
+    onSuccess: (confirmed, { on }) => {
+      if (!confirmed) {
+        setBlindDone({ on: blind ?? true, message: M.second.blindChanged });
+        return;
+      }
+      cache.setQueryData<CheckSettings>(key, (old) =>
+        old ? { ...old, secondCheckBlind: on } : old,
+      );
+      setBlindDone({ on, message: M.second.blindSaved(on, now()) });
+    },
+    onError: async () => {
+      await current.refetch();
+    },
+  });
   const value = Number(percent);
   const valid = percent !== '' && Number.isInteger(value) && value >= 0 && value <= 100;
   const disabled = applied === undefined || stale || save.isPending;
@@ -1479,6 +1507,33 @@ function SecondCheck({
             )}
           </div>
         </form>
+        <div className="field">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={blind ?? true}
+              disabled={blind === undefined || saveBlind.isPending || save.isPending}
+              aria-describedby={field + '-blind'}
+              onChange={(e) => {
+                if (blind === undefined) return;
+                setBlindDone(undefined);
+                saveBlind.mutate({ before: blind, on: e.target.checked });
+              }}
+            />
+            {M.second.blind}
+          </label>
+          <p className="hint" id={field + '-blind'}>
+            {M.second.blindHint}
+          </p>
+          {(saveBlind.isPending || saveBlind.error || blindDone) && (
+            <SaveLine
+              pending={saveBlind.isPending}
+              error={saveBlind.error}
+              done={blindDone?.message ?? ''}
+            />
+          )}
+        </div>
+        {open && api.reviewPace && <ReviewPace id={id} read={api.reviewPace} />}
         <h3 className="h4">{M.second.disagreements}</h3>
         {disputes.error ? (
           <RetryNotice message={disputes.error.message} onRetry={() => void disputes.refetch()} />
@@ -1514,6 +1569,96 @@ function SecondCheck({
         )}
       </div>
     </details>
+  );
+}
+
+const PACE_DAYS = [7, 30, 90] as const;
+
+/** 사람별 1초 안의 판정과 측정하지 않은 판정 (담당자·관리자). 막지 않고 보여 주기만 한다. */
+function ReviewPace({
+  id,
+  read,
+}: {
+  id: string;
+  read: NonNullable<ProjectAccessApi['reviewPace']>;
+}) {
+  const person = usePersonName();
+  const field = useId();
+  const [days, setDays] = useState<(typeof PACE_DAYS)[number]>(7);
+  const pace = useQuery({
+    queryKey: ['access', id, 'review-pace', days],
+    queryFn: () => {
+      const end = new Date();
+      const start = new Date(end.getTime() - days * 86_400_000);
+      // 끝은 포함하지 않으므로 방금 내린 판정까지 들어가도록 1분 뒤로 둔다.
+      return read(id, start.toISOString(), new Date(end.getTime() + 60_000).toISOString());
+    },
+  });
+  return (
+    <section className="stack" aria-labelledby={field + '-title'}>
+      <h3 className="h4" id={field + '-title'}>
+        {M.pace.title}
+      </h3>
+      <p className="small muted">{M.pace.lead}</p>
+      <div className="row">
+        <label className="flabel" htmlFor={field}>
+          {M.pace.period}
+        </label>
+        <select
+          id={field}
+          className="input"
+          value={days}
+          onChange={(e) => setDays(Number(e.target.value) as (typeof PACE_DAYS)[number])}
+        >
+          {PACE_DAYS.map((n) => (
+            <option key={n} value={n}>
+              {M.pace.days(n)}
+            </option>
+          ))}
+        </select>
+      </div>
+      {pace.error ? (
+        <RetryNotice
+          message={M.pace.readError(pace.error.message)}
+          onRetry={() => void pace.refetch()}
+        />
+      ) : !pace.data ? (
+        <p className="muted small" role="status">
+          {common.loading}
+        </p>
+      ) : pace.data.items.length ? (
+        <div className="table-scroll">
+          <table className="data-table" aria-label={M.pace.title}>
+            <thead>
+              <tr>
+                <th scope="col">{M.pace.reviewer}</th>
+                <th scope="col" className="num">
+                  {M.pace.decisions}
+                </th>
+                <th scope="col" className="num">
+                  {M.pace.fast}
+                </th>
+                <th scope="col" className="num">
+                  {M.pace.unmeasured}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {pace.data.items.map((r) => (
+                <tr key={r.reviewer}>
+                  <td>{person(r.reviewer)}</td>
+                  <td className="num">{M.pace.count(r.decisions)}</td>
+                  <td className="num">{M.pace.count(r.underOneSecond)}</td>
+                  <td className="num">{M.pace.count(r.unmeasured)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="muted small">{M.pace.empty}</p>
+      )}
+    </section>
   );
 }
 
@@ -1618,6 +1763,95 @@ function claimTarget(item: QueueItem) {
       ? M.claims.photoNamed(item.photoName)
       : M.claims.photo(item.photoId.slice(-6));
   return '';
+}
+
+function PassCopyHistory({
+  id,
+  read,
+}: {
+  id: string;
+  read: NonNullable<ProjectAccessApi['passCopyHistory']>;
+}) {
+  const m = M.copies;
+  const person = usePersonName();
+  const [open, setOpen] = useState(false);
+  const [limit, setLimit] = useState(PAGE);
+  const calendar = useOperationDay(id, open);
+  const clock = calendar.error ? null : calendar.data;
+  const q = useQuery({
+    queryKey: ['access', id, 'pass-copy-history'],
+    queryFn: () => read(id),
+    enabled: open,
+    staleTime: 0,
+  });
+  return (
+    <details className="adv" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        {m.summary} <span className="muted small">{m.note}</span>
+      </summary>
+      <div className="body stack">
+        <p className="small muted">
+          {m.lead} {clock ? overview.today.zone(clock.timeZone, clock.legacy) : 'UTC'}
+        </p>
+        {q.error ? (
+          <RetryNotice
+            message={storageWarning(q.error) ?? m.failed}
+            onRetry={() => void q.refetch()}
+          />
+        ) : !q.data ? (
+          <p role="status">{common.loading}</p>
+        ) : !q.data.length ? (
+          <p className="small muted">{m.empty}</p>
+        ) : (
+          <>
+            <div className="table-scroll">
+              <table className="data-table copy-history" aria-label={m.summary}>
+                <thead>
+                  <tr>
+                    <th scope="col">{m.when}</th>
+                    <th scope="col">{m.who}</th>
+                    <th scope="col">{m.target}</th>
+                    <th scope="col">{m.action}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {q.data.slice(0, limit).map((row) => (
+                    <tr key={row.at}>
+                      <td>{operationStamp(row.at, clock?.timeZone ?? 'UTC', true) ?? row.at}</td>
+                      <td>{person(row.actor)}</td>
+                      <td>
+                        {row.items.map(({ run, photoId }) => (
+                          <div key={`${run}-${photoId}`} title={run}>
+                            {field.send.selection(formatShortId(run), String(photoId))}
+                          </div>
+                        ))}
+                      </td>
+                      <td>
+                        {row.note}
+                        {row.removedCopies?.map((copy) => (
+                          <div
+                            className="small muted folder-path"
+                            key={`${copy.run}-${copy.photoId}`}
+                          >
+                            {m.removed(copy.folder, copy.file)}
+                          </div>
+                        ))}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {q.data.length > limit && (
+              <Button size="sm" onClick={() => setLimit(limit + PAGE)}>
+                {m.more(Math.min(PAGE, q.data.length - limit))}
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+    </details>
+  );
 }
 
 /**

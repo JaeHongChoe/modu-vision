@@ -3,7 +3,7 @@ model's own pass judgment with people's decisions, and search by part number or 
 
 Every ledger write keeps one compact fact row and quarter-hour totals (UTC). A year of decisions is
 then read from at most 35,136 small rows per model instead of the JSON bodies, and days follow the
-viewer's time zone. The comparison is a record of what people decided; it never changes, and is
+server's time zone. The comparison is a record of what people decided; it never changes, and is
 never a reason to change, the automatic pass rule.
 """
 from datetime import date, datetime, timedelta, timezone
@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from backend.assistant.catalogue import policy
 from . import decision_records, routes, store
 from .decision_records import DecisionRecord
-from .display_names import display_zone
+from .operation_time import midnight_utc, server_zone, zone_name
 from .errors import ApiV2Error
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -60,7 +60,7 @@ def schema(db):
         last integer not null default 0, done integer not null default 0)""")
 
 
-# A calendar date or a local wall time alone cannot identify the viewer's inspection day.
+# A calendar date or a local wall time alone cannot identify the server's inspection day.
 _INSTANT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?"
                       r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
 
@@ -143,6 +143,12 @@ def fact(item):
             or (item.get("partId") is not None and not isinstance(item["partId"], str))):
         raise ValueError("unrecognized photo or part")
     verdict = MODEL_LABEL.get(item.get("verdict"), item.get("verdict"))
+    # Keep skipped arrivals searchable by name and date. They were never inspected.
+    if item["source"] == "watch" and verdict == "건너뜀" and item.get("reasons") == ["duplicate_content"]:
+        moment = decision_time_utc(item["time"])
+        return dict(id=item["decisionId"], at=moment.isoformat(), q=_quarter(moment), model=item["modelId"],
+                    trial=0, final="X", routed=0, would_pass=None, held=0, human=None, part=None,
+                    name=normalize("NFC", item["name"]), types="[]")
     initial = initial_verdict(item)
     initial = MODEL_LABEL.get(initial, initial)
     sorting = item.get("sorting")
@@ -175,7 +181,7 @@ def fact(item):
 
 
 def _apply(db, row, sign):
-    if row["trial"] or row["final"] in ("Q", "S"):
+    if row["trial"] or row["final"] in ("Q", "S", "X"):
         return
     held = row["held"]
     values = dict(total=1, pass_=row["final"] == "P", fail=row["final"] == "F", pending=row["final"] == "R",
@@ -385,17 +391,6 @@ def counts(values):
                 yieldRate=passed / decided if decided else None, reviewRate=routed / total if total else None)
 
 
-def zone_of(request):
-    zone = display_zone(request)
-    if zone is None:
-        zone = datetime.now().astimezone().tzinfo
-    return zone
-
-
-def zone_name(zone):
-    return getattr(zone, "key", None) or str(zone)
-
-
 def local_day(key, zone, cache):
     if key not in cache:
         cache[key] = datetime.fromisoformat(key + ":00+00:00").astimezone(zone).date()
@@ -403,7 +398,7 @@ def local_day(key, zone, cache):
 
 
 def utc_bound(day, zone):
-    start = datetime.combine(day, datetime.min.time()).replace(tzinfo=zone).astimezone(timezone.utc)
+    start = midnight_utc(day, zone)
     return start.strftime("%Y-%m-%dT%H:%M")
 
 
@@ -454,9 +449,9 @@ def hold_comparison(db, project_id, model, lower, upper, zone, deleted, deleted_
 @router.get("/operation-trends", openapi_extra=policy("read"))
 def operation_trends(project_id: str, request: Request,
                      days: int = Query(30, ge=1, le=MAX_DAYS)) -> OperationTrends:
-    """Daily totals in the viewer's time zone. Trial inspections are not counted."""
+    """Daily totals in the server's time zone. Trial inspections are not counted."""
     project = routes._project(request)
-    zone = zone_of(request)
+    zone = server_zone()
     end = datetime.now(timezone.utc).astimezone(zone).date()
     start = end - timedelta(days=days - 1)
     lower, upper = utc_bound(start, zone), utc_bound(end + timedelta(days=1), zone)
@@ -516,7 +511,7 @@ def search_decisions(project_id: str, request: Request,
                      q: str = Query("", max_length=128, description="Part number or photo name; matched at the start, or anywhere in a photo name."),
                      field: Literal["any", "part", "name"] = "any",
                      defectType: str | None = Query(None, max_length=store.MAX_LABEL, description="Model's defect type; empty string for photos without one."),
-                     verdict: Literal["합격", "불합격", "재검"] | None = None,
+                     verdict: Literal["합격", "불합격", "재검", "건너뜀"] | None = None,
                      held: bool = Query(False, description="Only photos the model judged good while the pass was held."),
                      modelId: str | None = Query(None, max_length=128),
                      start: str | None = None, end: str | None = None,
@@ -553,6 +548,8 @@ def search_decisions(project_id: str, request: Request,
         args.extend((defectType, defectType))
     if verdict == "재검":
         filters.append("f.final in ('R','Q')")
+    elif verdict == "건너뜀":
+        filters.append("f.final='X'")
     elif verdict is not None:
         filters.append("f.final=?")
         args.append(FINAL.get(verdict, "R"))
@@ -570,6 +567,11 @@ def search_decisions(project_id: str, request: Request,
             # A search over part of the records could report a part as absent.
             raise ApiV2Error(503, "records_preparing", "이전 결정 기록을 정리하는 중입니다. 잠시 후 다시 검색하십시오.")
         db.execute("begin")
+        if getattr(request.state, "blind_reader", None) and (verdict or defectType is not None):
+            state = store.metadata(project)[0]
+            db.create_function("hidden_review", 1, lambda body: int(decision_records.hidden_review(
+                json.loads(body), state, request.state.blind_reader)))
+            filters.append("not hidden_review(d.body)")
         if not text.isascii():
             store.register_search(db)
         if after:

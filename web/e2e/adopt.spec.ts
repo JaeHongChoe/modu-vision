@@ -1,6 +1,7 @@
 import { resultInspection } from './result-actions';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { designate } from './designate';
+import { confirmKey } from './confirm';
 
 /** 한 장씩 확인에서 점수가 없는 사진(처리 실패, 몇 장인지는 처리 시점에 따라 다르다)을 지나 목표 번호까지 넘긴다 */
 async function stepTo(page: Page, heading: Locator, no: string) {
@@ -52,7 +53,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     await expect(page.getByText(/서버 폴더 '2라인 입고'/).first()).toBeVisible();
     await expect(page.getByRole('heading', { name: '이 검사가 쓴 판정 기준' })).toBeVisible();
     await expect(page.getByText(/각 사진의 자동 합격 여부는 판정 시점의 운영 모델/)).toBeVisible();
-    await expect(page.getByText('정상 이름표: 양품')).toBeVisible();
+    await expect(page.getByText('양품 이름표: 양품')).toBeVisible();
     await expect(page.getByText(/합격으로 예측한 사진: 확신도 60% 미만이면 재검/)).toBeVisible();
     const thumbs = page.locator('table.run-table img.run-thumb');
     await expect(thumbs.first()).toBeVisible();
@@ -83,7 +84,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     await expect(review).not.toContainText('확정을 누르면');
     await stepTo(page, review.getByRole('heading'), 'No. 10');
     await expect(review).toContainText('확정을 누르면 서버에 판정을 보냅니다');
-    await page.keyboard.press('f');
+    await confirmKey(page, 'f');
     await expect(
       page.getByRole('status').filter({ hasText: /불합격으로 확정해 서버에 기록했습니다/ }),
     ).toBeVisible();
@@ -91,13 +92,13 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     await page.getByRole('button', { name: '확정 되돌리기' }).first().click();
     await expect(page.getByText(/되돌린 기록이 남았습니다/).first()).toBeVisible();
     // 모델이 불량으로 본 사진의 합격은 한 번 더 눌러야 기록된다 (불합격은 한 번)
-    await page.keyboard.press('p');
+    await confirmKey(page, 'p');
     await expect(review.locator('.decide-armed')).toContainText(
       '모델 판단과 다르게 합격으로 확정합니다',
     );
     await expect(review.locator('.review-opinion')).toContainText('불량');
     // 확정한 사용자가 목록에 남고, 확정한 사진을 열면 되돌릴 수 있다
-    await page.keyboard.press('p');
+    await confirmKey(page, 'p');
     await expect(
       page.getByRole('status').filter({ hasText: /합격으로 확정해 서버에 기록했습니다/ }),
     ).toBeVisible();
@@ -120,7 +121,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
       .getByRole('button')
       .click();
     await expect(review.getByRole('heading')).toContainText('No. 13');
-    await page.keyboard.press('p');
+    await confirmKey(page, 'p');
     const close = review.getByRole('button', { name: '불합격으로 마감' });
     await expect(close).toBeDisabled();
     await review.getByLabel('처리 불가 사유').fill('파일이 손상되어 다시 받습니다.');
@@ -136,7 +137,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     const counts = page.getByRole('group', { name: '판정별 사진 수' });
     await page.getByRole('button', { name: '확인 시작' }).click();
     await stepTo(page, page.getByLabel('한 장씩 확인').getByRole('heading'), 'No. 10');
-    await page.keyboard.press('f');
+    await confirmKey(page, 'f');
     await expect(
       page.getByText(/판정 기준이 다른 곳에서 바뀌어 확정을 기록하지 않았습니다/).first(),
     ).toBeVisible();
