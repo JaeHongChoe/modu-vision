@@ -386,6 +386,6 @@ def test_a_label_xml_with_a_document_type_is_refused(server, format, root, encod
     reply = upload(api, project, files, format=format, reviewed=False)
     if (format, encoding) == ("yolo", "utf-16"):
         # Not read as XML at all in this format: listed as a file without a photo's label.
-        assert reply.status_code == 200 and "part.xml" in reply.json()["unmatchedFiles"], reply.text
+        assert reply.status_code == 200 and "part.xml" in reply.json()["preview"]["unmatchedFiles"], reply.text
     else:
         assert reply.status_code == 422 and reply.json()["code"] == "invalid_labels", reply.text
