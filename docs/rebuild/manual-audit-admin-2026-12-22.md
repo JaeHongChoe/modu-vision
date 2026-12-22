@@ -244,13 +244,19 @@
 
 ## 14. 이번 판의 판정 규칙 결정과 겹치는 곳
 
-판정 규칙의 네 결정(C1 합격은 이어받지 않음, C2 되돌리면 재검, C3 두 번째 확인은 끄거나 모든 합격에 적용, C4 첫 판정을 가린다고 주장하지 않음)이 병합되면 고칠 곳입니다. 이 브랜치에서는 고치지 않았습니다. 지금 설명은 아직 바뀌지 않은 코드와 맞습니다.
+판정 규칙의 결정(C1 합격은 이어받지 않음, C2 되돌리기로 합격이 다시 서지 않음, C3 두 번째 확인은 끄거나 모든 합격에 적용, C4 두 번째 사람이 첫 판정을 모른다고 주장하지 않음, C5 합격의 확인과 게시를 한 번에 처리)이 들어 있는 브랜치를 2026-12-23에 병합했습니다(`98b257cdc`). 그 브랜치가 고친 설명은 그대로 두고, 남아 있던 문장만 고쳤습니다.
 
-| 결정 | 코드 | 설명서 |
-| --- | --- | --- |
-| C1 | `backend/api/v2/inspection.py`의 `copy_watch_results`(`facts.get("sourceRun")`이 있는 합격의 확인) | `administrator.md` 414~428행, 462행, 524행, 536행, `auto-pass.md` 75행, 90행, 149행, 151행, 268행, `inspector.md` 39행, 83행, 106행, `drift-watch.md` 46행, `glossary.md` 19행, `pilot.md` 47행, `references.md` 102행, 153행 |
-| C2 | `copy_watch_results`와 `live_copies.take_back`은 사본을 합격 폴더에서 재검 폴더로만 옮기므로 바꿀 것이 없습니다. | `inspector.md` 87행("그 판정이 … 다시 섭니다") |
-| C3 | `backend/upgrade_changes.py`의 `SETTINGS`(`secondCheckPercent`) | `administrator.md` 152~154행(0~100의 비율), 417행, 421~422행, `auto-pass.md` 88~91행, 119행, 129행, 215행, 223행, 243행, 276행, 278행, `inspector.md` 7~89행의 두 사람 확인 |
-| C4 | `backend/upgrade_changes.py`의 `SETTINGS`(`secondCheckBlind`, "첫 판정 가리기") | `glossary.md` 25~28행, `inspector.md` 20~26행 |
+| 결정 | 이 브랜치에서 고친 문장 |
+| --- | --- |
+| C1 | `administrator.md`의 재전송 응답(이어받은 합격은 이전 버전의 응답에만 해당), `line-connection.md`의 HTTP 409 `source_decision_changed` |
+| C2 | `administrator.md`의 재전송 응답(앞의 불합격만 다시 서고, 앞의 합격은 다시 서지 않음) |
+| C3 | `auto-pass.md`의 표본 비율 네 곳(켜 두면 전부 사람이 확인, `field_evidence.current_controls`의 `percent`), `administrator.md`의 라인 합격 안내(`carried.single_line_passes`), `glossary.md`의 두 사람 확인 |
+| C4 | `administrator.md`의 두 사람 확인을 기다리는 판정(첫 판정을 알 수 없다는 문장을 뺌) |
 
-`docs/manual/labelling-guide.md`의 독립 표시는 이름표를 다시 그리는 절차이며 판정의 두 번째 확인과 다릅니다. 네 결정이 이 절차에도 해당하는지는 정해지지 않았습니다.
+남은 곳: `backend/upgrade_changes.py`와 `backend/api/v2/approval_revision.py`는 이 설정을 아직 `두 사람 확인 비율`과 `첫 판정 가리기`라고 부릅니다. 앞 파일은 업그레이드 비교 브랜치의 파일과 바이트까지 같게 두었고 뒤 파일은 판정 규칙 브랜치의 파일이므로 고치지 않았습니다. `docs/manual/labelling-guide.md`의 독립 표시는 이름표를 다시 그리는 절차이며 판정의 두 번째 확인과 다릅니다.
+
+## 15. 검사 사본의 보관 기한은 정한 뒤의 사본에만 적용
+
+이전에는 보관 기한을 정하거나 줄이면 그 전에 저장한 사본도 다음 점검에서 바로 지웠습니다. 이제 기한이 유효해진 시각을 `inspection-copies.sqlite`의 `period`에 남기고 그 뒤에 저장한 사본만 지웁니다(`copy_records.period_since`, `inspection_retention.sweep`의 `since`). 기한을 바꾸거나 껐다가 다시 켜면 그 시각부터 새로 셉니다. 그 전의 사본은 `before_period`로 세어 `검사 사본 정리`에 표시합니다. 확인은 `test_a_period_applies_only_to_copies_written_after_it_was_set`에 있습니다.
+
+이전 사본을 포함할지 묻는 화면은 보관 기한을 화면에서 바꾸는 브랜치의 일입니다. 확인을 받은 뒤 `period.since`를 0으로 바꾸면 이전 사본에도 기한이 적용됩니다. 그 화면이 병합되기 전에는 이전 사본을 사람이 직접 지워야 합니다.

@@ -305,19 +305,21 @@ def test_another_folder_at_the_same_path_is_left_alone(live):
     assert len(files(output)) == len(files(away)) == 2
 
 
-def test_a_copy_the_server_moved_to_review_still_expires(tmp_path):
+@pytest.mark.parametrize("snapshot", [None, "예시_복사 2026-12-22_090000"], ids=["live", "per-verdict"])
+def test_a_copy_the_server_moved_to_review_still_expires(tmp_path, snapshot):
     installation = Installation(tmp_path / "data" / "projects")
     project = installation.data / "projects" / "example"
     project.mkdir(parents=True)
     output = tmp_path / "output"
-    (output / "합격").mkdir(parents=True)
+    folder, within = output / (snapshot or "."), f"{snapshot}/" if snapshot else ""
+    (folder / "합격").mkdir(parents=True)
     installation.register("보관함", output=output)
     source = tmp_path / "source"
     source.write_bytes(b"photo")
     name = f"{RUN}-1-사진.jpg"
-    with opened(output) as fd, opened(output / "합격") as dest:
-        installation.records("보관함", fd).wrote([(f"합격/{name}", inspection.copy_file(source, dest, name))])
-    row = dict(folder="보관함", name=name, run=RUN, pid=1)
+    with opened(output) as fd, opened(folder / "합격") as dest:
+        installation.records("보관함", fd).wrote([(f"{within}합격/{name}", inspection.copy_file(source, dest, name))])
+    row = dict(folder="보관함", name=name, run=RUN, pid=1, snapshot=snapshot)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(live_copies, "_output", lambda *_: _nested(output))
         assert live_copies._move(dict(project_dir=str(project)), row, True) == (live_copies.MOVED, None)
@@ -326,7 +328,7 @@ def test_a_copy_the_server_moved_to_review_still_expires(tmp_path):
         assert live_copies._move(dict(project_dir=str(project)), row, True) == (live_copies.MOVED, "already_in_review_folder")
         assert row["placed"] == placed
     copy_records.moved(installation.data, *placed)
-    assert files(output) == [f"재검/{name}"] and installation.recorded() == [f"재검/{name}"]
+    assert files(output) == installation.recorded() == [f"{within}재검/{name}"]
     assert installation.sweep().removed == 1 and not files(output)
 
 

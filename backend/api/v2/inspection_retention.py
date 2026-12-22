@@ -42,7 +42,8 @@ DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW if os.name == "posix" e
 FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK if os.name == "posix" else 0
 BATCH = 200
 SURVEY_SECONDS = 86400
-LEFT = {"not_expired": "기한 전", "before_period": "보관 기한을 정하기 전에 저장", "changed": "기록한 뒤 내용이나 파일이 바뀜", "input": "입력 폴더 안",
+LEFT = {"not_expired": "기한 전", "before_period": "보관 기한을 정하기 전에 저장",
+        "changed": "기록한 뒤 내용이나 파일이 바뀜", "input": "입력 폴더 안",
         "folder_changed": "출력 폴더가 다른 폴더로 바뀜", "unavailable": "읽거나 지울 수 없음"}
 
 
