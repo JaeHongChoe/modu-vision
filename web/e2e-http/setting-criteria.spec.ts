@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { api } from './site-helpers';
+import { api, call } from './site-helpers';
 
 test('종류 분류에서 자동 합격 기준 링크는 저장한 표본과 기한을 확인할 수 있다', async ({
   page,
@@ -17,6 +17,14 @@ test('종류 분류에서 자동 합격 기준 링크는 저장한 표본과 기
     goodOnlyStartingMode: 'hold_until_verified',
   };
   await api(path, saved, 'PUT');
+  // 서버는 정해진 시작 방식만 저장하고 돌려준다. 잘못된 값은 서버가 보내지 않으므로, 화면이 그런 응답을 거절하는지는
+  // 응답을 바꿔 확인한다.
+  const refused = await call<{ code: string }>(path, {
+    method: 'PUT',
+    json: { ...saved, goodOnlyStartingMode: 'invalid' },
+  });
+  expect(refused.status).toBe(422);
+  expect(await api(path)).toEqual(saved);
   const route = '**/api/v2' + path;
   const card = page.getByRole('region', { name: '자동 합격 기준' });
   let state = 'missing';
@@ -39,7 +47,7 @@ test('종류 분류에서 자동 합격 기준 링크는 저장한 표본과 기
     '목표 미검률 · 3%',
     '표본 확인 비율 · 17%',
     '표본 확인 기한 · 36시간',
-    '모델과 정상 이름표 설정에 따라 다릅니다.',
+    '모델과 양품 이름표 설정에 따라 다릅니다.',
     '이상 영역 검사에서만 씁니다.',
   ])
     await expect(card).toContainText(text);
@@ -47,36 +55,43 @@ test('종류 분류에서 자동 합격 기준 링크는 저장한 표본과 기
   expect(await api(path)).toEqual(saved);
 });
 
-test('양품만으로 학습한 모델의 시작 방식과 각 선택의 위험을 나누어 읽는다', async ({ page }) => {
+test('양품만으로 학습한 모델의 시작 방식은 보류 하나이고 합격 허용이 없는 이유를 말한다', async ({
+  page,
+}) => {
   const { id } = await api<{ id: string }>('/projects', { name: '시작 방식', task: 'anomaly' });
   await page.goto('/p/' + id + '/settings#pass-targets');
   const group = page.getByRole('radiogroup', { name: '양품만으로 학습한 모델의 시작' });
   const pass = group.getByRole('radio', { name: '불량 검증 없음 · 합격 허용', exact: true });
   const hold = group.getByRole('radio', { name: '검증될 때까지 보류 (기본)', exact: true });
   await expect(hold).toBeChecked();
-  await expect(pass).not.toBeChecked();
-  await expect(pass).toHaveAccessibleDescription(/불량이 합격으로 나갈 수 있습니다/);
+  await expect(pass).toHaveCount(0);
   await expect(hold).toHaveAccessibleDescription(/합격 사진도 사람이 모두 확인/);
+  await expect(group).toContainText('불량 검증 없이 합격을 허용하는 시작 방식은 제공하지 않습니다');
   for (const width of [1366, 1920, 2560]) {
     await page.setViewportSize({ width, height: 768 });
-    for (const choice of [pass, hold]) {
-      expect(
-        await choice.evaluate((input) => {
-          const name = document
-            .getElementById(input.getAttribute('aria-labelledby')!)!
-            .getBoundingClientRect();
-          const hint = document
-            .getElementById(input.getAttribute('aria-describedby')!)!
-            .getBoundingClientRect();
-          return hint.top > name.bottom && Math.abs(hint.left - name.left) < 10;
-        }),
-      ).toBe(true);
-    }
+    expect(
+      await hold.evaluate((input) => {
+        const name = document
+          .getElementById(input.getAttribute('aria-labelledby')!)!
+          .getBoundingClientRect();
+        const hint = document
+          .getElementById(input.getAttribute('aria-describedby')!)!
+          .getBoundingClientRect();
+        return hint.top > name.bottom && Math.abs(hint.left - name.left) < 10;
+      }),
+    ).toBe(true);
   }
-  await pass.check();
-  await expect(hold).not.toBeChecked();
-  await hold.check();
-  await expect(pass).not.toBeChecked();
+  // 서버도 같은 값을 받지 않는다
+  const refused = await call<{ code: string }>('/projects/' + id + '/review/field-settings', {
+    method: 'PUT',
+    json: {
+      fieldPendingHours: 24,
+      fieldAuditPercent: 5,
+      goodOnlyStartingMode: 'pass_while_unverified',
+    },
+  });
+  expect(refused.status).toBe(409);
+  expect(refused.body.code).toBe('exception_unavailable');
 });
 async function criteria(page: Page) {
   const { id } = await api<{ id: string }>('/projects', {
@@ -127,13 +142,13 @@ test('저장 직전에 다른 사람이 바꾼 미검률과 표본 비율을 덮
   const { base, field, card, path, miss, audit, submit } = await criteria(page);
   await page.goto(path);
   await expect(audit).toHaveValue('5');
-  await miss.fill('8');
+  await miss.fill('4');
   await api(base, { missRateTarget: 0.01 }, 'PATCH');
   await submit.click();
   const reset = card.getByRole('button', { name: '현재 기준 불러오기' });
   await expect(reset).toBeVisible();
   await expect(submit).toBeDisabled();
-  await expect(miss).toHaveValue('8');
+  await expect(miss).toHaveValue('4');
   expect(await api(base)).toMatchObject({ missRateTarget: 0.01 });
   await reset.click();
   await expect(miss).toHaveValue('1');

@@ -61,6 +61,12 @@ def test_reentry_counts_only_new_confirmed_bundles(tmp_path):
         assert field_evidence.permission(cfg, field_evidence.read(db, cfg["key"]))["reviewAllNormal"]
 
 
+@pytest.fixture(scope="module")
+def camera_root(tmp_path_factory):
+    # One migrated registration for the module-scoped server.
+    return tmp_path_factory.mktemp("camera")
+
+
 @pytest.mark.parametrize("source", ["folder", "watch", "line"])
 def test_a_b_a_holds_real_intake_paths(server, monkeypatch, tmp_path, source):
     from contextlib import contextmanager
@@ -621,6 +627,21 @@ for _ in range(5):
             with decision_records.connection(directory) as db:
                 assert db.execute("select count(*) from mes.failed_alerts where id=202").fetchone() == (1,)
                 assert db.execute("select count(*) from mes.outbox where id=202").fetchone() == (0,)
+                # The duplicate is not a verdict delivery. Only the third consecutive
+                # frame queues an alert, without the file or registered folder name.
+                spec = dict(projectId=project_id, modelId=model, folder="입력 폴더", watch=dict(publication="settled"))
+                for i in (2, 3, 4):
+                    decision_records.skipped_frame(db, root / "watch", spec, i, "반복.png", "a" * 64,
+                                                   operations_status.timestamp(tick), i == 3)
+                assert db.execute("select count(*) from mes.outbox").fetchone() == (1,)
+            for attempt in (0., 3600.):
+                clock.time = lambda: tick + attempt
+                decision_records.deliver(directory)
+            assert types[("frozen_camera", "watch")] == 2
+            assert payloads[-1] == payloads[-2] == dict(
+                type="frozen_camera", time=operations_status.timestamp(tick), project=project_id,
+                inputId="watch", modelId=model, inputType="watch", consecutive=3, message=decision_records.FROZEN_CAMERA)
+            assert api.get(api_path + "/decision-webhook").json()["pendingCount"] == 0
         finally:
             receiver.shutdown()
             thread.join()
@@ -791,9 +812,8 @@ def test_line_publication_checks_the_current_stored_evaluation_minimum(server, m
     assert publish()["verdict"] == "재검"
     with store.transaction(project) as state:
         state["autoPassException"] = {"modelId": "current", "enabled": True, "reason": "복수 확인 기록을 검토했습니다."}
-    published = publish()
-    assert published["verdict"] == "합격"
-    assert published["policy"]["passCriterion"]["reason"] == "복수 확인 기록을 검토했습니다."
+    # An exception stored by an earlier version is a record only: no task type passes on it.
+    assert publish()["verdict"] == "재검"
 
 
 @pytest.mark.parametrize("source", ["upload", "folder", "watch", "line"])
@@ -802,7 +822,8 @@ def test_line_publication_checks_the_current_stored_evaluation_minimum(server, m
     ("model", "OK", "재검"), ("model", "NG", "불합격"),
     ("rule", "OK", "재검"), ("rule", "NG", "불합격"),
 ])
-def test_current_controls_at_publication(server, tmp_path, monkeypatch, source, change, model_call, expected):
+def test_current_controls_at_publication(server, camera_root, monkeypatch, source, change, model_call, expected):
+    tmp_path = camera_root
     import json
     import time
     from io import BytesIO
@@ -841,13 +862,6 @@ def test_current_controls_at_publication(server, tmp_path, monkeypatch, source, 
             response.raise_for_status()
         elif change == "rule":
             api.patch(base, json={"reviewThreshold": .8}).raise_for_status()
-            revision = store.metadata(project)[0].get("passRuleRevision", 0)
-            payload = dict(expectedModelId=model, reason="새 기준만 허용", allowException=True,
-                           expectedRevision=api.get(base + "/operations-status").json()["passCriterionRevision"],
-                           confirmation="자동 합격 허용")
-            if revision:
-                payload["expectedRuleRevision"] = revision
-            api.put(base + "/pass-criterion", json=payload).raise_for_status()
         elif change == "evaluation":
             with store.edit_job(project, model) as entry:
                 entry["resultSummary"]["photosWithMatchedDefect"] = 29
@@ -884,11 +898,12 @@ def test_current_controls_at_publication(server, tmp_path, monkeypatch, source, 
     else:
         monkeypatch.setattr(inspection.routes, "_predict", predict)
         camera = tmp_path / "input"
-        camera.mkdir()
+        camera.mkdir(exist_ok=True)
         (camera / "part.png").write_bytes(png())
         folders = tmp_path / "folders.json"
         folders.write_text(json.dumps({"input": {"camera": str(camera)}}))
         monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(folders))
+        monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(camera))
         post = base + f"/models/{model}/inspections/{source}"
         if source == "upload":
             response = api.post(post, files={"files": ("part.png", png())})
@@ -921,7 +936,9 @@ def test_current_controls_at_publication(server, tmp_path, monkeypatch, source, 
         assert exported["자동 합격 예외 사유"] == ""
 
 
-@pytest.mark.parametrize("kind", ["reject_suspended", "drift_alert"])
+@pytest.mark.parametrize("kind", [
+    "reject_suspended", "drift_alert", "frozen_camera", "pass_copy_missing", "line_pass_withdrawn",
+])
 def test_quality_webhook_alerts_keep_their_body_and_delivery_id_on_retry(server, monkeypatch, kind):
     import json
 
@@ -934,6 +951,9 @@ def test_quality_webhook_alerts_keep_their_body_and_delivery_id_on_retry(server,
     directory = store.v2_dir(_project(app, pid))
     base = f"/api/v2/projects/{pid}/operations-status"
     body = json.dumps(dict(type=kind, project=pid, modelId="active", message="판정 기준을 확인하십시오."))
+    if kind == "frozen_camera":
+        body = json.dumps(dict(type=kind, project=pid, modelId="active", message=decision_records.FROZEN_CAMERA,
+                               inputType="watch", consecutive=3), ensure_ascii=False)
     sent = []
 
     def receive(_url, payload, headers):
