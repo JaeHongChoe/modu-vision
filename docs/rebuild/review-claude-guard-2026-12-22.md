@@ -176,7 +176,7 @@ G5와 G5b는 번호를 나눴지만 원인이 같습니다. 두 번째 확인을
 
 ## 10. 결정한 것
 
-1. **B2.** 판정 규칙을 맡은 가지가 시험과 함께 B2를 닫기 전에는 병합하지 않고, 가림을 켠 채 배포하지 않습니다. `web/e2e-team/review-claude-guard.spec.ts`가 그 가지의 인수 시험입니다.
+1. **B2.** 판정 규칙을 맡은 가지가 시험과 함께 B2를 닫기 전에는 병합하지 않고, 가림을 켠 채 배포하지 않습니다. `web/e2e-team/review-claude-guard.spec.ts`가 그 가지의 인수 시험입니다. 검사 작업자의 일반 확정에서는 이 가지에서 닫혔고(9절 G7b), 이 시험도 예상된 실패가 아니라 통과로 바꾸었습니다.
 2. **G3.** 서버의 기록으로만 합격을 받습니다. 첫 판정에만 부품 직접 확인을 다른 근거로 둡니다. 이 가지에서 고쳤습니다.
 3. **G5, G5b.** 두 번째 사람을 기다리는 판정은 다음 검사로 옮기지 않습니다. 새 검사에서는 재검이며 대기로 표시하고, 판정이 확정된 뒤에 옮깁니다. 판정 규칙을 맡은 가지에서 고치며, 이 가지의 예상된 실패 6건이 인수 시험입니다.
 4. **G7.** 두 번째 확인을 맡은 동안에는 역할과 관계없이 첫 판정을 가립니다. 이 가지에서 고쳤습니다.
@@ -186,6 +186,31 @@ G5와 G5b는 번호를 나눴지만 원인이 같습니다. 두 번째 확인을
 8. **보고서와 집계는 필요한 만큼만 닫습니다.** 저장하는 보고서는 두 사람 확인으로 뽑힐 수 있는 기록이 그 보고서에 들어갈 때만 거절합니다. 실시간 집계는 거절하지 않고 읽는 사람에게 보이는 기록으로 셉니다.
 
 판정 규칙 가지에 새로 생긴 라인 최종 결정 경로도 합격을 만들면 같은 규칙(`shown.require`)을 부르고 라인 기록의 번호를 `line_revision`으로 주고받아야 합니다. 병합할 때 확인할 항목입니다.
+
+### 이번 출시에서 줄인 규칙과 만나는 곳
+
+이 가지를 줄기에 합칠 때 아래를 맞춥니다. C1은 합격을 다음 기록으로 옮기지 않는 것, C2는 되돌리면 언제나 재검이 되는 것, C3은 두 사람 확인이 꺼짐 또는 모든 합격인 것, C4는 두 번째 사람이 첫 판정을 몰랐다고 주장하지 않는 것입니다.
+
+| 결정 | 파일과 함수 |
+|---|---|
+| C1 | `reader_view.py`: `weigh_photo`, `entries_of`, `Seen._history`의 `carried` 표시, `line_before`와 `photo_before`의 `carriedDecision` |
+| C2 | `reader_view.py`: `Seen._derive`(되돌린 뒤 남는 판정을 다시 계산), `line_before`. 시험 `test_a_pass_an_undo_brings_back_is_still_asked_of_a_hidden_reader` |
+| C3 | `access.py`: `second_checks`, `unaware`(뽑힌 시점), `LINE_BLIND_TOTALS`. `reader_view.py`: `_settled_for`의 비율. `inspection.py`: `answer_as_second`, `attach_second_checks`. `line_inference.py`: `confirm_line`의 `percent`. 시험 `test_reader_view_2026_12_23.py`의 비율 세 가지 |
+| C4 | `access.py`: `hidden_reader`, `unaware`. `review_claims.py`: `BASIS_LABELS`, `basis_of`, `photo_basis`. `decision_records.py`: `opinion_basis`, `require_settled_photos`. `report_tables.py`: `inspection_checks`의 `제출 조건`. `inspection.py`: `results.csv`의 열. `approval_labels.py`, `approval_revision.py`: 설정 이름. 화면 `messages.ts`의 `secondOpinionBasis`, `messages.access.ts`의 `blindHint` |
+
+저장하는 값 `firstOpinionHidden`은 화면과 파일에 표시하지 않았다는 사실입니다. 라인 기록의 바뀌는 번호(`line_revision.py`)는 이번 출시에 넣지 않으며, 다음 시험이 그 번호에 기댑니다. `photo_shown.py`는 이 파일을 맨 위에서 가져오므로, 파일을 빼면 사진을 먼저 여는 시험이 모두 불러오기에서 실패합니다. `test_review_security_third_rc_guard_1_2026_12_22.py`는 `importorskip` 때문에 실패하지 않고 조용히 건너뜁니다.
+
+| 시험 | 라인 합격이 기다리지 않을 때 상황이 남는가 |
+|---|---|
+| `test_first_opinion_unseen`: `test_a_first_pass_of_a_line_photo_changes_nothing`, `…_drop_the_record_from_a_filtered_search`, `…_change_whether_a_total_is_given`, `…_empty_the_reasons` | 아니요. 첫 합격이 바로 확정됩니다. |
+| `test_first_opinion_unseen`: `test_a_project_without_a_two_person_check_keeps_the_plain_count` | 예. 모든 프로젝트의 규칙이 됩니다. |
+| `test_review_claude_guard`: `test_no_read_route_tells_that_a_line_photo_was_passed`, `test_an_open_total_counts_a_waiting_line_pass_as_undecided`, `test_the_decision_number_of_a_line_photo_does_not_move_with_a_hidden_pass`, `test_no_refusal_tells_that_a_line_photo_was_passed` | 아니요. |
+| `test_review_security_third_rc_guard_1`: `test_the_part_statement_is_answered_alike_whether_or_not_a_pass_waits` | 아니요. |
+| `test_shown_photo`: `test_a_line_record_without_a_photo` | 사진이 없으면 불합격만 받는 부분은 예, 두 번째 합격을 거절하는 부분은 아니요. |
+| `test_crosscheck_paths`: `test_a_line_pass_the_setting_selects_waits_for_a_different_person`, `test_an_assistant_approval_is_that_persons_decision_and_never_the_second_persons`(도우미 함수 `two_people`) | 아니요. 도우미의 승인이 본인의 판정이라는 부분은 남습니다. |
+| `test_crosscheck_verdict_second`: `test_line_reject_not_undone_by_a_different_reviewers_pass`, `test_two_reviewers_same_revision_and_resend_during_commit` | 예. 번호만 이력의 수로 바꿉니다. |
+| `test_crosscheck_astra_fix`: `test_line_resend_follows_project_sampling`, `test_review_astra_walk`: `test_a_line_pass_is_not_answered_before_a_second_person_agrees` | 아니요. |
+| `test_crosscheck_followup`: `test_a_record_whose_kept_photo_cannot_be_read_is_decided_like_one_without_a_photo` | 부품 직접 확인을 요구하는 앞부분은 예, 두 번째 사람을 기다리는 뒷부분은 아니요. |
 
 ## 11. 실행 기록
 
