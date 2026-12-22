@@ -71,14 +71,14 @@ test('두 사람 확인: 앞선 판정 표시 안 함은 비율 옆에서 켜고
   // 처음에는 켜져 있다
   await expect(blind).toBeChecked();
   await blind.uncheck();
-  await expect(page.getByRole('status').filter({ hasText: '보이도록 바꿨습니다' })).toBeVisible();
-  // 비율을 바꿔도 가림 설정은 그대로다
+  await expect(page.getByRole('status').filter({ hasText: '표시하도록 바꿨습니다' })).toBeVisible();
+  // 비율을 바꿔도 이 설정은 그대로다
   await page.getByLabel('다시 확인할 비율').fill('20');
   await page.getByRole('button', { name: '비율 적용' }).click();
   await expect(page.getByRole('status').filter({ hasText: '20%로 적용했습니다' })).toBeVisible();
   await expect(blind).not.toBeChecked();
   await blind.check();
-  await expect(page.getByRole('status').filter({ hasText: '가리도록 바꿨습니다' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: '표시하지 않도록 바꿨습니다' })).toBeVisible();
 
   const pace = page.getByRole('table', { name: '검토 속도' });
   await expect(pace.locator('thead')).toContainText('검토자판정1초 안측정 안 됨');
