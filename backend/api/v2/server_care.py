@@ -5,10 +5,12 @@ The web process keeps the operating-system rights it had. It asks the user servi
 the installer registered, writes inside the data folder, and reads. Restoring over live data, upgrading and rolling
 back stay in the shell; this module only shows their commands. docs/rebuild/admin-server-care-2026-12-22.md
 """
-from datetime import datetime
+from datetime import datetime, timezone
+import math
 import os
 from pathlib import Path
 import re
+import time
 from typing import Literal
 
 from fastapi import APIRouter, Request
@@ -22,6 +24,7 @@ from .errors import ApiV2Error
 
 router = APIRouter()
 Password = Field(max_length=1024)
+COUNT_VALID_SECONDS = 3600
 
 
 class RunningWork(BaseModel):
@@ -110,11 +113,27 @@ class CopyRetention(BaseModel):
     savedAt: str | None = None
     savedBy: str | None = None
     error: str | None = None
+    # The period covers the copies written after this. None: there is no period, it covers every copy
+    # (``includedCopies``), or nobody can tell since when; nothing is deleted then.
+    appliesAfter: datetime | None = None
+    # How many copies were already there when an administrator included them. None: they were not included.
+    includedCopies: int | None = None
+    # Copies written before ``countedAt`` in the registered output folders, and how many of them the period in force
+    # leaves out. None: could not all be counted, for the reason in ``countError``.
+    countedAt: datetime
+    existingCopies: int | None = None
+    uncoveredCopies: int | None = None
+    countError: str | None = None
 
 
 class CopyRetentionChange(BaseModel):
     password: str = Password
     days: int | None = Field(ge=0, le=36500, strict=True)
+    # Copies that are already there. It has to be answered whenever there are some; an answer of yes names how many
+    # there were, and when they were counted.
+    includeEarlier: bool | None = Field(default=None, strict=True)
+    earlierCopies: int | None = Field(default=None, ge=0, strict=True)
+    countedAt: datetime | None = None
 
 
 class UpgradeCheck(BaseModel):
@@ -408,8 +427,31 @@ def cancel_backup_drill(request: Request) -> BackupControls:
 
 # ---------- retention of output copies ----------
 
-def retention_setting(root, person=str):
-    result = CopyRetention(source="environment")
+def _count_copies(request, rule, before):
+    """(existing, left out by the period in force, why they could not be counted)"""
+    try:
+        return *inspection_retention.existing_copies(request, before.timestamp(), rule.covers), None
+    except inspection_retention.CopiesUnknown as exc:
+        return None, None, str(exc)
+
+
+def _this_second():
+    """A copy carries the second it was written in: a count up to a whole second gives the same answer twice."""
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+def copy_retention_view(request, root):
+    result, rule = _retention_setting(root, person_formatter(request)), inspection_retention.rule(root)
+    if result.days:
+        result.includedCopies = rule.included
+        if rule.after is not None and rule.after != math.inf:
+            result.appliesAfter = datetime.fromtimestamp(rule.after, timezone.utc)
+    result.existingCopies, result.uncoveredCopies, result.countError = _count_copies(request, rule, result.countedAt)
+    return result
+
+
+def _retention_setting(root, person=str):
+    result = CopyRetention(source="environment", countedAt=_this_second())
     try:
         result.environmentDays = inspection_retention.environment_days()
     except ValueError as exc:
@@ -421,14 +463,14 @@ def retention_setting(root, person=str):
         return result
     if saved:
         return CopyRetention(days=saved["value"], source="saved", environmentDays=result.environmentDays,
-                             savedAt=saved["at"], savedBy=person(saved["by"]))
+                             savedAt=saved["at"], savedBy=person(saved["by"]), countedAt=result.countedAt)
     result.days = result.environmentDays
     return result
 
 
 @router.get("/server/copy-retention", openapi_extra=policy("direct", role="admin"))
 def copy_retention(request: Request) -> CopyRetention:
-    return retention_setting(data_root(request), person_formatter(request))
+    return copy_retention_view(request, data_root(request))
 
 
 def _unsupported_folders(request):
@@ -449,7 +491,7 @@ def _unsupported_folders(request):
 @router.put("/server/copy-retention", openapi_extra=policy("direct", CopyRetentionChange, role="admin"))
 def set_copy_retention(request: Request, body: CopyRetentionChange) -> CopyRetention:
     action, root = _Action(request, "server.copy_retention", body.password), data_root(request)
-    before = retention_setting(root)
+    before, rule = _retention_setting(root), inspection_retention.rule(root)
     days = body.days
     if days is None:
         if before.environmentDays is None:
@@ -459,10 +501,40 @@ def set_copy_retention(request: Request, body: CopyRetentionChange) -> CopyReten
     if days and (folders := _unsupported_folders(request)):
         action.refuse(409, "copy_retention_unavailable", "사본에 보관 기한을 기록할 수 없는 출력 폴더가 있어 저장하지 "
                       f"않았습니다. 등록 폴더: {', '.join(folders)}")
-    server_settings.save(root, inspection_retention.SETTING, body.days, action.username)
-    action.record(previous=before.days, days=days, saved=body.days is not None)
+    # A period that stays as it is keeps the copies it covers. Any other one covers what is written from now on.
+    same = days == before.days and rule.after != math.inf
+    scope = dict(after=rule.after, included=rule.included) if same else dict(after=time.time())
+    if days:
+        scope = _earlier_copies(request, action, body, rule, same) or scope
+    if body.days is None and days:
+        # Before the saved period goes: a stop in between leaves that one in force.
+        server_settings.save(root, inspection_retention.ENVIRONMENT, days, action.username, **scope)
+    server_settings.save(root, inspection_retention.SETTING, body.days, action.username, **(scope if body.days else {}))
+    action.record(previous=before.days, days=days, saved=body.days is not None,
+                  **(dict(includedCopies=scope.get("included")) if days else {}))
     inspection_retention.start(request.app)
-    return retention_setting(root, person_formatter(request))
+    return copy_retention_view(request, root)
+
+
+def _earlier_copies(request, action, body, rule, same):
+    """What the administrator decided about the copies that are already there: the scope that includes them, or None."""
+    if same and rule.after is None:
+        return None  # they are included already
+    counted_at = body.countedAt or _this_second()
+    if counted_at.tzinfo is None or not 0 <= time.time() - counted_at.timestamp() <= COUNT_VALID_SECONDS:
+        action.refuse(409, "earlier_copies_changed", "사본 수를 확인한 지 오래되었습니다. 현재 수를 다시 확인하십시오.")
+    existing, left_out, error = _count_copies(request, rule, counted_at)
+    count = left_out if same else existing
+    if body.includeEarlier:
+        if count is None:
+            action.refuse(409, "earlier_copies_unknown", f"{error} 이미 있는 사본은 모두 셀 수 있을 때만 포함할 수 있습니다.")
+        if body.earlierCopies != count:
+            action.refuse(409, "earlier_copies_changed", f"이미 있는 사본이 {count:,}장입니다. 현재 수를 다시 확인하십시오.")
+        return dict(after=None, included=count)
+    if body.includeEarlier is None and not same and count != 0:
+        found = "이미 있는 사본의 수를 확인하지 못했습니다." if count is None else f"이미 있는 사본이 {count:,}장입니다."
+        action.refuse(409, "earlier_copies_undecided", f"{found} 새 보관 기한을 적용할지 선택하십시오.")
+    return None
 
 
 # ---------- before an upgrade ----------

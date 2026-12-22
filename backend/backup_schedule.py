@@ -348,13 +348,17 @@ def _files(folder):
     return [path.name for path in folder.iterdir() if not path.is_symlink() and path.is_file()]
 
 
+def upgrades_to_remove(root, now=None):
+    """The backups made before upgrades that the next successful scheduled backup deletes, newest first."""
+    return rotation_order(_files(root / "backups"), now, UPGRADE_NAME)[UPGRADE_KEEP:]
+
+
 def rotate(root, keep, made, now=None):
     """``made``: the backup just finished, which stays whatever its name says. None: before one."""
     scheduled = root / "backups" / "scheduled"
     others = [name for name in rotation_order(_files(scheduled), now) if name != made]
     expired = [scheduled / name for name in others[keep - 1 if made else keep:]]
-    upgrades = rotation_order(_files(root / "backups"), now, UPGRADE_NAME)
-    expired += [root / "backups" / name for name in upgrades[UPGRADE_KEEP:]]
+    expired += [root / "backups" / name for name in upgrades_to_remove(root, now)]
     for path in expired:
         path.unlink(missing_ok=True)
     return expired

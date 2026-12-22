@@ -52,11 +52,13 @@ test('출력 사본의 보관 기한은 우선순위를 밝히고, 빈 칸을 �
   await days.fill('');
   await expect(save).toBeDisabled();
   await days.fill('30');
-  await expect(card).toContainText('되돌릴 수 없습니다');
+  // 이 서버에는 등록한 출력 폴더도 사본도 없으므로 이미 있는 사본을 묻지 않는다.
+  await expect(card.getByRole('group', { name: '이미 있는 사본' })).toHaveCount(0);
   await password.fill(PASSWORD);
   await save.click();
   await expect(card).toContainText('현재 30일');
   await expect(card).toContainText('보관 기한을 저장했습니다.');
+  await expect(card).toContainText('뒤에 만든 사본에 적용합니다.');
   await page.reload();
   await expect(card).toContainText('현재 30일');
   await password.fill(PASSWORD);

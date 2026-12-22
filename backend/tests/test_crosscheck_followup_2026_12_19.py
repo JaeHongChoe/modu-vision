@@ -49,7 +49,8 @@ def test_a_line_undo_does_not_bring_back_a_pass_the_pass_invariant_does_not_allo
     assert back.status_code == 200 and (back.json()["verdict"], back.json()["reasons"]) == ("재검", ["REVIEW"]), back.text
     record = stored()
     assert (record["initialVerdict"], record["humanVerdict"]) == ("합격", None)
-    assert record["fieldAssignment"]["automaticPass"] is False
+    # Whether the first answer was an automatic pass is a fact of that answer; what stands now is the verdict.
+    assert record["fieldAssignment"]["automaticPass"] is True
     # The same record as an earlier version stored it: passed under a manager's release. Nothing a person
     # does and takes back brings that pass back either.
     record["fieldAssignment"]["passAuthority"] = "manager_release"
@@ -140,7 +141,10 @@ def test_a_long_check_at_start_answers_not_ready_with_progress_and_resumes_when_
     assert api.get(base).status_code == 200 and carried.checking(project) is None
     again = upload(api, base, ["part.png"])
     terminal(api, again)
-    assert passed(api, again) == 1 and photo(api, again)["decisionSourceRun"] == run_id(first)
+    # C1 (round 6; adjusted by the worker): the person's pass is not repeated; the new inspection waits for a
+    # person (before C1: a repeated pass naming the first inspection).
+    assert passed(api, again) == 0 and photo(api, again)["decision"] is None
+    assert photo(api, again)["decisionSourceRun"] is None
 
 
 def test_an_ordinary_start_waits_for_the_check_and_never_answers_not_ready(server, monkeypatch):  # noqa: F811

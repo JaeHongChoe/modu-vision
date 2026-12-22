@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
 import { ApiError } from './types';
-import type { AdminSummary, PretrainedFile, UploadProgress } from './setup';
+import type { AdminSummary, EarlierCopies, PretrainedFile, UploadProgress } from './setup';
 import { approvalReceipt, currentApproval, type FileAction } from './pretrained';
 import { pretrained as M } from '../messages.adminSetup';
 
@@ -66,6 +66,7 @@ function combineSummary(pages: AdminSummary[]): AdminSummary {
     field:
       | 'retryingAlerts'
       | 'heldAlerts'
+      | 'heldNotices'
       | 'suspendedRejectProjects'
       | 'blockedMailProjects'
       | 'failedAlerts'
@@ -84,6 +85,7 @@ function combineSummary(pages: AdminSummary[]): AdminSummary {
       failedAlerts: total('failedAlerts'),
       retryingAlerts: total('retryingAlerts'),
       heldAlerts: total('heldAlerts'),
+      heldNotices: total('heldNotices'),
       suspendedRejectProjects: total('suspendedRejectProjects'),
       blockedMailProjects: total('blockedMailProjects'),
       affectedProjects: list.flatMap((page) => page.affectedProjects ?? []),
@@ -160,8 +162,15 @@ export function useSetCopyRetention() {
   return useMutation({
     gcTime: 0,
     retry: false,
-    mutationFn: ({ password, days }: { password: string; days: number | null }) =>
-      site.setCopyRetention(password, days),
+    mutationFn: ({
+      password,
+      days,
+      earlier,
+    }: {
+      password: string;
+      days: number | null;
+      earlier: EarlierCopies;
+    }) => site.setCopyRetention(password, days, earlier),
     onSuccess: (setting) => qc.setQueryData(setupKeys.copies, setting),
     onError: () => void qc.invalidateQueries({ queryKey: setupKeys.copies }),
   });

@@ -183,9 +183,23 @@ export const copies = {
   precedence: (days: number | null | undefined) =>
     `이 화면에서 저장한 값이 서비스 환경의 MODU_INSPECTION_COPY_RETENTION_DAYS${days == null ? '' : `(${ko(days)}일)`}보다 우선합니다. 서비스를 다시 시작하지 않아도 한 시간 안에 적용됩니다.`,
   marked:
-    '기한을 지정한 동안 만든 사본만 지웁니다. 지정하기 전에 만든 사본과 제품이 만들지 않은 파일은 그대로 둡니다.',
-  shorter:
-    '새 기한이 지난 사본은 저장 후 한 시간 안에 지워지며 되돌릴 수 없습니다. 필요한 사본을 먼저 다른 곳에 옮기십시오.',
+    '보관 기한은 저장한 뒤에 만든 사본에 적용합니다. 제품이 만들지 않은 파일과, 기한 없이 만들어 제품의 사본인지 확인할 수 없는 파일은 지우지 않습니다.',
+  covers: (at: string) => `${at} 뒤에 만든 사본에 적용합니다.`,
+  coversAll: (n: number) => `기한을 정할 때 이미 있던 사본 ${ko(n)}장도 포함하여 적용합니다.`,
+  left: (n: number) => `그 전에 만든 사본 ${ko(n)}장은 지우지 않습니다.`,
+  coversUnknown:
+    '보관 기한을 적용한 시각을 확인할 수 없어 사본을 지우지 않고 있습니다. 보관 기한을 다시 저장하십시오.',
+  earlier: '이미 있는 사본',
+  earlierLead: (n: number | null | undefined) =>
+    n == null
+      ? '이미 있는 사본의 수를 확인하지 못해 새 기한을 적용할 수 없습니다.'
+      : `제품이 만든 사본 ${ko(n)}장이 이미 있습니다. 새 기한을 적용할지 선택하십시오.`,
+  earlierKeep: '저장한 뒤에 만든 사본에만 적용',
+  earlierInclude: '이미 있는 사본에도 적용',
+  earlierConfirm: (n: number) =>
+    `이미 있는 사본 ${ko(n)}장에도 적용합니다. 기한이 지난 사본은 한 시간 안에 지워지며 되돌릴 수 없습니다.`,
+  clearNote: (days: number) =>
+    `‘서비스 환경 값 사용’을 누르면 그 뒤에 만든 사본에 ${ko(days)}일을 적용합니다.`,
   invalid: '0부터 36,500까지의 정수를 입력하십시오.',
   submit: '저장',
   clear: '서비스 환경 값 사용',

@@ -14,7 +14,9 @@ import stat
 import tempfile
 
 FOLDER = "server-settings"
-LIMITS = {"backup-keep": (1, 9999), "copy-retention-days": (0, 36500)}
+LIMITS = {"backup-keep": (1, 9999), "copy-retention-days": (0, 36500),
+          # Not saved by a person: since when the environment names this period (inspection_retention.rule).
+          "copy-retention-environment": (1, 36500)}
 
 
 class SettingUnreadable(ValueError):
@@ -33,7 +35,7 @@ def valid(name, value):
 
 
 def load(root, name):
-    """``{"value", "at", "by"}``, or None when nothing was saved."""
+    """``{"value", "at", "by"}`` and what was saved with it, or None when nothing was saved."""
     path = _path(root, name)
     try:
         if path.parent.is_symlink():
@@ -50,7 +52,7 @@ def load(root, name):
             row = json.loads(stream.read(4096))
             if not isinstance(row, dict) or not valid(name, row.get("value")):
                 raise ValueError
-            return dict(value=row["value"], at=str(row["at"]), by=str(row["by"]))
+            return dict(row, at=str(row["at"]), by=str(row["by"]))
         except (OSError, ValueError, KeyError, RecursionError) as exc:
             raise SettingUnreadable(f"서버 설정 파일의 내용을 확인할 수 없습니다. {path}") from exc
 
@@ -63,8 +65,9 @@ def _sync(folder):
         os.close(fd)
 
 
-def save(root, name, value, by):
-    """Replace the saved value in one step; None removes it. A full disk leaves the previous value in place."""
+def save(root, name, value, by, **more):
+    """Replace the saved value in one step; None removes it. A full disk leaves the previous value in place.
+    ``more``: what the reader of this one setting needs beside the value."""
     path = _path(root, name)
     if path.parent.is_symlink():
         raise SettingUnreadable(f"서버 설정 폴더가 바로 가기입니다. {path.parent}")
@@ -76,7 +79,7 @@ def save(root, name, value, by):
     if not valid(name, value):
         raise ValueError("허용 범위를 벗어난 값입니다.")
     path.parent.mkdir(mode=0o700, exist_ok=True)
-    row = dict(value=value, at=datetime.now(timezone.utc).isoformat(), by=by)
+    row = dict(more, value=value, at=datetime.now(timezone.utc).isoformat(), by=by)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{name}-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:

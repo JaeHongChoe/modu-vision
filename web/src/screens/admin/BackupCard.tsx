@@ -123,6 +123,9 @@ export function BackupCard() {
               {M.filesUnknown}
             </p>
           )}
+          {b.files?.upgradesToRemove && b.files.upgradesToRemove.length > 0 && (
+            <p className="prelabel-note warn">{M.upgradesToRemove(b.files.upgradesToRemove)}</p>
+          )}
           <p className={b.sameFileSystem === false ? 'small muted' : 'prelabel-note warn'}>
             {M.sameDisk}
           </p>

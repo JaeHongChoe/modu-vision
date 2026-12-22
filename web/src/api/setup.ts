@@ -36,6 +36,10 @@ export interface UploadProgress {
   sizeBytes: number;
 }
 
+/** 이미 있는 출력 사본에 새 보관 기한을 적용할지에 대한 선택 */
+export type EarlierCopies =
+  { includeEarlier: false } | { includeEarlier: true; earlierCopies: number; countedAt: string };
+
 export interface SetupApi {
   /** 누구나 읽는다. 관리자가 아니면 설치 폴더·업로드·승인 근거는 비어 온다. */
   getPretrainedFiles(): Promise<PretrainedFiles>;
@@ -65,7 +69,12 @@ export interface SetupApi {
   startBackupDrill(password: string): Promise<BackupControls>;
   cancelBackupDrill(): Promise<BackupControls>;
   getCopyRetention(): Promise<CopyRetention>;
-  setCopyRetention(password: string, days: number | null): Promise<CopyRetention>;
+  /** `earlier`: 이미 있는 사본에도 적용할지. 적용하면 화면에서 확인한 사본 수와 센 시각을 함께 보낸다. */
+  setCopyRetention(
+    password: string,
+    days: number | null,
+    earlier: EarlierCopies,
+  ): Promise<CopyRetention>;
   getUpgradeReadiness(): Promise<UpgradeReadiness>;
   runUpgradeCheck(): Promise<UpgradeReadiness>;
 }

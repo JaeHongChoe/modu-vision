@@ -102,6 +102,7 @@ export const summary = {
     failed: (n: number) => `전송하지 못한 운영 알림 ${ko(n)}건`,
     retrying: (n: number) => `재전송 대기 중인 운영 알림 ${ko(n)}건`,
     held: (n: number) => `웹훅 전송을 보류한 운영 알림 ${ko(n)}건`,
+    heldNotices: (n: number) => `프로젝트 설정을 읽을 수 없어 보류한 합격 통보 ${ko(n)}건`,
     suspended: (n: number) => `운영 모델의 자동 불합격이 중지된 프로젝트 ${ko(n)}개`,
     blockedMail: (n: number) => `메일 중계 서버 설정 확인이 필요한 프로젝트 ${ko(n)}개`,
     stopped: (n: number) => `멈춘 검사 입력 ${ko(n)}곳`,
@@ -297,6 +298,8 @@ export const backups = {
   filesTotal: (count: number, size: string) => (count ? `${ko(count)}개 · ${size}` : '없음'),
   filesKept: (count: number, size: string) =>
     `이 중 직접 만든 백업 ${ko(count)}개 · ${size}는 자동으로 지우지 않습니다. 필요한 백업을 다른 디스크에 옮겨 확인한 뒤 서버에서 정리하십시오.`,
+  upgradesToRemove: (names: string[]) =>
+    `다음 예약 백업이 성공하면 업그레이드 전 백업 ${ko(names.length)}개를 지웁니다. 필요하면 그 전에 다른 위치로 복사하십시오. ${names.join(', ')}`,
   filesScope: '서버의 기본 백업 폴더만 셉니다. 다른 위치에 만든 백업은 따로 확인하십시오.',
   firstSize:
     '아직 백업이 없어 필요한 공간을 미리 알 수 없습니다. 첫 백업을 시작할 때 데이터 크기와 여유 공간을 비교합니다.',
@@ -304,7 +307,7 @@ export const backups = {
   placeState: (same: boolean | null | undefined) =>
     same == null ? '확인 불가' : same ? '데이터와 같은 파일 시스템' : '데이터와 다른 파일 시스템',
   sameDisk:
-    '데이터와 같은 디스크에 둔 백업은 그 디스크가 고장 나면 데이터와 함께 사라지므로 다른 디스크나 서버에도 사본을 보관하십시오.',
+    '데이터와 같은 디스크에 둔 백업은 그 디스크가 고장 나면 데이터와 함께 사라지므로 다른 디스크나 서버에도 사본을 보관하십시오. 파일 시스템이 달라도 같은 디스크일 수 있습니다.',
   lastDigest: '마지막 백업의 SHA-256',
   lastDigestHint:
     '이 값을 백업 파일과 다른 곳에 적어 두십시오. 복원할 때 deploy/restore의 두 번째 값으로 지정하면 바뀐 파일을 복원하지 않습니다.',

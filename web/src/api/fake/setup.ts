@@ -165,6 +165,7 @@ export function createFakeSetup(opts: {
             0,
           ),
           nextFits: !opts.diskFull,
+          upgradesToRemove: [],
         }
       : null,
   });
@@ -174,7 +175,8 @@ export function createFakeSetup(opts: {
     if (!password) throw fail('reauthentication_required', '비밀번호를 다시 입력하십시오.');
   };
   let keepSaved: { count: number; at: string } | null = null;
-  let daysSaved: { days: number; at: string } | null = null;
+  let daysSaved: { days: number; at: string; included: number | null } | null = null;
+  const EXISTING_COPIES = 1284;
   let drill: BackupControls['drill'] = null;
   let drillTimer: ReturnType<typeof setTimeout> | undefined;
   let check: UpgradeReadiness['check'] = null;
@@ -202,6 +204,11 @@ export function createFakeSetup(opts: {
     environmentDays: 0,
     savedAt: daysSaved?.at ?? null,
     savedBy: daysSaved ? '관리자' : null,
+    appliesAfter: daysSaved?.days && daysSaved.included === null ? daysSaved.at : null,
+    includedCopies: daysSaved?.included ?? null,
+    countedAt: at(0),
+    existingCopies: EXISTING_COPIES,
+    uncoveredCopies: daysSaved?.days && daysSaved.included !== null ? 0 : EXISTING_COPIES,
   });
   const readiness = (): UpgradeReadiness => ({
     checkout: true,
@@ -420,10 +427,11 @@ export function createFakeSetup(opts: {
       await sleep(60 / opts.speedUp);
       return copies();
     },
-    async setCopyRetention(password, days) {
+    async setCopyRetention(password, days, earlier) {
       await sleep(120 / opts.speedUp);
       confirmed(password);
-      daysSaved = days === null ? null : { days, at: at(0) };
+      const included = earlier.includeEarlier ? earlier.earlierCopies : null;
+      daysSaved = days === null ? null : { days, at: at(0), included };
       return copies();
     },
     async getUpgradeReadiness() {

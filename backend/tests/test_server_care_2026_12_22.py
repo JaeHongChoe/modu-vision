@@ -749,18 +749,27 @@ def test_the_saved_period_wins_over_the_environment_and_can_be_cleared(server, m
     saved = admin.put("/api/v2/server/copy-retention", json=dict(password=PASSWORD, days=90)).json()
     assert (saved["days"], saved["source"], saved["environmentDays"], saved["savedBy"]) == (90, "saved", 30, "admin")
     assert inspection_retention.retention_days() == 90, "copies made from now on follow it, without a restart"
-    assert audited(app, "server.copy_retention")[-1] == ("allowed", dict(previous=30, days=90, saved=True))
+    assert audited(app, "server.copy_retention")[-1] == (
+        "allowed", dict(previous=30, days=90, saved=True, includedCopies=None))
     off = admin.put("/api/v2/server/copy-retention", json=dict(password=PASSWORD, days=0)).json()
     assert off["days"] == 0 and inspection_retention.retention_days(data) == 0
     cleared = admin.put("/api/v2/server/copy-retention", json=dict(password=PASSWORD, days=None)).json()
     assert (cleared["days"], cleared["source"]) == (30, "environment")
+    # The period of the environment is in force again from now on, not from the first time the server met it.
+    assert abs(inspection_retention.rule(data).after - time.time()) < 60
     (data / "server-settings" / "copy-retention-days.json").write_text("{")
     assert inspection_retention.retention_days(data) == 0, "nothing is deleted while the saved period is unknown"
+    assert not inspection_retention.rule(data).covers(time.time())
     assert admin.get("/api/v2/server/copy-retention").json()["error"]
     app.state.core.state.inspection_shutdown.set()
 
 
-def test_a_period_saved_on_the_running_server_deletes_expired_copies(server, monkeypatch, tmp_path):
+# A period applies to the copies written after it was set. The copies that are there join it only when the
+# administrator says so and names how many they are; the choice is recorded.
+
+@pytest.fixture
+def copied(server, monkeypatch, tmp_path):
+    """Registered output folder with two marked copies (40 days old, a day old) and a file without a mark."""
     from backend.api.v2 import inspection_folders, inspection_retention
 
     app, admin, data = server
@@ -772,20 +781,128 @@ def test_a_period_saved_on_the_running_server_deletes_expired_copies(server, mon
     for path, days in ((old, 40), (new, 1), (plain, None)):
         path.write_bytes(b"x")
         if days:
-            os.setxattr(path, inspection_retention.ATTRIBUTE, str(int(time.time() - days * 86400)).encode())
-    request = SimpleNamespace(app=app.state.core)
+            mark(path, time.time() - days * 86400)
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(output.parent))
-    with inspection_folders.registry(request) as db:
+    with inspection_folders.registry(SimpleNamespace(app=app.state.core)) as db:
         db.execute("insert into folders(id,name,output,legacy) values('x','보관',?,0)", (str(output),))
-    assert admin.put("/api/v2/server/copy-retention", json=dict(password=PASSWORD, days=30)).status_code == 200
-    try:
-        for _ in range(100):
-            if not old.exists():
-                break
-            time.sleep(.05)
-        assert not old.exists() and new.exists() and plain.exists()
-    finally:
-        app.state.core.state.inspection_shutdown.set()
+
+    def swept():
+        """What the hourly check does now."""
+        rule, fd = inspection_retention.rule(data), os.open(output, os.O_RDONLY)
+        try:
+            inspection_retention.sweep(fd, time.time() - rule.days * 86400, covers=rule.covers)
+        finally:
+            os.close(fd)
+        return [path.exists() for path in (old, new, plain)]
+
+    yield SimpleNamespace(output=output, old=old, new=new, plain=plain, swept=swept, data=data,
+                          save=lambda **body: admin.put("/api/v2/server/copy-retention",
+                                                        json=dict(password=PASSWORD, **body)),
+                          view=lambda: admin.get("/api/v2/server/copy-retention").json(),
+                          log=lambda: audited(app, "server.copy_retention")[-1])
+    app.state.core.state.inspection_shutdown.set()
+
+
+def mark(path, at):
+    from backend.api.v2 import inspection_retention
+
+    os.setxattr(path, inspection_retention.ATTRIBUTE, str(int(at)).encode())
+
+
+def test_a_period_leaves_the_copies_that_were_there_unless_they_are_included(copied):
+    seen = copied.view()
+    assert (seen["existingCopies"], seen["uncoveredCopies"], seen["countError"]) == (2, 2, None)
+    # An answer is needed while there are some, and an old caller that does not know the question gets no default.
+    refused = copied.save(days=30)
+    assert (refused.status_code, refused.json()["code"]) == (409, "earlier_copies_undecided")
+    assert "2장" in refused.json()["message"] and copied.log() == ("denied", dict(reason="earlier_copies_undecided"))
+    assert not (copied.data / "server-settings").exists()
+
+    kept = copied.save(days=30, includeEarlier=False).json()
+    assert kept["days"] == 30 and kept["appliesAfter"] and kept["includedCopies"] is None
+    assert (kept["existingCopies"], kept["uncoveredCopies"]) == (2, 2)
+    assert copied.log() == ("allowed", dict(previous=0, days=30, saved=True, includedCopies=None))
+    assert copied.swept() == [True, True, True], "the expired copy was there before the period"
+
+    # The same period again changes nothing, so it asks nothing. The copies can join it later.
+    assert copied.save(days=30).json()["appliesAfter"] == kept["appliesAfter"]
+    joined = copied.save(days=30, includeEarlier=True, earlierCopies=2, countedAt=copied.view()["countedAt"])
+    assert joined.status_code == 200, joined.text
+    assert (joined.json()["appliesAfter"], joined.json()["includedCopies"], joined.json()["uncoveredCopies"]) == (None, 2, 0)
+    assert copied.log() == ("allowed", dict(previous=30, days=30, saved=True, includedCopies=2))
+    assert copied.swept() == [False, True, True]
+    assert copied.save(days=30).json()["includedCopies"] == 2, "saved again, the choice stays"
+
+
+@pytest.mark.parametrize("answer,code", [
+    (dict(includeEarlier=True), "earlier_copies_changed"),
+    (dict(includeEarlier=True, earlierCopies=1), "earlier_copies_changed"),
+    (dict(includeEarlier=True, earlierCopies=2, countedAt="2026-01-01T00:00:00Z"), "earlier_copies_changed"),
+    (dict(includeEarlier=True, earlierCopies=2, countedAt="2999-01-01T00:00:00Z"), "earlier_copies_changed"),
+])
+def test_the_confirmation_names_the_number_that_is_there(copied, answer, code):
+    refused = copied.save(days=30, **answer)
+    assert (refused.status_code, refused.json()["code"]) == (409, code)
+    assert not (copied.data / "server-settings").exists() and copied.swept() == [True, True, True]
+
+
+def test_a_copy_made_after_the_count_does_not_undo_the_confirmation(copied):
+    seen = copied.view()
+    mark(copied.plain, time.time() + 1)  # a live inspection goes on writing
+    assert copied.save(days=30, includeEarlier=True, earlierCopies=2, countedAt=seen["countedAt"]).status_code == 200
+
+
+def test_copies_that_cannot_all_be_counted_cannot_be_included(copied, monkeypatch):
+    from backend.api.v2 import inspection_retention
+
+    monkeypatch.setattr(inspection_retention, "COUNT_SECONDS", -1)
+    seen = copied.view()
+    assert seen["existingCopies"] is None and seen["uncoveredCopies"] is None and seen["countError"]
+    refused = copied.save(days=30, includeEarlier=True, earlierCopies=0)
+    assert (refused.status_code, refused.json()["code"]) == (409, "earlier_copies_unknown")
+    assert copied.save(days=30).json()["code"] == "earlier_copies_undecided", "an unknown number is not zero"
+    assert copied.save(days=30, includeEarlier=False).status_code == 200
+
+
+def test_a_changed_period_asks_again_and_covers_only_what_is_written_from_then_on(copied):
+    first = copied.save(days=90, includeEarlier=True, earlierCopies=2).json()
+    assert first["includedCopies"] == 2
+    assert copied.save(days=30).json()["code"] == "earlier_copies_undecided", "a shorter period is a new one"
+    assert copied.view()["days"] == 90
+    assert copied.save(days=30, includeEarlier=False).json()["uncoveredCopies"] == 2
+    assert copied.swept() == [True, True, True]
+
+
+def test_a_period_of_the_environment_covers_what_is_written_after_the_first_start_with_it(copied, server, monkeypatch):
+    from backend.api.v2 import inspection_retention
+
+    app = server[0].state.core
+    monkeypatch.setenv("MODU_INSPECTION_COPY_RETENTION_DAYS", "30")
+    unknown = copied.view()
+    assert (unknown["days"], unknown["appliesAfter"], unknown["includedCopies"]) == (30, None, None)
+    assert copied.swept() == [True, True, True], "since when it is in force is not known yet"
+    inspection_retention.note_environment(copied.data)
+    noted = copied.view()["appliesAfter"]
+    assert noted and copied.swept() == [True, True, True]
+    inspection_retention.start(app)
+    assert copied.view()["appliesAfter"] == noted, "a restart is no new period"
+    mark(copied.new, time.time() - 31 * 86400)
+    server_settings.save(copied.data, inspection_retention.ENVIRONMENT, 30, "", after=time.time() - 35 * 86400)
+    assert copied.swept() == [True, False, True], "written after the period began, and expired"
+    monkeypatch.setenv("MODU_INSPECTION_COPY_RETENTION_DAYS", "20")
+    assert copied.swept()[0] and copied.view()["appliesAfter"] is None
+    monkeypatch.setenv("MODU_INSPECTION_COPY_RETENTION_DAYS", "0")
+    inspection_retention.note_environment(copied.data)
+    assert server_settings.load(copied.data, inspection_retention.ENVIRONMENT) is None
+
+
+def test_a_period_saved_on_the_running_server_deletes_expired_copies(copied):
+    assert copied.save(days=30, includeEarlier=True, earlierCopies=2).status_code == 200
+    for _ in range(100):
+        if not copied.old.exists():
+            break
+        time.sleep(.05)
+    assert not copied.old.exists() and copied.new.exists() and copied.plain.exists()
 
 
 def supports_marks(folder):

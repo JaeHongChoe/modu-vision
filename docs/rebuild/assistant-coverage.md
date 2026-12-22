@@ -96,6 +96,7 @@
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/image` | `inspection_image` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/pixels/{bx}/{by}.png` | 직접 사용 | read | — | 구성원 | read | 작업자가 화면의 사진 보기에서 포인터 아래 픽셀 값을 읽습니다. |
 | `PUT /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/regions/{index}/decision` | `review_region` | write | 필수 | 구성원 | inspect | — |
+| `POST /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/settlement` | 직접 사용 | write | — | 구성원 | manage | 이견 정리는 담당자가 두 판정을 화면에서 보고 사유를 직접 입력해 기록합니다. |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/view` | 직접 사용 | read | — | 구성원 | read | 작업자가 화면의 사진 보기에서 확대해 확인합니다. |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/view/base.jpg` | 직접 사용 | read | — | 구성원 | read | 작업자가 화면의 사진 보기에서 확대해 확인합니다. |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/view/{level}/{col}/{row}.jpg` | 직접 사용 | read | — | 구성원 | read | 작업자가 화면의 사진 보기에서 확대해 확인합니다. |
@@ -128,6 +129,7 @@
 | `POST /api/v2/projects/{project_id}/line-commissioning` | 직접 사용 | direct | — | 구성원 | operate | 라인 PC의 시운전 도구가 생산 장비의 전용 키로 시운전 기간을 엽니다. |
 | `PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/confirmation` | `confirm_line` | verdict | 필수 | 구성원 | inspect | — |
 | `GET /api/v2/projects/{project_id}/line-decisions/{decision_id}/photo` | 직접 사용 | read | — | 구성원 | read | 작업자가 생산 라인 검토 화면에서 원본 크기의 사진을 확인합니다. |
+| `PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement` | 직접 사용 | write | — | 구성원 | manage | 이견 정리는 담당자가 두 판정을 화면에서 보고 사유를 직접 입력해 기록합니다. |
 | `GET /api/v2/projects/{project_id}/models` | `project_models` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/models/compare` | `compare_models` | compute | 필수 | 구성원 | operate | — |
 | `DELETE /api/v2/projects/{project_id}/models/{model_id}` | `delete_model` | destructive | 필수 | 관리자 | manage | — |
@@ -243,6 +245,7 @@
 | `POST /api/v2/projects/{project_id}/review/label-check` | 직접 사용 | write | — | 구성원 | review | 독립 라벨은 맡은 사람이 화면에서 먼저 라벨을 보지 않고 직접 그립니다. |
 | `GET /api/v2/projects/{project_id}/review/settings` | `get_review_settings` | read | — | 구성원 | manage | — |
 | `PUT /api/v2/projects/{project_id}/review/settings` | `review_settings` | state | 필수 | 구성원 | manage | — |
+| `GET /api/v2/projects/{project_id}/review/settings/raise` | 직접 사용 | read | — | 구성원 | manage | 두 사람 확인 비율을 올리기 전에 설정 화면이 이전 판정에 미치는 건수를 보여 줍니다. |
 | `POST /api/v2/projects/{project_id}/smart-embedding-jobs` | `start_embeddings` | write | 필수 | 구성원 | label | — |
 | `GET /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}` | `embedding_status` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}/cancel` | `cancel_embeddings` | write | 필수 | 구성원 | label | — |
@@ -296,5 +299,5 @@
 | `GET /api/v2/server/upgrade-readiness` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 준비 상태와 명령은 관리 화면에서 확인합니다. |
 | `POST /api/v2/server/upgrade-readiness/check` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 사전 점검은 관리자가 화면에서 직접 실행합니다. |
 
-전체 291개 중 도구 177개.
+전체 294개 중 도구 177개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

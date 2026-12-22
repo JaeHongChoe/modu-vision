@@ -7,10 +7,13 @@ and a class folder by the record of the run that wrote into it. Anything else st
 """
 
 from contextlib import closing
+from dataclasses import dataclass
+import errno
 from functools import partial
 import itertools
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -37,6 +40,8 @@ DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW if os.name == "posix" e
 
 
 SETTING = "copy-retention-days"
+ENVIRONMENT = "copy-retention-environment"
+COUNT_SECONDS = 10
 # Copies are marked deep inside an inspection, without a request at hand. One server has one data folder.
 _data_folder = None
 
@@ -61,6 +66,49 @@ def retention_days(root=None):
         if saved:
             return saved["value"]
     return environment_days()
+
+
+@dataclass(frozen=True)
+class Rule:
+    """A period applies to the copies written after it was set. An administrator may include the ones that were there."""
+    days: int
+    after: float | None  # None: every copy
+    included: int | None = None  # how many earlier copies the administrator confirmed
+
+    def covers(self, copied_at):
+        return self.after is None or copied_at > self.after
+
+
+def rule(root=None):
+    """While it cannot be told since when a period is in force it covers nothing, so nothing is deleted."""
+    root = root or _data_folder
+    days = retention_days(root)
+    unknown = Rule(days, math.inf)
+    if not days or root is None:
+        return unknown
+    try:
+        row = server_settings.load(root, SETTING) or server_settings.load(root, ENVIRONMENT)
+    except server_settings.SettingUnreadable as exc:
+        logging.warning("검사 사본을 지우지 않습니다. %s", exc)
+        return unknown
+    if not row or row["value"] != days:
+        return unknown
+    after, included = row.get("after", False), row.get("included")
+    if after is None and type(included) is int:
+        return Rule(days, None, included)
+    return Rule(days, after) if type(after) in (int, float) else unknown
+
+
+def note_environment(root):
+    """The environment file does not say since when it names its period. The first start that meets a period notes it."""
+    try:
+        days = environment_days()
+        noted = server_settings.load(root, ENVIRONMENT)
+        if (noted or {}).get("value", 0) != days:
+            server_settings.save(root, ENVIRONMENT, days or None, "", after=time.time())
+    except (server_settings.SettingUnreadable, OSError) as exc:
+        # Without the note nothing is deleted. The server has to start all the same.
+        logging.warning("서비스 환경의 검사 사본 보관 기한을 적용한 시각을 기록하지 못해 사본을 지우지 않습니다. %s", exc)
 
 
 def supported(fd):
@@ -92,7 +140,7 @@ def _mark(fd, attribute, value):
                              "검사 사본 보관 기한을 기록할 수 없습니다. 출력 폴더 설정을 확인하십시오.") from exc
 
 
-def expire_files(directory, cutoff, pattern):
+def expire_files(directory, cutoff, pattern, covers=lambda copied_at: True):
     removed = 0
     for name in os.listdir(directory):
         if not pattern.fullmatch(name):
@@ -107,7 +155,7 @@ def expire_files(directory, cutoff, pattern):
                     continue
                 copied_at = int(os.getxattr(fd, ATTRIBUTE))
                 current = os.stat(name, dir_fd=directory, follow_symlinks=False)
-                if copied_at <= cutoff and os.path.samestat(original, current):
+                if copied_at <= cutoff and covers(copied_at) and os.path.samestat(original, current):
                     os.unlink(name, dir_fd=directory)
                     removed += 1
             finally:
@@ -169,7 +217,7 @@ def recorded_by_run(projects, outputs, folder, label):
     return False
 
 
-def expire_batch(output, name, folder, cutoff):
+def expire_batch(output, name, folder, cutoff, covers):
     """One copy folder made with ``판정별 폴더로 복사``. Returns the subfolders the product cannot vouch for."""
     marked = folder_owner(folder)
     unknown = []
@@ -182,7 +230,7 @@ def expire_batch(output, name, folder, cutoff):
         try:
             # Before the marks existed the whole folder was published at once, subfolders included.
             if folder_owner(category) is marked:
-                gone = expire_files(category, cutoff, BATCH_FILE)
+                gone = expire_files(category, cutoff, BATCH_FILE, covers)
                 removed += gone
                 if gone and not os.listdir(category):
                     os.rmdir(label, dir_fd=folder)
@@ -197,9 +245,18 @@ def expire_batch(output, name, folder, cutoff):
     return unknown
 
 
-def sweep(output, cutoff, recorded=lambda folder, label: False):
-    """Delete expired copies in the folders the product created. Returns the folders that hold copies but whose
-    origin the product cannot tell: those stay as they are."""
+def _made_here(name, folder, marked, recorded):
+    """"watch": photos lie in this folder. "batch": in its subfolders. None: the product did not create it."""
+    if name in ("합격", "불합격", "재검"):
+        return "watch"
+    if name.startswith(CLASS_PREFIX):
+        return "watch" if marked or marked is None and recorded(folder, name) else None
+    return "batch" if marked or marked is None and BATCH_DIRECTORY.fullmatch(name) else None
+
+
+def sweep(output, cutoff, recorded=lambda folder, label: False, covers=lambda copied_at: True):
+    """Delete expired copies the period covers in the folders the product created. Returns the folders that hold
+    copies but whose origin the product cannot tell: those stay as they are."""
     unknown = []
     for name in os.listdir(output):
         if name.startswith("."):
@@ -210,15 +267,14 @@ def sweep(output, cutoff, recorded=lambda folder, label: False):
             continue
         try:
             marked = folder_owner(folder)
-            if name in ("합격", "불합격", "재검"):
-                expire_files(folder, cutoff, WATCH_FILE)
-            elif name.startswith(CLASS_PREFIX) and (marked or marked is None and recorded(folder, name)):
-                if marked is None:
+            made = _made_here(name, folder, marked, recorded)
+            if made == "watch":
+                if marked is None and name.startswith(CLASS_PREFIX):
                     # The record goes away with its project. Keep what it proved.
                     mark_folder(folder)
-                expire_files(folder, cutoff, WATCH_FILE)
-            elif not name.startswith(CLASS_PREFIX) and (marked or marked is None and BATCH_DIRECTORY.fullmatch(name)):
-                unknown += expire_batch(output, name, folder, cutoff)
+                expire_files(folder, cutoff, WATCH_FILE, covers)
+            elif made == "batch":
+                unknown += expire_batch(output, name, folder, cutoff, covers)
             elif holds_copies(folder):
                 unknown.append(name)
         except (ApiV2Error, OSError):
@@ -228,11 +284,97 @@ def sweep(output, cutoff, recorded=lambda folder, label: False):
     return sorted(unknown)
 
 
+class CopiesUnknown(Exception):
+    """The copies cannot all be counted. Never shown or confirmed as a number."""
+
+
+def _subfolders(parent):
+    for name in os.listdir(parent):
+        try:
+            fd = os.open(name, DIRECTORY, dir_fd=parent)
+        except OSError as exc:
+            if exc.errno in (errno.ENOTDIR, errno.ELOOP, errno.ENOENT):
+                continue
+            raise
+        try:
+            yield name, fd
+        finally:
+            os.close(fd)
+
+
+def _copied_times(directory, pattern):
+    for name in os.listdir(directory):
+        if not pattern.fullmatch(name):
+            continue
+        try:
+            info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+                continue
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        except FileNotFoundError:
+            continue
+        try:
+            yield int(os.getxattr(fd, ATTRIBUTE))
+        except ValueError:
+            continue
+        except OSError as exc:
+            if exc.errno != getattr(errno, "ENODATA", None):
+                raise
+        finally:
+            os.close(fd)
+
+
+def count_copies(output, recorded=lambda folder, label: False):
+    """The time of every copy ``sweep`` could delete one day. Raises OSError when a folder cannot be read."""
+    for name, folder in _subfolders(output):
+        if name.startswith("."):
+            continue
+        marked = folder_owner(folder)
+        made = _made_here(name, folder, marked, recorded)
+        if made == "watch":
+            yield from _copied_times(folder, WATCH_FILE)
+        elif made == "batch":
+            for _, category in _subfolders(folder):
+                if folder_owner(category) is marked:
+                    yield from _copied_times(category, BATCH_FILE)
+
+
+def _outputs(request):
+    with inspection_folders.registry(request) as db:
+        rows = db.execute("select name, output from folders where output is not null order by name").fetchall()
+    outputs = {}
+    for row in rows:
+        outputs.setdefault(row["output"], []).append(row["name"])
+    return outputs
+
+
+def existing_copies(request, before, covers):
+    """(copies written before ``before``, how many of them ``covers`` leaves out) in every registered output folder."""
+    if not hasattr(os, "getxattr"):
+        return 0, 0  # no copy was ever marked here
+    deadline, total, left_out = time.monotonic() + COUNT_SECONDS, 0, 0
+    for names in _outputs(request).values():
+        recorded = partial(recorded_by_run, request.app.state.project_dir, names)
+        try:
+            with inspection_folders.registered(request, "output", names[0]) as (_, fd):
+                for copied_at in count_copies(fd, recorded):
+                    if time.monotonic() > deadline:
+                        raise CopiesUnknown("출력 폴더에 사본이 많아 제한 시간 안에 모두 세지 못했습니다.")
+                    if copied_at < before:
+                        total += 1
+                        left_out += not covers(copied_at)
+        except (ApiV2Error, OSError) as exc:
+            raise CopiesUnknown(f"출력 폴더 ‘{names[0]}’의 사본을 모두 읽을 수 없습니다.") from exc
+    return total, left_out
+
+
 def start(app):
     """At server start, and again when a period is saved. The loop reads the period on every pass."""
     global _data_folder
     project_dir = getattr(app.state, "project_dir", None)
     root = _data_folder = Path(project_dir).resolve().parent if project_dir else None
+    if root is not None:
+        note_environment(root)
     if not retention_days(root) or getattr(app.state, "copy_retention_loop", None) is app.state.inspection_shutdown:
         return
     if not hasattr(os, "setxattr"):
@@ -246,19 +388,12 @@ def start(app):
     def loop():
         while not stop.is_set():
             try:
-                days = retention_days(root)
-                rows = []
-                if days:
-                    with inspection_folders.registry(request) as db:
-                        rows = db.execute("select name, output from folders where output is not null order by name").fetchall()
-                outputs = {}
-                for row in rows:
-                    outputs.setdefault(row["output"], []).append(row["name"])
-                for output, names in outputs.items():
+                now = rule(root)
+                for output, names in (_outputs(request) if now.days else {}).items():
                     recorded = partial(recorded_by_run, app.state.project_dir, names)
                     try:
                         with inspection_folders.registered(request, "output", names[0]) as (_, fd):
-                            unknown = sweep(fd, time.time() - days * 86400, recorded)
+                            unknown = sweep(fd, time.time() - now.days * 86400, recorded, now.covers)
                         if unknown != reported.get(output, []):
                             reported[output] = unknown
                             if unknown:

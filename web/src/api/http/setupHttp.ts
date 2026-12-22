@@ -186,8 +186,8 @@ export function createHttpSetup(http: Http): SetupApi {
       json<BackupControls>('/server/backups/drill', 'POST', { password }),
     cancelBackupDrill: () => json<BackupControls>('/server/backups/drill', 'DELETE'),
     getCopyRetention: () => http.get<CopyRetention>('/server/copy-retention'),
-    setCopyRetention: (password, days) =>
-      json<CopyRetention>('/server/copy-retention', 'PUT', { password, days }),
+    setCopyRetention: (password, days, earlier) =>
+      json<CopyRetention>('/server/copy-retention', 'PUT', { password, days, ...earlier }),
     getUpgradeReadiness: () => http.get<UpgradeReadiness>('/server/upgrade-readiness'),
     runUpgradeCheck: () => json<UpgradeReadiness>('/server/upgrade-readiness/check', 'POST'),
   };

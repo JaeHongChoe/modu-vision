@@ -74,8 +74,10 @@ function fieldChange(
   if (scope !== 'anomaly' && scope !== 'inspection' && scope !== 'sorting' && scope !== 'stored')
     return null;
   const { lines, h1, h2, p1, p2, m1, m2 } = values;
+  // 두 사람 확인은 꺼짐(0) 또는 모든 합격(100)이다. 이전 판이 저장한 1–99도 켜짐으로 읽는다.
+  const on = second ? 100 : 0;
   lines.push(
-    `${settings.second.summary} ${second}%. ${M.actual(Math.max(second, p1), Math.max(second, p2))}`,
+    `${settings.second.summary} ${settings.second.state(second)}. ${M.actual(Math.max(on, p1), Math.max(on, p2))}`,
   );
   if (scope === 'stored') return [...lines, F.storedSampling];
   if (scope === 'sorting') lines.push(F.savedSampling);
@@ -188,9 +190,9 @@ export function settingsChange({ tool, target }: ApprovalItem): string[] | null 
       const audit = target.otherSamplePercent;
       if (!int(audit, 1, 100)) return null;
       return [
-        `${S.percent} · ${before === after ? S.now(before) + ' · ' + M.same : M.secondChange(before, after)}`,
+        `${S.percent} · ${Boolean(before) === Boolean(after) ? S.now(before) + ' · ' + M.same : M.secondChange(before, after)}`,
         ...lines,
-        `${F.fieldName.audit} ${audit}%. ${M.actual(Math.max(audit, before), Math.max(audit, after))}`,
+        `${F.fieldName.audit} ${audit}%. ${M.actual(Math.max(audit, before ? 100 : 0), Math.max(audit, after ? 100 : 0))}`,
       ];
     }
     case 'set_retention': {

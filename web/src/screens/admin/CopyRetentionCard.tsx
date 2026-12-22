@@ -16,12 +16,34 @@ export function CopyRetentionCard({ team }: { team: boolean }) {
   const setting = useCopyRetention();
   const save = useSetCopyRetention();
   const [text, setText] = useState<string | null>(null);
+  const [include, setInclude] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
   useSettingsAnchor('copy-retention-title', !setting.isPending, 'start');
   const s = setting.data;
   const shown = text ?? (s?.days == null ? '' : String(s.days));
   const days = wholeNumber(shown, 0, 36500);
-  const deletes = days !== null && days > 0 && (!s?.days || days < s.days);
-  const changed = days !== null && (days !== s?.days || s.source === 'environment');
+  // 기간을 그대로 두면 이미 적용 중인 사본은 그대로 적용한다. 바꾸면 있는 사본 모두에 대해 다시 묻는다.
+  const known = s?.appliesAfter != null || s?.includedCopies != null;
+  const earlier = days === s?.days && known ? s?.uncoveredCopies : s?.existingCopies;
+  const asks = Boolean(days) && earlier !== 0;
+  const includes = asks && include && earlier != null;
+  const changed =
+    days !== null &&
+    (days !== s?.days || s.source === 'environment' || (days > 0 && !known) || includes);
+  const edit = () => {
+    save.reset();
+    setInclude(false);
+    setConfirmed(false);
+  };
+  const saved = {
+    onSuccess: () => {
+      setText(null);
+      setInclude(false);
+      setConfirmed(false);
+    },
+    // 그사이 사본 수가 달라졌으면 새로 센 수를 다시 확인하게 한다.
+    onError: () => setConfirmed(false),
+  };
   return (
     <section
       aria-labelledby="copy-retention-title"
@@ -57,6 +79,17 @@ export function CopyRetentionCard({ team }: { team: boolean }) {
               </span>
             </p>
           )}
+          {Boolean(s.days) && (
+            <p className={known ? 'small' : 'prelabel-note warn'}>
+              {s.includedCopies != null
+                ? M.coversAll(s.includedCopies)
+                : s.appliesAfter
+                  ? M.covers(formatEventTime(s.appliesAfter) ?? s.appliesAfter)
+                  : M.coversUnknown}{' '}
+              {known && Boolean(s.uncoveredCopies) && M.left(s.uncoveredCopies!)}
+            </p>
+          )}
+          {s.countError && <p className="prelabel-note warn">{s.countError}</p>}
           <p className="small muted">{M.precedence(s.environmentDays)}</p>
           {s.error && s.days == null && (
             <p role="alert" className="prelabel-note warn">
@@ -68,7 +101,7 @@ export function CopyRetentionCard({ team }: { team: boolean }) {
               label={M.title}
               submit={M.submit}
               busy={save.isPending}
-              disabled={!changed}
+              disabled={!changed || (includes && !confirmed)}
               error={save.error}
               extra={
                 s.source === 'saved'
@@ -76,12 +109,24 @@ export function CopyRetentionCard({ team }: { team: boolean }) {
                       label: M.clear,
                       disabled: s.environmentDays == null,
                       onSubmit: (password) =>
-                        save.mutate({ password, days: null }, { onSuccess: () => setText(null) }),
+                        save.mutate(
+                          { password, days: null, earlier: { includeEarlier: false } },
+                          saved,
+                        ),
                     }
                   : undefined
               }
               onSubmit={(password) =>
-                save.mutate({ password, days }, { onSuccess: () => setText(null) })
+                save.mutate(
+                  {
+                    password,
+                    days,
+                    earlier: includes
+                      ? { includeEarlier: true, earlierCopies: earlier, countedAt: s.countedAt }
+                      : { includeEarlier: false },
+                  },
+                  saved,
+                )
               }
             >
               <div className="field">
@@ -95,7 +140,7 @@ export function CopyRetentionCard({ team }: { team: boolean }) {
                   aria-invalid={days === null}
                   aria-describedby="copy-retention-hint"
                   onChange={(event) => {
-                    save.reset();
+                    edit();
                     setText(event.target.value);
                   }}
                 />
@@ -104,7 +149,47 @@ export function CopyRetentionCard({ team }: { team: boolean }) {
                 </span>
               </div>
               {days === null && <FormError>{M.invalid}</FormError>}
-              {deletes && <p className="prelabel-note warn">{M.shorter}</p>}
+              {asks && (
+                <fieldset className="stack">
+                  <legend>{M.earlier}</legend>
+                  <p className="small muted">{M.earlierLead(earlier)}</p>
+                  <label className="radio-line">
+                    <input
+                      type="radio"
+                      name="copy-retention-earlier"
+                      checked={!includes}
+                      onChange={edit}
+                    />
+                    <span>{M.earlierKeep}</span>
+                  </label>
+                  <label className="radio-line">
+                    <input
+                      type="radio"
+                      name="copy-retention-earlier"
+                      checked={includes}
+                      disabled={earlier == null}
+                      onChange={() => {
+                        edit();
+                        setInclude(true);
+                      }}
+                    />
+                    <span>{M.earlierInclude}</span>
+                  </label>
+                  {includes && (
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={confirmed}
+                        onChange={(event) => setConfirmed(event.target.checked)}
+                      />
+                      <span>{M.earlierConfirm(earlier)}</span>
+                    </label>
+                  )}
+                </fieldset>
+              )}
+              {s.source === 'saved' && Boolean(s.environmentDays) && (
+                <p className="hint">{M.clearNote(s.environmentDays!)}</p>
+              )}
               {save.isSuccess && (
                 <p className="small form-ok" role="status">
                   {M.done}

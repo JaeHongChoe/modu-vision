@@ -71,6 +71,40 @@ test('복원 점검은 취소하거나 끝까지 실행할 수 있고 복원한 
   if (shots) await page.screenshot({ path: `${shots}/storage.png`, fullPage: true });
 });
 
+test('보관 기한은 이미 있는 사본에 적용할지 묻고, 적용하면 사본 수를 확인받는다', async ({
+  page,
+}) => {
+  await page.goto('/admin/storage?fake=fast&record=team-backups');
+  const card = page.getByRole('region', { name: '출력 사본 보관 기한' });
+  const days = card.getByLabel('보관 일수');
+  const save = card.getByRole('button', { name: '저장', exact: true });
+  const password = card.getByLabel('본인 비밀번호 · 출력 사본 보관 기한');
+  const earlier = card.getByRole('group', { name: '이미 있는 사본' });
+  await expect(earlier).toHaveCount(0);
+  await days.fill('30');
+  await expect(earlier).toContainText('제품이 만든 사본 1,284장이 이미 있습니다.');
+  await expect(earlier.getByLabel('저장한 뒤에 만든 사본에만 적용')).toBeChecked();
+  await password.fill(PASSWORD);
+  await save.click();
+  await expect(card).toContainText('현재 30일');
+  await expect(card).toContainText('그 전에 만든 사본 1,284장은 지우지 않습니다.');
+
+  await earlier.getByLabel('이미 있는 사본에도 적용').check();
+  await expect(save).toBeDisabled();
+  await earlier.getByRole('checkbox', { name: /^이미 있는 사본 1,284장에도 적용합니다\./ }).check();
+  // 일수를 고치면 확인한 내용이 달라지므로 다시 고르고 확인한다.
+  await days.fill('60');
+  await expect(earlier.getByLabel('저장한 뒤에 만든 사본에만 적용')).toBeChecked();
+  await earlier.getByLabel('이미 있는 사본에도 적용').check();
+  await expect(save).toBeDisabled();
+  await earlier.getByRole('checkbox').check();
+  if (shots) await page.screenshot({ path: `${shots}/copy-retention.png`, fullPage: true });
+  await password.fill(PASSWORD);
+  await save.click();
+  await expect(card).toContainText('기한을 정할 때 이미 있던 사본 1,284장도 포함하여 적용합니다.');
+  await expect(earlier).toHaveCount(0);
+});
+
 test('단일 사용자 설치에는 서버 관리 작업과 업그레이드 준비가 없다', async ({ page }) => {
   await page.goto('/admin/storage?fake=fast');
   await expect(page.getByRole('region', { name: '백업', exact: true })).toContainText(

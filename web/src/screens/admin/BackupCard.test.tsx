@@ -49,6 +49,14 @@ describe('백업 파일 전체 크기', () => {
     expect(page()).toContain(M.lowSpace);
   });
 
+  it('다음 예약 백업 때 지울 업그레이드 전 백업의 이름을 미리 보인다', () => {
+    expect(page()).not.toContain('업그레이드 전 백업 1개를 지웁니다');
+    data.files!.upgradesToRemove = ['20261201T010203Z-0123456789ab-Abcdefgh.tar.gz'];
+    const html = page();
+    expect(html).toContain('다음 예약 백업이 성공하면 업그레이드 전 백업 1개를 지웁니다.');
+    expect(html).toContain('20261201T010203Z-0123456789ab-Abcdefgh.tar.gz');
+  });
+
   it('폴더를 읽지 못하면 크기를 0으로 보이지 않는다', () => {
     data.files = null;
     expect(page()).toContain(M.filesUnknown);

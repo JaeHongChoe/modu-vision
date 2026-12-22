@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend import server_settings
 from backend.api.v2 import inspection, inspection_retention
 from backend.tests.test_api_v2 import create, server  # noqa: F401
 from backend.tests.test_inspection_runs import sorting_folders, terminal  # noqa: F401
@@ -187,6 +188,8 @@ def test_the_service_log_names_the_folders_it_kept_once(live, monkeypatch, caplo
     file.rename(output / "보관" / file.name)
     for folder in output.glob("분류 · *"):
         forget_folders(folder)
+    # The period was in force before the copies were made: the first start with it noted that.
+    server_settings.save(projects.parent, inspection_retention.ENVIRONMENT, 2, "", after=0)
     monkeypatch.setattr(inspection_retention.time, "time", lambda: 2**40)
 
     class Stop:

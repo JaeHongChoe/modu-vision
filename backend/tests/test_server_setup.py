@@ -604,7 +604,8 @@ def test_the_backup_folder_shows_what_it_holds_and_when_the_next_backup_will_not
     for free, fits in ((510, True), (509, False)):
         monkeypatch.setattr(disk_space, "capacity", lambda path, free=free: (10000, free, 10))
         found = backup_overview(tmp_path, True).files.model_dump()
-        assert found == dict(count=3, bytes=870, keptCount=1, keptBytes=70, nextFits=fits)
+        assert found == dict(count=3, bytes=870, keptCount=1, keptBytes=70, nextFits=fits,
+                             upgradesToRemove=[])
     assert sorted(tmp_path.rglob("*")) == before, "nothing is deleted"
 
 
