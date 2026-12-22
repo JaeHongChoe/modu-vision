@@ -65,12 +65,35 @@ def yolo_line(cls, box, mask, width, height):
         yield f"{cls} " + " ".join(f"{n:.12g}" for n in ((x+w/2)/width,(y+h/2)/height,w/width,h/height))
 
 
-def archive(state, task, format):
+LEFT_OUT = "제외한 사진.txt"
+
+
+def left_out_sentence(count):
+    return (f"방향 정보가 있는 사진 {count:,}장은 제외했습니다. 이름표의 위치는 바로 세운 사진 기준이어서, "
+            "원본 파일을 저장된 방향대로 읽는 프로그램에서는 위치가 어긋납니다.")
+
+
+def _turned(project, state):
+    """The photos whose stored file is not in the frame of its labels: this archive names the originals only."""
+    from .evaluation_orientation import turned
+
+    found = set()
+    for pid, photo in state["photos"].items():
+        if photo.get("width") and photo.get("height"):
+            try:
+                if turned(store.photo_path(project, photo)):
+                    found.add(pid)
+            except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+                found.add(pid)  # nobody can say which frame a photo has that cannot be read
+    return found
+
+
+def archive(state, task, format, *, left_out=()):
     labels = store.all_labels(state)
     files = []
     for pid, photo in state["photos"].items():
         labels.extend(c for c in (photo.get("pendingLabel"),) if c and c not in labels)
-        if photo.get("width") and photo.get("height"):
+        if photo.get("width") and photo.get("height") and pid not in left_out:
             files.append((pid, photo))
     ids = {cls: i for i,cls in enumerate(labels)}
     manifest, annotations = [], []
@@ -122,6 +145,9 @@ def archive(state, task, format):
             bundle.writestr("data.yaml", yaml.safe_dump({"names":labels}, allow_unicode=True))
             bundle.writestr("classes.txt", "\n".join(labels))
         bundle.writestr("photos.json", json.dumps(manifest, ensure_ascii=False))
+        if left_out:
+            names = sorted(state["photos"][pid]["file"] for pid in left_out)
+            bundle.writestr(LEFT_OUT, "\n".join([left_out_sentence(len(names)), "", *names, ""]))
     return output.getvalue()
 
 
@@ -129,5 +155,9 @@ def archive(state, task, format):
             responses={200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}})
 def export_labels(project_id: str, format: Literal["coco","yolo","yolo_obb","dota","labelme"], request: Request):
     project = routes._project(request)
-    return Response(archive(store.read_state(project), project["task"], format), media_type="application/zip",
-                    headers={"Content-Disposition": f'attachment; filename="labels-{format}.zip"'})
+    state = store.read_state(project)
+    # A label of a whole photo has no position, so only positions need one frame.
+    left_out = _turned(project, state) if project["task"] in ("detection", "segmentation") else ()
+    return Response(archive(state, project["task"], format, left_out=left_out), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="labels-{format}.zip"',
+                             **({"X-Photos-Left-Out": str(len(left_out))} if left_out else {})})

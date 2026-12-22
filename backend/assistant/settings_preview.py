@@ -14,7 +14,16 @@ SETTINGS = {
     "set_retention": "/retention",
 }
 UNAVAILABLE = "적용할 설정을 확인할 수 없습니다. 화면에서 항목과 값을 확인한 뒤 다시 요청하십시오."
-CHANGED = "확인한 프로젝트나 설정이 바뀌어 저장하지 않았습니다. 현재 값을 확인한 뒤 다시 요청하십시오."
+
+
+def changed(name, before=None, after=None):
+    from backend.api.v2 import approval_revision
+
+    labels = {"review_settings": "두 사람 확인 비율", "field_settings": "현장 표본 확인 설정",
+              "set_retention": "최근 모델 보관 수", "drift_thresholds": "변화 감지 기준"}
+    names = [approval_revision.FIELDS[key] for key in (before or {})
+             if key in approval_revision.FIELDS and before[key] != after.get(key)]
+    return approval_revision.message(names or [labels[name]])
 
 
 def _schema(name):
@@ -49,6 +58,8 @@ def request_settings(name, body):
         expected = values.pop("expected", None)
         if expected is not None:
             target["expectedSettings"] = _checked(schema, expected, complete=True)
+    if name == "review_settings" and values.get("secondCheckBlind", True) is None:
+        raise HTTPException(422, UNAVAILABLE)
     target["requestedSettings"] = _checked(schema, values)
     if name == "drift_thresholds":
         if "revision" not in values or len(values) < 2:
@@ -58,7 +69,7 @@ def request_settings(name, body):
     return target
 
 
-async def _current(run, base, name):
+async def current(run, base, name):
     response = await run["client"].get(base + SETTINGS[name])
     if not response.is_success:
         raise HTTPException(response.status_code, "현재 설정을 읽지 못했습니다.")
@@ -84,22 +95,22 @@ def _sample_scope(task, variant):
 
 
 async def preview_settings(run, base, name, target, project):
-    previous = await _current(run, base, name)
+    previous = await current(run, base, name)
     if target.get("expectedSettings", previous) != previous:
-        raise HTTPException(412, CHANGED)
+        raise HTTPException(412, changed(name, target["expectedSettings"], previous))
     preview = {"previousSettings": previous, "nextSettings": {**previous, **target["requestedSettings"]}}
     if name == "drift_thresholds":
         requested = target["requestedSettings"]
         if requested["revision"] != previous["revision"]:
-            raise HTTPException(412, CHANGED)
+            raise HTTPException(412, changed(name))
         schema = _schema(name)
         preview["nextSettings"] = schema(**previous).applying(schema(**requested)).model_dump()
     # The operating sample floor uses the higher of the two percentages.
     if name == "field_settings":
         preview["sampleScope"] = _sample_scope(project.get("task"), run.get("project_settings", {}).get("variant"))
-        preview["otherSamplePercent"] = (await _current(run, base, "review_settings"))["secondCheckPercent"]
+        preview["otherSamplePercent"] = (await current(run, base, "review_settings"))["secondCheckPercent"]
     elif name == "review_settings":
-        preview["otherSamplePercent"] = (await _current(run, base, "field_settings"))["fieldAuditPercent"]
+        preview["otherSamplePercent"] = (await current(run, base, "field_settings"))["fieldAuditPercent"]
     return preview
 
 
@@ -120,15 +131,17 @@ def guard_update(name, project_id, revision):
     if name not in SETTINGS:
         yield
         return
-    from backend.api.v2 import routes, store
+    from backend.api.v2 import approval_revision, store
     from backend.api.v2.errors import ApiV2Error
 
     if not revision:
-        raise HTTPException(412, CHANGED)
+        raise HTTPException(412, changed(name))
 
     def check(project, state):
-        if project.get("id") != project_id or routes._approval_revision(state) != revision:
-            raise ApiV2Error(412, "revision_changed", CHANGED)
+        current_revision = approval_revision.revision(state)
+        if project.get("id") != project_id or current_revision != revision:
+            names = approval_revision.changed(revision, current_revision)
+            raise ApiV2Error(412, "revision_changed", approval_revision.message(names or ["프로젝트 번호"]))
 
     token = store.check_before_update.set(check)
     try:

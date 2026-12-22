@@ -14,6 +14,21 @@ it('원래 이름표를 그대로 쓸 때와 이름을 합칠 때의 안내를 �
   );
 });
 
+it('같게 보이는 철자와 지원하지 않는 이름표 형식을 한국어 한 문장으로 말한다', () => {
+  expect(exchange.spelling('긁힘·', 1, '긁힘')).toBe(
+    '‘긁힘·’ 이름표 1개는 ‘긁힘’ 이름표와 같게 보입니다.',
+  );
+  expect(friendlyMessage('label_spellings', 'server')).toContain('같게 보이는 이름표가 있어');
+  const refused = friendlyMessage('invalid_labels', '서버 문장', {
+    relativePath: 'export.json',
+    reason: 'unsupported_format',
+  });
+  expect(refused).toBe(
+    '이 형식은 지원하지 않습니다. 해당 도구에서 COCO 또는 YOLO로 내보낸 뒤 그 파일을 가져오십시오.',
+  );
+  expect(friendlyMessage('invalid_labels', '', { relativePath: 'a.xml' })).toContain('a.xml');
+});
+
 it('사진 한 장과 묶음 전체의 전송 한도를 구별한다', () => {
   expect(friendlyMessage('too_large', '크기 초과')).toContain('50 MiB');
   const message = friendlyMessage('too_large', '크기 초과', {
@@ -21,7 +36,7 @@ it('사진 한 장과 묶음 전체의 전송 한도를 구별한다', () => {
     limitBytes: 256 * 1024 ** 2,
   });
   expect(message).toContain('256 MiB');
-  expect(message).toContain('짝을 맞춰');
+  expect(message).toContain('서버에 등록한 폴더');
   expect(message).not.toContain('50 MiB');
 });
 

@@ -7,6 +7,7 @@ import type { ExchangeApi, LabelImportOptions, LabelPreview, LabelSource } from 
 import type { SiteApi } from '../site';
 import type { GPUInventory, GPUSettings } from '../gpu';
 import type {
+  AllowedFolder,
   FolderRegistry,
   HomeSummary,
   RegisteredFolder,
@@ -151,8 +152,11 @@ export function createHttpExchange(http: Http): ExchangeApi {
       await http.post(`${base(projectId)}/jobs/${encodeURIComponent(jobId)}/cancel`);
     },
     async exportLabels(projectId, format) {
-      const blob = await http.blob(`${base(projectId)}/label-exports/${format}`);
-      return { blob, filename: `labels-${format}.zip` };
+      const { blob, headers } = await http.blobWithHeaders(
+        `${base(projectId)}/label-exports/${format}`,
+      );
+      const leftOut = Number(headers.get('X-Photos-Left-Out') ?? 0);
+      return { blob, filename: `labels-${format}.zip`, ...(leftOut > 0 ? { leftOut } : {}) };
     },
   };
 }
@@ -251,18 +255,32 @@ export function createHttpSite(
         },
         body: JSON.stringify({ name, outputName }),
       }),
+    addAllowedFolder: (body) =>
+      http.json<AllowedFolder>('/server/inspection-folders/roots', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    async removeAllowedFolder(id) {
+      await http.deleteEmpty(`/server/inspection-folders/roots/${encodeURIComponent(id)}`, {});
+    },
     async removeServerFolder(id, revision) {
       await http.deleteEmpty(
         `/server/inspection-folders/${encodeURIComponent(id)}`,
         revision != null ? { 'X-Modu-Folder-Revision': revision } : {},
       );
     },
-    async getHome() {
+    async getHome(signal) {
       // 라인 결정의 알림은 저장된 라인 사진을 연다 (GET /projects/{id}/line-decisions/{lineDecisionId}/photo).
       const projects: HomeSummary['items'] = [];
       let storageWarning: HomeSummary['storageWarning'] = null;
       let trainingDevice: HomeSummary['trainingDevice'] = null;
-      for await (const page of http.pages<HomeSummary>('/home', (p) => p.items.length, 500)) {
+      for await (const page of http.pages<HomeSummary>(
+        '/home',
+        (p) => p.items.length,
+        500,
+        signal,
+      )) {
         projects.push(...page.items);
         storageWarning ??= page.storageWarning;
         trainingDevice ??= page.trainingDevice;

@@ -18,6 +18,8 @@ Where the region applies:
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from functools import lru_cache
 from math import isfinite
@@ -176,12 +178,27 @@ def digest_of(region):
     return geometry.digest(region) if region else geometry.WHOLE_PHOTO
 
 
+_in_force = ContextVar("inspection_region_in_force", default=None)
+
+
+@contextmanager
+def using(region):
+    """Every prediction and preview inside this block applies ``region`` (None: the whole photo), read once before it."""
+    token = _in_force.set((region,))
+    try:
+        yield
+    finally:
+        _in_force.reset(token)
+
+
 def for_prediction(project, policy_state=None):
-    """The region a prediction applies: the one frozen with the run, else the current one."""
+    """The region a prediction applies: the one frozen with the run, the one of this answer, else the current one."""
     if project.get("task") not in SUPPORTED:
         return None
     if policy_state is not None and KEY in policy_state:
         return policy_state[KEY]
+    if held := _in_force.get():
+        return held[0]
     return store.metadata(project)[0].get(KEY)
 
 
@@ -442,14 +459,19 @@ def check_approval(project, model_id, state, expected_revision):
             gate = runtime.metadata.get("passGate")
             if len(normal) != 1 or (gate is not None and gate.get("normalClass") not in normal):
                 raise ApiV2Error(409, "normal_label_changed",
-                                 "정상 이름표가 학습 당시와 다릅니다. 이름표를 확인하거나 다시 학습하십시오.")
+                                 "양품 이름표가 학습 당시와 다릅니다. 이름표를 확인하거나 다시 학습하십시오.")
     if pass_context(project, model_id, state).get("regionHold"):
         raise ApiV2Error(409, "limitation_changed",
                          "현재 검사 영역에서 시험 사진 전체를 다시 평가하고 놓친 불량이 없어야 자동 합격 기준을 낮추거나 예외를 허용할 수 있습니다.")
 
 
 def approval(state, key):
-    """An old, unscoped exception is usable only where the region has never been edited."""
+    """The stored approval under ``key``, or None. No stored release (a manager exception or an early release of
+    one evaluation) is returned in any model type: none is an authority (exception_policy), so no rule or gate that asks
+    for one can find it. An old, unscoped record of another kind is usable only where the region was never edited."""
+    from .exception_policy import RELEASE_KEYS
+    if key in RELEASE_KEYS:
+        return None
     record = state.get(key)
     if record and record.get("ruleRevision", 0) != state.get("passRuleRevision", 0):
         return None

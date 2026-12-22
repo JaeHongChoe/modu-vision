@@ -1,9 +1,11 @@
 import type { AnomalyThresholds } from './anomaly';
 import type {
   AppliedInspectionRegion,
+  DuplicateFrames,
   InspectionModelSwitch,
   PassCriterion,
   RegionReview,
+  ReplacedPhotos,
 } from './generated';
 import type { Reading } from './reading';
 
@@ -21,7 +23,7 @@ export type InspectionState =
   | 'failed'
   | 'needs_review';
 export type InspectionVerdict = 'OK' | 'NG' | 'REVIEW';
-/** inspection: 합격/불합격/재검, sorting: 종류 분류(정상 이름표가 없는 분류기) */
+/** inspection: 합격/불합격/재검, sorting: 종류 분류(양품 이름표가 없는 분류기) */
 export type InspectionMode = 'inspection' | 'sorting';
 
 /** 접수 시점에 고정된 판정 기준 (이전 검사에서 기록되지 않은 값은 null) */
@@ -77,7 +79,9 @@ export interface InspectionRun {
   closedFailureCount?: number | null;
   /** 사람이 아직 확정하지 않은 재검 수 */
   reviewCount: number;
-  /** 합계가 그대로여도 다른 사람이 확인한 사진이 있으면 달라지는 검사별 판정 기록 번호 */
+  /** 사진 없이 남아 사람이 처리 완료로 닫은 기록 수. counts.REVIEW와 processed에 그대로 들어 있고 reviewCount에는 없다. */
+  handledCount?: number;
+  /** 합계가 그대로여도 다른 사람이 확인하거나 처리 완료로 닫은 기록이 있으면 달라지는 검사별 변경 번호 */
   decisionVersion?: number;
   /** 검사 상세에서 같은 판정에 두 번째 확인이 추가되면 달라지는 이력 번호 */
   secondCheckVersion?: number | null;
@@ -104,12 +108,15 @@ export interface InspectionRun {
   watch?: WatchSettings | null;
   modelSwitches?: InspectionModelSwitch[] | null;
   stopReason?: string | null;
-  /** 시험 검사: 운영 모델이 아닌 모델로 한 일회 검사. 결과는 현장 근거가 되지 않는다. */
+  /** 비운영 검사: 운영 모델이 아닌 모델로 한 일회 검사. 결과는 현장 근거가 되지 않는다. */
   trial?: boolean;
   /** 감시: 안정화·재시도·추론을 기다리는 파일 수 */
   queueLength?: number;
   /** 완료 표시 전이라 위 대기열에 들어가지 않은 파일 수. 폴더를 다 읽지 못한 때는 알 수 없다. */
   waitingForMarker?: number | null;
+  duplicateFrames?: DuplicateFrames | null;
+  /** 검사하기 전에 같은 이름의 새 사진으로 바뀐 사진. 재검과 처리한 수에도 들어 있지만 검사한 것은 아니다. */
+  replacedPhotos?: ReplacedPhotos | null;
   /** 진행 중인 검사의 처리 속도와 남은 시간 (서버가 잰 값, backend/api/v2/progress_estimate.py) */
   pace?: InspectionPace | null;
   /** 판정 근거가 달라졌거나 더는 유효하지 않아 사람이 다시 봐야 하는 사진 수 */
@@ -204,7 +211,7 @@ export interface CarriedDecision {
 
 /** 검사한 사진 한 장 (서버 행). 모르는 필드는 비어 있다. */
 export interface InspectionRow extends AnomalyThresholds {
-  /** 감시 중 기준이 바뀌어도 이 사진에 실제로 적용한 모델과 정상 이름표입니다. */
+  /** 감시 중 기준이 바뀌어도 이 사진에 실제로 적용한 모델과 양품 이름표입니다. */
   modelId?: string | null;
   appliedNormalLabel?: string | null;
   heldModelGood?: boolean;
@@ -237,12 +244,25 @@ export interface InspectionRow extends AnomalyThresholds {
   boxes?: InspectionBox[];
   regions?: InspectionBox[];
   heatmapUrl?: string | null;
+  /** 분류: 모델이 본 곳을 묻는 주소 (열 때만 계산한다. 판정·점수·순서와 무관) */
+  explanationUrl?: string | null;
   /** 영역 분할의 예측 마스크 PNG */
   overlayUrl?: string | null;
   /** 이 사진의 확정 기록 번호. 확정·되돌리기를 보낼 때 그대로 보낸다 (성공하면 1 늘어난다). */
   decisionRevision: number;
   /** 두 사람의 판정이 갈려 바로 전 확정이 풀린 재검에만 해당합니다. */
   returnedForDisagreement?: boolean;
+  /**
+   * 판정을 거두어 재검으로 되돌린 이유. 이어받은 판정의 원래 판정이 바뀌었거나 취소되었을 때, 같은 사진에
+   * 사람이 내린 판정이 서로 다를 때, 사람이 내린 판정을 되돌려 자동 판정으로 돌아가지 않을 때, 이전 버전의
+   * 판정 기록으로 되돌린 판정을 알 수 없을 때 온다. 그 밖의 재검토에는 없다.
+   */
+  returnedFor?:
+    | 'source_decision_changed'
+    | 'conflicting_decisions'
+    | 'decision_undone'
+    | 'legacy_history'
+    | null;
   /** 현재 확정 차수에서 두 사람 확인 대상으로 뽑힌 사진입니다. */
   secondCheck?: 'pending' | 'agreed' | 'disagreed' | 'unmatched' | null;
   /** 서버가 줄인 사진 (긴 변 256 px) */
@@ -254,6 +274,8 @@ export interface InspectionRow extends AnomalyThresholds {
   /** 처리하지 못한 이유 */
   processingError?: string;
   closureReason?: string | null;
+  /** 사진 없이 남은 기록을 닫은 내용. 판정이 아니며 어떤 비율에도 들어가지 않는다. */
+  handled?: { note: string; by: string; at: string } | null;
   /** 이전 검사의 판정을 근거가 같아 이어받았다면 그 검사의 번호. 직접 판정이면 null */
   decisionSourceRun?: string | null;
   decisionSourcePhotoId?: number | null;
@@ -305,6 +327,11 @@ export interface DecisionGuard {
   policyRevision: string;
   closureReason?: string;
   override?: boolean;
+  /**
+   * 확정을 누른 순간까지 사진이 화면에 다 그려져 보인 시간(ms). 화면이 재서 넣고, 서버가 확정과 같은 기록에
+   * 남긴다. 없으면 잰 값이 없는 확정으로 센다 (API·도우미·이전 화면).
+   */
+  visibleMs?: number;
 }
 
 export interface InspectionRowPage {
@@ -324,7 +351,8 @@ export interface InspectionRowQuery {
   awaitingSecond?: boolean;
   /** 두 사람 확인 대기에서 이 사진 번호 바로 앞까지 읽습니다. */
   before?: number;
-  verdict?: InspectionVerdict;
+  /** HANDLED는 current와 함께 쓴다: 처리 완료로 닫은 기록은 어느 판정의 현재 목록에도 없다. */
+  verdict?: InspectionVerdict | 'HANDLED';
   /** 사람이 내린 확정과 재검토 여부까지 반영한 현재 판정으로 거른다. 기본값은 기계의 원래 판정이다. */
   current?: boolean;
   /** defect: 점수가 없는 사진(사람이 꼭 봐야 함) → defectScore 큰 순 → 번호 순. 기본은 번호 순 */
@@ -350,3 +378,9 @@ export const isInterruptedWatch = (run: InspectionRun): boolean =>
 
 export const isOpenRun = (run: InspectionRun): boolean =>
   isActiveRun(run.state) || isInterruptedWatch(run);
+
+/** 사진이 보인 시간(ms)을 서버가 받는 정수로. 잰 값이 없으면 보내지 않는다 (잰 값이 없는 확정으로 센다). */
+export const shownFor = (ms: number | undefined) =>
+  typeof ms === 'number' && Number.isFinite(ms) && ms >= 0
+    ? Math.min(Math.floor(ms), 86_400_000)
+    : undefined;

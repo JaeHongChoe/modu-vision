@@ -45,6 +45,13 @@ function photoChanges(change: Changes) {
   return `사진 ${n}장이 바뀌었습니다(${breakdown(change)}).`;
 }
 
+type Orientation = {
+  status: 'affected' | 'unknown';
+  photos: number;
+  unread: number;
+  canReevaluate: boolean;
+};
+
 export const record = {
   /* 결과·모델 목록의 기록 한 줄 */
   frozen: '숫자는 학습할 때 고정한 사진과 이름표로 낸 값입니다.',
@@ -63,6 +70,30 @@ export const record = {
   lastReview: '마지막으로 다시 평가한 결과',
   reviewDetails: '다시 평가한 기록 보기',
   testUse: (used: number, total: number) => `시험 사진 ${num(total)}장 중 ${num(used)}장 사용`,
+
+  /* 저장한 평가가 검사와 다른 방향으로 읽은 사진 */
+  orientation: ({ status, photos, unread, canReevaluate }: Orientation) => {
+    if (status === 'affected')
+      return canReevaluate
+        ? `평가 사진 중 방향 정보가 있는 ${num(photos)}장을 검사와 다른 방향으로 읽어 이 평가는 검사 성능을 나타내지 않으므로, 다시 평가하고 새 수치가 부족하면 다시 학습하십시오.`
+        : `평가 사진 중 방향 정보가 있는 ${num(photos)}장을 검사와 다른 방향으로 읽어 이 평가는 검사 성능을 나타내지 않으므로, 다시 평가할 시험 사진이 없는 이 모델은 다시 학습하십시오.`;
+    return canReevaluate
+      ? `평가 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 평가가 검사 성능을 나타내는지 알 수 없으므로, 다시 평가하고 새 수치가 부족하면 다시 학습하십시오.`
+      : `평가 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 평가가 검사 성능을 나타내는지 알 수 없으므로, 다시 평가할 시험 사진이 없는 이 모델은 다시 학습하십시오.`;
+  },
+
+  /** 저장한 평가의 수치를 지금의 성능으로 쓰지 않는 자리마다 같은 말로 쓴다 */
+  reevaluateFirst: '다시 평가 필요',
+  earlierRecord: '이전 평가 기록 · 현재 검사 성능 아님',
+  reevaluateWhy: (f: Orientation & { evaluatedAt?: string | null; reevaluatedAt?: string | null }) =>
+    (f.status === 'affected'
+      ? `저장된 평가가 방향 정보가 있는 사진 ${num(f.photos)}장을 검사와 다른 방향으로 읽어 수치를 표시하지 않습니다.`
+      : `저장된 평가에서 사진 ${num(f.unread)}장의 방향을 확인하지 못해 수치를 표시하지 않습니다.`) +
+    (f.reevaluatedAt
+      ? ' 다시 평가한 수치는 결과 확인의 평가 기록에 있습니다. 자동 합격은 다시 학습한 뒤에 열 수 있습니다.'
+      : f.canReevaluate
+        ? ' 결과 확인에서 다시 평가하십시오.'
+        : ' 다시 평가할 시험 사진이 없으므로 다시 학습하십시오.'),
 
   /* 현재 이름표로 다시 평가 */
   reevaluate: '현재 이름표로 다시 평가',

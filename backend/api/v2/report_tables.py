@@ -13,7 +13,8 @@ from PIL import Image, ImageOps
 
 from . import anomaly, inspection, inspection_region, report_cover, report_sorting, review_claims, routes, store, verdict
 from .access import person_formatter
-from .display_names import display_zone, inspection_model_name, local_timestamp, model_number, model_reference, task_title
+from .display_names import (display_zone, inspection_model_name, local_timestamp, model_number, model_reference,
+                            task_title, zone_label)
 from .inspection_evidence import read as read_evidence
 
 DECISIONS = {None:"—","OK":"합격","NG":"불합격","REVIEW":"재검","confirm":"불량 확인","dismiss":"불량 아님"}
@@ -120,6 +121,8 @@ def header(project, model_id, entry, generated, person, zone, *, sorting=False, 
         ["학습 작업자",person(entry.get("created_by"))],
         ["학습 데이터 검토자",", ".join(map(person, entry.get("reviewedBy") or [])) or None],
         ["보고서 생성 시각",local_timestamp(generated, zone)],
+        # Every time in the report is rendered in this zone; the stored records stay in UTC.
+        ["시각 표시 시간대",zone_label(zone)],
     ])
 
 
@@ -375,6 +378,19 @@ def data_change(project, model_id, entry, result):
     return ("있음" if changes[0]["count"] else "없음") if changes else "미측정"
 
 
+def _classification_validation_line(project, model_id, entry, current, facts, validation):
+    """Only pair counts from the same assessment. Older reports can lack the scored rows."""
+    from . import classification_assessment
+    state = dict(current, jobs={model_id: entry}, photos={})
+    assessment = classification_assessment.read(project, state, model_id, entry)
+    raw = "미측정"
+    if (assessment and assessment.policy["counts"] == validation
+            and assessment.facts("test") == facts and (measured := assessment.facts("val"))):
+        raw = f"{measured['misclassifiedDefects']:,}장"
+    return (f"불량을 양품으로 오분류 {raw} · 검증에서 놓친 불량 {validation['missed']:,}장"
+            f" (불량 {validation['defects']:,}장 중, 자동 합격 보류 전)")
+
+
 def make_model(request, project, model_id, generated, job_id=None):
     from . import model_manifests
     result, state, entry, policy, rows, policy_known = model_rows(request, project, model_id)
@@ -410,6 +426,9 @@ def make_model(request, project, model_id, generated, job_id=None):
     info.rows.extend([name+" 사진", (entry.get("splitCounts") or {}).get(key)] for key,name in SPLITS.items())
     if policy.get("regionNotice"):
         info.rows.append(["검사 영역", policy["regionNotice"]])
+    from . import evaluation_orientation
+    if not deleted and (again := evaluation_orientation.required(project, model_id, entry)):
+        return _unproven_model(info, again, policy, sources, sorting=sorting, **cover_facts)
     if (deleted and project["task"] == "classification" and not result.get("evaluationFacts")
             and (result.get("confusion") or result.get("correct") is not None)):
         return report_sorting.retained_model(info, sources, **cover_facts)
@@ -442,8 +461,15 @@ def make_model(request, project, model_id, generated, job_id=None):
         info.rows.append(["집계 제한", "박스 수 한도를 넘은 사진이 있어 놓친 불량과 과검출을 측정하지 못했습니다."])
     if facts:
         info.rows.extend([["불량 사진 집계", SPLITS.get(facts["split"], facts["split"])],
-                          ["집계 사진", facts["total"]], ["불량 사진", facts["defects"]],
-                          ["놓친 불량", facts["missed"] if facts["defects"] else "미측정"]])
+                          ["집계 사진", facts["total"]], ["불량 사진", facts["defects"]]])
+        if facts.get("misclassifiedDefects") is not None:
+            info.rows.append(["불량을 양품으로 오분류", facts["misclassifiedDefects"] if facts["defects"] else "미측정"])
+        info.rows.append(["놓친 불량", facts["missed"] if facts["defects"] else "미측정"])
+        if facts.get("misclassifiedDefects") is not None:
+            validation = (result.get("validationPolicy") or {}).get("counts") or {}
+            if facts["split"] == "test" and validation.get("defects"):
+                info.rows.append(["검증 사진", _classification_validation_line(
+                    project, model_id, entry, cover_facts["current"], facts, validation)])
         if facts.get("missedLocations") is not None:
             # A separate figure, never under the missed-defect name: the photo may still have been rejected.
             info.rows.append(["위치를 찾지 못한 불량 사진", facts["missedLocations"]])
@@ -483,7 +509,7 @@ def make_model(request, project, model_id, generated, job_id=None):
     if spatial:
         title = "박스 최고 확신도" if project["task"] == "detection" else "영역 최고 확신도"
         columns = ("사진", "정답", title, "현재 기준 보류 전", "운영 판정", "찾지 못한 위치 수", "잘못 찾은 위치 수")
-    name = ("시험 검사 결과" if policy.get("trainingNotice") else
+    name = ("비운영 검사 결과" if policy.get("trainingNotice") else
             "이전 영역 기준" if policy.get("regionMismatch") else report_cover.MODEL_DECISION)
     columns = tuple(name if c == "운영 판정" else c for c in columns)
     if evaluation and not policy.get("regionMismatch"):
@@ -527,6 +553,37 @@ def make_model(request, project, model_id, generated, job_id=None):
     tables = Tables([info,class_counts(project["task"],result,rows,limited=limited),evidence])
     tables.cover = report_cover.model_cover(**cover_facts, rows=rows, policy=policy, policy_known=policy_known,
                                             sources=sources)
+    return tables
+
+
+AGAIN = "다시 평가 필요"
+
+
+def _unproven_model(info, again, policy, sources, *, sorting, result, zone, **cover_facts):
+    """No current figure from an evaluation that did not measure what inspection judges. Its counts are kept as a
+    dated record in a table of their own."""
+    from . import evaluation_orientation
+    reason = evaluation_orientation.sentence(again)
+    figures = ("다르게 분류", "재검 예상") if sorting else ("놓친 불량", "과검출", "재검")
+    note = reason + (" 다시 평가한 결과는 결과 화면의 평가 기록에 있습니다." if again["reevaluatedAt"]
+                     else " 다시 평가하십시오." if again["canReevaluate"] else " 다시 평가할 시험 사진이 없으므로 다시 학습하십시오.")
+    info.rows.extend([[AGAIN, note]] + [[name, AGAIN] for name in figures])
+    facts = result.get("evaluationFacts") or {}
+    record = Table("이전 평가 기록 · 현재 검사 성능 아님", ("항목", "값"))
+    record.rows.extend([
+        ["평가 시각", local_timestamp(again["evaluatedAt"], zone) or "기록 없음"],
+        ["평가 사진", facts.get("total", result.get("total"))],
+        *([] if sorting else [["불량 사진", facts.get("defects", "미측정")],
+                              ["놓친 불량", facts.get("missed") if facts.get("defects") else "미측정"]]),
+        ["정답과 같게 분류한 사진", result.get("correct")], ["사용 제한", reason]])
+    tables = Tables([info, record])
+    bare = {k: v for k, v in result.items() if k not in ("evaluationFacts", "confusion", "photos", "mistakes")}
+    cover = report_cover.model_cover(**cover_facts, zone=zone, result=bare, rows=[], policy=policy, policy_known=False,
+                                     sources=sources)
+    cover.kpis = [report_cover.Kpi(name, AGAIN, reason, "review")
+                  for name in (figures if sorting else ("놓친 불량", "재검률", "과검출"))]
+    cover.notes = [f"저장된 평가: {note}"]
+    tables.cover = cover
     return tables
 
 
@@ -668,7 +725,7 @@ def make_inspection(request, project, root, generated, job_id=None):
         periods = InspectionPeriods(db, spec, zone)
         if periods.ends:
             info.rows.insert(2, ["검사 기준 변경", f"{len(periods.ends):,}회 · 아래 모델과 기준은 마지막 구간입니다. 구간별로 ‘검사 기준 변경 기록’을 확인하십시오."])
-        basis = "시험 검사 및 사용자 확인 이력 · 현장 판정 아님" if spec.get("trial") else "현장 검사 및 사용자 판정 이력"
+        basis = "비운영 검사 및 사용자 확인 이력 · 현장 판정 아님" if spec.get("trial") else "현장 검사 및 사용자 판정 이력"
         info.rows.extend([["검사 작업",jid],["검사 접수 시각",timestamp(spec.get("createdAt"))],
                           ["입력 폴더",spec.get("folder")],["집계 근거",basis],
                           ["시험 사진","해당 없음"]])

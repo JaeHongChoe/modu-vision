@@ -46,15 +46,18 @@ def test_release_bound_counts_parts_and_requires_59_independent_defects():
     assert missed["additionalZeroMissDefectsNeeded"] > 0
 
 
-def test_override_is_specific_to_the_observed_release_evidence():
+def test_no_override_releases_a_classification_candidate_even_with_matching_evidence():
+    # A release written for exactly the evidence observed (same model, cutoff, counts and target) used to open
+    # automatic pass; since the policy "a defect must never be missed" only a new evaluation or verified field
+    # evidence does, so the record is ignored whatever it says.
     from backend.api.v2.classification_gate import policy
     meta = {"classes": ["ok","ng"], "passGate": {"normalClass": "ok", "cutoff": .9}}
     record = dict(enabled=True, modelId="m", threshold=.9, reason="miss_bound_exceeded",
                   missRateTarget=.05, independentDefects=1, independentMisses=0)
     rows = [["ng","ng",.99],["ng","ok",.99]]
     state = {"autoOkOverride": record}
-    assert not policy(rows, {"ok"}, meta, ["part",None], state, "m")["reviewAllNormal"]
-    assert policy(rows, {"ok"}, meta, ["part","other"], state, "m")["reviewAllNormal"]
+    for groups in (["part", None], ["part", "other"]):
+        assert policy(rows, {"ok"}, meta, groups, state, "m")["reviewAllNormal"], groups
 
 
 def test_new_anomaly_evidence_gate_uses_independent_parts_and_keeps_good_only_mode():
@@ -91,24 +94,27 @@ def test_crossfit_cutoff_respects_target_and_independent_training_groups():
 
 
 def test_live_operating_evidence_is_scoped_to_requested_model(monkeypatch, tmp_path):
-    from backend.api.v2 import routes
+    from backend.api.v2 import evaluation_orientation, routes
+    from backend.api.v2.store import miss_rate_target as store_target
     from backend.engine import getitune_runtime
-    target = {"missRateTarget": .3}
+    target = {"missRateTarget": .05}
     monkeypatch.setattr(routes.store, "read_state", lambda project: target)
     monkeypatch.setattr(getitune_runtime, "classifier", lambda model_id, root: model_id)
+    # These stand-in projects have no folder; which way round the evaluation read its photos is tested elsewhere.
+    monkeypatch.setattr(evaluation_orientation, "stands", lambda project, model_id: True)
     def facts(model, state):
         assert model == "designated"
-        return dict(independentDefects=12, independentMisses=0, missRateUpper95=.221,
-                    reason=None if state["missRateTarget"] >= .221 else "miss_bound_exceeded")
+        return dict(independentDefects=12, independentMisses=0, missRateUpper95=.04,
+                    reason=None if store_target(state) >= .04 else "miss_bound_exceeded")
     monkeypatch.setattr(routes, "_validation_policy", facts)
     monkeypatch.setattr(routes, "_anomaly_data", lambda project, model, state: (None, [], facts(model, state)))
     for task in ("classification", "anomaly"):
         project = dict(task=task, models_dir=tmp_path)
         assert routes._operating_evidence(project, "old", {})["status"] == "no_evidence"
-        stored = {"missRateUpper95": .221}
+        stored = {"missRateUpper95": .04}
         if task == "classification":
             stored = {"validationPolicy": stored}
-        for value, status in ((.3, "open"), (.05, "held")):
+        for value, status in ((.05, "open"), (.02, "held")):
             target["missRateTarget"] = value
             view = routes._operating_evidence(project, "designated", stored)
             assert (view["modelId"], view["caught"], view["missRateTarget"], view["status"]) == ("designated",12,value,status)

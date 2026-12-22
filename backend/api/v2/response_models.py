@@ -6,12 +6,15 @@ from pydantic import BaseModel, ConfigDict
 from backend.engine.oriented_geometry import RotatedBox
 from .access import EffectiveAccess
 from .designation import PassCriterion, ValidationFacts
+from .evaluation_orientation import EvaluationOrientation
 from .inspection_contract import PatchCandidate
 from .enhancement_options import ResolvedEnhancementRecipe
 from .model_kind import ModelKind
 from .model_timing import ModelTiming
 from .progress_estimate import TimeEstimate
 from .synthesis_options import Synthesis
+from .duplicate_labels import DuplicateConflicts
+from .training_cost import LargePhotoEstimate
 from .training_settings import Advanced
 
 ProjectTask = Literal["classification", "detection", "segmentation", "anomaly", "text_reading", "image_enhancement"]
@@ -234,6 +237,7 @@ class MaskPhotoResponse(BaseModel):
     maskUrl: str
     labelMeUrl: str
     maskClasses: list[str]
+    defectPixels: dict[str, int] | None = None
     width: int
     height: int
     revision: int
@@ -345,7 +349,16 @@ class TrainingDeviceState(BaseModel):
     action: str | None = None
 
 
+class DesignationBlocker(BaseModel):
+    """A model trained this way cannot be designated for operation. Starting the training needs the person's confirmation."""
+    code: Literal["pretrained_required"]
+    message: str
+    howToRegister: str
+
+
 class TrainingPreflightResponse(BaseModel):
+    designationBlocker: DesignationBlocker | None = None
+    largePhotos: LargePhotoEstimate | None = None
     initializationWarning: str | None = None
     initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
     device: str
@@ -361,6 +374,9 @@ class TrainingLabelChecks(BaseModel):
 
 
 class TrainingEstimateResponse(Extensible):
+    conflictingDuplicates: DuplicateConflicts | None = None
+    designationBlocker: DesignationBlocker | None = None
+    largePhotos: LargePhotoEstimate | None = None
     labelChecks: TrainingLabelChecks | None = None
     initializationWarning: str | None = None
     initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
@@ -477,8 +493,27 @@ class ExplanationPhoto(BaseModel):
     name: str
     split: Literal["val", "test"]
     originalUrl: str
-    heatmapUrl: str
+    explanationUrl: str
     heatmapLabel: str
+    # The model's own answer is the good class. None when no good class is known.
+    answeredGood: bool | None = None
+
+
+class ExplanationResponse(BaseModel):
+    """Where a classification model looked for its call on one photo. Display only: never a verdict or a score."""
+    available: bool
+    mapUrl: str | None = None
+    method: Literal["class_activation", "patch_similarity", "reciprocam"] | None = None
+    # The stored answer the map argues for. Evidence for any other answer is not drawn.
+    target: str | None = None
+    label: str
+    reasonCode: Literal["unsupported_model", "model_missing", "no_prediction", "unreadable", "no_evidence",
+                        "time_limit", "busy", "failed", "second_check", "model_files_changed", "photo_changed",
+                        "unrecorded", "answer_changed"] | None = None
+    reason: str | None = None
+    photoContent: str | None = None
+    """SHA-256 of the photo the map was computed from. A map is shown over that photo only."""
+    milliseconds: int | None = None
 
 
 class WaitingForFieldReview(BaseModel):
@@ -577,6 +612,7 @@ class CorrectionTarget(BaseModel):
 
 
 class ModelResultsResponse(Extensible):
+    evaluationOrientation: EvaluationOrientation | None = None
     pretrainedRequired: bool = False
     """The operating weight approval check failed, even if training used pretrained weights."""
     inputFormatBlocked: bool = False
@@ -707,12 +743,16 @@ class ModelMetric(Extensible):
     correct: int | None = None
     failed: int | None = None
     wrong: int | None = None
+    misclassifiedDefects: int | None = None
+    """Defects classified as good before the pass criterion, including those sent to review."""
     missed: int | None = None
     """Defective photos the model would pass (verdict at the threshold before the automatic-pass hold)."""
     missedLocations: int | None = None
     """Detection and segmentation: defective photos whose marked location was not found."""
     falseRejects: int | None = None
     review: int | None = None
+    notRecomputed: int | None = None
+    """Held-out rows that could not be matched to the recorded scores. The figures are the stored record."""
 
 
 class ComparedBox(BaseModel):
@@ -740,7 +780,9 @@ class ComparedPhotoResult(BaseModel):
     patchThreshold: float | None = None
     """Photo score at or above which this patch model rejects the photo."""
     missed: bool | None = None
-    """Whether this call contributes to the model's missed defects, even if sent to review."""
+    """Whether the saved criterion passes a defect before the automatic-pass hold."""
+    misclassifiedDefect: bool | None = None
+    """Classification comparison only. A defect predicted as good, including a low-confidence review."""
     prediction: str | None = None
     boxes: list[ComparedBox] | None = None
     regions: int | None = None
@@ -817,6 +859,8 @@ class MissedEvaluationPage(BaseModel):
 
 class ComparedModel(ModelMetric):
     modelId: str
+    defects: int | None = None
+    """Defect photos according to this classifier's frozen labels, which may differ across models."""
     photos: list[ComparedPhotoResult] | None = None
     timing: ModelTiming | None = None
     orientedMetrics: OrientedMetrics | None = None
@@ -880,3 +924,5 @@ class ManifestEvaluation(BaseModel):
     partial: bool
     rankingAllowed: bool
     metrics: ComparedModel | None
+    # Every photo was read upright, as inspection reads it. Absent on records of an earlier version.
+    readUpright: bool = False

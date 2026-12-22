@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, useApi, type Photo } from '../../api';
+import { ApiError, keys, useApi, type Photo } from '../../api';
 import type {
   DraftJob,
   DraftPhoto,
@@ -41,6 +41,8 @@ export interface DraftHost {
   upcoming: () => Photo[];
   /** 이 사진에 이미 라벨이 있다 */
   hasLabels: boolean;
+  /** 초안 목록과 같은 버전의 저장된 이름표만 안내한다. */
+  savedLabels: (id: string, revision: number) => number | 'mask' | 'unknown';
   reviewed: boolean;
   /** 남은 편집을 저장하고 서버의 지금 리비전을 돌려준다. 실패하면 null. */
   settle: () => Promise<number | null>;
@@ -109,7 +111,7 @@ export function useLabelDrafts(host: DraftHost) {
     staleTime: 60_000,
   });
   const examples = useQuery({
-    queryKey: ['label-drafts', projectId, 'examples'],
+    queryKey: keys.draftExamples(projectId),
     queryFn: () => api!.examples(projectId),
     enabled,
     refetchOnWindowFocus: false,
@@ -122,6 +124,7 @@ export function useLabelDrafts(host: DraftHost) {
   const [message, setMessage] = useState('');
   const [job, setJob] = useState<DraftJob | null>(null);
   const [pick, setPick] = useState<'similar' | 'convert' | null>(null);
+  const [conversion, setConversion] = useState<{ photoId: string; text: string } | null>(null);
   const [scope, setScope] = useState<'photo' | 'next'>('photo');
   const [sensitivity, setSensitivity] = useState<Sensitivity>('normal');
   const [turns, setTurns] = useState(false);
@@ -133,19 +136,29 @@ export function useLabelDrafts(host: DraftHost) {
     setSelected(null);
     setPick(null);
     // 사진을 넘기는 사이에 확인한 사진이 늘었을 수 있다: 시험 상태와 초안 목록을 다시 읽는다
-    void cache.invalidateQueries({ queryKey: ['label-drafts', projectId, 'examples'] });
+    void cache.invalidateQueries({ queryKey: keys.draftExamples(projectId) });
     void cache.invalidateQueries({ queryKey: ['label-drafts', projectId, 'list'] });
   }, [photo.id, projectId, cache]);
 
+  const photoId = photo.id;
   const refresh = useCallback(
     async (keepExamples = false) => {
+      const queryKey = ['label-drafts', projectId];
+      // 원본 누락으로 중단한 시험은 서버에 저장하지 않는다. 이번 시험의 읽기 오류는 재시도 전까지 보여 준다.
+      const wanted = (query: { queryKey: readonly unknown[] }) =>
+        !keepExamples || query.queryKey[2] !== 'examples';
+      // 이 사진의 초안만 기다린다. 목록·예시 상태·엔진 조회가 늦어도 초안이 보이는 순간부터 키를 받는다
+      // (다른 조회까지 기다리면 초안이 보이는데도 busy가 남아 누른 키가 조용히 버려진다).
+      void cache.invalidateQueries({
+        queryKey,
+        predicate: (query) => wanted(query) && query.queryKey[2] !== photoId,
+      });
       await cache.invalidateQueries({
-        queryKey: ['label-drafts', projectId],
-        // 원본 누락으로 중단한 시험은 서버에 저장하지 않는다. 이번 시험의 읽기 오류는 재시도 전까지 보여 준다.
-        predicate: (query) => !keepExamples || query.queryKey[2] !== 'examples',
+        queryKey,
+        predicate: (query) => wanted(query) && query.queryKey[2] === photoId,
       });
     },
-    [cache, projectId],
+    [cache, projectId, photoId],
   );
 
   const fail = (e: unknown) =>
@@ -160,7 +173,7 @@ export function useLabelDrafts(host: DraftHost) {
         setJob(next);
         if (next.state !== 'running') {
           if (next.kind === 'examples' && next.examples)
-            cache.setQueryData(['label-drafts', projectId, 'examples'], next.examples);
+            cache.setQueryData(keys.draftExamples(projectId), next.examples);
           if (next.state === 'failed') setMessage(next.error ?? M.found(0));
           else if (next.state === 'stopped') setMessage(M.stopped);
           else if (next.kind === 'similar') setMessage(M.foundMany(next.made, next.total));
@@ -284,21 +297,39 @@ export function useLabelDrafts(host: DraftHost) {
   const pickPoint = (p: [number, number]) => void runSimilar({ point: p });
 
   /* ---------- 박스를 영역으로 ---------- */
+  useEffect(() => {
+    setConversion(null);
+  }, [pick, photo.id, projectId]);
   const convert = async (box: [number, number, number, number]) => {
-    if (!api || busy) return;
+    if (!api) return;
+    if (busy) return host.notify(M.convertWait);
     setBusy(true);
-    setMessage(M.converting);
+    setMessage('');
+    setConversion({ photoId: photo.id, text: M.converting });
+    const notice = (text: string) => {
+      setConversion({ photoId: photo.id, text });
+      host.notify(`${photo.file} · ${text}`);
+    };
     try {
-      await api.convert(projectId, {
+      const result = await api.convert(projectId, {
         photoId: photo.id,
         label: host.activeClass,
         boxes: [box],
       });
-      setMessage('');
-      await refresh();
+      // 응답은 이번 박스의 결과만이 아니라 이 사진에 남아 있는 모든 초안이다.
+      const prior = new Set(drafts.map((d) => d.id));
+      if (result.photoId !== photo.id) notice(M.convertUnknown);
+      else if (
+        !result.drafts.some(
+          (d) => d.source === 'convert' && d.cls === host.activeClass && !prior.has(d.id),
+        )
+      )
+        notice(M.convertEmpty);
+      else setConversion(null);
     } catch (e) {
-      fail(e);
+      notice(e instanceof ApiError ? `${M.convertUnknown} ${e.message}` : M.convertUnknown);
     } finally {
+      await refresh();
       setBusy(false);
     }
   };
@@ -321,7 +352,7 @@ export function useLabelDrafts(host: DraftHost) {
     },
     [api, running, photo, host, projectId],
   );
-  const status: ExampleStatus | undefined = examples.data;
+  const status: ExampleStatus | undefined = examples.isSuccess ? examples.data : undefined;
   useEffect(() => {
     // 확인한 사진이 충분하고 자동이 켜져 있으면, 라벨도 초안도 없는 확인 전 사진을 열 때 다음 사진들의 초안을 만든다.
     if (
@@ -407,6 +438,7 @@ export function useLabelDrafts(host: DraftHost) {
     decide,
     similar,
     pick,
+    conversion: conversion?.photoId === photo.id ? conversion.text : '',
     setPick,
     pickPoint,
     convert,
@@ -731,7 +763,9 @@ export function DraftBar({ state, host }: { state: DraftsState; host: DraftHost 
         {state.pick === 'similar'
           ? M.similarPickArea
           : state.pick === 'convert'
-            ? M.convertPick
+            ? state.conversion
+              ? M.convertStatus(state.conversion)
+              : M.convertPick
             : progress || state.message}
         {job?.state === 'running' && (
           <>
@@ -864,7 +898,9 @@ function DraftReview({
   return (
     <Drawer open={open} onOpenChange={onOpenChange} title={M.reviewTitle} closeLabel={M.close} wide>
       <div className="stack">
-        <p className="small muted">{M.reviewLead}</p>
+        <p className="small muted">
+          {M.reviewLead} {host.task === 'detection' ? M.reviewBoxes : M.reviewMasks}
+        </p>
         <div className="row draft-review-acts">
           <span className="small">{M.reviewSelected(chosen.length, chosenPhotos)}</span>
           <Button
@@ -920,6 +956,7 @@ function DraftReview({
               key={p.photoId}
               view={p}
               photo={host.photoById(p.photoId)}
+              saved={host.savedLabels(p.photoId, p.revision)}
               classes={host.classes}
               picked={picked}
               onToggle={(id) =>
@@ -952,6 +989,7 @@ function DraftReview({
 function ReviewCard({
   view,
   photo,
+  saved,
   classes,
   picked,
   onToggle,
@@ -960,6 +998,7 @@ function ReviewCard({
 }: {
   view: DraftPhoto;
   photo: Photo | undefined;
+  saved: ReturnType<DraftHost['savedLabels']>;
   classes: string[];
   picked: Set<string> | null;
   onToggle: (id: string) => void;
@@ -981,6 +1020,15 @@ function ReviewCard({
         />
         <span className="draft-card-name">{M.reviewPhoto(view.file, view.drafts.length)}</span>
       </label>
+      {saved !== 0 && (
+        <span className="small warn-text">
+          {saved === 'unknown'
+            ? M.reviewUnknown
+            : saved === 'mask'
+              ? M.reviewSavedMask
+              : M.reviewSavedBoxes(saved)}
+        </span>
+      )}
       <div className="draft-thumb" style={{ aspectRatio: `${view.width} / ${view.height}` }}>
         {src && <img src={src} alt={view.file} loading="lazy" draggable={false} />}
         <svg

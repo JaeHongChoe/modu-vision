@@ -17,7 +17,7 @@ from backend.api.v2 import store
 from backend.main import create_app
 
 from .evaluation_charts_fixture import classification, project_of
-from .evaluation_fixture import MODEL
+from .evaluation_fixture import MODEL, save_scores
 
 
 def batch():
@@ -54,13 +54,13 @@ def deleted_review(project, now, receipt):
 
 
 def seed(project_dir, *, no_safe_cutoff=False, only_good=False, perfect=False, paused=False, conflict=False,
-         deleted=False):
+         deleted=False, caught=False):
     from backend.tests.test_operating_model import mark_designated
 
     app = create_app(project_dir=project_dir)
     api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
     try:
-        project_id = classification(api, project_dir)
+        project_id = classification(api, project_dir, caught=caught)
     finally:
         api.close()
     project = project_of(project_dir, project_id)
@@ -70,7 +70,7 @@ def seed(project_dir, *, no_safe_cutoff=False, only_good=False, perfect=False, p
         scores = meta.with_name("validation_scores.json")
         labels = [row[0] for row in json.loads(scores.read_text())]
         # The score immediately below 1 must not appear among automatic passes.
-        scores.write_text(json.dumps([[label, label, 1. if i else .999999999] for i, label in enumerate(labels)]))
+        save_scores(meta.parent, [[label, label, 1. if i else .999999999] for i, label in enumerate(labels)])
     mark_designated(project_dir, project_id, MODEL)
     rows = batch()[:120] if only_good else batch()
     now = datetime.now(timezone.utc)
@@ -109,4 +109,5 @@ elif __name__ == "__main__":
     print(json.dumps(dict(project=seed(sys.argv[1], no_safe_cutoff="--hold" in sys.argv,
                                        only_good="--good" in sys.argv, perfect="--perfect" in sys.argv,
                                        deleted="--deleted-review" in sys.argv,
-                                       paused="--paused" in sys.argv, conflict="--conflict" in sys.argv), model=MODEL)))
+                                       paused="--paused" in sys.argv, conflict="--conflict" in sys.argv,
+                                       caught="--caught" in sys.argv), model=MODEL)))

@@ -4,6 +4,7 @@ import { enhancement as EM } from '../../messages.enhancement';
 import { ModelNote } from './ModelNote';
 import { Button } from '../../components/Button';
 import { apply as M, common, missCounts as MC } from '../../messages';
+import { record } from '../../messages.record';
 import { applyBar as AB } from '../../messages.review';
 import { inspectionNeedsPretrained, weak as W } from '../../messages.weak';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
@@ -14,6 +15,7 @@ import { operation } from '../../messages.operation';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { region } from '../../messages.region';
 import { result2 as R2 } from '../../messages.result2';
+import { classReview } from '../../messages.routing';
 
 /** 결과 화면의 운영 준비와 다음 작업. */
 export function ApplyBar({
@@ -55,9 +57,11 @@ export function ApplyBar({
   const changed = !sorting && (forecast.data?.regionMismatch || forecast.data?.regionHold);
   const measured = forecast.data?.regionEvaluation;
   const hold = forecast.data?.regionHold;
+  const orientation = !sorting && !measured ? forecast.data?.evaluationOrientation : null;
+  const errors = evaluationFacts?.misclassifiedDefects;
   const missedSome = checking
     ? false
-    : changed
+    : changed || orientation
       ? (measured?.missed ?? 0) > 0
       : missed !== undefined && missed > 0;
   const block = inspectionBlock(reading);
@@ -71,19 +75,23 @@ export function ApplyBar({
       ? operation.sorting.use
       : checking
         ? region.status.checkArea
+        : orientation
+          ? record.reevaluateWhy(orientation)
         : changed
           ? hold
             ? region.status.hold[hold]
             : region.status.checkPass
-          : missedSome
-            ? AB.missedShort(missed!, unit)
-            : unverified
-              ? AB.unverifiedLead
-              : held
-                ? AB.heldLead
-                : missed === 0
-                  ? AB.cleanLead
-                  : M.readyLead;
+          : errors && missed === 0
+            ? classReview.reviewed
+            : missedSome
+              ? AB.missedShort(missed!, unit)
+              : unverified
+                ? AB.unverifiedLead
+                : held
+                  ? AB.heldLead
+                  : missed === 0
+                    ? AB.cleanLead
+                    : M.readyLead;
   const inspect = (
     <Button
       variant={missedSome || quiet ? 'default' : 'primary'}
@@ -121,7 +129,17 @@ export function ApplyBar({
         <h2 id="operating-preparation" tabIndex={-1}>
           {M.title}
         </h2>
-        {checking || changed ? (
+        {orientation && !checking ? (
+          <p className="small" data-testid="readiness-orientation">
+            <strong>{record.reevaluateFirst}</strong>
+            {missed !== undefined && (
+              <>
+                {' · '}
+                {record.earlierRecord} · {AB.missedFigure(missed)}
+              </>
+            )}
+          </p>
+        ) : checking || changed ? (
           <p className="small" data-testid="readiness-region">
             {project?.activeModelId && <>{AB.current} · </>}
             {checking ? (
@@ -141,21 +159,28 @@ export function ApplyBar({
         ) : (
           !sorting &&
           evaluationFacts !== undefined && (
-            <p className="small">
-              {evaluationFacts ? AB.missedFigure(evaluationFacts.missed) : AB.missedUnmeasured}
-              {/* 검출·분할: 위치를 찾지 못한 불량 사진은 다른 이름의 둘째 수로 따로 보인다 */}
-              {evaluationFacts?.missedLocations != null && (
-                <>
-                  {' · '}
-                  <span data-testid="missed-locations">
-                    {MC.locationsPhotos(evaluationFacts.missedLocations)}
-                  </span>
-                </>
+            <>
+              {errors != null && (
+                <strong className={errors ? 'warn-text' : undefined}>
+                  {classReview.count(errors)}
+                </strong>
               )}
-            </p>
+              <p className="small">
+                {evaluationFacts ? AB.missedFigure(evaluationFacts.missed) : AB.missedUnmeasured}
+                {/* 검출·분할: 위치를 찾지 못한 불량 사진은 다른 이름의 둘째 수로 따로 보인다 */}
+                {evaluationFacts?.missedLocations != null && (
+                  <>
+                    {' · '}
+                    <span data-testid="missed-locations">
+                      {MC.locationsPhotos(evaluationFacts.missedLocations)}
+                    </span>
+                  </>
+                )}
+              </p>
+            </>
           )
         )}
-        {!checking && !changed && !!evaluationFacts?.missedLocations && (
+        {!checking && !changed && !orientation && !!evaluationFacts?.missedLocations && (
           <p className="small muted">{MC.locationsNote}</p>
         )}
         {project && (

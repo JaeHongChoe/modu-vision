@@ -47,6 +47,8 @@ export interface LabelImportResult {
 export interface LabelExportFile {
   blob: Blob;
   filename: string;
+  /** 방향 정보가 있어 뺀 사진 수. 이름은 압축 파일 안의 '제외한 사진.txt'에 있다. */
+  leftOut?: number;
 }
 
 export interface ExchangeApi {

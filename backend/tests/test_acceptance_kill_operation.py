@@ -33,6 +33,7 @@ ENDED = ("aborted", "completed", "failed", "needs_review")
 
 def folders(ctx):
     os.environ["MODU_INSPECTION_FOLDERS"] = ctx["folders"]
+    os.environ["MODU_INSPECTION_ROOTS"] = str(Path(ctx["folders"]).parent / "camera")
 
 
 def ended(client, headers, base, run, timeout=180):

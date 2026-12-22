@@ -70,43 +70,6 @@ const SCENES: Scene[] = [
     },
   },
   {
-    name: 'settings-release-dialog',
-    go: async (p) => {
-      await p.goto('/p/recent-screw/settings?fake=fast&role=manager#pass-targets');
-      await p.getByRole('button', { name: /먼저 허용/ }).click();
-      await p
-        .getByRole('alertdialog')
-        .getByLabel('자동 합격 예외 허용 사유')
-        .fill('평가 기록을 검토했습니다.');
-      await p
-        .getByRole('alertdialog')
-        .getByLabel(/그대로 입력하십시오/)
-        .fill('자동 합격 허용');
-    },
-  },
-  {
-    name: 'result-released',
-    go: async (p) => {
-      await p.goto('/p/recent-screw/result?fake=fast&role=manager#pass-evidence');
-      await evidence(p)
-        .getByRole('link', { name: /자동 합격 기준/ })
-        .click();
-      await p.getByRole('button', { name: /먼저 허용/ }).click();
-      await p
-        .getByRole('alertdialog')
-        .getByLabel('자동 합격 예외 허용 사유')
-        .fill('평가 기록을 검토했습니다.');
-      await p
-        .getByRole('alertdialog')
-        .getByLabel(/그대로 입력하십시오/)
-        .fill('자동 합격 허용');
-      await p.getByRole('alertdialog').getByRole('button', { name: '허용', exact: true }).click();
-      await p.getByRole('link', { name: '결과 확인으로 돌아가기' }).click();
-      await expect(evidence(p).getByText('담당자 허용', { exact: true })).toBeVisible();
-      await p.evaluate(() => window.scrollTo(0, 0));
-    },
-  },
-  {
     name: 'anomaly-result-held',
     go: async (p) => {
       await p.goto('/p/sample-anomaly/result?fake=fast');

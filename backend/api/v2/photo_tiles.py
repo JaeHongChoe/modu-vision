@@ -11,6 +11,7 @@ import io
 import json
 import threading
 from collections import OrderedDict
+from typing import Annotated
 
 from fastapi import APIRouter, Path, Query, Request
 from fastapi.responses import Response
@@ -48,6 +49,11 @@ class PhotoView(BaseModel):
     tileSize: int
     maxLevel: int
     baseLongSide: int
+    photoContent: str
+    """SHA-256 of the stored file. The base picture and the tiles take it as ``content``; a map names its own."""
+
+
+Content = Annotated[str | None, Query(pattern="^[0-9a-f]{64}$")]
 
 
 def levels(width, height):
@@ -109,9 +115,9 @@ def display_item(root, pid):
     return item
 
 
-def _size(root, item):
+def _size(data):
     try:
-        with Image.open(root / str(item["id"])) as source:
+        with Image.open(data) as source:
             width, height = source.size
             if source.getexif().get(0x0112) in (5, 6, 7, 8):
                 width, height = height, width
@@ -120,9 +126,10 @@ def _size(root, item):
         raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.") from None
 
 
-def _render(root, item, overlay):
-    """The whole photo at original resolution, raster overlays painted, outlines left out."""
-    key = (str(root), int(item["id"]), bool(overlay))
+def _render(root, item, overlay, content):
+    """The whole photo at original resolution, raster overlays painted, outlines left out. Only from the file whose
+    SHA-256 is ``content``."""
+    key = (str(root), int(item["id"]), content, bool(overlay))
     with _guard:
         if key in _rendered:
             _rendered.move_to_end(key)
@@ -132,15 +139,15 @@ def _render(root, item, overlay):
         with _guard:
             if key in _rendered:
                 return _rendered[key]
+        original = image_cache.read_as(root / str(item["id"]), content)
         if overlay:
             plain = {k: v for k, v in item.items() if k not in ("boxes", "regions")}
-            width, height = _size(root, item)
-            data = inspection.render_image(root, plain, max(width, height), True)
+            data = inspection.render_image(root, plain, max(_size(io.BytesIO(original))), True, data=original)
             with Image.open(io.BytesIO(data)) as painted:
                 image = painted.convert("RGB")
         else:
             try:
-                with Image.open(root / str(item["id"])) as source:
+                with Image.open(io.BytesIO(original)) as source:
                     image = ImageOps.exif_transpose(source).convert("RGB")
             except (ValueError, OSError, Image.DecompressionBombError):
                 raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.") from None
@@ -159,15 +166,13 @@ def _jpeg(image, quality=90):
     return out.getvalue()
 
 
-def _headers():
-    return {"Cache-Control": "private, max-age=3600"}
-
-
 @router.get("/inspections/{jid}/photos/{pid}/view", openapi_extra=policy("read"))
 def inspection_photo_view(project_id: str, jid: str, pid: int, request: Request) -> PhotoView:
     root, item = _row(request, jid, pid)
-    width, height = _size(root, item)
-    return PhotoView(width=width, height=height, tileSize=TILE, maxLevel=levels(width, height),
+    path = root / str(item["id"])
+    content = image_cache.content_id(path)
+    width, height = _size(path)
+    return PhotoView(photoContent=content, width=width, height=height, tileSize=TILE, maxLevel=levels(width, height),
                      baseLongSide=min(BASE, max(width, height)))
 
 
@@ -177,18 +182,20 @@ def inspection_photo_view(project_id: str, jid: str, pid: int, request: Request)
     responses={200: {"content": {"image/jpeg": {}}}},
     openapi_extra=policy("read"),
 )
-def inspection_photo_base(project_id: str, jid: str, pid: int, request: Request, overlay: bool = False):
+def inspection_photo_base(project_id: str, jid: str, pid: int, request: Request, overlay: bool = False,
+                          content: Content = None):
     root, item = _row(request, jid, pid)
+    now = image_cache.pinned(root / str(item["id"]), content)
     if item.get("reason") == "legacy_model_inputs":
         overlay = False
 
     def render():
-        image = _render(root, item, overlay).copy()
+        image = _render(root, item, overlay, now).copy()
         image.thumbnail((BASE, BASE))
         return _jpeg(image)
 
-    key = f"inspection-view/{project_id}/{jid}/{pid}-base-{int(overlay)}"
-    return Response(image_cache.cached(key, render), media_type="image/jpeg", headers=_headers())
+    key = f"inspection-view/{project_id}/{jid}/{pid}-{now}-base-{int(overlay)}"
+    return Response(image_cache.cached(key, render), media_type="image/jpeg", headers=image_cache.headers(now, content))
 
 
 @router.get(
@@ -206,25 +213,28 @@ def inspection_photo_tile(
     col: int = Path(ge=0),
     row: int = Path(ge=0),
     overlay: bool = Query(False),
+    content: Content = None,
 ):
     root, item = _row(request, jid, pid)
+    path = root / str(item["id"])
+    now = image_cache.pinned(path, content)
     if item.get("reason") == "legacy_model_inputs":
         overlay = False
-    width, height = _size(root, item)
+    width, height = _size(path)
     span = TILE * 2 ** level
     if level > levels(width, height) or col * span >= width or row * span >= height:
         raise not_found("사진 조각")
 
     def render():
-        image = _render(root, item, overlay)
+        image = _render(root, item, overlay, now)
         box = (col * span, row * span, min(width, (col + 1) * span), min(height, (row + 1) * span))
         tile = image.crop(box)
         if level:
             tile = tile.reduce(2 ** level)
         return _jpeg(tile)
 
-    key = f"inspection-view/{project_id}/{jid}/{pid}-{level}-{col}-{row}-{int(overlay)}"
-    return Response(image_cache.cached(key, render), media_type="image/jpeg", headers=_headers())
+    key = f"inspection-view/{project_id}/{jid}/{pid}-{now}-{level}-{col}-{row}-{int(overlay)}"
+    return Response(image_cache.cached(key, render), media_type="image/jpeg", headers=image_cache.headers(now, content))
 
 
 @router.get(
