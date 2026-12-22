@@ -130,7 +130,7 @@ def _restore_direct_counts(db):
 
 
 # Raise the name with every change of what is counted: the stored figures are then rebuilt once more.
-RECOUNT_REASON = "stored_evidence_recounted_links"
+RECOUNT_REASON = "stored_evidence_recounted_line_rejects"
 
 
 def _recount_stored_evidence(db):
@@ -138,7 +138,8 @@ def _recount_stored_evidence(db):
 
     A stored summary must always equal a fresh recount of the same records. Summaries written before the group cap, or
     by the incremental shortcut that skipped a recount for a photo linked to a full group, may differ; so do those that
-    left out the links of unanswered rejects or a waiting pass candidate outside the sample. The recount
+    left out the links of unanswered rejects or a waiting pass candidate outside the sample, or that counted an answer on
+    a line record first answered with a reject. The recount
     replaces them; a gate that was open only on the stored figures is closed (its photos go to review) and counted in
     ``mes.field_recounts`` for the administrator."""
     db.execute("create table if not exists mes.field_repairs(name text primary key)")
@@ -292,7 +293,7 @@ def stop_notice(db, model, target, reason):
                      or json_extract(body,'$.fieldAssignment.config.driftHeld')=1
                      or json_extract(body,'$.fieldReviewPolicy.driftHeld')=1
                      or json_extract(body,'$.driftReviewHeld')=1
-                     or json_extract(body,'$.capture') is not null)"""
+                     or json_extract(body,'$.%s') is not null)""" % verdicts.CAPTURE_FIELD
             args = []
         row = db.execute(f"""select body from mes.decisions where json_extract(body,'$.fieldAssignment.key')=?
             and json_extract(body,'$.decisionSourceRun') is null and {predicate}
@@ -718,15 +719,6 @@ def _deleted_review(db, model, key, field, state):
     return False
 
 
-def _not_favourable(row):
-    """A line record that may charge a miss and never adds a caught defect or a good part.
-
-    ``verdicts.capture_unproven``: what a person finds may belong to another part than the photo. The record is not used
-    for learning either (``field_learning``, ``calibration``). ``verdicts.rejected_first``: the line was told reject, so a
-    person's answer is a found defect or an over-detection opinion, and in this release neither opens automatic pass."""
-    return verdicts.capture_unproven(row) or verdicts.rejected_first(row)
-
-
 def _counts_as_evidence(row):
     # A partial receipt cannot add a catch or a verified good part. Do not erase
     # a miss already charged to this rule when repairing its favorable counts.
@@ -769,11 +761,13 @@ def summarize(rows, *, complete_good=False):
                 truth = None
         # A hold can never provide favorable evidence, even when another stop took precedence.
         # A human interception still charges a miss, including a unit outside the random sample.
-        # The same holds for some line records.
-        drift = a["config"].get("driftHeld") or row.get("driftReviewHeld") or _not_favourable(row)
-        if drift:
+        # The same holds for a line photo that nothing ties to its part: what a person finds may belong to another one.
+        drift = a["config"].get("driftHeld") or row.get("driftReviewHeld") or verdicts.capture_unproven(row)
+        # The line was told reject: a person's answer is a found defect or an over-detection opinion, and in this release
+        # neither opens automatic pass. A miss is charged like any other.
+        if drift or verdicts.rejected_first(row):
             bundle["drift"] = True
-            if miss:
+            if drift and miss:
                 bundle["driftMiss"] = True
         bundle["passMiss"] |= miss and (bool(drift) or (a["stream"] != "held" and (
             a["stream"] == "audit" or a["automaticPass"])))
@@ -1007,7 +1001,7 @@ def refresh(db, item, previous, *, reviewed_at=None):
     kinds = ["field_gate_opened"] if opened else []
     if closed or (new_miss and (a["stream"] == "audit" or (a["config"]["goodOnly"] and a["automaticPass"])
                                 or a["config"].get("driftHeld") or item.get("driftReviewHeld")
-                                or _not_favourable(item))):
+                                or verdicts.capture_unproven(item))):
         kinds.append("field_pass_miss" if new_miss else "field_gate_closed")
     if kinds:
         at = reviewed_at or changed_at(item.get("overrideHistory"), item["time"])

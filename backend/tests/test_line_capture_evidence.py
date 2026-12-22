@@ -81,6 +81,7 @@ def test_a_record_first_answered_with_a_reject_charges_a_miss_and_nothing_else(t
         totals = evidence.read(db, cfg["key"])
     named = ("caught", "missed", "confirmedGood", "auditGood", "auditCaught", "auditEligibleCaught", "unsampledGood")
     assert {name: totals[name] for name in named if totals[name]} == counts
+    assert not totals["observedPassMiss"]      # nothing left the line as a pass
 
 
 # ------------------------------------------------------------------ learning, cut-offs, carrying
