@@ -97,10 +97,10 @@ def test_recorded_arrivals_from_the_screens_file_and_plain_lists(bench, tmp_path
     assert bench.recorded_arrivals(path) == pytest.approx([0, 1.5, 31.5])
     assert bench.recorded_arrivals(path, max_gap=5) == pytest.approx([0, 1.5, 6.5])
     assert bench.recorded_arrivals(path, count=2) == pytest.approx([0, 1.5])
-    path.write_text("10\n10.25\n12\n")
+    path.write_text("10\n10.25\n12\n", encoding="utf-8")
     assert bench.missing_arrivals(path) == []
     assert bench.recorded_arrivals(path) == pytest.approx([0, .25, 2])
-    path.write_text("\n")
+    path.write_text("\n", encoding="utf-8")
     with pytest.raises(ValueError):
         bench.recorded_arrivals(path)
 
@@ -124,7 +124,7 @@ def test_line_path_reports_judged_requests_only(bench, tmp_path, capsys):
     gateway = dict(scenario="gateway", task="t", concurrency=2, parts=12, partsPerMinute=999, stages={}, loadBefore=[1],
                    latency=bench.stats([.001] * 12), outcomes=dict(requests=12, judged=5, busy=7))
     result = tmp_path / "result.json"
-    result.write_text(json.dumps(dict(label="run", runs=[run, gateway])))
+    result.write_text(json.dumps(dict(label="run", runs=[run, gateway])), encoding="utf-8")
     bench.report(SimpleNamespace(inputs=[result]))
     text = capsys.readouterr().out
     assert "999" not in text and "12/12" in text and "7/12" in text
