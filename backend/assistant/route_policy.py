@@ -176,6 +176,7 @@ EXPOSED_RISKS = {
     "configure": "transfer",
     "drift_report": "read",
     "drift_watch_status": "read",
+    "drift_earlier_passes": "read",
     "drift_thresholds": "verdict",
     "send_candidate": "transfer",
     "field_summary": "read",

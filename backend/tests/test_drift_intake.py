@@ -7,6 +7,7 @@ import pytest
 from backend.api.v2 import decision_records as ledger, drift_watch as watch, field_evidence as field, store
 from backend.tests.drift_seed import WATCH_OFF, found
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
+from backend.tests.test_assistant_product_journeys import result, session, start_journey, wait  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_drift_round3_2026_12_22 import line, place, ready
 from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_verdict import goodbad, model_pass, stand_in, terminal, upload
@@ -181,3 +182,30 @@ def test_a_persons_pass_of_a_photo_from_an_ended_hold_stands_and_proves_nothing(
 def test_every_reason_that_closes_a_gate_has_its_sentence_in_the_report():
     from backend.api.v2 import report_cover
     assert set(field.AUTHORITY_REASONS) - {field.REENTRY_REASON} <= set(report_cover.HELD_REASONS)
+
+
+def test_the_assistant_lists_earlier_passes_without_a_name(session):  # noqa: F811
+    """What leaves the server for a language model: how many, which records and when. Names stay here."""
+    app, api = session
+    _, base, project = goodbad(app.state.core, api, "보류 전 합격")
+    with ledger.connection(store.v2_dir(project)) as db:
+        ledger.save(db, dict(decisionId="earlier", source="api", project=project["id"], modelId="model", name="secret-part.png",
+                             partId="secret-lot", time=watch.now_iso(), verdict="합격", modelVerdict="OK", reasons=["OK"],
+                             lineKey=dict(id="1", name="secret-line"), overrideHistory=[], fieldImageAvailable=True))
+    watch.position(store.v2_dir(project))      # what a look does before it can place a hold
+    place(project)
+    with store.transaction(project) as state:
+        state[watch.HOLD]["inputs"] = [dict(key="line:1", name="secret-line", measures=["brightness"], startedSeq=1)]
+    direct = api.get(base + "/drift/watch/passes").raise_for_status().json()
+    observed = []
+
+    def capture(ctx):
+        observed.append(result(ctx, "drift_earlier_passes"))
+        return dict(text="확인할 합격을 찾았습니다.")
+
+    rid, _ = start_journey(session, "보류 전에 합격한 사진을 확인하십시오.", [
+        ("drift_earlier_passes", dict(project_id=project["id"])), ("final", capture)], project=project["id"])
+    assert wait(api, rid, "done", "failed")["state"] == "done"
+    assert direct["total"] == observed[0]["total"] == 1 and "secret" in json.dumps(direct)
+    assert observed[0]["photos"] == [{k: direct["photos"][0][k] for k in ("decisionId", "time")}]
+    assert "secret" not in json.dumps(observed)

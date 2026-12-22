@@ -106,7 +106,7 @@ def text(took, left):
 
 
 def main(counts):
-    print("load", " ".join(Path("/proc/loadavg").read_text().split()[:3]), "stall limit", drift_gate.STALL, "s")
+    print("load", " ".join(Path("/proc/loadavg").read_text(encoding="utf-8").split()[:3]), "stall limit", drift_gate.STALL, "s")
     with tempfile.TemporaryDirectory() as name:
         folder = template(Path(name))
         for count in counts:

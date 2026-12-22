@@ -60,10 +60,13 @@ def test_stale_release(server):
             (reply.status_code, api.get(path).json()["history"]))
 
 
-def fixed_draw(monkeypatch):
+def fixed_draw(monkeypatch, seed="00" * 32):
     # The real draw for this seed is 76.97%, outside the default 5% audit sample.
     token = field.secrets.token_hex
-    monkeypatch.setattr(field, "secrets", SimpleNamespace(token_hex=lambda n: "00" * n if n == 32 else token(n)))
+    monkeypatch.setattr(field, "secrets", SimpleNamespace(token_hex=lambda n: seed if n == 32 else token(n)))
+
+
+DRAWN = f"{2622:064x}"     # the real draw for this seed is 0.0012%, inside every audit sample
 
 
 def verified_classifier(project, monkeypatch):
@@ -189,9 +192,12 @@ def test_credit_under_drift(tmp_path):
 
 # D6: a drift hold replaces a mandatory audit draw with an unsampled reject. The very same photo keeps its audit.
 # Another photo of the lot no longer does: a draw is never handed on through a number (ruling of 2026-12-22).
-@pytest.mark.parametrize("photo", ["sample", pytest.param("another", marks=pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="withdrawn by the ruling of 2026-12-22: a number hands on no draw"))])
-def test_audit_cannot_be_shortened(tmp_path, photo):
+# Its own draw decides: whoever is drawn is audited, during a hold too. Each draw is a case, so chance decides nothing.
+@pytest.mark.parametrize("photo, seed", [("sample", "00" * 32), pytest.param("another", "00" * 32, marks=pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason="withdrawn by the ruling of 2026-12-22: a number hands on no draw")),
+    ("another", DRAWN)], ids=["sample", "another", "another drawn itself"])
+def test_audit_cannot_be_shortened(tmp_path, monkeypatch, photo, seed):
+    fixed_draw(monkeypatch, seed)
     with ledger.connection(tmp_path) as db:
         cfg = opened(db)
         item = inspect(db, cfg, "sample", group="lot", passed=True)

@@ -192,6 +192,10 @@ AREAS = {
             "Read the operating model's drift watch: state, measurement gaps, pending alerts, the measures "
             "against the designation reference, window size and the hold history. Only a manager releases a hold, on screen."
         ),
+        "drift_earlier_passes": (
+            "While automatic pass is held, count and list the passes given before the hold that a person should check again, "
+            "newest first. Only a manager sends them back, on screen."
+        ),
         "operation_trends": (
             "Read production counts and rates by installation server calendar day and for the entire period, excluding trials. "
             "No figures while preparing. If partial, only report known failures and pending counts as minima. "

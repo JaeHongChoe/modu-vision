@@ -1258,7 +1258,7 @@ def test_a_project_that_does_not_answer_holds_and_is_named_once(server, monkeypa
             thread = threading.Thread(target=look)
             thread.start()
             thread.join(10)
-        assert watch.unwatched(store.read_state(project), "active", "run") == "stop_unconfirmed"
+        assert watch.unwatched(store.read_state(project), "active", "run") == "drift_calculation_failed"
     until(lambda: told)
     notice, = told
     assert (notice["project"], notice["state"]) == (pid, "unwatched") and "감시하지 못하고" in notice["message"]
