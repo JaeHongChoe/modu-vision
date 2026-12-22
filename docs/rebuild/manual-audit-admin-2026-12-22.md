@@ -229,3 +229,28 @@
 `docs/manual/auto-pass.md`의 `현장 확인을 묶는 기준`에 두 문단을 더했습니다. 현장 확인이 사진 한 장을 부품 한 개로 세고 같은 부품인지 알 수 없다는 것과, 되풀이해 찍는 부품의 사진을 운영 검사에 넣지 말라는 것입니다.
 
 **이미 들어간 사진을 근거에서 빼는 기능은 제품에 없습니다.** 근거에서 빠지는 사진은 접수할 때 정해집니다(`field_evidence.assign`의 `excluded`). 나중에 바꾸는 화면이나 API는 찾지 못했습니다. 검사를 삭제해도 결정 기록은 남고, 판정을 되돌리면 그 사진은 확인 대기가 되어 뒤의 확인까지 막습니다. 설명서에는 이 내용을 약속으로 적지 않았습니다.
+
+## 13. 세 번째 보안 검토와 백업 목록
+
+| 항목 | 고친 내용 | 시험 |
+| --- | --- | --- |
+| SC-au-manual-a-1 | 되돌리기가 백업한 뒤에 바뀐 라인 키, 계정, 역할, 운영 모델, 합격 기준을 동의 전에 이름으로 출력합니다. 서비스를 멈춘 뒤 다시 비교해 새로 바뀐 것이 있으면 한 번 더 묻습니다. 목록은 `backups/last-return.json`에 남깁니다. 비교는 `ft-upgradecmp-1`의 `backend/upgrade_changes.py`를 그대로 가져와 씁니다. | `test_review_security_third_c_au_manual_a_2026_12_23.py`, `test_rollback_set_aside_2026_12_22.py`의 `test_a_key_revoked_after_the_backup_...`, `test_a_key_revoked_while_the_question_was_open_...` |
+| SC-au-manual-a-2 | 데이터 폴더가 마운트 지점이면 도구, `state`, `names`, `plan.json`을 설치 체크아웃의 git 폴더에 둡니다. 설치 도구가 쓰는 임시 데이터 폴더만 데이터 폴더 안에 두며, 서비스를 멈춘 뒤 새로 만듭니다. 보존할 폴더의 이름 형식과 백업에서 온 이름이 데이터 폴더 안에 있는지 확인합니다. | `test_review_security_third_c_au_manual_a_mounted_2026_12_23.py`, `test_a_backup_that_names_a_place_outside_...`, `test_a_folder_the_tool_did_not_name_...` |
+| 백업 목록 | 코드에 나오는 저장소 이름이 `backend/team_contents.py`의 목록에도, 이유를 적은 `LEFT_OUT`에도 없으면 시험이 실패합니다. | `test_team_contents_names_2026_12_23.py` |
+
+비교하지 않는 것은 실시간 검사의 시작과 중지 상태, 백업에 넣지 않는 비밀 값입니다. 도구가 이 사실을 출력합니다. 백업 목록 시험은 변수로만 만든 이름과 이전 엔진(`backend/engine`)의 폴더 이름을 판단하지 못합니다. 이전 엔진에서는 데이터베이스 파일만 확인합니다.
+
+병합 예행 가지에서 이 시험을 돌리면 다른 가지가 더한 `line-timing.sqlite`, `drift-watch.sqlite`, `photo-pixels.sqlite`, `shown.sqlite`, `evaluation-sheets`, `line-originals`, `line-passes`, `server-settings`, `upgrade-comparison.json`, `deleted-projects.jsonl`이 모두 드러납니다. 백업에 필요 없는 이름도 함께 나오므로 병합할 때 하나씩 분류해야 합니다.
+
+## 14. 이번 판의 판정 규칙 결정과 겹치는 곳
+
+판정 규칙의 네 결정(C1 합격은 이어받지 않음, C2 되돌리면 재검, C3 두 번째 확인은 끄거나 모든 합격에 적용, C4 첫 판정을 가린다고 주장하지 않음)이 병합되면 고칠 곳입니다. 이 브랜치에서는 고치지 않았습니다. 지금 설명은 아직 바뀌지 않은 코드와 맞습니다.
+
+| 결정 | 코드 | 설명서 |
+| --- | --- | --- |
+| C1 | `backend/api/v2/inspection.py`의 `copy_watch_results`(`facts.get("sourceRun")`이 있는 합격의 확인) | `administrator.md` 414~428행, 462행, 524행, 536행, `auto-pass.md` 75행, 90행, 149행, 151행, 268행, `inspector.md` 39행, 83행, 106행, `drift-watch.md` 46행, `glossary.md` 19행, `pilot.md` 47행, `references.md` 102행, 153행 |
+| C2 | `copy_watch_results`와 `live_copies.take_back`은 사본을 합격 폴더에서 재검 폴더로만 옮기므로 바꿀 것이 없습니다. | `inspector.md` 87행("그 판정이 … 다시 섭니다") |
+| C3 | `backend/upgrade_changes.py`의 `SETTINGS`(`secondCheckPercent`) | `administrator.md` 152~154행(0~100의 비율), 417행, 421~422행, `auto-pass.md` 88~91행, 119행, 129행, 215행, 223행, 243행, 276행, 278행, `inspector.md` 7~89행의 두 사람 확인 |
+| C4 | `backend/upgrade_changes.py`의 `SETTINGS`(`secondCheckBlind`, "첫 판정 가리기") | `glossary.md` 25~28행, `inspector.md` 20~26행 |
+
+`docs/manual/labelling-guide.md`의 독립 표시는 이름표를 다시 그리는 절차이며 판정의 두 번째 확인과 다릅니다. 네 결정이 이 절차에도 해당하는지는 정해지지 않았습니다.

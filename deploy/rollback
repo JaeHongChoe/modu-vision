@@ -14,6 +14,8 @@
 # Order: everything that can be refused, the stop, the earlier code and its packages, and only then the data. The present
 # data is kept whole, on its own file system: beside the restored folder, or inside it when the data folder is a mount
 # point. A run that did not finish ends with an error and the step it stopped at; the same command goes on from there.
+# What decides about the return (tools, state, names) never lies in the data folder: the web service can write there, and
+# this script runs without the limits of that service.
 # HTTPS certificate and private key come back as the pair that belonged to the backup, or not at all.
 # --keep-current-certificate keeps the present pair instead.
 set -euo pipefail
@@ -42,6 +44,7 @@ name=$3
 step="설치 폴더와 커밋 확인"
 saved=
 work=
+scratch=
 stopped=
 replaced=
 unfinished() {
@@ -61,6 +64,7 @@ unfinished() {
         echo "데이터 폴더와 설치된 버전은 바뀌지 않았습니다.${stopped:+ 서비스는 중지되어 있을 수 있습니다.}" >&2
     fi
     [[ -z $work ]] || rm -rf -- "$work"
+    [[ -z $scratch ]] || rm -rf -- "$scratch"
 }
 trap 'unfinished $?' EXIT
 
@@ -76,7 +80,7 @@ fi
 step="데이터 폴더 확인"
 # A mount point cannot be renamed, and a copy would fill the disk of the system. Everything stays inside it then.
 if [[ -d $data ]] && mountpoint -q -- "$data"; then
-    mounted=1 folder="$data/.rollback" set_aside="$data/.after-upgrade-"
+    mounted=1 folder="$(git rev-parse --absolute-git-dir)/modu-rollback" set_aside="$data/.after-upgrade-"
 else
     mounted= folder="$data.rollback" set_aside="$data.after-upgrade-"
 fi
@@ -106,8 +110,8 @@ if [[ -s $folder/state ]]; then
     { IFS= read -r before; IFS= read -r saved; } < "$folder/state"
     if [[ ! -d $saved ]]; then
         saved=  # the data never moved, or somebody moved it back: begin again
-    elif [[ $before != "$wanted" ]]; then
-        echo "끝나지 않은 다른 되돌리기가 있습니다($before). 그 되돌리기를 먼저 마치십시오." >&2
+    elif [[ $before != "$wanted" || ! ${saved#"$set_aside"} =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then
+        echo "끝나지 않은 다른 되돌리기가 있습니다($before · $saved). 그 되돌리기를 먼저 마치십시오." >&2
         exit 1
     fi
 fi
@@ -163,11 +167,7 @@ hold() {
         exit 1
     fi
 }
-review() {
-    step="백업, 인증서와 비밀 파일 확인"
-    tool backend.team_rollback check "$data" "$data/backups/$name" "$work" "${certificate[@]}"
-    step="보존할 자료 확인"
-    tool backend.team_rollback newer "$data" "$work" "$place"
+confirm() {
     if [[ -n $accepted ]]; then
         echo "--accept-set-aside를 지정해 확인 입력 없이 진행합니다."
         return
@@ -179,27 +179,60 @@ review() {
         exit 1
     fi
 }
+review() {
+    step="백업, 인증서와 비밀 파일 확인"
+    tool backend.team_rollback check "$data" "$data/backups/$name" "$work" "${certificate[@]}"
+    step="보존할 자료 확인"
+    tool backend.team_rollback newer "$data" "$work" "$place"
+    confirm
+}
+review_again() {
+    # Until the service stopped people could still withdraw a permission. Nobody has agreed to undo that one yet.
+    local status=0
+    step="서비스 중지"
+    tool backend.team_rollback stopped "$data"
+    step="보존할 자료 확인"
+    tool backend.team_rollback newer "$data" "$work" "$place" || status=$?
+    case $status in
+        0) ;;
+        3) confirm;;
+        *) exit "$status";;
+    esac
+}
 stop() {
     step="서비스 중지"
     stopped=1
     "$teamctl" stop
 }
 install_previous() {
-    local source=${saved:-$data} scratch="$work/install"
+    local source=${saved:-$data} item
     step="이전 버전 체크아웃"
     replaced=1
     git checkout -q --detach "$previous"
     step="이전 버전 설치"
     # The installer opens a data folder: first administrator, weights, record of the GPU packages. It gets one of its
-    # own. The release that comes back must not open data that is newer than itself.
-    rm -rf -- "$scratch"
-    mkdir -p -- "$scratch/state" "$scratch/tls"
+    # own. The release that comes back must not open data that is newer than itself. It lies on the disk of the data,
+    # because the weights are linked and not copied. In a mounted data folder it is made new after the service stopped,
+    # and only the two records below are taken from it.
+    scratch="$work/install"
+    [[ -z $mounted ]] || scratch="$data/.rollback"
+    rm -rf -- "$scratch" "$work/machine" "$work/machine.new"
+    mkdir -- "$scratch" "$work/machine.new"
+    mkdir -- "$scratch/state" "$scratch/tls"
     : > "$scratch/tls/server.crt"  # certificate and key come back with the data; the installer has none to offer
     [[ ! -d $source/weights ]] || cp -al -- "$source/weights" "$scratch/weights"
     [[ ! -f $source/state/runtime-install.json ]] ||
         cp -p -- "$source/state/runtime-install.json" "$scratch/state/runtime-install.json"
     # Not through a pipe: an installer that does not read the password would end this script with a broken pipe.
     MV_YES=1 MV_TLS= MV_DATA="$scratch" deploy/install < <(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+    # What the installer found out about this machine a moment ago. The name "machine" also says that it finished.
+    for item in runtime-install.json inspection-device.json; do
+        if [[ -f $scratch/state/$item && ! -L $scratch/state/$item ]]; then
+            cp -p -- "$scratch/state/$item" "$work/machine.new/$item"
+        fi
+    done
+    mv -T -- "$work/machine.new" "$work/machine"
+    rm -rf -- "$scratch"
     echo "이전 버전의 설치를 마쳤습니다. 되돌리기가 이어집니다. 서비스를 직접 시작하지 마십시오."
 }
 
@@ -224,15 +257,15 @@ if [[ -z $saved ]]; then
     [[ -z $usable ]] || review
     hold "$data"
     stop
+    [[ -z $usable ]] || review_again
     install_previous
     step="실행 환경 확인"
     tool backend.team_rollback usable
-    step="서비스 중지"
-    tool backend.team_rollback stopped "$data"
     if [[ -n $usable ]]; then
-        step="보존할 자료 확인"
-        tool backend.team_rollback newer "$data" "$work" "$place"
+        review_again
     else
+        step="서비스 중지"
+        tool backend.team_rollback stopped "$data"
         review
     fi
     step="현재 데이터 폴더 보존"
@@ -249,7 +282,7 @@ else
     echo "이어서 진행합니다 · 업그레이드 뒤의 데이터: $saved"
     if [[ -d $saved/backups ]]; then hold "$saved"; else hold "$data"; fi
     stop
-    if [[ -z $usable || $(git rev-parse HEAD) != "$previous" ]]; then
+    if [[ -z $usable || $(git rev-parse HEAD) != "$previous" || ! -d $work/machine ]]; then
         install_previous
         step="실행 환경 확인"
         tool backend.team_rollback usable
@@ -273,23 +306,32 @@ hold "$data"
 step="인증서와 비밀 파일 가져오기"
 while IFS= read -r -d '' item; do
     if [[ -e $saved/$item ]]; then
-        mkdir -p -- "$(dirname -- "$data/$item")"
+        target=$(realpath -m -- "$(dirname -- "$data/$item")")
+        if [[ $target != "$data" && $target != "$data"/* ]]; then
+            echo "데이터 폴더 밖을 가리키는 항목이 있습니다: $item" >&2
+            exit 1
+        fi
+        mkdir -p -- "$target"
         cp -aT --remove-destination -- "$saved/$item" "$data/$item"
     fi
 done < "$work/names"
 tool backend.team_rollback verify "$data" "$work"
-# What the installer found out about this machine a moment ago, not what the backup says.
+# What the installer found out, not what the backup says.
 for item in runtime-install.json inspection-device.json; do
-    if [[ -f $work/install/state/$item ]]; then
+    if [[ -f $work/machine/$item ]]; then
         mkdir -p -- "$data/state"
-        cp -p -- "$work/install/state/$item" "$data/state/$item"
+        cp -p --remove-destination -- "$work/machine/$item" "$data/state/$item"
     fi
 done
+step="되돌리기 기록"
+tool backend.team_rollback record "$data" "$work" "$saved" "$release" "$previous" "$name"
 
 step="서비스 시작"
 "$teamctl" start 8>&- 9>&-  # a service outside systemd would inherit the locks and keep them
 tool backend.team_rollback serving "${MV_TEAM_UNIT:-modu-team.service}"
 
 rm -rf -- "$work"
+[[ -z $mounted ]] || rm -rf -- "$data/.rollback"
 echo "되돌리기 완료 · 버전 $previous · 데이터 $data"
 echo "업그레이드 뒤에 처리한 사진과 판정은 $saved 폴더에만 있습니다. 현장 기록과 대조할 때까지 지우지 마십시오."
+echo "되돌리면서 함께 되돌아간 권한과 설정의 목록 · $data/backups/last-return.json"

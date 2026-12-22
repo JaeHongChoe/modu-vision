@@ -5,10 +5,14 @@ certificate in the backup and the key in that folder must be a pair, or HTTPS st
 renewed after the backup and the earlier key is gone, the return is refused before anything stops.
 
 What was recorded after the backup is not in it, and no tool can merge it. ``newer`` counts it, so that the person who
-runs the return knows what will only be in the folder set aside.
+runs the return knows what will only be in the folder set aside. It also names every permission and every setting of the
+verdicts that differs from the backup (upgrade_changes.py): a line key revoked since then would open the line again.
+``record`` keeps that list with the returned data.
 
     python -m backend.team_rollback check DATA ARCHIVE WORK [--keep-current-certificate]
-    python -m backend.team_rollback newer DATA WORK SAVED   what was created since the backup, and where it will be kept
+    python -m backend.team_rollback newer DATA WORK SAVED   what was created or changed since the backup, and where it is
+                                                            kept; exit 3 when a later call finds another change
+    python -m backend.team_rollback record DATA WORK SAVED RELEASE PREVIOUS NAME   writes backups/last-return.json
     python -m backend.team_rollback usable                  exit 1 when the installed Python cannot run a restore
     python -m backend.team_rollback stopped DATA            waits until the server has let go of the folder
     python -m backend.team_rollback aside DATA SAVED WORK   empties a data folder that is a mount point into SAVED
@@ -17,6 +21,7 @@ runs the return knows what will only be in the folder set aside.
     python -m backend.team_rollback serving UNIT            exit 1 when the started server does not answer
 """
 from contextlib import closing
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -33,13 +38,14 @@ import time
 import urllib.error
 import urllib.request
 
-from backend import service_environment, team_restore
+from backend import service_environment, team_restore, upgrade_changes
 from backend.key_material import belong_together, certificate
-from backend.team_contents import beside_the_data
+from backend.team_contents import beside_the_data, is_project
 
 PLAN = "plan.json"
 NAMES = "names"
 STORES = "stores"
+PRESENT = "present"
 COUNTED = "newer.json"
 ASIDE = "aside"
 KINDS = ("photos", "models", "decisions")
@@ -51,8 +57,14 @@ def _sha256(content):
     return hashlib.sha256(content).hexdigest()
 
 
-# The stores that name every photo, model and decision of a project. A sidecar can hold the last rows.
-_STORE = re.compile(r"projects/[^/]+/v2/(catalog|line-decisions)\.sqlite(-wal|-shm|-journal)?")
+# The stores that name every photo, model and decision of a project, and everything upgrade_changes.py compares except
+# whether a live inspection runs. A sidecar can hold the last rows.
+SHARED = (upgrade_changes.ACCOUNTS, upgrade_changes.FOLDERS, upgrade_changes.KEYS, upgrade_changes.ASSISTANT)
+_STORE = re.compile(rf"(({'|'.join(map(re.escape, SHARED))})|projects/[^/]+/v2/(catalog|line-decisions)\.sqlite)"
+                    r"(-wal|-shm|-journal)?|projects/[^/]+/(project|models/[^/]+/acceleration)\.json")
+# A project record may name the roles of its members itself; the accounts store is where this release keeps them.
+upgrade_changes.SETTINGS.setdefault("members", "프로젝트 구성원의 역할")
+upgrade_changes.ENTRIES.setdefault("setting:members", upgrade_changes.SETTINGS["members"])
 
 
 def read_archive(archive, stores):
@@ -171,6 +183,9 @@ def check(data, archive, work, keep=False):
     names = _secret_names(data, manifest)
     names += [name for path, key, in_backup in pairs for name in (key, None if in_backup else path) if name]
     names = list(dict.fromkeys(names))
+    for name in names:  # they come out of the archive, and deploy/rollback copies to these places
+        if Path(name).is_absolute() or ".." in Path(name).parts or not Path(name).parts:
+            raise ValueError(f"백업에 데이터 폴더 밖을 가리키는 항목이 있어 되돌리지 않았습니다. {upgrade_changes.plain(name)}")
     for name in names:
         if name != "secrets" and not (data / name).exists():
             print(f"확인 필요 · 백업에서 제외한 {name} 항목이 지금 데이터 폴더에도 없습니다. 서비스를 시작하기 전에 준비하십시오.",
@@ -209,30 +224,106 @@ def _identifiers(root):
     return found
 
 
+def _present(data, target):
+    """The files of the comparison as they are now, each store in one consistent state and without a trace in ``data``."""
+    shutil.rmtree(target, ignore_errors=True)
+    names = list(SHARED)
+    for project in sorted((data / "projects").glob("*")):
+        if project.is_dir() and not project.is_symlink() and is_project(project):
+            inside = project.relative_to(data)
+            names += [inside / "project.json", inside / "v2/catalog.sqlite", inside / "v2/line-decisions.sqlite"]
+            names += [path.relative_to(data) for path in project.glob("models/*/acceleration.json")]
+            (target / inside).mkdir(parents=True)
+    for name in names:
+        source, copy = data / name, target / name
+        if not os.path.lexists(source):
+            continue
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if source.is_symlink() or not source.is_file():
+                raise OSError("not a file")
+            if source.suffix == ".json":
+                shutil.copyfile(source, copy)
+                continue
+            with closing(sqlite3.connect(_reading(source), uri=True, timeout=30)) as now, \
+                    closing(sqlite3.connect(copy)) as then:
+                now.backup(then)
+        except (OSError, sqlite3.Error):
+            copy.write_bytes(b"unreadable")  # there, but not to be compared: upgrade_changes says so
+
+
+def _without_secrets(root):
+    """Leave out what no backup holds. A restore lists it as something to enter again; here it would look like a change."""
+    stores = [path for path in root.rglob("*.sqlite") if team_restore._secret_store(str(path.relative_to(root)))]
+    for path in stores:
+        try:
+            with closing(sqlite3.connect(path)) as db, db:
+                tables = upgrade_changes.tables(db)
+                for table, statement in team_restore._secret_store(str(path.relative_to(root))):
+                    if table in tables:
+                        db.execute(statement)
+        except sqlite3.Error:
+            pass  # the comparison names a store that cannot be read
+
+
+def _undone(data, work):
+    _present(data, work / PRESENT)
+    for root in (work / PRESENT, work / STORES):
+        _without_secrets(root)
+    return upgrade_changes.compare(work / PRESENT, work / STORES)
+
+
 def newer(data, work, saved):
-    """Say what will only be in the folder set aside. Said again when the count changed until the service stopped."""
+    """Say what will only be in the folder set aside and which changes the return undoes. A later call says only what is
+    new since the last one. True when such a call names another change: nobody has agreed to that one."""
     recorded = json.loads((work / COUNTED).read_text(encoding="utf-8"))
     now, then = _identifiers(data), _identifiers(work / STORES)
     for kind, count in (recorded["expected"] or {}).items():
         if then[kind] is not None and len(then[kind]) != count:  # a backup in an older form; do not guess
             then[kind] = None
     counts = {kind: None if now[kind] is None or then[kind] is None else len(now[kind] - then[kind]) for kind in now}
-    if recorded.get("counts") == counts:
-        return
+    undone = [dict(row, text=upgrade_changes.sentence(row)) for row in _undone(data, work)]
     again = "counts" in recorded
-    (work / COUNTED).write_text(json.dumps({**recorded, "counts": counts}), encoding="utf-8")
+    told = {row["text"] for row in recorded.get("undone", ())}
+    fresh = [row for row in undone if row["text"] not in told]
+    (work / COUNTED).write_text(json.dumps({**recorded, "counts": counts, "undone": undone}, ensure_ascii=False),
+                                encoding="utf-8")
 
     def shown(kind, name, unit):
         return f"{name} 수를 읽지 못함" if counts[kind] is None else f"{name} {counts[kind]:,}{unit}"
 
     listed = " · ".join([shown("photos", "사진", "장"), shown("models", "모델", "개"), shown("decisions", "판정", "건")])
-    if again:
+    if not again:
+        print(f"백업 기준 시각 · {recorded['snapshot'] or '기록 없음'}")
+        print(f"백업한 뒤에 새로 만든 자료 · {listed}")
+        print("이 자료와 백업한 뒤에 바꾼 이름표, 설정, 계정은 되돌린 서버에 없습니다. 되돌린 자료와 자동으로 합칠 수 없습니다.")
+    elif recorded["counts"] != counts:
         print(f"서비스를 멈춘 뒤 다시 센 결과 · {listed}")
-        return
-    print(f"백업 기준 시각 · {recorded['snapshot'] or '기록 없음'}")
-    print(f"백업한 뒤에 새로 만든 자료 · {listed}")
-    print("이 자료와 백업한 뒤에 바꾼 이름표, 설정, 계정은 되돌린 서버에 없습니다. 되돌린 자료와 자동으로 합칠 수 없습니다.")
-    print(f"현재 데이터 전체를 다음 폴더에 보존합니다 · {saved}")
+    for kind, title in (
+            (upgrade_changes.CHANGED, "백업한 뒤에 바꾼 다음 권한과 설정이 백업할 때의 내용으로 돌아갑니다. 거둔 권한은 다시 생깁니다."),
+            (upgrade_changes.UNREAD, "다음 항목은 비교하지 못했습니다. 되돌린 뒤 화면에서 직접 확인하십시오.")):
+        rows = [row for row in fresh if row["kind"] == kind]
+        if rows:
+            print("서비스를 멈춘 뒤에 새로 확인한 내용입니다. " * again + title)
+            for row in rows:
+                print(f"- {row['text']}")
+    if not again:
+        if not undone:
+            print("비교한 권한과 설정에는 백업한 뒤에 바뀐 내용이 없습니다.")
+        print("실시간 검사의 시작과 중지 상태, 백업에 넣지 않는 비밀 값은 비교하지 않았습니다.")
+        print(f"현재 데이터 전체를 다음 폴더에 보존합니다 · {saved}")
+    return again and bool(fresh)
+
+
+def record(data, work, saved, release, previous, name):
+    """Keep with the returned data what the return undid. Whoever works with it later was not there when it was said."""
+    counted = json.loads((work / COUNTED).read_text(encoding="utf-8"))
+    folder = data / "backups"
+    folder.mkdir(exist_ok=True)
+    team_restore.write_json(folder / team_restore.RETURN_STATUS, dict(
+        finishedAt=datetime.now(timezone.utc).isoformat(timespec="seconds"), release=release, previous=previous, backup=name,
+        snapshotAt=counted["snapshot"], setAside=str(saved), created=counted["counts"], undone=counted["undone"],
+        notCompared=["live", "secrets"]), durable=True)
 
 
 def aside(data, saved, work):
@@ -283,7 +374,7 @@ def serving(unit, seconds=START_SECONDS):
     """Ask /health of the server the unit describes. A unit that is active may still fail to open its port."""
     try:
         shown = subprocess.run(["systemctl", "--user", "show", unit, "-p", "ExecStart"], capture_output=True, text=True,
-                               timeout=10).stdout
+                               encoding="utf-8", errors="replace", timeout=10).stdout
     except (OSError, subprocess.TimeoutExpired):
         shown = ""
     port = re.search(r"--port[ =](\d+)", shown)
@@ -319,7 +410,10 @@ def main(action, *arguments):
     elif action == "usable":
         team_restore.usable()
     elif action == "newer":
-        newer(*map(Path, arguments))
+        return 3 if newer(*map(Path, arguments)) else 0
+    elif action == "record":
+        data, work, saved, *what = arguments
+        record(Path(data), Path(work), Path(saved), *what)
     elif action == "aside":
         aside(*map(Path, arguments))
     elif action == "stopped":

@@ -39,6 +39,7 @@ SECRET_STORES = {
 BACKUP_STATUS = "last-success.json"
 BACKUP_HISTORY = "history.json"
 RESTORE_STATUS = "last-restore.json"
+RETURN_STATUS = "last-return.json"  # deploy/rollback: what a return undid (team_rollback.record)
 BACKUP_HISTORY_LIMIT = 50
 BACKUP_KINDS = ("manual", "scheduled", "upgrade")
 BINDING = ".team-data-root.json"
@@ -959,7 +960,7 @@ def backup(root, archive, kind="manual", *, started=None):
     if archive.is_relative_to(root) and not archive.is_relative_to(root / "backups"):
         raise ValueError("백업 파일은 데이터 외부 또는 backups 안에 저장하십시오.")
     if archive.parent == root / "backups" and archive.name in {
-        BACKUP_HISTORY, BACKUP_STATUS, RESTORE_STATUS, "last-scheduled-failure", "schedule-started", "upgrade.lock",
+        BACKUP_HISTORY, BACKUP_STATUS, RESTORE_STATUS, RETURN_STATUS, "last-scheduled-failure", "schedule-started", "upgrade.lock",
     }:
         raise ValueError("백업 기록과 다른 파일 이름을 지정하십시오.")
     if archive.exists():

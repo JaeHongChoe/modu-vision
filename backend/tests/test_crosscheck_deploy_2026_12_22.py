@@ -627,7 +627,8 @@ def test_upgrade_receipt_matches_real_archive(installation):
     s = installation
     double_commands(s)
     target = s.release("deploy/install", "#!/bin/sh\nexit 0\n")
-    result = rollback.upgrade(s, target)
+    # The stand-in installs nothing that serves; how long an upgrade waits for the server is not what is seen here.
+    result = rollback.upgrade(s, target, MV_UPGRADE_START_WAIT="0")
     assert "Verified pre-upgrade backup" in result.stdout
     status = team_restore.read_backup_metadata(s.data, team_restore.BACKUP_STATUS)
     archive, = (s.data / "backups").glob("*.tar.gz")

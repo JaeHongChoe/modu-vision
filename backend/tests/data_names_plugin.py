@@ -10,10 +10,10 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 
-from backend.team_contents import is_project, written_by_product
+from backend.team_contents import LEFT_OUT, is_project, written_by_product
 
 LEVELS = ("", "projects", "state", "accounts", "assistant", "tls")
-EXPECTED = {"backups", "tmp", "admin-password", "secrets"}
+EXPECTED = set(LEFT_OUT)
 missing = {}
 
 

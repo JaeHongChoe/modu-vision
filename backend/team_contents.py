@@ -2,8 +2,9 @@
 
 A name that is not here is skipped, counted and named in the result of the backup: it may be a note, a key or a settings
 file that somebody put beside the data. When the product starts to write a new file or folder at one of these levels,
-its name belongs here, or no backup will hold it. ``backend/tests/data_names_plugin.py`` lists, for any test run, the
-names in the data folders of the tests that are missing here.
+its name belongs here, or no backup will hold it. ``backend/tests/test_team_contents_names_2026_12_23.py`` fails for a name
+in the code that is not here; ``backend/tests/data_names_plugin.py`` lists, for any test run, the names in the data folders
+of the tests that are missing here.
 
 The lists end at the folders whose content the product names after photos, models, jobs and versions. All of it is kept.
 """
@@ -52,9 +53,18 @@ STATE = {
 # Only the names deploy/self-signed-cert and the guide use. A certificate under any other name is recognised by content.
 TLS = {"server.crt", "server.key"}
 
-# A data folder that is a mount point cannot be renamed. deploy/rollback then keeps its work folder and the data it set
-# aside inside it. Neither belongs to the data: no backup takes them and no restore touches them.
+# A data folder that is a mount point cannot be renamed. deploy/rollback then keeps the data it set aside inside it, and
+# for a while the scratch folder of the installer. Neither belongs to the data: no backup takes them and no restore touches them.
 RETURN_WORK, SET_ASIDE = ".rollback", ".after-upgrade-"
+
+# Written by the product and left out on purpose. test_team_contents_names_2026_12_23.py asks for one or the other.
+LEFT_OUT = {
+    "backups": "the backups themselves and their records", "tmp": "temporary files",
+    "admin-password": "the first password, until it is read once", "secrets": "secret files stay with the installation",
+    "assistant-subscriptions": "personal sign-ins (assistant/); each member signs in again",
+    ".team-backup.json": "the list inside an archive", ".team-restore-incomplete": "the mark of an unfinished restore",
+    RETURN_WORK: "scratch folder of the installer during a return", SET_ASIDE + "*": "data that a return set aside",
+}
 
 LEVELS = {("accounts",): ACCOUNTS, ("assistant",): ASSISTANT, ("state",): STATE, ("tls",): TLS}
 

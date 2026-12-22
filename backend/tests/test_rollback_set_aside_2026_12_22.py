@@ -184,6 +184,104 @@ def test_a_count_that_cannot_be_taken_is_not_shown_as_nothing(tmp_path, capsys):
     assert "사진 수를 읽지 못함 · 모델 수를 읽지 못함 · 판정 0건" in told and "기준 시각 · 기록 없음" in told
 
 
+KEYS = """import sys; from pathlib import Path; from backend.api.v2 import line_keys
+folder = Path(sys.argv[1]) / "projects"
+if sys.argv[2] == "issue": print(line_keys.issue(folder, "0123abcd", "admin", "라인 3")["id"])
+elif sys.argv[2] == "revoke": line_keys.revoke(folder, "0123abcd", sys.argv[3], "admin")
+"""
+
+
+def line_key(site, *what):
+    return site.run(".team-backend/bin/python", "-c", KEYS, site.data, *what).stdout.strip()
+
+
+def stored(folder):
+    """The content without the index of a write-ahead log: any reader of an open store marks its place there."""
+    return {name: value for name, value in content(folder).items() if not name.endswith("-shm")}
+
+
+REVOKED = "라인 키 · 라인 3 · 폐기: 지금 예 → 되돌리면 아니요"
+
+
+def test_a_key_revoked_after_the_backup_is_named_before_the_word_and_kept_in_the_record(site):
+    key = line_key(site, "issue")
+    backup(site)
+    line_key(site, "revoke", key)
+    before = stored(site.data)
+    refused = typed(site, "no")
+    assert refused.returncode == 1 and REVOKED in refused.stdout and "거둔 권한은 다시 생깁니다" in refused.stdout
+    assert stored(site.data) == before and not site.log.exists()
+
+    done = typed(site, "rollback")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.count(REVOKED) == 1
+    kept = json.loads((site.data / "backups/last-return.json").read_text(encoding="utf-8"))
+    assert [row["text"] for row in kept["undone"]] == [REVOKED]
+    assert kept["backup"] == "before.tar.gz" and kept["previous"] == site.previous
+    assert (Path(kept["setAside"]) / "new only").exists() and kept["created"] == dict(photos=0, models=0, decisions=0)
+    with closing(sqlite3.connect(site.data / "line-keys.sqlite")) as db:
+        assert db.execute("select revoked from keys").fetchall() == [(0,)]
+
+
+def test_a_key_revoked_while_the_question_was_open_is_asked_about_again(site):
+    key = line_key(site, "issue")
+    revoke = f'.team-backend/bin/python - "$MV_DATA" revoke {key} <<\'END\'\n{KEYS}END\n'
+    rollback.script(site.checkout / "deploy/teamctl",
+                    rollback.TEAMCTL.replace('echo "$1" >> "$SERVICE_LOG"\n', 'echo "$1" >> "$SERVICE_LOG"\n'
+                                             f"if [[ $1 == stop ]]; then\n{revoke}fi\n"))
+    site.commit()
+    backup(site)
+    release = site.head()
+    refused = typed(site, "rollback\nno")
+    assert refused.returncode == 1 and "확인을 입력하지 않아" in refused.stderr
+    first, second = refused.stdout.split("현재 데이터 전체를 다음 폴더에 보존합니다")
+    assert REVOKED not in first and "비교한 권한과 설정에는 백업한 뒤에 바뀐 내용이 없습니다" in first
+    assert REVOKED in second and "서비스를 멈춘 뒤에 새로 확인한 내용입니다" in second
+    assert site.head() == release and "install" not in site.calls() and (site.data / "new only").exists()
+
+
+def test_secrets_are_no_change_and_a_store_that_cannot_be_read_is_said_to_be_unread(tmp_path, capsys):
+    data, work = tmp_path / "data", tmp_path / "work"
+    for root, secret in ((data, "present"), (work / team_rollback.STORES, None)):  # a backup leaves the secret out
+        (root / "assistant").mkdir(parents=True)
+        with closing(sqlite3.connect(root / "assistant/assistant.sqlite")) as db, db:
+            db.execute("create table settings(id integer primary key, config text, secret text)")
+            db.execute("insert into settings values(1,?,?)", ('{"model": "a"}', secret))
+    (data / "line-keys.sqlite").write_bytes(b"not a database")
+    (work / team_rollback.COUNTED).write_text(json.dumps(dict(snapshot=None, expected=None)))
+    assert team_rollback.newer(data, work, tmp_path / "kept") is False
+    told = capsys.readouterr().out
+    assert "비교하지 못함: 라인 키 (" in told and "도우미" not in told and "비교하지 않았습니다" in told
+    assert "바뀐 내용이 없습니다" not in told
+    assert team_rollback.newer(data, work, tmp_path / "kept") is False and capsys.readouterr().out == ""
+    with closing(sqlite3.connect(data / "assistant/assistant.sqlite")) as db:
+        assert db.execute("select secret from settings").fetchone() == ("present",)  # only the copy lost it
+
+
+def test_a_backup_that_names_a_place_outside_the_data_folder_is_refused(site):
+    outside = site.data.parent
+    for suffix in ("crt", "key"):
+        shutil.copy2(site.data / f"tls/server.{suffix}", outside / f"other.{suffix}")
+    manifest = dict(version=1, tls=[dict(certificate="../other.crt", key="../other.key",
+                                         sha256=team_restore.digest(outside / "other.crt"))])
+    (outside / team_restore.MANIFEST).write_text(json.dumps(manifest))
+    (site.data / "backups").mkdir(exist_ok=True)
+    with tarfile.open(site.data / "backups/before.tar.gz", "w:gz") as tar:
+        tar.add(outside / team_restore.MANIFEST, team_restore.MANIFEST)
+    refused = unattended(site, "--accept-set-aside")
+    assert refused.returncode == 1 and "데이터 폴더 밖을 가리키는 항목" in refused.stderr and "../other.key" in refused.stderr
+    assert not site.log.exists()
+
+
+def test_a_folder_the_tool_did_not_name_is_no_unfinished_return(site):
+    backup(site)
+    work = site.data.parent / "team data.rollback"
+    work.mkdir()
+    (work / "state").write_text(f"{site.head()} {site.previous} before.tar.gz\n{site.checkout}\n")
+    refused = unattended(site, "--accept-set-aside")
+    assert refused.returncode == 1 and "끝나지 않은 다른 되돌리기" in refused.stderr and not site.log.exists()
+
+
 @pytest.mark.parametrize("interrupted", ["", "while the data moves", "in the restore"])
 def test_a_mounted_data_folder_is_set_aside_inside_itself(site, interrupted):
     archive = backup(site)
@@ -216,7 +314,7 @@ def test_a_mounted_data_folder_is_set_aside_inside_itself(site, interrupted):
 case "$*" in *tool*) cp "{site.checkout.parent}/whole.py" "$3/backend/{helper.name}";; esac
 """)
         (site.checkout.parent / "whole.py").write_text(whole)
-        state = (site.data / RETURN_WORK / "state").read_text().split()
+        state = (site.checkout / ".git/modu-rollback/state").read_text().split()
         line, values = command(site, "--accept-set-aside")
         values["MV_RELEASE"] = state[0]
         done = site.run(sys.executable, "-c", MOUNTED, site.data, *line, check=False, **values)
@@ -228,6 +326,7 @@ case "$*" in *tool*) cp "{site.checkout.parent}/whole.py" "$3/backend/{helper.na
     assert (kept / "accounts/accounts.sqlite").stat().st_ino == inode  # moved, not copied
     assert not list(site.data.parent.glob("team data.*"))
     assert not (site.data / "new only").exists() and not (site.data / RETURN_WORK).exists()
+    assert not (site.checkout / ".git/modu-rollback").exists() and (site.data / "backups/last-return.json").exists()
     assert (site.data / "tls/server.key").read_bytes() == site.key and site.health() == 200
     assert (site.data / "lost+found").is_dir() and not (site.data / team_restore.INCOMPLETE).exists()
 
