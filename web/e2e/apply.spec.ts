@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { confirmKey } from './confirm';
 
 /** 한 장씩 확인에서 점수가 없는 사진(처리 실패, 몇 장인지는 처리 시점에 따라 다르다)을 지나 목표 번호까지 넘긴다 */
 async function stepTo(page: Page, heading: Locator, no: string) {
@@ -195,7 +196,7 @@ test('결과: 놓친 불량이 먼저이고 자동 합격 보류를 알리며, �
   await expect(criteria).not.toContainText('30% 이상은 재검');
   await slider.fill('90');
   await expect(criteria).toContainText('70% 이상 90% 미만은 재검, 70% 미만은 합격 후보입니다.');
-  await expect(criteria).toContainText('시험 검사이면 합격 후보도 재검합니다.');
+  await expect(criteria).toContainText('비운영 검사이면 합격 후보도 재검합니다.');
   await expect(page.getByText(/이 기준을 시험 사진에 적용하면/)).toBeVisible();
   await page.getByRole('button', { name: '기준 저장' }).click();
   const change = page.getByRole('alertdialog', { name: '불합격 기준을 변경하시겠습니까?' });
@@ -323,8 +324,8 @@ test.describe('폴더 검사', () => {
     await expect(review.getByRole('heading')).toContainText('No. 10');
     await expect(review.getByRole('button', { name: '합격으로 확정', exact: true })).toBeEnabled();
     // 확정은 누른 즉시 서버에 기록된다 (모델이 불량으로 본 사진의 합격은 두 번). 되돌리기도 기록으로 남는다.
-    await page.keyboard.press('p');
-    await page.keyboard.press('p');
+    await confirmKey(page, 'p');
+    await confirmKey(page, 'p');
     await expect(page.getByText('합격으로 확정해 서버에 기록했습니다.')).toBeVisible();
     await page.keyboard.press('z');
     await expect(
@@ -340,7 +341,7 @@ test.describe('폴더 검사', () => {
         await expect(
           review.getByRole('button', { name: '불합격으로 확정', exact: true }),
         ).toBeEnabled();
-        await page.keyboard.press('f');
+        await confirmKey(page, 'f');
       }
       await page.waitForTimeout(200);
     }
@@ -399,7 +400,9 @@ test.describe('폴더 검사', () => {
     await expect(review.locator('.review-done')).toHaveCount(0);
     await expect(review.getByRole('button', { name: '확정 되돌리기' })).toHaveCount(1);
     await expect(page.locator('.toast')).toHaveCount(0);
-    await expect(review.getByText(/되돌리면 원래 자동 판정으로 돌아갑니다/)).toBeVisible();
+    await expect(
+      review.getByText(/모델이 불합격으로 본 사진의 합격을 되돌리면 자동 불합격으로 돌아갑니다/),
+    ).toBeVisible();
     await page.keyboard.press('z');
     await expect(
       page.getByText(/확정을 되돌렸습니다.*자동 판정으로 돌아갔으며/).first(),

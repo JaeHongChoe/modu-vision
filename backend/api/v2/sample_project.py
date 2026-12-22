@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from backend.api.routes_project import _load_project_unfenced, _write_json
 from backend.assistant.catalogue import policy
-from . import import_files, model_manifests, response_models, routes, store
+from . import duplicate_labels, import_files, model_manifests, response_models, routes, store
 from .errors import ApiV2Error
 from .lifecycle import check_space
 
@@ -99,9 +99,10 @@ def provision(request, root, files, owner, username):
                     batch.original(digest, data)
                     with Image.open(io.BytesIO(data)) as image:
                         width, height = image.size
+                        pixels = duplicate_labels.pixel_digest(image)
                     state["photos"][store.new_photo_id()] = dict(
                         name=photo.name, file=target.name, label=label, split=None,
-                        width=width, height=height, sha256=digest,
+                        width=width, height=height, sha256=digest, pixelSha256=pixels,
                         added_at=time.time(),
                     )
             batch.publish()

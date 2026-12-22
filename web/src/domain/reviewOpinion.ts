@@ -9,8 +9,9 @@ import type { TaskKind } from '../api/types';
 import { anomaly as A } from '../messages';
 import { anomalyBand } from './anomaly';
 import { reviewFlow as RF } from '../messages.review';
+import { carryNotice, watchHistory } from '../messages.inspect';
 import { scorePercentText } from './thresholdText';
-import { isAuditSample, isCarried, isProcessingFailed } from './inspection';
+import { isAuditSample, isCarried, isProcessingFailed, recheckReason } from './inspection';
 
 /** 모델(또는 이어받은 판정)이 기운 쪽: 불량, 양품, 알 수 없음 */
 export type Lean = 'defect' | 'good' | 'unknown';
@@ -96,6 +97,29 @@ export function modelOpinion(
 
 /** 합격 확정에 한 번 더 누르기가 필요한가: 모델이 양품으로 본 사진만 한 번에 합격으로 확정한다. */
 export const passNeedsConfirm = (opinion: Opinion): boolean => opinion.lean !== 'good';
+
+/** 이미 한 번 더 확인하도록 정해진 사진에 표시할 사유. 확정 조건을 판단하지 않는다. */
+export function passConfirmation(
+  row: InspectionRow,
+  opinion: Opinion | null,
+  changedNormal: boolean | undefined,
+  normal: string | null,
+) {
+  const key = RF.keyHint.pass;
+  if (row.returnedForDisagreement || row.needsReview || row.reason === 'legacy_model_inputs')
+    return RF.passArmedRecheck(recheckReason(row) ?? carryNotice.unknownReason, key);
+  if (isCarried(row) && row.decision === 'NG') return RF.passArmedCarried(key);
+  if (changedNormal)
+    return normal
+      ? watchHistory.passAgain(key)
+      : RF.passArmedRecheck(watchHistory.previous(normal), key);
+  if (opinion?.lean === 'unknown')
+    return row.reason === 'low_confidence' && row.score != null && row.failThreshold !== undefined
+      ? RF.passArmedRecheck(RF.opinion.bandReview, key)
+      : RF.passArmedUnknown(key);
+  if (opinion?.lean === 'defect' || row.verdict === 'NG') return RF.passArmed(key);
+  return RF.passArmedRecheck(carryNotice.unknownReason, key);
+}
 
 /** 사람이 모델 판단과 다르게 확정했는가 (판단을 알 수 없거나 숨긴 표본은 아니라고 본다) */
 export function overturned(opinion: Opinion, decision: string | null): boolean {

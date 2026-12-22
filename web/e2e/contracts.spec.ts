@@ -127,8 +127,8 @@ test('기록 없는 이전 모델은 그렇다고 말하고 다시 평가 단추
   ).toHaveCount(2);
 });
 
-async function compareTwo(page: Page, scene: string) {
-  await page.goto(`/p/recent-screw/operate/model?fake=fast&record=${scene}`);
+async function compareTwo(page: Page, scene: string, project = 'recent-screw') {
+  await page.goto(`/p/${project}/operate/model?fake=fast&record=${scene}`);
   const boxes = page.getByRole('checkbox', { name: /비교에 넣기/ });
   await boxes.nth(0).check();
   await boxes.nth(1).check();
@@ -137,7 +137,8 @@ async function compareTwo(page: Page, scene: string) {
 }
 
 test('비교의 상태를 한 문장씩 말하고, 정답이 다르면 순위를 매기지 않는다', async ({ page }) => {
-  let view = await compareTwo(page, 'none');
+  // 양품·불량 예시는 두 모델의 놓친 불량 수가 같다. 순위 표시는 차이가 있는 이상 영역 예시로 본다.
+  let view = await compareTwo(page, 'none', 'sample-anomaly');
   await expect(view).toContainText('같은 사진·이름표·설정으로 학습한 모델들입니다.');
   await expect(view.getByText('놓친 불량이 가장 적음')).toHaveCount(1);
   await expect(view.getByText('놓친 불량이 가장 적음')).not.toHaveClass(/\bok\b/);
@@ -149,7 +150,7 @@ test('비교의 상태를 한 문장씩 말하고, 정답이 다르면 순위를
   await expect(view).toContainText('각 모델이 학습할 때의 이름표로 채점했습니다.');
   view = await compareTwo(page, 'labels');
   await expect(view).toContainText('3장의 정답 이름표가 모델마다 달라 순위를 매기지 않습니다.');
-  await expect(view.getByText('놓친 불량이 가장 적음')).toHaveCount(0);
+  await expect(view.getByText(/놓친 불량이 가장 적음|놓친 불량 공동 최소/)).toHaveCount(0);
   await expect(view.getByText(/놓친 불량이 적은 순서/)).toHaveCount(0);
   // 큰 프로젝트는 서버가 작업으로 넘긴다: 기다리는 단계를 말한다
   await page.goto('/p/recent-screw/operate/model?fake=fast&record=slow-eval');

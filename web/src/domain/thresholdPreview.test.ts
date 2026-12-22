@@ -18,13 +18,14 @@ import {
 } from './thresholdPreview';
 
 it('저장과 되돌리기에서 접수 시점, 재검과 자동 합격 조건을 구분한다', () => {
-  const save = evalCharts.confirmBody('0.59', '0.58', ['0장', '0장'], ['1장', '1장'], [2, 3]);
-  const reset = evalCharts.confirmReset('0.60', '0.60');
+  const save = evalCharts.confirmBody('59%', '58%', ['0장', '0장'], ['1장', '1장'], [2, 3]);
+  const reset = evalCharts.confirmReset('60%', '60%');
   expect(save).toContain('자동 합격을 가정한 검증 결과');
   expect(reset).toContain('지금보다 합격이 쉬워지지 않습니다.');
   expect(reset).not.toContain('더 엄격');
   for (const message of [save, reset]) {
     expect(message).toContain('다음 접수부터');
+    expect(message).toContain('새 판정 기준의 현장 근거는 처음부터 다시 모읍니다.');
     expect(message).toContain('이미 접수');
     expect(message).toContain('자동 합격이 보류되고');
     expect(message).toContain('재검');
@@ -39,6 +40,31 @@ it('놓친 불량 사진에서 기준 근처의 점수를 0%나 100%로 반올�
   expect(score('detection', 0.999999)).toBe('최고 박스 확신도 99.99% 초과');
   expect(score('classification', 0.000001)).toBe('확신도 0.01% 미만');
   expect(score('detection', null)).toBe('박스 없음');
+});
+
+it('시험에서 놓칠 불량과 재검, 미측정을 구분하고 검증의 수로 대체하지 않는다', () => {
+  const test = {
+    total: 12,
+    defects: 6,
+    missed: 1,
+    good: 6,
+    rejected: 2,
+    review: 5,
+    reviewGood: 2,
+    reviewDefect: 3,
+  };
+  expect(evalCharts.testImpact(test)).toContain(
+    '시험 사진 12장 · 불량 6장 중 1장이 합격 후보입니다.',
+  );
+  expect(evalCharts.testImpact(test)).toContain('재검 5장 · 과검출 2장');
+  expect(evalCharts.testImpact(test)).toContain('불량이 통과할 수 있습니다.');
+  expect(evalCharts.testImpact({ ...test, missed: 0 }, test)).toContain(
+    '저장된 판정 기준에서는 1장',
+  );
+  for (const sample of [null, undefined, { ...test, defects: 0 }]) {
+    expect(evalCharts.testImpact(sample)).toContain('미측정');
+    expect(evalCharts.testImpact(sample)).not.toContain('0장이 합격');
+  }
 });
 
 /** 서버가 만든 미리 보기 (backend/tests/test_v2_evaluation_charts.py가 서버 응답과 같은지 확인한다) */

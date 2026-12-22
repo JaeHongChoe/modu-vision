@@ -30,7 +30,7 @@ const assistant =
     ? createHttpAssistant()
     : import.meta.env.VITE_API === 'http'
       ? null
-      : createFakeAssistant(parseFakeAssistantOptions(window.location.search));
+      : createFakeAssistant(parseFakeAssistantOptions(window.location.search), api);
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 });
