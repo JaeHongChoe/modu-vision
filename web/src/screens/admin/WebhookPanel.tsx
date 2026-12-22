@@ -333,10 +333,10 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
             : reentry
               ? L.webhook.confirmReentry
               : !state.data?.enabled
-              ? L.webhook.confirmResume
-              : unsaved
-                ? L.webhook.confirmChange
-                : L.webhook.confirmSame
+                ? L.webhook.confirmResume
+                : unsaved
+                  ? L.webhook.confirmChange
+                  : L.webhook.confirmSame
         }
         body={
           !confirm

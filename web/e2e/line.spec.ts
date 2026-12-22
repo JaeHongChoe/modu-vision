@@ -255,7 +255,9 @@ test('라인 연동: 통보 주소는 API 키 다음에 있다', async ({ page }
   await expect(page.getByRole('button', { name: '시험 전송' })).toBeDisabled();
 });
 
-test('복원한 프로젝트는 수신 주소를 다시 등록할 때까지 알리고, 통보를 끝낼 수 있다', async ({ page }) => {
+test('복원한 프로젝트는 수신 주소를 다시 등록할 때까지 알리고, 통보를 끝낼 수 있다', async ({
+  page,
+}) => {
   await page.goto('/p/recent-screw/operate?fake=fast&record=receiver-reentry');
   const notice = page.locator('.warn').filter({ hasText: '판정 통보 수신 주소 재등록 필요' });
   await expect(notice).toContainText(
@@ -269,7 +271,9 @@ test('복원한 프로젝트는 수신 주소를 다시 등록할 때까지 알�
   await page.goto('/admin/line-keys?fake=fast&project=recent-screw&record=receiver-reentry');
   const card = page.locator('[aria-labelledby="webhook-title"]');
   await expect(card).toContainText('통보 4건을 보관하고 있으며');
-  await expect(card.getByRole('definition').filter({ hasText: '수신 주소 재등록 필요' })).toBeVisible();
+  await expect(
+    card.getByRole('definition').filter({ hasText: '수신 주소 재등록 필요' }),
+  ).toBeVisible();
   // 주소를 저장하면 보관한 통보가 그 주소로 간다고 먼저 확인한다
   await card.getByLabel('수신 주소').fill('https://mes.example/quality');
   await card.getByRole('button', { name: '저장', exact: true }).click();
