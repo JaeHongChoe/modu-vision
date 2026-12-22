@@ -252,6 +252,7 @@ def test_both_formats_scope_readers_and_omit_part_photo_and_request_key(line):
 
 
 def test_blind_csv_hides_pass_only_resend_reason(line, monkeypatch):
+    """Part B (C4): the file of this screen adds no way to read a verdict that another screen hides."""
     line.send(request_key="repeat")
     # Isolate the replay guard from model calibration. The current ledger answer is a pass.
     monkeypatch.setattr(line_inference, "current_answer",

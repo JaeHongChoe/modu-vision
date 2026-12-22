@@ -6,6 +6,8 @@ for every task type, whether or not the result carries a field assignment.
    verified field evidence) that meets the bound changes that.
 2. No manager exception, release or unverified starting mode passes a photo in any model type (exception_policy).
    A result that claims one of them, by its pass authority or by the rule recorded with it, is held for a person.
+3. A result whose reason names a failure (the photo was not scored, or a step after scoring failed before the
+   answer was recorded) never carries OK. It goes to a person with that reason.
 
 The rule that decides a pass is one function, ``designation.pass_criterion``, which never returns a release. This
 module is the second, independent check on the finished result.
@@ -13,12 +15,17 @@ module is the second, independent check on the finished result.
 RELEASES = ("manager_release", "unverified_pass")
 RELEASE_RULES = ("manager_exception", "legacy_allowance")
 HELD = "pass_candidate_held"
+FAILURES = ("processing_failed", "timeout", "inference_busy", "too_large", "unreadable", "no_verdict", "engine_error",
+            "answer_unconfirmed")
 
 
 def decide(task, *, verdict, reason, authority, rule=None):
-    """Returns (verdict, reason, held) for a result that may carry OK; ``held`` is True when it was just held."""
+    """Returns (verdict, reason, held) for a result that may carry OK; ``held`` is True when a pass candidate was
+    just held (``heldModelGood``). A failure is refused with its own reason and is no held pass candidate."""
     if verdict != "OK":
         return verdict, reason, False
+    if reason in FAILURES:
+        return "REVIEW", reason, False
     if authority in RELEASES or rule in RELEASE_RULES or reason == "miss_bound_exceeded":
         return "REVIEW", HELD, True
     return verdict, reason, False

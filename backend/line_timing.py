@@ -90,7 +90,7 @@ def classify(status, body, *, limited=False, stored=False, engine=None):
     said, None when the request ended before.
 
     A resend has no reason: some refusals are only possible for a stored pass, and who reads the notes may be about
-    to review that photo blind. The reasons are in the decision records, under their own access rules."""
+    to confirm that photo. The reasons are in the decision records, under their own access rules."""
     body = body if isinstance(body, dict) else {}
     if limited:
         return "limited", None

@@ -1,8 +1,8 @@
 """The line's response times and overload of one project, from the notes ``backend.line_timing`` keeps.
 
 Read only: nothing here takes part in an answer to the line. A period in which requests may be missing has neither a
-total nor a rate; it says when and why. Verdicts are not broken down (a count that moves with a
-photo would tell a person who reviews blind what the model said); the operation trends hold them.
+total nor a rate; it says when and why. Verdicts are neither shown nor counted here (a count
+that moves with a photo would tell what the model said of it); the operation trends hold them.
 """
 import csv
 import io
