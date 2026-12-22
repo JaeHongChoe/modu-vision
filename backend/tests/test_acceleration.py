@@ -145,7 +145,7 @@ def test_equivalence_conditions_record_both_boundaries_and_no_sorting_cutoff(tmp
 def test_the_criterion_digest_follows_threshold_settings_only():
     base = {"review_threshold": .5, "normal_label": "OK", "labels": ["OK", "NG"], "driftThresholds": {"a": 1}}
     digest = acceleration.criterion_digest(base)
-    assert acceleration.criterion_digest(dict(base, labels=["OK", "NG", "새 라벨"])) == digest
+    assert acceleration.criterion_digest(dict(base, labels=["OK", "NG", "새 이름표"])) == digest
     assert acceleration.criterion_digest(dict(base, driftThresholds={"a": 2})) == digest
     assert acceleration.criterion_digest(dict(base, review_threshold=.6)) != digest
     assert acceleration.criterion_digest(dict(base, anomalyThresholdOverride=3)) != digest
@@ -989,12 +989,12 @@ def test_package_guide_describes_the_exported_model_decision():
     measured = readme({"task": "classification"}, {
         "task": "classification", "policy": dict(normal=["양품"], threshold=1., defectThreshold=.6),
         "inspectionRegion": region}, [])
-    assert "현재 검사 영역에서 불량을 놓쳤습니다. 놓친 사진의 라벨과 검사 영역을 확인하십시오." in measured
+    assert "현재 검사 영역에서 불량을 놓쳤습니다. 놓친 사진의 이름표와 검사 영역을 확인하십시오." in measured
     assert "현재 영역에서 다시 평가한 시험 사진 158 / 158장 · 놓친 불량 1장" in measured
     moved = readme({"task": "classification"}, {
         "task": "classification", "policy": dict(normal=["양품"], threshold=1., defectThreshold=.6),
         "inspectionRegion": dict(revision=3, evaluated=False, approvalBlockedBy="inspection_region_normal_changed")}, [])
-    assert "영역 평가 이후 양품 라벨이 바뀌었습니다. 현재 라벨로 다시 평가하십시오." in moved
+    assert "영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오." in moved
     assert "놓친 불량 0장" not in moved
     anomaly = guide("anomaly", threshold=.8901, failThreshold=.9145)
     assert "이상 점수가 0.8901 미만" in anomaly and "이상 점수가 0.9145 이상" in anomaly

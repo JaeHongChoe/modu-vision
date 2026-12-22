@@ -10,7 +10,7 @@ import { ApiError, type Dataset, type Photo, type Results } from '../types';
 const ME = '나';
 
 /**
- * 가짜 어댑터의 라벨 확인 요청. 요청하는 사람이 한 명뿐이므로 서버처럼 아무도 확정할 수 없고,
+ * 가짜 어댑터의 이름표 확인 요청. 요청하는 사람이 한 명뿐이므로 서버처럼 아무도 확정할 수 없고,
  * 요청은 취소하기 전까지 확인 대기로 남는다.
  */
 export function fakeLabelRequests(

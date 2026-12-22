@@ -9,8 +9,8 @@ from backend.api.v2.prelabel import PrelabelReview
 from backend.api.v2.report_sorting import photo_confidence
 from .approval_labels import PRELABEL_ACTIONS, PRELABEL_ORDER
 
-UNAVAILABLE = "현재 사진의 사전 박스를 확인할 수 없습니다. 사진과 라벨에서 제안과 저장된 박스를 확인하십시오."
-CHANGED = "사진이나 사전 박스가 바뀌어 검수하지 않았습니다. 사진과 라벨에서 최신 제안을 확인하십시오."
+UNAVAILABLE = "현재 사진의 사전 박스를 확인할 수 없습니다. 사진과 이름표에서 제안과 저장된 박스를 확인하십시오."
+CHANGED = "사진이나 사전 박스가 바뀌어 검수하지 않았습니다. 사진과 이름표에서 최신 제안을 확인하십시오."
 
 
 def _mark(box, photo):
@@ -46,7 +46,7 @@ def _summary(body, photo, batch):
         change["outline"] = _mark(box, photo)
         kind = "회전 박스" if box.rotated else "박스"
         if action in {"add", "edit_accept"}:
-            lines.append(f"표시한 {kind}를 ‘{box.cls}’ 라벨로 저장합니다.")
+            lines.append(f"표시한 {kind}를 ‘{box.cls}’ 이름표로 저장합니다.")
         if box.rotated:
             r = box.rotated
             lines.append(f"원본 기준(픽셀) · 중심 ({r.cx:.1f}, {r.cy:.1f}) · "

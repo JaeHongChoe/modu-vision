@@ -788,7 +788,7 @@ def install(app, core, data, origin):
                               (run["id"],h,run["actor"],run["session_hash"],purpose,time.time(),run["project"])).rowcount != 1:
                     reject(404)
 
-        message = ("사용자가 사진과 라벨 자료를 첨부했습니다." if purpose == "import_labels"
+        message = ("사용자가 사진과 이름표 자료를 첨부했습니다." if purpose == "import_labels"
                    else "사용자가 사진을 첨부했습니다.")
         rt.event(run, "attached", message, count=len(handles), before_commit=bind_uploads)
         run["handles"].update(dict.fromkeys(handles,purpose))

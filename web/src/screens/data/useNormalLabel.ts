@@ -19,7 +19,7 @@ function declineNormal(projectId: string, declined: boolean): void {
 }
 
 /**
- * 양품 라벨의 저장. 이름만 보고 저장하지 않으며, 사람이 답할 때만 보낸다.
+ * 양품 이름표의 저장. 이름만 보고 저장하지 않으며, 사람이 답할 때만 보낸다.
  * 사진을 검색하면 칸이 잠시 사라지므로 저장 상태는 같은 프로젝트를 보는 동안 유지한다.
  */
 export function useNormalLabel(
@@ -28,7 +28,7 @@ export function useNormalLabel(
   dataset: Dataset | undefined,
 ) {
   const setNormal = useSetNormalLabel(projectId);
-  /** 화면에 있는 라벨과 사진 수를 읽은 때의 설정 번호. 답은 이 번호와 함께만 저장한다. */
+  /** 화면에 있는 이름표와 사진 수를 읽은 때의 설정 번호. 답은 이 번호와 함께만 저장한다. */
   const revision = dataset?.kind === 'classification' ? dataset.settingsRevision : null;
   const saveNormal = (value: string, seen = revision) => {
     setNormal.mutate(

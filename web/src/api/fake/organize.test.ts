@@ -80,7 +80,7 @@ describe('가짜 자료 정리', () => {
     expect(await api.listSnapshots('p')).toEqual([]);
   });
 
-  it('분할에서 영역을 다시 칠한 사진은 태그도 바뀌어도 라벨 수정에만 센다', async () => {
+  it('분할에서 영역을 다시 칠한 사진은 태그도 바뀌어도 이름표 수정에만 센다', async () => {
     const ds: SegmentationDataset = {
       kind: 'segmentation',
       photos: [dataset().photos.a!],
@@ -189,7 +189,7 @@ describe('가짜 사진 화면 일괄 작업', () => {
     );
   });
 
-  it('제외한 사진은 목록에서 빠지고 되돌리면 같은 라벨로 돌아온다', async () => {
+  it('제외한 사진은 목록에서 빠지고 되돌리면 같은 이름표로 돌아온다', async () => {
     let ds = dataset();
     const api = createFakeOrganize(() => ds, {
       speedUp: 1000,

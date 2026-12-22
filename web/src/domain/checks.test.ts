@@ -12,7 +12,7 @@ import {
 import { datasetWithCounts, detectionDataset, photo, smallDataset } from './testData';
 
 describe('classificationReadiness', () => {
-  it('같게 보이는 라벨이 있으면 이름 변경을 먼저 안내하고 학습을 막는다', () => {
+  it('같게 보이는 이름표가 있으면 이름 변경을 먼저 안내하고 학습을 막는다', () => {
     const ds = datasetWithCounts({ 양품: 11, ['양품'.normalize('NFD')]: 7, 불량: 23 });
     expect(classificationReadiness(ds)).toMatchObject({
       ready: false,
@@ -22,12 +22,12 @@ describe('classificationReadiness', () => {
       expect.objectContaining({ id: 'ambiguous', body: expect.stringContaining('이름 변경') }),
     ]);
   });
-  it('라벨이 하나뿐이면 만들 수 없다', () => {
+  it('이름표가 하나뿐이면 만들 수 없다', () => {
     const r = classificationReadiness(datasetWithCounts({ 양품: 30 }));
-    expect(r).toEqual({ ready: false, reason: '라벨이 2개 이상 필요합니다.' });
+    expect(r).toEqual({ ready: false, reason: '이름표가 2개 이상 필요합니다.' });
   });
 
-  it('5장보다 적은 라벨이 있으면 그 이름을 알려 준다', () => {
+  it('5장보다 적은 이름표가 있으면 그 이름을 알려 준다', () => {
     const r = classificationReadiness(datasetWithCounts({ 양품: 30, 불량: 4 }));
     expect(r).toEqual({
       ready: false,
@@ -37,10 +37,10 @@ describe('classificationReadiness', () => {
 
   it('5장이면 만들 수 있고, 쓰는 사진 수를 말해 준다', () => {
     const r = classificationReadiness(datasetWithCounts({ 양품: 5, 불량: 5 }));
-    expect(r).toEqual({ ready: true, reason: '사진 10장 · 라벨 2개로 학습할 수 있습니다.' });
+    expect(r).toEqual({ ready: true, reason: '사진 10장 · 이름표 2개로 학습할 수 있습니다.' });
   });
 
-  it('라벨이 없는 사진은 세지 않는다', () => {
+  it('이름표가 없는 사진은 세지 않는다', () => {
     const ds = smallDataset();
     expect(classificationReadiness(ds).ready).toBe(false); // 불량 2장, 양품 3장
   });
@@ -69,9 +69,9 @@ describe('classificationWarnings', () => {
     expect(w[0]?.body).toContain("'양품' 406장, '불량' 32장으로 약 13배 차이입니다.");
     expect(w[0]?.body).toContain('불량을 양품으로 판정하기 쉬운 모델이 됩니다');
     expect(w[0]?.action).toEqual({ kind: 'addMore', label: "'불량' 사진 추가", labelId: 'L1' });
-    // 양품 라벨을 모르면 불량이라고 단정하지 않는다
+    // 양품 이름표를 모르면 불량이라고 단정하지 않는다
     expect(classificationWarnings(ds)[0]?.body).toContain("'불량'을 놓치기 쉬운 모델");
-    // 적은 라벨의 "20장 미만" 경고는 같은 단추를 겹쳐 달지 않는다
+    // 적은 이름표의 "20장 미만" 경고는 같은 단추를 겹쳐 달지 않는다
     expect(classificationWarnings(datasetWithCounts({ 양품: 60, 불량: 10 }))[1]?.action).toBe(
       undefined,
     );
@@ -82,7 +82,7 @@ describe('classificationWarnings', () => {
     expect(labelImbalance(datasetWithCounts({ 양품: 60, 불량: 20 }))?.ratio).toBe(3);
   });
 
-  it('중복 쌍과 라벨 없는 사진을 알린다', () => {
+  it('중복 쌍과 이름표 없는 사진을 알린다', () => {
     const ds = datasetWithCounts({ 양품: 25, 불량: 25 });
     ds.photos['0-1'] = photo('0-1', { duplicateOf: '0-0' });
     ds.photos['u'] = photo('u');
@@ -90,7 +90,7 @@ describe('classificationWarnings', () => {
     const w = classificationWarnings(ds);
     expect(w.map((x) => x.id)).toEqual(['dups', 'unlabeled']);
     expect(w[0]?.title).toBe('중복 사진 1쌍');
-    expect(w[1]).toMatchObject({ tone: 'info', title: '라벨 없는 사진 1장' });
+    expect(w[1]).toMatchObject({ tone: 'info', title: '이름표 없는 사진 1장' });
   });
 });
 
@@ -188,10 +188,10 @@ describe('양품만 있는 경우의 합성 학습 안내', () => {
   });
 });
 
-describe('학습 전에 양품 라벨 묻기', () => {
+describe('학습 전에 양품 이름표 묻기', () => {
   const project = { task: 'goodbad' as const, normalLabel: null };
   const fresh = { declined: false };
-  it('라벨이 두 개 이상이면 양품처럼 보이는 이름이 있어도 묻는다', () => {
+  it('이름표가 두 개 이상이면 양품처럼 보이는 이름이 있어도 묻는다', () => {
     expect(asksNormalLabel(project, ['원형', '긁힘'], fresh)).toBe(true);
     expect(asksNormalLabel(project, ['양품', 'OK', '긁힘'], fresh)).toBe(true);
     expect(asksNormalLabel(project, ['원형'], fresh)).toBe(false);

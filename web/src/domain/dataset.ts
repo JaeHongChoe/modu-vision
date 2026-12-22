@@ -3,12 +3,12 @@ import type { ClassificationDataset, Dataset, DetectionDataset, Label, Photo } f
 
 export const UNLABELED = 'unlabeled';
 
-/** 사진 한 장을 가진 칸. 라벨 칸이 아니면 undefined. */
+/** 사진 한 장을 가진 칸. 이름표 칸이 아니면 undefined. */
 export function labelOf(ds: ClassificationDataset, photoId: string): Label | undefined {
   return ds.labels.find((l) => l.photoIds.includes(photoId));
 }
 
-/** 라벨의 전체 사진 수 (서버가 센 값, 없으면 받아 둔 사진 수) */
+/** 이름표의 전체 사진 수 (서버가 센 값, 없으면 받아 둔 사진 수) */
 export const labelSize = (l: Label): number => l.count ?? l.photoIds.length;
 
 export const unlabeledSize = (ds: ClassificationDataset): number =>
@@ -25,7 +25,7 @@ export function binComplete(ds: ClassificationDataset, bin: string): boolean {
 export const totalPhotoCount = (ds: ClassificationDataset): number =>
   ds.labels.reduce((n, l) => n + labelSize(l), 0) + unlabeledSize(ds);
 
-/** AI를 만드는 데 쓰이는 사진 수 (라벨 없는 사진은 제외). */
+/** AI를 만드는 데 쓰이는 사진 수 (이름표 없는 사진은 제외). */
 export function usablePhotoCount(ds: Dataset): number {
   return ds.kind === 'classification'
     ? ds.labels.reduce((n, l) => n + labelSize(l), 0)
@@ -46,7 +46,7 @@ function withoutPhotos(ds: ClassificationDataset, ids: ReadonlySet<string>): Cla
 
 /**
  * 사진을 한 칸으로 옮긴다. 이미 다른 칸에 있으면 거기서 빠지고, 옮기는 칸의 맨 끝에 붙는다.
- * target은 라벨 id 또는 UNLABELED. 모르는 칸이거나 데이터에 없는 사진은 무시한다.
+ * target은 이름표 id 또는 UNLABELED. 모르는 칸이거나 데이터에 없는 사진은 무시한다.
  */
 export function movePhotos(
   ds: ClassificationDataset,
@@ -84,7 +84,7 @@ export function duplicatePhotoIds(ds: ClassificationDataset): string[] {
     .map((p) => p.id);
 }
 
-/** 라벨이 없는 사본도 중복 쌍에 포함한다. */
+/** 이름표가 없는 사본도 중복 쌍에 포함한다. */
 export function duplicatePairCount(ds: ClassificationDataset): number {
   if (ds.duplicateCount !== undefined) return ds.duplicateCount;
   return duplicatePhotoIds(ds).length;
@@ -95,7 +95,7 @@ export interface DuplicatePair {
   copy: { id: string; file: string; label: string | null };
   /** 같은 바이트의 먼저 들어온 사진 */
   first: { id: string; file: string; label: string | null };
-  /** 한쪽에 라벨이 없는 경우도 직접 확인해야 한다. */
+  /** 한쪽에 이름표가 없는 경우도 직접 확인해야 한다. */
   conflict: boolean;
 }
 
@@ -112,7 +112,7 @@ export interface DuplicateChoice {
   keepId?: string;
 }
 
-/** 목록에 없는 사진, 정보가 다른 사진, 아직 정하지 않은 라벨은 지우지 않는다. */
+/** 목록에 없는 사진, 정보가 다른 사진, 아직 정하지 않은 이름표는 지우지 않는다. */
 export function duplicateSelection({ pairs, keepId }: DuplicateChoice) {
   if (!pairs.length || (keepId !== undefined && pairs.length !== 1)) return null;
   const ids: string[] = [];
@@ -137,7 +137,7 @@ export function duplicateSelection({ pairs, keepId }: DuplicateChoice) {
   };
 }
 
-/** 받아 둔 사진 안의 중복 쌍. 라벨이 다른 쌍을 앞에 둔다. */
+/** 받아 둔 사진 안의 중복 쌍. 이름표가 다른 쌍을 앞에 둔다. */
 export function duplicatePairs(ds: ClassificationDataset): DuplicatePair[] {
   const out: DuplicatePair[] = [];
   const labels = new Map<string, string>();
@@ -195,7 +195,7 @@ export function removeDuplicates(
 
 export type NewLabelProblem = 'empty' | 'duplicate';
 
-/** 자모가 분리된 한글과 완성형을 대조합니다. 저장한 이름과 실제 라벨 번호는 그대로 둡니다. */
+/** 자모가 분리된 한글과 완성형을 대조합니다. 저장한 이름과 실제 이름표 번호는 그대로 둡니다. */
 export const labelKey = (name: string) => searchText(name.trim());
 
 export function ambiguousLabel(names: readonly string[]): string | null {
@@ -227,7 +227,7 @@ export function addLabel(
   return { ...ds, labels: [...ds.labels, { id, name: rawName.trim(), photoIds: [] }] };
 }
 
-/** 위치 찾기: 라벨(불량 종류)별 박스 수 */
+/** 위치 찾기: 이름표(불량 종류)별 박스 수 */
 export function boxCountsByClass(ds: DetectionDataset): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const a of Object.values(ds.annotations))
@@ -254,13 +254,13 @@ export function reviewedCount(ds: DetectionDataset): number {
 /** 이름만으로 정상(양품)임을 알 수 있는 이름. 서버의 이름 규칙(class_semantics)과 같은 뜻이다. */
 const NORMAL_NAMES = new Set(['양품', '정상', '정상품', '합격', 'ok', 'good', 'normal', 'pass']);
 
-/** 라벨 중 정상으로 알아볼 수 있는 것이 정확히 하나면 그 이름. 둘 이상이거나 없으면 null (사용자가 고른다). */
+/** 이름표 중 정상으로 알아볼 수 있는 것이 정확히 하나면 그 이름. 둘 이상이거나 없으면 null (사용자가 고른다). */
 export function recognisedNormalLabel(names: readonly string[]): string | null {
   const hits = names.filter((n) => NORMAL_NAMES.has(labelKey(n)));
   return hits.length === 1 ? (hits[0] ?? null) : null;
 }
 
-/** 양품 라벨이 있는 프로젝트에서만 라벨에 의미 색을 쓴다. 없으면 undefined(중립). */
+/** 양품 이름표가 있는 프로젝트에서만 이름표에 의미 색을 쓴다. 없으면 undefined(중립). */
 export function labelTone(
   normalLabel: string | null | undefined,
   name: string,

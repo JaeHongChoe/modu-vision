@@ -88,7 +88,7 @@ test('오늘은 여러 프로젝트의 확인 수와 첫 사진을 한 번에 �
     { times: 1 },
   );
   await page.goto('/');
-  const section = page.getByRole('region', { name: '라벨 확인' });
+  const section = page.getByRole('region', { name: '이름표 확인' });
   await expect(section).toHaveAttribute('aria-busy', 'false');
   const failure = section.getByRole('alert');
   await expect(failure).toContainText(firstName);

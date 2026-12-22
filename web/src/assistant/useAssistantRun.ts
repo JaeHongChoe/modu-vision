@@ -60,7 +60,7 @@ export interface RunView {
   timeline: Timeline;
   /** 이 브라우저 탭에서 방금 시작한 실행인가 (지난 기록을 다시 여는 것과 구분) */
   live: boolean;
-  /** 질문 대기 중 서버가 알려 준 {실제 라벨: 별칭} */
+  /** 질문 대기 중 서버가 알려 준 {실제 이름표: 별칭} */
   choices: Record<string, string>;
 }
 

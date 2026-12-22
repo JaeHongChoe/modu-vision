@@ -28,7 +28,7 @@ const MAX_IDS = 50_000;
 
 /** 사진 화면의 일괄 작업: 제외(되돌리기 알림), 맡기기(팀 서버). 분류 칸과 자료 정리 막대가 함께 쓴다. */
 export interface PhotoWork {
-  /** 이 사람이 사진을 제외할 수 있는가 (라벨 작업 권한. 남의 사진은 관리 권한이 있어야 한다) */
+  /** 이 사람이 사진을 제외할 수 있는가 (이름표 작업 권한. 남의 사진은 관리 권한이 있어야 한다) */
   canExclude: boolean;
   /** 팀 서버이고 관리 권한이 있으며 맡길 사람이 있는가 */
   canAssign: boolean;
@@ -246,7 +246,7 @@ function AssignDialog({
   );
 }
 
-/** 도구 → 제외한 사진: 제외한 사진을 보고 되돌리거나(라벨 작업 권한) 영구 삭제한다(관리 권한). */
+/** 도구 → 제외한 사진: 제외한 사진을 보고 되돌리거나(이름표 작업 권한) 영구 삭제한다(관리 권한). */
 export function ExcludedPanel({ projectId, project }: { projectId: string; project: Project }) {
   const toast = useToast();
   const manage = project.access?.actions.includes('manage') ?? true;

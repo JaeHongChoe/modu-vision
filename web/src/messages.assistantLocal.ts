@@ -14,10 +14,10 @@ export function assistantInputWarning(text: string) {
   return lengthWarning(trimmed, 4000);
 }
 
-/** 직접 확인이 필요한 라벨과 영역은 사용자가 정한다. */
+/** 직접 확인이 필요한 이름표와 영역은 사용자가 정한다. */
 export const taskRequests = {
   kinds: [
-    { text: '종류별 사진 수와 라벨 현황을 알려 주십시오.', photos: false },
+    { text: '종류별 사진 수와 이름표 현황을 알려 주십시오.', photos: false },
     { text: '이 폴더에서 종류별로 사진을 가져와 주십시오.', photos: true },
   ],
   location: [
@@ -91,7 +91,7 @@ export const assistantLocal = {
     approve: '승인하면 프로젝트 설정 변경 작업을 실행합니다.',
     fields: {
       name: '프로젝트 이름',
-      normalLabel: '양품 라벨',
+      normalLabel: '양품 이름표',
       variant: '검사 구분',
       directionEnabled: '방향 표시',
       missRateTarget: '목표 미검률',
@@ -121,7 +121,7 @@ export const assistantLocal = {
   removal: {
     missing: '삭제 범위를 확인할 수 없습니다. 거절한 뒤 프로젝트와 기록을 확인하십시오.',
     photos: (photos: number, excluded: number) =>
-      `사진 ${num(photos)}장 · 제외한 사진 ${num(excluded)}장. 원본 파일과 라벨도 함께 삭제합니다.`,
+      `사진 ${num(photos)}장 · 제외한 사진 ${num(excluded)}장. 원본 파일과 이름표도 함께 삭제합니다.`,
     models: (models: number, snapshots: number) =>
       `모델 ${num(models)}개와 평가 결과 · 스냅샷 ${num(snapshots)}개`,
     records: (inspections: number, decisions: number) =>
@@ -169,7 +169,7 @@ export const assistantLocal = {
     model: { name: '모델 패키지', receive: () => '모델 패키지 ZIP 내려받기' },
     report: { name: '보고서', receive: (format: string) => `보고서 ${format} 내려받기` },
     inspection: { name: '검사 결과', receive: () => '검사 결과 CSV 내려받기' },
-    labels: { name: '라벨', receive: () => '라벨 ZIP 내려받기' },
+    labels: { name: '이름표', receive: () => '이름표 ZIP 내려받기' },
     labelMe: { name: '영역 표시 LabelMe', receive: () => '영역 표시 LabelMe JSON 내려받기' },
     snapshot: { name: '스냅샷 사진 목록', receive: () => '스냅샷 사진 목록 CSV 내려받기' },
     run: (id: string) => '검사 번호 ' + id,
@@ -205,7 +205,7 @@ export const assistantLocal = {
     failed: '파일을 받지 못했습니다. 연결과 대상을 확인한 뒤 다시 시도하십시오.',
   },
   deletionMissing:
-    '삭제할 사진과 수량을 확인할 수 없습니다. 거절한 뒤 사진과 라벨에서 대상을 확인하고 다시 요청하십시오.',
+    '삭제할 사진과 수량을 확인할 수 없습니다. 거절한 뒤 사진과 이름표에서 대상을 확인하고 다시 요청하십시오.',
   inspectionStatus: {
     processed: '사진 처리 완료',
     empty: '처리한 사진이 없습니다. 검사 기록에서 검사 대상과 입력 상태를 확인하십시오.',
@@ -370,7 +370,7 @@ export const assistantLocal = {
         ? '지금 두 사람 확인을 기다리는 검사 판정은 없습니다.'
         : `이미 두 사람 확인을 기다리는 검사 판정 ${num(n)}건은 비율을 바꿔도 계속 기다립니다.`,
     waitingLabels: (n: number) =>
-      `두 사람 확인을 기다리는 사진 라벨 ${num(n)}건은 새 비율에 따라 다시 정합니다.`,
+      `두 사람 확인을 기다리는 사진 이름표 ${num(n)}건은 새 비율에 따라 다시 정합니다.`,
     waitingMissing:
       '두 사람 확인을 기다리는 기존 판정의 건수를 확인할 수 없습니다. 거절한 뒤 다시 요청하십시오.',
     driftSaved: '저장한 허용 범위',
@@ -433,8 +433,8 @@ export const assistantLocal = {
     boxLine: (from: string, to: string, n: number) => `‘${from}’ → ‘${to}’ · 박스 ${num(n)}개`,
     added: (to: string, n: number) => `새 박스 ‘${to}’ · ${num(n)}개`,
     removed: (from: string, n: number) => `지우는 박스 ‘${from}’ · ${num(n)}개`,
-    none: '라벨 없음',
-    unchangedPhotos: (n: number) => `이미 같은 라벨인 사진 ${num(n)}장은 그대로 둡니다.`,
+    none: '이름표 없음',
+    unchangedPhotos: (n: number) => `이미 같은 이름표인 사진 ${num(n)}장은 그대로 둡니다.`,
     unchangedBoxes: (n: number) => `분류와 위치·크기가 그대로인 박스 ${num(n)}개`,
     movedCount: (n: number) => `위치·크기가 바뀌는 박스 ${num(n)}개`,
     movedLine: (cls: string, before: string, after: string) => `‘${cls}’ · ${before} → ${after}`,
@@ -503,7 +503,7 @@ export const assistantLocal = {
   stopUnknown:
     '멈춤 요청이 전달됐는지 확인할 수 없습니다. 작업 상태를 확인한 뒤 계속 실행 중이면 다시 멈추십시오.',
   statusUnknown: '마지막으로 읽은 내용입니다. 현재 상태를 확인할 수 없습니다.',
-  labelsRejected: '사진 라벨을 변경하지 못했습니다',
+  labelsRejected: '사진 이름표를 변경하지 못했습니다',
   storageRejected: '저장 공간이 부족합니다',
   sendingRequest: (title: string) => title + ' 요청을 보내고 있습니다.',
   jobApproval: {
@@ -530,7 +530,7 @@ export const assistantLocal = {
     number: (id: string) => '작업 번호 ' + id,
     effect: {
       train: '승인하면 중지를 요청합니다. ‘학습’에서 중지 전에 처리한 내용을 확인하십시오.',
-      data: '승인하면 중지를 요청합니다. ‘사진과 라벨’에서 중지 전에 처리한 내용을 확인하십시오.',
+      data: '승인하면 중지를 요청합니다. ‘사진과 이름표’에서 중지 전에 처리한 내용을 확인하십시오.',
     },
     missing: '중지할 작업의 번호와 상태를 확인할 수 없습니다. 거절한 뒤 작업 기록을 확인하십시오.',
     pending: '도우미만 멈추면 이 중지 요청은 승인되지 않습니다. 작업 화면에서 상태를 확인하십시오.',
@@ -538,7 +538,7 @@ export const assistantLocal = {
     endings: {
       jobUnavailable: {
         title: '중지할 작업을 확인할 수 없습니다',
-        body: '현재 프로젝트의 ‘학습’ 또는 ‘사진과 라벨’에서 중지할 작업이 대기 중이거나 진행 중인지 확인하십시오.',
+        body: '현재 프로젝트의 ‘학습’ 또는 ‘사진과 이름표’에서 중지할 작업이 대기 중이거나 진행 중인지 확인하십시오.',
       },
       jobChanged: {
         title: '프로젝트나 작업 상태가 바뀌었습니다',
@@ -616,7 +616,7 @@ export const assistantLocal = {
   cannotCreate:
     '이 계정으로는 새 검사를 만들 수 없습니다. 기존 프로젝트에서 맡은 작업을 요청하거나 담당자에게 새 프로젝트를 요청하십시오.',
   requestFiles: {
-    labelsHeading: '사진과 라벨 파일이 필요합니다',
+    labelsHeading: '사진과 이름표 파일이 필요합니다',
     unknownHeading: '첨부 요청을 확인할 수 없습니다',
     unverified: '첨부한 파일의 용도를 확인할 수 없습니다.',
     photoAttached: '사진을 첨부했습니다.',
@@ -626,27 +626,28 @@ export const assistantLocal = {
     batch:
       '도우미가 묶음 검사를 할 사진을 요청했습니다. 사진 수와 파일 목록을 확인하십시오. 검사 시작은 따로 승인합니다.',
     labels:
-      '도우미가 라벨을 미리 볼 사진과 파일을 요청했습니다. 폴더 구조가 필요하면 폴더를 선택하십시오. 가져오기는 따로 승인합니다.',
+      '도우미가 이름표를 미리 볼 사진과 파일을 요청했습니다. 폴더 구조가 필요하면 폴더를 선택하십시오. 가져오기는 따로 승인합니다.',
     formats:
       '사진과 JSON, TXT, XML, data.yaml 또는 data.yml을 함께 보낼 수 있습니다. 업무와 무관한 자료가 없는지 확인하십시오.',
-    confirm: '사진과 라벨 파일 목록을 확인했습니다.',
+    confirm: '사진과 이름표 파일 목록을 확인했습니다.',
     pick: '파일 선택',
-    labelsAttached: '사진과 라벨 자료를 첨부했습니다. 도우미가 작업을 이어 갑니다.',
-    labelsHistory: '사진과 라벨 첨부 기록',
-    labelsCount: (n: number) => `사진과 라벨 자료 ${n.toLocaleString('ko-KR')}묶음을 첨부했습니다.`,
+    labelsAttached: '사진과 이름표 자료를 첨부했습니다. 도우미가 작업을 이어 갑니다.',
+    labelsHistory: '사진과 이름표 첨부 기록',
+    labelsCount: (n: number) =>
+      `사진과 이름표 자료 ${n.toLocaleString('ko-KR')}묶음을 첨부했습니다.`,
     batchHistory: '묶음 검사 사진 첨부 기록',
     cropHistory: '축 정렬 사진 첨부 기록',
     predictHistory: '판정 사진 첨부 기록',
     cropOne: '축 정렬용 사진을 한 장만 선택하십시오.',
     batchOnly: '빠진 사진이 없도록 제외한 파일을 확인하고 검사할 사진만 다시 선택하십시오.',
-    noPhotos: '라벨과 짝이 되는 사진을 함께 선택하십시오.',
+    noPhotos: '이름표와 짝이 되는 사진을 함께 선택하십시오.',
     singleBatch:
       '한 번에 파일 500개, 200 MiB까지 보낼 수 있습니다. 짝이 되는 자료를 같은 묶음으로 나누어 요청하십시오.',
     invalidPath:
       '파일 이름이나 폴더 이름이 너무 길거나 허용되지 않는 문자가 있습니다. 이름을 확인하고 다시 선택하십시오.',
     repeated: '상대 경로가 같은 파일이 있습니다. 중복된 파일을 확인하고 다시 선택하십시오.',
     large:
-      '50 MiB를 넘는 파일이 있습니다. 사진과 라벨이 빠지지 않도록 크기를 확인하고 다시 선택하십시오.',
+      '50 MiB를 넘는 파일이 있습니다. 사진과 이름표가 빠지지 않도록 크기를 확인하고 다시 선택하십시오.',
   },
   waitingDenied:
     '이 작업에 필요한 첨부 권한이 없습니다. ‘도우미 멈추기’를 누른 뒤 프로젝트 담당자에게 권한을 요청하십시오.',

@@ -27,8 +27,8 @@ export function trainingTask(
   return project.normalLabel || project.legacyNormalLabels?.length ? 'goodbad' : 'kinds';
 }
 
-/** 양품/불량 분류에서 처음 두 라벨을 준비하는 동안에는 처음 고른 유형을 유지한다.
- * 제목에만 사용한다. 실제 판정 방식은 양품 라벨과 운영 모델을 따른다.
+/** 양품/불량 분류에서 처음 두 이름표를 준비하는 동안에는 처음 고른 유형을 유지한다.
+ * 제목에만 사용한다. 실제 판정 방식은 양품 이름표와 운영 모델을 따른다.
  */
 export function setupTask(
   project: Pick<

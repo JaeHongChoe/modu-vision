@@ -54,12 +54,12 @@ export const operation = {
     use: '종류 분류에만 사용하십시오. 운영 전에는 종류별로 분류 결과를 확인하십시오.',
     prepare: '양품·불량 분류를 위한 기준 설정',
     prepareNote:
-      '아래 기준을 바꿔도 종류 분류는 그대로입니다. 양품·불량 검사로 바꾸려면 사진을 가져온 뒤 양품 라벨을 지정하십시오. 다른 종류는 모두 불량으로 봅니다.',
-    normalLink: '사진과 라벨에서 양품 라벨 확인',
-    noNormal: '양품에 해당하는 라벨을 지정하지 않아 합격·불합격 기준이 없습니다.',
-    manageNormal: '양품 라벨을 바꾸려면 프로젝트 담당자에게 요청하십시오.',
+      '아래 기준을 바꿔도 종류 분류는 그대로입니다. 양품·불량 검사로 바꾸려면 사진을 가져온 뒤 양품 이름표를 지정하십시오. 다른 종류는 모두 불량으로 봅니다.',
+    normalLink: '사진과 이름표에서 양품 이름표 확인',
+    noNormal: '양품에 해당하는 이름표를 지정하지 않아 합격·불합격 기준이 없습니다.',
+    manageNormal: '양품 이름표를 바꾸려면 프로젝트 담당자에게 요청하십시오.',
     unmatched:
-      '이 모델의 종류 중 현재 양품 라벨에 해당하는 종류가 없습니다. 사진과 라벨 화면에서 양품 라벨을 확인하십시오.',
+      '이 모델의 종류 중 현재 양품 이름표에 해당하는 종류가 없습니다. 사진과 이름표 화면에서 양품 이름표를 확인하십시오.',
     noPass: '종류 분류에는 자동 합격 기준을 적용하지 않습니다.',
     validation: '검증 사진',
     test: '시험 사진',
@@ -69,7 +69,7 @@ export const operation = {
     check: '지정 사유가 필요합니다',
     explain: '종류별 분류 결과를 검토한 뒤 이 모델을 사용할 이유를 적으십시오.',
     details:
-      '오분류는 예측한 종류가 라벨과 다른 사진입니다. 종류 분류에는 자동 합격 기준을 적용하지 않습니다.',
+      '오분류는 예측한 종류가 이름표와 다른 사진입니다. 종류 분류에는 자동 합격 기준을 적용하지 않습니다.',
     recorded: '학습 당시의 양품·불량 평가',
     recordedNote: '학습할 때 기록한 수치입니다. 종류 분류에는 적용하지 않습니다.',
     loading: '평가 기록을 불러오는 중입니다.',
@@ -92,7 +92,7 @@ export const operation = {
   newerNote:
     '운영 모델이 아니며, 이 화면의 숫자는 운영 모델의 것입니다. 지정 확인 창에서 두 모델의 평가 결과를 견줄 수 있습니다.',
   dialog: {
-    title: '운영 모델 지정(배포)',
+    title: '운영 모델 지정',
     rollbackTitle: '이전 모델로 되돌리기',
     loading: '평가 결과를 불러오는 중…',
     failed: '지정 전 확인 내용을 불러오지 못했습니다.',
@@ -114,25 +114,27 @@ export const operation = {
     colItem: '항목',
     colCandidate: '새 운영 모델',
     colCurrent: '현재 운영 모델',
-    differentGroup: '자료 구성이 다릅니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
+    differentGroup: '비교 묶음이 다릅니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
     unknownGroup:
-      '자료 구성이 같은지 확인하지 못했습니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
+      '같은 비교 묶음인지 확인하지 못했습니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
     retryCurrent: '현재 운영 모델의 검사 영역 다시 확인',
     rowDefects: '평가 사진의 불량',
-    rowMissed: '놓친 불량(미검)',
+    rowMissed: '놓친 불량',
     roleNow: '현재 기준',
     roleThen: '학습 당시',
     roleDesignation: '지정 당시',
     normal: (names: string[]) =>
-      names.length ? `양품 라벨 ${names.map((name) => `‘${name}’`).join(', ')}` : '양품 라벨 없음',
+      names.length
+        ? `양품 이름표 ${names.map((name) => `‘${name}’`).join(', ')}`
+        : '양품 이름표 없음',
     roleWarning: '학습 당시와 현재 기준에서 놓친 불량을 각각 확인하십시오.',
     sortingTraining: '학습 당시 양품·불량 기준의 기록입니다. 지금은 종류만 분류합니다.',
     sortingArea: (count: number) => `이 영역의 이전 양품·불량 평가에서 놓친 불량 ${num(count)}장`,
     roleNote:
-      '학습 당시와 현재의 양품 라벨로 같은 평가 사진을 확인한 결과입니다. 두 기준의 장수를 더하지 마십시오.',
+      '학습 당시와 현재의 양품 이름표로 같은 평가 사진을 확인한 결과입니다. 두 기준의 장수를 더하지 마십시오.',
     splitMissed: (split: string | null | undefined, n: number) =>
       `${split === 'test' ? '시험' : split === 'val' ? '검증' : '기록된 평가'}에서 놓친 불량 ${num(n)}장`,
-    rowOvercalls: '과검출(과검)',
+    rowOvercalls: '과검출',
     anomalyOvercalls:
       '과검출은 이상 점수가 합격 후보 기준 이상인 양품입니다. 실제 검사에서는 재검 또는 불합격 후보가 됩니다.',
     unknown: '알 수 없음',
@@ -280,7 +282,7 @@ export const operation = {
   modelMissing: '평가한 모델의 이름을 확인하지 못했습니다. 운영 모델과 같은지 확인하십시오.',
   compareEntry: '학습 모델 비교',
   compareNeedsTwo: '비교하려면 학습을 한 번 더 진행하십시오.',
-  compareNeedsSameSplit: '자료 구성이 같은 다른 모델이 없습니다.',
+  compareNeedsSameSplit: '같은 비교 묶음에 다른 모델이 없습니다.',
   resultOf: {
     operating: (name: string) => `${name}의 결과입니다.`,
     autoSelected: (name: string) =>
@@ -312,8 +314,8 @@ const lastPhoto = (time: string) => `마지막 사진 · ${time}`;
 export const overview = {
   title: '운영 현황',
   normalRequired: {
-    title: '양품 라벨을 지정하십시오',
-    body: '업데이트할 때 기존 이름에서 양품 라벨을 하나로 정할 수 없었습니다. 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.',
+    title: '양품 이름표를 지정하십시오',
+    body: '업데이트할 때 기존 이름에서 양품 이름표를 하나로 정할 수 없었습니다. 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.',
   },
   lead: '운영 모델의 상태, 지금 사람이 할 일, 입력과 오늘의 검사를 한곳에서 봅니다.',
   loading: '운영 현황을 불러오는 중…',
@@ -342,9 +344,9 @@ export const overview = {
   },
   noModel: {
     title: '학습을 마친 모델이 없습니다',
-    prepare: '사진과 라벨을 준비한 뒤 학습을 시작하십시오.',
+    prepare: '사진과 이름표를 준비한 뒤 학습을 시작하십시오.',
     train:
-      '사진과 라벨을 확인하고 학습을 마치십시오. 학습 결과를 확인한 뒤 운영을 준비할 수 있습니다.',
+      '사진과 이름표를 확인하고 학습을 마치십시오. 학습 결과를 확인한 뒤 운영을 준비할 수 있습니다.',
     requestTraining:
       '품질 담당자에게 모델 학습을 요청하십시오. 학습이 끝나면 결과를 확인할 수 있습니다.',
     queued: '학습 대기 중입니다.',
@@ -356,14 +358,14 @@ export const overview = {
       (inspect
         ? '재검이 남아 있으면 이곳에서 확인을 시작할 수 있습니다.'
         : '검사 후에는 검사 기록과 확인 대기 장수를 볼 수 있습니다.'),
-    empty: '등록한 사진이 없습니다. 먼저 사진을 추가하고 학습에 쓸 라벨을 확인하십시오.',
+    empty: '등록한 사진이 없습니다. 먼저 사진을 추가하고 학습에 쓸 이름표를 확인하십시오.',
     add: '사진 추가',
     after: '사진을 준비한 뒤',
-    review: '사진과 라벨 확인',
-    counting: '학습에 쓸 사진의 라벨을 확인하고 있습니다.',
-    unknown: '라벨 상태를 확인하지 못했습니다.',
+    review: '사진과 이름표 확인',
+    counting: '학습에 쓸 사진의 이름표를 확인하고 있습니다.',
+    unknown: '이름표 상태를 확인하지 못했습니다.',
     fewLabeled: (ready: number, minimum: number) =>
-      `라벨을 지정한 사진은 ${ko(ready)}장입니다. 분류 학습에는 라벨이 2개 이상, 라벨마다 사진 ${ko(minimum)}장 이상 필요합니다.`,
+      `이름표를 붙인 사진은 ${ko(ready)}장입니다. 분류 학습에는 이름표가 2개 이상, 이름표마다 사진 ${ko(minimum)}장 이상 필요합니다.`,
     fewReviewed: (ready: number, minimum: number, masks: boolean) =>
       `확인한 사진은 ${ko(ready)}장입니다. 학습하려면 사진을 ${ko(minimum)}장 이상 확인하고 ${masks ? '불량 영역을 칠한 사진' : '불량 박스가 있는 사진'}을 포함해야 합니다.`,
     fewGroups:
@@ -371,9 +373,9 @@ export const overview = {
     unreviewed: (total: number, waiting: number) =>
       `등록한 사진 ${ko(total)}장 중 확인하지 않은 사진 ${ko(waiting)}장이 있습니다.`,
     unlabeled: (total: number, waiting: number) =>
-      `등록한 사진 ${ko(total)}장 중 라벨이 없는 사진 ${ko(waiting)}장이 있습니다.`,
+      `등록한 사진 ${ko(total)}장 중 이름표가 없는 사진 ${ko(waiting)}장이 있습니다.`,
     markPhotos: '사진별로 불량을 표시하고 확인을 마치십시오.',
-    checkLabels: '학습에 쓸 사진의 라벨을 확인하십시오.',
+    checkLabels: '학습에 쓸 사진의 이름표를 확인하십시오.',
     body: '학습을 마치면 결과 확인에서 검증 결과를 보고 운영 모델을 지정합니다. 운영은 그다음부터 시작합니다.',
     request:
       '학습을 마치면 결과 확인에서 검증 결과를 보고 운영 권한이 있는 프로젝트 소유자나 관리자에게 운영 모델 지정을 요청하십시오.',

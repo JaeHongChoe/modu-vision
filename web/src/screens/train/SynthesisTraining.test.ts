@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { synthesisSpec } from '../../domain/synthesis';
 import { synthesisBody, synthesisScope, type SynthesisDraft } from './SynthesisTraining';
 
-it('원본 패치의 이진 학습과 분할의 종류별 학습 및 기록용 라벨을 구별한다', () => {
+it('원본 패치의 이진 학습과 분할의 종류별 학습 및 기록용 이름표를 구별한다', () => {
   const d: SynthesisDraft = {
     mode: 'mixed',
     value: { ...synthesisSpec(null).defaults, pasteFraction: 0.5, targetClass: '점' },

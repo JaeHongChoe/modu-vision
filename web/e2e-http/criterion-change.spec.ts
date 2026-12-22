@@ -508,7 +508,7 @@ test('사진 복원 프로젝트의 저장값은 남지만 합격 판정에 쓰�
   );
   const overview = page.locator('.op-overview');
   await expect(overview).toContainText('복원 학습에 쓸 기준 사진을 추가하십시오.');
-  await expect(overview).not.toContainText('라벨');
+  await expect(overview).not.toContainText('이름표');
   await expect(overview.getByRole('button', { name: '사진 추가' })).toBeVisible();
   await expect(card).toContainText('최소 불량 사진 수 · 60장');
   await expect(card).toContainText('사진 복원 결과로 합격·불합격을 판정하지 않습니다.');

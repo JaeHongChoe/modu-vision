@@ -319,18 +319,18 @@ def _stored_classes(api, project):
 
 def _refused_then_mapped(api, entries, options, merge, keep):
     """Apply without a mapping is refused; each explicit mapping stores exactly what it says."""
-    project = create(api, "같게 보이는 라벨", "detection")
+    project = create(api, "같게 보이는 이름표", "detection")
     preview = _post(api, project, entries, options)
     assert preview.status_code == 200, preview.text
     body = preview.json()["preview"]
     refused = _post(api, project, entries, {**options, "previewToken": body["previewToken"]})
     assert refused.status_code == 422, refused.text
     assert refused.json()["code"] == "label_spellings"
-    assert refused.json()["message"].startswith("같게 보이는 라벨이 있어 가져오지 않았습니다.")
+    assert refused.json()["message"].startswith("같게 보이는 이름표가 있어 가져오지 않았습니다.")
     assert api.get(f"/api/v2/projects/{project}/photos").json()["items"] == []
     stored = []
     for mapping in (merge, keep):
-        target = create(api, "같게 보이는 라벨 매핑", "detection")
+        target = create(api, "같게 보이는 이름표 매핑", "detection")
         mapped = {**options, "mapping": mapping}
         again = _post(api, target, entries, mapped)
         assert again.status_code == 200, again.text
@@ -640,7 +640,7 @@ def test_unicode_lookalike_class_names_stay_distinct_until_mapped(server):
 
 def test_a_lookalike_of_an_existing_class_must_be_mapped_but_the_same_name_joins_it(server):
     _, api = server
-    project = create(api, "기존 라벨", "detection")
+    project = create(api, "기존 이름표", "detection")
     _apply(api, project, [("images/a.png", png()), ("classes.txt", "Scratch\n".encode()),
                           ("labels/a.txt", b"0 0.5 0.5 0.2 0.2\n")],
            {"format": "yolo", "reviewed": False, "mapping": {}})

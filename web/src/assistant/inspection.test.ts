@@ -377,7 +377,7 @@ describe('사진 처리와 판정 확정', () => {
     },
   );
 
-  it('종류 분류의 사진 수에는 확인 대기를 따로 더해 대조하고 내부 라벨 번호를 노출하지 않는다', () => {
+  it('종류 분류의 사진 수에는 확인 대기를 따로 더해 대조하고 내부 이름표 번호를 노출하지 않는다', () => {
     const sorting = status(1, {
       mode: 'sorting',
       counts: { label_0123456789ab: 3, label_b9876543210a: 1 },
@@ -385,8 +385,8 @@ describe('사진 처리와 판정 확정', () => {
     const t = foldEvents(emptyTimeline(), [sorting]);
     const step = t.items[0] as StepItem;
     const output = describeStep(step, t).lines.join(' ');
-    expect(output).toContain('라벨 1 3장');
-    expect(output).toContain('라벨 2 1장');
+    expect(output).toContain('이름표 1 3장');
+    expect(output).toContain('이름표 2 1장');
     expect(output).toContain('확인 대기 1장');
     expect(output).not.toMatch(/label_|수량을 확인할 수 없습니다|합격/);
     const named = foldEvents(t, [sorting], {

@@ -48,11 +48,11 @@ function render(node: ReactNode, options: { actions?: string[]; items?: LabelReq
   );
 }
 
-describe('라벨 확인 요청의 상태', () => {
-  it('기다리는 요청은 원래 라벨을 쓴다고 밝히고 확정된 것처럼 보이지 않는다', () => {
+describe('이름표 확인 요청의 상태', () => {
+  it('기다리는 요청은 원래 이름표를 쓴다고 밝히고 확정된 것처럼 보이지 않는다', () => {
     const html = render(<RequestNote projectId="p" request={request} />);
     expect(html).toContain('확인 대기');
-    expect(html).toContain('다른 사람이 확정할 때까지 원래 라벨을 씁니다.');
+    expect(html).toContain('다른 사람이 확정할 때까지 원래 이름표를 씁니다.');
     expect(html).toContain('긁힘 → 양품');
     expect(html).toContain('조명 반사');
     expect(html).not.toContain('변경 확정');
@@ -70,7 +70,7 @@ describe('라벨 확인 요청의 상태', () => {
     expect(render(slot)).toContain('>확인 요청</button>');
     expect(render(slot, { items: [request] })).not.toContain('>확인 요청</button>');
     const kept = render(slot, { items: [{ ...request, state: 'kept', canWithdraw: false }] });
-    expect(kept).toContain('원래 라벨 유지');
+    expect(kept).toContain('원래 이름표 유지');
     expect(kept).toContain('>확인 요청</button>');
   });
 
@@ -93,7 +93,7 @@ describe('라벨 확인 요청의 상태', () => {
   });
 });
 
-describe('다시 평가한 기록의 라벨 변경', () => {
+describe('다시 평가한 기록의 이름표 변경', () => {
   const changes: LabelChanges = {
     since: 'evaluation',
     compared: 40,
@@ -114,7 +114,7 @@ describe('다시 평가한 기록의 라벨 변경', () => {
     expect(html).toContain('불량에서 양품으로 1장');
     expect(html).toContain('가 요청 · 나 확정 1장');
     expect(html).toContain('다 직접 저장 1장');
-    expect(html).toContain('확인 대기 1장은 원래 라벨로 평가');
+    expect(html).toContain('확인 대기 1장은 원래 이름표로 평가');
   });
 
   it('기록하지 않은 이전 결과를 0장으로 적지 않는다', () => {
@@ -153,7 +153,7 @@ it('가짜 어댑터의 요청은 확정되지 않고 확인 대기로 남으며
   expect((await api.photo(id, photo)).request).toMatchObject({ state: 'withdrawn' });
 });
 
-describe('라벨 변경을 결정할 수 있는 때', () => {
+describe('이름표 변경을 결정할 수 있는 때', () => {
   const editor = { shown: true, unsaved: false, revision: 3 };
   it('사진이 보이고 표시를 모두 저장했을 때만 결정한다', () => {
     expect(correctionHold(null, null)).toBe('photo');
@@ -184,7 +184,7 @@ describe('놓친 불량 기록', () => {
       />,
     );
     expect(html).toContain('평가에서 놓친 불량으로 기록되어 불량으로 채점: 3장');
-    expect(html).toContain('지금 라벨은 양품 1장 · 제외하거나 삭제한 사진 2장');
+    expect(html).toContain('지금 이름표는 양품 1장 · 제외하거나 삭제한 사진 2장');
     expect(html).toContain('원본이 없어 놓친 불량으로 계산: 1장');
   });
 

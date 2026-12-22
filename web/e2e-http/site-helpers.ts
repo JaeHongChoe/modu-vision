@@ -86,7 +86,7 @@ export async function call<T = unknown>(
 }
 
 export async function api<T = unknown>(path: string, json?: unknown, method?: string): Promise<T> {
-  // 양품 라벨은 화면이 본 설정 번호와 함께만 저장된다. 시험 자료를 만들 때는 바로 앞에서 읽은 번호를 쓴다.
+  // 양품 이름표는 화면이 본 설정 번호와 함께만 저장된다. 시험 자료를 만들 때는 바로 앞에서 읽은 번호를 쓴다.
   const seen =
     method === 'PATCH' && json !== null && typeof json === 'object' && 'normalLabel' in json
       ? (await call(path)).headers.get('etag')
@@ -273,11 +273,11 @@ export async function seedDetection(name: string, count = 160, defects = 112) {
 }
 
 /**
- * 학습 전의 `어느 라벨이 양품입니까?`에 답한다. 양품처럼 보이는 이름도 제안일 뿐이라 한 번은 눌러야 저장된다.
+ * 학습 전의 `어느 이름표가 양품입니까?`에 답한다. 양품처럼 보이는 이름도 제안일 뿐이라 한 번은 눌러야 저장된다.
  * 빈 값은 종류만 분류. 답한 뒤에는 `다음: 학습`이 열린다.
  */
 export async function answerNormal(page: Page, label: string) {
-  const question = page.getByRole('group', { name: /^어느 라벨이 양품입니까/ });
+  const question = page.getByRole('group', { name: /^어느 이름표가 양품입니까/ });
   await question
     .getByRole('button', { name: label ? new RegExp(`^${label} · `) : '종류만 분류' })
     .click();

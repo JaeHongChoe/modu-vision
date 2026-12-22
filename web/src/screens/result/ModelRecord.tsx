@@ -127,7 +127,7 @@ export function TrainingHistoryNote({
 
 /**
  * 모델의 학습 자료 기록 한 줄: 숫자가 학습 때 고정한 자료의 값이라는 것, 그 뒤 바뀐 사진 수와 그 결과(다음 학습부터 반영),
- * 그리고 `현재 라벨로 다시 평가`와 그 기록. 결과 화면(사용하는 모델)과 모델 목록(펼친 행)이 같은 것을 쓴다.
+ * 그리고 `현재 이름표로 다시 평가`와 그 기록. 결과 화면(사용하는 모델)과 모델 목록(펼친 행)이 같은 것을 쓴다.
  */
 export function ModelRecord({
   projectId,
@@ -172,7 +172,9 @@ export function ModelRecord({
       {!!model.recordedMissesLeftOut && (
         <p className="small">{RM.leftOut(model.recordedMissesLeftOut)}</p>
       )}
-      {model.recordedMissesLeftOut === null && <p className="small muted">{RM.leftOutUnknown}</p>}
+      {model.recordedMissesLeftOut === null && (
+        <p className="small muted">{RM.leftOutUnknown}</p>
+      )}
       {(failed || changesFailed) && (
         <div className="row small" role="alert">
           {failed && <span>{M.historyFailed}</span>}
@@ -278,7 +280,7 @@ export function ModelRecord({
   );
 }
 
-/** 지금 라벨 대신 놓친 불량 기록으로 채점한 사진 수와 까닭. 뺀 사진이 아니라 센 사진이다. */
+/** 지금 이름표 대신 놓친 불량 기록으로 채점한 사진 수와 까닭. 뺀 사진이 아니라 센 사진이다. */
 export function RecordedMissLines({ misses }: { misses?: Reevaluation['recordedMisses'] }) {
   if (!misses) return <span className="small muted note-line">{RM.notCompared}</span>;
   const by = (reason: string) => misses.photos.filter((p) => p.reason === reason).length;
@@ -301,7 +303,7 @@ export function RecordedMissLines({ misses }: { misses?: Reevaluation['recordedM
   );
 }
 
-/** 앞선 결과와 달라진 라벨 수와 바꾼 사람. 이 기능 전의 결과에는 기록이 없으므로 0으로 적지 않는다. */
+/** 앞선 결과와 달라진 이름표 수와 바꾼 사람. 이 기능 전의 결과에는 기록이 없으므로 0으로 적지 않는다. */
 export function LabelChangeCell({ changes }: { changes: LabelChanges | null }) {
   const person = usePersonName();
   if (!changes) return <span className="muted">{LC.notRecorded}</span>;

@@ -2,12 +2,12 @@ import { UNLABELED } from '../../domain/dataset';
 import type { Dataset, Photo } from '../types';
 
 /**
- * 가짜 어댑터의 사진 제외: 서버(backend/api/v2/photo_work.py)처럼 사진을 데이터에서 빼 두었다가 같은 번호·라벨·
+ * 가짜 어댑터의 사진 제외: 서버(backend/api/v2/photo_work.py)처럼 사진을 데이터에서 빼 두었다가 같은 번호·이름표·
  * 박스로 되돌린다. 빼 둔 기록은 사진과, 칸 방식이면 칸, 검출이면 박스, 분할이면 마스크 정보다.
  */
 export interface ExcludedRecord {
   photo: Photo;
-  /** 칸 방식의 칸 (라벨 id 또는 UNLABELED) */
+  /** 칸 방식의 칸 (이름표 id 또는 UNLABELED) */
   bin?: string;
   annotation?: unknown;
   mask?: unknown;
@@ -70,7 +70,7 @@ export function takePhotos(
   return { dataset: { ...ds, photos, masks }, records };
 }
 
-/** 빼 둔 사진을 되돌린다. 없어진 라벨은 라벨 없음으로 둔다 (가짜 어댑터의 단순화). */
+/** 빼 둔 사진을 되돌린다. 없어진 이름표는 이름표 없음으로 둔다 (가짜 어댑터의 단순화). */
 export function putPhotos(ds: Dataset, records: readonly ExcludedRecord[]): Dataset {
   if (ds.kind === 'classification') {
     const photos = { ...ds.photos };

@@ -277,7 +277,7 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
                                                source="https://huggingface.co/LibreYOLO/LibreRFDETRn-obb")))
     if not anomaly:
         patch_input = {
-            "classification": "양품과 불량 라벨로 학습합니다. 사진에 불량 위치를 표시할 필요는 없습니다.",
+            "classification": "양품과 불량 이름표로 학습합니다. 사진에 불량 위치를 표시할 필요는 없습니다.",
             "detection": "확인한 박스로 불량 위치를 학습합니다.",
             "segmentation": "사진에 칠하고 확인한 불량 영역으로 학습합니다.",
         }[task]
@@ -349,9 +349,9 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
         elif not installed:
             entries[0]["typicalUse"] += " · 이 서버에는 빠른 분류가 설치되지 않아 이 모델을 기본으로 사용합니다."
         entries.append(dict(model="frozen_resnet18", displayName=DISPLAY_NAMES["frozen_resnet18"],
-                            typicalUse=(f"라벨이 2개이고 학습 사진이 {FROZEN_BINARY_MAX_TRAIN_PHOTOS:,}장 이하일 때 기본으로 사용합니다. "
+                            typicalUse=(f"이름표가 2개이고 학습 사진이 {FROZEN_BINARY_MAX_TRAIN_PHOTOS:,}장 이하일 때 기본으로 사용합니다. "
                                         "미리 학습한 특징은 그대로 두고 두 종류를 구분하는 마지막 단계만 학습합니다. "
-                                        "사진이 더 많거나 라벨이 3개 이상이면 분류 경량형을 기본으로 사용합니다. "
+                                        "사진이 더 많거나 이름표가 3개 이상이면 분류 경량형을 기본으로 사용합니다. "
                                         "이어 학습은 지원하지 않습니다. 결과와 재검 사진에 모델이 본 곳을 표시합니다."),
                             engineAvailable=Path(os.getenv("MODU_ANOMALY_PYTHON", "")).is_file(),
                             trainable=installed, ranges={}, defaults={}, pretrainedAvailable=available("resnet18.a1_in1k"),
@@ -416,7 +416,7 @@ def require_class_weights(task, counts, advanced):
         if advanced.synthesis and advanced.synthesis.targetClass:
             names.add(advanced.synthesis.targetClass)
     if set(advanced.classWeights) != names:
-        invalid("가중치를 설정한 종류와 학습에 사용할 종류가 다릅니다. 사진과 라벨을 확인하고 고급 학습을 다시 여십시오.")
+        invalid("가중치를 설정한 종류와 학습에 사용할 종류가 다릅니다. 사진과 이름표를 확인하고 고급 학습을 다시 여십시오.")
 
 
 def rfdetr_installation():
@@ -1328,10 +1328,10 @@ def configure(request, project, source, state, advanced, config, validation_only
                 invalid("양품과 합성 불량의 이름이 같습니다.")
             names.append(defect_name)
         if len(names)!=2 or len(defaults.get("normal_classes",[]))!=1:
-            invalid("양품 라벨 하나와 불량 라벨 하나가 필요합니다.")
+            invalid("양품 이름표 하나와 불량 이름표 하나가 필요합니다.")
     if advanced.synthesis and project["task"] == "segmentation" and advanced.model not in PATCH_MODELS:
         if advanced.synthesis.targetClass not in names[1:]:
-            invalid("합성 불량에 대응하는 프로젝트 라벨을 선택하십시오.")
+            invalid("합성 불량에 대응하는 프로젝트 이름표를 선택하십시오.")
     if advanced.classWeights is not None and set(advanced.classWeights) != set(names):
         invalid("가중치 이름은 모든 학습 클래스와 일치해야 합니다.")
     if advanced.warmStart:

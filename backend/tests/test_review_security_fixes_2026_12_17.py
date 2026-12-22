@@ -702,7 +702,7 @@ def test_snapshot_deletion_names_the_frozen_record_and_rechecks_it(session, chan
     assert card["target"]["snapshot_id"] == saved["id"]
     assert card["target"]["writeChange"]["lines"] == [
         "스냅샷 ‘교대 전’을 지웁니다. 기록한 사진은 2장입니다.",
-        "스냅샷 기록만 지워지며 사진과 라벨은 그대로입니다. 지운 스냅샷은 되돌릴 수 없습니다."]
+        "스냅샷 기록만 지워지며 사진과 이름표는 그대로입니다. 지운 스냅샷은 되돌릴 수 없습니다."]
     assert [item["id"] for item in client.get(path).json()["items"]] == [saved["id"]]
     if change == "replace":
         assert client.delete(f"{path}/{saved['id']}").status_code == 204
@@ -720,10 +720,10 @@ def test_simple_writes_show_their_values_on_the_card(session):  # noqa: F811
     _, client = session
     project, _, _ = two_classes(session)
     for message, call, expected in [
-        ("라벨을 추가해 주십시오.", ("create_label", dict(project_id=project, body={"name": "찍힘"})),
-         ["라벨 ‘찍힘’을 추가합니다.", "사진의 라벨은 바뀌지 않습니다."]),
+        ("이름표를 추가해 주십시오.", ("create_label", dict(project_id=project, body={"name": "찍힘"})),
+         ["이름표 ‘찍힘’을 추가합니다.", "사진의 이름표는 바뀌지 않습니다."]),
         ("스냅샷을 만들어 주십시오.", ("create_snapshot", dict(project_id=project, body={"name": "1차"})),
-         ["지금의 사진과 라벨로 스냅샷 ‘1차’를 만듭니다.", "사진과 라벨은 바뀌지 않습니다."]),
+         ["지금의 사진과 이름표로 스냅샷 ‘1차’를 만듭니다.", "사진과 이름표는 바뀌지 않습니다."]),
     ]:
         rid, _ = start_journey(session, message, [call, ("final", {"text": "끝났습니다."})], project=project)
         card = wait(client, rid, "approval", "done", "failed")["events"][-1]
@@ -752,7 +752,7 @@ def test_simple_writes_show_their_values_on_the_card(session):  # noqa: F811
 def test_create_uses_the_operators_words_and_saves_the_card(session, request_text, role, direction):  # noqa: F811
     _, client = session
     proposed = dict(name="방향 확인", task="detection", teamDefaultRole="team", directionEnabled=True,
-                    normalLabel="먼저 제안한 라벨", variant="kinds", missRateTarget=.03,
+                    normalLabel="먼저 제안한 이름표", variant="kinds", missRateTarget=.03,
                     targetReviewShare=.15, reviewThreshold=.91)
     rid, _ = start_journey(session, request_text, [
         ("create_project", {"body": proposed}), ("final", {"text": "마쳤습니다."}),
@@ -793,7 +793,7 @@ def test_project_options_require_the_specific_value_in_the_operators_own_words()
         "프로젝트를 만들고 기본 역할은 검사자로 지정하십시오. 방향 표시 사용 여부는 나중에 정하겠습니다.",
         "프로젝트를 만들고 기본 역할은 팀원 대신 보기 전용으로 지정하십시오. 방향 표시를 사용하지 마십시오.",
         "프로젝트를 만들어 주십시오. 목표 미검률은 15%, 재검 기준값은 0.915로 지정하십시오.",
-        "프로젝트를 만들어 주십시오. 팀원 한 명이 확인합니다. 양품 라벨은 양품 ABC로 설정하십시오.",
+        "프로젝트를 만들어 주십시오. 팀원 한 명이 확인합니다. 양품 이름표는 양품 ABC로 설정하십시오.",
         "프로젝트를 만들어 주십시오. 기본 역할은 팀원으로 지정할 수 있습니까? 방향 표시를 켜면 어떻게 됩니까?",
         "Create a project. Do not enable direction display or set the default team role to team.",
     ]:
@@ -801,13 +801,13 @@ def test_project_options_require_the_specific_value_in_the_operators_own_words()
     assert prepare(body, ["새 프로젝트를 만들고 기본 역할은 팀원으로 지정하십시오.",
                           "기본 역할을 팀원으로 지정하지 마십시오."]) == defaults
     named = prepare(body, ["새 양품/불량 분류 프로젝트를 만들어 주십시오.",
-                           "양품 라벨은 ‘양품 A’로 지정하십시오. 목표 미검률은 2.5%, "
+                           "양품 이름표는 ‘양품 A’로 지정하십시오. 목표 미검률은 2.5%, "
                            "확인으로 보낼 양품 비율은 15%, 재검 기준값은 0.91로 지정하십시오."])
     assert named == dict(defaults, variant="goodbad", normalLabel="양품 A", missRateTarget=.025,
                          targetReviewShare=.15, reviewThreshold=.91)
     shown = lines(CreateProjectBody(**named))
     assert "검사 구분 · 양품/불량 분류 (기본값과 다름)" in shown
-    assert "양품 라벨 · ‘양품 A’ (기본값과 다름)" in shown
+    assert "양품 이름표 · ‘양품 A’ (기본값과 다름)" in shown
     assert "목표 미검률 · 2.5% (기본값과 다름)" in shown
     assert "확인으로 보낼 양품 비율 · 15% (기본값과 다름)" in shown
     assert "재검 기준값 · 0.91 (기본값과 다름)" in shown

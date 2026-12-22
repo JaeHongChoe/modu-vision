@@ -536,7 +536,7 @@ def _existing_label(state, label):
     store.distinct_labels(store.all_labels(state))
     found = store.find_label(state, store.clean_label(label))
     if found is None:
-        raise not_found("라벨")
+        raise not_found("이름표")
     return found
 
 
@@ -604,7 +604,7 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
             expected = request.headers.get("if-match")
             # The assistant's approval names the reviewed project in its own header, checked below.
             if "normalLabel" in fields and not expected and reviewed is None:
-                raise ApiV2Error(409, "revision_required", "라벨을 다시 불러온 뒤 양품 라벨을 정하십시오.")
+                raise ApiV2Error(409, "revision_required", "이름표를 다시 불러온 뒤 양품 이름표를 정하십시오.")
             if expected and expected != _policy_revision(store.read_state(project)):
                 raise ApiV2Error(409, "policy_changed", "프로젝트 설정이 변경되었습니다. 다시 확인하십시오.")
         if reviewed is not None:
@@ -866,7 +866,7 @@ async def _receive_files(request, project, key, jid, *, handler=None):
             raise ApiV2Error(409, "upload_interrupted", receiving.INTERRUPTED) from None
         if received_bytes > MAX_UPLOAD_BYTES:
             raise ApiV2Error(
-                413, "too_large", "사진과 라벨, 전송 정보를 합친 묶음이 256 MiB를 넘습니다. 라벨과 함께 가져오는 큰 자료는 서버에 등록한 폴더로 가져오십시오.",
+                413, "too_large", "사진과 이름표, 전송 정보를 합친 묶음이 256 MiB를 넘습니다. 이름표와 함께 가져오는 큰 자료는 서버에 등록한 폴더로 가져오십시오.",
                 details={"scope": "upload", "limitBytes": MAX_UPLOAD_BYTES},
             ) from None
         raise ApiV2Error(422, "invalid_request", f"사진을 읽지 못했습니다: {exc}") from None
@@ -1057,7 +1057,7 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
                             and _class_folder_conflict(relative, label, existing_labels, state.get("normal_label"))):
                         if forced_label is not None:
                             raise ApiV2Error(422, "label_folder_conflict",
-                                             "지정한 라벨과 다른 폴더에 있는 사진이 있습니다. 사진이 있는 폴더를 확인하십시오.")
+                                             "지정한 이름표와 다른 폴더에 있는 사진이 있습니다. 사진이 있는 폴더를 확인하십시오.")
                         label = None
                 if label is not None:
                     # A project may declare the normal name before its first import. Keep the folder's
@@ -1175,7 +1175,7 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
                 raise ApiV2Error(422, "no_images", "가져올 수 있는 사진이 없습니다. PNG·JPG 같은 이미지 파일을 보내십시오.")
             imported_classes = {*state.get("labels", []), *(p["label"] for p in state["photos"].values() if p["label"])}
             if project["task"] != "anomaly" and any(label_key(label) not in existing_labels for label in imported_classes):
-                _refuse_while_busy(request, project, "라벨을 추가", allow_uploads=True)
+                _refuse_while_busy(request, project, "이름표를 추가", allow_uploads=True)
             receiving.advance(project, jid, "committing", "indexing")
             job_id = jid
             _link_source(request, project)
@@ -1449,7 +1449,7 @@ def _bulk_move(request, project, body):
             legacy_inputs.require_readable(photo)
         label = store.canonical_label(state, store.clean_label(body.label)) if body.label else None
         if project["task"] == "classification" and label and label not in store.all_labels(state):
-            _refuse_while_busy(request, project, "라벨을 추가")
+            _refuse_while_busy(request, project, "이름표를 추가")
         if project["task"] == "anomaly" and (label not in ("good","defect",None) or
                 label == "good" and any(state["photos"][pid].get("labelmeShapes") for pid in selected)):
             raise ApiV2Error(422,"invalid_role","위치를 표시한 사진은 불량으로 지정하십시오.")
@@ -1549,11 +1549,11 @@ def _patch_photo(request: Request, project: dict, photo_id: str, label: Optional
         check_photo_claim(request, state, photo_id)
         legacy_inputs.require_readable(photo)
         if existing_label_only and label not in store.all_labels(state):
-            raise ApiV2Error(409, "revision_conflict", "라벨이 바뀌었습니다. 현재 라벨을 확인하십시오.")
+            raise ApiV2Error(409, "revision_conflict", "이름표가 바뀌었습니다. 현재 이름표를 확인하십시오.")
         label = None if label is None else store.canonical_label(state, store.clean_label(label))
-        _refuse_while_busy(request, project, "라벨을 바꿀", photo_edit=True)
+        _refuse_while_busy(request, project, "이름표를 바꿀", photo_edit=True)
         if label and label not in store.all_labels(state):
-            _refuse_while_busy(request, project, "라벨을 추가")
+            _refuse_while_busy(request, project, "이름표를 추가")
         _record_corrections(request, project, state, [photo_id], label, reason)
         store.move_photo(project, state, photo_id, label)
         photo = state["photos"][photo_id]
@@ -1629,7 +1629,7 @@ def _delete_photos(request: Request, project: dict, ids: List[str], *, single=Fa
 def _label(state: dict, name: str) -> str:
     found = store.find_label(state, name) if isinstance(name, str) else None
     if found is None:
-        raise not_found("라벨")
+        raise not_found("이름표")
     return found
 
 
@@ -1652,8 +1652,8 @@ def _create_label(request: Request, project: dict, name: str) -> dict:
         state = store.read_state(project)
         _check_approval_revision(request, state)
         if store.find_label(state, name) is not None:
-            raise ApiV2Error(409, "label_exists", f"같은 라벨이 이미 있습니다: {store.find_label(state, name)}")
-        _refuse_while_busy(request, project, "라벨을 만들")
+            raise ApiV2Error(409, "label_exists", f"같은 이름표가 이미 있습니다: {store.find_label(state, name)}")
+        _refuse_while_busy(request, project, "이름표를 만들")
         state.setdefault("labels", []).append(name)
         store.label_taken(state, name)
         store.write_state(project, state)
@@ -1682,13 +1682,13 @@ def _rename_label(request: Request, project: dict, label: str, name: str) -> dic
             segmentation.require_classes([new])
         other = store.find_label(state, new)
         if other is not None and other != old:
-            raise ApiV2Error(409, "label_exists", f"같은 라벨이 이미 있습니다: {other}")
+            raise ApiV2Error(409, "label_exists", f"같은 이름표가 이미 있습니다: {other}")
         if project["task"] == "classification" and store.normal_names(state):
             from .verdict import project_normal_classes
             # An earlier name of the good label still means good: a defect label may not take it.
             if project_normal_classes([new], state) and not project_normal_classes([old], state):
-                raise ApiV2Error(409, "label_exists", "양품 라벨이 전에 쓰던 이름입니다. 다른 이름을 입력하십시오.")
-        _refuse_while_busy(request, project, "라벨 이름을 바꿀")
+                raise ApiV2Error(409, "label_exists", "양품 이름표가 전에 쓰던 이름입니다. 다른 이름을 입력하십시오.")
+        _refuse_while_busy(request, project, "이름표 이름을 바꿀")
         if new != old:
             state.setdefault("labelRenames", []).append([old, new])
             if project["task"] == "segmentation":
@@ -1737,12 +1737,12 @@ def delete_label(project_id: str, label: str, request: Request):
         if project["task"] == "segmentation":
             count = sum(name in p.get("defectPixels",{}) for p in state["photos"].values())
         if count:
-            raise ApiV2Error(409, "label_not_empty", f"사진이 {count}장 있는 라벨은 지울 수 없습니다. 사진을 먼저 옮기거나 빼십시오.")
+            raise ApiV2Error(409, "label_not_empty", f"사진이 {count}장 있는 이름표는 지울 수 없습니다. 사진을 먼저 옮기거나 빼십시오.")
         from . import missed_evidence
         if name in missed_evidence.names_in_use(project, state):
-            raise ApiV2Error(409, "label_in_record", "모델이 놓친 불량의 기록이나 확인을 기다리는 요청에서 쓰는 라벨입니다. "
+            raise ApiV2Error(409, "label_in_record", "모델이 놓친 불량의 기록이나 확인을 기다리는 요청에서 쓰는 이름표입니다. "
                              "두 사람이 해당 사진을 확정한 뒤 지울 수 있습니다. 이름은 바꿀 수 있습니다.")
-        _refuse_while_busy(request, project, "라벨을 지울")
+        _refuse_while_busy(request, project, "이름표를 지울")
         state["labels"] = [n for n in state.get("labels", []) if n != name]
         if store.normal_label(state) == name:
             from .access import audit, require_action, role
@@ -2222,10 +2222,10 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
         counts = _counts(state)["labels"]
         store.distinct_labels(counts)
         if len(counts) < 2 and not (advanced and advanced.synthesis and len(counts)==1):
-            raise ApiV2Error(422, "not_enough_labels", "라벨이 두 개 이상 있어야 학습할 수 있습니다.")
+            raise ApiV2Error(422, "not_enough_labels", "이름표가 두 개 이상 있어야 학습할 수 있습니다.")
         small = sorted(name for name, count in counts.items() if count < 2)
         if small:
-            raise ApiV2Error(422, "not_enough_photos", f"라벨마다 사진이 두 장 이상 있어야 합니다: {', '.join(small)}")
+            raise ApiV2Error(422, "not_enough_photos", f"이름표마다 사진이 두 장 이상 있어야 합니다: {', '.join(small)}")
         store.assign_splits(state)
     source = inspection_region.training_source(project, state, source)
 
@@ -3717,7 +3717,7 @@ def _photo_reindex(request, *, preview):
                         raise ApiV2Error(422, "invalid_layout", "사진 폴더 구조를 확인하십시오.")
                     label = by_folder.get(path.parent.name) or store.clean_label(path.parent.name)
                     if project["task"] == "classification" and label not in existing_labels:
-                        _refuse_while_busy(request, project, "라벨을 추가")
+                        _refuse_while_busy(request, project, "이름표를 추가")
                 elif path.parent != (store.photos_dir(project) if project["task"] in ("detection","segmentation") else store.unlabeled_dir(project)):
                     raise ApiV2Error(422, "invalid_layout", "사진 폴더 구조를 확인하십시오.")
                 try:
@@ -3780,7 +3780,7 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
     job = _model(request, project, model_id, kind="managed")
     legacy_inputs.require_usable(job)
     if job.get("enhancementFit"):
-        training_options.invalid("복원 모델은 고정된 입력·목표 사진 쌍으로 평가합니다. 현재 라벨로 다시 평가할 수 없습니다.")
+        training_options.invalid("복원 모델은 고정된 입력·목표 사진 쌍으로 평가합니다. 현재 이름표로 다시 평가할 수 없습니다.")
     if not job.get("manifestDigest"):
         raise ApiV2Error(409, "model_stale", "기존 모델에는 시험 사진 기록이 없습니다.")
     state = inspection_region.for_reevaluation(
@@ -3854,7 +3854,7 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
         scores["missed"] = None
     share = evaluated / len(cohort)
     report = dict(id=uuid.uuid4().hex, modelId=model_id, manifestDigest=digest, trainingManifestDigest=job["manifestDigest"],
-                  label="현재 라벨로 다시 평가", evaluatedAt=time.time(),
+                  label="현재 이름표로 다시 평가", evaluatedAt=time.time(),
                   evaluatedBy=getattr(request.state, "team_actor", {}).get("username", "process-token"),
                   originalTotal=len(cohort), evaluated=evaluated, excluded=len(excluded), exclusions=excluded,
                   excludedPhotos=[dict(id=pid, name=cohort[pid]["file"]) for pid in sorted(excluded)],
@@ -3874,7 +3874,7 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
             _check_evaluation_region(fresh, expected_region_revision)
             if "normalRevision" in options and options["normalRevision"] != fresh.get("normalRevision", 0):
                 raise ApiV2Error(409, "normal_label_changed",
-                                 "양품 라벨이 바뀌어 평가 결과를 저장하지 않았습니다. 라벨을 확인한 뒤 다시 평가하십시오.")
+                                 "양품 이름표가 바뀌어 평가 결과를 저장하지 않았습니다. 이름표를 확인한 뒤 다시 평가하십시오.")
         entry.setdefault("evaluations", []).append(report)
     # The saved evaluation is a fact a stored release or gate was given for: bring the stored policy in line.
     from . import designation

@@ -29,8 +29,8 @@ export function SyntheticBadge() {
 }
 
 /**
- * 사진과 라벨의 결함 생성: 확인한 양품에 결함을 합성해 미리 본다.
- * 합성 사진은 사진 목록·라벨·내보내기 밖에 있고 어디서도 라벨로 세지 않는다.
+ * 사진과 이름표의 결함 생성: 확인한 양품에 결함을 합성해 미리 본다.
+ * 합성 사진은 사진 목록·이름표·내보내기 밖에 있고 어디서도 이름표로 세지 않는다.
  */
 export function SyntheticPanel({ project }: { project: Project }) {
   const catalogue = useTrainingCatalogue(project.id, true);

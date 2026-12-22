@@ -250,10 +250,10 @@ export const enhancement = {
   previewTry: '사진에 적용해 확인',
   previewTryLead: '이 복원 모델을 올린 사진에 적용해 원본과 비교합니다.',
 
-  // 사진과 라벨 (복원 프로젝트)
-  dataTitle: '사진과 라벨',
+  // 사진과 이름표 (복원 프로젝트)
+  dataTitle: '사진과 이름표',
   dataLead:
-    '복원에 쓸 사진을 올립니다. 라벨은 없고, 쌍을 짓는 일은 학습 단계에서 합니다. 올린 사진은 원본 그대로 보관됩니다.',
+    '복원에 쓸 사진을 올립니다. 이름표는 없고, 쌍을 짓는 일은 학습 단계에서 합니다. 올린 사진은 원본 그대로 보관됩니다.',
   dataCount: (n: number) => `올린 사진 ${num(n)}장`,
   dataEmpty: '아직 올린 사진이 없습니다.',
   dataNext: '다음: 학습에서 사진 쌍을 고릅니다',
@@ -294,9 +294,9 @@ export const enhancement = {
   impactFirstSplit:
     '다른 모델을 고르거나 새 프로젝트의 첫 학습 전에 ‘학습 방식’에서 ‘학습·검증·시험 비율 정하기’를 선택하십시오. 첫 학습 뒤에는 비율을 바꿀 수 없습니다.',
   impactMorePhotos:
-    '다른 모델을 고르거나 양품과 불량 사진을 더 모아 다시 학습하십시오. 분류 기본 설정은 라벨이 있는 사진이 30장 이상일 때 시험 사진을 따로 둡니다.',
+    '다른 모델을 고르거나 양품과 불량 사진을 더 모아 다시 학습하십시오. 분류 기본 설정은 이름표가 있는 사진이 30장 이상일 때 시험 사진을 따로 둡니다.',
   impactFrozen:
-    '모델을 학습할 때 정해진 검증·시험 사진만 씁니다. 그 뒤에 사진이나 라벨을 바꿨다면 다시 학습하십시오.',
+    '모델을 학습할 때 정해진 검증·시험 사진만 씁니다. 그 뒤에 사진이나 이름표를 바꿨다면 다시 학습하십시오.',
   impactDescriptors: '시험 사진 수',
   impactTotals: (split: string, total: number, defects: number) =>
     `${split} ${num(total)}장 (불량 ${num(defects)}장)`,
@@ -310,7 +310,7 @@ export const enhancement = {
   impactActions: (n: number) => `판정이 바뀐 사진 ${num(n)}장 보기`,
   impactPhoto: '판정이 바뀐 사진',
   impactUnknownPhoto: '현재 목록에 없는 사진',
-  impactOriginal: '원본 라벨',
+  impactOriginal: '원본 이름표',
   impactDefective: '불량',
   impactNormal: '양품',
   impactVerdict: { OK: '합격', NG: '불합격', REVIEW: '재검' },
@@ -405,7 +405,7 @@ export const enhancementErrors: Record<string, string> = {
     '검출과 분할은 사진 크기를 바꾸는 보정을 쓸 수 없습니다. 크기를 유지하는 방법을 고르십시오.',
   enhancement_failed: '사진을 보정하지 못했습니다. 사진 파일을 확인하십시오.',
   enhancement_split_changed:
-    '모델이 학습할 때의 분할과 현재 사진·라벨이 다릅니다. 이 모델로는 확인할 수 없으니 다시 학습하십시오.',
+    '모델이 학습할 때의 분할과 현재 사진·이름표가 다릅니다. 이 모델로는 확인할 수 없으니 다시 학습하십시오.',
   enhancement_split_overlap:
     '검증·시험 사진이 복원 학습에 쓰였습니다. 같은 사진으로 복원을 학습하고 검사 영향을 확인할 수 없습니다.',
   enhancement_audit_labels: '검증과 시험에 각각 양품과 불량 사진이 있어야 비교할 수 있습니다.',

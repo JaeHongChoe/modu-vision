@@ -26,10 +26,10 @@ it('종류 분류로 바꿔도 이전 영역 평가의 놓친 불량을 남기�
   );
   expect(region.status.sortingAssessment({ ...record, missed: null })).not.toContain('과검출');
   expect(region.status.originalScope({ regionHold: 'inspection_region_normal_changed' })).toBe(
-    '학습 당시 라벨',
+    '학습 당시 이름표',
   );
   expect(region.status.hold.inspection_region_missed).toContain(
-    '놓친 사진의 라벨과 검사 영역을 확인하십시오.',
+    '놓친 사진의 이름표와 검사 영역을 확인하십시오.',
   );
 });
 

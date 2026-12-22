@@ -11,7 +11,7 @@ function entries(value: unknown) {
 const count = (value: unknown) =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 
-/** 양품 라벨 설정은 해당 라벨이나 사진이 등록되기 전에도 저장할 수 있다. */
+/** 양품 이름표 설정은 해당 이름표나 사진이 등록되기 전에도 저장할 수 있다. */
 export function projectLines(
   r: Counts,
   labels: Pick<Timeline, 'aliases' | 'aliasOrder'>,
@@ -32,7 +32,7 @@ export function projectLines(
       [
         photos === null ? '사진 수 미확인' : `사진 ${num(photos)}장`,
         models === null ? '모델 수 미확인' : `모델 ${num(models)}개`,
-        registered ? `라벨 ${num(registered.length)}개` : '라벨 수 미확인',
+        registered ? `이름표 ${num(registered.length)}개` : '이름표 수 미확인',
       ].join(' · '),
     );
   }
@@ -42,9 +42,9 @@ export function projectLines(
     else {
       warningLines.push(lines.length);
       const status = registered
-        ? '등록된 라벨 목록에 없습니다.'
+        ? '등록된 이름표 목록에 없습니다.'
         : '등록 여부를 확인할 수 없습니다.';
-      lines.push(`양품 라벨 설정: ${name} · ${status}`);
+      lines.push(`양품 이름표 설정: ${name} · ${status}`);
     }
   }
   return { lines, warningLines };

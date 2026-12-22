@@ -23,7 +23,7 @@ import { LabelRequestList } from './LabelRequestList';
 type View = 'book' | 'requests' | 'agreement' | 'people';
 const PERIODS = [7, 30, 90] as const;
 
-/** 프로젝트 설정에서 라벨 품질 화면으로 가는 줄 */
+/** 프로젝트 설정에서 이름표 품질 화면으로 가는 줄 */
 export function LabelQualityEntry({ projectId }: { projectId: string }) {
   const team = useCapabilities().teamSettings;
   if (!useApi().labelQuality) return null;
@@ -40,7 +40,7 @@ export function LabelQualityEntry({ projectId }: { projectId: string }) {
   );
 }
 
-/** 라벨 품질: 불량 정의서 · 종류별 일치 점수 · 사람별 작업량 */
+/** 이름표 품질: 불량 정의서 · 종류별 일치 점수 · 사람별 작업량 */
 export function LabelQualityScreen() {
   const { projectId: id = '' } = useParams();
   const project = useProject(id);

@@ -49,7 +49,7 @@ interface ImportResponse {
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** 업로드할 파일: 숨김 파일을 빼고 상대 경로를 그대로 보낸다 (라벨 파일과 사진을 함께). */
+/** 업로드할 파일: 숨김 파일을 빼고 상대 경로를 그대로 보낸다 (이름표 파일과 사진을 함께). */
 function formOf(files: File[]): FormData {
   const form = new FormData();
   const usable = labelUploadFiles(files);

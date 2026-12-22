@@ -15,7 +15,7 @@ def _drop(api, project, entries):
 
 def test_training_refused_while_one_photo_carries_two_class_names(server):
     _, api = server
-    project = create(api, "모순 라벨")
+    project = create(api, "모순 이름표")
     entries = [("OK", f"ok-{i}.png", png(dot=i)) for i in range(10)]
     entries += [("NG", f"ng-{i}.png", png(dot=100 + i)) for i in range(5)]
     entries.append(("OK", "ng-copy.png", png(dot=100)))  # same bytes as ng-0.png, named under OK

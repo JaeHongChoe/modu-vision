@@ -60,7 +60,7 @@ describe('변화 감지의 상태 하나와 다음 할 일 하나', () => {
     expect(nextAction(watch({ state: 'no_model' }))).toBe('none');
   });
 
-  it('사진의 밝기·선명도가 바뀌면 카메라와 조명, 점수만 바뀌면 라벨, 보류 중 점수면 다시 학습', () => {
+  it('사진의 밝기·선명도가 바뀌면 카메라와 조명, 점수만 바뀌면 이름표, 보류 중 점수면 다시 학습', () => {
     const lighting = [
       m('score', 1),
       m('brightness', 2, { value: 0.4, outside: 80, direction: 'down' }),

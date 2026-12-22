@@ -157,17 +157,17 @@ test('큰 팀은 이름으로 찾고 10명씩 넘겨 본다', async ({ page }) =
   await expect(page.getByText('‘없는 이름’에 맞는 사람이 없습니다.')).toBeVisible();
 });
 
-test('라벨 확인: 프로젝트와 할 일로 묶고, 맡은 상태를 줄마다 보인다', async ({ page }) => {
+test('이름표 확인: 프로젝트와 할 일로 묶고, 맡은 상태를 줄마다 보인다', async ({ page }) => {
   await page.goto('/?fake=fast&role=labeller');
-  await expect(page.getByRole('heading', { name: '라벨 확인', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '이름표 확인', level: 2 })).toBeVisible();
   const row = page.locator('.queue-row', { hasText: '2라인 나사 검사' }).first();
-  await expect(row).toContainText('라벨 확인');
+  await expect(row).toContainText('이름표 확인');
   await expect(row).toContainText('맡은 사람 없음');
   await row.getByRole('button', { name: /맡고 확인 시작/ }).click();
   await expect(page).toHaveURL(/\/data/);
   await expect(page.locator('.claim-bar')).toContainText('내가 맡은 확인');
   await page.goto('/?fake=fast&role=labeller');
-  await expect(page.getByRole('heading', { name: '라벨 확인', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '이름표 확인', level: 2 })).toBeVisible();
 });
 
 async function openSecond(page: Page) {
@@ -185,25 +185,25 @@ async function openSecond(page: Page) {
 test('두 사람 확인: 반려하면 설정의 판정이 갈린 사진에 보인다', async ({ page }) => {
   const project = await openSecond(page);
   await expect(page.locator('#main img').first()).toBeVisible();
-  // 독립 표시(라벨)를 먼저 낸다
+  // 독립 표시(이름표)를 먼저 낸다
   await page.locator('.lq-classes input').first().check();
-  await page.getByRole('button', { name: /^내 (라벨|표시) 제출$/ }).click();
+  await page.getByRole('button', { name: /^내 (이름표|표시) 제출$/ }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '제출' }).click();
   await page.getByRole('button', { name: '반려…' }).click();
   await page.getByRole('checkbox', { name: '정의서 기준과 다름' }).check();
-  await page.getByLabel(/^의견/).fill('라벨을 다시 확인합니다.');
+  await page.getByLabel(/^의견/).fill('이름표를 다시 확인합니다.');
   await page.getByRole('button', { name: '반려 확정' }).click();
   await expect(page.locator('#main h1')).toHaveText('오늘');
   // 프로젝트가 다섯 개 이하라서 위 확인 목록에 나온 프로젝트도 이어하기에 그대로 있다
   await page.getByRole('button', { name: "'" + project + "' 더보기", exact: true }).click();
   await page.getByRole('menuitem', { name: '프로젝트 설정' }).click();
   await page.locator('summary', { hasText: '두 사람 확인' }).click();
-  await expect(page.getByRole('row', { name: /라벨을 다시 확인합니다/ })).toContainText('민수');
+  await expect(page.getByRole('row', { name: /이름표를 다시 확인합니다/ })).toContainText('민수');
 });
 
 test('보기 전용은 사진·결과·변화 감지를 읽기만 한다', async ({ page }) => {
   await page.goto('/p/recent-screw/data?fake=fast&role=viewer');
-  await expect(page.getByRole('heading', { name: '사진과 라벨', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '사진과 이름표', level: 1 })).toBeVisible();
   await expect(page.locator('.view-grid li').first()).toBeVisible();
   await page.goto('/p/recent-screw/result?fake=fast&role=viewer');
   await expect(page.getByRole('heading', { name: '결과 확인', level: 1 })).toBeVisible();

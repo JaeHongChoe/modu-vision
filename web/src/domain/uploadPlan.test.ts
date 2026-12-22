@@ -15,7 +15,7 @@ it('모든 파일에 공통인 상위 폴더 이름만 출처로 안내한다', 
 });
 
 describe('planUpload', () => {
-  it('상위 폴더 하나 아래의 라벨 폴더는 서버와 같이 상위 폴더를 벗기고 `라벨/파일`로 보낸다', () => {
+  it('상위 폴더 하나 아래의 이름표 폴더는 서버와 같이 상위 폴더를 벗기고 `이름표/파일`로 보낸다', () => {
     const p = planUpload([
       file('세라믹/ok/a.jpg'),
       file('세라믹/ng/b.JPG'),
@@ -25,14 +25,14 @@ describe('planUpload', () => {
     expect(p.skipped).toEqual([{ name: '세라믹/memo.txt', reason: 'not_image' }]);
   });
 
-  it('묶음으로 나눠도 라벨이 바뀌지 않는다 (모든 묶음이 같은 판단을 쓴다)', () => {
+  it('묶음으로 나눠도 이름표가 바뀌지 않는다 (모든 묶음이 같은 판단을 쓴다)', () => {
     const files = [
       ...Array.from({ length: 30 }, (_, i) => file(`d/ok/${i}.png`)),
       file('d/x.png'), // 두 부분: 드롭 전체로는 상위 폴더를 벗기지 않는다
     ];
     const p = planUpload(files, { batchFiles: 10 });
     expect(p.batches).toHaveLength(4);
-    // 드롭 전체 판단: 벗기지 않으므로 첫 폴더 'd'가 라벨, 더 깊은 경로는 파일명만 남는다
+    // 드롭 전체 판단: 벗기지 않으므로 첫 폴더 'd'가 이름표, 더 깊은 경로는 파일명만 남는다
     expect(new Set(p.batches.flat().map((f) => f.path.split('/')[0]))).toEqual(new Set(['d']));
   });
 
@@ -68,7 +68,7 @@ describe('planUpload', () => {
     ]);
   });
 
-  it('라벨을 정해 넣을 때(flat)는 파일명만 보낸다', () => {
+  it('이름표를 정해 넣을 때(flat)는 파일명만 보낸다', () => {
     const p = planUpload([file('x/y/a.png')], { flat: true });
     expect(p.batches[0]?.[0]?.path).toBe('a.png');
   });
@@ -77,7 +77,7 @@ describe('planUpload', () => {
     expect(planUpload([file('a:b/c:d.png')]).batches[0]?.[0]?.path).toBe('a_b/c_d.png');
   });
 
-  it('실패한 파일을 다시 계획하면 처음과 같은 라벨이 나온다', () => {
+  it('실패한 파일을 다시 계획하면 처음과 같은 이름표가 나온다', () => {
     const first = planUpload([file('top/ng/a.png'), file('top/ok/b.png')]);
     const retry = planUpload([pinPath(first.batches[0]![0]!)]);
     expect(retry.batches[0]?.[0]?.path).toBe('ng/a.png');
@@ -87,13 +87,13 @@ describe('planUpload', () => {
 describe('하위 폴더 없는 폴더 하나', () => {
   const lone = [file('사진/a.jpg'), file('사진/b.png'), file('사진/memo.txt')];
 
-  it('판단을 주지 않으면 예전처럼 폴더 이름이 라벨이다', () => {
+  it('판단을 주지 않으면 예전처럼 폴더 이름이 이름표다', () => {
     const p = planUpload(lone);
     expect(p.batches.flat().map((f) => f.path)).toEqual(['사진/a.jpg', '사진/b.png']);
     expect(p.loneFolder).toBeUndefined();
   });
 
-  it('라벨과 이름이 다르면 라벨 없이 보내고 그렇다고 알린다', () => {
+  it('이름표와 이름이 다르면 이름표 없이 보내고 그렇다고 알린다', () => {
     const p = planUpload(lone, { loneFolder: (name) => ['OK', 'NG'].includes(name) });
     expect(p.batches.flat().map((f) => f.path)).toEqual(['a.jpg', 'b.png']);
     expect(p.loneFolder).toEqual({ name: '사진', asLabel: false });
@@ -101,7 +101,7 @@ describe('하위 폴더 없는 폴더 하나', () => {
     expect(p.skipped).toEqual([{ name: '사진/memo.txt', reason: 'not_image' }]);
   });
 
-  it('라벨과 이름이 같으면 그 라벨로 보낸다', () => {
+  it('이름표와 이름이 같으면 그 이름표로 보낸다', () => {
     const p = planUpload([file('NG/a.jpg')], { loneFolder: (name) => name === 'NG' });
     expect(p.batches.flat().map((f) => f.path)).toEqual(['NG/a.jpg']);
     expect(p.loneFolder).toEqual({ name: 'NG', asLabel: true });

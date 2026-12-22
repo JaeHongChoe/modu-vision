@@ -144,7 +144,7 @@ export interface Project {
   unlinkedInspections?: number;
   /** 화면에 보이는 목표를 읽은 시점의 ETag. */
   settingsRevision?: string;
-  /** 지금 폴더 검사가 쓸 모델의 라벨과 서버가 저장한 역할로 구분한다. */
+  /** 지금 폴더 검사가 쓸 모델의 이름표와 서버가 저장한 역할로 구분한다. */
   classificationMode?: InspectionMode | null;
   access?: EffectiveAccess;
   id: string;
@@ -153,11 +153,11 @@ export interface Project {
   status: ProjectStatus;
   /** 등록된 사진 수. 확인한 수가 없으면 빈 프로젝트로 간주하지 않는다. */
   photoCount?: number;
-  /** 양품/불량 프로젝트에서 정상(양품)을 뜻하는 라벨. 없으면 라벨을 색으로 구분하지 않는다. */
+  /** 양품/불량 프로젝트에서 정상(양품)을 뜻하는 이름표. 없으면 이름표를 색으로 구분하지 않는다. */
   normalLabel: string | null;
   /** 다른 담당자가 지정 안 함을 선택한 경우도 포함한다. 이전 서버에서는 생략된다. */
   normalLabelCleared?: boolean;
-  /** 갱신 때 양품 라벨이 하나로 정해지지 않아 담당자의 선택이 필요하다. */
+  /** 갱신 때 양품 이름표가 하나로 정해지지 않아 담당자의 선택이 필요하다. */
   normalLabelRequired?: boolean;
   /** 이전 프로젝트에서 이름으로 구분하는 양품. 빈 배열도 이름 기준이 적용되는 상태다. */
   legacyNormalLabels?: string[] | null;
@@ -215,7 +215,7 @@ export interface Project {
   lastTraining?: LastTraining | null;
 }
 
-/** 모델이 학습할 때 고정한 자료와 지금 사진·라벨의 차이 (사진 수) */
+/** 모델이 학습할 때 고정한 자료와 지금 사진·이름표의 차이 (사진 수) */
 export interface InputChange {
   modelId: string;
   /** 학습 중인 모델 */
@@ -267,14 +267,14 @@ export interface CreateProjectInput {
   teamDefaultRole?: EffectiveAccess['teamDefaultRole'];
 }
 
-/* ---------- 사진과 라벨 ---------- */
+/* ---------- 사진과 이름표 ---------- */
 export interface Label {
   id: string;
   name: string;
   tone?: 'ok' | 'bad';
   /** 지금 받아 둔 사진 (서버가 쪽으로 나눠 주면 앞쪽 일부일 수 있다) */
   photoIds: string[];
-  /** 서버가 센 이 라벨의 전체 사진 수. 없으면 photoIds가 전부다. */
+  /** 서버가 센 이 이름표의 전체 사진 수. 없으면 photoIds가 전부다. */
   count?: number;
 }
 
@@ -285,11 +285,11 @@ export interface ClassificationDataset {
   photos: Record<string, Photo>;
   labels: Label[];
   unlabeled: string[];
-  /** 서버가 센 라벨 없는 사진 수. 없으면 unlabeled가 전부다. */
+  /** 서버가 센 이름표 없는 사진 수. 없으면 unlabeled가 전부다. */
   unlabeledCount?: number;
   /** 서버가 센 중복 사진 수. 없으면 사진의 duplicateOf로 센다. */
   duplicateCount?: number;
-  /** 라벨과 사진 수를 센 때의 설정 번호. 양품 라벨을 정할 때 함께 보낸다. 모르면 null이고, 그때는 저장할 수 없다. */
+  /** 이름표와 사진 수를 센 때의 설정 번호. 양품 이름표를 정할 때 함께 보낸다. 모르면 null이고, 그때는 저장할 수 없다. */
   settingsRevision: string | null;
 }
 
@@ -370,20 +370,20 @@ export interface DeleteProjectResult {
 }
 
 export interface ImportInput {
-  /** 라벨은 별도 미리보기에서 처리한다. 사진 올리기가 JSON을 자동으로 확인하지 않는다. */
+  /** 이름표는 별도 미리보기에서 처리한다. 사진 올리기가 JSON을 자동으로 확인하지 않는다. */
   photosOnly?: boolean;
   /** 드롭 한 번마다 하나. 같은 요청을 다시 보낼 때 같은 키를 쓰면 사진이 두 번 들어가지 않는다. */
   idempotencyKey?: string;
   /** 끌어다 놓은 파일. 가짜 어댑터는 내용을 읽지 않는다. */
   files?: File[];
-  /** 특정 라벨에 넣을 때 */
+  /** 특정 이름표에 넣을 때 */
   labelId?: string;
   /**
-   * 양품/불량 프로젝트: 지금 라벨 이름. 하위 폴더 없는 폴더 하나만 넣으면 이 중 하나와 이름이 같을 때만
-   * 폴더 이름을 라벨로 쓰고, 아니면 라벨 없이 가져온다. 없으면 폴더 이름을 그대로 라벨로 쓴다.
+   * 양품/불량 프로젝트: 지금 이름표 이름. 하위 폴더 없는 폴더 하나만 넣으면 이 중 하나와 이름이 같을 때만
+   * 폴더 이름을 이름표로 쓰고, 아니면 이름표 없이 가져온다. 없으면 폴더 이름을 그대로 이름표로 쓴다.
    */
   loneFolderLabels?: string[];
-  /** 사용자가 폴더 간 라벨 불일치를 확인한 사진만 라벨을 비워 둔다. */
+  /** 사용자가 폴더 간 이름표 불일치를 확인한 사진만 이름표를 비워 둔다. */
   unlabeledPaths?: ReadonlySet<string>;
   onProgress?: (progress: ImportProgress) => void;
   /** 업로드 취소. 취소하면 예외 대신 `cancelled: true`인 결과를 돌려준다. */
@@ -405,7 +405,7 @@ export interface ImportProgress {
 }
 
 export interface FailedFile {
-  /** 다시 보낼 때 쓰는 파일 (처음 정한 라벨 경로가 붙어 있다) */
+  /** 다시 보낼 때 쓰는 파일 (처음 정한 이름표 경로가 붙어 있다) */
   file: File;
   name: string;
   reason: string;
@@ -413,13 +413,13 @@ export interface FailedFile {
 
 export interface ImportResult {
   added: number;
-  /** 라벨 없는 칸으로 들어간 사진 수 */
+  /** 이름표 없는 칸으로 들어간 사진 수 */
   unlabeled: number;
   /** 사진이 아니거나 읽지 못해 건너뛴 파일 수 */
   skipped?: number;
   /** 건너뛴 파일과 이유 (화면에 보이는 문장) */
   skippedLines?: string[];
-  /** 모델이 놓친 불량으로 기록된 사진과 같아 기록된 라벨이나 표시로 받은 수 */
+  /** 모델이 놓친 불량으로 기록된 사진과 같아 기록된 이름표나 표시로 받은 수 */
   recordedDefects?: number;
   /** 하위 폴더 없는 폴더 하나를 가져왔다 (ImportInput.loneFolderLabels를 준 경우) */
   loneFolder?: { name: string; asLabel: boolean };
@@ -474,7 +474,7 @@ export interface DuplicateConflicts {
 }
 
 export interface TrainingPlan {
-  /** 같은 사진이 서로 다른 라벨로 들어 있으면 학습을 시작할 수 없다 */
+  /** 같은 사진이 서로 다른 이름표로 들어 있으면 학습을 시작할 수 없다 */
   conflictingDuplicates?: DuplicateConflicts;
   /** 운영에 지정할 수 없는 모델이 되는 시작 방식: 담당자가 확인한 뒤에만 시작한다 */
   designationBlocker?: DesignationBlocker;
@@ -583,9 +583,9 @@ export interface WrongPhoto {
   /** 0이면 확신도를 보여 주지 않는다 */
   confidence: number;
   reason: string;
-  /** 서버가 평가할 때의 양품 라벨로 정한 종류. 없으면 지금 양품 라벨과 비교한다 (domain/wrong.ts) */
+  /** 서버가 평가할 때의 양품 이름표로 정한 종류. 없으면 지금 양품 이름표와 비교한다 (domain/wrong.ts) */
   kind?: 'missed' | 'falseAlarm' | 'other';
-  /** 모델이 답한 라벨이 지금 프로젝트에 없다 (이름을 바꾸거나 지웠다) */
+  /** 모델이 답한 이름표가 지금 프로젝트에 없다 (이름을 바꾸거나 지웠다) */
   predictionGone?: boolean;
   suspectLabel?: boolean;
   actions: { action: WrongAction; label: string }[];
@@ -596,7 +596,7 @@ export interface WrongPhoto {
   resolution?: string;
   /** 모델이 본 곳을 묻는 주소 (분류 모델이 지도를 만들 수 있을 때만) */
   explanationUrl?: string;
-  /** 모델이 양품으로 답한 사진인지 (서버가 모델의 라벨로 확인한 값). 양품 라벨을 모르면 없다. */
+  /** 모델이 양품으로 답한 사진인지 (서버가 모델의 이름표로 확인한 값). 양품 이름표를 모르면 없다. */
   answeredGood?: boolean;
 }
 
@@ -636,7 +636,7 @@ export interface PatchResultPhoto {
   /** 사진 점수 (0~1). 처리하지 못했으면 null */
   score: number | null;
   verdict: 'OK' | 'NG' | 'REVIEW';
-  /** 종류 분류에서는 학습 사진 라벨을 기준으로 한 정답과 예측 */
+  /** 종류 분류에서는 학습 사진 이름표를 기준으로 한 정답과 예측 */
   truth?: string;
   prediction?: string;
   /** 저장한 평가의 사진. 이전 기록은 사진 번호나 원본 크기가 없을 수 있다. */
@@ -697,7 +697,7 @@ export interface Results {
   anomaly?: AnomalyResults;
   patch?: PatchResults;
   segmentation?: SegmentationResults;
-  /** true: AI를 만든 뒤에 사진이나 라벨이 바뀌었다. 숫자는 만들 때의 사진 기준 (문장에도 적혀 있다). */
+  /** true: AI를 만든 뒤에 사진이나 이름표가 바뀌었다. 숫자는 만들 때의 사진 기준 (문장에도 적혀 있다). */
   stale?: boolean;
   /** true: 검출이 결함을 거의 찾지 못했거나 사전 학습 없이 학습했다 (제목과 조언이 그렇게 말한다) */
   weak?: boolean;
@@ -841,7 +841,7 @@ export type EvaluationStage = 'waiting' | 'evaluating';
 
 export type ExclusionReason = 'removed' | 'replaced' | 'unlabelled' | 'processing_failed' | string;
 
-/** 현재 라벨로 다시 평가한 기록 한 건 (학습 당시 결과는 그대로 남는다) */
+/** 현재 이름표로 다시 평가한 기록 한 건 (학습 당시 결과는 그대로 남는다) */
 export interface Reevaluation {
   id: string;
   modelId: string;
@@ -858,9 +858,9 @@ export interface Reevaluation {
   /** 0~1. 0.9 미만이면 일부 사진으로만 평가했고 순위에 쓰지 않는다 */
   coverage: number;
   partial: boolean;
-  /** 앞선 결과와 달라진 라벨. 이 기록이 없는 이전 결과는 null (0장과 구분한다) */
+  /** 앞선 결과와 달라진 이름표. 이 기록이 없는 이전 결과는 null (0장과 구분한다) */
   labelChanges?: LabelChanges | null;
-  /** 놓친 불량으로 기록되어 지금 라벨과 관계없이 불량으로 채점한 사진 */
+  /** 놓친 불량으로 기록되어 지금 이름표와 관계없이 불량으로 채점한 사진 */
   recordedMisses?: RecordedMisses | null;
   /** 평가할 사진이 남지 않았으면 null */
   metrics: {
@@ -891,7 +891,7 @@ export interface EvaluationApi {
     metric?: 'missed' | 'wrong',
   ): Promise<{ total: number; items: ReevaluatedMiss[] }>;
   list(projectId: string, modelId: string): Promise<Reevaluation[]>;
-  /** 학습 당시 시험 사진 중 남아 있고 지금 라벨이 있는 사진으로 다시 평가한다. 오래 걸리면 onWait로 단계를 알린다. */
+  /** 학습 당시 시험 사진 중 남아 있고 지금 이름표가 있는 사진으로 다시 평가한다. 오래 걸리면 onWait로 단계를 알린다. */
   run(
     projectId: string,
     modelId: string,
@@ -912,7 +912,7 @@ export interface Capabilities {
   readFiles: boolean;
   removePhotos: boolean;
   removeDuplicates: boolean;
-  /** 사진 없는 빈 라벨 만들기 */
+  /** 사진 없는 빈 이름표 만들기 */
   emptyLabels: boolean;
   /** 불량 위치 찾기(검출) 작업 */
   locationTask: boolean;
@@ -934,7 +934,7 @@ export interface Capabilities {
   projectManagement: boolean;
   teamSettings?: boolean;
   simulatedAdministrator?: boolean;
-  /** 양품 라벨 지정 */
+  /** 양품 이름표 지정 */
   normalLabel: boolean;
 }
 
@@ -963,12 +963,12 @@ export interface Api {
   projectAccess?: ProjectAccessApi;
   /** 두 사람 확인의 독립 표시·일치 점수, 사람별 작업량, 불량 정의서. 서버가 제공할 때만 있다. */
   labelQuality?: LabelQualityApi;
-  /** 오판정 사진의 라벨을 다른 사람에게 확인받는 일. 서버가 제공할 때만 있다. */
+  /** 오판정 사진의 이름표를 다른 사람에게 확인받는 일. 서버가 제공할 때만 있다. */
   labelRequests?: LabelRequestsApi;
   readonly capabilities: Capabilities;
   /** 사전 박스. 서버가 제공할 때만 있다. */
   readonly prelabel?: PrelabelApi;
-  /** 라벨 교환·보관·보고서·현장 검사·문자 읽기·서버 상태. 서버가 제공할 때만 있다. */
+  /** 이름표 교환·보관·보고서·현장 검사·문자 읽기·서버 상태. 서버가 제공할 때만 있다. */
   readonly site?: SiteApi;
   /** 자료 정리: 이름 검색·태그·촬영 정보·스냅샷 (서버가 제공할 때만) */
   readonly organize?: OrganizeApi;
@@ -990,9 +990,9 @@ export interface Api {
   /** 사진과 모델을 서버에서 영구히 지운다. 학습·가져오기 중이면 ApiError. */
   deleteProject(id: string): Promise<DeleteProjectResult>;
   /**
-   * 양품 라벨을 정한다. null이면 지운다. 있는 라벨이어야 한다.
-   * revision은 사람이 본 라벨과 사진 수의 설정 번호(ClassificationDataset.settingsRevision)다.
-   * 번호를 모르거나(null) 그 뒤에 라벨이나 설정이 바뀌었으면 서버가 거절한다.
+   * 양품 이름표를 정한다. null이면 지운다. 있는 이름표여야 한다.
+   * revision은 사람이 본 이름표와 사진 수의 설정 번호(ClassificationDataset.settingsRevision)다.
+   * 번호를 모르거나(null) 그 뒤에 이름표나 설정이 바뀌었으면 서버가 거절한다.
    */
   setNormalLabel(id: string, label: string | null, revision: string | null): Promise<Project>;
   /** 검출: 회전 박스의 머리 방향 지정(방향 있음)을 켜거나 끈다. 끄면 이미 지정한 방향은 서버가 보관한다. */
@@ -1012,7 +1012,7 @@ export interface Api {
   /** 실패하면 ApiError('import-failed', …, details) */
   importPhotos(projectId: string, input: ImportInput): Promise<ImportResult>;
   /**
-   * 한 칸(라벨 id 또는 'unlabeled')의 사진을 count장까지(또는 모두) 받아 둔 데이터.
+   * 한 칸(이름표 id 또는 'unlabeled')의 사진을 count장까지(또는 모두) 받아 둔 데이터.
    * 서버가 칸을 쪽으로 나눠 줄 때만 있다. 없으면 getDataset이 모든 사진을 준다.
    */
   loadBin?(
@@ -1035,7 +1035,7 @@ export interface Api {
   addLabel(projectId: string, name: string): Promise<Dataset>;
   /** 같은 이름이 있으면 ApiError('duplicate-label') */
   renameLabel(projectId: string, labelId: string, name: string): Promise<Dataset>;
-  /** 사진이 없는 라벨만 지울 수 있다 (남아 있으면 ApiError) */
+  /** 사진이 없는 이름표만 지울 수 있다 (남아 있으면 ApiError) */
   deleteLabel(projectId: string, labelId: string): Promise<Dataset>;
   saveAnnotation(
     projectId: string,
@@ -1108,9 +1108,9 @@ export interface Api {
     modelIds: string[],
     onWait?: (stage: EvaluationStage) => void,
   ): Promise<ModelComparison>;
-  /** 현재 라벨로 다시 평가한 기록과 새 평가. 서버가 제공할 때만 있다. */
+  /** 현재 이름표로 다시 평가한 기록과 새 평가. 서버가 제공할 때만 있다. */
   readonly evaluations?: EvaluationApi;
-  /** 학습 자료와 지금 사진·라벨의 차이. 서버가 제공할 때만 있다. */
+  /** 학습 자료와 지금 사진·이름표의 차이. 서버가 제공할 때만 있다. */
   getInputChanges?(projectId: string): Promise<InputChange[]>;
 
   getResults(projectId: string): Promise<Results>;

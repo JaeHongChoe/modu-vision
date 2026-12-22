@@ -236,14 +236,14 @@ test('재색인 전에 변경 수량을 확인하며 대상이 바뀌거나 확�
   );
   await start.click();
   await expect(dialog).toContainText('현재 0장 → 재색인 후 1장');
-  await expect(dialog).toContainText('라벨과 표시를 다시 확인하십시오.');
+  await expect(dialog).toContainText('이름표와 표시를 다시 확인하십시오.');
   await confirm.click();
-  await expect(card).toContainText('새 번호를 받은 사진 1장의 라벨과 표시를 확인하십시오.');
-  const open = card.getByRole('link', { name: '사진과 라벨 보기' });
+  await expect(card).toContainText('새 번호를 받은 사진 1장의 이름표와 표시를 확인하십시오.');
+  const open = card.getByRole('link', { name: '사진과 이름표 보기' });
   await expect(open).toHaveAttribute('href', '/p/' + id + '/data');
   await start.click();
   await expect(dialog).toContainText('사진 목록과 번호, 확인 기록은 그대로입니다.');
-  await expect(dialog).not.toContainText('라벨과 표시를 다시 확인하십시오.');
+  await expect(dialog).not.toContainText('이름표와 표시를 다시 확인하십시오.');
   await confirm.click();
   await expect(card).toContainText('사진 1장으로 색인을 다시 만들었습니다.');
   await expect(open).toHaveCount(0);

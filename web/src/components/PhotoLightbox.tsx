@@ -38,9 +38,9 @@ interface LightboxProps {
   returnTo?: 'opener' | RefObject<HTMLElement>;
   /** 사진 위에 덧그릴 표시 (결과 화면) */
   marksOf?: (photo: Photo) => Mark[];
-  /** 제목 줄 옆에 붙는 설명 (예: 라벨, 정답과 판정) */
+  /** 제목 줄 옆에 붙는 설명 (예: 이름표, 정답과 판정) */
   caption?: (photo: Photo) => ReactNode;
-  /** 아래 단추 (예: 선택, 라벨로 이동) */
+  /** 아래 단추 (예: 선택, 이름표로 이동) */
   controls?: (photo: Photo, ready: boolean) => ReactNode;
   /** 대화 상자 바깥의 알림은 가려지므로 저장 결과는 사진 바로 아래에 둔다. */
   feedback?: ReactNode;

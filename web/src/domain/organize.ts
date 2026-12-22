@@ -14,7 +14,7 @@ import { parseDay } from './format';
  */
 export type Missing = 'lot' | 'camera' | 'taken';
 export type SnapshotScope = 'in' | 'added' | 'changed' | 'infoChanged';
-/** 라벨 상태. 분류·양품 기준은 앞의 둘, 검출·분할은 뒤의 넷 (서버 photo_tags.label_state) */
+/** 이름표 상태. 분류·양품 기준은 앞의 둘, 검출·분할은 뒤의 넷 (서버 photo_tags.label_state) */
 export type LabelState = NonNullable<PhotoFilter['labelState']>;
 export const LABEL_STATES: readonly LabelState[] = [
   'unlabeled',
@@ -41,7 +41,7 @@ export interface OrganizeFilter {
   /** 가져온 날짜 (이 브라우저의 날짜, YYYY-MM-DD) */
   addedFrom: string;
   addedTo: string;
-  /** 라벨을 확인한 사람, 두 번째 확인을 한 사람, 맡은 사람 (계정 이름) */
+  /** 이름표를 확인한 사람, 두 번째 확인을 한 사람, 맡은 사람 (계정 이름) */
   reviewer: string;
   checker: string;
   assignee: string;
@@ -223,7 +223,7 @@ export function filterKey(f: OrganizeFilter): string {
   return JSON.stringify(cleanFilter(f));
 }
 
-/** 서버가 준 라벨(이름 또는 역할, 가짜 어댑터는 id) → 칸 id. 없음은 null 또는 '' */
+/** 서버가 준 이름표(이름 또는 역할, 가짜 어댑터는 id) → 칸 id. 없음은 null 또는 '' */
 export function binOf(ds: ClassificationDataset, label: string | null): string {
   if (label === null || label === '') return UNLABELED;
   return (
@@ -235,7 +235,7 @@ export function binOf(ds: ClassificationDataset, label: string | null): string {
 
 /**
  * 칸 방식의 데이터에서 조건에 맞는 사진만 남긴다. 칸마다의 수는 맞는 사진 수이고, 맞는 사진은 모두 받아 둔
- * 상태다 (더 보기가 서버에서 조건 없는 사진을 받아 오지 않는다). 라벨 목록과 양품 기준 준비 상태는 그대로 둔다.
+ * 상태다 (더 보기가 서버에서 조건 없는 사진을 받아 오지 않는다). 이름표 목록과 양품 기준 준비 상태는 그대로 둔다.
  */
 export function filterClassification(
   ds: ClassificationDataset,

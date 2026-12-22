@@ -1,7 +1,7 @@
 import { resultInspection } from './result-actions';
 import { expect, test } from '@playwright/test';
 
-// 샘플 여정: 시작 → 사진과 라벨 → 만들기 → 결과 확인 → 폴더 검사.
+// 샘플 여정: 시작 → 사진과 이름표 → 만들기 → 결과 확인 → 폴더 검사.
 // ?fake=fast 는 가짜 어댑터의 시간을 10배 빠르게 한다.
 test('샘플로 시작해서 검사 실행까지 끝까지 간다', async ({ page }) => {
   const errors: string[] = [];
@@ -31,18 +31,18 @@ test('샘플로 시작해서 검사 실행까지 끝까지 간다', async ({ pag
   await expect(page.locator('.recent-row', { hasText: '포장 부품' })).toHaveCount(0);
   await page.getByRole('button', { name: '샘플로 시작' }).click();
 
-  // 2. 사진과 라벨
+  // 2. 사진과 이름표
   await expect(page).toHaveURL(/\/p\/[^/]+\/data$/);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
-  // 서버의 샘플처럼 양품 12 · 불량 12장, 모두 라벨이 있고 양품 라벨이 정해져 있어 경고가 없다
-  await expect(page.getByLabel('양품 라벨')).toHaveValue('양품');
-  await expect(page.getByText('모든 사진에 라벨이 있습니다.')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+  // 서버의 샘플처럼 양품 12 · 불량 12장, 모두 이름표가 있고 양품 이름표가 정해져 있어 경고가 없다
+  await expect(page.getByLabel('양품 이름표')).toHaveValue('양품');
+  await expect(page.getByText('모든 사진에 이름표가 있습니다.')).toBeVisible();
   const checks = page.getByRole('complementary', { name: '자동 점검' });
   await expect(checks).toContainText('학습을 막는 문제를 찾지 못했습니다');
   await expect(checks).not.toContainText('권장합니다');
   await expect(checks).not.toContainText('중복');
   await expect(checks).not.toContainText('차이가 큽니다');
-  await expect(page.getByText('사진 24장 · 라벨 2개로 학습할 수 있습니다.')).toBeVisible();
+  await expect(page.getByText('사진 24장 · 이름표 2개로 학습할 수 있습니다.')).toBeVisible();
   await page.getByRole('button', { name: /다음: 학습/ }).click();
 
   // 3. 만들기

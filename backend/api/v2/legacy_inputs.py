@@ -9,7 +9,7 @@ from .original_input import INPUT_GUIDANCE, stored_issue
 
 
 MODEL_HOLD = ("학습 또는 평가에 원본을 온전히 읽을 수 없는 사진이 포함되어 이 모델을 사용할 수 없습니다. "
-              "‘사진과 라벨’에서 형식을 확인한 뒤 이전 모델을 이어 쓰지 않고 다시 학습하십시오.")
+              "‘사진과 이름표’에서 형식을 확인한 뒤 이전 모델을 이어 쓰지 않고 다시 학습하십시오.")
 
 
 def source_issue(project, photo):
@@ -138,7 +138,7 @@ def training_guard(count):
     if count:
         raise ApiV2Error(422, "legacy_photo_format",
                          f"원본을 온전히 읽을 수 없는 사진이 {count:,}장 있습니다. "
-                         "‘사진과 라벨’에서 해당 사진을 제외하고 형식을 바꾼 뒤 다시 추가하십시오.")
+                         "‘사진과 이름표’에서 해당 사진을 제외하고 형식을 바꾼 뒤 다시 추가하십시오.")
 
 
 def require_catalogue(db):

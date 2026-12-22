@@ -358,8 +358,8 @@ def test_the_request_classifier_keeps_change_requests_and_catches_questions():
     for question in ("이 프로젝트의 사진 현황을 요약해 주십시오.", "불량 사진이 몇 장입니까?",
                      "최근 검사 결과를 보여 주십시오.", "What is the defect rate?"):
         assert intent.classify(question) == intent.READ_ONLY, question
-    for change in ("불량 사진을 양품으로 옮겨 주십시오.", "사진의 라벨을 변경하십시오.", "학습을 시작하십시오.",
-                   "현황을 확인하고 잘못된 라벨을 고쳐 주십시오.", "시험", "첨부한 사진을 가져오십시오.",
+    for change in ("불량 사진을 양품으로 옮겨 주십시오.", "사진의 이름표를 변경하십시오.", "학습을 시작하십시오.",
+                   "현황을 확인하고 잘못된 이름표를 고쳐 주십시오.", "시험", "첨부한 사진을 가져오십시오.",
                    "Move the defect photos to good."):
         assert intent.classify(change) == intent.CHANGE, change
     assert intent.after_answer(intent.READ_ONLY, "네") == intent.READ_ONLY

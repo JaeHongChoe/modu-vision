@@ -77,7 +77,7 @@ export function ReviewAssignment({
   const [rejecting, setRejecting] = useState(false);
   const [picked, setPicked] = useState<RejectReason[]>([]);
   const [tried, setTried] = useState(false);
-  // 라벨의 두 사람 확인: 독립 표시를 내야 결정할 수 있고, 일치 점수를 여기서 본다.
+  // 이름표의 두 사람 확인: 독립 표시를 내야 결정할 수 있고, 일치 점수를 여기서 본다.
   const labelCheck = useLabelCheck(projectId, item);
   const project = useProject(projectId).data;
   const canInspect = Boolean(project?.access?.actions.includes('inspect'));
@@ -115,7 +115,7 @@ export function ReviewAssignment({
       await cache.invalidateQueries({ queryKey: ['review-queue', projectId] });
       await cache.invalidateQueries({ queryKey: ['label-quality', projectId] });
       if (correction) {
-        // 확정하면 라벨이 바뀐다. 자료와 결과의 현재 라벨을 다시 읽는다.
+        // 확정하면 이름표가 바뀐다. 자료와 결과의 현재 이름표를 다시 읽는다.
         for (const queryKey of [
           requestsKey(projectId),
           keys.dataset(projectId),

@@ -188,7 +188,7 @@ export interface FakeOptions {
   /**
    * 학습 자료 기록·허용량 장면 (?record=, 쉼표로 여러 개):
    *   changed 운영 모델 뒤에 고친 사진 3장 · legacy 기록 없는 이전 모델 · partial 일부 사진으로 다시 평가한 기록
-   *   labels 정답 라벨이 다른 비교 · same-photos 같은 시험 사진의 비교 · slow-eval 비교·다시 평가가 작업으로 넘어감
+   *   labels 정답 이름표가 다른 비교 · same-photos 같은 시험 사진의 비교 · slow-eval 비교·다시 평가가 작업으로 넘어감
    *   saved-evaluation 검출 결과(dense-*)에 사진 판정과 위치별 누락을 구분한 저장 평가가 있다
    *   integrity 학습이 원본 확인에서 실패 · transfer 학습 준비가 기존 원본 보관부터
    *   transfer-partial 관리자 화면의 원본 옮기기가 일부 실패 · upload-quota 사진 올리기 허용량 · job-quota 작업 허용량
@@ -202,7 +202,7 @@ export interface FakeOptions {
    *   team-backups 팀 서버 설치처럼 백업 예약·기록과 사용자 수를 관리 요약과 저장 공간에 준다
    *   upgrade-blocked 새로 합격한 사진이 나와 업그레이드 전환이 막힌 보고서 (team-backups와 함께)
    *   team-people 팀 서버처럼 사진을 맡길 수 있는 라벨러 두 사람을 준다 (사진 화면의 `맡기기`)
-   *   label-spellings 라벨 미리보기에 공백만 다른 두 철자를 준다 · foreign-labels 지원하지 않는 라벨 형식을 거절한다
+   *   label-spellings 이름표 미리보기에 공백만 다른 두 철자를 준다 · foreign-labels 지원하지 않는 이름표 형식을 거절한다
    *   training-cutoff 양품/불량 모델이 학습 때 합격 기준을 정하지 못해 미리 보기만 되고 저장할 수 없다
    */
   record?: string[];
@@ -885,7 +885,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         : null,
     };
   }
-  /** 라벨의 생성·이름 변경·삭제와 양품 라벨 변경마다 달라지는 설정 번호 (실제 서버의 설정 ETag에 해당) */
+  /** 이름표의 생성·이름 변경·삭제와 양품 이름표 변경마다 달라지는 설정 번호 (실제 서버의 설정 ETag에 해당) */
   const settingsRevisionOf = (r: ProjectRecord): string =>
     JSON.stringify([
       r.dataset.kind === 'classification' ? r.dataset.labels.map((l) => [l.id, l.name]) : [],
@@ -1082,7 +1082,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         e.sinceModel = new Set(e.sinceRun ?? []);
         p.status = 'trained';
         const adv = pendingModel.get(j.id) ?? null;
-        // 서버처럼 두 라벨 분류의 기본은 빠른 분류(동결 특징): 이어 학습 가중치가 없고 걸린 시간을 기록한다.
+        // 서버처럼 두 이름표 분류의 기본은 빠른 분류(동결 특징): 이어 학습 가중치가 없고 걸린 시간을 기록한다.
         if (p.task === 'goodbad' && !adv)
           training.add(
             j.projectId,
@@ -1290,7 +1290,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             photoId: p.id,
             name: p.file,
             thumbnailUrl: p.url,
-            reasons: ['등록된 사진에 확인할 라벨이 남아 있습니다.'],
+            reasons: ['등록된 사진에 확인할 이름표가 남아 있습니다.'],
             uncertainty: 0,
             disagreement: false,
             novelty: null,
@@ -1547,7 +1547,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
 
     async setNormalLabel(id, label, revision) {
       const r = rec(id);
-      // 실제 서버와 같은 순서로 거절한다: 번호 없음, 달라진 번호, 없는 라벨.
+      // 실제 서버와 같은 순서로 거절한다: 번호 없음, 달라진 번호, 없는 이름표.
       if (revision === null)
         throw new ApiError('revision_required', friendlyMessage('revision_required', ''));
       if (revision !== settingsRevisionOf(r))
@@ -1584,7 +1584,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         'start',
         'data',
       ]);
-      // 서버처럼: 양품 12 · 불량 12, 모두 라벨이 있고 양품 라벨이 정해져 있다.
+      // 서버처럼: 양품 12 · 불량 12, 모두 이름표가 있고 양품 이름표가 정해져 있다.
       r.dataset = buildServerSample(r.factory);
       r.project.normalLabel = F.labels.good;
       r.project.sample = true;

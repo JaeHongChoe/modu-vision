@@ -12,8 +12,8 @@ from backend.contracts.josa import josa
 
 ROLES = {
     "viewer": ("보기 전용", "사진과 결과를 확인하고 결정 기록과 보고서를 내려받습니다."),
-    "team": ("팀원", "사진을 추가하고 라벨 지정, 학습, 검사 판정을 합니다."),
-    "labeller": ("라벨러", "사진에 라벨을 지정하고 확인 요청을 처리합니다."),
+    "team": ("팀원", "사진을 추가하고 이름표 지정, 학습, 검사 판정을 합니다."),
+    "labeller": ("라벨러", "사진에 이름표를 붙이고 확인 요청을 처리합니다."),
     "inspector": ("검사자", "검사 결과를 확인하고 판정을 확정합니다."),
 }
 TASKS = {
@@ -164,7 +164,7 @@ def prepare(body, words):
     if proposal.normalLabel and proposal.normalLabel.strip():
         label = proposal.normalLabel.strip()
         name = re.escape(unicodedata.normalize("NFKC", label))
-        if _asked(clauses, rf"""(?:양품\s*(?:라벨|이름표)|normal label){_VALUE}[‘“"']?{name}[’”"']?(?=으로|로|입니다|$|\s)"""):
+        if _asked(clauses, rf"""(?:양품\s*이름표|normal label){_VALUE}[‘“"']?{name}[’”"']?(?=으로|로|입니다|$|\s)"""):
             values["normalLabel"] = label
     for key in RATIOS:
         value = getattr(proposal, key)
@@ -197,7 +197,7 @@ def lines(project):
     if project.variant is not None:
         result.append(setting("검사 구분", VARIANTS.get(project.variant, (project.variant,))[0], True))
     if project.normalLabel is not None:
-        result.append(setting("양품 라벨", "‘" + project.normalLabel + "’", True))
+        result.append(setting("양품 이름표", "‘" + project.normalLabel + "’", True))
     base = {}
     if project.task not in {"text_reading", "image_enhancement"}:
         base["missRateTarget"] = .05

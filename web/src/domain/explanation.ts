@@ -6,10 +6,10 @@
  */
 export function mapStartsOn(
   answer: string | null | undefined,
-  /** 이 사진에 적용한 양품 라벨과 지금의 양품 라벨. 하나라도 같으면 양품이라는 답이다. */
+  /** 이 사진에 적용한 양품 이름표와 지금의 양품 이름표. 하나라도 같으면 양품이라는 답이다. */
   normalLabels: readonly (string | null | undefined)[],
   sorting: boolean,
-  /** 서버가 모델의 라벨로 확인한 값. 라벨을 바꾼 뒤에도 맞다. */
+  /** 서버가 모델의 이름표로 확인한 값. 이름표를 바꾼 뒤에도 맞다. */
   answeredGood?: boolean | null,
 ): boolean {
   if (sorting) return true;

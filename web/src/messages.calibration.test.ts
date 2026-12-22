@@ -235,13 +235,15 @@ describe('결과 화면 예측의 단서', () => {
     expect(html).toContain('예측 보류');
     expect(html).toContain('재검량을 예측할 수 없습니다');
     expect(html).not.toContain(region.status.hold.inspection_region_normal_changed);
-    expect(result.noWrongOriginal(region.status.originalScope(f))).toContain('학습 당시 라벨 기준');
+    expect(result.noWrongOriginal(region.status.originalScope(f))).toContain(
+      '학습 당시 이름표 기준',
+    );
     expect(
       result.noWrongOriginal(region.status.originalScope({ ...f, regionMismatch: 'held' })),
     ).toContain('학습 당시 검사 영역 기준');
   });
 
-  it('영역은 그대로이고 정답을 바로잡은 경우 재검량은 학습 당시 라벨로 예측하지 않습니다', () => {
+  it('영역은 그대로이고 정답을 바로잡은 경우 재검량은 학습 당시 이름표로 예측하지 않습니다', () => {
     const f: RoutingForecast = {
       ...base,
       held: true,
@@ -257,12 +259,12 @@ describe('결과 화면 예측의 단서', () => {
       },
     };
     const html = text(renderToStaticMarkup(createElement(ReviewFigure, { query, trial: false })));
-    expect(region.status.originalScope(f)).toBe('학습 당시 라벨');
+    expect(region.status.originalScope(f)).toBe('학습 당시 이름표');
     expect(region.status.originalScope({ ...f, regionMismatch: 'evaluated' })).toBe(
       '학습 당시 검사 영역',
     );
     expect(html).toContain('예측 보류');
-    expect(html).toContain('학습 당시 라벨');
+    expect(html).toContain('학습 당시 이름표');
     expect(html).not.toContain(region.status.hold.inspection_region_missed);
   });
 
@@ -332,7 +334,7 @@ describe('결과 화면 예측의 단서', () => {
   });
 
   it.each([
-    ['normal_label_changed', '양품 라벨을 확인'],
+    ['normal_label_changed', '양품 이름표를 확인'],
     ['unmeasured_pass_miss', '다른 모델을 지정'],
     ['confirmed_pass_miss', '당시 검사 조건'],
     ['overdue_audit', '대기 중인 표본을 확인'],

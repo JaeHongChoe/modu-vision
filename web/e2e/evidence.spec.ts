@@ -305,7 +305,7 @@ test('만들기의 중지는 접수(중지하는 중) 뒤 서버 확인이 와�
 }) => {
   await page.goto('/');
   await page.locator('.sample-line').getByRole('button', { name: '샘플로 시작' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await page.getByRole('button', { name: '학습 중지' }).click();

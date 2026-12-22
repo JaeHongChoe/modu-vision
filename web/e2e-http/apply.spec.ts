@@ -122,7 +122,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   const projectId = await startProject(page, 'e2e 분할', '불량 영역 분할');
   expect((await api<{ task: string }>(`/projects/${projectId}`)).task).toBe('segmentation');
 
-  // 2. 사진과 라벨 — 사진 24장과 짝인 LabelMe JSON (20장에 사각 결함)
+  // 2. 사진과 이름표 — 사진 24장과 짝인 LabelMe JSON (20장에 사각 결함)
   await expect(
     page.getByRole('heading', { name: '사진 폴더를 여기에 끌어다 놓으십시오' }),
   ).toBeVisible();
@@ -130,10 +130,10 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
     page.getByText(/10장 이상 확인하고 그중 한 장 이상에 불량 영역을 칠해야 합니다/),
   ).toBeVisible();
   await pickFolder(page, writeSegmentationSet(work, 24, 4));
-  const source = page.getByRole('dialog', { name: '라벨 가져오기' });
+  const source = page.getByRole('dialog', { name: '이름표 가져오기' });
   await expect(source.getByRole('radio', { name: 'LabelMe', exact: true })).toBeChecked();
-  await expect(source.getByRole('radio', { name: /^확인하지 않은 라벨로/ })).toBeChecked();
-  await source.getByRole('radio', { name: /^확인한 라벨로/ }).check();
+  await expect(source.getByRole('radio', { name: /^확인하지 않은 이름표로/ })).toBeChecked();
+  await source.getByRole('radio', { name: /^확인한 이름표로/ }).check();
   await source.getByRole('button', { name: '미리보기', exact: true }).click();
   await expect(source).toContainText('확인 20장 · 미확인 4장');
   expect((await api<Page2>(`/projects/${projectId}/photos`)).items).toHaveLength(0);
@@ -223,7 +223,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   expect(latest.revision).toBe(saved.revision + 1); // 우리 저장은 서버에 반영되지 않았다
   await expect(page.getByText(/칠한 종류: pit, dent/)).toBeVisible();
 
-  // 라벨 내보내기: 서버가 원본 좌표의 인덱스 PNG와 LabelMe JSON을 준다 (확인한 사진)
+  // 이름표 내보내기: 서버가 원본 좌표의 인덱스 PNG와 LabelMe JSON을 준다 (확인한 사진)
   const [pngDownload] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('button', { name: '마스크 PNG' }).click(),
@@ -728,7 +728,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
 
-  // 모델: 양품/불량 분류 (양품 라벨은 제안한 이름을 확인해 저장한다)
+  // 모델: 양품/불량 분류 (양품 이름표는 제안한 이름을 확인해 저장한다)
   const projectId = await startProject(page, 'e2e 검사', '양품/불량 분류');
   await pickFolder(page, writeFolder(work, 10, ['양품', '불량']));
   await expect(page.getByText(/사진 20장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
@@ -875,7 +875,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   await openFolds(page);
   await expect(page.getByText(/각 사진의 자동 합격 여부는 판정 시점의 운영 모델/)).toBeVisible();
   await expect(page.getByText("서버 폴더 '라인 1 입고'").first()).toBeVisible();
-  await expect(page.getByText('양품 라벨: 양품')).toBeVisible();
+  await expect(page.getByText('양품 이름표: 양품')).toBeVisible();
   // 서버가 줄인 사진: 열 수 있는 사진은 섬네일이 보이고, 열 수 없는 사진은 깨진 그림 대신 이유를 말한다
   const rowImages = page.locator('table.run-table img.run-thumb');
   await expect(rowImages.first()).toBeVisible();
