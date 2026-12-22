@@ -181,16 +181,33 @@ def test_a_verdict_waiting_for_the_second_person_is_not_complete_and_its_miss_co
     assert codes(sheet) == ["missed_elsewhere", "unconfirmed"] and sheet["photos"]["unconfirmed"] == 2
 
 
-def test_run_verdicts_wait_for_the_required_second_check(item):
+@pytest.mark.parametrize("decision,group", [("NG", "defect"), ("OK", "good")])
+def test_run_verdicts_wait_for_the_required_second_check(item, decision, group):
     ready(item)
+    before = item.preview()["photos"][group]
     run = "c" * 32
-    item.add("NG", source="run", runId=run, rowId=1, decisionId=f"{run}-1", overrideHistory=[
-        dict(pid=1, revision=1, event="decision", decision="NG", actor="inspector", at=item.clock.isoformat())])
-    assert item.preview()["photos"]["defect"] == 98
+    item.add(decision, source="run", runId=run, rowId=1, decisionId=f"{run}-1", overrideHistory=[
+        dict(pid=1, revision=1, event="decision", decision=decision, actor="inspector", at=item.clock.isoformat())])
+    assert item.preview()["photos"][group] == before + 1
     with store.transaction(item.project) as state:
         state["secondCheckPercent"] = 100
     sheet = item.preview()
-    assert sheet["photos"]["unconfirmed"] == 1 and sheet["photos"]["defect"] == 97
+    assert sheet["photos"]["unconfirmed"] == 1 and sheet["photos"][group] == before
+    assert codes(sheet) == ["unconfirmed"]
+
+
+@pytest.mark.parametrize("source", ["api", "run"])
+def test_one_function_says_whether_a_second_person_is_missing(item, monkeypatch, source):
+    """``decision_records.needs_second_check``: the sheet keeps no rule of its own beside it."""
+    ready(item)
+    good = item.preview()["photos"]["good"]
+    waits, = item.add("OK", source=source)
+    assert item.preview()["photos"]["good"] == good + 1
+    real = ledger.needs_second_check
+    monkeypatch.setattr(ledger, "needs_second_check",
+                        lambda row, state: row["decisionId"] == waits["decisionId"] or real(row, state))
+    sheet = item.preview()
+    assert (sheet["photos"]["good"], sheet["photos"]["unconfirmed"], codes(sheet)) == (good, 1, ["unconfirmed"])
 
 
 def test_two_people_who_disagree_on_the_same_photo_hold(item):

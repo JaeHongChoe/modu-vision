@@ -121,7 +121,9 @@ def verdict_state(item, state):
         return "pending"
     if item.get("decisionSourceRun") is not None or item.get("carriedDecision") is not None or not history:
         return "carried"
-    if item.get("source") != "api" and decision_records.needs_second_check(dict(item, overrideHistory=history), state):
+    # The one function that says whether a second person is still missing, asked for every record. It has no answer for
+    # a line record yet, whose stored state is read above.
+    if decision_records.needs_second_check(dict(item, overrideHistory=history), state):
         return "pending"
     return human
 
@@ -163,6 +165,9 @@ def opinions_held(history):
             if order and order[-1] == actor and actor not in NAMELESS and act.get("kind", "undo") == "undo":
                 order.pop()
                 given[actor].pop()
+                # The record waits for a person again. An earlier reject of the same person stands, an earlier pass does
+                # not come back.
+                given[actor] = [None if said == "OK" else said for said in given[actor]]
             continue
         if opinion == "OK" and actor in NAMELESS:
             opinion = None

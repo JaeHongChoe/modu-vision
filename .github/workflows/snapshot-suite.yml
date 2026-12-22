@@ -39,15 +39,22 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - name: Packages of the web folder (some backend tests run its unit tests)
+        run: npm ci
+        working-directory: web
       - name: Machine settings the tests expect
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           mkdir -p .team-backend/bin
           ln -sf "$(python -c 'import sys; print(sys.executable)')" .team-backend/bin/python
+          mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
       - name: Chosen tests
         run: |
-          python -m pytest 'backend/tests/test_service_s1_09.py' 'backend/tests/test_service_text_encoding.py' 'backend/tests/test_evaluation_sheet_basis.py' 'backend/tests/test_evaluation_sheets.py' 'backend/tests/test_crosscheck_evalsheet_2026_12_22.py' 'backend/tests/test_crosscheck_existing_evalsheet_2026_12_22.py' -q --tb=short --durations=25 -p no:cacheprovider \
+          python -m pytest 'backend/tests/test_review_counts.py' 'backend/tests/test_crosscheck_resultcounts_2026_12_22.py' 'backend/tests/test_pass_progress.py' 'backend/tests/test_review_claims.py' 'backend/tests/test_assistant_trends.py' 'backend/tests/test_api_v2_report_cover.py' 'backend/tests/test_api_v2_reports.py' 'backend/tests/test_report_flow_contract.py' 'backend/tests/test_day_one_routing.py' 'backend/tests/test_home_retrain.py' 'backend/tests/test_v2_operation_trends.py' 'backend/tests/test_field_evidence.py' 'backend/tests/test_evaluation_sheets.py' 'backend/tests/test_evaluation_sheet_basis.py' 'backend/tests/test_day_one_calibration.py' 'backend/tests/test_inspection_runs.py' 'backend/tests/test_inspection_carry.py' 'backend/tests/test_api_v2_home_operations.py' 'backend/tests/test_service_s1_09.py' 'backend/tests/test_service_text_encoding.py' 'backend/tests/test_acceptance_object_ids.py' 'backend/tests/test_crosscheck_evalsheet_2026_12_22.py' 'backend/tests/test_crosscheck_existing_evalsheet_2026_12_22.py' -q --tb=short --durations=25 -p no:cacheprovider \
             -o faulthandler_timeout=3000 --junitxml=junit-backend-pick.xml
+      - name: What the user service manager logged (only after a failure)
+        if: failure()
+        run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

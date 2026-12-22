@@ -199,10 +199,12 @@ OPENED = [said("first", "OK", 1, act=dict(kind="decide", verdict="OK", pending=T
     ([said("a", "NG", 1), said("process-token", "OK", 2), said("c", "OK", 3)], True),
     ([said("process-token", "NG", 1), said("process-token", "OK", 2)], True),
     ([said("a", "NG", 1), said("a", None, 2, event="disagreement", act=dict(kind="disagree", verdict="NG")),
-      said("a", None, 3, event="undo", act=dict(kind="undo")), said("c", "OK", 4)], True)],
+      said("a", None, 3, event="undo", act=dict(kind="undo")), said("c", "OK", 4)], True),
+    ([said("c", "NG", 1), said("a", "OK", 2), said("a", "NG", 3),
+      said("a", None, 4, event="undo", act=dict(kind="undo")), said("b", "OK", 5)], True)],
     ids=["one-settles", "confirmed", "one-settles-a-dispute", "two-said-good", "two-settle", "taken-back", "own-correction",
          "undo-is-no-pass", "dispute-is-no-pass", "nameless-pass", "shared-access-pass",
-         "nameless-correction", "undo-of-a-dispute"])
+         "nameless-correction", "undo-of-a-dispute", "undo-brings-no-pass-back"])
 def test_one_person_cannot_settle_a_missed_defect_as_good(item, history, missed):
     ready(item)
     verdict = history[-1]["decision"]

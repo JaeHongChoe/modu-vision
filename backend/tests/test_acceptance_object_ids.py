@@ -2,7 +2,8 @@
 
 Project A holds one object of each kind the v2 routes name: photos (in a label folder and excluded), the import
 job, a trained model with a saved reassessment, a folder inspection with its photo rows, a line key, a line decision, a decision webhook
-delivery, an alert mail delivery, a defect class with a reference picture and a data snapshot. Project B is empty.
+delivery, an alert mail delivery, a defect class with a reference picture, a data snapshot and an evaluation sheet.
+Project B is empty.
 
 Every route mounted under ``/api/v2/projects/{project_id}/`` is then called with B in the path and A's identifiers
 in the other path parameters, and again with identifiers of the same shape that were never issued. Write routes are
@@ -164,6 +165,12 @@ def build_project_a(app, client, headers, data):
     ref = next(entry for entry in reference.json()["classes"] if entry["cls"] == "NG")["references"][0]["id"]
     snapshot = client.post(f"{base}/snapshots", headers=headers, json={"name": "범위 기준"})
     assert snapshot.status_code in (200, 201), snapshot.text
+    seen = client.get(f"{base}/evaluation-sheet-preview", headers=headers)
+    assert seen.status_code == 200, seen.text
+    sheet = client.post(f"{base}/evaluation-sheets", headers=headers, json={"expected": seen.json()["inputs"]})
+    assert sheet.status_code == 201, sheet.text
+    sheet_id = sheet.json()["id"]
+    assert client.get(f"{base}/evaluation-sheets/{sheet_id}", headers=headers).status_code == 200
     (v2,) = list((data / "projects").glob(f"*{project}/v2"))
     # A failed operational alert, as the outbox leaves one after its retries (the retry route names its id).
     db = sqlite3.connect(v2 / "line-decisions.sqlite")
@@ -180,6 +187,7 @@ def build_project_a(app, client, headers, data):
         "model_id": model, "run_id": model, "jid": jid, "pid": pid, "kid": kid, "decision_id": decision,
         "delivery_id": delivery, "mail_delivery": mail_delivery, "cls": "NG", "ref": ref, "label": "NG",
         "snapshot_id": snapshot.json()["id"], "evaluation_id": evaluation_id,
+        "sheet_id": sheet_id,
     }
 
 
@@ -188,7 +196,7 @@ def state_of(client, headers, project):
     base = f"/api/v2/projects/{project}"
     reads = ["", "/photos?limit=500", "/photos/excluded", "/models", "/inspections", "/inference-keys",
              "/decisions?limit=500", "/designations", "/defect-book", "/snapshots", "/alert-mail/failures",
-             "/decision-webhook"]
+             "/decision-webhook", "/evaluation-sheets"]
     seen = {}
     for path in reads:
         body = client.get(base + path, headers=headers).json()
@@ -243,7 +251,7 @@ def compare(client, headers, other, routes, ids):
             differ.append((method, suffix, foreign.status_code, code_of(foreign), missing.status_code,
                            code_of(missing)))
         elif foreign.status_code < 300 and any(
-            str(ids[k]) in foreign.text for k in ("photo_id", "model_id", "evaluation_id", "jid")
+            str(ids[k]) in foreign.text for k in ("photo_id", "model_id", "evaluation_id", "jid", "sheet_id")
         ):
             differ.append((method, suffix, "answer carries an identifier of the other project"))
     for method, suffix, make in BODY_IDS:
@@ -269,7 +277,7 @@ def test_identifiers_of_one_project_are_missing_identifiers_in_another(scoped):
     routes = calls(app, ids)
     kinds = {name for _, suffix, _, _, _ in routes for name in re.findall(r"\{([^}]+)\}", suffix)} - set(LITERAL)
     assert {"photo_id", "job_id", "model_id", "run_id", "jid", "pid", "kid", "decision_id", "delivery_id", "cls",
-            "ref", "label", "snapshot_id", "evaluation_id"} <= kinds, kinds
+            "ref", "label", "snapshot_id", "evaluation_id", "sheet_id"} <= kinds, kinds
     member_id = next(user["id"] for user in app.state.accounts.users() if user["username"] == "member")
     for target, role in ((project, None), (other, "manager")):
         preview = client.get(f"/api/v2/projects/{target}/access", headers=admin, params={"preview": "assigned"})
