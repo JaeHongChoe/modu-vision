@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
-from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, photo_pages, routes, store
+from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, notice_follow, photo_pages, routes, store
 from .model_kind import active_model
 from . import watch
 from .errors import ApiV2Error, not_found
@@ -239,6 +239,26 @@ class LegacyHistoryHeld(BaseModel):
     at: str | None
 
 
+class ChangedRecord(BaseModel):
+    decisionId: str
+    verdict: Literal["합격", "재검"]
+    name: str | None = None
+    partId: str | None = None
+
+
+class PassesChanged(BaseModel):
+    """Many records that ended being a pass (``ended``) or began to be one (``standing``) at once, by what an upgrade
+    or a change of a setting made of them (``notice_follow``). ``lines`` of them are line records. ``items`` holds the
+    newest twenty; ``/decision-search?change=`` gives the whole list."""
+    change: str
+    kind: Literal["upgrade", "setting"]
+    at: str
+    ended: int
+    standing: int
+    lines: int
+    items: list[ChangedRecord]
+
+
 class HeldNotices(BaseModel):
     """Decision notices that are held back because the project cannot be read (``decision_records.CannotTell``)."""
     count: int
@@ -280,6 +300,8 @@ class OperationsStatus(BaseModel):
     upgradedLinePasses: UpgradedLinePasses | None = None
     singlePersonLinePasses: SinglePersonLinePasses | None = None
     legacyHistoryHeld: LegacyHistoryHeld | None = None
+    # The newest changes that concerned many records at once.
+    passesChanged: list[PassesChanged] = Field(default_factory=list)
 
 
 class InputStoppedNotice(BaseModel):
@@ -443,6 +465,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
         result["upgradedPassCopies"] = live_copies.upgraded(project)
         with decision_records.connection(directory) as db:
             db.execute("begin")
+            result["passesChanged"] = notice_follow.changes(db)
             if window := line_commissioning.current(db):
                 result["lineCommissioning"] = dict(keyName=window["keyName"], openedAt=window["openedAt"],
                                                    expiresAt=window["expiresAt"])

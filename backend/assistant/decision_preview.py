@@ -346,7 +346,7 @@ def _from_inspection(db, target, name, project=None, user=None, state=None):
 
 def decision_preview(core, user, name, target):
     """Read the human-only context in one snapshot. Nothing here starts a stopped worker."""
-    from backend.api.v2 import access, decision_records, inspection, review_claims, store
+    from backend.api.v2 import access, decision_records, inspection, pass_stops, review_claims, store
     from backend.api.v2.errors import ApiV2Error
 
     request = Request({"type": "http", "app": core, "state": {"team_actor": user}})
@@ -380,13 +380,16 @@ def decision_preview(core, user, name, target):
                     raw = _snapshot(db, ident)
                     if (access.role(state, user) not in ("admin", "manager") and view["mode"] != "sorting"
                             and review_claims.hidden_checks(db, state, target["jid"], owner, [target["pid"]])):
-                        view.update(previous=None, initial="REVIEW", reviewAfterUndo=True, blind=True)
-                        # Neither may tell what the hidden decision is.
-                        view.pop("waitsForSecond", None)
-                        if name == "review_inspection":
-                            view.pop("recordedAs", None)
-                            if target["decision"] == "OK":
-                                view["waitsForSecond"] = True   # whatever stands, this is no pass on its own
+                        # The card shows the verdict every reader gets, not that the first person said something.
+                        view["blind"] = True
+                        view.pop(pass_stops.RECORDED, None)
+                        if view["previous"] != "NG":
+                            view.update(previous=None, initial="REVIEW", reviewAfterUndo=True)
+                            view.pop("waitsForSecond", None)
+                            if name == "review_inspection":
+                                view.pop("recordedAs", None)
+                                if target["decision"] == "OK":
+                                    view["waitsForSecond"] = True   # whatever stands, this is no pass on its own
                     _check_image(db, target, raw, view)
     except (ValueError, TypeError, KeyError, IndexError, OverflowError):
         raise HTTPException(422, UNAVAILABLE) from None

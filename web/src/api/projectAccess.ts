@@ -108,7 +108,7 @@ export type PassCopyRecord = {
   items: PassCopyRef[];
 };
 
-/** 두 사람 확인 비율을 올리면 이미 내린 판정 중 몇 건에 미치는지 (서버 second_check_raise.preview) */
+/** 두 사람 확인을 켜거나 끄면 이미 내린 판정 중 몇 건에 미치는지 (서버 second_check_raise.preview) */
 export type RaisePreview = {
   secondCheckPercent: number;
   current: number;
@@ -120,6 +120,8 @@ export type RaisePreview = {
   copies: number;
   /** 그 판정을 이어받아 합격으로 답한 라인 기록 */
   lineAnswers: number;
+  /** 바꾸면 통보 주소에 보내는 통보. 켜면 이미 합격으로 통보한 판정의 정정, 끄면 새로 확정되는 합격이다 */
+  notices: number;
 };
 
 export interface ProjectAccessApi {
@@ -135,7 +137,7 @@ export interface ProjectAccessApi {
   secondCheck(id: string, settings: CheckSettings): Promise<unknown>;
   /** 지금 적용된 두 사람 확인 비율 (담당자·관리자) */
   checkSettings?(id: string): Promise<CheckSettings>;
-  /** 비율을 percent로 올리면 이미 내린 판정 중 몇 건에 미치는지 (담당자·관리자) */
+  /** 비율을 percent로 바꾸면 이미 내린 판정 중 몇 건에 미치는지 (담당자·관리자) */
   raisePreview?(id: string, percent: number): Promise<RaisePreview>;
   /** 기간 안의 사람별 판정 수와 1초 안의 판정·측정하지 않은 판정 수 (담당자·관리자). start 포함, end 제외 */
   reviewPace?(id: string, start: string, end: string): Promise<ReviewPacePage>;

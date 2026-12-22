@@ -495,13 +495,25 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None):
             with store.project_lock(project) if project is not None else nullcontext():
                 if db.in_transaction:
                     db.commit()   # the caller's own writes, which every copy commits; what follows is this copy's alone
-                if project is not None:
-                    decision_records.begin_run_write(db, root)
                 try:
-                    label = watch_copy_label(root, db, pid, limit, recipe=recipe or {}, project=project)
-                    with child_directory(output_fd, label) as dest:
-                        name = copy_photo_name(dest, f"{root.name}-{pid}-", row["name"])
-                        os.replace(temporary, name, src_dir_fd=output_fd, dst_dir_fd=dest)
+                    while True:
+                        if project is not None:
+                            decision_records.begin_run_write(db, root)
+                        label = watch_copy_label(root, db, pid, limit, recipe=recipe or {}, project=project)
+                        before = db.execute("select copiedLabel,copiedName from snapshots where pid=?", (pid,)).fetchone()
+                        with child_directory(output_fd, label) as dest:
+                            name = copy_photo_name(dest, f"{root.name}-{pid}-", row["name"])
+                            if label == LABEL["OK"] and tuple(before) != (label, name):
+                                # On record before it is visible: if the server stops in between, a reject finds the
+                                # file. The verdict is asked again, a decision can have come in with this commit.
+                                live_copies.planned(db, pid, label, name)
+                                db.commit()
+                                continue
+                            if label != LABEL["OK"] and before[0] == LABEL["OK"] and project is not None:
+                                # An earlier attempt was stopped after it had the pass on record.
+                                live_copies.take_back(project, db, root, pid, "decision_changed", "server")
+                            os.replace(temporary, name, src_dir_fd=output_fd, dst_dir_fd=dest)
+                        break
                     live_copies.copied(db, pid, label, name)
                     db.commit()
                 except BaseException:
@@ -1642,21 +1654,9 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
                 review_count += n
             if recipe["mode"] != "sorting" or not pending:
                 counts[bucket] = counts.get(bucket, 0) + n
-        if reader and recipe["mode"] != "sorting" and check_state:
-            # A blind reader sees someone else's pending decision as waiting. A pending pass already is.
-            hidden = review_claims.hidden_checks(db, check_state, root.name, reader) - waiting
-            if hidden:
-                for decision, n in db.execute("""select decision,count(*) from photos
-                        where id in (select value from json_each(?)) group by decision""",
-                        (json.dumps(list(hidden)),)):
-                    counts[decision] -= n
-                    if not counts[decision]:
-                        del counts[decision]
-                counts["REVIEW"] = counts.get("REVIEW", 0) + len(hidden)
-                review_count += len(hidden)
         if waiting and not reader:
-            # The part of reviewCount that nobody has to decide first. A blind reader is not told: the number
-            # would say how many of the hidden first decisions were passes.
+            # The part of reviewCount that nobody has to decide first. A blind reader is not told: the number would
+            # say how many of the photos had been passed.
             recipe["unconfirmedPassCount"] = len(waiting)
         if recipe["mode"] == "sorting":
             # Keep the historical counts wire format. A customer's own "NG" class and
@@ -1906,7 +1906,9 @@ def attach_second_checks(db, request, jid, items):
     reader = getattr(request.state, "blind_reader", None)
     if reader and confirmed and json.loads(db.execute("select spec from run").fetchone()[0])["mode"] != "sorting":
         for pid in review_claims.hidden_checks(db, state, jid, reader, list(confirmed)):
-            confirmed[pid].update(decision=None, previousDecision=None, reviewer=None, reviewedAt=None, settlement=None)
+            # What was said is left out, the sign that somebody said something too; the verdict of now is the same for
+            # every reader (``current_verdicts``).
+            confirmed[pid].update(previousDecision=None, reviewer=None, reviewedAt=None, settlement=None, opinionHidden=True)
 
 
 PASS_FACTS = """json_extract(e.details, '$.needsReview') as blocked, json_extract(e.details, '$.inputIssue') as issue,
@@ -1941,13 +1943,24 @@ def handout_stops(db, stops, spec, jid, rows, waiting):
 SAID = ("decision", "verdict")   # the words of a photo: a person's counts before the model's
 
 
-def current_verdicts(db, project, jid, items, *, reader=None, ledger=None):
+def current_verdicts(db, project, jid, items, *, reader=None, ledger=None, asked_for=False):
     """Give each photo that is shown the verdict of now (``pass_stops``). A pass that was returned to a person, waits
     for its second person or is held by something since is re-check with the reason; what was said at the time goes to
     ``recordedVerdict``.
     The last step of an answer: whatever else is attached reads the decision as it is recorded.
-    ``reader``: a person who is to decide without knowing what was said (``blind_reader``): not told of a pass taken back.
+    ``reader``: a person who is to decide without knowing what was said (``blind_reader``): not told that a photo that
+    waits for a decision had been a pass. A photo that waits for its second person, who they may be, is a re-check like
+    any other for them (``opinionHidden``, ``attach_second_checks``): only a pass waits, so the sign that a first
+    opinion waits says what it was. The verdict itself is the same for every reader.
+    ``asked_for``: the list of what waits for a second person was asked for; its photos keep that sign.
     ``ledger``: a connection with the decision ledger attached (``db`` itself inside a change)."""
+    for item in items:
+        if not item.pop("opinionHidden", False):
+            continue
+        if item["decision"] == "OK":
+            item.update(decision=None, verdict="REVIEW")
+        if not asked_for:
+            item.pop("secondCheck")
     ended = {item["id"] for item in items if item.pop("saidPass", False) and not reader}
     passes = [item for item in items if item["id"] in ended or (item.get("decision") or item.get("verdict")) == "OK"]
     spec = json.loads(db.execute("select spec from run").fetchone()[0]) if passes else {}
@@ -1959,8 +1972,7 @@ def current_verdicts(db, project, jid, items, *, reader=None, ledger=None):
             pass_stops.put(item, True, SAID, ended=item["id"] in ended)   # it names its own reason
         elif item.get("secondCheck") in review_claims.UNCONFIRMED:
             code = pass_stops.SECOND_PERSON
-            if item.get("decision") is not None:   # a blind reader is not told what the first person said
-                item.update(reasonCode=code, reasonMessage=reason_message(code))
+            item.update(reasonCode=code, reasonMessage=reason_message(code))
             pass_stops.put(item, code, SAID)
         else:
             asked.append(item)
@@ -2010,7 +2022,8 @@ def inspection_results(
         attach_region_answers(db, request, items)
         attach_second_checks(db, request, jid, items)
         attach_undo_records(db, request, items)
-        current_verdicts(db, routes._project(request), jid, items, reader=getattr(request.state, "blind_reader", None))
+        current_verdicts(db, routes._project(request), jid, items, reader=getattr(request.state, "blind_reader", None),
+                         asked_for=awaitingSecond)
         return items
 
     with connection(root) as db:
@@ -2081,14 +2094,10 @@ def inspection_results(
             if not after:
                 total = db.execute(f"SELECT coalesce(sum(n),0) FROM status_counts WHERE processed=1 AND {condition}",
                                    params).fetchone()[0]
-            reader = getattr(request.state, "blind_reader", None)
             if spec["mode"] != "sorting":
-                # A pass that waits for its second person is listed as waiting, never as a pass; a blind reader
-                # sees anyone else's pending decision as waiting as well.
+                # A pass that waits for its second person is listed as waiting, never as a pass, for every reader.
                 check_state = getattr(request.state, "inspection_check_state", None) or {}
                 hidden = review_claims.unconfirmed_passes(db, check_state, jid)
-                if reader:
-                    hidden |= review_claims.hidden_checks(db, check_state, jid, reader)
                 if hidden:
                     clause = "id IN (SELECT value FROM json_each(?))"
                     condition = f"({condition} OR {clause})" if verdict == "REVIEW" else f"({condition}) AND NOT ({clause})"
@@ -2807,8 +2816,10 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                 blocked = bool(row["blocked"])
                 masked = (not sorting and reader and show_checks and checks.get(row["id"]) == "pending"
                           and row["reviewer"] != reader)
-                if masked:
-                    item.update(decision=None, reviewer=None)
+                if masked:   # what the first person said, and that they did; the verdict of now is the same for all
+                    item.update(reviewer=None, reviewedAt=None)
+                    if item["decision"] == "OK":
+                        item.update(decision=None, verdict="REVIEW")
                 if sorting:
                     # Keep the raw class in 모델 분류. Every verdict column disambiguates it from a system state.
                     outcome = report_sorting.inspection_outcome(item, blocked, failed(item))
@@ -2818,12 +2829,11 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                                         else report_sorting.category(item["decision"]))
                 else:
                     # A pass that waits for its second person is no pass yet (review_claims.unconfirmed_passes).
-                    # A blind row says nothing of the decision it hides.
-                    unconfirmed = (not masked and show_checks and item.get("decision") == "OK"
+                    unconfirmed = (show_checks and item.get("decision") == "OK"
                                    and checks.get(row["id"]) in review_claims.UNCONFIRMED)
                     stop = stopped.get(row["id"])
-                    pass_stops.put(item, blocked or masked or unconfirmed or stop, SAID, ended=blocked and row["said_pass"] and not reader)
-                    current = label("REVIEW" if blocked or masked else (item.get("decision") or item.get("verdict")))
+                    pass_stops.put(item, blocked or unconfirmed or stop, SAID, ended=blocked and row["said_pass"] and not reader)
+                    current = label("REVIEW" if blocked else (item.get("decision") or item.get("verdict")))
                     for key in ("verdict", "decision"):
                         if item.get(key) is not None:
                             item[key] = label(item[key])
@@ -2845,7 +2855,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                     criterion = item.get("passCriterion") or {}
                     cells.extend([PASS_RULE_LABELS.get(criterion.get("rule")), criterion.get("reason")])
                 if show_checks:
-                    cells.append(review_claims.CHECK_LABELS.get(checks.get(row["id"])))
+                    cells.append(None if masked else review_claims.CHECK_LABELS.get(checks.get(row["id"])))
                 if stops is not None:
                     cells.append((stopped.get(row["id"]) or {}).get("message"))
                 if periods.ends:
@@ -2999,6 +3009,20 @@ def _passes_changed(db, project, spec, before, passes, ledger):
                for pid in passes)
 
 
+def _publication_stopped(project, db, root, parent_fd, snapshot):
+    """The publication raised. Its files stay on record when the folder is visible all the same; what cannot be told or
+    written now is compared later (``live_copies.unfinished``)."""
+    try:
+        try:
+            os.stat(snapshot, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            live_copies.unpublished(project, db, root, snapshot)
+        else:
+            live_copies.published(project, root, snapshot)
+    except (OSError, sqlite3.Error):
+        logging.getLogger(__name__).exception("An interrupted copy is compared later")
+
+
 def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None, project=None):
     """``project``: ask what the project says of each pass (``copy_verdict``), and again at publication (its
     settings are not in this inspection, so the inspection's own version does not tell of their change)."""
@@ -3048,23 +3072,34 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
             # data_version is meaningful only on the same connection. Prevent any other
             # writer from committing between the final comparison and publication. The project lock keeps its
             # settings as they are compared here until the folder is published.
+            tracked = spec["mode"] != "sorting" and bool(pass_files)
             with store.project_lock(project) if project is not None else nullcontext():
-                db.execute("begin immediate")
-                if (version != db.execute("pragma data_version").fetchone()[0]
-                        or project is not None and passes
-                        and (read != _ledger_version(ledger) or store.metadata(project)[0] != planned.state)
-                        and _passes_changed(db, project, spec, planned, passes, ledger)):
-                    # A pass drawn for the two-person check since the plan was made is no pass now: the pass
-                    # folder would hold it.
-                    raise ApiV2Error(409, "copy_results_changed",
-                                     "복사 중 검사 결과가 바뀌어 복사본을 저장하지 않았습니다. 최신 판정을 확인한 뒤 다시 복사하십시오.")
-                # The copy is an export of this moment. Its pass files are recorded in the same transaction, so a
+                # The copy is an export of this moment. Its pass files are on record before they are visible, so a
                 # later reject, undo or turning the two-person check on moves them to this copy's review folder
-                # (``live_copies.take_back``).
-                if spec["mode"] != "sorting" and pass_files:
-                    live_copies.exported(db, snapshot, folder, pass_files)
-                os.rename(stage, snapshot, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
-                db.commit()
+                # (``live_copies.take_back``), also when the server stops right after the publication.
+                if tracked and project is not None:
+                    live_copies.publishing(ledger, db, root, snapshot, folder, pass_files)
+                try:
+                    db.execute("begin immediate")
+                    if (version != db.execute("pragma data_version").fetchone()[0]
+                            or project is not None and passes
+                            and (read != _ledger_version(ledger) or store.metadata(project)[0] != planned.state)
+                            and _passes_changed(db, project, spec, planned, passes, ledger)):
+                        # A pass drawn for the two-person check since the plan was made is no pass now: the pass
+                        # folder would hold it.
+                        raise ApiV2Error(409, "copy_results_changed",
+                                         "복사 중 검사 결과가 바뀌어 복사본을 저장하지 않았습니다. 최신 판정을 확인한 뒤 다시 복사하십시오.")
+                    if tracked and project is None:
+                        live_copies.exported(db, snapshot, folder, pass_files)
+                    os.rename(stage, snapshot, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+                    db.commit()
+                except BaseException:
+                    db.rollback()
+                    if tracked and project is not None:
+                        _publication_stopped(project, db, root, parent_fd, snapshot)
+                    raise
+                if tracked and project is not None:
+                    live_copies.published(project, root, snapshot)
     finally:
         shutil.rmtree(stage, dir_fd=parent_fd, ignore_errors=True)
     return dict(folder=folder, snapshot=snapshot, copied=copied)

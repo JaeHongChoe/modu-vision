@@ -615,6 +615,13 @@ export type ChangedAfterFirstReply = {
   changedAt?: string | null;
 };
 
+export type ChangedRecord = {
+  decisionId: string;
+  verdict: "합격" | "재검";
+  name?: string | null;
+  partId?: string | null;
+};
+
 export type CheckCounts = {
   compared?: number;
   same?: number;
@@ -1474,14 +1481,14 @@ export type FacetCount = {
 
 export type FailedAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed";
   failedAt: string;
   attempts: number;
 };
 
 export type FailedMail = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed";
   failedAt: string;
   attempts: number;
   partial?: boolean;
@@ -1936,7 +1943,7 @@ export type InspectionPhoto = {
   defectScore?: number | null;
   decisionRevision: number;
   returnedForDisagreement?: boolean;
-  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "decision_undone" | "legacy_history" | "settlement_open" | "region_defect" | null;
+  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | "settlement_open" | "region_defect" | null;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
@@ -2867,6 +2874,7 @@ export type OperationsStatus = {
   upgradedLinePasses?: UpgradedLinePasses | null;
   singlePersonLinePasses?: SinglePersonLinePasses | null;
   legacyHistoryHeld?: LegacyHistoryHeld | null;
+  passesChanged?: Array<PassesChanged>;
 };
 
 export type OrientedBudget = {
@@ -3003,6 +3011,16 @@ export type PassCriterionChange = {
   expectedReleaseRevision?: string | null;
   expectedRuleRevision?: number;
   expectedRegionRevision?: number;
+};
+
+export type PassesChanged = {
+  change: string;
+  kind: "upgrade" | "setting";
+  at: string;
+  ended: number;
+  standing: number;
+  lines: number;
+  items: Array<ChangedRecord>;
 };
 
 export type PatchCandidate = {
@@ -3712,6 +3730,7 @@ export type RaisePreview = {
   passFolder: number;
   copies: number;
   lineAnswers: number;
+  notices: number;
 };
 
 export type Reader = {
@@ -4085,7 +4104,7 @@ export type RetentionStatus = {
 
 export type RetryingAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | null;
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | null;
   attempts: number;
   partial?: boolean;
 };
@@ -5323,6 +5342,7 @@ export interface Operations {
       verdict?: "합격" | "불합격" | "재검" | "건너뜀" | null;
       held?: boolean;
       modelId?: string | null;
+      change?: string | null;
       start?: string | null;
       end?: string | null;
       after?: string;

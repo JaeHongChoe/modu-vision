@@ -1215,25 +1215,26 @@ def test_an_undo_never_turns_a_waiting_line_pass_into_a_pass(two_people):
     assert undone.status_code == 200, undone.text
     assert (undone.json()["verdict"], undone.json()["reasons"]) == (first["verdict"], first["reasons"])
     assert "lineSecondCheck" not in stored(decision) and len(queued(decision)) == 1
-    # They pass it again, change their mind to a reject (at once), and take the reject back: what stands
-    # again is their own unconfirmed pass, which still waits for a different person.
+    # They pass it again, change their mind to a reject (at once), and take the reject back: they have no statement on
+    # the photo any more (ruling of 2026-12-23; before, their own unconfirmed pass waited again), and pass it again.
     assert confirm(decision, 2, "OK").json()["reasons"] == ["second_check_pending"]
     assert confirm(decision, 3, "NG").json()["verdict"] == "불합격"
     assert send("k-1")["verdict"] == "불합격"
     back = confirm(decision, 4, None)
     assert back.status_code == 200, back.text
-    assert back.json()["verdict"] == "재검" and back.json()["reasons"] == ["second_check_pending"]
-    assert send("k-1")["verdict"] == "재검" and queued(decision) == []
-    assert confirm(decision, 5, "OK").json()["code"] == "second_check_same_person"
+    assert back.json()["verdict"] == "재검" and back.json()["reasons"] == ["REVIEW"]
+    assert send("k-1")["verdict"] == "재검" and len(queued(decision)) == 1
+    assert confirm(decision, 5, "OK").json()["reasons"] == ["second_check_pending"]
+    assert confirm(decision, 6, "OK").json()["code"] == "second_check_same_person"
     # The setting is switched off afterwards. What was selected when the decision was made stays selected.
     api.put(base + "/review/settings", json={"secondCheckPercent": 0}).raise_for_status()
     assert send("k-1")["verdict"] == "재검"
-    assert confirm(decision, 5, "OK").json()["code"] == "second_check_same_person"
+    assert confirm(decision, 6, "OK").json()["code"] == "second_check_same_person"
     by("member")
-    assert confirm(decision, 5, "OK").json()["verdict"] == "합격"
+    assert confirm(decision, 6, "OK").json()["verdict"] == "합격"
     # A different person's undo of the confirmed pass does not leave the model's or one person's pass either.
     by("admin")
-    taken = confirm(decision, 6, None)
+    taken = confirm(decision, 7, None)
     assert taken.status_code == 200 and taken.json()["verdict"] == "재검", taken.text
     assert send("k-1")["verdict"] == "재검"
 

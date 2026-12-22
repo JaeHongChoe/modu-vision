@@ -118,6 +118,7 @@ TITLES = {
     "reject_suspended": "자동 불합격 중지",
     "pass_copy_missing": "거둔 합격의 사본 없음",
     "line_pass_withdrawn": "라인 합격의 근거 판정 변경",
+    "passes_changed": "여러 기록의 합격 변경",
     "test": "시험 메일",
 }
 ACTIONS = {
@@ -132,6 +133,7 @@ ACTIONS = {
     "reject_suspended": "운영 → 모델 → 첫날 기준 맞춤에서 확인한 사진으로 기준을 다시 맞추십시오. 그때까지 불합격 판정은 모두 재검으로 갑니다.",
     "pass_copy_missing": "합격 폴더에서 사본을 가져간 다음 공정을 확인하고 해당 부품을 찾아 다시 판정하십시오. 운영 → 현황에 사진 목록이 있습니다.",
     "line_pass_withdrawn": "라인이 이미 합격으로 받은 부품입니다. 해당 부품을 찾아 확인하고, 재검 목록에서 이 사진을 다시 판정하십시오. 운영 → 현황에 목록이 있습니다.",
+    "passes_changed": "운영 → 현황에서 전체 목록을 받아, 이미 합격으로 내보낸 부품이 재검으로 바뀌었는지 확인하십시오.",
 }
 DRIFT_METRICS = {
     "reviewRate": "재검률",
@@ -215,6 +217,15 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
             lines.append(f"부품 번호: {_plain(body['partId'], 128)}")
     if body.get("message"):
         lines.append(f"내용: {_plain(body['message'], 400)}")
+    if kind == "passes_changed":
+        if body.get("lines"):
+            lines.append(f"이 가운데 라인 기록: {int(body['lines']):,}건")
+        items, count = body.get("items") or [], int(body.get("ended") or 0) + int(body.get("standing") or 0)
+        lines += ["", f"목록 (최근 {len(items)}건 / 전체 {count:,}건)"]
+        lines += [" · ".join(filter(None, (
+            _plain(item.get("name") or item.get("decisionId") or "", 120),
+            f"부품 {_plain(item['partId'], 60)}" if item.get("partId") else "",
+            f"지금 {item.get('verdict')}"))) for item in items]
     if kind == "test":
         lines.append("내용: 이 프로젝트의 운영 알림이 이 주소로 전달되는지 확인하는 메일입니다.")
     if kind in ACTIONS:
@@ -226,6 +237,7 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
     lines += ["", "운영 알림은 문제가 생겼을 때만 보냅니다." if kind == "test"
               else "사본이 없는 사진마다 한 번 알립니다." if kind == "pass_copy_missing"
               else "근거 판정이 바뀐 라인 합격마다 한 번 알립니다." if kind == "line_pass_withdrawn"
+              else "한 번의 변경을 한 통으로 알립니다. 기록마다 따로 보내지 않습니다." if kind == "passes_changed"
               else "같은 상태가 이어지는 동안에는 다시 보내지 않습니다. 상태가 바뀌면 다시 알립니다.",
               f"전송 번호: {delivery_id}", "", "이 메일은 자동으로 발송되었습니다. 회신하지 마십시오."]
     config = mail_transport.settings()

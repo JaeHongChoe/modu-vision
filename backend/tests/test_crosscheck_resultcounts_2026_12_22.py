@@ -324,7 +324,6 @@ def test_assistant_keeps_second_check_pending(one):
     compare(data["reviewCount"] == 1 or (data.get("secondChecks") or {}).get("pending") == 1, True)
 
 
-@finding("C6 두 사람 확인 비율 변경과 판정이 한 응답에서 서로 다른 시점입니다")
 def test_raise_during_read(one, monkeypatch):
     _, api, project, base, run, summary = one
     # Before the write the pass stands and 0% require two people. After it the pass is pending.

@@ -659,7 +659,12 @@ def test_the_approval_card_of_a_line_photo_says_what_the_server_does(reviewers, 
     said = card(3, None)
     api.put(url, json=dict(revision=3, verdict=None)).raise_for_status()
     row = stands()
-    assert row["verdict"] == "재검" and row["secondCheck"] == "pending" and said["waitsForSecond"], (said, row)
+    # Ruling of 2026-12-23: after an undo the person has no statement on the photo. Their earlier pass does not wait for
+    # a second person again (before: it did, and the card said so); it has to be stated again.
+    assert "waitsForSecond" not in said and said["initial"] == "REVIEW", said
+    assert row["verdict"] == "재검" and row.get("secondCheck") != "pending", row
+    api.put(url, json=dict(revision=4, verdict="OK", **STATED)).raise_for_status()
+    assert stands()["secondCheck"] == "pending"
 
 
 def test_the_approval_card_of_a_line_undo_does_not_promise_a_pass_that_is_held(reviewers, line, team):

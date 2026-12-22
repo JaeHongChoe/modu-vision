@@ -23,7 +23,7 @@ import logging
 import sqlite3
 from contextlib import closing
 
-from . import decision_records, live_copies, review_claims, store
+from . import decision_records, live_copies, notice_follow, review_claims, store
 
 REASON = "second_check_pending"
 FOLLOW = "secondCheckFollow"
@@ -63,9 +63,11 @@ def _copied_passes(db, pids):
 
     labelled = "copiedLabel" in {column[1] for column in db.execute("pragma table_info(snapshots)")}
     marks = ",".join("?" * len(pids))
-    query = (f"select pid from snapshots where copied=1 and pid in ({marks})"
-             + (" and (copiedLabel is null or copiedLabel=?)" if labelled else ""))
-    return {row[0] for row in db.execute(query, (*pids, *([inspection.LABEL["OK"]] if labelled else [])))}
+    ok = inspection.LABEL["OK"]
+    # A copy can be on record before it was confirmed (``live_copies.planned``).
+    query = (f"select pid from snapshots where pid in ({marks}) and "
+             + ("(copiedLabel=? or copied=1 and copiedLabel is null)" if labelled else "copied=1"))
+    return {row[0] for row in db.execute(query, (*pids, *([ok] if labelled else [])))}
 
 
 def _exported(db):
@@ -76,14 +78,17 @@ def _exported(db):
 
 
 def preview(project, percent):
-    """What turning the check on (``percent`` 100) would reach now: ``waiting`` (people's passes that would start
+    """What switching the check (``percent`` 100: on, 0: off) would reach now: ``waiting`` (people's passes that would start
     waiting for a second person) and ``passFolder`` (files of those in a pass folder, which leave it: a watch's
-    copy, and each per-verdict copy's file). ``copies`` and ``lineAnswers`` are always 0: no pass is carried."""
+    copy, and each per-verdict copy's file). ``copies`` and ``lineAnswers`` are always 0: no pass is carried.
+    ``notices``: how many notices the receiver gets, because a pass it was told of waits now, or, when the check is
+    switched off, because a pass that waited stands."""
     state = store.metadata(project)[0]
     raised = dict(state, secondCheckPercent=percent)
-    found = dict(waiting=0, passFolder=0, copies=0, lineAnswers=0)
-    if review_claims.percent(raised) <= review_claims.percent(state):
+    found = dict(waiting=0, passFolder=0, copies=0, lineAnswers=0, notices=0)
+    if review_claims.percent(raised) == review_claims.percent(state):
         return found
+    changed = set()
     for root in _runs(project, state):
         try:
             with _read(root) as db:
@@ -91,8 +96,9 @@ def preview(project, percent):
                 if not spec or spec.get("mode") == "sorting":
                     continue
                 now = review_claims.unconfirmed_passes(db, state, root.name)
-                drawn = review_claims.unconfirmed_passes(db, raised, root.name) - now
-                if drawn:
+                then = review_claims.unconfirmed_passes(db, raised, root.name)
+                changed |= {f"{root.name}-{pid}" for pid in now ^ then}
+                if drawn := then - now:
                     found["waiting"] += len(drawn)
                     if (spec.get("watch") or {}).get("copyTo"):
                         found["passFolder"] += len(_copied_passes(db, sorted(drawn)))
@@ -100,6 +106,7 @@ def preview(project, percent):
                     found["passFolder"] += sum(exported.get(pid, 0) for pid in drawn)
         except sqlite3.Error:
             logging.getLogger(__name__).exception("An inspection could not be read for the raise preview")
+    found["notices"] = notice_follow.expected(project, raised, changed)
     return found
 
 

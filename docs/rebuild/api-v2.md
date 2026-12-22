@@ -852,8 +852,11 @@ URL의 모델 자리에 `operating`을 사용하면 서버가 현재 운영 모�
 | `drift_watch` | `type`, `time`, `project`, `message`, `eventId`, `modelId`, `state`, `level`, `photos` |
 | `reject_suspended` | `type`, `time`, `project`, `message`, `modelId`, `decisionId`, `samples`, `overturned`, `overturnLower95`, `pendingAtStop`, `limit` |
 | `pass_copy_missing` | `type`, `time`, `project`, `message`, `runId`, `photoId`, `name`, `folder`, `reason` |
+| `passes_changed` | `type`, `time`, `project`, `message`, `change`, `cause`(`upgrade`·`setting`), `ended`, `standing`, `lines`, `list` |
 | `line_pass_withdrawn` | `type`, `time`, `project`, `message`, `decisionId`, `name`, `partId`, `reason` |
 | `field_gate_opened`, `field_gate_closed`, `field_pass_miss` | `type`, `time`, `modelId`, `decisionId`, `runId`, `rowId`, `lineDecisionId`, `goodOnlyUnverified`, `goodOnlyFirstMiss`, `gate`, `previousGate` |
+
+마지막으로 보낸 통보는 현재 판정과 같습니다. 합격으로 통보한 기록이 어떤 이유로든 합격이 아니게 되면 현재 판정을 담은 정정 통보를 한 번 보내고, 기다리던 합격이 확정되면 합격 통보를 한 번 보냅니다. 두 통보 모두 `noticeRevision`이 앞선 통보보다 큽니다. 두 사람 확인 설정처럼 많은 기록에 영향을 주는 변경에서는 기록마다 한 건씩 보내고, 메일 수신자에게는 건수와 목록을 담은 알림 한 통만 보냅니다. 새 버전의 첫 시작에서 바뀐 기록은 기록별로 통보하지 않고 `passes_changed` 한 건으로 알립니다. `ended`는 재검으로 바뀐 합격 수, `standing`은 합격으로 확정된 수이며, `list`의 `GET /projects/{p}/decision-search?change=…`에서 목록을 확인합니다.
 
 프로젝트 파일이나 설정을 읽을 수 없어 합격이 지금도 서는지 대조하지 못하면 그 통보는 보류합니다. 보내지도 고치지도 않으며 전송 실패와 같은 간격으로 다시 확인합니다. `GET /projects/{p}/operations-status`의 `heldNotices`가 `{count,reason:"project_unreadable",message}`로 알려 주고, `GET /server/admin-summary`의 `alerts.heldNotices`는 목록에 나오지 않는 프로젝트 폴더까지 셉니다. 불합격과 재검 통보는 대조할 합격이 없으므로 보류하지 않습니다.
 

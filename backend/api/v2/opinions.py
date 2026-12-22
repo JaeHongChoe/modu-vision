@@ -10,6 +10,11 @@ settle a disagreement. Nobody else reads opinions out of a history: ``reading`` 
   names; whoever says good again after it counts from there. After is the place in the order of the actions, not the
   revision and not the time on a clock (``with_agreements``, ``with_regions``). Each defect opinion is asked on its own, and a person who
   rejects again holds a new one at that place.
+- After an undo a person has no standing statement on the photo: what they had said before the action they took back is
+  history too, a good and a reject alike, and an open dispute of theirs. They have to say it again. A repeated reject
+  stays while its author holds it on the original, and so does what an earlier version left standing. Taking a
+  confirmed region back does the same to the person's earlier good; their earlier reject stays (``verdicts`` rules 1
+  and 13).
 - Good is never inferred. Disputing a reject, or undoing someone else's, says nothing about the part being good; an
   entry without an actor, of the server, or that cannot be read says it neither.
 - A word against a pass is a defect opinion even when the person did not say defect in so many words (``stated``
@@ -356,20 +361,24 @@ def read(events):
             continue   # the server's own act: nobody changed their mind
         if kind == REGION:
             confirmed = regions.setdefault(name or object(), {})
-            confirmed.pop(event["evidenceHash"], None)
+            before = confirmed.pop(event["evidenceHash"], None)
             if event.get("verdict") == DEFECT:
                 confirmed[event["evidenceHash"]] = (place, event)
+            elif before is not None and name:
+                live = [entry for entry in live if not (_own_before(entry, name, before[0]) and entry[3].opinion == GOOD)]
             continue
         if kind == UNDO:
-            taken = lambda key, entry: (name and key == name and entry["rev"] == event.get("target")  # noqa: E731
-                                        and not entry.get("apart"))   # an agreement has the number of its decision
-            live = [entry for entry in live if not taken(entry[0], entry[2])]
-            disputes = [entry for entry in disputes if not taken(entry[0], entry[2])]
+            taken = next((entry for entry in [*live, *disputes] if name and entry[0] == name
+                          and entry[2]["rev"] == event.get("target") and not entry[2].get("apart")), None)
+            if taken is not None:   # an agreement (``apart``) has the number of its decision
+                live = [entry for entry in live if entry[2] is not taken[2] and not _own_before(entry, name, taken[1])]
+                disputes = [entry for entry in disputes if entry[2] is not taken[2] and not _own_before(entry, name, taken[1])]
             continue
         if kind == LEGACY:
             if name and live and live[-1][0] == name and (not disputes or disputes[-1][1] <= live[-1][1]):
                 gone = live.pop()   # an earlier version's undo takes back the latest action, which was this person's own
-                disputes = [entry for entry in disputes if entry[1] != gone[1]]
+                live = [entry for entry in live if not _own_before(entry, name, gone[1])]
+                disputes = [entry for entry in disputes if entry[1] != gone[1] and not _own_before(entry, name, gone[1])]
                 continue
             state = event.get("state") or {}
             if (state.get("humanVerdict") or state.get("decision")) == DEFECT and not any(
@@ -409,6 +418,12 @@ def read(events):
                    tuple(Dispute(_name(event.get("actor")), event.get("verdict") or event.get("previous"), event["rev"],
                                  event.get("at")) for _, event in disputes),
                    _settlement(live, regions, disputes))
+
+
+def _own_before(entry, name, place):
+    """Is this an action of ``name`` from before ``place``? Neither a repeated reject nor what an earlier version left is
+    one: they are no statement the person made here."""
+    return entry[0] == name and entry[1] < place and entry[2]["kind"] in verdicts.OWN
 
 
 def _settlement(live, regions, disputes):

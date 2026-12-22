@@ -47,6 +47,8 @@ ALERTS = {
                          "limit"),
     "pass_copy_missing": (*_ALERT, "runId", "photoId", "name", "folder", "reason"),
     "line_pass_withdrawn": (*_ALERT, "decisionId", "name", "partId", "reason"),
+    # Many records at once (``notice_follow``): how many, and where the list is. No name of a photo or a part.
+    "passes_changed": (*_ALERT, "change", "cause", "ended", "standing", "lines", "list"),
     "field_gate_opened": _FIELD, "field_gate_closed": _FIELD, "field_pass_miss": _FIELD,
 }
 

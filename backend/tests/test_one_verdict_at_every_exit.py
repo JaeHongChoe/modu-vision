@@ -632,6 +632,149 @@ def test_the_cards_the_tabs_and_the_files_of_one_inspection_add_up(reviewers, mo
     assert counts == tabs == dict(OK=0, NG=1, REVIEW=5) and cards["reviewCount"] == 5
 
 
+# ---------------------------------------------------------------- the reader: who asks changes no verdict and no number
+
+READERS = ("manager", "decides second", "viewer")
+SAID_FIRST = {"reviewer", "reviewedAt", "previousDecision", "humanVerdict", "recordedVerdict"}   # what the first person said
+
+
+def _readers(case):
+    """The project's manager, the inspector who did not decide, and a person who may only look."""
+    from fastapi.testclient import TestClient
+
+    from backend.tests.test_team_server import ORIGIN, PASSWORD, login
+
+    app = case.api.app
+    app.state.accounts.create_user("looker", PASSWORD)
+    user = next(user["id"] for user in app.state.accounts.users() if user["username"] == "looker")
+    case.api.put(case.base + "/access/assignment", json=dict(userId=user, role="viewer")).raise_for_status()
+    looker = TestClient(app, base_url=ORIGIN)
+    looker.headers.update(login(looker, "looker"))
+    return dict(zip(READERS, (case.api, case.other, looker)))
+
+
+def _photos(api, run, **params):
+    return api.get(run + "/photos", params=dict(params, limit=100)).raise_for_status().json()
+
+
+def _files(api, case):
+    """The rows of the result file of the inspection and of the project's decision records."""
+    read = lambda url: list(csv.DictReader(io.StringIO(  # noqa: E731
+        api.get(url).raise_for_status().content.decode("utf-8-sig"))))
+    return read(case.run + "/results.csv"), read(case.base + "/decisions?format=csv")
+
+
+def _said_by(api, case):
+    """Every verdict and every number a reader is given."""
+    from collections import Counter
+
+    inspected, recorded = _files(api, case)
+    words = {}
+    for verdict in ("OK", "NG", "REVIEW"):
+        page = _photos(api, case.run, verdict=verdict, current=True)
+        words[WORDS[verdict]] = (page["total"], len(page["items"]))
+    heading = api.get(case.run).raise_for_status().json()
+    listed, = [run for run in api.get(case.base + "/inspections").raise_for_status().json()["items"] if run["id"] == run_id(case.run)]
+    drift = api.get(case.base + "/drift").raise_for_status().json()
+    [drift.pop(key, None) for key in ("generatedAt", "checkedAt")]
+    return {
+        "photo list": Counter(WORDS[row["decision"] or row["verdict"]] for row in _photos(api, case.run)["items"]),
+        "filters of the list": words,
+        "heading": (heading["counts"], heading["reviewCount"], heading["needsReviewCount"]),
+        "list of inspections": (listed["counts"], listed["reviewCount"], listed["needsReviewCount"]),
+        "result file": Counter(row["현재 판정"] for row in inspected),
+        "record file": Counter(row["판정"] for row in recorded),
+        "records": Counter(row["verdict"] for row in api.get(
+            case.base + "/decisions?newestFirst=true").raise_for_status().json()["items"]),
+        "search": {verdict: len(api.get(case.base + "/decision-search", params=dict(verdict=verdict)).raise_for_status().json()["items"])
+                   for verdict in (PASS, REJECT, REVIEW)},
+        "trends": trends(api, case.base),
+        "today": today(api, case.base),
+        "change watch": drift,
+    }
+
+
+@pytest.fixture
+def twelve(reviewers, monkeypatch):
+    """Twelve photos the first person decided, the second check on: two rejects, ten passes."""
+    case = Case(reviewers, monkeypatch)
+    percent(case.api, case.base, 100)
+    stand_in(monkeypatch, held_pass)
+    case.run = upload(case.api, case.base, [f"part-{index}.png" for index in range(12)])
+    summary = terminal(case.api, case.run)
+    for pid in range(1, 13):
+        stand.decide(case.api, case.run, summary, pid, "NG" if pid <= 2 else "OK", 0, override=True, visibleMs=600).raise_for_status()
+    return case, _readers(case)
+
+
+@pytest.mark.parametrize("reader", READERS)
+def test_a_reject_is_a_reject_and_a_waiting_pass_a_re_check_for_every_reader(reader, twelve):
+    case, readers = twelve
+    said = _said_by(readers[reader], case)
+    assert said.pop("filters of the list") == {PASS: (0, 0), REJECT: (2, 2), REVIEW: (10, 10)}
+    assert said.pop("search") == {PASS: 0, REJECT: 2, REVIEW: 10}
+    for place in ("heading", "list of inspections"):
+        counts, waiting, returned = said.pop(place)
+        assert ({key: n for key, n in counts.items() if n}, waiting, returned) == (dict(NG=2, REVIEW=10), 10, 0), place
+    day, summary = said.pop("trends"), said.pop("today")
+    assert (day["passed"], day["failed"], day["pending"]) == (0, 2, 10), day
+    assert (summary["passed"], summary["failed"], summary["waiting"]) == (0, 2, 10), summary
+    said.pop("change watch")   # the same for every reader: ``test_who_asks_changes_no_verdict_and_no_number``
+    assert said == dict.fromkeys(("photo list", "result file", "record file", "records"), {REJECT: 2, REVIEW: 10})
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_who_asks_changes_no_verdict_and_no_number(state, reviewers, monkeypatch):
+    make, happen, expected = STATES[state]
+    case = make(Case(reviewers, monkeypatch))
+    if happen is not None:
+        happen(case)
+    readers = _readers(case)
+    said = {reader: _said_by(api, case) for reader, api in readers.items()}
+    assert said["decides second"] == said["manager"] and said["viewer"] == said["manager"]
+
+
+def test_that_a_first_opinion_waits_is_told_to_everyone_but_the_person_who_can_give_the_second(twelve):
+    """Only a pass waits, so the sign says what the first person said. For the person who can still decide second the
+    photo is a re-check like any other."""
+    from backend.api.v2 import review_claims
+
+    case, readers = twelve
+    told, sign = {}, reason_message(pass_stops.SECOND_PERSON)
+    for reader, api in readers.items():
+        rows = _photos(api, case.run)["items"]
+        records = api.get(case.base + "/decisions?newestFirst=true").raise_for_status().json()["items"]
+        inspected, recorded = _files(api, case)
+        waiting = [row for row in rows if (row["decision"] or row["verdict"]) == "REVIEW"]
+        assert len(waiting) == 10 and all(row["decisionRevision"] == 1 for row in rows)
+        found = {
+            "photo": [any(row.get("secondCheck") or row.get("reasonMessage") == sign for row in rows)],
+            "record": [any(row.get("secondCheck") or pass_stops.SECOND_PERSON in row["reasons"] for row in records)],
+            "result file": [any(sign in row.values() or row["두 사람 확인"] for row in inspected)],
+            "record file": [any(sign in row.values() or row["두 사람 확인"] for row in recorded)],
+            "heading": ["unconfirmedPassCount" in api.get(case.run).json()],
+            "said, photo": [any(row.get(key) for key in SAID_FIRST) for row in rows],
+            "said, record": [any(row.get(key) for key in SAID_FIRST) or any(set(entry) - {"revision"} for entry in row["overrideHistory"])
+                             for row in records],
+            "said, result file": [any(value for column, value in row.items() if column == "검토자" or column.startswith("검토 시각"))
+                                  for row in inspected],
+            "said, record file": [bool(row[pass_stops.RECORDED_HEADING]) for row in recorded if row["판정"] == REVIEW],
+        }
+        assert all(len(set(answers)) == 1 for answers in found.values()), (reader, found)
+        told[reader] = {place: answers[0] for place, answers in found.items()}
+        assert not (reader == "decides second" and review_claims.CHECK_LABELS["pending"] in json.dumps((rows, records), ensure_ascii=False))
+    assert told == {reader: dict.fromkeys(told["manager"], reader != "decides second") for reader in READERS}
+
+
+def test_the_second_opinion_ends_the_hiding(twelve):
+    case, readers = twelve
+    item = f"inspection/{run_id(case.run)}-3/1"
+    for step in (dict(action="claim"), dict(action="decide", verdict="OK", visibleMs=600)):
+        case.other.post(case.base + "/review/actions", json={"item": item, **step}).raise_for_status()
+    done = [row for row in _photos(readers["decides second"], case.run)["items"] if row.get("secondCheck")]
+    assert [(row["secondCheck"], bool(row["reviewer"])) for row in done] == [("agreed", True)], done
+
+
 @pytest.mark.parametrize("damage", ("no project file", "broken project file", "no settings", "both"))
 def test_a_notice_waits_while_its_pass_cannot_be_compared_with_the_project(damage, reviewers, monkeypatch):
     """The ledger was put back without the project's settings, or the project file is broken: "cannot tell" is not

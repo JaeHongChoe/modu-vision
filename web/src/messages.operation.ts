@@ -776,6 +776,29 @@ export const overview = {
       `${name ?? '이름 없는 사진'}${part ? ` · 부품 번호 ${part}` : ''}${reviewer ? ` · 판정한 사람 ${reviewer}` : ''}${when ? ` · ${when}` : ''}`,
     more: (count: number) => `그 밖에 ${num(count)}건이 더 있습니다.`,
   },
+  /** 업그레이드나 설정 변경 한 번으로 여러 기록의 합격이 바뀐 경우 (passesChanged) */
+  passesChanged: {
+    title: (upgrade: boolean) =>
+      upgrade
+        ? '업그레이드한 기준으로 합격이 바뀐 기록이 있습니다'
+        : '설정을 바꾸어 합격이 바뀐 기록이 있습니다',
+    body: (ended: number, standing: number, lines: number, when: string | null) =>
+      [
+        ended ? `합격이던 기록 ${num(ended)}건이 재검으로 바뀌었습니다.` : '',
+        standing ? `재검이던 기록 ${num(standing)}건이 합격으로 확정되었습니다.` : '',
+        lines ? `이 가운데 라인 기록은 ${num(lines)}건입니다.` : '',
+        when ? `(${when})` : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
+    upgradeNote:
+      '통보 주소와 메일에는 기록마다 알리지 않고 건수와 목록의 위치를 한 번 알립니다. 이미 합격으로 내보낸 부품이 있는지 목록에서 확인하십시오.',
+    settingNote: '통보 주소에는 기록마다 통보하고, 메일에는 건수와 목록을 한 통으로 알립니다.',
+    listLabel: '합격이 바뀐 기록',
+    item: (name: string | null, part: string | null, verdict: string) =>
+      `${name ?? '이름 없는 사진'}${part ? ` · 부품 번호 ${part}` : ''} · 지금 ${verdict}`,
+    all: (count: number) => `전체 ${num(count)}건 보기`,
+  },
   withdrawnLine: {
     title: '라인에 합격으로 답한 부품을 확인하십시오',
     body: (count: number) =>
@@ -894,6 +917,7 @@ export const overview = {
       reject_suspended: '자동 불합격 중지',
       pass_copy_missing: '거둔 합격의 사본 없음',
       line_pass_withdrawn: '라인 합격의 근거 판정 변경',
+      passes_changed: '여러 기록의 합격 변경',
     },
     delivery: (id: number) => `전송 번호 ${id}`,
     detail: (at: string, attempts: number, zone: string) =>

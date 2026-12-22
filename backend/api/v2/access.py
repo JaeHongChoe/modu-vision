@@ -101,14 +101,13 @@ def enforce(request: Request):
         params = request.path_params
         if assigned not in ("manager", "admin"):
             request.state.review_reader = actor["username"]
-            if state.get("secondCheckBlind", True):
+            if state.get("secondCheckBlind", True) and "inspect" in allowed_actions(assigned):
+                # What the first person SAID (name, opinion, time, history) is kept from whoever can still decide
+                # second on the record. The current verdict and every count are the same for every reader.
                 request.state.blind_reader = actor["username"]
-                if route_name in {"operation_trends", "drift_report", "copy_inspection",
-                                  "create_inspection_report", "create_model_report", "download_report",
-                                  "field_summary", "compare_field", "decision_summary", "freeze_holdout",
-                                  "calibration_preview", "reject_safety", "apply_calibration"}:
-                    from .decision_records import require_unmasked_summary
-                    require_unmasked_summary(project, state, actor["username"])
+                if route_name in {"create_inspection_report", "create_model_report", "download_report"}:
+                    from .decision_records import require_unmasked_document
+                    require_unmasked_document(project, state, actor["username"])
         if "jid" in params:
             request.state.inspection_archives = state.get("archivedInspections", {})
         # Use the same project snapshot as the permission check, including on status polls.

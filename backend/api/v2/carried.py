@@ -44,7 +44,9 @@ import time
 from . import approval_revision, decision_records, inspection_evidence, live_copies, pass_invariant, photo_history, review_claims, store, verdicts
 from .errors import ApiV2Error
 
-VERSION = 6   # 5: every photo and line record derived from its whole history again (verdicts); 6: no pass is carried
+# 5: every photo and line record derived from its whole history again (verdicts); 6: no pass is carried;
+# 7: whoever undoes has no earlier statement on the item either
+VERSION = 7
 SOURCE_CHANGED = "source_decision_changed"
 CONFLICT = "conflicting_decisions"
 SOURCE_WAITING = "source_decision_waiting"   # the decision to repeat still waits for its second person
@@ -1000,9 +1002,10 @@ def adopt_lines(project, deleted=()):
 
     The record names the inspection, the person and the time of the decision it repeated. When that
     identifies exactly one photo and its decision still stands, the pass is followed from now on. When the
-    decision has changed or is contradicted the pass is withdrawn and announced. When the photo cannot be
-    identified with certainty the pass is unverified: it is withdrawn too, and reported as a count. One
-    transaction: it either happens or it does not, and a second run finds nothing left to do."""
+    decision has changed or is contradicted the pass is withdrawn. When the photo cannot be identified with
+    certainty the pass is unverified: it is withdrawn too. None is announced by itself: the first start of this
+    version tells one number and one list (``notice_follow.first_start``). One transaction: it either happens or
+    it does not, and a second run finds nothing left to do."""
     directory = store.v2_dir(project)
     with decision_records.connection(directory) as db:
         if not unadopted(db) and not unlinked(db):
@@ -1027,8 +1030,8 @@ def adopt_lines(project, deleted=()):
             db.execute("insert or replace into mes.line_copies values(?,?,?,?,?,?,null,?)",
                        (identifier, first["sourceRun"], found[0], found[1], first["decision"], DECIDED,
                         item.get("time")))
-            out, returned = derive_line(db, item, deleted=deleted, task=project.get("task"))
-            store_line(db, project, item, out, alert=returned is not None, was_pass=True)
+            out, _ = derive_line(db, item, deleted=deleted, task=project.get("task"))
+            store_line(db, project, item, out, alert=False, was_pass=True)
             if item.get("verdict") == "합격":
                 tracked += 1
             else:
@@ -1046,7 +1049,7 @@ def adopt_lines(project, deleted=()):
             reason = (OTHER_PART if item.get("partId")
                       else supported(db, (None, None, *source, 0, 0), deleted, state=store.metadata(project)[0]))
             if reason:
-                withdraw(db, project, item, reason, source=source)
+                withdraw(db, project, item, reason, source=source, alert=False)
                 withdrawn += 1
             else:
                 db.execute("insert or replace into mes.line_copies values(?,?,?,?,?,?,null,?)",
@@ -1056,11 +1059,6 @@ def adopt_lines(project, deleted=()):
                       tracked=tracked+excluded.tracked, withdrawn=withdrawn+excluded.withdrawn,
                       unverified=unverified+excluded.unverified, at=excluded.at""",
                    (tracked, withdrawn, unverified, at))
-        if unverified:
-            _announce(db, dict(
-                type=LINE_ALERT, time=at, project=project["id"], reason=UNVERIFIED, count=unverified,
-                message=(f"이전 버전에서 사람의 판정을 이어받아 라인에 합격으로 답한 기록 {unverified}건의 원래 판정을 "
-                         "확인할 수 없어 재검으로 바꿨습니다. 해당 부품을 확인하고 운영 현황의 목록에서 다시 판정하십시오.")))
     return dict(tracked=tracked, withdrawn=withdrawn, unverified=unverified)
 
 
@@ -1636,6 +1634,8 @@ def ensure(project, *, stop=None, announce=False):
         with _guard:
             _built.add(key)
     flush(project, force=True, timeout=None)  # also a stop between a decision and its repeats' return
+    # A per-verdict copy whose publication was interrupted is compared with what is in its folder.
+    live_copies.unfinished(project)
     # The same for a copy still waiting to leave the pass folder, or one whose folder could not be reached.
     live_copies.settle(project, retry=True, wait=live_copies.START_SECONDS)
 
@@ -1813,7 +1813,10 @@ def _returns(project, db, root):
         return 0
     live_copies.schema(db)
     queued = 0
-    for (pid,) in db.execute("""select s.pid from main.snapshots s where s.copied=1 and not exists(
+    # A copy can be on record before it was confirmed (``live_copies.planned``): the server stopped in between.
+    labelled = "copiedLabel" in {column[1] for column in db.execute("pragma main.table_info(snapshots)")}
+    for (pid,) in db.execute(f"""select s.pid from main.snapshots s
+            where (s.copied=1{" or s.copiedLabel is not null" if labelled else ""}) and not exists(
             select 1 from mes.live_copy_returns r where r.run=? and r.pid=s.pid)""", (root.name,)).fetchall():
         queued += bool(live_copies.take_back(project, db, root, pid, "decision_changed", "server", upgrade=True))
     return queued

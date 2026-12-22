@@ -17,6 +17,11 @@ named with its time. Its files in the pass folder are recorded with the copy (``
 and they follow their record the same way: when the pass is taken back the file goes from that copy's pass folder
 to its review folder (``mes.export_copy_returns``), or is reported as gone.
 
+What goes into a pass folder is recorded BEFORE it becomes visible there (``publishing``, ``planned``), so that a stop
+between the two leaves no file that nobody knows of. A copy whose publication was never confirmed is compared with
+what is in its folder at the next start and by the follow-up loop (``unfinished``): what is there is a copy like any
+other, what is not there was never one.
+
 The decision's transaction only records the intent. The folder itself is touched by a mover thread,
 never by the request and never under the project lock, and every move has a time limit: an output folder
 that stops answering (a network drive) delays only its own copies, which stay on record as waiting, are
@@ -91,14 +96,120 @@ def export_schema(db):
         folder text not null, state text not null, reason text, actor text, at text not null, settledAt text,
         detail text, ackBy text, ackAt text, ackNote text, primary key(run, pid, snapshot))""")
     db.execute("create index if not exists mes.export_copy_state on export_copy_returns(state, at)")
+    db.execute("""create table if not exists mes.export_copy_started(
+        run text not null, snapshot text not null, folder text not null, at text not null,
+        primary key(run, snapshot))""")
+
+
+def publishing(ledger, db, root, snapshot, folder, files):
+    """Before a per-verdict copy gets its name: record the files it puts in the pass folder, and that the publication is
+    not confirmed yet, each committed. Under the project's lock, which the caller keeps until ``published`` or
+    ``unpublished``: nothing compares the copy in between (``unfinished``). ``ledger``: the caller's own connection, which
+    does not take these notes for a change of somebody else."""
+    ledger.execute("begin immediate")
+    export_schema(ledger)
+    ledger.execute("insert or replace into mes.export_copy_started values(?,?,?,?)",
+                   (root.name, snapshot, folder, datetime.now(timezone.utc).isoformat()))
+    ledger.commit()
+    db.execute("begin immediate")
+    exported(db, snapshot, folder, files)
+    db.commit()
 
 
 def exported(db, snapshot, folder, files):
-    """In the run's write transaction that publishes a per-verdict copy: the files it puts in the pass folder."""
+    """In a write transaction of the run: the files a per-verdict copy puts in the pass folder."""
     db.execute(EXPORTS)
     at = datetime.now(timezone.utc).isoformat()
     db.executemany("insert or replace into main.export_copies values(?,?,?,?,?)",
                    ((snapshot, pid, folder, name, at) for pid, name in files))
+
+
+def published(project, root, snapshot):
+    """The copy is visible under its name and its files are on record. A confirmation that cannot be written now is no
+    failure of the copy: it is compared once more (``unfinished``)."""
+    try:
+        with decision_records.connection(store.v2_dir(project)) as ledger:
+            ledger.execute("begin immediate")
+            ledger.execute("delete from mes.export_copy_started where run=? and snapshot=?", (root.name, snapshot))
+    except sqlite3.Error:
+        logging.getLogger(__name__).exception("A finished copy is compared once more later")
+
+
+def unpublished(project, db, root, snapshot):
+    """The copy never got its name: nothing of it is in a pass folder."""
+    db.execute("begin immediate")
+    db.execute(EXPORTS)
+    db.execute("delete from main.export_copies where snapshot=?", (snapshot,))
+    db.commit()
+    with decision_records.connection(store.v2_dir(project)) as ledger:
+        ledger.execute("begin immediate")
+        for table in ("export_copy_started", "export_copy_returns"):
+            ledger.execute(f"delete from mes.{table} where run=? and snapshot=?", (root.name, snapshot))
+
+
+def unfinished(project):
+    """The per-verdict copies whose publication was not confirmed (the server stopped, or the folder failed, at that
+    moment): is the copy there under its name? Then its files are compared with their records like those of any other
+    copy, and what is no pass is queued to leave the pass folder. If it is not there, nothing was published. A folder
+    that cannot be reached is asked again. Returns how many copies are settled now."""
+    from . import inspection
+
+    directory = store.v2_dir(project)
+    if not (directory / decision_records.FILE).is_file():
+        return 0
+    with decision_records.connection(directory) as db:
+        export_schema(db)
+        rows = db.execute("select run,snapshot,folder from mes.export_copy_started order by at").fetchall()
+    done = 0
+    for run, snapshot, folder in rows:
+        root = inspection.home(project) / run
+        found = _there(project, folder, snapshot)
+        if found is None:
+            continue
+        try:
+            with store.project_lock(project):
+                with decision_records.connection(directory) as db:
+                    if not db.execute("select 1 from mes.export_copy_started where run=? and snapshot=?",
+                                      (run, snapshot)).fetchone():
+                        continue   # the copy was being made just now, and its own thread has confirmed it
+                if root.is_symlink() or not (root / "run.sqlite").is_file():
+                    published(project, root, snapshot)   # the inspection is gone with its records
+                    continue
+                with inspection.connection(root) as db:
+                    if not found:
+                        unpublished(project, db, root, snapshot)
+                    else:
+                        decision_records.begin_run_write(db, root)
+                        for (pid,) in db.execute("select pid from main.export_copies where snapshot=?", (snapshot,)).fetchall():
+                            take_back(project, db, root, pid, "decision_changed", "server")
+                        db.commit()
+                        published(project, root, snapshot)
+            done += 1
+        except (ApiV2Error, sqlite3.Error, OSError, ValueError):
+            logging.getLogger(__name__).exception("A copy that was interrupted could not be compared yet")
+    return done
+
+
+def _there(project, folder, snapshot):
+    """Is the copy in its folder? None: it cannot be told now. Asked in a thread of its own with a time limit, like a
+    move: a folder that does not answer keeps nobody waiting."""
+    answer = []
+
+    def look():
+        try:
+            with _output(project, folder) as (_, output):
+                try:
+                    os.stat(snapshot, dir_fd=output, follow_symlinks=False)
+                    answer.append(True)
+                except FileNotFoundError:
+                    answer.append(False)
+        except (ApiV2Error, OSError, ValueError):
+            pass
+
+    thread = threading.Thread(target=look, name="PassCopyLook", daemon=True)
+    thread.start()
+    thread.join(MOVE_SECONDS)
+    return answer[0] if answer else None
 
 
 def run_columns(db):
@@ -111,6 +222,12 @@ def run_columns(db):
 def copied(db, pid, label, name):
     """``label`` is the folder the copy went to, or "" when the original was gone and nothing was copied."""
     db.execute("update main.snapshots set copied=1,copiedLabel=?,copiedName=? where pid=?", (label, name, pid))
+
+
+def planned(db, pid, label, name):
+    """Before a watch's copy becomes visible in the pass folder: its name there, committed by the caller. ``copied``
+    confirms it. If the server stops in between, a reject of the photo still finds the file."""
+    db.execute("update main.snapshots set copiedLabel=?,copiedName=? where pid=? and copied=0", (label, name, pid))
 
 
 def take_back(project, db, root, pid, reason, actor=None, *, upgrade=False, state=None):
@@ -182,7 +299,9 @@ def _take_back_live(project, db, root, pid, reason, actor=None, *, upgrade=False
     recorded = "copiedLabel" in {column[1] for column in db.execute("pragma main.table_info(snapshots)")}
     row = db.execute(f"select copied,{'copiedLabel,copiedName' if recorded else 'null,null'} from main.snapshots where pid=?",
                      (pid,)).fetchone()
-    if not row or not row[0] or row[1] not in (None, inspection.LABEL["OK"]):
+    ok = inspection.LABEL["OK"]
+    # ``copied`` 0 with a folder: the copy was about to appear there when the server stopped (``planned``).
+    if not row or not (row[1] in (None, ok) if row[0] else row[1] == ok):
         return False
     spec = json.loads(db.execute("select spec from main.run").fetchone()[0])
     folder = (spec.get("watch") or {}).get("copyTo")
@@ -575,6 +694,7 @@ def retry_waiting(project):
     from . import second_check_raise
 
     second_check_raise.resume(project)   # settle below does it too; this one runs when the queue is empty
+    unfinished(project)
     with decision_records.connection(directory) as db:
         if not any(db.execute(f"select 1 from mes.{table} where state in (?,?) limit 1", (PENDING, FAILED)).fetchone()
                    for table in ("live_copy_returns", "export_copy_returns")):

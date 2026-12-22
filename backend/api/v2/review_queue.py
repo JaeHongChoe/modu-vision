@@ -145,13 +145,15 @@ class ReviewSettingsView(Settings):
 
 
 class RaisePreview(BaseModel):
-    """What turning the two-person check on (``secondCheckPercent`` 100) would reach now (``second_check_raise``)."""
+    """What turning the two-person check on (``secondCheckPercent`` 100) or off (0) would reach now
+    (``second_check_raise``)."""
     secondCheckPercent: int
     current: int
     waiting: int      # people's passes that start waiting for a second person (one person's pass again if turned off)
     passFolder: int   # their files in a pass folder (a watch's copy, a per-verdict copy), moved to its review folder
     copies: int       # always 0: no pass is carried (kept for clients that read it)
     lineAnswers: int  # always 0: no pass is carried (kept for clients that read it)
+    notices: int      # notices the receiver gets: a correction of each pass it was told of, a pass when turned off
 
 
 class Action(BaseModel):
@@ -615,7 +617,7 @@ def get_review_settings(project_id: str, request: Request) -> ReviewSettingsView
 @router.get("/settings/raise", openapi_extra=policy("read"))
 def review_settings_raise(project_id: str, request: Request,
                           percent: int = Query(ge=0, le=100)) -> RaisePreview:
-    """Before the check is turned on: how many earlier passes it would reach (the dialog says so)."""
+    """Before the check is turned on or off: how many earlier passes and notices it would reach (the dialog says so)."""
     project = routes._project(request)
     state = store.read_state(project)
     if access.role(state, getattr(request.state, "team_actor", None)) not in ("admin", "manager"):

@@ -596,8 +596,9 @@ def test_line_to_folder_and_another_part(reviewers, line, state):
         other.put(url, json=dict(revision=2, verdict="NG")).raise_for_status()
     if state == "undone":
         undo_result = api.put(url, json=dict(revision=2, verdict=None)).raise_for_status().json()
-        assert undo_result["verdict"] == "불합격"
-        api.put(url, json=dict(revision=3, verdict=None)).raise_for_status()
+        # Ruling of 2026-12-23: the undo leaves its author no earlier statement, their reject included (before: it
+        # stood again and needed an undo of its own).
+        assert undo_result["verdict"] == "재검"
     _restart(project)
     again = later(api, base)
     assert not passed(api, again) and not photo(api, again).get("decisionSourceRun")

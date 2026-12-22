@@ -181,6 +181,7 @@ export function fakeProjectAccess(
         passFolder: 0,
         copies: 0,
         lineAnswers: 0,
+        notices: 0,
       };
     },
     async reviewPace(_id, start, end) {

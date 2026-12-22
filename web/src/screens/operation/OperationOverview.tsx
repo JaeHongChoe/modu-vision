@@ -756,6 +756,36 @@ function OperationalNotices({
           </Link>
         </WarningBox>
       )}
+      {current?.passesChanged?.map((c) => (
+        <div
+          className="warn"
+          role="group"
+          key={c.change}
+          aria-label={M.passesChanged.title(c.kind === 'upgrade')}
+        >
+          <b>{M.passesChanged.title(c.kind === 'upgrade')}</b>
+          <p>
+            {M.passesChanged.body(c.ended, c.standing, c.lines, formatDateTime(c.at) || null)}{' '}
+            {c.kind === 'upgrade' ? M.passesChanged.upgradeNote : M.passesChanged.settingNote}
+          </p>
+          <details className="adv">
+            <summary>{M.passesChanged.listLabel}</summary>
+            <ul aria-label={M.passesChanged.listLabel}>
+              {c.items.map((item) => (
+                <li key={item.decisionId}>
+                  {M.passesChanged.item(item.name ?? null, item.partId ?? null, item.verdict)}
+                </li>
+              ))}
+            </ul>
+          </details>
+          <Link
+            className="link"
+            to={`/p/${project.id}/operate/records?change=${encodeURIComponent(c.change)}`}
+          >
+            {M.passesChanged.all(c.ended + c.standing)}
+          </Link>
+        </div>
+      ))}
       {current?.singlePersonLinePasses && (
         <div className="warn" role="group" aria-label={M.singleLine.title}>
           <b>{M.singleLine.title}</b>

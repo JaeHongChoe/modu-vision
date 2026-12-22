@@ -50,6 +50,8 @@ NOTICE_DECISION = ("case when json_valid(body) and json_extract(body,'$.type') i
 NOTICE_REVISION = "noticeRevision"
 # How long a decision notice waits for its next look when the record cannot be read as settled right now.
 NOTICE_HOLD_SECONDS = 5
+# How long one project's notices are sent before the next project has its turn.
+ROUND_SECONDS = 1
 
 
 def attach(db, directory):
@@ -88,9 +90,9 @@ def _schema(db):
     db.execute("create table if not exists mes.hook(id integer primary key, url text, secret text)")
     db.execute("""create table if not exists mes.outbox(id integer primary key autoincrement,
                body text, attempts integer default 0, due real default 0, revision integer, sent text,
-               held integer not null default 0)""")
+               held integer not null default 0, follow integer not null default 0)""")
     columns = {row[1] for row in db.execute("pragma mes.table_info(outbox)")}
-    for column in ("revision integer", "sent text", "held integer not null default 0"):   # an outbox of an earlier version
+    for column in ("revision integer", "sent text", "held integer not null default 0", "follow integer not null default 0"):   # an outbox of an earlier version
         if column.split()[0] not in columns:
             try:
                 db.execute(f"alter table mes.outbox add column {column}")
@@ -108,9 +110,10 @@ def _schema(db):
                id integer primary key, outbox_id integer, at text, attempt integer,
                http_status integer, error text, kind text)""")
     from .alert_mail import schema as mail_schema; mail_schema(db)
-    from . import carried, live_copies
+    from . import carried, live_copies, notice_follow
     carried.schema(db)
     live_copies.schema(db)
+    notice_follow.schema(db)
 
 
 @contextmanager
@@ -918,6 +921,8 @@ def hide_pending_prediction(row):
 
 
 def hidden_review(row, state, reader):
+    """Does this record wait for a second person who may be ``reader`` (``access``: ``blind_reader``)? What the first
+    person said is kept from them; its current verdict is not."""
     if not reader or not state.get("secondCheckBlind", True) or row.get("sorting"):
         return False
     if row.get("source") == "api":
@@ -929,8 +934,9 @@ def hidden_review(row, state, reader):
                 and checked_entry(row.get("overrideHistory") or []).get("actor") != reader)
 
 
-def require_unmasked_summary(project, state, reader):
-    """A precomputed aggregate or signed file cannot be redacted after rendering."""
+def require_unmasked_document(project, state, reader):
+    """A report names who decided what and when, and cannot be redacted after it was issued. Figures are open to
+    every reader."""
     directory = store.v2_dir(project)
     if not (directory / FILE).is_file():
         return
@@ -980,7 +986,8 @@ def decision_response(request, project, rows, limit, format):
     model_names = {}
     modes = {}
     reader = getattr(request.state, "review_reader", None)
-    review_state = store.metadata(project)[0] if reader else None
+    blind = getattr(request.state, "blind_reader", None)
+    review_state = store.metadata(project)[0] if blind else None
     stops = _stops(project, rows, modes)
     for row in rows:
         restore_sorting(row, directory, modes)
@@ -990,7 +997,7 @@ def decision_response(request, project, rows, limit, format):
         if review_state is None and row.get("source") in ("run", "watch") and row.get("humanVerdict"):
             review_state = store.metadata(project)[0]
         show_verdict(row, review_state)
-        if ended and row.get("verdict") == "재검" and not getattr(request.state, "blind_reader", None):
+        if ended and row.get("verdict") == "재검" and not blind:
             row[pass_stops.RECORDED] = "합격"
         for key in ("partCheck", *OWN_FACTS):
             row.pop(key, None)
@@ -1001,12 +1008,13 @@ def decision_response(request, project, rows, limit, format):
             for event in row.get("overrideHistory") or []:
                 if isinstance(event, dict):
                     event.pop("visibleMs", None)
-            if hidden_review(row, review_state, reader):
-                # Keep the revision count for line confirmations, without a note or decision.
-                row.update(verdict="재검", humanVerdict=None, reasons=[], overrideHistory=[
-                    {"revision": index + 1} for index in range(len(row.get("overrideHistory") or []))])
-                for key in ("partCheck", "lineSecondCheck", "secondCheck", "carriedDecision", pass_stops.RECORDED):
-                    row.pop(key, None)
+        if blind and hidden_review(row, review_state, blind):
+            # The verdict is the one every reader gets. What the first person said is left out, and so is the sign that
+            # they said something (only a pass waits); the revision count stays for line confirmations.
+            row.update(humanVerdict=None, reasons=[], overrideHistory=[
+                {"revision": index + 1} for index in range(len(row.get("overrideHistory") or []))])
+            for key in ("partCheck", "lineSecondCheck", "secondCheck", "carriedDecision", pass_stops.RECORDED):
+                row.pop(key, None)
         if (row.get("fieldAssignment") or {}).get("withdrawn"):
             row["fieldAssignment"] = None
         elif (row.get("fieldAssignment") or {}).get("stream") == "audit" and audit_pending(row):
@@ -1285,6 +1293,8 @@ def test_webhook(project_id: str, request: Request) -> DeliveryQueued:
 
 @router.put("/decision-webhook", response_model_exclude_unset=True, openapi_extra=policy("direct"))
 def configure(project_id: str, request: Request, body: Destination) -> WebhookConfigured:
+    from . import notice_follow
+
     directory = store.v2_dir(routes._project(request))
     if body.url:
         try:
@@ -1325,6 +1335,7 @@ def configure(project_id: str, request: Request, body: Destination) -> WebhookCo
                        coalesce(json_extract(body,'$.inputId'),json_extract(body,'$.type'),''),
                        coalesce(json_extract(body,'$.lastPhotoAt'),'')
                 from mes.outbox)""")
+        notice_follow.receiver(db, str(body.url) if body.url else None)
         if body.url:
             token = prior_key or secrets.token_urlsafe(32)
             db.execute("insert into mes.hook values(1,?,?)",(str(body.url),token))
@@ -1361,7 +1372,10 @@ def readmit_alerts(db, now):
 
 
 def deliver(directory):
+    """Send the next notice that is due, and queue what the receiver has to be told of records that nobody wrote
+    (``notice_follow``). Returns False when there was nothing to send."""
     from backend.engine.runtime_process_control import runtime_state_lock
+    from . import notice_follow
 
     # Wall-clock leases can expire while a bounded network send is in progress
     # if the host clock jumps. The kernel releases this lock on process exit.
@@ -1369,8 +1383,12 @@ def deliver(directory):
         try:
             stack.enter_context(runtime_state_lock(directory, filename="alert-delivery.lock"))
         except ValueError:
-            return
-        _deliver_one(directory)
+            return False
+        try:
+            notice_follow.follow(directory)
+        except Exception:
+            logging.exception("What the receiver holds could not be compared with the records")
+        return _deliver_one(directory)
 
 
 def announce(directory, identifier):
@@ -1398,14 +1416,19 @@ def _new_revision(db, identifier):
     return revision
 
 
-def queue_notice(db, identifier, body, *, after=0):
+def queue_notice(db, identifier, body, *, after=0, follow=False):
     """Queue the notice of a decision in the transaction that changed it, under a new revision. From then on no
     earlier notice of this decision is sent (``_next_notice``, ``_claim``). ``after``: seconds it waits before it
-    is due. Returns its number in the queue (``mes.outbox.id``), or None without a receiver."""
+    is due. ``follow``: the record itself was not changed (``notice_follow``); the notice is dropped when the receiver
+    turns out to hold its verdict already. Returns its number in the queue (``mes.outbox.id``), or None without a
+    receiver."""
+    from . import notice_follow
     if not db.execute("select 1 from mes.hook").fetchone():
         return None
-    return db.execute("insert into mes.outbox(body,due,revision) values(?,?,?)",
-                      (body, time.time() + after if after else 0, _new_revision(db, identifier))).lastrowid
+    oid = db.execute("insert into mes.outbox(body,due,revision,follow) values(?,?,?,?)",
+                     (body, time.time() + after if after else 0, _new_revision(db, identifier), int(follow))).lastrowid
+    notice_follow.queued(db, identifier, oid)
+    return oid
 
 
 def _discard(db, oid, attempts, reason):
@@ -1421,7 +1444,12 @@ def _discard(db, oid, attempts, reason):
 def _next_notice(db, now, decisions):
     """The next queued notice that is due, inside the ledger's write lock. A decision notice older than the
     decision's current revision is dropped, first attempt or retry: the newer one was sent or is queued."""
-    only = "" if decisions else f" and {NOTICE_DECISION} is null"
+    # What an upgrade changed is told with one number (``notice_follow.first_start``). Until a record was compared for
+    # it, only a reject of it is sent.
+    only = """and not (coalesce(case when json_valid(o.body) then json_extract(o.body,'$.verdict') end,'') not in ('불합격','NG')
+                   and exists(select 1 from mes.notice_change_items i where i.verdict is null
+                              and i.id=case when json_valid(o.body) then json_extract(o.body,'$.decisionId') end))
+               """ if decisions else f" and {NOTICE_DECISION} is null"
     while row := db.execute(f"""select o.id,o.body,o.attempts,h.url,h.secret,o.revision from mes.outbox o,
                          mes.hook h where (o.due<=? or o.due>?){only} order by o.id limit 1""",
                             (now, now + DUE_HORIZON)).fetchone():
@@ -1581,8 +1609,70 @@ def _published(directory, notice):
     return item
 
 
+def _settings(directory):
+    """The project's settings now (None: they cannot be read; ``_published`` says what that means)."""
+    try:
+        return store.metadata(dict(project_dir=str(directory.parent)))[0]
+    except (ApiV2Error, sqlite3.Error, OSError, ValueError):
+        return None
+
+
+def _still_newest(directory, oid, attempts, notice, settings):
+    """The question at the start of the transport. Reserving a revision (``_claim``) and starting to send are two
+    moments, and the record or the project's settings can have changed in between. Asked with the project's lock and
+    the ledger's write lock held, so that no change enters while it is answered; both are free again before the
+    transport starts, which can take long.
+
+    - The notice is the newest of its record; otherwise it is dropped, the newer one is queued.
+    - A pass is sent only while its record, shown under the settings of now, is still one and nothing stops it.
+      Otherwise the notice is due again at once and is written anew from what stands then. ``settings``: those the
+      notice was written under. What the line would answer was asked under them and is not asked again here (that can
+      write), so a line pass needs them unchanged."""
+    from . import notice_follow, pass_stops
+
+    project = dict(project_dir=str(directory.parent))
+    passing = notice.get("verdict") in ("합격", "OK")
+    lock = store.project_lock(project)
+    held = lock.acquire(timeout=NOTICE_HOLD_SECONDS) if passing else False
+    try:
+        with connection(directory) as db:
+            db.execute("begin immediate")
+            queued = db.execute("select follow from mes.outbox where id=? and attempts=?", (oid, attempts)).fetchone()
+            if not queued:
+                return False   # the queue was cleared
+            if notice[NOTICE_REVISION] != _notice_revision(db, notice["decisionId"]):
+                _discard(db, oid, attempts, "superseded")
+                return False
+            if queued[0] and notice_follow.known(db, notice["decisionId"], notice.get("verdict") or ""):
+                db.execute("delete from mes.outbox where id=?", (oid,))   # the change was taken back before it was told
+                return False
+            row = db.execute("select body from mes.decisions where id=?", (notice["decisionId"],)).fetchone()
+            if not passing:
+                notice_follow.sending(db, oid, notice, json.loads(row[0]) if row else {})
+                return True
+            now = _settings(directory) if held and row else None
+            if now is not None:
+                try:
+                    project = _manifest(directory)
+                    item = json.loads(row[0])
+                    restore_sorting(item, directory, {})
+                    if ((item.get("source") != "api" or now == settings)
+                            and show_verdict(item, now).get("verdict") == notice["verdict"]
+                            and not pass_stops.Stops(project, now, db).reason(item)):
+                        notice_follow.sending(db, oid, notice, json.loads(row[0]))
+                        return True
+                except (CannotTell, ApiV2Error, sqlite3.Error, OSError, ValueError):
+                    pass   # asked again from the start, which holds a notice that cannot be compared
+            db.execute("update mes.outbox set due=0 where id=?", (oid,))
+            return False
+    finally:
+        if held:
+            lock.release()
+
+
 def _deliver_one(directory):
-    from . import carried
+    """Send the next notice that is due. Returns False when there is none."""
+    from . import carried, notice_follow
 
     with connection(directory) as db:
         db.execute("begin immediate")
@@ -1591,7 +1681,7 @@ def _deliver_one(directory):
         # No decision leaves while the project's records are compared with its inspections after an upgrade.
         row = _next_notice(db, now, not carried.checking(dict(project_dir=str(directory.parent))))
         if not row:
-            return
+            return False
         oid, body, attempts, url, secret, _ = row
         destination_revision = _hook_revision(db)
         # Release the write lock before contacting the receiver. Another dispatcher
@@ -1603,6 +1693,7 @@ def _deliver_one(directory):
     notice = json.loads(body)
     if _attempt_kind(notice) == "decision":
         try:
+            settings = _settings(directory)   # before the verdict is read: a change in between is seen
             published = _published(directory, notice)
         except CannotTell as exc:
             logging.warning("A queued pass cannot be compared with its project (%s); its notice is held", exc)
@@ -1611,7 +1702,7 @@ def _deliver_one(directory):
                 held = db.execute("select held from mes.outbox where id=?", (oid,)).fetchone()
                 if held:
                     db.execute("update mes.outbox set held=held+1,due=? where id=?", (time.time() + retry_delay(held[0] + 1), oid))
-            return
+            return True
         if not published:
             with connection(directory) as db:
                 db.execute("begin immediate")
@@ -1619,15 +1710,14 @@ def _deliver_one(directory):
                     db.execute("update mes.outbox set due=?,held=0 where id=?", (time.time() + NOTICE_HOLD_SECONDS, oid))
                 else:
                     _discard(db, oid, attempts, "record_missing")
-            return
+            return True
         published = notice_body.decision(published)   # nothing about a person leaves the server
-        # The record can have changed since it was read. What changes from here on, while the notice is on the
-        # wire, is not held back by a lock: the correction follows with a higher revision.
+        # The record can have changed since it was read.
         with connection(directory) as db:
             db.execute("begin immediate")
             revision = _claim(db, oid, attempts, published)
         if revision is None:
-            return
+            return True
         notice = {**published, NOTICE_REVISION: revision}
         body = json.dumps(notice, ensure_ascii=False)
     else:
@@ -1652,6 +1742,10 @@ def _deliver_one(directory):
         "X-Modu-Timestamp": timestamp, "X-Modu-Delivery-Id": delivery_id,
         "X-Modu-Signature-V2": hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest(),
     }
+    if _attempt_kind(notice) == "decision" and not _still_newest(directory, oid, attempts, notice, settings):
+        return True
+    # What changes from here on, while the notice is on the wire, is not held back by a lock: the correction follows
+    # with a higher revision.
     status = None
     try:
         status = webhook_transport.post(url, payload, headers)
@@ -1666,10 +1760,12 @@ def _deliver_one(directory):
     with connection(directory) as db:
         db.execute("begin immediate")
         if not db.execute("select 1 from mes.outbox where id=? and attempts=?", (oid, attempts)).fetchone():
-            return
+            return True
         # A retained alert may already have left for the previous receiver. Never show its
         # response as a delivery to the newly configured destination.
         if destination_revision == _hook_revision(db):
+            if error is None and _attempt_kind(notice) == "decision":
+                notice_follow.delivered(db, notice)
             if not _attempt_has_kind(db):
                 db.execute("alter table mes.delivery_attempts add column kind text")
             db.execute("""insert into mes.delivery_attempts(outbox_id,at,attempt,http_status,error,kind)
@@ -1692,6 +1788,7 @@ def _deliver_one(directory):
         else:
             db.execute("update mes.outbox set attempts=attempts+1,due=? where id=?",
                        (time.time() + retry_delay(attempts + 1), oid))
+    return True
 
 
 def dispatch(app):
@@ -1726,7 +1823,11 @@ def dispatch(app):
                             queue_alerts(file.parent)
                         except Exception:
                             logging.exception("Drift evidence unavailable")
-                        deliver(file.parent)
+                        # A change of a setting can concern many records at once: more than one notice in a round,
+                        # as long as the receiver takes them quickly.
+                        until = time.monotonic() + ROUND_SECONDS
+                        while deliver(file.parent) and time.monotonic() < until and not stop.is_set():
+                            pass
                 except Exception:
                     logging.exception("Decision delivery ledger unavailable")
     thread = threading.Thread(target=loop,name="InspectionWebhook",daemon=True)

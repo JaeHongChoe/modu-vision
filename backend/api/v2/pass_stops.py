@@ -132,7 +132,8 @@ def ended(record):
     returned = (record.get("sourceDecisionChanged") or {}).get("carriedDecision") or {}
     standing = verdicts.line(record)["standing"]
     return bool(returned.get("decision") == "OK" and not record.get("humanVerdict")
-                or standing["kind"] == "decided" and standing["restored"] and verdicts.passes(standing["decision"]))
+                or standing["kind"] == "decided" and standing["restored"] and verdicts.passes(standing["decision"])
+                or standing["kind"] is None and standing["lapsed"])
 
 
 def shown(code, assignment=None):

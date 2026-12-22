@@ -280,6 +280,7 @@ def _deliver_due(directory):
     ("frozen_camera", "카메라 멈춤 의심"),
     ("pass_copy_missing", "거둔 합격의 사본 없음"),
     ("line_pass_withdrawn", "라인 합격의 근거 판정 변경"),
+    ("passes_changed", "여러 기록의 합격 변경"),
 ])
 def test_camera_and_withdrawal_mail_stays_listed_until_redelivery(project, relay, monkeypatch, kind, title):
     api, base, directory, recipients = _alert_delivery(project, ["quality"], kind)
