@@ -32,6 +32,7 @@ def test_input_status_at_deadline(last, state, stopped):
     assert (row["lastPhotoAt"] is None) == (last is None)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_reentry_counts_only_new_confirmed_bundles(tmp_path):
     import time
     from backend.api.v2 import decision_records
@@ -782,6 +783,7 @@ def test_automatic_alert_readmission_respects_interval_and_first_failure(tmp_pat
         assert db.execute("select id from mes.failed_alerts order by id").fetchall() == [(2,), (3,)]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_publication_checks_the_current_stored_evaluation_minimum(server, monkeypatch):
     from backend.api.v2 import decision_records, line_inference, store
     from backend.tests.test_api_v2 import create
@@ -816,6 +818,7 @@ def test_line_publication_checks_the_current_stored_evaluation_minimum(server, m
     assert publish()["verdict"] == "재검"
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("source", ["upload", "folder", "watch", "line"])
 @pytest.mark.parametrize(("change", "model_call", "expected"), [
     ("none", "OK", "합격"), ("minimum", "OK", "재검"), ("evaluation", "OK", "재검"),

@@ -22,6 +22,9 @@ from backend.tests.test_crosscheck_verdict_second_2026_12_19 import (  # noqa: F
 )
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
+# Written for a pass by the model alone or an answer to the line, which this release ships closed.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 class Setup(RuntimeError):
     """The test could not build the situation it reproduces."""

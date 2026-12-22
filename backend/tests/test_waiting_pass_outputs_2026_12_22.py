@@ -23,6 +23,9 @@ from backend.tests.test_review_verdict_fixes_2026_12_18 import other_photo
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_verdict_enumeration import STATED
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 WAITS = ["second_check_pending"]
 
 

@@ -19,6 +19,9 @@ from backend.api.v2 import (decision_records, designation, inspection, inspectio
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixtures)
 from backend.tests.test_operating_model import _project, mark_designated
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 MODEL = "job_hold_reasons"
 SOURCES = ["upload", "folder", "watch", "line"]
 CASES = [

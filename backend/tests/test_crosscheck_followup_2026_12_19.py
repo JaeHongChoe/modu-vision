@@ -28,6 +28,7 @@ from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 # ------------------------------------------------------------------ both rules at an undo, the stricter one winning
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_undo_does_not_bring_back_a_pass_the_pass_invariant_does_not_allow(team, monkeypatch):  # noqa: F811
     app, api = team
     api.headers.update(login(api, "admin"))
@@ -66,6 +67,7 @@ def test_a_line_undo_does_not_bring_back_a_pass_the_pass_invariant_does_not_allo
     assert back.status_code == 200 and back.json()["verdict"] == "재검", back.text
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_inspection_undo_does_not_bring_back_a_pass_the_pass_invariant_does_not_allow(server, monkeypatch):  # noqa: F811
     app, api = server
     _, base, project = goodbad(app, api, "검사 되돌리기와 합격 불변식")

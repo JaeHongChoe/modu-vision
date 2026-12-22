@@ -72,6 +72,7 @@ def test_pass_candidates_stay_held_after_rejects(tmp_path):
         verdict="REVIEW", heldModelGood=True, reason="pass_candidate_held")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_reinspection_explains_an_inherited_review_after_the_gate_opens(tmp_path):
     from backend.api.v2.decision_reasons import reason_message
 

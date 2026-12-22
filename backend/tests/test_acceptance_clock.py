@@ -43,6 +43,7 @@ def test_a_session_ends_when_the_clock_jumps_past_its_limit_or_back_behind_its_l
     assert store.authenticate(session())["username"] == "admin"  # signing in again works on the new clock
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_sample_check_deadline_is_overdue_when_the_clock_jumps_either_way(tmp_path):
     import time
 

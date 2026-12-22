@@ -488,3 +488,23 @@ def test_a_gate_opened_by_stale_figures_is_still_reported_as_closed(tmp_path, va
             field_evidence._recount_stored_evidence(db)
             told = field_evidence.latest_recount(db)
         assert (told or {}).get("gatesClosed") == (1 if wrong else None)
+
+
+def test_the_recount_command_reads_a_gate_of_an_earlier_version_as_no_damage(tmp_path, values):
+    """The command runs in a process of its own, on the shipped values, over a gate an earlier version stored open."""
+    def recount():
+        found = subprocess.run([sys.executable, "scripts/rebuild/recompute_field_evidence.py", str(tmp_path)],
+                               capture_output=True, text=True, timeout=60)
+        return found.returncode, found.stdout.strip().splitlines()[-1]
+
+    values(True)
+    settings = config()
+    with decision_records.connection(tmp_path) as db:
+        seed_catches(db, settings, NEEDED)
+        stored = json.loads(db.execute("select gate from mes.field_policy where key=?", (settings["key"],)).fetchone()[0])
+    assert stored["verified"] and not stored["reviewAllNormal"]
+    assert recount() == (0, "0 mismatches")
+    with decision_records.connection(tmp_path) as db:   # a figure that is really wrong is still told
+        db.execute("update mes.field_policy set gate=? where key=?",
+                   (json.dumps(dict(stored, independentDefects=stored["independentDefects"] + 1)), settings["key"]))
+    assert recount() == (1, "1 mismatches")

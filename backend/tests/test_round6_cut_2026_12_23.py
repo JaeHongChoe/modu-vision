@@ -22,6 +22,9 @@ from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import first_pass, 
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import undo
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 @pytest.mark.parametrize("first, then, word", [("NG", "OK", "불합격"), ("OK", "NG", "재검")])
 def test_history_and_photo_name_the_same_word_after_an_undo(server, monkeypatch, first, then, word):  # noqa: F811

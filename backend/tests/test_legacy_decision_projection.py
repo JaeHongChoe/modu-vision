@@ -14,6 +14,9 @@ from backend.tests.test_field_evidence import config
 from backend.tests.test_inspection_runs import terminal
 from backend.tests.test_photo_input_safety import photo
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 @pytest.mark.parametrize("cause", ["model", "photo"])
 def test_upgrade_retracts_an_accept_before_queue_export_or_training(server, monkeypatch, cause):

@@ -15,6 +15,9 @@ from backend.tests.test_field_evidence import config
 from backend.tests.test_operating_model import _project, mark_designated
 from backend.api.v2 import decision_records as ledger
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 # --- F1: one invariant for every model type -------------------------------------------------------------------------
 

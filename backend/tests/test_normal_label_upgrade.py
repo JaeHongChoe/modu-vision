@@ -15,6 +15,9 @@ from backend.engine import getitune_runtime
 from backend.tests.test_api_v2 import server
 from backend.tests.test_day_one_routing import FakeClassifier, _held_project, _image, _inspect
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def older_project(server, monkeypatch, labels):
     app, api, pid, project = _held_project(server, monkeypatch, "classification")

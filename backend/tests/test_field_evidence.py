@@ -2,8 +2,13 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
+import pytest
+
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
+
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 
 def config(model="m", n=12, **extra):

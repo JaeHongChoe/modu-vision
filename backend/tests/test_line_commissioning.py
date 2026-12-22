@@ -86,6 +86,7 @@ def test_window_expires_and_is_bound_to_one_run_and_key(tmp_path):
         assert renewed["expiresAt"] == 1110 and line_commissioning.current(db, now=1100)["openedAt"] == 1061
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("audit", [True, False])
 def test_commissioning_draws_no_audit_sample(tmp_path, audit):
     """With the gate open and a 100% audit, production draws an audit sample; commissioning does not, and the

@@ -24,6 +24,9 @@ from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, mo
 from backend.tests.test_review_pace_2026_12_20 import held_run
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def _waiting_pass(team, monkeypatch, name):  # noqa: F811
     app, api = team

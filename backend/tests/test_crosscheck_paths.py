@@ -31,6 +31,9 @@ from backend.tests.test_crosscheck_verdict import (
 from backend.tests.test_getitune_journey import daemon, trained  # noqa: F401  (fixture)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 # What a person states to pass a line record whose photo was not kept.
 PART_CHECKED = dict(partChecked=True, note="부품을 꺼내 직접 확인했습니다.")
 
@@ -923,12 +926,8 @@ def good_only(api, pid, base):
     return [files[0][1], files[1][1]]
 
 
-@pytest.mark.parametrize("task,prepare,repeats", [
-    ("detection", boxes, True), ("segmentation", masks, True),
-    # A person's decision on a good-only model changes the calibration the next photo is scored against, so
-    # the evidence is no longer identical and nothing is repeated: every photo waits for a person again.
-    ("anomaly", good_only, False)])
-def test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decision(daemon, task, prepare, repeats):  # noqa: F811
+@pytest.mark.parametrize("task,prepare", [("detection", boxes), ("segmentation", masks), ("anomaly", good_only)])
+def test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decision(daemon, task, prepare):  # noqa: F811
     if not Path(os.environ.get("MODU_GETITUNE_PYTHON", "")).is_file():
         pytest.skip("MODU_GETITUNE_PYTHON is not configured with the isolated engine interpreter")
     if task == "anomaly" and not (Path(os.environ.get("MODU_ANOMALY_PYTHON", "")).is_file()
@@ -974,17 +973,11 @@ def test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decisio
     copy = again[chosen["name"]]
     others = [p for p in again.values() if p["name"] != chosen["name"]]
     assert all(p["decision"] is None and p["verdict"] in ("REVIEW", "NG") for p in others), others
-    if repeats:
-        # The same photo in the next inspection repeats that pass on identical evidence, and only that photo.
-        assert copy["decision"] == "OK" and copy["decisionSourceRun"] == first.rsplit("/", 1)[1], copy
-        assert after["counts"].get("OK", 0) == 1
-    else:
-        assert copy["decision"] is None and copy["verdict"] == "REVIEW" and after["counts"].get("OK", 0) == 0, copy
-    # The person takes the pass back: a repeat returns to review, and the next inspection passes nothing.
+    # No pass is carried (C1): the same photo in the next inspection waits for a person again, on identical evidence too.
+    assert copy["decision"] is None and copy["verdict"] in ("REVIEW", "NG") and copy["decisionSourceRun"] is None, copy
+    assert after["counts"].get("OK", 0) == 0
+    # The person rejects it after all: nothing becomes a pass, here or in the next inspection.
     assert decide(api, first, status, chosen["id"], "NG", 1, override=True).status_code == 200
-    if repeats:
-        returned = next(p for p in api.get(second + "/photos").json()["items"] if p["id"] == copy["id"])
-        assert returned["decision"] is None and returned["returnedFor"] == "source_decision_changed", returned
     assert api.get(second).json()["counts"].get("OK", 0) == 0
     third, final, last = inspect()
     row = last[chosen["name"]]

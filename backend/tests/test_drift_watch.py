@@ -18,6 +18,9 @@ from backend.api.v2.drift_reference import evaluation_score, from_rows, ledger_c
 from backend.tests.test_api_v2 import create, server  # noqa: F401  (server is a module fixture)
 from scripts.rebuild import simulate_drift_watch as sim
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 # ---------------------------------------------------------------- measures on known distributions
 
 

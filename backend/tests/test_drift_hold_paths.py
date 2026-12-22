@@ -19,6 +19,8 @@ import json
 import random
 from pathlib import Path
 
+import pytest
+
 from backend.api.v2 import carried, decision_records, designation, drift_watch as watch, field_evidence, inspection
 from backend.api.v2 import line_inference, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
@@ -27,6 +29,9 @@ from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_verdict import (
     goodbad, model_pass, passed, rows, stand_in, terminal, upload)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+
+# Written for a pass by the model alone or an answer to the line, which this release ships closed.
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 NOTE = "카메라와 조명을 점검했습니다."
 

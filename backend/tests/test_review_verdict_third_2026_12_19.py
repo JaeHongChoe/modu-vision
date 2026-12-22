@@ -12,6 +12,7 @@ import threading
 import time
 from contextlib import contextmanager
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.api.v2 import carried, decision_records, inspection, live_copies, store
@@ -32,6 +33,9 @@ from backend.tests.test_crosscheck_verdict import (
 )
 from backend.tests.test_review_verdict_fixes_2026_12_18 import carried_line_pass, index_rows
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+
+# Written for a pass by the model alone or an answer to the line, which this release ships closed.
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 
 class Setup(RuntimeError):

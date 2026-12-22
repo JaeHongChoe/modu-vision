@@ -144,6 +144,7 @@ def register_test_models(app, pid, *models):
             store.add_job(state, model, "training", last_state="done")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_worker_carry_block_and_resolution(server, monkeypatch):
     import csv
     import io
@@ -429,6 +430,7 @@ def test_held_model_any_difference_requires_review(server, monkeypatch, change):
     assert row["needsReview"] and status["state"] == "needs_review" and status["needsReviewCount"] == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_audit_sample_is_reviewed_again_and_recorded_separately(server, monkeypatch):
     from backend.api.v2 import field_evidence
     from backend.tests.test_api_v2 import png
@@ -474,6 +476,7 @@ def test_carried_rows_never_count_in_field_summary():
     assert evidence.summarize([original, carried, later]) == evidence.summarize([original, later])
     assert evidence.summarize([original, carried, later])["caught"] == 2
 
+@pytest.mark.usefixtures("opened_release")
 def test_running_inspection_uses_new_target_on_next_photo(server, monkeypatch):
     from backend.api.v2 import decision_records, field_evidence, inspection
     from backend.tests.test_api_v2 import png
@@ -518,6 +521,7 @@ def test_running_inspection_uses_new_target_on_next_photo(server, monkeypatch):
     assert api.get(base).json()["passesBeforeTightening"] == [old_id]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_review_can_confirm_or_overturn_an_automatic_detection_reject(server, monkeypatch):
     from backend.api.v2 import inspection
     from backend.tests.test_api_v2 import png
@@ -560,6 +564,7 @@ def test_review_can_confirm_or_overturn_an_automatic_detection_reject(server, mo
         assert event["decision"] == verdict
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_automatic_pass_needs_the_carried_decision_rule_and_the_pass_invariant_to_allow_it(server, monkeypatch):
     """Two independent rules guard a pass: the people's standing word on the pixels (carried decisions) and the pass
     invariant of the task type. Either one withdrawing leaves the photo with a person."""

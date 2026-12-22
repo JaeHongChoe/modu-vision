@@ -132,6 +132,7 @@ def test_c01_stored_camera_jpeg_is_not_an_input_issue(tmp_path):
     assert original_input.stored_issue(path) is None
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_t02_passes_before_a_mid_run_tightening_are_still_listed(server, monkeypatch):  # noqa: F811
     """RA2-T02: test_inspection_carry.test_running_inspection_uses_new_target_on_next_photo fails on the branch at
     the fieldAssignment assertion. This variant drops that assertion and checks only the safety outcome: the

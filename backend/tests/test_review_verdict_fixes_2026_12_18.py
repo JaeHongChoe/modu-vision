@@ -31,6 +31,9 @@ from backend.tests.test_crosscheck_verdict import (
     allow_exception, decide, disagree, goodbad, held_pass, model_pass, passed, stand_in, terminal, upload)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 # ------------------------------------------------------------------ RV-1: restore of a backup taken while people work
 

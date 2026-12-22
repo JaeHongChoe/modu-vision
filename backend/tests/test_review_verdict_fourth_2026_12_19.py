@@ -12,6 +12,7 @@ import json
 import sqlite3
 from contextlib import closing
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.api.v2 import carried, decision_records, inspection, store
@@ -32,6 +33,9 @@ from backend.tests.test_crosscheck_verdict import (
 )
 from backend.tests.test_review_verdict_fixes_2026_12_18 import index_rows
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+
+# Written for a pass by the model alone or an answer to the line, which this release ships closed.
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 def xfail(test):
     """Each test was a strict expected failure until its finding was fixed; it now guards the fix."""

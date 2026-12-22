@@ -281,6 +281,7 @@ def test_inspection_masks_the_model_input_and_sends_outside_findings_to_review(s
     assert np.array_equal(original, rgb_of(api.get(row["previewUrl"]).content))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_run_holds_passes_when_the_model_was_not_evaluated_with_the_region(server, monkeypatch):
     _, api = server
     pid = create(api, "영역 보류")

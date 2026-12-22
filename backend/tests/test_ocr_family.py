@@ -112,6 +112,7 @@ def test_reader_catalogue_distinguishes_installed_reader_and_training(server, mo
         assert large["trainable"] is False
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_reader_api(server, monkeypatch, tmp_path, provision_ocr):
     _, api = server
     monkeypatch.setenv("MODU_OCR_WEIGHTS", str(tmp_path))

@@ -17,6 +17,9 @@ from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, review
 from backend.tests.test_team_server import team  # noqa: F401
 from backend.tests.test_verdict_enumeration import STATED, _restart
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 REASON = "부품을 다시 확인하였으며 표면 얼룩으로 판단합니다."
 
 

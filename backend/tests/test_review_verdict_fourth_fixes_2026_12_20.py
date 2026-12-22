@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from backend.api.v2 import carried, decision_records, inspection, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import photo, run_id
@@ -12,6 +14,9 @@ from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa
 from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, passed, stand_in, terminal, upload
 from backend.tests.test_review_verdict_fourth_2026_12_19 import restart, stored
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 
 def test_rv4_5_an_earlier_versions_confirmed_line_repeat_is_linked_again_from_its_first_answer(team, monkeypatch):  # noqa: F811

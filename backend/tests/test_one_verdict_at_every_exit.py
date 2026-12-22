@@ -45,6 +45,9 @@ from backend.tests.test_waiting_pass_outputs_2026_12_22 import (  # noqa: F401  
     STATED, Receiver, line, percent, second_person,
 )
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 PASS, REVIEW, REJECT = "합격", "재검", "불합격"
 DEFECT, GOOD = dict(verdict="NG"), dict(verdict="OK", visibleMs=600, **STATED)
 TAKEN_BACK = dict(verdict=None)
@@ -1519,6 +1522,7 @@ NOT_ASKED = {
         **REPEATS,
         line_own: "the answer is taken back when somebody rejects the picture, and compared again at each resend",
         line_person: "not asked today: a later reject of the same picture elsewhere is for fx-linehard-1 at its turn"},
+    "release": {**REPEATS, line_person: LOOKED, photo_person: LOOKED},
 }
 
 

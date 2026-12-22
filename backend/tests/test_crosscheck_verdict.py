@@ -19,6 +19,9 @@ from backend.api.v2 import inspection, store
 from backend.tests.test_api_v2 import create, imported, png, server, train  # noqa: F401  (fixture)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def project_of(app, pid):
     from backend.api.routes_project import _load_project_unfenced

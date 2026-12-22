@@ -27,6 +27,9 @@ from backend.tests.test_team_server import team  # noqa: F401
 from backend.tests.test_verdict_enumeration import STATED, _as_an_earlier_version_left_it
 from backend.tests.test_verdict_settlement_2026_12_20 import settle
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def receipt(project, run):
     return inspection.home(project) / run_id(run) / "run.sqlite"

@@ -12,6 +12,9 @@ from backend.tests.test_crosscheck_verdict_second_2026_12_19 import (  # noqa: F
 )
 from backend.tests.test_team_server import team  # noqa: F401
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 @pytest.mark.parametrize("during", [False, True], ids=["queued", "after_read"])
 def test_reject_before_transport(reviewers, line, monkeypatch, during):

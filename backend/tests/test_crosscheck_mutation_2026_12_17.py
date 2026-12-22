@@ -5,11 +5,16 @@ named comparison, guard or default is broken. See docs/rebuild/crosscheck-mutati
 """
 import itertools
 
+import pytest
+
 from backend.api.v2 import anomaly, classification_gate, sequential_gate, verdict
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
+
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 
 def test_detection_box_exactly_at_the_review_floor_goes_to_review():

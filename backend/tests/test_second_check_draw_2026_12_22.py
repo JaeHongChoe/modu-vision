@@ -21,6 +21,9 @@ from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa
 from backend.tests.test_crosscheck_paths import until, watching  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, passed, stand_in, terminal, upload
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def test_an_inspection_pass_waiting_for_its_second_person_keeps_waiting_when_the_percentage_is_lowered(
         server, monkeypatch):  # noqa: F811

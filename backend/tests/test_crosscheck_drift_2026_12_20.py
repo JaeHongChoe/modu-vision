@@ -20,6 +20,9 @@ from backend.tests.test_field_evidence import config, confirm, inspect, opened, 
 from backend.tests.test_operating_model import _designate, _project, _train_pair
 from backend.tests.test_team_server import login, team  # noqa: F401
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 class Unsafe(Exception):
     pass

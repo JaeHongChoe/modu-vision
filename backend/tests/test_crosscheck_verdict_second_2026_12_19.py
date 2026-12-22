@@ -18,6 +18,9 @@ from backend.tests.test_crosscheck_verdict import (
 from backend.tests.test_team_server import login, team  # noqa: F401
 from backend.tests.test_verdict_enumeration import STATED, _copy, _people, _put_back, _restart
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 class Unsafe(AssertionError):
     """Only a failed product check can satisfy an expected failure."""

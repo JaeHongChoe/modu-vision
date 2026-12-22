@@ -16,6 +16,7 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.api.v2 import decision_records, inspection, review_queue, store
@@ -115,6 +116,7 @@ def test_a_hasty_pass_is_refused_a_hasty_reject_accepted_and_the_value_kept_with
     assert mine == dict(reviewer="검사자", decisions=3, underOneSecond=2, unmeasured=1)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_record_takes_the_same_rule_and_is_counted_with_the_photos(team, monkeypatch):  # noqa: F811
     app, api = team
     api.headers.update(login(api, "admin"))

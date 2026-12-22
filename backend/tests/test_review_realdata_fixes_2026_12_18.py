@@ -169,6 +169,7 @@ def test_a_miss_rate_target_looser_than_the_default_is_refused_and_a_stricter_on
     assert created.status_code == 422 and created.json()["code"] == "miss_rate_target_too_loose"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_looser_target_stored_earlier_is_never_in_force_is_reset_on_upgrade_and_closes_the_gate(server, tmp_path):
     app, api = server
     model = "job_loose_target"
@@ -367,6 +368,7 @@ def _sixth_look_alike(folder):
         return sixth, compared()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_capped_group_keeps_the_stored_evidence_equal_to_a_recount(tmp_path, monkeypatch):
     # Control: without the cap the sixth photo joins its group, the summary is recounted and the gate is held.
     monkeypatch.setattr(evidence, "BUNDLE_PHOTO_CAP", 10**6)
@@ -378,6 +380,7 @@ def test_a_capped_group_keeps_the_stored_evidence_equal_to_a_recount(tmp_path, m
     assert capped["same"] and capped["held"] == [True, True], capped
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_stored_evidence_equals_a_recount_after_every_step_with_the_cap_on(tmp_path):
     """The property behind R9: whatever the order of photos, look-alikes, confirmations and withdrawals, the stored
     summary is what a fresh recount of the records gives, and the gate it feeds is the same."""
@@ -417,6 +420,7 @@ def test_stored_evidence_equals_a_recount_after_every_step_with_the_cap_on(tmp_p
                    ) <= evidence.BUNDLE_PHOTO_CAP
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_upgrade_recounts_stored_evidence_and_closes_a_gate_that_no_longer_holds(tmp_path):
     """Evidence stored before the cap (or by the shortcut that skipped a recount) is rebuilt once; a gate open only on
     those figures closes, and the administrator is told how many."""
@@ -574,6 +578,7 @@ def test_the_number_of_releases_turned_off_stays_after_another_model_is_designat
 
 # --- S4: an interrupted reset of a loose target is never finished ------------------------------------------------------
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_target_reset_that_was_interrupted_is_finished_by_the_next_run(server, monkeypatch):
     from backend.api.v2 import decision_records as ledger
     app, api = server
@@ -612,6 +617,7 @@ def test_a_target_reset_that_was_interrupted_is_finished_by_the_next_run(server,
 
 # --- S5: the property test added for R9 never opens the gate ------------------------------------------------------------
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_recount_property_walk_reaches_an_open_gate(tmp_path, monkeypatch):
     streams = []
     assign = evidence.assign
@@ -629,6 +635,7 @@ def test_the_recount_property_walk_reaches_an_open_gate(tmp_path, monkeypatch):
 
 # --- S6: the reset of a loose target does not list what passed under it ---------------------------------------------
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_reset_of_a_loose_target_lists_the_decisions_that_passed_under_it(server):
     from backend.api.v2 import decision_records as ledger
     from backend.tests.test_field_evidence import confirm, inspect

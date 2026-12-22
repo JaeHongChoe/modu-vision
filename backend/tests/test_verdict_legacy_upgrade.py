@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from backend.api.v2 import carried, decision_records, inspection, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import forget_index, photo, run_id
@@ -16,6 +18,9 @@ from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa
 from backend.tests.test_crosscheck_verdict import (
     allow_exception, decide, goodbad, model_pass, passed, stand_in, terminal, upload)
 from backend.tests.test_review_verdict_fixes_2026_12_18 import closing_connection
+
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 
 def _line(db):
