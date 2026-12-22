@@ -2,6 +2,8 @@ import type {
   AdminSummary,
   BackupOverview,
   BackupRecord,
+  CopyReport,
+  CopyReports,
   PendingUpload,
   PretrainedFile,
   PretrainedFiles,
@@ -11,12 +13,14 @@ import type {
  * 관리자 설정: 검출·분할의 승인된 사전 학습 파일(올리기·서버 경로 등록), 관리 요약, 백업 기록.
  * 서버 계약: GET /server/pretrained, POST /server/pretrained/{recipe}/uploads,
  * PUT /server/pretrained/uploads/{id}?offset=, POST …/complete, POST /server/pretrained/{recipe}/approval,
- * GET /server/admin-summary, GET /server/backups.
+ * GET /server/admin-summary, GET /server/backups, GET /server/copy-reports.
  */
 export type {
   AdminSummary,
   BackupOverview,
   BackupRecord,
+  CopyReport,
+  CopyReports,
   PendingUpload,
   PretrainedFile,
   PretrainedFiles,
@@ -49,4 +53,6 @@ export interface SetupApi {
   approveInstalledPretrained(recipe: string, licenceNote: string): Promise<PretrainedFiles>;
   getAdminSummary(alertOffset?: number): Promise<AdminSummary>;
   getBackups(): Promise<BackupOverview>;
+  /** 관리자 전용. 출력 폴더마다 마지막 점검에서 지운 사본과 남긴 사본 */
+  getCopyReports(): Promise<CopyReports>;
 }

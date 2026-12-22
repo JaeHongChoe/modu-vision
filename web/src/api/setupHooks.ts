@@ -11,6 +11,7 @@ export const setupKeys = {
   pretrained: ['pretrainedFiles'] as const,
   summary: ['adminSummary'] as const,
   backups: ['serverBackups'] as const,
+  copyReports: ['copyReports'] as const,
 };
 
 /** 검출·분할의 승인된 사전 학습 파일 상태. 서버가 제공하지 않으면(가짜 어댑터 밖의 옛 서버) 읽지 않는다. */
@@ -101,6 +102,17 @@ export function useBackups() {
   return useQuery({
     queryKey: setupKeys.backups,
     queryFn: () => (site as NonNullable<typeof site>).getBackups(),
+    enabled: Boolean(site),
+    refetchInterval: 60_000,
+  });
+}
+
+/** 서버는 한 시간마다 점검한다. */
+export function useCopyReports() {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: setupKeys.copyReports,
+    queryFn: () => (site as NonNullable<typeof site>).getCopyReports(),
     enabled: Boolean(site),
     refetchInterval: 60_000,
   });

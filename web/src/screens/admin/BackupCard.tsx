@@ -77,8 +77,30 @@ export function BackupCard() {
                   <td>{formatEventTime(b.scheduledFailureAt)}</td>
                 </tr>
               )}
+              <tr>
+                <th scope="row">{M.files}</th>
+                <td>
+                  {b.files ? M.filesTotal(b.files.count, formatGiB(b.files.bytes)) : M.unknownTime}
+                </td>
+              </tr>
             </tbody>
           </table>
+          {b.files ? (
+            <p className="small muted">
+              {b.files.keptCount > 0 &&
+                M.filesKept(b.files.keptCount, formatGiB(b.files.keptBytes))}{' '}
+              {M.filesScope}
+            </p>
+          ) : (
+            <p role="status" className="prelabel-note warn">
+              {M.filesUnknown}
+            </p>
+          )}
+          {b.files?.nextFits === false && (
+            <p role="alert" className="prelabel-note warn">
+              {M.lowSpace}
+            </p>
+          )}
           {b.schedule === 'unknown' && (
             <p role="status" className="prelabel-note warn">
               {M.unknownSchedule}
@@ -241,6 +263,9 @@ export function BackupCard() {
                           <ArchiveName archive={row.archive} />
                         )}
                         {row.error ? <span className="small muted"> · {row.error}</span> : null}
+                        {!!row.skippedFiles && (
+                          <div className="small muted">{M.skipped(row.skippedFiles)}</div>
+                        )}
                         {row.result === 'failed' && row.photoProjectId && (
                           <div>
                             <Link

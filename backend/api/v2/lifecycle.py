@@ -137,9 +137,10 @@ class ServerDiskReport(DiskReport):
 
 
 def backup_finished_at(root):
+    """When the last backup succeeded, as that backup recorded it. The name of an archive proves nothing: a cut one has
+    the same name. An installation without a record is told that its backup is overdue until the next one succeeds."""
     from backend.team_restore import BACKUP_STATUS, read_backup_metadata
 
-    finished = None
     try:
         record = read_backup_metadata(root, BACKUP_STATUS)
         if record is not None:
@@ -149,23 +150,7 @@ def backup_finished_at(root):
             return recorded if recorded.tzinfo is not None else None
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
-    # Before the status record existed, the timer and upgrade tool used these archive names.
-    backups = root / "backups"
-    for folder, pattern in (
-        (backups / "scheduled", r"\d{8}T\d{15}Z\.tar\.gz"),
-        (backups, r"\d{8}T\d{6}Z-[0-9a-f]{12}-\w+\.tar\.gz"),
-    ):
-        if folder.is_symlink():
-            continue
-        for archive in folder.glob("*.tar.gz"):
-            if archive.is_symlink() or not archive.is_file() or not re.fullmatch(pattern, archive.name):
-                continue
-            try:
-                at = datetime.fromtimestamp(archive.stat().st_mtime, timezone.utc)
-            except (OSError, ValueError, OverflowError):
-                continue
-            finished = max(finished, at) if finished is not None else at
-    return finished
+    return None
 
 
 def backup_timer_enabled():

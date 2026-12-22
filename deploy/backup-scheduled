@@ -15,18 +15,5 @@ trap 'touch -- "$failure"' ERR
 stamp=$(date -u +%Y%m%dT%H%M%S%NZ)
 MV_BACKUP_KIND=scheduled deploy/backup --stop-service "$folder/$stamp.tar.gz"
 rm -f -- "$failure"
-# Only rotate timestamp-named scheduled archives, after successful backup.
-"${VISION_AI_PYTHON:-.team-backend/bin/python}" -c '
-from pathlib import Path
-import re
-import sys
-
-backups = sorted(
-    (path for path in Path(sys.argv[1]).iterdir()
-     if not path.is_symlink() and path.is_file()
-     and re.fullmatch(r"\d{8}T\d{15}Z\.tar\.gz", path.name)),
-    reverse=True,
-)
-for expired in backups[int(sys.argv[2]):]:
-    expired.unlink()
-' "$folder" "$keep"
+# Only scheduled archives rotate, after a successful backup, in the order of their success and never the one just made.
+"${VISION_AI_PYTHON:-.team-backend/bin/python}" -m backend.backup_rotation "$root" "$keep" "$stamp.tar.gz"

@@ -31,6 +31,8 @@ export const summary = {
     withoutLogin: (count: number) =>
       `사용 허용 계정 중 로그인 방법 없음 ${ko(count)}명 · 임시 비밀번호가 필요합니다.`,
     pending: (n: number) => `임시 비밀번호 변경 대기 ${ko(n)}명`,
+    proxyAddress:
+      '역방향 프록시가 접속한 기기의 주소를 보내지 않습니다. 로그인 시도 한도를 모든 사용자가 함께 씁니다. 프록시 설정에 X-Forwarded-For 머리글을 추가하십시오.',
   },
   storage: {
     title: '저장 공간',
@@ -46,6 +48,7 @@ export const summary = {
       '단일 사용자 설치에는 서버 백업 예약이 없습니다. 백업 방법은 관리자 안내를 확인하십시오.',
     last: (when: string | null) => (when ? `마지막 성공 ${when}` : '성공한 백업 기록 없음'),
     next: (when: string | null) => (when ? `다음 예약 ${when}` : '예약 켜짐 · 다음 시각 확인 불가'),
+    lowSpace: '디스크 여유 공간이 부족해 다음 백업이 실패할 수 있습니다.',
     off: '예약 꺼짐. 시범 운영에는 예약 백업이 필요합니다.',
     unknown: '예약 상태를 확인할 수 없습니다.',
     latestFailed: (when: string | null) =>
@@ -217,9 +220,8 @@ export const pretrained = {
   received: '파일을 모두 받았습니다. 승인 근거를 기록하면 서버가 전체 해시를 확인하고 설치합니다.',
   noteLabel: '라이선스와 승인 근거',
   noteHint:
-    '게시자의 라이선스 표기, 검토한 사람과 날짜, 사용 범위를 적으십시오. 앞뒤 공백을 뺀 1~1,000자가 승인 기록에 남습니다.',
-  notePlaceholder:
-    '예: 게시자의 Apache-2.0 표기 확인(2026-12-12, 품질팀). 사내 검사 모델 학습에만 사용.',
+    '모델 코드와 가중치, 학습 자료의 사용 조건을 각각 확인한 뒤 게시자 표기, 검토한 사람과 날짜, 허용된 사용 범위를 적으십시오. 앞뒤 공백을 뺀 1~1,000자가 승인 기록에 남습니다.',
+  notePlaceholder: '모델 코드 … / 가중치 … / 학습 자료 … / 검토자와 검토일 … / 허용된 사용 범위 …',
   noteMissing: '라이선스와 승인 근거를 입력하십시오.',
   noteUnreadable: '승인 근거에 읽을 수 있는 문자를 입력하십시오.',
   approve: '해시 확인 후 승인',
@@ -263,7 +265,43 @@ export const pretrainedPath = {
     '승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 사용할 수 없습니다. 서버 실행 설정에서 사전 학습을 켠 뒤 승인된 파일로 다시 학습하십시오.',
 };
 
+/** 저장 공간: 출력 폴더의 검사 사본 정리 결과. 서버가 기록한 사본만 자동으로 지운다. */
+export const copyReports = {
+  title: '검사 사본 정리',
+  lead: '서버가 출력 폴더에 직접 기록한 사본만 보관 기한이 지나면 지웁니다. 기록이 없는 사본은 자동으로 지우지 않으므로 필요 없으면 서버에서 직접 지우십시오.',
+  loading: '검사 사본 정리 결과를 읽는 중입니다.',
+  failed: '검사 사본 정리 결과를 읽지 못했습니다.',
+  empty: '등록한 출력 폴더가 없습니다.',
+  days: '보관 기한',
+  daysValue: (days: number) => (days ? `${ko(days)}일` : '자동으로 지우지 않음'),
+  checked: '마지막 점검',
+  notChecked: '아직 점검하지 않음',
+  removed: '지운 사본',
+  removedValue: (last: number, total: number, when: string | null) =>
+    total
+      ? `마지막 점검 ${ko(last)}장 · 누적 ${ko(total)}장${when ? ` · 최근 삭제 ${when}` : ''}`
+      : '없음',
+  left: '남긴 사본',
+  leftNone: '없음',
+  reasons: {
+    not_expired: '보관 기한 전',
+    changed: '저장한 뒤 바뀌었거나 다른 파일로 교체됨',
+    input: '입력 폴더 안에 있음',
+    folder_changed: '출력 폴더가 다른 폴더로 바뀜',
+    unavailable: '읽거나 지울 수 없음',
+  } as Record<string, string>,
+  leftValue: (reason: string, count: number) => `${reason} ${ko(count)}장`,
+  unrecorded: '기록이 없는 사본',
+  unrecordedValue: (count: number | null, when: string | null) =>
+    count === null ? '아직 세지 않음' : `${ko(count)}장${when ? ` · ${when} 확인` : ''}`,
+  unrecordedNote:
+    '이전 버전이 만들었거나 사람이 옮긴 사본입니다. 자동으로 지우지 않습니다. 필요 없는 사본은 아래 위치에서 확인한 뒤 직접 지우십시오.',
+  folders: (names: string[], more: boolean) => `위치: ${names.join(', ')}${more ? ' 등' : ''}`,
+};
+
 export const backups = {
+  skipped: (count: number) =>
+    `제품이 만든 자료가 아닌 파일 ${ko(count)}개 제외. 이름은 백업을 실행한 서버의 출력에 있습니다.`,
   title: '백업',
   lead: '서버에서 실행한 수동·예약·업그레이드 전 백업을 최근 20건까지 표시합니다. 복원 시점과 백업 성공 시점은 별도입니다.',
   single:
@@ -283,6 +321,14 @@ export const backups = {
         ? '꺼짐'
         : '상태 확인 불가',
   scheduledFailure: '예약 실패',
+  files: '백업 파일 전체 크기',
+  filesTotal: (count: number, size: string) => (count ? `${ko(count)}개 · ${size}` : '없음'),
+  filesKept: (count: number, size: string) =>
+    `이 중 직접 실행한 백업과 업그레이드 전 백업 ${ko(count)}개 · ${size}는 자동으로 지우지 않습니다. 필요한 백업을 다른 디스크에 옮겨 확인한 뒤 서버에서 정리하십시오.`,
+  filesScope: '서버의 기본 백업 폴더만 셉니다. 다른 위치에 만든 백업은 따로 확인하십시오.',
+  filesUnknown: '백업 폴더를 읽지 못해 크기를 확인할 수 없습니다. 서버에서 확인하십시오.',
+  lowSpace:
+    '디스크 여유 공간이 부족해 다음 백업이 실패할 수 있습니다. 오래된 백업을 다른 디스크로 옮겨 공간을 확보하십시오.',
   none: '기록 없음',
   unknownTime: '확인 불가',
   off: '예약이 꺼져 있습니다. 시범 운영에는 예약 백업이 필요합니다. 관리자 안내의 백업 절에 따라 예약을 켜십시오.',
@@ -308,7 +354,7 @@ export const backups = {
   unknownDigest: '백업 파일 해시 미확인',
   snapshot: (when: string | null) => `백업 기준 시각 ${when ?? '확인 불가'}`,
   latestDecision: (when: string) => `마지막 판정 시각 ${when}`,
-  decisionScope: '판정 번호별 첫 판정 기준 · 시험 검사 포함 · 판정 수정 시각 제외',
+  decisionScope: '판정 번호별 첫 판정 기준 · 비운영 검사 포함 · 판정 수정 시각 제외',
   decisionsVerified: '결정 기록 파일 해시 일치',
   decisionsUnknown: '결정 기록 파일 해시 미확인',
   noDecisions: '복원한 판정 없음',
@@ -339,6 +385,8 @@ export const backups = {
   resetItems: {
     assistant: '도우미 설정에서 도우미 키를 다시 저장하고 연결을 시험하십시오.',
     service: '서비스 설정에서 메일과 사내 계정 로그인 등에 쓰는 비밀 파일과 폴더를 확인하십시오.',
+    subscription:
+      '개인 도우미 구독 연결은 백업하지 않았습니다. 개인 구독을 쓰던 구성원에게 도우미 설정에서 각자 다시 연결하도록 알리십시오.',
     tls: 'TLS 개인 키 등 제외된 개인 키를 서비스 설정에 맞게 준비하십시오.',
     webhook:
       '판정 통보 주소를 다시 저장하고 새 서명 암호를 수신 시스템에 등록한 뒤 ‘시험 전송’을 눌러 시험 통보가 수신 서버에 도착했는지 확인하십시오.',

@@ -6,6 +6,7 @@ import {
   useVerifyPhotos,
   type TransferProgress,
   useProjectDisk,
+  useProject,
   useProjects,
   useRetention,
   useServerDisk,
@@ -20,6 +21,7 @@ import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { ReadFailure } from '../StorageReadNotice';
 import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
 import { BackupCard } from './BackupCard';
+import { CopyReportCard } from './CopyReportCard';
 import { useSettingsAnchor } from './useSettingsAnchor';
 import {
   diskCapacity,
@@ -53,6 +55,11 @@ export function StoragePanel() {
   }, [projects.data, projects.isError, linked, initial]);
   const project = projects.data?.find((p) => p.id === requested);
   const projectId = project?.id;
+  const target = useProject(projectId);
+  const name =
+    target.isSuccess && !target.isFetching && target.data.id === projectId
+      ? target.data.name
+      : undefined;
   const missing = (linked !== null || !!initial) && !projectId;
   const requestedMissing = projects.isError || (projects.isSuccess && missing);
   const missingHeading = hash === '#retention-title' ? 'retention-title' : 'originals-title';
@@ -84,6 +91,7 @@ export function StoragePanel() {
         )}
       </section>
       <BackupCard />
+      <CopyReportCard />
       <section aria-labelledby="disk-project" className="stack">
         <h2 id="disk-project" className="h3">
           {requestedMissing ? (
@@ -127,14 +135,23 @@ export function StoragePanel() {
                   )}
                   {projects.data.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name}
+                      {p.id === projectId
+                        ? (name ?? (target.isError ? M.missing : M.targetLoading))
+                        : p.name}
                     </option>
                   ))}
                 </select>
               </label>
             )}
+            {project && target.isError && (
+              <ReadFailure
+                error={target.error}
+                message={M.targetFailed}
+                onRetry={() => void target.refetch()}
+              />
+            )}
             {project && (
-              <ProjectStorage key={project.id} projectId={project.id} projectName={project.name} />
+              <ProjectStorage key={project.id} projectId={project.id} projectName={name} />
             )}
           </>
         )}
@@ -143,7 +160,13 @@ export function StoragePanel() {
   );
 }
 
-function ProjectStorage({ projectId, projectName }: { projectId: string; projectName: string }) {
+function ProjectStorage({
+  projectId,
+  projectName,
+}: {
+  projectId: string;
+  projectName: string | undefined;
+}) {
   const disk = useProjectDisk(projectId);
   const retention = useRetention(projectId);
   useSettingsAnchor('originals-title', !disk.isPending && !retention.isPending);
@@ -161,7 +184,7 @@ function ProjectStorage({ projectId, projectName }: { projectId: string; project
         projectName={projectName}
         transfer={retention.isSuccess ? retention.data.originalTransfer : undefined}
       />
-      <RetentionCard projectId={projectId} retention={retention} />
+      <RetentionCard projectId={projectId} retention={retention} targetKnown={!!projectName} />
     </>
   );
 }
@@ -269,8 +292,10 @@ type PolicyEdit = { previous: number | null; on: boolean; count: string };
 function RetentionCard({
   projectId,
   retention,
+  targetKnown,
 }: {
   projectId: string;
+  targetKnown: boolean;
   retention: ReturnType<typeof useRetention>;
 }) {
   const save = useSetRetention(projectId);
@@ -286,7 +311,8 @@ function RetentionCard({
   const stale =
     (draft && keep !== undefined && previous !== keep) ||
     (save.error instanceof ApiError && save.error.code === 'retention_changed');
-  const disabled = save.isPending || retention.isError || !!stale || keep === undefined;
+  const disabled =
+    !targetKnown || save.isPending || retention.isError || !!stale || keep === undefined;
   const edit = (change: Partial<Pick<PolicyEdit, 'on' | 'count'>>) => {
     save.reset();
     setDraft({ ...current, ...change });
@@ -413,14 +439,14 @@ function OriginalsCard({
   transfer,
 }: {
   projectId: string;
-  projectName: string;
+  projectName: string | undefined;
   transfer: TransferProgress | undefined;
 }) {
   const verify = useVerifyPhotos(projectId);
   const reindex = useReindexPhotos(projectId);
   const preview = usePreviewPhotoReindex(projectId);
-  const busy = verify.isPending || reindex.isPending || preview.isPending;
-  const plan = reviewedReindex(preview.data, projectName) ? preview.data : null;
+  const busy = !projectName || verify.isPending || reindex.isPending || preview.isPending;
+  const plan = projectName && reviewedReindex(preview.data, projectName) ? preview.data : null;
   const error = verify.error ?? preview.error ?? reindex.error;
   const newIds = reindex.isSuccess ? reindex.variables.added + reindex.variables.changed : 0;
   const liveError = error instanceof ApiError && error.code === 'photo_integrity';
@@ -432,9 +458,11 @@ function OriginalsCard({
         </h3>
         <CardHelpLink card="originals" />
       </div>
-      <p className="small">
-        <bdi>{O.project(projectName, projectId)}</bdi>
-      </p>
+      {projectName && (
+        <p className="small">
+          <bdi>{O.project(projectName, projectId)}</bdi>
+        </p>
+      )}
       <p className="small muted">{O.lead}</p>
       {transfer && <TransferLine transfer={transfer} />}
       <div className="row">
@@ -455,7 +483,7 @@ function OriginalsCard({
           onClick={() => {
             verify.reset();
             reindex.reset();
-            preview.mutate();
+            if (projectName) preview.mutate(projectName);
           }}
         >
           {reindex.isPending ? O.reindexing : preview.isPending ? O.previewing : O.reindex}
@@ -488,7 +516,7 @@ function OriginalsCard({
           title={O.reindexTitle}
           body={
             <span className="stack">
-              <bdi>{O.project(projectName, projectId)}</bdi>
+              <bdi>{O.project(plan.projectName, projectId)}</bdi>
               <strong>{O.total(plan)}</strong>
               <span className={plan.missing || plan.changed ? 'warn-text' : ''}>
                 {O.changes(plan)}

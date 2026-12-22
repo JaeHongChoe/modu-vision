@@ -2,8 +2,11 @@
 
 from datetime import datetime, timezone
 import hashlib
+import os
 from pathlib import Path
+import re
 import sqlite3
+import stat
 import subprocess
 import time
 from typing import Literal, NamedTuple
@@ -174,6 +177,8 @@ class BackupRecord(BaseModel):
     photos: int | None = Field(default=None, ge=0, strict=True)
     models: int | None = Field(default=None, ge=0, strict=True)
     decisions: int | None = Field(default=None, ge=0, strict=True)
+    # Files in the data folder that the product did not write: they are not in this backup.
+    skippedFiles: int | None = Field(default=None, ge=0, strict=True)
     error: str | None = None
     # Only attached to a known project's photo failure. Never infer a link from an error message.
     photoProjectId: str | None = Field(default=None, strict=True, pattern=r"^[A-Za-z0-9_.:-]{1,128}$")
@@ -214,7 +219,7 @@ class RestoreRecord(BaseModel):
     decisions: int = Field(ge=0, strict=True)
     modelFiles: int | None = Field(default=None, ge=0, strict=True)
     # Missing on old archives. These are categories excluded at backup time, never live setup status or paths.
-    resetItems: list[Literal["assistant", "service", "tls", "webhook"]] | None = None
+    resetItems: list[Literal["assistant", "service", "subscription", "tls", "webhook"]] | None = None
 
     @model_validator(mode="after")
     def validate_verification(self):
@@ -245,6 +250,17 @@ class RestoreRecord(BaseModel):
         return self
 
 
+class BackupFiles(BaseModel):
+    """What fills the installation's own backup folder. ``kept``: made by hand or before an upgrade, so nothing
+    deletes them but the administrator. Archives written elsewhere are not counted."""
+    count: int = Field(ge=0)
+    bytes: int = Field(ge=0)
+    keptCount: int = Field(ge=0)
+    keptBytes: int = Field(ge=0)
+    # Another backup of the largest size found here would leave less than the free space the server needs.
+    nextFits: bool
+
+
 class BackupOverview(BaseModel):
     """Backups are made by the team server's commands; a single-user install has no schedule."""
     teamInstall: bool
@@ -255,6 +271,7 @@ class BackupOverview(BaseModel):
     issues: list[Literal["backup_failed", "backup_overdue"]] = Field(default_factory=list)
     history: list[BackupRecord] = Field(default_factory=list)
     historyIncomplete: bool = False
+    files: BackupFiles | None = None
     lastRestore: RestoreRecord | None = None
     restoreIncomplete: bool = False
 
@@ -268,6 +285,9 @@ class UsersOverview(BaseModel):
     approvalPending: int = 0
     enabledApprovalPending: int = 0
     withoutLogin: int = 0
+    # Behind a reverse proxy: a request arrived without X-Forwarded-For in the last day, so sign-in limits could not
+    # tell people apart (security review RV-3).
+    proxyClientAddressMissing: bool = False
 
 
 class StorageOverview(BaseModel):
@@ -335,6 +355,47 @@ def next_backup_run():
         return None
 
 
+BACKUP_MARKERS = ("last-scheduled-failure", "schedule-started", "upgrade.lock")
+
+
+def _walk(folder):
+    def refuse(error):
+        raise error
+
+    for directory, _, names in os.walk(folder, onerror=refuse):
+        yield from (Path(directory) / name for name in names)
+
+
+def backup_files(root):
+    """None when the backup folder cannot be read as a whole: a total that misses files must not look complete."""
+    from .lifecycle import capacity
+
+    folder = root / "backups"
+    scheduled, kept = [], []
+    try:
+        if folder.is_symlink():
+            return None
+        # Path.rglob passes over a folder that cannot be read.
+        for path in _walk(folder) if folder.exists() else ():
+            if path.suffix == ".json" or path.name in BACKUP_MARKERS:
+                continue
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue  # the scheduled backup removed an old one meanwhile
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            rotated = path.parent == folder / "scheduled" and re.fullmatch(r"\d{8}T\d{15}Z\.tar\.gz", path.name)
+            (scheduled if rotated else kept).append(info.st_size)
+        # The backups can lie on a volume of their own.
+        _, free, minimum = capacity(folder if folder.exists() else root)
+    except OSError:
+        return None
+    sizes = scheduled + kept
+    return BackupFiles(count=len(sizes), bytes=sum(sizes), keptCount=len(kept), keptBytes=sum(kept),
+                       nextFits=free - max(sizes, default=0) >= minimum)
+
+
 def backup_overview(root, team, now=None):
     from backend.team_restore import BACKUP_STATUS, RESTORE_STATUS, backup_history_info, read_backup_metadata
     from .lifecycle import backup_status
@@ -376,7 +437,7 @@ def backup_overview(root, team, now=None):
         teamInstall=team, lastSuccessAt=current.finishedAt, schedule=current.schedule,
         nextRunAt=next_backup_run() if current.schedule == "active" else None,
         scheduledFailureAt=failed, issues=issues, history=history,
-        historyIncomplete=incomplete, lastRestore=restored, restoreIncomplete=unreadable,
+        historyIncomplete=incomplete, files=backup_files(root) if team else None, lastRestore=restored, restoreIncomplete=unreadable,
     )
 
 
@@ -388,6 +449,8 @@ def server_backups(request: Request) -> BackupOverview:
 
 @router.get("/server/admin-summary", openapi_extra=policy("direct", role="admin"))
 def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le=2**31 - 1)) -> AdminSummary:
+    from backend.credential_admission import proxy_warning
+
     from . import operations_status
     from .lifecycle import capacity
     from .paging import project_page
@@ -410,6 +473,8 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
             enabledApprovalPending=sum(bool(u.get("sso_pending")) and not u["disabled"] for u in rows),
             withoutLogin=sum(not u["disabled"] and not u.get("sso_linked") and u.get("password_login") is False
                              for u in rows),
+            proxyClientAddressMissing=bool(getattr(request.app.state, "team_behind_proxy", False)
+                                           and proxy_warning(root) is not None),
         )
     total, free, minimum = capacity(project_dir)
     alerts = AlertsOverview(storageIssues=operations_status.storage_issues(root, time.time()))

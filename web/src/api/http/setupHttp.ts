@@ -2,6 +2,7 @@ import { ApiError } from '../types';
 import type {
   AdminSummary,
   BackupOverview,
+  CopyReports,
   PendingUpload,
   PretrainedFiles,
   SetupApi,
@@ -174,5 +175,6 @@ export function createHttpSetup(http: Http): SetupApi {
         alertOffset ? `/server/admin-summary?alertOffset=${alertOffset}` : '/server/admin-summary',
       ),
     getBackups: () => http.get<BackupOverview>('/server/backups'),
+    getCopyReports: () => http.get<CopyReports>('/server/copy-reports'),
   };
 }

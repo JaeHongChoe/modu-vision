@@ -52,7 +52,8 @@ export function createFakeSetup(opts: {
   const approved = (recipe: string): Partial<PretrainedFile> => ({
     state: 'approved',
     sizeBytes: FAKE_PRETRAINED_CONTENT[recipe]!.length,
-    licenceNote: '게시자의 Apache-2.0 표기 확인. 사내 검사 용도로 사용 승인 (예시).',
+    licenceNote:
+      '모델 코드와 가중치, 학습 자료의 사용 조건을 각각 확인했습니다. 내부 시험용 기록입니다(예시).',
     approvedAt: at(30),
     approvedBy: '관리자',
     approvedVia: 'upload',
@@ -144,6 +145,18 @@ export function createFakeSetup(opts: {
     scheduledFailureAt: null,
     issues: [],
     history: opts.team ? history : [],
+    files: opts.team
+      ? {
+          count: history.length,
+          bytes: history.reduce((sum, h) => sum + (h.sizeBytes ?? 0), 0),
+          keptCount: history.filter((h) => h.kind !== 'scheduled').length,
+          keptBytes: history.reduce(
+            (sum, h) => sum + (h.kind === 'scheduled' ? 0 : (h.sizeBytes ?? 0)),
+            0,
+          ),
+          nextFits: !opts.diskFull,
+        }
+      : null,
   });
 
   return {
@@ -270,6 +283,25 @@ export function createFakeSetup(opts: {
     async getBackups() {
       await sleep(60 / opts.speedUp);
       return backups();
+    },
+    async getCopyReports() {
+      await sleep(60 / opts.speedUp);
+      return {
+        items: [
+          {
+            name: '검사 결과 보관',
+            output: '/srv/inspection/sorted',
+            checkedAt: Date.now() / 1000 - 1200,
+            days: 90,
+            removed: 0,
+            removedTotal: 0,
+            left: {},
+            unrecorded: 0,
+            unrecordedAt: Date.now() / 1000 - 1200,
+            unrecordedFolders: [],
+          },
+        ],
+      };
     },
   };
 }
