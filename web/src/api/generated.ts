@@ -611,8 +611,9 @@ export type CatalogueResponse = {
 export type Certification = {
   met: boolean;
   cohort?: "test" | null;
-  reason?: "reevaluated" | "no_evaluation" | "validation_only" | "missed" | "too_few" | null;
+  reason?: "reevaluated" | "no_evaluation" | "validation_only" | "other_criterion" | "missed" | "too_few" | null;
   notice?: string | null;
+  basis?: string | null;
 };
 
 export type ChangedAfterFirstReply = {
@@ -801,6 +802,12 @@ export type CorrectionTarget = {
   label: string | null;
   revision: number;
   predictionAvailable: boolean;
+};
+
+export type CriterionInUse = {
+  measured: number;
+  inUse: number;
+  counted: boolean;
 };
 
 export type CsvImport = {
@@ -1732,6 +1739,7 @@ export type HeldOutOutlook = {
   changeable: boolean;
   now: SplitNumbers;
   enough?: SplitNumbers | null;
+  notice?: string | null;
 };
 
 export type HeldOutReplay = {
@@ -3400,6 +3408,7 @@ export type PrelabelCalibrationResponse = {
   defectivePhotos?: number | null;
   minimumPhotos?: number | null;
   minimumDefectivePhotos?: number | null;
+  photosNeeded?: number | null;
   calibratedAt?: string | null;
   excludedTrainDuplicates?: number | null;
   [key: string]: unknown;
@@ -4744,6 +4753,7 @@ export type ValidationFacts = {
   misclassifiedDefects?: number | null;
   selectionMissed?: number | null;
   heldOutDefects?: number | null;
+  criterion?: CriterionInUse | null;
 };
 
 export type ValidationRecall = {

@@ -332,7 +332,9 @@ export function ForecastView({
                               ? M.storedMissed
                               : stored.missedLocations
                                 ? M.storedMissedLocations
-                                : (stored.certification?.notice ?? M.storedNeed(stored.needed))}
+                                : (stored.certification?.notice ??
+                                  M.storedNeed(stored.needed))}{' '}
+                        {stored.certification?.basis}
                       </span>
                     </li>
                   ))}

@@ -1,7 +1,7 @@
 """Before the first training a person sees how many defects the test part will hold, and which share would hold enough."""
 import pytest
 
-from backend.api.v2 import splits, store
+from backend.api.v2 import designation, splits, store
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_split_record_2026_12_22 import TASKS, project_state, split
 
@@ -78,8 +78,11 @@ def test_the_total_needed_at_the_present_shares_gives_the_minimum(task):
     assert outlook(task, 3, 2)[1].need == seen.need  # too few photos for a test part yet
     _, typed = outlook(task, 100, 20, customSplit=dict(ratios=[.6, .2, .2], seed=7))
     assert typed.need == (60 if task == "anomaly" else 150)
-    _, without = outlook(task, 100, 20, customSplit=dict(ratios=[.75, .25, 0.], seed=7))
-    assert without.need is None and without.now.testDefects == 0
+    # Shares stored without a test part end at 30 photos; below that they stay.
+    _, ended = outlook(task, 100, 20, customSplit=dict(ratios=[.75, .25, 0.], seed=7))
+    assert ended == seen
+    _, small = outlook(task, 10, 10, customSplit=dict(ratios=[.75, .25, 0.], seed=7))
+    assert small.need is None and small.now.testDefects == 0 and small.now.ratios == [.75, .25, 0.]
 
 
 def test_a_total_already_passed_is_never_named_while_the_test_part_is_short():
@@ -105,6 +108,10 @@ def test_the_projects_own_minimum_and_chosen_shares_count():
 def test_after_the_first_training_the_shares_are_fixed():
     _, seen = outlook("detection", 200, 100, jobs=dict(j=dict(kind="training", inputReference="r")))
     assert seen.changeable is False and seen.enough is None and seen.need is None and seen.now.testDefects == 15
+    # The number the coming training would have, in the sentences the pass condition shows.
+    assert seen.notice == designation.test_defects_missing(15, 30) and "15장이며 최소 30장" in seen.notice
+    _, filled = outlook("detection", 200, 210, jobs=dict(j=dict(kind="training", inputReference="r")))
+    assert filled.now.testDefects >= 30 and filled.notice is None
     _, restored = outlook("detection", 200, 100, jobs=dict(j=dict(kind="training", enhancementFit=True, inputReference="r")))
     assert restored.changeable is True
 
@@ -136,3 +143,6 @@ def test_both_checks_before_the_start_carry_the_numbers(server):  # noqa: F811
     if typed.status_code == 200:  # without the engine installed the preflight itself refuses
         assert typed.json()["heldOutOutlook"]["now"]["testDefects"] == 40
     assert "customSplit" not in store.read_state(project)
+    none = api.post(f"/api/v2/projects/{pid}/training/preflight", json=dict(
+        speed="fast", advanced=dict(model="yolox_tiny", splitRatios=[.75, .25, 0])))
+    assert none.status_code == 422 and "시험 사진이 필요합니다" in none.json()["message"], none.text

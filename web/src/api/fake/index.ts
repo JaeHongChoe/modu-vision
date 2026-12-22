@@ -296,22 +296,22 @@ interface ProjectRecord {
   stale: boolean;
 }
 
-/** 서버처럼 첫 학습 전에만 시험 불량 수를 알린다. 양품 이름표를 모르면 불량 수도 모른다. */
+/** 서버처럼 첫 학습 전에는 비율별 수를, 그 뒤에는 모자란 시험 불량 수를 알린다. 양품 이름표를 모르면 불량 수도 모른다. */
 function heldOutOf({ project, dataset: d }: ProjectRecord, chosen?: number[]) {
-  if (hasTrainedModel(project) || project.lastTraining) return undefined;
+  const fixed = hasTrainedModel(project) || !!project.lastTraining;
   if (d.kind === 'classification') {
-    if (d.anomaly) return fakeHeldOut(d.anomaly.total, d.anomaly.defects, true, chosen);
+    if (d.anomaly) return fakeHeldOut(d.anomaly.total, d.anomaly.defects, true, chosen, fixed);
     if (!project.normalLabel) return undefined;
     const count = (labels: typeof d.labels) => labels.reduce((n, l) => n + l.photoIds.length, 0);
     const bad = d.labels.filter((l) => l.name !== project.normalLabel);
-    return fakeHeldOut(count(d.labels), count(bad), false, chosen);
+    return fakeHeldOut(count(d.labels), count(bad), false, chosen, fixed);
   }
   const reviewed =
     d.kind === 'detection'
       ? Object.values(d.annotations).filter((a) => a.reviewed)
       : Object.values(d.masks).filter((m) => m.reviewed);
   const bad = reviewed.filter((r) => ('boxes' in r ? r.boxes : r.classes).length > 0);
-  return fakeHeldOut(reviewed.length, bad.length, false, chosen);
+  return fakeHeldOut(reviewed.length, bad.length, false, chosen, fixed);
 }
 
 interface JobRecord {

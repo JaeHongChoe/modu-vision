@@ -70,6 +70,7 @@ function ComparedPhotos({ criterion, task }: { criterion: PassCriterion; task: P
         )}
       </p>
       {certification?.notice && <p className="small">{certification.notice}</p>}
+      {certification?.basis && <p className="small">{certification.basis}</p>}
       {facts.missedLocations != null ? (
         <p className="small muted">{copy.overlap}</p>
       ) : dense ? (

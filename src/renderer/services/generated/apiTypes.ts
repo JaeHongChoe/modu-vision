@@ -663,8 +663,9 @@ export type CatalogueResponse = {
 export type Certification = {
   met: boolean;
   cohort?: "test" | null;
-  reason?: "reevaluated" | "no_evaluation" | "validation_only" | "missed" | "too_few" | null;
+  reason?: "reevaluated" | "no_evaluation" | "validation_only" | "other_criterion" | "missed" | "too_few" | null;
   notice?: string | null;
+  basis?: string | null;
 };
 
 export type ChangedAfterFirstReply = {
@@ -881,6 +882,12 @@ export type CreateRun = {
 export type Credentials = {
   username: string;
   password: string;
+};
+
+export type CriterionInUse = {
+  measured: number;
+  inUse: number;
+  counted: boolean;
 };
 
 export type CsvImport = {
@@ -4449,6 +4456,7 @@ export type ValidationFacts = {
   misclassifiedDefects?: number | null;
   selectionMissed?: number | null;
   heldOutDefects?: number | null;
+  criterion?: CriterionInUse | null;
 };
 
 export type VersionCreateRequest = {

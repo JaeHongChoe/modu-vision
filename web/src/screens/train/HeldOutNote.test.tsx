@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { HeldOutOutlook } from '../../api/generated';
 import { fakeHeldOut } from '../../api/fake/heldOut';
+import { testDefectsMissing } from '../../api/fake/routingForecast';
 import { HeldOutNote } from './StartChecks';
 
 const view = (outlook: HeldOutOutlook | undefined, anomaly = false, settingsPath?: string) =>
@@ -58,12 +59,14 @@ describe('첫 학습 전의 시험 불량 수', () => {
     expect(ratios[0]).toBeGreaterThanOrEqual(ratios[2]!);
     expect(view(fakeHeldOut(400, 40))).not.toContain('나누면');
   });
-  it('이미 충분하면 첫 문장만, 비율이 정해진 뒤에는 아무것도 적지 않는다', () => {
+  it('이미 충분하면 첫 문장만, 비율이 정해진 뒤에는 시험 불량이 모자랄 때만 자동 합격 조건과 같은 문장을 적는다', () => {
     const enough = fakeHeldOut(800, 220);
     expect(view(enough)).toContain('불량 사진 33장이 시험 사진이 됩니다');
     expect(view(enough)).not.toContain('나누면');
     expect(view(enough)).not.toContain('있어야');
     expect(view({ ...enough, changeable: false }).trim()).toBe('');
     expect(view(undefined).trim()).toBe('');
+    expect(view(fakeHeldOut(400, 120, false, undefined, true)).trim()).toBe(testDefectsMissing(18));
+    expect(view(fakeHeldOut(800, 220, false, undefined, true)).trim()).toBe('');
   });
 });

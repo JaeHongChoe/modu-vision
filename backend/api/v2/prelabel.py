@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.assistant.catalogue import policy
 from backend.engine.getitune_detection import Detector
-from . import detection, photo_pages, prelabel_metrics as metrics, store
+from . import detection, photo_pages, prelabel_metrics as metrics, splits, store
 from .errors import ApiV2Error, not_found
 from .response_models import Extensible, JobResponse, PhotoResponse, PhotoBox, json_response
 
@@ -82,6 +82,8 @@ class PrelabelCalibrationResponse(Extensible):
     defectivePhotos: int | None = None
     minimumPhotos: int | None = None
     minimumDefectivePhotos: int | None = None
+    photosNeeded: int | None = None
+    """Reviewed photos the project needs in all for ``minimumPhotos`` validation photos at the shares in use."""
     calibratedAt: str | None = None
     excludedTrainDuplicates: int | None = None
 
@@ -195,8 +197,13 @@ def get_prelabel_calibration(project_id: str, model_id: str, request: Request):
     version = model_version(detector)
     with connection(project) as db:
         saved = read_calibration(db, model_id)
-    return saved if saved.get("modelVersion") == version else dict(
-        modelId=model_id, status="not_calibrated", budgets=[])
+    if saved.get("modelVersion") != version:
+        return dict(modelId=model_id, status="not_calibrated", budgets=[])
+    if saved["status"] == "insufficient_validation":
+        # The shares and the number of photos may have changed since the check.
+        saved = dict(saved, photosNeeded=splits.photos_for(
+            project["task"], store.read_state(project), "val", metrics.MIN_PHOTOS))
+    return saved
 
 
 def job_view(jid, entry):

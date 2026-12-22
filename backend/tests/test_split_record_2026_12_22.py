@@ -165,6 +165,82 @@ def test_a_persons_own_shares_follow_the_same_record_and_groups():
     assert all(after[pid] == side for pid, side in before.items()) and after["c"] == "test"
 
 
+def new_defects_for(task, recorded, *, whole_project):
+    """New defect photos until 30 of them are test photos, for a project whose recorded defects are 75/25/0."""
+    from backend.api.v2 import splits
+
+    kept = {f"bytes-{i}": "val" if i % 4 == 0 else "train" for i in range(recorded)}
+    for new in range(1, 260):
+        first = 0 if whole_project else recorded
+        photos = {f"p{i:04}": photo(task, i, True) for i in range(first, recorded + new)}
+        if list(splits.assign(task, photos, kept).values()).count("test") >= 30:
+            return new
+
+
+@pytest.mark.parametrize("task", ["classification", "detection", "segmentation"])
+def test_new_photos_fill_the_test_part_of_the_whole_project_not_only_a_share_of_the_new_ones(task):
+    """The test part is furthest below its share of the whole project, so it is filled first."""
+    # Taking only their own share, the new photos of any project would need this many.
+    assert new_defects_for(task, 300, whole_project=False) == 198
+    # Filling the part furthest below its share of the whole project needs only as many as are missing.
+    assert new_defects_for(task, 300, whole_project=True) == 30
+    # A project with few recorded defects also has to grow until 15% of all its defects are 30.
+    assert new_defects_for(task, 200, whole_project=True) == 43
+    assert new_defects_for(task, 100, whole_project=True) == 98
+
+
+@pytest.mark.parametrize("task", TASKS)
+def test_stored_shares_without_a_test_part_end_at_thirty_photos(task):
+    from backend.api.v2 import routes, splits
+
+    stored = dict(ratios=[.75, .25, 0], seed=42)
+    small = project_state(task, 14, 14, customSplit=dict(stored))
+    assert splits.chosen(task, small) == stored
+    project = dict(task=task)
+    assert "test" not in routes._prepare_split(project, small, None).values()
+    # 29 photos keep them, one more ends them, whoever chose them.
+    small["photos"]["n0"] = photo(task, 900, True)
+    assert splits.chosen(task, small) == stored
+    small["photos"]["n1"] = photo(task, 901, True)
+    assert splits.chosen(task, small) is None and routes._prepare_split(project, small, None) is None
+    # Recorded photos stay; the ones added from then on fill the test part.
+    before = {pid: p["split"] for pid, p in small["photos"].items() if p["split"]}
+    small["frozenTrainingSplits"] = {small["photos"][pid]["sha256"]: side for pid, side in before.items()}
+    small["photos"].update({f"m{i}": photo(task, 950 + i, defect=i % 2) for i in range(12)})
+    now = split(task, small)
+    assert all(now[pid] == side for pid, side in before.items()) and "test" in now.values()
+    # Shares with a test part are untouched.
+    own = dict(ratios=[.6, .2, .2], seed=7)
+    assert splits.chosen(task, project_state(task, 100, 100, customSplit=own)) == own
+
+
+@pytest.mark.parametrize("trained_before", [False, True])
+def test_typed_shares_without_a_test_part_are_refused_from_thirty_photos(trained_before):
+    from backend.api.v2 import routes
+    from backend.api.v2.training_settings import Advanced
+
+    typed = Advanced(splitRatios=[.75, .25, 0])
+    project = dict(task="detection")
+    jobs = dict(j=dict(kind="training", inputReference="r")) if trained_before else {}
+    small = project_state("detection", 15, 14, jobs=jobs, customSplit=dict(ratios=[.75, .25, 0], seed=42))
+    assert "test" not in routes._prepare_split(project, small, typed).values()
+    large = project_state("detection", 15, 15, jobs=jobs, customSplit=dict(ratios=[.75, .25, 0], seed=42))
+    with pytest.raises(ApiV2Error) as refused:
+        routes._prepare_split(project, large, typed)
+    assert refused.value.code == "invalid_training_option" and "시험 비율을 0보다 크게" in refused.value.message
+
+
+def test_the_photos_a_part_needs_follow_the_shares_in_use():
+    from backend.api.v2 import splits
+
+    def needed(count=10, **state):
+        return splits.photos_for("detection", project_state("detection", count, 0, **state), "val", 20)
+    assert needed() == 134  # 15% of the photos from 30 on
+    assert needed(customSplit=dict(ratios=[.5, .25, .25], seed=1)) == 80
+    assert needed(customSplit=dict(ratios=[.75, .25, 0], seed=1)) == 134  # those shares end before 80 photos
+    assert splits.photos_for("detection", project_state("detection", 10, 0), "val", 5) == 20
+
+
 # ---------------------------------------------------------------- over HTTP, with real files
 
 def picture(shade, dot, form="PNG"):

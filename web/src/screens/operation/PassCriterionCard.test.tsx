@@ -94,7 +94,7 @@ describe('운영 현황의 저장 평가', () => {
   });
   it('검증 사진으로 잰 평가는 놓친 불량이 없어도 기준을 충족하지 않고 그 까닭을 적는다', () => {
     const notice =
-      '저장 평가가 모델 선택에 쓴 검증 사진으로 측정되어 자동 합격 근거로 인정되지 않습니다. 시험 분할을 두고 다시 학습해 주십시오.';
+      '모델 선택에 쓴 검증 사진으로 측정한 결과는 자동 합격 근거로 인정하지 않습니다. 독립 시험 불량은 0장이며 최소 30장이 필요합니다. 시험 사진은 앞으로 추가해 이름표를 확인한 사진으로 채웁니다. 시험 불량이 30장 이상 모인 뒤 새로 학습해 주십시오.';
     const facts = { split: 'val' as const, defects: 90, missed: 0, missedLocations: 0 };
     const held = view({
       facts,
@@ -114,6 +114,26 @@ describe('운영 현황의 저장 평가', () => {
       { ...met, certification: { met: false, reason: 'too_few' as const } },
     ])
       expect(view(broken)).toContain('대조할 수 없습니다.');
+  });
+  it('현재 판정 기준에서 다시 계산했거나 아직 측정하지 않은 평가는 그 사실을 적는다', () => {
+    const facts = { split: 'test' as const, defects: 40, missed: 0, missedLocations: 0 };
+    const criterion = { measured: 0.5, inUse: 0.4, counted: true };
+    const basis = '저장 평가를 같은 시험 사진으로 현재 판정 기준에서 다시 계산했습니다.';
+    const met = view({
+      rule: 'stored_evaluation',
+      facts: { ...facts, criterion },
+      certification: { met: true, cohort: 'test', basis },
+    });
+    expect(met).toContain('저장 평가 기준 충족');
+    expect(met).toContain(basis);
+    const notice = '저장 평가는 판정 기준 50%에서 측정했고 현재 판정 기준은 40%입니다.';
+    const held = view({
+      facts: { ...facts, criterion: { ...criterion, counted: false } },
+      certification: { met: false, cohort: 'test', reason: 'other_criterion', notice },
+    });
+    expect(held).toContain(notice);
+    expect(held).not.toContain('저장 평가 기준 충족');
+    expect(held).not.toContain('대조할 수 없습니다.');
   });
   it('이름표를 고친 뒤 다시 평가한 모델은 근거로 쓰지 않는 까닭을 적는다', () => {
     const notice =

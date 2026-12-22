@@ -1,9 +1,10 @@
 import type { HeldOutOutlook, SplitNumbers } from '../generated';
+import { testDefectsMissing } from './routingForecast';
 
 const MINIMUM = 30;
 
 /**
- * 가짜 어댑터의 첫 학습 전 시험 불량 수. 서버(backend/api/v2/splits.py의 held_out_outlook)와 같은 모양이고,
+ * 가짜 어댑터의 시험 불량 수. 서버(backend/api/v2/splits.py의 held_out_outlook)와 같은 모양이고,
  * 묶음 없이 비율대로만 센다. 이상 영역의 기본 분할은 불량을 검증과 시험에 반씩 둔다.
  */
 export function fakeHeldOut(
@@ -11,6 +12,7 @@ export function fakeHeldOut(
   defects: number,
   anomaly = false,
   chosen?: number[],
+  fixed = false,
 ): HeldOutOutlook {
   const numbers = (ratios: number[], half = false): SplitNumbers => {
     const [train = 0, validation = 0, test = 0] = ratios;
@@ -33,6 +35,14 @@ export function fakeHeldOut(
     : photos >= 30
       ? numbers([0.7, 0.15, 0.15], anomaly)
       : numbers([0.75, 0.25, 0], anomaly);
+  if (fixed)
+    return {
+      defects,
+      minimum: MINIMUM,
+      changeable: false,
+      now,
+      notice: now.testDefects < MINIMUM ? testDefectsMissing(now.testDefects) : null,
+    };
   const validation = Math.round((now.ratios[1] ?? 0) * 100);
   let enough: SplitNumbers | null = null;
   for (

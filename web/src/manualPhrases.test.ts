@@ -46,7 +46,7 @@ const FROM_SERVER: Record<string, string> = {
   '학습 분할의 사진만 선택하십시오.': 'backend/api/v2/synthetic_previews.py',
   '등록 폴더의 이름표 적용': 'backend/assistant/label_preview.py',
   '놓친 불량 정정': 'backend/api/v2/report_cover.py',
-  '독립 시험 불량 29장 (최소 30장)': 'backend/api/v2/designation.py',
+  '독립 시험 불량은 29장이며 최소 30장이 필요합니다.': 'backend/api/v2/designation.py',
   '문자열 정확도': 'backend/api/v2/report_cover.py',
   '편집 거리': 'backend/api/v2/report_cover.py',
   '재설정 필요': 'backend/team_restore.py',

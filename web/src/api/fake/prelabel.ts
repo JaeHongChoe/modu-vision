@@ -206,6 +206,7 @@ export function createFakePrelabel(deps: Deps): PrelabelApi {
           defectivePhotos: 3,
           minimumPhotos: 20,
           minimumDefectivePhotos: 5,
+          photosNeeded: 134,
         };
       if (!calibrated.has(modelId)) return { modelId, status: 'not_calibrated', budgets: [] };
       void projectId;

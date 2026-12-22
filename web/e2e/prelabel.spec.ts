@@ -82,6 +82,9 @@ test('검증 사진이 부족하면 만들 수 없다고 장수와 함께 말한
   await expect(page.locator('.prelabel-panel')).toContainText(
     '검증 사진 12장(최소 20장), 불량이 있는 검증 사진 3장(최소 5장)',
   );
+  await expect(page.locator('.prelabel-panel')).toContainText(
+    '확인을 마친 사진이 모두 약 134장 있어야',
+  );
   await expect(page.getByRole('button', { name: '사전 박스 만들기' })).toHaveCount(0);
 });
 

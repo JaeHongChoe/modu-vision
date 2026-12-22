@@ -1,7 +1,8 @@
 """Decode the exported YOLOX candidates and evaluate in original photo coordinates."""
 
 from datetime import datetime, timezone
-from functools import cached_property
+from functools import cached_property, lru_cache
+import hashlib
 import json
 import os
 import tempfile
@@ -16,6 +17,18 @@ from backend.engine.checkpoint_paths import trusted_job_dir
 
 
 from backend.engine.getitune_portable import detect, iou, rect, MAX_BOXES
+
+
+@lru_cache(maxsize=64)
+def _digest(files):
+    """One digest for ``((path, modified, size), ...)``. A changed file has another key, so it is read again."""
+    total = hashlib.sha256()
+    for name, _, size in files:
+        total.update(f"{Path(name).name}:{size}:".encode())
+        with open(name, "rb") as stream:
+            while chunk := stream.read(1 << 20):
+                total.update(chunk)
+    return total.hexdigest()
 
 
 class Detector:
@@ -72,19 +85,56 @@ class Detector:
             refine(image, boxes, self.orientation, direction_only=bool(self.meta.get("directionHead")))
         return boxes
 
+    def identity(self):
+        """The model files and the photo list its training froze: what a measurement speaks for."""
+        paths = [self.root / name for name in ("detector.onnx", "orientation.onnx", "model_meta.json", "getitune-input.json")]
+        return _digest(tuple((str(path), path.stat().st_mtime_ns, path.stat().st_size) for path in paths if path.is_file()))
+
+    def _evaluation_path(self, cutoff):
+        from backend.api.v2.verdict import detection_threshold
+        path = self.root / ("detection_evaluation.json" if cutoff == detection_threshold(self.meta)
+                            else "detection_evaluation_override.json")
+        if path.is_symlink():
+            raise ValueError("평가 파일을 확인하십시오.")
+        return path
+
+    def _read_evaluation(self, cutoff):
+        path = self._evaluation_path(cutoff)
+        if not path.is_file():
+            return None
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        same = (saved.get("inclusiveCutoff") and saved.get("confidenceThreshold") == cutoff
+                and (saved.get("split") == "test" or not self._recipe().get("heldOutRows")))
+        return saved if same else None
+
+    def unchanged(self):
+        """Whether the model files are those the evaluation at the end of the training measured.
+
+        Models of earlier versions carry no digest there and are taken as they are."""
+        from backend.api.v2.verdict import detection_threshold
+        path = self._evaluation_path(detection_threshold(self.meta))
+        trained = json.loads(path.read_text(encoding="utf-8")).get("measuredWith") if path.is_file() else None
+        return trained in (None, self.identity())
+
+    def recorded_evaluation(self, override=None):
+        """The evaluation already measured at this cutoff, by these files, on the photos of the training, or None.
+
+        It measures nothing. An evaluation on corrected labels or on other photos is never here: those are kept
+        with the job (``evaluations``)."""
+        from backend.api.v2.verdict import detection_threshold
+        cutoff = detection_threshold(self.meta, override)
+        saved = self._read_evaluation(cutoff)
+        if saved is None or not self.unchanged():
+            return None
+        return saved if cutoff == detection_threshold(self.meta) or saved.get("measuredWith") == self.identity() else None
+
     def saved_evaluation(self, override=None):
         from backend.api.v2.verdict import detection_threshold
         cutoff = detection_threshold(self.meta, override)
-        path = self.root / "detection_evaluation.json"
-        if cutoff != detection_threshold(self.meta):
-            path = self.root / "detection_evaluation_override.json"
-        if path.is_symlink():
-            raise ValueError("평가 파일을 확인하십시오.")
-        if path.is_file():
-            saved = json.loads(path.read_text(encoding="utf-8"))
-            if (saved.get("inclusiveCutoff") and saved.get("confidenceThreshold") == cutoff
-                    and (saved.get("split") == "test" or not self._recipe().get("heldOutRows"))):
-                return saved
+        path = self._evaluation_path(cutoff)
+        saved = self._read_evaluation(cutoff)
+        if saved and (cutoff == detection_threshold(self.meta) or saved.get("measuredWith") == self.identity()):
+            return saved
         result = self.evaluate(cutoff)
         fd, temporary = tempfile.mkstemp(dir=self.root)
         try:
@@ -103,13 +153,13 @@ class Detector:
 
         The validation photos chose the checkpoint and the cutoff. Their scores (``validationScores``) and figures
         (``validation``) are always kept beside the shown ones: rankings and cutoff previews read only those."""
-        validation = self.evaluate_split("val", cutoff)
+        validation = dict(self.evaluate_split("val", cutoff), measuredWith=self.identity())
         recipe = self._recipe()
         if not recipe.get("heldOutRows"):
             return validation
         test = self.evaluate_split("test", cutoff)
         scores = test.pop("validationScores")
-        return dict(test, usedForSelection=False, testScores=scores, validationScores=validation["validationScores"],
+        return dict(test, measuredWith=validation["measuredWith"], usedForSelection=False, testScores=scores, validationScores=validation["validationScores"],
                     validation={key: validation[key] for key in (
                         "split", "usedForSelection", "perClass", "truncatedPhotos", "countsComplete", "defectivePhotos",
                         "photosWithMatchedDefect", "totalPhotos")})

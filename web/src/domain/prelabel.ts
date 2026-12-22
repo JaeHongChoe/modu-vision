@@ -137,6 +137,7 @@ export function calibrationStatement(c: PrelabelCalibration): string | null {
       c.minimumPhotos ?? 20,
       c.defectivePhotos ?? 0,
       c.minimumDefectivePhotos ?? 5,
+      c.photosNeeded,
     );
   if (c.status === 'not_calibrated') return M.notCalibrated;
   return null;

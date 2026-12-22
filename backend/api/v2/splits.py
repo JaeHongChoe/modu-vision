@@ -7,7 +7,11 @@ Three rules hold everywhere:
 - A photo that took part in an earlier training keeps the split recorded for it then
   (``frozenTrainingSplits``, by file hash), and its whole group with it. The record is only added to
   (``remember``). A photo that lost its label or was removed and comes back finds its recorded split again.
-- Every other group goes to the split that is furthest below its share.
+- Every other group goes to the split that is furthest below its share of the whole project, recorded photos
+  included. So a test part that is still empty is filled first.
+
+A project of ``WITH_TEST`` photos or more always has a test share: shares without one, stored by an earlier version or
+chosen by a person, end there (``chosen``) and the default shares apply to the photos added from then on.
 
 One photo cannot keep its side: a photo an anomaly model learned as good that turns out to be a defect. Such a model
 never learns from defects, and the photo has been seen, so it goes to validation, where it can only make the cutoff
@@ -29,6 +33,32 @@ WITH_TEST = 30
 
 def default_ratios(count):
     return (.70, .15, .15) if count >= WITH_TEST else (.75, .25, 0.)
+
+
+def chosen(task, state):
+    """The shares stored for this project, ``{ratios, seed}``, or None when the default ones apply.
+
+    Every reader of the stored shares asks here. From ``WITH_TEST`` photos on a stored test share of 0 counts as not
+    set. An earlier version stored it by itself at the first patch or synthesis training of a small project, in the
+    same form as a person's choice, so both end alike. Photos of earlier trainings keep their side."""
+    stored = state.get("customSplit")
+    if stored and not stored["ratios"][2] and needs_test(task, state):
+        return None
+    return stored
+
+
+def needs_test(task, state):
+    """Whether the project is large enough that shares without a test part are refused."""
+    return sum(takes_part(task, photo) for photo in state["photos"].values()) >= WITH_TEST
+
+
+def photos_for(task, state, split, count):
+    """Labelled photos the project needs in all for ``count`` of them to be in ``split`` at the shares in use."""
+    index, stored = SPLITS.index(split), chosen(task, state)
+    ratios = stored["ratios"] if stored else default_ratios(0)
+    if not ratios[2] and (not ratios[index] or count / ratios[index] >= WITH_TEST):
+        ratios = default_ratios(WITH_TEST)  # shares without a test part end before that many photos
+    return math.ceil(round(count / ratios[index], 6))
 
 
 def part_groups(photos):
@@ -269,13 +299,16 @@ class HeldOutOutlook(BaseModel):
     """The smallest test share, in whole percent, that reaches ``minimum`` while validation keeps its share and the
     training share stays at least as large as the test share. None when ``now`` reaches it, when no such share does,
     or when the shares are fixed."""
+    notice: str | None = None
+    """Once the shares are fixed and ``now`` is short of ``minimum``: the same sentences the pass condition shows
+    (``designation.test_defects_missing``), with the number the coming training would have."""
 
 
 def held_out_outlook(task, state):
     """The numbers a person needs before the first training fixes the shares, or None when defects cannot be told
     from good photos. It runs the routine that will split the photos, and recommends nothing.
 
-    ``state``: the project state. Shares chosen for the coming training count as the present ones (``customSplit``)."""
+    ``state``: the project state. Shares chosen for the coming training count as the present ones (``chosen``)."""
     from . import designation, verdict
     from .model_kind import job_model_kind
 
@@ -305,13 +338,15 @@ def held_out_outlook(task, state):
             ratios=list(shares), trainPhotos=count("train"), trainDefects=count("train", defective),
             validationDefects=count("val", defective), testDefects=count("test", defective))
 
-    custom = state.get("customSplit")
+    custom = chosen(task, state)
     _, now = split(custom["ratios"], custom["seed"]) if custom else split()
     minimum = designation.minimum_defects(state)
     changeable = not any(job["kind"] == "training" and job_model_kind(job) == "inspection"
                          for job in state["jobs"].values())
     out = HeldOutOutlook(defects=len(defective), minimum=minimum, changeable=changeable, now=now)
     if not changeable:
+        if now.testDefects < minimum:
+            out.notice = designation.test_defects_missing(now.testDefects, minimum)
         return out
     many = 10_000
     held = _goals(task, ("defect",), many, custom["ratios"] if custom else default_ratios(many), bool(custom)).get("test")

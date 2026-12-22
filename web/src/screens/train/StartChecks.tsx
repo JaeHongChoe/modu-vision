@@ -70,8 +70,9 @@ export function DesignationBlockerNote({
 }
 
 /**
- * 첫 학습 전에만: 지금 비율로 시험 사진이 되는 불량 수와 자동 합격에 필요한 수, 모아야 할 전체 불량 수, 그 수를 채우는 비율과 그 대가.
+ * 첫 학습 전: 지금 비율로 시험 사진이 되는 불량 수와 자동 합격에 필요한 수, 모아야 할 전체 불량 수, 그 수를 채우는 비율과 그 대가.
  * 서버가 사진을 나눌 규칙으로 계산한 수만 적고 권하지 않는다 (splits.held_out_outlook).
+ * 첫 학습 뒤 시험 불량이 모자라면 서버가 정한 문장을 그대로 보인다. 결과 화면의 자동 합격 조건과 같은 문장이다.
  */
 export function HeldOutNote({
   outlook,
@@ -82,6 +83,12 @@ export function HeldOutNote({
   anomaly: boolean;
   settingsPath?: string;
 }) {
+  if (outlook?.notice)
+    return (
+      <p className="small" data-testid="held-out-note">
+        {outlook.notice}
+      </p>
+    );
   if (!outlook?.changeable) return null;
   const { now, enough, defects, minimum, need } = outlook;
   const H = C.heldOut;

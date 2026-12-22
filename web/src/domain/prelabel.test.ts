@@ -121,8 +121,10 @@ describe('문장', () => {
       minimumPhotos: 20,
       defectivePhotos: 3,
       minimumDefectivePhotos: 5,
+      photosNeeded: 134,
     });
     expect(text).toContain('검증 사진 12장(최소 20장)');
+    expect(text).toContain('확인을 마친 사진이 모두 약 134장 있어야 검증 사진이 20장이 됩니다');
     expect(text).toContain('만들 수 없습니다');
     expect(calibrationStatement({ modelId: 'm', status: 'ready', budgets: [] })).toBeNull();
   });

@@ -61,6 +61,7 @@ export function readableCriterion(criterion: PassCriterion, modelId: string | nu
   const meets =
     !!facts &&
     facts.split === 'test' &&
+    facts.criterion?.counted !== false &&
     facts.defects >= minimumDefects &&
     !facts.selectionMissed &&
     !facts.missed &&

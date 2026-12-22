@@ -60,8 +60,8 @@ def _training_ids(project, state):
     previous_held = {
         pid for pid, p in state["photos"].items() if p.get("split") in ("val", "test")
     }
-    if state.get("customSplit"):
-        assigned = apply_split(project, state, **state["customSplit"])
+    if stored := splits.chosen(project["task"], state):
+        assigned = apply_split(project, state, **stored)
     else:
         assigned = splits.assign(project["task"], state["photos"], splits.record(state),
                                  sticky=project["task"] == "classification")

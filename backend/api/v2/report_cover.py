@@ -479,7 +479,8 @@ def thresholds(policy, task=None):
 def stored_line(criterion):
     facts = (criterion or {}).get("facts")
     minimum = (criterion or {}).get("minimumDefects")
-    why = ((criterion or {}).get("certification") or {}).get("notice")
+    answer = (criterion or {}).get("certification") or {}
+    why = " ".join(text for text in (answer.get("notice"), answer.get("basis")) if text)
     if not facts:
         return why or "자동 합격 기준에 쓸 평가 기록이 없습니다."
     need = f" · 기준: 최소 {minimum}장, 놓친 불량 0장" if minimum is not None else ""
@@ -515,6 +516,8 @@ def stored_bar(criterion):
         return Bar("저장 평가 불량", [], text="기록 없음")
     if ((criterion or {}).get("certification") or {}).get("reason") == "validation_only":
         return Bar("저장 평가 불량", [], text="검증 사진으로 측정 · 근거 제외")
+    if ((criterion or {}).get("certification") or {}).get("reason") == "other_criterion":
+        return Bar("저장 평가 불량", [], text="기록 없음")
     defects, missed = facts.get("defects", 0), facts.get("missed", 0)
     return Bar("저장 평가 불량", [("놓친 불량", missed, "miss"), ("막은 불량", max(0, defects - missed), "pass")],
                text=f"{defects:,} / {minimum:,}장" + (f" · 놓침 {missed:,}" if missed else ""),

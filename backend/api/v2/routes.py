@@ -2074,16 +2074,20 @@ def search_gate(project, candidates, confirmations):
 
 def _prepare_split(project, state, advanced):
     assigned = None
-    if state.get("customSplit") and not (advanced and advanced.splitRatios is not None):
-        assigned = training_options.apply_split(project, state, **state["customSplit"])
+    stored = splits.chosen(project["task"], state)
+    if stored and not (advanced and advanced.splitRatios is not None):
+        assigned = training_options.apply_split(project, state, **stored)
     if advanced and advanced.splitRatios is not None:
         ratios = advanced.splitRatios
         if min(ratios[:2]) <= 0 or ratios[2] < 0 or abs(sum(ratios)-1) > 1e-9:
             training_options.invalid("학습·검증·시험 비율을 확인하십시오.")
+        if not ratios[2] and splits.needs_test(project["task"], state):
+            training_options.invalid(f"사진이 {splits.WITH_TEST}장 이상인 프로젝트에는 시험 사진이 필요합니다. "
+                                     "시험 비율을 0보다 크게 입력해 주십시오.")
         new_split = dict(ratios=ratios, seed=advanced.seed if advanced.seed is not None else 42)
         has_inspection_training = any(j["kind"] == "training" and job_model_kind(j) == "inspection"
                                       for j in state["jobs"].values())
-        if has_inspection_training and state.get("customSplit") != new_split:
+        if has_inspection_training and stored != new_split:
             training_options.invalid("기존 학습의 분할 비율과 시드를 유지하거나 새 프로젝트에서 선택하십시오.")
         state["customSplit"] = new_split
         assigned = training_options.apply_split(project, state, **state["customSplit"])
@@ -2915,14 +2919,15 @@ def _legacy_results(project, model_id, folder, entry):
     raise ApiV2Error(409, "model_stale", "학습 입력 기록과 저장된 평가가 없습니다.")
 
 
-def _detection_results(project, model_id, state, evaluation):
+def _detection_results(project, model_id, state, evaluation, suspend=None):
     from backend.api.v2.verdict import detection_validation_policy
     from .localization_gate import (incomplete, limited_photos, policy as localization_policy, recall_first_sorting,
                                     shown_scores, validation_part, weaker_counts)
     split = evaluation.get("split") or "val"
     rows = shown_scores(evaluation)
-    gate = localization_policy(project, model_id, state, weaker_counts(evaluation))
-    policy = detection_validation_policy(rows, state.get("review_threshold"), suspend=gate["reviewAllNormal"],
+    if suspend is None:
+        suspend = localization_policy(project, model_id, state, weaker_counts(evaluation))["reviewAllNormal"]
+    policy = detection_validation_policy(rows, state.get("review_threshold"), suspend=suspend,
                                          default=evaluation["defaultThreshold"], split=split)
     evidence = policy["passEvidence"]
     selection = {}
@@ -2945,7 +2950,7 @@ def _detection_results(project, model_id, state, evaluation):
         warnings.append({"code": "unverified_empty_detection", "message":
                          "검증에서 빈 검출 결과의 양품 통과를 확인하지 못해 재검으로 보냅니다."})
     return {**{k: v for k, v in evaluation.items() if k not in (
-                "validationScores", "testScores", "validation", "inclusiveCutoff", "defaultThreshold")}, **selection,
+                "validationScores", "testScores", "validation", "inclusiveCutoff", "defaultThreshold", "measuredWith")}, **selection,
             "countsComplete": complete, "truncatedPhotos": limited, "qualityWarnings": warnings,
             "validationPolicy": policy, "recallFirstSorting": (recall_first_sorting(evaluation.get("validationScores", []))
                                                                if complete and not incomplete(validation_part(evaluation)) else None),

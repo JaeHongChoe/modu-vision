@@ -9,14 +9,20 @@ from backend.engine import checkpoint_paths
 from backend.engine.getitune_detection import Detector
 from backend.tests.test_getitune_journey import daemon  # noqa: F401
 
-VALIDATION_ONLY = ("저장 평가가 모델 선택에 쓴 검증 사진으로 측정되어 자동 합격 근거로 인정되지 않습니다. "
-                   "시험 분할을 두고 다시 학습해 주십시오.")
+
+def steps(defects):
+    return (f"독립 시험 불량은 {defects}장이며 최소 30장이 필요합니다. 시험 사진은 앞으로 추가해 이름표를 확인한 사진으로 채웁니다. "
+            "시험 불량이 30장 이상 모인 뒤 새로 학습해 주십시오.")
+
+
+VALIDATION_ONLY = "모델 선택에 쓴 검증 사진으로 측정한 결과는 자동 합격 근거로 인정하지 않습니다. " + steps(0)
+COUNTED_AGAIN = "저장 평가를 같은 시험 사진으로 현재 판정 기준에서 다시 계산했습니다."
 REEVALUATED = ("이름표를 고친 뒤 다시 평가한 결과는 자동 합격의 저장 평가 근거로 쓰지 않습니다. "
                "새로 학습하면 다시 판단합니다.")
 STATE = dict(activeModelId="m", photos={})
 
 
-def stored(tmp_path, monkeypatch, task, result, **entry):
+def stored(tmp_path, monkeypatch, task, result, state=STATE, **entry):
     """The criterion of a designated model whose saved result is ``result``."""
     folder = tmp_path / "m"
     folder.mkdir(exist_ok=True)
@@ -26,7 +32,7 @@ def stored(tmp_path, monkeypatch, task, result, **entry):
     from backend.api.v2 import exception_policy
     monkeypatch.setattr(exception_policy, "describe", lambda *_: {})
     project = dict(id="p", task=task, models_dir=str(tmp_path), project_dir=str(tmp_path))
-    return designation.operating_criterion(project, STATE, "m")
+    return designation.operating_criterion(project, state, "m")
 
 
 def anomaly_rows(val, test, missed_val=0, missed_test=0):
@@ -46,14 +52,14 @@ def mask_rows(val, test, missed_val=0, missed_test=0):
             rows.append(dict(photoId=f"{split}{i}", split=split, defective=True, score=.9 if hit else 0,
                              verdictAtThreshold="NG" if hit else "OK",
                              perClass={"pit": dict(found=int(hit), missed=int(not hit), intersection=1, union=1)}))
-    return dict(photos=rows, threshold=.5, splitCounts=dict(val=val, test=test))
+    return dict(photos=rows, threshold=.6, splitCounts=dict(val=val, test=test))
 
 
 @pytest.mark.parametrize("task,rows", [("anomaly", anomaly_rows), ("segmentation", mask_rows)])
 def test_the_test_photos_certify_and_the_reason_names_them_and_their_number(tmp_path, monkeypatch, task, rows):
     short = stored(tmp_path, monkeypatch, task, rows(30, 29))
     assert short["rule"] == "held"
-    assert short["certification"]["notice"] == "독립 시험 불량 29장 (최소 30장)"
+    assert short["certification"]["notice"] == steps(29)
     met = stored(tmp_path, monkeypatch, task, rows(30, 30))
     assert met["rule"] == "stored_evaluation" and met["certification"] == dict(met=True, cohort="test", reason=None, notice=None)
     assert met["facts"]["split"] == "test" and met["facts"]["defects"] == 30
@@ -70,7 +76,7 @@ def test_validation_photos_never_certify_however_many_there_are(tmp_path, monkey
     assert held["facts"]["split"] == "val" and held["facts"]["defects"] == 500
     if task == "anomaly":
         only_good = stored(tmp_path, monkeypatch, task, rows(500, 0))
-        assert only_good["rule"] == "held" and only_good["certification"]["notice"] == "독립 시험 불량 0장 (최소 30장)"
+        assert only_good["rule"] == "held" and only_good["certification"]["notice"] == steps(0)
 
 
 @pytest.mark.parametrize("task,rows", [("anomaly", anomaly_rows), ("segmentation", mask_rows)])
@@ -107,10 +113,87 @@ def test_the_report_cover_reads_the_same_answer(tmp_path, monkeypatch):
     assert report_cover.stored_bar(criterion).segments == []
 
 
+# ---------------------------------------------------------------- the condition speaks for the criterion in use
+
+@pytest.mark.parametrize("task,rows,score", [("anomaly", anomaly_rows, .9), ("segmentation", mask_rows, .7)])
+def test_the_counts_are_taken_again_at_the_criterion_in_use(tmp_path, monkeypatch, task, rows, score):
+    """A segmentation photo is a pass candidate only 20 points below the criterion; closer ones go to a person."""
+    result = dict(rows(40, 40), threshold=.5)
+    for row in result["photos"]:
+        if row["score"] == .9:
+            row["score"] = score
+
+    def at(cutoff):
+        return stored(tmp_path, monkeypatch, task, result, state=dict(STATE, review_threshold=cutoff))
+    measured = at(.5)
+    assert measured["rule"] == "stored_evaluation" and "basis" not in measured["certification"]
+    assert "criterion" not in measured["facts"]
+    raised = at(.95)
+    assert raised["rule"] == "held" and raised["facts"]["missed"] == 40
+    assert raised["facts"]["criterion"] == dict(measured=.5, inUse=.95, counted=True)
+    assert raised["certification"]["notice"] == "독립 시험 불량 40장 중 놓친 불량 40장"
+    assert raised["certification"]["basis"] == COUNTED_AGAIN and COUNTED_AGAIN in report_cover.stored_line(raised)
+    stricter = at(.3)
+    assert stricter["rule"] == "stored_evaluation" and stricter["facts"]["missed"] == 0
+    assert stricter["certification"] == dict(met=True, cohort="test", reason=None, notice=None, basis=COUNTED_AGAIN)
+    assert at(.5) == measured
+
+
+def test_a_segmentation_defect_that_goes_to_a_person_is_no_miss(tmp_path, monkeypatch):
+    result = mask_rows(40, 40)
+    criterion = stored(tmp_path, monkeypatch, "segmentation", result, state=dict(STATE, review_threshold=.95))
+    assert criterion["facts"]["missed"] == 0 and criterion["rule"] == "stored_evaluation"  # 0.9 is inside the review band
+    assert criterion["certification"]["basis"] == COUNTED_AGAIN
+
+
+def test_a_reevaluation_stays_closed_at_every_criterion(tmp_path, monkeypatch):
+    for cutoff in (.5, .3):
+        criterion = stored(tmp_path, monkeypatch, "anomaly", dict(anomaly_rows(40, 40), threshold=.5),
+                           state=dict(STATE, review_threshold=cutoff), evaluations=[dict(at=1)])
+        assert criterion["facts"] is None and criterion["certification"]["reason"] == "reevaluated"
+
+
+def test_a_detector_is_held_until_the_same_photos_are_measured_at_the_criterion_in_use(tmp_path, monkeypatch):
+    made = detector(tmp_path, True, missed=0, score=.7)
+    for name in ("detector.onnx", "model_meta.json"):
+        (made.root / name).write_text(json.dumps(made.meta), encoding="utf-8")
+    monkeypatch.setattr(Detector, "__init__", lambda self, *_: self.__dict__.update(
+        project=made.project, root=made.root, meta=made.meta, predict=made.predict))
+    project = dict(id="p", task="detection", models_dir=str(made.root.parent), project_dir=str(tmp_path))
+    result = routes._detection_results(project, "model", {}, made.saved_evaluation(), suspend=True)
+    monkeypatch.setattr(checkpoint_paths, "trusted_job_dir", lambda *_, **__: made.root)
+    monkeypatch.setattr(store, "job_entry", lambda *_: dict(kind="training", frozenResults=result))
+
+    def at(cutoff):
+        state = dict(STATE, activeModelId="model", review_threshold=cutoff)
+        facts = designation.stored_pass_facts(project, state, "model")
+        return designation.pass_criterion(state, "model", facts)
+    measured = at(None)
+    assert measured["rule"] == "stored_evaluation" and measured["facts"]["defects"] == 35 and "criterion" not in measured["facts"]
+
+    before = at(.95)
+    assert before["rule"] == "held" and before["certification"]["reason"] == "other_criterion"
+    assert "50%에서 측정했고 현재 판정 기준은 95%입니다" in before["certification"]["notice"]
+    assert "basis" not in before["certification"] and report_cover.stored_bar(before).segments == []
+    made.saved_evaluation(.95)
+    after = at(.95)
+    assert after["rule"] == "held" and after["certification"]["reason"] == "missed" and after["facts"]["missed"] == 35
+    assert after["certification"]["basis"] == COUNTED_AGAIN
+
+    made.saved_evaluation(.4)
+    stricter = at(.4)
+    assert stricter["rule"] == "stored_evaluation" and stricter["certification"]["basis"] == COUNTED_AGAIN
+    assert at(.95)["certification"]["reason"] == "other_criterion"  # only the last measurement is kept
+    assert at(None) == measured
+    # Other model files speak for another model, at the measured criterion as well.
+    (made.root / "detector.onnx").write_text("another model", encoding="utf-8")
+    assert at(.4)["rule"] == at(None)["rule"] == "held" and at(.4)["facts"] is None
+
+
 # ---------------------------------------------------------------- the detector is measured on photos it never saw
 
-def detector(tmp_path, with_test):
-    """Every validation defect is found; the first test defect is not."""
+def detector(tmp_path, with_test, missed=1, score=.9):
+    """Every validation defect is found; the first ``missed`` test defects are not."""
     root = tmp_path / "v2" / "model"
     root.mkdir(parents=True, exist_ok=True)
     rows = []
@@ -128,8 +211,8 @@ def detector(tmp_path, with_test):
 
     def predict(image):
         shade, index, _ = image.convert("RGB").getpixel((0, 0))
-        found = index < 35 and (shade, index) != (30, 0)
-        return [dict(cls="pit", x=1, y=1, w=8, h=8, confidence=.9)] if found else []
+        found = index < 35 and not (shade == 30 and index < missed)
+        return [dict(cls="pit", x=1, y=1, w=8, h=8, confidence=score)] if found else []
 
     made.predict = predict
     return made

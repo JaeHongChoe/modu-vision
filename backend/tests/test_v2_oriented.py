@@ -150,7 +150,7 @@ def test_oriented_worker_journey(tmp_path, tmp_path_factory, recipe, size, monke
             assert response.json()["photo"]["boxes"][0]["rotated"]["height"]==7
         advanced = dict(model=recipe, epochs=1, inputSize=size)
         if native:
-            advanced["splitRatios"] = [.3,.7,0]
+            advanced["splitRatios"] = [.25,.65,.1]  # 32 photos: a test part is required from 30 on
         if native:
             flight = api.post(base+"/training/preflight", json=dict(speed="fast", advanced=advanced))
             flight.raise_for_status()

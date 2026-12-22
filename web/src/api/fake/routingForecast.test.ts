@@ -55,7 +55,7 @@ describe('사람이 확인할 양', () => {
     });
     expect(f.stored).toMatchObject({ met: false, needed: 30 });
     expect(text(renderToStaticMarkup(view(f, false)))).toContain(
-      '저장 평가가 모델 선택에 쓴 검증 사진으로 측정되어 자동 합격 근거로 인정되지 않습니다. 시험 분할을 두고 다시 학습해 주십시오.',
+      '모델 선택에 쓴 검증 사진으로 측정한 결과는 자동 합격 근거로 인정하지 않습니다. 독립 시험 불량은 0장이며 최소 30장이 필요합니다. 시험 사진은 앞으로 추가해 이름표를 확인한 사진으로 채웁니다. 시험 불량이 30장 이상 모인 뒤 새로 학습해 주십시오.',
     );
     const again = {
       ...f,

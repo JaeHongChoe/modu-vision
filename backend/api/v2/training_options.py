@@ -20,7 +20,7 @@ from backend.engine.training_recipes import SOURCES
 from backend.assistant.catalogue import policy
 from backend.api.v2.errors import ApiV2Error
 from . import response_models as output
-from . import designation
+from . import designation, splits
 from .model_kind import ModelKind, active_model, available_model_kinds, job_model_kind, project_model_kind
 
 router = APIRouter()
@@ -296,7 +296,7 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
         model = entry["model"]
         entry["displayName"] = DISPLAY_NAMES[model]
         values = dict.fromkeys(entry["ranges"])
-        custom = state.get("customSplit")
+        custom = splits.chosen(task, state)
         if model in PATCH_MODELS:
             values.update(patchSize=256, stride=128, unfreezeBlocks=0, patience=6, epochs=36, seed=42)
             if not custom and not has_inspection_training:
@@ -1128,8 +1128,6 @@ async def search_models(project_id: str, request: Request, body: Search):
 
 def apply_split(project, state, ratios, seed):
     """The person's own shares, stratified over whole picture and part groups before any crops or tiles exist."""
-    from . import splits
-
     photos = state["photos"]
     kept = splits.record(state)
     assigned = splits.assign(project["task"], photos, kept, ratios=ratios, seed=seed)

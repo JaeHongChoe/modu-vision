@@ -79,8 +79,14 @@ export const prelabel = {
   loadFailed: '사전 박스 기준을 불러오지 못했습니다.',
   notCalibrated:
     '이 모델은 아직 사전 박스 기준을 계산하지 않았습니다. 검증 사진에서 불량 위치를 얼마나 찾는지, 잘못된 박스가 얼마나 생기는지 확인합니다. 사진이 많으면 몇 분 걸립니다.',
-  insufficient: (photos: number, minPhotos: number, defects: number, minDefects: number) =>
-    `검증 사진이 부족해 사전 박스를 만들 수 없습니다. 검증 사진 ${num(photos)}장(최소 ${num(minPhotos)}장), 불량이 있는 검증 사진 ${num(defects)}장(최소 ${num(minDefects)}장)입니다. 사진과 박스를 더 확인한 뒤 다시 학습하십시오.`,
+  insufficient: (
+    photos: number,
+    minPhotos: number,
+    defects: number,
+    minDefects: number,
+    needed?: number,
+  ) =>
+    `검증 사진이 부족해 사전 박스를 만들 수 없습니다. 검증 사진 ${num(photos)}장(최소 ${num(minPhotos)}장), 불량이 있는 검증 사진 ${num(defects)}장(최소 ${num(minDefects)}장)입니다. ${needed ? `지금 분할 비율에서는 확인을 마친 사진이 모두 약 ${num(needed)}장 있어야 검증 사진이 ${num(minPhotos)}장이 됩니다. ` : ''}사진과 박스를 더 확인한 뒤 다시 학습하십시오.`,
   calibrate: '검증 사진으로 사전 박스 기준 계산',
   calibrating: (done: number, total: number) =>
     total

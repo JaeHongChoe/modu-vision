@@ -7,6 +7,11 @@ import type { StoredEvidence } from '../generated';
 /** 서버 designation.DEFAULT_DEFECT_MINIMUM과 같다: 저장된 평가에 필요한 불량 사진 수 */
 const MINIMUM = 30;
 
+/** 서버 designation.test_defects_missing과 같은 문장 */
+export function testDefectsMissing(defects: number) {
+  return `독립 시험 불량은 ${defects.toLocaleString('ko-KR')}장이며 최소 ${MINIMUM}장이 필요합니다. 시험 사진은 앞으로 추가해 이름표를 확인한 사진으로 채웁니다. 시험 불량이 ${MINIMUM}장 이상 모인 뒤 새로 학습해 주십시오.`;
+}
+
 /** 서버 designation.certification과 같다: 모델 선택에 쓰지 않은 시험 사진만 저장 평가 기준을 충족한다. */
 function certification(
   split: string,
@@ -17,8 +22,7 @@ function certification(
     return {
       met: false,
       reason: 'validation_only',
-      notice:
-        '저장 평가가 모델 선택에 쓴 검증 사진으로 측정되어 자동 합격 근거로 인정되지 않습니다. 시험 분할을 두고 다시 학습해 주십시오.',
+      notice: `모델 선택에 쓴 검증 사진으로 측정한 결과는 자동 합격 근거로 인정하지 않습니다. ${testDefectsMissing(0)}`,
     };
   const counted = `독립 시험 불량 ${defects.toLocaleString('ko-KR')}장`;
   if (missed)
@@ -33,7 +37,7 @@ function certification(
       met: false,
       cohort: 'test',
       reason: 'too_few',
-      notice: `${counted} (최소 ${MINIMUM}장)`,
+      notice: testDefectsMissing(defects),
     };
   return { met: true, cohort: 'test' };
 }
