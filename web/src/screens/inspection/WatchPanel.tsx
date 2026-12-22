@@ -71,6 +71,12 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
           <b>{run.processed}</b>
           <span>{L.live.processed}</span>
         </div>
+        {run.duplicateFrames && (
+          <div className="c">
+            <b>{run.duplicateFrames.skipped}</b>
+            <span>{L.live.duplicateLabel}</span>
+          </div>
+        )}
         <div className="c">
           <b>{interrupted ? '—' : (run.queueLength ?? '—')}</b>
           <span>

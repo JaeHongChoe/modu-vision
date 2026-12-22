@@ -1,5 +1,6 @@
 """Bind approved project removal to the inspection and delivery records outside project state."""
 
+import hashlib
 import json
 import os
 import re
@@ -55,39 +56,32 @@ def _runs(directory):
     return tuple(sorted(rows))
 
 
-def _track_decisions(db):
-    # Install once on first review. A correction can replace a record without changing its ID
-    # or the number of records. Avoid scanning every historical decision body at approval time.
-    db.execute("create table if not exists mes.removal_revision(id integer primary key, version text not null)")
-    db.execute("insert or ignore into mes.removal_revision values(1, lower(hex(randomblob(16))))")
-    for action in ("insert", "update", "delete"):
-        db.execute(f"""create trigger if not exists mes.removal_{action} after {action} on decisions
-                       begin update removal_revision set version=lower(hex(randomblob(16))) where id=1; end""")
-
-
 @contextmanager
-def _read(project, *, initialize):
+def _read(project, *, preview):
     directory = store.v2_dir(project)
-    with decision_records.connection(directory) as db:
-        db.execute("begin immediate")
-        if initialize:
-            _track_decisions(db)
+    connect = decision_records.preview_connection if preview else decision_records.connection
+    with connect(directory) as db:
+        db.execute("begin" if preview else "begin immediate")
         manifest = json.loads((directory.parent / "project.json").read_text(encoding="utf-8"))
         if not isinstance(manifest, dict):
             raise ValueError
         name = manifest.get("name")
-        version = db.execute("select version from mes.removal_revision where id=1").fetchone()
-        if (manifest.get("id") != project["id"] or not isinstance(name, str) or not name.strip() or not version):
+        if manifest.get("id") != project["id"] or not isinstance(name, str) or not name.strip():
             raise ValueError
-        decisions = db.execute("select count(*) from mes.decisions").fetchone()[0]
-        yield Review(project["id"], name, _runs(directory), decisions, version[0],
+        # Detect in-place corrections too. Stream the existing ledger without installing triggers.
+        digest = hashlib.sha256()
+        decisions = 0
+        for row in db.execute("select id, at, body from mes.decisions order by id"):
+            digest.update(json.dumps(row).encode())
+            decisions += 1
+        yield Review(project["id"], name, _runs(directory), decisions, digest.hexdigest(),
                      decision_records.queue_state(db), decision_records.queue_state(db, mail=True))
 
 
 def preview(project):
     """Caller has checked manage permission and holds the same project lock as deletion."""
     try:
-        with _read(project, initialize=True) as review:
+        with _read(project, preview=True) as review:
             return review
     except (OSError, ValueError, sqlite3.Error) as exc:
         if storage_full(exc, project["project_dir"]):
@@ -105,7 +99,7 @@ def guard_removal(project):
     # Keep the reservation through the atomic rename but never modify this file after the move.
     checked = False
     try:
-        with _read(project, initialize=False) as current:
+        with _read(project, preview=False) as current:
             if current != expected:
                 raise ApiV2Error(412, "revision_changed", CHANGED)
             checked = True

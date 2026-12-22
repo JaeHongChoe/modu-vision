@@ -10,7 +10,7 @@ import { ReviewAssignment } from './ReviewAssignment';
 import { ExpertSlot, type ExpertHost } from './ExpertSlot';
 import { SecondLabel } from './SecondLabel';
 import { SecondInspectionCheck, isInspectionCheck } from './SecondInspectionCheck';
-import { carryNotice, secondCheck as SC } from '../../messages.inspect';
+import { secondCheck as SC } from '../../messages.inspect';
 import type { QueueItem } from '../../api/projectAccess';
 import { useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate, useNavigate, useLocation, useParams } from 'react-router-dom';
@@ -30,6 +30,7 @@ import {
   type Project,
 } from '../../api';
 import { Button } from '../../components/Button';
+import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { PageHeading } from '../../components/PageHeading';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { TrainingStatusUnknown } from '../../components/TrainingNotices';
@@ -54,6 +55,7 @@ import {
   decisionStatus,
   isPending,
   reviewReason,
+  runReviewLead,
   rowVerdict,
   watchPeriods,
 } from '../../domain/inspection';
@@ -635,6 +637,7 @@ function ReadOnlyInspectionPhoto({
             {!row.needsReview && (
               <p>{decisionStatus(row, person(row.reviewer), run.mode === 'sorting')}</p>
             )}
+            <RecordedVerdict row={row} />
             <CarryMarker row={row} sorting={run.mode === 'sorting'} />
             {row.reason === 'legacy_model_inputs' && <p className="small">{reviewReason(row)}</p>}
             {opinion && (
@@ -681,8 +684,8 @@ function ClaimedReview({
   const item = (location.state as { assignment?: QueueItem } | null)?.assignment;
   if (
     isInspectionCheck(item) &&
-    (!item.decision ||
-      item.decision !== claimed.decision ||
+    // 앞선 판정을 보지 않는 확인은 판정 없이 온다. 그때는 확정 차례만 맞춰 본다.
+    ((item.blind !== true && (!item.decision || item.decision !== claimed.decision)) ||
       !item.id.endsWith('/' + claimed.decisionRevision))
   )
     return (
@@ -706,6 +709,7 @@ function ClaimedReview({
           startId={claimed.id}
           rank={rank}
           check={<SecondInspectionCheck projectId={project.id} item={item} />}
+          hideDecision={item.blind === true}
           returnToToday
           onClose={() => navigate('/')}
         />
@@ -790,15 +794,7 @@ function Rows({ project, run }: { project: Project; run: InspectionRun }) {
         <PageHeading>{formatRunName(run.createdAt, run.id)}</PageHeading>
         <AppliedRegion task={project.task} region={run.appliedRegion} watch={Boolean(run.watch)} />
         <WatchHistory run={run} />
-        {!!run.needsReviewCount && (
-          <p className="small">
-            {carryNotice.runLead(
-              run.needsReviewCount,
-              run.invalidatedReviewCount,
-              run.modelInputReviewCount,
-            )}
-          </p>
-        )}
+        {!!run.needsReviewCount && <p className="small">{runReviewLead(run, list.rows)}</p>}
       </div>
       <div className="row">
         <RunStatus run={run} />
@@ -876,6 +872,7 @@ function Rows({ project, run }: { project: Project; run: InspectionRun }) {
                       <td>
                         {!row.needsReview &&
                           decisionStatus(row, person(row.reviewer), run.mode === 'sorting')}
+                        <RecordedVerdict row={row} />
                         <CarryMarker row={row} sorting={run.mode === 'sorting'} />
                         {isPending(row) && run.reviewClaims?.[row.id] && (
                           <>

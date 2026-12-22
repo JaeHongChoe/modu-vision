@@ -102,6 +102,11 @@
 .zs-pixel[data-state='off'] {
   visibility: hidden;
 }
+/* 좁은 도구 막대에서는 이 값이 둘째 줄로 내려간다. 비어 있을 때도 글자 한 줄의 높이를 차지해야,
+   포인터를 사진에 올리는 순간 도구 막대가 한 줄 늘어 사진이 줄어들지 않는다. */
+.zs-pixel::before {
+  content: '\200b';
+}
 
 /* 밝기·대비 (보기 전용) */
 .zs-adjust {
