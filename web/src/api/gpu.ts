@@ -1,4 +1,5 @@
 import type {
+  AllowedFolder,
   FolderRegistry,
   GPUDevice,
   GPUInventory,
@@ -15,6 +16,7 @@ import type {
 
 /** 서버 GPU 상태와 관리자 설정. 서버 계약: docs/rebuild/api-v2.md "GPU" (GET /server/gpus, PUT /server/gpus/settings). */
 export type {
+  AllowedFolder,
   FolderRegistry,
   GPUDevice,
   GPUInventory,
@@ -49,7 +51,19 @@ export interface GpuApi {
   /** 관리자 전용. allowedGpuIndices가 null이면 보이는 장치를 모두 쓰고, 빈 목록이면 GPU 접수를 멈춘다. */
   setGpuSettings(settings: GPUSettings, previous?: GPUSettings): Promise<GPUSettings>;
   /** 관리자 전용. 검사·감시에 쓰는 서버 등록 폴더와 등록할 수 있는 경로의 뿌리 (docs/rebuild/api-v2.md "서버 폴더 등록") */
-  listServerFolders(): Promise<Pick<FolderRegistry, 'items' | 'roots'>>;
+  listServerFolders(): Promise<FolderRegistry>;
+  /**
+   * 관리자 전용. 서버가 읽을 수 있는 경로를 다시 시작 없이 추가한다. 로그인한 관리자는 비밀번호를 다시 보낸다.
+   * 서버가 심볼릭 링크를 실제 경로로 바꿔 저장하므로 응답의 path가 입력과 다를 수 있다.
+   */
+  addAllowedFolder(body: {
+    path: string;
+    password: string;
+    orderRevision: string;
+    pendingId?: string;
+  }): Promise<AllowedFolder>;
+  /** 관리자 전용. 그 경로를 쓰는 등록 폴더나 실행 중인 검사가 있으면 AllowedFolderInUse로 거절된다. */
+  removeAllowedFolder(id: string): Promise<void>;
   /** 관리자 전용. 입력(필수)·출력(선택)은 서버의 절대 경로다. 서버가 경로를 열어 확인한다. */
   addServerFolder(body: {
     name: string;
@@ -70,5 +84,5 @@ export interface GpuApi {
    * 첫 화면 요약 (프로젝트마다 단계·다음 할 일·남은 재검)과, 설정된 GPU를 쓸 수 없을 때의 학습 장치 상태.
    * 서버가 주지 않으면 없다.
    */
-  getHome?(): Promise<HomeOverview>;
+  getHome?(signal?: AbortSignal): Promise<HomeOverview>;
 }

@@ -1,7 +1,7 @@
 import { usePersonName } from '../TeamSession';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { ExpertHost } from './ExpertSlot';
+import { correctionHold, type EditorPhoto, type ExpertHost } from './ExpertSlot';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keys } from '../../api/hooks';
@@ -22,6 +22,8 @@ import {
   reasons as REASONS,
   result as R,
 } from '../../messages.labelQuality';
+import { ask as AM, decide as RD, status as RS } from '../../messages.labelRequests';
+import { changeText, requestsKey } from './LabelRequest';
 import { useLabelCheck } from './SecondLabel';
 import { firstDecision } from './TodayQueue';
 import { isInspectionCheck } from './SecondInspectionCheck';
@@ -31,10 +33,12 @@ export function ReviewAssignment({
   onPhoto = false,
   labelReady = false,
   expertHost = null,
+  editorPhoto = null,
 }: {
   onPhoto?: boolean;
   labelReady?: boolean;
   expertHost?: ExpertHost | null;
+  editorPhoto?: EditorPhoto | null;
 }) {
   const person = usePersonName();
   const { projectId = '' } = useParams();
@@ -46,7 +50,11 @@ export function ReviewAssignment({
   // 첫 표시는 사진 편집기에서 저장하므로 오늘에서 받은 배정을 계속 사용하지 않는다.
   const shared = Boolean(useCapabilities().teamSettings);
   const expert = item?.kind === 'expert';
-  const editing = item?.kind === 'photo' || item?.kind === 'proposal' || expert ? item : null;
+  const correction = item?.kind === 'correction' ? item.correction : null;
+  const editing =
+    item?.kind === 'photo' || item?.kind === 'proposal' || item?.kind === 'correction' || expert
+      ? item
+      : null;
   const claim = useQuery({
     queryKey: [...keys.labelClaim(projectId), editing?.id],
     enabled: !!access && !!editing,
@@ -94,19 +102,40 @@ export function ReviewAssignment({
         item: item!.id,
         action,
         note,
-        ...(expert && claim.data ? { expectedClaim: expectedClaim(claim.data) } : {}),
+        ...((expert || correction) && claim.data
+          ? { expectedClaim: expectedClaim(claim.data) }
+          : {}),
         ...(blind && action === 'disagree' ? { reasons: picked } : {}),
       }),
     onError: () => {
       void cache.invalidateQueries({ queryKey: ['review-queue', projectId] });
-      if (expert) void claim.refetch();
+      if (expert || correction) void claim.refetch();
     },
     onSuccess: async () => {
       await cache.invalidateQueries({ queryKey: ['review-queue', projectId] });
       await cache.invalidateQueries({ queryKey: ['label-quality', projectId] });
+      if (correction) {
+        // 확정하면 이름표가 바뀐다. 자료와 결과의 현재 이름표를 다시 읽는다.
+        for (const queryKey of [
+          requestsKey(projectId),
+          keys.dataset(projectId),
+          keys.project(projectId),
+          keys.results(projectId),
+        ])
+          await cache.invalidateQueries({ queryKey });
+      }
       navigate('/');
     },
   });
+  // 표시를 고쳐 저장하면 고치기 전의 거절 사유는 더 맞지 않는다.
+  const refused = save.isError;
+  const clearRefusal = save.reset;
+  const revision = editorPhoto?.revision;
+  const refusedAt = useRef(revision);
+  useEffect(() => {
+    if (!refused || revision === undefined) refusedAt.current = revision ?? refusedAt.current;
+    else if (revision !== refusedAt.current) clearRefusal();
+  }, [refused, revision, clearRefusal]);
   // 검사 사진의 두 사람 확인은 한 장씩 확인 화면 옆 칸이 받는다 (동의·다른 의견·위치·다음 장)
   if (!access || !item || item.kind === 'line' || (isInspectionCheck(item) && canInspect))
     return null;
@@ -152,7 +181,8 @@ export function ReviewAssignment({
     );
   }
   const decision = firstDecision(item);
-  const withNote = item.kind === 'expert' || item.kind === 'second';
+  const hold = correction ? correctionHold(expertHost, editorPhoto) : null;
+  const withNote = item.kind === 'expert' || item.kind === 'second' || Boolean(correction);
   const below = Boolean(result?.below);
   const difference = result && reviewDifference(result, project);
   const noteNeeded = blind && ((rejecting && picked.includes('other')) || (!rejecting && below));
@@ -171,6 +201,10 @@ export function ReviewAssignment({
     if (!picked.length || (picked.includes('other') && !note.trim())) return;
     save.mutate('disagree');
   };
+  const keepOriginal = () => {
+    setTried(true);
+    if (note.trim().length >= AM.minReason) save.mutate('disagree');
+  };
   const rejection = item.kind === 'photo' ? claim.data?.rejection : null;
   return place(
     <Card className="claim-bar" aria-labelledby="claim-title">
@@ -183,7 +217,21 @@ export function ReviewAssignment({
         {item.kind === 'second' && item.firstReviewer && !blind && (
           <p className="small">{M.firstBy(person(item.firstReviewer), decision)}</p>
         )}
+        {correction && (
+          <>
+            <p className="row">
+              <strong>{changeText(project?.task, correction)}</strong>
+              {correction.missed && <Pill tone="bad">{AM.missed}</Pill>}
+            </p>
+            {item.flaggedBy && <p className="small">{RS.asked(person(item.flaggedBy))}</p>}
+          </>
+        )}
         {item.reason && <p className="small">{M.reason(item.reason)}</p>}
+        {correction && (
+          <p className="small muted">
+            {hold ? RD.hold[hold] : correction.proposal.kind === 'revise' ? RD.reviseLead : RD.lead}
+          </p>
+        )}
         {rejection && (
           <div className="small lq-rejection" role="note">
             <p>
@@ -262,7 +310,7 @@ export function ReviewAssignment({
       {withNote && (
         <div className="note">
           <label className="flabel" htmlFor={noteId}>
-            {blind ? (noteNeeded ? D.noteRequired : D.noteOptional) : M.note}
+            {blind ? (noteNeeded ? D.noteRequired : D.noteOptional) : correction ? RD.note : M.note}
           </label>
           <input
             id={noteId}
@@ -275,7 +323,13 @@ export function ReviewAssignment({
             onChange={(e) => setNote(e.target.value)}
           />
           <span className="hint" id={noteId + '-hint'}>
-            {expert ? E.noteHint : blind && noteNeeded ? D.needNote : M.noteHint}
+            {expert
+              ? E.noteHint
+              : correction
+                ? RD.noteHint
+                : blind && noteNeeded
+                  ? D.needNote
+                  : M.noteHint}
           </span>
         </div>
       )}
@@ -288,6 +342,21 @@ export function ReviewAssignment({
           >
             {M.resolve}
           </Button>
+        )}
+        {correction && (
+          <>
+            {/* 모델이 찾지 못한 불량을 양품으로 바꾸는 쪽을 권하는 단추로 두지 않는다 */}
+            <Button
+              variant={correction.missed ? undefined : 'primary'}
+              disabled={save.isPending || Boolean(hold)}
+              onClick={() => save.mutate('agree')}
+            >
+              {RD.confirm}
+            </Button>
+            <Button disabled={save.isPending || Boolean(hold)} onClick={keepOriginal}>
+              {RD.keep}
+            </Button>
+          </>
         )}
         {item.kind === 'second' && !blind && (
           <>
@@ -344,6 +413,9 @@ export function ReviewAssignment({
         )}
       </div>
       {tried && noteNeeded && !note.trim() && <FormError>{D.needNote}</FormError>}
+      {correction && tried && note.trim().length < AM.minReason && (
+        <FormError>{RD.needNote}</FormError>
+      )}
       {save.error && <FormError>{save.error.message}</FormError>}
     </Card>,
   );

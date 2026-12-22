@@ -24,7 +24,35 @@ CREATE INDEX IF NOT EXISTS pending_jobs ON jobs(pending);
 
 
 @contextmanager
+def preview_connection(project):
+    """Use a read-only catalogue, with missing work tables local to this connection."""
+    from . import photo_tags, photo_work
+    path = store.v2_dir(project) / "catalog.sqlite"
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro" if path.exists() else ":memory:", uri=True)
+    try:
+        store.register_search(db)
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "meta" not in tables:
+            if path.exists():
+                raise store.ApiV2Error(409, "catalog_unavailable", "사진 목록을 다시 확인하십시오.")
+            db.executescript(SCHEMA)
+            replace(db, project, store.read_legacy(project))
+        for sql in (photo_tags.SCHEMA + photo_work.SCHEMA + photo_tags.ASSIGN_SCHEMA).split(";"):
+            statement = sql.strip()
+            if statement.startswith("CREATE TABLE") and statement.split("(")[0].split()[-1] not in tables:
+                db.execute(statement.replace("CREATE TABLE", "CREATE TEMP TABLE", 1))
+        yield db
+    finally:
+        db.close()
+
+
+@contextmanager
 def connection(project):
+    from .approval_revision import previewing
+    if previewing.get():
+        with preview_connection(project) as db:
+            yield db
+        return
     db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=30)
     try:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone():
@@ -89,7 +117,9 @@ def insert_photos(db, photos):
     )
 
 
-def insert_jobs(db, jobs):
+def insert_jobs(db, jobs, project=None, meta=None):
+    """Write job rows. With a project, the misses their results show are appended to the record in the same commit."""
+    raw = {jid: json.dumps(j) for jid, j in jobs.items()}
     db.executemany(
         "INSERT INTO jobs VALUES(?,?,?,?)",
         (
@@ -97,11 +127,14 @@ def insert_jobs(db, jobs):
                 jid,
                 j.get("last_state") not in ("done", "stopped", "failed"),
                 j["kind"] == "import" and not j.get("finalized"),
-                json.dumps(j),
+                raw[jid],
             )
             for jid, j in jobs.items()
         ),
     )
+    if project is not None:
+        from . import missed_evidence
+        missed_evidence.scan(db, project, metadata(db)[0] if meta is None else meta, jobs, raw)
 
 
 def replace(db, project, state):
@@ -116,7 +149,7 @@ def replace(db, project, state):
             db.executemany(
                 "INSERT INTO parts VALUES(?,?)", ((pid, group[0]) for pid in group)
             )
-    insert_jobs(db, state["jobs"])
+    insert_jobs(db, state["jobs"], project, state)
     write_metadata(db, project, state)
 
 
@@ -124,6 +157,8 @@ def write_metadata(db, project, state):
     from .routes import _counts, _duplicates
 
     review_claims.reconcile_label_claims(db, state)
+    from .label_requests import settle
+    settle(db, state)
     counts = _counts(state, project)
     bins = {}
     for photo in state["photos"].values():
@@ -178,7 +213,7 @@ def records(db, table, where=""):
     }
 
 
-def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=None, where=()):
+def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=None, where=(), order="added"):
     """One page of photo views. `where` adds (SQL condition on alias p, arguments) pairs (see photo_tags)."""
     from .access import can_delete_photo, role as access_role
     from .routes import _photo_view
@@ -186,7 +221,8 @@ def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=No
 
     with store.project_lock(project), connection(project) as db:
         state, counts = metadata(db)
-        if state.get("partitionsPending"):
+        from .approval_revision import previewing
+        if state.get("partitionsPending") and not previewing.get():
             finish_partitions(db, project, state)
             _, counts = metadata(db)
         counts.pop("_label_splits", None)
@@ -228,10 +264,25 @@ def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=No
         first = "(SELECT d.id FROM photos d WHERE d.digest=p.digest ORDER BY d.added,d.id LIMIT 1)"
         if duplicate is not None:
             filters.append("id " + ("!=" if duplicate else "=") + first)
+        by_name = order == "name"
+        if by_name:
+            # The original filename (case-folded) is already kept up to date on every catalogue write.
+            # Use the same index for initial loads and subsequent editor pages, including old projects.
+            db.execute("CREATE INDEX IF NOT EXISTS photo_name_order ON photos(filename,id)")
         offset = 0
         if cursor:
             try:
-                if cursor.startswith("p_"):
+                if by_name and cursor.startswith("name:"):
+                    # Keep filenames out of URLs. A deleted anchor invalidates the page, never silently restarts it.
+                    pid = cursor[5:]
+                    if not store.PHOTO_ID.fullmatch(pid):
+                        raise ValueError
+                    anchor = db.execute("SELECT filename FROM photos WHERE id=?", (pid,)).fetchone()
+                    if not anchor:
+                        raise ValueError
+                    filters.append("(filename,id)>(?,?)")
+                    args.extend([anchor[0], pid])
+                elif not by_name and cursor.startswith("p_"):
                     pid, added = cursor.split("~")
                     if not store.PHOTO_ID.fullmatch(pid):
                         raise ValueError
@@ -251,7 +302,8 @@ def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=No
             + first
             + " FROM photos p"
             + where
-            + " ORDER BY added,id LIMIT ? OFFSET ?",
+            + (" ORDER BY filename,id" if by_name else " ORDER BY added,id")
+            + " LIMIT ? OFFSET ?",
             (*args, limit + 1, offset),
         ).fetchall()
         photos = {pid: json.loads(body) for pid, body, _ in rows[:limit]}
@@ -279,15 +331,13 @@ def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=No
         if state.get("fieldCandidates"):
             from .field_learning import annotate_pending
             annotate_pending(project, state, items, photos)
+        next_cursor = None
+        if len(rows) > limit:
+            last = rows[limit - 1][0]
+            next_cursor = "name:" + last if by_name else last + "~" + float(photos[last]["added_at"]).hex()
         return dict(
             items=items,
-            nextCursor=(
-                rows[limit - 1][0]
-                + "~"
-                + float(photos[rows[limit - 1][0]]["added_at"]).hex()
-            )
-            if len(rows) > limit
-            else None,
+            nextCursor=next_cursor,
             duplicateCount=counts.pop("_duplicates"),
             counts=view_counts(db, project, counts),
         )
