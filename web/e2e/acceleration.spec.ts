@@ -74,7 +74,9 @@ test('이전 버전에서 적용한 가속 실행은 쓰지 않는 이유를 알
   );
 });
 
-test('구조로 확인하지 못한 모델은 연산 이름과 함께 사진마다 새로 준비한다고 알린다', async ({ page }) => {
+test('구조로 확인하지 못한 모델은 연산 이름과 함께 사진마다 새로 준비한다고 알린다', async ({
+  page,
+}) => {
   await page.goto('/p/recent-screw/operate/model?fake=fast&accel=unshown');
   const note = /확인되지 않은 연산\(RandomNormalLike\).*사진마다 모델을 새로 준비해 판정합니다/;
   await expect(page.locator('.in-use').first()).toContainText(note);
@@ -166,7 +168,9 @@ test('GPU가 있는 서버에서는 TensorRT도 확인할 수 있다', async ({ 
   await expect(report).toContainText('기준 실행 대비 4.65배');
 });
 
-test('운영 권한만 있으면 동등성을 확인할 수 있고 이전 적용 기록은 담당자가 지운다', async ({ page }) => {
+test('운영 권한만 있으면 동등성을 확인할 수 있고 이전 적용 기록은 담당자가 지운다', async ({
+  page,
+}) => {
   await page.goto('/p/recent-screw/operate/model/acceleration?fake=fast&role=team&accel=earlier');
   await expect(row(page, 'OpenVINO').getByRole('button', { name: '동등성 확인' })).toBeEnabled();
   await expect(page.getByRole('button', { name: '이전 적용 기록 지우기' })).toHaveCount(0);

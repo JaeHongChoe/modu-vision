@@ -134,7 +134,7 @@
 | `DELETE /api/v2/projects/{project_id}/models/{model_id}` | `delete_model` | destructive | 필수 | 관리자 | manage | — |
 | `PATCH /api/v2/projects/{project_id}/models/{model_id}` | `describe_model` | write | 필수 | 구성원 | operate | — |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/acceleration` | `acceleration_status` | read | — | 구성원 | read | — |
-| `PUT /api/v2/projects/{project_id}/models/{model_id}/acceleration` | 직접 사용 | write | — | 구성원 | manage | 가속 실행의 적용과 해제는 프로젝트 담당자가 확인 결과를 보고 화면에서 직접 정합니다. |
+| `PUT /api/v2/projects/{project_id}/models/{model_id}/acceleration` | 직접 사용 | write | — | 구성원 | manage | 이전 버전에서 남은 가속 실행 적용 기록은 프로젝트 담당자가 화면에서 직접 지웁니다. |
 | `POST /api/v2/projects/{project_id}/models/{model_id}/acceleration/checks` | 직접 사용 | direct | — | 구성원 | operate | 동등성 확인은 서버의 처리 장치를 오래 쓰므로 작업자가 화면에서 직접 시작합니다. |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/acceleration/checks/{check_id}` | `acceleration_check` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/models/{model_id}/acceleration/checks/{check_id}/cancel` | 직접 사용 | direct | — | 구성원 | operate | 진행 중인 동등성 확인은 작업자가 화면에서 직접 취소합니다. |

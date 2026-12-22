@@ -374,13 +374,7 @@ const SORTING_ROWS: typeof COMPARE_ROWS = [
   { key: 'acceleratedFailed', rule: 'zero' },
 ];
 
-function Report({
-  sorting,
-  report,
-}: {
-  report: CheckReport;
-  sorting: boolean;
-}) {
+function Report({ sorting, report }: { report: CheckReport; sorting: boolean }) {
   // 다른 화면과 같은 이름으로 사람을 적는다 (단일 사용자 구성의 내부 계정 이름을 그대로 보이지 않는다)
   const person = usePersonName();
   const name = runtimeName(report.runtime);

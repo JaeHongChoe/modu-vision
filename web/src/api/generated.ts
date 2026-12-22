@@ -20,11 +20,7 @@ export type AccelerationView = {
   referenceRuntime: string;
   referenceDevice: Device;
   runtimes: Array<RuntimeOption>;
-  applied?: AppliedRuntime | null;
-  usage?: {
-    [key: string]: number;
-  };
-  lastFallback?: Fallback | null;
+  earlierApproval?: EarlierApproval | null;
   running?: CheckReport | null;
   checks?: Array<CheckReport>;
   events?: Array<AccelerationEvent>;
@@ -172,17 +168,6 @@ export type AppliedInspectionRegion = {
   digest: string;
   masked: boolean;
   whole: boolean;
-};
-
-export type AppliedRuntime = {
-  runtime: "tensorrt" | "openvino";
-  checkId: string;
-  appliedAt: string;
-  appliedBy: string;
-  active: boolean;
-  problem?: string | null;
-  stricter?: number | null;
-  examples?: Array<CheckExample>;
 };
 
 export type ApplyRequest = {
@@ -1280,6 +1265,14 @@ export type DuplicateOriginal = {
   protected: boolean;
 };
 
+export type EarlierApproval = {
+  runtime: string;
+  checkId?: string | null;
+  appliedAt?: string | null;
+  appliedBy?: string | null;
+  reason?: string;
+};
+
 export type EffectiveAccess = {
   role: "team" | "manager" | "labeller" | "inspector" | "viewer" | "admin";
   canDesignate?: boolean;
@@ -1488,11 +1481,6 @@ export type FailedMailList = {
   failed: Array<FailedMail>;
   retrying?: Array<RetryingAlert>;
   blocked?: "relay" | "recipients" | null;
-};
-
-export type Fallback = {
-  reason: string;
-  at: number;
 };
 
 export type FieldAssessment = {
@@ -4306,7 +4294,8 @@ export type ServerQueue = {
 };
 
 export type SessionReuse = {
-  state: "reused" | "differs" | "insufficient" | "unchecked" | "checking" | "always_fresh";
+  state: "reused" | "differs" | "not_shown" | "insufficient" | "unchecked" | "checking" | "always_fresh";
+  refused?: Array<string>;
   photos?: number;
   defects?: number;
   goods?: number;
