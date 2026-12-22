@@ -41,7 +41,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
-from . import field_reviews, store
+from . import field_reviews, store, verdicts
 from .errors import ApiV2Error
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -164,6 +164,8 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
         item = json.loads(body)
         assignment = item.get("fieldAssignment") or {}
         prediction, score = item.get("prediction"), item.get("score")
+        if verdicts.passed_unproven(item):
+            continue  # nothing proves that the photo shows the part the person passed
         if item.get("sorting") or assignment.get("excluded") or not isinstance(prediction, str) or type(score) not in (int, float):
             continue
         if not 0 <= score <= 1:
@@ -326,8 +328,9 @@ def safety_row(db, model_id):
 def _reject_counts(db, model_id, since):
     """Completed and provisional random draws, each as (count, overturned to good)."""
     n = k = pending = provisional = 0
-    for verdict, waiting in db.execute(f"""select json_extract(body,'$.humanVerdict'),
-            c.check_id is not null and c.agreed_at is null
+    for verdict, waiting, read in db.execute(f"""select json_extract(body,'$.humanVerdict'),
+            c.check_id is not null and c.agreed_at is null,
+            json_object('humanVerdict',json_extract(body,'$.humanVerdict'),{verdicts.UNPROVEN_FIELDS})
             from mes.decisions left join mes.field_checks c on c.check_id=id
             where json_extract(body,'$.modelId')=? and json_extract(body,'$.fieldAssignment.rejected')=1
             and json_extract(body,'$.fieldAssignment.withdrawn') IS NOT 1
@@ -336,6 +339,8 @@ def _reject_counts(db, model_id, since):
             and json_array_length(coalesce(json_extract(body,'$.overrideHistory'),'[]'))>0
             and coalesce(json_extract(body,'$.fieldAssignment.receivedAt'),json_extract(body,'$.fieldAssignment.assignedAt'),0)>=?""",
             (model_id, since)):
+        if verdicts.passed_unproven(json.loads(read)):
+            continue
         if waiting:
             pending += 1
             provisional += verdict == "OK"

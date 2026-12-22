@@ -22,7 +22,7 @@ import time
 
 import pytest
 
-from linesim import MODES, Line, audit
+from linesim import MODES, Ladder, Line, audit
 
 AUDIT_EVERY = 500
 
@@ -47,7 +47,7 @@ def test_latency_throughput_and_soak(mode, tmp_path):
         poll, watchdog, deadline = .01, .5, 1.0
         async with Line(mode, tmp_path, plan=plan, poll=poll, watchdog=watchdog, deadline=deadline) as line:
             await line.warm()
-            load_before = os.getloadavg()
+            load_before = os.getloadavg() if hasattr(os, "getloadavg") else ()
             latencies, wrong, lost = [], [], []
             cycles = passes = rejects = inspections = 0
             keys = set()
@@ -80,7 +80,7 @@ def test_latency_throughput_and_soak(mode, tmp_path):
             with line.stub.lock:
                 inspections += len(line.stub.records)
                 keys.update(r["key"] for r in line.stub.records)
-            load_after = os.getloadavg()
+            load_after = os.getloadavg() if hasattr(os, "getloadavg") else ()
             log = line.gateway.lines()
         return {
             "mode": mode, "seconds": round(elapsed, 1), "cycles": cycles, "passes": passes, "rejects": rejects,
@@ -90,7 +90,7 @@ def test_latency_throughput_and_soak(mode, tmp_path):
             "parts_per_minute": round(cycles / elapsed * 60, 1),
             "conditions": {"poll_s": poll, "watchdog_s": watchdog, "deadline_s": deadline, "seed": seed,
                            "load_before": [round(x, 2) for x in load_before],
-                           "load_after": [round(x, 2) for x in load_after], "nice": os.nice(0),
+                           "load_after": [round(x, 2) for x in load_after], "nice": os.nice(0) if hasattr(os, "nice") else None,
                            "cpus": len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count(),
                            "python": platform.python_version(), "inference": "loopback stub, answers at once",
                            "camera": "spool stand-in, frame written when the token is armed"},
@@ -103,9 +103,29 @@ def test_latency_throughput_and_soak(mode, tmp_path):
     out = os.environ.get("MODU_MEASURE_OUT")
     if out:
         Path(out).mkdir(parents=True, exist_ok=True)
-        Path(out, f"{mode}.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1))
+        Path(out, f"{mode}.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     assert summary["wrong"] == 0, summary["first_wrong"]
     assert summary["lost"] == 0, summary["first_lost"]
     assert summary["inspections"] == summary["cycles"] == summary["distinct_keys"]
     assert summary["tracebacks"] == 0
     assert summary["cycles"] > 0
+
+
+def test_simulator_stops_when_modbus_translates_heartbeat_cancellation():
+    async def run():
+        writing = asyncio.Event()
+
+        class End:
+            async def write(self, seq, beat):
+                writing.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError as error:
+                    raise OSError("request cancelled") from error
+
+        async with asyncio.timeout(2):
+            async with Ladder(End()) as ladder:
+                await writing.wait()
+        assert ladder.task.done() and ladder.comm_errors == 1
+
+    asyncio.run(run())

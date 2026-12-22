@@ -11,8 +11,9 @@ from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
-from . import alert_mail, alert_retries, designation, decision_records, inspection, line_keys, photo_pages, routes, store
+from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_flights, line_keys, photo_pages, routes, store
 from .model_kind import active_model
+from . import watch
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -30,7 +31,10 @@ class InputSource(BaseModel):
     inputStopped: bool
     expectedIntervalSeconds: int
     stopReason: str | None = None
+    # 라인은 판정에 답하지만 사진 도착을 기록하지 못했을 때의 안내 (line_keys.unrecorded).
+    activityIssue: str | None = None
     canResume: bool = False
+    duplicateFrames: watch.DuplicateFrames | None = None
 
 
 StorageIssue = Literal["backup_failed", "backup_overdue", "low_disk_space", "designation_removed"]
@@ -80,6 +84,161 @@ class OverviewPassCriterion(designation.PassCriterion):
     minimumDefectsExact: str | None = None
 
 
+class ExceptionWithdrawal(BaseModel):
+    """An automatic-pass exception turned off on upgrade, and the held pass candidates waiting for a person since.
+
+    ``modelId`` is the operating model of that moment, or None where none was designated. The notice stays until an
+    administrator has acknowledged it, whichever model is designated later; the held count is only given while that
+    model is still the operating one."""
+    modelId: str | None = None
+    at: str
+    message: str
+    heldOpenCount: int = 0
+    releasesWithdrawn: int = 0
+
+
+FIELD_RECOUNT = ("저장된 현장 확인 결과를 다시 세어 보니 근거가 맞지 않아 열려 있던 자동 합격 {closed}개를 닫았습니다. "
+                 "닫힌 동안 합격 후보는 사람이 확인합니다.")
+
+
+class MissTargetReset(BaseModel):
+    """A miss-rate target looser than the shipped default, reset to the default on upgrade."""
+    at: str
+    previousTarget: float
+    target: float
+    message: str
+    # Decisions that passed automatically before the reset (the settings screen lists their numbers).
+    passedEarlier: int = 0
+
+
+class MinimumReset(BaseModel):
+    """A stored-evaluation minimum below the floor, raised to it on upgrade."""
+    at: str
+    previousMinimum: int
+    minimum: int
+    message: str
+    passedEarlier: int = 0
+
+
+class FieldEvidenceRecount(BaseModel):
+    """Stored field evidence recounted on upgrade; ``gatesClosed`` automatic passes were open only on the stored figures."""
+    at: str
+    units: int
+    gatesClosed: int
+    message: str
+
+
+class ReturnedInheritedDecisions(BaseModel):
+    """Decisions repeated from an earlier inspection that an upgrade returned to review, and when."""
+    count: int
+    at: str | None
+
+
+class PassCopyIssue(BaseModel):
+    run: str
+    photoId: int
+    name: str | None
+    folder: str
+    state: Literal["missing", "waiting"]
+    at: str
+
+
+class PassCopyIssues(BaseModel):
+    """Live copies of a withdrawn pass that are not confirmed out of the pass folder.
+
+    ``missing``: the copy was no longer there (something downstream took it). ``waiting``: the output
+    folder could not be reached yet; the server tries again."""
+    missing: int
+    waiting: int
+    moved: int = 0
+    # Copies that were gone and that a manager or administrator has acknowledged with a note.
+    acknowledged: int = 0
+    items: list[PassCopyIssue]
+
+
+class UpgradedPassCopies(BaseModel):
+    """Pass copies made by an earlier version whose photo an upgrade returned to review, and what became
+    of them: moved to the review folder, already gone from the pass folder, or still waiting to be moved."""
+    moved: int
+    missing: int
+    waiting: int
+    at: str | None
+
+
+class PassCopyRef(BaseModel):
+    run: str = Field(min_length=1, max_length=200)
+    photoId: int = Field(ge=1, le=2**63 - 1)
+
+
+class PassCopyAcknowledgement(BaseModel):
+    items: list[PassCopyRef] = Field(min_length=1, max_length=100)
+    note: str = Field(min_length=1, max_length=500)
+
+
+class PassCopyAcknowledged(BaseModel):
+    acknowledged: int
+    at: str
+
+
+class UpgradeNoticesAcknowledged(BaseModel):
+    acknowledged: int
+
+
+class WithdrawnLinePass(BaseModel):
+    decisionId: str
+    name: str | None = None
+    partId: str | None = None
+    reason: Literal["source_decision_changed", "conflicting_decisions", "unverified_source", "not_delivered"] | None = None
+    at: str | None = None
+    # False for a record whose photo was not kept: it cannot be opened in the review queue.
+    reviewable: bool = True
+
+
+class WithdrawnLinePasses(BaseModel):
+    """Line answers that passed a part by repeating a person's decision which has since changed, or on a person's
+    decision that the device could not deliver, and that nobody has decided again yet. The line keeps the answer it received; the part has to be found."""
+    count: int
+    items: list[WithdrawnLinePass]
+
+
+class SinglePersonLinePass(BaseModel):
+    decisionId: str
+    name: str | None = None
+    partId: str | None = None
+    reviewer: str | None = None
+    at: str | None = None
+
+
+class SinglePersonLinePasses(BaseModel):
+    """Line passes that one person made, while the two-person confirmation selected them, before a
+    different person had to confirm such a pass. Found once at the upgrade and left as they are.
+    ``items`` holds the newest twenty."""
+    count: int
+    at: str | None
+    items: list[SinglePersonLinePass]
+
+
+class UpgradedLinePasses(BaseModel):
+    """Line passes of an earlier version that repeated a person's decision, as the upgrade found them.
+
+    ``tracked`` still stand and are followed from now on. ``withdrawn`` repeated a decision that has changed
+    or is contradicted. ``unverified`` could not be matched to their original with certainty. The last two
+    are no passes any more and wait for a person (``withdrawnLinePasses``)."""
+    tracked: int
+    withdrawn: int
+    unverified: int
+    at: str | None
+
+
+class LegacyHistoryHeld(BaseModel):
+    """Inspected photos and line records whose history an earlier version wrote in a form that does not say
+    what an undo took back. What that version showed stands, never as a pass: the upgrade sent those that
+    were passes to review, and these are their counts."""
+    photos: int
+    lines: int
+    at: str | None
+
+
 class OperationsStatus(BaseModel):
     activeModelId: str | None
     watches: list[InputSource]
@@ -91,10 +250,28 @@ class OperationsStatus(BaseModel):
     designationRemoval: str | None = None
     normalLabelRequired: bool = False
     failedAlerts: list[FailedAlert] = Field(default_factory=list)
+    # A line PC's commissioning window that is open now: its requests are answered but kept out of production.
+    lineCommissioning: line_commissioning.OpenWindow | None = None
     retryingAlerts: list[alert_retries.RetryingAlert] = Field(default_factory=list)
     heldAlerts: list[alert_retries.RetryingAlert] = Field(default_factory=list)
     webhookBlocked: bool = False
     activeRejectStop: RejectStop | None = None
+    exceptionWithdrawal: ExceptionWithdrawal | None = None
+    missTargetReset: MissTargetReset | None = None
+    minimumReset: MinimumReset | None = None
+    fieldEvidenceRecount: FieldEvidenceRecount | None = None
+    # Inherited decisions stored by an earlier version whose original changed or was contradicted.
+    returnedInheritedDecisions: ReturnedInheritedDecisions | None = None
+    # A pass was taken back after a watch had copied the photo into the pass folder.
+    passCopyIssues: PassCopyIssues | None = None
+    upgradedPassCopies: UpgradedPassCopies | None = None
+    # Repeats of a changed decision that an inspection was too busy to take back yet. The server retries;
+    # until then that inspection is not shown.
+    pendingInheritedReturns: int | None = None
+    withdrawnLinePasses: WithdrawnLinePasses | None = None
+    upgradedLinePasses: UpgradedLinePasses | None = None
+    singlePersonLinePasses: SinglePersonLinePasses | None = None
+    legacyHistoryHeld: LegacyHistoryHeld | None = None
 
 
 class InputStoppedNotice(BaseModel):
@@ -149,6 +326,7 @@ def watch_sources(project, active, archives, default, *, now):
             options = spec.get("watch")
             error = inspection.watch_error(db)
             paused = db.execute("select paused from watch_state").fetchone()[0]
+            duplicates = watch.duplicate_frames(db)
             activity = (db.execute("select last_photo,resumed from input_activity").fetchone()
                         if db.execute("select 1 from sqlite_master where name='input_activity'").fetchone()
                         else None)
@@ -158,7 +336,7 @@ def watch_sources(project, active, archives, default, *, now):
         row = input_status(root.name, spec["modelId"], active, last, resumed or created,
                            options.get("expectedIntervalSeconds") or default, watch_state, now=now)
         items.append(dict(row, displayName=spec.get("folder"), stopReason=(error or "실시간 검사가 중지되었습니다.") if watch_state == "stopped" else None,
-                              canResume=bool(error)))
+                              canResume=bool(error), duplicateFrames=duplicates))
     return items
 
 
@@ -170,6 +348,46 @@ def catalog_state(project):
         entry = db.execute("select body from jobs where id=?", (current,)).fetchone() if current else None
         state["jobs"] = {current: json.loads(entry[0])} if entry else {}
     return state
+
+
+# An evaluation that does not end cannot be stopped from inside the process, and nothing here restarts it: every line of
+# the server is answered re-check until a person has the service restarted.
+STUCK_MESSAGE = ("라인 사진 한 장의 판정이 끝나지 않아 이 서버의 모든 라인이 재검으로 답합니다. "
+                 "부품을 모두 재검으로 보내고 서버 관리자에게 서비스 재시작을 요청하십시오.")
+
+
+UNRECORDED_MESSAGE = ("이 라인의 최근 사진 도착 시각을 기록하지 못했습니다. 라인에는 판정대로 답했으나 마지막 사진 시각이 실제와 다를 수 있습니다. "
+                      "서버 관리자에게 저장 공간과 데이터 폴더의 쓰기 권한 확인을 요청하십시오.")
+
+
+def line_sources(project, active, default, needs_label, *, now):
+    sources = line_keys.input_sources(Path(project["project_dir"]).parent, project["id"])
+    names = {row[0]: row[5] if line_keys.readable_name(row[5]) else row[0][:8] for row in sources}
+    stuck = line_flights.stuck()
+    items = []
+    for kid, revoked, armed, last, model, _, error in sources:
+        # One evaluation serves every line of the server: while it does not end, none of them works, also a line that has
+        # sent nothing since. Its next part would be answered re-check, whatever the line last noted.
+        blocked = stuck is not None and (kid == stuck["keyId"] or not revoked)
+        row = input_status(kid, model, active, last, armed, default,
+                           "stopped" if revoked or error or needs_label or blocked else "running", now=now)
+        reason = None
+        if blocked:
+            # A line of another project is not named to people who may not see that project.
+            whose = f"라인 ‘{names[stuck['keyId']]}’" if stuck["keyId"] in names else "다른 프로젝트의 라인"
+            reason = f"{whose}에서 받은 사진의 판정이 끝나지 않습니다. {STUCK_MESSAGE}"
+            row["standing"] = "evaluation:" + timestamp(stuck["since"])  # one alert for this evaluation, not one a photo
+        elif needs_label and not revoked:
+            reason = "양품 이름표를 지정할 때까지 라인 검사를 중지합니다."
+        elif error and not revoked:
+            reason = f"{error} 운영 모델을 확인한 뒤 라인 입력을 재개하십시오."
+        missed = None if revoked else line_keys.unrecorded.get(kid)
+        items.append(dict(row, displayName=names[kid], stopReason=reason,
+                          activityIssue=UNRECORDED_MESSAGE if missed is not None and missed >= (last or 0.) else None,
+                          canResume=bool(error and not revoked and not needs_label and not blocked),
+                          inputStopped=not revoked and not error and not needs_label and not blocked
+                          and armed is not None and now - max(last or 0., armed) >= default))
+    return items
 
 
 def status(project, *, now=None, state=None):
@@ -184,16 +402,7 @@ def status(project, *, now=None, state=None):
     return dict(activeModelId=active, normalLabelRequired=needs_label,
                 watches=watch_sources(project, active, state.get("archivedInspections", {}), default, now=now),
                 storageIssues=issues,
-                lineKeys=[dict(input_status(kid, model, active, last, armed, default,
-                                            "stopped" if revoked or error or needs_label else "running", now=now),
-                               displayName=name if line_keys.readable_name(name) else kid[:8],
-                               canResume=bool(error and not revoked and not needs_label),
-                               stopReason=("정상 이름표를 지정할 때까지 라인 검사를 중지합니다." if needs_label and not revoked else
-                                           f"{error} 운영 모델을 확인한 뒤 라인 입력을 재개하십시오." if error and not revoked else None),
-                               inputStopped=not revoked and not error and not needs_label and armed is not None
-                               and now - max(last or 0., armed) >= default)
-                          for kid, revoked, armed, last, model, name, error in
-                          line_keys.input_sources(Path(project["project_dir"]).parent, project["id"])])
+                lineKeys=line_sources(project, active, default, needs_label, now=now))
 
 
 class ReviewedCriterionChange(designation.PassCriterionChange):
@@ -229,14 +438,51 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                     result["designationRemoval"] = (
                         "이전 버전에서 카메라 미리 보기를 별도 사진으로 판단해 운영 모델 지정을 해제했습니다. "
                         "원본을 다시 확인해 사진 형식 제한을 해제했습니다. 모델을 검토하고 다시 지정하십시오.")
+    withdrawal = state.get("exceptionWithdrawal")
+    if withdrawal and not result.get("exceptionWithdrawal"):
+        result["exceptionWithdrawal"] = dict(modelId=withdrawal.get("modelId"), at=withdrawal["at"],
+                                             message=withdrawal["reason"], heldOpenCount=0,
+                                             releasesWithdrawn=withdrawal.get("releases", 0))
+    if reset := state.get("missTargetReset"):
+        result["missTargetReset"] = dict(at=reset["at"], previousTarget=reset["previous"], target=reset["value"],
+                                         message=reset["reason"], passedEarlier=reset.get("passedEarlier", 0))
+    if reset := state.get("minimumReset"):
+        result["minimumReset"] = dict(at=reset["at"], previousMinimum=reset["previous"], minimum=reset["value"],
+                                      message=reset["reason"], passedEarlier=reset.get("passedEarlier", 0))
     if hasattr(request.app.state, "team_accounts"):
         from .lifecycle import backup_timer_enabled
         result["backupScheduleRequired"] = not backup_timer_enabled()
     directory = store.v2_dir(project)
     if (directory / decision_records.FILE).is_file():
+        from . import carried
+        carried.ensure(project)
+        result["returnedInheritedDecisions"] = carried.returned(project)
+        result["pendingInheritedReturns"], result["withdrawnLinePasses"] = carried.waiting(project)
+        result["upgradedLinePasses"] = carried.adopted(project)
+        result["singlePersonLinePasses"] = carried.single_passes(project)
+        result["legacyHistoryHeld"] = carried.legacy_held(project)
+        from . import live_copies
+        result["passCopyIssues"] = live_copies.issues(project)
+        result["upgradedPassCopies"] = live_copies.upgraded(project)
         with decision_records.connection(directory) as db:
             db.execute("begin")
+            if window := line_commissioning.current(db):
+                result["lineCommissioning"] = dict(keyName=window["keyName"], openedAt=window["openedAt"],
+                                                   expiresAt=window["expiresAt"])
             result["activeRejectStop"] = active_reject_stop(db, model)
+            if recount := field_evidence.latest_recount(db):
+                result["fieldEvidenceRecount"] = dict(
+                    at=timestamp(recount["at"]), units=recount["units"], gatesClosed=recount["gatesClosed"],
+                    message=FIELD_RECOUNT.format(closed=recount["gatesClosed"]))
+            withdrawal = state.get("exceptionWithdrawal")
+            if withdrawal and model and withdrawal.get("modelId") == model:
+                from .operation_trends import quarter
+                held_open = db.execute(
+                    "select coalesce(sum(held_open),0) from mes.trend_totals where model=? and q>=?",
+                    (model, quarter(withdrawal["at"]))).fetchone()[0]
+                result["exceptionWithdrawal"] = dict(modelId=model, at=withdrawal["at"], message=withdrawal["reason"],
+                                                     heldOpenCount=held_open,
+                                                     releasesWithdrawn=withdrawal.get("releases", 0))
             result["failedAlerts"] = [
                 FailedAlert(deliveryId=identifier, type=kind, failedAt=at, attempts=attempts)
                 for identifier, kind, at, attempts in db.execute(
@@ -249,6 +495,50 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                 result["heldAlerts"] = alert_retries.held(db)
                 result["webhookBlocked"] = bool(result["failedAlerts"] or result["heldAlerts"])
     return result
+
+
+@router.post("/operations-status/pass-copies/acknowledge", openapi_extra=policy("direct", PassCopyAcknowledgement))
+def acknowledge_pass_copies(project_id: str, request: Request, body: PassCopyAcknowledgement) -> PassCopyAcknowledged:
+    """A manager or administrator records that the part behind a missing pass copy was dealt with."""
+    from . import access, live_copies
+
+    project = routes._project(request)
+    note = body.note.strip()
+    if not note:
+        raise ApiV2Error(422, "note_required", "확인한 내용을 입력하십시오.")
+    items = list(dict.fromkeys((item.run, item.photoId) for item in body.items))
+    directory = store.v2_dir(project)
+    if not (directory / decision_records.FILE).is_file():
+        raise not_found("확인할 사본")
+    with store.transaction(project) as state:
+        if access.role(state, getattr(request.state, "team_actor", None)) not in ("admin", "manager"):
+            raise ApiV2Error(403, "forbidden", access.ACTION_DENIAL["manage"])
+        with decision_records.connection(directory) as db:
+            db.execute("begin immediate")
+            at = live_copies.acknowledge(db, items, note, inspection.actor(request))
+            # The audit record is written with the same lock held; the ledger row keeps the same facts.
+            access.audit(state, request, "pass_copy_acknowledged", note=note,
+                         items=[dict(run=run, photoId=pid) for run, pid in items])
+    return PassCopyAcknowledged(acknowledged=len(items), at=at)
+
+
+UPGRADE_NOTICES = ("exceptionWithdrawal", "missTargetReset", "minimumReset")
+
+
+@router.post("/operations-status/upgrade-notices/acknowledge", openapi_extra=policy("direct"))
+def acknowledge_upgrade_notices(project_id: str, request: Request) -> UpgradeNoticesAcknowledged:
+    """A manager or administrator has read what an upgrade turned off or reset (releases withdrawn, a looser miss-rate
+    target or a lower stored-evaluation minimum put back). Until then the notices stay, whichever model is operating."""
+    from . import access
+
+    project = routes._project(request)
+    with store.transaction(project) as state:
+        if access.role(state, getattr(request.state, "team_actor", None)) not in ("admin", "manager"):
+            raise ApiV2Error(403, "forbidden", access.ACTION_DENIAL["manage"])
+        seen = [key for key in UPGRADE_NOTICES if state.pop(key, None) is not None]
+        if seen:
+            access.audit(state, request, "upgrade_notices_acknowledged", notices=seen)
+    return UpgradeNoticesAcknowledged(acknowledged=len(seen))
 
 
 @router.post("/operations-status/alerts/{delivery_id}/retry", status_code=202, openapi_extra=policy("direct"))
@@ -281,7 +571,7 @@ def notice(project, kind, row, now):
     return dict(type="input_stopped", time=timestamp(now), project=project["id"], inputType=kind,
                 inputId=row["id"], modelId=row["modelId"], lastPhotoAt=row["lastPhotoAt"],
                 expectedIntervalSeconds=row["expectedIntervalSeconds"],
-                message="검사 입력이 중지되었습니다." if row.get("stopReason") else "예상한 시간 안에 새 사진이 들어오지 않았습니다.")
+                message=STUCK_MESSAGE if row.get("standing") else "검사 입력이 중지되었습니다." if row.get("stopReason") else "예상한 시간 안에 새 사진이 들어오지 않았습니다.")
 
 
 STORAGE_MESSAGES = {
@@ -327,7 +617,7 @@ def queue_alerts(project, *, now=None):
     # can still show operational problems before a receiver has been configured.
     if not (directory / decision_records.FILE).is_file():
         return
-    active = {(kind, row["id"]): (row["lastPhotoAt"], notice(project, kind, row, now))
+    active = {(kind, row["id"]): (row.get("standing") or row["lastPhotoAt"], notice(project, kind, row, now))
               for kind, row in stopped_inputs(current)}
     active.update({("storage", issue): (None, dict(
         type=issue, project=project["id"], time=timestamp(now), message=STORAGE_MESSAGES[issue],

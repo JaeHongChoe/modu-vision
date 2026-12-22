@@ -1,0 +1,139 @@
+# Generated for a snapshot branch. Runs the whole suite of the tree it sits in, on pushes to ci/** only.
+name: Snapshot suite
+
+"on":
+  push:
+    branches: ['ci/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snapshot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integrations:
+    name: line integrations on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - name: Install pinned dependencies
+        run: |
+          # The commissioning, doctor, replay and soak tests start the real server, so they need its environment.
+          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
+          python -m pip install --only-binary=:all: --require-hashes -r integrations/gateway/constraints-linux-py313.txt
+          python -m pip install --only-binary=:all: --require-hashes -r integrations/tests/constraints-linux-py313.txt
+          python -m pip check || true
+      - name: Line integration tests
+        env:
+          PYTHONPATH: integrations/python:integrations/gateway:integrations/collector:integrations/tests
+        run: python -m pytest -q -rs integrations/tests --junitxml=junit-integrations.xml
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: junit-integrations
+          path: junit-integrations.xml
+          retention-days: 7
+          if-no-files-found: ignore
+
+  line-pc-windows:
+    name: line PC on Windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build and run .NET client checks
+        run: |
+          dotnet new globaljson --sdk-version 8.0.100 --roll-forward latestFeature --force
+          dotnet build integrations/dotnet/Checks -c Release -warnaserror
+          dotnet run --no-build --project integrations/dotnet/Checks -c Release
+      - name: Download pinned Windows wheels
+        run: |
+          python -m pip download --only-binary=:all: --require-hashes -r integrations/gateway/constraints-windows-py313.txt -d wheels
+      - name: Diagnose the access lists # TEMPORARY
+        shell: powershell
+        run: |
+          function Show($p) {
+            $sd = [Security.AccessControl.RawSecurityDescriptor]::new((Get-Acl -LiteralPath $p).GetSecurityDescriptorBinaryForm(), 0)
+            "$p owner=$($sd.Owner)"
+            foreach ($a in $sd.DiscretionaryAcl) { '  {0} flags={1} mask={2:X} {3}' -f $a.AceType, [int]$a.AceFlags, $a.AccessMask, $a.SecurityIdentifier }
+          }
+          $d = Join-Path $env:ProgramFiles 'Line Diagnose'
+          New-Item -ItemType Directory -Path $d | Out-Null
+          Show $d
+          New-Item -ItemType File -Path "$d\python.exe" | Out-Null
+          Show "$d\python.exe"
+          Show $env:ProgramData
+          foreach ($g in $false, $true) {
+            if ($g) { & icacls.exe $d /grant '*S-1-5-11:W' }
+            try { & .\integrations\windows\install.ps1 -Python "$d\python.exe" -Wheels $d -Destination "$d x"; 'accepted' }
+            catch { "granted=$g : $($_.Exception.Message)"; $_.ScriptStackTrace }
+          }
+          $k = "$env:ProgramData\diag-python"
+          python -c "import os,sys; os.mkdir(sys.argv[1], 0o700)" $k
+          Show $k
+          Remove-Item $d -Recurse
+          exit 0
+      - name: Install offline and exercise the service control manager
+        shell: powershell
+        run: .\integrations\tests\windows_services.ps1 -Python (Get-Command python.exe).Source -Wheels (Resolve-Path wheels).Path
+      - name: Install test dependencies
+        if: ${{ !cancelled() }} # TEMPORARY
+        run: |
+          python -m pip install --no-index --find-links wheels --only-binary=:all: --require-hashes -r integrations/gateway/constraints-windows-py313.txt
+          python -m pip install --only-binary=:all: --require-hashes -r integrations/tests/constraints-windows-py313.txt
+      - name: Run line PC integration tests
+        if: ${{ !cancelled() }} # TEMPORARY
+        run: |
+          $env:PYTHONPATH = 'integrations/python;integrations/gateway;integrations/collector;integrations/tests'
+          # Use a machine PATH fixture on the disposable runner. Hosted tool
+          # directories are deliberately user-writable. Leave the shell PATH intact.
+          $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
+          $original = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+          $kind = $key.GetValueKind('Path')
+          try {
+            $key.SetValue('Path', '%SystemRoot%\System32;%SystemRoot%', 'ExpandString')
+            python -m pytest -q -rs --basetemp="$env:ProgramData\modu-line\state\checks" integrations/tests
+          } finally {
+            $key.SetValue('Path', $original, $kind)
+            $key.Close()
+          }
+      - name: Check out the pinned vcpkg ports and bootstrap scripts
+        if: ${{ !cancelled() }} # TEMPORARY
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: microsoft/vcpkg
+          ref: 97085b00efdb109e522b6a19ee6261358b3a7b31
+          path: vcpkg-ports
+          persist-credentials: false
+      - name: Build the C++ example and check a Unicode photo path
+        if: ${{ !cancelled() }} # TEMPORARY
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\Common7\Tools\VsDevCmd.bat" -arch=x64
+          call vcpkg-ports\bootstrap-vcpkg.bat -disableMetrics || exit /b 1
+          vcpkg-ports\vcpkg.exe install --triplet x64-windows --x-manifest-root="%CD%\integrations\tests" --x-install-root="%CD%\vcpkg_installed" || exit /b 1
+          set "deps=%CD%\vcpkg_installed\x64-windows"
+          cl /EHsc /std:c++17 /utf-8 /I"%deps%\include" integrations\cpp\inspect.cpp /link /LIBPATH:"%deps%\lib" libcurl.lib libcrypto.lib || exit /b 1
+          set "PATH=%deps%\bin;%PATH%"
+          set "MODU_CPP_EXAMPLE=%CD%\inspect.exe"
+          set "PYTHONPATH=integrations\python"
+          python -m pytest -q integrations/tests/test_client.py
+
