@@ -1693,7 +1693,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const r = rec(projectId);
       const out = removeDuplicates(classification(projectId), choice);
       r.dataset = out.dataset;
-      return { removed: out.removed, dataset: seenDataset(r) };
+      return { removed: out.removed, dataset: seenDataset(r) as never };
     },
 
     async addLabel(projectId, name) {

@@ -1053,7 +1053,7 @@ export function ClassificationBoard({
                 onChange={(e) => {
                   const value = e.currentTarget.value;
                   if (legacy || trained || project.task === 'kinds')
-                    setPendingRole({ value, seen: revision });
+                    setPendingRole({ value, seen: revision as never });
                   else saveNormal(value);
                 }}
               >
@@ -1079,7 +1079,7 @@ export function ClassificationBoard({
                 <Button
                   size="sm"
                   disabled={setNormal.isPending}
-                  onClick={() => setPendingRole({ value: '', seen: revision })}
+                  onClick={() => setPendingRole({ value: '', seen: revision as never })}
                 >
                   {M.normalLegacyStop}
                 </Button>
