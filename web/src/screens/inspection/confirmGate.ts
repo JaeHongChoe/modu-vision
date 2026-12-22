@@ -1,0 +1,117 @@
+/**
+ * 확정 입력 보호. 사람이 보지 않은 사진에 확정이 기록되지 않게 한다.
+ *
+ * - 사진이 다 그려져 화면에 보인 지 MIN_DWELL_MS(관리자는 더 길게만 정할 수 있다) 이상 지난 뒤의 입력만 받는다.
+ * - 누르고 있어 반복되는 키는 받지 않고, 확정에 쓴 키는 뗀 뒤에야 다음 확정을 받는다.
+ * - 입력은 누른 순간 화면에 있던 사진(번호와 기록 번호)에 묶인다. 적용할 때 사진이 바뀌었으면 버린다.
+ *
+ * 합격·불합격·종류 확정, 마우스·터치·단축키, 두 사람 확인의 동의·다른 의견이 모두 같은 문을 지난다.
+ * 화면 상태(React)와 떨어진 순수 객체라 단위 시험으로 순서를 그대로 재현할 수 있다.
+ */
+
+/** 사진이 보인 뒤 확정을 받기까지의 최소 시간. 이보다 짧게 정할 수 없다. */
+export const MIN_DWELL_MS = 400;
+
+/** 관리자가 정한 값. 최소값보다 짧거나 숫자가 아니면 최소값을 쓴다. */
+export function dwellFor(configured: number | null | undefined): number {
+  return typeof configured === 'number' && Number.isFinite(configured)
+    ? Math.max(MIN_DWELL_MS, Math.round(configured))
+    : MIN_DWELL_MS;
+}
+
+/** 확정 입력이 묶인 사진과 그 사진이 보인 시간 */
+export interface ConfirmToken {
+  /** 사진 식별(행 번호와 기록 번호) */
+  photo: string;
+  /** 입력을 시작한 순간까지 사진이 보인 시간 (ms) */
+  visibleMs: number;
+}
+
+/** 입력을 받지 않은 이유. 화면은 'early'만 안내한다(나머지는 조용히 버린다). */
+export type Refusal = 'hidden' | 'early' | 'repeat' | 'held' | 'moved';
+
+export type Gate = { ok: true; token: ConfirmToken } | { ok: false; reason: Refusal };
+
+export class ConfirmGate {
+  private shown: { photo: string; since: number } | null = null;
+  private readonly held = new Set<string>();
+  private readonly inputs = new WeakMap<ConfirmToken, object>();
+  private dwell: number;
+
+  constructor(
+    dwell: number = MIN_DWELL_MS,
+    private readonly now: () => number = () => performance.now(),
+  ) {
+    this.dwell = dwellFor(dwell);
+  }
+
+  setDwell(ms: number | null | undefined) {
+    this.dwell = dwellFor(ms);
+  }
+
+  get dwellMs() {
+    return this.dwell;
+  }
+
+  /** 지금 화면에 다 그려져 보이는 사진. 같은 사진을 다시 알리면 처음 보인 시각을 유지한다. */
+  show(photo: string) {
+    if (this.shown?.photo !== photo) this.shown = { photo, since: this.now() };
+  }
+
+  /** 사진이 바뀌는 중이거나 화면이 가려졌다. */
+  hide() {
+    this.shown = null;
+  }
+
+  /** 지금 보이는 사진 (없으면 null) */
+  get current(): string | null {
+    return this.shown?.photo ?? null;
+  }
+
+  private admit(photo: string): Gate {
+    if (!this.shown || this.shown.photo !== photo) return { ok: false, reason: 'hidden' };
+    const visibleMs = Math.max(0, Math.floor(this.now() - this.shown.since));
+    if (visibleMs < this.dwell) return { ok: false, reason: 'early' };
+    const token = { photo, visibleMs };
+    this.inputs.set(token, this.shown);
+    return { ok: true, token };
+  }
+
+  /**
+   * 확정 키를 눌렀다. code는 물리 키(KeyboardEvent.code), photo는 그 키가 적용될 사진이다.
+   * 반복 입력, 아직 떼지 않은 확정 키가 있을 때의 입력, 사진이 보인 지 짧은 입력은 받지 않는다.
+   */
+  press(code: string, repeat: boolean, photo: string): Gate {
+    if (repeat) return { ok: false, reason: 'repeat' };
+    const busy = this.held.size > 0;
+    this.held.add(code);
+    if (busy) return { ok: false, reason: 'held' };
+    return this.admit(photo);
+  }
+
+  /** 키를 뗐다. */
+  release(code: string) {
+    this.held.delete(code);
+  }
+
+  /** 창이 초점을 잃으면 뗀 것을 알 수 없으므로 모두 뗀 것으로 본다 (다음 입력은 다시 시간을 잰다). */
+  releaseAll() {
+    this.held.clear();
+  }
+
+  /** 마우스·터치로 확정 단추를 누르기 시작했다. 확정 키를 누르고 있으면 받지 않는다. */
+  point(photo: string): Gate {
+    if (this.held.size > 0) return { ok: false, reason: 'held' };
+    return this.admit(photo);
+  }
+
+  /** 받은 입력을 적용하기 직전: 그사이 사진이 바뀌었으면 버린다. */
+  stillShown(token: ConfirmToken): boolean {
+    return this.shown !== null && this.inputs.get(token) === this.shown;
+  }
+}
+
+/** 사진 식별: 같은 번호라도 판정 기록이 바뀌면 다른 사진으로 본다. */
+export function photoKey(rowId: number, revision: number): string {
+  return `${rowId}@${revision}`;
+}

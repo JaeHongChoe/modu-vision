@@ -1,0 +1,60 @@
+"""Record line photos the model left to a person, so the line review screen can be opened on the real backend.
+
+The keyed line endpoint needs the team server; this writes the same decision records `record_line` writes for it.
+Arguments: projects folder, project id, number of photos and, optionally, the number of records whose photo
+was not kept (a line pass taken back after the decision it followed changed) and the number of records whose
+kept photo can no longer be read (its stored bytes are damaged afterwards; these carry the line key that sent
+them). Prints the decision ids in arrival order: the photos, the records without a photo, the damaged ones.
+"""
+import hashlib
+import json
+import sys
+from uuid import uuid4
+
+from backend.api.v2 import decision_records, line_inference, store
+from backend.tests.test_api_v2 import png
+
+from .evaluation_charts_fixture import project_of
+
+
+def seed(project_dir, project_id, count, without_photo=0, damaged=0):
+    project = project_of(project_dir, project_id)
+    ids = []
+    for i in range(count):
+        data = png(40 + i * 30, i)
+        decision = uuid4().hex
+        line_inference.record_line(project, dict(
+            decisionId=decision, source="api", project=project_id, time=f"2026-02-01T00:00:0{i}+00:00",
+            modelId="line-model", modelVersion=None, policyVersion=None, name=f"line-review-{i}.png",
+            photoHash=hashlib.sha256(data).hexdigest(), overrideHistory=[], policy={}, regions=[],
+            reasons=["low_confidence"], verdict="재검", fieldScoreValid=True, modelVerdict="REVIEW"), data=data)
+        ids.append(decision)
+    for i in range(without_photo):
+        decision = uuid4().hex
+        at = f"2026-02-01T00:01:0{i}+00:00"
+        line_inference.record_line(project, dict(
+            decisionId=decision, source="api", project=project_id, time=at, modelId="line-model",
+            modelVersion=None, policyVersion=None, name=f"line-part-{i}.png", partId=f"PART-{i}",
+            photoHash=hashlib.sha256(png(20 + i, 7)).hexdigest(), overrideHistory=[], policy={}, regions=[],
+            reasons=["source_decision_changed"], verdict="재검",
+            sourceDecisionChanged=dict(reason="source_decision_changed", at=at, carriedDecision=dict(
+                sourceRun="earlier-inspection", decision="OK", reviewer="earlier-reviewer", reviewedAt=at))))
+        ids.append(decision)
+    for i in range(damaged):
+        data = png(60 + i, 11)
+        digest = hashlib.sha256(data).hexdigest()
+        decision = uuid4().hex
+        line_inference.record_line(project, dict(
+            decisionId=decision, source="api", project=project_id, time=f"2026-02-01T00:02:0{i}+00:00",
+            modelId="line-model", modelVersion=None, policyVersion=None, name=f"line-damaged-{i}.png",
+            partId=f"DAMAGED-{i}", lineKey=dict(id=f"{i:032x}", name=f"검사 라인 {i + 1}"),
+            photoHash=digest, overrideHistory=[], policy={}, regions=[],
+            reasons=["low_confidence"], verdict="재검", fieldScoreValid=True, modelVerdict="REVIEW"), data=data)
+        with decision_records.connection(store.v2_dir(project)) as db:
+            db.execute("update mes.field_images set data=? where digest=?", (b"damaged", digest))
+        ids.append(decision)
+    return ids
+
+
+if __name__ == "__main__":
+    print(json.dumps(seed(sys.argv[1], sys.argv[2], int(sys.argv[3]), *map(int, sys.argv[4:6]))))
