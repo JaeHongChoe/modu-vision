@@ -1533,7 +1533,8 @@ def watch_changes(db, latest_policy):
 
 def status(root, *, project=None, model_entries=None, model_names=None, check_state=None, reader=None, seen=None):
     """``seen``: count the inspection as that person sees it (``reader_view``). ``reader``: the account of a manager
-    who holds a second check, for whom waiting first decisions are taken out of the counts."""
+    who holds a second check: waiting first decisions are counted as re-checks, and ``awaitingSecondCount`` says how
+    many of the re-checks they are, because that person's list of second checks names them too."""
     # The worker commits per-photo results and evidence before publishing its
     # terminal ledger state. Observe that state before opening the snapshot.
     state = registered_job(project, root.name)["state"] if project else ledger().get(root.name).state
@@ -1632,6 +1633,7 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
                         del counts[decision]
                 counts["REVIEW"] = counts.get("REVIEW", 0) + len(hidden)
                 review_count += len(hidden)
+                recipe["awaitingSecondCount"] = len(hidden)
         if recipe["mode"] == "sorting":
             # Keep the historical counts wire format. A customer's own "NG" class and
             # a failure closed with a reason otherwise share the same bucket. Start
@@ -2688,7 +2690,8 @@ def copy_inspection(project_id: str, jid: str, request: Request, body: Folder):
     root = context(request, jid)
     if ledger().get(jid).state not in ("completed", "aborted", "interrupted"):
         raise ApiV2Error(409, "run_active", "검사가 끝난 뒤 복사하십시오.")
-    facts = status(root)
+    seen = reader_view.of(request, routes._project(request))
+    facts = status(root, seen=seen)
     if not facts["processed"]:
         raise ApiV2Error(409, "no_results_to_copy", "처리한 사진이 없어 복사할 수 없습니다.")
     if facts["needsReviewCount"]:
@@ -2696,7 +2699,7 @@ def copy_inspection(project_id: str, jid: str, request: Request, body: Folder):
     zone = display_names.display_zone(request)
     with registry.registered(request, "output", body.folder) as (_, fd):
         return sorted_copy(root, body.folder, fd, project_name=routes._project(request)["name"],
-                           unprocessed=facts["total"] - facts["processed"], zone=zone)
+                           unprocessed=facts["total"] - facts["processed"], zone=zone, seen=seen)
 
 
 @contextmanager
@@ -2774,11 +2777,13 @@ def _copy_label(item, mode, label_limit):
     return label
 
 
-def _copy_plan(db, plan, label_limit):
+def _copy_plan(db, plan, label_limit, jid=None, seen=None):
     # Read the hold and every effective verdict from one snapshot. Keep only the names
     # needed for copying, spilling large runs locally instead of locking out reviewers.
     db.execute("begin")
     version = db.execute("pragma data_version").fetchone()[0]
+    if seen:
+        seen.run(db, jid)
     spec = json.loads(db.execute("select spec from run").fetchone()[0])
     if db.execute("select 1 from evidence where json_extract(details,'$.needsReview')=1 limit 1").fetchone():
         raise ApiV2Error(409, "needs_review", "재검토가 필요한 사진을 확인하십시오.")
@@ -2793,7 +2798,8 @@ def _copy_plan(db, plan, label_limit):
     return version, spec
 
 
-def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None):
+def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None, seen=None):
+    """``seen`` (``reader_view``): copy into the folders of the verdicts as that person sees them."""
     inspection_counts.ensure(root)
     stage = "." + uuid.uuid4().hex
     copied = {}
@@ -2804,7 +2810,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
         check_space(parent_fd)
         with (child_directory(parent_fd, stage) as stage_fd, connection(root) as db,
               SpooledTemporaryFile(max_size=1 << 20, mode="w+", encoding="utf-8", dir=root) as plan):
-            version, spec = _copy_plan(db, plan, os.fpathconf(stage_fd, "PC_NAME_MAX"))
+            version, spec = _copy_plan(db, plan, os.fpathconf(stage_fd, "PC_NAME_MAX"), root.name, seen)
             prefix = display_names.TRIAL_PREFIX if spec.get("trial") else ""
             for line in plan:
                 pid, name, label = json.loads(line)

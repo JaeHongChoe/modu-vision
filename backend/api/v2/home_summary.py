@@ -137,11 +137,16 @@ def should_retrain(project, model_id, *, approval_missing=False):
     return bool(photo and photo.get("total") and (photo.get("rate") or 0) < PHOTO_LOCATION_TARGET)
 
 
+def open_reviews(run):
+    """The re-checks somebody has to decide first. Those that wait for a second person are listed as second checks."""
+    return run["reviewCount"] - (run.get("awaitingSecondCount") or 0)
+
+
 def review_queue(runs):
     """Prefer real inspection work while preserving newest-first order within each group."""
-    pending = [run for run in runs if run["reviewCount"]]
+    pending = [run for run in runs if open_reviews(run)]
     first = next((run for run in pending if not run.get("trial")), next(iter(pending), None))
-    return first, sum(run["reviewCount"] for run in pending if run.get("trial"))
+    return first, sum(open_reviews(run) for run in pending if run.get("trial"))
 
 
 def _ready_for_training(task, counts):
@@ -190,7 +195,7 @@ def summarize(project, actor=None):
     latest = next(iter(runs), None)
     review_run, trials = review_queue(runs)
     blocked = sum(run["needsReviewCount"] for run in runs)
-    awaiting = sum(run["reviewCount"] for run in runs)
+    awaiting = sum(open_reviews(run) for run in runs)
     designated = routes.active_model(project, state)
     model_id = designated or routes._latest_model(state, kind=project_model_kind(project))
     if latest:

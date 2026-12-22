@@ -442,9 +442,9 @@ def figures(api, base, run):
     return found | {path: comparable(api.get(base + path), project) for path in OPEN_TOTALS["decision_summary"]}
 
 
-def test_a_refused_total_does_not_tell_that_a_photo_was_decided(team, monkeypatch):
-    """Whoever may still be asked about an inspected photo gets the same status and the same words whether nobody
-    decided it, or the first person passed or rejected it. Once two people settled it, the totals open."""
+def test_a_total_does_not_tell_that_a_photo_was_decided_and_is_never_refused(team, monkeypatch):
+    """Whoever may still be asked about an inspected photo gets the same totals and files whether nobody decided it, or
+    the first person passed or rejected it. None is refused because something waits."""
     app, api = team
     answers = {}
     for first in (None, "OK", "NG"):
@@ -454,42 +454,42 @@ def test_a_refused_total_does_not_tell_that_a_photo_was_decided(team, monkeypatc
             decide(api, run, summary, 1, first, 0).raise_for_status()
         api.headers.update(login(api, "member"))
         answers[first] = figures(api, base, run)
-        opened = {path for path, (status, _) in answers[first].items() if status == 200}
-        assert opened == {"/operation-trends?days=7", "/drift"} | set(OPEN_TOTALS["decision_summary"]), answers[first]
-        assert {status for path, (status, _) in answers[first].items() if path not in opened} == {403}, answers[first]
-        # The others are not open to an inspector at all.
-        assert sum("blind_second_check" in body for _, body in answers[first].values()) >= 6, answers[first]
+        opened = {path for path, (status, _) in answers[first].items() if status in (200, 202)}
+        assert opened >= {"/operation-trends?days=7", "/drift", "/field", "/reject-safety", "/models/model/calibration",
+                          "/inspections/{jid}/reports", *OPEN_TOTALS["decision_summary"]}, answers[first]
+        assert "blind_second_check" not in str(answers[first]), answers[first]
+        # What is left is about the role or about a file that does not exist, never about a waiting photo.
+        assert {status for path, (status, _) in answers[first].items() if path not in opened} <= {403, 404}, answers[first]
     require(answers[None] == answers["OK"] == answers["NG"], answers)
-    decide(api, run, summary, 1, "NG", 0).raise_for_status()
-    settled = figures(api, base, run)
-    assert not [path for path, (_, body) in settled.items() if "blind_second_check" in body], settled
-    assert settled["/operation-trends?days=7"][0] == 200
 
 
-def test_a_refused_total_forgets_a_deleted_inspection_and_other_projects_are_not_refused(team, monkeypatch):
+@pytest.mark.parametrize("role", ["inspector", "viewer", "labeller", "manager"])
+def test_no_total_is_refused_while_a_photo_waits_for_its_second_person(team, monkeypatch, role):
+    """For every role that may read it, a total opens whether nothing waits, a pass waits or the reader holds the
+    second check, and whatever the setting is."""
     app, api = team
     api.headers.update(login(api, "admin"))
-    base, run, _ = selected_run(app, api, monkeypatch, "지운 검사")
-    trends = base + "/field"  # a total over the whole project; the operation figures are never refused
-    assert api.get(base + "/operation-trends?days=7").status_code == 200
-    api.headers.update(login(api, "member"))
-    assert api.get(trends).status_code == 403
-    api.headers.update(login(api, "admin"))
-    assert api.get(trends).status_code == 200  # a manager who holds no second check
-    settings = base + "/review/settings"
-    # A decision drawn while the percentage was above 0 stays drawn, so lowering it to 0 opens nothing.
-    for change, status in ((dict(secondCheckPercent=0), 403),
-                           (dict(secondCheckPercent=100, secondCheckBlind=False), 200)):
-        api.headers.update(login(api, "admin"))
-        api.put(settings, json=change).raise_for_status()
+    base, run, summary = selected_run(app, api, monkeypatch, "열린 집계")
+    member = next(u["id"] for u in app.state.accounts.users() if u["username"] == "member")
+    totals = [base + path for method, path in FIGURES
+              if method == "get" and "report-jobs" not in path] + [base + path for path in OPEN_TOTALS["decision_summary"]]
+
+    def opened():
         api.headers.update(login(api, "member"))
-        assert api.get(trends).status_code == status, change
-    api.headers.update(login(api, "admin"))
-    api.put(settings, json=dict(secondCheckPercent=100, secondCheckBlind=True)).raise_for_status()
-    api.post(run + "/archive").raise_for_status()
-    api.delete(run).raise_for_status()
-    api.headers.update(login(api, "member"))
-    assert api.get(trends).status_code == 200
+        assert {url: api.get(url).status_code for url in totals} == dict.fromkeys(totals, 200)
+        api.headers.update(login(api, "admin"))
+
+    api.put(base + "/access/assignment", json=dict(userId=member, role=role)).raise_for_status()
+    opened()
+    decide(api, run, summary, 1, "OK", 0).raise_for_status()
+    opened()
+    if role == "manager":
+        api.headers.update(login(api, "member"))
+        act(api, base, second_item(api, base), "claim").raise_for_status()
+        opened()
+    for change in (dict(secondCheckPercent=0), dict(secondCheckPercent=100, secondCheckBlind=False)):
+        api.put(base + "/review/settings", json=change).raise_for_status()
+        opened()
 
 
 @pytest.fixture
@@ -566,14 +566,11 @@ OPEN_TOTALS = {"operation_trends": [f"/operation-trends?days={days}" for days in
 
 @pytest.mark.parametrize("percent", [100, 0], ids=["drawn", "lowered-to-0"])
 @pytest.mark.parametrize("kept", [True, False], ids=["photo", "part"])
-def test_an_open_total_counts_a_waiting_line_pass_as_undecided(line_records, kept, percent):
-    """A total stays open while a line record waits only if it is the same as for a record nobody decided. Every other
-    total and file is refused, for both alike and also after the percentage was lowered, until two people settled it."""
-    from backend.api.v2 import access
-
+def test_a_total_counts_a_waiting_line_pass_as_undecided(line_records, kept, percent):
+    """Every total and file is the same whether a line record waits for its second person or nobody decided it, also
+    after the percentage was lowered. None is refused."""
     app, api, by, put, first_pass, confirm = line_records
-    assert set(OPEN_TOTALS) == access.LINE_BLIND_TOTALS  # a route added there has to be compared here
-    opened, closed = {}, {}
+    totals = {}
     for passed in (True, False):
         base, decision = put(kept)
         by("admin")
@@ -583,20 +580,11 @@ def test_an_open_total_counts_a_waiting_line_pass_as_undecided(line_records, kep
             api.put(base + "/review/settings", json=dict(secondCheckPercent=0)).raise_for_status()
         by("member")
         project = base.rsplit("/", 1)[1]
-        opened[passed] = {path: comparable(api.get(base + path), project)
-                          for paths in OPEN_TOTALS.values() for path in paths}
-        assert {status for status, _ in opened[passed].values()} == {200}, opened[passed]
-        # The report of one inspection is not about a line record.
-        closed[passed] = {path: answer for path, answer in figures(api, base, base + "/inspections/x").items()
-                          if path.partition("?")[0] not in ("/operation-trends", "/drift", "/decision-summary",
-                                                            "/inspections/{jid}/reports")}
-        assert {status for status, _ in closed[passed].values()} == {403}, closed[passed]
-        assert sum("blind_second_check" in body for _, body in closed[passed].values()) >= 6, closed[passed]
-    require(opened[True] == opened[False], opened)
-    require(closed[True] == closed[False], closed)
-    # The last record was decided by nobody. A reject is final at once, and the files open.
-    confirm(base, decision, revision=number(decision, 0), verdict="NG").raise_for_status()
-    assert not [path for path, (_, body) in figures(api, base, base + "/inspections/x").items() if "blind_second_check" in body]
+        totals[passed] = figures(api, base, base + "/inspections/x") | {
+            path: comparable(api.get(base + path), project) for paths in OPEN_TOTALS.values() for path in paths}
+        assert {totals[passed][path][0] for paths in OPEN_TOTALS.values() for path in paths} == {200}, totals[passed]
+        assert "blind_second_check" not in str(totals[passed]), totals[passed]
+    require(totals[True] == totals[False], totals)
 
 
 def test_the_decision_number_of_a_line_photo_does_not_move_with_a_hidden_pass(line_records):

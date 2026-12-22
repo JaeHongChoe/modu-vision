@@ -100,14 +100,9 @@ def enforce(request: Request):
                 request.state.hidden_reader, request.state.hidden_state = hidden, state
             elif state.get("secondCheckBlind", True):
                 request.state.blind_reader = reader
-            if state.get("secondCheckBlind", True) and not (hidden and route_name in OPEN_TOTALS):
-                if route_name in {"operation_trends", "drift_report", "copy_inspection",
-                                  "create_inspection_report", "create_model_report", "download_report",
-                                  "field_summary", "compare_field", "decision_summary", "freeze_holdout",
-                                  "calibration_preview", "reject_safety", "apply_calibration"}:
-                    from .decision_records import require_settled_photos
-                    require_settled_photos(project, state, reader, lines=route_name not in LINE_BLIND_TOTALS,
-                                           run=reported_run(project, route_name, params))
+                if route_name in OWN_VIEW_TOTALS:
+                    # A manager who holds a second check: the total is counted over what they may see, not refused.
+                    request.state.hidden_reader, request.state.hidden_state = reader, state
         if (route_name == "review_region" and getattr(request.state, "blind_reader", None)
                 and str(params.get("pid")).isdecimal()):  # anything else is refused by the route's own check
             require_open_regions(project, state, params, actor["username"])
@@ -156,20 +151,6 @@ def hidden_reader(state, actor, assigned=None):
     if not actor or not state.get("secondCheckBlind", True) or not second_checks(state):
         return None
     return None if (assigned or role(state, actor)) in ("manager", "admin") else actor["username"]
-
-
-def reported_run(project, route_name, params):
-    """The one inspection a stored report or a copy is about, or None when it is about more."""
-    if route_name in ("copy_inspection", "create_inspection_report"):
-        return params.get("jid")
-    if route_name == "download_report":
-        from . import reports
-        try:
-            spec = json.loads(reports.record(project, params["job_id"])["spec_json"])
-        except (ApiV2Error, KeyError, ValueError):
-            return None
-        return spec["targetId"] if spec.get("kind") == "inspection" else None
-    return None
 
 
 def blind_reader(project, state, actor):
@@ -282,12 +263,12 @@ def require_open_regions(project, state, params, reader):
 
 
 HISTORY_LIMIT = 10_000
-# Totals that count a line pass waiting for its second person exactly like a record nobody decided. Only these stay
-# open while line records wait; ``test_an_open_total_counts_a_waiting_line_pass_as_undecided`` holds for each.
-LINE_BLIND_TOTALS = frozenset({"operation_trends", "drift_report", "decision_summary"})
-# Totals counted for a hidden reader over the records as that person sees them (``reader_view``). They tell nothing
-# and are never refused to that person.
-OPEN_TOTALS = LINE_BLIND_TOTALS
+# Totals and files that a manager who holds a second check reads like a hidden reader does: counted over the records as
+# that person sees them (``reader_view``), a waiting decision of someone else as undecided. No total and no file is
+# refused because something waits. Calibration is not one of them: it leaves out what waits for everyone, and what a
+# manager applies has to be what they were shown.
+OWN_VIEW_TOTALS = frozenset({"operation_trends", "drift_report", "decision_summary", "field_summary",
+                             "copy_inspection", "create_inspection_report", "create_model_report"})
 
 CREATING_ROUTES = ("create_project", "create_sample_project")
 CREATE_DENIAL = ("이 계정은 검사자·라벨러·보기 전용 역할만 받아 새 검사를 만들 수 없습니다. "

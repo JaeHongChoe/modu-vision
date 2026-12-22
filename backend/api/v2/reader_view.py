@@ -19,7 +19,7 @@ do not hide first decisions or have never drawn any.
 """
 from __future__ import annotations
 
-from collections import Counter, OrderedDict, namedtuple
+from collections import OrderedDict, namedtuple
 from contextlib import closing
 import hashlib
 from itertools import groupby
@@ -224,6 +224,23 @@ class Seen:
         repeated = rows[0][7] if rows and len(rows[0]) > 7 else None
         return json.loads(repeated) if repeated else region
 
+    def region_rows(self, db, jid):
+        """The stored answers on marked areas that this person may read, by the rule of ``region_open``."""
+        histories = self._history(db)
+        for pid, rows in groupby(db.execute("select * from main.region_decisions order by pid,id"), key=lambda row: row["pid"]):
+            weigh = weigh_photo(self.state, jid, pid)
+            since = settled_at(visible(histories.get(pid, []), self.reader, weigh)[0], weigh)
+            before = {}
+            for row in rows:
+                row = dict(row)
+                if row["actor"] == self.reader or since is not None and str(row["at"] or "") <= since:
+                    # The answer before it is the last one they may read.
+                    area = row["evidenceHash"]
+                    yield dict(row, previous=before[area]) if area in before else row
+                    before.pop(area, None)
+                else:
+                    before.setdefault(row["evidenceHash"], row["previous"])
+
     def _derive(self, db, jid, pid, entries, spec, base, details):
         """One photo with hidden entries, or whose areas someone else answered."""
         weigh = weigh_photo(self.state, jid, pid)
@@ -275,8 +292,6 @@ class Seen:
     def photo(self, db, jid, pid, spec):
         """One photo as this person sees it, from the stored tables (also inside a write), or None when that is the
         photo as stored. ``waiting``: the decision of someone else that asks for a second opinion right now."""
-        from . import inspection_evidence
-
         if spec.get("mode") == "sorting":
             return None
         entries = self._history(db, [pid]).get(pid, [])

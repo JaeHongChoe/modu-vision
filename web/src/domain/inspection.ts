@@ -145,10 +145,15 @@ export function watchPeriods(
   };
 }
 
+/** 첫 판정이 필요한 재검 수. 두 사람 확인만 남은 사진은 재검으로 세지만 두 사람 확인 목록에서 따로 세어 여기서는 뺀다. */
+export const openReviewCount = (
+  run: Pick<InspectionRun, 'reviewCount' | 'awaitingSecondCount'>,
+): number => run.reviewCount - (run.awaitingSecondCount ?? 0);
+
 /** 열려 있는 재검 중 현장 검사가 먼저다. 같은 용도 안에서는 최근 접수한 검사부터 연다. */
 export function reviewQueue(runs: readonly InspectionRun[]) {
   const open = runs.filter(
-    (r) => !r.deletedAt && (!r.archivedAt || r.pendingFieldReview) && r.reviewCount > 0,
+    (r) => !r.deletedAt && (!r.archivedAt || r.pendingFieldReview) && openReviewCount(r) > 0,
   );
   const first = open.sort(
     (a, b) =>
@@ -159,8 +164,8 @@ export function reviewQueue(runs: readonly InspectionRun[]) {
   return {
     first,
     runs: open.length,
-    total: open.reduce((n, r) => n + r.reviewCount, 0),
-    trialCount: open.reduce((n, r) => n + (r.trial ? r.reviewCount : 0), 0),
+    total: open.reduce((n, r) => n + openReviewCount(r), 0),
+    trialCount: open.reduce((n, r) => n + (r.trial ? openReviewCount(r) : 0), 0),
   };
 }
 

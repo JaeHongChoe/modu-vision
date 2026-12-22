@@ -11,7 +11,8 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from . import anomaly, inspection, inspection_region, report_cover, report_sorting, review_claims, routes, store, verdict
+from . import (access, anomaly, inspection, inspection_region, reader_view, report_cover, report_sorting, review_claims,
+               routes, store, verdict)
 from .access import person_formatter
 from .display_names import (display_zone, inspection_model_name, local_timestamp, model_number, model_reference,
                             task_title, zone_label)
@@ -394,6 +395,9 @@ def _classification_validation_line(project, model_id, entry, current, facts, va
 def make_model(request, project, model_id, generated, job_id=None):
     from . import model_manifests
     result, state, entry, policy, rows, policy_known = model_rows(request, project, model_id)
+    if policy.get("reentryEvidence") and access.hides_field_figures(
+            project, store.metadata(project)[0], getattr(request.state, "team_actor", None)):
+        policy = dict(policy, reentryEvidence=None)  # the counted figures, as on every screen of this person
     person = report_person(request)
     zone = display_zone(request)
     sorting = policy.get("mode") == "sorting"
@@ -686,6 +690,9 @@ def make_inspection(request, project, root, generated, job_id=None):
             db.execute("begin")
             spec = json.loads(db.execute("select spec from run").fetchone()[0])
             current = store.metadata(project)[0]
+        if seen := reader_view.of(request, project):
+            seen.state = current
+            seen.run(db, jid)
         model_id = spec["modelId"]
         entry = inspection._model_entry(project,model_id)
         sorting = spec.get("mode") == "sorting"
@@ -739,7 +746,7 @@ def make_inspection(request, project, root, generated, job_id=None):
                 changes.rows.append([row["pid"],row["revision"],"되돌림" if row["event"] == "undo" else "판정",
                                      human(row["pid"],row["previous"]),human(row["pid"],row["decision"]),person(row["actor"]),timestamp(row["at"])])
         if table_exists(db,"region_decisions"):
-            for row in db.execute("select * from region_decisions order by pid,id"):
+            for row in seen.region_rows(db, jid) if seen else db.execute("select * from region_decisions order by pid,id"):
                 region_changes.rows.append([row["pid"],row["evidenceHash"],label(row["previous"]),
                                             label(row["decision"]),person(row["actor"]),timestamp(row["at"])])
         misses, others, counts, reviewers = [], [], Counter(), set()
@@ -747,7 +754,8 @@ def make_inspection(request, project, root, generated, job_id=None):
         reviewers.update(row[5] for row in changes.rows if row[5])
         reviewers.update(row[4] for row in region_changes.rows if row[4])
         by_photo = {}
-        progress = review_claims.inspection_check_progress(db, current, jid, by_photo=by_photo)
+        progress = review_claims.inspection_check_progress(db, current, jid, by_photo=by_photo,
+                                                           outcomes=reader_view.outcomes)
         if progress:
             pending = progress["pending"]
             text = f"대상 {sum(progress.values()):,}장 중 대기 {pending:,}장 · 동의 {progress['agreed']:,}장"

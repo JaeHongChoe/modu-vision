@@ -417,12 +417,13 @@ class DecisionRecord(BaseModel):
     time: str
     project: str
     source: Literal["api", "watch", "run"]
-    modelId: str
-    modelVersion: str | None
+    # An old or incomplete record may lack any of these, and a possible second person is not sent empty fields.
+    modelId: str | None = None
+    modelVersion: str | None = None
     modelDisplayName: str | None = None
-    policy: dict | None
-    policyVersion: str | None
-    photoHash: str | None
+    policy: dict | None = None
+    policyVersion: str | None = None
+    photoHash: str | None = None
     reservedHoldout: bool | None = None
     reservedTraining: bool | None = None
     name: str
@@ -859,38 +860,6 @@ def without_hidden(project, state, reader, jid, summary):
                 reviewCount=summary["reviewCount"] + waiting)
 
 
-def require_settled_photos(project, state, reader, *, lines, run=None):
-    """A precomputed aggregate or signed file cannot be redacted after rendering.
-
-    It is refused while a second person may still be asked about a photo: no person decided it yet (an automatic
-    verdict can be changed too), or someone else's decision waits for its second person. The status and the words
-    are the same, so a first decision changes neither the refusal nor its text.
-
-    ``lines`` is False only for a total that counts a waiting line pass like a record nobody decided
-    (``access.LINE_BLIND_TOTALS``): its answer is the same for both, and a person may read it meanwhile.
-    ``run``: the file is about this inspection alone, so only its photos count."""
-    directory = store.v2_dir(project)
-    from .access import second_checks
-
-    if not (directory / FILE).is_file():
-        return
-    drawn = second_checks(state)  # otherwise only a decision that waits already is refused for
-    from .inspection import deleted_run_ids
-
-    deleted = deleted_run_ids(state)  # nobody is asked about their photos any more
-    with connection(directory) as db:
-        for (raw,) in db.execute("""select body from mes.decisions where (? or json_extract(body,'$.source') is not 'api')
-                and (? or json_extract(body,'$.lineSecondCheck.state')='pending') and (? is null or json_extract(body,'$.runId')=?)""",
-                (lines and run is None, drawn or run is not None, run, run)):
-            row = json.loads(raw)
-            if row.get("runId") in deleted:
-                continue
-            undecided = drawn and row.get("humanVerdict") is None and not row.get("sorting")
-            if undecided or hidden_review(row, state, reader):
-                raise ApiV2Error(403, "blind_second_check",
-                                 "두 사람 확인에서 앞선 판정을 가리는 동안에는 이 집계와 파일을 조회할 수 없습니다. 필요하면 프로젝트 담당자에게 요청하십시오.")
-
-
 def decision_response(request, project, rows, limit, format):
     """Use the same page and display policy for browsing, searching and downloading."""
     directory = store.v2_dir(project)
@@ -954,7 +923,7 @@ def decision_response(request, project, rows, limit, format):
         elif (row.get("fieldAssignment") or {}).get("stream") == "audit" and audit_pending(row):
             hide_pending_prediction(row)
         row["reasonDetails"] = reason_details(row.get("reasons", []), row.get("fieldAssignment"))
-        model_id = row["modelId"]
+        model_id = row.get("modelId")  # a record of an earlier version may have none, and empty fields are dropped above
         if row.get("modelDisplayName"):
             row["modelDisplayName"] = saved_model_name(row["modelDisplayName"], row.get("modelVersion"), zone)
         else:

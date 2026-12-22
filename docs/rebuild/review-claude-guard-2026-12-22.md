@@ -1,8 +1,8 @@
 # 검토 화면 보호 수정의 두 번째 검토 · 2026-12-22
 
-**이 수정 묶음만으로는 안전하지 않습니다. B2가 닫히기 전에는 배포하지 마십시오.** 앞선 판정을 가리는 수정 때문에, 검사자가 검사 화면에서 평소처럼 합격 키를 누르면 다른 사람의 불합격이 이견 기록 없이 합격으로 바뀝니다.
+**두 사람 확인을 켠 채 배포하지 마십시오. 판정 규칙을 맡은 가지를 먼저 합쳐야 합니다.** 처음 검토한 커밋에서는 검사자가 평소처럼 합격 키를 누르면 가려진 불합격이 이견 기록 없이 합격으로 바뀌었습니다(B2). 이 가지에서 검사자의 그 경로는 닫혀 이견으로 남습니다. 두 번째 사람을 기다리는 판정이 다음 검사로 옮겨 가는 결함(G5, G5b)은 아직 열려 있습니다.
 처음 지적한 11건 중 B1, D1, D2, R1은 일부만 막혔습니다. 나머지 7건의 수정은 지적한 동작을 없앴습니다. 새로 찾은 지적은 12건(중대 7, 경미 5)이며 이 가지에서 10건(G1, G2, G3, G4, G6, G7, G7b, G8, G9, G10)을 고쳤습니다.
-남은 지적은 G5(경미)와 G5b(중대)이며, 원인이 같고 판정 규칙을 맡은 가지에서 고칩니다. B2도 그 가지에서 닫습니다.
+남은 지적은 G5(경미)와 G5b(중대)이며, 원인이 같고 판정 규칙을 맡은 가지에서 고칩니다. B2의 나머지 경로도 그 가지에서 닫습니다.
 
 기준 커밋은 `b7b1ccc33`입니다. 보호 기능 `8a0a57bd9`, 수정 `9ed77fc3d`, 병합 `4c1395b5d`를 모두 포함합니다. 파일과 줄은 이 커밋 기준이며, 고친 뒤의 상태는 표의 마지막 열에 적었습니다. **중대**는 불량 부품이 합격이 될 수 있거나, 기록한 사실이 사라지거나 거짓이 되거나, 보안 성질이 약해지는 경우입니다. 나머지는 **경미**입니다. 백엔드 시험은 모두 `backend/tests/test_review_claude_guard_2026_12_22.py`에 있습니다.
 
@@ -74,7 +74,7 @@ G5와 G5b는 번호를 나눴지만 원인이 같습니다. 두 번째 확인을
 - 닫지 않으면 `운영 추이`와 `변화 감지`가 달라집니다. 하루 합격 수가 1과 0으로 갈립니다. **이 둘은 닫거나 숨긴 건을 재검으로 세어야 합니다.**
 - 보고서, 자동 불합격 안전성, 기준 맞춤, 현장 요약은 이 시험의 자료로는 새는지 확인하지 못했습니다. 필요 없다고 단정하지 않습니다.
 
-이 절은 처음 검토한 커밋의 상태입니다. 10절의 결정을 구현하면서 닫는 조건을 바꾸었습니다(9절의 G7b). 지금은 아직 판정하지 않은 재검 사진만 있어도 닫으므로 더 자주 닫힙니다.
+이 절은 처음 검토한 커밋의 상태입니다. 지금은 어떤 집계도 닫지 않습니다(9절의 G7b, 10절의 8번).
 
 좁힐 수 있습니다. 검사 하나의 보고서와 복사는 그 검사에 숨긴 건이 있을 때만 닫으면 됩니다. 두 번째 확인을 할 수 없는 보기 전용과 라벨러에게는 닫을 이유가 약합니다. 운영 추이와 변화 감지는 검사 요약처럼 숨긴 건을 재검으로 세면 항상 열어 둘 수 있습니다. 일부 건수만 가리는 방식은 권하지 않습니다. 한 건의 차이로 판정을 알 수 있기 때문입니다. 지금은 사람이 판정한 기록을 요청마다 모두 읽으므로 큰 프로젝트에서 느려질 수 있습니다(측정하지 않음).
 
@@ -136,8 +136,10 @@ G5와 G5b는 번호를 나눴지만 원인이 같습니다. 두 번째 확인을
 - **두 번째 의견의 조건을 의견마다 기록합니다.** 다음을 모두 만족할 때만 `첫 판정이 가려진 상태에서 제출`로 남깁니다. 표시하지 않았다는 기록이며, 그 사람이 첫 판정을 몰랐다는 보증이 아닙니다. 첫 판정이 저장되기 전부터 자기 의견을 낼 때까지 계속 검사 작업자, 라벨러, 보기 전용이었고, 그 사이에 같은 사진에 답한 적이 없으며, 첫 판정이 저장될 때 바로 두 사람 확인으로 뽑혔을 것. 그 밖에는 첫 판정을 볼 수 있는 상태에서 낸 의견이며, 이 기록이 생기기 전의 의견은 기록 없음입니다. 두 사람 확인의 결과 자체는 이 조건과 관계없습니다. 사진 상세, 결정 기록, 이견 목록, 결과 CSV, 검사 보고서에 나옵니다.
 - **G7b. 검사 작업자에게는 첫 판정이 없는 기록입니다.** 다른 사람의 판정이 두 번째 사람을 기다리면, 그 사진이나 라인 기록은 검사 작업자가 보기에 그 판정이 있기 전 그대로입니다. 재검 목록에 그대로 있고 평소처럼 판정하면 서버가 두 번째 의견으로 기록합니다. 두 사람 확인 목록과 맡기는 담당자와 관리자만 씁니다. 첫 판정을 되돌리거나 바꾸어도 사진이 다시 판정되고 확정될 때까지 보이지 않습니다.
   - **규칙이 있는 곳.** `backend/api/v2/reader_view.py`의 `visible` 하나가 규칙이고, SQL은 같은 파일의 `Seen.ledger`(`seen_records`와 `decisions` 보기) 하나입니다. 검사 파일은 `Seen.run`이 같은 규칙을 씁니다. 저장된 표와 이름이 같은 임시 보기를 앞에 두므로, 목록, 개수, 거르기, 검색, 순서, 이력, 버전, CSV, 집계, 도우미가 저장소를 읽는 문장은 그대로입니다. 의견의 조건은 `access.unaware`가 정합니다.
-  - **거치지 않는 곳.** 담당자와 관리자, 선별 검사, 이름표의 두 사람 확인, 가림을 끈 프로젝트는 저장된 기록을 그대로 읽습니다. 현장 요약, 현장 비교, 기준 맞춤, 불합격 안전도, 확인 전용 묶음, 프로젝트 전체 보고서는 남은 기록이 하나라도 있으면 첫 판정이 있든 없든 같은 문구로 거절합니다. 검사 보고서와 복사는 그 검사의 사진만 봅니다. `disk-usage`는 거절하지 않고, 판정마다 커지는 검사 저장 파일을 빼고 셉니다.
-  - 운영 추이, 변화 감지, 시간대별 결정 요약은 검사 작업자에게 열려 있으며, 기다리는 판정은 판정하지 않은 재검으로 셉니다.
+  - **거치지 않는 곳.** 담당자와 관리자, 선별 검사, 이름표의 두 사람 확인, 가림을 끈 프로젝트는 저장된 기록을 그대로 읽습니다. 자동 불합격의 중지 상태(`reject-safety`)와 고정한 평가 사진의 비교(`field/compare`)는 저장된 상태를 그대로 보입니다. 이미 만든 보고서 파일도 만든 사람이 보던 그대로입니다. `disk-usage`는 판정마다 커지는 검사 저장 파일을 빼고 셉니다.
+  - **닫히는 집계와 파일은 없습니다.** 운영 추이, 변화 감지, 결정 요약, 현장에서 배운 것, 기준 맞춤, 검사 보고서, 결과 복사는 읽는 사람이 보는 기록으로 세며, 기다리는 판정은 판정하지 않은 재검입니다. 두 번째 확인을 맡은 담당자와 관리자도 맡은 동안에는 같은 방식으로 읽습니다(`access.OWN_VIEW_TOTALS`). 기준 맞춤만 담당자에게 저장된 기록을 보입니다. 기다리는 사진을 누구에게나 근거에서 빼므로 첫 판정이 드러나지 않고, 화면에서 본 근거와 적용할 때의 근거가 같아야 하기 때문입니다.
+  - **한 장은 한 번만 셉니다.** 맡은 담당자의 검사 상태는 재검 가운데 두 번째 사람만 기다리는 수를 `awaitingSecondCount`로 따로 줍니다. `지금 할 일`과 시작 화면의 재검은 그 수를 빼고, 두 사람 확인 줄이 그 사진을 말합니다. 검사자에게는 두 사람 확인 줄이 없으므로 재검에 모두 들어갑니다. 세 역할의 합계가 같습니다.
+  - **남는 차이.** 첫 불합격이 불합격 표본의 확인이면 자동 불합격이 바로 멈출 수 있고, 그 상태와 장수는 안전에 필요하므로 모두에게 보입니다. 담당자가 만든 보고서 파일의 작업 번호를 아는 구성원은 그 파일을 내려받을 수 있습니다. 작업 번호는 목록에 나오지 않습니다.
   - 합격에 사진을 보낸 기록이 필요한 규칙은 첫 판정이 있든 없든, 누구에게나 같습니다. 여러 장을 한 번에 합격하거나 단축키, API를 쓰는 경우에도 같으므로 검사 작업자에게 따로 달라지는 것은 없습니다.
   - 검사 작업자가 가려진 불합격 위에 합격을 보내면 이견으로 남고 사진은 재검으로 돌아갑니다. 이 경로에서는 B2가 닫혔습니다.
   - **담당자에게만 두 번째 확인으로 나오는 것.** 모델이나 라인이 확정한 결과를 사람이 바꾸면 검사 작업자에게는 바뀌기 전의 기록 그대로입니다. 바꾼 결과의 두 번째 확인은 담당자나 관리자가 합니다.
@@ -183,7 +185,9 @@ G5와 G5b는 번호를 나눴지만 원인이 같습니다. 두 번째 확인을
 5. **G7b.** 두 번째 사람이 읽는 어떤 값도 첫 판정에 따라 달라지지 않아야 합니다. 번호, 개수, 순서, 첫 판정의 시각, 거절 문구가 모두 해당합니다. 이 가지에서 고쳤습니다.
 6. **첫 의견은 아무것도 바꾸지 않습니다.** 두 번째 사람이 될 수 있는 계정이 읽는 목록, 순서, 거르기, 개수, 사유, 문구, 파일은 첫 의견 앞뒤로 같아야 합니다. 거절도 첫 의견이 있는지에 따라 달라지면 안 됩니다. 이 가지에서 고쳤고, 남은 한계는 9절에 적었습니다.
 7. **가림은 의견마다 기록하는 사실입니다.** 모든 두 번째 의견에 대한 약속이 아닙니다. 담당자와 관리자도 두 번째 의견을 낼 수 있고, 그 의견은 첫 판정을 볼 수 있는 상태로 기록합니다.
-8. **보고서와 집계는 필요한 만큼만 닫습니다.** 저장하는 보고서는 두 사람 확인으로 뽑힐 수 있는 기록이 그 보고서에 들어갈 때만 거절합니다. 실시간 집계는 거절하지 않고 읽는 사람에게 보이는 기록으로 셉니다.
+8. **두 번째 사람을 기다린다는 이유로 닫는 화면은 없습니다.** 처음에는 보고서와 일부 집계를 거절했으나, 담당자의 운영 화면이 거의 닫히는 것을 화면 순회에서 확인해 바꾸었습니다. 읽는 사람에게 보이는 기록으로 세어 답합니다.
+9. **사진 한 장은 `지금 할 일`에서 한 번만 셉니다.** 두 사람 확인 줄에 나온 사진은 재검 줄에서 뺍니다.
+10. **모델 번호가 없는 기록 하나가 결정 기록을 닫지 않습니다.** 관리자가 아닌 사람의 응답에서 지운 칸을 다시 읽어 500이 났습니다. 결정 검색의 응답 형식도 같은 칸을 필수로 두어 함께 고쳤습니다.
 
 판정 규칙 가지에 새로 생긴 라인 최종 결정 경로도 합격을 만들면 같은 규칙(`shown.require`)을 부르고 라인 기록의 번호를 `line_revision`으로 주고받아야 합니다. 병합할 때 확인할 항목입니다.
 
@@ -195,8 +199,8 @@ G5와 G5b는 번호를 나눴지만 원인이 같습니다. 두 번째 확인을
 |---|---|
 | C1 | `reader_view.py`: `weigh_photo`, `entries_of`, `Seen._history`의 `carried` 표시, `line_before`와 `photo_before`의 `carriedDecision` |
 | C2 | `reader_view.py`: `Seen._derive`(되돌린 뒤 남는 판정을 다시 계산), `line_before`. 시험 `test_a_pass_an_undo_brings_back_is_still_asked_of_a_hidden_reader` |
-| C3 | `access.py`: `second_checks`, `unaware`(뽑힌 시점), `LINE_BLIND_TOTALS`. `reader_view.py`: `_settled_for`의 비율. `inspection.py`: `answer_as_second`, `attach_second_checks`. `line_inference.py`: `confirm_line`의 `percent`. 시험 `test_reader_view_2026_12_23.py`의 비율 세 가지 |
-| C4 | `access.py`: `hidden_reader`, `unaware`. `review_claims.py`: `BASIS_LABELS`, `basis_of`, `photo_basis`. `decision_records.py`: `opinion_basis`, `require_settled_photos`. `report_tables.py`: `inspection_checks`의 `제출 조건`. `inspection.py`: `results.csv`의 열. `approval_labels.py`, `approval_revision.py`: 설정 이름. 화면 `messages.ts`의 `secondOpinionBasis`, `messages.access.ts`의 `blindHint` |
+| C3 | `access.py`: `second_checks`, `unaware`(뽑힌 시점). `reader_view.py`: `_settled_for`의 비율. `inspection.py`: `answer_as_second`, `attach_second_checks`. `line_inference.py`: `confirm_line`의 `percent`. 시험 `test_reader_view_2026_12_23.py`의 비율 세 가지 |
+| C4 | `access.py`: `hidden_reader`, `unaware`, `OWN_VIEW_TOTALS`. `review_claims.py`: `BASIS_LABELS`, `basis_of`, `photo_basis`. `decision_records.py`: `opinion_basis`. `report_tables.py`: `inspection_checks`의 `제출 조건`. `inspection.py`: `results.csv`의 열. `approval_labels.py`, `approval_revision.py`: 설정 이름. 화면 `messages.ts`의 `secondOpinionBasis`, `messages.access.ts`의 `blindHint` |
 
 저장하는 값 `firstOpinionHidden`은 화면과 파일에 표시하지 않았다는 사실입니다. 라인 기록의 바뀌는 번호(`line_revision.py`)는 이번 출시에 넣지 않으며, 다음 시험이 그 번호에 기댑니다. `photo_shown.py`는 이 파일을 맨 위에서 가져오므로, 파일을 빼면 사진을 먼저 여는 시험이 모두 불러오기에서 실패합니다. `test_review_security_third_rc_guard_1_2026_12_22.py`는 `importorskip` 때문에 실패하지 않고 조용히 건너뜁니다.
 
@@ -204,7 +208,7 @@ G5와 G5b는 번호를 나눴지만 원인이 같습니다. 두 번째 확인을
 |---|---|
 | `test_first_opinion_unseen`: `test_a_first_pass_of_a_line_photo_changes_nothing`, `…_drop_the_record_from_a_filtered_search`, `…_change_whether_a_total_is_given`, `…_empty_the_reasons` | 아니요. 첫 합격이 바로 확정됩니다. |
 | `test_first_opinion_unseen`: `test_a_project_without_a_two_person_check_keeps_the_plain_count` | 예. 모든 프로젝트의 규칙이 됩니다. |
-| `test_review_claude_guard`: `test_no_read_route_tells_that_a_line_photo_was_passed`, `test_an_open_total_counts_a_waiting_line_pass_as_undecided`, `test_the_decision_number_of_a_line_photo_does_not_move_with_a_hidden_pass`, `test_no_refusal_tells_that_a_line_photo_was_passed` | 아니요. |
+| `test_review_claude_guard`: `test_no_read_route_tells_that_a_line_photo_was_passed`, `test_a_total_counts_a_waiting_line_pass_as_undecided`, `test_the_decision_number_of_a_line_photo_does_not_move_with_a_hidden_pass`, `test_no_refusal_tells_that_a_line_photo_was_passed` | 아니요. |
 | `test_review_security_third_rc_guard_1`: `test_the_part_statement_is_answered_alike_whether_or_not_a_pass_waits` | 아니요. |
 | `test_shown_photo`: `test_a_line_record_without_a_photo` | 사진이 없으면 불합격만 받는 부분은 예, 두 번째 합격을 거절하는 부분은 아니요. |
 | `test_crosscheck_paths`: `test_a_line_pass_the_setting_selects_waits_for_a_different_person`, `test_an_assistant_approval_is_that_persons_decision_and_never_the_second_persons`(도우미 함수 `two_people`) | 아니요. 도우미의 승인이 본인의 판정이라는 부분은 남습니다. |

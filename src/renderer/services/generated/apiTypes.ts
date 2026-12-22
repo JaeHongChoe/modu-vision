@@ -1027,12 +1027,12 @@ export type DecisionRecord = {
   time: string;
   project: string;
   source: "api" | "watch" | "run";
-  modelId: string;
-  modelVersion: string | null;
+  modelId?: string | null;
+  modelVersion?: string | null;
   modelDisplayName?: string | null;
-  policy: { [key: string]: unknown } | null;
-  policyVersion: string | null;
-  photoHash: string | null;
+  policy?: { [key: string]: unknown } | null;
+  policyVersion?: string | null;
+  photoHash?: string | null;
   reservedHoldout?: boolean | null;
   reservedTraining?: boolean | null;
   name: string;

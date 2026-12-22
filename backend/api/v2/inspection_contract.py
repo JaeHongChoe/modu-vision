@@ -148,6 +148,9 @@ class InspectionStatus(BaseModel):
     # Readable photos whose model used an unsupported training or evaluation image.
     modelInputReviewCount: int = 0
     reviewCount: int
+    # The part of reviewCount that nobody has to decide first: it waits for a second person and is named in this
+    # account's list of second checks as well. Only for a manager who holds a second check.
+    awaitingSecondCount: int | None = None
     # A deleted inspection read by a person who may be a second one, and whose verdicts can no longer be told apart
     # from hidden first ones: ``counts`` is empty and ``reviewCount`` is not a count.
     countsHidden: bool | None = None

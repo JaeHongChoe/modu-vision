@@ -12,6 +12,7 @@ import {
   inspectionOutlines,
   attentionCount,
   availableReview,
+  openReviewCount,
   reviewQueue,
   reviewPrefetchCount,
   reviewRunStatus,
@@ -163,6 +164,22 @@ it('현장 재검을 비운영 검사보다 먼저 열고 시험 건수를 별�
     trialCount: 5,
     runs: 1,
   });
+});
+
+it('두 사람 확인만 남은 사진은 재검 수에서 한 번 뺀다', () => {
+  const holder = run({ id: 'h', reviewCount: 33, awaitingSecondCount: 7 });
+  expect(openReviewCount(holder)).toBe(26);
+  expect(openReviewCount(run({ reviewCount: 33 }))).toBe(33);
+  expect(openReviewCount(run({ reviewCount: 33, awaitingSecondCount: null }))).toBe(33);
+  // 두 사람 확인만 남은 검사는 재검으로 열지 않는다.
+  const waiting = run({ id: 'w', reviewCount: 2, awaitingSecondCount: 2 });
+  expect(reviewQueue([waiting, holder])).toEqual({
+    first: holder,
+    total: 26,
+    trialCount: 0,
+    runs: 1,
+  });
+  expect(reviewQueue([waiting])).toMatchObject({ total: 0, runs: 0 });
 });
 
 describe('검사 목록의 판정 출처', () => {

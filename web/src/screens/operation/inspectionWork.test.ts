@@ -33,6 +33,10 @@ const watch: InspectionRun = {
   },
 };
 describe('검사 당시의 미처리 내역', () => {
+  it('두 사람 확인만 남은 검사는 재검 목록에 넣지 않는다', () => {
+    expect(inspectionWork([{ ...batch, awaitingSecondCount: 2 }], []).open).toEqual([]);
+    expect(inspectionWork([{ ...batch, awaitingSecondCount: 1 }], []).open).toHaveLength(1);
+  });
   it('실시간 검사는 접수 후 미처리 사진을 대기 파일에 다시 더하지 않는다', () => {
     expect(unprocessedCount(batch)).toBe(2);
     expect(unprocessedCount(watch)).toBe(3);

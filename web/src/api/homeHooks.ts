@@ -7,7 +7,7 @@ import type { HomeOverview, HomeProject } from './gpu';
 import type { TrainingDeviceState } from './generated';
 import { ApiError, type ProjectSummary } from './types';
 import { overview } from '../messages.operation';
-import { reviewQueue } from '../domain/inspection';
+import { openReviewCount, reviewQueue } from '../domain/inspection';
 import { fieldNotice, type FieldNotice } from '../domain/fieldNotice';
 
 /** 서버 요약이 없을 때 첫 화면이 재검을 묻는 프로젝트 수의 상한. 최근 프로젝트부터 본다. */
@@ -206,7 +206,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       entries.push({
         project,
         runId: item.reviewRunId,
-        runCount: review?.reviewCount ?? null,
+        runCount: review ? openReviewCount(review) : null,
         runName: review?.displayName ?? null,
         runCreatedAt: review?.createdAt ?? null,
         total: item.awaitingReviewCount,
@@ -241,7 +241,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       entries.push({
         project,
         runId: latest.id,
-        runCount: latest.reviewCount,
+        runCount: openReviewCount(latest),
         runName: null,
         runCreatedAt: latest.createdAt,
         total,

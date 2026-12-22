@@ -78,6 +78,11 @@ export interface InspectionRun {
   closedFailureCount?: number | null;
   /** 사람이 아직 확정하지 않은 재검 수 */
   reviewCount: number;
+  /**
+   * reviewCount 중 첫 판정이 끝나 두 번째 사람의 확인만 남은 사진. 두 사람 확인을 맡은 담당자에게만 보내며,
+   * 같은 사진이 두 사람 확인 목록에도 있으므로 할 일을 셀 때 한 번 뺀다.
+   */
+  awaitingSecondCount?: number | null;
   /** 삭제한 검사에서 판정별 장수를 확인할 수 없는 경우. counts와 reviewCount는 장수가 아니다. */
   countsHidden?: boolean | null;
   /** 합계가 그대로여도 다른 사람이 확인한 사진이 있으면 달라지는 검사별 판정 기록 번호 */

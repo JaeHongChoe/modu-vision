@@ -14,6 +14,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.api.v2 import reports
 from backend.team_server import make_app
 from backend.tests.test_review_claude_guard_2026_12_22 import line_records  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401
@@ -73,6 +74,8 @@ def response(reply):
     body = re.sub(rb'"freeBytes":\d+', b'"freeBytes":0', reply.content)
     if reply.request.url.path.endswith("/operation-day"):
         body = re.sub(rb'"now":"[^"]+"', b'"now":""', body)
+    if reply.request.url.path.endswith("/reports"):  # the number and time of the job that was started
+        body = re.sub(rb'"(id|createdAt)":"[^"]+"', rb'"\1":""', body)
     if reply.request.url.path.endswith("/label-exports/coco") and body.startswith(b"PK"):
         # Ignore only the wall clock in ZIP entry headers, preserve names, order and bytes.
         with zipfile.ZipFile(io.BytesIO(body)) as archive:
@@ -143,7 +146,14 @@ class Copy:
         self.people["admin"].put(self.base + "/access/assignment", json=dict(userId=uid, role=role)).raise_for_status()
 
     def reset(self, world, source=None):
-        shutil.rmtree(self.root)
+        for left in range(40, -1, -1):  # the server's own periodic check may be writing a file right now
+            try:
+                shutil.rmtree(self.root)
+                break
+            except OSError:
+                if not left:
+                    raise
+                time.sleep(.05)
         shutil.copytree(source or self.seed, self.root)
         if world == "empty":
             return
@@ -265,6 +275,8 @@ def writes(copy, tmp_path_factory):
             if sensitive:
                 arm[key + ("retry",)] = response(client.request(method, copy.url(path), **kwargs))
             if reply.is_success or sensitive:
+                while reports._pending:  # a report that was started still writes into the project
+                    time.sleep(.05)
                 copy.reset("empty", snapshot)
     for key in answers["empty"]:
         values = [answers[w][key] for w in WORLDS]
@@ -570,8 +582,9 @@ def test_other_reads(reads, copy):
                     continue
                 assert value == reads["empty"][key], (role, world, key)
     for path, status in (("/operation-trends", 200), ("/drift", 200), ("/decision-summary", 200),
-                         ("/report-jobs/{job_id}/{format}", 403)):
-        assert {v[0] for (r, p, _), v in reads["empty"].items() if r == "inspector" and p == path} == {status}
+                         ("/report-jobs/{job_id}/{format}", 200)):
+        # A finished file opens too. Only the format this report does not have is not found.
+        assert {v[0] for (r, p, _), v in reads["empty"].items() if r == "inspector" and p == path} - {404} == {status}
 
 
 @pytest.mark.parametrize("path", DIFFERENT_READS)
@@ -650,7 +663,10 @@ def test_holding_other_blind_checks(copy, tmp_path):
         arms[world] = {(r, p, q): v for r in holders for p, q, v in copy.reads(copy.people[r])}
     changed = {k[:2] for k in arms["empty"] if any(a[k] != arms["empty"][k] for a in arms.values())}
     print("HELD", sorted(changed))
-    assert not {p for r, p in changed} - set(DIFFERENT_READS) - {"/review-pace"}
+    # The start screen leaves out of the re-checks what this person's list of second checks names, so it tells that a
+    # photo waits, as that list does. It does not tell the verdict.
+    assert not {p for r, p in changed} - set(DIFFERENT_READS) - {"/review-pace", "/api/v2/home"}
+    assert all(arms["OK"][k] == arms["NG"][k] for k in arms["OK"] if k[1] == "/api/v2/home")
     for role in holders:
         for world in ("OK", "NG"):
             record = json.loads(arms[world][role, RUN + "/photos", ""][2])["items"][0]

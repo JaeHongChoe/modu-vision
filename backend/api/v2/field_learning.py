@@ -156,14 +156,30 @@ def _restore(event, records):
     return {**event, **_origin(row, {"verdict": event.get("modelDecision")})}
 
 
-def holdout_summary(project, state):
+def _undecided(project, seen, events):
+    """The records among ``events`` whose decision waits, unseen by this person, for a second one (``reader_view``)."""
+    ids = {event["decisionId"] for event in events} if seen else set()
+    if not ids:
+        return set()
+    with decision_records.connection(store.v2_dir(project)) as db:
+        if not seen.ledger(db):
+            return set()
+        shown = {did: body for did, body in db.execute("select id,body from temp.seen_records") if did in ids}
+    return {did for did, body in shown.items() if json.loads(body).get("humanVerdict") is None}
+
+
+def holdout_summary(project, state, seen=None):
     frozen = state.get("fieldHoldout", {})
     if not frozen:
         return None
     records = _legacy_records(project, frozen.values())
+    undecided = _undecided(project, seen, frozen.values())
     by_decision = {}
     trials = unknown = 0
     for value in frozen.values():
+        if value["decisionId"] in undecided:
+            unknown += 1
+            continue
         row = _restore(value, records)
         if row["sorting"] is not False or row["trial"] is None or row["decision"] not in ("OK", "NG"):
             unknown += 1
@@ -321,10 +337,14 @@ def field_summary(project_id:str,request:Request) -> FieldSummary:
     since = state["jobs"].get(active, {}).get("created_at")
     candidates = state.get("fieldCandidates", {}).values()
     records = _legacy_records(project, (c["events"][-1] for c in candidates))
+    seen = reader_view.of(request, project)
+    undecided = _undecided(project, seen, [c["events"][-1] for c in candidates])
     field, trial = _counts(), _counts()
     unknown = 0
     for c in candidates:
         event = _restore(c["events"][-1], records)
+        if event["decisionId"] in undecided:
+            event = dict(event, decision=None, reviewer=None)
         photo = state["photos"].get(c["photoId"], {})
         sent_at = event.get("sentAt") or c["sentAt"]
         reviewed_at = photo.get("reviewedAt")
@@ -340,16 +360,17 @@ def field_summary(project_id:str,request:Request) -> FieldSummary:
         _add(trial if event["trial"] else field, event, confirmed)
     suggest = field["confirmed"] >= 10
     return dict(activeModelId=active, since=since, **field, trial=trial if trial["byDecision"] else None,
-                holdout=holdout_summary(project, state), unverifiedCount=unknown, suggestRetraining=suggest,
+                holdout=holdout_summary(project, state, seen), unverifiedCount=unknown, suggestRetraining=suggest,
                 reasons=["confirmed_field_photos_at_least_10"] if suggest else [])
 
 
 @router.post("/holdout",openapi_extra=policy("write",Freeze))
 def freeze_holdout(project_id:str,request:Request,body:Freeze) -> HoldoutSize:
     project=routes._project(request)
+    seen = reader_view.of(request, project)
     def selected(did):
         try:
-            return record(project, did, (body.decisionRevisions or {}).get(did),
+            return record(project, did, (body.decisionRevisions or {}).get(did), seen=seen,
                           require_revision=body.decisionRevisions is not None or bool(getattr(request.state, "team_actor", None)))
         except ApiV2Error as exc:
             if exc.details is None:
@@ -378,6 +399,8 @@ def freeze_holdout(project_id:str,request:Request,body:Freeze) -> HoldoutSize:
                 raise invalid(index, did, "이미 프로젝트에 있습니다.")
             if digest in state.get("frozenTrainingSplits", {}):
                 raise invalid(index, did, "이미 학습 자료에 포함되었습니다.")
+            if decision_records.hidden_review(d, state, getattr(request.state, "blind_reader", None)):
+                raise invalid(index, did, "두 사람 확인을 마치지 않아 비교에 쓸 수 없습니다.")
             if not p.get("reviewer") or p.get("decision") not in ("OK","NG"):
                 raise invalid(index, did, "사람의 합격·불합격 판정이 없습니다.")
             if digest in frozen:

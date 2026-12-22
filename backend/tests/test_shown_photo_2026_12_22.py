@@ -354,7 +354,7 @@ def test_a_manager_is_blind_only_while_holding_the_check(team, monkeypatch):  # 
     assert told() == ("NG", "불합격", 1, 200)
     item = second_item(api, base)
     act(api, base, item, "claim").raise_for_status()
-    assert told() == (None, "재검", 0, 403)
+    assert told() == (None, "재검", 0, 200)
     act(api, base, item, "release").raise_for_status()
     assert told() == ("NG", "불합격", 1, 200)
     act(api, base, item, "claim").raise_for_status()
