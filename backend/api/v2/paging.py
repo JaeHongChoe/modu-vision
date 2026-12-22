@@ -12,6 +12,11 @@ Offset = Annotated[int, Query(ge=0)]
 
 
 def project_page(request, offset, limit):
+    yield from islice(visible_projects(request), offset, offset + limit)
+
+
+def visible_projects(request):
+    """Stream one authorized traversal, including for summaries across all pages."""
     from backend.api.routes_project import _load_project_unfenced
     from .access import visible
     registry = request.app.state.context_registry
@@ -49,4 +54,4 @@ def project_page(request, offset, limit):
                     continue
             if len(rows) < 64:
                 break
-    yield from islice(projects(), offset, offset + limit)
+    yield from projects()

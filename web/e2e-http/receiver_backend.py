@@ -35,7 +35,21 @@ if __name__ == "__main__":
         allow_receiver(os.environ["MV_FIXTURE_RECEIVER"])
         webhook_transport._deliver_from_stdin()
     else:
-        from backend.main import main
+        from backend import main as server
+        from backend.team_server import AccountStore, SessionPolicy, TeamAccess
+
+        def with_registry_session(core):
+            # The fixture proxy supplies a real cookie and CSRF token only for the admin routes.
+            accounts = AccountStore(Path(core.state.project_dir).parent / "accounts/accounts.sqlite")
+            team = TeamAccess(core, core, accounts, "https://localhost", SessionPolicy.from_environment())
+
+            async def listener(scope, receive, send):
+                if scope.get("path", "").startswith("/api/v2/server/inspection-folders"):
+                    return await team({**scope, "scheme": "https"}, receive, send)
+                return await core(scope, receive, send)
+            return listener
+
+        server.served_app = with_registry_session
         from .evaluation_fixture import allow_saved_model
 
         allow_saved_model()
@@ -63,6 +77,6 @@ if __name__ == "__main__":
                                   MODU_SMTP_SECURITY="starttls", MODU_SMTP_CA_FILE=str(cert),
                                   MODU_SMTP_FROM="@".join(["vision-alerts", "plant.test"]))
                 try:
-                    main()
+                    server.main()
                 finally:
                     receiver.shutdown()

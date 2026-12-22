@@ -15,7 +15,7 @@ if _file:
         if now - _state[1] > .02:
             _state[1] = now
             try:
-                with open(_file) as handle:
+                with open(_file, encoding="utf-8") as handle:
                     _state[0] = float(handle.read().strip() or 0)
             except (OSError, ValueError):
                 pass

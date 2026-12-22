@@ -198,8 +198,10 @@ def test_worker_carry_block_and_resolution(server, monkeypatch):
     assert status["reviewCount"] == 1 and status["counts"] == {"REVIEW": 1}
     assert api.get(third + "/photos?verdict=REVIEW").json()["items"][0]["needsReview"]
     assert row["needsReview"] and row["decision"] is None and row["verdict"] == "OK"
-    assert row["previousDecision"] == dict(sourceRun=second.split("/")[-1], sourcePhotoId=1,
-                                            sourceSorting=False, decision="OK")
+    # The first inspection still says reject and the second says pass: the reject is named and a person decides.
+    assert row["previousDecision"] == dict(sourceRun=first.split("/")[-1], sourcePhotoId=1,
+                                            sourceSorting=False, decision="NG")
+    assert row["returnedFor"] == "conflicting_decisions"
     def export():
         res = api.get(third + "/results.csv")
         res.raise_for_status()
@@ -208,7 +210,7 @@ def test_worker_carry_block_and_resolution(server, monkeypatch):
     blocked = export()
     assert blocked["자동 판정"] == "합격" and not blocked["수정 판정"]
     assert blocked["현재 판정"] == "재검" and blocked["재검토 사유"] == row["reasonMessage"]
-    assert "근거가 달라" in blocked["재검토 사유"]
+    assert "판정이 서로 달라" in blocked["재검토 사유"]
     api.post(third + "/photos/1/decision", json=dict(decision="OK")).raise_for_status()
     reviewed = export()
     assert reviewed["자동 판정"] == reviewed["수정 판정"] == reviewed["현재 판정"] == "합격"
@@ -372,14 +374,18 @@ def test_held_model_carries_identical_decision_without_new_evidence(server, monk
     # The model would have passed the defect: one miss, counted once.
     assert before == recomputed and before["missed"] == 1
 
-    # Rule 1: identical content, model, cutoff and criteria carry the person's decision.
+    # Rule 1: identical content, model, cutoff and criteria carry the person's reject. C1 (round 6; adjusted by
+    # the worker): a pass is not carried, so y.png waits for a person as a held candidate (before C1 both carried).
     second, status, rows = inspect("held", photos)
     first_id, second_id = first.rsplit("/", 1)[1], second.rsplit("/", 1)[1]
-    assert status["state"] == "completed" and status["needsReviewCount"] == 0
-    # Rule 5: carried rows add no held review load.
-    assert status["heldGoodReviewCount"] == 0
+    assert status["needsReviewCount"] == 0
+    # Rule 5: carried rows add no held review load; the pass that is not carried is the one held photo.
+    assert status["heldGoodReviewCount"] == 1
+    assert rows["y.png"]["decision"] is None and rows["y.png"]["decisionSourceRun"] is None
+    assert rows["y.png"]["verdict"] == "REVIEW" and rows["y.png"]["reason"] == "pass_candidate_held"
     records = ledger_rows()
-    for name in ("x.png", "y.png"):
+    assert records[f"{second_id}-{rows['y.png']['id']}"]["carriedDecision"] is None
+    for name in ("x.png",):
         row = rows[name]
         # Rule 2: marked as carried with the original decider and time.
         assert row["decision"] == decided[name]["decision"] and row["decisionSourceRun"] == first_id
@@ -394,7 +400,7 @@ def test_held_model_carries_identical_decision_without_new_evidence(server, monk
                                                without=lambda r: r["decisionSourceRun"] == first_id)
     assert after == before == recomputed == without
 
-    # A person may still decide again; that becomes their own decision on this run.
+    # A person decides the waiting photo; that is their own decision on this run.
     api.post(second + f"/photos/{rows['y.png']['id']}/decision", json=dict(decision="NG")).raise_for_status()
     redecided = ledger_rows()[f"{second_id}-{rows['y.png']['id']}"]
     assert redecided["carriedDecision"] is None and redecided["decisionSourceRun"] is None
@@ -489,7 +495,7 @@ def test_running_inspection_uses_new_target_on_next_photo(server, monkeypatch):
             changed = api.patch(base, json={"missRateTarget": .01})
             changed.raise_for_status()
         elif name == "third.png":
-            api.patch(base, json={"missRateTarget": .10}).raise_for_status()
+            api.patch(base, json={"missRateTarget": .05}).raise_for_status()
         return dict(verdict="OK", boxes=[])
     monkeypatch.setattr(inspection.routes, "_predict", predict)
     run, _, rows = inspect("frozen", [("first.png", png(10)), ("second.png", png(200)), ("third.png", png(80))])
@@ -497,14 +503,17 @@ def test_running_inspection_uses_new_target_on_next_photo(server, monkeypatch):
     assert rows["first.png"]["fieldAssignment"]["config"]["target"] == .05
     assert rows["second.png"]["verdict"] == "REVIEW"
     assert rows["second.png"]["fieldAssignment"]["config"]["target"] == .01
-    # Even the less strict target must not clear a hold on an already admitted photo.
-    assert rows["third.png"]["fieldAssignment"]["config"]["target"] == .10
-    for name in ("second.png", "third.png"):
-        row = rows[name]
-        assert row["verdict"] == "REVIEW" and row["reason"] == "pass_rule_changed"
-        assignment = row["fieldAssignment"]
-        assert assignment["excluded"] and assignment["suspended"] and not assignment["automaticPass"]
-        assert assignment["passAuthority"] == "held"
+    # A target set back up to the default (the loosest anyone may set) must not clear a hold on an already admitted
+    # photo either. The target equals the one the run started with, so the photo is not credited to any evidence
+    # (no assignment); it is only held for a person.
+    third = rows["third.png"]
+    assert third["verdict"] == "REVIEW" and third["reason"] == "pass_rule_changed"
+    assert "fieldAssignment" not in third
+    row = rows["second.png"]
+    assert row["verdict"] == "REVIEW" and row["reason"] == "pass_rule_changed"
+    assignment = row["fieldAssignment"]
+    assert assignment["excluded"] and assignment["suspended"] and not assignment["automaticPass"]
+    assert assignment["passAuthority"] == "held"
     old_id = run.rsplit("/", 1)[1] + "-" + str(rows["first.png"]["id"])
     assert api.get(base).json()["passesBeforeTightening"] == [old_id]
 
@@ -549,3 +558,93 @@ def test_review_can_confirm_or_overturn_an_automatic_detection_reject(server, mo
         event, = record["overrideHistory"]
         assert event["actor"] and datetime.fromisoformat(event["at"]).tzinfo
         assert event["decision"] == verdict
+
+
+def test_an_automatic_pass_needs_the_carried_decision_rule_and_the_pass_invariant_to_allow_it(server, monkeypatch):
+    """Two independent rules guard a pass: the people's standing word on the pixels (carried decisions) and the pass
+    invariant of the task type. Either one withdrawing leaves the photo with a person."""
+    import time
+    from backend.api.v2 import inspection
+    from backend.tests.test_api_v2 import create, png
+    from backend.tests.test_operating_model import mark_designated
+
+    app, api = server
+    project = create(api, task="detection")
+    base = "/api/v2/projects/" + project
+    monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
+    monkeypatch.setattr(inspection, "Detector", lambda *args: object())
+    monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    monkeypatch.setattr(inspection, "run_policy", lambda *args: {
+        "reviewThreshold": .5, "passCriterion": {"facts": {"defects": 30, "missed": 0}}})
+    monkeypatch.setattr(inspection.carry, "runtime_identity", lambda *args: "runtime")
+    predicted = dict(verdict="REVIEW", boxes=[dict(x=0, y=0, w=2, h=3, confidence=.5)])
+    monkeypatch.setattr(inspection.routes, "_predict", lambda *args, **kwargs: copy.deepcopy(predicted))
+
+    def inspect(model, name, data):
+        submission = api.post(base + "/models/" + model + "/inspections/upload", files={"files": (name, data)})
+        submission.raise_for_status()
+        run = base + "/inspections/" + submission.json()["id"]
+        for _ in range(120):
+            status = api.get(run).json()
+            if status["state"] in {"completed", "needs_review"}:
+                return run, status, api.get(run + "/photos").json()["items"][0]
+            time.sleep(.05)
+        pytest.fail(str(status))
+
+    register_test_models(app, project, "a")
+    mark_designated(app.state.project_dir, project, "a")
+    # Two parts. "stands": one person decided it, nobody disagrees. "disputed": two people disagree.
+    stands, disputed = ("stands.png", png(20)), ("disputed.png", png(120))
+    first, _, row = inspect("a", *stands)
+    api.post(first + "/photos/1/decision", json=dict(decision="OK")).raise_for_status()
+    first, _, row = inspect("a", *disputed)
+    api.post(first + "/photos/1/decision", json=dict(decision="NG")).raise_for_status()
+    second, _, row = inspect("a", *disputed)
+    api.post(second + "/photos/1/decision", json=dict(decision="OK")).raise_for_status()
+    predicted.update(verdict="OK", boxes=[])
+
+    # Both rules allow: the model's pass stands.
+    _, status, row = inspect("a", *stands)
+    assert status["state"] == "completed" and status["counts"] == {"OK": 1}
+    assert row["verdict"] == "OK" and not row["needsReview"]
+    # Only the carried rule withdraws (the people disagree): a person has to decide, the pass is not automatic.
+    _, status, row = inspect("a", *disputed)
+    assert status["state"] == "needs_review" and status["counts"] == {"REVIEW": 1}
+    assert row["needsReview"] and row["decision"] is None and row["returnedFor"] == "conflicting_decisions"
+    # Only the invariant withdraws (the result says the miss bound is not shown): the people's word on the pixels
+    # does not let the model pass the part.
+    predicted.update(verdict="OK", reason="miss_bound_exceeded", boxes=[])
+    _, status, row = inspect("a", *stands)
+    assert status["counts"] == {"REVIEW": 1}
+    assert row["verdict"] == "REVIEW" and row["reason"] == "pass_candidate_held" and not row["needsReview"]
+    # Both withdraw: the photo is with a person on both counts.
+    _, status, row = inspect("a", *disputed)
+    assert status["state"] == "needs_review" and status["counts"] == {"REVIEW": 1}
+    assert row["verdict"] == "REVIEW" and row["needsReview"] and row["decision"] is None
+
+
+def test_the_line_answer_that_repeats_a_decision_is_taken_back_by_the_invariant_too(server, monkeypatch):
+    """The same combination for a line answer: a pass that repeats a person's decision but claims a release is held
+    for a person, and then repeats nothing."""
+    from backend.api.v2 import decision_records, line_inference, store
+    from backend.tests.test_api_v2 import create
+    from backend.tests.test_operating_model import _project
+
+    app, api = server
+    project = _project(app, create(api, task="detection"))
+    monkeypatch.setattr(line_inference.designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    saved = []
+    monkeypatch.setattr(decision_records, "save", lambda db, item: saved.append(item))
+    with store.transaction(project) as state:
+        store.add_job(state, "current", "training", last_state="done")
+        state["activeModelId"] = "current"
+    carried = dict(sourceRun="run1", decision="합격", reviewer="r", reviewedAt="t")
+    item = {"modelId": "current", "verdict": "합격", "reasons": ["operator_decision"], "decisionSourceRun": "run1",
+            "carriedDecision": dict(carried), "regionDecisions": [],
+            "fieldAssignment": dict(passAuthority="manager_release", automaticPass=True),
+            "policy": {"passCriterion": {"facts": {"defects": 30, "missed": 0}}}}
+    monkeypatch.setattr(line_inference, "still_carried", lambda *args: {"run": "run1"})
+    line_inference.record_line(project, item)
+    assert item["verdict"] == "재검" and item["reasons"] == ["pass_candidate_held"]
+    assert item["carriedDecision"] is None and item["decisionSourceRun"] is None
+    assert not item["fieldAssignment"]["automaticPass"]
