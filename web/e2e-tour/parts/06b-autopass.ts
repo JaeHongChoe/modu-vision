@@ -1,7 +1,7 @@
 import { type Page } from '@playwright/test';
 import { partImage } from '../../e2e-http/images';
 import { trained } from '../wait';
-import { must, runDone, send, sendPhotos, unfold, upload, type Tour } from '../tour';
+import { main, must, runDone, send, sendPhotos, unfold, upload, type Tour } from '../tour';
 
 /**
  * 자동 합격이 켜진 운영과 그것이 멈추는 순간. 두 종류를 진짜로 학습한 뒤 저장 평가와 현장 근거는
@@ -39,7 +39,7 @@ export default async function autopass(t: Tour) {
     });
     const model = await trained(p, id);
     // 지정한 뒤에 모델 파일이 바뀌면 운영이 멈추므로 파일을 먼저 적고 지정한다
-    await t.fixture('web.e2e-tour.open_gate', id, model, '--passing', '--files');
+    await t.fixture('web.e2e-tour.open_gate', id, model, '--files');
     await must(p, `/projects/${id}/models/${model}/active`, 'PUT', { reason: '자동 판정 시작' });
     t.remember('autoModel', model);
     t.remember('auto', id);
@@ -104,6 +104,15 @@ export default async function autopass(t: Tour) {
   await t.stop('viewer', 'auto-run', (q) => q.goto(`/p/${id}/operate/inspect/${run}`), {
     brief: true,
   });
+  await t.stop('inspector', 'auto-passed-photo', async (q) => {
+    await q.goto(`/p/${id}/operate/inspect/${run}`);
+    const row = main(q)
+      .getByRole('row')
+      .filter({ hasText: (await rows(q)).find((r) => r.verdict === 'OK')!.name })
+      .first();
+    await row.getByRole('button').first().click();
+    await q.waitForTimeout(2500);
+  });
   await t.step('missed defect', async () => {
     if (t.state.ids.autoMissed) return;
     const q = await t.as('inspector');
@@ -116,6 +125,7 @@ export default async function autopass(t: Tour) {
     );
     const r = await send(q, `${base}/inspections/${run}/photos/${passed.id}/decision`, 'POST', {
       decision: 'NG',
+      override: true,
       revision: passed.decisionRevision,
       policyRevision,
     });

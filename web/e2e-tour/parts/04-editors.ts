@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { main, must, upload, type Tour } from '../tour';
 import { HEIGHT, WIDTH, part, type Kind } from '../photos';
 
@@ -151,8 +151,7 @@ export default async function editors(t: Tour) {
       });
     }
   });
-  const stage = (q: import('@playwright/test').Page) =>
-    q.getByRole('application', { name: /마스크 편집 영역/ });
+  const stage = (q: Page) => q.getByRole('application', { name: /마스크 편집 영역/ });
   await t.stop('labeller', 'mask-editor', async (q) => {
     await q.goto(`/p/${seg}/data`);
     await q

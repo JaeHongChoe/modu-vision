@@ -166,9 +166,16 @@ export default async function training(t: Tour) {
       });
     t.remember('third', await trained(p, id));
   });
-  await t.stop('manager', 'model-compare', async (q) => {
+  const compare = async (q: Page) => {
     await choose(q, [second, t.id('third')]);
     await button(q, '선택한 모델 비교').click();
-    await q.waitForTimeout(2500);
+    await q.waitForTimeout(1500);
+  };
+  await t.stop('manager', 'model-compare-confirm', compare);
+  await t.stop('manager', 'model-compare', async (q) => {
+    await compare(q);
+    const use = q.getByRole('button', { name: '시험 사진을 사용해 비교' });
+    if (await use.isVisible()) await use.click();
+    await q.waitForTimeout(8000);
   });
 }

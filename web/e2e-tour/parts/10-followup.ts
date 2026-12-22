@@ -89,6 +89,12 @@ async function labelRequests(t: Tour, p: Page) {
 
 async function detection(t: Tour, p: Page) {
   const id = t.id('detection');
+  // 부분을 나누어 돌리면 앞 부분의 서버가 멈출 때 이 학습도 중지된다
+  if ((await send(p, `/projects/${id}`)).value.lastTraining?.state === 'stopped')
+    await must(p, `/projects/${id}/training`, 'POST', {
+      speed: 'fast',
+      confirmations: ['pretrained_required'],
+    });
   if (!(await trained(p, id))) throw new Error('검출 모델이 없습니다');
   await t.stop('manager', 'detection-result', (q) => q.goto(`/p/${id}/result`));
   const make = (q: Page) => q.getByRole('button', { name: /^사전 박스 만들기/ }).first();
