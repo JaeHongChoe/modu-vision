@@ -81,7 +81,7 @@ def contrast(a, b):
 @pytest.mark.parametrize("grid", ["whole photo", "one corner"])
 def test_a_map_never_lowers_the_contrast_of_a_scratch(grid):
     """The screen walk measured 5.0:1 without the map and 2.1:1 under the earlier fill."""
-    surface, scratch, size = (150, 150, 150), (52, 52, 52), (512, 384)
+    surface, scratch, size = (150, 150, 150), (40, 40, 40), (512, 384)
     values = np.full((8, 8), 255, np.uint8)
     if grid == "one corner":
         values[:, 4:], values[4:] = 0, 0

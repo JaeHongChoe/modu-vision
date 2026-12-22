@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ExplanationResponse, InspectionPhoto, PhotoPageResponse } from '../src/api/generated';
 import { partImage, png } from './images';
@@ -41,6 +42,12 @@ async function openReview(page: Page, projectId: string, runId: string) {
   await page.goto(`/p/${projectId}/operate/inspect/${runId}`);
   await page.getByRole('button', { name: '확인 시작' }).click();
   return page.getByLabel('한 장씩 확인');
+}
+
+/** MV_SHOTS가 있으면 그 폴더에 화면을 남긴다. */
+async function capture(page: Page, name: string) {
+  if (process.env.MV_SHOTS)
+    await page.screenshot({ path: join(process.env.MV_SHOTS, `${name}.png`) });
 }
 
 test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 겹치고, 켜고 꺼도 검사 기록은 그대로다', async ({
@@ -191,6 +198,7 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
   // 어느 답이든 사진을 있는 그대로 연다. 켜서 이어 본다.
   await expect(toggle).not.toBeChecked();
   await expect(review.locator('.explanation-layer')).toHaveCount(0);
+  await capture(page, 'review-map-off');
   await toggle.check();
   await expect(review.getByText(NOTE)).toBeVisible();
   const layer = review.locator('.review-image img.explanation-layer');
@@ -200,6 +208,7 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
   await expect
     .poll(() => photo.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0))
     .toBe(true);
+  await capture(page, 'review-map-on');
   await toggle.uncheck();
   await expect(layer).toHaveCount(0);
   await expect(heading).toHaveText(shownAt);
