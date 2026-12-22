@@ -124,10 +124,82 @@ def second_key(kind, identifier, revision, percent):
     return key if percent == 100 or int(hashlib.sha256(key.encode()).hexdigest(), 16) % 100 < percent else None
 
 
+def _instant(text):
+    try:
+        moment = datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+_trails = {}
+
+
+def percent_trail(state):
+    """The recorded changes of the two-person percentage, oldest first, as ``(instant, percentage before it)``,
+    and the instant before which the record may be incomplete (None when it is complete).
+
+    Every change is recorded in the project's access record (``access.audit``). An earlier version trimmed that
+    record beyond ``access.HISTORY_LIMIT`` entries without keeping these changes, so a record at that size says
+    nothing about decisions older than its first entry."""
+    from .access import HISTORY_LIMIT, PERCENT_EVENT
+
+    history = state.get("accessHistory") or []
+    if not isinstance(history, list):
+        history = []
+    ends = [entry.get("at") if isinstance(entry, dict) else None for entry in (history[:1] + history[-1:])]
+    key = (len(history), *ends)
+    found = _trails.get(key)
+    if found is None:
+        changes = []
+        for entry in history:
+            if isinstance(entry, dict) and entry.get("event") == PERCENT_EVENT:
+                moment, previous = _instant(entry.get("at")), entry.get("previous")
+                if moment is not None and type(previous) is int:
+                    changes.append((moment, previous))
+        changes.sort(key=lambda change: change[0])
+        start = _instant(ends[0]) if len(history) >= HISTORY_LIMIT else None
+        if start is None and len(history) >= HISTORY_LIMIT:
+            start = datetime.max.replace(tzinfo=timezone.utc)   # an unreadable record: nothing is known
+        found = (tuple(changes), start)
+        if len(_trails) > 256:
+            _trails.clear()
+        _trails[key] = found
+    return found
+
+
+def draw_percent(state, at):
+    """The percentage a person's inspection decision made at ``at`` is drawn with for the two-person check: the
+    highest one in force at any time from that decision until now (the one in force then, every one set since,
+    and the current one). The draw is monotone in the percentage (``second_key``), so a decision drawn once
+    stays drawn whatever the percentage does later: lowering it only affects decisions made afterwards, and
+    raising it also draws earlier decisions, for good. The record of changes holds every percentage that was
+    in force (each change keeps the one before it), so no flag is stored on the decision.
+    A decision whose time cannot be read, or that is older than an incomplete record, is read as drawn."""
+    current = state.get("secondCheckPercent", 0)
+    changes, start = percent_trail(state)
+    moment = _instant(at)
+    if moment is None or (start is not None and moment < start):
+        return 100
+    return max([current, *(previous for changed, previous in changes if changed > moment)])
+
+
+def checking(state):
+    """Whether any person's inspection decision of the project can be drawn for the two-person check: the
+    percentage is on now, was on before a recorded change, or the record of changes is incomplete."""
+    state = state or {}
+    if state.get("secondCheckPercent"):
+        return True
+    changes, start = percent_trail(state)
+    return start is not None or any(previous for _, previous in changes)
+
+
 def inspection_check_outcome(state, run_id, row):
-    """Resolve an opinion against the exact current confirmation in a run or ledger page."""
+    """Resolve an opinion against the exact current confirmation in a run or ledger page. A disagreement with a
+    decision that stands again was taken back (``answered``): the decision waits for its second person. The
+    draw uses the percentage in force when the decision was made (``draw_percent``)."""
     identifier = f"{run_id}-{row['pid']}"
-    sampled = second_key("inspection", identifier, row["revision"], state.get("secondCheckPercent", 0))
+    sampled = second_key("inspection", identifier, row["revision"], draw_percent(state, row["at"]))
     if not sampled:
         return None
     key = f"second/{sampled}"
@@ -138,29 +210,112 @@ def inspection_check_outcome(state, run_id, row):
         return "pending"
     if not second_check_matches(results[key], key, run_id, row):
         return "unmatched"
-    return "agreed" if results[key]["action"] == "agree" else "disagreed"
+    return "pending" if not answered(results[key], "inspection") else "agreed"
 
 
-def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False):
+def answered(check, source):
+    """Whether a second check of the decision that stands is answered. Asked only about a decision that
+    stands: a second person's disagreement with an inspection decision undoes it (``inspection.change_decision``),
+    so when that decision stands again its second person took the disagreement back, and the decision waits for a
+    second person again (in the queue and in every count, ``inspection_check_outcome``)."""
+    return check is not None and not (source == "inspection" and isinstance(check, dict)
+                                       and check.get("action") == "disagree")
+
+
+# A pass whose second person has not confirmed it (or whose confirmation cannot be matched) is no pass yet:
+# every output shows and counts it as waiting (``unconfirmed_passes``).
+UNCONFIRMED = ("pending", "unmatched")
+
+
+def unconfirmed_passes(db, state, run_id, photo_ids=None):
+    """The photos of a run whose pass waits for its second person."""
+    if not checking(state):
+        return set()
+    waiting = {pid for pid, outcome in inspection_check_outcomes(db, state, run_id, photo_ids) if outcome in UNCONFIRMED}
+    if not waiting:
+        return set()
+    marks = ",".join("?" * len(waiting))
+    return {row[0] for row in db.execute(f"select id from photos where decision='OK' and id in ({marks})", tuple(waiting))}
+
+
+def hidden_checks(db, state, run_id, reader, photo_ids=None):
+    """Pending confirmations by someone else. The caller holds the run snapshot."""
+    if not reader or state.get("secondCheckBlind", True) is False:
+        return set()
+    return {pid for pid, outcome in inspection_check_outcomes(
+        db, state, run_id, photo_ids, exclude_actor=reader) if outcome == "pending"}
+
+
+def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False, exclude_actor=None):
     """Sample the current confirmations, optionally only the visible page.
 
-    Use the run's compact journal and status index, without reading photos, model
-    results or another run. Undone, superseded and carried confirmations do not
-    ask for a new opinion. Historical opinions belong only to the report history.
+    Use the run's compact journal and status index, without reading model results or another run (a decision
+    without history rows is found through the index of decided photos, ``inspection_counts.DECIDED_INDEX``).
+    Undone, superseded and carried confirmations do not ask for a new opinion. Historical opinions belong only
+    to the report history.
     """
-    percent = state.get("secondCheckPercent", 0)
-    if not percent or (photo_ids is not None and not photo_ids):
+    if not checking(state) or (photo_ids is not None and not photo_ids):
         return
     tables = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
-    if "decisions" not in tables:
+    if "status_items" not in tables:
         return
+    # A person's decision an earlier version left without any history row cannot be matched with a second
+    # person's check: it is ``unmatched``, as the decision record says of it (``decision_records.current_check``),
+    # so no count, list or copy treats as a pass what the record shows as waiting. A repeated decision (its
+    # evidence names the inspection it repeated) is the original's, checked there.
+    unread = []
+    if "photos" in tables:
+        from .inspection_counts import DECIDED_INDEX
+
+        indexed = db.execute("select 1 from sqlite_master where type='index' and name=?", (DECIDED_INDEX,)).fetchone()
+        legacy = f"""select p.id, p.reviewer from photos p {f"indexed by {DECIDED_INDEX}" if indexed else ""}
+                     join status_items s on s.id=p.id
+                     where p.decision is not null and trim(p.decision)!='' and coalesce(p.reviewer,'')!=''
+                       and s.blocked=0 and s.pending=0 and s.processed=1 and s.bucket=json_quote(p.decision)
+                       {"and not exists (select 1 from decisions d where d.pid=p.id)" if "decisions" in tables else ""}
+                       {"and not exists (select 1 from evidence e where e.pid=p.id and json_extract(e.details,'$.sourceRun') is not null)"
+                        if "evidence" in tables else ""}"""
+        if photo_ids is not None:
+            legacy += " and p.id in (" + ",".join("?" for _ in photo_ids) + ")"
+        unread = [(pid, "unmatched") for pid, reviewer in db.execute(legacy, photo_ids or ()) if reviewer != exclude_actor]
+    if "decisions" not in tables:
+        yield from unread
+        return
+    if unread and ordered:
+        # One stream ordered by photo, as the caller asked.
+        found = sorted([*unread, *_journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor)])
+        yield from found
+        return
+    yield from unread
+    yield from _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor)
+
+
+def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor):
     sql = """select d.pid, d.revision, d.event, d.decision, d.actor, d.at
              from decisions d join status_items s on s.id=d.pid
              where d.event='decision' and d.revision>0 and d.actor!=''
                and trim(d.decision)!='' and s.blocked=0 and s.pending=0 and s.processed=1
-               and s.bucket=json_quote(d.decision)
+               and s.bucket=json_quote(d.decision)"""
+    if "decision_actions" in tables:
+        # The decision that stands is the one to check. An undo can bring an earlier decision back (verdicts
+        # rule 2): undo rows and the actions they took back come after it without replacing it.
+        # A repeated decision (the first row a repeat gets, ``photo_history.carried_row``) is the original's,
+        # checked there; an undo that brings it back does not make it a new confirmation to check here.
+        sql += """ and not exists (select 1 from decision_actions c where c.pid=d.pid and c.revision=d.revision
+                                     and json_extract(c.body,'$.kind')='carried')
+               and not exists (select 1 from decision_actions u where u.pid=d.pid
+                                     and json_extract(u.body,'$.kind')='undo'
+                                     and json_extract(u.body,'$.target')=d.revision)
                and not exists (select 1 from decisions newer
-                               where newer.pid=d.pid and newer.revision>d.revision)"""
+                               where newer.pid=d.pid and newer.revision>d.revision
+                                 and not exists (select 1 from decision_actions a where a.pid=newer.pid
+                                                 and a.revision=newer.revision and json_extract(a.body,'$.kind')='undo')
+                                 and not exists (select 1 from decision_actions u where u.pid=newer.pid
+                                                 and json_extract(u.body,'$.kind')='undo'
+                                                 and json_extract(u.body,'$.target')=newer.revision))"""
+    else:
+        sql += """ and not exists (select 1 from decisions newer
+                                   where newer.pid=d.pid and newer.revision>d.revision)"""
     if "decision_notes" in tables:
         sql += """ and not exists (select 1 from decision_notes n
                                    where n.pid=d.pid and n.revision=d.revision)"""
@@ -169,6 +324,8 @@ def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=Fals
     if ordered:
         sql += " order by d.pid"
     for row in db.execute(sql, photo_ids or ()):
+        if row["actor"] == exclude_actor:
+            continue
         if outcome := inspection_check_outcome(state, run_id, row):
             yield row["pid"], outcome
 

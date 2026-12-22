@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { ModelResultsResponse } from '../src/api/generated';
 import { partImage } from './images';
 import { api, upload, trainFast } from './site-helpers';
+import { relabelWrong } from '../e2e/result-actions';
 
 test('오판정 사진에서 다른 사람의 수정을 지키고 새로 읽은 이름표로만 다시 저장한다', async ({
   page,
@@ -36,7 +37,7 @@ test('오판정 사진에서 다른 사람의 수정을 지키고 새로 읽은 
   const target = `${base}/photos/${photoId}`;
   await api(target, { label: null, revision: current.revision }, 'PATCH');
   const conflict = page.waitForResponse((r) => r.url().endsWith(editPath));
-  await update.click();
+  await relabelWrong(page, update);
   await expect(card.getByRole('alert')).toHaveText(
     '다른 곳에서 먼저 바뀌었습니다. 최신 내용을 다시 불러온 뒤 확인하고 다시 시도하십시오.',
   );
@@ -56,13 +57,15 @@ test('오판정 사진에서 다른 사람의 수정을 지키고 새로 읽은 
     { times: 1 },
   );
   const missing = page.waitForResponse((r) => r.url().endsWith(editPath));
-  await update.click();
+  await relabelWrong(page, update);
   await expect(card.getByRole('alert')).toHaveText(
     '화면을 새로 고쳐 사진을 다시 연 뒤 저장하십시오.',
   );
   expect((await missing).status()).toBe(200);
   const retry = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith(target));
-  await update.click();
+  const reason = '원본에서 조명 반사를 확인했습니다.';
+  const required = await relabelWrong(page, update, reason);
+  if (required) expect((await retry).postDataJSON()).toMatchObject({ reason });
   expect((await retry).postDataJSON()).toMatchObject({
     revision: current.revision + 1,
     existingLabelOnly: true,

@@ -14,6 +14,7 @@ const integer = (v: unknown, min = 0): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
 const readable = (v: unknown): v is string =>
   typeof v === 'string' && !!v.trim() && !/[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(v);
+const recordedAs = (v: unknown) => v === 'undo' || v === 'disagreement';
 const asVerdict = (v: unknown) => (v === 'OK' ? '합격' : v === 'NG' ? '불합격' : null);
 const label = (v: unknown) => (readable(v) ? '이름표 ‘' + v + '’' : null);
 const regionState = (v: unknown) =>
@@ -118,25 +119,32 @@ function fromLine(target: ApprovalItem['target'], review: Record<string, unknown
     !readable(review.photoName)
   )
     return null;
+  // 다른 사람의 판정은 되돌리지 않는다: 그 판정에 대한 다른 의견으로 기록되며 재검이 된다.
+  const disputed = verdict === null && review.recordedAs === 'disagreement';
+  if (review.recordedAs !== undefined && (verdict !== null || !recordedAs(review.recordedAs)))
+    return null;
   const lines = [
     '라인 검사 · 결정 번호 ' + id.slice(0, 8),
     stamp,
-    current === after
-      ? verdict === null
-        ? D.sameUndo(machine)
-        : D.same(after)
-      : (verdict === null
-          ? '사람의 판정 되돌리기'
-          : previous === null
-            ? '판정 확정'
-            : '확정 판정 변경') +
-        ' · ' +
-        current +
-        ' → ' +
-        after,
+    disputed
+      ? D.disagreement(current, '재검')
+      : current === after
+        ? verdict === null
+          ? D.sameUndo(machine)
+          : D.same(after)
+        : (verdict === null
+            ? '사람의 판정 되돌리기'
+            : previous === null
+              ? '판정 확정'
+              : '확정 판정 변경') +
+          ' · ' +
+          current +
+          ' → ' +
+          after,
   ];
+  if (disputed) lines.push(D.disagreementNote);
   if (previous !== null && verdict !== null) lines.push('최초 판정 · ' + machine);
-  if (verdict === null && initial === 'OK') lines.push(D.undoPass);
+  if (verdict === null && initial === 'OK' && !disputed) lines.push(D.undoPass);
   if (verdict === 'OK') lines.push(D.pass);
   if (!imageAvailable) lines.push(D.noImage);
   const verification: Verification = {
@@ -234,13 +242,19 @@ export function decisionChange({ tool, target }: ApprovalItem) {
     const version = revision === review.revision && policyRevision === review.policyRevision;
     if (tool === 'undo_inspection') {
       if (!version || !human || !integer(revision, 1)) return null;
-      const restored = reviewAfterUndo ? '재검토 필요' : machine;
-      lines.push(
-        human === restored
-          ? D.sameUndo(machine)
-          : '사람의 판정 되돌리기 · ' + human + ' → ' + restored,
-      );
-      if (!reviewAfterUndo && !initialClass && initial === 'OK') lines.push(D.undoPass);
+      if (review.recordedAs !== undefined && !recordedAs(review.recordedAs)) return null;
+      if (review.recordedAs === 'disagreement') {
+        // 다른 사람의 확정은 되돌리지 않는다: 다른 의견으로 기록되고 사진은 재검 대기가 된다.
+        lines.push(D.disagreement(human, '재검토 필요'), D.disagreementNote);
+      } else {
+        const restored = reviewAfterUndo ? '재검토 필요' : machine;
+        lines.push(
+          human === restored
+            ? D.sameUndo(machine)
+            : '사람의 판정 되돌리기 · ' + human + ' → ' + restored,
+        );
+        if (!reviewAfterUndo && !initialClass && initial === 'OK') lines.push(D.undoPass);
+      }
     } else if (tool === 'review_inspection') {
       if (
         typeof target.override !== 'boolean' ||

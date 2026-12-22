@@ -92,11 +92,22 @@ def enforce(request: Request):
 
     if project:
         params = request.path_params
+        if assigned not in ("manager", "admin"):
+            request.state.review_reader = actor["username"]
+            if state.get("secondCheckBlind", True):
+                request.state.blind_reader = actor["username"]
+                if route_name in {"operation_trends", "drift_report", "copy_inspection",
+                                  "create_inspection_report", "create_model_report", "download_report",
+                                  "field_summary", "compare_field", "decision_summary", "freeze_holdout",
+                                  "calibration_preview", "reject_safety", "apply_calibration"}:
+                    from .decision_records import require_unmasked_summary
+                    require_unmasked_summary(project, state, actor["username"])
         if "jid" in params:
             request.state.inspection_archives = state.get("archivedInspections", {})
         # Use the same project snapshot as the permission check, including on status polls.
         if route_name in ("inspection_status", "inspection_results", "inspection_rows", "inspection_csv",
-                          "review_inspection", "review_region") and "jid" in params:
+                          "review_inspection", "review_region", "settle_inspection", "undo_inspection",
+                          "cancel_inspection") and "jid" in params:
             request.state.inspection_check_state = state
             if route_name == "inspection_status" and actor and "inspect" in allowed_actions(assigned):
                 request.state.inspection_claims = review_claims.inspection_claims(state, params["jid"], actor["username"])
@@ -307,11 +318,20 @@ def _check_review(request, state, current=None):
             raise ApiV2Error(412, "revision_changed", "구성원 또는 역할이 바뀌었습니다. 다시 확인하십시오.")
 
 
+HISTORY_LIMIT = 10000
+PERCENT_EVENT = "second_check_percent"
+
+
 def audit(state, request, event, **details):
     history = state.setdefault("accessHistory", [])
     history.append(dict(event=event, at=datetime.now(timezone.utc).isoformat(),
         actor=getattr(request.state, "team_actor", {}).get("username", "process-token"), **details))
-    del history[:-10000]
+    if len(history) > HISTORY_LIMIT:
+        # The oldest entries go, except the changes of the two-person percentage: they say which percentage
+        # every earlier decision was drawn with (review_claims.draw_percent).
+        cut = len(history) - HISTORY_LIMIT
+        history[:cut] = [entry for entry in history[:cut]
+                         if isinstance(entry, dict) and entry.get("event") == PERCENT_EVENT]
 
 
 def check_new_user_projects(app, administrator, expected):
@@ -461,10 +481,13 @@ ROUTES = {
     "put_region_draft": "label", "delete_region_draft": "label",
     "list_registered_folders": "admin", "add_registered_folder": "admin",
     "rename_registered_folder": "admin", "remove_registered_folder": "admin",
+    "add_allowed_folder": "admin", "remove_allowed_folder": "admin",
     "drift_report":"read", "drift_thresholds":"manage", "operation_trends":"read", "search_decisions":"read",
+    "drift_watch_status": "read", "drift_watch_settings": "manage", "release_drift_hold": "manage",
+    "build_drift_reference": "manage",
     "send_candidate":"review","field_summary":"read","freeze_holdout":"operate","compare_field":"operate",
     "holdout_image":"operate",
-    "review_queue":"read", "review_settings":"manage", "get_review_settings":"manage", "flag_expert":"label",
+    "review_queue":"read", "review_settings":"manage", "get_review_settings":"manage", "review_settings_raise":"manage", "flag_expert":"label",
     "disagreements":"manage","review_action":"review",
     "configure": "manage",
     "create_inference_key": "manage",
@@ -490,7 +513,7 @@ ROUTES = {
     "subscription_force_disconnect": "admin",
     "test_connection": "admin",
     "test_webhook": "manage",
-    "retry_operational_alert": "admin",
+    "retry_operational_alert": "admin", "acknowledge_pass_copies": "manage", "acknowledge_upgrade_notices": "manage",
     "alert_mail_state": "manage", "set_alert_mail": "manage", "test_alert_mail": "manage",
     "alert_mail_failures": "read", "retry_alert_mail": "admin",
     "line_review_photo": "read",
@@ -500,6 +523,8 @@ ROUTES = {
     "review_inspection": "inspect",
     "review_region": "inspect",
     "undo_inspection": "inspect",
+    "settle_inspection": "manage",
+    "settle_line": "manage",
     "accept": "label",
     "bulk_move": "label",
     "correct": "label",
@@ -561,6 +586,8 @@ ROUTES = {
     "fine_tune": "operate",
     "generate_synthetic_preview": "operate",
     "infer": "operate",
+    "line_commissioning_window": "operate",
+    "line_answer_not_delivered": "operate",
     "inspect_folder": "operate",
     "inspect_uploaded": "operate",
     "paired_training": "operate",
@@ -582,7 +609,9 @@ ROUTES = {
     "availability": "read",
     "converted_labels": "export",
     "decisions": "read",
+    "operation_day": "read",
     "decision_summary": "read",
+    "review_pace": "manage",
     "designations": "read",
     "designation_preview": "read",
     "detection_original": "export",
@@ -595,7 +624,7 @@ ROUTES = {
     "get_mask": "read",
     "get_prelabel_calibration": "read",
     "get_prelabel_photo": "read",
-    "get_project": "read",
+    "get_project": "read", "project_start_check": "read",
     "get_recipe": "read",
     "inspection_archive_status": "read",
     "inspection_csv": "read",

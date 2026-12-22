@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from backend.api.v2 import inspection
+from backend.tests.folder_admin import admin_client
 from backend.tests.test_api_v2 import create, png, server
 
 
@@ -51,6 +52,7 @@ def test_sorting_folder_recovery_and_copy(server, sorting_folders, monkeypatch, 
     api.post(base + "/labels", json={"name": "나사"}).raise_for_status()
     tmp_path = sorting_folders
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(tmp_path / "folders.json"))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(sorting_folders))
     assert api.get(base + "/inspection-folders").json() == {
         "input": ["camera"],
         "output": ["out"],
@@ -126,7 +128,7 @@ def test_sorting_folder_recovery_and_copy(server, sorting_folders, monkeypatch, 
     assert f'filename="{summary["id"]}.csv"' in disposition  # ASCII만 받는 프로그램의 대체 이름
     readable = unquote(disposition.split("filename*=UTF-8''", 1)[1])
     assert summary["trial"] is trial
-    mark = "시험 검사 · 현장 판정 아님"
+    mark = "비운영 검사 · 현장 판정 아님"
     prefix = mark + "_" if trial else ""
     assert readable == f"{prefix}{project_name}_{stamp}_폴더 검사 camera_검사 결과.csv"
     for result in (exported, api.get(base + "/decisions?format=csv")):
@@ -149,16 +151,17 @@ def test_sorting_folder_recovery_and_copy(server, sorting_folders, monkeypatch, 
     assert again["snapshot"] != copied["snapshot"]  # 같은 초에 다시 복사해도 덮어쓰지 않는다
     review = api.post(run + "/photos/2/decision", json={"decision": "나사"})
     review.raise_for_status()
-    # A download link cannot set the usual time zone header. Both the name and the sheet use the reader's zone.
+    # Both the filename and the sheet follow the site even for a remote browser.
     for time_zone in ("Asia/Seoul", "UTC"):
+        monkeypatch.setenv("MV_TIMEZONE", time_zone)
         zone = ZoneInfo(time_zone)
-        exported = api.get(run + "/results.csv", params={"timeZone": time_zone})
+        exported = api.get(run + "/results.csv", params={"timeZone": "Europe/Berlin"})
         filename = unquote(exported.headers["content-disposition"].split("filename*=UTF-8''", 1)[1])
         wall_time = datetime.fromisoformat(summary["createdAt"]).astimezone(zone).strftime("%Y-%m-%d_%H%M")
         assert filename == f"{prefix}{project_name}_{wall_time}_폴더 검사 camera_검사 결과.csv"
         reviewed_at = datetime.fromisoformat(review.json()["reviewedAt"]).astimezone(zone).strftime("%Y-%m-%d %H:%M")
         rows = list(csv_reader.DictReader(io.StringIO(exported.content.decode("utf-8-sig"))))
-        assert [row["검토 시각"] for row in rows] == ["", reviewed_at]
+        assert [row[f"검토 시각({time_zone})"] for row in rows] == ["", reviewed_at]
     assert api.get(run).json()["counts"] == {"나사": 2}
     assert api.get(pending).json()["items"] == []
     assert all(item["verdict"] == "분류 · 나사" for item in api.get(base + "/decisions").json()["items"])
@@ -231,7 +234,7 @@ def test_long_korean_copy_keeps_number_extension_and_both_local_times(server, tm
     output.mkdir()
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path))
     registry = "/api/v2/server/inspection-folders"
-    registration = api.post(registry, json={"name": folder, "input": str(source), "output": str(output)})
+    registration = admin_client(api.app).post(registry, json={"name": folder, "input": str(source), "output": str(output)})
     registration.raise_for_status()
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(inspection.routes, "_predict", lambda *args, **kwargs: dict(
@@ -245,7 +248,8 @@ def test_long_korean_copy_keeps_number_extension_and_both_local_times(server, tm
     for name in ("Asia/Seoul", "UTC"):
         zone = ZoneInfo(name)
         stamp = datetime.fromisoformat(summary["createdAt"]).astimezone(zone).strftime("%Y-%m-%d_%H%M")
-        headers = {"x-modu-timezone": name}
+        monkeypatch.setenv("MV_TIMEZONE", name)
+        headers = {"x-modu-timezone": "Europe/Berlin"}
         before = datetime.now(zone).replace(microsecond=0)
         result = api.post(run + "/copy", json={"folder": folder}, headers=headers)
         result.raise_for_status()
@@ -256,7 +260,7 @@ def test_long_korean_copy_keeps_number_extension_and_both_local_times(server, tm
         copied_at = datetime.strptime(snapshot.rsplit("_복사 ", 1)[1], "%Y-%m-%d_%H%M%S").replace(tzinfo=zone)
         assert before <= copied_at <= after
         photo, = (output / snapshot / "재검").iterdir()
-        trial = "시험 검사 · 현장 판정 아님_"
+        trial = "비운영 검사 · 현장 판정 아님_"
         assert snapshot.startswith(trial)
         size = (255 - len((trial + "1-.jpg").encode())) // len("한".encode())
         assert photo.name == trial + "1-" + "한" * size + ".jpg"
@@ -265,15 +269,16 @@ def test_long_korean_copy_keeps_number_extension_and_both_local_times(server, tm
         filename = unquote(csv.headers["content-disposition"].split("filename*=UTF-8''", 1)[1])
         assert len(filename.encode()) <= 255 and stamp in filename
         assert original in csv.text
-    api.delete(registry + "/" + registration.json()["id"]).raise_for_status()
+    admin_client(api.app).delete(registry + "/" + registration.json()["id"]).raise_for_status()
 
 
 def test_second_check_page_ignores_verdict_and_keeps_position_after_agreement(server, sorting_folders, monkeypatch):
     _, api = server
     base = "/api/v2/projects/" + create(api)
     review = base + "/review"
-    api.put(review + "/settings", json={"secondCheckPercent": 100}).raise_for_status()
+    api.put(review + "/settings", json={"secondCheckPercent": 100, "secondCheckBlind": False}).raise_for_status()
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(sorting_folders / "folders.json"))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(sorting_folders))
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     spec = dict(task="classification", mode="inspection", modelId="test", classes=["OK", "NG"],
                 policyState={}, policy={"normalLabel": "OK"}, folder=None)
@@ -328,7 +333,10 @@ def test_second_check_page_ignores_verdict_and_keeps_position_after_agreement(se
     assert [row["id"] for row in now_first["items"]] == [4, 6]
     assert now_first["pendingBefore"] == 0 and now_first["total"] == 3
     api.put(review + "/settings", json={"secondCheckPercent": 0}).raise_for_status()
-    assert api.get(url).json() == dict(total=0, items=[], nextCursor=None, pendingBefore=0)
+    # Lowering the percentage only affects decisions made afterwards: the three drawn ones still wait.
+    still = api.get(url).json()
+    assert [row["id"] for row in still["items"]] == [4, 6] and still["nextCursor"] == 6
+    assert still["pendingBefore"] == 0 and still["total"] == 3
 
 
 @pytest.mark.parametrize("kind", ["__proto__", "OK", "NG", "REVIEW"])
@@ -339,8 +347,9 @@ def test_second_check_belongs_only_to_the_current_human_sorting_decision(server,
     base = "/api/v2/projects/" + created.json()["id"]
     api.post(base + "/labels", json={"name": kind}).raise_for_status()
     review = base + "/review"
-    api.put(review + "/settings", json={"secondCheckPercent": 100}).raise_for_status()
+    api.put(review + "/settings", json={"secondCheckPercent": 100, "secondCheckBlind": False}).raise_for_status()
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(sorting_folders / "folders.json"))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(sorting_folders))
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(inspection.routes, "_predict", lambda *a, **k: dict(prediction=kind, confidence=1., verdict=None))
     monkeypatch.setattr(inspection, "actor", lambda request: "first")
@@ -399,6 +408,7 @@ def test_sorting_keeps_a_failed_photo_closure_separate_from_a_category(server, s
     base = "/api/v2/projects/" + create(api)
     api.post(base + "/labels", json={"name": kind}).raise_for_status()
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(sorting_folders / "folders.json"))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(sorting_folders))
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     def predict(request, project, model, data, name, **kwargs):
         if name == "unknown.png":
@@ -513,6 +523,7 @@ def test_inspection_upload_limit_counts_photo_bytes_and_bounds_multipart(server,
 def test_stop_before_first_photo_does_not_publish_an_empty_copy(server, sorting_folders, monkeypatch):
     _, api = server
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(sorting_folders / "folders.json"))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(sorting_folders))
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(inspection, "launch", lambda *args: None)
     base = "/api/v2/projects/" + create(api)
@@ -530,6 +541,7 @@ def test_stop_before_first_photo_does_not_publish_an_empty_copy(server, sorting_
 def test_cancel_inflight_photo(server, sorting_folders, monkeypatch):
     _, api = server
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(sorting_folders / "folders.json"))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(sorting_folders))
     base = "/api/v2/projects/" + create(api)
     entered = threading.Event()
     release = threading.Event()
@@ -558,7 +570,7 @@ def test_cancel_inflight_photo(server, sorting_folders, monkeypatch):
     assert final["state"] == "aborted" and final["processed"] == 1
     exported = api.get(run + "/results.csv")
     assert len(list(csv_reader.DictReader(io.StringIO(exported.content.decode("utf-8-sig"))))) == 1
-    prefix = "시험 검사 · 현장 판정 아님_미처리 2장_"
+    prefix = "비운영 검사 · 현장 판정 아님_미처리 2장_"
     assert prefix in unquote(exported.headers["content-disposition"])
     copied = api.post(run + "/copy", json={"folder": "out"})
     assert copied.status_code == 200 and copied.json()["snapshot"].startswith(prefix)
@@ -568,6 +580,7 @@ def test_cancel_inflight_photo(server, sorting_folders, monkeypatch):
 def test_copy_names_missing_originals_and_never_publishes_empty_folder(server, sorting_folders, monkeypatch):
     app, api = server
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(sorting_folders / "folders.json"))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(sorting_folders))
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(inspection.routes, "_predict", lambda *args, **kwargs: dict(
         prediction="nut", confidence=1.0, verdict=None))
@@ -583,7 +596,7 @@ def test_copy_names_missing_originals_and_never_publishes_empty_folder(server, s
     (root / "2").unlink()
     partial = api.post(run + "/copy", json={"folder": "out"})
     assert partial.status_code == 200
-    assert partial.json()["snapshot"].startswith("시험 검사 · 현장 판정 아님_원본 없음 1장_")
+    assert partial.json()["snapshot"].startswith("비운영 검사 · 현장 판정 아님_원본 없음 1장_")
     assert sum(partial.json()["copied"].values()) == 1
     (root / "1").unlink()
     before = set(sorting_folders.iterdir())
@@ -854,12 +867,24 @@ def test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_
     barrier = threading.Barrier(len(requests))
     lock = inspection.store.project_lock(project)
     groups = []
+    ready = []
+    ensure = inspection.inspection_counts.ensure
+    acquired = threading.local()
+
+    def check_ready(path):
+        # A schema read before joining the group can block on the previous disk sync.
+        ready.append((path, getattr(acquired, "inside", False)))
+        ensure(path)
 
     @contextmanager
     def enter(_):
         barrier.wait(timeout=10)
         with lock:
-            yield
+            acquired.inside = True
+            try:
+                yield
+            finally:
+                acquired.inside = False
 
     @contextmanager
     def commit(path):
@@ -870,6 +895,7 @@ def test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_
                 raise OSError("interrupted during save")
 
     monkeypatch.setattr(inspection.store, "project_lock", enter)
+    monkeypatch.setattr(inspection.inspection_counts, "ensure", check_ready)
     monkeypatch.setattr(inspection.routes, "_project", lambda request: project)
     monkeypatch.setattr(inspection, "context", lambda request, jid: root)
     monkeypatch.setattr(inspection, "connection", commit)
@@ -889,6 +915,7 @@ def test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_
     with ThreadPoolExecutor(max_workers=len(requests)) as workers:
         answers = list(workers.map(confirm, range(len(requests))))
     assert groups == [root, root]  # same run, two reviewers
+    assert ready == [(root, True), (root, True)]
     assert not any(path == root for path, _ in inspection._waiting_reviews)
     with connect(root) as db, decision_records.connection(root.parent.parent) as audit:
         rows = list(map(tuple, db.execute("select id,decision,reviewer from photos where decision is not null order by id")))
@@ -902,6 +929,141 @@ def test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_
         assert rows == [(1, "NG", "담당"), (3, "OK", "담당"), (4, "NG", "확인")]
         assert [(v["rowId"], v["humanVerdict"], v["overrideHistory"][0]["actor"]) for v in records] == rows
         assert all(len(v["overrideHistory"]) == 1 for v in records)
+
+
+def _repeat_run(api, base, *pixels):
+    """Submit the same pixels under separate names, as a folder inspection can do."""
+    from backend.tests.test_crosscheck_verdict import terminal as ready
+
+    files = [("files", (f"repeat-{i}.png", png(dot=dot), "image/png")) for i, dot in enumerate(pixels, 1)]
+    sent = api.post(base + "/models/model/inspections/upload", files=files)
+    assert sent.status_code == 202, sent.text
+    run = base + "/inspections/" + sent.json()["id"]
+    state = ready(api, run)
+    assert state["state"] in ("completed", "needs_review")
+    return run, state
+
+
+def test_grouped_rejection_returns_every_copy_before_the_next_stale_pass_can_commit(server, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    from backend.api.v2 import carried, decision_records, store
+    from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, stand_in
+
+    app, api = server
+    _, base, project = goodbad(app, api, "연속 확정과 같은 사진")
+    stand_in(monkeypatch, held_pass)
+    first, summary = _repeat_run(api, base, 1)
+    decide(api, first, summary, 1, "OK", 0).raise_for_status()
+    run, summary = _repeat_run(api, base, 1, 1, 2, 3)
+    other, _ = _repeat_run(api, base, 1, 1)
+    assert [row["decision"] for row in api.get(run + "/photos").json()["items"]] == ["OK", "OK", None, None]
+    assert api.get(other).json()["counts"]["OK"] == 2
+
+    # All four callers have read the same revisions before the first write starts.
+    # Record the exact admission order without a fixed delay or a mock decision.
+    joined = [threading.Event() for _ in range(4)]
+
+    class Group(list):
+        def append(self, entry):
+            super().append(entry)
+            joined[len(self) - 1].set()
+
+    root = inspection.home(project) / summary["id"]
+    key = root, inspection.actor(SimpleNamespace(state=SimpleNamespace()))
+    monkeypatch.setitem(inspection._waiting_reviews, key, Group())
+    writes = [(1, "NG", 1), (2, "OK", 1), (3, "NG", 0), (4, "OK", 0)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        pending = []
+        with store.project_lock(project):
+            for ready, args in zip(joined, writes, strict=True):
+                pending.append(pool.submit(decide, api, run, summary, *args))
+                assert ready.wait(10)
+        answers = [task.result() for task in pending]
+
+    assert [answer.status_code for answer in answers] == [200, 409, 200, 200]
+    assert answers[1].json()["code"] == "revision_conflict"
+    assert key not in inspection._waiting_reviews
+    # Check the durable ledger before a GET of a run can repair a pending return. The rejection's own
+    # transaction has made every copy a review there. Their inspection files follow in the background
+    # (the request does not wait for them), and no read of a run is needed for that.
+    copies = [(run, 2), (other, 1), (other, 2)]
+
+    def records(db):
+        return [json.loads(db.execute("select body from mes.decisions where id=?",
+                                      (f"{path.rsplit('/', 1)[1]}-{pid}",)).fetchone()[0]) for path, pid in copies]
+
+    with decision_records.connection(store.v2_dir(project)) as db:
+        assert all(item["verdict"] == "재검" and not item.get("carriedDecision") for item in records(db))
+    assert carried.idle(30)
+    with decision_records.connection(store.v2_dir(project)) as db:
+        assert not db.execute("select 1 from mes.carry_pending").fetchall()
+        for item in records(db):
+            assert item["verdict"] == "재검" and not item.get("carriedDecision")
+            assert item["overrideHistory"][-1]["event"] == "undo"
+    rows = api.get(run + "/photos").json()["items"]
+    assert [r["decision"] for r in rows] == ["NG", None, "NG", "OK"]
+    assert rows[1]["returnedFor"] == "conflicting_decisions" and rows[1]["decisionRevision"] == 2
+    assert api.get(run).json()["needsReviewCount"] == 1
+    assert api.get(other).json()["needsReviewCount"] == 2
+    # Reading the new evidence allows a fresh decision on this copy alone.
+    fresh = decide(api, run, summary, 2, "NG", rows[1]["decisionRevision"])
+    fresh.raise_for_status()
+    assert fresh.json()["decisionRevision"] == 3 and fresh.json()["decision"] == "NG"
+    assert api.get(run).json()["needsReviewCount"] == 0
+    assert api.get(other).json()["needsReviewCount"] == 2
+
+
+@pytest.mark.parametrize("disagreement", [False, True])
+def test_today_groups_returned_copies_and_opens_the_first_reviewable_photo(server, monkeypatch, disagreement):
+    from backend.tests.test_crosscheck_verdict import decide, disagree, goodbad, held_pass, stand_in
+
+    app, api = server
+    pid, base, _ = goodbad(app, api, "되돌아온 사진의 첫 확인")
+    stand_in(monkeypatch, held_pass)
+    first, summary = _repeat_run(api, base, 5)
+    with monkeypatch.context() as person:
+        person.setattr(inspection, "actor", lambda request: "첫 확인")
+        decide(api, first, summary, 1, "OK", 0).raise_for_status()
+    second, _ = _repeat_run(api, base, 5, 5)
+    third, _ = _repeat_run(api, base, 5)
+    assert [api.get(path).json()["counts"]["OK"] for path in (second, third)] == [2, 1]
+    if disagreement:
+        # A pass that waits for its second person is not repeated, so the copies above can only
+        # have been carried while one person's pass was final. Raising the percentage afterwards
+        # asks a second person about that pass, and their disagreement must return every copy.
+        api.put(base + "/review/settings", json={"secondCheckPercent": 100, "secondCheckBlind": False}).raise_for_status()
+    another = create(api, "다른 프로젝트에서 읽는 오늘")
+    today = "/review?summary=true&includeOtherProjects=true"
+    assert not api.get(base + today).json()["counts"].get("blocked")
+    if disagreement:
+        disagree(api, base)
+    else:
+        decide(api, first, summary, 1, "NG", 1, override=True).raise_for_status()
+
+    # Identical evidence ties on score. The queue breaks the tie by run, then row.
+    runs = {second.split("/")[-1]: 2, third.split("/")[-1]: 1}
+    if disagreement:
+        runs[first.split("/")[-1]] = 1
+    expected = [(run, str(i)) for run in sorted(runs) for i in range(1, runs[run] + 1)]
+    other = api.get(f"/api/v2/projects/{another}" + today).json()
+    assert pid not in other["unavailable"]
+    first_group, = [item for item in other["otherProjects"][pid] if item["kind"] == "blocked"]
+    assert (first_group["run"], first_group["photoId"]) == expected[0]
+    assert first_group["group"]["total"] == len(expected)
+    assert first_group["group"]["runCount"] == runs[expected[0][0]]
+    primary = api.get(base + today).json()
+    assert primary["counts"]["blocked"] == len(expected)
+    assert primary["items"] == other["otherProjects"][pid]
+    items = api.get(base + "/review?kind=blocked").json()["items"]
+    assert [(r["run"], r["photoId"]) for r in items] == expected
+    for path in (second, third):
+        rows = api.get(path + "/photos").json()["items"]
+        reason = "conflicting_decisions" if disagreement else "source_decision_changed"
+        assert all(r["needsReview"] and r["decision"] is None and r["returnedFor"] == reason for r in rows)
+    if disagreement:
+        assert api.get(first + "/photos").json()["items"][0]["returnedForDisagreement"]
 
 
 @pytest.mark.parametrize("legacy", [False, True])
@@ -988,7 +1150,8 @@ def test_review_snapshot_preserves_blind_order_and_only_checks_valid_latest_deci
     assert [(item["kind"], item["photoId"], item["defectScore"]) for item in queue] == [
         ("inspection", "1", None), ("second", "4", .4), ("inspection", "2", .2)
     ]
-    assert queue[1]["decision"] == "NG" and queue[1]["id"].endswith("/2")
+    # The second check is blind by default: the first decision is not sent with the item.
+    assert "decision" not in queue[1] and queue[1]["blind"] and queue[1]["id"].endswith("/2")
 
 
 @pytest.mark.parametrize("percent", [0, 100])
