@@ -636,9 +636,9 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
                 receive(relative, row, lambda: snapshot(fd, name, sig, byte_limit))
     if not incomplete:
         # Noted before anything else happens to them: whatever comes back under these names is compared by content.
-        db.executemany("update arrivals set absent=1,done=case done when 2 then 0 else done end where name=?",
-                       [(name,) for name in sorted(missing | present)])
-        if db.in_transaction:
+        if gone := sorted(missing | present):
+            db.executemany("update arrivals set absent=1,done=case done when 2 then 0 else done end where name=?",
+                           [(name,) for name in gone])
             db.commit()
         for name in sorted(missing):
             row = db.execute("select * from arrivals where name=?", (name,)).fetchone()
