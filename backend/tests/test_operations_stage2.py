@@ -833,13 +833,13 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
 
     from backend.api.v2 import inspection, line_inference, store
     from backend.tests.test_api_v2 import create, png
-    from backend.tests.test_operating_model import _project, mark_designated
+    from backend.tests.test_operating_model import _project, mark_designated, stand_in_weights
 
     app, api = server
     pid = create(api, task="detection")
     project = _project(app, pid)
     base, model = f"/api/v2/projects/{pid}", "job_publication"
-    (Path(project["models_dir"]) / model).mkdir(parents=True)
+    stand_in_weights(project, model)
     with store.transaction(project) as state:
         store.add_job(state, model, "training", last_state="done",
                       resultSummary=dict(defectivePhotos=30, photosWithMatchedDefect=30))
