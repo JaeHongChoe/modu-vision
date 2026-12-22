@@ -209,12 +209,15 @@ def test_pending_inspection_is_not_line_authority(reviewers, line, monkeypatch):
 
 
 def enable_scoring(monkeypatch, project):
+    from backend.api.v2 import field_evidence
     from backend.tests.test_field_evidence import config
 
     stand_in(monkeypatch, model_pass)
     spec = inspection.freeze_policy(project, "model")
     spec["policy"].update(fieldConfig=config("model"), automaticPassSuspended=False)
     monkeypatch.setattr(line_inference, "prepare_line_model", lambda *args: (spec, None, "runtime"))
+    # One in twenty of the model's own passes is drawn for a person (``audit_sample``); no test here is about that draw.
+    monkeypatch.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", 0)
 
 
 @finding("X8 추론 후 저장 전의 불합격을 첫 라인 응답이 놓칩니다")
