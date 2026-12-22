@@ -224,7 +224,10 @@ def test_upgrade_does_not_empty_a_file_behind_its_lock(site, outside):
     subprocess.run("git init -q . && git add deploy && git -c user.name=t -c user.email=t@localhost commit -qm t",
                    shell=True, cwd=root, check=True, env=env)
     plant(site, "backups/upgrade.lock", outside / "keep")
-    run(site, "upgrade", str(root), "/bin/true", "HEAD")
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+    reply = run(site, "upgrade", str(root), "/bin/true", commit)
+    if "Usage" in reply.stderr:
+        pytest.fail(reply.stderr)  # it never came to the lock
     assert untouched(outside)
 
 
