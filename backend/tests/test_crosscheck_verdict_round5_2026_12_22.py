@@ -242,7 +242,7 @@ def test_old_named_part_replay(reviewers, monkeypatch):
         # And it carried a person's pass, which this release does not (C1; adjusted by the worker).
         as_an_earlier_release_answered(patch)
         prior = send().raise_for_status().json()
-    assert prior["partId"] == "sample" and prior["carriedDecision"]["sourceRun"] == run_id(run)
+    assert prior["partId"] == "sample" and prior["decisionSourceRun"] == run_id(run)
     assert prior["verdict"] == "합격"
     _restart(project, upgrade=True)
     replay = send()
