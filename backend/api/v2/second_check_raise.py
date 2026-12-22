@@ -1,17 +1,15 @@
-"""What raising the two-person percentage does to decisions already made, and how many it reaches.
+"""What turning the two-person check on does to passes already given, and how many it reaches.
 
-A higher percentage also draws earlier decisions, for good (``review_claims.draw_percent``): a person's pass it
-draws is no pass until a different person confirms it, and lowering the percentage later does not bring it back.
-Raising it therefore reaches back, in the moment it is saved (``follow``):
+With the check on, a person's pass is no pass until a different person agrees (``review_claims.checking``),
+whenever it was given: from the moment it is turned on, such a pass is no longer shown, counted or handed
+out as a pass. Nothing repeats a pass (no pass is carried), so what follows at once (``follow``) is only:
 
-- a repeat of such a pass in another inspection, and a line answer that repeated it, stop standing and wait for
-  a person (``carried.supported``), as when the original changes;
-- a watch's copy of such a pass, or of its repeat, leaves the pass folder for the review folder through the
-  withdrawn-pass route (``live_copies.take_back``). A copy that something downstream already took from the pass
-  folder is reported in the operation status and notified, like every withdrawn pass.
+- a watch's copy of such a pass leaves the pass folder for the review folder through the withdrawn-pass
+  route (``live_copies.take_back``). A copy that something downstream already took from the pass folder is
+  reported in the operation status and notified, like every withdrawn pass.
 
-``preview`` counts what a raise would reach, for the dialog that applies it. A line record is drawn when a
-person decides it (``line_inference.line_action``); a raise does not reach line records decided before it.
+An answer already sent to the line is not taken back and no correction is sent for it. ``preview`` counts what
+turning it on would reach, for the dialog that applies it.
 """
 from __future__ import annotations
 
@@ -20,7 +18,7 @@ import logging
 import sqlite3
 from contextlib import closing
 
-from . import carried, decision_records, live_copies, review_claims, store
+from . import decision_records, live_copies, review_claims, store
 
 REASON = "second_check_pending"
 
@@ -65,16 +63,14 @@ def _copied_passes(db, pids):
 
 
 def preview(project, percent):
-    """What raising the percentage to ``percent`` would reach now: ``waiting`` (people's passes that would start
-    waiting for a second person), ``passFolder`` (watch copies of those in a pass folder, which leave it),
-    ``copies`` (repeats of those in other inspections, which wait for a person too) and ``lineAnswers`` (line
-    answers that repeated those, which are withdrawn)."""
+    """What turning the check on (``percent`` 100) would reach now: ``waiting`` (people's passes that would start
+    waiting for a second person) and ``passFolder`` (watch copies of those in a pass folder, which leave it).
+    ``copies`` and ``lineAnswers`` are always 0: no pass is carried."""
     state = store.metadata(project)[0]
     raised = dict(state, secondCheckPercent=percent)
     found = dict(waiting=0, passFolder=0, copies=0, lineAnswers=0)
-    if percent <= state.get("secondCheckPercent", 0):
+    if review_claims.percent(raised) <= review_claims.percent(state):
         return found
-    newly = []
     for root in _runs(project, state):
         try:
             with _read(root) as db:
@@ -87,50 +83,20 @@ def preview(project, percent):
                     found["waiting"] += len(drawn)
                     if (spec.get("watch") or {}).get("copyTo"):
                         found["passFolder"] += len(_copied_passes(db, sorted(drawn)))
-                    newly += [(root.name, pid) for pid in drawn]
         except sqlite3.Error:
             logging.getLogger(__name__).exception("An inspection could not be read for the raise preview")
-    directory = store.v2_dir(project)
-    if newly and (directory / decision_records.FILE).is_file():
-        with decision_records.connection(directory) as db:
-            for run, pid in newly:
-                found["copies"] += db.execute("select count(*) from mes.photo_copies where source_run=? and source_pid=?",
-                                              (run, pid)).fetchone()[0]
-                found["lineAnswers"] += db.execute(
-                    "select count(*) from mes.line_copies where state in (?,?) and source_run=? and source_pid=?",
-                    (carried.CARRIED, carried.DECIDED, run, pid)).fetchone()[0]
     return found
 
 
 def follow(project, actor=None):
-    """Right after the percentage was raised: what repeated a pass the higher percentage draws stops standing,
-    and a watch's copy of such a pass leaves the pass folder. Returns ``(copies, lineAnswers, passFolder)``,
-    what was queued here (the repeats' own copies leave with the repeats, ``carried.return_to_review``)."""
+    """Right after the check was turned on: a watch's copy of a pass that now waits for its second person leaves
+    the pass folder. Returns how many copies were queued."""
     from . import inspection
 
     state = store.metadata(project)[0]
     if not review_claims.checking(state):
-        return 0, 0, 0
-    deleted = inspection.deleted_run_ids(state)
-    directory = store.v2_dir(project)
-    copies = answers = moved = 0
-    if (directory / decision_records.FILE).is_file():
-        with store.project_lock(project), decision_records.connection(directory) as db:
-            db.execute("begin immediate")
-            for copy in db.execute("select * from mes.photo_copies").fetchall():
-                record = db.execute("select json_extract(body,'$.verdict') from mes.decisions where id=?",
-                                    (f"{copy[0]}-{copy[1]}",)).fetchone()
-                reason = carried.supported(db, copy, deleted, state=state)
-                if reason:
-                    carried._queue(db, project, copy, reason, actor or "server", 0, deleted)
-                    copies += bool(record and record[0] != "재검")
-            for answer in db.execute("select id,source_run,source_pid,pixels,decision from mes.line_copies "
-                                     "where state in (?,?)", (carried.CARRIED, carried.DECIDED)).fetchall():
-                reason = carried.supported(db, (None, None, *answer[1:], 0, 0), deleted, line=answer[0], state=state)
-                if reason:
-                    answers += bool(carried.withdraw_line(db, project, answer[0], reason))
-            if copies:
-                carried._queued(project)   # before the commit: no reader skips the queued repeats from here
+        return 0
+    moved = 0
     for root in _runs(project, state):
         try:
             with _read(root) as db:
@@ -150,9 +116,7 @@ def follow(project, actor=None):
         except sqlite3.Error:
             # The intent is not on record for this inspection (it stayed locked): logged, and the copy leaves the
             # pass folder with the next decision on the photo (``live_copies.take_back`` asks whether it waits).
-            logging.getLogger(__name__).exception("A pass copy could not be queued after the percentage was raised")
-    if copies:
-        carried.flush(project, wait=False)
+            logging.getLogger(__name__).exception("A pass copy could not be queued after the check was turned on")
     if moved:
         live_copies.settle(project)
-    return copies, answers, moved
+    return moved

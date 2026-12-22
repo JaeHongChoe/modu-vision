@@ -123,6 +123,13 @@ class Settings(BaseModel):
     secondCheckBlind: bool | None = None
 
 
+def require_check_value(value):
+    """The two-person check of this release is off (0) or on for every pass (100)."""
+    if value not in (0, review_claims.ON):
+        raise ApiV2Error(422, "second_check_value",
+                         "두 사람 확인은 0%(사용 안 함) 또는 100%(모든 합격)로만 설정할 수 있습니다.")
+
+
 def blind_second_check(state):
     return state.get("secondCheckBlind", True) is not False
 
@@ -261,7 +268,7 @@ def _run_photo(identifier):
 
 def training_label_checks(state, request):
     """Current project totals, including labels the person starting training cannot review themselves."""
-    percent = state.get("secondCheckPercent", 0)
+    percent = review_claims.percent(state)
     actor = getattr(request.state, "team_actor", None)
     if not percent or not actor or "operate" not in access.allowed_actions(access.role(state, actor)):
         return {}
@@ -285,15 +292,14 @@ def training_label_checks(state, request):
 def entries(project, state, request, *, photos=None, catalog=None, only_line=False, only_inspection=False):
     actor = identity(request)
     role = access.role(state, getattr(request.state,"team_actor",None))
-    percent = state.get("secondCheckPercent",0)
+    percent = review_claims.percent(state)
     def row(kind, identifier, **fields):
         return dict(id=f"{kind}/{identifier}",kind=kind,**fields)
     def second(kind, identifier, first, value, revision, at=None, **fields):
-        # An inspection decision is drawn with the percentage in force when it was made (draw_percent).
-        drawn = review_claims.draw_percent(state, at) if kind == "inspection" else percent
-        if not first or first == actor or not drawn:
+        # With the check on every person's decision waits for a second person (review_claims.percent).
+        if not first or first == actor or not percent:
             return
-        key = review_claims.second_key(kind, identifier, revision, drawn)
+        key = review_claims.second_key(kind, identifier, revision, percent)
         if key is None:
             return
         item = row("second",key,firstReviewer=first,decision=value,source=kind,**fields)
@@ -589,7 +595,7 @@ def get_review_settings(project_id: str, request: Request) -> ReviewSettingsView
     project = routes._project(request)
     state = store.read_state(project)
     facts = routes._roles(project, state) if project["task"] in ("anomaly","classification") else {}
-    return ReviewSettingsView(secondCheckPercent=state.get("secondCheckPercent", 0),
+    return ReviewSettingsView(secondCheckPercent=review_claims.percent(state),
                               secondCheckBlind=blind_second_check(state),
                               missRateTarget=facts.get("missRateTarget") if facts.get("validationPolicy") else None,
                               validationPolicy=facts.get("validationPolicy"))
@@ -598,13 +604,14 @@ def get_review_settings(project_id: str, request: Request) -> ReviewSettingsView
 @router.get("/settings/raise", openapi_extra=policy("read"))
 def review_settings_raise(project_id: str, request: Request,
                           percent: int = Query(ge=0, le=100)) -> RaisePreview:
-    """Before a higher percentage is applied: how many earlier passes it would reach (the dialog says so)."""
+    """Before the check is turned on: how many earlier passes it would reach (the dialog says so)."""
     project = routes._project(request)
     state = store.read_state(project)
     if access.role(state, getattr(request.state, "team_actor", None)) not in ("admin", "manager"):
         raise ApiV2Error(403, "forbidden", "관리 담당자만 표본 비율을 변경할 수 있습니다.")
+    require_check_value(percent)
     found = second_check_raise.preview(project, percent)
-    return RaisePreview(secondCheckPercent=percent, current=state.get("secondCheckPercent", 0), **found)
+    return RaisePreview(secondCheckPercent=percent, current=review_claims.percent(state), **found)
 
 
 @router.put("/settings",openapi_extra=policy("write",Settings))
@@ -613,7 +620,8 @@ def review_settings(project_id:str,request:Request,body:Settings) -> Settings:
     with field_reviews.transaction(project) as state:
         if access.role(state, getattr(request.state, "team_actor", None)) not in ("admin", "manager"):
             raise ApiV2Error(403, "forbidden", "관리 담당자만 표본 비율을 변경할 수 있습니다.")
-        before = state.get("secondCheckPercent", 0)
+        require_check_value(body.secondCheckPercent)
+        before = review_claims.percent(state)
         access.audit(state, request, "second_check_percent", previous=state.get("secondCheckPercent", 0),
                      current=body.secondCheckPercent)
         if body.secondCheckBlind is not None and body.secondCheckBlind != blind_second_check(state):
@@ -622,8 +630,8 @@ def review_settings(project_id:str,request:Request,body:Settings) -> Settings:
         state.update(body.model_dump(exclude_none=True))
         blind = blind_second_check(state)
     if body.secondCheckPercent > before:
-        # Earlier passes the higher percentage draws are no passes from now on: what repeated them and their
-        # copies in a pass folder follow at once (``second_check_raise``).
+        # Turned on: a pass one person gave is no pass from now on; its copies in a pass folder follow at once
+        # (``second_check_raise``).
         second_check_raise.follow(project, (getattr(request.state, "team_actor", None) or {}).get("username"))
     return Settings(secondCheckPercent=body.secondCheckPercent, secondCheckBlind=blind)
 

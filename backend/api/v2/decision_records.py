@@ -404,7 +404,8 @@ class SourceDecisionChanged(BaseModel):
     """On a line record that passed a part by repeating a person's decision, once that decision changed.
 
     The answer the line received stays as sent. The record stops being a pass and waits for a person."""
-    reason: Literal["source_decision_changed", "conflicting_decisions", "unverified_source"]
+    reason: Literal["source_decision_changed", "conflicting_decisions", "unverified_source", "same_photo_other_part",
+                    "carried_pass_ended"]
     at: str
     # None on a record that passed on the model's own judgement and was contradicted by a person's reject.
     carriedDecision: CarriedDecision | None = None

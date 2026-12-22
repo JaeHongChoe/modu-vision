@@ -47,10 +47,14 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           mkdir -p .team-backend/bin
           ln -sf "$(python -c 'import sys; print(sys.executable)')" .team-backend/bin/python
+          mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
       - name: Chosen tests
         run: |
-          python -m pytest 'backend/tests/test_crosscheck_verdict_round6_2026_12_22.py' 'backend/tests/test_crosscheck_verdict_round5_2026_12_22.py' -q --tb=short --durations=25 -p no:cacheprovider \
+          python -m pytest 'backend/tests/test_crosscheck_verdict_round6_2026_12_22.py' 'backend/tests/test_crosscheck_verdict_round5_2026_12_22.py' 'backend/tests/test_second_check_draw_2026_12_22.py' 'backend/tests/test_review_guard_carry_2026_12_22.py' 'backend/tests/test_verdict_settlement_2026_12_20.py' 'backend/tests/test_verdict_merge_2026_12_22.py' 'backend/tests/test_carried_decisions.py' 'backend/tests/test_crosscheck_verdict_second_2026_12_19.py' -q --tb=short --durations=25 -p no:cacheprovider \
             -o faulthandler_timeout=3000 --junitxml=junit-backend-pick.xml
+      - name: What the user service manager logged (only after a failure)
+        if: failure()
+        run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

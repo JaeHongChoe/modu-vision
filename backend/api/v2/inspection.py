@@ -666,7 +666,7 @@ def work(request, project, root):
                 if prior:
                     # Holds and regions come from the earlier inspection; decisions only from the people's current word.
                     carry.inherit(facts, (prior[2], None), prior[1])
-                word = carried.standing(db, None, item["name"], own=root.name,
+                word = carried.standing(db, None, item["name"], exclude=(root.name, item["id"]),
                                         deleted=deleted_run_ids(store.metadata(project)[0]), **use)
                 carried.apply(project, facts, word)
                 if prior or facts["needsReview"]:
@@ -741,7 +741,7 @@ def work(request, project, root):
                     # What the people who decided this photo say now, read with the commit it leads to. A pass that
                     # still waits for its second person is no decision to repeat yet (``state``, as on the line).
                     word = carried.standing(db, (details or {}).get("pixels"), row["name"],
-                                            fingerprint=(details or {}).get("fingerprint"), own=root.name,
+                                            fingerprint=(details or {}).get("fingerprint"), exclude=(root.name, row["id"]),
                                             deleted=deleted_run_ids(current_state), state=current_state,
                                             trial=bool(recipe.get("trial")), sorting=recipe.get("mode") == "sorting")
                     decided = bool(prior) or word["kind"] is not None
@@ -958,7 +958,7 @@ def freeze_policy(project, model_id, folder=None, *, defer=False):
         fieldPendingHours=state.get("fieldPendingHours", 24),
         fieldAuditPercent=state.get("fieldAuditPercent", field_evidence.DEFAULT_AUDIT_PERCENT),
         goodOnlyStartingMode=state.get("goodOnlyStartingMode", field_evidence.DEFAULT_GOOD_ONLY_MODE),
-        secondCheckPercent=state.get("secondCheckPercent", 0),
+        secondCheckPercent=review_claims.percent(state),
         photos={},
         labels=sorted(set(state.get("labels", [])) | set(counts.get("labels", {})),key=str.casefold),
         normal_aliases=state.get("normal_aliases", []),
@@ -2304,21 +2304,9 @@ def photo_action(db, project, jid, pid, spec, trial, user, *, decision=None, clo
         meta["seq"] = seq
     event = dict(rev=revision, actor=user, at=at, **meta)
     facts = dict(hold=False) if decision is not None else None
+    # Rule 6 of ``verdicts``: an undo never brings a pass back (the derivation holds it), so nothing about
+    # the same picture elsewhere is looked up or recorded with it.
     out = history.derive([event], facts)
-    if meta["kind"] == verdicts.UNDO:
-        standing = history.standing([event])
-        if (standing["kind"] == "decided" and verdicts.passes(standing["decision"])
-                and not history.facts["withdrawn"]):
-            # Rule 6: a reject, a disagreement or a pass that waits for its second person on the same picture
-            # anywhere (another inspection, another photo of this one, a line record) holds the pass.
-            state = store.metadata(project)[0]
-            word = carried.standing(
-                db, (details or {}).get("pixels"), raw["name"], trial=trial, exclude=(jid, pid), state=state,
-                deleted=deleted_run_ids(state),
-                sorting=bool(standing["decision"].get("sorting")), fingerprint=(details or {}).get("fingerprint"))
-            if verdicts.against_pass(word):
-                meta["held"] = event["held"] = dict(carried.origin(word["row"]), decision=word["row"]["decision"])
-                out = history.derive([event], facts)
     return history, event, meta, out
 
 

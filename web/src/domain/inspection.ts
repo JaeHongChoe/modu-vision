@@ -322,7 +322,8 @@ export function recheckReason(row: InspectionRow): string | null {
   if (
     row.returnedFor === 'source_decision_changed' ||
     row.returnedFor === 'conflicting_decisions' ||
-    row.returnedFor === 'source_decision_waiting'
+    row.returnedFor === 'source_decision_waiting' ||
+    row.returnedFor === 'carried_pass_ended'
   )
     return reasons[row.returnedFor];
   if (row.reasonCode === 'legacy_model_inputs' || row.reason === 'legacy_model_inputs')

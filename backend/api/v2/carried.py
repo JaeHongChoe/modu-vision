@@ -42,7 +42,7 @@ import threading
 from . import decision_records, live_copies, pass_invariant, photo_history, review_claims, store, verdicts
 from .errors import ApiV2Error
 
-VERSION = 4   # 4: every photo and line record derived from its whole history (verdicts)
+VERSION = 5   # 4: every photo and line record derived from its whole history (verdicts); 5: no pass is carried
 SOURCE_CHANGED = "source_decision_changed"
 CONFLICT = "conflicting_decisions"
 SOURCE_WAITING = "source_decision_waiting"   # the decision to repeat still waits for its second person
@@ -50,6 +50,10 @@ UNVERIFIED = "unverified_source"   # a line pass of an earlier version whose ori
 # A line request that named a part and repeated a person's decision on the same picture (an earlier version kept
 # such answers; ``line_inference.SAME_PHOTO_OTHER_PART``): on the line a verdict is never given to another part.
 OTHER_PART = "same_photo_other_part"
+# No pass is carried (this release): a pass an earlier version repeated from another record waits for a person.
+PASS_NOT_CARRIED = "carried_pass_ended"
+# The index word of a photo an undo left at re-check: no decision, but a person's word that is not a confirmed pass.
+HELD_WORD = "REVIEW"
 LINE_ALERT = "line_pass_withdrawn"
 # A line answer that repeated a decision: still doing so; decided by a person since (it is followed all the
 # same, an undo brings the repeat back); no longer a pass and waiting for a person; decided after that.
@@ -378,8 +382,8 @@ def line_word(item, out):
     disagreement, a pass that waits for its second person), else None."""
     if out.get("humanVerdict") == "NG":
         return "reject"
-    if out["verdict"] == "재검" and out["standing"]["human"]:
-        return "review"
+    if out["verdict"] != "합격" and out["standing"]["human"]:
+        return "review"   # also the first answer's reject an undo left (``verdicts`` rule 6)
     return None
 
 
@@ -417,7 +421,9 @@ def index_rows(run, pid, name, details, out, trial):
 
     The one rule for the decision route, the return of a repeat and the reading after a start, a restore
     or an upgrade. A decision in dispute keeps its weight (marked); a decision that is held for a person
-    is no decision that stands; a repeat is indexed as a copy of its original."""
+    is no decision that stands, except a re-check an undo left (a person's decision taken back, none confirmed
+    since): it weighs on the same picture as a dispute (``HELD_WORD``) until a person decides the photo again;
+    a repeat is indexed as a copy of its original."""
     details = details or {}
     pixels, fingerprint = details.get("pixels"), details.get("fingerprint")
     seq = out.get("decisionSeq")
@@ -425,6 +431,9 @@ def index_rows(run, pid, name, details, out, trial):
     if out.get("disputedDecision") is not None:
         return ([(run, pid, pixels, name, out["disputedDecision"], seq, int(bool(trial)),
                   int(bool(out.get("disputedSorting"))), fingerprint)], [(run, pid)], [])
+    if out.get("returnedFor") == verdicts.UNDONE:
+        return ([(run, pid, pixels, name, HELD_WORD, seq, int(bool(trial)), int(bool(out.get("sorting"))),
+                  fingerprint)], [(run, pid)], [])
     if out.get("decision") is None or out.get("needsReview"):
         return [], [], []
     if out.get("sourceRun"):
@@ -492,6 +501,8 @@ def supported(db, copy, deleted=(), line=None, state=None):
     which is no pass yet (``conflicting_decisions``, as a pass waiting for its second person weighs in
     ``standing``)."""
     run, pid, source_run, source_pid, pixels, decision, trial, sorting = copy
+    if carries_pass(decision, sorting):
+        return PASS_NOT_CARRIED   # no pass is carried: what repeated one waits for a person
     if pixels and db.execute("select 1 from mes.line_words where pixels=? and word is not null and id is not ?",
                              (pixels, line)).fetchone():
         return CONFLICT   # a line record of the same picture is rejected or waits for a person
@@ -594,8 +605,16 @@ def keep_line_photo(db, item, data):
     return True
 
 
+def carries_pass(decision, sorting):
+    """Would repeating ``decision`` let the part go on? Everything but a reject does (a sorting class too)."""
+    return not (decision == "NG" and not sorting)
+
+
 def _line_message(item, reason):
     name = item.get("name")
+    if reason == PASS_NOT_CARRIED:
+        return (f"라인에 합격으로 답한 사진 {name}은 다른 기록의 합격을 이어받은 답이었습니다. 이 버전부터 합격은 "
+                "이어받지 않으므로 사람이 다시 판정해야 합니다. 이미 다음 공정으로 넘어간 부품은 그대로입니다.")
     if reason == OTHER_PART:
         return (f"라인에 합격으로 답한 사진 {name}은 부품 번호와 함께 들어왔는데, 사람이 다른 곳에서 판정한 사진과 "
                 "같은 사진이어서 그 판정을 이 부품에 쓸 수 없습니다. 이미 다음 공정으로 넘어갔을 수 있으니 해당 부품을 "
@@ -682,7 +701,10 @@ def derive_line(db, item, *, deleted=(), contradicted=False, task=None):
     freeze_line(item)
     base = verdicts.line_base(item)
     stands, why = True, None
-    if (base["verdict"] == "합격" and base["carried"] and not item.get("sourceDecisionChanged")
+    if base["verdict"] == "합격" and base["carried"] and not item.get("sourceDecisionChanged"):
+        # No pass is carried: a first answer that repeated another record's pass does not stand.
+        stands, why = False, PASS_NOT_CARRIED
+    elif (base["verdict"] == "합격" and base["carried"] and not item.get("sourceDecisionChanged")
             and item.get("partId")):
         # An earlier version gave a request that named a part the pass a person made on the same picture
         # elsewhere. On the line a person's verdict is never given to another part (C9): it does not stand.
@@ -999,7 +1021,7 @@ def list_single_line_passes(project, state):
         if db.execute("select 1 from mes.line_single_checked where id=1").fetchone():
             return
         db.execute("begin immediate")
-        rows = single_line_passes(db, state.get("secondCheckPercent", 0))
+        rows = single_line_passes(db, review_claims.percent(state))
         db.executemany("insert or replace into mes.line_single_passes values(?,?,?,?,?)", rows)
         db.execute("insert into mes.line_single_checked values(1,?,?)",
                    (datetime.now(timezone.utc).isoformat(), len(rows)))
@@ -1055,6 +1077,9 @@ def apply(project, details, found):
     kind, row = found["kind"], found["row"]
     if kind is None:
         return None
+    if kind == "carry" and carries_pass(row["decision"], row["sorting"]):
+        # No pass is carried: this record states its own verdict (the model's, or a person's later).
+        return None
     if kind == "carry":
         if details.get("needsReview"):
             # An earlier hold on this photo is still open. Name what the person says now, not what an
@@ -1078,11 +1103,55 @@ def apply(project, details, found):
         # photo says only that it waits, never which verdict (the second person may be the one who reads it).
         details["returnedFor"] = SOURCE_WAITING
         return None
-    if row.get("run") is not None:
+    if row.get("run") is not None and row["decision"] != HELD_WORD:
         details["previousDecision"] = dict(origin(row), decision=row["decision"])
     if kind == "conflict" or row.get("run") is None:
         details["returnedFor"] = CONFLICT
     return None
+
+
+def end_carried_passes(project, deleted=()):
+    """No pass is carried (this release): every pass that a record took over from another record becomes a
+    re-check. The one conversion, run inside ``ensure`` before anything is counted again, and safe to run again
+    (a second run finds nothing). Returns the decision identifiers it made stricter, in order.
+
+    Only the records themselves change: a line record is taken back as an action of its history (no notice:
+    an answer already sent stays as sent); an inspected photo is queued for its return with the reason
+    ``PASS_NOT_CARRIED`` (``return_to_review`` keeps ``photos.result``, the assignment and the history, and
+    appends the return). Nothing is announced from here; the caller's flush returns the photos."""
+    directory = store.v2_dir(project)
+    if not (directory / decision_records.FILE).is_file():
+        return []
+    stricter, photos = [], 0
+    with decision_records.connection(directory) as db:
+        db.execute("begin immediate")
+        for copy in db.execute("select * from mes.photo_copies").fetchall():
+            if copy[0] in deleted or not carries_pass(copy[5], copy[7]):
+                continue
+            db.execute("""insert into mes.carry_pending(run,pid,reason,actor,found) values(?,?,?,?,1)
+                          on conflict(run,pid) do update set reason=excluded.reason""",
+                       (copy[0], copy[1], PASS_NOT_CARRIED, "server"))
+            stricter.append(f"{copy[0]}-{copy[1]}")
+            photos += 1
+        lines = [row[0] for row in db.execute("select id,decision from mes.line_copies where state in (?,?)",
+                                              (CARRIED, DECIDED)).fetchall() if carries_pass(row[1], 0)]
+        lines += [row[0] for row in db.execute(f"select id from mes.decisions where {LINE_REPEAT}").fetchall()]
+        lines += [identifier for identifier, body in db.execute(
+            f"select id,body from mes.decisions where {LINE_UNLINKED}").fetchall() if unlinked_line(json.loads(body))]
+        for identifier in dict.fromkeys(lines):
+            row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
+            if row is None:
+                db.execute("delete from mes.line_copies where id=?", (identifier,))
+                continue
+            item = json.loads(row[0])
+            if item.get("sourceDecisionChanged") or item.get("verdict") != "합격":
+                continue
+            withdraw(db, project, item, PASS_NOT_CARRIED, alert=False)
+            stricter.append(identifier)
+    if photos:
+        with _guard:
+            _dirty.add(str(directory))
+    return stricter
 
 
 def forget(project):
@@ -1374,6 +1443,11 @@ def ensure(project, *, stop=None, announce=False):
             full = key in _stale
             _stale.discard(key)
         try:
+            from . import inspection
+            # No pass is carried: what an earlier version carried becomes a re-check before anything is
+            # counted again (``end_carried_passes``).
+            end_carried_passes(project, inspection.deleted_run_ids(store.metadata(project)[0])
+                               if (store.v2_dir(project) / "catalog.sqlite").is_file() else ())
             rebuild(project, full=full, progress=progress)
         except BaseException:
             if full:

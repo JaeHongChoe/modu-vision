@@ -787,6 +787,8 @@ export const overview = {
       source_decision_changed: '원래 판정 변경',
       conflicting_decisions: '판정이 서로 다름',
       unverified_source: '원래 판정 확인 불가',
+      same_photo_other_part: '다른 부품 번호의 같은 사진',
+      carried_pass_ended: '이어받은 합격 종료',
     } as Record<string, string>,
     link: '다시 판정',
     noPhoto: '사진이 보관되지 않은 기록입니다. 부품을 직접 확인한 뒤 판정하십시오.',

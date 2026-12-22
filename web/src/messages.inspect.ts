@@ -72,6 +72,8 @@ export const carryNotice = {
     source_decision_waiting:
       '앞선 검사의 판정이 아직 두 사람 확인을 기다리고 있어 이어받지 않았습니다.',
     changed_evidence: '판정 근거가 바뀐 사진입니다.',
+    carried_pass_ended:
+      '다른 기록의 합격을 이어받았던 사진입니다. 이 버전부터 합격은 이어받지 않으므로 다시 판정해야 합니다.',
     undone: '확정이 취소되어 판정 근거를 다시 확인해야 합니다.',
     legacy_model_inputs: '학습 또는 평가 사진을 온전히 읽지 못해 모델 판정을 사용할 수 없습니다.',
   },

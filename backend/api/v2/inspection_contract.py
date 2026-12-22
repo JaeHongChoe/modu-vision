@@ -55,7 +55,8 @@ class InspectionPhoto(BaseModel):
     decisionRevision: int
     returnedForDisagreement: bool = False
     # Why an inherited decision was taken back: its original changed, or people decided the photo differently.
-    returnedFor: Literal["source_decision_changed", "conflicting_decisions", "source_decision_waiting", "decision_undone",
+    returnedFor: Literal["source_decision_changed", "conflicting_decisions", "source_decision_waiting", "carried_pass_ended",
+                         "decision_undone",
                          "legacy_history"] | None = None
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
     # What an undo by the person asking would record: ``undo`` takes back their own decision;

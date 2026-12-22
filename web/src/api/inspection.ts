@@ -257,6 +257,7 @@ export interface InspectionRow extends AnomalyThresholds {
     | 'source_decision_changed'
     | 'conflicting_decisions'
     | 'source_decision_waiting'
+    | 'carried_pass_ended'
     | 'decision_undone'
     | 'legacy_history'
     | null;
