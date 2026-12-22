@@ -62,6 +62,48 @@ def test_scan_restart_dedup_and_replacement(tmp_path):
         db.close()
 
 
+def test_previous_content_under_reused_name_retries_the_whole_skip(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from backend.api.v2 import watch
+
+    folder = tmp_path / "input"
+    folder.mkdir()
+    source = folder / "frame.jpg"
+    options = dict(watch.Watch(folder="camera").model_dump(), quietSeconds=0)
+    with closing(sqlite3.connect(tmp_path / "receipt")) as db:
+        db.row_factory = sqlite3.Row
+        watch.initialize(db)
+        db.execute("create table photos(id integer primary key,name text,result text)")
+
+        def scan(record=None):
+            watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096, record_skip=record)
+
+        source.write_bytes(jpeg())
+        scan()
+        scan()
+        Image.new("RGB", (30, 30), "red").save(source)
+        scan()
+        scan()
+        source.write_bytes(jpeg())
+        scan()
+
+        def interrupted(*_):
+            raise sqlite3.OperationalError("unavailable")
+
+        with pytest.raises(sqlite3.OperationalError), db:
+            scan(interrupted)
+        assert watch.duplicate_frames(db)["skipped"] == 0
+        assert not db.execute("select done from arrivals").fetchone()[0]
+        received = []
+        for _ in range(2):
+            scan(lambda *args: received.append(args))
+        assert len(received) == 1
+        assert received[0][:3] == (1, source.name, hashlib.sha256(jpeg()).hexdigest())
+        assert watch.duplicate_frames(db)["skipped"] == 1
+        assert db.execute("select count(*) from photos").fetchone()[0] == 2
+
+
 def test_unpublished_file_stops_counting_and_can_return(tmp_path):
     import sqlite3
     from contextlib import closing
@@ -227,18 +269,19 @@ def test_unlinked_watch_cannot_start_or_block_another_project(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize("replacement", [None, "before_restart", "while_running", "load_failed", "changed_classes", "changed_mode", "after_restore", "partial_scan"])
-def test_background_recovery_without_browser_and_pause(tmp_path, monkeypatch, replacement):
+def test_background_recovery_without_browser_and_pause(tmp_path, tmp_path_factory, monkeypatch, replacement):
     import json
     import time
     from fastapi.testclient import TestClient
     from backend.main import create_app
     from backend.api.v2 import inspection
     from backend.tests.test_api_v2 import create
-    folder = tmp_path / "in"
+    folder = tmp_path_factory.mktemp("share") / "in"
     folder.mkdir()
     config = tmp_path / "folders.json"
     config.write_text(json.dumps({"input":{"cam":str(folder)}}), encoding="utf-8")
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS",str(config))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(folder))
     monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(tmp_path / "state"))
     monkeypatch.setattr(inspection.routes,"_model",lambda *a, **kwargs:None)
     monkeypatch.setattr(inspection, "classifier", lambda *args: object())
@@ -279,7 +322,8 @@ def test_background_recovery_without_browser_and_pause(tmp_path, monkeypatch, re
         folders = "/api/v2/server/inspection-folders"
         registration = api.get(folders).json()["items"][0]
         registered = f"{folders}/{registration['id']}"
-        refused = api.delete(registered)
+        from backend.tests.folder_admin import admin_client
+        refused = admin_client(api.app).delete(registered)
         assert refused.status_code == 409 and refused.json()["code"] == "folder_in_use"
         (folder / "first.jpg").write_bytes(jpeg())
         until(lambda: api.get(run).json()["processed"] == 1)
@@ -291,11 +335,14 @@ def test_background_recovery_without_browser_and_pause(tmp_path, monkeypatch, re
 
         settle(tmp_path)
         with client() as api:
-            assert api.get(run).json()["state"] == "aborted"
-            assert api.get(base + "/inspections").json()["items"][0]["state"] == "aborted"
+            # It says why it stopped, and a person can start it again (test_restore_followup.py); nothing else does.
+            stopped = api.get(run).json()
+            assert stopped["state"] == "failed" and stopped["stopReason"] == inspection.RESTORED_WATCH
+            assert api.get(base + "/inspections").json()["items"][0]["state"] == "failed"
             restored, = api.get(base + "/operations-status").json()["watches"]
             assert restored["state"] == "stopped" and not restored["inputStopped"]
-            assert api.post(run + "/watch/resume").json()["code"] == "job_finished"
+            assert restored["stopReason"] == inspection.RESTORED_WATCH and restored["canResume"]
+            assert api.post(run + "/watch/pause").json()["code"] == "job_finished"
             assert not inspection._workers
             assert calls == ["first.jpg"]
         return
@@ -386,7 +433,7 @@ def test_background_recovery_without_browser_and_pause(tmp_path, monkeypatch, re
         until(lambda:api.get(run).json()["state"] == "aborted")
         refused = api.post(run+"/watch/resume")
         assert refused.status_code == 409 and refused.json()["code"] == "job_finished"
-        assert api.delete(registered).status_code == 204
+        assert admin_client(api.app).delete(registered).status_code == 204
 
 
 def test_unreadable_snapshot_keeps_hash_and_bytes_for_review(tmp_path):
@@ -474,7 +521,7 @@ def test_marked_derivative_is_never_snapshotted(tmp_path, marker):
         assert not (tmp_path / "1").exists()
 
 
-def test_reject_stands_when_the_operating_model_changes_during_inference(tmp_path, monkeypatch):
+def test_reject_stands_when_the_operating_model_changes_during_inference(tmp_path, tmp_path_factory, monkeypatch):
     """A photo the admitting model rejected stays rejected; only a would-be pass is held for a person."""
     import json
     import time
@@ -484,11 +531,12 @@ def test_reject_stands_when_the_operating_model_changes_during_inference(tmp_pat
     from backend.tests.test_api_v2 import create
     from backend.tests.test_operating_model import mark_designated
 
-    folder = tmp_path / "in"
+    folder = tmp_path_factory.mktemp("share") / "in"
     folder.mkdir()
     config = tmp_path / "folders.json"
     config.write_text(json.dumps({"input": {"cam": str(folder)}}), encoding="utf-8")
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(folder))
     monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(tmp_path / "state"))
     monkeypatch.setattr(inspection.routes, "_model", lambda *a, **kwargs: None)
     monkeypatch.setattr(inspection, "classifier", lambda *args: object())

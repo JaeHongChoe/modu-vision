@@ -5,6 +5,7 @@ from functools import cached_property
 import json
 import os
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -29,6 +30,18 @@ class Detector:
         self.root = root
         self.project = project
         self.meta = json.loads((root / "model_meta.json").read_text(encoding='utf-8'))
+
+    @property
+    def overflow_score(self):
+        """The overflow score of the last photo this thread predicted: line photos may share one detector."""
+        return getattr(self._calls(), "overflow_score", None)
+
+    @overflow_score.setter
+    def overflow_score(self, value):
+        self._calls().overflow_score = value
+
+    def _calls(self):
+        return self.__dict__.setdefault("_per_thread", threading.local())
 
     @cached_property
     def session(self):

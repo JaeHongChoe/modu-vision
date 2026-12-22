@@ -7,6 +7,10 @@
 # Removing data asks for the data folder's path to be typed back. Take a backup first (deploy/backup)
 # and copy it off the server if the projects may be needed again.
 set -euo pipefail
+if [[ $(id -u) == 0 ]]; then
+    echo "root 계정으로는 실행할 수 없습니다. 검사 서버를 운영하는 일반 계정으로 다시 실행하십시오." >&2
+    exit 1
+fi
 cd "$(dirname "$0")/.."
 root=$PWD
 data=${MV_DATA:-"$HOME/.local/share/modu-team"}
@@ -16,6 +20,8 @@ case ${1:-} in
     --purge-data) purge=1;;
     *) echo "사용법: deploy/uninstall [--purge-data]" >&2; exit 2;;
 esac
+
+. deploy/install-lock
 
 # Ask before removing anything, so a mistyped answer leaves the installation as it was.
 if ((purge)) && [[ -d $data ]]; then
@@ -32,8 +38,9 @@ units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 names=(modu-team-backup.timer modu-team-backup.service modu-team.service)
 ours() {  # the unit file runs this checkout (deploy/install-service, or the stock file in ~/modu-vision)
     [[ -f $units/$1 ]] || return 1
-    grep -q -- "$root/" "$units/$1" && return 0
-    [[ $root == "$HOME/modu-vision" ]] && grep -q '%h/modu-vision' "$units/$1"
+    # The whole line as text: a path is no pattern, and it can be the end of another checkout's path.
+    grep -Fxq -- "WorkingDirectory=$root" "$units/$1" && return 0
+    [[ $root == "$HOME/modu-vision" ]] && grep -Fxq 'WorkingDirectory=%h/modu-vision' "$units/$1"
 }
 manager=0
 command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1 && manager=1
@@ -70,7 +77,8 @@ for env in .team-*; do
     rm -rf -- "$env"
     echo "삭제: $root/$env"
 done
-rm -rf -- web/dist web/node_modules
+rm -rf -- web/dist web/.build web/node_modules
+rm -f -- .team-install-lock.log
 echo "삭제: 웹 빌드와 웹 패키지"
 
 if ((purge)) && [[ -d $data ]]; then

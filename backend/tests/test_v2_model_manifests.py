@@ -460,6 +460,58 @@ def test_comparison_requires_matching_good_roles_and_uses_first_truth(tmp_path, 
     assert comparison["photos"][0]["defective"] is False
 
 
+def test_comparison_separates_good_predictions_from_passes_in_saved_calls(tmp_path, monkeypatch):
+    from backend.api.v2 import routes, training_options
+    from backend.api.v2.response_models import ComparedModel
+
+    project = {"project_dir": str(tmp_path), "task": "classification"}
+    store.init_project(project)
+    photos = {}
+    for pid, label in (("a", "불량"), ("b", "불량"), ("c", "양품"), ("d", "균열")):
+        row = dict(file=pid, name=pid, added_at=1, label=label, split="test",
+                   sha256=manifests.digest_bytes(pid.encode()))
+        path = store.photo_path(project, row)
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(pid.encode())
+        photos[pid] = row
+    with store.transaction(project) as state:
+        state.update(photos=photos, labels=["양품", "불량", "균열"])
+        store.set_normal_label(state, "양품")
+        state["normal_aliases"] = ["예전 양품"]
+        frozen = manifests.freeze(project, state, {})
+        for model in ("one", "two"):
+            store.add_job(state, model, "training", manifestDigest=frozen)
+        store.set_normal_label(state, "불량")
+
+    monkeypatch.setattr(routes, "_model", lambda *a: None)
+
+    def scores(request, project, models, *args, **kw):
+        calls = [dict(photoId=pid, prediction=prediction, missed=False, modelVerdict="REVIEW")
+                 for pid, prediction in (("d", "불량"), ("c", "양품"), ("b", "예전 양품"), ("a", "양품"))]
+        if models == ["two"]:
+            calls[-1].update(missed=True, modelVerdict="OK")
+        return dict(split="test", models=[dict(modelId=models[0], photos=calls, total=4,
+                                                missed=int(models == ["two"]), wrong=3)])
+
+    monkeypatch.setattr(training_options, "_score", scores)
+    first = training_options.compare(None, project, ["one", "two"])
+    monkeypatch.setattr(training_options, "_score", lambda *a, **kw: pytest.fail("already scored"))
+    repeated = training_options.compare(None, project, ["one", "two"])
+    assert first == repeated
+    for index, raw in enumerate(first["models"]):
+        model = ComparedModel.model_validate(raw)
+        assert model.missed == index and model.wrong == 3
+        assert model.misclassifiedDefects == 2 and model.defects == 3
+        assert [p.photoId for p in model.photos if p.misclassifiedDefect] == ["b", "a"]
+        assert sum(p.missed for p in model.photos) == index
+    with store.edit_job(project, "one") as entry:
+        cache = next(iter(entry["comparisonScores"].values()))["models"][0]
+        cache["photos"][0]["photoId"] = "b"
+    incomplete = training_options.compare(None, project, ["one", "two"])["models"][0]
+    assert incomplete.get("misclassifiedDefects") is None
+    assert all(p.get("misclassifiedDefect") is None for p in incomplete["photos"])
+
+
 def test_reevaluation_pins_current_role_with_the_corrected_answer(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from backend.api.v2 import moves, routes, training_options

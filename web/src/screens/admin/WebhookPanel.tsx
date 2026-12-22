@@ -35,6 +35,7 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
   useSettingsAnchor('webhook-title', !state.isPending);
   const test = useTestWebhook(projectId);
   const [draft, setDraft] = useState<string | null>(null);
+  const reentry = state.data?.reentryRequired ?? false;
   const url = draft ?? state.data?.url ?? '';
   const unsaved = url.trim() !== (state.data?.url ?? '');
   const [secret, setSecret] = useState<string | null>(null);
@@ -119,8 +120,16 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
               {L.webhook.savedOff}
             </p>
           )}
-          {state.data.pendingCount > 0 && (
-            <p className="small warn-text">{L.webhook.held(state.data.pendingCount)}</p>
+          {reentry ? (
+            <WarningBox
+              tone="warn"
+              title={L.webhook.reentryTitle}
+              body={L.webhook.reentryBody(state.data.pendingCount)}
+            />
+          ) : (
+            state.data.pendingCount > 0 && (
+              <p className="small warn-text">{L.webhook.held(state.data.pendingCount)}</p>
+            )
           )}
         </>
       )}
@@ -133,6 +142,7 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
             if (!state.data) return;
             if (
               state.data.enabled ||
+              reentry ||
               state.data.pendingCount > 0 ||
               (state.data.failedCount ?? 0) > 0
             )
@@ -167,10 +177,10 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
             </Button>
             <Button
               size="sm"
-              disabled={blocked || !state.data?.enabled}
+              disabled={blocked || !(state.data?.enabled || reentry)}
               onClick={() => review(null)}
             >
-              {L.webhook.off}
+              {reentry ? L.webhook.end : L.webhook.off}
             </Button>
             {state.data?.enabled && unsaved && (
               <Button
@@ -240,7 +250,13 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
         <>
           <dl className="facts-list">
             <dt>{L.webhook.stateLabel}</dt>
-            <dd>{state.data.enabled ? L.webhook.stateOn : L.webhook.stateOff}</dd>
+            <dd>
+              {state.data.enabled
+                ? L.webhook.stateOn
+                : reentry
+                  ? L.webhook.stateReentry
+                  : L.webhook.stateOff}
+            </dd>
             {state.data.url && (
               <>
                 <dt>{L.webhook.url}</dt>
@@ -311,28 +327,38 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
         onOpenChange={(open) => !open && setConfirm(null)}
         title={
           confirm?.url === null
-            ? L.webhook.confirmOff
-            : !state.data?.enabled
+            ? reentry
+              ? L.webhook.confirmEnd
+              : L.webhook.confirmOff
+            : reentry
+              ? L.webhook.confirmReentry
+              : !state.data?.enabled
               ? L.webhook.confirmResume
               : unsaved
                 ? L.webhook.confirmChange
                 : L.webhook.confirmSame
         }
         body={
-          confirm
-            ? L.webhook.confirmNote(
-                projectName,
-                confirm.pending,
-                confirm.failed,
-                state.data?.url ?? null,
-                confirm.url,
-              )
-            : ''
+          !confirm
+            ? ''
+            : reentry
+              ? confirm.url === null
+                ? L.webhook.confirmEndNote(projectName, confirm.pending)
+                : L.webhook.confirmReentryNote(projectName, confirm.pending, confirm.url)
+              : L.webhook.confirmNote(
+                  projectName,
+                  confirm.pending,
+                  confirm.failed,
+                  state.data?.url ?? null,
+                  confirm.url,
+                )
         }
         keepLabel={L.webhook.keep}
         confirmLabel={
           confirm?.url === null
-            ? L.webhook.off
+            ? reentry
+              ? L.webhook.end
+              : L.webhook.off
             : state.data?.enabled
               ? L.webhook.replace
               : L.webhook.save

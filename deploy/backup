@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ $(id -u) == 0 ]]; then
+    echo "root 계정으로는 실행할 수 없습니다. 검사 서버를 운영하는 일반 계정으로 다시 실행하십시오." >&2
+    exit 1
+fi
 pause=0
 if [[ ${1:-} == --stop-service ]]; then
     pause=1
@@ -17,18 +21,31 @@ if [[ $pause == 1 ]]; then
         echo "예약 백업 또는 업그레이드가 진행 중입니다." >&2
         exit 1
     fi
+    # Present while this backup keeps the service stopped. A killed script runs no trap: the scheduled backup's unit
+    # then starts the service from this mark (deploy/resume-after-backup).
+    stopped="$root/backups/.service-stopped-by-backup"
+    resume() {
+        deploy/teamctl start || exit 1
+        rm -f -- "$stopped"
+    }
     # Only restart a unit that was active before this invocation.
     state=$(systemctl --user show "${MV_TEAM_UNIT:-modu-team.service}" -p ActiveState --value)
     case "$state" in
         active)
-            trap 'deploy/teamctl start || exit 1' EXIT
+            touch -- "$stopped"
+            trap resume EXIT
             deploy/teamctl stop
             if [[ $(systemctl --user show "${MV_TEAM_UNIT:-modu-team.service}" -p Result --value) != success ]]; then
                 echo "서비스가 정상적으로 종료되지 않았습니다. 서비스 로그를 확인하십시오." >&2
                 exit 1
             fi
             ;;
-        inactive) ;;
+        inactive)
+            if [[ -e $stopped ]]; then
+                echo "이전 백업이 강제로 끝나 서비스가 멈춘 채 남아 있을 수 있습니다. 백업이 끝나면 deploy/teamctl start로 시작하십시오." >&2
+                rm -f -- "$stopped"
+            fi
+            ;;
         *) echo "서비스 상태를 확인하십시오: $state" >&2; exit 1;;
     esac
     "$python" -m backend.team_restore backup "$root" "$archive"

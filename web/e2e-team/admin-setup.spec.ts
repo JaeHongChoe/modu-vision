@@ -254,6 +254,24 @@ test('사용자 변경은 응답한 계정과 결과가 일치할 때만 저장�
   await verify(4, '‘상태’에서 사용 중지나 승인 여부');
   await expect(row).toContainText('사용 중지됨');
   await expect(row.getByRole('button', { name: '사용 재개' })).toBeEnabled();
+
+  await page.unroute('**/api/session/users/' + user.id + '**');
+  await row.locator('input[type=password]').fill(randomBytes(20).toString('hex'));
+  await row.getByRole('button', { name: '비밀번호 재설정' }).click();
+  await expect(update).toContainText('임시 비밀번호');
+  await expect(update).toContainText(username);
+  await expect(update).toContainText('로그인 실패 횟수를 초기화했습니다.');
+  await expect(row).toContainText('사용 중지됨');
+  await row.getByRole('button', { name: '사용 재개' }).click();
+  await expect(update).toContainText('계정 사용을 재개했습니다.');
+  await expect(update).toContainText(username);
+  await expect(update).toContainText('로그인 실패 횟수를 초기화했습니다.');
+  await expect(suspend).toBeEnabled();
+  await reload.click();
+  await expect(update).toContainText(username);
+  await update.getByRole('button', { name: '닫기' }).click();
+  await expect(update).toHaveCount(0);
+  await expect(reload).toBeEnabled();
 });
 
 test('사용자 관리에서 끝자리만 다른 긴 로그인 아이디와 사내 계정을 잘리지 않게 표시한다', async ({

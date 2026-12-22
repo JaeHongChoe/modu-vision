@@ -3,12 +3,15 @@ import type { InspectionRow, InspectionRun, WatchSettings } from '../inspection'
 import type { Decision, DecisionQuery, DeliveryAttempt, KeySummary, LineApi } from '../line';
 import type { TrendsApi } from '../trends';
 import { friendlyMessage } from '../errors';
+import { browserDay } from '../../domain/operationTime';
 import { directConfirmation, todayCounts } from '../../domain/operationToday';
 
 interface Deps {
   speedUp: number;
   /** 결정 기록을 오늘 0시(이 컴퓨터 시간대)부터 쌓인 것으로 둔다. 없으면 2026-12-01 0시(UTC)부터 */
   today?: boolean;
+  /** 복원 뒤 수신 주소를 다시 등록하지 않은 프로젝트(합성): 등록하거나 통보를 끝낼 때까지 보관한 건수 */
+  reentry?: { held: number };
   reservations: (id: string) => ReadonlyMap<string, 'training' | 'holdout'>;
   search?: TrendsApi['search'];
   startWatch(projectId: string, watch: WatchSettings): InspectionRun;
@@ -167,6 +170,9 @@ export function createFakeLine(deps: Deps): LineApi {
       await sleep(60 / deps.speedUp);
       return (keys.get(projectId) ?? []).map((k) => ({ ...k }));
     },
+    async operationDay() {
+      return browserDay();
+    },
     async decisionSummary(projectId, range) {
       await sleep(80 / deps.speedUp);
       const { items } = page(projectId, { ...range, limit: TOTAL }, deps.today);
@@ -213,6 +219,7 @@ export function createFakeLine(deps: Deps): LineApi {
     async setWebhook(projectId, url) {
       await sleep(100 / deps.speedUp);
       if (url === null) {
+        if (deps.reentry) deps.reentry.held = 0;
         hooks.delete(projectId);
         return { enabled: false };
       }
@@ -231,12 +238,22 @@ export function createFakeLine(deps: Deps): LineApi {
         );
       // 주소를 바꾸면 이전 시도 내역과 대기열은 지워진다. 'fail'이 든 주소는 전달에 실패하는 수신처다(합성).
       hooks.set(projectId, { url, attempts: [], pending: url.includes('fail') ? 2 : 0 });
+      if (deps.reentry) deps.reentry.held = 0;
       return { enabled: true, secret: `fake-webhook-secret-${Date.now().toString(36)}` };
     },
     async getWebhook(projectId) {
       await sleep(60 / deps.speedUp);
       const h = hooks.get(projectId);
-      if (!h) return { enabled: false, url: null, pendingCount: 0, attempts: [] };
+      if (!h) {
+        const held = deps.reentry?.held ?? 0;
+        return {
+          enabled: false,
+          url: null,
+          reentryRequired: held > 0,
+          pendingCount: held,
+          attempts: [],
+        };
+      }
       return {
         enabled: true,
         url: h.url,

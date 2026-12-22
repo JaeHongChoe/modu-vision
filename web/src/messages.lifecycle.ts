@@ -198,6 +198,8 @@ export const lifecycle = {
     incomplete: '일부 저장 공간 정보를 읽지 못했습니다. 확인하지 못한 값은 합산하지 않았습니다.',
     projectsFailed: '프로젝트 목록을 읽지 못했습니다.',
     projectsLoading: '프로젝트 목록을 읽는 중입니다.',
+    targetLoading: '프로젝트 이름을 확인하는 중입니다.',
+    targetFailed: '선택한 프로젝트의 이름을 확인하지 못했습니다.',
     notFound: '이 주소의 프로젝트를 찾을 수 없습니다. 프로젝트 목록을 다시 확인하십시오.',
     select: '프로젝트 선택',
     nearlyFull: (free: string, minimum: string) =>
@@ -235,7 +237,7 @@ export const lifecycle = {
     button: '보고서 만들기',
     model: '모델 결과 보고서',
     inspection: '현장 검사 보고서',
-    trial: '시험 검사 보고서 · 현장 판정 아님',
+    trial: '비운영 검사 보고서 · 현장 판정 아님',
     trialScope:
       '시험에 사용한 기준과 사진별 결과, 변경 이력을 담습니다. 출하 근거로 사용하지 마십시오.',
     creating:
@@ -268,3 +270,17 @@ export const lifecycle = {
       '현장 보고서에서 각 사진을 접수할 때 적용한 기준과 자동 판정, 현재 판정 및 변경 이력을 확인할 수 있습니다. 실시간 검사 중 기준이 바뀌면 구간별로 기록합니다.',
   },
 };
+
+/**
+ * 업그레이드 확인: 서버를 올린 뒤 이전 검사 기록을 다시 읽어 판정을 대조하는 동안의 머리글 안내.
+ * 끝날 때까지 그 프로젝트의 검사와 판정은 응답하지 않는다.
+ */
+export const upgradeCheck = {
+  title: '업그레이드 확인을 진행하는 중입니다.',
+  body: '이전 검사 기록을 다시 읽어 판정을 대조하고 있습니다. 확인이 끝날 때까지 이 프로젝트의 검사와 판정은 응답하지 않으며, 끝나면 화면을 자동으로 다시 읽습니다.',
+  progress: (done: number, total: number) =>
+    `검사 기록 ${count(total)}건 가운데 ${count(done)}건을 확인했습니다.`,
+  finishing: '검사 기록을 모두 읽었습니다. 이어받은 판정을 대조하는 중입니다.',
+  counting: '확인할 검사 기록을 세는 중입니다.',
+  bar: '업그레이드 확인 진행',
+} as const;

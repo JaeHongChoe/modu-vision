@@ -12,7 +12,7 @@ deploy/offline/build HEAD "$MV_DATA/offline-bundles" \
   --weights rfdetr --weights enhancement
 ```
 
-기본 묶음은 백엔드와 GetiTune 엔진의 CPU·CUDA 13.0 환경, Anomalib·OCR 학습·RF-DETR 환경의 wheel을 포함합니다. `--cpu-only`는 CUDA·Anomalib·RF-DETR 환경을 제외합니다. 가중치는 선택한 것만 내려받습니다. OCR 학습에는 모바일 OCR 묶음이 필요합니다. 화질 개선 옵션은 고정 Kornia 리비전으로 환경을 만들고 설치 중 RealESRNet을 ONNX로 변환합니다. GetiTune은 사전학습 없이 구성합니다. 데스크톱 공용 잠금 파일의 Ultralytics 계열 배포본과 DINOv3 가중치는 포함하지 않습니다.
+기본 묶음은 백엔드와 GetiTune 엔진의 CPU·CUDA 13.0 환경, Anomalib·OCR 학습·RF-DETR 환경의 wheel을 포함합니다. `--cpu-only`는 CUDA·Anomalib·RF-DETR 환경을 제외합니다. 가중치는 선택한 것만 내려받습니다. OCR 학습에는 모바일 OCR 묶음이 필요합니다. 화질 개선 옵션은 `deploy/enhancement.txt`에 해시로 고정한 Kornia 배포본으로 환경을 만들고 설치 중 RealESRNet을 ONNX로 변환합니다. GetiTune은 사전학습 없이 구성합니다. 데스크톱 공용 잠금 파일의 Ultralytics 계열 배포본과 DINOv3 가중치는 포함하지 않습니다.
 
 `--prove`는 설치별로 사용자 및 네트워크 네임스페이스를 만들고 외부 IP 접속이 거절되는지 확인합니다. CPU 시험은 같은 네임스페이스의 루프백만 활성화해 관리자 초기화, TLS 응답과 SIGTERM 종료를 확인합니다. Docker가 사용자에게 열려 있으면 CPU와 GPU의 OCI 빌드를 시도합니다. 라이선스 판정에 걸린 결과와 기술 검증용 디렉터리는 고객용으로 발행하지 않습니다. SBOM 보고서와 빌드 로그를 내부 검토에 사용합니다.
 
@@ -32,7 +32,7 @@ export MV_DATA=/srv/vision/team
   --cert "$MV_DATA/tls/server.crt" --key "$MV_DATA/tls/server.key"
 ```
 
-CUDA를 선택할 때 두 번째 인자는 `cuda`입니다. 선택한 묶음에서 `--anomaly`, `--rfdetr`, `--ocr-training`, `--enhancement`를 필요한 경우 추가합니다. 새 설치는 터미널에서 관리자 비밀번호를 받습니다. 자동으로 설치 폴더만 생성하려면 `--no-init`로 실행하고, 데이터 경로에서 별도로 `deploy/offline/start --init-only`를 실행합니다. 초기화 전에 기존 가중치와 다른 파일을 발견하면 해당 경로를 표시하고 중단합니다. 배포된 가중치의 변경은 승인과 백업을 거쳐 수행하십시오. 외부 API를 사용하는 도우미 연결은 폐쇄망에서 사용할 수 없습니다.
+CUDA를 선택할 때 두 번째 인자는 `cuda`입니다. 선택한 묶음에서 `--anomaly`, `--rfdetr`, `--ocr-training`, `--enhancement`를 필요한 경우 추가합니다. 새 설치는 터미널에서 첫 관리자 비밀번호를 두 번 입력받습니다. 비밀번호를 잊으면 [관리자 비밀번호 복구](../deploy.md#관리자-비밀번호를-잊은-경우) 절차를 따르십시오. 자동으로 설치 폴더만 생성하려면 `--no-init`로 실행하고, 설치 폴더에서 별도로 `deploy/offline/start --init-only`를 실행합니다. 초기화 전에 기존 가중치와 다른 파일을 발견하면 해당 경로를 표시하고 중단합니다. 배포된 가중치의 변경은 승인과 백업을 거쳐 수행하십시오. 외부 API를 사용하는 도우미 연결은 폐쇄망에서 사용할 수 없습니다.
 
 브라우저에서 인증서가 승인된 주소를 열고 관리자 로그인, 프로젝트 생성, 사진 한 장 열기, 선택한 모델의 판정과 학습을 확인합니다. 시운전과 기존 데이터 검증은 [팀 서버 설치 안내](../deploy.md)를 따릅니다.
 
@@ -54,16 +54,44 @@ Compose는 한 데이터 볼륨을 공유합니다. CPU와 GPU 프로필 중 하
 
 `docker compose --profile cpu up -d`로 시작하고 `docker compose --profile cpu ps`에서 상태를 확인합니다. 컨테이너 상태 검사는 루프백에서 HTTPS와 웹 응답을 확인합니다. 사용자 브라우저에서 인증서 이름과 체인을 추가 확인합니다. `docker compose --profile cpu stop`은 SIGTERM을 전달합니다. 서버는 HTTP 정리를 최대 5초 기다린 뒤 학습 취소를 요청하고 최대 60초 정리합니다. Compose 종료 유예는 90초입니다. 작업 완료 이전의 중단 상태와 재시도는 작업 기록에서 확인하십시오.
 
-업그레이드는 신규 이미지 태그를 로드하고, 기존 서비스를 중지해 완전히 종료된 뒤 데이터 볼륨을 아카이브하고 체크섬을 확인하는 순서입니다. 현재 이미지 태그와 Compose 프로젝트 이름도 보관합니다. 종료 상태가 137이거나 로그에 정상 정리가 확인되지 않으면 작업과 데이터 상태를 확인한 뒤 백업합니다. 아래는 CPU 프로젝트의 종료 후 예입니다.
+### 컨테이너의 백업
+
+백업과 복원에는 컨테이너 안의 `deploy/backup`과 `deploy/restore`를 사용합니다. 데이터 볼륨을 `tar`로 직접 묶은 파일은 백업으로 쓰지 마십시오. 그 파일에는 TLS 개인 키, 로그인 세션, 통보 서명 암호가 들어 있고 사진·모델·판정의 수량과 해시를 비교할 기준이 없습니다.
+
+업그레이드하기 전에 현재 이미지 태그와 Compose 프로젝트 이름을 적어 두고, 서비스를 멈춘 뒤 백업합니다. `docker compose --profile cpu ps -a`에서 종료 상태가 137이거나 로그에 정상 정리가 확인되지 않으면 작업과 데이터 상태를 먼저 확인하십시오. 컨테이너에는 서비스 관리자가 없으므로 `--stop-service`를 붙이지 않습니다. GPU 구성에서는 `cpu`를 모두 `gpu`로 바꿉니다.
 
 ```bash
 docker compose --profile cpu stop
-docker compose --profile cpu run --rm --no-deps --entrypoint tar cpu -C /data -cf - . > team-backup.tar
-sha256sum team-backup.tar
-tar -tf team-backup.tar >/dev/null
+docker compose --profile cpu run --rm --no-deps -T --entrypoint deploy/backup cpu /data/backups/before-upgrade.tar.gz
+docker compose --profile cpu run --rm --no-deps -T --entrypoint cat cpu /data/backups/before-upgrade.tar.gz > before-upgrade.tar.gz
+docker compose --profile cpu run --rm --no-deps -T --entrypoint sha256sum cpu /data/backups/before-upgrade.tar.gz
+sha256sum before-upgrade.tar.gz
 ```
 
-같은 프로젝트·볼륨과 `/data` 경로를 유지하고 `MV_CPU_IMAGE` 또는 `MV_GPU_IMAGE`를 새 태그로 바꿉니다. 신규 이미지에서 로그인·사진·기존 판정을 확인합니다. 복구 시 서비스를 중지하고 비어 있는 교체 볼륨에 백업을 풀어 UID 10001의 권한을 확인한 다음 이전 이미지로 시작합니다. TLS 비밀키와 계정·세션 DB가 아카이브에 포함되므로 접근을 제한합니다. 외부 등록 검사 폴더는 별도 백업 대상입니다.
+마지막 두 줄의 값이 같아야 합니다. 백업 파일에는 계정과 판정 기록이 들어 있으므로 접근을 제한하고 다른 저장 장치에 보관하십시오. TLS 개인 키, 도우미 키, 판정 통보 주소와 서명 암호는 백업에 들어가지 않습니다. 개인 키는 따로 보관하십시오. 외부 등록 검사 폴더도 별도 백업 대상입니다.
+
+같은 프로젝트·볼륨과 `/data` 경로를 유지하고 `MV_CPU_IMAGE` 또는 `MV_GPU_IMAGE`를 새 태그로 바꿔 시작합니다. 신규 이미지에서 로그인·사진·기존 판정을 확인합니다.
+
+### 컨테이너의 복원
+
+복원은 비어 있는 새 볼륨에만 할 수 있습니다. 새 Compose 프로젝트 이름을 지정하면 새 볼륨이 만들어지고 원래 볼륨은 그대로 남습니다. 백업한 이미지와 같은 이미지 태그를 지정하십시오. 비어 있는 볼륨에 복원하는 기능은 이 절차가 들어 있는 배포본의 이미지부터 있습니다.
+
+```bash
+docker compose --profile cpu stop
+docker compose -p modu-restored --profile cpu run --rm --no-deps -T --entrypoint bash cpu -c 'cat > /tmp/backup.tar.gz && deploy/restore /tmp/backup.tar.gz' < before-upgrade.tar.gz
+docker compose -p modu-restored --profile cpu run --rm --no-deps -T --entrypoint bash cpu -c 'umask 077; mkdir -p /data/tls; cat > /data/tls/server.key' < server.key
+docker compose -p modu-restored --profile cpu up -d
+```
+
+두 번째 명령이 "복원 완료"를 표시한 뒤에 다음 명령을 실행합니다. "복원 보류"를 표시하면 사전 학습 가중치의 승인 기록이 백업에 없다는 뜻입니다. 표시한 모델을 확인하고 지정 해제를 받아들이려면 `deploy/restore --ack-pretrained-removal /tmp/backup.tar.gz`로 바꿔 다시 실행하십시오. `server.key`는 따로 보관한 원래 개인 키입니다.
+
+시작한 뒤에는 다음을 처리합니다.
+
+- 모든 사람이 다시 로그인합니다.
+- 운영 현황에 "판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오."가 표시된 프로젝트는 통보 주소를 다시 등록합니다. 그때까지 새 통보는 보내지 않고 보관하며, 등록하면 차례로 보냅니다.
+- 관리 → 서버 폴더에서 검사 폴더를 다시 승인하고, 중지된 실시간 검사를 검사 화면에서 다시 시작합니다.
+
+이후의 모든 명령에 `-p modu-restored`를 붙이거나 `COMPOSE_PROJECT_NAME=modu-restored`를 설정합니다. 복원한 서버를 확인하기 전에는 원래 볼륨을 지우지 마십시오.
 
 ## 인수 기준과 라이선스
 
