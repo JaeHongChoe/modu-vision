@@ -211,7 +211,6 @@ def test_a_real_training_holds_out_the_misses_it_may_not_learn_as_good_or_cannot
 
     assert trained_without() == {gone}
     # The defect class takes the good role: its other photos are learned as good, the recorded one is not.
-    api.post(base + "/labels", json={"name": "흠"}).raise_for_status()
     with store.transaction(project) as state:
         store.set_normal_label(state, "NG")
     assert trained_without() >= {gone, renamed}  # and whatever the short trainings themselves missed
