@@ -380,8 +380,10 @@ def test_a_label_xml_with_a_document_type_is_refused(server, format, root, encod
     _, api = server
     project = create(api, "문서 형식", "detection")
     raw = f'<?xml version="1.0" encoding="{encoding}"?><!DOCTYPE {root} [<!ENTITY a "x">]><{root}><version>&a;</version></{root}>'
-    reply = upload(api, project, [("part.png", png(dot=1)), ("part.xml", raw.encode(encoding))],
-                   format=format, reviewed=False)
+    files = [("part.png", png(dot=1)), ("part.xml", raw.encode(encoding))]
+    if format == "yolo":
+        files.append(("classes.txt", b"scratch\n"))
+    reply = upload(api, project, files, format=format, reviewed=False)
     if (format, encoding) == ("yolo", "utf-16"):
         # Not read as XML at all in this format: listed as a file without a photo's label.
         assert reply.status_code == 200 and "part.xml" in reply.json()["unmatchedFiles"], reply.text
