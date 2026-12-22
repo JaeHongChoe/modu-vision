@@ -317,11 +317,29 @@ def _check_review(request, state, current=None):
             raise ApiV2Error(412, "revision_changed", "구성원 또는 역할이 바뀌었습니다. 다시 확인하십시오.")
 
 
+HISTORY_LIMIT = 10000
+# Entries a full history may lose, the first kind first: notes that anyone who inspects can cause at will, then the
+# review assignments a manager changes in daily work. Every other entry stays, also one a later version adds:
+# a change of role or of a setting is never pushed out. Line keys have their own record (line_keys.KEY_EVENTS).
+ORDINARY_EVENTS = ("map_during_second_check", "review_release", "review_takeover")
+
+
+def _trim(history):
+    """Drop the oldest ordinary entries of a full history, never the entry just written."""
+    for ordinary in ORDINARY_EVENTS:
+        excess = len(history) - HISTORY_LIMIT
+        if excess <= 0:
+            return
+        oldest = set([i for i, entry in enumerate(history[:-1])
+                      if isinstance(entry, dict) and entry.get("event") == ordinary][:excess])
+        history[:] = [entry for i, entry in enumerate(history) if i not in oldest]
+
+
 def audit(state, request, event, **details):
     history = state.setdefault("accessHistory", [])
     history.append(dict(event=event, at=datetime.now(timezone.utc).isoformat(),
         actor=getattr(request.state, "team_actor", {}).get("username", "process-token"), **details))
-    del history[:-10000]
+    _trim(history)
 
 
 def check_new_user_projects(app, administrator, expected):
