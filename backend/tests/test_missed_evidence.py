@@ -11,7 +11,7 @@ from backend.api.v2 import (
     automatic_training, enhancement_audit, label_requests, missed_evidence, model_manifests, store, training_options,
 )
 from backend.main import older_editor_write
-from backend.tests.test_api_v2 import imported, photos, server, wait  # noqa: F401
+from backend.tests.test_api_v2 import imported, photos, server, train, wait  # noqa: F401
 from backend.tests.test_crosscheck_labelask_2026_12_22 import (
     colleague, evaluate, freeze, relabel, rename, request_change,  # noqa: F401
 )
@@ -186,6 +186,35 @@ def test_a_deleted_miss_is_held_out_of_the_next_training_and_still_counted(misse
         store.add_job(fresh, "next", "training", last_state="done", manifestDigest=digest)
     change = next(c for c in model_manifests.changes(project, store.read_state(project), "next") if c["modelId"] == "next")
     assert change["removed"] == []
+
+
+def test_a_real_training_holds_out_the_misses_it_may_not_learn_as_good_or_cannot_find(server):
+    app, api = server
+    pid, base, project = goodbad(app, api, "빠진 놓친 불량", designated=False)
+    imported(api, pid, per_label=16)
+    first = train(api, pid)["modelId"]
+    gone, renamed = [p for p, row in store.read_state(project)["photos"].items() if row["label"] == "NG"][:2]
+    with store.edit_job(project, first) as entry:
+        entry["comparisonScores"] = dict(entry.get("comparisonScores") or {}, seeded=dict(models=[dict(photos=[
+            dict(photoId=photo, missed=True) for photo in (gone, renamed)])]))
+    api.delete(base + "/photos/" + gone).raise_for_status()
+
+    def trained_without():
+        second = train(api, pid)["modelId"]
+        entry = store.job_entry(project, second)
+        frozen = model_manifests.read(project, entry["manifestDigest"])["state"]["photos"]
+        assert api.get(base + "/models/" + second + "/results").status_code == 200
+        listed = next(m for m in api.get(base + "/models").json()["items"] if m["id"] == second)
+        carried = {p for p, row in frozen.items() if missed_evidence.flag(row, "carried")}
+        assert listed["recordedMissesLeftOut"] == len(carried) and not carried & set(entry["photos"].values())
+        return carried
+
+    assert trained_without() == {gone}
+    # The defect class takes the good role: its other photos are learned as good, the recorded one is not.
+    api.post(base + "/labels", json={"name": "흠"}).raise_for_status()
+    with store.transaction(project) as state:
+        store.set_normal_label(state, "NG")
+    assert trained_without() >= {gone, renamed}  # and whatever the short trainings themselves missed
 
 
 def test_a_miss_leaves_the_split_a_model_was_trained_on_unchanged(missed):

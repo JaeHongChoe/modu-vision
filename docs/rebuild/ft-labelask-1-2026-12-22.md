@@ -143,28 +143,37 @@
 
 ## 7. 실행 기록과 확인하지 못한 것
 
-이름을 지정한 시험만 개발 서버의 처리기에서 돌렸습니다. 전체 백엔드 묶음과 전체 브라우저 묶음은 돌리지 않았습니다.
+이름을 지정한 시험만 돌렸습니다. 담당자의 규칙에 따라 전체 백엔드 묶음과 전체 브라우저 묶음은 돌리지 않았습니다. 웹 단위 시험은 전체를 돌렸습니다. `호스팅`은 GitHub Actions의 공용 기계이고 괄호 안은 실행 번호입니다.
 
-두 사람 수정 흐름과 다시 평가를 고친 뒤:
+| 묶음 | 곳과 커밋 | 결과 |
+| --- | --- | --- |
+| 백엔드: 바꾼 모듈을 이름으로 쓰는 시험 파일 101개 | 호스팅(51120306473), `bd5bda9ee` | 통과 3,394, 실패 4, 예상된 실패 3, 건너뜀 38 |
+| 백엔드: 그 뒤에 고친 `missed_evidence.py`와 관련된 파일 11개 | 호스팅(51141786841), `8042d55e7` | 통과 334, 건너뜀 8 |
+| 백엔드: 같은 101개 파일 | 개발 서버, `5bae92459`와 `a30b2e500` | 학습을 기다리다 시간을 넘긴 7건을 빼고 통과 |
+| 백엔드: 시간을 넘긴 7건을 한 건씩 다시 | 개발 서버, `094e5b55c` | 실행 중 |
+| 웹 단위 시험 203개 파일 전체 | 개발 서버, `8bda764ef`와 같은 내용 | 통과 2,035. 타입 검사, 린트, 생성한 형식 두 벌의 검사 오류 없음 |
+| 브라우저(가짜 자료) 8개 파일 | 개발 서버, `8bda764ef` | 통과 44 |
+| 브라우저(한 사람 서버) 4개 파일 | 개발 서버, `bd5bda9ee`와 `8042d55e7` | 통과 25. 한 건은 시험을 고친 뒤 다시 돌려 통과 |
+| 브라우저(팀 서버) 이름표 확인 요청, 박스·마스크 고치기 | 호스팅(51144973251), `094e5b55c` | 통과 3 |
 
-| 묶음 | 결과 |
-| --- | --- |
-| 백엔드: 이름표 확인 요청, 검토 보호, 모델 고정 자료, 분할, 검출 | 통과 91, 건너뜀 1, 예상된 실패 2 |
-| 웹 단위 시험 63개 파일 | 통과 655. 타입 검사, 린트, 생성한 형식 두 벌의 검사 오류 없음 |
-| 브라우저(가짜 자료): 이름표 확인 요청, 이름표 품질, 확인 화면, 두 사람 확인, 편집기 세 파일 | 통과 64 |
-| 브라우저(한 사람 서버): 이름표 확인 요청 | 통과 1 |
-| 브라우저(팀 서버): 이름표 확인 요청, 박스·마스크 고치기 | 통과 3 |
+호스팅에서 실패한 네 건은 그 기계의 제한 때문이며 개발 서버에서는 통과했습니다.
 
-앞선 `3a32898f6`까지에서 돌리고 다시 돌리지 않은 것:
+- `backend/tests/test_acceptance_disk_faults.py::test_a_write_that_fails_part_way_keeps_every_record_true[import-full]`, `[label-full]`, `[backup-full]`: 디스크를 가득 채우는 시험에 필요한 권한이 없습니다.
+- `backend/tests/test_team_relocation.py::test_installation_round_trip`: 설치된 팀 서버의 파이썬이 없습니다.
 
-| 묶음 | 결과 |
-| --- | --- |
-| 백엔드: 도우미, 프로젝트 역할, 사전 박스, 사진 정리, 검토 속도 등 나머지 관련 파일 | 도우미 여정 한 건을 빼고 통과 |
-| 브라우저(한 사람 서버): 오판정 수정, 분류 여정 한 건 | 통과 2 |
+개발 서버에서 시간을 넘긴 7건은 부하가 90을 넘을 때 실제 학습을 기다리던 시험입니다.
 
-그 한 건은 `backend/tests/test_assistant_product_journeys.py::test_draft_boxes_wait_for_human_then_train`입니다. 실제 학습을 기다리다 180초를 넘겼고, 같은 코드에서 단독으로 다시 돌리면 99초에 통과했습니다. 서버가 붐빌 때 다시 실패할 수 있습니다.
+- `backend/tests/test_crosscheck_paths.py::test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decision[detection-boxes-True]`
+- `backend/tests/test_quality_real_data.py::test_detection_exports_recall_checkpoint_and_limited_evaluation`
+- `backend/tests/test_api_v2_segmentation.py::test_engine_journey`
+- `backend/tests/test_assistant_comparison_preview.py::test_comparison_names_the_holdout_before_opening_it`
+- `backend/tests/test_automatic_training.py::test_budget_from_training_endpoint[4]`
+- `backend/tests/test_automatic_training.py::test_segmentation_compares_real_masks_with_training_only_paste`
+- `backend/tests/test_assistant_product_journeys.py::test_search_three_and_keep_fewest_misses`
 
-팀 서버의 이름표 확인 요청 시험은 한 번, 짧은 학습이 모든 사진을 불량으로 판정해 놓친 불량이 없어서 실패했습니다. 놓친 불량이 두 장 이상 나올 때까지 최대 세 번 준비하도록 시험을 고쳤습니다.
+한 사람 서버의 이름표 확인 요청 시험은 짧은 학습이 시험 불량을 모두 맞혀 놓친 불량이 없을 때 실패했습니다. 팀 서버 시험처럼 놓친 불량이 나올 때까지 최대 세 번 준비하도록 고쳤습니다.
+
+기존 시험의 기대값도 두 곳에서 바꿨습니다. 가져오기 결과에 `recordedDefects`가 생겼습니다. 불량 이름표는 양품 이름표가 전에 쓰던 이름을 가질 수 없습니다. 모델이 그 이름으로 양품이라고 답한 불량이 맞힌 것처럼 보이기 때문입니다.
 
 확인하지 못한 것은 다음과 같습니다.
 
