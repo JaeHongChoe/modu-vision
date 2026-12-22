@@ -66,6 +66,7 @@ function otelOverlay(py: string, tmp: string): string | undefined {
 let backend: ChildProcess | undefined;
 let web: PreviewServer | undefined;
 let tmp = '';
+let sharedRoot = '';
 
 function killGroup(signal: NodeJS.Signals) {
   if (!backend?.pid) return;
@@ -83,6 +84,7 @@ async function teardown() {
     await Promise.race([new Promise((r) => backend?.once('exit', r)), sleep(15_000)]);
     killGroup('SIGKILL');
   }
+  if (sharedRoot) rmSync(sharedRoot, { recursive: true, force: true });
   if (tmp) rmSync(tmp, { recursive: true, force: true });
 }
 
@@ -123,8 +125,10 @@ export default async function globalSetup() {
       PYTHONUNBUFFERED: '1',
     };
     // 폴더 검사: 관리자가 서버에 등록한 입력·보관 폴더 (시험이 입력 폴더에 사진을 쓰고 보관 폴더를 읽는다)
-    const inspectIn = join(tmp, 'inspect-in');
-    const inspectOut = join(tmp, 'inspect-out');
+    const share = join(tmp, '..', 'share-' + randomBytes(12).toString('hex'));
+    sharedRoot = resolve(share);
+    const inspectIn = join(sharedRoot, 'inspect-in');
+    const inspectOut = join(sharedRoot, 'inspect-out');
     mkdirSync(join(inspectIn, '라인 1'), { recursive: true });
     mkdirSync(join(inspectOut, '검사 보관'), { recursive: true });
     const folderConfig = join(tmp, 'inspection-folders.json');
@@ -137,7 +141,31 @@ export default async function globalSetup() {
     );
     env.MODU_INSPECTION_FOLDERS = folderConfig;
     // 관리의 서버 폴더 화면이 새 폴더를 등록할 수 있는 뿌리 (시험 임시 폴더 안)
-    env.MODU_INSPECTION_ROOTS = tmp;
+    env.MODU_INSPECTION_ROOTS = sharedRoot;
+
+    // 폴더 관리 요청만 별도 관리자 세션으로 보낸다. 프로세스 키만으로는 변경할 수 없다.
+    const password = randomBytes(24).toString('hex');
+    const session = spawnSync(
+      py,
+      [
+        '-c',
+        `
+import json, os
+from pathlib import Path
+from backend.engine.shared_accounts import AccountStore
+store = AccountStore(Path(os.environ["MV_RECEIVER_DIR"]) / "accounts/accounts.sqlite")
+password = os.environ["MV_FOLDER_PASSWORD"]
+store.bootstrap("admin", password)
+auth = store.login("admin", password, transport="cookie")
+print(json.dumps({"Cookie":"__Host-mv-session=" + auth["token"],"X-CSRF-Token":auth["csrf_token"],"Origin":"https://localhost"}))
+`,
+      ],
+      { cwd: REPO, env: { ...env, MV_FOLDER_PASSWORD: password }, encoding: 'utf8' },
+    );
+    if (session.status !== 0) throw new Error('폴더 시험용 로그인 실패');
+    const folderHeaders = JSON.parse(session.stdout) as Record<string, string>;
+    process.env.MV_E2E_FOLDER_HEADERS = JSON.stringify(folderHeaders);
+    process.env.MV_E2E_FOLDER_PASSWORD = password;
     delete env.VISION_RESOURCE_LEASE_DB;
     delete env.MODU_V2_TRAINING_PROFILE; // smoke 프리셋이 아니라 제품 기본(GetiTune)으로 학습한다
     if (overlay) env.PYTHONPATH = [overlay, process.env.PYTHONPATH].filter(Boolean).join(':');
@@ -204,7 +232,26 @@ export default async function globalSetup() {
       root: WEB,
       logLevel: 'warn',
       build: { outDir },
-      preview: { host: '127.0.0.1', port: WEB_PORT, strictPort: true },
+      preview: {
+        host: new URL(backendUrl).hostname,
+        port: WEB_PORT,
+        strictPort: true,
+        proxy: {
+          '/api': {
+            target: backendUrl,
+            changeOrigin: true,
+            configure(proxy) {
+              proxy.on('proxyReq', (req) => {
+                if (req.path.startsWith('/api/v2/server/inspection-folders')) {
+                  req.removeHeader('X-Vision-Token');
+                  for (const [name, value] of Object.entries(folderHeaders))
+                    req.setHeader(name, value);
+                } else req.setHeader('X-Vision-Token', token);
+              });
+            },
+          },
+        },
+      },
     });
 
     process.env.MV_E2E_BACKEND_URL = backendUrl;

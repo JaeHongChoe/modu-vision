@@ -264,7 +264,7 @@ def test_login_keeps_its_failure_limit_and_rechecks_the_account_after_hashing(tm
     with pytest.raises(ValueError):
         store.login('member', PASSWORD)  # blocked for the window, correct password or not
     db = sqlite3.connect(store.path)
-    db.execute('DELETE FROM failures')
+    db.execute('DELETE FROM login_failures')
     db.commit()
     db.close()
     assert store.login('member', PASSWORD)['user']['id'] == user['id']

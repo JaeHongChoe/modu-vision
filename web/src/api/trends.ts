@@ -5,11 +5,12 @@ export type { DecisionSearchPage, OperationTrends };
 
 /** 결정 기록 검색. 부품 번호는 앞부분, 사진 이름은 어디든 맞으면 찾는다. 새것부터. */
 export interface DecisionSearchQuery {
+  timeZone?: string;
   q?: string;
   field?: 'any' | 'part' | 'name';
   /** 모델이 본 불량 종류. 빈 문자열은 종류가 없는 불합격 */
   defectType?: string;
-  verdict?: '합격' | '불합격' | '재검';
+  verdict?: '합격' | '불합격' | '재검' | '건너뜀';
   /** 자동 합격 보류 중 모델이 합격으로 판단해 사람에게 보낸 사진만 */
   held?: boolean;
   modelId?: string;
@@ -19,9 +20,14 @@ export interface DecisionSearchQuery {
   limit?: number;
 }
 
+export function recordHeaders(timeZone?: string): RequestInit {
+  return timeZone ? { headers: { 'X-Modu-Timezone': timeZone } } : {};
+}
+
 export function searchParams(query: DecisionSearchQuery): string {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(query)) {
+    if (k === 'timeZone') continue;
     if (v === undefined || v === '' || v === false) {
       if (k === 'defectType' && v === '') p.set(k, '');
       continue;
@@ -38,7 +44,10 @@ export function trendsService(http: Http) {
     trends: (id: string, days: number) =>
       http.get<OperationTrends>(project(id) + '/operation-trends?days=' + days),
     search: (id: string, query: DecisionSearchQuery) =>
-      http.get<DecisionSearchPage>(project(id) + '/decision-search?' + searchParams(query)),
+      http.json<DecisionSearchPage>(
+        project(id) + '/decision-search?' + searchParams(query),
+        recordHeaders(query.timeZone),
+      ),
   };
 }
 
