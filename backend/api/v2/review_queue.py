@@ -628,6 +628,10 @@ def review_settings(project_id:str,request:Request,body:Settings) -> Settings:
             access.audit(state, request, "second_check_blind", previous=blind_second_check(state),
                          current=body.secondCheckBlind)
         state.update(body.model_dump(exclude_none=True))
+        if body.secondCheckPercent > before:
+            # The follow-up is stored with the change that causes it (R6-9): what cannot be reached now is retried.
+            state[second_check_raise.FOLLOW] = dict(at=datetime.now(timezone.utc).isoformat(),
+                                                    actor=(getattr(request.state, "team_actor", None) or {}).get("username"))
         blind = blind_second_check(state)
     if body.secondCheckPercent > before:
         # Turned on: a pass one person gave is no pass from now on; its copies in a pass folder follow at once

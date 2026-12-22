@@ -469,45 +469,65 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None):
 
     limit = os.fpathconf(output_fd, "PC_NAME_MAX")
     live_copies.run_columns(db)
-    for row in db.execute("""select photos.* from photos join snapshots on photos.id=snapshots.pid
-                             where result is not null and copied=0""").fetchall():
-        item = values(row)
-        facts = carry.read(db, item["id"]) or {}
+
+    def label_of(pid):
+        item = values(db.execute("select * from photos where id=?", (pid,)).fetchone())
+        facts = carry.read(db, pid) or {}
         item = checked_result(item, facts)
         label = live_copy_label(item, facts, recipe or {}, limit)
         if (label == LABEL["OK"] and project is not None and item.get("decision") == "OK"
-                and review_claims.unconfirmed_passes(db, store.metadata(project)[0], root.name, [item["id"]])):
+                and review_claims.unconfirmed_passes(db, store.metadata(project)[0], root.name, [pid])):
             # A person's pass that waits for its second person is no pass yet: it goes to the review folder.
             label = LABEL["REVIEW"]
-        src = root / str(item["id"])
+        if (label == LABEL["OK"] and project is not None and (not item.get("decision") or facts.get("sourceRun"))
+                and drift_watch.overlaps(store.metadata(project)[0], (recipe or {}).get("modelId"),
+                                         item.get("receivedAt"))):
+            label = LABEL["REVIEW"]
+        return item, label
+
+    for (pid,) in db.execute("""select photos.id from photos join snapshots on photos.id=snapshots.pid
+                                where result is not null and copied=0""").fetchall():
+        item, label = label_of(pid)
+        src = root / str(pid)
         name = None
+        recorded = False
         if src.is_file():
             check_space(output_fd, required=src.stat().st_size)
             # Stage outside the pass directory. A hold can arrive during a slow copy.
             temporary = "." + uuid.uuid4().hex
-            guarded = project is not None and label == LABEL["OK"] and (
-                not item.get("decision") or facts.get("sourceRun"))
             try:
                 copy_file(src, output_fd, temporary)
                 with child_directory(output_fd, label) as dest:
-                    name = copy_photo_name(dest, f"{root.name}-{item['id']}-", item["name"])
-                with store.project_lock(project) if guarded else nullcontext():
-                    if guarded and drift_watch.overlaps(store.metadata(project)[0], (recipe or {}).get("modelId"),
-                                                       item.get("receivedAt")):
-                        label = LABEL["REVIEW"]
+                    name = copy_photo_name(dest, f"{root.name}-{pid}-", item["name"])
+                if project is not None and label == LABEL["OK"]:
+                    # R6-25. Nothing is visible in the pass folder before the last check: that check and the
+                    # publication are one step under the project lock and the run's write reservation, the two a
+                    # decision takes, so a decision made during the copy is read here.
+                    with store.project_lock(project):
+                        decision_records.begin_run_write(db, root)
+                        item, label = label_of(pid)
+                        with child_directory(output_fd, label) as dest:
+                            os.replace(temporary, name, src_dir_fd=output_fd, dst_dir_fd=dest)
+                        live_copies.copied(db, pid, label, name)
+                        db.commit()
+                        recorded = True
+                else:
                     with child_directory(output_fd, label) as dest:
                         os.replace(temporary, name, src_dir_fd=output_fd, dst_dir_fd=dest)
             finally:
+                if db.in_transaction and not recorded:
+                    db.rollback()
                 try:
                     os.unlink(temporary, dir_fd=output_fd)
                 except FileNotFoundError:
                     pass
-        live_copies.copied(db, item["id"], label if name else "", name)
-        db.commit()
+        if not recorded:
+            live_copies.copied(db, pid, label if name else "", name)
+            db.commit()
         if project is not None and name and label == LABEL["OK"]:
-            # The pass may have been taken back between reading the row and writing the file.
+            # Kept as a second guard: a record changed after the publication is taken back as before.
             decision_records.begin_run_write(db, root)
-            queued = live_copies.take_back(project, db, root, item["id"], "changed_before_copy")
+            queued = live_copies.take_back(project, db, root, pid, "changed_before_copy")
             db.commit()
             if queued:
                 live_copies.settle(project)
@@ -1601,7 +1621,11 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
         has_log = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='decisions'").fetchone()
         decision_version = db.execute("SELECT coalesce(max(rowid),0) FROM decisions").fetchone()[0] if has_log else 0
         waiting = set()   # the passes that wait for their second person, already counted as waiting below
-        if check_state is not None and has_log:
+        # The records are read; the setting is read now, never before them (R6-26).
+        check_state = review_claims.read_after(project, check_state)
+        # A run without its decision history (an earlier version's) is still counted: its persons' passes are
+        # unmatched, as the ledger says of them (R6-12).
+        if check_state is not None:
             if checks := review_claims.inspection_check_progress(db, check_state, root.name):
                 recipe["secondChecks"] = checks
             if recipe["mode"] != "sorting" and (waiting := review_claims.unconfirmed_passes(db, check_state, root.name)):
@@ -1885,6 +1909,10 @@ def inspection_results(
             inspection_counts.ensure_review_order(db)
         db.execute("BEGIN")
         spec = json.loads(db.execute("SELECT spec FROM run").fetchone()[0])
+        if hasattr(request.state, "inspection_check_state"):
+            # Read after the run's records: a setting read before them never counts their pass (R6-26).
+            request.state.inspection_check_state = review_claims.read_after(
+                routes._project(request), request.state.inspection_check_state)
         if before is not None and (not awaitingSecond or after):
             raise ApiV2Error(422, "invalid_filter", "두 사람 확인 대기의 이전 쪽은 첫 사진 번호로만 조회하십시오.")
         if awaitingSecond:
@@ -2518,11 +2546,13 @@ def inspection_csv(project_id: str, jid: str, request: Request, timeZone: str | 
     disposition = f"attachment; filename=\"{jid}.csv\"; filename*=UTF-8''{quote(name)}"
     checks = getattr(request.state, "inspection_check_state", {})
     return StreamingResponse(csv_chunks(root, person_formatter(request), zone, checks, task=project["task"],
-                                        reader=getattr(request.state, "blind_reader", None)), media_type="text/csv",
+                                        reader=getattr(request.state, "blind_reader", None), project=project),
+                             media_type="text/csv",
                              headers={"Content-Disposition": disposition})
 
 
-def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *, task=None, reader=None):
+def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *, task=None, reader=None,
+               project=None):
     out = io.StringIO(newline="")
     columns = [
         "id",
@@ -2551,6 +2581,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
         db.row_factory = sqlite3.Row
         db.execute("begin")
         spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        check_state = review_claims.read_after(project, check_state)   # after the records (R6-26)
         trial = spec.get("trial")
         sorting = spec.get("mode") == "sorting"
         if trial:
@@ -2762,6 +2793,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
     copied = {}
     missing = 0
     passes = []
+    pass_files = []   # (photo, file name) in the copy's pass folder, recorded with the publication
     try:
         from .lifecycle import check_space
 
@@ -2780,7 +2812,9 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                     missing += 1
                     continue
                 with child_directory(stage_fd, label) as dest:
-                    copy_file(src, dest, copy_photo_name(dest, f"{prefix}{pid}-", name))
+                    copy_file(src, dest, file_name := copy_photo_name(dest, f"{prefix}{pid}-", name))
+                if label == LABEL["OK"]:
+                    pass_files.append((pid, file_name))
                 copied[label] = copied.get(label, 0) + 1
             if not copied:
                 raise ApiV2Error(409, "copy_originals_missing",
@@ -2806,7 +2840,13 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                     # folder would hold it.
                     raise ApiV2Error(409, "copy_results_changed",
                                      "복사 중 검사 결과가 바뀌어 복사본을 저장하지 않았습니다. 최신 판정을 확인한 뒤 다시 복사하십시오.")
+                # The copy is an export of this moment. Its pass files are recorded in the same transaction, so a
+                # later reject, undo or turning the two-person check on moves them to this copy's review folder
+                # (``live_copies.take_back``).
+                if spec["mode"] != "sorting" and pass_files:
+                    live_copies.exported(db, snapshot, folder, pass_files)
                 os.rename(stage, snapshot, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+                db.commit()
     finally:
         shutil.rmtree(stage, dir_fd=parent_fd, ignore_errors=True)
     return dict(folder=folder, snapshot=snapshot, copied=copied)

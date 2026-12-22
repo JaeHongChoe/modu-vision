@@ -155,7 +155,13 @@ def write_zero(project, pipe):
     request = SimpleNamespace(state=SimpleNamespace(scoped_project=project), path_params={"project_id": project["id"]})
     token = store.check_before_update.set(pause)
     try:
+        # C5 (R6-4): the store refuses a save made from a read older than the raise. Adjusted by the worker: the
+        # reviewer's child expected its stale save to go through; now the refusal itself is asserted.
         review_queue.review_settings(project["id"], request, review_queue.Settings(secondCheckPercent=0))
+    except store.ApiV2Error as error:
+        assert (error.status, error.code) == (409, "project_changed"), error.code
+    else:
+        raise AssertionError("a settings save from a read before the raise was written")
     finally:
         store.check_before_update.reset(token)
 

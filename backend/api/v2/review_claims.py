@@ -152,6 +152,21 @@ def checking(state):
     return percent(state) == ON
 
 
+def read_after(project, state):
+    """The setting and the second persons' answers as they stand after the caller opened the records they are
+    applied to (R6-26): a setting read before a record never counts that record's pass. A copy read earlier in the
+    request is kept when nothing was saved since (the same project state revision)."""
+    if project is None or state is None:
+        return state
+    from . import photo_pages
+    with photo_pages.connection(project) as db:
+        revision = db.execute(f"select coalesce(json_extract(body,'$.{photo_pages.REVISION}'),0) from meta").fetchone()[0]
+        if revision == (state.get(photo_pages.REVISION) or 0):
+            return state
+        fresh, _ = photo_pages.metadata(db)
+    return {**{key: state[key] for key in ("photos", "jobs") if key in state}, **fresh}
+
+
 def inspection_check_outcome(state, run_id, row):
     """Resolve an opinion against the exact current confirmation in a run or ledger page. A disagreement with a
     decision that stands again was taken back (``answered``): the decision waits for its second person. With
@@ -253,7 +268,7 @@ def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=Fals
 def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor):
     sql = """select d.pid, d.revision, d.event, d.decision, d.actor, d.at
              from decisions d join status_items s on s.id=d.pid
-             where d.event='decision' and d.revision>0 and d.actor!=''
+             where d.event='decision' and d.revision>0
                and trim(d.decision)!='' and s.blocked=0 and s.pending=0 and s.processed=1
                and s.bucket=json_quote(d.decision)"""
     if "decision_actions" in tables:
@@ -284,6 +299,11 @@ def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_act
     if ordered:
         sql += " order by d.pid"
     for row in db.execute(sql, photo_ids or ()):
+        if not (row["actor"] or "").strip():
+            # A decision row without its author cannot be matched with a second person: the ledger says the same
+            # (``decision_records.current_check``), so the summary counts it as waiting too (R6-13).
+            yield row["pid"], "unmatched"
+            continue
         if row["actor"] == exclude_actor:
             continue
         if outcome := inspection_check_outcome(state, run_id, row):

@@ -1446,8 +1446,15 @@ def ensure(project, *, stop=None, announce=False):
             from . import inspection
             # No pass is carried: what an earlier version carried becomes a re-check before anything is
             # counted again (``end_carried_passes``).
-            end_carried_passes(project, inspection.deleted_run_ids(store.metadata(project)[0])
-                               if (store.v2_dir(project) / "catalog.sqlite").is_file() else ())
+            deleted = (inspection.deleted_run_ids(store.metadata(project)[0])
+                       if (store.v2_dir(project) / "catalog.sqlite").is_file() else ())
+            end_carried_passes(project, deleted)
+            if (store.v2_dir(project) / decision_records.FILE).is_file():
+                with decision_records.connection(store.v2_dir(project)) as db:
+                    if gaps := sorted(index_gaps(db, deleted)):
+                        # Read those inspections again (no mark): the index is written from them.
+                        db.execute("begin immediate")
+                        db.executemany("delete from mes.carry_runs where run=?", [(run,) for run in gaps])
             rebuild(project, full=full, progress=progress)
         except BaseException:
             if full:
@@ -1462,6 +1469,22 @@ def ensure(project, *, stop=None, announce=False):
     flush(project, force=True, timeout=None)  # also a stop between a decision and its repeats' return
     # The same for a copy still waiting to leave the pass folder, or one whose folder could not be reached.
     live_copies.settle(project, retry=True, wait=live_copies.START_SECONDS)
+
+
+def index_gaps(db, deleted=()):
+    """R6-18. The inspections whose person's decision that stands in the ledger is missing from the index of
+    decisions (or stands there with another word). Compared at each start: such an inspection is read again, so
+    a reject the index lost still weighs on the same picture. One pass over the ledger."""
+    found = {run for (run,) in db.execute("""
+        select distinct json_extract(d.body,'$.runId') from mes.decisions d
+        where json_extract(d.body,'$.source') in ('run','watch')
+          and json_extract(d.body,'$.humanVerdict') is not null
+          and json_extract(d.body,'$.decisionSourceRun') is null
+          and json_extract(d.body,'$.verdict') != '재검'
+          and not exists (select 1 from mes.photo_decisions p
+                          where p.run=json_extract(d.body,'$.runId') and p.pid=json_extract(d.body,'$.rowId')
+                            and p.decision=json_extract(d.body,'$.humanVerdict'))""") if run}
+    return found - set(deleted)
 
 
 def _scan(db, name, *, write=False):

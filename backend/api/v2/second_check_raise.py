@@ -4,9 +4,14 @@ With the check on, a person's pass is no pass until a different person agrees (`
 whenever it was given: from the moment it is turned on, such a pass is no longer shown, counted or handed
 out as a pass. Nothing repeats a pass (no pass is carried), so what follows at once (``follow``) is only:
 
-- a watch's copy of such a pass leaves the pass folder for the review folder through the withdrawn-pass
-  route (``live_copies.take_back``). A copy that something downstream already took from the pass folder is
-  reported in the operation status and notified, like every withdrawn pass.
+- a watch's copy of such a pass, and a per-verdict copy's file of it, leave their pass folder for the review
+  folder through the withdrawn-pass route (``live_copies.take_back``). A file that something downstream already
+  took from the pass folder is reported in the operation status and notified, like every withdrawn pass.
+
+The intent is stored with the change that causes it (``FOLLOW``, written in the settings save): an inspection that
+cannot be read at that moment keeps the intent on record, and it is carried out again by the retry of the
+withdrawn-pass queue (``live_copies.retry_waiting``, ``live_copies.settle`` with ``retry``) and at the next start,
+until every inspection was reached.
 
 An answer already sent to the line is not taken back and no correction is sent for it. ``preview`` counts what
 turning it on would reach, for the dialog that applies it.
@@ -21,6 +26,7 @@ from contextlib import closing
 from . import decision_records, live_copies, review_claims, store
 
 REASON = "second_check_pending"
+FOLLOW = "secondCheckFollow"
 
 
 def _runs(project, state):
@@ -62,10 +68,17 @@ def _copied_passes(db, pids):
     return {row[0] for row in db.execute(query, (*pids, *([inspection.LABEL["OK"]] if labelled else [])))}
 
 
+def _exported(db):
+    """Photo -> how many per-verdict copies put it in their pass folder (``live_copies.exported``)."""
+    if not db.execute("select 1 from sqlite_master where name='export_copies'").fetchone():
+        return {}
+    return dict(db.execute("select pid,count(*) from export_copies group by pid").fetchall())
+
+
 def preview(project, percent):
     """What turning the check on (``percent`` 100) would reach now: ``waiting`` (people's passes that would start
-    waiting for a second person) and ``passFolder`` (watch copies of those in a pass folder, which leave it).
-    ``copies`` and ``lineAnswers`` are always 0: no pass is carried."""
+    waiting for a second person) and ``passFolder`` (files of those in a pass folder, which leave it: a watch's
+    copy, and each per-verdict copy's file). ``copies`` and ``lineAnswers`` are always 0: no pass is carried."""
     state = store.metadata(project)[0]
     raised = dict(state, secondCheckPercent=percent)
     found = dict(waiting=0, passFolder=0, copies=0, lineAnswers=0)
@@ -83,40 +96,69 @@ def preview(project, percent):
                     found["waiting"] += len(drawn)
                     if (spec.get("watch") or {}).get("copyTo"):
                         found["passFolder"] += len(_copied_passes(db, sorted(drawn)))
+                    exported = _exported(db)
+                    found["passFolder"] += sum(exported.get(pid, 0) for pid in drawn)
         except sqlite3.Error:
             logging.getLogger(__name__).exception("An inspection could not be read for the raise preview")
     return found
 
 
 def follow(project, actor=None):
-    """Right after the check was turned on: a watch's copy of a pass that now waits for its second person leaves
-    the pass folder. Returns how many copies were queued."""
+    """After the check was turned on: a watch's copy and a per-verdict copy's file of a pass that now waits for its
+    second person leave the pass folder. Returns how many photos were queued. The stored intent (``FOLLOW``) is
+    cleared only when every inspection was reached."""
     from . import inspection
 
     state = store.metadata(project)[0]
+    intent = state.get(FOLLOW)
     if not review_claims.checking(state):
+        _done(project, intent)
         return 0
-    moved = 0
+    actor = actor or (intent or {}).get("actor") or "server"
+    moved = unread = 0
     for root in _runs(project, state):
         try:
             with _read(root) as db:
                 spec = _spec(db)
-                if spec.get("mode") == "sorting" or not (spec.get("watch") or {}).get("copyTo"):
+                if not spec:
+                    raise sqlite3.DatabaseError("the inspection's recipe could not be read")
+                watch = (spec.get("watch") or {}).get("copyTo")
+                exported = _exported(db)
+                if spec.get("mode") == "sorting" or not (watch or exported):
                     continue
                 waiting = review_claims.unconfirmed_passes(db, state, root.name)
-                candidates = sorted(_copied_passes(db, sorted(waiting)))
+                candidates = sorted((_copied_passes(db, sorted(waiting)) if watch else set())
+                                    | (waiting & exported.keys()))
             if not candidates:
                 continue
             with store.project_lock(project), inspection.connection(root) as db:
                 decision_records.begin_run_write(db, root)
                 live_copies.schema(db)
                 for pid in candidates:
-                    moved += bool(live_copies.take_back(project, db, root, pid, REASON, actor or "server",
-                                                        state=state))
+                    moved += bool(live_copies.take_back(project, db, root, pid, REASON, actor, state=state))
         except sqlite3.Error:
-            # The intent is not on record for this inspection (it stayed locked): logged, and the copy leaves the
-            # pass folder with the next decision on the photo (``live_copies.take_back`` asks whether it waits).
+            # The intent stays on record for this inspection: the retry and the next start carry it out.
+            unread += 1
             logging.getLogger(__name__).exception("A pass copy could not be queued after the check was turned on")
+    if not unread:
+        _done(project, intent)
     if moved:
         live_copies.settle(project)
     return moved
+
+
+def _done(project, intent):
+    if not intent:
+        return
+    with store.transaction(project) as state:
+        if state.get(FOLLOW) == intent:
+            del state[FOLLOW]
+
+
+def resume(project):
+    """Carry out a stored intent that could not be finished (an inspection was unreadable, or the server stopped)."""
+    try:
+        if store.metadata(project)[0].get(FOLLOW):
+            follow(project)
+    except Exception:
+        logging.getLogger(__name__).exception("The stored follow-up of turning the check on is left for the retry")
