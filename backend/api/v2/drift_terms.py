@@ -966,6 +966,8 @@ def _look(db, term, ref, name, now, own=None, stored=None):
     mine = 0 if own is None else next((i for i, p in enumerate(photos) if p.intake == own), WINDOW)
     if level:
         reason = CAUTION
+    elif len(judged) < WINDOW:
+        reason = COLLECTING     # also when the input began again after this photo came in
     elif mine >= WINDOW:
         reason = OVERTAKEN
     elif len(photos) - mine < WINDOW:

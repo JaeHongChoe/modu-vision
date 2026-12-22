@@ -2243,6 +2243,12 @@ def test_d1_a_photo_that_was_received_early_needs_200_before_it(ready):
     assert project.judge(early).reason == gate.COLLECTING
 
 
+def test_d1_a_photo_from_before_a_pause_is_told_that_the_input_begins_again(ready):
+    project = ready[0]
+    early = project.photo(normal(1, seed=112)[0])
+    assert project.judge(early, now=project.now + gate.IDLE + 100).reason == gate.COLLECTING
+
+
 def test_d3_a_pass_leaves_only_with_the_end_that_belongs_to_it(ready):
     """Rows put in by a statement of the caller, with every trigger in force, and rows changed without them."""
     project, _ = ready
