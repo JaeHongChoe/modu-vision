@@ -218,7 +218,9 @@ def test_training_preview_and_estimate_never_submit(server, monkeypatch):
             "defects": 0, "minimum": 30, "need": 200, "changeable": True, "enough": None,
             "now": {"ratios": [.75, .25, 0.], "trainPhotos": 0, "trainDefects": 0, "validationDefects": 0,
                     "testDefects": 0},
+            "notice": None,
         },
+        "passLineNotice": None,
     }
     for path in ("/training/preflight", "/training/estimate"):
         assert api.post(base + path, json={"advanced": {"inputSize": 0}}).json()["code"] == "invalid_training_option"

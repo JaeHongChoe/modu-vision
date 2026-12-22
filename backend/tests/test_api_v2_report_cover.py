@@ -122,7 +122,10 @@ def test_deleted_category_model_keeps_class_counts_instead_of_defect_verdicts(se
         assert phrase not in html + sheets + workbook
 
 
-def test_inspection_report_first_page_counts_corrections(server):  # noqa: F811
+def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  # noqa: F811
+    # The arithmetic of the page. Which passes may still leave is asked in test_one_verdict_at_every_exit.py; the
+    # records written here by hand name a model the project does not have.
+    monkeypatch.setattr(inspection, "handout_stops", lambda *_: {})
     api, project, prefix = context(server)
     run_id, model_id = uuid.uuid4().hex, uuid.uuid4().hex
     root = inspection.home(project) / run_id

@@ -110,16 +110,21 @@ def test_summary_counts_current_direct_decisions_and_frozen_categories(server):
         dict(line("new-3", "재검"), source="watch",
              overrideHistory=[{"decision": "NG"}, {"event": "undo", "decision": None}]),
         dict(line("new-4", "합격", human="OK"), source="run", carriedDecision={"decision": "OK"}),
-        dict(line("undone", "합격"), overrideHistory=[{"decision": "NG"}, {"decision": None}]),
+        # A reject taken back does not bring the model's pass back: the record waits for a person.
+        dict(line("undone", "재검", reasons=["REVIEW"]), initialVerdict="합격", initialReasons=["OK"], overrideHistory=[
+            dict(actor="reviewer", at=FIRST, revision=1, event="decision", decision="NG", previous=None),
+            dict(actor="reviewer", at=FIRST, revision=2, event="undo", decision=None, previous="NG")]),
         dict(line("manual", "합격", human="OK"), overrideHistory=[{"decision": "OK"}]),
     ]
     with ledger.connection(directory) as db:
         for row in rows:
             ledger.save(db, dict(row, time=FIRST))
+    api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY)   # the first request compares the records
+    with ledger.connection(directory) as db:
         before = db.execute("select body from mes.decisions order by id").fetchall()
     response = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY)
     assert response.status_code == 200, response.text
-    assert response.json() == dict(inspected=10, passed=3, failed=1, sorted=4, waiting=2,
+    assert response.json() == dict(inspected=10, passed=2, failed=1, sorted=4, waiting=3,
                                    confirmed=4, trial=0, lineLast=FIRST, lastByWatch={"new": FIRST})
     with ledger.connection(directory) as db:
         assert before == db.execute("select body from mes.decisions order by id").fetchall()
