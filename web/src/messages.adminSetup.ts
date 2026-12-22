@@ -97,6 +97,7 @@ export const summary = {
     failed: (n: number) => `전송하지 못한 운영 알림 ${ko(n)}건`,
     retrying: (n: number) => `재전송 대기 중인 운영 알림 ${ko(n)}건`,
     held: (n: number) => `웹훅 전송을 보류한 운영 알림 ${ko(n)}건`,
+    heldNotices: (n: number) => `프로젝트 설정을 읽을 수 없어 보류한 합격 통보 ${ko(n)}건`,
     suspended: (n: number) => `운영 모델의 자동 불합격이 중지된 프로젝트 ${ko(n)}개`,
     blockedMail: (n: number) => `메일 중계 서버 설정 확인이 필요한 프로젝트 ${ko(n)}개`,
     stopped: (n: number) => `멈춘 검사 입력 ${ko(n)}곳`,

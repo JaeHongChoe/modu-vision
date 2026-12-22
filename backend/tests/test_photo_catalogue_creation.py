@@ -9,6 +9,7 @@ import pytest
 from backend.api.v2 import photo_pages, store
 
 STATEMENTS = [text.strip() for text in photo_pages.SCHEMA.split(";") if text.strip()]
+TRIGGERS = {"meta_stale", "meta_revision"}  # every write of the project state is checked by them
 PHOTO = dict(added_at=1.0, label=None, split=None, sha256="0" * 64, file="a.png", original_filename="a.png")
 
 
@@ -111,7 +112,7 @@ def test_a_catalogue_left_half_made_is_completed_when_the_project_is_opened(tmp_
     """What a process that stopped between two statements left behind in earlier versions."""
     project = half_made(tmp_path, made)
     assert opened(project) == (["p_1"], [])
-    assert {statement.split("(")[0].split(" ON ")[0].split()[-1] for statement in STATEMENTS} <= names(project)
+    assert TRIGGERS | {text.split("(")[0].split(" ON ")[0].split()[-1] for text in STATEMENTS} <= names(project)
 
 
 @pytest.mark.parametrize("made", [1, len(STATEMENTS)])
@@ -126,10 +127,10 @@ def test_completing_a_catalogue_keeps_the_photos_it_already_holds(tmp_path):
     project = new_project(tmp_path, ["p_1"])
     opened(project)
     with closing(sqlite3.connect(store.v2_dir(project) / "catalog.sqlite")) as db, db:
-        db.execute("drop index pending_jobs")
+        db.executescript("drop index pending_jobs; drop trigger meta_stale; drop trigger meta_revision;")
         photo_pages.insert_photos(db, dict(p_2=PHOTO))
     assert opened(project) == (["p_1", "p_2"], [])
-    assert "pending_jobs" in names(project)
+    assert {"pending_jobs", *TRIGGERS} <= names(project)
 
 
 def test_a_creation_that_fails_leaves_nothing_behind(tmp_path, monkeypatch):
