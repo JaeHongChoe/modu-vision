@@ -352,8 +352,9 @@ export const assistantLocal = {
     fieldRisk: '표본 확인 비율을 낮추면 사람이 확인하는 사진이 줄어들 수 있습니다.',
     deadline: '이미 뽑은 표본의 기한은 늘어나지 않습니다.',
     hold: '검증이 끝날 때까지는 합격 후보도 사람이 확인합니다.',
+    /** 두 사람 확인은 꺼짐(0) 또는 켜짐(100)이다. 저장된 그 사이 값은 켜짐으로 읽는다 (review_claims.percent) */
     secondChange: (before: number, after: number) =>
-      `${before}% → ${after}%. ${after === 0 ? '두 번째 확인을 중지합니다.' : after < before ? '두 번째 확인을 줄입니다.' : '두 번째 확인을 늘립니다.'}`,
+      `${before ? '켜짐' : '꺼짐'} → ${after ? '켜짐' : '꺼짐'}. ${after === 0 ? '두 번째 확인을 중지합니다. 기다리던 합격도 한 사람의 판정으로 확정됩니다.' : '사람이 내린 합격은 모두 두 번째 확인을 기다립니다.'}`,
     driftSaved: '저장한 허용 범위',
     readFresh: '열어 둔 입력란에는 이전 값이 남을 수 있습니다. 새 탭에서 허용 범위를 확인하십시오.',
     newTab: '새 탭',

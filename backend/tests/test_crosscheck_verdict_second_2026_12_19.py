@@ -10,7 +10,7 @@ import pytest
 
 from backend.api.v2 import carried, decision_records, inspection, line_inference, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401
-from backend.tests.test_carried_decisions import forget_index, ledger, photo, run_id, three_runs
+from backend.tests.test_carried_decisions import earlier_runs, forget_index, ledger, photo, run_id, three_runs
 from backend.tests.test_crosscheck_paths import line_pass
 from backend.tests.test_crosscheck_verdict import (
     decide, goodbad, held_pass, model_pass, passed, stand_in, terminal, upload,
@@ -371,9 +371,13 @@ def test_two_reviewers_same_revision_and_resend_during_commit(reviewers, line, m
 
 def test_interrupted_decision_rolls_back_and_upgrade_resumes(server, monkeypatch):  # noqa: F811
     app, api = server
+    # C1 (round 6): no pass is carried. The copies are made as an earlier release made them (``earlier_runs``),
+    # and the upgrade that is stopped and then resumed ends their passes (``carried_pass_ended``) whatever the
+    # interrupted decision did. Before C1 the copies kept their pass after the rollback and were returned only
+    # by the reversal (``source_decision_changed``).
     _, base, project = goodbad(app, api, "판정 저장 중단")
     stand_in(monkeypatch, held_pass)
-    first, summary, copies = three_runs(api, base)
+    first, summary, copies = earlier_runs(api, base, monkeypatch)
     real = decision_records.run_record
 
     def interrupt(*args, **kwargs):
@@ -385,19 +389,22 @@ def test_interrupted_decision_rolls_back_and_upgrade_resumes(server, monkeypatch
         result = decide(api, first, summary, 1, "NG", 1, override=True)
         assert result.status_code == 503 and result.json()["code"] == "decision_store_busy"
     assert carried.idle(30)
-    _restart(project)
-    assert photo(api, first)["decisionRevision"] == 1
-    assert all(passed(api, copy) == 1 for copy in copies)
-    decide(api, first, summary, 1, "NG", 1, override=True).raise_for_status()
-    assert carried.idle(30)
     forget_index(project)
     stops = iter([False, True])
     with pytest.raises(carried.Stopped):
         carried.ensure(project, announce=True, stop=lambda: next(stops))
     _restart(project)
+    assert photo(api, first)["decisionRevision"] == 1 and photo(api, first)["decision"] == "OK"  # rolled back
     for copy in copies:
         assert surfaces(api, base, copy) == (None, True, 0, 1, "재검", True)
-        assert "원래 검사" in api.get(copy + "/results.csv").content.decode("utf-8-sig")
+        assert photo(api, copy)["returnedFor"] == "carried_pass_ended"
+        assert "합격은 이어받지 않으므로" in api.get(copy + "/results.csv").content.decode("utf-8-sig")
+    decide(api, first, summary, 1, "NG", 1, override=True).raise_for_status()
+    assert carried.idle(30)
+    _restart(project)
+    assert api.get(base + "/operations-status").json()["returnedInheritedDecisions"]["count"] == 2
+    for copy in copies:
+        assert surfaces(api, base, copy) == (None, True, 0, 1, "재검", True)
 
 
 @finding("X14 라인 자동 합격의 미검출을 현장 집계에서 놓칩니다")

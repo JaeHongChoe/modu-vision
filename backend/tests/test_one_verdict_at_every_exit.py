@@ -31,6 +31,7 @@ import pytest
 from backend.api.v2 import (
     carried, decision_records, drift_watch, field_evidence, inspection, inspection_region, opinions, pass_stops, store, verdicts,
 )
+from backend.api.v2.decision_reasons import reason_message
 from backend.api.v2.errors import ApiV2Error
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests.test_api_v2 import png
@@ -80,6 +81,17 @@ class Case:
         self.run = upload(self.api, self.base, ["part.png"])
         self.summary = terminal(self.api, self.run)
         stand.decide(self.api, self.run, self.summary, 1, "OK", 0, visibleMs=600).raise_for_status()
+        return self
+
+    def repeated(self):
+        """As an earlier version left it: the photo took over the pass a person gave to it in another inspection."""
+        self.by_person()
+        with self.monkeypatch.context() as earlier:
+            earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+            self.run = upload(self.api, self.base, ["part.png"])
+            self.summary = terminal(self.api, self.run)
+            row, = self.api.get(self.run + "/photos").raise_for_status().json()["items"]
+        assert row["decisionSourceRun"], row
         return self
 
     @property
@@ -198,6 +210,41 @@ def region_taken_back(case):
     assert not row["regionDecisions"][0]["defectStands"]
 
 
+def switched_on_and_off(case):
+    waiting(case)
+    percent(case.api, case.base, 0)
+
+
+def undone(case):
+    """The person changed their pass to a reject and takes that back: no pass comes back with it (C2)."""
+    stand.decide(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+    _undo(case.api, case, 2)
+
+
+def compared_again(case):
+    """The first start of this version compares every record again."""
+    carried._built.clear()
+    with decision_records.connection(store.v2_dir(case.project)) as db:
+        db.execute("update mes.carry_index set version=4")
+    case.api.get(case.base + "/operations-status").raise_for_status()
+    assert carried.idle(30)
+
+
+def word_taken_back_elsewhere(case):
+    """A person passed the same picture in another inspection, rejected it and took the reject back: it is to be
+    decided again, and weighs on every pass of the picture until it is."""
+    stand._STORED_EVALUATION_PASSES["on"] = False
+    stand_in(case.monkeypatch, held_pass)
+    again = upload(case.api, case.base, ["copy.png"])
+    summary = terminal(case.api, again)
+    stand.decide(case.other, again, summary, 1, "OK", 0, visibleMs=600).raise_for_status()
+    stand.decide(case.other, again, summary, 1, "NG", 1, override=True).raise_for_status()
+    case.other.delete(again + "/photos/1/decision",
+                      params=dict(revision=2, policyRevision=summary["policyRevision"])).raise_for_status()
+    assert carried.idle(30)
+    stand._STORED_EVALUATION_PASSES["on"] = True
+
+
 def not_evaluated(case):
     stand._STORED_EVALUATION_PASSES["on"] = False
 
@@ -235,7 +282,15 @@ STATES = {
         Case.by_person_with_region, region_confirmed, (REVIEW, REVIEW, None)),
     "a person's pass, the confirmed region answered as good by another": (
         Case.by_person_with_region, region_dismissed_by_another, (REVIEW, REVIEW, None)),
-    "a person's pass, the confirmed region taken back": (Case.by_person_with_region, region_taken_back, (PASS, PASS, None)),
+    "a person's pass, the confirmed region taken back": (Case.by_person_with_region, region_taken_back, (REVIEW, REVIEW, None)),
+    # No pass is taken over from another record (C1), none comes back with an undo (C2), and the second check is read
+    # from the present setting (C3).
+    "a pass taken over by an earlier version": (Case.repeated, None, (REVIEW, REVIEW, "carried_pass_ended")),
+    "a pass taken over by an earlier version, compared again": (Case.repeated, compared_again, (REVIEW, REVIEW, None)),
+    "a person's pass, a reject after it taken back": (Case.by_person, undone, (REVIEW, REVIEW, None)),
+    "the second check turned on and off again": (Case.by_person, switched_on_and_off, (PASS, PASS, None)),
+    "the model's pass, a person's word on the same picture taken back": (
+        Case.automatic, word_taken_back_elsewhere, (REVIEW, REVIEW, "conflicting_decisions")),
 }
 
 
@@ -291,15 +346,35 @@ def _stop(row):
 def _then(case, state=None):
     """What a row has to say in the place of the history: the pass, when it is none now and the record still says it."""
     listed, _, reason = case.expected
-    return PASS if listed == REVIEW and (reason or state in WAITING) else None
+    return PASS if listed == REVIEW and (reason or state in ITS_OWN_REASON) else None
 
 
-WAITING = ("waits for its second person",)
+# The record itself says re-check in these states, with a reason of its own: no stop is asked. The reason and what had
+# been said are at every exit all the same. The states of a record that never was a pass, or whose two opinions are both
+# shown (a dispute), are not here.
+ITS_OWN_REASON = {
+    "waits for its second person": pass_stops.SECOND_PERSON,
+    "a pass taken over by an earlier version, compared again": pass_stops.NOT_CARRIED,
+    "a person's pass, a reject after it taken back": verdicts.UNDONE,
+    "a person's pass, the confirmed region taken back": verdicts.UNDONE,
+    "the model's pass, the confirmed region taken back": verdicts.UNDONE,
+    "the model's pass, a region confirmed as a defect": verdicts.REGION_DEFECT,
+    "the model's pass, the confirmed region answered as good by another": verdicts.REGION_DEFECT,
+    "a person's pass, then the same picture rejected in another inspection": verdicts.CONFLICT,
+}
+
+
+def _own(case):
+    """The sentence of a reason that the record itself gives."""
+    code = ITS_OWN_REASON.get(case.state)
+    return code and reason_message(code)
+
+
 # A person's answer took the pass back in the record itself. The photo keeps the model's own word beside it.
 WORDS = {"OK": PASS, "NG": "불합격", "REVIEW": REVIEW, None: None}
 
 
-def _one_word(row, stop, said):
+def _one_word(row, stop, said, own=None):
     """A photo in JSON: no field says pass while the current verdict is none."""
     now = REVIEW if row["needsReview"] or row.get("secondCheck") in ("pending", "unmatched") and row["decision"] != "NG" else WORDS.get(
         row["decision"] or row["verdict"], REVIEW)
@@ -307,6 +382,8 @@ def _one_word(row, stop, said):
         assert "OK" not in (row["verdict"], row["decision"]), row
     if stop:
         assert row["reasonCode"] == stop and row["reasonMessage"] == row["handoutStop"]["message"]
+    elif own:
+        assert row["reasonMessage"] == own, row
     assert (said or None) == (WORDS[row.get("recordedVerdict")] if stop or said else None), row
     return now
 
@@ -320,6 +397,8 @@ def decision_list(case):
 def _ledger_row(case, row):
     if stop := _stop(row):
         assert row["reasons"] == [stop] and [detail["code"] for detail in row["reasonDetails"]] == [stop]
+    elif own := _own(case):
+        assert [detail["message"] for detail in row["reasonDetails"]] == [own], row
     assert row.get("recordedVerdict") == _then(case, case.state), row
     return row["verdict"], _stop(row)
 
@@ -364,17 +443,18 @@ def decision_file(case):
     stop = _named(case, row[pass_stops.HEADING])
     assert row[pass_stops.RECORDED_HEADING] == (_then(case, case.state) or ""), row
     assert not stop or row["사유"] == row[pass_stops.HEADING]
+    assert row["사유"] == (_own(case) or row["사유"]), row
     return row["판정"], stop
 
 
 def photo_list(case):
     row, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
-    return _one_word(row, _stop(row), _then(case, case.state)), _stop(row)
+    return _one_word(row, _stop(row), _then(case, case.state), _own(case)), _stop(row)
 
 
 def photo_rows(case):
     row, = case.api.get(case.run + "/rows").raise_for_status().json()["items"]
-    return _one_word(row, _stop(row), _then(case, case.state)), _stop(row)
+    return _one_word(row, _stop(row), _then(case, case.state), _own(case)), _stop(row)
 
 
 def inspection_file(case):
@@ -385,6 +465,7 @@ def inspection_file(case):
     if said := _then(case, case.state):
         assert row[pass_stops.RECORDED_HEADING] == said, row
     assert not stop or row["재검토 사유"] == row[pass_stops.HEADING]
+    assert row["재검토 사유"] == (_own(case) or row["재검토 사유"]), row
     return row["현재 판정"], stop
 
 
@@ -398,7 +479,11 @@ def report(case):
     tables = report_tables.make_inspection(request, case.project, case.root, datetime.now(timezone.utc))
     table, = [t for t in tables if t.name == "사진별 판정"]
     row = dict(zip(table.columns, table.rows[0]))
-    stop = _named(case, row.get(pass_stops.HEADING))
+    if row["처리 상태"] == "재검토 필요":   # sent back to a person: the record's own reason
+        assert row[pass_stops.HEADING] and row[pass_stops.HEADING] == (_own(case) or row[pass_stops.HEADING]), row
+        stop = None
+    else:
+        stop = _named(case, row.get(pass_stops.HEADING))
     if row["현재 판정"] != PASS:
         assert PASS not in (row["자동 판정"], row["수정 판정"]) and row["처리 상태"] != "처리 완료", row
     if said := _then(case, case.state):
@@ -420,7 +505,7 @@ def _for_the_assistant(answer):
 
 def _told(case, row, reason):
     listed, _, stop = case.expected
-    assert WORDS[row.get("recordedVerdict")] == _then(case, case.state) or not stop and case.state not in WAITING, row
+    assert WORDS[row.get("recordedVerdict")] == _then(case, case.state) or not stop and case.state not in ITS_OWN_REASON, row
     return WORDS[row["verdict"]], stop if stop and reason == stop else None
 
 
@@ -514,6 +599,35 @@ def test_every_count_and_filter_says_the_same(state, reviewers, monkeypatch):
 def test_each_count_and_filter_follows_a_stop(count, reviewers, monkeypatch):
     """One by one, so that none is forgotten when the others agree."""
     _counted("held by the drift watch", (count,), reviewers, monkeypatch)
+
+
+def test_the_cards_the_tabs_and_the_files_of_one_inspection_add_up(reviewers, monkeypatch):
+    """Six photos, the second check on: three wait for a person, one was rejected, two were passed by one person and
+    wait for their second. A waiting pass is a re-check: the cards sum to the total, a tab's number is its rows, and
+    the page, the report and the file say the same number."""
+    from backend.api.v2 import report_tables
+
+    api, _, base, project = reviewers
+    stand_in(monkeypatch, held_pass)
+    percent(api, base, 100)
+    run = upload(api, base, [f"part-{index}.png" for index in range(6)])
+    summary = terminal(api, run)
+    for pid, verdict in ((1, "NG"), (2, "OK"), (3, "OK")):
+        stand.decide(api, run, summary, pid, verdict, 0, override=True, visibleMs=600).raise_for_status()
+    cards = api.get(run).raise_for_status().json()
+    tabs = {verdict: len(api.get(run + "/photos", params=dict(verdict=verdict, current=True)).raise_for_status().json()["items"])
+            for verdict in ("OK", "NG", "REVIEW")}
+    shown = [row["decision"] or row["verdict"] for row in api.get(run + "/photos").raise_for_status().json()["items"]]
+    text = api.get(run + "/results.csv").raise_for_status().content.decode("utf-8-sig")
+    filed = [row["현재 판정"] for row in csv.DictReader(io.StringIO(text))]
+    request = SimpleNamespace(state=SimpleNamespace(), headers={}, app=None, query_params={})
+    monkeypatch.setattr(report_tables, "report_person", lambda request: lambda value: value)
+    monkeypatch.setattr(report_tables, "display_zone", lambda request: timezone.utc)
+    tables = report_tables.make_inspection(request, project, store.v2_dir(project) / "inspections" / run_id(run), datetime.now(timezone.utc))
+    printed = dict(next(t for t in tables if t.name == "보고서 정보").rows)["현재 재검"]
+    assert (shown.count("REVIEW"), filed.count(REVIEW), printed) == (5, 5, 5)
+    counts = {verdict: cards["counts"].get(verdict, 0) for verdict in ("OK", "NG", "REVIEW")}
+    assert counts == tabs == dict(OK=0, NG=1, REVIEW=5) and cards["reviewCount"] == 5
 
 
 @pytest.mark.parametrize("damage", ("no project file", "broken project file", "no settings", "both"))
@@ -1076,20 +1190,19 @@ def test_a_region_confirmed_as_a_defect_takes_the_copy_back_and_is_one_found_def
     said, index, record = state()
     assert [(o.person, o.act) for o in said.counting] == [("member", "region")] and index == [("NG", 1)]
     assert record["verdict"] == REVIEW and len(record["regionHistory"]) == 3
-    # Only its author takes it back. A person's pass stands again; the model's own does not.
+    # Only its author takes it back. No pass stands again with that, the model's or a person's (C2).
     row = answer_region(case, case.other, "dismiss")
-    assert (row["decision"], row["needsReview"]) == ((None, True) if first == "the model's pass" else ("OK", False))
-    assert row["returnedFor"] == ("decision_undone" if first == "the model's pass" else None)
+    assert (row["decision"], row["needsReview"], row["returnedFor"]) == (None, True, "decision_undone")
     assert not state()[0].defect_counts
 
 
 def test_a_region_taken_back_does_not_bring_a_pass_over_a_reject_of_the_same_picture(reviewers, monkeypatch):
-    """Rule 6 for a region answer: the pass it would bring back is compared with everything said since."""
+    """Rule 6 for a region answer: it brings no pass back, whatever was said since."""
     case = Case(reviewers, monkeypatch).by_person_with_region()
     answer_region(case, case.other, "confirm")
     rejected_elsewhere(case)
     row = answer_region(case, case.other, "dismiss")
-    assert row["needsReview"] and row["decision"] is None and row["returnedFor"] == "conflicting_decisions"
+    assert row["needsReview"] and row["decision"] is None and row["returnedFor"] == "decision_undone"
 
 
 def test_a_queued_notice_tells_its_number_and_waits_as_long_as_it_is_told(reviewers, monkeypatch):
@@ -1143,7 +1256,7 @@ def change_answer(case, row):
     listed, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
     words = ("verdict", "decision", "recordedVerdict", "handoutStop", "needsReview")
     assert {key: row.get(key) for key in words} == {key: listed.get(key) for key in words}
-    return _one_word(row, _stop(row), _then(case, case.state)), _stop(row)
+    return _one_word(row, _stop(row), _then(case, case.state), _own(case)), _stop(row)
 
 
 def approval_card(case, tool, revision, *, who="admin", **more):
@@ -1178,7 +1291,6 @@ WAYS_OUT = {
     "inspection.csv_chunks": (inspection_file,),
     "report_tables.make_inspection": (report,),
     "runtime.Runtime": (assistant_photos, assistant_records),
-    "decision_preview._inspection_after": (approval_card,),
     "decision_preview._from_inspection": (approval_card,),
     "line_inference.infer": (line_answer, line_resend),
     # They answer the person who has just decided on a screen, not the line: the record as it now stands.
@@ -1229,37 +1341,33 @@ def later_condition(monkeypatch):
     return add
 
 
-@pytest.mark.parametrize("given", ("own", "person", "repeated"))
+@pytest.mark.parametrize("given", ("own", "person"))
 def test_a_named_condition_reaches_every_exit_of_an_inspected_photo(given, reviewers, monkeypatch, later_condition):
-    """One entry in the list, no change at any caller: no copy and no notice says pass, every list names the reason."""
+    """One entry in the list, no change at any caller: no copy and no notice says pass, every list names the reason.
+    (A pass taken over from another record is stopped by the first entry already: ``STATES``.)"""
     case = Case(reviewers, monkeypatch)
     case.automatic() if given == "own" else case.by_person()
-    if given == "repeated":
-        case.run = upload(case.api, case.base, ["part.png"])   # the same photo again takes the person's decision over
-        case.summary = terminal(case.api, case.run)
-        row, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
-        assert row["decisionSourceRun"], row
     case.expected = (REVIEW, REVIEW, LATER)
     before = {exit.__name__: exit(case) for exit in HANDING_OUT}
     assert set(before.values()) == {PASS}, before
     asked = later_condition()
     assert {exit.__name__: exit(case) for exit in HANDING_OUT} == {exit.__name__: REVIEW for exit in HANDING_OUT}
     assert {exit.__name__: exit(case) for exit in SHOWN} == {exit.__name__: (REVIEW, LATER) for exit in SHOWN}
-    assert ("photo", given) in asked   # the lists ask it of the original of a repeat as well
+    assert ("photo", given) in asked
 
 
-# An undo is a way out too: what it brings back is asked at that moment, of a pass that rests on the model or repeats a
-# decision. The answer to the undo says it at once.
-SINCE_THE_REPEAT = {
-    "nothing": (None, None),
-    "a hold": (lambda case: hold(case.project), "drift_hold"),
-    "a hold that is released": (released_hold, "drift_hold"),
-    "another operating model": (another_model, "model_not_designated"),
-    "another pass criterion": (lambda case: case.settings(passRuleRevision=7), "pass_rule_changed"),
-    "another good label": (lambda case: case.settings(normalRevision=99), "normal_label_changed"),
-    "no good label": (lambda case: case.settings(normalLabelRequired=True), "normal_label_required"),
-    "another inspection region": (lambda case: case.settings(**{inspection_region.KEY: dict(
-        revision=1, include=[dict(kind="rect", points=[[0, 0], [.5, .5]])], exclude=[])}), inspection_region.CHANGED_REASON),
+# An undo is a way out too. It brings no pass back (C2), whatever changed since; the card before it and the answer to it
+# say so at once.
+SINCE_THE_PASS = {
+    "nothing": None,
+    "a hold": lambda case: hold(case.project),
+    "a hold that is released": released_hold,
+    "another operating model": another_model,
+    "another pass criterion": lambda case: case.settings(passRuleRevision=7),
+    "another good label": lambda case: case.settings(normalRevision=99),
+    "no good label": lambda case: case.settings(normalLabelRequired=True),
+    "another inspection region": lambda case: case.settings(**{inspection_region.KEY: dict(
+        revision=1, include=[dict(kind="rect", points=[[0, 0], [.5, .5]])], exclude=[])}),
 }
 
 
@@ -1271,31 +1379,21 @@ def _undo(api, case, revision):
     return answer.json()
 
 
-@pytest.mark.parametrize("since", SINCE_THE_REPEAT)
-def test_an_undo_that_brings_a_repeated_pass_back_is_asked_what_changed_since(since, reviewers, monkeypatch):
-    """A photo repeats a person's pass, a person confirms it, the project changes, and the person takes their own
-    confirmation back. While it was their pass it left; the repeat that stands again does not."""
-    change, reason = SINCE_THE_REPEAT[since]
+@pytest.mark.parametrize("since", SINCE_THE_PASS)
+def test_an_undo_brings_no_pass_back(since, reviewers, monkeypatch):
+    """A person passes the photo, rejects it, the project changes, and the person takes the reject back."""
     case = Case(reviewers, monkeypatch).by_person()
-    case.run = upload(case.api, case.base, ["part.png"])
-    case.summary = terminal(case.api, case.run)
-    row, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
-    assert row["decisionSourceRun"], row
-    stand.decide(case.other, case.run, case.summary, 1, "OK", row["decisionRevision"], override=True,
-                 visibleMs=600).raise_for_status()
-    if change:
+    stand.decide(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+    if change := SINCE_THE_PASS[since]:
         change(case)
-    case.expected = (PASS, PASS, None)
-    assert {exit.__name__: exit(case) for exit in HANDING_OUT} == {exit.__name__: PASS for exit in HANDING_OUT}
-    now = REVIEW if reason else PASS
-    case.expected = (now, now, reason)
-    card = approval_card(case, "undo_inspection", row["decisionRevision"] + 1, who="member")
-    assert card["reviewAfterUndo"] == bool(reason) and card["previous"] == "OK", card
-    back = _undo(case.other, case, row["decisionRevision"] + 1)
-    assert back["decision"] == ("REVIEW" if reason else "OK") and back["decisionSourceRun"], back
-    assert change_answer(case, back) == (now, reason)
-    assert {exit.__name__: exit(case) for exit in HANDING_OUT} == {exit.__name__: now for exit in HANDING_OUT}
-    assert {exit.__name__: exit(case) for exit in SHOWN} == {exit.__name__: (now, reason) for exit in SHOWN}
+    case.state, case.expected = "a person's pass, a reject after it taken back", (REVIEW, REVIEW, None)
+    card = approval_card(case, "undo_inspection", 2)
+    assert card["reviewAfterUndo"] and card["previous"] == "NG", card
+    back = _undo(case.api, case, 2)
+    assert back["decision"] is None and back["returnedFor"] == verdicts.UNDONE, back
+    assert change_answer(case, back) == (REVIEW, None)
+    assert {exit.__name__: exit(case) for exit in HANDING_OUT} == {exit.__name__: REVIEW for exit in HANDING_OUT}
+    assert {exit.__name__: exit(case) for exit in SHOWN} == {exit.__name__: (REVIEW, None) for exit in SHOWN}
 
 
 def test_a_pass_that_is_a_re_check_now_is_confirmed_like_any_other_photo(reviewers, monkeypatch):
@@ -1357,53 +1455,67 @@ def test_the_undo_of_a_settlement_brings_back_the_reject_never_a_pass(reviewers,
     assert row["decision"] == "NG" and _stop(row) is None, row
 
 
-@pytest.mark.parametrize("held", (False, True))
-def test_an_undo_that_brings_a_repeated_line_pass_back_is_asked_of_the_hold(held, reviewers, monkeypatch):
-    from backend.tests.test_review_verdict_third_2026_12_19 import carried_line_pass, confirmer
+def test_an_undo_brings_no_pass_of_a_line_record_back(reviewers, line, monkeypatch):
+    """The same on the line: the list, a resend and the notice say re-check; what the person had said is history."""
+    api, _, base, project = reviewers
+    confirm, send = line
+    case = SimpleNamespace(api=api, base=base, receiver=Receiver(monkeypatch, project))
+    for revision, act in enumerate((GOOD, DEFECT, TAKEN_BACK)):
+        answer = api.put(confirm, json=dict(revision=revision, **act))
+        assert answer.status_code == 200, answer.text
+    assert answer.json()["verdict"] == REVIEW and send().raise_for_status().json()["verdict"] == REVIEW
+    assert line_notice(case) == REVIEW and line_list(case) == (REVIEW, None)
+    row, = _list_rows(case)
+    assert row["recordedVerdict"] == PASS and row["humanVerdict"] is None, row
+
+
+def test_a_line_pass_taken_over_by_an_earlier_version_says_why_it_is_none(reviewers, monkeypatch):
+    """Before the comparison of the first start the entry ``not_repeated`` stops it, after it the record says so itself."""
+    from backend.tests.test_review_verdict_third_2026_12_19 import carried_line_pass
 
     case = Case(reviewers, monkeypatch).by_person()
-    item = carried_line_pass(case.project, monkeypatch, case.run, png(dot=0), "line-pass")
+    with monkeypatch.context() as earlier:
+        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        item = carried_line_pass(case.project, monkeypatch, case.run, png(dot=0), "line-pass")
     assert item["verdict"] == PASS and item["carriedDecision"], item
-    answer = confirmer(case.api, case.base, monkeypatch, "line-pass")
-    assert answer("alice", 0, "OK").json()["verdict"] == PASS
-    if held:
-        hold(case.project)
-    assert line_notice(case) == PASS   # her own pass
-    back = answer("alice", 1, None).json()
-    assert back["verdict"] == PASS and back["carriedDecision"], back
-    assert line_notice(case) == (REVIEW if held else PASS)
-    assert line_list(case) == ((REVIEW, "drift_hold") if held else (PASS, None))
+    for stop, happen in ((pass_stops.NOT_CARRIED, None), (None, compared_again)):
+        if happen:
+            happen(case)
+            assert line_notice(case) == REVIEW
+        assert line_list(case) == (REVIEW, stop)   # no notice leaves before the comparison
+        row, = _list_rows(case)
+        assert (row["reasons"], row["recordedVerdict"]) == ([pass_stops.NOT_CARRIED], PASS), row
 
 
 # Every condition of ``pass_stops.CONDITIONS`` against every kind of pass: it is asked, or the reason why not stands here.
 # A new condition that leaves a kind out fails until its row says why. The exits need no row of their own: each asks the
 # whole list (the tests above and below), whatever is in it.
 LOOKED = "a person looked at the part and decided; a change of the model or the settings says nothing about that"
-RESTS_ON_A_PERSON = "it repeats a person's decision, not the model's own pass"
 IN_THE_RECORD = "the record itself says re-check then (``verdicts.line``), in every list as well"
 ASKED_BY_THE_LINE = "the entry ``line`` asks it, from the policy kept with the answer"
-FOR_THE_LINE = "not asked today: fx-linehard-1 brings the questions of a repeated line pass as entries at its turn"
 OF_THE_LINE = "the question of a line answer; the entries of an inspected photo ask the same one by one"
+NOT_REPEATED = "no pass is taken over from another record (C1): the entry ``not_repeated`` stands first and stops each"
+OF_ITS_OWN = "it rests on no other record"
 line_own, line_repeated, line_person = ((pass_stops.LINE, by) for by in (pass_stops.OWN, pass_stops.REPEATED, pass_stops.PERSON))
 photo_own, photo_repeated, photo_person = ((pass_stops.PHOTO, by) for by in (pass_stops.OWN, pass_stops.REPEATED, pass_stops.PERSON))
 KINDS = {line_own, line_repeated, line_person, photo_own, photo_repeated, photo_person}
-JUDGED_BY = {line_own: ASKED_BY_THE_LINE, line_repeated: FOR_THE_LINE, line_person: LOOKED, photo_person: LOOKED}
+REPEATS = {line_repeated: NOT_REPEATED, photo_repeated: NOT_REPEATED}
+JUDGED_BY = {**REPEATS, line_own: ASKED_BY_THE_LINE, line_person: LOOKED, photo_person: LOOKED}
 NOT_ASKED = {
-    "second_person": {line_own: IN_THE_RECORD, line_repeated: IN_THE_RECORD, line_person: IN_THE_RECORD,
-                      photo_own: "nobody decided: there is no second person to wait for",
-                      photo_repeated: "while its original waits the repeat is taken back (``carried.supported``)"},
+    "not_repeated": dict.fromkeys((line_own, line_person, photo_own, photo_person), OF_ITS_OWN),
+    "second_person": {**REPEATS, line_own: IN_THE_RECORD, line_person: IN_THE_RECORD,
+                      photo_own: "nobody decided: there is no second person to wait for"},
     "basis": JUDGED_BY,
     "settings": JUDGED_BY,
     "inspection_region": JUDGED_BY,
-    "change_watch": {line_person: LOOKED, photo_person: LOOKED},
-    "line": {line_repeated: FOR_THE_LINE, line_person: LOOKED, photo_own: OF_THE_LINE, photo_repeated: OF_THE_LINE,
-             photo_person: OF_THE_LINE},
-    "stored_evaluation": {**JUDGED_BY, line_repeated: RESTS_ON_A_PERSON, photo_repeated: RESTS_ON_A_PERSON},
-    "region_evaluated": {**JUDGED_BY, line_repeated: RESTS_ON_A_PERSON, photo_repeated: RESTS_ON_A_PERSON},
-    "field_evidence": {**JUDGED_BY, line_repeated: RESTS_ON_A_PERSON, photo_repeated: RESTS_ON_A_PERSON},
+    "change_watch": {**REPEATS, line_person: LOOKED, photo_person: LOOKED},
+    "line": {**REPEATS, line_person: LOOKED, photo_own: OF_THE_LINE, photo_person: OF_THE_LINE},
+    "stored_evaluation": JUDGED_BY,
+    "region_evaluated": JUDGED_BY,
+    "field_evidence": JUDGED_BY,
     "rejected_elsewhere": {
+        **REPEATS,
         line_own: "the answer is taken back when somebody rejects the picture, and compared again at each resend",
-        line_repeated: "the same: what it repeated no longer stands (``carried.supported``)",
         line_person: "not asked today: a later reject of the same picture elsewhere is for fx-linehard-1 at its turn"},
 }
 

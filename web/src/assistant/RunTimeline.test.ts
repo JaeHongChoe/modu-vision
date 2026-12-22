@@ -1186,8 +1186,9 @@ it('표본 확인 비율을 줄여도 두 사람 확인이 더 크면 그 비율
     '표본 확인 기한 · 48시간 → 48시간',
     '검증될 때까지 보류 (기본) → 불량 검증 없음 · 합격 허용',
     '불량이 합격으로 나갈 수 있습니다',
-    '두 사람 확인 37%',
-    '60% → 37%',
+    // 두 사람 확인은 꺼짐 또는 모든 합격이다. 이전 판이 저장한 37%는 켜짐(100%)으로 읽는다.
+    '두 사람 확인 켜짐',
+    '100% → 100%',
   ])
     expect(result).toContain(item);
   for (const [sampleScope, description] of [
@@ -1226,10 +1227,11 @@ it('두 사람 확인 중지와 불합격 표본이 줄어드는 범위를 구�
   };
   const html = roleChange('review_settings', target);
   for (const item of [
-    '다시 확인할 비율 · 81% → 0%',
+    // 저장된 81%는 켜짐으로 읽는다 (이 판의 두 사람 확인은 꺼짐 또는 모든 합격)
+    '두 사람 확인 · 켜짐 → 꺼짐',
     '두 번째 확인을 중지합니다.',
     '표본 확인 비율 10%',
-    '81% → 10%',
+    '100% → 10%',
   ])
     expect(html).toContain(item);
   expect(html).not.toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
@@ -1249,7 +1251,8 @@ it('두 사람 확인 중지와 불합격 표본이 줄어드는 범위를 구�
   expect(explicit).not.toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
   const unchangedRate = roleChange('review_settings', { ...target, otherSamplePercent: 99 });
   expect(unchangedRate).toContain('두 번째 확인을 중지합니다.');
-  expect(unchangedRate).toContain('99% → 99%');
+  // 저장된 81%는 켜짐(100%)으로 읽으므로 실제 불합격 표본은 100%에서 99%가 된다.
+  expect(unchangedRate).toContain('100% → 99%');
   expect(unchangedRate).not.toContain('낮아질 수 있습니다.');
   expect(roleChange('review_settings', { ...target, otherSamplePercent: 0 })).toMatch(
     /<button[^>]*disabled[^>]*>승인하고 실행/,

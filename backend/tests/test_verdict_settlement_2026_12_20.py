@@ -61,14 +61,20 @@ def test_a_photo_disagreement_waits_until_a_manager_settles_it_with_a_reason(rev
     history = ledger(api, base)[run_id(run) + "-1"]["overrideHistory"]
     assert (history[-1]["event"], history[-1]["decision"], history[-1]["reason"]) == ("settlement", None, REASON)
 
-    # The reject's author takes it back: a pass, without a second settlement and without a further check of it.
+    # The reject's author takes it back. No undo brings a pass back (rule 6), the settled one included: the photo waits
+    # until a person states a pass again, without a second settlement.
     back = other.delete(f"{run}/photos/1/decision", params=dict(revision=3, policyRevision=summary["policyRevision"]))
     assert back.status_code == 200, back.text
-    assert (back.json()["decision"], back.json()["needsReview"]) == ("OK", False), back.json()
+    assert (back.json()["decision"], back.json()["needsReview"], back.json()["returnedFor"]) == (
+        None, True, "decision_undone"), back.json()
+    _restart(project)
+    shown = surfaces(api, base, run)
+    assert shown[2] == 0 and shown[4] != "합격" and shown[5], shown
+    decide(api, run, summary, 1, "OK", 4).raise_for_status()
     _restart(project)
     shown = surfaces(api, base, run)
     assert (shown[0], shown[1], shown[2], shown[4], shown[5]) == ("OK", False, 1, "합격", False), shown
-    again = settle(api, run, summary, "NG", 4)
+    again = settle(api, run, summary, "NG", 5)
     assert (again.status_code, again.json()["code"]) == (409, "nothing_to_settle"), again.text
 
 
@@ -125,7 +131,11 @@ def test_a_line_disagreement_waits_in_review_until_a_manager_settles_it(reviewer
     assert (said["settlement"]["last"]["decision"], said["settlement"]["last"]["reason"]) == ("OK", REASON), said
     assert send().raise_for_status().json()["verdict"] != "합격"
     back = other.put(url, json=dict(revision=3, verdict=None))   # the reject's author takes it back
-    assert back.status_code == 200 and back.json()["verdict"] == "합격", back.text
+    assert back.status_code == 200 and back.json()["verdict"] == "재검", back.text   # rule 6: a pass is stated again
+    _restart(project)
+    assert send().raise_for_status().json()["verdict"] == "재검"
+    stated = api.put(url, json=dict(revision=4, verdict="OK", **STATED))
+    assert stated.status_code == 200 and stated.json()["verdict"] == "합격", stated.text
     _restart(project)
     record = ledger(api, base)["line-pass"]
     assert (record["verdict"], record["humanVerdict"]) == ("합격", "OK")

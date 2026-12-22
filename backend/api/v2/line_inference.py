@@ -1000,35 +1000,6 @@ def line_action(item, user, verdict, *, percent=0, decision_id=None, checked=Fal
     return event
 
 
-def restore_held(db, state, item, out, decision_id, event):
-    """When an undo on a line record brings back a person's pass: why a decision made now would not give that
-    pass, or None. A person's word against passing the same picture anywhere (an inspection, a repeat, another
-    line record: compared as a resend of the record is, ``contradicted``), or the record drawn for the
-    two-person check (an earlier decision on it waited for a second person, or the percentage in force now draws
-    this action) while nobody else agreed with that pass. The first holds an agreed pass too, as on a photo."""
-    standing = out["standing"]
-    decision = standing["decision"] if standing["kind"] == "decided" else None
-    if not (decision and verdicts.passes(decision) and decision["kind"] == verdicts.DECIDE):
-        return None
-    row = db.execute("select pixels from mes.line_words where id=?", (decision_id,)).fetchone()
-    word = repeats.standing(db, row[0] if row else None, item.get("name"), trial=False, sorting=False,
-                            line=decision_id, state=state, deleted=inspection.deleted_run_ids(state))
-    if verdicts.against_pass(word):
-        found = word["row"] or {}
-        return dict(kind="same_picture", decision=found.get("decision"),
-                    **({"sourceRun": found["run"]} if found.get("run") else {}),
-                    **({"line": found["line"]} if found.get("line") else {}))
-    if standing["agreed"] is not None:
-        return None
-    history = item.get("overrideHistory") or []
-    drawn = any(isinstance(entry, dict) and entry.get("secondCheck") for entry in history[:-1])
-    percent = state.get("secondCheckPercent", 0)
-    if not decision.get("confirms") and (drawn or (percent and review_claims.second_key(
-            "line", decision_id, event["revision"], percent))):
-        return dict(kind="second_check")
-    return None
-
-
 def undo_records(item, user):
     """What an undo by ``user`` would record on a line record: ``undo`` for their own decision,
     ``disagreement`` for anyone else's (it is not taken back), None when there is nothing to undo."""
@@ -1085,7 +1056,7 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
         # Nobody saw a photo of this part. Turning it into a pass says that the part itself was checked, and
         # how. Confirming a pass the line was already given makes nothing more lenient and needs no statement.
         checked = basis == "part" and body.verdict == "OK" and bool(body.partChecked and body.note.strip())
-        event = line_action(item, user, body.verdict, percent=state.get("secondCheckPercent", 0),
+        event = line_action(item, user, body.verdict, percent=review_claims.percent(state),
                             decision_id=decision_id, checked=checked, note=body.note.strip(), unreadable=unreadable)
         if basis == "part" and body.verdict == "OK" and item.get("verdict") != "합격" and not checked:
             raise ApiV2Error(422, "part_check_required", PART_CHECK_UNREADABLE if unreadable else PART_CHECK)
@@ -1099,13 +1070,6 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
         history.append(event)
         out, returned = repeats.derive_line(db, item, deleted=lambda: inspection.deleted_run_ids(state),
                                             task=project.get("task"))
-        if body.verdict is None and (held := restore_held(db, state, item, out, decision_id, event)):
-            # The pass the undo brings back is no pass now (``verdicts`` rule 8): recorded with the undo, so every
-            # later derivation (a restart, a resend) reads the same.
-            event["act"]["held"] = held
-            out, again = repeats.derive_line(db, item, deleted=lambda: inspection.deleted_run_ids(state),
-                                             task=project.get("task"))
-            returned = returned or again
         if body.verdict is None:
             event["decision"] = item.get("humanVerdict")   # what stands after it, as screens and reports show
             if out["standing"]["kind"] == "decided":

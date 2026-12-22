@@ -4408,7 +4408,7 @@ export type SnapshotChoice = {
 };
 
 export type SourceDecisionChanged = {
-  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source";
+  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended";
   at: string;
   carriedDecision?: CarriedDecision | null;
 };
@@ -4884,7 +4884,7 @@ export type WithdrawnLinePass = {
   decisionId: string;
   name?: string | null;
   partId?: string | null;
-  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | null;
+  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | null;
   at?: string | null;
   reviewable?: boolean;
 };

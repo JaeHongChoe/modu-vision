@@ -665,7 +665,7 @@ def work(request, project, root):
                 if prior:
                     # Holds and regions come from the earlier inspection; decisions only from the people's current word.
                     carry.inherit(facts, (prior[2], None), prior[1])
-                word = carried.standing(db, None, item["name"], own=root.name,
+                word = carried.standing(db, None, item["name"], exclude=(root.name, item["id"]),
                                         deleted=deleted_run_ids(store.metadata(project)[0]), **use)
                 carried.apply(project, facts, word)
                 if prior or facts["needsReview"]:
@@ -740,7 +740,7 @@ def work(request, project, root):
                     # What the people who decided this photo say now, read with the commit it leads to. A pass that
                     # still waits for its second person is no decision to repeat yet (``state``, as on the line).
                     word = carried.standing(db, (details or {}).get("pixels"), row["name"],
-                                            fingerprint=(details or {}).get("fingerprint"), own=root.name,
+                                            fingerprint=(details or {}).get("fingerprint"), exclude=(root.name, row["id"]),
                                             deleted=deleted_run_ids(current_state), state=current_state,
                                             trial=bool(recipe.get("trial")), sorting=recipe.get("mode") == "sorting")
                     decided = bool(prior) or word["kind"] is not None
@@ -957,7 +957,7 @@ def freeze_policy(project, model_id, folder=None, *, defer=False):
         fieldPendingHours=state.get("fieldPendingHours", 24),
         fieldAuditPercent=state.get("fieldAuditPercent", field_evidence.DEFAULT_AUDIT_PERCENT),
         goodOnlyStartingMode=state.get("goodOnlyStartingMode", field_evidence.DEFAULT_GOOD_ONLY_MODE),
-        secondCheckPercent=state.get("secondCheckPercent", 0),
+        secondCheckPercent=review_claims.percent(state),
         photos={},
         labels=sorted(set(state.get("labels", [])) | set(counts.get("labels", {})),key=str.casefold),
         normal_aliases=state.get("normal_aliases", []),
@@ -1601,7 +1601,11 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
         has_log = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='decisions'").fetchone()
         decision_version = db.execute("SELECT coalesce(max(rowid),0) FROM decisions").fetchone()[0] if has_log else 0
         waiting = set()   # the passes that wait for their second person, already counted as waiting below
-        if check_state is not None and has_log:
+        # The records are read; the setting is read now, never before them (R6-26).
+        check_state = review_claims.read_after(project, check_state)
+        # A run without its decision history (an earlier version's) is still counted: its persons' passes are
+        # unmatched, as the ledger says of them (R6-12).
+        if check_state is not None:
             if checks := review_claims.inspection_check_progress(db, check_state, root.name):
                 recipe["secondChecks"] = checks
             if recipe["mode"] != "sorting" and (waiting := review_claims.unconfirmed_passes(db, check_state, root.name)):
@@ -1935,20 +1939,22 @@ def handout_stops(db, stops, spec, jid, rows, waiting):
 SAID = ("decision", "verdict")   # the words of a photo: a person's counts before the model's
 
 
-def current_verdicts(db, project, jid, items, *, ledger=None):
+def current_verdicts(db, project, jid, items, *, reader=None, ledger=None):
     """Give each photo that is shown the verdict of now (``pass_stops``). A pass that was returned to a person, waits
     for its second person or is held by something since is re-check with the reason; what was said at the time goes to
     ``recordedVerdict``.
     The last step of an answer: whatever else is attached reads the decision as it is recorded.
+    ``reader``: a person who is to decide without knowing what was said (``blind_reader``): not told of a pass taken back.
     ``ledger``: a connection with the decision ledger attached (``db`` itself inside a change)."""
-    passes = [item for item in items if (item.get("decision") or item.get("verdict")) == "OK"]
+    ended = {item["id"] for item in items if item.pop("saidPass", False) and not reader}
+    passes = [item for item in items if item["id"] in ended or (item.get("decision") or item.get("verdict")) == "OK"]
     spec = json.loads(db.execute("select spec from run").fetchone()[0]) if passes else {}
     if not passes or spec.get("mode") == "sorting":
         return
     asked = []
     for item in passes:
         if item.get("needsReview"):
-            pass_stops.put(item, True, SAID)   # it names its own reason
+            pass_stops.put(item, True, SAID, ended=item["id"] in ended)   # it names its own reason
         elif item.get("secondCheck") in review_claims.UNCONFIRMED:
             code = pass_stops.SECOND_PERSON
             if item.get("decision") is not None:   # a blind reader is not told what the first person said
@@ -2002,7 +2008,7 @@ def inspection_results(
         attach_region_answers(db, request, items)
         attach_second_checks(db, request, jid, items)
         attach_undo_records(db, request, items)
-        current_verdicts(db, routes._project(request), jid, items)
+        current_verdicts(db, routes._project(request), jid, items, reader=getattr(request.state, "blind_reader", None))
         return items
 
     with connection(root) as db:
@@ -2010,6 +2016,10 @@ def inspection_results(
             inspection_counts.ensure_review_order(db)
         db.execute("BEGIN")
         spec = json.loads(db.execute("SELECT spec FROM run").fetchone()[0])
+        if hasattr(request.state, "inspection_check_state"):
+            # Read after the run's records: a setting read before them never counts their pass (R6-26).
+            request.state.inspection_check_state = review_claims.read_after(
+                routes._project(request), request.state.inspection_check_state)
         if before is not None and (not awaitingSecond or after):
             raise ApiV2Error(422, "invalid_filter", "두 사람 확인 대기의 이전 쪽은 첫 사진 번호로만 조회하십시오.")
         if awaitingSecond:
@@ -2206,6 +2216,8 @@ def photo_view(db, root, project_id, item, spec=None, *, reviews=None):
         if note:
             item["closureReason"] = note[0]
     returned = details.get("returnedFor") if details.get("needsReview") and code == "changed_evidence" else None
+    if returned and details.get("saidPass"):
+        item["saidPass"] = True   # for ``current_verdicts``, which takes it out again
     return dict(item, reasonCode=code, returnedFor=returned,
                 reasonMessage=reason_message(returned or code, item.get("fieldAssignment")) if code else None, needsReview=details.get("needsReview", False), decisionSourceRun=details.get("sourceRun"),
                 decisionSourcePhotoId=details.get("sourcePhotoId") if details.get("sourceRun") else None,
@@ -2474,28 +2486,10 @@ def photo_action(db, project, jid, pid, spec, trial, user, *, decision=None, clo
         meta["seq"] = seq
     event = dict(rev=revision, actor=user, at=at, **meta)
     facts = dict(hold=False) if decision is not None else None
+    # Rule 6 of ``verdicts``: an undo never brings a pass back (the derivation holds it), so nothing about
+    # the same picture elsewhere is looked up or recorded with it.
     out = history.derive([event], facts)
-    if meta["kind"] == verdicts.UNDO:
-        standing = history.standing([event])
-        if (standing["kind"] == "decided" and verdicts.passes(standing["decision"])
-                and not history.facts["withdrawn"]):
-            held = word_against(db, project, jid, pid, raw["name"], details, trial, standing["decision"])
-            if held:
-                meta["held"] = event["held"] = held
-                out = history.derive([event], facts)
     return history, event, meta, out
-
-
-def word_against(db, project, jid, pid, name, details, trial, decision):
-    """Rule 6 of ``verdicts``, for a pass (``decision``) that is brought back now: a reject, a disagreement or a pass
-    that waits for its second person on the same picture anywhere (another inspection, another photo of this one, a
-    line record) holds it. Returns what stands against it, or None."""
-    state = store.metadata(project)[0]
-    word = carried.standing(
-        db, (details or {}).get("pixels"), name, trial=trial, exclude=(jid, pid), state=state,
-        deleted=deleted_run_ids(state), sorting=bool(decision.get("sorting")),
-        fingerprint=(details or {}).get("fingerprint"))
-    return dict(carried.origin(word["row"]), decision=word["row"]["decision"]) if verdicts.against_pass(word) else None
 
 
 def change_decision(request, project_id, jid, pid, decision, revision, expected_policy, override=False, *,
@@ -2592,7 +2586,7 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         attach_region_answers(db, request, [result])
         attach_second_checks(db, request, jid, [result])
         attach_undo_records(db, request, [result])
-        current_verdicts(db, project, jid, [result], ledger=db)
+        current_verdicts(db, project, jid, [result], reader=getattr(request.state, "blind_reader", None), ledger=db)
         return result
 
     # Undo and overrides (including a second-person disagreement) take their own turn.
@@ -2644,15 +2638,8 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
         region.update(decision=body.decision, sourceRun=None, reviewer=user, reviewedAt=at)
         carry.write(db, pid, details, seq=carried.next_seq(db))
         history = read()
-        standing, out = history.standing(), history.derive()
-        if (item["decision"] is None and standing["kind"] == "decided" and verdicts.passes(standing["decision"])
-                and not history.facts["withdrawn"]):
-            # The answer takes the last confirmed defect back and brings a person's pass with it (rule 6).
-            held = word_against(db, project, jid, pid, item["name"], details, trial, standing["decision"])
-            if held:
-                carry.hold_answer(db, pid, held)
-                history = read()
-                out = history.derive()
+        # Taking the last confirmed defect back brings no pass back either (``verdicts`` rule 6).
+        out = history.derive()
         out = return_unsupported(db, project, jid, pid, history, out, details, trial, decision_revision(db, item) + 1, at)
         details = photo_history.write(db, pid, out, details)
         carried.reindex(project, db, jid, pid, item["name"], out, details, trial=trial, actor=user,
@@ -2666,7 +2653,7 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
         attach_region_answers(db, request, [result])
         attach_second_checks(db, request, jid, [result])
         attach_undo_records(db, request, [result])
-        current_verdicts(db, project, jid, [result], ledger=db)
+        current_verdicts(db, project, jid, [result], reader=getattr(request.state, "blind_reader", None), ledger=db)
         return result
 
 
@@ -2764,6 +2751,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
         db.row_factory = sqlite3.Row
         db.execute("begin")
         spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        check_state = review_claims.read_after(project, check_state)   # after the records (R6-26)
         trial = spec.get("trial")
         sorting = spec.get("mode") == "sorting"
         if not sorting:
@@ -2790,11 +2778,12 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
         writer.writerow(header)
         yield out.getvalue().encode("utf-8-sig")
         if table_exists(db, "evidence"):
-            cursor = db.execute(f"""select p.*, {PASS_FACTS}, json_extract(e.details, '$.returnedFor') as returned
+            cursor = db.execute(f"""select p.*, {PASS_FACTS}, json_extract(e.details, '$.returnedFor') as returned,
+                                           json_extract(e.details, '$.saidPass') as said_pass
                                     from photos p left join evidence e on e.pid=p.id
                                     where p.result is not null order by p.id""")
         else:
-            cursor = db.execute("select *, 0 as blocked, null as issue, null as model_issue, null as returned, null as source_run, null as pixels from photos where result is not null order by id")
+            cursor = db.execute("select *, 0 as blocked, null as issue, null as model_issue, null as returned, null as said_pass, null as source_run, null as pixels from photos where result is not null order by id")
         while batch := cursor.fetchmany(256):
             if show_checks:
                 ids = [row["id"] for row in batch if row["decision"]]
@@ -2831,7 +2820,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                     unconfirmed = (not masked and show_checks and item.get("decision") == "OK"
                                    and checks.get(row["id"]) in review_claims.UNCONFIRMED)
                     stop = stopped.get(row["id"])
-                    pass_stops.put(item, blocked or masked or unconfirmed or stop, SAID)
+                    pass_stops.put(item, blocked or masked or unconfirmed or stop, SAID, ended=blocked and row["said_pass"] and not reader)
                     current = label("REVIEW" if blocked or masked else (item.get("decision") or item.get("verdict")))
                     for key in ("verdict", "decision"):
                         if item.get(key) is not None:
@@ -3016,6 +3005,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
     copied = {}
     missing = 0
     passes = []
+    pass_files = []   # (photo, file name) in the copy's pass folder, recorded with the publication
     try:
         from .lifecycle import check_space
 
@@ -3037,7 +3027,9 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                     missing += 1
                     continue
                 with child_directory(stage_fd, label) as dest:
-                    copy_file(src, dest, copy_photo_name(dest, f"{prefix}{pid}-", name))
+                    copy_file(src, dest, file_name := copy_photo_name(dest, f"{prefix}{pid}-", name))
+                if label == LABEL["OK"]:
+                    pass_files.append((pid, file_name))
                 copied[label] = copied.get(label, 0) + 1
             if not copied:
                 raise ApiV2Error(409, "copy_originals_missing",
@@ -3064,7 +3056,13 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                     # folder would hold it.
                     raise ApiV2Error(409, "copy_results_changed",
                                      "복사 중 검사 결과가 바뀌어 복사본을 저장하지 않았습니다. 최신 판정을 확인한 뒤 다시 복사하십시오.")
+                # The copy is an export of this moment. Its pass files are recorded in the same transaction, so a
+                # later reject, undo or turning the two-person check on moves them to this copy's review folder
+                # (``live_copies.take_back``).
+                if spec["mode"] != "sorting" and pass_files:
+                    live_copies.exported(db, snapshot, folder, pass_files)
                 os.rename(stage, snapshot, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+                db.commit()
     finally:
         shutil.rmtree(stage, dir_fd=parent_fd, ignore_errors=True)
     return dict(folder=folder, snapshot=snapshot, copied=copied)

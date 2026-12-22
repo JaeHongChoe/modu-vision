@@ -254,9 +254,3 @@ def write(db, pid, details, *, seq=None):
                        (pid,region["evidenceHash"],old.get("decision"),region["decision"],region.get("reviewer"),
                         region["reviewedAt"],json.dumps(dict(after=after or 0, seq=seq))))
     db.execute("insert or replace into evidence values(?,?)", (pid, json.dumps(details)))
-
-
-def hold_answer(db, pid, held):
-    """What stood against the pass that the latest region answer of this photo brought back (``verdicts`` rule 6)."""
-    db.execute("""update main.region_decisions set place=json_set(place,'$.held',json(?))
-                  where id=(select max(id) from main.region_decisions where pid=?)""", (json.dumps(held), pid))

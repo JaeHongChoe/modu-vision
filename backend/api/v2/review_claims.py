@@ -1,6 +1,5 @@
 """Resolve effective review ownership consistently at every access boundary."""
 
-import hashlib
 import json
 from collections import deque
 from datetime import datetime, timedelta, timezone
@@ -99,12 +98,24 @@ def active_claim(state, item, at=None):
     return claim
 
 
+def consents(check, first):
+    """Whether a recorded second opinion is a second person's agreement with ``first``'s decision, read
+    strictly: two account names, each present and not empty after trimming, that differ after trimming, and an
+    agreement whose own verdict (when the second person gave one) is the first decision. Anything else is no
+    agreement: the decision still waits for its second person."""
+    from .verdicts import two_people
+
+    if not isinstance(check, dict) or not two_people(first, check.get("who")):
+        return False
+    return check.get("action") == "disagree" or check.get("verdict") in (None, check.get("decision"))
+
+
 def second_check_matches(check, key, jid, row):
     """Only a second opinion on this exact affirmative revision can be attributed to a person."""
     if not isinstance(check, dict) or row["event"] != "decision" or not row["decision"]:
         return False
-    who, first = check.get("who"), row["actor"]
-    if (not isinstance(who, str) or not who.strip() or not first or who == first
+    first = row["actor"]
+    if (not consents(check, first)
             or check.get("action") not in ("agree", "disagree")
             or check.get("kind") != "second" or check.get("source") != "inspection"
             or check.get("id") != key or check.get("item") != key
@@ -119,95 +130,49 @@ def second_check_matches(check, key, jid, row):
         return False
 
 
+ON = 100   # the two-person check of this release: off (0) or every pass (100)
+
+
+def percent(state):
+    """The two-person check as it is read everywhere: 0 (off) or 100 (every person's pass waits for a second
+    person). The setting keeps its stored name and number (``secondCheckPercent``); an earlier version's 1 to 99,
+    and a value that cannot be read, are read as 100. Only an absent setting or 0 is off."""
+    value = (state or {}).get("secondCheckPercent", 0)
+    return 0 if type(value) is int and value == 0 else ON
+
+
 def second_key(kind, identifier, revision, percent):
-    key = f"{kind}/{identifier}/{revision}"
-    return key if percent == 100 or int(hashlib.sha256(key.encode()).hexdigest(), 16) % 100 < percent else None
-
-
-def _instant(text):
-    try:
-        moment = datetime.fromisoformat(text)
-    except (TypeError, ValueError):
-        return None
-    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
-
-
-# The last answers of ``percent_trail``, each with a copy of the entries it was read from. A list's identity only
-# finds the slot; the answer is used only when that copy equals the history asked about, entry by entry.
-_trails = {}
-_TRAILS_KEPT = 4
-
-
-def percent_trail(state):
-    """The recorded changes of the two-person percentage, oldest first, as ``(instant, percentage before it)``,
-    and the instant before which the record may be incomplete (None when it is complete).
-
-    Every change is recorded in the project's access record (``access.audit``). An earlier version trimmed that
-    record beyond ``access.HISTORY_LIMIT`` entries without keeping these changes, so a record at that size says
-    nothing about decisions older than its first entry.
-
-    Many decisions are drawn from one state, so the answer is kept with the entries it was read from and given
-    again only for a history equal to them (every entry, every field): another project's history, or the same
-    project's after a restore, is read anew whatever its length and end times. ``access.audit`` only appends new
-    entries and trims old ones; nothing changes an entry in place."""
-    from .access import HISTORY_LIMIT, PERCENT_EVENT
-
-    history = state.get("accessHistory") or []
-    if not isinstance(history, list):
-        history = []
-    kept = _trails.get(id(history))
-    if kept is not None and kept[0] == history:
-        return kept[1]
-    changes = []
-    for entry in history:
-        if isinstance(entry, dict) and entry.get("event") == PERCENT_EVENT:
-            moment, previous = _instant(entry.get("at")), entry.get("previous")
-            if moment is not None and type(previous) is int:
-                changes.append((moment, previous))
-    changes.sort(key=lambda change: change[0])
-    first = history[0].get("at") if history and isinstance(history[0], dict) else None
-    start = _instant(first) if len(history) >= HISTORY_LIMIT else None
-    if start is None and len(history) >= HISTORY_LIMIT:
-        start = datetime.max.replace(tzinfo=timezone.utc)   # an unreadable record: nothing is known
-    found = (tuple(changes), start)
-    if len(_trails) >= _TRAILS_KEPT:
-        _trails.clear()
-    _trails[id(history)] = (list(history), found)
-    return found
-
-
-def draw_percent(state, at):
-    """The percentage a person's inspection decision made at ``at`` is drawn with for the two-person check: the
-    highest one in force at any time from that decision until now (the one in force then, every one set since,
-    and the current one). The draw is monotone in the percentage (``second_key``), so a decision drawn once
-    stays drawn whatever the percentage does later: lowering it only affects decisions made afterwards, and
-    raising it also draws earlier decisions, for good. The record of changes holds every percentage that was
-    in force (each change keeps the one before it), so no flag is stored on the decision.
-    A decision whose time cannot be read, or that is older than an incomplete record, is read as drawn."""
-    current = state.get("secondCheckPercent", 0)
-    changes, start = percent_trail(state)
-    moment = _instant(at)
-    if moment is None or (start is not None and moment < start):
-        return 100
-    return max([current, *(previous for changed, previous in changes if changed > moment)])
+    """The review item of a decision's second check when the check is on (``percent`` as read by ``percent``)."""
+    return f"{kind}/{identifier}/{revision}" if percent == ON else None
 
 
 def checking(state):
-    """Whether any person's inspection decision of the project can be drawn for the two-person check: the
-    percentage is on now, was on before a recorded change, or the record of changes is incomplete."""
-    state = state or {}
-    if state.get("secondCheckPercent"):
-        return True
-    changes, start = percent_trail(state)
-    return start is not None or any(previous for _, previous in changes)
+    """Whether a person's pass waits for a second person now: the check is on. Asked at the moment a pass
+    would be shown, counted or handed out, from the present setting and the record itself."""
+    return percent(state) == ON
+
+
+def read_after(project, state):
+    """The setting and the second persons' answers as they stand after the caller opened the records they are
+    applied to (R6-26): a setting read before a record never counts that record's pass. A copy read earlier in the
+    request is kept when nothing was saved since (the same project state revision)."""
+    if project is None or state is None:
+        return state
+    from . import photo_pages
+    with photo_pages.connection(project) as db:
+        revision = db.execute(f"select coalesce(json_extract(body,'$.{photo_pages.REVISION}'),0) from meta").fetchone()[0]
+        if revision == (state.get(photo_pages.REVISION) or 0):
+            return state
+        fresh, _ = photo_pages.metadata(db)
+    return {**{key: state[key] for key in ("photos", "jobs") if key in state}, **fresh}
 
 
 def inspection_check_outcome(state, run_id, row):
     """Resolve an opinion against the exact current confirmation in a run or ledger page. A disagreement with a
-    decision that stands again was taken back (``answered``): the decision waits for its second person. The
-    draw uses the percentage in force when the decision was made (``draw_percent``)."""
+    decision that stands again was taken back (``answered``): the decision waits for its second person. With
+    the check on every person's decision is checked (``percent``)."""
     identifier = f"{run_id}-{row['pid']}"
-    sampled = second_key("inspection", identifier, row["revision"], draw_percent(state, row["at"]))
+    sampled = second_key("inspection", identifier, row["revision"], percent(state))
     if not sampled:
         return None
     key = f"second/{sampled}"
@@ -303,7 +268,7 @@ def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=Fals
 def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor):
     sql = """select d.pid, d.revision, d.event, d.decision, d.actor, d.at
              from decisions d join status_items s on s.id=d.pid
-             where d.event='decision' and d.revision>0 and d.actor!=''
+             where d.event='decision' and d.revision>0
                and trim(d.decision)!='' and s.blocked=0 and s.pending=0 and s.processed=1
                and s.bucket=json_quote(d.decision)"""
     if "decision_actions" in tables:
@@ -334,6 +299,11 @@ def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_act
     if ordered:
         sql += " order by d.pid"
     for row in db.execute(sql, photo_ids or ()):
+        if not (row["actor"] or "").strip():
+            # A decision row without its author cannot be matched with a second person: the ledger says the same
+            # (``decision_records.current_check``), so the summary counts it as waiting too (R6-13).
+            yield row["pid"], "unmatched"
+            continue
         if row["actor"] == exclude_actor:
             continue
         if outcome := inspection_check_outcome(state, run_id, row):

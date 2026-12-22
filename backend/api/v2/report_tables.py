@@ -13,6 +13,7 @@ from PIL import Image, ImageOps
 
 from . import anomaly, decision_records, inspection, inspection_region, pass_stops, report_cover, report_sorting, review_claims, routes, store, verdict
 from .access import person_formatter
+from .decision_reasons import reason_message
 from .display_names import (display_zone, inspection_model_name, local_timestamp, model_number, model_reference,
                             task_title, zone_label)
 from .inspection_evidence import read as read_evidence
@@ -794,7 +795,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             override = value["decision"]
             now = dict(automatic=automatic, override=override)
             if not sorting:
-                pass_stops.put(now, blocked or waiting or stop, ("override", "automatic"))
+                pass_stops.put(now, blocked or waiting or stop, ("override", "automatic"), ended=blocked and details.get("saidPass"))
             final = "REVIEW" if blocked else (now["override"] or now["automatic"])
             actor = person(value["reviewer"])
             if actor:
@@ -823,6 +824,8 @@ def make_inspection(request, project, root, generated, job_id=None):
                 continue
             if said := now.get(pass_stops.RECORDED):
                 recorded[pid] = label(said)
+            if blocked and details.get("returnedFor") and not (details.get("inputIssue") or details.get("modelInputIssue")):
+                stopped[pid] = dict(message=reason_message(details["returnedFor"]))   # what sent it back to a person
             row = [pid,value["name"],model_value,label(now["automatic"]),label(final),label(now["override"]),
                    actor,timestamp(value["reviewedAt"]),details.get("sourceRun"),inspection.decision_revision(db,value),
                    state or ("확정 대기" if final == "REVIEW" else "처리 완료")]

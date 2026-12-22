@@ -23,8 +23,11 @@ def test_rv4_5_an_earlier_versions_confirmed_line_repeat_is_linked_again_from_it
     summary = terminal(api, run)
     assert decide(api, run, summary, 1, "OK", 0).status_code == 200          # a person passes the picture
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
-    answer = api.post(base + "/models/operating/infer", files={"file": ("part.png", png(dot=0), "image/png")},
-                      headers={"Authorization": "Bearer " + key, "Idempotency-Key": "part-0"}).json()
+    with monkeypatch.context() as earlier:
+        # C1 (round 6; adjusted by the worker): the line pass is answered as an earlier release answered it.
+        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        answer = api.post(base + "/models/operating/infer", files={"file": ("part.png", png(dot=0), "image/png")},
+                          headers={"Authorization": "Bearer " + key, "Idempotency-Key": "part-0"}).json()
     assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(run), answer
     identifier = answer["decisionId"]
     # As the earlier version left the record after one person confirmed the pass (RV4-5): no link to what it
@@ -44,11 +47,12 @@ def test_rv4_5_an_earlier_versions_confirmed_line_repeat_is_linked_again_from_it
     restart(project)
     carried.ensure(project)   # the first start of this version
     record = stored(project, identifier)
-    # Linked again: the person's confirmation stands while what it repeated stands.
-    assert (record["verdict"], (record.get("initialCarriedDecision") or {}).get("sourceRun")) == ("합격", run_id(run)), {
+    # C1 (round 6; adjusted by the worker): no pass is carried, and a confirmation of a repeat follows the repeat
+    # (verdicts rule 5): the upgrade ends the record before it would link it again (before C1 it was linked again
+    # and stayed a pass while its original stood).
+    assert (record["verdict"], record["reasons"]) == ("재검", ["carried_pass_ended"]), {
         key: record.get(key) for key in ("verdict", "reasons", "humanVerdict", "sourceDecisionChanged",
                                          "initialReasons", "initialCarriedDecision", "carriedDecision")}
-    assert carried.adopted(project) is None   # nothing was withdrawn or left unverified
     # The original decision is rejected: the confirmed repeat is taken back with it.
     revision = photo(api, run)["decisionRevision"]
     assert decide(api, run, summary, 1, "NG", revision, override=True).status_code == 200
@@ -103,16 +107,14 @@ def test_a_second_person_disagrees_with_a_pass_an_undo_brought_back(team, monkey
     assert decide(api, run, summary, 1, "NG", 1, override=True).status_code == 200
     undone = api.delete(f"{run}/photos/1/decision", params=dict(revision=2, policyRevision=summary["policyRevision"]))
     assert undone.status_code == 200, undone.text
-    items = [item for item in clients["member"].get(base + "/review", params=dict(limit=500)).json()["items"]
-             if item["kind"] == "second" and item.get("run") == run_id(run)]
-    assert len(items) == 1, items
-    # The check is blind (the default): the second person gives their own verdict, a reject of the pass.
-    for step in (dict(action="claim"), dict(action="decide", verdict="NG")):
-        answer = clients["member"].post(base + "/review/actions", json={"item": items[0]["id"],
-                                                                         "note": "긁힘이 보입니다.", **step})
-        assert answer.status_code == 200, answer.text
+    # C2 (round 6; adjusted by the worker): an undo never brings a pass back, so there is no pass for a second
+    # person to disagree with (before C2 the pass stood again and was offered to one). The photo waits for a
+    # person in the queue and is no pass.
+    queue = clients["member"].get(base + "/review", params=dict(limit=500)).json()["items"]
+    assert not [item for item in queue if item["kind"] == "second" and item.get("run") == run_id(run)], queue
+    assert any(item.get("run") == run_id(run) for item in queue), queue
     shown = photo(api, run)
-    assert shown["needsReview"] and shown["disputedDecision"] == "OK", shown
+    assert shown["decision"] is None and shown["needsReview"] and passed(api, run) == 0, shown
 
 
 def test_a_second_person_who_takes_a_disagreement_back_is_asked_again(team, monkeypatch):  # noqa: F811
@@ -146,17 +148,14 @@ def test_a_second_person_who_takes_a_disagreement_back_is_asked_again(team, monk
         revision=shown["decisionRevision"], policyRevision=summary["policyRevision"]))
     assert undone.status_code == 200, undone.text
     shown = photo(api, run)
-    # The pass that waits reads as a re-check; what the person said stands in the field of the history.
-    assert (shown["decision"], shown["recordedVerdict"]) == ("REVIEW", "OK"), shown
-    assert not shown["needsReview"] and shown["secondCheck"] == "pending", shown
+    # C2 (round 6; adjusted by the worker): the undo of the disagreement does not bring the pass back (before C2
+    # the pass stood again and waited for a second person). The photo waits for a person, is no pass and is
+    # shown as a re-check in the second person's record list.
+    assert shown["decision"] is None and shown["needsReview"], shown
     assert passed(api, run) == 0
-    # The check is blind again: the second person's record list does not show the first decision.
     record = next(row for row in clients["member"].get(base + "/decisions").json()["items"]
                   if row["decisionId"] == f"{run_id(run)}-1")
-    assert record["verdict"] == "재검" and record.get("humanVerdict") is None, record
-    disagree()
-    shown = photo(api, run)
-    assert shown["needsReview"] and shown["disputedDecision"] == "OK", shown
+    assert record["verdict"] == "재검", record
 
 
 def test_x2_a_pass_an_undo_brings_back_is_held_while_a_reject_on_the_same_evidence_stands(server, monkeypatch):  # noqa: F811

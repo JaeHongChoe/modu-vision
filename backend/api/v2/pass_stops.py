@@ -47,6 +47,7 @@ RECORDED = "recordedVerdict"           # what the model or a person said at the 
 RECORDED_HEADING = "당시 판정"           # the same in a file people open
 RECHECK = {"OK": "REVIEW", "합격": "재검"}   # an inspection's words and the ledger's
 SECOND_PERSON = "second_check_pending"
+NOT_CARRIED = "carried_pass_ended"
 
 LINE, PHOTO = "line", "photo"                             # where the pass was given: a line answer, an inspected photo
 OWN, REPEATED, PERSON = "own", "repeated", "person"       # what it rests on: the model, an earlier decision, a person
@@ -106,15 +107,32 @@ def current(word, held):
     return RECHECK.get(word, word) if held else word
 
 
-def put(row, held, keys=("verdict",)):
+def put(row, held, keys=("verdict",), *, ended=False):
     """Write the current verdict over the words of a row that is shown (``keys``, the one that counts first), and what
-    that one said at the time into ``recordedVerdict``."""
+    that one said at the time into ``recordedVerdict``. ``ended``: the photo waits for a person now, and had been a pass
+    before (``verdicts.photo``, ``saidPass``); its row does not say so any more."""
     said = next((row[key] for key in keys if row.get(key) is not None), None)
     row.pop(RECORDED, None)
+    if held and ended and said not in RECHECK:
+        row[RECORDED] = "OK"
     if held and said in RECHECK:
         row.update({key: current(row[key], held) for key in keys if row.get(key) is not None})
         row[RECORDED] = said
     return row
+
+
+def ended(record):
+    """Had this ledger record, a re-check now, been a pass that was taken back since (the decision it repeated, or a
+    pass that is not carried any more), or that an undo left as an opinion? The record itself says re-check then, with
+    its own reason; ``RECORDED`` says what had been said. Never told to a person who has to decide without knowing it."""
+    if record.get("sorting"):
+        return False
+    if record.get("source") != "api":
+        return bool(record.get("saidPass"))
+    returned = (record.get("sourceDecisionChanged") or {}).get("carriedDecision") or {}
+    standing = verdicts.line(record)["standing"]
+    return bool(returned.get("decision") == "OK" and not record.get("humanVerdict")
+                or standing["kind"] == "decided" and standing["restored"] and verdicts.passes(standing["decision"]))
 
 
 def shown(code, assignment=None):
@@ -152,6 +170,8 @@ class Stops:
     def _of_record(self, record):
         """A record that waits for its second person, or that its history does not say pass of any more, is shown as
         re-check before (``decision_records.show_verdict``) and does not get here."""
+        from . import decision_records
+
         repeated = bool(record.get("decisionSourceRun") or record.get("carriedDecision"))
         by = REPEATED if repeated else PERSON if record.get("humanVerdict") else OWN
         if record["source"] == "api":
@@ -161,8 +181,9 @@ class Stops:
         if judged is None and by != PERSON:
             # Written before a record kept its basis: what its inspection kept when it judged the photo.
             judged, pixels = self._kept(*photo)
-        return self._first(Pass(PHOTO, by, record.get("modelId"), judged, (record.get("fieldAssignment") or {}).get("config"),
-                                photo=photo, pixels=pixels))
+        return self._first(Pass(
+            PHOTO, by, record.get("modelId"), judged, (record.get("fieldAssignment") or {}).get("config"),
+            waiting=by == PERSON and decision_records.needs_second_check(record, self.state), photo=photo, pixels=pixels))
 
     def photo(self, recipe, item, details, run, *, waiting):
         """The same for the pass of a photo as its inspection holds it (``recipe``: what it was judged with;
@@ -211,6 +232,11 @@ class Stops:
 
 def _second_person(stops, given):
     return SECOND_PERSON if given.waiting else None
+
+
+def _repeated(stops, given):
+    """No pass is given on another record's word: one that an earlier version repeated waits for a person."""
+    return NOT_CARRIED
 
 
 def _basis(stops, given):
@@ -312,19 +338,20 @@ def _of(*sources, by):
 
 # Asked in this order; the first that objects names the reason. ``basis`` stands before everything that reads ``judged``.
 CONDITIONS = (
+    Condition("not_repeated", _of(LINE, PHOTO, by=(REPEATED,)), _repeated),
     Condition("second_person", _of(PHOTO, by=(PERSON,)), _second_person),
-    Condition("basis", _of(PHOTO, by=(OWN, REPEATED)), _basis),
-    Condition("settings", _of(PHOTO, by=(OWN, REPEATED)), _settings),
-    Condition("inspection_region", _of(PHOTO, by=(OWN, REPEATED)), _region),
+    Condition("basis", _of(PHOTO, by=(OWN,)), _basis),
+    Condition("settings", _of(PHOTO, by=(OWN,)), _settings),
+    Condition("inspection_region", _of(PHOTO, by=(OWN,)), _region),
     # Here ``rc-perf-1`` asks whether the model files are still those of the pass (``model_binding.pass_stop``), as
     # ``Condition("model_files", _of(LINE, PHOTO, by=(OWN,)), ...)``. It needs ``modelFingerprint`` in ``basis`` and in
     # the record of a line answer, and takes ``fingerprint(...)`` once for each ``Stops`` (``stops.once``).
-    Condition("change_watch", _of(LINE, PHOTO, by=(OWN, REPEATED)), _change_watch),
+    Condition("change_watch", _of(LINE, PHOTO, by=(OWN,)), _change_watch),
     Condition("line", _of(LINE, by=(OWN,)), _line),
     Condition("stored_evaluation", _of(PHOTO, by=(OWN,)), _stored_evaluation),
     Condition("region_evaluated", _of(PHOTO, by=(OWN,)), _region_evaluated),
     Condition("field_evidence", _of(PHOTO, by=(OWN,)), _field),
-    Condition("rejected_elsewhere", _of(PHOTO, by=(OWN, REPEATED, PERSON)), _rejected),
+    Condition("rejected_elsewhere", _of(PHOTO, by=(OWN, PERSON)), _rejected),
 )
 
 

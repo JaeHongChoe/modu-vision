@@ -309,10 +309,11 @@ def apply(details, out):
         details["disputedSorting"] = bool(out.get("disputedSorting"))
     else:
         details.pop("disputedSorting", None)
-    if out.get("legacyHeld"):
-        details["legacyHeld"] = True
-    else:
-        details.pop("legacyHeld", None)
+    for key in ("legacyHeld", "saidPass"):
+        if out.get(key):
+            details[key] = True
+        else:
+            details.pop(key, None)
     return details
 
 

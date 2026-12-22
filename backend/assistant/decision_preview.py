@@ -165,21 +165,16 @@ def _digest(raw):
 def _line_after(db, item, target, actor, state, project):
     """What the confirmation route would leave on a line record: ``(event, record)``, by its own rules, over a
     copy. Nothing is written."""
-    from backend.api.v2 import carried, inspection, line_inference
+    from backend.api.v2 import carried, inspection, line_inference, review_claims
 
     after = json.loads(json.dumps(item))
-    event = line_inference.line_action(after, actor, target["verdict"], percent=state.get("secondCheckPercent", 0),
+    event = line_inference.line_action(after, actor, target["verdict"], percent=review_claims.percent(state),
                                        decision_id=target["decision_id"])
     carried.keep_line_base(after)
     carried.freeze_line(after)
     after.setdefault("overrideHistory", []).append(event)
     deleted = lambda: inspection.deleted_run_ids(state)  # noqa: E731 (read only when needed)
-    out, _ = carried.derive_line(db, after, deleted=deleted, task=project.get("task"))
-    if target["verdict"] is None and (held := line_inference.restore_held(
-            db, state, after, out, target["decision_id"], event)):
-        # The pass that would come back is no pass now: the route records that with the undo.
-        event["act"]["held"] = held
-        carried.derive_line(db, after, deleted=deleted, task=project.get("task"))
+    carried.derive_line(db, after, deleted=deleted, task=project.get("task"))
     return event, after
 
 
@@ -238,12 +233,12 @@ def _from_line(raw, target, user=None, db=None, state=None, project=None):
 
 def _inspection_after(db, project, state, target, recipe, spec, actor, *, decision=None, previous=None, revision=0):
     """What a decision or an undo (``decision`` None) would leave on an inspected photo: the recorded action, what
-    stands after it (a pass that may not leave now is a re-check), and whether that is a pass a second person still
+    stands after it, and whether that is a pass a second person still
     has to confirm. By the derivation, the
     comparison with a repeat's original and the draw that the change itself applies; nothing is written."""
     from datetime import datetime, timezone
 
-    from backend.api.v2 import carried, inspection, pass_stops, review_claims, verdicts
+    from backend.api.v2 import carried, inspection, review_claims, verdicts
 
     pid, jid, trial = target["pid"], target["jid"], bool(spec.get("trial"))
     at = datetime.now(timezone.utc).isoformat()
@@ -253,12 +248,6 @@ def _inspection_after(db, project, state, target, recipe, spec, actor, *, decisi
                            lambda: inspection.deleted_run_ids(state), state=state):
         # The repeat that would stand again has lost its original: the server returns it at once.
         out = dict(out, decision=None, needsReview=True)
-    if out["decision"] == "OK" and not out["needsReview"] and out["sourceRun"] and not out["sorting"]:
-        # The repeat that would stand again may not leave now (``pass_stops``): it is a re-check.
-        with_result = inspection.photo(db, pid)
-        facts = dict(sourceRun=out["sourceRun"], pixels=(inspection.carry.read(db, pid) or {}).get("pixels"))
-        if pass_stops.Stops(project, state, db).photo(recipe, dict(with_result, decision="OK"), facts, jid, waiting=False):
-            out = dict(out, needsReview=True)
     waits = False
     standing = history.standing([event])
     if out["decision"] == "OK" and not out["needsReview"] and not out["sorting"] and standing["kind"] == "decided":

@@ -35,9 +35,9 @@ The rules (a defective part is never passed; more review is acceptable):
    A settlement as good is the manager's own stated good opinion and lifts no reject alone: the item is a pass
    only when no defect opinion counts any more by the reading of ``opinions`` (its author took it back, or two
    different identified people said good in so many words after it, the manager included). Until then the dispute stands
-   with the manager's opinion in it (``SETTLEMENT_OPEN``); a later stated good by another identified person, or
-   the author's withdrawal, makes it a pass without a second settlement, unless a new word against passing came
-   after it. A settlement as reject stands at once.
+   with the manager's opinion in it (``SETTLEMENT_OPEN``); a later stated good by another identified person
+   makes it a pass without a second settlement, unless a new word against passing came after it; when the author
+   withdraws the reject, a pass has to be stated again (rule 6). A settlement as reject stands at once.
    Otherwise what stands is the latest action that is not undone; when it is undone the earlier one stands
    again, because it was never undone itself.
 3. A disagreement leaves the item waiting for a person, and the disputed decision keeps its weight. It never
@@ -45,16 +45,16 @@ The rules (a defective part is never passed; more review is acceptable):
 4. After any person's action the item never falls back to the model's automatic pass.
 5. A repeated decision stands only while its original stands. Once the server took it back, no decision made
    before that moment counts as a pass (a reject made before it stays a reject).
-6. A pass that an undo brings back is not a pass when, at that moment, a reject, a dispute or a pass waiting
-   for its second person stood on the same picture anywhere (``held``, recorded with the undo), when the
-   photo's model result was withdrawn, or when the pass was read from an earlier version's history
-   (``unverified``: it may have been a repeat).
-7. An agreement counts only when both people can be identified (each account name is present and not empty)
-   and it comes from a different person than the decision it confirms (``two_people``); otherwise the decision
-   still waits for its second person.
-8. On a line record, a pass that an undo brings back is not a pass when, at that moment, rule 6 holds against
-   it, or the record was drawn for the two-person check (now or by an earlier decision) and nobody else agreed
-   with that pass (``held`` with ``kind="second_check"``, recorded with the undo): the record waits for a person.
+6. An undo never brings a pass back. When what stands after an undo is a pass (a person's decision, an
+   agreed decision or a manager's settlement that the undone action had replaced), it stands as that person's
+   opinion only: the item waits for a person, and a pass has to be stated again. A line record whose first
+   answer was a reject is a reject then. ``held``, which an earlier version recorded with an undo, is still
+   read to name what stood against the pass.
+7. An agreement counts only when both people can be identified (each account name is present and not empty
+   after trimming), they differ after trimming, it comes from a different person than the decision it
+   confirms (``two_people``) and the second person's own verdict is that decision; otherwise the decision still
+   waits for its second person.
+8. (Merged into rule 6.)
 9. A line record whose first answer was a reject is a reject for ever (``line``). The part went to the reject side
    and its number may already belong to another part, which the server cannot know. What people do on such a record
    changes opinions and evidence only, and nothing on it waits for anybody; the part is inspected again with a new
@@ -65,8 +65,8 @@ The rules (a defective part is never passed; more review is acceptable):
     hold it on the original (``repeat_ended``).
 12. Nothing is a pass while a defect opinion counts (``opinions.defect_opinion_stands``): the last question of ``fold``.
 13. A region a person confirms as a defect is their defect opinion on the photo (``opinions``): the photo is no pass,
-    also not the automatic or a repeated one. Once every such region is taken back a person's pass stands again (rule 6
-    applies as to an undo); the automatic and the repeated pass do not (rule 4).
+    also not the automatic one. Taking such a region back is an undo (rule 6): no pass stands again by it, not a
+    person's and not the automatic one (rule 4).
 """
 from __future__ import annotations
 
@@ -219,7 +219,8 @@ def fold(events):
         elif kind == AGREE:
             decision = current["decision"]
             if (current["kind"] == "pending" and event.get("target") in (None, decision["rev"])
-                    and two_people(decision.get("actor"), event.get("actor"))):   # rule 7
+                    and two_people(decision.get("actor"), event.get("actor"))
+                    and event.get("verdict") in (None, decision.get("verdict"))):   # rule 7
                 current = dict(current, kind="decided", agreed=event)
         elif kind == DISAGREE:
             if event.get("via") == "decide":
@@ -361,7 +362,7 @@ def against_pass(word):
 PHOTO_FIELDS = ("decision", "reviewer", "reviewedAt")
 DETAIL_FIELDS = ("needsReview", "blockOnUndo", "returnedFor", "previousDecision", "disagreedRevision",
                  "disputedDecision", "disputedOpinion", "sourceRun", "sourcePhotoId", "sourceSorting", "decisionSeq",
-                 "legacyHeld")
+                 "legacyHeld", "saidPass")
 
 
 def photo(base, events, facts):
@@ -376,14 +377,16 @@ def photo(base, events, facts):
     Returns the photo's columns (``decision``, ``reviewer``, ``reviewedAt``) and the derived fields of its
     evidence (``DETAIL_FIELDS``); ``disputedDecision`` is the decision that keeps its weight in a dispute,
     with ``disputedSorting``; ``sorting`` says whether the standing decision is a sorting class; ``regionDefect``:
-    a region confirmed as a defect counts, whatever else stands (the index holds the same picture for it)."""
+    a region confirmed as a defect counts, whatever else stands (the index holds the same picture for it);
+    ``saidPass``: what waits for a person now had been a pass, which was taken back or which an undo does not bring back
+    (``pass_stops.ended``)."""
     standing = fold(events)
     kind = standing["kind"]
     out = dict(decision=None, reviewer=None, reviewedAt=None, needsReview=False, blockOnUndo=False,
                returnedFor=None, previousDecision=base.get("previousDecision"), disagreedRevision=None,
                disputedDecision=None, disputedOpinion=None, disputedSorting=False, sourceRun=None, sourcePhotoId=None,
                sourceSorting=None, decisionSeq=standing["seq"] if standing["seq"] is not None else facts.get("seq"),
-               legacyHeld=False, sorting=False, confirms=None,
+               legacyHeld=False, sorting=False, confirms=None, saidPass=False,
                regionDefect=any(event["rev"] in standing["defects"] for event in events if event["kind"] == REGION))
     regions_only = out["regionDefect"] and all(event["kind"] == REGION for event in _said_at(events, standing["defects"]))
     # Rule 13 on the photo's automatic or repeated pass, which the events themselves do not hold.
@@ -406,11 +409,12 @@ def photo(base, events, facts):
             # decision itself is left as it was (an earlier version's hold).
             out.update(decision=event["verdict"], reviewer=event.get("actor"), reviewedAt=event.get("at"))
             hold()
-        elif standing["restored"] and passes(event) and (standing["held"] or facts.get("withdrawn") or event.get("unverified")):
+        elif standing["restored"] and passes(event):
+            # Rule 6: an undo never brings a pass back. What an earlier version found standing against it is
+            # named when it was an inspected photo (a line record has no inspection to show).
             held = standing["held"]
-            # What stood against the pass is named when it was an inspected photo (a line record has no
-            # inspection to show).
-            hold(CONFLICT if held else None, held if (held or {}).get("sourceRun") else None)
+            out["saidPass"] = event["verdict"] == "OK" and not event.get("sorting")
+            hold(CONFLICT if held else UNDONE, held if (held or {}).get("sourceRun") else None)
         else:
             # ``confirms``: the person confirmed the pass this photo repeated; it follows that original too.
             out.update(decision=event["verdict"], reviewer=event.get("actor"), reviewedAt=event.get("at"),
@@ -422,10 +426,15 @@ def photo(base, events, facts):
                    disputedOpinion=event.get("opinion"), disputedSorting=bool(event.get("sorting")))
     elif kind == "returned":
         event = standing["by"]
+        said = next((word for word in reversed(events[:events.index(event)]) if word["kind"] in (CARRIED, DECIDE, SETTLE)
+                     and word["rev"] not in standing["undone"]), None)
+        last = said or dict(verdict=base.get("decision"), sorting=base.get("sorting"))
+        out["saidPass"] = last["verdict"] == "OK" and not last.get("sorting")
         hold(event.get("reason") or SOURCE_CHANGED, event.get("previous"))
     elif kind == "legacy":
         _legacy_photo(out, standing["by"].get("state") or {}, base)
     elif standing["regions"] and automatic and base.get("known"):
+        out["saidPass"] = not base.get("sorting")
         hold(REGION_DEFECT if out["regionDefect"] else UNDONE)
     elif not standing["human"]:
         _base_photo(out, base, facts)
@@ -441,6 +450,7 @@ def photo(base, events, facts):
         # compares it with its original before it is kept).
         _base_photo(out, base, facts)
     elif base.get("verdict") == "OK" or (base.get("verdict") == "NG" and standing["rejected"]) or facts.get("withdrawn"):
+        out["saidPass"] = base.get("verdict") == "OK" and not facts.get("withdrawn")
         hold(UNDONE)   # rule 4: never the model's automatic pass again (nor its reject, once a person rejected)
     else:
         out.update(needsReview=bool(base.get("needsReview")), blockOnUndo=bool(base.get("blockOnUndo")),
@@ -508,7 +518,7 @@ def line_events(item):
                          pending=bool(act.get("pending")), via=act.get("via"), part=bool(entry.get("partChecked")),
                          opinion=entry.get("opinion"), reason=entry.get("reason"), confirms=bool(act.get("confirms")))
             if act["kind"] == UNDO and isinstance(act.get("held"), dict):
-                event["held"] = act["held"]   # rule 6 and rule 8 on a line record (``line_inference.restore_held``)
+                event["held"] = act["held"]   # what an earlier version recorded with an undo (rule 6)
         elif kind == "disagreement" or (kind is None and entry.get("secondCheck") == "disagreed"):
             event.update(kind=DISAGREE, verdict="OK", via="second", target=None)
         elif entry.get("secondCheck") == "agreed":
@@ -668,14 +678,14 @@ def _line_stands(item, *, source_stands, contradicted):
             out.update(reasons=[SECOND_CHECK_PENDING],
                        lineSecondCheck=dict(state="pending", decision=event["verdict"], first=event.get("actor"),
                                             revision=event["rev"], at=event.get("at")))
-        elif (standing["restored"] and passes(event) and standing["held"]
-              and (standing["held"].get("kind") != "second_check" or not standing["agreed"])):
-            # Rules 6 and 8: the undo brought back a pass that a decision made now would not give (a person's
-            # word against passing the same picture stood, whoever had agreed; or the record is drawn for the
-            # two-person check and nobody else agreed). The record waits for a person; the pass stays in the
-            # history and is shown as the one that was undone.
-            held = standing["held"]
-            out.update(reasons=[SECOND_CHECK_PENDING if held.get("kind") == "second_check" else CONFLICT])
+        elif standing["restored"] and passes(event):
+            # Rule 6: an undo never brings a pass back. The record waits for a person (a reject when its first
+            # answer was one); the pass stays in the history and is shown as the one that was undone.
+            held = standing["held"] or {}
+            if base["verdict"] == "불합격":
+                out.update(verdict="불합격", reasons=list(base["reasons"]))
+            else:
+                out.update(reasons=[CONFLICT if held and held.get("kind") != "second_check" else BLOCKED])
         else:
             out.update(verdict=LABEL[event["verdict"]], humanVerdict=event["verdict"], reasons=["operator_decision"])
             if event.get("confirms") and passes(event) and contradicted and not marked:

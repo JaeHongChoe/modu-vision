@@ -334,11 +334,7 @@ def audit(state, request, event, **details):
     history.append(dict(event=event, at=datetime.now(timezone.utc).isoformat(),
         actor=getattr(request.state, "team_actor", {}).get("username", "process-token"), **details))
     if len(history) > HISTORY_LIMIT:
-        # The oldest entries go, except the changes of the two-person percentage: they say which percentage
-        # every earlier decision was drawn with (review_claims.draw_percent).
-        cut = len(history) - HISTORY_LIMIT
-        history[:cut] = [entry for entry in history[:cut]
-                         if isinstance(entry, dict) and entry.get("event") == PERCENT_EVENT]
+        del history[:len(history) - HISTORY_LIMIT]
 
 
 def check_new_user_projects(app, administrator, expected):

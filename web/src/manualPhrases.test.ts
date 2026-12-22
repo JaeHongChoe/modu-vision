@@ -76,6 +76,7 @@ const FROM_SERVER: Record<string, string> = {
   '판정 기록이 사용 중이라 저장하지 못했습니다. 잠시 뒤 다시 시도하십시오.':
     'backend/api/v2/inspection.py',
   '업그레이드 시 라인 합격 확인 예정': 'backend/team_upgrade_precheck.py',
+  '업그레이드 시 이어받은 판정 재검 예정': 'backend/team_upgrade_precheck.py',
   '업그레이드 시 라인 합격 두 사람 확인 안내 예정': 'backend/team_upgrade_precheck.py',
   '한 사람이 합격으로 판정했습니다. 두 사람 확인 대상이어서 다른 사람이 확인할 때까지 재검으로 둡니다.':
     'backend/api/v2/decision_reasons.py',

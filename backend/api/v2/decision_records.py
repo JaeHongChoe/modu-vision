@@ -335,6 +335,8 @@ def derive(db, root, project_id, spec, pid, data=None):
     item = runs.checked_result(item, details)
     decision = item.get("decision") or item.get("verdict")
     reasons = [inspection_reason(item, details) or decision or "no_verdict"]
+    if reasons == ["changed_evidence"] and details.get("returnedFor"):
+        reasons.append(details["returnedFor"])   # what sent it back, as its inspection says it
     if details.get("needsReview"):
         decision = "REVIEW"
     did = f"{root.name}-{pid}"
@@ -429,6 +431,8 @@ def derive(db, root, project_id, spec, pid, data=None):
         record["passBasis"] = judged
     if details.get("pixels"):
         record["pixels"] = details["pixels"]
+    if details.get("saidPass"):
+        record["saidPass"] = True
     if withdrawn:
         record.update(fieldAssignment=_withdrawn_assignment(previous, details), modelWouldPass=None)
     if spec.get("mode") == "sorting":
@@ -448,7 +452,8 @@ class SourceDecisionChanged(BaseModel):
     """On a line record that passed a part by repeating a person's decision, once that decision changed.
 
     The answer the line received stays as sent. The record stops being a pass and waits for a person."""
-    reason: Literal["source_decision_changed", "conflicting_decisions", "unverified_source"]
+    reason: Literal["source_decision_changed", "conflicting_decisions", "unverified_source", "same_photo_other_part",
+                    "carried_pass_ended"]
     at: str
     # None on a record that passed on the model's own judgement and was contradicted by a person's reject.
     carriedDecision: CarriedDecision | None = None
@@ -938,7 +943,7 @@ def require_unmasked_summary(project, state, reader):
                 raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 조회할 수 있습니다.")
 
 
-OWN_FACTS = ("passBasis", "pixels")   # what the record keeps for the server's own later questions
+OWN_FACTS = ("passBasis", "pixels", "saidPass")   # what the record keeps for the server's own later questions
 
 
 def _stops(project, rows, modes):
@@ -984,6 +989,8 @@ def decision_response(request, project, rows, limit, format):
         if review_state is None and row.get("source") in ("run", "watch") and row.get("humanVerdict"):
             review_state = store.metadata(project)[0]
         show_verdict(row, review_state)
+        if row.get("verdict") == "재검" and not getattr(request.state, "blind_reader", None) and pass_stops.ended(row):
+            row[pass_stops.RECORDED] = "합격"
         for key in ("partCheck", *OWN_FACTS):
             row.pop(key, None)
         last = (row.get("overrideHistory") or [None])[-1] if row.get("source") == "api" else None

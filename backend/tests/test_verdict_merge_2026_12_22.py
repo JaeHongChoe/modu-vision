@@ -111,15 +111,20 @@ def test_a_line_part_is_not_passed_on_a_persons_pass_of_identical_pixels_from_an
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
     api.cookies.clear()
     named = _line(api, base, key, part="another-part")
-    assert named["verdict"] == "재검", named
-    assert named["reasons"] == ["same_photo_other_part"] and named["carriedDecision"] is None, named
-    assert "다른 부품" in named["reasonDetails"][0]["message"], named["reasonDetails"]
+    assert named["verdict"] == "재검" and named["carriedDecision"] is None, named
+    if vote == "NG":
+        assert named["reasons"] == ["same_photo_other_part"], named
+        assert "다른 부품" in named["reasonDetails"][0]["message"], named["reasonDetails"]
     unnamed = _line(api, base, key)
-    assert unnamed["verdict"] == ("합격" if vote == "OK" else "불합격"), unnamed
-    assert unnamed["carriedDecision"]["decision"] == vote, unnamed
+    if vote == "OK":
+        # C1 (round 6; adjusted by the worker): no pass is carried. Without a part number too the line gets the
+        # record's own verdict (a held model pass: re-check), and a folder inspection of the photo is no pass.
+        assert unnamed["verdict"] == "재검" and unnamed["carriedDecision"] is None, unnamed
+    else:
+        assert unnamed["verdict"] == "불합격" and unnamed["carriedDecision"]["decision"] == vote, unnamed
     api.headers.update(login(api, "admin"))
     again = upload(api, base, ["part.png"])
-    assert terminal(api, again) and passed(api, again) == int(vote == "OK"), api.get(again).json()["counts"]
+    assert terminal(api, again) and passed(api, again) == 0, api.get(again).json()["counts"]
 
 
 # The second drift review's C9 and C10 (``test_review_claude_drift_2026_12_22.py`` on its own branch), carried
