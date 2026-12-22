@@ -57,7 +57,8 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
   const passed = (r: ModelResultsResponse) =>
     (r.mistakes ?? []).filter((m) => m.truth === '불량' && m.prediction === '정상').length;
   let ready = await prepare(1);
-  for (let again = 0; again < 2 && !passed(ready.recorded); again += 1) ready = await prepare(again + 2);
+  for (let again = 0; again < 2 && !passed(ready.recorded); again += 1)
+    ready = await prepare(again + 2);
   const { id, base, model, results, recorded } = ready;
 
   await page.goto(`/p/${id}/result`);
