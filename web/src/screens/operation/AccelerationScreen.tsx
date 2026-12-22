@@ -5,7 +5,6 @@ import { ApiError, useApi, type Project } from '../../api';
 import type { AccelerationView, CheckReport } from '../../api/acceleration';
 import {
   useAcceleration,
-  useApplyAcceleration,
   useCancelAccelerationCheck,
   useReleaseAcceleration,
   useStartAccelerationCheck,
@@ -19,8 +18,9 @@ import { ProgressBar } from '../../components/ProgressBar';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { WarningBox } from '../../components/Warning';
-import { formatStampSeconds, formatUnix } from '../../domain/format';
+import { formatStampSeconds } from '../../domain/format';
 import { inspectionTask } from '../../domain/tasks';
+import { sessionReuseText } from '../../domain/sessionReuse';
 import { acceleration as X } from '../../messages.acceleration';
 import { area as A } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
@@ -37,8 +37,8 @@ const checkLabel = (report: CheckReport) =>
 const VERDICT_TONE = { OK: 'ok', NG: 'bad', REVIEW: 'recheck' } as const;
 
 /**
- * 운영 → 모델 → 검사 실행 가속. 운영 모델을 TensorRT·OpenVINO로 판정하기 전에 평가 사진으로 기준 실행과 비교하고
- * (불합격이 재검·합격으로 바뀌면 거절), 통과한 확인만 담당자가 적용한다. 적용 기록이 맞지 않으면 서버가 기준 실행으로 돌아간다.
+ * 운영 → 모델 → 검사 실행 가속. 운영 모델을 TensorRT·OpenVINO로 실행하면 얼마나 빠르고 어느 사진에서 답이 달라지는지
+ * 평가 사진으로 측정한다. 측정일 뿐이며 판정은 모두 기준 실행이 한다. 이전 버전의 적용 기록은 이유와 함께 보이고 지울 수 있다.
  */
 export function AccelerationScreen({ project }: { project: Project }) {
   usePageTitle(X.title, project.name);
@@ -47,7 +47,7 @@ export function AccelerationScreen({ project }: { project: Project }) {
   const status = useAcceleration(project.id, modelId);
   const actions = project.access?.actions;
   const canCheck = !actions || actions.includes('operate');
-  const canApply = !actions || actions.includes('manage');
+  const canManage = !actions || actions.includes('manage');
   const sorting = inspectionTask(project) === 'kinds';
 
   let body;
@@ -77,7 +77,7 @@ export function AccelerationScreen({ project }: { project: Project }) {
         view={status.data}
         sorting={sorting}
         canCheck={canCheck}
-        canApply={canApply}
+        canManage={canManage}
       />
     );
 
@@ -90,9 +90,7 @@ export function AccelerationScreen({ project }: { project: Project }) {
         <p className="eyebrow field-control">{A.eyebrow(project.name)}</p>
         <PageHeading>{X.title}</PageHeading>
         {modelId && <p className="lead">{sorting ? X.sorting.lead : X.lead}</p>}
-        {(!canCheck || !canApply) && (
-          <p className="small muted">{canCheck ? X.checkOnly : X.readOnly}</p>
-        )}
+        {!canCheck && <p className="small muted">{X.readOnly}</p>}
       </div>
       {body}
     </section>
@@ -105,14 +103,14 @@ function Body({
   view,
   canCheck,
   sorting,
-  canApply,
+  canManage,
 }: {
   projectId: string;
   modelId: string;
   view: AccelerationView;
   canCheck: boolean;
   sorting: boolean;
-  canApply: boolean;
+  canManage: boolean;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const start = useStartAccelerationCheck(projectId, modelId);
@@ -141,7 +139,7 @@ function Body({
 
   return (
     <div className="stack accel-body">
-      <Current projectId={projectId} modelId={modelId} view={view} canApply={canApply} />
+      <Current projectId={projectId} modelId={modelId} view={view} canManage={canManage} />
 
       <Card pad role="region" className="stack" aria-labelledby="accel-runtimes">
         <h2 id="accel-runtimes" className="h3">
@@ -177,7 +175,6 @@ function Body({
               </tr>
               {view.runtimes.map((r) => {
                 const last = checks.find((c) => c.runtime === r.id);
-                const applied = view.applied?.runtime === r.id;
                 return (
                   <tr key={r.id}>
                     <th scope="row">
@@ -186,14 +183,10 @@ function Body({
                     </th>
                     <td>{X.device(r.device)}</td>
                     <td>
-                      <span
-                        className={`pill ${applied && view.applied?.active ? 'ok' : r.available ? 'quiet' : 'warn'}`}
-                      >
-                        {applied && view.applied?.active
-                          ? X.runtimes.applied
-                          : r.available
-                            ? X.runtimes.available
-                            : (X.reason[r.reason ?? ''] ?? r.reason)}
+                      <span className={`pill ${r.available ? 'quiet' : 'warn'}`}>
+                        {r.available
+                          ? X.runtimes.available
+                          : (X.reason[r.reason ?? ''] ?? r.reason)}
                       </span>
                     </td>
                     <td>
@@ -259,18 +252,14 @@ function Body({
       {shown && (
         <Report
           key={shown.id}
-          projectId={projectId}
-          modelId={modelId}
           report={shown}
           sorting={shown.comparisonMode ? shown.comparisonMode === 'sorting' : sorting}
-          view={view}
-          canApply={canApply}
         />
       )}
 
       <History view={view} shown={shown?.id ?? null} onShow={setSelected} />
 
-      <AccelerationInstall view={view} canManage={canApply} />
+      <AccelerationInstall view={view} canManage={canManage} />
 
       <Fold summary={X.report.method}>
         <ul className="accel-method">
@@ -287,84 +276,56 @@ function Current({
   projectId,
   modelId,
   view,
-  canApply,
+  canManage,
 }: {
   projectId: string;
   modelId: string;
   view: AccelerationView;
-  canApply: boolean;
+  canManage: boolean;
 }) {
   // 다른 화면과 같은 이름으로 사람을 적는다 (단일 사용자 구성의 내부 계정 이름을 그대로 보이지 않는다)
   const person = usePersonName();
   const [confirm, setConfirm] = useState(false);
   const release = useReleaseAcceleration(projectId, modelId);
-  const applied = view.applied;
-  const usage = view.usage ?? {};
-  const accelerated = Object.entries(usage)
-    .filter(([k]) => k !== 'reference')
-    .reduce((n, [, v]) => n + v, 0);
-  const problem = applied?.problem
-    ? (X.problem[applied.problem] ?? X.problemOther(applied.problem))
-    : null;
+  const earlier = view.earlierApproval;
   return (
     <Card pad role="region" className="stack" aria-labelledby="accel-current">
       <div className="row between">
         <h2 id="accel-current" className="h3">
           {X.current.title}
         </h2>
-        <span className={`pill ${applied ? (applied.active ? 'ok' : 'warn') : 'quiet'}`}>
-          {applied ? (applied.active ? X.current.active : X.current.inactive) : X.current.reference}
-        </span>
+        <span className="pill quiet">{X.current.reference}</span>
       </div>
-      {applied ? (
+      <p>
+        <b>{X.runtimes.name.reference}</b>
+        <span className="muted"> · {X.device(view.referenceDevice)}</span>
+        <br />
+        {X.current.referenceBody}
+      </p>
+      {earlier && (
         <>
-          <p className="accel-now">
-            <b>{runtimeName(applied.runtime)}</b>
-            <span className="muted">
-              {' '}
-              ·{' '}
-              {X.device(
-                view.runtimes.find((r) => r.id === applied.runtime)?.device ?? view.referenceDevice,
-              )}
-            </span>
-          </p>
-          {applied.active ? (
-            <p>{X.current.activeBody(runtimeName(applied.runtime))}</p>
-          ) : (
-            <div role="status">
-              <WarningBox tone="warn" title={X.current.inactiveTitle} body={problem ?? ''} />
-            </div>
-          )}
+          <div role="status">
+            <WarningBox
+              tone="warn"
+              title={X.current.earlierTitle}
+              body={X.current.earlierBody(runtimeName(earlier.runtime))}
+            />
+          </div>
           <p className="small muted">
             {X.current.appliedLine(
-              formatStampSeconds(applied.appliedAt) ?? '—',
-              person(applied.appliedBy),
-              applied.checkId,
+              (earlier.appliedAt && formatStampSeconds(earlier.appliedAt)) || '—',
+              earlier.appliedBy ? person(earlier.appliedBy) : '—',
+              earlier.checkId ?? '—',
             )}
           </p>
         </>
-      ) : (
-        <p>
-          <b>{X.runtimes.name.reference}</b>
-          <span className="muted"> · {X.device(view.referenceDevice)}</span>
-          <br />
-          {X.current.referenceBody}
-        </p>
       )}
-      {(accelerated > 0 || (usage.reference ?? 0) > 0) && (
-        <p className="small">{X.current.usage(accelerated, usage.reference ?? 0)}</p>
-      )}
-      {view.lastFallback && (
+      {view.sessionReuse && (
         <p className="small muted">
-          {X.lastFallback(
-            formatUnix(view.lastFallback.at) ?? '—',
-            view.lastFallback.reason === applied?.problem
-              ? undefined
-              : (X.fallbackReasons[view.lastFallback.reason] ?? X.fallbackOther),
-          )}
+          <b>{X.session.title}</b> · {sessionReuseText(view.sessionReuse)}
         </p>
       )}
-      {applied && canApply && (
+      {earlier && canManage && (
         <div>
           <Button size="sm" disabled={release.isPending} onClick={() => setConfirm(true)}>
             {X.current.release}
@@ -415,23 +376,13 @@ const SORTING_ROWS: typeof COMPARE_ROWS = [
 
 function Report({
   sorting,
-  projectId,
-  modelId,
   report,
-  view,
-  canApply,
 }: {
-  projectId: string;
-  modelId: string;
   report: CheckReport;
   sorting: boolean;
-  view: AccelerationView;
-  canApply: boolean;
 }) {
   // 다른 화면과 같은 이름으로 사람을 적는다 (단일 사용자 구성의 내부 계정 이름을 그대로 보이지 않는다)
   const person = usePersonName();
-  const [confirm, setConfirm] = useState(false);
-  const apply = useApplyAcceleration(projectId, modelId);
   const name = runtimeName(report.runtime);
   const counts = report.counts ?? {};
   const compared = counts.compared ?? 0;
@@ -441,7 +392,6 @@ function Report({
       : report.state === 'refused'
         ? 'bad'
         : 'warn';
-  const isApplied = view.applied?.checkId === report.id && view.applied.active;
   const failures = !!(counts.referenceFailed || counts.acceleratedFailed);
   const timed = compared > 0;
   const mode = report.comparisonMode;
@@ -471,6 +421,7 @@ function Report({
         </span>
       </div>
       <p>{lead}</p>
+      {timed && <p className="small muted">{X.measurement}</p>}
       {priorFormat && <p className="small muted">{X.report.previous}</p>}
       {speedWarning && <WarningBox tone="warn" title={speedWarning} body={X.report.speedAdvice} />}
       {report.state === 'refused' && (report.reasons ?? []).length > 0 && (
@@ -697,36 +648,11 @@ function Report({
         </div>
       </dl>
 
-      {report.state === 'passed' &&
-        (isApplied ? (
-          <p className="small" role="status">
-            {X.report.applied}
-          </p>
-        ) : !report.current ? (
-          <p className="small muted" role="status">
-            {X.report.outdated}
-          </p>
-        ) : canApply ? (
-          <div>
-            <Button variant="primary" disabled={apply.isPending} onClick={() => setConfirm(true)}>
-              {X.report.apply}
-            </Button>
-          </div>
-        ) : null)}
-      {apply.error instanceof ApiError && (
-        <p role="alert" className="form-error">
-          {apply.error.message}
+      {report.state === 'passed' && !report.current && (
+        <p className="small muted" role="status">
+          {X.report.outdated}
         </p>
       )}
-      <ConfirmDialog
-        open={confirm && !!report.current && !isApplied && canApply}
-        onOpenChange={setConfirm}
-        title={X.report.applyTitle(name)}
-        body={X.report.applyBody(name, report.speedup)}
-        keepLabel={X.current.keep}
-        confirmLabel={X.report.applyConfirm}
-        onConfirm={() => apply.mutate({ runtime: report.runtime, checkId: report.id })}
-      />
     </Card>
   );
 }
@@ -832,6 +758,7 @@ function History({
                     {X.history.eventLine(
                       X.history.action[e.action] ?? e.action,
                       e.action === 'applied' && e.runtime ? runtimeName(e.runtime) : null,
+                      e.stricter,
                     )}
                   </td>
                   <td className="mono">{e.checkId ?? '—'}</td>

@@ -10,7 +10,6 @@ import json
 import sqlite3
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -164,7 +163,7 @@ def test_acceleration_binds_the_checked_model_calibration_region_and_normal_role
     assert acceleration.criterion_digest(other, "a") == digest
 
 
-# ---------------------------------------------------------------- the session that chooses its runtime
+# ---------------------------------------------------------------- the session, and when an approval would hold
 
 def tiny_graph(path):
     import onnx
@@ -237,21 +236,17 @@ def test_without_a_record_every_photo_uses_the_reference_runtime(tmp_path, fake_
     assert session.get_inputs()[0].name == "x"
 
 
-def test_an_applied_record_is_used_until_anything_it_binds_changes(tmp_path, fake_openvino, no_criterion, monkeypatch):
+def test_an_approval_is_never_used_and_names_what_it_no_longer_matches(tmp_path, fake_openvino, no_criterion, monkeypatch):
     graph = tiny_graph(tmp_path / "classifier.onnx")
     session = runtime.session(graph)
-    apply_record(tmp_path, graph)
-    assert run(session).tolist() == [[1.0, 2.0]]
-    assert runtime.usage(tmp_path)[0].get("openvino") == 1
+    fake_openvino["bias"] = 100.
+    record = apply_record(tmp_path, graph)
+    assert runtime.record_problem(tmp_path, record, graph) is None
+    assert run(session).tolist() == run(runtime.session(graph)).tolist() == [[1.0, 2.0]]
+    assert runtime.usage(tmp_path)[0] == {"reference": 2} and fake_openvino["opened"] == 0
 
     def stale(**change):
-        apply_record(tmp_path, graph, **change)
-        session._checked = None
-        before = runtime.usage(tmp_path)[0].get("reference", 0)
-        run(session)
-        used, fallback = runtime.usage(tmp_path)
-        assert used.get("reference", 0) == before + 1
-        return fallback["reason"]
+        return runtime.record_problem(tmp_path, apply_record(tmp_path, graph, **change), graph)
 
     assert stale(versions={"onnxruntime-module": "0.0"}) == "runtime_version_changed"
     assert stale(device={"kind": "cpu", "name": "다른 장치"}) == "device_changed"
@@ -259,35 +254,6 @@ def test_an_applied_record_is_used_until_anything_it_binds_changes(tmp_path, fak
     assert stale(files={"other.onnx": runtime.sha256(graph)}) == "graph_not_checked"
     monkeypatch.setattr(runtime, "validators", [lambda root, record: "criterion_changed"])
     assert stale() == "criterion_changed"
-
-
-def test_calibration_change_within_one_second_falls_back_on_the_next_photo(tmp_path, fake_openvino, monkeypatch):
-    # Reuse the actual session and its graph cache across the settings write.
-    monkeypatch.setattr(runtime, "time", SimpleNamespace(monotonic=lambda: 10., time=time.time))
-    root = tmp_path / "models" / "m"
-    root.mkdir(parents=True)
-    graph = tiny_graph(root / "classifier.onnx")
-    session = runtime.session(graph)
-    catalog = tmp_path / "v2" / "catalog.sqlite"
-    catalog.parent.mkdir()
-    model = root.name
-    acceleration._save({"project_dir": tmp_path}, dict(id="acc_test", modelId=model, runtime="openvino", state="passed"))
-    state = {"calibrations": {model: {"passCutoff": 1., "rejectCutoff": .6}}}
-    with sqlite3.connect(catalog) as db:
-        db.execute("PRAGMA journal_mode=WAL")
-        db.execute("CREATE TABLE meta(body)")
-        db.execute("INSERT INTO meta VALUES (?)", (json.dumps(state),))
-        db.commit()
-        apply_record(root, graph, criterion=dict(catalog=str(catalog), digest=acceleration.criterion_digest(state, model)))
-        run(session)
-        assert runtime.usage(root)[0] == {"openvino": 1}
-        state["calibrations"][model]["rejectCutoff"] = .5
-        db.execute("UPDATE meta SET body=?", (json.dumps(state),))
-        db.commit()
-        run(session)
-        used, fallback = runtime.usage(root)
-        assert used == {"openvino": 1, "reference": 1}
-        assert fallback["reason"] == "criterion_changed"
 
 
 @pytest.mark.parametrize(("case", "reason"), [
@@ -320,17 +286,7 @@ def test_restored_graph_uses_only_the_local_criterion_and_checks(tmp_path, fake_
     record = apply_record(root, graph, criterion=dict(catalog=str(old_catalog), digest=acceleration.criterion_digest(state, "m")))
     assert runtime.record_problem(root, record) == reason
     run(runtime.session(graph))
-    assert runtime.usage(root)[0] == {"reference" if reason else "openvino": 1}
-
-
-def test_a_run_failure_on_the_accelerated_runtime_falls_back_for_that_photo(tmp_path, fake_openvino, no_criterion):
-    graph = tiny_graph(tmp_path / "classifier.onnx")
-    fake_openvino["fail"] = True
-    session = runtime.session(graph)
-    apply_record(tmp_path, graph)
-    assert run(session).tolist() == [[1.0, 2.0]]
-    used, fallback = runtime.usage(tmp_path)
-    assert used == {"reference": 1} and fallback["reason"] == "run_failed"
+    assert runtime.usage(root)[0] == {"reference": 1}
 
 
 def test_forced_runs_are_counted_and_unavailable_runtimes_raise(tmp_path, fake_openvino, monkeypatch):
@@ -462,7 +418,7 @@ def test_status_lists_runtimes_and_evaluation_photos(server, model):
     body = view.json()
     assert body["supported"] and body["evaluationPhotos"] == 4 and body["split"] == "val"
     assert {r["id"] for r in body["runtimes"]} == {"tensorrt", "openvino"}
-    assert body["applied"] is None and body["referenceRuntime"] == "cpu"
+    assert body["earlierApproval"] is None and body["referenceRuntime"] == "cpu"
     assert str(Path(app.state.project_dir).resolve()) not in view.text
 
 
@@ -476,10 +432,10 @@ def test_a_runtime_that_is_not_installed_is_refused_with_the_reason(server, mode
     report = finish(api, project, model_id, started.json())
     assert report["state"] == "refused" and report["reasons"] == ["not_installed"]
     refused = api.put(url(project, model_id), json={"runtime": "openvino", "checkId": report["id"]})
-    assert refused.status_code == 409 and refused.json()["code"] == "check_not_passed"
+    assert refused.status_code == 409 and refused.json()["code"] == "measurement_only"
 
 
-def test_equivalent_runtime_passes_is_applied_and_withdrawn_when_the_criterion_changes(server, model, fake_openvino):
+def test_a_passed_measurement_cannot_be_applied_and_is_outdated_by_a_new_criterion(server, model, fake_openvino):
     app, api = server
     project, model_id = model
     root = root_of(app, model_id)
@@ -489,34 +445,51 @@ def test_equivalent_runtime_passes_is_applied_and_withdrawn_when_the_criterion_c
     assert report["counts"]["compared"] == 4 and report["counts"]["lenient"] == 0 and report["current"]
     assert report["reference"]["medianMs"] > 0 and report["accelerated"]["inferenceMs"] > 0
     assert report["maxAbsShift"] == 0 and report["photoSize"] == [64, 64]
-    applied = api.put(url(project, model_id), json={"runtime": "openvino", "checkId": report["id"]})
-    assert applied.status_code == 200, applied.text
-    view = applied.json()
-    assert view["applied"]["runtime"] == "openvino" and view["applied"]["active"], view["applied"]
-    assert view["events"][0]["action"] == "applied"
-    assert set(runtime.read_record(root)["criterion"]) == {"digest"}
-    assert inspection_evidence.runtime_identity(root) != before
-    predicted = api.post(f"/api/v2/projects/{project}/models/{model_id}/predict",
-                         files={"file": ("a.png", png(dot=9000), "image/png")})
-    assert predicted.status_code == 200, predicted.text
-    assert api.get(url(project, model_id)).json()["usage"].get("openvino", 0) >= 1
-    # Changing the operating criterion sends photos back to the reference runtime.
+    refused = api.put(url(project, model_id), json={"runtime": "openvino", "checkId": report["id"]})
+    assert refused.status_code == 409 and refused.json()["code"] == "measurement_only"
+    view = api.get(url(project, model_id)).json()
+    assert view["earlierApproval"] is None and not view["events"] and view["checks"][0]["id"] == report["id"]
+    assert not (root / runtime.RECORD).exists() and inspection_evidence.runtime_identity(root) == before
     assert api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": .91}).status_code == 200
-    view = api.get(url(project, model_id)).json()
-    assert not view["applied"]["active"] and view["applied"]["problem"] == "criterion_changed"
-    assert api.post(f"/api/v2/projects/{project}/models/{model_id}/predict",
-                    files={"file": ("b.png", png(dot=9001), "image/png")}).status_code == 200
-    view = api.get(url(project, model_id)).json()
-    assert view["lastFallback"]["reason"] == "criterion_changed"
-    stale = api.put(url(project, model_id), json={"runtime": "openvino", "checkId": report["id"]})
-    assert stale.status_code == 409 and stale.json()["code"] == "check_outdated"
-    released = api.put(url(project, model_id), json={"runtime": None})
-    assert released.status_code == 200 and released.json()["applied"] is None
-    assert released.json()["events"][0]["action"] == "released"
-    assert not (root / runtime.RECORD).exists()
+    assert not api.get(url(project, model_id, "/checks/" + report["id"])).json()["current"]
 
 
-def test_passed_check_no_longer_applies_when_the_provider_stops_loading(server, model, fake_openvino, monkeypatch):
+def test_an_approval_of_an_earlier_version_decides_nothing_is_shown_and_can_be_removed(server, model, fake_openvino):
+    """Ruling P4-2. The record matches in every respect; the accelerated runtime would push every photo to one class."""
+    app, api = server
+    project, model_id = model
+    root = root_of(app, model_id)
+
+    def judge():
+        answer = api.post(f"/api/v2/projects/{project}/models/{model_id}/predict",
+                          files={"file": ("a.png", png(dot=9000), "image/png")})
+        assert answer.status_code == 200, answer.text
+        return {key: value for key, value in answer.json().items() if key in ("verdict", "prediction", "confidence")}
+
+    plain, identity = judge(), inspection_evidence.runtime_identity(root)
+    from backend.tests.test_operating_model import _project
+    owner = _project(app, project)
+    current = acceleration.fingerprint(owner, model_id, "openvino")
+    check = finish(api, project, model_id, api.post(url(project, model_id, "/checks"), json={"runtime": "openvino"}).json())
+    assert check["state"] == "passed" and check["current"], check
+    record = apply_record(root, root / "classifier.onnx", checkId=check["id"], appliedAt="2026-12-10T01:00:00+00:00",
+                          appliedBy="manager", files=current["files"], criterion=dict(digest=current["criterion"]))
+    try:
+        assert runtime.record_problem(root, record, root / "classifier.onnx") is None
+        fake_openvino.update(bias=100., opened=0)
+        assert judge() == plain and fake_openvino["opened"] == 0
+        assert inspection_evidence.runtime_identity(root) == identity
+        assert api.get(url(project, model_id)).json()["earlierApproval"] == dict(
+            runtime="openvino", checkId=check["id"], appliedAt="2026-12-10T01:00:00+00:00", appliedBy="manager",
+            reason="measurement_only")
+    finally:
+        removed = api.put(url(project, model_id), json={"runtime": None})
+    assert removed.status_code == 200 and removed.json()["earlierApproval"] is None
+    assert removed.json()["events"][0]["action"] == "released" and not (root / runtime.RECORD).exists()
+    assert judge() == plain
+
+
+def test_a_passed_measurement_is_not_current_when_the_provider_stops_loading(server, model, fake_openvino, monkeypatch):
     _, api = server
     project, model_id = model
     endpoint = url(project, model_id)
@@ -525,8 +498,6 @@ def test_passed_check_no_longer_applies_when_the_provider_stops_loading(server, 
     monkeypatch.setattr(runtime, "availability", lambda name: "not_installed")
     old = api.get(endpoint + "/checks/" + report["id"]).json()
     assert old["state"] == "passed" and not old["current"]
-    applied = api.put(endpoint, json={"runtime": "openvino", "checkId": report["id"]})
-    assert applied.status_code == 409 and applied.json()["code"] == "check_outdated"
 
 
 def test_a_runtime_that_turns_rejects_toward_a_pass_is_refused(server, model, fake_openvino):
@@ -566,61 +537,40 @@ def test_no_equivalence_or_speed_claim_when_both_processing_steps_failed(server,
     assert report["speedup"] is None and report["reference"]["medianMs"] is None
     assert report["examples"][0]["kind"] == "both_failed"
     assert not report["examples"][0]["referenceVerdict"] and not report["examples"][0]["acceleratedVerdict"]
-    rejected = api.put(endpoint, json={"runtime": "openvino", "checkId": report["id"]})
-    assert rejected.status_code == 409 and rejected.json()["code"] == "check_not_passed"
 
 
-def test_later_refusal_stops_the_applied_runtime_and_blocks_reuse(server, model, fake_openvino, monkeypatch):
-    app, api = server
+def test_a_later_refusal_outdates_the_passed_measurement_of_the_same_runtime(server, model, fake_openvino, monkeypatch):
+    _, api = server
     project, model_id = model
     endpoint = url(project, model_id)
-    root = root_of(app, model_id)
 
     def check(name="openvino"):
         return finish(api, project, model_id, api.post(endpoint + "/checks", json={"runtime": name}).json())
 
+    def current(report):
+        return api.get(endpoint + "/checks/" + report["id"]).json()["current"]
+
     passed = check()
     assert passed["current"]
-    choice = {"runtime": "openvino", "checkId": passed["id"]}
-    assert api.put(endpoint, json=choice).json()["applied"]["active"]
-    try:
-        before = inspection_evidence.runtime_identity(root)
-        # Failure of a different engine must not disqualify the active one.
-        assert check("tensorrt")["state"] == "refused"
-        assert api.get(endpoint).json()["applied"]["active"]
-        predict = acceleration.routes._predict
+    assert check("tensorrt")["state"] == "refused" and current(passed)  # a refusal of another runtime says nothing here
+    predict = acceleration.routes._predict
 
-        def lenient_review(*args, **kwargs):
-            result = predict(*args, **kwargs)
-            # This fixture's labels may all lie on one side of the cutoff. Force the exact change under test.
-            if runtime._forced.get() == "reference":
-                result.update(verdict="NG", prediction="NG", confidence=1.)
-            elif runtime._forced.get() == "openvino":
-                result.update(verdict="REVIEW", prediction="OK", confidence=1., heldModelGood=True)
-            return result
+    def lenient_review(*args, **kwargs):
+        result = predict(*args, **kwargs)
+        # This fixture's labels may all lie on one side of the cutoff. Force the exact change under test.
+        if runtime._forced.get() == "reference":
+            result.update(verdict="NG", prediction="NG", confidence=1.)
+        elif runtime._forced.get() == "openvino":
+            result.update(verdict="REVIEW", prediction="OK", confidence=1., heldModelGood=True)
+        return result
 
-        with monkeypatch.context() as patch:
-            patch.setattr(acceleration.routes, "_predict", lenient_review)
-            refused = check()
-        assert refused["state"] == "refused" and "lenient_verdict" in refused["reasons"]
-        assert inspection_evidence.runtime_identity(root) != before
-        view = api.get(endpoint).json()
-        assert not view["applied"]["active"] and view["applied"]["problem"] == "check_superseded"
-        assert not api.get(endpoint + "/checks/" + passed["id"]).json()["current"]
-        assert api.post(f"/api/v2/projects/{project}/models/{model_id}/predict",
-                        files={"file": ("a.png", png(dot=9000), "image/png")}).status_code == 200
-        later = api.get(endpoint).json()
-        assert later["usage"]["reference"] == view["usage"].get("reference", 0) + 1
-        assert later["lastFallback"]["reason"] == "check_superseded"
-        rejected = api.put(endpoint, json=choice)
-        assert rejected.status_code == 409 and rejected.json()["code"] == "check_outdated"
-        fresh = check()
-        assert fresh["state"] == "passed" and fresh["current"]
-        assert not api.get(endpoint).json()["applied"]["active"]
-        assert api.put(endpoint, json=choice).status_code == 409
-        assert api.put(endpoint, json=dict(choice, checkId=fresh["id"])).json()["applied"]["active"]
-    finally:
-        assert api.put(endpoint, json={"runtime": None}).status_code == 200
+    with monkeypatch.context() as patch:
+        patch.setattr(acceleration.routes, "_predict", lenient_review)
+        refused = check()
+    assert refused["state"] == "refused" and "lenient_verdict" in refused["reasons"]
+    assert not current(passed)
+    fresh = check()
+    assert fresh["state"] == "passed" and fresh["current"] and not current(passed)
 
 
 def test_recheck_order_survives_a_restart_and_history_pagination(tmp_path, monkeypatch):
@@ -797,7 +747,7 @@ def test_the_package_uses_an_accelerated_runtime_only_after_its_own_check_passes
     photo = next(photos.iterdir())
     before = module.predict(photo, runtime="openvino")
     assert before["runtime"] == "cpu" and before["runtimeFallback"] == "not_checked"
-    assert before["trial"] is True and before["trialNotice"] == "시험 검사 · 현장 판정 아님"
+    assert before["trial"] is True and before["trialNotice"] == "비운영 검사 · 현장 판정 아님"
     assert module.predict(photo) == {k: v for k, v in before.items() if k not in ("runtime", "runtimeFallback")}
     report = module.check("openvino", photos)
     assert report["state"] == "passed", report
@@ -881,7 +831,7 @@ def test_package_only_inspects_originals_across_engines_and_regions(package, mar
         (folder / "metadata.json").write_text(json.dumps({**meta, **kind}))
         result = module.predict(photo)
         assert result["verdict"] == "REVIEW" and result["reason"] == reason
-        assert result["trial"] is True and result["trialNotice"] == "시험 검사 · 현장 판정 아님"
+        assert result["trial"] is True and result["trialNotice"] == "비운영 검사 · 현장 판정 아님"
         assert "confidence" not in result and "score" not in result
         assert module.predict(photo, runtime="openvino") == dict(result, runtime="cpu", runtimeFallback="not_checked")
         report = module.check("openvino", photos)
@@ -994,7 +944,7 @@ def test_package_guide_describes_the_exported_model_decision():
     moved = readme({"task": "classification"}, {
         "task": "classification", "policy": dict(normal=["양품"], threshold=1., defectThreshold=.6),
         "inspectionRegion": dict(revision=3, evaluated=False, approvalBlockedBy="inspection_region_normal_changed")}, [])
-    assert "영역 평가 이후 정상 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오." in moved
+    assert "영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오." in moved
     assert "놓친 불량 0장" not in moved
     anomaly = guide("anomaly", threshold=.8901, failThreshold=.9145)
     assert "이상 점수가 0.8901 미만" in anomaly and "이상 점수가 0.9145 이상" in anomaly
