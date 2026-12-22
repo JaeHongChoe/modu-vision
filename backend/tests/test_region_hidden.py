@@ -235,6 +235,9 @@ def test_a_repeated_pass_of_a_person_waits_for_a_person_again(operating, monkeyp
     (dict(verdict="OK"), ("REVIEW", HIDDEN)),
     (dict(verdict="REVIEW", heldModelGood=True, reason="miss_bound_exceeded"), ("REVIEW", HIDDEN)),
     (dict(verdict="REVIEW", reason="unverified_empty_detection"), ("REVIEW", HIDDEN)),
+    (dict(verdict="REVIEW", verdictAtThreshold="OK"), ("REVIEW", HIDDEN)),  # a segmentation model
+    (dict(verdict="REVIEW", verdictAtThreshold="OK", reason="automatic_pass_suspended"), ("REVIEW", HIDDEN)),  # a patch model
+    (dict(verdict="REVIEW", verdictAtThreshold="REVIEW"), ("REVIEW", None)),
     (dict(verdict="REVIEW", reason="low_confidence"), ("REVIEW", "low_confidence")),
     (dict(verdict="REVIEW", reason="capture_blur"), ("REVIEW", "capture_blur")),
     (dict(verdict="NG", reason="reject"), ("NG", "reject")),

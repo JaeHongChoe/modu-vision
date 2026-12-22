@@ -70,9 +70,9 @@ def _inspect(photo, crop_path, meta, root):
         if region:
             from region_geometry import apply
             apply(result, region, revision=region.get("revision"))
-        if hidden and result.get("verdict") == "OK":
+        if hidden and (result.get("verdict") == "OK" or result.get("verdictAtThreshold") == "OK"):
             # As on the server: no automatic pass while something is hidden from the model, whatever the policy says.
-            result["inspectionRegion"]["heldVerdict"] = "REVIEW" if suspended else "OK"
+            result["inspectionRegion"]["heldVerdict"] = "REVIEW" if suspended else result["verdict"]
             result.update(verdict="REVIEW", reason="inspection_region_hidden")
     except Exception:
         if not spec:
@@ -80,7 +80,7 @@ def _inspect(photo, crop_path, meta, root):
         result = dict(verdict="REVIEW", reason="enhancement_failed")
     if spec:
         result["enhancement"] = spec
-        if "reason" not in result and spec["method"] in ("realesrnet", "restoration"):
+        if result.get("reason") in (None, "inspection_region_hidden") and spec["method"] in ("realesrnet", "restoration"):
             result.update(verdict="REVIEW", reason="learned_enhancement_requires_review")
     if result.get("verdict") == "NG" and meta.get("policy", {}).get("automaticRejectHeld"):
         result.update(verdict="REVIEW", reason="reject_suspended")

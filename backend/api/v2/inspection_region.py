@@ -217,7 +217,9 @@ def prepare(project, data, policy_state=None):
 def finish(result, region):
     if region and isinstance(result, dict) and not result.get("processingError"):
         geometry.apply(result, region, revision=region.get("revision"))
+        # A pass that was held already is marked in one of three ways, by the kind of model.
         if geometry.has_mask(region) and (result.get("verdict") == "OK" or result.get("heldModelGood")
+                                          or result.get("verdictAtThreshold") == "OK"
                                           or result.get("reason") == "unverified_empty_detection"):
             result["inspectionRegion"]["heldVerdict"] = result.get("verdict")
             _hold(result, HIDDEN_REASON)

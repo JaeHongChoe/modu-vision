@@ -897,6 +897,11 @@ def test_the_package_answers_a_hidden_area_like_the_product(package, monkeypatch
     # Not a pass candidate: it keeps its own answer.
     monkeypatch.setattr(module, "_predict", lambda *_: dict(prediction="good", confidence=.1, verdict="REVIEW"))
     assert "reason" not in module.predict(good)
+    # A patch model never passes by itself and marks what would.
+    monkeypatch.setattr(module, "_predict", lambda *_: dict(candidates=[], score=.1, verdict="REVIEW", verdictAtThreshold="OK",
+                                                            reason="automatic_pass_suspended"))
+    held = module.predict(good)
+    assert (held["reason"], held["inspectionRegion"]["heldVerdict"]) == ("inspection_region_hidden", "REVIEW")
     # The runtime check compares what the two runtimes would have said, as the server does.
     if not suspended:
         monkeypatch.setattr(module, "_predict", lambda photo, crop, meta, root: dict(

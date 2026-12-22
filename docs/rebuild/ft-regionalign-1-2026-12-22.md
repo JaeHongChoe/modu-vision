@@ -16,10 +16,11 @@
 | 판정하는 사이에 가린 경우, 사람의 앞선 합격을 이어받는 경우 | 기록 직전. 폴더·등록·실시간은 `inspection.work`, 라인은 `line_inference.record_line`(기존 보류 블록 한 곳), 한 장은 `inspection_region.recheck` |
 | 지정, 자동 합격 기준, 예상 재검량, 보고서, 화면 | 기존 `regionHold`에 값 하나를 더함. 평가 결과보다 앞섬 |
 | 기준 맞춤 미리보기 | 합격이 열린 경우를 닫힌 경우와 같게 계산. 재검이 많다는 이유로 다시 학습하라고 권하지 않음 |
-| 모델 패키지 | 원래 합격 후보를 모두 재검으로 냄. README에 이유를 적음 |
+| 모델 패키지 | 원래 합격 후보를 모두 재검으로 냄. 실행기(`predict.py`)도 제품과 같은 이유 코드로 답하며, `metadata.json`의 `suspendOK`를 끈 경우에도 같음. README에 이유를 적음 |
 | 가속 실행 비교 | 두 실행 방식의 답이 똑같이 보류되면 느슨해진 모델이 드러나지 않으므로, 보류하기 전의 답끼리 비교 |
 | 도우미 | 검사 영역의 판, 가림 여부, 사진 전체 여부를 읽음. 도형, 이름, 사유는 보내지 않음 |
 
+- 이미 보류된 합격 후보도 이 이유로 답합니다. 불량 영역 분할과 패치 모델은 그것을 `verdictAtThreshold`로만 표시하는데, 처음에는 이 표시를 읽지 않아 재검으로 보내면서도 가린 곳을 말하지 않았습니다(2026-12-23에 고침. 합격이 나간 적은 없음).
 - 불합격, 촬영 불량, 낮은 확신도처럼 합격 후보가 아닌 답은 그대로입니다.
 - 모델의 원래 답은 `verdictAtThreshold`에 남습니다. 재검으로 보냈어도 모델이 놓친 불량은 놓친 것으로 셉니다.
 - 사람이 원본을 보고 직접 합격으로 판정한 사진은 합격입니다.
@@ -36,7 +37,7 @@
 | 검사 결과 CSV | `판정 당시 검사 영역` 열에 사진마다 판을 적고, 제목에 현재 판을 적음. 다른 판의 자동 합격은 `현재 판정`이 합격 그대로이고 `지금은 합격으로 내보내지 않는 이유` 열에 사유가 나옴 |
 | 현장 검사 보고서 | 당시 판 외에 `현재 검사 영역`을 적고, 자동 합격이 당시 기록임을 밝힘. 다른 판의 자동 합격은 `현재 판정`과 건수가 그대로이고, 사진별 표의 `지금은 합격으로 내보내지 않는 이유` 열에 사유가 나옴 |
 | 모델 비교 | 영역을 한 번만 읽어 모든 모델에 적용. 저장 점수의 열쇠에 식별값을 넣음. 응답에 `regionRevision` |
-| 후보 탐색 | 탐색을 시작할 때의 영역으로 모든 후보의 순위를 매김. 그와 다른 영역에서 학습한 후보는 저장된 검증 점수를 쓰지 않고 다시 계산 |
+| 후보 탐색 | 탐색을 시작할 때의 영역으로 모든 후보의 순위를 매김. 그와 다른 영역에서 학습한 후보는 저장된 검증 점수를 쓰지 않고 다시 계산. 저장된 점수로 세는 빠른 길(`validation_metrics`)도 같은 규칙을 거쳐 같은 수를 냄 |
 | 기준 맞춤 | 현재 영역에서 확인한 사진만 셈(기존 규칙) |
 
 설정을 읽지 못하면 판정은 `inspection_region_unreadable` 재검, CSV와 복사는 자동 합격을 재검으로(무엇이 막는지 알 수 없으므로 기록도 합격으로 보이지 않음), 비교는 503 `settings_unreadable`입니다.
@@ -63,7 +64,8 @@
 | 함수 | 인수 | 돌려주는 값 | 부를 곳 |
 | --- | --- | --- | --- |
 | `outlived_pass(item, details, state, mode)` | 검사 사진 한 장, 그 근거(`sourceRun`만 읽음), `live(project)`의 결과, 검사 방식 | 이유 코드 또는 `None`. 검사 결과의 꼴(`OK`·`NG`·`REVIEW`)이 아니면 `ValueError` | 실시간 복사의 `watch_copy_label`, 판정별 복사, CSV, 보고서 |
-| `outlived_record(row, state)` | 원장 기록 한 건, `live(project)`의 결과 | 이유 코드 또는 `None`. 검사 결과의 꼴로 바꾼 뒤 `outlived_pass`에 물음. 판정 정책이 남지 않은 기록은 영역을 쓴 적이 있는 프로젝트에서 `inspection_region_unreadable` | `decision_records.show_verdict`가 돌려주는 별도 항목, 알림을 보내기 직전 |
+| `outlived_record(row, state)` | 원장 기록 한 건, `live(project)`의 결과 | 이유 코드 또는 `None`. 이어받은 합격은 `decisionSourceRun`과 `carriedDecision` 중 하나만 있어도 알아봄(`repeats_decision`). 판정 정책이 남지 않은 기록(비어 있거나 나중에 덧붙인 값만 있는 것 포함)은 영역을 쓴 적이 있는 프로젝트에서 `inspection_region_unreadable`(`recorded_digest`) | `decision_records.show_verdict`가 돌려주는 별도 항목, 알림을 보내기 직전 |
+| `outlived(digest, state)` | 판정 당시 영역의 식별값(모르면 `None`), `live(project)`의 결과 | 이유 코드 또는 `None`. 위 두 함수가 부르는 물음 | 식별값만 가진 곳(`pass_stops`의 `judged["region"]`) |
 | `same(first, second)` | `live`로 두 번 읽은 결과 | 같은 영역이면 참 | 판정별 복사를 공개하기 직전 |
 | `live(project)` | 프로젝트 | 설정. 읽지 못하면 `None`이며 위 함수들은 이를 재검 이유로 답함 | |
 | `revision(state)` | 설정 | 영역의 판. 없으면 0 | 영역의 판을 적는 모든 응답과 기록. 라인 기록의 `_region_revision`을 대신함 |
@@ -72,9 +74,53 @@
 
 지금 이 브랜치의 판정 목록, 내보내기, 검색과 검사 사진 목록은 합격을 그대로 두지만 이유를 아직 말하지 않습니다. 항목의 이름은 `handoutStop`으로 정해졌고(판정 출구를 맡은 브랜치의 `pass_stops`), 이 브랜치에는 아직 없습니다. `test_a_list_names_the_stop_beside_an_outlived_pass` 네 건이 예상 실패로 남아 있고, 합칠 때 항목을 채우고 화면에 보인 뒤 표시를 지웁니다.
 
-합칠 때 `pass_stops`에서 확인할 것:
+### 합칠 때 넣을 물음 (독립 검토의 높음 1, 높음 2)
 
-- `Stops._changed`는 판정 당시의 영역과 지금 영역이 다른지만 묻습니다. **가린 곳이 있는지도 물어야 합니다.** 이 규칙이 생기기 전에 같은 가림으로 판정한 합격은 영역이 달라지지 않았고, 이어받은 합격은 모델의 보류(`_own`)도 묻지 않으므로 그대로 두면 복사와 알림에서 합격으로 나갑니다. `outlived`를 부르면 두 물음이 함께 해결됩니다.
+모든 출구가 `pass_stops.CONDITIONS` 한 목록에 묻습니다. 되돌리기, 알림, 복사, 목록에 따로 넣을 것은 없고, 이미 있는 `inspection_region` 항목 하나를 바꾸면 됩니다.
+
+```python
+def _region(stops, given):
+    return (inspection_region.outlived_record(given.record, stops.state) if given.source == LINE
+            else inspection_region.outlived(given.judged["region"], stops.state))
+
+Condition("inspection_region", _of(LINE, PHOTO, by=(OWN, REPEATED)), _region)
+```
+
+| 상태 | 돌려주는 값 |
+| --- | --- |
+| 지금 가린 곳이 있음 | `inspection_region_hidden`. 판정 당시와 영역이 같아도, 판정 당시 영역을 몰라도 같음 |
+| 영역이 달라짐 | `inspection_region_changed` |
+| 판정 당시 영역을 모르고, 영역을 쓴 적이 있음 | `inspection_region_unreadable` |
+| 설정을 읽지 못함(`state`가 `None`) | `inspection_region_unreadable`. `pass_stops`는 그보다 먼저 `pass_unconfirmed`로 답함 |
+| 막을 것이 없음, 또는 사람이 직접 준 합격 | `None` |
+
+지금 `pass_stops._region`은 사진의 식별값이 달라졌는지만 봅니다. 라인 기록은 묻지 않고, 같은 가림으로 판정한 예전 합격도 지나칩니다.
+
+| 곳 | 부르는 것 |
+| --- | --- |
+| 사진 되돌리기 (`inspection.change_decision`) | 새로 부르지 않음. 기록은 이력으로 합격에 돌아오고 `handoutStop`이 이유를 말함. 그때 쌓인 알림은 `decision_records._published`가 보내기 직전에 `Stops(project, state, db).reason(item)`으로 물어 재검으로 바꿈 |
+| 라인 되돌리기 (`line_inference.confirm_line`, `verdict=None`) | 같음. 위 항목이 `LINE`을 포함해야 막힘 |
+| 가리기 전에 쌓인 알림 | 같은 `_published`. 이유가 있으면 재검, `pass_unconfirmed`이면 보내지 않고 기다림 |
+| 같은 키의 라인 재전송 (`line_inference._pass_stop`) | `_basis_changed(...)` 바로 뒤에서, 자체 합격과 이어받은 합격 모두에 대해 `inspection_region.outlived_record(record, state)`. 이유가 있으면 그 이유의 재검 |
+
+`_basis_changed`는 영역의 판 번호를 비교하므로 영역이 바뀐 재전송은 이 호출 없이도 막습니다. 이 호출이 더하는 것은 이 규칙이 생기기 전에 같은 가림으로 판정한 합격입니다. 라인 합격은 이번 판에서 `line_answers.PASS_RELEASED`가 꺼져 있어 나가지 않습니다.
+
+**두 브랜치와 각각 임시로 합쳐 확인한 것.** 임시본은 지웠고 정식 병합이 아닙니다.
+
+- `fx-verdictout-1`(59674d8dc)과 합치고 위 항목을 넣으면 아래의 기다리는 시험 10건이 모두 통과합니다. 넣지 않으면 3건이 남습니다.
+- 그 브랜치의 `test_one_verdict_at_every_exit.py`에서 `undo`, `region`, `condition`이 든 시험은 `NOT_ASKED["inspection_region"]`을 `{line_person: LOOKED, photo_person: LOOKED}`로 고치면 모두 통과합니다. 충돌은 `inspection.py`와 `report_tables.py`에서 났고, `csv_chunks`, `sorted_copy`와 보고서 파일은 그 브랜치의 것을 썼습니다.
+- `fx-linehard-1`(046ea73ab)과 합치고 `PASS_RELEASED`를 켜면 `test_resend_after_change` 4건과 `test_keyed_deep_input`, `test_keyed_depth_http`가 통과합니다. 꺼진 채로는 앞의 4건이 첫 라인 합격을 얻지 못해 준비 단계에서 실패합니다. 시험이 스스로 켜야 합니다. 라인 합격으로 시작하는 `test_an_undo_sends_no_repeated_pass_out_again[line-*]`도 같습니다.
+
+**합친 뒤 통과해야 하고, 그때 예상 실패 표시를 지울 시험:**
+
+- `backend/tests/test_region_hidden.py::test_a_list_names_the_stop_beside_an_outlived_pass` — `[list]`, `[export]`, `[search]`, `[photos]`
+- `backend/tests/test_region_hidden.py::test_an_undo_sends_no_repeated_pass_out_again` — `[upload-hidden]`, `[upload-changed]`, `[line-hidden]`, `[line-changed]` (높음 1)
+- `backend/tests/test_region_hidden.py::test_a_notice_that_waited_brings_no_earlier_pass` — `[hidden]`, `[changed]` (높음 2)
+- `backend/tests/test_crosscheck_regionalign_round2_2026_12_22.py::test_resend_after_change` — 4건 (높음 2, 라인 브랜치와 합칠 때)
+
+그 밖에 합칠 때 확인할 것:
+
+- 가린 곳이 있는 프로젝트는 현장 근거에 참여하지 않습니다. 이번 판의 현장 근거는 자동 합격을 열지 않으므로 여기서 만든 것은 없지만, 뒤의 판이 그것을 열 때 이 규칙이 지켜져야 합니다(독립 검토의 중간 1).
 - CSV와 보고서의 열 제목은 `pass_stops.HEADING`(`지금 합격으로 내보내지 않는 이유`) 하나만 남기고, 이 브랜치의 `report_cover.STOP_COLUMN`은 지웁니다.
 - 설정을 읽지 못한 경우 이 브랜치는 CSV의 행을 재검으로 보이고, `pass_stops`는 행을 두고 이유만 적습니다. 어느 쪽으로 할지 정해야 합니다.
 
@@ -123,4 +169,5 @@
 ## 확인하지 못한 것
 
 - 실제 현장 사진으로 재검이 얼마나 늘지 재지 않았습니다. 가림을 쓰는 프로젝트의 합격 후보 전부입니다.
+- 후보 탐색의 빠른 길은 검증 사진의 점수만 읽습니다. 시험 사진을 열어 본 뒤의 근거로 합격이 열리거나 닫히는 차이는 후보를 고른 뒤에야 드러납니다. 가린 곳이 있으면 어느 쪽이든 합격이 없어 수가 같습니다. 가린 곳이 없는 불량 영역 분할은 두 길의 재검 수가 다를 수 있으며 이번에 바꾸지 않았습니다.
 - 그래픽 장치에서는 실행하지 않았습니다. 시험은 모두 개발 서버의 프로세서로 했습니다.
