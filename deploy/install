@@ -28,6 +28,7 @@ esac
 first=1
 [[ -x .team-backend/bin/python ]] && first=0
 . deploy/install-lock
+refuse_links_out "$data" .team-data-root.json accounts/accounts.sqlite{,-wal,-shm,-journal}
 mkdir -p "$data"
 # Before anything is downloaded: stop when a server runs on this data folder, and say what to change when another
 # installation shares the machine.

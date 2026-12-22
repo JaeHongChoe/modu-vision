@@ -30,7 +30,7 @@ verified_asset() (
     trap 'rm -f -- "$scratch"' EXIT
     curl --fail --location --retry 3 --silent --show-error "$url" -o "$scratch"
     printf '%s  %s\n' "$hash" "$scratch" | sha256sum -c --status
-    mv -f -- "$scratch" "$target"
+    mv -fT -- "$scratch" "$target"
 )
 
 want() {
@@ -90,6 +90,7 @@ fi
 
 while read -r group target hash url; do
     if want "$group"; then
+        refuse_links_out "$data" "weights/$target"
         verified_asset "$url" "$weights/$target" "$hash"
     fi
 done < deploy/optional-weights.tsv
@@ -97,6 +98,7 @@ done < deploy/optional-weights.tsv
 if want MV_ENABLE_ENHANCEMENT; then
     engine=${MODU_ENHANCEMENT_PYTHON:-$root/.team-enhancement/bin/python}
     assets="$weights/realesrnet"
+    refuse_links_out "$data" weights/realesrnet/RealESRNet.onnx{,.sha256}
     if [[ ! -s $assets/RealESRNet.onnx || ! -s $assets/RealESRNet.onnx.sha256 ]] ||
        ! (cd "$assets" && sha256sum -c --status RealESRNet.onnx.sha256); then
         scratch=$(mktemp -d "$assets/.conversion.XXXXXXXX")

@@ -1567,10 +1567,14 @@ def main():
         else:
             if not args.archive:
                 parser.error("백업 파일을 지정하십시오.")
-            archive = args.archive.resolve()
+            typed = Path(os.path.abspath(args.archive))
+            archive = typed.resolve()
             if args.action == "backup":
                 started = datetime.now(timezone.utc)
                 try:
+                    if not archive.is_relative_to(root) and any(p.resolve().is_relative_to(root) for p in typed.parents):
+                        raise ValueError(f"백업 파일의 경로가 데이터 폴더 안의 바로 가기를 거쳐 폴더 밖으로 나갑니다 · {typed} "
+                                         "바로 가기를 지우거나 데이터 폴더 밖의 경로를 직접 지정하십시오.")
                     wait = backup_lock_wait()
                     with data_lock(root, busy=BACKUP_BUSY, wait=wait,
                                    waiting=BACKUP_WAITING.format(int(wait))), interruptible_backup():

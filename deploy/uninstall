@@ -78,7 +78,7 @@ for env in .team-*; do
     echo "삭제: $root/$env"
 done
 rm -rf -- web/dist web/.build web/node_modules
-rm -f -- .team-install-lock.log
+rm -f -- .team-install-lock.log .team-service-stopped.log
 echo "삭제: 웹 빌드와 웹 패키지"
 
 if ((purge)) && [[ -d $data ]]; then

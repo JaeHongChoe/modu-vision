@@ -304,7 +304,8 @@ def test_a_failed_web_build_keeps_the_screens_in_use(site):
     # The stage must not make deploy/upgrade refuse the checkout for local changes.
     subprocess.run(["git", "init", "-q", str(tmp / "ignored")], check=True)
     shutil.copy2(ROOT / ".gitignore", tmp / "ignored")
-    for name in ("web/.build/dist/index.html", "web/.build/old/dist/index.html", ".team-install-lock.log"):
+    for name in ("web/.build/dist/index.html", "web/.build/old/dist/index.html", ".team-install-lock.log",
+                 ".team-service-stopped.log"):
         assert not subprocess.run(["git", "-C", str(tmp / "ignored"), "check-ignore", "-q", name]).returncode, name
 
 
@@ -394,3 +395,4 @@ def test_a_finished_backup_leaves_nothing_for_the_unit_to_do(service):
     assert quick.returncode == 0, quick.stderr
     assert (tmp / "state").read_text() == "active\n"
     assert sorted(p.name for p in (tmp / "data/backups").iterdir()) == ["upgrade.lock"]
+    assert not (root / ".team-service-stopped.log").exists()

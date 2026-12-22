@@ -13,3 +13,20 @@ if [[ ! /proc/self/fd/8 -ef .team-install-lock.log ]]; then
     printf '%s · 프로세스 %s · 계정 %s · 시작 %s\n' "deploy/$(basename "$0")" "$$" "$(id -un)" "$(date '+%Y-%m-%d %H:%M:%S')" \
         > .team-install-lock.log
 fi
+
+# The server may write in the data folder. The installation accounts for every file it writes there itself: an item, or
+# a folder on the way to it, that leads out of the data folder is refused before anything is written.
+refuse_links_out() {  # data folder, items below it
+    local data=${1%/} path; shift
+    for path; do
+        path=$data/$path
+        while [[ $path != "$data" ]]; do
+            if [[ -L $path && $(realpath -m -- "$path") != "$(realpath -m -- "$data")"/* ]]; then
+                echo "데이터 폴더 안의 바로 가기가 폴더 밖을 가리켜 중단했습니다: $path" >&2
+                echo "  가리키는 곳을 확인하고 바로 가기를 지운 뒤 다시 실행하십시오. 다른 디스크는 그 위치에 마운트해서 쓰십시오." >&2
+                exit 1
+            fi
+            path=${path%/*}
+        done
+    done
+}

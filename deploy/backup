@@ -10,20 +10,29 @@ if [[ ${1:-} == --stop-service ]]; then
     shift
 fi
 if [[ $# != 1 ]]; then echo "사용법: MV_DATA=/absolute/path deploy/backup [--stop-service] ARCHIVE" >&2; exit 2; fi
-archive=$(realpath -m "$1")
+archive=$(realpath -ms "$1")  # links as typed: backend.team_restore checks where they lead
 root=$(realpath -m "${MV_DATA:?MV_DATA를 지정하십시오.}")
 cd "$(dirname "$0")/.."
 python=${VISION_AI_PYTHON:-.team-backend/bin/python}
 if [[ $pause == 1 ]]; then
+    # The server may write here. A link in place of the lock would have this script open a file elsewhere.
+    for path in "$root/backups" "$root/backups/upgrade.lock"; do
+        if [[ -L $path ]]; then
+            echo "데이터 폴더 안의 항목이 바로 가기라서 중단했습니다: $path" >&2
+            echo "  가리키는 곳을 확인하고 바로 가기를 지운 뒤 다시 실행하십시오. 다른 디스크는 그 위치에 마운트해서 쓰십시오." >&2
+            exit 1
+        fi
+    done
     mkdir -p "$root/backups"
-    exec 9>"$root/backups/upgrade.lock"
+    exec 9<>"$root/backups/upgrade.lock"
     if ! flock -n 9; then
         echo "예약 백업 또는 업그레이드가 진행 중입니다." >&2
         exit 1
     fi
     # Present while this backup keeps the service stopped. A killed script runs no trap: the scheduled backup's unit
-    # then starts the service from this mark (deploy/resume-after-backup).
-    stopped="$root/backups/.service-stopped-by-backup"
+    # then starts the service from this mark (deploy/resume-after-backup). It names the data folder and lies in the
+    # checkout, where the server cannot write; the name ends in .log so that deploy/upgrade finds no local change.
+    stopped=.team-service-stopped.log
     resume() {
         deploy/teamctl start || exit 1
         rm -f -- "$stopped"
@@ -32,7 +41,7 @@ if [[ $pause == 1 ]]; then
     state=$(systemctl --user show "${MV_TEAM_UNIT:-modu-team.service}" -p ActiveState --value)
     case "$state" in
         active)
-            touch -- "$stopped"
+            printf '%s\n' "$root" > "$stopped"
             trap resume EXIT
             deploy/teamctl stop
             if [[ $(systemctl --user show "${MV_TEAM_UNIT:-modu-team.service}" -p Result --value) != success ]]; then
@@ -41,7 +50,7 @@ if [[ $pause == 1 ]]; then
             fi
             ;;
         inactive)
-            if [[ -e $stopped ]]; then
+            if [[ -e $stopped && $(<"$stopped") == "$root" ]]; then
                 echo "이전 백업이 강제로 끝나 서비스가 멈춘 채 남아 있을 수 있습니다. 백업이 끝나면 deploy/teamctl start로 시작하십시오." >&2
                 rm -f -- "$stopped"
             fi

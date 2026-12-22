@@ -82,7 +82,7 @@ terms() {  # name, licence, link, source
 
 record() {  # runtime, action, accepted (0/1)
     "$python" - "$data" "$1" "$2" "$3" <<'PY'
-import getpass, json, os, sys
+import getpass, json, os, sys, tempfile
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -103,9 +103,9 @@ log["events"] = (log.get("events") or [])[-49:] + [dict(
     runtime=runtime, action=action, licenceAccepted=accepted == "1", by=getpass.getuser(),
     at=datetime.now(timezone.utc).isoformat(), versions=versions)]
 log["installed"] = versions
-scratch = path.with_suffix(".tmp")
-scratch.write_text(json.dumps(log, ensure_ascii=False, indent=1), encoding="utf-8")
-os.replace(scratch, path)
+with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as scratch:  # a new file, never a link
+    scratch.write(json.dumps(log, ensure_ascii=False, indent=1))
+os.replace(scratch.name, path)
 PY
 }
 
@@ -156,7 +156,10 @@ choose() {
 }
 
 # Showing what is installed changes nothing and needs no lock.
-[[ $mode == status || $mode == usage ]] || . deploy/install-lock
+if [[ $mode != status && $mode != usage ]]; then
+    . deploy/install-lock
+    refuse_links_out "$data" state/runtime-install.json state/inspection-device.json
+fi
 
 case "$mode" in
     auto) choose;;
