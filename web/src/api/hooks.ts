@@ -1113,6 +1113,17 @@ export function useDecideInspection(projectId: string, runId: string) {
   });
 }
 
+/** 담당자의 이견 정리 (남길 판정과 사유) */
+export function useSettleInspection(projectId: string, runId: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { rowId: number; decision: string; reason: string; guard: DecisionGuard }) =>
+      api.settleInspection(projectId, runId, v.rowId, v.decision, v.reason, v.guard),
+    onSettled: (row) => settleDecision(qc, projectId, runId, row),
+  });
+}
+
 export function useUndoInspection(projectId: string, runId: string) {
   const api = useApi();
   const qc = useQueryClient();
