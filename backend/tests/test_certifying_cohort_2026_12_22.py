@@ -209,7 +209,9 @@ def test_the_forecast_reads_the_same_answer():
 
 
 def test_a_one_button_detection_training_stores_what_it_measured_on_its_test_photos(daemon):
-    """One real, tiny training on the CPU: 32 reviewed photos get a test part and the stored evaluation uses it."""
+    """One real, tiny training: 32 reviewed photos get a test part and the stored evaluation uses it.
+
+    On the CPU by default. MODU_V2_DETECTION_GPU_SMOKE=1 takes the one free GPU named in CUDA_VISIBLE_DEVICES."""
     import io
     import os
     from pathlib import Path
@@ -218,7 +220,7 @@ def test_a_one_button_detection_training_stores_what_it_measured_on_its_test_pho
 
     if not Path(os.environ.get("MODU_GETITUNE_PYTHON", "")).is_file():
         pytest.skip("MODU_GETITUNE_PYTHON is not configured with the isolated GetiTune interpreter")
-    api, _ = daemon()
+    api, _ = daemon(device="cuda:0" if os.environ.get("MODU_V2_DETECTION_GPU_SMOKE") == "1" else "cpu")
     pid = create(api, "시험 사진을 둔 검출 학습", "detection")
     base = f"/api/v2/projects/{pid}"
     files = []

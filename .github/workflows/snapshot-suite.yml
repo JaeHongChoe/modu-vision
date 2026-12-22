@@ -13,41 +13,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend-pick:
-    name: chosen backend tests
+  web-browser:
+    name: web browser specs ${{ matrix.shard }}/4
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    env:
-      LC_ALL: C.UTF-8
-      CUDA_VISIBLE_DEVICES: ''
-      OMP_NUM_THREADS: '4'
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    defaults:
+      run:
+        working-directory: web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.13'
-          cache: pip
-          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
-      - name: Install locked CPU environment
-        run: |
-          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
           cache: npm
+          cache-dependency-path: web/package-lock.json
       - run: npm ci
-      - name: Chosen tests
-        run: |
-          python -m pytest 'backend/tests/test_acceleration.py' 'backend/tests/test_acceptance_admission.py' 'backend/tests/test_acceptance_disk_faults.py' 'backend/tests/test_acceptance_kill_backup.py' 'backend/tests/test_acceptance_kill_exclude.py' 'backend/tests/test_acceptance_kill_import.py' 'backend/tests/test_acceptance_kill_label.py' 'backend/tests/test_acceptance_kill_operation.py' 'backend/tests/test_acceptance_kill_restore.py' 'backend/tests/test_acceptance_kill_training.py' 'backend/tests/test_acceptance_load.py' 'backend/tests/test_acceptance_object_ids.py' 'backend/tests/test_acceptance_route_matrix.py' 'backend/tests/test_alert_mail.py' 'backend/tests/test_annotation_recovery.py' 'backend/tests/test_annotation_source_encoding.py' 'backend/tests/test_anomalib_catalogue.py' 'backend/tests/test_anomaly.py' 'backend/tests/test_anomaly_fit_cancellation.py' 'backend/tests/test_anomaly_flagged.py' 'backend/tests/test_anomaly_folder_case.py' 'backend/tests/test_anomaly_offline_reconstruction.py' 'backend/tests/test_anomaly_owned_evidence_output.py' 'backend/tests/test_api_endpoints.py' 'backend/tests/test_api_v2.py' 'backend/tests/test_api_v2_audit_contract.py' 'backend/tests/test_api_v2_lifecycle.py' 'backend/tests/test_api_v2_report_cover.py' 'backend/tests/test_api_v2_reports.py' 'backend/tests/test_api_v2_upload_controls.py' 'backend/tests/test_archive_nested_scopes.py' 'backend/tests/test_assistant_collection_pages.py' 'backend/tests/test_assistant_photo_edits.py' 'backend/tests/test_assistant_product_journeys.py' 'backend/tests/test_assistant_reading_preview.py' 'backend/tests/test_assistant_settings_preview.py' 'backend/tests/test_audit_data_changes.py' 'backend/tests/test_audit_decision_threshold.py' 'backend/tests/test_automl_trainer.py' 'backend/tests/test_beginner_metadata_export_errors.py' 'backend/tests/test_calibration_evidence.py' 'backend/tests/test_camera_preview_upgrade.py' 'backend/tests/test_class_semantics.py' 'backend/tests/test_core_cohort_recipes.py' 'backend/tests/test_core_execution_recipes.py' 'backend/tests/test_crosscheck_astra_fix_2026_12_20.py' 'backend/tests/test_crosscheck_drift_2026_12_20.py' 'backend/tests/test_crosscheck_explain_2026_12_20.py' 'backend/tests/test_crosscheck_fixes.py' 'backend/tests/test_crosscheck_followup_2026_12_19.py' 'backend/tests/test_crosscheck_mutation_2026_12_17.py' 'backend/tests/test_crosscheck_perf_2026_12_20.py' 'backend/tests/test_crosscheck_verdict.py' 'backend/tests/test_crosscheck_verdict_second_2026_12_19.py' 'backend/tests/test_dataset_import_contract.py' 'backend/tests/test_dataset_loaders.py' 'backend/tests/test_dataset_metadata_api.py' 'backend/tests/test_dataset_multiclass_gallery.py' 'backend/tests/test_dataset_versions.py' 'backend/tests/test_day_one_calibration.py' 'backend/tests/test_day_one_routing.py' 'backend/tests/test_dense_auto.py' 'backend/tests/test_dense_recall_first_sorting.py' 'backend/tests/test_dense_training_receipts.py' 'backend/tests/test_detection_operating_threshold.py' 'backend/tests/test_dino_anomaly_export.py' 'backend/tests/test_dino_synthetic_anomaly.py' 'backend/tests/test_dino_synthetic_training_interface.py' 'backend/tests/test_drift_hold_paths.py' 'backend/tests/test_drift_watch.py' 'backend/tests/test_e08_restore_recovery.py' 'backend/tests/test_evaluation_archive_scope.py' 'backend/tests/test_evaluation_calibration_source.py' 'backend/tests/test_evaluation_class_roles.py' 'backend/tests/test_evaluation_integrity.py' 'backend/tests/test_export_calibration_integrity.py' 'backend/tests/test_extension_root_lane_review.py' 'backend/tests/test_family_warm_start.py' 'backend/tests/test_field_evidence.py' 'backend/tests/test_fixture_flow_integration.py' 'backend/tests/test_flow_evaluation_folder_split.py' 'backend/tests/test_flow_truth_from_labels.py' 'backend/tests/test_geometry_flow_completion.py' 'backend/tests/test_geometry_source_bounds.py' 'backend/tests/test_grouped_dataset_views.py' 'backend/tests/test_held_out_outlook_2026_12_22.py' 'backend/tests/test_held_out_replay_fallback.py' 'backend/tests/test_heldout_split_formats.py' 'backend/tests/test_hold_reasons_across_paths.py' 'backend/tests/test_home_retrain.py' 'backend/tests/test_inspection_carry.py' 'backend/tests/test_inspection_region.py' 'backend/tests/test_inspection_runs.py' 'backend/tests/test_inspection_throughput_equivalence.py' 'backend/tests/test_inspection_tiles.py' 'backend/tests/test_intake_lineage.py' 'backend/tests/test_isolated_worker_imports.py' 'backend/tests/test_label_candidate_api.py' 'backend/tests/test_label_suggestions.py' 'backend/tests/test_legacy_model_inputs.py' 'backend/tests/test_line_inference.py' 'backend/tests/test_local_web_backup_restore.py' 'backend/tests/test_local_web_cli.py' 'backend/tests/test_local_web_state.py' 'backend/tests/test_m12_e2e_integration.py' 'backend/tests/test_m1_pipeline.py' 'backend/tests/test_mask_exchange.py' 'backend/tests/test_member_allowances.py' 'backend/tests/test_missed_count_surfaces.py' 'backend/tests/test_nested_detection_import.py' 'backend/tests/test_normal_label_upgrade.py' 'backend/tests/test_ocr_family.py' 'backend/tests/test_openvino_runtime.py' 'backend/tests/test_operating_model.py' 'backend/tests/test_operations_criterion.py' 'backend/tests/test_operations_stage2.py' 'backend/tests/test_owned_comparison_fixture_snapshot.py' 'backend/tests/test_patch_classification.py' 'backend/tests/test_patchcore_policy.py' 'backend/tests/test_photo_input_safety.py' 'backend/tests/test_polish_safety.py' 'backend/tests/test_precision_cohort_contract.py' 'backend/tests/test_product_data_api.py' 'backend/tests/test_product_delivery.py' 'backend/tests/test_product_training_workflow.py' 'backend/tests/test_project_annotation_isolation.py' 'backend/tests/test_project_archive.py' 'backend/tests/test_project_decision_access.py' 'backend/tests/test_project_roles.py' 'backend/tests/test_provenance.py' 'backend/tests/test_quality_default_classifier.py' 'backend/tests/test_quality_real_data.py' 'backend/tests/test_quality_review_share.py' 'backend/tests/test_region_drafts_single.py' 'backend/tests/test_review_firstuser_2026_12_19.py' 'backend/tests/test_review_realdata_fixes_2026_12_18.py' 'backend/tests/test_review_upgrade.py' 'backend/tests/test_review_verdict_fixes_2026_12_18.py' 'backend/tests/test_review_verdict_third_2026_12_19.py' 'backend/tests/test_runtime_optimization_api.py' 'backend/tests/test_segmentation_timing_session.py' 'backend/tests/test_selected_core_cohort_task.py' 'backend/tests/test_service_e02.py' 'backend/tests/test_service_e03.py' 'backend/tests/test_service_e07.py' 'backend/tests/test_service_integrity.py' 'backend/tests/test_service_joint_augmentation.py' 'backend/tests/test_service_legacy_impact.py' 'backend/tests/test_service_release_eligibility.py' 'backend/tests/test_service_s1_09.py' 'backend/tests/test_service_s3_01.py' 'backend/tests/test_service_s3_01_index.py' 'backend/tests/test_service_s3_07.py' 'backend/tests/test_service_s3_08.py' 'backend/tests/test_service_s4_05_calibration.py' 'backend/tests/test_service_score_contract.py' 'backend/tests/test_shared_web_review.py' 'backend/tests/test_split_record_2026_12_22.py' 'backend/tests/test_split_training_contract.py' 'backend/tests/test_team_assistant.py' 'backend/tests/test_team_data.py' 'backend/tests/test_team_data_api.py' 'backend/tests/test_team_relocation.py' 'backend/tests/test_test_store_isolation.py' 'backend/tests/test_training_failure_wording.py' 'backend/tests/test_training_review_regressions.py' 'backend/tests/test_v2_drift.py' 'backend/tests/test_v2_evaluation_charts.py' 'backend/tests/test_v2_explanations.py' 'backend/tests/test_v2_field_learning.py' 'backend/tests/test_v2_model_kinds.py' 'backend/tests/test_v2_model_manifests.py' 'backend/tests/test_v2_operation_trends.py' 'backend/tests/test_v2_photo_organize.py' 'backend/tests/test_v2_photo_work.py' 'backend/tests/test_v2_training_curves.py' 'backend/tests/test_v2_training_failures.py' 'backend/tests/test_verdict_enumeration.py' 'backend/tests/test_version_metadata_registration.py' 'backend/tests/test_visa_benchmark_inputs.py' 'backend/tests/test_whole_flow_evaluation.py' 'backend/tests/test_whole_flow_runtime_review.py' 'backend/tests/test_workflow_impact.py' 'backend/tests/test_zero_escape_exporter.py' -q --tb=short --durations=25 -p no:cacheprovider \
-            -o faulthandler_timeout=3000 --junitxml=junit-backend-pick.xml
+      - run: npx playwright install --with-deps chromium
+      - name: Korean fonts the screens are designed with
+        run: sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - name: Browser specs against the built bundle
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-web-browser-${{ matrix.shard }}.xml
+        run: npx playwright test 'e2e/training-state.spec.ts' 'e2e/train.spec.ts' 'e2e/training-curves.spec.ts' 'e2e/calibration.spec.ts' 'e2e/manual-capture-calibration.spec.ts' 'e2e/result-decision.spec.ts' 'e2e/routing.spec.ts' 'e2e/evidence.spec.ts' 'e2e/contracts3.spec.ts' 'e2e/contracts.spec.ts' 'e2e/adopt.spec.ts' 'e2e/evaluation-charts.spec.ts' 'e2e/explanation.spec.ts' 'e2e/reading.spec.ts' 'e2e/review-state.spec.ts' 'e2e/smoke.spec.ts' 'e2e/synthetic.spec.ts' 'e2e/progress-time.spec.ts' --shard=${{ matrix.shard }}/4 --pass-with-no-tests --reporter=line,junit
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: junit-backend-pick
-          path: junit-backend-pick.xml
+          name: junit-web-browser-${{ matrix.shard }}
+          path: web/junit-web-browser-${{ matrix.shard }}.xml
           retention-days: 7
           if-no-files-found: ignore
 

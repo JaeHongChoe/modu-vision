@@ -336,17 +336,18 @@ function GenericTrainScreen() {
           </Button>
         </div>
       )}
+      {/* 확인란이 있는 안내와 학습 시작 단추 사이를 벌리지 않도록 먼저 적는다 */}
+      <HeldOutNote
+        outlook={plan.data?.heldOutOutlook}
+        anomaly={anomaly}
+        settingsPath={`/p/${projectId}/train/advanced/settings`}
+      />
       {smallStudy}
       {initializationWarning}
       {blocker && !plan.data?.initializationReason && (
         <DesignationBlockerNote blocker={blocker} confirmed={confirmed} onConfirm={setConfirmed} />
       )}
       {plan.data?.largePhotos && <LargePhotoNote estimate={plan.data.largePhotos} />}
-      <HeldOutNote
-        outlook={plan.data?.heldOutOutlook}
-        anomaly={anomaly}
-        settingsPath={`/p/${projectId}/train/advanced/settings`}
-      />
     </>
   );
   const hasModel = hasTrainedModel(project.data);
