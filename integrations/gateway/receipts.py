@@ -1,6 +1,10 @@
-"""What the gateway answered for each part and what the PLC says it took (handshake.Command.receipt).
+"""The result of every part, and what the PLC says it took of it (handshake.Command.receipt).
 
-One row per part, on disk before the PLC may go on: the gateway answers "waiting" with the occurrence of the part only
+Table ``results`` is the durable record the rule at the top of gateway.py speaks of: one row per part (session,
+occurrence, part number) from its registration on, and one per reject in a photo without a part. `decide` is the only
+way a result gets in: it goes to disk in the order it was decided, and a reject is never replaced. A row without a result is a recheck.
+
+Table ``parts`` holds what was shown to the PLC. One row per part, on disk before the PLC may go on: the gateway answers "waiting" with the occurrence of the part only
 when the row with its received result is stored (`Receipts.holds`), and with occurrence 0 in every other case. A row without an end is the part that was open when the gateway stopped; the next run reads
 the PLC's words and ends it. A row ends with the received result, or with the reason why it stays unknown.
 
@@ -8,8 +12,10 @@ A received result the PLC cannot have chosen rightly (`kind`) is an error in its
 answers go on. The difference is kept, shown by the check command and reported to the server: the first of each kind,
 then no more until somebody has acknowledged it (doctor.py --received-checked).
 """
-from concurrent.futures import Future
+from collections import deque
+from concurrent.futures import Future, TimeoutError as NotStored
 from contextlib import closing
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import json
 import logging
@@ -20,6 +26,7 @@ import threading
 import time
 
 from handshake import RESULT_TAKEN
+from modu_line import Decision
 
 LOG = logging.getLogger("modu.gateway")
 FILE = "receipts.sqlite3"
@@ -30,7 +37,46 @@ create table if not exists parts(id integer primary key, token text unique, part
   program integer, decision text, written text, received integer, unknown text, kind text, run text, at text,
   reported integer not null default 0, acknowledged integer not null default 0);
 create index if not exists differences on parts(kind) where kind is not null;
+create table if not exists results(id integer primary key, token text unique, name text, part integer, session integer,
+  occurrence integer, identity text, seen text, verdict text, decision text, run text, photo integer not null default 0,
+  told integer, at text);
+create index if not exists untold on results(told) where told=0;
 """
+REJECT = "불합격"
+
+
+@dataclass(eq=False)
+class Result:
+    """The record of one part, or of a photo without one (``key`` None)."""
+
+    token: str                        # the request key the server knows it by
+    name: str                         # what notifications call the cycle: the token, or the name of the photo
+    seq: int                          # the trigger number, 0 when a photo names none
+    key: tuple | None = None          # handshake.Command.key
+    run: str | None = None            # the commissioning run, None in production
+    identity: str | None = None       # the part number sent to the server and named in notifications
+    seen: str | None = None           # without an identity: the one code a camera read (Part.seen_code)
+    decision: Decision | None = None
+    photo: bool = False               # its photo still waits for the server: the row has to stay
+    told: int | None = None           # its reject: 0 not in the outbox yet, 1 stored there; None: nothing to tell
+    part: object = None               # the gateway's Part, in the process that registered it
+    ready: float = 0.0                # monotonic time of the decision, 0 when an earlier process had it
+    final: bool = False               # a reject that may go out: stored, or given out without that (`give_out`)
+    seen_by_line: bool = False        # `fresh` has returned it
+    again: float | None = 0.0         # when its reject may be handed to the outbox; None while it is there
+    stored: Future = field(default_factory=Future)   # the last writing of this row
+
+    @property
+    def rejected(self):
+        return self.decision is not None and self.decision.verdict == REJECT
+
+    def wait(self, seconds):
+        """Whether the row is on disk, after ``seconds`` at the most. Never on the PLC cycle."""
+        try:
+            self.stored.result(max(0, seconds))
+            return True
+        except NotStored:
+            return False
 
 
 def kind(written, received):
@@ -75,6 +121,9 @@ class Receipts:
         self.different = self.as_pass = 0  # in this run of the gateway
         self.failed = None
         self.opened = None                 # the part an earlier run left open (startup)
+        self.newest = None                 # the record of the last registered part: only the PLC can still hold it
+        self.rejects = []                  # rejects not in the outbox yet, or not returned by `fresh`
+        self.recent = deque(maxlen=64)     # the records of the last parts of this process
 
     # ------------------------------------------------------------------ the file
 
@@ -118,6 +167,11 @@ class Receipts:
                     last = db.execute("select part,session,occurrence,received from parts order by id desc limit 1").fetchone()
                     self.last = tuple(last)[1:3] if last else (0, 0)
                     self.held = tuple(last) if last and last["received"] else None
+                    row = last and db.execute("select * from results where part=? and session=? and occurrence=? order by id desc "
+                                              "limit 1", (last["part"], *self.last)).fetchone()
+                    untold = db.execute("select * from results where told=0 and run is ? order by id", (self.run,)).fetchall()
+                self.newest = self._result(row) if row else None
+                self.rejects = [self.newest if row and entry["id"] == row["id"] else self._result(entry) for entry in untold]
                 break
             except sqlite3.DatabaseError as error:
                 if isinstance(error, sqlite3.OperationalError) or attempt == 2 or self.path is None:
@@ -135,6 +189,117 @@ class Receipts:
         if row[1] is None:
             return "open" if row[2] is None else "unknown"
         return "taken" if row[1] == PASS else "refused"
+
+    # ------------------------------------------------------------------ the results
+
+    @staticmethod
+    def _result(row):
+        found = Result(row["token"], row["name"], row["part"], None if row["session"] is None else (
+            row["part"], row["session"], row["occurrence"]), row["run"], row["identity"], row["seen"],
+            Decision(**json.loads(row["decision"])) if row["decision"] else None, bool(row["photo"]), row["told"])
+        found.stored.set_result(None)
+        found.final = found.rejected
+        return found
+
+    def register(self, part, known=None):
+        """The record of this part, from now on ``part.record``: ``known`` when the PLC still holds that part."""
+        part.record = part.record or known
+        if part.record is None:
+            part.record = Result(part.token, part.token, part.seq, part.key, self.run, part.identity, part=part)
+            self._save(part.record)
+            self.recent.append(part.record)
+        self.newest = part.record
+        return part.record
+
+    def known(self, key):
+        """The record of the part the PLC holds, if it was the last one registered, by this process or an earlier one."""
+        newest = self.newest
+        return newest if newest is not None and key[2] and newest.key == key else None
+
+    def find(self, token):
+        """The record of any part, or None. Reads the file: never on the PLC cycle."""
+        for record in (self.newest, *list(self.recent), *self.rejects):
+            if record is not None and record.token == token:
+                return record
+        with self.files:
+            db = self._open()
+            db.row_factory = sqlite3.Row
+            row = db.execute("select * from results where token=?", (token,)).fetchone()
+        return row and self._result(row)
+
+    def identify(self, record, identity=None, seen=None, photo=None):
+        """What became known of the part, or whether its photo waits."""
+        before = record.identity, record.seen, record.photo
+        record.identity, record.seen = identity or record.identity, seen or record.seen
+        record.photo = record.photo if photo is None else photo
+        if before != (record.identity, record.seen, record.photo):
+            self._save(record)
+
+    def decide(self, record, decision):
+        """The result of this part from now on, unless a reject stands. The PLC words, the notification and the state
+        file are made from ``record.decision``."""
+        with self.lock:
+            if decision == record.decision or record.rejected and decision.verdict != REJECT:
+                return record
+            first = not record.rejected and decision.verdict == REJECT
+            known = {name: value for name, value in asdict(decision).items() if name in Decision.__dataclass_fields__}
+            record.decision = Decision(**known)
+            if first:
+                record.ready, record.told = time.monotonic(), 0
+                self.rejects.append(record)
+        self._save(record)
+        return record
+
+    def photo(self, token, name, seq, decision):
+        """A reject in a photo that belongs to no part for certain."""
+        found = self.find(token) or Result(token, name, seq, run=self.run)
+        return self.decide(found, decision)
+
+    def give_out(self, record):
+        """The disk did not take the reject in time: it goes out all the same, and is written when the disk is back."""
+        if record.rejected and not record.final:
+            LOG.error("token=%s the reject goes out before it is on disk", record.token)
+            record.final = True
+
+    def fresh(self, working=None):
+        """Every reject once in this process, as soon as it may go out. That of the part in work waits for its answer."""
+        found = [record for record in self.rejects if record.final and not record.seen_by_line and record is not working]
+        for record in found:
+            record.seen_by_line = True
+        self._forget()
+        return found
+
+    def untold(self):
+        """Rejects the outbox has to store. They stay on this list until it has (`told`), however often it is full."""
+        now = time.monotonic()
+        found = [record for record in self.rejects if record.final and record.seen_by_line and record.told == 0
+                 and record.again is not None and now >= record.again]
+        for record in found:
+            record.again = None
+        return found
+
+    def told(self, name, stored):
+        """The outbox stored the reject of this cycle, or could not; None: there is no outbox. From any thread."""
+        for record in [record for record in self.rejects if record.name == name and record.told == 0]:
+            if stored is False:
+                record.again = time.monotonic() + self.RETRY
+            else:
+                record.told = 1 if stored else None
+                self._save(record)
+        self._forget()
+
+    def _forget(self):
+        with self.lock:
+            self.rejects = [record for record in self.rejects if record.told == 0 or not record.seen_by_line]
+
+    def _save(self, record):
+        decision = record.decision
+        row = (record.token, record.name, record.seq, *(record.key[1:] if record.key else (None, None)), record.identity,
+               record.seen, decision and decision.verdict, decision and json.dumps(dict(asdict(decision), regions=[])), record.run,
+               int(record.photo), record.told, datetime.now(timezone.utc).isoformat())
+        with self.lock:
+            record.stored = done = Future()
+            self._add(None, row, record, done)
 
     # ------------------------------------------------------------------ the parts
 
@@ -172,11 +337,15 @@ class Receipts:
                received, unknown, found, self.run, datetime.now(timezone.utc).isoformat())
         done = Future()
         with self.lock:
-            self.queue.append((row, done))
-            if self.writer is None:
-                self.writer = threading.Thread(target=self._write, daemon=True, name="receipts")
-                self.writer.start()
+            self._add(row, None, None, done)
         return done
+
+    def _add(self, *item):
+        """Called with ``lock`` held."""
+        self.queue.append(item)
+        if self.writer is None:
+            self.writer = threading.Thread(target=self._write, daemon=True, name="receipts")
+            self.writer.start()
 
     def _write(self):
         while True:
@@ -186,27 +355,45 @@ class Receipts:
                     self.writer = None
                     return
             try:
-                self._store([row for row, _ in batch])
+                self._record([item[1] for item in batch if item[1]])
+                self._store([item[0] for item in batch if item[0]])
             except Exception as error:   # full disk, locked file: the PLC keeps the words until this succeeds
                 self.failed = type(error).__name__
                 LOG.error("receipt not stored, the next part has to wait (%s)", self.failed)
                 time.sleep(self.RETRY)
                 continue
             self.failed = None
-            ended = [row for row, _ in batch if row[7] is not None or row[8] is not None]
+            ended = [row for row, *_ in batch if row and (row[7] is not None or row[8] is not None)]
             for row in ended:
                 if row[7] is not None:
                     self.held = *row[1:4], row[7]
             with self.lock:
                 del self.queue[:len(batch)]
                 self.ending -= len(ended)
-            for _, done in batch:
+            for _, _, record, done in batch:
+                if record is not None and record.rejected:
+                    record.final = record.final or not any(item[2] is record for item in self.queue)
                 if done.set_running_or_notify_cancel():   # the one who waited may have given up
                     done.set_result(None)
             if any(row[9] for row in ended):
                 self._report_due()
 
+    def _record(self, results):
+        if not results:
+            return
+        with self.files, self._open() as db:
+            db.executemany(
+                "insert into results(token,name,part,session,occurrence,identity,seen,verdict,decision,run,photo,told,at) "
+                "values(?,?,?,?,?,?,?,?,?,?,?,?,?) on conflict(token) do update set identity=excluded.identity, seen=excluded.seen, "
+                "verdict=excluded.verdict, decision=excluded.decision, photo=excluded.photo, told=excluded.told, at=excluded.at "
+                f"where results.verdict is not '{REJECT}' or excluded.verdict='{REJECT}'", results)
+            # What still has to be sent stays, whatever its age: a waiting photo, and a reject nobody was told of.
+            db.execute("delete from results where not photo and not (told is 0 and run is null) "
+                       "and id<=(select max(id) from results)-?", (self.KEEP,))
+
     def _store(self, rows):
+        if not rows:
+            return
         with self.files, self._open() as db:
             db.executemany(
                 "insert into parts(token,part,session,occurrence,program,decision,written,received,unknown,kind,run,at) "

@@ -22,6 +22,7 @@ BUSY_SECONDS = 2.0     # SQLite busy timeout for one write attempt
 WRITE_ATTEMPTS = 3     # then the notification is counted as lost
 LATE_SECONDS = 1.0     # published later than this after the verdict was ready: marked late
 QUEUE_LIMIT = 10000    # notifications waiting for the writer
+REJECT = "불합격"
 COMMISSIONING = "commissioning"   # topic suffix and channel of a commissioning run's notifications
 
 
@@ -141,6 +142,9 @@ class Outbox:
     be stored is counted, logged and announced in the first message submitted after it (`missed`),
     never silently dropped. A loss not announced yet survives a restart, and a run that did not end
     cleanly (killed, power cut) counts as at least one: nobody knows what it still held in memory.
+    A reject is not one of these: whoever set `told` is called with (cycle, True) when it is stored and with
+    (cycle, False) when it could not be, and offers it again from the record of the part (receipts.py). For one
+    part (`cycle`) a reject that waits goes out in place of every recheck that waits before it.
     A message published more than LATE_SECONDS after its verdict was ready
     (PLC write, storing and broker delays all count) is marked late.
     """
@@ -156,6 +160,7 @@ class Outbox:
         self.worker = threading.Thread(target=self._run, daemon=True, name="mqtt-output")
         self.writes = queue.Queue(maxsize=QUEUE_LIMIT)
         self.writer = None
+        self.told = None   # told(cycle, stored) for every reject, see above
         self.lock = threading.Lock()
         self.lost = 0      # notifications that could not be stored since this process started
         self.missed = 0    # lost before the queue (submit), carried by the next submitted notification
@@ -177,7 +182,7 @@ class Outbox:
             # each channel numbers its own messages, so the production topic has no gaps for test rows.
             columns = {row[1] for row in db.execute("PRAGMA table_info(pending)")}
             # ready: the monotonic time this process had the verdict; lateness is judged when publishing.
-            for column in ("channel TEXT", "run TEXT", "number INTEGER", "ready REAL"):
+            for column in ("channel TEXT", "run TEXT", "number INTEGER", "ready REAL", "cycle TEXT"):
                 if column.split()[0] not in columns:
                     db.execute(f"ALTER TABLE pending ADD COLUMN {column}")
             db.execute("CREATE TABLE IF NOT EXISTS counter (channel TEXT PRIMARY KEY, last INTEGER NOT NULL)")
@@ -312,9 +317,9 @@ class Outbox:
                     db.execute("UPDATE loss SET owed=0 WHERE channel=?", (channel,))
                     db.execute("UPDATE counter SET last=last+1 WHERE channel=?", (channel,))
                     number = db.execute("SELECT last FROM counter WHERE channel=?", (channel,)).fetchone()[0]
-                    db.execute("INSERT INTO pending(epoch,payload,channel,run,number,ready) VALUES (?,?,?,?,?,?)",
+                    db.execute("INSERT INTO pending(epoch,payload,channel,run,number,ready,cycle) VALUES (?,?,?,?,?,?,?)",
                                (stamp, json.dumps(dict(payload, missed=missed)), channel, self.commissioning,
-                                number, ready_at))
+                                number, ready_at, cycle))
                 return
             except sqlite3.Error as failure:
                 error = failure
@@ -322,18 +327,46 @@ class Outbox:
         raise error
 
     def submit(self, trigger, decision, epoch, cycle=None, ready_at=None):
-        """Hand one notification to the writer. Never blocks, never raises, never logs here."""
+        """Hand one notification to the writer. Never blocks, never raises, never logs here.
+
+        When the queue is full a reject takes the place of the oldest notification in it that is none."""
         ready_at = time.monotonic() if ready_at is None else ready_at
+        pushed_out = None
         try:
             with self.lock:
                 if self.writer is None or not self.writer.is_alive():
                     self.writer = threading.Thread(target=self._write, daemon=True, name="mqtt-outbox")
                     self.writer.start()
                 # Losses before this one are announced by this one, the first message after them.
-                self.writes.put_nowait((trigger, decision, epoch, cycle, ready_at, self.missed))
+                try:
+                    self.writes.put_nowait((trigger, decision, epoch, cycle, ready_at, self.missed))
+                except queue.Full:
+                    pushed_out = self._make_room() if decision.verdict == REJECT else None
+                    if pushed_out is None:
+                        raise
+                    self.writes.put_nowait((trigger, decision, epoch, cycle, ready_at, self.missed + pushed_out[5] + 1))
+                    self.lost += 1
                 self.missed = 0
         except Exception as error:  # queue.Full included
-            self._lose(trigger, error)
+            self._lose(trigger, error, decision, cycle)
+        if pushed_out is not None:
+            _report_later("MQTT notification lost trigger=%s: the queue is full and a reject goes first", pushed_out[0])
+
+    def _make_room(self):
+        """Takes the oldest notification that is no reject out of the full queue. Called with ``lock`` held."""
+        with self.writes.mutex:
+            for item in self.writes.queue:
+                if item is not None and item[1].verdict != REJECT:
+                    self.writes.queue.remove(item)
+                    return item
+        return None
+
+    def _settled(self, decision, cycle, stored):
+        """Whether somebody keeps this reject and was told what became of it."""
+        if self.told is None or decision.verdict != REJECT or cycle is None:
+            return False
+        self.told(cycle, stored)
+        return True
 
     def _write(self):
         while True:
@@ -345,12 +378,15 @@ class Outbox:
             try:
                 self.record(trigger, decision, epoch, cycle, ready_at, missed)
                 self.dropped = 0
+                self._settled(decision, cycle, True)
             except Exception as error:
                 # This one and those it carried go to the next notification this thread stores.
                 self.dropped = missed
-                self._lose(trigger, error, writer=True)
+                self._lose(trigger, error, decision, cycle, writer=True)
 
-    def _lose(self, trigger, error, writer=False):
+    def _lose(self, trigger, error, decision, cycle, writer=False):
+        if self._settled(decision, cycle, False):
+            return _report_later("MQTT reject trigger=%s not stored yet (%s): it is offered again", trigger, type(error).__name__)
         with self.lock:
             self.lost += 1
             if writer:
@@ -374,13 +410,27 @@ class Outbox:
         with self._db() as db:
             db.execute("DELETE FROM pending WHERE sequence=?", (sequence,))
 
+    @staticmethod
+    def _reject_first(db, sequence, message, cycle):
+        """What goes out in the place of ``message``: the reject of the same part when that waits behind it. The
+        reject is sent once more under its own number, so the recipient neither sees a gap nor misses it when it
+        already had this number."""
+        if cycle is None or message["verdict"] == REJECT:
+            return message
+        for (text,) in db.execute("SELECT payload FROM pending WHERE cycle=? AND sequence>? ORDER BY sequence", (cycle, sequence)):
+            if json.loads(text)["verdict"] == REJECT:
+                return dict(json.loads(text), missed=message["missed"])
+        return message
+
     def _drain(self, client):
         self.epoch = secrets.token_hex(16)
         while not self.stop.is_set():
             with self._db() as db:
-                row = db.execute("""SELECT sequence,epoch,payload,channel,run,number,ready FROM pending
+                self.unsent = db.execute("SELECT COUNT(*) FROM pending").fetchone()[0]
+                row = db.execute("""SELECT sequence,epoch,payload,channel,run,number,ready,cycle FROM pending
                                     ORDER BY sequence LIMIT 1""").fetchone()
-                self.unsent = db.execute("SELECT COUNT(*) FROM pending").fetchone()[0] if row else 0
+                if row:
+                    row = *row[:2], self._reject_first(db, row[0], json.loads(row[2]), row[7]), *row[3:7]
             if not row:
                 _pump(client)
                 continue
@@ -388,7 +438,7 @@ class Outbox:
             # Late unless stored on this connection and published within LATE_SECONDS of the verdict
             # (ready is this process's clock; rows of another process never share this connection's epoch).
             late = epoch != self.epoch or ready is None or time.monotonic() - ready > LATE_SECONDS
-            message = dict(json.loads(payload), stream=self.stream,
+            message = dict(payload, stream=self.stream,
                            sequence=sequence if number is None else number, late=late)
             topic = self.settings["topic"]
             if channel == COMMISSIONING:

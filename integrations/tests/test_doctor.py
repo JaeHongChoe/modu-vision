@@ -902,7 +902,7 @@ def test_what_waits_for_the_server_is_shown(line_pc, monkeypatch):
     site = line_pc.site
     folder = Path(site.settings["spool"])
     assert site.check(monkeypatch)[0]["spool"] == ("pass", "스풀 폴더에 쓸 수 있습니다.")
-    for name, words in (("unattributed", "사진 2장이 unattributed"), ("held", "사진 2장이 unattributed"), ("discarded", "사진 2장이 discarded")):
+    for name, words in (("unattributed", "사진 2장이 unattributed"), ("held", "사진 2장이 held"), ("discarded", "사진 2장이 discarded")):
         (folder / name).mkdir(exist_ok=True)
         for photo in ("a.jpg", "b.jpg", "a.untimed"):
             (folder / name / photo).write_bytes(b"x")

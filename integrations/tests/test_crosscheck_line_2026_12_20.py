@@ -336,8 +336,9 @@ def test_overflow_location(tmp_path, monkeypatch):
         release.set()
         finish(box)
     locations = [(m["trigger"], m["missed"]) for _, m in rows(box)]
-    assert [seq for seq, _ in locations] == [1, 2, 4]
-    require(locations == [(1, 0), (2, 0), (4, 1)], locations)
+    # Until 2026-12-23 the reject was the one that got lost here (R7). It now takes the place of the other one.
+    assert [seq for seq, _ in locations] == [1, 3, 4]
+    require(locations == [(1, 0), (3, 1), (4, 0)], locations)
 
 
 @pytest.mark.parametrize("failure", ["unavailable", "full"])
@@ -440,7 +441,7 @@ def test_late_answer_and_old_spool_do_not_pass(tmp_path, server):
     frames = gateway.SpoolFrames(tmp_path)
     (tmp_path / "old.jpg").write_bytes(photo("OLD"))
     frames.startup()
-    assert (tmp_path / "unattributed" / "old.jpg").exists()   # kept, and inspected apart
+    assert (tmp_path / "held" / "old.jpg").exists()   # kept for a person: nothing says in which run it was written (R10)
     server.mode = "slow"
     server.delay = .55
     box = mqtt_output.Outbox(settings(tmp_path))

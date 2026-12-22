@@ -494,12 +494,16 @@ def _waiting(folder, status):
         except OSError:
             return 0
 
-    apart, old, status = photos("unattributed") + photos("held") - _refused(folder)[1], photos("discarded"), status or {}
+    apart, old, status = photos("unattributed") - _refused(folder)[1], photos("discarded"), status or {}
+    held = photos("held")
     if status.get("sendingDelayed") and (apart or status.get("undelivered")):
         yield f"마지막 전송이 실패해 간격을 두고 다시 보냅니다(사유 {status['sendingDelayed']})."
     if apart > 0:
-        yield (f"어느 부품인지 확인되지 않은 사진 {apart}장이 unattributed 폴더에서 검사를 기다립니다. 게이트웨이가 부품 사이에 "
-               "부품 번호 없이 검사합니다. 줄지 않으면 검사 서버 연결을 확인하십시오.")
+        yield (f"서버가 아직 받지 못했거나 어느 부품인지 확인되지 않은 사진 {apart}장이 unattributed 폴더에서 검사를 기다립니다. "
+               "게이트웨이가 부품 사이에 검사합니다. 시운전 중에는 운영 사진이 시운전이 끝날 때까지 기다립니다. 줄지 않으면 검사 서버 연결을 확인하십시오.")
+    if held:
+        yield (f"운영 중에 찍혔는지 시운전 중에 찍혔는지 알 수 없는 사진 {held}장이 held 폴더에 있습니다. 자동으로 검사하지 않으므로 "
+               "사람이 사진을 확인한 뒤 옮기거나 삭제하십시오.")
     if old:
         yield (f"이전 버전이 남긴 사진 {old}장이 discarded 폴더에 있습니다. 서버가 받았는지 알 수 없고 자동으로 검사하거나 지우지 "
                "않으므로, 확인한 뒤 옮기거나 삭제하십시오.")

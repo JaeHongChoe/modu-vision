@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -43,6 +44,28 @@ def config_dir():
 
 def sharing_error(error):
     return getattr(error, "winerror", None) in (5, 32)
+
+
+PRODUCTION = "production"   # the run of every photo that no commissioning run took
+_RUN = re.compile(r"\.run-(production|[0-9a-f]{16})$")
+
+
+def with_run(name, run):
+    """The file name of a photo together with the run it was written in: one rename puts both in place, so neither is
+    ever there without the other. ``run`` None: not known, the name then carries none."""
+    path = Path(without_run(name))
+    return f"{path.stem}.run-{run}{path.suffix}" if run else path.name
+
+
+def run_of(name):
+    """The run a photo waiting in the spool was written in, or None when its name does not say."""
+    found = _RUN.search(Path(name).stem)
+    return found and found.group(1)
+
+
+def without_run(name):
+    path = Path(name)
+    return _RUN.sub("", path.stem) + path.suffix
 
 
 def replace_file(source, target):

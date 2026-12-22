@@ -365,6 +365,7 @@ def test_a_restart_at_any_point_reads_the_plc_or_leaves_it_open(tmp_path, monkey
     if point == "taken unseen":
         link.taken, link.received = link.occurrence, code
     second, health = Inspect(tmp_path), gateway.Health(None, "modbus-server")
+    held = 2 if answer == REJECT else 3
     link.words = []
 
     async def after():
@@ -375,8 +376,8 @@ def test_a_restart_at_any_point_reads_the_plc_or_leaves_it_open(tmp_path, monkey
             await asyncio.sleep(.1 if link.command else 0)
             assert not health.data["receivedUnknown"]
             link.command = None
-            if point in ("photographing", "result written"):   # still raised: an unarmed recheck, which the PLC takes
-                await until(lambda: link.words[:3] == [1, 0, 3] and link.words[15] == 2)
+            if point in ("photographing", "result written"):   # still raised: the reject on record, else an unarmed recheck
+                await until(lambda: link.words[:3] == [1, 0, held] and link.words[15] == 2)
                 link.take()
             await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
             await until(second.receipts.stored)
@@ -387,7 +388,7 @@ def test_a_restart_at_any_point_reads_the_plc_or_leaves_it_open(tmp_path, monkey
     asyncio.run(after())
     wait(lambda: second.receipts.writer is None)
     row = table(tmp_path)[0]
-    taken = 3 if point in ("photographing", "result written") else code
+    taken = held if point in ("photographing", "result written") else code
     assert (row["part"], row["received"], row["unknown"], row["kind"]) == (1, taken, None, None)
     assert len(second.asked) == 1
     if point != "photographing":   # there the PLC was never shown a pass: only then this is known without its word

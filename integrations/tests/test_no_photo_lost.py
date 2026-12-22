@@ -6,11 +6,13 @@ import hashlib
 import os
 import re
 import time
+from types import SimpleNamespace
 
 import pytest
 
 import collector
 import gateway
+from line_platform import with_run
 from linesim import InferenceStub
 from modu_line import Client, Decision
 import mqtt_output
@@ -67,6 +69,7 @@ def test_a_photo_no_part_can_claim_is_inspected_and_its_reject_is_told(tmp_path,
     box, health = mqtt_output.Outbox(settings(tmp_path)), gateway.Health(None, "modbus-server")
     if case == "before the start":
         (tmp_path / "run-0-9.jpg").write_bytes(stray)
+        (tmp_path / "run-0-9.source").write_text('{"token": "run-0-9", "run": "production"}', encoding="utf-8")
     inspect = inspector()
 
     async def run():
@@ -121,7 +124,7 @@ def test_a_photo_the_server_never_got_is_kept_and_inspected_later(tmp_path, serv
     decision = inspect(part)
     inspect.close(part)
     assert decision.verdict == "재검" and not decision.decision_id
-    kept = tmp_path / "unattributed" / "aaaaaaaa-1-4.jpg"
+    kept = tmp_path / "unattributed" / with_run("aaaaaaaa-1-4.jpg", "production")
     wait(kept.exists)
     time.sleep(.2)
     assert kept.read_bytes() == frame(4) and inspect.waiting()["unattributed"] == 1
@@ -132,17 +135,38 @@ def test_a_photo_the_server_never_got_is_kept_and_inspected_later(tmp_path, serv
     wait(lambda: found.extend(inspect.unattributed_rejects()) or found)
     trigger, name, decision = found[0]
     assert (trigger, name, decision.verdict) == (4, "aaaaaaaa-1-4", "불합격")
-    assert not kept.exists()
+    wait(lambda: not kept.exists())
+    # It is asked for again as the photo of that part, with the key of its first request (R9).
+    assert [(r["key"], r["part"], r["capture"]) for r in server.records] == [("aaaaaaaa-1-4", "4", "unproven")]
 
 
 def test_a_crash_while_the_server_judges_leaves_the_photo_for_the_next_run(tmp_path, server, inspector):
+    """Nothing is left of the process but its files. One photo is of a part on record; of the other one nobody
+    knows more than its name, so it is not even known in which run it was written."""
+    before = gateway.Receipts(tmp_path)
+    assert before.register(gateway.Part(8, "aaaaaaaa-3-8", 0, (8, 1, 3))).wait(5)
     (tmp_path / "taken").mkdir()
     (tmp_path / "taken" / "aaaaaaaa-3-8.jpg").write_bytes(frame(8))
+    (tmp_path / "taken" / "bbbbbbbb-1-9.jpg").write_bytes(frame(9))
     inspect = inspector()
     wait(lambda: server.records)
-    # The same photo asks with the same key every time, and the key is a hash.
-    assert server.records[0]["key"] == "apart-" + hashlib.sha256(b"aaaaaaaa-3-8.jpg\0" + frame(8)).hexdigest()
     wait(lambda: inspect.waiting()["unattributed"] == 0)
+    assert [(r["key"], r["frame_part"]) for r in server.records] == [("aaaaaaaa-3-8", "8")]
+    assert [path.name for path in (tmp_path / "held").iterdir()] == ["bbbbbbbb-1-9.jpg"]
+
+
+def test_a_part_is_one_request_and_a_photo_the_server_refuses_for_it_is_inspected_apart(tmp_path, quick):
+    """The server has the answer for the part, for another photo: this one cannot be told to be of it."""
+    server = Answers(409, "idempotency_conflict")
+    inspect = gateway.Inspector(server, gateway.SpoolFrames(tmp_path))
+    inspect.receipts.register(gateway.Part(8, "aaaaaaaa-3-8", 0, (8, 1, 3)))
+    lay(tmp_path, "aaaaaaaa-3-8.jpg", frame(8))
+    inspect.apart.once()
+    server.status = 200
+    inspect.apart.once()
+    data = "apart-" + hashlib.sha256(b"extra-aaaaaaaa-3-8.jpg\0" + frame(8)).hexdigest()
+    assert [key for key, _ in server.asked] == ["aaaaaaaa-3-8", data]
+    assert inspect.unattributed_rejects()[0][:2] == (8, "extra-aaaaaaaa-3-8")
 
 
 def test_no_photo_apart_is_sent_while_a_part_is_inspected(tmp_path, server, inspector):
@@ -310,9 +334,13 @@ def run(tmp_path, quick):
         item.apart.stop.set()
 
 
-def lay(folder, name, data):
+def lay(folder, name, data, run="production"):
     (folder / "unattributed").mkdir(exist_ok=True)
-    (folder / "unattributed" / name).write_bytes(data)
+    waiting(folder, name, run).write_bytes(data)
+
+
+def waiting(folder, name, run="production"):
+    return folder / "unattributed" / with_run(name, run)
 
 
 @pytest.mark.parametrize("name", ["상부 12.jpg", "카메라 " + "가" * 55 + " 7.jpg", "a b" * 60 + ".jpg"])
@@ -331,6 +359,7 @@ def test_a_photo_named_as_long_as_a_folder_can_hold_stops_nothing(tmp_path, quic
     template = str(tmp_path / ("가" * 80 + "{trigger}.jpg"))
     first = gateway.TemplateFrames(template, 5).path(12)
     first.write_bytes(frame(1))
+    gateway.Unattributed(tmp_path, object()).separate()   # the production gateway that ran before
     server = Answers(200)
     inspect = gateway.Inspector(server, gateway.TemplateFrames(template, 5))
     inspect.startup()
@@ -361,6 +390,7 @@ def test_a_waiting_photo_is_never_overwritten_by_one_of_the_same_name(tmp_path):
     frames = gateway.SpoolFrames(tmp_path)
     lay(tmp_path, "run-1-1.jpg", frame(1))
     (tmp_path / "run-1-1.jpg").write_bytes(frame(2))
+    (tmp_path / "run-1-1.source").write_text('{"run": "production"}', encoding="utf-8")
     frames.startup()
     assert {path.read_bytes() for path in (tmp_path / "unattributed").iterdir()} == {frame(1), frame(2)}
 
@@ -375,7 +405,7 @@ def test_a_refused_photo_is_put_aside_counted_and_sent_again_by_hand(tmp_path, r
     shown = inspect.waiting()
     assert len(server.asked) == 1 and shown["unattributed"] == 0 and shown["sendingStopped"] is None
     assert shown["refusedReason"] == " ".join(filter(None, (f"http_{status}", code)))
-    assert (tmp_path / "unattributed" / "a 1.jpg").read_bytes() == frame(1)
+    assert waiting(tmp_path, "a 1.jpg").read_bytes() == frame(1)
     # The next run knows it, and another photo is not held up.
     inspect.apart.stop.set()
     server = Answers(200)
@@ -432,7 +462,7 @@ def test_a_part_whose_key_is_refused_gets_no_pass_and_says_so_at_once(tmp_path, 
     (tmp_path / "run-1-9.jpg").write_bytes(frame(9, "pass"))
     decision = inspect(part)
     assert decision.verdict == "재검" and inspect.waiting()["sendingStopped"] == "http_401"
-    assert (tmp_path / "unattributed" / "run-1-9.jpg").exists()
+    assert waiting(tmp_path, "run-1-9.jpg").exists()
 
 
 def test_a_state_of_the_project_puts_no_photo_aside(tmp_path, run):
@@ -487,14 +517,16 @@ def test_photos_of_production_and_of_a_commissioning_run_never_mix(tmp_path, qui
     run, other = "a" * 16, "b" * 16
     lay(tmp_path, "line 1.jpg", frame(1))             # waits while the server is away
     (tmp_path / "x-1-2.jpg").write_bytes(frame(2))    # left by the production gateway
+    (tmp_path / "x-1-2.source").write_text('{"run": "production"}', encoding="utf-8")
+    lay(tmp_path, "unknown.jpg", frame(7), None)      # nobody can say in which run it was written: never sent
     restart(None, 503)
     restart(run, 503)
-    lay(tmp_path, "trial.jpg", frame(3))
+    lay(tmp_path, "trial.jpg", frame(3), run)
     restart(run)                                      # the restart trial of the same run: its photo is still wanted
     assert sent == [(run, frame(3))]
-    lay(tmp_path, "trial.jpg", frame(4))
+    lay(tmp_path, "trial.jpg", frame(4), run)
     restart(other)                                    # another run, then production: not the photo of the first one
-    lay(tmp_path, "line 1.jpg", frame(5))
+    lay(tmp_path, "line 1.jpg", frame(5), other)
     restart(None)
     assert sorted(sent[1:], key=lambda entry: entry[1]) == [(None, frame(1)), (None, frame(2))]
     assert {path.read_bytes() for path in (tmp_path / "inspected").iterdir()} == {frame(n) for n in range(1, 6)}
@@ -507,7 +539,24 @@ def test_photos_of_production_and_of_a_commissioning_run_never_mix(tmp_path, qui
     monkeypatch.undo()
     monkeypatch.setattr(gateway.Unattributed, "LOOK", .01)
     restart(None)
-    assert sent[-1] == (None, frame(6))
+    assert sent[-1] == (None, frame(6)) and [path.read_bytes() for path in (tmp_path / "held").iterdir()] == [frame(7)]
+
+
+@pytest.mark.parametrize("before,sent", [("production", True), ("a" * 16, False), (None, False)])
+def test_photos_the_camera_software_left_belong_to_the_run_before(tmp_path, quick, before, sent):
+    """They cannot say it themselves. Without the word of the gateway before, or after a commissioning run, they are
+    not photos of production."""
+    if before:
+        gateway.Unattributed(tmp_path, SimpleNamespace(commissioning=None if before == "production" else before)).separate()
+    (tmp_path / "12.jpg").write_bytes(frame(12))
+    inspect = gateway.Inspector(Answers(200), gateway.TemplateFrames(str(tmp_path / "{trigger}.jpg"), 5))
+    inspect.startup()
+    try:
+        time.sleep(.2)
+        assert len(inspect.client.asked) == sent
+        assert len(list((tmp_path / ("inspected" if before else "held")).iterdir())) == 1
+    finally:
+        inspect.apart.stop.set()
 
 
 def test_photos_that_fail_leave_the_requests_of_the_minute_to_the_parts(tmp_path, monkeypatch):

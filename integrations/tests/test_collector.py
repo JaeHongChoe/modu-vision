@@ -11,6 +11,7 @@ import os
 import hashlib
 from io import BytesIO
 import json
+import random
 import threading
 import time
 
@@ -18,7 +19,8 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from collector import Clock, Collector, Spool, load
+from collector import Clock, Collector, Connection, Spool, load
+import line_platform
 from pixels import FORMATS, demosaic, to_jpeg, to_rgb
 from sources import CameraLost, Frame, onvif_stream_uri, username_token, with_credentials
 
@@ -321,7 +323,7 @@ def test_free_run_refuses_frames_that_waited_in_a_queue_even_when_they_arrive_la
     source, collector = make(line, "free", settle=.05)
     now = time.monotonic()
     for i in range(8):
-        source.add(now - .2 + i * .01, device=-.2 + i * .01)
+        source.add(now + i * .005, device=i * .005)
     run_for(collector, .1)
     at = arm(line, 11, "run-1-11")
     base = at - now
@@ -341,8 +343,114 @@ def test_free_run_needs_the_clock_trusted_before_arming(line):
     for i in range(10):
         source.add(at + .01 + i * .01, device=at - now + i * .01)
     run_for(collector, .2)
-    assert not (line / "run-1-12.jpg").exists()
-    assert collector.counts["unsteady"] > 0
+    assert not (line / "run-1-12.jpg").exists() and (line / "run-1-12.untimed").exists()
+
+
+class PhotoFromBeforeTheTrigger(AssertionError):
+    pass
+
+
+def test_free_run_keeps_to_its_part_when_a_reconnected_stream_is_slower(line):
+    """The delay of an RTSP stream is not a property of the installation: it is fixed anew at every connection.
+
+    Measured with the real chain of test_rtsp.py at 15 frames a second: 2 to 8 whole frames (0.13 to 0.53 s), much the
+    same for as long as the connection lasts. So a settle time longer than the delay measured at commissioning can be
+    shorter than the delay after the next reconnect. The clock then dates every frame too late by the difference,
+    trusts itself, and a photo taken before the part was armed, of the part before it, is used for this one.
+    """
+    source, collector = make(line, "free", settle=.3)
+
+    def stream(lag):
+        now = time.monotonic()
+        for i in range(8):
+            source.shot(now - .6 + i / 15, lag=lag)
+        run_for(collector, .02)
+        while source.queue:
+            collector.step(wait=.002)
+
+    stream(lag=3 / 15)                            # as commissioned: settle is longer than the delay
+    assert collector.clock.trusted()
+    source.fail_next = CameraLost("stream ended")
+    while source.opens < 2:
+        collector.step(wait=.002)
+    stream(lag=6 / 15)
+    assert collector.clock.trusted()
+    at = arm(line, 13, "run-1-13", deadline=5)
+    source.shot(at + .32, lag=6 / 15, label="before")   # taken 0.08 s before the part was armed
+    source.shot(at + .75, lag=6 / 15, label="ours")
+    while not (line / "run-1-13.jpg").exists() and time.monotonic() < at + 5:
+        collector.step(wait=.002)
+    # No photo at all would be a recheck and safe; a photo of the part before is not.
+    if (line / "run-1-13.jpg").exists() and (line / "run-1-13.jpg").read_bytes() == b"frame-before":
+        raise PhotoFromBeforeTheTrigger("the part was given a photo taken 0.08 s before it was armed")
+
+
+def test_a_free_running_part_that_cannot_be_shown_a_photo_is_told_at_once(line):
+    """The stream took 0.4 s to begin, so any frame may be that old: before this deadline none can be shown to be of the
+    part. The stream is opened again, once, because it may begin sooner."""
+    source, collector = make(line, "free", settle=.05)
+    opened = time.monotonic()
+
+    def stream(begin, seconds, lag=.02):
+        for i in range(int(seconds * 100)):
+            source.shot(begin + i * .01, lag=lag)
+
+    stream(opened + .4, .5)
+    run_for(collector, .5)
+    at = arm(line, 1, "run-1-1", deadline=.3)
+    while not (line / "run-1-1.untimed").exists():
+        assert time.monotonic() < at + .2
+        collector.step(wait=.002)
+    disarm(line)
+    source.queue.clear()
+    while source.opens < 2:
+        collector.step(wait=.002)
+    stream(time.monotonic() + .01, .6)
+    run_for(collector, .1)
+    arm(line, 2, "run-1-2", deadline=.4)
+    run_for(collector, .3)
+    assert (line / "run-1-2.jpg").exists() and source.opens == 2
+
+
+@pytest.mark.parametrize("change", ["none", "slow camera", "fast camera", "restarted"])
+def test_the_bound_of_a_connection_never_dates_a_frame_too_late(change):
+    """Whatever constant delay the path has, and whether the first frames waited longer or not."""
+    rng = random.Random(change)
+    for _ in range(200):
+        opened, delay = 100.0, rng.uniform(0, 3)
+        queue, drift = rng.choice([0, rng.uniform(0, 2)]), {"slow camera": 1, "fast camera": -1}.get(change, 0) * rng.uniform(0, 1e-3)
+        connection, taken, epoch, arrived = Connection(opened), opened + rng.uniform(0, 1), rng.uniform(-1e5, 1e5), 0
+        for i in range(200):
+            taken += rng.uniform(.02, .2)
+            if change == "restarted" and i == 100:
+                epoch -= 1000
+            arrived = max(arrived, taken + delay + max(0, queue - i * .05))
+            shown = connection.captured(Frame(arrived=arrived, jpeg=b"", pixel_format="JPEG",
+                                              device_seconds=epoch + (taken - opened) * (1 - drift)))
+            assert shown <= taken + 1e-6
+    assert connection.captured(Frame(arrived=arrived + 1, jpeg=b"", pixel_format="JPEG", device_seconds=None)) == float("-inf")
+
+
+def test_a_photo_without_a_part_carries_the_run_it_was_taken_in(line):
+    """A frame that may be from before the run began carries none: nobody sends it."""
+    def publish(run):
+        (line / "armed.json").write_text(json.dumps({"part": 0, "token": None, "run": run}), encoding="utf-8")
+
+    def runs():
+        return sorted(str(line_platform.run_of(path.name)) for path in (line / "unattributed").iterdir())
+
+    publish("production")
+    source, collector = make(line, "hardware")
+    source.warm(time.monotonic() + .1)
+    run_for(collector, .15)
+    assert runs() == ["production"] * 5
+    old = time.monotonic()
+    publish("a" * 16)
+    collector.step()
+    source.shot(time.monotonic(), lag=time.monotonic() - old + LAG)
+    source.shot(time.monotonic() + .05)
+    run_for(collector, .1)
+    assert runs() == ["None", "a" * 16] + ["production"] * 5
 
 
 def test_software_trigger_fires_once_and_ignores_older_frames(line):
@@ -401,7 +509,7 @@ def test_free_run_waits_for_settle_and_a_steady_stream(line):
     source, collector = make(line, "free", settle=.05, stall=.05)
     start = time.monotonic()
     for i in range(30):                          # 100 frames per second, steady
-        source.add(start + i * .01, label=f"f{i}")
+        source.shot(start + i * .01, label=f"f{i}")
     run_for(collector, .1)
     at = arm(line, 11, "run-1-11")
     run_for(collector, .25)
@@ -414,10 +522,10 @@ def test_free_run_refuses_frames_after_a_stall_or_a_burst(line):
     source, collector = make(line, "free", settle=.02, stall=.05)
     start = time.monotonic()
     for i in range(10):
-        source.add(start + i * .01)
+        source.shot(start + i * .01)
     run_for(collector, .12)
     at = arm(line, 12, "run-1-12", deadline=.6)
-    # The stream stalls for 0.15 s, then queued frames arrive in a burst, then it is steady again.
+    # The stream stalls for 0.15 s, then frames without a camera time arrive in a burst: nothing dates them.
     burst_at = at + .15
     for i in range(8):
         source.add(burst_at + i * .0005, label=f"burst{i}")

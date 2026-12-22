@@ -9,8 +9,23 @@ collector must deliver.
 A pass needs three recorded facts (`missing_fact`): the camera's own evidence that the photo was
 exposed for this occurrence, the server's answer for this photo, part and model in time, and the
 PLC still holding this occurrence before the deadline. It is written only by `serve`'s `frame`
-and only until the deadline. Everything else is recheck. A reject the server answered is never
-weakened and never lost.
+and only until the deadline. Everything else is recheck.
+
+One rule for the result of a part. A part is its trigger number, session and occurrence.
+  1. There is one durable record per part (receipts.Result), and its result is on disk before any output is tried. The PLC
+     word, the notification and the state file are made from that record. No record of a result means recheck.
+  2. A reject is final. Whatever brings it (the first answer, a late one, a photo sent again) and whatever happens
+     afterwards (a restart, another part's answer, a file that cannot be read, a full queue), no recheck replaces it and
+     nothing loses it. While the PLC holds the occurrence it is shown the reject, by a new process too. The notification
+     is offered to the outbox until that has it, and goes out in place of the rechecks of the part that still wait.
+  3. An answer belongs to its own part, told by the identity of the part and never by which part is in work.
+  4. A photo keeps the part it was taken for (its request key names the record) and the run it was written in (its file name
+     carries it) for as long as it waits. It is sent for that part and in that run, or put aside for a person
+     (`HELD`). Only a photo whose part is really unknown is inspected without one.
+Where the rule has a limit: a disk that takes no writes until the part's deadline. The reject then goes out from memory and the
+photo stays, so that a later process asks for the same answer again (`Inspector._keep`). With the record file lost
+or damaged, a part the PLC still holds is a recheck; its reject stands in the server's record only.
+A PLC that has taken a result, or has gone on, is not called back: the reject is then notified and on record.
 
 What the PLC took is what it says in its received result (receipts.py), never what this side concludes from
 the clock or from silence. A result the PLC does not confirm stays unknown.
@@ -43,7 +58,8 @@ import unicodedata
 from urllib.parse import urlsplit
 
 from handshake import COMPLETE, NONE, READY, READY_TAKEN, RESULT_TAKEN, WAITING, Reader, Writer
-from line_platform import WINDOWS, PowerSession, read_frame, replace_file, require_endpoints, require_photo_file, sharing_error, spool_lock
+from line_platform import (PRODUCTION, WINDOWS, PowerSession, read_frame, replace_file, require_endpoints, require_photo_file,
+                           run_of, sharing_error, spool_lock, with_run, without_run)
 from modu_line import Client, Decision
 from protocols import INITIAL, transport
 from receipts import Receipts
@@ -229,6 +245,10 @@ class Part:
         self.withdrawn = None   # why the pass no longer stands there
         self.restored = False   # begun by an earlier run of the gateway
         self.received = None    # as `lastReceived` of the state file
+        self.record = None      # its durable record (receipts.Result)
+        self.judged = None      # the inspector's decision, before it is on disk
+        self.outcome = None     # the result it was counted with
+        self.photographed = False   # its photo was taken in: any further one under its name is another photo
 
     def remaining(self):
         return self.deadline_at - time.monotonic()
@@ -249,17 +269,21 @@ class NoPhoto(Refused, TimeoutError):
         super().__init__(NO_PHOTO, "no photo of this part before the deadline")
 
 
-def _put_aside(source, folder, name, prefix="", into=None):
+def _put_aside(source, folder, name, prefix="", into=None, run=None):
     """Into unattributed/ under a name of its own: a photo that waits there is never overwritten, and a name no
-    folder can hold any more (255 bytes) is shortened to its hash first."""
-    into = folder / (into or UNATTRIBUTED)
+    folder can hold any more (255 bytes) is shortened to its hash first. ``run`` is the run it was written in; one
+    without a known run goes to held/ instead, where nothing sends it."""
+    into = folder / (into or (UNATTRIBUTED if run else HELD))
+    name = without_run(name)
     if len(os.fsencode(prefix + name)) > 200:
         short = hashlib.sha256(os.fsencode(name)).hexdigest()[:32] + Path(name).suffix[:16]
         LOG.warning("photo put aside as %s: %s", prefix + short, name)
         name = short
-    if (into / f"{prefix}{name}").exists():
+    if (into / with_run(prefix + name, run)).exists():
         prefix += f"{time.time_ns()}-"
-    return _move(source, into, prefix + name)
+    if into.name == HELD:
+        LOG.warning("photo set aside for a person, it does not say in which run it was written: %s", prefix + name)
+    return _move(source, into, with_run(prefix + name, run))
 
 
 def _move(source, folder, name):
@@ -271,9 +295,19 @@ def _move(source, folder, name):
 
 # Where the photos go, below the spool or the photo folder. A photo is in `taken` while its part is inspected
 # and moves to `inspected` once the server has it. One that belongs to no part for certain, or that the server
-# never got, goes to `unattributed` and is inspected apart (Unattributed). `discarded` holds markers.
-INSPECTED, TAKEN, UNATTRIBUTED, DISCARDED = "inspected", "taken", "unattributed", "discarded"
-HELD, TRIAL = "held", "commissioning.json"   # see Unattributed.separate
+# never got, goes to `unattributed` and is inspected apart (Unattributed). `held` has the photos nobody can tell the
+# run of: they are for a person. `discarded` holds markers.
+INSPECTED, TAKEN, UNATTRIBUTED, DISCARDED, HELD = "inspected", "taken", "unattributed", "discarded", "held"
+TRIAL = "commissioning.json"   # the run of the gateway that started last, see Unattributed.separate
+
+
+def last_run(folder):
+    """The run of the gateway that worked in this folder last, or None when that is not known."""
+    try:
+        run = json.loads((Path(folder) / TRIAL).read_text(encoding="utf-8"))["run"]
+        return run if run == PRODUCTION or run and commissioning_run(run) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 class Retention:
@@ -339,6 +373,7 @@ class SpoolFrames:
 
     def __init__(self, folder, keep=200, part_code=None, code_wait=.1):
         self.part_code, self.code_wait = part_code, code_wait
+        self.run = PRODUCTION   # the Inspector sets it; the collector writes it with every photo
         self.folder = Path(folder)
         self.lock = threading.Lock()
         self.current = None
@@ -347,18 +382,29 @@ class SpoolFrames:
     def _publish(self, payload):
         self.folder.mkdir(parents=True, exist_ok=True)
         temporary = self.folder / ".armed.json.tmp"
-        temporary.write_text(json.dumps(payload), encoding="utf-8")
+        temporary.write_text(json.dumps(dict(payload, run=self.run)), encoding="utf-8")
         replace_file(temporary, self.folder / "armed.json")
 
-    def _aside(self, path):
+    def _aside(self, path, part=None):
         if path.suffix == ".jpg":
-            _put_aside(path, self.folder, path.name)
+            own = part is not None and path.stem == part.token
+            # Under the name of the part only when it is the photo of the part: the first and only one.
+            _put_aside(path, self.folder, path.name, "extra-" if own and part.photographed else "",
+                       run=self.run if own else self._written_in(path))
         else:
             _move(path, self.folder / DISCARDED, path.name)
 
+    def _written_in(self, photo):
+        """The run the collector wrote beside the photo before it put the photo in place."""
+        try:
+            source = json.loads(photo.with_suffix(".source").read_text(encoding="utf-8"))
+            return run_of(with_run(photo.name, source["run"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
     def startup(self):
         self._publish({"part": 0, "token": None})
-        for path in self.folder.glob("*"):
+        for path in sorted(self.folder.glob("*"), key=lambda path: path.suffix != ".jpg"):   # photos before their markers
             if path.is_file() and path.suffix in self.SUFFIXES:
                 self._aside(path)
         for name in (INSPECTED, DISCARDED):
@@ -398,14 +444,14 @@ class SpoolFrames:
     def close(self, part):
         self.withdraw(part)
         # Nothing is armed now, so any frame or marker left in the spool is late or stray.
-        for path in [p for p in self.folder.iterdir() if p.suffix in self.SUFFIXES]:
+        for path in sorted((p for p in self.folder.iterdir() if p.suffix in self.SUFFIXES), key=lambda p: p.suffix != ".jpg"):
             # A marker that appeared after the confirmation. A code camera's marker seen before
             # it already weakened the decision (code_conflict).
             if path.stem == part.token and path.suffix in (*self.SECOND, ".jpg") and not (
                     path.suffix in (".codeambiguous", ".codeuntimed") and part.code_conflict):
                 part.second_frame = True
             try:
-                self._aside(path)
+                self._aside(path, part)
             except FileNotFoundError:
                 pass
             except PermissionError as error:
@@ -501,7 +547,7 @@ class SpoolFrames:
                     raise NoPhoto()
                 time.sleep(.005)
                 continue
-            part.sourced, part.photo = sourced, moved
+            part.sourced, part.photo, part.photographed = sourced, moved, True
             return read_frame(moved), f"{part.seq}.jpg"
 
     def acknowledged(self, part):
@@ -518,11 +564,11 @@ def acknowledged(folder, part):
         part.photo = None
 
 
-def unacknowledged(folder, part):
-    """The server does not have the photo of this part: it is inspected apart, whenever that is possible."""
+def unacknowledged(folder, part, run):
+    """The server does not have the photo of this part: it is sent again for it, whenever that is possible."""
     if part.photo is not None:
         try:
-            _put_aside(part.photo, folder, part.photo.name)
+            _put_aside(part.photo, folder, part.photo.name, run=run)
         except OSError as error:
             LOG.warning("photo not put aside (%s)", type(error).__name__)
         part.photo = None
@@ -552,6 +598,7 @@ class TemplateFrames:
         self.folder = Path(*parts[:fixed])
         self.pattern = parts[fixed:]
         self.retention = Retention(keep)
+        self.run = PRODUCTION   # the Inspector sets it
 
     def path(self, seq):
         return Path(self.template.replace("{trigger}", str(seq)))
@@ -567,9 +614,11 @@ class TemplateFrames:
         glob = "/".join(escape(part).replace(escape("{trigger}"), "*") for part in self.pattern)
         exact = re.compile("/".join(re.escape(part).replace(re.escape("{trigger}"), "[0-9]+")
                                     for part in self.pattern))
+        # Nothing says when the camera software wrote one, except that it was after the start of the gateway before.
+        run = last_run(self.folder)
         for path in self.folder.glob(glob):
             if path.is_file() and exact.fullmatch(path.relative_to(self.folder).as_posix()):
-                _put_aside(path, self.folder, self._stored(path), f"startup-{time.time_ns()}-")
+                _put_aside(path, self.folder, self._stored(path), f"startup-{time.time_ns()}-", run=run)
         prune(self.folder / INSPECTED, self.retention.keep)
 
     def arm(self, part):
@@ -581,7 +630,7 @@ class TemplateFrames:
     def discard(self, seq):
         path = self.path(seq)
         try:
-            _put_aside(path, self.folder, self._stored(path), f"{time.time_ns()}-")
+            _put_aside(path, self.folder, self._stored(path), f"{time.time_ns()}-", run=self.run)
         except FileNotFoundError:
             return False
         return True
@@ -597,6 +646,7 @@ class TemplateFrames:
         while True:
             try:
                 part.photo = _move(path, self.folder / TAKEN, f"{part.token}{path.suffix}")
+                part.photographed = True
                 break
             except FileNotFoundError:
                 if part.closed.is_set() or part.remaining() <= 0:
@@ -767,8 +817,9 @@ class Unattributed:
     """Inspects the photos that belong to no part for certain, so that a defect in one is still found.
 
     They come from the collector (a second frame, one it could not date, one outside any part), from the photo
-    folder, and from parts whose request never reached the server. They are sent without a part number
-    and never answer the PLC: a reject is recorded by the server and notified under the name of the photo.
+    folder, and from parts whose request never reached the server. The photo of a part, told by its name, is
+    sent once more as the request of that part: a reject is the part's. Every other one is sent without a part number
+    and never answers the PLC: a reject is recorded by the server and notified under the name of the photo.
     One thread sends them, one at a time and only while no part is being inspected. The server takes 120 requests a
     minute from a line key, those of the parts included: these never use more than one in PACE seconds, and
     after a failure they wait RETRY, then twice as long, up to LONGEST, before the next photo is tried. What the
@@ -777,10 +828,13 @@ class Unattributed:
     RETRY = 5.0
     LOOK = .25
     PACE = 3.0
+    STORE = 2.0   # how long a reject may take to get on disk
 
-    def __init__(self, folder, client, refusals=None):
+    def __init__(self, folder, client, refusals=None, receipts=None, undelivered=None):
         self.folder, self.client = Path(folder), client
+        self.run = getattr(client, "commissioning", None) or PRODUCTION
         self.refusals = refusals or Refusals(folder)
+        self.receipts, self.undelivered = receipts or Receipts(None), undelivered
         self.delay = self.RETRY
         self.tried = ""                 # the photo that failed last: the others come first
         self.free = threading.Event()   # no part is being inspected
@@ -791,42 +845,29 @@ class Unattributed:
 
     def start(self):
         for path in (self.folder / TAKEN).glob("*"):   # an earlier run ended while the server had it, or before
-            _put_aside(path, self.folder, path.name)
+            record = self.receipts.find(path.stem)
+            if record is not None:
+                self.receipts.identify(record, photo=True)
+            _put_aside(path, self.folder, path.name, run=record and (record.run or PRODUCTION))
         self.separate()
         threading.Thread(target=self._run, daemon=True, name="unattributed").start()
 
     def separate(self):
         """Photos of production and of a commissioning run never mix. The server records a request of a run apart
         from production, so a production photo sent in a run would lose its reject, and a photo of a run sent
-        afterwards would stand among the parts. Whatever waits at the start was taken before it: production photos wait
-        in held/ until the run is over; those an ended run left are of its trial parts and are not inspected.
-        TRIAL names the run the waiting photos belong to; it is written after they were sorted, so a start that was
-        interrupted sorts them again."""
-        run, sign = getattr(self.client, "commissioning", None), self.folder / TRIAL
-        try:
-            before = json.loads(sign.read_text(encoding="utf-8"))["run"]
-        except (OSError, ValueError, KeyError, TypeError):
-            before = None   # production, or not known: then no photo is given up
-        if before != run:
-            into = INSPECTED if before else HELD
-            photos = self._photos(UNATTRIBUTED)
-            for path in photos:
-                _put_aside(path, self.folder, path.name, into=into)
-            if photos:
-                LOG.warning("%d photos %s", len(photos), f"of the ended commissioning run {before} not inspected" if before
-                            else f"of production wait until the commissioning run {run} is over")
-        if run:
-            temporary = self.folder / f".{TRIAL}.tmp"
-            temporary.write_text(json.dumps({"run": run}), encoding="utf-8")
-            replace_file(temporary, sign)
-        else:
-            sign.unlink(missing_ok=True)
-            for path in self._photos(HELD):
-                _put_aside(path, self.folder, path.name)
-
-    def _photos(self, name):
-        folder = self.folder / name
-        return [path for path in folder.iterdir() if path.is_file() and path.name[0] != "."] if folder.is_dir() else []
+        afterwards would stand among the parts. The name of a photo says in which run it was written, and only the
+        photos of the present run are sent. Those of production wait until the run is over; those an ended run
+        left are of its trial parts and are not inspected. TRIAL names the present run, for photos that cannot say it
+        themselves (TemplateFrames.startup)."""
+        folder = self.folder / UNATTRIBUTED
+        for path in list(folder.iterdir()) if folder.is_dir() else ():
+            if path.is_file() and path.name[0] != "." and run_of(path.name) not in (None, PRODUCTION, self.run):
+                LOG.warning("photo of an ended commissioning run not inspected: %s", path.name)
+                _put_aside(path, self.folder, path.name, into=INSPECTED)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        temporary = self.folder / f".{TRIAL}.tmp"
+        temporary.write_text(json.dumps({"run": self.run}), encoding="utf-8")
+        replace_file(temporary, self.folder / TRIAL)
 
     def rejects(self):
         found = []
@@ -851,10 +892,13 @@ class Unattributed:
         except OSError:
             self.count = None
             raise
+        for name in [name for name in waiting if run_of(name) is None]:
+            _put_aside(self.folder / UNATTRIBUTED / name, self.folder, name)
+        waiting = [name for name in waiting if run_of(name) == self.run]
         if self.refusals.known:
             self.refusals.look()
             idents = {name: photo_id(self.folder / UNATTRIBUTED / name) for name in waiting}
-            self.refusals.keep(PHOTO, set(idents.values()))
+            self.refusals.keep(PHOTO, set(idents.values()))   # those of another run are told again when it is their turn
             waiting = [name for name in waiting if idents[name] not in self.refusals]
         self.count = len(waiting)
         for name in sorted(waiting, key=lambda name: (name <= self.tried, name)):
@@ -883,10 +927,20 @@ class Unattributed:
             return None
         except OSError as error:
             return type(error).__name__   # locked for a while, or not readable for this account
+        name = without_run(path.name)
+        photo = Path(name).stem
+        record = self.receipts.find(photo)
+        if record is not None and record.key is None:
+            record = None   # an earlier photo without a part, of the same name
         # A hash, because a file name may hold characters or a length that no request key can. With the content,
         # because a camera may use a name again: an answer to the earlier photo never stands for this one.
-        key = hashlib.sha256(os.fsencode(path.name) + b"\0" + data).hexdigest()
-        decision = self.client.inspect_bytes(data, "photo" + path.suffix, request_id=f"apart-{key}", capture=UNPROVEN)
+        key = record.token if record else "apart-" + hashlib.sha256(os.fsencode(name) + b"\0" + data).hexdigest()
+        decision = self.client.inspect_bytes(data, "photo" + path.suffix, request_id=key, capture=UNPROVEN,
+                                             **({"part_id": record.identity} if record else {}))
+        if record and decision.refusal == "idempotency_conflict":
+            # The server has another photo for this part: this one cannot be told to be of it.
+            _put_aside(path, self.folder, name, "extra-", run=self.run)
+            return None
         if not decision.decision_id:
             fault = decision.reasons[0]
             status = re.fullmatch("http_([0-9]{3})", fault)
@@ -898,13 +952,24 @@ class Unattributed:
                 self.refusals.add(PHOTO, path.name, ident, " ".join(filter(None, (fault, decision.refusal))))
                 self.count -= 1
                 return None
-            LOG.warning("photo without a part not inspected yet photo=%s: %s %s", path.stem, fault, decision.refusal or "")
+            LOG.warning("photo not inspected yet photo=%s: %s %s", photo, fault, decision.refusal or "")
             return fault
-        LOG.info("photo without a part inspected photo=%s verdict=%s", path.stem, decision.verdict)
+        LOG.info("photo inspected apart photo=%s part=%s verdict=%s", photo, record and record.key, decision.verdict)
+        if record and self.undelivered and (decision.stored or decision.verdict) == PASS:
+            self.undelivered.hold(key, decision.decision_id)   # a server that does not know `capture`
+            self.undelivered.refused(key, CAPTURE)
         if decision.verdict == REJECT:
-            trigger = re.fullmatch(r"[0-9a-f]{8}-[0-9]+-([0-9]+)(-[0-9]+)?", path.stem)   # a token of `serve`
-            self.found.append((int(trigger.group(1)) if trigger else 0, path.stem, decision))
-        _put_aside(path, self.folder, path.name, into=INSPECTED)
+            if record:
+                self.receipts.decide(record, decision)
+            else:
+                trigger = re.fullmatch(r"(?:extra-)?[0-9a-f]{8}-[0-9]+-([0-9]+)(-[0-9]+)?", photo)   # a token of `serve`
+                record = self.receipts.photo(key, photo, int(trigger.group(1)) if trigger else 0, decision)
+            if not record.wait(self.STORE):
+                return "not_stored"   # the photo stays: the server gives the same answer again
+            self.found.append((record.seq, photo, decision))
+        if record and record.photo:
+            self.receipts.identify(record, photo=False)
+        _put_aside(path, self.folder, name, into=INSPECTED)
         self.count -= 1
         return None
 
@@ -917,9 +982,10 @@ class Inspector:
         report = getattr(client, "not_delivered", None)
         self.refusals = Refusals(frames.folder)
         self.undelivered = Undelivered(frames.folder, report, self.refusals) if report else None
-        self.apart = Unattributed(frames.folder, client, self.refusals)
         self.receipts = Receipts(frames.folder, getattr(client, "received_different", None),
                                  getattr(client, "commissioning", None))
+        self.apart = Unattributed(frames.folder, client, self.refusals, self.receipts, self.undelivered)
+        frames.run = self.apart.run
 
     def startup(self):
         self.frames.startup()
@@ -977,10 +1043,22 @@ class Inspector:
         return None
 
     def __call__(self, part):
+        """Returns the decision for this part when it is on record."""
+        self.receipts.register(part)
         try:
-            return self._inspect(part)
+            decision = self._inspect(part)
+            if self._keep(part, decision) and decision.decision_id:
+                self.frames.acknowledged(part)
+            return decision
         finally:
-            unacknowledged(self.frames.folder, part)
+            if part.photo is not None:
+                self.receipts.identify(part.record, photo=True)
+                unacknowledged(self.frames.folder, part, self.apart.run)
+
+    def _keep(self, part, decision):
+        """Whether the photo has done its duty. That of a reject which is not on disk by the deadline stays."""
+        self.receipts.decide(part.record, decision)
+        return decision.verdict != REJECT or part.record.wait(max(RECORD, part.remaining()))
 
     def _inspect(self, part):
         spool = isinstance(self.frames, SpoolFrames)
@@ -989,6 +1067,7 @@ class Inspector:
         part.waiting = False
         identity, reason = self.frames.identity(part) if spool else (str(part.seq), None)
         part.identity = identity
+        self.receipts.identify(part.record, identity)
         part.code_conflict = reason in ("second_frame", "camera_clock_unverified")
         capture = self.evidence(part)
         hold = None if capture else CAPTURE
@@ -1000,12 +1079,29 @@ class Inspector:
             self.refusals.stop(decision.reasons[0])
         if decision.decision_id:
             self.refusals.resume()
-            self.frames.acknowledged(part)
             if (decision.stored or decision.verdict) == PASS and self.undelivered:
                 self.undelivered.hold(part.token, decision.decision_id)
                 if hold:   # a server of an earlier version does not know `capture` and stored a pass
                     self.undelivered.refused(part.token, CAPTURE)
         rejected = decision.verdict == REJECT
+        if rejected:
+            self.receipts.decide(part.record, decision)   # nothing below can take it away any more
+            try:
+                return self._marked(part, decision, reason, hold)
+            except Exception as error:
+                LOG.warning("part=%d reject stands, its markers were not read (%s)", part.seq, type(error).__name__)
+                return decision
+        decision = self._marked(part, decision, reason, hold)
+        if decision.verdict != PASS:
+            return decision
+        if not identity or decision.part_id != identity:
+            raise Refused("part_unverified", "the pass does not name this part")
+        known = {field.name: getattr(decision, field.name) for field in fields(Decision)}
+        return Judged(**known, capture=capture, answer=f"model {decision.model_id}")
+
+    def _marked(self, part, decision, reason, hold):
+        """The decision with what the collectors marked. Only a would-be pass is weakened by it."""
+        spool, rejected = isinstance(self.frames, SpoolFrames), decision.verdict == REJECT
         second = self.frames.ambiguous(part)
         if second and not rejected:
             raise Refused("second_frame", "more than one frame for one part")
@@ -1022,12 +1118,10 @@ class Inspector:
             # Only a would-be pass is weakened. A reject stays a reject, with the reasons added.
             return replace(decision, verdict=REJECT if rejected else RECHECK,
                            reasons=added + [why for why in decision.reasons if why not in added])
-        if decision.verdict != PASS:
-            return decision
-        if not identity or decision.part_id != identity:
-            raise Refused("part_unverified", "the pass does not name this part")
-        known = {field.name: getattr(decision, field.name) for field in fields(Decision)}
-        return Judged(**known, capture=capture, answer=f"model {decision.model_id}")
+        return decision
+
+
+RECORD = 1.0   # seconds an answer waits for the disk at the least, also after the deadline
 
 
 def decision_words(decision_id):
@@ -1035,6 +1129,14 @@ def decision_words(decision_id):
     if len(raw) != 16:
         raise ValueError("missing decision")
     return list(struct.unpack(">8H", raw))
+
+
+def reject_words(decision):
+    """A reject counts without a decision number too."""
+    try:
+        return decision_words(decision.decision_id)
+    except ValueError:
+        return [0] * 8
 
 
 class Health:
@@ -1074,8 +1176,8 @@ class Health:
 async def serve(link, config, inspect_one, *, health=None, publisher=None, memory=None):
     """The PLC cycle. Returns only by exception; the caller reconnects.
 
-    ``memory`` (a dict the caller keeps) carries a reject across a reconnection: a PLC that still holds
-    the same occurrence gets it again. It also carries the part whose received result is still open."""
+    ``memory`` (a dict the caller keeps) carries the records and the part whose received result is still open across a
+    reconnection. Without a file a new process has neither."""
     run = secrets.token_hex(4)
     counter = 0
 
@@ -1089,6 +1191,8 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
     memory = {} if memory is None else memory
     receipts = memory.setdefault("receipts", getattr(inspect_one, "receipts", None) or Receipts(None))
     codes = getattr(config, "part_code", None)
+    if publisher is not None and hasattr(publisher, "told"):
+        publisher.told = receipts.told
     clock = time.monotonic
     read = Reader(link.read)
     write = Writer(link.write, secrets.randbelow(65535))
@@ -1116,9 +1220,13 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
         return await asyncio.wait_for(read(certain), config.watchdog)
 
     def answer(phase, result, error, ids):
-        """The status words for the current command. A pass never stands here, see `frame`."""
+        """The status words for the current command. A pass never stands here, see `frame`. A result for a part with a
+        reject on record is that reject, whoever answers."""
         nonlocal answered
         answered = command
+        final = rejected() if phase == COMPLETE else None
+        if final:
+            result, error, ids = RESULT[REJECT], OK, final
         if phase == COMPLETE and result != RESULT[PASS] and shown is not None and shown.key == command.key:
             if shown.written[-1:] != [result]:
                 shown.written.append(result)
@@ -1154,6 +1262,7 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
         # The code files are quarantined when the part closes, so they are read before that.
         if codes and target.identity is None and not target.released:
             target.seen_code = code_hook(target) or target.seen_code
+            receipts.identify(target.record, seen=target.seen_code)
 
     def release(outcome=3):
         # Let the frame source go of the part once; a failure leaves the gateway not ready.
@@ -1175,6 +1284,7 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
         health.data["late"] += error == E_DEADLINE
         # The decision and the model of an earlier part never stand beside this one.
         health.update(lastDecisionId=None, lastReasons=[], lastModel=None, lastFacts=None, lastReceived=part.received)
+        part.outcome = outcome
         latest, part = part, None
 
     def recount(target, before, after, error):
@@ -1182,6 +1292,7 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
         health.data[COUNTERS[before]] -= 1
         health.data[COUNTERS[after]] += 1
         health.data["late"] += error == E_DEADLINE
+        target.outcome = after
         if latest is target:
             health.update(lastResult=after, lastError=error)
 
@@ -1200,13 +1311,16 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
     unarmed = 0
 
     def note(seq, verdict=None, reason=None, target=None, *, cycle=None, decision=None, ready_at=None):
-        if publisher is None:
-            return
+        """The result of a part that is no reject (those: `rejects`): on its record, then notified. Neither once a
+        reject stands."""
         if target is not None:
-            if target.notified:
+            if target.notified or target.record.rejected:
                 return
             target.notified = True
-            cycle = target.token
+            cycle = target.record.name
+            receipts.decide(target.record, decision or Decision(verdict, [reason], [], None))
+        if publisher is None:
+            return
         # Every notification names the part by the gateway's own identity, never by the server's echo:
         # the code it read, or the trigger number when no code is used. A recheck for a part therefore
         # supersedes an earlier pass for the same part, whatever the server answered.
@@ -1220,15 +1334,37 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
         # Lateness counts from here (the verdict is ready), so PLC write and storing delays count too.
         notes.append((target, seq, decision, publisher.epoch, cycle, clock() if ready_at is None else ready_at))
 
-    def note_unattributed():
-        """A reject in a photo that belongs to no part for certain names no part, only the photo."""
-        for seq, cycle, decision in hook("unattributed_rejects")() or ():
-            LOG.warning("reject in a photo without a part photo=%s decision=%s", cycle, decision.decision_id)
-            health.data["unattributedRejects"] += 1
-            if publisher is not None:
-                decision = replace(decision, part_id=None, echoed_part_id=None,
-                                   reasons=["unattributed_photo", *decision.reasons])
-                notes.append((None, seq, decision, publisher.epoch, cycle, clock()))
+    def rejects():
+        """The outputs of the rejects on record that have not been made: whatever brought them, and whenever."""
+        nonlocal last_id, latest
+        for record in receipts.fresh(part and part.record):
+            target, decision = record.part, record.decision
+            if record.key is None:
+                LOG.warning("reject in a photo without a part photo=%s decision=%s", record.name, decision.decision_id)
+                health.data["unattributedRejects"] += 1
+            elif target is not None and target.outcome == 3:
+                LOG.warning("part=%d token=%s late reject", target.seq, target.token)
+                recount(target, 3, 2, OK)
+            if latest is not None and latest.record is record:
+                health.update(lastResult=2)
+                record_decision(decision, latest.code_unreadable)
+        if part is None and command is not None and active == command.key and command.raised and status[15] == COMPLETE:
+            words = rejected()
+            if words and status[2] != RESULT[REJECT]:
+                last_id = words
+                answer(COMPLETE, RESULT[REJECT], OK, words)
+        for record in receipts.untold():
+            if publisher is None:
+                receipts.told(record.name, None)
+                continue
+            target, decision = record.part, record.decision
+            if target is not None:
+                note_code(target)
+            # A reject in a photo that belongs to no part for certain names no part, only the photo.
+            name = (record.identity or record.seen or (None if codes else str(record.seq))) if record.key else None
+            decision = replace(decision, part_id=name, echoed_part_id=name, reasons=[
+                *(["unattributed_photo"] if record.key is None else []), *decision.reasons])
+            notes.append((None, record.seq, decision, publisher.epoch, record.name, record.ready))
 
     def hand_over():
         for target, seq, decision, epoch, cycle, ready_at in notes:
@@ -1237,6 +1373,8 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
                 decision = replace(decision, part_id=target.seen_code, echoed_part_id=target.seen_code)
             try:
                 publisher.submit(seq, decision, epoch, cycle, ready_at)
+                if decision.verdict == REJECT and not hasattr(publisher, "told"):
+                    receipts.told(cycle, True)   # it cannot say what became of it
             except Exception:  # an outbox never stops the PLC cycle, and is never logged on it
                 health.data["mqttHandOverErrors"] = health.data.get("mqttHandOverErrors", 0) + 1
         notes.clear()
@@ -1311,8 +1449,9 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
         receipts.end(target, command.received)
 
     def begin(target):
-        """The status words stand for this part from now on."""
+        """The status words stand for this part from now on. A part the PLC still holds keeps its record."""
         nonlocal shown, used
+        receipts.register(target, receipts.known(target.key))
         if shown is not None:
             conclude(unknown="next_part")
         used = receipts.last = command[2:4]
@@ -1334,59 +1473,56 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
 
     def stray(target, inspection, why):
         """The server's answer for a part that has ended: a reject still counts, a pass is reported back."""
-        try:
-            decision = inspection.result()
-        except (Exception, asyncio.CancelledError):
-            decision = None
+        if not inspection.cancelled():
+            inspection.exception()
         refused_hook(target, why)
-        if decision is None or decision.verdict != REJECT:
-            return
-        LOG.warning("part=%d token=%s late reject", target.seq, target.token)
-        reject(target, decision)
-        recount(target, 3, 2, OK)
-        if latest is target:
-            record_decision(decision, target.code_unreadable)
+        receipts.give_out(target.record)   # a reject: `judge` has waited for the disk, `rejects` makes the outputs
 
-    def reject(target, decision):
-        """A reject the server answered goes to every output, whatever else happened to the part. The PLC
-        gets it only while it still holds this occurrence, so it never stands for the next part."""
-        nonlocal last_id
-        words = decision_words(decision.decision_id)
-        memory["reject"] = target.key, words
-        if active == target.key and command.key == target.key and command.raised:
-            last_id = words
-            answer(COMPLETE, RESULT[REJECT], OK, words)
-        target.notified = False
-        note(target.seq, target=target, decision=decision, ready_at=clock())
+    def judge(target):
+        """On the inspection thread: the decision, and on disk before anything is made from it."""
+        decision = inspect_one(target)
+        receipts.identify(target.record, target.identity)
+        record = receipts.decide(target.record, decision)
+        target.judged = decision
+        record.wait(max(RECORD, target.remaining()))
+        return decision
 
     def rejected():
-        """The words of the reject this command was already answered with, if any."""
-        known, words = memory.get("reject", (None, None))
-        return words if command.occurrence and command.key == known else None
+        """The words of the reject on record for the part the PLC holds, if any."""
+        if command is None:
+            return None
+        record = receipts.known(command.key)
+        if record is None or not record.final:
+            return None
+        return reject_words(record.decision)
 
     async def finish():
         """The inspection of the current part is done: answer it."""
         nonlocal pending, passing, last_id, command
         target, inspection, pending = part, pending, None
         try:
-            decision = inspection.result()
+            # At the deadline an answer the disk has not taken yet counts all the same.
+            decision = target.record.decision if target.record.rejected else target.judged or inspection.result()
             ready, error = clock(), OK
             if decision.verdict != PASS:   # does nothing unless the server stored a pass for this part
                 refused_hook(target, "deadline_passed" if "deadline" in decision.reasons else "plc_not_accepted")
             if decision.verdict == REJECT:
                 second = False
                 try:
-                    try:
-                        second = not confirm_hook(target)
-                    except Refused:
-                        pass   # nothing that can turn up now changes a reject
+                    second = not confirm_hook(target)
+                except Exception as error:   # nothing that can turn up now changes a reject
+                    LOG.warning("part=%d reject stands, the last check failed (%s)", target.seq, type(error).__name__)
+                try:
                     release(RESULT[REJECT])
                 finally:
                     if second or target.second_frame:
                         decision = replace(decision, reasons=list(dict.fromkeys(["second_frame", *decision.reasons])))
-                    reject(target, decision)
+                        receipts.decide(target.record, decision)
+                    receipts.give_out(target.record)
                     if part is None:   # cleanup failed and closed it
                         record_decision(decision, target.code_unreadable)
+                last_id = reject_words(decision)
+                answer(COMPLETE, RESULT[REJECT], OK, last_id)
             else:
                 # Withdraws the part from the collectors, then checks it; nothing more can be written
                 # for it. Cleanup quarantines anything that still turns up.
@@ -1445,6 +1581,9 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
         if words:
             LOG.warning("part=%d the reject is written again", command.seq)
             answer(COMPLETE, RESULT[REJECT], OK, words)
+            health.update(lastPart=command.seq, lastResult=2, lastError=OK)
+            record_decision(shown.record.decision, shown.code_unreadable)
+            latest = shown
             return
         LOG.warning("part=%d error=%d trigger without a waiting gateway", command.seq, E_UNARMED)
         discard_hook(command.seq)
@@ -1452,7 +1591,8 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
         health.update(lastPart=command.seq, lastResult=3, lastError=E_UNARMED, lastDecisionId=None,
                       lastReasons=[], lastModel=None, lastFacts=None, lastReceived=None)
         latest = shown
-        note(command.seq, RECHECK, "not_armed", cycle=cycle)
+        receipts.decide(shown.record, Decision(RECHECK, ["not_armed"], [], None))
+        note(command.seq, RECHECK, "not_armed", cycle=shown.record.name)
 
     try:
         while True:
@@ -1528,7 +1668,7 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
                     part.identity = None if codes else str(part.seq)
                     begin(part)
                     arm_hook(part)
-                    pending = asyncio.create_task(asyncio.to_thread(inspect_one, part))
+                    pending = asyncio.create_task(asyncio.to_thread(judge, part))
                     answer(READY, RESULT[RECHECK], OK, [0] * 8)
                 else:
                     unarmed += 1
@@ -1537,12 +1677,12 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
             elif part is not None:
                 late = clock() >= part.deadline_at
                 # The PLC takes "ready" before "complete", so that a slow one misses neither.
-                if pending.done() and (late or command.phase == READY_TAKEN):
+                if (pending.done() or late and part.judged is not None) and (late or command.phase == READY_TAKEN):
                     await finish()
                 elif late:
                     answer(COMPLETE, RESULT[RECHECK], E_DEADLINE, [0] * 8)
                     abandon("deadline_passed", RECHECK, NO_PHOTO if part.waiting else "deadline", E_DEADLINE, False)
-            note_unattributed()
+            rejects()
             await publish()
             hand_over()
             if publisher is not None:
@@ -1587,7 +1727,7 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
                 await asyncio.gather(*(item[1] for item in strays), return_exceptions=True)
                 for item in strays:
                     stray(*item[:3])
-            note_unattributed()
+            rejects()
             if publisher is not None:
                 hand_over()
 
@@ -1599,6 +1739,7 @@ def reopened(receipts):
         return None
     part = Part(row["part"], row["token"], 0, (row["part"], row["session"], row["occurrence"]))
     part.program, part.written, part.restored = row["program"], row["written"], True
+    receipts.register(part, receipts.known(part.key))
     return part
 
 
