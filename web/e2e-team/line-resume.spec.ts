@@ -4,6 +4,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { partImage, writeFolder } from '../e2e-http/images';
+import { operationStamp } from '../src/domain/operationTime';
+
+test.use({ timezoneId: 'Asia/Seoul' });
 
 test('검사 방식이 다른 운영 모델 때문에 멈춘 라인 입력을 운영 현황에서 재개한다', async ({
   page,
@@ -124,6 +127,13 @@ test('검사 방식이 다른 운영 모델 때문에 멈춘 라인 입력을 �
     });
     await page.reload();
     await expect(line).toContainText('2020-01-');
+    const calendar = await page.request.get('/api/v2' + base + '/operation-day');
+    await expect(calendar).toBeOK();
+    const { timeZone } = await calendar.json();
+    await expect(line).toHaveText('마지막 사진 · ' + operationStamp(photo, timeZone));
+    await expect(line.locator('xpath=preceding-sibling::dt[1]')).toContainText(
+      '서버 시간대 ' + timeZone,
+    );
     await expect.soft(line).not.toContainText('오늘');
     await expect.soft(line).toContainText('마지막 사진');
     photo = 'invalid';
@@ -337,7 +347,7 @@ test('검사 방식이 다른 운영 모델 때문에 멈춘 라인 입력을 �
     const overview = '/p/' + project.id + '/operate';
     const todo = page.getByRole('region', { name: '지금 할 일' });
     await page.goto(overview);
-    await expect(todo).toContainText('라인 재검 ' + lineRechecks.length + '건');
+    await expect(todo).toContainText('라인 재검 · 확인 대기 ' + lineRechecks.length + '건');
     await expect(todo).toContainText('전체 기간');
     await expect(todo).not.toContainText('확인할 사진이 없습니다');
     await todo.getByRole('link', { name: '결정 기록 보기' }).click();
@@ -356,7 +366,7 @@ test('검사 방식이 다른 운영 모델 때문에 멈춘 라인 입력을 �
     await expect(todo).not.toContainText('확인할 사진이 없습니다');
     await page.unroute(trendsRoute);
     await todo.getByRole('button', { name: '다시 시도' }).click();
-    await expect(todo).toContainText('라인 재검 ' + lineRechecks.length + '건');
+    await expect(todo).toContainText('라인 재검 · 확인 대기 ' + lineRechecks.length + '건');
     // 입력이 실제로 중지된 뒤 정상 모델로 복구한다. 브라우저에는 재개 응답만 전달되지 않는다.
     await designate(sorting);
     expect(await infer(1206)).toMatchObject({ modelId: sorting, reasons: ['line_model_mode'] });
@@ -417,7 +427,7 @@ test('운영 현황에서 백업 예약 경고와 자동 합격 기준을 화면
     for (const width of [390, 1280, 1920]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`/p/${pid}/operate`);
-      // 정상 이름표가 없는 새 프로젝트는 종류 분류다. 추후 양품·불량 분류를 위한 기준을 펼쳐서 확인한다.
+      // 양품 이름표가 없는 새 프로젝트는 종류 분류다. 추후 양품·불량 분류를 위한 기준을 펼쳐서 확인한다.
       await expect(
         page.getByText(/종류 분류에는 자동 합격 기준을 적용하지 않습니다/),
       ).toBeVisible();

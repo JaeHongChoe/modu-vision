@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { storageWarning } from '../../api/errors';
 import { FolderSelect } from '../../components/FolderSelect';
 import { overview } from '../../messages.operation';
+import { operatePath } from '../operation/paths';
 import { paceLine } from '../../domain/progress';
 import { watchHistory } from '../../messages.inspect';
 import { permission } from '../../messages.access';
@@ -43,7 +44,7 @@ import { SortIcon, VerdictShape, type ShapeTone } from '../../components/icons';
 import { evidence as E } from '../../messages.evidence';
 import { RunRejectNotice } from '../operation/RejectSafetyNotice';
 import { SecondCheckNotice } from './SecondCheckNotice';
-import { HeldNote, isHeld } from '../result/PassEvidence';
+import { HeldNote } from '../result/PassEvidence';
 import { WarningBox } from '../../components/Warning';
 import {
   isPending,
@@ -52,6 +53,7 @@ import {
   policyThreshold,
   runHeadline,
   reviewReason,
+  runReviewLead,
   unsupportedPhoto,
   reviewListLabel,
   runSource,
@@ -87,9 +89,9 @@ import { ReviewMode } from './ReviewMode';
 import { useReviewRows, type useRunRows } from './useRunRows';
 import { outputFolderLabel } from './folderNames';
 import {
-  carryNotice as CN,
   copyResult as CR,
   runPages as RP,
+  serverFolders,
   stoppedRun as SR,
 } from '../../messages.inspect';
 
@@ -137,6 +139,7 @@ function Run({
   const active = isOpenRun(run);
   const interrupted = isInterruptedWatch(run);
   const manage = !project.access || project.access.actions.includes('manage');
+  const frames = run.duplicateFrames;
   // 확인 중에 남은 장수가 바뀌어도 확정한 사진과 되돌리기를 유지한다.
   const preferred = defaultRowFilter(run);
   const previousDefault = useRef(preferred);
@@ -207,11 +210,7 @@ function Run({
               ? SR.noneProcessed
               : SR.allProcessed
             : headline === 'needsReview'
-              ? CN.runLead(
-                  run.needsReviewCount ?? 0,
-                  run.invalidatedReviewCount,
-                  run.modelInputReviewCount,
-                )
+              ? runReviewLead(run, list.rows)
               : headline === 'accepted'
                 ? M.runLead.running
                 : M.runLead[headline];
@@ -300,6 +299,39 @@ function Run({
         )}
       </div>
 
+      {run.watch && frames && frames.skipped > 0 && (
+        <section className="stack-sm skipped-frames" aria-label={L.live.duplicateLabel}>
+          <WarningBox
+            tone="warn"
+            title={L.live.skipped(frames.skipped)}
+            body={
+              frames.consecutive >= 3
+                ? overview.alerts.frozen(frames.consecutive)
+                : L.live.skippedNote
+            }
+          >
+            <Link
+              to={
+                operatePath(project.id, 'records') +
+                '?verdict=' +
+                encodeURIComponent(L.live.skippedVerdict)
+              }
+            >
+              {L.live.skipRecords}
+            </Link>
+          </WarningBox>
+          <div className="small">
+            <b>{L.live.skippedNames(frames.recentNames.length)}</b>
+            <ul className="keylist">
+              {frames.recentNames.map((name, i) => (
+                <li key={i} dir="auto">
+                  {name}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
       {run.watch &&
         active &&
         (manage ? (
@@ -373,7 +405,7 @@ function Run({
             !(run.modelInputReviewCount && !run.heldGoodReviewCount) && (
               <HeldNote
                 project={project}
-                held={run.automaticPassHeld ?? isHeld(project)}
+                held={run.automaticPassHeld ?? undefined}
                 count={run.heldGoodReviewCount ?? null}
               />
             )}
@@ -684,6 +716,8 @@ function Results({
   onOpen: (id: number) => void;
 }) {
   const labelCount = (word: string, n: number) => (machine ? word : M.filterCount(word, n));
+  // 모델 판정을 고르는 목록에서는 판정 이름, 현재 상태의 목록에서는 아직 확정하지 않은 장수다.
+  const reviewLabel = machine ? M.verdict.REVIEW : M.filterCount(M.filterPending, run.reviewCount);
   const options: { value: RowFilter; label: string }[] =
     run.mode === 'inspection'
       ? [
@@ -692,12 +726,12 @@ function Results({
             label: labelCount(M.filterAttention, (run.counts.NG ?? 0) + run.reviewCount),
           },
           { value: 'NG', label: labelCount(M.verdict.NG, run.counts.NG ?? 0) },
-          { value: 'REVIEW', label: labelCount(M.verdict.REVIEW, run.reviewCount) },
+          { value: 'REVIEW', label: reviewLabel },
           { value: 'OK', label: labelCount(M.verdict.OK, run.counts.OK ?? 0) },
           { value: 'all', label: M.filterAll },
         ]
       : [
-          { value: 'REVIEW', label: labelCount(M.verdict.REVIEW, run.reviewCount) },
+          { value: 'REVIEW', label: reviewLabel },
           { value: 'all', label: M.filterAll },
         ];
   const current = options.some((o) => o.value === filter) ? filter : (options[0]?.value ?? 'all');
@@ -1010,7 +1044,10 @@ function Row({
           ) : null}
           {pendingRow && !isAuditSample(row) && row.reason ? (
             row.needsReview ? (
-              <span className="note-line">{reviewReason(row)}</span>
+              <span className="note-line">
+                {row.reason !== 'legacy_model_inputs' && <>{RF.firstReasonTitle} · </>}
+                {reviewReason(row)}
+              </span>
             ) : (
               ` · ${reviewReason(row)}`
             )
@@ -1156,6 +1193,7 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
           )}
         </p>
       )}
+      {outputs.length > 0 && <p className="small">{serverFolders.notSignal}</p>}
       {outputs.length > 0 && (
         <div className="row">
           <label className="sr" htmlFor="insp-out">

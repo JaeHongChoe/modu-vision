@@ -46,7 +46,6 @@ export function fakeAnomalyEvidence(
       modelId: ANOMALY_MODEL,
       threshold: THRESHOLD,
       reason: held ? 'miss_bound_exceeded' : null,
-      override: null,
       missRateTarget,
       defects: 0,
       misses: 0,
@@ -59,7 +58,7 @@ export function fakeAnomalyEvidence(
     };
   }
   return {
-    ...fakeEvidence(ANOMALY_GATE, missRateTarget, null, ANOMALY_MODEL),
+    ...fakeEvidence(ANOMALY_GATE, missRateTarget, ANOMALY_MODEL),
     threshold: THRESHOLD,
     reviewRanking: rankedCapture(ANOMALY_GATE.reviewList),
   };

@@ -432,9 +432,27 @@ describe('HTTP 어댑터', () => {
       });
     }
   });
+
+  it('후보를 직접 고르는 후보 시험도 화면이 받은 확인을 서버에 그대로 전달한다', async () => {
+    const s = fakeServer((k) =>
+      k.startsWith('POST')
+        ? { id: 'j9', projectId: 'p1', kind: 'search', state: 'queued', stage: 'queued' }
+        : emptyPage,
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    const candidates = [{ epochs: 5 }];
+    await api.startSearch(
+      'p1',
+      { maxRuns: 1, candidates, confirmations: ['pretrained_required'] },
+      'manual-1',
+    );
+    const sent = s.calls.at(-1);
+    expect(sent?.url).toContain('/projects/p1/training/search');
+    expect(sent?.body).toMatchObject({ confirmations: ['pretrained_required'] });
+  });
 });
 
-describe('HTTP 어댑터: 프로젝트 관리와 정상 이름표', () => {
+describe('HTTP 어댑터: 프로젝트 관리와 양품 이름표', () => {
   it('이름 바꾸기는 PATCH, 삭제는 DELETE이며 서버가 지운 양을 돌려준다', async () => {
     const s = fakeServer((k) =>
       k.startsWith('DELETE')
@@ -469,7 +487,7 @@ describe('HTTP 어댑터: 프로젝트 관리와 정상 이름표', () => {
       message: expect.stringContaining('끝난 뒤에 할 수 있습니다') as string,
     });
   });
-  it('정상 이름표는 PATCH normalLabel로 보내고 null이면 지운다', async () => {
+  it('양품 이름표는 PATCH normalLabel로 보내고 null이면 지운다', async () => {
     const s = fakeServer((k) =>
       project({ normalLabel: k.includes('PATCH') ? '양품' : null, latestJob: null }),
     );
@@ -830,42 +848,4 @@ describe('사이트 기능', () => {
     for (const [adapter, api] of Object.entries(adapters))
       for (const part of parts) expect(api[part], `${adapter}.${part}`).toBeTruthy();
   });
-});
-
-it('나중에 프로젝트를 다시 읽어도 허용을 요청한 창에서 확인한 근거만 보낸다', async () => {
-  const shown = '"release-first"';
-  const s = fakeServer((request) =>
-    request.startsWith('GET')
-      ? new Response(
-          JSON.stringify(
-            project({
-              latestJob: { id: 'j1', kind: 'training', state: 'done' },
-              latestModelId: 'j1',
-              validationPolicy: {
-                releaseRevision: shown,
-                missRateUpper95: null,
-                reason: 'miss_bound_exceeded',
-                effectiveThreshold: 0.8,
-              },
-            }),
-          ),
-          { headers: { etag: '"changed"' } },
-        )
-      : {},
-  );
-  const api = createHttpApi({ fetch: s.fetchImpl });
-  const before = await api.getProject('p1');
-  const releaseRevision = before.passEvidence?.releaseRevision;
-  expect(releaseRevision).toBe(shown);
-  await api.getProject('p1');
-  const input = {
-    enabled: true,
-    reason: 'miss_bound_exceeded' as const,
-    threshold: 0.8,
-    writtenReason: '검증 기준을 확인했습니다.',
-  };
-  await api.setAnomalyOverride!('p1', 'j1', { ...input, releaseRevision });
-  const call = s.calls.at(-1)!;
-  expect(new Headers(call.headers).get('if-match')).toBe(shown);
-  expect(call.body).toEqual(input);
 });

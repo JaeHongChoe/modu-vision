@@ -17,7 +17,8 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import designation, field_evidence, inspection_region, routes, store
+from . import designation, field_evidence, inspection_region, pass_progress, review_counts, routes, store
+from .review_counts import routed_counts
 
 router = APIRouter(prefix="/projects/{project_id}")
 
@@ -73,6 +74,7 @@ class StoredEvidence(BaseModel):
     split: str | None = None
     defects: int
     missed: int
+    misclassifiedDefects: int | None = None
     missedLocations: int | None = None
     """Detection and segmentation: defective photos whose marked location was not found (separate from missed)."""
     minimum: int
@@ -115,44 +117,8 @@ class RoutingForecast(BaseModel):
     defectPhotosToAdd: int | None = None
     fastest: list[Literal["add_defects_and_retrain", "retrain_without_misses", "confirm_defects",
                           "finish_pass_candidates"]] = []
-
-
-def routed_counts(rows, held, percent, split=None, sampled=None):
-    """Counts of the evaluation photos by operating verdict and the share that reaches a person.
-
-    Held: rejects are sampled by the inspection's own draw (field_evidence.reject_sampled). ``sampled(row)`` answers
-    it for one reject row (True/False), or None when the photo's content is unknown, which counts the expected share.
-    Without ``sampled`` every reject counts the expected share. Open: the random audit is drawn per bundle at
-    inspection time, so the forecast counts its expected share of every scored photo."""
-    passed = sum(row["verdict"] == "OK" for row in rows)
-    rejected = sum(row["verdict"] == "NG" for row in rows)
-    review = sum(row["verdict"] == "REVIEW" for row in rows)
-    defects = sum(row["verdict"] == "REVIEW" and row.get("defective") is True for row in rows)
-    draws = []
-    if held:
-        draws = [sampled(row) if sampled else None for row in rows if row["verdict"] == "NG"]
-        sample = sum(1 for d in draws if d is True) + sum(d is None for d in draws) * percent / 100
-    else:
-        sample = (passed + rejected) * percent / 100
-    total = len(rows)
-    to_person = review + sample
-    from .calibration import interval95, person_interval95, upper95
-    selected = sum(d is True for d in draws)
-    unknown = sum(d is None for d in draws)
-    if unknown == len(draws) or (percent == 100 and selected + unknown == rejected):
-        low, high = person_interval95(review, total, percent)
-    else:
-        # With recorded draws the outcome is observed. If only some photo hashes
-        # are missing, span the possible outcomes instead of rounding an expectation.
-        low = interval95(review + selected, total)[0]
-        high = interval95(review + selected + (unknown if percent else 0), total)[1]
-    good = sum(row.get("defective") is False for row in rows)
-    good_rejected = sum(row.get("defective") is False and row["verdict"] == "NG" for row in rows)
-    return dict(split=split, photos=total, passed=passed, rejected=rejected, review=review, reviewDefects=defects,
-                reviewGood=review - defects, rejectSample=round(sample, 1), toPerson=round(to_person, 1),
-                personShare=to_person / total if total else 0.,
-                personShareLow=low, personShareHigh=high,
-                good=good, goodRejected=good_rejected, goodRejectUpper95=upper95(good_rejected, good))
+    progress: pass_progress.PassProgress | None = None
+    """Each condition of automatic pass with what is left, and two labelled estimates (pass_progress.py)."""
 
 
 def reject_draw(applied, model_state, percent):
@@ -177,7 +143,8 @@ def daily_volume(project, now=None):
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return None
-    current = now or datetime.now().astimezone()
+    from .operation_time import server_zone
+    current = now or datetime.now(server_zone())
     zone = current.tzinfo or timezone.utc
     first = current.date() - timedelta(days=RECENT_DAYS - 1)
     after = current.date() + timedelta(days=1)
@@ -237,7 +204,8 @@ def field_batch(project, model_id, state, gate, percent):
     return {k: routed[k] for k in FieldBatch.model_fields}
 
 
-def forecast(request, project, model_id):
+def forecast(request, project, model_id, seen=None):
+    """``seen`` collects what this answer was computed from, for the progress shown beside it (pass_progress.py)."""
     from . import calibration
     from .report_tables import model_rows
     state = store.read_state(project)  # the label helpers read the photo table
@@ -247,6 +215,9 @@ def forecast(request, project, model_id):
     split = result.get("split") or (rows[0].get("split") if rows else None)
     out = dict(modelId=model_id, held=held, auditPercent=percent, fastest=[])
     gate = field_gate(project, model_id, state) or {}
+    if seen is not None:
+        seen.update(state=state, applied=applied, gate=gate, percent=percent, split=split, rejectHeld=False,
+                    known=False, rows=[])
     reasons = (applied.get("fieldReason"), gate.get("reason"))
     # A previous model starts a fresh confirmation period when designated again.
     # The stored scores can describe its workload, but cannot authorize an immediate pass.
@@ -272,7 +243,10 @@ def forecast(request, project, model_id):
         out.update(regionMismatch=mismatch, regionEvaluation=applied.get("regionEvaluation"),
                    regionHold=applied.get("regionHold"))
         known = False
-    if known and rows and calibration.project_reject_hold(project, state, model_id):
+    reject_held = bool(known and rows and calibration.project_reject_hold(project, state, model_id))
+    if seen is not None:
+        seen.update(rows=rows, known=known, rejectHeld=reject_held)
+    if reject_held:
         # automatic rejection is stopped for this model: its rejects go to a person, as in inspection
         rows = [dict(row, verdict="REVIEW") if row["verdict"] == "NG" else row for row in rows]
     if known and rows:
@@ -283,28 +257,29 @@ def forecast(request, project, model_id):
             # No score can bypass review. This is a policy guarantee, not an estimate from a small sample.
             counts.update(personShareLow=1., personShareHigh=1.)
         out["evaluation"] = counts
-        from .operation_trends import zone_of
-        recent = daily_volume(project, datetime.now(zone_of(request))) if request is not None else daily_volume(project)
+        recent = daily_volume(project)
         photos, days = recent if recent else (EXAMPLE_DAILY_PHOTOS, 0)
         out["daily"] = dict(photos=photos, toPerson=round(photos * counts["personShare"]),
                             toPersonLow=round(photos * counts["personShareLow"]) if counts["personShareLow"] is not None else None,
                             toPersonHigh=round(photos * counts["personShareHigh"]) if counts["personShareHigh"] is not None else None,
                             source="recent" if recent else "example", days=days)
     facts = designation.stored_pass_facts(project, state, model_id)
-    minimum = state.get("autoPassMinimumDefects", designation.DEFAULT_DEFECT_MINIMUM)
+    minimum = designation.minimum_defects(state)
     defects = facts["defects"] if facts else 0
     missed = facts["missed"] if facts else 0
     located = (facts.get("missedLocations") if facts else None) or 0
+    class_errors = (facts or {}).get("misclassifiedDefects")
     out["stored"] = dict(split=facts.get("split") if facts else None, defects=defects, missed=missed,
+                         **({"misclassifiedDefects": class_errors} if class_errors is not None else {}),
                          **({"missedLocations": facts["missedLocations"]} if facts and facts.get("missedLocations") is not None else {}),
                          minimum=minimum, needed=max(0, minimum - defects),
-                         met=bool(facts) and not missed and not located and defects >= minimum)
+                         met=bool(facts) and not designation.has_misses(facts) and defects >= minimum)
     # Only a gate that counts defect bundles a person confirmed has field evidence to report. A detection or
     # segmentation model opens by its stored evaluation alone, so confirming rejects is not offered as a way there.
     if "additionalZeroMissDefectsNeeded" in gate:
         needed = gate.get("additionalZeroMissDefectsNeeded")
         out["field"] = dict(confirmed=int(gate.get("independentDefects") or 0), missed=int(gate.get("independentMisses") or 0),
-                            needed=needed, target=float(gate.get("missRateTarget", state.get("missRateTarget", .05))),
+                            needed=needed, target=float(gate.get("missRateTarget", store.miss_rate_target(state))),
                             waiting=bool((gate.get("fieldEvidence") or {}).get("waitingForReview")),
                             deletedReview=bool((gate.get("fieldEvidence") or {}).get("deletedReview")),
                             met=bool(gate.get("verified")))
@@ -317,7 +292,7 @@ def forecast(request, project, model_id):
         # Current-rule counts alone cannot clear these holds.
         return out
     if not out["stored"]["met"]:
-        if missed or located:
+        if missed or located or class_errors:
             out["fastest"].append("retrain_without_misses")
         if out["stored"]["needed"]:
             out["fastest"].append("add_defects_and_retrain")
@@ -337,4 +312,4 @@ def routing_forecast(project_id: str, model_id: str, request: Request):
     """With the current setting, how many photos per day go to a person, and what automatic pass still needs."""
     project = routes._project(request)
     routes._model(request, project, model_id)
-    return forecast(request, project, model_id)
+    return review_counts.model_outlook(request, project, model_id)

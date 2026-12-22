@@ -95,23 +95,24 @@ export function inspectionBlock(reading: ReadingGate): 'pretrainedFile' | 'recal
 /**
  * 운영 모델 지정은 사전 학습 기록으로 판단한다. 다음 할 일이 위치 확인이나 오검출 정리여도 마찬가지다.
  * 결과 화면의 "이 모델을 쓸 수 있는가"는 이 경우 불량을 잘 찾았더라도 "지정할 수 있다"고 하지 않는다.
- * 운영 모델 지정이 막혀도 시험 검사 가능 여부는 위치 검증 결과에 따라 다르다.
+ * 운영 모델 지정이 막혀도 비운영 검사 가능 여부는 위치 검증 결과에 따라 다르다.
  */
 export const pretrainedForbids = (reading: ReadingGate): boolean =>
   (reading?.pretrained != null && reading.pretrained !== 'used') ||
   reading?.next === 'pretrainedFile' ||
   reading?.next === 'pretrainedServer';
 
-/** 처음부터 학습했어도 위치 검증·파일 제한으로 검사 금지일 때는 시험 검사를 권하지 않는다. */
+/** 처음부터 학습했어도 위치 검증·파일 제한으로 검사 금지일 때는 비운영 검사를 권하지 않는다. */
 export const serverTrialOnly = (reading: ReadingGate): boolean =>
   pretrainedForbids(reading) && inspectionBlock(reading) === null;
 
 /**
  * 검사 시작 화면 첫 카드의 한 줄 종류. 결과 화면과 같다.
  * 검사 금지(recall, pretrainedFile)가 가장 앞서고, 처음부터 학습한 모델의 보류(scratch), 그 밖의 보류(held) 순이다.
+ * 허용인지 알 수 없는 근거(unconfirmed)도 알린다.
  * 검사 금지만 검사 시작을 막는다.
  */
-export type ModelGate = 'recall' | 'pretrainedFile' | 'scratch' | 'held' | null;
+export type ModelGate = 'recall' | 'pretrainedFile' | 'scratch' | 'held' | 'unconfirmed' | null;
 
 export const gateForbids = (gate: ModelGate) => gate === 'recall' || gate === 'pretrainedFile';
 
@@ -124,8 +125,57 @@ export function modelGate(input: {
   const e = input.evidence;
   if (!e) return null;
   const state = evidenceState(e);
+  if (state === 'unconfirmed') return state;
   if (state !== 'held') return null;
   return e.reason === 'scratch_initialization' ? 'scratch' : 'held';
+}
+
+/**
+ * 결과 화면 `운영 준비`에서 모델 개선(사진 추가 후 다시 학습)을 폴더 검사보다 먼저 권하는가.
+ * 운영 모델을 지정하기 전에는 보류 중이어도 놓친 불량이 있으면 개선이 먼저다. 그러지 않으면 보이는 단추가
+ * 지정과 검사뿐이라 불량을 놓친 모델을 그대로 쓰는 길만 남는다. 영역 상태를 읽는 동안에도 이미 아는 놓친 수를 쓴다.
+ * 지정한 뒤에는 보류 이유에 맞는 단추가 자동 합격 블록에 있으므로 이 줄에서 되풀이하지 않는다.
+ */
+export function improveFirst(input: {
+  designated: boolean;
+  forbidden: boolean;
+  /** 자동 합격 블록이 이미 할 일을 권한다 (보류, 불량 검증 없음) */
+  quiet: boolean;
+  /** 지금 기준에서 놓친 불량이 있다. 읽는 중이면 false */
+  missed: boolean;
+  /** 저장된 평가에서 놓친 불량이 있다. 읽는 중에도 안다 */
+  recordedMissed: boolean;
+  checking: boolean;
+}): boolean {
+  if (input.forbidden) return false;
+  if (input.designated) return input.missed && !input.quiet;
+  return input.checking ? input.recordedMissed : input.missed;
+}
+
+/**
+ * 운영 모델을 지정하지 않은 프로젝트의 현황에 `폴더 검사 시작`을 둘 수 있는가.
+ * 검사 시작 화면과 같은 금지 조건을 쓴다. 읽는 중이거나 읽지 못했으면 두지 않는다.
+ * 사전 학습 파일이 없어 지정할 수 없는 모델은 결과 화면과 같이 검사를 권하지 않는다.
+ */
+export function offersFirstInspection(
+  state: {
+    blocked: boolean;
+    hasModel: boolean;
+    pending: boolean;
+    failed: boolean;
+    gate: ModelGate;
+  },
+  model: { operate: boolean; pretrainingBlocked: boolean },
+): boolean {
+  return (
+    model.operate &&
+    !model.pretrainingBlocked &&
+    state.hasModel &&
+    !state.blocked &&
+    !state.pending &&
+    !state.failed &&
+    !gateForbids(state.gate)
+  );
 }
 
 /** 자동 합격 기준 한 폼의 항목. 성공 문장이 바뀐 항목의 이름을 말한다. */

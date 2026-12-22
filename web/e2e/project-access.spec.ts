@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { confirmKey } from './confirm';
 
 const settings = (role: string, scene = '') =>
   '/p/recent-screw/settings?fake=fast&role=' + role + (scene ? '&review=' + scene : '');
@@ -59,6 +60,47 @@ test('설정의 입력과 단추는 페이지 폭으로 늘어나지 않고, 저
   await page.getByRole('button', { name: '비율 적용' }).click();
   await expect(page.getByRole('status').filter({ hasText: '30%로 적용했습니다' })).toBeVisible();
   await expect(page.getByText('저장했습니다.')).toHaveCount(0);
+});
+
+test('두 사람 확인: 앞선 판정 가림은 비율 옆에서 켜고 끄며, 담당자는 사람별 검토 속도를 본다', async ({
+  page,
+}) => {
+  await page.goto(settings('manager'));
+  await page.locator('summary', { hasText: '두 사람 확인' }).click();
+  const blind = page.getByRole('checkbox', { name: '앞선 판정을 가리고 확인' });
+  // 처음에는 켜져 있다
+  await expect(blind).toBeChecked();
+  await blind.uncheck();
+  await expect(page.getByRole('status').filter({ hasText: '보이도록 바꿨습니다' })).toBeVisible();
+  // 비율을 바꿔도 가림 설정은 그대로다
+  await page.getByLabel('다시 확인할 비율').fill('20');
+  await page.getByRole('button', { name: '비율 적용' }).click();
+  await expect(page.getByRole('status').filter({ hasText: '20%로 적용했습니다' })).toBeVisible();
+  await expect(blind).not.toBeChecked();
+  await blind.check();
+  await expect(page.getByRole('status').filter({ hasText: '가리도록 바꿨습니다' })).toBeVisible();
+
+  const pace = page.getByRole('table', { name: '검토 속도' });
+  await expect(pace.locator('thead')).toContainText('검토자판정1초 안측정 안 됨');
+  await expect(pace.locator('tbody tr').first()).toHaveText(/민수\s*42\s*3\s*1/);
+  await page.getByLabel('기간', { exact: true }).selectOption({ label: '최근 30일' });
+  await expect(pace.locator('tbody tr')).toHaveCount(2);
+  // Reopen the queue through the operator view after enabling blind review.
+  await page.goto(
+    '/p/recent-screw/operate/inspect?fake=fast&role=manager&review=second-inspection',
+  );
+  await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+  await page.getByRole('button', { name: '확인 시작', exact: true }).first().click();
+  const reject = page.getByRole('button', { name: '불합격으로 확정' });
+  for (let i = 0; i < 30 && !(await reject.isVisible()); i++) await page.keyboard.press(']');
+  await expect(reject).toBeEnabled();
+  await confirmKey(page, 'f');
+  await expect(page.locator('.review-last')).toContainText('기록했습니다');
+  await page.getByRole('link', { name: /^모두비전 오늘로/ }).click();
+  const row = page.locator('.queue-row', { hasText: '두 사람 확인' }).first();
+  await expect(row).toBeVisible();
+  await expect(row).not.toContainText('불합격');
 });
 
 test('사람과 역할: 기본 역할 선택지는 무엇이 적용되는지 말한다', async ({ page }) => {
@@ -168,8 +210,9 @@ test('보기 전용은 사진·결과·변화 감지를 읽기만 한다', async
   // 검사 기록과 변화 감지는 운영에서 본다
   await page.getByRole('link', { name: '운영으로' }).click();
   await expect(page.getByRole('heading', { name: '운영 현황', level: 1 })).toBeVisible();
-  await page.getByRole('link', { name: '변화 감지 보기' }).click();
-  await expect(page.getByRole('heading', { name: '변화 감지', level: 1 })).toBeVisible();
+  // 운영 현황의 변화 감지 카드에서 날짜별 판정 변화 화면으로 간다
+  await page.getByRole('link', { name: '날짜별 판정 변화' }).click();
+  await expect(page.getByRole('heading', { name: '날짜별 판정 변화', level: 1 })).toBeVisible();
   await page.locator('summary', { hasText: '허용 범위' }).click();
   await expect(page.getByText('허용 범위는 프로젝트 담당자가 바꿉니다.')).toBeVisible();
   await expect(page.getByRole('link', { name: '운영 현황' })).toBeVisible();
@@ -201,9 +244,9 @@ test('재검 맡기: 맡은 사진을 확정하면 같은 검사의 다음 재�
   await page.keyboard.press('[');
   await expect(heading).toHaveText(first);
   await expect(claim).toBeVisible();
-  await expect(page.locator('.review-remaining')).not.toHaveText('남은 재검 없음');
+  await expect(page.locator('.review-remaining')).not.toHaveText('확인 대기 없음');
   await expect(page.getByRole('button', { name: '불합격으로 확정', exact: true })).toBeEnabled();
-  await page.keyboard.press('f');
+  await confirmKey(page, 'f');
   await expect(page.getByText(/불합격으로 확정해 서버에 기록했습니다/).first()).toBeVisible();
   // 맡은 한 장에서 멈추지 않고 같은 검사의 다음 재검을 보인다
   await expect(heading).not.toHaveText(first);

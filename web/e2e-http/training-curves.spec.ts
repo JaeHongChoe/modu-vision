@@ -5,6 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { ModelList } from '../src/api/training';
 import type { ModelTimingStatus, TrainingCurves } from '../src/api/trainingInsight';
 import { writeFolder } from './images';
+import { confirmScratchStart } from './site-helpers';
 
 /**
  * 진짜 백엔드의 학습 곡선과 한 장 처리 시간 (경쟁 제품 비교 b6·a5).
@@ -62,9 +63,10 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
   await page.getByRole('button', { name: '폴더 선택' }).click();
   await (await chooser).setFiles(writeFolder(work, 10, ['정상', '불량'], false, 410));
   await expect(page.getByText(/사진 20장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByLabel('정상 이름표', { exact: true })).toHaveValue('정상');
+  await expect(page.getByLabel('양품 이름표', { exact: true })).toHaveValue('정상');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   expect(await api(`/projects/${projectId}`)).toMatchObject({ normalLabel: '정상' });
+  await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/result$/, { timeout: 240_000 });
 
@@ -99,6 +101,7 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
 
   // 2) 고급 설정으로 3회차 학습: 회차마다 손실과 검증 점수, 검증 사진 판정
   await page.goto(`/p/${projectId}/train/advanced/settings`);
+  await confirmScratchStart(page);
   await main.locator('.model-card[title*="efficientnet_b0"]').click();
   await main.getByText('학습 설정 바꾸기').click();
   await main.getByLabel('최대 회차').fill('3');
@@ -133,7 +136,7 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
     ).toBeVisible();
   await expect(
     card.getByText(
-      '3회차에는 불량 3장과 양품 3장으로 검증했습니다. 놓친 불량과 과검출은 합격 기준을 적용하기 전, 확신도가 가장 높은 이름표로 집계합니다.',
+      '3회차에는 불량 3장과 양품 3장으로 검증했습니다. 오분류는 판정 기준을 적용하기 전, 확신도가 가장 높은 이름표로 집계합니다.',
       { exact: true },
     ),
   ).toBeVisible();
@@ -184,7 +187,7 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
     `${ko(timing.photos)}장 (준비 판정 ${ko(timing.warmup)}장 제외)`,
   );
   await facts.getByRole('button', { name: '다시 측정' }).click();
-  await expect(page.getByText('처리 시간을 다시 쟀습니다.')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('처리 시간을 다시 측정했습니다.')).toBeVisible({ timeout: 60_000 });
   await main.getByText('이 모델의 학습 곡선').first().click();
   await expect(main.getByTestId('curve-progress').first()).toHaveText('3회 중 3회 기록');
   await shot(page, 'model-timing');
@@ -196,7 +199,7 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
   await expect(pkg.getByRole('heading', { level: 2, name: '한 장 처리 시간' })).toBeVisible({
     timeout: 120_000,
   });
-  await expect(pkg).toContainText('이 패키지를 만든 모델을 이 서버에서 잰 값입니다.');
+  await expect(pkg).toContainText('이 패키지를 만든 모델을 이 서버에서 측정한 값입니다.');
   await expect(pkg.locator('dd').first()).toContainText(' ms');
   await shot(page, 'package-timing');
   expect(errors).toEqual([]);

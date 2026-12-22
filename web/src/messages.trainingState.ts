@@ -198,7 +198,7 @@ export const trainingState = {
       '관리자에게 서버 GPU 상태 확인을 요청하십시오. 확인이 끝날 때까지 학습을 시작할 수 없습니다.',
     configured: (preference: string, visible: number | null | undefined) =>
       visible == null
-        ? `서버 설정: ${preference} · 학습 환경에 GPU를 물어보지 못했습니다`
+        ? `서버 설정: ${preference} · 학습 환경의 GPU를 조회하지 못했습니다`
         : `서버 설정: ${preference} · 학습 환경에서 보이는 GPU ${ko(visible)}개`,
     openGpu: 'GPU 화면 열기',
   },

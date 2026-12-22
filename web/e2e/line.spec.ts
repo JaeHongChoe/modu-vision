@@ -26,6 +26,11 @@ test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해
   await expect(page.getByRole('button', { name: '실시간 검사 시작', exact: true })).toBeDisabled();
   await page.getByLabel('안정화 대기 시간(초)').fill('2');
   await page.getByLabel('판정한 사진을 복사할 폴더').selectOption('검사 보관');
+  await expect(
+    page.getByText(
+      '판정별 복사 폴더를 배출기나 제어기에 연결하지 마십시오. 사진이 어느 부품의 것인지는 증명되지 않습니다.',
+    ),
+  ).toBeVisible();
   await page.getByRole('button', { name: '실시간 검사 시작', exact: true }).click();
 
   await expect(
@@ -138,6 +143,14 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await expect(table.locator('tbody tr')).toHaveCount(50);
   const scroller = table.locator('..');
   expect(await scroller.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await expect(page.locator('.decision-position')).toContainText('최신 기록부터');
+  await expect(
+    table.locator('tbody tr').first().getByRole('button', {
+      name: 'CAM_00230.jpg · 결정 번호 d00229 · 상세 보기',
+    }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '오래된 순으로 보기' }).click();
+  await expect(page.locator('.decision-position')).toContainText('오래된 기록부터');
   const details = table.getByRole('button', {
     name: 'CAM_00002.jpg · 결정 번호 d00001 · 상세 보기',
   });
@@ -237,7 +250,13 @@ test('라인 연동: 통보 주소는 API 키 다음에 있다', async ({ page }
   await expect(offDialog.getByRole('button', { name: '유지', exact: true })).toBeFocused();
   await dialogHelp(page, '유지', '결정-통보');
   await offDialog.getByRole('button', { name: '통보 끄기', exact: true }).click();
-  await expect(page.getByText('꺼짐', { exact: true })).toBeVisible();
+  // 같은 화면의 메일 알림 카드에도 '꺼짐'이 있으므로 통보 카드의 상태만 본다
+  await expect(
+    page
+      .locator('[aria-labelledby="webhook-title"]')
+      .getByRole('definition')
+      .filter({ hasText: /^꺼짐$/ }),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: '시험 전송' })).toBeDisabled();
 });
 

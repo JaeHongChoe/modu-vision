@@ -501,12 +501,16 @@ describe('학습 시작 전 점검·후보 시간 어림·모델 이름', () => 
     );
     const api = createHttpApi({ fetch: s.fetchImpl });
     await api.estimateCandidate('p1', { model: 'efficientnet_b3' });
+    // 자동 학습의 첫 후보는 고급 설정 없이 학습한다. 빈 설정({})을 보내면 다른 조건의 기록을 찾는다.
+    await api.estimateCandidate('p1', null);
     await api.describeModel('p1', 'job_1', { name: 'x', note: null });
     expect(s.calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       'POST /projects/p1/training/estimate?validationOnly=true',
+      'POST /projects/p1/training/estimate?validationOnly=true',
       'PATCH /projects/p1/models/job_1',
     ]);
-    expect(s.calls[1]?.body).toEqual({ name: 'x', note: null });
+    expect(s.calls[1]?.body).toEqual({ advanced: null });
+    expect(s.calls[2]?.body).toEqual({ name: 'x', note: null });
   });
 });
 

@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { confirmKey } from './confirm';
 
 /** 한 장씩 확인에서 점수가 없는 사진(처리 실패, 몇 장인지는 처리 시점에 따라 다르다)을 지나 목표 번호까지 넘긴다 */
 async function stepTo(page: Page, heading: Locator, no: string) {
@@ -195,7 +196,7 @@ test('결과: 놓친 불량이 먼저이고 자동 합격 보류를 알리며, �
   await expect(criteria).not.toContainText('30% 이상은 재검');
   await slider.fill('90');
   await expect(criteria).toContainText('70% 이상 90% 미만은 재검, 70% 미만은 합격 후보입니다.');
-  await expect(criteria).toContainText('시험 검사이면 합격 후보도 재검합니다.');
+  await expect(criteria).toContainText('비운영 검사이면 합격 후보도 재검합니다.');
   await expect(page.getByText(/이 기준을 시험 사진에 적용하면/)).toBeVisible();
   await page.getByRole('button', { name: '기준 저장' }).click();
   const change = page.getByRole('alertdialog', { name: '불합격 기준을 변경하시겠습니까?' });
@@ -273,9 +274,9 @@ test.describe('폴더 검사', () => {
       '검사를 마쳤지만 확인할 사진이 남아 있습니다',
       { timeout: 15_000 },
     );
-    // 합격 수만으로 끝난 것으로 읽히지 않는다: 재검 대기와 확인 필요가 먼저 보인다
+    // 합격 수만으로 끝난 것으로 읽히지 않는다: 확인 대기와 확인 필요가 먼저 보인다
     const counts = page.getByRole('group', { name: '판정별 사진 수' });
-    await expect(counts).toContainText('재검 대기 8장');
+    await expect(counts).toContainText('확인 대기 8장');
     // 불합격과 재검이 먼저: 기본 필터는 확인 필요
     const first = page.locator('table.run-table tbody tr').first();
     await expect(first).toContainText('재검');
@@ -290,7 +291,7 @@ test.describe('폴더 검사', () => {
     await page.getByRole('radio', { name: /^불합격/ }).check({ force: true });
     await expect(page.locator('table.run-table tbody tr').first()).toContainText('불합격');
     await page.getByRole('button', { name: '확인 시작', exact: true }).click();
-    await expect(page.locator('.review-remaining')).toHaveText('남은 재검 8장');
+    await expect(page.locator('.review-remaining')).toHaveText('확인 대기 8장');
     await expect(page.locator('.review h2')).toContainText('No. 13');
     await page.keyboard.press('Escape');
     await page.getByRole('radio', { name: /^재검·불합격/ }).check({ force: true });
@@ -323,12 +324,12 @@ test.describe('폴더 검사', () => {
     await expect(review.getByRole('heading')).toContainText('No. 10');
     await expect(review.getByRole('button', { name: '합격으로 확정', exact: true })).toBeEnabled();
     // 확정은 누른 즉시 서버에 기록된다 (모델이 불량으로 본 사진의 합격은 두 번). 되돌리기도 기록으로 남는다.
-    await page.keyboard.press('p');
-    await page.keyboard.press('p');
+    await confirmKey(page, 'p');
+    await confirmKey(page, 'p');
     await expect(page.getByText('합격으로 확정해 서버에 기록했습니다.')).toBeVisible();
     await page.keyboard.press('z');
     await expect(
-      page.getByText(/확정을 되돌렸습니다\. 이 사진은 다시 재검 대기이며/).first(),
+      page.getByText(/확정을 되돌렸습니다\. 이 사진은 다시 확인 대기이며/).first(),
     ).toBeVisible();
     // 확정을 연달아 누르면 다음 재검으로 넘어가며 하나씩 기록된다 (처리하지 못한 사진은 합격으로 확정할 수 없어 불합격으로 확정한다)
     for (let i = 0; i < 8; i++) {
@@ -340,7 +341,7 @@ test.describe('폴더 검사', () => {
         await expect(
           review.getByRole('button', { name: '불합격으로 확정', exact: true }),
         ).toBeEnabled();
-        await page.keyboard.press('f');
+        await confirmKey(page, 'f');
       }
       await page.waitForTimeout(200);
     }
@@ -357,9 +358,9 @@ test.describe('폴더 검사', () => {
       timeout: 15_000,
     });
     await expect(page.getByRole('group', { name: '판정별 사진 수' })).toContainText(
-      '재검 대기 0장',
+      '확인 대기 0장',
     );
-    await page.getByRole('radio', { name: '재검 0', exact: true }).check();
+    await page.getByRole('radio', { name: '확인 대기 0', exact: true }).check();
     const rows = page.locator('table.run-table tbody tr');
     await expect(page.getByText('이 판정의 사진이 없습니다.')).toBeVisible();
     await expect(rows).toHaveCount(0);
@@ -399,7 +400,9 @@ test.describe('폴더 검사', () => {
     await expect(review.locator('.review-done')).toHaveCount(0);
     await expect(review.getByRole('button', { name: '확정 되돌리기' })).toHaveCount(1);
     await expect(page.locator('.toast')).toHaveCount(0);
-    await expect(review.getByText(/되돌리면 원래 자동 판정으로 돌아갑니다/)).toBeVisible();
+    await expect(
+      review.getByText(/모델이 불합격으로 본 사진의 합격을 되돌리면 자동 불합격으로 돌아갑니다/),
+    ).toBeVisible();
     await page.keyboard.press('z');
     await expect(
       page.getByText(/확정을 되돌렸습니다.*자동 판정으로 돌아갔으며/).first(),

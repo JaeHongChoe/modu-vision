@@ -32,8 +32,8 @@ export interface FieldNotice {
   photo: { runId: string; photoId: string } | null;
   /** 라인 결정이면 저장된 사진의 주소 (어댑터가 lineDecisionId로 만든다) */
   linePhotoUrl: string | null;
-  /** 열림의 근거: 근거로 센 불량(검증 + 현장)과 그중 놓친 수 (gate의 independentDefects·independentMisses) */
-  basis: { defects: number; misses: number } | null;
+  /** 열림의 근거: 근거로 센 불량(검증 + 현장)과 그중 놓친 수 (gate의 independentDefects·independentMisses). 놓친 수를 모르면 null */
+  basis: { defects: number; misses: number | null } | null;
   /** 같은 알림을 다시 띄우지 않기 위한 열쇠 */
   key: string;
 }
@@ -109,7 +109,7 @@ export function fieldNotice(raw: unknown): FieldNotice | null {
     linePhotoUrl: line ? str(n.linePhotoUrl) : null,
     basis:
       kind === 'opened' && defects !== null
-        ? { defects, misses: num(gate?.independentMisses) ?? 0 }
+        ? { defects, misses: num(gate?.independentMisses) }
         : null,
     key: [type, decisionId ?? '', time ?? ''].join('|'),
   };

@@ -169,6 +169,8 @@ def view(project, pid, photo):
         maskUrl=url + "/mask",
         labelMeUrl=url + "/mask/labelme",
         maskClasses=photo.get("maskClasses", []),
+        # The palette may retain classes after their last pixel was erased.
+        **({"defectPixels": photo["defectPixels"]} if "defectPixels" in photo else {}),
         **{k: photo[k] for k in ("width", "height", "revision", "reviewed")},
     )
 

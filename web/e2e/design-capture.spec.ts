@@ -101,7 +101,7 @@ const STATES: State[] = [
       await p.getByLabel(/^의견/).fill('이름표를 다시 확인합니다.');
       await p.getByRole('button', { name: '반려 확정' }).click();
       await h1('오늘')(p);
-      await p.getByRole('button', { name: "'" + name + "' 관리", exact: true }).click();
+      await p.getByRole('button', { name: "'" + name + "' 더보기", exact: true }).click();
       await p.getByRole('menuitem', { name: '프로젝트 설정' }).click();
       await open('두 사람 확인')(p);
       await expect(p.getByRole('row', { name: /이름표를 다시 확인합니다/ })).toBeVisible();
@@ -256,26 +256,26 @@ const STATES: State[] = [
     path: field('error'),
     ready: (p) => expect(p.getByRole('alert')).toBeVisible(),
   },
-  { dir: 'field', name: 'drift-7', path: drift(), ready: h1('변화 감지') },
+  { dir: 'field', name: 'drift-7', path: drift(), ready: h1('날짜별 판정 변화') },
   {
     dir: 'field',
     name: 'drift-30',
     path: drift(),
-    ready: h1('변화 감지'),
+    ready: h1('날짜별 판정 변화'),
     prep: async (p) => {
       await p.getByRole('radio', { name: '최근 30일' }).check({ force: true });
       await expect(p.locator('.trend-bars g[data-total]')).toHaveCount(30);
     },
   },
-  { dir: 'field', name: 'drift-quiet', path: drift('quiet'), ready: h1('변화 감지') },
-  { dir: 'field', name: 'drift-short', path: drift('short'), ready: h1('변화 감지') },
-  { dir: 'field', name: 'drift-empty', path: drift('empty'), ready: h1('변화 감지') },
-  { dir: 'field', name: 'drift-none', path: drift('none'), ready: h1('변화 감지') },
+  { dir: 'field', name: 'drift-quiet', path: drift('quiet'), ready: h1('날짜별 판정 변화') },
+  { dir: 'field', name: 'drift-short', path: drift('short'), ready: h1('날짜별 판정 변화') },
+  { dir: 'field', name: 'drift-empty', path: drift('empty'), ready: h1('날짜별 판정 변화') },
+  { dir: 'field', name: 'drift-none', path: drift('none'), ready: h1('날짜별 판정 변화') },
   {
     dir: 'field',
     name: 'drift-limits',
     path: drift(),
-    ready: h1('변화 감지'),
+    ready: h1('날짜별 판정 변화'),
     prep: async (p) => {
       await open('허용 범위')(p);
       await p.getByLabel('재검률', { exact: true }).fill('30');
@@ -287,7 +287,7 @@ const STATES: State[] = [
     dir: 'field',
     name: 'drift-viewer',
     path: drift('', 'viewer'),
-    ready: h1('변화 감지'),
+    ready: h1('날짜별 판정 변화'),
     prep: open('사진 특성'),
   },
   {

@@ -131,6 +131,58 @@ export const admin = {
     },
     failedAction: '요청을 처리하지 못했습니다.',
   },
+  /** 관리 → 서버 폴더: 서버가 읽을 수 있는 경로(허용 경로). 다시 시작하지 않고 바로 적용된다. */
+  allowed: {
+    title: '등록할 수 있는 경로',
+    lead: '폴더 등록, 폴더 검사, 서버 폴더에서 가져오기가 읽을 수 있는 서버 경로입니다. 추가하거나 해제하면 서버를 다시 시작하지 않고 다음 요청부터 적용되며, 실행 중인 검사는 멈추지 않습니다.',
+    colPath: '경로',
+    colSource: '구분',
+    colState: '상태',
+    actions: '작업',
+    pending: '승인 대기',
+    approve: '다시 승인',
+    fixed: '설치 설정',
+    fixedNote:
+      '설치 설정(MODU_INSPECTION_ROOTS)으로 정한 경로입니다. 이 화면에서 해제할 수 없습니다.',
+    fixedAction: '해제할 수 없음',
+    added: (who: string, when: string) => `${who} · ${when}`,
+    /** 계정이 없는 설치나 서버의 자동화 토큰으로 추가한 경로 */
+    byServer: '로그인 없는 관리',
+    ok: '읽기·쓰기 가능',
+    readOnly: '읽기만 가능',
+    readOnlyNote:
+      '입력 폴더로만 쓸 수 있습니다. 판정별 복사 폴더로 쓰려면 서비스 계정에 쓰기 권한을 주고, 상시 서비스이면 쓰기 허용 경로(ReadWritePaths)에 추가한 뒤 서비스를 다시 시작하십시오.',
+    unverified: '상태 미확인',
+    empty: '등록할 수 있는 경로가 없습니다. 아래에 서버 폴더의 절대 경로를 추가하십시오.',
+    addTitle: '경로 추가',
+    addLead:
+      '서버에 이미 있는 폴더의 절대 경로를 입력합니다. 심볼릭 링크는 실제 경로로 바꿔 저장하고, 사용할 때마다 다시 확인합니다. 운영체제 폴더, 제품의 데이터 폴더와 설치 폴더, 이미 허용한 경로와 겹치는 경로는 허용하지 않습니다.',
+    path: '허용할 폴더 경로',
+    pathPlaceholder: '예: /srv/vision/line2',
+    password: '본인 확인 비밀번호',
+    passwordHint:
+      '서버 파일에 접근하는 범위를 넓히므로 로그인한 계정의 비밀번호를 다시 입력합니다.',
+    add: '경로 추가',
+    adding: '추가하는 중…',
+    addedNotice: (path: string, writable: boolean) =>
+      `'${path}' 경로를 추가했습니다. ${writable ? '이제 이 경로 안의 폴더를 등록할 수 있습니다.' : '이제 이 경로 안의 폴더를 입력 폴더로 등록할 수 있습니다. 쓰기 권한이 없어 판정별 복사 폴더로는 쓸 수 없습니다.'}`,
+    resolved: (entered: string, path: string) =>
+      `입력한 '${entered}'는 심볼릭 링크를 거치므로 실제 경로 '${path}'로 저장했습니다.`,
+    remove: '허용 해제',
+    removeAria: (path: string) => `'${path}' 허용 해제`,
+    removeTitle: '이 경로의 허용을 해제하시겠습니까?',
+    removeBody:
+      '이 경로 안의 폴더는 더 등록하거나 검사할 수 없습니다. 서버의 실제 폴더와 파일은 지우지 않습니다. 이 경로를 쓰는 등록 폴더나 실행 중인 검사가 있으면 서버가 요청을 거절하고 목록을 표시합니다.',
+    removeKeep: '취소',
+    removeYes: '허용 해제',
+    removed: (path: string) => `'${path}' 경로의 허용을 해제했습니다.`,
+    inUseTitle: '이 경로를 쓰는 곳이 있어 허용을 해제하지 않았습니다.',
+    inUseFolders: '등록 폴더',
+    inUseRuns: '대기 중이거나 실행 중인 작업',
+    inUseRun: (project: string, watch: boolean, folders: string, importing?: boolean) =>
+      `프로젝트 '${project}' · ${importing ? '이름표 가져오기' : watch ? '실시간 검사' : '폴더 검사'} (${folders})`,
+    inUseNext: '검사와 가져오기가 끝나면 위 목록의 등록 폴더를 해제한 뒤 다시 시도하십시오.',
+  },
   users: '사용자 관리',
   assistant: '도우미 설정',
 };

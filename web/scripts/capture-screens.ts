@@ -502,7 +502,7 @@ const shots: {
       await p.getByRole('button', { name: '검사 시작', exact: true }).click();
       await p.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 20_000 });
       await p.getByRole('link', { name: /처음 화면/ }).click();
-      await p.getByRole('heading', { name: '재검 대기' }).waitFor();
+      await p.getByRole('heading', { name: '재검 확인' }).waitFor();
     },
   },
   {
