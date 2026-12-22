@@ -72,13 +72,18 @@ def test_pass_candidates_stay_held_after_rejects(tmp_path):
         verdict="REVIEW", heldModelGood=True, reason="pass_candidate_held")
 
 
-def test_reinspection_explains_an_inherited_review_after_release(tmp_path):
+def test_reinspection_explains_an_inherited_review_after_the_gate_opens(tmp_path):
     from backend.api.v2.decision_reasons import reason_message
 
-    cfg = with_percent(config(), 0)
-    opened = dict(cfg, managerException={"enabled": True, "modelId": "m"})
+    from backend.tests.test_field_evidence import seed_catches
+
+    shared = config()
+    cfg = with_percent(shared, 0)
+    opened = cfg
     with ledger.connection(tmp_path) as db:
         before = assign(db, cfg, "before", passed=True, group="same")["fieldAssignment"]
+        # Only independent field evidence opens the gate (a manager release no longer does), so open it that way.
+        seed_catches(db, shared, 97)
         repeated = evidence.assign(db, opened, "before", None, "run", None, False, True)
         paired = evidence.assign(db, opened, "paired", "same", "run", None, False, True)
         fresh = evidence.assign(db, opened, "new", None, "run", None, False, True)
@@ -204,7 +209,7 @@ def _held_project(server, monkeypatch, task, percent=0, *, model_id="model"):  #
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(inspection.carry, "runtime_identity", lambda *args: "runtime")
     monkeypatch.setattr(model_manifests, "model_state", lambda *args: {"photos": {"t": {"sha256": "a" * 64}}})
-    monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 30, "missed": 0})
     return app, api, pid, _project(app, pid)
 
 
@@ -254,7 +259,6 @@ def test_classification_report_and_inspection_agree_photo_by_photo(server, monke
     fake = FakeClassifier(root, {shade: out for shade, (_, out) in CLASSIFIED.items()})
     monkeypatch.setattr(runtime_module, "classifier", lambda *args, **kwargs: fake)
     monkeypatch.setattr(inspection, "classifier", lambda *args, **kwargs: fake)
-    monkeypatch.setattr("backend.api.v2.explanations.inspection_grid", lambda *args, **kwargs: None)
     state = dict(store.metadata(project)[0], photos={})
     policy = inspection.run_policy(project, "model", state)
     assert policy["automaticPassSuspended"] and policy["defectThreshold"] == .6
@@ -341,7 +345,7 @@ def _fake_policy(monkeypatch, threshold):
     cfg = config("model", n=12)
     monkeypatch.setattr(inspection, "run_policy", lambda project, model, state: dict(
         fieldConfig=cfg, reviewThreshold=threshold, automaticPassSuspended=True,
-        passCriterion={"facts": {"defects": 30, "missed": 0}, "rule": "stored_evaluation", "minimumDefects": 30}))
+        passCriterion={"facts": {"split": "test", "defects": 30, "missed": 0}, "rule": "stored_evaluation", "minimumDefects": 30}))
 
 
 SEGMENTED = {12: (False, 0.), 22: (False, .2), 32: (True, .9), 42: (True, .5), 52: (False, .65)}
@@ -507,7 +511,7 @@ def test_delete_preserves_pending_field_reviews_until_last_agreement(server, mon
     _, api, pid, project = _held_project(server, monkeypatch, "anomaly", percent=percent)
     base = f"/api/v2/projects/{pid}"
     second = 0 if candidate == "NG" and percent == 0 else 100
-    api.put(base + "/review/settings", json={"secondCheckPercent": second}).raise_for_status()
+    api.put(base + "/review/settings", json={"secondCheckPercent": second, "secondCheckBlind": False}).raise_for_status()
     _fake_predict(monkeypatch, {33: dict(score=.1 if candidate == "OK" else .9,
                                          regions=[], threshold=.4, verdict=candidate)})
     _fake_policy(monkeypatch, .4)
@@ -557,7 +561,7 @@ def test_second_opinion_releases_just_the_current_reject_for_evidence(server, mo
 
     _, api, pid, project = _held_project(server, monkeypatch, "anomaly", percent=100)
     base = f"/api/v2/projects/{pid}"
-    api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
+    api.put(base + "/review/settings", json={"secondCheckPercent": 100, "secondCheckBlind": False}).raise_for_status()
     _fake_predict(monkeypatch, {33: dict(score=.9, regions=[], threshold=.4, verdict="NG")})
     _fake_policy(monkeypatch, .4)
     row = _inspect(api, pid, [("part.png", _image(33))])["part.png"]
@@ -595,7 +599,7 @@ def test_sampled_disagreement_marks_only_the_returned_revision(server, monkeypat
     from backend.api.v2 import inspection, store
     _, api, pid, project = _held_project(server, monkeypatch, "anomaly", percent=100)
     base = f"/api/v2/projects/{pid}"
-    api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
+    api.put(base + "/review/settings", json={"secondCheckPercent": 100, "secondCheckBlind": False}).raise_for_status()
     _fake_predict(monkeypatch, {33: dict(score=.9, regions=[], threshold=.4, verdict="NG")})
     _fake_policy(monkeypatch, .4)
     row = _inspect(api, pid, [("part.png", _image(33))])["part.png"]
@@ -715,7 +719,6 @@ def test_forecast_reject_sample_is_the_inspection_draw_photo_by_photo(server, mo
     fake = FakeClassifier(root, outputs)
     monkeypatch.setattr(runtime_module, "classifier", lambda *args, **kwargs: fake)
     monkeypatch.setattr(inspection, "classifier", lambda *args, **kwargs: fake)
-    monkeypatch.setattr("backend.api.v2.explanations.inspection_grid", lambda *args, **kwargs: None)
     photos = {f"{shade}.png": _image(shade) for shade in shades}
     model_state = {"photos": {name: {"sha256": hashlib.sha256(data).hexdigest()} for name, data in photos.items()}}
     state = dict(store.metadata(project)[0], photos={})
@@ -764,7 +767,7 @@ def test_forecast_of_a_previous_model_requires_new_confirmation_and_respects_exi
     rows = [{"verdict": "OK", "defective": False}, {"verdict": "NG", "defective": True}]
     monkeypatch.setattr(report_tables, "model_rows", lambda *_: ({}, {}, None, applied, rows, True))
     monkeypatch.setattr(store, "read_state", lambda *_: state)
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 50, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 50, "missed": 0})
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {})
     monkeypatch.setattr(routing_forecast, "daily_volume", lambda *_: None)
     monkeypatch.setattr("backend.api.v2.calibration.project_reject_hold", lambda *_: False)
@@ -784,7 +787,7 @@ def test_forecast_cannot_propose_evidence_for_an_invalid_normal_role(monkeypatch
 
     monkeypatch.setattr(report_tables, "model_rows", lambda *_: ({}, {}, None, {}, [], False))
     monkeypatch.setattr(store, "read_state", lambda *_: {})
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 24, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 24, "missed": 0})
     monkeypatch.setattr(routing_forecast, "labelled_defects", lambda *_: 200)
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {
         "reason": "normal_label_changed", "additionalZeroMissDefectsNeeded": 10})
@@ -815,7 +818,12 @@ def test_project_normal_role_never_falls_back_to_a_previous_model_class(server, 
     approval = dict(expectedModelId=model_id, allowException=True, reason="최초 조건 확인",
                     expectedRevision=api.get(base + "/operations-status").json()["passCriterionRevision"],
                     confirmation="자동 합격 허용")
-    api.put(base + "/pass-criterion", json=approval).raise_for_status()
+    # A manager exception can no longer be made for a classification model; one stored by an earlier version is
+    # what a change of the normal role has to withdraw.
+    refused = api.put(base + "/pass-criterion", json=approval)
+    assert refused.status_code == 409 and refused.json()["code"] == "exception_miss_bound_exceeded"
+    with store.transaction(project) as state:
+        state["autoPassException"] = dict(enabled=True, modelId=model_id, reason="최초 조건 확인", ruleRevision=0)
     before = inspection.freeze_policy(project, model_id)
     assert before["mode"] == "inspection"
     assert not inspection.crossed_normal_role(store.metadata(project)[0], before)
@@ -829,7 +837,7 @@ def test_project_normal_role_never_falls_back_to_a_previous_model_class(server, 
     assert inspection.freeze_policy(project, model_id)["mode"] == "sorting"
     assert api.get(base).json()["classificationMode"] == "sorting"
     rejected = api.put(base + "/pass-criterion", json=approval)
-    assert rejected.status_code == 409 and rejected.json()["code"] == "normal_label_changed"
+    assert rejected.status_code == 409 and rejected.json()["code"] == "exception_miss_bound_exceeded"
     # A real role switch must not be accepted as a renaming of the original good label.
     api.patch(base, json={"normalLabel": "defect"}).raise_for_status()
     switched = routes._field_policy(project, model_id, fake, store.read_state(project))

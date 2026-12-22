@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { region } from '../../messages.region';
-import { routing } from '../../messages.routing';
+import { classReview, routing } from '../../messages.routing';
 import { evidence as E } from '../../messages.evidence';
 import { evidenceState, isModelStop } from '../../domain/passEvidence';
 import { ReentryDetails } from '../result/PassEvidence';
@@ -13,14 +13,14 @@ import { missCounts } from '../../messages';
 import { overview as M } from '../../messages.operation';
 import { useSettingsAnchor } from '../admin/useSettingsAnchor';
 import { cardHelpProps, CardHelpLink } from '../help/CardHelp';
-import { hasException, readableCriterion, readableReason, shownMinimum } from './criterion';
+import { readableCriterion, shownMinimum } from './criterion';
 import { CriterionEditor, OriginalMinimum } from './CriterionEditor';
 import { useAccount } from '../TeamSession';
 
 const copy = M.passCriterion;
 
 function ComparedPhotos({ criterion, task }: { criterion: PassCriterion; task: Project['task'] }) {
-  const { facts, regionHold, regionEvaluation } = criterion;
+  const { facts, regionHold, regionEvaluation, certification } = criterion;
   const different = regionHold === 'inspection_region_changed';
   const dense = task === 'location' || task === 'segmentation';
   if (!facts && (regionEvaluation || different))
@@ -35,7 +35,9 @@ function ComparedPhotos({ criterion, task }: { criterion: PassCriterion; task: P
         ? copy.enhancement
         : task === 'reading'
           ? copy.reading
-          : copy.unmeasured}
+          : certification?.reason === 'reevaluated'
+            ? certification.notice
+            : copy.unmeasured}
     </p>
   ) : (
     <>
@@ -45,16 +47,29 @@ function ComparedPhotos({ criterion, task }: { criterion: PassCriterion; task: P
             {copy.differentArea} {region.status.originalMiss} ·{' '}
           </>
         )}
+        {facts.misclassifiedDefects != null && (
+          <strong className={facts.misclassifiedDefects ? 'warn-text' : undefined}>
+            {classReview.count(facts.misclassifiedDefects)} ·{' '}
+          </strong>
+        )}
         {copy.measured(facts.defects, facts.missed)} ·{' '}
         {facts.split === 'test'
           ? copy.test
           : facts.split === 'val'
             ? copy.validation
             : copy.unknownSplit}
+        {!!facts.misclassifiedDefects && (
+          <>
+            {' · '}
+            {facts.missed === 0 && <>{classReview.reviewed} </>}
+            {routing.classBlocked}
+          </>
+        )}
         {facts.missedLocations != null && (
           <> · {missCounts.locationsPhotos(facts.missedLocations)}</>
         )}
       </p>
+      {certification?.notice && <p className="small">{certification.notice}</p>}
       {facts.missedLocations != null ? (
         <p className="small muted">{copy.overlap}</p>
       ) : dense ? (
@@ -82,20 +97,13 @@ export function SavedCriterion({
         {copy.invalid}
       </p>
     );
-  const { rule, exceptionReason, reason } = criterion;
-  const exception = exceptionReason || reason;
+  const { rule } = criterion;
   return (
     <>
       <p>
-        {rule !== 'held' && !stopped && !criterion.regionHold && (
+        {rule === 'stored_evaluation' && !stopped && !criterion.regionHold && (
           <>
-            <strong>
-              {rule !== 'stored_evaluation' && <>{copy.savedAllowance} · </>}
-              {rule === 'manager_exception' && (task === 'segmentation' || task === 'location')
-                ? copy.storedException
-                : copy[rule]}
-            </strong>{' '}
-            ·{' '}
+            <strong>{copy.stored_evaluation}</strong> ·{' '}
           </>
         )}
         {task === 'enhancement'
@@ -115,23 +123,6 @@ export function SavedCriterion({
         </p>
       ) : (
         <ComparedPhotos criterion={criterion} task={task} />
-      )}
-      {(criterion.exceptionEnabled || exception || rule === 'legacy_allowance') && (
-        <p className="small warn">
-          {stopped || criterion.regionHold
-            ? exception
-              ? copy.savedException
-              : copy.savedAllowance
-            : task === 'segmentation' || task === 'location'
-              ? copy.storedAllow
-              : copy.allow}
-          {exception && (
-            <>
-              {' '}
-              · <bdi>{readableReason(exception) ? exception : copy.unreadableReason}</bdi>
-            </>
-          )}
-        </p>
       )}
     </>
   );
@@ -168,7 +159,6 @@ export function PassCriterionCard({
   const authority: unknown = project.access?.canDesignate;
   const canChange = authority === true || authority === 1 || (!account && !project.access);
   const Heading = modelId ? 'h3' : 'h2';
-  const spatial = project.task === 'segmentation' || project.task === 'location';
   const evidence = project.passEvidence;
   const field = modelId && evidence?.modelId === modelId && evidence.field ? evidence : null;
   const sample = field ? fieldSample(field) : null;
@@ -179,7 +169,6 @@ export function PassCriterionCard({
   const stopped =
     !!project.normalLabelRequired ||
     (!!modelId && (roleChanged || (evidence?.modelId === modelId && isModelStop(evidence.reason))));
-  const exception = hasException(criterion);
   const syncing = stale || conflict || modelPending || invalid;
   return (
     <Card pad className="stack op-criterion" {...cardHelpProps('criterion')}>
@@ -227,15 +216,12 @@ export function PassCriterionCard({
                 : field?.field?.deletedReview && evidence?.reason === 'overdue_audit'
                   ? E.field.deletedOverdue
                   : E.reason[evidence!.reason!]}{' '}
-              {criterion.exceptionEnabled && copy.paused}
             </p>
           )}
           {field && !syncing && (
             <p className="small">
               {stopped && <strong>{copy.currentEvidence} · </strong>}
-              {!stopped && evidenceState(field) === 'held' && (
-                <strong>{spatial && exception ? copy.fieldRequired : copy.fieldLabel} </strong>
-              )}
+              {!stopped && evidenceState(field) === 'held' && <strong>{copy.fieldLabel} </strong>}
               {sample
                 ? (!field.field?.waitingForReview || sample.defects > 0) &&
                   copy.field(sample.defects, sample.missed)

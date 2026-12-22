@@ -1,8 +1,9 @@
 /**
  * 검출·영역 분할 결과를 10초에 읽게 하는 판단. 서버 계약의 값만 쓴다 (docs/rebuild/api-v2.md
  * "검출·분할의 사전학습 기록과 검증 재현율"):
- * - validationRecall.photo: 검증 불량 사진 중 정답 위치를 하나 이상 찾은 사진 {hit, total, rate}
- * - validationRecall.object: 검증의 정답 박스·영역 중 찾은 것 {hit, total, rate}
+ * - validationRecall은 시험 사진이 있으면 시험 사진, 없으면 검증 사진에서 잰 값이다.
+ * - validationRecall.photo: 불량 사진 중 정답 위치를 하나 이상 찾은 사진 {hit, total, rate}
+ * - validationRecall.object: 정답 박스·영역 중 찾은 것 {hit, total, rate}
  * - pretrainedWeights: {used, reason: file_missing | hash_mismatch | disabled | null}
  * 계약 값이 없는 이전 서버만 종류별 found·missed와 trainingOptions.pretrained로 계산한다.
  * 결과는 제목 하나, 검증에서 확인한 점과 추가로 확인할 점, 다음 할 일 하나다.
@@ -57,6 +58,8 @@ export interface DenseReading {
   reliable: ReadingItem[];
   unreliable: ReadingItem[];
   next: NextStep | null;
+  /** 수치를 잰 사진. 시험 사진이 있으면 시험 사진이다 */
+  split: 'val' | 'test';
   /** 제목과 경고 띠를 바꿀 만큼 약하다 (찾은 비율이 낮거나, 사전 학습 파일을 쓰지 못한 것이 다음 할 일이다) */
   weak: boolean;
 }
@@ -69,6 +72,8 @@ type PerClass = Record<string, { found: number; missed: number; false?: number }
 
 export interface DenseInput {
   model?: unknown;
+  /** 수치를 잰 사진 (없으면 검증 사진) */
+  split?: 'val' | 'test';
   incomplete?: boolean;
   validationGood?: number;
   validationRecall?: { photo?: RecallCount | null; object?: RecallCount | null } | null;
@@ -127,8 +132,10 @@ export const registrationHelps = (cause?: PretrainedState | null) =>
   cause !== 'disabled';
 
 export function denseReading(input: DenseInput): DenseReading | null {
+  const split = input.split ?? 'val';
   if (input.incomplete)
     return {
+      split,
       recall: null,
       photo: null,
       object: null,
@@ -208,6 +215,7 @@ export function denseReading(input: DenseInput): DenseReading | null {
                       ? 'falseMarks'
                       : null;
   return {
+    split,
     recall,
     photo,
     object,

@@ -100,7 +100,8 @@ def test_retained_model_does_not_recount_removed_photos(server, record, count): 
         assert 'k-label">놓친 불량</p><p class="k-value">미측정' in page
 
 
-def test_deleted_category_model_keeps_class_counts_instead_of_defect_verdicts(server):  # noqa: F811
+def test_deleted_category_model_keeps_class_counts_instead_of_defect_verdicts(server, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
     api, project, prefix = context(server)
     model_id = uuid.uuid4().hex
     with store.transaction(project) as state:
@@ -127,7 +128,7 @@ def test_inspection_report_first_page_counts_corrections(server):  # noqa: F811
     root = inspection.home(project) / run_id
     root.mkdir(parents=True)
     policy = {"normalLabel": "정상", "reviewThreshold": .4, "automaticPassSuspended": False,
-              "passCriterion": {"rule": "stored_evaluation", "minimumDefects": 30, "facts": {"defects": 31, "missed": 0}}}
+              "passCriterion": {"rule": "stored_evaluation", "minimumDefects": 30, "facts": {"split": "test", "defects": 31, "missed": 0}}}
     with inspection.connection(root) as db:
         db.execute("create table run(spec text)")
         db.execute("insert into run values(?)", (json.dumps(dict(modelId=model_id, policy=policy,
@@ -208,7 +209,8 @@ def test_report_percent_does_not_round_nonzero_risk_to_none():
     assert rc.percent(0, 0) == "미측정"
 
 
-def test_inspection_cover_names_the_run_in_the_readers_time_zone(server):  # noqa: F811
+def test_inspection_cover_names_the_run_in_the_site_time_zone(server, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
     """The saved run name carries the server's local time. On the signed page it must not disagree with the period."""
     api, project, prefix = context(server)
     run_id, model_id = uuid.uuid4().hex, uuid.uuid4().hex
@@ -241,7 +243,8 @@ def test_inspection_cover_names_the_run_in_the_readers_time_zone(server):  # noq
     assert sheets.count("빠른 분류 · 2026-12-02 08:14") >= 2
     revisions = set()
     for zone, when in (("Asia/Seoul", "2026-12-02 08:14"), ("UTC", "2026-12-01 23:14")):
-        headers = {"X-Modu-Timezone": zone}
+        monkeypatch.setenv("MV_TIMEZONE", zone)
+        headers = {"X-Modu-Timezone": "Europe/Berlin"}
         detail = api.get(prefix + f"/inspections/{run_id}", headers=headers).json()
         listed, = api.get(prefix + "/inspections", headers=headers).json()["items"]
         assert detail["modelDisplayName"] == listed["modelDisplayName"] == "빠른 분류 · " + when
@@ -255,6 +258,7 @@ def test_inspection_cover_names_the_run_in_the_readers_time_zone(server):  # noq
 
 
 def test_inspection_model_rename_keeps_both_names_and_pending_receipt_time(monkeypatch):
+    monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
     trained = datetime(2026, 12, 1, 23, 14, tzinfo=timezone.utc)
     old = "빠른 분류 · " + display_names.local_timestamp(trained)
     saved = dict(modelDisplayName=old, policy=None)
@@ -271,6 +275,7 @@ def test_inspection_model_rename_keeps_both_names_and_pending_receipt_time(monke
     rows = dict(info.rows)
     assert rows["모델"] == localized and rows["현재 모델 이름"] == "새 이름"
     assert rows["모델 번호"] == "abcdef" and rows["모델 생성 시각"] == "2026-12-02 08:14"
+    assert rows["시각 표시 시간대"] == "Asia/Seoul"
 
 
 def test_chart_svg_escapes_labels_and_keeps_axis_for_empty_data():
@@ -283,7 +288,7 @@ def test_chart_svg_escapes_labels_and_keeps_axis_for_empty_data():
 
 
 def test_evidence_chart_marks_the_requirement_and_shows_misses():
-    chart = rc.evidence_chart({"minimumDefects": 30, "facts": {"defects": 15, "missed": 1}},
+    chart = rc.evidence_chart({"minimumDefects": 30, "facts": {"split": "test", "defects": 15, "missed": 1}},
                               {"independentDefects": 50, "independentMisses": 0, "additionalZeroMissDefectsNeeded": 47})
     svg = rc.chart_svg(chart, 2)
     assert chart.percent_axis and svg.count('class="mark"') == 2
@@ -318,7 +323,7 @@ def test_evidence_chart_keeps_the_actual_minimum_after_it_is_met():
         minimum = misses + needed(misses, misses, target)
         evidence = dict(independentDefects=defects, independentMisses=misses, missRateTarget=target,
                         additionalZeroMissDefectsNeeded=needed(misses, defects, target))
-        chart = rc.evidence_chart(dict(minimumDefects=30, facts=dict(defects=79, missed=0)), evidence)
+        chart = rc.evidence_chart(dict(minimumDefects=30, facts=dict(split="test", defects=79, missed=0)), evidence)
         assert minimum < defects and chart.bars[1].scale == minimum
         svg = rc.chart_svg(chart, 1)
         assert f"194 / {minimum}개" in svg
@@ -370,10 +375,10 @@ def test_trial_chart_names_the_evaluation_split(named, monkeypatch, split, selec
     monkeypatch.setattr(tables, "model_reference", display_names.model_reference)
     monkeypatch.setattr(tables.store, "metadata", lambda _: ({}, None))
     report = tables.make_model(None, dict(PROJECT, task="detection"), "m1", datetime.now(timezone.utc))
-    caption = f"{label} 사진의 정답별 판정 · 시험 검사"
+    caption = f"{label} 사진의 정답별 판정 · 비운영 검사"
     assert caption in rc.html(report.cover)
     assert any(row[0].startswith(caption) for row in report.cover.rows())
-    assert "시험 검사 결과" in report[-1].columns
+    assert "비운영 검사 결과" in report[-1].columns
     assert "운영 판정" not in report[-1].columns
 
 
@@ -536,7 +541,7 @@ def test_spreadsheet_distinguishes_saved_cutoff_from_missing_pass_evidence(named
 def test_model_cover_counts_missed_defects_and_never_claims_pass_when_held(named):
     rows = ([dict(defective=True, verdict="OK")] * 2 + [dict(defective=True, verdict="NG")] * 8
             + [dict(defective=False, verdict="OK")] * 9 + [dict(defective=False, verdict="REVIEW")])
-    criterion = {"rule": "stored_evaluation", "minimumDefects": 30, "facts": {"defects": 40, "missed": 0}}
+    criterion = {"rule": "stored_evaluation", "minimumDefects": 30, "facts": {"split": "test", "defects": 40, "missed": 0}}
     cover = model_cover(rows, policy={"automaticPassSuspended": True, "passCriterion": criterion},
                         evidence={"status": "open"})
     kpi = {k.label: k for k in cover.kpis}

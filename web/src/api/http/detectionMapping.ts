@@ -62,7 +62,11 @@ export function detectionResults(
     model: e.trainingOptions?.model,
     incomplete,
     validationRecall: e.validationRecall,
-    validationGood: e.recallFirstSorting?.good,
+    split: e.split,
+    validationGood:
+      e.split === 'test' && typeof e.defectivePhotos === 'number'
+        ? e.totalPhotos - e.defectivePhotos
+        : e.recallFirstSorting?.good,
     pretrainedWeights: e.pretrainedWeights,
     pretrainedRequired: e.pretrainedRequired,
     ...(holdReason !== undefined

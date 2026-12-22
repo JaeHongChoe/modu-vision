@@ -1,5 +1,14 @@
 import { storageWarning } from '../../api/errors';
-import { NavLink, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
+import { useState } from 'react';
+import {
+  NavLink,
+  Navigate,
+  Route,
+  Routes,
+  useMatch,
+  useNavigate,
+  useParams,
+} from 'react-router-dom';
 import {
   isActiveSearch,
   useCapabilities,
@@ -12,7 +21,8 @@ import {
   type AdvancedOptions,
   type Speed,
 } from '../../api';
-import { LinkButton } from '../../components/Button';
+import { Button, LinkButton } from '../../components/Button';
+import { DeviceProblemNote } from '../../components/TrainingNotices';
 import { PageHeading } from '../../components/PageHeading';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { trainingEstimateSeconds } from '../../domain/training';
@@ -24,6 +34,7 @@ import { MovedTo } from '../../components/MovedTo';
 import { operatePath } from '../operation/paths';
 import { SearchPanel } from './SearchPanel';
 import { SettingsView, useSettingsDraft } from './SettingsView';
+import { DesignationBlockerNote, DuplicateConflictNote } from './StartChecks';
 
 // 모델 목록(비교·운영 모델 지정·지정 이력)은 운영 → 모델로 옮겼다. 이 구역 줄의 그 칸은 운영 → 모델로 간다.
 // 이전 주소(/train/advanced/models)도 그쪽으로 넘긴다.
@@ -39,6 +50,7 @@ const TABS = [
  */
 export function AdvancedScreen() {
   const { projectId = '' } = useParams();
+  const settings = useMatch('/p/:projectId/train/advanced/settings');
   const navigate = useNavigate();
   const project = useProject(projectId);
   usePageTitle(M.advancedTitle, project.data?.name);
@@ -47,6 +59,7 @@ export function AdvancedScreen() {
   const speed: Speed = caps.speeds.includes('보통') ? '보통' : (caps.speeds[0] ?? '보통');
   const plan = useTrainingPlan(projectId, speed);
   const start = useStartTraining(projectId);
+  const [confirmed, setConfirmed] = useState(false);
   const [draft, setDraft] = useSettingsDraft(projectId);
   const search = useSearch(projectId, project.data?.latestSearchId);
   const searchActive = search.data ? isActiveSearch(search.data.state) : false;
@@ -74,9 +87,15 @@ export function AdvancedScreen() {
       p.task === 'kinds' ||
       p.task === 'location' ||
       p.task === 'segmentation');
+  // 승인된 사전 학습 파일이 없으면 운영에 지정할 수 없는 모델이 된다: 확인해야만 시작한다.
+  const blocker = plan.data?.designationBlocker;
+  const unavailable = !plan.data || !!plan.data.deviceProblem || !!plan.data.conflictingDuplicates;
+  const needConfirm = Boolean(blocker) && !confirmed;
+  const confirmations =
+    blocker && confirmed ? ([blocker.code] as 'pretrained_required'[]) : undefined;
   const begin = (advanced: AdvancedOptions) =>
     start.mutate(
-      { speed, imageSize: '', device: '', advanced },
+      { speed, imageSize: '', device: '', advanced, ...(confirmations ? { confirmations } : {}) },
       {
         onSuccess: (j) => navigate(`/p/${projectId}/train`, { state: { jobId: j.id } }),
       },
@@ -123,10 +142,27 @@ export function AdvancedScreen() {
           onRetry={() => void plan.refetch()}
         />
       )}
+      {blocker && (
+        <DesignationBlockerNote blocker={blocker} confirmed={confirmed} onConfirm={setConfirmed} />
+      )}
+      {plan.data?.deviceProblem && <DeviceProblemNote device={plan.data.deviceProblem} />}
+      {plan.data?.conflictingDuplicates && (
+        <DuplicateConflictNote conflicts={plan.data.conflictingDuplicates} />
+      )}
+      {plan.data && (unavailable || plan.data.blockedReason) && (
+        <div>
+          <Button size="sm" onClick={() => void plan.refetch()}>
+            {TR.recheckPlan}
+          </Button>
+        </div>
+      )}
       {!progressError && !plan.data && !plan.isError && (
         <p role="status" className="muted">
           {TR.checkingPlan}
         </p>
+      )}
+      {!progressError && settings && (trainingBusy || searchActive) && (
+        <p role="status">{M.budgetBlocked}</p>
       )}
       {!progressError && !trainingBusy && !searchActive && (
         <PendingLabelChecks counts={plan.data?.labelChecks} onRefresh={() => void plan.refetch()} />
@@ -138,6 +174,7 @@ export function AdvancedScreen() {
             path="settings"
             element={
               <SettingsView
+                heldOutOutlook={plan.data?.heldOutOutlook}
                 blockedReason={plan.data?.blockedReason}
                 project={p}
                 draft={draft}
@@ -147,7 +184,8 @@ export function AdvancedScreen() {
                 onStart={begin}
                 starting={start.isPending}
                 startError={start.error}
-                busy={searchActive || trainingBusy || !plan.data || plan.isError}
+                busy={searchActive || trainingBusy || unavailable || plan.isError}
+                confirmNeeded={needConfirm}
               />
             }
           />
@@ -160,7 +198,8 @@ export function AdvancedScreen() {
                 project={p}
                 estimatedSeconds={trainingEstimateSeconds(plan.data)}
                 busy={searchActive || trainingBusy || plan.isError}
-                ready={Boolean(plan.data && !plan.data.blockedReason)}
+                ready={!unavailable && !plan.data?.blockedReason && !needConfirm}
+                confirmations={confirmations}
               />
             }
           />

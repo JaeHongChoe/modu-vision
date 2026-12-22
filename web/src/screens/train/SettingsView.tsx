@@ -1,5 +1,8 @@
 import { MaskRecoveryNotice } from '../data/MaskRecoveryNotice';
 import { weak as W } from '../../messages.weak';
+import type { HeldOutOutlook } from '../../api/generated';
+import { startChecks as C } from '../../messages.startChecks';
+import { HeldOutNote } from './StartChecks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { hasTrainedModel } from '../../domain/tasks';
@@ -103,12 +106,16 @@ interface Props {
   speed: Speed;
   initializationWarning?: string;
   blockedReason?: string | undefined;
+  /** 첫 학습 전, 기본 비율로 시험 사진이 되는 불량 수 */
+  heldOutOutlook?: HeldOutOutlook | undefined;
   /** 설정으로 학습을 시작한다 */
   onStart: (advanced: AdvancedOptions) => void;
   starting: boolean;
   startError: Error | null;
   /** 학습·시험이 진행 중이다 */
   busy: boolean;
+  /** 시작 전에 확인이 필요하다. 점검은 그대로 할 수 있고 시작만 막는다 */
+  confirmNeeded?: boolean;
 }
 
 /** 설정해서 학습: 서버 카탈로그가 알려 준 모델·범위로 설정을 그리고, 그 외 값은 서버 기본값으로 둔다. */
@@ -119,10 +126,12 @@ export function SettingsView({
   speed,
   initializationWarning,
   blockedReason,
+  heldOutOutlook,
   onStart,
   starting,
   startError,
   busy,
+  confirmNeeded = false,
 }: Props) {
   const catalogue = useTrainingCatalogue(project.id, true);
   const models = useModels(project.id, true);
@@ -428,12 +437,22 @@ export function SettingsView({
               ) : (
                 <TrainingBlocked projectId={project.id} reason={blocked} />
               ))}
+            {/* 비율을 입력했으면 서버가 그 비율로 계산한 점검 결과의 수만 보인다 */}
+            {values.split && !preflight.data ? (
+              heldOutOutlook?.changeable && <p className="small">{C.heldOut.checkTyped}</p>
+            ) : (
+              <HeldOutNote
+                outlook={preflight.data ? preflight.data.heldOutOutlook : heldOutOutlook}
+                anomaly={project.task === 'anomaly'}
+              />
+            )}
             <div className="row">
               <Button
                 variant="primary"
                 disabled={
                   starting ||
                   busy ||
+                  confirmNeeded ||
                   preflight.isPending ||
                   !current.trainable ||
                   checkWeights ||

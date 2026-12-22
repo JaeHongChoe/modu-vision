@@ -722,7 +722,8 @@ def proposal(project, model_id, state, *, actor=None):
     reject = fit_reject(rows, current["rejectCutoff"], effective["automaticReject"])
     passing = fit_pass(rows, current["passCutoff"])
     proposed = dict(passCutoff=passing["cutoff"], rejectCutoff=reject["cutoff"], automaticReject=reject["automatic"])
-    after = outcome(proposed)
+    # The cut-offs were fitted on these very photos, so a 95% range would claim more than was measured.
+    after = {gate: dict(routed, personShareLow=None, personShareHigh=None) for gate, routed in outcome(proposed).items()}
     out.update(proposed=proposed, after=after, rejectReason=reject["reason"], passReason=passing["reason"],
                changed=proposed != effective)
     # Audit draws are a policy choice. More training cannot remove them.

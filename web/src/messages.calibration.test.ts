@@ -9,6 +9,8 @@ import { reviewLoad } from './domain/resultDecision';
 import { region } from './messages.region';
 import { ForecastView, ReviewFigure } from './screens/result/RoutingForecast';
 import { ForecastBasis } from './screens/operation/ForecastBasis';
+import { Compare } from './screens/operation/CalibrationPanel';
+import { createFakeCalibration } from './api/fake/calibration';
 import type { RoutingForecast } from './api/routingForecast';
 
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
@@ -35,11 +37,36 @@ describe('첫날 기준 맞춤 문구', () => {
     expect(pct(0)).toBe('0%');
     expect(pct(null)).toBe('—');
     expect(cutoff(0.9976)).toBe('99.76%');
-    expect(cutoff(0.6)).toBe('60.00%');
+    expect(cutoff(0.6)).toBe('60%');
+    expect(cutoff(0.8739)).toBe('87.39%');
+    expect(M.passCutoff).toBe('판정 기준(양품 확신도)');
+    expect(M.trainingCutoff(cutoff(0.93))).toBe('학습 때 정한 판정 기준 93%');
     expect(cutoff(0.99996)).toBe('99.996%');
-    expect(cutoff(1)).toBe('100.00%');
+    expect(cutoff(1)).toBe('100%');
     expect(pct(0.99996)).toBe('99.996%');
     expect(pct(1 / 5000)).toBe('0.1% 미만');
+  });
+
+  it('맞춘 기준의 수치에는 95% 범위를 두지 않고 같은 사진으로 맞춘 값임을 적습니다', async () => {
+    const c = await createFakeCalibration(() => 'm').calibration('p', 'm');
+    const html = renderToStaticMarkup(
+      createElement(Compare, {
+        before: c.before!.held,
+        after: c.after!.held,
+        beforeOpen: c.before!.opened,
+        afterOpen: c.after!.opened,
+        percent: 5,
+        limit: 0.05,
+      }),
+    );
+    const shares = [...html.matchAll(/<tr>(.*?)<\/tr>/gs)]
+      .map((row) => [...row[1]!.matchAll(/<td[^>]*>(.*?)<\/td>/gs)].map((cell) => text(cell[1]!)))
+      .filter((cells) => cells[0]?.includes('95% 범위'));
+    expect(shares).toHaveLength(2);
+    for (const [, fitted] of shares) expect(fitted).not.toContain('95%');
+    expect(text(html)).toContain(
+      '같은 사진으로 맞춘 값입니다. 실제 운영에서는 이보다 나쁠 수 있습니다.',
+    );
   });
 
   it('사람이 확인하는 비율은 95% 범위가 있을 때만 범위를 붙입니다', () => {
@@ -71,8 +98,8 @@ describe('첫날 기준 맞춤 문구', () => {
   });
 
   it('기준 맞춤 이력도 자동 불합격 중지로 표시합니다', () => {
-    expect(M.settingText(0.98, 0.88, true)).toBe('합격 후보 98.00% · 불합격 88.00%');
-    expect(M.settingText(0.98, 0.88, false)).toBe('합격 후보 98.00% · 자동 불합격 중지');
+    expect(M.settingText(0.98, 0.88, true)).toBe('판정 기준 98% · 불합격 기준 88%');
+    expect(M.settingText(0.98, 0.88, false)).toBe('판정 기준 98% · 자동 불합격 중지');
   });
 
   it('두 사람 확인을 기다리지 않고 중지한 당시 표본을 현재 확인 수와 구분합니다', () => {
@@ -310,7 +337,7 @@ describe('결과 화면 예측의 단서', () => {
       expect(html).toContain(`검증 사진에 ${label}이 없어 현장 재검량을 예측할 수 없습니다.`);
       expect(html).not.toMatch(/하루 1,000장|95% 범위|놓친 불량 0장|설정이면|비율은 평가/);
       if (variant !== 'summary') {
-        expect(html).toContain('시험 검사는 제외합니다');
+        expect(html).toContain('비운영 검사는 제외합니다');
         expect(html).toContain('저장 평가가 없습니다');
         expect(html).toContain('불량 사진 30장 이상');
       }
@@ -331,7 +358,7 @@ describe('결과 화면 예측의 단서', () => {
   });
 
   it.each([
-    ['normal_label_changed', '정상 이름표를 확인'],
+    ['normal_label_changed', '양품 이름표를 확인'],
     ['unmeasured_pass_miss', '다른 모델을 지정'],
     ['confirmed_pass_miss', '당시 검사 조건'],
     ['overdue_audit', '대기 중인 표본을 확인'],

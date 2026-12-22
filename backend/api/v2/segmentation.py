@@ -169,6 +169,8 @@ def view(project, pid, photo):
         maskUrl=url + "/mask",
         labelMeUrl=url + "/mask/labelme",
         maskClasses=photo.get("maskClasses", []),
+        # The palette may retain classes after their last pixel was erased.
+        **({"defectPixels": photo["defectPixels"]} if "defectPixels" in photo else {}),
         **{k: photo[k] for k in ("width", "height", "revision", "reviewed")},
     )
 
@@ -328,7 +330,7 @@ def snapshot(project, state, assigned=None, synthetic_class=None):
     from .model_manifests import preserve
     import tempfile
     import shutil
-    from .detection import assign_splits, signature, split_signature
+    from .detection import assign_state, signature, split_signature
     from PIL import ImageOps
 
     # The evaluation worker scopes mask overlays to the parent of this dataset.
@@ -342,7 +344,7 @@ def snapshot(project, state, assigned=None, synthetic_class=None):
         classes = sorted(set(classes) | {synthetic_class})
         root = root.with_name(root.name+"-"+hashlib.sha256(synthetic_class.encode("utf-8")).hexdigest()[:20])
     require_classes(classes)
-    assign_splits(checked, assigned, masks=True)
+    assign_state(state, checked, assigned, masks=True)
     if not any(p["split"] == "val" for _, p in checked):
         raise ApiV2Error(422, "not_enough_groups", "학습과 별도로 검증할 사진 묶음이 필요합니다.")
     if assigned is None:
@@ -409,8 +411,8 @@ def results(project, model_id, policy_state=None):
         for field in ("height", "width", "maskClasses", "foundRegions"):
             row.setdefault(field, None)
     meta = json.loads((root/"model_meta.json").read_text(encoding="utf-8"))
-    from .localization_gate import policy, segmentation_counts
-    gate = policy(project, model_id, state, segmentation_counts(rows))
+    from .localization_gate import policy, weaker_segmentation_counts
+    gate = policy(project, model_id, state, weaker_segmentation_counts(rows))
     return dict(
         modelId=model_id,
         fieldConfig=gate.get("fieldConfig"), reason=gate.get("reason"), verified=gate.get("verified"),

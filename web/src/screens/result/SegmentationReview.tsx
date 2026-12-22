@@ -44,7 +44,7 @@ import {
 import { scorePercentText, thresholdPercent } from '../../domain/thresholdText';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { TASKS } from '../../domain/tasks';
-import { app, common, segResult as M, verdictWord } from '../../messages';
+import { app, common, segResult as M, server, verdictWord } from '../../messages';
 import { mistake as MK } from '../../messages.review';
 import { ConfusionCell } from '../../components/ScoreBlock';
 import { MistakeNote } from '../../components/MistakeNote';
@@ -180,33 +180,39 @@ export function SegmentationReview({
 
 /**
  * 영역 분할 결과의 10초 판단 (제목, 검증에서 확인한 점과 추가로 확인할 점, 다음 할 일). 결과 화면과 검사 시작 화면이 같이 쓴다.
- * 새 기본 학습은 시험 사진을 따로 두지 않는다. 서버의 자동 합격 판정과 같이 검증 불량 사진의 영역 수로 센다.
- * 숫자는 서버의 검증 재현율이고, 이전 서버만 검증 행에서 센다.
+ * 시험 사진이 있으면 시험 사진으로, 없으면 검증 사진으로 센다 (서버의 validationRecall과 같은 사진).
+ * 숫자는 서버의 재현율이고, 이전 서버만 사진 행에서 센다.
  */
 export function segmentationReading(facts: SegmentationResults, holdReason?: string | null) {
   const validationDefects = facts.photos.filter((p) => p.split === 'val' && p.defective);
-  const validation: Record<string, { found: number; missed: number; false: number }> = {};
-  for (const photo of facts.photos.filter((p) => p.split === 'val'))
+  const split = facts.photos.some((p) => p.split === 'test') ? 'test' : 'val';
+  const shownDefects = facts.photos.filter((p) => p.split === split && p.defective);
+  const shown: Record<string, { found: number; missed: number; false: number }> = {};
+  for (const photo of facts.photos.filter((p) => p.split === split))
     for (const [cls, c] of Object.entries(photo.perClass)) {
-      const sum = (validation[cls] ??= { found: 0, missed: 0, false: 0 });
+      const sum = (shown[cls] ??= { found: 0, missed: 0, false: 0 });
       sum.found += c.found;
       sum.missed += c.missed;
       sum.false += c.false;
     }
-  const localized = validationDefects.filter((p) =>
-    Object.values(p.perClass).some((c) => c.found > 0),
-  ).length;
+  const located = (photos: typeof shownDefects) =>
+    photos.filter((p) => Object.values(p.perClass).some((c) => c.found > 0)).length;
+  const localized = located(validationDefects);
   const reading = denseReading({
+    split,
     validationRecall: facts.validationRecall,
-    validationGood: facts.recallFirstSorting?.good,
+    validationGood:
+      split === 'test'
+        ? facts.photos.filter((p) => p.split === 'test' && !p.defective).length
+        : facts.recallFirstSorting?.good,
     pretrainedWeights: facts.pretrainedWeights,
     pretrainedRequired: facts.pretrainedRequired,
     ...(holdReason !== undefined
       ? { insufficientLocalization: holdReason === 'insufficient_localization' }
       : {}),
-    perClass: validationDefects.length > 0 ? validation : facts.perClass,
+    perClass: shownDefects.length > 0 ? shown : facts.perClass,
     legacyPhoto:
-      validationDefects.length > 0 ? { hit: localized, total: validationDefects.length } : null,
+      shownDefects.length > 0 ? { hit: located(shownDefects), total: shownDefects.length } : null,
   });
   return { reading, validationDefects, localized };
 }
@@ -233,9 +239,14 @@ export function SegmentationSummary({
     w?.weak && w.pretrained && w.pretrained !== 'used' ? W.headline.pretrained[w.pretrained] : null;
   const headline =
     w?.recall === 'zero' && w.object
-      ? W.headline.zero(w.object.total, W.unit.segmentation)
+      ? W.headline.zero(w.object.total, W.unit.segmentation, server.splitWord(w.split))
       : w?.recall === 'low' && w.object
-        ? W.headline.low(w.object.total, w.object.hit, W.unit.segmentation)
+        ? W.headline.low(
+            w.object.total,
+            w.object.hit,
+            W.unit.segmentation,
+            server.splitWord(w.split),
+          )
         : scratchHeadline
           ? scratchHeadline
           : t.defects > 0
@@ -860,7 +871,6 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
   const manage = project.access?.actions.includes('manage') ?? true;
   const busy = !manage || save.isPending || project.status === 'training';
   const wider = reviewFloor(t) > reviewFloor(current);
-  const revokes = project.passEvidence?.passCriterion?.exceptionEnabled;
   const submit = () => {
     if (busy || !changed) return;
     save.mutate(t, {
@@ -904,11 +914,6 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
           : M.policyPreviewNone}
         {c.missedDefects > 0 && <strong> {M.policyRisk}</strong>}
       </p>
-      {changed && revokes && (
-        <p className="small" role="note">
-          {common.revokePassException}
-        </p>
-      )}
       <ConfirmDialog
         open={confirm}
         onOpenChange={setConfirm}
@@ -918,7 +923,6 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
           c.missedDefects > 0
             ? M.policyPreview(c.split, c.defects, c.missedDefects, c.good, c.flaggedGood)
             : '',
-          revokes ? common.revokePassException : '',
         ]
           .filter(Boolean)
           .join(' ')}
@@ -931,7 +935,7 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
           size="sm"
           variant="primary"
           disabled={!changed || busy}
-          onClick={() => (wider || c.missedDefects > 0 || revokes ? setConfirm(true) : submit())}
+          onClick={() => (wider || c.missedDefects > 0 ? setConfirm(true) : submit())}
         >
           {M.policySave}
         </Button>

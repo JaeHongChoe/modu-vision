@@ -147,7 +147,7 @@ def detection_pass_evidence(scores, threshold):
                 allowAutomaticPass=supported)
 
 
-def detection_validation_policy(rows, override, *, suspend=None, default=DEFAULT_REVIEW_THRESHOLD):
+def detection_validation_policy(rows, override, *, suspend=None, default=DEFAULT_REVIEW_THRESHOLD, split="val"):
     """Reconstruct serving verdicts, including overflow and the empty-result guard."""
     def summarize(threshold):
         floor = min(threshold, max(.3, threshold - .2))
@@ -174,6 +174,6 @@ def detection_validation_policy(rows, override, *, suspend=None, default=DEFAULT
     effective = default if override is None else override
     evidence, counts = summarize(effective)
     selected = counts if effective == default else summarize(default)[1]
-    return dict(split="val", selectedThreshold=default, effectiveThreshold=effective,
+    return dict(split=split, selectedThreshold=default, effectiveThreshold=effective,
                 source="server" if override is None else "project", selectedCounts=selected, counts=counts,
                 passEvidence=evidence, reason="empty_detection_validation_guard")

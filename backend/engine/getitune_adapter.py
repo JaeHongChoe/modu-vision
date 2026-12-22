@@ -84,8 +84,9 @@ def train(spec, callback, cancelled):
         rows = []
         oriented_labels = {}
         snapshot_digests = {}
+        held_out = []
         splits = ["train", "val"]
-        if patch and (source/"annotations_test.json").exists():
+        if (source/"annotations_test.json").exists():
             splits.append("test")
         for split in splits:
             data = json.loads((source / f"annotations_{split}.json").read_text(encoding='utf-8'))
@@ -100,11 +101,17 @@ def train(spec, callback, cancelled):
             for image in data["images"]:
                 path = source / "images" / split / image["file_name"]
                 oriented_labels[str(path)] = rotated.get(image["id"], [])
-                rows.append([str(path), boxes.get(image["id"], []), split, image["photoId"], image["originalName"]])
+                # The fitting process reads ``rows`` only. The finished detector is measured on the test photos.
+                (held_out if split == "test" and not patch else rows).append(
+                    [str(path), boxes.get(image["id"], []), split, image["photoId"], image["originalName"]])
                 if image.get("snapshotDigest"):
                     snapshot_digests[str(path)] = image["snapshotDigest"]
+        if held_out:
+            from backend.engine.inspection_tiles import check_splits
+            check_splits(rows + held_out, snapshot_digests)
         recipe = dict(task="detection", input_size=options.get("input_size", 416), rows=rows, snapshotDigests=snapshot_digests, classes=classes, epochs=options["epochs"], batch=options["batch_size"],
-                      pretrained=options["pretrained"], device=device, preset=spec["preset"])
+                      pretrained=options["pretrained"], device=device, preset=spec["preset"],
+                      **({"heldOutRows": held_out} if held_out else {}))
     else:
         rows = []
         splits = ("train", "val") if options.get("validation_only") and not patch else ("train", "val", "test")

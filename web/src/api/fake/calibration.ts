@@ -56,6 +56,12 @@ const OUTCOME: Record<'current' | 'proposed', CalibrationOutcome> = {
   },
 };
 
+/** 서버처럼 맞춘 기준의 수치에는 95% 범위를 두지 않는다 (같은 사진으로 맞춘 값) */
+const fitted = (o: CalibrationOutcome): CalibrationOutcome => ({
+  held: { ...o.held, personShareLow: null, personShareHigh: null },
+  opened: { ...o.opened, personShareLow: null, personShareHigh: null },
+});
+
 const same = (a: CalibrationSetting, b: CalibrationSetting) =>
   a.passCutoff === b.passCutoff &&
   a.rejectCutoff === b.rejectCutoff &&
@@ -98,7 +104,7 @@ export function createFakeCalibration(
       rejectReason: 'fitted',
       passReason: 'no_defect_passes',
       before,
-      after: OUTCOME.proposed,
+      after: fitted(OUTCOME.proposed),
       suggestRetrain: false,
       retrainReason: null,
       canApply: changed,

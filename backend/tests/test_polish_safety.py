@@ -24,13 +24,17 @@ def test_lowering_minimum_from_stale_region_must_not_open_saved_gate(server, mon
     with store.transaction(project) as state:
         store.add_job(state, model, "training", last_state="done")
     mark_designated(app.state.project_dir, pid, model)
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: dict(defects=1, missed=0))
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: dict(split="test", defects=1, missed=0))
     assert put(api, base, 0, include=[LEFT_HALF], outside="mask", outsideReason="확인").is_success
     assert put(api, base, 1).is_success
     assert designation.operating_criterion(project,store.metadata(project)[0],model)["rule"] == "held"
+    # The minimum never goes below 30: it is raised first, so that the change under test is a relaxation.
+    api.put(base+"/pass-criterion",json=dict(
+        expectedRevision=api.get(base + "/operations-status").json()["passCriterionRevision"],
+        expectedModelId=model, minimumDefects=90, reason="먼저 높임")).raise_for_status()
     result = api.put(base+"/pass-criterion",json=dict(
         expectedRevision=api.get(base + "/operations-status").json()["passCriterionRevision"], confirmation="기준 완화",
-        expectedModelId=model, expectedRegionRevision=1, minimumDefects=1, reason="가린 범위에 대한 결정"))
+        expectedModelId=model, expectedRegionRevision=1, minimumDefects=40, reason="가린 범위에 대한 결정"))
     assert result.status_code == 409, (result.status_code, result.json())
 
 

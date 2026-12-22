@@ -246,7 +246,6 @@ def _classifier_project(server, monkeypatch, tmp_path):  # noqa: F811
     fake = FakeClassifier(root, {shade: out for shade, (_, out) in SHADES.items()})
     monkeypatch.setattr(runtime_module, "classifier", lambda *args, **kwargs: fake)
     monkeypatch.setattr(inspection, "classifier", lambda *args, **kwargs: fake)
-    monkeypatch.setattr("backend.api.v2.explanations.inspection_grid", lambda *args, **kwargs: None)
     return app, api, pid, project
 
 
@@ -274,6 +273,10 @@ def test_apply_and_roll_back_a_calibration_through_the_api(server, monkeypatch, 
     assert before["goodRejected"] == 30 and after["goodRejected"] <= 2
     assert after["defectPassed"] == before["defectPassed"] == 0 and after["defectPassCandidates"] == 0
     assert after["personShare"] > before["personShare"]  # over-review is the price; it is stated
+    # The new cut-offs were fitted on these photos: figures only, no 95% range. What runs today keeps its range.
+    for gate in ("held", "opened"):
+        assert shown["before"][gate]["personShareLow"] is not None and shown["before"][gate]["personShareHigh"] is not None
+        assert shown["after"][gate]["personShareLow"] is None and shown["after"][gate]["personShareHigh"] is None
     assert shown["suggestRetrain"] and shown["retrainReason"] == "review_share"
 
     changed = dict(shown["proposed"], rejectCutoff=.7)
@@ -386,7 +389,9 @@ def test_calibration_cannot_convert_a_safety_stop_to_a_reversible_hold(
     shown = api.get(base).json()
     assert shown["ready"] and shown["rejectSafety"]["suspended"]
     assert shown["current"]["automaticReject"] and not shown["proposed"]["automaticReject"]
-    assert shown["before"] == shown["after"]
+    # Same cut-offs, same routing. Only the 95% range is left out of the fitted column.
+    figures = {gate: dict(routed, personShareLow=None, personShareHigh=None) for gate, routed in shown["before"].items()}
+    assert figures == shown["after"]
     assert not shown["changed"] and not shown["canApply"]
     refused = api.post(base, json=_approval(shown, "불합격을 다시 시작할 근거 없음"))
     assert refused.status_code == 409 and refused.json()["code"] == "calibration_unchanged"
@@ -417,7 +422,10 @@ def test_pass_only_change_and_rollback_leave_sampled_rejects_suspended(server, m
     assert rolled["history"][0]["rejectSafetyAction"] == "retain"
 
 
-def test_pass_calibration_and_rollback_expire_manager_approval(server, monkeypatch, tmp_path):
+def test_pass_calibration_and_rollback_expire_a_stored_manager_approval_and_none_can_be_made(server, monkeypatch, tmp_path):
+    # A classification project has no exception any more (a miss_bound_exceeded row is never passed by one), so
+    # the approval is no longer made through the API. A project saved by an earlier version can still carry one:
+    # a calibration or its rollback must turn that off, and no new one can be made around it.
     from backend.api.v2 import store
     _, api, pid, project = _classifier_project(server, monkeypatch, tmp_path)
     path = f"/api/v2/projects/{pid}"
@@ -429,30 +437,36 @@ def test_pass_calibration_and_rollback_expire_manager_approval(server, monkeypat
                              photoHash="f" * 64, humanVerdict="NG", modelVerdict="REVIEW",
                              overrideHistory=[dict(at=at, decision="NG")], prediction="good", score=.999))
 
-    def approve():
+    def request():
         status = api.get(path + "/operations-status").json()
         current = status["passCriterion"]
-        assert not current["exceptionEnabled"]
         form = dict(expectedRuleRevision=current.get("ruleRevision", 0), expectedModelId="model",
-                    expectedRevision=status["passCriterionRevision"], confirmation="자동 합격 허용",
+                    expectedRevision=status["passCriterionRevision"], confirmation="자동 합격 예외 허용",
                     allowException=True, reason="확인한 합격 기준에서만 예외를 허용합니다.")
-        api.put(path + "/pass-criterion", json=form).raise_for_status()
-        return form
+        answer = api.put(path + "/pass-criterion", json=form)
+        assert answer.status_code == 409 and answer.json()["code"] == "exception_miss_bound_exceeded", answer.text
+        assert current["exceptionAvailable"] is False
 
-    first = approve()
+    def stored():
+        with store.transaction(project) as state:
+            state["autoPassException"] = dict(modelId="model", enabled=True, reason="이전 버전의 예외",
+                                              writtenReason="이전 버전의 예외", actor="test", at=1.0,
+                                              ruleRevision=state.get("passRuleRevision", 0))
+
+    request()
+    stored()
     shown = api.get(base).json()
     assert shown["proposed"]["passCutoff"] > shown["current"]["passCutoff"]
     api.post(base, json=_approval(shown, "합격 후보만 조정")).raise_for_status()
     assert not store.metadata(project)[0].get("autoPassException")
-    assert api.put(path + "/pass-criterion", json=first).status_code == 409
-    second = approve()
+    request()
+    stored()
     changed = api.get(base).json()
     api.post(base + "/rollback", json=_rollback(changed, "이전 기준 복원")).raise_for_status()
     saved = store.metadata(project)[0]
     assert not saved.get("autoPassException")
-    assert [row["allowException"] for row in saved["passCriterionHistory"]] == [True, False, True, False]
-    for form in (first, second):
-        assert api.put(path + "/pass-criterion", json=form).status_code == 409
+    assert [row["allowException"] for row in saved["passCriterionHistory"]] == [False, False]
+    request()
 
 
 def test_approval_rechecks_confirmations_and_suspension_even_when_cutoffs_match(server, monkeypatch, tmp_path):
@@ -668,7 +682,7 @@ def test_the_forecast_counts_no_reject_while_automatic_rejection_is_held(monkeyp
     monkeypatch.setattr(report_tables, "model_rows",
                         lambda *_: (dict(split="test"), None, None, dict(automaticPassSuspended=True), rows, True))
     monkeypatch.setattr(routing_forecast, "daily_volume", lambda project: None)
-    monkeypatch.setattr(routing_forecast.designation, "stored_pass_facts", lambda *_: dict(defects=1, missed=0))
+    monkeypatch.setattr(routing_forecast.designation, "stored_pass_facts", lambda *_: dict(split="test", defects=1, missed=0))
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {})
     monkeypatch.setattr(cal, "project_reject_hold", lambda *_: hold)
     # the hold is applied before any task-specific part; a detection project keeps this free of a project folder

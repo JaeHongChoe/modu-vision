@@ -44,7 +44,7 @@ def _prepare(server, monkeypatch, tmp_path, criterion_held, region_changed):  # 
     # The detector's own gate is open, so only the pass criterion and the region decide here.
     monkeypatch.setattr(localization_gate, "current", lambda *_: dict(threshold=.5, reviewAllNormal=False))
     monkeypatch.setattr(designation, "stored_pass_facts",
-                        lambda *_: dict(defects=10 if criterion_held else 30, missed=0))
+                        lambda *_: dict(split="test", defects=10 if criterion_held else 30, missed=0))
     monkeypatch.setattr(inspection_region, "held", lambda *_: region_changed)
     monkeypatch.setattr(inspection.routes, "_predict", lambda *_, **kw: dict(verdict="OK", boxes=[]))
     return app, api, pid, _project(app, pid)
@@ -59,11 +59,12 @@ def _inspect(app, api, pid, project, source, tmp_path, monkeypatch):
         row = line_inference.infer(pid, MODEL, request, UploadFile(BytesIO(png()), filename="part.png"), 30)
         return row["verdict"], row["reasons"][0]
     camera = tmp_path / "input"
-    camera.mkdir()
+    camera.mkdir(exist_ok=True)
     (camera / "part.png").write_bytes(png())
     folders = tmp_path / "folders.json"
     folders.write_text(json.dumps({"input": {"camera": str(camera)}}))
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(folders))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(camera))
     post = base + f"/models/{MODEL}/inspections/{source}"
     if source == "upload":
         response = api.post(post, files={"files": ("part.png", png())})
@@ -82,10 +83,17 @@ def _inspect(app, api, pid, project, source, tmp_path, monkeypatch):
     return inspection.LABEL[rows[0]["verdict"]], rows[0].get("reason")
 
 
+@pytest.fixture(scope="module")
+def camera_root(tmp_path_factory):
+    # One migrated registration for the module-scoped server.
+    return tmp_path_factory.mktemp("camera")
+
+
 @pytest.mark.parametrize("source", SOURCES)
 @pytest.mark.parametrize(("criterion_held", "region_changed", "verdict", "reason"), CASES)
 def test_a_model_pass_is_held_with_the_same_reason_on_every_path(
-        server, tmp_path, monkeypatch, source, criterion_held, region_changed, verdict, reason):  # noqa: F811
+        server, camera_root, monkeypatch, source, criterion_held, region_changed, verdict, reason):  # noqa: F811
+    tmp_path = camera_root
     app, api, pid, project = _prepare(server, monkeypatch, tmp_path, criterion_held, region_changed)
     got, why = _inspect(app, api, pid, project, source, tmp_path, monkeypatch)
     assert got == verdict
@@ -132,7 +140,7 @@ def test_forecast_reports_field_evidence_only_for_a_gate_that_counts_it(monkeypa
     monkeypatch.setattr(report_tables, "model_rows",
                         lambda *_: (dict(split="test"), None, None, dict(automaticPassSuspended=True), rows, True))
     monkeypatch.setattr(routing_forecast, "daily_volume", lambda project: None)
-    monkeypatch.setattr(routing_forecast.designation, "stored_pass_facts", lambda *_: dict(defects=1, missed=0))
+    monkeypatch.setattr(routing_forecast.designation, "stored_pass_facts", lambda *_: dict(split="test", defects=1, missed=0))
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: gate)
     out = routing_forecast.forecast(None, dict(task="detection"), "m")
     assert ("field" in out) is reported and out["fastest"] == steps

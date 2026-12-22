@@ -1,15 +1,46 @@
+import { binaryEvaluation } from './binaryEvaluation';
 import type { RoutingForecast } from '../generated';
 import type { PassEvidence } from '../passEvidence';
 import type { savedDetectionFacts } from './denseScenes';
+import type { StoredEvidence } from '../generated';
 
 /** 서버 designation.DEFAULT_DEFECT_MINIMUM과 같다: 저장된 평가에 필요한 불량 사진 수 */
 const MINIMUM = 30;
-/** 가짜 데이터셋의 라벨된 불량 사진 수 */
-const LABELLED = 40;
+
+/** 서버 designation.certification과 같다: 모델 선택에 쓰지 않은 시험 사진만 저장 평가 기준을 충족한다. */
+function certification(
+  split: string,
+  defects: number,
+  missed: number,
+): NonNullable<StoredEvidence['certification']> {
+  if (split === 'val')
+    return {
+      met: false,
+      reason: 'validation_only',
+      notice:
+        '저장 평가가 모델 선택에 쓴 검증 사진으로 측정되어 자동 합격 근거로 인정되지 않습니다. 시험 분할을 두고 다시 학습해 주십시오.',
+    };
+  const counted = `독립 시험 불량 ${defects.toLocaleString('ko-KR')}장`;
+  if (missed)
+    return {
+      met: false,
+      cohort: 'test',
+      reason: 'missed',
+      notice: `${counted} 중 놓친 불량 ${missed.toLocaleString('ko-KR')}장`,
+    };
+  if (defects < MINIMUM)
+    return {
+      met: false,
+      cohort: 'test',
+      reason: 'too_few',
+      notice: `${counted} (최소 ${MINIMUM}장)`,
+    };
+  return { met: true, cohort: 'test' };
+}
 
 /**
  * 가짜 어댑터의 재검 예상량. 서버(backend/api/v2/routing_forecast.py)와 같은 계산을 한다:
- * 평가 사진 52장(양품 후보 30·확신 불량 18·애매 4)을 지금 판정 규칙으로 나누고 하루 1,000장(예시)에 곱한다.
+ * 결과 화면과 같은 사진을 지금 판정 규칙으로 나누고 하루 1,000장(예시)에 곱한다.
  * 보류 중이면 양품 후보·애매한 사진은 사람에게, 확신 불량은 불합격으로 두고 표본 비율만큼 사람에게 보낸다.
  */
 export function fakeRoutingForecast(
@@ -17,24 +48,35 @@ export function fakeRoutingForecast(
   evidence: PassEvidence | null,
   percent: number,
   saved?: ReturnType<typeof savedDetectionFacts>,
+  open = false,
+  labelled?: number,
 ): RoutingForecast {
   const held =
     !evidence || evidence.validation?.misses === null || (!!evidence.reason && !evidence.override);
   const split = saved?.split ?? 'test';
-  const photos = saved?.total ?? 52;
+  const binary = binaryEvaluation(open, evidence?.threshold ?? 0.6, held);
+  const photos = saved?.total ?? binary.total;
   // 저장 평가 예시는 맞힌 위치를 불합격으로 보내고 나머지는 모두 확인합니다.
-  const passed = held || saved ? 0 : 30;
-  const rejected = saved ? saved.defects - saved.missedLocations : 18;
-  const review = photos - passed - rejected;
-  const reviewDefects = saved?.missedLocations ?? 1;
-  const sample = ((held ? rejected : passed + rejected) * percent) / 100;
+  const rejected = saved ? saved.defects - saved.missedLocations : binary.rejected;
+  const review = saved ? photos - rejected : binary.reviewList.length;
+  const passed = photos - review - rejected;
+  const reviewDefects = saved?.missedLocations ?? binary.reviewList.filter(([, bad]) => bad).length;
+  const samplePercent = (held ? rejected : passed + rejected) * percent;
+  const sample = samplePercent / 100;
   const toPerson = review + sample;
-  const share = toPerson / photos;
+  // 하루 예상량을 반올림할 때까지 정수 단위로 계산한다.
+  const share = (review * 100 + samplePercent) / (photos * 100);
   const stored = evidence?.validation ?? {
     defects: evidence?.defects ?? 0,
     misses: evidence?.misses ?? 0,
   };
-  const storedMet = stored.misses === 0 && !saved?.missedLocations && stored.defects >= MINIMUM;
+  const certified = certification(
+    split,
+    stored.defects,
+    Math.max(stored.misses ?? 0, saved?.missedLocations ?? 0),
+  );
+  const storedMet = stored.misses === 0 && certified.met;
+  const labelledDefects = evidence?.onlyGood ? 0 : (labelled ?? stored.defects);
   const field = evidence?.field;
   const fieldMet = !!evidence?.verified || (!evidence?.reason && !evidence?.onlyGood);
   const fastest: RoutingForecast['fastest'] = [];
@@ -72,8 +114,9 @@ export function fakeRoutingForecast(
             missed: stored.misses,
             missedLocations: saved?.missedLocations,
             minimum: MINIMUM,
-            needed: Math.max(0, MINIMUM - stored.defects),
+            needed: Math.max(0, MINIMUM - (split === 'test' ? stored.defects : 0)),
             met: storedMet,
+            certification: certified,
           },
     field: {
       // 서버처럼 게이트의 독립 불량 수(진행 줄과 같은 수)를 쓴다
@@ -85,10 +128,10 @@ export function fakeRoutingForecast(
       deletedReview: !!field?.deletedReview,
       met: fieldMet,
     },
-    labelledDefects: evidence?.onlyGood ? 0 : LABELLED,
+    labelledDefects,
     defectPhotosToAdd:
       stored.defects && stored.defects < MINIMUM
-        ? Math.max(0, Math.ceil((MINIMUM * LABELLED) / stored.defects) - LABELLED)
+        ? Math.max(0, Math.ceil((MINIMUM * labelledDefects) / stored.defects) - labelledDefects)
         : null,
     fastest,
   };

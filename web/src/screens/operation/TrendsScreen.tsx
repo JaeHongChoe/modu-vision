@@ -218,6 +218,7 @@ function Body({
           </>
         )}
         <Hold
+          timeZone={data.timeZone}
           partial={!!data.uncertainRecords}
           project={project}
           hold={data.hold}
@@ -668,6 +669,7 @@ function Pareto({ data, onOpen }: { data: OperationTrends; onOpen: (type: string
 }
 
 function Hold({
+  timeZone,
   partial,
   project,
   hold,
@@ -684,13 +686,21 @@ function Hold({
   periodText: string;
   start: string;
   end: string;
+  timeZone: string;
   open: (missesOnly: boolean, day?: string) => void;
 }) {
   const state = holdState(hold);
   const H = T.hold;
   const since =
     !partial && hold && activeModelId && (hold.lastMissDay || state !== 'none') ? (
-      <Since projectId={project.id} hold={hold} start={start} end={end} open={open} />
+      <Since
+        timeZone={timeZone}
+        projectId={project.id}
+        hold={hold}
+        start={start}
+        end={end}
+        open={open}
+      />
     ) : null;
   return (
     <Card pad className="stack" aria-labelledby="trends-hold">
@@ -785,6 +795,7 @@ function Hold({
             </div>
           )}
           <HeldRecords
+            timeZone={timeZone}
             projectId={project.id}
             modelId={hold.modelId}
             start={start}
@@ -855,6 +866,7 @@ function EvidencePhoto({ photo }: { photo: MissEvidence }) {
 }
 
 function Since({
+  timeZone,
   projectId,
   hold,
   start,
@@ -865,6 +877,7 @@ function Since({
   hold: HoldComparison;
   start: string;
   end: string;
+  timeZone: string;
   open: (missesOnly: boolean, day?: string) => void;
 }) {
   const day = hold.lastMissDay ?? hold.firstHeldDay;
@@ -887,6 +900,7 @@ function Since({
         </p>
         {before && (
           <HeldRecords
+            timeZone={timeZone}
             projectId={projectId}
             modelId={hold.modelId}
             start={day}

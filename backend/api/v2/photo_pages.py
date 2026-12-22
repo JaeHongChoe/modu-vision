@@ -24,7 +24,35 @@ CREATE INDEX IF NOT EXISTS pending_jobs ON jobs(pending);
 
 
 @contextmanager
+def preview_connection(project):
+    """Use a read-only catalogue, with missing work tables local to this connection."""
+    from . import photo_tags, photo_work
+    path = store.v2_dir(project) / "catalog.sqlite"
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro" if path.exists() else ":memory:", uri=True)
+    try:
+        store.register_search(db)
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "meta" not in tables:
+            if path.exists():
+                raise store.ApiV2Error(409, "catalog_unavailable", "사진 목록을 다시 확인하십시오.")
+            db.executescript(SCHEMA)
+            replace(db, project, store.read_legacy(project))
+        for sql in (photo_tags.SCHEMA + photo_work.SCHEMA + photo_tags.ASSIGN_SCHEMA).split(";"):
+            statement = sql.strip()
+            if statement.startswith("CREATE TABLE") and statement.split("(")[0].split()[-1] not in tables:
+                db.execute(statement.replace("CREATE TABLE", "CREATE TEMP TABLE", 1))
+        yield db
+    finally:
+        db.close()
+
+
+@contextmanager
 def connection(project):
+    from .approval_revision import previewing
+    if previewing.get():
+        with preview_connection(project) as db:
+            yield db
+        return
     db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=30)
     try:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone():
@@ -178,7 +206,7 @@ def records(db, table, where=""):
     }
 
 
-def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=None, where=()):
+def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=None, where=(), order="added"):
     """One page of photo views. `where` adds (SQL condition on alias p, arguments) pairs (see photo_tags)."""
     from .access import can_delete_photo, role as access_role
     from .routes import _photo_view
@@ -186,7 +214,8 @@ def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=No
 
     with store.project_lock(project), connection(project) as db:
         state, counts = metadata(db)
-        if state.get("partitionsPending"):
+        from .approval_revision import previewing
+        if state.get("partitionsPending") and not previewing.get():
             finish_partitions(db, project, state)
             _, counts = metadata(db)
         counts.pop("_label_splits", None)
@@ -228,10 +257,25 @@ def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=No
         first = "(SELECT d.id FROM photos d WHERE d.digest=p.digest ORDER BY d.added,d.id LIMIT 1)"
         if duplicate is not None:
             filters.append("id " + ("!=" if duplicate else "=") + first)
+        by_name = order == "name"
+        if by_name:
+            # The original filename (case-folded) is already kept up to date on every catalogue write.
+            # Use the same index for initial loads and subsequent editor pages, including old projects.
+            db.execute("CREATE INDEX IF NOT EXISTS photo_name_order ON photos(filename,id)")
         offset = 0
         if cursor:
             try:
-                if cursor.startswith("p_"):
+                if by_name and cursor.startswith("name:"):
+                    # Keep filenames out of URLs. A deleted anchor invalidates the page, never silently restarts it.
+                    pid = cursor[5:]
+                    if not store.PHOTO_ID.fullmatch(pid):
+                        raise ValueError
+                    anchor = db.execute("SELECT filename FROM photos WHERE id=?", (pid,)).fetchone()
+                    if not anchor:
+                        raise ValueError
+                    filters.append("(filename,id)>(?,?)")
+                    args.extend([anchor[0], pid])
+                elif not by_name and cursor.startswith("p_"):
                     pid, added = cursor.split("~")
                     if not store.PHOTO_ID.fullmatch(pid):
                         raise ValueError
@@ -251,7 +295,8 @@ def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=No
             + first
             + " FROM photos p"
             + where
-            + " ORDER BY added,id LIMIT ? OFFSET ?",
+            + (" ORDER BY filename,id" if by_name else " ORDER BY added,id")
+            + " LIMIT ? OFFSET ?",
             (*args, limit + 1, offset),
         ).fetchall()
         photos = {pid: json.loads(body) for pid, body, _ in rows[:limit]}
@@ -279,70 +324,79 @@ def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=No
         if state.get("fieldCandidates"):
             from .field_learning import annotate_pending
             annotate_pending(project, state, items, photos)
+        next_cursor = None
+        if len(rows) > limit:
+            last = rows[limit - 1][0]
+            next_cursor = "name:" + last if by_name else last + "~" + float(photos[last]["added_at"]).hex()
         return dict(
             items=items,
-            nextCursor=(
-                rows[limit - 1][0]
-                + "~"
-                + float(photos[rows[limit - 1][0]]["added_at"]).hex()
-            )
-            if len(rows) > limit
-            else None,
+            nextCursor=next_cursor,
             duplicateCount=counts.pop("_duplicates"),
             counts=view_counts(db, project, counts),
         )
 
 
+def _record(db, state, photos):
+    """The split record of ``splits.record`` without loading every job."""
+    from . import splits
+
+    jobs = {} if state.get("frozenTrainingSplits") else {
+        jid: dict(kind="training", inputReference=reference) for jid, reference in db.execute(
+            "SELECT id,json_extract(body,'$.inputReference') FROM jobs WHERE json_extract(body,'$.kind')='training'")}
+    return splits.record(dict(state, photos=photos, jobs=jobs))
+
+
+def _linked(db, photos):
+    """Photos already in the project that are the same picture or part as one of the new ``photos``."""
+    db.execute("CREATE INDEX IF NOT EXISTS photo_pixels ON photos(json_extract(body,'$.pixelSha256'))")
+    db.execute("CREATE INDEX IF NOT EXISTS photo_part_keys ON photos(json_extract(body,'$.groupKey'))")
+    found = {}
+    for column, field in (("digest", "sha256"), ("json_extract(body,'$.pixelSha256')", "pixelSha256"),
+                          ("json_extract(body,'$.groupKey')", "groupKey")):
+        for value in {p[field] for p in photos.values() if p.get(field)}:
+            for pid, label, split, digest, pixels, key, added in db.execute(
+                f"""SELECT id,label,split,digest,json_extract(body,'$.pixelSha256'),json_extract(body,'$.groupKey'),added
+                    FROM photos WHERE {column}=?""", (value,)):
+                found[pid] = dict(label=label, split=split, sha256=digest, pixelSha256=pixels, groupKey=key, added_at=added)
+    return found
+
+
 def append(db, project, state, counts):
     """Commit new photo rows and their job receipt in one transaction."""
-    import random
-    from . import detection
+    from . import detection, splits
 
     photos = state.pop("photos")
     jobs = state.pop("jobs")
     totals = counts.pop("_label_splits", {})
     is_classification = project["task"] == "classification"
     labeled = sum(bool(p["label"]) for p in photos.values())
-    large = counts.get("total", 0) - counts.get("unlabeled", 0) + labeled >= 30
-    ratios = (
-        {"val": 0.15, "test": 0.15, "train": 0.70}
-        if large
-        else {"val": 0.25, "train": 0.75}
-    )
-    per_label = {}
-    for pid, p in photos.items():
-        per_label.setdefault(p["label"], []).append(pid)
-    prior = {}
-    seen = set()
-    for label, ids in sorted(per_label.items(), key=lambda it: it[0] or ""):
-        ids.sort()
-        random.Random(f"{store.SPLIT_SEED}:{label}").shuffle(ids)
-        for pid in ids:
-            photo = photos[pid]
-            digest = photo["sha256"]
-            if digest not in seen:
-                row = db.execute(
-                    "SELECT split FROM photos WHERE digest=? ORDER BY split IS NULL,added,id LIMIT 1",
-                    (digest,),
-                ).fetchone()
-                if row:
-                    seen.add(digest)
-                    if row[0]:
-                        prior[digest] = row[0]
-            counts["_duplicates"] += int(digest in seen)
-            seen.add(digest)
-            if is_classification and label:
-                bins = totals.setdefault(label, dict(train=0, val=0, test=0))
-                n = sum(bins.values()) + 1
-                split = prior.setdefault(
-                    digest, max(ratios, key=lambda k: ratios[k] * n - bins[k])
-                )
-                photo["split"] = split
-                bins[split] += 1
-                counts[split] += 1
-                counts["labels"][label] = counts["labels"].get(label, 0) + 1
-            elif is_classification:
+    linked = _linked(db, photos)
+    known = {p["sha256"] for p in linked.values()}
+    for photo in photos.values():
+        counts["_duplicates"] += int(photo["sha256"] in known)
+        known.add(photo["sha256"])
+    if is_classification:
+        everything = {**linked, **photos}
+        fresh, groups = {}, []
+        for ids in splits.part_groups(everything):
+            # The side of a group that is already in the project is the side of its earliest photo with one.
+            sides = sorted((p["added_at"], pid) for pid in ids if (p := linked.get(pid)) and p["split"])
+            mine = [pid for pid in ids if pid in photos]
+            side = linked[sides[0][1]]["split"] if sides else None
+            fresh.update({pid: dict(photos[pid], split=side) for pid in mine})
+            groups.append(mine)
+        assigned = splits.assign("classification", fresh, _record(db, state, linked), sticky=True,
+                                 seed=store.SPLIT_SEED, groups=groups, placed=totals,
+                                 total=counts.get("total", 0) - counts.get("unlabeled", 0) + labeled)
+        for pid, photo in photos.items():
+            label = photo["label"]
+            if not label:
                 counts["unlabeled"] += 1
+                continue
+            split = photo["split"] = assigned[pid]
+            totals.setdefault(label, dict(train=0, val=0, test=0))[split] += 1
+            counts[split] += 1
+            counts["labels"][label] = counts["labels"].get(label, 0) + 1
     counts["total"] += len(photos)
     counts["_label_splits"] = totals
     if project["task"] == "segmentation":
@@ -367,16 +421,16 @@ def append(db, project, state, counts):
         )
     if project["task"] == "anomaly":
         state["partitionsPending"] = True
-        groups = {}
-        for pid, photo in photos.items():
-            digest = photo["sha256"]
-            if digest not in groups:
-                parent = db.execute(
-                    "SELECT gid FROM photos JOIN parts USING(id) WHERE digest=? LIMIT 1",
-                    (digest,),
-                ).fetchone()
-                groups[digest] = parent[0] if parent else pid
-            db.execute("INSERT INTO parts VALUES(?,?)", (pid, groups[digest]))
+        for ids in splits.part_groups({**linked, **photos}):
+            mine = [pid for pid in ids if pid in photos]
+            if not mine:
+                continue
+            gids = sorted({db.execute("SELECT gid FROM parts WHERE id=?", (pid,)).fetchone()[0]
+                           for pid in ids if pid in linked})
+            gid = gids[0] if gids else mine[0]
+            for other in gids[1:]:  # the new photo shows that two groups are one part
+                db.execute("UPDATE parts SET gid=? WHERE gid=?", (gid, other))
+            db.executemany("INSERT INTO parts VALUES(?,?)", ((pid, gid) for pid in mine))
     insert_photos(db, photos)
     from .photo_tags import record_capture
     record_capture(db, project, photos)
@@ -388,24 +442,21 @@ def append(db, project, state, counts):
 
 def finish_partitions(db, project, state):
     if state.pop("partitionsPending", False):
-        from . import anomaly
+        from . import anomaly, splits
 
-        strata = {"good": [], "defect": []}
-        rows = db.execute("""SELECT gid,COUNT(*) FILTER(WHERE label='good'),COUNT(*) FILTER(WHERE label='defect')
-                           FROM parts JOIN photos USING(id) GROUP BY gid ORDER BY MIN(id)""")
-        held = train = defects = 0
-        for gid, good, defect in rows:
-            if good or defect:
-                strata["defect" if defect else "good"].append((gid, good, defect))
-        for (gid, good, defect), split in anomaly.stratified_splits(strata):
-            train += (good + defect) if split == "train" else 0
-            held += good if split == "val" else 0
-            defects += defect
-            db.execute(
-                """UPDATE photos SET split=? WHERE id IN (SELECT id FROM parts WHERE gid=?)
-                        AND label IN ('good','defect') AND split IS NOT ?""",
-                (split, gid, split),
-            )
+        photos, groups = {}, {}
+        for gid, pid, label, digest, split in db.execute(
+                """SELECT gid,id,label,digest,split FROM parts JOIN photos USING(id)
+                   WHERE label IN ('good','defect') ORDER BY id"""):
+            photos[pid] = dict(label=label, sha256=digest, split=split)
+            groups.setdefault(gid, []).append(pid)
+        assigned = splits.assign("anomaly", photos, _record(db, state, photos),
+                                 groups=list(groups.values()))
+        db.executemany("UPDATE photos SET split=? WHERE id=?",
+                       ((split, pid) for pid, split in assigned.items() if split != photos[pid]["split"]))
+        train = sum(split == "train" for split in assigned.values())
+        held = sum(split == "val" and photos[pid]["label"] == "good" for pid, split in assigned.items())
+        defects = sum(p["label"] == "defect" for p in photos.values())
         _, counts = metadata(db)
         counts.update(anomaly.readiness_counts(counts["total"], train, held, defects))
         db.execute(

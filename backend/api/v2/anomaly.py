@@ -1,58 +1,15 @@
 """Normal-reference data partitions and threshold calibration."""
 
 import math
-import random
 from collections import defaultdict
 
-
-def part_groups(photos):
-    parent = {pid: pid for pid in photos}
-
-    def root(pid):
-        while pid != parent[pid]:
-            parent[pid] = parent[parent[pid]]
-            pid = parent[pid]
-        return pid
-
-    seen = {}
-    for pid, photo in sorted(photos.items()):
-        for field in ("sha256", "groupKey"):
-            if value := photo.get(field):
-                first = seen.setdefault((field, value), pid)
-                parent[root(pid)] = root(first)
-    groups = defaultdict(list)
-    for pid in sorted(photos):
-        groups[root(pid)].append(pid)
-    return list(groups.values())
+from . import splits, store
+from .splits import part_groups
 
 
-def partitions(photos, seed=42):
-    strata = defaultdict(list)
-    for ids in part_groups(photos):
-        roles = {photos[pid]["label"] for pid in ids}
-        if "defect" in roles:
-            strata["defect"].append(ids)
-        elif "good" in roles:
-            strata["good"].append(ids)
-    return {pid: split for ids, split in stratified_splits(strata,seed)
-            for pid in ids if photos[pid]["label"] in ("good","defect")}
-
-
-def stratified_splits(strata, seed=42):
-    rng = random.Random(seed)
-    for role, entries in sorted(strata.items()):
-        rng.shuffle(entries)
-        n = len(entries)
-        if role == "defect":
-            splits = ["val"] * ((n + 1) // 2) + ["test"] * (n // 2)
-        else:
-            hold = min(max(0, n - 1), max(2, round(0.3 * n)))
-            splits = (
-                ["train"] * (n - hold)
-                + ["val"] * ((hold + 1) // 2)
-                + ["test"] * (hold // 2)
-            )
-        yield from zip(entries, splits, strict=True)
+def partitions(photos, kept=None):
+    """Defects are only measured (half validation, half test); good photos are learned, calibrated on and tested."""
+    return splits.assign("anomaly", photos, kept or {})
 
 
 def valid_score(value):
@@ -99,8 +56,8 @@ def calibrate(rows):
     }
 
 
-def readiness(photos):
-    assignments = partitions(photos)
+def readiness(photos, kept=None):
+    assignments = partitions(photos, kept)
     train = sum(s == "train" for s in assignments.values())
     held_good = sum(
         s == "val" and photos[p]["label"] == "good" for p, s in assignments.items()
@@ -246,14 +203,11 @@ def assessment(rows, state, model_id, review_share=None, *, require_release=Fals
         part_counts.update(release_parts(val, held_parts, pass_cut))
         n, k = part_counts["defects"], part_counts["missedDefects"]
         bound = part_counts["missRateUpper95"]
-        target = state.get("missRateTarget", .05)
+        target = store.miss_rate_target(state)
         if reason in (None, "independent_defect_missed", "no_independent_defect_check") and good and (defect or field_gate):
             reason = "miss_bound_exceeded" if bound is None or bound > target else None
-        record = inspection_region.approval(state, "autoOkOverride") or {}
-        signature = dict(modelId=model_id, reason=reason, threshold=pass_cut, missRateTarget=target,
-                         independentDefects=n, independentMisses=k)
-        override = record if reason == "miss_bound_exceeded" and record.get("enabled") and all(
-            record.get(key) == value for key, value in signature.items()) else None
+        # No release clears miss_bound_exceeded; only a new evaluation that meets the bound does.
+        override = None
         facts.update(policyVersion=3, reason=reason, autoOkOverride=override,
                      missRateTarget=target, independentDefects=n, independentMisses=k,
                      missRateUpper95=bound, additionalZeroMissDefectsNeeded=needed(k,n,target),
@@ -278,6 +232,36 @@ def assessment(rows, state, model_id, review_share=None, *, require_release=Fals
     if only_good:
         facts["limitation"] = "양품 분포로 기준을 정했습니다. 독립 불량 사진이 없어 불량 미검률은 확인되지 않았습니다."
     return facts
+
+
+# An anomaly score is raw/(1+raw). A score whose raw value is this many times that of the model's own reject edge is
+# not a defect measurement: it is a blank frame, noise or a scene the model never saw (capture fault).
+CAPTURE_FAULT_RATIO = 10.0
+FLAT_STD = 2.0
+CAPTURE_FAULT = "suspected_capture_fault"
+
+
+def _raw(score):
+    return score / (1 - score) if score < 1 else float("inf")
+
+
+def capture_fault(score, facts, data):
+    """Why a photo looks like a capture fault rather than a defect, or None. Never makes a pass."""
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    edge = facts.get("failThreshold") if facts.get("failThreshold") is not None else facts.get("threshold")
+    if valid_score(score) and valid_score(edge) and 0 < edge < 1 and _raw(score) >= CAPTURE_FAULT_RATIO * _raw(edge):
+        return "score_out_of_range"
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            image.draft("L", (256, 256))
+            gray = np.asarray(image.convert("L").resize((128, 128)), dtype=np.float32)
+    except Exception:
+        return None
+    return "flat_image" if float(gray.std()) < FLAT_STD else None
 
 
 def score_decision(score, pass_cut, fail_cut, *, suspended):
@@ -335,7 +319,7 @@ def snapshot(project, state, assigned=None):
     rows = []
     sources = []
     part_ids = {pid: min(ids) for ids in part_groups(photos) for pid in ids}
-    for pid, split in sorted((assigned or partitions(photos)).items()):
+    for pid, split in sorted((assigned or partitions(photos, splits.record(state))).items()):
         photo = photos[pid]
         photo["split"] = split
         source = preserve(project, photo)

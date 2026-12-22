@@ -21,7 +21,7 @@ GENERATED = "2026-12-12 14:05"
 def model_tables():
     goods = ["REVIEW"] * 58 + ["NG"] * 2
     defects = ["REVIEW"] * 3 + ["NG"] * 33
-    criterion = dict(rule="stored_evaluation", minimumDefects=30, facts=dict(defects=36, missed=0))
+    criterion = dict(rule="stored_evaluation", minimumDefects=30, facts=dict(split="test", defects=36, missed=0))
     evidence = dict(status="held", reason="miss_bound_exceeded", independentDefects=41, independentMisses=0,
                     additionalZeroMissDefectsNeeded=56, missRateTarget=.05, missRateUpper95=.0705)
     first = rc.Chart(rc.MODEL_CHART, "사진 수 (장)", "장",
@@ -80,7 +80,7 @@ def inspection_tables():
         basis_status=rc.status_text("open"),
         basis=[["적용 시점", "접수 시점의 기준입니다. 자동 합격과 표본 확인에는 각 사진을 판정할 당시의 설정을 적용합니다."],
                ["적용 규칙", rc.RULE_LABELS["stored_evaluation"]],
-               ["저장 평가", rc.stored_line(dict(minimumDefects=30, facts=dict(defects=36, missed=0)))],
+               ["저장 평가", rc.stored_line(dict(minimumDefects=30, facts=dict(split="test", defects=36, missed=0)))],
                ["현장 확인", "불량을 놓치는 비율 목표 충족"], ["불량을 놓치는 비율 목표", "5%"]],
         charts=[rc.Chart("자동 판정과 현재 판정의 구성", "사진 수 (장)", "장",
                          [rc.Bar(name, [(label, sum(v == key for v in values), tone)

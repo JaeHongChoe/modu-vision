@@ -1,6 +1,7 @@
 import { useCanAdminister } from '../../api';
 import type { DenseReading, ReadingItem } from '../../domain/denseReading';
 import { pretrainedPath as P } from '../../messages.adminSetup';
+import { server } from '../../messages';
 import { weak as W } from '../../messages.weak';
 
 /**
@@ -19,21 +20,22 @@ export function DenseReadingView({ reading: d, unit }: { reading: DenseReading; 
         </p>
       </div>
     );
+  const split = server.splitWord(d.split);
   const causeInTitle = d.weak && !d.recall && d.pretrained !== 'used';
   const line = (item: ReadingItem) =>
     item.kind === 'photo'
-      ? W.item.photo(item.hit, item.total)
+      ? W.item.photo(item.hit, item.total, split)
       : item.kind === 'object'
         ? W.item.object(item.hit, item.total, unit)
         : item.kind === 'noGood'
-          ? W.item.noGood
+          ? W.item.noGood(split)
           : W.item.falseMarks(item.count, unit, item.noisy);
   return (
     <div className="dense-reading" data-testid="dense-reading">
       {d.photo && d.photo.hit * 2 < d.photo.total && <p>{W.unreliableLocation}</p>}
       <div className="dense-columns">
         <div className="dense-col is-reliable">
-          <h2 className="dense-title">{W.reliableTitle}</h2>
+          <h2 className="dense-title">{W.reliableTitle(split)}</h2>
           {d.reliable.length > 0 ? (
             <ul>
               {d.reliable.map((item) => (

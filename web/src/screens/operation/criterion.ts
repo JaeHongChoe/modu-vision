@@ -31,26 +31,25 @@ export function shownMinimum(c: PassCriterion) {
   return BigInt(raw).toLocaleString('ko-KR');
 }
 
-export function hasException(criterion: PassCriterion) {
-  return (
-    criterion.exceptionEnabled ??
-    (criterion.rule === 'manager_exception' || criterion.rule === 'legacy_allowance')
-  );
-}
-
 /** 화면의 결론과 사진 수가 같은 평가를 설명할 때만 쓴다. 실제 합격 여부는 별도 서버 판정이다. */
 export function readableCriterion(criterion: PassCriterion, modelId: string | null) {
   const { minimumDefects, facts, rule, exceptionEnabled, exceptionReason, reason } = criterion;
+  // 어떤 유형에서도 자동 합격 허용은 없다. 서버가 허용 상태나 허용 사유를 보내면 읽을 수 없는 기준으로 본다.
+  if (exceptionEnabled || exceptionReason) return false;
   if (criterion.minimumDefectsExact != null) {
     if (!exactMinimum(criterion)) return false;
   } else if (!count(minimumDefects) || !minimumDefects) return false;
-  if (exceptionEnabled != null && typeof exceptionEnabled !== 'boolean') return false;
-  if ([reason, exceptionReason].some((v) => v != null && (typeof v !== 'string' || !v.trim())))
-    return false;
-  if (exceptionReason && reason && exceptionReason !== reason) return false;
+  if (reason != null && (typeof reason !== 'string' || !reason.trim())) return false;
   if (!modelId && (facts != null || rule !== 'held')) return false;
   if (facts != null) {
-    const { total, defects, missed, missedLocations, overcalls } = facts;
+    const { total, defects, missed, missedLocations, misclassifiedDefects, overcalls } = facts;
+    if (
+      misclassifiedDefects != null &&
+      (!count(misclassifiedDefects) ||
+        misclassifiedDefects < missed ||
+        misclassifiedDefects > defects)
+    )
+      return false;
     if (!count(defects) || !count(missed) || missed > defects) return false;
     if (missedLocations != null && (!count(missedLocations) || missedLocations > defects))
       return false;
@@ -58,21 +57,19 @@ export function readableCriterion(criterion: PassCriterion, modelId: string | nu
     if (overcalls != null && (!count(overcalls) || (total != null && overcalls > total - defects)))
       return false;
   }
+  // 모델 선택에 쓰지 않은 시험 사진으로 잰 평가만 기준을 충족한다. 서버의 판단(certification)과도 같아야 한다.
   const meets =
-    !!facts && facts.defects >= minimumDefects && !facts.missed && !facts.missedLocations;
+    !!facts &&
+    facts.split === 'test' &&
+    facts.defects >= minimumDefects &&
+    !facts.selectionMissed &&
+    !facts.missed &&
+    !facts.missedLocations &&
+    !facts.misclassifiedDefects;
+  if (criterion.certification && criterion.certification.met !== meets) return false;
   if ((rule === 'stored_evaluation') !== meets) return false;
-  switch (rule) {
-    case 'held':
-      return !exceptionEnabled && !reason && !exceptionReason;
-    case 'stored_evaluation':
-      return !reason && (!exceptionReason || exceptionEnabled === true);
-    case 'manager_exception':
-      return exceptionEnabled !== false && !!reason;
-    case 'legacy_allowance':
-      return exceptionEnabled !== false;
-    default:
-      return false;
-  }
+  // 담당자 예외와 이전 설치의 허용은 어떤 유형에서도 더 이상 합격 기준이 아니다.
+  return (rule === 'held' || rule === 'stored_evaluation') && !reason;
 }
 
 /** 운영 기준은 15초, 프로젝트 근거는 30초마다 읽는다. 양쪽에서 확인한 값만 서로 대조한다. */
@@ -84,8 +81,9 @@ export function criterionConflict(
   const summary = e.passCriterion;
   if (!current) return !!summary;
   if (!readableCriterion(current, modelId)) return true;
-  if (e.reason && e.override && !hasException(current)) return true;
   if (!summary) return false;
+  // 어떤 유형에도 허용은 없다. 근거 쪽이 허용 상태나 허용 사유를 말하면 기준과 맞지 않는 것으로 본다.
+  if (summary.exceptionEnabled || summary.exceptionReason) return true;
   if (
     (summary.ruleRevision != null && summary.ruleRevision !== (current.ruleRevision ?? 0)) ||
     (summary.approvalRevision != null && summary.approvalRevision !== current.approvalRevision) ||
@@ -96,20 +94,21 @@ export function criterionConflict(
     return true;
   if (summary.minimumDefects !== undefined && summary.minimumDefects !== current.minimumDefects)
     return true;
-  if (
-    summary.exceptionEnabled !== undefined &&
-    summary.exceptionEnabled !== current.exceptionEnabled
-  )
-    return true;
-  if (summary.exceptionReason !== undefined && summary.exceptionReason !== current.exceptionReason)
-    return true;
   if (summary.facts === undefined) return false;
   if (!summary.facts || !current.facts) return summary.facts !== current.facts;
   const previous = summary.facts,
     now = current.facts;
-  return (['defects', 'missed', 'missedLocations', 'total', 'overcalls', 'split'] as const).some(
-    (k) => (previous[k] ?? null) !== (now[k] ?? null),
-  );
+  return (
+    [
+      'defects',
+      'missed',
+      'missedLocations',
+      'misclassifiedDefects',
+      'total',
+      'overcalls',
+      'split',
+    ] as const
+  ).some((k) => (previous[k] ?? null) !== (now[k] ?? null));
 }
 
 export interface CriterionDraft {
@@ -118,24 +117,26 @@ export interface CriterionDraft {
   releaseRevision?: string;
   count: string;
   reason: string;
-  allow: boolean;
 }
 
-/** 수량의 자릿수를 잃거나 기존 명시적 허용을 새 서면 예외로 바꿔서 보내지 않는다. */
+/** 저장 평가의 최소 불량 장수는 누구도 이보다 적게 정할 수 없다 (서버 designation.MINIMUM_FLOOR). */
+export const MINIMUM_FLOOR = 30;
+
+/** 수량의 자릿수를 잃지 않고 보낸다. 자동 합격 허용은 어떤 유형에서도 요청하지 않는다. */
 export function criterionChange(draft: CriterionDraft, modelId: string | null) {
-  const { reviewed, revision, count, reason, allow } = draft;
+  const { reviewed, revision, count, reason } = draft;
   const previous = reviewed.minimumDefects;
   const n = count === '' ? previous : Number(count);
   const issue =
-    count !== '' && (!/^[0-9]+$/.test(count) || n < 1)
+    count !== '' && !/^[0-9]+$/.test(count)
       ? 'digits'
       : count !== '' && !Number.isSafeInteger(n)
         ? 'tooMany'
-        : null;
+        : count !== '' && n < MINIMUM_FLOOR
+          ? 'belowFloor'
+          : null;
   const changedMinimum = !issue && n !== previous;
-  const wasAllowed = hasException(reviewed);
-  const changedException = !!modelId && wasAllowed !== allow;
-  const changed = changedMinimum || changedException;
+  const changed = changedMinimum;
   const reasonIssue =
     Array.from(reason).length > 500
       ? 'reasonLimit'
@@ -156,14 +157,13 @@ export function criterionChange(draft: CriterionDraft, modelId: string | null) {
           ...(reviewed.regionRevision != null || reviewed.ruleRevision != null
             ? { expectedRegionRevision: reviewed.regionRevision ?? 0 }
             : {}),
-          ...(draft.releaseRevision && (allow || n < previous)
+          ...(draft.releaseRevision && n < previous
             ? { expectedReleaseRevision: draft.releaseRevision }
             : {}),
           reason: reason.trim(),
           ...(changedMinimum ? { minimumDefects: n } : {}),
-          ...(changedException ? { allowException: allow } : {}),
         }
       : null;
-  const confirmation = allow ? (wasAllowed ? 'keep' : 'release') : n < previous ? 'relax' : null;
+  const confirmation = n < previous ? 'relax' : null;
   return { input, issue, reasonIssue, changed, confirmation } as const;
 }

@@ -5,6 +5,7 @@ from functools import cached_property
 import json
 import os
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -29,6 +30,18 @@ class Detector:
         self.root = root
         self.project = project
         self.meta = json.loads((root / "model_meta.json").read_text(encoding='utf-8'))
+
+    @property
+    def overflow_score(self):
+        """The overflow score of the last photo this thread predicted: line photos may share one detector."""
+        return getattr(self._calls(), "overflow_score", None)
+
+    @overflow_score.setter
+    def overflow_score(self, value):
+        self._calls().overflow_score = value
+
+    def _calls(self):
+        return self.__dict__.setdefault("_per_thread", threading.local())
 
     @cached_property
     def session(self):
@@ -69,7 +82,8 @@ class Detector:
             raise ValueError("평가 파일을 확인하십시오.")
         if path.is_file():
             saved = json.loads(path.read_text(encoding="utf-8"))
-            if saved.get("inclusiveCutoff") and saved.get("confidenceThreshold") == cutoff:
+            if (saved.get("inclusiveCutoff") and saved.get("confidenceThreshold") == cutoff
+                    and (saved.get("split") == "test" or not self._recipe().get("heldOutRows"))):
                 return saved
         result = self.evaluate(cutoff)
         fd, temporary = tempfile.mkstemp(dir=self.root)
@@ -81,14 +95,33 @@ class Detector:
             Path(temporary).unlink(missing_ok=True)
         return result
 
+    def _recipe(self):
+        return json.loads((self.root / "getitune-input.json").read_text(encoding="utf-8"))
+
     def evaluate(self, cutoff=None):
+        """Measure the test photos when the training kept some apart, else the validation photos.
+
+        The validation photos chose the checkpoint and the cutoff. Their scores (``validationScores``) and figures
+        (``validation``) are always kept beside the shown ones: rankings and cutoff previews read only those."""
+        validation = self.evaluate_split("val", cutoff)
+        recipe = self._recipe()
+        if not recipe.get("heldOutRows"):
+            return validation
+        test = self.evaluate_split("test", cutoff)
+        scores = test.pop("validationScores")
+        return dict(test, usedForSelection=False, testScores=scores, validationScores=validation["validationScores"],
+                    validation={key: validation[key] for key in (
+                        "split", "usedForSelection", "perClass", "truncatedPhotos", "countsComplete", "defectivePhotos",
+                        "photosWithMatchedDefect", "totalPhotos")})
+
+    def evaluate_split(self, cohort, cutoff=None):
         from backend.api.v2.verdict import detection_threshold
         cutoff = detection_threshold(self.meta, cutoff)
         classes = self.meta["classes"]
         counts = {c: dict(found=0, missed=0, false=0) for c in classes}
         mistakes = []
-        recipe = json.loads((self.root / "getitune-input.json").read_text(encoding="utf-8"))
-        rows = recipe["rows"]
+        recipe = self._recipe()
+        rows = recipe.get("heldOutRows", []) if cohort == "test" else recipe["rows"]
         oriented_rows = []
         total = 0
         limited = 0
@@ -97,7 +130,7 @@ class Detector:
         defective = 0
         found_photos = 0
         for name, truth, split, pid, display in rows:
-            if split != "val":
+            if split != cohort:
                 continue
             path = Path(name).resolve()
             if not path.is_relative_to(
@@ -165,7 +198,7 @@ class Detector:
             from .oriented_metrics import summarize
             extra.update(family="oriented", orientedMetrics=summarize(oriented_rows,classes))
         return dict(
-            **extra, split="val",
+            **extra, split=cohort,
             usedForSelection=True,
             perClass=counts,
             mistakes=mistakes,

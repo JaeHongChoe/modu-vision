@@ -95,21 +95,21 @@ export const weak = {
   },
   /** 검출은 위치(곳), 영역 분할은 영역(개)으로 센다 */
   unit: { detection: '곳', segmentation: '개' },
-  reliableTitle: '검증에서 확인한 점',
+  reliableTitle: (split = '검증') => `${split}에서 확인한 점`,
   unreliableTitle: '추가로 확인할 점',
   verify: '새 사진에서도 불량을 빠짐없이 찾는지 확인하십시오.',
   readingGuide: `위치를 하나 이상 찾은 불량 사진 비율이 ${PHOTO_LOCATION_TARGET * 100}% 미만이거나 개별 불량을 찾은 비율이 ${RELIABLE * 100}% 미만이면 추가 확인을 안내합니다. 이 수치는 자동 합격 기준과 별개입니다.`,
   none: '없음',
   item: {
-    photo: (hit: number, total: number) =>
-      `불량 위치를 찾은 사진: 검증 불량 사진 ${ko(total)}장 중 ${ko(hit)}장에서 불량을 하나 이상 찾았습니다 (${pct(hit, total)}).`,
+    photo: (hit: number, total: number, split = '검증') =>
+      `불량 위치를 찾은 사진: ${split} 불량 사진 ${ko(total)}장 중 ${ko(hit)}장에서 불량을 하나 이상 찾았습니다 (${pct(hit, total)}).`,
     object: (hit: number, total: number, unit: string) =>
       `불량 하나하나의 위치: 불량 ${ko(total)}${unit} 중 ${ko(hit)}${unit}${eul(unit)} 찾았습니다 (${pct(hit, total)}).`,
     falseMarks: (n: number, unit: string, noisy: boolean) => {
       const mark = unit === '곳' ? '박스' : '영역';
       return `정답과 짝이 맞지 않은 ${mark}${unit === '곳' ? '가' : '이'} ${ko(n)}개 있습니다. ${noisy ? '맞게 찾은 수보다 많습니다.' : '같은 불량을 중복으로 표시한 경우도 포함합니다.'}`;
     },
-    noGood: '검증 사진에 양품이 없어 과검출을 확인하지 못했습니다.',
+    noGood: (split = '검증') => `${split} 사진에 양품이 없어 과검출을 확인하지 못했습니다.`,
   },
   /** 사전 학습 기록 한 줄 (사실 줄) */
   pretrainedFact: {

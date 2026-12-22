@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 from . import designation, field_evidence, inspection_region, routes, store
+from .designation import Certification
 
 router = APIRouter(prefix="/projects/{project_id}")
 
@@ -73,11 +74,13 @@ class StoredEvidence(BaseModel):
     split: str | None = None
     defects: int
     missed: int
+    misclassifiedDefects: int | None = None
     missedLocations: int | None = None
     """Detection and segmentation: defective photos whose marked location was not found (separate from missed)."""
     minimum: int
     needed: int
     met: bool
+    certification: Certification | None = None
 
 
 class FieldEvidence(BaseModel):
@@ -177,7 +180,8 @@ def daily_volume(project, now=None):
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return None
-    current = now or datetime.now().astimezone()
+    from .operation_time import server_zone
+    current = now or datetime.now(server_zone())
     zone = current.tzinfo or timezone.utc
     first = current.date() - timedelta(days=RECENT_DAYS - 1)
     after = current.date() + timedelta(days=1)
@@ -283,28 +287,31 @@ def forecast(request, project, model_id):
             # No score can bypass review. This is a policy guarantee, not an estimate from a small sample.
             counts.update(personShareLow=1., personShareHigh=1.)
         out["evaluation"] = counts
-        from .operation_trends import zone_of
-        recent = daily_volume(project, datetime.now(zone_of(request))) if request is not None else daily_volume(project)
+        recent = daily_volume(project)
         photos, days = recent if recent else (EXAMPLE_DAILY_PHOTOS, 0)
         out["daily"] = dict(photos=photos, toPerson=round(photos * counts["personShare"]),
                             toPersonLow=round(photos * counts["personShareLow"]) if counts["personShareLow"] is not None else None,
                             toPersonHigh=round(photos * counts["personShareHigh"]) if counts["personShareHigh"] is not None else None,
                             source="recent" if recent else "example", days=days)
     facts = designation.stored_pass_facts(project, state, model_id)
-    minimum = state.get("autoPassMinimumDefects", designation.DEFAULT_DEFECT_MINIMUM)
+    minimum = designation.minimum_defects(state)
+    certified = designation.certification(facts, minimum, reevaluated=not facts and designation.reevaluated(project, model_id))
     defects = facts["defects"] if facts else 0
+    independent = defects if facts and facts.get("split") == "test" else 0
     missed = facts["missed"] if facts else 0
     located = (facts.get("missedLocations") if facts else None) or 0
+    class_errors = (facts or {}).get("misclassifiedDefects")
     out["stored"] = dict(split=facts.get("split") if facts else None, defects=defects, missed=missed,
+                         **({"misclassifiedDefects": class_errors} if class_errors is not None else {}),
                          **({"missedLocations": facts["missedLocations"]} if facts and facts.get("missedLocations") is not None else {}),
-                         minimum=minimum, needed=max(0, minimum - defects),
-                         met=bool(facts) and not missed and not located and defects >= minimum)
+                         minimum=minimum, needed=max(0, minimum - independent),
+                         met=certified["met"], certification=certified)
     # Only a gate that counts defect bundles a person confirmed has field evidence to report. A detection or
     # segmentation model opens by its stored evaluation alone, so confirming rejects is not offered as a way there.
     if "additionalZeroMissDefectsNeeded" in gate:
         needed = gate.get("additionalZeroMissDefectsNeeded")
         out["field"] = dict(confirmed=int(gate.get("independentDefects") or 0), missed=int(gate.get("independentMisses") or 0),
-                            needed=needed, target=float(gate.get("missRateTarget", state.get("missRateTarget", .05))),
+                            needed=needed, target=float(gate.get("missRateTarget", store.miss_rate_target(state))),
                             waiting=bool((gate.get("fieldEvidence") or {}).get("waitingForReview")),
                             deletedReview=bool((gate.get("fieldEvidence") or {}).get("deletedReview")),
                             met=bool(gate.get("verified")))
@@ -317,13 +324,13 @@ def forecast(request, project, model_id):
         # Current-rule counts alone cannot clear these holds.
         return out
     if not out["stored"]["met"]:
-        if missed or located:
+        if missed or located or class_errors:
             out["fastest"].append("retrain_without_misses")
         if out["stored"]["needed"]:
             out["fastest"].append("add_defects_and_retrain")
-            if labelled and defects:
+            if labelled and independent:
                 # The evaluation keeps the same share of labelled defects when the model is trained again.
-                out["defectPhotosToAdd"] = max(0, math.ceil(minimum * labelled / defects) - labelled)
+                out["defectPhotosToAdd"] = max(0, math.ceil(minimum * labelled / independent) - labelled)
     field = out.get("field")
     if field and not field["deletedReview"] and not field["met"] and held:
         if field["waiting"]:

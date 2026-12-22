@@ -147,45 +147,27 @@ def split_signature(assigned):
     return hashlib.sha256(json.dumps(assigned, sort_keys=True).encode()).hexdigest()
 
 
-def assign_splits(photos, assigned=None, *, masks=False):
-    if not photos:
-        return
-    if assigned is not None:
-        for pid, photo in photos:
-            photo["split"] = assigned[pid]
-        return
-    from .anomaly import part_groups
+def assign_splits(photos, assigned=None, *, masks=False, kept=None, groups=None):
+    """Write the split of the reviewed ``photos`` [(id, photo), ...]: the given one, or the default of ``splits``.
 
-    by_id = dict(photos)
-    groups = part_groups(by_id)
-    # Each training class needs a complete group, including byte-identical photos.
-    labels = {
-        pid: list(p["defectPixels"]) if masks else [b["cls"] for b in p["boxes"]]
-        for pid, p in photos
-    }
-    classes = [{cls for pid in ids for cls in labels[pid]} for ids in groups]
-    covered = set()
-    reserved = set()
-    for index in sorted(range(len(groups)), key=lambda n: -sum(len(labels[pid]) for pid in groups[n])):
-        if classes[index] - covered:
-            reserved.add(index)
-            covered.update(classes[index])
-    # Measure localization on an independent defective group whenever training can spare one.
-    eligible = [i for i in range(len(groups)) if i not in reserved]
-    first_defect = next((i for i in eligible if classes[i]), None)
-    if first_defect is not None:
-        eligible.remove(first_defect)
-        eligible.insert(0, first_defect)
-    remaining = max(1, round(len(photos) * 0.25))
-    validation = set()
-    for index in eligible:
-        validation.add(index)
-        remaining -= len(groups[index])
-        if remaining <= 0:
-            break
-    for index, ids in enumerate(groups):
-        for pid in ids:
-            by_id[pid]["split"] = "val" if index in validation else "train"
+    ``kept`` is the record of earlier trainings, ``groups`` the picture and part groups of the whole project."""
+    if assigned is None:
+        from . import splits
+
+        checked = {pid: dict(photo, reviewed=True) for pid, photo in photos}
+        assigned = splits.assign("segmentation" if masks else "detection", checked, kept or {}, groups=groups)
+    for pid, photo in photos:
+        photo["split"] = assigned[pid]
+
+
+def assign_state(state, photos, assigned=None, *, masks=False):
+    """``assign_splits`` with the record and the groups of the project the photos belong to."""
+    from . import splits
+
+    if assigned is None:
+        assign_splits(photos, masks=masks, kept=splits.record(state), groups=splits.part_groups(state["photos"]))
+    else:
+        assign_splits(photos, assigned)
 
 
 def training_geometry(photos):
@@ -215,16 +197,17 @@ def snapshot(project, state, assigned=None):
     check_training_reviews(project, state)
     photos = [(pid, p) for pid, p in sorted(state["photos"].items()) if p["reviewed"]]
     classes = sorted({b["cls"] for _, p in photos for b in p["boxes"]})
-    assign_splits(photos, assigned)
+    assign_state(state, photos, assigned)
     actual = {pid: p["split"] for pid, p in photos}
     inputs = store.v2_dir(project) / "family-inputs"
     inputs.mkdir(exist_ok=True)
-    root = inputs / ("detection-v3-" + signature(state) + "-" + split_signature(actual))
+    root = inputs / ("detection-v4-" + signature(state) + "-" + split_signature(actual))
     if root.is_dir():
         return root
     temp = Path(tempfile.mkdtemp(dir=root.parent))
     try:
-        for split in (("train", "val", "test") if assigned else ("train", "val")):
+        # A test part is written whenever the project has one: the finished detector is measured on it.
+        for split in ("train", "val", *(["test"] if "test" in actual.values() else [])):
             folder = temp / "images" / split
             folder.mkdir(parents=True)
             rows, annotations = [], []

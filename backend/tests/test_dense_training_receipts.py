@@ -47,9 +47,13 @@ def test_validation_recall_keeps_photo_and_object_denominators_separate():
         dict(split="val", defective=False, perClass={"pit": dict(found=0, missed=0, false=1)}),
         dict(split="test", defective=True, perClass={"pit": dict(found=10, missed=0, false=0)}),
     ]
-    counts = segmentation_counts(rows)
+    counts = segmentation_counts(rows, "val")
     expected = dict(photo=dict(hit=1, total=2, rate=.5), object=dict(hit=1, total=3, rate=1/3))
-    assert validation_recall("segmentation", {"photos": rows}, counts) == expected
+    assert validation_recall("segmentation", {"photos": rows}, counts, "val") == expected
+    # Test photos are the ones shown whenever a model has some; the two cohorts are never added up.
+    held_out = dict(photo=dict(hit=1, total=1, rate=1), object=dict(hit=10, total=10, rate=1))
+    assert validation_recall("segmentation", {"photos": rows}, segmentation_counts(rows)) == held_out
+    assert validation_recall("segmentation", {"photos": rows[:3]}, segmentation_counts(rows[:3])) == expected
     assert validation_recall("detection", dict(photosWithMatchedDefect=1, defectivePhotos=2), counts) == expected
     assert validation_recall("detection", dict(photosWithMatchedDefect=0, defectivePhotos=0), {}) == {
         "photo": dict(hit=0, total=0, rate=None), "object": dict(hit=0, total=0, rate=None),

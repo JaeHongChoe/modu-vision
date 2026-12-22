@@ -6,6 +6,19 @@ from backend.engine.training_recipes import PINNED_WEIGHTS
 from . import field_evidence, store
 
 
+def shown_scores(evaluation):
+    """[(defective, highest score, overflow score), ...] of the photos the evaluation shows."""
+    return evaluation.get("testScores" if evaluation.get("split") == "test" else "validationScores") or ()
+
+
+def validation_part(evaluation):
+    """The same evaluation on the photos that chose the checkpoint. Rankings and cutoff previews read only this."""
+    if "validation" not in evaluation:
+        return evaluation
+    return {**{key: value for key, value in evaluation.items() if key not in ("testScores", "mistakes")},
+            **evaluation["validation"]}
+
+
 def limited_photos(evaluation):
     """Both legacy and current evaluations must cover the whole review band.
 
@@ -17,7 +30,7 @@ def limited_photos(evaluation):
     if threshold is None:
         return reported
     floor = min(threshold, max(.3, threshold - .2))
-    limited = sum(row[2] is not None and row[2] >= floor for row in evaluation.get("validationScores") or ())
+    limited = sum(row[2] is not None and row[2] >= floor for row in shown_scores(evaluation))
     return max(limited, reported)
 
 
@@ -33,6 +46,17 @@ def sufficient_localization(counts):
     found = sum(c["found"] for c in counts.values())
     total = found + sum(c["missed"] for c in counts.values())
     return found > total * .1
+
+
+def weaker_counts(evaluation):
+    """The counts the operating gate judges: a model that locates too little in either cohort stays held."""
+    chosen = detection_counts(validation_part(evaluation))
+    return detection_counts(evaluation) if sufficient_localization(chosen) else chosen
+
+
+def weaker_segmentation_counts(rows):
+    chosen = segmentation_counts(rows, "val")
+    return segmentation_counts(rows) if sufficient_localization(chosen) else chosen
 
 
 def policy(project, model_id, state, counts):
@@ -58,13 +82,19 @@ def policy(project, model_id, state, counts):
     return field_evidence.apply(project, model_id, state, facts)
 
 
-def segmentation_counts(rows):
-    values = [c for row in rows if row["split"] == "val" for c in row["perClass"].values()]
+def shown_split(rows):
+    """Test photos chose nothing, so they are what is shown whenever a model has some."""
+    return "test" if any(row["split"] == "test" for row in rows) else "val"
+
+
+def segmentation_counts(rows, split=None):
+    split = split or shown_split(rows)
+    values = [c for row in rows if row["split"] == split for c in row["perClass"].values()]
     return {"all": {key: sum(c[key] for c in values) for key in ("found", "missed")}}
 
 
-def validation_recall(task, result, counts):
-    """Report matched targets using the evaluator's already matched counts."""
+def validation_recall(task, result, counts, split=None):
+    """Report matched targets of the shown photos using the evaluator's already matched counts."""
     def rate(hit, total):
         return dict(hit=hit, total=total, rate=hit / total if total else None)
 
@@ -74,7 +104,9 @@ def validation_recall(task, result, counts):
         hit, total = result.get("photosWithMatchedDefect"), result.get("defectivePhotos")
         photos = rate(hit, total) if hit is not None and total is not None else None
     else:
-        defects = [row for row in result.get("photos", []) if row["split"] == "val" and row["defective"]]
+        rows = result.get("photos", [])
+        split = split or shown_split(rows)
+        defects = [row for row in rows if row["split"] == split and row["defective"]]
         hits = sum(any(c["found"] for c in row["perClass"].values()) for row in defects)
         photos = rate(hits, len(defects))
     found = sum(c["found"] for c in counts.values())
@@ -89,10 +121,10 @@ def current(project, model_id, state):
         counts = {}
         if path.is_file() and not path.is_symlink():
             from backend.engine.getitune_detection import Detector
-            counts = detection_counts(Detector(project, model_id).saved_evaluation(state.get("review_threshold")))
+            counts = weaker_counts(Detector(project, model_id).saved_evaluation(state.get("review_threshold")))
     else:
         path = root / "segmentation-results.json"
-        counts = segmentation_counts(json.loads(path.read_text(encoding="utf-8"))) if path.is_file() else {}
+        counts = weaker_segmentation_counts(json.loads(path.read_text(encoding="utf-8"))) if path.is_file() else {}
     return policy(project, model_id, state, counts)
 
 

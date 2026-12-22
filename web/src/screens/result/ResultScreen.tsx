@@ -31,6 +31,7 @@ import { PatchReview } from './PatchReview';
 import { ReviewView } from './ReviewView';
 import { ImproveEntry } from '../train/ImproveEntry';
 import { SegmentationReview } from './SegmentationReview';
+import { StoredEvidenceNotice } from './StoredEvidenceNotice';
 import { ReadingResult } from '../reading/ReadingResult';
 import { EnhancementResult } from '../enhancement/EnhancementResult';
 import { ImpactView } from '../enhancement/ImpactView';
@@ -214,6 +215,15 @@ function GenericResultScreen() {
           modelId={project.data.activeModelId ?? project.data.latestModelId}
         />
       </div>
+      <StoredEvidenceNotice
+        projectId={projectId}
+        modelId={
+          data.selection?.modelId ??
+          project.data.activeModelId ??
+          project.data.latestModelId ??
+          null
+        }
+      />
       {view}
       <div className="result-improve">
         <ImproveEntry project={project.data} />

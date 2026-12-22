@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
 from backend.engine.synthetic_defects import sample, tile_roi
-from . import store
+from . import splits, store
 from .errors import ApiV2Error, not_found
 from .synthesis_options import Synthesis
 from .training_options import apply_split
@@ -56,18 +56,15 @@ def _check_task(project):
 
 
 def _training_ids(project, state):
-    # Small projects can switch split ratios after an import. A previously
-    # held-out photo remains protected even if reassignment now says train.
-    count = sum(
-        bool(p.get("label") or p.get("reviewed")) for p in state["photos"].values()
-    )
-    split = state.get("customSplit") or dict(
-        ratios=[0.7, 0.15, 0.15] if count >= 30 else [0.75, 0.25, 0], seed=42
-    )
+    # A previously held-out photo remains protected even if reassignment now says train.
     previous_held = {
         pid for pid, p in state["photos"].items() if p.get("split") in ("val", "test")
     }
-    assigned = apply_split(project, state, **split)
+    if state.get("customSplit"):
+        assigned = apply_split(project, state, **state["customSplit"])
+    else:
+        assigned = splits.assign(project["task"], state["photos"], splits.record(state),
+                                 sticky=project["task"] == "classification")
 
     return {pid for pid, split in assigned.items() if split == "train"} - previous_held
 
@@ -87,18 +84,20 @@ def _confirmed_good(photo, normal):
 def _split_inputs(db, state):
     """Use the same grouping inputs as generation without loading masks or job results."""
     state["jobs"] = {
-        jid: {"kind": kind}
-        for jid, kind in db.execute("SELECT id,json_extract(body,'$.kind') FROM jobs")
+        jid: {"kind": kind, "inputReference": reference}
+        for jid, kind, reference in db.execute(
+            "SELECT id,json_extract(body,'$.kind'),json_extract(body,'$.inputReference') FROM jobs")
     }
     state["photos"] = {}
     for pid, label, split, digest, detail in db.execute(
         """SELECT id, label, split, digest,
-                  json_extract(body,'$.file','$.groupKey','$.reviewed','$.boxes','$.defectPixels')
+                  json_extract(body,'$.file','$.groupKey','$.reviewed','$.boxes','$.defectPixels',
+                               '$.pixelSha256')
            FROM photos ORDER BY added,id"""
     ):
-        name, group, reviewed, boxes, pixels = json.loads(detail)
+        name, group, reviewed, boxes, pixels, picture = json.loads(detail)
         state["photos"][pid] = dict(
-            file=name, label=label, split=split, sha256=digest, groupKey=group,
+            file=name, label=label, split=split, sha256=digest, pixelSha256=picture, groupKey=group,
             reviewed=reviewed, boxes=boxes or [], defectPixels=pixels or {},
         )
 
