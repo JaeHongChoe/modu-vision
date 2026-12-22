@@ -30,7 +30,8 @@ review queue and the line's resend with the photo's bytes and file name, and che
 
 - an inspected photo the model passed: every sequence up to ``REAL_PHOTO_DEPTH`` (four) steps, with the
   second person's disagreement and the manager's settlement;
-- a photo that repeats a person's pass: two steps, with the original rejected;
+- a photo of the same picture as a person's agreed pass in an earlier inspection: two steps (C1: no pass is
+  repeated, so it waits for a person; before the cut it repeated the pass and its original could be rejected);
 - histories an earlier version left in an inspection, read by the first start after the upgrade: two steps
   from each (no second check: that version's decisions were never sampled);
 - a line record: ``REAL_DEPTH`` (three) steps from the model's pass, two from each earlier version's record
@@ -250,12 +251,8 @@ class Photo:
             if kind == verdicts.DISAGREE:
                 event.update(verdict=verdict, sorting=sorting, via="second" if name == "disagree" else "undo")
             self.append(**event)
-            after = verdicts.fold(self.events)
-            if (kind == verdicts.UNDO and after["kind"] == "decided" and verdicts.passes(after["decision"])
-                    and not self.source_ok):
-                # Rule 6: the same picture was rejected elsewhere (the original of this repeat) when the undo
-                # brought a pass back.
-                self.events[-1]["held"] = dict(sourceRun=self.base["source"]["sourceRun"], decision="NG")
+            # C2 (adjusted by the worker): an undo never brings a pass back (rule 6 of ``verdicts.photo``), so the
+            # route no longer records what stood against a restored pass; neither does this model.
         elif name == "source_rejected":
             if not self.base["source"] or not self.source_ok:
                 return False
@@ -362,10 +359,15 @@ def _at(clock):
 
 
 class CheckedPhoto(Photo):
-    """An inspected photo with the two-person check (R5-1, R5-2): the project's percentage and its record of
-    changes, a second person's agreement, and a repeat of the photo's decision in another inspection. Whether a
-    person's pass waits is what the product derives (``review_claims.inspection_check_outcome`` over the record
-    of changes); whether the repeat still stands is ``carried.supported`` over the ledger the decisions give."""
+    """An inspected photo with the two-person check: the project's setting and its record of changes, a second
+    person's agreement, and a repeat of the photo's decision in another inspection. Whether a person's pass waits
+    is what the product derives (``review_claims.inspection_check_outcome``); whether the repeat still stands is
+    ``carried.supported`` over the ledger the decisions give.
+
+    Adjusted by the worker for the cut: C3 leaves the check off (0) or on for every pass (100), with no draw and
+    no history of rates, so R5-1's ratchet (a pass that waited once waits whatever the percentage did since) no
+    longer exists; turning the check off is a recorded manager's act after which one person's pass is final.
+    C1: no pass is repeated, so a repeat of this photo's pass never stands."""
 
     def __init__(self, base):
         self.percent = 0
@@ -417,8 +419,7 @@ class CheckedPhoto(Photo):
             event, user = self.decision(), action[1]
             if event is None or self.outcome() != "pending" or user == event["actor"]:
                 return False
-            drawn = review_claims.second_key("inspection", f"{RUN}-1", event["rev"],
-                                             review_claims.draw_percent(self.state(), event["at"]))
+            drawn = review_claims.second_key("inspection", f"{RUN}-1", event["rev"], review_claims.percent(self.state()))
             key = f"second/{drawn}"
             self.seq += 1
             self.results[key] = dict(who=user, action="agree", kind="second", source="inspection", id=key, item=key,
@@ -457,10 +458,13 @@ class CheckedPhoto(Photo):
         if event is not None and verdicts.passes(event):
             if outcome in review_claims.UNCONFIRMED:
                 self.waited.add(event["rev"])
-            elif event["rev"] in self.waited:
-                # R5-1: a decision that waited once waits until a different person agrees, whatever the
-                # percentage did since.
-                assert outcome == "agreed", (path, outcome, self.percent)
+            if self.percent == 100:
+                # C3: with the check on, a person's pass counts only once a different person agreed.
+                assert outcome == "agreed" or outcome in review_claims.UNCONFIRMED, (path, outcome)
+                assert not self.counted() or outcome == "agreed", (path, outcome)
+            else:
+                # C3: with the check off, nothing waits for a second person (turning it off was recorded).
+                assert outcome is None, (path, outcome)
         if outcome == "agreed":
             check = next(iter(r for r in self.results.values() if r["firstReviewer"] == event["actor"]), None)
             assert check and verdicts.two_people(check["firstReviewer"], check["who"]), (path, check)
@@ -471,8 +475,8 @@ class CheckedPhoto(Photo):
                 stands = carried.supported(db, (COPY_RUN, 1, RUN, 1, "p", "OK", 0, 0), (), state=self.state()) is None
             finally:
                 db.close()
-            if stands:
-                assert self.counted(), (path, self.stored, outcome)
+            # C1 (adjusted by the worker): no pass is repeated, whatever the original says (``PASS_NOT_CARRIED``).
+            assert not stands, (path, self.stored, outcome)
 
 
 CHECK_ACTIONS = ([("decide", person, verdict) for person in PEOPLE for verdict in ("OK", "NG")]
@@ -501,9 +505,10 @@ def _walk_checked(base):
 
 
 def test_every_sequence_with_the_two_person_percentage_and_a_repeat_keeps_the_rules():
-    """Confirm at 0%, a copy, a raise to 100%, a lower to 0%, a second person's agreement and the undo, in every
-    order up to ``CHECK_DEPTH`` steps (R5-1, R5-2): a pass that waited once never counts again before a different
-    person agrees, and a repeat never stands on a pass that does not count."""
+    """Confirm with the check off, a copy, turning it on, turning it off, a second person's agreement and the undo,
+    in every order up to ``CHECK_DEPTH`` steps: with the check on a pass counts only after a different person
+    agreed (C3), and a repeat of a pass never stands (C1). Adjusted by the worker: R5-1's ratchet was removed by
+    C3 (see ``CheckedPhoto``)."""
     started = time.monotonic()
     counts = {base: _walk_checked(base) for base in ("model_pass", "model_review")}
     assert all(count > 1000 for count in counts.values()), counts
@@ -567,28 +572,12 @@ LEGACY_LINES = ("legacy_unreadable", "legacy_undo", "legacy_override", "legacy_s
 UNNAMED_LINES = ("legacy_missing_first", "legacy_empty_second")
 
 
-def _line_ledger(pixels, rejected):
-    """The ledger of the pure tier, for the route's own comparison of a revived pass (``restore_held``): the line
-    record's picture and, when a person rejected the same picture in a folder inspection, that reject."""
-    db = sqlite3.connect(":memory:")
-    db.row_factory = sqlite3.Row
-    db.execute("attach ':memory:' as mes")
-    db.execute("create table if not exists mes.decisions(id text primary key, body text)")
-    carried.schema(db)
-    db.execute("insert into mes.line_words(id,pixels) values('L',?)", (pixels,))
-    if rejected:
-        db.execute("insert into mes.photo_decisions values(?,?,?,?,?,?,?,?,?)",
-                   ("f" * 32, 1, pixels, "part.png", "NG", 1, 0, 0, "fp"))
-    return db
-
-
 class Line:
     def __init__(self, kind, percent, names=None):
         self.item = _line_item(kind, names)
         self.percent = percent
         self.source_ok = True
         self.contradicted = False   # a person rejected the same picture in a folder inspection
-        self.revived_over = False   # ... already when the latest undo brought a pass back
         if carried.unlinked_line(self.item):
             # The upgrade check (``carried.adopt_lines``): nothing names what this pass repeated, so it is
             # taken back and waits for a person.
@@ -598,10 +587,16 @@ class Line:
     def derive_and_store(self, contradicted=False):
         carried.keep_line_base(self.item)
         carried.freeze_line(self.item)
-        out = verdicts.line(self.item, source_stands=self.source_ok, contradicted=contradicted)
+        # C1 (adjusted by the worker): a first answer that repeated another record's pass does not stand, whatever
+        # its original says (``carried.derive_line``: ``PASS_NOT_CARRIED``; the first start ends it the same way).
+        base = verdicts.line_base(self.item)
+        ended = (base["verdict"] == "합격" and base["carried"] and not self.item.get("sourceDecisionChanged")
+                 and carried.carries_pass((base["carried"] or {}).get("decision"), False))
+        stands = self.source_ok and not ended
+        out = verdicts.line(self.item, source_stands=stands, contradicted=contradicted)
         if out["withdraw"]:
-            carried._mark_return(None, self.item, out["withdraw"], at="t")
-            out = verdicts.line(self.item, source_stands=self.source_ok, contradicted=contradicted)
+            carried._mark_return(None, self.item, carried.PASS_NOT_CARRIED if ended else out["withdraw"], at="t")
+            out = verdicts.line(self.item, source_stands=stands, contradicted=contradicted)
         carried._apply_line(self.item, out, "anomaly")
         return out
 
@@ -622,19 +617,8 @@ class Line:
                 return False
             event["at"] = f"t{len(self.item['overrideHistory']) + 1}"
             self.item["overrideHistory"].append(event)
-            if verdict is None:
-                # The route's comparison when an undo brings a pass back (``confirm_line``, rule 8): a pass revived
-                # this way is not a pass a person just gave. It compares the facts of that moment.
-                self.revived_over = self.contradicted
-                out = self.derive_and_store()
-                db = _line_ledger("p", self.contradicted)
-                try:
-                    held = line_inference.restore_held(db, dict(secondCheckPercent=self.percent), self.item, out,
-                                                       "L", event)
-                finally:
-                    db.close()
-                if held:
-                    event["act"]["held"] = held
+            # C2 (adjusted by the worker): an undo never brings a pass back (rule 6 of ``verdicts.line``), so the
+            # route's comparison of a revived pass (``restore_held``) is gone; nothing more is recorded here.
         elif name == "settle":
             # A manager settles a disagreement on the record (``settle_line``), with a written reason.
             _, user, verdict = action
@@ -683,18 +667,18 @@ class Line:
                 assert item["humanVerdict"] == "OK" or (item.get("carriedDecision") and self.source_ok), (path, item)  # 2
         if item.get("carriedDecision"):
             assert self.source_ok and not item.get("sourceDecisionChanged"), (path, item)            # 2
+        if passing:
+            assert not item.get("carriedDecision"), (path, item)                                     # C1
         if passing and (item.get("lineSecondCheck") or {}).get("state") == "agreed":
             check = item["lineSecondCheck"]
             assert verdicts.two_people(check.get("first"), check.get("second")), (path, check)       # rule 7
         if self.answer() == "합격":
             assert passing, path                                                                     # 3
             standing = verdicts.line(item)["standing"]
-            if standing["restored"] and standing["kind"] == "decided" and standing["decision"]["kind"] == verdicts.DECIDE:
-                # A pass an undo brought back is answered only when a pass given then would have been (rule 8). A
-                # reject of the same picture made later does not take a person's own pass back (checked below).
-                assert not self.revived_over, (path, item)
-                drawn = any(isinstance(e, dict) and e.get("secondCheck") for e in item["overrideHistory"])
-                assert standing["agreed"] or standing["decision"].get("confirms") or not drawn, (path, item)
+            # C2 (adjusted by the worker): a pass an undo brought back is never answered (rule 6); before the cut it
+            # was answered when a pass given then would have been (rule 8).
+            assert not (standing["restored"] and standing["kind"] == "decided"
+                        and verdicts.passes(standing["decision"])), (path, item)
             if self.contradicted:
                 # Over a person's reject of the same picture only a person's own pass of this record answers
                 # pass: never the model's pass, nor a confirmation of it.
@@ -1050,7 +1034,9 @@ def test_real_stack_every_sequence_on_a_photo_that_repeats_a_persons_pass(team, 
     clients = _people(app, api, base, monkeypatch)
     stand_in(monkeypatch, held_pass)
     api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
-    paths = _paths(Photo("repeat_pass"), REAL_PHOTO_ACTIONS + [("source_rejected",)], 2)
+    # C1 (adjusted by the worker): no pass is repeated. The photo that repeated its original's pass before the cut
+    # now holds the model's held result and waits for a person, so the sequences start there.
+    paths = _paths(Photo("model_review"), REAL_PHOTO_ACTIONS, 2)
     names = [f"part-{index}.png" for index in range(len(paths))]
     source = upload(api, base, names)
     source_summary = terminal(api, source)
@@ -1069,11 +1055,11 @@ def test_real_stack_every_sequence_on_a_photo_that_repeats_a_persons_pass(team, 
             assert answer.is_success, answer.text
     run = upload(api, base, names)
     summary = dict(terminal(api, run), source=source_summary)
-    models = {pid: (Photo("repeat_pass"), []) for pid in range(1, len(paths) + 1)}
+    models = {pid: (Photo("model_review"), []) for pid in range(1, len(paths) + 1)}
     items = api.get(run + "/photos", params=dict(limit=500)).json()["items"]
-    assert all(item["decisionSourceRun"] for item in items), items   # every photo repeats its original
-    for model, _ in models.values():
-        model.base.update(reviewer="admin")
+    # The new safe outcome: nothing repeats its original's pass; every photo waits for a person.
+    assert not any(item["decisionSourceRun"] or item["decision"] for item in items), items
+    assert api.get(run).json()["counts"].get("OK", 0) == 0
     timings = _lockstep(clients, base, project, run, summary, paths, models, source_run=source)
     timings.sort()
     print(f"real repeat sequences: {len(paths)} paths, median {timings[len(timings) // 2] * 1000:.0f} ms")

@@ -139,18 +139,18 @@ def test_watch_repeats_a_persons_pass_and_takes_it_back_when_the_original_change
     api, base, _, start, drop, copies = watching
     first, summary = decided_before(api, base, 200)
     run = start()
-    # The same pixels arrive in the watch: the person's pass is repeated and copied as a pass.
+    # C1 (adjusted by the worker): no pass is carried. The same pixels arrive in the watch and wait for a person; the
+    # copy goes to 재검. Before the cut the person's pass was repeated and copied as a pass.
     drop("a.png", 200, "a")
     until(lambda: api.get(run).json()["processed"] == 1)
     arrived = api.get(run + "/photos").json()["items"][0]
-    assert arrived["decision"] == "OK" and arrived["decisionSourceRun"] == first.rsplit("/", 1)[1]
-    until(lambda: copies() == {"합격": ["a.png"]})
-    assert passed(api, run) == 1
-    # The inspector takes the first pass back. The repeat returns to review at once, inside the running watch.
+    assert arrived["decision"] is None and not arrived.get("decisionSourceRun")
+    until(lambda: copies() == {"재검": ["a.png"]})
+    assert passed(api, run) == 0
+    # The inspector takes the first pass back; the photo in the watch was never a pass and stays as it was.
     assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
     arrived = api.get(run + "/photos").json()["items"][0]
-    assert arrived["decision"] is None and arrived["needsReview"] and arrived["returnedFor"] == "source_decision_changed"
-    assert passed(api, run) == 0
+    assert arrived["decision"] is None and passed(api, run) == 0
     # The next arrival of the same pixels repeats the reject, not the withdrawn pass.
     drop("b.png", 200, "b")
     until(lambda: api.get(run).json()["processed"] == 2)
@@ -182,16 +182,18 @@ def test_live_copy_leaves_the_pass_folder_in_the_same_operation_as_the_pass(watc
         assert decide(api, run, summary, 1, "NG", 0, override=True).status_code == 200
         reason = "decision_changed"
     else:
+        # C1 (adjusted by the worker): no pass is carried, so the repeat never reaches the pass folder: the photo is
+        # copied to 재검 at once and the reject of its original has nothing to move.
         first, summary = decided_before(api, base, 200)
         run = start()
         drop("a.png", 200, "a")
-        until(lambda: copies() == {"합격": ["a.png"]})
+        until(lambda: copies() == {"재검": ["a.png"]})
         assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
-        # The request marked the repeat as a review and answered; its file and its copy follow at once,
-        # without waiting for the watch's next round.
-        until(lambda: copies() == {"재검": ["a.png"]}, 30)
-        assert api.get(run + "/photos").json()["items"][0]["needsReview"]
-        reason = "source_decision_changed"
+        assert copies() == {"재검": ["a.png"]} and passed(api, run) == 0
+        assert returns(project) == []
+        time.sleep(1)  # several copy passes of the watch change nothing
+        assert copies() == {"재검": ["a.png"]}
+        return
     # A pass rejected in its own inspection: the request that took it back also moved the copy.
     assert copies() == {"재검": ["a.png"]}
     assert passed(api, run) == 0
@@ -215,9 +217,12 @@ def test_a_pass_taken_back_while_its_copy_is_being_written_still_leaves_the_pass
 
     monkeypatch.setattr(inspection, "copy_photo_name", reject_first)
     drop("a.png", 200)
-    until(lambda: copies() == {"재검": ["a.png"]})
+    # R6-25 (adjusted by the worker): the last check and the publication are one step, so the reject made during the
+    # copy is read before anything is visible: the file goes to the reject folder and never passes through the pass
+    # folder, and there is nothing to take back. Before C5 it was published as a pass and then moved to 재검.
+    until(lambda: copies() == {"불합격": ["a.png"]})
     assert rejected == [200] and passed(api, run) == 0
-    assert returns(project) == [("a.png", "sorted", "moved", "changed_before_copy")]
+    assert returns(project) == []
 
 
 def test_a_photo_whose_original_was_gone_at_copy_time_raises_no_missing_copy_notice(watching, monkeypatch):
@@ -416,12 +421,17 @@ def test_upgrade_that_returns_a_stale_repeat_takes_its_copy_out_of_the_pass_fold
     from backend.tests.test_carried_decisions import forget_index, legacy
     api, base, project, start, drop, copies = watching
     first, summary = decided_before(api, base, 200)
-    run = start()
-    drop("a.png", 200, "a")
-    until(lambda: copies() == {"합격": ["a.png"]})
-    stop(api, run)
+    # C1 (adjusted by the worker): an earlier version carried the person's pass into the watch and copied it as a
+    # pass (simulated by letting a pass be carried); this version ends that carry at its first start.
+    with monkeypatch.context() as earlier:
+        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        run = start()
+        drop("a.png", 200, "a")
+        until(lambda: copies() == {"합격": ["a.png"]})
+        stop(api, run)
     # The earlier version changed the original without telling the inspection that repeated it, and moved nothing.
     with monkeypatch.context() as earlier:
+        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
         earlier.setattr(carried, "reindex", lambda *args, **kwargs: None)
         earlier.setattr(carried, "flush", lambda *args, **kwargs: 0)
         assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
@@ -434,14 +444,16 @@ def test_upgrade_that_returns_a_stale_repeat_takes_its_copy_out_of_the_pass_fold
     counted = status["upgradedPassCopies"]
     assert (counted["moved"], counted["missing"], counted["waiting"]) == (1, 0, 0)
     assert copies() == {"재검": ["a.png"]} and passed(api, run) == 0
-    assert returns(project) == [("a.png", "sorted", "moved", "source_decision_changed")]
+    # C1 (adjusted by the worker): the first start ends every carried pass before the changed original is read,
+    # so the record names the ended carry rather than the changed source decision.
+    assert returns(project) == [("a.png", "sorted", "moved", "carried_pass_ended")]
     assert status["passCopyIssues"] is None
     # The step is safe to run again: the index is read from the inspections once more.
     carried.forget(project)
     again = api.get(base + "/operations-status").json()
     assert again["returnedInheritedDecisions"]["count"] == 1 and again["upgradedPassCopies"] == counted
     assert copies() == {"재검": ["a.png"]}
-    assert returns(project) == [("a.png", "sorted", "moved", "source_decision_changed")]
+    assert returns(project) == [("a.png", "sorted", "moved", "carried_pass_ended")]
 
 
 def test_a_region_decision_takes_an_earlier_versions_copy_of_a_rejected_photo_out_of_the_pass_folder(watching, monkeypatch):
@@ -839,31 +851,35 @@ def test_restore_brings_back_decisions_with_their_repeats_and_the_index_keeps_wo
         assert decide(api, first, summary, 1, "OK", 0).status_code == 200
         second = upload(api, base, ["part.png"])
         terminal(api, second)
-        assert passed(api, second) == 1
+        # C1 (adjusted by the worker): no pass is carried; the later inspection waits for a person.
+        assert passed(api, second) == 0 and not photo(api, second).get("decisionSourceRun")
     until(lambda: not inspection._workers, 30)
     archive = tmp_path / "backup.tar.gz"
     team_restore.backup(root, archive)
-    # After the backup the pass is taken back; the repeat returns to review.
+    # After the backup the pass is taken back.
     app, client = site(root)
     with client as api:
         assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
-        assert passed(api, second) == 0 and photo(api, second)["returnedFor"] == "source_decision_changed"
+        assert passed(api, second) == 0
     until(lambda: not inspection._workers, 30)
     # The archive is restored on another path: the state of the backup, exactly, and nothing counted as stale.
     restored = tmp_path / "restored"
     team_restore.restore(restored, archive)
     app, client = site(restored)
     with client as api:
-        assert passed(api, first) == 1 and passed(api, second) == 1
-        assert photo(api, second)["decisionSourceRun"] == first.rsplit("/", 1)[1]
+        assert passed(api, first) == 1 and passed(api, second) == 0
         assert api.get(base + "/operations-status").json()["returnedInheritedDecisions"] is None
         third = upload(api, base, ["part.png"])
         terminal(api, third)
-        assert passed(api, third) == 1  # the restored decision is repeated
+        assert passed(api, third) == 0  # the restored pass is not repeated (C1)
         summary = api.get(first).json()
         assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
-        for run in (second, third):  # and taken back from every repeat, also the one made before the backup
-            assert passed(api, run) == 0 and photo(api, run)["returnedFor"] == "source_decision_changed"
+        # The index keeps working after the restore: the reject is repeated in the next inspection.
+        fourth = upload(api, base, ["part.png"])
+        terminal(api, fourth)
+        assert photo(api, fourth)["decision"] == "NG" and passed(api, fourth) == 0
+        for run in (second, third):
+            assert passed(api, run) == 0
     until(lambda: not inspection._workers, 30)
 
 
@@ -1221,12 +1237,14 @@ def test_line_photos_are_selected_by_the_same_sampling_as_other_photos_when_the_
     from backend.api.v2 import review_claims
 
     api, base, project, send, by, confirm, queued, stored = two_people
-    api.put(base + "/review/settings", json={"secondCheckPercent": 50}).raise_for_status()
+    # C3 (adjusted by the worker): the check is off or every pass, so the mix a 50% draw gave is made by deciding
+    # every other record with the check on and the rest with it off.
     drawn = {}
     for number in range(12):
+        api.put(base + "/review/settings", json={"secondCheckPercent": 0 if number % 2 else 100}).raise_for_status()
         decision = send(f"k-{number}", dot=number)["decisionId"]
         answer = confirm(decision, 0, "OK").json()
-        drawn[number] = selected = bool(review_claims.second_key("line", decision, 1, 50))
+        drawn[number] = selected = not number % 2
         assert (answer["verdict"], answer["reasons"]) == (
             ("재검", ["second_check_pending"]) if selected else ("합격", ["operator_decision"])), decision
         # The draw is stored with the decision.
@@ -1239,7 +1257,7 @@ def test_line_photos_are_selected_by_the_same_sampling_as_other_photos_when_the_
             assert send(f"k-{number}", dot=number)["verdict"] == ("재검" if selected else "합격")
     # A record that was drawn stays drawn. Its inspector takes the pass back and passes it again, and no
     # later draw lets it through, whatever that draw would have said.
-    api.put(base + "/review/settings", json={"secondCheckPercent": 50}).raise_for_status()
+    api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
     draw = review_claims.second_key
     monkeypatch.setattr(review_claims, "second_key",
                         lambda kind, identifier, revision, percent: None if kind == "line" else draw(kind, identifier, revision, percent))

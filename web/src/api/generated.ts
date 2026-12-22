@@ -1926,7 +1926,7 @@ export type InspectionPhoto = {
   defectScore?: number | null;
   decisionRevision: number;
   returnedForDisagreement?: boolean;
-  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "decision_undone" | "legacy_history" | null;
+  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | null;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
   undoRecords?: "undo" | "disagreement" | null;
   disputedDecision?: string | null;
@@ -4376,7 +4376,7 @@ export type SnapshotChoice = {
 };
 
 export type SourceDecisionChanged = {
-  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source";
+  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended";
   at: string;
   carriedDecision?: CarriedDecision | null;
 };
@@ -4852,7 +4852,7 @@ export type WithdrawnLinePass = {
   decisionId: string;
   name?: string | null;
   partId?: string | null;
-  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | null;
+  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | null;
   at?: string | null;
   reviewable?: boolean;
 };

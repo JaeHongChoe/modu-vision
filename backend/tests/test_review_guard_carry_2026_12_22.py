@@ -117,12 +117,19 @@ def test_the_decision_is_carried_once_the_second_person_agreed(team, monkeypatch
     later = upload(api, base, ["a.png"])
     terminal(api, later)
     row = api.get(later + "/photos").json()["items"][0]
-    if not between:
+    if verdict == "OK":
+        # C1 (round 6; adjusted by the worker): no pass is carried, also once agreed. The later inspection has its
+        # own verdict (a held model pass: it waits for a person) and names no source.
+        assert row["decision"] is None and row["decisionSourceRun"] is None and not row.get("previousDecision"), row
+    elif not between:
         assert row["decision"] == verdict and row["decisionSourceRun"] == first.rsplit("/", 1)[1], row
         return
-    # The repeat made while the decision waited is still open, and an open hold follows the photo into later
-    # inspections until a person decides it. Those now name the decision, which is no longer hidden.
-    assert row["decision"] is None and row["needsReview"], row
-    assert (row["previousDecision"] or {}).get("decision") == verdict, row
+    else:
+        # The repeat made while the decision waited is still open, and an open hold follows the photo into later
+        # inspections until a person decides it. Those now name the decision, which is no longer hidden.
+        assert row["decision"] is None and row["needsReview"], row
+        assert (row["previousDecision"] or {}).get("decision") == verdict, row
+    if not between:
+        return
     kept = api.get(waited + "/photos").json()["items"][0]
     assert kept["decision"] is None and kept["needsReview"], kept

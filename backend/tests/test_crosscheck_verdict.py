@@ -181,7 +181,9 @@ def test_reversed_pass_is_not_carried_into_later_inspections(server, monkeypatch
     assert decide(api, first, summary, 1, "OK", 0).status_code == 200
     second = upload(api, base, ["part.png"])
     terminal(api, second)
-    assert passed(api, second) == 1  # the same photo: the person's pass is carried
+    # C1 (adjusted by the worker): no pass is carried, so the carried pass this finding started from no longer
+    # exists. The same photo waits for a person in the later inspection; what follows must keep it that way.
+    assert passed(api, second) == 0 and rows(api, second)["part.png"][2] is None
     # The inspector finds the scratch and takes the pass back in the inspection where it was given.
     if correction == "reject":
         changed = decide(api, first, summary, 1, "NG", 1, override=True)
@@ -236,9 +238,10 @@ def test_latest_human_reject_is_not_replaced_by_an_earlier_pass(server, monkeypa
             clock.setattr(inspection, "datetime", Earlier)
             second = upload(api, base, ["part.png"])
             two = terminal(api, second)
-        # The earlier creation time does not hide the pass: what people decided is not ordered by the clock.
-        assert rows(api, second)["part.png"][2] == "OK"
-        assert decide(api, second, two, 1, "NG", 1).status_code == 200
+        # C1 (adjusted by the worker): no pass is carried, so the later inspection does not repeat the earlier pass
+        # whatever the clock says; the photo waits for a person, who rejects it there (its first decision).
+        assert rows(api, second)["part.png"][2] is None
+        assert decide(api, second, two, 1, "NG", 0).status_code == 200
     third = upload(api, base, ["part.png"])
     terminal(api, third)
     assert passed(api, third) == 0

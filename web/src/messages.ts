@@ -201,6 +201,8 @@ export const errors = {
     revision_required: '화면을 새로 고쳐 사진을 다시 연 뒤 저장하십시오.',
     project_changed:
       '다른 곳에서 프로젝트가 먼저 바뀌어 저장하지 않았습니다. 최신 내용을 다시 불러온 뒤 다시 시도하십시오.',
+    second_check_value:
+      '두 사람 확인은 사용하지 않거나 모든 합격에 사용하는 것만 설정할 수 있습니다. 설정 화면에서 둘 중 하나를 고르십시오.',
     invalid_mask_class: '마스크의 불량 종류를 확인하십시오. 불량 종류는 254개까지입니다.',
     invalid_mask: '마스크의 좌표나 도형이 올바르지 않습니다. 사진 안에서 다시 그리십시오.',
     not_enough_groups:

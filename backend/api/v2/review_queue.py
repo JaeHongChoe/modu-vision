@@ -117,7 +117,10 @@ class ReviewActionView(ClaimView):
 
 
 class Settings(BaseModel):
-    secondCheckPercent: int = Field(ge=0, le=100)
+    # The two-person check (``review_claims``): 0 off, 100 on for every person's pass. The name is kept; no other
+    # value is accepted (``require_check_value``), and a stored value between reads as on.
+    secondCheckPercent: int = Field(ge=0, le=100, description="0: off. 100: every person's pass waits for a second "
+                                    "person who agrees. No other value is accepted.")
     # The second person of an inspection check decides without seeing the first decision or its reason.
     # On unless a manager turns it off. Absent in a request: left as it is.
     secondCheckBlind: bool | None = None
@@ -140,13 +143,13 @@ class ReviewSettingsView(Settings):
 
 
 class RaisePreview(BaseModel):
-    """What raising the two-person percentage to ``secondCheckPercent`` would reach now (``second_check_raise``)."""
+    """What turning the two-person check on (``secondCheckPercent`` 100) would reach now (``second_check_raise``)."""
     secondCheckPercent: int
     current: int
-    waiting: int      # people's passes that start waiting for a second person, and stay waiting if it is lowered
-    passFolder: int   # their watch copies in a pass folder, which move to the review folder
-    copies: int       # their repeats in other inspections, which wait for a person too
-    lineAnswers: int  # line answers that repeated them, which are withdrawn
+    waiting: int      # people's passes that start waiting for a second person (one person's pass again if turned off)
+    passFolder: int   # their files in a pass folder (a watch's copy, a per-verdict copy), moved to its review folder
+    copies: int       # always 0: no pass is carried (kept for clients that read it)
+    lineAnswers: int  # always 0: no pass is carried (kept for clients that read it)
 
 
 class Action(BaseModel):

@@ -141,7 +141,10 @@ def test_a_long_check_at_start_answers_not_ready_with_progress_and_resumes_when_
     assert api.get(base).status_code == 200 and carried.checking(project) is None
     again = upload(api, base, ["part.png"])
     terminal(api, again)
-    assert passed(api, again) == 1 and photo(api, again)["decisionSourceRun"] == run_id(first)
+    # C1 (round 6; adjusted by the worker): the person's pass is not repeated; the new inspection waits for a
+    # person (before C1: a repeated pass naming the first inspection).
+    assert passed(api, again) == 0 and photo(api, again)["decision"] is None
+    assert photo(api, again)["decisionSourceRun"] is None
 
 
 def test_an_ordinary_start_waits_for_the_check_and_never_answers_not_ready(server, monkeypatch):  # noqa: F811

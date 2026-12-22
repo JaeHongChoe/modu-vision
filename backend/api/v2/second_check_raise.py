@@ -156,7 +156,12 @@ def _done(project, intent):
 
 
 def resume(project):
-    """Carry out a stored intent that could not be finished (an inspection was unreadable, or the server stopped)."""
+    """Carry out a stored intent that could not be finished (an inspection was unreadable, or the server stopped).
+
+    A project without a catalogue has stored no intent; reading its state here would create the catalogue (and take
+    the project lock) from a background retry, so it is not read."""
+    if not (store.v2_dir(project) / "catalog.sqlite").is_file():
+        return
     try:
         if store.metadata(project)[0].get(FOLLOW):
             follow(project)

@@ -180,7 +180,13 @@ def is_category(mode, decision, failed_photo, closed_with_reason=False):
 
 
 def _next(db):
-    db.execute("update mes.carry_index set next=next+1 where id=1")
+    if not db.execute("update mes.carry_index set next=next+1 where id=1").rowcount:
+        # No index yet: the first start of this version ends what an earlier one carried (``end_carried_passes``)
+        # before it reads the inspections. Count on from the highest order number stored, as version 0, so that
+        # the reading that follows is still the full one (``rebuild``).
+        top = max(db.execute("select coalesce(max(seq),0) from mes.photo_decisions").fetchone()[0],
+                  db.execute("select coalesce(max(seq),0) from mes.line_words").fetchone()[0])
+        db.execute("insert into mes.carry_index values(1,0,?,0,null)", (top + 1,))
     return db.execute("select next from mes.carry_index where id=1").fetchone()[0]
 
 
@@ -496,10 +502,9 @@ def record_copy(db, run, pid, details, decision, *, trial, sorting):
 def supported(db, copy, deleted=(), line=None, state=None):
     """None while a repeat still stands, else why it does not. ``line``: the line record that is the repeat.
 
-    With ``state`` (the project's), a repeat of a pass whose person still waits for a second person (now, under
-    the draw in force: ``review_claims.draw_percent``) does not stand either: the repeat follows its original,
-    which is no pass yet (``conflicting_decisions``, as a pass waiting for its second person weighs in
-    ``standing``)."""
+    No repeat of a pass stands (``carries_pass``: ``PASS_NOT_CARRIED``). The ``state`` branch below is reached only
+    where a test lets a pass be carried to stand for an earlier release: a repeat of a pass whose person still
+    waits for a second person (``review_claims.checking``) does not stand either (``conflicting_decisions``)."""
     run, pid, source_run, source_pid, pixels, decision, trial, sorting = copy
     if carries_pass(decision, sorting):
         return PASS_NOT_CARRIED   # no pass is carried: what repeated one waits for a person
@@ -701,7 +706,9 @@ def derive_line(db, item, *, deleted=(), contradicted=False, task=None):
     freeze_line(item)
     base = verdicts.line_base(item)
     stands, why = True, None
-    if base["verdict"] == "합격" and base["carried"] and not item.get("sourceDecisionChanged"):
+    carried_word = (base["carried"] or {}).get("decision") if isinstance(base["carried"], dict) else None
+    if (base["verdict"] == "합격" and base["carried"] and not item.get("sourceDecisionChanged")
+            and carries_pass(carried_word, bool(item.get("sorting")))):
         # No pass is carried: a first answer that repeated another record's pass does not stand.
         stands, why = False, PASS_NOT_CARRIED
     elif (base["verdict"] == "합격" and base["carried"] and not item.get("sourceDecisionChanged")
@@ -1078,7 +1085,13 @@ def apply(project, details, found):
     if kind is None:
         return None
     if kind == "carry" and carries_pass(row["decision"], row["sorting"]):
-        # No pass is carried: this record states its own verdict (the model's, or a person's later).
+        # No pass is carried: this record states its own verdict (the model's, or a person's later). The person's
+        # record is read now all the same (ruling 2 on R6-24): when it no longer says that pass, the index is
+        # behind (it may hide a reject), so the model's pass of the same picture stops here, the photo waits for a
+        # person and the index is read again before its next use. Nothing is written here (as below).
+        if source_facts(project, row, details.get("fingerprint")) is None:
+            forget(project)
+            details.update(needsReview=True, blockOnUndo=True, returnedFor=SOURCE_CHANGED)
         return None
     if kind == "carry":
         if details.get("needsReview"):

@@ -81,26 +81,34 @@ def trail(at):
 STAMP = "2026-12-20T01:00:00+00:00"
 
 
-@finding("R6-1 비율을 내린 시각이 없거나 읽히지 않으면 대기 합격이 풀립니다")
+# R6-1: its scenario is removed by C3 (off or on, read from the present setting; no history of rates). Kept (adjusted by the worker, listed in the report), asserting the
+# new safe outcome: turning the check off is a recorded
+# manager's act after which one person's pass is final; a broken time on that record changes nothing, and turning
+# the check on again stops the pass at once.
 @pytest.mark.parametrize("time", [None, "invalid"], ids=["missing", "unreadable"])
 def test_broken_lowering_time(reviewers, time):
     api, _, base, project = reviewers
     run, _ = first_pass(api, base)
     percent(api, base, 100)
-    percent(api, base, 0)
     assert not passed(api, run)
+    percent(api, base, 0)
+    assert passed(api, run) == 1
     with store.transaction(project) as state:
         event = state["accessHistory"][-1]
-        assert event["previous"] == 100
+        assert event["event"] == access.PERCENT_EVENT and (event["previous"], event["current"]) == (100, 0)
         if time is None:
             del event["at"]
         else:
             event["at"] = time
     _restart(project)
+    assert passed(api, run) == 1 and ledger(api, base)[run_id(run) + "-1"]["verdict"] == "합격"
+    percent(api, base, 100)
     check(not passed(api, run), ledger(api, base)[run_id(run) + "-1"]["verdict"])
 
 
-@finding("R6-2 판정과 같은 시각에 비율을 내리면 두 사람 확인이 사라집니다")
+# R6-2: its scenario is removed by C3. Kept (adjusted by the worker, listed in the report), asserting the
+# new safe outcome: the instant of the change is never compared with the decision;
+# after the check is turned off the pass is final, and turning it on again stops it.
 def test_change_at_indistinguishable_instant(reviewers, monkeypatch):
     api, _, base, project = reviewers
     percent(api, base, 100)
@@ -117,31 +125,36 @@ def test_change_at_indistinguishable_instant(reviewers, monkeypatch):
         patch.setattr(access, "datetime", Clock)
         percent(api, base, 0)
     assert store.read_state(project)["accessHistory"][-1]["at"] == store_time
-    check(not passed(api, run), "같은 시각의 인하 뒤 합격")
+    assert passed(api, run) == 1
+    percent(api, base, 100)
+    check(not passed(api, run), "다시 켠 뒤 합격")
 
 
-@finding("R6-3 같은 목록 안의 비율 항목을 바로잡아도 이전 추첨을 씁니다")
+# R6-3: its scenario is removed by C3 (no draw, no history of rates). Kept (adjusted by the worker, listed in the report), asserting the
+# new safe outcome: the present setting alone is read, the same by an old and a
+# fresh reader, whatever the history says; a value other than 0 reads as on.
 def test_corrected_entries_and_fresh_reader_agree():
     state = trail(STAMP)
     high, low = state["accessHistory"]
-    high["current"] = low["previous"] = 0
-    before = "2026-12-19T00:00:00+00:00"
-    assert review_claims.draw_percent(state, before) == 0
-    high["current"] = low["previous"] = 100
-    fresh = json.loads(json.dumps(state))
-    old = review_claims.draw_percent(state, before)
-    assert review_claims.draw_percent(fresh, before) == 100
-    check(old == 100, old)
+    for value in (0, 100):
+        high["current"] = low["previous"] = value
+        fresh = json.loads(json.dumps(state))
+        assert review_claims.percent(state) == review_claims.percent(fresh) == 0
+    for stored, read in ((0, 0), (100, 100), (50, 100), (1, 100), (None, 100), ("0", 100), (0.0, 100), (True, 100)):
+        check(review_claims.percent(dict(state, secondCheckPercent=stored)) == read, (stored, read))
+    assert review_claims.percent({}) == 0
 
 
+# The draw this test read is removed by C3 (adjusted by the worker, listed in the report): a history of any length,
+# with any times, does not change what the setting says.
 def test_same_second_distinct_instants_and_truncated_history():
     t = datetime.fromisoformat(STAMP)
     state = trail((t + timedelta(microseconds=2)).isoformat())
     state["accessHistory"][0]["at"] = (t + timedelta(microseconds=1)).isoformat()
-    assert review_claims.draw_percent(state, STAMP) == 100
+    assert review_claims.percent(state) == 0 and review_claims.percent(dict(state, secondCheckPercent=100)) == 100
     for first in (STAMP, None, "invalid"):
-        cut = dict(accessHistory=[dict(event="assign", at=first)] * access.HISTORY_LIMIT)
-        assert review_claims.draw_percent(cut, (t - timedelta(seconds=1)).isoformat()) == 100
+        cut = dict(accessHistory=[dict(event="assign", at=first)] * access.HISTORY_LIMIT, secondCheckPercent=100)
+        assert review_claims.checking(cut) and not review_claims.checking(dict(cut, secondCheckPercent=0))
 
 
 def write_zero(project, pipe):
@@ -166,7 +179,7 @@ def write_zero(project, pipe):
         store.check_before_update.reset(token)
 
 
-@finding("R6-4 다른 프로세스의 설정 저장이 이미 적용된 100% 이력을 덮습니다")
+# R6-4: fixed by C5 (a version check in the store) at this head; the strict mark is removed and the test stands as written.
 def test_two_settings_writers(reviewers):
     from importlib import import_module
     from pathlib import Path
@@ -193,7 +206,7 @@ def test_two_settings_writers(reviewers):
     check(not passed(api, run), "인상 저장 뒤 대기하던 사진이 동의 없이 합격")
 
 
-@finding("R6-5 동일한 계정에 공백을 붙인 검사 동의가 두 사람으로 인정됩니다")
+# R6-5: fixed by C3 (consent: two accounts after trimming) at this head; the strict mark is removed and the test stands as written.
 def test_folder_agreement_needs_distinct_accounts(reviewers):
     api, other, base, project = reviewers
     percent(api, base, 100)
@@ -207,7 +220,7 @@ def test_folder_agreement_needs_distinct_accounts(reviewers):
     check(not passed(api, run), photo(api, run).get("secondCheck"))
 
 
-@finding("R6-6 라인 동의로 적힌 불합격이 첫 합격을 확정합니다")
+# R6-6: fixed by C3 (consent: the second verdict equals the first) at this head; the strict mark is removed and the test stands as written.
 def test_conflicting_opinion_in_an_old_agreement(reviewers, line):
     api, _, base, project = reviewers
     with decision_records.connection(store.v2_dir(project)) as db:
@@ -223,7 +236,7 @@ def test_conflicting_opinion_in_an_old_agreement(reviewers, line):
     check(current["verdict"] != "합격", (current["verdict"], current["overrideHistory"]))
 
 
-@finding("R6-7 판정별 복사로 공개한 합격이 대기나 철회 뒤에도 남습니다")
+# R6-7: fixed by C5 (per-verdict files follow their record) at this head; the strict mark is removed and the test stands as written.
 @pytest.mark.parametrize("change", ["raise", "undo", "reject"])
 def test_published_pass_follows_original(watching, monkeypatch, change):
     api, base, project, _, _, copies = watching
@@ -243,7 +256,9 @@ def test_published_pass_follows_original(watching, monkeypatch, change):
     check(not list(copies.folder.glob("*/합격/*")), change)
 
 
-@finding("R6-8 비율 저장 직후 중단하면 재시작 뒤에도 반복 검사가 합격입니다")
+# R6-8: its scenario is removed by C1 (no pass is carried; three_runs now asserts the later inspections wait). Kept (adjusted by the worker, listed in the report), asserting the
+# new safe outcome: after the raise and a
+# restart the first waits for its second person and no later inspection is a pass.
 def test_restart_between_raise_and_recall(reviewers):
     api, _, base, project = reviewers
     first, _, copies = three_runs(api, base)
@@ -256,7 +271,7 @@ def test_restart_between_raise_and_recall(reviewers):
     check(not any(passed(api, run) for run in copies), [passed(api, run) for run in copies])
 
 
-@finding("R6-9 비율 인상 중 한 검사를 읽지 못하면 그 검사만 합격 폴더에 남습니다")
+# R6-9: fixed by C5 (the follow-up is stored with the setting) at this head; the strict mark is removed and the test stands as written.
 def test_one_unreadable_watch_in_a_raise(watching, monkeypatch, tmp_path):
     api, base, project, start, drop, copies = watching
     allow_exception(api, base)
@@ -297,7 +312,7 @@ def test_one_unreadable_watch_in_a_raise(watching, monkeypatch, tmp_path):
     check(not copies().get("합격"), (attempts, copies()))
 
 
-@finding("R6-10 원장이 없는 색인의 대기 합격을 새 검사에 이어받습니다")
+# R6-10: fixed by C1 (no pass is carried) at this head; the strict mark is removed and the test stands as written.
 def test_missing_ledger_entry(reviewers):
     api, _, base, project = reviewers
     percent(api, base, 100)
@@ -310,7 +325,8 @@ def test_missing_ledger_entry(reviewers):
     check(not passed(api, repeat), photo(api, repeat).get("decisionSourceRun"))
 
 
-@finding("R6-11 원본 검사와 색인이 함께 빠진 복원에서 사본 합격이 남습니다")
+# R6-11: its scenario is removed by C1. Kept (adjusted by the worker, listed in the report), asserting the
+# new safe outcome: no later inspection is a pass after the partial restore.
 def test_partial_backup_without_source_or_index(reviewers):
     api, _, base, project = reviewers
     first, _, copies = three_runs(api, base)
@@ -325,7 +341,7 @@ def test_partial_backup_without_source_or_index(reviewers):
     check(not any(counts), counts)
 
 
-@finding("R6-12 판정 이력 표가 없는 검사에서 원장은 재검이고 요약은 합격입니다")
+# R6-12: fixed by C5 (summary and ledger agree) at this head; the strict mark is removed and the test stands as written.
 def test_legacy_without_journal_table(reviewers):
     api, _, base, project = reviewers
     run = later(api, base)
@@ -340,7 +356,7 @@ def test_legacy_without_journal_table(reviewers):
     check(not passed(api, run), passed(api, run))
 
 
-@finding("R6-13 판정자 이름이 빈 이력 행이 있으면 원장의 재검을 합격으로 셉니다")
+# R6-13: fixed by C5 (summary and ledger agree) at this head; the strict mark is removed and the test stands as written.
 def test_missing_journal_actor(reviewers):
     api, _, base, project = reviewers
     percent(api, base, 100)
@@ -352,7 +368,7 @@ def test_missing_journal_actor(reviewers):
     check(not passed(api, run), passed(api, run))
 
 
-@finding("R6-14 가려진 첫 판정을 검사의 재검 건수로 구별할 수 있습니다")
+@finding("Part B (C4): R6-14 가려진 첫 판정을 검사의 재검 건수로 구별할 수 있습니다")
 def test_blind_review_count(reviewers):
     api, other, base, _ = reviewers
     percent(api, base, 100)
@@ -364,7 +380,9 @@ def test_blind_review_count(reviewers):
     check(before["reviewCount"] == after["reviewCount"], (before["reviewCount"], after["reviewCount"]))
 
 
-@finding("R6-15 다른 검사를 되돌릴 때 가려진 첫 판정이 이전 판정으로 보입니다")
+# R6-15 (listed under C4): passes at this head. C2 removed the undo's look at other records, so an undo names
+# no other record's decision; the strict mark is removed. The blind-leak class stays in Part B (R6-14, 22,
+# 27, 29, 30).
 @pytest.mark.parametrize("first", ["OK", "NG"])
 def test_other_undo_names_the_blind_decision(reviewers, first):
     api, other, base, _ = reviewers
@@ -381,7 +399,7 @@ def test_other_undo_names_the_blind_decision(reviewers, first):
     check(previous.get("decision") != first or previous.get("sourceRun") != run_id(a), previous)
 
 
-@finding("R6-16 라인에서 이견 정리로 낸 합격은 같은 사진의 불합격 위로 되살아납니다")
+# R6-16: fixed by C2 (an undo never brings a pass back) at this head; the strict mark is removed and the test stands as written.
 def test_restore_line_settlement_over_reject(reviewers, line):
     api, other, base, project = reviewers
     url, _ = line
@@ -398,14 +416,16 @@ def test_restore_line_settlement_over_reject(reviewers, line):
     check("합격" not in pair, pair)
 
 
-@finding("R6-17 원본의 같은 합격을 새로 내면 두 번째 사람을 기다려도 기존 사본은 합격입니다")
+# R6-17: its scenario is removed by C1. Kept (adjusted by the worker, listed in the report), asserting the
+# new safe outcome: the later inspection never takes the agreed pass over.
 def test_new_pending_revision_of_an_agreed_source(reviewers):
     api, other, base, project = reviewers
     percent(api, base, 100)
     run, summary = first_pass(api, base)
     vote(other, base, run, "OK")
+    assert passed(api, run) == 1
     repeat = later(api, base)
-    assert passed(api, repeat)
+    assert not passed(api, repeat) and photo(api, repeat)["decisionSourceRun"] is None
     decide(api, run, summary, 1, "OK", 1, override=True, visibleMs=700).raise_for_status()
     assert not passed(api, run) and photo(api, run)["secondCheck"] == "pending"
     assert carried.idle(30)
@@ -413,7 +433,7 @@ def test_new_pending_revision_of_an_agreed_source(reviewers):
     check(not passed(api, repeat), ledger(api, base)[run_id(repeat) + "-1"]["verdict"])
 
 
-@finding("R6-18 판정 색인에서 불합격 하나가 빠지면 원장이 있어도 같은 그림이 합격합니다")
+# R6-18: fixed by the comparison of index and ledger at start at this head; the strict mark is removed and the test stands as written.
 def test_missing_reject_from_repeat_index(reviewers, monkeypatch):
     from backend.tests.test_crosscheck_verdict import model_pass
 
@@ -431,7 +451,7 @@ def test_missing_reject_from_repeat_index(reviewers, monkeypatch):
     check(not passed(api, again), photo(api, again)["verdict"])
 
 
-@finding("R6-19 라인 원본의 그림 색인이 없으면 이름이 다른 같은 그림의 불합격을 못 봅니다")
+# R6-19: fixed by C2 (an undo never brings a pass back) at this head; the strict mark is removed and the test stands as written.
 def test_line_undo_without_picture_index(reviewers, line):
     api, other, base, project = reviewers
     url, _ = line
@@ -446,7 +466,7 @@ def test_line_undo_without_picture_index(reviewers, line):
     check(answer["verdict"] != "합격", answer["verdict"])
 
 
-@finding("R6-20 이견 정리 합격을 복원하면 원장은 재검인데 검사 요약은 합격입니다")
+# R6-20: fixed by C2 (an undo never brings a pass back) at this head; the strict mark is removed and the test stands as written.
 def test_undo_to_folder_settlement(reviewers):
     api, other, base, project = reviewers
     run = later(api, base)
@@ -463,7 +483,7 @@ def test_undo_to_folder_settlement(reviewers):
     check(not passed(api, run) or current == "합격", (passed(api, run), current))
 
 
-@finding("R6-21 라인 되돌리기의 기록에 두 번째 사람이 볼 수 없는 첫 판정이 남습니다")
+# R6-21 (listed under C4): passes at this head for the same reason as R6-15 (C2); the strict mark is removed.
 @pytest.mark.parametrize("first", ["OK", "NG"])
 def test_line_undo_names_the_blind_decision(reviewers, line, first):
     api, other, base, _ = reviewers
@@ -481,7 +501,7 @@ def test_line_undo_names_the_blind_decision(reviewers, line, first):
     check(not any(e.get("sourceRun") == run_id(run) and e.get("decision") == first for e in evidence), evidence)
 
 
-@finding("R6-22 대기 중인 첫 판정을 파일명이 같은 다른 그림의 보류 사유로 구별합니다")
+@finding("Part B (C4): R6-22 대기 중인 첫 판정을 파일명이 같은 다른 그림의 보류 사유로 구별합니다")
 def test_unrelated_frame_with_same_name(reviewers):
     api, other, base, _ = reviewers
     percent(api, base, 100)
@@ -502,20 +522,29 @@ def test_unrelated_frame_with_same_name(reviewers):
     check(after_ok == after_ng, (after_ok, after_ng))
 
 
-@finding("R6-23 기존 부품 번호의 합격을 거둔 뒤 현장 판정 응답을 읽을 수 없습니다")
-def test_named_repeat_can_be_decided_after_upgrade(reviewers):
+# R6-23: fixed (the reason is in the response model). C1 ends the carried line pass first at the upgrade
+# (``carried_pass_ended``, also in the model); the record an earlier release withdrew with
+# ``same_photo_other_part`` is written as it left it. The earlier carry is made with the rule the earlier
+# release had (adjusted by the worker, listed in the report).
+def test_named_repeat_can_be_decided_after_upgrade(reviewers, monkeypatch):
     from fastapi.exceptions import ResponseValidationError
 
     api, _, base, project = reviewers
     run, _ = first_pass(api, base)
-    item = infer(api, base)("old", "part.png")
+    with monkeypatch.context() as earlier:
+        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        item = infer(api, base)("old", "part.png")
     assert item["verdict"] == "합격" and item["carriedDecision"]["sourceRun"] == run_id(run)
     identifier = item["decisionId"]
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("update mes.decisions set body=json_set(body,'$.partId','sample') where id=?", (identifier,))
     _restart(project, upgrade=True)
     stored = ledger(api, base)[identifier]
-    assert stored["verdict"] == "재검" and stored["sourceDecisionChanged"]["reason"] == "same_photo_other_part"
+    assert stored["verdict"] == "재검" and stored["sourceDecisionChanged"]["reason"] == "carried_pass_ended"
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("""update mes.decisions set body=json_set(body,'$.sourceDecisionChanged.reason',
+                      'same_photo_other_part') where id=?""", (identifier,))
+    assert ledger(api, base)[identifier]["sourceDecisionChanged"]["reason"] == "same_photo_other_part"
     try:
         response = api.put(f"{base}/line-decisions/{identifier}/confirmation", json=dict(revision=0, verdict="NG"))
     except ResponseValidationError as error:
@@ -649,7 +678,7 @@ def test_settlement_and_dispute_same_revision(reviewers):
     assert bool(passed(api, run)) == responses[1].is_success
 
 
-@finding("R6-24 같은 실시간 검사 안에서 앞서 사람이 보류하거나 거부한 그림이 다시 오면 자동 합격합니다")
+# R6-24: fixed by the widened stop of the model's pass (ruling 2) at this head; the strict mark is removed and the test stands as written.
 @pytest.mark.parametrize("share,first", [(0, "NG"), (100, "NG"), (100, "OK")])
 def test_same_watch_repeated_pixels(watching, share, first):
     api, base, _, start, drop, copies = watching
@@ -666,7 +695,7 @@ def test_same_watch_repeated_pixels(watching, share, first):
     check(not passed(api, run) and not copies().get("합격"), (passed(api, run), copies()))
 
 
-@finding("R6-25 실시간 복사 중에 대기가 된 사진을 합격 폴더에 먼저 공개합니다")
+# R6-25: fixed by C5 (the last check and the publication are one step) at this head; the strict mark is removed and the test stands as written.
 def test_watch_does_not_offer_even_a_transient_pass(watching, monkeypatch):
     import os
 
@@ -696,7 +725,7 @@ def test_watch_does_not_offer_even_a_transient_pass(watching, monkeypatch):
     check(not observed, observed)
 
 
-@finding("R6-26 설정 조회와 검사 조회 사이에 내린 대기 판정이 합격으로 보입니다")
+# R6-26: fixed by C5 (the setting is read after the records) at this head; the strict mark is removed and the test stands as written.
 def test_read_across_raise_and_decision(reviewers, monkeypatch):
     from threading import Event
 
@@ -726,7 +755,7 @@ def test_read_across_raise_and_decision(reviewers, monkeypatch):
     check(not seen["counts"].get("OK"), seen["counts"])
 
 
-@finding("R6-27 가림 대상으로 배정되는 관리자가 첫 판정을 바로 읽습니다")
+@finding("Part B (C4): R6-27 가림 대상으로 배정되는 관리자가 첫 판정을 바로 읽습니다")
 def test_blind_assignee_with_management_access(reviewers):
     api, other, base, _ = reviewers
     percent(api, base, 100)
@@ -747,8 +776,9 @@ def test_truncated_history_and_legacy_index_upgrade(reviewers):
     with closing(sqlite3.connect(receipt(project, run))) as db, db:
         db.execute("drop index decided_photo_ids")
     _restart(project, upgrade=True)
-    assert not passed(api, run)
-    assert ledger(api, base)[run_id(run) + "-1"]["verdict"] == "재검"
+    # C3 (adjusted by the worker): the history is not read; with the check off one person's pass is final.
+    assert passed(api, run) == 1
+    assert ledger(api, base)[run_id(run) + "-1"]["verdict"] == "합격"
     repeat = later(api, base)
     assert not passed(api, repeat)
     answer = infer(api, base)("new")
@@ -764,7 +794,8 @@ def test_undo_anothers_action_and_undo_again(reviewers, line):
     assert not passed(api, first)
     undo(other, first, summary, 2).raise_for_status()
     _restart(project)
-    assert passed(api, first)
+    # C2 (adjusted by the worker): an undo never brings a pass back; the first waits for a person.
+    assert not passed(api, first) and photo(api, first)["decision"] is None
     api.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
     result = other.put(url, json=dict(revision=1, verdict=None)).raise_for_status().json()
     assert result["verdict"] == "재검"
@@ -798,7 +829,9 @@ def test_queue_order_claims_and_history_under_both_first_votes(reviewers):
     assert views[0] == views[1]
 
 
-@finding("R6-28 변경 이력 보존 한도에 닿으면 원본만 확인 대기로 바뀝니다")
+# R6-28: its scenario is removed by C3 and C1. Kept (adjusted by the worker, listed in the report), asserting the
+# new safe outcome: the history limit changes nothing, the first (check off)
+# stays a pass, and no later inspection is one.
 def test_history_limit_reaches_existing_repeats(reviewers):
     api, _, base, project = reviewers
     first, _, copies = three_runs(api, base)
@@ -808,12 +841,12 @@ def test_history_limit_reaches_existing_repeats(reviewers):
     assert passed(api, first)
     percent(api, base, 0)
     _restart(project)
-    assert not passed(api, first)
+    assert passed(api, first) == 1
     counts = [passed(api, repeat) for repeat in copies]
     check(not any(counts), counts)
 
 
-@finding("R6-29 라인 대기 합격은 결정 이력의 빈 항목과 새 번호만으로 알 수 있습니다")
+@finding("Part B (C4): R6-29 라인 대기 합격은 결정 이력의 빈 항목과 새 번호만으로 알 수 있습니다")
 def test_line_revision_before_second_opinion(reviewers, line):
     api, other, base, _ = reviewers
     url, _ = line
@@ -852,7 +885,9 @@ def test_watch_pending_after_restart_and_second_disagreement(watching, monkeypat
     assert not passed(api, run) and copies() == {"재검": ["a.png"]}
 
 
-@finding("R6-17 동의를 받은 원본을 다시 확정해 대기 중인데 라인 첫 답과 기록이 합격입니다")
+# R6-17 (line): its scenario is removed by C1. Kept (adjusted by the worker, listed in the report), asserting the
+# new safe outcome: the line's first answer is the record's own verdict, never the
+# agreed pass of the inspection.
 def test_line_initial_answer_on_new_pending_revision(reviewers, monkeypatch):
     from backend.api.v2 import line_inference
 
@@ -866,7 +901,7 @@ def test_line_initial_answer_on_new_pending_revision(reviewers, monkeypatch):
     def new_vote(*args, **kwargs):
         record(*args, **kwargs)
         item = args[1]
-        assert item["verdict"] == "합격" and item["carriedDecision"]["sourceRun"] == run_id(run)
+        assert item["verdict"] != "합격" and not item.get("carriedDecision")
         committed.append(item["decisionId"])
         decide(api, run, summary, 1, "OK", 1, override=True, visibleMs=700).raise_for_status()
 
@@ -878,7 +913,7 @@ def test_line_initial_answer_on_new_pending_revision(reviewers, monkeypatch):
     check("합격" not in pair, pair)
 
 
-@finding("R6-30 비율을 올리면 원본은 가려지지만 먼저 만든 반복 검사에서 첫 불합격이 보입니다")
+@finding("Part B (C4): R6-30 비율을 올리면 원본은 가려지지만 먼저 만든 반복 검사에서 첫 불합격이 보입니다")
 def test_repeat_of_newly_drawn_reject(reviewers):
     api, other, base, project = reviewers
     original = later(api, base)
@@ -893,7 +928,7 @@ def test_repeat_of_newly_drawn_reject(reviewers):
           (row.get("decision"), row.get("decisionSourceRun"), row.get("previousDecision")))
 
 
-@finding("R6-6 검사 사진의 동의 기록에 두 번째 불합격이 적혀도 합격합니다")
+# R6-6: fixed by C3 (consent: the second verdict equals the first) at this head; the strict mark is removed and the test stands as written.
 def test_folder_agreement_with_contradictory_second_vote(reviewers):
     api, other, base, project = reviewers
     percent(api, base, 100)
@@ -907,6 +942,8 @@ def test_folder_agreement_with_contradictory_second_vote(reviewers):
     check(not passed(api, run), photo(api, run).get("secondCheck"))
 
 
+# C3 removes the scenario (no history of rates is read). Kept (adjusted by the worker, listed in the report): a
+# restored history changes nothing while the check is off, and turning it on stops the pass.
 def test_restored_access_history_same_endpoints(reviewers):
     from backend.tests.test_verdict_enumeration import _copy, _put_back
 
@@ -924,6 +961,8 @@ def test_restored_access_history_same_endpoints(reviewers):
                     entry.update(previous=0, current=0)
         assert passed(api, run)
         _put_back(backup, catalog)
-    assert not passed(api, run)
+    assert passed(api, run) == 1
     _restart(project)
-    assert not passed(api, run)
+    assert passed(api, run) == 1
+    percent(api, base, 100)
+    check(not passed(api, run), passed(api, run))

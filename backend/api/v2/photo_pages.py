@@ -49,11 +49,14 @@ def next_revision(db, body):
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE")
     row = db.execute(f"SELECT coalesce(json_extract(body,'$.{REVISION}'),0) FROM meta WHERE id=1").fetchone()
-    # A new catalogue has no row yet: the body it receives (a legacy state or a copy) keeps counting from its own.
-    stored = row[0] if row else body.get(REVISION) or 0
-    if (body.get(REVISION) or 0) != stored:
+    if row is None:
+        # A new catalogue has no row yet: the body it receives (a legacy state, a copy, a first state) is no change
+        # anyone could have read before, so it keeps its own revision and the next save from it is counted.
+        body[REVISION] = body.get(REVISION) or 0
+        return body[REVISION]
+    if (body.get(REVISION) or 0) != row[0]:
         raise stale()
-    body[REVISION] = stored + 1
+    body[REVISION] = row[0] + 1
     return body[REVISION]
 
 

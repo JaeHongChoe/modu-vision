@@ -49,6 +49,8 @@ def waiting(reviewers):
     return api, base, project, run, summary
 
 
+# C3 removes this scenario (no draw; the check is off or on, read from the present setting). Kept (adjusted by the
+# worker, listed in the report): turned off, one person's pass is final; turned on again, it waits at once.
 def test_draw_in_between_survives_lowering(reviewers):
     api, _, base, project = reviewers
     run, _ = first_pass(api, base)
@@ -57,9 +59,12 @@ def test_draw_in_between_survives_lowering(reviewers):
     assert passed(api, run) == 0 and photo(api, run)["secondCheck"] == "pending"
     percent(api, base, 0)
     _restart(project)
+    assert passed(api, run) == 1
+    percent(api, base, 100)
     check(passed(api, run) == 0, (passed(api, run), photo(api, run).get("secondCheck")))
 
 
+# C1: the later inspections never take the pass over (three_runs now asserts that); the outputs are checked as before.
 @pytest.mark.parametrize("output", ["summary", "ledger", "csv", "report", "daily", "trend"])
 def test_copy_of_newly_drawn_pass(reviewers, team, output):
     api, _, base, project = reviewers
@@ -112,8 +117,8 @@ def test_holdout_does_not_use_waiting_pass_as_truth(waiting):
     check("OK" not in truth, (response.status_code, truth))
 
 
-# Left on this branch: the output side is the output worker's (fx-verdictout-1), by the coordinator's split.
-@finding("R5-5 도우미가 되돌린 뒤 대기할 합격을 확정으로 예고합니다")
+# R5-5 (the output worker's, fx-verdictout-1) passes at this head: by C2 an undo leaves a re-check, and the
+# assistant's preview derives through the same rule, so it says so. The strict mark is removed (listed in the report).
 def test_assistant_undo_into_waiting_pass(server, monkeypatch):
     from backend.assistant.decision_preview import decision_preview
 
@@ -126,7 +131,8 @@ def test_assistant_undo_into_waiting_pass(server, monkeypatch):
     target = dict(project_id=pid, jid=run_id(run), pid=1, revision=2, policyRevision=summary["policyRevision"])
     view = decision_preview(app, None, "undo_inspection", target)["review"]
     undo(api, run, summary, 2).raise_for_status()
-    assert not passed(api, run) and photo(api, run)["secondCheck"] == "pending"
+    # C2 (adjusted by the worker): the undo leaves a re-check, not a waiting pass.
+    assert not passed(api, run) and photo(api, run)["decision"] is None
     check(view["reviewAfterUndo"] or view["initial"] != "OK", view)
 
 
@@ -239,6 +245,8 @@ def test_old_named_part_replay(reviewers, monkeypatch):
         patch.setattr(line_inference, "record_line", earlier)
         # That writer also answered what it had recorded, without reading the record again (R5-7, R5-18).
         patch.setattr(line_inference, "current_answer", lambda project, first, **_: first)
+        # And it carried a person's pass, which this release does not (C1; adjusted by the worker).
+        patch.setattr(carried, "carries_pass", lambda decision, sorting: False)
         prior = send().raise_for_status().json()
     assert prior["partId"] == "sample" and prior["carriedDecision"]["sourceRun"] == run_id(run)
     assert prior["verdict"] == "합격"

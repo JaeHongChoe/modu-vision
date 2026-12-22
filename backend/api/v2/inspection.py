@@ -490,7 +490,7 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None):
         item, label = label_of(pid)
         src = root / str(pid)
         name = None
-        recorded = False
+        recorded = began = False
         if src.is_file():
             check_space(output_fd, required=src.stat().st_size)
             # Stage outside the pass directory. A hold can arrive during a slow copy.
@@ -504,7 +504,10 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None):
                     # publication are one step under the project lock and the run's write reservation, the two a
                     # decision takes, so a decision made during the copy is read here.
                     with store.project_lock(project):
+                        if db.in_transaction:
+                            db.commit()   # the caller's own writes (each copy below commits them as before)
                         decision_records.begin_run_write(db, root)
+                        began = True
                         item, label = label_of(pid)
                         with child_directory(output_fd, label) as dest:
                             os.replace(temporary, name, src_dir_fd=output_fd, dst_dir_fd=dest)
@@ -515,8 +518,8 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None):
                     with child_directory(output_fd, label) as dest:
                         os.replace(temporary, name, src_dir_fd=output_fd, dst_dir_fd=dest)
             finally:
-                if db.in_transaction and not recorded:
-                    db.rollback()
+                if began and not recorded and db.in_transaction:
+                    db.rollback()   # only the reservation this copy took; never the caller's open work
                 try:
                     os.unlink(temporary, dir_fd=output_fd)
                 except FileNotFoundError:

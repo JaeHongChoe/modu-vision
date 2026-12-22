@@ -186,7 +186,9 @@ class WithdrawnLinePass(BaseModel):
     decisionId: str
     name: str | None = None
     partId: str | None = None
-    reason: Literal["source_decision_changed", "conflicting_decisions", "unverified_source"] | None = None
+    # The same reasons as the record's ``sourceDecisionChanged`` (decision_records.SourceDecisionChanged).
+    reason: Literal["source_decision_changed", "conflicting_decisions", "unverified_source", "same_photo_other_part",
+                    "carried_pass_ended"] | None = None
     at: str | None = None
     # False for a record whose photo was not kept: it cannot be opened in the review queue.
     reviewable: bool = True
