@@ -21,6 +21,7 @@ import secrets
 import socket
 import sys
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
@@ -294,8 +295,10 @@ class ProjectStorageScopeMiddleware:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from backend.engine.global_store_paths import startup_admission
+    from backend.server_lock import only_server
     with startup_admission():
-        async with _admitted_lifespan(app):yield
+        # A second server on the same projects folder must not get as far as recovering its work.
+        async with only_server(app.state.project_dir), _admitted_lifespan(app):yield
 
 
 
@@ -318,12 +321,22 @@ async def _admitted_lifespan(app: FastAPI):
         prelabel.recover(app)
         from backend.api.v2 import inspection
         if hasattr(app.state, "project_dir"):
-            from backend.api.v2 import designation, inspection_retention
+            from backend.api.v2 import designation, drift_watch, inspection_retention
             # Before any watch resumes: projects from before the explicit 운영 모델 contract are migrated.
             designation.migrate_all(app)
-            inspection.recover_watches(app)
+            # The drift watch looks at every project first. Until its look every input is closed (drift_gate), and the
+            # inspections that resume below would send their photos to people. Other projects' looks go on beside this.
+            app.state.inspection_shutdown = threading.Event()
+            drift_watch.dispatch(app).wait(drift_watch.START_WAIT)
+            inspection.recover_watches(app, app.state.inspection_shutdown)
             inspection_retention.start(app)
             inspection.decision_records.dispatch(app)
+            # Away from the delivery loop: a busy inspection or an output folder that does not answer
+            # must not hold up the alerts.
+            inspection.carried.follow_up(app)
+            # Photos stored without a pixel hash get one, so copies of them are recognized by pixels too.
+            from backend.api.v2 import duplicate_labels
+            duplicate_labels.start_filling(app)
         from backend.api.routes_dataset_imports import recover_imports_at_startup
         recover_imports_at_startup(app)
         from backend.engine.worker_preflight import sweep_stale_runs
@@ -334,6 +347,15 @@ async def _admitted_lifespan(app: FastAPI):
     finally:
         if hasattr(app.state, "inspection_shutdown"):
             app.state.inspection_shutdown.set()
+            # The delivery, mail, retention and follow-up loops open project stores. Give the pass they
+            # are in a moment to end, so nothing of this service touches a store after it has stopped.
+            until = time.monotonic() + 5
+            for worker in getattr(app.state, "inspection_threads", ()):
+                worker.join(max(0, until - time.monotonic()))
+            app.state.inspection_threads = []
+            # Repeats still to be returned stay queued in the ledger and are returned at the next start.
+            from backend.api.v2 import carried
+            carried.idle(max(0, until - time.monotonic()), drop=True)
         app.state.search_shutdown = True
         logger.info("Initiating Vision AI Studio backend shutdown...")
         try:
@@ -407,6 +429,8 @@ def _admitted_create_app(project_dir: Optional[str] = None, shared_auth_dir: Opt
     p_dir.mkdir(parents=True, exist_ok=True)
     app.state.inspection_shutdown = threading.Event()
     app.state.project_dir = p_dir
+    from backend.api.v2.inspection_folders import validate_startup
+    validate_startup(app)
     app.state.context_registry = ContextRegistry(p_dir)
 
     # The Electron supervisor provides a fresh capability for each daemon process.

@@ -68,7 +68,7 @@ export function currentLast(last: LastDecision | null, rows: readonly Inspection
 }
 
 /** 서버가 거절한 이유를 사용자 문장으로 (모르는 오류는 서버 문장). */
-export function decisionError(e: unknown): string {
+export function decisionError(e: unknown, row?: InspectionRow): string {
   if (!(e instanceof ApiError)) return M.decisionFailed;
   switch (e.code) {
     case 'already_decided':
@@ -76,7 +76,7 @@ export function decisionError(e: unknown): string {
     case 'policy_changed':
       return M.policyChanged;
     case 'revision_conflict':
-      return M.revisionConflict;
+      return row && isCarried(row) ? M.carriedRevisionConflict : M.revisionConflict;
     case 'claimed':
       return M.claimedByOther;
     case 'no_decision':
@@ -163,7 +163,12 @@ export function useDecisions(
   }, []);
 
   const record = useCallback(
-    (row: InspectionRow, choice: { decision: string; label: string; closureReason?: string }) => {
+    (
+      row: InspectionRow,
+      choice: { decision: string; label: string; closureReason?: string },
+      /** 확정을 누른 순간까지 사진이 화면에 보인 시간 (ms) */
+      visibleMs?: number,
+    ) => {
       if (claimed.has(row.id)) return;
       // 응답이 뒤바뀌어도 마지막에 누른 사진만 '방금 확정'에 남긴다.
       const request = ++order.current;
@@ -182,6 +187,7 @@ export function useDecisions(
             policyRevision: policy.current,
             closureReason: choice.closureReason,
             override: canOverride(row) && !isPending(row) && !isCarried(row) ? true : undefined,
+            visibleMs,
           },
         })
         .then(
@@ -200,7 +206,7 @@ export function useDecisions(
             release(row.id);
             rowNotice.current = {
               id: row.id,
-              dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e)}`),
+              dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e, row)}`),
             };
           },
         );
@@ -227,11 +233,16 @@ export function useDecisions(
               return next;
             });
             setLast((l) => (l?.rowId === row.id ? null : l));
+            // 되돌리면 바로 앞의 상태가 된다: 앞선 사람의 판정, 재검 대기, 또는 자동 판정
+            const outcome =
+              restored.decision !== null && !restored.needsReview
+                ? M.undoRestored
+                : restored.verdict === 'REVIEW' || restored.needsReview
+                  ? M.undone
+                  : M.undoAutomatic;
             rowNotice.current = {
               id: row.id,
-              dismiss: notify(
-                `${M.rowNo(row.id)} · ${restored.verdict === 'REVIEW' || restored.needsReview ? M.undone : M.undoAutomatic}`,
-              ),
+              dismiss: notify(`${M.rowNo(row.id)} · ${outcome}`),
             };
           },
           onError: (e) => {

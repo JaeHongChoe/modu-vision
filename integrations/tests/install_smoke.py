@@ -21,7 +21,7 @@ import time
 MODES = ("modbus-server", "modbus-client", "opcua-server", "melsec-3e", "melsec-3e-ascii", "xgt-fenet",
          "ethernet-ip", "ethernet-ip-io")
 MODULES = ("pymodbus", "asyncua", "cryptography", "numpy", "PIL.Image", "harvesters.core", "genicam.genapi",
-           "gateway", "families", "enip_io", "doctor", "collector", "sources", "pixels")
+           "paho.mqtt.client", "zxingcpp", "mqtt_output", "part_code", "gateway", "families", "enip_io", "doctor", "collector", "sources", "pixels")
 
 
 def normal(name):
@@ -29,7 +29,7 @@ def normal(name):
 
 
 def installed_matches_lock(lock):
-    locked = {normal(m.group(1)): m.group(2) for m in re.finditer(r"^([A-Za-z0-9_.-]+)==(\S+)", lock.read_text(), re.M)}
+    locked = {normal(m.group(1)): m.group(2) for m in re.finditer(r"^([A-Za-z0-9_.-]+)==(\S+)", lock.read_text(encoding="utf-8"), re.M)}
     present = {normal(d.metadata["Name"]): d.version for d in metadata.distributions()}
     present.pop("pip", None)
     assert present == locked, f"installed {sorted(set(present.items()) ^ set(locked.items()))}"

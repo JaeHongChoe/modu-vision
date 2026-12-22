@@ -12,6 +12,8 @@ from .model_kind import ModelKind
 from .model_timing import ModelTiming
 from .progress_estimate import TimeEstimate
 from .synthesis_options import Synthesis
+from .duplicate_labels import DuplicateConflicts
+from .training_cost import LargePhotoEstimate
 from .training_settings import Advanced
 
 ProjectTask = Literal["classification", "detection", "segmentation", "anomaly", "text_reading", "image_enhancement"]
@@ -234,6 +236,7 @@ class MaskPhotoResponse(BaseModel):
     maskUrl: str
     labelMeUrl: str
     maskClasses: list[str]
+    defectPixels: dict[str, int] | None = None
     width: int
     height: int
     revision: int
@@ -345,7 +348,16 @@ class TrainingDeviceState(BaseModel):
     action: str | None = None
 
 
+class DesignationBlocker(BaseModel):
+    """A model trained this way cannot be designated for operation. Starting the training needs the person's confirmation."""
+    code: Literal["pretrained_required"]
+    message: str
+    howToRegister: str
+
+
 class TrainingPreflightResponse(BaseModel):
+    designationBlocker: DesignationBlocker | None = None
+    largePhotos: LargePhotoEstimate | None = None
     initializationWarning: str | None = None
     initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
     device: str
@@ -361,6 +373,9 @@ class TrainingLabelChecks(BaseModel):
 
 
 class TrainingEstimateResponse(Extensible):
+    conflictingDuplicates: DuplicateConflicts | None = None
+    designationBlocker: DesignationBlocker | None = None
+    largePhotos: LargePhotoEstimate | None = None
     labelChecks: TrainingLabelChecks | None = None
     initializationWarning: str | None = None
     initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
@@ -477,8 +492,20 @@ class ExplanationPhoto(BaseModel):
     name: str
     split: Literal["val", "test"]
     originalUrl: str
-    heatmapUrl: str
+    explanationUrl: str
     heatmapLabel: str
+
+
+class ExplanationResponse(BaseModel):
+    """Where a classification model looked for its call on one photo. Display only: never a verdict or a score."""
+    available: bool
+    mapUrl: str | None = None
+    method: Literal["class_activation", "patch_similarity", "reciprocam"] | None = None
+    label: str
+    reasonCode: Literal["unsupported_model", "model_missing", "no_prediction", "unreadable", "no_evidence",
+                        "time_limit", "busy", "failed"] | None = None
+    reason: str | None = None
+    milliseconds: int | None = None
 
 
 class WaitingForFieldReview(BaseModel):
@@ -491,6 +518,7 @@ class WaitingForFieldReview(BaseModel):
 class FieldEvidence(BaseModel):
     deletedReview: bool = False
     secondChecksPending: int = 0
+    missUnknown: int = 0
     pendingDeadline: float | None = None
     waitingForReview: WaitingForFieldReview | None = None
     caught: int
@@ -534,8 +562,14 @@ class OperatingEvidence(BaseModel):
     status: Literal["no_evidence", "held", "open", "manager_release", "unverified_pass"]
     reason: str | None
     missRateTarget: float
+    # Of field evidence the two numbers of the bound below: ``caughtParts`` + every missed record, and every missed
+    # record. Of a stored evaluation both are independent parts. The four counts after them name their unit.
     independentDefects: int | None = None
     independentMisses: int | None = None
+    caughtParts: int | None = None
+    missedRecords: int | None = None
+    missedRecordsOfOtherRules: int | None = None
+    missUnknownRecords: int | None = None
     caught: int | None = None
     missRateUpper95: float | None = None
     additionalZeroMissDefectsNeeded: int | None = None
@@ -707,12 +741,16 @@ class ModelMetric(Extensible):
     correct: int | None = None
     failed: int | None = None
     wrong: int | None = None
+    misclassifiedDefects: int | None = None
+    """Defects classified as good before the pass criterion, including those sent to review."""
     missed: int | None = None
     """Defective photos the model would pass (verdict at the threshold before the automatic-pass hold)."""
     missedLocations: int | None = None
     """Detection and segmentation: defective photos whose marked location was not found."""
     falseRejects: int | None = None
     review: int | None = None
+    notRecomputed: int | None = None
+    """Held-out rows that could not be matched to the recorded scores. The figures are the stored record."""
 
 
 class ComparedBox(BaseModel):
@@ -740,7 +778,9 @@ class ComparedPhotoResult(BaseModel):
     patchThreshold: float | None = None
     """Photo score at or above which this patch model rejects the photo."""
     missed: bool | None = None
-    """Whether this call contributes to the model's missed defects, even if sent to review."""
+    """Whether the saved criterion passes a defect before the automatic-pass hold."""
+    misclassifiedDefect: bool | None = None
+    """Classification comparison only. A defect predicted as good, including a low-confidence review."""
     prediction: str | None = None
     boxes: list[ComparedBox] | None = None
     regions: int | None = None
@@ -817,6 +857,8 @@ class MissedEvaluationPage(BaseModel):
 
 class ComparedModel(ModelMetric):
     modelId: str
+    defects: int | None = None
+    """Defect photos according to this classifier's frozen labels, which may differ across models."""
     photos: list[ComparedPhotoResult] | None = None
     timing: ModelTiming | None = None
     orientedMetrics: OrientedMetrics | None = None

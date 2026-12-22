@@ -149,8 +149,8 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
     """Line photos of ``model_id`` a person confirmed, newest decision per photo.
 
     Only real decisions count: not trial runs, not a decision carried from an earlier run, not a photo the model
-    was trained or evaluated on (``fieldAssignment.excluded``)."""
-    from . import decision_records, inspection_region
+    was trained or evaluated on (``fieldAssignment.excluded``), and not a good on a photo nobody can match to a part."""
+    from . import decision_records, field_evidence, inspection_region
     region = state.get(inspection_region.KEY)
     digest = inspection_region.digest_of(region)
     candidates, excluded = {}, set()
@@ -164,6 +164,8 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
         item = json.loads(body)
         assignment = item.get("fieldAssignment") or {}
         prediction, score = item.get("prediction"), item.get("score")
+        if item["humanVerdict"] == "OK" and field_evidence.capture_unproven(item):
+            continue
         if item.get("sorting") or assignment.get("excluded") or not isinstance(prediction, str) or type(score) not in (int, float):
             continue
         if not 0 <= score <= 1:
@@ -325,8 +327,10 @@ def safety_row(db, model_id):
 
 def _reject_counts(db, model_id, since):
     """Completed and provisional random draws, each as (count, overturned to good)."""
+    from . import field_evidence
     n = k = pending = provisional = 0
-    for verdict, waiting in db.execute(f"""select json_extract(body,'$.humanVerdict'),
+    for verdict, good, waiting in db.execute(f"""select json_extract(body,'$.humanVerdict'),
+            case when json_extract(body,'$.humanVerdict')='OK' then body end,
             c.check_id is not null and c.agreed_at is null
             from mes.decisions left join mes.field_checks c on c.check_id=id
             where json_extract(body,'$.modelId')=? and json_extract(body,'$.fieldAssignment.rejected')=1
@@ -336,6 +340,8 @@ def _reject_counts(db, model_id, since):
             and json_array_length(coalesce(json_extract(body,'$.overrideHistory'),'[]'))>0
             and coalesce(json_extract(body,'$.fieldAssignment.receivedAt'),json_extract(body,'$.fieldAssignment.assignedAt'),0)>=?""",
             (model_id, since)):
+        if good and field_evidence.capture_unproven(json.loads(good)):
+            continue  # nobody knows which part they passed; a reject counts like any other
         if waiting:
             pending += 1
             provisional += verdict == "OK"
