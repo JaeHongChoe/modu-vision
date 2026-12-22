@@ -29,8 +29,9 @@ _cache: dict[tuple, tuple[float, int | None]] = {}
 
 class TrainingDevice(BaseModel):
     """``state``: ``ok`` the configured device is usable, ``cpu`` the server trains on the CPU by its setting,
-    ``unavailable`` the configured GPU cannot be used, ``unchecked`` the trainer could not be asked."""
-    state: Literal["ok", "cpu", "unavailable", "unchecked"]
+    ``unavailable`` the configured GPU cannot be used, ``unchecked`` the trainer could not be asked,
+    ``engine_missing`` the task's training environment is not installed (task_availability)."""
+    state: Literal["ok", "cpu", "unavailable", "unchecked", "engine_missing"]
     preference: str
     visibleDevices: int | None = None
     message: str | None = None
@@ -91,6 +92,21 @@ def status(request, *, variable: str = "MODU_GETITUNE_PYTHON", fresh: bool = Fal
         return TrainingDevice(state="unavailable", preference=choice, visibleDevices=count,
                               message=UNAVAILABLE, action=ACTION).model_dump()
     return TrainingDevice(state="ok", preference=choice, visibleDevices=count).model_dump()
+
+
+def used(request, variable: str = "MODU_GETITUNE_PYTHON") -> str:
+    """``cpu`` or ``cuda``: what a training started now would run on. ``auto`` depends on the GPUs that work today,
+    so the setting alone does not say it. ``unknown`` when the trainer cannot be asked."""
+    choice = preference(request)
+    if choice != "auto" and not choice.startswith("cuda"):
+        return "cpu"
+    count = visible_devices(os.environ.get(variable, ""))
+    if count is None:
+        return "unknown"
+    if choice == "auto":
+        return "cuda" if count else "cpu"
+    index = requested_index(choice)
+    return "cuda" if index is not None and index < count else "unknown"
 
 
 def problem(request) -> dict | None:

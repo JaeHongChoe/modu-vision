@@ -153,7 +153,7 @@ test('사진 쌍 학습: 장면이 모자라면 시작할 수 없고, 기준 사
   ).toContainText('26.33');
   await expect(page.locator('.verdict-hero')).toContainText('검증 사진 쌍 1개 · PSNR');
   await expect(page.locator('.verdict-hero')).toContainText(
-    '검증 1장 · 시험 1장 중 복원 뒤 PSNR이 낮아진 사진 0장',
+    '검증 1장 · 시험 1장 중 복원 후 PSNR이 낮아진 사진 0장',
   );
   await checkReportThemes(page);
   await page.getByRole('button', { name: '모델 패키지 열기' }).click();
@@ -206,7 +206,7 @@ test('검출 프로젝트는 크기를 바꾸는 방법을 검사 전처리로 �
   await expect(page.locator('#main')).toContainText('사진을 확대하는 방법을 쓸 수 없습니다');
 });
 
-test('검사 영향 확인: 새로 놓친 불량을 가장 먼저 보이고, 놓친 불량이 늘면 추천하지 않는다', async ({
+test('검사 영향 확인: 미검 위험이 커진 불량을 가장 먼저 보이고, 양품으로 본 불량이 늘면 추천하지 않는다', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 1600 });
@@ -220,9 +220,9 @@ test('검사 영향 확인: 새로 놓친 불량을 가장 먼저 보이고, 놓
   await page.getByRole('button', { name: '검사 영향 확인 실행' }).click();
   const verdict = page.locator('.enh-verdict');
   await expect(verdict).toContainText('이 보정을 추천하지 않습니다');
-  await expect(verdict).toContainText('놓친 불량이 늘었습니다');
+  await expect(verdict).toContainText('양품으로 본 불량이 늘었습니다');
   const report = page.locator('.enh-impact');
-  // 새로 놓친 불량이 표보다 먼저 나온다
+  // 미검 위험이 커진 불량이 표보다 먼저 나온다
   const order = await report.evaluate((el) => {
     const newly = el.querySelector('.enh-new');
     const table = el.querySelector('table');
@@ -231,8 +231,8 @@ test('검사 영향 확인: 새로 놓친 불량을 가장 먼저 보이고, 놓
     );
   });
   expect(order).toBe(true);
-  await expect(report.locator('.enh-new')).toContainText('검증: 새로 놓친 불량 2장');
-  await expect(report.locator('.enh-new')).toContainText('시험: 새로 놓친 불량 1장');
+  await expect(report.locator('.enh-new')).toContainText('검증: 미검 위험이 커진 불량 2장');
+  await expect(report.locator('.enh-new')).toContainText('시험: 미검 위험이 커진 불량 1장');
   await expect(report).toContainText('바뀐 사진의 목록은 나오지 않고 장수만 표시됩니다');
   await expect(report).toContainText('해당 모델을 학습할 때 정한 보정이 적용됩니다');
   await expect(
@@ -241,10 +241,10 @@ test('검사 영향 확인: 새로 놓친 불량을 가장 먼저 보이고, 놓
   await expect(report.getByRole('table').first()).toContainText('▲ +2 · 늘었습니다');
   await expect(page.getByText('추천', { exact: true })).toHaveCount(0);
 
-  // 새로 놓친 불량만 있어도 놓친 수가 같으면 추천하지 않는다
+  // 미검 위험이 커진 불량만 있어도 양품으로 본 불량 수가 같아도 추천하지 않는다
   await page.getByRole('combobox', { name: '보정 방법' }).selectOption('sharpen');
   await page.getByRole('button', { name: '검사 영향 확인 실행' }).click();
-  await expect(page.locator('.enh-verdict')).toContainText('새로 놓쳤습니다');
+  await expect(page.locator('.enh-verdict')).toContainText('미검 위험이 커진 불량이 있습니다');
   await expect(page.locator('.enh-verdict')).toContainText('이 보정을 추천하지 않습니다');
 
   // 학습형은 추천 대상이 아니다

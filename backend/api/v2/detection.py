@@ -135,6 +135,7 @@ def signature(state):
 
     rows = [
         (pid, p["revision"], p["sha256"]) for pid, p in sorted(state["photos"].items())
+        if not (p.get("recordedMiss") or {}).get("carried")
     ]
     return hashlib.sha256(
         json.dumps([rows, sorted(state.get("labels", []))]).encode()

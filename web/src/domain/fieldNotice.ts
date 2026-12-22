@@ -32,7 +32,7 @@ export interface FieldNotice {
   photo: { runId: string; photoId: string } | null;
   /** 라인 결정이면 저장된 사진의 주소 (어댑터가 lineDecisionId로 만든다) */
   linePhotoUrl: string | null;
-  /** 열림의 근거: 근거로 센 불량(검증 + 현장)과 그중 놓친 수 (gate의 independentDefects·independentMisses) */
+  /** 열림의 근거: 현장에서 확인한 불량과 그중 놓친 수 (gate의 independentDefects·independentMisses) */
   basis: { defects: number; misses: number } | null;
   /** 같은 알림을 다시 띄우지 않기 위한 열쇠 */
   key: string;

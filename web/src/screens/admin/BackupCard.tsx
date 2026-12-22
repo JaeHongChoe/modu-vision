@@ -1,6 +1,5 @@
 import { Link } from 'react-router-dom';
 import { ApiError } from '../../api';
-import { useBackups } from '../../api/setupHooks';
 import { Card } from '../../components/Card';
 import { useSettingsAnchor } from './useSettingsAnchor';
 import { restoreFacts } from './restoreFacts';
@@ -9,6 +8,10 @@ import { ReadFailure } from '../StorageReadNotice';
 import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
 import { formatEventTime, formatGiB } from '../../domain/format';
 import { backups as M } from '../../messages.adminSetup';
+import { schedule as S } from '../../messages.serverCare';
+import { BackupActions } from './BackupActions';
+import { Command } from './CareForm';
+import { useBackupControls, useBackups } from '../../api/setupHooks';
 
 /** 이전 형식의 기록에 경로가 섞여 있어도 관리자에게 파일 이름만 표시한다. */
 function ArchiveName({ archive }: { archive: string }) {
@@ -29,6 +32,7 @@ export function BackupCard() {
   const receipt = b?.lastRestore;
   const facts = receipt && restoreFacts(receipt);
   const history = b?.history ?? [];
+  const commands = useBackupControls(false).data?.scheduleCommands ?? [];
   useSettingsAnchor('backup-title', !backups.isPending, 'start');
   return (
     <section aria-labelledby="backup-title" className="stack" {...cardHelpProps('backup')}>
@@ -71,22 +75,83 @@ export function BackupCard() {
                 <th scope="row">{M.schedule}</th>
                 <td>{M.scheduleState(b.schedule, formatEventTime(b.nextRunAt))}</td>
               </tr>
-              {b.scheduledFailureAt && (
+              {(b.intervalSeconds != null ||
+                b.schedule === 'active' ||
+                b.schedule === 'inactive') && (
                 <tr>
-                  <th scope="row">{M.scheduledFailure}</th>
-                  <td>{formatEventTime(b.scheduledFailureAt)}</td>
+                  <th scope="row">{S.interval}</th>
+                  <td>{S.every(b.intervalSeconds)}</td>
                 </tr>
               )}
+              <tr>
+                <th scope="row">{S.alert}</th>
+                <td>{S.alertAfter(b.alertAfterSeconds)}</td>
+              </tr>
+              {b.scheduledFailureAt && (
+                <>
+                  <tr>
+                    <th scope="row">{M.scheduledFailure}</th>
+                    <td>{formatEventTime(b.scheduledFailureAt)}</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">{S.reason}</th>
+                    <td>{b.scheduledFailureReason ?? S.noReason}</td>
+                  </tr>
+                </>
+              )}
+              <tr>
+                <th scope="row">{M.files}</th>
+                <td>
+                  {b.files ? M.filesTotal(b.files.count, formatGiB(b.files.bytes)) : M.unknownTime}
+                </td>
+              </tr>
             </tbody>
           </table>
-          {b.schedule === 'unknown' && (
+          {b.files ? (
+            <p className="small muted">
+              {b.files.keptCount > 0 &&
+                M.filesKept(b.files.keptCount, formatGiB(b.files.keptBytes))}{' '}
+              {M.filesScope}
+            </p>
+          ) : (
             <p role="status" className="prelabel-note warn">
-              {M.unknownSchedule}
+              {M.filesUnknown}
             </p>
           )}
-          {b.schedule === 'inactive' && (
-            <p role="status" className="prelabel-note warn">
-              {M.off}
+          {b.files?.nextFits === false && (
+            <p role="alert" className="prelabel-note warn">
+              {M.lowSpace}
+            </p>
+          )}
+          {b.running && (
+            <p role="status" className="prelabel-note">
+              {S.running}
+            </p>
+          )}
+          {b.schedule !== 'active' && (
+            <>
+              <p role="status" className="prelabel-note warn">
+                {S[b.schedule]}
+              </p>
+              {commands.length > 0 && <Command text={commands.join('\n')} label={M.schedule} />}
+              {b.schedule === 'missing' && <p className="small muted">{S.missingNote}</p>}
+            </>
+          )}
+          {!!b.intervalSeconds &&
+            !!b.alertAfterSeconds &&
+            b.alertAfterSeconds <= b.intervalSeconds && (
+              <p role="status" className="prelabel-note warn">
+                {S.alertShort}
+              </p>
+            )}
+          {b.lastSuccessAhead && (
+            <p role="alert" className="prelabel-note warn">
+              {S.ahead}
+            </p>
+          )}
+          {b.scheduledCutAt && (
+            <p role="alert" className="prelabel-note warn">
+              {S.cut(formatEventTime(b.scheduledCutAt))}
             </p>
           )}
           {(b.issues ?? []).map((issue) => (
@@ -234,13 +299,26 @@ export function BackupCard() {
                           </>
                         )}
                       </td>
-                      <td>{M.kind[row.kind]}</td>
+                      <td>
+                        {M.kind[row.kind]}
+                        {row.requestedBy && (
+                          <span className="small muted"> · {S.requestedBy(row.requestedBy)}</span>
+                        )}
+                      </td>
                       <td title={row.error ?? undefined}>
                         <strong>{M.result[row.result]}</strong>
                         {row.result === 'succeeded' && row.archive && (
                           <ArchiveName archive={row.archive} />
                         )}
                         {row.error ? <span className="small muted"> · {row.error}</span> : null}
+                        {(row.warnings ?? []).map((item) => (
+                          <p key={item.project} className="small warn">
+                            {M.linePhotosMissing(item.project, item.count, item.decisions)}
+                          </p>
+                        ))}
+                        {!!row.skippedFiles && (
+                          <div className="small muted">{M.skipped(row.skippedFiles)}</div>
+                        )}
                         {row.result === 'failed' && row.photoProjectId && (
                           <div>
                             <Link
@@ -272,6 +350,7 @@ export function BackupCard() {
           )}
         </Card>
       )}
+      {b?.teamInstall && <BackupActions />}
     </section>
   );
 }
