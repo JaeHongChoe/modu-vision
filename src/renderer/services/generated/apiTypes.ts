@@ -3774,6 +3774,11 @@ export type RestoreRecord = {
   resetItems?: Array<"assistant" | "service" | "subscription" | "tls" | "webhook"> | null;
 };
 
+export type RestoreRequest = {
+  target_dir: string;
+  expected_archive_sha256: string;
+};
+
 export type RestoredAccess = {
   backedUpAt: string | null;
   listed: boolean;
@@ -3802,11 +3807,6 @@ export type RestoredKey = {
 export type RestoredRole = {
   project: string;
   role: string;
-};
-
-export type RestoreRequest = {
-  target_dir: string;
-  expected_archive_sha256: string;
 };
 
 export type RetentionPinRequest = {
