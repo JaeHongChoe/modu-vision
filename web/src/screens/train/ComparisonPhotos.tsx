@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import type { ComparedCall, ComparedPhoto } from '../../api/training';
 import type { Photo } from '../../api/types';
 import { Button } from '../../components/Button';
@@ -39,12 +39,14 @@ const tone = (v: ComparedCall['modelVerdict']): 'ok' | 'bad' | 'recheck' =>
  * 판정이 다른 사진만 걸러 본다. 사진을 누르면 공통 뷰어로 크게 보고 두 모델의 박스를 겹쳐 그린다.
  */
 export function ComparisonPhotos({
+  inspect,
   photos,
   models,
   sorting,
   anomaly,
   truthSource,
 }: {
+  inspect: Ref<(modelId: string) => void>;
   sorting: boolean;
   anomaly: boolean;
   truthSource?: string;
@@ -55,6 +57,8 @@ export function ComparisonPhotos({
   const [aId, setA] = useState(withCalls[0]?.id ?? '');
   const [bId, setB] = useState(withCalls[1]?.id ?? '');
   const [only, setOnly] = useState(true);
+  const [errorsOnly, setErrorsOnly] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   const [limit, setLimit] = useState(PAGE);
   const [open, setOpen] = useState<number | null>(null);
   const [boxes, setBoxes] = useState('both');
@@ -66,7 +70,18 @@ export function ComparisonPhotos({
   const b = withCalls.find((m) => m.id === bId) ?? withCalls[1];
   const all = useMemo(() => pairRows(photos, a?.calls, b?.calls), [photos, a, b]);
   const differing = all.filter((r) => r.differs).length;
-  const rows = only ? all.filter((r) => r.differs) : all;
+  // 같은 오분류를 한 두 모델은 판정 차이가 없을 수 있습니다. 두 필터는 따로 적용합니다.
+  const errors = all.filter((r) => r.a?.misclassifiedDefect);
+  const rows = errorsOnly ? errors : only ? all.filter((r) => r.differs) : all;
+  useImperativeHandle(inspect, () => (id) => {
+    setA(id);
+    if (id === b?.id) setB(withCalls.find((m) => m.id !== id)?.id ?? '');
+    setLimit(PAGE);
+    setOnly(false);
+    setErrorsOnly(true);
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView({ block: 'start' });
+  });
   const shown = rows.slice(0, limit);
   const viewer: Photo[] = useMemo(
     () =>
@@ -108,7 +123,9 @@ export function ComparisonPhotos({
 
   return (
     <section className="stack compare-photos" aria-label={M.title}>
-      <h4>{M.title}</h4>
+      <h4 tabIndex={-1} ref={heading} className="compare-feedback">
+        {M.title}
+      </h4>
       <p className="small muted">
         {sorting ? (
           M.sortingLead
@@ -135,6 +152,7 @@ export function ComparisonPhotos({
             value={a?.id}
             onChange={(e) => {
               setA(e.target.value);
+              setErrorsOnly(false);
               setLimit(PAGE);
             }}
           >
@@ -170,11 +188,26 @@ export function ComparisonPhotos({
             checked={only}
             onChange={(e) => {
               setOnly(e.target.checked);
+              setErrorsOnly(false);
               setLimit(PAGE);
             }}
           />
           {sorting ? M.disagreeSorting : M.disagreeOnly}
         </label>
+        {errors.length > 0 && (
+          <label className="check small">
+            <input
+              type="checkbox"
+              checked={errorsOnly}
+              onChange={(e) => {
+                setErrorsOnly(e.target.checked);
+                setOnly(false);
+                setLimit(PAGE);
+              }}
+            />
+            {M.errorsOnly(errors.length)}
+          </label>
+        )}
         <span className="small muted" role="status" data-testid="compare-photos-count">
           {sorting ? M.sortDiff(differing) : M.disagreements(differing)} ·{' '}
           {M.count(shown.length, all.length)}
@@ -346,7 +379,7 @@ function CallCell({
       {problem && (
         <>
           {' '}
-          <Pill tone={problem === M.miss ? 'bad' : 'warn'}>{problem}</Pill>
+          <Pill tone={call?.missed || problem === M.miss ? 'bad' : 'warn'}>{problem}</Pill>
         </>
       )}
       {evidence && <span className="small muted evidence">{evidence}</span>}

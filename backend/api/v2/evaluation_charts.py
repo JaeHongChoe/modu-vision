@@ -59,6 +59,8 @@ class SweepPoint(BaseModel):
     threshold: float
     opened: OutcomeCounts
     held: OutcomeCounts
+    test: OutcomeCounts | None = None
+    """Recorded held-out photos at this criterion, before automatic-pass holds. Never used to choose a cutoff."""
 
 
 class ThresholdPreview(BaseModel):
@@ -141,7 +143,8 @@ def _thresholds(*extra):
 
 
 def _zero_miss(sweep, stricter):
-    safe = [point["threshold"] for point in sweep if point["opened"]["missed"] == 0]
+    safe = [point["threshold"] for point in sweep
+            if point["opened"]["defects"] and point["opened"]["missed"] == 0]
     if not safe:
         return None
     return min(safe) if stricter == "higher" else max(safe)
@@ -161,7 +164,7 @@ def _classification(project, model_id, entry, state, photos):
     if not normal:
         return None, "no_normal_label"
     rows = model.validation_scores()
-    facts = routes._validation_policy(model, state)
+    facts = routes._validation_policy(model, state, scores=rows)
     if not rows or not facts:
         return None, "no_validation_scores"
     rows = [tuple(row) for row in rows]
@@ -184,13 +187,17 @@ def _classification(project, model_id, entry, state, photos):
     fixed = ("training_cutoff" if no_cutoff else "review_all_normal" if not gate and facts.get("reviewAllNormal")
              else None)
 
-    def at(threshold, held):
-        if gate:
-            return verdict.validation_counts(rows, normal, threshold, fixed_defect, held)
-        defect = current_defect if threshold == current else threshold
-        return verdict.validation_counts(rows, normal, threshold, defect, held)
+    from .classification_assessment import test_rows
+    held_out = test_rows(entry, model.metadata["classes"])
 
-    sweep = [dict(threshold=t, opened=_counts(at(t, False)), held=_counts(at(t, True)))
+    def at(threshold, held, scores=rows):
+        if gate:
+            return verdict.validation_counts(scores, normal, threshold, fixed_defect, held)
+        defect = current_defect if threshold == current else threshold
+        return verdict.validation_counts(scores, normal, threshold, defect, held)
+
+    sweep = [dict(threshold=t, opened=_counts(at(t, False)), held=_counts(at(t, True)),
+                  test=_counts(at(t, False, held_out)) if held_out else None)
              for t in _thresholds(current, facts.get("selectedThreshold"), *fine)]
     # Validation scores follow the training recipe's validation rows in order (getitune_runtime).
     listed = _validation_rows(model.root)
@@ -300,7 +307,9 @@ def charts(request, project, model_id):
             # Both scenarios vary only automatic pass. A reject stop still diverts every reject.
             preview["automaticRejectHeld"] = True
             for step in preview["sweep"]:
-                for counts in (step["opened"], step["held"]):
+                for counts in (step["opened"], step["held"], step.get("test")):
+                    if not counts:
+                        continue
                     counts["reviewGood"] += counts["rejected"]
                     counts["reviewDefect"] = counts["defects"] - counts["missed"]
                     counts["review"] = counts["reviewGood"] + counts["reviewDefect"]

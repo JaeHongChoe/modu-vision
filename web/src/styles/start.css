@@ -278,6 +278,23 @@
   flex-direction: column;
   gap: var(--s-3);
 }
+.first-projects ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: var(--s-2);
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.first-projects .btn {
+  width: 100%;
+  justify-content: flex-start;
+}
+.first-projects .btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 #home-project-search,
 #home-create {
   scroll-margin-top: calc(var(--header-h) + var(--s-5));
@@ -465,8 +482,9 @@
   margin: 0;
   font-size: var(--fs-sm);
 }
-/* 이어하기 줄의 자동 합격 표시: 보류만 글자색으로 구분하고 낱말이 뜻을 말한다 */
-.pass-flag.held {
+/* 보류와 상태 미확인은 색과 문구로 함께 구분한다. */
+.pass-flag.held,
+.pass-flag.unknown {
   color: var(--review);
 }
 /* 담당자 오늘: 프로젝트별 자동 합격 한 줄. 재검 줄과 같은 모양이고, 열린 줄은 왼쪽 띠를 중립색으로 둔다 */

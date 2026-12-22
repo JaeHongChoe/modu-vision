@@ -13,7 +13,7 @@ import pytest
 from backend.api.v2 import calibration as cal
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
-from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixtures)
+from backend.tests.test_api_v2 import save_good_label, create, png, server  # noqa: F401  (fixtures)
 from backend.tests.test_day_one_routing import FakeClassifier, _held_project, _image, _inspect
 from backend.tests.test_field_evidence import config, confirm
 
@@ -240,13 +240,12 @@ def _classifier_project(server, monkeypatch, tmp_path):  # noqa: F811
     app, api, pid, project = _held_project(server, monkeypatch, "classification")
     for name in ("good", "defect"):
         api.post(f"/api/v2/projects/{pid}/labels", json={"name": name})
-    assert api.patch(f"/api/v2/projects/{pid}", json={"normalLabel": "good"}).status_code == 200
+    assert save_good_label(api, f"/api/v2/projects/{pid}", "good").status_code == 200
     root = tmp_path / "model"
     root.mkdir()
     fake = FakeClassifier(root, {shade: out for shade, (_, out) in SHADES.items()})
     monkeypatch.setattr(runtime_module, "classifier", lambda *args, **kwargs: fake)
     monkeypatch.setattr(inspection, "classifier", lambda *args, **kwargs: fake)
-    monkeypatch.setattr("backend.api.v2.explanations.inspection_grid", lambda *args, **kwargs: None)
     return app, api, pid, project
 
 
@@ -417,7 +416,10 @@ def test_pass_only_change_and_rollback_leave_sampled_rejects_suspended(server, m
     assert rolled["history"][0]["rejectSafetyAction"] == "retain"
 
 
-def test_pass_calibration_and_rollback_expire_manager_approval(server, monkeypatch, tmp_path):
+def test_pass_calibration_and_rollback_expire_a_stored_manager_approval_and_none_can_be_made(server, monkeypatch, tmp_path):
+    # A classification project has no exception any more (a miss_bound_exceeded row is never passed by one), so
+    # the approval is no longer made through the API. A project saved by an earlier version can still carry one:
+    # a calibration or its rollback must turn that off, and no new one can be made around it.
     from backend.api.v2 import store
     _, api, pid, project = _classifier_project(server, monkeypatch, tmp_path)
     path = f"/api/v2/projects/{pid}"
@@ -429,30 +431,36 @@ def test_pass_calibration_and_rollback_expire_manager_approval(server, monkeypat
                              photoHash="f" * 64, humanVerdict="NG", modelVerdict="REVIEW",
                              overrideHistory=[dict(at=at, decision="NG")], prediction="good", score=.999))
 
-    def approve():
+    def request():
         status = api.get(path + "/operations-status").json()
         current = status["passCriterion"]
-        assert not current["exceptionEnabled"]
         form = dict(expectedRuleRevision=current.get("ruleRevision", 0), expectedModelId="model",
-                    expectedRevision=status["passCriterionRevision"], confirmation="자동 합격 허용",
+                    expectedRevision=status["passCriterionRevision"], confirmation="자동 합격 예외 허용",
                     allowException=True, reason="확인한 합격 기준에서만 예외를 허용합니다.")
-        api.put(path + "/pass-criterion", json=form).raise_for_status()
-        return form
+        answer = api.put(path + "/pass-criterion", json=form)
+        assert answer.status_code == 409 and answer.json()["code"] == "exception_miss_bound_exceeded", answer.text
+        assert current["exceptionAvailable"] is False
 
-    first = approve()
+    def stored():
+        with store.transaction(project) as state:
+            state["autoPassException"] = dict(modelId="model", enabled=True, reason="이전 버전의 예외",
+                                              writtenReason="이전 버전의 예외", actor="test", at=1.0,
+                                              ruleRevision=state.get("passRuleRevision", 0))
+
+    request()
+    stored()
     shown = api.get(base).json()
     assert shown["proposed"]["passCutoff"] > shown["current"]["passCutoff"]
     api.post(base, json=_approval(shown, "합격 후보만 조정")).raise_for_status()
     assert not store.metadata(project)[0].get("autoPassException")
-    assert api.put(path + "/pass-criterion", json=first).status_code == 409
-    second = approve()
+    request()
+    stored()
     changed = api.get(base).json()
     api.post(base + "/rollback", json=_rollback(changed, "이전 기준 복원")).raise_for_status()
     saved = store.metadata(project)[0]
     assert not saved.get("autoPassException")
-    assert [row["allowException"] for row in saved["passCriterionHistory"]] == [True, False, True, False]
-    for form in (first, second):
-        assert api.put(path + "/pass-criterion", json=form).status_code == 409
+    assert [row["allowException"] for row in saved["passCriterionHistory"]] == [False, False]
+    request()
 
 
 def test_approval_rechecks_confirmations_and_suspension_even_when_cutoffs_match(server, monkeypatch, tmp_path):

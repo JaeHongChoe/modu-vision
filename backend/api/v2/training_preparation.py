@@ -204,6 +204,8 @@ def submit(request, project, speed, advanced):
                 raise ApiV2Error(422,"not_enough_photos","이름표마다 사진이 두 장 이상 있어야 합니다.")
         elif counts.get("ready") is False and not meta.get("partitionsPending") and not (advanced and advanced.synthesis):
             raise ApiV2Error(422,counts["code"],counts["reason"])
+        from .task_availability import require_engine
+        require_engine(project)
         scope = dict(request.scope,state=dict(request.scope.get("state",{})))
         scope["headers"] = [(k,v) for k,v in scope["headers"] if k.lower() != b"idempotency-key"]
         worker_request = Request(scope)

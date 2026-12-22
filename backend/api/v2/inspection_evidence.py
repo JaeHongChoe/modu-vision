@@ -47,10 +47,15 @@ def runtime_identity(root):
     return digest([files, versions, os.getenv("MODU_PATCH_ORT_DEVICE", "cpu")]) if models else None
 
 
-def evidence(data, spec, result, runtime):
+def pixel_identity(data):
+    """The photo as people saw it: the same for every file that decodes to the same picture."""
     with Image.open(io.BytesIO(data)) as image:
         rgb = ImageOps.exif_transpose(image).convert("RGB")
-        pixels = digest([rgb.size, hashlib.sha256(rgb.tobytes()).hexdigest()])
+        return digest([rgb.size, hashlib.sha256(rgb.tobytes()).hexdigest()])
+
+
+def evidence(data, spec, result, runtime):
+    pixels = pixel_identity(data)
     context = [pixels, spec["modelId"], runtime, spec["policyState"], spec["policy"], spec["mode"], spec["classes"]]
     regions = result.get("candidates", result.get("regions", result.get("boxes", [])))
     keys = [digest([context, region]) for region in regions]

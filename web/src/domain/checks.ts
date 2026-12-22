@@ -193,6 +193,35 @@ export function synthesisEntry(
     : null;
 }
 
+/**
+ * 학습 전에 양품 이름표를 물어야 하는가: 양품/불량 분류를 골랐는데 양품이 정해지지 않았고 아직 학습하지 않았을 때.
+ * 이름이 양품처럼 보여도 묻는다. 그 이름은 질문에서 제안할 뿐이다 (NormalQuestion).
+ */
+export function asksNormalLabel(
+  project: Pick<
+    Project,
+    | 'task'
+    | 'normalLabel'
+    | 'normalLabelRequired'
+    | 'legacyNormalLabels'
+    | 'activeModelId'
+    | 'latestModelId'
+  >,
+  labels: readonly string[],
+  answered: { declined: boolean },
+): boolean {
+  return (
+    project.task === 'goodbad' &&
+    labels.length >= 2 &&
+    !project.normalLabel &&
+    !project.normalLabelRequired &&
+    project.legacyNormalLabels == null &&
+    !project.activeModelId &&
+    !project.latestModelId &&
+    !answered.declined
+  );
+}
+
 /** 다음 단계로 갈 수 있는지: 이름표 2개 이상, 모든 이름표에 5장 이상. */
 export function classificationReadiness(ds: ClassificationDataset): Readiness {
   return classificationReadinessByCount(ds.labels.map((l) => [l.name, labelSize(l)]));

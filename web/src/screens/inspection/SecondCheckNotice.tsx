@@ -176,7 +176,11 @@ function PendingPhotos({ projectId, run }: Props) {
                     <td className="mono">{M.rowNo(row.id)}</td>
                     <th scope="row">{row.name}</th>
                     <td>
-                      <VerdictBadge tone={verdict.tone}>{verdict.text}</VerdictBadge>
+                      {row.decision == null ? (
+                        '앞선 판정 가림'
+                      ) : (
+                        <VerdictBadge tone={verdict.tone}>{verdict.text}</VerdictBadge>
+                      )}
                     </td>
                     <td>{person(row.reviewer)}</td>
                   </tr>
