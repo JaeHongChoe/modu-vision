@@ -15,7 +15,7 @@ Base: `fx-verdict-6` at `9e123be01`. The outputs table is `waiting-pass-outputs-
 | One list of stops at every exit (V8) | `7c077b0a6`, `8ad150a32`, `b4b57cf65`, `59674d8dc` | `test_a_named_condition_reaches_every_exit_of_an_inspected_photo`, `..._of_a_line_pass`, `test_every_way_out_has_a_row`, `test_every_condition_is_asked_of_every_kind_of_pass_or_says_why_not` |
 | Opinions, disputes, agreements, region answers (V1 to V5) | `ed5946357`, `c227d0cf3`, `fcba1f4fc`, `98d97d333`, `d811aaad2`, `3946c3954` | `test_opinions_2026_12_22.py`, `test_verdict_enumeration.py` |
 | Notice fields (V6) | `25940e5e3` | `test_notice_fields_2026_12_23.py` |
-| Line passes drawn for a second person (V10) | `d332c2563` | `test_crosscheck_paths.py::test_lowering_the_share_to_nothing_hides_no_line_pass_that_was_drawn` |
+| Line passes drawn for a second person (V10) | `d332c2563` | its scenario was removed by C3 in the join; `test_crosscheck_paths.py::test_the_list_of_one_persons_line_passes_follows_the_present_setting` |
 | Refusal text (V11) | `ea4ad1fc1` | web unit tests |
 | Correcting one's own reject on a repeat; damaged record; preview | `2fdcb69fe` | `test_carried_decisions.py::test_a_reject_given_by_mistake_on_a_repeat_is_corrected_with_one_answer` |
 | SC-fx-verdictout-1-1 comparison off the event loop | `88f74f950` | `test_review_security_third_c_fx_verdictout_1_2026_12_23.py` |
@@ -30,36 +30,61 @@ The comparison of a project (`carried.compare`) runs on one thread per project. 
 
 ## 3. Undo as an exit
 
-The model's own pass never returns after a person acted (photo: `decision_undone`; line: re-check, or reject when the first answer was one). What can still return on this head:
+After the join no undo brings a pass back (C2), the model's or a person's. What stands after an undo:
 
-| What returns | Asked at the undo | Asked at every exit afterwards | Test |
+| Record | What stands | Reason | What had been said |
 | --- | --- | --- | --- |
-| Photo: a person's own earlier pass | a defect opinion on the same picture | `second_person`, `rejected_elsewhere` | rows of `STATES` |
-| Photo: a repeated pass whose confirmation is undone | whether the original still stands | `basis`, `settings`, `inspection_region`, `change_watch`, `rejected_elsewhere` | `test_an_undo_that_brings_a_repeated_pass_back_is_asked_what_changed_since` (8 cases) |
-| Photo: a settlement as good is undone | - | the reject stands again | `test_the_undo_of_a_settlement_brings_back_the_reject_never_a_pass` |
-| Line: a repeated pass whose confirmation is undone | the original, the same picture, the second check | `change_watch` in list and notice | `test_an_undo_that_brings_a_repeated_line_pass_back_is_asked_of_the_hold` (2 cases) |
-| Assistant | the same routes in the same process | the same | `test_assistant_decision_preview.py` |
+| Photo, a reject still stands | reject | - | - |
+| Photo, a pass would stand again (a decision, an agreed decision, a settlement, a region taken back) | re-check | `decision_undone` | `recordedVerdict` |
+| Line record first answered with a reject | reject | the first answer's | history |
+| Line record otherwise | re-check | `REVIEW` | `recordedVerdict` |
 
-Open: a line resend asks `line_inference.py`'s own conditions; the approval card of an undo does not name a stop. Rule C2 removes the first, second and fourth row: an undo then leaves a reject when one still stands and a re-check otherwise.
+Tests: `test_an_undo_brings_no_pass_back` (8 changes of the project in between), `test_an_undo_brings_no_pass_of_a_line_record_back`, `test_the_undo_of_a_settlement_brings_back_the_reject_never_a_pass`, and two rows of `STATES`. The approval card says the same before the undo (`test_the_approval_card_says_what_the_server_does`).
 
-## 4. Places the cut-down settlement rule touches
+One difference between a line record and a photo is left as the cut has it: a line pass that waits for its second person, changed to a reject by the same person and then undone, waits for the second person again, and that person's good makes it a pass. On a photo the pass has to be stated again.
 
-- **C1, no carried pass:** `carried.py` (`apply`, `standing`, `supported`, `copy_reason`, `repeat_withdrawn`, `original_changed`, `_queue_passes`, `_queue_unsupported`, `derive_line`, `adopt_lines`, `unlinked`, `_original`, `source_facts`, `single_line_passes`, `list_single_line_passes`); `verdicts.py` (`photo`, `line`, `_line_stands`, `repeat_ended`); `photo_history.History._repeated`; `pass_stops.py` (kind `REPEATED` in `CONDITIONS`, `_of_record`, `photo`, `_kept`); `inspection.py` (`work`, `photo_action`, `change_decision`); `live_copies.take_back`; `decision_preview._inspection_after`. In the tests: the repeated rows of `STATES`, `NOT_ASKED` and `SINCE_THE_REPEAT`.
-- **C2, an undo never brings a pass back:** `verdicts.py` (`fold`, `undo_action`, `photo`, `line`); `inspection.py` (`photo_action`, `undo_inspection`, `return_unsupported`); `line_inference.py` (`restore_held`, `after_undo`, `line_action`; not edited here); `decision_preview.py` (`_line_after`, `_from_line`, `_inspection_after`); the rows of section 3.
-- **C3, off or every pass:** `review_claims.py` (`percent_trail`, `draw_percent`, `checking`, `second_key`, `inspection_check_outcome`, `unconfirmed_passes`); `carried.single_line_passes`; `team_upgrade_precheck.py` (`drawn_percent`, `single_person_line_passes`); `review_queue.py` (`review_settings_raise`, `entries`); `second_check_raise.py`; `test_second_check_draw_2026_12_22.py`.
-- **C4, no claim that the second person is blind:** this branch stores and shows no such statement. It reads the setting in `decision_records.hidden_review`, `review_claims.hidden_checks`, `operation_trends.search_decisions`, `inspection.status`, `inspection.inspection_results`, `field_learning.send_candidate` and `decision_preview.decision_preview`. The texts `앞선 판정을 가리고 확인` and `앞선 판정 가림` in `web/src/messages.access.ts` and `messages.workscreen.ts` come from the base.
+## 4. What the cut changes at the exits
 
-"Still waits for its second person" is one function today, `review_claims.inspection_check_outcome`: the list, the counts and the notices reach it through `decision_records.current_check` (as `needs_second_check` does), the copies through `review_claims.unconfirmed_passes`. `pass_stops` is given the answer and does not compute it. On a line record the state is stored (`lineSecondCheck`). A reject is drawn for the second check on this head as in the base; that a caught defect does not wait belongs to C3.
+- **C1, no carried pass.** `pass_stops.CONDITIONS` starts with `not_repeated` (`carried_pass_ended`); every other entry asks only of the model's own and a person's own pass, and `NOT_ASKED` says so. After the comparison of the first start the record itself says re-check with the same reason.
+- **C2.** Section 3.
+- **C3, off or every pass.** `second_person` asks `decision_records.needs_second_check`; the present setting alone decides (rows "waits for its second person" and "the second check turned on and off again"). A file in the pass folder of a per-verdict copy moves to the re-check folder when the check is turned on (`test_round6_cut_2026_12_23.py::test_exported_pass_file_is_counted_and_moved_to_recheck[raise]`).
+- **C4.** This branch stores and shows no statement that the second person is blind.
+- A model's pass is a re-check while a person's word on the same picture elsewhere was taken back and not given again (row "the model's pass, a person's word on the same picture taken back", `conflicting_decisions`).
+
+No call to `restore_held` is left. `supported`, `after_undo`, `adopt_lines` and `list_single_line_passes` still exist in the cut.
 
 ## 5. The join with the finished cut
 
-Conflicts today with `957a4f587`: `carried.py`, `verdicts.py`, `inspection.py`, `inspection_contract.py`, `web/src/domain/inspection.ts`. Both sides set `carried.VERSION` to 5, so the joined tree needs 6. The exits table must then also say that a file in the pass folder of a per-verdict copy is taken back when the second check is turned on, and that a model's pass is a re-check while a person's word on an identical picture is not a confirmed pass.
+Joined with `6b866d3bd` in `6fcee57b0` and with its follow-up `141e49779` in `eb22b4286`. `carried.VERSION` is 6 (5 in the cut), so the first start runs both steps once: every record is derived from its history again, and every pass taken over from another record becomes a re-check.
 
-**One current verdict at every exit (ruling of 2026-12-23): built, except the places that count or filter by the stored word.** See section 9.
+| Conflict | Kept | Rule that decides |
+| --- | --- | --- |
+| `verdicts.py` | the cut's rule 6 in place of rules 6 to 8 here; rules 9 to 13 of this branch | C2. A region taken back is an undo, so no pass returns. A settlement as good whose reject is withdrawn afterwards waits for a stated pass |
+| `carried.py` | both: the cut ends carried passes, this branch's index rows, line words and waiting for the comparison | C1; a confirmed region goes before a re-check word in the index because a reject outweighs it |
+| `inspection.py`, `decision_reasons.py`, `inspection_contract.py` | both; the live copy asks the verdict under both locks | the check and the publication of a pass are one step (C5) |
+| `team_upgrade_precheck.py` | the cut | C3: no share, no history of shares |
+| `pass_stops.py`, `inspection_evidence.py`, `decision_preview.py` (no text conflict) | `not_repeated` added; `hold_answer`, `word_against` and the call to `restore_held` removed | C1, C2 |
+| `test_carried_decisions.py` | the original's own pass goes back to a person after a reject elsewhere (this branch); later inspections wait and name no earlier pass (cut) | the stricter of the two for each photo |
+| `test_review_verdict_fourth_2026_12_19.py`, `..._fourth_fixes_2026_12_20.py`, `test_crosscheck_verdict_round5_2026_12_22.py` | the cut | C2 |
+| `test_verdict_enumeration.py` | the cut's model without a restored pass, this branch's region action and stated second opinion | C1, C2, rule 13 |
+| `administrator.md`, `inspector.md`, `line-connection.md` | both, the undo and settlement sentences by the cut | C1, C2 |
+| `inspection.copy_watch_results` (follow-up) | this branch: every folder, not only 합격, is chosen in the same step as the file becomes visible; from the cut: the caller's own writes are committed before that step | C5; the wider lock is the stricter one |
+| `test_crosscheck_paths.py` (follow-up) | both assert the same outcome; the reject arrives while the bytes are written | C5 |
+| `web/src/domain/inspection.ts`, `generated.ts` | both; the types are generated again | - |
+
+Added in the join: the ledger names what sent a photo back (`reasons` holds the code after `changed_evidence`, `reasonDetails` shows only that sentence); `recordedVerdict` is also given for a pass that was taken back or that an undo does not bring back (`saidPass` in the evidence of a photo, `pass_stops.ended` for the ledger), never to a person who has to decide without knowing it; the report names the reason of a photo sent back to a person.
+
+Two defects of the join, found by its runs and fixed in `839bfa712`: the decision list, the search and the exports answered 500 when a person had said good on a line photo not proven to show its part (`pass_stops.ended` was asked after the history had been changed for the reader), and one unreadable ledger record made the start comparison fail, which refused the whole project (`carried.index_gaps`).
+
+An observation about the cut, left as it is: a line pass that waits for its second person, changed to a reject by the same person and taken back, waits again, and a second person's good makes it a pass. For a photo the pass has to be stated again.
+
+**Rows of the exits table that wait for the locks series:** for every state with a stop, the five columns `summary_count`, `day_count`, `search_filter`, `pass_filter` and `to_confirm` (strict, `open, locks series:`). Rows for fx-linehard-1: `line_answer`, `line_resend`.
+
+**The capture of 25 photos with 4 passes waiting for a second person:** on the joined head the 4 are in the card and the tab 재검, so the cards give 0 + 3 + 22 = 25, and the tab, the report and the CSV say 22 (`test_the_cards_the_tabs_and_the_files_of_one_inspection_add_up`, six photos, passes). Left for D3: the row still reads "합격으로 확정 · 두 사람 확인 대기" beside the 재검 badge.
 
 For the other branches:
 
-- fx-linehard-1: the first line answer and the resend call `Stops(project, state, ledger).reason(record)`; the two rows `line_answer` and `line_resend` are strict expected failures until then. The answer of a line decision or of its undo (`line_inference.confirm_line`, `settle_line`) still gives the stored word: an undo that brings a repeated line pass back under a hold answers 합격 while every list gives 재검. It should put the answer through `pass_stops.current`. Reading settlements brought back by an undo and a person's own line pass against a later reject elsewhere are also its part.
+- fx-linehard-1: the first line answer and the resend call `Stops(project, state, ledger).reason(record)`; the two rows `line_answer` and `line_resend` are strict expected failures until then. The answer of a line decision or of its undo (`line_inference.confirm_line`, `settle_line`) still gives the stored word: a pass held by a stop answers 합격 while every list gives 재검. It should put the answer through `pass_stops.current`. A person's own line pass against a later reject elsewhere is also its part.
 - rc-perf-1: `model_files` is one entry in `CONDITIONS`; it needs `modelFingerprint` in `basis` and in the line record.
 - rc-drift-1: `field_reviews.py` copies `afterRevision` and `afterRegion` into its `secondOpinion` and uses `opinions.with_agreements`; its miss rule belongs in `operation_trends.held_as`; the renamed drift functions are read in `pass_stops._change_watch` and `_line`. Line records keep no hold state from their arrival, so only the present hold is read.
 - ft-regionalign-1: a region hidden since the verdict becomes a condition at the join.
@@ -101,6 +126,31 @@ For the update notes: a pass that rested on a good given before the defect opini
 | `test_operations_stage2.py::test_quality_webhook_alerts_keep_their_body_and_delivery_id_on_retry` | any body | the fields of the kind |
 | `test_verdict_enumeration.py` | a settlement by one manager as good passed | it does not; the oracle follows |
 
+Changed in the join:
+
+| Test | Before | Now | Rule |
+| --- | --- | --- | --- |
+| `test_one_verdict_at_every_exit.py`, a person's pass and a confirmed region taken back | pass | re-check `decision_undone` | C2, 13 |
+| same file, the undo cases (8 for a photo, 2 for a line record) | the repeated pass stood again or was stopped | no pass, whatever changed | C2 |
+| same file, `NOT_ASKED`, the repeated case of the named condition | each condition asked of a repeated pass | `not_repeated` alone | C1 |
+| same file, `test_a_region_taken_back_does_not_bring_a_pass_over_a_reject_of_the_same_picture` | `conflicting_decisions` | `decision_undone` | C2 |
+| `test_carried_decisions.py::test_conflicting_decisions_return_copies_and_name_the_reject` | a fourth inspection waits | it repeats the reject | C1: the third photo never held a carried pass, so only the reject stands |
+| same file, `test_a_reject_given_by_mistake_on_a_repeat_is_corrected_with_one_answer` | revisions of a repeat | revisions of a first answer | C1 |
+| `test_verdict_settlement_2026_12_20.py`, photo and line | pass after the reject's author takes it back | re-check; a pass after it is stated again | C2 |
+| `test_waiting_pass_outputs_2026_12_22.py`, the two approval cards of an undo | the pass returns or waits | re-check | C2 |
+| `test_verdict_enumeration.py::test_a_repeated_reject_is_the_word_of_the_person_who_gave_it`, settled as good and then withdrawn by its author | pass | re-check; a pass after it is stated again | C2 |
+| `test_crosscheck_verdict_round6_2026_12_22.py::test_undo_to_folder_settlement` (R6-20) | the manager's settlement alone was a pass before the undo | no pass before or after the undo | rule 2: a settlement as good is one good opinion and lifts no reject alone |
+| same file, `test_settlement_and_dispute_same_revision` | a pass when the settlement was saved first | no pass either way | rule 2, as above |
+| same file, `test_concurrent_settings_and_decision` | no pass, whichever setting was saved last | the photo follows the setting that was saved last (the test failed at random before) | C3 |
+| same file, `test_blind_review_count` (R6-14) | strict expected failure | passes, mark removed | the waiting pass counts as a re-check, so both first answers give the same count |
+| same file, `test_watch_does_not_offer_even_a_transient_pass` (R6-25) | the decision was saved while the name was chosen | it is saved while the bytes are written | C5: the name is chosen inside the step in which no decision can be saved |
+| `test_crosscheck_paths.py::test_a_line_reject_takes_effect_at_once_and_a_disagreement_waits_for_a_person` | pass after the member's undo | re-check; a pass after it is stated again and confirmed by the second person | C2 |
+| `test_crosscheck_paths.py::test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decision`, detection and segmentation | the next inspection repeats a person's pass on identical evidence | it waits for a person | C1 |
+| `test_inspection_runs.py::test_grouped_rejection_returns_every_copy_before_the_next_stale_pass_can_commit` | a pass saved after the reject of the same picture reads pass | re-check `conflicting_decisions`, the pass in `recordedVerdict` | the ruling: a pass that may not leave reads re-check at every exit |
+| same file, `test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_atomic` | the answer gives the pass | re-check: this fragment of a project has no settings to read; the record keeps the pass | the same; what cannot be read lets nothing out |
+| `test_review_verdict_fixes_2026_12_18.py::test_the_upgrade_follows_withdraws_or_marks_unverified_each_line_pass_of_an_earlier_version` | the list says pass before the start converts the record | re-check, the pass in `recordedVerdict` | the ruling, with C1's `not_repeated` |
+| `test_crosscheck_paths.py`, the list of one person's line passes (V10) | a drawn pass stayed listed with the share at 0 | nothing listed while the check is off, all while it is on | C3 |
+
 Only the setup changed in `test_v2_operation_trends.py::test_trends_days_pareto_and_hold`, `test_waiting_pass_outputs_2026_12_22.py::test_webhook_retry_after_reject` and `::test_the_folder_of_a_copy_is_one_decision_that_takes_further_conditions`, and in `test_nothing_reads_a_line_record_before_it_is_compared[the check failed]`, which waits for the next try. Web: the settlement case of `e2e/adopt.spec.ts`, `reviewOpinion.test.ts`, `RunTimeline.test.ts`, `inspection.test.ts`.
 
 ## 8. What was run
@@ -138,11 +188,11 @@ Built in `0923b99a9` and `0f4cdd432`. A pass that `pass_stops` does not let out 
 | (c) the assistant, its approval card | built | `runtime.standing_verdicts`, `decision_preview.py` |
 | (c) the answer to a change of a photo or region | built | `inspection.change_decision`, `review_region` |
 | (c) the answer to a change of a line record | open, `line_inference.py` | `confirm_line`, `settle_line` |
-| (d) counts, filters, trends, drift, review queue | not built, needs a stored table | strict expected failures `open, locks series:` |
+| (d) counts, filters, trends, drift, review queue | not built before group 1: one SQL condition after the last merge of the locks series | strict expected failures `open, locks series:` |
 
 For a photo both `verdict` and a person's `decision` become `REVIEW`; `decision` stays null when nobody answered. A person can confirm such a pass directly, without marking it as a change of the model's answer. A pass that waits for its second person reads the same and has `secondCheck: "pending"` in place of `handoutStop`. `humanVerdict`, `modelVerdict` and `overrideHistory` stay as they are: each names whose answer it is.
 
-**(d): size and smallest design.** The counts are kept by triggers in the inspection's own database, and the filters, the day summary, the trends and the queue select in SQL by the stored word. To agree, the stops have to be stored. Smallest design: a table `current_holds(id, code)` in the decision ledger, and one stamp over the settings the conditions read and the highest reject number. When the stamp differs, the thread that compares a project at its start rebuilds the table; a decision updates its own records in its transaction. Counts subtract the held passes, filters and the queue join the table. Estimate 2 to 3 days with tests. `Stops.reason` took 0.39 s for 20,000 records of one model on a workstation (records already read, no picture opened), so the rebuild is short; the work is in the triggers, the SQL filters and the queue.
+**(d): decided.** Not built for this release as a table. While automatic pass is closed, every stored pass without a person's confirmation is held, so counts, filters and the list of what to confirm follow with one SQL condition after the last merge of the locks series (section 3.3 of the lock design). The table `current_holds(id, code)` with a stamp over the settings the conditions read and the highest reject number is a precondition of opening automatic pass; `Stops.reason` took 0.39 s for 20,000 records of one model on a workstation (records already read, no picture opened).
 
 **Expectations that changed in `test_one_verdict_at_every_exit.py`.**
 

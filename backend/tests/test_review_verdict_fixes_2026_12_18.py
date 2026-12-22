@@ -1318,7 +1318,8 @@ def test_the_upgrade_follows_withdraws_or_marks_unverified_each_line_pass_of_an_
         body["carriedDecision"].update(reviewer=None, reviewedAt=None)
         db.execute("update mes.decisions set body=? where id=?", (json.dumps(body, ensure_ascii=False), answers[2]))
     assert decide(api, sources[1][0], sources[1][1], 1, "NG", 1, override=True).status_code == 200
-    assert ledger(api, base)[answers[1]]["verdict"] == "합격"  # the earlier version left it a pass
+    left = ledger(api, base)[answers[1]]   # the earlier version left it a pass; no exit of this version says so
+    assert (left["verdict"], left["recordedVerdict"]) == ("재검", "합격"), left
     # C1 (round 6): no pass is carried, so the upgrade withdraws all three (before C1 it followed the first,
     # withdrew the second and marked the third unverified). The administrator sees the count before upgrading.
     assert team_upgrade_precheck.line_passes(folder) == (0, 3, 0)

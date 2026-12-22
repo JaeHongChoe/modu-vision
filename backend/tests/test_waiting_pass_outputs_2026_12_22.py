@@ -627,10 +627,9 @@ def test_the_approval_card_says_what_the_server_does(server, monkeypatch):
         decide(api, run, summary, 1, "NG", 1, override=True).raise_for_status()
         card = preview(app, "undo_inspection", target_of(base, run, summary, 2))
         undo(api, run, summary, 2).raise_for_status()
-        assert (passed(api, run) == 1) is (value == 0)
-        assert bool(card.get("waitsForSecond")) is bool(card["reviewAfterUndo"]) is (value == 100), card
-        if value == 0:
-            assert card["initial"] == "OK"
+        # No undo brings a pass back (C2), whatever the second check: a pass has to be stated again.
+        assert passed(api, run) == 0 and photo(api, run)["needsReview"]
+        assert card["reviewAfterUndo"] and "waitsForSecond" not in card, card
 
 
 def test_the_approval_card_of_a_line_photo_says_what_the_server_does(reviewers, line, team):
@@ -664,7 +663,7 @@ def test_the_approval_card_of_a_line_photo_says_what_the_server_does(reviewers, 
 
 
 def test_the_approval_card_of_a_line_undo_does_not_promise_a_pass_that_is_held(reviewers, line, team):
-    """Rule 8 of ``verdicts``: the pass was given at 0%, the undo of the later reject happens at 100%."""
+    """Rule 6 of ``verdicts``: the undo of a later reject brings no pass back, the second check off or on."""
     api, _, base, _ = reviewers
     url, _ = line
     admin = next(user for user in team[0].state.accounts.users() if user["username"] == "admin")
@@ -676,7 +675,7 @@ def test_the_approval_card_of_a_line_undo_does_not_promise_a_pass_that_is_held(r
         return preview(team[0].state.core, "confirm_line", dict(
             project_id=base.rsplit("/", 1)[1], decision_id="line-pass", revision=3, verdict=None), admin)
 
-    assert card()["initial"] == "OK"
+    assert card()["initial"] == "REVIEW"
     percent(api, base, 100)
     said = card()
     api.put(url, json=dict(revision=3, verdict=None)).raise_for_status()

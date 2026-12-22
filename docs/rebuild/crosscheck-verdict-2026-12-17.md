@@ -1215,7 +1215,7 @@ AW-1(`JaeHongChoe/rv-astra-walk-1`의 `test_a_line_pass_is_not_answered_before_a
 - **R6-9(켤 때의 뒤이은 처리).** 켜는 저장과 같은 쓰기에 뒤이은 처리를 적어 둡니다. 닿지 못한 검사는 거둔 합격의 재시도와 시작할 때 모든 검사에 닿을 때까지 다시 합니다.
 - **R6-26, R6-12, R6-13(요약과 원장).** 요약, 결과 쪽, CSV는 검사의 기록을 읽은 뒤에 설정을 읽습니다. 판정 이력이 없는 검사와 판정한 사람이 없는 이력 행은 원장과 같이 대조 불가(기다림)로 셉니다.
 - **R6-7(판정별 복사).** 판정별 복사는 복사한 순간의 내보내기입니다(설명서에 적음). 그 복사가 둔 합격 파일은 기록이 불합격이 될 때, 되돌리기로 재검이 될 때, 두 사람 확인을 켤 때 그 복사의 `재검` 폴더로 옮깁니다. 지우지 않으며, 이미 없으면 없다고 알립니다. 켜기 전의 미리 보기가 그 수를 셉니다.
-- **R6-18(색인의 빈 곳).** 시작할 때마다 판정 색인을 원장과 한 번에 비교하고, 사람의 판정이 색인에 없는 검사는 다시 읽습니다(`carried.index_gaps`). 측정: 사람의 판정 100,000건에서 0.152초(개발용 컴퓨터). 개발 서버의 측정은 부하가 높아 하지 않았습니다.
+- **R6-18(색인의 빈 곳).** 시작할 때마다 판정 색인을 원장과 한 번에 비교하고, 사람의 판정이 색인에 없는 검사는 다시 읽습니다(`carried.index_gaps`). 측정: 사람의 판정 100,000건에서 개발 서버 0.114초(1분 부하 23.3), 개발용 컴퓨터 0.152초.
 - **판단 2(R6-24 확장).** 사람이 같은 그림을 판정했고 그 기록이 지금 확정된 합격이 아니면 모델의 합격도 멈춥니다. 같은 검사 안의 그림도 비교합니다. 색인이 원장보다 뒤처져 사람의 합격이 지금은 합격이 아니면(불합격을 숨길 수 있음) 그 사진은 사람을 기다리고 색인은 다음에 쓰기 전에 다시 읽습니다(`carried.apply`).
 
 ### 18.3 이 판에서 함께 고친 것
@@ -1223,6 +1223,9 @@ AW-1(`JaeHongChoe/rv-astra-walk-1`의 `test_a_line_pass_is_not_answered_before_a
 - **시작할 때의 색인 번호.** 이전 판의 원장에 색인 번호 행이 없으면 C1의 변환이 라인 기록을 거두다 `carried._next`에서 멈췄습니다(`TypeError`). 이제 그 행을 원장의 가장 큰 번호 다음으로 만듭니다.
 - **운영 현황의 거둔 라인 합격.** 사유 `carried_pass_ended`와 `same_photo_other_part`가 응답 모델에 없어 운영 현황이 HTTP 500으로 실패했습니다. `same_photo_other_part`는 이 판 이전부터의 결함일 수 있습니다. 두 사유를 넣었고 생성 파일을 다시 만들었습니다.
 - **사유의 문장.** `carried_pass_ended`에 결정 기록의 한국어 문장이 없어 서버의 이유 코드라고만 보였습니다.
+- **켤 때의 뒤이은 처리의 재시도.** 재시도가 아직 카탈로그가 없는 프로젝트의 상태를 읽어 카탈로그를 만들고 프로젝트 잠금을 잡았습니다. 이제 그런 프로젝트는 읽지 않습니다(`second_check_raise.resume`).
+- **실시간 복사의 마지막 대조(R6-25).** 공개하지 못한 복사를 되돌릴 때 호출한 쪽이 아직 커밋하지 않은 쓰기까지 되돌렸습니다. 이제 이 복사가 잡은 예약만 되돌립니다(`inspection.copy_watch_results`).
+- **새 카탈로그의 첫 차수(R6-4).** 새 카탈로그는 처음 받은 상태의 차수를 그대로 둡니다. 전에는 첫 행을 쓰면서 차수를 올려, 같은 요청 안에서 그 뒤에 처음 쓰는 상태가 오래된 읽기로 거절되었습니다(`photo_pages.next_revision`).
 
 ### 18.4 `fold`를 읽는 곳
 
@@ -1235,6 +1238,7 @@ AW-1(`JaeHongChoe/rv-astra-walk-1`의 `test_a_line_pass_is_not_answered_before_a
 - C1: `test_carried_decisions.py`, `test_verdict_merge_2026_12_22.py`, `test_review_guard_carry_2026_12_22.py`, `test_inspection_carry.py`, `test_crosscheck_followup_2026_12_19.py`, `test_crosscheck_verdict_second_2026_12_19.py`, `test_review_verdict_fixes_2026_12_18.py`, `test_review_verdict_third_2026_12_19.py`, `test_review_verdict_fourth_2026_12_19.py`, `test_review_verdict_fourth_fixes_2026_12_20.py`, `test_crosscheck_verdict.py`(V-1, V-2: 이어받은 합격에서 시작하던 준비 단계가 이제 사람을 기다림을 단언).
 - C2: `test_review_verdict_fourth_2026_12_19.py`와 `test_review_verdict_fourth_fixes_2026_12_20.py`의 RV4-7(되돌린 뒤 판정 없음, 사람을 기다림).
 - C3: `test_verdict_round5_fixes_2026_12_22.py`(켜고 끄기), `test_second_check_draw_2026_12_22.py`, `test_crosscheck_verdict_round5_2026_12_22.py`(R5-5는 C2로 통과), `test_review_claims.py`(25 %는 100 %로 읽고, 23 %는 422로 거절).
+- 그 밖에 C1: `test_crosscheck_paths.py`(실시간 검사가 사람의 합격을 되풀이하지 않음, 복원 뒤에도 불합격만 이어받음, 이전 판이 둔 합격 사본은 업데이트 뒤 재검으로 옮김), `test_inspection_runs.py`(돌려보낼 사본이 없음). C3: `test_assistant_settings_preview.py`, `test_crosscheck_astra_fix_2026_12_20.py`, `test_crosscheck_paths.py`의 라인 추첨(켜고 끄며 판정해 섞음). R6-4: `test_api_v2_upload_controls.py`(이전 판 상태를 옮긴 뒤 차수 0), `test_operating_model.py`(직접 되돌려 쓰는 상태는 지금 차수로). R6-25: `test_crosscheck_paths.py`의 복사 중 불합격(합격 폴더를 거치지 않고 불합격 폴더로).
 - 열거(`test_verdict_enumeration.py`): 시험 안의 독립 모형이 줄인 규칙을 따릅니다. 되돌리기는 합격을 되살리지 않고 그 대조 기록도 남기지 않습니다(C2). 라인 기록의 이어받은 합격은 서지 않습니다(C1). 두 사람 확인은 꺼짐이면 아무것도 기다리지 않고, 켜짐이면 다른 사람이 동의한 합격만 셉니다(C3). R5-1의 톱니 단언은 C3으로 없어진 상황이라 뺐습니다. 반복의 실제 경로 열거는 이제 같은 그림의 사람 합격이 있는 사진에서 시작하며, 그 사진이 아무것도 되풀이하지 않고 사람을 기다림을 먼저 단언합니다.
 
 ### 18.6 남은 위험
@@ -1242,4 +1246,4 @@ AW-1(`JaeHongChoe/rv-astra-walk-1`의 `test_a_line_pass_is_not_answered_before_a
 - 켜기 전에 이미 나간 합격(라인 답, 보낸 보고)은 거두지 않습니다(판단 R3).
 - 판정별 복사로 이미 다른 곳으로 가져간 파일은 옮길 수 없고 없다고만 알립니다.
 - 이전 판이 이어받은 라인 합격에 이 판에서 시작 변환 전에 사람이 확인을 내리면, 그 확인은 기록을 재검으로 만들고 되돌릴 동작이 남지 않아 되돌리기가 409가 됩니다. 시작할 때 변환이 먼저 돌기 때문에 실제로는 이 상태에 이르지 않습니다.
-- C4의 다섯 곳(R6-14, R6-22, R6-27, R6-29, R6-30)은 Part B가 닫을 때까지 열려 있습니다.
+- C4의 네 곳(R6-22, R6-27, R6-29, R6-30)은 Part B가 닫을 때까지 열려 있습니다. R6-14는 나가는 곳을 한 판정으로 읽게 한 가지(`verdictout-report-2026-12-23.md`)와 합친 뒤 통과합니다. 두 번째 사람을 기다리는 합격도 재검 건수에 들기 때문입니다.

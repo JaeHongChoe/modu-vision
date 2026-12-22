@@ -58,6 +58,7 @@ class Case:
         self.monkeypatch = monkeypatch
         self.receiver = Receiver(monkeypatch, self.project)
         self.state = self.happened = None
+        self.original_passes = 0
 
     def automatic(self, answer=model_pass):
         stand._STORED_EVALUATION_PASSES["on"] = True
@@ -86,6 +87,7 @@ class Case:
     def repeated(self):
         """As an earlier version left it: the photo took over the pass a person gave to it in another inspection."""
         self.by_person()
+        self.original_passes = 1   # the other inspection keeps the pass that was given there
         with self.monkeypatch.context() as earlier:
             earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
             self.run = upload(self.api, self.base, ["part.png"])
@@ -539,7 +541,7 @@ def day_count(case):
     day = trends(case.api, case.base)
     others = int(case.happened in (rejected_elsewhere, passed_again, rejected_without_identity))
     assert day["failed"] == others, day
-    return _count(day["passed"], day["pending"])
+    return _count(day["passed"] - case.original_passes, day["pending"])
 
 
 def pass_filter(case):

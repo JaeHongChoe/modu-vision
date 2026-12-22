@@ -493,6 +493,8 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None):
             # The verdict is read where nobody can change it until the file is visible and recorded as copied: a
             # decision before this goes into the folder's name, one after it takes the copy back.
             with store.project_lock(project) if project is not None else nullcontext():
+                if db.in_transaction:
+                    db.commit()   # the caller's own writes, which every copy commits; what follows is this copy's alone
                 if project is not None:
                     decision_records.begin_run_write(db, root)
                 try:
