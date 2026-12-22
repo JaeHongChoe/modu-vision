@@ -26,7 +26,7 @@ WORKERS = 2
 class ReportStatus(BaseModel):
     id: str
     state: Literal["accepted","running","completed","failed","interrupted"]
-    kind: Literal["model","inspection"]
+    kind: Literal["model","inspection","evaluation"]
     targetId: str
     createdAt: str | None
     downloadUrls: dict[str,str] | None = None
@@ -89,12 +89,16 @@ def generate(request, project, jid, spec):
                 root = inspection.receipt(project,spec["targetId"])
                 tables = report_tables.make_inspection(request,project,root,generated,jid)
                 title = tables.cover.title
+            elif spec["kind"] == "evaluation":
+                from . import report_evaluation
+                tables, full = report_evaluation.make(request,project,spec["targetId"],generated,jid)
+                title = tables.cover.title
             else:
                 tables = report_tables.make_model(request,project,spec["targetId"],generated,jid)
                 report_files.write_evaluation_csv(stage / "report.csv", tables)
                 title = "모델 결과 보고서"
         report_files.write_html(stage/"report.html",title,tables)
-        report_files.write_xlsx(stage/"report.xlsx",tables)
+        report_files.write_xlsx(stage/"report.xlsx",full if spec["kind"] == "evaluation" else tables)
         stage.rename(published)
         book.transition(jid,book.get(jid).revision,"complete")
     except Exception:
@@ -115,7 +119,7 @@ def submit(request, project, kind, target):
             inspection.receipt(project,target)
             if ledger().get(target).state in ACTIVE:
                 raise ApiV2Error(409,"inspection_active","검사가 끝난 뒤 보고서를 생성하십시오.")
-        else:
+        elif kind == "model":
             entry = routes.require_model_kind(project, target)
             if not entry.get("deletedAt"):
                 routes._model(request,project,target)

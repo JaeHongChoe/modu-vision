@@ -11,6 +11,7 @@ import {
   boxCountsByClass,
   duplicatePairCount,
   labelSize,
+  recognisedNormalLabel,
   reviewedCount,
   unlabeledSize,
 } from './dataset';
@@ -191,6 +192,36 @@ export function synthesisEntry(
   return !project.normalLabel && (!project.access || project.access.actions.includes('manage'))
     ? 'needNormal'
     : null;
+}
+
+/**
+ * 학습 전에 양품 이름표를 물어야 하는가: 양품/불량 분류를 골랐는데 양품이 정해지지 않았고 아직 학습하지 않았을 때.
+ * 이름으로 양품을 알아볼 수 있으면 자동으로 지정되므로 묻지 않는다. 자동 지정에 실패했으면 묻는다.
+ */
+export function asksNormalLabel(
+  project: Pick<
+    Project,
+    | 'task'
+    | 'normalLabel'
+    | 'normalLabelRequired'
+    | 'legacyNormalLabels'
+    | 'activeModelId'
+    | 'latestModelId'
+  >,
+  labels: readonly string[],
+  answered: { declined: boolean; failed: boolean },
+): boolean {
+  return (
+    project.task === 'goodbad' &&
+    labels.length >= 2 &&
+    !project.normalLabel &&
+    !project.normalLabelRequired &&
+    project.legacyNormalLabels == null &&
+    !project.activeModelId &&
+    !project.latestModelId &&
+    !answered.declined &&
+    (answered.failed || recognisedNormalLabel(labels) === null)
+  );
 }
 
 /** 다음 단계로 갈 수 있는지: 이름표 2개 이상, 모든 이름표에 5장 이상. */

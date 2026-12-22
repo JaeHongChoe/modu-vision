@@ -1,0 +1,171 @@
+import type { RoutingForecast } from '../../api/routingForecast';
+import {
+  conditionCells,
+  conditionNote,
+  openedLoad,
+  progressSummary,
+  withinYear,
+  type PassCondition,
+  type PassProgress as Progress,
+} from '../../domain/passProgress';
+import { reviewLoad } from '../../domain/resultDecision';
+import { progress as M } from '../../messages.counts';
+import '../../styles/pass-progress.css';
+
+/**
+ * 자동 합격까지 남은 조건. 조건과 수는 서버가 자동 합격을 막는 규칙에서 읽은 값이다(backend/api/v2/pass_progress.py).
+ * 보여 주기만 하며 어떤 판정도 바꾸지 않는다. 예상 시점과 허용 뒤의 양은 예상값으로 표시하고 근거를 함께 적는다.
+ */
+
+/** 접힌 자동 합격 카드의 한 줄 */
+export function PassProgressLine({ forecast }: { forecast?: RoutingForecast }) {
+  const p = forecast?.progress;
+  if (!p || !forecast.held) return null;
+  const { met, total } = progressSummary(p);
+  const load = openedLoad(p);
+  const pace = p.pace;
+  return (
+    <p className="small pass-progress-line" data-testid="pass-progress-line">
+      <strong>{M.summary(met, total)}</strong>
+      {pace?.status === 'estimate' && ` · ${M.pace.short(withinYear(pace.days))}`}
+      {pace?.status === 'not_enough' && ` · ${M.pace.shortNone}`}
+      {load && ` · ${M.opened.short(reviewLoad(forecast).per, load.per, load.low, load.high)}`}
+    </p>
+  );
+}
+
+export function PassProgressDetails({ forecast }: { forecast?: RoutingForecast }) {
+  const p = forecast?.progress;
+  if (!p || !forecast.held) return null;
+  const left = p.conditions.filter((row) => row.state !== 'met');
+  const met = p.conditions.filter((row) => row.state === 'met');
+  const field = p.conditions.find((row) => row.key === 'field_defects');
+  return (
+    <div className="pass-progress" data-testid="pass-progress">
+      <div className="table-scroll">
+        <ConditionTable rows={left} caption={M.title} />
+      </div>
+      {met.length > 0 && (
+        <details className="adv">
+          <summary>{M.metRows(met.length)}</summary>
+          <div className="body table-scroll">
+            <ConditionTable rows={met} caption={M.metRows(met.length)} hideCaption />
+          </div>
+        </details>
+      )}
+      {field && (
+        <ul className="small muted pass-progress-rules">
+          {p.fieldMissed > 0 && field.required != null && (
+            <li>{M.raised(p.fieldMissed, p.fieldBase, field.required)}</li>
+          )}
+          <li>{M.missRule}</li>
+          <li>{M.resetRule}</li>
+        </ul>
+      )}
+      <Pace pace={p.pace} />
+      <Opened forecast={forecast} progress={p} />
+    </div>
+  );
+}
+
+function ConditionTable({
+  rows,
+  caption,
+  hideCaption = false,
+}: {
+  rows: PassCondition[];
+  caption: string;
+  hideCaption?: boolean;
+}) {
+  return (
+    <table className="data-table pass-conditions" aria-label={hideCaption ? caption : undefined}>
+      {!hideCaption && <caption>{caption}</caption>}
+      <thead>
+        <tr>
+          <th scope="col">{M.columns.condition}</th>
+          <th scope="col">{M.columns.required}</th>
+          <th scope="col">{M.columns.has}</th>
+          <th scope="col">{M.columns.remaining}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => {
+          const cells = conditionCells(row);
+          const note = conditionNote(row);
+          return (
+            <tr key={row.key} data-condition={row.key} data-state={row.state}>
+              <th scope="row">
+                {M.condition[row.key]}
+                {note && <span className="pass-condition-note">{note}</span>}
+              </th>
+              <td className="num">{cells.required}</td>
+              <td className="num">{cells.has}</td>
+              <td className={`num is-${row.state}`}>{cells.remaining}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function Pace({ pace }: { pace: Progress['pace'] }) {
+  if (!pace || pace.status === 'met') return null;
+  const T = M.pace;
+  return (
+    <div className="pass-estimate" data-testid="pass-pace">
+      <h4 className="routing-sub">{T.title}</h4>
+      {pace.status === 'estimate' ? (
+        <>
+          <p>
+            <strong>{T.estimate(pace.windowDays, pace.parts, withinYear(pace.days))}</strong>
+          </p>
+          <p className="small muted">
+            {T.range(pace.daysLow ?? 0, withinYear(pace.daysHigh))} {T.caution}
+          </p>
+        </>
+      ) : (
+        <p>
+          {pace.status === 'not_enough'
+            ? pace.parts === 0 && pace.windowDays === 0
+              ? T.noRecords(pace.minimumDays ?? 0, pace.minimumParts ?? 0)
+              : T.notEnough(
+                  pace.windowDays,
+                  pace.parts,
+                  pace.minimumDays ?? 0,
+                  pace.minimumParts ?? 0,
+                )
+            : pace.status === 'waiting'
+              ? T.waiting
+              : T.otherConditions}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Opened({ forecast, progress: p }: { forecast: RoutingForecast; progress: Progress }) {
+  const T = M.opened;
+  const load = openedLoad(p);
+  const now = reviewLoad(forecast).per;
+  const why = p.openedUnavailable && T.unavailable[p.openedUnavailable];
+  if (!load && !why) return null;
+  return (
+    <div className="pass-estimate" data-testid="pass-opened">
+      <h4 className="routing-sub">{T.title}</h4>
+      {load && p.opened ? (
+        <>
+          <p>
+            <strong>{T.short(now, load.per, load.low, load.high)}</strong>
+          </p>
+          {now !== null && load.per >= now && <p>{T.noGain}</p>}
+          <p className="small muted">
+            {T.basis(p.opened.split, p.opened.photos, p.opened.review, p.opened.sample)} {T.caution}
+          </p>
+        </>
+      ) : (
+        <p>{why}</p>
+      )}
+    </div>
+  );
+}

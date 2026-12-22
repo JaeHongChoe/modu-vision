@@ -164,7 +164,12 @@ export function createFakeLifecycle(deps: Deps): LifecycleApi & ReportsApi {
         id: `report_${++seq}`,
         state: 'accepted' as ReportJob['state'],
         kind: target.kind,
-        targetId: target.kind === 'model' ? target.modelId : target.runId,
+        targetId:
+          target.kind === 'model'
+            ? target.modelId
+            : target.kind === 'evaluation'
+              ? target.sheetId
+              : target.runId,
         createdAt: now(),
         downloadUrls: null,
         error: null,

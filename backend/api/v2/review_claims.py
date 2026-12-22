@@ -141,7 +141,15 @@ def inspection_check_outcome(state, run_id, row):
     return "agreed" if results[key]["action"] == "agree" else "disagreed"
 
 
-def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False):
+def hidden_checks(db, state, run_id, reader, photo_ids=None):
+    """Pending confirmations by someone else. The caller holds the run snapshot."""
+    if not reader or state.get("secondCheckBlind", True) is False:
+        return set()
+    return {pid for pid, outcome in inspection_check_outcomes(
+        db, state, run_id, photo_ids, exclude_actor=reader) if outcome == "pending"}
+
+
+def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False, exclude_actor=None):
     """Sample the current confirmations, optionally only the visible page.
 
     Use the run's compact journal and status index, without reading photos, model
@@ -169,6 +177,8 @@ def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=Fals
     if ordered:
         sql += " order by d.pid"
     for row in db.execute(sql, photo_ids or ()):
+        if row["actor"] == exclude_actor:
+            continue
         if outcome := inspection_check_outcome(state, run_id, row):
             yield row["pid"], outcome
 
