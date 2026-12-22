@@ -29,8 +29,8 @@ seed() { PYTHONPATH="$PWD" MODU_GETITUNE_PYTHON="$PWD/.team-engine/bin/python" .
 seed "$root/upgrade_site.py" "$MV_DATA" > "$root/site.json" 2> "$root/seed.log"
 # Two really trained classifiers, good/reject and kinds only, each the operating model of its project with one
 # inspection. Detection and segmentation need an approved pretrained file to train and are not covered here.
-seed - "$MV_DATA" >> "$root/seed.log" 2>&1 <<'PY'
-import os, sys
+seed - "$MV_DATA" >> "$root/seed.log" 2>&1 <<'PY' || { tail -n 15 "$root/seed.log" >&2; exit 1; }
+import os, sys, time
 from pathlib import Path
 data = Path(sys.argv[1])
 for variable, folder in (("VISION_AI_STUDIO_USER_DATA_DIR", "state"), ("MODU_FLOW_TEMPLATE_DIR", "flows"),
@@ -41,7 +41,6 @@ from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import store
 from backend.main import create_app
 from backend.tests.test_api_v2 import folder_drop, png, wait
-from backend.tests.test_inspection_runs import terminal
 app = create_app(project_dir=str(data / "projects"))
 app.state.device_preference = "cpu"
 app.state.v2_training_profile = "smoke"
@@ -61,7 +60,11 @@ with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
             state["activeModelId"] = model
         files = [("files", (f"{i}.png", png(dot=20 * i + 15), "image/png")) for i in range(10)]
         run = require(api.post(f"{base}/models/{model}/inspections/upload", files=files))["id"]
-        assert terminal(api, f"{base}/inspections/{run}")["state"] in ("completed", "needs_review")
+        end = time.monotonic() + 480  # a busy machine needs longer than the helpers of the tests wait
+        while (state := require(api.get(f"{base}/inspections/{run}"))["state"]) in ("accepted", "running", "stopping"):
+            assert time.monotonic() < end, "the inspection did not end"
+            time.sleep(.5)
+        assert state in ("completed", "needs_review"), state
 PY
 say "seeded"
 
