@@ -180,7 +180,7 @@ def _export_columns(db):
 
 
 def exported(db, snapshot, folder, files, *, registration=None, output=None, pass_folder=None):
-    """In the run's write transaction that publishes a per-verdict copy: the files it puts in the pass folder, and
+    """About to publish a per-verdict copy: the files it puts in the pass folder, committed before they appear, and
     what identifies that folder (as in ``plan``)."""
     db.execute(EXPORTS)
     present = _export_columns(db)
@@ -191,6 +191,19 @@ def exported(db, snapshot, folder, files, *, registration=None, output=None, pas
     db.executemany("insert or replace into main.export_copies(snapshot,pid,folder,name,at,registration,output,passFolder) "
                    "values(?,?,?,?,?,?,?,?)",
                    ((snapshot, pid, folder, name, at, registration, output, pass_folder) for pid, name in files))
+
+
+def never_exported(db, output_fd, snapshot):
+    """After an error of the publication: its record goes when the folder is certainly not there. What cannot be told
+    stays on record, and a removal looks for the files."""
+    if not _export_columns(db):
+        return
+    try:
+        there = _entry(output_fd, snapshot) is not None
+    except OSError:
+        there = True
+    if not there:
+        db.execute("delete from main.export_copies where snapshot=?", (snapshot,))
 
 
 def exports_in_pass_folder(project, db, run):

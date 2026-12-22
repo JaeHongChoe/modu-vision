@@ -1,6 +1,8 @@
 """A file that a per-verdict copy put in its pass folder is withdrawn by the same rules as a watch's copy (T1 to T8 of
 docs/rebuild/crosscheck-allowed-folders-round3-2026-12-22.md): each copy on record by itself, looked for only in the
 folder it was put in, and shown to a person while the server cannot take it out."""
+import errno
+import os
 import shutil
 
 import pytest
@@ -94,6 +96,33 @@ def test_a_withdrawn_file_of_a_per_verdict_copy_holds_the_registration(two_copie
     assert {item["file"] for item in refused.json()["details"]["items"]} == {
         watched.name, f"{exported.parents[1].name}/합격/{exported.name}"}
     back()
+
+
+@pytest.mark.parametrize("published", [True, False])
+def test_an_error_of_the_publication_leaves_no_pass_file_that_nobody_knows_of(sorted_pass, monkeypatch, published):  # noqa: F811
+    """The pass files are on record before their folder appears. After an error the record stays exactly when the
+    folder is there."""
+    api, project, run, share, _, _, _ = sorted_pass
+    rename, recorded = os.rename, []
+
+    def failing(source, target, *args, **kwargs):
+        if "_복사 " not in str(target):
+            return rename(source, target, *args, **kwargs)
+        recorded.append(in_exports(project, run))
+        if published:
+            rename(source, target, *args, **kwargs)
+        raise OSError(errno.EIO, "rename")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "rename", failing)
+        with pytest.raises(OSError):
+            api.post(run + "/copy", json=dict(folder="검사"))
+    assert recorded == [{1: 1}]
+    files = list((share / "out").glob("*_복사 */합격/*.png"))
+    assert len(files) == int(published) and in_exports(project, run) == ({1: 1} if published else {})
+    assert not [path for path in (share / "out").iterdir() if path.name.startswith(".")]
+    reject(api, run, project)
+    assert not any(path.exists() for path in files) and live_copies.issues(project) is None
 
 
 def test_a_copy_whose_whole_folder_is_gone_is_reported_missing(two_copies):

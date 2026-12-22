@@ -3098,7 +3098,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
             # data_version is meaningful only on the same connection. Prevent any other
             # writer from committing between the final comparison and publication. The project lock keeps its
             # settings as they are compared here until the folder is published.
-            with store.project_lock(project) if project is not None else nullcontext():
+            def reserve():
                 db.execute("begin immediate")
                 if (version != db.execute("pragma data_version").fetchone()[0]
                         or project is not None and passes
@@ -3108,16 +3108,27 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                     # folder would hold it.
                     raise ApiV2Error(409, "copy_results_changed",
                                      "복사 중 검사 결과가 바뀌어 복사본을 저장하지 않았습니다. 최신 판정을 확인한 뒤 다시 복사하십시오.")
-                # The copy is an export of this moment. Its pass files are recorded in the same transaction, so a
-                # later reject, undo or turning the two-person check on moves them to this copy's review folder
-                # (``live_copies.take_back``).
-                if spec["mode"] != "sorting" and pass_files:
-                    with child_directory(stage_fd, LABEL["OK"]) as pass_folder:
-                        live_copies.exported(db, snapshot, folder, pass_files, registration=registration,
-                                             output=live_copies.identity(parent_fd),
-                                             pass_folder=live_copies.identity(pass_folder))
-                os.rename(stage, snapshot, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
-                db.commit()
+
+            with store.project_lock(project) if project is not None else nullcontext():
+                try:
+                    reserve()
+                    # The copy is an export of this moment. Its pass files are on record before they appear, so a stop
+                    # in between leaves none nobody knows of, and a later reject, undo or turning the two-person check
+                    # on moves them to this copy's review folder (``live_copies.take_back``).
+                    if spec["mode"] != "sorting" and pass_files:
+                        with child_directory(stage_fd, LABEL["OK"]) as pass_folder:
+                            live_copies.exported(db, snapshot, folder, pass_files, registration=registration,
+                                                 output=live_copies.identity(parent_fd),
+                                                 pass_folder=live_copies.identity(pass_folder))
+                        db.commit()
+                        reserve()
+                    os.rename(stage, snapshot, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+                    db.commit()
+                except BaseException:
+                    db.rollback()
+                    live_copies.never_exported(db, parent_fd, snapshot)
+                    db.commit()
+                    raise
     finally:
         shutil.rmtree(stage, dir_fd=parent_fd, ignore_errors=True)
     return dict(folder=folder, snapshot=snapshot, copied=copied)
