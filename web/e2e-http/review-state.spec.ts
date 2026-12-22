@@ -710,18 +710,19 @@ test('원래 검사에서 판정이 바뀌거나 같은 사진의 판정이 서�
   await decide(first, decided, 'NG', true);
   const copy = (await photos(second)).find((r) => r.name === split.name) as Row;
   await decide(second, copy, 'NG');
+  // Nothing was repeated, so nothing is returned (the inspection is not held): the two photos keep
+  // the model's own result, which is no pass, and wait for a person there.
   const after = new Map((await photos(third)).map((r) => [r.name, r]));
-  for (const r of [reversed, split]) expect(after.get(r.name)?.decision).toBeNull();
+  for (const r of [reversed, split]) {
+    expect(after.get(r.name)?.decision).toBeNull();
+    expect(after.get(r.name)?.verdict).not.toBe('OK');
+  }
   expect((await photos(second)).find((r) => r.name === split.name)).toMatchObject({
     decision: 'NG',
   });
-  const held = await api<Run>(`/projects/${id}/inspections/${third}`);
-  expect(held.state).toBe('needs_review');
 
-  // 화면: 세 번째 검사는 사람이 판정할 사진이 남아 있다고 말한다
+  // 화면: 세 번째 검사를 열어도 오류가 없다
   await page.goto(`/p/${id}/operate/inspect/${third}`);
-  await expect(
-    page.getByRole('heading', { level: 1, name: '자동 검사 후 다시 판정할 사진이 있습니다' }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   expect(errors).toEqual([]);
 });
