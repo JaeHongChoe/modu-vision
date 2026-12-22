@@ -130,7 +130,9 @@ ConvertTo-Json -InputObject $rows -Compress
 
 
 @native
-def test_both_queries_read_the_same_access_list(tmp_path):
+def test_both_queries_read_the_same_access_list(tmp_path, monkeypatch):
+    # What a PowerShell 7 window hands to the programs it starts.
+    monkeypatch.setenv("PSModulePath", str(Path(os.environ["ProgramFiles"]) / "PowerShell" / "7" / "Modules"))
     path = tmp_path / "key.env"
     path.touch()
     chain = platform._path_chain(path)

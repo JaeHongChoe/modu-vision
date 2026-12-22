@@ -217,7 +217,8 @@ def test_doctor_verifies_broker_certificate_hostname_and_authentication(broker):
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("windows", [True, False])
+@pytest.mark.parametrize("windows", [True, pytest.param(False, marks=pytest.mark.skipif(
+    os.name == "nt", reason="POSIX file modes: chmod(0o600) changes nothing on Windows"))])
 def test_mqtt_transport_and_secret_rules(tmp_path, monkeypatch, windows):
     from test_windows import fake_acl
     monkeypatch.setattr(line_platform, "WINDOWS", windows)

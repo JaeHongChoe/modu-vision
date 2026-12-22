@@ -102,10 +102,13 @@ def spool_lock(folder, timeout):
 def _powershell(script, timeout=15, **variables):
     """``timeout`` must exceed every wait the script asks for (service control waits up to minutes)."""
     executable = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    # Only the modules Windows ships. PowerShell 7 hands its own module path to what it starts, and
+    # Windows PowerShell 5.1 then cannot load Get-Acl.
+    modules = str(executable.parent / "Modules")
     prefix = "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); "
     result = subprocess.run([str(executable), "-NoProfile", "-NonInteractive", "-Command", prefix + script],
-                            env={**os.environ, **variables}, capture_output=True, encoding="utf-8",
-                            timeout=timeout, check=True)
+                            env={**os.environ, **variables, "PSMODULEPATH": modules}, capture_output=True,
+                            encoding="utf-8", timeout=timeout, check=True)
     return json.loads(result.stdout)
 
 

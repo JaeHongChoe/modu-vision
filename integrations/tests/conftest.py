@@ -20,5 +20,9 @@ if os.name == "nt":
 
     # The inspection server and its fixtures run on Linux.
     collect_ignore = ["test_replay.py", "test_soak.py"]
+
+    def pytest_terminal_summary(terminalreporter):
+        terminalreporter.line("NOT COLLECTED " + ", ".join(collect_ignore) + ": they run the inspection server, "
+                              "whose packages a Windows line PC does not carry")
 else:
     from backend.conftest import *  # isolate backend stores for the HTTP integration test
