@@ -8,6 +8,9 @@ return of a repeat is read as one; any other row (an undo of an earlier version,
 after it but not what it took back) freezes what that version stored (``legacy``), which never stands as a
 pass.
 
+What people answered about single regions of the photo is a history of its own (``region_decisions``); it is read
+into the same order of actions (``opinions.with_regions``), because a confirmed defect is a word about the photo.
+
 The photo's columns (``decision``, ``reviewer``, ``reviewedAt``) and the derived fields of its evidence are
 always written from ``derive`` and nowhere else.
 """
@@ -36,7 +39,8 @@ def _tables(db):
 
 def has_history(db, pid, tables=None):
     tables = _tables(db) if tables is None else tables
-    return "decisions" in tables and db.execute("select 1 from main.decisions where pid=? limit 1", (pid,)).fetchone() is not None
+    return any(name in tables and db.execute(f"select 1 from main.{name} where pid=? limit 1", (pid,)).fetchone() is not None
+               for name in ("decisions", "region_decisions"))
 
 
 def row_of(db, pid):
@@ -128,6 +132,7 @@ class History:
 
     def __init__(self, db, pid, row, details, spec, *, tables=None):
         from .inspection import failed
+        from .inspection_evidence import region_answers
 
         self.db, self.pid, self.spec = db, pid, spec
         self.row, self.details = row, details
@@ -146,6 +151,7 @@ class History:
         self.base = base if base and base.get("kind") == "base" else (
             dict(kind="base", known=False, verdict=model_verdict(row)) if self.rows else base_of(db, pid, row, details, spec))
         self.facts = facts_of(details)
+        self.regions = region_answers(db, pid, tables)
         self.events = []
         self.unread = None   # the last row of an earlier version that cannot be read as an action
         for revision, event, previous, decision, actor, at in self.rows:
@@ -154,8 +160,12 @@ class History:
             if meta:
                 item.update(kind=meta["kind"], verdict=meta.get("verdict"), target=meta.get("target"),
                             sorting=bool(meta.get("sorting")), held=meta.get("held"), reason=meta.get("reason"),
-                            previous=meta.get("previous"), seq=meta.get("seq"), via=meta.get("via"),
-                            state=meta.get("state"), unverified=bool(meta.get("unverified")))
+                            previous=previous if meta["kind"] == verdicts.LEGACY else meta.get("previous"),
+                            seq=meta.get("seq"), via=meta.get("via"), state=meta.get("state"), unverified=bool(meta.get("unverified")),
+                            opinion=meta.get("opinion"), confirms=meta.get("confirms"),
+                            repeatEnded=meta.get("repeatEnded"))
+                if meta["kind"] == verdicts.CARRIED:
+                    item.update(self._repeated(decision))
             elif event == "decision" and decision is not None:
                 # An earlier version's decision row. It may have been the first row of a repeat, which that
                 # version wrote as a decision: a pass that an undo brings back does not stand unseen.
@@ -172,11 +182,14 @@ class History:
                     item.update(reason=details.get("returnedFor") or verdicts.SOURCE_CHANGED,
                                 previous=details.get("previousDecision"))
             else:
-                item.update(kind=verdicts.LEGACY, state=None)
+                item.update(kind=verdicts.LEGACY, state=None, previous=previous)
                 self.unread = revision
             self.events.append(item)
         raw = db.execute("select decision,reviewer,reviewedAt from main.photos where id=?", (pid,)).fetchone()
-        if not self.rows and raw and raw[0] is not None and not self.base.get("source"):
+        if not self.rows and raw and raw[0] is not None and self.base.get("source"):
+            # The repeat itself, before its first row is written (``carried_row``).
+            self.events.append(dict(rev=1, actor=raw[1], at=raw[2], kind=verdicts.CARRIED, **self._repeated(raw[0])))
+        elif not self.rows and raw and raw[0] is not None:
             # A decision of an earlier version that left no history: it is the photo's first action.
             self.events.append(dict(rev=1, actor=raw[1], at=raw[2], kind=verdicts.DECIDE, verdict=raw[0],
                                     unverified=True, sorting=is_sorting(mode, raw[0], broken, False)))
@@ -195,11 +208,21 @@ class History:
         else:
             self.frozen = None
 
+    def _repeated(self, decision):
+        """What the entry of a repeat says: the decision, and whether it is a sorting class (a name, no verdict)."""
+        return dict(verdict=decision, sorting=bool((self.base.get("source") or {}).get("sourceSorting") or self.base.get("sorting")))
+
+    def actions(self, extra=()):
+        """Everything people did on the photo, in its order: the rows, the answers to its regions, then ``extra``."""
+        from .opinions import with_regions
+
+        return (with_regions(self.events, self.regions) if self.regions else self.events) + list(extra)
+
     def derive(self, extra=(), facts=None):
-        return verdicts.photo(self.base, self.events + list(extra), dict(self.facts, **(facts or {})))
+        return verdicts.photo(self.base, self.actions(extra), dict(self.facts, **(facts or {})))
 
     def standing(self, extra=()):
-        return verdicts.fold(self.events + list(extra))
+        return verdicts.fold(self.actions(extra))
 
     def keep_frozen(self):
         """Record what an earlier version's unreadable rows left, so that later derivations do not read it
@@ -231,7 +254,10 @@ class History:
         item = dict(rev=revision, actor=actor, at=at, kind=meta["kind"], verdict=meta.get("verdict"),
                     target=meta.get("target"), sorting=bool(meta.get("sorting")), held=meta.get("held"),
                     reason=meta.get("reason"), previous=meta.get("previous"), seq=meta.get("seq"), via=meta.get("via"),
-                    unverified=bool(meta.get("unverified")))
+                    unverified=bool(meta.get("unverified")), opinion=meta.get("opinion"),
+                    confirms=meta.get("confirms"), repeatEnded=meta.get("repeatEnded"))
+        if meta["kind"] == verdicts.CARRIED:
+            item.update(self._repeated(after))
         self.events.append(item)
         self.rows.append((revision, event, previous, after, actor, at))
         self.metas[revision] = meta
@@ -273,8 +299,8 @@ def needed(out):
 def apply(details, out):
     details.update(needsReview=bool(out["needsReview"]), blockOnUndo=bool(out["blockOnUndo"]),
                    sourceRun=out["sourceRun"])
-    for key in ("returnedFor", "previousDecision", "disagreedRevision", "disputedDecision", "sourcePhotoId",
-                "sourceSorting", "decisionSeq"):
+    for key in ("returnedFor", "previousDecision", "disagreedRevision", "disputedDecision", "disputedOpinion",
+                "sourcePhotoId", "sourceSorting", "decisionSeq"):
         if out.get(key) is None:
             details.pop(key, None)
         else:
@@ -283,10 +309,11 @@ def apply(details, out):
         details["disputedSorting"] = bool(out.get("disputedSorting"))
     else:
         details.pop("disputedSorting", None)
-    if out.get("legacyHeld"):
-        details["legacyHeld"] = True
-    else:
-        details.pop("legacyHeld", None)
+    for key in ("legacyHeld", "saidPass"):
+        if out.get(key):
+            details[key] = True
+        else:
+            details.pop(key, None)
     return details
 
 

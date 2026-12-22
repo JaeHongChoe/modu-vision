@@ -150,6 +150,43 @@ def test_a_restored_project_holds_its_notices_until_a_receiver_is_registered(two
         assert not api.get(base + "/decision-webhook").json()["reentryRequired"]
 
 
+def test_a_notice_the_original_server_could_not_compare_is_only_held_for_the_receiver_after_a_restore(two_projects, tmp_path):
+    """The original server held a pass because it could not read the project. The restored project can be read, and
+    nothing is sent before a receiver is registered: only that reason is shown."""
+    source, pid, _, _ = two_projects
+    with decision_records.connection(store_of(source, pid)) as db:
+        db.execute("update mes.outbox set held=3")
+        assert decision_records.held_notices(db) == 1
+    root = moved(source, tmp_path)
+    with client(root) as api:
+        status = api.get(f"/api/v2/projects/{pid}/operations-status").json()
+        assert status["receiverReentry"]["heldCount"] == 1 and status["heldNotices"] is None
+        assert api.get("/api/v2/server/admin-summary").json()["alerts"]["heldNotices"] == 0
+    with decision_records.connection(store_of(source, pid)) as db:
+        assert decision_records.held_notices(db) == 1, "a backup changes nothing in its source"
+
+
+def test_only_the_last_word_of_a_decision_leaves_after_a_restore(two_projects, tmp_path, receiver):
+    """What was queued before the backup, and changed again before the receiver came back, is not sent."""
+    source, pid, _, _ = two_projects
+    root = moved(source, tmp_path)
+    base = f"/api/v2/projects/{pid}"
+    with client(root) as api:
+        with decision_records.connection(store_of(root, pid)) as db:
+            db.execute("begin immediate")
+            body = db.execute("select body from mes.decisions where id='before'").fetchone()[0]
+            decision_records.queue_notice(db, "before", body)
+        assert len(queued(root, pid)) == 2
+        assert api.put(base + "/decision-webhook", json={"url": "https://receiver.test/mes"}).status_code == 200
+        deadline = time.monotonic() + 20
+        while queued(root, pid) and time.monotonic() < deadline:
+            decision_records.deliver(store_of(root, pid))
+        attempts = api.get(base + "/decision-webhook").json()["attempts"]
+    assert [body["decisionId"] for _, body in receiver] == ["before"]
+    assert receiver[0][1]["noticeRevision"] > 0
+    assert [row["error"] for row in attempts if row["error"]] == ["superseded"]
+
+
 def test_a_project_without_a_receiver_is_unchanged_by_a_restore(two_projects, tmp_path):
     source, _, quiet, _ = two_projects
     root = moved(source, tmp_path)

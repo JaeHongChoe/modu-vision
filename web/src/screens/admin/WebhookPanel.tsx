@@ -371,6 +371,9 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
   );
 }
 
+/** 보내지 않고 내린 결정 통보. 전송 실패가 아니다. */
+const withheld = (a: DeliveryAttempt) => a.error === 'superseded' || a.error === 'record_missing';
+
 function Attempts({ attempts }: { attempts: DeliveryAttempt[] }) {
   if (attempts.length === 0) return <p className="small muted">{L.webhook.noAttempts}</p>;
   return (
@@ -397,7 +400,7 @@ function Attempts({ attempts }: { attempts: DeliveryAttempt[] }) {
                 <td className="mono">{attemptTime(a.attemptedAt)}</td>
                 <td>{L.webhook.attemptName(a.type)}</td>
                 <td>{L.webhook.attemptLabel(a.deliveryId, a.attempt)}</td>
-                <td className={accepted(a) ? undefined : 'warn-text'}>
+                <td className={accepted(a) || withheld(a) ? undefined : 'warn-text'}>
                   {L.webhook.attemptText(a.status, a.error)}
                 </td>
               </tr>

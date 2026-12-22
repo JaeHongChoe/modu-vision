@@ -638,6 +638,9 @@ def _hold_notifications(root, manifest):
                 if not {"id", "url", "secret"} <= {row[1] for row in db.execute("pragma table_info(hook)")}:
                     continue
                 db.execute("insert or ignore into hook(id,url,secret) values(1,null,null)")
+                if "held" in {row[1] for row in db.execute("pragma table_info(outbox)")}:
+                    # "The project cannot be read" was found out on the original server. This one asks when it sends.
+                    db.execute("update outbox set held=0 where held>0")
         except sqlite3.Error as exc:
             raise ValueError("재확인 필요 · 판정 통보 대기 상태를 기록하지 못했습니다.") from exc
         held.append(relative)

@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from backend.api.v2 import carried, decision_records, inspection, live_copies, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
-from backend.tests.test_carried_decisions import ledger, photo, run_id, three_runs
+from backend.tests.test_carried_decisions import earlier_runs, ledger, photo, run_id, three_runs
 from backend.tests.test_crosscheck_paths import line_pass, shade
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import (
@@ -105,12 +105,16 @@ def test_rv3_2_undoing_an_agreed_line_pass_does_not_bring_back_the_carried_pass_
     confirm = confirmer(api, base, monkeypatch, "line-carried")
     # A rejects the part the line was told to pass.
     must(confirm("alice", 0, "NG").json().get("verdict") == "불합격")
-    # B overrides with a pass (checked the part); it waits for a different person, and C agrees.
-    pending = confirm("bob", 1, "OK", stated=True).json()
-    must(pending.get("reasons") == ["second_check_pending"], pending)
-    agreed = confirm("carol", 2, "OK", stated=True).json()
-    must(agreed.get("verdict") == "합격" and agreed["overrideHistory"][-1]["secondCheck"] == "agreed", agreed)
-    # C takes the agreement back. What stood before it was B's waiting pass over A's reject: never a pass.
+    # B's pass (checked the part) over A's reject is a disagreement with it (verdicts rule 2): the record
+    # waits for a person. C, a manager, settles it as a pass.
+    disputed = confirm("bob", 1, "OK", stated=True).json()
+    must(disputed.get("reasons") == ["conflicting_decisions"], disputed)
+    with monkeypatch.context() as acting:
+        acting.setattr(inspection, "actor", lambda request: "carol")
+        settled = api.put(f"{base}/line-decisions/line-carried/settlement",
+                          json=dict(revision=2, verdict="OK", reason="부품을 다시 확인했습니다."))
+    must(settled.status_code == 200 and settled.json()["verdict"] == "합격", settled.text)
+    # C takes the settlement back. What stood before it was B's disagreement with A's reject: never a pass.
     undone = confirm("carol", 3, None)
     must(undone.status_code == 200, undone.text)
     record = stored(project, "line-carried")
@@ -128,13 +132,22 @@ def test_rv3_3_one_persons_confirmation_of_a_carried_line_pass_does_not_keep_it_
     first = upload(api, base, ["part.png"])
     summary = terminal(api, first)
     must(decide(api, first, summary, 1, "OK", 0).status_code == 200)
-    item = carried_line_pass(project, monkeypatch, first, png(dot=0), "line-carried")
+    with monkeypatch.context() as earlier:
+        # C1 (round 6; adjusted by the worker): no pass is carried now. The line pass is recorded as an earlier
+        # release recorded it, and the upgraded service ends it at its start (carried_pass_ended).
+        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        item = carried_line_pass(project, monkeypatch, first, png(dot=0), "line-carried")
     must(item["verdict"] == "합격" and index_rows(project, "line_copies")[0][5] == "carried", item)
+    carried._built.clear()
+    carried.ensure(project)
+    ended = ledger(api, base)["line-carried"]
+    assert ended["verdict"] == "재검" and ended["reasons"] == ["carried_pass_ended"], ended
     api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
-    # One person confirms the record. No photo was shown, no part check was stated, and with every photo
-    # selected for the two-person confirmation nobody else is asked.
-    confirmed = confirmer(api, base, monkeypatch, "line-carried")("alice", 0, "OK")
-    must(confirmed.status_code == 200 and confirmed.json()["verdict"] == "합격", confirmed.text)
+    # One person confirms the record. No photo was shown and no part check was stated. With the check on, one
+    # person's confirmation waits for a second person.
+    confirmed = confirmer(api, base, monkeypatch, "line-carried")("alice", len(ended["overrideHistory"]), "OK")
+    must(confirmed.status_code == 200 and confirmed.json()["verdict"] == "재검"
+         and confirmed.json()["reasons"] == ["second_check_pending"], confirmed.text)
     # The original decision is reversed: the same pixels are a defect.
     must(decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200)
     record = ledger(api, base)["line-carried"]
@@ -149,7 +162,8 @@ def test_rv3_4_after_a_restart_a_repeat_still_queued_for_return_is_not_shown_as_
     app, api = server
     _, base, project = goodbad(app, api, "RV3-4 재시작 뒤 되돌리기 대기")
     stand_in(monkeypatch, held_pass)
-    first, summary, copies = three_runs(api, base)
+    # C1 (round 6; adjusted by the worker): the repeats are made as an earlier release made them.
+    first, summary, copies = earlier_runs(api, base, monkeypatch)
     # The reversal is committed and its repeats are queued; the service stops before the worker returns them
     # (RV2-7: "what is left is handled at the next start").
     monkeypatch.setattr(carried, "_later", lambda *args, **kwargs: None)
@@ -230,7 +244,7 @@ def test_rv3_5_a_watch_copy_of_a_photo_rejected_during_the_backup_leaves_the_pas
         api.post(run + "/cancel")
         until(lambda: not inspection._workers, 30)
 
-        scrubbed, made = team_restore._scrubbed_copy, []
+        scrubbed, made, settle = team_restore._scrubbed_copy, [], live_copies.settle
 
         @contextmanager
         def reject_after_the_ledger_is_copied(path, statements, folder, prefix):
@@ -239,14 +253,17 @@ def test_rv3_5_a_watch_copy_of_a_photo_rejected_during_the_backup_leaves_the_pas
             if path.name == decision_records.FILE and not made:
                 # A person rejects the photo while the backup runs. The service stops before the queued move
                 # out of the pass folder is carried out (the intent is on record only in the live ledger).
-                with monkeypatch.context() as paused:
-                    paused.setattr(live_copies, "settle", lambda *args, **kwargs: 0)
-                    made.append(decide(api, run, api.get(run).json(), 1, "NG", 0, override=True).status_code)
+                # Nothing of this service moves it from here on: not the decision's own follow-up, and not
+                # the retry loop, which tries every few seconds and would otherwise move it whenever the
+                # rest of the backup takes longer than that (as it can on a loaded machine).
+                monkeypatch.setattr(live_copies, "settle", lambda *args, **kwargs: 0)
+                made.append(decide(api, run, api.get(run).json(), 1, "NG", 0, override=True).status_code)
 
         monkeypatch.setattr(team_restore, "_scrubbed_copy", reject_after_the_ledger_is_copied)
         team_restore.backup(root, archive)
         must(made == [200], made)
     until(lambda: not inspection._workers, 30)
+    monkeypatch.setattr(live_copies, "settle", settle)   # the service has stopped; the restored one moves it
     must(pass_files() == ["part.png"] or len(pass_files()) == 1, pass_files())
 
     restored = tmp_path / "restored"
@@ -309,11 +326,14 @@ def test_rv3_6_after_a_disputed_reject_is_settled_and_the_settlement_undone_a_ne
     api.headers.update(login(api, "admin"))
     must(photo(api, first)["decision"] is None and photo(api, first)["needsReview"], photo(api, first))
     api.put(base + "/review/settings", json={"secondCheckPercent": 0}).raise_for_status()
-    # A third person settles it as a pass and takes that back.
+    # A third person, a manager, settles it as a pass and takes that back.
     with monkeypatch.context() as person:
         person.setattr(inspection, "actor", lambda request: "carol")
         revision = photo(api, first)["decisionRevision"]
-        must(decide(api, first, summary, 1, "OK", revision).status_code == 200)
+        settled = api.post(f"{first}/photos/1/settlement", json=dict(
+            decision="OK", reason="부품을 다시 확인했습니다.", revision=revision,
+            policyRevision=summary["policyRevision"]))
+        must(settled.status_code == 200, settled.text)
         undone = api.delete(f"{first}/photos/1/decision",
                             params=dict(revision=revision + 1, policyRevision=summary["policyRevision"]))
         must(undone.status_code == 200, undone.text)
@@ -380,10 +400,9 @@ def test_rv3_8_the_home_summary_does_not_answer_from_a_project_still_being_check
         refused = api.get(base)
         must(refused.status_code == 503 and refused.json()["code"] == "upgrade_check_running", refused.text)
         home = api.get("/api/v2/home")
-        listed = [item for item in home.json().get("items", []) if item.get("projectId") == pid] \
-            if home.status_code == 200 else []
-        # Listed is fine only when the entry says the project is being checked, as /today does.
-        assert not listed or "upgrade_check_running" in json.dumps(listed, ensure_ascii=False), (home.status_code, listed)
+        # The home summary answers the same as the project's own routes, and names the project.
+        assert (home.status_code, home.json()["code"], home.json()["details"]["project"]) == (
+            503, "upgrade_check_running", pid), home.text
     finally:
         release.set()
         until(lambda: carried.checking(project) is None, 30)
