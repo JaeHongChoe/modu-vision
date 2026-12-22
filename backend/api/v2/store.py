@@ -87,11 +87,22 @@ def read_legacy(project: dict) -> dict:
     return data
 
 
+def preview_state(project: dict) -> dict:
+    """Do not finalize partitions, migrate a legacy catalogue or refresh indexes for a card."""
+    from .photo_pages import preview_connection, metadata, records
+
+    with project_lock(project), preview_connection(project) as db:
+        state, _ = metadata(db)
+        return dict(state, photos=records(db, "photos"), jobs=records(db, "jobs"))
+
+
 def read_state(project: dict) -> dict:
     from .photo_pages import connection, metadata, records, finish_partitions
     with project_lock(project), connection(project) as db:
         state, _ = metadata(db)
-        finish_partitions(db,project,state)
+        from .approval_revision import previewing
+        if not previewing.get():
+            finish_partitions(db,project,state)
         return dict(state, photos=records(db,"photos"), jobs=records(db,"jobs"))
 
 
@@ -211,7 +222,7 @@ def normal_names(state: dict) -> Optional[List[str]]:
 def invalidate_normal_role(state: dict, actor: str) -> None:
     """A return to an old role must not revive its approval or a pending automatic pass."""
     state["normalRevision"] = state.get("normalRevision", 0) + 1
-    invalidate_pass_exceptions(state, actor, "정상 이름표가 바뀌어 자동 합격 예외를 해제했습니다.",
+    invalidate_pass_exceptions(state, actor, "양품 이름표가 바뀌어 자동 합격 예외를 해제했습니다.",
                                changed_rule=bool(state.get("normal_label") or state["normalRevision"] > 1))
 
 
@@ -239,6 +250,27 @@ def set_normal_label(state: dict, label: Optional[str], *, actor="server") -> No
         state.pop("normalLabelRequired", None)
     state["normal_label"] = label
     state["normal_aliases"] = []
+
+
+DEFAULT_MISS_RATE_TARGET = .05
+
+
+def miss_rate_target(state: dict) -> float:
+    """The miss-rate target in force: the project's own, but never looser than the shipped default.
+
+    A manager may tighten it freely. A looser value (stored by an earlier version) is not honored: it would open
+    automatic pass on less evidence than the default asks for."""
+    value = state.get("missRateTarget")
+    return DEFAULT_MISS_RATE_TARGET if value is None else min(float(value), DEFAULT_MISS_RATE_TARGET)
+
+
+def require_target_within_default(value) -> None:
+    """Refuse a miss-rate target looser than the shipped default, for everyone."""
+    if value is not None and value > DEFAULT_MISS_RATE_TARGET + 1e-12:
+        raise ApiV2Error(422, "miss_rate_target_too_loose",
+                         f"불량을 놓칠 수 있는 비율의 목표는 기본값({DEFAULT_MISS_RATE_TARGET:.0%})보다 느슨하게 정할 수 없습니다. "
+                         f"{DEFAULT_MISS_RATE_TARGET:.0%} 이하의 값을 입력하십시오.",
+                         details={"maximum": DEFAULT_MISS_RATE_TARGET})
 
 
 def review_threshold(state: dict) -> float:
@@ -357,28 +389,35 @@ def assign_splits(state: dict) -> bool:
     by_label: Dict[str, List[str]] = {}
     for pid in sorted(labeled):
         by_label.setdefault(state["photos"][pid]["label"], []).append(pid)
-    # Previously assigned photos retain their split. Route identical bytes to the
-    # same split on future imports, even if a user gives a duplicate another label.
+    # Previously assigned photos retain their split. Route identical bytes and the photos of one part to the
+    # same split on future imports, even if a user gives one of them another label.
+    def same(photo):
+        return [(field, photo[field]) for field in ("sha256", "pixelSha256", "groupKey") if photo.get(field)]
     prior = {}
     for pid in sorted(labeled):
         photo = state["photos"][pid]
-        if photo.get("sha256") and photo.get("split") in ratios:
-            prior.setdefault(photo["sha256"], photo["split"])
+        if photo.get("split") in ratios:
+            for key in same(photo):
+                prior.setdefault(key, photo["split"])
     for label, ids in sorted(by_label.items()):
         pending = [pid for pid in ids if state["photos"][pid].get("split") not in ("train", "val", "test")]
         if not pending:
             continue
         random.Random(f"{SPLIT_SEED}:{label}").shuffle(pending)
         counts = {name: sum(state["photos"][pid].get("split") == name for pid in ids) for name in ratios}
+        parts = {state["photos"][pid].get("groupKey") for pid in ids}
         for pid in pending:
             total = sum(counts.values()) + 1
             # The split furthest below its share takes the photo; validation first so a small label gets one.
             order = ["val", "test", "train"]
             best = max((name for name in order if ratios[name] > 0),
                        key=lambda name: (ratios[name] * total - counts[name], -order.index(name)))
-            digest = state["photos"][pid].get("sha256")
-            if digest:
-                best = prior.setdefault(digest, best)
+            keys = same(state["photos"][pid])
+            if len(parts) == 1 and None not in parts:
+                best = "train"  # every photo of this label shows one part: without it the label could not be learned
+            best = next((prior[key] for key in keys if key in prior), best)
+            for key in keys:
+                prior.setdefault(key, best)
             state["photos"][pid]["split"] = best
             counts[best] += 1
             changed = True

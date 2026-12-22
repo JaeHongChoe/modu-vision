@@ -40,7 +40,7 @@ INITIAL = [0, 0, 3, 0, 1] + [0] * 8
 
 
 def sh(*args, check=True, env=None):
-    done = subprocess.run(args, capture_output=True, text=True, env=env, timeout=600)
+    done = subprocess.run(args, capture_output=True, encoding="utf-8", env=env, timeout=600)
     if check and done.returncode != 0:
         raise RuntimeError(f"{args}: {done.returncode} {done.stdout} {done.stderr}")
     return done
@@ -93,7 +93,7 @@ def verify(home):
 
 def service_lines(unit_file, home):
     section, lines = None, []
-    for line in Path(unit_file).read_text().splitlines():
+    for line in Path(unit_file).read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line.startswith("["):
             section = line
@@ -127,7 +127,7 @@ def wait(predicate, seconds, what):
 
 def fresh_status(path, **expect):
     try:
-        data = json.loads(Path(path).read_text())
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if time.time() - data.get("updatedAt", 0) > 3:
@@ -174,11 +174,11 @@ def main(wheels, work):
             (cfg / "site.toml").write_text(
                 f'mode = "modbus-client"\nhost = "{host}"\nport = {port}\ninference_url = "{stub.url}"\n'
                 f'spool = "{state}/spool"\nstatus_file = "{state}/gateway-status.json"\n'
-                "watchdog = 1\ndeadline = 4\npoll = 0.02\n")
+                "watchdog = 1\ndeadline = 4\npoll = 0.02\n", encoding="utf-8")
             (cfg / "camera.toml").write_text(
                 f'spool = "{state}/spool"\nstatus_file = "{state}/collector-status.json"\n\n[camera]\n'
-                f'kind = "rtsp"\nurl = "{rtsp.url()}"\nffmpeg = "{os.environ["MODU_FFMPEG"]}"\nsettle_s = 0.3\n')
-            (cfg / "key.env").write_text("MODU_LINE_KEY=systemd-check-key\n")
+                f'kind = "rtsp"\nurl = "{rtsp.url()}"\nffmpeg = "{os.environ["MODU_FFMPEG"]}"\nsettle_s = 0.3\n', encoding="utf-8")
+            (cfg / "key.env").write_text("MODU_LINE_KEY=systemd-check-key\n", encoding="utf-8")
             (cfg / "key.env").chmod(0o600)
             wait(lambda: len(publisher.made()) > 30, 20, "RTSP publisher")
 
@@ -211,7 +211,7 @@ def main(wheels, work):
             report["plc_words_after_stop"] = bg.run(plc.read())
             sh("systemctl", "--user", "stop", UNITS["collector"])
             started.clear()
-            report["log_tail"] = {name: (work / f"{name}.log").read_text().splitlines()[-4:]
+            report["log_tail"] = {name: (work / f"{name}.log").read_text(encoding="utf-8").splitlines()[-4:]
                                   for name in ("gateway", "collector")}
         finally:
             for name in started:

@@ -60,11 +60,9 @@ export const fake = {
   results: {
     goodbad: {
       headline: (total: number, hit: number) => `시험 사진 ${total}장 중 ${hit}장 정답`,
-      facts: [
-        '불량 7장 중 6장 검출',
-        '불량 1장 놓침 — 아래에서 확인하십시오.',
-        '양품 33장 중 1장을 불량으로 오판정',
-      ],
+      detected: (n: number, hit: number) => `불량 ${n}장 중 ${hit}장 검출`,
+      missed: (n: number) => `불량 ${n}장 놓침 — 아래에서 확인하십시오.`,
+      overcalls: (n: number, rejected: number) => `양품 ${n}장 중 ${rejected}장을 불량으로 오판정`,
       advice: '놓친 불량 사진에서 긁힘이 보이는지 확인하십시오.',
       wrongs: [
         {
@@ -83,7 +81,6 @@ export const fake = {
       ],
     },
     goodbadOpen: {
-      facts: ['불량 60장 중 60장 검출', '양품 100장 중 1장을 불량으로 오판정'],
       advice: '불량으로 오판정한 양품 사진의 조명을 확인하십시오.',
     },
     kinds: {

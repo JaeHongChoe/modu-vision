@@ -100,6 +100,14 @@ export const useRenameServerFolder = () =>
   useFolderMutation((site, v: FolderTarget & { name: string; outputName?: string | null }) =>
     site.renameServerFolder(v.id, v.name, v.outputName, v.revision),
   );
+/** 허용 경로가 바뀌면 등록 폴더의 상태(허용 경로 밖)도 바뀌므로 같은 목록을 다시 읽는다. */
+export const useAddAllowedFolder = () =>
+  useFolderMutation(
+    (site, body: { path: string; password: string; orderRevision: string; pendingId?: string }) =>
+      site.addAllowedFolder(body),
+  );
+export const useRemoveAllowedFolder = () =>
+  useFolderMutation((site, id: string) => site.removeAllowedFolder(id));
 export const useRemoveServerFolder = () =>
   useFolderMutation((site, { id, revision }: FolderTarget) =>
     site.removeServerFolder(id, revision),

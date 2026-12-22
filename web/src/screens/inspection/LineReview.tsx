@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useApi, type Project } from '../../api';
 import { isRevisionConflict } from '../../api/errors';
 import type { LineConfirmation } from '../../api/generated';
+import { useOperationDay } from '../../api/operationDay';
 import { expectedClaim, type QueueItem } from '../../api/projectAccess';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
@@ -14,14 +15,22 @@ import { ZoomStage } from '../../components/ZoomStage';
 import { common, inspection as I } from '../../messages';
 import { queue as Q } from '../../messages.access';
 import { lineReview as M, reviewFlow as R } from '../../messages.review';
+import { lineOriginals } from '../../messages.lineOriginals';
 import { shortcuts } from '../../messages.workscreen';
 import { usePageTitle } from '../../usePageTitle';
 import { useFitHeight } from '../data/useFitHeight';
+import { operationStamp } from '../../domain/operationTime';
+import { inputZone } from '../operation/inputAlerts';
 import { LineIdentity, LinePending } from './LinePending';
 import { useLineQueue } from './useLineQueue';
+import { shownFor } from '../../api/inspection';
+import type { ConfirmToken } from './confirmGate';
+import { confirmButtonHandlers, useConfirmGate, usePendingPass } from './useConfirmGate';
 
 type Verdict = LineConfirmation['verdict'];
 type Change = { item: QueueItem; body: LineConfirmation };
+/** 두 사람 확인 대상이면 한 사람의 합격은 대기로, 다른 사람의 다른 판정은 갈린 의견으로 남는다. */
+type Outcome = 'pending' | 'disagreed' | null;
 
 /** 라인 사진은 검사 묶음의 행 번호가 없다. 배정과 판정은 같은 결정 번호로 다시 대조한다. */
 export function LineReview({ project, decisionId }: { project: Project; decisionId: string }) {
@@ -34,9 +43,18 @@ export function LineReview({ project, decisionId }: { project: Project; decision
     project,
     'line/' + decisionId,
   );
+  const calendar = useOperationDay(id, enabled);
+  const clock = calendar.error ? undefined : calendar.data;
+  const zone = clock?.legacy ? undefined : clock?.timeZone;
   const [image, setImage] = useState<'loading' | 'failed' | 'ready'>('loading');
   const [armed, setArmed] = useState<number | null>(null);
-  const [saved, setSaved] = useState<Change | null>(null);
+  const passReady = usePendingPass(armed);
+  const [saved, setSaved] = useState<(Change & { outcome: Outcome }) | null>(null);
+  // 사진을 보관하지 않은 기록의 합격: 부품을 직접 확인했다는 표시와 확인한 내용
+  const [partChecked, setPartChecked] = useState(false);
+  const [note, setNote] = useState('');
+  const [needStatement, setNeedStatement] = useState(false);
+  const noteId = useId();
   const [pendingList, setPendingList] = useState(false);
   const fit = useRef<HTMLDivElement>(null);
   useFitHeight(fit, { reserve: 16, min: 300 });
@@ -60,8 +78,15 @@ export function LineReview({ project, decisionId }: { project: Project; decision
       ),
     onSuccess: (result, { item, body }) => {
       // 방금 확정한 사진은 대기 목록에서 사라진다. 되돌릴 때에는 저장된 판정의 번호를 쓴다.
+      const outcome: Outcome = result.reasons.includes('second_check_pending')
+        ? 'pending'
+        : result.overrideHistory.at(-1)?.secondCheck === 'disagreed'
+          ? 'disagreed'
+          : null;
       setSaved(
-        body.verdict ? { item, body: { ...body, revision: result.overrideHistory.length } } : null,
+        body.verdict
+          ? { item, outcome, body: { ...body, revision: result.overrideHistory.length } }
+          : null,
       );
     },
     onSettled: async () => {
@@ -79,6 +104,12 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   const valid = enabled && /^[\w-]{1,128}$/.test(decisionId);
   const ready = valid && query.isFetchedAfterMount && !!item && item.id === 'line/' + decisionId;
   const revision = item?.revision;
+  const noPhoto = item?.photoAvailable === false;
+  // 이유가 있으면 보관하지 않은(또는 기간이 지나 삭제한) 사진이다. 손상된 사진과 구별해 적는다.
+  const unreadable = noPhoto && item?.photoUnreadable === true && !item.originalNote;
+  const noPhotoTitle = unreadable ? M.noPhoto.unreadableTitle : M.noPhoto.title;
+  const sender = item?.lineSender;
+  const shown = noPhoto || image === 'ready';
   const mine = !shared || Boolean(current?.claimedBy);
   const canDecide =
     ready &&
@@ -87,27 +118,51 @@ export function LineReview({ project, decisionId }: { project: Project; decision
     !busy &&
     !failed &&
     !query.error &&
-    image === 'ready' &&
+    shown &&
     typeof revision === 'number' &&
     Number.isSafeInteger(revision) &&
     revision >= 0;
   const confirm = canDecide && armed === revision;
-  const canUndo = ready && !!saved && !busy && !failed;
-  const decide = (verdict: Verdict) => {
+  // 한 장씩 확인과 같은 확정 보호: 사진(사진을 보관하지 않은 부품은 그 확인 양식)이 다 그려져 0.4초 보인 뒤,
+  // 키를 뗀 뒤의 누름만 이 결정 번호에 적용한다.
+  const shownKey =
+    ready && shown && typeof revision === 'number' ? `${decisionId}@${revision}` : null;
+  const gate = useConfirmGate(shownKey);
+  useEffect(() => {
+    if (!gate.open) setArmed(null);
+  }, [gate.open]);
+  const guard = { ...gate, photo: shownKey };
+  // 의견이 갈린 사진에는 되돌릴 확정이 남아 있지 않다.
+  const canUndo = ready && !!saved && saved.outcome !== 'disagreed' && !busy && !failed;
+  const decide = (verdict: Verdict, token?: ConfirmToken | null) => {
     if (!item) return;
     if (verdict === null) {
       if (canUndo && saved) save.mutate({ item, body: { verdict, revision: saved.body.revision } });
       return;
     }
-    if (!canDecide) return;
+    if (!canDecide || (verdict === 'OK' && !passReady)) return;
+    const statement = noPhoto && verdict === 'OK';
+    if (statement && !(partChecked && note.trim())) {
+      // 사진을 본 사람이 없는 부품이다. 직접 확인했다는 표시와 내용 없이는 합격으로 보내지 않는다.
+      setNeedStatement(true);
+      setArmed(null);
+      return;
+    }
     if (verdict === 'OK' && !confirm) {
       setArmed(revision);
       return;
     }
     setArmed(null);
-    save.mutate({ item, body: { revision, verdict } });
+    // 사진(또는 확인 양식)이 보인 시간을 같은 기록에 남긴다. 0.4초 미만의 합격은 서버도 거절한다.
+    const visibleMs = shownFor(token?.visibleMs);
+    save.mutate({
+      item,
+      body: statement
+        ? { revision, verdict, partChecked: true, note: note.trim(), visibleMs }
+        : { revision, verdict, visibleMs },
+    });
   };
-  useShortcuts(Q.kinds.line, shortcuts.lineReview, ready && image === 'ready' ? 'view' : null);
+  useShortcuts(Q.kinds.line, shortcuts.lineReview, ready && shown ? 'view' : null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (
@@ -124,9 +179,12 @@ export function LineReview({ project, decisionId }: { project: Project; decision
       const key = e.key.toLowerCase();
       if ((e.metaKey || e.ctrlKey) && (key !== 'z' || e.shiftKey)) return;
       if (key === 'escape') leave();
-      else if (key === 'p') decide('OK');
-      else if (key === 'f') decide('NG');
-      else if (key === 'z') decide(null);
+      else if (key === 'p' || key === 'f') {
+        e.preventDefault();
+        const token = shownKey === null ? null : gate.press(e, shownKey);
+        if (token) decide(key === 'p' ? 'OK' : 'NG', token);
+        return;
+      } else if (key === 'z') decide(null);
       else return;
       e.preventDefault();
     };
@@ -182,6 +240,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
         {pendingList && valid && (
           <LinePending
             id={id}
+            clock={clock}
             current={'line/' + decisionId}
             claimed={shared && !!current?.claimedBy}
             busy={busy}
@@ -203,8 +262,46 @@ export function LineReview({ project, decisionId }: { project: Project; decision
           )
         ) : (
           <div className="review-grid" ref={fit}>
-            <div className="review-image" aria-busy={image === 'loading'}>
-              {image === 'failed' ? (
+            <div
+              ref={gate.viewport}
+              className="review-image"
+              aria-busy={!noPhoto && image === 'loading'}
+            >
+              {noPhoto ? (
+                <div className="stack review-image-failed" role="group" aria-label={noPhotoTitle}>
+                  <p>
+                    <b>{noPhotoTitle}</b>
+                  </p>
+                  <p className="small">{unreadable ? M.noPhoto.unreadableLead : M.noPhoto.lead}</p>
+                  <dl className="facts-list">
+                    <dt>{M.noPhoto.part}</dt>
+                    <dd>{item.partId || M.noPhoto.unknown}</dd>
+                    <dt>{M.noPhoto.sender}</dt>
+                    <dd>
+                      {sender
+                        ? sender.name
+                          ? M.noPhoto.senderNamed(sender.name, sender.id)
+                          : M.noPhoto.senderNumber(sender.id)
+                        : M.noPhoto.unknown}
+                    </dd>
+                    <dt>
+                      {M.noPhoto.received}
+                      {zone && ` (${inputZone(clock)})`}
+                    </dt>
+                    <dd>{(zone && operationStamp(item.at, zone, true)) || M.noPhoto.unknown}</dd>
+                    <dt>{M.noPhoto.automatic}</dt>
+                    <dd>{item.automaticResult || M.noPhoto.unknown}</dd>
+                    <dt>{M.noPhoto.reason}</dt>
+                    <dd>{item.reasonText || M.noPhoto.unknown}</dd>
+                    {item.originalNote && (
+                      <>
+                        <dt>{lineOriginals.review}</dt>
+                        <dd>{item.originalNote}</dd>
+                      </>
+                    )}
+                  </dl>
+                </div>
+              ) : image === 'failed' ? (
                 <div className="stack review-image-failed">
                   <p role="alert" className="small">
                     {I.photoLoadFailed} {I.photoDecisionBlocked} {M.missing}
@@ -227,10 +324,12 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                   onImageError={() => {
                     setImage('failed');
                     setArmed(null);
+                    // 보관한 사진을 읽을 수 없는 기록이면 목록이 그렇게 답한다. 그러면 부품 확인 양식으로 바뀐다.
+                    void cache.invalidateQueries({ queryKey: ['review-queue', id] });
                   }}
                 />
               )}
-              {image === 'loading' && (
+              {!noPhoto && image === 'loading' && (
                 <span className="review-loading small" role="status">
                   {I.photoLoading}
                 </span>
@@ -241,10 +340,61 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                 {photoName}
               </p>
               <div className="small">
-                <LineIdentity item={item} />
+                <LineIdentity item={item} zone={zone} />
+                {item.at && zone && <p className="muted">{inputZone(clock)}</p>}
                 {item.partId && <p className="line-part">{M.part(item.partId)}</p>}
               </div>
-              <p>{M.independent}</p>
+              {noPhoto ? (
+                <div className="stack-sm">
+                  <p>{M.noPhoto.rule}</p>
+                  {!saved && (
+                    <>
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={partChecked}
+                          disabled={busy}
+                          onChange={(e) => {
+                            setPartChecked(e.target.checked);
+                            setNeedStatement(false);
+                            setArmed(null);
+                          }}
+                        />
+                        {M.noPhoto.checked}
+                      </label>
+                      <div className="field">
+                        <label className="flabel" htmlFor={noteId}>
+                          {M.noPhoto.noteLabel}
+                        </label>
+                        <textarea
+                          id={noteId}
+                          className="input"
+                          rows={2}
+                          maxLength={1000}
+                          disabled={busy}
+                          aria-invalid={needStatement}
+                          aria-describedby={`${noteId}-hint`}
+                          value={note}
+                          onChange={(e) => {
+                            setNote(e.target.value);
+                            setNeedStatement(false);
+                            setArmed(null);
+                          }}
+                        />
+                        <span
+                          id={`${noteId}-hint`}
+                          className={needStatement ? 'form-error' : 'hint'}
+                          role={needStatement ? 'alert' : undefined}
+                        >
+                          {needStatement ? M.noPhoto.required : M.noPhoto.noteHint}
+                        </span>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <p>{M.independent}</p>
+              )}
               <div className="review-decide">
                 <div className="row decide-buttons">
                   {(['OK', 'NG'] as const).map((v) => {
@@ -258,16 +408,11 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                         className={
                           'btn decide-btn ' + (pass ? (confirm ? 'pass armed' : 'pass') : 'fail')
                         }
-                        disabled={!canDecide}
+                        disabled={!canDecide || !gate.open || (pass && !passReady)}
                         aria-label={label}
                         aria-keyshortcuts={key}
                         aria-describedby={pass && confirm ? 'line-pass-note' : undefined}
-                        onKeyDown={(e) => {
-                          if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
-                        }}
-                        onClick={(e) => {
-                          if (e.detail <= 1) decide(v);
-                        }}
+                        {...confirmButtonHandlers(guard, shownKey, (token) => decide(v, token))}
                       >
                         <span>{label}</span>
                         <kbd aria-hidden="true">{key}</kbd>
@@ -287,7 +432,13 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                       {R.passArmedIndependent(R.keyHint.pass)}
                     </span>
                   ) : saved && !failed ? (
-                    <strong>{M.saved(saved.body.verdict === 'OK')}</strong>
+                    <strong>
+                      {saved.outcome === 'pending'
+                        ? M.savedPending
+                        : saved.outcome === 'disagreed'
+                          ? M.savedDisagreed
+                          : M.saved(saved.body.verdict === 'OK')}
+                    </strong>
                   ) : null}
                 </div>
               </div>

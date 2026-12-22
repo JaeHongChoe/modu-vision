@@ -233,7 +233,8 @@ export function accountError(err: unknown, action?: 'login'): string {
     case 'same_password':
       return M.samePassword;
     case 'rate_limited':
-      return M.tooManyAttempts;
+      // 로그인은 잘못된 입력과 차단을 모두 같은 401로 알린다. 로그인 전 429는 요청량 제한이다.
+      return action === 'login' ? M.loginBusy : M.tooManyAttempts;
     case 'password_change_required':
       return M.temporaryLead;
     case 'password_not_set':

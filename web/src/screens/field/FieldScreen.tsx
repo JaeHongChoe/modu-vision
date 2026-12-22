@@ -11,6 +11,7 @@ import { useApi } from '../../api/context';
 import { useModels, useProject } from '../../api/hooks';
 import { DesignateDialog } from '../operation/DesignateDialog';
 import { useDecisions } from '../../api/lineHooks';
+import { useDecidedLinePhotos } from '../../api/lineOriginalsHooks';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { FormError } from '../../components/FormError';
@@ -27,6 +28,7 @@ import type { Verdict, EvaluationStage } from '../../api/types';
 import { record as recordMessages } from '../../messages.record';
 import { common } from '../../messages';
 import { field as M, fieldVerdict } from '../../messages.field';
+import { lineOriginals } from '../../messages.lineOriginals';
 import { Pill } from '../../components/Tag';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { fieldCandidateStatus, unreportedTestCount } from '../../domain/training';
@@ -192,15 +194,33 @@ function CandidateCounts({ s, trial = false }: { s: FieldCounts; trial?: boolean
   );
 }
 
-function choice(row: Decision) {
+/** `original`은 라인 사진에만 있다: 보관한 원본이 없으면 보낼 수 없고, 그 이유를 같이 받는다. */
+function choice(
+  row: Decision,
+  original?: { available: boolean; reason: string | null; unpinned: string | null },
+) {
   const latest = row.overrideHistory.at(-1);
   const revision = latest?.revision;
-  const source = photoOfDecision(row.decisionId);
+  const line = row.source === 'api';
+  const source = line ? null : photoOfDecision(row.decisionId);
   return {
     decisionId: row.decisionId,
     source,
-    shortNumber: source ? formatShortId(source.runId) + '-' + source.photoId : row.decisionId,
-    number: source ? M.send.selection(formatShortId(source.runId), source.photoId) : row.decisionId,
+    line,
+    missing: original && !original.available ? (original.reason ?? lineOriginals.photo.none) : null,
+    /** 고정 평가에 넣을 수 없는 이유. 이름표 후보로는 보낼 수 있다. */
+    unpinned: original?.unpinned ?? null,
+    shortNumber: source
+      ? formatShortId(source.runId) + '-' + source.photoId
+      : line
+        ? (row.partId ?? formatShortId(row.decisionId))
+        : row.decisionId,
+    number: source
+      ? M.send.selection(formatShortId(source.runId), source.photoId)
+      : line
+        ? lineOriginals.send.number(formatShortId(row.decisionId)) +
+          (row.partId ? ' · ' + row.partId : '')
+        : row.decisionId,
     digest: row.photoHash,
     name: row.name,
     verdict:
@@ -245,17 +265,30 @@ function SendSection({
   const [removed, setRemoved] = useState('');
   const [freezeConfirm, setFreezeConfirm] = useState(false);
   const [open, setOpen] = useState(false);
-  const records = useDecisions(open ? id : undefined, {
+  const lineApi = useApi().lineOriginals;
+  const [fromLine, setFromLine] = useState(false);
+  const inspected = useDecisions(open && !fromLine ? id : undefined, {
     limit: 20,
     reviewedOnly: true,
     ...(after ? { after } : {}),
   });
-  const eligible =
-    records.data?.items
-      .filter(
-        (r) => r.source !== 'api' && directConfirmation(r) && r.overrideHistory.at(-1)?.decision,
-      )
-      .map(choice) ?? [];
+  const lined = useDecidedLinePhotos(open && fromLine ? id : undefined, after);
+  const records = fromLine ? lined : inspected;
+  const usable = (r: Decision) =>
+    directConfirmation(r) && Boolean(r.overrideHistory.at(-1)?.decision);
+  const eligible = fromLine
+    ? (lined.data?.items ?? [])
+        .filter((row) => usable(row.decision as Decision))
+        .map((row) =>
+          choice(row.decision as Decision, {
+            available: row.originalAvailable,
+            reason: row.originalReason ?? null,
+            unpinned: row.holdoutReason ?? null,
+          }),
+        )
+    : (inspected.data?.items ?? [])
+        .filter((r) => r.source !== 'api' && usable(r))
+        .map((r) => choice(r));
   const picked = eligible.find(
     (row) => row.decisionId === selected && row.revision === selection?.revision,
   );
@@ -334,6 +367,7 @@ function SendSection({
   const canSend =
     picked?.revision != null &&
     !!picked.digest &&
+    !picked.missing &&
     !picked.reserved &&
     !picked.closed &&
     !listed &&
@@ -353,6 +387,32 @@ function SendSection({
     setSelection(undefined);
     reset();
   };
+  const sourcePick = lineApi && (
+    <>
+      <span className="form-label" id={pickId + '-source'}>
+        {lineOriginals.send.source}
+      </span>
+      <div className="form-control">
+        <div className="row" role="radiogroup" aria-labelledby={pickId + '-source'}>
+          {[false, true].map((line) => (
+            <label className="radio-line" key={String(line)}>
+              <input
+                type="radio"
+                name={pickId + '-source'}
+                checked={fromLine === line}
+                disabled={paused || send.isPending || freeze.isPending}
+                onChange={() => {
+                  setFromLine(line);
+                  move(undefined);
+                }}
+              />{' '}
+              {line ? lineOriginals.send.line : lineOriginals.send.inspection}
+            </label>
+          ))}
+        </div>
+      </div>
+    </>
+  );
   return (
     <details className="adv" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
@@ -373,6 +433,7 @@ function SendSection({
           </p>
         ) : (
           <div className="form-rows">
+            {sourcePick}
             <label className="form-label" htmlFor={pickId}>
               {M.send.photo}
             </label>
@@ -396,18 +457,27 @@ function SendSection({
                       {r.closed && ' · ' + M.send.closedTag}
                       {r.reserved && ' · ' + M.send.reservedTag}
                       {r.training && ' · ' + M.send.trainingTag}
+                      {r.missing && ' · ' + lineOriginals.send.noOriginal}
+                      {r.unpinned && !holdout && ' · ' + lineOriginals.send.notForEvaluation}
                     </option>
                   ))}
                 </select>
               ) : (
                 <p className="muted small" id={pickId}>
-                  {M.send.none}
+                  {fromLine ? lineOriginals.send.lineNone : M.send.none}
                 </p>
               )}
               {picked && (
                 <p className="hint field-choice" id={pickId + '-choice'}>
                   {picked.number} · {M.send.option(picked.name, picked.verdict, picked.trial)}
                 </p>
+              )}
+              {picked?.line && lineApi && !picked.missing && (
+                <img
+                  className="line-pick"
+                  src={lineApi.photoUrl(id, picked.decisionId)}
+                  alt={lineOriginals.photo.alt(picked.name)}
+                />
               )}
               {(after || records.data.nextCursor) && (
                 <div className="form-actions">
@@ -434,6 +504,8 @@ function SendSection({
                   disabled={
                     picked?.revision == null ||
                     !picked.digest ||
+                    !!picked.missing ||
+                    !!picked.unpinned ||
                     picked.reserved ||
                     picked.training ||
                     picked.closed ||
@@ -454,6 +526,12 @@ function SendSection({
                   {M.send.toHoldout}
                 </Button>
               </div>
+              {picked?.missing && (
+                <p className="hint">{lineOriginals.send.unavailable(picked.missing)}</p>
+              )}
+              {picked?.unpinned && !picked.missing && !holdout && (
+                <p className="hint">{picked.unpinned}</p>
+              )}
               {picked?.reserved && <p className="hint">{M.send.reserved}</p>}
               {picked && !picked.digest && <p className="hint">{M.send.unavailable}</p>}
               {listed && !refusal && <p className="hint">{M.send.listed}</p>}
@@ -483,16 +561,20 @@ function SendSection({
               send.data.pendingReview,
             )}
             <div className="form-actions">
-              <Link
-                to={`/p/${id}/operate/inspect/${encodeURIComponent(event.run)}`}
-                state={
-                  picked?.source?.runId === event.run && picked.decisionId === event.decisionId
-                    ? { review: true, photoId: picked.source.photoId }
-                    : undefined
-                }
-              >
-                {M.send.source}
-              </Link>
+              {event.run === 'line' ? (
+                <Link to={`/p/${id}/operate/records`}>{lineOriginals.send.records}</Link>
+              ) : (
+                <Link
+                  to={`/p/${id}/operate/inspect/${encodeURIComponent(event.run)}`}
+                  state={
+                    picked?.source?.runId === event.run && picked.decisionId === event.decisionId
+                      ? { review: true, photoId: picked.source.photoId }
+                      : undefined
+                  }
+                >
+                  {M.send.source}
+                </Link>
+              )}
               <Link to={`/p/${id}/data?photo=${encodeURIComponent(send.data.photoId)}`}>
                 {M.send.destination(send.data.pendingReview)}
               </Link>

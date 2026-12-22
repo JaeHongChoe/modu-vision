@@ -162,6 +162,16 @@ def _timestamp(value):
     return stamp
 
 
+class BackupWarning(BaseModel):
+    """Line records that wait for a person, were rejected or were decided, and whose kept photo is gone."""
+    kind: Literal["line_photos_missing"]
+    project: str
+    # None: what was kept could not be read, so this is not known.
+    count: int | None = Field(ge=0, strict=True)
+    # The first hundred.
+    decisions: list[str] = Field(max_length=100)
+
+
 class BackupRecord(BaseModel):
     result: Literal["succeeded", "failed", "unconfirmed"]
     kind: Literal["manual", "scheduled", "upgrade"]
@@ -177,6 +187,7 @@ class BackupRecord(BaseModel):
     error: str | None = None
     # Only attached to a known project's photo failure. Never infer a link from an error message.
     photoProjectId: str | None = Field(default=None, strict=True, pattern=r"^[A-Za-z0-9_.:-]{1,128}$")
+    warnings: list[BackupWarning] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_attempt(self):
@@ -214,7 +225,8 @@ class RestoreRecord(BaseModel):
     decisions: int = Field(ge=0, strict=True)
     modelFiles: int | None = Field(default=None, ge=0, strict=True)
     # Missing on old archives. These are categories excluded at backup time, never live setup status or paths.
-    resetItems: list[Literal["assistant", "service", "tls", "webhook"]] | None = None
+    resetItems: list[Literal["assistant", "service", "subscription", "tls", "webhook"]] | None = None
+    warnings: list[BackupWarning] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_verification(self):
@@ -268,6 +280,9 @@ class UsersOverview(BaseModel):
     approvalPending: int = 0
     enabledApprovalPending: int = 0
     withoutLogin: int = 0
+    # Behind a reverse proxy: a request arrived without X-Forwarded-For in the last day, so sign-in limits could not
+    # tell people apart (security review RV-3).
+    proxyClientAddressMissing: bool = False
 
 
 class StorageOverview(BaseModel):
@@ -388,6 +403,8 @@ def server_backups(request: Request) -> BackupOverview:
 
 @router.get("/server/admin-summary", openapi_extra=policy("direct", role="admin"))
 def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le=2**31 - 1)) -> AdminSummary:
+    from backend.credential_admission import proxy_warning
+
     from . import operations_status
     from .lifecycle import capacity
     from .paging import project_page
@@ -410,6 +427,8 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
             enabledApprovalPending=sum(bool(u.get("sso_pending")) and not u["disabled"] for u in rows),
             withoutLogin=sum(not u["disabled"] and not u.get("sso_linked") and u.get("password_login") is False
                              for u in rows),
+            proxyClientAddressMissing=bool(getattr(request.app.state, "team_behind_proxy", False)
+                                           and proxy_warning(root) is not None),
         )
     total, free, minimum = capacity(project_dir)
     alerts = AlertsOverview(storageIssues=operations_status.storage_issues(root, time.time()))

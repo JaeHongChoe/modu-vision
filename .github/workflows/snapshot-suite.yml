@@ -1,0 +1,53 @@
+# Generated for a snapshot branch. Runs the whole suite of the tree it sits in, on pushes to ci/** only.
+name: Snapshot suite
+
+"on":
+  push:
+    branches: ['ci/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snapshot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-pick:
+    name: chosen backend tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      LC_ALL: C.UTF-8
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '4'
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
+      - name: Install locked CPU environment
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Chosen tests
+        run: |
+          python -m pytest 'backend/tests/test_team_restore_receipts.py' 'backend/tests/test_team_operational_storage.py' 'backend/tests/test_inspection_runs.py' 'backend/tests/test_v2_field_learning.py' 'backend/tests/test_v2_photo_organize.py' 'backend/tests/test_review_verdict_fixes_2026_12_18.py' 'backend/tests/test_crosscheck_allowed_folders_2026_12_20.py' 'backend/tests/test_api_v2.py' 'backend/tests/test_team_relocation.py' 'backend/tests/test_acceptance_kill_backup.py' 'backend/tests/test_acceptance_kill_restore.py' 'backend/tests/test_crosscheck_verdict.py' 'backend/tests/test_v2_operation_trends.py' 'backend/tests/test_line_originals.py' 'backend/tests/test_line_originals_ledger.py' 'backend/tests/test_line_photo_parts.py' 'backend/tests/test_kept_line_photos.py' 'backend/tests/test_crosscheck_lineorig_2026_12_22.py' 'backend/tests/test_crosscheck_lineorig_round2_2026_12_22.py' 'backend/tests/test_assistant_project_removal.py' 'backend/tests/test_line_inference.py' 'backend/tests/test_crosscheck_paths.py' 'backend/tests/test_verdict_enumeration.py' 'backend/tests/test_v2_model_kinds.py' 'backend/tests/test_carried_decisions.py' 'backend/tests/test_team_restore_photos.py' 'backend/tests/test_team_restore_decisions.py' -q --tb=short --durations=25 -p no:cacheprovider \
+            -o faulthandler_timeout=3000 --junitxml=junit-backend-pick.xml
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: junit-backend-pick
+          path: junit-backend-pick.xml
+          retention-days: 7
+          if-no-files-found: ignore
+

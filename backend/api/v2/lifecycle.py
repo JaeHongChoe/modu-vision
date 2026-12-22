@@ -117,6 +117,7 @@ class DiskCategories(BaseModel):
     models: int
     runs: int
     caches: int
+    linePhotos: int
 
 
 class DiskReport(BaseModel):
@@ -321,6 +322,7 @@ def project_bytes(project, seen, *, include_shared):
         models=sum(file_bytes(path, seen) for path in (Path(project["models_dir"]), root / "manifests", root / "family-inputs",
                                                        *root.glob("model-input-segmentation-*"))),
         runs=sum(file_bytes(path, seen) for path in (inspection.home(project),root / "reports")),
+        linePhotos=file_bytes(root / "line-originals", seen) + file_bytes(root / "line-passes", seen),
         caches=sum(file_bytes(path, seen) for path in (root / "training", root / ".uploads", root / "label-staging", *caches)),
     )
 
@@ -339,7 +341,7 @@ def project_disk_usage(project_id: str, request: Request) -> DiskReport:
 @router.get("/server/disk-usage", openapi_extra=policy("read", role="admin"))
 def server_disk_usage(request: Request) -> ServerDiskReport:
     root = Path(request.app.state.project_dir)
-    totals = dict(photos=0,models=0,runs=0,caches=0)
+    totals = dict(photos=0,models=0,runs=0,caches=0,linePhotos=0)
     unavailable = 0
     seen = set()
     for path in root.iterdir():
