@@ -66,6 +66,11 @@ def pytest_runtest_setup(item):
     job_store = sys.modules.get('backend.engine.job_store')
     if job_store is not None:
         job_store.ledger()
+    # A server process has one data folder; here many servers follow each other. The retention period saved in the
+    # folder of an earlier one is not the setting of a case that names none.
+    retention = sys.modules.get('backend.api.v2.inspection_retention')
+    if retention is not None:
+        retention._data_folder = None
 
 
 @pytest.hookimpl(trylast=True)
