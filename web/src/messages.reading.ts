@@ -28,9 +28,9 @@ export const readingErrors: Record<string, Err> = {
 };
 
 export const reading = {
-  // 사진과 라벨
+  // 사진과 이름표
   data: {
-    title: '사진과 라벨',
+    title: '사진과 이름표',
     lead: '읽을 부분을 참조 사진에 박스로 그립니다. 같은 카메라와 위치에서 찍은 사진은 같은 자리를 읽습니다.',
     photosHeading: (n: number) => `사진 (${num(n)}장)`,
     empty: '사진을 먼저 올리십시오. 읽을 영역은 사진 한 장(참조 사진)에 그립니다.',
@@ -105,7 +105,7 @@ export const reading = {
     title: '학습',
     lead: '참조 사진의 영역과 규칙, 정답 사진으로 리더를 만듭니다. 정답 사진으로 판정 기준(점수)을 정하고, 다른 사진으로 한 번 더 확인합니다.',
     noDraft: '영역을 먼저 정하십시오.',
-    toData: '사진과 라벨로 이동',
+    toData: '사진과 이름표로 이동',
     summary: '읽을 영역과 규칙',
     optionsTitle: '읽는 방식',
     detector: '글자 줄 검출',
@@ -151,7 +151,7 @@ export const reading = {
     problems: {
       no_reference: '참조 사진이 없습니다.',
       no_regions: '읽을 영역이 없습니다.',
-      box_outside: '참조 사진 밖으로 나가는 영역이 있습니다. 사진과 라벨에서 고치십시오.',
+      box_outside: '참조 사진 밖으로 나가는 영역이 있습니다. 사진과 이름표에서 고치십시오.',
       no_calibration: '정답 사진이 없습니다.',
       calibration_incomplete: '정답이 빈 영역이 있는 사진이 있습니다.',
     },

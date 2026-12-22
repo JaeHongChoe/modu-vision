@@ -46,7 +46,7 @@ async function enter(p: Page, scenario: string, opts: { project?: boolean; role?
   await p.goto(`${BASE}/?fake=fast&assistant=${scenario}${role}`);
   if (opts.project !== false) {
     await p.getByRole('button', { name: '샘플로 시작' }).click();
-    await p.getByRole('heading', { name: '사진과 라벨' }).waitFor();
+    await p.getByRole('heading', { name: '사진과 이름표' }).waitFor();
   }
   await open(p);
 }
@@ -86,7 +86,7 @@ const shots: {
     name: '3-question',
     setup: async (p) => {
       await enter(p, 'journey');
-      await ask(p, '정상 라벨을 지정하고 학습해 주십시오.');
+      await ask(p, '정상 이름표를 지정하고 학습해 주십시오.');
       await panel(p).getByRole('heading', { name: '도우미가 묻습니다' }).waitFor();
     },
   },
@@ -124,7 +124,7 @@ const shots: {
     name: '7-done',
     setup: async (p) => {
       await enter(p, 'journey');
-      await ask(p, '정상 라벨을 지정하고 학습해 주십시오.');
+      await ask(p, '정상 이름표를 지정하고 학습해 주십시오.');
       await panel(p).getByRole('button', { name: '양품', exact: true }).click();
       await panel(p).getByRole('heading', { name: '도우미의 답변' }).waitFor({ timeout: 20000 });
     },
@@ -181,7 +181,7 @@ const shots: {
     widths: [820],
     setup: async (p) => {
       await enter(p, 'journey');
-      await ask(p, '정상 라벨을 지정하고 학습해 주십시오.');
+      await ask(p, '정상 이름표를 지정하고 학습해 주십시오.');
       await panel(p).getByRole('heading', { name: '도우미가 묻습니다' }).waitFor();
     },
   },

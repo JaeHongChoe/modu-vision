@@ -54,12 +54,12 @@ describe('합격을 한 번 더 확인하는 사유', () => {
     expect(text).not.toMatch(/처음 재검|이전 검사|근거가 바뀐/);
   });
 
-  it('이전 불합격과 양품 라벨 변경, 확인 불가, 모델 판단 없음과 재검 구간을 구분한다', () => {
+  it('이전 불합격과 양품 이름표 변경, 확인 불가, 모델 판단 없음과 재검 구간을 구분한다', () => {
     const reject = row({ decisionSourceRun: 'run', decision: 'NG' });
     expect(passConfirmation(reject, null, false, null)).toContain('이전 검사에서 사람이 불합격');
     const photo = row({});
-    expect(passConfirmation(photo, null, true, '양품')).toContain('양품 라벨이 바뀐');
-    expect(passConfirmation(photo, null, true, null)).toContain('양품 라벨을 확인할 수 없');
+    expect(passConfirmation(photo, null, true, '양품')).toContain('양품 이름표가 바뀐');
+    expect(passConfirmation(photo, null, true, null)).toContain('양품 이름표를 확인할 수 없');
     const unknown = modelOpinion(photo, 'anomaly', null);
     expect(passConfirmation(photo, unknown, false, null)).toContain('모델이 판정하지 못한');
     const band = row({ reason: 'low_confidence', score: 0.4, threshold: 0.3, failThreshold: 0.5 });
@@ -74,7 +74,7 @@ describe('합격을 한 번 더 확인하는 사유', () => {
 });
 
 describe('모델 판단과 합격 확정의 안전 규칙', () => {
-  it('양품/불량 분류: 예측한 라벨과 확신도를 말하고, 불량 쪽이면 합격에 한 번 더 누르기가 필요하다', () => {
+  it('양품/불량 분류: 예측한 이름표와 확신도를 말하고, 불량 쪽이면 합격에 한 번 더 누르기가 필요하다', () => {
     const defect = modelOpinion(row({ prediction: '불량', confidence: 0.92 }), 'goodbad', '양품');
     expect(defect.lean).toBe('defect');
     expect(defect.line).toBe('불량 · 확신도 92%');

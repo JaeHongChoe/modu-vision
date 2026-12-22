@@ -694,15 +694,15 @@ test('자동 합격 기준 조회가 끊기면 저장을 막고 다시 읽은 �
 });
 
 for (const [task, required] of [
-  ['classification', '라벨이 없는 사진 2장'],
+  ['classification', '이름표가 없는 사진 2장'],
   ['detection', '확인하지 않은 사진 2장'],
   ['segmentation', '확인하지 않은 사진 2장'],
 ] as const) {
-  test(`운영 준비에서 학습에 쓸 라벨이 아직 없으면 먼저 사진을 열어 확인한다 (${task})`, async ({
+  test(`운영 준비에서 학습에 쓸 이름표가 아직 없으면 먼저 사진을 열어 확인한다 (${task})`, async ({
     page,
   }) => {
     const { id } = await api<{ id: string }>('/projects', {
-      name: '라벨 확인 순서 ' + task,
+      name: '이름표 확인 순서 ' + task,
       task,
     });
     await upload(id, [
@@ -719,16 +719,16 @@ for (const [task, required] of [
     await expect(status.getByRole('button', { name: '학습으로', exact: true })).toHaveCount(0);
     await status.getByText('사진을 준비한 뒤', { exact: true }).click();
     await expect(status.getByRole('button', { name: '학습으로', exact: true })).toBeVisible();
-    await status.getByRole('button', { name: '사진과 라벨 확인', exact: true }).click();
+    await status.getByRole('button', { name: '사진과 이름표 확인', exact: true }).click();
     await expect(page).toHaveURL(path + '/data');
   });
 }
 
-test('운영 준비에서 라벨 수를 읽지 못한 경우 학습을 권하지 않고 다시 읽은 수를 표시한다', async ({
+test('운영 준비에서 이름표 수를 읽지 못한 경우 학습을 권하지 않고 다시 읽은 수를 표시한다', async ({
   page,
 }) => {
   const { id } = await api<{ id: string }>('/projects', {
-    name: '라벨 조회',
+    name: '이름표 조회',
     task: 'classification',
   });
   await upload(id, [
@@ -745,7 +745,7 @@ test('운영 준비에서 라벨 수를 읽지 못한 경우 학습을 권하지
   const status = page
     .locator('.op-overview [role="status"]')
     .filter({ hasText: '학습을 마친 모델이 없습니다' });
-  await expect(status).toContainText('라벨 상태를 확인하지 못했습니다.');
+  await expect(status).toContainText('이름표 상태를 확인하지 못했습니다.');
   await expect(page.locator('.op-overview')).toContainText('저장 공간');
   await expect(status).not.toContainText('학습하십시오.');
   await expect(status).toContainText('공간을 확보한 뒤 ‘다시 시도’를 누르십시오.');
@@ -758,20 +758,24 @@ test('운영 준비에서 라벨 수를 읽지 못한 경우 학습을 권하지
   await expect(storage).toHaveAttribute('rel', 'noopener');
   await expect(page.getByRole('button', { name: '상태 다시 읽기' })).toHaveCount(0);
   await expect(status.getByRole('button', { name: '학습으로', exact: true })).toHaveCount(0);
-  await expect(status.getByRole('button', { name: '사진과 라벨 확인', exact: true })).toBeVisible();
+  await expect(
+    status.getByRole('button', { name: '사진과 이름표 확인', exact: true }),
+  ).toBeVisible();
   const prev = reads;
   full = false;
   await status.getByRole('button', { name: '다시 시도', exact: true }).click();
   await expect(status).toContainText('등록한 사진 2장');
-  await expect(status).toContainText('라벨이 없는 사진 1장');
-  await expect(status).toContainText('라벨마다 사진 5장 이상');
-  await expect(status.getByRole('button', { name: '사진과 라벨 확인', exact: true })).toBeVisible();
+  await expect(status).toContainText('이름표가 없는 사진 1장');
+  await expect(status).toContainText('이름표마다 사진 5장 이상');
+  await expect(
+    status.getByRole('button', { name: '사진과 이름표 확인', exact: true }),
+  ).toBeVisible();
   await expect(status.getByRole('button', { name: '학습으로', exact: true })).toBeVisible();
-  await expect(status).not.toContainText('라벨 상태를 확인하지 못했습니다.');
+  await expect(status).not.toContainText('이름표 상태를 확인하지 못했습니다.');
   expect(reads).toBeGreaterThan(prev);
 });
 
-test('운영 상태와 라벨이 함께 공간 부족이면 한 번에 다시 읽고 남은 실패만 표시한다', async ({
+test('운영 상태와 이름표가 함께 공간 부족이면 한 번에 다시 읽고 남은 실패만 표시한다', async ({
   page,
 }) => {
   const { id } = await api<{ id: string }>('/projects', {
@@ -785,7 +789,7 @@ test('운영 상태와 라벨이 함께 공간 부족이면 한 번에 다시 �
   const combined = page.getByRole('button', { name: '상태 다시 읽기' });
   const local = page.getByRole('button', { name: '다시 시도', exact: true });
   const alert = page.getByRole('alert').filter({ hasText: '공간 확보를 요청하십시오.' });
-  const reasons = page.getByText(/라벨 상태를 확인하지 못했습니다/);
+  const reasons = page.getByText(/이름표 상태를 확인하지 못했습니다/);
   const minimumFreeBytes = 5 * 1024 ** 3;
   const details = { minimumFreeBytes, freeBytes: minimumFreeBytes - 1 };
   const retried = new Set<string>();
@@ -825,14 +829,14 @@ test('운영 상태와 라벨이 함께 공간 부족이면 한 번에 다시 �
   retried.clear();
   step = 'ready';
   await local.click();
-  await expect(page.getByText(/라벨이 없는 사진 1장/)).toBeVisible();
+  await expect(page.getByText(/이름표가 없는 사진 1장/)).toBeVisible();
   await expect(reasons).toHaveCount(0);
   await expect(alert).toHaveCount(0);
   expect([...retried]).toEqual(['photo-facets']);
 });
 
 for (const [task, kind, after] of [
-  ['classification', '분류', '먼저 사진을 추가하고 학습에 쓸 라벨을 확인하십시오.'],
+  ['classification', '분류', '먼저 사진을 추가하고 학습에 쓸 이름표를 확인하십시오.'],
   ['image_enhancement', '사진 복원', '복원 학습에 쓸 기준 사진을 추가하십시오.'],
 ] as const) {
   test(`운영 준비에서 ${kind} 사진 추가보다 저장 공간 복구를 먼저 안내한다`, async ({ page }) => {
@@ -862,7 +866,9 @@ for (const [task, kind, after] of [
   });
 }
 
-test('운영 준비에서 라벨이 있는 사진도 공간을 확보한 뒤 다시 읽도록 안내한다', async ({ page }) => {
+test('운영 준비에서 이름표가 있는 사진도 공간을 확보한 뒤 다시 읽도록 안내한다', async ({
+  page,
+}) => {
   const { id } = await api<{ id: string }>('/projects', {
     name: '운영 준비와 공간 확인',
     task: 'classification',
@@ -893,7 +899,9 @@ test('운영 준비에서 라벨이 있는 사진도 공간을 확보한 뒤 다
   await expect(status).not.toContainText('상태 다시 읽기');
 });
 
-test('라벨이 다 있어도 분류 학습에 쓸 사진이 부족하면 사진 확인부터 안내한다', async ({ page }) => {
+test('이름표가 다 있어도 분류 학습에 쓸 사진이 부족하면 사진 확인부터 안내한다', async ({
+  page,
+}) => {
   const { id } = await api<{ id: string }>('/projects', {
     name: '부족한 분류 사진',
     task: 'classification',
@@ -906,11 +914,11 @@ test('라벨이 다 있어도 분류 학습에 쓸 사진이 부족하면 사진
   const status = page
     .locator('.op-overview [role="status"]')
     .filter({ hasText: '학습을 마친 모델이 없습니다' });
-  await expect(status).toContainText('라벨을 지정한 사진은 2장입니다.');
-  await expect(status).toContainText('라벨이 2개 이상');
-  await expect(status).toContainText('라벨마다 사진 5장 이상');
-  await expect(status).not.toContainText('라벨이 없는 사진');
+  await expect(status).toContainText('이름표를 붙인 사진은 2장입니다.');
+  await expect(status).toContainText('이름표가 2개 이상');
+  await expect(status).toContainText('이름표마다 사진 5장 이상');
+  await expect(status).not.toContainText('이름표가 없는 사진');
   await expect(status.getByRole('button', { name: '학습으로', exact: true })).toBeVisible();
-  await status.getByRole('button', { name: '사진과 라벨 확인' }).click();
+  await status.getByRole('button', { name: '사진과 이름표 확인' }).click();
   await expect(page).toHaveURL('/p/' + id + '/data');
 });

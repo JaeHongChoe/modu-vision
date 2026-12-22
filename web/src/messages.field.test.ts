@@ -72,12 +72,12 @@ describe('검사 출처와 종류 이름', () => {
   });
 });
 
-it('이전 서버가 제안 여부를 보내지 않으면 기존 라벨이나 새 제안이 있다고 단정하지 않습니다', () => {
+it('이전 서버가 제안 여부를 보내지 않으면 기존 이름표나 새 제안이 있다고 단정하지 않습니다', () => {
   const text = field.send.sent('불합격', '검사자', undefined);
   expect(text).toContain('검토할 제안이 있는지 확인');
-  expect(text).not.toContain('기존 라벨');
-  expect(text).not.toContain('라벨 후보로 보냈습니다');
-  expect(field.send.destination(undefined)).toBe('사진과 라벨');
-  expect(field.send.destination(true)).toBe('라벨 검토');
-  expect(field.send.destination(false)).toBe('기존 라벨 보기');
+  expect(text).not.toContain('기존 이름표');
+  expect(text).not.toContain('이름표 후보로 보냈습니다');
+  expect(field.send.destination(undefined)).toBe('사진과 이름표');
+  expect(field.send.destination(true)).toBe('이름표 검토');
+  expect(field.send.destination(false)).toBe('기존 이름표 보기');
 });

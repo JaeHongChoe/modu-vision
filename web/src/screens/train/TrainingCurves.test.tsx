@@ -29,8 +29,8 @@ describe('학습 곡선과 실제 회차 기록', () => {
     expect(boxes).toContain('검증한 회차마다');
     expect(boxes).toContain('놓친 불량 수');
     const labels = draw({ points: [{ epoch: 1, accuracy: 0.5, f1: 1 / 3 }] });
-    expect(labels).toContain('라벨별 점수를 같은 비중으로');
-    expect(labels).toContain('라벨을 잘못 예측한 사진');
+    expect(labels).toContain('이름표별 점수를 같은 비중으로');
+    expect(labels).toContain('이름표를 잘못 판단한 사진');
     expect(labels).not.toContain('놓친 불량 수');
     expect(draw({})).not.toContain('검증 점수 읽는 법');
   });

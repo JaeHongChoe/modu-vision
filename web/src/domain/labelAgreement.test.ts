@@ -68,7 +68,7 @@ describe('종류별 일치 점수 (서버 label_quality와 같은 규칙)', () =
     expect(summarize([], 0.5)).toEqual({ overall: 1, missedByFirst: 0, below: false });
   });
 
-  it('사진 라벨', () => {
+  it('사진 이름표', () => {
     expect(labelAgreement('NG', 'NG')).toEqual([
       {
         cls: 'NG',

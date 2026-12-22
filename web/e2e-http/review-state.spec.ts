@@ -375,16 +375,16 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   await expect(other.getByRole('button', { name: '평가 목록에 담기' })).toBeEnabled();
   await other.getByRole('button', { name: '평가 목록에 담기' }).click();
   await expect(other.locator('.held-list')).toContainText(trialTag);
-  await expect(other.getByRole('button', { name: '라벨 후보로 보내기' })).toBeDisabled();
+  await expect(other.getByRole('button', { name: '이름표 후보로 보내기' })).toBeDisabled();
   await expect(other.getByText(/평가 목록에 담은 사진입니다/)).toBeVisible();
-  await page.getByRole('button', { name: '라벨 후보로 보내기' }).click();
+  await page.getByRole('button', { name: '이름표 후보로 보내기' }).click();
   await expect(page.getByRole('link', { name: '원래 검사 보기' })).toHaveAttribute(
     'href',
     `/p/${id}/operate/inspect/${first}`,
   );
   await expect(page.getByText(/제안한 판정: 불합격/)).toBeVisible();
   await expect(
-    page.getByRole('status').filter({ hasText: '라벨 후보로 보냈습니다' }),
+    page.getByRole('status').filter({ hasText: '이름표 후보로 보냈습니다' }),
   ).toContainText(trialTag);
   const summary = page.locator('[aria-labelledby="field-summary"]');
   await expect(summary).toContainText(trialTag);
@@ -393,7 +393,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   await expect(page.getByRole('button', { name: '평가 목록에 담기' })).toBeDisabled();
   await expect(page.getByText(/이미 프로젝트에 있거나 학습 자료에 포함된 사진/)).toBeVisible();
   await page.setViewportSize({ width: 820, height: 860 });
-  for (const name of ['원래 검사 보기', '라벨 검토']) {
+  for (const name of ['원래 검사 보기', '이름표 검토']) {
     expect(
       await page
         .getByRole('link', { name, exact: true })

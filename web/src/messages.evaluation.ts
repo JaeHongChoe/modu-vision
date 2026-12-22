@@ -220,7 +220,7 @@ export const evaluation = {
     sorting: '종류만 나누는 분류에는 합격·불합격이 없어 평가표를 만들 수 없습니다.',
     no_model:
       '운영 모델이 없습니다. 운영 모델을 지정하고 새 부품을 검사하면 평가표를 만들 수 있습니다.',
-    no_criterion: '운영 모델의 판정 기준을 확인할 수 없습니다. 모델과 양품 라벨을 확인하십시오.',
+    no_criterion: '운영 모델의 판정 기준을 확인할 수 없습니다. 모델과 양품 이름표를 확인하십시오.',
   },
   modelLink: '운영 모델 보기',
   back: '품목 평가표 목록',
@@ -232,7 +232,7 @@ export const evaluation = {
   notGuarantee:
     '‘확대 가능’은 정한 기준을 충족했다는 뜻이며 불량을 한 건도 놓치지 않는다는 보증이 아닙니다.',
   kpi: {
-    missed: '놓친 불량(미검) 부품',
+    missed: '놓친 불량 부품',
     missedDetail: (parts: number, bound: string) =>
       `불량 부품 ${ko(parts)}개 중 합격 후보 · 놓칠 수 있는 비율의 상한 ${bound}`,
     noBound: '계산 불가',
@@ -259,7 +259,7 @@ export const evaluation = {
   fixedBy: {
     designation: '운영 모델 지정',
     threshold: '판정 기준 변경',
-    normal_label: '양품 라벨 변경',
+    normal_label: '양품 이름표 변경',
     region: '검사 영역 변경',
     enhancement: '전처리 변경',
     criterion_change: '다른 기준으로 한 마지막 검사',

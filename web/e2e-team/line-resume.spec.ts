@@ -427,7 +427,7 @@ test('운영 현황에서 백업 예약 경고와 자동 합격 기준을 화면
     for (const width of [390, 1280, 1920]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`/p/${pid}/operate`);
-      // 양품 라벨이 없는 새 프로젝트는 종류 분류다. 추후 양품·불량 분류를 위한 기준을 펼쳐서 확인한다.
+      // 양품 이름표가 없는 새 프로젝트는 종류 분류다. 추후 양품·불량 분류를 위한 기준을 펼쳐서 확인한다.
       await expect(
         page.getByText(/종류 분류에는 자동 합격 기준을 적용하지 않습니다/),
       ).toBeVisible();

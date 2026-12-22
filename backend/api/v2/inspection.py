@@ -380,7 +380,7 @@ def pending_rows(request, project, root, recipe, db, load_model):
                     if next_recipe["mode"] != recipe["mode"]:
                         raise ApiV2Error(409, "watch_model_mode", "검사 방식이 기존 실시간 검사와 다릅니다. 같은 방식의 운영 모델을 지정하십시오.")
                     if recipe["mode"] == "sorting" and set(next_recipe["classes"]) != set(recipe["classes"]):
-                        raise ApiV2Error(409, "watch_model_classes", "분류 라벨이 달라 실시간 검사를 멈췄습니다. 같은 라벨을 쓰는 운영 모델을 지정한 뒤 다시 시작하십시오.")
+                        raise ApiV2Error(409, "watch_model_classes", "분류 이름표가 달라 실시간 검사를 멈췄습니다. 같은 이름표를 쓰는 운영 모델을 지정한 뒤 다시 시작하십시오.")
                     next_recipe.update(createdAt=recipe["createdAt"], designationRevision=revision, watch=options,
                                        driftSeen=recipe.get("driftSeen"),
                                        watchFolderIdentity=recipe.get("watchFolderIdentity"),

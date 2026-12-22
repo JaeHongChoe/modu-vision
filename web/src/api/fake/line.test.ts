@@ -84,7 +84,7 @@ describe('가짜 어댑터: 실시간 검사와 라인', () => {
     });
   });
 
-  it('라벨 후보는 사람이 판정한 사진만 최근 순서로 이어 읽는다', async () => {
+  it('이름표 후보는 사람이 판정한 사진만 최근 순서로 이어 읽는다', async () => {
     const site = createFakeApi({ speedUp: 100 }).site!;
     const first = await site.listDecisions('p', { limit: 3, reviewedOnly: true });
     const next = await site.listDecisions('p', {

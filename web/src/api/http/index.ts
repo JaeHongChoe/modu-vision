@@ -217,7 +217,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
   const photoUrl = (p: ServerPhoto): string => p.thumbnailUrl;
 
   /**
-   * 프로젝트를 읽을 때 받은 ETag. 판정 기준·양품 라벨을 저장할 때 If-Match로 보내므로, 읽은 뒤 다른 곳에서
+   * 프로젝트를 읽을 때 받은 ETag. 판정 기준·양품 이름표를 저장할 때 If-Match로 보내므로, 읽은 뒤 다른 곳에서
    * 바뀌었다면 서버가 409 policy_changed로 거절한다 (오래된 화면이 새 기준을 덮어쓰지 않는다).
    */
   const etags = new Map<string, string>();
@@ -347,7 +347,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     return out;
   };
 
-  /** 라벨과 사진 수, 그리고 서버가 그것을 센 때의 설정 번호 */
+  /** 이름표와 사진 수, 그리고 서버가 그것을 센 때의 설정 번호 */
   const fetchCounts = async (projectId: string) => {
     const { data, headers } = await http.getWithHeaders<ServerCountsOnly>(
       `/projects/${projectId}/photos/counts`,
@@ -699,7 +699,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
 
     async setNormalLabel(id, label, revision) {
       requireProject(id);
-      // 뒤에서 새로 읽은 번호로 대신 보내지 않는다. 사람이 본 라벨의 번호가 없으면 서버가 거절한다.
+      // 뒤에서 새로 읽은 번호로 대신 보내지 않는다. 사람이 본 이름표의 번호가 없으면 서버가 거절한다.
       const p = await projectCall(() =>
         patchSettings(id, { normalLabel: label }, revision ?? undefined),
       );

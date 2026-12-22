@@ -7,7 +7,7 @@ const photo = (id: string, extra: Partial<Photo> = {}): Photo => ({
   ...extra,
 });
 
-/** 시험용 작은 분류 데이터: 좋음 a1..a3, 나쁨 b1..b2, 라벨 없음 u1 */
+/** 시험용 작은 분류 데이터: 좋음 a1..a3, 나쁨 b1..b2, 이름표 없음 u1 */
 export function smallDataset(): ClassificationDataset {
   const ids = ['a1', 'a2', 'a3', 'b1', 'b2', 'u1'];
   return {
@@ -22,7 +22,7 @@ export function smallDataset(): ClassificationDataset {
   };
 }
 
-/** n장을 가진 라벨들로 만든 분류 데이터 */
+/** n장을 가진 이름표들로 만든 분류 데이터 */
 export function datasetWithCounts(counts: Record<string, number>): ClassificationDataset {
   const photos: Record<string, Photo> = {};
   const labels = Object.entries(counts).map(([name, n], i) => {

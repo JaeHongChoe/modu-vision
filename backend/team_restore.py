@@ -1265,7 +1265,7 @@ def restore_legacy(root, archive_sha256):
     print(f"관리자 계정 · {_administrators(account_summary(root))} · 원래 서버의 관리자와 같은지 확인하십시오.")
     for pid, item in actual.items():
         print(
-            f"{pid} 열림 · 사진 {item['photos']} · 라벨 {item['labels']} · 모델 {item['models']} · 판정 {item['decisions']}"
+            f"{pid} 열림 · 사진 {item['photos']} · 이름표 {item['labels']} · 모델 {item['models']} · 판정 {item['decisions']}"
         )
     return _reenter(None, dropped)
 
@@ -1489,7 +1489,7 @@ def _restore_locked(root, archive):
             raise ValueError("재확인 필요 · 설치 가중치 SHA-256 불일치")
         for pid, item in actual.items():
             print(
-                f"{pid} 일치 · 사진 {item['photos']} · 라벨 {item['labels']} · 모델 {item['models']} · 판정 {item['decisions']} · 모델 해시 {len(item['hashes'])}개"
+                f"{pid} 일치 · 사진 {item['photos']} · 이름표 {item['labels']} · 모델 {item['models']} · 판정 {item['decisions']} · 모델 해시 {len(item['hashes'])}개"
             )
         if compared_accounts and found_accounts is None:
             print("계정 저장소 없음 · 로그인 없이 쓰는 설치의 백업입니다. 프로젝트 접근 설정과 역할을 비교했습니다.")
@@ -1500,7 +1500,7 @@ def _restore_locked(root, archive):
             print("재확인 필요 · 계정·권한 비교 기준이 없는 이전 형식의 백업입니다. 계정, 관리자, 프로젝트 접근 설정과 "
                   "역할은 비교하지 않았습니다.")
         print(f"관리자 계정 · {_administrators(found_accounts)} · 원래 서버의 관리자와 같은지 확인하십시오.")
-        compared = ["프로젝트별 사진·라벨·모델·판정 수량", "모델 파일과 설치 가중치 SHA-256"]
+        compared = ["프로젝트별 사진·이름표·모델·판정 수량", "모델 파일과 설치 가중치 SHA-256"]
         not_compared = ["표시 이름", "감사 기록", "작업 원장", "도우미 대화 기록", "썸네일 등 다시 만드는 파일",
                         "백업에서 제외한 비밀 항목"]
         if compared_accounts:

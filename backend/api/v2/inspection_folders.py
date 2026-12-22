@@ -736,7 +736,7 @@ def _uses(request, names):
 
 def _usage_text(runs):
     def describe(run):
-        kind = ("라벨 가져오기" if run.get("importing") else "검사 사본 처리" if run.get("copying")
+        kind = ("이름표 가져오기" if run.get("importing") else "검사 사본 처리" if run.get("copying")
                 else "폴더 상태 확인" if run.get("checking")
                 else "실시간 검사" if run["watch"] else "폴더 검사")
         owner = f"프로젝트 '{run['project']}'의 " if run["project"] else ""
@@ -768,9 +768,9 @@ def _identity(fd):
 
 def _check_label_input(projects, path, opened, saved):
     if path.is_relative_to(projects) or projects.is_relative_to(path):
-        raise ApiV2Error(422, "folder_project_data", "라벨을 가져오려면 프로젝트 저장 경로와 분리된 입력 폴더를 선택하십시오.")
+        raise ApiV2Error(422, "folder_project_data", "이름표를 가져오려면 프로젝트 저장 경로와 분리된 입력 폴더를 선택하십시오.")
     if saved is not None and saved != opened:
-        raise ApiV2Error(412, "folder_changed", "등록한 입력 폴더가 바뀌었습니다. 라벨을 가져오려면 경로를 확인하고 다시 등록하십시오.")
+        raise ApiV2Error(412, "folder_changed", "등록한 입력 폴더가 바뀌었습니다. 이름표를 가져오려면 경로를 확인하고 다시 등록하십시오.")
 
 
 @contextmanager

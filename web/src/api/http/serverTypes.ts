@@ -173,7 +173,7 @@ export interface ServerJob {
   import?: {
     added: number;
     skipped: { name: string; reason: string; sourceIndex?: number }[];
-    /** 놓친 불량으로 기록된 사진과 같아 기록된 라벨이나 표시로 받은 수 */
+    /** 놓친 불량으로 기록된 사진과 같아 기록된 이름표나 표시로 받은 수 */
     recordedDefects?: number;
   };
   /** 가져오기: 이 요청으로 추가된 사진 */
@@ -196,7 +196,7 @@ export interface ServerMistake {
   prediction: string;
   confidence: number | null;
   summary: string;
-  /** 평가할 때의 양품 라벨로 정한 오판정의 종류. 양품을 정하지 않은 모델과 이전 서버에는 없다 */
+  /** 평가할 때의 양품 이름표로 정한 오판정의 종류. 양품을 정하지 않은 모델과 이전 서버에는 없다 */
   kind?: 'missed' | 'falseAlarm' | 'other';
 }
 

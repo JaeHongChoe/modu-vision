@@ -80,9 +80,9 @@ for (const width of [1280, 820])
       await page.locator('.carried-view').scrollIntoViewIfNeeded();
       await shot('run-carried', false);
 
-      // 라벨 가져오기 미리보기: 사진 밖 도형
+      // 이름표 가져오기 미리보기: 사진 밖 도형
       await page.goto('/p/recent-bracket/data?fake=fast');
-      await openTool(page, '라벨 가져오기');
+      await openTool(page, '이름표 가져오기');
       const folder = mkdtempSync(join(tmpdir(), 'mv-contracts3-'));
       for (let i = 0; i < 8; i++) writeFileSync(join(folder, `f${i}.txt`), '0 0.5 0.5 0.2 0.2');
       const chooser = page.waitForEvent('filechooser');

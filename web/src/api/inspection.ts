@@ -23,7 +23,7 @@ export type InspectionState =
   | 'failed'
   | 'needs_review';
 export type InspectionVerdict = 'OK' | 'NG' | 'REVIEW';
-/** inspection: 합격/불합격/재검, sorting: 종류 분류(양품 라벨이 없는 분류기) */
+/** inspection: 합격/불합격/재검, sorting: 종류 분류(양품 이름표가 없는 분류기) */
 export type InspectionMode = 'inspection' | 'sorting';
 
 /** 접수 시점에 고정된 판정 기준 (이전 검사에서 기록되지 않은 값은 null) */
@@ -211,7 +211,7 @@ export interface CarriedDecision {
 
 /** 검사한 사진 한 장 (서버 행). 모르는 필드는 비어 있다. */
 export interface InspectionRow extends AnomalyThresholds {
-  /** 감시 중 기준이 바뀌어도 이 사진에 실제로 적용한 모델과 양품 라벨입니다. */
+  /** 감시 중 기준이 바뀌어도 이 사진에 실제로 적용한 모델과 양품 이름표입니다. */
   modelId?: string | null;
   appliedNormalLabel?: string | null;
   heldModelGood?: boolean;

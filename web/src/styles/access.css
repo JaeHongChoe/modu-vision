@@ -69,7 +69,7 @@ details.adv summary .muted {
   font-weight: 500;
 }
 
-/* 양식: 라벨 칸과 입력 칸이 한 줄씩. 입력은 내용에 맞는 폭만 쓴다. */
+/* 양식: 이름표 칸과 입력 칸이 한 줄씩. 입력은 내용에 맞는 폭만 쓴다. */
 .form-rows {
   display: grid;
   grid-template-columns: minmax(9rem, 13rem) minmax(0, 1fr);
@@ -950,7 +950,7 @@ details[open] > summary .drift-closed {
   white-space: pre-wrap;
 }
 
-/* 라벨 확인 요청: 오판정 사진의 상태와 요청 창 */
+/* 이름표 확인 요청: 오판정 사진의 상태와 요청 창 */
 .label-request {
   display: grid;
   gap: var(--s-1);

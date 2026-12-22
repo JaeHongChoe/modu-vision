@@ -574,7 +574,7 @@ def check_training_reviews(project, state):
                     continue
                 number = _ordered(state).index(pid) + 1
                 raise ApiV2Error(409, "incomplete_prelabel_review",
-                                 f"사진과 라벨에서 {number}번 사진의 사전 박스를 검수하고 사진 확인을 완료한 뒤 학습하십시오.")
+                                 f"사진과 이름표에서 {number}번 사진의 사전 박스를 검수하고 사진 확인을 완료한 뒤 학습하십시오.")
 
 
 def review_view(db, project, state, pid, batch=None):

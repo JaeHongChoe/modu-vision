@@ -65,7 +65,7 @@ interface Props {
   model: CatalogueModel;
   draft: SynthesisDraft | null | undefined;
   onChange: (d: SynthesisDraft | null) => void;
-  /** 영역 분할: 생성한 결함에 지정할 라벨 후보(배경 제외) */
+  /** 영역 분할: 생성한 결함에 붙일 이름표 후보(배경 제외) */
   defectClasses: string[] | null;
   /** 이어 학습을 고르면 결함 생성은 쓸 수 없다 */
   blockedByWarm: boolean;

@@ -306,7 +306,7 @@ def test_question_and_secret(session):
 
     def scenario(ctx):
         if not ctx["history"]:
-            return "ask_user", {"text": "어떤 라벨이 정상입니까?"}
+            return "ask_user", {"text": "어떤 이름표가 정상입니까?"}
         assert ctx["history"][-1]["answer"] == "정상"
         return "final", {"text": "확인했습니다."}
 
@@ -483,7 +483,7 @@ def test_stale_approval_and_rejection(session):
         event = wait(c, rid, "approval")["events"][-1]
         if approve:
             assert c.post(
-                f"/api/v2/projects/{pid}/labels", json={"name": "새 라벨"}
+                f"/api/v2/projects/{pid}/labels", json={"name": "새 이름표"}
             ).is_success
         decision = {"requestId": event["requestId"], "approve": approve}
         assert c.post(f"{BASE}/runs/{rid}/approval", json=decision).is_success

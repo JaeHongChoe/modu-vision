@@ -38,21 +38,21 @@ export const acceleration = {
   lead: '운영 모델의 판정 결과와 처리 속도를 실행 방식별로 비교합니다. 적용하기 전에 모델의 평가 사진을 기준 실행과 가속 실행으로 각각 판정해 비교하며, 불합격이 재검이나 합격으로 바뀐 사진이 한 장이라도 있으면 사용할 수 없습니다.',
   checkOnly: '동등성을 확인할 수 있습니다. 적용과 해제는 프로젝트 담당자에게 요청하십시오.',
   sorting: {
-    lead: '종류별로 나누는 모델이 고른 라벨과 처리 속도를 비교합니다. 라벨이 한 장이라도 달라지면 가속 실행을 사용할 수 없습니다.',
+    lead: '종류별로 나누는 모델이 고른 이름표와 처리 속도를 비교합니다. 이름표가 한 장이라도 달라지면 가속 실행을 사용할 수 없습니다.',
     passedBody: (n: number) =>
-      `평가 사진 ${num(n)}장에서 고른 라벨이 모두 같고, 확신도가 허용 오차보다 낮아진 사진이 없습니다.`,
+      `평가 사진 ${num(n)}장에서 고른 이름표가 모두 같고, 확신도가 허용 오차보다 낮아진 사진이 없습니다.`,
     compareCaption: '종류 분류 비교',
     score: '확신도',
-    examples: '라벨이나 확신도가 달라진 사진',
+    examples: '이름표나 확신도가 달라진 사진',
     reasons: {
-      lenient_verdict: '고른 라벨이나 분류 결과가 바뀐 사진이 있습니다.',
+      lenient_verdict: '고른 이름표나 분류 결과가 바뀐 사진이 있습니다.',
       score_shift: '확신도가 허용 오차보다 낮아진 사진이 있습니다.',
     } as Record<string, string>,
     rows: { scoreShiftExceeded: '확신도가 허용 오차보다 낮아진 사진' } as Record<string, string>,
     kind: { lenient: '분류 결과 변경', score_shift: '확신도 하락' } as Record<string, string>,
     methodBody: [
       '모델의 시험 사진(없으면 검증 사진)을 두 실행 방식으로 각각 분류합니다.',
-      '고른 라벨이 바뀌거나 확신도가 0.001보다 더 낮아지면 한 장이라도 거절합니다. 어느 한쪽에서 결과를 얻지 못해도 거절합니다.',
+      '고른 이름표가 바뀌거나 확신도가 0.001보다 더 낮아지면 한 장이라도 거절합니다. 어느 한쪽에서 결과를 얻지 못해도 거절합니다.',
       '적용한 뒤 모델 파일, 실행 프로그램 버전, 장치, 분류 기준이 바뀌거나 재확인이 거절되면 기준 실행으로 돌아갑니다.',
     ],
   },
@@ -112,7 +112,7 @@ export const acceleration = {
   /** 적용한 기록이 지금 맞지 않는 이유 (서버 코드) */
   problem: {
     criterion_changed:
-      '확인한 뒤 판정 기준(기준값·양품 라벨)이 바뀌었습니다. 새 기준으로 다시 확인한 뒤 적용하십시오.',
+      '확인한 뒤 판정 기준(기준값·양품 이름표)이 바뀌었습니다. 새 기준으로 다시 확인한 뒤 적용하십시오.',
     check_superseded:
       '이 실행 방식의 후속 확인이 거절되거나 중단되었습니다. 원인을 해결한 뒤 다시 확인하고 적용하십시오.',
     check_unreadable:
@@ -239,7 +239,7 @@ export const acceleration = {
       referenceFailed: '기준 실행에서 처리하지 못한 사진',
       acceleratedFailed: '가속 실행에서 처리하지 못한 사진',
       scoreShiftExceeded: '점수가 허용 오차보다 합격 쪽으로 움직인 사진',
-      labelChanged: '고른 라벨이 바뀐 사진',
+      labelChanged: '고른 이름표가 바뀐 사진',
       regionCountChanged: '찾은 영역·박스 수가 바뀐 사진',
     } as Record<string, string>,
     rule: {
@@ -325,7 +325,7 @@ export const acceleration = {
       accelerated_failed: '가속 실행 실패',
       both_failed: '두 실행 모두 실패',
       stricter: '엄격',
-      label_changed: '라벨 변경',
+      label_changed: '이름표 변경',
       region_count_changed: '영역 수 변경',
     } as Record<string, string>,
     verdict: { OK: '합격', NG: '불합격', REVIEW: '재검' } as Record<string, string>,

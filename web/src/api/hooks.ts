@@ -314,7 +314,7 @@ export function useSetNormalLabel(projectId: string) {
   return useMutation({
     mutationFn: ({ label, revision }: { label: string | null; revision: string | null }) =>
       api.setNormalLabel(projectId, label, revision),
-    // 저장하지 못한 설정을 자동으로 다시 보내지 않는다. 다음 조작 전에 다른 창의 선택과 지금의 라벨을 읽는다.
+    // 저장하지 못한 설정을 자동으로 다시 보내지 않는다. 다음 조작 전에 다른 창의 선택과 지금의 이름표를 읽는다.
     onError: () =>
       Promise.all([
         qc.invalidateQueries({ queryKey: keys.project(projectId) }),
@@ -322,7 +322,7 @@ export function useSetNormalLabel(projectId: string) {
       ]),
     onSuccess: (p) => {
       qc.setQueryData(keys.project(projectId), p);
-      // 본 번호 그대로 저장했으므로 화면의 라벨은 저장한 뒤의 번호에서도 같다.
+      // 본 번호 그대로 저장했으므로 화면의 이름표는 저장한 뒤의 번호에서도 같다.
       qc.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
         d?.kind === 'classification' && p.settingsRevision
           ? { ...d, settingsRevision: p.settingsRevision }
@@ -385,12 +385,12 @@ export function useMarkStep(id: string) {
   });
 }
 
-/* ---------- 사진과 라벨 ---------- */
+/* ---------- 사진과 이름표 ---------- */
 export function useDataset(projectId: string, targetPhoto?: string, enabled = true) {
   return useEditorDataset(projectId, targetPhoto, enabled).query;
 }
 
-/** 등록 순서를 유지하며 한 쪽만 읽습니다. 편집기에서 받아 둔 라벨별 일부 사진과 섞지 않습니다. */
+/** 등록 순서를 유지하며 한 쪽만 읽습니다. 편집기에서 받아 둔 이름표별 일부 사진과 섞지 않습니다. */
 export function usePhotoPage(projectId: string, offset: number, limit: number) {
   const read = useApi().getPhotoPage;
   const full = useDataset(projectId, undefined, !read);
@@ -1447,7 +1447,7 @@ export function useCompareModels(projectId: string) {
 }
 
 /**
- * 학습 중인 모델·운영 모델의 학습 자료와 지금 사진·라벨의 차이.
+ * 학습 중인 모델·운영 모델의 학습 자료와 지금 사진·이름표의 차이.
  * 학습 중에는 고치는 대로 늘어나므로 pollMs마다 다시 묻는다.
  */
 export function useInputChanges(projectId: string, enabled = true, pollMs?: number) {
@@ -1461,7 +1461,7 @@ export function useInputChanges(projectId: string, enabled = true, pollMs?: numb
   });
 }
 
-/** 현재 라벨로 다시 평가한 기록 (최신 순) */
+/** 현재 이름표로 다시 평가한 기록 (최신 순) */
 export function useReevaluations(projectId: string, modelId: string | null, enabled = true) {
   const api = useApi();
   return useQuery({
@@ -1471,7 +1471,7 @@ export function useReevaluations(projectId: string, modelId: string | null, enab
   });
 }
 
-/** 현재 라벨로 다시 평가. 큰 프로젝트는 작업으로 넘어가므로 stage로 기다림·채점 중을 알린다. */
+/** 현재 이름표로 다시 평가. 큰 프로젝트는 작업으로 넘어가므로 stage로 기다림·채점 중을 알린다. */
 export function useReevaluate(
   projectId: string,
   modelId: string | null,

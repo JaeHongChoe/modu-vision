@@ -112,7 +112,7 @@ def source_page(project, actor, body):
         access.require_action(access.role(state, actor), "operate")
         _check_task(project)
         if body.bins or body.bin is not None:
-            raise ApiV2Error(422, "invalid_request", "합성 원본은 라벨 칸별로 나누지 않습니다.")
+            raise ApiV2Error(422, "invalid_request", "합성 원본은 이름표 칸별로 나누지 않습니다.")
         if body.cursor and not re.fullmatch("[0-9]{1,18}", body.cursor):
             raise ApiV2Error(422, "invalid_request", "다음 사진 목록의 시작 위치를 확인하십시오.")
         offset = int(body.cursor or 0)
@@ -194,7 +194,7 @@ def generate(project, body):
     if body.donorId:
         if opts["mode"] != "mixed" or task != "segmentation":
             raise ApiV2Error(
-                422, "invalid_donor", "붙여넣기는 혼합 모드의 분할 라벨이 필요합니다."
+                422, "invalid_donor", "붙여넣기는 혼합 모드의 분할 이름표가 필요합니다."
             )
         donor = training_photo(body.donorId)
         if not donor.get("reviewed") or body.donorClass not in donor.get(

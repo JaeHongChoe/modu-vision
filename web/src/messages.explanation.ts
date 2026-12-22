@@ -8,9 +8,9 @@ type Reason = NonNullable<Explanation['reasonCode']>;
 
 export const explanation = {
   /** 크게 보기와 재검 화면의 켜고 끄는 단추 (이상 영역 표시와 같은 자리) */
-  toggle: '모델이 본 곳(히트맵) 표시',
+  toggle: '모델이 본 곳 표시',
   /** 목록 위의 단추. 목록에서는 처음에 꺼 둔다. */
-  listToggle: '목록 사진에 모델이 본 곳(히트맵) 표시',
+  listToggle: '목록 사진에 모델이 본 곳 표시',
   /** 목록에는 어느 답의 지도인지 적을 자리가 없어 양품이라는 답의 지도는 그리지 않는다. */
   listSkipsGood:
     '모델이 양품으로 답한 사진은 목록에 표시하지 않으며, 크게 보기에서 켤 수 있습니다.',

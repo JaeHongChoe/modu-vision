@@ -80,14 +80,14 @@ test('머리글의 도움말이 지금 화면을 설명하는 설명서 절을 �
   await expect(manual.getByRole('link', { name: /^도움말:/ })).toHaveCount(0);
   await manual.close();
 
-  // F1: 사진과 라벨 화면은 품질 담당자 안내의 3절을 연다
+  // F1: 사진과 이름표 화면은 품질 담당자 안내의 3절을 연다
   await page.goto('/p/recent-screw/data?fake=fast');
-  await expect(page.getByRole('heading', { level: 1, name: '사진과 라벨' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: '사진과 이름표' })).toBeVisible();
   const byKey = context.waitForEvent('page');
   await page.keyboard.press('F1');
   const keyed = await byKey;
   await expect(
-    keyed.getByRole('heading', { level: 2, name: '3. 사진과 라벨 등록' }),
+    keyed.getByRole('heading', { level: 2, name: '3. 사진과 이름표 등록' }),
   ).toBeInViewport();
   expect(outside).toEqual([]);
 });
@@ -185,7 +185,7 @@ test('설명서 화면: 목차와 절 이동, 쪽 사이 링크, 없는 쪽, 두
     '가능한 범위와 한계',
     '시범 운영 안내',
     '촬영 안내',
-    '라벨링 기준 안내',
+    '이름표 기준 안내',
     '용어집',
     '라인 연결',
     '라인 시운전 기록',
@@ -377,12 +377,14 @@ test('아래 단계 절도 목차에 표시하고, 위로 움직인 뒤 같은 �
     .poll(() => heading.evaluate((node) => node.getBoundingClientRect().top))
     .toBeGreaterThan(60);
 });
-test('품질 담당자 안내의 목차에서 초안 검토와 기존 라벨 가져오기를 바로 연다', async ({ page }) => {
+test('품질 담당자 안내의 목차에서 초안 검토와 기존 이름표 가져오기를 바로 연다', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto('/help');
   const nav = page.getByRole('navigation', { name: '설명서 목차' });
   await nav.getByRole('link', { name: '품질 담당자 안내', exact: true }).click();
-  for (const name of ['라벨링 보조: 초안', '기존 라벨 가져오기']) {
+  for (const name of ['라벨링 보조: 초안', '기존 이름표 가져오기']) {
     const link = nav.locator('.help-outline').getByRole('link', { name, exact: true });
     await link.click();
     const heading = page.locator('article.help-doc').getByRole('heading', { name, exact: true });
@@ -892,12 +894,12 @@ test('늦게 읽힌 그림 위아래에서 제목이 밀려나지 않고 스크�
   }
 });
 
-test('열람·접근 제한 화면과 라벨 품질 탭에서 지금 할 수 있는 일의 도움말이 열린다', async ({
+test('열람·접근 제한 화면과 이름표 품질 탭에서 지금 할 수 있는 일의 도움말이 열린다', async ({
   page,
   context,
 }) => {
   for (const [sub, role, anchor] of [
-    ['data', 'viewer', '사진과-라벨-보기'],
+    ['data', 'viewer', '사진과-이름표-보기'],
     ['result', 'viewer', '학습-결과-보기'],
     ['operate/inspect', 'inspector', '검사-기록-열기'],
     ['train', 'inspector', '권한-요청'],

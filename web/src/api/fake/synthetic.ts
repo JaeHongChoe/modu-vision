@@ -19,7 +19,7 @@ interface GoodPhoto {
   file: string;
 }
 
-/** 확인한 양품: 분류는 양품 라벨, 검출은 박스 없이 확인한 사진, 분할은 결함 없이 확인한 사진 */
+/** 확인한 양품: 분류는 양품 이름표, 검출은 박스 없이 확인한 사진, 분할은 결함 없이 확인한 사진 */
 function goodPhotos(dataset: Dataset, project: Project): GoodPhoto[] {
   if (dataset.kind === 'classification') {
     const normal = project.normalLabel;

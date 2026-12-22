@@ -7,7 +7,7 @@ import {
 } from '../domain/uploadPlan';
 import { assistantLocal as L } from '../messages.assistantLocal';
 
-/** 라벨 교환은 폴더 구조와 상대 경로가 짝을 정한다. 가져오기 전용 묶음 하나에 유지한다. */
+/** 이름표 교환은 폴더 구조와 상대 경로가 짝을 정한다. 가져오기 전용 묶음 하나에 유지한다. */
 export function planLabels(files: readonly File[]): UploadPlan {
   const skipped: UploadPlan['skipped'] = [];
   const selected: PlannedFile[] = [];

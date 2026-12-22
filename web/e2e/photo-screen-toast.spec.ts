@@ -36,7 +36,7 @@ for (const [width, height] of [
     await page.setViewportSize({ width, height });
     await page.goto('/?fake=fast');
     await page.getByRole('button', { name: '샘플로 시작' }).click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
 
     await page.getByRole('button', { name: '폴더 선택' }).first().click();
     await expect(toast(page)).toContainText(/가져왔습니다/);

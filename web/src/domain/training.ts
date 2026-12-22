@@ -124,7 +124,7 @@ export function onlySelectedCandidate(job: Pick<SearchJob, 'selectedModelId' | '
   );
 }
 
-/** 현재의 양품 라벨과 독립적으로 당시 실제로 기록한 지표를 따른다. */
+/** 현재의 양품 이름표와 독립적으로 당시 실제로 기록한 지표를 따른다. */
 export function searchScores(
   rows: readonly Pick<CandidateValidation, 'failed' | 'missed' | 'wrong' | 'total'>[],
 ) {
@@ -451,7 +451,7 @@ export function comparable(
   return !!digests[0]?.trim() && digests.every((d) => d === digests[0]);
 }
 
-/** 배열은 모델이 저장한 순서와 이름이 확인될 때만 대응시킨다. 현재 라벨은 바뀌었을 수 있다. */
+/** 배열은 모델이 저장한 순서와 이름이 확인될 때만 대응시킨다. 현재 이름표는 바뀌었을 수 있다. */
 export function recordedWeights(value: unknown, names: unknown, segmentation: boolean) {
   if (!value || typeof value !== 'object') return null;
   const ordered = Array.isArray(value);

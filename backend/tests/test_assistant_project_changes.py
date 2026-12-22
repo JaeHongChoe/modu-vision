@@ -112,7 +112,7 @@ def test_unapproved_cutoff_preserves_the_old_name_and_policy(session, monkeypatc
     assert saved["name"] == "변경 전" and saved["reviewThreshold"] == 0.9
 
 
-@pytest.mark.parametrize("name", ["없는 라벨", "  ", "잘못된\n라벨"])
+@pytest.mark.parametrize("name", ["없는 이름표", "  ", "잘못된\n이름표"])
 def test_missing_normal_label_is_explained_before_approval_and_preserves_the_name(session, name):
     app, client = session
     project = client.post(API, json={"name": "원래 이름"}).json()["id"]
@@ -122,7 +122,7 @@ def test_missing_normal_label_is_explained_before_approval_and_preserves_the_nam
     assert not any(event["type"] == "approval" for event in result["events"])
     assert result["events"][-1]["reason"] == "assistant_normal_label_missing"
     assert result["events"][-1]["status"] == 422
-    assert "양품 라벨" in result["events"][-1]["text"]
+    assert "양품 이름표" in result["events"][-1]["text"]
     assert client.get(f"{API}/{project}").json()["name"] == "원래 이름"
 
 

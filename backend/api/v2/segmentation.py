@@ -83,7 +83,7 @@ def render(photo, strokes, labels, base="empty", *, editor=False):
 
 def class_issue(classes):
     if "background" in classes:
-        return "reserved_mask_class", "‘background’는 배경에 쓰는 이름입니다. 사진과 라벨에서 불량 종류 이름을 바꾸십시오."
+        return "reserved_mask_class", "‘background’는 배경에 쓰는 이름입니다. 사진과 이름표에서 불량 종류 이름을 바꾸십시오."
     if len(classes) > 254:
         return "invalid_mask_class", "학습에 사용할 불량 종류는 254개까지입니다."
     return None

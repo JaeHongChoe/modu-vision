@@ -161,7 +161,7 @@ test('사용자를 추가하면서 프로젝트 역할을 정하고, 그 검사�
     await expect(person.getByRole('button', { name: '샘플로 시작' })).toHaveCount(0);
     await expect(person.getByText(project)).toBeVisible();
     const resume = person.locator('.recent-open').filter({ hasText: project });
-    await expect(resume).toContainText('사진과 라벨 보기');
+    await expect(resume).toContainText('사진과 이름표 보기');
     await expect(resume).toContainText('아직 사진 없음');
     await expect(resume).not.toContainText(/학습 시작|사진 추가/);
     await resume.click();

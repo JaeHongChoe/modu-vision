@@ -13,7 +13,7 @@ const GOOD_TARGET =
 async function sampleResult(page: Page) {
   await page.goto('/?fake=fast');
   await page.getByRole('button', { name: '샘플로 시작' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
@@ -27,9 +27,7 @@ test.describe('모델이 본 곳', () => {
     page,
   }) => {
     await sampleResult(page);
-    const listToggle = page.getByRole('checkbox', {
-      name: '목록 사진에 모델이 본 곳(히트맵) 표시',
-    });
+    const listToggle = page.getByRole('checkbox', { name: '목록 사진에 모델이 본 곳 표시' });
     await expect(listToggle).not.toBeChecked();
     await expect(page.getByText(NOTE)).toBeVisible();
     await expect(page.getByText(LIST_LINE)).toHaveCount(1);
@@ -47,7 +45,7 @@ test.describe('모델이 본 곳', () => {
 
     await page.locator('.wrong .ph-zoom').first().click();
     const dialog = page.getByRole('dialog');
-    const toggle = dialog.getByRole('checkbox', { name: '모델이 본 곳(히트맵) 표시' });
+    const toggle = dialog.getByRole('checkbox', { name: '모델이 본 곳 표시' });
     const layer = dialog.getByRole('img', { name: '모델이 본 곳' });
     // 양품으로 답한 사진은 꺼진 채 열린다.
     await expect(toggle).not.toBeChecked();
@@ -86,7 +84,7 @@ test.describe('모델이 본 곳', () => {
     page,
   }) => {
     await page.goto('/p/recent-screw/result?fake=fast&record=auto-pass-open');
-    await page.getByRole('checkbox', { name: '목록 사진에 모델이 본 곳(히트맵) 표시' }).check();
+    await page.getByRole('checkbox', { name: '목록 사진에 모델이 본 곳 표시' }).check();
     const thumb = page.locator('.wrong .explanation-thumb');
     await expect(thumb).toHaveCount(1);
     const photo = page.locator('.wrong .ph-zoom').first().locator('div img').first();
@@ -96,7 +94,7 @@ test.describe('모델이 본 곳', () => {
     expect(await thumb.boundingBox()).toEqual(await photo.boundingBox());
     await page.locator('.wrong .ph-zoom').first().click();
     const dialog = page.getByRole('dialog');
-    await expect(dialog.getByRole('checkbox', { name: '모델이 본 곳(히트맵) 표시' })).toBeChecked();
+    await expect(dialog.getByRole('checkbox', { name: '모델이 본 곳 표시' })).toBeChecked();
     await expect(dialog.getByRole('img', { name: '모델이 본 곳' })).toBeVisible();
     await expect(dialog.getByText(/^모델의 답 ‘불량’에 기여한 곳만 표시합니다/)).toBeVisible();
   });
@@ -116,14 +114,12 @@ test.describe('모델이 본 곳', () => {
     const heading = review.getByRole('heading');
     // 처리하지 못한 사진에는 지도가 없으므로 조절도 없다.
     await expect(heading).toContainText('No. 13');
-    await expect(review.getByRole('checkbox', { name: '모델이 본 곳(히트맵) 표시' })).toHaveCount(
-      0,
-    );
+    await expect(review.getByRole('checkbox', { name: '모델이 본 곳 표시' })).toHaveCount(0);
     for (let i = 0; i < 4 && !(await heading.innerText()).includes('No. 10'); i++)
       await page.keyboard.press('ArrowRight');
     await expect(heading).toContainText('No. 10');
 
-    const toggle = review.getByRole('checkbox', { name: '모델이 본 곳(히트맵) 표시' });
+    const toggle = review.getByRole('checkbox', { name: '모델이 본 곳 표시' });
     await expect(toggle).toBeChecked();
     await expect(review.getByText(NOTE)).toBeVisible();
     const layer = review.locator('.review-image img.explanation-layer');
@@ -155,7 +151,7 @@ test.describe('모델이 본 곳', () => {
     );
     await page.getByRole('button', { name: '확인 시작' }).click();
     const review = page.getByLabel('한 장씩 확인');
-    const toggle = review.getByRole('checkbox', { name: '모델이 본 곳(히트맵) 표시' });
+    const toggle = review.getByRole('checkbox', { name: '모델이 본 곳 표시' });
     const layer = review.locator('.review-image img.explanation-layer');
     const heading = review.getByRole('heading');
     // 재검 사진을 차례로 열어 처음 상태를 지도 아래에 적힌 모델의 답과 맞춰 본다. 7의 배수에는 지도가 없다.
@@ -194,7 +190,7 @@ test('결과 화면: 방향 정보를 다르게 읽은 평가는 사유와 다�
   await expect(notice.getByRole('paragraph')).toHaveText(
     '평가 사진 중 방향 정보가 있는 3장을 검사와 다른 방향으로 읽어 이 평가는 검사 성능을 나타내지 않으므로, 다시 평가하고 새 수치가 부족하면 다시 학습하십시오.',
   );
-  await notice.getByRole('button', { name: '현재 라벨로 다시 평가' }).click();
+  await notice.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
   await expect(notice).toHaveCount(0);
   await expect(page.getByText('다시 평가한 기록 1건').first()).toBeAttached();
 });

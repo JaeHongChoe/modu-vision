@@ -101,7 +101,7 @@ export function createFakePrelabel(deps: Deps): PrelabelApi {
       const list = batches.get(key) ?? [];
       if (list.some((b) => b.jobId === job.id)) continue;
       const count = [2, 3, 0, 1][i % 4] as number;
-      // 회전 박스로 라벨을 만든 프로젝트는 두 번째 제안을 회전 제안으로 만든다 (회전 박스 모델의 제안)
+      // 회전 박스로 이름표를 만든 프로젝트는 두 번째 제안을 회전 제안으로 만든다 (회전 박스 모델의 제안)
       const rotatedMode = Object.values(deps.photos(job.project).annotations).some((a) =>
         a.boxes.some((b) => b.rotated),
       );

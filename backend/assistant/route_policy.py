@@ -10,8 +10,8 @@ EXCLUSIONS = {
     "save_reviewed_criterion": "운영 현황에서 담당자가 자동 합격 기준을 대조하고 사유를 직접 입력합니다.",
     "apply_calibration": "운영 모델 지정 담당자가 확인한 현장 사진의 전후 비교를 보고 사유를 입력해 판정 기준을 맞춥니다.",
     "rollback_calibration": "운영 모델 지정 담당자가 화면에서 사유를 입력하고 판정 기준 맞춤을 되돌립니다.",
-    "rename_label_legacy": "도우미는 라벨을 쿼리로 받는 rename_label을 사용합니다.",
-    "delete_label_legacy": "도우미는 라벨을 쿼리로 받는 delete_label을 사용합니다.",
+    "rename_label_legacy": "도우미는 이름표를 쿼리로 받는 rename_label을 사용합니다.",
+    "delete_label_legacy": "도우미는 이름표를 쿼리로 받는 delete_label을 사용합니다.",
     "line_review_photo": "작업자가 생산 라인 검토 화면에서 원본 크기의 사진을 확인합니다.",
     "line_original_status": "라인 사진 보관 현황은 저장 공간과 운영 현황 화면에서 확인합니다.",
     "line_original": "라인 사진의 보관 여부는 판정 기록 화면에서 사진과 함께 확인합니다.",
@@ -188,7 +188,7 @@ NO_STORED_CHANGE = {
     "photo_search": "조건에 맞는 사진 목록만 돌려줍니다.",
     "photo_selection_summary": "고른 사진의 태그와 촬영 정보 요약만 돌려줍니다.",
     "verify_photos": "사진 파일과 목록을 대조한 결과만 돌려줍니다.",
-    "import_labels": "첨부한 라벨 자료의 미리 보기만 만듭니다. 적용은 승인을 거칩니다.",
+    "import_labels": "첨부한 이름표 자료의 미리 보기만 만듭니다. 적용은 승인을 거칩니다.",
 }
 
 EXPOSED_RISKS = {

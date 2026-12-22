@@ -101,7 +101,7 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   await expect(candidates.getByText('최근 학습')).toHaveCount(0);
   const hideCandidates = page.getByRole('checkbox', { name: /다른 후보 숨기기/ });
   const reveal = page.getByText(
-    '‘다른 후보 숨기기’를 해제하면 자료 구성이 같은 모델을 비교할 수 있습니다.',
+    '‘다른 후보 숨기기’를 해제하면 같은 묶음의 모델을 비교할 수 있습니다.',
   );
   await expect(reveal).toHaveCount(0);
   await hideCandidates.check();
@@ -229,8 +229,8 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   const rows = advanced(page).locator('table.model-table tbody tr');
   await expect(rows).toHaveCount(second.length);
   const originalRow = rows.nth(second.findIndex((m) => m.id === older));
-  await expect(rows.first()).toContainText('구성 A');
-  await expect(originalRow).toContainText('구성 A');
+  await expect(rows.first()).toContainText('묶음 A');
+  await expect(originalRow).toContainText('묶음 A');
   await advanced(page).getByRole('button', { name: '기록된 설정 보기' }).first().click();
   const recordedBox = advanced(page).locator('.recorded');
   await expect(recordedBox).toContainText('최대 회차');

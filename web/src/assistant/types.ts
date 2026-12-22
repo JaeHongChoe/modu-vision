@@ -200,7 +200,7 @@ export interface EventsPage {
   events: ServerEvent[];
   pendingFiles?: PendingFiles | null;
   pendingTranscript?: PendingTranscript | null;
-  /** 질문을 기다리는 동안에만 온다: 실제 라벨 → 도우미에게 보이는 별칭 */
+  /** 질문을 기다리는 동안에만 온다: 실제 이름표 → 도우미에게 보이는 별칭 */
   labelChoices: Record<string, string>;
   cursor: number;
 }

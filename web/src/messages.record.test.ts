@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { record } from './messages.record';
 
 describe('학습할 때와 달라진 사진', () => {
-  it('재배정한 사진은 라벨을 바꾼 장수와 분리한다', () => {
+  it('재배정한 사진은 이름표를 바꾼 장수와 분리한다', () => {
     const change = { added: 160, removed: 0, edited: 38, splitOnlyCount: 38, count: 198 };
     expect(record.changed(change)).toBe(
       '그 뒤 사진 198장이 바뀌었습니다(추가 160장 · 학습·평가 배정만 변경 38장). 다음 학습부터 반영됩니다.',
     );
     expect(record.changedSince({ ...change, splitOnlyCount: 37 })).toBe(
-      '학습 후 사진 198장이 바뀌었습니다(추가 160장 · 라벨이나 파일 변경 1장 · 학습·평가 배정만 변경 37장).',
+      '학습 후 사진 198장이 바뀌었습니다(추가 160장 · 이름표나 파일 변경 1장 · 학습·평가 배정만 변경 37장).',
     );
     const only = { ...change, added: 0, count: 38 };
     expect(record.changed(only)).toBe(
@@ -28,10 +28,10 @@ describe('학습할 때와 달라진 사진', () => {
   it.each([
     [730, 0, 0, '사진 730장이 추가되었습니다.'],
     [0, 1, 0, '사진 1장이 삭제되었습니다.'],
-    [0, 0, 4, '사진 4장의 라벨이나 파일이 바뀌었습니다.'],
+    [0, 0, 4, '사진 4장의 이름표나 파일이 바뀌었습니다.'],
     [1, 2, 0, '사진 3장이 바뀌었습니다(추가 1장 · 삭제 2장).'],
-    [999, 0, 1, '사진 1,000장이 바뀌었습니다(추가 999장 · 라벨이나 파일 변경 1장).'],
-    [2, 1, 3, '사진 6장이 바뀌었습니다(추가 2장 · 삭제 1장 · 라벨이나 파일 변경 3장).'],
+    [999, 0, 1, '사진 1,000장이 바뀌었습니다(추가 999장 · 이름표나 파일 변경 1장).'],
+    [2, 1, 3, '사진 6장이 바뀌었습니다(추가 2장 · 삭제 1장 · 이름표나 파일 변경 3장).'],
   ] as const)('추가 %i장, 삭제 %i장, 수정 %i장을 구별합니다', (added, removed, edited, text) => {
     const change = { added, removed, edited, count: added + removed + edited };
     expect(record.changedSince(change)).toBe('학습 후 ' + text);

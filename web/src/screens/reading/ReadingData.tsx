@@ -40,7 +40,7 @@ import { CollapseButton, SideRail, UndoRedo } from '../data/EditorFrame';
 import { useFitHeight } from '../data/useFitHeight';
 import { readingWidths, useEditorPanels } from '../data/useEditorPanels';
 
-/** 2. 사진과 라벨 (문자 읽기): 사진을 올리고 참조 사진 위에 읽을 영역과 규칙을 정한다. */
+/** 2. 사진과 이름표 (문자 읽기): 사진을 올리고 참조 사진 위에 읽을 영역과 규칙을 정한다. */
 export function ReadingData({ project }: { project: Project }) {
   const navigate = useNavigate();
   const qc = useQueryClient();

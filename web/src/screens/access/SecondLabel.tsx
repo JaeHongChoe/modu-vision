@@ -49,7 +49,7 @@ export function useLabelCheck(projectId: string, item: QueueItem | undefined) {
 const ZOOMS = [1, 2, 4] as const;
 type Ready = { onLabelReady: (key: string | null) => void };
 
-/** 두 사람 확인 (라벨): 먼저 표시를 가린 채 직접 표시하고 제출하면 종류별 일치 점수를 보인다. */
+/** 두 사람 확인 (이름표): 먼저 표시를 가린 채 직접 표시하고 제출하면 종류별 일치 점수를 보인다. */
 export function SecondLabel({
   projectId,
   item,

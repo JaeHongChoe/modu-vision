@@ -15,7 +15,7 @@ async function segmentationProject(page: Page) {
   await page.goto('/?fake=fast');
   await page.getByRole('radio', { name: /^불량 영역 분할/ }).check({ force: true });
   await page.locator('#main').getByRole('button', { name: '프로젝트 만들기', exact: true }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
   await expect(
     page.getByRole('heading', { name: '사진 폴더를 여기에 끌어다 놓으십시오' }),
   ).toBeVisible();
@@ -519,7 +519,7 @@ test.describe('모델 패키지', () => {
     await expect(page.getByText(/품질 담당자에게 모델 학습을 요청하십시오/)).toBeVisible();
     await expect(page.locator('#main')).not.toContainText('운영 모델 지정을 요청하십시오');
     await expect(page.getByText(/학습을 마친 모델이 없습니다/)).toHaveCount(1);
-    await expect(page.getByText(/학습으로 이동|사진과 라벨로 이동/)).toHaveCount(0);
+    await expect(page.getByText(/학습으로 이동|사진과 이름표로 이동/)).toHaveCount(0);
     await expect(page.getByRole('button', { name: '패키지 만들기' })).toHaveCount(0);
   });
 });

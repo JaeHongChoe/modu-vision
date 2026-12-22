@@ -315,7 +315,7 @@ def test_the_assistant_acts_with_the_callers_authority_only(assistant):
                        "revisions": {photo["id"]: photo.get("revision", 0)}}, viewable),
         ("delete_photos", {"project_id": viewable, "ids": [photo["id"]]}, viewable),
         ("start_training", {"project_id": viewable, "speed": "fast"}, viewable),
-        ("create_label", {"project_id": viewable, "name": "새 라벨"}, viewable),
+        ("create_label", {"project_id": viewable, "name": "새 이름표"}, viewable),
         ("delete_project", {"project_id": viewable}, viewable),
     ]
     outcomes = []

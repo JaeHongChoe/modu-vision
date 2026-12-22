@@ -12,7 +12,7 @@ export function wrongKind(w: WrongPhoto, normalLabel: string | null): WrongKind 
   const aiOk = same(w.ai.label, normalLabel);
   if (!truthOk && aiOk) return 'missed';
   if (truthOk && !aiOk) return 'falseAlarm';
-  // 답한 라벨이 지금은 없어 양품이었는지 알 수 없으면 가장 위험한 쪽에 둔다
+  // 답한 이름표가 지금은 없어 양품이었는지 알 수 없으면 가장 위험한 쪽에 둔다
   if (w.predictionGone) return 'missed';
   return 'other';
 }
@@ -24,7 +24,7 @@ export interface WrongGroup {
 
 /**
  * 오판정을 비용 순서로 묶는다: 놓친 불량 → 과검출 → 그 밖(종류 혼동). 묶음 안에서는 확신도가 높은 것부터
- * (모델이 자신 있게 틀린 사진이 라벨 오류이거나 가장 위험한 경우가 많다). 빈 묶음은 뺀다.
+ * (모델이 자신 있게 틀린 사진이 이름표 오류이거나 가장 위험한 경우가 많다). 빈 묶음은 뺀다.
  */
 export function groupWrong(wrong: readonly WrongPhoto[], normalLabel: string | null): WrongGroup[] {
   const order: WrongKind[] = ['missed', 'falseAlarm', 'other'];

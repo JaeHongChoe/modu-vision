@@ -8,7 +8,7 @@ test('편집기: 회전 박스를 그리고 숫자·키보드·손잡이로 돌�
   page,
 }) => {
   await page.goto('/p/recent-bracket/data?fake=fast');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
   await page.getByRole('radio', { name: '회전 박스' }).check({ force: true });
   const stage = page.getByRole('group', { name: /마우스로 드래그/ });
   const b = (await stage.boundingBox())!;
@@ -76,13 +76,13 @@ test('편집기: 회전 박스를 그리고 숫자·키보드·손잡이로 돌�
   await page.keyboard.press('h');
   await expect(page.locator('.head-arrow.fwd').first()).toBeVisible();
 
-  // 라벨 교환: 회전 형식이 있고, 내보내기에 DOTA·YOLO OBB·LabelMe가 있다
-  await openTool(page, '라벨 가져오기');
+  // 이름표 교환: 회전 형식이 있고, 내보내기에 DOTA·YOLO OBB·LabelMe가 있다
+  await openTool(page, '이름표 가져오기');
   await expect(page.getByRole('radio', { name: /DOTA/ })).toBeVisible();
   await page.getByRole('radio', { name: /YOLO OBB/ }).check({ force: true });
   await expect(page.getByText('첫 꼭짓점이 머리 쪽이라는 작성 규약을 확인했습니다')).toBeVisible();
   await page.keyboard.press('Escape');
-  await openTool(page, '라벨 내보내기');
+  await openTool(page, '이름표 내보내기');
   await expect(page.getByText(/LabelMe는 축 정렬 박스와 회전 박스를 함께/)).toBeVisible();
   await expect(page.getByText(/DOTA와 YOLO OBB는 모든 박스가 회전 박스일 때만/)).toBeVisible();
   for (const name of ['DOTA로 내보내기', 'YOLO OBB로 내보내기', 'LabelMe로 내보내기'])

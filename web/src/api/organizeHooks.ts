@@ -116,7 +116,7 @@ export function usePhotoBins(
       staleTime: 5_000,
       retry: 1,
     })),
-    // 같은 수의 사진을 새로 받은 경우에도 바뀐 판·라벨을 반영한다.
+    // 같은 수의 사진을 새로 받은 경우에도 바뀐 판·이름표를 반영한다.
     // combine은 내용이 같은 사진의 참조를 유지한다.
     combine: (results) => ({
       photos: Object.fromEntries(wanted.map(([bin], i) => [bin, results[i]?.data])) as Record<
@@ -176,7 +176,7 @@ export function usePhotoSummary(projectId: string, selection: PhotoSelection, en
   });
 }
 
-/** 태그·촬영 정보·스냅샷을 바꾸면 정리 질의를 모두 다시 읽는다 (사진·라벨 질의는 바뀌지 않는다). */
+/** 태그·촬영 정보·스냅샷을 바꾸면 정리 질의를 모두 다시 읽는다 (사진·이름표 질의는 바뀌지 않는다). */
 function useRefresh(projectId: string) {
   const qc = useQueryClient();
   return () => qc.invalidateQueries({ queryKey: organizeKeys.all(projectId) });

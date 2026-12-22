@@ -25,9 +25,9 @@ export type {
 /** 한 번에 읽는 요청 수. 서버는 기다리는 요청을 먼저, 최근 것부터 돌려준다. */
 export const REQUEST_PAGE = 500;
 
-/** 오판정 사진의 라벨을 다른 사람에게 확인받는 일. 서버가 제공할 때만 Api.labelRequests가 있다. */
+/** 오판정 사진의 이름표를 다른 사람에게 확인받는 일. 서버가 제공할 때만 Api.labelRequests가 있다. */
 export interface LabelRequestsApi {
-  /** 한 장의 지금 라벨, 고를 수 있는 제안, 마지막 요청 */
+  /** 한 장의 지금 이름표, 고를 수 있는 제안, 마지막 요청 */
   photo(projectId: string, photoId: string): Promise<PhotoLabelCheck>;
   list(
     projectId: string,

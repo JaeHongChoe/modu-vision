@@ -71,14 +71,14 @@ function parseTaken(raw: string): string | null {
 
 type LabelState = NonNullable<PhotoFilter['labelState']>;
 
-/** 이 데이터에서 고를 수 있는 라벨 상태 (서버의 photo_tags.label_state와 같은 구분) */
+/** 이 데이터에서 고를 수 있는 이름표 상태 (서버의 photo_tags.label_state와 같은 구분) */
 function statesOf(ds: Dataset): LabelState[] {
   return ds.kind === 'classification'
     ? ['unlabeled', 'labeled']
     : ['unreviewed', 'reviewed', 'marked', 'empty'];
 }
 
-/** 사진 한 장이 해당하는 라벨 상태들 */
+/** 사진 한 장이 해당하는 이름표 상태들 */
 function labelStateOf(ds: Dataset, id: string, label: string | null): LabelState[] {
   if (ds.kind === 'classification') return [label ? 'labeled' : 'unlabeled'];
   const reviewed = ds.kind === 'detection' ? ds.annotations[id]?.reviewed : ds.masks[id]?.reviewed;
@@ -112,7 +112,7 @@ export function createFakeOrganize(
   };
   const delay = () => sleep(Math.max(0, 120 / (options.speedUp ?? 1)));
 
-  /** 사진 목록 순서와 사진마다의 라벨 (칸 방식은 라벨 id, 그 밖은 null) */
+  /** 사진 목록 순서와 사진마다의 이름표 (칸 방식은 이름표 id, 그 밖은 null) */
   function catalogue(
     projectId: string,
   ): { photo: Photo; label: string | null; annotation: string }[] {
@@ -184,7 +184,7 @@ export function createFakeOrganize(
     const high = f.takenTo ? `${f.takenTo}T99` : '9999';
     const ds = datasetOf(projectId);
     if (f.labelState && !statesOf(ds).includes(f.labelState))
-      throw new ApiError('invalid_filter', '이 검사 유형에서 고를 수 없는 라벨 상태입니다.');
+      throw new ApiError('invalid_filter', '이 검사 유형에서 고를 수 없는 이름표 상태입니다.');
     return catalogue(projectId).filter(({ photo, annotation, label }) => {
       const info = infoOf(s, photo.id);
       const tags = tagsOf(s, photo.id).map(fold);
@@ -596,13 +596,13 @@ export function createFakeOrganize(
       const s = storeOf(projectId);
       const now = new Map(catalogue(projectId).map((c) => [c.photo.id, c]));
       const quote = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-      const lines = ['사진 번호,파일,라벨,지금과 비교'];
+      const lines = ['사진 번호,파일,이름표,지금과 비교'];
       for (const row of snap.rows) {
         const c = now.get(row.id);
         const state = !c
           ? '삭제됨'
           : c.annotation !== row.annotation
-            ? '라벨 바뀜'
+            ? '이름표 바뀜'
             : infoKey(s, row.id) !== row.info
               ? '태그·정보 바뀜'
               : '같음';

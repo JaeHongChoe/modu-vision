@@ -43,7 +43,7 @@ const thumbs = (page: Page) => page.locator('[id^="bin-"] button.thumb');
 const selbar = (page: Page) => page.getByRole('region', { name: '선택한 사진' });
 const pick = (page: Page, name: string) => bar(page).getByRole('combobox', { name, exact: true });
 
-test('다른 담당자가 프로젝트를 열어도 해제한 양품 라벨을 다시 지정하지 않는다', async ({
+test('다른 담당자가 프로젝트를 열어도 해제한 양품 이름표를 다시 지정하지 않는다', async ({
   page,
   browser,
 }) => {
@@ -61,7 +61,7 @@ test('다른 담당자가 프로젝트를 열어도 해제한 양품 라벨을 �
     const user = await send(page, '/api/session/users', 'POST', { username, password: temporary });
     expect(user.status).toBeLessThan(300);
     const created = await send(page, '/projects', 'POST', {
-      name: '양품 라벨 공유',
+      name: '양품 이름표 공유',
       task: 'classification',
       variant: 'goodbad',
     });
@@ -73,7 +73,7 @@ test('다른 담당자가 프로젝트를 열어도 해제한 양품 라벨을 �
     });
     expect(assigned.status).toBe(200);
     const data = '/p/' + created.value.id + '/data';
-    const normal = (scope: Page) => scope.getByRole('combobox', { name: '양품 라벨' });
+    const normal = (scope: Page) => scope.getByRole('combobox', { name: '양품 이름표' });
     const saved = async () => (await send(page, path)).value.normalLabel;
     await page.goto(data);
     const chooser = page.waitForEvent('filechooser');
@@ -130,7 +130,7 @@ test('분류의 첫 불량과 두 번째 양품을 첫 사람의 누락으로 �
     const user = await send(page, '/api/session/users', 'POST', { username, password: temporary });
     expect(user.status).toBeLessThan(300);
     const created = await send(page, '/projects', 'POST', {
-      name: '라벨 대조',
+      name: '이름표 대조',
       task: 'classification',
       variant: 'goodbad',
     });
@@ -142,7 +142,7 @@ test('분류의 첫 불량과 두 번째 양품을 첫 사람의 누락으로 �
     });
     expect(assigned.status).toBe(200);
     const data = '/p/' + created.value.id + '/data';
-    const normal = (scope: Page) => scope.getByRole('combobox', { name: '양품 라벨' });
+    const normal = (scope: Page) => scope.getByRole('combobox', { name: '양품 이름표' });
     expect(
       (await send(page, path + '/review/settings', 'PUT', { secondCheckPercent: 100 })).status,
     ).toBe(200);
@@ -153,19 +153,19 @@ test('분류의 첫 불량과 두 번째 양품을 첫 사람의 누락으로 �
     await expect(normal(page)).toBeEnabled({ timeout: 60_000 });
     await normal(page).selectOption('정상');
     await expect(normal(page)).toHaveValue('정상');
-    await expect(page.getByText('양품 라벨을 저장하고 있습니다.')).toHaveCount(0);
+    await expect(page.getByText('양품 이름표를 저장하고 있습니다.')).toHaveCount(0);
     await page.getByRole('button', { name: 'p0-1.png', exact: true }).click();
     await selbar(page).getByRole('button', { name: '→ 불량' }).click();
-    await expect(page.getByText('라벨 변경 완료 · 불량 · 사진 1장')).toBeVisible();
+    await expect(page.getByText('이름표 변경 완료 · 불량 · 사진 1장')).toBeVisible();
     const other = await ctx.newPage();
     await login(other, username, temporary);
     await other.getByLabel('새 비밀번호', { exact: true }).fill(password);
     await other.getByLabel('새 비밀번호 확인').fill(password);
     await other.getByRole('button', { name: '비밀번호 바꾸기' }).click();
     await expect(other.getByRole('heading', { name: '오늘' })).toBeVisible();
-    await other.getByRole('button', { name: /‘라벨 대조’ 두 사람 확인 맡고 확인 시작/ }).click();
+    await other.getByRole('button', { name: /‘이름표 대조’ 두 사람 확인 맡고 확인 시작/ }).click();
     await other.getByRole('radio', { name: '정상', exact: true }).check();
-    await other.getByRole('button', { name: '내 라벨 제출', exact: true }).click();
+    await other.getByRole('button', { name: '내 이름표 제출', exact: true }).click();
     await other.getByRole('alertdialog').getByRole('button', { name: '제출' }).click();
     const bar = other.locator('.claim-bar');
     await expect(other.locator('.lq-result')).toContainText('먼저 표시한 불량을 확인하십시오');
@@ -192,14 +192,14 @@ test('분류의 첫 불량과 두 번째 양품을 첫 사람의 누락으로 �
     await page.goto('/');
     const row = page
       .locator('.queue-row')
-      .filter({ hasText: '라벨 대조' })
+      .filter({ hasText: '이름표 대조' })
       .filter({ hasText: '반려 1건' });
     await expect(row).toContainText('불량이 아닌 곳 표시');
     await row.getByRole('button', { name: /맡고 확인 시작/ }).click();
     const photo = page.locator('.lightbox');
     await expect(photo).toContainText('p0-1.png');
     const rejection = photo.getByRole('note');
-    await expect(rejection).toContainText('반려 전 라벨: 불량');
+    await expect(rejection).toContainText('반려 전 이름표: 불량');
     await expect(rejection).toContainText('왼쪽의 자국은 원래 있는 구멍입니다.');
     await expect(rejection).toBeInViewport();
     await expect(photo.getByText('전문가 확인 요청', { exact: true })).toBeVisible();
@@ -443,7 +443,7 @@ test('관리자가 사진을 라벨러에게 맡기고, 라벨러는 맡은 사�
   }
 });
 
-test('보기 전용은 담당자의 학습 중지 기록과 라벨별 첫 묶음 뒤의 사진까지 본다', async ({
+test('보기 전용은 담당자의 학습 중지 기록과 이름표별 첫 묶음 뒤의 사진까지 본다', async ({
   page,
   browser,
 }) => {
@@ -717,8 +717,8 @@ test('보기 전용은 분할과 실험용 모델의 평가를 다시 읽고 원
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: '폴더 선택' }).click();
     await (await chooser).setFiles(writeSegmentationSet(work, 12, 6));
-    const source = page.getByRole('dialog', { name: '라벨 가져오기' });
-    await source.getByRole('radio', { name: /^확인한 라벨로/ }).check();
+    const source = page.getByRole('dialog', { name: '이름표 가져오기' });
+    await source.getByRole('radio', { name: /^확인한 이름표로/ }).check();
     await source.getByRole('button', { name: '미리보기', exact: true }).click();
     await source.getByRole('checkbox', { name: /이 사진 6장을 모두 확인/ }).check();
     await source.getByRole('button', { name: '설정을 적용해 다시 미리보기' }).click();
@@ -897,7 +897,7 @@ test('같은 브라우저에서 계정을 바꾸면 자기 마스크 획만 복�
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: '폴더 선택' }).click();
     await (await chooser).setFiles(writeSegmentationSet(work, 3, 1));
-    const source = page.getByRole('dialog', { name: '라벨 가져오기' });
+    const source = page.getByRole('dialog', { name: '이름표 가져오기' });
     await source.getByRole('button', { name: '미리보기', exact: true }).click();
     await source.getByRole('button', { name: '가져오기', exact: true }).click();
     await expect(source).toContainText('가져오기를 마쳤습니다');

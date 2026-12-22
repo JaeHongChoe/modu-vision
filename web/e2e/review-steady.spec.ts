@@ -15,8 +15,8 @@ async function stepTo(page: Page, heading: Locator, no: string) {
 async function sampleResult(page: Page) {
   await page.goto('/?fake=fast');
   await page.getByRole('button', { name: '샘플로 시작' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
-  await expect(page.getByText('모든 사진에 라벨이 있습니다.')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+  await expect(page.getByText('모든 사진에 이름표가 있습니다.')).toBeVisible();
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
@@ -381,7 +381,7 @@ test.describe('도우미 패널', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/?fake=fast&assistant=approval');
     await page.getByRole('button', { name: '샘플로 시작' }).click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
     const panel = await openToggle(page);
     await panel.getByLabel('도우미에게 요청').fill('사진 3장을 삭제해 주십시오.');
     await panel.getByRole('button', { name: '보내기', exact: true }).click();

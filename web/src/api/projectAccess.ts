@@ -83,9 +83,9 @@ export type QueueItem = {
   blind?: boolean;
   /** 종류 분류의 확정 이름은 OK·NG도 판정 코드로 해석하지 않는다. */
   sorting?: boolean;
-  /** 두 번째 확인에서 반려되어 다시 확인할 사진 (반려 사유와 반려 전 라벨) */
+  /** 두 번째 확인에서 반려되어 다시 확인할 사진 (반려 사유와 반려 전 이름표) */
   rejection?: LabelRejection | null;
-  /** 다른 사람이 맡긴 라벨 확인: 원래 라벨과 제안. 확정 전에는 사진이 원래 라벨을 그대로 쓴다. */
+  /** 다른 사람이 맡긴 이름표 확인: 원래 이름표와 제안. 확정 전에는 사진이 원래 이름표를 그대로 쓴다. */
   correction?: LabelCorrection | null;
   flaggedBy?: string | null;
 };

@@ -33,7 +33,7 @@ export async function openMoreTasks(page: Page) {
     await more.locator('summary').click();
 }
 
-/** 첫 화면에서 새 검사를 만들고 사진과 라벨 화면으로 간다. 프로젝트 번호를 돌려준다. */
+/** 첫 화면에서 새 검사를 만들고 사진과 이름표 화면으로 간다. 프로젝트 번호를 돌려준다. */
 export async function startProject(page: Page, name: string, task = '양품/불량 분류') {
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('오늘');
@@ -44,10 +44,10 @@ export async function startProject(page: Page, name: string, task = '양품/불�
   return /\/p\/([^/]+)\//.exec(page.url())?.[1] as string;
 }
 
-/** 사진과 라벨 제목 줄의 도구 메뉴에서 하나를 고른다 (서랍이 열린다). */
+/** 사진과 이름표 제목 줄의 도구 메뉴에서 하나를 고른다 (서랍이 열린다). */
 export async function openTool(
   page: Page,
-  name: '라벨 가져오기' | '라벨 내보내기' | '불량 사진 합성',
+  name: '이름표 가져오기' | '이름표 내보내기' | '불량 사진 합성',
 ) {
   await page.locator('#main').getByRole('button', { name: '도구', exact: true }).click();
   await page.getByRole('menuitem', { name: new RegExp(`^${escape(name)}`) }).click();

@@ -41,8 +41,8 @@ export type {
 };
 
 /**
- * 칸 방식(분류·양품 기준)에서 조건에 맞는 사진의 칸별 수. 열쇠는 서버가 아는 라벨(이름 또는 역할, 가짜 어댑터는
- * 라벨 id)이고 라벨 없음은 ''이다. 화면의 칸으로는 domain/organize의 binOf로 바꾼다 (PhotoMatch.labelOf와 같다).
+ * 칸 방식(분류·양품 기준)에서 조건에 맞는 사진의 칸별 수. 열쇠는 서버가 아는 이름표(이름 또는 역할, 가짜 어댑터는
+ * 이름표 id)이고 이름표 없음은 ''이다. 화면의 칸으로는 domain/organize의 binOf로 바꾼다 (PhotoMatch.labelOf와 같다).
  */
 export interface BinCounts {
   total: number;
@@ -51,7 +51,7 @@ export interface BinCounts {
   bins: Record<string, number>;
 }
 
-/** 조건에 맞는 사진. ids는 사진 목록 순서이고, labelOf는 서버가 아는 라벨(분류·양품 기준)이다. */
+/** 조건에 맞는 사진. ids는 사진 목록 순서이고, labelOf는 서버가 아는 이름표(분류·양품 기준)다. */
 export interface PhotoMatch {
   /** 프로젝트의 전체 사진 수 */
   total: number;
@@ -59,7 +59,7 @@ export interface PhotoMatch {
   /** 사진 수가 같아도 대상이 달라지면 바뀐다. 값이 없는 이전 서버에서는 조건 일괄 작업을 열지 않는다. */
   selectionRevision?: string;
   ids: string[];
-  /** 사진 id → 라벨 이름 또는 역할(good·defect). 없으면 null */
+  /** 사진 id → 이름표 이름 또는 역할(good·defect). 없으면 null */
   labelOf: Record<string, string | null>;
   /** 칸 방식(분류·양품 기준)일 때 맞는 사진 모두의 화면 모양. 검출·분할은 빈 객체다. */
   photos: Record<string, Photo>;

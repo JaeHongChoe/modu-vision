@@ -60,9 +60,9 @@ export const result2 = {
     improveTitle: '모델 개선',
     improveLead: '이 결과로는 검사를 시작하지 않습니다. 아래 중 하나부터 하십시오.',
     improveAdd: '놓친 불량과 비슷한 사진 더하기',
-    improveAddHint: '사진과 라벨에서 불량 사진을 추가하고 박스를 그린 뒤 다시 학습하십시오.',
+    improveAddHint: '사진과 이름표에서 불량 사진을 추가하고 박스를 그린 뒤 다시 학습하십시오.',
     improveMaskHint:
-      '사진과 라벨에서 불량 사진을 추가하고 불량 영역을 표시한 뒤 다시 학습하십시오.',
+      '사진과 이름표에서 불량 사진을 추가하고 불량 영역을 표시한 뒤 다시 학습하십시오.',
     improveAdvanced: '고급 학습으로 다시 학습',
     improveAdvancedHint: '입력 크기와 학습 횟수를 늘리거나 다른 모델을 시험합니다.',
     improveCompare: '학습 기록과 비교',

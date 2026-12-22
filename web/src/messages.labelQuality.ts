@@ -1,6 +1,6 @@
 /**
- * 라벨 품질: 두 사람 확인의 독립 표시와 종류별 일치 점수, 반려 사유, 사람별 작업량, 화면 안 불량 정의서.
- * 어조와 용어는 messages.ts 머리의 용어집을 따른다 (불량 종류, 박스, 라벨, 불량 없음).
+ * 이름표 품질: 두 사람 확인의 독립 표시와 종류별 일치 점수, 반려 사유, 사람별 작업량, 화면 안 불량 정의서.
+ * 어조와 용어는 messages.ts 머리의 용어집을 따른다 (불량 종류, 박스, 이름표, 불량 없음).
  * 사용자 이름·불량 종류 이름·파일 이름은 인자로만 받는다.
  */
 
@@ -31,14 +31,14 @@ export const kinds: Record<ReferenceKind, { name: string; hint: string }> = {
   borderline: { name: '경계 예', hint: '판단이 갈리기 쉬운 사진과 판정' },
 };
 
-/** 사진 전체에 지정한 라벨은 양품이나 부품 종류일 수도 있다. */
+/** 사진 전체에 붙인 이름표는 양품이나 부품 종류일 수도 있다. */
 export const labelKinds: typeof kinds = {
-  defect: { name: '해당 예', hint: '이 라벨을 지정하는 사진' },
-  good: { name: '다른 예', hint: '이 라벨을 지정하지 않는 사진' },
+  defect: { name: '해당 예', hint: '이 이름표를 붙이는 사진' },
+  good: { name: '다른 예', hint: '이 이름표를 붙이지 않는 사진' },
   borderline: kinds.borderline,
 };
 
-/** 이상 영역 프로젝트의 라벨 */
+/** 이상 영역 프로젝트의 이름표 */
 export const anomalyNames: Record<string, string> = { good: '양품', defect: '불량' };
 
 export const check = {
@@ -46,17 +46,17 @@ export const check = {
   title: '먼저 표시를 가리고 직접 표시',
   lead: '먼저 확인한 사람의 표시는 제출할 때까지 보이지 않습니다. 불량 정의서를 기준으로 직접 표시하고 제출하십시오.',
   leadLabel:
-    '먼저 확인한 사람의 라벨은 제출할 때까지 보이지 않습니다. 불량 정의서를 기준으로 라벨을 고르고 제출하십시오.',
+    '먼저 확인한 사람의 이름표는 제출할 때까지 보이지 않습니다. 불량 정의서를 기준으로 이름표를 고르고 제출하십시오.',
   unsupported:
     '이 과제는 독립 표시를 지원하지 않습니다. 사진을 보고 위에서 동의하거나 반려하십시오.',
   submit: '내 표시 제출',
-  submitLabel: '내 라벨 제출',
+  submitLabel: '내 이름표 제출',
   submitting: '제출 중…',
   confirmTitle: '표시를 제출하시겠습니까?',
   confirmBody: '제출하면 고칠 수 없습니다. 먼저 확인한 사람의 표시와 비교한 결과가 바로 나옵니다.',
   confirmEmpty: '표시한 불량이 없습니다. 이 사진을 불량 없음으로 제출합니다.',
   confirm: '제출',
-  chooseLabel: '이 사진의 라벨',
+  chooseLabel: '이 사진의 이름표',
   photoAlt: (name: string) => `확인할 사진 ${name}`,
   classLegend: '표시할 불량 종류',
   classKey: (i: number) => `숫자 ${i}`,
@@ -88,10 +88,10 @@ export const result = {
       return `같은 종류의 박스가 겹친 정도로 점수를 매깁니다. 짝이 없는 박스는 0점입니다. 기준 ${threshold}.`;
     if (task === 'segmentation')
       return `같은 종류로 칠한 영역에서 겹친 픽셀 수를 합친 픽셀 수로 나눕니다. 기준 ${threshold}.`;
-    return `두 사람이 고른 라벨이 같으면 100%, 다르면 두 라벨 모두 0%입니다. 기준 ${threshold}.`;
+    return `두 사람이 고른 이름표가 같으면 100%, 다르면 두 이름표 모두 0%입니다. 기준 ${threshold}.`;
   },
   overall: '사진 점수 (가장 낮은 종류)',
-  labelColumn: '라벨',
+  labelColumn: '이름표',
   pixelCounts: '먼저 표시한 사람과 내가 칠한 픽셀 수',
   cls: '불량 종류',
   first: '먼저',
@@ -111,7 +111,7 @@ export const result = {
   checkFirst: '먼저 표시한 불량을 확인하십시오',
   checkFirstBody:
     '첫 번째 확인은 불량, 두 번째 확인은 양품입니다. 불량을 놓치지 않았는지 다시 확인하십시오.',
-  different: '라벨이 다릅니다',
+  different: '이름표가 다릅니다',
   differentBody: '불량 정의서와 사진을 대조하고 반려하려면 사유를 고르십시오.',
   missedWarning: (count: number) =>
     `먼저 표시에 없는 불량이 ${n(count)}건 있습니다. 반려를 검토하십시오.`,
@@ -135,7 +135,7 @@ export const decide = {
   needNote: '의견을 적으십시오.',
   book: '불량 정의서',
   rejected: (who: string) => `${who}님이 반려한 표시입니다`,
-  previousLabel: (label: string) => `반려 전 라벨: ${label}`,
+  previousLabel: (label: string) => `반려 전 이름표: ${label}`,
   rejectedReasons: (names: string) => `반려 사유: ${names}`,
 };
 
@@ -145,30 +145,30 @@ export const queue = {
 };
 
 export const page = {
-  title: '라벨 품질',
+  title: '이름표 품질',
   back: '프로젝트 설정',
   backHome: '오늘',
   lead: '정의서로 종류별 판정 기준을 맞추고, 두 사람 확인의 일치 점수와 사람별 작업량을 봅니다.',
-  singleLead: '정의서에 종류별 판정 기준과 예시를 남기고, 라벨 확인 기록을 살펴봅니다.',
+  singleLead: '정의서에 종류별 판정 기준과 예시를 남기고, 이름표 확인 기록을 살펴봅니다.',
   tabs: { book: '불량 정의서', agreement: '일치 점수', people: '사람별 작업량' },
-  tabsLabel: '라벨 품질 보기',
+  tabsLabel: '이름표 품질 보기',
   managerOnly: '일치 점수와 작업량은 프로젝트 담당자와 관리자가 봅니다.',
-  entryTitle: '라벨 품질과 불량 정의서',
+  entryTitle: '이름표 품질과 불량 정의서',
   entryLead: '종류마다 정의와 기준 사진을 두고, 두 사람 확인의 일치 점수와 사람별 작업량을 봅니다.',
-  entryOpen: '라벨 품질 열기',
-  unavailable: '이 서버는 라벨 품질 기능을 제공하지 않습니다.',
+  entryOpen: '이름표 품질 열기',
+  unavailable: '이 서버는 이름표 품질 기능을 제공하지 않습니다.',
 };
 
 export const book = {
   lead: '라벨러와 확인자는 이 정의와 기준 사진으로 판정합니다. 두 사람 확인의 결과에는 제출할 때의 정의서 판을 기록합니다.',
-  singleLead: '종류별 정의와 기준 사진을 확인하고 같은 기준으로 라벨을 지정하십시오.',
-  labelDefinitionHint: '이 라벨을 지정하는 대상의 특징을 한두 문장으로 적습니다.',
+  singleLead: '종류별 정의와 기준 사진을 확인하고 같은 기준으로 이름표를 붙이십시오.',
+  labelDefinitionHint: '이 이름표를 붙이는 대상의 특징을 한두 문장으로 적습니다.',
   labelCriteriaHint: '다른 종류와 구별하는 기준과 판단하기 어려운 경우의 처리 방법을 적습니다.',
-  labelEmpty: '등록한 라벨이 없습니다. 사진과 라벨에서 라벨을 먼저 만드십시오.',
+  labelEmpty: '등록한 이름표가 없습니다. 사진과 이름표에서 이름표를 먼저 만드십시오.',
   version: (v: number) => (v > 0 ? `제${n(v)}판` : '작성 전'),
   updated: (who: string, time: string) => `${who} · ${time}`,
   never: '아직 작성하지 않았습니다.',
-  empty: '불량 종류가 없습니다. 사진과 라벨에서 불량 종류를 먼저 만드십시오.',
+  empty: '불량 종류가 없습니다. 사진과 이름표에서 불량 종류를 먼저 만드십시오.',
   definition: '정의',
   criteria: '판정 기준',
   definitionHint: '이 불량이 무엇인지 한두 문장으로 적습니다.',
@@ -215,7 +215,7 @@ export const book = {
   badPhoto: '사진을 열지 못했습니다.',
   retryPhoto: '다시 시도',
   checkOriginal:
-    '형식을 확인해야 하는 사진은 기준 사진으로 쓸 수 없습니다. ‘사진과 라벨’에서 원본을 확인하십시오.',
+    '형식을 확인해야 하는 사진은 기준 사진으로 쓸 수 없습니다. ‘사진과 이름표’에서 원본을 확인하십시오.',
   unverified: '원본 형식 미확인',
   unverifiedHelp:
     '이전 버전에서 추가한 사진은 원본 형식을 확인할 수 없습니다. 판정 기준으로 사용하기 전에 원본을 확인해 다시 등록하십시오.',
@@ -243,9 +243,9 @@ export const stats = {
   labelThresholdHint:
     '평균 점수 막대에 표시할 기준선입니다. 30~95% 사이의 정수를 입력하십시오. 사진별 일치 여부는 바뀌지 않습니다.',
   labelRule:
-    '사진마다 두 사람이 고른 라벨이 같으면 100%, 다르면 0%입니다. 라벨이 다르면 기준 미달입니다.',
-  labelTitle: '라벨별 일치',
-  label: '라벨',
+    '사진마다 두 사람이 고른 이름표가 같으면 100%, 다르면 0%입니다. 이름표가 다르면 기준 미달입니다.',
+  labelTitle: '이름표별 일치',
+  label: '이름표',
   labelFirstOnly: '첫 번째만 선택',
   labelSecondOnly: '두 번째만 선택',
   thresholdSave: '기준 적용',
@@ -254,11 +254,11 @@ export const stats = {
   summary: (comparisons: number, decided: number, rejected: number) =>
     `독립 표시 ${n(comparisons)}건 · 결정 ${n(decided)}건 · 반려 ${n(rejected)}건`,
   comparisonWindow:
-    '최근 독립 표시 5,000건과 그보다 먼저 제출한 표시 중 현재 라벨의 결정이 남은 건을 집계합니다.',
+    '최근 독립 표시 5,000건과 그보다 먼저 제출한 표시 중 현재 이름표의 결정이 남은 건을 집계합니다.',
   recentWindow: (shown: number, total: number) =>
     `독립 표시 ${n(total)}건 중 최근 ${n(shown)}건을 표시합니다.`,
   labelLead:
-    '두 사람이 서로 다른 라벨을 고르면 각 라벨에 1건씩 셉니다. 반려한 사진을 고쳐 다시 제출하면 별도로 셉니다.',
+    '두 사람이 서로 다른 이름표를 고르면 각 이름표에 1건씩 셉니다. 반려한 사진을 고쳐 다시 제출하면 별도로 셉니다.',
   classesTitle: '불량 종류별 일치',
   classesLead:
     '한 사람이라도 그 종류를 표시한 경우만 셉니다. 반려한 사진을 고쳐 다시 제출하면 별도로 셉니다. 점수가 낮은 종류부터 보입니다.',
@@ -287,7 +287,7 @@ export const stats = {
   decisions: { agree: '동의', disagree: '반려', none: '결정 전' },
   peopleTitle: '사람별 작업량',
   peopleLead: (d: number) =>
-    `현재 확인된 사진을 마지막 확인자별로 셉니다. 확인자 기록 없이 가져온 라벨은 제외합니다. 최근은 ${n(d)}일 안입니다. 기간을 바꾸면 ‘최근’ 열만 달라집니다.`,
+    `현재 확인된 사진을 마지막 확인자별로 셉니다. 확인자 기록 없이 가져온 이름표는 제외합니다. 최근은 ${n(d)}일 안입니다. 기간을 바꾸면 ‘최근’ 열만 달라집니다.`,
   peopleChecks:
     '두 번째 확인과 확인받음은 독립 표시를 제출한 횟수입니다. ‘받은 평균 점수’에는 반려와 수정 후 재확인 점수가 각각 들어갑니다.',
   paintedTypes: '칠한 종류 수는 사진마다 서로 다른 불량 종류를 세어 더합니다.',
@@ -295,7 +295,7 @@ export const stats = {
   confirmed: '확인한 사진',
   recent: '최근',
   labelUnit: (task: string) =>
-    task === 'detection' ? '박스 수' : task === 'segmentation' ? '칠한 종류 수' : '라벨 수',
+    task === 'detection' ? '박스 수' : task === 'segmentation' ? '칠한 종류 수' : '이름표 수',
   secondChecks: '두 번째 확인',
   rejectedByThem: '반려함',
   checkedByOthers: '확인받음',
@@ -303,5 +303,5 @@ export const stats = {
   meanAgreement: '받은 평균 점수',
   lastAt: '마지막 작업',
   none: '—',
-  noPeople: '라벨 확인자별로 집계할 기록이 없습니다.',
+  noPeople: '이름표 확인자별로 집계할 기록이 없습니다.',
 };

@@ -8,11 +8,11 @@ import { book } from './messages.labelQuality';
 import { result2 } from './messages.result2';
 
 /**
- * 사용 설명서(docs/manual)에 `따옴표`로 인용한 화면 문구가 제품 문구(src/messages*.ts와 모델 라벨)에 있는지 기계적으로 대조한다.
+ * 사용 설명서(docs/manual)에 `따옴표`로 인용한 화면 문구가 제품 문구(src/messages*.ts와 모델 이름표)에 있는지 기계적으로 대조한다.
  *
  * - 한글이 들어간 인용만 본다. 영문 식별자·명령·키 이름은 화면 문구가 아니다.
  * - 설명서의 자리표시(N, n, M, K, H, P, ○○, 숫자, 14:02 같은 시각, …)는 제품 문구의 `${…}` 자리에 맞춘다.
- *   제품 문구의 `${…}` 자리는 설명서의 아무 글자에나 맞는다 (라벨·사람 이름처럼 화면이 채우는 값).
+ *   제품 문구의 `${…}` 자리는 설명서의 아무 글자에나 맞는다 (이름표·사람 이름처럼 화면이 채우는 값).
  * - `A → B`는 화면 이동 경로라서 이름 하나씩 따로 찾는다.
  * - 화면 문구가 아닌 인용(서버 출력, 예시 값)은 아래 NOT_SCREEN에 까닭과 함께 둔다.
  */
@@ -31,8 +31,8 @@ const NOT_SCREEN: Record<string, string> = {
   '사용자:암호@': '주소 형식의 예',
   '--camera-env 경로': '점검 명령의 선택 항목',
   '/data/검사 사진/{trigger}/frame.jpg': '설정 경로의 예',
-  양품: '폴더 이름의 예 (분류의 라벨)',
-  불량: '폴더 이름의 예 (분류의 라벨)',
+  양품: '폴더 이름의 예 (분류의 이름표)',
+  불량: '폴더 이름의 예 (분류의 이름표)',
 };
 
 /**
@@ -42,7 +42,7 @@ const NOT_SCREEN: Record<string, string> = {
 const FROM_SERVER: Record<string, string> = {
   '받은 사진의 판정이 끝나지 않습니다': 'backend/api/v2/operations_status.py',
   '다른 프로젝트의 라인': 'backend/api/v2/operations_status.py',
-  '등록 폴더의 라벨 미리보기': 'backend/assistant/label_preview.py',
+  '등록 폴더의 이름표 미리보기': 'backend/assistant/label_preview.py',
   '라인 응답 기록을 읽을 수 없습니다.': 'backend/api/v2/line_response.py',
   '요청 기한(초)': 'backend/api/v2/line_response.py',
   '가정한 기한(초)': 'backend/api/v2/line_response.py',
@@ -53,7 +53,7 @@ const FROM_SERVER: Record<string, string> = {
   '등록 해제한 폴더의 합격 사본': 'backend/api/v2/alert_mail.py',
   '카메라 시각 확인': 'integrations/gateway/commission_report.py',
   '학습 분할의 사진만 선택하십시오.': 'backend/api/v2/synthetic_previews.py',
-  '등록 폴더의 라벨 적용': 'backend/assistant/label_preview.py',
+  '등록 폴더의 이름표 적용': 'backend/assistant/label_preview.py',
   '놓친 불량 정정': 'backend/api/v2/report_cover.py',
   '평가 사진의 재검': 'backend/api/v2/report_tables.py',
   '문자열 정확도': 'backend/api/v2/report_cover.py',
@@ -63,7 +63,7 @@ const FROM_SERVER: Record<string, string> = {
   '변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는 것을 확인할 때까지 자동 합격을 보류합니다':
     'backend/api/v2/decision_reasons.py',
   '데이터 디스크의 여유 공간이 부족합니다.': 'backend/api/v2/lifecycle.py',
-  '<프로젝트 ID> 일치 · 사진 N · 라벨 M · 모델 K · 판정 P · 모델 해시 H개':
+  '<프로젝트 ID> 일치 · 사진 N · 이름표 M · 모델 K · 판정 P · 모델 해시 H개':
     'backend/team_restore.py',
   '작업 중단 처리 · <작업 번호>': 'backend/team_restore.py',
   '장치 예약 해제 · N건': 'backend/team_restore.py',
@@ -242,7 +242,7 @@ function manualQuotes(): { doc: string; quote: string }[] {
   return found;
 }
 
-/** 화면 문구가 있는 파일: messages*.ts와, 모델 라벨(domain/modelNames.ts) */
+/** 화면 문구가 있는 파일: messages*.ts와, 모델 이름표(domain/modelNames.ts) */
 const corpus = [
   ...readdirSync(SRC)
     .filter((f) => /^messages.*\.ts$/.test(f) && !f.includes('.test.'))

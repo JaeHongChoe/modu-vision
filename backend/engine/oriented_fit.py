@@ -29,7 +29,7 @@ def fit_head(root, recipe):
                     head_x.append(xs[-1])
                     head_y.append([sign*math.cos(theta/2), sign*math.sin(theta/2)])
     if not xs:
-        raise ValueError("회전 라벨이 있는 길쭉한 학습 부품이 필요합니다.")
+        raise ValueError("회전 이름표가 있는 길쭉한 학습 부품이 필요합니다.")
     x = np.asarray(xs,dtype=float)
     weight = np.linalg.solve(x.T@x+.01*np.eye(x.shape[1]), x.T@ys).astype(np.float32)
     if head_x:
