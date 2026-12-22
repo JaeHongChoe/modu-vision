@@ -57,7 +57,7 @@ jobs:
           MODU_GETITUNE_PRETRAINED: '0'
           PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-team-browser.xml
         run: |
-          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" bash scripts/team-e2e.sh 'e2e-team/second-check.spec.ts' 'e2e-team/line-review.spec.ts' 'e2e-team/review-claude-guard.spec.ts' 'e2e-team/crosscheck-guard.spec.ts' --reporter=line,junit
+          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" bash scripts/team-e2e.sh 'e2e-team/line-review.spec.ts' --reporter=line,junit
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

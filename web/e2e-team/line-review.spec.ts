@@ -94,7 +94,7 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
     const list = page.getByRole('region', { name: '재검 확인' });
     const row = list.locator('.queue-row', { hasText: name }).filter({ hasText: '라인 재검' });
     await expect(row).toContainText('2장');
-    const photoUrl = '**/line-decisions/' + first + '/photo';
+    const photoUrl = '**/line-decisions/' + first + '/photo*';
     await page.route(photoUrl, (route) => route.abort('connectionfailed'));
     await row.getByRole('button', { name: /라인 재검 맡고 확인 시작/ }).click();
     await expect(page).toHaveURL(new RegExp('/operate/inspect/line/' + first + '$'));
