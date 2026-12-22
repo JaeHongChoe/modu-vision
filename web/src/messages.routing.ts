@@ -8,6 +8,10 @@ import { calibrationReasons, evaluationName } from './messages.calibration';
 const ko = (n: number) => Math.round(n).toLocaleString('ko-KR');
 const estimate = (n: number) => n.toLocaleString('ko-KR', { maximumFractionDigits: 1 });
 
+/** 회전 박스 모델(RF-DETR)의 자동 합격 보류: 학습 방식이나 근거가 아니라 모델 종류 때문이라 풀리지 않는다. */
+export const rotatedPassNotOffered =
+  '회전 박스 모델에는 자동 합격을 제공하지 않으므로 합격 후보도 사람이 확인합니다.';
+
 /** 모델의 최상위 이름표와 판정 기준의 합격 후보를 구분한다. 두 수는 같은 묶음에서 읽는다. */
 export const classReview = {
   errors: '불량을 양품으로 오분류',

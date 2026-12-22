@@ -2,7 +2,7 @@ import type { RoutingForecast } from './api/generated';
 import { regionHold } from './messages.region';
 import { formatUnix } from './domain/format';
 import { num } from './domain/num';
-import { classReview } from './messages.routing';
+import { classReview, rotatedPassNotOffered } from './messages.routing';
 
 /**
  * 자동 합격의 근거와 그 결과(사람 확인), 목표 미검률 설정. 어조는 합니다체.
@@ -34,6 +34,7 @@ export const evidence = {
     held: {
       ...regionHold,
       scratch_initialization: '사전 학습 파일 없이 만든 모델이라 자동 합격을 보류했습니다.',
+      rotated_pass_not_offered: rotatedPassNotOffered,
       insufficient_localization:
         '검증에서 불량 위치를 찾는 성능을 충분히 확인하지 못해 자동 합격을 보류합니다.',
       miss_bound_exceeded:
@@ -131,6 +132,7 @@ export const evidence = {
     redesignation_confirmation_required:
       '다시 지정한 뒤 확인한 양품이 있고, 불량을 놓치지 않았으며 놓침 상한이 목표 이내여야 합니다. 이전에 확인한 사진은 이 조건에 포함되지 않습니다.',
     scratch_initialization: '승인된 가중치로 다시 학습한 뒤 현장 검사 결과를 확인하십시오.',
+    rotated_pass_not_offered: rotatedPassNotOffered,
     insufficient_localization: '불량 위치를 표시한 학습 사진을 보강하고 다시 학습하십시오.',
     miss_bound_exceeded: '현재 확인량과 놓친 불량 수로는 목표를 충족하지 못했습니다.',
     independent_defect_missed: '따로 확인한 불량 중 합격으로 빠져나간 것이 있습니다.',

@@ -95,7 +95,8 @@ class RoutingForecast(BaseModel):
     modelId: str
     held: bool
     holdReason: Literal["confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit", "unverifiable_inputs",
-                        "normal_label_changed", "redesignation_confirmation_required"] | None = None
+                        "normal_label_changed", "redesignation_confirmation_required",
+                        "rotated_pass_not_offered"] | None = None
     """A stop or prerequisite that a successful stored comparison cannot clear."""
     auditPercent: int
     basis: Literal["random_within_training"] = "random_within_training"
@@ -253,7 +254,7 @@ def forecast(request, project, model_id):
     # A previous model starts a fresh confirmation period when designated again.
     # The stored scores can describe its workload, but cannot authorize an immediate pass.
     hold_reason = next((reason for reason in (*field_evidence.MODEL_STOPS, "normal_label_changed",
-                                             "unverifiable_inputs", field_evidence.REENTRY_REASON)
+                                             "unverifiable_inputs", "rotated_pass_not_offered", field_evidence.REENTRY_REASON)
                         if reason in reasons), None)
     if not hold_reason and designation.would_reenter(state, model_id) and applied.get("mode") != "sorting":
         hold_reason = field_evidence.REENTRY_REASON

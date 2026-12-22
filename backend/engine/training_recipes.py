@@ -70,13 +70,21 @@ def _approval_check():
 
 def weight_state(model, cache=None, *, refresh=False, require_approval=None):
     import os
-    weight_approved = _approval_check()
-
     filename, expected = PINNED_WEIGHTS[model]
     cache = cache or dense_cache()
     if require_approval is None:
         require_approval = model in DENSE_WEIGHTS or os.environ.get("MODU_REQUIRE_DENSE_REGISTRATION") == "1"
-    path = cache / filename
+    return _file_state(cache / filename, expected, cache if require_approval else None, refresh)
+
+
+def rotated_weight_state(*, refresh=False, require_approval=True):
+    """The same answer for the rotated detector's file, which stays where the server settings point."""
+    import os
+    path = Path(os.environ.get("MODU_RFDETR_OBB_WEIGHTS", "")).resolve()   # the worker follows a link as well
+    return _file_state(path, RFDETR_OBB_WEIGHTS[1], dense_cache() if require_approval else None, refresh)
+
+
+def _file_state(path, expected, approvals, refresh):
     try:
         if not path.is_file() or path.is_symlink():
             return "missing"
@@ -89,7 +97,7 @@ def weight_state(model, cache=None, *, refresh=False, require_approval=None):
         return "invalid"
     if digest != expected:
         return "invalid"
-    if require_approval and not weight_approved(cache, expected):
+    if approvals is not None and not _approval_check()(approvals, expected):
         return "missing"
     return "verified"
 

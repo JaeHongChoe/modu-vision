@@ -44,7 +44,7 @@ import { inspectionNeedsPretrained } from './messages.weak';
 import { ro } from './messages.access';
 import { allowance, durationText, record } from './messages.record';
 import { regionReasons } from './messages.region';
-import { routingErrors, routingReasons } from './messages.routing';
+import { rotatedPassNotOffered, routingErrors, routingReasons } from './messages.routing';
 import { scorePercentText } from './domain/thresholdText';
 import { confidencePercent, num } from './domain/num';
 
@@ -2892,6 +2892,7 @@ export const inspection = {
     unverifiable_inputs:
       '학습과 기준 설정에 사용한 사진을 확인할 수 없어 자동 합격을 보류했습니다.',
     scratch_initialization: '사전 학습 파일 없이 만든 모델이라 자동 합격을 보류했습니다.',
+    rotated_pass_not_offered: rotatedPassNotOffered,
     insufficient_localization:
       '검증에서 불량 위치를 찾는 성능을 충분히 확인하지 못해 자동 합격을 보류했습니다.',
   } as Record<string, string>,

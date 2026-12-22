@@ -339,6 +339,7 @@ describe('결과 화면 예측의 단서', () => {
     ['confirmed_pass_miss', '당시 검사 조건'],
     ['overdue_audit', '대기 중인 표본을 확인'],
     ['redesignation_confirmation_required', '새 부품의 양품·불량 판정을 확인'],
+    ['rotated_pass_not_offered', '회전 박스 모델에는 자동 합격을 제공하지 않으므로'],
   ] as const)('보류 사유 %s 대신 이전 평가의 충족·추가량을 내세우지 않습니다', (reason, action) => {
     const f: RoutingForecast = {
       ...base,
@@ -354,6 +355,8 @@ describe('결과 화면 예측의 단서', () => {
       );
       expect(html).toContain(action);
       expect(html).not.toMatch(/가장 빠른 방법|자동 합격에 필요한 근거를 갖추었습니다/);
+      if (reason === 'rotated_pass_not_offered')
+        expect(html).not.toContain('자동 합격에 아직 필요한 근거');
       if (reason === 'normal_label_changed')
         expect(html).not.toMatch(/340장|95% 범위|자동 합격 0장/);
     }

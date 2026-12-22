@@ -35,6 +35,7 @@ import { operatePath } from '../operation/paths';
 import { SearchPanel } from './SearchPanel';
 import { SettingsView, useSettingsDraft } from './SettingsView';
 import { DesignationBlockerNote, DuplicateConflictNote } from './StartChecks';
+import { useRefusedStart } from './useRefusedStart';
 
 // 모델 목록(비교·운영 모델 지정·지정 이력)은 운영 → 모델로 옮겼다. 이 구역 줄의 그 칸은 운영 → 모델로 간다.
 // 이전 주소(/train/advanced/models)도 그쪽으로 넘긴다.
@@ -60,6 +61,8 @@ export function AdvancedScreen() {
   const plan = useTrainingPlan(projectId, speed);
   const start = useStartTraining(projectId);
   const [confirmed, setConfirmed] = useState(false);
+  // 시작 전 점검은 기본 모델만 본다. 고른 설정에 확인이 필요하면 서버가 시작을 거절하며 알린다.
+  const refused = useRefusedStart(start.error);
   const [draft, setDraft] = useSettingsDraft(projectId);
   const search = useSearch(projectId, project.data?.latestSearchId);
   const searchActive = search.data ? isActiveSearch(search.data.state) : false;
@@ -93,9 +96,10 @@ export function AdvancedScreen() {
   const needConfirm = Boolean(blocker) && !confirmed;
   const confirmations =
     blocker && confirmed ? ([blocker.code] as 'pretrained_required'[]) : undefined;
+  const sent = confirmations ?? refused.confirmations;
   const begin = (advanced: AdvancedOptions) =>
     start.mutate(
-      { speed, imageSize: '', device: '', advanced, ...(confirmations ? { confirmations } : {}) },
+      { speed, imageSize: '', device: '', advanced, ...(sent ? { confirmations: sent } : {}) },
       {
         onSuccess: (j) => navigate(`/p/${projectId}/train`, { state: { jobId: j.id } }),
       },
@@ -183,6 +187,7 @@ export function AdvancedScreen() {
                 onStart={begin}
                 starting={start.isPending}
                 startError={start.error}
+                refused={refused.note}
                 busy={searchActive || trainingBusy || unavailable || plan.isError}
                 confirmNeeded={needConfirm}
               />

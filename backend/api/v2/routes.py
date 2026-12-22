@@ -1846,12 +1846,25 @@ PRETRAINED_MESSAGE = ("승인된 사전 학습 파일 없이 학습한 모델은
                       "학습은 시작할 수 있지만 결과는 시험용으로만 볼 수 있습니다.")
 PRETRAINED_REGISTER = "서버 관리자가 관리 → 사전 학습 파일 화면에서 승인한 파일을 등록하면 운영에 지정할 수 있는 모델을 학습할 수 있습니다."
 
+ROTATED_REGISTER = ("서버 관리자가 서버에서 deploy/register-pretrained 명령으로 회전 박스 모델의 사전 학습 파일을 등록하면 "
+                    "운영에 지정할 수 있습니다.")   # the administration screen does not list this file
 
-def _designation_blocker(initialization):
+
+def _designation_blocker(task, options=None):
     """The pre-start check names what an unapproved start costs; the training start demands a confirmation of it."""
-    if (initialization or {}).get("initialization") != "scratch":
-        return None
-    return dict(code="pretrained_required", message=PRETRAINED_MESSAGE, howToRegister=PRETRAINED_REGISTER)
+    from backend.engine import training_recipes
+    if task == "detection" and (options or {}).get("model") == "rfdetr_nano_obb":
+        unapproved, register = training_recipes.rotated_weight_state() != "verified", ROTATED_REGISTER
+    else:
+        unapproved = training_recipes.initialization(task, options).get("initialization") == "scratch"
+        register = PRETRAINED_REGISTER
+    return dict(code="pretrained_required", message=PRETRAINED_MESSAGE, howToRegister=register) if unapproved else None
+
+
+def _confirmation_required(blocker):
+    # The screens show the same note from the refusal: their own check before the start covers the default model only.
+    return ApiV2Error(409, "confirmation_required", blocker["message"] + " " + blocker["howToRegister"],
+                      details=dict(required=[blocker["code"]], designationBlocker=blocker))
 
 
 def _large_photos(project, state, options=None):
@@ -1885,7 +1898,7 @@ def training_estimate(project_id: str, request: Request, speed: Literal["fast","
     from . import duplicate_labels
     init = initialization(project["task"])
     return dict(durations.estimate(request, project_id, basis), **init,
-                trainingDevice=device, **checks, designationBlocker=_designation_blocker(init),
+                trainingDevice=device, **checks, designationBlocker=_designation_blocker(project["task"]),
                 largePhotos=_large_photos(project, state),
                 conflictingDuplicates=duplicate_labels.conflicts(project, state))
 
@@ -1967,7 +1980,7 @@ def _preflight(request, project, body):
     from backend.engine.training_recipes import initialization
     init = initialization(project["task"], options)
     return dict(**init, device=device, memory=memory,
-                designationBlocker=_designation_blocker(init),
+                designationBlocker=_designation_blocker(project["task"], options),
                 largePhotos=_large_photos(project, state, options),
                 status=("fits" if memory["fits"] else "insufficient") if memory else
                        "cpu" if device == "cpu" else "not_estimated")
@@ -2020,40 +2033,37 @@ async def start_training(project_id: str, request: Request):
 
 def _start_gate(request, project, body):
     """Refusals that belong before any job exists: identical photos under two class names, and an unconfirmed
-    scratch start whose model cannot be designated. Option errors are reported first, as they always were."""
+    start whose model cannot be designated. Option errors are reported first, as they always were."""
     if body.restoration is not None or project["task"] in ("text_reading", "image_enhancement"):
         return
     from . import duplicate_labels
     duplicate_labels.require_none(project, store.read_state(project))
     if project["task"] in ("detection", "segmentation"):
-        from backend.engine.training_recipes import initialization
         options = body.advanced.model_dump(exclude_none=True) if body.advanced else {}
         module = detection if project["task"] == "detection" else segmentation
         synthesis = body.advanced.synthesis if body.advanced and project["task"] == "segmentation" else None
         counts = module.counts(store.read_state(project))
         if not counts["ready"] and not (synthesis and counts["reviewed"] >= 10 and synthesis.targetClass):
             return   # the start itself reports what is missing (not enough photos or masks) first
-        if _designation_blocker(initialization(project["task"], options)) and "pretrained_required" not in body.confirmations:
+        blocker = _designation_blocker(project["task"], options)
+        if blocker and blocker["code"] not in body.confirmations:
             _training_preview(request, project, body, preview_split=False)
-            raise ApiV2Error(409, "confirmation_required", PRETRAINED_MESSAGE + " " + PRETRAINED_REGISTER,
-                             details=dict(required=["pretrained_required"]))
+            raise _confirmation_required(blocker)
 
 
 def search_gate(project, candidates, confirmations):
     """The same start refusals for a candidate search as for a single training (``_start_gate``): identical photos
-    under two class names, and a candidate that starts from scratch without the person's confirmation."""
+    under two class names, and a candidate that could not be designated without the person's confirmation."""
     from . import duplicate_labels
     state = store.read_state(project)
     duplicate_labels.require_none(project, state)
     if project["task"] in ("detection", "segmentation") and "pretrained_required" not in confirmations:
-        from backend.engine.training_recipes import initialization
         counts = (detection if project["task"] == "detection" else segmentation).counts(state)
         if not counts["ready"]:
             return   # the search itself reports what is missing (not enough photos or masks) first
-        if any(_designation_blocker(initialization(project["task"], candidate.model_dump(exclude_none=True)))
-               for candidate in candidates):
-            raise ApiV2Error(409, "confirmation_required", PRETRAINED_MESSAGE + " " + PRETRAINED_REGISTER,
-                             details=dict(required=["pretrained_required"]))
+        for candidate in candidates:
+            if blocker := _designation_blocker(project["task"], candidate.model_dump(exclude_none=True)):
+                raise _confirmation_required(blocker)
 
 
 def _prepare_split(project, state, advanced):

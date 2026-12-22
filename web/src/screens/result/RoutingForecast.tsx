@@ -300,6 +300,7 @@ export function ForecastView({
       {unavailable && variant === 'dialog' && <p className="small">{E.field.deletedReview}</p>}
       {designationBlocked && <p className="small">{designationBlocked}</p>}
       {f.held &&
+        f.holdReason !== 'rotated_pass_not_offered' &&
         (missing || (!designationBlocked && !holdNotice && !f.regionMismatch && !f.regionHold)) && (
           <div className="routing-missing">
             <h4 className="routing-sub">{M.missingTitle}</h4>

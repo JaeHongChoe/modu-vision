@@ -19,6 +19,7 @@ import {
 } from '../../domain/dataset';
 import {
   ApiError,
+  ConfirmationRequired,
   type Annotation,
   type Api,
   type ClassificationDataset,
@@ -129,6 +130,7 @@ import { firstPages, manyPhotos, pageAt, withReadiness } from './many';
  *   train-fail    학습이 모델 학습 단계에서 실패한다 (작업자가 결과 없이 끝남, exit -9)
  *   gpu-off       서버가 설정된 GPU를 쓸 수 없다 (GPU 화면·오늘·학습 화면이 알리고 학습을 거절한다)
  *   no-pretrained 검출·영역 분할의 사전 학습 파일이 서버에 없다
+ *   rotated-unapproved RF-DETR 회전 박스 환경은 있고 그 사전 학습 파일은 승인되지 않았다
  */
 export interface FakeOptions {
   reviewScene?: string;
@@ -168,6 +170,8 @@ export interface FakeOptions {
   gpuOff?: boolean;
   /** 검출·영역 분할의 사전 학습 파일이 서버에 없다 */
   noPretrained?: boolean;
+  /** RF-DETR 회전 박스 환경은 있고 그 사전 학습 파일은 승인되지 않았다 */
+  rotatedUnapproved?: boolean;
   /** 서버 프로세스에 GPU가 하나도 보이지 않는다 (물리 장치는 조회되지만 logicalIndex가 모두 null) */
   gpuHidden: boolean;
   /** 학습이 처음 몇 초 동안 GPU를 기다린다 (대기 이유 no_free_gpu) */
@@ -231,6 +235,7 @@ export function parseFakeOptions(search: string): FakeOptions {
     trainFailRaw: flags.has('train-fail-raw'),
     gpuOff: flags.has('gpu-off'),
     noPretrained: flags.has('no-pretrained'),
+    rotatedUnapproved: flags.has('rotated-unapproved'),
     gpuHidden: flags.has('gpu-hidden'),
     gpuWait: flags.has('gpu-wait'),
     enhancementEngineMissing: flags.has('enhancement-engine-missing'),
@@ -441,6 +446,24 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     fieldSettings.set(projectId, { ...fieldSettingsOf(projectId), ...settings });
     return { ...settings };
   }
+  /** 승인되지 않은 파일로 시작하는 회전 박스 모델은 사람이 확인해야 시작한다 (서버의 409 confirmation_required) */
+  const confirmRotated = (
+    asked: (AdvancedOptions | undefined)[] | undefined,
+    confirmations: string[] | undefined,
+  ) => {
+    if (
+      opts.rotatedUnapproved &&
+      asked?.some((o) => o?.model === 'rfdetr_nano_obb') &&
+      !confirmations?.includes('pretrained_required')
+    )
+      throw new ConfirmationRequired({
+        code: 'pretrained_required',
+        message:
+          '승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 지정할 수 없습니다. 학습은 시작할 수 있지만 결과는 시험용으로만 볼 수 있습니다.',
+        howToRegister:
+          '서버 관리자가 서버에서 deploy/register-pretrained 명령으로 회전 박스 모델의 사전 학습 파일을 등록하면 운영에 지정할 수 있습니다.',
+      });
+  };
   const training = new FakeTraining(
     opts.speedUp,
     (projectId, child, stopping) => {
@@ -1798,6 +1821,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       await sleep(150 / opts.speedUp);
       // 서버는 시작하기 전에 설정을 검사한다 (GPU 메모리, 이어 학습의 계약). 거절하면 학습은 시작되지 않는다.
       training.admit(projectId, r.project.task, options.advanced);
+      confirmRotated([options.advanced], options.confirmations);
       if (scene.has('job-quota')) throw new ApiError('job_quota', friendlyMessage('job_quota', ''));
       if (opts.gpuOff) throw new ApiError('engine_unavailable', FAKE_DEVICE_OFF.message ?? '');
       jobSeq += 1;
@@ -2032,7 +2056,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
 
     async getTrainingCatalogue(projectId) {
       await sleep(100 / opts.speedUp);
-      return fakeCatalogue(rec(projectId).project.task);
+      return fakeCatalogue(rec(projectId).project.task, opts.rotatedUnapproved);
     },
     async listModels(projectId) {
       const listed = training.list(projectId);
@@ -2307,6 +2331,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       await sleep(150 / opts.speedUp);
       if (scene.has('job-quota')) throw new ApiError('job_quota', friendlyMessage('job_quota', ''));
       if (opts.gpuOff) throw new ApiError('engine_unavailable', FAKE_DEVICE_OFF.message ?? '');
+      confirmRotated(input.candidates, input.confirmations);
       const job = training.startSearch(projectId, rec(projectId).project.task, input, key);
       if (!runLog.get(projectId)?.some((e) => e.search === job.id))
         logRun(projectId, {

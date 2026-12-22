@@ -757,6 +757,11 @@ def test_forecast_never_proposes_shortcuts_past_an_unresolved_stop(monkeypatch):
         estimate = routing_forecast.forecast(None, project, "model")
         assert estimate["fastest"] == []
         assert estimate["holdReason"] == reason
+    # No evidence opens the pass of the rotated detector: nothing is proposed as a way there.
+    applied["fieldReason"] = None
+    monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {"reason": "rotated_pass_not_offered"})
+    estimate = routing_forecast.RoutingForecast(**routing_forecast.forecast(None, project, "model"))
+    assert estimate.held and estimate.holdReason == "rotated_pass_not_offered" and not estimate.fastest
 
 
 def test_forecast_of_a_previous_model_requires_new_confirmation_and_respects_existing_stops(monkeypatch):

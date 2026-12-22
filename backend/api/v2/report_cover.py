@@ -20,6 +20,7 @@ PASS_STATUS = {
 }
 HELD_REASONS = {
     "scratch_initialization": "사전 학습 파일 없이 만든 모델입니다.",
+    "rotated_pass_not_offered": "회전 박스 모델에는 자동 합격을 제공하지 않으므로 합격 후보도 사람이 확인합니다.",
     "insufficient_localization": "검증에서 불량 위치를 찾는 성능을 충분히 확인하지 못했습니다.",
     "miss_bound_exceeded": "현재 근거로는 불량을 놓칠 위험이 목표 이내라고 확인할 수 없습니다.",
     "independent_defect_missed": "따로 확인한 불량 중 합격으로 빠져나간 것이 있습니다.",

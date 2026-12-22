@@ -126,14 +126,14 @@ function orientedEntry(base: CatalogueModel): CatalogueModel {
   };
 }
 
-function rfdetrEntry(base: CatalogueModel): CatalogueModel {
+function rfdetrEntry(base: CatalogueModel, installed: boolean): CatalogueModel {
   return {
     ...base,
     model: 'rfdetr_nano_obb',
     displayName: DISPLAY.rfdetr_nano_obb ?? null,
     typicalUse: '실제 사진의 회전 박스 후보 검토',
-    engineAvailable: false,
-    trainable: false,
+    engineAvailable: installed,
+    trainable: installed,
     ranges: { inputSize: [384], epochs: [1, 200], batchSize: [2, 32], splitRatios: [0, 1] },
     defaults: {
       inputSize: 384,
@@ -143,7 +143,7 @@ function rfdetrEntry(base: CatalogueModel): CatalogueModel {
       pretrained: true,
       warmStart: null,
     },
-    pretrainedAvailable: false,
+    pretrainedAvailable: installed,
     pretrainedChoices: [true],
     warmStart: false,
     augmentationLevels: null,
@@ -240,7 +240,7 @@ function patchEntry(model: string, base: CatalogueModel, task: string): Catalogu
   };
 }
 
-export function fakeCatalogue(kind: TaskKind): TrainingCatalogue {
+export function fakeCatalogue(kind: TaskKind, rfdetr = false): TrainingCatalogue {
   const task = taskOfKind(kind);
   const anomaly = task === 'anomaly';
   const [a, b] = NAMES[task] as [string, string];
@@ -318,8 +318,9 @@ export function fakeCatalogue(kind: TaskKind): TrainingCatalogue {
   });
   const base = entry(a, 0);
   const patch = anomaly ? [] : PATCH_MODELS.map((m) => patchEntry(m, base, task));
-  // 검출은 회전 박스 모델 두 가지가 더 있다. 서버가 말하는 용도 그대로이고, RF-DETR은 이 가짜 서버에 환경이 없다.
-  const rotated = task === 'detection' ? [orientedEntry(entry(b, 1)), rfdetrEntry(base)] : [];
+  // 검출은 회전 박스 모델 두 가지가 더 있다. 서버가 말하는 용도 그대로이고, RF-DETR은 보통 이 가짜 서버에 환경이 없다.
+  const rotated =
+    task === 'detection' ? [orientedEntry(entry(b, 1)), rfdetrEntry(base, rfdetr)] : [];
   return { task, default: a, models: [entry(a, 0), entry(b, 1), ...rotated, ...patch] };
 }
 

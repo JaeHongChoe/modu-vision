@@ -794,6 +794,13 @@ export class AllowedFolderInUse extends ApiError {
   }
 }
 
+/** 운영에 지정할 수 없는 모델이 되는 시작을 확인 없이 요청해 거절했다: 확인하고 다시 시작할 수 있다 */
+export class ConfirmationRequired extends ApiError {
+  constructor(readonly blocker: DesignationBlocker) {
+    super('confirmation_required', `${blocker.message} ${blocker.howToRegister}`);
+  }
+}
+
 /* ---------- 학습 자료 기록과 다시 평가 ---------- */
 /** 서버가 비교·다시 평가를 작업으로 넘겼을 때의 단계: 대기열에서 기다림 / 평가 중 */
 export type EvaluationStage = 'waiting' | 'evaluating';

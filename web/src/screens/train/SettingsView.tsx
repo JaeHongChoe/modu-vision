@@ -1,6 +1,6 @@
 import { MaskRecoveryNotice } from '../data/MaskRecoveryNotice';
 import { weak as W } from '../../messages.weak';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { hasTrainedModel } from '../../domain/tasks';
 import {
@@ -107,6 +107,8 @@ interface Props {
   onStart: (advanced: AdvancedOptions) => void;
   starting: boolean;
   startError: Error | null;
+  /** 서버가 확인을 요구하며 거절했을 때의 확인 상자. 다른 거절 안내 대신 보인다 */
+  refused?: ReactNode;
   /** 학습·시험이 진행 중이다 */
   busy: boolean;
   /** 시작 전에 확인이 필요하다. 점검은 그대로 할 수 있고 시작만 막는다 */
@@ -124,6 +126,7 @@ export function SettingsView({
   onStart,
   starting,
   startError,
+  refused,
   busy,
   confirmNeeded = false,
 }: Props) {
@@ -478,7 +481,8 @@ export function SettingsView({
               {checkingStart || starting ? M.preflightStartNote : M.memoryNote}
             </p>
             <PreflightResult result={preflight.data ?? null} error={preflight.error} />
-            {refusal && (
+            {refused}
+            {refusal && !refused && (
               <div role="alert">
                 <WarningBox
                   tone="warn"

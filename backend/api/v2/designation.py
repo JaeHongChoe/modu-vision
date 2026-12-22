@@ -1284,8 +1284,8 @@ def undesignate_unapproved(project):
 def describe_field_policy(facts, criterion):
     facts = dict(facts, passCriterion=criterion)
     if (criterion.get("regionHold") and (facts.get("autoOkOverride") or facts.get("reason") not in
-            ("scratch_initialization", "insufficient_localization", "overdue_audit", "unverifiable_inputs",
-             "confirmed_pass_miss", "unmeasured_pass_miss"))):
+            ("scratch_initialization", "rotated_pass_not_offered", "insufficient_localization", "overdue_audit",
+             "unverifiable_inputs", "confirmed_pass_miss", "unmeasured_pass_miss"))):
         return dict(facts, reason=criterion["regionHold"], reviewAllNormal=True, closedAgainReason=None,
                     autoOkOverride=None, verified=False, additionalZeroMissDefectsNeeded=None)
     field_held = facts.get("reviewAllNormal") or (facts.get("reason") and not facts.get("autoOkOverride"))

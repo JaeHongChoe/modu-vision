@@ -1,5 +1,5 @@
 import { storageWarning } from '../../api/errors';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import {
   ApiError,
   isActiveSearch,
@@ -50,6 +50,7 @@ import { trainingState } from '../../messages.trainingState';
 import { FailureDetail, TrainingBlocked } from '../../components/TrainingNotices';
 import { progress as P } from '../../messages.progress';
 import { server, train as TR, training as M } from '../../messages';
+import { useRefusedStart } from './useRefusedStart';
 
 /** 몇 가지 후보 시험: 예산을 먼저 보이고, 서버가 후보를 차례로 학습하는 동안 후보별 진행을 보이며, 다시 열어도 이어서 본다. */
 export function SearchPanel({
@@ -75,6 +76,8 @@ export function SearchPanel({
   const options = useTrainingCatalogue(project.id);
   const catalogue = options.data?.models ?? [];
   const start = useStartSearch(project.id);
+  const refused = useRefusedStart(start.error);
+  const sent = confirmations ?? refused.confirmations;
   const task = trainingTask(project);
   const job = search.isError ? undefined : search.data;
   const active = job ? isActiveSearch(job.state) : false;
@@ -112,10 +115,11 @@ export function SearchPanel({
             busy={busy || start.isPending}
             ready={ready}
             error={start.error instanceof ApiError ? start.error : null}
+            refused={refused.note}
             starting={start.isPending}
             onStart={(input, key) =>
               start.mutate(
-                { input: { ...input, ...(confirmations ? { confirmations } : {}) }, key },
+                { input: { ...input, ...(sent ? { confirmations: sent } : {}) }, key },
                 { onSuccess: (j) => setStarted(j.id) },
               )
             }
@@ -169,6 +173,7 @@ function SearchForm({
   busy,
   ready,
   error,
+  refused,
   starting,
   onStart,
 }: {
@@ -179,6 +184,7 @@ function SearchForm({
   busy: boolean;
   ready: boolean;
   error: ApiError | null;
+  refused: ReactNode;
   starting: boolean;
   onStart: (
     input: { maxRuns: number; candidates?: { model: string; inputSize?: number }[] },
@@ -392,7 +398,8 @@ function SearchForm({
         </Button>
         {busy && !starting && <span className="small muted">{M.budgetBlocked}</span>}
       </div>
-      {error && (
+      {refused}
+      {error && !refused && (
         <div role="alert">
           <WarningBox tone="warn" title={M.searchFailed} body={error.message} />
         </div>

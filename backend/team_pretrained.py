@@ -2,23 +2,19 @@
 
 import argparse
 from datetime import datetime, timezone
-import os
-from pathlib import Path
 
 from backend.engine.runtime_process_control import atomic_private_json
-from backend.engine.training_recipes import PINNED_WEIGHTS, RFDETR_OBB_WEIGHTS, _file_hash, dense_cache, weight_state
+from backend.engine.training_recipes import (PINNED_WEIGHTS, RFDETR_OBB_WEIGHTS, dense_cache, rotated_weight_state,
+                                             weight_state)
 from backend.pretrained_registry import RegistryError, approval_lock
 from backend.team_upgrade_precheck import readable_review
 
 
 def installed(recipe, cache):
     """Whether the file this recipe starts from is installed with exactly the pinned content."""
-    if recipe != "rfdetr_nano_obb":
-        return weight_state(recipe, cache, refresh=True, require_approval=False) == "verified"
-    try:
-        return _file_hash(Path(os.environ.get("MODU_RFDETR_OBB_WEIGHTS", ""))) == RFDETR_OBB_WEIGHTS[1]
-    except OSError:
-        return False
+    if recipe == "rfdetr_nano_obb":
+        return rotated_weight_state(refresh=True, require_approval=False) == "verified"
+    return weight_state(recipe, cache, refresh=True, require_approval=False) == "verified"
 
 
 def main():

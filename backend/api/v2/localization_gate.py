@@ -46,7 +46,8 @@ def policy(project, model_id, state, counts):
     approved = PINNED_WEIGHTS.get(meta.get("recipe"))
     initialized = bool(approved and meta.get("pretrained") and meta.get("initialWeightsSha256") == approved[1])
     if reason != "insufficient_localization" and not initialized:
-        reason = "scratch_initialization"
+        # The rotated detector always starts from its own file; it is held because its passes are never offered.
+        reason = "rotated_pass_not_offered" if meta.get("recipe") == "rfdetr_nano_obb" else "scratch_initialization"
     threshold = store.review_threshold(state)
     if project.get("task") == "detection":
         from .verdict import detection_threshold

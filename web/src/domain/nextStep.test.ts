@@ -96,6 +96,7 @@ describe('보류의 주 행동은 원인을 따른다', () => {
 
   it('원인을 사진이나 학습으로 풀 수 없으면 주 단추를 두지 않는다', () => {
     expect(holdAction('unverifiable_inputs')).toBe('none');
+    expect(holdAction('rotated_pass_not_offered')).toBe('none');
     expect(holdAction('something_new')).toBe('none');
     expect(holdAction(null)).toBe('none');
   });
@@ -105,6 +106,7 @@ describe('보류의 주 행동은 원인을 따른다', () => {
       'overdue_audit',
       'unverifiable_inputs',
       'scratch_initialization',
+      'rotated_pass_not_offered',
       'insufficient_localization',
     ]) {
       expect(E.reason[r]).toBeTruthy();

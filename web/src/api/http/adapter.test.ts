@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError } from '../types';
+import { ApiError, ConfirmationRequired } from '../types';
 import { createFakeApi } from '../fake';
 import { createHttpApi } from './index';
 import type { ServerJob, ServerPhotoPage, ServerProject } from './serverTypes';
@@ -449,6 +449,33 @@ describe('HTTP 어댑터', () => {
     const sent = s.calls.at(-1);
     expect(sent?.url).toContain('/projects/p1/training/search');
     expect(sent?.body).toMatchObject({ confirmations: ['pretrained_required'] });
+  });
+
+  it('확인이 필요하다는 거절은 무엇을 확인할지와 등록 방법을 함께 전한다', async () => {
+    const blocker = {
+      code: 'pretrained_required',
+      message: '운영 검사에 지정할 수 없습니다.',
+      howToRegister: '파일을 등록하십시오.',
+    };
+    const answer = (details: object) =>
+      createHttpApi({
+        fetch: fakeServer(
+          () =>
+            new Response(
+              JSON.stringify({ code: 'confirmation_required', message: '확인하십시오.', details }),
+              { status: 409, headers: { 'Content-Type': 'application/json' } },
+            ),
+        ).fetchImpl,
+      })
+        .startSearch('p1', { maxRuns: 1 }, 'manual-2')
+        .catch((error: unknown) => error);
+    const refused = await answer({ required: [blocker.code], designationBlocker: blocker });
+    expect(refused).toBeInstanceOf(ConfirmationRequired);
+    expect((refused as ConfirmationRequired).blocker).toEqual(blocker);
+    // 이전 서버는 무엇을 확인할지 보내지 않는다: 서버의 문장만 보인다
+    const older = await answer({ required: [blocker.code] });
+    expect(older).not.toBeInstanceOf(ConfirmationRequired);
+    expect(older).toMatchObject({ code: 'confirmation_required', message: '확인하십시오.' });
   });
 });
 

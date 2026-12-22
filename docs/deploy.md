@@ -636,7 +636,7 @@ deploy/register-pretrained 4ff3b67e005a6356a5794f5fbc42b133e077aa30ddcb0449b2153
 deploy/register-pretrained 119e8c9f4479cb5ed7906c26adc3c9fe722d5c5fff63651549669bff941d11c4 --licence-note "<라이선스 및 승인 근거>"
 ```
 
-선택 엔진의 RF-DETR 회전 박스 가중치(`$MV_DATA/weights/rfdetr/LibreRFDETRn-obb.pt`)도 같은 규칙을 따릅니다. 승인 기록이 없어도 학습은 할 수 있지만 그 모델을 운영 모델로 지정할 수 없습니다. 이 파일은 `관리 → 사전 학습 파일` 화면에 나오지 않으므로 [이용 조건](STATUS.md#가중치-이용-조건)을 검토한 뒤 아래 명령으로 등록하십시오. 승인한 뒤에는 이미 학습한 모델도 다시 학습하지 않고 지정할 수 있습니다. 다만 모델 기록에 `initialWeightsSha256`이 없는 이전 버전의 회전 박스 모델은 다시 학습해야 합니다. 파일을 다른 위치에 두었다면 서비스와 같은 `MODU_RFDETR_OBB_WEIGHTS`를 지정하고 명령을 실행하십시오.
+선택 엔진의 RF-DETR 회전 박스 가중치(`$MV_DATA/weights/rfdetr/LibreRFDETRn-obb.pt`)도 같은 규칙을 따릅니다. 승인 기록이 없거나 파일의 해시가 다르면 운영에 지정할 수 없는 모델임을 확인한 뒤에만 학습을 시작할 수 있습니다. 이 파일은 `관리 → 사전 학습 파일` 화면에 나오지 않으므로 [이용 조건](STATUS.md#가중치-이용-조건)을 검토한 뒤 아래 명령으로 등록하십시오. 승인한 뒤에는 이미 학습한 모델도 다시 학습하지 않고 지정할 수 있습니다. 다만 모델 기록에 `initialWeightsSha256`이 없는 이전 버전의 회전 박스 모델은 다시 학습해야 합니다. 파일을 다른 위치에 두었다면 서비스와 같은 `MODU_RFDETR_OBB_WEIGHTS`를 지정하고 명령을 실행하십시오.
 
 ```bash
 deploy/register-pretrained 3d259462916d07ec32c0c777eae8f48986497df625e8830070e80ab4fb1bccf2 --licence-note "<라이선스 및 승인 근거>"

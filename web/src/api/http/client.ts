@@ -2,7 +2,8 @@ import { errorReferences, friendlyMessage } from '../errors';
 import { csrfHeaders, sessionCheck } from '../session';
 import { reportStartCheck, START_CHECK_CODE } from '../startCheck';
 import { common } from '../../messages';
-import { AllowedFolderInUse, ApiError } from '../types';
+import { AllowedFolderInUse, ApiError, ConfirmationRequired } from '../types';
+import type { DesignationBlocker } from '../types';
 
 export type Fetch = typeof fetch;
 
@@ -58,6 +59,14 @@ function serverError(code: string, message: string, details?: Record<string, unk
         })),
     );
   }
+  const blocker = details?.designationBlocker as Partial<DesignationBlocker> | undefined;
+  if (
+    code === 'confirmation_required' &&
+    blocker?.code === 'pretrained_required' &&
+    typeof blocker.message === 'string' &&
+    typeof blocker.howToRegister === 'string'
+  )
+    return new ConfirmationRequired(blocker as DesignationBlocker);
   return new ApiError(code, text, errorReferences(code, details));
 }
 
