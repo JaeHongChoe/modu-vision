@@ -1276,6 +1276,7 @@ def _reject_pictures(api, base, indices):
         assert answer.status_code == 200, answer.text
 
 
+@pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 def test_real_stack_every_sequence_on_a_line_record(team, monkeypatch):  # noqa: F811
     from backend.tests.test_crosscheck_verdict import goodbad, model_pass, stand_in
 

@@ -118,10 +118,15 @@ def test_line_reads_the_camera_primary_once(server, monkeypatch):  # noqa: F811
         return dict(verdict="불합격", reasons=["NG"])
 
     monkeypatch.setattr(line_inference, "evaluate", evaluate)
-    for kind, reason in [(0x010002, "NG"), (0x020002, "multiple_frames")]:
+
+    def send(kind):
         file = UploadFile(io.BytesIO(camera_jpeg(kind)), filename="camera.jpg")
-        result = line_inference.infer(pid, "model", request, file, 5)
-        assert result["reasons"] == [reason]
+        return line_inference.infer(pid, "model", request, file, 5)
+
+    assert send(0x010002)["reasons"] == ["NG"]
+    with pytest.raises(ApiV2Error) as refused:  # nobody could find the part of this request, so it leaves no record
+        send(0x020002)
+    assert refused.value.code == "multiple_frames"
     assert calls == [(0, (64, 48))]
 
 
