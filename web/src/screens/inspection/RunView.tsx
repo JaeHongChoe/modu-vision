@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { storageWarning } from '../../api/errors';
 import { FolderSelect } from '../../components/FolderSelect';
 import { overview } from '../../messages.operation';
+import { operatePath } from '../operation/paths';
 import { paceLine } from '../../domain/progress';
 import { watchHistory } from '../../messages.inspect';
 import { permission } from '../../messages.access';
@@ -38,6 +39,7 @@ import { ProgressBar } from '../../components/ProgressBar';
 import { Pill } from '../../components/Tag';
 import { Segmented } from '../../components/Segmented';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { HandoutStop } from '../../components/HandoutStop';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { SortIcon, VerdictShape, type ShapeTone } from '../../components/icons';
 import { evidence as E } from '../../messages.evidence';
@@ -47,11 +49,13 @@ import { HeldNote, isHeld } from '../result/PassEvidence';
 import { WarningBox } from '../../components/Warning';
 import {
   isPending,
+  openReviewCount,
   sortingCounts,
   policyLines,
   policyThreshold,
   runHeadline,
   reviewReason,
+  runReviewLead,
   unsupportedPhoto,
   reviewListLabel,
   runSource,
@@ -65,6 +69,7 @@ import {
   carriedDecisionOf,
   defaultRowFilter,
   rowVerdict,
+  rowVerdictSpoken,
   decisionStatus,
   filterCarried,
   isAuditSample,
@@ -86,12 +91,7 @@ import { useFolderChoice } from './useFolderChoice';
 import { ReviewMode } from './ReviewMode';
 import { useReviewRows, type useRunRows } from './useRunRows';
 import { outputFolderLabel } from './folderNames';
-import {
-  carryNotice as CN,
-  copyResult as CR,
-  runPages as RP,
-  stoppedRun as SR,
-} from '../../messages.inspect';
+import { copyResult as CR, runPages as RP, stoppedRun as SR } from '../../messages.inspect';
 
 /** 검사 하나: 진행 → 요약·판정 기준 → 결과 목록(불합격·재검 먼저) → 한 장씩 확인 → 결과 저장 */
 export function RunView({ project, runId }: { project: Project; runId: string }) {
@@ -137,6 +137,7 @@ function Run({
   const active = isOpenRun(run);
   const interrupted = isInterruptedWatch(run);
   const manage = !project.access || project.access.actions.includes('manage');
+  const frames = run.duplicateFrames;
   // 확인 중에 남은 장수가 바뀌어도 확정한 사진과 되돌리기를 유지한다.
   const preferred = defaultRowFilter(run);
   const previousDefault = useRef(preferred);
@@ -168,7 +169,8 @@ function Run({
     ? list.rows.filter((row) => period(row).number === lastPeriod)
     : list.rows;
   const policy = policyThreshold(lastRows, project.task);
-  const pendingStart = run.reviewCount > 0;
+  const open = openReviewCount(run);
+  const pendingStart = open > 0;
   const first = list.firstPending;
   useReviewEntry(list.rows, first, setReview);
   const openRow = useReviewReturn(review, setReview);
@@ -192,26 +194,22 @@ function Run({
       : 0;
   const lead =
     queued > 0
-      ? SR.queued(queued, run.reviewCount)
+      ? SR.queued(queued, open)
       : headline === 'attention'
         ? run.secondChecks
-          ? M.runLead.attentionWithSecond(run.reviewCount)
-          : M.runLead.attention(run.reviewCount)
+          ? M.runLead.attentionWithSecond(open)
+          : M.runLead.attention(open)
         : headline === 'abortedAttention'
           ? // 처리하지 못한 사진이 없으면(실시간 검사를 멈춘 경우 등) 그 말을 하지 않는다
             unprocessed > 0
-            ? M.runLead.abortedAttention(run.reviewCount)
-            : SR.attentionAllProcessed(run.reviewCount)
+            ? M.runLead.abortedAttention(open)
+            : SR.attentionAllProcessed(open)
           : headline === 'aborted' && unprocessed === 0
             ? run.processed === 0
               ? SR.noneProcessed
               : SR.allProcessed
             : headline === 'needsReview'
-              ? CN.runLead(
-                  run.needsReviewCount ?? 0,
-                  run.invalidatedReviewCount,
-                  run.modelInputReviewCount,
-                )
+              ? runReviewLead(run, list.rows)
               : headline === 'accepted'
                 ? M.runLead.running
                 : M.runLead[headline];
@@ -300,6 +298,39 @@ function Run({
         )}
       </div>
 
+      {run.watch && frames && frames.skipped > 0 && (
+        <section className="stack-sm skipped-frames" aria-label={L.live.duplicateLabel}>
+          <WarningBox
+            tone="warn"
+            title={L.live.skipped(frames.skipped)}
+            body={
+              frames.consecutive >= 3
+                ? overview.alerts.frozen(frames.consecutive)
+                : L.live.skippedNote
+            }
+          >
+            <Link
+              to={
+                operatePath(project.id, 'records') +
+                '?verdict=' +
+                encodeURIComponent(L.live.skippedVerdict)
+              }
+            >
+              {L.live.skipRecords}
+            </Link>
+          </WarningBox>
+          <div className="small">
+            <b>{L.live.skippedNames(frames.recentNames.length)}</b>
+            <ul className="keylist">
+              {frames.recentNames.map((name, i) => (
+                <li key={i} dir="auto">
+                  {name}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
       {run.watch &&
         active &&
         (manage ? (
@@ -384,7 +415,7 @@ function Run({
           {pendingStart && (
             <StartBlock
               sorting={run.mode === 'sorting'}
-              count={run.reviewCount}
+              count={open}
               allClaimed={list.allClaimed}
               hasProcessingFailure={list.hasProcessingFailure}
               disabled={!first || !!list.pendingError}
@@ -957,7 +988,7 @@ function Row({
         <button
           type="button"
           className="link row-open"
-          aria-label={M.rowAria(row.id, row.name, word)}
+          aria-label={M.rowAria(row.id, row.name, rowVerdictSpoken(row, sorting))}
           title={row.name}
           onClick={onOpen}
         >
@@ -1010,7 +1041,10 @@ function Row({
           ) : null}
           {pendingRow && !isAuditSample(row) && row.reason ? (
             row.needsReview ? (
-              <span className="note-line">{reviewReason(row)}</span>
+              <span className="note-line">
+                {row.reason !== 'legacy_model_inputs' && <>{RF.firstReasonTitle} · </>}
+                {reviewReason(row)}
+              </span>
             ) : (
               ` · ${reviewReason(row)}`
             )
@@ -1018,6 +1052,7 @@ function Row({
             ''
           )}
         </span>
+        <HandoutStop stop={row.handoutStop} />
         {decided === 'NG' && row.closureReason && (
           <details className="note-line">
             <summary>{RF.closure.reason}</summary>

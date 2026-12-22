@@ -47,10 +47,15 @@ def runtime_identity(root):
     return digest([files, versions, os.getenv("MODU_PATCH_ORT_DEVICE", "cpu")]) if models else None
 
 
-def evidence(data, spec, result, runtime):
+def pixel_identity(data):
+    """The photo as people saw it: the same for every file that decodes to the same picture."""
     with Image.open(io.BytesIO(data)) as image:
         rgb = ImageOps.exif_transpose(image).convert("RGB")
-        pixels = digest([rgb.size, hashlib.sha256(rgb.tobytes()).hexdigest()])
+        return digest([rgb.size, hashlib.sha256(rgb.tobytes()).hexdigest()])
+
+
+def evidence(data, spec, result, runtime):
+    pixels = pixel_identity(data)
     context = [pixels, spec["modelId"], runtime, spec["policyState"], spec["policy"], spec["mode"], spec["classes"]]
     regions = result.get("candidates", result.get("regions", result.get("boxes", [])))
     keys = [digest([context, region]) for region in regions]
@@ -185,7 +190,54 @@ def read(db, pid):
             return json.loads(row[0])
 
 
-def write(db, pid, details):
+REGION_ANSWERS = """create table if not exists region_decisions(
+    id integer primary key, pid integer, evidenceHash text, previous text,
+    decision text, actor text, at text, place text)"""
+
+
+def region_schema(db):
+    """The history of people's answers to the regions of a photo. ``place`` (JSON) says where an answer stands among
+    the actions on the photo: ``after`` (the photo's latest revision when it was given), ``seq`` (its number in the
+    project's order) and ``held`` (what stood against a pass that it brought back). An answer of an earlier version
+    has none until the first start gives it one (``place_answers``): its time is no order."""
+    db.execute(REGION_ANSWERS)
+    if "place" not in {row[1] for row in db.execute("pragma main.table_info(region_decisions)")}:
+        db.execute("alter table main.region_decisions add column place text")
+
+
+def region_answers(db, pid, tables=None):
+    """Every answer a person gave to a region of this photo, oldest first, as ``opinions.with_regions`` reads it. A
+    region decision repeated from an earlier inspection is no answer here and has no row."""
+    if tables is None:
+        tables = {row[0] for row in db.execute("select name from main.sqlite_master where type='table'")}
+    if "region_decisions" not in tables:
+        return []
+    found = []
+    placed = "place" in {row[1] for row in db.execute("pragma main.table_info(region_decisions)")}
+    for identifier, region, decision, actor, at, place in db.execute(
+            f"""select id,evidenceHash,decision,actor,at,{'place' if placed else 'null'} from main.region_decisions
+                where pid=? order by id""", (pid,)):
+        found.append(dict(id=identifier, evidenceHash=region, decision=decision, actor=actor, at=at,
+                          **(json.loads(place) if place else {"after": None})))
+    return found
+
+
+def place_answers(db):
+    """At the first start of this version: an answer without its place was given after every action the photo has by
+    then, as far as anybody can tell. Later actions come after it. Returns how many were placed."""
+    tables = {row[0] for row in db.execute("select name from main.sqlite_master where type='table'")}
+    if "region_decisions" not in tables:
+        return 0
+    region_schema(db)
+    # A decision without a row yet (a repeat, or a photo of a version that kept no history) is the first action.
+    latest = "coalesce((select decision is not null from main.photos p where p.id=region_decisions.pid),0)"
+    if "decisions" in tables:
+        latest = f"coalesce((select max(revision) from main.decisions d where d.pid=region_decisions.pid),{latest})"
+    return db.execute(f"update main.region_decisions set place=json_object('after',{latest},'unknown',1) "
+                      "where place is null").rowcount
+
+
+def write(db, pid, details, *, seq=None):
     reviewed = [region for region in details["regions"] if region.get("reviewedAt")]
     if reviewed:
         current = read(db, pid) or {}
@@ -194,10 +246,17 @@ def write(db, pid, details):
             old = previous.get(region["evidenceHash"], {})
             if old.get("reviewedAt") == region["reviewedAt"]:
                 continue
-            db.execute("""create table if not exists region_decisions(
-                id integer primary key, pid integer, evidenceHash text, previous text,
-                decision text, actor text, at text)""")
-            db.execute("insert into region_decisions(pid,evidenceHash,previous,decision,actor,at) values(?,?,?,?,?,?)",
-                       (pid,region["evidenceHash"],old.get("decision"),region["decision"],
-                        region.get("reviewer"),region["reviewedAt"]))
+            region_schema(db)
+            rows = db.execute("select 1 from main.sqlite_master where name='decisions'").fetchone()
+            after = db.execute("select max(revision) from main.decisions where pid=?", (pid,)).fetchone()[0] if rows else None
+            db.execute("""insert into region_decisions(pid,evidenceHash,previous,decision,actor,at,place)
+                          values(?,?,?,?,?,?,?)""",
+                       (pid,region["evidenceHash"],old.get("decision"),region["decision"],region.get("reviewer"),
+                        region["reviewedAt"],json.dumps(dict(after=after or 0, seq=seq))))
     db.execute("insert or replace into evidence values(?,?)", (pid, json.dumps(details)))
+
+
+def hold_answer(db, pid, held):
+    """What stood against the pass that the latest region answer of this photo brought back (``verdicts`` rule 6)."""
+    db.execute("""update main.region_decisions set place=json_set(place,'$.held',json(?))
+                  where id=(select max(id) from main.region_decisions where pid=?)""", (json.dumps(held), pid))

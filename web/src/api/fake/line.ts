@@ -3,6 +3,7 @@ import type { InspectionRow, InspectionRun, WatchSettings } from '../inspection'
 import type { Decision, DecisionQuery, DeliveryAttempt, KeySummary, LineApi } from '../line';
 import type { TrendsApi } from '../trends';
 import { friendlyMessage } from '../errors';
+import { browserDay } from '../../domain/operationTime';
 import { directConfirmation, todayCounts } from '../../domain/operationToday';
 
 interface Deps {
@@ -53,6 +54,15 @@ function decisionAt(project: string, i: number, today = false, now = Date.now())
     verdict,
     reasons: [verdict === '재검' ? 'low_confidence' : verdict === '합격' ? 'OK' : 'NG'],
     regions: [],
+    // 합격으로 답한 뒤 검사 영역이 바뀐 기록: 판정은 그대로이고 지금 내보내면 재검이다
+    ...(i === 2
+      ? {
+          handoutStop: {
+            code: 'inspection_region_changed',
+            message: '검사 영역이 바뀐 뒤 운영 모델을 다시 평가하지 않아 자동 합격을 보류했습니다.',
+          },
+        }
+      : {}),
     // 감시 검사 중 몇 건은 사람이 판정을 바꿨다 (현장에서 배운 것의 '판정한 사진')
     overrideHistory:
       i % 2 === 0 && i % 9 === 0
@@ -166,6 +176,9 @@ export function createFakeLine(deps: Deps): LineApi {
     async listInferenceKeys(projectId) {
       await sleep(60 / deps.speedUp);
       return (keys.get(projectId) ?? []).map((k) => ({ ...k }));
+    },
+    async operationDay() {
+      return browserDay();
     },
     async decisionSummary(projectId, range) {
       await sleep(80 / deps.speedUp);
