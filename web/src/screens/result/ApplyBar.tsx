@@ -77,21 +77,21 @@ export function ApplyBar({
         ? region.status.checkArea
         : orientation
           ? record.reevaluateWhy(orientation)
-        : changed
-          ? hold
-            ? region.status.hold[hold]
-            : region.status.checkPass
-          : errors && missed === 0
-            ? classReview.reviewed
-            : missedSome
-              ? AB.missedShort(missed!, unit)
-              : unverified
-                ? AB.unverifiedLead
-                : held
-                  ? AB.heldLead
-                  : missed === 0
-                    ? AB.cleanLead
-                    : M.readyLead;
+          : changed
+            ? hold
+              ? region.status.hold[hold]
+              : region.status.checkPass
+            : errors && missed === 0
+              ? classReview.reviewed
+              : missedSome
+                ? AB.missedShort(missed!, unit)
+                : unverified
+                  ? AB.unverifiedLead
+                  : held
+                    ? AB.heldLead
+                    : missed === 0
+                      ? AB.cleanLead
+                      : M.readyLead;
   const inspect = (
     <Button
       variant={missedSome || quiet ? 'default' : 'primary'}

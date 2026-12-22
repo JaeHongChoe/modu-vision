@@ -302,9 +302,9 @@ function Body({
           ? M.dialog.filesChangedTitle
           : notUpright
             ? M.dialog.notUprightTitle
-          : preview.warning === 'no_defect_comparison'
-            ? noneTitle
-            : null;
+            : preview.warning === 'no_defect_comparison'
+              ? noneTitle
+              : null;
   const candidateLocations = Math.max(
     preview.candidate?.missedLocations ?? 0,
     preview.candidateTest?.missedLocations ?? 0,
@@ -337,23 +337,23 @@ function Body({
             : heldOut
           : notUpright && again
             ? `${record.reevaluateWhy(again)} ${M.dialog.notUprightReason}`
-          : preview.warning === 'no_defect_comparison'
-            ? failed
-              ? noneBody
-              : R2.verdictNone
-            : sorting || (preview.candidateTest?.missed ?? 0) > 0
-              ? null
-              : changed
-                ? regionHold
-                  ? null
-                  : region.status.checkArea
-                : holdNotice
-                  ? null
-                  : forecast.isFetching
-                    ? region.status.loading
-                    : forecast.isError
-                      ? region.status.failed
-                      : R2.verdictOk;
+            : preview.warning === 'no_defect_comparison'
+              ? failed
+                ? noneBody
+                : R2.verdictNone
+              : sorting || (preview.candidateTest?.missed ?? 0) > 0
+                ? null
+                : changed
+                  ? regionHold
+                    ? null
+                    : region.status.checkArea
+                  : holdNotice
+                    ? null
+                    : forecast.isFetching
+                      ? region.status.loading
+                      : forecast.isError
+                        ? region.status.failed
+                        : R2.verdictOk;
   return (
     <form
       className="modal-in"

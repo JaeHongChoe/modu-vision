@@ -85,7 +85,9 @@ export const record = {
   /** 저장한 평가의 수치를 지금의 성능으로 쓰지 않는 자리마다 같은 말로 쓴다 */
   reevaluateFirst: '다시 평가 필요',
   earlierRecord: '이전 평가 기록 · 현재 검사 성능 아님',
-  reevaluateWhy: (f: Orientation & { evaluatedAt?: string | null; reevaluatedAt?: string | null }) =>
+  reevaluateWhy: (
+    f: Orientation & { evaluatedAt?: string | null; reevaluatedAt?: string | null },
+  ) =>
     (f.status === 'affected'
       ? `저장된 평가가 방향 정보가 있는 사진 ${num(f.photos)}장을 검사와 다른 방향으로 읽어 수치를 표시하지 않습니다.`
       : `저장된 평가에서 사진 ${num(f.unread)}장의 방향을 확인하지 못해 수치를 표시하지 않습니다.`) +

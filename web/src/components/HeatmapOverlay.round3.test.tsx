@@ -10,9 +10,7 @@ import { ApiProvider, type Api, type Explanation } from '../api';
 import { mapStartsOn } from '../domain/explanation';
 import { ExplanationLayer, useExplanation } from './HeatmapOverlay';
 
-const probe = process.env.ROUND3_RAW ? it : it.fails;
-
-probe('R15 같은 행에서 껐다 켜면 가림 여부가 도착하기 전까지 이전 그림을 숨긴다', async () => {
+it('R15 같은 행에서 껐다 켜면 가림 여부가 도착하기 전까지 이전 그림을 숨긴다', async () => {
   const client = new QueryClient();
   const url = '/api/v2/projects/p/inspections/r/photos/2/explanation';
   const png = 'data:image/png;base64,AQ==';
@@ -62,11 +60,11 @@ probe('R15 같은 행에서 껐다 켜면 가림 여부가 도착하기 전까�
   }
 });
 
-probe('R16 종류 분류로 바꾼 뒤에도 저장 당시 양품으로 답한 사진은 꺼 둔다', () => {
+it('R16 종류 분류로 바꾼 뒤에도 저장 당시 양품으로 답한 사진은 꺼 둔다', () => {
   expect(mapStartsOn('양품', [null], true, true)).toBe(false);
 });
 
-probe('R18 사진을 닫지 않고 표시만 껐을 때도 진행 중인 요청을 취소한다', async () => {
+it('R18 사진을 닫지 않고 표시만 껐을 때도 진행 중인 요청을 취소한다', async () => {
   const client = new QueryClient();
   const url = '/api/v2/projects/p/inspections/r/photos/3/explanation';
   let started!: AbortSignal;
