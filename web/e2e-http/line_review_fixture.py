@@ -18,13 +18,19 @@ from backend.tests.test_api_v2 import png
 from .evaluation_charts_fixture import project_of
 
 
+def record(project, item, data=None):
+    """Keep an answer that was given before: no line waits for it."""
+    line_inference.record_line(project, item, data=data, wait_limit=None, deadline=None, answering=False,
+                               region_revision=line_inference._region_revision(store.metadata(project)[0]))
+
+
 def seed(project_dir, project_id, count, without_photo=0, damaged=0, unproven=0):
     project = project_of(project_dir, project_id)
     ids = []
     for i in range(count):
         data = png(40 + i * 30, i)
         decision = uuid4().hex
-        line_inference.record_line(project, dict(
+        record(project, dict(
             decisionId=decision, source="api", project=project_id, time=f"2026-02-01T00:00:0{i}+00:00",
             modelId="line-model", modelVersion=None, policyVersion=None, name=f"line-review-{i}.png",
             photoHash=hashlib.sha256(data).hexdigest(), overrideHistory=[], policy={}, regions=[],
@@ -33,7 +39,7 @@ def seed(project_dir, project_id, count, without_photo=0, damaged=0, unproven=0)
     for i in range(without_photo):
         decision = uuid4().hex
         at = f"2026-02-01T00:01:0{i}+00:00"
-        line_inference.record_line(project, dict(
+        record(project, dict(
             decisionId=decision, source="api", project=project_id, time=at, modelId="line-model",
             modelVersion=None, policyVersion=None, name=f"line-part-{i}.png", partId=f"PART-{i}",
             photoHash=hashlib.sha256(png(20 + i, 7)).hexdigest(), overrideHistory=[], policy={}, regions=[],
@@ -45,7 +51,7 @@ def seed(project_dir, project_id, count, without_photo=0, damaged=0, unproven=0)
         data = png(60 + i, 11)
         digest = hashlib.sha256(data).hexdigest()
         decision = uuid4().hex
-        line_inference.record_line(project, dict(
+        record(project, dict(
             decisionId=decision, source="api", project=project_id, time=f"2026-02-01T00:02:0{i}+00:00",
             modelId="line-model", modelVersion=None, policyVersion=None, name=f"line-damaged-{i}.png",
             partId=f"DAMAGED-{i}", lineKey=dict(id=f"{i:032x}", name=f"검사 라인 {i + 1}"),
@@ -61,7 +67,7 @@ def seed(project_dir, project_id, count, without_photo=0, damaged=0, unproven=0)
         at = f"2026-02-01T00:03:0{i}+00:00"
         changed = {} if kept else dict(sourceDecisionChanged=dict(reason="source_decision_changed", at=at, carriedDecision=dict(
             sourceRun="earlier-inspection", decision="OK", reviewer="earlier-reviewer", reviewedAt=at)))
-        line_inference.record_line(project, dict(
+        record(project, dict(
             decisionId=decision, source="api", project=project_id, time=at, **changed,
             modelId="line-model", modelVersion=None, policyVersion=None, name=f"line-unproven-{i}.png",
             photoHash=hashlib.sha256(data).hexdigest(), overrideHistory=[], policy={}, regions=[], capture="unproven",
