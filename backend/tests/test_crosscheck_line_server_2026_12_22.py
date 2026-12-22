@@ -1,0 +1,174 @@
+"""Server-side evidence for the line PC cross-check. No network receiver or real model."""
+import json
+import threading
+import time
+
+import pytest
+
+from backend.api.v2 import decision_records, designation, line_inference, store
+from backend.tests.test_api_v2 import png
+from backend.tests.test_crosscheck_verdict import goodbad
+from backend.tests.test_team_server import login, team  # noqa: F401
+
+
+class Finding(AssertionError):
+    pass
+
+
+def finding(reason):
+    return pytest.mark.xfail(strict=True, raises=Finding, reason=reason)
+
+
+def require(condition, evidence):
+    if not condition:
+        raise Finding(str(evidence))
+
+
+@pytest.fixture
+def line_site(team, monkeypatch):
+    app, api = team
+    api.headers.update(login(api, "admin"))
+    _, base, project = goodbad(app.state.core, api, "라인 판정 확인")
+    keys = [api.post(base + "/inference-keys", json={"name": title}).raise_for_status().json()
+            for title in ("첫 번째", "두 번째")]
+    api.cookies.clear()
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 100, "missed": 0})
+
+    def send(request, *, part="P", image=0, key=0, **params):
+        return api.post(base + "/models/operating/infer",
+                        headers={"Authorization": "Bearer " + keys[key]["key"], "Idempotency-Key": request},
+                        files={"file": ("part.png", png(dot=image), "image/png")}, params=dict(partId=part, **params))
+
+    return send, project, keys
+
+
+def good(*args):
+    return dict(verdict="합격", modelVerdict="OK", reasons=["OK"])
+
+
+def bad(*args):
+    return dict(verdict="불합격", modelVerdict="NG", reasons=["NG"])
+
+
+def ledger(project):
+    with decision_records.connection(store.v2_dir(project)) as db:
+        return [json.loads(row[0]) for row in db.execute("select body from mes.decisions")]
+
+
+@finding("X17: the server does not enforce the remaining time or wait for acceptance")
+def test_expired_before_commit(line_site, monkeypatch):
+    send, project, _ = line_site
+
+    def slow(*args):
+        time.sleep(.05)
+        return good()
+
+    monkeypatch.setattr(line_inference, "evaluate", slow)
+    answer = send("expired", remainingMs=1).raise_for_status().json()
+    item, = ledger(project)
+    assert answer["decisionId"] == item["decisionId"]
+    require("합격" not in (item["verdict"], answer["verdict"]), (item["verdict"], answer["verdict"]))
+
+
+@finding("X18: another line gets the first line's pass after a restart")
+def test_line_key_change_does_not_replay_previous_pass(line_site, monkeypatch):
+    send, project, keys = line_site
+    monkeypatch.setattr(line_inference, "evaluate", good)
+    first = send("same-1-1").raise_for_status().json()
+    assert first["verdict"] == "합격"
+    monkeypatch.setattr(line_inference, "_PROCESS_INSTANCE", "after-restart")
+    monkeypatch.setattr(line_inference, "evaluate", bad)
+    assert send("same-1-1", part="Q", key=1).status_code == 409
+    assert send("same-1-1", image=1, key=1).status_code == 409
+    other = send("same-1-1", key=1)
+    if other.status_code == 409:
+        return
+    reply = other.raise_for_status().json()
+    require(reply["verdict"] != "합격" or reply["decisionId"] != first["decisionId"],
+            (keys[0]["id"] != keys[1]["id"], len(ledger(project))))
+
+
+@finding("X19: a new request for the same physical code can pass over an unresolved reject")
+def test_new_exposure_same_code(line_site, monkeypatch):
+    send, project, _ = line_site
+    monkeypatch.setattr(line_inference, "evaluate", bad)
+    first = send("first").raise_for_status().json()
+    assert first["verdict"] == "불합격" and first["partId"] == "P"
+    monkeypatch.setattr(line_inference, "evaluate", good)
+    again = send("second", image=1).raise_for_status().json()
+    assert again["partId"] == first["partId"] and again["photoHash"] != first["photoHash"]
+    require(again["verdict"] != "합격", [m["verdict"] for m in ledger(project)])
+
+
+@finding("X20: an evaluated reject is not recoverable after an interrupted commit")
+def test_restart_after_detecting_reject(line_site, monkeypatch):
+    send, project, _ = line_site
+    seen = []
+
+    def interrupted(project, item, *args, **kwargs):
+        seen.append(item["verdict"])
+        raise OSError("storage interrupted")
+
+    with monkeypatch.context() as fail:
+        fail.setattr(line_inference, "evaluate", bad)
+        fail.setattr(line_inference, "record_line", interrupted)
+        try:
+            response = send("interrupted")
+        except OSError:
+            pass
+        else:
+            assert response.status_code >= 500
+    assert seen == ["불합격"]
+    monkeypatch.setattr(line_inference, "_PROCESS_INSTANCE", "after-restart")
+    monkeypatch.setattr(line_inference, "evaluate", good)
+    reply = send("interrupted").raise_for_status().json()
+    require(reply["verdict"] != "합격" and any(m.get("modelVerdict") == "NG" for m in ledger(project)),
+            (reply["verdict"], [m["verdict"] for m in ledger(project)]))
+
+
+@finding("X20: late model rejection is thrown away after the timeout answer")
+def test_timeout_keeps_late_reject_evidence(line_site, monkeypatch):
+    send, project, _ = line_site
+    release, completed = threading.Event(), threading.Event()
+
+    def slow(*args):
+        assert release.wait(5)
+        completed.set()
+        return bad()
+
+    monkeypatch.setattr(line_inference, "evaluate", slow)
+    try:
+        answer = send("late", timeoutSeconds=.02).raise_for_status().json()
+        assert answer["verdict"] == "재검" and answer["reasons"] == ["timeout"]
+    finally:
+        release.set()
+        assert line_inference._slot.acquire(timeout=5)
+        line_inference._slot.release()
+    assert completed.is_set()
+    require(any(m.get("modelVerdict") == "NG" for m in ledger(project)),
+            [(m["verdict"], m.get("modelVerdict")) for m in ledger(project)])
+
+
+@finding("X21: webhook retry can deliver the original pass after its correction")
+def test_webhook_retry_after_reject(tmp_path, monkeypatch):
+    sent = []
+
+    def receiver(url, data, headers):
+        sent.append(json.loads(data)["verdict"])
+        return 503 if len(sent) == 1 else 200
+
+    monkeypatch.setattr(decision_records.webhook_transport, "post", receiver)
+    item = dict(decisionId="one", time="2026-01-01T00:00:00+00:00", verdict="합격")
+    with decision_records.connection(tmp_path) as db:
+        db.execute("insert into mes.hook values(1,'https://localhost','fixture')")
+        decision_records.save(db, item)
+    decision_records.deliver(tmp_path)
+    with decision_records.connection(tmp_path) as db:
+        decision_records.save(db, dict(item, verdict="불합격", humanVerdict="NG"))
+        db.execute("update mes.outbox set due=? where attempts=1", (time.time() + 30,))
+    decision_records.deliver(tmp_path)
+    with decision_records.connection(tmp_path) as db:
+        db.execute("update mes.outbox set due=0")
+    decision_records.deliver(tmp_path)
+    assert sent[:2] == ["합격", "불합격"]
+    require("합격" not in sent[2:], sent)

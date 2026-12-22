@@ -149,8 +149,10 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
     """Line photos of ``model_id`` a person confirmed, newest decision per photo.
 
     Only real decisions count: not trial runs, not a decision carried from an earlier run, not a photo the model
-    was trained or evaluated on (``fieldAssignment.excluded``)."""
-    from . import decision_records, inspection_region
+    was trained or evaluated on (``fieldAssignment.excluded``). Of the line photos that may show another part
+    (``field_evidence.capture_unproven``) only a defect the model saw as good counts: it can raise the pass cut-off,
+    never lower one. A good part found on such a photo changes nothing that was decided about the same photo before."""
+    from . import decision_records, field_evidence, inspection_region
     region = state.get(inspection_region.KEY)
     digest = inspection_region.digest_of(region)
     candidates, excluded = {}, set()
@@ -168,6 +170,9 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
             continue
         if not 0 <= score <= 1:
             continue
+        unproven = field_evidence.capture_unproven(item)
+        if unproven and item["humanVerdict"] == "OK":
+            continue
         key = item.get("photoHash") or item["decisionId"]
         if not _same_region(item, assignment, digest, bool(region)):
             excluded.add(key)
@@ -181,7 +186,7 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
                 samples.setdefault(key, [item["decisionId"]])
             continue
         row = dict(truth=item["humanVerdict"], normal=prediction in normal, score=float(score),
-                   modelVerdict=item.get("modelVerdict"), time=item.get("time"))
+                   modelVerdict=item.get("modelVerdict"), time=item.get("time"), unproven=unproven)
         identity = (item["decisionId"], event.get("revision", len(history)), event.get("at"), prediction)
         candidates.setdefault(key, []).append((_confirmation_time(event), row, identity, pending))
 
@@ -211,6 +216,8 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
         if key in conflicts:
             continue
         row, identity, _ = possible[-1]
+        if row.pop("unproven") and not row["normal"]:
+            continue  # a defect the model saw as well: favourable, so not from a photo of an unknown part
         rows.append(row)
         if revision is not None:
             # A replacement confirmation can leave every total and proposed cut-off unchanged.
@@ -324,7 +331,8 @@ def safety_row(db, model_id):
 
 
 def _reject_counts(db, model_id, since):
-    """Completed and provisional random draws, each as (count, overturned to good)."""
+    """Completed and provisional random draws, each as (count, overturned to good). A line photo that may show another
+    part is neither: what a person found on it says nothing certain about the reject (``capture_unproven``)."""
     n = k = pending = provisional = 0
     for verdict, waiting in db.execute(f"""select json_extract(body,'$.humanVerdict'),
             c.check_id is not null and c.agreed_at is null
@@ -332,7 +340,7 @@ def _reject_counts(db, model_id, since):
             where json_extract(body,'$.modelId')=? and json_extract(body,'$.fieldAssignment.rejected')=1
             and json_extract(body,'$.fieldAssignment.withdrawn') IS NOT 1
             and (json_extract(body,'$.fieldAssignment.sampled')=1 or json_extract(body,'$.fieldAssignment.stream')='audit')
-            and json_extract(body,'$.humanVerdict') in ('OK','NG') and {_DIRECT}
+            and json_extract(body,'$.humanVerdict') in ('OK','NG') and {_DIRECT} and json_extract(body,'$.capture') is null
             and json_array_length(coalesce(json_extract(body,'$.overrideHistory'),'[]'))>0
             and coalesce(json_extract(body,'$.fieldAssignment.receivedAt'),json_extract(body,'$.fieldAssignment.assignedAt'),0)>=?""",
             (model_id, since)):

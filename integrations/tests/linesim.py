@@ -24,20 +24,125 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+from line_platform import COMMAND_WORDS, STATUS_WORDS
+
 INTEGRATIONS = Path(__file__).resolve().parents[1]
 GATEWAY = INTEGRATIONS / "gateway" / "gateway.py"
+PROVEN = INTEGRATIONS / "tests" / "proven_gateway.py"   # with a stand-in for capture evidence, see there
 SERVER_ROLE = ("modbus-server", "opcua-server", "ethernet-ip-io")
 MODES = ("modbus-server", "modbus-client", "opcua-server", "melsec-3e", "melsec-3e-ascii", "xgt-fenet", "ethernet-ip",
          "ethernet-ip-io")
 
 
+def _ephemeral_floor():
+    """Lowest port the system hands out for port 0 and outgoing connections."""
+    try:
+        return int(Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return 49152  # Windows and macOS default dynamic range
+
+
+_PORTS = random.Random()
+
+
 def free_port(kind=socket.SOCK_STREAM):
+    """A port for a listener that a test starts later (often in another process).
+
+    A port from bind(port 0) is released before its listener binds it, and the system can hand the
+    same number to the next bind(port 0) or outgoing connection on a busy shared machine (a fault
+    proxy once bound the gateway's own port and relayed to itself). Ports are therefore taken
+    below the ephemeral range, where neither can land, and checked to be unused now.
+    """
+    floor = _ephemeral_floor()
+    if floor > 21000:
+        for _ in range(200):
+            port = _PORTS.randrange(20000, min(floor, 32768))
+            with socket.socket(socket.AF_INET, kind) as sock:
+                try:
+                    sock.bind(("127.0.0.1", port))
+                except OSError:
+                    continue
+                return port
     with socket.socket(socket.AF_INET, kind) as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
 
 
 # --------------------------------------------------------------------------- inference
+
+class PlcLink:
+    """A PLC that holds each trigger until the gateway answers, recording every status frame.
+
+    Every PLC start is a new session and every raised trigger a new occurrence, whatever its number. It takes
+    "ready" at once and the result only with `take()`; then it holds what it took until the next trigger. Lowering
+    `seq` without `take()` is a PLC that goes to phase 0 without a word. `command` replaces all of that with words of a test."""
+
+    session = 0
+    program = 1
+
+    def __init__(self):
+        PlcLink.session += 1
+        self.session, self.occurrence, self.ready, self.taken = PlcLink.session, 0, 0, 0
+        self._seq, self.beat, self.words, self.writes = 0, 0, [], []
+        self.command = self.shown = None
+        self.mark = self.number = self.received = 0
+
+    @property
+    def seq(self):
+        return self._seq
+
+    @seq.setter
+    def seq(self, seq):
+        self.occurrence += seq != 0
+        self._seq = seq
+        self.number = seq or self.number
+
+    @property
+    def phase(self):
+        if self.occurrence and self.taken == self.occurrence:
+            return 3
+        return 0 if not self.seq else 2 if self.ready == self.occurrence else 1
+
+    def take(self, received=None):
+        """The PLC took the result it is shown, if there is one for this trigger, or says it took ``received``. Only once."""
+        if self.taken != self.occurrence and self.seq and self.words[13:16] == [self.session, self.occurrence, 2]:
+            self.taken = self.occurrence
+            self.received = self.words[2] if received is None else received
+
+    def give_up(self):
+        """The PLC's own part timer ended: it settles for a recheck and says so."""
+        self.taken, self.received = self.occurrence, 3
+
+    async def read(self):
+        if self.command is not None:
+            return self.command
+        self.beat = (self.beat + 1) % 65536
+        taken = self.phase == 3
+        words = (self.number if taken else self.seq, self.session, self.occurrence, self.phase,
+                 self.received if taken else 0, self.program)
+        if words != self.shown:
+            self.shown, self.mark = words, self.mark + 1
+        return words[0], self.beat, *words[1:4], self.mark, self.mark, *words[4:]
+
+    async def write(self, words):
+        self.words = words
+        self.writes.append((time.monotonic(), list(words)))
+        if self.seq and words[13:16] == [self.session, self.occurrence, 1] and words[16] == words[17]:
+            self.ready = self.occurrence
+
+
+class HeldTrigger(PlcLink):
+    """A PLC that raises one trigger as soon as the gateway waits for one, takes "ready" and holds it."""
+
+    async def read(self):
+        if not self.occurrence and self.words[13:16] == [self.session, 0, 0] and not self.words[4]:
+            self.seq = 1
+        return await super().read()
+
+    @property
+    def frames(self):
+        return [words for _, words in self.writes]
+
 
 class InferenceStub:
     """The line inference endpoint, with the verdict the frame asks for.
@@ -48,9 +153,27 @@ class InferenceStub:
 
     FRAME = re.compile(rb"modu-test part=(\d+) token=(\S+) want=(\w+)")
 
-    def __init__(self):
+    def __init__(self, *, tls_dir=None):
+        self.tls = None
+        self.ca = None
+        if tls_dir is not None:
+            import ssl
+            from test_doctor import _authority, _leaf
+            tls_dir.mkdir(parents=True, exist_ok=True)
+            authority = _authority(tls_dir, "line-ca")
+            self.ca = str(tls_dir / "line-ca.pem")
+            self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            self.tls.load_cert_chain(*_leaf(tls_dir, "server", authority))
         self.records = []
+        # The server's commissioning window: the open run, and every open, renewal and close in order.
+        self.window = None
+        self.windows = []
+        self.reports = []   # not-delivered reports, as received
+        self.differences = None   # received-different reports; None: a server that does not know the call
+        self.old = False    # an earlier server version: it does not know the field `capture`
         self.mode = "ok"
+        self.drop = 0       # so many answers are lost after the server recorded the photo
+        self.leave_out = set()   # fields missing from its answers
         self.delay = 0.0
         # Verdict for a frame that is not a test frame (a real camera image): recheck unless set.
         self.default_want = "garbage"
@@ -61,7 +184,9 @@ class InferenceStub:
 
     @property
     def url(self):
-        return f"http://127.0.0.1:{self.port}/api/v2/projects/p/models/operating/infer"
+        scheme = "https" if self.tls else "http"
+        host = self.server.server_address[0] if self.server else "localhost"
+        return f"{scheme}://{host}:{self.port}/api/v2/projects/p/models/operating/infer"
 
     def start(self):
         stub = self
@@ -76,6 +201,39 @@ class InferenceStub:
                 length = int(self.headers.get("Content-Length", "0"))
                 body = self.rfile.read(length)
                 received = time.monotonic()
+                if body == b"--modu-doctor--\r\n":
+                    self.send_response(422)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if urlsplit(self.path).path.endswith("/line-commissioning"):
+                    request = json.loads(body)
+                    with stub.lock:
+                        stub.windows.append((request["run"], request["seconds"]))
+                        if request["seconds"] > 0:
+                            stub.window = request["run"]
+                        elif stub.window == request["run"]:
+                            stub.window = None
+                    payload = json.dumps({"run": request["run"], "open": request["seconds"] > 0}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+                if urlsplit(self.path).path.endswith("/line-answers/not-delivered"):
+                    status = stub.not_delivered(json.loads(body))
+                    self.send_response(status)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if urlsplit(self.path).path.endswith("/line-answers/received-different"):
+                    if stub.differences is not None:
+                        stub.differences.append(json.loads(body))
+                    self.send_response(404 if stub.differences is None else 200)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 if stub.mode == "unavailable":
                     self.send_response(503)
                     self.send_header("Content-Length", "0")
@@ -92,16 +250,39 @@ class InferenceStub:
                 match = stub.FRAME.search(data)
                 want = match.group(3).decode() if match else stub.default_want
                 verdict = {"pass": "합격", "reject": "불합격"}.get(want, "재검")
+                model, reasons = verdict, []
+                capture = query.get("capture", [None])[0]
+                if capture == "unproven" and verdict == "합격" and not stub.old:
+                    # As the server does: no pass for a photo the camera does not prove to be of this part.
+                    verdict, reasons = "재검", ["capture_unproven"]
+                run = query.get("commissioningRun", [None])[0]
+                if run and stub.window != run:
+                    # As the server does: a commissioning request outside its window is never a pass.
+                    verdict, reasons = "재검", ["commissioning_closed"]
                 decision = hashlib.sha256(key.encode()).hexdigest()[:32]
-                record = {"key": key, "part": part, "decision": decision, "verdict": verdict,
-                          "photo": hashlib.sha256(data).hexdigest(), "is_jpeg": data[:2] == b"\xff\xd8",
+                record = {"key": key, "part": part, "decision": decision, "verdict": verdict, "model": model,
+                          "commissioning": run,
+                          "final": verdict,   # what the record says after any not-delivered report
+                          "capture": capture, "reasons": reasons,
+                          "photo": hashlib.sha256(data).hexdigest() if data else None, "is_jpeg": data[:2] == b"\xff\xd8",
                           "frame_part": match.group(1).decode() if match else None,
                           "frame_token": match.group(2).decode() if match else None,
                           "received": received, "answered": time.monotonic()}
                 with stub.lock:
                     stub.records.append(record)
-                payload = json.dumps({"verdict": verdict, "reasons": [], "regions": [], "decisionId": decision,
-                                      "photoHash": hashlib.sha256(data).hexdigest()}).encode()
+                    lost, stub.drop = stub.drop > 0, max(0, stub.drop - 1)
+                if lost:
+                    self.close_connection = True
+                    return
+                # As the server does: the answer names the part stored for the request key.
+                answer = {"verdict": verdict, "reasons": reasons, "regions": [], "decisionId": decision,
+                          "modelId": "test", "modelVersion": "v1", "policyVersion": "v2",
+                          "photoHash": hashlib.sha256(data).hexdigest() if data else None, "partId": part}
+                if run:
+                    answer["commissioningRun"] = run
+                for field in stub.leave_out:
+                    del answer[field]
+                payload = json.dumps(answer).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
@@ -109,6 +290,8 @@ class InferenceStub:
                 self.wfile.write(payload)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+        if self.tls:
+            self.server.socket = self.tls.wrap_socket(self.server.socket, server_side=True)
         self.server.daemon_threads = True
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -119,6 +302,22 @@ class InferenceStub:
             self.server.shutdown()
             self.server.server_close()
             self.server = None
+
+    def not_delivered(self, report):
+        """As the server does: a stored pass becomes a review, anything else stays; never a pass."""
+        with self.lock:
+            self.reports.append(report)
+            if self.mode == "unavailable":
+                return 503
+            if report["reason"] not in ("plc_not_accepted", "deadline_passed", "restart", "capture_unproven"):
+                return 422
+            record = next((r for r in self.records if r["key"] == report["requestKey"]
+                           and r["decision"] == report["decisionId"]), None)
+            if record is None:
+                return 404
+            if record["final"] == "합격":
+                record["final"], record["reasons"] = "재검", ["not_delivered"]
+            return 200
 
     def by_decision(self):
         with self.lock:
@@ -150,6 +349,9 @@ class FaultProxy:
     async def start(self, port=0):
         self.server = await asyncio.start_server(self._accept, "127.0.0.1", port or self.port or 0)
         self.port = self.server.sockets[0].getsockname()[1]
+        if self.port == self.target_port:  # a relay to itself would multiply connections until EMFILE
+            await self.stop()
+            raise OSError(f"fault proxy got its own target port {self.port}")
         return self
 
     async def stop(self):
@@ -412,7 +614,7 @@ class IoFaults:
 
 
 class PlcEnd:
-    """The PLC side of one protocol. write() sets the two command words, read() the 13 status words."""
+    """The PLC side of one protocol. write() sets the command words, read() the status words."""
 
     mode = None
     proxy = None
@@ -444,7 +646,7 @@ class MemoryPlc(PlcEnd):
         if self.mode == "modbus-client":
             from pymodbus.datastore import ModbusDeviceContext, ModbusSequentialDataBlock, ModbusServerContext
             from pymodbus.server import ModbusTcpServer
-            self.device = ModbusDeviceContext(hr=ModbusSequentialDataBlock(1, [0] * 15))
+            self.device = ModbusDeviceContext(hr=ModbusSequentialDataBlock(1, [0] * (COMMAND_WORDS + STATUS_WORDS)))
             self.server = ModbusTcpServer(ModbusServerContext(devices={1: self.device}, single=False),
                                           address=("127.0.0.1", self.port))
             await self.server.serve_forever(background=True)
@@ -479,15 +681,15 @@ class MemoryPlc(PlcEnd):
     def gateway_endpoint(self):
         return "127.0.0.1", self.proxy.port
 
-    async def write(self, seq, beat):
+    async def write(self, *words):
         if self.mode == "modbus-client":
-            self.device.setValues(3, 0, [seq, beat])
+            self.device.setValues(3, 0, list(words))
         else:
-            self.server.command(seq, beat)
+            self.server.command(*words)
 
     async def read(self):
         if self.mode == "modbus-client":
-            return list(self.device.getValues(3, 2, 13))
+            return list(self.device.getValues(3, COMMAND_WORDS, STATUS_WORDS))
         return self.server.status()
 
 
@@ -558,18 +760,18 @@ class ClientPlc(PlcEnd):
         await self._drop()
         await super().stop()
 
-    async def write(self, seq, beat):
+    async def write(self, *words):
         if self.client is None:
             await self._connect()
         try:
             if self.mode == "modbus-server":
-                reply = await asyncio.wait_for(self.client.write_registers(0, [seq, beat], device_id=1), .5)
+                reply = await asyncio.wait_for(self.client.write_registers(0, list(words), device_id=1), .5)
                 if reply.isError():
                     raise ConnectionError(str(reply))
             else:
                 from asyncua import ua
                 await asyncio.wait_for(self.node_command.write_value(
-                    ua.Variant([seq, beat], ua.VariantType.UInt16)), .5)
+                    ua.Variant(list(words), ua.VariantType.UInt16)), .5)
         except BaseException:
             await self._drop()
             raise
@@ -579,7 +781,7 @@ class ClientPlc(PlcEnd):
             await self._connect()
         try:
             if self.mode == "modbus-server":
-                reply = await asyncio.wait_for(self.client.read_input_registers(0, count=13, device_id=1), .5)
+                reply = await asyncio.wait_for(self.client.read_input_registers(0, count=STATUS_WORDS, device_id=1), .5)
                 if reply.isError():
                     raise ConnectionError(str(reply))
                 return list(reply.registers)
@@ -598,7 +800,7 @@ class ScannerPlc(PlcEnd):
         self.gateway_io_port = free_port(socket.SOCK_DGRAM)
         self.scanner = None
         self.reopen = False
-        self.command = (0, 0)
+        self.command = (0,) * COMMAND_WORDS
 
     async def start(self):
         tcp = await FaultProxy(self.gateway_port).start()
@@ -647,8 +849,8 @@ class ScannerPlc(PlcEnd):
         await self._drop()
         await super().stop()
 
-    async def write(self, seq, beat):
-        self.command = (seq, beat)
+    async def write(self, *words):
+        self.command = (*words, *[0] * (COMMAND_WORDS - len(words)))
         await self._ready()
         self.scanner.command = self.command
 
@@ -671,11 +873,12 @@ class SpoolCamera:
     """Plays the camera collector: one frame per armed token, written after the token appeared.
 
     plan(seq) returns (want, policy): want is the verdict the frame asks the stub for,
-    policy is "now", ("late", seconds), "none" or "double".
+    policy is "now", ("late", seconds), "none" or "double". trigger is how the camera says it is triggered.
     """
 
-    def __init__(self, spool, plan=None):
+    def __init__(self, spool, plan=None, trigger="hardware"):
         self.spool = Path(spool)
+        self.trigger = trigger
         self.plan = plan or (lambda seq: ("pass", "now"))
         self.frames = {}
         self.stop_event = threading.Event()
@@ -698,18 +901,20 @@ class SpoolCamera:
         temporary = self.spool / f".{token}.tmp"
         temporary.write_bytes(data)
         final = self.spool / f"{token}.jpg"
-        if final.exists() or (self.spool / "inspected" / f"{token}.jpg").exists():
+        if any((self.spool / name / f"{token}.jpg").exists() for name in ("", "taken", "inspected")):
             # A second frame for the same token: the collector marks the part ambiguous.
-            (self.spool / f"{token}.ambiguous").write_text("2")
+            (self.spool / f"{token}.source").unlink(missing_ok=True)
+            (self.spool / f"{token}.ambiguous").write_text("2", encoding="utf-8")
             temporary.unlink()
             return
+        (self.spool / f"{token}.source").write_text(json.dumps(dict(token=token, trigger=self.trigger)), encoding="utf-8")
         os.replace(temporary, final)
 
     def _run(self):
         seen = None
         while not self.stop_event.is_set():
             try:
-                armed = json.loads((self.spool / "armed.json").read_text())
+                armed = json.loads((self.spool / "armed.json").read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 armed = {}
             token = armed.get("token")
@@ -745,18 +950,23 @@ def toml_value(value):
 class GatewayProcess:
     """The real gateway entry point in its own process, so it can be killed with SIGKILL."""
 
-    def __init__(self, workdir, settings, *, clock_file=None):
+    def __init__(self, workdir, settings, *, clock_file=None, program=GATEWAY):
+        self.program = program
         self.workdir = Path(workdir)
         self.workdir.mkdir(parents=True, exist_ok=True)
         self.config = self.workdir / "site.toml"
-        self.config.write_text("".join(f"{k} = {toml_value(v)}\n" for k, v in settings.items() if v is not None))
+        self.config.write_text("".join(f"{k} = {toml_value(v)}\n" for k, v in settings.items() if v is not None), encoding="utf-8")
         self.log = self.workdir / "gateway.log"
         self.clock_file = clock_file
         self.process = None
         self.starts = 0
 
-    def start(self):
+    def start(self, commissioning=None):
+        """``commissioning`` starts the gateway in commissioning mode, as the service start does."""
         env = dict(os.environ)
+        env.pop("MODU_LINE_COMMISSIONING", None)
+        if commissioning:
+            env["MODU_LINE_COMMISSIONING"] = commissioning
         paths = [str(INTEGRATIONS / "python"), str(INTEGRATIONS / "gateway")]
         if self.clock_file:
             paths.insert(0, str(Path(__file__).resolve().parent / "clockjump"))
@@ -764,18 +974,21 @@ class GatewayProcess:
         env["PYTHONPATH"] = os.pathsep.join(paths + [p for p in sys.path if p and "site-packages" in p])
         env["MODU_LINE_KEY"] = "loopback-test-key"
         env["PYTHONUNBUFFERED"] = "1"
-        handle = self.log.open("a")
+        handle = self.log.open("a", encoding="utf-8")
         handle.write(f"--- start {self.starts}\n")
         handle.flush()
-        self.process = subprocess.Popen([sys.executable, str(GATEWAY), str(self.config)], env=env,
+        self.process = subprocess.Popen([sys.executable, str(self.program), str(self.config)], env=env,
                                         stdout=handle, stderr=subprocess.STDOUT, cwd=str(self.workdir))
         handle.close()
         self.starts += 1
         return self
 
-    def kill(self, sig=signal.SIGKILL):
+    def kill(self, sig=None):
         if self.process and self.process.poll() is None:
-            self.process.send_signal(sig)
+            if sig is None:
+                self.process.kill()
+            else:
+                self.process.send_signal(sig)
             try:
                 self.process.wait(5)
             except subprocess.TimeoutExpired:
@@ -786,7 +999,7 @@ class GatewayProcess:
         self.kill(signal.SIGTERM)
 
     def lines(self):
-        return self.log.read_text(errors="replace").splitlines() if self.log.exists() else []
+        return self.log.read_text(errors="replace", encoding="utf-8").splitlines() if self.log.exists() else []
 
 
 # --------------------------------------------------------------------------- ladder
@@ -794,15 +1007,21 @@ class GatewayProcess:
 class Ladder:
     """The PLC program the manual asks for, played against one protocol end.
 
-    It consumes a result once, only when the response number is the pending part, busy is 0,
-    the error code is 0, the gateway heartbeat moved within `gateway_watchdog` and the part is
-    within its own deadline. Anything else is recheck.
+    It consumes a result once, only from a whole status block (equal marks) whose number, session and
+    occurrence are the pending part's, in phase "complete", without an error, while the gateway heartbeat
+    moved within `gateway_watchdog` and the part is within its own deadline. Anything else is recheck. It
+    takes "ready" as soon as it sees it, and says which result it took. It holds that, the part number included,
+    until the next part. `wrong` maps a result to the one a miswired program hands on instead.
     """
 
     def __init__(self, end, *, beat_period=.05, part_deadline=2.0, gateway_watchdog=.8):
         self.end = end
         self.seq = 0
         self.beat = 0
+        self.session, self.occurrence, self.phase = 1, 0, 0
+        self.shown, self.mark = None, 0
+        self.held = self.received = 0
+        self.program, self.wrong = 1, {}
         self.beat_period = beat_period
         self.part_deadline = part_deadline
         self.gateway_watchdog = gateway_watchdog
@@ -816,15 +1035,19 @@ class Ladder:
         self.latencies = []
 
     async def __aenter__(self):
+        self.stopping = False
         self.task = asyncio.create_task(self._heartbeat())
         return self
 
     async def __aexit__(self, *exc):
+        # A pending pymodbus write can translate cancellation to a normal
+        # communication error, which send() deliberately tolerates during a test.
+        self.stopping = True
         self.task.cancel()
         await asyncio.gather(self.task, return_exceptions=True)
 
     async def _heartbeat(self):
-        while True:
+        while not self.stopping:
             if not self.freeze:
                 self.beat = (self.beat + 1) % 65536
             await self.send()
@@ -833,7 +1056,11 @@ class Ladder:
     async def send(self):
         async with self.lock:
             try:
-                await self.end.write(self.seq, self.beat)
+                words = (self.held if self.phase == 3 else self.seq, self.session, self.occurrence, self.phase,
+                         self.received, self.program)
+                if words != self.shown:
+                    self.shown, self.mark = words, self.mark % 65535 + 1
+                await self.end.write(words[0], self.beat, *words[1:4], self.mark, self.mark, *words[4:])
                 return True
             except Exception:
                 self.comm_errors += 1
@@ -852,7 +1079,14 @@ class Ladder:
             if self.gateway_beat is not None:
                 self.gateway_beat_at = now
             self.gateway_beat = words[3]
+        if self.phase == 1 and self.answers(words, 1):
+            self.phase = 2
+            await self.send()
         return words
+
+    def answers(self, words, phase):
+        """A whole status block for the trigger this ladder holds, in this phase."""
+        return list(words[13:]) == [self.session, self.occurrence, phase, words[16], words[16]]
 
     def gateway_alive(self):
         return time.monotonic() - self.gateway_beat_at < self.gateway_watchdog
@@ -861,17 +1095,21 @@ class Ladder:
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             words = await self.status()
-            if words and words[0] == 0 and words[1] == 0 and words[4] == 0 and self.gateway_alive():
+            if words and words[:2] == [0, 0] and words[4] == 0 and self.answers(words, 0) and self.gateway_alive():
                 return True
             await asyncio.sleep(.005)
         return False
 
     async def trigger(self, seq):
-        self.seq = seq
+        self.occurrence += 1
+        self.phase, self.received = 1, 0
+        self.seq = self.held = seq
         await self.send()
 
     async def lower(self):
         self.seq = 0
+        if self.phase in (1, 2):   # given up: a recheck
+            self.phase, self.received = 3, 3
         await self.send()
 
     async def result(self, seq, raised_at):
@@ -882,10 +1120,11 @@ class Ladder:
             words = await self.status()
             if words is not None:
                 last = words
-                if words[0] == seq and words[1] == 0 and self.gateway_alive():
+                if words[0] == seq and words[1] == 0 and self.answers(words, 2) and self.gateway_alive():
+                    taken = words[2] if words[4] == 0 and words[2] in (1, 2) else 3
+                    self.phase, self.received = 3, self.wrong.get(taken, taken)
                     if words[4] == 0 and words[2] in (1, 2):
-                        decision = "".join(f"{w:04x}" for w in words[5:13])
-                        return ("pass" if words[2] == 1 else "reject"), decision, words
+                        return ("pass" if words[2] == 1 else "reject"), decision_of(words), words
                     return "recheck", None, words
             await asyncio.sleep(.003)
         return "recheck", None, last
@@ -907,6 +1146,11 @@ class Ladder:
         if output != "recheck":
             self.latencies.append(finished - raised_at)
         return entry
+
+
+def decision_of(words):
+    """The inspection number in a status block, as the server names it."""
+    return "".join(f"{word:04x}" for word in (words or [])[5:13])
 
 
 def audit(outputs, stub, camera=None):
@@ -943,7 +1187,8 @@ class Line:
     """Gateway process + PLC end + camera + stub for one protocol, as an async context."""
 
     def __init__(self, mode, workdir, *, plan=None, poll=.01, watchdog=.5, deadline=1.0, clock_file=None,
-                 status_file=True, settings=None, plc_security=None):
+                 status_file=True, settings=None, plc_security=None, proven=False):
+        self.program = PROVEN if proven else GATEWAY
         self.mode = mode
         self.extra_settings = settings or {}
         self.plc_security = plc_security
@@ -954,17 +1199,18 @@ class Line:
         self.status_file = status_file
 
     async def __aenter__(self):
-        self.stub = InferenceStub().start()
+        self.stub = InferenceStub(tls_dir=self.workdir / "tls" if os.name == "nt" else None).start()
         self.end = await plc_end(self.mode, self.plc_security).start()
         host, port = self.end.gateway_endpoint()
         self.spool = self.workdir / "spool"
         self.camera = SpoolCamera(self.spool, self.plan).start()
         settings = {"mode": self.mode, "host": host, "port": port, "inference_url": self.stub.url,
-                    "spool": str(self.spool), "poll": self.poll, "watchdog": self.watchdog,
+                    "certificate": self.stub.ca, "spool": str(self.spool), "poll": self.poll, "watchdog": self.watchdog,
                     "deadline": self.deadline,
                     "status_file": str(self.workdir / "status.json") if self.status_file else None,
                     **getattr(self.end, "gateway_settings", dict)(), **self.extra_settings}
-        self.gateway = GatewayProcess(self.workdir / "gateway", settings, clock_file=self.clock_file).start()
+        self.gateway = GatewayProcess(self.workdir / "gateway", settings, clock_file=self.clock_file,
+                                      program=self.program).start()
         self.ladder = Ladder(self.end, part_deadline=self.deadline + 1.0, gateway_watchdog=max(.6, self.watchdog * 1.5))
         await self.ladder.__aenter__()
         return self

@@ -1,0 +1,539 @@
+"""A photo that no part can claim is inspected apart, and the only copy of one is never deleted. A pass the server
+stored that never became one on the line is reported until the server confirms it. Simulated camera and server."""
+import asyncio
+from dataclasses import replace
+import hashlib
+import os
+import re
+import time
+
+import pytest
+
+import collector
+import gateway
+from linesim import InferenceStub
+from modu_line import Client, Decision
+import mqtt_output
+import refusals
+from test_review_mqtt_code_2026_12_19 import Link, config, passed, rows, settings, until
+
+
+def frame(part, want="reject", token="x"):
+    return b"\xff\xd8" + f"modu-test part={part} token={token} want={want}".encode() + b"\xff\xd9"
+
+
+def wait(ready, seconds=5):
+    limit = time.monotonic() + seconds
+    while not ready():
+        assert time.monotonic() < limit, "not in time"
+        time.sleep(.005)
+
+
+@pytest.fixture
+def server(monkeypatch):
+    monkeypatch.setattr(gateway.Unattributed, "LOOK", .01)
+    monkeypatch.setattr(gateway.Unattributed, "RETRY", .05)
+    monkeypatch.setattr(gateway.Unattributed, "PACE", .01)
+    monkeypatch.setattr(gateway.Undelivered, "RETRY", .05)
+    stub = InferenceStub().start()
+    try:
+        yield stub
+    finally:
+        stub.stop()
+
+
+@pytest.fixture
+def inspector(tmp_path, server):
+    made = []
+
+    def make(frames=None):
+        made.append(gateway.Inspector(Client(server.url, "fixture", retries=0), frames or gateway.SpoolFrames(tmp_path)))
+        made[-1].startup()
+        return made[-1]
+
+    yield make
+    for item in made:
+        item.apart.stop.set()
+
+
+# ------------------------------------------------------------------ photos
+
+
+@pytest.mark.parametrize("case", ["second", "untimed", "no part", "too late", "before the start"])
+def test_a_photo_no_part_can_claim_is_inspected_and_its_reject_is_told(tmp_path, server, inspector, case):
+    """Each of these photos shows a defective part, though nobody can say which one."""
+    stray, own = frame(9), frame(1, "review")
+    spool = collector.Spool(tmp_path, trigger="hardware")
+    box, health = mqtt_output.Outbox(settings(tmp_path)), gateway.Health(None, "modbus-server")
+    if case == "before the start":
+        (tmp_path / "run-0-9.jpg").write_bytes(stray)
+    inspect = inspector()
+
+    async def run():
+        link = Link()
+        task = asyncio.create_task(gateway.serve(link, config(tmp_path, None, deadline=.6), inspect, health=health, publisher=box))
+        try:
+            await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
+            if case == "no part":
+                spool.unattributed(None, stray)
+            link.seq = 1
+            await until(lambda: link.words[:2] == [1, 1])
+            armed = spool.armed()
+            if case == "untimed":
+                spool.untimed(armed)
+                spool.unattributed(armed, stray)
+            elif case != "too late":
+                assert spool.deliver(armed, own)
+                if case == "second":
+                    spool.ambiguous(armed)
+                    spool.unattributed(armed, stray)
+            await until(lambda: link.words[:2] == [1, 0])
+            assert link.words[2] == 3
+            if case == "too late":
+                assert not spool.deliver(armed, stray)   # withdrawn: the collector then keeps it apart
+                spool.unattributed(armed, stray)
+            link.take()
+            link.seq = 0
+            await until(lambda: health.data["unattributedRejects"] == 1)
+            await until(lambda: len(rows(box)) == 2)
+            await asyncio.sleep(.1)
+            assert not any(w[2] == 2 for _, w in link.writes)    # it never stands for a part
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(run())
+    apart = [r for r in server.records if r["frame_part"] == "9"]
+    assert [(r["part"], r["verdict"], r["capture"], r["key"][:6]) for r in apart] == [(None, "불합격", "unproven", "apart-")]
+    message = next(m for _, m in rows(box) if m["verdict"] == "불합격")
+    assert (message["partId"], message["reasons"][0], message["decisionId"]) == (None, "unattributed_photo", apart[0]["decision"])
+    assert "run-0-9" in message["cycle"] if case == "before the start" else message["cycle"]
+    assert not list((tmp_path / "unattributed").iterdir()) and inspect.waiting()["unattributed"] == 0
+
+
+def test_a_photo_the_server_never_got_is_kept_and_inspected_later(tmp_path, server, inspector):
+    """keep_frames is 0 and the server is down: the only copy stays until the server has it, over a restart too."""
+    inspect = inspector(gateway.SpoolFrames(tmp_path, keep=0))
+    server.mode = "unavailable"
+    part = gateway.Part(4, "aaaaaaaa-1-4", time.monotonic() + .5)
+    inspect.arm(part)
+    assert collector.Spool(tmp_path).deliver(collector.Spool(tmp_path).armed(), frame(4))
+    decision = inspect(part)
+    inspect.close(part)
+    assert decision.verdict == "재검" and not decision.decision_id
+    kept = tmp_path / "unattributed" / "aaaaaaaa-1-4.jpg"
+    wait(kept.exists)
+    time.sleep(.2)
+    assert kept.read_bytes() == frame(4) and inspect.waiting()["unattributed"] == 1
+    inspect.apart.stop.set()
+    inspect = inspector(gateway.SpoolFrames(tmp_path, keep=0))
+    server.mode = "ok"
+    found = []
+    wait(lambda: found.extend(inspect.unattributed_rejects()) or found)
+    trigger, name, decision = found[0]
+    assert (trigger, name, decision.verdict) == (4, "aaaaaaaa-1-4", "불합격")
+    assert not kept.exists()
+
+
+def test_a_crash_while_the_server_judges_leaves_the_photo_for_the_next_run(tmp_path, server, inspector):
+    (tmp_path / "taken").mkdir()
+    (tmp_path / "taken" / "aaaaaaaa-3-8.jpg").write_bytes(frame(8))
+    inspect = inspector()
+    wait(lambda: server.records)
+    # The same photo asks with the same key every time, and the key is a hash.
+    assert server.records[0]["key"] == "apart-" + hashlib.sha256(b"aaaaaaaa-3-8.jpg\0" + frame(8)).hexdigest()
+    wait(lambda: inspect.waiting()["unattributed"] == 0)
+
+
+def test_no_photo_apart_is_sent_while_a_part_is_inspected(tmp_path, server, inspector):
+    """The server judges one photo at a time: a part never waits for one that nobody waits for."""
+    inspect = inspector()
+    part = gateway.Part(1, "run-1-1", time.monotonic() + 2)
+    inspect.arm(part)
+    collector.Spool(tmp_path).unattributed(None, frame(9))
+    time.sleep(.2)
+    assert not server.records
+    inspect.close(part)
+    wait(lambda: server.records)
+
+
+@pytest.mark.parametrize("fault", ["close", "confirm", "ambiguous"])
+def test_a_reject_survives_a_fault_after_the_answer(tmp_path, fault):
+    """gateway.finish: the server's reject is known; nothing that breaks afterwards takes it away."""
+    box, health = mqtt_output.Outbox(settings(tmp_path)), gateway.Health(None, "modbus-server")
+
+    class Inspect:
+        def __call__(self, part):
+            return replace(passed(part.seq), verdict="불합격")
+
+        def confirm(self, part):
+            if fault == "confirm":
+                raise gateway.Refused("inspection_error", "spool lock not obtained")
+            return fault != "ambiguous"
+
+        def close(self, part):
+            if fault == "close":
+                raise PermissionError("folder locked")
+
+    async def run():
+        link = Link()
+        task = asyncio.create_task(gateway.serve(link, config(tmp_path, None), Inspect(), health=health, publisher=box))
+        try:
+            await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
+            link.seq = 1
+            await until(lambda: any(m["verdict"] == "불합격" for _, m in rows(box)))
+            if fault != "close":   # there the link starts again, and the reject is written again (memory)
+                assert link.words[2:3] + link.words[4:13] == [2, 0, *gateway.decision_words(f"{1:032x}")]
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(run())
+    messages = [m for _, m in rows(box) if m["verdict"] == "불합격"]
+    assert [(m["decisionId"], m["reasons"]) for m in messages] == [(f"{1:032x}", ["second_frame"] if fault == "ambiguous" else [])]
+    assert (health.data["lastResult"], health.data["lastDecisionId"], health.data["rejects"]) == (2, f"{1:032x}", 1)
+
+
+# ------------------------------------------------------------------ passes that were none on the line
+
+
+def reports(server):
+    return [(r["requestKey"], r["reason"]) for r in server.reports]
+
+
+def test_a_pass_that_was_not_delivered_is_reported_until_the_server_confirms(tmp_path, server):
+    client = Client(server.url, "fixture", retries=0)
+    server.old = True
+    decision = client.inspect_bytes(frame(1, "pass"), "1.jpg", request_id="run-1-1", part_id="1")
+    open_passes = gateway.Undelivered(tmp_path, client.not_delivered)
+    open_passes.hold("run-1-1", decision.decision_id)
+    assert (tmp_path / "undelivered" / "run-1-1.json").exists()
+    server.mode = "unavailable"
+    open_passes.refused("run-1-1", "plc_not_accepted")
+    wait(lambda: len(server.reports) >= 3)
+    assert open_passes.waiting() == 1 and server.records[0]["final"] == "합격"
+    server.mode = "ok"
+    wait(lambda: not open_passes.waiting())
+    assert set(reports(server)) == {("run-1-1", "plc_not_accepted")} and server.records[0]["final"] == "재검"
+    wait(lambda: not list((tmp_path / "undelivered").iterdir()))
+
+
+def test_a_server_without_the_call_is_not_flooded_and_one_refusal_holds_up_nobody(tmp_path, monkeypatch):
+    monkeypatch.setattr(gateway.Undelivered, "RETRY", .2)
+    answer, asked = {"status": 404}, []
+
+    def report(token, decision_id, reason):
+        asked.append(token)
+        return 409 if token == "part-0" else answer["status"]
+
+    passes = gateway.Undelivered(tmp_path, report)
+    began = time.monotonic()
+    for part in range(40):
+        passes.hold(f"part-{part}", f"{part:032x}")
+        passes.refused(f"part-{part}", "capture_unproven")
+    time.sleep(.5)
+    # Every one of them is kept, and the calls do not grow with their number.
+    assert passes.waiting() + len(passes.aside) == 40 and len(asked) <= (time.monotonic() - began) / .2 + 1
+    wait(lambda: len(list((tmp_path / "undelivered").glob("*.json"))) == 40)
+    answer["status"] = 200
+    wait(lambda: not passes.waiting())
+    assert list(passes.aside) == ["part-0"] and asked.count("part-0") == 1   # 409: put aside, not asked again
+
+
+def test_a_pass_the_plc_took_is_not_reported_and_one_left_open_by_a_crash_is(tmp_path, server):
+    client = Client(server.url, "fixture", retries=0)
+    server.old = True
+    first = gateway.Undelivered(tmp_path, client.not_delivered)
+    for part in (1, 2):
+        decision = client.inspect_bytes(frame(part, "pass"), "1.jpg", request_id=f"run-1-{part}", part_id=str(part))
+        first.hold(f"run-1-{part}", decision.decision_id)
+    first.settled("run-1-1")
+    wait(lambda: [p.name for p in (tmp_path / "undelivered").iterdir()] == ["run-1-2.json"])
+    second = gateway.Undelivered(tmp_path, client.not_delivered)    # the first one ended without a word on part 2
+    (tmp_path / "undelivered" / "torn.json").write_text("{", encoding="utf-8")
+    second.startup()
+    wait(lambda: server.reports and not second.waiting())
+    assert reports(server) == [("run-1-2", "restart")]
+    assert [r["final"] for r in server.records] == ["합격", "재검"]
+
+
+def test_markers_are_pruned_and_photos_in_the_same_folder_are_not(tmp_path):
+    folder = tmp_path / "discarded"
+    folder.mkdir()
+    for i in range(6):
+        (folder / f"{i}.ambiguous").write_text("x")
+        (folder / f"{i}.jpg").write_bytes(b"photo of an earlier version")
+    gateway.prune(folder, 2)
+    assert len(list(folder.glob("*.jpg"))) == 6 and len(list(folder.glob("*.ambiguous"))) == 2
+
+
+# ------------------------------------------------------------------ what the server refuses
+
+
+class Answers:
+    """A server that answers every request with `status` (and `code`), and counts them."""
+
+    def __init__(self, status=422, code=None):
+        self.status, self.code, self.asked, self.reported = status, code, [], []
+
+    def inspect_bytes(self, data, name, *, request_id, part_id=None, **_):
+        self.asked.append((request_id, data))
+        if self.status == 200:
+            return replace(passed(1), verdict="불합격", decision_id=hashlib.md5(data).hexdigest(), part_id=part_id)
+        reason = f"http_{self.status}" if self.status < 429 else "server_unavailable"
+        return replace(Decision.review(reason), refusal=self.code)
+
+    def not_delivered(self, token, decision_id, reason):
+        self.reported.append(token)
+        return self.status
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    for name, value in (("LOOK", .01), ("RETRY", .02), ("PACE", .005)):
+        monkeypatch.setattr(gateway.Unattributed, name, value)
+    for name, value in (("LOOK", .01), ("RETRY", .02)):
+        monkeypatch.setattr(gateway.Undelivered, name, value)
+
+
+@pytest.fixture
+def run(tmp_path, quick):
+    made = []
+
+    def start(client):
+        made.append(gateway.Inspector(client, gateway.SpoolFrames(tmp_path)))
+        made[-1].startup()
+        return made[-1]
+
+    yield start
+    for item in made:
+        item.apart.stop.set()
+
+
+def lay(folder, name, data):
+    (folder / "unattributed").mkdir(exist_ok=True)
+    (folder / "unattributed" / name).write_bytes(data)
+
+
+@pytest.mark.parametrize("name", ["상부 12.jpg", "카메라 " + "가" * 55 + " 7.jpg", "a b" * 60 + ".jpg"])
+def test_any_file_name_gives_a_key_the_server_takes(tmp_path, run, name):
+    server = Answers(200)
+    lay(tmp_path, name, frame(1))
+    inspect = run(server)
+    wait(lambda: server.asked)
+    assert re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", server.asked[0][0])
+    wait(lambda: (tmp_path / "inspected" / name).exists())
+    assert inspect.unattributed_rejects()[0][1] == name[:-4]
+
+
+def test_a_photo_named_as_long_as_a_folder_can_hold_stops_nothing(tmp_path, quick):
+    """Put aside it would get a prefix and no longer fit: the gateway would not start, nor close the part."""
+    template = str(tmp_path / ("가" * 80 + "{trigger}.jpg"))
+    first = gateway.TemplateFrames(template, 5).path(12)
+    first.write_bytes(frame(1))
+    server = Answers(200)
+    inspect = gateway.Inspector(server, gateway.TemplateFrames(template, 5))
+    inspect.startup()
+    try:
+        wait(lambda: server.asked)
+        assert server.asked[0][1] == frame(1)
+        first.write_bytes(frame(2))
+        inspect.discard(12)
+        wait(lambda: len(server.asked) == 2)
+        wait(lambda: len(list((tmp_path / "inspected").iterdir())) == 2)
+        # In bytes, as Linux counts them; macOS counts characters.
+        assert all(len(os.fsencode(path.name)) <= 255 for path in (tmp_path / "inspected").iterdir())
+    finally:
+        inspect.apart.stop.set()
+
+
+def test_a_new_photo_under_a_used_name_never_gets_the_earlier_answer(tmp_path, run):
+    server = Answers(200)
+    inspect = run(server)
+    for part in (1, 2):
+        lay(tmp_path, "cam 1.jpg", frame(part))
+        wait(lambda: len(server.asked) == part and inspect.waiting()["unattributed"] == 0)
+    assert len({key for key, _ in server.asked}) == 2
+    assert [data for _, data in server.asked] == [frame(1), frame(2)]
+
+
+def test_a_waiting_photo_is_never_overwritten_by_one_of_the_same_name(tmp_path):
+    frames = gateway.SpoolFrames(tmp_path)
+    lay(tmp_path, "run-1-1.jpg", frame(1))
+    (tmp_path / "run-1-1.jpg").write_bytes(frame(2))
+    frames.startup()
+    assert {path.read_bytes() for path in (tmp_path / "unattributed").iterdir()} == {frame(1), frame(2)}
+
+
+@pytest.mark.parametrize("status,code", [(409, "idempotency_conflict"), (422, None), (413, "too_large"), (400, None)])
+def test_a_refused_photo_is_put_aside_counted_and_sent_again_by_hand(tmp_path, run, status, code):
+    server = Answers(status, code)
+    lay(tmp_path, "a 1.jpg", frame(1))
+    inspect = run(server)
+    wait(lambda: inspect.waiting()["refusedPhotos"] == 1)
+    time.sleep(.2)
+    shown = inspect.waiting()
+    assert len(server.asked) == 1 and shown["unattributed"] == 0 and shown["sendingStopped"] is None
+    assert shown["refusedReason"] == " ".join(filter(None, (f"http_{status}", code)))
+    assert (tmp_path / "unattributed" / "a 1.jpg").read_bytes() == frame(1)
+    # The next run knows it, and another photo is not held up.
+    inspect.apart.stop.set()
+    server = Answers(200)
+    lay(tmp_path, "b 1.jpg", frame(2))
+    inspect = run(server)
+    wait(lambda: server.asked)
+    time.sleep(.1)
+    assert [data for _, data in server.asked] == [frame(2)] and inspect.waiting()["refusedPhotos"] == 1
+    assert refusals.send_again(tmp_path) == 1
+    wait(lambda: len(server.asked) == 2)
+    assert server.asked[1][1] == frame(1)
+    wait(lambda: inspect.waiting()["refusedPhotos"] == 0 and not list((tmp_path / "unattributed").iterdir()))
+
+
+def test_a_refused_photo_that_is_replaced_or_removed_is_forgotten(tmp_path, run):
+    server = Answers(422)
+    lay(tmp_path, "a.jpg", frame(1))
+    inspect = run(server)
+    wait(lambda: inspect.waiting()["refusedPhotos"] == 1)
+    server.status = 200
+    lay(tmp_path, "a.jpg", frame(2) + b"longer")
+    wait(lambda: len(server.asked) == 2)
+    wait(lambda: inspect.waiting()["refusedPhotos"] == 0)
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_refused_key_stops_the_sending_and_moves_no_photo(tmp_path, run, status):
+    server = Answers(status)
+    for number in range(5):
+        lay(tmp_path, f"{number}.jpg", frame(number))
+    inspect = run(server)
+    wait(lambda: inspect.waiting()["sendingStopped"] == f"http_{status}")
+    inspect.undelivered.hold("run-1-1", "0" * 32)
+    inspect.undelivered.refused("run-1-1", "restart")
+    time.sleep(.2)
+    shown = inspect.waiting()
+    assert len(server.asked) == 1 and not server.reported
+    assert (shown["unattributed"], shown["undelivered"], shown["refusedPhotos"], shown["refusedReports"]) == (5, 1, 0, 0)
+    assert len(list((tmp_path / "unattributed").iterdir())) == 5 and not (tmp_path / "refused").exists()
+    # A part of the line is answered again: the key is good.
+    server.status = 200
+    part = gateway.Part(9, "run-1-9", time.monotonic() + 2)
+    inspect.arm(part)
+    (tmp_path / "run-1-9.jpg").write_bytes(frame(9))
+    inspect(part)
+    inspect.close(part)
+    wait(lambda: inspect.waiting()["unattributed"] == 0 and server.reported)
+
+
+def test_a_part_whose_key_is_refused_gets_no_pass_and_says_so_at_once(tmp_path, quick):
+    inspect = gateway.Inspector(Answers(401), gateway.SpoolFrames(tmp_path))   # nothing is sent apart yet
+    part = gateway.Part(9, "run-1-9", time.monotonic() + 2)
+    inspect.arm(part)
+    (tmp_path / "run-1-9.jpg").write_bytes(frame(9, "pass"))
+    decision = inspect(part)
+    assert decision.verdict == "재검" and inspect.waiting()["sendingStopped"] == "http_401"
+    assert (tmp_path / "unattributed" / "run-1-9.jpg").exists()
+
+
+def test_a_state_of_the_project_puts_no_photo_aside(tmp_path, run):
+    server = Answers(409, "model_not_designated")
+    lay(tmp_path, "a.jpg", frame(1))
+    inspect = run(server)
+    wait(lambda: len(server.asked) >= 2)
+    assert inspect.waiting()["refusedPhotos"] == 0 and inspect.waiting()["sendingDelayed"] == "http_409"
+    server.status = 200
+    wait(lambda: inspect.waiting()["unattributed"] == 0)
+
+
+@pytest.mark.parametrize("status", [409, 422])
+def test_a_refused_report_is_put_aside_and_sent_again_by_hand(tmp_path, quick, status):
+    server = Answers(status)
+    passes = gateway.Undelivered(tmp_path, server.not_delivered)
+    passes.hold("run-1-1", "0" * 32)
+    passes.refused("run-1-1", "restart")
+    wait(lambda: passes.refusals.summary()["refusedReports"] == 1)
+    time.sleep(.15)
+    assert server.reported == ["run-1-1"] and not passes.waiting()
+    again = gateway.Undelivered(tmp_path, server.not_delivered)   # the next run
+    again.startup()
+    time.sleep(.15)
+    assert server.reported == ["run-1-1"] and not again.waiting()
+    server.status = 200
+    refusals.send_again(tmp_path)
+    wait(lambda: not list((tmp_path / "undelivered").iterdir()))
+    assert set(server.reported[1:]) == {"run-1-1"}
+
+
+def test_photos_of_production_and_of_a_commissioning_run_never_mix(tmp_path, quick, monkeypatch):
+    """The server records a request of a run apart: a production reject would be lost there, a trial photo would
+    stand among the parts."""
+    sent = []
+
+    def restart(commissioning, status=200):
+        server = Answers(status)
+        server.commissioning = commissioning
+        inspect = gateway.Inspector(server, gateway.SpoolFrames(tmp_path))
+        inspect.startup()
+        try:
+            if status == 200:
+                wait(lambda: inspect.waiting()["unattributed"] == 0)
+            time.sleep(.1)
+        finally:
+            inspect.apart.stop.set()
+            time.sleep(.05)
+        if status == 200:
+            sent.extend((commissioning, data) for _, data in server.asked)
+
+    run, other = "a" * 16, "b" * 16
+    lay(tmp_path, "line 1.jpg", frame(1))             # waits while the server is away
+    (tmp_path / "x-1-2.jpg").write_bytes(frame(2))    # left by the production gateway
+    restart(None, 503)
+    restart(run, 503)
+    lay(tmp_path, "trial.jpg", frame(3))
+    restart(run)                                      # the restart trial of the same run: its photo is still wanted
+    assert sent == [(run, frame(3))]
+    lay(tmp_path, "trial.jpg", frame(4))
+    restart(other)                                    # another run, then production: not the photo of the first one
+    lay(tmp_path, "line 1.jpg", frame(5))
+    restart(None)
+    assert sorted(sent[1:], key=lambda entry: entry[1]) == [(None, frame(1)), (None, frame(2))]
+    assert {path.read_bytes() for path in (tmp_path / "inspected").iterdir()} == {frame(n) for n in range(1, 6)}
+    # Interrupted after the photos were sorted and before the mode was noted: nothing is given up.
+    lay(tmp_path, "line 6.jpg", frame(6))
+    monkeypatch.setattr(gateway, "replace_file", lambda source, target, real=gateway.replace_file: (
+        (_ for _ in ()).throw(OSError("stopped")) if str(target).endswith("commissioning.json") else real(source, target)))
+    with pytest.raises(OSError, match="stopped"):
+        restart(run)
+    monkeypatch.undo()
+    monkeypatch.setattr(gateway.Unattributed, "LOOK", .01)
+    restart(None)
+    assert sent[-1] == (None, frame(6))
+
+
+def test_photos_that_fail_leave_the_requests_of_the_minute_to_the_parts(tmp_path, monkeypatch):
+    """120 requests a minute for the key. Before, every waiting photo was sent in every round."""
+    now, pauses = [0.0], []
+
+    class Clock:
+        """The pauses of the sending thread, without waiting."""
+        def __init__(self, end):
+            self.end = end
+
+        def wait(self, seconds):
+            pauses.append(seconds)
+            now[0] += seconds
+            return self.is_set()
+
+        def is_set(self):
+            return now[0] >= self.end
+
+    for number in range(200):
+        lay(tmp_path, f"{number:03}.jpg", frame(number))
+    for status, most in ((503, 5), (200, 21)):
+        now[0], server = 0.0, Answers(status)
+        apart = gateway.Unattributed(tmp_path, server)
+        apart.stop = Clock(60)
+        apart._run()
+        assert 3 <= len(server.asked) <= most, (status, len(server.asked))
+        if status == 503:   # another photo each time: one that always fails holds up nobody
+            assert len({key for key, _ in server.asked}) == len(server.asked)

@@ -4,7 +4,7 @@ import { exportFileName, reportNumber } from './download';
 describe('exportFileName', () => {
   it('같은 분에 발급해도 서버 문서 번호로 구별하고 긴 프로젝트 이름 뒤에 번호와 형식을 유지한다', () => {
     const at = new Date(2026, 11, 12, 1, 48);
-    const kind = '시험 검사 보고서 · 현장 판정 아님';
+    const kind = '비운영 검사 보고서 · 현장 판정 아님';
     const ids = ['0a1b2c3d4e', '0a1b2c3d4f'].map((id) => reportNumber(id.padEnd(32, '0')));
     expect(ids).toEqual(['RPT-0A1B2C3D4E', 'RPT-0A1B2C3D4F']);
     const files = ids.map((number) =>
