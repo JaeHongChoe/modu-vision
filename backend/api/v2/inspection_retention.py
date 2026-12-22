@@ -5,6 +5,9 @@ path, and its size, modification time, file number and content are those of the 
 the file which is checked is the file which is removed, it first gets a private name. A file somebody publishes under
 the old name meanwhile is not touched.
 
+A period applies only to copies written after it was set. A shorter one, or one after a time without any, must not
+delete at once what people kept under the earlier setting.
+
 Everything else stays, is counted per output folder with the reason, and is shown to the administrator.
 """
 from collections import Counter
@@ -39,7 +42,7 @@ DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW if os.name == "posix" e
 FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK if os.name == "posix" else 0
 BATCH = 200
 SURVEY_SECONDS = 86400
-LEFT = {"not_expired": "기한 전", "changed": "기록한 뒤 내용이나 파일이 바뀜", "input": "입력 폴더 안",
+LEFT = {"not_expired": "기한 전", "before_period": "보관 기한을 정하기 전에 저장", "changed": "기록한 뒤 내용이나 파일이 바뀜", "input": "입력 폴더 안",
         "folder_changed": "출력 폴더가 다른 폴더로 바뀜", "unavailable": "읽거나 지울 수 없음"}
 
 
@@ -185,8 +188,9 @@ def stat_is_link_or_file(output, path):
     return False
 
 
-def sweep(db, registration, output, fd, cutoff, inputs=(), stop=lambda: False):
-    """Delete the recorded copies of one registration written up to ``cutoff``. ``fd`` is its opened output folder."""
+def sweep(db, registration, output, fd, cutoff, inputs=(), stop=lambda: False, *, since):
+    """Delete the recorded copies of one registration written after ``since`` (when the period was set) and up to
+    ``cutoff``. ``fd`` is its opened output folder."""
     report, inputs = Report(), Inputs(inputs)
     own = (registration, str(output))
     root_ino = os.fstat(fd).st_ino
@@ -196,14 +200,15 @@ def sweep(db, registration, output, fd, cutoff, inputs=(), stop=lambda: False):
     # The output folder itself was replaced, or another volume is connected there: nothing in it is the server's.
     report.left["folder_changed"] = db.execute(
         "select count(*) from copies where registration=? and output=? and root_ino<>?", (*own, root_ino)).fetchone()[0]
-    report.left["not_expired"] = db.execute(
-        "select count(*) from copies where registration=? and output=? and root_ino=? and written_at>? and aside is null",
-        (*own, root_ino, cutoff)).fetchone()[0]
+    report.left["before_period"], report.left["not_expired"] = db.execute(
+        """select count(*) filter(where written_at<=?), count(*) filter(where written_at>? and written_at>?)
+           from copies where registration=? and output=? and root_ino=? and aside is null""",
+        (since, since, cutoff, *own, root_ino)).fetchone()
     after = ""
     while not stop():
         rows = db.execute("""select * from copies where registration=? and output=? and root_ino=?
-                             and (written_at<=? or aside is not null) and path>? order by path limit ?""",
-                          (*own, root_ino, cutoff, after, BATCH)).fetchall()
+                             and (written_at>? and written_at<=? or aside is not null) and path>? order by path limit ?""",
+                          (*own, root_ino, since, cutoff, after, BATCH)).fetchall()
         if not rows:
             break
         after = rows[-1]["path"]
@@ -216,8 +221,9 @@ def sweep(db, registration, output, fd, cutoff, inputs=(), stop=lambda: False):
         settled, kept = [], []
         for row in todo:
             try:
-                if row["written_at"] > cutoff and not _still_aside(fd, row["aside"]):
-                    raise Kept("not_expired")  # an interrupted check got no further than the record of a private name
+                if not since < row["written_at"] <= cutoff and not _still_aside(fd, row["aside"]):
+                    # An interrupted check got no further than the record of a private name.
+                    raise Kept("before_period" if row["written_at"] <= since else "not_expired")
                 if inputs.hold(Path(output) / row["path"]):
                     raise Kept("input")
                 _remove(fd, row, inputs, names[row["path"]])
@@ -233,7 +239,7 @@ def sweep(db, registration, output, fd, cutoff, inputs=(), stop=lambda: False):
             db.executemany("delete from copies where registration=? and path=?", ((registration, path) for path in settled))
             db.executemany("update copies set aside=null where registration=? and path=?",
                            ((registration, path) for path in kept))
-    _remove_empty_folders(db, own, root_ino, fd, cutoff, inputs)
+    _remove_empty_folders(db, own, root_ino, fd, since, cutoff, inputs)
     return report
 
 
@@ -244,11 +250,12 @@ def _still_aside(output, aside):
         return True
 
 
-def _remove_empty_folders(db, own, root_ino, output, cutoff, inputs):
+def _remove_empty_folders(db, own, root_ino, output, since, cutoff, inputs):
     """A folder the server made for one set of copies goes with its last copy. rmdir refuses one that holds anything."""
     done = []
-    for row in db.execute("""select path,ino from folders where registration=? and output=? and root_ino=? and written_at<=?
-                             order by length(path) desc, path""", (*own, root_ino, cutoff)).fetchall():
+    for row in db.execute("""select path,ino from folders where registration=? and output=? and root_ino=?
+                             and written_at>? and written_at<=? order by length(path) desc, path""",
+                          (*own, root_ino, since, cutoff)).fetchall():
         path = PurePosixPath(row["path"])
         if path.is_absolute() or ".." in path.parts or not path.parts or any(p.startswith(".") for p in path.parts):
             continue
@@ -327,16 +334,18 @@ def _marked(folder, name):
         return False
 
 
-def check(request, data, row, inputs, days, stop=lambda: False, survey_due=True):
-    """One output folder: clean it, count what stays, and leave the report the administrator reads."""
+def check(request, data, row, inputs, days, set_at, stop=lambda: False, survey_due=True):
+    """One output folder: clean it, count what stays, and leave the report the administrator reads. ``set_at``: when
+    this server took over the period of ``days``."""
     now = time.time()
     body = dict(checkedAt=now, days=days, removed=0, left={})
     with copy_records.connection(data) as db:
+        since = copy_records.period_since(db, days, set_at)
         try:
             with inspection_folders.registered(request, "output", row["name"]) as opened:
                 output, fd = opened
                 if days:
-                    done = sweep(db, row["id"], output, fd, now - days * 86400, inputs, stop)
+                    done = sweep(db, row["id"], output, fd, now - days * 86400, inputs, stop, since=since)
                     body.update(removed=done.removed, left={key: n for key, n in done.left.items() if n})
                 else:
                     recorded = db.execute("select count(*) from copies where registration=? and output=?",
@@ -379,7 +388,7 @@ def start(app):
     request = Request({"type": "http", "app": app})
     stop = app.state.inspection_shutdown
     data = Path(app.state.project_dir).resolve().parent
-    surveyed, told = {}, {}
+    surveyed, told, set_at = {}, {}, time.time()
 
     def loop():
         while not stop.is_set():
@@ -390,7 +399,7 @@ def start(app):
                     due = time.monotonic() - surveyed.get(row["id"], -SURVEY_SECONDS) >= SURVEY_SECONDS
                     if not days and not due:
                         continue
-                    body = check(request, data, row, inputs, days, stop.is_set, due)
+                    body = check(request, data, row, inputs, days, set_at, stop.is_set, due)
                     if due and "error" not in body:
                         surveyed[row["id"]] = time.monotonic()
                     if body["removed"]:

@@ -39,6 +39,7 @@ create table if not exists folders(
     root_ino integer not null, written_at real not null, primary key(registration, path)) without rowid;
 create table if not exists reports(registration text primary key, name text not null, output text not null,
     body text not null) without rowid;
+create table if not exists period(id integer primary key check(id=1), days integer not null, since real not null);
 """
 
 
@@ -115,6 +116,17 @@ def moved(data, output, before, after):
         logging.getLogger(__name__).exception("옮긴 검사 사본을 기록하지 못했습니다. 이 사본은 자동으로 지우지 않습니다.")
 
 
+def period_since(db, days, set_at):
+    """Since when the period of ``days`` is in force. It applies only to copies written after that. ``set_at``: when
+    this server took it over; that counts when another period, or none, was in force until then."""
+    row = db.execute("select days,since from period").fetchone()
+    if row is None or row["days"] != days:
+        with db:
+            db.execute("insert or replace into period values(1,?,?)", (days, set_at))
+        return set_at
+    return row["since"]
+
+
 def save_report(db, registration, name, output, body):
     """Totals add up over the checks; everything else describes the last one."""
     row = db.execute("select body from reports where registration=?", (registration,)).fetchone()
@@ -140,7 +152,7 @@ class CopyReport(BaseModel):
     removed: int = Field(default=0, ge=0)
     removedTotal: int = Field(default=0, ge=0)
     removedAt: float | None = None
-    # Recorded copies that stay: not_expired, changed, input, folder_changed, unavailable.
+    # Recorded copies that stay: not_expired, before_period (written before the period was set), changed, input, folder_changed, unavailable.
     left: dict[str, int] = Field(default_factory=dict)
     # Files that look like copies but have no record: an earlier release wrote them, or a person moved them.
     unrecorded: int | None = Field(default=None, ge=0)

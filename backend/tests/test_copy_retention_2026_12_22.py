@@ -56,12 +56,12 @@ class Installation:
         row, = (row for row in self.folders() if row["name"] == name)
         return copy_records.Output(self.request, name, row["output"], fd)
 
-    def sweep(self, name="보관함", cutoff=LATER):
+    def sweep(self, name="보관함", cutoff=LATER, since=0):
         folders = self.folders()
         row, = (row for row in folders if row["name"] == name)
         with opened(row["output"]) as fd, copy_records.connection(self.data) as db:
             return inspection_retention.sweep(db, row["id"], row["output"], fd, cutoff,
-                                              [other["input"] for other in folders if other["input"]])
+                                              [other["input"] for other in folders if other["input"]], since=since)
 
     def survey(self, name="보관함"):
         row, = (row for row in self.folders() if row["name"] == name)
@@ -405,6 +405,8 @@ def test_the_hourly_check_reports_what_it_removed_and_left(live, monkeypatch, ca
     older = output / "합격" / f"{'b' * 32}-7-이전.jpg"
     older.parent.mkdir()
     older.write_bytes(b"copy of an earlier release")
+    with copy_records.connection(installation.data) as db:
+        copy_records.period_since(db, int(days), 0)   # in force since before the copies were written
     monkeypatch.setattr(inspection_retention.time, "time", lambda: 2**33)
     with caplog.at_level(logging.WARNING):
         run_loop(installation, monkeypatch, rounds=2)
@@ -419,6 +421,27 @@ def test_the_hourly_check_reports_what_it_removed_and_left(live, monkeypatch, ca
     assert (report.removed, report.removedTotal, report.removedAt) == (0, 1, 2**33)
     assert len(told) == 1 and "보관함" in told[0] and "1장" in told[0]
     assert not any(photo.name in caplog.text for photo in (removed, changed, older))
+
+
+def test_a_period_applies_only_to_copies_written_after_it_was_set(live, monkeypatch):
+    """Set for the first time, shortened, or set again after it was off: what is there already stays and is counted."""
+    installation, output, run = live
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(output.parent))
+    kept, clock = files(output), [2.0**33]
+    monkeypatch.setattr(copy_records.time, "time", lambda: clock[0])   # one clock for the record and for the check
+    for step, days in enumerate(("30", "2", "0", "2")):
+        monkeypatch.setenv("MODU_INSPECTION_COPY_RETENTION_DAYS", days)
+        run_loop(installation, monkeypatch)
+        clock[0] += 1
+        run.copy(run.photos[:1], name=f"다음 사진 {step}")
+        new = [path for path in files(output) if path not in kept]
+        assert len(new) == 1
+        clock[0] += 40 * 86400
+        if step < 3:
+            kept = files(output)   # the next period finds this copy already there
+    run_loop(installation, monkeypatch)   # a restart with the same period does not set it anew
+    report, = copy_records.copy_reports(installation.request).items
+    assert files(output) == kept and report.removed == 1 and report.left == {"before_period": len(kept)}
 
 
 def test_an_output_that_cannot_be_opened_says_so(live, monkeypatch):

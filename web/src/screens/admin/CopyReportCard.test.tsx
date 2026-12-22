@@ -22,7 +22,7 @@ describe('검사 사본 정리', () => {
         removed: 12,
         removedTotal: 1_340,
         removedAt: 1_800_000_000,
-        left: { not_expired: 7, changed: 2, input: 0 },
+        left: { not_expired: 7, before_period: 5, changed: 2, input: 0 },
         unrecorded: 0,
       },
     ];
@@ -30,6 +30,7 @@ describe('검사 사본 정리', () => {
     expect(html).toContain('보관함');
     expect(html).toContain('마지막 점검 12장 · 누적 1,340장');
     expect(html).toContain(M.leftValue(M.reasons.not_expired!, 7));
+    expect(html).toContain(M.leftValue(M.reasons.before_period!, 5));
     expect(html).toContain(M.leftValue(M.reasons.changed!, 2));
     expect(html).not.toContain(M.reasons.input);
     expect(html).not.toContain(M.unrecordedNote);
