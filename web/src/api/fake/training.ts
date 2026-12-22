@@ -240,6 +240,10 @@ function patchEntry(model: string, base: CatalogueModel, task: string): Catalogu
   };
 }
 
+/** 이름표가 3개 이상인 분류: 어느 모델에도 합격선을 정할 수 없다 (backend/api/v2/pass_line.py) */
+export const NO_PASS_LINE =
+  '‘분류 경량형’ 모델에는 합격선을 정할 수 없어 자동 합격이 열리지 않으며, 이름표가 3개 이상이어서 지금은 합격선을 정할 수 있는 모델을 학습할 수 없습니다.';
+
 export function fakeCatalogue(kind: TaskKind): TrainingCatalogue {
   const task = taskOfKind(kind);
   const anomaly = task === 'anomaly';

@@ -157,7 +157,7 @@ export function PassEvidencePanel({
     state === 'goodOnly' || (stored && !collectFirst)
       ? 'photos'
       : state === 'held'
-        ? holdAction(e.reason)
+        ? holdAction(e.reason, e.passLine)
         : 'none';
   const pending =
     act === 'inspections' &&
@@ -169,6 +169,8 @@ export function PassEvidencePanel({
       ? act
       : null;
   const prepare = action === 'inspections' && !project.activeModelId;
+  // 합격선을 정할 수 있는 모델은 학습 설정에서 고른다: 학습 화면의 자동 비교는 다시 다른 종류를 고를 수 있다.
+  const lineRetrain = action === 'retrain' ? e.passLine : undefined;
 
   return (
     <section
@@ -194,6 +196,7 @@ export function PassEvidencePanel({
         </button>
       </div>
 
+      {state === 'held' && e.passLine && <p className="small">{e.passLine.advice}</p>}
       {unavailable && <p className="small evidence-closed">{M.field.deletedReview}</p>}
       {canOperate && stored && (
         <p className="small">{collectFirst ? M.goodOnlyFirst : M.storedFirst(stored)}</p>
@@ -238,8 +241,8 @@ export function PassEvidencePanel({
           ) : (
             <Link
               className="btn primary sm"
-              to={`/p/${project.id}/${ACTION[action].path}`}
-              title={ACTION[action].after}
+              to={`/p/${project.id}/${lineRetrain ? 'train/advanced/settings' : ACTION[action].path}`}
+              title={lineRetrain?.advice ?? ACTION[action].after}
             >
               {ACTION[action].label}
             </Link>
@@ -639,8 +642,9 @@ function ProjectHeldFromDetail({
 }
 
 /** 서버가 받지 않는 사유는 설정 화면에서도 원인과 다음 행동을 함께 설명한다. */
-export function refusalReason(reason: string): string {
+export function refusalReason(reason: string, passLine?: PassEvidence['passLine']): string {
   const refusal = M.actions.releaseRefused;
+  if (passLine) return `${passLine.advice} ${refusal.other}`;
   if (Object.hasOwn(refusal, reason)) return refusal[reason as keyof typeof refusal];
   const why = Object.hasOwn(M.reason, reason) ? M.reason[reason] : null;
   if (why && isModelStop(reason)) return why;
@@ -677,7 +681,7 @@ export function AutoPassRelease({ project }: { project: Project }) {
     state === 'held' && !reasonOk && e.reason !== null
       ? project.task === 'anomaly'
         ? M.actions.noException
-        : refusalReason(e.reason)
+        : refusalReason(e.reason, e.passLine)
       : null;
   const revision =
     e.releaseRevision ??

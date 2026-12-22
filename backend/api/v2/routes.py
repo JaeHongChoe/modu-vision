@@ -34,7 +34,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from backend.assistant.catalogue import policy
-from backend.api.v2 import anomaly, detection, durations, import_files, moves, photo_pages, receiving, segmentation, splits, store, training_options, search_jobs
+from backend.api.v2 import anomaly, detection, durations, import_files, moves, pass_line, photo_pages, receiving, segmentation, splits, store, training_options, search_jobs
 from backend.api.v2.errors import ApiV2Error, from_http, not_available, not_found
 from . import response_models as output
 from .access import DefaultRole
@@ -1788,11 +1788,8 @@ def _training_request(request: Request, project: dict, speed: str, patch=False, 
         if any(p.get("label") and not p.get("split") for p in state["photos"].values()):
             state = {**state, "photos": {pid: dict(p) for pid,p in state["photos"].items()}}
             store.assign_splits(state)
-        train = [p["label"] for p in state["photos"].values() if p.get("label") and p.get("split") == "train"]
-        labels = set(train)
-        eligible = (len(labels) == 2 and len(store.all_labels(state)) == 2
-                    and len(train) <= training_options.FROZEN_BINARY_MAX_TRAIN_PHOTOS)
-        if model == "frozen_resnet18" or (model is None and eligible):
+        labels = {p["label"] for p in state["photos"].values() if p.get("label") and p.get("split") == "train"}
+        if model == "frozen_resnet18" or pass_line.default_refusal(state) is None:
             device = _getitune_device(request, "MODU_ANOMALY_PYTHON")
             from .verdict import project_normal_classes
             normal = sorted(project_normal_classes(labels, state))
@@ -1902,6 +1899,8 @@ def training_estimate(project_id: str, request: Request, speed: Literal["fast","
                 trainingDevice=device, **checks, designationBlocker=_designation_blocker(init),
                 largePhotos=_large_photos(project, state),
                 heldOutOutlook=splits.held_out_outlook(project["task"], state),
+                **(pass_line.before_default(state) if project["task"] == "classification"
+                   and _training_profile(request) not in ("legacy", "smoke") else {}),
                 conflictingDuplicates=duplicate_labels.conflicts(project, state))
 
 
@@ -1937,14 +1936,15 @@ def _training_preview(request, project, body, *, preview_split=True):
         is_patch = bool(body.advanced and body.advanced.model in training_options.PATCH_MODELS)
         config = _training_request(request, {**project, "source_dataset_dir": str(store.photos_dir(project))},
                                    body.speed, patch=is_patch, detection_geometry=geometry,
-                                   model=(body.advanced.model or "recipe") if body.advanced else None, input_state=state)
+                                   model=training_options.requested_model(project["task"], body.advanced), input_state=state)
         defaults = config.config_overrides or {}
         options = None
         if body.advanced is not None:
             if defaults.get("engine") not in ("getitune", "anomalib"):
                 training_options.invalid("제품 엔진에서만 고급 학습을 사용할 수 있습니다.")
-            options = training_options.resolve(project["task"], body.advanced, defaults,
-                                               defaults["getitune_device"], enforce_memory=False)
+            if not training_options.trains_plainly(project["task"], body.advanced, defaults):
+                options = training_options.resolve(project["task"], body.advanced, defaults,
+                                                   defaults["getitune_device"], enforce_memory=False)
         return state, defaults, options, is_patch
 
 
@@ -1985,6 +1985,8 @@ def _preflight(request, project, body):
                 designationBlocker=_designation_blocker(init),
                 largePhotos=_large_photos(project, state, options),
                 heldOutOutlook=splits.held_out_outlook(project["task"], state),
+                passLineNotice=pass_line.before_training(state, (options or {}).get("model") or defaults.get("backbone"))
+                if project["task"] == "classification" else None,
                 status=("fits" if memory["fits"] else "insufficient") if memory else
                        "cpu" if device == "cpu" else "not_estimated")
 
@@ -2097,11 +2099,6 @@ def _prepare_split(project, state, advanced):
 from . import model_manifests
 
 
-def _one_button(project, advanced):
-    """An empty option set in a detection search is the one-button automatic setting (dense_auto)."""
-    return project["task"] == "detection" and not advanced.model_dump(exclude_none=True)
-
-
 def _start_training(request: Request, project: dict, speed: str, advanced=None, validation_only=False, search_id=None, *, child_id, recorded_state) -> dict:
     from backend.api import routes_training
     from . import lifecycle, training_preparation
@@ -2161,7 +2158,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     if not any(job["kind"] == "import" and (job.get("revision") or job.get("kept")) for job in state["jobs"].values()):
         raise ApiV2Error(409, "import_not_finished", "사진 가져오기가 아직 끝나지 않았습니다.")
     config = _training_request(request, {**project, "source_dataset_dir": str(source)}, speed, patch=bool(advanced and advanced.model in training_options.PATCH_MODELS),
-                               model=(advanced.model or "recipe") if advanced and not _one_button(project, advanced) else None,
+                               model=training_options.requested_model(project["task"], advanced),
                                input_state=state)
     if advanced is not None:
         training_options.configure(request, project, source, state, advanced, config, validation_only)
@@ -2201,7 +2198,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
                   splitCounts={k:sum(p.get("split")==k for p in state["photos"].values()) for k in ("train","val","test")},
                   reviewedBy=sorted({p["reviewedBy"] for p in state["photos"].values()
                                      if p.get("split") and p.get("reviewedBy")}),
-                  durationBasis={**_duration_basis(request,project,state,speed), **({"advanced": config.config_overrides["advanced"]} if advanced else {}),
+                  durationBasis={**_duration_basis(request,project,state,speed), **({"advanced": given} if advanced and (given := config.config_overrides["advanced"]) else {}),
                                  **({"validationOnly": True} if validation_only else {})},
                   created_by=getattr(request.state, "team_actor", {}).get("username", "process-token"))
     if state.get("enhancementRecipe"):
@@ -2851,7 +2848,7 @@ def _evidence_view(model_id, facts, target):
                 independentDefects=n, independentMisses=misses, caught=n-misses,
                 **{key: facts.get(key) for key in ("reason", "missRateUpper95", "additionalZeroMissDefectsNeeded",
                    "autoOkOverride", "onlyGoodCalibration", "targetReviewShare", "validationReviewRanking",
-                   "fieldEvidence", "reentryEvidence", "verified", "closedAgainReason")},
+                   "fieldEvidence", "reentryEvidence", "verified", "closedAgainReason", "passLine")},
                 validationDefects=(facts.get("fieldConfig") or {}).get("validationDefects", n),
                 validationMisses=(facts.get("fieldConfig") or {}).get("validationMisses", misses),
                 threshold=facts.get("effectiveThreshold", facts.get("threshold")))

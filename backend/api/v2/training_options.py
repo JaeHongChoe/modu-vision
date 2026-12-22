@@ -352,13 +352,18 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
                             typicalUse=(f"이름표가 2개이고 학습 사진이 {FROZEN_BINARY_MAX_TRAIN_PHOTOS:,}장 이하일 때 기본으로 사용합니다. "
                                         "미리 학습한 특징은 그대로 두고 두 종류를 구분하는 마지막 단계만 학습합니다. "
                                         "사진이 더 많거나 이름표가 3개 이상이면 분류 경량형을 기본으로 사용합니다. "
+                                        "설정에서는 사진을 나누는 분할 비율만 바꿀 수 있습니다. "
                                         "이어 학습은 지원하지 않습니다. 결과와 재검 사진에 모델이 본 곳을 표시합니다."),
                             engineAvailable=Path(os.getenv("MODU_ANOMALY_PYTHON", "")).is_file(),
-                            trainable=installed, ranges={}, defaults={}, pretrainedAvailable=available("resnet18.a1_in1k"),
+                            trainable=installed, ranges=dict(splitRatios=[0, 1]),
+                            defaults=dict(splitRatios=entries[0]["defaults"]["splitRatios"]), pretrainedAvailable=available("resnet18.a1_in1k"),
                             pretrainedChoices=[True], warmStart=False, augmentationLevels=None, measurement=None,
                             codeLicence=dict(status="approved", name="Apache-2.0 / BSD-3-Clause",
                                              source="https://github.com/scikit-learn/scikit-learn/blob/main/COPYING"),
                             weightLicence=dict(status="approved", name="Apache-2.0", source=SOURCES["resnet18.a1_in1k"])))
+        from . import pass_line
+        for entry in entries:
+            entry["passLineNotice"] = pass_line.before_training(state, entry["model"])
     return dict(task=task, default=default, models=entries)
 
 
@@ -428,6 +433,30 @@ def rfdetr_ranges():
     return dict(inputSize=[384], epochs=[1, 200], batchSize=[2, 32], splitRatios=[0, 1])
 
 
+def keeps_default(task, advanced):
+    """Whether this request trains exactly what a start without options trains: it names no option, or only the shares
+    of the split. Shares place photos; they never choose the kind of model. The seed of a classification split goes
+    with its shares; in the other tasks a seed also starts the training itself and stays an option of its own."""
+    given = set(advanced.model_dump(exclude_none=True))
+    if not given:
+        return task == "detection"  # an empty set in a detection search is the one-button setting (dense_auto)
+    return "splitRatios" in given and given <= ({"splitRatios", "seed"} if task == "classification" else {"splitRatios"})
+
+
+def trains_plainly(task, advanced, defaults):
+    """Whether the request adds nothing to ``defaults``, the engine settings of the default training. A seed given with
+    the shares still starts a fine-tuned classifier; the frozen one has nothing to start."""
+    return keeps_default(task, advanced) and (advanced.seed is None or bool(defaults.get("frozen_backbone")))
+
+
+def requested_model(task, advanced):
+    """The ``model`` of ``routes._training_request``: None asks for the default kind, "recipe" for the first recipe of
+    the task, which is what every other option without a named model trains."""
+    if advanced is None or keeps_default(task, advanced):
+        return None
+    return advanced.model or "recipe"
+
+
 def _validate_model_name(task, model):
     if model in catalogue_recipes(task) or (task != "anomaly" and model in PATCH_MODELS):
         return
@@ -441,9 +470,15 @@ def resolve(task, options, defaults, device, *, enforce_memory=True):
     model = values.pop("model", MODELS[task][0])
     _validate_model_name(task, model)
     if model == "frozen_resnet18" and task == "classification":
-        if values not in ({}, {"pretrained": True}) or not frozen_available():
-            invalid("동결 분류기는 서버 가중치가 필요하며 학습 옵션을 지원하지 않습니다.")
-        return dict(model=model, pretrained=True)
+        # The shares place photos and leave this classifier as it is; the seed belongs to them.
+        if (set(values) - {"pretrained", "splitRatios", "seed"} or values.get("pretrained") is False
+                or ("seed" in values and "splitRatios" not in values) or not frozen_available()):
+            invalid("빠른 분류는 서버 가중치가 필요하며 분할 비율 외의 학습 설정을 지원하지 않습니다.")
+        for key, (low, high) in dict(splitRatios=[0, 1], seed=[0, 2147483647]).items():
+            given = values.get(key, low)
+            if any(not low <= item <= high for item in (given if isinstance(given, list) else [given])):
+                invalid(f"{key}: 허용 범위 {low}–{high}")
+        return dict(values, model=model, pretrained=True)
     if model == "oriented_yolox_tiny" and values.get("warmStart"):
         invalid("회전 모델은 처음부터 학습합니다.")
     native_obb = model == "rfdetr_nano_obb" and task == "detection"
@@ -1219,6 +1254,10 @@ def configure(request, project, source, state, advanced, config, validation_only
     defaults = config.config_overrides or {}
     if defaults.get("engine") not in ("getitune", "anomalib"):
         invalid("제품 엔진에서만 고급 학습을 사용할 수 있습니다.")
+    if trains_plainly(project["task"], advanced, defaults):
+        # Shares alone, or the one-button setting of a detection search (dense_auto): the default training as it is.
+        defaults.update(validation_only=validation_only, advanced={})
+        return
     resolved = resolve(project["task"], advanced, defaults, defaults["getitune_device"], enforce_memory=False)
     if project["task"] == "classification":
         names = sorted(
@@ -1285,10 +1324,7 @@ def configure(request, project, source, state, advanced, config, validation_only
         ):
             invalid("이전 모델의 클래스 순서, 레시피 또는 입력 계약이 다릅니다.")
     defaults["validation_only"] = validation_only
-    # An empty request in a detection search keeps the measured one-button setting (dense_auto)
-    # instead of fixing the recipe's defaults as explicit options.
-    one_button = project["task"] == "detection" and not advanced.model_dump(exclude_none=True)
-    defaults["advanced"] = {} if one_button else resolved
+    defaults["advanced"] = resolved
     if "pretrained_weights" in defaults and not resolved["pretrained"] and (
         advanced.pretrained is False or advanced.warmStart or resolved["model"] not in ("yolox_tiny", "segnext_t")
     ):

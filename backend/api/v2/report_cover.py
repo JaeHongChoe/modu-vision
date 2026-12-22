@@ -26,7 +26,7 @@ HELD_REASONS = {
     "calibration_defect_missed": "판정 기준을 정한 사진에서 합격으로 빠져나간 불량이 있습니다.",
     "no_independent_defect_check": "학습과 따로 확인한 불량 사진이 없습니다.",
     "normal_label_changed": "학습 당시와 양품 이름표가 달라 판정 기준을 적용할 수 없습니다.",
-    "no_training_pass_cutoff": "학습 사진만으로 판정 기준을 정할 수 없습니다.",
+    "no_training_pass_cutoff": "모델에 합격선이 없습니다.",
     "confirmed_pass_miss": "합격 후보에서 불량을 확인했습니다. 해당 검사 조건의 놓침 상한이 목표를 넘습니다.",
     "unmeasured_pass_miss": "통계에서 제외된 합격 후보에서 불량을 확인해 자동 합격을 보류했습니다.",
     "overdue_audit": "확인 기한을 넘긴 무작위 표본이 남아 있습니다.",
@@ -916,8 +916,9 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
             line += f" · 놓칠 수 있는 비율의 상한(95% 신뢰수준) {upper:.1f}%"
         basis.append(["현장 확인", line])
     if status == "held":
-        why = reason or held_reason(evidence.get("reason") or policy.get("fieldReason"),
-                                    evidence.get("reentryEvidence") or policy.get("reentryEvidence")) or (
+        why = reason or (evidence.get("passLine") or {}).get("advice") or held_reason(
+            evidence.get("reason") or policy.get("fieldReason"),
+            evidence.get("reentryEvidence") or policy.get("reentryEvidence")) or (
             "저장 평가 기준을 충족하지 못했습니다." if (criterion or {}).get("rule") == "held" else "근거가 부족합니다.")
         basis.append(["보류 사유", why])
     basis.extend(exception_rows(policy, criterion if active else None, person))

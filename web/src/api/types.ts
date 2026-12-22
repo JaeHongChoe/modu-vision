@@ -468,6 +468,10 @@ export interface TrainingPlan {
   largePhotos?: LargePhotoEstimate;
   /** 첫 학습 전에 시험 사진이 되는 불량 수와 필요한 수 */
   heldOutOutlook?: HeldOutOutlook;
+  /** 기본 학습이 합격선을 정할 수 없는 모델을 만들 때의 한 문장 */
+  passLineNotice?: string;
+  /** 자동 비교의 다른 후보만 그런 모델일 때의 한 문장 */
+  comparisonPassLineNotice?: string;
   labelChecks?: TrainingLabelChecks;
   initializationWarning?: string;
   /** 검출·영역 분할이 사전 학습 파일 없이 처음부터 학습하는 까닭 */

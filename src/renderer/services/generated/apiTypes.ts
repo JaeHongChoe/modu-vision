@@ -651,6 +651,7 @@ export type CatalogueModel = {
   augmentationLevels?: {
     [key: string]: string;
   } | null;
+  passLineNotice?: string | null;
   [key: string]: unknown;
 };
 

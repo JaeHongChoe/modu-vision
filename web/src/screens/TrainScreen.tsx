@@ -41,6 +41,7 @@ import {
   DuplicateConflictNote,
   HeldOutNote,
   LargePhotoNote,
+  PassLineNote,
 } from './train/StartChecks';
 import { trainingEstimateSeconds } from '../domain/training';
 import { classificationWarnings } from '../domain/checks';
@@ -341,6 +342,12 @@ function GenericTrainScreen() {
         outlook={plan.data?.heldOutOutlook}
         anomaly={anomaly}
         settingsPath={`/p/${projectId}/train/advanced/settings`}
+      />
+      <PassLineNote
+        notice={
+          plan.data?.passLineNotice ??
+          (maxRuns > 1 ? plan.data?.comparisonPassLineNotice : undefined)
+        }
       />
       {smallStudy}
       {initializationWarning}

@@ -599,6 +599,7 @@ export type CatalogueModel = {
   augmentationLevels?: {
     [key: string]: string;
   } | null;
+  passLineNotice?: string | null;
   [key: string]: unknown;
 };
 
@@ -2776,6 +2777,7 @@ export type OpenWindow = {
 };
 
 export type OperatingEvidence = {
+  passLine?: PassLineAdvice | null;
   passCriterion?: PassCriterion | null;
   registeredUnits?: number | null;
   verifiedOpenedUnits?: number | null;
@@ -2992,6 +2994,12 @@ export type PassCriterionChange = {
   expectedReleaseRevision?: string | null;
   expectedRuleRevision?: number;
   expectedRegionRevision?: number;
+};
+
+export type PassLineAdvice = {
+  cause: "model_kind" | "training_photos";
+  retrain: boolean;
+  advice: string;
 };
 
 export type PatchCandidate = {
@@ -4592,6 +4600,8 @@ export type TrainingEstimateResponse = {
   designationBlocker?: DesignationBlocker | null;
   largePhotos?: LargePhotoEstimate | null;
   heldOutOutlook?: HeldOutOutlook | null;
+  passLineNotice?: string | null;
+  comparisonPassLineNotice?: string | null;
   labelChecks?: TrainingLabelChecks | null;
   initializationWarning?: string | null;
   initializationReason?: "file_missing" | "hash_mismatch" | "disabled" | "server_disabled" | null;
@@ -4619,6 +4629,7 @@ export type TrainingPreflightResponse = {
   designationBlocker?: DesignationBlocker | null;
   largePhotos?: LargePhotoEstimate | null;
   heldOutOutlook?: HeldOutOutlook | null;
+  passLineNotice?: string | null;
   initializationWarning?: string | null;
   initializationReason?: "file_missing" | "hash_mismatch" | "disabled" | "server_disabled" | null;
   device: string;

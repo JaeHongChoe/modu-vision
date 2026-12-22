@@ -14,14 +14,10 @@ import { evidenceState } from './passEvidence';
 export type HoldAction = 'role' | 'retrain' | 'photos' | 'inspections' | 'none';
 
 /**
- * 사진이 원인인 보류: 모델이 불량을 놓쳤거나 합격 기준을 정할 불량 사진이 모자란다. 사진을 더 넣고 다시 학습한다.
+ * 사진이 원인인 보류: 모델이 불량을 놓쳤다. 사진을 더 넣고 다시 학습한다.
  * (다시 학습하면 새 모델이 되어 현장 근거는 처음부터 다시 모은다.)
  */
-const PHOTO_REASONS = new Set([
-  'independent_defect_missed',
-  'calibration_defect_missed',
-  'no_training_pass_cutoff',
-]);
+const PHOTO_REASONS = new Set(['independent_defect_missed', 'calibration_defect_missed']);
 
 /** 현장 근거가 모자라거나 표본 확인이 밀린 보류: 다시 학습이 아니라 현장에서 확인한 검사 결과로 풀린다 */
 const FIELD_REASONS = new Set([
@@ -38,9 +34,15 @@ const FIELD_REASONS = new Set([
  * - 처음부터 학습(scratch_initialization)과 약한 위치(insufficient_localization)는 다시 학습이다.
  * - 현장 근거 부족(miss_bound_exceeded 등)과 표본 기한 초과는 모든 작업에서 검사 결과 확인이다.
  *   자동 합격은 합격선을 고정한 뒤 현장에서 확인한 불량으로만 열리고, 다시 학습하면 근거가 0에서 다시 시작한다.
+ * - 합격선이 없는 모델(no_training_pass_cutoff)은 사진을 더 넣어도 열리지 않는다. 다시 학습해 열 수 있다고 서버가
+ *   알린 때만(passLine.retrain) 다시 학습이고, 그 밖에는 주 단추를 두지 않는다.
  * - 사진이 원인인 사유만 불량 사진 추가다. 그 밖(입력 확인 불가 등)은 주 단추를 두지 않는다.
  */
-export function holdAction(reason: string | null | undefined): HoldAction {
+export function holdAction(
+  reason: string | null | undefined,
+  passLine?: PassEvidence['passLine'],
+): HoldAction {
+  if (reason === 'no_training_pass_cutoff') return passLine?.retrain ? 'retrain' : 'none';
   if (reason === 'normal_label_changed') return 'role';
   if (reason === 'scratch_initialization' || reason === 'insufficient_localization')
     return 'retrain';

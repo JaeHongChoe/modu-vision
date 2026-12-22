@@ -117,6 +117,8 @@ export interface ServerEstimate {
   designationBlocker?: DesignationBlocker | null;
   largePhotos?: LargePhotoEstimate | null;
   heldOutOutlook?: HeldOutOutlook | null;
+  passLineNotice?: string | null;
+  comparisonPassLineNotice?: string | null;
   labelChecks?: TrainingLabelChecks | null;
   initializationWarning?: string;
   initializationReason?: 'file_missing' | 'hash_mismatch' | 'disabled' | 'server_disabled' | null;

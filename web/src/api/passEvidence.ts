@@ -1,4 +1,4 @@
-import type { PassCriterion, ReentryEvidence } from './generated';
+import type { PassCriterion, PassLineAdvice, ReentryEvidence } from './generated';
 
 /**
  * 자동 합격의 근거. 서버의 validationPolicy(분류: 결과·프로젝트, 이상 영역: 결과 사실·프로젝트)를 화면 모양으로 옮긴다.
@@ -34,6 +34,8 @@ export interface PassEvidence {
   releaseRevision?: string;
   regionRevision?: number;
   passCriterion?: Pick<PassCriterion, 'rule'> & Partial<PassCriterion>;
+  /** 합격선이 없는 모델: 원인과 할 일을 서버가 문장으로 준다. 다시 학습해도 열 수 없으면 retrain이 false다. */
+  passLine?: PassLineAdvice;
   /** 근거를 계산한 모델. 조기 허용은 이 모델(가장 최근 모델)에만 보낸다. */
   modelId: string | null;
   /** 자동 합격 판단에 쓴 합격 기준 (0~1). 조기 허용 요청에 그대로 보낸다. */
@@ -223,6 +225,13 @@ function fieldParts(p: Record<string, unknown>): Partial<PassEvidence> {
   const out: Partial<PassEvidence> = {};
   if (typeof p.releaseRevision === 'string') out.releaseRevision = p.releaseRevision;
   if (typeof p.regionRevision === 'number') out.regionRevision = p.regionRevision;
+  const line = p.passLine as Partial<PassLineAdvice> | null | undefined;
+  if (
+    (line?.cause === 'model_kind' || line?.cause === 'training_photos') &&
+    typeof line.retrain === 'boolean' &&
+    typeof line.advice === 'string'
+  )
+    out.passLine = { cause: line.cause, retrain: line.retrain, advice: line.advice };
   const criterion = p.passCriterion as Partial<PassCriterion> | null | undefined;
   if (
     criterion?.rule &&
@@ -345,6 +354,7 @@ export function passEvidenceFromOperating(oe: unknown): PassEvidence | null {
             'verified',
             'closedAgainReason',
             'passCriterion',
+            'passLine',
             'registeredUnits',
             'verifiedOpenedUnits',
           ] as const

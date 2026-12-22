@@ -1146,6 +1146,10 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           : {}),
         ...(estimate?.largePhotos ? { largePhotos: estimate.largePhotos } : {}),
         ...(estimate?.heldOutOutlook ? { heldOutOutlook: estimate.heldOutOutlook } : {}),
+        ...(estimate?.passLineNotice ? { passLineNotice: estimate.passLineNotice } : {}),
+        ...(estimate?.comparisonPassLineNotice
+          ? { comparisonPassLineNotice: estimate.comparisonPassLineNotice }
+          : {}),
       };
       const known = estimate?.labelChecks
         ? { ...time, ...checks, labelChecks: estimate.labelChecks }

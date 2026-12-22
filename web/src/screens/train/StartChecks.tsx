@@ -130,6 +130,16 @@ export function HeldOutNote({
   );
 }
 
+/** 학습할 모델에 합격선을 정할 수 없으면 서버가 정한 한 문장을 시작 단추 앞에 적는다 (pass_line.py) */
+export function PassLineNote({ notice }: { notice: string | null | undefined }) {
+  if (!notice) return null;
+  return (
+    <p className="small warn-text" data-testid="pass-line-note">
+      {notice}
+    </p>
+  );
+}
+
 /** 사진이 커서 조각 수가 많을 때의 학습·검사 예상 시간 */
 export function LargePhotoNote({ estimate }: { estimate: LargePhotoEstimate }) {
   if (!estimate.warning) return null;

@@ -113,7 +113,7 @@ import {
 } from './segmentation';
 import { readPackage } from '../../domain/zip';
 import type { AdvancedOptions } from '../training';
-import { FakeTraining, fakeCatalogue } from './training';
+import { FakeTraining, fakeCatalogue, NO_PASS_LINE } from './training';
 import { createFakeTrainingInsight } from './trainingInsight';
 import { pixelsPerClass } from '../../domain/mask';
 import { firstPages, manyPhotos, pageAt, withReadiness } from './many';
@@ -313,6 +313,13 @@ function heldOutOf({ project, dataset: d }: ProjectRecord, chosen?: number[]) {
   const bad = reviewed.filter((r) => ('boxes' in r ? r.boxes : r.classes).length > 0);
   return fakeHeldOut(reviewed.length, bad.length, false, chosen, fixed);
 }
+
+/** 양품 이름표가 있고 이름표가 3개 이상인 분류 */
+const withoutPassLine = ({ project, dataset: d }: ProjectRecord) =>
+  project.task === 'kinds' &&
+  Boolean(project.normalLabel) &&
+  d.kind === 'classification' &&
+  d.labels.length > 2;
 
 interface JobRecord {
   id: string;
@@ -1776,6 +1783,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const heldOutOutlook = heldOutOf(r);
       const extra = {
         ...(heldOutOutlook ? { heldOutOutlook } : {}),
+        ...(withoutPassLine(r) ? { passLineNotice: NO_PASS_LINE } : {}),
         ...(opts.gpuOff ? { deviceProblem: FAKE_DEVICE_OFF } : {}),
         ...(opts.noPretrained && d.kind !== 'classification'
           ? {
@@ -2040,7 +2048,20 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
 
     async getTrainingCatalogue(projectId) {
       await sleep(100 / opts.speedUp);
-      return fakeCatalogue(rec(projectId).project.task);
+      const r = rec(projectId);
+      const catalogue = fakeCatalogue(r.project.task);
+      if (!withoutPassLine(r)) return catalogue;
+      return {
+        ...catalogue,
+        models: catalogue.models.map((m) =>
+          m.model.startsWith('efficientnet_')
+            ? {
+                ...m,
+                passLineNotice: NO_PASS_LINE.replace('분류 경량형', m.displayName ?? m.model),
+              }
+            : m,
+        ),
+      };
     },
     async listModels(projectId) {
       const listed = training.list(projectId);

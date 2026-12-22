@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from scipy.stats import beta
 
-from . import store
+from . import pass_line, store
 from .verdict import validation_counts, verdict
 
 
@@ -114,6 +114,8 @@ def policy(rows, normal, meta, groups, state, model_id):
                                                    "trainingMissBudget", "trainingMissTarget") if key in gate}
     return dict(split="val", source="training_crossfit", reason=reason, reviewAllNormal=withheld,
                 **({"trainingCutoff":training_evidence} if training_evidence else {}),
+                **({"passLine": pass_line.after_training(meta, len(store.all_labels({"photos": {}, **state})))}
+                   if reason == "no_training_pass_cutoff" else {}),
                 selectedThreshold=training, effectiveThreshold=effective, thresholdSource=threshold_source,
                 selectedDefectThreshold=.60, effectiveDefectThreshold=reject, counts=counts, selectedCounts=selected,
                 targetReviewShare=meta.get("targetReviewShare", .1), missRateTarget=target,

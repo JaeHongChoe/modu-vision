@@ -37,6 +37,8 @@ export interface CatalogueModel {
    */
   defaults?: Record<string, DefaultValue> | null;
   typicalUse: string;
+  /** 합격선을 정할 수 없는 분류 모델: 학습 전에 보일 한 문장 */
+  passLineNotice?: string | null;
   engineAvailable: boolean;
   trainable: boolean;
   ranges: Record<string, OptionRange>;
@@ -306,6 +308,8 @@ export interface SearchInput {
 export interface TrainingPreflight {
   /** 입력한 비율로 계산한 시험 불량 수 (첫 학습 전에만 쓴다) */
   heldOutOutlook?: HeldOutOutlook | null;
+  /** 이 설정으로 학습할 모델에 합격선을 정할 수 없을 때의 한 문장 */
+  passLineNotice?: string | null;
   initializationWarning?: string | null;
   device: string;
   /**

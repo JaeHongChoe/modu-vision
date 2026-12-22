@@ -3359,6 +3359,7 @@ export const training = {
   },
   /* 설정 */
   settingsFold: '학습 설정 바꾸기',
+  noPassLine: '합격선 없음',
   fixedSettings: '이 모델은 학습 설정이 고정되어 있습니다.',
   selectedTrainingModel: (model: string) => `선택한 모델 · ${model}`,
   experimentalFold: (n: number) => `실험용 모델 ${num(n)}개 보기`,

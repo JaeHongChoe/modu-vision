@@ -50,8 +50,7 @@ export const evidence = {
         '운영 모델을 다시 지정한 뒤 받은 사진을 확인하고 있습니다. 합격 후보도 사람이 확인합니다.',
       normal_label_changed:
         '학습 당시와 양품 이름표가 달라 자동 합격을 보류합니다. 양품 이름표를 확인한 뒤 새 기준을 사용할 경우 다시 학습하십시오.',
-      no_training_pass_cutoff:
-        '판정 기준을 정할 불량 사진이 모자라, 모델이 양품으로 본 사진도 사람이 확인합니다.',
+      no_training_pass_cutoff: '모델에 합격선이 없어, 모델이 양품으로 본 사진도 사람이 확인합니다.',
       confirmed_pass_miss:
         '합격 후보에서 불량을 확인해 자동 합격을 중지했습니다. 당시 검사 조건의 놓침 상한이 목표 이내가 되어야 중지를 해제할 수 있습니다.',
       unmeasured_pass_miss:
@@ -138,8 +137,8 @@ export const evidence = {
     no_independent_defect_check: '학습과 따로 확인한 불량 사진이 없습니다.',
     normal_label_changed:
       '사진과 이름표에서 양품 이름표를 확인하십시오. 변경한 양품 이름표를 사용하려면 다시 학습하십시오.',
-    no_training_pass_cutoff:
-      '학습 사진만으로 판정 기준을 정할 수 없습니다. 불량 사진을 더 넣고 다시 학습하십시오.',
+    /** 까닭과 할 일은 서버의 passLine.advice가 말한다 (backend/api/v2/pass_line.py) */
+    no_training_pass_cutoff: '모델에 합격선이 없어 자동 합격을 열 수 없습니다.',
     confirmed_pass_miss:
       '검사 영역이나 합격선을 바꿔도 중지는 유지됩니다. 이전 검사 조건에서 불량을 더 확인해 놓침 상한이 목표에 들거나 잘못된 판정을 바로잡으면 중지 여부를 다시 확인합니다.',
     unmeasured_pass_miss:
