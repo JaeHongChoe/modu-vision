@@ -8,14 +8,13 @@
 |---|---|---|
 | C3, C4, C5, C6, C7, C9, C11, C13, C14 | 고침 | 해당 시험 13건의 예상 실패 표시를 지웠고 모두 통과 |
 | 화면 스타일 점검(`hygiene.test.ts`) | 고침 | 없음 |
-| C1 | 일부 고침 | 거르기, 오늘, 추이, CSV, 검사 보고서, 결정 기록은 판정 정리 병합으로 닫힘. 검사 상세와 도우미의 짧은 답(`run-*`, `test_assistant_keeps_second_check_pending`)은 판정 출력을 맡은 작업의 몫 |
-| C2 | 맡은 곳에 남김 | 판정 정리 병합으로 닫힘 |
+| C1, C2 | 닫힘 | 줄기 기반(`eb22b4286`)을 합쳐 17건이 모두 통과하고 예상 실패 표시를 지움 |
 | C8, C10 | 맡은 곳에 남김 | 첫 판정을 가리는 작업의 몫. 부를 자리는 아래에 적음 |
 | C12 | 맡은 곳에 남김 | 합격 관문을 맡은 작업이 통합 뒤에 다룸 |
 
-받아들이지 않은 지적은 없습니다. 예상된 실패 20건은 C1 15건, C2 2건, C8, C10, C12 각 1건입니다.
+받아들이지 않은 지적은 없습니다. 합친 뒤에 남은 예상된 실패는 C8, C10, C12 세 건입니다.
 
-C1에서 이 브랜치에 넣은 것은 둘입니다. `review_counts.inspected`가 두 번째 사람을 기다리는 첫 합격을 확인 대기로 셀 수 있고, 도우미의 진행 표시(`web/src/assistant/inspectionProgress.ts`)가 남은 두 번째 확인을 알립니다.
+두 번째 사람을 기다리는 합격은 출구 규칙(`pass_stops`)이 재검으로 읽고, `review_counts.inspected`는 그 값을 그대로 셉니다. 도우미의 진행 표시(`web/src/assistant/inspectionProgress.ts`)는 확인 대기에 들어 있지 않은 두 번째 확인만 따로 알립니다.
 
 ### 판단한 것
 
@@ -42,9 +41,7 @@ C1에서 이 브랜치에 넣은 것은 둘입니다. `review_counts.inspected`�
 
 ## 본선을 병합할 때 할 일
 
-1. 대조 시험 `test_disagreement_and_settlement`를 담당자의 명시적 정리로 다시 쓰고, 이 브랜치의 집계를 그 위에서 확인합니다.
-2. `operation_trends.py:19`의 `review_claims`와 `review_counts`를 모두 남깁니다. 정리 쪽의 중복 계산(그쪽 파일의 `operation_trends.py:387-391`)은 이 브랜치의 414줄처럼 `review_counts.rates` 호출로 바꿉니다.
-3. 닫힌 C1 12건과 C2 2건의 예상 실패 표시를 지웁니다.
+앞서 적었던 세 가지(정리 시험, `operation_trends.py`의 두 호출, 예상 실패 표시)는 마지막 절의 병합에서 마쳤습니다. 아래 한 가지가 남습니다.
 
 ### 사진 없는 재검을 처리로 닫았을 때 (`handled`)
 
@@ -72,7 +69,7 @@ C1에서 이 브랜치에 넣은 것은 둘입니다. `review_counts.inspected`�
 | 2 | `operation_trends.py` `_reconcile(keep_first)`, `record`, `initial_verdict`, `report_tables.py` `held_at_intake` | 되돌려도 처음 판정은 바뀌지 않는다는 규칙. 새 규칙과 맞으므로 그대로 둠 |
 | 2 | `review_counts.py` `inspected` | 되돌린 사진은 지금 판정이 재검이면 확인 대기로 셈. 고칠 것 없음 |
 | 2 | `web/src/assistant/decisionApproval.ts:139,243`(`undoPass`), `messages.assistantLocal.ts:319-333`(`sameUndo`, `undoPass`, `automatic`) | 합격이나 자동 판정으로 돌아간다는 안내가 틀리게 됨. 재검으로 돌아간다고 바꿈. 이 브랜치가 쓴 문장은 아님 |
-| 3 | `review_counts.py` `verdict_now(awaiting)`, `inspected`의 넷째 값 | 켜져 있으면 두 번째 사람을 기다리는 모든 합격에 참을 넘김. 함수는 비율을 모름 |
+| 3 | `review_counts.py` `verdict_now(awaiting)`, `inspected`의 넷째 값 | 지움. 부르는 곳이 없었고, 현재 판정은 `pass_stops`가 정함 |
 | 3 | `review_claims.py` `second_key`, `inspection_check_outcome(s)`, `check_settings` | `secondCheckPercent`를 읽음. 켬과 끔으로 바꿈. `check_settings`는 홈과 검사 화면이 한 시점으로 세는 데 쓰므로 새 설정 값도 넣어야 함 |
 | 3 | `routing_forecast.py` `forecast`(215), `field_evidence.py` `current_controls`(210) | 표본 확인 비율과 `secondCheckPercent` 중 큰 값을 씀. 두 번째 확인을 여기서 빼고 표본 확인 비율만 남김 |
 | 3 | `routing_forecast.py` `reject_draw`, `field_batch`, `review_counts.py` `routed_counts(percent)`, `pass_progress.py` `opened` | 위에서 구한 비율을 받음. 표본 확인 비율로는 계속 필요함. 켜져 있을 때 합격마다 드는 두 번째 확인은 `사람이 확인할 양`에 들어 있지 않음 |
@@ -158,3 +155,47 @@ C1에서 이 브랜치에 넣은 것은 둘입니다. `review_counts.inspected`�
 | 웹 형식·문법 검사, 단위 시험, 빌드 | 51175119840 | `f734a7517` | 모두 통과. 앞선 실행 51173679991은 설명서 문구 하나로 실패했고 `f734a7517`에서 고침 |
 | 실제 서버 브라우저 4개 파일 | 51175665853 | `f734a7517` | 통과 22, 실패 0 |
 | 가짜 서버 브라우저 6개 파일 | 51177296615 | `f734a7517` | 통과 45, 실패 0 |
+
+## 줄기 기반의 병합 (2026-12-23)
+
+`eb22b4286`을 병합 커밋 `0930df325`로 합쳤습니다. 겹친 파일은 열한 개이고, 어느 시험도 느슨하게 하지 않았습니다.
+
+| 겹친 파일 | 남긴 것 | 규칙 |
+|---|---|---|
+| `backend/api/v2/line_inference.py` | 저장하지 못한 기록은 판정을 주지 않는 저쪽 흐름. 기록이 끝난 바로 뒤에 평가표의 비교 기록을 남기는 줄은 유지 | C5, 한 현재 판정 |
+| `backend/api/v2/operation_trends.py` | 양쪽 호출. 비율은 `review_counts.rates` 한 곳에서만 계산 | 수의 정의는 한 곳 |
+| `backend/api/v2/report_cover.py` | 양쪽 인자. 장수는 `review_counts.inspected`로 셈 | 한 현재 판정 |
+| `backend/api/v2/report_tables.py` | 저쪽의 보류와 이 브랜치의 접수 때 보류. 처리 상태는 `state or settled_state(...)`, 이름은 `확인 대기` | 불합격은 바로 불합격이고 두 번째 확인은 그 옆의 상태 |
+| `backend/api/v2/routing_forecast.py` | 두 번째 확인은 `review_claims.percent`로 읽음 | C3 |
+| `backend/tests/test_crosscheck_resultcounts_2026_12_22.py` | 이 브랜치의 시험. 정리 시험은 담당자가 정리하는 저쪽 것 | C1, C2, C4 |
+| `docs/manual/inspector.md` | 4단계는 `확인 대기 N장`, 5단계는 되돌리면 재검 | C2 |
+| `web/src/messages.ts` | `처리 완료 · 확인 대기`와 저쪽의 당시 판정 문구 | 한 이름, 한 현재 판정 |
+| `web/src/screens/inspection/ReviewMode.tsx` | 저쪽의 장수(`openReviewCount`). 요약에서 추정해 빼는 계산은 되살리지 않음 | C9 지적 |
+| `web/src/manualPhrases.test.ts` | 양쪽 항목 | 없음 |
+| `web/src/api/generated.ts` | 저쪽 것을 두고 다시 생성 | 생성 파일 |
+
+### 합친 뒤에 고친 것
+
+- **첫 화면 요약.** 설정이 계속 바뀌는 프로젝트가 하나 있으면 전체가 503이었습니다. 이제 나머지를 세고 그 프로젝트는 `uncounted`에 이름을 적습니다. 화면은 `자동 합격 상태 미확인`과 이유를 보입니다. 권한이 없는 사람에게는 이름을 알리지 않습니다. 업데이트 뒤의 비교가 끝나지 않은 프로젝트는 전과 같이 503입니다.
+- **도우미의 검사 조회.** 두 번째 사람을 기다리는 합격이 `확인 대기`와 `두 사람 확인 대기`에 모두 들어가던 것을 한 번만 셉니다. 어느 쪽이든 남아 있으면 끝났다고 하지 않습니다.
+- **비율로 뽑는다는 문장.** 두 사람 확인은 끄거나 켜는 설정이므로 화면 문구 네 곳과 설명서 두 곳을 고쳤습니다. 표본 확인 비율과 견주어 큰 값을 쓴다는 설명(`auto-pass.md` 86, 121, 225, 286줄, `messages.routing.ts` 95, 154줄)은 켬이 100%이므로 사실이며 그대로 두었습니다.
+- **`review_counts.verdict_now`.** 부르는 곳이 없어 지웠습니다.
+- **`review_claims.check_settings`.** 저장된 숫자 대신 `percent`로 읽습니다.
+
+### 기대가 바뀐 시험
+
+| 시험 | 바뀐 것 | 규칙 |
+|---|---|---|
+| `test_one_verdict_at_every_exit.py`의 `test_the_cards_the_tabs_and_the_files_of_one_inspection_add_up`, `test_a_named_condition_reaches_every_exit_of_an_inspected_photo` | 보고서 항목의 이름 `현재 재검` → `확인 대기`. 값은 그대로 | C13 지적 |
+| `test_review_counts.py`의 `test_a_photo_held_at_its_inspection_was_sent_to_a_person_whatever_happens_later` | 보류한 합격의 지금 판정이 `OK`가 아니라 `REVIEW`이고 `recordedVerdict`가 `OK` | 한 현재 판정 |
+| 같은 파일의 `test_a_first_pass_waits_for_its_second_person_and_a_first_reject_stands` | 지금 판정을 `pass_stops.current`로 구해 넘김. 장수는 그대로 | 한 현재 판정 |
+| `test_crosscheck_resultcounts_2026_12_22.py`의 `test_disagreement_and_settlement` | 담당자의 명시적 정리로 바꿈(저쪽 것) | C1 |
+
+예상 실패 표시는 C1 15건과 C2 2건을 지웠습니다. C8과 C10은 `Part B (C4):`로 바꾸어 남겼고, C12는 합격 관문과 함께 남겼습니다.
+
+### 병합 차례에 남긴 것
+
+- 사진 없는 재검을 처리로 닫았을 때(`handled`)의 여섯 자리: 그 상태를 만드는 브랜치가 들어온 뒤.
+- 평가표 미리 보기가 결정 기록 전체를 읽는 지적: 평가표 작업의 몫.
+- 가려진 사람에게 보이는 현장 근거의 수(C8): 근거 규칙의 다음 부분.
+- `messages.assistantLocal.ts`의 `automatic`: 되돌리면 앞선 판정이 다시 적용된다고 적습니다. 합격에는 맞지 않지만 이 브랜치의 문장이 아닙니다.

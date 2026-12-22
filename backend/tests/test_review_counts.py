@@ -170,3 +170,6 @@ def test_a_project_that_keeps_changing_is_named_and_the_others_are_still_counted
     assert answer["uncounted"] == [dict(projectId=busy, name="설정이 바뀌는 프로젝트")]
     counted = [item["projectId"] for item in answer["items"]]
     assert quiet in counted and busy not in counted
+    # A person without a role in the project is not told that it exists.
+    monkeypatch.setattr(home_summary.access, "role", lambda *_: None)
+    assert api.get("/api/v2/home").raise_for_status().json()["uncounted"] == []
