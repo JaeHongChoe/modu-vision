@@ -21,12 +21,12 @@
 | D9 | 시험 | `integrations/tests/test_mqtt_output.py::test_mqtt_transport_and_secret_rules[False]` | `assert ('fail' == 'pass')` | Linux 규칙을 흉내 내는 쪽입니다. Windows에서는 `chmod(0o600)`이 파일 모드를 바꾸지 않습니다. | Windows에서는 이유를 적고 건너뜁니다. 같은 시험의 Windows 쪽(`[True]`)은 실행합니다. |
 | D10 | 시험 | `integrations/tests/test_crosscheck_line_2026_12_20.py::test_latest_for_part_after_wrong_echo` 2건 | `assert 3 == 1` | 시험 주소의 `localhost`는 먼저 `::1`로 연결합니다. 듣는 곳이 없을 때 Windows는 약 2초 동안 다시 시도한 뒤 `127.0.0.1`로 넘어가므로, 응답 기한이 지나 재검이 됐습니다. | 시험용 주소를 `localhost` 대신 서버가 실제로 쓰는 주소로 바꿨습니다. |
 | D11 | 시험 | `integrations/tests/test_windows_scripts.py::test_both_queries_read_the_same_access_list`(이번에 추가한 시험) | 두 목록의 항목 순서가 다름 | `Get-Acl`은 프로세스 내부 조회와 다른 순서로 항목을 돌려줍니다. 허용 항목끼리의 순서는 판단에 영향이 없습니다. | 정렬한 뒤 비교합니다. |
-| D12 | 시험 | `integrations/tests/test_doctor.py::test_plc_states_from_the_gateway_status_file` | `assert not True` | 점검을 8번 되풀이하는 동안 처음에 쓴 수집기 상태 파일이 5초보다 오래됐습니다. Windows에서는 점검마다 PowerShell을 시작해 더 걸립니다. 오류 문구만으로 추정한 원인이며, 고친 뒤 통과했습니다. | 점검할 때마다 상태 파일을 새로 씁니다. |
+| D12 | 시험 | `integrations/tests/test_doctor.py`의 `test_plc_states_from_the_gateway_status_file`과 `test_signed_opc_ua_files_are_verified_before_the_start` | `assert not True` | 점검을 여러 번 되풀이하는 동안 처음에 쓴 상태 파일이 5초보다 오래됐습니다. Windows에서는 점검마다 PowerShell을 시작해 더 걸립니다. 코드를 읽고 추정한 원인이며, 고친 뒤 통과했습니다. | 처음에는 한 시험만 고쳤고 다음 실행에서 두 번째 시험이 실패했습니다. 이제 Windows에서는 실행 중인 서비스처럼 점검 직전에 상태 파일을 갱신합니다. 오래된 상태로 쓴 파일은 그대로 둡니다. |
 | D13 | 시험 | `integrations/tests/linesim.py`의 게이트웨이 종료. `test_rc1_commissioning_notifications_are_distinguishable_from_production`에서 발견 | `TimeoutError` | Windows의 SIGTERM은 프로세스를 즉시 끝냅니다. 마지막 결과가 발신함에 저장되기 전에 끝났습니다. 실제 서비스는 중지 이벤트로 요청합니다. | 시험도 Windows에서 중지를 요청하고 끝나기를 기다립니다. 강제 종료 시험은 그대로 강제 종료합니다. |
 | D14 | 시험 | `integrations/tests/linesim.py`의 `FaultProxy._accept`. `test_faults.py::test_gateway_sigkill_mid_part_then_restart[modbus-server]`에서 발견 | `assert 'recheck' == 'pass'`(부품 3 또는 4) | 게이트웨이가 꺼져 있는 동안 중계기의 연결 시도가 약 2초씩 남았습니다. PLC가 이미 포기한 연결의 `trigger=0`이 새 게이트웨이에 뒤늦게 전달됐습니다. 로그에 `abandoned (trigger=0 live=True)`가 있고 두 연결의 거래 번호가 섞여 있습니다. 게이트웨이가 재검으로 답한 것은 맞는 동작입니다. | Windows에서 중계기의 연결 시도를 0.25초로 제한합니다. |
 | D15 | 시험 | 워크플로의 C++ 단계 | `PermissionError: 사진 파일의 소유자 또는 접근 권한이 올바르지 않습니다.` | D7을 고친 뒤 드러났습니다. 이 단계의 pytest가 사용자 임시 폴더를 써서 게이트웨이가 사진을 거부했습니다. | 앞 단계와 같이 상태 폴더 아래를 임시 폴더로 씁니다. |
 
-D14는 연결 거부를 일부러 늦춘 다른 환경에서 가끔만 재현됐습니다. 고치지 않은 코드도 8번 연속 통과한 적이 있어 그 재현은 증거로 쓰지 않습니다. Windows에서는 고치기 전에 실행 51133026976에서 9번 모두 실패했습니다.
+D14는 연결 거부를 일부러 늦춘 다른 환경에서 가끔만 재현됐습니다. 고치지 않은 코드도 8번 연속 통과한 적이 있어 그 재현은 증거로 쓰지 않습니다. Windows에서는 고치기 전에 실행 51133026976에서 9번 모두 실패했고, 고친 뒤 실행 51143672889와 51149809121에서 통과했습니다.
 
 바이트 순서 표시(BOM)는 세 스크립트 모두 맞았습니다. `install.ps1`과 `uninstall.ps1`에는 있고, `windows_services.ps1`에는 없지만 ASCII 문자만 있습니다.
 
@@ -100,10 +100,20 @@ C:\Program Files\Line Diagnose owner=S-1-5-32-544
 | 51120423637 | D2~D8을 고침, C++는 임시로 제외 | 설치 단계 통과(86초). pytest 53건 실패·511건 통과·43건 건너뜀·3건 오류. 56건 중 53건이 D5, 나머지가 D9와 D10 | 1건 실패, 569건 통과, 47건 건너뜀 |
 | 51126098362 | D9, D10과 거부 시험, 시운전 전환 추가 | 설치 단계 통과. pytest 4건 실패(D11~D14)·562건 통과·44건 건너뜀. C++ 단계는 실행되지 않음 | 1건 실패, 569건 통과, 47건 건너뜀 |
 | 51133026976 | D11~D13을 고침, 재시작 시험을 8번 되풀이하는 임시 단계 | 설치 단계 통과. pytest 1건 실패(D14)·565건 통과·44건 건너뜀. 되풀이 8번 모두 같은 1건 실패·15건 통과. C++ 빌드 성공, 1건 실패(D15)·3건 통과 | 1건 실패, 569건 통과, 47건 건너뜀 |
+| 51143672889 | D14, D15를 고침, 임시 단계 없음 | 실패. 설치 단계 통과. pytest 2건 실패(D12의 두 번째 시험과 아래의 MQTT 대조)·564건 통과·44건 건너뜀. C++ 단계는 실행되지 않음 | 1건 실패, 569건 통과, 47건 건너뜀 |
+| 51149809121 | D12를 시험 준비 코드에서 고침, MQTT 시운전 시험을 16번 되풀이하는 임시 단계 | **전체 통과.** pytest 566건 통과·44건 건너뜀, 되풀이 16번 모두 통과, C++ 4건 통과 | 1건 실패, 569건 통과, 47건 건너뜀 |
 
 Windows에서 건너뛴 44건의 이유는 네 가지입니다. 교차 확인용 패키지나 프로그램이 없는 환경, 카메라 생산자·FFmpeg·MediaMTX·휠 폴더가 없는 환경, Linux에만 있는 기능(`timedatectl`, 파일 모드, 검사 서버), 보호된 위치에 설치한 카메라 생산자가 필요한 구성 확인입니다.
 
-Linux의 실패 1건은 네 번 모두 `integrations/tests/test_soak.py::test_code_pass_requires_the_http_response_to_echo_the_identity`입니다(합격이어야 할 답이 재검). 이 작업의 기준 커밋에도 있던 실패이며 Windows와 관계가 없고, 이 작업의 변경 범위 밖이라 고치지 않았습니다.
+Linux의 실패 1건은 여섯 번 모두 `integrations/tests/test_soak.py::test_code_pass_requires_the_http_response_to_echo_the_identity`입니다(합격이어야 할 답이 재검). 이 작업의 기준 커밋에도 있던 실패이며 Windows와 관계가 없고, 이 작업의 변경 범위 밖이라 고치지 않았습니다.
+
+### 원인을 확정하지 못한 실패 1건
+
+`integrations/tests/test_commission.py::test_commission_with_broker`가 실행 51143672889에서 한 번 실패했습니다. 오류는 기준 부품 1의 `MQTT 알림이 PLC 결과 또는 발행 조건과 다릅니다.`입니다. 그 뒤 실행 51149809121에서는 전체 시험 1번과 되풀이 16번을 모두 통과했습니다. **고친 것이 아니라 다시 나타나지 않은 것입니다.**
+
+- 코드로 보면 이 자리에서 어긋날 수 있는 조건은 사실상 지연 표시(`late`)뿐입니다. 판정 후 1초가 넘어 발행했거나, 앞선 알림이 남아 있었거나, 그 순간 브로커와의 연결이 끊겨 있던 경우입니다. 셋 중 무엇인지는 로그에 없었습니다. 브로커 로그인을 4초 늦추는 것만으로는 다른 환경에서 재현되지 않았습니다.
+- 이제 이 시험이 실패하면 브로커가 받은 알림과 시각, 게이트웨이 로그의 결과와 MQTT 메시지가 함께 나옵니다.
+- 시운전 도구 `integrations/gateway/commission.py`의 `enter_commissioning`은 게이트웨이와 PLC의 연결만 기다리고 브로커 연결은 기다리지 않습니다. 브로커 연결이 늦은 현장에서는 정상 설비도 첫 부품에서 실패할 수 있습니다. 필요한 변경은 두 가지입니다. 상태 파일의 `mqtt.connected`가 참이고 `mqtt.unsent`가 0일 때까지 기다린 뒤 시험을 시작하고, `commission_io.py`의 `Subscription.verify`는 어긋난 조건의 이름을 기록해야 합니다. 두 파일은 이 작업의 변경 범위 밖이라 고치지 않았습니다. 이 변경이 위의 실패를 없앤다고 확인한 것은 아닙니다.
 
 ## 7. 호스팅 실행기로 증명할 수 없는 것
 

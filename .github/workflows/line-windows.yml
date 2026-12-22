@@ -52,19 +52,7 @@ jobs:
             $key.SetValue('Path', $original, $kind)
             $key.Close()
           }
-      - name: Repeat the commissioning test with a broker # TEMPORARY
-        if: ${{ !cancelled() }}
-        run: |
-          $env:PYTHONPATH = 'integrations/python;integrations/gateway;integrations/collector;integrations/tests'
-          $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
-          $key.SetValue('Path', '%SystemRoot%\System32;%SystemRoot%', 'ExpandString')
-          foreach ($n in 1..16) {
-            python -m pytest -q --tb=short --show-capture=no --basetemp="$env:ProgramData\modu-line\state\repeat$n" integrations/tests/test_commission.py -k with_broker 2>&1 |
-              Select-String -Pattern ' passed| failed|^E .*(MQTT|실패)|broker |result=|MQTT|commissioning mode' | ForEach-Object { $s = $_.Line; $s.Substring(0, [Math]::Min(400, $s.Length)) }
-          }
-          exit 0
       - name: Check out the pinned vcpkg ports and bootstrap scripts
-        if: ${{ !cancelled() }} # TEMPORARY
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: microsoft/vcpkg
@@ -72,7 +60,6 @@ jobs:
           path: vcpkg-ports
           persist-credentials: false
       - name: Build the C++ example and check a Unicode photo path
-        if: ${{ !cancelled() }} # TEMPORARY
         shell: cmd
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\Common7\Tools\VsDevCmd.bat" -arch=x64
