@@ -72,6 +72,27 @@ def test_a_changed_name_is_followed_to_the_functions_that_use_it():
         STORE: {'own'}, 'backend/a.py': {'through'}, 'backend/b.py': {'M.go'}}
 
 
+def test_a_name_counts_only_where_it_comes_from_the_changed_module():
+    sources = {STORE: 'LIMIT = 3\ndef word(): return "LIMIT"\n',
+               'backend/a.py': 'from backend.api.v2 import store as s\ndef through(): return s.LIMIT\n'
+                               'def other(x): return x.LIMIT\n',
+               'backend/b.py': 'import backend.c\n# store\ndef own(LIMIT): return LIMIT\n',
+               'backend/d.py': 'def late():\n    from .api.v2.store import LIMIT as top\n    return top\n'}
+    found = selector.users({STORE: Change(names={'LIMIT'})}, sources)
+    assert {path: names for path, names in found.items() if names} == {'backend/a.py': {'through'}, 'backend/d.py': {'late'}}
+
+
+def test_a_function_most_files_run_chooses_only_files_that_name_its_module(monkeypatch):
+    monkeypatch.setattr(selector, 'COMMON', 2)
+    table = recorder.fold([record(f'tests/test_{name}.py::one', [(STORE, 'open_store')]) for name in 'abc'], 'abc')
+    common = set()
+    chosen = selector.select({STORE: Change({'open_store'})}, {**TEXTS, A: 'from backend.api.v2 import store'}, table,
+                             {STORE: SOURCE}, common)
+    assert set(chosen) == {A} and common == {f'{STORE}:open_store'}
+    monkeypatch.setattr(selector, 'COMMON', 3)
+    assert set(selector.select({STORE: Change({'open_store'})}, TEXTS, table, {STORE: SOURCE})) == {A, B, C}
+
+
 def record(test, functions=(), reads=(), children=0, seconds=1.0):
     return {'test': test, 'functions': [list(name) for name in functions], 'reads': list(reads),
             'children': children, 'seconds': seconds}
