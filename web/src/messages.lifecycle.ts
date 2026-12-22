@@ -244,6 +244,8 @@ export const lifecycle = {
       '보고서를 만드는 중입니다. 사진이 많은 검사는 몇 분 걸릴 수 있습니다. 이 화면을 떠나도 서버에서 계속 만듭니다.',
     ready: '보고서를 만들었습니다.',
     requestedAt: (time: string) => `보고서 요청 시각 ${time}`,
+    issuedAt: (time: string) =>
+      `발행 시각 ${time} · 현재 판정은 발행할 때의 판정입니다. 그 뒤에 바뀐 판정은 ‘다시 만들기’로 만든 보고서에 적용합니다.`,
     number: (number: string) => `문서 번호 ${number}`,
     changedModel:
       '보고서를 요청한 뒤 운영 모델이나 판정 근거가 바뀌었습니다. 현재 상태로 인쇄하거나 내려받으려면 ‘다시 만들기’를 누르십시오.',

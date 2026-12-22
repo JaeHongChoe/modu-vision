@@ -186,7 +186,9 @@ def test_reversed_pass_is_not_carried_into_later_inspections(server, monkeypatch
     assert decide(api, first, summary, 1, "OK", 0).status_code == 200
     second = upload(api, base, ["part.png"])
     terminal(api, second)
-    assert passed(api, second) == 1  # the same photo: the person's pass is carried
+    # C1 (adjusted by the worker): no pass is carried, so the carried pass this finding started from no longer
+    # exists. The same photo waits for a person in the later inspection; what follows must keep it that way.
+    assert passed(api, second) == 0 and rows(api, second)["part.png"][2] is None
     # The inspector finds the scratch and takes the pass back in the inspection where it was given.
     if correction == "reject":
         changed = decide(api, first, summary, 1, "NG", 1, override=True)
@@ -241,9 +243,10 @@ def test_latest_human_reject_is_not_replaced_by_an_earlier_pass(server, monkeypa
             clock.setattr(inspection, "datetime", Earlier)
             second = upload(api, base, ["part.png"])
             two = terminal(api, second)
-        # The earlier creation time does not hide the pass: what people decided is not ordered by the clock.
-        assert rows(api, second)["part.png"][2] == "OK"
-        assert decide(api, second, two, 1, "NG", 1).status_code == 200
+        # C1 (adjusted by the worker): no pass is carried, so the later inspection does not repeat the earlier pass
+        # whatever the clock says; the photo waits for a person, who rejects it there (its first decision).
+        assert rows(api, second)["part.png"][2] is None
+        assert decide(api, second, two, 1, "NG", 0).status_code == 200
     third = upload(api, base, ["part.png"])
     terminal(api, third)
     assert passed(api, third) == 0
@@ -280,7 +283,7 @@ def test_second_person_disagreement_with_a_trained_model(server, real, monkeypat
         with monkeypatch.context() as person:
             person.setattr(inspection, "actor", lambda request: "first")
             assert decide(api, run, summary, 1, "OK", 0, **({"override": True} if own == "NG" else {})).status_code == 200
-        assert passed(api, run) == 1
+        assert passed(api, run) == 0   # a pass that waits for its second person is not counted as a pass yet
         disagree(api, base)
         after = api.get(run).json()
         assert after["counts"].get("OK", 0) == 0 and after["reviewCount"] == 1
@@ -344,7 +347,10 @@ def test_change_during_a_running_inspection_stops_later_passes(server, monkeypat
         gate.set()
     terminal(api, run)
     result = rows(api, run)
-    assert result["a.png"] == ("OK", None, None)  # decided before the change
+    # Decided before the change: a re-check since, and what was said then stands beside it.
+    first = next(row for row in api.get(run + "/photos").json()["items"] if row["name"] == "a.png")
+    assert result["a.png"] == ("REVIEW", None, None)
+    assert (first["recordedVerdict"], first["reasonCode"]) == ("OK", first["handoutStop"]["code"])
     assert result["b.png"] == result["c.png"] == ("REVIEW", reason, None)
     # A reject stands, except when the meaning of the labels themselves changed.
     assert result["ng.png"] == (("REVIEW", reason, None) if change == "normal" else ("NG", None, None))

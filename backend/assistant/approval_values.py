@@ -233,10 +233,6 @@ def _wire_args(name, args, target):
         review = target["review"]
         return {**args, "body": {**args["body"], "revision": review["revision"],
                                  "policyRevision": review["policyRevision"]}}
-    if name == "confirm_line":
-        # Without the number the card fixed, the one that was asked for goes out, and the route refuses an old one.
-        revision = target.get("review", {}).get("sentRevision", args["body"]["revision"])
-        return {**args, "body": {**args["body"], "revision": revision}}
     return args
 
 

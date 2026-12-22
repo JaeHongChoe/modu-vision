@@ -188,7 +188,8 @@ def left(api, base, run):
     row, = api.get(base + "/inspections").json()["items"]
     second = [item for item in api.get(base + "/review").json()["items"] if item["kind"] == "second"]
     assert api.get(run).json().get("awaitingSecondCount") == row.get("awaitingSecondCount")
-    open_ = row["reviewCount"] - (row.get("awaitingSecondCount") or 0)
+    waits = row.get("awaitingSecondCount")
+    open_ = row["reviewCount"] - (row.get("unconfirmedPassCount") or 0 if waits is None else waits)
     project = next(p for p in api.get("/api/v2/home").json()["items"] if base.endswith(p["projectId"]))
     assert project["awaitingReviewCount"] == open_  # the start screen adds the same way
     return open_, len(second)

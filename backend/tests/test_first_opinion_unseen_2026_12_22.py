@@ -10,10 +10,10 @@ import re
 import pytest
 
 from backend.api.v2 import decision_records, inspection, report_tables, routing_forecast, field_evidence, store
-from backend.tests.photo_shown import look, look_line, number
+from backend.tests.photo_shown import look, look_line
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_review_guard_2026_12_20 import require
-from backend.tests.test_crosscheck_verdict import decide, held_pass, model_pass, project_of, stand_in
+from backend.tests.test_crosscheck_verdict import decide, held_pass, model_pass, project_of, stand_in, terminal, upload
 from backend.tests.test_review_claude_guard_2026_12_22 import (
     OPEN_TOTALS, RUN_QUERIES, collecting_evidence, line_records, same_answers, selected_run)  # noqa: F401  (fixture)
 from backend.tests.test_review_claude_guard_2026_12_22 import comparable, read_everything
@@ -53,12 +53,10 @@ def read_all(app, api, base, queries, **names):
     found = {}
     for url, params in urls.items():
         answer = api.get(url, params=params)
-        # The number of a line record changes with every decision and says nothing about it (``line_revision``).
-        text = re.sub(r"\b[2-5]\d{14}\b", "1", answer.text)
         try:
-            body = dict(leaves(json.loads(text)))
+            body = dict(leaves(json.loads(answer.text)))
         except ValueError:
-            body = dict(enumerate(text.splitlines()))
+            body = dict(enumerate(answer.text.splitlines()))
         found[url.replace(project, "PROJECT")] = dict(body, status=answer.status_code, **{
             name: answer.headers.get(name) for name in ("etag", "content-disposition", "x-total-count")})
     return found
@@ -139,9 +137,9 @@ def test_a_first_opinion_on_an_inspected_photo_changes_nothing(team, monkeypatch
 MOVES = re.compile(r"claimExpiresAt")
 
 
-def test_a_pass_an_undo_brings_back_is_still_asked_of_a_hidden_reader(team, monkeypatch):
-    """The first person passes, changes it to a reject and takes the change back. Their pass stands again although
-    nobody confirmed it; for the inspector the photo is undecided all along, and what they answer waits as well."""
+def test_a_pass_an_undo_does_not_bring_back_leaves_an_open_photo_for_a_hidden_reader(team, monkeypatch):
+    """The first person passes, changes it to a reject and takes the change back. No undo brings a pass back (C2): the
+    photo is a re-check for everyone, and what the inspector answers is a first opinion that waits."""
     app, api = team
     api.headers.update(login(api, "admin"))
     base, run, summary = selected_run(app, api, monkeypatch, "되돌린 변경")
@@ -150,14 +148,14 @@ def test_a_pass_an_undo_brings_back_is_still_asked_of_a_hidden_reader(team, monk
     decide(api, run, summary, 1, "NG", 1, override=True).raise_for_status()
     api.delete(f"{run}/photos/1/decision", params=dict(
         revision=2, policyRevision=summary["policyRevision"])).raise_for_status()
-    assert api.get(run + "/photos").json()["items"][0]["decision"] == "OK"
+    assert api.get(run).json()["counts"] == {"REVIEW": 1}
     api.headers.update(login(api, "member"))
     row, = api.get(run + "/photos").json()["items"]
-    assert (row["decision"], row["decisionRevision"], api.get(run).json()["reviewCount"]) == (None, 0, 1)
+    assert row["decision"] is None and api.get(run).json()["reviewCount"] == 1
     assert [item["photoId"] for item in api.get(base + "/review").json()["items"]] == ["1"]
-    look(api, run, 1)
-    decide(api, run, summary, 1, "OK", 0).raise_for_status()
+    decide(api, run, summary, 1, "OK", row["decisionRevision"]).raise_for_status()
     api.headers.update(login(api, "admin"))
+    assert api.get(run).json()["counts"] == {"REVIEW": 1}
     assert api.get(run).json()["secondChecks"] == dict(pending=1, agreed=0, disagreed=0, unmatched=0)
 
 
@@ -200,7 +198,8 @@ def test_a_deleted_inspection_keeps_the_first_opinion_hidden(team, monkeypatch):
         api.post(run + "/archive").raise_for_status()
         api.delete(run).raise_for_status()
         kept, = api.get(base + "/inspections?archive=deleted").json()["items"]
-        assert kept["counts"] == {verdict or "REVIEW": 1}  # a manager still reads the record as it was
+        # A manager still reads the record as it was: a pass nobody confirmed was a re-check.
+        assert kept["counts"] == {"NG" if verdict == "NG" else "REVIEW": 1}
         api.headers.update(login(api, "member"))
         answers[verdict] = {path: comparable(api.get(base + path), base.rsplit("/", 1)[1])
                             for path in ("/inspections?archive=deleted", "/inspections?archive=all", "/decisions")}
@@ -262,8 +261,23 @@ def test_a_first_pass_does_not_empty_the_reasons(line_records):
     require(reasons() == before, (before, reasons()))
 
 
+def test_the_number_of_a_line_record_counts_the_decisions_this_person_is_shown(line_records):
+    """It is a plain count, with and without the two-person check, and a waiting pass does not move it: an inspector
+    is given the same number for the record somebody passed as for one nobody decided, and answers with it."""
+    _, api, by, put, first_pass, confirm = line_records
+    base, decision = put(True)
+    by("admin")
+    first_pass(base, decision, True)
+    by("member")
+    assert [item["revision"] for item in api.get(base + "/review?kind=line").json()["items"]] == [0]
+    look_line(api, base, decision)
+    agreed = confirm(base, decision, revision=0, verdict="OK")
+    assert agreed.status_code == 200 and agreed.json()["verdict"] == "합격", agreed.text
+    assert agreed.json()["revision"] == len(agreed.json()["overrideHistory"]) == 2
+
+
 def test_a_project_without_a_two_person_check_keeps_the_plain_count(line_records):
-    """The number of a line record is replaced only where a second person is drawn; elsewhere integrations send 0."""
+    """Integrations send 0 for a record nobody decided."""
     app, api, by, put, _, confirm = line_records
     base, decision = put(True)
     by("admin")
@@ -275,4 +289,36 @@ def test_a_project_without_a_two_person_check_keeps_the_plain_count(line_records
     assert item["revision"] == 0
     look_line(api, base, decision)
     confirm(base, decision, revision=0, verdict="OK").raise_for_status()
-    assert number(decision, 0) != 0
+
+
+def test_who_still_has_a_second_opinion_to_give_settles_nothing_and_does_not_control_the_watch(line_records, monkeypatch):
+    """An inspector is refused by role. A manager who holds a second check gives their own opinion first."""
+    app, api, by, put, _, confirm = line_records
+    base, decision = put(True)
+    member = next(u["id"] for u in app.state.accounts.users() if u["username"] == "member")
+    by("admin")
+    run = upload(api, base, ["a.png"])
+    terminal(api, run)
+    why = dict(revision=1, reason="두 판정을 함께 보고 정리했습니다.")
+    settle_photo, settle_line = dict(why, decision="NG", policyRevision=api.get(run).json()["policyRevision"]), dict(why, verdict="NG")
+    by("member")
+    for method, url, body in (("POST", run + "/photos/1/settlement", settle_photo), ("POST", run + "/watch/pause", None),
+                              ("PUT", f"{base}/line-decisions/{decision}/settlement", settle_line)):
+        refused = api.request(method, url, json=body)
+        assert refused.status_code == 403 and refused.json()["code"] == "forbidden", (url, refused.text)
+    by("admin")
+    api.put(base + "/access/assignment", json=dict(userId=member, role="manager")).raise_for_status()
+    look(api, run, 1)
+    decide(api, run, api.get(run).json(), 1, "OK", 0).raise_for_status()
+    look_line(api, base, decision)
+    confirm(base, decision, revision=0, verdict="OK").raise_for_status()
+    by("member")
+    held, = [item for item in api.get(base + "/review").json()["items"] if item["kind"] == "second"]
+    # A manager holds nothing yet: there is no disagreement to settle.
+    for claim, code in ((False, "nothing_to_settle"), (True, "blind_second_check")):
+        if claim:
+            act(api, base, held, "claim").raise_for_status()
+        photo = api.post(run + "/photos/1/settlement", json=dict(
+            settle_photo, policyRevision=api.get(run).json()["policyRevision"]))
+        line = api.put(f"{base}/line-decisions/{decision}/settlement", json=settle_line)
+        assert [(answer.status_code, answer.json()["code"]) for answer in (photo, line)] == [(409, code)] * 2, (photo.text, line.text)

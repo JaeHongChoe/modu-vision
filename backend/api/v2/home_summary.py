@@ -138,8 +138,10 @@ def should_retrain(project, model_id, *, approval_missing=False):
 
 
 def open_reviews(run):
-    """The re-checks somebody has to decide first. Those that wait for a second person are listed as second checks."""
-    return run["reviewCount"] - (run.get("awaitingSecondCount") or 0)
+    """The re-checks somebody has to decide first. Those that wait for a second person are listed as second checks.
+    Who may still be asked for a second opinion gets the number of those photos, everybody else that of the passes."""
+    waiting = run.get("awaitingSecondCount")
+    return run["reviewCount"] - (run.get("unconfirmedPassCount") or 0 if waiting is None else waiting)
 
 
 def review_queue(runs):
@@ -271,7 +273,7 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
     for project in project_page(request, offset, limit):
         # Counts, passes and the next review are not answered from a project whose inspections are still
         # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.
-        if carried.checking(project) and access.role(store.metadata(project)[0], actor):
+        if not carried.ready(project) and access.role(store.metadata(project)[0], actor):
             carried.require_ready(project, named=True)
         item = summarize(project, actor)
         if item is not None:

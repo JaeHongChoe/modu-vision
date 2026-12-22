@@ -149,6 +149,7 @@ export type AlertsOverview = {
   failedAlerts?: number;
   retryingAlerts?: number;
   heldAlerts?: number;
+  heldNotices?: number;
   suspendedRejectProjects?: number;
   blockedMailProjects?: number;
   stoppedInputs?: number;
@@ -1027,12 +1028,12 @@ export type DecisionRecord = {
   time: string;
   project: string;
   source: "api" | "watch" | "run";
-  modelId?: string | null;
-  modelVersion?: string | null;
+  modelId: string;
+  modelVersion: string | null;
   modelDisplayName?: string | null;
-  policy?: { [key: string]: unknown } | null;
-  policyVersion?: string | null;
-  photoHash?: string | null;
+  policy: { [key: string]: unknown } | null;
+  policyVersion: string | null;
+  photoHash: string | null;
   reservedHoldout?: boolean | null;
   reservedTraining?: boolean | null;
   name: string;
@@ -1042,7 +1043,8 @@ export type DecisionRecord = {
   regions: Array<{ [key: string]: unknown }>;
   overrideHistory: Array<{ [key: string]: unknown }>;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
-  secondOpinionBasis?: "hidden" | "readable" | "unknown" | null;
+  handoutStop?: DecisionReason | null;
+  recordedVerdict?: string | null;
   partCheck?: PartCheck | null;
   sorting?: boolean | null;
   regionDecisions?: Array<{ [key: string]: unknown }> | null;
@@ -1241,6 +1243,12 @@ export type DiagnosticRequest = {
 
 export type DiagnosticsOptions = {
   sections?: Array<"installation" | "packages" | "hardware">;
+};
+
+export type Disagreement = {
+  decision: "OK" | "NG";
+  opinion?: "OK" | "NG" | null;
+  settlement?: SettlementState | null;
 };
 
 export type DiskCategories = {
@@ -2069,6 +2077,12 @@ export type GoldPolicyRequest = {
   actor?: string;
 };
 
+export type HeldNotices = {
+  count: number;
+  reason: "project_unreadable";
+  message: string;
+};
+
 export type HeldOutReplay = {
   reason: "missing_photo" | "missing_confidence" | "duplicate_photo" | "incomplete_record" | "confusion_mismatch" | "fixed_results_mismatch" | "used_for_selection";
   rows: number;
@@ -2503,6 +2517,14 @@ export type LabellerStat = {
   lastAt: string | null;
 };
 
+export type LastSettlement = {
+  decision: string;
+  reason: string | null;
+  by: string | null;
+  at: string | null;
+  disputedSince: boolean;
+};
+
 export type LeaseRequest = {
   actor?: string;
   expected_revision: number;
@@ -2533,37 +2555,6 @@ export type LineConfirmation = {
   partChecked?: boolean;
   note?: string;
   visibleMs?: number | null;
-};
-
-export type LineConfirmed = {
-  fieldAssignment?: { [key: string]: unknown } | null;
-  approximatePart?: boolean | null;
-  partId?: string | null;
-  commissioningRun?: string | null;
-  decisionId: string;
-  time: string;
-  project: string;
-  source: string;
-  name: string;
-  photoHash: string | null;
-  modelId: string;
-  modelVersion: string | null;
-  modelDisplayName?: string | null;
-  policyVersion: string | null;
-  policy: { [key: string]: unknown } | null;
-  verdict: string;
-  reasons: Array<string>;
-  reasonDetails?: Array<DecisionReason>;
-  regions: Array<{ [key: string]: unknown }>;
-  alignment?: { [key: string]: unknown } | null;
-  upright?: { [key: string]: unknown } | null;
-  overrideHistory: Array<{ [key: string]: unknown }>;
-  decisionSourceRun?: string | null;
-  carriedDecision?: CarriedDecision | null;
-  sourceDecisionChanged?: SourceDecisionChanged | null;
-  regionDecisions?: Array<{ [key: string]: unknown }>;
-  changedAfterFirstReply?: ChangedAfterFirstReply | null;
-  revision: number;
 };
 
 export type LineDecision = {
@@ -2599,6 +2590,12 @@ export type LineDecision = {
 export type LineSender = {
   id: string;
   name?: string | null;
+};
+
+export type LineSettlement = {
+  revision: number;
+  verdict: "OK" | "NG";
+  reason: string;
 };
 
 export type Login = {
@@ -2865,6 +2862,7 @@ export type OperationsStatus = {
   retryingAlerts?: Array<RetryingAlert>;
   heldAlerts?: Array<RetryingAlert>;
   webhookBlocked?: boolean;
+  heldNotices?: HeldNotices | null;
   activeRejectStop?: RejectStop | null;
   exceptionWithdrawal?: ExceptionWithdrawal | null;
   missTargetReset?: MissTargetReset | null;
@@ -3438,6 +3436,15 @@ export type QueueReservation = {
   revision: string;
 };
 
+export type RaisePreview = {
+  secondCheckPercent: number;
+  current: number;
+  waiting: number;
+  passFolder: number;
+  copies: number;
+  lineAnswers: number;
+};
+
 export type Reader = {
   referencePhotoId: string;
   detector?: "mobile" | "server";
@@ -3636,6 +3643,7 @@ export type ReportStatus = {
   kind: "model" | "inspection";
   targetId: string;
   createdAt: string | null;
+  issuedAt?: string | null;
   downloadUrls?: {
     [key: string]: string;
   } | null;
@@ -3765,8 +3773,6 @@ export type Review = {
   revision?: number | null;
   policyRevision?: string | null;
   closureReason?: string | null;
-  partChecked?: boolean;
-  note?: string;
   visibleMs?: number | null;
 };
 
@@ -3801,6 +3807,7 @@ export type ReviewItem = {
   automaticResult?: "합격" | "불합격" | "재검" | null;
   reasonText?: string | null;
   lineSender?: LineSender | null;
+  disagreement?: Disagreement | null;
   revision?: number | null;
   runDisplayName?: string | null;
   trial?: boolean;
@@ -3854,7 +3861,6 @@ export type ReviewRow = {
 export type ReviewSettingsView = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
-  partCheckAllowed?: boolean | null;
   missRateTarget?: number | null;
   validationPolicy?: { [key: string]: unknown } | null;
 };
@@ -4020,13 +4026,25 @@ export type ServerQueue = {
 export type Settings = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
-  partCheckAllowed?: boolean | null;
 };
 
 export type SettingsRequest = {
   actor?: string;
   expected_revision: number;
   changes: { [key: string]: unknown };
+};
+
+export type Settlement = {
+  decision: string;
+  reason: string;
+  revision: number;
+  policyRevision: string;
+};
+
+export type SettlementState = {
+  canSettle: boolean;
+  toSettle: boolean;
+  last?: LastSettlement | null;
 };
 
 export type SetupRequest = {
@@ -4122,7 +4140,7 @@ export type SnapshotChoice = {
 };
 
 export type SourceDecisionChanged = {
-  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source";
+  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended";
   at: string;
   carriedDecision?: CarriedDecision | null;
 };
@@ -4592,7 +4610,7 @@ export type WithdrawnLinePass = {
   decisionId: string;
   name?: string | null;
   partId?: string | null;
-  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | null;
+  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | null;
   at?: string | null;
   reviewable?: boolean;
 };
@@ -4820,6 +4838,7 @@ export interface ApiRequestBody {
   "POST /api/v2/projects/{project_id}/inspections/{jid}/copy": Folder;
   "POST /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/decision": Review;
   "PUT /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/regions/{index}/decision": RegionDecision;
+  "POST /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/settlement": Settlement;
   "POST /api/v2/projects/{project_id}/label-drafts/convert": ConvertRequest;
   "POST /api/v2/projects/{project_id}/label-drafts/decide": DraftDecision;
   "POST /api/v2/projects/{project_id}/label-drafts/examples": ExamplesRequest;
@@ -4838,6 +4857,7 @@ export interface ApiRequestBody {
   };
   "POST /api/v2/projects/{project_id}/line-commissioning": WindowRequest;
   "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/confirmation": LineConfirmation;
+  "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement": LineSettlement;
   "POST /api/v2/projects/{project_id}/models/compare": Comparison;
   "PATCH /api/v2/projects/{project_id}/models/{model_id}": ModelDescription;
   "PUT /api/v2/projects/{project_id}/models/{model_id}/acceleration": ApplyRequest;
@@ -5214,7 +5234,8 @@ export interface ApiResponseBody {
   "GET /api/v2/projects/{project_id}/label-quality": LabelQualityView;
   "PUT /api/v2/projects/{project_id}/label-quality/settings": LabelQualitySettings;
   "POST /api/v2/projects/{project_id}/line-commissioning": Window;
-  "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/confirmation": LineConfirmed;
+  "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/confirmation": LineDecision;
+  "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement": LineDecision;
   "DELETE /api/v2/projects/{project_id}/models/{model_id}": DeletedModel;
   "GET /api/v2/projects/{project_id}/models/{model_id}/acceleration": AccelerationView;
   "PUT /api/v2/projects/{project_id}/models/{model_id}/acceleration": AccelerationView;
@@ -5276,6 +5297,7 @@ export interface ApiResponseBody {
   "POST /api/v2/projects/{project_id}/review/label-check": LabelCheckView;
   "GET /api/v2/projects/{project_id}/review/settings": ReviewSettingsView;
   "PUT /api/v2/projects/{project_id}/review/settings": Settings;
+  "GET /api/v2/projects/{project_id}/review/settings/raise": RaisePreview;
   "POST /api/v2/projects/{project_id}/smart-embedding-jobs": SmartEmbeddingJob;
   "GET /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}": SmartEmbeddingJob;
   "POST /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}/cancel": SmartEmbeddingJob;

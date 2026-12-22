@@ -125,7 +125,7 @@ def test_a_line_record_takes_the_same_rule_and_is_counted_with_the_photos(team, 
     _, base, project = goodbad(app.state.core, api, "라인 판정 표시 시간")
     stand_in(monkeypatch, model_pass)
     assert line_pass(project, monkeypatch, png(dot=0), "part-1")["verdict"] == "합격"
-    # Every person's pass over a reject on a line record waits for a second person.
+    # The two-person check at 100 %.
     assert api.put(base + "/review/settings", json={"secondCheckPercent": 100}).status_code == 200
     url = base + "/line-decisions/line-pass/confirmation"
 
@@ -140,18 +140,16 @@ def test_a_line_record_takes_the_same_rule_and_is_counted_with_the_photos(team, 
     unseen = confirm("alice", 1, "OK", visibleMs=5000)
     assert unseen.status_code == 422 and unseen.json()["code"] == "part_check_required", unseen.text
     assert len(line_history(project)) == 1
-    # This record's photo was not kept: a pass states that the part itself was checked.
+    # This record's photo was not kept: a pass states that the part itself was checked. Over bob's reject that
+    # stands it is a disagreement (verdicts rule 2), which is a decision of alice's for the counts.
     passed = confirm("alice", 1, "OK", visibleMs=450, partChecked=True, note="부품을 직접 확인했습니다.")
     assert passed.status_code == 200, passed.text
-    # The second person was never sent a photo: a statement about the part is no confirmation.
-    second = confirm("carol", 2, "OK", visibleMs=2500, partChecked=True, note="부품을 직접 확인했습니다.")
-    assert second.status_code == 422 and second.json()["code"] == "photo_not_shown", second.text
-    assert len(line_history(project)) == 2
-    # The second person says otherwise: a disagreement, which is a decision of theirs for the counts.
+    assert passed.json()["verdict"] == "재검", passed.text   # no second person is asked about a disagreement
+    # A third person rejects as well: a decision of theirs.
     assert confirm("carol", 2, "NG", visibleMs=2500).status_code == 200
     history = line_history(project)
     assert [(e["actor"], e.get("event", "decision"), e.get("visibleMs")) for e in history] == [
-        ("bob", "decision", 150), ("alice", "decision", 450), ("carol", "disagreement", 2500)], history
+        ("bob", "decision", 150), ("alice", "disagreement", 450), ("carol", "decision", 2500)], history
     pace = {i["reviewer"]: i for i in api.get(base + "/review-pace", params=period()).json()["items"]}
     assert pace["alice"] == dict(reviewer="alice", decisions=1, underOneSecond=1, unmeasured=0)
     assert pace["bob"] == dict(reviewer="bob", decisions=1, underOneSecond=1, unmeasured=0)

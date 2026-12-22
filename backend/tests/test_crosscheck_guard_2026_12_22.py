@@ -483,9 +483,9 @@ def test_wall_clock_jump(copy, monkeypatch):
     require(not result.is_success, elapsed)
 
 
-
-@known("X4, settlement branch (draw_percent). A lower positive percentage releases a previously selected pass")
 def test_no_release_on_lower_share(copy):
+    """X4, closed by C3: there is no lower share. The check is off or covers every pass; anything between is refused and
+    nothing that waits is released by it."""
     copy.reset("OK")
     user = copy.people["inspector"]
     assert waiting_photo(user, copy)["photoId"] == "1"
@@ -494,7 +494,9 @@ def test_no_release_on_lower_share(copy):
     for pid in (2, 3):
         decide(copy.author, copy.run, copy.summary, pid, "OK", 0, partChecked=True, note="직접 확인").raise_for_status()
     assert admin.get(copy.run).json()["secondChecks"]["pending"] == 3
-    admin.put(copy.base + "/review/settings", json={"secondCheckPercent": 1}).raise_for_status()
+    refused = admin.put(copy.base + "/review/settings", json={"secondCheckPercent": 1})
+    assert (refused.status_code, refused.json()["code"]) == (422, "second_check_value"), refused.text
+    assert admin.get(copy.run).json()["secondChecks"]["pending"] == 3
     rows = user.get(copy.run + "/photos").json()["items"]
     print("LOWER", sum(r.get("decision") == "OK" for r in rows))
     waiting = admin.get(copy.run + "/photos").json()["items"]    # only managers are told that a decision waits

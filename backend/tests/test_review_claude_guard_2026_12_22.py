@@ -13,8 +13,8 @@ from urllib.parse import urlencode
 import pytest
 from fastapi import HTTPException
 
-from backend.api.v2 import decision_records, field_evidence, inspection, routes, store
-from backend.tests.photo_shown import look, look_line, number
+from backend.api.v2 import carried, decision_records, field_evidence, inspection, routes, store
+from backend.tests.photo_shown import look, look_line
 from backend.tests.test_api_v2 import create, imported, photos, png, server  # noqa: F401  (fixture)
 from backend.tests.test_assistant_decision_preview import inspection_project  # noqa: F401  (fixture)
 from backend.tests.test_assistant_product_journeys import start_journey
@@ -213,72 +213,16 @@ def test_an_answer_on_an_area_beside_a_hidden_one_replaces_nothing(session, insp
     require(answers == [("admin", "confirm"), ("member", "dismiss")], answers)
 
 
-@known("G5. A repeat of the same photo in a later inspection shows the verdict the second person must not see")
-@pytest.mark.parametrize("path", ["rows", "counts", "csv", "ledger"])
-def test_a_repeat_does_not_show_the_hidden_first_verdict(team, monkeypatch, path):
-    app, api = team
-    api.headers.update(login(api, "admin"))
-    base, first, summary = selected_run(app, api, monkeypatch, "같은 사진 재검사")
-    decide(api, first, summary, 1, "NG", 0, visibleMs=617).raise_for_status()
-    again = upload(api, base, ["a.png"])
-    terminal(api, again)
-    copied = api.get(again + "/photos").json()["items"][0]
-    assert copied["decision"] == "NG" and copied["decisionSourceRun"] == first.rsplit("/", 1)[1]
-    assert waiting(app, api, first)["pending"] == 1
-    if path == "rows":
-        row = api.get(again + "/photos").json()["items"][0]
-        require(row["decision"] != "NG", (row["decision"], row.get("reviewer")))
-    elif path == "counts":
-        counts = api.get(again).json()["counts"]
-        require(not counts.get("NG"), counts)
-    elif path == "csv":
-        row, = records(api.get(again + "/results.csv"))
-        require("불합격" not in (row["수정 판정"], row["현재 판정"]), row["현재 판정"])
-    else:
-        row = next(r for r in api.get(base + "/decisions").json()["items"]
-                   if r["decisionId"].startswith(again.rsplit("/", 1)[1]))
-        require(row["verdict"] != "불합격", (row["verdict"], row.get("carriedDecision")))
-
-
-@known("G5. A photo returned to review names the hidden first verdict as its previous decision")
-def test_a_returned_photo_does_not_name_the_hidden_first_verdict(team, monkeypatch):
-    app, api = team
-    api.headers.update(login(api, "admin"))
-    _, base, first, summary, rows = held_run(app.state.core, api, monkeypatch, "기준이 바뀐 재검사", ["a.png"])
-    assign(app, api, base)
-    # The percentage changes after the first inspection: the next one asks for a new look and says why.
-    api.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
-    decide(api, first, summary, rows["a.png"]["id"], "NG", 0, visibleMs=617).raise_for_status()
-    again = upload(api, base, ["a.png"])
-    terminal(api, again)
-    assert waiting(app, api, first)["pending"] == 1
-    row = api.get(again + "/photos").json()["items"][0]
-    assert row["decision"] is None and row["needsReview"]
-    require((row["previousDecision"] or {}).get("decision") != "NG", row["previousDecision"])
-
-
-@known("G5b. A pass still waiting for its second person is repeated as a finished pass")
-def test_an_unconfirmed_pass_is_not_repeated_as_final(team, monkeypatch):
-    app, api = team
-    api.headers.update(login(api, "admin"))
-    base, first, summary = selected_run(app, api, monkeypatch, "대기 중 합격 반복")
-    look(api, first, 1)
-    decide(api, first, summary, 1, "OK", 0, visibleMs=617, seen=False).raise_for_status()
-    assert api.get(first).json()["secondChecks"]["pending"] == 1
-    again = upload(api, base, ["a.png"])
-    terminal(api, again)
-    status = api.get(again).json()
-    waiting = (status.get("secondChecks") or {}).get("pending", 0)
-    require(not status["counts"].get("OK") or waiting, (status["counts"], status.get("secondChecks")))
+# The six cases of G5 and G5b (a verdict that waits for its second person, repeated in a later inspection) are closed by
+# ``carried.apply`` and live without their marks in ``test_review_guard_carry_2026_12_22.py``.
 
 
 def comparable(response, project):
-    """The answer without what differs between any two projects: identifiers, digests, times and the decision numbers
-    of ``line_revision``, which say nothing. A plain count stays: it must not differ."""
+    """The answer without what differs between any two projects: identifiers, digests and times. A count
+    stays: it must not differ."""
     text = response.text.replace(project, "PROJECT")
     text = re.sub(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?([+-]\d\d:\d\d|Z)?", "TIME", text)
     text = re.sub(r"[0-9a-f]{64}|[0-9a-f]{32}|\b[0-9a-f]{16}\b|\b[0-9a-f]{12}\b", "ID", text)
-    text = re.sub(r"\b[2-5]\d{14}\b", "NUMBER", text)
     text = re.sub(r'"freeBytes":\d+', '"freeBytes":0', text)  # the disk of the test machine
     return response.status_code, re.sub(r"\b1[78]\d{8}(\.\d+)?", "SECONDS", text)
 
@@ -520,6 +464,8 @@ def line_records(team, monkeypatch):
                 body.update(reasons=["source_decision_changed"],
                             sourceDecisionChanged=dict(reason="source_decision_changed", at=body["time"]))
                 db.execute("update mes.decisions set body=? where id=?", (json.dumps(body, ensure_ascii=False), decision))
+                db.execute("insert or replace into mes.line_copies values(?,?,null,null,'OK',?,?,?)",
+                           (decision, "", carried.WITHDRAWN, "source_decision_changed", body["time"]))
                 db.commit()
         return base, decision
 
@@ -528,7 +474,7 @@ def line_records(team, monkeypatch):
 
     def first_pass(base, decision, kept):
         look_line(api, base, decision)
-        passed = confirm(base, decision, revision=number(decision, 0), verdict="OK",
+        passed = confirm(base, decision, revision=0, verdict="OK",
                          **({} if kept else dict(partChecked=True, note="보관함의 부품을 확인했습니다.")))
         passed.raise_for_status()
         assert passed.json()["reasons"] == ["second_check_pending"]
@@ -597,18 +543,17 @@ def test_the_decision_number_of_a_line_photo_does_not_move_with_a_hidden_pass(li
 
     assert given() == 0  # a manager who holds no second check
     by("member")
-    before = given()
-    assert before > 1 << 48 and before == given()
+    assert given() == 0
     by("admin")
     saved = first_pass(base, decision, True)
     assert saved["revision"] == len(saved["overrideHistory"]) == 1
     by("member")
-    require(given() == before, (before, given()))
-    # No plain count is taken for it: which one is refused would tell how often the record was decided.
-    for stale in (0, 1, 2):
+    require(given() == 0, given())
+    # The refusal of a number this person was not given is the same whatever the record holds.
+    for stale in (1, 2):
         refused = confirm(base, decision, revision=stale, verdict="NG")
         assert refused.status_code == 409 and refused.json()["code"] == "revision_conflict", refused.text
-    confirm(base, decision, revision=before, verdict="NG").raise_for_status()
+    confirm(base, decision, revision=0, verdict="NG").raise_for_status()
     by("admin")
     assert ledger_row(api, base, decision)["overrideHistory"][-1]["event"] == "disagreement"
 
@@ -636,14 +581,13 @@ def test_no_refusal_tells_that_a_line_photo_was_passed(line_records, kept):
         if passed:
             first_pass(base, decision, kept)
         by("member")
-        current = number(decision, 0)
-        tries = [dict(revision=revision, verdict=verdict) for revision in (0, 1, 2) for verdict in ("OK", "NG", None)]
-        tries += [dict(revision=current, verdict="OK"), dict(revision=current, verdict="OK", note="확인함"),
-                  dict(revision=current, verdict="OK", partChecked=True), dict(revision=current, verdict=None)]
+        tries = [dict(revision=revision, verdict=verdict) for revision in (0, 1, 2) for verdict in ("OK", None)]
+        tries += [dict(revision=revision, verdict="NG") for revision in (1, 2)]  # 0 is this person's own to give
+        tries += [dict(revision=0, verdict="OK", note="확인함"), dict(revision=0, verdict="OK", partChecked=True)]
         replies = [confirm(base, decision, **body) for body in tries]
         assert all(reply.status_code in (409, 422) for reply in replies), [reply.text for reply in replies]
         answers[passed] = [reply.json() for reply in replies] + [
-            card(base, decision, verdict, revision) for verdict in ("OK", "NG", None) for revision in (0, 1, current)]
+            card(base, decision, verdict, revision) for verdict in ("OK", "NG", None) for revision in (0, 1)]
     require(answers[True] == answers[False],
             [(one, other) for one, other in zip(*answers.values()) if one != other])
 
@@ -707,7 +651,8 @@ def test_line_pass_over_a_first_reject_still_waits(team, monkeypatch):
     changed.raise_for_status()
     api.headers.update(login(api, "admin"))
     row = ledger_row(api, base, "line-pass")
-    assert row["verdict"] == "재검" and row["secondCheck"] == "pending"
+    # The reject stands and the pass is another opinion beside it: a disagreement, which nobody's second check settles.
+    assert (row["verdict"], row["reasons"]) == ("재검", ["conflicting_decisions"]), row
 
 
 def test_assistant_pass_does_not_replace_the_hidden_reject(session, monkeypatch):

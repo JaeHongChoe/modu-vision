@@ -8,7 +8,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from backend.api.v2 import line_revision, shown
+from backend.api.v2 import shown
 
 
 def store_of(api, project_id):
@@ -47,11 +47,6 @@ def look(api, run, *photos):
 def look_line(api, base, decision_id):
     api.get(f"{base}/line-decisions/{decision_id}/photo")
     waited(api, base.rsplit("/", 1)[1], shown.line(decision_id))
-
-
-def number(decision_id, count):
-    """The decision number the server gives an inspector for a line record after ``count`` decisions."""
-    return line_revision.token(decision_id, count)
 
 
 def keep_line_photo(project, decision_id, data):

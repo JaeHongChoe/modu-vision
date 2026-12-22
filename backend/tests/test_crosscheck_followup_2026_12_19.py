@@ -16,7 +16,6 @@ import threading
 import pytest
 
 from backend.api.v2 import carried, decision_records, inspection, line_inference, store
-from backend.tests.photo_shown import number
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import forget_index, photo, run_id, three_runs
 from backend.tests.test_crosscheck_paths import line_pass, listed, two_people, until  # noqa: F401  (fixture)
@@ -50,7 +49,8 @@ def test_a_line_undo_does_not_bring_back_a_pass_the_pass_invariant_does_not_allo
     assert back.status_code == 200 and (back.json()["verdict"], back.json()["reasons"]) == ("재검", ["REVIEW"]), back.text
     record = stored()
     assert (record["initialVerdict"], record["humanVerdict"]) == ("합격", None)
-    assert record["fieldAssignment"]["automaticPass"] is False
+    # Whether the first answer was an automatic pass is a fact of that answer; what stands now is the verdict.
+    assert record["fieldAssignment"]["automaticPass"] is True
     # The same record as an earlier version stored it: passed under a manager's release. Nothing a person
     # does and takes back brings that pass back either.
     record["fieldAssignment"]["passAuthority"] = "manager_release"
@@ -141,7 +141,10 @@ def test_a_long_check_at_start_answers_not_ready_with_progress_and_resumes_when_
     assert api.get(base).status_code == 200 and carried.checking(project) is None
     again = upload(api, base, ["part.png"])
     terminal(api, again)
-    assert passed(api, again) == 1 and photo(api, again)["decisionSourceRun"] == run_id(first)
+    # C1 (round 6; adjusted by the worker): the person's pass is not repeated; the new inspection waits for a
+    # person (before C1: a repeated pass naming the first inspection).
+    assert passed(api, again) == 0 and photo(api, again)["decision"] is None
+    assert photo(api, again)["decisionSourceRun"] is None
 
 
 def test_an_ordinary_start_waits_for_the_check_and_never_answers_not_ready(server, monkeypatch):  # noqa: F811
@@ -230,7 +233,7 @@ def test_a_record_whose_kept_photo_cannot_be_read_is_decided_like_one_without_a_
     refused = confirm(decision, 0, "OK")
     assert refused.status_code == 422 and refused.json()["code"] == "part_check_required", refused.text
     assert refused.json()["message"] == line_inference.PART_CHECK_UNREADABLE
-    passed_once = api.put(url, json=dict(revision=number(decision, 0), verdict="OK", **statement))
+    passed_once = api.put(url, json=dict(revision=0, verdict="OK", **statement))
     assert passed_once.status_code == 200, passed_once.text
     # The second-person rule holds as for any line pass: it waits for a different person.
     assert (passed_once.json()["verdict"], passed_once.json()["reasons"]) == ("재검", ["second_check_pending"])

@@ -15,7 +15,7 @@ A hidden record is not marked. It is the record as it was before that decision: 
 number, position and counts. The number of a photo's decision and the version of an inspection count what is visible.
 
 Not used for managers and administrators (``access.hidden_reader``), for sorting inspections, and for projects that
-do not hide first decisions or have never drawn any.
+do not hide first decisions or have the two-person check off.
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ import json
 import sqlite3
 import threading
 
-from . import photo_history, review_claims, store, verdicts
+from . import opinions, photo_history, review_claims, store, verdicts
 
 SERVER = "server"
 PENDING, SETTLED = "pending", "settled"
@@ -62,6 +62,8 @@ def visible(entries, reader, weigh):
 
 def weigh_photo(state, jid, pid):
     def weigh(entry):
+        if entry.event in ("settlement", "disagreement"):
+            return SETTLED, entry.at    # somebody answered the decision that waited, or a manager settled it
         if entry.event != "decision":
             return None, None
         if entry.decision is None:
@@ -88,17 +90,19 @@ def weigh_line(entry):
 def entries_of(record):
     """The history of a ledger record."""
     line = record.get("source") == "api"
+    # Nothing on a record that was a reject when it arrived waits for anybody (``verdicts`` rule 9).
+    waits = line and not verdicts.rejected_first(record)
     found = []
     for index, event in enumerate(record.get("overrideHistory") or []):
         if not isinstance(event, dict):
             continue
         rev = event.get("revision") if type(event.get("revision")) is int else index + 1
         if line:
-            mark = event.get("secondCheck")
+            mark = event.get("secondCheck") if waits else None
         else:
             # A repeated decision keeps the time of the original, before this photo was even inspected.
             mark = ("closed" if event.get("closureReason") else
-                    "carried" if index == 0 and str(event.get("at") or "~") < str(record.get("time") or "") else None)
+                    "carried" if (event.get("act") or {}).get("kind") == verdicts.CARRIED or index == 0 and str(event.get("at") or "~") < str(record.get("time") or "") else None)
         found.append(Entry(rev, event.get("event"), event.get("previous"), event.get("decision"), event.get("actor"),
                            event.get("at"), mark))
     return found
@@ -112,8 +116,13 @@ def settled_at(kept, weigh):
 def region_open(region, reader, since):
     """Whether this person may read an answer on a marked area: their own, one repeated from an earlier inspection,
     one given before a decision on the photo was settled."""
-    return (not region.get("decision") or bool(region.get("sourceRun")) or region.get("reviewer") == reader
-            or (since is not None and str(region.get("reviewedAt") or "") <= since))
+    return (not region.get("decision") or bool(region.get("sourceRun"))
+            or answer_open(region.get("reviewer"), region.get("reviewedAt"), reader, since))
+
+
+def answer_open(actor, at, reader, since):
+    """The same for one row of the history of these answers (``inspection_evidence.region_answers``)."""
+    return actor == reader or (since is not None and str(at or "") <= since)
 
 
 def unanswered(region):
@@ -132,9 +141,13 @@ def acted(record):
     if record.get("source") not in ("api", "run", "watch") or record.get("sorting"):
         return None
     entries = entries_of(record)
-    regions = [dict(decision=region["decision"], reviewer=region.get("reviewer"), reviewedAt=region.get("reviewedAt"))
-               for region in record.get("regionDecisions") or []
-               if isinstance(region, dict) and region.get("decision") and not region.get("sourceRun")]
+    # Every answer counts, not only the last one of each area: a confirmed defect stays its author's opinion.
+    answers = record.get("regionHistory")
+    regions = ([dict(decision=answer["decision"], reviewer=answer.get("actor"), reviewedAt=answer.get("at"))
+                for answer in answers if isinstance(answer, dict) and answer.get("decision")] if isinstance(answers, list) else
+               [dict(decision=region["decision"], reviewer=region.get("reviewer"), reviewedAt=region.get("reviewedAt"))
+                for region in record.get("regionDecisions") or []
+                if isinstance(region, dict) and region.get("decision") and not region.get("sourceRun")])
     if not entries and not regions:
         return None
     version = f"{entries[-1].rev if entries else 0}/{max((str(region['reviewedAt']) for region in regions), default='')}"
@@ -163,7 +176,7 @@ BODIES = 5000
 
 
 def _settled_for(directory, state):
-    key = str(directory), state.get("secondCheckPercent", 0), len(state.get("accessHistory") or [])
+    key = str(directory), review_claims.percent(state), len(state.get("accessHistory") or [])
     with _guard:
         found = _settled.setdefault(key, {})
         _settled.move_to_end(key)
@@ -172,7 +185,20 @@ def _settled_for(directory, state):
     return found
 
 
-Photo = namedtuple("Photo", "kept hidden decision reviewer reviewedAt details revision outcome waiting")
+class Photo(namedtuple("Photo", "kept hidden decision reviewer reviewedAt details revision outcome waiting answers stands")):
+    """One photo as one person sees it. ``answers``: the answers on its marked areas that they may read; ``stands``: the
+    number of the decision an undo or a disagreement let stand (``decision_records.checked_entry``)."""
+
+    def actions(self, history):
+        """The visible part of ``photo_history.History.actions``."""
+        kept = {entry.rev for entry in self.kept}
+        events = [event for event in history.events if event["rev"] in kept]
+        return opinions.with_regions(events, self.answers) if self.answers else events
+
+    def record_answers(self):
+        """``answers`` as the ledger's record of the photo has them for this person: placed by the visible numbers."""
+        return [dict({k: v for k, v in answer.items() if k != "seq"}, after=answer["after"] if type(answer.get("after"))
+                     is not int else sum(entry.rev <= answer["after"] for entry in self.kept)) for answer in self.answers]
 
 
 class Seen:
@@ -180,6 +206,7 @@ class Seen:
 
     def __init__(self, project, state, reader):
         self.project, self.state, self.reader = project, state, reader
+        self.views = {}    # the photos ``run`` shows otherwise than they are stored
 
     # ------------------------------------------------------------------ inspected photos
 
@@ -215,13 +242,14 @@ class Seen:
     def _own_answer(self, db, pid, region):
         if "region_decisions" not in photo_history._tables(db):
             return region
+        before = "before" if "before" in {row[1] for row in db.execute("pragma main.table_info(region_decisions)")} else "null"
         rows = [tuple(row) for row in db.execute(
-            "select * from main.region_decisions where pid=? and evidenceHash=? order by id", (pid, region["evidenceHash"]))]
-        # id, pid, evidenceHash, previous, decision, actor, at[, before]
-        own = next((row for row in reversed(rows) if row[5] == self.reader), None)
+            f"select decision,actor,at,{before} from main.region_decisions where pid=? and evidenceHash=? order by id",
+            (pid, region["evidenceHash"]))]
+        own = next((row for row in reversed(rows) if row[1] == self.reader), None)
         if own:
-            return dict(region, decision=own[4], reviewer=own[5], reviewedAt=own[6])
-        repeated = rows[0][7] if rows and len(rows[0]) > 7 else None
+            return dict(region, decision=own[0], reviewer=own[1], reviewedAt=own[2])
+        repeated = rows[0][3] if rows else None
         return json.loads(repeated) if repeated else region
 
     def region_rows(self, db, jid):
@@ -233,7 +261,7 @@ class Seen:
             before = {}
             for row in rows:
                 row = dict(row)
-                if row["actor"] == self.reader or since is not None and str(row["at"] or "") <= since:
+                if answer_open(row["actor"], row["at"], self.reader, since):
                     # The answer before it is the last one they may read.
                     area = row["evidenceHash"]
                     yield dict(row, previous=before[area]) if area in before else row
@@ -241,47 +269,82 @@ class Seen:
                 else:
                     before.setdefault(row["evidenceHash"], row["previous"])
 
-    def _derive(self, db, jid, pid, entries, spec, base, details):
-        """One photo with hidden entries, or whose areas someone else answered."""
+    def _unread(self, db, pids=None):
+        """``{photo: answers}`` on marked areas of every photo somebody else answered."""
+        if "region_decisions" not in photo_history._tables(db):
+            return {}
+        from .inspection_evidence import region_answers
+
+        some = "" if pids is None else " and pid in (" + ",".join(str(int(pid)) for pid in pids) + ")"
+        return {row[0]: region_answers(db, row[0], ("region_decisions",)) for row in db.execute(
+            f"select distinct pid from main.region_decisions where actor is not ?{some}", (self.reader,)).fetchall()}
+
+    def _open(self, answers, since):
+        return [answer for answer in answers if answer_open(answer.get("actor"), answer.get("at"), self.reader, since)]
+
+    def _derive(self, db, jid, pid, entries, spec, base, details, answers=None):
+        """One photo with hidden entries, or whose areas someone else answered. ``answers``: ``_unread``."""
         weigh = weigh_photo(self.state, jid, pid)
         kept, hidden, times = visible(entries, self.reader, weigh)
         raw = db.execute("select decision,reviewer,reviewedAt from main.photos where id=?", (pid,)).fetchone()
         now = dict(decision=raw[0], reviewer=raw[1], reviewedAt=raw[2]) if raw else dict.fromkeys(verdicts.PHOTO_FIELDS)
-        standing = None
+        standing = stands = None
         since = settled_at(kept, weigh)
-        if hidden:
+        history = None
+
+        def read():
+            from .inspection import photo_recipe
+            return photo_history.History(db, pid, photo_history.row_of(db, pid), details, photo_recipe(db, spec, pid))
+
+        if answers is None:
+            history = read()
+            answers = history.regions
+        shown = self._open(answers, since)
+        if hidden or len(shown) < len(answers):
             facts = photo_history.facts_of(details)
             if facts["withdrawn"] and not any(entry.decision for entry in kept):
                 facts["hold"] = True    # whoever looked at the withdrawn result since is not known here
-            if kept:
-                from .inspection import photo_recipe
-                history = photo_history.History(db, pid, photo_history.row_of(db, pid), details, photo_recipe(db, spec, pid))
+            if kept or shown:
+                history = history or read()
                 revs = {entry.rev for entry in kept}
                 events = [event for event in history.events if event["rev"] in revs]
-                out = verdicts.photo(history.base, events, facts)
-                standing = verdicts.fold(events)["decision"]
+                actions = opinions.with_regions(events, shown) if shown else events
+                out = verdicts.photo(history.base, actions, facts)
+                fold = verdicts.fold(actions)
+                standing, top = fold["decision"], fold.get("top")
+                if fold["kind"] == "decided" and top and top.get("kind") in (verdicts.DECIDE, verdicts.SETTLE):
+                    stands = next((number for number, entry in enumerate(kept, 1) if entry.rev == top["rev"]), None)
                 # What an undo left is told by its own row: without the hidden decisions it left something else.
                 kept = [entry if entry.event != "undo" else entry._replace(decision=verdicts.photo(
                     history.base, [event for event in events if event["rev"] <= entry.rev], facts)["decision"])
                     for entry in kept]
             else:
                 out = verdicts.photo(base if base and base.get("kind") == "base" else dict(known=False), [], facts)
-            kept = [entry._replace(previous=before.decision if before else None)
-                    for before, entry in zip([None, *kept], kept)]
+            if hidden:
+                kept = [entry._replace(previous=before.decision if before else None)
+                        for before, entry in zip([None, *kept], kept)]
             now = {key: out[key] for key in verdicts.PHOTO_FIELDS}
             if details is not None or photo_history.needed(out):
                 details = photo_history.apply(dict(details or dict(pixels=None, fingerprint=None, regions=[])), out)
+        elif raw and raw[0] is not None and kept:
+            history = history or read()
+            fold = history.standing()
+            standing, top = fold["decision"], fold.get("top")
+            stands = top["rev"] if (fold["kind"] == "decided" and top
+                                    and top.get("kind") in (verdicts.DECIDE, verdicts.SETTLE)) else None
         details = self._regions(db, pid, details, since)
         outcome = None
         if standing and now["decision"] is not None:
-            entry = next(entry for entry in kept if entry.rev == standing["rev"])
-            if not entry.mark:
+            entry = next((entry for entry in kept if entry.rev == standing["rev"]), None)
+            if entry and not entry.mark and entry.event == "decision":
                 outcome = review_claims.inspection_check_outcome(self.state, jid, dict(
                     entry._asdict(), pid=pid, revision=entry.rev))
+        # Asked now: the decision of someone else that stands, by the question every list asks.
         last = hidden[-1] if hidden else None
-        waiting = last if last and weigh(last)[0] == PENDING and last.rev == entries[-1].rev else None
+        waiting = last if last and weigh(last)[0] == PENDING and last.rev == entries[-1].rev and any(
+            found == PENDING for _, found in review_claims.inspection_check_outcomes(db, self.state, jid, [pid])) else None
         return Photo(kept, hidden, now["decision"], now["reviewer"], now["reviewedAt"], details,
-                     len(kept), outcome, waiting), times
+                     len(kept), outcome, waiting, shown, stands), times
 
     def _base(self, db, pid):
         if "decision_actions" not in photo_history._tables(db):
@@ -295,12 +358,12 @@ class Seen:
         if spec.get("mode") == "sorting":
             return None
         entries = self._history(db, [pid]).get(pid, [])
-        kept, hidden, _ = visible(entries, self.reader, weigh_photo(self.state, jid, pid))
-        details = _details(db, pid)
-        if not hidden and not (details or {}).get("regions"):
+        weigh = weigh_photo(self.state, jid, pid)
+        kept, hidden, _ = visible(entries, self.reader, weigh)
+        answers = self._unread(db, [pid]).get(pid)
+        if not hidden and (not answers or len(self._open(answers, settled_at(kept, weigh))) == len(answers)):
             return None
-        found, _ = self._derive(db, jid, pid, entries, spec, self._base(db, pid), details)
-        return found if hidden or found.details != details else None
+        return self._derive(db, jid, pid, entries, spec, self._base(db, pid), _details(db, pid), answers)[0]
 
     def run(self, db, jid):
         """Put this person's view in front of one inspection's tables. The caller has begun a transaction. Returns
@@ -319,17 +382,20 @@ class Seen:
             else:
                 order += [(times.get(entry.rev, entry.at) or "", self._rowids[pid, entry.rev], pid, entry.rev, entry)
                           for entry in kept]
-        masked = {row[0] for row in db.execute("select distinct pid from main.region_decisions where actor is not ?", (self.reader,))
-                  } - hidden.keys() if "region_decisions" in tables else set()
+        answers = self._unread(db)
+        masked = []
+        for pid, given in answers.items():
+            if pid not in hidden:
+                weigh = weigh_photo(self.state, jid, pid)
+                since = settled_at(visible(histories.get(pid, []), self.reader, weigh)[0], weigh)
+                if len(self._open(given, since)) < len(given):
+                    masked.append(pid)
         if not hidden and not masked and not moved:
             return False
-        views = {}
+        views = self.views = {}
         for pid in [*hidden, *masked]:
-            entries = histories.get(pid, [])
-            details = _details(db, pid)
-            view, times = self._derive(db, jid, pid, entries, spec, self._base(db, pid), details)
-            if pid in masked and view.details == details:
-                continue
+            view, times = self._derive(db, jid, pid, histories.get(pid, []), spec, self._base(db, pid), _details(db, pid),
+                                       answers.get(pid, []))
             views[pid] = view
             if pid in hidden:
                 order += [(times.get(entry.rev, entry.at) or "", self._rowids[pid, entry.rev], pid, number, entry)
@@ -340,13 +406,14 @@ class Seen:
     def _shadow_run(self, db, tables, views, hidden, order):
         from . import inspection_counts
 
+        # ``hid``: a decision of the photo is hidden (elsewhere only answers on its areas are).
         db.execute("""create temp table seen_photos(id integer primary key, decision, reviewer, reviewedAt,
                       details text, revision integer, outcome text, hid integer)""")
         db.executemany("insert into temp.seen_photos values(?,?,?,?,?,?,?,?)", [
             (pid, view.decision, view.reviewer, view.reviewedAt,
              None if view.details is None else json.dumps(view.details), view.revision, view.outcome, pid in hidden)
             for pid, view in views.items()])
-        if hidden:
+        if views:
             columns = [row[1] for row in db.execute("pragma main.table_info(photos)")]
             own = {"decision", "reviewer", "reviewedAt"}
             db.execute("create temp view photos as select " + ",".join(
@@ -356,9 +423,9 @@ class Seen:
             db.execute("""create temp view evidence as
                 select pid, details from main.evidence where pid not in (select id from temp.seen_photos)
                 union all select id as pid, details from temp.seen_photos where details is not null""")
-        if hidden and "status_items" in tables:
+        if views and "status_items" in tables:
             db.execute("create temp table seen_status as " + inspection_counts.status_sql(
-                "(select * from photos where id in (select id from temp.seen_photos where hid))"))
+                "(select * from photos where id in (select id from temp.seen_photos))"))
             db.execute("""create temp view status_items as
                 select * from main.status_items where id not in (select id from temp.seen_status)
                 union all select * from temp.seen_status""")
@@ -379,11 +446,16 @@ class Seen:
         numbers = [(pid, entry.rev, number) for pid in hidden for number, entry in enumerate(views[pid].kept, 1)]
         db.execute("create temp table seen_numbers(pid integer, stored integer, revision integer, primary key(pid,stored))")
         db.executemany("insert into temp.seen_numbers values(?,?,?)", numbers)
-        for table, column in (("decision_actions", "body"), ("decision_notes", "reason")):
+        # An action names the decision it is about by its number: by the visible one here.
+        for table, column, shown in (
+                ("decision_actions", "body", """case when json_type(t.body,'$.target')='integer' then json_set(t.body,'$.target',
+                    (select o.revision from temp.seen_numbers o where o.pid=t.pid and o.stored=json_extract(t.body,'$.target')))
+                    else t.body end"""),
+                ("decision_notes", "reason", "t.reason")):
             if table in tables:
                 db.execute(f"""create temp view {table} as
                     select pid,revision,{column} from main.{table} where pid not in (select id from temp.seen_photos where hid)
-                    union all select n.pid,n.revision,t.{column} from temp.seen_numbers n
+                    union all select n.pid,n.revision,{shown} from temp.seen_numbers n
                     join main.{table} t on t.pid=n.pid and t.revision=n.stored""")
 
     # ------------------------------------------------------------------ the ledger
@@ -525,7 +597,7 @@ class Seen:
             spec = json.loads(db.execute("select spec from main.run").fetchone()[0])
             for pid, identifier, kept, since, key, record in members:
                 body = decision_records.derive(db, root, record.get("project"), inspection.photo_recipe(db, spec, pid), pid,
-                                               previous=record)
+                                               previous=record, view=self.views.get(pid) if differs else None)
                 body["reasonDetails"] = reason_details(body.get("reasons", []), body.get("fieldAssignment"))
                 if pid in checks:
                     body["seenCheck"] = checks[pid]
@@ -545,12 +617,14 @@ def line_before(record, kept):
     from . import carried
 
     row = json.loads(json.dumps(record))
-    stored = {entry.rev for entry in kept}
+    stored = {entry.rev: number for number, entry in enumerate(kept, 1)}
     history = [event for index, event in enumerate(row.get("overrideHistory") or [])
                if (event.get("revision") if type(event.get("revision")) is int else index + 1) in stored]
     carried.keep_line_base(row)
     for number, event in enumerate(history, 1):
         event["revision"] = number
+        if isinstance(event.get("act"), dict) and type(event["act"].get("target")) is int:
+            event["act"]["target"] = stored.get(event["act"]["target"])   # the visible number of what it is about
         if number == 1 or "previous" in event:
             event["previous"] = history[number - 2].get("decision") if number > 1 else None
     row["overrideHistory"] = history
@@ -576,11 +650,16 @@ def photo_before(record, kept, reader, since):
     last = history[-1].get("decision") if history else None
     regions = [region if region_open(region, reader, since) else unanswered(region)
                for region in record.get("regionDecisions") or []]
+    if isinstance(record.get("regionHistory"), list):
+        record = dict(record, regionHistory=[answer for answer in record["regionHistory"] if isinstance(answer, dict)
+                                             and answer_open(answer.get("actor"), answer.get("at"), reader, since)])
     row = dict(record, verdict=verdicts.LABEL.get(last, "재검"), humanVerdict=last,
                reasons=["operator_decision"] if last else [], overrideHistory=history, regionDecisions=regions,
                carriedDecision=None)
-    for key in ("partCheck", "secondCheck", "fieldReviewPolicy", "fieldOpenedAt", "driftReviewHeld"):
+    for key in ("partCheck", "secondCheck", "fieldReviewPolicy", "fieldOpenedAt", "driftReviewHeld", "saidPass"):
         row.pop(key, None)
+    if not row.get("regionHistory"):
+        row.pop("regionHistory", None)
     return row
 
 
@@ -590,12 +669,19 @@ def outcomes(db, state, run_id, photo_ids=None, *, ordered=False):
     if not db.execute("select 1 from sqlite_temp_master where name='seen_photos'").fetchone():
         yield from review_claims.inspection_check_outcomes(db, state, run_id, photo_ids, ordered=ordered)
         return
-    changed = dict(db.execute("select id,outcome from temp.seen_photos where hid"))
+    changed = dict(db.execute("select id,outcome from temp.seen_photos"))
     found = [(pid, outcome) for pid, outcome in review_claims.inspection_check_outcomes(db, state, run_id, photo_ids)
              if pid not in changed]
     wanted = None if photo_ids is None else set(photo_ids)
     found += [(pid, outcome) for pid, outcome in changed.items() if outcome and (wanted is None or pid in wanted)]
     yield from sorted(found) if ordered else found
+
+
+def changed(db):
+    """The photos of which this connection hides a decision (``Seen.run``)."""
+    if not db.execute("select 1 from sqlite_temp_master where name='seen_photos'").fetchone():
+        return frozenset()
+    return frozenset(row[0] for row in db.execute("select id from temp.seen_photos where hid"))
 
 
 def of(request, project):

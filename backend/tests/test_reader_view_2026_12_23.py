@@ -103,16 +103,13 @@ def test_a_shortened_record_of_access_changes_proves_nothing(monkeypatch):
     assert given(accessHistory=[dict(late[0], at=BEFORE)]) is True
 
 
-def test_a_percentage_raised_later_counts_only_where_it_draws_the_decision():
-    """With 30 % the number of the decision tells whether it was drawn at once or by the raise."""
-    raised = dict(event="second_check_percent", previous=30, percent=100, at=AFTER)
-    results = set()
+def test_a_percentage_of_an_earlier_version_reads_as_a_check_that_was_on():
+    """The check is off or covers every pass (C3): a stored 30 already asked for a second person of every decision."""
     for number in range(1, 40):
         first = Entry(number, "decision", None, "NG", "first", FIRST)
-        drawn = review_claims.second_key("inspection", "run-1", number, 30) is not None
-        assert given(raised, seen=SimpleNamespace(hidden=[first], kept=[], waiting=first)) is drawn
-        results.add(drawn)
-    assert results == {True, False}
+        for previous in (30, 100, 0):
+            changed = dict(event="second_check_percent", previous=previous, percent=100, at=AFTER)
+            assert given(changed, seen=SimpleNamespace(hidden=[first], kept=[], waiting=first)) is (previous != 0)
 
 
 @pytest.fixture()
@@ -164,17 +161,22 @@ def test_the_disk_use_an_inspector_reads_does_not_grow_with_a_decision(first_opi
 
 
 def test_the_view_is_not_used_where_nothing_is_hidden(first_opinion):
-    """A manager and a project that shows first decisions read the stored record itself."""
+    """A manager and a project that shows first decisions read the stored record itself. A pass that waits for its
+    second person is a re-check now, and what the first person said stands beside it."""
     _, api, base, run, by, give, _ = first_opinion
     give()
-    read = lambda: api.get(run + "/photos").raise_for_status().json()["items"][0]  # noqa: E731
-    assert (read()["decision"], read()["decisionRevision"]) == ("OK", 1)
+
+    def read():
+        row, = api.get(run + "/photos").raise_for_status().json()["items"]
+        return row["decision"], row.get("recordedVerdict"), row["decisionRevision"]
+
+    assert read() == ("REVIEW", "OK", 1)
     by("member")
-    assert (read()["decision"], read()["decisionRevision"]) == (None, 0)
+    assert read() == (None, None, 0)
     by("admin")
     api.put(base + "/review/settings", json=dict(secondCheckPercent=100, secondCheckBlind=False)).raise_for_status()
     by("member")
-    assert (read()["decision"], read()["decisionRevision"]) == ("OK", 1)
+    assert read() == ("REVIEW", "OK", 1)
 
 
 @pytest.mark.parametrize("verdict", ["OK", "NG"])

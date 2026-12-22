@@ -179,6 +179,19 @@ export function fakeProjectAccess(
         partCheckAllowed: partChecks.get(id) ?? true,
       };
     },
+    async raisePreview(id, percent) {
+      manage();
+      const current = percentages.get(id) ?? 0;
+      // 데모 프로젝트에는 한 사람이 합격으로 확정한 이전 판정이 없다.
+      return {
+        secondCheckPercent: percent,
+        current,
+        waiting: 0,
+        passFolder: 0,
+        copies: 0,
+        lineAnswers: 0,
+      };
+    },
     async reviewPace(_id, start, end) {
       manage();
       return {

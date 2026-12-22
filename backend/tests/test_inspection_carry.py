@@ -378,14 +378,18 @@ def test_held_model_carries_identical_decision_without_new_evidence(server, monk
     # The model would have passed the defect: one miss, counted once.
     assert before == recomputed and before["missed"] == 1
 
-    # Rule 1: identical content, model, cutoff and criteria carry the person's decision.
+    # Rule 1: identical content, model, cutoff and criteria carry the person's reject. C1 (round 6; adjusted by
+    # the worker): a pass is not carried, so y.png waits for a person as a held candidate (before C1 both carried).
     second, status, rows = inspect("held", photos)
     first_id, second_id = first.rsplit("/", 1)[1], second.rsplit("/", 1)[1]
-    assert status["state"] == "completed" and status["needsReviewCount"] == 0
-    # Rule 5: carried rows add no held review load.
-    assert status["heldGoodReviewCount"] == 0
+    assert status["needsReviewCount"] == 0
+    # Rule 5: carried rows add no held review load; the pass that is not carried is the one held photo.
+    assert status["heldGoodReviewCount"] == 1
+    assert rows["y.png"]["decision"] is None and rows["y.png"]["decisionSourceRun"] is None
+    assert rows["y.png"]["verdict"] == "REVIEW" and rows["y.png"]["reason"] == "pass_candidate_held"
     records = ledger_rows()
-    for name in ("x.png", "y.png"):
+    assert records[f"{second_id}-{rows['y.png']['id']}"]["carriedDecision"] is None
+    for name in ("x.png",):
         row = rows[name]
         # Rule 2: marked as carried with the original decider and time.
         assert row["decision"] == decided[name]["decision"] and row["decisionSourceRun"] == first_id
@@ -400,7 +404,7 @@ def test_held_model_carries_identical_decision_without_new_evidence(server, monk
                                                without=lambda r: r["decisionSourceRun"] == first_id)
     assert after == before == recomputed == without
 
-    # A person may still decide again; that becomes their own decision on this run.
+    # A person decides the waiting photo; that is their own decision on this run.
     api.post(second + f"/photos/{rows['y.png']['id']}/decision", json=dict(decision="NG")).raise_for_status()
     redecided = ledger_rows()[f"{second_id}-{rows['y.png']['id']}"]
     assert redecided["carriedDecision"] is None and redecided["decisionSourceRun"] is None

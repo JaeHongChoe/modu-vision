@@ -214,7 +214,6 @@ def test_line_pending_pass_does_not_reveal_first_opinion(pending_line):
             "first decision or part check visible")
 
 
-@known("B4. Setting the ratio to zero lets the same person undo and pass an already selected line part")
 def test_selected_line_stays_selected_after_ratio_change(pending_line):
     api, base, url, note = pending_line
     api.put(base + "/review/settings", json={"secondCheckPercent": 0}).raise_for_status()

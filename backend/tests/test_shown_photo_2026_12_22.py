@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from backend.api.v2 import shown, store
-from backend.tests.photo_shown import look, look_line, number, records, store_of, waited
+from backend.tests.photo_shown import look, look_line, records, store_of, waited
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_paths import line_pass
 from backend.tests.test_crosscheck_review_guard_2026_12_20 import assign
@@ -283,7 +283,8 @@ def test_a_statement_beside_a_waiting_pass_confirms_nothing(run):
     api.headers.update(login(api, "member"))
     row = decide(api, path, summary, 1, "OK", 0, partChecked=True, note=NOTE, seen=False)
     row.raise_for_status()
-    assert row.json()["decision"] == "OK" and row.json()["decisionRevision"] == 1 and row.json()["partCheck"]["note"] == NOTE
+    assert (row.json()["decision"], row.json()["recordedVerdict"]) == ("REVIEW", "OK")  # it waits, whoever reads it
+    assert row.json()["decisionRevision"] == 1 and row.json()["partCheck"]["note"] == NOTE
     assert row.json()["secondCheck"] == "pending" and checks(api, path) == (1, 0)
 
 
@@ -305,7 +306,7 @@ def test_a_line_record_without_a_photo(team, monkeypatch):  # noqa: F811
     api.put(url, json=dict(revision=1, verdict="OK", partChecked=True, note=NOTE)).raise_for_status()
     api.headers.update(login(api, "member"))
     # The pass that waits is not told: for this person the record holds the reject before it.
-    revision = number("line-pass", 1)
+    revision = 1
     refused(api.put(url, json=dict(revision=revision, verdict="OK", visibleMs=9000)), "part_check_required")
     assert len(line_history(project)) == 2
     # Nobody can show a second person this part, and a statement confirms nothing. That it is refused here and not

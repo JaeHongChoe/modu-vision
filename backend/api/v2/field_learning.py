@@ -14,7 +14,8 @@ from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
 from backend.assistant.catalogue import policy
-from . import decision_records, evaluation_jobs, inspection, model_manifests, photo_pages, reader_view, receiving, response_models, routes, store
+from . import (decision_records, evaluation_jobs, inspection, model_manifests, photo_pages, reader_view, receiving,
+               response_models, review_claims, routes, store)
 from .designation import FieldAssessment
 from .errors import ApiV2Error, not_found
 from .original_input import require_original
@@ -119,9 +120,17 @@ def _legacy_records(project, entries):
     return records
 
 
+def _unsettled(row, state):
+    """Whether the person's decision on this record still waits for its second person (``row`` is the stored
+    ledger record). Neither a pass nor a reject is ground truth before that."""
+    return bool(row.get("source") in ("run", "watch") and row.get("humanVerdict")
+                and decision_records.needs_second_check(row, state))
+
+
 def _closed(row, photo):
     history = row.get("overrideHistory") or []
-    return bool(photo.get("closureReason") or (history and history[-1].get("closureReason")))
+    return bool(photo.get("closureReason") or (history and isinstance(history[-1], dict)
+                                                 and history[-1].get("closureReason")))
 
 
 def _origin(row, photo):
@@ -168,16 +177,32 @@ def _undecided(project, seen, events):
     return {did for did, body in shown.items() if json.loads(body).get("humanVerdict") is None}
 
 
+def _unsettled_truth(project, state, frozen):
+    """The frozen photos whose decision waits for its second person now: frozen by an earlier version, or
+    drawn since by a higher percentage. Their stored truth is one person's word."""
+    if not review_claims.checking(state):
+        return set()
+    waiting = set()
+    ids = {item["decisionId"]: digest for digest, item in frozen.items()}
+    with decision_records.connection(store.v2_dir(project)) as db:
+        for did, body in db.execute("select id,body from mes.decisions where id in (select value from json_each(?))",
+                                    (json.dumps(list(ids)),)):
+            if _unsettled(json.loads(body), state):
+                waiting.add(ids[did])
+    return waiting
+
+
 def holdout_summary(project, state, seen=None):
     frozen = state.get("fieldHoldout", {})
     if not frozen:
         return None
     records = _legacy_records(project, frozen.values())
+    waiting = _unsettled_truth(project, state, frozen)
     undecided = _undecided(project, seen, frozen.values())
     by_decision = {}
     trials = unknown = 0
-    for value in frozen.values():
-        if value["decisionId"] in undecided:
+    for digest, value in frozen.items():
+        if digest in waiting or value["decisionId"] in undecided:
             unknown += 1
             continue
         row = _restore(value, records)
@@ -259,6 +284,8 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
                         seen=reader_view.of(request, project))
     if decision_records.hidden_review(d, store.metadata(project)[0], getattr(request.state, "blind_reader", None)):
         raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 이름표 후보로 보낼 수 있습니다.")
+    if photo.get("decision") == "OK" and not d.get("sorting") and _unsettled(d, store.metadata(project)[0]):
+        raise ApiV2Error(409, decision_records.SECOND_CHECK_PENDING, "두 사람 확인이 끝나면 이름표 후보로 보낼 수 있습니다.")
     if inspection.failed(photo) or _closed(d, photo):
         raise ApiV2Error(409, "invalid_field_candidate",
                          "처리하지 못한 사진은 이름표 후보로 보낼 수 없습니다. 다시 촬영한 사진을 사용하십시오.")
@@ -403,6 +430,10 @@ def freeze_holdout(project_id:str,request:Request,body:Freeze) -> HoldoutSize:
                 raise invalid(index, did, "두 사람 확인을 마치지 않아 비교에 쓸 수 없습니다.")
             if not p.get("reviewer") or p.get("decision") not in ("OK","NG"):
                 raise invalid(index, did, "사람의 합격·불합격 판정이 없습니다.")
+            if _unsettled(d, state):
+                raise ApiV2Error(409, decision_records.SECOND_CHECK_PENDING,
+                                 f"평가 목록 {index}번 사진은 두 사람 확인을 마친 뒤에 고정할 수 있습니다.",
+                                 details={"staleDecisionId": did})
             if digest in frozen:
                 if frozen[digest]["decision"] != p["decision"]:
                     raise invalid(index, did, "목록에 있는 같은 사진과 판정이 다릅니다.", "conflicting_truth")
@@ -530,7 +561,8 @@ def compare_holdout(request, project, model_id):
     previous = state.get("fieldComparisons", {}).get(model_id)
     summary = holdout_summary(project, state)
     if summary and summary["unverified"]:
-        raise ApiV2Error(409, "invalid_holdout", "출처나 합격·불합격 판정을 확인할 수 없는 평가 사진이 있습니다.")
+        raise ApiV2Error(409, "invalid_holdout", 
+                         "출처나 합격·불합격 판정을 확인할 수 없거나 두 사람 확인을 기다리는 평가 사진이 있습니다.")
     if summary and summary["unavailable"]:
         raise ApiV2Error(409, "original_changed", "고정한 평가 원본을 모두 확인할 수 없습니다. 관리자에게 복구를 요청하십시오.")
     if (previous and previous["activeModelId"] == active and previous.get("facts")
