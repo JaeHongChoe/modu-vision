@@ -2,6 +2,7 @@
 
 EXCLUSIONS = {
     "review_pace": "사람별 검토 시간은 프로젝트 담당자와 관리자가 화면에서 직접 확인합니다.",
+    "review_settings_raise": "두 사람 확인 비율을 올리기 전에 설정 화면이 이전 판정에 미치는 건수를 보여 줍니다.",
     "preview_photo_reindex": "재색인 전 사진 폴더의 변경 수량을 확인합니다. 대조 값은 승인 절차 안에서만 사용합니다.",
     "release_queue_reservation": "서버 관리자가 학습 종료와 장치 사용 여부를 대조한 뒤 확인 근거를 입력합니다.",
     "change_pass_criterion": "운영 모델 지정 담당자가 화면에서 사유를 입력하고 자동 합격 기준을 변경합니다.",
@@ -18,6 +19,8 @@ EXCLUSIONS = {
     "project_start_check": "업그레이드 확인의 진행 정도는 화면이 직접 읽습니다. 확인 중인 프로젝트의 요청은 진행 정도가 적힌 응답을 받습니다.",
     "inspection_rows": "도우미는 같은 사진과 정렬을 inspection_results로 조회합니다.",
     "server_original_transfers": "설치 전체 프로젝트의 원본 이전 상태는 관리자 화면에서 확인합니다.",
+    "settle_inspection": "이견 정리는 담당자가 두 판정을 화면에서 보고 사유를 직접 입력해 기록합니다.",
+    "settle_line": "이견 정리는 담당자가 두 판정을 화면에서 보고 사유를 직접 입력해 기록합니다.",
     "member_allowances": "로그인한 계정의 허용량 잔여 상태는 화면에서 직접 확인합니다.",
     "create_sample_project": "개인 연습용 샘플 프로젝트는 시작 화면에서 사용자가 직접 만듭니다.",
     "resume_inference_key": "운영 모델을 확인한 후 담당자가 라인 입력을 재개합니다.",

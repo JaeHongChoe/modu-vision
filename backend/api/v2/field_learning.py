@@ -16,7 +16,8 @@ from starlette.datastructures import UploadFile
 
 from backend.assistant.catalogue import policy
 from backend.kept_line_photos import unverified_photo
-from . import decision_records, duplicate_labels, evaluation_jobs, inspection, line_originals, model_manifests, photo_pages, receiving, response_models, routes, store, verdicts
+from . import (decision_records, duplicate_labels, evaluation_jobs, inspection, line_originals, model_manifests,
+               pass_stops, photo_pages, receiving, response_models, review_claims, routes, store, verdicts)
 from .designation import FieldAssessment
 from .errors import ApiV2Error, not_found
 from .original_input import require_original
@@ -121,9 +122,19 @@ def _legacy_records(project, entries):
     return records
 
 
+def _unsettled(row, state):
+    """Whether the person's decision on this record still waits for its second person (``row`` is the stored
+    ledger record). Neither a pass nor a reject is ground truth before that."""
+    if row.get("source") == "api":   # a line record keeps its own second check (``verdicts.line``)
+        return (row.get("lineSecondCheck") or {}).get("state") == "pending"
+    return bool(row.get("source") in ("run", "watch") and row.get("humanVerdict")
+                and decision_records.needs_second_check(row, state))
+
+
 def _closed(row, photo):
     history = row.get("overrideHistory") or []
-    return bool(photo.get("closureReason") or (history and history[-1].get("closureReason")))
+    return bool(photo.get("closureReason") or (history and isinstance(history[-1], dict)
+                                                 and history[-1].get("closureReason")))
 
 
 def _origin(row, photo):
@@ -158,14 +169,33 @@ def _restore(event, records):
     return {**event, **_origin(row, {"verdict": event.get("modelDecision")})}
 
 
+def _unsettled_truth(project, state, frozen):
+    """The frozen photos whose decision waits for its second person now: frozen by an earlier version, or
+    given again since. Their stored truth is one person's word."""
+    waiting = set()
+    ids = {item["decisionId"]: digest for digest, item in frozen.items()}
+    # A line record that waits says so itself. Of an inspected photo the present setting decides.
+    lines = "" if review_claims.checking(state) else " and json_extract(body,'$.source')='api'"
+    with decision_records.connection(store.v2_dir(project)) as db:
+        for did, body in db.execute(f"select id,body from mes.decisions where id in (select value from json_each(?)){lines}",
+                                    (json.dumps(list(ids)),)):
+            if _unsettled(json.loads(body), state):
+                waiting.add(ids[did])
+    return waiting
+
+
 def holdout_summary(project, state):
     frozen = state.get("fieldHoldout", {})
     if not frozen:
         return None
     records = _legacy_records(project, frozen.values())
+    waiting = _unsettled_truth(project, state, frozen)
     by_decision = {}
     trials = unknown = 0
-    for value in frozen.values():
+    for digest, value in frozen.items():
+        if digest in waiting:
+            unknown += 1
+            continue
         row = _restore(value, records)
         if row["sorting"] is not False or row["trial"] is None or row["decision"] not in ("OK", "NG"):
             unknown += 1
@@ -253,18 +283,21 @@ def _line_record(project, d, expected, require_revision):
     stale = {"staleDecisionId": d["decisionId"]}
     standing = verdicts.line(d)["standing"]
     human = d.get("humanVerdict")
+    unconfirmed = ApiV2Error(
+        409, "line_not_confirmed",
+        "판정이 끝난 라인 사진만 사용할 수 있습니다. 재검 화면에서 합격 또는 불합격으로 확정된 뒤 사용하십시오.", details=stale)
     if (human not in ("OK", "NG") or d["verdict"] != inspection.LABEL[human] or standing["kind"] != "decided"
             or standing["decision"]["verdict"] != human or d.get("carriedDecision") or d.get("decisionSourceRun")):
-        # One answer for every decision that is not final, and before anything else is compared: whoever is to give
-        # the second opinion must not learn from this refusal that there is a first one, or what it was.
-        raise ApiV2Error(409, "line_not_confirmed",
-                         "판정이 끝난 라인 사진만 사용할 수 있습니다. 재검 화면에서 합격 또는 불합격으로 확정된 뒤 사용하십시오.", details=stale)
+        # One answer for every decision that is not final, and before anything else is compared.
+        raise unconfirmed
     revision = len(d.get("overrideHistory") or [])
     if expected is None and (require_revision or revision > 1):
         raise ApiV2Error(409, "revision_required", "판정을 다시 확인하십시오.", details=stale)
     if expected is not None and expected != revision:
         raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.", details=stale)
     with decision_records.connection(store.v2_dir(project)) as db:
+        if pass_stops.Stops(project, store.metadata(project)[0], db).reason(d):
+            raise unconfirmed   # a pass that reads re-check everywhere now is no example of a good part
         data = unverified_photo(db, d.get("photoHash"))
         state = line_originals.state_of(store.v2_dir(project), d, ledger=db)
     if data is None:
@@ -426,8 +459,7 @@ def decided_line_photos(project_id: str, request: Request, after: str = "",
     args = []
     with decision_records.connection(directory) as db:
         if after:
-            # Only a photo of this list has a place in it. Anything else is refused in one way: when an open record got
-            # its first opinion is not to be learned from what comes after it.
+            # Only a photo of this list has a place in it. Anything else is refused in one way.
             cursor = db.execute(f"select {order},id from mes.decisions where id=? and {' and '.join(filters)}",
                                 (after,)).fetchone()
             if not cursor:
@@ -470,6 +502,8 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
                         require_revision=bool(getattr(request.state, "team_actor", None)))
     if decision_records.hidden_review(d, store.metadata(project)[0], getattr(request.state, "blind_reader", None)):
         raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 이름표 후보로 보낼 수 있습니다.")
+    if photo.get("decision") == "OK" and not d.get("sorting") and _unsettled(d, store.metadata(project)[0]):
+        raise ApiV2Error(409, decision_records.SECOND_CHECK_PENDING, "두 사람 확인이 끝나면 이름표 후보로 보낼 수 있습니다.")
     if inspection.failed(photo) or _closed(d, photo):
         raise ApiV2Error(409, "invalid_field_candidate",
                          "처리하지 못한 사진은 이름표 후보로 보낼 수 없습니다. 다시 촬영한 사진을 사용하십시오.")
@@ -660,6 +694,10 @@ def freeze_holdout(project_id:str,request:Request,body:Freeze) -> HoldoutSize:
                     raise invalid(index, did, "같은 부품의 다른 사진이 이미 프로젝트에 있습니다.")
                 if not p.get("reviewer") or p.get("decision") not in ("OK","NG"):
                     raise invalid(index, did, "사람의 합격·불합격 판정이 없습니다.")
+                if _unsettled(d, state):
+                    raise ApiV2Error(409, decision_records.SECOND_CHECK_PENDING,
+                                     f"평가 목록 {index}번 사진은 두 사람 확인을 마친 뒤에 고정할 수 있습니다.",
+                                     details={"staleDecisionId": did})
                 if truths.setdefault(pictures[digest], p["decision"]) != p["decision"]:
                     raise invalid(index, did, "목록에 있는 같은 사진과 판정이 다릅니다.", "conflicting_truth")
                 if digest in frozen:
@@ -794,7 +832,8 @@ def compare_holdout(request, project, model_id):
     previous = state.get("fieldComparisons", {}).get(model_id)
     summary = holdout_summary(project, state)
     if summary and summary["unverified"]:
-        raise ApiV2Error(409, "invalid_holdout", "출처나 합격·불합격 판정을 확인할 수 없는 평가 사진이 있습니다.")
+        raise ApiV2Error(409, "invalid_holdout", 
+                         "출처나 합격·불합격 판정을 확인할 수 없거나 두 사람 확인을 기다리는 평가 사진이 있습니다.")
     if summary and summary["unavailable"]:
         raise ApiV2Error(409, "original_changed", "고정한 평가 원본을 모두 확인할 수 없습니다. 관리자에게 복구를 요청하십시오.")
     if (previous and previous["activeModelId"] == active and previous.get("facts")

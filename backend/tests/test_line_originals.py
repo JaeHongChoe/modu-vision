@@ -10,7 +10,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.v2 import decision_records, lifecycle, line_inference, line_originals, store
+from backend.api.v2 import decision_records, field_learning, lifecycle, line_inference, line_originals, store
 from backend.tests.line_photos import damage, file_of, lose, record_pass
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import goodbad, held_pass, model_pass, stand_in
@@ -693,6 +693,22 @@ def test_a_photo_waiting_for_the_second_person_does_not_qualify(line):
     refused = line.field("candidates", decisionId=item["decisionId"], decisionRevision=1)
     assert refused.status_code == 409 and refused.json()["code"] == "line_not_confirmed"
     assert line.api.get(line.base + "/field/line-photos").json()["items"] == []
+
+
+def test_a_frozen_line_photo_whose_verdict_waits_again_is_no_truth(line):
+    """Its reject was frozen; then the person passes it while the two-person check is on. Turning the check off again
+    does not make one person's word a truth: the record itself still waits."""
+    item = line.confirmed(png(67), "NG", partId="frozen")
+    did = item["decisionId"]
+    assert line.field("holdout", decisionIds=[did], decisionRevisions={did: 1}).status_code == 200
+    holdout = lambda: field_learning.holdout_summary(line.project, store.read_state(line.project))  # noqa: E731
+    assert holdout()["byDecision"] == {"NG": 1} and holdout()["unverified"] == 0
+    for percent in (100, 0):
+        with store.transaction(line.project) as state:
+            state.update(secondCheckPercent=percent)
+        if percent:
+            assert line.decide(item, "OK", 1).status_code == 200
+        assert holdout()["byDecision"] == {} and holdout()["unverified"] == 1
 
 
 def test_confirmed_line_photos_are_paged_latest_decision_first(line):

@@ -19,6 +19,7 @@ import { Card } from '../../components/Card';
 import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { useToast } from '../../components/Toast';
 import { saveBlob } from '../../domain/download';
+import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { secondCheckText } from '../../domain/inspection';
 import { operationBound, operationStamp } from '../../domain/operationTime';
 import { useOperationDay } from '../../api/operationDay';
@@ -421,6 +422,13 @@ function editor(event: Change) {
 }
 
 function changeLabel(event: Change, { source, sorting }: Decision) {
+  // 다른 사람의 판정에 남긴 다른 의견은 되돌림이 아니다: 되돌리기를 눌렀어도 그 판정은 그대로 기록에 남는다.
+  if (event.event === 'disagreement') return L.decisions.disagreement;
+  // 담당자의 이견 정리: 남긴 판정 (사유는 아래 줄에 보인다)
+  if (event.event === 'settlement' && typeof event.decision === 'string')
+    return L.decisions.settlement(
+      sorting ? I.sortedKind(event.decision) : verdictLabel(event.decision),
+    );
   // 라인 판정의 되돌림에는 별도 event 없이 이전 판정과 명시적인 null이 남는다.
   if (
     event.event === 'undo' ||
@@ -430,6 +438,8 @@ function changeLabel(event: Change, { source, sorting }: Decision) {
   )
     return L.decisions.undo;
   if (event.closureReason) return I.closedFailure;
+  // 사진이 그 부품의 것인지 확인하지 못한 기록에 남긴 양품 판정: 판정이 아니라 의견으로만 보인다
+  if (event.decision === undefined && event.opinion === 'OK') return L.decisions.goodOpinion;
   if (typeof event.decision !== 'string') return L.decisions.unknownChange;
   return L.decisions.decision(
     sorting ? I.sortedKind(event.decision) : verdictLabel(event.decision),
@@ -467,6 +477,7 @@ function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }
         {M.current} · <b>{verdictLabel(d.verdict)}</b>
         {d.secondCheck && <> · {secondCheckText(d.secondCheck)}</>}
       </p>
+      <RecordedVerdict row={d} />
       {d.partCheck && (
         <p className="small">
           {M.partCheck(
@@ -496,6 +507,11 @@ function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }
               </p>
               {typeof event.closureReason === 'string' && (
                 <p className="small">{RF.closure.line(event.closureReason)}</p>
+              )}
+              {event.event === 'settlement' && typeof event.reason === 'string' && (
+                <p className="small">
+                  {I.settle.reason}: {event.reason}
+                </p>
               )}
             </li>
           ))}
@@ -536,6 +552,7 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
           ? d.reasonDetails.map((r) => r.message || reasonText(r.code))
           : d.reasons.map(reasonText)
         ).join(' ')}
+        <RecordedVerdict row={d} reason={false} />
         {d.secondCheck && (
           <div>
             <b>{secondCheckText(d.secondCheck)}</b>

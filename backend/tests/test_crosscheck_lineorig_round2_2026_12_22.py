@@ -111,7 +111,7 @@ def test_storage_barrier(line, monkeypatch, where):
         if background:
             work.result()
         item = request.result()
-    assert item["verdict"] == ("합격" if where == "carried" else "재검")
+    assert item["verdict"] == "재검"   # also ``carried``: a person's pass of the same photo is not taken over (C1)
     assert ledger(line, item)["verdict"] == item["verdict"]
     if blocked:
         raise Violation(f"{where} held the answer for over one second")
@@ -405,7 +405,6 @@ def test_blind_cursor(line, team, role):
         raise Violation("Cursor moved past a confirmed reject only after a first OK")
 
 
-@defect("L: filtering a review list identifies the pending pass")
 @pytest.mark.parametrize("role", ["inspector", "viewer", "labeller"])
 def test_blind_filtered_count(line, team, role):
     reader = blind(line, team, role)
@@ -422,7 +421,7 @@ def test_blind_filtered_count(line, team, role):
         raise Violation("Only the record with the first OK disappeared")
 
 
-@defect("L: aggregate refusal identifies a first OK in a one-photo project")
+@defect("Part B (C4): aggregate refusal identifies a first OK in a one-photo project")
 def test_blind_summary(line, team):
     reader = blind(line, team, "inspector")
     item = line.send(png(60))
@@ -611,7 +610,7 @@ def test_legacy_upgrade_and_replay(line, monkeypatch, tmp_path_factory):
     assert {row[-1] for row in compare_readings.saved_photos(directory.parent)} == {None, png(80)}
 
 
-@defect("L: the decision list removes the reason only on first OK")
+@defect("Part B (C4): the decision list removes the reason only on first OK")
 def test_blind_empty_reason(line, team):
     reader = blind(line, team, "inspector")
     item = line.send(png(82))

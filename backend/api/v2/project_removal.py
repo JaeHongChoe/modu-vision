@@ -42,30 +42,35 @@ class Review:
 RECORD = "deleted-projects.jsonl"   # beside the projects, so it stays when one of them is deleted
 
 
-def _open_work(db, state):
-    """``(decisions waiting for a second person, rechecks nobody has decided)`` that go with the project."""
-    from . import inspection, review_claims
+def _open_work(project, db):
+    """``(decisions waiting for a second person, rechecks nobody has decided)`` that go with the project. A stored pass
+    that is none now (``pass_stops``) is a re-check here as in every list. ``db`` has the decision ledger attached."""
+    from . import inspection, pass_stops
+    directory, state = store.v2_dir(project), store.metadata(project)[0]
     waiting, undecided = db.execute("""
         select count(case when json_extract(body,'$.lineSecondCheck.state')='pending' then 1 end),
                count(case when json_extract(body,'$.verdict')='재검'
                      and coalesce(json_extract(body,'$.lineSecondCheck.state'),'')!='pending' then 1 end)
         from mes.decisions where json_extract(body,'$.source')='api'""").fetchone()
-    percent, results = state.get("secondCheckPercent", 0), state.get("reviewResults", {})
-    gone = inspection.deleted_run_ids(state)
-    for did, verdict, human, latest in db.execute("""
-            select id, json_extract(body,'$.verdict'), json_extract(body,'$.humanVerdict'),
-                   case when json_type(body,'$.overrideHistory[#-1]')='object'
-                        then json_extract(body,'$.overrideHistory[#-1]') end
-            from mes.decisions where json_extract(body,'$.source')!='api'"""):
-        if did.rpartition("-")[0] in gone:
+    gone, stops, modes = inspection.deleted_run_ids(state), pass_stops.Stops(project, state, db), {}
+    # What nobody has to answer any more, a reject that is not a person's, is not read.
+    for did, body in db.execute("""
+            select id, body from mes.decisions where json_extract(body,'$.source')!='api'
+            and (json_extract(body,'$.verdict')!='불합격' or json_extract(body,'$.humanVerdict') is not null)
+            union all select id, body from mes.decisions where json_extract(body,'$.source')='api'
+            and json_extract(body,'$.verdict')='합격'"""):
+        row = json.loads(body)
+        line = row["source"] == "api"
+        if not line and did.rpartition("-")[0] in gone:
             continue
-        event = json.loads(latest) if latest else {}
-        if verdict == "재검":
+        decision_records.restore_sorting(row, directory, modes)
+        if row.get("verdict") == "재검":
             undecided += 1
-        elif (percent and event.get("event") == "decision" and not event.get("closureReason") and event.get("actor")
-                and event.get("decision") == human and type(event.get("revision")) is int and event["revision"] > 0):
-            key = review_claims.second_key("inspection", did, event["revision"], percent)
-            waiting += int(key is not None and f"second/{key}" not in results)
+        elif not line and row.get("humanVerdict") and decision_records.needs_second_check(row, state):
+            waiting += 1
+        elif row.get("verdict") == "합격" and not row.get("sorting") and (
+                decision_records.pass_held(row, state) is not None or stops.reason(row)):
+            undecided += 1
     return waiting, undecided
 
 
@@ -76,7 +81,7 @@ def open_work(project):
         return 0, 0
     try:
         with decision_records.preview_connection(directory) as db:
-            return _open_work(db, store.metadata(project)[0])
+            return _open_work(project, db)
     except (OSError, ValueError, sqlite3.Error):
         return None
 
@@ -137,7 +142,7 @@ def _read(project, *, preview):
             decisions += 1
         yield Review(project["id"], name, _runs(directory), decisions, digest.hexdigest(),
                      decision_records.queue_state(db), decision_records.queue_state(db, mail=True),
-                     *_open_work(db, store.metadata(project)[0]))
+                     *_open_work(project, db))
 
 
 def preview(project):

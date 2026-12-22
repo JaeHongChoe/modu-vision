@@ -238,7 +238,7 @@ def test_a_pass_taken_back_can_be_decided_on_its_photo(line, monkeypatch, sent_a
     """Whether the photo came again with the request or is only the file that was kept when it first came."""
     item = line.passed(png(5))
     assert file_of(line.project, sha(png(5))).parent.name == "line-passes"
-    monkeypatch.setattr(line_inference, "contradicted", lambda *_: True)
+    monkeypatch.setattr(line_inference, "contradicted", lambda *_, **__: True)
     line_inference.current_answer(line.project, item, data=png(5) if sent_again else None, name=item["name"])
     row, = line.queue()
     assert row["id"] == "line/" + item["decisionId"] and row.get("photoAvailable") is not False

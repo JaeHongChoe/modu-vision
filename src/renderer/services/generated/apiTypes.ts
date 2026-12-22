@@ -149,6 +149,7 @@ export type AlertsOverview = {
   failedAlerts?: number;
   retryingAlerts?: number;
   heldAlerts?: number;
+  heldNotices?: number;
   suspendedRejectProjects?: number;
   blockedMailProjects?: number;
   stoppedInputs?: number;
@@ -1050,6 +1051,8 @@ export type DecisionRecord = {
   regions: Array<{ [key: string]: unknown }>;
   overrideHistory: Array<{ [key: string]: unknown }>;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
+  handoutStop?: DecisionReason | null;
+  recordedVerdict?: string | null;
   partCheck?: PartCheck | null;
   sorting?: boolean | null;
   regionDecisions?: Array<{ [key: string]: unknown }> | null;
@@ -1248,6 +1251,12 @@ export type DiagnosticRequest = {
 
 export type DiagnosticsOptions = {
   sections?: Array<"installation" | "packages" | "hardware">;
+};
+
+export type Disagreement = {
+  decision: "OK" | "NG";
+  opinion?: "OK" | "NG" | null;
+  settlement?: SettlementState | null;
 };
 
 export type DiskCategories = {
@@ -2077,6 +2086,12 @@ export type GoldPolicyRequest = {
   actor?: string;
 };
 
+export type HeldNotices = {
+  count: number;
+  reason: "project_unreadable";
+  message: string;
+};
+
 export type HeldOutReplay = {
   reason: "missing_photo" | "missing_confidence" | "duplicate_photo" | "incomplete_record" | "confusion_mismatch" | "fixed_results_mismatch" | "used_for_selection";
   rows: number;
@@ -2511,6 +2526,14 @@ export type LabellerStat = {
   lastAt: string | null;
 };
 
+export type LastSettlement = {
+  decision: string;
+  reason: string | null;
+  by: string | null;
+  at: string | null;
+  disputedSince: boolean;
+};
+
 export type LeaseRequest = {
   actor?: string;
   expected_revision: number;
@@ -2663,6 +2686,12 @@ export type LinePhotoPage = {
 export type LineSender = {
   id: string;
   name?: string | null;
+};
+
+export type LineSettlement = {
+  revision: number;
+  verdict: "OK" | "NG";
+  reason: string;
 };
 
 export type LineUndecidedRemoved = {
@@ -2941,6 +2970,7 @@ export type OperationsStatus = {
   retryingAlerts?: Array<RetryingAlert>;
   heldAlerts?: Array<RetryingAlert>;
   webhookBlocked?: boolean;
+  heldNotices?: HeldNotices | null;
   activeRejectStop?: RejectStop | null;
   exceptionWithdrawal?: ExceptionWithdrawal | null;
   missTargetReset?: MissTargetReset | null;
@@ -3514,6 +3544,15 @@ export type QueueReservation = {
   revision: string;
 };
 
+export type RaisePreview = {
+  secondCheckPercent: number;
+  current: number;
+  waiting: number;
+  passFolder: number;
+  copies: number;
+  lineAnswers: number;
+};
+
 export type Reader = {
   referencePhotoId: string;
   detector?: "mobile" | "server";
@@ -3712,6 +3751,7 @@ export type ReportStatus = {
   kind: "model" | "inspection";
   targetId: string;
   createdAt: string | null;
+  issuedAt?: string | null;
   downloadUrls?: {
     [key: string]: string;
   } | null;
@@ -3877,6 +3917,7 @@ export type ReviewItem = {
   reasonText?: string | null;
   originalNote?: string | null;
   lineSender?: LineSender | null;
+  disagreement?: Disagreement | null;
   revision?: number | null;
   runDisplayName?: string | null;
   trial?: boolean;
@@ -4103,6 +4144,19 @@ export type SettingsRequest = {
   changes: { [key: string]: unknown };
 };
 
+export type Settlement = {
+  decision: string;
+  reason: string;
+  revision: number;
+  policyRevision: string;
+};
+
+export type SettlementState = {
+  canSettle: boolean;
+  toSettle: boolean;
+  last?: LastSettlement | null;
+};
+
 export type SetupRequest = {
   vlm?: { [key: string]: unknown } | null;
   model_dir?: string | null;
@@ -4196,7 +4250,7 @@ export type SnapshotChoice = {
 };
 
 export type SourceDecisionChanged = {
-  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source";
+  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended";
   at: string;
   carriedDecision?: CarriedDecision | null;
 };
@@ -4666,7 +4720,7 @@ export type WithdrawnLinePass = {
   decisionId: string;
   name?: string | null;
   partId?: string | null;
-  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | null;
+  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | null;
   at?: string | null;
   reviewable?: boolean;
 };
@@ -4894,6 +4948,7 @@ export interface ApiRequestBody {
   "POST /api/v2/projects/{project_id}/inspections/{jid}/copy": Folder;
   "POST /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/decision": Review;
   "PUT /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/regions/{index}/decision": RegionDecision;
+  "POST /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/settlement": Settlement;
   "POST /api/v2/projects/{project_id}/label-drafts/convert": ConvertRequest;
   "POST /api/v2/projects/{project_id}/label-drafts/decide": DraftDecision;
   "POST /api/v2/projects/{project_id}/label-drafts/examples": ExamplesRequest;
@@ -4912,6 +4967,7 @@ export interface ApiRequestBody {
   };
   "POST /api/v2/projects/{project_id}/line-commissioning": WindowRequest;
   "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/confirmation": LineConfirmation;
+  "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement": LineSettlement;
   "PUT /api/v2/projects/{project_id}/line-originals/settings": LineOriginalSettingsChange;
   "POST /api/v2/projects/{project_id}/models/compare": Comparison;
   "PATCH /api/v2/projects/{project_id}/models/{model_id}": ModelDescription;
@@ -5291,6 +5347,7 @@ export interface ApiResponseBody {
   "PUT /api/v2/projects/{project_id}/label-quality/settings": LabelQualitySettings;
   "POST /api/v2/projects/{project_id}/line-commissioning": Window;
   "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/confirmation": LineDecision;
+  "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement": LineDecision;
   "GET /api/v2/projects/{project_id}/line-originals": LineOriginalStatus;
   "PUT /api/v2/projects/{project_id}/line-originals/settings": LineOriginalSettings;
   "GET /api/v2/projects/{project_id}/line-originals/{decision_id}": LineOriginal;
@@ -5355,6 +5412,7 @@ export interface ApiResponseBody {
   "POST /api/v2/projects/{project_id}/review/label-check": LabelCheckView;
   "GET /api/v2/projects/{project_id}/review/settings": ReviewSettingsView;
   "PUT /api/v2/projects/{project_id}/review/settings": Settings;
+  "GET /api/v2/projects/{project_id}/review/settings/raise": RaisePreview;
   "POST /api/v2/projects/{project_id}/smart-embedding-jobs": SmartEmbeddingJob;
   "GET /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}": SmartEmbeddingJob;
   "POST /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}/cancel": SmartEmbeddingJob;
