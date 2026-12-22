@@ -62,6 +62,17 @@ def test_each_missing_part_of_the_record_is_put_back_by_itself(missed):
             db.execute("DELETE FROM missed_defects")
 
 
+def test_results_written_without_naming_the_task_are_read_the_next_time(missed):
+    _, _, _, _, project, photo = missed
+    other = next(p for p, row in store.read_state(project)["photos"].items() if row["label"] == "NG" and p != photo["id"])
+    assert record_of(project, other) is None
+    bare = {key: value for key, value in project.items() if key != "task"}
+    with store.edit_job(bare, "model") as entry:
+        entry["frozenResults"]["mistakes"].append(
+            dict(photo=dict(id=other), photoId=other, truth="NG", prediction="OK"))
+    assert record_of(project, other).last["model"] == "model"
+
+
 def test_misses_left_out_of_an_older_training_are_unknown_and_not_zero(missed):
     _, client, _, base, project, _ = missed
     model = "job_older"

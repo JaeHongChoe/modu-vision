@@ -20,37 +20,45 @@ const shot = async (page: Page, name: string) => {
 test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표를 유지하고, 요청한 사람은 확정할 수 없다', async ({
   page,
 }) => {
-  test.setTimeout(420_000);
+  test.setTimeout(900_000);
   page.setDefaultTimeout(60_000);
   await page.setViewportSize({ width: 1366, height: 900 });
-  const { id } = await api<{ id: string }>('/projects', {
-    name: '이름표 확인 요청',
-    task: 'classification',
-    variant: 'goodbad',
-  });
-  const base = `/projects/${id}`;
-  // 불량 폴더의 일부를 정상과 같은 모양으로 섞어, 모델이 놓친 불량으로 나오게 한다.
-  await upload(id, [
-    ...Array.from({ length: 160 }, (_, i) => ({
-      name: `good-${i}.png`,
-      path: `정상/good-${i}.png`,
-      buffer: partImage(5000 + i, false),
-    })),
-    ...Array.from({ length: 60 }, (_, i) => ({
-      name: `bad-${i}.png`,
-      path: `불량/bad-${i}.png`,
-      buffer: partImage(6000 + i, true),
-    })),
-    ...Array.from({ length: 40 }, (_, i) => ({
-      name: `doubt-${i}.png`,
-      path: `불량/doubt-${i}.png`,
-      buffer: partImage(7000 + i, false),
-    })),
-  ]);
-  await api(base, { normalLabel: '정상' }, 'PATCH');
-  const model = await trainFast(id);
-  const results = `${base}/models/${model}/results`;
-  const recorded = await api<ModelResultsResponse>(results);
+  // 짧은 학습이 시험 불량을 모두 맞히면 볼 것이 없다. 놓친 불량이 나온 프로젝트로 진행하고, 세 번 안에 나오지 않으면 실패한다.
+  const prepare = async (turn: number) => {
+    const { id } = await api<{ id: string }>('/projects', {
+      name: `이름표 확인 요청 ${turn}`,
+      task: 'classification',
+      variant: 'goodbad',
+    });
+    const base = `/projects/${id}`;
+    // 불량 폴더의 일부를 정상과 같은 모양으로 섞어, 모델이 놓친 불량으로 나오게 한다.
+    await upload(id, [
+      ...Array.from({ length: 160 }, (_, i) => ({
+        name: `good-${i}.png`,
+        path: `정상/good-${i}.png`,
+        buffer: partImage(5000 + i, false),
+      })),
+      ...Array.from({ length: 60 }, (_, i) => ({
+        name: `bad-${i}.png`,
+        path: `불량/bad-${i}.png`,
+        buffer: partImage(6000 + i, true),
+      })),
+      ...Array.from({ length: 40 }, (_, i) => ({
+        name: `doubt-${i}.png`,
+        path: `불량/doubt-${i}.png`,
+        buffer: partImage(7000 + i, false),
+      })),
+    ]);
+    await api(base, { normalLabel: '정상' }, 'PATCH');
+    const model = await trainFast(id);
+    const results = `${base}/models/${model}/results`;
+    return { id, base, model, results, recorded: await api<ModelResultsResponse>(results) };
+  };
+  const passed = (r: ModelResultsResponse) =>
+    (r.mistakes ?? []).filter((m) => m.truth === '불량' && m.prediction === '정상').length;
+  let ready = await prepare(1);
+  for (let again = 0; again < 2 && !passed(ready.recorded); again += 1) ready = await prepare(again + 2);
+  const { id, base, model, results, recorded } = ready;
 
   await page.goto(`/p/${id}/result`);
   const missed = page.locator('.wrong-group.missed article.wrong');

@@ -242,6 +242,12 @@ def _measured(project, job, outside):
 
 def scan(db, project, meta, jobs, raw=None):
     """Append what the results in ``jobs`` show. Called inside the commit that writes them."""
+    if "task" not in project:
+        # A caller that names only the folder cannot be judged here. Forget that these results were read, so that the
+        # next reading of the record, which knows the task, reads them.
+        if _ready(db):
+            db.executemany("DELETE FROM missed_scans WHERE job=?", [(model_id,) for model_id in jobs])
+        return
     meta = {"photos": {}, **meta}  # The commit of a single job reads the settings without the photos.
     ready = None
     for model_id, job in jobs.items():
@@ -365,7 +371,7 @@ class Evidence:
                 return record
         return None
 
-    def open(self):
+    def unsettled(self):
         return [record for record in self.records.values() if record.active]
 
 
@@ -523,7 +529,7 @@ def names_in_use(project, state):
     from .label_requests import open_requests, saved_original
     if project.get("task") not in SUPPORTED:
         return set()
-    photos = [record.truth for record in load(project, state).open()]
+    photos = [record.truth for record in load(project, state).unsettled()]
     photos.extend(saved_original(project, identifier) for identifier in open_requests(state))
     names = set()
     for photo in photos:
@@ -641,7 +647,7 @@ def left_out(project, state):
     present = {id(record) for pid, photo in state["photos"].items() if (record := evidence.of(pid, photo))}
     split = "test" if any(photo.get("split") == "test" for photo in state["photos"].values()) else "val"
     rows = {}
-    for record in evidence.open():
+    for record in evidence.unsettled():
         photo_id = record.last["photo"]
         if id(record) in present or photo_id in state["photos"] or record.truth.get("sha256") in state.get("fieldHoldout", {}):
             continue
