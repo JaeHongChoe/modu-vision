@@ -175,7 +175,8 @@ X17이 고쳐지면 `inspector.md`의 표와 `reports.md:69`는 반대로 틀린
 2. **장수, 거르기, 추이와 확인할 목록은 두 번째 확인 말고 다른 이유로 재검이 된 합격을 아직 합격으로 읽는다**(엄격한 표시 `open, locks series:`).
 3. **사람이 합격으로 확정한 라인 기록은 다른 검사에서 같은 사진이 불합격이 되어도 합격으로 남을 수 있다.** `test_one_verdict_at_every_exit.py`의 `NOT_ASKED`가 `fx-linehard-1`의 몫으로 적었다.
 4. **끌 때의 문장은 라인에 맞지 않는다.** 화면과 `administrator.md`는 기다리던 합격이 모두 확정된다고 하지만 라인 사진은 계속 기다린다. 안전한 쪽의 차이다.
-5. 화면 문장에 이전의 비율이 남아 있다. `web/src/messages.ts`의 `runLead.secondCheck`와 `attentionWithSecond`, `web/src/messages.evidence.ts`의 `auditSecond`다.
+5. **도우미의 영역 승인 카드가 틀린 말을 한다.** `web/src/messages.assistantLocal.ts`의 `regionOnly`와 `regionSaved`는 영역만 기록하고 사진 전체의 판정은 바뀌지 않는다고 한다. 불량으로 확인하면 합격이던 사진은 재검이 된다(`backend/api/v2/inspection.py`의 `review_region`, `test_one_verdict_at_every_exit.py`의 영역 확인 상태). `quality.md`에 주의를 적었으며, 카드를 고치면 그 문장을 지운다.
+6. 화면 문장에 이전의 비율이 남아 있다. `web/src/messages.ts`의 `runLead.secondCheck`와 `attentionWithSecond`, `web/src/messages.evidence.ts`의 `auditSecond`다.
 
 ### 8.4 다음 병합 때 다시 볼 문장
 
@@ -188,3 +189,9 @@ X17이 고쳐지면 `inspector.md`의 표와 `reports.md:69`는 반대로 틀린
 | `rc-perf-1` | 상태 `처리 완료`가 들어오면 `inspector.md`의 처리하지 못한 사진 |
 
 5절의 표는 병합을 모두 마친 제품에서 다시 만든다.
+
+### 8.5 병합 뒤 돌린 시험
+
+`f3a990c3c`에서 호스팅 러너로 백엔드 시험 파일 8개를 돌렸다: 통과 258, 실패 0, 예상된 실패 24, 건너뜀 3. `test_one_verdict_at_every_exit.py`, `test_crosscheck_verdict_second_2026_12_19.py`, `test_crosscheck_review_guard_2026_12_20.py`, `test_review_verdict_fourth_2026_12_19.py`, `test_crosscheck_paths.py`, `test_v2_photo_organize.py`, `test_v2_photo_work.py`, `test_service_s6_07.py`다.
+
+같은 커밋의 웹 시험은 한 건이 실패했다. `web/src/screens/help/manual.test.ts`의 ‘도우미에서 사진과 한 영역, 현장 확인이 필요한 판정을 구별합니다’가 영역을 확인해도 사진의 판정이 그대로라는 이전 문장을 요구했다. 규칙 13과 C2에 맞는 두 문장을 요구하도록 바꿨다. 브라우저 시험은 돌리지 않았다.
