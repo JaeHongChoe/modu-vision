@@ -169,7 +169,7 @@ def readme(project, meta, files):
                 lines.append("   가린 곳의 불량은 검사하지 않습니다.")
             lines.append("   검사 영역 밖에서만 찾은 불량 후보는 REVIEW(outside_inspection_region)로 나옵니다.")
         if not sorting and region.get("approvalBlockedBy") == "inspection_region_normal_changed":
-            lines.append("   자동 합격 보류 · 영역 평가 이후 정상 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오.")
+            lines.append("   자동 합격 보류 · 영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오.")
         elif not region.get("evaluated"):
             lines.append("   이 모델은 이 검사 영역으로 평가되지 않았습니다. 서버에서 다시 평가한 뒤 쓰십시오.")
         if summary := region.get("latestEvaluation"):
@@ -183,7 +183,7 @@ def readme(project, meta, files):
                     lines.append("   자동 합격 보류 · 시험 사진 전체의 놓친 불량을 확인하지 못했습니다.")
             lines.append(measured)
     if not restoration:
-        lines.append("   서버의 변경 사항은 반영되지 않습니다. 정상 이름표, 판정 기준, 검사 영역이나 자동 판정 상태가 바뀌면 새로 만든 패키지를 다시 내려받으십시오.")
+        lines.append("   서버의 변경 사항은 반영되지 않습니다. 양품 이름표, 판정 기준, 검사 영역이나 자동 판정 상태가 바뀌면 새로 만든 패키지를 다시 내려받으십시오.")
     if meta.get("trial"):
         lines.append("   모든 결과에 trial=true와 trialNotice가 표시됩니다. 현장 판정으로 사용하지 마십시오.")
     lines += ["", "5. 들어 있는 파일"]
@@ -381,7 +381,7 @@ def download_model_package(project_id: str, model_id: str, request: Request):
     meta.update(modelDisplayName=model_reference(project, model_id, zone=display_zone(request)),
                 modelNumber=model_number(model_id))
     if project["task"] in acceleration.SUPPORTED_TASKS and not meta.get("enhancement"):
-        meta["acceleration"] = acceleration.package_summary(project, model_id)
+        meta["acceleration"] = acceleration.package_summary()
     if graph.is_symlink() or not graph.is_file():
         raise ApiV2Error(409, "graph_unavailable", "ONNX 파일을 찾을 수 없습니다.")
     spec = meta.get("enhancement")

@@ -2,9 +2,9 @@ import type { Decision } from '../api/line';
 import { parseDay } from './format';
 
 /**
- * 운영 현황의 "오늘 검사": 오늘(이 컴퓨터 시간대 0시부터) 결정 기록을 센다. 서버가 이미 가진 기록만 쓴다.
+ * 운영 현황의 "오늘 검사": 오늘(서버 시간대 0시부터) 결정 기록을 센다. 서버가 이미 가진 기록만 쓴다.
  * 결정 기록 한 건은 사진 한 장이며, 판정은 사람이 확정했으면 그 판정이다(서버가 같은 기록을 고쳐 쓴다).
- * 시험 검사(운영 모델이 아닌 모델의 일회 검사)는 운영의 수가 아니므로 따로 센다.
+ * 비운영 검사(운영 모델이 아닌 모델의 일회 검사)는 운영의 수가 아니므로 따로 센다.
  */
 export interface TodayCounts {
   inspected: number;
@@ -15,7 +15,7 @@ export interface TodayCounts {
   waiting: number;
   /** 이 검사에서 사람이 확정하거나 고친 판정이 남아 있는 사진 */
   confirmed: number;
-  /** 세지 않은 시험 검사 사진 */
+  /** 세지 않은 비운영 검사 사진 */
   trial: number;
   /** 라인 판정(source api)의 오늘 마지막 요청 시각 (UTC ISO) */
   lineLast: string | null;

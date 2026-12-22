@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ApiError,
+  useCloseInspectionRecord,
   useDecideInspection,
   useUndoInspection,
   type InspectionRow,
@@ -68,7 +69,7 @@ export function currentLast(last: LastDecision | null, rows: readonly Inspection
 }
 
 /** 서버가 거절한 이유를 사용자 문장으로 (모르는 오류는 서버 문장). */
-export function decisionError(e: unknown): string {
+export function decisionError(e: unknown, row?: InspectionRow): string {
   if (!(e instanceof ApiError)) return M.decisionFailed;
   switch (e.code) {
     case 'already_decided':
@@ -76,7 +77,7 @@ export function decisionError(e: unknown): string {
     case 'policy_changed':
       return M.policyChanged;
     case 'revision_conflict':
-      return M.revisionConflict;
+      return row && isCarried(row) ? M.carriedRevisionConflict : M.revisionConflict;
     case 'claimed':
       return M.claimedByOther;
     case 'no_decision':
@@ -110,6 +111,7 @@ export function useDecisions(
   notify: (message: string) => () => void,
 ) {
   const decide = useDecideInspection(projectId, run.id);
+  const closeMutation = useCloseInspectionRecord(projectId, run.id);
   const undoMutation = useUndoInspection(projectId, run.id);
   /** 방금 기록한 확정 (Z로 되돌릴 수 있다) */
   const [last, setLast] = useState<LastDecision | null>(null);
@@ -163,7 +165,12 @@ export function useDecisions(
   }, []);
 
   const record = useCallback(
-    (row: InspectionRow, choice: { decision: string; label: string; closureReason?: string }) => {
+    (
+      row: InspectionRow,
+      choice: { decision: string; label: string; closureReason?: string },
+      /** 확정을 누른 순간까지 사진이 화면에 보인 시간 (ms) */
+      visibleMs?: number,
+    ) => {
       if (claimed.has(row.id)) return;
       // 응답이 뒤바뀌어도 마지막에 누른 사진만 '방금 확정'에 남긴다.
       const request = ++order.current;
@@ -182,6 +189,7 @@ export function useDecisions(
             policyRevision: policy.current,
             closureReason: choice.closureReason,
             override: canOverride(row) && !isPending(row) && !isCarried(row) ? true : undefined,
+            visibleMs,
           },
         })
         .then(
@@ -200,12 +208,36 @@ export function useDecisions(
             release(row.id);
             rowNotice.current = {
               id: row.id,
-              dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e)}`),
+              dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e, row)}`),
             };
           },
         );
     },
     [claimed, decide, notify, release, settle],
+  );
+
+  /** 사진 없이 남은 기록을 닫는다. 판정이 아니므로 '방금 확정'과 되돌리기에는 남기지 않는다. */
+  const close = useCallback(
+    (row: InspectionRow, note: string) => {
+      if (claimed.has(row.id)) return;
+      setClaimed((c) => new Set(c).add(row.id));
+      setInFlight((s) => new Set(s).add(row.id));
+      closeMutation.mutateAsync({ rowId: row.id, note }).then(
+        (closed) => {
+          settle(row.id, -1);
+          setSaved((m) => new Map(m).set(row.id, closed));
+        },
+        (e: unknown) => {
+          settle(row.id, 0);
+          release(row.id);
+          rowNotice.current = {
+            id: row.id,
+            dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e, row)}`),
+          };
+        },
+      );
+    },
+    [claimed, closeMutation, notify, release, settle],
   );
 
   /** 확정한 행을 되돌린다. 행의 최신 기록 번호가 필요하다. */
@@ -227,11 +259,16 @@ export function useDecisions(
               return next;
             });
             setLast((l) => (l?.rowId === row.id ? null : l));
+            // 되돌리면 바로 앞의 상태가 된다: 앞선 사람의 판정, 재검 대기, 또는 자동 판정
+            const outcome =
+              restored.decision !== null && !restored.needsReview
+                ? M.undoRestored
+                : restored.verdict === 'REVIEW' || restored.needsReview
+                  ? M.undone
+                  : M.undoAutomatic;
             rowNotice.current = {
               id: row.id,
-              dismiss: notify(
-                `${M.rowNo(row.id)} · ${restored.verdict === 'REVIEW' || restored.needsReview ? M.undone : M.undoAutomatic}`,
-              ),
+              dismiss: notify(`${M.rowNo(row.id)} · ${outcome}`),
             };
           },
           onError: (e) => {
@@ -253,8 +290,9 @@ export function useDecisions(
     inFlight: inFlight.size,
     events,
     record,
+    close,
     undo,
     undoing: undoMutation.isPending,
-    busy: decide.isPending || undoMutation.isPending,
+    busy: decide.isPending || closeMutation.isPending || undoMutation.isPending,
   };
 }

@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
+import logging
 import sqlite3
 
 _upgrades = ThreadPoolExecutor(max_workers=2, thread_name_prefix="inspection-counts")
@@ -13,9 +14,9 @@ def installed(db):
 
 def ready(db):
     return db.execute("""SELECT count(*) FROM sqlite_master
-        WHERE (type='table' AND name IN ('status_counts','withdrawn_records','preview_repairs'))
-        OR (type='index' AND name IN ('held_reject_ids','invalidated_input_ids','invalidated_model_ids'))"""
-    ).fetchone()[0] == 6
+        WHERE (type='table' AND name IN ('status_counts','withdrawn_records','preview_repairs','held_copies_checked'))
+        OR (type='index' AND name IN ('held_reject_ids','invalidated_input_ids','invalidated_model_ids','handled_ids'))"""
+    ).fetchone()[0] == 8
 
 
 # Audit choices must not leak through their relative position, including at a page boundary.
@@ -41,6 +42,57 @@ def _index_reject_stop(db):
     # Reasons are immutable once a result is written. Older runs get the same partial index once.
     db.execute("""CREATE INDEX IF NOT EXISTS held_reject_ids ON photos(id)
                   WHERE json_extract(result,'$.reason')='reject_suspended'""")
+
+
+# The state of a record without a picture that a person closed: no verdict, and nothing waits (HANDLED in the list).
+HANDLED = "HANDLED"
+IS_HANDLED = "json_type(result,'$.handled') IS NOT NULL"
+
+
+def _index_handled(db):
+    db.execute(f"CREATE INDEX IF NOT EXISTS handled_ids ON photos(id) WHERE {IS_HANDLED}")
+
+
+def handled_count(db):
+    return db.execute(f"SELECT count(*) FROM photos INDEXED BY handled_ids WHERE {IS_HANDLED}").fetchone()[0]
+
+
+def note_handled(db, pid):
+    """Closing a record is no decision, so it stays out of their log. It has its own, which says after which decision
+    it happened: together the two give every change of a run one number (``change_number``)."""
+    db.execute("CREATE TABLE IF NOT EXISTS handled_events(id INTEGER PRIMARY KEY, pid INTEGER NOT NULL, after INTEGER NOT NULL)")
+    db.execute("INSERT INTO handled_events(pid,after) VALUES(?,?)", (pid, _last_decision(db)))
+
+
+def _table(db, name):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+def _last_decision(db):
+    return db.execute("SELECT coalesce(max(rowid),0) FROM decisions").fetchone()[0] if _table(db, "decisions") else 0
+
+
+def _last_handled(db):
+    return db.execute("SELECT coalesce(max(id),0) FROM handled_events").fetchone()[0] if _table(db, "handled_events") else 0
+
+
+def change_number(db):
+    """Grows with every decision, undo and closed record, also when the totals stay equal."""
+    return _last_decision(db) + _last_handled(db)
+
+
+def changed_since(db, number):
+    """``(sql, parameters)``: the photos changed after ``change_number`` was ``number``. None when there is no log."""
+    logs, parameters = [], []
+    closed = _last_handled(db)
+    if _table(db, "decisions"):
+        before = "+(SELECT count(*) FROM handled_events h WHERE h.after<d.rowid)" if closed else ""
+        logs.append(f"SELECT d.pid FROM decisions d WHERE d.rowid>? AND d.rowid{before}>?")
+        parameters += [number - closed, number]
+    if closed:
+        logs.append("SELECT pid FROM handled_events WHERE after+id>?")
+        parameters.append(number)
+    return (" UNION ".join(logs), parameters) if logs else None
 
 
 def held_reject_count(db):
@@ -86,6 +138,7 @@ def _hold(db, pid, decision, sorting, **reason):
     # A sorting class called NG is not a human reject. Preserve stronger holds.
     if sorting or decision != "NG" or details.get("sourceRun"):
         details["needsReview"] = True
+        details["inputHold"] = True   # a fact of the photo: what stands is derived over it (verdicts.photo)
     details.update(reason, blockOnUndo=True)
     db.execute("INSERT OR REPLACE INTO evidence VALUES(?,?)", (pid, json.dumps(details)))
 
@@ -148,11 +201,34 @@ def _check_old_models(db, root):
                   WHERE json_extract(details,'$.modelInputIssue')=1""")
 
 
+def _create_status_view(db):
+    # A record without a picture that a person closed as handled keeps its place among the re-checks, but nothing waits.
+    db.execute("""CREATE VIEW status_values AS
+        SELECT id, processed, json_quote(coalesce(decision, verdict, prediction)) AS bucket,
+               (decision IS NULL AND verdict='REVIEW' AND NOT handled) IS 1 AS pending, blocked
+          FROM (SELECT id, result IS NOT NULL AS processed, json_extract(result,'$.prediction') AS prediction,
+                  json_type(result,'$.handled') IS NOT NULL AS handled,
+                  CASE WHEN blocked OR errored THEN 'REVIEW' ELSE json_extract(result,'$.verdict') END AS verdict,
+                  CASE WHEN blocked OR (errored AND decision!='NG') THEN NULL ELSE decision END AS decision, blocked
+             FROM (SELECT p.*, coalesce(json_extract(e.details,'$.needsReview'),0)=1 AS blocked,
+                     (json_extract(result,'$.processingError') IS NOT NULL OR json_extract(result,'$.reason') IN
+                     ('processing_failed','unreadable','too_large','engine_error','model_evidence_unavailable')) AS errored
+                     FROM photos p LEFT JOIN evidence e ON p.id=e.pid))""")
+
+
+def count_handled(db):
+    """Runs that an earlier version started count every re-check without a decision as waiting."""
+    if "handled" not in db.execute("SELECT sql FROM sqlite_master WHERE name='status_values'").fetchone()[0]:
+        db.execute("DROP VIEW status_values")
+        _create_status_view(db)
+
+
 def initialize(db, *, legacy_root=None):
     db.execute("CREATE TABLE IF NOT EXISTS evidence(pid INTEGER PRIMARY KEY, details TEXT NOT NULL)")
     db.execute("CREATE INDEX IF NOT EXISTS completed_photo_ids ON photos(id) WHERE result IS NOT NULL")
     create_review_order(db)
     _index_reject_stop(db)
+    _index_handled(db)
     db.execute("""CREATE INDEX IF NOT EXISTS held_good_ids ON photos(id)
                   WHERE json_extract(result,'$.heldModelGood')=1""")
     db.execute("""CREATE INDEX IF NOT EXISTS completed_verdict_ids
@@ -161,16 +237,7 @@ def initialize(db, *, legacy_root=None):
                   WHERE json_extract(details,'$.needsReview')=1""")
     _check_old_inputs(db, legacy_root)
     _check_old_models(db, legacy_root)
-    db.execute("""CREATE VIEW status_values AS
-        SELECT id, processed, json_quote(coalesce(decision, verdict, prediction)) AS bucket,
-               (decision IS NULL AND verdict='REVIEW') IS 1 AS pending, blocked
-          FROM (SELECT id, result IS NOT NULL AS processed, json_extract(result,'$.prediction') AS prediction,
-                  CASE WHEN blocked OR errored THEN 'REVIEW' ELSE json_extract(result,'$.verdict') END AS verdict,
-                  CASE WHEN blocked OR (errored AND decision!='NG') THEN NULL ELSE decision END AS decision, blocked
-             FROM (SELECT p.*, coalesce(json_extract(e.details,'$.needsReview'),0)=1 AS blocked,
-                     (json_extract(result,'$.processingError') IS NOT NULL OR json_extract(result,'$.reason') IN
-                     ('processing_failed','unreadable','too_large','engine_error','model_evidence_unavailable')) AS errored
-                     FROM photos p LEFT JOIN evidence e ON p.id=e.pid))""")
+    _create_status_view(db)
     db.execute("""CREATE TABLE status_items(id INTEGER PRIMARY KEY, processed, bucket, pending, blocked)""")
     db.execute("""CREATE TABLE status_counts(processed, bucket, pending, blocked, n INTEGER NOT NULL,
                                               PRIMARY KEY(processed,bucket,pending,blocked)) WITHOUT ROWID""")
@@ -190,6 +257,7 @@ def initialize(db, *, legacy_root=None):
     if legacy_root is None:
         db.execute("CREATE TABLE withdrawn_records(pid INTEGER PRIMARY KEY, body TEXT NOT NULL)")
         db.execute("CREATE TABLE preview_repairs(pid INTEGER PRIMARY KEY)")
+        db.execute("CREATE TABLE held_copies_checked(n INTEGER NOT NULL)")
 
 
 def _connect(root):
@@ -197,8 +265,10 @@ def _connect(root):
 
 
 def _upgrade(root):
-    from . import decision_records, field_evidence, preview_repair
+    """Returns whether a watch's pass copies now wait to leave the pass folder."""
+    from . import decision_records, field_evidence, live_copies, preview_repair
 
+    queued = 0
     with _connect(root) as db, db:
         directory = root.parent.parent
         records = directory / decision_records.FILE
@@ -206,10 +276,13 @@ def _upgrade(root):
         if stored:
             decision_records.attach(db, directory)
         db.execute("BEGIN IMMEDIATE")
+        # This step holds photos itself when one of the two checks of stored inputs has not been made yet.
+        holds = not installed(db) or not inputs_checked(db) or not model_inputs_checked(db)
         if not installed(db):
             initialize(db, legacy_root=root)
         else:
             _index_reject_stop(db)
+            _index_handled(db)
             _check_old_inputs(db, root)
             _check_old_models(db, root)
         db.execute("CREATE TABLE IF NOT EXISTS withdrawn_records(pid INTEGER PRIMARY KEY, body TEXT NOT NULL)")
@@ -222,13 +295,36 @@ def _upgrade(root):
                 if config:
                     affected[config["key"]] = config
             field_evidence.recount_withdrawals(db, affected)
+        # Whenever this step holds photos, and once per inspection for one an earlier version already held:
+        # a photo returned to review here may have been copied into a watch's pass folder, and whatever
+        # reads that folder still takes it for a pass. Its copy is queued with the hold and moved right
+        # after the commit. A copy already dealt with is left alone, so this is safe to repeat.
+        marked = db.execute("SELECT 1 FROM sqlite_master WHERE name='held_copies_checked'").fetchone()
+        if holds or not marked:
+            try:
+                queued = live_copies.held_by_upgrade(db, root) if stored else 0
+            except Exception:
+                # The holds above must still be kept. Without the marker this is tried again next time.
+                logging.getLogger(__name__).exception("Pass copies of held photos could not be checked")
+                return True
+            if not marked:
+                db.execute("CREATE TABLE held_copies_checked(n INTEGER NOT NULL)")
+                db.execute("INSERT INTO held_copies_checked VALUES(?)", (queued,))
+        # This step may have held photos before their table had a change trigger. The inspection is read
+        # again at the next start (carried.rebuild).
+        from . import carried
+        if carried.marked(db):
+            carried.mark_schema(db, touch=True)
+    return bool(queued)
 
 
 def ensure(root):
     with _connect(root) as db:
         if ready(db):
             return
-    _upgrades.submit(_upgrade,root).result()
+    if _upgrades.submit(_upgrade,root).result():
+        from . import live_copies
+        live_copies.after_upgrade(root)
 
 
 def read(db):
