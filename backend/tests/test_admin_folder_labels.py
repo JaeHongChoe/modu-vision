@@ -16,9 +16,11 @@ REGISTRY = "/api/v2/server/inspection-folders"
 
 
 @pytest.fixture
-def folders(server, tmp_path, monkeypatch):
-    app, api = server
-    monkeypatch.setattr(app.state, "project_dir", str(tmp_path / "projects"))
+def folders(server, tmp_path, tmp_path_factory, monkeypatch):
+    from backend.tests.folder_admin import admin_client
+    app, _ = server
+    data = tmp_path_factory.mktemp("site")
+    monkeypatch.setattr(app.state, "project_dir", str(data / "projects"))
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path))
     monkeypatch.delenv("MODU_INSPECTION_FOLDERS", raising=False)
 
@@ -28,7 +30,7 @@ def folders(server, tmp_path, monkeypatch):
         dest.mkdir()
         return dict(input=str(src), output=str(dest))
 
-    return app, api, make
+    return app, admin_client(app), make
 
 
 def test_hangul_forms_cannot_create_or_rename_to_the_same_label(folders):
@@ -154,6 +156,8 @@ def test_repair_legacy_labels_without_changing_paths_or_overwriting_other_proble
 
 def test_assistant_refuses_ambiguous_folders_and_allows_the_repaired_target(migrated):
     app, api, paths = migrated
+    Path(app.state.project_dir).mkdir(exist_ok=True)
+    project = api.post("/api/v2/projects", json={"name": "등록 위치 확인"}).json()["id"]
     request = Request({"type": "http", "app": app})
     for label in paths.keys() - {"별도 설비"}:
         for tool, options in (("inspect_folder", dict(folder=label)), ("copy_inspection", dict(folder=label)),
@@ -162,14 +166,14 @@ def test_assistant_refuses_ambiguous_folders_and_allows_the_repaired_target(migr
                 operation_preview._directories(request, tool, options)
             assert stopped.value.status_code == 422 and stopped.value.detail == operation_preview.AMBIGUOUS_FOLDER
         with pytest.raises(HTTPException) as stopped:
-            label_preview.check_label_folder(app, label)
+            label_preview.check_label_folder(app, None, project, label)
         assert stopped.value.status_code == 409 and stopped.value.detail == operation_preview.AMBIGUOUS_FOLDER
-    assert label_preview.check_label_folder(app, "별도 설비")
+    assert label_preview.check_label_folder(app, None, project, "별도 설비")
     rows = api.get(REGISTRY).json()["items"]
     for n, row in enumerate(rows):
         if normalize("NFC", " ".join(row["name"].split())) == "장비 1" and row["name"] != "장비 1":
             assert api.patch(REGISTRY + "/" + row["id"], json=dict(name=f"새 설비 {n}")).status_code == 200
-    assert label_preview.check_label_folder(app, "장비 1")
+    assert label_preview.check_label_folder(app, None, project, "장비 1")
     info = operation_preview._directories(request, "start_watch", dict(folder="별도 설비", copyTo="장비 1"))
     assert len(info["inputRevision"]) == len(info["outputRevision"]) == 64
     assert all(p not in str(info) for pair in paths.values() for p in pair.values())

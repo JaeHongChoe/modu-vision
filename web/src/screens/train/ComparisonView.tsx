@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import {
   type CatalogueModel,
   type CandidateValidation,
@@ -10,13 +11,14 @@ import { Card } from '../../components/Card';
 import { Pill } from '../../components/Tag';
 import { WarningBox } from '../../components/Warning';
 import { pretrainingBlocks } from '../../domain/denseReading';
-import { comparisonEvidence } from '../../domain/comparePhotos';
+import { classificationCounts, comparisonEvidence } from '../../domain/comparePhotos';
 import { formatDateTime, formatModelSize } from '../../domain/format';
 import { modelNumber, modelTitle } from '../../domain/modelNames';
 import { bestMarks, differenceFrom, reviewShare, sortComparison } from '../../domain/training';
 import { training as M } from '../../messages';
 import { record as R } from '../../messages.record';
 import { operation as O } from '../../messages.operation';
+import { classReview } from '../../messages.routing';
 import { ComparisonPhotos } from './ComparisonPhotos';
 import { TimingCell } from './ModelTimingView';
 
@@ -43,6 +45,7 @@ export function ComparisonView({
   onReady: (node: HTMLHeadingElement | null) => void;
   onClose: () => void;
 }) {
+  const inspect = useRef<(modelId: string) => void>(null);
   const showWrong = c.models.some((r) => r.wrong != null);
   const incomplete = c.models.some((r) => !!r.failed);
   const showInspection = incomplete || c.models.some((r) => r.missed != null);
@@ -65,7 +68,11 @@ export function ComparisonView({
   const ranked = eligible && !incomplete;
   const rows = ranked ? sortComparison(c.models) : c.models;
   // 첫 칸이 같은 모델이 여럿이면 "공동 최소"로 함께 표시한다 (첫 행만 낫다고 읽히지 않게).
-  const marks = ranked ? bestMarks(rows) : new Map<string, never>();
+  // 순서와 차이는 유지하되, 오분류한 불량이 있거나 장수를 모를 때 '최소'를 강조하지 않는다.
+  const highlight =
+    !classification || rows.every((r) => classificationCounts(r, c.total)?.errors === 0);
+  const marks = ranked && highlight ? bestMarks(rows) : new Map<string, never>();
+  const paired = rows.filter((r) => r.photos?.length).length >= 2;
   const byWrong = !showInspection;
   const basis =
     c.differentLabelPhotos && c.differentLabelPhotos > 0
@@ -127,7 +134,13 @@ export function ComparisonView({
       ) : null}
       <p className="small muted">
         {sameSet && M.compareOwn(c.total)}{' '}
-        {ranked ? (sorting ? M.compareClassificationOrder : M.compareOrder) : ''}
+        {ranked
+          ? sorting
+            ? M.compareClassificationOrder
+            : classification
+              ? M.compareCriterionOrder
+              : M.compareOrder
+          : ''}
       </p>
       {noDefects && <p className="small warn-text">{M.compareNoDefects}</p>}
       {noGood && <p className="small warn-text">{M.compareNoGood}</p>}
@@ -200,12 +213,23 @@ export function ComparisonView({
                       </>
                     )}
                   </th>
-                  {showInspection && (
-                    <Count
-                      value={noDefects ? null : r.missed}
-                      miss
+                  {classification ? (
+                    <ClassificationCount
+                      row={r}
+                      comparison={c}
                       diff={noDefects ? null : diff(r, (m) => m.missed)}
+                      onInspect={
+                        paired && c.photos?.length ? () => inspect.current?.(r.modelId) : null
+                      }
                     />
+                  ) : (
+                    showInspection && (
+                      <Count
+                        value={noDefects ? null : r.missed}
+                        miss
+                        diff={noDefects ? null : diff(r, (m) => m.missed)}
+                      />
+                    )
                   )}
                   {showInspection && (
                     <Count
@@ -283,6 +307,7 @@ export function ComparisonView({
       <p className="small muted">{M.timeNote}</p>
       {c.photos && c.photos.length > 0 && (
         <ComparisonPhotos
+          inspect={inspect}
           photos={c.photos}
           sorting={sorting}
           anomaly={project.task === 'anomaly'}
@@ -297,6 +322,50 @@ export function ComparisonView({
         />
       )}
     </Card>
+  );
+}
+
+function ClassificationCount({
+  row,
+  comparison,
+  diff,
+  onInspect,
+}: {
+  row: CandidateValidation;
+  comparison: ModelComparison;
+  diff: string | null;
+  onInspect: (() => void) | null;
+}) {
+  const facts = classificationCounts(row, comparison.total);
+  if (!facts)
+    return (
+      <td className="small warn-text">
+        {classReview.count(null)}
+        <br />
+        {classReview.criterion} {M.compareNoEvidence}
+      </td>
+    );
+  const available = row.photos?.filter((p) => p.misclassifiedDefect).length === facts.errors;
+  return (
+    <td>
+      <div className={`compare-class-count small${facts.errors ? ' warn-text' : ''}`}>
+        <span>{M.compareDefects(facts.defects, comparison.usedForSelection)}</span>
+        <strong>{classReview.count(facts.errors)}</strong>
+        <span>
+          {classReview.criterion} {M.countOf(facts.missed)}
+        </span>
+        {diff && <span className="diff">{diff}</span>}
+        {!!facts.errors && !facts.missed && <span>{classReview.reviewed}</span>}
+        {!!facts.errors &&
+          (available && onInspect ? (
+            <Button size="sm" onClick={onInspect}>
+              {classReview.inspect}
+            </Button>
+          ) : (
+            <span>{classReview.unavailable}</span>
+          ))}
+      </div>
+    </td>
   );
 }
 

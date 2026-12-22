@@ -29,6 +29,7 @@ import { useToast } from '../../components/Toast';
 import { operation as M, overview } from '../../messages.operation';
 import { evaluationName } from '../../messages.calibration';
 import { missCounts as MC, training as T } from '../../messages';
+import { thresholdPercent } from '../../domain/thresholdText';
 import { sortingCounts } from '../../domain/training';
 import { modelNumber, recordedModelName } from '../../domain/modelNames';
 
@@ -250,11 +251,28 @@ function Body({
     preview.candidateTraining?.evaluation?.missed ?? 0,
     validationMisses(preview.modelId) ?? 0,
   );
+  const classificationErrors =
+    !candidateMissed &&
+    preview.warning === 'missed_defects' &&
+    !!(
+      preview.candidate?.misclassifiedDefects ||
+      preview.candidateTraining?.validationMisclassifiedDefects
+    );
+  const missedTitle = classificationErrors ? M.dialog.wrongGoodTitle : M.dialog.warnMissedTitle;
+  // 시험 사진 기록을 다시 계산하지 못하면 저장된 결과로 판단하고 그 사실을 한 문장으로 알린다.
+  const heldOut = preview.candidateHeldOut
+    ? M.dialog.heldOutNotRecomputed(
+        preview.candidateHeldOut.rows,
+        preview.candidateHeldOut.unmatched,
+      )
+    : null;
+  const heldOutWarning = preview.warning === 'held_out_not_recomputed';
   const verdictTone =
     isModelStop(holdReason) ||
     (changed && (regionMisses ?? 0) > 0) ||
     preview.warning === 'missed_defects' ||
     preview.warning === 'missed_locations' ||
+    heldOutWarning ||
     (preview.warning === 'no_defect_comparison' && !sorting)
       ? 'bad'
       : held || sortOnlyWarning || forecast.isFetching || forecast.isError
@@ -265,7 +283,7 @@ function Body({
       ? M.sorting.check
       : null
     : preview.warning === 'missed_defects'
-      ? M.dialog.warnMissedTitle
+      ? missedTitle
       : preview.warning === 'missed_locations'
         ? M.dialog.warnLocationsTitle
         : preview.warning === 'no_defect_comparison'
@@ -276,7 +294,11 @@ function Body({
     preview.candidateTest?.missedLocations ?? 0,
   );
   const fieldMiss = (fieldResult?.missed ?? 0) > 0;
-  const missedSummary = preview.warning === 'missed_defects' && !differentCandidate && !fieldMiss;
+  const missedSummary =
+    preview.warning === 'missed_defects' &&
+    !differentCandidate &&
+    !fieldMiss &&
+    !classificationErrors;
   const verdictLine = sortOnlyWarning
     ? blocked
       ? null
@@ -288,26 +310,30 @@ function Body({
           : M.dialog.roleWarning
         : fieldMiss
           ? null
-          : R2.verdictMissed(candidateMissed, needsReason)
+          : classificationErrors
+            ? M.dialog.wrongGood
+            : R2.verdictMissed(candidateMissed, needsReason)
       : preview.warning === 'missed_locations'
         ? R2.verdictLocations(candidateLocations)
-        : preview.warning === 'no_defect_comparison'
-          ? failed
-            ? noneBody
-            : R2.verdictNone
-          : sorting || (preview.candidateTest?.missed ?? 0) > 0
-            ? null
-            : changed
-              ? regionHold
-                ? null
-                : region.status.checkArea
-              : holdNotice
-                ? null
-                : forecast.isFetching
-                  ? region.status.loading
-                  : forecast.isError
-                    ? region.status.failed
-                    : R2.verdictOk;
+        : heldOutWarning
+          ? heldOut
+          : preview.warning === 'no_defect_comparison'
+            ? failed
+              ? noneBody
+              : R2.verdictNone
+            : sorting || (preview.candidateTest?.missed ?? 0) > 0
+              ? null
+              : changed
+                ? regionHold
+                  ? null
+                  : region.status.checkArea
+                : holdNotice
+                  ? null
+                  : forecast.isFetching
+                    ? region.status.loading
+                    : forecast.isError
+                      ? region.status.failed
+                      : R2.verdictOk;
   return (
     <form
       className="modal-in"
@@ -366,12 +392,14 @@ function Body({
                     normal={preview.candidateTraining?.normal}
                     facts={preview.candidateTraining?.evaluation}
                     validation={validationMisses(preview.modelId)}
+                    validationErrors={preview.candidateTraining?.validationMisclassifiedDefects}
                   />
                   {preview.currentModelId && (
                     <Misses
                       normal={preview.currentTraining?.normal}
                       facts={preview.currentTraining?.evaluation}
                       validation={validationMisses(preview.currentModelId)}
+                      validationErrors={preview.currentTraining?.validationMisclassifiedDefects}
                     />
                   )}
                 </tr>
@@ -424,6 +452,7 @@ function Body({
                     facts={preview.candidate}
                     test={preview.candidateTest}
                     validation={showTraining ? null : validationMisses(preview.modelId)}
+                    validationErrors={preview.candidateTraining?.validationMisclassifiedDefects}
                   />
                   {preview.currentModelId && (
                     <Misses
@@ -431,6 +460,7 @@ function Body({
                       facts={preview.current}
                       test={preview.currentTest}
                       validation={showTraining ? null : validationMisses(preview.currentModelId)}
+                      validationErrors={preview.currentTraining?.validationMisclassifiedDefects}
                     />
                   )}
                 </tr>
@@ -462,6 +492,11 @@ function Body({
               </tbody>
             )}
           </table>
+          {preview.candidateTraining?.passThreshold != null && (
+            <p className="small">
+              {M.dialog.passCutoff(thresholdPercent(preview.candidateTraining.passThreshold))}
+            </p>
+          )}
           {(sorting || preview.currentModelId) && modelsQuery.isError && (
             <button type="button" className="link" onClick={() => void modelsQuery.refetch()}>
               {M.sorting.retry}
@@ -500,6 +535,11 @@ function Body({
       )}
       {project?.task === 'anomaly' && <p className="small muted">{M.dialog.anomalyOvercalls}</p>}
       {locations && <p className="small muted">{MC.locationsNote}</p>}
+      {heldOut && !heldOutWarning && (
+        <p className="small candidate-risk" role="note">
+          {heldOut}
+        </p>
+      )}
       {(verdictTitle || verdictLine || holdNotice || regionHold) && (
         <p className={`dd-verdict is-${verdictTone}`} role="status">
           {verdictTitle && <strong>{verdictTitle}.</strong>} {verdictLine}
@@ -575,7 +615,7 @@ function Body({
           ) : preview.warning === 'missed_defects' ? (
             <WarningBox
               tone="warn"
-              title={M.dialog.warnMissedTitle}
+              title={missedTitle}
               body={
                 differentCandidate
                   ? sorting
@@ -583,7 +623,9 @@ function Body({
                     : M.dialog.roleNote
                   : fieldMiss
                     ? M.dialog.separateField
-                    : M.dialog.warnMissedBody(candidateMissed)
+                    : classificationErrors
+                      ? M.dialog.wrongGood
+                      : M.dialog.warnMissedBody(candidateMissed)
               }
             />
           ) : preview.warning === 'missed_locations' ? (
@@ -785,13 +827,18 @@ function Misses({
   facts,
   test,
   validation,
+  validationErrors,
 }: {
   normal?: string[] | null;
-  facts?: { split?: string | null; missed: number } | null;
+  facts?: { split?: string | null; missed: number; misclassifiedDefects?: number | null } | null;
   test?: ValidationFacts | null;
   validation?: number | null;
+  validationErrors?: number | null;
 }) {
-  const val = validation == null ? null : { split: 'val', missed: validation };
+  const val =
+    validation == null
+      ? null
+      : { split: 'val', missed: validation, misclassifiedDefects: validationErrors };
   const rows = [
     test,
     (facts?.split === 'test' && test) || (facts?.split === 'val' && val) ? null : facts,
@@ -804,7 +851,13 @@ function Misses({
       {normal && <span className="small dd-normal">{M.dialog.normal(normal)}</span>}
       {rows.length
         ? rows.map((f) => (
-            <div key={f.split ?? 'recorded'} className={f.missed > 0 ? 'miss' : undefined}>
+            <div
+              key={f.split ?? 'recorded'}
+              className={f.missed > 0 || f.misclassifiedDefects ? 'miss' : undefined}
+            >
+              {f.misclassifiedDefects != null && (
+                <>{M.dialog.wrongGoodCount(f.misclassifiedDefects)} · </>
+              )}
               {M.dialog.splitMissed(f.split, f.missed)}
             </div>
           ))
