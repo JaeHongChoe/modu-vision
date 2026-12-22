@@ -17,15 +17,23 @@ touch "$MV_TOUR_DATA/tour-folder"
 TOUR="$(realpath "$MV_TOUR_DATA")"
 RUN="$TOUR/run"
 mkdir -p "$RUN" "$TOUR/share/in" "$TOUR/share/out"
-PID=""
+# 서버를 백업하느라 다시 띄우는 것은 아래의 지켜보는 쪽이므로 번호를 파일로 나눈다.
 stop_server() {
-  [ -n "$PID" ] || return 0
-  kill "$PID" 2>/dev/null || true
-  for _ in $(seq 1 80); do kill -0 "$PID" 2>/dev/null || break; sleep 0.5; done
-  kill -9 "$PID" 2>/dev/null || true
-  PID=""
+  local pid
+  pid="$(cat "$RUN/server.pid" 2>/dev/null || true)"
+  [ -n "$pid" ] || return 0
+  kill "$pid" 2>/dev/null || true
+  for _ in $(seq 1 80); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+  kill -9 "$pid" 2>/dev/null || true
+  rm -f "$RUN/server.pid"
 }
-trap stop_server EXIT
+WATCHER=""
+finish() {
+  [ -z "$WATCHER" ] || { kill "$WATCHER" 2>/dev/null || true; wait "$WATCHER" 2>/dev/null || true; }
+  stop_server
+}
+rm -f "$RUN/server.pid" "$RUN/backup-request" "$RUN/backup-done"
+trap finish EXIT
 [ -s "$RUN/cert.pem" ] || openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost \
   -addext subjectAltName=DNS:localhost -keyout "$RUN/key.pem" -out "$RUN/cert.pem" 2>/dev/null
 # 팀 서버는 web/dist를 보여 준다. 같은 커밋으로 만든 것이 있으면 다시 만들지 않는다.
@@ -46,22 +54,36 @@ if [ ! -d "$TOUR/team" ]; then
   "$PY" -c 'import secrets; print("harbour " + secrets.token_hex(12))' >"$RUN/admin-password"
   "$PY" -m backend.team_server init --data "$TOUR/team" --admin admin <"$RUN/admin-password"
 fi
-# 백업은 서버가 멈춘 동안에만 만든다. 관리 화면의 백업·복원 점검을 실제 파일로 보려고 시작 전에 하나 만든다.
-if [ "${MV_TOUR_BACKUP:-0}" = 1 ]; then
-  mkdir -p "$TOUR/team/backups/scheduled"
-  # 서비스로 설치한 것이 아니므로 서비스 환경 파일은 없다. 이 서버의 다른 설치를 읽지 않게 /dev/null을 준다.
-  MODU_SERVICE_ENV=/dev/null MV_BACKUP_KIND=scheduled MV_DATA="$TOUR/team" VISION_AI_PYTHON="$PY" \
-    deploy/backup "$TOUR/team/backups/scheduled/$(date -u +%Y%m%dT%H%M%S%NZ).tar.gz"
-fi
-"$PY" web/e2e-tour/serve.py serve --data "$TOUR/team" --port "$PORT" --origin "https://localhost:$PORT" \
-  --cert "$RUN/cert.pem" --key "$RUN/key.pem" >>"$RUN/server.log" 2>&1 &
-PID=$!
-for _ in $(seq 1 480); do
-  curl -skf "https://localhost:$PORT/" >/dev/null && break
-  kill -0 "$PID" 2>/dev/null || { tail -30 "$RUN/server.log"; exit 1; }
-  sleep 0.5
-done
-curl -skf "https://localhost:$PORT/" >/dev/null || { tail -30 "$RUN/server.log"; exit 1; }
+start_server() {
+  "$PY" web/e2e-tour/serve.py serve --data "$TOUR/team" --port "$PORT" --origin "https://localhost:$PORT" \
+    --cert "$RUN/cert.pem" --key "$RUN/key.pem" >>"$RUN/server.log" 2>&1 &
+  local pid=$!
+  echo "$pid" >"$RUN/server.pid"
+  for _ in $(seq 1 480); do
+    curl -skf "https://localhost:$PORT/" >/dev/null && return 0
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.5
+  done
+  tail -30 "$RUN/server.log"
+  return 1
+}
+start_server
+# 백업은 서버가 멈춘 동안에만 만든다. 자료가 쌓인 뒤 10b가 부탁하면 멈추고, 백업하고, 다시 띄운다.
+# 서비스로 설치한 것이 아니므로 서비스 환경 파일은 없다. 이 서버의 다른 설치를 읽지 않게 /dev/null을 준다.
+(
+  while sleep 1; do
+    [ -e "$RUN/backup-request" ] || continue
+    rm -f "$RUN/backup-request"
+    stop_server
+    mkdir -p "$TOUR/team/backups/scheduled"
+    result=0
+    MODU_SERVICE_ENV=/dev/null MV_BACKUP_KIND=scheduled MV_DATA="$TOUR/team" VISION_AI_PYTHON="$PY" \
+      deploy/backup "$TOUR/team/backups/scheduled/$(date -u +%Y%m%dT%H%M%S%NZ).tar.gz" >"$RUN/backup.log" 2>&1 || result=$?
+    start_server || result="$result, 서버를 다시 띄우지 못함"
+    echo "$result" >"$RUN/backup-done"
+  done
+) &
+WATCHER=$!
 cd "$WEB"
 export MV_TOUR_URL="https://localhost:$PORT" MV_TOUR_DATA="$TOUR" MV_TOUR_OUT MV_E2E_PYTHON="$PY"
 "$@"

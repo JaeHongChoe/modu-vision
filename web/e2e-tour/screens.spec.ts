@@ -13,6 +13,7 @@ import administration from './parts/07-admin';
 import states from './parts/08-states';
 import help from './parts/09-help';
 import followup from './parts/10-followup';
+import backup from './parts/10b-backup';
 import assistant from './parts/11-assistant';
 import more from './parts/12-more';
 
@@ -30,7 +31,8 @@ for (const [name, walk] of [
   ['07 관리', administration],
   ['08 읽는 중·실패·권한 없음', states],
   ['09 도움말과 계정', help],
-  ['10 요청·실패·백업', followup],
+  ['10 요청·실패·알림', followup],
+  ['10b 백업과 복원 점검', backup],
   ['11 도우미', assistant],
   ['12 라인 사진·응답 시간·다른 유형', more],
 ] as const)

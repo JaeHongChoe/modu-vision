@@ -9,15 +9,19 @@
 
 ```sh
 export MV_TOUR_DATA=<빈 자료 폴더> MV_TOUR_OUT=<저장소 밖의 그림 폴더>
-MV_TOUR_FRESH=1 scripts/screen-tour.sh npx playwright test -c playwright.tour.config.ts screens
+MV_TOUR_FRESH=1 MV_TOUR_ASSISTANT=1 scripts/screen-tour.sh npx playwright test -c playwright.tour.config.ts screens
 ```
+
+전체는 붐비는 서버(1분 부하 22~31)에서 약 27분 걸렸습니다. 위치 검출 학습(10)이 가장 많이 달라집니다.
+자동 합격이 켜진 운영은 06b, 보고서와 표 파일은 05c가 찍습니다.
+
+백업과 복원 점검(10b)에서는 스크립트가 서버를 잠시 멈추고 백업한 뒤 다시 띄웁니다.
 
 부분마다 앞 부분의 자료를 이어 씁니다. 한 부분만 다시 찍으려면 `-g '05'`처럼 고르고 `MV_TOUR_FRESH`를 뺍니다.
 
 | 변수                  | 뜻                                                                                            |
 | --------------------- | --------------------------------------------------------------------------------------------- |
 | `MV_TOUR_FRESH=1`     | 순회가 만든 자료 폴더를 지우고 처음부터 합니다.                                               |
-| `MV_TOUR_BACKUP=1`    | 서버를 띄우기 전에 백업 파일을 하나 만듭니다. 복원 점검 화면(10)에 필요합니다.                |
 | `MV_TOUR_ASSISTANT=1` | 도우미가 시험용 공급자로 답합니다. 도우미 화면(11)에 필요합니다. 밖으로 보내는 것은 없습니다. |
 | `MV_TOUR_THREADS`     | 학습이 쓰는 스레드 수. 기본은 4입니다.                                                        |
 | `MV_TOUR_TZ`          | 서버의 시간대. 기본은 `Asia/Seoul`입니다.                                                     |

@@ -7,7 +7,7 @@ import { DATA, button, main, must, send, upload, type Tour } from '../tour';
 
 /**
  * 앞 부분의 자료로 이어서 보는 것: 놓친 불량의 확인 요청과 확정, 검출 결과와 사전 박스, 모델이 본 곳,
- * 실패하고 멈춘 학습, 알림 설정의 거절, 백업과 복원 점검.
+ * 실패하고 멈춘 학습, 알림 설정의 거절.
  */
 export default async function followup(t: Tour) {
   const p = await t.as('manager');
@@ -16,7 +16,6 @@ export default async function followup(t: Tour) {
   await t.step('explanation', () => explanation(t));
   await t.step('failed training', () => failedTraining(t, p));
   await t.step('alerts', () => alerts(t));
-  await t.step('backup', () => backup(t));
 }
 
 /** 양품 이름표는 방금 읽은 설정의 번호와 함께 보내야 저장된다 */
@@ -227,27 +226,4 @@ async function alerts(t: Tour) {
     },
     { brief: true, full: false },
   );
-}
-
-/** 복원 점검은 MV_TOUR_BACKUP=1로 만든 백업 파일이 있을 때 실제로 돈다 */
-async function backup(t: Tour) {
-  await t.stop('admin', 'admin-backup', async (q) => {
-    await q.goto('/admin/storage');
-    await q.getByRole('region', { name: '백업', exact: true }).scrollIntoViewIfNeeded();
-  });
-  await t.stop('admin', 'admin-drill-running', async (q) => {
-    const drill = main(q).getByRole('button', { name: '복원 점검 시작' });
-    await drill.scrollIntoViewIfNeeded();
-    await main(q)
-      .locator('form', { has: q.getByRole('button', { name: '복원 점검 시작' }) })
-      .getByLabel('본인 비밀번호')
-      .fill(t.state.people.admin!.password);
-    await drill.click();
-    await q.waitForTimeout(1500);
-  });
-  await t.stop('admin', 'admin-drill-done', async (q) => {
-    await q.waitForTimeout(45_000);
-    await q.reload();
-    await main(q).getByRole('button', { name: '복원 점검 시작' }).scrollIntoViewIfNeeded();
-  });
 }
