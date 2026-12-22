@@ -48,7 +48,7 @@ def test_model_report_starts_with_signed_summary_page(server):  # noqa: F811
     assert "정답 종류별 분류 결과" in page and "사진 수 (장)" in page
     # The headline missed count is the model's recorded one (the same number every screen shows), even when
     # operating verdicts cannot be measured; those are never written as zero.
-    assert re.search(r'k-label">놓친 불량(미검)</p><p class="k-value">1장', page)
+    assert re.search(r'k-label">놓친 불량\(미검\)</p><p class="k-value">1장', page)
     assert re.search(r'k-label">평가 재검률</p><p class="k-value">미측정', page)
     assert "운영 모델이 아닙니다" in page and "보류" in page
     assert 'k-label">평가 사진</p><p class="k-value">4장' in page
@@ -496,7 +496,7 @@ def test_previous_region_never_becomes_a_green_zero_or_the_current_headline(name
                          dict(defective=False, verdict="REVIEW", verdictAtThreshold="OK")], policy=policy,
                         evidence={"independentDefects": 0, "independentMisses": 0, "missRateTarget": .05})
     page, summary = rc.html(cover), dict(cover.rows())
-    for label in ("놓친 불량", "평가 재검률", "과검출", "평가 사진"):
+    for label in ("놓친 불량(미검)", "평가 재검률", "과검출(과검)", "평가 사진"):
         assert f"이전 영역 · {label}" in page and f"이전 영역 · {label}" in summary
         assert label not in summary
     assert cover.kpis[0].value == "0장" and cover.kpis[0].tone == "muted"
