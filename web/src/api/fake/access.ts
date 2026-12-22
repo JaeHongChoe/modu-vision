@@ -183,14 +183,7 @@ export function fakeProjectAccess(
       manage();
       const current = percentages.get(id) ?? 0;
       // 데모 프로젝트에는 한 사람이 합격으로 확정한 이전 판정이 없다.
-      return {
-        secondCheckPercent: percent,
-        current,
-        waiting: 0,
-        passFolder: 0,
-        copies: 0,
-        lineAnswers: 0,
-      };
+      return { secondCheckPercent: percent, current, waiting: 0, passFolder: 0, copies: 0, lineAnswers: 0 };
     },
     async reviewPace(_id, start, end) {
       manage();
@@ -252,9 +245,9 @@ export function fakeProjectAccess(
                 (p) => !(d.kind === 'detection' ? d.annotations[p.id] : d.masks[p.id])?.reviewed,
               )
               .map((p) => p.id);
-      // 담당자에게만: 민수가 맡은 라벨 확인 하나 (맡은 지 12분). 다른 사람의 목록에는 나오지 않는다.
+      // 담당자에게만: 민수가 맡은 이름표 확인 하나 (맡은 지 12분). 다른 사람의 목록에는 나오지 않는다.
       // 맡은 확인 접힘을 처음 열 때 만든다 (오늘의 목록 수는 그대로 둔다).
-      // 두 번째 확인에서 반려된 사진: 다시 확인할 라벨 확인으로 (반려 사유와 함께)
+      // 두 번째 확인에서 반려된 사진: 다시 확인할 이름표 확인으로 (반려 사유와 함께)
       const rejected = access.actions.includes('label') ? (labels?.rejected(id) ?? []) : [];
       const rejectedIds = new Set(rejected.map((r) => r.photoId));
       const firstOpen = ids[0];

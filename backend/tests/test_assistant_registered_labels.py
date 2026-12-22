@@ -18,7 +18,7 @@ pytest_plugins = ["backend.tests.test_team_server"]
 REGISTRY = "/api/v2/server/inspection-folders"
 TOOL = "import_labels_folder"
 OPTIONS = dict(folder="원판 입력", format="folders", reviewed=False)
-PROMPT = "원판 입력 폴더의 라벨을 미리 보고 확인하지 않은 상태로 가져오십시오."
+PROMPT = "원판 입력 폴더의 이름표를 미리 보고 확인하지 않은 상태로 가져오십시오."
 
 
 def setup_source(session, tmp_path_factory, monkeypatch, case):
@@ -77,7 +77,7 @@ def test_import_and_assistant_agree_on_the_source(session, tmp_path_factory, mon
         client.headers.update(login(client, "member"))
     if case in ("replaced", "other-project"):
         item = client.get(REGISTRY).json()["items"][0]
-        assert ("라벨" if case == "replaced" else "허용한 경로") in item["issues"]["input"]
+        assert ("이름표" if case == "replaced" else "허용한 경로") in item["issues"]["input"]
         assert "identity" not in item
     direct = client.post(base + "/label-imports/folder", json=OPTIONS)
     app.state.assistant.provider = FakeProvider(lambda _: (TOOL, dict(project_id=project, body=OPTIONS)))

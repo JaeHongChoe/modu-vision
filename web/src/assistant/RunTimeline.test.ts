@@ -196,7 +196,7 @@ it('사진 재색인 승인에 등록 수와 변경 내역이 모두 맞아야 �
   };
   const unchanged = view(same);
   expect(unchanged).toContain('보관한 원본이 빠졌다면 현재 사진으로 다시 보관합니다.');
-  expect(unchanged).not.toContain('라벨과 표시를 다시 확인하십시오.');
+  expect(unchanged).not.toContain('이름표와 표시를 다시 확인하십시오.');
   expect(view({ ...same, missing: 1, unchanged: 1199, indexed: 1199 })).toContain(
     '폴더에 없는 사진은 목록에서 빠집니다.',
   );
@@ -208,7 +208,7 @@ it('사진 재색인 승인에 등록 수와 변경 내역이 모두 맞아야 �
     '프로젝트 번호 demo',
     '현재 1,200장 → 재색인 후 1,201장',
     '유지 1,197장 · 변경 1장 · 추가 3장 · 목록에서 제외 2장',
-    '라벨과 표시',
+    '이름표와 표시',
     '백업을 확인하십시오.',
     '이동하거나 이름을 바꾼 파일',
   ])
@@ -301,8 +301,8 @@ const stopTarget = (job: unknown, options: Partial<ServerEvent['target']> = {}):
 it.each([
   ['training', '모델 학습', '학습'],
   ['search', '후보 학습', '학습'],
-  ['import', '사진 가져오기', '사진과 라벨'],
-  ['prelabel', '사전 박스 만들기', '사진과 라벨'],
+  ['import', '사진 가져오기', '사진과 이름표'],
+  ['prelabel', '사전 박스 만들기', '사진과 이름표'],
 ])(
   '작업 중지 승인에 서버가 확인한 작업 종류와 번호, 대기 상태를 표시한다 (%s)',
   (kind, label, screen) => {
@@ -314,7 +314,7 @@ it.each([
     expect(html).toContain(
       '승인하면 중지를 요청합니다. ‘' + screen + '’에서 중지 전에 처리한 내용을 확인하십시오.',
     );
-    expect(html).not.toContain('‘사진과 라벨’에서 중지 여부를 확인하십시오.');
+    expect(html).not.toContain('‘사진과 이름표’에서 중지 여부를 확인하십시오.');
     expect(html).not.toContain('진행 중인 학습 작업');
     expect(html).not.toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
     const running = render(
@@ -1133,7 +1133,7 @@ it.each(['revision_conflict', 'revision_required'])(
     );
     expect(html).toContain('tl-status failed');
     expect(html).toContain('role="alert"');
-    expect(html).toContain('사진 라벨을 변경하지 못했습니다');
+    expect(html).toContain('사진 이름표를 변경하지 못했습니다');
     expect(html).not.toContain('현재 상태에서는 이 작업을 실행할 수 없습니다.');
     expect(html.split('href="/p/demo/data"')).toHaveLength(2);
     expect(html.indexOf('href="/p/demo/data"')).toBeGreaterThan(html.indexOf('tl-card ending'));
@@ -1198,7 +1198,7 @@ it('표본 확인 비율을 줄여도 두 사람 확인이 더 크면 그 비율
   for (const [sampleScope, description] of [
     ['stored', '저장한 값으로 자동 합격을 결정하지 않습니다.'],
     ['inspection', '이상 영역 검사에서만 씁니다.'],
-    ['sorting', '모델과 양품 라벨 설정에 따라 다릅니다.'],
+    ['sorting', '모델과 양품 이름표 설정에 따라 다릅니다.'],
   ] as const) {
     const html = roleChange('field_settings', { ...target, sampleScope });
     expect(html).toContain(description);
@@ -1233,7 +1233,7 @@ it('두 사람 확인 중지와 불합격 표본이 줄어드는 범위를 구�
   const html = roleChange('review_settings', target);
   for (const item of [
     '이미 두 사람 확인을 기다리는 검사 판정 3건은 비율을 바꿔도 계속 기다립니다.',
-    '사진 라벨 2건은 새 비율에 따라 다시 정합니다.',
+    '사진 이름표 2건은 새 비율에 따라 다시 정합니다.',
     '다시 확인할 비율 · 81% → 0%',
     '두 번째 확인을 중지합니다.',
     '표본 확인 비율 10%',
@@ -1597,7 +1597,7 @@ it('사진과 변경할 판정, 되돌린 결과와 현장 확인 여부를 함�
     ...proposal,
     review: { ...storedPhoto, mode: 'sorting', initial: 'OK', initialClass: true },
   });
-  expect(sort).toContain('라벨 ‘NG’ → 라벨 ‘OK’');
+  expect(sort).toContain('이름표 ‘NG’ → 이름표 ‘OK’');
   expect(sort).not.toContain('불합격 → 합격');
   const failed = {
     ...proposal,
@@ -1818,7 +1818,7 @@ it.each(['review_inspection', 'undo_inspection', 'review_region', 'confirm_line'
     expect(html).toContain(
       'href="/p/demo/operate/' + (tool === 'confirm_line' ? 'records' : 'inspect') + '"',
     );
-    expect(html).not.toContain('라벨');
+    expect(html).not.toContain('이름표');
     expect(html).not.toContain('프로젝트가 바뀌었습니다');
   },
 );
@@ -2084,7 +2084,7 @@ it.each([
   const member = render(events, 'failed');
   expect(member).toContain(message);
   expect(member).not.toContain('/admin/folders');
-  expect(member).not.toContain('사진 라벨을 변경');
+  expect(member).not.toContain('사진 이름표를 변경');
   expect(member).toContain(
     'href="/p/demo/operate/' + (reason === 'assistant_watch_model' ? 'model' : 'inspect') + '"',
   );
@@ -2092,7 +2092,7 @@ it.each([
     expect(render(events, 'failed', false, true)).toContain('href="/admin/folders"');
 });
 
-it('라벨 폴더가 달라지면 다시 미리 보도록 안내하고 관리자에게만 등록 목록을 엽니다', () => {
+it('이름표 폴더가 달라지면 다시 미리 보도록 안내하고 관리자에게만 등록 목록을 엽니다', () => {
   const events: ServerEvent[] = [
     {
       type: 'error',
@@ -2103,7 +2103,7 @@ it('라벨 폴더가 달라지면 다시 미리 보도록 안내하고 관리자
     },
   ];
   const member = render(events, 'failed');
-  expect(member).toContain('라벨을 가져오지 않았습니다.');
+  expect(member).toContain('이름표를 가져오지 않았습니다.');
   expect(member).toContain('등록이 해제됐거나 폴더가 바뀌었는지');
   expect(member).toContain('다시 미리 보십시오.');
   expect(member).not.toContain('/admin/folders');
@@ -2182,7 +2182,7 @@ it('비교할 사진과 시험 사진 사용의 영향이 카드에 없으면 �
 
 it.each([
   ['assistant_validation_only', '검증 성적만 보려면'],
-  ['assistant_not_comparable', '자료 구성이 같은 모델'],
+  ['assistant_not_comparable', '비교 묶음이 같은 모델'],
 ])('비교하지 않은 이유 %s와 모델 목록으로 가는 링크를 안내한다', (reason, message) => {
   const html = render(
     [{ type: 'error', reason, tool: 'compare_models', status: 422, text: '비교하지 않았습니다.' }],
@@ -2361,10 +2361,10 @@ it('요청하지 않은 역할 확대는 승인할 수 없고 해당 설정으�
   expect(direction).not.toContain('기본 역할');
 });
 
-it('라벨 변경과 삭제에는 실제 사용 수량이 필요하고 사용 중이면 사진 목록으로 안내한다', () => {
+it('이름표 변경과 삭제에는 실제 사용 수량이 필요하고 사용 중이면 사진 목록으로 안내한다', () => {
   for (const [tool, line] of [
-    ['rename_label', '라벨 이름 · ‘자국’ → ‘찍힘’'],
-    ['delete_label', '빈 라벨 ‘자국’을 삭제합니다.'],
+    ['rename_label', '이름표 이름 · ‘자국’ → ‘찍힘’'],
+    ['delete_label', '빈 이름표 ‘자국’을 삭제합니다.'],
   ] as const) {
     const target = { project_id: 'demo', label: '자국' };
     const incomplete = roleChange(tool, target);
@@ -2391,11 +2391,11 @@ it('라벨 변경과 삭제에는 실제 사용 수량이 필요하고 사용 �
     ],
     'failed',
   );
-  expect(blocked).toContain('사용 중인 라벨은 삭제할 수 없습니다');
+  expect(blocked).toContain('사용 중인 이름표는 삭제할 수 없습니다');
   expect(blocked).toContain('href="/p/demo/data"');
 });
 
-it('등록되지 않은 양품 라벨은 승인 없이 정확한 사진 목록으로 안내한다', () => {
+it('등록되지 않은 양품 이름표는 승인 없이 정확한 사진 목록으로 안내한다', () => {
   const html = render(
     [
       call('list_photos'),
@@ -2409,8 +2409,8 @@ it('등록되지 않은 양품 라벨은 승인 없이 정확한 사진 목록�
     ],
     'failed',
   );
-  expect(html).toContain('양품 라벨을 찾을 수 없습니다');
-  expect(html).toContain('등록된 라벨');
+  expect(html).toContain('양품 이름표를 찾을 수 없습니다');
+  expect(html).toContain('등록된 이름표');
   expect(html.split('href="/p/demo/data"')).toHaveLength(2);
   expect(html.indexOf('href="/p/demo/data"')).toBeGreaterThan(html.indexOf('tl-card ending'));
   expect(html).not.toContain('승인하고 실행');

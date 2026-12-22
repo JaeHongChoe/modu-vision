@@ -106,7 +106,7 @@ export interface DesignationPreview extends Pick<
   pretrainedRequired?: boolean;
 }
 
-/** 확인 창을 열 때의 운영 모델·양품 라벨·검사 영역. 그 사이에 바뀌었으면 서버가 거절한다. */
+/** 확인 창을 열 때의 운영 모델·양품 이름표·검사 영역. 그 사이에 바뀌었으면 서버가 거절한다. */
 export type DesignationInput = ServerDesignation;
 
 /** 서버와 같은 규칙: 놓친 불량이 있거나 비교할 불량이 없으면 경고하고 사유를 받는다 */

@@ -84,10 +84,12 @@ test('추천 순서는 선택한 뒤에만 미확인 사진과 이유를 보여�
   const toggle = page.getByRole('checkbox', { name: '추천 순서' });
   await expect(toggle).not.toBeChecked();
   await toggle.check();
-  await expect(page.getByText('등록된 사진에 확인할 라벨이 남아 있습니다.').first()).toBeVisible();
+  await expect(
+    page.getByText('등록된 사진에 확인할 이름표가 남아 있습니다.').first(),
+  ).toBeVisible();
   await capture(page, 'recommended-order');
   await toggle.uncheck();
-  await expect(page.getByText('등록된 사진에 확인할 라벨이 남아 있습니다.')).toHaveCount(0);
+  await expect(page.getByText('등록된 사진에 확인할 이름표가 남아 있습니다.')).toHaveCount(0);
 });
 
 test('사진 열람 권한만 있으면 보조 도구를 표시하지 않습니다', async ({ page }) => {

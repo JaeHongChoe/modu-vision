@@ -30,7 +30,7 @@ access.ROUTES.update({
 })
 EXCLUSIONS.update({
     "label_request_detail": "요청할 때의 원래 박스와 마스크는 화면에서 사진과 함께 직접 확인합니다.",
-    "photo_label_check": "한 장의 현재 라벨과 고를 수 있는 제안은 확인 요청 창이 직접 읽습니다.",
+    "photo_label_check": "한 장의 현재 이름표와 고를 수 있는 제안은 확인 요청 창이 직접 읽습니다.",
     "withdraw_label_request": "확인 요청의 취소는 요청한 사람이나 담당자가 화면에서 사유를 적어 직접 합니다.",
 })
 
@@ -246,7 +246,7 @@ def saved_original(project, identifier):
     with photo_pages.connection(project) as db:
         row = db.execute("SELECT body FROM label_requests WHERE id=?", (identifier,)).fetchone() if _exists(db) else None
     if row is None:
-        raise ApiV2Error(409, "label_request_damaged", "요청할 때의 원래 라벨 기록을 찾을 수 없습니다. 담당자에게 문의하십시오.")
+        raise ApiV2Error(409, "label_request_damaged", "요청할 때의 원래 이름표 기록을 찾을 수 없습니다. 담당자에게 문의하십시오.")
     return json.loads(row[0])["originalRecord"]
 
 
@@ -327,7 +327,7 @@ def is_manager(state, request):
 def project_of(request):
     project = routes._project(request)
     if project["task"] not in SUPPORTED:
-        raise ApiV2Error(422, "unsupported_task", "이 검사에서는 라벨 확인을 요청할 수 없습니다.")
+        raise ApiV2Error(422, "unsupported_task", "이 검사에서는 이름표 확인을 요청할 수 없습니다.")
     return project
 
 
@@ -338,7 +338,7 @@ def checked_proposal(project, state, photo, proposal, missed=False):
 
     A photo with an open record of a miss may already carry the good label (one person changed it before this rule).
     It counts as a defect until two people agree, so the label it already has may be proposed for that agreement."""
-    invalid = ApiV2Error(422, "invalid_proposal", "제안할 라벨을 확인하십시오.")
+    invalid = ApiV2Error(422, "invalid_proposal", "제안할 이름표를 확인하십시오.")
     if project["task"] in ("detection", "segmentation"):
         if proposal.kind == "label" or proposal.label is not None:
             raise invalid
@@ -354,9 +354,9 @@ def checked_proposal(project, state, photo, proposal, missed=False):
     else:
         label = store.find_label(state, store.clean_label(proposal.label))
         if label is None:
-            raise ApiV2Error(422, "label_missing", "제안할 라벨이 없습니다. 라벨을 먼저 추가하십시오.")
+            raise ApiV2Error(422, "label_missing", "제안할 이름표가 없습니다. 이름표를 먼저 추가하십시오.")
     if label == photo.get("label") and not (missed and is_good(project, state, photo)):
-        raise ApiV2Error(422, "proposal_unchanged", "지금 라벨과 같습니다. 다른 라벨을 고르십시오.")
+        raise ApiV2Error(422, "proposal_unchanged", "지금 이름표와 같습니다. 다른 이름표를 고르십시오.")
     return dict(kind="label", label=label)
 
 
@@ -364,7 +364,7 @@ def checked_request(project, state, body):
     """``(photo, proposal, missed)`` for every photo asked about, or a refusal. Used by the route and by the
     assistant's approval card."""
     if len(body.reason.strip()) < MIN_REASON:
-        raise ApiV2Error(422, "correction_reason_required", "라벨을 바꿔야 하는 사유를 두 글자 이상 적으십시오.")
+        raise ApiV2Error(422, "correction_reason_required", "이름표를 바꿔야 하는 사유를 두 글자 이상 적으십시오.")
     if len({row.photoId for row in body.photos}) != len(body.photos):
         raise ApiV2Error(422, "invalid_request", "같은 사진이 두 번 들어 있습니다.")
     chosen = {}
@@ -377,7 +377,7 @@ def checked_request(project, state, body):
     rows = []
     for pid, photo in chosen.items():
         if review_claims.needs_label(photo) and pid not in missed:
-            raise ApiV2Error(409, "label_unconfirmed", "아직 라벨을 확정하지 않은 사진입니다. 라벨을 먼저 확정하십시오.")
+            raise ApiV2Error(409, "label_unconfirmed", "아직 이름표를 확정하지 않은 사진입니다. 이름표를 먼저 확정하십시오.")
         proposal = checked_proposal(project, state, photo, body.proposal, pid in missed)
         for identifier, _ in pending(state, pid, photo):
             raise ApiV2Error(409, "label_request_open",
@@ -387,7 +387,7 @@ def checked_request(project, state, body):
     return rows
 
 
-@router.post("", status_code=201, response_model=LabelRequestsCreated, summary="라벨 확인 요청",
+@router.post("", status_code=201, response_model=LabelRequestsCreated, summary="이름표 확인 요청",
              openapi_extra=policy("write", LabelRequestInput))
 def ask_label_confirmation(project_id: str, request: Request, body: LabelRequestInput) -> dict:
     """Record a proposed label and its reason. The label itself does not change here."""
@@ -413,7 +413,7 @@ def ask_label_confirmation(project_id: str, request: Request, body: LabelRequest
     return {"items": created}
 
 
-@router.get("", response_model=LabelRequestPage, summary="라벨 확인 요청 목록", openapi_extra=policy("read"))
+@router.get("", response_model=LabelRequestPage, summary="이름표 확인 요청 목록", openapi_extra=policy("read"))
 def list_label_requests(project_id: str, request: Request, limit: Limit = 50, offset: Offset = 0,
                         state: Literal["open", "decided", "all"] = "all", photoId: str | None = None) -> dict:
     project = project_of(request)
@@ -464,7 +464,7 @@ def _latest(db, saved, photo_id, photo, user, manager):
     return view(json.loads(row[0]), photo, user, manager, decided=True) if row else None
 
 
-@router.get("/photo/{photo_id}", response_model=PhotoLabelCheck, summary="사진 한 장의 라벨 확인 상태",
+@router.get("/photo/{photo_id}", response_model=PhotoLabelCheck, summary="사진 한 장의 이름표 확인 상태",
             openapi_extra=policy("read"))
 def photo_label_check(project_id: str, photo_id: str, request: Request) -> dict:
     project = project_of(request)
@@ -487,7 +487,7 @@ def photo_label_check(project_id: str, photo_id: str, request: Request) -> dict:
                 unconfirmed=review_claims.needs_label(photo) and missed is None, proposals=proposals, request=latest)
 
 
-@router.get("/{request_id}", response_model=LabelRequestDetail, summary="라벨 확인 요청 한 건",
+@router.get("/{request_id}", response_model=LabelRequestDetail, summary="이름표 확인 요청 한 건",
             openapi_extra=policy("read"))
 def label_request_detail(project_id: str, request_id: str, request: Request) -> dict:
     project = project_of(request)
@@ -495,7 +495,7 @@ def label_request_detail(project_id: str, request_id: str, request: Request) -> 
         saved, _ = photo_pages.metadata(db)
         row = db.execute("SELECT body FROM label_requests WHERE id=?", (request_id,)).fetchone() if _exists(db) else None
         if row is None:
-            raise not_found("라벨 확인 요청")
+            raise not_found("이름표 확인 요청")
         record = json.loads(row[0])
         photo = db.execute("SELECT body FROM photos WHERE id=?", (record["photoId"],)).fetchone()
     shown = view(record, json.loads(photo[0]) if photo else None, identity(request), is_manager(saved, request),
@@ -503,7 +503,7 @@ def label_request_detail(project_id: str, request_id: str, request: Request) -> 
     return dict(shown, originalRecord=record["originalRecord"])
 
 
-@router.post("/{request_id}/withdraw", response_model=LabelRequestView, summary="라벨 확인 요청 취소",
+@router.post("/{request_id}/withdraw", response_model=LabelRequestView, summary="이름표 확인 요청 취소",
              openapi_extra=policy("write", WithdrawInput))
 def withdraw_label_request(project_id: str, request_id: str, request: Request, body: WithdrawInput) -> dict:
     """Only the person who asked, or a manager, may take a request back. The label stays as it was: marks changed for
@@ -558,7 +558,7 @@ def decide(request, project, state, item, action, note, user):
     record = open_requests(state).get(identifier)
     photo = state["photos"].get(record["photoId"]) if record else None
     if record is None or outdated(record, photo):
-        raise ApiV2Error(409, "label_request_outdated", "요청한 뒤 사진의 라벨이 바뀌었습니다. 목록을 새로 고치십시오.")
+        raise ApiV2Error(409, "label_request_outdated", "요청한 뒤 사진의 이름표가 바뀌었습니다. 목록을 새로 고치십시오.")
     if not review_claims.may_confirm(record["requestedBy"], user):
         raise ApiV2Error(403, "own_request", "요청한 사람은 확정할 수 없습니다. 다른 사람이 확인해야 합니다.")
     note = note.strip()
@@ -566,7 +566,7 @@ def decide(request, project, state, item, action, note, user):
     pid = record["photoId"]
     if action == "disagree":
         if len(note) < MIN_REASON:
-            raise ApiV2Error(422, "correction_reason_required", "원래 라벨을 유지하는 사유를 두 글자 이상 적으십시오.")
+            raise ApiV2Error(422, "correction_reason_required", "원래 이름표를 유지하는 사유를 두 글자 이상 적으십시오.")
         if kind == "revise" and not _same_label(photo, saved_original(project, identifier)):
             raise ApiV2Error(409, "label_request_changed",
                              "요청한 뒤 표시가 바뀌었습니다. 고친 표시를 확정하거나 원래 표시로 되돌린 뒤 유지하십시오.")
@@ -574,19 +574,19 @@ def decide(request, project, state, item, action, note, user):
         return
     access.check_photo_claim(request, state, pid)
     legacy_inputs.require_readable(photo)
-    routes._refuse_while_busy(request, project, "라벨을 바꿀", photo_edit=True)
+    routes._refuse_while_busy(request, project, "이름표를 바꿀", photo_edit=True)
     previous = record["original"]
     if kind == "revise":
         if not photo.get("reviewed") or photo.get("reviewedBy") != user or _same_label(
                 photo, saved_original(project, identifier)):
             raise ApiV2Error(409, "label_request_unchanged",
-                             "사진을 열어 표시를 고쳐 저장한 뒤 확정하십시오. 고칠 것이 없으면 원래 라벨 유지를 선택하십시오.")
+                             "사진을 열어 표시를 고쳐 저장한 뒤 확정하십시오. 고칠 것이 없으면 원래 이름표 유지를 선택하십시오.")
     elif kind == "no_defect":
         _clear_marks(project, state, pid, photo, user)
     else:
         label = record["proposal"]["label"]
         if project["task"] == "classification" and label not in store.all_labels(state):
-            raise ApiV2Error(409, "label_request_outdated", "제안한 라벨이 삭제되거나 이름이 바뀌었습니다. 다시 요청하십시오.")
+            raise ApiV2Error(409, "label_request_outdated", "제안한 이름표가 삭제되거나 이름이 바뀌었습니다. 다시 요청하십시오.")
         store.move_photo(project, state, pid, label)
         routes._review_label(request, photo, True)
         routes._assign(project, state)

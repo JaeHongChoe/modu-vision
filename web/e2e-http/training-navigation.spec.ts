@@ -122,7 +122,7 @@ test('위치 검출의 위·아래 학습 단추는 함께 열리며 저장이 �
 test('저장 실패 뒤 오늘과 뒤로 가기에서 박스를 지키고 저장 후 이동한다', async ({ page }) => {
   const { id } = await seedDetection('저장 확인', 12, 5);
   await page.goto(`/p/${id}/train`);
-  await page.getByRole('button', { name: '사진과 라벨', exact: true }).click();
+  await page.getByRole('button', { name: '사진과 이름표', exact: true }).click();
   await page.locator('.boxlist li button[data-key^="bs-"]').first().click();
   const path = '**/photos/*/annotation';
   let attempts = 0;

@@ -139,7 +139,7 @@ describe('도우미에 표시한 저장 평가', () => {
     expect(warningLines).toEqual([1]);
     expect(lines).toContain('불량 위치를 찾지 못한 사진 3장 (불량 사진 6장 중)');
     expect(lines.join(' ')).toContain('잘못 찾음 미측정');
-    expect(lines.join(' ')).not.toContain('라벨 없는 사진');
+    expect(lines.join(' ')).not.toContain('이름표 없는 사진');
     expect(lines.join(' ')).not.toContain('불량으로 판정한 사진 0장');
   });
   it('사진에 불량이 있다고 판단했어도 놓친 위치가 있으면 함께 읽는다', () => {

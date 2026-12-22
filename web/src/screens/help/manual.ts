@@ -138,7 +138,7 @@ const SCREENS: [RegExp, ManualSlug | '', string][] = [
   [/^\/p\/[^/]+\/train\/enhancement\/?$/, 'quality', '화질-개선'],
   [/^\/p\/[^/]+\/result\/enhancement\/?$/, 'quality', '검사-영향-확인'],
   [/^\/account\/password\/?$/, 'quick-start', '비밀번호-변경'],
-  [/^\/p\/[^/]+\/data/, 'quality', '3-사진과-라벨-등록'],
+  [/^\/p\/[^/]+\/data/, 'quality', '3-사진과-이름표-등록'],
   [/^\/p\/[^/]+\/train\/advanced/, 'quality', '6-고급-설정을-여는-때'],
   [/^\/p\/[^/]+\/train/, 'quality', '4-학습'],
   [/^\/p\/[^/]+\/result/, 'quality', '5-결과를-읽고-개선'],
@@ -175,7 +175,7 @@ const SCREENS: [RegExp, ManualSlug | '', string][] = [
 
 /**
  * 오늘 목록에서 맡은 두 사람 확인은 사진 화면과 같은 주소에서 열리므로 주소만으로는 구분되지 않는다.
- * 맡은 일(주소의 state)이 두 사람 확인이면 그 절을 연다: 라벨은 독립 표시와 일치 점수, 검사 판정은 한 장씩 확인.
+ * 맡은 일(주소의 state)이 두 사람 확인이면 그 절을 연다: 이름표는 독립 표시와 일치 점수, 검사 판정은 한 장씩 확인.
  */
 type HelpTarget = { slug: ManualSlug | ''; anchor: string };
 const requestAccess: HelpTarget = { slug: 'quick-start', anchor: '권한-요청' };
@@ -220,7 +220,7 @@ function projectHelp(
   )
     return requestAccess;
   if (page === 'data' && view.label === false)
-    return { slug: 'quick-start', anchor: '사진과-라벨-보기' };
+    return { slug: 'quick-start', anchor: '사진과-이름표-보기' };
   if (view.operate === false) {
     if (inspect || (run && view.inspect === false))
       return { slug: 'inspector', anchor: '검사-기록-열기' };

@@ -106,7 +106,7 @@ describe('가속 실행 · 가짜 서버', () => {
 
 describe('가속 실행 · 문구', () => {
   it('종류 분류, 미세한 차이, 경계와 처리 속도를 구별한다', () => {
-    expect(X.sorting.passedBody(48)).toContain('고른 라벨이 모두 같고');
+    expect(X.sorting.passedBody(48)).toContain('고른 이름표가 모두 같고');
     expect(X.sorting.passedBody(48)).not.toMatch(/합격|재검/);
     expect(X.report.shift(0.000001, 0.000001, 0.001)).toContain('0.000001');
     expect(X.report.shift(0.0001, 0.0002, 0.001, true)).toContain('확신도');

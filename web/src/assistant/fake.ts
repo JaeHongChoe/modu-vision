@@ -124,7 +124,7 @@ async function projectSummary(data: ProjectData, id: string) {
       state === 'failed'
         ? '최근 학습이 실패했습니다. 학습 화면에서 원인을 확인하십시오.'
         : project.photoCount
-          ? '사진과 라벨을 확인하십시오.'
+          ? '사진과 이름표를 확인하십시오.'
           : '사진을 추가하십시오.';
     return `${title}에 등록한 사진은 ${project.photoCount ?? 0}장입니다. ${next}`;
   }
@@ -254,7 +254,7 @@ export function createFakeAssistant(
         emit(
           {
             type: 'final',
-            text: '도구를 쓸 수 없는 연결이라 설명만 드립니다. 사진 삭제는 사진과 라벨 화면에서 사진을 고른 뒤 삭제를 누르십시오.',
+            text: '도구를 쓸 수 없는 연결이라 설명만 드립니다. 사진 삭제는 사진과 이름표 화면에서 사진을 고른 뒤 삭제를 누르십시오.',
             usage: 420,
             toolless: true,
           },
@@ -309,7 +309,7 @@ export function createFakeAssistant(
           await pause(300);
           emit(progress(1200, { id: 'j0000001', state, stage: 'indexing' }));
         }
-        emit(call('list_photos', 1500, '사진·라벨 확인 작업을 요청했습니다.'));
+        emit(call('list_photos', 1500, '사진·이름표 확인 작업을 요청했습니다.'));
         await pause(300);
         emit(
           done('list_photos', 1800, {
@@ -360,7 +360,7 @@ export function createFakeAssistant(
             );
           }
         }
-        emit(call('list_photos', 1500, '사진·라벨 확인 작업을 요청했습니다.'));
+        emit(call('list_photos', 1500, '사진·이름표 확인 작업을 요청했습니다.'));
         await pause(400);
         emit(
           done('list_photos', 1800, {
@@ -393,20 +393,20 @@ export function createFakeAssistant(
               type: 'final',
               text: project
                 ? `‘${project.name}’에 등록한 사진은 ${project.photoCount}장입니다.`
-                : '사진 51장과 라벨 2개를 확인했습니다. 학습할 수 있는 상태입니다.',
+                : '사진 51장과 이름표 2개를 확인했습니다. 학습할 수 있는 상태입니다.',
               usage: 1800,
             },
             'done',
           );
           return;
         }
-        const normal = await ask('어떤 라벨이 정상(양품)입니까?');
+        const normal = await ask('어떤 이름표가 정상(양품)입니까?');
         if (stopped()) return;
         if (scenario === 'question') {
           emit(
             {
               type: 'final',
-              text: `양품 라벨을 '${normal}'${particle(normal, '으로/로')} 확인했습니다.`,
+              text: `양품 이름표를 '${normal}'${particle(normal, '으로/로')} 확인했습니다.`,
               usage: 2000,
             },
             'done',

@@ -9,7 +9,7 @@ const file = (path: string) => {
 };
 
 describe('일반 분류에서 여러 단계의 폴더 가져오기', () => {
-  it('라벨이 다른 하위 사진만 비워 두며 일부 사진을 다시 보내도 유지한다', () => {
+  it('이름표가 다른 하위 사진만 비워 두며 일부 사진을 다시 보내도 유지한다', () => {
     const conflict = '양품/불량/b.png'.normalize('NFD');
     const files = ['양품/a.png', conflict, '양품/촬영/c.png', '양품/NG/안내.txt'].map(file);
     const review = classificationFolderReview(files, [], null);
@@ -26,7 +26,7 @@ describe('일반 분류에서 여러 단계의 폴더 가져오기', () => {
     const retry = planUpload([pinned]);
     expect(retry.batches[0]![0]!.path).toBe('b.png');
   });
-  it('같은 라벨·단순 촬영 폴더와 서로 다른 기존 라벨·정상 기준을 구분한다', () => {
+  it('같은 이름표·단순 촬영 폴더와 서로 다른 기존 이름표·정상 기준을 구분한다', () => {
     expect(
       classificationFolderReview(['입고/OK/a.png', '입고/NG/b.png'].map(file), [], null),
     ).toBeNull();
@@ -41,15 +41,15 @@ describe('일반 분류에서 여러 단계의 폴더 가져오기', () => {
   });
 });
 
-describe('분류에서 한 라벨로 폴더 추가', () => {
+describe('분류에서 한 이름표로 폴더 추가', () => {
   const check = (...paths: string[]) =>
     labelFolderReview(paths.map(file), '양품', ['양품', '불량'], '양품');
-  it('같은 라벨 하나만 있으면 다시 확인하지 않는다', () => {
+  it('같은 이름표 하나만 있으면 다시 확인하지 않는다', () => {
     expect(check('양품/a.png', '불량/안내.txt')).toBeNull();
     expect(check('a.png')).toBeNull();
     expect(check('촬영/a.png')?.photos).toBe(1);
   });
-  it('이미 있는 라벨별로 정확히 나눌 때만 나누기를 제안한다', () => {
+  it('이미 있는 이름표별로 정확히 나눌 때만 나누기를 제안한다', () => {
     expect(check('촬영/양품/a.png', '촬영/불량/b.png', '촬영/불량/c.png')).toEqual({
       target: '양품',
       photos: 3,
@@ -84,7 +84,7 @@ describe('이상 영역 가져오기에서 폴더가 정하는 양품·불량', 
     ];
     expect(anomalyFolderRoles(files.map(file))).toEqual({ good: 2, defect: 1, other: 0 });
   });
-  it('OK·NG도 양품·불량이고, 그 밖의 폴더와 폴더 밖 사진은 라벨 없이 들어온다', () => {
+  it('OK·NG도 양품·불량이고, 그 밖의 폴더와 폴더 밖 사진은 이름표 없이 들어온다', () => {
     const files = ['OK/a.png', 'NG/b.png', '미분류/c.png', 'd.png'];
     expect(anomalyFolderRoles(files.map(file))).toEqual({ good: 1, defect: 1, other: 2 });
   });
@@ -108,7 +108,7 @@ describe('이상 영역 가져오기에서 폴더가 정하는 양품·불량', 
       other: 0,
     });
   });
-  it('폴더 없이 고른 사진은 모두 라벨 없이 들어온다', () => {
+  it('폴더 없이 고른 사진은 모두 이름표 없이 들어온다', () => {
     expect(anomalyFolderRoles([file('a.png'), file('b.png')])).toEqual({
       good: 0,
       defect: 0,

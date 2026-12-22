@@ -7,7 +7,7 @@ import { contrast, type Rgb } from '../src/domain/colorVision';
 async function sample(page: Page) {
   await page.goto('/?fake=fast');
   await page.getByRole('button', { name: '샘플로 시작' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
 }
 
 const bar = (page: Page) => page.getByRole('region', { name: '자료 정리' });
@@ -26,7 +26,7 @@ test('사진 이름으로 찾으면 맞는 사진만 보이고, 주소에 남으
 }) => {
   await sample(page);
   await expect(bar(page)).toContainText(
-    '이름, 라벨 상태, 태그, LOT, 카메라, 촬영일로 사진을 찾을 수 있습니다.',
+    '이름, 이름표 상태, 태그, LOT, 카메라, 촬영일로 사진을 찾을 수 있습니다.',
   );
   await expect(thumbs(page)).toHaveCount(24);
   const bins = await page.locator('[id^="bin-"]').count();
@@ -43,7 +43,7 @@ test('사진 이름으로 찾으면 맞는 사진만 보이고, 주소에 남으
       '조건에 맞는 사진만 보입니다. 검색 조건은 학습·검증·시험에 사용할 사진을 바꾸지 않습니다.',
     ),
   ).toBeVisible();
-  // 라벨 칸은 그대로 있고, 칸마다 맞는 사진만 센다
+  // 이름표 칸은 그대로 있고, 칸마다 맞는 사진만 센다
   await expect(page.locator('[id^="bin-"]')).toHaveCount(bins);
 
   // 아무것도 맞지 않으면 그렇다고 말한다
@@ -162,7 +162,7 @@ test('CSV로 촬영 정보를 미리 보고, 맞지 않는 줄은 이유와 함�
   await expect(thumbs(page).first()).toHaveAttribute('aria-label', /IMG_001/);
 });
 
-test('스냅샷을 만들고 라벨을 옮긴 뒤 지금과 비교해 바뀐 사진만 본다', async ({ page }) => {
+test('스냅샷을 만들고 이름표를 옮긴 뒤 지금과 비교해 바뀐 사진만 본다', async ({ page }) => {
   await sample(page);
   await openTool(page, '스냅샷');
   await expect(drawer(page)).toContainText('아직 스냅샷이 없습니다.');
@@ -184,19 +184,19 @@ test('스냅샷을 만들고 라벨을 옮긴 뒤 지금과 비교해 바뀐 사
     .getByRole('button', { name: /불량/ })
     .first()
     .click();
-  await expect(page.getByText(/^라벨 변경 완료 · .+ · 사진 1장$/)).toBeVisible();
+  await expect(page.getByText(/^이름표 변경 완료 · .+ · 사진 1장$/)).toBeVisible();
 
   await openTool(page, '스냅샷');
   await drawer(page).getByRole('button', { name: '지금과 비교' }).click();
   await expect(drawer(page)).toContainText('‘1차 학습 전’과 지금 비교');
   const counts = drawer(page).locator('.snapshot-counts');
-  await expect(counts.locator('div', { hasText: '라벨을 수정한 사진' })).toContainText('1장');
+  await expect(counts.locator('div', { hasText: '이름표를 수정한 사진' })).toContainText('1장');
   await expect(counts.locator('div', { hasText: '같은 사진' })).toContainText('23장');
   await expect(drawer(page).getByRole('button', { name: '추가된 사진 보기' })).toBeDisabled();
   await expect(
     drawer(page).getByRole('button', { name: '태그·촬영 정보 변경 보기' }),
   ).toBeDisabled();
-  await drawer(page).getByRole('button', { name: '라벨 수정 보기' }).click();
+  await drawer(page).getByRole('button', { name: '이름표 수정 보기' }).click();
   await expect(drawer(page)).toHaveCount(0);
   await expect(status(page)).toHaveText('조건에 맞는 사진 1장 · 전체 24장');
   await expect(thumbs(page)).toHaveCount(1);

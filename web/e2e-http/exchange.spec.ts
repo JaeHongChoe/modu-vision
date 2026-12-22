@@ -6,8 +6,8 @@ import { listZip } from '../src/domain/zip';
 import { detectionImage, api, call, backend, token, shot } from './site-helpers';
 import { openTool } from '../e2e/home';
 
-/** 진짜 백엔드의 라벨 가져오기·내보내기. 사진과 라벨은 모두 시험이 만든 합성 값이다. */
-test('YOLO 라벨을 미리보기로 점검하고 이름을 합쳐 가져온 뒤 COCO·YOLO로 내보낸다', async ({
+/** 진짜 백엔드의 이름표 가져오기·내보내기. 사진과 이름표는 모두 시험이 만든 합성 값이다. */
+test('YOLO 이름표를 미리보기로 점검하고 이름을 합쳐 가져온 뒤 COCO·YOLO로 내보낸다', async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -29,7 +29,7 @@ test('YOLO 라벨을 미리보기로 점검하고 이름을 합쳐 가져온 뒤
     writeFileSync(join(dir, 'classes.txt'), 'scratch\ndent\n');
 
     const { id } = await api<{ id: string }>('/projects', {
-      name: 'e2e 라벨 교환',
+      name: 'e2e 이름표 교환',
       task: 'detection',
     });
     await page.goto(`/p/${id}/data`);
@@ -56,7 +56,7 @@ test('YOLO 라벨을 미리보기로 점검하고 이름을 합쳐 가져온 뒤
       if (path.endsWith('/label-imports')) uploads.push(path);
       if (path.endsWith('/label-imports/apply')) applies.push(path);
     });
-    await openTool(page, '라벨 가져오기');
+    await openTool(page, '이름표 가져오기');
 
     await page.getByRole('radio', { name: 'YOLO', exact: true }).check({ force: true });
     const chooser = page.waitForEvent('filechooser');
@@ -64,7 +64,7 @@ test('YOLO 라벨을 미리보기로 점검하고 이름을 합쳐 가져온 뒤
     await (await chooser).setFiles(dir);
     await page.getByRole('button', { name: '미리보기', exact: true }).click();
     const report = page.getByRole('group', { name: '미리보기 결과' });
-    await expect(report).toContainText('사진과 라벨을 프로젝트에 아직 등록하지 않았습니다.', {
+    await expect(report).toContainText('사진과 이름표를 프로젝트에 아직 등록하지 않았습니다.', {
       timeout: 60_000,
     });
     await expect(report).toContainText(`사진 ${count + 0}장`);
@@ -81,9 +81,9 @@ test('YOLO 라벨을 미리보기로 점검하고 이름을 합쳐 가져온 뒤
     await expect(page.getByText(/사진 6장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
     // 미리보기 두 번(처음, 이름 합친 뒤) = 업로드 두 번, 가져오기는 업로드 없이 적용 한 번
     await expect(page.getByRole('status', { name: '가져오기를 마쳤습니다' })).toBeVisible();
-    await expect(page.getByText('사진과 라벨을 프로젝트에 아직 등록하지 않았습니다.')).toHaveCount(
-      0,
-    );
+    await expect(
+      page.getByText('사진과 이름표를 프로젝트에 아직 등록하지 않았습니다.'),
+    ).toHaveCount(0);
     expect(uploads).toHaveLength(2);
     expect(applies).toHaveLength(1);
     await shot(page, 'exchange-2-imported');
@@ -101,7 +101,7 @@ test('YOLO 라벨을 미리보기로 점검하고 이름을 합쳐 가져온 뒤
     const exported = await call<string>(`/projects/${id}/label-exports/coco`);
     expect(exported.status).toBe(200);
     await page.keyboard.press('Escape');
-    await openTool(page, '라벨 내보내기');
+    await openTool(page, '이름표 내보내기');
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: 'COCO로 내보내기' }).click();
     const file = await (await downloadPromise).path();

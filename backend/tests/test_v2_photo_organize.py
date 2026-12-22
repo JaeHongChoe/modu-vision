@@ -255,9 +255,9 @@ def test_snapshots_freeze_compare_filter_and_export(server, project):
     exported = api.get(base(project) + f"/snapshots/{snap['id']}/export")
     assert exported.status_code == 200 and exported.content.startswith(b"\xef\xbb\xbf")
     rows = exported.content.decode("utf-8-sig").splitlines()
-    assert rows[0].startswith("사진 번호,파일,라벨") and len(rows) == 17
+    assert rows[0].startswith("사진 번호,파일,이름표") and len(rows) == 17
     states = {row.split(",")[1]: row.split(",")[-1] for row in rows[1:]}
-    assert states["NG-7.png"] == "삭제됨" and states["OK-1.png"] == "라벨 바뀜"
+    assert states["NG-7.png"] == "삭제됨" and states["OK-1.png"] == "이름표 바뀜"
     assert states["OK-2.png"] == "태그·정보 바뀜" and states["OK-3.png"] == "같음"
     apply(api, project, {"ids": [tagged]}, lot={"mode": "clear"})
     assert set(search(api, project, **changed_info)["ids"]) == {info_only, tagged}

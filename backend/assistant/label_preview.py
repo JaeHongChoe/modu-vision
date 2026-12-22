@@ -8,11 +8,11 @@ from pydantic import ValidationError
 from .operation_preview import AMBIGUOUS_FOLDER
 
 
-INVALID_LABEL_OPTIONS = "라벨의 파일 형식과 확인 상태를 다시 지정하십시오."
-STALE_LABEL_PREVIEW = "라벨 미리보기와 적용할 자료가 다릅니다. 같은 자료와 확인 상태로 다시 미리 보십시오."
+INVALID_LABEL_OPTIONS = "이름표의 파일 형식과 확인 상태를 다시 지정하십시오."
+STALE_LABEL_PREVIEW = "이름표 미리보기와 적용할 자료가 다릅니다. 같은 자료와 확인 상태로 다시 미리 보십시오."
 
 
-LABEL_FOLDER_UNAVAILABLE = "라벨을 가져올 서버 폴더를 확인할 수 없습니다. 등록이 해제됐거나 폴더가 바뀌었는지 확인한 뒤 다시 미리 보십시오."
+LABEL_FOLDER_UNAVAILABLE = "이름표를 가져올 서버 폴더를 확인할 수 없습니다. 등록이 해제됐거나 폴더가 바뀌었는지 확인한 뒤 다시 미리 보십시오."
 
 
 def check_label_folder(core, user, project_id, name):
@@ -39,8 +39,8 @@ def check_label_folder(core, user, project_id, name):
 
 def label_folder_title(body):
     if isinstance(body, dict) and body.get("previewToken"):
-        return "등록 폴더의 라벨 적용"
-    return "등록 폴더의 라벨 미리보기"
+        return "등록 폴더의 이름표 적용"
+    return "등록 폴더의 이름표 미리보기"
 
 
 def validated_options(name, value):

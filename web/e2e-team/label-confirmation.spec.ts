@@ -4,14 +4,14 @@ import { partImage } from '../e2e-http/images';
 import { importPhotos, login, secondPerson, send, shot, train } from './two-people';
 
 /**
- * 팀 서버에서 라벨 확인을 다른 사람에게 맡긴다: 담당자가 놓친 불량 두 장의 확인을 요청하고,
- * 라벨러가 오늘에서 맡아 한 장은 확정하고 한 장은 원래 라벨을 유지한다. 요청한 사람은 확정할 수 없다.
+ * 팀 서버에서 이름표 확인을 다른 사람에게 맡긴다: 담당자가 놓친 불량 두 장의 확인을 요청하고,
+ * 라벨러가 오늘에서 맡아 한 장은 확정하고 한 장은 원래 이름표를 유지한다. 요청한 사람은 확정할 수 없다.
  * 확정한 뒤 다시 평가하면 새 결과에 바꾼 수와 두 사람의 이름이 남는다. 사진은 시험이 만든 합성 PNG다.
  */
 test.skip(!process.env.MV_TEAM_TEST_PASSWORD, 'Requires an isolated team server.');
 test.use({ viewport: { width: 1366, height: 900 } });
 
-test('라벨 확인 요청: 다른 사람이 확정해야 라벨이 바뀌고, 다시 평가한 결과에 두 사람이 남는다', async ({
+test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌고, 다시 평가한 결과에 두 사람이 남는다', async ({
   page,
   browser,
 }) => {
@@ -71,7 +71,7 @@ test('라벨 확인 요청: 다른 사람이 확정해야 라벨이 바뀌고, �
       const card = missed.nth(i);
       asked.push((await card.locator('[data-photo]').getAttribute('data-photo'))!);
       await card.getByRole('button', { name: '확인 요청', exact: true }).click();
-      await expect(dialog.getByLabel('바꿀 라벨')).toHaveValue('정상');
+      await expect(dialog.getByLabel('바꿀 이름표')).toHaveValue('정상');
       await dialog.getByLabel('요청 사유').fill(reason);
       await dialog.getByRole('button', { name: '확인 요청', exact: true }).click();
       await expect(dialog).toHaveCount(0);
@@ -97,14 +97,14 @@ test('라벨 확인 요청: 다른 사람이 확정해야 라벨이 바뀌고, �
           ).toBe(404);
       await page.goto('/');
       await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
-      await expect(page.getByRole('button', { name: /라벨 변경 확인/ })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /이름표 변경 확인/ })).toHaveCount(0);
       for (const photo of asked) expect(await label(photo)).toBe('불량');
     });
 
     const bar = second.locator('.claim-bar');
     const open = async () => {
       await second.goto('/');
-      const row = second.locator('.queue-row', { hasText: '라벨 변경 확인' });
+      const row = second.locator('.queue-row', { hasText: '이름표 변경 확인' });
       await expect(row).toContainText(name);
       await expect(row).toContainText('요청 이유');
       await row.scrollIntoViewIfNeeded();
@@ -124,17 +124,17 @@ test('라벨 확인 요청: 다른 사람이 확정해야 라벨이 바뀌고, �
       await agree.click();
       await expect(second.getByRole('heading', { name: '오늘' })).toBeVisible();
     });
-    await test.step('다른 한 장은 사유를 적고 원래 라벨을 유지한다', async () => {
+    await test.step('다른 한 장은 사유를 적고 원래 이름표를 유지한다', async () => {
       await open();
-      const keep = bar.getByRole('button', { name: '원래 라벨 유지', exact: true });
+      const keep = bar.getByRole('button', { name: '원래 이름표 유지', exact: true });
       await expect(keep).toBeEnabled();
       await keep.click();
-      await expect(bar).toContainText('원래 라벨을 유지하는 사유를 두 글자 이상 적으십시오.');
+      await expect(bar).toContainText('원래 이름표를 유지하는 사유를 두 글자 이상 적으십시오.');
       await shot(second, 'team-keep-needs-note');
       await bar.getByLabel('의견').fill('가장자리에 긁힘이 있음');
       await keep.click();
       await expect(second.getByRole('heading', { name: '오늘' })).toBeVisible();
-      await expect(second.getByRole('button', { name: /라벨 변경 확인/ })).toHaveCount(0);
+      await expect(second.getByRole('button', { name: /이름표 변경 확인/ })).toHaveCount(0);
     });
     const list = (await send(page, project + '/label-requests?state=decided')).value;
     expect(list.totals).toMatchObject({ open: 0, confirmed: 1, kept: 1 });
@@ -157,7 +157,7 @@ test('라벨 확인 요청: 다른 사람이 확정해야 라벨이 바뀌고, �
       await shot(page, 'team-result-decided');
       expect((await send(page, results)).value.mistakes).toEqual(recorded.mistakes);
       await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-      await page.getByRole('button', { name: '현재 라벨로 다시 평가' }).click();
+      await page.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
       const history = page.locator('.record-history');
       await expect(history).toBeVisible({ timeout: 120_000 });
       await history.locator('summary').first().click();

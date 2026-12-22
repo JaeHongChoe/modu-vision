@@ -26,7 +26,7 @@ for (const url of PAGES) {
   });
 }
 
-test('820px: 문자 읽기 사진과 라벨', async ({ page }) => {
+test('820px: 문자 읽기 사진과 이름표', async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 1400 });
   await page.goto('/?fake=fast');
   await chooseTask(page, '문자 읽기');

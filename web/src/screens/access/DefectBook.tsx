@@ -621,7 +621,7 @@ function ReferencePicker({
   );
 }
 
-/** 불량 정의서 전체 (라벨 품질 화면의 첫 보기) */
+/** 불량 정의서 전체 (이름표 품질 화면의 첫 보기) */
 export function DefectBook({ projectId, editable }: { projectId: string; editable: boolean }) {
   const q = useDefectBook(projectId);
   const team = useCapabilities().teamSettings;

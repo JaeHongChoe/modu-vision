@@ -55,7 +55,7 @@ import { emptyDetection as ED } from '../../messages.editor';
 
 type Tool = 'import' | 'export' | 'synthetic' | 'snapshots' | 'infoCsv' | 'excluded';
 
-/** 2. 사진과 라벨. 문자 읽기는 영역과 규칙을 정하는 화면이 따로 있다. */
+/** 2. 사진과 이름표. 문자 읽기는 영역과 규칙을 정하는 화면이 따로 있다. */
 export function DataScreen() {
   const { projectId = '' } = useParams();
   const project = useProject(projectId);
@@ -132,7 +132,7 @@ function GenericDataScreen() {
   const markStep = useMarkStep(projectId);
   const normal = useNormalLabel(projectId, project.data, dataset.data);
   const training = dataTraining(project.data);
-  // 양품/불량 프로젝트에 하위 폴더 없는 폴더를 넣으면 폴더 이름이 라벨과 같을 때만 라벨로 쓴다.
+  // 양품/불량 프로젝트에 하위 폴더 없는 폴더를 넣으면 폴더 이름이 이름표와 같을 때만 이름표로 쓴다.
   const hasSite = Boolean(useApi().site);
   const uploader = useUpload(projectId, {
     photosOnly: hasSite,
@@ -164,7 +164,7 @@ function GenericDataScreen() {
   } | null>(null);
   const roles = pending?.roles ?? { good: 0, defect: 0, other: 0 };
   const [tool, setTool] = useState<Tool | null>(null);
-  /** 방금 가져온 라벨에서 사진 가장자리에서 자른 도형 수 (보드 첫 줄에 한 번 더 보인다) */
+  /** 방금 가져온 이름표에서 사진 가장자리에서 자른 도형 수 (보드 첫 줄에 한 번 더 보인다) */
   const [clipped, setClipped] = useState(0);
   /** 자료 정리: 조건(주소), 맞는 사진, 태그·촬영 정보 편집 창 */
   const org = useOrganize(projectId, project.data, dataset.data);
@@ -369,7 +369,7 @@ function GenericDataScreen() {
         onPickFolder={task === 'location' ? () => pick(undefined, true) : undefined}
         onLabeled={
           (task === 'location' || task === 'segmentation') && hasSite && canExchange(task)
-            ? // 도구 메뉴의 라벨 가져오기 서랍을 연다 (형식 이름은 그 안에 있다)
+            ? // 도구 메뉴의 이름표 가져오기 서랍을 연다 (형식 이름은 그 안에 있다)
               openImport
             : undefined
         }
@@ -456,7 +456,7 @@ function GenericDataScreen() {
     });
 
   const experiment = synthesisEntry(project.data, ds);
-  /** 양품만 있거나 라벨이 하나뿐이다: 불량 사진 추가를 먼저 권한다 */
+  /** 양품만 있거나 이름표가 하나뿐이다: 불량 사진 추가를 먼저 권한다 */
   const goodOnly = experiment === 'available' || experiment === 'needNormal';
   const showBoard = ds.kind === 'classification' && (!empty || openingBoard);
   const needsLabels = showBoard && !ds.anomaly && labels.length < 2 && caps.emptyLabels;

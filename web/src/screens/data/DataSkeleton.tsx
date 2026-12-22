@@ -1,6 +1,6 @@
 import { common } from '../../messages';
 
-/** 사진과 라벨을 불러오는 동안의 자리. 실제 화면과 같은 배치라 다 불러와도 화면이 튀지 않는다. */
+/** 사진과 이름표를 불러오는 동안의 자리. 실제 화면과 같은 배치라 다 불러와도 화면이 튀지 않는다. */
 export function DataSkeleton() {
   return (
     <section className="screen" aria-busy="true">

@@ -48,9 +48,9 @@ def scenario(ctx):
             "advanced": {"inputSize": 256, "epochs": 8, "pretrained": False},
             "candidateBudget": 2, "speed": "precise",
         })
-    if "[라벨 누락]" in message:
+    if "[이름표 누락]" in message:
         return "patch_project", dict(scope, body={
-            "name": "바꾸지 말아야 할 이름", "normalLabel": "없는 라벨",
+            "name": "바꾸지 말아야 할 이름", "normalLabel": "없는 이름표",
         })
     if "[목표 변경]" in message:
         if last(history, "patch_project") is None:
@@ -74,26 +74,26 @@ def scenario(ctx):
     if "[공동 수정]" in message:
         photo = last(history, "list_photos")["items"][0]
         if not answers:
-            return "ask_user", {"text": "선택한 사진의 라벨을 변경하시겠습니까?"}
+            return "ask_user", {"text": "선택한 사진의 이름표를 변경하시겠습니까?"}
         if last(history, "patch_photo") is None:
             return "patch_photo", dict(scope, photo_id=photo["id"], body={"label": "확인"})
-        return "final", {"text": "사진의 라벨을 변경했습니다."}
+        return "final", {"text": "사진의 이름표를 변경했습니다."}
     if "[분류 카드]" in message:
         if last(history, "patch_photo") is None:
             photo = last(history, "list_photos")["items"][0]
             return "patch_photo", dict(scope, photo_id=photo["id"], body={"label": "확인"})
-        return "final", {"text": "사진의 라벨을 변경했습니다."}
+        return "final", {"text": "사진의 이름표를 변경했습니다."}
     if "[미확인 수정]" in message:
         if last(history, "patch_photo") is None:
             return "patch_photo", dict(scope, photo_id=message.split()[-1], body={"label": "확인"})
-        return "final", {"text": "사진의 라벨을 변경했습니다."}
+        return "final", {"text": "사진의 이름표를 변경했습니다."}
     if "[사진 형식]" in message:
         handle = handle_for(ctx, "import_photos")
         if handle is None:
             return "request_files", {"purpose": "import_photos"}
         if last(history, "import_photos") is None:
             return "import_photos", dict(scope, handle=handle)
-        return "final", {"text": "사진과 라벨에서 가져온 사진을 확인하십시오."}
+        return "final", {"text": "사진과 이름표에서 가져온 사진을 확인하십시오."}
     if "[여정]" in message:
         if not project:
             return "create_project", {"body": {"name": "도우미 검사"}}
@@ -106,7 +106,7 @@ def scenario(ctx):
         if listed is None or "counts" not in listed or listed["counts"].get("total") != 16:
             return "list_photos", dict(scope, limit=1)
         if not answers:
-            return "ask_user", {"text": "어떤 라벨이 정상(양품)입니까?"}
+            return "ask_user", {"text": "어떤 이름표가 정상(양품)입니까?"}
         if last(history, "patch_project") is None:
             return "patch_project", dict(scope, body={"normalLabel": answers[-1]})
         if last(history, "start_training") is None:
@@ -118,7 +118,7 @@ def scenario(ctx):
     for word, purpose in (
         ("묶음", "inspect_uploaded"),
         ("맞춤", "crop"),
-        ("라벨", "import_labels"),
+        ("이름표", "import_labels"),
         ("한장", "predict"),
     ):
         if "[" + word + "]" in message:
@@ -139,7 +139,7 @@ def scenario(ctx):
             model = last(history, "get_project")["latestModelId"]
             return purpose, dict(scope, model_id=model, handle=handle_for(ctx, purpose), bundleId="오전 확인")
         return "final", {"text": "검사 기록에서 판정과 재검 수를 확인하십시오."}
-    if "[라벨 미리보기]" in message:
+    if "[이름표 미리보기]" in message:
         purpose = "import_labels"
         if handle_for(ctx, purpose) is None:
             return "request_files", {"purpose": purpose}
@@ -151,7 +151,7 @@ def scenario(ctx):
             if "[변경]" in message:
                 options["reviewed"] = True
             return "import_staged_labels", dict(scope, body={**options, "previewToken": preview["previewToken"]})
-        return "final", {"text": "사진과 라벨에서 반영한 자료를 확인하십시오."}
+        return "final", {"text": "사진과 이름표에서 반영한 자료를 확인하십시오."}
     if "[사진 수]" in message:
         counts = last(history, "list_photos")["counts"]
         remaining = counts["total"] - counts["reviewed"]

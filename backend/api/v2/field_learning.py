@@ -477,7 +477,7 @@ def decided_line_photos(project_id: str, request: Request, after: str = "",
              holdoutReason=None if parts.get(row.get("photoHash")) else UNNUMBERED) for row in page["items"]])
 
 
-UNNUMBERED = "부품 번호 없이 받은 사진이라 고정 평가에 넣을 수 없습니다. 학습에 쓰는 다른 사진이 같은 부품인지 확인할 수 없기 때문입니다. 라벨 후보로는 보낼 수 있습니다."
+UNNUMBERED = "부품 번호 없이 받은 사진이라 고정 평가에 넣을 수 없습니다. 학습에 쓰는 다른 사진이 같은 부품인지 확인할 수 없기 때문입니다. 이름표 후보로는 보낼 수 있습니다."
 
 
 @router.post("/candidates",openapi_extra=policy("write",Send))
@@ -486,12 +486,12 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
     d,photo,file=record(project, body.decisionId, body.decisionRevision,
                         require_revision=bool(getattr(request.state, "team_actor", None)))
     if decision_records.hidden_review(d, store.metadata(project)[0], getattr(request.state, "blind_reader", None)):
-        raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 라벨 후보로 보낼 수 있습니다.")
+        raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 이름표 후보로 보낼 수 있습니다.")
     if photo.get("decision") == "OK" and not d.get("sorting") and _unsettled(d, store.metadata(project)[0]):
-        raise ApiV2Error(409, decision_records.SECOND_CHECK_PENDING, "두 사람 확인이 끝나면 라벨 후보로 보낼 수 있습니다.")
+        raise ApiV2Error(409, decision_records.SECOND_CHECK_PENDING, "두 사람 확인이 끝나면 이름표 후보로 보낼 수 있습니다.")
     if inspection.failed(photo) or _closed(d, photo):
         raise ApiV2Error(409, "invalid_field_candidate",
-                         "처리하지 못한 사진은 라벨 후보로 보낼 수 없습니다. 다시 촬영한 사진을 사용하십시오.")
+                         "처리하지 못한 사진은 이름표 후보로 보낼 수 없습니다. 다시 촬영한 사진을 사용하십시오.")
     if not body.flagged and not (photo.get("reviewer") and photo.get("verdict") in ("NG","REVIEW")):
         raise ApiV2Error(409, "human_review_required",
                          "검사에서 불합격이나 재검으로 분류한 뒤 사람이 판정한 사진만 바로 보낼 수 있습니다. 그 밖의 사진은 검토 대상으로 표시하십시오.")

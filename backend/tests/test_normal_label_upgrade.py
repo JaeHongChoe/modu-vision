@@ -76,7 +76,7 @@ def test_unresolved_role_stops_line_and_never_inherits_a_pass_until_chosen(serve
     assert status["normalLabelRequired"] and status["activeModelId"] == "model"
     assert status["passCriterion"]["rule"] == "held"
     source, = status["lineKeys"]
-    assert source["state"] == "stopped" and not source["canResume"] and "양품 라벨" in source["stopReason"]
+    assert source["state"] == "stopped" and not source["canResume"] and "양품 이름표" in source["stopReason"]
     approval = dict(expectedModelId="model", allowException=True, reason="예외 신청",
                     expectedRevision=status["passCriterionRevision"],
                     expectedRuleRevision=state["passRuleRevision"], confirmation="자동 합격 예외 허용")
@@ -146,7 +146,7 @@ def test_standalone_precheck_finds_legacy_goodbad_in_both_catalogues_without_wri
     result = subprocess.run([sys.executable, "-I", "-", str(tmp_path)], input=script, capture_output=True,
                             text=True, timeout=20)
     assert result.returncode == 0
-    lines = [line for line in result.stderr.splitlines() if "양품 라벨" in line]
+    lines = [line for line in result.stderr.splitlines() if "양품 이름표" in line]
     assert len(lines) == 2 and "one" in lines[0] and "two" in lines[1]
     assert all("재검" in line and "라인" in line for line in lines)
     assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == files

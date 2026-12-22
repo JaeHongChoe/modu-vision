@@ -20,7 +20,7 @@ import { usePageTitle } from '../../usePageTitle';
 import { UploadPanel } from '../data/UploadPanel';
 import { useUpload } from '../data/useUpload';
 
-/** 2. 사진과 라벨 (사진 복원): 사진을 올린다. 라벨은 없고 쌍은 만들기에서 짓는다. */
+/** 2. 사진과 이름표 (사진 복원): 사진을 올린다. 이름표는 없고 쌍은 만들기에서 짓는다. */
 export function EnhancementData({ project }: { project: Project }) {
   const navigate = useNavigate();
   const qc = useQueryClient();

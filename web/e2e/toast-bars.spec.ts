@@ -34,14 +34,14 @@ async function openSample(page: Page, width: number) {
   await page.setViewportSize({ width, height: 900 });
   await page.goto('/?fake=fast');
   await page.getByRole('button', { name: '샘플로 시작' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
 }
 
 const bin = (page: Page, name: string) =>
   page.locator('[id^="bin-"]', { has: page.locator('.tag', { hasText: new RegExp(`^${name}$`) }) });
 
 for (const width of [1280, 1440]) {
-  test(`${width} 폭: 라벨을 옮긴 알림이 다음: 학습 단추와 선택 막대에 겹치지 않는다`, async ({
+  test(`${width} 폭: 이름표를 옮긴 알림이 다음: 학습 단추와 선택 막대에 겹치지 않는다`, async ({
     page,
   }) => {
     await openSample(page, width);
@@ -49,7 +49,7 @@ for (const width of [1280, 1440]) {
     // 1) 선택 막대가 사라지는 경우: 양품 한 장을 불량으로 옮긴다. 막대는 다음 단계 막대 하나다.
     await bin(page, '양품').locator('button.thumb').first().click();
     await page.getByRole('button', { name: '→ 불량' }).click();
-    await expect(page.locator('.toast')).toHaveText('라벨 변경 완료 · 불량 · 사진 1장');
+    await expect(page.locator('.toast')).toHaveText('이름표 변경 완료 · 불량 · 사진 1장');
     let b = await boxes(page);
     expect(b.toast && b.next && b.footbar).toBeTruthy();
     // 다음 단계 막대는 화면 아래에 붙어 있다 (겹침을 재는 의미가 있는 배치)
@@ -63,7 +63,7 @@ for (const width of [1280, 1440]) {
     await bin(page, '양품').locator('button.thumb').first().click();
     await bin(page, '불량').locator('button.thumb').first().click();
     await page.getByRole('button', { name: '→ 불량' }).click();
-    await expect(page.locator('.toast')).toHaveText('라벨 변경 완료 · 불량 · 사진 1장');
+    await expect(page.locator('.toast')).toHaveText('이름표 변경 완료 · 불량 · 사진 1장');
     await expect(page.locator('.selbar')).toBeVisible();
     b = await boxes(page);
     expect(overlap(b.toast!, b.next!)).toBe(0);

@@ -125,8 +125,8 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   await shot(page, '1-start');
   const projectId = await startProject(page, 'e2e 나사 분류');
 
-  // 2. 사진과 라벨 — 실제 폴더(라벨 폴더 둘 + 사진이 아닌 파일 하나)
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 라벨');
+  // 2. 사진과 이름표 — 실제 폴더(이름표 폴더 둘 + 사진이 아닌 파일 하나)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
   await pickFolder(page, writeFolder(work, 8));
   await expect(page.getByText(/사진 16장을 가져왔습니다\. \(가져오지 않은 파일 1개\)/)).toBeVisible(
     {
@@ -163,17 +163,17 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   );
   await page.getByRole('button', { name: '→ 불량' }).click();
   expect((await moveRequest).postDataJSON()).toMatchObject({ label: '불량' });
-  await expect(page.getByText('라벨 변경 완료 · 불량 · 사진 1장')).toBeVisible();
+  await expect(page.getByText('이름표 변경 완료 · 불량 · 사진 1장')).toBeVisible();
   await expect(bin(page, '정상').getByText('7장', { exact: true })).toBeVisible();
   await expect(bin(page, '불량').getByText('9장', { exact: true })).toBeVisible();
   const moved = await api<{ counts: { labels: Record<string, number> } }>(
     `/projects/${projectId}/photos?limit=1`,
   );
   expect(moved.counts.labels).toEqual({ 정상: 7, 불량: 9 });
-  await expect(page.getByText('+ 라벨 추가')).toBeVisible();
+  await expect(page.getByText('+ 이름표 추가')).toBeVisible();
   await shot(page, '2-data');
 
-  // 새로고침해도 사진과 라벨이 서버에서 다시 온다
+  // 새로고침해도 사진과 이름표가 서버에서 다시 온다
   await page.reload();
   await expect(bin(page, '불량').getByText('9장', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: /다음: 학습/ }).click();
@@ -206,7 +206,7 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   if (ev.usedForSelection)
     await expect(page.locator('.advice')).toContainText('시험 성적이 아닙니다');
   await expect(page.locator('.wrong')).toHaveCount(ev.mistakes.length);
-  await expect(page.getByText('라벨 의심')).toHaveCount(0);
+  await expect(page.getByText('이름표 의심')).toHaveCount(0);
   await expect(page.locator('.wrong .ph svg')).toHaveCount(0); // 사진 위의 빨간 표시는 없다
   await expect(await resultInspection(page)).toBeEnabled();
 
@@ -216,16 +216,16 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   await expect(page.locator('#testres')).toContainText('확신도');
   await shot(page, '4-result');
 
-  // 틀린 사진을 id로 처리: 서버에서 라벨이 옮겨진다. 결과는 학습할 때 고정한 자료의 값이라 숫자는 그대로이고
+  // 틀린 사진을 id로 처리: 서버에서 이름표가 옮겨진다. 결과는 학습할 때 고정한 자료의 값이라 숫자는 그대로이고
   // (model-manifests.md), 화면은 숫자가 학습 때 기록이라는 것과 바뀐 것은 다음 학습부터라는 것을 말한다.
   // 놓친 불량은 다른 사람이 확정해야 바뀌므로 과검출 사진이 있을 때만 확인한다 (label-confirmation.spec.ts).
-  const relabel = page.getByRole('button', { name: '라벨 바꾸기' }).first();
+  const relabel = page.getByRole('button', { name: '이름표 바꾸기' }).first();
   if (await relabel.count()) {
     await relabel.click();
     await expect(page.locator('.wrong.fixed')).toHaveCount(1);
     await expect(page.locator('.wrong.fixed')).toContainText('다음 학습에 반영');
     await expect(page.locator('.usebar')).toContainText(
-      '숫자는 학습할 때 고정한 사진과 라벨로 낸 값입니다.',
+      '숫자는 학습할 때 고정한 사진과 이름표로 낸 값입니다.',
     );
     await expect(h1).toContainText(`검증 사진 ${ev.total}장 중 ${ev.correct}장 정답`);
     const after = await api<{ correct: number; total: number }>(
@@ -381,7 +381,7 @@ async function trainFast(page: Page, folder: string, normal?: string) {
   await expect(page).toHaveURL(/\/result$/, { timeout: 180_000 });
 }
 
-/** 서버가 정상으로 아는 라벨이 없으면 합격/불합격 없이 예측한 라벨과 확신도만 보여 준다. */
+/** 서버가 정상으로 아는 이름표가 없으면 합격/불합격 없이 예측한 이름표와 확신도만 보여 준다. */
 async function judgeWithoutVerdict(page: Page, projectId: string, labels: string[]) {
   await expect(page.getByTestId('threshold-preview')).toContainText(
     '합격과 불합격은 판정하지 않습니다.',
@@ -421,7 +421,7 @@ async function judgeWithoutVerdict(page: Page, projectId: string, labels: string
   expect(labels).toContain(judged.prediction);
 }
 
-test('종류 분류: 라벨 셋으로 학습하고, 판정은 예측한 라벨만 보여 준다', async ({ page }) => {
+test('종류 분류: 이름표 셋으로 학습하고, 판정은 예측한 이름표만 보여 준다', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const kinds = ['나사', '너트', '와셔'];
@@ -441,11 +441,11 @@ test('종류 분류: 라벨 셋으로 학습하고, 판정은 예측한 라벨�
   const preview = page.getByTestId('threshold-preview');
   await expect(preview).toContainText('합격과 불합격은 판정하지 않습니다.');
   await expect(preview).toHaveCSS('display', 'flex');
-  await preview.getByRole('link', { name: '사진과 라벨에서 양품 라벨 확인' }).click();
-  const select = page.getByLabel('양품 라벨', { exact: true });
+  await preview.getByRole('link', { name: '사진과 이름표에서 양품 이름표 확인' }).click();
+  const select = page.getByLabel('양품 이름표', { exact: true });
   await expect(select).toBeFocused();
   await select.selectOption({ label: '나사' });
-  await page.getByRole('button', { name: '양품 라벨 변경', exact: true }).click();
+  await page.getByRole('button', { name: '양품 이름표 변경', exact: true }).click();
   await expect(select).toHaveValue('나사');
   await page.goto(`/p/${projectId}/result`);
   await expect(page.locator('.result-page .eyebrow').first()).toContainText('양품/불량 분류');
@@ -464,7 +464,7 @@ test('좋음/나쁨 폴더 이름: 학습·판정이 되고, 판정은 합격/�
   expect((await api<{ variant: string }>(`/projects/${projectId}`)).variant).toBe('goodbad');
   await judgeWithoutVerdict(page, projectId, ['좋음', '나쁨']);
   await shot(page, '4-result-goodbad-names');
-  // 최초 선택은 양품/불량 분류다. 양품 라벨이 없으면 실제 판정은 종류 분류다.
+  // 최초 선택은 양품/불량 분류다. 양품 이름표가 없으면 실제 판정은 종류 분류다.
   const current = () =>
     api<{ variant: string; normalLabel: string | null; classificationMode: string }>(
       `/projects/${projectId}`,
@@ -479,21 +479,21 @@ test('좋음/나쁨 폴더 이름: 학습·판정이 되고, 판정은 합격/�
   await expect(recent).toContainText('종류 분류');
   await expect(recent).not.toContainText('양품/불량 분류');
   await page.goto(`/p/${projectId}/data`);
-  const select = page.getByLabel('양품 라벨', { exact: true });
+  const select = page.getByLabel('양품 이름표', { exact: true });
   await select.selectOption('좋음');
-  const dialog = page.getByRole('alertdialog', { name: '양품 라벨을 변경하시겠습니까?' });
+  const dialog = page.getByRole('alertdialog', { name: '양품 이름표를 변경하시겠습니까?' });
   await expect(dialog).toContainText('지정 안 함에서');
   expect((await current()).normalLabel).toBeNull();
   await dialog.getByRole('button', { name: '취소' }).click();
   await expect(select).toHaveValue('');
   await select.selectOption('좋음');
-  await dialog.getByRole('button', { name: '양품 라벨 변경', exact: true }).click();
+  await dialog.getByRole('button', { name: '양품 이름표 변경', exact: true }).click();
   await expect(select).toHaveValue('좋음');
   expect((await current()).normalLabel).toBe('좋음');
   expect(errors).toEqual([]);
 });
 
-test('사진 빼기·중복 정리·라벨 만들기·이름 바꾸기·지우기가 서버에 반영된다', async ({ page }) => {
+test('사진 빼기·중복 정리·이름표 만들기·이름 바꾸기·지우기가 서버에 반영된다', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const projectId = await startProject(page, 'e2e 사진 관리');
@@ -531,9 +531,9 @@ test('사진 빼기·중복 정리·라벨 만들기·이름 바꾸기·지우�
   await expect(bin(page, '불량').getByText('5장', { exact: true })).toBeVisible();
   expect(await counts()).toMatchObject({ total: 11, labels: { 정상: 6, 불량: 5 } });
 
-  // 빈 라벨 만들기 → 이름 바꾸기 → 같은 이름은 거절 → 지우기
-  await page.getByText('+ 라벨 추가').click();
-  await page.getByLabel('새 라벨 이름').fill('재검');
+  // 빈 이름표 만들기 → 이름 바꾸기 → 같은 이름은 거절 → 지우기
+  await page.getByText('+ 이름표 추가').click();
+  await page.getByLabel('새 이름표 이름').fill('재검');
   await page.getByRole('button', { name: '추가', exact: true }).click();
   await expect(bin(page, '재검')).toBeVisible();
   expect((await counts()).labels).toEqual({ 정상: 6, 불량: 5, 재검: 0 });
@@ -543,9 +543,9 @@ test('사진 빼기·중복 정리·라벨 만들기·이름 바꾸기·지우�
   await expect(page.getByText(/이미 있|같은 이름/).first()).toBeVisible();
   await page.getByLabel("'재검'의 새 이름").fill('보류');
   await page.getByRole('button', { name: '저장' }).click();
-  await expect(page.getByText("'재검' 라벨을 '보류'로 변경했습니다.")).toBeVisible();
+  await expect(page.getByText("'재검' 이름표를 '보류'로 변경했습니다.")).toBeVisible();
   await expect(bin(page, '보류')).toBeVisible();
-  // 사진이 있는 라벨도 이름을 바꿀 수 있고 사진은 그대로다
+  // 사진이 있는 이름표도 이름을 바꿀 수 있고 사진은 그대로다
   await page.getByRole('button', { name: "'불량' 이름 변경" }).click();
   await page.getByLabel("'불량'의 새 이름").fill('결함');
   await page.getByRole('button', { name: '저장' }).click();
@@ -553,7 +553,7 @@ test('사진 빼기·중복 정리·라벨 만들기·이름 바꾸기·지우�
   await expect(page.getByRole('button', { name: "'결함' 삭제" })).toHaveCount(0); // 사진이 있으면 지울 수 없다
   await shot(page, '2-data-labels');
   await page.getByRole('button', { name: "'보류' 삭제" }).click();
-  await expect(page.getByText("'보류' 라벨을 삭제했습니다.")).toBeVisible();
+  await expect(page.getByText("'보류' 이름표를 삭제했습니다.")).toBeVisible();
   await expect(bin(page, '보류')).toHaveCount(0);
   expect((await counts()).labels).toEqual({ 정상: 6, 결함: 5 });
 
@@ -563,11 +563,11 @@ test('사진 빼기·중복 정리·라벨 만들기·이름 바꾸기·지우�
   expect(errors).toEqual([]);
 });
 
-test('양품 라벨을 저장하는 동안 학습으로 넘어가지 않고 다른 창의 설정을 덮어쓰지 않는다', async ({
+test('양품 이름표를 저장하는 동안 학습으로 넘어가지 않고 다른 창의 설정을 덮어쓰지 않는다', async ({
   page,
   request,
 }) => {
-  const project = await startProject(page, '양품 라벨 동시 설정');
+  const project = await startProject(page, '양품 이름표 동시 설정');
   const path = '/api/v2/projects/' + project;
   let release!: () => void;
   const delayed = new Promise<void>((resolve) => {
@@ -583,14 +583,14 @@ test('양품 라벨을 저장하는 동안 학습으로 넘어가지 않고 다�
   });
   const saving = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith(path));
   const next = page.getByRole('button', { name: '다음: 학습' });
-  const question = page.getByRole('group', { name: /^어느 라벨이 양품입니까/ });
+  const question = page.getByRole('group', { name: /^어느 이름표가 양품입니까/ });
   try {
     await pickFolder(page, writeFolder(join(work, 'normal-conflict'), 6));
     await question.getByRole('button', { name: '정상 · 6장' }).click();
     const first = await saving;
     expect(first.postDataJSON()).toMatchObject({ normalLabel: '정상' });
     await expect(next).toBeDisabled();
-    await expect(page.getByText('양품 라벨을 저장하고 있습니다.')).toBeVisible();
+    await expect(page.getByText('양품 이름표를 저장하고 있습니다.')).toBeVisible();
     // 다른 창은 자기가 읽은 설정 번호로 저장한다. 번호가 없는 저장은 서버가 거절한다.
     const blind = await request.patch(path, { data: { normalLabel: '불량' } });
     expect(blind.status()).toBe(409);
@@ -605,19 +605,19 @@ test('양품 라벨을 저장하는 동안 학습으로 넘어가지 않고 다�
   }
   await expect(
     page.getByRole('alert').filter({
-      hasText: '다른 곳에서 프로젝트 설정을 변경했습니다. 양품 라벨을 다시 확인하십시오.',
+      hasText: '다른 곳에서 프로젝트 설정을 변경했습니다. 양품 이름표를 다시 확인하십시오.',
     }),
   ).toBeVisible();
-  await expect(page.getByLabel('양품 라벨', { exact: true })).toHaveValue('불량');
+  await expect(page.getByLabel('양품 이름표', { exact: true })).toHaveValue('불량');
   await expect(next).toBeEnabled();
   expect(attempts).toBe(1);
   expect(await api('/projects/' + project)).toMatchObject({ normalLabel: '불량' });
 });
 
-test('양품 라벨: 이름은 제안만 하고, 확인하면 저장하며, 바꾸거나 지울 수 있다', async ({
+test('양품 이름표: 이름은 제안만 하고, 확인하면 저장하며, 바꾸거나 지울 수 있다', async ({
   page,
 }) => {
-  const projectId = await startProject(page, 'e2e 양품 라벨');
+  const projectId = await startProject(page, 'e2e 양품 이름표');
   // 가져오기 직후 막대가 뒤늦게 나타나는 첫 프레임도 확인한다.
   const gaps = await page.evaluateHandle(() => {
     const samples: number[] = [];
@@ -640,7 +640,7 @@ test('양품 라벨: 이름은 제안만 하고, 확인하면 저장하며, 바�
     (await api<{ normalLabel: string | null }>(`/projects/${projectId}`)).normalLabel;
 
   // 폴더 이름 '정상'을 제안하지만 확인하기 전에는 저장하지 않는다
-  const select = page.getByLabel('양품 라벨', { exact: true });
+  const select = page.getByLabel('양품 이름표', { exact: true });
   await expect(page.getByText(/이름으로 보아 ‘정상’을 제안합니다/)).toBeVisible();
   await expect(select).toHaveValue('');
   expect(await normalOf()).toBeNull();
@@ -648,19 +648,19 @@ test('양품 라벨: 이름은 제안만 하고, 확인하면 저장하며, 바�
   await expect(select).toHaveValue('정상');
   await expect.poll(normalOf).toBe('정상');
   await expect(
-    page.getByText('‘정상’이 양품 라벨입니다. 자동 합격은 별도 조건을 충족해야 합니다.'),
+    page.getByText('‘정상’이 양품 이름표입니다. 자동 합격은 별도 조건을 충족해야 합니다.'),
   ).toBeVisible();
   await expect(page.getByLabel('사진 이름 검색')).toHaveAttribute('placeholder', '사진 이름 일부');
-  // 양품 라벨이 있으니 라벨에 의미 색이 적용된다
+  // 양품 이름표가 있으니 이름표에 의미 색이 적용된다
   await expect(bin(page, '정상').locator('.tag.ok')).toBeVisible();
   await expect(bin(page, '불량').locator('.tag.bad')).toBeVisible();
   await shot(page, '2-data-normal-label');
 
-  // 다른 라벨로 바꾼다
+  // 다른 이름표로 바꾼다
   await select.selectOption('불량');
   await expect.poll(normalOf).toBe('불량');
   await expect(
-    page.getByText('‘불량’이 양품 라벨입니다. 자동 합격은 별도 조건을 충족해야 합니다.'),
+    page.getByText('‘불량’이 양품 이름표입니다. 자동 합격은 별도 조건을 충족해야 합니다.'),
   ).toBeVisible();
   await expect(bin(page, '불량').locator('.tag.ok')).toBeVisible();
   await expect(bin(page, '정상').locator('.tag.bad')).toBeVisible();
@@ -670,22 +670,22 @@ test('양품 라벨: 이름은 제안만 하고, 확인하면 저장하며, 바�
   await expect.poll(normalOf).toBeNull();
   await expect(page.locator('.tag.ok, .tag.bad')).toHaveCount(0);
   await page.reload();
-  await expect(page.getByLabel('양품 라벨', { exact: true })).toHaveValue('');
+  await expect(page.getByLabel('양품 이름표', { exact: true })).toHaveValue('');
   expect(await normalOf()).toBeNull();
 });
 
-test('종류 분류: 양품 라벨을 묻지 않고 라벨에 색을 쓰지 않는다', async ({ page }) => {
+test('종류 분류: 양품 이름표를 묻지 않고 이름표에 색을 쓰지 않는다', async ({ page }) => {
   const id = await startProject(page, 'e2e 색 없음', '종류 분류');
   await pickFolder(page, writeFolder(join(work, 'nocolor'), 6, ['나사', '너트']));
   await expect(page.getByText(/사진 12장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByLabel('양품 라벨', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('양품 이름표', { exact: true })).toHaveCount(0);
   await expect(bin(page, '나사').locator('.tag')).toBeVisible();
   await expect(page.locator('.tag.ok, .tag.bad')).toHaveCount(0);
   await page.goto(`/p/${id}/settings`);
   await page.getByText('양품·불량 분류를 위한 기준 설정').click();
   await expect(page.getByText(/아래 기준을 바꿔도 종류 분류는 그대로입니다/)).toBeVisible();
-  await page.getByRole('link', { name: '사진과 라벨에서 양품 라벨 확인' }).click();
-  const select = page.getByLabel('양품 라벨', { exact: true });
+  await page.getByRole('link', { name: '사진과 이름표에서 양품 이름표 확인' }).click();
+  const select = page.getByLabel('양품 이름표', { exact: true });
   await expect(select).toBeFocused();
   await expect(select).toHaveValue('');
   await select.selectOption({ label: '너트' });
@@ -695,14 +695,14 @@ test('종류 분류: 양품 라벨을 묻지 않고 라벨에 색을 쓰지 않�
   await expect(select).toHaveValue('');
   await expect(page.locator('.tag.ok, .tag.bad')).toHaveCount(0);
   await select.selectOption({ label: '너트' });
-  await dialog.getByRole('button', { name: '양품 라벨 변경' }).click();
+  await dialog.getByRole('button', { name: '양품 이름표 변경' }).click();
   await expect(select).toHaveValue('너트');
   await page.goto(`/p/${id}/data`);
   await expect(select).toHaveValue('너트');
   await expect(bin(page, '나사').locator('.tag.bad')).toBeVisible();
   await expect(bin(page, '너트').locator('.tag.ok')).toBeVisible();
   await select.selectOption('');
-  await dialog.getByRole('button', { name: '양품 라벨 변경' }).click();
+  await dialog.getByRole('button', { name: '양품 이름표 변경' }).click();
   await expect(select).toHaveCount(0);
   await expect(page.locator('.tag.ok, .tag.bad')).toHaveCount(0);
 });
@@ -866,7 +866,7 @@ test('큰 폴더: 묶음으로 나눠 올리며 진행을 보이고, 실패한 �
     `/projects/${projectId}/photos?limit=1`,
   );
   expect(server.counts.total).toBe(130);
-  expect(server.counts.labels).toEqual({ 정상: 65, 불량: 65 }); // 다시 보낸 파일도 처음 라벨로
+  expect(server.counts.labels).toEqual({ 정상: 65, 불량: 65 }); // 다시 보낸 파일도 처음 이름표로
 
   // 칸은 처음 60장만 그리고, 수는 언제나 보인다
   await expect(bin(page, '정상').locator('.count')).toHaveText('65장');
@@ -1007,7 +1007,7 @@ test('엔진이 설정되지 않은 서버의 503은 관리자에게 문의하�
 test('불량 위치 검출: 사진 올리기에 섞인 박스 파일은 건너뛰고, 박스를 가져오는 길을 알린다', async ({
   page,
 }) => {
-  // 라벨이 있는 폴더를 고른 뒤 사진만 선택하면 라벨 파일은 제외하고 원래 안내를 보인다.
+  // 이름표가 있는 폴더를 고른 뒤 사진만 선택하면 이름표 파일은 제외하고 원래 안내를 보인다.
   const folder = mkdtempSync(join(tmpdir(), 'mv-det-labelme-'));
   for (const i of [0, 1]) {
     writeFileSync(join(folder, `box-${i}.png`), partImage(i, true));
@@ -1023,10 +1023,10 @@ test('불량 위치 검출: 사진 올리기에 섞인 박스 파일은 건너�
   const notice = page.locator('.upload.warn');
   await expect(notice).toContainText('가져오지 않은 파일 2개');
   await expect(notice).toContainText(
-    '도구 → 라벨 가져오기에서 같은 폴더를 골라 사진과 박스를 함께 가져오십시오.',
+    '도구 → 이름표 가져오기에서 같은 폴더를 골라 사진과 박스를 함께 가져오십시오.',
   );
   await page.getByRole('button', { name: '도구', exact: true }).click();
-  await expect(page.getByRole('menuitem', { name: '라벨 가져오기' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: '이름표 가져오기' })).toBeVisible();
   rmSync(folder, { recursive: true, force: true });
 });
 
@@ -1059,7 +1059,7 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
     ),
   }));
 
-  // 박스가 있는 폴더(COCO·YOLO·LabelMe)는 라벨 가져오기로 들어온다: 빈 화면에 입구 단추 하나, 형식 이름은 누른 뒤에
+  // 박스가 있는 폴더(COCO·YOLO·LabelMe)는 이름표 가져오기로 들어온다: 빈 화면에 입구 단추 하나, 형식 이름은 누른 뒤에
   await expect(button('박스가 있는 폴더 가져오기')).toBeVisible();
   await expect(page.getByText(/제공하지 않습니다/)).toHaveCount(0);
   await expect(

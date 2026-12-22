@@ -197,7 +197,7 @@ test('한 번에 맞추는 학습은 곡선 대신 그 까닭을 말한다', asy
   await expect(main.getByRole('button', { name: '학습 중지' })).toBeInViewport();
   await expect(main.getByText('첫 회차가 끝나면 곡선이 나타납니다.')).toHaveCount(0);
   await expect(main.getByText(/회차별 기록을 기다리는 중/)).toHaveCount(0);
-  // 두 라벨 분류의 자동 학습은 빠른 분류(동결 특징): 진행 중에는 곡선 칸을 두지 않는다
+  // 두 이름표 분류의 자동 학습은 빠른 분류(동결 특징): 진행 중에는 곡선 칸을 두지 않는다
   const card = curvesCard(page);
   await expect
     .poll(async () => /\/result/.test(page.url()) || (await card.count()) > 0, { timeout: 40_000 })

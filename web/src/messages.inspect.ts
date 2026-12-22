@@ -17,10 +17,10 @@ export const watchHistory = {
     '검사 도중 적용 기준이 바뀌었습니다. 사진별 구간과 모델 번호는 목록에서, 이전 구간의 판정 기준은 검사 보고서에서 확인하십시오.',
   previous: (normal: string | null) =>
     normal
-      ? `이 사진의 양품 라벨은 ‘${normal}’입니다. 마지막 구간과 다릅니다.`
-      : '이 사진에 적용한 양품 라벨을 확인할 수 없습니다.',
+      ? `이 사진의 양품 이름표는 ‘${normal}’입니다. 마지막 구간과 다릅니다.`
+      : '이 사진에 적용한 양품 이름표를 확인할 수 없습니다.',
   passAgain: (key: string) =>
-    `양품 라벨이 바뀐 검사입니다. 사진과 기준을 확인한 뒤 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+    `양품 이름표가 바뀐 검사입니다. 사진과 기준을 확인한 뒤 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
   entireImage: '이 구간의 위치 검출 성능을 확인할 수 없습니다. 사진 전체를 확인하십시오.',
   suspended: '이 구간을 시작할 때 자동 불합격이 중지되어 있었습니다.',
   previousRules:
@@ -35,8 +35,8 @@ export const watchHistory = {
   sameModel: '지정 상태 또는 검사 기준 변경',
   normal: (before: string | null | undefined, after: string | null | undefined) =>
     before === after
-      ? '양품 라벨 변경 후 복귀'
-      : `양품 라벨 ${before ? `‘${before}’` : '지정 안 함'} → ${after ? `‘${after}’` : '지정 안 함'}`,
+      ? '양품 이름표 변경 후 복귀'
+      : `양품 이름표 ${before ? `‘${before}’` : '지정 안 함'} → ${after ? `‘${after}’` : '지정 안 함'}`,
   region: '검사 영역 변경',
 } as const;
 
@@ -69,8 +69,7 @@ export const carryNotice = {
     disagreement: '두 사람 확인에서 의견이 갈린 사진입니다.',
     source_decision_changed: '원래 검사에서 판정이 바뀌었거나 취소되었습니다.',
     conflicting_decisions: '같은 사진에 사람이 내린 판정이 서로 다릅니다.',
-    source_decision_waiting:
-      '앞선 검사의 판정이 아직 두 사람 확인을 기다리고 있어 이어받지 않았습니다.',
+    source_decision_waiting: '앞선 검사의 판정이 아직 두 사람 확인을 기다리고 있어 이어받지 않았습니다.',
     changed_evidence: '판정 근거가 바뀐 사진입니다.',
     undone: '확정이 취소되어 판정 근거를 다시 확인해야 합니다.',
     legacy_model_inputs: '학습 또는 평가 사진을 온전히 읽지 못해 모델 판정을 사용할 수 없습니다.',

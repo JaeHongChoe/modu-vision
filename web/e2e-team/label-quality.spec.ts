@@ -123,10 +123,10 @@ test('두 사람 확인: 먼저 박스를 가린 채 다시 그리고, 종류별
         })
         .toBe('done');
 
-    // 라벨 등록 권한으로는 서버 작업을 중지할 수 없다. 시작하기 전에 알린다.
+    // 이름표 등록 권한으로는 서버 작업을 중지할 수 없다. 시작하기 전에 알린다.
     await labeller.goto(`/p/${id}/data`);
     await labeller.getByRole('button', { name: '도구', exact: true }).click();
-    await labeller.getByRole('menuitem', { name: '라벨 가져오기' }).click();
+    await labeller.getByRole('menuitem', { name: '이름표 가져오기' }).click();
     await expect(
       labeller.getByText(/현재 역할로는 가져오기를 시작한 뒤 취소할 수 없습니다/),
     ).toBeVisible();

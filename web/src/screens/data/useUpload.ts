@@ -16,7 +16,7 @@ export type UploadState =
 export function useUpload(
   projectId: string,
   options: {
-    /** 양품/불량 프로젝트의 지금 라벨 이름 (하위 폴더 없는 폴더를 라벨 없이 가져오는 판단). 그 밖에는 null */
+    /** 양품/불량 프로젝트의 지금 이름표 이름 (하위 폴더 없는 폴더를 이름표 없이 가져오는 판단). 그 밖에는 null */
     loneFolderLabels?: () => string[] | null;
     photosOnly?: boolean;
   } = {},
@@ -81,7 +81,7 @@ export function useUpload(
         .finally(() => {
           abort.current = null;
           void qc.invalidateQueries({ queryKey: keys.dataset(projectId) });
-          // 일부만 접수되어도 사진이 있는 라벨과 서버의 양품 구분이 달라질 수 있다.
+          // 일부만 접수되어도 사진이 있는 이름표와 서버의 양품 구분이 달라질 수 있다.
           void qc.invalidateQueries({ queryKey: keys.project(projectId) });
           void qc.invalidateQueries({ queryKey: ['plan', projectId] });
           void qc.invalidateQueries({ queryKey: keys.projects });

@@ -1,5 +1,5 @@
 /**
- * 사진 화면의 추가 조건(라벨 상태·가져온 날짜·사람)과 일괄 작업(맡기기·제외·되돌리기·영구 삭제), 크게 보기의
+ * 사진 화면의 추가 조건(이름표 상태·가져온 날짜·사람)과 일괄 작업(맡기기·제외·되돌리기·영구 삭제), 크게 보기의
  * 쪽 넘김, 가져오기 안내의 문구. 어조와 용어는 messages.ts의 용어집과 messages.organize.ts를 따른다.
  *
  * 이 영역의 용어 — 같은 것은 한 이름으로만 부른다.
@@ -7,7 +7,7 @@
  *   되돌리기       ← 복원, 복구 (제외한 사진을 프로젝트로 돌려놓는 일. 알림의 단추도 '되돌리기')
  *   영구 삭제      ← 완전 삭제 (제외한 사진의 파일까지 지우는 일. 되돌릴 수 없다)
  *   맡기기 / 맡은 사람 ← 할당, 배정, 담당자 (사진을 라벨러 한 사람에게 맡기는 일)
- *   확인한 사람    ← 라벨러, 작업자 (사진의 라벨이나 박스를 확인한 사람)
+ *   확인한 사람    ← 라벨러, 작업자 (사진의 이름표나 박스를 확인한 사람)
  *   두 번째 확인한 사람 ← 검수자, 검토자 (두 번째 확인을 한 사람)
  *   가져온 날짜    ← 업로드 날짜, 등록일 (조건의 날짜 칸. 촬영일과 다르다)
  */
@@ -19,10 +19,10 @@ const n = (count: number) => count.toLocaleString('ko-KR');
 export const photoWork = {
   format: {
     blocked: (count: number) =>
-      `원본을 온전히 읽을 수 없는 사진 ${n(count)}장을 ‘사진과 라벨’에서 제외한 뒤 학습하십시오.`,
+      `원본을 온전히 읽을 수 없는 사진 ${n(count)}장을 ‘사진과 이름표’에서 제외한 뒤 학습하십시오.`,
     title: (count: number) => `사진 ${n(count)}장의 형식을 바꿔야 합니다`,
     guide:
-      '이전 버전에서 원본을 온전히 읽지 못한 사진입니다. 해당 사진을 제외하고, 형식을 바꾼 뒤 다시 추가하십시오. 제외한 사진과 라벨은 ‘도구’에서 되돌릴 수 있습니다.',
+      '이전 버전에서 원본을 온전히 읽지 못한 사진입니다. 해당 사진을 제외하고, 형식을 바꾼 뒤 다시 추가하십시오. 제외한 사진과 이름표는 ‘도구’에서 되돌릴 수 있습니다.',
     manager: (count: number) =>
       `다른 사람이 등록한 사진 ${n(count)}장은 프로젝트 관리 권한이 있는 담당자에게 제외를 요청하십시오.`,
     denied: '사진을 등록한 사람이나 프로젝트 관리 권한이 있는 담당자에게 제외를 요청하십시오.',
@@ -41,11 +41,11 @@ export const photoWork = {
     },
   },
   filter: {
-    state: '라벨 상태',
-    anyState: '라벨 상태 전체',
+    state: '이름표 상태',
+    anyState: '이름표 상태 전체',
     states: {
-      unlabeled: '라벨 없음',
-      labeled: '라벨 있음',
+      unlabeled: '이름표 없음',
+      labeled: '이름표 있음',
       unreviewed: '확인 전',
       reviewed: '확인함',
       marked: '확인함 · 표시 있음',
@@ -62,7 +62,7 @@ export const photoWork = {
     anyAssignee: '맡은 사람 전체',
     unassigned: '맡은 사람 없음',
     chip: {
-      state: (label: string) => `라벨 상태: ${label}`,
+      state: (label: string) => `이름표 상태: ${label}`,
       added: (from: string | null, to: string | null) =>
         `가져온 날짜 ${from ?? '처음'} ~ ${to ?? '마지막'}`,
       reviewer: (name: string) => `확인한 사람 ${name}`,
@@ -70,7 +70,7 @@ export const photoWork = {
       assignee: (name: string) => `맡은 사람 ${name}`,
       unassigned: '맡은 사람 없음',
     },
-    idle: '이름, 라벨 상태, 태그, LOT, 카메라, 촬영일로 사진을 찾을 수 있습니다. 가져온 날짜와 사람은 조건 더 보기에 있습니다.',
+    idle: '이름, 이름표 상태, 태그, LOT, 카메라, 촬영일로 사진을 찾을 수 있습니다. 가져온 날짜와 사람은 조건 더 보기에 있습니다.',
   },
 
   bulk: {
@@ -87,7 +87,8 @@ export const photoWork = {
     assignMatches: (count: number) => `맞는 사진 ${n(count)}장 맡기기…`,
     assignTitle: (count: number) => `사진 ${n(count)}장 맡기기`,
     assignLead: "고른 사람은 사진 화면의 '맡은 사람' 조건으로 이 사진들을 찾을 수 있습니다.",
-    unassignLead: "맡김을 풀면 '맡은 사람 없음' 조건으로 찾을 수 있습니다. 라벨은 그대로 남습니다.",
+    unassignLead:
+      "맡김을 풀면 '맡은 사람 없음' 조건으로 찾을 수 있습니다. 이름표는 그대로 남습니다.",
     assignPerson: '맡을 사람',
     assignNone: '맡김 풀기',
     assignConfirm: '맡기기',
@@ -102,7 +103,7 @@ export const photoWork = {
     excludeMatches: (count: number) => `맞는 사진 ${n(count)}장 제외…`,
     excludeTitle: (count: number) => `사진 ${n(count)}장을 제외하시겠습니까?`,
     excludeBody:
-      '제외한 사진은 학습·평가·사진 수에 들어가지 않습니다. 파일과 라벨·박스·태그는 남으며 도구 → 제외한 사진에서 언제든 되돌릴 수 있습니다.',
+      '제외한 사진은 학습·평가·사진 수에 들어가지 않습니다. 파일과 이름표·박스·태그는 남으며 도구 → 제외한 사진에서 언제든 되돌릴 수 있습니다.',
     excludeConfirm: '제외',
     excluded: (count: number) => `사진 ${n(count)}장을 제외했습니다.`,
     excludeFailed: '사진을 제외하지 못했습니다.',
@@ -125,23 +126,23 @@ export const photoWork = {
   excluded: {
     menu: '제외한 사진',
     title: '제외한 사진',
-    lead: '제외한 사진은 학습·평가·사진 수에 들어가지 않습니다. 되돌리면 라벨·박스·학습/검증 분할·태그가 제외하기 전과 같게 돌아옵니다.',
+    lead: '제외한 사진은 학습·평가·사진 수에 들어가지 않습니다. 되돌리면 이름표·박스·학습/검증 분할·태그가 제외하기 전과 같게 돌아옵니다.',
     empty: '제외한 사진이 없습니다.',
     count: (count: number) => `제외한 사진 ${n(count)}장`,
     by: (who: string | null, at: string | null) =>
       [at ? `${at} 제외` : null, who].filter(Boolean).join(' · '),
-    noLabel: '라벨 없음',
+    noLabel: '이름표 없음',
     selectAll: '모두 고르기',
     clear: '고르기 해제',
     selected: (count: number) => `${n(count)}장 고름`,
     restore: '되돌리기',
     restored: (count: number) => `사진 ${n(count)}장을 되돌렸습니다.`,
     labelsAdded: (names: string[]) =>
-      `제외한 동안 삭제된 라벨(불량 종류) ${names.join(', ')}${particle(names.at(-1) ?? '', '을/를')} 다시 만들었습니다.`,
+      `제외한 동안 삭제된 이름표(불량 종류) ${names.join(', ')}${particle(names.at(-1) ?? '', '을/를')} 다시 만들었습니다.`,
     restoreFailed: '사진을 되돌리지 못했습니다.',
     purge: '영구 삭제…',
     purgeTitle: (count: number) => `제외한 사진 ${n(count)}장을 영구 삭제하시겠습니까?`,
-    purgeBody: '사진 파일과 라벨·박스가 서버에서 영구적으로 삭제되며 되돌릴 수 없습니다.',
+    purgeBody: '사진 파일과 이름표·박스가 서버에서 영구적으로 삭제되며 되돌릴 수 없습니다.',
     purgeConfirm: '영구 삭제',
     purged: (count: number) => `사진 ${n(count)}장을 영구 삭제했습니다.`,
     purgeFailed: '사진을 영구 삭제하지 못했습니다.',
@@ -159,7 +160,7 @@ export const photoWork = {
     pickFolder: '폴더에서 사진 가져오기',
     /** 양품/불량 프로젝트에 하위 폴더 없는 폴더를 넣었을 때 */
     loneFolder: (folder: string, count: number) =>
-      `'${folder}' 폴더에 하위 폴더가 없어 사진 ${n(count)}장을 라벨 없이 가져왔습니다.`,
+      `'${folder}' 폴더에 하위 폴더가 없어 사진 ${n(count)}장을 이름표 없이 가져왔습니다.`,
   },
 
   /** 이상 영역 프로젝트의 가져오기 미리 보기: 폴더 이름으로 알아본 양품·불량 */
@@ -167,29 +168,29 @@ export const photoWork = {
     recognized: (good: number, defect: number, other: number) =>
       [
         `폴더 이름으로 양품 ${n(good)}장, 불량 ${n(defect)}장을 구분했습니다. 가져오면 그대로 나누어 들어갑니다.`,
-        other > 0 ? `다른 폴더나 폴더 밖의 사진 ${n(other)}장은 라벨 없이 들어옵니다.` : '',
+        other > 0 ? `다른 폴더나 폴더 밖의 사진 ${n(other)}장은 이름표 없이 들어옵니다.` : '',
       ]
         .filter(Boolean)
         .join(' '),
     split: '폴더대로 나누어 가져오기',
   },
 
-  /** 다른 도구의 라벨 가져오기: 사진과 라벨의 짝 */
+  /** 다른 도구의 이름표 가져오기: 사진과 이름표의 짝 */
   labelMatch: {
-    noneTitle: '라벨과 짝을 찾은 사진이 없습니다.',
+    noneTitle: '이름표와 짝을 찾은 사진이 없습니다.',
     noneBody: (photos: number) =>
-      `이대로 가져오면 사진 ${n(photos)}장이 박스·영역·라벨 없이 들어옵니다. 라벨 파일에 적힌 사진 이름이 고른 사진의 파일 이름과 같은지 확인하십시오. 경로가 달라도 파일 이름이 하나뿐이면 짝을 찾습니다.`,
+      `이대로 가져오면 사진 ${n(photos)}장이 박스·영역·이름표 없이 들어옵니다. 이름표 파일에 적힌 사진 이름이 고른 사진의 파일 이름과 같은지 확인하십시오. 경로가 달라도 파일 이름이 하나뿐이면 짝을 찾습니다.`,
     few: (matched: number, photos: number) =>
-      `사진 ${n(photos)}장 중 ${n(matched)}장만 라벨과 짝을 찾았습니다. 나머지 ${n(photos - matched)}장은 라벨 없이 들어옵니다.`,
-    importWithout: '라벨 없이 사진만 가져오기',
+      `사진 ${n(photos)}장 중 ${n(matched)}장만 이름표와 짝을 찾았습니다. 나머지 ${n(photos - matched)}장은 이름표 없이 들어옵니다.`,
+    importWithout: '이름표 없이 사진만 가져오기',
     /** 가져오기를 마친 뒤 첫 줄: 실제로 일어난 일 */
     done: (added: number, matched: number, reviewed: boolean) =>
       matched === 0
-        ? `사진 ${n(added)}장을 라벨 없이 가져왔습니다. 라벨과 짝을 찾은 사진이 없었습니다.`
+        ? `사진 ${n(added)}장을 이름표 없이 가져왔습니다. 이름표와 짝을 찾은 사진이 없었습니다.`
         : matched >= added
           ? reviewed
-            ? `사진 ${n(added)}장을 확인한 라벨로 가져왔습니다.`
-            : `사진 ${n(added)}장을 가져왔습니다. 아직 확인하지 않은 라벨이므로 사진마다 확인하십시오.`
-          : `사진 ${n(added)}장을 가져왔습니다. 라벨이 들어간 사진 ${n(matched)}장${reviewed ? '(확인한 라벨)' : '(확인하지 않은 라벨)'}, 라벨 없이 들어온 사진 ${n(added - matched)}장입니다.`,
+            ? `사진 ${n(added)}장을 확인한 이름표로 가져왔습니다.`
+            : `사진 ${n(added)}장을 가져왔습니다. 아직 확인하지 않은 이름표이므로 사진마다 확인하십시오.`
+          : `사진 ${n(added)}장을 가져왔습니다. 이름표가 들어간 사진 ${n(matched)}장${reviewed ? '(확인한 이름표)' : '(확인하지 않은 이름표)'}, 이름표 없이 들어온 사진 ${n(added - matched)}장입니다.`,
   },
 } as const;

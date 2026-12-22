@@ -25,7 +25,7 @@ describe('도우미가 첨부할 자료', () => {
     expect(plan.skipped).toEqual([{ name: '큰 사진.jpg', reason: 'too_large' }]);
     expect(attachmentIssue(plan, 'predict')).toBeTruthy();
   });
-  it('영역 분할은 사진과 같은 경로의 라벨을 짝으로 보내고 사진만 센다', () => {
+  it('영역 분할은 사진과 같은 경로의 이름표를 짝으로 보내고 사진만 센다', () => {
     const files = [
       file('폴더/하나.png', 715),
       file('폴더/하나.json', 59),
@@ -38,7 +38,7 @@ describe('도우미가 첨부할 자료', () => {
     expect(plan.batches[0]?.map((entry) => entry.path)).toEqual(['하나.png', '하나.json']);
     expect(plan.skipped).toHaveLength(3);
     expect(M.attachSummary(plan.photos, attachmentSize(plan.bytes), plan.files - plan.photos)).toBe(
-      '사진 1장 · 라벨 파일 1개 · 774바이트 첨부',
+      '사진 1장 · 이름표 파일 1개 · 774바이트 첨부',
     );
     expect(planAttachment(files, 'predict', 'segmentation')).toMatchObject({
       files: 1,

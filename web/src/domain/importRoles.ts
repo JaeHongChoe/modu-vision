@@ -30,9 +30,9 @@ export function anomalyFolderLabel(folders: readonly string[]) {
 export interface FolderRoles {
   good: number;
   defect: number;
-  /** 알아본 폴더 밖의 사진 (라벨 없이 들어온다) */
+  /** 알아본 폴더 밖의 사진 (이름표 없이 들어온다) */
   other: number;
-  /** 라벨 없이 두는 사진 중 상위·하위 폴더의 뜻이 다른 사진 */
+  /** 이름표 없이 두는 사진 중 상위·하위 폴더의 뜻이 다른 사진 */
   conflicts?: string[];
 }
 
@@ -65,7 +65,7 @@ const CLASS_ROLES = new Map([
 function disagreesWithFolder(known: ReadonlyMap<string, string>, normal: string | null) {
   return (folders: string[], label: string) => {
     const key = labelKey(label);
-    // 양품 라벨을 처음 정하기 전에도 ‘양품’과 ‘NG’는 서로 다른 뜻입니다.
+    // 양품 이름표를 처음 정하기 전에도 ‘양품’과 ‘NG’는 서로 다른 뜻입니다.
     const meaning = CLASS_ROLES.get(key);
     const selected = normal === null ? undefined : key === labelKey(normal) ? 'good' : 'defect';
     return folders.some((folder) => {
@@ -81,7 +81,7 @@ function disagreesWithFolder(known: ReadonlyMap<string, string>, normal: string 
   };
 }
 
-/** 전송 경로로 줄일 때 사라지는 상하위 라벨을 원래 경로와 비교합니다. */
+/** 전송 경로로 줄일 때 사라지는 상하위 이름표를 원래 경로와 비교합니다. */
 export function classificationFolderReview(
   files: readonly File[],
   labels: readonly string[],
@@ -102,8 +102,8 @@ export function classificationFolderReview(
   return conflicts.length ? { conflicts, photos: plan.photos } : null;
 }
 
-/** 자동 점검에서 한 라벨을 골랐을 때, 그 라벨로 폴더 전체를 넣어도 되는지 확인합니다.
- * 분류의 일반 가져오기는 첫 하위 폴더를 라벨로 씁니다. 경로의 다른 라벨이 그와 다르면
+/** 자동 점검에서 한 이름표를 골랐을 때, 그 이름표로 폴더 전체를 넣어도 되는지 확인합니다.
+ * 분류의 일반 가져오기는 첫 하위 폴더를 이름표로 씁니다. 경로의 다른 이름표가 그와 다르면
  * 자동 분류를 제안하지 않습니다. */
 export function labelFolderReview(
   files: readonly File[],

@@ -123,7 +123,7 @@ export function useReviewPrelabel() {
       if (input.action === 'shown') return;
       if (input.action === 'confirm')
         void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
-      // 채택한 박스는 사람의 라벨이 된다. 그 사진의 박스·리비전은 응답으로 바로 바꾸고(편집기가 다음 저장에 새
+      // 채택한 박스는 사람의 이름표가 된다. 그 사진의 박스·리비전은 응답으로 바로 바꾸고(편집기가 다음 저장에 새
       // 리비전을 쓴다), 박스 수·준비 상태는 목록을 다시 읽어 맞춘다.
       qc.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
         d?.kind === 'detection'

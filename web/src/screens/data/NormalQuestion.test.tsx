@@ -18,8 +18,8 @@ const ask = (names: Record<string, number>, error?: string) =>
     />,
   );
 
-describe('양품 라벨 질문', () => {
-  it('양품처럼 보이는 이름은 제안만 하고, 라벨마다 사진 수를 보인다', () => {
+describe('양품 이름표 질문', () => {
+  it('양품처럼 보이는 이름은 제안만 하고, 이름표마다 사진 수를 보인다', () => {
     const html = ask({ 불량: 7, 양품: 12 });
     expect(html).toContain('이름으로 보아 ‘양품’을 제안합니다.');
     expect(html).toMatch(/<button[^>]*class="btn primary"[^>]*>양품 · 12장<\/button>/);
@@ -36,15 +36,15 @@ describe('양품 라벨 질문', () => {
       expect(html).not.toContain('primary');
     }
   });
-  it('라벨이 많으면 제안한 이름을 골라 두고 단추로 확인받는다', () => {
+  it('이름표가 많으면 제안한 이름을 골라 두고 단추로 확인받는다', () => {
     const html = ask({ a: 1, b: 2, c: 3, d: 4, 정상: 5 });
     expect(html).toMatch(/<option value="정상" selected="">정상 · 5장<\/option>/);
     expect(html).toContain('양품으로 지정');
   });
   it('저장하지 못한 답은 이유와 함께 다시 묻는다', () => {
     const html = ask({ 원형: 5, 긁힘: 5 }, M.normalAskChanged);
-    expect(html).toMatch(/<span role="alert">그사이 라벨이나 설정이 바뀌어 저장하지 않았습니다\./);
+    expect(html).toMatch(/<span role="alert">그사이 이름표나 설정이 바뀌어 저장하지 않았습니다\./);
     // 단추 묶음의 이름은 이유가 아니라 질문으로 시작한다
-    expect(html).toContain('<span id="normal-question"><b>어느 라벨이 양품입니까?');
+    expect(html).toContain('<span id="normal-question"><b>어느 이름표가 양품입니까?');
   });
 });

@@ -157,7 +157,7 @@ test('설정해서 학습: 읽을 수 있는 이름, 한 번만 말하는 이용
   await expect(cards.nth(2)).toContainText('원본 패치 경량형');
   await expect(cards.nth(2)).toContainText('실험용');
   await expect(cards.nth(2)).toContainText(
-    '실험용. 양품과 불량 라벨로 학습합니다. 사진에 불량 위치를 표시할 필요는 없습니다. 원본 해상도에서 불량 위치 후보를 표시합니다. 실제 사진 시험에서는 기본 모델보다 낫다는 근거를 얻지 못했습니다.',
+    '실험용. 양품과 불량 이름표로 학습합니다. 사진에 불량 위치를 표시할 필요는 없습니다. 원본 해상도에서 불량 위치 후보를 표시합니다. 실제 사진 시험에서는 기본 모델보다 낫다는 근거를 얻지 못했습니다.',
   );
   await expect(cards.nth(2)).not.toContainText('불량 위치를 칠한');
   await expect(cards.nth(2)).not.toContainText('Apache-2.0');

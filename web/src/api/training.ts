@@ -124,7 +124,7 @@ export interface ModelListItem {
   speed: string | null;
   /** 만든 시각 (Unix 초) */
   createdAt: number;
-  /** 같은 사진·라벨·분할로 학습했는지 가리는 값. 같은 값끼리만 비교할 수 있다. */
+  /** 같은 사진·이름표·분할로 학습했는지 가리는 값. 같은 값끼리만 비교할 수 있다. */
   splitDigest: string | null;
   /** 이어 학습에 쓸 수 있는 가중치가 있다 */
   warmStart: boolean;
@@ -146,7 +146,7 @@ export interface ModelListItem {
   /** 목록에 남긴 시험 성적과 별개로 확인된 시험 사진 사용 기록입니다. */
   testPhotoUses?: ('comparison' | 'enhancement')[] | null;
   metrics: { val: MetricSummary | null; test: MetricSummary | null };
-  /** 학습할 때 고정한 사진·라벨·분할 기록. 없거나 legacyModel이면 기록 없는 이전 모델이다. */
+  /** 학습할 때 고정한 사진·이름표·분할 기록. 없거나 legacyModel이면 기록 없는 이전 모델이다. */
   manifestDigest?: string | null;
   legacyModel?: boolean;
   /** 사전 학습 사용 여부와 별개로 운영 승인 기록을 확인하지 못한 경우입니다. */
@@ -228,7 +228,7 @@ export interface ComparedCall {
   regions?: number | null;
 }
 
-/** 비교한 사진: 정답은 첫 모델이 학습할 때의 라벨 */
+/** 비교한 사진: 정답은 첫 모델이 학습할 때의 이름표 */
 export interface ComparedPhoto {
   id: string;
   name: string;
@@ -358,11 +358,11 @@ export interface ModelComparison {
   photoIdsHash?: string;
   models: (CandidateValidation & { photoIdsHash?: string })[];
   /**
-   * same_manifest: 같은 학습 자료와 설정. same_photos: 같은 시험 사진을 각 모델이 학습할 때의 라벨로 평가.
+   * same_manifest: 같은 학습 자료와 설정. same_photos: 같은 시험 사진을 각 모델이 학습할 때의 이름표로 평가.
    * 이전 서버는 주지 않는다.
    */
   comparability?: 'same_manifest' | 'same_photos' | string | null;
-  /** 모델마다 정답 라벨이 다른 시험 사진 수 */
+  /** 모델마다 정답 이름표가 다른 시험 사진 수 */
   differentLabelPhotos?: number | null;
   /** false면 정답이 서로 달라 우열을 매기지 않는다 */
   rankingAllowed?: boolean | null;

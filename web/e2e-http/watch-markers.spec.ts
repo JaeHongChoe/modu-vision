@@ -234,7 +234,7 @@ test('검사 시작 직전 운영 모델이 바뀌면 사진과 감시 설정을
       await expect(page.locator('.review-opinion dd').first()).toContainText(
         photo.prediction === label ? '양품' : '불량',
       );
-      await expect(page.locator('.review')).toContainText(`이 사진의 양품 라벨은 ‘${label}’`);
+      await expect(page.locator('.review')).toContainText(`이 사진의 양품 이름표는 ‘${label}’`);
       await button('목록으로').click();
     };
     await review(1, first, 'OK');

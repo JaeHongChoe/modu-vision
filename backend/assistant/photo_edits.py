@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 
 
-DELETION_UNAVAILABLE = "삭제할 사진 목록을 확인할 수 없습니다. 사진과 라벨에서 대상을 다시 선택하십시오."
+DELETION_UNAVAILABLE = "삭제할 사진 목록을 확인할 수 없습니다. 사진과 이름표에서 대상을 다시 선택하십시오."
 
 
 REINDEX_CHANGED = "확인한 뒤 사진 폴더나 프로젝트가 바뀌어 색인을 변경하지 않았습니다. 사진과 백업을 대조한 뒤 다시 요청하십시오."
@@ -113,7 +113,7 @@ class RevisionError(HTTPException):
 
 
 def checked_labels(history, name, photo_id, body):
-    invalid = "사진과 변경할 라벨을 다시 확인하십시오."
+    invalid = "사진과 변경할 이름표를 다시 확인하십시오."
     if not isinstance(body, dict):
         raise HTTPException(422, invalid)
     if name == "patch_photo" and "groupKey" in body and set(body) <= {"groupKey", "revision"}:
@@ -174,7 +174,7 @@ def import_counts(raw):
 # Writes that can change the class of a photo or of a detection box. Each one waits for a human approval card that
 # shows how many photos change and from which class to which (owner decision, security cross-check XS-4).
 CLASS_CHANGES = ("patch_photo", "bulk_move", "put_annotation")
-LABEL_REQUEST_DECISION = "라벨 확인 요청은 다른 사람이 사진을 직접 보고 화면에서 확정합니다. 도우미는 맡기와 맡기 해제만 할 수 있습니다."
+LABEL_REQUEST_DECISION = "이름표 확인 요청은 다른 사람이 사진을 직접 보고 화면에서 확정합니다. 도우미는 맡기와 맡기 해제만 할 수 있습니다."
 
 
 def decides_label_request(body):
@@ -183,8 +183,8 @@ def decides_label_request(body):
             and body.get("action") not in ("claim", "release", "takeover"))
 
 
-CLASS_CHANGE_UNAVAILABLE = "바꿀 사진과 라벨을 확인할 수 없습니다. 사진 목록을 다시 읽은 뒤 요청하십시오."
-CLASS_CHANGE_CHANGED = "확인한 뒤 사진의 라벨이나 박스가 바뀌어 저장하지 않았습니다. 최신 내용을 다시 읽은 뒤 요청하십시오."
+CLASS_CHANGE_UNAVAILABLE = "바꿀 사진과 이름표를 확인할 수 없습니다. 사진 목록을 다시 읽은 뒤 요청하십시오."
+CLASS_CHANGE_CHANGED = "확인한 뒤 사진의 이름표나 박스가 바뀌어 저장하지 않았습니다. 최신 내용을 다시 읽은 뒤 요청하십시오."
 
 
 def class_change_body(name, body):

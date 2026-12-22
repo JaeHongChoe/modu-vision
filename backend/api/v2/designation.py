@@ -284,12 +284,12 @@ def _upgrade_normal_label(project, meta, counts):
     meta.update(explicit_roles=True, normal_label=label, normal_aliases=[])
     if label:
         # Same operational role. Do not change the revision or cancel an existing approval here.
-        reason = f"갱신 시 기존 판정에 쓰던 양품 라벨을 기록했습니다(‘{label}’)."
+        reason = f"갱신 시 기존 판정에 쓰던 양품 이름표를 기록했습니다(‘{label}’)."
     else:
         meta["normalLabelRequired"] = True
         meta["normalRevision"] = meta.get("normalRevision", 0) + 1
-        reason = "갱신 시 양품 라벨을 하나로 정할 수 없어 자동 합격과 라인 검사를 중지했습니다."
-        store.invalidate_pass_exceptions(meta, "server", "양품 라벨을 확인할 수 없어 자동 합격 예외를 해제했습니다.",
+        reason = "갱신 시 양품 이름표를 하나로 정할 수 없어 자동 합격과 라인 검사를 중지했습니다."
+        store.invalidate_pass_exceptions(meta, "server", "양품 이름표를 확인할 수 없어 자동 합격 예외를 해제했습니다.",
                                          origin="upgrade")
     meta.setdefault("passCriterionHistory", []).append(dict(
         at=datetime.now(timezone.utc).isoformat(), actor="server", modelId=model,
@@ -781,7 +781,7 @@ def _check_revision(state, normal, region):
     """Reject both a stale dialog and a change while server-side evaluation is running."""
     if normal is not None and normal != state.get("normalRevision", 0):
         raise ApiV2Error(409, "designation_changed",
-                         "확인하는 동안 양품 라벨이 바뀌었습니다. 창을 닫고 지정할 모델의 평가 결과를 다시 확인하십시오.",
+                         "확인하는 동안 양품 이름표가 바뀌었습니다. 창을 닫고 지정할 모델의 평가 결과를 다시 확인하십시오.",
                          details={"setting": "normal"})
     if region is not None and region != inspection_region.stamp(state)["revision"]:
         raise ApiV2Error(409, "region_changed",
@@ -1161,7 +1161,7 @@ def save_pass_criterion(project_id: str, request: Request, body: PassCriterionCh
             exception_policy.require_available(project, state, model)
         if body.allowException or (body.minimumDefects is not None and body.minimumDefects < minimum):
             if state.get("normalLabelRequired"):
-                raise ApiV2Error(409, "normal_label_required", "양품 라벨을 먼저 지정하십시오.")
+                raise ApiV2Error(409, "normal_label_required", "양품 이름표를 먼저 지정하십시오.")
             inspection_region.check_approval(project, model, state, body.expectedRegionRevision)
             if body.expectedRuleRevision != state.get("passRuleRevision", 0):
                 raise ApiV2Error(409, "policy_changed", "판정 기준이 바뀌었습니다. 현재 기준과 자동 합격 근거를 다시 확인하십시오.")

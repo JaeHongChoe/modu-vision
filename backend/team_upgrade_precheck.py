@@ -394,7 +394,7 @@ if __name__ == "__main__":
     normal_checks = []
     rows = list(affected(data, cache, normal_checks=normal_checks))
     for directory in normal_checks:
-        print(f"업그레이드 시 양품 라벨 확인 예정 | {directory.name} | "
+        print(f"업그레이드 시 양품 이름표 확인 예정 | {directory.name} | "
               "기존 이름에서 하나로 정해지면 기록합니다. 그 외에는 라인 검사를 중지하고 사진을 재검으로 보냅니다.",
               file=sys.stderr)
     for directory, count in inherited_to_review(data):

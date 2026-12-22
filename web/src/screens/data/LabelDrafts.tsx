@@ -41,7 +41,7 @@ export interface DraftHost {
   upcoming: () => Photo[];
   /** 이 사진에 이미 라벨이 있다 */
   hasLabels: boolean;
-  /** 초안 목록과 같은 버전의 저장된 라벨만 안내한다. */
+  /** 초안 목록과 같은 버전의 저장된 이름표만 안내한다. */
   savedLabels: (id: string, revision: number) => number | 'mask' | 'unknown';
   reviewed: boolean;
   /** 남은 편집을 저장하고 서버의 지금 리비전을 돌려준다. 실패하면 null. */

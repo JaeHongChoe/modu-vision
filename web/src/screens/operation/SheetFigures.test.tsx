@@ -134,7 +134,7 @@ describe('품목 평가표의 결론', () => {
         holds: [{ code: 'no_photos' }],
       }),
     );
-    expect(empty).toMatch(/놓친 불량\(미검\) 부품\s+미측정/);
+    expect(empty).toMatch(/놓친 불량 부품\s+미측정/);
     expect(empty).toMatch(/사람 확인 전 사진\s+미측정/);
     expect(empty).toContain('상한 계산 불가');
   });

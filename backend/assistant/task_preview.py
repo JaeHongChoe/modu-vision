@@ -100,7 +100,7 @@ async def embedding_change(run, base, name, target, project):
         if type(total) is not int or total < 0:
             raise HTTPException(422, UNAVAILABLE)
         lines = [f"프로젝트 사진 {total:,}장의 스마트 라벨 특징을 미리 계산합니다.",
-                 "기존 라벨은 바뀌지 않습니다. 접수한 뒤 진행 상태를 따로 확인하십시오."]
+                 "기존 이름표는 바뀌지 않습니다. 접수한 뒤 진행 상태를 따로 확인하십시오."]
     else:
         jid = target["jid"]
         if not isinstance(jid, str) or len(jid) != 32 or not all(c in "0123456789abcdef" for c in jid):

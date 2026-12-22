@@ -137,7 +137,7 @@ export function fakeAnomalyResults(
   };
 }
 
-/** 사진과 라벨: 양품 40장, 불량 8장 (양품만 장면은 불량 없음). 서버의 역할 칸과 같은 모양이다. */
+/** 사진과 이름표: 양품 40장, 불량 8장 (양품만 장면은 불량 없음). 서버의 역할 칸과 같은 모양이다. */
 export function fakeAnomalyDataset(f: PhotoFactory, goodOnly: boolean): ClassificationDataset {
   const good = Array.from({ length: 40 }, (_, i) => f.make({ kind: 'plate', seed: 1300 + i }));
   const bad = goodOnly

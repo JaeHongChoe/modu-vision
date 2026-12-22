@@ -7,18 +7,18 @@ import type { DetectionDataset } from './types';
 
 // 실제 자료가 드러낸 거절을 화면이 한국어로 말하는지 확인한다.
 
-it('원래 라벨을 그대로 쓸 때와 이름을 합칠 때의 안내를 구별한다', () => {
-  expect(exchange.collision('얼룩', '얼룩')).toBe('기존 ‘얼룩’ 라벨을 그대로 사용합니다.');
+it('원래 이름표를 그대로 쓸 때와 이름을 합칠 때의 안내를 구별한다', () => {
+  expect(exchange.collision('얼룩', '얼룩')).toBe('기존 ‘얼룩’ 이름표를 그대로 사용합니다.');
   expect(exchange.collision('새 얼룩', '얼룩')).toBe(
-    '‘새 얼룩’ 라벨을 기존 ‘얼룩’ 라벨과 합칩니다.',
+    '‘새 얼룩’ 이름표를 기존 ‘얼룩’ 이름표와 합칩니다.',
   );
 });
 
-it('같게 보이는 철자와 지원하지 않는 라벨 형식을 한국어 한 문장으로 말한다', () => {
+it('같게 보이는 철자와 지원하지 않는 이름표 형식을 한국어 한 문장으로 말한다', () => {
   expect(exchange.spelling('긁힘·', 1, '긁힘')).toBe(
-    '‘긁힘·’ 라벨 1개는 ‘긁힘’ 라벨과 같게 보입니다.',
+    '‘긁힘·’ 이름표 1개는 ‘긁힘’ 이름표와 같게 보입니다.',
   );
-  expect(friendlyMessage('label_spellings', 'server')).toContain('같게 보이는 라벨이 있어');
+  expect(friendlyMessage('label_spellings', 'server')).toContain('같게 보이는 이름표가 있어');
   const refused = friendlyMessage('invalid_labels', '서버 문장', {
     relativePath: 'export.json',
     reason: 'unsupported_format',
@@ -40,29 +40,31 @@ it('사진 한 장과 묶음 전체의 전송 한도를 구별한다', () => {
   expect(message).not.toContain('50 MiB');
 });
 
-describe('라벨 가져오기: 쓸 수 없는 클래스 이름', () => {
+describe('이름표 가져오기: 쓸 수 없는 클래스 이름', () => {
   it("'/'가 든 이름을 짚고 고치는 법을 말한다", () => {
     const text = friendlyMessage(
       'invalid_label',
-      "쓸 수 없는 라벨입니다: '스크래치/찍힘'. 1~64자, / \\ : 없이, 점으로 시작하지 않게 정하십시오.",
+      "쓸 수 없는 이름표입니다: '스크래치/찍힘'. 1~64자, / \\ : 없이, 점으로 시작하지 않게 정하십시오.",
     );
-    expect(text).toContain("라벨 '스크래치/찍힘'");
+    expect(text).toContain("이름표 '스크래치/찍힘'");
     expect(text).toContain("'/'");
     expect(text).toContain('classes.txt');
     expect(text).not.toContain('invalid_label');
   });
   it('지금 서버는 details.label로 이름을 준다 (문장에서 읽지 않는다)', () => {
-    const text = friendlyMessage('invalid_label', '라벨은 제어 문자 없이 1~100자로 입력하십시오.', {
-      label: '긁힘\n찍힘',
-    });
-    expect(text).toContain("라벨 '긁힘·찍힘'");
+    const text = friendlyMessage(
+      'invalid_label',
+      '이름표는 제어 문자 없이 1~100자로 입력하십시오.',
+      { label: '긁힘\n찍힘' },
+    );
+    expect(text).toContain("이름표 '긁힘·찍힘'");
     expect(text).toContain('1~100자');
     expect(text).toContain('classes.txt');
-    expect(friendlyMessage('invalid_label', '…', { label: '  ' })).toContain('빈 라벨');
+    expect(friendlyMessage('invalid_label', '…', { label: '  ' })).toContain('빈 이름표');
   });
   it('이름을 읽을 수 없으면 일반 문장', () => {
-    expect(friendlyMessage('invalid_label', '라벨은 글자여야 합니다.')).toBe(
-      '라벨 이름을 확인하십시오.',
+    expect(friendlyMessage('invalid_label', '이름표는 글자여야 합니다.')).toBe(
+      '이름표 이름을 확인하십시오.',
     );
   });
 });

@@ -189,7 +189,7 @@ const SYNTHESIS_SCHEMA = {
 function patchEntry(model: string, base: CatalogueModel, task: string): CatalogueModel {
   const input =
     task === 'classification'
-      ? '양품과 불량 라벨로 학습합니다. 사진에 불량 위치를 표시할 필요는 없습니다.'
+      ? '양품과 불량 이름표로 학습합니다. 사진에 불량 위치를 표시할 필요는 없습니다.'
       : task === 'detection'
         ? '확인한 박스로 불량 위치를 학습합니다.'
         : '사진에 칠하고 확인한 불량 영역으로 학습합니다.';
@@ -1014,7 +1014,7 @@ export class FakeTraining {
     if (digests.size > 1)
       throw new ApiError(
         'different_split',
-        '동일한 분할·라벨 기록으로 학습한 모델만 비교할 수 있습니다.',
+        '동일한 분할·이름표 기록으로 학습한 모델만 비교할 수 있습니다.',
       );
     const total = this.binaryFor?.(projectId)?.total ?? 66;
     const labels = this.scene.has('labels');

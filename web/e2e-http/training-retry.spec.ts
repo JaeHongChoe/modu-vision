@@ -37,7 +37,7 @@ test('학습을 중지한 뒤 사진이 부족해지면 현재의 이유와 돌�
   ).toHaveAccessibleDescription(/보통.*후보를 최대 2개/);
   await expect(main.getByText('아직 학습할 수 없습니다')).toBeVisible();
   await expect(main.getByText('학습하려면 사진을 10장 이상 확인해야 합니다.')).toBeVisible();
-  await main.getByRole('button', { name: '사진과 라벨로 돌아가기', exact: true }).click();
+  await main.getByRole('button', { name: '사진과 이름표로 돌아가기', exact: true }).click();
   await expect(page).toHaveURL(`/p/${id}/data`);
 });
 

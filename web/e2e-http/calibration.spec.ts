@@ -329,7 +329,7 @@ test('재검 예상량을 기다리는 중과 연결 실패를 구별하며 같�
   expect(Math.abs((await details.boundingBox())!.y - before)).toBeLessThan(8);
   const change = page.locator('#result-history-note');
   await expect(change).toContainText('학습 후 사진 12장의 학습·평가 배정만 바뀌었습니다.');
-  await page.getByRole('link', { name: /학습 당시 라벨 · 변경·평가 기록/ }).click();
+  await page.getByRole('link', { name: /학습 당시 이름표 · 변경·평가 기록/ }).click();
   await expect(change).toBeFocused();
   await expect(change).toBeInViewport({ ratio: 1 });
 });

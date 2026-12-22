@@ -1,9 +1,9 @@
 /**
  * 큰 폴더를 여러 번에 나눠 올리기 위한 계획. 서버(/api/v2 imports)의 규칙을 브라우저에서 먼저 적용한다.
  *
- * 서버 규칙: 각 파일 상대경로의 첫 폴더가 라벨이다. 사진 파일의 경로가 모두 세 부분 이상이고 첫 폴더가 하나뿐이면
+ * 서버 규칙: 각 파일 상대경로의 첫 폴더가 이름표다. 사진 파일의 경로가 모두 세 부분 이상이고 첫 폴더가 하나뿐이면
  * 그 상위 폴더를 벗긴다. 이 판단은 요청 하나 안의 파일로만 하므로, 묶음으로 나눠 보내면 묶음마다 결과가 달라질 수 있다.
- * 그래서 여기서 드롭 전체로 라벨을 정한 뒤 `라벨/파일명`(두 부분, 서버가 벗기지 않음) 또는 `파일명`으로 보낸다.
+ * 그래서 여기서 드롭 전체로 이름표를 정한 뒤 `이름표/파일명`(두 부분, 서버가 벗기지 않음) 또는 `파일명`으로 보낸다.
  * 서버가 어차피 건너뛸 파일(숨김, 사진이 아닌 확장자, 50 MiB 초과)은 보내지 않고 바로 건너뜀으로 센다.
  */
 
@@ -32,7 +32,7 @@ export type SkipReason = 'hidden' | 'not_image' | 'too_large' | 'unpaired_json';
 
 export interface PlannedFile {
   file: File;
-  /** 서버에 보낼 상대경로: `라벨/파일명` 또는 `파일명` */
+  /** 서버에 보낼 상대경로: `이름표/파일명` 또는 `파일명` */
   path: string;
   /** 화면에 보일 이름 (원래 상대경로) */
   name: string;
@@ -51,7 +51,7 @@ export interface UploadPlan {
   skipped: { name: string; reason: SkipReason }[];
   /**
    * 사진이 모두 하위 폴더 없는 폴더 하나에 있었다 (`폴더/사진`). loneFolder 판단을 받았으면 그 결과:
-   * asLabel이 거짓이면 폴더 이름을 라벨로 쓰지 않고 라벨 없이 보낸다.
+   * asLabel이 거짓이면 폴더 이름을 이름표로 쓰지 않고 이름표 없이 보낸다.
    */
   loneFolder?: { name: string; asLabel: boolean };
 }
@@ -83,7 +83,7 @@ export function planUpload(
   files: readonly File[],
   opts: {
     flat?: boolean;
-    /** 상하위 폴더의 라벨이 달라 지정하지 않을 원래 상대경로. */
+    /** 상하위 폴더의 이름표가 달라 지정하지 않을 원래 상대경로. */
     unlabeledPaths?: ReadonlySet<string>;
     sidecars?: boolean;
     /** 이상 영역은 사진 경로에 포함된 모든 폴더에서 역할을 정한다. */
@@ -91,8 +91,8 @@ export function planUpload(
     batchFiles?: number;
     batchBytes?: number;
     /**
-     * 하위 폴더 없는 폴더 하나만 넣었을 때 그 폴더 이름을 라벨로 쓸지 정한다. 없으면 예전처럼 라벨로 쓴다.
-     * 양품/불량 프로젝트는 이미 있는 라벨과 이름이 같을 때만 참을 돌려준다 (`사진` 폴더가 세 번째 라벨이 되지 않게).
+     * 하위 폴더 없는 폴더 하나만 넣었을 때 그 폴더 이름을 이름표로 쓸지 정한다. 없으면 예전처럼 이름표로 쓴다.
+     * 양품/불량 프로젝트는 이미 있는 이름표와 이름이 같을 때만 참을 돌려준다 (`사진` 폴더가 세 번째 이름표가 되지 않게).
      */
     loneFolder?: (name: string) => boolean;
   } = {},
@@ -246,8 +246,8 @@ export function fileAtBytes(batch: readonly PlannedFile[], loaded: number): numb
 }
 
 /**
- * 다시 보낼 파일에 이번에 정한 상대경로를 붙인다. 일부만 다시 보내도 라벨이 처음과 같게 정해진다.
- * (`라벨/파일명`은 두 부분이라 서버도, planUpload도 벗기지 않는다.)
+ * 다시 보낼 파일에 이번에 정한 상대경로를 붙인다. 일부만 다시 보내도 이름표가 처음과 같게 정해진다.
+ * (`이름표/파일명`은 두 부분이라 서버도, planUpload도 벗기지 않는다.)
  */
 export function pinPath(f: PlannedFile): File {
   // 전체 묶음을 같은 키로 다시 보낼 때에는 처음 선택한 경로가 그대로 필요하다.

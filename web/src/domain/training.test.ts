@@ -112,7 +112,7 @@ it('시험 후보는 훈련할 수 있는 일반 모델을 고르고 같은 기�
   expect(nextSearchChoice([base], [first, second])).toEqual(first);
   expect(nextSearchChoice([{ ...base, model: 'patch_only' }], []).model).toBe('patch_only');
 });
-it('분류를 처음 고른 방법과 관계없이 지금의 양품 라벨이 다음 학습 방식을 정한다', () => {
+it('분류를 처음 고른 방법과 관계없이 지금의 양품 이름표가 다음 학습 방식을 정한다', () => {
   for (const task of ['kinds', 'goodbad'] as const) {
     expect(trainingTask({ task, normalLabel: null })).toBe('kinds');
     expect(trainingTask({ task, normalLabel: null, legacyNormalLabels: ['정상'] })).toBe('goodbad');
@@ -414,7 +414,7 @@ describe('비교', () => {
     ]);
     expect(rows.map((r) => r.modelId)).toEqual(['c', 'd', 'b', 'a']);
   });
-  it('양품 라벨이 없는 분류는 오분류가 첫 기준이다', () => {
+  it('양품 이름표가 없는 분류는 오분류가 첫 기준이다', () => {
     expect(
       sortComparison([m('a', null, 0, 0, 4), m('b', null, 0, 0, 1)]).map((r) => r.modelId),
     ).toEqual(['b', 'a']);
@@ -430,7 +430,7 @@ describe('비교', () => {
     expect(differenceFrom(3, 3)).toBe(0);
     expect(differenceFrom(null, 3)).toBeNull();
   });
-  it('자료 구성은 Z 뒤에도 되풀이되지 않고 같은 분할 기록에는 같은 기호를 쓴다', () => {
+  it('비교 묶음은 Z 뒤에도 되풀이되지 않고 같은 분할 기록에는 같은 기호를 쓴다', () => {
     const many = Array.from({ length: 10_001 }, (_, i) => ({ splitDigest: String(i) }));
     const groups = comparisonGroups([
       { splitDigest: null },
