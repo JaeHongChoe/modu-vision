@@ -10,6 +10,8 @@ import { Button } from '../../components/Button';
 import { useToast } from '../../components/Toast';
 import { formatDateTime } from '../../domain/format';
 import { timing as T } from '../../messages.timing';
+import { lineResponse as L } from '../../messages.lineResponse';
+import { LineResponseLink } from '../operation/LineResponseScreen';
 import '../../styles/curves.css';
 
 /** 작업 권한(학습·모델 지정)이 있는 사람만 다시 잰다 */
@@ -121,7 +123,12 @@ export function ModelTimingDetails({
       {lead && data?.timing && <p className="small muted">{lead}</p>}
       {status.isError && <p className="small form-error">{T.loadFailed}</p>}
       {data?.timing ? (
-        <TimingFacts timing={data.timing} />
+        <>
+          <TimingFacts timing={data.timing} />
+          <p className="small muted">
+            {L.fromModel} <LineResponseLink projectId={project.id} />
+          </p>
+        </>
       ) : data && !busy ? (
         <p className="small muted">
           {data.reason === 'not_supported'
