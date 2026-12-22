@@ -20,7 +20,9 @@ try {
     & "$windows\install.ps1" -Python $probe -Wheels $Wheels -Destination $dest
     throw 'Accepted an unprotected interpreter.'
 } catch {
-    if (!$_.Exception.Message.EndsWith($unsafe) -or $_.ScriptStackTrace -notmatch "Assert-LineItem") { throw }
+    # The refusal names the account of the grant above, not one that Windows itself put there.
+    if (!$_.Exception.Message.EndsWith($unsafe) -or !$_.Exception.Message.Contains('(S-1-5-11)') -or
+        $_.ScriptStackTrace -notmatch "Assert-LineItem") { throw }
 } finally {
     Remove-Item -LiteralPath $probe
     Remove-Item -LiteralPath $unsafe
@@ -70,6 +72,21 @@ try {
     Stop-Service ModuCollector
     $status = Get-Content -LiteralPath "$cfg\state\collector-status.json" -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($status.camera -ne 'down') { throw 'Collector shutdown did not flush status.' }
+} finally {
+    & "$windows\uninstall.ps1"
+}
+if (Get-Service ModuLine,ModuCollector -ErrorAction SilentlyContinue) { throw 'Service removal failed.' }
+
+# An upgrade: a new program folder, and the configuration folder with everything the services left there.
+$before = [IO.File]::ReadAllText("$cfg\site.toml", $utf8)
+$next = "$dest 2"
+try {
+    & "$windows\install.ps1" -Python $Python -Wheels $Wheels -Destination $next
+    if ([IO.File]::ReadAllText("$cfg\site.toml", $utf8) -cne $before) { throw 'The upgrade changed the configuration.' }
+    foreach ($name in 'ModuLine','ModuCollector') {
+        $svc = Get-CimInstance Win32_Service -Filter "Name='$name'"
+        if (!$svc.PathName.StartsWith("`"$next\venv\")) { throw "Wrong program folder for $name" }
+    }
 } finally {
     & "$windows\uninstall.ps1"
 }

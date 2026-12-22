@@ -29,25 +29,33 @@ $gateway = Get-LineSid 'ModuLine'
 $collector = Get-LineSid 'ModuCollector'
 $trusted = @($admin.Value, $system.Value, $gateway.Value, $collector.Value)
 
-function Assert-LineItem([string]$Path, [switch]$Ancestor, [switch]$Shallow) {
+# The same rule as _safe() in gateway/line_platform.py; test_windows_scripts.py compares the two.
+# -Ancestor: a folder above the item. -Installed: the base Python, which an all-users installer
+# puts below Program Files. Windows hands its servicing account full control there, as it does on
+# Program Files itself. What this script creates never gets that exception.
+function Assert-LineItem([string]$Path, [switch]$Ancestor, [switch]$Shallow, [switch]$Installed) {
     $item = Get-Item -LiteralPath $Path -Force
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "연결 지점은 사용할 수 없습니다. $Path" }
     $acl = Get-Acl -LiteralPath $Path
     $sd = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
     $allowed = $trusted
-    if ($Ancestor) { $allowed = $trusted + (Get-LineSid 'TrustedInstaller').Value }
+    if ($Ancestor -or $Installed) { $allowed = $trusted + (Get-LineSid 'TrustedInstaller').Value }
     if ($sd.Owner.Value -notin $allowed -or $null -eq $sd.DiscretionaryAcl) {
         throw "기존 경로의 소유자와 접근 권한을 확인하십시오. $Path"
     }
     $mask = if ($Ancestor) { 0xD0040 } else { 0xD0156 }
     foreach ($ace in $sd.DiscretionaryAcl) {
         # Windows PowerShell 5.1 has no -band for two enums on a byte.
-        if ([int]$ace.AceFlags -band [int][Security.AccessControl.AceFlags]::InheritOnly) { continue }
+        if ([int]$ace.AceFlags -band [int][Security.AccessControl.AceFlags]::InheritOnly) {
+            # Applies to future children, not to this item. CREATOR OWNER is whoever creates the
+            # child, and the other entries let only allowed accounts create one here.
+            if ($Ancestor -or ($Installed -and $ace.SecurityIdentifier.Value -eq 'S-1-3-0')) { continue }
+        }
         if ($ace.AceType.ToString() -ne 'AccessAllowed' -or
             ($ace.SecurityIdentifier.Value -notin $allowed -and
              (($ace.AccessMask -band $mask) -or ($ace.AccessMask -band 0x10000000) -or
               (!$Ancestor -and ($ace.AccessMask -band 0x40000000))))) {
-            throw "다른 계정이 경로를 변경할 수 있습니다. $Path"
+            throw "다른 계정($($ace.SecurityIdentifier))이 경로를 변경할 수 있습니다. $Path"
         }
     }
     if ($item.PSIsContainer -and !$Ancestor -and !$Shallow) {
@@ -94,12 +102,12 @@ function Assert-LineParents([string]$root) {
 Assert-LineParents $Python
 if ([IO.Path]::GetFileName($Python) -ine 'python.exe') { throw '기본 Python 설치의 python.exe를 지정하십시오.' }
 $base = [IO.Path]::GetDirectoryName($Python)
-Assert-LineItem $base -Shallow
-Assert-LineItem $Python
+Assert-LineItem $base -Shallow -Installed
+Assert-LineItem $Python -Installed
 foreach ($dir in $base,([IO.Directory]::GetParent($base).FullName)) {
     if (Test-Path -LiteralPath (Join-Path $dir 'pyvenv.cfg')) { throw '가상 환경 대신 기본 Python 설치를 지정하십시오.' }
 }
-foreach ($name in 'Lib','DLLs','python313.dll') { Assert-LineItem (Join-Path $base $name) -Shallow }
+foreach ($name in 'Lib','DLLs','python313.dll') { Assert-LineItem (Join-Path $base $name) -Shallow -Installed }
 & $Python -I -S -c "import os, sys, sysconfig; sys.exit(0 if sys.version_info[:2] == (3, 13) and sysconfig.get_platform() == 'win-amd64' and not sysconfig.get_config_var('Py_GIL_DISABLED') and os.path.samefile(sys.base_prefix, sys.argv[1]) else 1)" $base
 if ($LASTEXITCODE) { throw '기본 위치에 설치한 일반 CPython 3.13 x64를 지정하십시오.' }
 
@@ -131,7 +139,7 @@ $homes = @(foreach ($line in [IO.File]::ReadAllLines($venvConfig, [Text.Encoding
 })
 if ($homes.Count -ne 1 -or $homes[0] -ine $base) { throw 'pyvenv.cfg의 home이 기본 Python 경로와 다릅니다.' }
 Assert-LineParents $homes[0]
-Assert-LineItem $homes[0] -Shallow
+Assert-LineItem $homes[0] -Shallow -Installed
 $lock = Join-Path $source 'gateway\constraints-windows-py313.txt'
 & $exe -I -m pip install --no-index --find-links $Wheels --only-binary=:all: --require-hashes -r $lock
 if ($LASTEXITCODE) { throw '휠을 설치하지 못했습니다.' }

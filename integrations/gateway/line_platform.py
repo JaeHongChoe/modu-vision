@@ -27,6 +27,7 @@ GATEWAY, COLLECTOR = (service_sid(name) for name in SERVICES.values())
 TRUSTED = {ADMINISTRATORS, SYSTEM, GATEWAY, COLLECTOR}
 # Program Files is normally owned by the Windows servicing component.
 ANCESTORS = TRUSTED | {service_sid("TrustedInstaller")}
+CREATOR_OWNER = "S-1-3-0"
 
 
 def config_dir():
@@ -119,7 +120,8 @@ $items = @(while ($path) {
     $sd = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
     if ($null -eq $sd.DiscretionaryAcl) { throw 'null DACL' }
     $entries = @(foreach ($ace in $sd.DiscretionaryAcl) {
-        if ($ace.AceFlags -band [Security.AccessControl.AceFlags]::InheritOnly) { continue }
+        # Windows PowerShell 5.1 has no -band for two enums on a byte.
+        if ([int]$ace.AceFlags -band [int][Security.AccessControl.AceFlags]::InheritOnly) { continue }
         @($ace.AceType.ToString(), $ace.SecurityIdentifier.Value, $ace.AccessMask) -join ','
     })
     @{owner=$sd.Owner.Value; entries=$entries}
@@ -157,8 +159,13 @@ def _private_acl(entries, reader=GATEWAY):
         return False
 
 
-def _safe(descriptor, *, ancestor=False, spool=False, reader=None, system_folder=False):
-    allowed = ANCESTORS if ancestor or system_folder else TRUSTED
+def _safe(descriptor, *, ancestor=False, spool=False, reader=None, system_folder=False, installed=False):
+    """The rule of Assert-LineItem in windows/install.ps1; test_windows_scripts.py compares the two.
+
+    ``installed`` is the base Python that an all-users installer puts below Program Files. Windows hands
+    its servicing account full control there, as it does on Program Files itself. Nothing the line
+    installation creates gets that exception."""
+    allowed = ANCESTORS if ancestor or system_folder or installed else TRUSTED
     if reader:
         allowed = {reader, ADMINISTRATORS, SYSTEM}
     if descriptor["owner"] not in allowed:
@@ -168,8 +175,11 @@ def _safe(descriptor, *, ancestor=False, spool=False, reader=None, system_folder
         return _private_acl(entries, reader)
     rights = _rights(entries)
     if not ancestor and not system_folder:
+        # Inherit-only entries. CREATOR OWNER is whoever creates the child, and the entries checked
+        # below let only allowed accounts create one here.
+        inheritors = allowed | {CREATOR_OWNER} if installed else allowed
         children = _rights(descriptor.get("children", []))
-        if any(mask & WRITE for sid, mask in children.items() if sid not in allowed):
+        if any(mask & WRITE for sid, mask in children.items() if sid not in inheritors):
             return False
     if any(mask & (REPLACE if ancestor else WRITE) for sid, mask in rights.items() if sid not in allowed):
         return False
@@ -183,14 +193,14 @@ def local_path(value):
     return path
 
 
-def protected(value, *, spool=False, reader=None, system_folder=False):
+def protected(value, *, spool=False, reader=None, system_folder=False, installed=False):
     if not WINDOWS:
         return True
     try:
         path = local_path(value)
         chain = (_powershell(_ACL, MODU_ACL_PATH=str(path)) if reader else _path_chain(path))
         return (len(chain) == len(path.parents) + 1
-                and _safe(chain[0], spool=spool, reader=reader, system_folder=system_folder)
+                and _safe(chain[0], spool=spool, reader=reader, system_folder=system_folder, installed=installed)
                 and all(_safe(item, ancestor=True) for item in chain[1:]))
     except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError):
         return False
@@ -210,13 +220,15 @@ def require(value, label="경로", **options):
 def require_python():
     """Check the running interpreter and, for a venv, its launcher and base installation."""
     base, prefix, executable = map(local_path, (sys.base_prefix, sys.prefix, sys.executable))
-    require(base, "기본 Python 설치 폴더")
+    require(base, "기본 Python 설치 폴더", installed=True)
     # A protected top-level folder can still contain independently writable
     # components retained by an earlier installation.
     for item in ("python.exe", "python313.dll", "Lib", "DLLs"):
-        require(base / item, "기본 Python 실행 파일과 라이브러리")
-    require(executable, "Python 실행 파일")
-    require(executable.parent, "Python 실행 폴더")
+        require(base / item, "기본 Python 실행 파일과 라이브러리", installed=True)
+    # Without a virtual environment the running interpreter is the base installation itself.
+    is_base = executable.parent == base
+    require(executable, "Python 실행 파일", installed=is_base)
+    require(executable.parent, "Python 실행 폴더", installed=is_base)
     cfg = prefix / "pyvenv.cfg"
     if prefix == base and not os.path.lexists(cfg):
         return
@@ -228,10 +240,10 @@ def require_python():
     if len(homes) != 1 or not homes[0]:
         raise PermissionError("pyvenv.cfg의 home 경로를 확인하십시오.")
     home = local_path(homes[0])
-    require(home, "pyvenv.cfg의 home 폴더")
+    require(home, "pyvenv.cfg의 home 폴더", installed=True)
     if not home.is_dir():
         raise PermissionError("pyvenv.cfg의 home 폴더가 없습니다.")
-    require(home / "python.exe", "pyvenv.cfg의 기본 실행 파일")
+    require(home / "python.exe", "pyvenv.cfg의 기본 실행 파일", installed=True)
 
 
 def system_path():
@@ -429,7 +441,8 @@ class PowerSession:
     def sleep_time():
         import ctypes as ct
 
-        clock = ct.windll.kernel32
+        # kernel32 does not export QueryInterruptTime; kernelbase has both clocks.
+        clock = ct.WinDLL("kernelbase")
         before, after, awake = ct.c_ulonglong(), ct.c_ulonglong(), ct.c_ulonglong()
         # Both counters advance on the same tick. Retry if it changed mid-sample.
         for _ in range(8):
