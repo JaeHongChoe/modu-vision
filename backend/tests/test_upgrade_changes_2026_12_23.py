@@ -179,8 +179,12 @@ def test_what_cannot_be_compared_is_said_and_asked(site, case):
 def test_the_lists_cover_what_the_product_writes(site, tmp_path):
     """A setting or a column nobody has sorted is told as not compared. It must not stay that way in a release."""
     keys = set().union(*(keys for _, _, keys in approval_revision.PARTS))
-    for path in Path(approval_revision.__file__).parent.glob("*.py"):
-        keys |= set(re.findall(r'(?<!\.)\bstate(?:\[|\.(?:setdefault|pop)\()"([A-Za-z_]+)"\]? *=?', path.read_text(encoding="utf-8")))
+    sources = [path.read_text(encoding="utf-8") for path in Path(approval_revision.__file__).parent.glob("*.py")]
+    named = dict(match for text in sources for match in re.findall(r'^([A-Z_]+) = "([A-Za-z_]+)"$', text, re.M))
+    for text in sources:
+        keys |= set(re.findall(r'(?<!\.)\bstate(?:\[|\.(?:setdefault|pop)\()"([A-Za-z_]+)"\]? *=?', text))
+        keys |= {named[name] for name in re.findall(r"(?<!\.)\bstate\[(?:\w+\.)?([A-Z_]+)\] *=(?!=)", text) if name in named}
+    assert {"stateRevision", "secondCheckFollow"} <= keys
     of_a_row = {"decision", "sorting", "disputedDecision", "disputedSorting", "verdict", "humanVerdict", "reasons",
                 "lineSecondCheck", "project_context"}  # other dictionaries named state
     assert keys - of_a_row <= upgrade_changes.SETTINGS.keys() | upgrade_changes.RECORDS

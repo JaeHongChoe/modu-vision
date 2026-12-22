@@ -98,6 +98,7 @@ export const summary = {
     failed: (n: number) => `전송하지 못한 운영 알림 ${ko(n)}건`,
     retrying: (n: number) => `재전송 대기 중인 운영 알림 ${ko(n)}건`,
     held: (n: number) => `웹훅 전송을 보류한 운영 알림 ${ko(n)}건`,
+    heldNotices: (n: number) => `프로젝트 설정을 읽을 수 없어 보류한 합격 통보 ${ko(n)}건`,
     suspended: (n: number) => `운영 모델의 자동 불합격이 중지된 프로젝트 ${ko(n)}개`,
     blockedMail: (n: number) => `메일 중계 서버 설정 확인이 필요한 프로젝트 ${ko(n)}개`,
     stopped: (n: number) => `멈춘 검사 입력 ${ko(n)}곳`,
@@ -375,7 +376,7 @@ export const upgradeComparison = {
   title: '업그레이드 전후 판정 대조',
   lead: '서버를 업그레이드할 때 같은 사진을 이전 버전과 새 버전으로 판정해 대조합니다. 불합격이나 재검이던 사진이 합격으로 바뀌거나 대조하지 못하면 전환을 막고 이전 버전으로 되돌립니다.',
   treatment:
-    '모델의 답만 대조합니다. 자동 합격 보류와 사람의 판정은 넣지 않으므로 두 번째 사람의 확인을 기다리는 합격도 합격의 근거로 쓰지 않습니다. 사진 수에 적은 이전 판정은 저장된 기록 그대로이며, 폴더 검사와 실시간 검사에서 두 번째 확인을 기다리는지는 반영하지 않습니다.',
+    '모델의 답만 대조합니다. 자동 합격 보류와 사람의 판정은 넣지 않으므로 두 번째 사람의 확인을 기다리는 합격도 합격의 근거로 쓰지 않습니다. 사진 수에 적은 당시 판정은 기록할 때의 판정이며, 지금의 판정 보류나 두 번째 확인을 기다리는지는 반영하지 않습니다.',
   loading: '업그레이드 대조 기록을 읽는 중입니다.',
   failed: '업그레이드 대조 기록을 읽지 못했습니다.',
   unreadable: (n: number) =>
@@ -433,7 +434,7 @@ export const upgradeComparison = {
   photoCols: ['프로젝트', '사진', '이전 버전', '새 버전', '변화'],
   photos: (judged: number, photos: number) => `${ko(judged)} / ${ko(photos)}장`,
   notPassed: (n: number) =>
-    n ? `이전 판정이 불합격·재검 ${ko(n)}장` : '이전 판정이 불합격·재검인 사진 없음',
+    n ? `당시 판정이 불합격·재검 ${ko(n)}장` : '당시 판정이 불합격·재검인 사진 없음',
   count: (n: number) => `${ko(n)}장`,
   score: (n: number, most: number) => (n ? `${ko(n)}장 · 최대 ${most.toFixed(4)}` : '없음'),
   basis: {

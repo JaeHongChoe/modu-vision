@@ -10,11 +10,12 @@ import os
 import re
 import shutil
 import sqlite3
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import inspection, inspection_retention
+from backend.api.v2 import inspection, inspection_retention, live_copies
 from backend.tests.test_api_v2 import create, server  # noqa: F401
 from backend.tests.test_inspection_runs import sorting_folders, terminal  # noqa: F401
 
@@ -106,6 +107,46 @@ def test_copies_a_person_moved_or_copied_to_another_folder_stay_and_are_named(ba
     assert sweep(output) == sorted([f"{folder.name}/따로 보관", "다른 곳", "보관"])
     assert (files(kept), files(own), files(same_name)) == before
     assert files(folder) == [f"따로 보관/{moved.name}"]
+
+
+@pytest.mark.parametrize("earlier_release", [False, True])
+def test_a_pass_taken_back_expires_from_the_review_folder_of_its_copy(batch, monkeypatch, earlier_release):
+    output, folder = batch
+    (folder / "나사").rename(folder / "합격")
+    if earlier_release:
+        forget_folders(folder)
+    name = files(folder / "합격")[0]
+    row = dict(name=name, folder="out", snapshot=folder.name, exact=True, run=RUN, pid=1)
+
+    @contextmanager
+    def registered(*_):
+        fd = os.open(output, os.O_RDONLY)
+        yield None, fd
+        os.close(fd)
+    monkeypatch.setattr(live_copies, "_output", registered)
+    assert live_copies._move(dict(id="p"), row, True) == (live_copies.MOVED, None)
+    assert files(folder / "재검") == [name]
+    assert sweep(output) == [] and not folder.exists()
+
+
+def test_a_volume_that_takes_no_mark_does_not_keep_a_withdrawn_pass(batch, monkeypatch):
+    output, folder = batch
+    (folder / "나사").rename(folder / "합격")
+    name = files(folder / "합격")[0]
+
+    def refused(*_):
+        raise OSError("not supported")
+
+    @contextmanager
+    def registered(*_):
+        fd = os.open(output, os.O_RDONLY)
+        yield None, fd
+        os.close(fd)
+    monkeypatch.setattr(live_copies, "_output", registered)
+    monkeypatch.setattr(inspection_retention.os, "setxattr", refused)
+    row = dict(name=name, folder="out", snapshot=folder.name, exact=True, run=RUN, pid=1)
+    assert live_copies._move(dict(id="p"), row, True) == (live_copies.MOVED, None)
+    assert files(folder / "재검") == [name]
 
 
 def test_files_a_person_adds_to_a_copy_folder_stay(batch):

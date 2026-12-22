@@ -438,7 +438,34 @@ def _state(project):
     return (json.loads(row[0]) if row and row[0] else {}), photos, jobs
 
 
-def _changed_decisions(before, after):
+def _answers(body, project=None):
+    """{what was done on this record: whether it is one of the server's own rows}: the actions, and the answers to the
+    regions of an inspected photo. A record of an earlier release has no region history: with ``project`` it is read
+    from the inspection itself."""
+    done = {}
+    for row in body.get("overrideHistory") or []:
+        known = isinstance(row, dict)
+        act = row["act"] if known and isinstance(row.get("act"), dict) else {}
+        # A return is written in the name of whoever changed the first decision, a repeat in the name of its author,
+        # and a decision of a release that kept no history (``unverified``) in the name of its reviewer.
+        done[json.dumps([row.get("actor"), row.get("at")] if known else row, sort_keys=True)] = bool(
+            known and (row.get("actor") == "server" or act.get("kind") in ("return", "carried") or act.get("unverified")))
+    regions = body.get("regionHistory")
+    if not isinstance(regions, list):
+        regions = []
+    if project and not regions:
+        run, _, photo = str(body.get("decisionId") or "").rpartition("-")
+        path = project / "v2" / "inspections" / run / "run.sqlite"
+        if run and path.is_file() and not path.is_symlink():
+            with _open(path) as db:
+                if "region_decisions" in _tables(db):
+                    regions = [dict(id=row[0]) for row in
+                               db.execute("select id from region_decisions where pid=?", (photo,))]
+    done.update({f"region {row.get('id')}": False for row in regions})
+    return done
+
+
+def _changed_decisions(before, after, earlier_project):
     """(entry as it was or None, entry now) of each decision that is new or that a person has changed since."""
     with _open(after) as db:
         if "decisions" not in _tables(db):
@@ -454,17 +481,59 @@ def _changed_decisions(before, after):
                              order by main.decisions.at, main.decisions.id""")
         for earlier, body in rows:
             earlier, body = json.loads(earlier) if earlier else None, json.loads(body)
-            said = [(row or {}).get("overrideHistory") or [] for row in (earlier, body)]
-            # A start alone brings derived records up to date. Only what a person said counts as a change.
-            if earlier is None or len(said[1]) > len(said[0]) or earlier.get("humanVerdict") != body.get("humanVerdict"):
+            # The first start alone brings the records up to date, and ends every carried pass with a row of its own in
+            # the history. Only what a person did counts as a change.
+            if earlier is None:
                 yield earlier, body
+            else:
+                known = _answers(earlier, earlier_project if body.get("regionHistory") else None)
+                if any(not own and what not in known for what, own in _answers(body).items()):
+                    yield earlier, body
 
 
-def _missed(body):
-    """A person called it a reject although the model would have let it pass."""
-    passed = (body.get("modelVerdict") == "OK" or body.get("modelWouldPass")
-              or (body.get("fieldAssignment") or {}).get("wouldPass"))
-    return bool(body.get("humanVerdict") == "NG" and passed)
+def _would_pass(body):
+    return bool(body.get("modelVerdict") == "OK" or body.get("modelWouldPass")
+                or (body.get("fieldAssignment") or {}).get("wouldPass"))
+
+
+# The rule about people's opinions is the product's (backend/api/v2/opinions.py), read from the installed release this
+# tool runs in. The packages are entered by path: importing them whole starts the server's modules and takes seconds.
+ASK_OPINIONS = """
+import json, sys, types
+for name in ("backend", "backend.api", "backend.api.v2"):
+    sys.modules[name] = types.ModuleType(name)
+    sys.modules[name].__path__ = [name.replace(".", "/")]
+from backend.api.v2 import opinions
+print(json.dumps([opinions.defect_opinion_stands(record, dict(reviewResults=results))
+                  for record, results in json.load(sys.stdin)]))
+"""
+
+
+def _defects(asked):
+    """For each (record, answers of the second check): does a person's defect opinion about the part count?"""
+    if not asked:
+        return []
+    python = Path(".team-backend/bin/python").absolute()
+    done = subprocess.run([python if os.access(python, os.X_OK) else sys.executable, "-B", "-c", ASK_OPINIONS],
+                          input=json.dumps(asked), capture_output=True, encoding="utf-8", errors="replace")
+    try:
+        found = json.loads(done.stdout) if done.returncode == 0 else None
+    except ValueError:
+        found = None
+    return found if isinstance(found, list) and len(found) == len(asked) else None
+
+
+def _reviews(state):
+    found = state.get("reviewResults")
+    return found if isinstance(found, dict) else {}
+
+
+def _review_losses(state, old_state, add):
+    """What people answered in the review queue: a second person's agreement is kept nowhere else."""
+    for key, value in sorted(_reviews(state).items()):
+        if value != _reviews(old_state).get(key):
+            value = value if isinstance(value, dict) else {}
+            add("review", key, time=value.get("at"), name=value.get("name"), partId=value.get("partId"))
 
 
 def _reject_stops(path):
@@ -474,20 +543,32 @@ def _reject_stops(path):
         return dict(db.execute("select model,body from reject_safety")) if "reject_safety" in _tables(db) else {}
 
 
-def _project_losses(project, earlier, ledger_before, add):
+def _project_losses(project, earlier, ledger_before, add, unread):
     """The records of one project that the kept copy does not have."""
     if not earlier.is_dir():
         add("project", project.name)
-    ledger = project / "v2" / "line-decisions.sqlite"
-    if ledger.is_file():
-        for old, body in _changed_decisions(ledger_before, ledger):
-            facts = dict(time=body.get("time"), name=body.get("name"), partId=body.get("partId"),
-                         verdict=body.get("verdict"), reasons=body.get("reasons") or [])
-            add("verdict" if old is None else "decision", body.get("decisionId"), **facts)
-            if _missed(body) and not (old and _missed(old)):
-                add("miss", body.get("decisionId"), **facts)
     state, photos, jobs = _state(project)
     old_state, old_photos, old_jobs = _state(earlier) if earlier.is_dir() else ({}, {}, set())
+    ledger = project / "v2" / "line-decisions.sqlite"
+    if ledger.is_file():
+        would_pass = []
+        for old, body in _changed_decisions(ledger_before, ledger, earlier):
+            facts = dict(time=body.get("time"), name=body.get("name"), partId=body.get("partId"),
+                         recordedVerdict=body.get("verdict"), reasons=body.get("reasons") or [])
+            add("verdict" if old is None else "decision", body.get("decisionId"), **facts)
+            if _would_pass(body):
+                would_pass.append((body, old, facts))
+        defects = _defects([(body, _reviews(state)) for body, _, _ in would_pass]
+                           + [(old, _reviews(old_state)) for _, old, _ in would_pass if old])
+        if defects is None:
+            unread("놓침으로 확인한 불량", "사람의 의견을 읽지 못함")
+        else:
+            before = iter(defects[len(would_pass):])
+            for (body, old, facts), now in zip(would_pass, defects):
+                known = next(before) if old else False
+                if now and not known:
+                    add("miss", body.get("decisionId"), **facts)
+    _review_losses(state, old_state, add)
     for key in HOLD_KEYS:
         if state.get(key) and state.get(key) != old_state.get(key):
             values = state[key] if isinstance(state[key], list) else [state[key]]
@@ -528,7 +609,8 @@ def losses(data):
             rows.append(dict(kind=kind, id=identifier, **_of, **details))
 
         try:
-            _project_losses(project, kept / "projects" / project.name, before.get(project.name), add)
+            _project_losses(project, kept / "projects" / project.name, before.get(project.name), add,
+                            lambda label, why: rows.append(upgrade_changes.unread(label, why, project=title)))
         except upgrade_changes.READING as exc:
             rows.append(upgrade_changes.unread("새 기록", f"읽을 수 없음({type(exc).__name__})", project=title))
     return rows + upgrade_changes.compare(data, kept)
@@ -538,7 +620,8 @@ def loss_digest(rows):
     return hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
 
 
-KINDS = {"verdict": "새 판정", "decision": "기존 판정에 사람이 남긴 확인", "miss": "놓침으로 확인한 불량", "hold": "자동 판정 보류",
+KINDS = {"verdict": "새 판정", "decision": "기존 판정에 사람이 남긴 확인", "review": "재검 목록에서 남긴 확인",
+         "miss": "놓침으로 확인한 불량", "hold": "자동 판정 보류",
          "photo": "추가한 사진", "label": "이름표를 바꾼 사진", "job": "학습·가져오기 작업", "project": "새 프로젝트"}
 
 
@@ -566,7 +649,8 @@ def again_text(rows):
     lines = ["되돌리면서 취소된 내용입니다. 필요한 것을 이전 버전에서 다시 하십시오.", ""]
     for row in rows:
         if row["kind"] in KINDS:
-            facts = [row["projectName"], row.get("name") or row["id"], row.get("time"), row.get("verdict")]
+            facts = [row["projectName"], row.get("name") or row["id"], row.get("time"),
+                     row.get("recordedVerdict") and f"당시 판정 {row['recordedVerdict']}"]
             lines.append(f"- 없어진 기록 · {KINDS[row['kind']]} · "
                          + " · ".join(upgrade_changes.plain(fact) for fact in facts if fact))
         else:

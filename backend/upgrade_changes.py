@@ -83,7 +83,7 @@ SETTINGS = {
     "minimumReset": "확인 불량 수 초기화", "passesBeforeTightening": "기준을 조이기 전의 합격 모델",
     "calibrations": "판정 기준 보정", "driftThresholds": "변화 감지 기준", "driftWatchSettings": "변화 감지 보류 설정",
     "driftHold": "변화 감지에 따른 자동 합격 보류", "inspectionRegion": "검사 영역과 가릴 영역",
-    "secondCheckPercent": "두 사람 확인 비율", "secondCheckBlind": "첫 판정 가리기",
+    "secondCheckPercent": "두 사람 확인", "secondCheckBlind": "두 번째 확인 화면에서 앞선 판정 가림",
     "fieldAuditPercent": "현장 표본 확인 비율", "fieldPendingHours": "현장 표본 확인 기한",
     "goodOnlyStartingMode": "양품만으로 학습한 모델의 시작 조건", "lineOriginals": "라인 원본 보관 설정",
     "normal_label": "양품 이름표", "normal_aliases": "양품 이름표의 다른 이름", "normalRevision": "양품 이름표 지정 번호",
@@ -101,6 +101,8 @@ RECORDS = {
     "calibrationHistory", "inspectionRegionHistory", "driftHoldHistory", "accessHistory", "artifactAudit",
     "artifactAuditOffset", "import_keys", "fieldCandidates", "fieldComparisons", "fieldFrozenAt", "fieldHoldout",
     "created_by", "account_user", "project_context", "driftReference", "driftWatch", "driftBaseline",
+    "stateRevision",      # counts the saves
+    "secondCheckFollow",  # what turning the check on still has to do; the setting itself is above
 }
 OTHERS = {"runtime": "모델의 검사 실행 가속", "live": "실시간 검사", "project": "프로젝트", "deleted": "지운 사진과 작업"}
 ENTRIES = {**{entry.code: entry.label for entry in TABLES}, **{f"setting:{key}": label for key, label in SETTINGS.items()},
@@ -184,6 +186,13 @@ def _shown(entry, column, value):
     return words(value)
 
 
+def _second_check(value):
+    """Off or every pass: this release reads each stored value but 0 as every pass, the one before it as a share."""
+    if value is None or type(value) is int and value == 0:
+        return "꺼짐"
+    return "모든 합격" if value == 100 else f"모든 합격(저장된 비율 {plain(value)})"
+
+
 def _row(code, name, now, kept, *, project=None, field=None, identifier=None):
     if now == kept:
         now, kept = f"{now} (지금 내용)", f"{kept} (이전 내용)"
@@ -258,6 +267,9 @@ def _setting_rows(now, kept, title, users):
                 if after.get(user) != before.get(user):
                     yield _row(f"setting:{key}", users.get(user, user), words(after.get(user)), words(before.get(user)),
                                project=title, identifier=user)
+        elif key == "secondCheckPercent":
+            yield _row(f"setting:{key}", SETTINGS[key], _second_check(after), _second_check(before), project=title,
+                       identifier=key)
         else:
             yield _row(f"setting:{key}", SETTINGS[key], *pair(after, before), project=title, identifier=key)
 

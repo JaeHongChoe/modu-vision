@@ -36,7 +36,7 @@ class UpgradeModelCheck(BaseModel):
     modelId: str
     basis: Literal["pinned", "recent", "other_model", "registered"]
     photos: int
-    notPassed: int = Field(description="Photos of the set whose stored verdict is a reject or a re-check.")
+    notPassed: int = Field(description="Photos of the set whose verdict at the time of the record was a reject or a re-check.")
     judged: int
     unchanged: int
     newPass: int

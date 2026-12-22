@@ -71,7 +71,7 @@ def test_a_hold_the_tool_does_not_know_never_hides_a_pass_and_never_counts_as_on
 
 
 def rows(*verdicts):
-    return [(["run", "r", str(i)], f"{i}.png", f"{i:064x}", dict(verdict=verdict)) for i, verdict in enumerate(verdicts)]
+    return [(["run", "r", str(i)], f"{i}.png", f"{i:064x}", dict(recordedVerdict=verdict)) for i, verdict in enumerate(verdicts)]
 
 
 def test_the_default_set_adds_the_latest_rejects_beyond_the_recent_photos():
@@ -195,7 +195,7 @@ def test_the_photo_of_a_line_record_is_found_with_its_bytes(judged):
     (chosen,), blocks = comparison.select(data)
     photo, = [row for row in chosen["photos"] if row["sha256"] == digest]
     assert not blocks and len(chosen["photos"]) == 3
-    assert (photo["name"], photo["stored"]["verdict"]) == ("line.png", "REVIEW")
+    assert (photo["name"], photo["stored"]["recordedVerdict"]) == ("line.png", "REVIEW")
     assert comparison.photo_bytes(data / "projects" / chosen["folder"], photo["source"]) == picture
 
 

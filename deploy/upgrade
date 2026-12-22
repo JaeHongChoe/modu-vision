@@ -423,6 +423,6 @@ if compgen -G ".team-backend/lib/python3*/site-packages/tensorrt_libs" >/dev/nul
         ! git diff --quiet "$previous" "$next" -- deploy/runtime-tensorrt.lock; then
     echo "새 버전은 다른 버전의 TensorRT를 씁니다. 설치된 TensorRT는 이전 버전용입니다. deploy/install-runtime tensorrt로 이용 조건을 확인하고 다시 설치한 뒤 서비스를 다시 시작하십시오."
 fi
-echo "라인 입력을 열어도 됩니다. 이제부터 새 버전이 남기는 판정은 되돌리면 사라지므로 자동으로 되돌리지 않습니다. 되돌릴 기록의 목록과 명령은 다음으로 확인합니다."
+echo "라인 입력을 열어도 됩니다. 업그레이드 확인이 남은 프로젝트는 확인이 끝날 때까지 판정 대신 503(upgrade_check_running)으로 답합니다. 이제부터 새 버전이 남기는 판정은 되돌리면 사라지므로 자동으로 되돌리지 않습니다. 되돌릴 기록의 목록과 명령은 다음으로 확인합니다."
 return_command "$checkout/deploy/upgrade" ""
 if [[ -n $alert_notice ]]; then echo "$alert_notice"; fi

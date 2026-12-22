@@ -357,6 +357,7 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
     ...(a.failedAlerts ? [M.alerts.failed(a.failedAlerts)] : []),
     ...(a.blockedMailProjects ? [M.alerts.blockedMail(a.blockedMailProjects)] : []),
     ...(a.heldAlerts ? [M.alerts.held(a.heldAlerts)] : []),
+    ...(a.heldNotices ? [M.alerts.heldNotices(a.heldNotices)] : []),
     ...(a.retryingAlerts ? [M.alerts.retrying(a.retryingAlerts)] : []),
     ...(a.stoppedInputs ? [M.alerts.stopped(a.stoppedInputs)] : []),
   ];

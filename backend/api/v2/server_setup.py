@@ -1,7 +1,9 @@
 """Administrator setup: approved pretrained files, the administration summary and backup records."""
 
+from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
+import json
 from pathlib import Path
 import re
 import sqlite3
@@ -304,6 +306,8 @@ class AlertsOverview(BaseModel):
     failedAlerts: int = 0
     retryingAlerts: int = 0
     heldAlerts: int = 0
+    # Decision notices held back because their project cannot be read, those of folders that cannot be listed included.
+    heldNotices: int = 0
     suspendedRejectProjects: int = 0
     blockedMailProjects: int = 0
     stoppedInputs: int = 0
@@ -495,6 +499,7 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
         alerts.failedAlerts += issues.failed
         alerts.retryingAlerts += issues.retrying
         alerts.heldAlerts += issues.held
+        alerts.heldNotices += issues.held_notices
         alerts.blockedMailProjects += int(issues.blocked_mail)
         if stopped or any(issues) or "designation_removed" in current["storageIssues"]:
             alerts.affectedProjects.append(AlertProject(id=project["id"], name=project["name"]))
@@ -514,6 +519,7 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
             except PermissionError:
                 pass
             discoverable += 1
+            alerts.heldNotices += _unlisted_notices(folder)
         listed = alertOffset + alerts.projectsChecked + len(alerts.unavailableProjects)
         alerts.unreadableFolders = max(0, discoverable - listed)
         if alerts.unreadableFolders:
@@ -539,6 +545,26 @@ class _ProjectAlerts(NamedTuple):
     blocked_mail: bool = False
     held: int = 0
     reject_stopped: bool = False
+    held_notices: int = 0
+
+
+def _unlisted_notices(folder):
+    """The held notices of a folder whose project file or settings are gone or broken: no list of projects has it."""
+    from . import decision_records, store
+
+    try:
+        if store.is_v2_project(folder) and json.loads((folder / "project.json").read_text(encoding="utf-8")).get("id"):
+            return 0
+    except (OSError, ValueError, AttributeError):
+        pass
+    ledger = folder / "v2" / decision_records.FILE
+    try:
+        if ledger.is_symlink() or not ledger.is_file():
+            return 0
+        with closing(sqlite3.connect(ledger.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            return db.execute("select count(*) from outbox where held>0").fetchone()[0]
+    except (OSError, sqlite3.Error):
+        return 0   # the folder itself is reported as unreadable
 
 
 def _project_alerts(project, active_model: str | None) -> _ProjectAlerts:
@@ -560,5 +586,6 @@ def _project_alerts(project, active_model: str | None) -> _ProjectAlerts:
             retrying=alert_retries.count(db, mail=True) + (alert_retries.count(db, mail=False) if enabled else 0),
             blocked_mail=alert_mail.relay_blocked(db),
             held=0 if enabled else alert_retries.held_count(db),
+            held_notices=decision_records.held_notices(db),
             reject_stopped=operations_status.active_reject_stop(db, active_model) is not None,
         )

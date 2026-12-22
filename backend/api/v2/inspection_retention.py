@@ -147,8 +147,10 @@ def expire_batch(output, name, folder, cutoff):
         except OSError:
             continue
         try:
-            # Before the marks existed the whole folder was published at once, subfolders included.
-            if folder_owner(category) is marked:
+            # Before the marks existed the whole folder was published at once, subfolders included. A review folder
+            # made later, for a pass that was taken back (``live_copies``), carries its own mark.
+            own = folder_owner(category)
+            if own or own is marked:
                 gone = expire_files(category, cutoff, BATCH_FILE)
                 removed += gone
                 if gone and not os.listdir(category):

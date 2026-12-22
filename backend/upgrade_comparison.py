@@ -33,6 +33,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
 
 REPORTS = Path("backups") / "upgrades"      # a return leaves the backups folder alone, so reports survive it
 REFERENCES = "upgrade-comparison.json"      # the administrator's pinned inspections, part of every backup
@@ -41,6 +42,7 @@ NOT_PASSED = 100   # and as many of the latest rejects and re-checks that are no
 LEAST = .9         # share of the photos that must have been compared
 KEEP_REPORTS = 20
 LISTED = 500       # rows without effect on the switch that a report keeps
+STALLED = 900      # seconds without progress after which a project's check of its records counts as hanging
 BLOCKED = 4
 
 # Reasons that hold a pass because of the inputs seen so far, not because of the photo or the criterion.
@@ -156,14 +158,13 @@ def _deleted(state):
 
 
 def _stored(body):
-    """What the record itself says: it picks and counts photos, and no verdict is compared with it.
-
-    A line record carries its waiting second check, so its pass is a re-check here. For a folder or live inspection the
-    product works that out from the project when it reads the record, and here the pass is counted as recorded."""
+    """What the record said at the time (``recordedVerdict``): it picks and counts photos, and no verdict is compared
+    with it. It is not the current verdict: what stops a pass now (``pass_stops``) is worked out by the product, and
+    this runs on both releases without it. A line record that carries its waiting second check counts as a re-check."""
     reasons = body.get("reasons") or []
     waiting = "second_check_pending" in reasons or (body.get("lineSecondCheck") or {}).get("state") == "pending"
     verdict = {"합격": "OK", "불합격": "NG", "재검": "REVIEW"}.get(body.get("verdict"))
-    return dict(verdict="REVIEW" if waiting else verdict, reasons=reasons, score=body.get("score"),
+    return dict(recordedVerdict="REVIEW" if waiting else verdict, reasons=reasons, score=body.get("score"),
                 model=body.get("modelVerdict"), at=body.get("time"), **({"waiting": True} if waiting else {}))
 
 
@@ -214,7 +215,7 @@ def _take(rows, recent, held):
     for source, name, digest, stored in rows:
         if digest in seen:
             continue
-        passed = stored is None or stored["verdict"] == "OK"
+        passed = stored is None or stored["recordedVerdict"] == "OK"
         if recent > 0:
             recent -= 1
         elif passed or held <= 0:
@@ -293,7 +294,7 @@ def select(data):
         chosen.append(dict(
             project=target["project"], name=target["name"], task=target["task"], model=target["model"],
             folder=target["folder"].name, basis=basis, photos=photos,
-            notPassed=sum(row.get("verdict") in ("NG", "REVIEW") for row in stored),
+            notPassed=sum(row.get("recordedVerdict") in ("NG", "REVIEW") for row in stored),
             waiting=sum(bool(row.get("waiting")) for row in stored)))
     return chosen, blocks
 
@@ -345,17 +346,36 @@ class Answers:
         self.client = TestClient(app, headers={"X-Vision-Token": app.state.api_token}, raise_server_exceptions=False)
         self.device = os.environ.get("MODU_PATCH_ORT_DEVICE") or "cpu"
 
+    def ask(self, method, project, path, **sent):
+        """(reply, its body). A release may first bring the records of a project up to date with its own rules and
+        answer nothing for it meanwhile. That is waited for: it is no answer about a photo. A check that fails or
+        stands still ends the run, which then counts as a missing comparison."""
+        since, seen, failed = time.monotonic(), None, 0
+        while True:
+            with redirect_stdout(sys.stderr):
+                reply = self.client.request(method, f"/api/v2/projects/{project}/{path}", **sent)
+            try:
+                body = reply.json()
+            except ValueError:
+                body = {}
+            code = body.get("code") if isinstance(body, dict) else None
+            if code == "upgrade_check_failed":
+                failed += 1
+            elif code != "upgrade_check_running":
+                return reply, body if isinstance(body, dict) else {}
+            elif body.get("details") != seen:
+                since, seen = time.monotonic(), body.get("details")
+            if failed >= 3 or time.monotonic() - since > STALLED:
+                raise ValueError(f"프로젝트 {project}의 이전 기록을 이 버전의 규칙으로 확인하지 못했습니다. "
+                                 + (body.get("message") or ""))
+            time.sleep(6 if code == "upgrade_check_failed" else 1)
+
     def prepare(self, model):
         with redirect_stdout(sys.stderr):
             self.recover(model)
 
     def photo(self, project, model, name, image):
-        with redirect_stdout(sys.stderr):
-            reply = self.client.post(f"/api/v2/projects/{project}/models/{model}/predict", files={"file": (name, image)})
-        try:
-            body = reply.json()
-        except ValueError:
-            body = {}
+        reply, body = self.ask("POST", project, f"models/{model}/predict", files={"file": (name, image)})
         if not reply.is_success:
             return dict(kind="picture" if body.get("code") in PICTURE else "none",
                         reason=body.get("code") or str(reply.status_code))
@@ -363,8 +383,8 @@ class Answers:
 
     def passes(self, project, model):
         """May this model pass photos by its stored evaluation? None where the release does not say."""
-        reply = self.client.get(f"/api/v2/projects/{project}/models/{model}/designation-preview")
-        rule = ((reply.json().get("passCriterion") or {}) if reply.is_success else {}).get("rule")
+        reply, body = self.ask("GET", project, f"models/{model}/designation-preview")
+        rule = ((body.get("passCriterion") or {}) if reply.is_success else {}).get("rule")
         return None if rule is None else rule != "held"
 
 
@@ -542,7 +562,7 @@ def finish(data, following, facts):
 def basis_text(model):
     text = {"pinned": "고정한 기준 자료", "recent": "최근 판정한 사진", "other_model": "다른 모델로 최근 판정한 사진",
             "registered": "프로젝트에 등록한 사진"}[model["basis"]]
-    return f"{text} {model['photos']}장(이전 판정이 불합격·재검인 사진 {model['notPassed']}장)"
+    return f"{text} {model['photos']}장(당시 판정이 불합격·재검인 사진 {model['notPassed']}장)"
 
 
 def summary(report):
@@ -560,7 +580,7 @@ def summary(report):
         if model["neitherJudged"]:
             lines.append(f"  두 버전 모두 모델 판정을 내지 못한 사진 {model['neitherJudged']}장")
         if not model["notPassed"] and model["photos"]:
-            lines.append("  확인 필요 · 이전에 불합격이나 재검이던 사진이 없어 새로 생긴 합격을 찾기 어렵습니다.")
+            lines.append("  확인 필요 · 당시 판정이 불합격이나 재검인 사진이 없어 새로 생긴 합격을 찾기 어렵습니다.")
         for field, text in (("modelFilesChanged", "모델 파일이 바뀌었습니다."), ("criterionChanged", "판정 기준 설정이 바뀌었습니다."),
                             ("undesignated", "운영 모델 지정이 해제되었습니다.")):
             if model[field]:
@@ -570,8 +590,8 @@ def summary(report):
     if any(model["photos"] for model in report["models"]):
         lines.append("모델의 답만 대조했습니다. 자동 합격 보류와 사람의 판정은 넣지 않았으므로 두 번째 사람의 확인을 기다리는 합격도 "
                      "합격의 근거로 쓰지 않았습니다.")
-        lines.append("사진 수에 적은 이전 판정은 저장된 기록 그대로이며, 폴더 검사와 실시간 검사에서 두 번째 확인을 기다리는지는 "
-                     "반영하지 않습니다.")
+        lines.append("사진 수에 적은 당시 판정은 기록할 때의 판정이며, 지금의 판정 보류나 두 번째 확인을 기다리는지는 반영하지 "
+                     "않습니다.")
     for kind, text in KINDS.items():
         found = [item for item in report["blocks"] if item["kind"] == kind]
         if found:

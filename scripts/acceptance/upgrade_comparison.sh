@@ -65,6 +65,17 @@ with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
             assert time.monotonic() < end, "the inspection did not end"
             time.sleep(.5)
         assert state in ("completed", "needs_review"), state
+        if options:   # a person's pass, repeated by the old release in a second inspection of the same photo
+            facts = require(api.get(f"{base}/inspections/{run}"))
+            row = require(api.get(f"{base}/inspections/{run}/photos"))["items"][0]
+            said = dict(decision="OK", revision=0, policyRevision=facts["policyRevision"], override=True)
+            require(api.post(f"{base}/inspections/{run}/photos/{row['id']}/decision", json=said))
+            again = require(api.post(f"{base}/models/{model}/inspections/upload", files=files[:1]))["id"]
+            while (state := require(api.get(f"{base}/inspections/{again}"))["state"]) in ("accepted", "running", "stopping"):
+                assert time.monotonic() < end, "the second inspection did not end"
+                time.sleep(.5)
+            row, = require(api.get(f"{base}/inspections/{again}/photos"))["items"]
+            print("repeated pass:", row["decision"], row.get("decisionSourceRun") == run)
 PY
 say "seeded"
 
@@ -144,7 +155,22 @@ running "$new"
 say "running ${new:0:12}"
 du -sh "$MV_DATA/.before-upgrade" .team-previous
 
+grep "repeated pass" "$root/seed.log"
+.team-backend/bin/python - "$MV_DATA" <<'PY'
+import json, pathlib, sqlite3, sys
+ended = repeats = 0
+for path in pathlib.Path(sys.argv[1]).glob("projects/*/v2/line-decisions.sqlite"):
+    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as db:
+        for body, in db.execute("select body from decisions"):
+            item = json.loads(body)
+            repeats += bool(item.get("decisionSourceRun") and item["verdict"] == "합격")
+            ended += any((row.get("act") or {}).get("kind") == "return" for row in item["overrideHistory"])
+print(f"passes still repeated {repeats} · repeats ended by the first check {ended}")
+assert not repeats
+PY
 rc=0; deploy/upgrade --return "$PWD" "$root/controller" > "$root/return.log" 2>&1 || rc=$?
+# Nobody has said anything since: what the new release wrote by itself is not listed as somebody's word.
+if grep -E "사람이 남긴 확인|놓침으로 확인한 불량 [0-9]|비교하지 못함" "$root/return.log"; then exit 1; fi
 if [[ $rc == 3 ]]; then
     cat "$root/return.log"
     digest=$(sed -n 's/.*--accept-loss \([0-9a-f]\{16\}\).*/\1/p' "$root/return.log" | tail -1)
