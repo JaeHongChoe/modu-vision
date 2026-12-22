@@ -235,14 +235,19 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   }
 
   // 같은 조건으로 끝난 학습이 생겼으므로, 다시 학습할 때는 서버의 실측으로 예상 시간을 보인다
+  // 자동 학습의 예상 시간이 도착하면 위쪽 요약이 한 줄 늘어 아래의 단추가 밀린다. 도착한 뒤에 누른다.
+  const whole = page.waitForResponse((r) => r.url().includes('/training/estimate?automaticRuns='));
   await page.goto(`/p/${projectId}/train`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('학습된 모델이 있습니다');
+  await whole;
   await page.getByText('학습 방식').click();
   await expect(page.getByRole('radio', { name: '보통' })).toBeChecked();
   // 한 후보만 돌린 '빠르게'의 기록을 후보 둘을 비교하는 '보통'의 시간으로 쓰지 않는다.
   // (앞선 시험이 같은 조건의 후보 둘을 모두 기록했으면 '후보 2개 전체'는 보일 수 있다.)
   await expect(page.locator('.recap')).not.toContainText('예상 시간 (');
-  await page.getByRole('radio', { name: '빠르게' }).check({ force: true });
+  await expect(async () => {
+    await page.getByRole('radio', { name: '빠르게' }).check({ force: true, timeout: 5_000 });
+  }).toPass({ timeout: 30_000 });
   await expect(page.locator('.recap')).toContainText('예상 시간 (빠르게)');
   await expect(page.locator('.recap')).toContainText(
     '같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습 1번',

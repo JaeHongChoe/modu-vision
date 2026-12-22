@@ -13,15 +13,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend-pick:
-    name: chosen backend tests
+  team-browser:
+    name: browser specs against a real backend
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 170
     env:
       LC_ALL: C.UTF-8
       CUDA_VISIBLE_DEVICES: ''
-      OMP_NUM_THREADS: '4'
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +28,9 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
-          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
+          cache-dependency-path: |
+            build/ci/requirements-ubuntu-py313-cpu.lock
+            deploy/engine-cpu.txt
       - name: Install locked CPU environment
         run: |
           python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
@@ -38,21 +38,31 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+          cache-dependency-path: web/package-lock.json
       - run: npm ci
-      - name: Machine settings the tests expect
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: Korean fonts the screens are designed with
+        run: sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - name: Second interpreter for the training engine
         run: |
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          mkdir -p .team-backend/bin
-          ln -sf "$(python -c 'import sys; print(sys.executable)')" .team-backend/bin/python
-      - name: Chosen tests
+          python -m venv .team-engine
+          .team-engine/bin/python -m pip install --no-deps --require-hashes --index-url https://download.pytorch.org/whl/cpu -r <(grep -E '^(torch|torchvision)==' deploy/engine-cpu.txt)
+          .team-engine/bin/python -m pip install --no-deps --require-hashes -r <(grep -Ev '^(torch|torchvision)==' deploy/engine-cpu.txt)
+      - name: Browser specs against a real backend
+        working-directory: web
+        env:
+          MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
+          MODU_GETITUNE_PRETRAINED: '0'
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-team-browser.xml
         run: |
-          python -m pytest 'backend/tests/test_anomalib_catalogue.py' 'backend/tests/test_api_v2.py' 'backend/tests/test_api_v2_audit_contract.py' 'backend/tests/test_api_v2_detection.py' 'backend/tests/test_api_v2_home_operations.py' 'backend/tests/test_api_v2_patchcore.py' 'backend/tests/test_api_v2_report_cover.py' 'backend/tests/test_api_v2_reports.py' 'backend/tests/test_api_v2_segmentation.py' 'backend/tests/test_api_v2_upload_controls.py' 'backend/tests/test_assistant_comparison_preview.py' 'backend/tests/test_assistant_data_boundary.py' 'backend/tests/test_assistant_photo_edits.py' 'backend/tests/test_assistant_product_journeys.py' 'backend/tests/test_assistant_project_changes.py' 'backend/tests/test_assistant_reading_preview.py' 'backend/tests/test_assistant_settings_preview.py' 'backend/tests/test_assistant_task_preview.py' 'backend/tests/test_assistant_transcript_preview.py' 'backend/tests/test_automatic_training.py' 'backend/tests/test_automatic_training_restart.py' 'backend/tests/test_beginner_metadata_export_errors.py' 'backend/tests/test_camera_preview_upgrade.py' 'backend/tests/test_crosscheck_astra_fix_2026_12_20.py' 'backend/tests/test_crosscheck_drift_2026_12_20.py' 'backend/tests/test_crosscheck_explain_2026_12_20.py' 'backend/tests/test_crosscheck_firstday_2026_12_22.py' 'backend/tests/test_crosscheck_fixes.py' 'backend/tests/test_crosscheck_paths.py' 'backend/tests/test_crosscheck_verdict.py' 'backend/tests/test_day_one_calibration.py' 'backend/tests/test_day_one_routing.py' 'backend/tests/test_drift_hold_paths.py' 'backend/tests/test_drift_watch.py' 'backend/tests/test_flow_export_release.py' 'backend/tests/test_flow_package.py' 'backend/tests/test_getitune_cuda.py' 'backend/tests/test_getitune_journey.py' 'backend/tests/test_inspection_region.py' 'backend/tests/test_inspection_runs.py' 'backend/tests/test_label_quality.py' 'backend/tests/test_legacy_decision_projection.py' 'backend/tests/test_legacy_model_inputs.py' 'backend/tests/test_member_allowances.py' 'backend/tests/test_model_deployments.py' 'backend/tests/test_normal_label_revision.py' 'backend/tests/test_normal_label_upgrade.py' 'backend/tests/test_operating_model.py' 'backend/tests/test_patch_classification.py' 'backend/tests/test_photo_input_safety.py' 'backend/tests/test_polish_safety.py' 'backend/tests/test_progress_estimate.py' 'backend/tests/test_project_roles.py' 'backend/tests/test_project_settings_reload.py' 'backend/tests/test_region_drafts_single.py' 'backend/tests/test_review_astra_walk_2026_12_19.py' 'backend/tests/test_review_realdata_fixes_2026_12_18.py' 'backend/tests/test_review_security_fixes_2026_12_17.py' 'backend/tests/test_runtime_precision_approval.py' 'backend/tests/test_sample_project.py' 'backend/tests/test_search_workload_rank.py' 'backend/tests/test_service_release_eligibility.py' 'backend/tests/test_shared_security_review.py' 'backend/tests/test_source_ci_model_lanes.py' 'backend/tests/test_team_assistant.py' 'backend/tests/test_training_cancel_before_launch.py' 'backend/tests/test_training_failure_wording.py' 'backend/tests/test_v2_data_readiness.py' 'backend/tests/test_v2_drift.py' 'backend/tests/test_v2_enhancement.py' 'backend/tests/test_v2_explanations.py' 'backend/tests/test_v2_hardening_contract.py' 'backend/tests/test_v2_model_kinds.py' 'backend/tests/test_v2_model_manifests.py' 'backend/tests/test_v2_model_timing.py' 'backend/tests/test_v2_operation_trends.py' 'backend/tests/test_v2_oriented.py' 'backend/tests/test_v2_photo_organize.py' 'backend/tests/test_v2_photo_work.py' 'backend/tests/test_v2_synthetic_defects.py' 'backend/tests/test_v2_training_curves.py' 'backend/tests/test_v2_training_failures.py' 'backend/tests/test_v2_training_options.py' 'backend/tests/test_watch_intake.py' -q --tb=short --durations=25 -p no:cacheprovider \
-            -o faulthandler_timeout=3000 --junitxml=junit-backend-pick.xml
+          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" bash scripts/team-e2e.sh 'e2e-team/team.spec.ts' 'e2e-team/photo-work.spec.ts' --reporter=line,junit
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: junit-backend-pick
-          path: junit-backend-pick.xml
+          name: junit-team-browser
+          path: web/junit-team-browser.xml
           retention-days: 7
           if-no-files-found: ignore
 
