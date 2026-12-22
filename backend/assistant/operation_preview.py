@@ -125,7 +125,7 @@ def _run(project, user, name, target, state):
     archive = state.get("archivedInspections", {}).get(jid)
     _require(not (archive and archive.get("deletedAt")))
     root = inspection.receipt(project, jid)
-    status = inspection.status(root)
+    status = inspection.status(root, check_state=state)
     watch = status.get("watch")
     running = ledger().get(jid).state in ("accepted", "running")
     if name == "watch_control":

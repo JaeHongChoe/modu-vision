@@ -39,7 +39,8 @@ function decisionAt(project: string, i: number, today = false, now = Date.now())
     ? start + Math.floor(((now - start) * (i + 1)) / TOTAL)
     : Date.UTC(2026, 11, 1, 0, 0, 0) + i * 5 * 60_000;
   const time = new Date(at).toISOString();
-  const verdict = i % 7 === 6 ? '불합격' : i % 5 === 4 ? '재검' : '합격';
+  const held = i === 2; // 합격으로 답한 뒤 검사 영역이 바뀐 기록
+  const verdict = i % 7 === 6 ? '불합격' : held || i % 5 === 4 ? '재검' : '합격';
   return {
     decisionId: `d${String(i).padStart(5, '0')}`,
     time,
@@ -54,6 +55,17 @@ function decisionAt(project: string, i: number, today = false, now = Date.now())
     verdict,
     reasons: [verdict === '재검' ? 'low_confidence' : verdict === '합격' ? 'OK' : 'NG'],
     regions: [],
+    // 지금의 판정은 재검이고 당시 판정은 따로 있다
+    ...(held
+      ? {
+          recordedVerdict: '합격',
+          reasons: ['inspection_region_changed'],
+          handoutStop: {
+            code: 'inspection_region_changed',
+            message: '검사 영역이 바뀐 뒤 운영 모델을 다시 평가하지 않아 자동 합격을 보류했습니다.',
+          },
+        }
+      : {}),
     // 감시 검사 중 몇 건은 사람이 판정을 바꿨다 (현장에서 배운 것의 '판정한 사진')
     overrideHistory:
       i % 2 === 0 && i % 9 === 0

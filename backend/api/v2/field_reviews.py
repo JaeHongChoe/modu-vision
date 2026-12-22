@@ -9,7 +9,7 @@ import hashlib
 import json
 from uuid import uuid4
 
-from . import store
+from . import review_claims, store
 
 
 def schema(db):
@@ -21,8 +21,7 @@ def schema(db):
 
 
 def _version(state):
-    percent = state.get("secondCheckPercent", 0)
-    if not percent:
+    if not review_claims.checking(state):
         return "off"
     generation = state.get("inspectionReviewRevision")
     if not generation:
@@ -31,7 +30,7 @@ def _version(state):
         if isinstance(results, dict):
             results = {k: v for k, v in results.items() if k.startswith("second/inspection/")}
         generation = hashlib.sha256(json.dumps(results, sort_keys=True).encode()).hexdigest()
-    return f"{percent}/{generation}"
+    return f"{review_claims.percent(state)}/{generation}"
 
 
 def _check(item, state):
@@ -44,7 +43,7 @@ def _check(item, state):
         return
     agreed = None
     if outcome == "agreed":
-        event = item["overrideHistory"][-1]
+        event = decision_records.checked_entry(item["overrideHistory"])
         key = f"second/inspection/{item['runId']}-{event['pid']}/{event['revision']}"
         agreed = state["reviewResults"][key]["at"]
     return item["fieldAssignment"]["key"], agreed
@@ -74,7 +73,7 @@ def _rebuild(db, state):
 
     previous = {i: (rule, at) for i, rule, at in db.execute("select check_id,rule,agreed_at from mes.field_checks")}
     checks = {}
-    if state.get("secondCheckPercent"):
+    if review_claims.checking(state):
         # Use the partial index, not a scan of every unreviewed arrival.
         for identifier, body in db.execute(f"""select id,body from mes.decisions where {field_evidence._REQUIRES_REPLAY}
                 and json_extract(body,'$.humanVerdict') in ('OK','NG')

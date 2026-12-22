@@ -199,6 +199,10 @@ export const errors = {
     revision_conflict:
       '다른 곳에서 먼저 바뀌었습니다. 최신 내용을 다시 불러온 뒤 확인하고 다시 시도하십시오.',
     revision_required: '화면을 새로 고쳐 사진을 다시 연 뒤 저장하십시오.',
+    project_changed:
+      '다른 곳에서 프로젝트가 먼저 바뀌어 저장하지 않았습니다. 최신 내용을 다시 불러온 뒤 다시 시도하십시오.',
+    second_check_value:
+      '두 사람 확인은 사용하지 않거나 모든 합격에 사용하는 것만 설정할 수 있습니다. 설정 화면에서 둘 중 하나를 고르십시오.',
     invalid_mask_class: '마스크의 불량 종류를 확인하십시오. 불량 종류는 254개까지입니다.',
     invalid_mask: '마스크의 좌표나 도형이 올바르지 않습니다. 사진 안에서 다시 그리십시오.',
     not_enough_groups:
@@ -211,7 +215,7 @@ export const errors = {
     inspection_active:
       '진행 중인 검사가 있어 지금은 할 수 없습니다. 검사를 중지하거나 끝난 뒤 다시 시도하십시오.',
     already_decided:
-      '재검 대기 중인 사진만 확정할 수 있습니다. 이미 확정되었을 수 있으니 최신 상태를 확인하십시오.',
+      '확인 대기 중인 사진만 확정할 수 있습니다. 이미 확정되었을 수 있으니 최신 상태를 확인하십시오.',
     invalid_decision: '확정할 수 없는 판정입니다. 다시 선택하십시오.',
     inspection_policy_changed:
       '검사 모델이나 판정 기준이 바뀌었습니다. 현재 모델과 기준을 확인한 뒤 다시 시작하십시오.',
@@ -2718,6 +2722,8 @@ export const inspection = {
     needs_review: '재검토 필요',
   },
   processingDone: '처리 완료 · 재검 대기',
+  /** 지금은 재검인 합격이 판정 당시에 받은 판정 (서버 recordedVerdict, 파일의 열 이름은 ‘당시 판정’) */
+  recordedVerdict: (word: string) => `당시 판정 ${word}`,
   secondCheckPending: '두 사람 확인 대기',
   secondCheckAgreed: '두 사람 확인 동의',
   secondCheckDifference: '두 사람 확인 · 다른 의견',
@@ -2994,13 +3000,49 @@ export const inspection = {
   lastRecorded: (photo: string, decision: string) =>
     `${photo} · ${decision}으로 확정해 서버에 기록했습니다.`,
   undo: '확정 되돌리기',
+  /** 다른 사람이 확정한 판정에서 되돌리기 대신 보이는 단추. 되돌리지 않고 다른 의견으로 기록한다. */
+  undoAsDisagreement: '다른 의견으로 기록',
+  undoDisagreementHint:
+    '다른 사람이 확정한 판정은 되돌리지 않습니다. 단추를 누르면 되돌리기가 아니라 그 판정에 대한 다른 의견으로 기록되며, 그 판정과 다른 의견이 함께 남고 이 사진은 다시 재검 대기가 됩니다.',
+  undoDisagreementArmed:
+    '되돌리기가 아닙니다. 다른 사람이 확정한 판정에 대한 다른 의견으로 기록합니다. 기록하려면 한 번 더 누르십시오.',
+  undoDisagreed:
+    '다른 의견으로 기록했습니다. 확정을 되돌린 것이 아니며, 앞선 판정과 다른 의견이 함께 기록에 남았습니다. 이 사진은 다시 재검 대기입니다.',
   undoHint: '되돌리면 이 사진은 다시 재검 대기가 되고, 되돌린 기록이 남습니다.',
+  /** 다른 사람의 불합격이 남아 있는 사진에 합격을 누르면 확정이 아니라 다른 의견으로 기록된다. */
+  decidedAsDisagreement:
+    '다른 사람의 불합격 판정이 남아 있어 합격을 확정하지 않고 다른 의견으로 기록했습니다. 그 판정을 한 사람이 바꾸거나 담당자가 이견을 정리할 때까지 이 사진은 재검 대기입니다.',
+  /** 담당자의 이견 정리 (서로 다른 두 판정 중 남길 판정과 사유를 기록한다) */
+  settle: {
+    title: '이견 정리',
+    both: (standing: string, opinion: string) =>
+      `효력이 남아 있는 판정은 ${standing}, 다른 사람의 의견은 ${opinion}입니다.`,
+    one: (standing: string) => `${standing} 판정에 다른 의견이 기록되어 있습니다.`,
+    note: '두 판정을 확인하고 남길 판정과 그 사유를 기록하십시오. 정리한 판정과 사유는 판정 이력에 남습니다.',
+    choice: '남길 판정',
+    reason: '정리 사유',
+    reasonHint: '판단 근거를 500자 이내로 입력하십시오.',
+    submit: '이견 정리 기록',
+    saving: '기록하는 중…',
+    done: (decision: string) =>
+      `이견을 정리했습니다. ${decision} 판정과 사유를 판정 이력에 기록했습니다.`,
+    nothing: '정리할 이견이 없습니다. 최신 판정을 다시 확인하십시오.',
+    lastTitle: '마지막 이견 정리',
+    last: (decision: string, who: string | null, at: string | null) =>
+      [decision, who, at].filter(Boolean).join(' · '),
+    lastReason: (reason: string) => `정리 사유: ${reason}`,
+    changedSince: '이 정리 뒤에 다른 의견이 기록되었습니다. 남길 판정을 다시 정하십시오.',
+    unchanged: '정리한 판정과 다른 의견이 새로 기록되면 다시 정리할 수 있습니다.',
+  },
   undoAutomaticHint:
     '되돌리면 이 확정 전에 사람이 확정한 판정이 다시 적용되고, 없으면 재검 대기가 됩니다. 사람이 판단한 사진은 모델의 자동 합격으로 돌아가지 않습니다. 모델이 불합격으로 본 사진의 합격을 되돌리면 자동 불합격으로 돌아갑니다. 판정 근거가 바뀌어 재검토가 필요한 사진도 재검 대기가 됩니다. 되돌린 기록은 남습니다.',
   undoing: '되돌리는 중…',
   dismiss: '닫기',
   undone: '확정을 되돌렸습니다. 이 사진은 다시 재검 대기이며, 되돌린 기록이 남았습니다.',
   undoAutomatic: '확정을 되돌렸습니다. 자동 판정으로 돌아갔으며 되돌린 기록이 남았습니다.',
+  /** 되살아난 합격이 두 사람 확인을 다시 기다린다. 적용되었다고 하지 않는다. */
+  undoRestoredWaiting:
+    '확정을 되돌렸습니다. 앞선 합격 판정이 두 사람 확인을 기다리므로 이 사진은 재검입니다. 되돌린 기록이 남았습니다.',
   undoRestored:
     '확정을 되돌렸습니다. 이 확정 전에 사람이 확정한 판정이 다시 적용되었으며 되돌린 기록이 남았습니다.',
   auditTitle: '확정 기록',
