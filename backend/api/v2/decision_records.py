@@ -984,12 +984,13 @@ def decision_response(request, project, rows, limit, format):
     stops = _stops(project, rows, modes)
     for row in rows:
         restore_sorting(row, directory, modes)
+        ended = pass_stops.ended(row)   # asked of the record as it is kept: ``show_verdict`` changes its history
         if isinstance(row.get("overrideHistory"), list):
             row["overrideHistory"] = shown_history(row["overrideHistory"])
         if review_state is None and row.get("source") in ("run", "watch") and row.get("humanVerdict"):
             review_state = store.metadata(project)[0]
         show_verdict(row, review_state)
-        if row.get("verdict") == "재검" and not getattr(request.state, "blind_reader", None) and pass_stops.ended(row):
+        if ended and row.get("verdict") == "재검" and not getattr(request.state, "blind_reader", None):
             row[pass_stops.RECORDED] = "합격"
         for key in ("partCheck", *OWN_FACTS):
             row.pop(key, None)

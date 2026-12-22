@@ -1222,7 +1222,8 @@ def test_no_inspected_photo_is_a_pass_while_a_defect_opinion_stands(kind):
     ("repeat_reject", [("source_rejected",), ("decide", "bob", "OK")], "OK"),
     ("repeat_reject", [("decide", "bob", "OK"), ("settle", MANAGER, "OK")], "OK"),
     ("repeat_reject", [("undo", "bob"), ("settle", MANAGER, "OK")], None),
-    ("repeat_reject", [("undo", "bob"), ("settle", MANAGER, "OK"), ("undo", "alice")], "OK"),
+    ("repeat_reject", [("undo", "bob"), ("settle", MANAGER, "OK"), ("undo", "alice")], None),   # no undo makes a pass
+    ("repeat_reject", [("undo", "bob"), ("settle", MANAGER, "OK"), ("undo", "alice"), ("decide", "bob", "OK")], "OK"),
     ("repeat_reject_stand_in", [("decide", "process-token", "OK")], "OK"),
     ("repeat_reject_stand_in", [("decide", "bob", "OK")], None),
     ("repeat_reject_unnamed", [("undo", None)], None), ("repeat_reject_unnamed", [("decide", None, "OK")], None),

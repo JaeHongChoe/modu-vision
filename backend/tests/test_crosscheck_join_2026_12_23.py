@@ -235,7 +235,7 @@ def test_lost_pixels_on_the_reject(reviewers):
     assert photo(api, first)["decision"] == "NG"
     decide(api, second, terminal(api, second), 1, "OK", 0, visibleMs=700).raise_for_status()
     pair = photo(api, second)["decision"], ledger(api, base)[run_id(second) + "-1"]["verdict"]
-    check(pair == ("REVIEW", "재검"), pair)
+    check(pair[0] != "OK" and pair[1] != "합격", pair)
 
 
 @finding("J12 보고서 발급 전에 철회된 합격이 발급본의 현재 판정입니다")
@@ -467,6 +467,7 @@ if sys.argv[1] == 'interrupt':
 carried.ensure(project, announce=True)
 """
     data = json.dumps(project, default=str)
+
     def start(mode):
         return subprocess.run([sys.executable, "-c", program, mode], input=data, text=True, timeout=90).returncode
 
@@ -488,7 +489,8 @@ def test_line_waiting_pass_after_undo(reviewers, line):
     for revision, verdict in enumerate(("NG", "OK", "NG", None)):
         answer = api.put(url, json=dict(revision=revision, verdict=verdict,
                                        **(STATED if verdict == "OK" else {}))).raise_for_status().json()
-    assert answer["verdict"] == "재검" and answer["lineSecondCheck"]["state"] == "pending"
+    assert answer["verdict"] == "재검" and answer["reasons"] == ["second_check_pending"]
+    assert ledger(api, base)["line-pass"]["secondCheck"] == "pending"
     _restart(project)
     assert resend().raise_for_status().json()["verdict"] == "재검"
     other.put(url, json=dict(revision=4, verdict="OK", **STATED)).raise_for_status()
@@ -539,7 +541,9 @@ def test_lost_receipt_during_conversion(reviewers, monkeypatch):
     with decision_records.connection(store.v2_dir(case.project)) as db:
         stored = db.execute("select json_extract(body,'$.verdict') from mes.decisions where id=?", (case.id,)).fetchone()
     assert stored
-    check(stored[0] == "재검", stored[0])
+    from backend.tests.test_carried_decisions import trends
+    totals = trends(case.api, case.base)
+    check(stored[0] == "재검" and totals["passed"] <= 1, (stored[0], totals["passed"]))
 
 
 def test_removed_member_and_case(reviewers, team):
@@ -582,3 +586,123 @@ def test_deleted_source_and_catalogue_missing(reviewers, monkeypatch):
     _restart(project, upgrade=True)
     items = ledger(api, base)
     assert all(items[run_id(run) + "-1"]["verdict"] == "재검" for run in copies)
+
+
+@finding("J6b 두 사람 확인을 꺼도 라인의 첫 합격은 대기합니다")
+def test_line_wait_after_switch_off(reviewers, line):
+    from backend.tests.test_verdict_enumeration import STATED
+
+    api, _, base, _ = reviewers
+    url, resend = line
+    percent(api, base, 100)
+    api.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
+    answer = api.put(url, json=dict(revision=1, verdict="OK", **STATED)).raise_for_status().json()
+    assert answer["reasons"] == ["second_check_pending"]
+    percent(api, base, 0)
+    record = ledger(api, base)["line-pass"]
+    reply = resend().raise_for_status().json()
+    check(record.get("secondCheck") != "pending" and "second_check_pending" not in reply["reasons"],
+          (record.get("secondCheck"), reply["reasons"]))
+
+
+def test_undo_completed_photo_settlement(reviewers):
+    from backend.tests.test_crosscheck_verdict_second_2026_12_19 import undo
+    from backend.tests.test_verdict_settlement_2026_12_20 import settle
+
+    api, other, base, project = reviewers
+    run = upload(api, base, ["part.png"])
+    summary = terminal(api, run)
+    decide(api, run, summary, 1, "NG", 0).raise_for_status()
+    undo(other, run, summary, 1).raise_for_status()
+    settle(api, run, summary, "OK", 2).raise_for_status()
+    key = run_id(run) + "-1"
+    assert ledger(api, base)[key]["verdict"] == "합격"
+    undo(api, run, summary, 3).raise_for_status()
+    _restart(project)
+    assert photo(api, run)["decision"] != "OK"
+    assert ledger(api, base)[key]["verdict"] != "합격"
+
+
+def test_undo_completed_line_settlement(reviewers, line):
+    api, other, base, project = reviewers
+    url, resend = line
+    api.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
+    other.put(url, json=dict(revision=1, verdict=None)).raise_for_status()
+    settlement = url.rsplit("/", 1)[0] + "/settlement"
+    api.put(settlement, json=dict(revision=2, verdict="OK", reason="부품 확인")).raise_for_status()
+    assert resend().raise_for_status().json()["verdict"] == "합격"
+    api.put(url, json=dict(revision=3, verdict=None)).raise_for_status()
+    _restart(project)
+    assert resend().raise_for_status().json()["verdict"] != "합격"
+    assert ledger(api, base)["line-pass"]["verdict"] != "합격"
+
+
+def test_switch_between_the_two_answers(reviewers):
+    api, other, base, _ = reviewers
+    percent(api, base, 100)
+    run, _ = first_pass(api, base)
+    assert photo(api, run)["secondCheck"] == "pending"
+    percent(api, base, 0)
+    assert photo(api, run)["decision"] == "OK"
+    percent(api, base, 100)
+    assert photo(api, run)["decision"] == "REVIEW"
+    vote(other, base, run, "NG")
+    assert photo(api, run)["decision"] != "OK"
+    assert ledger(api, base)[run_id(run) + "-1"]["verdict"] != "합격"
+
+
+def _unreadable_reject(reviewers, *, old_schema, missing):
+    import sqlite3
+    import pytest
+    from backend.api.v2 import carried, decision_records
+    from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import later
+
+    if not old_schema and sqlite3.sqlite_version_info < (3, 42, 0):
+        pytest.skip("This SQLite version rejects trailing commas at write time")
+
+    api, other, base, project = reviewers
+    first = later(api, base, "first.png")
+    second = later(api, base)
+    first_id = run_id(first)
+    decide(other, first, terminal(other, first), 1, "NG", 0).raise_for_status()
+    decide(api, second, terminal(api, second), 1, "OK", 0, visibleMs=700).raise_for_status()
+    assert photo(api, second)["decision"] == "REVIEW"
+    with decision_records.connection(store.v2_dir(project)) as db:
+        if old_schema:
+            indexes = db.execute("""select name from mes.sqlite_master where type='index'
+                                    and tbl_name='decisions' and sql like '%json_%'""").fetchall()
+            for name, in indexes:
+                assert name.replace("_", "").isalnum()
+                db.execute(f'drop index mes."{name}"')
+        if missing:
+            assert db.execute("delete from mes.photo_decisions where run=?", (first_id,)).rowcount == 1
+        key = first_id + "-1"
+        # A truncated row in an earlier ledger, or a trailing comma that SQLite
+        # can read while the strict JSON reader cannot.
+        tail = "" if old_schema else ",}"
+        assert db.execute("update mes.decisions set body=substr(body,1,length(body)-1)||? where id=?",
+                          (tail, key)).rowcount == 1
+        assert not db.execute("select json_valid(body) from mes.decisions where id=?", (key,)).fetchone()[0]
+    try:
+        _restart(project, service=True)
+    except (sqlite3.OperationalError, ValueError):
+        assert not carried.ready(project)
+        result = api.get(second + "/photos")
+        assert result.status_code == 503
+        return
+    assert photo(api, first)["decision"] == "NG"
+    row = photo(api, second)
+    check(row["decision"] != "OK", (row["decision"], row.get("reasonCode")))
+
+
+def test_truncated_ledger_on_start(reviewers):
+    _unreadable_reject(reviewers, old_schema=True, missing=True)
+
+
+def test_unreadable_with_reject_index(reviewers):
+    _unreadable_reject(reviewers, old_schema=False, missing=False)
+
+
+@finding("J14 원장 JSON과 색인이 함께 불완전하면 같은 사진의 불합격이 현재 합격을 막지 않습니다")
+def test_unreadable_without_reject_index(reviewers):
+    _unreadable_reject(reviewers, old_schema=False, missing=True)

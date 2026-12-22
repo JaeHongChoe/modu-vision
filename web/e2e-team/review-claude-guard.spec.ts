@@ -128,14 +128,24 @@ test('가려진 불합격을 검사자가 화면에서 합격으로 덮어쓰지
     expect(response.request().postDataJSON()).toMatchObject({ decision: 'OK', override: true });
 
     const counts = (await request(run)).counts;
-    const disputes = (await request(base + '/review/disagreements')).items;
+    const row = (await request(run + '/photos')).items.find((item: Row) => item.id === photo.id);
     test.info().annotations.push({
       type: 'recorded',
-      description: JSON.stringify({ status: response.status(), counts, disputes: disputes.length }),
+      description: JSON.stringify({
+        status: response.status(),
+        counts,
+        needsReview: row?.needsReview,
+        disputedDecision: row?.disputedDecision,
+        disputedOpinion: row?.disputedOpinion,
+      }),
     });
-    // B2: 일반 확정 경로의 합격은 가려진 불합격 위에서 다른 의견으로 남는다. 합격은 세지 않고 이견이 생긴다.
+    // B2: 일반 확정 경로의 합격은 가려진 불합격 위에서 다른 의견으로 남는다. 합격은 세지 않고, 사진은 사람을
+    // 기다리며 불합격과 그 위의 합격 의견을 함께 기록한다. 이견은 사진의 기록에 남는다.
+    // (/review/disagreements는 두 사람 확인 목록의 결과만 담으므로 여기서 읽지 않는다. adjusted by the worker)
+    expect(response.status()).toBe(200);
     expect(counts.OK ?? 0).toBe(0);
-    expect(disputes.length).toBe(1);
+    expect(row?.needsReview).toBe(true);
+    expect([row?.disputedDecision, row?.disputedOpinion]).toEqual(['NG', 'OK']);
   } finally {
     await people.close();
     rmSync(work, { recursive: true, force: true });

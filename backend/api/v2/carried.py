@@ -1643,9 +1643,11 @@ def ensure(project, *, stop=None, announce=False):
 def index_gaps(db, deleted=()):
     """R6-18. The inspections whose person's decision that stands in the ledger is missing from the index of
     decisions (or stands there with another word). Compared at each start: such an inspection is read again, so
-    a reject the index lost still weighs on the same picture. One pass over the ledger."""
+    a reject the index lost still weighs on the same picture. One pass over the ledger; a record that cannot be read
+    says nothing here (it is a pass nowhere) and does not keep the project from being compared."""
     found = {run for (run,) in db.execute("""
-        select distinct json_extract(d.body,'$.runId') from mes.decisions d
+        select distinct json_extract(d.body,'$.runId')
+        from (select case when json_valid(body) then body end as body from mes.decisions) d
         where json_extract(d.body,'$.source') in ('run','watch')
           and json_extract(d.body,'$.humanVerdict') is not null
           and json_extract(d.body,'$.decisionSourceRun') is null
