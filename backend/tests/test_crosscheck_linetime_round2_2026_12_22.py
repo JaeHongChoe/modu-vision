@@ -569,6 +569,8 @@ def test_previous_note_stalls_other_answer(line, recorder, monkeypatch):
         evaluating = threading.Event()
         finish = threading.Event()
         held = threading.Event()
+        arrived = threading.Event()
+        let_go = threading.Event()
 
         def inside():
             evaluating.set()
@@ -578,6 +580,8 @@ def test_previous_note_stalls_other_answer(line, recorder, monkeypatch):
             with recorder._ready:
                 held.set()
                 time.sleep(.6)
+                arrived.wait(5)  # however slow the server is: only an answer that waits for the lock comes after it
+                let_go.set()
 
         line.act.during = inside
 
@@ -590,7 +594,7 @@ def test_previous_note_stalls_other_answer(line, recorder, monkeypatch):
             async with httpx.AsyncClient(base_url=ORIGIN, transport=httpx.ASGITransport(app=line.app)) as client:
                 start = time.perf_counter()
                 task = asyncio.create_task(client.post(
-                    line.base + "/models/operating/infer?timeoutSeconds=0.3",
+                    line.base + "/models/operating/infer?timeoutSeconds=30",
                     headers={"Authorization": "Bearer " + line.key},
                     files={"file": ("probe.png", png(), "image/png")}))
                 if not await asyncio.to_thread(evaluating.wait, 5):
@@ -603,10 +607,12 @@ def test_previous_note_stalls_other_answer(line, recorder, monkeypatch):
                 await send(dict(type="http.response.body", body=b"{}"))
                 response = await task
                 elapsed = time.perf_counter() - start
+                while_held = not let_go.is_set()
+                arrived.set()
                 thread.join(5)
                 if valid(response) != ["low_confidence"]:
                     pytest.fail("unexpected verdict")
-                return elapsed
+                return elapsed, while_held
 
         with monkeypatch.context() as patch:
             if not observe:
@@ -616,8 +622,7 @@ def test_previous_note_stalls_other_answer(line, recorder, monkeypatch):
 
     valid(line.send())
     recorder.flush()
-    off, on = run(False), run(True)
+    (off, _), (on, while_held) = run(False), run(True)
     print("shared loop off/on (ms)", round(1000 * off, 3), round(1000 * on, 3))
-    if off >= .3:
-        pytest.fail("baseline exceeded deadline")
-    assert on < .3
+    assert while_held, "the answer came only after the writer let go of the lock"
+    assert on < off + .3  # half of the time for which the writer holds the lock at least

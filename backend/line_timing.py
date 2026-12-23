@@ -535,8 +535,9 @@ def read(projects_dir, project, since, until=None):
                 else:
                     gaps.append((*_minute(note["at"]), "unwritten"))
             known = bool(rows) or db.execute("select 1 from requests where project=? limit 1", (project,)).fetchone() is not None
-            # An arrival or an interval that is no number could lie anywhere: then it touches every period.
-            if db.execute("select 1 from requests where project=? and typeof(at)!='real' limit 1", (project,)).fetchone():
+            # An arrival that is no moment, or an interval that is none, could lie anywhere: then it touches every period.
+            if db.execute("select 1 from requests where project=? and (typeof(at)!='real' or at>=1e12) limit 1",
+                          (project,)).fetchone():
                 gaps.append((since, until, "unwritten"))
             for gap in db.execute("select start,end,reason from gaps where project in ('',?)", (project,)):
                 gaps.append(gap if _number(gap[0]) and _number(gap[1]) and gap[2] in GAPS else (since, until, "unwritten"))
@@ -556,6 +557,7 @@ def _number(value):
 
 def _usable(note):
     return (_number(note["ms"]) and note["outcome"] in OUTCOMES and isinstance(note["key"], str)
+            and note["commissioning"] in (0, 1)
             and all(note[name] is None or _number(note[name]) for name in ("deadline", "slotMs"))
             and (note["reason"] is None or isinstance(note["reason"], str)))
 

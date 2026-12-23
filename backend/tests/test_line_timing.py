@@ -712,7 +712,7 @@ def test_a_damaged_file_is_said_and_answers_go_on(line):
 
 
 @pytest.mark.parametrize("damage", ["outcome='nothing'", "ms='soon'", "deadline=9e999", "reason=x'ff'", "key=x'ff'",
-                                    "outcome=cast(x'ff' as text)"])
+                                    "outcome=cast(x'ff' as text)", "commissioning='x'"])
 def test_a_note_that_cannot_be_used_is_left_out_and_named(line, damage):
     for _ in range(3):
         line.send()
@@ -730,6 +730,8 @@ def test_a_note_that_cannot_be_used_is_left_out_and_named(line, damage):
 
 
 @pytest.mark.parametrize("damage", ["update requests set at='x'||at where id=(select id from requests limit 1)",
+                                    "update requests set at=1e12 where id=(select id from requests limit 1)",
+                                    "update requests set at=9e999 where id=(select id from requests limit 1)",
                                     "insert into gaps select '',at,at,'nothing' from requests limit 1",
                                     "insert into gaps values('','a','b','cut')"])
 def test_a_note_or_mark_that_cannot_be_placed_makes_the_whole_period_incomplete(line, damage):
