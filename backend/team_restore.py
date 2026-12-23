@@ -673,7 +673,11 @@ def _tell_again(root):
 
     A record that it was last told as no pass is told again: it can have been told a pass since. One that it was told
     as a pass is not: the newer revision would overwrite a reject that it got since. A notice that waits as no pass gets
-    a revision above everything the original server has sent, or the receiver would drop it as an older one."""
+    a revision above everything the original server has sent, or the receiver would drop it as an older one. Every other
+    waiting notice is marked: what it says is known when it leaves, and as a pass it keeps its number
+    (``decision_records.RESTORED``). One that an earlier version queued without a number gets the lowest."""
+    from backend.api.v2.decision_records import RESTORED
+
     passes = "('합격','OK')"
     for path in sorted(_decision_stores(root)):
         if path.is_symlink() or not path.is_file():
@@ -685,8 +689,20 @@ def _tell_again(root):
                     db.execute(f"update notice_told set sure=0 where verdict not in {passes}")
                     db.execute(f"""update notice_told set sure=1 where verdict in {passes}
                                    and coalesce(queued,0) not in (select id from outbox)""")
-                if "decision_revisions" not in tables:
+                if "outbox" not in tables:
                     continue
+                columns = {row[1] for row in db.execute("pragma table_info(outbox)")}
+                for column in ("revision integer", "sent text"):   # an outbox of an earlier version
+                    if column.split()[0] not in columns:
+                        db.execute(f"alter table outbox add column {column}")
+                db.execute("create table if not exists decision_revisions(id text primary key, revision integer not null)")
+                notices = """(select id as oid,json_extract(body,'$.decisionId') as decision
+                              from (select id,case when json_valid(body) then body end as body from outbox)
+                              where json_extract(body,'$.type') is null and json_extract(body,'$.decisionId') is not null)"""
+                db.execute(f"""update outbox set revision=1 where revision is null and id in (
+                    select max(oid) from {notices} where decision not in (select id from decision_revisions) group by decision)""")
+                db.execute(f"insert or ignore into decision_revisions select decision,1 from {notices}")
+                db.execute(f"update outbox set sent=? where id in (select oid from {notices})", (RESTORED,))
                 waiting = db.execute(f"""select n.oid,r.id,r.revision from (select id as oid,revision,
                         case when json_valid(body) then body end as body from outbox) n
                     join decision_revisions r on r.id=json_extract(n.body,'$.decisionId') and r.revision=n.revision

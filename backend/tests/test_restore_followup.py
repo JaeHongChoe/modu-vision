@@ -29,6 +29,7 @@ from backend.tests.test_notice_follow_2026_12_23 import announced, drain, told
 from backend.tests.test_one_verdict_at_every_exit import PASS, REJECT, Case, _undo, rejected_elsewhere
 from backend.tests.test_operating_model import mark_designated
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
+from backend.tests.test_waiting_pass_outputs_2026_12_22 import percent
 
 SENTENCE = "판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오."
 STOPPED = "복원 또는 데이터 폴더 이동 뒤 중지되었습니다. 폴더 승인을 다시 받은 뒤 시작하십시오."
@@ -274,6 +275,96 @@ def test_a_told_pass_that_stands_no_more_is_corrected_after_a_restore(reviewers,
     drain(case)
     verdicts = told(case, before)
     assert verdicts and PASS not in verdicts
+
+
+def waiting_pass(reviewers, monkeypatch):
+    """A person's pass is sent once. The receiver has it and does not confirm it: the notice waits to be tried again."""
+    case = Case(reviewers, monkeypatch).by_person()
+    case.record_id = case.id
+    case.receiver.status = 503
+    drain(case)
+    assert told(case) == [PASS]
+    return case
+
+
+def tried_again(case):
+    """The receiver answers, and what waits is due."""
+    case.receiver.status = 204
+    with decision_records.connection(case.receiver.directory) as db:
+        db.execute("update mes.outbox set due=0")
+    drain(case)
+
+
+def restored_elsewhere(case, archive, target):
+    """A real restore of the archive. The receiver is registered again, and the case goes on on the restored server."""
+    root = Path(case.project["project_dir"]).parent.parent
+    team_restore.restore(target, archive)
+    case.receiver.directory = target / case.receiver.directory.relative_to(root)
+    drain(case)   # nothing leaves without an address
+    with decision_records.connection(case.receiver.directory) as db:
+        assert db.execute("update mes.hook set url='',secret=''").rowcount == 1
+
+
+def held_by_receiver(case):
+    """What the receiver holds of the record: it follows the highest number and drops everything else."""
+    newest = None
+    for notice in case.receiver.sent:
+        if notice.get("decisionId") == case.id and (newest is None or notice["noticeRevision"] > newest["noticeRevision"]):
+            newest = notice
+    return newest["verdict"]
+
+
+@pytest.mark.parametrize("left", ("same text", "another text", "no number"))
+def test_a_pass_that_waited_in_the_backup_does_not_replace_a_reject_told_since(left, reviewers, monkeypatch, tmp_path_factory):  # noqa: F811
+    case, folder = waiting_pass(reviewers, monkeypatch), tmp_path_factory.mktemp("elsewhere")
+    with decision_records.connection(case.receiver.directory) as db:
+        if left == "another text":   # an earlier version tried it, and this one writes the notice otherwise
+            db.execute("update mes.outbox set sent='text of an earlier version'")
+        elif left == "no number":   # a version that numbered nothing
+            db.execute("update mes.outbox set sent=null,revision=null")
+            db.execute("delete from mes.decision_revisions")
+    team_restore.backup(Path(case.project["project_dir"]).parent.parent, folder / "backup.tar.gz")
+
+    tried_again(case)   # the original server goes on: the pass arrives, then a person rejects the photo
+    assert held_by_receiver(case) == PASS
+    _undo(case.api, case, 1)
+    photo, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
+    answer(case.api, case.run, case.api.get(case.run).json(), 1, "NG", photo["decisionRevision"]).raise_for_status()
+    drain(case)
+    assert held_by_receiver(case) == REJECT
+
+    before = len(case.receiver.sent)
+    restored_elsewhere(case, folder / "backup.tar.gz", folder / "restored")
+    assert len(case.receiver.sent) == before
+    case.receiver.status = 503   # tried more than once, and the text changes in between
+    for text in ("first", "second"):
+        with decision_records.connection(case.receiver.directory) as db:
+            db.execute("update mes.outbox set due=0")
+            db.execute("update mes.decisions set body=json_set(body,'$.modelDisplayName',?) where id=?", (text, case.id))
+        drain(case)
+    tried_again(case)
+    late = case.receiver.sent[before:]
+    assert held_by_receiver(case) == REJECT, late
+    assert [n["verdict"] for n in late] == [PASS] * 3 and len({n["noticeRevision"] for n in late}) == 1
+    with decision_records.connection(case.receiver.directory) as db:
+        assert not db.execute("select count(*) from mes.outbox").fetchone()[0]
+
+
+@pytest.mark.parametrize("stopped", (rejected_elsewhere, lambda case: percent(case.api, case.base, 100)),
+                         ids=("the picture is rejected", "a second person is asked"))
+def test_a_waiting_pass_that_stands_no_more_corrects_the_receiver_after_a_restore(stopped, reviewers, monkeypatch, tmp_path_factory):  # noqa: F811
+    """The receiver has the pass under the number of the waiting notice. What leaves now is no pass, and needs a higher one."""
+    case, folder = waiting_pass(reviewers, monkeypatch), tmp_path_factory.mktemp("elsewhere")
+    stopped(case)
+    with decision_records.connection(case.receiver.directory) as db:
+        number, = {n["noticeRevision"] for n in case.receiver.sent if n.get("decisionId") == case.id}
+        assert db.execute("select count(*) from mes.outbox where revision=? and json_extract(body,'$.decisionId')=?",
+                          (number, case.id)).fetchone()[0] == 1, "the notice of the pass is still the one that waits"
+    team_restore.backup(Path(case.project["project_dir"]).parent.parent, folder / "backup.tar.gz")
+    assert held_by_receiver(case) == PASS
+    restored_elsewhere(case, folder / "backup.tar.gz", folder / "restored")
+    tried_again(case)
+    assert held_by_receiver(case) == "재검"
 
 
 def test_an_alert_raised_before_the_receiver_is_back_is_kept(two_projects, tmp_path, monkeypatch):

@@ -1739,10 +1739,18 @@ def _next_notice(db, now, decisions):
     return None
 
 
+# In the place of ``outbox.sent``: the notice waited in a backup that was restored (``team_restore._tell_again``). The
+# original server can have delivered it since, and a person's reject after it. As a pass it leaves under the number it
+# had, however often it is tried and whatever else its text says, so that a receiver with anything newer drops it. As no
+# pass it gets a new number, or a receiver that has the pass under this one would keep the pass.
+RESTORED = "restored"
+
+
 def _claim(db, oid, attempts, notice):
     """The last look before a decision notice is handed to the network, inside the ledger's write lock: the
     revision to send it under, or None when it is not sent (a newer revision exists, or the queue was
-    cleared). One revision never stands for two contents: a retry that says something else gets a new one."""
+    cleared). One revision never stands for two contents: a retry that says something else gets a new one.
+    The exception is a notice that waited in a restored backup (``RESTORED``)."""
     row = db.execute("select revision,sent from mes.outbox where id=? and attempts=?", (oid, attempts)).fetchone()
     if row is None:
         return None
@@ -1751,9 +1759,10 @@ def _claim(db, oid, attempts, notice):
         _discard(db, oid, attempts, "superseded")
         return None
     content = hashlib.sha256(json.dumps(notice, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    if sent is not None and sent != content:
+    kept = sent == RESTORED and notice.get("verdict") in ("합격", "OK")
+    if sent is not None and sent != content and not kept:
         revision = _new_revision(db, notice["decisionId"])
-    db.execute("update mes.outbox set revision=?,sent=?,held=0 where id=?", (revision, content, oid))
+    db.execute("update mes.outbox set revision=?,sent=?,held=0 where id=?", (revision, sent if kept else content, oid))
     return revision
 
 

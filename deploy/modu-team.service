@@ -24,11 +24,13 @@ ProtectHome=read-only
 ReadWritePaths=%h/.local/share/modu-team
 PrivateTmp=yes
 ProtectKernelTunables=yes
-ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictRealtime=yes
+# A user's service manager cannot give up capabilities: with ProtectKernelModules, ProtectKernelLogs, ProtectClock,
+# PrivateDevices, CapabilityBoundingSet, User or Group the service never starts (status 218 or 216), and this account
+# has none of the rights they take away. A new line is proven first by scripts/acceptance/installed_service.sh.
 
 [Install]
 WantedBy=default.target

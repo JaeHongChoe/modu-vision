@@ -363,3 +363,35 @@ esac
     reply = run(site, "run")
     assert f"device={device}" in reply.stdout.splitlines(), reply.stderr
     assert ("검사 장치를 확인하지 못해" in reply.stderr) is (printed not in ("cuda:1", "cpu"))
+
+
+# --- Registered is not started -------------------------------------------------------------------------------------
+
+MANAGER = """case "$*" in
+    *enable*) {started} ;;
+    *ActiveState*) echo {state};;
+    *NRestarts*) n=$(cat "$HOME/restarts" 2>/dev/null || echo 0); echo "$n"; echo $((n + {step})) > "$HOME/restarts";;
+    *ExecMainStatus*) echo 218;;
+esac
+exit 0"""
+
+
+def test_a_service_that_ends_at_once_is_no_success(site):
+    """``enable --now`` succeeds for it: systemd starts it again every five seconds, for ever."""
+    run(site, "install").check_returncode()
+    stand_in(site, "systemctl", MANAGER.format(started="true", state="activating", step=1))
+    reply = run(site, "install-service", "--port", free_port(), "--self-signed")
+    assert reply.returncode == 1, reply.stdout
+    assert "시작하지 못했습니다(종료 상태 218)" in reply.stderr and "journalctl --user -u modu-team" in reply.stderr
+    assert "접속 주소" not in reply.stdout
+
+
+def test_a_service_that_answers_is_a_success(site):
+    run(site, "install").check_returncode()
+    port = free_port()
+    listen = (f"{sys.executable} -c 'import socket, time; s = socket.create_server((\"127.0.0.1\", {port})); time.sleep(20)'"
+              " > /dev/null 2>&1 &")
+    stand_in(site, "systemctl", MANAGER.format(started=listen, state="active", step=0))
+    reply = run(site, "install-service", "--port", port, "--self-signed")
+    assert reply.returncode == 0, reply.stderr
+    assert "서버가 응답합니다." in reply.stdout and f"접속 주소: https://localhost:{port}" in reply.stdout

@@ -17,7 +17,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 SANDBOX = ("NoNewPrivileges", "UMask", "PrivateUsers", "ProtectHome", "ProtectSystem", "ReadWritePaths", "PrivateTmp", "ProtectKernelTunables",
-           "ProtectKernelModules", "ProtectControlGroups", "RestrictSUIDSGID", "LockPersonality", "RestrictRealtime")
+           "ProtectControlGroups", "RestrictSUIDSGID", "LockPersonality", "RestrictRealtime")
 
 
 def settings(text):
@@ -111,7 +111,7 @@ def test_the_installer_says_plainly_that_the_restriction_does_not_hold(tmp_path)
     assert "ProtectSystem=strict" in unit.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("answer", ["exit 226", "exit 217", "echo asked"])
+@pytest.mark.parametrize("answer", ["exit 226", "exit 217", "exit 218", "echo asked"])
 def test_a_machine_that_cannot_start_a_restricted_service_gets_one_that_starts(tmp_path, answer):
     done, unit, _ = install(tmp_path, systemd_run=answer)
     assert done.returncode == 0 and "경고" in done.stderr and "제한 없이 등록했습니다" in done.stderr
