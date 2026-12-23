@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import decision_records, inspection, live_copies, pass_stops, store
+from backend.api.v2 import decision_records, drift_watch, inspection, live_copies, pass_stops, store
 from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401  (fixture)
     KINDS, PASS, REJECT, REVIEW, floor, folders, team,
 )
@@ -29,11 +29,15 @@ from backend.tests.test_crosscheck_paths import decide, shade, stop, until
 from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evaluation_pass: autouse fixture)
     allow_exception, goodbad, model_pass, stand_in, stored_evaluation_pass,
 )
+from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
+from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
+from backend.tests.test_drift_hold_paths import hold
 from backend.tests.test_one_project_stops_no_start_2026_12_23 import MEMORY
 from backend.tests.test_pass_copy_place_2026_12_22 import (  # noqa: F401  (no_round_by_itself: autouse fixture)
     alerts, listen, no_round_by_itself, receipt, shown,
 )
 from backend.tests.test_pass_copy_publications_2026_12_22 import record, unclear  # noqa: F401  (fixture)
+from backend.tests.test_verdict_enumeration import _copy, _put_back
 
 
 def listed(project, **values):
@@ -262,6 +266,22 @@ def a_pass_in(floor, folder, kind="watch"):
     return part, file.rename(there / file.name)
 
 
+def a_pass_of_the_model(floor, monkeypatch):
+    """Only such a pass can be held by the project; a person's is not."""
+    stand_in(monkeypatch, model_pass)
+    assert allow_exception(floor.api, floor.base).status_code == 200
+    part = floor.copied("watch")
+    assert folders(floor) == [PASS]
+    return part
+
+
+def a_hold(floor, on=True):
+    if on:
+        return hold(floor.project)
+    with store.transaction(floor.project) as state:
+        del state[drift_watch.HOLD]
+
+
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("folder", [REVIEW, REJECT])
 @pytest.mark.parametrize("recorded", [False, True])
@@ -286,14 +306,17 @@ def test_a_start_puts_no_file_back_into_the_pass_folder(floor, kind, folder, rec
 
 
 def test_a_hold_of_the_project_does_not_bring_that_file_back_when_it_ends(floor, monkeypatch):  # noqa: F811
-    part, _ = a_pass_in(floor, REJECT)
+    part = a_pass_of_the_model(floor, monkeypatch)
+    file, = floor.out.rglob("*.png")
+    (there := file.parent.with_name(REJECT)).mkdir(exist_ok=True)
+    file.rename(there / file.name)
     a_start(floor.project)
-    settings, held = live_copies._settings, [True]
-    monkeypatch.setattr(live_copies, "_settings", lambda project: {**settings(project), "activeModelId": None}
-                        if held else settings(project))
+    a_hold(floor)
+    assert floor.said(part) == REVIEW
     a_start(floor.project)
     assert folders(floor) == [REJECT]
-    held.clear()
+    a_hold(floor, False)
+    assert floor.said(part) == PASS
     a_start(floor.project)
     assert folders(floor) == [REJECT] and [item["state"] for item in findings(floor)] == ["elsewhere"]
 
@@ -571,3 +594,154 @@ def test_a_start_that_begins_just_before_the_rename_keeps_the_pass_out_until_its
         pass_stops.begun(key)
     live_copies.begun(floor.project)
     floor.check(part, PASS)
+
+
+# ------------------------------------------------------------------ a move that waits, and a file that lies elsewhere
+
+def a_backup(floor, part):
+    """What the project has on record now: the ledger with its list and its queue, and the inspection with its receipt."""
+    return [(file, _copy(file)) for file in (store.v2_dir(floor.project) / decision_records.FILE,
+                                             inspection.home(floor.project) / part.id / "run.sqlite")]
+
+
+def restored(floor, backup):
+    for file, kept in backup:
+        _put_back(kept, file)
+    _restart(floor.project)
+
+
+def while_the_folder_is_away(floor, work):
+    away = floor.out.rename(floor.out.with_name("away"))
+    work()
+    live_copies.settle(floor.project, wait=None, join=True)
+    away.rename(floor.out)
+
+
+def waiting(floor):
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        return db.execute("select target from mes.live_copy_returns where state in ('pending','failed')").fetchall()
+
+
+def stays_until_a_person_confirms(floor, part, folder):
+    for again in (a_round, a_start, a_round):
+        live_copies._compare_at.clear()
+        again(floor.project)
+        assert folders(floor) == [folder] and not waiting(floor)
+        item, = findings(floor)
+        assert (item["state"], item["place"], item["target"]) == ("elsewhere", folder, PASS)
+    floor.say(part, "OK", floor.other, override=True)
+    floor.check(part, PASS)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("listed_in,lost,lies_in", [(REVIEW, "NG", REJECT), (REJECT, None, REVIEW)])
+@pytest.mark.parametrize("first", [a_start, a_round])
+def test_a_restored_move_into_the_pass_folder_leaves_a_file_that_lies_elsewhere(  # noqa: F811
+        floor, kind, listed_in, lost, lies_in, first):
+    """The backup was taken while a confirmed pass waited for its folder. Then the file went into the pass folder, a person
+    took the pass back, and the store was restored: the record says pass, and that decision is on no record."""
+    part = floor.copied(kind)
+    if listed_in == REJECT:
+        floor.say(part, "NG")
+        floor.check(part, REJECT)
+    backup = []
+
+    def confirmed():
+        floor.say(part, "OK")
+        live_copies.settle(floor.project, wait=None, join=True)
+        backup.extend(a_backup(floor, part))
+    while_the_folder_is_away(floor, confirmed)
+    assert backup[0][1].execute("select target,state in ('pending','failed') from live_copy_returns").fetchall() == [(PASS, 1)]
+    a_round(floor.project)
+    floor.check(part, PASS)
+    floor.say(part, lost)
+    floor.check(part, lies_in)
+    restored(floor, backup)
+    assert floor.said(part) == PASS and folders(floor) == [lies_in]
+    first(floor.project)
+    stays_until_a_person_confirms(floor, part, lies_in)
+
+
+@pytest.mark.parametrize("backed_up", ["the move out of the pass folder waited", "the file was moved out"])
+def test_a_restored_hold_does_not_bring_a_rejected_file_back_when_it_ends(floor, monkeypatch, backed_up):  # noqa: F811
+    """Not in one step into the pass folder, and not in two: first to the folder of the hold and then back with its end."""
+    part, backup = a_pass_of_the_model(floor, monkeypatch), []
+
+    def the_hold_begins():
+        a_hold(floor)
+        live_copies._compare_at.clear()
+        a_round(floor.project)
+        backup.extend(a_backup(floor, part))
+    if backed_up == "the file was moved out":
+        the_hold_begins()
+        assert folders(floor) == [REVIEW]
+    else:
+        while_the_folder_is_away(floor, the_hold_begins)
+        assert waiting(floor) == [(REVIEW,)]
+    floor.say(part, "NG")
+    live_copies.settle(floor.project, retry=True, wait=None)
+    assert folders(floor) == [REJECT]
+    restored(floor, backup)
+    a_start(floor.project)
+    assert folders(floor) == [REJECT]
+    a_hold(floor, False)
+    stays_until_a_person_confirms(floor, part, REJECT)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_pass_confirmed_while_the_folder_is_away_goes_there_when_it_is_back(floor, kind):  # noqa: F811
+    """The ordinary case: the list knows of the reject, so the file lies where the list says."""
+    part = floor.copied(kind)
+    floor.say(part, "NG")
+    floor.check(part, REJECT)
+    while_the_folder_is_away(floor, lambda: floor.say(part, "OK"))
+    assert waiting(floor) == [(PASS,)] and folders(floor) == [REJECT]
+    a_round(floor.project)
+    floor.check(part, PASS)
+
+
+def test_a_move_that_a_stop_kept_off_the_record_is_shown_when_the_photo_passes_again(floor, monkeypatch):  # noqa: F811
+    """The same without a restore: the file was moved, and the server stopped before the list knew. The list cannot tell
+    this from a lost decision."""
+    part = floor.copied("watch")
+
+    def stopped(*args):
+        raise sqlite3.OperationalError("the server stopped here")
+    with monkeypatch.context() as patch:
+        patch.setattr(live_copies, "_record", stopped)
+        floor.say(part, "NG")
+        live_copies.settle(floor.project, wait=None, join=True)
+    assert folders(floor) == [REJECT]
+    floor.say(part, "OK")
+    live_copies.settle(floor.project, wait=None, join=True)
+    stays_until_a_person_confirms(floor, part, REJECT)
+
+
+def test_a_move_the_drive_did_not_confirm_is_on_record_and_no_finding(floor, monkeypatch):  # noqa: F811
+    part = floor.copied("watch")
+
+    def fails(*files):
+        raise OSError(5, "the drive did not confirm")
+    with monkeypatch.context() as patch:
+        patch.setattr(live_copies, "_flush", fails)
+        floor.say(part, "NG")
+        live_copies.settle(floor.project, wait=None, join=True)
+    assert folders(floor) == [REJECT]
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+
+
+def test_a_change_of_the_second_check_follows_no_file_that_list_and_receipt_place_apart(floor, monkeypatch):  # noqa: F811
+    """Only the ledger was lost: the receipt of the inspection still knows of the reject. That is no confirmation."""
+    part = floor.copied("watch")
+    floor.say(part, "NG")
+    floor.check(part, REJECT)
+    with monkeypatch.context() as patch:
+        patch.setattr(live_copies, "take_back", lambda *args, **kwargs: False)
+        floor.say(part, "OK")
+    listed(floor.project, label=REVIEW)
+    for value in (100, 0):
+        percent(floor.api, floor.base, value)
+        live_copies.settle(floor.project, wait=None, join=True)
+        assert folders(floor) == [REJECT]
+    stays_until_a_person_confirms(floor, part, REJECT)
