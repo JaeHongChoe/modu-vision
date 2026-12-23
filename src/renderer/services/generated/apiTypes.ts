@@ -2349,6 +2349,25 @@ export type LabelAgreementView = {
   bookVersion?: number;
 };
 
+export type LabelChangePerson = {
+  changedBy: string | null;
+  confirmedBy: string | null;
+  count: number;
+};
+
+export type LabelChanges = {
+  since: "training" | "evaluation";
+  sinceEvaluationId?: string | null;
+  compared: number;
+  returned?: number;
+  changed: number;
+  toGood: number | null;
+  toDefect: number | null;
+  renamed: number;
+  people: Array<LabelChangePerson>;
+  openRequests: number;
+};
+
 export type LabelCheckPhoto = {
   id: string;
   name: string | null;
@@ -2409,6 +2428,13 @@ export type LabelConflict = {
   name: string;
 };
 
+export type LabelCorrection = {
+  original: OriginalLabel;
+  proposal: LabelProposal;
+  missed: boolean;
+  evaluatedLabel?: string | null;
+};
+
 export type LabelDraft = {
   id: string;
   cls: string;
@@ -2434,6 +2460,11 @@ export type LabelImport = {
   previewToken?: string | null;
   jobId?: string | null;
   folder?: string | null;
+};
+
+export type LabelProposal = {
+  kind: "label" | "no_defect" | "revise";
+  label?: string | null;
 };
 
 export type LabelQualityRequest = {
@@ -2466,6 +2497,73 @@ export type LabelRejection = {
   at: string;
   firstReviewer?: string | null;
   previousLabel?: string | null;
+};
+
+export type LabelRequestDetail = {
+  id: string;
+  photoId: string;
+  photoName: string;
+  photoAvailable: boolean;
+  revision: number;
+  original: OriginalLabel;
+  proposal: LabelProposal;
+  reason: string;
+  missed: boolean;
+  evaluatedLabel?: string | null;
+  requestedBy: string;
+  requestedAt: string;
+  state: "open" | "confirmed" | "kept" | "withdrawn" | "outdated";
+  decidedBy?: string | null;
+  decidedAt?: string | null;
+  note?: string | null;
+  mine: boolean;
+  canWithdraw: boolean;
+  originalRecord: { [key: string]: unknown };
+};
+
+export type LabelRequestInput = {
+  photos: Array<RequestedPhoto>;
+  proposal: LabelProposal;
+  reason: string;
+};
+
+export type LabelRequestPage = {
+  items: Array<LabelRequestView>;
+  total: number;
+  totals: LabelRequestTotals;
+};
+
+export type LabelRequestTotals = {
+  open: number;
+  confirmed: number;
+  kept: number;
+  withdrawn: number;
+  outdated: number;
+};
+
+export type LabelRequestView = {
+  id: string;
+  photoId: string;
+  photoName: string;
+  photoAvailable: boolean;
+  revision: number;
+  original: OriginalLabel;
+  proposal: LabelProposal;
+  reason: string;
+  missed: boolean;
+  evaluatedLabel?: string | null;
+  requestedBy: string;
+  requestedAt: string;
+  state: "open" | "confirmed" | "kept" | "withdrawn" | "outdated";
+  decidedBy?: string | null;
+  decidedAt?: string | null;
+  note?: string | null;
+  mine: boolean;
+  canWithdraw: boolean;
+};
+
+export type LabelRequestsCreated = {
+  items: Array<LabelRequestView>;
 };
 
 export type LabelSetCreateRequest = {
@@ -2659,6 +2757,8 @@ export type ManifestEvaluation = {
   partial: boolean;
   rankingAllowed: boolean;
   metrics: ComparedModel | null;
+  labelChanges?: LabelChanges | null;
+  recordedMisses?: RecordedMisses | null;
 };
 
 export type ManualCalibrationRequest = {
@@ -2911,6 +3011,15 @@ export type OrientedMetrics = {
   budgets: Array<OrientedBudget>;
 };
 
+export type OriginalLabel = {
+  label?: string | null;
+  reviewed?: boolean;
+  classes?: {
+    [key: string]: number;
+  };
+  reviewedBy?: string | null;
+};
+
 export type OriginalTransferRow = {
   projectId: string;
   projectName: string;
@@ -3131,6 +3240,18 @@ export type PhotoInfoCsvResult = {
 export type PhotoInfoField = {
   mode?: "keep" | "set" | "clear";
   value?: string | null;
+};
+
+export type PhotoLabelCheck = {
+  photoId: string;
+  photoName: string;
+  revision: number;
+  current: OriginalLabel;
+  missed: boolean;
+  evaluatedLabel?: string | null;
+  unconfirmed: boolean;
+  proposals: Array<LabelProposal>;
+  request?: LabelRequestView | null;
 };
 
 export type PhotoSearchBody = {
@@ -3502,6 +3623,19 @@ export type RecipeRequest = {
   params: { [key: string]: unknown };
 };
 
+export type RecordedMissPhoto = {
+  id: string;
+  name: string;
+  reason?: "removed" | "unlabelled" | "good" | "moved" | null;
+  unreadable?: boolean;
+};
+
+export type RecordedMisses = {
+  total: number;
+  unreadable: number;
+  photos: Array<RecordedMissPhoto>;
+};
+
 export type ReevaluateRequest = {
   source_dataset_path: string;
   task: "classification" | "detection" | "segmentation" | "anomaly";
@@ -3650,6 +3784,11 @@ export type ReportStatus = {
   error?: string | null;
 };
 
+export type RequestedPhoto = {
+  photoId: string;
+  revision: number;
+};
+
 export type ReservationReleaseRequest = {
   job_id: string;
   confirm: true;
@@ -3796,7 +3935,7 @@ export type ReviewItem = {
   claimedAt: string | null;
   claimExpiresAt: string | null;
   id: string;
-  kind: "line" | "photo" | "proposal" | "inspection" | "blocked" | "expert" | "second";
+  kind: "line" | "photo" | "proposal" | "inspection" | "blocked" | "expert" | "second" | "correction";
   group?: ReviewGroup | null;
   photoId?: string | null;
   photoName?: string | null;
@@ -3823,6 +3962,7 @@ export type ReviewItem = {
   flaggedBy?: string | null;
   at?: string | null;
   rejection?: LabelRejection | null;
+  correction?: LabelCorrection | null;
 };
 
 export type ReviewPace = {
@@ -4606,6 +4746,10 @@ export type WindowRequest = {
   seconds: number;
 };
 
+export type WithdrawInput = {
+  note?: string;
+};
+
 export type WithdrawnLinePass = {
   decisionId: string;
   name?: string | null;
@@ -4846,6 +4990,8 @@ export interface ApiRequestBody {
   "POST /api/v2/projects/{project_id}/label-imports/apply": StagedLabelApply;
   "POST /api/v2/projects/{project_id}/label-imports/folder": LabelImport;
   "PUT /api/v2/projects/{project_id}/label-quality/settings": LabelQualitySettings;
+  "POST /api/v2/projects/{project_id}/label-requests": LabelRequestInput;
+  "POST /api/v2/projects/{project_id}/label-requests/{request_id}/withdraw": WithdrawInput;
   "PATCH /api/v2/projects/{project_id}/labels": {
     name: string;
   };
@@ -5233,6 +5379,11 @@ export interface ApiResponseBody {
   "POST /api/v2/projects/{project_id}/label-drafts/similar": DraftRun;
   "GET /api/v2/projects/{project_id}/label-quality": LabelQualityView;
   "PUT /api/v2/projects/{project_id}/label-quality/settings": LabelQualitySettings;
+  "GET /api/v2/projects/{project_id}/label-requests": LabelRequestPage;
+  "POST /api/v2/projects/{project_id}/label-requests": LabelRequestsCreated;
+  "GET /api/v2/projects/{project_id}/label-requests/photo/{photo_id}": PhotoLabelCheck;
+  "GET /api/v2/projects/{project_id}/label-requests/{request_id}": LabelRequestDetail;
+  "POST /api/v2/projects/{project_id}/label-requests/{request_id}/withdraw": LabelRequestView;
   "POST /api/v2/projects/{project_id}/line-commissioning": Window;
   "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/confirmation": LineDecision;
   "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement": LineDecision;

@@ -92,6 +92,10 @@ class Detector:
             os.replace(temporary, path)
         finally:
             Path(temporary).unlink(missing_ok=True)
+        if getattr(self, "project", None):
+            # The next cut-off replaces this file. What it shows a model would have passed is recorded first.
+            from backend.api.v2 import missed_evidence
+            missed_evidence.refresh(self.project)
         return result
 
     def evaluate(self, cutoff=None):

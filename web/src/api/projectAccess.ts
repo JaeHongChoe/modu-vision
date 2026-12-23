@@ -6,6 +6,7 @@ import type {
   WebhookState,
   Action,
   Flag,
+  LabelCorrection,
   LabelRejection,
   LineConfirmation,
   LineDecision,
@@ -39,7 +40,8 @@ export type Snapshot = {
 };
 export type QueueItem = {
   id: string;
-  kind: 'photo' | 'inspection' | 'line' | 'blocked' | 'proposal' | 'expert' | 'second';
+  kind:
+    'photo' | 'inspection' | 'line' | 'blocked' | 'proposal' | 'expert' | 'second' | 'correction';
   revision?: number | null;
   originalUrl?: string | null;
   at?: string | null;
@@ -84,6 +86,9 @@ export type QueueItem = {
   sorting?: boolean;
   /** 두 번째 확인에서 반려되어 다시 확인할 사진 (반려 사유와 반려 전 이름표) */
   rejection?: LabelRejection | null;
+  /** 다른 사람이 맡긴 이름표 확인: 원래 이름표와 제안. 확정 전에는 사진이 원래 이름표를 그대로 쓴다. */
+  correction?: LabelCorrection | null;
+  flaggedBy?: string | null;
 };
 /** 맡은 지 이 시간이 지나면 서버가 맡기를 자동으로 푼다 (review_claims.CLAIM_TTL) */
 export const CLAIM_MINUTES = 30;

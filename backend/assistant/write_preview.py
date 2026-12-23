@@ -21,7 +21,7 @@ from backend.api.v2 import photo_approval
 WRITES = (
     "exclude_photos", "restore_photos", "purge_excluded", "apply_photo_info", "assign_photos", "create_label", "create_project",
     "create_snapshot", "delete_snapshot", "describe_model", "compare_models", "set_recipe", "create_inspection_report", "create_model_report",
-    "create_smart_proposal", "propagate_smart_prompt", "generate_synthetic_preview",
+    "create_smart_proposal", "propagate_smart_prompt", "generate_synthetic_preview", "ask_label_confirmation",
     "reserve_import", "import_photos", "rename_label", "delete_label",
 )
 UNAVAILABLE = "바꿀 내용을 확인할 수 없습니다. 대상을 다시 읽은 뒤 요청하십시오."
@@ -173,6 +173,32 @@ def _state(core, user, project_id):
     return project, state
 
 
+def _label_request(core, user, project_id, body):
+    """Each photo with its label now and the proposed one, checked by the same rules as the route."""
+    from backend.api.v2 import access, label_requests
+    from backend.api.v2.errors import ApiV2Error
+
+    asked = _parse(label_requests.LabelRequestInput, body)
+    project, state = _state(core, user, project_id)
+    try:
+        access.require_action(access.role(state, user), "review")
+        rows = label_requests.checked_request(project, state, asked)
+    except ApiV2Error as exc:
+        raise HTTPException(exc.status, exc.message) from None
+
+    def named(label):
+        return _quote(ROLES.get(label, label) if project["task"] == "anomaly" else label) if label else "이름표 없음"
+
+    lines = [f"사진 {_count(len(rows))}의 이름표 확인을 다른 사람에게 요청합니다."]
+    for photo, proposal, missed in rows:
+        change = (f"{named(photo.get('label'))} → {named(proposal['label'])}" if proposal["kind"] == "label"
+                  else "불량 표시를 모두 지움" if proposal["kind"] == "no_defect" else "불량 표시를 고침")
+        lines.append(f"{_quote(photo['file'])} · {change}" + (" · 모델이 찾지 못한 불량" if missed else ""))
+    lines.append("사유 · " + " ".join(asked.reason.split()))
+    lines.append("다른 사람이 확정하기 전에는 이름표가 바뀌지 않습니다.")
+    return lines
+
+
 def _label_change(core, user, name, args):
     """Count exactly the references the label routes will touch, including boxes and mask classes."""
     from backend.api.v2 import access, routes, segmentation, store
@@ -290,6 +316,8 @@ def preview(core, user, name, args, upload=None):
                      "이름표와 박스는 바뀌지 않습니다."]
     elif name in {"rename_label", "delete_label"}:
         return _label_change(core, user, name, args)
+    elif name == "ask_label_confirmation":
+        lines = _label_request(core, user, project_id, body)
     elif name == "create_label":
         lines = [f"이름표 {josa(_quote(_parse(_LabelBody, body).name.strip()), '을/를')} 추가합니다.",
                  "사진의 이름표는 바뀌지 않습니다."]

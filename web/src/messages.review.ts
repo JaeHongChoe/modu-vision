@@ -1,4 +1,3 @@
-import { particle } from './domain/josa';
 import { num } from './domain/num';
 /**
  * 확인·결과 화면의 안전하고 일정한 동작 (검토 4·7·10번, 상세 흐름 검토 6·7번).
@@ -310,19 +309,4 @@ export const assistantUx = {
   moreInfo: '자세히',
   attach: '사진 첨부',
   attachOpen: '사진 첨부 열기',
-} as const;
-
-/** 결과 화면: 놓친 불량의 이름표를 양품으로 바꾸기 전 확인 */
-export const relabelGood = {
-  bulk: (n: number) =>
-    `선택한 사진 ${n}장에 모델이 놓친 불량이 포함되어 있습니다. 모두 양품으로 바꾸면 다음 학습부터 양품으로 쓰입니다.`,
-  title: (good: string) => `놓친 불량의 이름표를 '${good}'${particle(good, '으로/로')} 바꿉니다`,
-  body: (defect: string, good: string) =>
-    `이 사진은 지금 '${defect}' 사진입니다. '${good}'${particle(good, '으로/로')} 바꾸면 모델이 놓친 불량이 학습과 평가 자료에서 빠지고, 다음 학습부터 양품으로 쓰입니다.`,
-  when: '사진을 크게 보고 실제로 양품이며 처음 이름표가 잘못 붙었다고 확인한 때에만 바꾸십시오. 판단이 어려우면 바꾸지 말고 담당자에게 확인을 요청하십시오.',
-  reason: '바꾸는 사유',
-  reasonHint: '예: 확대해 보니 이물이 아니라 조명 반사임. 두 글자 이상 적어야 바꿀 수 있습니다.',
-  minReason: 2,
-  keep: '바꾸지 않음',
-  confirm: (good: string) => `'${good}'${particle(good, '으로/로')} 변경`,
 } as const;

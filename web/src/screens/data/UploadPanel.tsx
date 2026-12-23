@@ -4,6 +4,7 @@ import { ProgressBar } from '../../components/ProgressBar';
 import { RichText } from '../../components/RichText';
 import { formatBytes } from '../../domain/format';
 import { upload as M } from '../../messages';
+import { recorded as recordedMiss } from '../../messages.labelRequests';
 import { photoWork as W } from '../../messages.photowork';
 import type { Uploader } from './useUpload';
 import { FileRows } from './FileRows';
@@ -68,7 +69,9 @@ export function UploadPanel({
   const skipped = result.skippedLines ?? [];
   // 폴더 이름을 이름표로 쓰지 않은 경우만 알린다 (이름표와 같은 이름이면 늘 하던 대로다)
   const lone = result.loneFolder?.asLabel === false ? result.loneFolder : undefined;
-  if (!result.cancelled && failed.length === 0 && skipped.length === 0 && !lone) return quota;
+  const recorded = result.recordedDefects ?? 0;
+  if (!result.cancelled && failed.length === 0 && skipped.length === 0 && !lone && !recorded)
+    return quota;
   const close = (
     <Button size="sm" onClick={uploader.dismiss}>
       {M.dismiss}
@@ -84,6 +87,7 @@ export function UploadPanel({
           <b>{M.cancelledTitle}</b> {M.cancelledBody(result.added)}
         </p>
       )}
+      {recorded > 0 && <p className="upload-lone">{recordedMiss.imported(recorded)}</p>}
       {lone && result.added > 0 && (
         <p className="upload-lone">{W.import.loneFolder(lone.name, result.added)}</p>
       )}

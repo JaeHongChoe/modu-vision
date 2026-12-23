@@ -289,13 +289,11 @@ test.describe('결과 화면', () => {
     await expect(bar.getByRole('button', { name: '폴더 검사 시작' })).toHaveClass(/primary/);
   });
 
-  test('오판정 사진의 조치는 이름표 바꾸기 하나이고, 이유와 함께 보인다', async ({ page }) => {
+  test('놓친 불량의 조치는 확인 요청 하나이고, 이유와 함께 보인다', async ({ page }) => {
     await sampleResult(page);
     const first = page.locator('article.wrong').first();
     await expect(first.locator('.why').first()).not.toBeEmpty();
-    const relabel = first.getByRole('button', { name: '이름표 바꾸기', exact: true });
-    await expect(relabel).toHaveCount(1);
-    await expect(relabel).toBeVisible();
+    await expect(first.locator('.acts').getByRole('button')).toHaveText(['확인 요청']);
     await expect(first.getByRole('button', { name: /크게 보기/ })).toBeVisible();
   });
 

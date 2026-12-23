@@ -7,6 +7,7 @@ import type { LabelDraftsApi } from './labelDrafts';
 import type { EvaluationCharts, InputIssues, InputIssueSample, LabelQueue } from './generated';
 import type { ProjectAccessApi } from './projectAccess';
 import type { LabelQualityApi } from './labelQuality';
+import type { LabelChanges, LabelRequestsApi, RecordedMisses } from './labelRequests';
 import type { AccelerationApi } from './acceleration';
 import type { EffectiveAccess, OperationsStatus, ValidationFacts } from './generated';
 import type { PassEvidence } from './passEvidence';
@@ -406,6 +407,8 @@ export interface ImportResult {
   skipped?: number;
   /** 건너뛴 파일과 이유 (화면에 보이는 문장) */
   skippedLines?: string[];
+  /** 모델이 놓친 불량으로 기록된 사진과 같아 기록된 이름표나 표시로 받은 수 */
+  recordedDefects?: number;
   /** 하위 폴더 없는 폴더 하나를 가져왔다 (ImportInput.loneFolderLabels를 준 경우) */
   loneFolder?: { name: string; asLabel: boolean };
   /** 보내지 못한 파일 (연결 오류 등). 다시 보낼 수 있다. */
@@ -568,6 +571,10 @@ export interface WrongPhoto {
   /** 0이면 확신도를 보여 주지 않는다 */
   confidence: number;
   reason: string;
+  /** 서버가 평가할 때의 양품 이름표로 정한 종류. 없으면 지금 양품 이름표와 비교한다 (domain/wrong.ts) */
+  kind?: 'missed' | 'falseAlarm' | 'other';
+  /** 모델이 답한 이름표가 지금 프로젝트에 없다 (이름을 바꾸거나 지웠다) */
+  predictionGone?: boolean;
   suspectLabel?: boolean;
   actions: { action: WrongAction; label: string }[];
   /** 학습 당시 정답과 따로 확인한 현재 자료. 이 화면에서 읽은 판만 저장한다. */
@@ -797,6 +804,10 @@ export interface Reevaluation {
   /** 0~1. 0.9 미만이면 일부 사진으로만 평가했고 순위에 쓰지 않는다 */
   coverage: number;
   partial: boolean;
+  /** 앞선 결과와 달라진 이름표. 이 기록이 없는 이전 결과는 null (0장과 구분한다) */
+  labelChanges?: LabelChanges | null;
+  /** 놓친 불량으로 기록되어 지금 이름표와 관계없이 불량으로 채점한 사진 */
+  recordedMisses?: RecordedMisses | null;
   /** 평가할 사진이 남지 않았으면 null */
   metrics: {
     total: number | null;
@@ -892,6 +903,8 @@ export interface Api {
   projectAccess?: ProjectAccessApi;
   /** 두 사람 확인의 독립 표시·일치 점수, 사람별 작업량, 불량 정의서. 서버가 제공할 때만 있다. */
   labelQuality?: LabelQualityApi;
+  /** 오판정 사진의 이름표를 다른 사람에게 확인받는 일. 서버가 제공할 때만 있다. */
+  labelRequests?: LabelRequestsApi;
   readonly capabilities: Capabilities;
   /** 사전 박스. 서버가 제공할 때만 있다. */
   readonly prelabel?: PrelabelApi;
@@ -950,7 +963,6 @@ export interface Api {
     target: string | 'unlabeled',
     onProgress?: (done: number, total: number) => void,
     revisions?: Record<string, number>,
-    reason?: string,
   ): Promise<Dataset>;
   removePhotos(projectId: string, photoIds: string[]): Promise<Dataset>;
   listDuplicates(projectId: string): Promise<DuplicateReview[]>;
@@ -1042,11 +1054,6 @@ export interface Api {
     wrongId: string,
     action: WrongAction,
     correction?: WrongPhoto['correction'],
-    /**
-     * 놓친 불량의 이름표를 양품으로 바꿀 때 사람이 적은 사유. 화면은 사유를 적고 확인해야 바꾼다.
-     * 서버가 이름표 변경 기록에 사유를 함께 남기기 전까지 http 어댑터는 보내지 않는다.
-     */
-    reason?: string,
   ): Promise<Results>;
   listTestSamples(projectId: string): Promise<Photo[]>;
   judgePhoto(projectId: string, input: JudgeInput): Promise<JudgeResult>;

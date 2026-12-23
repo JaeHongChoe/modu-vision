@@ -326,6 +326,8 @@ def migrate_all(app) -> None:
         try:
             project = _load_project_unfenced(directory)
             changed = migrate(project)
+            from . import missed_evidence
+            missed_evidence.refresh(project)
             initialize_pass_policy(project)
             reconcile_pass_policy(project)
             if ((hasattr(app.state, "team_accounts") and undesignate_unapproved(project))

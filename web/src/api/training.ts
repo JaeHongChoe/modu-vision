@@ -137,6 +137,8 @@ export interface ModelListItem {
   /** 후보 시험이 만든 모델이면 그 시험의 번호. validationOnly이면 검증 사진으로만 평가한 후보다. */
   searchId: string | null;
   validationOnly: boolean;
+  /** 놓친 불량으로 기록되었으나 학습 때 프로젝트에 없던 사진 수. 첫 결과에는 없고 비교와 다시 평가에는 들어간다. null: 세지 않았다 */
+  recordedMissesLeftOut?: number | null;
   /** 학습 당시 저장한 양품 역할입니다. 현재 프로젝트 설정만으로 추정하지 않습니다. */
   recordedClassificationMode?: 'sorting' | 'inspection' | null;
   /** 현재 양품 역할을 이 모델에 적용한 결과입니다. 시험 사진은 채점하지 않습니다. */

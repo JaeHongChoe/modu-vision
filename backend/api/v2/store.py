@@ -467,7 +467,7 @@ def edit_job(project, jid):
         entry = job_entry(project,jid)
         yield entry
         db.execute("DELETE FROM jobs WHERE id=?", (jid,))
-        photo_pages.insert_jobs(db,{jid:entry})
+        photo_pages.insert_jobs(db,{jid:entry},project)
 
 
 def metadata(project):
