@@ -30,6 +30,7 @@ import { inputAlerts, inputZone, lineKeyNames, type InputClock } from './inputAl
 import { lineChangeUnconfirmed } from '../../api/line';
 import { inspectionWork, unprocessedCount } from './inspectionWork';
 import { UnprocessedRuns } from './UnprocessedRuns';
+import { UnlinkedRejectNotice } from './UnlinkedRejectNotice';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ApiError,
@@ -686,6 +687,9 @@ function OperationalNotices({
             body={current.designationRemoval}
           />
         )
+      )}
+      {current?.unlinkedRejects && (
+        <UnlinkedRejectNotice projectId={project.id} rejects={current.unlinkedRejects} />
       )}
       <UpgradeNotices project={project} status={current} onChanged={() => status.refetch()} />
       {current?.lineCommissioning && (

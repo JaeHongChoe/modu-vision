@@ -194,13 +194,14 @@ def test_live_copy_leaves_the_pass_folder_in_the_same_operation_as_the_pass(watc
         time.sleep(1)  # several copy passes of the watch change nothing
         assert copies() == {"재검": ["a.png"]}
         return
-    # A pass rejected in its own inspection: the request that took it back also moved the copy.
-    assert copies() == {"재검": ["a.png"]}
+    # A pass rejected in its own inspection: the request that took it back also moved the copy. (Adjusted: the folder
+    # follows the verdict, so a reject is in 불합격; it was 재검.)
+    assert copies() == {"불합격": ["a.png"]}
     assert passed(api, run) == 0
     assert returns(project) == [("a.png", "sorted", "moved", reason)]
     assert api.get(base + "/operations-status").json()["passCopyIssues"] is None
     time.sleep(1)  # several copy passes of the watch change nothing
-    assert copies() == {"재검": ["a.png"]}
+    assert copies() == {"불합격": ["a.png"]}
 
 
 def test_a_pass_taken_back_while_its_copy_is_being_written_never_reaches_the_pass_folder(watching, monkeypatch):
@@ -303,7 +304,8 @@ def test_a_copy_whose_folder_cannot_be_reached_waits_and_leaves_when_it_can(watc
     assert copies() == {"합격": ["a.png"]}
     # The server keeps trying by itself: nobody has to decide anything again or restart it.
     live_copies._retry_at.clear()
-    until(lambda: copies() == {"재검": ["a.png"]})
+    until(lambda: copies() == {"불합격": ["a.png"]})   # adjusted: a reject is in 불합격
+    live_copies.settle(project, wait=None, join=True)   # the file is there a moment before the move is on record
     assert api.get(base + "/operations-status").json()["passCopyIssues"] is None
     assert returns(project) == [("a.png", "sorted", "moved", "decision_changed")]
 
@@ -320,16 +322,17 @@ def test_a_copy_made_by_an_earlier_version_is_found_by_its_name(watching, copied
     summary = api.get(run).json()
     revision = 0
     if copied_as == "review":
-        # A person passes the held photo. The watch copied it once, as a review: that copy does not move.
+        # A person passes the held photo. The watch copied it once, as a review: the copy follows (adjusted: it did not
+        # move before).
         assert decide(api, run, summary, 1, "OK", 0).status_code == 200
+        assert copies() == {"합격": ["a.png"]}
         revision = 1
     # The earlier version did not record where a copy went.
-    root = inspection.home(project) / run.rsplit("/", 1)[1]
-    with inspection.connection(root) as db:
-        db.execute("update snapshots set copiedLabel=null,copiedName=null")
+    earlier_version(inspection.home(project) / run.rsplit("/", 1)[1])
     assert decide(api, run, summary, 1, "NG", revision, override=True).status_code == 200
-    assert copies() == {"재검": ["a.png"]}
-    assert returns(project) == ([("a.png", "sorted", "moved", "decision_changed")] if copied_as == "pass" else [])
+    # Adjusted: a reject is in 불합격, whichever folder the copy was put in first.
+    assert copies() == {"불합격": ["a.png"]}
+    assert returns(project) == [("a.png", "sorted", "moved", "decision_changed")]
     assert api.get(base + "/operations-status").json()["passCopyIssues"] is None
 
 
@@ -337,9 +340,12 @@ def test_a_copy_made_by_an_earlier_version_is_found_by_its_name(watching, copied
 # acknowledgement of a copy that was already gone.
 
 def earlier_version(root):
-    """Make a stopped watch look as an earlier version left it: where its copies went was not recorded."""
+    """Make a stopped watch look as an earlier version left it: where its copies went was not recorded, and there was
+    no list of the copied files."""
     with inspection.connection(root) as db:
         db.execute("update snapshots set copiedLabel=null,copiedName=null")
+    with decision_records.connection(root.parent.parent) as db:
+        db.execute("delete from mes.copy_files where run=?", (root.name,))
 
 
 def not_upgraded(root):
@@ -415,7 +421,7 @@ def test_upgrade_that_holds_a_stored_pass_takes_its_copy_out_of_the_pass_folder_
 
 
 def test_upgrade_that_returns_a_stale_repeat_takes_its_copy_out_of_the_pass_folder_once(watching, monkeypatch):
-    from backend.api.v2 import carried, copy_verdict
+    from backend.api.v2 import carried, copy_verdict, live_copies
     from backend.tests.test_carried_decisions import forget_index, legacy
     api, base, project, start, drop, copies = watching
     first, summary = decided_before(api, base, 200)
@@ -429,15 +435,16 @@ def test_upgrade_that_returns_a_stale_repeat_takes_its_copy_out_of_the_pass_fold
         drop("a.png", 200, "a")
         until(lambda: copies() == {"합격": ["a.png"]})
         stop(api, run)
+    earlier_version(inspection.home(project) / run.rsplit("/", 1)[1])
     # The earlier version changed the original without telling the inspection that repeated it, and moved nothing.
     with monkeypatch.context() as earlier:
+        earlier.setattr(live_copies, "take_back", lambda *args, **kwargs: False)
         earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
         earlier.setattr(carried, "reindex", lambda *args, **kwargs: None)
         earlier.setattr(carried, "flush", lambda *args, **kwargs: 0)
         assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
     assert passed(api, run) == 1 and copies() == {"합격": ["a.png"]}
     legacy(project, first)
-    earlier_version(inspection.home(project) / run.rsplit("/", 1)[1])
     forget_index(project)
     status = api.get(base + "/operations-status").json()
     assert status["returnedInheritedDecisions"]["count"] == 1
@@ -477,8 +484,9 @@ def test_a_region_decision_takes_an_earlier_versions_copy_of_a_rejected_photo_ou
     confirmed = api.put(f"{run}/photos/1/regions/0/decision",
                         json=dict(evidenceHash=region["evidenceHash"], decision="confirm"))
     assert confirmed.status_code == 200, confirmed.text
-    # The request that recorded the region also moved the copy: nobody waits for a restart.
-    assert copies() == {"재검": ["a.png"]}
+    # The request that recorded the region also moved the copy: nobody waits for a restart. (Adjusted: the photo is
+    # rejected, so its copy is in 불합격.)
+    assert copies() == {"불합격": ["a.png"]}
     assert returns(project) == [("a.png", "sorted", "moved", "region_decision_changed")]
     assert api.get(base + "/operations-status").json()["passCopyIssues"] is None
 

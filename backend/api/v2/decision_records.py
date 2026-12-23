@@ -23,7 +23,7 @@ from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
 from backend import webhook_transport
-from . import alert_retries, field_evidence, field_reviews, notice_body, review_claims, routes, store
+from . import alert_retries, field_evidence, field_reviews, notice_body, record_recovery, review_claims, routes, store
 from .errors import ApiV2Error
 from .operation_time import midnight_utc, server_zone, zone_name
 from .decision_reasons import DecisionReason, reason_details
@@ -192,7 +192,7 @@ def save(db, item, *, field_state=None, notice_after=0):
     previous = {}
     if item.get("fieldAssignment"):
         old = db.execute("select body from mes.decisions where id=?", (item["decisionId"],)).fetchone()
-        previous = json.loads(old[0]) if old else {}
+        previous = (record_recovery.readable(old[0]) if old else None) or {}
         for key in ("fieldOpenedAt", "fieldReviewPolicy", "driftReviewHeld"):
             if key in previous:
                 item[key] = previous[key]
@@ -204,6 +204,13 @@ def save(db, item, *, field_state=None, notice_after=0):
                 item["driftReviewHeld"] = True
     item["reasonDetails"] = reason_details(item.get("reasons", []), item.get("fieldAssignment"))
     body = json.dumps(item, ensure_ascii=False, allow_nan=False)
+    damaged = db.execute(f"select at,body from mes.decisions where id=? and {record_recovery.UNREADABLE}",
+                         (item["decisionId"],)).fetchone()
+    if damaged:   # its text is kept before the record is written in its place
+        record_recovery.schema(db)
+        record_recovery.keep_text(db, item["decisionId"], *damaged, None)
+        db.execute("update mes.damaged_decisions set restored=? where id=?", (record_recovery.now(), item["decisionId"]))
+        db.execute("delete from mes.unlinked_words where id=? and run is null", (item["decisionId"],))
     db.execute("insert or replace into mes.decisions values(?,?,?)", (item["decisionId"],item["time"],body))
     queued = queue_notice(db, item["decisionId"], body, after=notice_after)
     if item.get("fieldAssignment"):
@@ -376,7 +383,7 @@ def derive(db, root, project_id, spec, pid, data=None):
         decision = "REVIEW"
     did = f"{root.name}-{pid}"
     old = db.execute("select body from mes.decisions where id=?", (did,)).fetchone()
-    previous = json.loads(old[0]) if old else {}
+    previous = (record_recovery.readable(old[0]) if old else None) or {}
     withdrawn = details.get("inputIssue") or details.get("modelInputIssue")
     answers = runs.carry.region_answers(db, pid)
     if withdrawn:
@@ -490,7 +497,7 @@ class SourceDecisionChanged(BaseModel):
 
     The answer the line received stays as sent. The record stops being a pass and waits for a person."""
     reason: Literal["source_decision_changed", "conflicting_decisions", "unverified_source", "same_photo_other_part",
-                    "carried_pass_ended"]
+                    "carried_pass_ended", "record_damaged"]
     at: str
     # None on a record that passed on the model's own judgement and was contradicted by a person's reject.
     carriedDecision: CarriedDecision | None = None
@@ -751,7 +758,8 @@ def decisions(project_id: str, request: Request,
     lower, upper = parse_bound(start), parse_bound(end)
     if lower and upper and lower >= upper:
         raise ApiV2Error(422, "invalid_range", "종료 시각은 시작 시각보다 늦어야 합니다.")
-    filters, args = [], []
+    # A row that is no record keeps the others from nobody: the trends count it, the operation status names it.
+    filters, args = [f"not {record_recovery.UNREADABLE}"], []
     for operator, bound in ((">=", lower), ("<", upper)):
         if bound is not None:
             filters.append("at " + operator + " ?")
@@ -1430,6 +1438,8 @@ def deliver(directory):
     from backend.engine.runtime_process_control import runtime_state_lock
     from . import notice_follow
 
+    if not (directory / FILE).is_file():
+        return False   # nothing was ever queued
     # Wall-clock leases can expire while a bounded network send is in progress
     # if the host clock jumps. The kernel releases this lock on process exit.
     with ExitStack() as stack:

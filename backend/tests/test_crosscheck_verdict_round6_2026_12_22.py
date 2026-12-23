@@ -703,7 +703,8 @@ def test_same_watch_repeated_pixels(watching, share, first):
     drop("a.png", 200)
     until(lambda: copies() == {"합격": ["a.png"]}, 30)
     decide(api, run, api.get(run).json(), 1, first, 0, override=True, visibleMs=700).raise_for_status()
-    until(lambda: copies() == {"재검": ["a.png"]}, 30)
+    # Adjusted: a reject is in 불합격; a pass that waits for its second person is in 재검.
+    until(lambda: copies() == {"불합격" if first == "NG" else "재검": ["a.png"]}, 30)
     assert not passed(api, run)
     drop("b.png", 200, "second encoding")
     until(lambda: sum(map(len, copies().values())) == 2, 30)

@@ -139,13 +139,17 @@ class PassCopyIssue(BaseModel):
     folder: str
     state: Literal["missing", "waiting"]
     at: str
+    # Of a copy that waits: the verdict folder it lies in now (absent: not known) and the one it belongs in.
+    place: str | None = None
+    target: str | None = None
 
 
 class PassCopyIssues(BaseModel):
-    """Live copies of a withdrawn pass that are not confirmed out of the pass folder.
+    """Copies that are not confirmed in the folder of their verdict.
 
-    ``missing``: the copy was no longer there (something downstream took it). ``waiting``: the output
-    folder could not be reached yet; the server tries again."""
+    ``missing``: the copy of a pass that was taken back was no longer in the pass folder (something downstream took
+    it). ``waiting``: it lies in another folder than its verdict says, because the output folder could not be written
+    yet; the server tries again."""
     missing: int
     waiting: int
     moved: int = 0
@@ -188,7 +192,7 @@ class WithdrawnLinePass(BaseModel):
     partId: str | None = None
     # The same reasons as the record's ``sourceDecisionChanged`` (decision_records.SourceDecisionChanged).
     reason: Literal["source_decision_changed", "conflicting_decisions", "unverified_source", "same_photo_other_part",
-                    "carried_pass_ended"] | None = None
+                    "carried_pass_ended", "record_damaged"] | None = None
     at: str | None = None
     # False for a record whose photo was not kept: it cannot be opened in the review queue.
     reviewable: bool = True
@@ -237,6 +241,25 @@ class LegacyHistoryHeld(BaseModel):
     photos: int
     lines: int
     at: str | None
+
+
+class UnlinkedReject(BaseModel):
+    decisionId: str
+    run: str | None
+    """검사 번호. 라인 기록이면 없다."""
+    photoId: int | None
+    name: str | None
+    why: Literal["picture", "record", "line"]
+    """picture: 사진을 확인할 수 없음, record: 사진의 결정 기록을 읽을 수 없음, line: 라인 기록을 읽을 수 없음."""
+    at: str
+    openable: bool
+    """검사 결과를 열어 사진을 다시 판정할 수 있다."""
+
+
+class UnlinkedRejects(BaseModel):
+    """어느 사진의 것인지 확인할 수 없는 불합격 기록. 하나라도 있으면 합격을 내보내지 않는다 (pass_stops)."""
+    count: int
+    items: list[UnlinkedReject]
 
 
 class ChangedRecord(BaseModel):
@@ -300,6 +323,7 @@ class OperationsStatus(BaseModel):
     upgradedLinePasses: UpgradedLinePasses | None = None
     singlePersonLinePasses: SinglePersonLinePasses | None = None
     legacyHistoryHeld: LegacyHistoryHeld | None = None
+    unlinkedRejects: UnlinkedRejects | None = None
     # The newest changes that concerned many records at once.
     passesChanged: list[PassesChanged] = Field(default_factory=list)
 
@@ -460,6 +484,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
         result["upgradedLinePasses"] = carried.adopted(project)
         result["singlePersonLinePasses"] = carried.single_passes(project)
         result["legacyHistoryHeld"] = carried.legacy_held(project)
+        result["unlinkedRejects"] = carried.unlinked_rejects(project)
         from . import live_copies
         result["passCopyIssues"] = live_copies.issues(project)
         result["upgradedPassCopies"] = live_copies.upgraded(project)

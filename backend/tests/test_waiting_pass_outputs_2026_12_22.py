@@ -6,6 +6,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import sqlite3
 import time
 import zipfile
 
@@ -197,6 +198,10 @@ def test_webhook_retry_after_reject(tmp_path, monkeypatch):
     monkeypatch.setattr(decision_records.webhook_transport, "post", post)
     item = dict(decisionId="one-1", source="run", time="2026-01-01T00:00:00+00:00", verdict="합격", humanVerdict="OK",
                 pixels="p")
+    (tmp_path / "inspections" / "one").mkdir(parents=True)
+    receipt = sqlite3.connect(tmp_path / "inspections" / "one" / "run.sqlite")   # a pass is only sent while it can be read
+    receipt.execute("create table photos(name text, decision text)")
+    receipt.close()
     with decision_records.connection(tmp_path) as db:
         db.execute("insert into mes.hook values(1,'','')")
         decision_records.save(db, item)

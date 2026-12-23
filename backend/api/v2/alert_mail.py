@@ -276,6 +276,8 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
 def deliver(directory, origin=None):
     from backend.engine.runtime_process_control import runtime_state_lock
 
+    if not (directory / _ledger().FILE).is_file():
+        return   # nothing was ever queued
     # The kernel releases this lock if the process exits during a bounded send.
     with ExitStack() as stack:
         try:

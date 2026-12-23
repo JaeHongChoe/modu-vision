@@ -218,3 +218,290 @@ backend/tests/test_crosscheck_resultcounts_2026_12_22.py::test_raise_during_read
 전체 백엔드, 개발 서버 실행, 학습, GPU, 외부 알림 전송, 웹 단위 시험과 브라우저는 실행하지 않았습니다. 화면과 표시는 API 응답과 생성 파일 기준으로 확인했습니다. 분류 프로젝트의 서명 보고서, 모든 철회 조합과 출구의 전체 교차표, 실제 배포 잠금을 건 통합본은 확인하지 않았습니다. 라인과 자동 합격의 영향은 두 기능이 닫힌다는 전제로 구분했습니다. 제품과 기존 시험은 수정하지 않았습니다.
 
 시작한 로컬 시험과 호스팅 대기 명령의 종료를 확인했습니다. 시험용 자식 프로세스도 모두 끝났습니다. 개발 서버에 만든 작업 폴더나 실행 중인 프로세스가 없어 서버 정리 명령은 쓰지 않았습니다.
+
+## 저장 자료 다섯 건 (J4, J9, J10, J11, J14)
+
+적용한 원칙은 하나입니다. **합격은 지금 확인할 수 있는 자료로만 나갑니다. 없거나 읽을 수 없거나 원장보다 오래되었거나 사진과 연결할 수 없는 기록은 그 사진에 불합격이 남아 있는 것으로 보고, 합격을 재검으로 둡니다. 불합격은 오래된 자료로 바꾸지 않습니다.** 위 표의 다섯 시험은 예상 실패 표시만 지웠고 판정문은 그대로입니다.
+
+원장, 검사 파일, 색인의 차이를 판단하는 코드는 새 파일 `backend/api/v2/record_recovery.py`에 모았습니다. `carried.ensure`가 시작할 때마다 부르며, 색인 판을 올려(합류 뒤 8) 첫 시작에서 모든 검사를 한 번 다시 읽습니다.
+
+| 번호 | 커밋 | 시험 | 달라진 점 |
+|---|---|---|---|
+| J4 | `17fa023ab` | `test_older_receipt_against_new_reject` | 검사 파일에 없는 원장의 이력을 검사 파일에 이어 붙인 뒤 판정을 다시 계산합니다. 뒤의 불합격은 이력 전체와 함께 불합격으로 남습니다. 원장에만 있던 합격은 이어 붙여도 합격으로 두지 않고 재검(`record_behind`)입니다. 이력이 서로 갈라지면 어느 쪽의 불합격이든 남습니다. |
+| J9 | `17fa023ab` | `test_gap_in_ledger_itself` | 색인이나 추이에는 있는데 원장에 없는 사진의 검사를 다시 읽어 원장에 복구합니다. 추이의 날짜와 수는 바뀌지 않습니다. |
+| J10 | `f1fd1de44` | `test_lost_receipt_during_conversion` | 이어받은 합격을 원장의 출처 표시로도 찾습니다. 검사 파일을 읽기 전에 원장과 집계를 먼저 재검으로 바꾸고 한 번만 셉니다. |
+| J11 | `17fa023ab` | `test_lost_pixels_on_the_reject` | 불합격 사진의 화소 식별값을 원본에서, 원본이 없으면 원장에서 복구합니다. 둘 다 없으면 연결할 수 없는 불합격으로 남기고 프로젝트의 합격을 모두 보류합니다(`unlinked_reject`). |
+| J14 | `17fa023ab` | `test_unreadable_without_reject_index` | 읽을 수 없는 행은 원문을 따로 보관하고 그 자리에 재검을 둔 뒤, 기본 키의 검사 번호로 원본을 다시 읽어 씁니다. `839bfa712`의 건너뛰기를 대신합니다. 한 행이 손상되어도 프로젝트는 열립니다. |
+
+**J4를 읽은 방법.** 판정문은 ‘두 기록을 맞출 때까지 재검’입니다. 원장의 이력을 검사 파일에 이어 붙이는 것이 곧 맞추는 일이므로, 그 자리에서 맞춰지는 불합격은 재검이 아니라 불합격으로 남깁니다. 맞춘 결과가 합격이거나 마지막 판정을 확인할 수 없을 때만 재검입니다.
+
+### 사람에게 보이는 것과 할 수 있는 일
+
+| 상태 | 화면의 판정과 사유 코드 | 문장의 요지 | 해결 |
+|---|---|---|---|
+| 검사 파일이 원장보다 오래되었고 마지막 판정이 합격이거나 확인되지 않음 | 재검 `record_behind` | 두 기록이 서로 달라 합격으로 두지 않음 | 판정 이력을 보고 그 사진을 다시 판정합니다. |
+| 서버가 도는 동안 오래된 파일로 바뀜 | 재검 `record_behind`. 판정을 저장하면 503 `records_differ` | 다시 대조하므로 잠시 뒤 최신 판정을 확인 | 자동으로 다시 대조합니다. 끝나면 판정합니다. |
+| 검사 파일이 없거나 읽을 수 없음 | 재검 `inspection_unavailable` | 검사 파일이 없거나 읽을 수 없음 | 부품을 새로 검사하거나 백업을 복원합니다. 복원하고 다시 시작하면 합격이 돌아옵니다. |
+| 원장 행이 손상되었고 원본도 없음 | 재검 `record_damaged` | 당시 판정을 확인할 수 없음 | 부품을 새로 검사하거나 백업을 복원합니다. 라인 기록은 부품을 확인하고 다시 판정할 수 있습니다. 라인 기록의 다른 자료가 하나도 없으면 손상된 행을 그대로 두고 불확실한 기록으로 세며, 운영 현황이 백업 복원을 안내합니다. |
+| 불합격을 사진과 연결할 수 없음 | 다른 합격이 모두 재검 `unlinked_reject` | 운영 현황에서 해당 기록과 해결 방법을 확인 | 운영 현황이 기록마다 검사 번호, 사진 번호, 이름과 할 일을 보여 줍니다. 그 사진을 다시 판정하거나, 원본을 복원하거나, 검사를 보관 후 삭제하면 풀립니다. |
+
+새 중지 사유는 `pass_stops.CONDITIONS`의 세 항목(`inspection_there`, `ledger_agrees`, `unlinked_reject`)입니다. 출구에는 조건을 따로 두지 않았습니다. 운영 현황 응답에 `unlinkedRejects`를 더했습니다.
+
+### 더한 시험
+
+`backend/tests/test_record_recovery_2026_12_23.py`의 47건입니다. 다섯 건마다 합격 쪽의 같은 손상, 두 대조 사이에 생긴 손상, 한 사진의 기록 두 곳 손상, 중단 뒤 재개를 넣었습니다.
+
+- **J4** 오래된 파일의 합격 쪽, 서로 갈라진 이력, 서버가 도는 동안의 교체, 원장 행까지 손상(색인이 있을 때와 없을 때), 불합격의 흔적이 모두 사라진 경우, 중단.
+- **J9** 합격 행이 빠진 경우, 행과 색인 또는 행과 추이가 함께 빠진 경우, 원장 전체가 과거로 돌아간 경우, 중단.
+- **J10** 이어받은 불합격은 그대로인지, 두 시작 사이에 파일이 사라졌다 돌아온 경우, 파일과 원장 행이 함께 손상된 경우, 중단 뒤 파일이 돌아온 경우.
+- **J11** 합격 쪽의 식별값이 빠진 경우, 원본이 없고 원장만 아는 경우, 아무 데서도 찾을 수 없는 경우와 그 해결 세 가지(다시 판정, 원본 복원, 검사 삭제), 서버가 도는 동안 빠진 경우, 중단.
+- **J14** 합격 행의 손상, 같은 사진의 두 행 손상, 서버가 도는 동안의 손상, 검사 파일도 없는 경우, 중단, 라인 기록의 손상 다섯 가지.
+
+`test_one_verdict_at_every_exit.py`의 표에는 세 상태를 더해 모든 출구를 대조했습니다.
+
+`test_notice_follow_2026_12_23.py`의 조건 표에도 네 행을 더해, 이미 합격을 알린 기록에 새 사유가 생기면 정정 알림이 한 번 나가는지 확인했습니다.
+
+만드는 중에 찾은 결함은 세 가지이며 모두 고쳤습니다(`b83237737`, `a9189efc6`).
+
+- 영역 확인으로 불량이 된 사진에서 이전 버전의 파일처럼 답의 순서가 빠지면, 색인이 더 새롭다고 보고 작성자 없는 불합격을 더했습니다. 검사 파일이 이미 같은 불량을 말하면 더하지 않도록 고치고 시험을 더했습니다(`test_j4_a_region_confirmed_as_a_defect_adds_no_reject_of_nobody`).
+- 읽을 수 없는 행이 하나 있으면 결정 기록 목록 전체가 열리지 않았습니다. 이제 그 행만 목록에서 빠지고 운영 현황이 알립니다.
+- 검사 파일을 잠시 읽을 수 없는 첫 시작에서, 사람의 판정과 관계없이 재검인 사진에도 철회된 판정의 무게를 더했습니다. 반대로 불량으로 확인한 영역과 끝나지 않은 정리는 색인이 함께 빠지면 무게를 잃을 수 있었습니다. 이제 원장에 적힌 재검 사유를 기준으로 삼아 검사 파일을 읽을 때와 같은 무게를 줍니다(`test_real_stack_every_sequence_after_an_earlier_versions_history`, `test_the_ledger_alone_gives_a_photo_the_weight_its_inspection_gave_it`).
+
+### 바뀐 기대값
+
+판정에 대한 기대값은 바꾸지 않았습니다. 준비 자료 한 곳만 고쳤습니다. `test_waiting_pass_outputs_2026_12_22.py`의 `test_webhook_retry_after_reject`는 검사 파일 없이 만든 합격 기록이 발송되기를 기대했습니다. 검사 파일이 없는 합격은 이제 나가지 않으므로, 읽을 수 있는 검사 파일을 준비 단계에 넣었습니다. 판정문은 그대로입니다.
+
+`test_one_verdict_at_every_exit.py`의 `WAYS_OUT` 표에는 합류 브랜치가 더한 함수의 행이 없어 `test_every_way_out_has_a_row`가 `93d4e3f95`에서 이미 실패했습니다. `decision_records._still_newest`, `notice_follow._differing`, `notice_follow.expected`의 행을 더하고, `report_tables.make_inspection`의 행을 실제로 확인하는 함수인 `report_tables._standing`으로 바꾸었습니다. 판정문은 그대로입니다.
+
+### 합류 브랜치와 만난 곳
+
+`93d4e3f95`를 이 브랜치에 합쳤습니다. 충돌은 두 파일입니다. `carried.py`에서는 양쪽이 색인 판을 각각 다른 이유로 7로 올렸으므로 8로 정했습니다. 7로 두면 한쪽에서 이미 대조한 프로젝트가 다른 쪽의 대조를 건너뜁니다. `operations_status.py`에서는 양쪽이 더한 항목을 모두 남겼습니다. 새 조건 때문에 첫 시작에서 바뀐 기록은 합류 브랜치의 기존 항목 `carried-passes-end-2026-12`의 한 건 알림에 함께 들어갑니다. 같은 배포에 들어가는 변경이므로 항목을 새로 만들지 않았습니다.
+
+### 실행한 확인
+
+모두 개발 서버에서 `a9189efc6`으로 실행했습니다. 그 뒤의 커밋은 이 문서뿐입니다. 전체 백엔드 시험은 실행하지 않았습니다. 바꾼 모듈을 다루는 시험 파일 88개만 실행했습니다.
+
+- **백엔드:** 통과 2,345, 건너뜀 14, 예상 실패 38, 실패 12, 준비 단계 오류 1.
+- **다섯 건:** `test_crosscheck_join_2026_12_23.py` 통과 25, 예상 실패 6(J1, J2, J5, J6, J6b, J7). `test_record_recovery_2026_12_23.py` 통과 47.
+- **웹:** 형식 검사, 타입 검사, 단위 시험 2,032건 통과. `review-state.spec.ts`는 직전 커밋에서 통과했고, 그 뒤 화면 코드는 줄바꿈만 바뀌었습니다. 운영 현황 화면은 1366x768과 1920x1080에서 확인했습니다.
+
+실패 12건은 모두 `93d4e3f95`만으로도 같은 이유로 실패합니다. 이 브랜치에서는 고치지 않았습니다.
+
+- `test_crosscheck_verdict_round6_2026_12_22.py`: `test_unrelated_frame_with_same_name`, `test_blind_review_count`, `test_queue_order_claims_and_history_under_both_first_votes`, `test_line_undo_names_the_blind_decision[NG]`, `test_other_undo_names_the_blind_decision[NG]`, `test_repeat_of_newly_drawn_reject`
+- `test_verdict_enumeration.py`: `test_real_stack_every_sequence_on_a_photo_that_repeats_a_persons_pass`, `test_real_stack_every_sequence_on_an_inspected_photo_the_model_passed`
+- `test_one_verdict_at_every_exit.py`: `test_a_notice_waits_while_its_pass_cannot_be_compared_with_the_project[no settings]`, `[both]`
+- `test_round6_cut_2026_12_23.py`: `test_history_and_photo_name_the_same_word_after_an_undo[NG-OK-불합격]`
+- `test_decision_store_creation.py`: `test_an_older_store_gains_the_tables_a_newer_version_adds`
+
+`test_verdict_enumeration.py`의 두 시험은 앞부분의 이전 기대값에서 멈춥니다. 그 뒤를 확인하려고 그 기대값 한 줄만 뺀 임시 사본을 실행했고 둘 다 통과했습니다. 사본은 저장하지 않았습니다.
+
+오류 1건은 `test_assistant_project_removal.py::test_no_project_removal_after_a_concurrent_change[waiting-photo]`입니다. 새 프로젝트를 만드는 준비 단계에서 `no such table: photos`가 한 번 났습니다. 같은 난수 순서로 한 번, `mv_free_apps`를 끄고 한 번, 새 순서로 한 번 다시 실행했으며 매번 14건이 모두 통과했습니다. 이 브랜치가 바꾼 코드를 지나지 않는 경로이지만 원인은 찾지 못했습니다.
+
+### 확인하지 못한 것과 남은 결정
+
+- 검사 파일도 없고 원장 행도 읽을 수 없는 불합격은 백업 복원으로만 풀립니다. 검사 삭제에는 읽을 수 있는 검사 파일이 필요하기 때문입니다. 관리자가 사유를 적고 이런 기록을 닫는 기능을 둘지는 결정이 필요합니다.
+- 손상된 라인 기록을 사람이 다시 불합격으로 판정하면 사진을 알 수 없으므로 보류가 이어집니다. 양품으로 판정하거나 백업을 복원해야 풀립니다.
+- 원장 행, 색인, 추이가 한 사진에서 모두 빠지고 검사 파일의 변경 표시는 그대로면 시작 때 발견하지 못합니다. 원장 전체를 과거로 되돌린 경우는 변경 표시가 달라 복구됩니다.
+- 사진 번호를 매기기 전의 검사 파일에는 기존 이름 규칙만 적용됩니다.
+- 연결 재시도와 손상된 행의 복구는 다음 시작 때 이루어집니다. 그 사이에는 합격이 재검으로 표시됩니다.
+- `scripts`의 업그레이드 사전 점검은 이어받은 합격을 자체 방식으로 세며, 이번에 바꾸지 않았습니다.
+- 실제 저장 장치의 손상은 시험하지 않았고, 행을 잘라 내거나 파일을 바꿔 같은 상태를 만들었습니다.
+
+## 사본 폴더 (J8과 화면 점검의 지적)
+
+### 규칙
+
+판정별 복사 폴더는 출구입니다. 양불 검사의 사본은 실시간 검사가 복사한 것이든 판정별 복사로 만든 것이든 현재 판정의 폴더에 있습니다.
+
+- 불합격이 확정된 사진은 `불합격`, 지금 합격인 사진은 `합격`(두 사람 확인을 켰으면 두 번째 사람이 확인한 뒤), 그 밖에는 `재검` 폴더에 있습니다.
+- 판정이 바뀌는 거래 안에서 옮길 파일을 원장에 적고, 저장 직후 같은 요청에서 옮깁니다. 적는 것은 파일뿐이고 옮길 곳은 옮기는 순간의 기록에서 읽습니다. 그래서 중간에 판정이 또 바뀌거나 서버가 멈춰도 마지막 판정의 폴더로 갑니다.
+- `합격` 폴더로 넣는 이름 바꾸기는 프로젝트 잠금과 두 저장소의 쓰기 잠금 안에서 판정을 다시 읽고 합니다(C5, 최대 3초). 꺼내는 이동은 잠금 없이 합니다.
+- 두 사람 확인을 켜고 끄는 일은 양쪽 방향으로 같은 길을 씁니다(`second_check_raise.follow`).
+
+### 저장한 목록 하나
+
+복사한 파일의 기록은 원장의 `copy_files` 하나입니다. 파일마다 검사, 사진, 복사 폴더, 이름, 지금 있는 판정 폴더, 공개를 확인했는지를 둡니다.
+
+합류 갈래의 6c5c3898b에도 같은 목적의 메모가 있었습니다. 그 메모는 합격 폴더에 들어가는 파일만, 검사 파일의 `export_copies`, 원장의 `export_copy_started`, 실시간 검사의 확인 전 `copiedLabel` 세 곳에 적습니다. 새 규칙에는 모든 폴더의 파일, 지금 있는 폴더, 삭제한 검사의 파일이 필요합니다. 메모를 넓히면 쓰는 곳과 읽는 곳을 모두 고쳐야 하고, 목록으로 바꾸면 읽는 곳 네 군데(거두기, 켜기 전 건수, 시작할 때의 비교, 시작할 때의 대조)만 바뀌므로 목록으로 바꾸었습니다. `export_copy_started`는 목록에서 읽는 보기(view)로 남겼습니다. `export_copies`와 `copiedLabel`은 이전 버전 사본의 영수증으로 읽습니다. `copiedLabel`은 실시간 검사가 복사를 마친 표시라 계속 쓰고, `export_copies`에는 새로 쓰지 않습니다. 공개하지 않은 복사를 정리할 때 빈 표가 생길 수 있습니다. 메모의 시험 7개는 고치지 않고 통과합니다.
+
+그 코드의 동작 중 바뀐 것은 하나입니다. 시작할 때의 비교(`unfinished`)를 요청 스레드가 아니라 옮기는 스레드에서 합니다. 응답하지 않는 폴더가 시작을 붙잡는 시간이 20초에서 5초로 줄어듭니다.
+
+시작할 때 하는 일은 다음 순서입니다.
+
+1. 공개를 확인하지 못한 줄을 실제 폴더와 비교합니다. 있으면 보통 사본이 되고, 없으면 처음부터 없던 것으로 지웁니다. 폴더가 응답하지 않으면 1분마다 다시 봅니다.
+2. 목록 전체를 원장의 현재 판정과 한 번 비교해 다른 폴더에 있는 파일을 대기줄에 넣습니다. 프로젝트 설정을 읽지 못하면 옮기지 않습니다.
+3. 대기줄의 파일을 옮깁니다.
+
+사람이 판정하지 않은 모델 합격은 기록 밖의 조건(변화 감지의 보류, 기준 변경 등)으로 멈춥니다. 이런 파일은 1분마다 비교하며, 비교에 쓰는 시간은 전체의 20분의 1을 넘지 않습니다.
+
+### 옮기지 못한 때
+
+판정은 바로 저장되고, 운영 현황은 파일이 지금 있는 폴더와 옮길 폴더를 표시합니다. `불합격` 폴더에만 쓸 수 없거나 그 폴더를 열 수 없으면 파일은 우선 `합격`에서 `재검`으로 나옵니다. 재검으로 가는 파일도 `불합격` 폴더의 상태와 관계없이 `합격`에서 나옵니다. 폴더에 다시 쓸 수 있게 되면 1분 주기의 처리(`carried.follow_up` → `live_copies.retry_waiting`)가 옮깁니다. `합격` 폴더에서 이미 가져간 파일의 판정이 나중에 바뀌면 전과 같이 부품을 확인하라고 알립니다. 다른 폴더에서 없어진 파일은 알리지 않고 다시 만들지도 않습니다.
+
+### 불변식과 시험
+
+`test_copy_folders_follow_2026_12_23.py`는 실제 감시 폴더와 실제 파일로 다음을 매 단계 뒤에 비교합니다. "합격 폴더에는 지금 합격인 기록의 파일만 있다. 불합격 기록의 파일은 불합격 폴더에만 있다. 복사한 사진은 정확히 한 폴더에 있다." 판정은 시험 대상 함수가 아니라 사진 목록과 결정 기록에서 읽습니다.
+
+- 합격, 불합격, 되돌리기, 다시 판정하기의 차례. 실시간 검사의 사본, 판정별 복사, 한 사진의 두 사본.
+- 두 사람 확인: 첫 사람, 두 번째 사람, 다른 의견, 담당자의 정리. 합격이 기다리는 동안 켜고 끄기.
+- 켜기 전 건수와 실제로 나간 파일 수가 같음. 합격이 들어온 뒤와 나간 뒤에도 비교합니다.
+- 다른 검사에서 같은 사진을 불합격으로 판정(C1). 삭제한 검사의 파일.
+- 이동의 다섯 단계마다 서버가 멈춘 뒤 다시 시작(여섯 가지 판정 변경), 멈춘 뒤 판정이 또 바뀜, 설정 저장 직후와 동의 저장 직전의 멈춤, 복사 공개 앞뒤의 멈춤.
+- 쓸 수 없는 폴더, 연결이 끊긴 폴더, 가져간 파일, 이전 버전의 사본, 모델 합격의 보류.
+- 합격 폴더로 들어가는 동안 들어온 불합격이 기다림(C5).
+
+출구 표에는 `followed_copy`를 더했습니다. 이미 있는 파일을 `합격`과 `재검`에서 각각 시작해, 표의 모든 상태에서 다른 출구와 같은 답이 나오는지 봅니다. `live_copies.verdict_now`와 `live_copies.compare`가 이 줄을 씁니다.
+
+### 화면 순회의 여정 4 (F1)
+
+`JaeHongChoe/vw-join-1`의 순회(845be7c19)를 이 갈래의 015b7aa78 위에 임시로 풀어 개발 서버에서 준비, 여정 4, 대조만 실행했습니다. 3개 통과, `differences.tsv`와 `danger.tsv`는 비었습니다. 견준 자리 35곳과 장수 56개가 모두 같습니다. 복사 폴더와 마지막 통보는 아래 모든 걸음에서, 검사 결과 목록·장수·CSV는 순회가 읽는 걸음(`v4-undone`, `v4-off-while-waiting`, `v4-on-again`, 끝)에서 견줍니다.
+
+| 걸음 | 바뀌는 것 | 있어야 할 폴더 | 순회가 본 것 |
+|---|---|---|---|
+| `v4-new` | 모델이 판정함 | 재검(모델이 불합격으로 본 사진은 불합격) | 같음 |
+| `v4-confirmed` | 한 사람이 합격, 불합격을 확정 | 합격, 불합격 | 같음 |
+| `v4-turned-on` | 두 번째 확인을 켬 | 재검 | 같음 |
+| `v4-waiting`, `v4-waits` | 첫 사람의 합격이 기다림 | 재검 | 같음 |
+| `v4-agreed` | 두 번째 사람이 동의 | 합격 | 같음 |
+| `v4-undone` | 되돌림 | 재검 | 같음 |
+| `v4-off-while-waiting` | 기다리는 동안 끔 | 합격 | 같음 |
+| `v4-on-again` | 다시 켬 | 재검 | 같음 |
+
+`v4-confirmed`의 불합격은 모델이 이미 불합격으로 본 사진입니다. 재검에서 불합격으로 옮기는 경우는 `test_copy_folders_follow_2026_12_23.py`가 봅니다. 자동 합격이 있는 운영(`v4-flow`)에서는 사람이 확정하지 않은 모델 합격 8장이 `합격` 폴더에 있습니다. 순회는 이것을 자동 합격 잠금의 점검표에 적고 차이로 세지 않습니다.
+
+### 바뀐 기대값
+
+J8 `test_restart_between_rename_and_receipt`는 표시만 지웠습니다. J7 `test_raise_preview_after_a_move`는 표시를 지우고 준비만 바꾸었으며 단언은 그대로입니다.
+
+```
+이전 (percent(api, base, 100) 뒤)
+    live_copies.settle(project, retry=True, wait=None)
+    percent(api, base, 0)
+    assert len(list(copies.folder.glob("*/재검/*"))) == 1
+
+이후
+    live_copies.settle(project, retry=True, wait=None)
+    pass_folder, = copies.folder.glob("*/합격")
+    pass_folder.rmdir()
+    pass_folder.write_bytes(b"")
+    percent(api, base, 0)
+    live_copies.settle(project, retry=True, wait=None)
+    assert len(list(copies.folder.glob("*/재검/*"))) == 1
+```
+
+확인을 끄면 파일이 `합격`으로 돌아가므로, 이 시험이 원하는 "재검에 남은 파일"은 `합격` 폴더에 쓸 수 없을 때만 생깁니다. 단언 뒤에는 요청받은 두 가지를 더했습니다. 그동안 담당자에게 한 장을 옮기지 못했다고 알리는 것과, 다시 쓸 수 있으면 `retry_waiting`이 `합격`으로 옮기는 것입니다.
+
+아래 기대값은 "불합격은 `불합격` 폴더에, 사본은 양쪽 방향으로 따라감"에 따라 바꾸었습니다.
+
+| 시험 | 이전 | 이후 |
+|---|---|---|
+| `test_crosscheck_paths.py::test_live_copy_leaves_the_pass_folder_in_the_same_operation_as_the_pass` (199, 204행) | 불합격 뒤 `재검` | `불합격` |
+| `::test_a_copy_whose_folder_cannot_be_reached_waits_and_leaves_when_it_can` (307–308행) | `재검` | `불합격`. 파일이 나타난 뒤 이동의 기록이 끝나기를 기다립니다. 현황의 단언은 그대로입니다 |
+| `::test_a_copy_made_by_an_earlier_version_is_found_by_its_name` (328, 334, 335행) | 재검으로 복사한 파일은 합격 뒤에도 그대로, 불합격 뒤 `재검` | 합격 뒤 `합격`, 불합격 뒤 `불합격`. 이전 버전의 흉내에 목록이 없던 것을 더했습니다 |
+| `::test_a_region_decision_takes_an_earlier_versions_copy_of_a_rejected_photo_out_of_the_pass_folder` (489행) | `재검` | `불합격` |
+| `::test_upgrade_that_returns_a_stale_repeat_takes_its_copy_out_of_the_pass_folder_once` (438–441행) | 준비만 | 단언은 그대로입니다. 이전 버전에는 목록과 이동이 없었으므로 준비에서 끕니다 |
+| `test_review_verdict_fixes_2026_12_18.py::test_a_stop_between_the_move_and_its_record_does_not_report_the_copy_missing` (321행) | `재검` | `불합격` |
+| `::test_a_move_that_runs_out_of_time_is_recorded_as_waiting_and_finished_by_the_retry` (690행) | `재검` | `불합격` |
+| `::test_a_pass_withdrawn_by_the_upgrade_input_check_leaves_the_pass_folder` (382행) | 준비만 | 이전 버전에는 목록이 없었습니다 |
+| `test_round6_cut_2026_12_23.py::test_exported_pass_file_is_counted_and_moved_to_recheck[reject]` (109–110행) | `재검` | `불합격`. 다른 두 경우는 `재검`이며 폴더 이름도 비교합니다 |
+| `test_crosscheck_verdict_round6_2026_12_22.py::test_same_watch_repeated_pixels[NG]` (697행) | `재검` | `불합격` |
+| `test_crosscheck_drift_2026_12_20.py::test_real_live_hold_mid_run` (377행, 지금 377–379행) | 변화 감지의 보류가 걸린 뒤에도 앞서 복사한 모델 합격은 `합격` | 보류 중에는 두 사진 모두 `재검`. 사진 목록의 현재 판정도 재검인지 봅니다 |
+| `web/e2e/line.spec.ts`의 실시간 검사 시작 시험 | 폴더 설명을 보지 않음 | 확정한 사진이 가는 폴더의 문장을 봅니다(더한 단언) |
+| `web/e2e/review-state.spec.ts`의 사본 알림 두 시험 | 합격 폴더에서 옮기지 못함 | 현재 판정의 폴더로 옮기지 못함, 지금 있는 폴더와 옮길 폴더. 없어진 사본을 모두 기록하면 제목도 바뀝니다 |
+
+`test_one_verdict_at_every_exit.py`에는 출구와 줄을 더하기만 했습니다.
+
+### 바뀐 문장
+
+- 실시간 검사 시작 화면: `고르면 원본은 그대로 두고 합격·불합격·재검 하위 폴더로 복사합니다. 재검 사진을 사람이 합격이나 불합격으로 확정하면 사본도 그 판정의 폴더로 옮기고, 합격이 취소되면 재검 폴더로 되돌립니다. 두 번째 사람의 확인을 기다리는 사진은 재검 폴더에 둡니다. 관리자가 등록한 판정별 복사 폴더만 고를 수 있습니다.`
+- 끝난 검사의 판정별 복사(화면 순회의 J10): `검사가 끝나거나 중지된 뒤, 현재 판정대로 사진을 합격·불합격·재검 폴더로 복사합니다. 요청마다 새 하위 폴더를 만들고, 나중에 판정이 바뀌면 사본도 현재 판정의 폴더로 옮깁니다.` 도우미의 복사 승인 문장도 같은 뜻으로 고쳤습니다.
+- 운영 현황: 옮기지 못한 사본의 문장과 제목, 지금 있는 폴더와 옮길 폴더.
+- 사용 설명서: [검사 작업자 안내](../manual/inspector.md)의 판정별 복사 4번, [관리자 안내](../manual/administrator.md)의 실시간 검사 3번, `두 사람 확인`, `판정이 바뀌면 사본도 옮깁니다`, 응답하지 않는 폴더.
+
+### 실행한 것
+
+코드의 마지막 커밋은 015b7aa78이고, 그 뒤에는 이 보고서만 고쳤습니다. 아래는 개발 서버에서 그 커밋으로 실행한 결과입니다. 백엔드 전체 시험은 실행하지 않았습니다. 바꾼 모듈과 닿는 시험 파일 36개를 실행했습니다.
+
+| 실행 | 결과 |
+|---|---|
+| 백엔드 시험 파일 36개 | 통과 1,029, 예상 실패 38, 실패 10 |
+| 그 가운데 `test_copy_folders_follow_2026_12_23.py` | 통과 82 |
+| 그 가운데 `test_interrupted_copies_2026_12_23.py`(고치지 않음) | 통과 7 |
+| 그 가운데 출구 표 `test_one_verdict_at_every_exit.py` | 통과 156, 예상 실패 24, 실패 3 |
+| 그 가운데 보안 점검 파일 2개 | 통과 6, 예상 실패 1(`SB-fx-verdictout-1-2`, 그대로) |
+| 웹 형 검사, 린트, 단위 시험 | 오류 0, 통과 2,029 |
+| `web/e2e`의 `review-state`, `line`, `copy-result`와 임시 캡처 2개 | 통과 19, 실패 1 |
+| 화면 순회의 준비, 여정 4, 대조 | 통과 3 |
+
+실패 11개는 모두 합류 갈래에서 온 것입니다. 93d4e3f95만 풀어 같은 서버에서 실행해도 실패합니다. 고치지 않았습니다.
+
+- `test_crosscheck_verdict_round6_2026_12_22.py`: `test_other_undo_names_the_blind_decision[NG]`, `test_line_undo_names_the_blind_decision[NG]`, `test_unrelated_frame_with_same_name`, `test_repeat_of_newly_drawn_reject`, `test_blind_review_count`, `test_queue_order_claims_and_history_under_both_first_votes`. 앞선 판정을 가려도 현재 판정은 모두에게 같다는 규칙(2cb8909cf) 전의 기대값으로 보입니다.
+- `test_round6_cut_2026_12_23.py::test_history_and_photo_name_the_same_word_after_an_undo[NG-OK-불합격]`.
+- `test_one_verdict_at_every_exit.py`: `test_a_notice_waits_while_its_pass_cannot_be_compared_with_the_project[no settings]`와 `[both]`, `test_every_way_out_has_a_row`. 마지막 시험에 없는 줄은 `notice_follow`, `report_tables`, `decision_records`의 함수이고 사본의 함수는 모두 줄이 있습니다.
+- `web/e2e/line.spec.ts`의 `결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내려받기`.
+
+`test_inspection_runs.py::test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_atomic`은 242a56d4b까지 이 갈래에서만 실패했습니다. 옮기기를 부르는 쪽이 잠금을 쥐고 있는지 묻는 코드가 시험이 바꿔 끼운 잠금을 받아들이지 못했기 때문이며, 015b7aa78에서 고쳤습니다. 시험은 고치지 않았습니다.
+
+화면은 1366x768과 1920x1080에서 실시간 검사 시작, 끝난 검사의 판정별 복사, 운영 현황의 두 가지 알림을 보았습니다.
+
+### 커밋과 합류 갈래와 만난 파일
+
+| 고친 것 | 커밋 |
+|---|---|
+| 사본이 현재 판정을 양쪽 방향으로 따라감, 공개 전에 적는 목록(J8), 켜기 전 건수(J7) | 7463c7aba |
+| 합류 갈래 c45530ad3 합치기, 복사한 파일의 기록을 하나로 | 59b809483 |
+| 두 번째 사람의 동의로 파일이 옮겨짐, 대기줄 하나, 화면과 설명서의 문장 | bde5c5f61 |
+| 합류 갈래 93d4e3f95 합치기 | 232b6eb30 |
+| `불합격` 폴더를 쓰거나 열 수 없어도 `합격`에서 나옴 | e0088652f, 242a56d4b |
+| 시작 화면의 문장, 잠금 확인 | 015b7aa78 |
+
+지운 표시는 J7과 J8 두 개입니다. `test_crosscheck_join_2026_12_23.py`에 남은 예상 실패 10개와 출구 표의 24개, 라운드 6의 2개는 사본과 관계없는 발견이라 그대로 두었습니다.
+
+합류 갈래(93d4e3f95)와 이 갈래가 모두 고친 파일은 다음 15개입니다.
+
+- `backend/api/v2`: `carried.py`, `inspection.py`, `live_copies.py`, `operations_status.py`, `review_queue.py`, `second_check_raise.py`
+- `backend/tests`: `test_crosscheck_join_2026_12_23.py`, `test_crosscheck_paths.py`, `test_crosscheck_verdict_round6_2026_12_22.py`, `test_one_verdict_at_every_exit.py`
+- `docs/manual`: `administrator.md`, `inspector.md`
+- 웹: `src/renderer/services/generated/apiTypes.ts`, `web/src/api/generated.ts`, `web/src/messages.operation.ts`
+
+### 보이지 못한 것
+
+- 이미 `재검`이나 `불합격` 폴더에서 치운 파일은 판정이 바뀌어도 다시 만들지 않습니다. 원본은 검사에 남아 있으므로 판정별 복사를 다시 하면 됩니다.
+- 파일이 새 폴더에 나타난 때와 이동을 기록한 때 사이에 짧은 틈이 있습니다. 그 사이 운영 현황은 그 파일을 옮기는 중으로 셉니다.
+- 네트워크 폴더에서 이름 바꾸기가 3초를 넘기면 `합격`으로 넣는 이동은 잠금을 놓고 기록에 남깁니다. 늦게 끝난 이름 바꾸기는 다음 비교가 찾아 현재 판정의 폴더로 옮깁니다. 실제 네트워크 공유와 전원 차단에서는 시험하지 않았고, 멈춤은 코드의 각 단계에서 끊는 방법으로 흉내 냈습니다.
+- 프로젝트 전체를 멈추는 조건이 걸리면 모델이 합격으로 판정한 사본이 한꺼번에 `재검`으로 갑니다. 사본이 아주 많을 때 걸리는 시간은 재지 않았습니다.
+- 프로젝트 설정을 읽지 못하는 동안에는 파일을 한꺼번에 옮기지 않습니다. 그동안 `합격` 폴더에는 다시 확인하지 못한 모델 합격이 남을 수 있습니다.
+- 두 사람 확인을 끄는 확인 창은 `합격` 폴더로 돌아갈 파일 수를 말하지 않습니다. 이 문장은 합류 갈래의 것이라 고치지 않았고, 사용 설명서에만 적었습니다.
+
+### rc-admin-1이 받을 때
+
+b598a09d6은 J8과 같은 틈을 `export_copies`에 먼저 적는 방법으로 닫습니다. 이 갈래는 그 커밋을 합치거나 옮겨 오지 않았고, 다시 고칠 일이 적도록 기록의 모양을 맞추었습니다. 대기줄은 `mes.live_copy_returns` 표 하나이고 키는 `(run, pid, publication)`입니다. 판정별 복사의 줄은 복사한 폴더 이름을 `publication`과 `snapshot`에 적습니다. `export_copy_returns`는 없애고 있던 줄을 옮깁니다(`_one_queue`). 아래는 그 갈래의 코드와 시험을 읽고 적은 것이며, 합친 상태로 실행하지는 않았습니다.
+
+| rc-admin-1의 것 | 이제 쓰는 것 |
+|---|---|
+| `main.export_copies`에 쓰기, `exported`, `never_exported` | 이름을 바꾸기 전 `live_copies.plan(ledger, run, folder, files, snapshot=, stage=)`, 같은 거래 끝에 `published`, 오류 뒤 `abandon` |
+| `export_copies`의 `registration`, `output`, `passFolder` 열 | `mes.copy_files`에 같은 이름의 열로 더하고 `plan`이 받습니다. `_carry_out`이 대기줄과 이 목록을 함께 읽으므로 `_move`가 그대로 받습니다 |
+| `snapshots`의 `copiedStage`, `copiedOutput`, `copiedPassFolder`, `copiedPublication`과 `plan`, `planned`, `unplan` | `mes.copy_files`의 `stage`와 `published=0`. 실시간 검사는 `inspection._publish_watch_copy`가 적습니다 |
+| `finish_earlier_attempt`, `_settle_plan` | `live_copies.left_by_a_stop`, `found_again`, 시작할 때의 `unfinished` |
+| `in_pass_folder(project, db, run, pids)`, `exports_in_pass_folder`, `_left` | `live_copies.in_pass_folder(db, root, pids)`. 두 종류의 사본을 함께 센 파일 수입니다 |
+| `_queue`, `_queue_watched`, `_exports`, `waiting`, `take_back(stopped=)` | `live_copies.take_back`. 판정은 `pass_stops`에 묻습니다 |
+| `not_withdrawn` | `carried._returns`의 질의 |
+| `_table`, `_per_publication` | `schema`, `_one_queue`. 그 갈래의 나머지 열은 `_QUEUE`에 더하면 됩니다 |
+
+폴더의 신원 확인(`identity`, `_original`, `_whereabouts`), 등록 해제(`RELEASED`, `left_in`, `listed`), 장치에 내려쓰기의 오류 처리(`_flush`)와 `UNCLEAR`는 이 갈래에 없습니다. 그 갈래의 코드가 남고, 넣을 자리는 `_move`에서 `_places`를 부르기 전과 `_into`입니다. 이제 파일은 `합격`에서만 나오는 것이 아니라 세 폴더 사이를 옮기므로, 확인은 원래의 `합격` 폴더 하나가 아니라 복사 폴더 전체에 대해 해야 합니다. 이름이 없는 `publication`은 실시간 검사의 사본입니다. 한 사진의 파일은 다시 복사하지 않고 옮기므로 보통 한 줄입니다. 공개 여부를 끝내 알 수 없어 다시 복사하는 경우를 남기려면 그때만 이름을 붙이십시오.
+
+그대로 통과해야 하는 시험은 다음과 같습니다.
+
+- `test_per_verdict_copy_files`: `test_an_error_of_the_publication_leaves_no_pass_file_that_nobody_knows_of`, `test_a_withdrawn_file_of_a_per_verdict_copy_holds_the_registration`, `test_a_copy_whose_whole_folder_is_gone_is_reported_missing`, `test_another_folder_in_its_place_is_not_the_copy_gone`. 이 파일의 `in_exports`는 `exports_in_pass_folder`를 부르므로 그 이름의 얇은 함수를 남기거나 도우미만 고칩니다.
+- `test_pass_copy_publications`: `test_the_record_of_an_earlier_version_is_kept_with_its_rows`(이전 표의 줄을 그대로 옮김).
+- `test_released_folder_copies`: 해제와 기록에 관한 시험 전부. 다시 등록하는 시험 하나는 아래에 있습니다.
+
+불합격으로 바꾼 뒤 파일을 `재검`에서 찾는 시험은 규칙에 따라 `불합격`에서 찾아야 합니다.
+
+- `test_per_verdict_copy_files`: `test_both_copies_leave_and_are_not_counted_any_more`, `test_a_copy_without_its_folders_on_record_is_moved_and_left_to_a_person`
+- `test_pass_copy_place`: `test_a_retry_while_the_earlier_move_is_still_ending_does_not_finish_it`
+- `test_released_folder_copies`: `test_registering_the_same_folder_again_takes_the_copy_out`
+- `test_crosscheck_allowed_folders_round2`: `test_double_rename_without_reuse`, `test_moved_means_the_pass_entry_is_gone`, `test_symlink_is_not_proof_of_a_move`
+- `test_review_claude_allowed_folders`: `test_a_withdrawn_pass_is_taken_out_when_the_folder_answers_again`, `test_a_withdrawn_pass_is_taken_out_of_a_renamed_folder`, `test_a_withdrawn_pass_is_taken_out_after_the_share_comes_back`
+
+`copiedStage`, `StagedCopy`, `plan`의 인자를 직접 쓰는 시험(`test_copy_receipts`, `test_pass_copy_place`와 `test_pass_copy_publications`의 계획 시험)은 준비를 새 기록에 맞춰야 합니다.

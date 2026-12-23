@@ -419,6 +419,7 @@ def pending_rows(request, project, root, recipe, db, load_model):
             with registry.registered(request, "output", options["copyTo"]) as (_, fd):
                 try:
                     copy_watch_results(root, db, fd, recipe=recipe, project=project)
+                    live_copies.settle(project, wait=0)   # a copy found again after a stop can belong elsewhere now
                 except ApiV2Error as exc:
                     if exc.code != "disk_nearly_full":
                         raise
@@ -443,7 +444,8 @@ def copy_photo_name(dest, prefix, original):
 
 def live_copy_label(item, facts, recipe, limit):
     """A live output root can also receive pass/fail inspections. Never use class text as a verdict or path."""
-    if failed(item) or facts.get("needsReview"):
+    closed = failed(item) and recipe.get("mode") != "sorting" and item.get("decision") == "NG"   # a reject like any other
+    if failed(item) and not closed or facts.get("needsReview"):
         return LABEL["REVIEW"]
     if recipe.get("mode") != "sorting":
         return LABEL.get(item["decision"] or item["verdict"], LABEL["REVIEW"])
@@ -491,30 +493,12 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None):
         try:
             copy_file(src, output_fd, temporary)
             # The verdict is read where nobody can change it until the file is visible and recorded as copied: a
-            # decision before this goes into the folder's name, one after it takes the copy back.
+            # decision before this goes into the folder's name, one after it moves the copy.
             with store.project_lock(project) if project is not None else nullcontext():
                 if db.in_transaction:
                     db.commit()   # the caller's own writes, which every copy commits; what follows is this copy's alone
                 try:
-                    while True:
-                        if project is not None:
-                            decision_records.begin_run_write(db, root)
-                        label = watch_copy_label(root, db, pid, limit, recipe=recipe or {}, project=project)
-                        before = db.execute("select copiedLabel,copiedName from snapshots where pid=?", (pid,)).fetchone()
-                        with child_directory(output_fd, label) as dest:
-                            name = copy_photo_name(dest, f"{root.name}-{pid}-", row["name"])
-                            if label == LABEL["OK"] and tuple(before) != (label, name):
-                                # On record before it is visible: if the server stops in between, a reject finds the
-                                # file. The verdict is asked again, a decision can have come in with this commit.
-                                live_copies.planned(db, pid, label, name)
-                                db.commit()
-                                continue
-                            if label != LABEL["OK"] and before[0] == LABEL["OK"] and project is not None:
-                                # An earlier attempt was stopped after it had the pass on record.
-                                live_copies.take_back(project, db, root, pid, "decision_changed", "server")
-                            os.replace(temporary, name, src_dir_fd=output_fd, dst_dir_fd=dest)
-                        break
-                    live_copies.copied(db, pid, label, name)
+                    _publish_watch_copy(root, db, output_fd, temporary, row, limit, recipe or {}, project)
                     db.commit()
                 except BaseException:
                     db.rollback()
@@ -524,6 +508,37 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None):
                 os.unlink(temporary, dir_fd=output_fd)
             except FileNotFoundError:
                 pass
+
+
+def _publish_watch_copy(root, db, output_fd, temporary, row, limit, recipe, project):
+    """The staged bytes become the copy in the folder of the photo's verdict. The caller holds the project lock and
+    commits. The file is in the stored list before it is visible (``live_copies.plan``)."""
+    pid, prefix = row["id"], f"{root.name}-{row['id']}-"
+    label_now = lambda: watch_copy_label(root, db, pid, limit, recipe=recipe, project=project)  # noqa: E731
+    listed = project is not None and recipe.get("mode") != "sorting"
+    if project is not None:
+        decision_records.begin_run_write(db, root)
+    if listed and (earlier := live_copies.left_by_a_stop(db, root, pid, output_fd)):
+        # The server stopped after the file became visible and before it was recorded: it is not copied twice, and
+        # goes to the folder of what was decided since.
+        live_copies.copied(db, pid, *earlier)
+        live_copies.found_again(project, db, root, pid, earlier[0])
+        return
+    while True:
+        label = label_now()
+        with child_directory(output_fd, label) as dest:
+            name = copy_photo_name(dest, prefix, row["name"])
+            if listed:
+                live_copies.plan(db, root.name, recipe["watch"]["copyTo"], [(pid, name, row["name"], label)])
+                db.commit()
+                decision_records.begin_run_write(db, root)
+                if label_now() != label:   # changed while the list was stored (the ledger was free for a moment)
+                    continue
+            os.replace(temporary, name, src_dir_fd=output_fd, dst_dir_fd=dest)
+        live_copies.copied(db, pid, label, name)
+        if listed:
+            live_copies.published(db, root.name, pid=pid)
+        return
 
 
 def recover_watches(app):
@@ -3026,17 +3041,8 @@ def _passes_changed(db, project, spec, before, passes, ledger):
 
 
 def _publication_stopped(project, db, root, parent_fd, snapshot):
-    """The publication raised. Its files stay on record when the folder is visible all the same; what cannot be told or
-    written now is compared later (``live_copies.unfinished``)."""
-    try:
-        try:
-            os.stat(snapshot, dir_fd=parent_fd, follow_symlinks=False)
-        except FileNotFoundError:
-            live_copies.unpublished(project, db, root, snapshot)
-        else:
-            live_copies.published(project, root, snapshot)
-    except (OSError, sqlite3.Error):
-        logging.getLogger(__name__).exception("An interrupted copy is compared later")
+    """The publication raised. Its files stay in the stored list when the folder is visible all the same."""
+    live_copies.abandon(project, root.name, snapshot, parent_fd)
 
 
 def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None, project=None):
@@ -3047,7 +3053,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
     copied = {}
     missing = 0
     passes = []
-    pass_files = []   # (photo, file name) in the copy's pass folder, recorded with the publication
+    files = []   # (photo, file name, photo name, folder), stored before the copy becomes visible
     try:
         from .lifecycle import check_space
 
@@ -3070,8 +3076,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                     continue
                 with child_directory(stage_fd, label) as dest:
                     copy_file(src, dest, file_name := copy_photo_name(dest, f"{prefix}{pid}-", name))
-                if label == LABEL["OK"]:
-                    pass_files.append((pid, file_name))
+                files.append((pid, file_name, name, label))
                 copied[label] = copied.get(label, 0) + 1
             if not copied:
                 raise ApiV2Error(409, "copy_originals_missing",
@@ -3088,15 +3093,15 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
             # data_version is meaningful only on the same connection. Prevent any other
             # writer from committing between the final comparison and publication. The project lock keeps its
             # settings as they are compared here until the folder is published.
-            tracked = spec["mode"] != "sorting" and bool(pass_files)
             with store.project_lock(project) if project is not None else nullcontext():
-                # The copy is an export of this moment. Its pass files are on record before they are visible, so a
-                # later reject, undo or turning the two-person check on moves them to this copy's review folder
-                # (``live_copies.take_back``), also when the server stops right after the publication.
-                if tracked and project is not None:
-                    live_copies.publishing(ledger, db, root, snapshot, folder, pass_files)
+                if listed := project is not None and spec["mode"] != "sorting":
+                    # What is about to be published is stored first, and compared with what is there if this stops.
+                    live_copies.plan(ledger, root.name, folder, files, snapshot=snapshot, stage=stage)
+                    ledger.commit()
                 try:
                     db.execute("begin immediate")
+                    if listed:
+                        ledger.execute("begin immediate")   # rule C5: the check below and the rename are one step
                     if (version != db.execute("pragma data_version").fetchone()[0]
                             or project is not None and passes
                             and (read != _ledger_version(ledger) or store.metadata(project)[0] != planned.state)
@@ -3105,17 +3110,23 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                         # folder would hold it.
                         raise ApiV2Error(409, "copy_results_changed",
                                          "복사 중 검사 결과가 바뀌어 복사본을 저장하지 않았습니다. 최신 판정을 확인한 뒤 다시 복사하십시오.")
-                    if tracked and project is None:
-                        live_copies.exported(db, snapshot, folder, pass_files)
                     os.rename(stage, snapshot, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+                    if listed:
+                        live_copies.published(ledger, root.name, snapshot)
+                        ledger.commit()
                     db.commit()
                 except BaseException:
                     db.rollback()
-                    if tracked and project is not None:
+                    if listed:
+                        ledger.rollback()
                         _publication_stopped(project, db, root, parent_fd, snapshot)
                     raise
-                if tracked and project is not None:
-                    live_copies.published(project, root, snapshot)
+            if listed:
+                # From here on every file follows its record (``live_copies.take_back``). What became a pass while the
+                # files were written was not listed yet when it did.
+                live_copies.compare(project, "c.run=? and c.snapshot=?", (root.name, snapshot))
     finally:
         shutil.rmtree(stage, dir_fd=parent_fd, ignore_errors=True)
+    if listed:
+        live_copies.settle(project)
     return dict(folder=folder, snapshot=snapshot, copied=copied)

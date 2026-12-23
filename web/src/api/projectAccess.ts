@@ -114,7 +114,13 @@ export type RaisePreview = {
   current: number;
   /** 한 사람이 합격으로 확정했고, 올린 비율에서 두 번째 확인을 새로 기다리게 되는 판정 */
   waiting: number;
-  /** 그 판정의 실시간 검사 사본 중 합격 폴더에 있는 것 (재검 폴더로 옮긴다) */
+  /** 켤 때 자동 합격의 근거가 빠져 재검이 되는 모델의 합격 */
+  fallen: number;
+  /** 켤 때 재검이 되는 합격 전체 */
+  ended: number;
+  /** 끌 때 다시 합격이 되는 판정 */
+  standing: number;
+  /** 이 판정들의 사본 중 옮기는 파일. 켜면 합격 폴더에서 재검 폴더로, 끄면 합격 폴더로 옮긴다 */
   passFolder: number;
   /** 그 판정을 이어받은 다른 검사의 사진 */
   copies: number;

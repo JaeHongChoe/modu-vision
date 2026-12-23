@@ -2883,6 +2883,7 @@ export type OperationsStatus = {
   upgradedLinePasses?: UpgradedLinePasses | null;
   singlePersonLinePasses?: SinglePersonLinePasses | null;
   legacyHistoryHeld?: LegacyHistoryHeld | null;
+  unlinkedRejects?: UnlinkedRejects | null;
   passesChanged?: Array<PassesChanged>;
 };
 
@@ -2990,6 +2991,8 @@ export type PassCopyIssue = {
   folder: string;
   state: "missing" | "waiting";
   at: string;
+  place?: string | null;
+  target?: string | null;
 };
 
 export type PassCopyIssues = {
@@ -3458,6 +3461,9 @@ export type RaisePreview = {
   secondCheckPercent: number;
   current: number;
   waiting: number;
+  fallen: number;
+  ended: number;
+  standing: number;
   passFolder: number;
   copies: number;
   lineAnswers: number;
@@ -4159,7 +4165,7 @@ export type SnapshotChoice = {
 };
 
 export type SourceDecisionChanged = {
-  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended";
+  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "record_damaged";
   at: string;
   carriedDecision?: CarriedDecision | null;
 };
@@ -4448,6 +4454,21 @@ export type UndoRequest = {
   lease_token?: string | null;
 };
 
+export type UnlinkedReject = {
+  decisionId: string;
+  run: string | null;
+  photoId: number | null;
+  name: string | null;
+  why: "picture" | "record" | "line";
+  at: string;
+  openable: boolean;
+};
+
+export type UnlinkedRejects = {
+  count: number;
+  items: Array<UnlinkedReject>;
+};
+
 export type UpdateRow = {
   image_path: string;
   state: "pending" | "running" | "OK" | "NG" | "REVIEW" | "error" | "skipped";
@@ -4629,7 +4650,7 @@ export type WithdrawnLinePass = {
   decisionId: string;
   name?: string | null;
   partId?: string | null;
-  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | null;
+  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "record_damaged" | null;
   at?: string | null;
   reviewable?: boolean;
 };

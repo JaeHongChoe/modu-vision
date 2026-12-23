@@ -134,39 +134,55 @@ def delivered(db, notice):
 
 
 def expected(project, state, identifiers):
-    """How many notices ``follow`` would send if the project's settings were ``state``: the warning before the two-person
-    check is switched on or off. ``identifiers``: the records whose own waiting for a second person would change. With them
-    change the model's passes that rested on what those people said: of the same picture, and, when the field evidence
-    becomes another one, every pass of the model (one person's catches are none while they wait, and too few of them close
-    the automatic pass)."""
+    """What would change if the project's settings were ``state``: the warning before the two-person check is switched on or
+    off. ``ended`` and ``standing``: the records that stop being a pass and those that are one again; ``notices``: how many
+    of them ``follow`` would tell the receiver of. ``identifiers``: the records whose own waiting for a second person would
+    change. With them change the model's passes that rested on what those people said: of the same picture, and, when the
+    field evidence becomes another one, every pass of the model (one person's catches are none while they wait, and too few
+    of them close the automatic pass)."""
     from . import decision_records, field_evidence, field_reviews, pass_stops
 
     directory = store.v2_dir(project)
-    with decision_records.reading(directory) as db:
-        if not db.execute("select 1 from mes.hook").fetchone():
-            return 0
+    if not (directory / decision_records.FILE).is_file():
+        return dict(ended=set(), standing=set(), notices=0)
+    with decision_records.connection(directory) as db:
+        listens = db.execute("select 1 from mes.hook").fetchone() is not None
         evidence = field_reviews.supposed(directory, state)
+        models = sorted({json.loads(key)[0] for key in evidence})
+        # Only with other evidence is every pass of the model asked: that reads the whole ledger once.
         rows = db.execute("""with own as (select value as id from json_each(:ids)),
-                                  seen as (select pixels from mes.notice_told where id in (select id from own) and pixels is not null)
-                             select t.verdict,d.body from mes.notice_told t join mes.decisions d using(id)
-                             where t.id in (select id from own) or t.pixels in (select pixels from seen)
-                                or :models!='[]' and json_extract(d.body,'$.humanVerdict') is null
-                                   and json_extract(d.body,'$.modelId') in (select value from json_each(:models))""",
-                          dict(ids=json.dumps(sorted(identifiers)),
-                               models=json.dumps(sorted({json.loads(key)[0] for key in evidence})))).fetchall()
+                                  pictures as (select id,pixels from mes.notice_told union
+                                               select run||'-'||pid,pixels from mes.photo_decisions union
+                                               select run||'-'||pid,pixels from mes.copy_files),
+                                  seen as (select pixels from pictures where id in (select id from own) and pixels is not null),
+                                  asked as (select id from own union
+                                            select id from pictures where pixels in (select pixels from seen)""" + ("""
+                                            union select id from (select id,case when json_valid(body) then body end as body
+                                                                  from mes.decisions)
+                                            where json_extract(body,'$.humanVerdict') is null
+                                              and json_extract(body,'$.modelId') in (select value from json_each(:models))"""
+                                            if models else "") + """)
+                             select d.id,t.verdict,d.body from asked join mes.decisions d using(id)
+                             left join mes.notice_told t using(id) where json_valid(d.body)""",
+                          dict(ids=json.dumps(sorted(identifiers)), **(dict(models=json.dumps(models)) if models else {}))).fetchall()
         now = store.metadata(project)[0]
 
         def passes(settings):
             stops, modes = pass_stops.Stops(project, settings, db), {}
-            return [_passes(directory, json.loads(body), settings, stops, modes) for _, body in rows]
+            return [_passes(directory, json.loads(body), settings, stops, modes) for *_, body in rows]
 
         before, token = passes(now), field_evidence.supposed.set(evidence)
         try:
             after = passes(state)
         finally:
             field_evidence.supposed.reset(token)
-        return sum(then is not None and then != was and then != (verdict in PASS)
-                   for (verdict, _), was, then in zip(rows, before, after))
+    found = dict(ended=set(), standing=set(), notices=0)
+    for (identifier, told, _), was, then in zip(rows, before, after):
+        if was is None or then is None or then == was:
+            continue
+        found["standing" if then else "ended"].add(identifier)
+        found["notices"] += listens and told is not None and then != (told in PASS)
+    return found
 
 
 def follow(directory):

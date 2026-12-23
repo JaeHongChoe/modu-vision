@@ -7,6 +7,7 @@ import type { ReentryEvidence } from './api/generated';
 import type { DesignationOrigin, ValidationFacts } from './api/designation';
 import type { FieldAssessment } from './api/generated';
 import { particle } from './domain/josa';
+import { formatShortId } from './domain/format';
 import { num } from './domain/num';
 import { classReview } from './messages.routing';
 
@@ -764,6 +765,31 @@ export const overview = {
       `업데이트하면서 이전 버전이 남긴 판정 기록을 다시 읽었습니다${when ? ` (${when})` : ''}. 되돌린 확정이 무엇이었는지 기록에 남지 않은 검사 사진 ${num(photos)}장과 라인 기록 ${num(lines)}건은 이전 화면의 판정을 그대로 두되 합격으로 세지 않습니다. 합격이었던 기록은 재검으로 바꾸었으므로 검사 목록과 라인 재검 목록에서 다시 판정하십시오.`,
     link: '검사 목록 보기',
   },
+  unlinkedReject: {
+    title: '어느 사진의 것인지 확인할 수 없는 불합격 기록이 있어 합격을 내보내지 않습니다',
+    body: (count: number) =>
+      `저장된 기록이 손상되었거나 없어져 불합격 기록 ${num(count)}건을 해당 사진과 연결할 수 없습니다. 같은 부품이 합격으로 나갈 수 있으므로, 아래 기록을 모두 해결할 때까지 이 프로젝트의 합격은 재검으로 표시하고 알림과 사본에서도 합격으로 내보내지 않습니다.`,
+    listLabel: '확인할 불합격 기록',
+    item: (name: string | null, run: string | null, photoId: number | null) =>
+      `${name ?? '이름을 알 수 없는 사진'}${run ? ` · 검사 ${formatShortId(run)}` : ' · 라인 기록'}${photoId ? ` · 사진 ${num(photoId)}번` : ''}`,
+    why: {
+      picture: '원본 사진을 확인할 수 없음',
+      record: '결정 기록과 검사 파일을 읽을 수 없음',
+      line: '라인 결정 기록을 읽을 수 없음',
+    },
+    todo: {
+      picture:
+        '부품을 확인한 뒤 해당 검사에서 이 사진을 다시 판정하십시오. 불합격을 유지하려면 서버 관리자에게 원본 사진의 복원을 요청하거나 해당 검사를 보관한 뒤 삭제하십시오.',
+      record:
+        '서버 관리자에게 이 검사의 백업 복원을 요청하십시오. 복원한 뒤 서버를 다시 시작하면 다시 대조합니다.',
+      line: '부품을 확인한 뒤 이 기록을 다시 판정하십시오. 불합격을 유지하려면 서버 관리자에게 결정 기록의 백업 복원을 요청하십시오.',
+      lineLost:
+        '이 기록은 다시 판정할 수 없습니다. 서버 관리자에게 결정 기록의 백업 복원을 요청하십시오.',
+    },
+    openRun: '검사 열기',
+    openLine: '다시 판정',
+    more: (count: number) => `그 밖에 ${num(count)}건이 더 있습니다.`,
+  },
   singleLine: {
     title: '한 사람의 판정으로 합격이 된 라인 사진이 있습니다',
     body: (count: number, when: string | null) =>
@@ -814,6 +840,7 @@ export const overview = {
       unverified_source: '원래 판정 확인 불가',
       same_photo_other_part: '다른 부품 번호의 같은 사진',
       carried_pass_ended: '이어받은 합격 종료',
+      record_damaged: '결정 기록 손상',
     } as Record<string, string>,
     link: '다시 판정',
     noPhoto: '사진이 보관되지 않은 기록입니다. 부품을 직접 확인한 뒤 판정하십시오.',
@@ -821,15 +848,19 @@ export const overview = {
   },
   passCopy: {
     title: '합격을 거둔 사진의 사본을 확인하십시오',
+    /** 없어진 사본은 없고, 판정에 맞는 폴더로 옮기지 못한 사본만 있을 때 */
+    titleWaiting: '현재 판정의 폴더로 옮기지 못한 사본이 있습니다',
     missing: (count: number) =>
       `합격 판정을 거둔 사진 ${num(count)}장의 사본이 판정별 복사 폴더의 합격 폴더에 없습니다. 다음 공정에서 이미 가져갔을 수 있으니 해당 부품을 확인하십시오.`,
     waiting: (count: number) =>
-      `합격 판정을 거둔 사진 ${num(count)}장의 사본을 합격 폴더에서 아직 옮기지 못했습니다. 판정별 복사 폴더에 연결할 수 있는지 확인하십시오. 서버가 1분마다 다시 시도합니다.`,
-    moved: (count: number) =>
-      `그 밖에 ${num(count)}장의 사본은 합격 폴더에서 재검 폴더로 옮겼습니다.`,
+      `사진 ${num(count)}장의 사본을 현재 판정의 폴더로 아직 옮기지 못했습니다. 판정은 저장되었지만 파일은 다른 폴더에 있습니다. 판정별 복사 폴더에 연결하고 쓸 수 있는지 확인하십시오. 서버가 1분마다 다시 시도합니다.`,
+    moved: (count: number) => `그 밖에 ${num(count)}장의 사본은 현재 판정의 폴더로 옮겼습니다.`,
     listLabel: '사본을 확인할 사진',
     stateMissing: '합격 폴더에 없음',
     stateWaiting: '옮기지 못함',
+    /** 옮기지 못한 사본이 지금 있는 폴더와 옮길 폴더. 아직 찾아보지 못했으면 지금 있는 폴더를 모른다 */
+    way: (place: string | null | undefined, target: string) =>
+      place ? `지금 ${place} 폴더, 옮길 곳 ${target} 폴더` : `옮길 곳 ${target} 폴더`,
     item: (name: string | null, folder: string, when: string | null) =>
       `${name ?? '이름 없는 사진'} · ${folder}${when ? ` · ${when}` : ''}`,
     more: (count: number) => `그 밖에 ${num(count)}장이 더 있습니다.`,

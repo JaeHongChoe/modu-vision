@@ -77,7 +77,6 @@ def test_raise_before_claim(reviewers, monkeypatch):
     check("합격" not in receiver.verdicts(run), receiver.verdicts(run))
 
 
-@finding("J4 원장보다 오래된 검사 파일이 원장의 불합격을 합격으로 덮습니다")
 def test_older_receipt_against_new_reject(reviewers):
     from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import receipt
     from backend.tests.test_verdict_enumeration import _copy, _put_back
@@ -126,7 +125,6 @@ def test_line_single_good_after_raise(reviewers, line):
     check("합격" not in pair, pair)
 
 
-@finding("J7 이미 재검으로 옮긴 파일을 합격 폴더에 남은 것으로 셉니다")
 def test_raise_preview_after_a_move(watching, monkeypatch):
     from backend.api.v2 import live_copies
     from backend.tests.test_crosscheck_verdict import held_pass, stand_in
@@ -137,11 +135,28 @@ def test_raise_preview_after_a_move(watching, monkeypatch):
     api.post(run + "/copy", json={"folder": "sorted"}).raise_for_status()
     percent(api, base, 100)
     live_copies.settle(project, retry=True, wait=None)
+    # Setup adjusted by the worker: turned off, the pass stands and its file goes back to 합격. Here that folder cannot
+    # be written, so the file stays in 재검, as the test wants it. The assertions are the reviewer's.
+    pass_folder, = copies.folder.glob("*/합격")
+    pass_folder.rmdir()
+    pass_folder.write_bytes(b"")
     percent(api, base, 0)
+    live_copies.settle(project, retry=True, wait=None)
     assert len(list(copies.folder.glob("*/재검/*"))) == 1
     assert not list(copies.folder.glob("*/합격/*"))
     preview = api.get(base + "/review/settings/raise?percent=100").raise_for_status().json()
     check(preview["passFolder"] == 0, preview)
+    # Added by the worker (asked for by the coordinator): until the folder can be written the manager is told of the one
+    # copy that could not be moved, where it lies and where it belongs. The follow-up loop, which tries once a minute,
+    # moves it (``carried.follow_up`` -> ``live_copies.retry_waiting``).
+    issues = api.get(base + "/operations-status").raise_for_status().json()["passCopyIssues"]
+    assert (issues["missing"], issues["waiting"]) == (0, 1), issues
+    assert [(i["state"], i["place"], i["target"]) for i in issues["items"]] == [("waiting", "재검", "합격")]
+    pass_folder.unlink()
+    live_copies._retry_at.clear()
+    live_copies.retry_waiting(project)
+    assert len(list(copies.folder.glob("*/합격/*"))) == 1 and not list(copies.folder.glob("*/재검/*"))
+    assert api.get(base + "/operations-status").raise_for_status().json()["passCopyIssues"] is None
 
 
 def test_restart_between_rename_and_receipt(watching, monkeypatch):
@@ -172,7 +187,6 @@ def test_restart_between_rename_and_receipt(watching, monkeypatch):
     check(not list(copies.folder.glob("*/합격/*")), "불합격 뒤에도 합격 파일 1장")
 
 
-@finding("J9 원장에서 빠진 판정이 시작 후에도 복구되지 않습니다")
 def test_gap_in_ledger_itself(reviewers):
     from backend.api.v2 import decision_records
 
@@ -219,7 +233,6 @@ def test_read_during_first_flush(reviewers, monkeypatch):
     check(during == after, (during, after))
 
 
-@finding("J11 불합격 사진의 화소 연결이 사라지면 같은 사진의 합격이 나갑니다")
 def test_lost_pixels_on_the_reject(reviewers):
     from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import later
     api, other, base, project = reviewers
@@ -526,7 +539,6 @@ def test_legacy_held_photo_and_line(reviewers, line):
         assert items[key]["verdict"] == "재검" and items[key]["recordedVerdict"] == "합격"
 
 
-@finding("J10 복원에서 검사 파일이 빠진 이전 합격을 원장에서 거두지 않습니다")
 def test_lost_receipt_during_conversion(reviewers, monkeypatch):
     from backend.api.v2 import decision_records
     from backend.tests.test_one_verdict_at_every_exit import Case
@@ -703,6 +715,5 @@ def test_unreadable_with_reject_index(reviewers):
     _unreadable_reject(reviewers, old_schema=False, missing=False)
 
 
-@finding("J14 원장 JSON과 색인이 함께 불완전하면 같은 사진의 불합격이 현재 합격을 막지 않습니다")
 def test_unreadable_without_reject_index(reviewers):
     _unreadable_reject(reviewers, old_schema=False, missing=True)

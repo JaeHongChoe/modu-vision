@@ -29,7 +29,7 @@ from urllib.parse import urlencode
 import pytest
 
 from backend.api.v2 import (
-    carried, decision_records, drift_watch, field_evidence, inspection, inspection_region, opinions, pass_stops, store, verdicts,
+    carried, decision_records, drift_watch, field_evidence, inspection, inspection_region, live_copies, opinions, pass_stops, store, verdicts,
 )
 from backend.api.v2.decision_reasons import reason_message
 from backend.api.v2.errors import ApiV2Error
@@ -247,6 +247,19 @@ def word_taken_back_elsewhere(case):
     stand._STORED_EVALUATION_PASSES["on"] = True
 
 
+def inspection_unread(case):
+    """The last comparison could not read the inspection of the photo."""
+    with decision_records.connection(store.v2_dir(case.project)) as db:
+        db.execute("insert into mes.unread_runs values(?,?)", (run_id(case.run), datetime.now(timezone.utc).isoformat()))
+
+
+def unlinked_reject(case):
+    """Another inspection holds a reject of which nobody can say the photo."""
+    with decision_records.connection(store.v2_dir(case.project)) as db:
+        db.execute("insert into mes.unlinked_words values(?,?,?,?,?,?)",
+                   ("f" * 32 + "-1", "f" * 32, 1, "other.png", "picture", datetime.now(timezone.utc).isoformat()))
+
+
 def not_evaluated(case):
     stand._STORED_EVALUATION_PASSES["on"] = False
 
@@ -265,6 +278,11 @@ STATES = {
     "no basis kept": (Case.automatic, without_basis, (REVIEW, REVIEW, pass_stops.BASIS_UNKNOWN)),
     "the hold cannot be read": (Case.automatic, unreadable, (REVIEW, None, pass_stops.UNREADABLE)),
     "the same picture rejected in another inspection": (Case.automatic, rejected_elsewhere, (REVIEW, REVIEW, "conflicting_decisions")),
+    "the inspection could not be read at the last comparison": (
+        Case.automatic, inspection_unread, (REVIEW, REVIEW, "inspection_unavailable")),
+    "a reject nobody can link to its photo": (Case.automatic, unlinked_reject, (REVIEW, REVIEW, "unlinked_reject")),
+    "a person's pass, a reject nobody can link to its photo": (
+        Case.by_person, unlinked_reject, (REVIEW, REVIEW, "unlinked_reject")),
     "a person's pass": (Case.by_person, None, (PASS, PASS, None)),
     "a person's pass while the model is held": (Case.by_person, lambda case: hold(case.project), (PASS, PASS, None)),
     "a person's pass, another operating model": (Case.by_person, another_model, (PASS, PASS, None)),
@@ -338,6 +356,44 @@ def live_folder(case):
         decision_records.begin_run_write(db, case.root)
         label = inspection.watch_copy_label(case.root, db, 1, -1, recipe=spec, project=case.project)
         db.rollback()
+    return label
+
+
+def followed_copy(case):
+    """A copied file that is there already: the folder it lies in after it was compared with its record. One starts in the
+    pass folder and one in the review folder, and both end in the same."""
+    import os
+    from contextlib import contextmanager
+    from unittest import mock
+
+    target = store.v2_dir(case.project).parent / "followed"
+    shutil.rmtree(target, ignore_errors=True)
+
+    @contextmanager
+    def output(project, folder):
+        descriptor = os.open(folder, os.O_RDONLY)
+        try:
+            yield folder, descriptor
+        finally:
+            os.close(descriptor)
+
+    starts, run = (PASS, REVIEW), case.root.name
+    with mock.patch.object(live_copies, "_output", output):
+        for start in starts:
+            (target / f"from-{start}" / start).mkdir(parents=True)
+            (target / f"from-{start}" / start / "1-followed.png").write_bytes(b"photo")
+            with decision_records.connection(store.v2_dir(case.project)) as db:
+                db.execute("begin immediate")
+                live_copies.plan(db, run, str(target), [(1, "1-followed.png", "part.png", start)], snapshot=f"from-{start}")
+                live_copies.published(db, run, f"from-{start}")
+        live_copies.compare(case.project, "c.snapshot like 'from-%'")
+        live_copies.settle(case.project, wait=None)
+    with decision_records.connection(store.v2_dir(case.project)) as db:
+        for table in ("copy_files", "live_copy_returns"):
+            db.execute(f"delete from mes.{table} where snapshot like 'from-%'")
+    found = {start: [p.parent.name for p in (target / f"from-{start}").rglob("*.png")] for start in starts}
+    (label,), other = found.values()
+    assert other == [label], found
     return label
 
 
@@ -532,7 +588,7 @@ def summary_count(case):
     return _count(counts.get("OK", 0), counts.get("REVIEW", 0))
 
 
-HANDING_OUT = (notice, sorted_folder, live_folder)
+HANDING_OUT = (notice, sorted_folder, live_folder, followed_copy)
 SHOWN = (decision_list, search, exported, decision_file, photo_list, photo_rows, inspection_file, report, assistant_photos,
          assistant_records)
 
@@ -1433,7 +1489,7 @@ def approval_card(case, tool, revision, *, who="admin", **more):
     return decision_preview(app.state.core, user, tool, target)["review"]
 
 
-ON_PHOTOS, ON_THE_LINE = (notice, sorted_folder, live_folder), (line_notice, line_answer, line_resend)
+ON_PHOTOS, ON_THE_LINE = (notice, sorted_folder, live_folder, followed_copy), (line_notice, line_answer, line_resend)
 # Every function of the product through which a stored pass leaves or is shown, and the exits above that go through it.
 # ``test_every_way_out_has_a_row`` finds them in the code: a new one without a row here fails.
 WAYS_OUT = {
@@ -1446,6 +1502,8 @@ WAYS_OUT = {
     "notice_follow.expected": (notice, line_notice),
     "copy_verdict.moment": (sorted_folder, live_folder),
     "inspection.watch_copy_label": (live_folder,),
+    "live_copies.verdict_now": (followed_copy,),
+    "live_copies.compare": (followed_copy,),
     "inspection.copy_watch_results": (live_folder,),
     "inspection._copy_label_now": (sorted_folder,),
     "inspection.sorted_copy": (sorted_folder,),
@@ -1664,6 +1722,7 @@ IN_THE_RECORD = "the record itself says re-check then (``verdicts.line``), in ev
 ASKED_BY_THE_LINE = "the entry ``line`` asks it, from the policy kept with the answer"
 OF_THE_LINE = "the question of a line answer; the entries of an inspected photo ask the same one by one"
 NOT_REPEATED = "no pass is taken over from another record (C1): the entry ``not_repeated`` stands first and stops each"
+THE_ONLY_COPY = "a line answer has no inspection: the record of the ledger is the only copy, and none is a pass without it"
 OF_ITS_OWN = "it rests on no other record"
 line_own, line_repeated, line_person = ((pass_stops.LINE, by) for by in (pass_stops.OWN, pass_stops.REPEATED, pass_stops.PERSON))
 photo_own, photo_repeated, photo_person = ((pass_stops.PHOTO, by) for by in (pass_stops.OWN, pass_stops.REPEATED, pass_stops.PERSON))
@@ -1674,6 +1733,9 @@ NOT_ASKED = {
     "not_repeated": dict.fromkeys((line_own, line_person, photo_own, photo_person), OF_ITS_OWN),
     "second_person": {**REPEATS, line_own: IN_THE_RECORD, line_person: IN_THE_RECORD,
                       photo_own: "nobody decided: there is no second person to wait for"},
+    "inspection_there": {**REPEATS, line_own: THE_ONLY_COPY, line_person: THE_ONLY_COPY},
+    "ledger_agrees": {**REPEATS, line_own: THE_ONLY_COPY, line_person: THE_ONLY_COPY},
+    "unlinked_reject": REPEATS,
     "basis": JUDGED_BY,
     "settings": JUDGED_BY,
     "inspection_region": JUDGED_BY,

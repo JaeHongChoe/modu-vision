@@ -17,7 +17,7 @@ from backend.tests.test_crosscheck_verdict import held_pass, stand_in, stored_ev
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import enable_scoring, reviewers  # noqa: F401
 from backend.tests.test_one_verdict_at_every_exit import (
     LATER, PASS, REJECT, REVIEW, Case, another_model, compared_again, hold, inspection_region, not_evaluated, passed_again, percent,
-    region_confirmed, rejected_elsewhere, second_person, undone, waiting, without_basis,
+    region_confirmed, rejected_elsewhere, second_person, undone, unlinked_reject, waiting, without_basis,
 )
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver, line  # noqa: F401  (fixture)
@@ -127,6 +127,14 @@ REGION = {inspection_region.KEY: dict(revision=1, include=[dict(kind="rect", poi
 TABLE = {
     "not_repeated": [],   # only an upgrade meets it: ``test_what_an_upgrade_changes_is_told_with_one_number``
     "second_person": [("the check is switched on", PERSON, waiting, True)],
+    "inspection_there": [(
+        "the inspection is gone", OWN, lambda case: (case.root / "run.sqlite").rename(case.root / "saved.sqlite"), False)],
+    # A notice is made from the record of the ledger, which agrees with itself: the facts are the subject of
+    # ``test_record_recovery_2026_12_23``.
+    "ledger_agrees": [("the ledger says something else", OWN, objects("ledger_agrees"), False)],
+    "unlinked_reject": [
+        ("a reject nobody can link to its photo", OWN, unlinked_reject, False),
+        ("a reject nobody can link to its photo, a line answer", line_pass, unlinked_reject, False)],
     "basis": [("the record lost what it was judged by", OWN, without_basis, False)],
     "settings": [
         ("another operating model", OWN, another_model, True),
@@ -266,7 +274,8 @@ def test_the_warning_before_the_setting_is_changed_names_the_notices(on, reviewe
         percent(case.api, case.base, 100)
         drain(case)
     said, count = ask(100 if on else 0), len(case.receiver.sent)
-    assert said["notices"] == 2 and said["waiting"] == (2 if on else 0)
+    assert {key: said[key] for key in ("notices", "waiting", "fallen", "ended", "standing")} == dict(
+        notices=2, waiting=2 if on else 0, fallen=0, ended=2 if on else 0, standing=0 if on else 2)
     percent(case.api, case.base, 100 if on else 0)
     drain(case)
     assert [n["verdict"] for n in case.receiver.sent[count:]] == [REVIEW if on else PASS] * 2
@@ -305,15 +314,15 @@ def test_the_warning_counts_the_passes_of_the_model_that_rested_on_one_persons_c
             said = case.api.get(case.base + "/review/settings/raise", params=dict(percent=value)).raise_for_status().json()
             assert kept == [db.execute(f"select * from mes.{table}").fetchall() for table in (
                 "field_summary", "field_policy", "field_checks", "field_review_state", "outbox")]   # it was only asked
-        return said["waiting"], said["notices"]
+        return tuple(said[key] for key in ("waiting", "fallen", "ended", "standing", "notices"))
 
-    assert ask(100) == (0, 1)
+    assert ask(100) == (0, 1, 1, 0, 1)
     percent(case.api, case.base, 100)
     drain(case)
     assert told(case, before) == [REVIEW]
     row, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
     assert (row["verdict"], row["recordedVerdict"]) == ("REVIEW", "OK")
-    assert ask(0) == (0, 1)
+    assert ask(0) == (0, 0, 0, 1, 1)
     percent(case.api, case.base, 0)
     drain(case)
     assert told(case, before) == [REVIEW, PASS]

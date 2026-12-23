@@ -35,7 +35,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
-from . import designation, drift_watch, field_evidence, inspection_region, store, verdicts
+from . import designation, drift_watch, field_evidence, inspection_region, record_recovery, store, verdicts
 from .decision_reasons import MESSAGES, reason_message
 from .errors import ApiV2Error
 
@@ -240,6 +240,43 @@ def _repeated(stops, given):
     return NOT_CARRIED
 
 
+def _inspection_there(stops, given):
+    """The inspection the photo was judged in is there and can be read. (One a person deleted was read and archived
+    before: its records stay as they were.)"""
+    run = given.photo[0]
+
+    def missing():
+        from . import inspection
+
+        if run in stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state)):
+            return False
+        path = store.v2_dir(stops.project) / "inspections" / run / "run.sqlite"
+        return path.is_symlink() or not path.is_file() or bool(
+            stops.ledger.execute("select 1 from mes.unread_runs where run=?", (run,)).fetchone())
+
+    return record_recovery.UNAVAILABLE if stops.once(("inspection", run), missing) else None
+
+
+def _ledger_agrees(stops, given):
+    """The ledger says pass of the photo as well. Both are written in one step: where they differ, one of them is an
+    older copy or was damaged, and the pass is not the latest word that can be shown."""
+    row = stops.ledger.execute("select body from mes.decisions where id=?", ("{}-{}".format(*given.photo),)).fetchone()
+    record = record_recovery.readable(row[0]) if row else None
+    return None if record and record.get("verdict") == verdicts.LABEL["OK"] else record_recovery.BEHIND
+
+
+def _unlinked_reject(stops, given):
+    """A reject that nobody can say the photo of could be about this very part."""
+    def found():
+        from . import inspection
+
+        deleted = stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state))
+        return [(run, pid) for run, pid in stops.ledger.execute("select run,pid from mes.unlinked_words") if run not in deleted]
+
+    others = [photo for photo in stops.once("unlinked", found) if photo != given.photo]
+    return record_recovery.UNLINKED if others else None
+
+
 def _basis(stops, given):
     return BASIS_UNKNOWN if given.judged is None else None
 
@@ -341,6 +378,9 @@ def _of(*sources, by):
 CONDITIONS = (
     Condition("not_repeated", _of(LINE, PHOTO, by=(REPEATED,)), _repeated),
     Condition("second_person", _of(PHOTO, by=(PERSON,)), _second_person),
+    Condition("inspection_there", _of(PHOTO, by=(OWN, PERSON)), _inspection_there),
+    Condition("ledger_agrees", _of(PHOTO, by=(OWN, PERSON)), _ledger_agrees),
+    Condition("unlinked_reject", _of(LINE, PHOTO, by=(OWN, PERSON)), _unlinked_reject),
     Condition("basis", _of(PHOTO, by=(OWN,)), _basis),
     Condition("settings", _of(PHOTO, by=(OWN,)), _settings),
     Condition("inspection_region", _of(PHOTO, by=(OWN,)), _region),

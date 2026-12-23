@@ -1041,6 +1041,21 @@ it('확정을 되돌린 사진과 이전 버전 기록을 읽지 못한 사진�
   expect(previousDecisionLine(legacy, 'body', false)).toContain('합격으로 보지 않습니다.');
 });
 
+it('검사 파일과 결정 기록이 서로 다른 사진은 그 이유와 할 일을 말한다', () => {
+  const behind = row(3, {
+    needsReview: true,
+    returnedFor: 'record_behind',
+    previousDecision: { sourceRun: 'abcdef', sourceSorting: false, decision: 'OK' },
+  });
+  expect(previousDecisionLine(behind, 'row', false)).toBe(
+    '검사 파일과 결정 기록이 서로 달라 다시 판정합니다.',
+  );
+  expect(previousDecisionLine(behind, 'body', false)).toContain(
+    '판정 이력을 확인한 뒤 사람이 다시 판정해야 합니다.',
+  );
+  expect(decisionStatus(behind, null)).toBe('재검토 필요');
+});
+
 it('양품으로 정리했지만 불량 의견이 남은 사진은 이전 검사의 근거가 아니라 남은 의견을 말한다', () => {
   const open = row(1, {
     needsReview: true,

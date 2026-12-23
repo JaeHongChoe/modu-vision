@@ -16,7 +16,7 @@ from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
 from . import access, carried, decision_records, display_names, inspection, label_quality, line_inference, moves, opinions, photo_pages, prelabel, review_claims, routes, store, verdicts
-from . import second_check_raise
+from . import live_copies, second_check_raise
 from .decision_reasons import reason_message
 from .errors import ApiV2Error
 from .inspection_contract import SettlementState
@@ -149,8 +149,11 @@ class RaisePreview(BaseModel):
     (``second_check_raise``)."""
     secondCheckPercent: int
     current: int
-    waiting: int      # people's passes that start waiting for a second person (one person's pass again if turned off)
-    passFolder: int   # their files in a pass folder (a watch's copy, a per-verdict copy), moved to its review folder
+    waiting: int      # people's passes that start waiting for a second person
+    fallen: int       # the model's passes that lose their ground: catches of one person are no evidence while they wait
+    ended: int        # turned on: the passes that become a re-check, ``waiting`` and ``fallen`` together
+    standing: int     # turned off: the records that are a pass again
+    passFolder: int   # their files (a watch's copy, a per-verdict copy): moved out of the pass folder, or into it if off
     copies: int       # always 0: no pass is carried (kept for clients that read it)
     lineAnswers: int  # always 0: no pass is carried (kept for clients that read it)
     notices: int      # notices the receiver gets: a correction of each pass it was told of, a pass when turned off
@@ -641,14 +644,15 @@ def review_settings(project_id:str,request:Request,body:Settings) -> Settings:
             access.audit(state, request, "second_check_blind", previous=blind_second_check(state),
                          current=body.secondCheckBlind)
         state.update(body.model_dump(exclude_none=True))
-        if body.secondCheckPercent > before:
+        if review_claims.percent(state) != before:
             # The follow-up is stored with the change that causes it (R6-9): what cannot be reached now is retried.
             state[second_check_raise.FOLLOW] = dict(at=datetime.now(timezone.utc).isoformat(),
                                                     actor=(getattr(request.state, "team_actor", None) or {}).get("username"))
         blind = blind_second_check(state)
-    if body.secondCheckPercent > before:
-        # Turned on: a pass one person gave is no pass from now on; its copies in a pass folder follow at once
-        # (``second_check_raise``).
+        changed = review_claims.percent(state) != before
+    if changed:
+        # Turned on: a pass one person gave is no pass from now on. Turned off: it stands. Its copies follow at once,
+        # out of the pass folder or into it (``second_check_raise``).
         second_check_raise.follow(project, (getattr(request.state, "team_actor", None) or {}).get("username"))
     return Settings(secondCheckPercent=body.secondCheckPercent, secondCheckBlind=blind)
 
@@ -835,6 +839,13 @@ def _act(project_id, request, body, *, take=False):
                 if row["kind"] == "second" and row.get("source") == "inspection" and body.action == "agree":
                     # Its place among the photo's actions: a clock does not say what came first (``opinions``).
                     state["reviewResults"][body.item].update(inspection.answer_place(request, row["run"], int(row["photoId"])))
+                    # The pass stands from the commit below on, and its copies belong in the pass folder. They are queued
+                    # first and compared again under the project lock when they are moved, so a stop in between, or an
+                    # answer that is not saved after all, ends in the right folder.
+                    root = inspection.context(request, row["run"])
+                    with inspection.connection(root) as db:
+                        decision_records.begin_run_write(db, root)
+                        live_copies.take_back(project, db, root, int(row["photoId"]), "second_check_agreed", user, state=state)
                 if row["kind"] == "second" and row.get("source") == "photo":
                     if body.action == "disagree":
                         label_quality.reject(project, state, row, body, user)
@@ -851,4 +862,5 @@ def _act(project_id, request, body, *, take=False):
                 del claims[body.item]
             else:
                 raise ApiV2Error(409,"invalid_review","항목을 맡고 해당 검토 작업을 선택하십시오.")
+    live_copies.settle(project, join=True)   # after the commit; what a disagreement queued is under way already
     return {"item": body.item, **review_claims.claim_fields(claims.get(body.item, {}))}

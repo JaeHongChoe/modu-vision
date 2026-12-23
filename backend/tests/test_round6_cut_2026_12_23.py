@@ -86,8 +86,8 @@ def test_a_save_from_an_older_read_is_refused_and_any_other_save_is_counted(serv
 @pytest.mark.parametrize("change", ["raise", "undo", "reject"])
 def test_exported_pass_file_is_counted_and_moved_to_recheck(watching, monkeypatch, change):  # noqa: F811
     """Ruling 4 (R6-7). The per-verdict copy is an export of its moment. The raise preview counts its pass
-    files, and a file follows its record when the record changes: it is moved to the copy's 재검 folder, not
-    removed. Without a restart."""
+    files, and a file follows its record when the record changes: it is moved to the copy's folder of the verdict
+    that stands now, not removed. Without a restart. (Adjusted: a reject is in 불합격; it was 재검.)"""
     api, base, project, _, _, copies = watching
     stand_in(monkeypatch, held_pass)
     run, summary = first_pass(api, base)
@@ -106,7 +106,8 @@ def test_exported_pass_file_is_counted_and_moved_to_recheck(watching, monkeypatc
     live_copies.settle(project, retry=True, wait=None)
     assert not passed(api, run)
     assert not list(copies.folder.glob("*/합격/*"))
-    moved = list(copies.folder.glob("*/재검/*"))
+    moved = [p for p in copies.folder.glob("*/*/*") if p.is_file()]
+    assert [p.parent.name for p in moved] == ["불합격" if change == "reject" else "재검"]
     assert [p.read_bytes() for p in moved] == [data] and moved[0].parent.parent == exported.parent.parent, moved
 
 

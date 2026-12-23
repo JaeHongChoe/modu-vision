@@ -331,6 +331,7 @@ export function recheckReason(row: InspectionRow): string | null {
     row.returnedFor === 'conflicting_decisions' ||
     row.returnedFor === 'source_decision_waiting' ||
     row.returnedFor === 'settlement_open' ||
+    row.returnedFor === 'record_behind' ||
     row.returnedFor === 'region_defect' ||
     row.returnedFor === 'carried_pass_ended'
   )
@@ -365,6 +366,8 @@ export function previousDecisionLine(
     return kind === 'row' ? N.rowSettlementOpen : N.recheckBody(N.recheckReason.settlement_open);
   if (row.returnedFor === 'region_defect')
     return kind === 'row' ? N.rowRegionDefect : N.recheckBody(N.recheckReason.region_defect);
+  if (row.returnedFor === 'record_behind')
+    return kind === 'row' ? N.rowRecordBehind : N.recheckBody(N.recheckReason.record_behind);
   const p = row.previousDecision;
   if (
     !p ||
