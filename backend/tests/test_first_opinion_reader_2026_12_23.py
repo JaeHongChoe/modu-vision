@@ -1,5 +1,7 @@
 """Who is not shown what a first person said (``access.plain_reader``, ``access.blind_reader``), the fact stored with a
 second opinion (``access.unaware``), and that the verdict and every number stay the same for every reader."""
+from contextlib import closing
+import json
 import sqlite3
 
 import pytest
@@ -7,10 +9,9 @@ import pytest
 from backend.api.v2 import access, decision_records, field_learning, live_copies, store
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import decide, project_of, terminal, upload
-from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import receipt
 from backend.tests.test_record_recovery_2026_12_23 import damage_live
 from backend.tests.test_review_claude_guard_2026_12_22 import line_records, selected_run  # noqa: F401  (fixture)
-from backend.tests.test_review_pace_2026_12_20 import act, second_item
+from backend.tests.test_review_pace_2026_12_20 import act
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 
@@ -177,7 +178,7 @@ def test_a_record_that_cannot_be_read_counts_as_one_that_waits_and_stops_no_page
     by("member")
     first_pass(base, decision, True)
     by("admin")
-    act(api, base, second_item(api, base), "claim").raise_for_status()
+    act(api, base, dict(id="line/" + decision), "claim").raise_for_status()
     project = project_of(app.state.core, base.rsplit("/", 1)[1])
     state = store.metadata(project)[0]
     assert access.holds_second_check(project, state, "admin")
@@ -192,15 +193,15 @@ def test_a_record_that_cannot_be_read_counts_as_one_that_waits_and_stops_no_page
     assert (shown["reviewer"], shown["reviewedAt"], shown["decision"]) == (None, None, None)
 
 
-def test_a_stored_answer_that_cannot_be_read_stops_neither_the_photos_nor_the_file(first_opinion):
-    app, api, base, run, by, give, _ = first_opinion
-    give()
-    project = project_of(app.state.core, base.rsplit("/", 1)[1])
-    with sqlite3.connect(receipt(project, run), isolation_level=None) as db:
-        assert db.execute("update decision_actions set body='{' where pid=1").rowcount == 1
-    for name in ("admin", "member"):
-        by(name)
-        row, = api.get(run + "/photos").raise_for_status().json()["items"]
-        assert row["verdict"] == "REVIEW"
-        assert api.get(run + "/results.csv").status_code == 200
-        assert api.get(base + "/decisions").status_code == 200
+def test_a_stored_answer_that_cannot_be_read_keeps_no_other_photos_statement_back():
+    """The statements about the part are read for a whole page of photos at once."""
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("create table decisions(pid, revision, event, actor, at)")
+        db.execute("create table decision_actions(pid, revision, body)")
+        said = json.dumps(dict(partChecked=True, note="부품을 확인했습니다."), ensure_ascii=False)
+        for pid, body in ((1, "{"), (2, said)):
+            db.execute("insert into decisions values(?,1,'decision','member',?)", (pid, AFTER))
+            db.execute("insert into decision_actions values(?,1,?)", (pid, body))
+        photo = dict(decision="OK", reviewer="member", reviewedAt=AFTER)
+        assert decision_records.photo_part_checks(db, {1: photo, 2: photo}) == {
+            2: dict(by="member", at=AFTER, note="부품을 확인했습니다.")}

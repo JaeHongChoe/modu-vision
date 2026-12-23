@@ -2992,7 +2992,9 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                 if masked:   # what the first person said, and that they did; the verdict of now is the same for all
                     item.update(reviewer=None, reviewedAt=None)
                     if item["decision"] == "OK":
-                        item.update(decision=None, verdict="REVIEW")
+                        # The model's own reject stays one in its column, as every other reader finds it.
+                        item.update(decision=None, verdict="NG" if item["verdict"] == "NG" else "REVIEW")
+                unseen = masked and row["decision"] == "OK"
                 if sorting:
                     # Keep the raw class in 모델 분류. Every verdict column disambiguates it from a system state.
                     outcome = report_sorting.inspection_outcome(item, blocked, failed(item))
@@ -3006,7 +3008,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                                    and checks.get(row["id"]) in review_claims.UNCONFIRMED)
                     stop = stopped.get(row["id"])
                     pass_stops.put(item, blocked or unconfirmed or stop, SAID, ended=blocked and row["said_pass"] and not masked)
-                    current = label("REVIEW" if blocked else (item.get("decision") or item.get("verdict")))
+                    current = label("REVIEW" if blocked or unseen else (item.get("decision") or item.get("verdict")))
                     for key in ("verdict", "decision"):
                         if item.get(key) is not None:
                             item[key] = label(item[key])

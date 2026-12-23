@@ -103,7 +103,6 @@ test('두 번째 사람을 기다리는 사진이 있어도 운영 화면이 열
     await page.waitForTimeout(600);
     await request(page, `${run}/photos/${held[0].id}/decision`, 'POST', {
       decision: 'OK',
-      override: true,
       revision: held[0].decisionRevision,
       policyRevision: summary.policyRevision,
     });
@@ -174,8 +173,17 @@ test('두 번째 사람을 기다리는 사진이 있어도 운영 화면이 열
           }
         });
       }
-      // 모델 보고서와 현장 검사 보고서도 만들어 연다.
+      // 보고서에는 누가 무엇을 판정했는지 적힌다. 첫 의견을 표시하지 않는 사람(검사자, 두 번째 확인을 맡은 담당자)에게는
+      // 만들지 않고, 보기 전용 계정은 모델 보고서와 현장 검사 보고서를 만들어 연다.
       for (const target of [`${base}/models/${job.id}/reports`, `${run}/reports`]) {
+        if (role !== 'viewer') {
+          const answer = await call(theirs, target, 'POST');
+          expect([answer.status(), (await answer.json()).code]).toEqual([
+            403,
+            'blind_second_check',
+          ]);
+          continue;
+        }
         const report = await request(theirs, target, 'POST');
         await expect
           .poll(async () => (await request(theirs, `${base}/report-jobs/${report.id}`)).state, {

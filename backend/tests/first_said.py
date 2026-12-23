@@ -115,6 +115,8 @@ def only_what_was_said(found, *expected):
     found = [entry for entry in found if entry not in refused]
     other = [entry for entry in found if not (WAITING if TOTAL.search(entry[0]) else SAID).search(entry[1])]
     assert not other, other[:20]
-    kept = [entry for entry in found if entry[2] not in (None, "", 0, "[]") and not re.search(r"\{\}$|\[\]$|\.reason|사유", entry[1])]
+    kept = [entry for entry in found if entry[2] not in (None, "", 0, "[]") and not re.search(r"\{\}$|\[\]$|\.reason|사유", entry[1])
+            # The history of a reject, which everybody sees, says how many entries it has and nothing that is in them.
+            and not (entry[1].endswith(".판정 변경 이력") and all(set(event) == {"revision"} for event in json.loads(entry[2])))]
     assert not kept, kept[:20]
     assert set(expected) <= places(found), places(found)

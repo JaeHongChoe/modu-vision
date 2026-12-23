@@ -559,11 +559,19 @@ def first_rejects(app, api, monkeypatch, name):
     return base, run, summary
 
 
-def test_second_check_pass_disputes_the_hidden_reject(team, monkeypatch):
+@pytest.mark.parametrize("way", ["queue", "a change"])
+def test_second_check_pass_disputes_the_hidden_reject(team, monkeypatch, way):
+    """``queue`` is what the screen sends. ``a change``: a screen opened by an earlier version, or a script."""
     app, api = team
     api.headers.update(login(api, "admin"))
     base, run, summary = first_rejects(app, api, monkeypatch, "두 번째 확인의 합격")
-    decide(api, run, summary, 1, "OK", 1, override=True, visibleMs=700).raise_for_status()
+    if way == "queue":
+        look(api, run, 1)
+        item = second_item(api, base)
+        for step in (dict(action="claim"), dict(action="decide", verdict="OK", visibleMs=700)):
+            act(api, base, item, **step).raise_for_status()
+    else:
+        decide(api, run, summary, 1, "OK", 1, override=True, visibleMs=700).raise_for_status()
     status = api.get(run).json()
     assert not status["counts"].get("OK") and status["reviewCount"] == 1
     api.headers.update(login(api, "admin"))  # the list of disagreements is the manager's

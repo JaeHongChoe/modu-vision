@@ -960,7 +960,9 @@
 | 같음 | `test_other_writes`, `test_no_total_is_refused_because_something_waits` | 기다리는 동안 보고서만 거절되는지 확인 | B |
 | `test_crosscheck_review_guard_2026_12_20.py` | `blind`(준비), `test_setting_change_during_claim_and_cached_agreement` | 첫 불합격은 이름 없는 두 번째 확인 항목으로 나옴 | A |
 | `test_crosscheck_verdict_round6_2026_12_22.py` | `_under_both_first_votes`(도우미), `vote`(도우미) | 첫 불합격은 이름 없는 두 번째 확인 항목으로 나옴. 결정이 저장된 사진에는 화면처럼 `override`를 보내지 않음 | A |
-| `test_first_opinion_reader_2026_12_23.py` | `test_a_record_that_cannot_be_read_counts_as_one_that_waits_and_stops_no_page`, `test_a_stored_answer_that_cannot_be_read_stops_neither_the_photos_nor_the_file` | 새로 추가 | 읽을 수 없는 기록 하나가 화면을 닫지 않음 |
+| `test_first_opinion_reader_2026_12_23.py` | `test_a_record_that_cannot_be_read_counts_as_one_that_waits_and_stops_no_page`, `test_a_stored_answer_that_cannot_be_read_keeps_no_other_photos_statement_back` | 새로 추가 | 읽을 수 없는 기록 하나가 화면을 닫지 않음 |
+| `test_review_claude_guard_2026_12_22.py` | `test_second_check_pass_disputes_the_hidden_reject` | 화면이 보내는 두 번째 확인 항목과, 이전 화면이 보낼 수 있는 바로 바꾸기를 둘 다 확인 | A |
+| `web/e2e-team/open-totals.spec.ts` | 전체 | 검사자와 확인을 맡은 담당자의 보고서 요청은 거절, 보기 전용은 그대로 만들어 엶 | B |
 | `first_said.py` | `only_what_was_said`(도우미) | 보고서 내려받기는 통째로 거절되는지 확인하고, 자기가 맡은 사진 표시는 비교에서 뺌 | B |
 | `test_review_claude_guard_2026_12_22.py` | `test_second_person_does_not_receive_the_first_region_answers` | 첫 불합격의 결정 칸은 불합격. 도우미는 영역 답의 승인 카드를 만들지 않고 두 사람 확인 화면을 안내 | A, 12절 |
 | `test_review_guard_carry_2026_12_22.py` | `not_told`(도우미) | 첫 불합격은 이름 없는 두 번째 확인 항목으로 나옴 | A |
