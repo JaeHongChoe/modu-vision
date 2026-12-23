@@ -396,10 +396,6 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
         'decision_undone',
       ]);
     });
-  } catch (error) {
-    // 실패한 순간에 두 번째 사람이 보던 화면. 사진과 이름은 모두 시험이 만든 것이다.
-    console.log(new URL(two.page.url()).pathname, await two.page.locator('#root').innerText());
-    throw error;
   } finally {
     await one.context.close();
     await two.context.close();
