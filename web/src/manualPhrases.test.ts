@@ -56,6 +56,7 @@ const FROM_SERVER: Record<string, string> = {
   '작업 중단 처리 · <작업 번호>': 'backend/team_restore.py',
   '장치 예약 해제 · N건': 'backend/team_restore.py',
   '재확인 필요 · <폴더 이름> · <경로>': 'backend/team_restore.py',
+  '재확인 필요 · 검사 출력 사본 보관 기한 · ...': 'backend/team_restore.py',
   '재확인 필요 · 구형 백업에는 수량과 해시 비교 기준이 없습니다.': 'backend/team_restore.py',
   '<프로젝트 ID> 열림 · ...': 'backend/team_restore.py',
   '결정 기록 파일의 해시 기록이 없습니다. 원본과 대조하십시오.': 'backend/team_restore.py',
