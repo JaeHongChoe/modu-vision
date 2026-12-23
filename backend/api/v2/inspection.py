@@ -525,7 +525,8 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None):
 
 def _publish_watch_copy(root, db, output_fd, temporary, row, limit, recipe, project, gate=None):
     """The staged bytes become the copy in the folder of the photo's verdict. The caller holds the project lock and
-    commits; ``gate``: its hold on the drift watch's store (``drift_gate.commit``), which ends after that commit. The file is in the stored list before it is visible (``live_copies.plan``)."""
+    commits; ``gate``: its hold on the drift watch's store (``drift_gate.commit``), which ends after that commit. The file
+    is in the stored list before it is visible (``live_copies.plan``)."""
     from . import drift_watch, field_evidence, pass_recall
 
     pid, prefix = row["id"], f"{root.name}-{row['id']}-"

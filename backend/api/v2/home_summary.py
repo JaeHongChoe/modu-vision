@@ -217,7 +217,7 @@ def summarize(project, actor=None):
         stage, action = "model", "train_model"
     reject_held = held = notice = config = authority = pass_reason = criterion = None
     if designated and project["task"] in ("anomaly", "classification", "detection", "segmentation"):
-        policy_state = dict(state, photos={}, labels=sorted(
+        policy_state = state.extended(photos={}, labels=sorted(
             set(state.get("labels", [])) | set(counts.get("labels", {})), key=str.casefold
         ))
         facts = inspection.run_policy(project, designated, policy_state) or {}

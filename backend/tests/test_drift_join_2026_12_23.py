@@ -4,10 +4,11 @@ import json
 import sqlite3
 import time
 from contextlib import closing
+from datetime import datetime
 
 import pytest
 
-from backend.api.v2 import decision_records as ledger, drift_gate, drift_watch as watch, live_copies, pass_stops, store
+from backend.api.v2 import decision_records as ledger, drift, drift_gate, drift_watch as watch, live_copies, pass_stops, store
 from backend.tests import drift_seed
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_copy_folders_follow_2026_12_23 import PASS, REVIEW, a_round_of_the_loop, floor  # noqa: F401  (fixture)
@@ -83,27 +84,52 @@ def test_a_project_nobody_decided_in_gets_no_store_of_the_watch(server):  # noqa
     assert not (directory / ledger.FILE).exists() and not (directory / drift_gate.FILE).exists()
 
 
+@pytest.mark.usefixtures("real_watch")
+def test_every_page_asks_the_watch_with_settings_that_know_their_project(server, monkeypatch):  # noqa: F811
+    """A plain copy of the settings finds no store of the watch, and a page would say that a watched input is closed."""
+    app, api = server
+    project, directory = watched(app, api, 37)
+    asked, shipped = [], watch.unwatched
+
+    def unwatched(state, *args, **more):
+        asked.append(getattr(state, "directory", None))
+        return shipped(state, *args, **more)
+
+    monkeypatch.setattr(watch, "unwatched", unwatched)
+    base = f"/api/v2/projects/{project['id']}"
+    for url in ("/api/v2/home", base + "/models", base + "/drift/watch", base + "/operations-status",
+                base + "/review/settings/raise?percent=100", base + "/review/settings/raise?percent=0"):
+        assert api.get(url).status_code == 200, url
+    assert asked and set(asked) == {directory}
+
+
 # ---------------------------------------------------------------- one record that cannot be read
 
-def _damage(directory, *bodies):
-    """The newest records become ``bodies``, as damage leaves them. Returns their ids."""
+def _damage(directory, *bodies, after=0):
+    """The newest records (``after`` so many) become ``bodies``, as damage leaves them while the server runs. Returns
+    their ids."""
     with ledger.connection(directory) as db:
-        for trigger, in db.execute("select name from mes.sqlite_master where type='trigger' and tbl_name='decisions'").fetchall():
-            db.execute(f'drop trigger mes."{trigger}"')
-        for index, in db.execute("select name from mes.sqlite_master where type='index' and tbl_name='decisions' "
-                                 "and sql is not null").fetchall():
-            db.execute(f'drop index mes."{index}"')
-        ids = [row[0] for row in db.execute("select id from mes.decisions order by rowid desc limit ?", (len(bodies),))]
+        ids = [row[0] for row in db.execute("select id from mes.decisions order by rowid desc limit ? offset ?",
+                                         (len(bodies), after))]
         for identifier, body in zip(ids, bodies):
             if callable(body):
-                kept = json.loads(db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()[0])
-                body = json.dumps(body(kept))
+                body = body(db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()[0])
             db.execute("update mes.decisions set body=? where id=?", (body, identifier))
     return ids
 
 
-ODD = ("{", "[]", lambda row: dict(row, time=7), lambda row: dict(row, fieldAssignment="x"),
-       lambda row: {**row, "inputStats": [1]})
+def _odd(**fields):
+    return lambda body: json.dumps({**json.loads(body), **fields})
+
+
+def BROKEN(body):
+    """No JSON any more, under the ledger's own indexes: a trailing comma, which only SQLite reads (3.42 and later)."""
+    if sqlite3.sqlite_version_info < (3, 42, 0):
+        pytest.skip("This SQLite version rejects trailing commas at write time")
+    return body[:-1] + ",}"
+
+
+ODD = (BROKEN, "[]", _odd(time=7), _odd(fieldAssignment="x"), _odd(inputStats=[1]))
 
 
 @pytest.mark.usefixtures("real_watch")
@@ -113,26 +139,42 @@ def test_records_that_cannot_be_read_are_named_and_the_others_are_looked_at(serv
     for _ in range(2):
         watch.tick(directory, force=True)
     assert reason(project) is None      # five of 200 are no gap
-    _, _, results = watch.evaluate_inputs(project, store.metadata(project)[0])
+    _, _, results = watch.evaluate_inputs(project, store.read_state(project))
     assert (results["run"]["unscored"], results["run"]["photos"], watch.issues(results["run"])) == (5, 195, [])
     named = [r.getMessage() for r in caplog.records if "cannot read the decision record" in r.getMessage()]
     assert sorted(named) == sorted(f"The drift watch cannot read the decision record {i}; it counts as a photo without a judgement"
                                    for i in ids)
-    assert server[1].get(f"/api/v2/projects/{project['id']}/drift").status_code == 200
+    # Not in the day's figures: the two that are no record and the one without a time. The one whose measurements cannot
+    # be read counts, and the day has no mean because of it (its status is "unknown" then).
+    day = _day(project, directory)
+    assert day["volume"] == 197 and day["inputs"]["brightness"]["mean"] is None
+    _damage(directory, _odd(verdict=7), _odd(decisionId=[1]), after=len(ODD))
+    assert _day(project, directory)["volume"] == 195
+    assert server[1].get(f"/api/v2/projects/{project['id']}/drift?days=90").status_code == 200
+
+
+def _day(project, directory):
+    """The daily report's figures of the day of the seeded records."""
+    zone = drift.server_zone()
+    with ledger.connection(directory) as db:
+        first, = db.execute("select min(at) from mes.decisions").fetchone()
+        rows = drift.day_rows(db, datetime.fromisoformat(first).astimezone(zone).date(), "active", directory, {}, zone,
+                              store.read_state(project))
+    return drift.summarize(drift._dated(rows), None, drift.Thresholds())
 
 
 @pytest.mark.usefixtures("real_watch")
 def test_many_records_that_cannot_be_read_confirm_no_input(server):  # noqa: F811
     project, directory = watched(*server, 34)
-    _damage(directory, *(["{"] * 12))
-    _, _, results = watch.evaluate_inputs(project, store.metadata(project)[0])
+    _damage(directory, *([BROKEN] * 12))
+    _, _, results = watch.evaluate_inputs(project, store.read_state(project))
     assert watch.issues(results["run"])[0] == "unscored" and not watch.in_range(results["run"])
 
 
 @pytest.mark.usefixtures("real_watch")
 def test_a_ledger_of_an_earlier_version_with_a_damaged_record_is_numbered(server):  # noqa: F811
     _, directory = watched(*server, 35)
-    ids = _damage(directory, "{")
+    ids = _damage(directory, BROKEN)
     with ledger.connection(directory) as db:
         db.execute("drop table mes.drift_order")
     assert watch.position(directory) == 200
@@ -148,7 +190,7 @@ def test_an_earlier_pass_that_cannot_be_read_is_counted_and_not_sent(server):  #
         ids = [row[0] for row in db.execute("select id from mes.decisions order by rowid desc limit 3")]
         for identifier in ids:
             db.execute("update mes.decisions set body=json_set(body,'$.verdict','합격') where id=?", (identifier,))
-    _damage(directory, lambda row: dict(row, lineKey="x"))
+    _damage(directory, _odd(lineKey="x"))
     with store.transaction(project) as state:
         watch.place(state, "active", level=2, measures=["brightness"], inputs=[dict(
             key="run", name=None, measures=["brightness"], startedAt=None, startedSeq=1, estimated=False)])

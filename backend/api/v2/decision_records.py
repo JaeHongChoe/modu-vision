@@ -875,7 +875,7 @@ NAMED = 100               # as many of them: an old project can hold thousands f
 def uninterpreted(row):
     """A record whose history cannot be interpreted: it is named once, its pass is held (``unmatched``, which every
     screen shows as a check that could not be matched), and nothing else is stopped."""
-    name = row.get("decisionId") or f"{row.get('runId')}-{row.get('rowId')}"
+    name = str(row.get("decisionId") or f"{row.get('runId')}-{row.get('rowId')}")
     if name not in _uninterpreted and len(_uninterpreted) < NAMED:
         _uninterpreted.add(name)
         logging.getLogger(__name__).warning("The two-person check of the decision record %s cannot be interpreted; its pass "

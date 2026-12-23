@@ -406,6 +406,7 @@ def test_interrupted_upgrade_and_recount(tmp_path, monkeypatch):
         original(*args)
         raise Stop
 
+    ledger.forget(tmp_path)   # an upgrade is another process: it has not opened this ledger yet
     with monkeypatch.context() as patch:
         patch.setattr(field, "recount_withdrawals", interrupted)
         with pytest.raises(Stop), ledger.connection(tmp_path):

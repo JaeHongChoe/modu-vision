@@ -123,10 +123,17 @@ def measurement(data):
 def evidence(row):
     did = row["decisionId"]
     url = None
-    if row["source"] in ("run", "watch"):
-        run, pid = did.rsplit("-", 1)
+    if row.get("source") in ("run", "watch") and row.get("project"):
+        run, _, pid = did.rpartition("-")
         url = f"/api/v2/projects/{row['project']}/inspections/{run}/photos/{pid}/image"
     return dict(decisionId=did, photoHash=row.get("photoHash"), imageUrl=url)
+
+
+def _measured(row, key):
+    """One measurement of a photo. What is no number was not measured: the day's comparison is unknown then."""
+    stats = row.get("inputStats")
+    value = stats.get(key) if isinstance(stats, dict) else None
+    return value if isinstance(value, (int, float)) else None
 
 
 def summarize(rows, baseline, limits):
@@ -158,7 +165,7 @@ def summarize(rows, baseline, limits):
     check("passToFailRate", pass_fail_rate, limits.passToFailRate, pass_fail)
     inputs = {}
     for key in FEATURES:
-        values = [(r.get("inputStats") or {}).get(key) for r in rows]
+        values = [_measured(r, key) for r in rows]
         avg = fmean(values) if values and None not in values else None
         ref = (baseline or {}).get(key)
         relative = abs(avg-ref)/max(abs(ref), 1) if ref is not None and avg is not None else None
@@ -189,7 +196,8 @@ def _with_active_job(db, state):
 
 def day_rows(db, day, model, directory, modes, zone, checks=None):
     """The day's records as they are shown (``decision_records.show_verdict``). ``checks``: catalogue state. A
-    pass that waits for its second person counts as a review, and as reviewed by nobody yet."""
+    pass that waits for its second person counts as a review, and as reviewed by nobody yet. A record that cannot be
+    interpreted is named and left out (its pass is held at every exit), and the others are shown."""
     lower = decision_records._ledger_bound(midnight_utc(day, zone))
     upper = decision_records._ledger_bound(midnight_utc(day + timedelta(days=1), zone))
     # A row that is no record keeps the others from nobody: the operation status names it.
@@ -198,12 +206,21 @@ def day_rows(db, day, model, directory, modes, zone, checks=None):
         "json_extract(body,'$.modelId')=? and coalesce(json_extract(body,'$.trial'),0)=0 "
         "and json_extract(body,'$.verdict') is not '건너뜀' end order by at,id",
         (lower, upper, model))]
+    shown = []
     for row in rows:
-        decision_records.restore_sorting(row, directory, modes)
-        if decision_records.pass_held(row, checks or {}) is not None or verdicts.capture_unproven(row):
-            decision_records.show_verdict(row, checks or {})
-            row["humanVerdict"] = row["humanVerdict"] if row["verdict"] == "불합격" else None
-    return rows
+        try:
+            decision_records.restore_sorting(row, directory, modes)
+            if decision_records.pass_held(row, checks or {}) is not None or verdicts.capture_unproven(row):
+                decision_records.show_verdict(row, checks or {})
+                row["humanVerdict"] = row["humanVerdict"] if row["verdict"] == "불합격" else None
+            readable = isinstance(row["verdict"], str) and isinstance(row["decisionId"], str)
+        except decision_records.ODD:
+            readable = False
+        if readable:
+            shown.append(row)
+        else:
+            decision_records.uninterpreted(row)
+    return shown
 
 
 def _dated(rows):

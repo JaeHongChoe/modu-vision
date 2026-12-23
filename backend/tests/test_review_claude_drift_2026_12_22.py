@@ -114,11 +114,14 @@ def test_a_live_pass_withheld_from_the_pass_folder_waits_for_a_person(watching, 
     assert [(e["event"], e["actor"], e["decision"]) for e in record["overrideHistory"]] == [("undo", "server", None)]
     # A person ends it, and taking that decision back never returns to the model's pass.
     decide(api, run, api.get(run).json(), 1, "OK", photo["decisionRevision"]).raise_for_status()
-    assert passed(api, run) == 1 and copies() == {"재검": ["late.png"]}
+    # The file follows the person's pass and its end like every other one (the join: the copy folders follow every pass).
+    assert passed(api, run) == 1
+    until(lambda: copies() == {"합격": ["late.png"]})
     revision = api.get(run + "/photos").json()["items"][0]["decisionRevision"]
     api.delete(run + "/photos/1/decision", params=dict(
         revision=revision, policyRevision=api.get(run).json()["policyRevision"])).raise_for_status()
     assert passed(api, run) == 0 and rows(api, run)["late.png"][2] is None
+    until(lambda: copies() == {"재검": ["late.png"]})
 
 
 def records(project):
@@ -143,7 +146,7 @@ def test_a_repeated_pass_withheld_from_the_pass_folder_waits_for_a_person(watchi
 
     monkeypatch.setattr(inspection, "copy_file", delayed)
     run = start()
-    until(lambda: copies() == {"재검": ["one.png", "one.png"]})
+    until(lambda: copies() == {"합격": ["one.png"], "재검": ["one.png"]})   # the first is the person's pass and followed it
     photo, = api.get(run + "/photos").json()["items"]
     # No pass is repeated from another inspection (C1): this photo was a re-check of its own before the hold came.
     assert (photo["verdict"], photo["decision"], photo.get("decisionSourceRun")) == ("REVIEW", None, None)
@@ -1261,6 +1264,19 @@ def test_a_project_that_does_not_answer_holds_and_is_named_once(server, monkeypa
         with pytest.raises(watch.Busy):
             watch.tick(directory, force=True)
 
+    def busy(what):
+        thread = threading.Thread(target=what)
+        thread.start()
+        thread.join(10)
+        assert not thread.is_alive()
+
+    # A look that has nothing to store asks for no lock: a project that is only busy stays watched.
+    with store.project_lock(project):
+        time.sleep(drift_gate.STALL + .1)
+        busy(lambda: watch.tick(directory, force=True))
+        assert watch.unwatched(store.read_state(project), "active", "run") is None
+    with store.transaction(project) as state:
+        del state[watch.WATCH]                 # what the inputs showed last has to be stored again
     with store.project_lock(project):
         for _ in range(6):
             thread = threading.Thread(target=look)

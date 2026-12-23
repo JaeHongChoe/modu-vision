@@ -2695,7 +2695,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
         if "evaluationFacts" not in summary:
             from .designation import summarize
             state, _ = store.metadata(project)
-            summary = dict(summary, evaluationFacts=summarize(project, dict(state, photos={}), summary))
+            summary = dict(summary, evaluationFacts=summarize(project, state.extended(photos={}), summary))
         return {**summary, "modelId":model_id, "deletedAt":entry["deletedAt"], "modelDisplayName":name,
                 "cleanupPending":bool(pending_model_cleanup(project, {model_id: entry})),
                 "manifestDigest":entry.get("manifestDigest"), "legacyModel":not bool(entry.get("manifestDigest"))}
@@ -2770,7 +2770,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
             result = dict(result, currentLabels=targets)
     from .designation import needs_pretrained_file, summarize
     state, counts = store.metadata(project)
-    facts_state = dict(state, photos={}, labels=[*state.get("labels", []), *(counts.get("labels") or {})])
+    facts_state = state.extended(photos={}, labels=[*state.get("labels", []), *(counts.get("labels") or {})])
     if project["task"] in ("detection", "segmentation"):
         result = dict(result, pretrainedRequired=needs_pretrained_file(project, model_id))
     # A held-out result that cannot be replayed keeps its stored figures (never fewer misses).

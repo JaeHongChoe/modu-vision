@@ -214,7 +214,10 @@ def write_metadata(db, project, state):
 def metadata(db):
     raw, counts = db.execute("SELECT body,counts FROM meta").fetchone()
     from .access import DEFAULT_ROLE
-    state = store.State(json.loads(raw))
+    body = json.loads(raw)
+    if not isinstance(body, dict):
+        raise ValueError("the project's settings are no object")   # an empty list would read as settings without any entry
+    state = store.State(body)
     file = next((row[2] for row in db.execute("PRAGMA database_list").fetchall() if row[1] == "main"), "")
     state.directory = Path(file).parent if file else None
     review_claims.reconcile_label_claims(db, state)

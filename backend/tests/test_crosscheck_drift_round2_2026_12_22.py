@@ -1,6 +1,7 @@
 """Independent checks of hold publication, receipt time, service lifetime and evidence."""
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -294,8 +295,9 @@ def child_cannot_hold(project):
 
 # R8: an unsupported setup, not a promise. Two server processes over one projects folder do not see each other's
 # project locks, and no server can be started that way (backend/server_lock.py); this test goes round that lock. The
-# watch's own store is locked across processes from the last check of a copy until its rename, so a hold of the second
-# process cannot come in between any more: it is placed right after, and the copy went out before there was one.
+# ledger and the watch's own store are locked across processes from the last check of a copy until its rename. The photos
+# that would show a change cannot be recorded in between, nor can a hold: it is placed after them, and the copy went out
+# before there was one.
 def test_second_process_during_rename(watching, monkeypatch):  # noqa: F811
     api, base, project, _, _, copies = watching
     stored_allowance(monkeypatch)
@@ -307,7 +309,8 @@ def test_second_process_during_rename(watching, monkeypatch):  # noqa: F811
 
     def racing(source, dest, **kwargs):
         if str(source).startswith(".") and kwargs.get("src_dir_fd") is not None:
-            drifted(project)
+            with pytest.raises(sqlite3.OperationalError, match="locked"), ledger.connection(store.v2_dir(project)) as db:
+                db.execute("begin immediate")
             code = ("import sys; from backend.tests.test_crosscheck_drift_round2_2026_12_22 import child_cannot_hold; "
                     "child_cannot_hold(dict(project_dir=sys.argv[1]))")
             subprocess.run([sys.executable, "-c", code, str(project["project_dir"])], check=True, timeout=45)
@@ -320,7 +323,8 @@ def test_second_process_during_rename(watching, monkeypatch):  # noqa: F811
     assert published == [False]                     # no hold between the check and the publication
     assert result.status_code == 200 and in_pass_folder(copies.folder)
     monkeypatch.setattr(os, "rename", rename)
-    assert held_within(project, 15)                 # and it is placed as soon as the copy is out
+    drifted(project)
+    assert held_within(project, 15)                 # and it is placed as soon as the photos that show it are recorded
 
 
 # R9: unknown inputs excluded the held miss before the field gate first opened

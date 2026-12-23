@@ -76,7 +76,7 @@ def agreement(who, revision=2, first="b", decision="OK"):
     """What the record keeps of a second person's agreement (``opinions.agreements``)."""
     key = f"second/inspection/run-1/{revision}"
     return dict(id=key, item=key, kind="second", source="inspection", run="run", photoId="1", decision=decision,
-                firstReviewer=first, who=who, action="agree", at=NOW)
+                firstReviewer=first, who=who, action="agree", verdict=decision, at=NOW)
 
 
 @pytest.mark.parametrize("history,verdict,counts", [
@@ -102,10 +102,11 @@ def agreement(who, revision=2, first="b", decision="OK"):
     ([person("a", "NG"), person("process-token", "OK"), person("m", "OK")], "OK", True),
     ([person(None, "NG"), person(None, "OK")], "OK", True),
     ([person("process-token", "NG"), person("process-token", "OK")], "OK", False),        # one computer, no accounts
-    # Taking back one's own dispute leaves the reject one gave before it.
+    # An undo leaves its author no earlier statement (the join, section 10): the reject before the dispute that was taken
+    # back is history too, and the other person took theirs back. Nobody says defect any more.
     ([person("b", "NG"), person("a", "NG"), person("b", None, event="undo", act=dict(kind="disagree", target=2)),
       person("b", None, event="undo", act=dict(kind="undo", target=3)), person("a", None, event="undo", act=dict(kind="undo", target=2)),
-      person("m", "OK")], "OK", True),
+      person("m", "OK")], "OK", False),
 ])
 def test_a_defect_opinion_counts_until_two_people_settle_the_part(history, verdict, counts):
     row = inspected(history, fieldAssignment=dict(wouldPass=True), humanVerdict=verdict)
@@ -195,7 +196,7 @@ def test_the_agreement_on_a_photo_is_named_in_its_record_for_every_reader(tmp_pa
     key = "second/inspection/run-1/2"
     pending = dict(secondCheckPercent=100, inspectionReviewRevision="1")
     result = dict(id=key, item=key, kind="second", source="inspection", firstReviewer="b", run="run", photoId="1",
-                  who="c", action="agree", decision="OK", at="2026-01-01T00:01:00Z")
+                  who="c", action="agree", decision="OK", verdict="OK", at="2026-01-01T00:01:00Z")
     agreed = dict(pending, inspectionReviewRevision="2", reviewResults={key: result})
     with ledger.connection(tmp_path) as db:
         cfg = opened(db)

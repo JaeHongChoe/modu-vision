@@ -190,8 +190,8 @@ class Stops:
         return self._asked(lambda: _rejected(self, self._given(record))) == verdicts.CONFLICT
 
     def _given(self, record):
-        """The pass of a record. A record that waits for its second person, or that its history does not say pass of any more, is shown as
-        re-check before (``decision_records.show_verdict``) and does not get here."""
+        """The pass of a record. A record that waits for its second person, or that its history does not say pass of any more,
+        is shown as re-check before (``decision_records.show_verdict``) and does not get here."""
         from . import decision_records
 
         repeated = bool(record.get("decisionSourceRun") or record.get("carriedDecision"))

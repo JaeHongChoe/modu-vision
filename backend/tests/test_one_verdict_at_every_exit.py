@@ -139,6 +139,7 @@ def without_arrival(case):
     with inspection.connection(case.root) as db:
         db.execute("update photos set result=json_remove(result,'$.driftSeen')")
         db.commit()
+    followed(case)
 
 
 def rejected_elsewhere(case):
@@ -1727,6 +1728,7 @@ WAYS_OUT = {
     "live_copies.verdict_now": (followed_copy,),
     "live_copies._compare": (followed_copy,),
     "live_copies._record": (followed_copy,),
+    "live_copies._standing": (followed_copy,),
     "inspection.copy_watch_results": (live_folder,),
     "inspection._copy_label_now": (sorted_folder,),
     "inspection.sorted_copy": (sorted_folder,),

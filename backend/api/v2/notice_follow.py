@@ -294,7 +294,7 @@ def _changed(directory, change):
         return None
     if not percent.isdigit() or int(percent) == review_claims.percent(state):
         return None
-    before = dict(state, secondCheckPercent=int(percent))
+    before = state.extended(secondCheckPercent=int(percent))
     back = expected(project, before, second_check_raise.single_passes(project, state, before)[0])
     return {**dict.fromkeys(back["standing"], False), **dict.fromkeys(back["ended"], True)}
 
