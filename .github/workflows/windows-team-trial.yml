@@ -16,8 +16,13 @@ concurrency:
 
 jobs:
   native:
+    name: native ${{ matrix.part }}
     runs-on: windows-2025
-    timeout-minutes: 170
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [start, real, plain-1, plain-2, stand-ins-1, stand-ins-2]
     env:
       OMP_NUM_THREADS: '2'
       MKL_NUM_THREADS: '2'
@@ -34,9 +39,10 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: What this Windows offers
+        if: matrix.part == 'start'
         run: python scripts/research/windows-trial/native_trial.py facts
       - name: The Linux installer under Git Bash, as it is
-        if: always()
+        if: matrix.part == 'start'
         continue-on-error: true
         shell: bash
         run: |
@@ -50,31 +56,36 @@ jobs:
       - name: Backend environment for Windows (the lock of the earlier desktop product)
         run: |
           python -m pip install --quiet --require-hashes --only-binary=:all: -r build/ci/requirements-windows-py313-cpu.lock
-      - name: Web screens and browser
+      - name: Web screens
         shell: bash
         working-directory: web
         run: |
           npm ci --no-audit --no-fund
           VITE_API=http VITE_TEAM_AUTH=1 npm run build | tail -3
-          npx playwright install chromium | tail -1
-      - name: First start, one stand-in after another
-        run: python scripts/research/windows-trial/native_trial.py chain
+      - name: Browser
+        if: matrix.part != 'start'
+        shell: bash
+        working-directory: web
+        run: npx playwright install chromium | tail -1
       - name: Training engine
-        if: ${{ !cancelled() }}
+        if: matrix.part != 'start'
         run: python scripts/research/windows-trial/native_trial.py engine
+      - name: First start, one stand-in after another
+        if: matrix.part == 'start'
+        run: python scripts/research/windows-trial/native_trial.py chain
       - name: The real entry point with every stand-in
-        if: ${{ !cancelled() }}
+        if: matrix.part == 'real'
         run: python scripts/research/windows-trial/native_trial.py real
       - name: Team browser specs, product as it is
-        if: ${{ !cancelled() }}
-        run: python scripts/research/windows-trial/native_trial.py suite plain
+        if: startsWith(matrix.part, 'plain-')
+        run: python scripts/research/windows-trial/native_trial.py suite "${{ matrix.part }}"
       - name: Team browser specs with every stand-in
-        if: ${{ !cancelled() }}
-        run: python scripts/research/windows-trial/native_trial.py suite stand-ins all
+        if: startsWith(matrix.part, 'stand-ins-')
+        run: python scripts/research/windows-trial/native_trial.py suite "${{ matrix.part }}" all
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: windows-team-trial-native
+          name: windows-team-trial-${{ matrix.part }}
           path: |
             ${{ runner.temp }}/team-trial/**/*.log
             ${{ runner.temp }}/team-trial/**/junit.xml

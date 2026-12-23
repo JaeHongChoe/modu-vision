@@ -353,7 +353,9 @@ def suite(name, parts, specs):
             up.tail(20)
             errors_in(log)
             return
-        playwright("https://localhost:%d" % port, specs, folder / "junit.xml", "fixture-password-123")
+        part = re.search(r"-([12])$", name)
+        playwright("https://localhost:%d" % port, [*specs, *(["--shard=%s/2" % part[1]] if part else [])],
+                   folder / "junit.xml", "fixture-password-123", minutes=55)
     finally:
         up.stop()
         provider.kill()
