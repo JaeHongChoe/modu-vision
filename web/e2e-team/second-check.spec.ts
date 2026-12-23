@@ -483,7 +483,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       const told = await read(page);
       const mine = await read(second);
       const verdicts = (rows: typeof told) =>
-        rows.map(({ id: photo, verdict, decisionRevision }) => [photo, verdict, decisionRevision]);
+        rows.map((row) => [row.id, row.decision ?? row.verdict, row.decisionRevision]);
       expect(verdicts(mine)).toEqual(verdicts(told));
       const waiting = held.slice(0, 3).map((row) => row.id);
       for (const photo of mine.filter((row) => waiting.includes(row.id)))

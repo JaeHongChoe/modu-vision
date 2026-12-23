@@ -9,6 +9,7 @@ import csv
 import difflib
 import io
 import json
+import os
 import re
 import sqlite3
 import time
@@ -19,7 +20,7 @@ from backend.api.v2 import decision_records, inspection, store
 from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_review_guard_2026_12_20 import assign
-from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, project_of, stand_in, terminal, upload
+from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, stand_in, terminal, upload
 from backend.tests.test_review_claude_guard_2026_12_22 import comparable
 from backend.tests.test_review_pace_2026_12_20 import act, second_item
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
@@ -79,10 +80,13 @@ def test_an_inspection_report_counts_the_same_for_every_reader(three, role):
     if role != "inspector":
         assert mine == stored
         return
-    lines = [re.sub(r"<[^>]+>", " ", text).splitlines() for text in (stored, mine)]
-    gone = [line for line in difflib.ndiff(*lines) if line[0] in "+-"]
-    print("\n".join(gone))
-    assert gone
+    lines = [[line.strip() for line in re.sub(r"<[^>]+>", "\n", text).splitlines() if line.strip()] for text in (stored, mine)]
+    changed = [line for line in difflib.ndiff(*lines) if line[0] in "+-"]
+    # Left out: who said what and when, the history, and that a second person is awaited. Nothing else is written.
+    assert {line[2:] for line in changed if line[0] == "+"} <= {
+        "—", "없음", "확정 대기", "1", "2", "3", "판정 변경 이력 · 영역 검토 · 영역 변경 이력 — 해당 기록이 없습니다."}
+    assert {"admin", "두 사람 확인 대기"} <= {line[2:] for line in changed if line[0] == "-"}
+    assert "admin" not in lines[1] and "두 사람 확인 대기" not in lines[1]
 
 
 def test_a_report_shows_only_the_answers_on_areas_that_were_the_readers_own(three):
@@ -96,19 +100,28 @@ def test_a_report_shows_only_the_answers_on_areas_that_were_the_readers_own(thre
         db.executemany("insert into region_decisions(pid,evidenceHash,previous,decision,actor,at) values(?,?,?,?,?,?)", rows)
     by("member")
     text = report(api, base, run)
-    print([line for line in text.splitlines() if "admin" in line or "관리" in line][:5])
+    lines = [line.strip() for line in re.sub(r"<[^>]+>", "\n", text).splitlines()]
+    assert "member" in lines and "admin" not in lines
 
 
 @pytest.mark.parametrize("role", ["inspector", "viewer"])
-def test_a_copy_has_the_folders_everybody_reads(three, role):
+def test_a_copy_has_the_folders_everybody_reads(three, tmp_path, role):
     """A reject is copied to 불합격 at once, a waiting pass to 재검, whoever starts the copy."""
     api, base, run, by, first, project = three
     first(1, "NG")
     first(2, "OK")
-    read = lambda: {row["id"]: row["verdict"] for row in api.get(run + "/photos").json()["items"]}  # noqa: E731
-    stored = read()
-    by("member", role)
-    assert read() == stored == {1: "NG", 2: "REVIEW", 3: "REVIEW"} or [*read().values()] == ["NG", "REVIEW", "REVIEW"]
+    jid = run.rsplit("/", 1)[1]
+    root, now = inspection.home(project) / jid, {}
+    for name in ("admin", "member"):
+        by(name, role if name == "member" else None)
+        now[name] = {row["id"]: row["decision"] or row["verdict"] for row in api.get(run + "/photos").json()["items"]}
+    assert now["admin"] == now["member"] == {1: "NG", 2: "REVIEW", 3: "REVIEW"}
+    folder = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        copied = inspection.sorted_copy(root, "사본", folder, project_name="p", unprocessed=0)["copied"]
+    finally:
+        os.close(folder)
+    assert copied == {"불합격": 1, "재검": 2}
 
 
 def candidates(api, base, run):

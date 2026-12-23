@@ -322,15 +322,16 @@ def test_blind_reader_and_manager_get_different_views(team, monkeypatch):
     for username in ("member", "admin"):
         api.headers.update(login(api, username))
         manager = username == "admin"
-        for suffix in ("/photos", "/rows?awaitingSecond=true", "/photos?changedAfter=0"):
-            items = api.get(run + suffix).json()["items"]
-            # Nobody tells an inspector that a photo waits for a second opinion, nor that it changed.
-            assert [row["decision"] for row in items] == (["NG"] if manager else [None] if suffix == "/photos" else [])
+        for suffix in ("/photos", "/photos?changedAfter=0"):
+            row, = api.get(run + suffix).json()["items"]
+            # One verdict for everybody. Who gave it, and that it waits, is told to the manager.
+            assert (row["decision"] or row["verdict"], row["decision"]) == ("NG", "NG" if manager else None)
+        listed = api.get(run + "/rows?awaitingSecond=true")
+        assert listed.status_code == (200 if manager else 403)
         lookup = api.get(base + "/decision-search", params={"verdict": "불합격"})
-        assert len(lookup.json()["items"]) == int(manager)
+        assert len(lookup.json()["items"]) == 1
         row, = api.get(base + "/decisions").json()["items"]
-        assert row.get("humanVerdict") == ("NG" if manager else None)
-        # Not even that there was a decision: the ledger shows the photo as it was before it.
+        assert (row["verdict"], row.get("humanVerdict")) == ("불합격", "NG" if manager else None)
         assert [event.get("visibleMs") for event in row["overrideHistory"]] == ([678] if manager else [])
-        assert api.get(run + "/photos?current=true&verdict=NG").json()["total"] == int(manager)
+        assert api.get(run + "/photos?current=true&verdict=NG").json()["total"] == 1
         assert api.get(base + "/operation-trends?days=7").status_code == 200

@@ -483,12 +483,13 @@ class DecisionRecord(BaseModel):
     time: str
     project: str
     source: Literal["api", "watch", "run"]
-    modelId: str
-    modelVersion: str | None
+    # An old or incomplete record may lack any of these.
+    modelId: str | None = None
+    modelVersion: str | None = None
     modelDisplayName: str | None = None
-    policy: dict | None
-    policyVersion: str | None
-    photoHash: str | None
+    policy: dict | None = None
+    policyVersion: str | None = None
+    photoHash: str | None = None
     reservedHoldout: bool | None = None
     reservedTraining: bool | None = None
     name: str
@@ -498,7 +499,7 @@ class DecisionRecord(BaseModel):
     regions: list[dict]
     overrideHistory: list[dict]
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
-    # 두 번째 의견을 저장할 때까지 첫 확인자의 이름과 의견을 그 계정에 표시했는지: hidden 표시하지 않음, readable 표시함, unknown 기록 없음.
+    # 두 번째 의견을 저장할 때까지 첫 확인자의 이름과 의견을 그 계정에 표시했는지: hidden 표시하지 않음, readable 표시했거나 확인할 수 없음, unknown 기록 없음.
     secondOpinionBasis: Literal["hidden", "readable", "unknown"] | None = None
     # 답한 뒤의 변화로 합격이 재검이 된 까닭 (pass_stops). reasons와 같은 사유다.
     handoutStop: DecisionReason | None = None
@@ -1118,7 +1119,7 @@ def decision_response(request, project, rows, limit, format):
             pass_stops.put(row, stop)
             row.update({"reasons": [stop["code"]], pass_stops.FIELD: stop})
         row["reasonDetails"] = [stop] if stop else reason_details(row.get("reasons", []), row.get("fieldAssignment"))
-        model_id = row["modelId"]
+        model_id = row.get("modelId")  # a record of an earlier version may have none, and empty fields are dropped above
         if row.get("modelDisplayName"):
             row["modelDisplayName"] = saved_model_name(row["modelDisplayName"], row.get("modelVersion"), zone)
         else:

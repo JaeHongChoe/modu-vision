@@ -421,8 +421,10 @@ def freeze_holdout(project_id:str,request:Request,body:Freeze) -> HoldoutSize:
                 raise invalid(index, did, "이미 프로젝트에 있습니다.")
             if digest in state.get("frozenTrainingSplits", {}):
                 raise invalid(index, did, "이미 학습 자료에 포함되었습니다.")
-            if (not p.get("reviewer") or p.get("decision") not in ("OK","NG")
-                    or decision_records.hidden_review(d, state, getattr(request.state, "blind_reader", None))):
+            hidden = decision_records.hidden_review(d, state, getattr(request.state, "blind_reader", None))
+            if hidden and inspection.told(request):    # the manager holds the second check; which verdict waits is not said
+                raise invalid(index, did, "두 사람 확인을 마치지 않아 비교에 쓸 수 없습니다.")
+            if hidden or not p.get("reviewer") or p.get("decision") not in ("OK","NG"):
                 raise invalid(index, did, "사람의 합격·불합격 판정이 없습니다.")
             if _unsettled(d, state):
                 raise ApiV2Error(409, decision_records.SECOND_CHECK_PENDING,

@@ -117,7 +117,7 @@ def test_the_decision_is_carried_once_the_second_person_agreed(team, monkeypatch
     api.headers.update(login(api, "member"))
     # An inspector is not told that somebody decided: their ordinary answer is the second opinion (G7).
     not_told(api, base)
-    decide(api, first, summary, 1, verdict, 0, visibleMs=700).raise_for_status()
+    decide(api, first, summary, 1, verdict, 1, visibleMs=700, override=verdict == "NG").raise_for_status()
     api.headers.update(login(api, "admin"))
     assert api.get(first).json()["secondChecks"].get("pending", 0) == 0
     later = upload(api, base, ["a.png"])

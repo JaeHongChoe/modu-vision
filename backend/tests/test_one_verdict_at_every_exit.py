@@ -1125,6 +1125,8 @@ def test_the_hold_the_defects_and_the_dispute_are_three_answers(reviewers, monke
     assert disputed["settlement"] == dict(canSettle=True, toSettle=True, last=None)
     settle = lambda revision, verdict="OK": case.api.post(case.run + "/photos/1/settlement", json=dict(  # noqa: E731
         decision=verdict, reason="규격 안의 흠집", revision=revision, policyRevision=case.summary["policyRevision"]))
+    assert settle(2).json()["code"] == "photo_not_shown"   # V12: who settles as good has opened the photo
+    stand.look(case.api, case.run, 1)
     settled = settle(2).raise_for_status().json()
     assert settled["decision"] == "OK" and not settled["needsReview"]
     assert {exit.__name__: exit(case) for exit in HANDING_OUT} == {exit.__name__: PASS for exit in HANDING_OUT}   # the hold
@@ -1289,7 +1291,7 @@ WAYS_OUT = {
     "inspection.current_verdicts": (photo_list, photo_rows, change_answer),
     "inspection.inspection_results": (photo_list, photo_rows),
     "inspection.change_decision": (change_answer,),
-    "inspection.review_region": (change_answer,),
+    "inspection.photo_answer": (change_answer,),   # of ``change_decision`` and ``review_region``
     "inspection.csv_chunks": (inspection_file,),
     "report_tables.make_inspection": (report,),
     "runtime.Runtime": (assistant_photos, assistant_records),
@@ -1319,7 +1321,7 @@ def test_every_way_out_has_a_row():
             if ({"Stops", "handout_stops", "stopped_passes", "current_verdicts", "standing_verdicts", "copy_verdict", "copy_file"}
                     & {name for name, _ in called}
                     or ("post", "webhook_transport") in called
-                    or any(isinstance(node, ast.Name) and node.id == "LineDecision" for answer in answers for node in ast.walk(answer))):
+                    or any(isinstance(node, ast.Name) and node.id in ("LineDecision", "LineConfirmed") for answer in answers for node in ast.walk(answer))):
                 found.add(f"{file.stem}.{part.name}")
     assert found == set(WAYS_OUT)
     named = {exit for exits in WAYS_OUT.values() for exit in exits}

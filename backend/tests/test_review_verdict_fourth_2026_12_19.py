@@ -240,7 +240,7 @@ def test_rv4_7_a_pass_an_undo_brings_back_keeps_its_second_person_check(team, mo
     clients = _people(app, api, base, monkeypatch)
     stand_in(monkeypatch, held_pass)
     # Every decision is checked. The first one is shown, so that the queue says a second opinion is wanted; with it
-    # hidden see ``test_a_pass_an_undo_brings_back_is_still_asked_of_a_hidden_reader``.
+    # hidden see ``test_a_pass_an_undo_does_not_bring_back_leaves_an_open_photo_for_a_hidden_reader``.
     must(api.put(base + "/review/settings", json={"secondCheckPercent": 100, "secondCheckBlind": False}).is_success)
     run = upload(api, base, ["part.png"])
     summary = terminal(api, run)

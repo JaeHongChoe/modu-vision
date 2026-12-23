@@ -14,15 +14,16 @@ import pytest
 from fastapi import HTTPException
 
 from backend.api.v2 import carried, decision_records, field_evidence, inspection, routes, store
+from backend.tests.first_said import differences, only_what_was_said, show_first_opinions
 from backend.tests.photo_shown import look, look_line
 from backend.tests.test_api_v2 import create, imported, photos, png, server  # noqa: F401  (fixture)
 from backend.tests.test_assistant_decision_preview import inspection_project  # noqa: F401  (fixture)
 from backend.tests.test_assistant_product_journeys import start_journey
 from backend.tests.test_crosscheck_paths import line_pass, until
-from backend.tests.test_crosscheck_review_guard_2026_12_20 import assign, known, records, require
+from backend.tests.test_crosscheck_review_guard_2026_12_20 import assign, require
 from backend.tests.test_crosscheck_verdict import (
     decide, goodbad, held_pass, model_pass, project_of, stand_in, terminal, upload)
-from backend.tests.test_review_pace_2026_12_20 import act, held_run, period, second_item
+from backend.tests.test_review_pace_2026_12_20 import act, held_run, second_item
 from backend.tests.test_team_assistant import BASE, session, wait  # noqa: F401  (fixture)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
@@ -78,7 +79,7 @@ def test_assistant_cannot_give_the_second_opinion_without_the_photo(session, mon
     # The model fills in the time as well: nobody measured it.
     if hidden:  # the ordinary decision is the second opinion
         tool, call = "review_inspection", dict(jid=run.rsplit("/", 1)[1], pid=rows["a.png"]["id"], body=dict(
-            decision="OK", revision=0, policyRevision=summary["policyRevision"], visibleMs=5000))
+            decision="OK", revision=1, policyRevision=summary["policyRevision"], visibleMs=5000))
     else:
         item = second_item(client, base)
         act(client, base, item, "claim").raise_for_status()
@@ -139,7 +140,7 @@ def test_a_script_cannot_pass_a_photo_that_was_never_opened(team, monkeypatch, p
         decide(api, run, summary, photo, "OK", 0, visibleMs=900, seen=False).raise_for_status()
     api.headers.update(login(api, "member"))
     if path == "second":
-        reply = decide(api, run, summary, photo, "OK", 0, **times, seen=False)
+        reply = decide(api, run, summary, photo, "OK", 1, **times, seen=False)
         assert reply.status_code == 422 and reply.json()["code"] == "photo_not_shown", reply.text
         accepted = waiting(app, api, run)["agreed"]
     else:
@@ -227,59 +228,9 @@ def comparable(response, project):
     return response.status_code, re.sub(r"\b1[78]\d{8}(\.\d+)?", "SECONDS", text)
 
 
-def read_everything(app, api, base, queries=(), **names):
-    """Every read route of the project, as this person gets it. ``names`` fill the path parameters."""
-    project = base.rsplit("/", 1)[1]
-    names = dict(project_id=project, pid="1", model_id="model", **names)
-    paths = {}
-    for path, methods in app.state.core.openapi()["paths"].items():
-        if "get" in methods and "{project_id}" in path:
-            needed = {q["name"] for q in methods["get"].get("parameters", []) if q["in"] == "query" and q.get("required")}
-            paths[path] = (re.sub(r"\{(\w+)\}", lambda m: names.get(m[1], "x"), path),
-                           period() if needed & {"start", "end"} else None)
-    for query in ("/decisions?format=csv", "/decisions?format=jsonl", "/decision-search?q=a",
-                  "/decision-search?q=a&verdict=재검", *queries):
-        paths[query] = (base + re.sub(r"\{(\w+)\}", lambda m: names[m[1]], query), None)
-    paths["/api/v2/home"] = ("/api/v2/home", None)
-    answers = {key: comparable(api.get(url, params=params), project) for key, (url, params) in paths.items()}
-    status, home = answers["/api/v2/home"]  # the other project of the comparison is on it too
-    answers["/api/v2/home"] = status, next((item for item in json.loads(home)["items"] if item["projectId"] == "PROJECT"), None)
-    return answers
-
-
-def same_answers(answers, least):
-    one, other = answers.values()
-    read = [key for key, (status, _) in one.items() if status == 200]
-    assert len(read) >= least, len(read)  # the comparison is empty when the routes answer with errors
-    require(one == other, [(key, _first_difference(one[key], other[key])) for key in one if one[key] != other[key]])
-
-
-def _first_difference(one, other):
-    if one[0] != other[0]:
-        return one[0], other[0]
-    texts = [value if isinstance(value, str) else json.dumps(value, ensure_ascii=False) for value in (one[1], other[1])]
-    at = next((i for i, (a, b) in enumerate(zip(*texts)) if a != b), min(map(len, texts)))
-    return [text[max(0, at - 80):at + 80] for text in texts]
-
-
 RUN_QUERIES = ("/review?kind=second", "/inspections/{jid}/photos?awaitingSecond=true",
                "/inspections/{jid}/photos?changedAfter=0", "/inspections/{jid}/photos?order=defect",
                "/inspections/{jid}/photos?current=true&verdict=REVIEW")
-
-
-@pytest.mark.parametrize("photo,model", [("a.png", held_pass), ("ng.png", model_pass)], ids=["review", "model-reject"])
-@pytest.mark.parametrize("second", ["inspector", "manager"])
-def test_no_read_route_tells_the_second_person_which_verdict_is_hidden(team, monkeypatch, second, photo, model):
-    """Two equal projects differ only in the first person's verdict. Every read answer must be equal, also for a
-    manager once they hold the check, and also when the first person overrode or confirmed the model's own reject."""
-    app, api = team
-    answers = {}
-    for verdict in ("OK", "NG"):
-        api.headers.update(login(api, "admin"))
-        base, run, summary = selected_run(app, api, monkeypatch, "같은 이름", photo=photo, model=model)
-        first_opinion(api, base, run, summary, verdict, second, override=photo == "ng.png")
-        answers[verdict] = read_everything(app, api, base, RUN_QUERIES, jid=run.rsplit("/", 1)[1])
-    same_answers(answers, 45)
 
 
 def collecting_evidence(monkeypatch):
@@ -302,21 +253,20 @@ def collecting_evidence(monkeypatch):
 
 
 @pytest.mark.parametrize("second", ["inspector", "manager"])
-def test_no_read_route_tells_that_a_miss_was_charged(team, monkeypatch, second):
-    """A first reject of a photo the model would pass counts as a miss at once, before the second person agrees. The
-    count goes on, but whoever may be the second person cannot read it nor anything computed from it."""
+@pytest.mark.parametrize("verdict", ["OK", "NG"])
+def test_a_miss_is_charged_at_once_and_read_by_everybody(team, monkeypatch, second, verdict):
+    """A first reject of a photo the model would pass counts as a miss at once, before the second person agrees, and
+    whoever may be the second person reads the same count. Every other route: ``test_first_opinion_unseen``."""
     app, api = team
     collecting_evidence(monkeypatch)
-    answers = {}
-    for verdict in ("OK", "NG"):
-        api.headers.update(login(api, "admin"))
-        base, run, summary = selected_run(app, api, monkeypatch, "같은 이름", model=model_pass)
-        first_opinion(api, base, run, summary, verdict, second)
-        with decision_records.connection(store.v2_dir(project_of(app.state.core, base.rsplit("/", 1)[1]))) as db:
-            charged = [json.loads(body)["missed"] for (body,) in db.execute("select body from mes.field_summary")]
-        assert charged == [int(verdict == "NG")], charged
-        answers[verdict] = read_everything(app, api, base, RUN_QUERIES, jid=run.rsplit("/", 1)[1])
-    same_answers(answers, 45)
+    api.headers.update(login(api, "admin"))
+    base, run, summary = selected_run(app, api, monkeypatch, "놓친 불량", model=model_pass)
+    first_opinion(api, base, run, summary, verdict, second)
+    with decision_records.connection(store.v2_dir(project_of(app.state.core, base.rsplit("/", 1)[1]))) as db:
+        charged = [json.loads(body)["missed"] for (body,) in db.execute("select body from mes.field_summary")]
+    assert charged == [int(verdict == "NG")], charged
+    counts = api.get(run).json()["counts"]
+    assert counts == {"NG" if verdict == "NG" else "REVIEW": 1}
 
 
 def first_opinion(api, base, run, summary, verdict, second, **extra):
@@ -346,29 +296,26 @@ def camera(tmp_path_factory, monkeypatch):
 
 
 @pytest.mark.parametrize("second", ["inspector", "manager"])
-def test_no_read_route_tells_it_for_a_live_inspection(camera, team, monkeypatch, second):
+@pytest.mark.parametrize("verdict", ["OK", "NG"])
+def test_a_live_inspection_leaves_out_only_what_was_said(camera, team, monkeypatch, second, verdict):
     app, api = team
-    answers = {}
-    for verdict in ("OK", "NG"):
-        api.headers.update(login(api, "admin"))
-        stand_in(monkeypatch, held_pass)
-        _, base, _ = goodbad(app.state.core, api, "같은 이름")
-        assign(app, api, base)
-        api.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
-        started = api.post(base + "/models/model/inspections/watch",
-                           json=dict(folder="cam", quietSeconds=.1, copyTo="sorted"))
-        assert started.status_code == 202, started.text
-        run = base + "/inspections/" + started.json()["id"]
-        (camera / "part.png").write_bytes(png())
-        until(lambda: api.get(run).json()["processed"] == 1)
-        first_opinion(api, base, run, api.get(run).json(), verdict, second)
-        api.headers.update(login(api, "admin"))
-        api.post(run + "/cancel").raise_for_status()
-        until(lambda: not inspection._workers, 30)
-        (camera / "part.png").unlink()
-        api.headers.update(login(api, "admin" if second == "manager" else "member"))
-        answers[verdict] = read_everything(app, api, base, RUN_QUERIES, jid=run.rsplit("/", 1)[1])
-    same_answers(answers, 45)
+    api.headers.update(login(api, "admin"))
+    stand_in(monkeypatch, held_pass)
+    _, base, _ = goodbad(app.state.core, api, "실시간 검사의 첫 의견")
+    assign(app, api, base)
+    api.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
+    started = api.post(base + "/models/model/inspections/watch",
+                       json=dict(folder="cam", quietSeconds=.1, copyTo="sorted"))
+    assert started.status_code == 202, started.text
+    run = base + "/inspections/" + started.json()["id"]
+    (camera / "part.png").write_bytes(png())
+    until(lambda: api.get(run).json()["processed"] == 1)
+    first_opinion(api, base, run, api.get(run).json(), verdict, second)
+    api.headers.update(login(api, "admin"))
+    api.post(run + "/cancel").raise_for_status()
+    until(lambda: not inspection._workers, 30)
+    api.headers.update(login(api, "admin" if second == "manager" else "member"))
+    only_what_was_said(differences(app, api, base, RUN_QUERIES, jid=run.rsplit("/", 1)[1]), "decision", "reviewer", "secondCheck")
 
 
 # The routes that answer with a total or a finished file, by what they need to be called with.
@@ -386,25 +333,22 @@ def figures(api, base, run):
     return found | {path: comparable(api.get(base + path), project) for path in OPEN_TOTALS["decision_summary"]}
 
 
-def test_a_total_does_not_tell_that_a_photo_was_decided_and_is_never_refused(team, monkeypatch):
-    """Whoever may still be asked about an inspected photo gets the same totals and files whether nobody decided it, or
-    the first person passed or rejected it. None is refused because something waits."""
+@pytest.mark.parametrize("first", ["OK", "NG"])
+def test_a_total_is_the_same_whether_or_not_first_opinions_are_displayed(team, monkeypatch, first):
+    """A total or a finished file is one for all: the person who may be asked next gets the figures everybody gets."""
     app, api = team
-    answers = {}
-    for first in (None, "OK", "NG"):
-        api.headers.update(login(api, "admin"))
-        base, run, summary = selected_run(app, api, monkeypatch, "같은 이름")
-        if first:
-            decide(api, run, summary, 1, first, 0).raise_for_status()
-        api.headers.update(login(api, "member"))
-        answers[first] = figures(api, base, run)
-        opened = {path for path, (status, _) in answers[first].items() if status in (200, 202)}
-        assert opened >= {"/operation-trends?days=7", "/drift", "/field", "/reject-safety", "/models/model/calibration",
-                          "/inspections/{jid}/reports", *OPEN_TOTALS["decision_summary"]}, answers[first]
-        assert "blind_second_check" not in str(answers[first]), answers[first]
-        # What is left is about the role or about a file that does not exist, never about a waiting photo.
-        assert {status for path, (status, _) in answers[first].items() if path not in opened} <= {403, 404}, answers[first]
-    require(answers[None] == answers["OK"] == answers["NG"], answers)
+    api.headers.update(login(api, "admin"))
+    base, run, summary = selected_run(app, api, monkeypatch, "한 가지 집계")
+    decide(api, run, summary, 1, first, 0).raise_for_status()
+    api.headers.update(login(api, "member"))
+    hidden = figures(api, base, run)
+    opened = {path for path, (status, _) in hidden.items() if status in (200, 202)}
+    assert opened >= {"/operation-trends?days=7", "/drift", "/field", "/reject-safety", "/models/model/calibration",
+                      "/inspections/{jid}/reports", *OPEN_TOTALS["decision_summary"]}, hidden
+    # What is left is about the role or about a file that does not exist, never about a waiting photo.
+    assert {status for path, (status, _) in hidden.items() if path not in opened} <= {403, 404}, hidden
+    show_first_opinions(app, base, True)
+    require(figures(api, base, run) == hidden, hidden)
 
 
 @pytest.mark.parametrize("role", ["inspector", "viewer", "labeller", "manager"])
@@ -483,26 +427,6 @@ def line_records(team, monkeypatch):
     return app, api, by, put, first_pass, confirm
 
 
-@pytest.mark.parametrize("kept", [True, False], ids=["photo", "part"])
-@pytest.mark.parametrize("second", ["inspector", "manager"])
-def test_no_read_route_tells_that_a_line_photo_was_passed(line_records, second, kept):
-    """A line reject takes effect at once, so a line photo that waits for its second person was passed. For that
-    person it must look like one nobody decided yet, in every answer."""
-    app, api, by, put, first_pass, _ = line_records
-    answers = {}
-    for passed in (True, False):
-        base, decision = put(kept)
-        by("member" if second == "manager" else "admin")
-        if passed:
-            first_pass(base, decision, kept)
-        by("admin" if second == "manager" else "member")
-        item, = [i for i in api.get(base + "/review").json()["items"] if i["id"] == "line/" + decision]
-        act(api, base, item, "claim").raise_for_status()
-        answers[passed] = read_everything(app, api, base, ("/review?kind=line", "/review?kind=line&summary=true"),
-                                          decision_id=decision, jid="x")
-    same_answers(answers, 40)
-
-
 OPEN_TOTALS = {"operation_trends": [f"/operation-trends?days={days}" for days in (1, 7, 90)],
                "drift_report": [f"/drift?days={days}" for days in (1, 7, 90)],
                "decision_summary": ["/decision-summary?" + urlencode(dict(
@@ -510,11 +434,10 @@ OPEN_TOTALS = {"operation_trends": [f"/operation-trends?days={days}" for days in
                    end=(datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()))]}
 
 
-@pytest.mark.parametrize("percent", [100, 0], ids=["drawn", "lowered-to-0"])
 @pytest.mark.parametrize("kept", [True, False], ids=["photo", "part"])
-def test_a_total_counts_a_waiting_line_pass_as_undecided(line_records, kept, percent):
-    """Every total and file is the same whether a line record waits for its second person or nobody decided it, also
-    after the percentage was lowered. None is refused."""
+def test_a_total_counts_a_waiting_line_pass_as_undecided(line_records, kept):
+    """Every total and file counts a line record that waits for its second person like one nobody decided, for an
+    inspector and for the administrator. None is refused."""
     app, api, by, put, first_pass, confirm = line_records
     totals = {}
     for passed in (True, False):
@@ -522,18 +445,19 @@ def test_a_total_counts_a_waiting_line_pass_as_undecided(line_records, kept, per
         by("admin")
         if passed:
             first_pass(base, decision, kept)
-        if not percent:
-            api.put(base + "/review/settings", json=dict(secondCheckPercent=0)).raise_for_status()
-        by("member")
         project = base.rsplit("/", 1)[1]
-        totals[passed] = figures(api, base, base + "/inspections/x") | {
-            path: comparable(api.get(base + path), project) for paths in OPEN_TOTALS.values() for path in paths}
-        assert {totals[passed][path][0] for paths in OPEN_TOTALS.values() for path in paths} == {200}, totals[passed]
-        assert "blind_second_check" not in str(totals[passed]), totals[passed]
-    require(totals[True] == totals[False], totals)
+        for name in ("admin", "member"):
+            by(name)
+            totals[passed, name] = {path: comparable(api.get(base + path), project)
+                                    for paths in OPEN_TOTALS.values() for path in paths}
+            assert {status for status, _ in totals[passed, name].values()} == {200}, totals[passed, name]
+    require(totals[True, "member"] == totals[True, "admin"], totals)
+    waits = json.loads(totals[True, "member"]["/operation-trends?days=7"][1])
+    nobody = json.loads(totals[False, "member"]["/operation-trends?days=7"][1])
+    assert [day.get("final") for day in waits["days"]] == [day.get("final") for day in nobody["days"]], (waits, nobody)
 
 
-def test_the_decision_number_of_a_line_photo_does_not_move_with_a_hidden_pass(line_records):
+def test_the_decision_number_of_a_line_photo_is_the_stored_count(line_records):
     app, api, by, put, first_pass, confirm = line_records
     base, decision = put(True)
 
@@ -541,26 +465,25 @@ def test_the_decision_number_of_a_line_photo_does_not_move_with_a_hidden_pass(li
         item, = [i for i in api.get(base + "/review?kind=line").json()["items"] if i["id"] == "line/" + decision]
         return item["revision"]
 
-    assert given() == 0  # a manager who holds no second check
     by("member")
     assert given() == 0
     by("admin")
     saved = first_pass(base, decision, True)
     assert saved["revision"] == len(saved["overrideHistory"]) == 1
     by("member")
-    require(given() == 0, given())
-    # The refusal of a number this person was not given is the same whatever the record holds.
-    for stale in (1, 2):
+    assert given() == 1
+    for stale in (0, 2):
         refused = confirm(base, decision, revision=stale, verdict="NG")
         assert refused.status_code == 409 and refused.json()["code"] == "revision_conflict", refused.text
-    confirm(base, decision, revision=0, verdict="NG").raise_for_status()
+    confirm(base, decision, revision=1, verdict="NG").raise_for_status()
     by("admin")
     assert ledger_row(api, base, decision)["overrideHistory"][-1]["event"] == "disagreement"
 
 
 @pytest.mark.parametrize("kept", [True, False], ids=["photo", "part"])
 def test_no_refusal_tells_that_a_line_photo_was_passed(line_records, kept):
-    """What the second person can try without deciding anything is answered alike for both records."""
+    """What the second person can try without deciding anything is answered alike for both records, each with the
+    number the queue gives: no refusal names a first person or says that one passed the part."""
     from backend.assistant import decision_preview
     from backend.assistant.runtime import approval_target
 
@@ -581,13 +504,15 @@ def test_no_refusal_tells_that_a_line_photo_was_passed(line_records, kept):
         if passed:
             first_pass(base, decision, kept)
         by("member")
-        tries = [dict(revision=revision, verdict=verdict) for revision in (0, 1, 2) for verdict in ("OK", None)]
-        tries += [dict(revision=revision, verdict="NG") for revision in (1, 2)]  # 0 is this person's own to give
-        tries += [dict(revision=0, verdict="OK", note="확인함"), dict(revision=0, verdict="OK", partChecked=True)]
+        now = int(passed)
+        tries = [dict(revision=now + ahead, verdict=verdict) for ahead in (0, 1, 2) for verdict in ("OK", None)]
+        tries += [dict(revision=now + ahead, verdict="NG") for ahead in (1, 2)]  # the current number is this person's to give
+        tries += [dict(revision=now, verdict="OK", note="확인함"), dict(revision=now, verdict="OK", partChecked=True)]
         replies = [confirm(base, decision, **body) for body in tries]
         assert all(reply.status_code in (409, 422) for reply in replies), [reply.text for reply in replies]
         answers[passed] = [reply.json() for reply in replies] + [
-            card(base, decision, verdict, revision) for verdict in ("OK", "NG", None) for revision in (0, 1)]
+            card(base, decision, verdict, revision) for verdict in ("OK", "NG", None) for revision in (now, now + 1)]
+        assert "admin" not in str(answers[passed]), answers[passed]
     require(answers[True] == answers[False],
             [(one, other) for one, other in zip(*answers.values()) if one != other])
 
@@ -619,7 +544,7 @@ def first_rejects(app, api, monkeypatch, name):
     decide(api, run, summary, 1, "NG", 0, override=True, visibleMs=617).raise_for_status()
     api.headers.update(login(api, "member"))
     row, = api.get(run + "/photos").json()["items"]
-    assert row["verdict"] == "NG" and row["decision"] is None and not row.get("secondCheck") and row["decisionRevision"] == 0
+    assert row["verdict"] == "NG" and row["decision"] is None and not row.get("secondCheck") and row["decisionRevision"] == 1
     return base, run, summary
 
 
@@ -627,7 +552,7 @@ def test_second_check_pass_disputes_the_hidden_reject(team, monkeypatch):
     app, api = team
     api.headers.update(login(api, "admin"))
     base, run, summary = first_rejects(app, api, monkeypatch, "두 번째 확인의 합격")
-    decide(api, run, summary, 1, "OK", 0, override=True, visibleMs=700).raise_for_status()
+    decide(api, run, summary, 1, "OK", 1, override=True, visibleMs=700).raise_for_status()
     status = api.get(run).json()
     assert not status["counts"].get("OK") and status["reviewCount"] == 1
     api.headers.update(login(api, "admin"))  # the list of disagreements is the manager's
@@ -659,7 +584,7 @@ def test_assistant_pass_does_not_replace_the_hidden_reject(session, monkeypatch)
     app, client = session
     base, run, summary = first_rejects(app, client, monkeypatch, "도우미의 합격")
     pid, jid = base.rsplit("/", 1)[1], run.rsplit("/", 1)[1]
-    body = dict(decision="OK", override=True, revision=0, policyRevision=summary["policyRevision"])
+    body = dict(decision="OK", override=True, revision=1, policyRevision=summary["policyRevision"])
     rid, _ = start_journey(session, "합격으로 확정하십시오.", [
         ("review_inspection", dict(project_id=pid, jid=jid, pid=1, body=body)),
         ("final", {"text": "확정했습니다."})], project=pid)

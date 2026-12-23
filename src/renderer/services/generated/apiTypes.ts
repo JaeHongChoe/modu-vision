@@ -1028,12 +1028,12 @@ export type DecisionRecord = {
   time: string;
   project: string;
   source: "api" | "watch" | "run";
-  modelId: string;
-  modelVersion: string | null;
+  modelId?: string | null;
+  modelVersion?: string | null;
   modelDisplayName?: string | null;
-  policy: { [key: string]: unknown } | null;
-  policyVersion: string | null;
-  photoHash: string | null;
+  policy?: { [key: string]: unknown } | null;
+  policyVersion?: string | null;
+  photoHash?: string | null;
   reservedHoldout?: boolean | null;
   reservedTraining?: boolean | null;
   name: string;
@@ -1043,6 +1043,7 @@ export type DecisionRecord = {
   regions: Array<{ [key: string]: unknown }>;
   overrideHistory: Array<{ [key: string]: unknown }>;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
+  secondOpinionBasis?: "hidden" | "readable" | "unknown" | null;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
   partCheck?: PartCheck | null;
@@ -2133,11 +2134,14 @@ export type HomeProject = {
   latestInputNotice?: InputStoppedNotice | null;
   awaitingReviewCount: number;
   trialReviewCount?: number;
+  unconfirmedPassCount?: number | null;
+  trialUnconfirmedPassCount?: number | null;
 };
 
 export type HomeRun = {
   id: string;
   reviewCount: number;
+  unconfirmedPassCount?: number | null;
   trial?: boolean;
   displayName: string;
   modelId: string;
@@ -2555,6 +2559,37 @@ export type LineConfirmation = {
   partChecked?: boolean;
   note?: string;
   visibleMs?: number | null;
+};
+
+export type LineConfirmed = {
+  fieldAssignment?: { [key: string]: unknown } | null;
+  approximatePart?: boolean | null;
+  partId?: string | null;
+  commissioningRun?: string | null;
+  decisionId: string;
+  time: string;
+  project: string;
+  source: string;
+  name: string;
+  photoHash: string | null;
+  modelId: string;
+  modelVersion: string | null;
+  modelDisplayName?: string | null;
+  policyVersion: string | null;
+  policy: { [key: string]: unknown } | null;
+  verdict: string;
+  reasons: Array<string>;
+  reasonDetails?: Array<DecisionReason>;
+  regions: Array<{ [key: string]: unknown }>;
+  alignment?: { [key: string]: unknown } | null;
+  upright?: { [key: string]: unknown } | null;
+  overrideHistory: Array<{ [key: string]: unknown }>;
+  decisionSourceRun?: string | null;
+  carriedDecision?: CarriedDecision | null;
+  sourceDecisionChanged?: SourceDecisionChanged | null;
+  regionDecisions?: Array<{ [key: string]: unknown }>;
+  changedAfterFirstReply?: ChangedAfterFirstReply | null;
+  revision: number;
 };
 
 export type LineDecision = {
@@ -3773,6 +3808,8 @@ export type Review = {
   revision?: number | null;
   policyRevision?: string | null;
   closureReason?: string | null;
+  partChecked?: boolean;
+  note?: string;
   visibleMs?: number | null;
 };
 
@@ -3861,6 +3898,7 @@ export type ReviewRow = {
 export type ReviewSettingsView = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
+  partCheckAllowed?: boolean | null;
   missRateTarget?: number | null;
   validationPolicy?: { [key: string]: unknown } | null;
 };
@@ -4026,6 +4064,7 @@ export type ServerQueue = {
 export type Settings = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
+  partCheckAllowed?: boolean | null;
 };
 
 export type SettingsRequest = {
@@ -5234,7 +5273,7 @@ export interface ApiResponseBody {
   "GET /api/v2/projects/{project_id}/label-quality": LabelQualityView;
   "PUT /api/v2/projects/{project_id}/label-quality/settings": LabelQualitySettings;
   "POST /api/v2/projects/{project_id}/line-commissioning": Window;
-  "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/confirmation": LineDecision;
+  "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/confirmation": LineConfirmed;
   "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement": LineDecision;
   "DELETE /api/v2/projects/{project_id}/models/{model_id}": DeletedModel;
   "GET /api/v2/projects/{project_id}/models/{model_id}/acceleration": AccelerationView;

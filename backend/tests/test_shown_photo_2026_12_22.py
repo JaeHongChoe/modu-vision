@@ -210,7 +210,7 @@ def test_a_first_pass_on_the_part_itself_is_recorded_and_shown_as_that(run):
     assert [r["부품 직접 확인"] for r in table] == [NOTE, ""]
     ledger = api.get(base + "/decisions?format=csv").content.decode("utf-8-sig")
     assert NOTE in ledger
-    # A pass on the photo says nothing of the kind, and an undo that brings the first back shows its basis again.
+    # A pass on the photo says nothing of the kind. No undo brings a pass back (C2), so its basis does not return either.
     look(api, path, 2)
     decide(api, path, summary, 2, "OK", 0, seen=False).raise_for_status()
     assert api.get(path + "/photos").json()["items"][1].get("partCheck") is None
@@ -219,8 +219,7 @@ def test_a_first_pass_on_the_part_itself_is_recorded_and_shown_as_that(run):
     api.delete(path + "/photos/1/decision",
                params=dict(revision=2, policyRevision=summary["policyRevision"])).raise_for_status()
     row = api.get(path + "/photos").json()["items"][0]
-    if row["decision"] == "OK":
-        assert row["partCheck"]["note"] == NOTE
+    assert row["decision"] is None and row.get("partCheck") is None
 
 
 def test_a_project_can_switch_that_basis_off(run):
@@ -252,7 +251,7 @@ def test_the_second_person_has_only_the_photo(run, hidden):
     assert (row.get("partCheck") is None) is hidden and ("부품 직접 확인" in header) is not hidden
     if hidden:  # an ordinary photo: this person is not told that theirs is the second opinion
         assert not api.get(base + "/review?kind=second").json()["items"]
-        confirm = lambda **more: decide(api, path, summary, 1, "OK", 0, seen=False, **more)  # noqa: E731
+        confirm = lambda **more: decide(api, path, summary, 1, "OK", row["decisionRevision"], seen=False, **more)  # noqa: E731
     else:
         item = second_item(api, base)
         act(api, base, item, "claim").raise_for_status()
@@ -281,10 +280,10 @@ def test_a_statement_beside_a_waiting_pass_confirms_nothing(run):
     look(api, path, 1)
     decide(api, path, summary, 1, "OK", 0, seen=False).raise_for_status()
     api.headers.update(login(api, "member"))
-    row = decide(api, path, summary, 1, "OK", 0, partChecked=True, note=NOTE, seen=False)
+    row = decide(api, path, summary, 1, "OK", 1, partChecked=True, note=NOTE, seen=False)
     row.raise_for_status()
     assert (row.json()["decision"], row.json()["recordedVerdict"]) == ("REVIEW", "OK")  # it waits, whoever reads it
-    assert row.json()["decisionRevision"] == 1 and row.json()["partCheck"]["note"] == NOTE
+    assert row.json()["decisionRevision"] == 2 and row.json()["partCheck"]["note"] == NOTE
     assert row.json()["secondCheck"] == "pending" and checks(api, path) == (1, 0)
 
 
@@ -305,8 +304,7 @@ def test_a_line_record_without_a_photo(team, monkeypatch):  # noqa: F811
     api.put(base + "/review/settings", json=dict(secondCheckPercent=100, partCheckAllowed=True)).raise_for_status()
     api.put(url, json=dict(revision=1, verdict="OK", partChecked=True, note=NOTE)).raise_for_status()
     api.headers.update(login(api, "member"))
-    # The pass that waits is not told: for this person the record holds the reject before it.
-    revision = 1
+    revision = 2    # the number is everybody's; that a pass waits is not told
     refused(api.put(url, json=dict(revision=revision, verdict="OK", visibleMs=9000)), "part_check_required")
     assert len(line_history(project)) == 2
     # Nobody can show a second person this part, and a statement confirms nothing. That it is refused here and not
@@ -355,7 +353,7 @@ def test_a_manager_is_blind_only_while_holding_the_check(team, monkeypatch):  # 
     assert told() == ("NG", "불합격", 1, 200)
     item = second_item(api, base)
     act(api, base, item, "claim").raise_for_status()
-    assert told() == (None, "재검", 0, 200)
+    assert told() == (None, "불합격", 1, 200)    # one verdict and one count for everybody; the opinion is left out
     act(api, base, item, "release").raise_for_status()
     assert told() == ("NG", "불합격", 1, 200)
     act(api, base, item, "claim").raise_for_status()

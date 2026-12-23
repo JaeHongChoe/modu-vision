@@ -69,7 +69,9 @@ test('두 사람 확인: 첫 확인자의 이름과 의견 표시 안 함은 확
 }) => {
   await page.goto(settings('manager'));
   await page.locator('summary', { hasText: '두 사람 확인' }).click();
-  const blind = page.getByRole('checkbox', { name: '첫 확인자의 이름과 의견을 표시하지 않고 확인' });
+  const blind = page.getByRole('checkbox', {
+    name: '첫 확인자의 이름과 의견을 표시하지 않고 확인',
+  });
   // 처음에는 켜져 있다
   await expect(blind).toBeChecked();
   await blind.uncheck();

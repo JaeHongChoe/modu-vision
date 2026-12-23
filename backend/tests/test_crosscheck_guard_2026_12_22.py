@@ -43,6 +43,12 @@ EXTRA = {
 DEFAULTS = {"/operation-trends": "days=7", "/decision-search": "q=a.png"}
 
 
+def identity(why):
+    """Kept as the cross-check wrote it, with a plain ``assert``. The identity it asks for is gone by the decision
+    that every reader gets the same verdict and numbers."""
+    return pytest.mark.xfail(strict=True, raises=AssertionError, reason="Part B (C4): " + why)
+
+
 def account(app, name):
     client = TestClient(app, base_url=ORIGIN, raise_server_exceptions=False)
     client.headers.update(login(client, name))
@@ -50,15 +56,24 @@ def account(app, name):
 
 
 def waiting_photo(client, copy, pid=1):
-    """The photo by its number from the inspector's ordinary queue, whoever has decided it unseen by them."""
-    items = client.get(copy.base + "/review?kind=inspection").raise_for_status().json()["items"]
-    item, = [i for i in items if i["photoId"] == str(pid)]
-    return item
+    """The photo with its number as the inspector's list of photos gives it, whoever has decided it unseen by them."""
+    row = next(r for r in client.get(copy.run + "/photos").raise_for_status().json()["items"] if r["id"] == pid)
+    assert row["decision"] is None and row["reviewer"] is None, row
+    return dict(id=f"inspection/{copy.names['jid']}-{pid}", photoId=str(pid), revision=row["decisionRevision"],
+                override=row["verdict"] != "REVIEW")
+
+
+def take(client, copy, item):
+    """Claim it where it is offered: a waiting pass is a re-check in the queue, a waiting reject is a reject and is not."""
+    if any(i["id"] == item["id"] for i in client.get(copy.base + "/review?kind=inspection").json()["items"]):
+        act(client, copy.base, item, "claim").raise_for_status()
 
 
 def answer(client, copy, item, verdict):
-    """The ordinary decision on that photo. The server records it as the second opinion where one is asked for."""
-    return decide(client, copy.run, copy.summary, int(item["photoId"]), verdict, 0, seen=False)
+    """The ordinary decision on that photo (on a photo that reads as a reject: the change of a verdict). The server
+    records it as the second opinion where one is asked for."""
+    return decide(client, copy.run, copy.summary, int(item["photoId"]), verdict, item["revision"], seen=False,
+                  **({"override": True} if item["override"] else {}))
 
 
 def opinion(copy, key=None):
@@ -300,7 +315,12 @@ def test_other_writes(writes):
             assert len({arm[key] for arm in writes.values()}) == 1, key
 
 
-@pytest.mark.parametrize("address", DIFFERENT_WRITES)
+CURRENT = known("Part B (C4): the number and the current verdict a request must name are the ones everybody reads, so a "
+                "request with the earlier ones is refused after a first opinion")
+
+
+@pytest.mark.parametrize("address", [
+    address if "/regions/" in address else pytest.param(address, marks=CURRENT) for address in DIFFERENT_WRITES])
 def test_refusal(writes, address):
     """Refusals are the same byte for byte. A call that succeeds before the person's own answer is the same except for
     the three times it states; an own decision only has to succeed alike, for what it answers may be known then."""
@@ -343,7 +363,7 @@ def test_role_change(copy):
     assert act(client, copy.base, {"id": copy.key}, "claim").status_code == 403
     copy.assign(copy.member, "inspector")
     item = waiting_photo(client, copy)
-    act(client, copy.base, item, "claim").raise_for_status()
+    take(client, copy, item)
     copy.assign(copy.member, "viewer")
     assert answer(client, copy, item, "NG").status_code == 403
     copy.assign(copy.member, "inspector")
@@ -360,7 +380,7 @@ def test_no_body_no_pass(copy, kind):
     copy.reset("OK")
     client = copy.people["inspector"]
     item = waiting_photo(client, copy)
-    act(client, copy.base, item, "claim").raise_for_status()
+    take(client, copy, item)
     url = copy.photo + "/image"
     if kind == "thumbnail":
         client.get(url + "?size=256").raise_for_status()
@@ -390,13 +410,13 @@ def test_restart_and_same_person(copy):
     assert act(first, copy.base, {"id": copy.key}, "claim").status_code in (404, 409)
     other = copy.people["inspector"]
     item = waiting_photo(other, copy)
-    act(other, copy.base, item, "claim").raise_for_status()
+    take(other, copy, item)
     other.get(copy.photo + "/image").raise_for_status()
     time.sleep(.45)
     tmp = copy.seed.parent
     after = account(make_app(tmp, tmp / "dist", ORIGIN), "member")
     answer(after, copy, item, "OK").raise_for_status()
-    assert after.get(copy.run).json()["secondChecks"]["agreed"] == 1
+    assert copy.people["manager"].get(copy.run).json()["secondChecks"]["agreed"] == 1
 
 
 @pytest.mark.parametrize("first,second", [("NG", "OK"), ("OK", "NG"), ("OK", "OK"), ("NG", "NG")])
@@ -407,7 +427,7 @@ def test_settlement(copy, first, second):
     copy.reset(first)
     client = copy.people["inspector"]
     item = waiting_photo(client, copy)
-    act(client, copy.base, item, "claim").raise_for_status()
+    take(client, copy, item)
     assert copy.people["manager"].get(copy.run).json()["secondChecks"]["pending"] == 1
     if second == "OK":
         client.get(copy.photo + "/image").raise_for_status()
@@ -441,7 +461,7 @@ def test_delivery_clock(copy):
     copy.reset("OK")
     client = copy.people["inspector"]
     item = waiting_photo(client, copy)
-    act(client, copy.base, item, "claim").raise_for_status()
+    take(client, copy, item)
     waiting, release = threading.Event(), threading.Event()
 
     async def slow_link(scope, receive, send):
@@ -470,7 +490,7 @@ def test_wall_clock_jump(copy, monkeypatch):
     copy.reset("OK")
     client = copy.people["inspector"]
     item = waiting_photo(client, copy)
-    act(client, copy.base, item, "claim").raise_for_status()
+    take(client, copy, item)
     real = time.time
     start = time.monotonic()
     client.get(copy.photo + "/image").raise_for_status()
@@ -542,7 +562,7 @@ def assistant(copy):
             answers[world] = (seen, view)
             if world == "OK":
                 item = waiting_photo(user, copy)
-                act(user, copy.base, item, "claim").raise_for_status()
+                take(user, copy, item)
                 time.sleep(.45)
                 rejected = answer(user, copy, item, "OK")
                 assert rejected.status_code == 422 and rejected.json()["code"] == "photo_not_shown"
@@ -550,6 +570,7 @@ def assistant(copy):
 
 
 @pytest.mark.parametrize("tool", ["inspection_results", "review_queue", "approval"])
+@known("Part B (C4): the assistant reads the verdict, the number and the queue everybody reads, and those follow a first opinion")
 def test_assistant(assistant, tool):
     def value(world):
         seen, view = assistant[world]
@@ -571,6 +592,7 @@ DIFFERENT_READS = [
 PRIVILEGED = ["/api/v2/home", "/decision-summary", "/drift", "/operation-trends", "/review-pace"]
 
 
+@identity("the start screen and the totals count what everybody counts, so they follow a first opinion")
 def test_other_reads(reads, copy):
     expected = {p for m, p in copy.routes if m == "GET"}
     for role in ROLES:
@@ -583,6 +605,10 @@ def test_other_reads(reads, copy):
                 if key[1] in DIFFERENT_READS or role != "inspector" and key[1] in PRIVILEGED:
                     continue
                 assert value == reads["empty"][key], (role, world, key)
+
+
+def test_no_total_is_refused_because_something_waits(reads):
+    """The end of the cross-check's ``test_other_reads``, which expected 403 here (G9, withdrawn)."""
     for path, status in (("/operation-trends", 200), ("/drift", 200), ("/decision-summary", 200),
                          ("/report-jobs/{job_id}/{format}", 200)):
         # A finished file opens too. Only the format this report does not have is not found.
@@ -590,6 +616,7 @@ def test_other_reads(reads, copy):
 
 
 @pytest.mark.parametrize("path", DIFFERENT_READS)
+@known("Part B (C4): the current verdict and every number follow a first opinion for every reader")
 def test_unchanged_read(reads, path):
     keys = [k for k in reads["empty"] if k[:2] == ("inspector", path)]
     assert keys and any(reads["empty"][k][0] == 200 for k in keys)
@@ -598,6 +625,7 @@ def test_unchanged_read(reads, path):
 
 @pytest.mark.parametrize("path,q", [("/decisions", ""), ("/decisions", "format=jsonl"),
                                    ("/decisions", "format=csv"), ("/decision-search", "q=a.png")])
+@known("Part B (C4): nothing waits for a second person after an undo, so the history of the record is read by everybody")
 def test_withdrawn(reads, path, q):
     status, _, body = reads["undo"]["inspector", path, q]
     assert status == 200
@@ -609,12 +637,14 @@ def test_withdrawn(reads, path, q):
 
 
 @pytest.mark.parametrize("path", ["/inspections", RUN, RUN + "/photos", RUN + "/rows", "/disk-usage"])
+@known("Part B (C4): a verdict that was given and taken back leaves its number and its history to every reader")
 def test_withdrawn_metadata(reads, path):
     key = ("inspector", path, "")
     require(reads["empty"][key] == reads["undo"][key], path)
 
 
 @pytest.mark.parametrize("role", ["manager", "admin"])
+@known("Part B (C4): a number is the same for every reader, so the pace counts a first opinion at once")
 def test_pace_during_assignment(copy, role):
     user = copy.people[role]
     copy.reset("empty")
@@ -647,6 +677,7 @@ def test_line_statement(line_records, kept):  # noqa: F811
     require(replies[0] == replies[1], replies)
 
 
+@identity("a manager who holds a check reads the same totals as everybody, and those follow a first opinion")
 def test_holding_other_blind_checks(copy, tmp_path):
     """Keep both privileged accounts blind in *both* worlds, even with no decision on photo one."""
     copy.reset("empty")
@@ -665,10 +696,7 @@ def test_holding_other_blind_checks(copy, tmp_path):
         arms[world] = {(r, p, q): v for r in holders for p, q, v in copy.reads(copy.people[r])}
     changed = {k[:2] for k in arms["empty"] if any(a[k] != arms["empty"][k] for a in arms.values())}
     print("HELD", sorted(changed))
-    # The start screen leaves out of the re-checks what this person's list of second checks names, so it tells that a
-    # photo waits, as that list does. It does not tell the verdict.
-    assert not {p for r, p in changed} - set(DIFFERENT_READS) - {"/review-pace", "/api/v2/home"}
-    assert all(arms["OK"][k] == arms["NG"][k] for k in arms["OK"] if k[1] == "/api/v2/home")
+    assert not {p for r, p in changed} - set(DIFFERENT_READS) - {"/review-pace"}
     for role in holders:
         for world in ("OK", "NG"):
             record = json.loads(arms[world][role, RUN + "/photos", ""][2])["items"][0]
@@ -700,7 +728,7 @@ def test_retroactive_draw(copy):
     earlier = user.get(copy.run + "/photos").json()["items"][0]
     admin.put(settings, json=dict(secondCheckPercent=100)).raise_for_status()
     item = waiting_photo(user, copy)
-    act(user, copy.base, item, "claim").raise_for_status()
+    take(user, copy, item)
     answer(user, copy, item, "NG").raise_for_status()
     assert earlier["decision"] == "NG"
     assert opinion(copy)["firstOpinionHidden"] is False
@@ -719,6 +747,7 @@ def test_unrelated_row_numbers(copy):
 
 
 
+@known("Part B (C4): nothing waits for a second person after an undo, so the memo in the history is read by everybody")
 def test_withdrawn_memo(copy):
     copy.reset("empty")
     memo = "뒷면의 긁힘을 부품에서 직접 확인했습니다."
