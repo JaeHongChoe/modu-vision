@@ -4,6 +4,7 @@ import { isRevisionConflict, friendlyMessage } from '../../api/errors';
 import type { Decision } from '../../api/line';
 import { FieldComparisonResult, comparisonComplete } from './FieldComparisonResult';
 import { CandidateReview } from './CandidateReview';
+import { WaitingTruths } from './WaitingTruths';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
