@@ -1032,6 +1032,7 @@ LEDGERS = {"lost": True, "an older one is put back": False}
 
 
 def ledger_goes(floor, older, lost):
+    assert carried.idle(30)   # nothing of the last decision is still being written while its file goes
     path = store.v2_dir(floor.project) / decision_records.FILE
     if lost:
         for file in path.parent.glob(path.name + "*"):

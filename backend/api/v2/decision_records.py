@@ -222,10 +222,6 @@ def save(db, item, *, field_state=None, notice_after=0):
                    (item["time"][:10],item["modelId"]))
     previous = {}
     sampled = field_evidence.countable(field_evidence.assigned(item))
-    if item.get("fieldAssignment") is not None and not sampled and item.get("humanVerdict"):
-        # What nobody can interpret or count is no evidence of the word a person gave now. (A photo nobody decided keeps
-        # it, and waits because of it: ``legible``, ``field_evidence.pending_archives``.)
-        item["fieldAssignment"] = None
     if sampled:
         old = db.execute("select body from mes.decisions where id=?", (item["decisionId"],)).fetchone()
         previous = (record_recovery.readable(old[0]) if old else None) or {}
@@ -404,7 +400,8 @@ def run_record(db, root, project_id, spec, pid, data=None, *, field_state=None):
 
 # What a photo's record keeps of each action (``photo_history``): its kind, what it was aimed at, what it says.
 RESTORING = ("undo", "disagreement")   # a last row after which an earlier decision can stand (``checked_entry``)
-ACT_FIELDS = ("kind", "target", "verdict", "via", "opinion", "sorting", "unverified", "repeatEnded")
+# ``sampleUnreadable``: the sample assignment of the photo said nothing any more when the person decided (``derive``).
+ACT_FIELDS = ("kind", "target", "verdict", "via", "opinion", "sorting", "unverified", "repeatEnded", "sampleUnreadable")
 
 
 def derive(db, root, project_id, spec, pid, data=None):
@@ -433,7 +430,7 @@ def derive(db, root, project_id, spec, pid, data=None):
     elif not digest and (root / str(pid)).is_file():
         with (root / str(pid)).open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    history = []
+    history, acts = [], {}
     if db.execute("select 1 from sqlite_master where name='decisions'").fetchone():
         history = [dict(row) for row in db.execute("select * from main.decisions where pid=? order by revision",(pid,))]
         if has_decision_notes(db):
@@ -441,7 +438,6 @@ def derive(db, root, project_id, spec, pid, data=None):
             for event in history:
                 if event["revision"] in notes:
                     event["closureReason"] = notes[event["revision"]]
-        acts = {}
         if history and db.execute("select 1 from sqlite_master where name='decision_actions'").fetchone():
             acts = {revision: json.loads(body) for revision, body in db.execute(
                 "select revision,body from main.decision_actions where pid=? and revision>0", (pid,))}
@@ -470,6 +466,14 @@ def derive(db, root, project_id, spec, pid, data=None):
                 for event in history:
                     if event["revision"] == top["rev"] and event["event"] in ("decision", "settlement"):
                         event["stands"] = True
+    if unusable(item) and item.get("decision") is not None:
+        # Nobody can say any more what an earlier word was asked for, an ordinary photo or one of a sample: the record
+        # keeps the damaged assignment and waits (``sample_unreadable``), whoever writes it. Only the decision a person
+        # gave knowing of it ends that, for as long as it is the one that stands; the record is no evidence then.
+        from . import photo_history
+        standing = photo_history.History(db, pid, raw, details, spec).standing()
+        if any((acts.get(act["rev"]) or {}).get("sampleUnreadable") for act in (standing.get("decision"), standing.get("top")) if act):
+            item = dict(item, fieldAssignment=None)
     facts = spec.get("policy") or {}
     assignment = field_evidence.assigned(item)
     if assignment.get("reentryEvidence"):
@@ -914,11 +918,18 @@ def legible(row):
             row, history) and (row.get("humanVerdict") == "NG" or not sample_unreadable(row))
 
 
+def unusable(item):
+    """Is a sample assignment there of which nothing can be counted? What a person decides on such a photo says so
+    (``sampleUnreadable`` of its act)."""
+    return item.get("fieldAssignment") is not None and not field_evidence.countable(field_evidence.assigned(item))
+
+
 def sample_unreadable(row):
     """J3-12. Is the sample assignment of this record there, and does it not say what every version writes into one? Its
     pass is a re-check then (``unmatched``), and nobody's second word ends that, since it is no question of who agreed.
-    The next decision a person gives on the photo ends it: ``save`` writes the assignment again from the inspection, or
-    none where the inspection has no whole one either, and the two-person check of that decision runs as always."""
+    The next decision a person gives on the photo ends it: the record gets its assignment again from the inspection, or
+    none where the inspection has no whole one either (``derive``), and the two-person check of that decision runs as
+    always. No other writer of the record ends it (J3-14)."""
     return row.get("fieldAssignment") is not None and not field_evidence.complete(row["fieldAssignment"])
 
 

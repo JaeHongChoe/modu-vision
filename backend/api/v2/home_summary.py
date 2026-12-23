@@ -282,13 +282,13 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
             if not carried.ready(project) and access.role(store.metadata(project)[0], actor):
                 carried.require_ready(project, named=True)
             item = summarize(project, actor)
-        except (ApiV2Error, OSError, *unstarted.UNREADABLE) as exc:
+        except Exception as exc:
             if getattr(exc, "code", None) == CHECK_RUNNING:
                 raise
-            # Its comparison fails, or one of its files cannot be read. It keeps the page from nobody: it is named, and the
-            # next project takes its place on the page. The loop finds out what it is (``unstarted.look_at_ledger``).
+            # Whatever it is, it keeps the page from nobody: the project is named, and the next one takes its place on the
+            # page. The log has the cause, and the loop finds out whether the project stands (``unstarted.look_at_ledger``).
             unstarted.say(store.v2_dir(project), "The first page goes on without a project", exc)
-            unstarted.leave_out(request, project, unstarted.START)
+            unstarted.leave_out(request, project)
             continue
         unstarted.works(store.v2_dir(project), "The first page goes on without a project")
         seen.append(project)

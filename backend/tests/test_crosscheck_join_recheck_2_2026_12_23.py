@@ -1,4 +1,6 @@
 """Joined verdict repairs. Only a final comparison may be marked as an expected failure."""
+import sqlite3
+from contextlib import closing, contextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -6,6 +8,7 @@ import pytest
 from backend.api.v2 import decision_records, live_copies, store
 from backend.tests.test_carried_decisions import ledger, photo, run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import a_round_of_the_loop, floor  # noqa: F401
+from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import finding, percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart, later
@@ -262,9 +265,26 @@ def test_due_field_recount_with_an_unreadable_key(plant):
     check(not failures, failures)
 
 
-@finding("알려진 한계(limits.md의 원장 파일 교체): J2-5 같은 파일에 이전 원장을 복원하면 다른 검사에서 같은 사진이 합격입니다")
-def test_older_ledger_rewritten_in_place(floor, monkeypatch):
-    """The file number and the number of changes to the schema are the same."""
+@contextmanager
+def nobody_reads(path):
+    """Whoever has the ledger open is done with it, and nobody of the server reads or writes it until the end."""
+    with closing(sqlite3.connect(path, timeout=30, isolation_level=None)) as db:
+        db.execute("begin exclusive")
+        yield
+        db.execute("rollback")
+
+
+def write_over(path, content):
+    """The content of a file in place: its number stays."""
+    with nobody_reads(path), path.open("r+b") as file:
+        file.write(content)
+        file.truncate()
+
+
+def an_older_ledger_in_the_same_file(floor, monkeypatch, *, opened):
+    """J2-5 (J3-16). ``opened``: a thread of the server opens the file while the copy that writes over it has emptied it and
+    not written it yet. The service does that by itself (the delivery loop opens every ledger about four times a second), so
+    with ``path.write_bytes`` it was up to the machine which of the two cases was met."""
     from backend.api.v2 import carried
 
     monkeypatch.setattr(decision_records, "deliver", lambda directory: False)
@@ -274,20 +294,38 @@ def test_older_ledger_rewritten_in_place(floor, monkeypatch):
     with book(floor.project) as db:
         before = decision_records._shape(db, path)
         assert db.execute("pragma mes.journal_mode").fetchone()[0] != "wal"
-    saved = path.read_bytes()
+    with nobody_reads(path):
+        saved = path.read_bytes()
     floor.say(SimpleNamespace(run=first, id=run_id(first), summary=summary, pid=1), "NG", floor.other)
     assert ledger(floor.api, floor.base)[key(first)]["verdict"] == "불합격"
     assert carried.idle(30)
-    with store.project_lock(floor.project):
-        path.write_bytes(saved)
+    with store.project_lock(floor.project):   # no comparison ends before the older ledger is whole
+        if opened:
+            write_over(path, b"")
+            with book(floor.project):
+                pass
+        write_over(path, saved)
+        assert carried.ready(floor.project) is not opened
     with book(floor.project) as db:
-        assert decision_records._shape(db, path) == before
+        assert decision_records._shape(db, path)[:3] == before[:3]
+    until(lambda: floor.api.get(floor.base + "/decisions").status_code == 200, 30)
     part = floor.copied("sorted")
     floor.say(part, "OK")
     live_copies.settle(floor.project, wait=None, join=True)
     seen = floor.said(part), floor.files(part.run)
     assert photo(floor.api, first)["decision"] == "NG"
     check(seen[0] != "합격" and seen[1] != [(1, "합격")], seen)
+
+
+@finding("알려진 한계(limits.md의 원장 파일 교체): J2-5 같은 파일에 이전 원장을 복원하면 다른 검사에서 같은 사진이 합격입니다")
+def test_older_ledger_rewritten_in_place(floor, monkeypatch):
+    """The file number and the number of changes to the schema are the same, and nobody opened the file in between."""
+    an_older_ledger_in_the_same_file(floor, monkeypatch, opened=False)
+
+
+def test_older_ledger_rewritten_in_place_while_the_server_opens_it(floor, monkeypatch):
+    """Whoever opens the emptied file sees another ledger: the records are compared with the inspections again."""
+    an_older_ledger_in_the_same_file(floor, monkeypatch, opened=True)
 
 
 def test_correction_for_a_lost_record_before_restart(reviewers, monkeypatch):

@@ -31,6 +31,7 @@ from . import pass_stops, store
 from .errors import ApiV2Error
 
 SETTINGS, START, INSPECTIONS = "project_settings_unreadable", "project_not_started", "inspections_unreadable"
+SUMMARY = "project_summary_unavailable"   # the first page could not read it now: nothing is said of its records
 FILE = "record_file_unreadable"
 RESTORE = "합격은 모두 재검으로 표시하고 합격 폴더의 사본은 재검 폴더로 옮깁니다. "
 MESSAGES = {
@@ -39,6 +40,8 @@ MESSAGES = {
            + "관리자가 서버 로그에서 원인을 확인하고 백업에서 프로젝트를 복원해야 합니다.",
     INSPECTIONS: "파일을 읽을 수 없는 검사가 {count}건 있습니다. 이 검사는 다시 시작하지 않으며 이 검사의 합격은 재검으로 표시합니다. "
                  "관리자가 백업에서 검사 파일을 복원해야 합니다.",
+    SUMMARY: "이 프로젝트의 요약을 지금 읽을 수 없습니다. 잠시 후 자동으로 다시 시도합니다. 계속되면 관리자가 서버 로그에서 "
+             "원인을 확인하십시오.",
 }
 # In the place of ``MESSAGES[START]`` while the decision ledger cannot be read. The address of the receivers, and what they
 # were told, are tables of that very file: no correction can be sent before it is back, and a person has to know that.
@@ -78,7 +81,8 @@ class StoppedProject(BaseModel):
     projectId: str | None
     name: str | None
     since: str | None
-    reason: Literal["project_settings_unreadable", "project_not_started", "inspections_unreadable"]
+    reason: Literal["project_settings_unreadable", "project_not_started", "inspections_unreadable",
+                    "project_summary_unavailable"]
     message: str
     inspections: list[str]
 
@@ -552,9 +556,18 @@ def _reads_again(root, *, closed_before):
 
 # ---------------------------------------------------------------- the first page
 
-def leave_out(request, project, reason=SETTINGS):
-    """A list goes on without this project, which cannot be answered for now: ``listed`` names it."""
-    request.state.left_out = [*getattr(request.state, "left_out", ()), (project, reason)]
+def leave_out(request, project):
+    """A list goes on without this project, which cannot be answered for now: ``listed`` names it. That it is stopped, and
+    that somebody has to restore it, is said only of one that is (``why``). Anything else (a busy file, a full disk, a
+    fault of the program) says nothing of its records: whoever put a backup over them would lose what people decided."""
+    request.state.left_out = [*getattr(request.state, "left_out", ()), project]
+
+
+def _reason(project):
+    try:
+        return why(project) or SUMMARY
+    except Exception:   # its settings are busy: a start that raised is known without them
+        return START if held(project["project_dir"]) else SUMMARY
 
 
 def listed(request, seen):
@@ -562,16 +575,14 @@ def listed(request, seen):
     cannot be read. A project whose start raised is on every page of the answer, also on one that ends before its place in
     the list: its settings are read here, so that each page gives the same reason and knows the same readers."""
     actor = getattr(request.state, "team_actor", None)
-    out = {_key(project): (project, reason) for project, reason in getattr(request.state, "left_out", ())}
+    out = {_key(project): (project, _reason(project)) for project in getattr(request.state, "left_out", ())}
     root = str(Path(request.app.state.project_dir).resolve())
     with _guard:
-        held = {key: entry["project"] for key, entry in _starts.items() if str(Path(key).resolve().parent.parent) == root}
-    for key, project in held.items():
+        stopped = {key: entry["project"] for key, entry in _starts.items() if str(Path(key).resolve().parent.parent) == root}
+    for key, project in stopped.items():
         if key not in out:
-            try:
-                out[key] = (project, why(project) or START)
-            except UNREADABLE:   # its file is busy
-                out[key] = (project, START)
+            reason = _reason(project)
+            out[key] = (project, START if reason == SUMMARY else reason)
     for project in seen:
         if unreadable_inspections(project):
             out.setdefault(_key(project), (project, INSPECTIONS))

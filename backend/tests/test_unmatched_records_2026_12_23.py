@@ -4,20 +4,26 @@ import csv
 import io
 import json
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import (decision_reasons, decision_records, field_evidence, field_reviews, live_copies, record_recovery,
+from backend.api.v2 import (decision_reasons, decision_records, field_evidence, field_reviews, inspection, live_copies, record_recovery,
                             report_tables, store)
 from backend.tests.test_carried_decisions import ledger, photo, run_id, trends
-from backend.tests.test_copy_folders_follow_2026_12_23 import KINDS, a_round_of_the_loop, floor  # noqa: F401  (fixture)
+from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401  (floor: fixture)
+    KINDS, REJECT, a_round_of_the_loop, floor, ledger_goes,
+)
+from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_verdict import decide, stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
-from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401
+from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401
 from backend.tests.test_field_evidence import config, confirm, inspect as sampled
 from backend.tests.test_settled_agreement_2026_12_23 import PASS, REVIEW, inspected, plant, says  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401
+from backend.tests.test_verdict_enumeration import _copy
+from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
 
 CODE = record_recovery.UNMATCHED
 REASON = decision_records.reason_details([CODE])[0]["message"]
@@ -420,6 +426,111 @@ def test_a_reject_whose_assignment_cannot_be_read_waits_for_nobody_else(plant, h
     api.delete(run).raise_for_status()
 
 
+STARTS = ("its record is gone", "its history is empty", "an older ledger is put back")
+
+
+def rewritten(floor, part, start, older):
+    """A start that writes the record of the photo again from its inspection, and one round of the loop."""
+    if start == "an older ledger is put back":
+        ledger_goes(floor, older, False)
+    else:
+        with decision_records.connection(store.v2_dir(floor.project)) as db:
+            db.execute("delete from mes.decisions where id=?" if "gone" in start else
+                       "update mes.decisions set body=json_set(body,'$.overrideHistory',json('[]')) where id=?", (part.id + "-1",))
+        _restart(floor.project, service=True)
+    a_round_of_the_loop(floor.project)
+
+
+@pytest.mark.parametrize("check", [100, 0], ids=["check on", "check off"])
+@pytest.mark.parametrize("start", STARTS)
+@pytest.mark.parametrize("how", ["a text", "neither key nor settings"])
+def test_only_a_person_ends_the_wait_for_an_assignment_that_cannot_be_read(floor, monkeypatch, how, start, check):  # noqa: F811
+    """J3-14: the assignment is damaged in the inspection as well. No start makes a pass of it, on nobody's older word, and
+    none takes back what a person decided after that."""
+    monkeypatch.setattr(inspection, "run_policy", lambda *args: dict(
+        fieldConfig=config("model"), reviewThreshold=.8, normalLabel="OK", automaticPassSuspended=True))
+    receiver, part = Receiver(monkeypatch, floor.project), floor.copied("sorted")
+    place = SimpleNamespace(directory=store.v2_dir(floor.project), project=floor.project)
+    older = _copy(place.directory / decision_records.FILE)
+    percent(floor.api, floor.base, check)
+
+    def passes():
+        floor.say(part, "OK")
+        if check:
+            floor.check(part, REVIEW)
+            floor.second(part, "OK")
+        floor.check(part, PASS)
+        until(lambda: (decision_records.deliver(place.directory), receiver.verdicts(part.run))[1][-1:] == [PASS], 30)
+
+    passes()
+    unread(place, part.run, how, both=True)
+    a_round_of_the_loop(floor.project)
+    floor.check(part, REVIEW)
+    before = len(receiver.verdicts(part.run))
+    for _ in range(2):
+        rewritten(floor, part, start, older)
+        decision_records.deliver(place.directory)
+        floor.check(part, REVIEW)
+        assert decision_records.sample_unreadable(stored(place, part.run))
+        assert PASS not in receiver.verdicts(part.run)[before:]
+    passes()
+    for _ in range(2):
+        record, state = stored(place, part.run), store.metadata(floor.project)[0]
+        assert record["fieldAssignment"] is None and record["overrideHistory"][-1]["act"]["sampleUnreadable"] is True
+        assert not decision_records.needs_second_check(record, state)
+        for person in (floor.api, floor.other):   # nobody is asked twice
+            assert part.id not in [row.get("run") for row in person.get(floor.base + "/review").raise_for_status().json()["items"]]
+        rewritten(floor, part, start, older)
+        floor.check(part, PASS)
+
+
+@pytest.mark.parametrize("check", [100, 0], ids=["check on", "check off"])
+@pytest.mark.parametrize("start", STARTS)
+def test_a_reject_never_waits_for_an_assignment_that_cannot_be_read(floor, monkeypatch, start, check):  # noqa: F811
+    monkeypatch.setattr(inspection, "run_policy", lambda *args: dict(
+        fieldConfig=config("model"), reviewThreshold=.8, normalLabel="OK", automaticPassSuspended=True))
+    part = floor.copied("sorted")
+    place = SimpleNamespace(directory=store.v2_dir(floor.project), project=floor.project)
+    older = _copy(place.directory / decision_records.FILE)
+    percent(floor.api, floor.base, check)
+    floor.say(part, "NG")
+    unread(place, part.run, "a text", both=True)
+    for word in (None, None, "NG"):   # two starts, and two more after a new reject
+        rewritten(floor, part, start, older)
+        floor.check(part, REJECT)
+        record, state = stored(place, part.run), store.metadata(floor.project)[0]
+        assert decision_records.needs_second_check(record, state) is decision_records.awaits_second(record, state) is bool(check)
+        if word:
+            floor.say(part, word)
+            rewritten(floor, part, start, older)
+            floor.check(part, REJECT)
+
+
+def test_a_damaged_assignment_of_a_line_record_goes_with_a_persons_decision_only(reviewers, line):  # noqa: F811
+    """J3-14: the ledger holds the only record of a line answer, so nothing can write the assignment again. No start drops
+    it; the act that does says so."""
+    api, _, base, project = reviewers
+    url, _ = line
+
+    def record():
+        with decision_records.connection(store.v2_dir(project)) as db:
+            return json.loads(db.execute("select body from mes.decisions where id='line-pass'").fetchone()[0])
+
+    percent(api, base, 0)
+    api.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("update mes.decisions set body=json_remove(body,'$.fieldAssignment.key') where id='line-pass'")
+    for _ in range(2):
+        _restart(project, upgrade=True, service=True)
+        assert ledger(api, base)["line-pass"]["verdict"] == REJECT and decision_records.sample_unreadable(record())
+    revision = len(record()["overrideHistory"])
+    api.put(url, json=dict(revision=revision, verdict="OK", partChecked=True, note="the part itself")).raise_for_status()
+    for _ in range(2):
+        assert record()["humanVerdict"] == "OK" and record()["fieldAssignment"] is None
+        assert record()["overrideHistory"][revision]["act"]["sampleUnreadable"] is True
+        _restart(project, upgrade=True, service=True)
+
+
 # What every version up to 3b8020416 wrote into an assignment (``field_evidence.assign`` there; ``sampled`` on some).
 @pytest.mark.parametrize("found", (dict(stream="audit"), dict(stream="audit", key=7, config={}, photoScore=.7)))
 def test_a_blind_sample_stays_blind_when_the_rest_of_its_assignment_is_damaged(plant, found):  # noqa: F811
@@ -491,8 +602,11 @@ def test_a_photo_after_one_whose_assignment_says_nothing_is_a_unit_of_its_own(tm
             linked = field_evidence.assign(db, cfg, "same", "part", "run", "0f", False, False)
             assert linked["newBundle"] and linked["bundle"] != old["fieldAssignment"]["bundle"]
         sampled(db, cfg, "next")
-        confirm(db, dict(found, fieldAssignment=UNSAID[how](found["fieldAssignment"])), "NG")
-        assert json.loads(db.execute("select body from mes.decisions where id='old'").fetchone()[0])["fieldAssignment"] is None
+        damaged = UNSAID[how](found["fieldAssignment"])
+        confirm(db, dict(found, fieldAssignment=damaged), "NG")
+        # Writing the record drops nothing (J3-14): what a person decides does (``test_only_a_person_ends_the_wait...``).
+        assert json.loads(db.execute("select body from mes.decisions where id='old'").fetchone()[0])["fieldAssignment"] == damaged
+        assert not any(field_evidence.read(db, key)["confirmed"] for key, in db.execute("select key from mes.field_summary"))
 
 
 def test_an_entry_the_inspection_does_not_have_is_compared_first(plant):  # noqa: F811

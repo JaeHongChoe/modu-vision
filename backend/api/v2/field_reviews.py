@@ -38,9 +38,9 @@ def _version(state):
 def _check(item, state):
     from . import decision_records
 
-    from .field_evidence import assigned
+    from .field_evidence import assigned, countable
 
-    if item.get("humanVerdict") not in ("OK", "NG") or not (key := assigned(item).get("key")):
+    if item.get("humanVerdict") not in ("OK", "NG") or not countable(assignment := assigned(item)):
         return
     outcome = decision_records.current_check(item, state)
     if outcome is None:
@@ -54,7 +54,7 @@ def _check(item, state):
     if outcome == "agreed" and agreed is None:
         # One record: it is no evidence until its second person can be read, and every other record is counted.
         logging.getLogger(__name__).warning("When the second person agreed to %s cannot be read", item.get("decisionId"))
-    return key, agreed
+    return assignment["key"], agreed
 
 
 def _mark_held(db, item, state, agreed):

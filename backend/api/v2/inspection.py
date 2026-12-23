@@ -2677,6 +2677,8 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
                 else "decision" if decision is not None or disagreement else "undo")
         if visible_ms is not None and (decision is not None or disagreement):
             meta["visibleMs"] = visible_ms   # appended with the action, never changed afterwards
+        if name != "undo" and decision_records.unusable(row):
+            meta["sampleUnreadable"] = True   # decided knowing of it: the photo no longer waits for that (``derive``)
         history.append(current + 1, name, previous, out["decision"], user, at, meta)
         deleted = lambda: deleted_run_ids(store.metadata(project)[0])  # noqa: E731 (read only when needed)
         out = return_unsupported(db, project, jid, pid, history, out, details, trial, current + 2, at)

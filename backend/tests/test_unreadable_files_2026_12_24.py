@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 from contextlib import closing
 from types import SimpleNamespace
@@ -12,14 +13,18 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.v2 import carried, decision_records, inspection, live_copies, store, unstarted
-from backend.tests.test_carried_decisions import run_id
+from backend.api.v2 import (carried, decision_records, field_evidence, inspection, live_copies, operations_status,
+                            photo_pages, store, unstarted)
+from backend.tests.test_carried_decisions import photo, run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import PASS, REVIEW
-from backend.tests.test_crosscheck_paths import until
-from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
+from backend.tests.test_crosscheck_paths import shade, until
+from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evaluation_pass: autouse fixture)
+    allow_exception, model_pass, stand_in, stored_evaluation_pass,
+)
 from backend.tests.test_one_project_stops_no_start_2026_12_23 import plant  # noqa: F401  (fixture)
 from backend.tests.test_record_recovery_2026_12_23 import answer
 from backend.tests.test_team_server import ORIGIN, PASSWORD, login, team  # noqa: F401  (fixture)
+from backend.tests.test_unreadable_evidence_2026_12_23 import inspect, words
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
 
 may_read_everything = pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="rights stop nobody here")
@@ -174,6 +179,77 @@ def test_a_file_that_opens_in_the_next_round_moves_nothing(plant, told, by_hand)
     plant.works(odd)
 
 
+@pytest.mark.parametrize("way", WAYS)
+def test_what_waits_in_an_inspection_that_does_not_open_is_held_in_a_new_one_and_on_the_line(plant, monkeypatch, way):  # noqa: F811
+    """J3-13: nobody decided the photo, so nothing but that inspection and the ledger knows of it. The model would pass it now."""
+    odd, client = plant.odd, plant.client
+    run, _ = inspect(client, odd.base, ("waits.png", 150))
+    assert words(client, odd.base, run) == [REVIEW]
+    stand_in(monkeypatch, model_pass)
+    allow_exception(client, odd.base).raise_for_status()
+    key = client.post(odd.base + "/inference-keys", json=dict(name="line")).raise_for_status().json()["key"]
+
+    def line(request, name, value):
+        answered = client.post(odd.base + "/models/operating/infer", files=dict(file=(name, shade(value), "image/png")), headers={
+            "Authorization": "Bearer " + key, "Idempotency-Key": request}).raise_for_status().json()
+        return answered["verdict"], "changed_evidence" in answered["reasons"]
+
+    def new(name, value):
+        return words(client, odd.base, inspect(client, odd.base, (name, value))[0])
+
+    assert new("free.png", 90) == [PASS] and not line("free", "line.png", 95)[1]   # nothing holds these
+    back = way(inspection.home(odd.project) / run_id(run) / "run.sqlite")
+    try:
+        assert line("picture", "renamed.png", 150) == line("name", "waits.png", 70) == (REVIEW, True)
+        assert new("renamed.png", 150) == [REVIEW] and new("waits.png", 75) == [REVIEW]
+        until(lambda: isinstance(stopped_now(plant, odd), dict), 30)
+        assert plant.stopped(odd, unstarted.INSPECTIONS)[0]["inspections"] == [run_id(run)]
+    finally:
+        back()
+    until(lambda: stopped_now(plant, odd) is None, 30)
+
+
+def test_the_loop_itself_names_an_inspection_whose_disk_answers_with_an_error(plant, told, by_hand, monkeypatch):  # noqa: F811
+    odd, connect, broken = plant.odd, sqlite3.connect, [True]
+    name = run_id(odd.run)
+
+    def failing(path, *args, **kwargs):
+        if broken and f"{name}/run.sqlite" in str(path):
+            raise sqlite3.OperationalError("disk I/O error")
+        return connect(path, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", failing)
+    for _ in range(4):   # one meets it, one waits, one concludes: no request asks for the file in between
+        by_hand.round()
+    assert list(unstarted.unreadable_inspections(odd.project)) == [name] and plant.folder(odd) == REVIEW
+    assert plant.stopped(odd, unstarted.INSPECTIONS)[0]["inspections"] == [name]
+    broken.clear()
+    by_hand.gate.open = True
+    until(lambda: stopped_now(plant, odd) is None and plant.folder(odd) == PASS, 30)
+
+
+def test_a_return_waits_for_an_inspection_that_does_not_open(plant, told, by_hand):  # noqa: F811
+    """J3-13: the folder is closed for a moment between two rounds, so nothing but the return itself meets it."""
+    odd = plant.odd
+    again, _ = inspect(plant.client, odd.base, ("again.png", 201))   # the picture the person passed in the first inspection
+    back = a_folder(inspection.home(odd.project) / run_id(odd.run) / "run.sqlite")
+    try:
+        answer(plant.client, again, "NG").raise_for_status()
+        assert carried.idle(30)
+        with decision_records.connection(store.v2_dir(odd.project)) as db:
+            queued = db.execute("select run,pid from mes.carry_pending").fetchall()
+        assert [tuple(row) for row in queued] == [(run_id(odd.run), 1)]
+    finally:
+        back()
+    plant.client.delete(again + "/photos/1/decision", params=dict(   # the reject is taken back: the pass is asked again all the same
+        revision=photo(plant.client, again)["decisionRevision"],
+        policyRevision=plant.client.get(again).json()["policyRevision"])).raise_for_status()
+    carried.flush(odd.project, force=True)
+    row, = plant.client.get(odd.run + "/photos").raise_for_status().json()["items"]
+    assert row["decision"] in (None, "REVIEW"), row
+    by_hand.gate.open = True
+
+
 @pytest.mark.parametrize("words, waits", (
     ("database is locked", True), ("database table is busy", True), ("database or disk is full", True),
     ("unable to open database file", False), ("disk I/O error", False), ("attempt to write a readonly database", False)))
@@ -324,7 +400,7 @@ def test_the_corrections_leave_before_any_new_pass_when_the_ledger_is_back(plant
 
     def started(app, directory, waiting=None):
         if str(directory) == str(odd.project["project_dir"]):
-            seen.append([notice["verdict"] for notice in told.sent[before:]])
+            seen.append([notice["verdict"] for notice in told.sent[before:] if "verdict" in notice])
         return real(app, directory, waiting)
 
     monkeypatch.setattr(inspection, "start_project", started)
@@ -332,7 +408,7 @@ def test_the_corrections_leave_before_any_new_pass_when_the_ledger_is_back(plant
     until(lambda: stopped_now(plant, odd) is None, 60)
     until(lambda: told.verdicts(odd.run)[-1] == PASS, 30)
     assert seen and all(said and set(said) == {REVIEW} for said in seen), seen
-    words = [notice["verdict"] for notice in told.sent[before:]]
+    words = [notice["verdict"] for notice in told.sent[before:] if "verdict" in notice]
     assert words.index(PASS) > max(n for n, word in enumerate(words) if word == REVIEW and n < len(seen[0]))
 
 
@@ -387,3 +463,83 @@ def test_a_project_file_that_breaks_while_the_server_runs_stops_the_project(plan
     file.write_bytes(kept)
     until(lambda: plant.folder(odd) == PASS and told.verdicts(odd.run)[before:] == [REVIEW, PASS], 60)
     plant.works(odd)
+
+
+# ---------------------------------------------------------------- the first page cannot read a project that is well
+
+def of(plant, value):  # noqa: F811
+    """Is this argument of the first project (its project, its store, or a file in it)?"""
+    return plant.odd.project["project_dir"] in str(value.get("project_dir") if isinstance(value, dict) else value)
+
+
+NO_DAMAGE = {
+    "a busy catalogue": (photo_pages, "connection", sqlite3.OperationalError("database is locked")),
+    "a full disk": (field_evidence, "pending_archives", sqlite3.OperationalError("database or disk is full")),
+    "a folder of the installation": (operations_status, "status", PermissionError(13, "Permission denied", "/backups")),
+    "a fault of the program": (operations_status, "status", TypeError("unsupported operand")),
+    "another fault of the program": (operations_status, "status", RuntimeError("something nobody thought of")),
+    "an index out of range": (operations_status, "status", IndexError("list index out of range")),
+}
+
+
+def not_now(plant, ends):  # noqa: F811
+    """The first page while one project cannot be summarized, and after that."""
+    for _ in range(2):
+        home = plant.client.get("/api/v2/home").raise_for_status().json()
+        assert [item["name"] for item in home["items"]] == ["Other"]
+        said, = home["stoppedProjects"]
+        assert (said["reason"], said["name"], said["message"]) == (unstarted.SUMMARY, "Odd", unstarted.MESSAGES[unstarted.SUMMARY])
+        assert not re.search("합격|사본|백업|복원", said["message"]) and said["inspections"] == []
+    causes = [record for record in plant.caplog.records if "goes on without a project" in record.getMessage()]
+    assert len(causes) == 1 and causes[0].exc_info   # the log has the cause, once
+    ends()
+    home = plant.client.get("/api/v2/home").raise_for_status().json()
+    assert {item["name"] for item in home["items"]} == {"Odd", "Other"} and home["stoppedProjects"] == []
+    assert plant.folder(plant.odd) == PASS
+
+
+@pytest.mark.parametrize("what", NO_DAMAGE)
+def test_nobody_is_told_to_restore_a_project_that_only_could_not_be_summarized(plant, monkeypatch, what):  # noqa: F811
+    module, name, exc = NO_DAMAGE[what]
+    real, broken = getattr(module, name), [True]
+
+    def raises(project, *args, **kwargs):
+        if broken and of(plant, project):
+            raise exc
+        return real(project, *args, **kwargs)
+
+    plant.caplog.clear()
+    monkeypatch.setattr(module, name, raises)
+    not_now(plant, broken.clear)
+
+
+def test_a_locked_inspection_file_is_no_damaged_project(plant, monkeypatch):  # noqa: F811
+    connect = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda path, *args, **kwargs: connect(path, *args, **dict(kwargs, timeout=.2)))
+    plant.caplog.clear()
+    held = connect(inspection.home(plant.odd.project) / run_id(plant.odd.run) / "run.sqlite", isolation_level=None)
+    held.execute("pragma locking_mode=exclusive")
+    held.execute("begin exclusive")
+    held.execute("update run set spec=spec")
+
+    def ends():
+        held.execute("rollback")
+        held.close()
+    not_now(plant, ends)
+
+
+def test_the_log_has_what_a_comparison_raised_after_the_start_stopped_waiting_for_it(plant, monkeypatch):  # noqa: F811
+    go = threading.Event()
+
+    def ensure(project, **kwargs):
+        assert go.wait(30)
+        raise RuntimeError("the comparison of a project without inspections")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(carried, "ensure", ensure)
+        thread = carried.start_check(plant.odd.project, wait=.05)
+        plant.caplog.clear()
+        go.set()
+        thread.join(30)
+    said, = [record for record in plant.caplog.records if "comparison" in record.getMessage()]
+    assert said.exc_info[1] is thread.failure

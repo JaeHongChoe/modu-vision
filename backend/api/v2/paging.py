@@ -49,14 +49,20 @@ def visible_projects(request):
                 directory = root / path
                 if directory.parent != root or directory.is_symlink() or not store.is_v2_project(directory):
                     continue
+                project, shown = None, False
                 try:
                     project = _load_project_unfenced(directory)
-                    if visible(project, actor):
-                        yield project
-                except (ApiV2Error, sqlite3.Error):   # its settings cannot be read now (``access.visible``): the first page says so
-                    unstarted.leave_out(request, project)
+                    shown = visible(project, actor)
+                except (ApiV2Error, sqlite3.Error) as exc:   # its settings cannot be read now: the first page says so
+                    unstarted.say(directory / "v2", "A list goes on without a project", exc)
+                    if project is not None:
+                        unstarted.leave_out(request, project)
                 except (ValueError, HTTPException, OSError):
-                    continue
+                    pass
+                else:
+                    unstarted.works(directory / "v2", "A list goes on without a project")
+                if shown:
+                    yield project
             if len(rows) < 64:
                 break
     yield from projects()

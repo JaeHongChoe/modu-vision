@@ -1066,10 +1066,15 @@ def derive_line(db, item, *, deleted=(), contradicted=False, task=None):
     return out, returned
 
 
-def store_line(db, project, item, out, *, source=None, alert=True, was_pass=None):
+def store_line(db, project, item, out, *, source=None, alert=True, was_pass=None, decided=True):
     """Keep ``line_copies`` in step with what ``derive_line`` gave, save the record, and tell the project
-    when a line answer of pass stopped being one by a return."""
+    when a line answer of pass stopped being one by a return. ``decided``: a person acted on the record just now. Their
+    word ends the wait for a sample assignment that says nothing (``decision_records.sample_unreadable``); the record is
+    the only one there is, so the assignment goes, and the act says why."""
     _require_for_pass(db, item)
+    last = item["overrideHistory"][-1] if decided and item.get("overrideHistory") else {}
+    if decision_records.unusable(item) and (last.get("act") or {}).get("kind") not in (None, verdicts.UNDO):
+        last["act"]["sampleUnreadable"], item["fieldAssignment"] = True, None
     identifier = item["decisionId"]
     state = out["copyState"]
     row = db.execute("select source_run,source_pid,pixels,decision,state from mes.line_copies where id=?",
@@ -1117,7 +1122,8 @@ def settle_line(db, project, item, *, deleted=(), contradicted=False, alert=True
                                 task=project.get("task") if task is None else task)
     _require_for_pass(db, item)
     if returned is not None or json.dumps(item, sort_keys=True) != before:
-        store_line(db, project, item, out, source=source, alert=alert and returned is not None, was_pass=was_pass)
+        store_line(db, project, item, out, source=source, alert=alert and returned is not None, was_pass=was_pass,
+                   decided=False)
     else:
         _follow_word(db, project, item, out)   # the record says the same; what the index says of it may not
     return out
@@ -1136,7 +1142,7 @@ def withdraw(db, project, item, reason, *, source=None, alert=True):
     was_pass = item.get("verdict") == "합격"
     marked = _mark_return(db, item, reason)
     out, _ = derive_line(db, item, task=project.get("task"))
-    store_line(db, project, item, out, source=source, alert=alert and marked, was_pass=was_pass)
+    store_line(db, project, item, out, source=source, alert=alert and marked, was_pass=was_pass, decided=False)
     return True
 
 
@@ -1295,7 +1301,7 @@ def adopt_lines(project, deleted=()):
                        (identifier, first["sourceRun"], found[0], found[1], first["decision"], DECIDED,
                         item.get("time")))
             out, _ = derive_line(db, item, deleted=deleted, task=project.get("task"))
-            store_line(db, project, item, out, alert=False, was_pass=True)
+            store_line(db, project, item, out, alert=False, was_pass=True, decided=False)
             if item.get("verdict") == "합격":
                 tracked += 1
             else:
@@ -1597,11 +1603,15 @@ def return_to_review(project, run, pid, reason, actor, found=0, *, timeout=None)
 
     ``found``: the repeat was stored before the index was read (an earlier version, a restore). It is
     counted for the operation status in the same transaction that returns it."""
-    from . import inspection, inspection_counts
+    from . import inspection, inspection_counts, unstarted
 
     root = inspection.home(project) / run
     state = store.metadata(project)[0]
-    gone = (run in inspection.deleted_run_ids(state) or root.is_symlink() or not store.run_file(root))
+    gone = run in inspection.deleted_run_ids(state) or root.is_symlink()
+    if not gone and not store.run_file(root):
+        if closed := unstarted.does_not_open(root):
+            raise closed   # it is there: the return stays queued until it opens
+        gone = True
     if not gone:
         inspection_counts.ensure(root)
     token = decision_records.check_before_save.set(None)  # these records are not the caller's own
@@ -2352,6 +2362,8 @@ def start_check(project, *, stop=None, wait=None):
     reading. The service then starts without waiting for it, and the project answers ``require_ready``
     until the thread ends. What the comparison raised is raised here, and kept in ``failure`` of the thread: a project
     whose records cannot be compared did not start."""
+    left = threading.Event()
+
     def run():
         try:
             ensure(project, stop=stop, announce=True)
@@ -2359,13 +2371,17 @@ def start_check(project, *, stop=None, wait=None):
             pass
         except Exception as exc:
             thread.failure = exc
+            if left.is_set():   # nobody may ask for it any more (a project without inspections)
+                logging.getLogger(__name__).error("The comparison of the project %s at its start failed", project["id"], exc_info=exc)
 
     thread = threading.Thread(target=run, name="CarriedStartCheck", daemon=True)
     thread.failure = None
     thread.start()
     thread.join(START_WAIT_SECONDS if wait is None else wait)
     if thread.is_alive():
-        return thread
+        left.set()
+        if thread.failure is None:
+            return thread
     if thread.failure is not None:
         raise thread.failure
     return None
