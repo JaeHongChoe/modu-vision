@@ -291,6 +291,13 @@ export interface InspectionRow extends AnomalyThresholds {
   disputedOpinion?: string | null;
   /** 담당자와 관리자에게만: 정리할 이견이 있는지와 마지막 이견 정리. 이견도 정리도 없으면 없다. */
   settlement?: SettlementState | null;
+  /**
+   * 사람이 불합격으로 판정했거나, 이견이 있었거나, 담당자가 이견을 정리한 적이 있다 (판정한 사람이 되돌린 것도 센다).
+   * 누구의 판정인지와 몇 번인지는 보내지 않으며, 첫 의견이 있다는 뜻도 아니다. 이전 서버면 없다.
+   */
+  rejectedBefore?: boolean;
+  /** 사람을 기다리는 이 사진에 요청한 사람이 앞서 직접 내린 판정. 다른 사람의 판정은 보내지 않는다. */
+  ownEarlierVerdict?: 'OK' | 'NG' | null;
   /** 서버가 줄인 사진 (긴 변 256 px) */
   thumbnailUrl?: string;
   /** 크게 볼 사진 (긴 변 2048 px, 원본 그대로) */

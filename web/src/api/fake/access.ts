@@ -33,8 +33,9 @@ export function fakeProjectAccess(
   inspection: (id: string) => QueueItem[],
   scene?: string,
   labels?: FakeLabelHooks,
+  /** 끝낸 확인 (되돌리면 fake/index가 다시 연다) */
+  completed = new Set<string>(),
 ): ProjectAccessApi {
-  const completed = new Set<string>();
   const secondPick = new Map<string, string>();
   const conflicts = new Map<
     string,
@@ -412,6 +413,11 @@ export function fakeProjectAccess(
       }
       if (b.action === 'claim') {
         if (heldByOther.has(key)) throw new ApiError('claimed', '다른 사람이 검토 중입니다.');
+        if (
+          b.item.startsWith('second/inspection/') &&
+          (completed.has(key) || !inspection(id).some((item) => item.id === b.item))
+        )
+          throw new ApiError('not_found', '검토 항목을 찾을 수 없습니다.');
         claims.add(key);
         if (!claimedAt.has(key)) claimedAt.set(key, new Date().toISOString());
       } else {

@@ -681,9 +681,12 @@ function ClaimedReview({
   const rows = prepended ? [claimed, ...list.rows] : list.rows;
   // 두 사람 확인: 맡은 한 장만 보이고, 첫 확인의 단추 대신 동의·다른 의견을 둔다. 다음 장은 그 칸이 맡아 연다.
   const location = useLocation();
-  const item = (location.state as { assignment?: QueueItem } | null)?.assignment;
+  const opened = location.state as { assignment?: QueueItem; ownAnswer?: boolean } | null;
+  const item = opened?.assignment;
   if (
     isInspectionCheck(item) &&
+    // 방금 본인이 답했거나 그 답을 되돌린 사진은 확정 차례가 본인의 기록만큼 달라져 있다. 판정은 서버가 다시 확인한다.
+    !opened?.ownAnswer &&
     // 첫 확인자의 의견을 표시하지 않는 확인은 판정 없이 온다. 그때는 확정 차례만 맞춰 본다.
     ((item.blind !== true && (!item.decision || item.decision !== claimed.decision)) ||
       !item.id.endsWith('/' + claimed.decisionRevision))

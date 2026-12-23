@@ -1953,6 +1953,8 @@ export type InspectionPhoto = {
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
   undoRecords?: "undo" | "disagreement" | null;
+  rejectedBefore?: boolean;
+  ownEarlierVerdict?: "OK" | "NG" | null;
   disputedDecision?: string | null;
   disputedOpinion?: string | null;
   settlement?: SettlementState | null;
@@ -2365,6 +2367,7 @@ export type LastSettlement = {
   by: string | null;
   at: string | null;
   disputedSince: boolean;
+  canUndo?: boolean;
 };
 
 export type LastTraining = {
@@ -4407,11 +4410,13 @@ export type Settlement = {
   reason: string;
   revision: number;
   policyRevision: string;
+  visibleMs?: number | null;
 };
 
 export type SettlementState = {
   canSettle: boolean;
   toSettle: boolean;
+  rejects?: number;
   last?: LastSettlement | null;
 };
 

@@ -228,7 +228,13 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     // 양품으로 정리해도 불량 의견이 남아 있으면 합격이 아니다. 저장된 상태를 말하고, 같은 정리를 다시 묻지 않는다.
     await settle.getByRole('radio', { name: '합격', exact: true }).check();
     await settle.getByLabel('정리 사유').fill('표면 얼룩으로 판단합니다.');
+    // 첫 누름은 무엇이 기록되는지 말하고, 두 번째 누름이 기록한다.
     await submit.click();
+    await expect(settle.locator('.decide-armed')).toContainText(
+      '불합격 의견 1건이 있는 이 사진을 합격으로 정리합니다.',
+    );
+    const again = settle.getByRole('button', { name: '한 번 더 누르면 합격으로 정리' });
+    await again.click();
     await expect(
       page
         .getByText('이견 정리(양품)를 저장했습니다. 불량 의견이 남아 있어 아직 합격이 아닙니다.')
@@ -240,6 +246,18 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     await expect(
       review.getByText('정리한 판정과 다른 의견이 새로 기록되면 다시 정리할 수 있습니다.'),
     ).toBeVisible();
+    // 방금 한 정리는 정리한 사람이 되돌리고, 사진은 다시 정리를 기다린다. 불합격 정리는 한 번에 기록한다.
+    await review.getByRole('button', { name: '이견 정리 되돌리기' }).click();
+    await expect(page.getByText(/이견 정리를 되돌렸습니다/).first()).toBeVisible();
+    await expect(submit).toBeDisabled();
+    await settle.getByRole('radio', { name: '불합격', exact: true }).check();
+    await settle.getByLabel('정리 사유').fill('다시 보니 긁힘입니다.');
+    await submit.click();
+    await expect(settle).toHaveCount(0);
+    await expect(review.getByText('정리 사유: 다시 보니 긁힘입니다.')).toBeVisible();
+    // 직후의 Z는 이 정리를 되돌린다.
+    await page.keyboard.press('z');
+    await expect(settle).toBeVisible();
   });
 });
 

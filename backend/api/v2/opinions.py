@@ -136,7 +136,8 @@ def settlement_state(said):
     last = said.settlement
     if last is None and not said.can_be_settled:
         return None
-    return dict(canSettle=said.can_be_settled, toSettle=said.to_settle, last=last and dict(
+    return dict(canSettle=said.can_be_settled, toSettle=said.to_settle,
+                rejects=sum(o.opinion == DEFECT for o in said.opinions), last=last and dict(
         decision=last.decision, reason=last.reason, by=last.person, at=last.at, disputedSince=last.disputed_since))
 
 

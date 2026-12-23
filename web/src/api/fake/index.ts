@@ -558,6 +558,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   const reevaluations = new Map<string, Reevaluation[]>();
   let evaluationSeq = 0;
   const archives = new Map<string, { at: string; deletedAt: string | null }>();
+  /** 끝낸 두 사람 확인 (프로젝트/항목) */
+  const secondDone = new Set<string>();
+  const reopenSecond = (projectId: string, item: string) =>
+    secondDone.delete(`${projectId}/${item}`);
   const inspections = new FakeInspections(
     opts.speedUp,
     (id) => rec(id).project.task,
@@ -1372,10 +1376,15 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           labelQuality.hooks.decided(id, item, action, reasons, note);
           // 서버처럼: 검사 사진의 다른 의견은 첫 확정을 풀어 재검으로 되돌린다.
           const photo = /^second\/inspection\/(.+)-(\d+)\/\d+$/.exec(item);
-          if (action === 'disagree' && photo?.[1] && photo[2])
-            inspections.disagreed(id, photo[1], Number(photo[2]));
+          if (photo?.[1] && photo[2])
+            inspections[action === 'disagree' ? 'disagreed' : 'agreed'](
+              id,
+              photo[1],
+              Number(photo[2]),
+            );
         },
       },
+      secondDone,
     ),
     labelQuality: labelQuality.api,
     capabilities: {
@@ -2616,7 +2625,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     },
     async undoInspection(projectId, runId, rowId, guard) {
       await sleep(80 / opts.speedUp);
-      return inspections.undo(projectId, runId, rowId, guard);
+      const left = inspections.undo(projectId, runId, rowId, guard);
+      // 서버처럼: 두 번째 의견을 되돌리면 그 확인이 다시 기다린다.
+      reopenSecond(projectId, `second/inspection/${runId}-${rowId}/${left.decisionRevision}`);
+      return left;
     },
     inspectionImageUrl(projectId, runId, rowId, overlay) {
       return inspections.imageUrl(projectId, runId, rowId, overlay);

@@ -2533,6 +2533,7 @@ export type LastSettlement = {
   by: string | null;
   at: string | null;
   disputedSince: boolean;
+  canUndo?: boolean;
 };
 
 export type LeaseRequest = {
@@ -4105,11 +4106,13 @@ export type Settlement = {
   reason: string;
   revision: number;
   policyRevision: string;
+  visibleMs?: number | null;
 };
 
 export type SettlementState = {
   canSettle: boolean;
   toSettle: boolean;
+  rejects?: number;
   last?: LastSettlement | null;
 };
 

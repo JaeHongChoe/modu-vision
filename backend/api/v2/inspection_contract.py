@@ -49,6 +49,7 @@ class SettlementState(BaseModel):
     a manager is asked now (never again for what ``last`` answered)."""
     canSettle: bool
     toSettle: bool
+    rejects: int = 0   # how many people's opinion on the item is a reject now
     last: LastSettlement | None = None
 
 

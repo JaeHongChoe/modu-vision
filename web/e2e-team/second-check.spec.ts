@@ -379,8 +379,9 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       const retry = second.getByRole('button', { name: '다음 사진 다시 열기' });
       await expect(retry).toBeInViewport();
       await expect(
-        second.getByText('동의를 기록했습니다. 다음 사진을 열지 못했습니다.'),
+        second.getByText('다음 사진을 열지 못했습니다.', { exact: true }),
       ).toBeInViewport();
+      await expect(second.locator('.review-last')).toContainText('동의로 기록했습니다');
       await expect(
         second.getByRole('button', { name: /판정에 동의|다른 의견|맡기 해제/ }),
       ).toHaveCount(0);
@@ -412,6 +413,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
         await expect(
           second.getByText('두 사람 확인을 모두 마쳤습니다. 이번에 3장을 확인했습니다.'),
         ).toBeVisible();
+        await second.getByRole('button', { name: '오늘 화면 열기' }).click();
         await expect(second.getByRole('heading', { name: '오늘' })).toBeVisible();
         await expect(second.locator('.queue-row', { hasText: name })).toHaveCount(0, {
           timeout: 1500,
@@ -564,6 +566,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     await expect(
       second.getByText('두 사람 확인을 모두 마쳤습니다. 이번에 3장을 확인했습니다.'),
     ).toBeVisible();
+    await second.getByRole('button', { name: '오늘 화면 열기' }).click();
     await expect(second.getByRole('heading', { name: '오늘' })).toBeVisible();
 
     // 서버: 두 사람 확인이 모두 끝났고, 다른 의견을 낸 한 장은 판정이 갈린 사진으로 남았다

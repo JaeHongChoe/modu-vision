@@ -160,6 +160,25 @@ def test_the_undo_of_a_pass_that_disputed_a_reject_leaves_the_reject(floor):  # 
     floor.check(part, REJECT)
 
 
+def test_the_undo_of_an_agreement_with_a_reject_leaves_the_reject(floor):  # noqa: F811
+    """Only the agreement goes. The reject of the first person stands, before and after."""
+    percent(floor.api, floor.base, 100)
+    part = floor.copied("sorted")
+    floor.say(part, "NG")
+    # A reject waits under its second-check number: the photo is no re-check for the other person.
+    item, = [row["id"] for row in floor.other.get(floor.base + "/review").raise_for_status().json()["items"]
+             if row["kind"] == "second"]
+    for body in (dict(action="claim"), dict(action="decide", verdict="NG", visibleMs=700)):
+        floor.other.post(floor.base + "/review/actions", json=dict(item=item, **body)).raise_for_status()
+    agreed = photo(floor.other, part.run, part.pid)
+    assert (agreed["secondCheck"], agreed["undoRecords"]) == ("agreed", "undo")
+    floor.say(part, None, floor.other)
+    left = photo(floor.api, part.run, part.pid)
+    assert (left["decision"], left["verdict"]) == ("NG", REJECT)
+    assert left["secondCheck"] != "agreed"
+    floor.check(part, REJECT)
+
+
 # ---------------------------------------------------------------- what a photo says of its own history
 
 def test_a_photo_says_that_somebody_rejected_it_before_and_never_who(reviewers):  # noqa: F811

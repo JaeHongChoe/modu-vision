@@ -78,6 +78,7 @@ import {
   suspicionLevel,
 } from '../../domain/inspection';
 import { CarryPanel } from './CarryPanel';
+import { EarlierVerdict } from './EarlierVerdict';
 import { LastSettlement, SettlePanel } from './SettlePanel';
 import { common, inspection as M, photoPreparation } from '../../messages';
 import { scorePercentText } from '../../domain/thresholdText';
@@ -96,8 +97,9 @@ import {
   isProcessingFailed,
   modelOpinion,
   overturned,
+  passAsksTwice,
   passConfirmation,
-  passNeedsConfirm,
+  type PassButton,
 } from '../../domain/reviewOpinion';
 
 /**
@@ -491,16 +493,15 @@ export function ReviewMode({
         : null,
     [row, sorting, independent, project.task, normal],
   );
-  // 이전 사람의 불합격과 이번 모델의 불량 판단 중 어느 쪽도 한 번에 합격으로 뒤집지 않는다.
-  const carriedReject = row && isCarried(row) && row.decision === 'NG';
-  const confirmPass =
-    independent ||
-    row?.needsReview ||
-    Boolean(row?.handoutStop) ||
-    carriedReject ||
-    changedNormal ||
-    row?.verdict === 'NG' ||
-    (opinion !== null && passNeedsConfirm(opinion));
+  const confirmPass = passAsksTwice(row, opinion, changedNormal);
+  // 두 사람 확인의 합격도 같은 조건에서 한 번 더 누른다.
+  const checkGuard = {
+    ...guard,
+    passAsks:
+      row && !sorting && confirmPass
+        ? (button: PassButton) => passConfirmation(row, opinion, changedNormal, normal, button)
+        : null,
+  };
 
   useLayoutEffect(() => {
     if (armed !== null) {
@@ -909,6 +910,7 @@ export function ReviewMode({
             )}
           </div>
           <RecordedVerdict row={row} />
+          {!sorting && (check || isPending(row)) && <EarlierVerdict row={row} />}
           {changedNormal && !independent && !blind && !check && (
             <p className="small warn-text" role="note">
               {watchHistory.previous(normal)}
@@ -964,7 +966,7 @@ export function ReviewMode({
           {/* 확정 단추와 방금 확정 줄은 사진을 넘기거나 확정해도 제자리에 있다 (높이가 고정되어 있다). */}
           {check ? (
             <div className="review-decide">
-              <ConfirmGuardContext.Provider value={guard}>
+              <ConfirmGuardContext.Provider value={checkGuard}>
                 {imageReady && check}
               </ConfirmGuardContext.Provider>
             </div>
@@ -1129,7 +1131,12 @@ export function ReviewMode({
                   <span className="muted">{RF.notDecidable}</span>
                 ) : null}
               </div>
-              {manager && !sorting && <LastSettlement state={row.settlement} />}
+              {manager && !sorting && (
+                <LastSettlement
+                  state={row.settlement}
+                  photo={locked ? undefined : { projectId: project.id, run, row }}
+                />
+              )}
               {manager && !sorting && row.settlement?.toSettle && (
                 <SettlePanel
                   key={`${row.id}-${row.decisionRevision}`}
@@ -1137,7 +1144,14 @@ export function ReviewMode({
                   opinion={row.disputedDecision ? row.disputedOpinion : 'OK'}
                   busy={settling.isPending}
                   error={settling.variables?.rowId === row.id ? settling.error : null}
-                  onSettle={(decision, reason) =>
+                  asks={{
+                    guard,
+                    state: row.settlement,
+                    held: otherClaim
+                      ? { projectId: project.id, photo: `${run.id}-${row.id}` }
+                      : null,
+                  }}
+                  onSettle={(decision, reason, visibleMs) =>
                     settling.mutate(
                       {
                         rowId: row.id,
@@ -1146,6 +1160,7 @@ export function ReviewMode({
                         guard: {
                           revision: row.decisionRevision,
                           policyRevision: run.policyRevision,
+                          visibleMs,
                         },
                       },
                       {

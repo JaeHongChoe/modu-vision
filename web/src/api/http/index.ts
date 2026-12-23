@@ -1757,7 +1757,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     settleInspection(projectId, runId, rowId, decision, reason, guard): Promise<InspectionRow> {
       return http.post<InspectionRow>(
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/settlement`,
-        { decision, reason, revision: guard.revision, policyRevision: guard.policyRevision },
+        {
+          decision,
+          reason,
+          revision: guard.revision,
+          policyRevision: guard.policyRevision,
+          visibleMs: shownFor(guard.visibleMs),
+        },
       );
     },
     undoInspection(projectId, runId, rowId, guard): Promise<InspectionRow> {
