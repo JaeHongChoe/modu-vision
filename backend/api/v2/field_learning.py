@@ -1,4 +1,5 @@
 """Field decisions stay proposals until an operator confirms ground truth."""
+import copy
 from functools import lru_cache
 import hashlib
 import io
@@ -70,6 +71,8 @@ class FieldHoldout(BaseModel):
     trial: int
     unverified: int
     unavailable: int = 0
+    # Of the counted photos: those that were frozen as a pass and that a person rejected since. They count as rejects.
+    changedSinceFreeze: int = 0
     byDecision: dict[str, int]
 
 
@@ -100,6 +103,7 @@ class FieldComparison(BaseModel):
     activeModelId: str
     candidateId: str
     items: list[FieldPrediction]
+    changedSinceFreeze: int = 0
     facts: dict[str, FieldAssessment] = Field(default_factory=dict)
     correct: dict[str, int]
 
@@ -131,11 +135,14 @@ def _unsettled(row, state):
                 and decision_records.needs_second_check(row, state))
 
 
-def _reads_pass(row, stops):
-    """Whether this stored ledger record reads pass now, as every list says it: its own word, what holds the record
-    (``decision_records.pass_held``) and the stops. A trial has no stops; a sorting record is not asked."""
-    return (row.get("verdict") == inspection.LABEL["OK"] and decision_records.pass_held(row, stops.state) is None
-            and not stops.reason(row))
+def _reads(row, stops):
+    """What this stored ledger record reads now at every exit, and the person's decision that stands on it: its own
+    word and what holds the record (``decision_records.show_verdict``), then the stops. A trial has no stops."""
+    shown = decision_records.show_verdict(copy.deepcopy(row), stops.state)
+    word = shown.get("verdict")
+    if word == inspection.LABEL["OK"] and stops.reason(row):
+        word = inspection.LABEL["REVIEW"]
+    return word, shown.get("humanVerdict")
 
 
 def _proposed(photo):
@@ -156,13 +163,19 @@ def _require_pass(project, d, photo, state, db):
     person is left to the callers, who refuse it with an answer of its own."""
     if d.get("sorting") or _proposed(photo) != "OK" or _unsettled(d, state):
         return
-    if _reads_pass(d, pass_stops.Stops(project, state, db)):
+    if _reads(d, pass_stops.Stops(project, state, db))[0] == inspection.LABEL["OK"]:
         return
     if d["source"] == "api":
         raise _line_unconfirmed(d)
     raise ApiV2Error(409, "pass_stopped",
                      "이 사진의 합격은 지금 재검입니다. 원래 검사에서 재검 사유를 확인하고 합격 또는 불합격으로 확정한 뒤 사용하십시오.",
                      details={"staleDecisionId": d["decisionId"]})
+
+
+def _require_second_person(d, photo, state):
+    """Before a label is proposed from a person's pass, and again under the lock: the check may be turned on between."""
+    if photo.get("decision") == "OK" and not d.get("sorting") and _unsettled(d, state):
+        raise ApiV2Error(409, decision_records.SECOND_CHECK_PENDING, "두 사람 확인이 끝나면 이름표 후보로 보낼 수 있습니다.")
 
 
 def _closed(row, photo):
@@ -203,45 +216,63 @@ def _restore(event, records):
     return {**event, **_origin(row, {"verdict": event.get("modelDecision")})}
 
 
-def _unsettled_truth(project, state, frozen):
-    """The frozen photos whose stored truth does not stand now: the decision waits for its second person (frozen by an
-    earlier version, or given again since), or a photo was frozen as a good part and its record does not read pass any
-    more. They stay in the frozen set."""
-    waiting = set()
+def _present_truths(project, state, frozen):
+    """``{digest: "OK", "NG" or None}``: what each frozen photo is worth now. Nothing stored is rewritten.
+
+    A photo frozen as a pass is worth what its record reads now: a pass, or a reject once a person rejected it (the
+    part was passed and is a defect: every model has to catch it). None: it waits for a decision, because it reads
+    re-check, waits for its second person, or reads a reject that only the model gave. A photo frozen as a reject stays
+    one, and waits only for a second person."""
+    truths = {digest: item.get("decision") for digest, item in frozen.items()}
     ids = {item["decisionId"]: digest for digest, item in frozen.items()}
     with decision_records.connection(store.v2_dir(project)) as db:
         stops = pass_stops.Stops(project, state, db)
         for did, body in db.execute("select id,body from mes.decisions where id in (select value from json_each(?))",
                                     (json.dumps(list(ids)),)).fetchall():
-            row, item = json.loads(body), frozen[ids[did]]
-            good = item.get("decision") == "OK" and not (item.get("sorting") or row.get("sorting"))
-            if _unsettled(row, state) or good and not _reads_pass(row, stops):
-                waiting.add(ids[did])
-    return waiting
+            row, digest = json.loads(body), ids[did]
+            if _unsettled(row, state):
+                truths[digest] = None
+            elif truths[digest] == "OK" and not (frozen[digest].get("sorting") or row.get("sorting")):
+                word, human = _reads(row, stops)
+                truths[digest] = ("OK" if word == inspection.LABEL["OK"]
+                                  else "NG" if word == inspection.LABEL["NG"] and human == "NG" else None)
+    return truths
+
+
+def comparison_stands(project, state, report, truths=None):
+    """A stored comparison holds only for the truths it was made with: does every one of them read the same now?
+    Whoever returns a stored report or decides on it asks this. ``truths``: ``_present_truths``, when it was read."""
+    frozen = state.get("fieldHoldout", {})
+    truths = _present_truths(project, state, frozen) if truths is None else truths
+    now = {item["decisionId"]: truths[digest] for digest, item in frozen.items()}
+    items = report.get("items") or []
+    return bool(items) and all(row["truth"] is not None and now.get(row["decisionId"]) == row["truth"] for row in items)
 
 
 def holdout_summary(project, state):
+    return _holdout(project, state)[0]
+
+
+def _holdout(project, state):
+    """The summary of the frozen photos and what each of them is worth now."""
     frozen = state.get("fieldHoldout", {})
     if not frozen:
-        return None
+        return None, {}
     records = _legacy_records(project, frozen.values())
-    waiting = _unsettled_truth(project, state, frozen)
+    truths = _present_truths(project, state, frozen)
     by_decision = {}
-    trials = unknown = 0
+    trials = unknown = changed = 0
     for digest, value in frozen.items():
-        if digest in waiting:
-            unknown += 1
-            continue
-        row = _restore(value, records)
-        if row["sorting"] is not False or row["trial"] is None or row["decision"] not in ("OK", "NG"):
+        row, truth = _restore(value, records), truths[digest]
+        if row["sorting"] is not False or row["trial"] is None or truth not in ("OK", "NG"):
             unknown += 1
             continue
         trials += int(row["trial"])
-        decision = row["decision"]
-        by_decision[decision] = by_decision.get(decision, 0) + 1
+        changed += truth != value["decision"]
+        by_decision[truth] = by_decision.get(truth, 0) + 1
     return dict(count=len(frozen), frozenAt=state.get("fieldFrozenAt"), trial=trials,
                 unavailable=sum(not _available(project, digest) for digest in frozen),
-                unverified=unknown, byDecision=by_decision)
+                unverified=unknown, changedSinceFreeze=changed, byDecision=by_decision), truths
 
 
 def annotate_pending(project, state, items, photos):
@@ -537,8 +568,7 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
                         require_revision=bool(getattr(request.state, "team_actor", None)))
     if decision_records.hidden_review(d, store.metadata(project)[0], getattr(request.state, "blind_reader", None)):
         raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 이름표 후보로 보낼 수 있습니다.")
-    if photo.get("decision") == "OK" and not d.get("sorting") and _unsettled(d, store.metadata(project)[0]):
-        raise ApiV2Error(409, decision_records.SECOND_CHECK_PENDING, "두 사람 확인이 끝나면 이름표 후보로 보낼 수 있습니다.")
+    _require_second_person(d, photo, store.metadata(project)[0])
     if inspection.failed(photo) or _closed(d, photo):
         raise ApiV2Error(409, "invalid_field_candidate",
                          "처리하지 못한 사진은 이름표 후보로 보낼 수 없습니다. 다시 촬영한 사진을 사용하십시오.")
@@ -556,6 +586,7 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
     with store.project_lock(project):
         state=store.read_state(project)
         _require_unchanged(project, d, photo, state)
+        _require_second_person(d, photo, state)
         digest=d["photoHash"]
         if digest in state.get("fieldHoldout",{}):
             raise ApiV2Error(409,"reserved_holdout","고정 평가 사진은 학습에 사용할 수 없습니다.")
@@ -865,14 +896,19 @@ def compare_holdout(request, project, model_id):
         state["jobs"] = {jid: json.loads(body) for jid, body in rows}
     active = routes.active_model(project, state)
     previous = state.get("fieldComparisons", {}).get(model_id)
-    summary = holdout_summary(project, state)
+    summary, truths = _holdout(project, state)
     if summary and summary["unverified"]:
-        raise ApiV2Error(409, "invalid_holdout", 
-                         "출처나 합격·불합격 판정을 확인할 수 없거나, 두 사람 확인을 기다리거나, 합격으로 고정한 뒤 합격이 아니게 된 평가 사진이 있습니다.")
+        waiting = sum(truth is None for truth in truths.values())
+        unknown = summary["unverified"] - waiting
+        raise ApiV2Error(409, "invalid_holdout", " ".join(filter(None, (
+            waiting and f"평가 사진 {waiting}장이 결정을 기다리고 있어 비교할 수 없습니다. "
+                        "원래 기록에서 재검 사유나 두 사람 확인을 살펴보고 합격 또는 불합격으로 확정하십시오.",
+            unknown and f"출처나 합격·불합격 판정을 확인할 수 없는 평가 사진이 {unknown}장 있어 비교할 수 없습니다."))))
     if summary and summary["unavailable"]:
         raise ApiV2Error(409, "original_changed", "고정한 평가 원본을 모두 확인할 수 없습니다. 관리자에게 복구를 요청하십시오.")
     if (previous and previous["activeModelId"] == active and previous.get("facts")
-            and all(not value["unavailable"] for value in previous["facts"].values())):
+            and all(not value["unavailable"] for value in previous["facts"].values())
+            and comparison_stands(project, state, previous, truths)):
         return previous
     routes._model(request, project, model_id)
     policies = {mid: model_manifests.model_state(project, mid) for mid in (active, model_id) if mid}
@@ -893,15 +929,18 @@ def compare_holdout(request, project, model_id):
         origin = _restore(item, records)
         if origin["sorting"]:
             raise ApiV2Error(409, "invalid_holdout", "종류 분류가 포함된 사진으로 합격·불합격을 비교할 수 없습니다.")
-        rows.append(dict(decisionId=item["decisionId"], name=item["name"], truth=item["decision"],
+        rows.append(dict(decisionId=item["decisionId"], name=item["name"], truth=truths[digest],
                          predictions=scores, modelVerdicts=raw, trial=origin["trial"]))
     report = dict(activeModelId=active, candidateId=model_id, items=rows,
+                  changedSinceFreeze=sum(truths[digest] != item["decision"] for digest, item in frozen.items()),
                   facts={mid: assessment(rows, mid) for mid in (active, model_id)},
                   correct={mid: sum(r["truth"] == r["predictions"][mid] for r in rows) for mid in (active, model_id)})
     with store.project_lock(project), photo_pages.connection(project) as db:
         fresh, _ = photo_pages.metadata(db)
         if fresh.get("activeModelId") != active:
             raise ApiV2Error(409, "designation_changed", "운영 모델이 바뀌었습니다. 새 운영 모델과 다시 비교하십시오.")
+        if not comparison_stands(project, fresh, report):
+            raise ApiV2Error(409, "holdout_changed", "비교하는 동안 평가 사진의 판정이 바뀌었습니다. 다시 비교하십시오.")
         fresh.setdefault("fieldComparisons", {})[model_id] = report
         db.execute("UPDATE meta SET body=?", (json.dumps(fresh),))
     return report

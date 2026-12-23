@@ -668,9 +668,11 @@ def _preview(request, project, model_id):
     candidate_field = comparison.get("facts", {}).get(model_id)
     field_required = False
     if current and current != model_id and (entry.get("usedFieldCandidates") or candidate_field):
-        from .field_learning import holdout_summary
+        from .field_learning import comparison_stands, holdout_summary
         holdout = holdout_summary(project, state)
-        if not holdout or holdout["unavailable"] or holdout["unverified"]:
+        # A report made with other truths than the frozen photos have now is no report: it has to be made again.
+        if (not holdout or holdout["unavailable"] or holdout["unverified"]
+                or candidate_field and not comparison_stands(project, state, comparison)):
             candidate_field = None
             field_required = True
         elif entry.get("usedFieldCandidates"):
@@ -747,8 +749,9 @@ def designate(request, project, model_id, body: Designation | None):
         raise ApiV2Error(409, "already_designated", "이미 운영 모델입니다.")
     if preview.get("pretrainedRequired"):
         raise ApiV2Error(409, "pretrained_required", PRETRAINED_REQUIRED)
+    compare_first = ApiV2Error(409, "field_comparison_required", "운영 모델과 고정 평가셋에서 먼저 비교하십시오.")
     if preview["fieldComparisonRequired"]:
-        raise ApiV2Error(409, "field_comparison_required", "운영 모델과 고정 평가셋에서 먼저 비교하십시오.")
+        raise compare_first
     reason = (body.reason or "").strip() or None
     if preview["reasonRequired"] and not reason:
         message = {"missed_defects": "놓친 불량 또는 불량을 양품으로 오분류한 사진이 있습니다. 지정 사유를 적으십시오.",
@@ -764,6 +767,10 @@ def designate(request, project, model_id, body: Designation | None):
         if active_model(project, fresh) != current:
             raise changed
         _check_revision(fresh, preview.get("normalRevision"), preview.get("regionRevision"))
+        if preview.get("candidateField"):   # a frozen photo may have been decided again since the preview was read
+            from .field_learning import comparison_stands
+            if not comparison_stands(project, fresh, fresh.get("fieldComparisons", {}).get(model_id, {})):
+                raise compare_first
         entry = record_designation(project, fresh, request, model_id,
                                    origin="rollback" if preview["rollback"] else "designation",
                                    reason=reason, validation=preview["candidate"], warning=preview["warning"],

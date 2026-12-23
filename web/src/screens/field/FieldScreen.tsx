@@ -739,6 +739,9 @@ function CompareSection({
             {holdout.trial > 0 && <Pill tone="warn">{M.compare.trial(holdout.trial)}</Pill>}
           </div>
         )}
+        {!!holdout?.changedSinceFreeze && (
+          <p className="small">{M.compare.changed(holdout.changedSinceFreeze)}</p>
+        )}
         {holdout === null ? (
           <p>{M.compare.notFrozen}</p>
         ) : unavailable ? (

@@ -1543,6 +1543,7 @@ export type FieldComparison = {
   activeModelId: string;
   candidateId: string;
   items: Array<FieldPrediction>;
+  changedSinceFreeze?: number;
   facts?: {
     [key: string]: FieldAssessment;
   };
@@ -1593,6 +1594,7 @@ export type FieldHoldout = {
   trial: number;
   unverified: number;
   unavailable?: number;
+  changedSinceFreeze?: number;
   byDecision: {
     [key: string]: number;
   };

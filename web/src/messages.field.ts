@@ -324,6 +324,9 @@ export const field = {
     running: '비교 중…',
     frozen: (count: number) => `고정한 평가 사진 ${n(count)}장`,
     fixedAt: (when: string) => `${when}에 고정`,
+    /** 합격으로 고정한 뒤 사람이 불합격으로 판정한 사진. 위의 합격·불합격 수가 고정할 때와 다른 이유다. */
+    changed: (count: number) =>
+      `고정한 뒤 불합격으로 바뀐 사진 ${n(count)}장은 불합격으로 비교합니다.`,
     notFrozen:
       '위의 ‘판정한 사진 보내기’에서 평가 사진을 먼저 고정하십시오. 그 뒤에 학습한 모델을 비교할 수 있습니다.',
     noActive: '비교할 기준이 되는 운영 모델이 없습니다. 모델 목록에서 먼저 지정하십시오.',

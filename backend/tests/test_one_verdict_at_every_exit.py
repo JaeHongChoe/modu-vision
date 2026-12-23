@@ -611,10 +611,18 @@ def test_a_pass_is_frozen_as_a_truth_only_while_it_is_one(state, reviewers, monk
     _counted(state, (photo_truth,), reviewers, monkeypatch)
 
 
-@pytest.mark.parametrize("state", [state for state, (make, _, _) in STATES.items()
-                                   if make in (Case.by_person, Case.by_person_with_region)])
-def test_a_frozen_pass_is_a_truth_only_while_it_is_one(state, reviewers, monkeypatch):
-    make, happen, expected = STATES[state]
+def rejected(case):
+    """The person who passed the photo finds the defect."""
+    stand.decide(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+
+
+FROZEN = {**{state: row for state, row in STATES.items() if row[0] in (Case.by_person, Case.by_person_with_region)},
+          "rejected after the freeze": (Case.by_person, rejected, (REJECT, REJECT, None))}
+
+
+@pytest.mark.parametrize("state", FROZEN)
+def test_a_frozen_pass_is_worth_what_its_record_reads_now(state, reviewers, monkeypatch):
+    make, happen, expected = FROZEN[state]
     case = make(Case(reviewers, monkeypatch))
     assert (photo_truth(case), kept_truth(case)) == (PASS, PASS)
     if happen is not None:
@@ -1337,10 +1345,12 @@ def photo_truth(case):
 
 
 def kept_truth(case):
-    """What the frozen photo counts as now."""
+    """What the photo that was frozen as a pass counts as now."""
     kept = case.api.get(case.base + "/field").raise_for_status().json()["holdout"]
-    assert kept["count"] == 1 and (kept["byDecision"], kept["unverified"]) in (({"OK": 1}, 0), ({}, 1)), kept
-    return REVIEW if kept["unverified"] else PASS
+    found = kept["count"], kept["byDecision"], kept["unverified"], kept["changedSinceFreeze"]
+    words = {PASS: (1, {"OK": 1}, 0, 0), REVIEW: (1, {}, 1, 0), REJECT: (1, {"NG": 1}, 0, 1)}
+    assert found in words.values(), found
+    return next(word for word, counts in words.items() if counts == found)
 
 
 def change_answer(case, row):
@@ -1388,7 +1398,7 @@ WAYS_OUT = {
     # What is lost with a project, and what a line photo is used for: a proposed label, the frozen evaluation.
     "project_removal._open_work": (removal_count,),
     "field_learning._require_pass": (line_example, photo_example, photo_truth),
-    "field_learning._unsettled_truth": (kept_truth,),
+    "field_learning._present_truths": (kept_truth,),
     # They answer the person who has just decided on a screen, not the line: the record as it now stands.
     "line_inference.confirm_line": (line_list,),
     "line_inference.settle_line": (line_list,),

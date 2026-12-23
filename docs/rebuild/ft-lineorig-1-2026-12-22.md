@@ -354,14 +354,51 @@
 | `field_learning._require_pass` | 두 출구가 함께 쓰는 한 가지 물음입니다. 기록의 판정, `decision_records.pass_held`, `pass_stops.Stops.reason`이 모두 합격이라고 할 때만 통과합니다. 이유의 목록을 따로 두지 않습니다. 검사 사진은 409 `pass_stopped`, 라인 사진은 전과 같이 409 `line_not_confirmed`입니다. |
 | `record`, `_line_record` | 기록을 읽을 때 묻습니다. |
 | `_require_unchanged` | 프로젝트 잠금 안에서 다시 묻습니다. 후보로 보낼 때와 라인 사진을 고정할 때 부릅니다. 검사 사진을 고정할 때는 잠금 안에서 `record`를 다시 부르므로 거기에서 묻습니다. |
-| `_unsettled_truth` | 합격으로 고정한 사진의 기록이 지금 합격이 아니면 두 사람 확인을 기다리는 사진과 같이 셉니다. 고정 목록에서는 빼지 않고, 다시 합격이 되면 정답으로 돌아옵니다. |
+| `_unsettled_truth`(14절에서 `_present_truths`가 됨) | 합격으로 고정한 사진의 기록이 지금 합격이 아니면 두 사람 확인을 기다리는 사진과 같이 셉니다. 고정 목록에서는 빼지 않고, 다시 합격이 되면 정답으로 돌아옵니다. |
 
 - **모델의 합격.** `검토 대상으로 표시`해 보내면 모델의 합격도 `OK`를 제안하므로 같은 물음을 받습니다. 멈춘 모델 합격은 원래 검사에서 사람이 확정한 뒤 보낼 수 있습니다.
 - **두 사람 확인을 기다리는 판정**은 전과 같이 `second_check_pending`입니다.
 - **불합격, 종류만 분류한 기록, 시험 검사**의 동작은 바꾸지 않았습니다. 불합격으로 고정한 사진이 나중에 합격으로 바뀌면 정답은 불합격으로 남습니다.
-- **비교.** 기다리는 사진이 한 장이라도 있으면 비교 전체를 거절하는 것이 전부터의 동작이며, 멈춘 정답도 같습니다. 그 사진만 빼고 비교하지는 않습니다. 고정 목록은 바꿀 수 없으므로 다른 검사의 불합격이 옳다면 그 프로젝트는 새 고정 평가를 만들 수 없고 비교도 할 수 없습니다. 이 경우를 푸는 방법은 정해야 할 일로 남깁니다.
+- **비교.** 기다리는 사진이 한 장이라도 있으면 비교 전체를 거절하는 것이 전부터의 동작이며, 멈춘 정답도 같습니다. 그 사진만 빼고 비교하지는 않습니다. 다른 검사의 불합격이 옳을 때의 길은 14절에서 정했습니다.
 - **비용.** 고정한 사진마다 기록 한 줄과 같은 그림의 판정을 읽습니다. 최대 500장이며 라인의 응답이 쓰는 잠금은 쥐지 않습니다.
 
 출구 표에는 `photo_example`(이름표 후보), `photo_truth`(고정하는 순간), `kept_truth`(고정한 뒤)를 더했습니다. `WAYS_OUT`의 `field_learning._line_record`는 `field_learning._require_pass`가 되었고 `field_learning._unsettled_truth`가 늘었습니다. 잠금 직전에 시작한 멈춤은 `test_field_learning_stops.py`가 확인합니다.
 
 기대가 바뀐 기존 시험은 없습니다. `test_v2_field_learning.py`의 `test_proposals_and_holdouts_are_bound_to_the_displayed_review`와 `test_trial_proposals_keep_their_origin_and_compare_before_a_pass_hold`는 손으로 쓴 기록에 판정이 없어서, 실제 기록처럼 `verdict`와 `humanVerdict`를 적었습니다. 앞의 시험은 프로젝트에 모델도 등록합니다.
+
+| 어디 | 커밋 | 무엇 | 결과 |
+|---|---|---|---|
+| `mvr` | 커밋 전 | 새 시험, 현장 사진 재학습, 라인 사진 보관 2개 파일 | 통과 88, 실패 2(위의 두 고정 자료) |
+| `mvr` | 커밋 전 | 출구 표, 현장 사진 재학습 | 통과 228, 실패 1(새 시험의 보조 함수가 없는 칸을 읽음), 예상 실패 24 |
+| `mvr` | `aab2c0278`의 시험, `286f59dd8`의 `field_learning.py` | `test_field_learning_stops.py` | 실패 8, 통과 4. 고치기 전에는 멈춘 합격이 후보와 정답이 됩니다 |
+| `mvg` 51236100779 | `aab2c0278` | 이 모듈과 두 출구를 읽는 16개 파일 | 통과 615, 실패 0, 예상 실패 26, 건너뜀 0 |
+
+## 14. 고정한 합격은 지금의 판정으로 셉니다 · 2026년 12월 23일
+
+13절의 규칙만으로는 합격으로 고정한 사진이 정말 불량이었을 때 비교를 다시 할 길이 없었습니다. 고정 목록은 그대로 두고, 사진을 빼지 않으며, 두 번째 고정 목록도 만들지 않습니다.
+
+| 고정할 때 | 지금 읽히는 판정 | 정답 |
+|---|---|---|
+| 합격 | 합격 | 합격 |
+| 합격 | 사람이 정한 불합격 | 불합격. 두 모델이 모두 찾아야 하는 불량입니다 |
+| 합격 | 재검(기다림, 멈춤, 의견이 다름), 두 사람 확인 전 | 없음. 비교 전체를 거절합니다 |
+| 합격 | 모델만 말한 불합격 | 없음. 아래에 이유를 적었습니다 |
+| 불합격 | 무엇이든 | 불합격. 두 사람 확인을 기다리는 동안에만 없음 |
+
+- **저장한 것은 고쳐 쓰지 않습니다.** `field_learning._present_truths`가 읽을 때마다 셉니다. 사진을 다시 합격으로 확정하면 정답도 다시 합격입니다. 라인 사진도 같습니다.
+- **모델만 말한 불합격.** 모델이 불합격이라고 한 사진을 사람이 합격으로 고정한 뒤 그 판정을 되돌리면 기록은 모델의 불합격으로 읽힙니다. 이때 사람의 결정은 없습니다. 모델의 말을 정답으로 쓰면 그 모델을 자기 답으로 채점하게 되므로 결정을 기다리는 사진으로 셉니다.
+- **저장한 비교 결과.** `field_learning.comparison_stands`가 모든 정답이 지금도 같은지 묻습니다. 다르면 두 모델을 다시 실행합니다. 비교하는 동안 판정이 바뀌면 저장하지 않고 409 `holdout_changed`입니다.
+- **운영 모델 지정.** `designation._preview`는 맞지 않는 결과를 비교하지 않은 것과 같이 다룹니다(`candidateField` 없음, `fieldComparisonRequired`). `designate`는 거래 안에서 다시 묻고 409 `field_comparison_required`로 거절합니다. 지정 이력의 `candidateField`는 그날의 값으로 남습니다. 운영 모델이 없는 프로젝트에서는 비교할 상대가 없으므로 미리보기가 전과 같이 묻지 않습니다.
+- **수.** 고정 평가의 요약과 비교 결과에 `changedSinceFreeze`가 늘었습니다. 합격으로 고정했지만 지금 불합격으로 세는 사진의 수입니다. 화면은 0보다 클 때만 한 문장으로 보입니다. 409 `invalid_holdout`은 결정을 기다리는 사진의 수를 말합니다.
+- **두 사람 확인.** `send_candidate`는 잠금 전에만 두 사람 확인을 물었습니다. 그 사이에 설정이 켜지면 한 사람의 합격이 후보가 되었습니다. `_require_second_person`을 잠금 안에서도 부릅니다.
+
+기대가 바뀐 시험은 다음과 같습니다.
+
+| 시험 | 전 | 지금 | 이유 |
+|---|---|---|---|
+| `test_field_learning_stops.py`의 `test_a_frozen_pass_that_its_person_rejects_is_no_truth` | 재검(정답 아님) | 불합격 정답. 이름은 `test_a_frozen_pass_rejected_later_is_a_defect_every_model_has_to_catch` | 위의 규칙 |
+| 출구 표의 `kept_truth` | 합격 또는 재검 | 불합격도 읽고 `changedSinceFreeze`를 함께 확인 | 위의 규칙 |
+
+출구 표의 `test_a_frozen_pass_is_a_truth_only_while_it_is_one`은 `test_a_frozen_pass_is_worth_what_its_record_reads_now`가 되었고 상태 `rejected after the freeze`가 늘었습니다. `WAYS_OUT`의 `field_learning._unsettled_truth`는 `field_learning._present_truths`가 되었습니다.
+
+**통합할 때 볼 것.** `designation.py`에서 `_preview`의 `comparison_stands` 조건(671~677행)과 `designate`의 거래 안 확인(752~754행, 770~773행)은 이 파일의 주변 줄을 바꾸는 다른 브랜치와 합친 뒤에도 둘 다 남아야 합니다.
