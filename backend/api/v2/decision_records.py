@@ -68,7 +68,10 @@ def attach(db, directory):
     seen = _shape(db, path)
     if _sure.get(str(path)) == seen:
         return   # nothing but this one reading: most openings only look
-    if str(path) in _sure:   # another file is there now: it does not know what the inspections hold
+    known = _sure.get(str(path))
+    if known and not (known[:2] == seen[:2] and seen[2] > known[2] and known[3] < seen[3]):
+        # Another file is there now, or the content of another one was written into it (a restore does that): it does not
+        # know what the inspections hold. Only a table or an index that was added to all the known ones is no exchange.
         from . import carried
         carried.ledger_exchanged(directory)
     # A new store gets its tables in one transaction. Created one statement at a time, each of the several dozen
@@ -96,7 +99,10 @@ def attach(db, directory):
 def _shape(db, path):
     count = db.execute("pragma mes.schema_version").fetchone()[0]   # the first reading makes a missing file
     file = path.stat()
-    return file.st_dev, file.st_ino, count
+    known = _sure.get(str(path))
+    if known and known[:3] == (file.st_dev, file.st_ino, count):
+        return known
+    return file.st_dev, file.st_ino, count, frozenset(row[0] for row in db.execute("select name from mes.sqlite_master"))
 
 
 def exchanged(directory):
@@ -534,7 +540,9 @@ class PartCheck(BaseModel):
 def shown_history(history):
     """A record's history as screens, exports and the line read it. An entry an earlier version left that
     cannot be read at all (X10) is shown as such, never as nothing: the record itself keeps it as it was,
-    and it waits for a person (``verdicts.line_events``)."""
+    and it waits for a person (``verdicts.line_events``). A history that is no list is one such entry."""
+    if history is not None and not isinstance(history, list):
+        return [dict(event="unreadable")]
     return [entry if isinstance(entry, dict) else dict(event="unreadable") for entry in history or []]
 
 
@@ -567,7 +575,7 @@ class DecisionRecord(BaseModel):
     @field_validator("overrideHistory", mode="before")
     @classmethod
     def _shown(cls, value):
-        return shown_history(value) if isinstance(value, list) else value
+        return shown_history(value)
     # 사진을 보관하지 않은 라인 기록을 합격으로 판정한 사람이 남긴 부품 직접 확인(마지막 판정의 것).
     partCheck: PartCheck | None = None
     # 같은 NG라도 종류 이름과 처리 불가 마감은 다르다. 검사 당시의 모드를 따른다.
@@ -636,6 +644,9 @@ class DecisionSummary(BaseModel):
     trial: int
     lineLast: str | None
     lastByWatch: dict[str, str]
+    # The inspected photos of the day whose record holds an entry nobody can read (``legible``), at most ``NAMED``. Their
+    # passes are counted as waiting, and the review list asks a person to decide them again.
+    unreadable: list[str] = []
 
 
 def _daily_rows(directory, lower, upper):
@@ -656,19 +667,23 @@ def _daily_rows(directory, lower, upper):
                 -- After an undo or a disagreement, the decision it let stand (``checked_entry``).
                 case when json_extract(body, '$.overrideHistory[#-1].event') in ('undo','disagreement') then json((
                     select value from json_each(body, '$.overrideHistory')
-                    where json_extract(value, '$.stands') order by key desc limit 1)) end,
+                    where case when type='object' then json_extract(value, '$.stands') end order by key desc limit 1)) end,
                 -- A pass whose history holds a manager's settlement is checked by who stands behind it (J5): the
                 -- whole record, for these few only.
                 case when json_extract(body, '$.humanVerdict') = 'OK' and exists (
                     select 1 from json_each(body, '$.overrideHistory')
-                    where json_extract(value, '$.event') = 'settlement') then json(body) end
+                    where case when type='object' then json_extract(value, '$.event') end = 'settlement') then json(body) end,
+                -- The history of an inspected photo that cannot be read: the whole record as well (``unmatched``).
+                case when json_extract(body, '$.source') in ('run', 'watch') and """ + ILLEGIBLE + """ then json(body) end
             ) end
             from mes.decisions where at >= ? and at < ? order by at, id
         """, (f"$.{verdicts.CAPTURE_FIELD}", lower, upper)).fetchall()
 
 
-def _summary_unavailable():
-    return ApiV2Error(409, "decision_summary_unavailable", "판정 기록을 확인할 수 없어 집계하지 못했습니다.")
+def _summary_unavailable(identifier):
+    return ApiV2Error(409, "decision_summary_unavailable",
+                      f"결정 기록 {identifier}의 내용을 확인할 수 없어 이 날의 판정을 집계하지 못했습니다. 관리자에게 결정 번호를 "
+                      "알려 기록 점검을 요청하십시오.", details=dict(decisionId=identifier))
 
 
 def _direct_change(event):
@@ -701,25 +716,27 @@ def decision_summary(project_id: str, request: Request,
     last = {}
     for at, identifier, payload in rows:
         if not payload:
-            raise _summary_unavailable()
-        fields, has_verdicts, history_valid, standing, settled = json.loads(payload)
-        if not history_valid:
-            raise _summary_unavailable()
+            raise _summary_unavailable(identifier)
+        fields, has_verdicts, history_valid, standing, settled, odd = json.loads(payload)
+        if not history_valid and not odd:
+            raise _summary_unavailable(identifier)
         (source, run, verdict, trial, latest, sorting, human, model, reasons, prediction,
          prior, carried, stored_id, stamp, model_id, capture) = fields
+        if not history_valid:
+            latest = None   # nobody can say who said what last: counted by its verdict, not as confirmed by a person
         if (source not in ("api", "run", "watch") or stored_id != identifier or not identifier
                 or not isinstance(model_id, str) or not model_id or stamp != at
                 or not isinstance(at, str) or len(at) <= 10
                 or (trial is not None and type(trial) is not bool)
                 or (sorting is not None and type(sorting) is not bool)
                 or (run is not None and not isinstance(run, str))):
-            raise _summary_unavailable()
+            raise _summary_unavailable(identifier)
         try:
             instant = parse_bound(at)
         except ApiV2Error as exc:
-            raise _summary_unavailable() from exc
+            raise _summary_unavailable(identifier) from exc
         if not lower <= instant < upper:
-            raise _summary_unavailable()
+            raise _summary_unavailable(identifier)
         if source == "watch" and verdict == "건너뜀" and reasons == ["duplicate_content"]:
             continue
         if trial:
@@ -741,6 +758,13 @@ def decision_summary(project_id: str, request: Request,
             restore_sorting(record, directory, modes)
             verdict = record["verdict"]
         counts.inspected += 1
+        if isinstance(odd, dict):   # what it says is a pass is none now; a reject stays one
+            uninterpreted(odd)
+            if len(counts.unreadable) < NAMED:
+                counts.unreadable.append(identifier)
+            if verdict in ("합격", "OK") and not sorting:
+                counts.waiting += 1
+                continue
         if (checks is not None and verdict in ("합격", "OK") and human == "OK"
                 and (current_check(settled, checks) in review_claims.UNCONFIRMED if isinstance(settled, dict)
                      else unconfirmed_pass(source, run, identifier, prior, carried,
@@ -760,7 +784,7 @@ def decision_summary(project_id: str, request: Request,
         elif isinstance(verdict, str) and verdict.startswith("분류 · "):
             counts.sorted += 1
         else:
-            raise _summary_unavailable()
+            raise _summary_unavailable(identifier)
         if prior is None and carried is None and _direct_change(latest):
             counts.confirmed += 1
     return counts
@@ -864,6 +888,33 @@ def current_check(row, state):
     return uninterpreted(row) if outcome == "unmatched" else outcome
 
 
+def legible(row):
+    """Can every entry of the history of this record be read as one? (``shown_history`` marks one that cannot.)"""
+    history = row.get("overrideHistory")
+    return history is None or isinstance(history, list) and all(
+        isinstance(entry, dict) and entry.get("event") != "unreadable" for entry in history)
+
+
+# The same for a query over ``mes.decisions``.
+ILLEGIBLE = """(json_type(body,'$.overrideHistory') is not null and json_type(body,'$.overrideHistory')!='null' and
+    (json_type(body,'$.overrideHistory')!='array' or exists(
+        select 1 from json_each(body,'$.overrideHistory') where type!='object')))"""
+
+
+def unmatched(row, state):
+    """Is this the pass of an inspected photo that its own record cannot support: an entry of its history cannot be read
+    (it could have been anything, a reject too), or the second person's word cannot be matched with the decision? It is
+    no pass, with the two-person check on or off, until a person decides again: their decision writes the history anew
+    from the inspection (``photo_history``), and the entry that could not be read is gone.
+    ``state``: the project's catalogue state, or a function that reads it."""
+    if row.get("source") not in ("run", "watch") or row.get("sorting") or row.get("verdict") not in ("합격", "OK"):
+        return False
+    if not legible(row):
+        uninterpreted(row)
+        return True
+    return row.get("humanVerdict") == "OK" and current_check(row, state() if callable(state) else state) == "unmatched"
+
+
 def agreed_at(row, state):
     """When the second person agreed (``current_check``: agreed), as far as anybody noted it. Of a settled pass the moment
     the second of the two people stated their own good; otherwise the time of the stored agreement."""
@@ -892,6 +943,8 @@ def _current_check(row, state):
         return None
     if not review_claims.checking(state) or row.get("decisionSourceRun") or row.get("carriedDecision"):
         return None
+    if not legible(row):
+        return "unmatched"
     run, pid = row.get("runId"), row.get("rowId")
     history = row.get("overrideHistory") or []
     last = history[-1] if history else None
@@ -968,6 +1021,10 @@ def unconfirmed_pass(source, run, identifier, prior, carried, latest, human, sta
     return current_check(row, state) in review_claims.UNCONFIRMED
 
 
+def _cannot_be_matched(row, state):
+    return [record_recovery.UNMATCHED] if unmatched(row, state) else None
+
+
 def _waits_for_second_person(row, state):
     if (row.get("source") in ("run", "watch") and row.get("humanVerdict") == "OK"
             and row.get("verdict") not in ("재검", "REVIEW")
@@ -987,8 +1044,9 @@ def _line_says_otherwise(row, state):
 
 # Each: (row, state) -> the reasons why a stored pass is none now, or None. ``state``: the project's catalogue state,
 # or a function that reads it. A condition on the model's own passes also has to be asked by the outputs that pick
-# their candidates in SQL (``operation_trends``: ``human='OK'``) and by ``decision_summary``.
-PASS_CONDITIONS = (_waits_for_second_person, _line_says_otherwise)
+# their candidates in SQL (``operation_trends``: ``human='OK'`` or a history that is ``ILLEGIBLE``) and by
+# ``decision_summary``.
+PASS_CONDITIONS = (_cannot_be_matched, _waits_for_second_person, _line_says_otherwise)
 
 
 def pass_held(row, state):
@@ -1057,7 +1115,7 @@ def _stands_now(row, state):
 
 def needs_second_check(row, state):
     """A run's direct verdict is still provisional until the required second reviewer agrees."""
-    return current_check(row, state) not in (None, "agreed")
+    return unmatched(row, state) or current_check(row, state) not in (None, "agreed")
 
 
 def audit_pending(row):
@@ -1151,7 +1209,7 @@ def decision_response(request, project, rows, limit, format):
     for row in rows:
         restore_sorting(row, directory, modes)
         ended = pass_stops.ended(row)   # asked of the record as it is kept: ``show_verdict`` changes its history
-        if isinstance(row.get("overrideHistory"), list):
+        if "overrideHistory" in row:
             row["overrideHistory"] = shown_history(row["overrideHistory"])
         if review_state is None and row.get("source") in ("run", "watch") and row.get("humanVerdict"):
             review_state = store.metadata(project)[0]

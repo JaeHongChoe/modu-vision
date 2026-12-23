@@ -48,6 +48,7 @@ RECORDED = "recordedVerdict"           # what the model or a person said at the 
 RECORDED_HEADING = "당시 판정"           # the same in a file people open
 RECHECK = {"OK": "REVIEW", "합격": "재검"}   # an inspection's words and the ledger's
 SECOND_PERSON = "second_check_pending"
+UNMATCHED = record_recovery.UNMATCHED
 NOT_CARRIED = "carried_pass_ended"
 
 LINE, PHOTO = "line", "photo"                             # where the pass was given: a line answer, an inspected photo
@@ -274,11 +275,15 @@ def _inspection(stops, run):
 
 def _ledger_agrees(stops, given):
     """The ledger follows the inspection and says pass of the photo as well. Both are written in one step: where they
-    differ, one of them is an older copy or was damaged, and the pass is not the latest word that can be shown."""
+    differ, one of them is an older copy or was damaged, and the pass is not the latest word that can be shown. The same
+    for a record whose history or second check nobody can match (``decision_records.unmatched``)."""
     if _inspection(stops, given.photo[0]) == record_recovery.BEHIND:
         return record_recovery.BEHIND
     row = stops.ledger.execute("select body from mes.decisions where id=?", ("{}-{}".format(*given.photo),)).fetchone()
     record = record_recovery.readable(row[0]) if row else None
+    from . import decision_records
+    if record and decision_records.unmatched(record, stops.state):
+        return record_recovery.UNMATCHED
     return None if record and record.get("verdict") == verdicts.LABEL["OK"] else record_recovery.BEHIND
 
 
@@ -427,12 +432,23 @@ def _picture(path, changed, size):
 
 
 _said = set()    # project stores whose unreadable settings are in the log since they were read last
+_not_started = set()   # project stores whose start raised (``unstarted``): nobody compared what a pass of theirs needs
 _unread = {}     # project store -> [since when the loop finds its settings unreadable, how many rounds in a row]
 
 
+def not_started(key):
+    _not_started.add(key)
+
+
+def started(key):
+    _not_started.discard(key)
+
+
 def settings_read(project):
-    """``settings_kept``, where a file that cannot be read is an answer too: no."""
+    """``settings_kept``, where a file that cannot be read is an answer too: no. So is a project whose start raised."""
     key = str(store.v2_dir(project))
+    if key in _not_started:
+        return False
     try:
         kept = settings_kept(project)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error, ApiV2Error):

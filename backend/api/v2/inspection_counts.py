@@ -100,8 +100,10 @@ def invalidated_review_count(db):
 
 
 def _hold(db, pid, decision, sorting, **reason):
+    from .inspection_evidence import interpreted
+
     existing = db.execute("SELECT details FROM evidence WHERE pid=?", (pid,)).fetchone()
-    details = json.loads(existing[0]) if existing else dict(
+    details = interpreted(existing[0])[0] if existing else dict(
         fingerprint=None, pixels=None, regions=[], sourceRun=None, needsReview=False)
     # A sorting class called NG is not a human reject. Preserve stronger holds.
     if sorting or decision != "NG" or details.get("sourceRun"):
@@ -228,7 +230,7 @@ def _connect(root):
 
 
 def _upgrade(root):
-    """Returns whether a watch's pass copies now wait to leave the pass folder."""
+    """Returns whether a watch's pass copies now wait to leave the pass folder, and whether this step held photos."""
     from . import decision_records, field_evidence, live_copies, preview_repair
 
     queued = 0
@@ -268,7 +270,7 @@ def _upgrade(root):
             except Exception:
                 # The holds above must still be kept. Without the marker this is tried again next time.
                 logging.getLogger(__name__).exception("Pass copies of held photos could not be checked")
-                return True
+                return True, True
             if not marked:
                 db.execute("CREATE TABLE held_copies_checked(n INTEGER NOT NULL)")
                 db.execute("INSERT INTO held_copies_checked VALUES(?)", (queued,))
@@ -278,14 +280,20 @@ def _upgrade(root):
         from . import carried
         if carried.marked(db):
             carried.mark_schema(db, touch=held > 0)
-    return bool(queued)
+    return bool(queued), held > 0
 
 
 def ensure(root):
     with _connect(root) as db:
         if ready(db):
             return
-    if _upgrades.submit(_upgrade,root).result():
+    queued, held = _upgrades.submit(_upgrade,root).result()
+    if held:
+        # The ledger is behind this inspection now. It is compared before the next request is answered, not when somebody
+        # passes the first photo of it and is told that the two differ.
+        from . import carried
+        carried.ask_again(root.parent.parent, root.name)
+    if queued:
         from . import live_copies
         live_copies.after_upgrade(root)
 

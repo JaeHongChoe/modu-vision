@@ -72,6 +72,7 @@ import { helpPath } from '../help/manual';
 import { useAccount, usePersonName } from '../TeamSession';
 import { PassCriterionCard } from './PassCriterionCard';
 import { PassCopyNotice } from './PassCopyNotice';
+import { StoppedNotice } from './StoppedNotice';
 import { UpgradeNotices } from './UpgradeNotices';
 import { criterionConflict, readableCriterion } from './criterion';
 import { operatePath } from './paths';
@@ -878,6 +879,7 @@ function OperationalNotices({
           )}
         />
       )}
+      {current?.stopped && <StoppedNotice stopped={current.stopped} />}
       {current?.passCopyIssues && (
         <PassCopyNotice
           project={project}
@@ -1664,7 +1666,7 @@ function Today({ project, uncertain }: { project: Project; uncertain: number | n
           error={today.error}
           message={
             today.error instanceof ApiError && today.error.code === 'decision_summary_unavailable'
-              ? M.today.summaryUnavailable
+              ? today.error.message // 어느 기록인지 서버 문장이 말한다
               : M.today.failed
           }
           onRetry={() => void today.refetch()}
@@ -1686,6 +1688,9 @@ function Today({ project, uncertain }: { project: Project; uncertain: number | n
     </Card>
   );
 }
+
+/** 이름을 다 적지 않고 보이는 기록 수 */
+const UNREADABLE_SHOWN = 5;
 
 function TodayFigures({
   state,
@@ -1715,6 +1720,30 @@ function TodayFigures({
         <p className="warn small" role="status">
           {M.today.capped(state.read)}
         </p>
+      )}
+      {(c.unreadable?.length ?? 0) > 0 && (
+        <div className="warn small" role="status">
+          <p>{M.today.unreadable(c.unreadable!.length)}</p>
+          <ul aria-label={M.today.unreadableList}>
+            {c.unreadable!.slice(0, UNREADABLE_SHOWN).map((id) => (
+              <li key={id}>
+                {id}{' '}
+                <Link
+                  className="link"
+                  to={operatePath(
+                    projectId,
+                    `inspect/${encodeURIComponent(id.slice(0, id.lastIndexOf('-')))}`,
+                  )}
+                >
+                  {M.passCopy.link}
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {c.unreadable!.length > UNREADABLE_SHOWN && (
+            <p>{M.passCopy.more(c.unreadable!.length - UNREADABLE_SHOWN)}</p>
+          )}
+        </div>
       )}
       <div className={c.sorted > 0 ? 'stat-row op-stats with-sorting' : 'stat-row op-stats'}>
         <div>

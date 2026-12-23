@@ -908,8 +908,12 @@ def _standing(project, db, spec, jid, state, ledger):
     facts = (f"{inspection.PASS_FACTS} from photos p left join evidence e on e.pid=p.id"
              if table_exists(db, "evidence") else inspection.NO_FACTS)
     stops = pass_stops.Stops(project, state, ledger)
-    return unconfirmed, inspection.handout_stops(
-        db, stops, spec, jid, db.execute(f"select p.*, {facts} where p.result is not null"), unconfirmed), stops.heading
+    # A pass whose record cannot be matched waits for no second person: it is named with that reason.
+    asked = {pid for pid, outcome in review_claims.inspection_check_outcomes(db, state, jid, list(unconfirmed))
+             if outcome == "pending"}
+    stopped = inspection.handout_stops(
+        db, stops, spec, jid, db.execute(f"select p.*, {facts} where p.result is not null"), asked)
+    return unconfirmed - set(stopped), stopped, stops.heading
 
 
 @contextmanager

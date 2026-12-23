@@ -815,8 +815,9 @@ def test_the_loop_takes_a_persons_pass_out_when_something_else_ends_it(floor, ki
 
 @pytest.mark.parametrize("visible", [False, True], ids=["before the rename", "after the rename"])
 def test_an_inspection_that_cannot_be_read_stops_no_other(floor, monkeypatch, visible):
-    """A stop during its copy, and then its file is damaged. The files of the others move in the loop's round, and what
-    is open of this one is told."""
+    """A stop during its copy, and then its file is damaged. The files of the others move in the loop's round. The file of
+    this one that is already in the pass folder leaves it, since nothing can say that the pass stands; what was never
+    visible is told as waiting."""
     held, failed = floor.copied("sorted", "held.png", 120), floor.copied("sorted", "failed.png", 150)
     floor.say(held, "OK")
     floor.check(held, PASS)
@@ -839,7 +840,8 @@ def test_an_inspection_that_cannot_be_read_stops_no_other(floor, monkeypatch, vi
     for _ in range(2):
         a_round_of_the_loop(floor.project)
         assert floor.files(failed.run) == [(failed.pid, REJECT)] and floor.files(held.run) == [(held.pid, REVIEW)]
-        assert floor.issues() == (0, 1, [("waiting", PASS, REVIEW)])
+        assert floor.files(run) == ([(1, REVIEW)] if visible else [])
+        assert floor.issues() == (None if visible else (0, 1, [("waiting", PASS, REVIEW)]))
     for path, body in kept.items():
         path.write_bytes(body)   # what follows the test reads every inspection
 
@@ -1324,9 +1326,10 @@ def test_a_move_into_the_pass_folder_waits_for_the_comparison_with_the_new_ledge
 # ---------------------------------------------------------------- the comparison and the people who decide meanwhile
 
 def test_a_decision_is_stored_while_the_files_are_compared(floor, monkeypatch):
-    part = floor.copied("sorted")
-    floor.say(part, "OK")
-    floor.check(part, PASS)
+    for value in (90, 120, 150):   # a reading of one row is over before its verdict is asked
+        part = floor.copied("sorted", f"{value}.png", value)
+        floor.say(part, "OK")
+        floor.check(part, PASS)
     real, stored = live_copies.verdict_now, []
 
     def asked(*args, **kwargs):
@@ -1336,7 +1339,7 @@ def test_a_decision_is_stored_while_the_files_are_compared(floor, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(live_copies, "verdict_now", asked)
         live_copies.compare(floor.project)
-    assert stored == [1]
+    assert stored == [3, 3, 3]
 
 
 def test_what_follows_an_approved_change_of_the_check_is_carried_out_in_its_request(floor, monkeypatch, caplog):

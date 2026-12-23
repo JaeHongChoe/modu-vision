@@ -228,9 +228,7 @@ def test_one_record_that_cannot_be_interpreted_stops_nothing_else(plant, origin,
     decision_records._uninterpreted.clear()
 
     def others_go_on(value):
-        # The sum of a day over a record that no longer has its form is refused in words (``decision-summary``): a number
-        # that leaves a part out would be read as all of them. That answer is of before, and it stops nothing else.
-        assert everything_answers(plant, summed=damage is not odd_entry) == value
+        assert everything_answers(plant) == value
         assert ledger(plant.manager, plant.base)[run_id(good) + "-1"]["verdict"] == PASS
     with caplog.at_level(logging.WARNING):
         others_go_on(100)
@@ -250,7 +248,7 @@ def test_one_record_that_cannot_be_interpreted_stops_nothing_else(plant, origin,
     drain(case)
     assert [n["verdict"] for n in case.receiver.sent if n.get("decisionId") == run_id(good) + "-1"][-1] != PASS
     _restart(plant.project, service=True)
-    assert everything_answers(plant, summed=damage is not odd_entry) == 100
+    assert everything_answers(plant) == 100
 
 
 def test_a_row_that_is_no_json_any_more_stops_nothing_else(plant):

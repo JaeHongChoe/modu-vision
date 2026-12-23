@@ -448,6 +448,14 @@ def settings_back(project):
         compare(project)
 
 
+def begin_again(project):
+    """The start of a project that raised is made again (``unstarted``): with a comparison of its own."""
+    key = _key(project)
+    with _guard:
+        _without_settings.discard(key)
+        _built.discard(key)
+
+
 def _deleted(project):
     from . import inspection
 
@@ -1010,7 +1018,7 @@ def _original(project, carried_decision, deleted):
                 return None
             pid, = found
             row = db.execute("select details from evidence where pid=?", (pid,)).fetchone() if "evidence" in tables else None
-            return pid, (json.loads(row[0]).get("pixels") if row else None)
+            return pid, (inspection_evidence.interpreted(row[0])[0]["pixels"] if row else None)
     except (sqlite3.Error, ValueError, TypeError):
         return None
 
@@ -1209,6 +1217,19 @@ def single_passes(project):
 
 
 def source_facts(project, row, fingerprint):
+    """``_source_facts``, and None as well when the file of that inspection is damaged."""
+    from . import unstarted
+
+    try:
+        return _source_facts(project, row, fingerprint)
+    except unstarted.UNREADABLE as exc:
+        if unstarted.passing(exc):
+            raise
+        unstarted.inspection_unreadable(project, row["run"], exc)
+        return None
+
+
+def _source_facts(project, row, fingerprint):
     """Read the original again at the moment its decision is repeated. None means it can no longer be trusted."""
     from . import inspection
 
@@ -1666,10 +1687,15 @@ def ledger_exchanged(directory):
     """The ledger was lost, or another one was put in its place, while the server runs: it may not know a reject that an
     inspection holds, and a new pass of the same picture would stand. No pass of the project is answered, told or copied
     before the comparison of a start was made again (``ensure``)."""
+    ask_again(directory, "ledger")
+
+
+def ask_again(directory, what):
+    """The comparison of a start is owed again: the next request makes it, or the follow-up loop when none comes."""
     key = str(directory)
     with _guard:
         _built.discard(key)
-        _behind.setdefault(key, set()).add(("ledger", None))   # the follow-up loop asks for it when no request does
+        _behind.setdefault(key, set()).add((what, None))
 
 
 def _compared(project):
@@ -1880,14 +1906,15 @@ def _scan(db, name, *, write=False, root=None, unlinked=None):
     found = [row[0] for row in db.execute(
         "select photos.id from main.photos "
         + ("left join main.evidence on evidence.pid=photos.id where photos.decision is not null "
-           "or json_extract(details,'$.disagreedRevision') is not null" if evidence else "where decision is not null"))]
+           "or json_extract(details,'$.disagreedRevision') is not null or details is not null and "
+           + inspection_evidence.NOT_WHOLE if evidence else "where decision is not null"))]
     for pid in sorted(set(found) | histories):
         row = photo_history.row_of(db, pid)
-        details = inspection.carry.read(db, pid) if evidence else None
+        details, whole = inspection_evidence.stored(db, pid) if evidence else (None, True)
         recipe = inspection.photo_recipe(db, spec, pid)
         history = photo_history.History(db, pid, row, details, recipe, tables=tables)
         out = history.derive()
-        if write and photo_history.differs(db, pid, out, details):
+        if write and (not whole or photo_history.differs(db, pid, out, details)):
             history.keep_frozen()
             if history.regions:   # the photo as it was before: from here on it says what its regions make of it
                 history.carried_row()
@@ -2370,6 +2397,8 @@ def waiting(project):
 def follow_up(app):
     """What a decision leaves to be done afterwards, away from the alert delivery loop: repeats an
     inspection was too busy to take back, and pass copies whose folder could not be reached."""
+    from . import unstarted
+
     stop = app.state.inspection_shutdown
 
     def loop():
@@ -2380,9 +2409,13 @@ def follow_up(app):
                 if folder.is_symlink() or folder.parent.is_symlink():
                     continue
                 try:
+                    if (held := unstarted.held(folder.parent)) and not unstarted.start_again(app, folder.parent):
+                        live_copies.retry_waiting(held)   # its pass files leave the pass folder all the same
+                        continue
                     manifest = json.loads((folder.parent / "project.json").read_text(encoding="utf-8"))
                     project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(folder.parent))
                     settings_back(project)
+                    unstarted.inspections_again(app, project)
                     if not ready(project) and _behind.get(_key(project)):
                         compare(project)   # no request may come that asks for it
                     if _key(project) in _dirty:

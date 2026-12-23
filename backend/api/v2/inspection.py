@@ -38,7 +38,7 @@ from backend.engine.job_store import UnknownJob, ledger
 from . import carried, copy_verdict, inspection_counts, inspection_evidence as carry, live_copies, opinions, pass_stops, photo_history, review_claims, verdicts
 from .original_input import INPUT_GUIDANCE, require_original
 from .watch_intake import FileChanged, signature
-from . import anomaly, calibration, designation, model_kind, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry
+from . import anomaly, calibration, designation, model_kind, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry, unstarted
 from .errors import ApiV2Error, not_found
 from .inspection_contract import (
     InspectionCopy, InspectionFolders, InspectionList, InspectionPage, InspectionPhoto,
@@ -548,77 +548,103 @@ def _publish_watch_copy(root, db, output_fd, temporary, row, limit, recipe, proj
 
 
 def recover_watches(app):
-    from backend.api.routes_project import _load_project_unfenced
     app.state.inspection_shutdown = threading.Event()
     app.state.unlinked_inspections = {}
+    unstarted.forget(app)
     waiting = []
     for directory in Path(app.state.project_dir).glob("*"):
-        if directory.is_symlink() or not store.is_v2_project(directory):
+        if directory.is_symlink() or not store.is_v2_project(directory) or (directory / "v2" / "inspections").is_symlink():
             continue
-        runs = directory / "v2" / "inspections"
-        if runs.is_symlink():
-            continue
+        start_project(app, directory, waiting)
+    if waiting:
+        resume_after(app, waiting)
+
+
+def project_request(app, project):
+    return Request(dict(type="http", app=app, headers=[], state={"scoped_project":project},
+                        path_params={"project_id":project["id"]}))
+
+
+def start_project(app, directory, waiting=None):
+    """The steps of a start for one project. What one of them raises stops this project only: it is in the log with the
+    project, no pass of it stands, and the follow-up loop starts it again (``unstarted``). Returns whether nothing
+    raised. ``waiting`` gets the project whose comparison takes longer than a start waits; without it, a thread resumes
+    its inspections."""
+    from backend.api.routes_project import _load_project_unfenced
+
+    project = None
+    try:
         project = _load_project_unfenced(directory)
-        if not runs.is_dir():
-            # A project that only answers the line has no inspections to resume, but its line records are
-            # compared with their whole history at the start all the same (and it answers "not ready" while
-            # that takes a while).
-            carried.start_check(project, stop=app.state.inspection_shutdown.is_set)
-            continue
-        request = Request(dict(type="http", app=app, headers=[], state={"scoped_project":project},
-                               path_params={"project_id":project["id"]}))
-        recover_staging(project)
+        runs = (directory / "v2" / "inspections").is_dir()
+        if runs:
+            recover_staging(project)
         # Decisions stored by an earlier version: find the ones repeated on a basis that no longer stands.
         # An ordinary start waits for it. The first start after an upgrade or a restore reads every
         # inspection again: the service then starts without waiting, the project answers "not ready"
         # with its progress (carried.require_ready), and its inspections resume when the check is done.
+        # A project that only answers the line has no inspections to resume, but its line records are
+        # compared with their whole history at the start all the same.
         check = carried.start_check(project, stop=app.state.inspection_shutdown.is_set)
-        if check is not None:
-            waiting.append((check, request, project))
-            continue
-        resume_inspections(app, request, project)
-    if waiting:
-        def follow():
-            for check, request, project in waiting:
-                check.join()
-                if app.state.inspection_shutdown.is_set():
-                    return
-                try:
-                    resume_inspections(app, request, project)
-                except Exception:
-                    logging.getLogger(__name__).exception("Inspections could not be resumed after the start check")
+        if not runs:
+            unstarted.settings(project)
+        elif check is None:
+            resume_inspections(app, project_request(app, project), project)
+        elif waiting is None:
+            resume_after(app, [(check, directory, project)])
+        else:
+            waiting.append((check, directory, project))
+    except Exception as exc:
+        unstarted.failed(directory, project, exc)
+        return False
+    return True
 
-        thread = threading.Thread(target=follow, name="StartCheckFollowUp", daemon=True)
-        decision_records.background(app, thread)  # waited for when the service stops
-        thread.start()
+
+def resume_after(app, waiting):
+    def follow():
+        for check, directory, project in waiting:
+            check.join()
+            if app.state.inspection_shutdown.is_set():
+                return
+            try:
+                resume_inspections(app, project_request(app, project), project)
+            except Exception as exc:
+                unstarted.failed(directory, project, exc)
+
+    thread = threading.Thread(target=follow, name="StartCheckFollowUp", daemon=True)
+    decision_records.background(app, thread)  # waited for when the service stops
+    thread.start()
 
 
 def resume_inspections(app, request, project):
     """At service start, after the project's carried decisions were checked: its watches resume, and so do
-    the inspections the last stop left unfinished."""
+    the inspections the last stop left unfinished. One whose file cannot be read stops no other
+    (``unstarted.inspection_unreadable``)."""
     # Look up all ids for this project once. The installation ledger is outside the
     # project folder and may be missing from a partial restore.
     with ledger()._connect() as jobs:
         registered = dict(jobs.execute(
             "SELECT id,state FROM jobs WHERE kind='inspection' AND project_key=?", (project["project_dir"],)))
-    deleted = deleted_run_ids(store.metadata(project)[0])
+    deleted = deleted_run_ids(unstarted.settings(project))
     for root in home(project).glob("[!.]*"):
         if root.name in deleted or root.is_symlink() or (root / "run.sqlite").is_symlink() or not (root / "run.sqlite").is_file():
             continue
         if root.name not in registered:
             app.state.unlinked_inspections.setdefault(project["project_dir"], set()).add(root.name)
             continue
-        with connection(root) as db:
-            # Make the decision log and assignments safe even before anyone opens a run.
-            # Old, unnumbered receipts have no per-photo decision ID to reconcile.
-            if not inspection_counts.ready(db) and db.execute(
-                    "select 1 from pragma_table_info('photos') where name='id'").fetchone():
-                inspection_counts.ensure(root)
-            # A watch resumes. So does an inspection that the last stop left unfinished: the photos it
-            # had not judged are processed now.
-            if (db.execute("select 1 from sqlite_master where name='watch_state'").fetchone()
-                    or registered[root.name] in ("accepted", "running", "stopping")):
-                launch(request, project, root)
+        try:
+            with connection(root) as db:
+                # Make the decision log and assignments safe even before anyone opens a run.
+                # Old, unnumbered receipts have no per-photo decision ID to reconcile.
+                if not inspection_counts.ready(db) and db.execute(
+                        "select 1 from pragma_table_info('photos') where name='id'").fetchone():
+                    inspection_counts.ensure(root)
+                # A watch resumes. So does an inspection that the last stop left unfinished: the photos it
+                # had not judged are processed now.
+                if (db.execute("select 1 from sqlite_master where name='watch_state'").fetchone()
+                        or registered[root.name] in ("accepted", "running", "stopping")):
+                    launch(request, project, root)
+        except Exception as exc:
+            unstarted.inspection_unreadable(project, root.name, exc)
 
 
 def work(request, project, root):
@@ -1781,9 +1807,15 @@ def list_inspections(project_id: str, request: Request,
                         raise not_found("검사 작업")
                     launch(request, project, root)
                     summary = status(root, project=project, check_state=state, tell_waiting=getattr(request.state, "tell_waiting", True))
-            except (ApiV2Error, sqlite3.OperationalError):
+            except ApiV2Error:
                 if (root / "run.sqlite").is_file():
                     raise
+                continue
+            except unstarted.UNREADABLE as exc:
+                if (root / "run.sqlite").is_file():
+                    if unstarted.passing(exc):
+                        raise
+                    unstarted.inspection_unreadable(project, jid, exc)   # the others are listed; the operation page names it
                 continue
             summary = _status_for_reader(summary, zone, state)
             items.append(dict(summary, archivedAt=info.get("at"), deletedAt=info.get("deletedAt"),
@@ -2006,18 +2038,23 @@ def current_verdicts(db, project, jid, items, *, ledger=None, asked_for=False):
         if item.get("needsReview"):
             pass_stops.put(item, True, SAID, ended=item["id"] in ended)   # it names its own reason
         elif item.get("secondCheck") in review_claims.UNCONFIRMED:
-            code = pass_stops.SECOND_PERSON
+            code = pass_stops.UNMATCHED if item["secondCheck"] == "unmatched" else pass_stops.SECOND_PERSON
             item.update(reasonCode=code, reasonMessage=reason_message(code))
             pass_stops.put(item, code, SAID)
         else:
             asked.append(item)
+    # A pass whose record cannot be matched waits for a decision of its own, by anybody who may decide the photo.
+    for item in passes:
+        if item.get("reasonCode") == pass_stops.UNMATCHED and not item.get("needsReview"):
+            item["settledPassAsks"] = True
     if not asked:
         return
     found = stopped_passes(db, project, jid, spec, [item["id"] for item in asked], ledger)
     for item in asked:
         if stop := found.get(item["id"]):
             pass_stops.put(item, stop, SAID).update(
-                {pass_stops.FIELD: stop}, reasonCode=stop["code"], reasonMessage=stop["message"])
+                {pass_stops.FIELD: stop}, reasonCode=stop["code"], reasonMessage=stop["message"],
+                **({"settledPassAsks": True} if stop["code"] == pass_stops.UNMATCHED and item.get("decision") else {}))
 
 
 def stopped_passes(db, project, jid, spec, pids, ledger=None):
@@ -2549,6 +2586,14 @@ def shown_photo(db, project, request, root, project_id, pid):
     return result
 
 
+def unmatched_pass(db, project, jid, spec, pid):
+    """Is the person's pass on this photo a re-check because its record cannot be matched
+    (``decision_records.unmatched``)? ``db``: the run with the ledger attached."""
+    row = db.execute("select body from mes.decisions where id=?", (f"{jid}-{pid}",)).fetchone()
+    record = decision_records.record_recovery.readable(row[0]) if row and spec.get("mode") != "sorting" else None
+    return record is not None and decision_records.unmatched(record, store.metadata(project)[0])
+
+
 def change_decision(request, project_id, jid, pid, decision, revision, expected_policy, override=False, *,
                     closure_reason=None, disagreement=False, settlement=None, opinion=None, visible_ms=None):
     root = context(request, jid)
@@ -2583,11 +2628,12 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         editable = details and (details["needsReview"] or details["sourceRun"])
         if decision is not None:
             # A pass of the model that is re-check now is a photo a person has to confirm, like any other.
-            # So is a settled pass that waits for one more person's good, for everybody whose good is not in it (J5).
+            # So is a settled pass that waits for one more person's good, for everybody whose good is not in it (J5), and,
+            # for everybody, a person's pass whose record cannot be matched.
             if not editable and not override and (previous is not None or row["verdict"] != "REVIEW" and not (
                     row["verdict"] == "OK" and stopped_passes(db, project, jid, spec, [pid], db))) and not (
-                    previous == "OK" and review_claims.settled_waiting_for(
-                        db, store.metadata(project)[0], jid, [pid], user)):
+                    previous == "OK" and (review_claims.settled_waiting_for(
+                        db, store.metadata(project)[0], jid, [pid], user) or unmatched_pass(db, project, jid, spec, pid))):
                 raise ApiV2Error(409, "already_decided", "확인 대기 중인 사진만 확정할 수 있습니다. 최신 판정을 확인하십시오.")
             if closure_reason and (not failed(row) or decision != "NG" or override):
                 raise ApiV2Error(422, "invalid_closure", "처리하지 못한 사진만 사유를 남겨 불합격으로 마감할 수 있습니다.")
@@ -2905,7 +2951,9 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                             item[key] = label(item[key])
                 reason = row["issue"] or ("legacy_model_inputs" if row["model_issue"] else row["returned"] or "changed_evidence")
                 hold_reason = (reason_message(reason) if blocked else
-                               None if sorting else reason_message("second_check_pending") if unconfirmed else
+                               None if sorting else reason_message(
+                                   pass_stops.UNMATCHED if checks.get(row["id"]) == "unmatched" else pass_stops.SECOND_PERSON
+                                   ) if unconfirmed else
                                stop["message"] if stop else None)
                 if row["model_issue"] and not blocked and item.get("decision"):
                     item["reason"] = reason_message("legacy_model_reviewed")

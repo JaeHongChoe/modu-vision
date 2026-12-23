@@ -35,6 +35,7 @@ from .original_input import INPUT_GUIDANCE
 
 BEHIND = "record_behind"                 # the inspection and the ledger differ, or the inspection is the older one
 DAMAGED = "record_damaged"               # the ledger row could not be read and could not be written again
+UNMATCHED = "record_unmatched"           # the row can be read, and its history or its second check says nothing certain
 UNAVAILABLE = "inspection_unavailable"   # the inspection file, or the photo in it, is not there or cannot be read
 UNLINKED = "unlinked_reject"             # a reject somewhere cannot be linked to its picture
 SAID = ("event", "decision", "actor", "at")   # what makes two rows of a history the same action

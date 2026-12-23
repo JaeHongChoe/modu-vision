@@ -698,7 +698,7 @@ def held_by_upgrade(db, root):
     queued: any other photo was copied elsewhere, and a copy that is simply gone from another folder is
     not a pass that went on.
     """
-    from . import inspection
+    from . import inspection, inspection_evidence
     from .inspection_counts import INVALIDATED
 
     if not (db.execute("select 1 from main.sqlite_master where name='snapshots'").fetchone()
@@ -715,7 +715,7 @@ def held_by_upgrade(db, root):
                               where p.result is not null and p.id in ({INVALIDATED})
                               and p.id in (select pid from main.snapshots where copied=1)""").fetchall()
         for row in rows:
-            facts = json.loads(row["heldDetails"])
+            facts, _ = inspection_evidence.interpreted(row["heldDetails"])
             before = {key: value for key, value in facts.items()
                       if key not in ("inputIssue", "modelInputIssue", "needsReview")}
             item = inspection.values({key: row[key] for key in row.keys() if key != "heldDetails"})
@@ -932,15 +932,29 @@ def _landed_late(project, row, moved, known_pass):
     settle(project, retry=True, wait=0)
 
 
+def _damaged(root):
+    from . import unstarted
+
+    try:
+        with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+            db.execute("select 1 from run limit 1").fetchone()
+            db.execute("select 1 from photos limit 1").fetchone()
+        return False
+    except sqlite3.Error as exc:
+        return not unstarted.passing(exc)
+
+
 @contextmanager
-def _open(project, run, *, write=False):
+def _open(project, run, *, write=False, listed=False):
     """``(connection with the ledger attached, the inspection's folder or None when it is deleted)``. ``write``: nobody
-    can change a verdict until this ends (rule C5): the project lock, and the write locks of both stores."""
+    can change a verdict until this ends (rule C5): the project lock, and the write locks of both stores. ``listed``: the
+    list of the ledger says where the file lies. Then an inspection whose file is damaged is asked as little as a deleted
+    one: none of its passes stands (``carried.follows``), and its files leave the pass folder."""
     from . import inspection
 
     directory, root = store.v2_dir(project), inspection.home(project) / run
     with store.project_lock(project) if write else nullcontext():
-        if root.is_symlink() or not (root / "run.sqlite").is_file():
+        if root.is_symlink() or not (root / "run.sqlite").is_file() or listed and _damaged(root):
             with decision_records.connection(directory) as db:
                 if write:
                     db.execute("begin immediate")
@@ -956,7 +970,8 @@ def _open(project, run, *, write=False):
 
 def _settle_file(project, row):
     """Move one queued file to where its record belongs. True: the verdict changed meanwhile, go on."""
-    with _open(project, row["run"]) as (db, root):
+    listed = bool(row["published"])
+    with _open(project, row["run"], listed=listed) as (db, root):
         now = _standing(project, db, root, _settings(project), row["run"], row["pid"])
         place_unknown = row["label"] is None and row["actor"] in (None, "server") and _no_place(db, root, row)
     known_pass = row["label"] == PASS
@@ -974,7 +989,7 @@ def _settle_file(project, row):
     moved = _bounded(project, {**row, "target": None if now.label == PASS else now.label}, known_pass)
     if moved[0] == PENDING:
         return False
-    with _open(project, row["run"], write=True) as (db, root):
+    with _open(project, row["run"], write=True, listed=listed) as (db, root):
         return _record(project, db, root, row, moved, known_pass)
 
 
@@ -1136,12 +1151,18 @@ def _unfinished(project, directory, run, snapshot, folder, stage, at, pid, name)
     return True
 
 
+def starting(project):
+    """The whole list is still to be compared, as after a start."""
+    with _guard:
+        _starting.add(str(store.v2_dir(project)))
+
+
 def _compare_due(project):
     """The whole list once after a start; otherwise the files whose record says pass, whoever gave it, and never for more
     than a twentieth of the time. The comparison of the start also gives the files of an earlier version, which left out
     a person's pass, their ``depends``; it is still to be made until it ran once with the settings read. A start that
     cannot read them takes every pass out of the pass folder first."""
-    from . import pass_stops
+    from . import pass_stops, unstarted
 
     key, state = str(store.v2_dir(project)), _settings(project)
     with _guard:
@@ -1152,6 +1173,8 @@ def _compare_due(project):
         try:
             if state is None:
                 pass_stops.settings_round(project, start=True)
+                if unstarted.unlisted(project):
+                    listed = list_receipts(project, {})
             else:   # not before: while a first start converts the settings they cannot be read, and no file may move for that
                 listed = list_receipts(project, state)
             done = _compare(project, state, "1", again=state is not None, listed=listed)

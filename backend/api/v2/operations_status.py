@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
-from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, notice_follow, photo_pages, routes, store
+from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, notice_follow, photo_pages, routes, store, unstarted
 from .model_kind import active_model
 from . import watch
 from .errors import ApiV2Error, not_found
@@ -333,6 +333,8 @@ class OperationsStatus(BaseModel):
     unlinkedRejects: UnlinkedRejects | None = None
     # The newest changes that concerned many records at once.
     passesChanged: list[PassesChanged] = Field(default_factory=list)
+    # The project cannot be started or read (nothing else is known then but ``passCopyIssues``), or an inspection cannot.
+    stopped: unstarted.StoppedProject | None = None
 
 
 class InputStoppedNotice(BaseModel):
@@ -457,8 +459,20 @@ def save_reviewed_criterion(project_id: str, request: Request, body: ReviewedCri
     return designation.save_pass_criterion(project_id, request, body)
 
 
+def _copies_of_stopped(project):
+    from . import live_copies
+
+    try:
+        return live_copies.issues(project)
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, ApiV2Error):
+        return None   # the ledger is damaged as well: the reason of the project says what to do
+
+
 @router.get("/operations-status", openapi_extra=policy("read"))
 def operations_status(project_id: str, request: Request) -> OperationsStatus:
+    if stopped := getattr(request.state, "project_stopped", None):
+        return OperationsStatus(activeModelId=None, watches=[], lineKeys=[], stopped=stopped,
+                                passCopyIssues=_copies_of_stopped(request.state.scoped_project))
     project = routes._project(request)
     state = catalog_state(project)
     result = status(project, state=state)
@@ -491,6 +505,8 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
     if reset := state.get("minimumReset"):
         result["minimumReset"] = dict(at=reset["at"], previousMinimum=reset["previous"], minimum=reset["value"],
                                       message=reset["reason"], passedEarlier=reset.get("passedEarlier", 0))
+    if unstarted.unreadable_inspections(project):
+        result["stopped"] = unstarted.notice(project, unstarted.INSPECTIONS, getattr(request.state, "team_actor", None))
     if hasattr(request.app.state, "team_accounts"):
         from .lifecycle import backup_timer_enabled
         result["backupScheduleRequired"] = not backup_timer_enabled()

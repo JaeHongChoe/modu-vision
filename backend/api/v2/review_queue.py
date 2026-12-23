@@ -192,7 +192,8 @@ def identity(request):
 
 
 # The queue needs neither the model policy nor the potentially large region arrays.
-_QUEUE_FIELDS = ("name", "verdict", "reasons", "trial", "sorting", "prediction", "modelVerdict", "humanVerdict")
+_QUEUE_FIELDS = ("name", "verdict", "reasons", "trial", "sorting", "prediction", "modelVerdict", "humanVerdict",
+                 "source", "decisionSourceRun", "carriedDecision")
 
 
 # Which line records a person can decide is one rule (line_inference.confirmation_basis). With it: who
@@ -264,20 +265,27 @@ def _inspection_snapshot(db, *, second_checks, only_line=False):
                     THEN coalesce(CASE WHEN json_extract(body,'$.overrideHistory[#-1].event') IN ('undo','disagreement') THEN (
                         -- After an undo or a disagreement, the decision it let stand (decision_records.checked_entry).
                         SELECT value FROM json_each(body,'$.overrideHistory')
-                        WHERE json_extract(value,'$.stands') ORDER BY key DESC LIMIT 1) END,
+                        WHERE CASE WHEN type='object' THEN json_extract(value,'$.stands') END ORDER BY key DESC LIMIT 1) END,
                         json_extract(body,'$.overrideHistory[#-1]')) END AS latest,
                json_extract(body,'$.name') AS name, json_extract(body,'$.partId') AS part,
                {_LINE_COLUMNS},
                json_extract(body,{paths}) AS summary,
-               -- A person's pass whose history holds a manager's settlement: checked by who stands behind it (J5).
-               CASE WHEN json_extract(body,'$.source')!='api' AND json_extract(body,'$.humanVerdict')='OK' AND EXISTS (
-                    SELECT 1 FROM json_each(body,'$.overrideHistory')
-                    WHERE json_extract(value,'$.event')='settlement') THEN body END AS settled
+               -- A pass that is looked at with its whole record: one with an entry nobody can read
+               -- (decision_records.unmatched), whether the two-person check is on or off; with the check on, a person's
+               -- pass whose history holds a manager's settlement (checked by who stands behind it, J5) or ends in no
+               -- entry of a decision.
+               CASE WHEN json_extract(body,'$.source')!='api' AND json_extract(body,'$.verdict')='합격' AND (
+                    {decision_records.ILLEGIBLE}
+                    OR ? AND json_extract(body,'$.humanVerdict')='OK' AND (
+                        json_type(body,'$.overrideHistory[#-1]') IS NOT 'object'
+                        OR EXISTS (SELECT 1 FROM json_each(body,'$.overrideHistory')
+                                   WHERE CASE WHEN type='object' THEN json_extract(value,'$.event') END='settlement')))
+                    THEN body END AS whole
         FROM mes.decisions
         WHERE (source='api' AND basis IS NOT NULL AND json_extract(body,'$.verdict')='재검')
            OR (source!='api' AND (json_extract(body,'$.verdict')='재검'
                OR (? AND json_extract(latest,'$.event')='decision')
-               OR (? AND settled IS NOT NULL)))""", (second_checks, second_checks))
+               OR whole IS NOT NULL))""", (second_checks, second_checks))
     _unreadable_photos(db)
     db.execute("DETACH DATABASE mes")
 
@@ -396,17 +404,17 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                         db.execute("INSERT INTO legacy_ranks VALUES(?,?,?,?)", (did, run_id, pid, score))
             records = db.execute("""SELECT d.id, summary, latest,
                        CASE WHEN d.audit THEN NULL WHEN l.id IS NULL THEN d.score ELSE l.score END AS rank_score,
-                       d.settled
+                       d.whole
                 FROM review_items d LEFT JOIN legacy_ranks l ON d.id=l.id WHERE d.source!='api'
                 ORDER BY rank_score DESC NULLS FIRST, coalesce(l.run,d.run), coalesce(l.pid,d.pid), d.id""")
-            for did, summary, latest, score, settled in records:
+            for did, summary, latest, score, whole in records:
                 d = dict(zip(_QUEUE_FIELDS, json.loads(summary)))
                 d["overrideHistory"] = [json.loads(latest)] if latest else []
                 run, pid = _run_photo(did)
                 if run in unavailable:
                     continue
                 root = inspection.home(project) / run
-                if not (root / pid).is_file() or not (d["verdict"] == "재검" or d["overrideHistory"]):
+                if not (root / pid).is_file() or not (d["verdict"] == "재검" or d["overrideHistory"] or whole):
                     continue
                 if run not in run_names:
                     path = root / "run.sqlite"
@@ -425,10 +433,16 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     fields["trial"] = True
                 if run in sorting_runs and not d.get("sorting"):
                     decision_records.sorting_result(d)
-                if d["verdict"] != "재검" and settled is not None:
+                record = json.loads(whole) if whole else dict(d, runId=run, rowId=int(pid))
+                if decision_records.unmatched(record, state):
+                    # Nobody's second word can end this pass: it waits for a decision of its own, by anybody who may
+                    # decide the photo (its first person too), and the reason says why.
+                    code = decision_records.record_recovery.UNMATCHED
+                    yield row("inspection", did, **fields, reason=code, reasonText=reason_message(code))
+                    continue
+                if d["verdict"] != "재검" and whole:
                     # J5: a settled pass that fewer than two people stand behind waits for a person's own decision;
                     # not of one whose good already stands on it.
-                    record = json.loads(settled)
                     if (decision_records.settled_check(record, state) in review_claims.UNCONFIRMED
                             and actor not in decision_records.settled_goods(record, state)):
                         yield row("inspection", did, **fields)

@@ -867,6 +867,20 @@ export const overview = {
     noPhoto: '사진이 보관되지 않은 기록입니다. 부품을 직접 확인한 뒤 판정하십시오.',
     more: (count: number) => `그 밖에 ${num(count)}장이 더 있습니다.`,
   },
+  /** 서버가 시작하지 못했거나 읽을 수 없는 프로젝트, 읽을 수 없는 검사 (stopped). 할 일은 서버 문장이 말한다 */
+  stopped: {
+    title: {
+      project_settings_unreadable: '프로젝트 설정을 읽을 수 없습니다',
+      project_not_started: '서버가 시작하지 못한 프로젝트입니다',
+      inspections_unreadable: '읽을 수 없는 검사가 있습니다',
+    },
+    body: (message: string, since: string | null) =>
+      since ? `${message} (${since}부터)` : message,
+    inspections: (ids: readonly string[]) =>
+      `검사 번호 ${ids.slice(0, 3).join(', ')}${ids.length > 3 ? ` 외 ${num(ids.length - 3)}건` : ''}`,
+    /** 이 프로젝트에서 일하는 사람인지 서버가 지금 알 수 없을 때 */
+    unnamed: '이름을 확인할 수 없는 프로젝트',
+  },
   passCopy: {
     title: '합격을 거둔 사진의 사본을 확인하십시오',
     /** 없어진 사본은 없고, 판정에 맞는 폴더로 옮기지 못한 사본만 있을 때 */
@@ -874,7 +888,7 @@ export const overview = {
     /** 프로젝트 설정을 읽을 수 없어 합격 사본을 모두 재검 폴더로 옮겼을 때 */
     titleUnread: '프로젝트 설정을 읽을 수 없어 합격 사본을 재검 폴더로 옮겼습니다',
     unread: (since: string | null) =>
-      `${since ? `${since}부터 ` : ''}프로젝트 설정을 읽을 수 없어 합격 폴더의 사본을 재검 폴더로 옮겼습니다. 서버가 1분마다 다시 확인하며, 설정을 다시 읽으면 합격인 사진의 사본은 합격 폴더로 돌아갑니다.`,
+      `${since ? `${since}부터 ` : ''}프로젝트 설정을 읽을 수 없어 합격 폴더의 사본을 재검 폴더로 옮겼습니다. 관리자가 백업에서 프로젝트 설정을 복원해야 합니다. 서버가 1분마다 다시 확인하며, 설정을 다시 읽으면 합격인 사진의 사본은 합격 폴더로 돌아갑니다.`,
     missing: (count: number) =>
       `합격 판정을 거둔 사진 ${num(count)}장의 사본이 판정별 복사 폴더의 합격 폴더에 없습니다. 다음 공정에서 이미 가져갔을 수 있으니 해당 부품을 확인하십시오.`,
     waiting: (count: number) =>
@@ -1051,8 +1065,10 @@ export const overview = {
     partialTrial: (n: number) => `읽은 기록 중 비운영 검사 ${ko(n)}장을 제외했습니다.`,
     empty: '오늘 기록된 판정이 없습니다.',
     failed: '오늘 판정을 불러오지 못했습니다.',
-    summaryUnavailable:
-      '내용을 확인할 수 없는 판정이 있어 오늘 합계를 표시하지 않습니다. 관리자에게 프로젝트와 날짜를 알려 기록 점검을 요청하십시오.',
+    /** 해석할 수 없는 이력이 있는 기록은 재검으로 세고 번호를 말한다 */
+    unreadable: (n: number) =>
+      `판정 이력을 해석할 수 없는 사진 ${ko(n)}장을 재검으로 셌습니다. 검사를 열어 다시 판정하십시오.`,
+    unreadableList: '판정 이력을 해석할 수 없는 사진의 결정 번호',
     unavailable: '이 서버는 결정 기록을 제공하지 않아 오늘의 판정 수를 표시할 수 없습니다.',
     records: '기록 보기',
   },

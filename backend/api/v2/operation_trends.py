@@ -503,7 +503,7 @@ def operation_trends(project_id: str, request: Request,
                 f"""select d.body, {", ".join("f." + column for column in COLUMNS)}
                     from mes.trend_facts f join mes.decisions d on d.id=f.id
                    where f.q>=? and f.q<? and f.final='P' and f.trial=0 and f.human='OK'
-                   and (? or json_extract(d.body,'$.source')='api')""",
+                   and (? or json_extract(d.body,'$.source')='api' or {decision_records.ILLEGIBLE.replace("body", "d.body")})""",
                 (lower, upper, review_claims.checking(checks))):
             if decision_records.pass_held(json.loads(body), checks) is None:
                 continue

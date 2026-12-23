@@ -85,6 +85,7 @@ def forget(case, sent=PASS):
             db.execute(f"drop trigger mes.{name}")
         for name, in db.execute("select name from mes.sqlite_master where type='table' and name like 'notice_%'").fetchall():
             db.execute(f"drop table mes.{name}")
+    decision_records.forget(case.receiver.directory)   # an upgrade is another process: it has not opened this ledger yet
     notice_follow._seen.clear()
     case.receiver.sent[:] = [dict(decisionId=case.record_id, verdict=sent, noticeRevision=1)]
 
