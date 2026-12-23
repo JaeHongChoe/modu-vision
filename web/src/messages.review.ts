@@ -82,6 +82,10 @@ export const reviewFlow = {
   keyHint: { pass: 'P', fail: 'F' },
   decidedLine: (decision: string, who: string | null, time: string | null) =>
     `확정함: ${decision}${who ? ` · ${who}` : ''}${time ? ` · ${time}` : ''}`,
+  /** 지금은 재검인 합격: 재검으로 확정한 사람은 없다. 그 사람이 한 말을 적는다. */
+  saidLine: (decision: string, who: string | null, time: string | null) =>
+    `${decision}으로 판정함${who ? ` · ${who}` : ''}${time ? ` · ${time}` : ''}`,
+  waitingPass: '한 사람이 합격으로 판정했습니다. 다른 사람이 확인할 때까지 재검입니다.',
   notDecidable: '아직 검사 결과가 없어 판정을 확정할 수 없습니다.',
   failedSort: '처리하지 못한 사진은 종류를 확정할 수 없습니다.',
   failedPass: '처리하지 못한 사진은 합격으로 확정할 수 없습니다.',
@@ -133,6 +137,7 @@ export const reviewFlow = {
   secondFailed: '두 사람 확인 상태를 불러오지 못했습니다.',
   secondChanged: '서버의 판정이 바뀌었습니다. 목록에서 현재 판정을 확인하십시오.',
   savedTeam: '다른 사람이 확인합니다. 의견이 갈리면 재검으로 돌아갑니다.',
+  savedWaiting: '다른 사람도 합격으로 판정하면 합격이 되고, 의견이 갈리면 재검으로 남습니다.',
   agreedTeam: '다른 사람이 이 판정에 동의했습니다.',
   overturned: '모델 판단과 다르게 확정',
   remaining: (n: number) => (n === 0 ? '남은 재검 없음' : `남은 재검 ${num(n)}장`),
@@ -159,6 +164,15 @@ export const reviewFlow = {
     note: '처리 불가 사유를 적고 ‘불합격으로 마감’을 누르면 사유와 담당자, 시각을 서버에 기록합니다.',
     line: (reason: string) => `처리 불가 사유 · ${reason}`,
   },
+  /** 사진 없이 남은 기록을 닫기. 볼 사진이 없으므로 판정이 아니다. */
+  handled: {
+    title: '사진이 없는 기록',
+    reason: '부품 처리 내용',
+    submit: '처리 완료로 닫기',
+    note: '사진이 없어 판정할 수 없습니다. 부품을 어떻게 처리했는지 적고 ‘처리 완료로 닫기’를 누르십시오. 합격이나 불합격으로 세지 않고 검사하지 못한 사진으로 남깁니다.',
+    line: (note: string) => `부품 처리 내용 · ${note}`,
+    by: (who: string, when: string | null) => `${who}${when ? ` · ${when}` : ''} 처리 완료로 닫음`,
+  },
 } as const;
 
 /** 검사 실행: 확인할 사진이 있을 때의 첫 블록과 접힘 */
@@ -171,7 +185,7 @@ export const runStart = {
       ? '사진을 한 장씩 보고 종류를 확정합니다.'
       : '재검 사진을 한 장씩 확인합니다.';
     const closure = hasProcessingFailure
-      ? ' 처리 불가로 재검에 들어온 사진은 사유를 적어 불합격으로만 마감할 수 있습니다.'
+      ? ' 처리 불가로 재검에 들어온 사진은 사유를 적어 불합격으로만 마감할 수 있습니다. 사진이 없는 기록은 부품 처리 내용을 적고 닫습니다.'
       : '';
     return `${task}${closure} 판정은 즉시 서버에 기록됩니다.`;
   },

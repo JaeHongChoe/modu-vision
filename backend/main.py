@@ -130,11 +130,23 @@ class ProjectContextMiddleware:
         selection = path in {'/api/project/create', '/api/project/open', '/api/project/restore'}
         # /api/v2 names its project in the path; client project/context headers are ignored there (backend/api/v2/scope.py).
         v2_project = v2_path_project_id(path) if scope['type'] == 'http' else None
+        async def readable(project):
+            """Only people who may open the project learn more than that it was not found."""
+            if not state.get('team_actor'):
+                return True
+            from backend.api.v2.access import visible
+            from starlette.concurrency import run_in_threadpool
+            return project['id'] == v2_project and await run_in_threadpool(visible, project, state['team_actor'])
         async def reject(exc):
             if scope['type'] == 'websocket':
                 await send({'type': 'websocket.close', 'code': 1008})
             elif v2_project is not None:
                 from backend.api.v2.scope import not_found_body
+                from backend.api.routes_project import IncompleteProject
+                if isinstance(exc, IncompleteProject) and await readable(exc.project):
+                    await JSONResponse(dict(code='project_incomplete', message=exc.detail),
+                                       status_code=exc.status_code)(scope, receive, send)
+                    return
                 await JSONResponse(not_found_body(), status_code=404)(scope, receive, send)
             else:
                 await JSONResponse({'detail': exc.detail}, status_code=exc.status_code)(scope, receive, send)
@@ -155,11 +167,8 @@ class ProjectContextMiddleware:
                 if project is None:
                     identifier = v2_project or (explicit.project_id if explicit else headers.get('x-vision-project'))
                     project = registry.local_project(identifier, HTTPConnection(scope),workspace_id=explicit.workspace_id if explicit else None) if identifier else get_current_project(HTTPConnection(scope))
-                if v2_project and state.get('team_actor'):
-                    from backend.api.v2.access import visible
-                    from starlette.concurrency import run_in_threadpool
-                    if not await run_in_threadpool(visible, project, state['team_actor']):
-                        raise HTTPException(404, 'Unknown project')
+                if v2_project and not await readable(project):
+                    raise HTTPException(404, 'Unknown project')
                 if explicit and explicit.project_id != project['id']:
                     raise HTTPException(403, 'Explicit context project is not authorized')
                 registry.register_project(project)
@@ -474,6 +483,8 @@ def _admitted_create_app(project_dir: Optional[str] = None, shared_auth_dir: Opt
         except (ValueError, TypeError) as exc:
             raise ValueError("MODU_BROWSER_ORIGINS must be a JSON array of exact HTTPS origins") from exc
     app.add_middleware(CORSMiddleware, **cors_options)
+    from backend.api.read_requests import ReadRequestMiddleware
+    app.add_middleware(ReadRequestMiddleware)
 
     # A health readback is data only and uses the existing process capability.
     # Health check endpoint strictly conforming to PROJECT.md line 144

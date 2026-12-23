@@ -213,6 +213,8 @@ export interface ServerEvaluation {
   operatingEvidence?: Record<string, unknown> | null;
   /** 분류 모델이 본 곳을 물을 수 있는 검증·시험 사진 (그 모델이 지도를 만들 수 있을 때만) */
   explanationPhotos?: ModelResultsResponse['explanationPhotos'];
+  /** 저장한 평가가 검사와 다른 방향으로 읽은 사진 (이전에 평가한 분류 모델에만) */
+  evaluationOrientation?: ModelResultsResponse['evaluationOrientation'];
 }
 
 export interface ServerJudgment {

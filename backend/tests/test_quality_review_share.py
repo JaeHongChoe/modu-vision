@@ -94,12 +94,14 @@ def test_crossfit_cutoff_respects_target_and_independent_training_groups():
 
 
 def test_live_operating_evidence_is_scoped_to_requested_model(monkeypatch, tmp_path):
-    from backend.api.v2 import routes
+    from backend.api.v2 import evaluation_orientation, routes
     from backend.api.v2.store import miss_rate_target as store_target
     from backend.engine import getitune_runtime
     target = {"missRateTarget": .05}
     monkeypatch.setattr(routes.store, "read_state", lambda project: target)
     monkeypatch.setattr(getitune_runtime, "classifier", lambda model_id, root: model_id)
+    # These stand-in projects have no folder; which way round the evaluation read its photos is tested elsewhere.
+    monkeypatch.setattr(evaluation_orientation, "stands", lambda project, model_id: True)
     def facts(model, state):
         assert model == "designated"
         return dict(independentDefects=12, independentMisses=0, missRateUpper95=.04,

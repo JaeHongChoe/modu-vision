@@ -32,7 +32,7 @@ def test_replay_after_criterion_hold(reviewers, line, monkeypatch):
     _, send = line
     enable_scoring(monkeypatch, project)
     assert send("prior").raise_for_status().json()["verdict"] == "합격"
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 1})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 30, "missed": 1})
     assert send("new").raise_for_status().json()["verdict"] == "재검"
     again = send("prior")
     assert again.status_code in (200, 409)

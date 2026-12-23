@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 import { useRoutingForecast, type RoutingForecast } from '../../api/routingForecast';
 import { result2 } from '../../messages.result2';
 import { common } from '../../messages';
+import { record } from '../../messages.record';
 import { classReview, routing as M } from '../../messages.routing';
 import { evidence as E, routingHold } from '../../messages.evidence';
 import '../../styles/routing.css';
@@ -66,6 +67,11 @@ export function ReviewFigure({
             </span>
           )}
         </span>
+      ) : f?.evaluationOrientation ? (
+        <>
+          <strong className="decision-num">{record.reevaluateFirst}</strong>
+          <span className="decision-sub">{record.reevaluateWhy(f.evaluationOrientation)}</span>
+        </>
       ) : f?.holdReason === 'normal_label_changed' ||
         f?.regionHold === 'inspection_region_normal_changed' ? (
         <>
@@ -196,6 +202,12 @@ export function ForecastView({
         : daily.source === 'recent'
           ? M.daily(daily.toPerson, daily.photos, afterDesignation)
           : M.dailyExample(daily.toPerson, daily.photos, afterDesignation));
+  // 지정 창은 위에서 같은 말을 이미 한다.
+  const orientationNote = f.evaluationOrientation && variant !== 'dialog' && (
+    <>
+      <strong>{record.reevaluateFirst}.</strong> {record.reevaluateWhy(f.evaluationOrientation)}
+    </>
+  );
   const regionNote = (f.regionMismatch || f.regionHold) && (
     <>
       {variant !== 'summary' &&
@@ -213,14 +225,14 @@ export function ForecastView({
     </>
   );
   if (variant === 'summary')
-    return regionNote || dailyText ? (
+    return orientationNote || regionNote || dailyText ? (
       <p className="routing-summary" data-testid="routing-forecast">
         {!regionNote && !gap && daily && (
           <span className="small muted">
             {daily.source === 'recent' ? M.volumeRecent(daily.days) : M.volumeExample} ·{' '}
           </span>
         )}
-        {regionNote ?? dailyText}
+        {orientationNote || regionNote || dailyText}
         {!regionNote &&
           !all &&
           !gap &&
@@ -243,6 +255,7 @@ export function ForecastView({
       <h3 id={titleId} className="h4">
         {M.title}
       </h3>
+      {orientationNote && <p className="routing-daily">{orientationNote}</p>}
       {regionNote ? (
         <p className="routing-daily">{regionNote}</p>
       ) : gap ? (

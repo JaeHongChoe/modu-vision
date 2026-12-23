@@ -1,7 +1,7 @@
 """Decode the exported YOLOX candidates and evaluate in original photo coordinates."""
 
 from datetime import datetime, timezone
-from functools import cached_property, lru_cache
+from functools import cached_property
 import hashlib
 import json
 import os
@@ -13,25 +13,25 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from backend.engine import model_files
 from backend.engine.checkpoint_paths import trusted_job_dir
-
 
 from backend.engine.getitune_portable import detect, iou, rect, MAX_BOXES
 
 
-@lru_cache(maxsize=64)
-def _digest(files):
-    """One digest for ``((path, modified, size), ...)``. A changed file has another key, so it is read again."""
-    total = hashlib.sha256()
-    for name, _, size in files:
-        total.update(f"{Path(name).name}:{size}:".encode())
-        with open(name, "rb") as stream:
-            while chunk := stream.read(1 << 20):
-                total.update(chunk)
-    return total.hexdigest()
+INPUT = "getitune-input.json"
+# The evaluation at the model's own threshold is a file of the model (``model_files.SETTINGS``), the other one is not.
+OWN_EVALUATION, OTHER_EVALUATION = "detection_evaluation.json", "detection_evaluation_override.json"
+TRAINING_ONLY = {".pt", ".pth", ".ckpt"}  # no session of a detector reads them
+
+
+def _digest(evaluation):
+    return hashlib.sha256(json.dumps(evaluation, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 class Detector:
+    files = None  # model_files.ModelFiles once bound
+
     def __init__(self, project, model_id):
         models = Path(project["models_dir"]).resolve()
         root = trusted_job_dir(model_id, project_models_dir=models)
@@ -42,12 +42,14 @@ class Detector:
                 raise ValueError("모델 파일을 확인하십시오.")
         self.root = root
         self.project = project
-        self.meta = json.loads((root / "model_meta.json").read_text(encoding='utf-8'))
+        self.meta = model_files.settings(root / "model_meta.json")
 
     @property
     def overflow_score(self):
-        """The overflow score of the last photo this thread predicted: line photos may share one detector."""
-        return getattr(self._calls(), "overflow_score", None)
+        """The overflow score of the last photo this thread predicted: line photos may share one detector.
+
+        AttributeError where this thread predicted none: None means "within the box limit", which nobody checked."""
+        return self._calls().overflow_score
 
     @overflow_score.setter
     def overflow_score(self, value):
@@ -55,6 +57,15 @@ class Detector:
 
     def _calls(self):
         return self.__dict__.setdefault("_per_thread", threading.local())
+
+    def load_files(self, files):
+        """Judge from these bytes only: the settings and every session are taken from them now."""
+        from .enhancement_runtime import from_files
+        self.meta = files.json("model_meta.json")
+        self.session = files.session("detector.onnx")
+        if "orientation.onnx" in files:
+            self.orientation = files.session("orientation.onnx")
+        self.enhancement = from_files(files, self.meta)
 
     @cached_property
     def session(self):
@@ -86,23 +97,33 @@ class Detector:
         return boxes
 
     def identity(self):
-        """The model files and the photo list its training froze: what a measurement speaks for."""
-        paths = [self.root / name for name in ("detector.onnx", "orientation.onnx", "model_meta.json", "getitune-input.json")]
-        return _digest(tuple((str(path), path.stat().st_mtime_ns, path.stat().st_size) for path in paths if path.is_file()))
+        """What a measurement of this detector speaks for: the files that judge a photo (``model_files``), without the
+        evaluation itself, and the photo list its training froze. None when it cannot be said."""
+        files = self.files or model_files.bundle(self.root)
+        found = files.digests if files is not None else model_files.digests(self.root)
+        if found is None:
+            return None
+        judging = {name: digest for name, digest in found.items()
+                   if name != OWN_EVALUATION and Path(name).suffix not in TRAINING_ONLY}
+        return model_files.digest_of({**judging, INPUT: model_files.file_digest(self.root / INPUT)})
 
     def _evaluation_path(self, cutoff):
         from backend.api.v2.verdict import detection_threshold
-        path = self.root / ("detection_evaluation.json" if cutoff == detection_threshold(self.meta)
-                            else "detection_evaluation_override.json")
+        path = self.root / (OWN_EVALUATION if cutoff == detection_threshold(self.meta) else OTHER_EVALUATION)
         if path.is_symlink():
             raise ValueError("평가 파일을 확인하십시오.")
         return path
 
     def _read_evaluation(self, cutoff):
+        """The stored evaluation at this cutoff on the photos the training kept apart for it, or None.
+
+        The one at the model's own threshold is a file of the model: it comes from the files in force."""
         path = self._evaluation_path(cutoff)
-        if not path.is_file():
-            return None
-        saved = json.loads(path.read_text(encoding="utf-8"))
+        if path.name == OWN_EVALUATION:
+            text = model_files.stored(path)
+        else:
+            text = path.read_text(encoding="utf-8") if path.is_file() else None
+        saved = json.loads(text) if text is not None else {}
         same = (saved.get("inclusiveCutoff") and saved.get("confidenceThreshold") == cutoff
                 and (saved.get("split") == "test" or not self._recipe().get("heldOutRows")))
         return saved if same else None
@@ -110,11 +131,30 @@ class Detector:
     def unchanged(self):
         """Whether the model files are those the evaluation at the end of the training measured.
 
-        Models of earlier versions carry no digest there and are taken as they are."""
-        from backend.api.v2.verdict import detection_threshold
-        path = self._evaluation_path(detection_threshold(self.meta))
-        trained = json.loads(path.read_text(encoding="utf-8")).get("measuredWith") if path.is_file() else None
-        return trained in (None, self.identity())
+        It asks what the evaluation is worth, not whether a pass may leave: that is ``model_binding.pass_stop``.
+        Models of earlier versions carry no identity there and are taken as they are."""
+        text = model_files.stored(self.root / OWN_EVALUATION)
+        trained = json.loads(text).get("measuredWith") if text is not None else None
+        return trained is None or model_files.same(trained, self.identity())
+
+    def measurement(self):
+        """The digest of the evaluation kept at another cutoff when these files made it, or None. ``model_binding``
+        notes it in the project record of the operating model."""
+        path = self.root / OTHER_EVALUATION
+        if path.is_symlink() or not path.is_file():
+            return None
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        return _digest(saved) if model_files.same(saved.get("measuredWith"), self.identity()) else None
+
+    def _usable(self, saved):
+        """May this evaluation at another cutoff than the model's own be used?
+
+        Its file is no part of the identity of the model, so for the operating model the project record has to know it."""
+        from backend.api.v2 import model_binding, store
+        if not model_files.same(saved.get("measuredWith"), self.identity()):
+            return False
+        operating = model_binding.recorded(store.metadata(self.project)[0], self.root.name)
+        return not operating or operating.get("measurement") == _digest(saved)
 
     def recorded_evaluation(self, override=None):
         """The evaluation already measured at this cutoff, by these files, on the photos of the training, or None.
@@ -126,27 +166,57 @@ class Detector:
         saved = self._read_evaluation(cutoff)
         if saved is None or not self.unchanged():
             return None
-        return saved if cutoff == detection_threshold(self.meta) or saved.get("measuredWith") == self.identity() else None
+        return saved if cutoff == detection_threshold(self.meta) or self._usable(saved) else None
 
-    def saved_evaluation(self, override=None):
+    def saved_evaluation(self, override=None, *, finish=False):
+        """The evaluation at the model's own threshold is a file of the model and belongs to its identity: it is
+        written once, before the model is designated, and never again while the model is the operating one. For
+        another threshold setting the counts that decide are kept in the project record (``model_binding``)."""
+        from backend.api.v2 import model_binding, store
         from backend.api.v2.verdict import detection_threshold
         cutoff = detection_threshold(self.meta, override)
+        own = cutoff == detection_threshold(self.meta)
         path = self._evaluation_path(cutoff)
+        files = model_files.bundle(self.root)
+        if files is not None:
+            if own:
+                # Nothing that was evaluated counts as nothing found: it opens no pass.
+                return self._read_evaluation(cutoff) or dict(
+                    countsComplete=False, confidenceThreshold=cutoff, inclusiveCutoff=True, perClass={})
+            if kept := model_binding.threshold_evaluation(self.project, self.root.name, cutoff, self, files):
+                return kept
         saved = self._read_evaluation(cutoff)
-        if saved and (cutoff == detection_threshold(self.meta) or saved.get("measuredWith") == self.identity()):
+        if saved and (own or self._usable(saved)):
             return saved
         result = self.evaluate(cutoff)
+        if own and not finish and model_binding.recorded(store.metadata(self.project)[0], self.root.name):
+            return result
         fd, temporary = tempfile.mkstemp(dir=self.root)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 json.dump(result, stream, ensure_ascii=False)
+            if own:
+                try:
+                    os.link(temporary, path)  # another reader may have finished the same evaluation first: keep that one
+                    return result
+                except FileExistsError:
+                    if saved := self._read_evaluation(cutoff):
+                        return saved
+                except OSError:
+                    pass  # a file system without links
             os.replace(temporary, path)
         finally:
             Path(temporary).unlink(missing_ok=True)
+        if not own:
+            model_binding.note_measurement(self.project, self.root.name, _digest(result))
         return result
 
     def _recipe(self):
-        return json.loads((self.root / "getitune-input.json").read_text(encoding="utf-8"))
+        return json.loads((self.root / INPUT).read_text(encoding="utf-8"))
+
+    def finish_evaluation(self):
+        """The evaluation at the model's own threshold, made and kept when there is none yet."""
+        return self.saved_evaluation(finish=True)
 
     def evaluate(self, cutoff=None):
         """Measure the test photos when the training kept some apart, else the validation photos.

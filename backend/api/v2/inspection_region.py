@@ -18,6 +18,8 @@ Where the region applies:
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from functools import lru_cache
 from math import isfinite
@@ -176,12 +178,27 @@ def digest_of(region):
     return geometry.digest(region) if region else geometry.WHOLE_PHOTO
 
 
+_in_force = ContextVar("inspection_region_in_force", default=None)
+
+
+@contextmanager
+def using(region):
+    """Every prediction and preview inside this block applies ``region`` (None: the whole photo), read once before it."""
+    token = _in_force.set((region,))
+    try:
+        yield
+    finally:
+        _in_force.reset(token)
+
+
 def for_prediction(project, policy_state=None):
-    """The region a prediction applies: the one frozen with the run, else the current one."""
+    """The region a prediction applies: the one frozen with the run, the one of this answer, else the current one."""
     if project.get("task") not in SUPPORTED:
         return None
     if policy_state is not None and KEY in policy_state:
         return policy_state[KEY]
+    if held := _in_force.get():
+        return held[0]
     return store.metadata(project)[0].get(KEY)
 
 

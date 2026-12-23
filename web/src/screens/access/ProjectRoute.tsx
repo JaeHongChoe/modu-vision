@@ -557,7 +557,9 @@ function ReadOnlyInspectionPhoto({
   const viewUrl = useInspectionViewUrl(project.id, run.id);
   const info = useInspectionPhotoView(project.id, run.id, row.id);
   const view = info.isPending ? undefined : (info.data ?? null);
-  const src = view ? viewUrl(row.id, 'base', false) : (row.previewUrl ?? urls.image(row.id, false));
+  const src = view
+    ? viewUrl(row.id, 'base', false, view.photoContent)
+    : (row.previewUrl ?? urls.image(row.id, false));
   const [state, setState] = useState<'loading' | 'error' | 'ready'>('loading');
   const fit = useRef<HTMLDivElement>(null);
   useFitHeight(fit, { reserve: 16, min: 300 });
@@ -607,7 +609,13 @@ function ReadOnlyInspectionPhoto({
             {state === 'error' ? (
               <div className="stack review-image-failed">
                 <p role="alert">{inspection.photoLoadFailed}</p>
-                <Button size="sm" onClick={() => setState('loading')}>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    void info.refetch();
+                    setState('loading');
+                  }}
+                >
                   {common.retry}
                 </Button>
               </div>
@@ -617,7 +625,6 @@ function ReadOnlyInspectionPhoto({
                 overlay={false}
                 view={view}
                 src={src}
-                tiled={!!view}
                 viewUrl={viewUrl}
                 onLoad={() => setState('ready')}
                 onError={() => setState('error')}

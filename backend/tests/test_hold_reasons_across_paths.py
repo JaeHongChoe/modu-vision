@@ -17,7 +17,7 @@ from fastapi import Request, UploadFile
 from backend.api.v2 import (decision_records, designation, inspection, inspection_region, line_inference,
                             localization_gate, operation_trends, store)
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixtures)
-from backend.tests.test_operating_model import _project, mark_designated
+from backend.tests.test_operating_model import _project, mark_designated, stand_in_weights
 
 MODEL = "job_hold_reasons"
 SOURCES = ["upload", "folder", "watch", "line"]
@@ -37,6 +37,7 @@ def _prepare(server, monkeypatch, tmp_path, criterion_held, region_changed):  # 
     (Path(project["models_dir"]) / MODEL).mkdir(parents=True)
     with store.transaction(project) as state:
         store.add_job(state, MODEL, "training", last_state="done")
+    stand_in_weights(project, MODEL)  # a pass names the files that judged it
     mark_designated(app.state.project_dir, pid, MODEL)
     monkeypatch.setattr(inspection.routes, "_model", lambda *_, **kw: {})
     monkeypatch.setattr(inspection, "Detector", lambda *_: object())

@@ -536,19 +536,19 @@ test('이름표 품질: 독립 표시, 반려 사유, 불량 정의서, 일치 �
 });
 
 test('검사 실행 가속', async ({ page }) => {
-  await page.goto('/p/recent-screw/operate/model/acceleration?fake=fast&accel=applied');
+  await page.goto('/p/recent-screw/operate/model/acceleration?fake=fast&accel=stale');
   await h1(page, '검사 실행 가속');
   await shot(page, 'acceleration');
   await page.goto('/p/recent-screw/operate/model/acceleration?fake=fast&accel=refuse');
   await h1(page, '검사 실행 가속');
   await page
-    .getByRole('table', { name: '이 서버에서 쓸 수 있는 실행 방식' })
+    .getByRole('table', { name: '이 서버에서 측정할 수 있는 실행 방식' })
     .getByRole('row')
     .filter({ hasText: 'OpenVINO' })
     .getByRole('button', { name: '동등성 확인' })
     .click();
   const report = page.locator('[aria-labelledby="accel-report"]');
-  await expect(report.locator('[data-state]')).toHaveText('사용 거절', { timeout: 20_000 });
+  await expect(report.locator('[data-state]')).toHaveText('기준 미충족', { timeout: 20_000 });
   // 긴 카드를 찍을 때 고정 머리글이 카드 위에 겹치지 않게 한다
   await page.evaluate(() => {
     for (const el of document.querySelectorAll<HTMLElement>('body *')) {

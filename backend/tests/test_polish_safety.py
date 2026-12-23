@@ -141,7 +141,7 @@ def test_compare_after_normal_rename_counts_raw_pass_as_miss(tmp_path, monkeypat
     from backend.api.v2 import training_options
     from backend.engine import getitune_runtime
     project = dict(task="classification", models_dir=tmp_path)
-    evaluation = dict(split="test", confusion=dict(labels=["원형","흠"]),
+    evaluation = dict(split="test", readUpright=True, confusion=dict(labels=["원형","흠"]),
                       predictionRows=[dict(photoId="a",prediction="원형",confidence=.99)])
     state = dict(normal_label="원판", normal_aliases=["원형"], labels=["원판","흠"],
                  jobs={"m":dict(evaluation=evaluation)}, photos={"a":dict(label="흠", split="test")})

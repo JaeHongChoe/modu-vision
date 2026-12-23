@@ -519,7 +519,7 @@ def _evaluate_classification(
             cname = val_ds.classes[sample_label]  # the folder class, or the class chosen for this image in step 2
             target_idx = class_to_idx.get(cname, 0)
 
-            rgb = _read_image_rgb(img_path)
+            rgb = _read_image_rgb(img_path, upright=True)
             resized = prepare_input(rgb, input_recipe, image_size=img_size)[0] if input_recipe else resize_model_input(rgb, img_size)
             img_t = torch.from_numpy(resized.transpose(2, 0, 1)).float().unsqueeze(0) / 255.0
             img_t = img_t.to(device)
@@ -1292,6 +1292,8 @@ def run_or_load_evaluation(
         "confusion_matrix": res["confusion_matrix"],
         "test_predictions": res["test_predictions"],
         "evaluated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        # Written only here, where the photos were just read. A result kept by an earlier version has none.
+        "read_upright": True,
     }
     if "dataset_provenance" in res:
         payload["dataset_provenance"] = res["dataset_provenance"]

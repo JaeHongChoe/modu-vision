@@ -17,7 +17,7 @@ def project_page(request, offset, limit):
 
 def visible_projects(request):
     """Stream one authorized traversal, including for summaries across all pages."""
-    from backend.api.routes_project import _load_project_unfenced
+    from backend.api.routes_project import IncompleteProject, _load_project_unfenced
     from .access import visible
     registry = request.app.state.context_registry
     root = Path(request.app.state.project_dir).resolve()
@@ -28,7 +28,11 @@ def visible_projects(request):
             if directory.name.startswith(".") or directory.is_symlink() or not store.is_v2_project(directory):
                 continue
             try:
-                registry.register_project(_load_project_unfenced(directory))
+                try:
+                    project = _load_project_unfenced(directory)
+                except IncompleteProject as exc:
+                    project = exc.project
+                registry.register_project(project)
             except (ValueError, HTTPException, OSError):
                 continue
         registry._v2_directories_indexed = True
@@ -47,7 +51,10 @@ def visible_projects(request):
                 if directory.parent != root or directory.is_symlink() or not store.is_v2_project(directory):
                     continue
                 try:
-                    project = _load_project_unfenced(directory)
+                    try:
+                        project = _load_project_unfenced(directory)
+                    except IncompleteProject as exc:
+                        project = exc.project  # still listed; opening it says what is missing
                     if visible(project, actor):
                         yield project
                 except (ValueError, HTTPException, OSError):

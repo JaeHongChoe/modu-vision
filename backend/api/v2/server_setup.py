@@ -456,7 +456,7 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
         alerts.heldAlerts += issues.held
         alerts.heldNotices += issues.held_notices
         alerts.blockedMailProjects += int(issues.blocked_mail)
-        if stopped or any(issues) or "designation_removed" in current["storageIssues"]:
+        if stopped or any(issues) or {"designation_removed", "model_files_changed"} & set(current["storageIssues"]):
             alerts.affectedProjects.append(AlertProject(id=project["id"], name=project["name"]))
     if alerts.nextOffset is None:
         # Admin-only. A broken manifest can be skipped before it has an ID or

@@ -381,7 +381,7 @@ def download_model_package(project_id: str, model_id: str, request: Request):
     meta.update(modelDisplayName=model_reference(project, model_id, zone=display_zone(request)),
                 modelNumber=model_number(model_id))
     if project["task"] in acceleration.SUPPORTED_TASKS and not meta.get("enhancement"):
-        meta["acceleration"] = acceleration.package_summary(project, model_id)
+        meta["acceleration"] = acceleration.package_summary()
     if graph.is_symlink() or not graph.is_file():
         raise ApiV2Error(409, "graph_unavailable", "ONNX 파일을 찾을 수 없습니다.")
     spec = meta.get("enhancement")

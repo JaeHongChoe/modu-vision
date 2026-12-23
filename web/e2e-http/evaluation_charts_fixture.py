@@ -14,9 +14,10 @@ from fastapi.testclient import TestClient
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import model_manifests, store
+from backend.engine import model_files
 from backend.main import create_app
 
-from .evaluation_fixture import MODEL, PEER
+from .evaluation_fixture import MODEL, PEER, save_scores
 
 # Per label, in import order: (prediction, confidence). Two defects pass at 0.6; one good photo is rejected.
 SCORES = {
@@ -77,11 +78,11 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
         meta["passGate"] = {"cutoff": .8739, "normalClass": "OK"}
         rows[-2][2], rows[-1][2] = .92, .53
     (root / "model_meta.json").write_text(json.dumps(meta))
-    (root / "validation_scores.json").write_text(json.dumps(rows))
+    save_scores(root, rows)
     (root / "getitune-input.json").write_text(json.dumps({"rows": val}))
     correct = sum(cells[i][i] for i in range(len(labels)))
     result = dict(modelId=MODEL, split="val", total=len(rows), correct=correct, mistakes=[], usedForSelection=True,
-                  confusion=dict(labels=labels, cells=cells))
+                  confusion=dict(labels=labels, cells=cells), readUpright=True)
     if held_out:
         from backend.api.v2 import routes
         test = []
@@ -108,7 +109,8 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
                       manifestDigest=model_manifests.freeze(project, frozen, {}),
                       frozenResults=result, splitCounts=dict(val=len(val), test=len(test_ids), train=0),
                       evaluation=dict(split=result["split"], usedForSelection=not held_out,
-                                      total=len(rows), correct=correct, predictionRows=predictions,
+                                      total=len(rows), correct=correct, predictionRows=predictions, readUpright=True,
+                                      modelFiles=model_files.fingerprint(root),
                                       confusion=dict(labels=labels, cells=cells)))
         if paired:
             # Identical saved answers should still expose mistakes when neither verdict differs.

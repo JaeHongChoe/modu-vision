@@ -149,8 +149,8 @@ export class Http {
     return { blob: await res.blob(), headers: res.headers };
   }
 
-  get<T>(path: string): Promise<T> {
-    return this.json<T>(path);
+  get<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.json<T>(path, signal ? { signal } : {});
   }
 
   /** POST하고 응답 상태와 본문을 함께 받는다 (202로 작업을 넘겨받는 요청). */

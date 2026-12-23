@@ -82,6 +82,8 @@ def schema(db):
     db.execute("""create index if not exists mes.field_checked_rejects on decisions(
         json_extract(body,'$.modelId')) where json_extract(body,'$.fieldAssignment.rejected')=1
         and json_extract(body,'$.humanVerdict') in ('OK','NG')""")
+    from . import explanation_access
+    explanation_access.schema(db)
     db.execute(f"""create index if not exists mes.field_waiting_review on decisions(id)
         where {_WAITING_REVIEW}""")
     # Legacy deletions can still block this model. Keep the lookup independent of

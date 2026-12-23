@@ -48,6 +48,7 @@ export const evalCharts = {
       '양품에 해당하는 이름표를 지정하지 않아 합격·불합격 기준이 없습니다. 사진과 이름표 화면에서 양품 이름표를 정하면 점수 분포와 기준 미리 보기가 보입니다.',
     no_validation_scores:
       '이 모델에는 검증 사진의 점수 기록이 없어 점수 분포를 그릴 수 없습니다. 다시 학습하면 기록됩니다.',
+    evaluation_not_upright: '다시 평가가 필요해 기준별 수치를 표시하지 않습니다.',
     unsupported_model: '이 모델 형식은 점수 분포를 제공하지 않습니다.',
     unsupported_task: '점수 분포는 분류와 불량 위치 검출 모델에서 볼 수 있습니다.',
   } as Record<string, string>,

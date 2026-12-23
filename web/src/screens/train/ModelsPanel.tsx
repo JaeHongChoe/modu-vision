@@ -47,7 +47,9 @@ import {
   comparisonTestCount,
   unreportedTestCount,
 } from '../../domain/training';
+import { useAcceleration } from '../../api/accelerationHooks';
 import { formatUnix } from '../../domain/format';
+import { sessionReuseText } from '../../domain/sessionReuse';
 import { missCounts as MC, result, training as M } from '../../messages';
 import { NoInspectionModel } from '../operation/BeforeDesignation';
 import { ModelInputHold } from '../result/ModelInputHold';
@@ -438,11 +440,20 @@ function ModelFact({ children }: { children: string }) {
 }
 
 /** 모델 이름 칸: 하나의 표시 이름, 짧은 번호, 표시(후보·이전 모델), 메모와 부가 사실 */
+/** 이어서 판정할 수 없는 운영 모델은 사진마다 새로 준비한다. 모델 이름 옆에 이유를 남긴다. */
+function FreshSessionNote({ projectId, modelId }: { projectId: string; modelId: string }) {
+  const reuse = useAcceleration(projectId, modelId).data?.sessionReuse;
+  if (reuse?.state !== 'differs' && reuse?.state !== 'not_shown') return null;
+  return <span className="small muted">{sessionReuseText(reuse)}</span>;
+}
+
 function NameCell({
+  projectId,
   item,
   catalogue,
   designated,
 }: {
+  projectId: string;
   item: ModelListItem;
   designated: boolean;
   catalogue: CatalogueModel[] | undefined;
@@ -484,6 +495,7 @@ function NameCell({
         <ModelFact>{M.trainedIn(secondsText(item.trainingOptions.trainingSeconds))}</ModelFact>
       )}
       {item.warmStart && <ModelFact>{M.canContinue}</ModelFact>}
+      {designated && <FreshSessionNote projectId={projectId} modelId={item.id} />}
     </>
   );
 }
@@ -576,7 +588,12 @@ function ModelCard(props: RowProps) {
   return (
     <li className={designated ? 'model-card in-use' : 'model-card'}>
       <div className="model-card-head">
-        <NameCell item={item} catalogue={catalogue} designated={designated} />
+        <NameCell
+          projectId={props.projectId}
+          item={item}
+          catalogue={catalogue}
+          designated={designated}
+        />
       </div>
       <dl className="facts-list small">
         <dt>{M.colMade}</dt>
@@ -652,7 +669,12 @@ function ModelRow({
           />
         </td>
         <th scope="row">
-          <NameCell item={item} catalogue={catalogue} designated={designated} />
+          <NameCell
+            projectId={projectId}
+            item={item}
+            catalogue={catalogue}
+            designated={designated}
+          />
         </th>
         <td className="small model-created">{formatUnix(item.createdAt)}</td>
         <td>

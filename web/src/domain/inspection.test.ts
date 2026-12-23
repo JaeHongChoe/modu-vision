@@ -18,6 +18,7 @@ import {
   reviewListLabel,
   reviewReason,
   runReviewLead,
+  isWaitingPass,
   decisionStatus,
   previousDecisionLine,
   rowVerdict,
@@ -1090,6 +1091,70 @@ it('판정 근거 변경만 확인한 경우와 의견 차이로 돌아온 경�
     [{ ...photo, previousDecision: undefined }],
   ])
     expect(runReviewLead(current, rows)).toContain('사진별 재검토 사유');
+});
+
+it('이어받은 합격이 끝난 사진은 근거가 달라졌다고 하지 않고 서버와 같은 이유를 말한다', () => {
+  const said =
+    '다른 기록의 합격을 이어받았던 사진입니다. 이 버전부터 합격은 이어받지 않으므로 사람이 다시 판정해야 합니다.';
+  const ended = row(1, {
+    needsReview: true,
+    reasonCode: 'changed_evidence',
+    returnedFor: 'carried_pass_ended',
+    previousDecision: { sourceRun: 'abcdef', sourceSorting: false, decision: 'OK' },
+  });
+  expect(previousDecisionLine(ended, 'row', false)).toBe(said);
+  expect(previousDecisionLine(ended, 'body', false)).toContain(said);
+  // 서버가 이유를 준 다른 사진도 근거가 달라졌다는 말로 떨어지지 않는다.
+  for (const returnedFor of ['source_decision_waiting', 'carried_pass_ended'] as const)
+    for (const kind of ['row', 'body'] as const)
+      expect(previousDecisionLine({ ...ended, returnedFor }, kind, false)).not.toContain(
+        '근거가 달라',
+      );
+});
+
+it('모델의 재검에서 확정을 되돌린 사진은 되돌렸다고 말한다', () => {
+  const undone = row(1, { verdict: 'REVIEW', decision: null, decisionRevision: 2 });
+  expect(previousDecisionLine(undone, 'row', false)).toBe(
+    '사람의 확정을 되돌린 사진이므로 다시 판정합니다.',
+  );
+  for (const other of [
+    { decisionRevision: 0 },
+    { decisionRevision: 1 },
+    { verdict: 'NG' as const },
+    { decision: 'OK' },
+    // 다른 사람의 첫 판정을 가린 응답: 되돌린 사진이 아니라 평소의 재검이다.
+    { decisionRevision: 3, reasonCode: 'operator_decision' },
+    { decisionRevision: 3, secondCheck: 'pending' as const },
+  ])
+    expect(previousDecisionLine({ ...undone, ...other }, 'row', false)).toBeNull();
+});
+
+it('두 번째 사람을 기다리는 합격은 그 표시를 받은 사람에게만 기다린다고 말한다', () => {
+  const waiting = row(1, {
+    decision: 'REVIEW',
+    recordedVerdict: 'OK',
+    secondCheck: 'pending',
+    decisionRevision: 1,
+  });
+  expect(isWaitingPass(waiting)).toBe(true);
+  expect(isWaitingPass({ ...waiting, decision: null, recordedVerdict: null })).toBe(false);
+  expect(isWaitingPass({ ...waiting, decision: 'NG', recordedVerdict: null })).toBe(false);
+  expect(isWaitingPass({ ...waiting, secondCheck: 'agreed' })).toBe(false);
+});
+
+it('머리글의 수는 그 문장이 말하는 사진의 수다', () => {
+  expect(runReviewLead(run({ needsReviewCount: 1, reviewCount: 6 }), [])).toBe(
+    '목록에서 사진별 재검토 사유를 확인하십시오. 재검 6장 가운데 1장은 다시 판정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
+  );
+  expect(runReviewLead(run({ needsReviewCount: 6, reviewCount: 6 }), [])).toBe(
+    '사진 6장을 다시 판정해야 합니다. 목록에서 사진별 재검토 사유를 확인하십시오. 다시 판정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
+  );
+  const mixed = runReviewLead(
+    run({ needsReviewCount: 3, invalidatedReviewCount: 1, reviewCount: 6 }),
+    [],
+  );
+  expect(mixed).toContain('그 밖의 사진 2장을 다시 판정해야 합니다.');
+  expect(mixed).toContain('재검 6장 가운데 3장은');
 });
 
 it('재검토 사유가 섞였거나 아직 다 읽지 않았으면 전체 사유를 단정하지 않는다', () => {

@@ -111,6 +111,12 @@ export function firstDecision(item: Pick<QueueItem, 'decision' | 'source' | 'sor
   return Object.hasOwn(C.decisions, value) ? C.decisions[value]! : value;
 }
 
+/** 서버가 이유를 아는 사진은 검사 목록과 같은 말을 한다. 묶음의 이유가 섞였으면 첫 사진의 이유라고 밝힌다. */
+export function blockedReason(first: QueueItem, count: number): string {
+  if (!first.reasonText) return M.blockedWhy;
+  return count === 1 || first.group?.sameReason ? first.reasonText : M.firstPhoto(first.reasonText);
+}
+
 function detail(g: Group, first: QueueItem, person: ReturnType<typeof usePersonName>): string {
   const opening = (text: string) => (groupCount(g) > 1 ? M.firstPhoto(text) : text);
   if (g.kind === 'second' && first.firstReviewer) {
@@ -119,7 +125,7 @@ function detail(g: Group, first: QueueItem, person: ReturnType<typeof usePersonN
     return opening(M.firstBy(person(first.firstReviewer)) + (decision ? ` · ${decision}` : ''));
   }
   if (g.kind === 'expert' && first.reason) return opening(M.because(first.reason));
-  if (g.kind === 'blocked') return M.blockedWhy;
+  if (g.kind === 'blocked') return blockedReason(first, groupCount(g));
   if (g.noPhoto) return M.lineNoPhotoWhy;
   const rejected = g.items.filter((i) => i.rejection);
   const r = first.group?.firstRejection ?? rejected[0]?.rejection;

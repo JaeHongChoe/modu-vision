@@ -152,8 +152,11 @@ export function createHttpExchange(http: Http): ExchangeApi {
       await http.post(`${base(projectId)}/jobs/${encodeURIComponent(jobId)}/cancel`);
     },
     async exportLabels(projectId, format) {
-      const blob = await http.blob(`${base(projectId)}/label-exports/${format}`);
-      return { blob, filename: `labels-${format}.zip` };
+      const { blob, headers } = await http.blobWithHeaders(
+        `${base(projectId)}/label-exports/${format}`,
+      );
+      const leftOut = Number(headers.get('X-Photos-Left-Out') ?? 0);
+      return { blob, filename: `labels-${format}.zip`, ...(leftOut > 0 ? { leftOut } : {}) };
     },
   };
 }

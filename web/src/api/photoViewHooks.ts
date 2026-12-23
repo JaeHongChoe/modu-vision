@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
 
-/** 한 장씩 확인의 사진 보기 정보. 사진 크기는 바뀌지 않으므로 다시 읽지 않는다. */
+/** 한 장씩 확인의 사진 보기 정보. 파일이 바뀌면 그 파일의 주소를 서버가 거절하고, 그때 다시 읽는다. */
 const viewKey = (projectId: string, runId: string, rowId: number | null) =>
   ['inspectionPhotoView', projectId, runId, rowId] as const;
 
@@ -21,8 +21,12 @@ export function useInspectionPhotoView(projectId: string, runId: string, rowId: 
 export function useInspectionViewUrl(projectId: string, runId: string) {
   const api = useApi();
   return useCallback(
-    (rowId: number, part: 'base' | { level: number; col: number; row: number }, overlay: boolean) =>
-      api.inspectionViewUrl(projectId, runId, rowId, part, overlay),
+    (
+      rowId: number,
+      part: 'base' | { level: number; col: number; row: number },
+      overlay: boolean,
+      content?: string | null,
+    ) => api.inspectionViewUrl(projectId, runId, rowId, part, overlay, content),
     [api, projectId, runId],
   );
 }

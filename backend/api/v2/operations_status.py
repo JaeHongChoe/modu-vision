@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
-from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, photo_pages, routes, store
+from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, model_binding, photo_pages, routes, store
 from .model_kind import active_model
 from . import watch
 from .errors import ApiV2Error, not_found
@@ -35,7 +35,7 @@ class InputSource(BaseModel):
     duplicateFrames: watch.DuplicateFrames | None = None
 
 
-StorageIssue = Literal["backup_failed", "backup_overdue", "low_disk_space", "designation_removed"]
+StorageIssue = Literal["backup_failed", "backup_overdue", "low_disk_space", "designation_removed", "model_files_changed"]
 
 
 class FailedAlert(BaseModel):
@@ -255,6 +255,8 @@ class OperationsStatus(BaseModel):
     passCriterion: OverviewPassCriterion | None = None
     passCriterionRevision: str | None = None
     designationRemoval: str | None = None
+    # When the operating model's files were first found to differ from the ones it was designated with (model_binding).
+    modelFilesChangedAt: str | None = None
     normalLabelRequired: bool = False
     failedAlerts: list[FailedAlert] = Field(default_factory=list)
     # A line PC's commissioning window that is open now: its requests are answered but kept out of production.
@@ -366,17 +368,24 @@ def status(project, *, now=None, state=None):
     issues = storage_issues(Path(project["project_dir"]).parent.parent, now)
     if state.get("designationRemoval"):
         issues.append("designation_removed")
+    if model_binding.changed_at(state):
+        issues.append("model_files_changed")
     needs_label = bool(state.get("normalLabelRequired"))
+    from . import line_inference
+    # One worker judges the photos of every line. While it is stuck, no line works, whatever each of them last noted,
+    # and a line cannot be resumed.
+    stuck = line_inference.STUCK if line_inference._stuck() else None
     return dict(activeModelId=active, normalLabelRequired=needs_label,
                 watches=watch_sources(project, active, state.get("archivedInspections", {}), default, now=now),
                 storageIssues=issues,
                 lineKeys=[dict(input_status(kid, model, active, last, armed, default,
-                                            "stopped" if revoked or error or needs_label else "running", now=now),
+                                            "stopped" if revoked or error or stuck or needs_label else "running", now=now),
                                displayName=name if line_keys.readable_name(name) else kid[:8],
-                               canResume=bool(error and not revoked and not needs_label),
+                               canResume=bool(error and not revoked and not needs_label and not stuck),
                                stopReason=("양품 이름표를 지정할 때까지 라인 검사를 중지합니다." if needs_label and not revoked else
+                                           stuck if stuck and not revoked else
                                            f"{error} 운영 모델을 확인한 뒤 라인 입력을 재개하십시오." if error and not revoked else None),
-                               inputStopped=not revoked and not error and not needs_label and armed is not None
+                               inputStopped=not revoked and not error and not stuck and not needs_label and armed is not None
                                and now - max(last or 0., armed) >= default)
                           for kid, revoked, armed, last, model, name, error in
                           line_keys.input_sources(Path(project["project_dir"]).parent, project["id"])])
@@ -403,6 +412,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
     if type(minimum) is int and minimum > MAX_SAFE_INTEGER:
         criterion["minimumDefectsExact"] = str(minimum)
     result["passCriterion"] = criterion
+    result["modelFilesChangedAt"] = model_binding.changed_at(state)
     if state.get("designationRemoval") and not model:
         removal = state["designationRemoval"]
         result["designationRemoval"] = removal.get("reason") or designation.UPGRADE_REMOVAL
@@ -556,6 +566,7 @@ def notice(project, kind, row, now):
 
 STORAGE_MESSAGES = {
     "designation_removed": designation.UPGRADE_REMOVAL,
+    "model_files_changed": model_binding.NOTICE,
     "backup_failed": "예약 백업이 실패했습니다. 백업 로그를 확인하십시오.",
     "backup_overdue": "예정된 시간 안에 백업이 완료되지 않았습니다.",
     "low_disk_space": "데이터 디스크의 여유 공간이 부족합니다.",

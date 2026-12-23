@@ -17,7 +17,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import designation, field_evidence, inspection_region, review_claims, routes, store
+from . import designation, evaluation_orientation, field_evidence, inspection_region, review_claims, routes, store
 from .designation import Certification
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -109,6 +109,8 @@ class RoutingForecast(BaseModel):
     regionHold: inspection_region.RegionHold | None = None
     """The saved scores refer to another inspection region. A later aggregate re-evaluation
     can clear the region hold, but does not replace the saved per-photo scores."""
+    evaluationOrientation: evaluation_orientation.EvaluationRequired | None = None
+    """The stored evaluation did not measure what inspection judges, so nothing is forecast from it."""
     evaluation: RoutedCounts | None = None
     fieldBatch: FieldBatch | None = None
     daily: DailyLoad | None = None
@@ -271,6 +273,9 @@ def forecast(request, project, model_id):
         from .localization_gate import incomplete
         if incomplete(result) or any(row.get("truncated") for row in rows):
             return dict(out, held=True)
+    if again := evaluation_orientation.required(project, model_id):
+        out.update(held=True, evaluationOrientation=again)
+        known = False
     mismatch = applied.get("regionMismatch")
     if mismatch or applied.get("regionHold"):
         out.update(regionMismatch=mismatch, regionEvaluation=applied.get("regionEvaluation"),
@@ -323,7 +328,7 @@ def forecast(request, project, model_id):
     if applied.get("regionHold") or hold_reason:
         # Current-rule counts alone cannot clear these holds.
         return out
-    if not out["stored"]["met"]:
+    if not out["stored"]["met"] and not again:
         if missed or located or class_errors:
             out["fastest"].append("retrain_without_misses")
         if out["stored"]["needed"]:

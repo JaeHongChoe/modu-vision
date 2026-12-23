@@ -349,7 +349,7 @@ def test_sorting_report_separates_prediction_quality_from_review_workload(server
     with store.transaction(project) as state:
         store.add_job(state, model_id, "training", last_state="done", splitCounts={"train": 8, "val": 4})
     monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
-    entry = dict(manifestDigest="digest", evaluation={"predictionRows": entries} if complete else {})
+    entry = dict(manifestDigest="digest", evaluation={"predictionRows": entries, "readUpright": True} if complete else {})
     monkeypatch.setattr(model_manifests, "model_state", lambda *_: {"jobs": {model_id: entry}, "photos": {}})
     monkeypatch.setattr(routes, "model_results", lambda *_: result)
     monkeypatch.setattr(inspection, "freeze_policy", lambda *_: {

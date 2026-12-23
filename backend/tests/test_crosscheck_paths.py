@@ -548,12 +548,13 @@ def field(server, monkeypatch):  # noqa: F811
     """A detection project whose stand-in model has a frozen field configuration (as the product freezes it)."""
     from backend.tests.test_field_evidence import config, seed_catches
     from backend.tests.test_inspection_carry import held_worker, register_test_models
-    from backend.tests.test_operating_model import mark_designated
+    from backend.tests.test_operating_model import _project, mark_designated, stand_in_weights
 
     cfg = config("field")
     api, inspect, ledger_rows, directory, _ = held_worker(server, monkeypatch, cfg)
     base = "/api/v2/projects/" + directory.parent.name.rsplit("-", 1)[-1]
     register_test_models(server[0], base.rsplit("/", 1)[1], "field")
+    stand_in_weights(_project(server[0], base.rsplit("/", 1)[1]), "field")  # a pass names the files that judged it
     mark_designated(server[0].state.project_dir, base.rsplit("/", 1)[1], "field")
 
     def open_stream():
@@ -712,7 +713,7 @@ def test_disagreement_after_the_operating_model_changed_still_returns_the_photo_
 
 def line_pass(project, monkeypatch, data, key):
     """One line request that the product answered with an automatic pass under open field evidence."""
-    from backend.api.v2 import designation, model_manifests
+    from backend.api.v2 import designation, model_binding, model_manifests
     from backend.tests.test_field_evidence import config, seed_catches
 
     cfg = config("model")
@@ -729,6 +730,9 @@ def line_pass(project, monkeypatch, data, key):
                 overrideHistory=[], policy=dict(fieldConfig=cfg), regions=[], reasons=["OK"], verdict="합격",
                 fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99)
     state = store.metadata(project)[0]
+    # What judged it, as ``line_inference.evaluate`` writes it: a pass that does not say so is held at every exit.
+    item.update(modelFingerprint=model_binding.load(project, "model").digest,
+                designationRevision=len(designation.history(state)))
     line_inference.record_line(project, item, key, data=data, normal_revision=state.get("normalRevision", 0),
                                rule_revision=state.get("passRuleRevision", 0))
     return item

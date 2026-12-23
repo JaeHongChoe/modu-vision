@@ -57,6 +57,10 @@
 | `GET /api/v2/projects/{project_id}/disk-usage` | `project_disk_usage` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/drift` | `drift_report` | read | — | 구성원 | read | — |
 | `PUT /api/v2/projects/{project_id}/drift/thresholds` | `drift_thresholds` | verdict | 필수 | 구성원 | manage | — |
+| `GET /api/v2/projects/{project_id}/drift/watch` | `drift_watch_status` | read | — | 구성원 | read | — |
+| `POST /api/v2/projects/{project_id}/drift/watch/reference` | 직접 사용 | direct | — | 구성원 | manage | 변화 감지의 비교 기준은 관리 담당자가 운영 현황에서 직접 만듭니다. |
+| `POST /api/v2/projects/{project_id}/drift/watch/release` | 직접 사용 | direct | — | 구성원 | manage | 변화 감지로 보류한 자동 합격은 관리 담당자가 원인을 확인하고 내용을 적어 직접 해제합니다. |
+| `PUT /api/v2/projects/{project_id}/drift/watch/settings` | 직접 사용 | direct | — | 구성원 | manage | 변화 감지의 자동 합격 보류 시점은 관리 담당자가 운영 현황에서 직접 정합니다. |
 | `GET /api/v2/projects/{project_id}/enhancement/catalogue` | `enhancement_catalogue` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/enhancement/preview` | `preview_enhancement` | compute | — | 구성원 | operate | — |
 | `GET /api/v2/projects/{project_id}/enhancement/recipe` | `get_enhancement_recipe` | read | — | 구성원 | read | — |
@@ -87,9 +91,13 @@
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/photos` | `inspection_results` | read | — | 구성원 | read | — |
 | `DELETE /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/decision` | `undo_inspection` | write | 필수 | 구성원 | inspect | — |
 | `POST /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/decision` | `review_inspection` | write | 필수 | 구성원 | inspect | — |
+| `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/explanation` | 직접 사용 | read | — | 구성원 | read | 검사자가 재검 화면에서 모델이 본 곳의 지도를 켭니다. |
+| `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/explanation.png` | 직접 사용 | read | — | 구성원 | read | 검사자가 재검 화면에서 모델이 본 곳의 지도 그림을 겹쳐 봅니다. |
+| `POST /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/handled` | 직접 사용 | direct | — | 구성원 | inspect | 사진이 없어 판정할 수 없는 기록입니다. 부품을 어떻게 처리했는지 아는 사람이 화면에서 직접 닫습니다. |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/image` | `inspection_image` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/pixels/{bx}/{by}.png` | 직접 사용 | read | — | 구성원 | read | 작업자가 화면의 사진 보기에서 포인터 아래 픽셀 값을 읽습니다. |
 | `PUT /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/regions/{index}/decision` | `review_region` | write | 필수 | 구성원 | inspect | — |
+| `POST /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/settlement` | 직접 사용 | write | — | 구성원 | manage | 이견 정리는 담당자가 두 판정을 화면에서 보고 사유를 직접 입력해 기록합니다. |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/view` | 직접 사용 | read | — | 구성원 | read | 작업자가 화면의 사진 보기에서 확대해 확인합니다. |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/view/base.jpg` | 직접 사용 | read | — | 구성원 | read | 작업자가 화면의 사진 보기에서 확대해 확인합니다. |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/view/{level}/{col}/{row}.jpg` | 직접 사용 | read | — | 구성원 | read | 작업자가 화면의 사진 보기에서 확대해 확인합니다. |
@@ -122,12 +130,13 @@
 | `POST /api/v2/projects/{project_id}/line-commissioning` | 직접 사용 | direct | — | 구성원 | operate | 라인 PC의 시운전 도구가 생산 장비의 전용 키로 시운전 기간을 엽니다. |
 | `PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/confirmation` | `confirm_line` | verdict | 필수 | 구성원 | inspect | — |
 | `GET /api/v2/projects/{project_id}/line-decisions/{decision_id}/photo` | 직접 사용 | read | — | 구성원 | read | 작업자가 생산 라인 검토 화면에서 원본 크기의 사진을 확인합니다. |
+| `PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement` | 직접 사용 | write | — | 구성원 | manage | 이견 정리는 담당자가 두 판정을 화면에서 보고 사유를 직접 입력해 기록합니다. |
 | `GET /api/v2/projects/{project_id}/models` | `project_models` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/models/compare` | `compare_models` | compute | 필수 | 구성원 | operate | — |
 | `DELETE /api/v2/projects/{project_id}/models/{model_id}` | `delete_model` | destructive | 필수 | 관리자 | manage | — |
 | `PATCH /api/v2/projects/{project_id}/models/{model_id}` | `describe_model` | write | 필수 | 구성원 | operate | — |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/acceleration` | `acceleration_status` | read | — | 구성원 | read | — |
-| `PUT /api/v2/projects/{project_id}/models/{model_id}/acceleration` | 직접 사용 | write | — | 구성원 | manage | 가속 실행의 적용과 해제는 프로젝트 담당자가 확인 결과를 보고 화면에서 직접 정합니다. |
+| `PUT /api/v2/projects/{project_id}/models/{model_id}/acceleration` | 직접 사용 | write | — | 구성원 | manage | 이전 버전에서 남은 가속 실행 적용 기록은 프로젝트 담당자가 화면에서 직접 지웁니다. |
 | `POST /api/v2/projects/{project_id}/models/{model_id}/acceleration/checks` | 직접 사용 | direct | — | 구성원 | operate | 동등성 확인은 서버의 처리 장치를 오래 쓰므로 작업자가 화면에서 직접 시작합니다. |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/acceleration/checks/{check_id}` | `acceleration_check` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/models/{model_id}/acceleration/checks/{check_id}/cancel` | 직접 사용 | direct | — | 구성원 | operate | 진행 중인 동등성 확인은 작업자가 화면에서 직접 취소합니다. |
@@ -145,6 +154,7 @@
 | `GET /api/v2/projects/{project_id}/models/{model_id}/evaluations/{evaluation_id}/missed` | `missed_evaluation_photos` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/evidence/photos/{photo_id}/{rendition}` | `model_photo` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/explanations/photos/{photo_id}` | `result_heatmap` | compute | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/models/{model_id}/explanations/photos/{photo_id}/map.png` | 직접 사용 | read | — | 구성원 | read | 작업자가 결과 화면에서 모델이 본 곳의 지도 그림을 겹쳐 봅니다. |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/explanations/uploads/{key}` | 직접 사용 | read | — | 구성원 | read | 업로드한 검사 사진의 판정 근거 이미지는 브라우저에 직접 표시합니다. |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/heatmaps/{key}` | `anomaly_heatmap` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/heatmaps/{photo_id}/flagged.png` | 직접 사용 | read | — | 구성원 | read | 작업자가 크게 보기에서 이상 영역의 원본 해상도 경계를 봅니다. |
@@ -226,6 +236,7 @@
 | `GET /api/v2/projects/{project_id}/retention` | `retention_settings` | read | — | 관리자 | manage | — |
 | `PUT /api/v2/projects/{project_id}/retention` | `set_retention` | destructive | 필수 | 관리자 | admin | — |
 | `GET /api/v2/projects/{project_id}/review` | `review_queue` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/review-pace` | 직접 사용 | manage | — | 구성원 | manage | 사람별 검토 시간은 프로젝트 담당자와 관리자가 화면에서 직접 확인합니다. |
 | `POST /api/v2/projects/{project_id}/review/actions` | `review_action` | state | 필수 | 구성원 | review | — |
 | `GET /api/v2/projects/{project_id}/review/disagreements` | `disagreements` | read | — | 구성원 | manage | — |
 | `GET /api/v2/projects/{project_id}/review/field-settings` | `get_field_settings` | read | — | 구성원 | read | — |
@@ -235,6 +246,7 @@
 | `POST /api/v2/projects/{project_id}/review/label-check` | 직접 사용 | write | — | 구성원 | review | 독립 라벨은 맡은 사람이 화면에서 먼저 라벨을 보지 않고 직접 그립니다. |
 | `GET /api/v2/projects/{project_id}/review/settings` | `get_review_settings` | read | — | 구성원 | manage | — |
 | `PUT /api/v2/projects/{project_id}/review/settings` | `review_settings` | state | 필수 | 구성원 | manage | — |
+| `GET /api/v2/projects/{project_id}/review/settings/raise` | 직접 사용 | read | — | 구성원 | manage | 두 사람 확인 비율을 올리기 전에 설정 화면이 이전 판정에 미치는 건수를 보여 줍니다. |
 | `POST /api/v2/projects/{project_id}/smart-embedding-jobs` | `start_embeddings` | write | 필수 | 구성원 | label | — |
 | `GET /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}` | `embedding_status` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}/cancel` | `cancel_embeddings` | write | 필수 | 구성원 | label | — |
@@ -264,6 +276,8 @@
 | `PUT /api/v2/server/gpus/settings` | `set_gpu_settings` | capacity | 필수 | 관리자 | admin | — |
 | `GET /api/v2/server/inspection-folders` | `list_registered_folders` | read | — | 관리자 | admin | — |
 | `POST /api/v2/server/inspection-folders` | 직접 사용 | direct | — | 관리자 | admin | 서버 파일에 접근할 경로는 관리자가 직접 등록합니다. |
+| `POST /api/v2/server/inspection-folders/roots` | 직접 사용 | direct | — | 관리자 | admin | 서버가 읽을 수 있는 경로는 관리자가 비밀번호를 다시 입력하고 직접 허용합니다. |
+| `DELETE /api/v2/server/inspection-folders/roots/{identifier}` | 직접 사용 | direct | — | 관리자 | admin | 서버가 읽을 수 있는 경로의 허용 해제는 관리자가 직접 수행합니다. |
 | `DELETE /api/v2/server/inspection-folders/{identifier}` | 직접 사용 | direct | — | 관리자 | admin | 공유 폴더 접근 해제는 관리자가 직접 수행합니다. |
 | `PATCH /api/v2/server/inspection-folders/{identifier}` | 직접 사용 | direct | — | 관리자 | admin | 다른 검사에서 참조하는 서버 경로의 이름은 관리자가 직접 변경합니다. |
 | `GET /api/v2/server/member-allowances` | 직접 사용 | direct | — | 구성원 | read | 로그인한 계정의 허용량 잔여 상태는 화면에서 직접 확인합니다. |
@@ -277,5 +291,5 @@
 | `POST /api/v2/server/pretrained/{recipe}/uploads` | 직접 사용 | direct | — | 관리자 | admin | 사용 조건을 검토한 관리자가 사전 학습 파일을 직접 올립니다. |
 | `GET /api/v2/server/queue` | `server_queue` | read | — | 관리자 | admin | — |
 
-전체 272개 중 도구 176개.
+전체 286개 중 도구 177개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

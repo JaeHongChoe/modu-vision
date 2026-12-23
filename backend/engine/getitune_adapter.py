@@ -1,4 +1,5 @@
 """Bridge the owned backend worker to a separate GetiTune interpreter."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -313,7 +314,9 @@ def anomaly_evidence(root, source, rows, cancelled, filename="anomaly-results.js
         try:
             scores, peaks = evaluate(root,source/row["file"],row["shapes"])
             item.update(score=float(scores.max()),polygons=peaks)
-            np.save(root/(row["photoId"]+".scores.npy"),scores,allow_pickle=False)
+            target = root/(row["photoId"]+".scores.npy")
+            np.save(target,scores,allow_pickle=False)
+            item["scoresDigest"] = hashlib.sha256(target.read_bytes()).hexdigest()
         except Exception as exc:
             item.update(score=None,polygons=[],error=type(exc).__name__)
         evidence.append(item)

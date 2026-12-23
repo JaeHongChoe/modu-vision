@@ -22,7 +22,7 @@ import threading
 import time
 
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageOps
 
 COLOUR = (255, 60, 12)
 # One map at a time per server process: a hard memory bound under concurrent requests.
@@ -63,12 +63,37 @@ def model_pixels(model, source):
     return np.ascontiguousarray(pixels.transpose(2, 0, 1)[None])
 
 
+CAM = "classifier-cam.onnx"
+GRAPH = "classifier.onnx"
+
+
+def graph(model, name):
+    """(bytes or None, digest) of the graph a map is drawn from.
+
+    What the caller already read and compared with the recorded model (``map_graph``) comes first, then the files the
+    model is bound to, and only then the folder. None: a prepared graph with this digest is used and nothing is read."""
+    given = getattr(model, "map_graph", None)
+    if given and given[0] == name:
+        return given[1:]
+    if getattr(model, "files", None) is not None:
+        return model.files.held(name).data, model.files.digests[name]
+    from .model_files import contents
+    path = model.root / name
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("판정 근거를 제공하는 분류 모델이 아닙니다.")
+    return contents(path)
+
+
 def method(model):
     """The map method for this stored classifier, or None when the family has none."""
     if model is None:
         return None
-    cam = model.root / "classifier-cam.onnx"
-    if not cam.is_symlink() and cam.is_file():
+    if getattr(model, "files", None) is not None:
+        has_cam = CAM in model.files
+    else:
+        cam = model.root / CAM
+        has_cam = not cam.is_symlink() and cam.is_file()
+    if has_cam:
         return "reciprocam"
     meta = model.metadata
     if meta.get("engine") == "frozen_classifier":
@@ -96,8 +121,7 @@ def camera_map(model, source, target=None, run_options=None):
 def linear_map(model, source, target=None, run_options=None):
     from .linear_head_map import explainer
     classes = model.metadata["classes"]
-    expected = getattr(model, "map_digests", {}).get("classifier.onnx")
-    index, grid = explainer(model.root / "classifier.onnx", expected=expected).explain(
+    index, grid = explainer(model.root / GRAPH, held=graph(model, GRAPH)).explain(
         model_pixels(model, source), None if target is None else classes.index(target), run_options)
     return classes[index], grid
 
@@ -191,13 +215,30 @@ def _explain(model, source, target):
         return Outcome(None, name, "failed")
 
 
+def outline(grid, size):
+    """A line around where the evidence reaches half of its peak, a little outside it.
+
+    Nothing covers the area, however small it is: a colour over it would hide a faint defect from the person who
+    decides. Where the area reaches the edge of the photo the line runs along that edge."""
+    strength = np.asarray(Image.fromarray(np.asarray(grid, dtype=np.uint8)).resize(size, Image.Resampling.BILINEAR))
+    if not strength.any():
+        return Image.new("L", size, 0)
+    line = max(2, round(max(size) / 200))
+    area = Image.fromarray((strength >= strength.max() / 2).astype(np.uint8) * 255)
+    inside = area.filter(ImageFilter.MaxFilter(4 * line + 1))
+    border = np.array(inside.filter(ImageFilter.MaxFilter(2 * line + 1)))
+    held = np.array(inside) > 0
+    held[:line] = held[-line:] = held[:, :line] = held[:, -line:] = False
+    border[held] = 0
+    return Image.fromarray(border)
+
+
 def overlay(grid, size, long_side=512):
-    """A transparent PNG the size of the photo's aspect: the stronger the evidence, the more opaque the colour."""
+    """A transparent PNG of the photo's aspect with the outline of where the model looked."""
     width, height = size
     scale = long_side / max(width, height, 1)
     shape = (max(1, round(width * scale)), max(1, round(height * scale)))
-    alpha = Image.fromarray(np.asarray(grid, dtype=np.uint8)).resize(shape, Image.Resampling.BILINEAR)
-    alpha = alpha.point(lambda value: round(value * 0.85))
+    alpha = outline(grid, shape)
     layer = Image.new("RGBA", shape, (*COLOUR, 0))
     layer.putalpha(alpha)
     stream = io.BytesIO()
@@ -206,7 +247,5 @@ def overlay(grid, size, long_side=512):
 
 
 def tint(image, grid):
-    opacity = Image.fromarray(np.asarray(grid, dtype=np.uint8)).resize(
-        image.size, Image.Resampling.BILINEAR
-    ).point(lambda value: round(value * 0.65))
-    return Image.composite(Image.new("RGB", image.size, COLOUR), image, opacity)
+    """The photo with the same outline drawn on it."""
+    return Image.composite(Image.new("RGB", image.size, COLOUR), image, outline(grid, image.size))

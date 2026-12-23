@@ -1,0 +1,255 @@
+"""The rulings on the second cross-check of the evidence maps, beyond the cross-check's own reproductions."""
+import hashlib
+import io
+import json
+from pathlib import Path
+
+from PIL import Image
+import pytest
+
+from backend.api.v2 import decision_records, explanation_access, explanations, image_cache, inspection, store
+from backend.engine import project_labelsets
+from backend.tests.test_api_v2 import png, server  # noqa: F401
+from backend.tests.test_crosscheck_explain_2026_12_20 import JOB, inspected
+from backend.tests.test_crosscheck_explain_round2_2026_12_22 import local_cache, same_photo  # noqa: F401
+from backend.tests.test_crosscheck_verdict import decide, project_of
+from backend.tests.test_review_claude_explain_2026_12_22 import join
+from backend.tests.test_review_pace_2026_12_20 import act, second_item
+from backend.tests.test_team_server import login, team  # noqa: F401
+
+NOTE = "map_during_second_check"
+
+
+def notes(client, predict):
+    base = predict.split("/models/")[0]
+    return [e for e in client.get(base + "/access").json()["history"] if e["event"] == NOTE]
+
+
+def test_a_fresh_submission_during_the_check_is_noted(same_photo, team):  # noqa: F811
+    other, _, _, _, predict, upload, _ = same_photo
+    owner = team[1]
+    assert notes(owner, predict) == []
+    owner.post(predict, files=upload).raise_for_status()   # the first reviewer may see the map
+    other.post(predict, files={"file": ("c.png", png(), "image/png")}).raise_for_status()   # another picture
+    other.post(predict.split("?")[0], files=upload).raise_for_status()   # no map was asked for
+    assert notes(owner, predict) == []
+    sent = other.post(predict, files=upload, data={"preview": "inline"})
+    assert sent.json()["heatmapUrl"].startswith("data:image/png")
+    entry, = notes(owner, predict)
+    assert entry["actor"] == "member" and entry["modelId"] == JOB and entry["count"] == 1
+    assert set(entry["rows"][0]) == {"run", "photoId"}
+
+
+def test_no_map_when_the_note_cannot_be_written(same_photo, monkeypatch):  # noqa: F811
+    other, _, _, _, predict, upload, _ = same_photo
+
+    def full(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(explanation_access.access, "audit", full)
+    answer = other.post(predict, files=upload, data={"preview": "inline"})
+    answer.raise_for_status()
+    assert not answer.json().get("heatmapUrl") and answer.json()["prediction"]
+    assert answer.json()["explanationReason"] == explanations.REASONS["failed"]
+
+
+def test_every_address_opens_again_after_the_second_opinion(same_photo, team):  # noqa: F811
+    other, original, duplicate, evaluation, predict, _, prior = same_photo
+    owner = team[1]
+    base = predict.split("/models/")[0]
+    for url in (duplicate, evaluation):   # the first reviewer keeps every address
+        assert owner.get(url).json()["mapUrl"]
+    assert owner.get(prior).is_success
+    refused = other.get(prior)
+    assert refused.status_code == 422 and refused.json()["message"] == explanations.REASONS["second_check"]
+    for url in (duplicate, evaluation):
+        body = other.get(url).json()
+        assert body["reasonCode"] == "second_check" and body["target"] is None and body["method"] is None
+    item = second_item(other, base)
+    act(other, base, item, "claim").raise_for_status()
+    act(other, base, item, "decide", verdict="NG", visibleMs=900, note="사진 전체 확인").raise_for_status()
+    assert other.get(duplicate + ".png").content == original
+    assert other.get(evaluation).json()["available"]
+    shown = other.get(prior)
+    assert shown.is_success and shown.headers["cache-control"] == "no-store"
+
+
+def test_the_photo_of_a_preview_stays_visible(same_photo):  # noqa: F811
+    other, _, _, _, predict, upload, _ = same_photo
+    answer = other.post(predict, files=upload).json()
+    assert other.get(answer["originalUrl"]).is_success
+    assert other.get(answer["heatmapUrl"]).status_code == 422
+
+
+def test_a_preview_of_an_earlier_version_is_refused_while_the_check_is_in_use(same_photo, team):  # noqa: F811
+    app, owner = team
+    other, _, _, _, predict, _, _ = same_photo
+    base, model = predict.split("?")[0].removesuffix("/predict").split("/models/")
+    project = project_of(app.state.core, base.rsplit("/", 1)[1])
+    key = image_cache.save_mask(store.v2_dir(project), "classification-display-" + model, Image.new("RGB", (8, 8)))
+    url = f"{base}/models/{model}/explanations/uploads/{key}"
+    assert other.get(url).status_code == 422
+    owner.put(base + "/review/settings", json={"secondCheckPercent": 0}).raise_for_status()
+    assert other.get(url).is_success
+
+
+def line_record(project, state, *, digest, first="admin", data=None):
+    pixels = inspection.carry.pixel_identity(data) if data else None   # taken when the photo arrives
+    body = json.dumps(dict(source="api", photoHash=digest, photoPixels=pixels, lineSecondCheck=dict(state=state, first=first)))
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("create table if not exists mes.field_images(digest text primary key, data blob not null)")
+        if data:
+            # Nothing reads the kept file again to answer a request: it would not decode.
+            db.execute("insert or replace into mes.field_images values(?,?)", (digest, b"kept elsewhere"))
+        db.execute("insert or replace into mes.decisions values(?,?,?)",
+                   ("line-1", "2026-12-22T00:00:00+00:00", body))
+
+
+@pytest.mark.parametrize("stored", ["same_file", "other_file"])
+def test_a_waiting_line_record_hides_the_same_picture(team, monkeypatch, stored):  # noqa: F811
+    app, owner = team
+    owner.headers.update(login(owner, "admin"))
+    project, _, root, url = inspected(app.state.core, owner, monkeypatch)
+    other = join(app, owner, url.split("/inspections/")[0], "inspector")
+    data = (root / "1").read_bytes()
+    if stored == "other_file":   # the same picture saved again in another format
+        out = io.BytesIO()
+        Image.open(io.BytesIO(data)).convert("RGB").save(out, "BMP")
+        assert out.getvalue() != data
+        data = out.getvalue()
+    digest = hashlib.sha256(data).hexdigest()
+    assert other.get(url).json()["available"]
+    line_record(project, "pending", digest=digest, data=data)
+    assert other.get(url).json()["reasonCode"] == "second_check" and other.get(url + ".png").status_code == 422
+    assert owner.get(url).json()["available"]
+    line_record(project, "pending", digest="0" * 64)
+    assert other.get(url).json()["available"]
+    line_record(project, "agreed", digest=digest, data=data)
+    assert other.get(url).json()["available"]
+
+
+def test_the_waiting_records_are_found_by_index(server, monkeypatch):  # noqa: F811
+    project, *_ = inspected(*server, monkeypatch)
+    with decision_records.connection(store.v2_dir(project)) as db:
+        line = " ".join(r[3] for r in db.execute(
+            f"explain query plan select id from mes.decisions where {explanation_access.PENDING_LINE}"))
+        photo = " ".join(r[3] for r in db.execute(
+            "explain query plan SELECT run, pid FROM mes.photo_decisions WHERE pixels=?", ("x",)))
+    assert "decisions_line_waiting" in line
+    assert "photo_decisions_pixels" in photo and "SCAN" not in photo
+
+
+def test_a_role_taken_away_while_drawing_counts(team, monkeypatch):  # noqa: F811
+    app, owner = team
+    owner.headers.update(login(owner, "admin"))
+    project, _, _, url = inspected(app.state.core, owner, monkeypatch)
+    other = join(app, owner, url.split("/inspections/")[0], "inspector")
+    overlay = explanations.overlay
+
+    def while_drawing(*args):
+        with store.transaction(project) as state:
+            state.update(accessMode="assigned", projectRoles={})
+        return overlay(*args)
+
+    monkeypatch.setattr(explanations, "overlay", while_drawing)
+    assert other.get(url + ".png").status_code in (403, 404)
+
+
+def details(root, change):
+    with inspection.connection(root) as db:
+        found = inspection.carry.read(db, 1)
+        change(found)
+        db.execute("update evidence set details=? where pid=1", (json.dumps(found),))
+
+
+def test_each_mismatch_says_why(server, monkeypatch):  # noqa: F811
+    project, model, root, url = inspected(*server, monkeypatch)
+    api = server[1]
+    assert api.get(url).json()["available"]
+    saved = (root / "1").read_bytes()
+    Image.new("RGB", (80, 40), "white").save(root / "1", format="PNG")
+    body = api.get(url).json()
+    assert (body["reasonCode"], body["reason"], body["target"]) == (
+        "photo_changed", explanations.REASONS["photo_changed"], None)
+    (root / "1").write_bytes(saved)
+    assert api.get(url).json()["available"]
+    meta = model.root / "model_meta.json"
+    kept = meta.read_bytes()
+    meta.write_text(json.dumps(dict(json.loads(kept), classes=["OK", "NG"])))   # the same graph, other names
+    assert api.get(url).json()["reasonCode"] == "model_files_changed"
+    meta.write_bytes(kept)
+    assert api.get(url).json()["available"]
+    details(root, lambda d: d.pop("mapModel"))   # inspected before the model file was recorded
+    body = api.get(url).json()
+    assert (body["reasonCode"], body["reason"]) == ("unrecorded", explanations.REASONS["unrecorded"])
+    assert api.get(url + ".png").status_code == 422
+
+
+def test_an_upgrade_of_the_product_keeps_the_maps(server, monkeypatch):  # noqa: F811
+    _, _, _, url = inspected(*server, monkeypatch)
+    monkeypatch.setattr(inspection.carry, "runtime_identity", lambda root, *files: "another version")
+    assert server[1].get(url).json()["available"]
+
+
+def test_a_decision_and_its_undo_keep_the_record(server, monkeypatch):  # noqa: F811
+    _, _, root, url = inspected(*server, monkeypatch)
+    api, run = server[1], url.split("/photos/")[0]
+    summary = api.get(run).json()
+    decide(api, run, summary, 1, "NG", 0, visibleMs=900).raise_for_status()
+    assert api.get(url).json()["available"]
+    api.delete(run + "/photos/1/decision",
+               params=dict(revision=1, policyRevision=summary["policyRevision"])).raise_for_status()
+    assert api.get(url).json()["available"]
+    with inspection.connection(root) as db:
+        assert inspection.carry.read(db, 1)["mapModel"]
+
+
+def files(root):
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*")
+            if p.is_file() and p.suffix in (".json",)}
+
+
+def test_reads_say_what_is_missing_and_write_nothing(server, monkeypatch):  # noqa: F811
+    project, _, _, url = inspected(*server, monkeypatch)
+    api, base, root = server[1], url.split("/inspections/")[0], Path(project["project_dir"])
+    selected = project_labelsets.create_labelset(root, "검토용")["id"]
+    project_labelsets.activate_labelset(root, selected)
+    api.get(base).raise_for_status()   # a read answers for the new selection without storing it
+    assert selected not in (root / "project.json").read_text()
+    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    assert selected in (root / "project.json").read_text()
+    kept = (root / "labelsets.json").read_bytes()
+    (root / "labelsets.json").unlink()
+    before = files(root)
+    for path in (base, url, base + "/photos", url.split("/photos/")[0]):
+        answer = api.get(path)
+        assert answer.status_code == 409 and answer.json()["code"] == "project_incomplete"
+        assert "labelsets.json" in answer.json()["message"]
+    listed = api.get("/api/v2/projects").json()
+    assert project["id"] in json.dumps(listed)
+    assert files(root) == before
+    (root / "labelsets.json").write_bytes(kept)
+    assert api.get(url).json()["available"]
+
+
+def test_a_missing_registry_of_the_default_set_is_not_written_by_a_read(server, monkeypatch):  # noqa: F811
+    project, _, _, url = inspected(*server, monkeypatch)
+    registry = Path(project["project_dir"]) / "labelsets.json"
+    registry.unlink(missing_ok=True)
+    assert server[1].get(url).json()["available"] and not registry.exists()
+
+
+def test_outsiders_do_not_learn_that_a_project_is_incomplete(team, monkeypatch):  # noqa: F811
+    app, owner = team
+    owner.headers.update(login(owner, "admin"))
+    project, _, _, url = inspected(app.state.core, owner, monkeypatch)
+    base = url.split("/inspections/")[0]
+    other = join(app, owner, base, "inspector")
+    root = Path(project["project_dir"])
+    project_labelsets.activate_labelset(root, project_labelsets.create_labelset(root, "검토용")["id"])
+    owner.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    (root / "labelsets.json").unlink()
+    assert other.get(base).json()["code"] == owner.get(base).json()["code"] == "project_incomplete"
+    with store.transaction(project) as state:
+        state.update(accessMode="assigned", projectRoles={})
+    assert other.get(base).status_code == 404 and other.get(base).json()["code"] == "not_found"

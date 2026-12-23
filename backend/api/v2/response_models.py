@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict
 from backend.engine.oriented_geometry import RotatedBox
 from .access import EffectiveAccess
 from .designation import PassCriterion, ValidationFacts
+from .evaluation_orientation import EvaluationOrientation
 from .inspection_contract import PatchCandidate
 from .enhancement_options import ResolvedEnhancementRecipe
 from .model_kind import ModelKind
@@ -503,6 +504,8 @@ class ExplanationPhoto(BaseModel):
     originalUrl: str
     explanationUrl: str
     heatmapLabel: str
+    # The model's own answer is the good class. None when no good class is known.
+    answeredGood: bool | None = None
 
 
 class ExplanationResponse(BaseModel):
@@ -510,10 +513,15 @@ class ExplanationResponse(BaseModel):
     available: bool
     mapUrl: str | None = None
     method: Literal["class_activation", "patch_similarity", "reciprocam"] | None = None
+    # The stored answer the map argues for. Evidence for any other answer is not drawn.
+    target: str | None = None
     label: str
     reasonCode: Literal["unsupported_model", "model_missing", "no_prediction", "unreadable", "no_evidence",
-                        "time_limit", "busy", "failed"] | None = None
+                        "time_limit", "busy", "failed", "second_check", "model_files_changed", "photo_changed",
+                        "unrecorded", "answer_changed"] | None = None
     reason: str | None = None
+    photoContent: str | None = None
+    """SHA-256 of the photo the map was computed from. A map is shown over that photo only."""
     milliseconds: int | None = None
 
 
@@ -622,6 +630,7 @@ class CorrectionTarget(BaseModel):
 
 
 class ModelResultsResponse(Extensible):
+    evaluationOrientation: EvaluationOrientation | None = None
     pretrainedRequired: bool = False
     """The operating weight approval check failed, even if training used pretrained weights."""
     inputFormatBlocked: bool = False
@@ -935,3 +944,5 @@ class ManifestEvaluation(BaseModel):
     partial: bool
     rankingAllowed: bool
     metrics: ComparedModel | None
+    # Every photo was read upright, as inspection reads it. Absent on records of an earlier version.
+    readUpright: bool = False

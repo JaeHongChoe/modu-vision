@@ -31,6 +31,7 @@ import {
   HeatmapImage,
   useExplanation,
   useExplanationAvailable,
+  useMapSwitch,
 } from '../../components/HeatmapOverlay';
 import { PhotoMarks } from '../../components/PhotoView';
 import { explanation as X } from '../../messages.explanation';
@@ -44,6 +45,7 @@ import { ScoreBlock } from '../../components/ScoreBlock';
 import { Pill, Tag } from '../../components/Tag';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { labelTone } from '../../domain/dataset';
+import { mapStartsOn } from '../../domain/explanation';
 import { inspectionTask, TASKS } from '../../domain/tasks';
 import { groupWrong, wrongKind } from '../../domain/wrong';
 import { classReview } from '../../messages.routing';
@@ -86,7 +88,9 @@ export function ReviewView({ project, results: R }: ReviewProps) {
   const areaScope =
     forecast.isFetching || forecast.isError || regionChanged
       ? region.status.originalScope(forecast.data)
-      : undefined;
+      : forecast.data?.evaluationOrientation
+        ? record.earlierRecord
+        : undefined;
   const original = showHistory
     ? areaScope === region.status.originalMiss
       ? record.originalAreaAndLabels
@@ -290,6 +294,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
               original={original}
               wrong={R.wrong}
               task={task}
+              sorting={sorting || task === 'kinds'}
               normalLabel={sorting ? null : project.normalLabel}
               projectId={project.id}
               busy={resolve.isPending}
@@ -528,6 +533,7 @@ function WrongList({
   original,
   wrong,
   task,
+  sorting,
   normalLabel,
   projectId,
   busy,
@@ -541,6 +547,7 @@ function WrongList({
   original?: string;
   wrong: WrongPhoto[];
   task: Project['task'];
+  sorting: boolean;
   normalLabel: string | null;
   projectId: string;
   busy: boolean;
@@ -550,11 +557,13 @@ function WrongList({
   const flat = groups.flatMap((g) => g.items);
   const [zoom, setZoom] = useState<number | null>(null);
   const [shown, setShown] = useState(WRONG_PAGE);
-  // 모델이 본 곳: 목록에서는 꺼 두고, 크게 보기에서는 켜 둔다. 판정·점수·순서와 무관한 표시다.
+  // 모델이 본 곳: 목록에서도 크게 보기에서도 꺼 두고 사람이 켤 때만 보인다. 판정·점수·순서와 무관하다.
+  const keepsMap = (w: WrongPhoto) =>
+    mapStartsOn(w.ai.label, [normalLabel], sorting, w.answeredGood);
   const [listMaps, setListMaps] = useState(false);
-  const [zoomMap, setZoomMap] = useState(true);
-  const [opacity, setOpacity] = useState(60);
+  const [opacity, setOpacity] = useState(100);
   const zoomed = zoom !== null ? flat[zoom] : undefined;
+  const [zoomMap, setZoomMap] = useMapSwitch(zoomed?.id, zoomed !== undefined && keepsMap(zoomed));
   const explained = useExplanationAvailable(flat.find((w) => w.explanationUrl)?.explanationUrl);
   const map = useExplanation(zoomed?.explanationUrl, zoomMap && zoomed !== undefined);
   const mapUrl = zoomMap && map.data?.available ? (map.data.mapUrl ?? null) : null;
@@ -591,6 +600,9 @@ function WrongList({
             {X.listToggle}
           </label>
           <span className="small muted">{X.note}</span>
+          {(!sorting || flat.some((w) => w.explanationUrl && w.answeredGood)) && (
+            <span className="small muted">{X.listSkipsGood}</span>
+          )}
         </div>
       )}
       {groups.map((g) => (
@@ -618,7 +630,7 @@ function WrongList({
                 <WrongCard
                   key={w.id}
                   w={w}
-                  showMap={listMaps}
+                  showMap={listMaps && keepsMap(w)}
                   index={i}
                   normalLabel={normalLabel}
                   busy={busy}

@@ -22,8 +22,9 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
+from backend.engine import model_files
 from backend.team_upgrade_precheck import implicit_goodbad, readable_review
-from . import inspection_region, store
+from . import evaluation_orientation, inspection_region, model_binding, store
 from .errors import ApiV2Error
 from .model_kind import active_model, project_model_kind
 
@@ -32,7 +33,8 @@ router = APIRouter(prefix="/projects/{project_id}")
 HISTORY = "designationHistory"
 WHERE = "결과 확인의 ‘운영 모델로 지정’이나 운영 → 모델의 모델 목록에서 운영 모델을 지정한 뒤 다시 시작하십시오."
 Origin = Literal["designation", "rollback", "migration", "reader"]
-Warning = Literal["missed_defects", "missed_locations", "no_defect_comparison", "held_out_not_recomputed"]
+Warning = Literal["missed_defects", "missed_locations", "no_defect_comparison", "held_out_not_recomputed",
+                  "model_files_changed", "evaluation_not_upright"]
 
 
 class CriterionInUse(BaseModel):
@@ -150,6 +152,8 @@ class DesignationEntry(BaseModel):
     reason: str | None = None
     validation: ValidationFacts | None = None
     warning: Warning | None = None
+    filesChanged: bool = False
+    """The same model was designated again after its files had changed."""
     inspectionRegion: RegionStamp | None = None
     """The inspection region revision in force when the model was designated."""
 
@@ -194,6 +198,9 @@ class DesignationPreview(BaseModel):
     candidateTest: ValidationFacts | None = None
     currentTest: ValidationFacts | None = None
     candidateHeldOut: HeldOutReplay | None = None
+    candidateReevaluation: evaluation_orientation.EvaluationRequired | None = None
+    """The candidate's stored evaluation is not given: it did not measure what inspection judges."""
+    currentReevaluation: evaluation_orientation.EvaluationRequired | None = None
     warning: Warning | None
     reasonRequired: bool
     fieldComparisonRequired: bool
@@ -224,15 +231,20 @@ def would_reenter(state, model_id):
         entry["modelId"] == model_id for entry in history(state))
 
 
+def files_changed(state, model_id):
+    """The operating model whose files changed since it was designated: it may be designated again (model_binding)."""
+    return bool((model_binding.recorded(state, model_id) or {}).get("changedAt"))
+
+
 def reentry_at(state, model_id):
     """Start of the most recent designation when the same model has served before."""
     items = history(state)
     if not items or items[-1]["modelId"] != model_id:
         return None
     entry = items[-1]
-    if entry.get("previousModelId") == model_id:
+    if entry.get("previousModelId") == model_id and not entry.get("filesChanged"):
         return None
-    if any(item["modelId"] == model_id for item in items[:-1]):
+    if entry.get("filesChanged") or any(item["modelId"] == model_id for item in items[:-1]):
         return datetime.fromisoformat(entry["at"]).timestamp()
     return None
 
@@ -251,7 +263,7 @@ def require_designation_owner(request, state):
 
 def previous_model(state) -> str | None:
     """The model designated before the current one, if any (the rollback target)."""
-    items = history(state)
+    items = [entry for entry in history(state) if entry.get("previousModelId") != entry["modelId"]]
     return items[-1].get("previousModelId") if items else None
 
 
@@ -353,6 +365,9 @@ def migrate_all(app) -> None:
         try:
             project = _load_project_unfenced(directory)
             changed = migrate(project)
+            if model_binding.upgrade(project):
+                from . import session_reuse
+                session_reuse.schedule(project, store.metadata(project)[0]["activeModelId"])
             initialize_pass_policy(project)
             reconcile_pass_policy(project)
             if ((hasattr(app.state, "team_accounts") and undesignate_unapproved(project))
@@ -758,18 +773,21 @@ def _preview(request, project, model_id):
     from .training_options import held_out_problem, recorded_test_facts
 
     def facts_for(mid, photos):
+        if again := evaluation_orientation.required(project, mid):
+            # Nothing of that evaluation is shown as what the model does now, so nothing of it is returned either.
+            return None, None, None, None, again
         facts = validation_facts(request, project, state, mid, photos)
         folder = trusted_job_dir(mid, project_models_dir=project["models_dir"])
         # Opening the first preview may have recorded the candidate's held-out results.
         entry = store.job_entry(project, mid) if folder else state["jobs"].get(mid, {})
         test = recorded_test_facts(project, folder, entry, state) if folder else None
         problem = held_out_problem(project, folder, entry, state) if folder else None
-        return facts, test, classification_training(project, state, mid, entry), problem
+        return facts, test, classification_training(project, state, mid, entry), problem, None
 
     candidate_photos, current_photos = [], []
-    candidate, candidate_test, training, held_out = facts_for(model_id, candidate_photos)
-    current_facts, current_test, current_training, _ = (
-        facts_for(current, current_photos) if current and current != model_id else (None, None, None, None))
+    candidate, candidate_test, training, held_out, again = facts_for(model_id, candidate_photos)
+    current_facts, current_test, current_training, _, current_again = (
+        facts_for(current, current_photos) if current and current != model_id else (None, None, None, None, None))
     entry = state["jobs"].get(model_id, {})
     comparison = state.get("fieldComparisons", {}).get(model_id, {})
     candidate_field = comparison.get("facts", {}).get(model_id)
@@ -793,21 +811,26 @@ def _preview(request, project, model_id):
         warning = "missed_defects"
     elif warning is None and has_misses(candidate_test):
         warning = "missed_locations"
+    if again and warning != "missed_defects":
+        warning = "evaluation_not_upright"
     if warning is None and held_out:
         # The stored figures stand, but nobody could check them against the photos: ask why.
         warning = "held_out_not_recomputed"
+    if warning is None and files_changed(state, model_id):
+        # The evaluation below was made with the files as they were.
+        warning = "model_files_changed"
     mode = classification_mode(project, model_id, state)
     hold = None
     if mode != "sorting" and project["task"] in ("classification", "detection", "segmentation", "anomaly"):
         # Show the stop in the preview itself, even if the separate workload forecast fails.
         hold = field_evidence.model_stop(project, model_id, state)
-        if not hold and would_reenter(state, model_id):
+        if not hold and (would_reenter(state, model_id) or files_changed(state, model_id)):
             hold = field_evidence.REENTRY_REASON
     return state, current, dict(
         modelId=model_id, modelDisplayName=_name(project, model_id, zone),
         currentModelId=current, currentModelDisplayName=_name(project, current, zone),
         rollback=bool(current and previous_model(state) == model_id),
-        alreadyDesignated=current == model_id,
+        alreadyDesignated=current == model_id and not files_changed(state, model_id),
         classificationMode=mode, holdReason=hold,
         normalRevision=state.get("normalRevision", 0) if project["task"] == "classification" else None,
         regionRevision=inspection_region.stamp(state)["revision"],
@@ -815,6 +838,8 @@ def _preview(request, project, model_id):
         candidate=candidate, candidateField=candidate_field, candidateTraining=training, currentTraining=current_training,
         candidatePhotos=candidate_photos or None, currentPhotos=current_photos or None,
         current=current_facts, candidateTest=candidate_test, currentTest=current_test, candidateHeldOut=held_out,
+        **({"candidateReevaluation": again} if again else {}),
+        **({"currentReevaluation": current_again} if current_again else {}),
         warning=warning, reasonRequired=warning is not None, fieldComparisonRequired=field_required,
         pretrainedRequired=needs_pretrained_file(project, model_id))
 
@@ -850,7 +875,7 @@ def designate(request, project, model_id, body: Designation | None):
     if "expectedActiveModelId" in body.model_fields_set and body.expectedActiveModelId != current:
         raise changed
     _check_revision(checked, body.expectedNormalRevision, body.expectedRegionRevision)
-    if current == model_id:
+    if current == model_id and not files_changed(checked, model_id):
         raise ApiV2Error(409, "already_designated", "이미 운영 모델입니다.")
     if preview.get("pretrainedRequired"):
         raise ApiV2Error(409, "pretrained_required", PRETRAINED_REQUIRED)
@@ -860,12 +885,17 @@ def designate(request, project, model_id, body: Designation | None):
     if preview["reasonRequired"] and not reason:
         message = {"missed_defects": "놓친 불량 또는 불량을 양품으로 오분류한 사진이 있습니다. 지정 사유를 적으십시오.",
                    "missed_locations": "평가에서 위치를 찾지 못한 불량 사진이 있는 모델입니다. 지정 사유를 적으십시오.",
-                   "held_out_not_recomputed": held_out_sentence(preview.get("candidateHeldOut")) + " 지정 사유를 적으십시오."}.get(
+                   "held_out_not_recomputed": held_out_sentence(preview.get("candidateHeldOut")) + " 지정 사유를 적으십시오.",
+                   "evaluation_not_upright": "저장된 평가가 사진을 검사와 다른 방향으로 읽었거나 방향을 확인할 수 없어 다시 평가가 "
+                                             "필요한 모델입니다. 지금 지정하려면 사유를 적으십시오.",
+                   "model_files_changed": "지정한 뒤에 모델 파일이 바뀌었습니다. 표시한 평가는 바뀌기 전 파일의 결과입니다. "
+                                          "파일이 바뀐 이유와 다시 지정하는 사유를 적으십시오."}.get(
             preview["warning"], "비교할 검증 불량이 없는 모델입니다. 지정 사유를 적으십시오.")
         raise ApiV2Error(422, "reason_required", message, details={"warning": preview["warning"]})
     from . import drift_reference, drift_watch
     # Like the preview, read the evaluation outside the project lock. A failure only leaves the watch without a reference.
     reference = drift_reference.build(request, project, model_id)
+    files = model_binding.identity(project, model_id)  # a designation without one is refused and stores nothing
     with store.transaction(project) as fresh:
         require_designation_owner(request, fresh)
         if active_model(project, fresh) != current:
@@ -874,12 +904,16 @@ def designate(request, project, model_id, body: Designation | None):
         entry = record_designation(project, fresh, request, model_id,
                                    origin="rollback" if preview["rollback"] else "designation",
                                    reason=reason, validation=preview["candidate"], warning=preview["warning"],
-                                   training=preview.get("candidateTraining"), candidate_field=preview.get("candidateField"))
+                                   training=preview.get("candidateTraining"), candidate_field=preview.get("candidateField"),
+                                   files=files)
         drift_watch.designated(fresh, model_id, reference)
+    from . import session_reuse
+    session_reuse.schedule(project, model_id)
     return dict(activeModelId=model_id, entry=entry)
 
 
-def record_designation(project, state, request, model_id, *, origin, **facts):
+def record_designation(project, state, request, model_id, *, origin, files, **facts):
+    """``files``: ``model_binding.identity`` of the model, read before the project lock was taken."""
     require_designation_owner(request, state)
     current = active_model(project, state)
     state.pop("autoOkOverride", None)
@@ -891,7 +925,12 @@ def record_designation(project, state, request, model_id, *, origin, **facts):
         # Freeze the mode in effect here. A later role change must not reinterpret the designation.
         from .inspection import classification_mode
         entry["classificationMode"] = classification_mode(project, model_id, state)
+    if model_binding.differs(state, model_id, files):
+        # Other files than before under the same name: as after a return of a retired model, no pass rests on what the
+        # earlier files earned (reentry_at).
+        entry["filesChanged"] = True
     state["activeModelId"] = model_id
+    model_binding.record(state, model_id, files, origin)
     if project["task"] in ("classification", "detection", "segmentation", "anomaly"):
         entry["passCriterion"] = projected_criterion(project, state, model_id)
         entry["inspectionRegion"] = inspection_region.stamp(state)
@@ -1087,8 +1126,8 @@ def _at_criterion_in_use(project, state, model_id, folder, saved):
         return saved, None
     if task == "anomaly":
         from .anomaly import assessment, verdict
-        path = folder / "patchcore-input.json"
-        recipe = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        text = model_files.stored(folder / "patchcore-input.json")
+        recipe = json.loads(text) if text is not None else {}
         in_use = assessment([dict(row) for row in rows], state, model_id, recipe.get("targetReviewShare"),
                             require_release=recipe.get("anomalyPolicyVersion") == 3)["threshold"]
     else:
@@ -1121,6 +1160,9 @@ def stored_pass_facts(project, state, model_id):
         # photos and their miss count follows the gated verdict. Neither establishes
         # a raw zero-miss comparison on the required number of defective photos.
         if entry.get("evaluations") or ("frozenResults" in entry and not entry["frozenResults"]):
+            return None
+        # An evaluation that read turned photos as stored did not measure what inspection judges.
+        if not evaluation_orientation.stands(project, model_id, entry):
             return None
         saved = _saved_results(project, folder, entry) if folder else None
         if not saved or entry.get("deletedAt"):
@@ -1472,6 +1514,7 @@ def reconcile_pass_policy(project):
     released = withdraw_unavailable_exceptions(project)
     reset = reset_loose_miss_target(project)
     raised = reset_low_minimum(project)
+    evaluation_orientation.check_project(project)
     return bool(released or reset is not None or raised is not None)
 
 
