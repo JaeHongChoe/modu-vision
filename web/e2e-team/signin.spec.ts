@@ -126,12 +126,12 @@ for (const [first, second] of [
       manager: {
         path: `/p/${project.id}/settings`,
         title: '프로젝트 설정',
-        only: new RegExp(`^/api/v2/projects/${project.id}`),
+        only: new RegExp(`^/api/v2/projects/${project.id}/access`),
       },
       inspector: {
         path: `/p/${project.id}/operate/inspect`,
         title: '검사 기록',
-        only: new RegExp(`^/api/v2/projects/${project.id}/`),
+        only: new RegExp(`^/api/v2/projects/${project.id}/inspections`),
       },
     }[first];
     try {
@@ -139,8 +139,11 @@ for (const [first, second] of [
       await signIn(page, who(first));
       await expect(today(page)).toBeVisible();
       // 처음 로그인한 탭에서 주소로 연 화면과, 화면 안에서 옮긴 기록을 함께 남긴다.
+      const shown = requests(page);
       await page.goto(place.path);
       await expect(page.getByRole('heading', { name: place.title }).first()).toBeVisible();
+      // 이 화면이 실제로 보내는 요청이어야 아래의 "보내지 않는다"가 뜻을 가진다
+      await expect.poll(() => shown.some((path) => place.only.test(path))).toBe(true);
       await page.locator('a.brand').click();
       await expect(today(page)).toBeVisible();
       await page.goBack();
@@ -285,7 +288,10 @@ test('다른 탭과 사내 계정에서 돌아온 주소: 로그인한 사람이
     await project.goto('/help');
     await expect(project.getByRole('heading', { level: 1 }).first()).toBeVisible();
     await page.context().clearCookies();
-    const login = await page.request.post('/api/session/login', { data: ADMIN });
+    const login = await page.request.post('/api/session/login', {
+      data: ADMIN,
+      headers: { Origin: new URL(page.url()).origin },
+    });
     expect(login.status()).toBe(200);
     await project.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(today(project)).toBeVisible();
@@ -606,6 +612,7 @@ test('150% 배율(911x512)에서도 사용자 줄의 단추와 입력란이 옆�
   );
   await page.goto('/admin/users');
   await signIn(page, ADMIN);
+  await expect(page.locator('.team-user-list')).toBeVisible();
   for (methods of [false, true]) {
     await page.reload();
     const list = page.locator('.team-user-list');

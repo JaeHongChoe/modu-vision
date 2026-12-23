@@ -94,7 +94,6 @@ export function NewUserForm({
   const [rejected, setRejected] = useState(false);
   const [lastAdded, setLastAdded] = useState<string>();
   const [handover, setHandover] = useState<{ username: string; password: string } | null>(null);
-  const [generated, setGenerated] = useState(false);
   const passwordInput = useRef<HTMLInputElement>(null);
   const [reviewed, accept] = useState<ProjectReview>();
   const review = useMemo(() => projects.data && projectReview(projects.data), [projects.data]);
@@ -135,7 +134,6 @@ export function NewUserForm({
     input.value = temporaryPassword(name instanceof HTMLInputElement ? name.value : '');
     // 앞선 제출에서 남은 형식 안내를 지운다.
     input.dispatchEvent(new Event('input', { bubbles: true }));
-    setGenerated(true);
     input.focus();
     input.select();
   }
@@ -217,7 +215,6 @@ export function NewUserForm({
       setUnverified('');
       if (count) await cache.invalidateQueries({ queryKey: ['access'] });
       form.reset();
-      setGenerated(false);
       setHandover({ username: added.username, password: body.password });
       setChosen({});
       setLastAdded(added.id);
@@ -298,15 +295,11 @@ export function NewUserForm({
             required
             minLength={12}
             aria-describedby="new-password-help"
-            onChange={() => setGenerated(false)}
           />
-          <div className="row">
+          <div>
             <Button size="sm" disabled={pending || holdDraft} onClick={generate}>
               {F.generate}
             </Button>
-            <span className="small" role="status">
-              {generated && F.generated}
-            </span>
           </div>
           <p className="small muted" id="new-password-help">
             {F.passwordHint}

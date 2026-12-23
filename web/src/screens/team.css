@@ -423,19 +423,45 @@ main:has(.team-account) {
     flex-basis: 114px;
   }
 }
-/* 1366x768 화면의 150% 배율(창 너비 약 911px): 표를 옆으로 넘기지 않고 관리 단추를 칸 안에서 여러 줄로 놓는다. */
-@container directory (max-width: 900px) {
+/* 1366x768 화면의 150% 배율(창 너비 약 911px, 목록 너비 약 630px): 표를 옆으로 넘기지 않도록 한 사람을 두 줄로 놓는다.
+   윗줄은 사용자·역할·로그인 방식·상태, 아랫줄은 관리 단추다. 배율 100%의 1280~1366px 화면(목록 900px)은 그대로다. */
+@container directory (max-width: 860px) {
   .team-user-list.table-scroll > .data-table.min-wide {
+    display: block;
     min-width: 0;
   }
-  .team-user-list .team-user-line,
-  .team-user-list .sso-identity {
-    max-width: 128px;
+  .team-user-list .data-table :is(caption, thead, tbody) {
+    display: block;
   }
-  .team-user-list .team-user-name .team-user-line {
-    max-width: 150px;
+  .team-user-list .data-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.5fr);
+    border-bottom: 1px solid var(--line);
+  }
+  .team-user-list .data-table tr:has(> :nth-child(5)) {
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 0.8fr) minmax(0, 1.5fr) minmax(0, 1.3fr);
+  }
+  .team-user-list .data-table :is(th, td) {
+    border-bottom: 0;
+  }
+  .team-user-list .data-table td:last-child {
+    grid-column: 1 / -1;
+    padding-top: 0;
+  }
+  /* 아랫줄의 단추는 이름으로 구별되므로 `관리` 제목은 화면 낭독기에만 남긴다. */
+  .team-user-list .data-table thead th:last-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .team-user-list :is(.team-user-line, .team-user-name .team-user-line, .sso-identity) {
+    width: auto;
+    max-width: none;
   }
   .team-user-state {
-    min-width: 8.5em;
+    min-width: 0;
   }
 }
