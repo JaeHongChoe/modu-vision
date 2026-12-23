@@ -38,8 +38,9 @@ def test_sixteen_simultaneous_first_administrators_leave_exactly_one(tmp_path):
     AccountStore(path)  # the schema exists, no account yet
     # Not "fork": after other tests this process has threads, and a child forked at that moment can wait for ever.
     context = multiprocessing.get_context("forkserver")
+    from backend.tests.test_acceptance_auth import _race as race  # by a name the new processes can import
     barrier, results = context.Barrier(16), context.Queue()
-    workers = [context.Process(target=_race, args=(path, barrier, results, index)) for index in range(16)]
+    workers = [context.Process(target=race, args=(path, barrier, results, index)) for index in range(16)]
     for worker in workers:
         worker.start()
     for worker in workers:
