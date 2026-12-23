@@ -1024,6 +1024,7 @@ async def execute(project, options, stage, operation, *, folder_request=None):
         receiving.advance(project, jid, stage, "waiting")
     try:
         result = await operation(jid)
+        await run_in_threadpool(inspection_folders.record_import, folder_request, project, options, result)
     except BaseException:
         if receiving.view(project, jid):
             receiving.finish(project,jid,False)

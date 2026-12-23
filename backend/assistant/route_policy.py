@@ -35,6 +35,7 @@ EXCLUSIONS = {
     "retry_alert_mail": "등록된 메일 주소로 실패한 운영 알림을 다시 보냅니다.",
     "add_registered_folder": "서버 파일에 접근할 경로는 관리자가 직접 등록합니다.",
     "rename_registered_folder": "다른 검사에서 참조하는 서버 경로의 이름은 관리자가 직접 변경합니다.",
+    "inspection_folder_photos": "검사를 시작하기 전에 고른 폴더의 사진 수는 시작 화면이 직접 읽습니다.",
     "remove_registered_folder": "공유 폴더 접근 해제는 관리자가 직접 수행합니다.",
     "add_allowed_folder": "서버가 읽을 수 있는 경로는 관리자가 비밀번호를 다시 입력하고 직접 허용합니다.",
     "remove_allowed_folder": "서버가 읽을 수 있는 경로의 허용 해제는 관리자가 직접 수행합니다.",

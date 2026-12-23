@@ -634,6 +634,7 @@ ROUTES = {
     "inspection_archive_status": "read",
     "inspection_csv": "read",
     "inspection_folders": "read",
+    "inspection_folder_photos": "read",
     "inspection_image": "read",
     "inspection_results": "read",
     "inspection_rows": "read",

@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .decision_reasons import DecisionReason
+from .folder_facts import InspectionInput
 from .progress_estimate import InspectionPace
 from .watch import DuplicateFrames
 
@@ -194,6 +195,8 @@ class InspectionStatus(BaseModel):
     policyRevision: str
     createdAt: str | None
     folder: str | None
+    # The registered copy folder of the input folder this run really read. Null when the server cannot tell.
+    ownOutput: str | None = None
     uploadedCount: int | None
     classes: list[str]
     policy: dict | None = None
@@ -223,6 +226,7 @@ class InspectionReceipt(BaseModel):
 
 class InspectionFolders(BaseModel):
     input: list[str]
+    inputs: list[InspectionInput] = Field(default_factory=list)
     output: list[str]
     outputNames: dict[str, str] = Field(default_factory=dict)
 
