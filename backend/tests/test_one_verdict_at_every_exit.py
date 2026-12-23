@@ -292,6 +292,7 @@ def without_model_files(case):
     with inspection.connection(case.root) as db:
         db.execute("update photos set result=json_remove(result,'$.modelFingerprint')")
         db.commit()
+    followed(case)
 
 
 STATES = {

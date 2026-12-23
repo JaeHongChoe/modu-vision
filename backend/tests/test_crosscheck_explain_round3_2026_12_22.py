@@ -131,8 +131,6 @@ def test_display_time_is_not_inference_time(server, monkeypatch):
     check(a["processingMs"] == b["processingMs"], (a["processingMs"], b["processingMs"]))
 
 
-@defect("Part B (C4): the first verdict is not hidden from the second person in this release. "
-        "R6: a legacy decision without a pixel index misses all other stored addresses")
 def test_pending_without_indexed_pixels_after_rebuild(same_photo, team):
     other, _, duplicate, evaluation, predict, _, preview = same_photo
     base = predict.split("/models/")[0]
