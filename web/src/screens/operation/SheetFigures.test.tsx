@@ -232,7 +232,7 @@ describe('품목 평가표 독립 교차 검토', () => {
     it(`조회할 수 있는 ${view}에서는 결론이 보인다`, async () => {
       expect(await renderCached(stored, false)).toContain('확대 보류');
     });
-    it(`두 사람 확인으로 재조회가 거절되면 ${view}의 이전 결론을 숨긴다`, async () => {
+    it(`재조회가 거절되면 ${view}의 이전 결론을 숨긴다`, async () => {
       expect(await renderCached(stored, true)).not.toContain('확대 보류');
     });
   }

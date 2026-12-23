@@ -70,7 +70,7 @@ function Stored({ project, sheetId }: { project: Project; sheetId: string }) {
   const query = useEvaluationSheet(project.id, sheetId);
   const person = usePersonName();
   if (query.isLoading) return <LoadingBlock text={M.loading} />;
-  // 다시 읽기를 거절당했으면 앞서 받은 결론을 남겨 두지 않는다 (두 사람 확인이 새로 생긴 경우).
+  // 다시 읽기를 거절당했으면 앞서 받은 결론을 남겨 두지 않는다 (프로젝트를 볼 권한이 없어진 경우).
   if (query.isError || !query.data)
     return <ErrorBlock message={errorText(query.error)} onRetry={() => void query.refetch()} />;
   const sheet = query.data;
