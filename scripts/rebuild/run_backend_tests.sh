@@ -12,6 +12,14 @@ case "${1:-}" in
   --shipped-release) release=shipped; release_option=(--shipped-release) ;;
   *) echo "usage: $0 [--shipped-release]" >&2; exit 64 ;;
 esac
+# This is the gate's run, so it never starts with a switch for iteration runs (backend/tests/iteration_switches.py).
+# Both ways are: a commit is judged on the pair, the values opened by name and the shipped ones.
+for name in MV_TEST_NO_FSYNC MV_TEST_ONE_API_DESCRIPTION; do
+  case ${!name:-0} in
+    0) ;;
+    *) echo "$name is set: this is a qualification run, which runs without the switches for iteration runs; unset it." >&2; exit 64 ;;
+  esac
+done
 export LC_ALL=C.UTF-8 CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 unset MODU_TEST_DATA_DIR
 out=$(mktemp -d "${TMPDIR:?}/full-suite.XXXXXXXX")

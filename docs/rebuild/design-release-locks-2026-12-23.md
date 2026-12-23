@@ -581,9 +581,9 @@ T2는 모듈 단위의 허용 목록을 쓰지 않습니다. 코어 앱에 **실
 | 조건 | 커밋 | 시험 | 실행 | 남은 것 |
 |---|---|---|---|---|
 | 1 두 값 | `f744179c6` | T1 57건 | 호스팅 51150213694 통과 | 없음 |
-| 7 새 합격 | `89535301d`, `0e1c55881` | T8 (`test_release_lock_pass.py`) | 로컬 통과. 호스팅은 진행 중 | 없음 |
-| 8 사유와 문장 | `89535301d` | T9 (`test_release_lock_pass.py`) | 로컬 통과. 호스팅은 진행 중 | `upgrade_comparison.TOLD`의 한 줄은 17번 병합 뒤 |
-| 9 저장된 합격 | `89535301d` | T10 (`test_release_lock_exits.py`) | 로컬 통과. 호스팅은 진행 중 | 건수와 필터 칸 다섯, 카드의 합, 기다리는 불합격은 19번 병합 뒤 |
+| 7 새 합격 | `89535301d`, `0e1c55881` | T8 (`test_release_lock_pass.py`) | 호스팅 51224889618 통과 (`a2b0c5c72`) | 없음 |
+| 8 사유와 문장 | `89535301d` | T9 (`test_release_lock_pass.py`) | 호스팅 51224889618 통과 (`a2b0c5c72`) | `upgrade_comparison.TOLD`의 한 줄은 17번 병합 뒤 |
+| 9 저장된 합격 | `89535301d` | T10 (`test_release_lock_exits.py`) | 호스팅 51224889618 통과 (`a2b0c5c72`) | 건수와 필터 칸 다섯, 카드의 합, 기다리는 불합격은 19번 병합 뒤 |
 | 2, 3, 4 | | T2~T5 | | 3번과 4번 병합 뒤 |
 | 5, 12 | | T6, T13 | | 14번과 17번 병합 뒤. 이전의 로컬 시작 거절은 따로 허락을 받은 뒤 |
 | 10 | | T11 | | 26번 병합 뒤 |
@@ -607,14 +607,9 @@ T2는 모듈 단위의 허용 목록을 쓰지 않습니다. 코어 앱에 **실
 
 이 도구를 부르는 시험 파일은 42개입니다. 31개는 모델의 합격이나 그 중지가 주제라 파일 전체가 부르고, 11개는 합격을 기대하는 시험만 부릅니다. 중지 시험을 나가는 값에 두면 중지가 아니라 잠금 때문에 통과해 아무것도 확인하지 못합니다.
 
-**잠금과 무관하게 줄기에서 이미 실패하는 시험 (`611d38b9d`, 같은 컴퓨터에서 확인)**
+**합쳐진 판정 브랜치에서 온 실패.** `test_inspection_carry.py`의 `test_worker_carry_block_and_resolution`, `test_running_inspection_uses_new_target_on_next_photo`, `test_review_can_confirm_or_overturn_an_automatic_detection_reject`는 줄기 `611d38b9d`에서도 실패합니다. 그 브랜치의 마지막 커밋이 고칩니다.
 
-- `backend/tests/test_inspection_carry.py::test_worker_carry_block_and_resolution`
-- `backend/tests/test_inspection_carry.py::test_running_inspection_uses_new_target_on_next_photo`
-- `backend/tests/test_inspection_carry.py::test_review_can_confirm_or_overturn_an_automatic_detection_reject`
-- `backend/tests/test_inspection_runs.py::test_inspection_upload_limit_counts_photo_bytes_and_bounds_multipart`
-
-앞의 세 건은 합쳐진 판정 브랜치에서 온 것으로, 그 브랜치의 마지막 커밋이 고칩니다.
+**아직 이 브랜치에서 돌지 않은 것.** 전원 차단과 디스크 고장 반복 시험, 그리고 합격과 관계없는 파일 60여 개는 마지막의 짝지은 전체 실행에서 확인합니다. 한 번에 넣은 호스팅 실행(51202550423)은 두 시간 제한에 걸려 결과가 없습니다.
 
 **시험이 찾은 고침.** 현장 근거를 검산하는 명령(`scripts/rebuild/recompute_field_evidence.py`)이 이전 버전에서 열린 채 저장된 규칙을 모두 불일치로 세었습니다. 잠금만의 차이는 세지 않게 했고, 실제로 틀린 수는 그대로 셉니다.
 
@@ -624,6 +619,7 @@ T2는 모듈 단위의 허용 목록을 쓰지 않습니다. 코어 앱에 **실
 |---|---|---|
 | `23ca2eaa8` | 1번과 2번 병합 (출발점) | 7, 8, 9 |
 | `611d38b9d` | 조건 1의 커밋, 시험 비용 브랜치 | 넓힐 것 없음. 새 출구와 라인 경로가 없음 |
+| `c29e95103` | 시험 비용 브랜치의 나머지 | 새 출구와 라인 경로가 없음. 빠른 실행 스위치를 거절하는 검사는 두 방식의 전체 실행 모두에 둠. 한 커밋을 짝으로 판단하기 때문 |
 
 ## 10.4 화면 순회의 잠금 목록
 

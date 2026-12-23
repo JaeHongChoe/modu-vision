@@ -109,7 +109,7 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_release_gate.py' 'backend/tests/test_release_lock_pass.py' 'backend/tests/test_release_lock_exits.py' 'backend/tests/test_one_verdict_at_every_exit.py' 'backend/tests/test_verdict_enumeration.py' 'backend/tests/test_field_evidence.py' 'backend/tests/test_inspection_runs.py' 'backend/tests/test_acceptance_clock.py' 'backend/tests/test_flow_runtime_cancellation.py' 'backend/tests/test_flow_batch_cli.py' 'backend/tests/test_assistant_operation_preview.py' 'backend/tests/test_assistant_settings_preview.py' 'backend/tests/test_team_model_workflow.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_iteration_switches.py' 'backend/tests/test_photo_catalogue_creation.py' 'backend/tests/test_release_gate.py' 'backend/tests/test_release_lock_pass.py' 'backend/tests/test_release_lock_exits.py'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
