@@ -505,8 +505,13 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             item.update(verdict="재검", reasons=[reason], decisionSourceRun=None, carriedDecision=None)
             if "fieldAssignment" in item:
                 item["fieldAssignment"]["automaticPass"] = False
-        if drift_held and (item["verdict"] == "합격" or item["reasons"] == ["pass_candidate_held"]):
-            item.update(verdict="재검", reasons=[field_evidence.DRIFT_HOLD], decisionSourceRun=None,
+        # Nothing passes while something is hidden from the model, not even a repeated decision.
+        region_hidden = (inspection_region.hidden(state)
+                         or ((item.get("policy") or {}).get("inspectionRegion") or {}).get("masked"))
+        if (drift_held or region_hidden) and (item["verdict"] == "합격" or item["reasons"][:1] in (
+                ["pass_candidate_held"], [inspection_region.CHANGED_REASON], [inspection_region.HIDDEN_REASON])):
+            item.update(verdict="재검", reasons=[inspection_region.HIDDEN_REASON if region_hidden
+                                               else field_evidence.DRIFT_HOLD], decisionSourceRun=None,
                         carriedDecision=None, regionDecisions=[])
             if "fieldAssignment" in item:
                 item["fieldAssignment"]["automaticPass"] = False

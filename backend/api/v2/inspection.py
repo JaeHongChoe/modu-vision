@@ -825,13 +825,17 @@ def work(request, project, root):
                             reason = "model_not_designated" if crossed else "pass_rule_changed"
                             result.update(verdict="REVIEW", reason=reason, heldModelGood=False)
                         prior = decided = None
-                    if drift_held:
+                    # Nothing passes while something is hidden from the model, not even a repeated decision.
+                    region_hidden = recipe.get("mode") != "sorting" and (
+                        inspection_region.hidden(current_state) or inspection_region.hidden(recipe["policyState"]))
+                    if drift_held or region_hidden:
                         inherited_pass = decided and word["kind"] == "carry" and word["decision"] == "OK"
                         if inherited_pass:
                             prior = decided = None
-                        if not failed(result) and (inherited_pass or result.get("verdict") == "OK"
-                                                   or result.get("reason") == "pass_candidate_held"):
-                            result.update(verdict="REVIEW", reason=field_evidence.DRIFT_HOLD,
+                        if not failed(result) and (inherited_pass or result.get("verdict") == "OK" or result.get("reason")
+                                                   in ("pass_candidate_held", inspection_region.CHANGED_REASON)):
+                            result.update(verdict="REVIEW",
+                                          reason=inspection_region.HIDDEN_REASON if region_hidden else field_evidence.DRIFT_HOLD,
                                           heldModelGood=bool(result.get("heldModelGood") or result.get("verdict") == "OK"))
                     if prior:
                         # Holds and reviewed regions follow the earlier inspection. A deletion after the
@@ -2739,7 +2743,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
         "reviewedAt",
     ]
     from .decision_reasons import reason_message
-    from . import report_sorting
+    from . import report_cover, report_sorting
     from .report_tables import (InspectionPeriods, PASS_RULE_LABELS, SPATIAL_COLUMNS, blind_sample,
                                 inspection_prediction, label, local_timestamp, table_exists)
 
@@ -2777,6 +2781,11 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
         task = task or (project or {}).get("task") or spec.get("task")
         if task in SPATIAL_COLUMNS:
             header.append(SPATIAL_COLUMNS[task])
+        has_region = stops is not None and (stops.state.get(inspection_region.KEY) or db.execute(
+            "select 1 from photos where json_type(result, '$.inspectionRegion')='object' limit 1").fetchone())
+        if has_region:
+            now = "확인 불가" if stops.unread else report_cover.region_label(stops.state.get(inspection_region.KEY))
+            header.append(f"판정 당시 검사 영역(현재: {now})")
         writer.writerow(header)
         yield out.getvalue().encode("utf-8-sig")
         if table_exists(db, "evidence"):
@@ -2852,6 +2861,8 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                     cells.extend(periods.photo(row["id"]))
                 if task in SPATIAL_COLUMNS:
                     cells.append(count)
+                if has_region:
+                    cells.append(report_cover.scored_region_label(item.get("inspectionRegion")))
                 from .report_files import spreadsheet_text
                 writer.writerow([spreadsheet_text(v) for v in cells])
             yield out.getvalue().encode("utf-8")
@@ -3003,6 +3014,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
     """``project``: ask what the project says of each pass (``copy_verdict``), and again at publication (its
     settings are not in this inspection, so the inspection's own version does not tell of their change)."""
     inspection_counts.ensure(root)
+    region_held = 0   # copies that the inspection region alone keeps out of the pass folder
     stage = "." + uuid.uuid4().hex
     copied = {}
     missing = 0
@@ -3020,7 +3032,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                                                 ledger)
             prefix = display_names.TRIAL_PREFIX if spec.get("trial") else ""
             for line in plan:
-                pid, name, label, _ = json.loads(line)
+                pid, name, label, reason = json.loads(line)
                 if label == LABEL["OK"]:
                     passes.append(pid)
                 src = root / str(pid)
@@ -3033,6 +3045,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                 if label == LABEL["OK"]:
                     pass_files.append((pid, file_name))
                 copied[label] = copied.get(label, 0) + 1
+                region_held += reason in inspection_region.STOPS
             if not copied:
                 raise ApiV2Error(409, "copy_originals_missing",
                                  "검사에 저장된 원본 사진이 없어 복사하지 못했습니다. 입력 폴더와 검사 기록을 확인하십시오.")
@@ -3067,4 +3080,4 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                 db.commit()
     finally:
         shutil.rmtree(stage, dir_fd=parent_fd, ignore_errors=True)
-    return dict(folder=folder, snapshot=snapshot, copied=copied)
+    return dict(folder=folder, snapshot=snapshot, copied=copied, regionHeld=region_held)

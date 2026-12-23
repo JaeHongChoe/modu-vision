@@ -764,6 +764,7 @@ export type ComparisonResponse = {
   differentLabels?: number | null;
   rankingAllowed?: boolean | null;
   canReevaluate?: boolean | null;
+  regionRevision?: number | null;
   split: string;
   splitDigest: string;
   models: Array<ComparedModel>;
@@ -1876,6 +1877,7 @@ export type InspectionCopy = {
   copied?: {
     [key: string]: number;
   };
+  regionHeld?: number;
 };
 
 export type InspectionDevice = {
@@ -1936,7 +1938,7 @@ export type InspectionPhoto = {
   defectScore?: number | null;
   decisionRevision: number;
   returnedForDisagreement?: boolean;
-  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "decision_undone" | "legacy_history" | "settlement_open" | "region_defect" | null;
+  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | "settlement_open" | "region_defect" | null;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
@@ -2918,7 +2920,7 @@ export type OverviewPassCriterion = {
   ruleRevision?: number;
   regionRevision?: number | null;
   regionEvaluation?: RegionEvaluation | null;
-  regionHold?: "inspection_region_changed" | "inspection_region_incomplete" | "inspection_region_missed" | "inspection_region_normal_changed" | null;
+  regionHold?: "inspection_region_hidden" | "inspection_region_changed" | "inspection_region_incomplete" | "inspection_region_missed" | "inspection_region_normal_changed" | null;
   exceptionEnabled?: boolean | null;
   exceptionReason?: string | null;
   minimumDefects: number;
@@ -2982,7 +2984,7 @@ export type PassCriterion = {
   ruleRevision?: number;
   regionRevision?: number | null;
   regionEvaluation?: RegionEvaluation | null;
-  regionHold?: "inspection_region_changed" | "inspection_region_incomplete" | "inspection_region_missed" | "inspection_region_normal_changed" | null;
+  regionHold?: "inspection_region_hidden" | "inspection_region_changed" | "inspection_region_incomplete" | "inspection_region_missed" | "inspection_region_normal_changed" | null;
   exceptionEnabled?: boolean | null;
   exceptionReason?: string | null;
   minimumDefects: number;
@@ -3861,7 +3863,7 @@ export type RegionEvaluation = {
 
 export type RegionModelStatus = {
   latestEvaluation?: RegionEvaluation | null;
-  approvalBlockedBy?: "inspection_region_changed" | "inspection_region_incomplete" | "inspection_region_missed" | "inspection_region_normal_changed" | null;
+  approvalBlockedBy?: "inspection_region_hidden" | "inspection_region_changed" | "inspection_region_incomplete" | "inspection_region_missed" | "inspection_region_normal_changed" | null;
   modelId: string;
   modelDisplayName?: string | null;
   evaluated: boolean;
@@ -4238,7 +4240,7 @@ export type RoutingForecast = {
   basis?: "random_within_training";
   regionMismatch?: "held" | "evaluated" | null;
   regionEvaluation?: RegionEvaluation | null;
-  regionHold?: "inspection_region_changed" | "inspection_region_incomplete" | "inspection_region_missed" | "inspection_region_normal_changed" | null;
+  regionHold?: "inspection_region_hidden" | "inspection_region_changed" | "inspection_region_incomplete" | "inspection_region_missed" | "inspection_region_normal_changed" | null;
   evaluation?: RoutedCounts | null;
   fieldBatch?: FieldBatch | null;
   daily?: DailyLoad | null;

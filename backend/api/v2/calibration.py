@@ -112,8 +112,9 @@ def lower95(k, n):
 
 def _same_region(item, assignment, digest, edited):
     """Require the prediction's region, including for projects returned to whole-photo inspection."""
+    from . import inspection_region
     receipt = (item.get("policy") or {}).get("inspectionRegion") or {}
-    recorded = receipt.get("digest")
+    recorded = inspection_region.recorded_digest(item)
     key = assignment.get("key")
     if key:
         try:
@@ -127,9 +128,7 @@ def _same_region(item, assignment, digest, edited):
             if unit[4] != digest:
                 return False
             return not receipt or recorded == digest
-    if receipt:
-        return recorded == digest
-    return not edited
+    return recorded == digest if receipt or recorded else not edited
 
 
 def _confirmation_time(event):
@@ -169,7 +168,7 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
         if not 0 <= score <= 1:
             continue
         key = item.get("photoHash") or item["decisionId"]
-        if not _same_region(item, assignment, digest, bool(region)):
+        if not _same_region(item, assignment, digest, inspection_region.ever_set(state)):
             excluded.add(key)
             continue
         history = item["overrideHistory"]
@@ -660,7 +659,7 @@ def _setting(facts, saved):
 def proposal(project, model_id, state, *, actor=None):
     from . import decision_records, designation, inspection_region
     visible, targets = _history_and_targets(state, model_id)
-    out = dict(regionRevision=inspection_region.current(state)["revision"], excludedByRegion=0,
+    out = dict(regionRevision=inspection_region.revision(state), excludedByRegion=0,
                modelId=model_id, available=False, history=visible, held=True,
                auditPercent=0, minimumPhotos=MIN_CONFIRMED, minimumRejectCandidates=MIN_REJECT_CANDIDATES,
                overturnLimit=OVERTURN_LIMIT, reviewShareLimit=REVIEW_SHARE_LIMIT, confirmed=0, confirmedGood=0,
@@ -676,7 +675,9 @@ def proposal(project, model_id, state, *, actor=None):
     percent = max(state.get("fieldAuditPercent", 5), review_claims.percent(state))
     saved = saved_setting(state, model_id) or {}
     current = _setting(facts, saved)
-    held = bool(facts.get("reviewAllNormal", True))
+    # Nothing passes under a hidden area, whatever the cut-off: no preview may promise a pass there.
+    region_hidden = inspection_region.hidden(state)
+    held = region_hidden or bool(facts.get("reviewAllNormal", True))
     rows, conflicts, samples, unverified = [], set(), {}, set()
     revision = hashlib.sha256()
     directory = store.v2_dir(project)
@@ -711,7 +712,7 @@ def proposal(project, model_id, state, *, actor=None):
     def outcome(setting, *, suspended=False):
         args = dict(pass_cutoff=setting["passCutoff"], reject_cutoff=setting["rejectCutoff"],
                     reject_held=suspended or not setting["automaticReject"], percent=percent)
-        return dict(held=route(rows, held=True, **args), opened=route(rows, held=False, **args))
+        return dict(held=route(rows, held=True, **args), opened=route(rows, held=region_hidden, **args))
 
     # A suspension overrides the saved setting in production. Only a fresh fit can lift it.
     suspended = out["rejectSafety"]["suspended"]
@@ -729,7 +730,7 @@ def proposal(project, model_id, state, *, actor=None):
     share = after["opened"]["review"] / after["opened"]["photos"]
     if passing["blocked"]:
         out.update(suggestRetrain=True, retrainReason="defect_pass_blocked")
-    elif share > REVIEW_SHARE_LIMIT:
+    elif share > REVIEW_SHARE_LIMIT and not region_hidden:
         out.update(suggestRetrain=True, retrainReason="review_share")
     # Equal cut-offs do not imply equal evidence or the same suspension.
     revision.update(json.dumps([
@@ -744,7 +745,7 @@ def proposal(project, model_id, state, *, actor=None):
 
 def _check_region(state, expected):
     from . import inspection_region
-    if inspection_region.current(state)["revision"] != expected:
+    if inspection_region.revision(state) != expected:
         raise ApiV2Error(409, "region_changed",
                          "검사 영역이 바뀌었습니다. 현재 영역에서 확인한 사진과 기준을 다시 확인하십시오.")
 
