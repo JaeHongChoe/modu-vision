@@ -143,9 +143,12 @@ def _schema(db):
     for column in ("revision integer", "sent text", "held integer not null default 0", "follow integer not null default 0"):   # an outbox of an earlier version
         if column.split()[0] not in columns:
             try:
+                within = db.in_transaction
                 db.execute(f"alter table mes.outbox add column {column}")
                 if column == "sent text":   # what that version sent under these numbers is not known (``_claim``)
                     db.execute("update mes.outbox set sent=''")
+                    if not within:   # whoever opened the ledger begins their own transaction
+                        db.commit()
             except sqlite3.OperationalError as exc:
                 if "duplicate column" not in str(exc):  # another connection added it first
                     raise

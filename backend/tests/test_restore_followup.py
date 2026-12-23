@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from backend import team_restore
-from backend.api.v2 import decision_records, inspection, operations_status, unread_notices
+from backend.api.v2 import decision_records, inspection, notice_follow, operations_status, unread_notices
 from backend.main import create_app
 from backend.tests.folder_admin import admin_client, grant
 from backend.tests.test_api_v2 import create, png
@@ -32,6 +32,7 @@ from backend.tests.test_notice_follow_2026_12_23 import announced, drain, told
 from backend.tests.test_one_verdict_at_every_exit import PASS, REJECT, Case, _undo, rejected_elsewhere
 from backend.tests.test_operating_model import mark_designated
 from backend.tests.test_record_recovery_2026_12_23 import answer as word, key, kept_bytes, receipt, spoil, two_passes
+from backend.tests.test_review_verdict_fixes_2026_12_18 import other_photo
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import percent
 
@@ -409,14 +410,16 @@ def test_a_waiting_pass_that_stands_no_more_corrects_the_receiver(stopped, since
             db.execute("delete from mes.decision_revisions")
             for column in ("sent", "revision"):
                 db.execute(f"alter table mes.outbox drop column {column}")
-    before = len(case.receiver.sent)
+    before = len(told(case))
     with decision_records.connection(case.receiver.directory) as db:   # refused once more, then accepted
         db.execute("update mes.outbox set due=0")
     drain(case)
     tried_again(case)
     assert held_by_receiver(case) == "재검"
-    assert [n["verdict"] for n in case.receiver.sent[before:]] == ["재검"] * 2
-    assert len(set(case.receiver.numbers[before:])) == 1, "the same content is tried again under the same number"
+    late = [(number, n["verdict"]) for number, n in zip(case.receiver.numbers, case.receiver.sent, strict=True)
+            if n.get("decisionId") == case.id][before:]
+    assert [verdict for _, verdict in late] == ["재검"] * 2
+    assert len({number for number, _ in late}) == 1, "the same content is tried again under the same number"
     assert all(len(contents) == 1 for contents in said_under(case).values()), said_under(case)
     with decision_records.connection(case.receiver.directory) as db:
         assert not db.execute("select count(*) from mes.outbox").fetchone()[0]
@@ -458,6 +461,7 @@ def test_a_number_that_last_said_no_pass_is_not_used_for_the_pass_after_a_restor
 @pytest.mark.parametrize("broken", ("cut off", "its name"))
 def test_a_waiting_pass_that_cannot_be_read_after_a_restore_is_named_and_not_told_anew(broken, reviewers, monkeypatch):  # noqa: F811
     """Told anew it would get the highest revision, and stand above a reject that the original server told since."""
+    monkeypatch.setattr(notice_follow, "ROLL_SECONDS", 0)
     case = waiting_pass(reviewers, monkeypatch)
     with decision_records.connection(case.receiver.directory) as db:
         body = "substr(body,1,length(body)/2)" if broken == "cut off" else "json_set(body,'$.decisionId','damaged')"
@@ -499,6 +503,7 @@ def test_what_a_receiver_that_follows_the_revision_holds_after_a_restore(
         backup, arrived, first, since, holds, reviewers, monkeypatch, tmp_path_factory):  # noqa: F811
     """``backup``: the verdict in the backup, and whether its notice had arrived. ``first``: what had been told before it.
     ``since``: what the original server told between the backup and the restore."""
+    monkeypatch.setattr(notice_follow, "ROLL_SECONDS", 0)   # what was told is compared at every step, not every two seconds
     case, folder = Case(reviewers, monkeypatch), tmp_path_factory.mktemp("elsewhere")
     case.run = upload(case.api, case.base, ["part.png"])
     case.summary = terminal(case.api, case.run)
@@ -567,7 +572,8 @@ def test_one_record_that_is_no_text_does_not_stop_a_restore(made, gone, reviewer
     """One byte that no UTF-8 has makes Python refuse the whole answer of SQLite. The restore names the row and goes on,
     and the first start sets it aside: written again from its inspection, or a re-check where that is lost."""
     api, _, base, project = reviewers
-    run, other, folder = two_passes(reviewers), later(api, base, "third.png"), tmp_path_factory.mktemp("elsewhere")
+    run, other, folder = two_passes(reviewers), other_photo(api, base, 3), tmp_path_factory.mktemp("elsewhere")
+    terminal(api, other)
     word(api, other, "NG").raise_for_status()
     source = Path(project["project_dir"]).parent.parent
     with decision_records.connection(Path(project["project_dir"]) / "v2") as db:   # a path that a restore elsewhere rewrites

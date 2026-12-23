@@ -11,6 +11,8 @@ from __future__ import annotations
 import io
 import json
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -1340,6 +1342,41 @@ def test_the_upgrade_follows_withdraws_or_marks_unverified_each_line_pass_of_an_
     settled = api.put(base + f"/line-decisions/{answers[2]}/confirmation", json={"revision": 0, "verdict": "NG"})
     assert settled.status_code == 200 and settled.json()["verdict"] == "불합격", settled.text
     assert api.get(base + "/operations-status").json()["withdrawnLinePasses"]["count"] == 2
+
+
+@pytest.mark.parametrize("damage", (b'{"name": "\xff"}', b'{"source": "ap'), ids=("no UTF-8", "cut off"))
+def test_one_damaged_record_does_not_hide_the_line_passes_from_the_upgrade_report(tmp_path, damage):
+    """The report ran into the damaged row and said 0 for the whole project. Run as deploy/upgrade runs it, from stdin."""
+    folder = tmp_path / "projects" / "part"
+    (folder / "v2").mkdir(parents=True)
+    repeated = dict(source="api", verdict="합격", humanVerdict=None, carriedDecision=dict(sourceRun="a"))
+    unlinked = dict(source="api", verdict="합격", humanVerdict="OK", initialReasons=["operator_decision"], overrideHistory=[])
+    alone = dict(source="api", verdict="합격", humanVerdict="OK", overrideHistory=[dict(decision="OK", act="confirm")])
+    with sqlite3.connect(folder / "v2" / "line-decisions.sqlite") as db:
+        db.execute("create table decisions(id text primary key,body text)")
+        db.executemany("insert into decisions values(?,?)", [
+            (name, json.dumps(record)) for name, record in dict(b=repeated, c=unlinked, d=alone).items()])
+    with sqlite3.connect(folder / "v2" / "catalog.sqlite") as db:
+        db.execute("create table meta(id integer primary key,body text)")
+        db.execute("insert into meta values(1,?)", (json.dumps(dict(secondCheckPercent=100)),))
+
+    def report():
+        text = Path(team_upgrade_precheck.__file__).read_text(encoding="utf-8")
+        ran = subprocess.run([sys.executable, "-", str(tmp_path)], input=text, capture_output=True, text=True,
+                             encoding="utf-8", cwd=tmp_path, timeout=60)
+        assert ran.returncode == 0, ran.stderr
+        return ran.stderr.splitlines()
+
+    assert team_upgrade_precheck.line_passes(folder) == (0, 2, 0)
+    said, alone = report(), team_upgrade_precheck.single_person_line_passes(folder)
+    assert alone and not any("읽을 수 없는 결정 기록" in line for line in said)
+    with sqlite3.connect(folder / "v2" / "line-decisions.sqlite") as db:
+        db.execute("insert into decisions values('a',cast(? as text))", (damage,))
+        db.execute("insert into decisions values(cast(x'61ff' as text),cast(? as text))", (damage,))
+    assert team_upgrade_precheck.line_passes(folder) == (0, 2, 0)
+    assert team_upgrade_precheck.single_person_line_passes(folder) == alone
+    line, = (line for line in report() if "읽을 수 없는 결정 기록" in line)
+    assert "2건" in line and [other for other in report() if other != line] == said
 
 
 def other_photo(api, base, number):
