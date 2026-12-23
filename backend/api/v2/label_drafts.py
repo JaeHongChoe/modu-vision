@@ -971,13 +971,13 @@ def decide_label_drafts(project_id: str, request: Request, body: DraftDecision) 
                             for d in accepted
                         ]
                         detection.validate_boxes(photo, boxes, labels)
-                        photo.setdefault("boxes", []).extend(b.model_dump(exclude_none=True) for b in boxes)
+                        detection.accept_drafts(photo, boxes, now_iso())
                     else:
                         paint(photo, accepted, labels)
+                        trail = photo.setdefault("labelDrafts", {"accepted": 0})
+                        trail.update(accepted=trail.get("accepted", 0) + len(accepted), at=now_iso())
                     photo.update(revision=photo["revision"] + 1, reviewed=False)
                     photo.pop("reviewedBy", None)
-                    trail = photo.setdefault("labelDrafts", {"accepted": 0})
-                    trail.update(accepted=trail.get("accepted", 0) + len(accepted), at=now_iso())
                 removed += list(wanted)
                 decided.append(dict(
                     photoId=item.photoId, revision=photo["revision"], accepted=len(accepted),

@@ -133,7 +133,7 @@ async function padsHand(page: Page) {
       await drag(page, t, stage, [x, y, SIDE, SIDE]);
       await expect(page.locator('.save-line')).toContainText('저장됨');
     }
-    await expect.poll(() => reviewed(id, ids[i]!), { intervals: [50] }).toBe(true);
+    await confirmDetection(page, t, id, ids[i]!);
   }
   t.report('pads-hand', await padsQuality(id, files));
 }
@@ -358,7 +358,7 @@ async function segQuality(
 }
 
 async function saveMask(page: Page, t: Tally, id: string, photoId: string) {
-  await page.keyboard.press('Control+s');
+  await page.keyboard.press('c');
   t.keys++;
   await expect.poll(() => reviewed(id, photoId), { intervals: [50] }).toBe(true);
 }
@@ -369,7 +369,7 @@ async function segHand(page: Page) {
   t.keys++;
   for (const [i, f] of files.entries()) {
     if (i) await open(page, t, f.name);
-    // 사진을 넘기면 도구가 브러시로 돌아간다 (기준 커밋과 같다): 다각형을 다시 고른다
+    // 도구는 사진을 넘겨도 남지만, 기준 커밋과 같은 수로 재려고 사진마다 다각형을 누른다
     await stage.focus();
     await page.keyboard.press('p');
     t.keys++;

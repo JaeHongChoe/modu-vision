@@ -22,6 +22,8 @@ type Point = [number, number];
 interface Props {
   project: string;
   photo: Photo;
+  /** 편집기와 배율·자리를 잇는 이름 */
+  viewKey: string;
   label: string;
   classes: string[];
   mask?: boolean;
@@ -39,6 +41,7 @@ interface Props {
 export function AssistEditor({
   project,
   photo,
+  viewKey,
   label,
   classes,
   mask,
@@ -53,12 +56,19 @@ export function AssistEditor({
   onBusy,
   onMode,
 }: Props) {
-  const { smart, site } = useApi();
+  const { smart, site, drafts } = useApi();
   const inventory = useQuery({
     queryKey: ['gpus'],
     queryFn: () => site!.getGpus(),
     enabled: !!site && allowed && active,
   });
+  // 도구를 고른 때에 이 서버가 제안을 만들 수 있는지 안다. 첫 박스를 그린 뒤에야 알리지 않는다 (초안과 같은 조회).
+  const engines = useQuery({
+    queryKey: ['label-drafts', project, 'engines'],
+    queryFn: () => drafts!.engines(project),
+    enabled: !!drafts && allowed && active,
+  });
+  const missing = engines.data !== undefined && engines.data.outline.engine !== 'sam';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [remove, setRemove] = useState(false);
@@ -82,7 +92,7 @@ export function AssistEditor({
 
   const renditions = photoRenditions(photo);
   const image = useStagePhoto(photo.id, renditions.base, active && !photo.inputIssue);
-  const blocked = disabled || busy || read.isFetching || !!read.error || !image.ready;
+  const blocked = disabled || missing || busy || read.isFetching || !!read.error || !image.ready;
   const run = async (fn: () => Promise<void>) => {
     if (guard.current || !allowed || blocked) return false;
     guard.current = true;
@@ -223,25 +233,10 @@ export function AssistEditor({
             name={photo.file}
             mode="editor"
             stable
-            // 안내와 진행 상태는 사진 아래쪽에 겹친다 (문장이 바뀌어도 사진 칸이 움직이지 않는다)
-            notice={
-              image.notice ?? (
-                <>
-                  <p className="assist-lead">
-                    {M.lead}
-                    {inventory.data?.devices.length === 0 ? M.cpuOnly : M.cpuMaybe}
-                  </p>
-                  <p role="status">
-                    {error ||
-                      read.error?.message ||
-                      (busy || read.isFetching ? M.busy : proposal ? M.ready : M.first)}
-                  </p>
-                </>
-              )
-            }
+            notice={image.notice}
             {...image.stage}
             adjustScope={mask ? 'mask-editor' : 'detection-editor'}
-            rememberKey={(mask ? 'mask-editor:' : 'detection-editor:') + photo.id}
+            rememberKey={viewKey}
             onGestureStart={() => {
               start.current = null;
               setDraft(null);
@@ -367,6 +362,22 @@ export function AssistEditor({
               )}
             </div>
           </ZoomStage>
+          {/* 안내와 진행 상태는 사진 아래에 둔다: 사진을 가리지 않고, 문장이 바뀌어도 사진 칸이 움직이지 않는다 */}
+          <div className="assist-status">
+            {!missing && (
+              <p>
+                {M.lead}
+                {inventory.data?.devices.length === 0 ? M.cpuOnly : M.cpuMaybe}
+              </p>
+            )}
+            <p role={missing ? 'alert' : 'status'}>
+              {missing
+                ? M.unavailable
+                : error ||
+                  read.error?.message ||
+                  (busy || read.isFetching ? M.busy : proposal ? M.ready : M.first)}
+            </p>
+          </div>
           <div className="assist-actions">
             <Button size="sm" disabled={blocked || !proposal} onClick={() => decide(true)}>
               {M.accept} <kbd>A</kbd>

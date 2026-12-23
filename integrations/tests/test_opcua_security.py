@@ -226,9 +226,9 @@ def test_signed_mode_does_not_start_without_a_password(certs, monkeypatch):
     {"opcua_trust": "/trust"},                                                       # trust without a server certificate
     {"mode": "modbus-server", "opcua_certificate": "/c.pem", "opcua_key": "/k.pem", "opcua_trust": "/t"},
 ])
-def test_incomplete_signed_settings_are_refused(settings):
+def test_incomplete_signed_settings_are_refused(settings, tmp_path):
     base = {"mode": "opcua-server", "host": "127.0.0.1", "port": 4840, "inference_url": "https://server.invalid/x",
-            "spool": "/spool"}
+            "spool": str(tmp_path)}
     with pytest.raises(ValueError, match="signed OPC UA"):
         Config(**{**base, **settings})
 

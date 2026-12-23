@@ -34,14 +34,16 @@ def value_text(value):
 
 
 def write_evaluation_csv(path, tables):
-    columns = ("불량 사진 집계", "집계 사진", "불량 사진", "놓친 불량")
+    columns = ("불량 사진 집계", "집계 사진", "불량 사진")
     summary = next((table for table in tables if table.name == "모델 평가 집계"), None)
     with path.open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream)
         facts = dict(tables[0].rows) if summary is None or tables[0].name == "보고서 정보" else {}
         retained = ("모델 번호", "모델 삭제 시각", "사용 제한") if "모델 삭제 시각" in facts else ()
         if summary is None:
-            columns += retained
+            if "불량을 양품으로 오분류" in facts:
+                columns += ("불량을 양품으로 오분류",)
+            columns += ("놓친 불량", *retained)
             if "자동 합격 기준" in facts:
                 columns += ("자동 합격 기준", "자동 합격 예외 사유")
             for key in ("검사 구분", "검사 영역", "판정 집계 범위", "재평가 · 놓친 불량"):

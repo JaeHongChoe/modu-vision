@@ -4,6 +4,8 @@ import math
 import random
 from collections import defaultdict
 
+from . import store
+
 
 def part_groups(photos):
     parent = {pid: pid for pid in photos}
@@ -246,14 +248,11 @@ def assessment(rows, state, model_id, review_share=None, *, require_release=Fals
         part_counts.update(release_parts(val, held_parts, pass_cut))
         n, k = part_counts["defects"], part_counts["missedDefects"]
         bound = part_counts["missRateUpper95"]
-        target = state.get("missRateTarget", .05)
+        target = store.miss_rate_target(state)
         if reason in (None, "independent_defect_missed", "no_independent_defect_check") and good and (defect or field_gate):
             reason = "miss_bound_exceeded" if bound is None or bound > target else None
-        record = inspection_region.approval(state, "autoOkOverride") or {}
-        signature = dict(modelId=model_id, reason=reason, threshold=pass_cut, missRateTarget=target,
-                         independentDefects=n, independentMisses=k)
-        override = record if reason == "miss_bound_exceeded" and record.get("enabled") and all(
-            record.get(key) == value for key, value in signature.items()) else None
+        # No release clears miss_bound_exceeded; only a new evaluation that meets the bound does.
+        override = None
         facts.update(policyVersion=3, reason=reason, autoOkOverride=override,
                      missRateTarget=target, independentDefects=n, independentMisses=k,
                      missRateUpper95=bound, additionalZeroMissDefectsNeeded=needed(k,n,target),
@@ -278,6 +277,36 @@ def assessment(rows, state, model_id, review_share=None, *, require_release=Fals
     if only_good:
         facts["limitation"] = "양품 분포로 기준을 정했습니다. 독립 불량 사진이 없어 불량 미검률은 확인되지 않았습니다."
     return facts
+
+
+# An anomaly score is raw/(1+raw). A score whose raw value is this many times that of the model's own reject edge is
+# not a defect measurement: it is a blank frame, noise or a scene the model never saw (capture fault).
+CAPTURE_FAULT_RATIO = 10.0
+FLAT_STD = 2.0
+CAPTURE_FAULT = "suspected_capture_fault"
+
+
+def _raw(score):
+    return score / (1 - score) if score < 1 else float("inf")
+
+
+def capture_fault(score, facts, data):
+    """Why a photo looks like a capture fault rather than a defect, or None. Never makes a pass."""
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    edge = facts.get("failThreshold") if facts.get("failThreshold") is not None else facts.get("threshold")
+    if valid_score(score) and valid_score(edge) and 0 < edge < 1 and _raw(score) >= CAPTURE_FAULT_RATIO * _raw(edge):
+        return "score_out_of_range"
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            image.draft("L", (256, 256))
+            gray = np.asarray(image.convert("L").resize((128, 128)), dtype=np.float32)
+    except Exception:
+        return None
+    return "flat_image" if float(gray.std()) < FLAT_STD else None
 
 
 def score_decision(score, pass_cut, fail_cut, *, suspended):

@@ -1,13 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useOperationDay } from '../../api/operationDay';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, useApi, type Decision } from '../../api';
-import {
-  countableToday,
-  startOfToday,
-  nextMidnight,
-  todayCounts,
-  type TodayCounts,
-} from '../../domain/operationToday';
+import { countableToday, todayCounts, type TodayCounts } from '../../domain/operationToday';
 
 /** 한 번에 읽는 결정 기록 수 (서버 상한)와 오늘 세는 쪽 수의 상한 */
 const PAGE = 1000;
@@ -20,32 +14,26 @@ export interface TodayState {
   excluded: boolean;
   /** 센 기록 수 (상한에 걸렸을 때 화면이 말한다) */
   read: number;
-  start: string;
+  day: string;
+  timeZone: string;
+  legacy: boolean;
 }
 
 /**
- * 오늘(이 컴퓨터 시간대 0시부터)의 결정 기록을 읽어 센다. 서버가 결정 기록을 주지 않으면 읽지 않는다.
+ * 오늘(서버 시간대 0시부터)의 결정 기록을 읽어 센다. 서버가 결정 기록을 주지 않으면 읽지 않는다.
  * 같은 결정 기록 캐시(`decisions`)를 쓰므로 재검 확정 뒤 다시 읽힌다.
  */
 export function useToday(projectId: string, active = true) {
   const site = useApi().site;
-  const [start, setStart] = useState(() => startOfToday());
-  const end = nextMidnight(start);
-  useEffect(() => {
-    const update = () => setStart(startOfToday());
-    const timer = window.setTimeout(update, Math.max(0, Date.parse(end) - Date.now()) + 1);
-    document.addEventListener('visibilitychange', update);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', update);
-    };
-  }, [end]);
-  return useQuery({
-    queryKey: ['decisions', projectId, 'today', start, end],
-    enabled: Boolean(site && active),
+  const calendar = useOperationDay(projectId, active);
+  const clock = calendar.data;
+  const result = useQuery({
+    queryKey: ['decisions', projectId, 'today', clock?.start, clock?.end, clock?.timeZone],
+    enabled: Boolean(site && active && clock && !calendar.error),
     refetchInterval: 30_000,
     queryFn: async (): Promise<TodayState> => {
       const api = site as NonNullable<typeof site>;
+      const { start, end, day, timeZone, legacy } = clock!;
       try {
         // 새 서버는 오늘 전체를 한 번에 센다. 불완전하거나 실패한 집계를 0으로 바꾸지 않는다.
         const { passed, failed, lastByWatch, ...counts } = await api.decisionSummary(projectId, {
@@ -59,7 +47,9 @@ export function useToday(projectId: string, active = true) {
             fail: failed,
             lastByRun: new Map(Object.entries(lastByWatch)),
           },
-          start,
+          day,
+          timeZone,
+          legacy,
           capped: false,
           excluded: false,
           read: counts.inspected + counts.trial,
@@ -90,10 +80,21 @@ export function useToday(projectId: string, active = true) {
         capped: !!after,
         read,
         excluded: items.length !== read,
-        start,
+        day,
+        timeZone,
+        legacy,
       };
     },
   });
+  if (!clock || calendar.error)
+    return {
+      data: undefined,
+      isLoading: calendar.isLoading,
+      isError: calendar.isError,
+      error: calendar.error,
+      refetch: calendar.refetch,
+    };
+  return result;
 }
 
 export type TodayQuery = ReturnType<typeof useToday>;

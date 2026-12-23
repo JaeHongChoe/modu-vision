@@ -25,6 +25,7 @@ import {
 import { useLabelCheck } from './SecondLabel';
 import { firstDecision } from './TodayQueue';
 import { isInspectionCheck } from './SecondInspectionCheck';
+import { ClaimEnded } from './ClaimEnded';
 
 /** 오늘에서 맡고 연 항목: 프로젝트 화면 위에 무엇을 맡았는지와 끝내는 단추를 둔다. */
 export function ReviewAssignment({
@@ -134,17 +135,13 @@ export function ReviewAssignment({
           {common.loading}
         </p>,
       );
+    if (!claim.isError)
+      return place(<ClaimEnded projectId={projectId} item={editing} name={assignmentName} />);
     return place(
       <Card className="claim-bar">
         {assignmentName}
-        {claim.isError ? (
-          <>
-            <span role="alert">{M.refreshFailed}</span>
-            <LinkButton onClick={() => void claim.refetch()}>{common.retry}</LinkButton>
-          </>
-        ) : (
-          <span role="status">{M.noLongerMine}</span>
-        )}
+        <span role="alert">{M.refreshFailed}</span>
+        <LinkButton onClick={() => void claim.refetch()}>{common.retry}</LinkButton>
         <Link className="link" to="/">
           {common.home}
         </Link>

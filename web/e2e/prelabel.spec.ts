@@ -242,10 +242,61 @@ test('제안이 없는 사진도 Shift+N으로 검수 기록과 확인 상태를
   await page.keyboard.press(']');
   await expect(page.getByText('이 사진에는 제안이 없습니다.', { exact: false })).toBeVisible();
   await page.keyboard.press('Shift+N');
+  await expect(page.locator('.reduced-photo')).toBeVisible();
+  await page.waitForTimeout(1100); // 물음을 읽을 시간이 지난 뒤의 누름만 답이다
+  await page.keyboard.press('Shift+N');
   await expect(page.locator('.box.proposal')).toHaveCount(1);
   await page.keyboard.press('[');
   await expect(page.getByText('worker님이 확인을 완료했습니다.')).toBeVisible();
   await expect(page.getByRole('button', { name: /사진 확인 완료/ })).toHaveCount(0);
+});
+
+test('사전 박스가 있는 확인한 사진은 고치거나 되돌려 확인 전이 되면 그때마다 한 줄로 알린다', async ({
+  page,
+}) => {
+  await trainedLocation(page);
+  await makeProposals(page);
+  await page.keyboard.press(']');
+  await expect(page.locator('.box.proposal')).toHaveCount(3);
+  await page.keyboard.press(']');
+  await expect(page.getByText('이 사진에는 제안이 없습니다.', { exact: false })).toBeVisible();
+  const number = (await page.getByText(/^\d+ \/ 24$/).textContent())!.split(' / ')[0]!;
+  const reopened = page.locator('.toast', {
+    hasText: `${number}번 사진이 확인 전으로 바뀌었습니다. 내용을 보고 다시 확인하십시오.`,
+  });
+  const confirmed = page.getByText('worker님이 확인을 완료했습니다.');
+  const labels = page.locator('.boxlist li button[data-key^="bs-"]');
+  const before = await labels.count();
+  const add = async (count: number) => {
+    await page.getByRole('button', { name: '+ 박스 추가', exact: true }).click();
+    await page.keyboard.press('Enter');
+    await expect(labels).toHaveCount(count);
+  };
+  const confirm = async () => {
+    await page.getByRole('button', { name: /사진 확인 완료/ }).click();
+    await expect(confirmed).toBeVisible();
+  };
+  await add(before + 1);
+  // 확인하지 않은 사진을 고칠 때는 알릴 것이 없다.
+  await expect(reopened).toHaveCount(0);
+  await confirm();
+  // 고침
+  await add(before + 2);
+  await expect(reopened).toBeVisible();
+  await expect(page.getByRole('button', { name: /사진 확인 완료/ })).toBeVisible();
+  await expect(reopened).toHaveCount(0, { timeout: 15_000 });
+  // 다시 확인한 뒤 박스를 옮기고 되돌린다. 확인됨이던 단계로 돌아가도 서버에는 확인 전으로 남으므로 다시 알린다.
+  await confirm();
+  await labels.last().click();
+  await page.keyboard.press('ArrowRight');
+  await expect(reopened).toBeVisible();
+  await expect(page.locator('.save-line')).toContainText('저장됨');
+  await expect(reopened).toHaveCount(0, { timeout: 15_000 });
+  await page.keyboard.press('Control+z');
+  await expect(reopened).toBeVisible();
+  await expect(page.locator('.save-line')).toContainText('저장됨');
+  await expect(page.getByRole('button', { name: /사진 확인 완료/ })).toBeVisible();
+  await expect(confirmed).toHaveCount(0);
 });
 
 test('앞 사진의 늦은 저장 오류는 번호를 알리고 현재 수정 중인 제안을 보존한다', async ({

@@ -1,0 +1,333 @@
+"""The decision history of an inspected photo, read and written for ``verdicts.photo``.
+
+The history is the inspection's ``decisions`` table (one row per action: what stood before and after it, who
+and when, as screens, reports and the CSV show it) and, beside it, ``decision_actions``: what each row means
+for the derivation (``verdicts``), and at revision 0 the photo as it was before anyone acted on it (``base``).
+A row without its action was written by an earlier version: a plain decision is read as one; the server's
+return of a repeat is read as one; any other row (an undo of an earlier version, which recorded what stood
+after it but not what it took back) freezes what that version stored (``legacy``), which never stands as a
+pass.
+
+What people answered about single regions of the photo is a history of its own (``region_decisions``); it is read
+into the same order of actions (``opinions.with_regions``), because a confirmed defect is a word about the photo.
+
+The photo's columns (``decision``, ``reviewer``, ``reviewedAt``) and the derived fields of its evidence are
+always written from ``derive`` and nowhere else.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+
+from . import verdicts
+
+ACTIONS = """create table if not exists decision_actions(
+    pid integer not null, revision integer not null, body text not null, primary key(pid, revision))"""
+HISTORY = """create table if not exists decisions(
+    pid integer, revision integer, event text, previous text, decision text,
+    actor text, at text, primary key(pid, revision))"""
+
+
+def schema(db):
+    db.execute(HISTORY)
+    db.execute(ACTIONS)
+
+
+def _tables(db):
+    return {row[0] for row in db.execute("select name from main.sqlite_master where type='table'")}
+
+
+def has_history(db, pid, tables=None):
+    tables = _tables(db) if tables is None else tables
+    return any(name in tables and db.execute(f"select 1 from main.{name} where pid=? limit 1", (pid,)).fetchone() is not None
+               for name in ("decisions", "region_decisions"))
+
+
+def row_of(db, pid):
+    """The stored result of one photo as ``inspection.photo`` reads it, whatever the connection's row type;
+    a photo without a result has none (it is only its name)."""
+    import sqlite3
+
+    from .inspection import values
+
+    factory, db.row_factory = db.row_factory, sqlite3.Row
+    try:
+        row = db.execute("select * from main.photos where id=?", (pid,)).fetchone()
+    finally:
+        db.row_factory = factory
+    if row is None:
+        return dict(id=pid, name=None, verdict=None)
+    if row["result"] is None:
+        return dict(id=pid, name=row["name"], verdict=None)
+    return values(row)
+
+
+def model_verdict(row):
+    """The model's own verdict of the stored result (a failed photo is never anything but review)."""
+    from .inspection import failed
+
+    if failed(row):
+        return "REVIEW"
+    return row.get("verdict")
+
+
+def is_sorting(mode, decision, failed_photo, closed):
+    from .carried import is_category
+
+    return bool(decision is not None and is_category(mode, decision, failed_photo, closed))
+
+
+def stored(db, pid, row, details, spec):
+    """What the photo's columns and evidence say now (an earlier version's result, kept as its ``legacy``)."""
+    from .inspection import failed
+
+    details = details or {}
+    raw = db.execute("select decision,reviewer,reviewedAt from main.photos where id=?", (pid,)).fetchone()
+    decision, reviewer, reviewed = (raw[0], raw[1], raw[2]) if raw else (None, None, None)
+    state = dict(decision=decision, reviewer=reviewer, reviewedAt=reviewed, verdict=model_verdict(row))
+    for key in verdicts.DETAIL_FIELDS:
+        if key in details:
+            state[key] = details[key]
+    state["sorting"] = is_sorting(spec.get("mode"), decision, failed(row), False)
+    if details.get("disagreedRevision") is not None and "disputedDecision" not in details and "decisions" in _tables(db):
+        said = db.execute("select previous from main.decisions where pid=? and revision=?",
+                          (pid, details["disagreedRevision"])).fetchone()
+        if said and said[0] is not None:
+            state["disputedDecision"] = said[0]
+            state["disputedSorting"] = is_sorting(spec.get("mode"), said[0], failed(row), False)
+    return state
+
+
+def base_of(db, pid, row, details, spec):
+    """The photo before anyone acted on it, taken from its present state (only valid with no history)."""
+    from .inspection import failed
+
+    details = details or {}
+    raw = db.execute("select decision,reviewer,reviewedAt from main.photos where id=?", (pid,)).fetchone()
+    decision, reviewer, reviewed = (raw[0], raw[1], raw[2]) if raw else (None, None, None)
+    source = None
+    if details.get("sourceRun") and decision is not None:
+        source = {key: details[key] for key in ("sourceRun", "sourcePhotoId", "sourceSorting") if key in details}
+    return dict(kind="base", known=source is not None or decision is None, verdict=model_verdict(row),
+                decision=decision if source else None, reviewer=reviewer if source else None,
+                reviewedAt=reviewed if source else None, source=source,
+                sorting=is_sorting(spec.get("mode"), decision, failed(row), False) if source else False,
+                needsReview=bool(details.get("needsReview")), blockOnUndo=bool(details.get("blockOnUndo")),
+                previousDecision=details.get("previousDecision"), returnedFor=details.get("returnedFor"))
+
+
+def facts_of(details):
+    details = details or {}
+    withdrawn = bool(details.get("inputIssue") or details.get("modelInputIssue"))
+    hold = details.get("inputHold")
+    if hold is None:
+        # An earlier version's hold of a withdrawn result: it stands while the photo still waits for a person.
+        hold = withdrawn and bool(details.get("needsReview"))
+    seq = details.get("decisionSeq")
+    return dict(withdrawn=withdrawn, hold=bool(hold), seq=seq if type(seq) is int else None)
+
+
+class History:
+    """One photo's history, read once: ``base``, ``events`` and ``facts`` for ``verdicts.photo``."""
+
+    def __init__(self, db, pid, row, details, spec, *, tables=None):
+        from .inspection import failed
+        from .inspection_evidence import region_answers
+
+        self.db, self.pid, self.spec = db, pid, spec
+        self.row, self.details = row, details
+        tables = _tables(db) if tables is None else tables
+        self.rows = ([tuple(r) for r in db.execute(
+            "select revision,event,previous,decision,actor,at from main.decisions where pid=? order by revision", (pid,))]
+            if "decisions" in tables else [])
+        metas = ({r[0]: json.loads(r[1]) for r in db.execute(
+            "select revision,body from main.decision_actions where pid=?", (pid,))}
+            if "decision_actions" in tables else {})
+        notes = ({r[0] for r in db.execute("select revision from main.decision_notes where pid=?", (pid,))}
+                 if "decision_notes" in tables else set())
+        self.metas = metas
+        mode, broken = spec.get("mode"), failed(row)
+        base = metas.get(0)
+        self.base = base if base and base.get("kind") == "base" else (
+            dict(kind="base", known=False, verdict=model_verdict(row)) if self.rows else base_of(db, pid, row, details, spec))
+        self.facts = facts_of(details)
+        self.regions = region_answers(db, pid, tables)
+        self.events = []
+        self.unread = None   # the last row of an earlier version that cannot be read as an action
+        for revision, event, previous, decision, actor, at in self.rows:
+            meta = metas.get(revision)
+            item = dict(rev=revision, actor=actor, at=at)
+            if meta:
+                item.update(kind=meta["kind"], verdict=meta.get("verdict"), target=meta.get("target"),
+                            sorting=bool(meta.get("sorting")), held=meta.get("held"), reason=meta.get("reason"),
+                            previous=previous if meta["kind"] == verdicts.LEGACY else meta.get("previous"),
+                            seq=meta.get("seq"), via=meta.get("via"), state=meta.get("state"), unverified=bool(meta.get("unverified")),
+                            opinion=meta.get("opinion"), confirms=meta.get("confirms"),
+                            repeatEnded=meta.get("repeatEnded"))
+                if meta["kind"] == verdicts.CARRIED:
+                    item.update(self._repeated(decision))
+            elif event == "decision" and decision is not None:
+                # An earlier version's decision row. It may have been the first row of a repeat, which that
+                # version wrote as a decision: a pass that an undo brings back does not stand unseen.
+                item.update(kind=verdicts.DECIDE, verdict=decision, unverified=True,
+                            sorting=is_sorting(mode, decision, broken, revision in notes))
+            elif event == "decision" and previous is not None:
+                # A second person's disagreement of an earlier version: the first decision keeps its weight.
+                item.update(kind=verdicts.DISAGREE, verdict=previous, via="second",
+                            sorting=is_sorting(mode, previous, broken, False))
+            elif event == "undo" and actor == "server" and decision is None:
+                item.update(kind=verdicts.RETURN, reason=verdicts.SOURCE_CHANGED)
+                if revision == self.rows[-1][0] and details:
+                    # The latest row: what that version showed with it.
+                    item.update(reason=details.get("returnedFor") or verdicts.SOURCE_CHANGED,
+                                previous=details.get("previousDecision"))
+            else:
+                item.update(kind=verdicts.LEGACY, state=None, previous=previous)
+                self.unread = revision
+            self.events.append(item)
+        raw = db.execute("select decision,reviewer,reviewedAt from main.photos where id=?", (pid,)).fetchone()
+        if not self.rows and raw and raw[0] is not None and self.base.get("source"):
+            # The repeat itself, before its first row is written (``carried_row``).
+            self.events.append(dict(rev=1, actor=raw[1], at=raw[2], kind=verdicts.CARRIED, **self._repeated(raw[0])))
+        elif not self.rows and raw and raw[0] is not None:
+            # A decision of an earlier version that left no history: it is the photo's first action.
+            self.events.append(dict(rev=1, actor=raw[1], at=raw[2], kind=verdicts.DECIDE, verdict=raw[0],
+                                    unverified=True, sorting=is_sorting(mode, raw[0], broken, False)))
+        if self.unread is not None:
+            # Rows of an earlier version that cannot be read as actions: what it stored after the last of them
+            # stands, frozen at that row. Taken from the photo as it is now unless it was recorded before.
+            frozen = next((e for e in reversed(self.events) if e["kind"] == verdicts.LEGACY and e.get("state")), None)
+            last = max(e["rev"] for e in self.events if e["rev"] not in metas)
+            if frozen is None:
+                self.frozen = (last, stored(db, pid, row, details, spec))
+                for item in self.events:
+                    if item["rev"] == last:
+                        item.update(kind=verdicts.LEGACY, state=self.frozen[1])
+            else:
+                self.frozen = None
+        else:
+            self.frozen = None
+
+    def _repeated(self, decision):
+        """What the entry of a repeat says: the decision, and whether it is a sorting class (a name, no verdict)."""
+        return dict(verdict=decision, sorting=bool((self.base.get("source") or {}).get("sourceSorting") or self.base.get("sorting")))
+
+    def actions(self, extra=()):
+        """Everything people did on the photo, in its order: the rows, the answers to its regions, then ``extra``."""
+        from .opinions import with_regions
+
+        return (with_regions(self.events, self.regions) if self.regions else self.events) + list(extra)
+
+    def derive(self, extra=(), facts=None):
+        return verdicts.photo(self.base, self.actions(extra), dict(self.facts, **(facts or {})))
+
+    def standing(self, extra=()):
+        return verdicts.fold(self.actions(extra))
+
+    def keep_frozen(self):
+        """Record what an earlier version's unreadable rows left, so that later derivations do not read it
+        from the photo again (where this version will have written its own result)."""
+        if self.frozen is None:
+            return False
+        schema(self.db)
+        revision, state = self.frozen
+        self.db.execute("insert or replace into main.decision_actions values(?,?,?)",
+                        (self.pid, revision, json.dumps(dict(kind=verdicts.LEGACY, state=state))))
+        self.metas[revision] = dict(kind=verdicts.LEGACY, state=state)
+        self.frozen = None
+        return True
+
+    def keep_base(self):
+        """Before the first action: the photo as it was until then."""
+        if self.rows or 0 in self.metas:
+            return
+        schema(self.db)
+        self.db.execute("insert or ignore into main.decision_actions values(?,?,?)",
+                        (self.pid, 0, json.dumps(self.base)))
+        self.metas[0] = self.base
+
+    def append(self, revision, event, previous, after, actor, at, meta):
+        schema(self.db)
+        self.db.execute("insert into main.decisions values(?,?,?,?,?,?,?)",
+                        (self.pid, revision, event, previous, after, actor, at))
+        self.db.execute("insert into main.decision_actions values(?,?,?)", (self.pid, revision, json.dumps(meta)))
+        item = dict(rev=revision, actor=actor, at=at, kind=meta["kind"], verdict=meta.get("verdict"),
+                    target=meta.get("target"), sorting=bool(meta.get("sorting")), held=meta.get("held"),
+                    reason=meta.get("reason"), previous=meta.get("previous"), seq=meta.get("seq"), via=meta.get("via"),
+                    unverified=bool(meta.get("unverified")), opinion=meta.get("opinion"),
+                    confirms=meta.get("confirms"), repeatEnded=meta.get("repeatEnded"))
+        if meta["kind"] == verdicts.CARRIED:
+            item.update(self._repeated(after))
+        self.events.append(item)
+        self.rows.append((revision, event, previous, after, actor, at))
+        self.metas[revision] = meta
+        return item
+
+    def carried_row(self):
+        """A repeat (or a decision of an earlier version without history) gets its own first row, as before."""
+        if self.rows:
+            return
+        raw = self.db.execute("select decision,reviewer,reviewedAt from main.photos where id=?", (self.pid,)).fetchone()
+        if not raw or raw[0] is None:
+            return
+        self.keep_base()
+        meta = (dict(kind=verdicts.CARRIED) if self.base.get("source") else
+                dict(kind=verdicts.DECIDE, verdict=raw[0], unverified=True,
+                     sorting=is_sorting(self.spec.get("mode"), raw[0], False, False)))
+        self.events = [e for e in self.events if e["rev"] != 1]
+        self.append(1, "decision", None, raw[0], raw[1], raw[2], meta)
+
+
+def write(db, pid, out, details):
+    """Store what ``verdicts.photo`` derived: the photo's columns and its evidence. Returns the evidence
+    as written (None when the photo has none and needs none)."""
+    db.execute("update main.photos set decision=?,reviewer=?,reviewedAt=? where id=?",
+               (out["decision"], out["reviewer"], out["reviewedAt"], pid))
+    if details is None and not needed(out):
+        return None   # as before: a photo without evidence gets some only when it has to wait or repeats
+    details = dict(details) if details else dict(pixels=None, fingerprint=None, regions=[], sourceRun=None)
+    apply(details, out)
+    from .inspection_evidence import write as save
+    save(db, pid, details)
+    return details
+
+
+def needed(out):
+    return bool(out["needsReview"] or out["blockOnUndo"] or out["sourceRun"] or out["disputedDecision"] is not None)
+
+
+def apply(details, out):
+    details.update(needsReview=bool(out["needsReview"]), blockOnUndo=bool(out["blockOnUndo"]),
+                   sourceRun=out["sourceRun"])
+    for key in ("returnedFor", "previousDecision", "disagreedRevision", "disputedDecision", "disputedOpinion",
+                "sourcePhotoId", "sourceSorting", "decisionSeq"):
+        if out.get(key) is None:
+            details.pop(key, None)
+        else:
+            details[key] = out[key]
+    if out.get("disputedDecision") is not None:
+        details["disputedSorting"] = bool(out.get("disputedSorting"))
+    else:
+        details.pop("disputedSorting", None)
+    for key in ("legacyHeld", "saidPass"):
+        if out.get(key):
+            details[key] = True
+        else:
+            details.pop(key, None)
+    return details
+
+
+def differs(db, pid, out, details):
+    """Does the stored photo say something else than ``out``?"""
+    raw = db.execute("select decision,reviewer,reviewedAt from main.photos where id=?", (pid,)).fetchone()
+    if raw is None:
+        return False
+    if (raw[0], raw[1], raw[2]) != (out["decision"], out["reviewer"], out["reviewedAt"]):
+        return True
+    if details is None:
+        return needed(out)
+    return apply(dict(details), out) != details
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()

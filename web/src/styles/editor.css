@@ -169,9 +169,57 @@
   top: auto;
   cursor: nwse-resize;
 }
+/* 작은 박스(SMALL_BOX_PX): 손잡이와 누르는 영역을 모두 박스 바깥에 둔다. 안쪽은 칠하지 않아 불량이 보이고, 끌면 옮긴다. */
+.box:has(> .box-caption[data-small]) {
+  background: transparent;
+}
+.box:has(> .box-caption[data-small]) > .corner-handle.nw {
+  top: -16px;
+  left: -16px;
+}
+.box:has(> .box-caption[data-small]) > .corner-handle.ne {
+  top: -16px;
+  right: -16px;
+}
+.box:has(> .box-caption[data-small]) > .corner-handle.sw {
+  bottom: -16px;
+  left: -16px;
+}
+.box:has(> .box-caption[data-small]) > .corner-handle.se {
+  bottom: -16px;
+  right: -16px;
+}
+.box:has(> .box-caption[data-small]) > .corner-handle.nw::before {
+  inset: -11px -5px -5px -11px;
+}
+.box:has(> .box-caption[data-small]) > .corner-handle.ne::before {
+  inset: -11px -11px -5px -5px;
+}
+.box:has(> .box-caption[data-small]) > .corner-handle.sw::before {
+  inset: -5px -5px -11px -11px;
+}
+.box:has(> .box-caption[data-small]) > .corner-handle.se::before {
+  inset: -5px -11px -11px -5px;
+}
 .rotate-handle,
 .rotate-handle::after {
   background: var(--box-c);
+}
+/* 종류가 없어져 저장하지 못한 박스, 두 모양이 섞인 프로젝트 */
+.kind-gone,
+.shape-mix {
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--review);
+  border-radius: 6px;
+  background: var(--review-bg);
+}
+.kind-gone p,
+.shape-mix {
+  margin: 0;
+}
+.kind-gone select {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .angle-badge {
   flex: none;
@@ -416,4 +464,14 @@
 }
 .prelabel-bar > details[open] {
   flex-basis: 100%;
+}
+
+/* 사진 띠: 박스나 영역이 저장되었지만 확인 전인 사진. 확인한 사진(초록, 체크)과 구별한다. */
+.strip .thumb .flag:has(.unconfirmed) {
+  background: var(--surface);
+  color: var(--text-2);
+}
+/* ‘+ 박스 추가’로 놓았지만 아직 저장하지 않은 박스 */
+.box.placed {
+  border-style: dashed;
 }

@@ -1,0 +1,583 @@
+# Report: what makes a photo 확인됨 in the box and area editors, and which box a key changes (branch `fx-labeledit-1`, 2026-12-24)
+
+Base: `d07536ddf`. Sections 1 to 9 are the first half (findings S244, S245, S247, S248, S250, S260, S281), with the line numbers of commit `0e1a88a21`. **Section 10 is the second half** (S252, S256 to S259, S261, S270 to S273, S275, S278 and the repair the examiner of the first half asked for). Section 6, "At the merge", and section 7, "Left for later", are kept up to date for both halves. The first half changes no server file. "Box editor" is the editor for detection, "area editor" the editor for segmentation. Line numbers are those of the head of this branch.
+
+## 1. What was there before
+
+- **Box editor.** Every save of a photo with at least one box sent `reviewed: true`. Drawing the first box confirmed the photo, and so did moving a box, accepting a draft and undoing a deletion.
+- **Area editor.** Every save sent `reviewed: true`: leaving the photo, `Ctrl+S`, the button 저장 and the training button. `Ctrl+S` on a photo that was painted but not confirmed also confirmed it. There was no key C.
+- **Strip of photos.** The box editor showed a tick and a number for a confirmed photo and nothing for any other, so a photo with saved boxes that was not confirmed looked like an untouched one. The area editor showed only a tick.
+
+## 2. The eleven points
+
+The rule of points 1 to 3 is `reviewedAfter` and `reviewedToSend` in `web/src/domain/reviewedState.ts`, with `reviewedState.test.ts` for each case. Both editors take the value they send from it. "Spec" below is `web/e2e-http/label-confirm.spec.ts`, which runs against a real server at 1366x768 and 1920x1080 and reads the stored state from the server.
+
+| Point | Where | Proof |
+| --- | --- | --- |
+| 1. Only C and 불량 없음 confirm | `useBoxEdits.ts:262, 271`; `SegmentationEditor.tsx:307, 340, 389` | unit tests; spec 검출 a, 영역 a |
+| 2. An edit leaves a confirmed photo confirmed | `useBoxEdits.ts:262`; `SegmentationEditor.tsx:346` | unit tests; spec 검출 c, 영역 b |
+| 3. Undo and redo restore marks and state together | `useBoxEdits.ts:285-292`; `useMaskProposalHistory.ts:59` | unit tests with the history; spec 검출 c, 영역 b, 영역 g, "마지막 박스를 지우면…" |
+| 4. C confirms, says so, opens the next photo | `DetectionEditor.tsx:589`; `SegmentationEditor.tsx:389`; `MaskCanvas.tsx:597` | spec 검출 a, 영역 a |
+| 5. Leaving an unconfirmed photo says so; strip | `useLeftUnconfirmed.ts`; `DetectionEditor.tsx:332, 368, 773`; `SegmentationEditor.tsx:282, 362, 599` | spec 검출 b, 영역 b |
+| 6. "+ 박스 추가" stores nothing by itself | `DetectionEditor.tsx:413-428` | spec 검출 f |
+| 7. A key changes only a selected box | `DetectionEditor.tsx:223, 326, 528, 570` | spec 검출 d, 검출 e |
+| 8. "다음 사진 ]", "이전 사진 [" | `DetectionEditor.tsx:956, 960` | seen in the captures. The area editor already had no arrow |
+| 9. 불량 없음 on a reduced photo takes two presses | `web/src/components/useReducedPhoto.tsx`; `DetectionEditor.tsx:226, 605`; `SegmentationEditor.tsx:277, 370` | spec 검출 g, 영역 g |
+| 10. C in the visible part of the key list | `KeyHelp.tsx:47, 65` | spec "단축키 목록의 보이는 줄에…" |
+| 11. The bar 내가 맡은 확인 | no change was needed; point 1 is enough | `web/e2e-team/label-claim.spec.ts`: the bar stays through three boxes and ends at C |
+
+Later decisions:
+
+- The empty box list of a photo confirmed as 불량 없음 reads "불량 없음으로 확인한 사진입니다." (`DetectionEditor.tsx:1127`; spec 검출 c). The area editor has no sentence that asks for 불량 없음.
+- A number key pressed right after drawing says "다음 박스의 종류는 '이물'입니다. 방금 그린 1번 박스는 '긁힘' 그대로입니다." (`DetectionEditor.tsx:570`; spec 검출 d).
+- 불량 없음 never deletes marks. The box editor refuses while boxes exist (spec 검출 g). The area editor refuses and says how many areas there are (`SegmentationEditor.tsx:370`, `countAreas` in `web/src/domain/mask.ts`; spec 영역 b).
+
+## 3. Behaviour chosen where the decision left room
+
+- **Leaving line and C.** The line tells the person to open that photo again and has a button "3번 사진 열기". C never confirms a photo that is not on the screen.
+- **Last mark deleted.** Deleting the last box or area of a confirmed photo turns it back to 확인 전, and the page says so. Undo brings both back. A photo without marks is confirmed only by 불량 없음.
+- **Leaving line, how often.** It appears once for the same stored content while the editor is open, also when the person goes to another screen, and not for accounts that cannot label. If the boxes change afterwards it appears again, because the content is new.
+- **Added box.** Turning it with `,` or `.` stores it, as moving does. C and 불량 없음 are refused while it is not stored, because the photo would be confirmed without a box that is on the screen. The confirmation of model proposals is refused for the same reason. After Enter it counts as just drawn.
+- **Selected by the person** means a click on the box or its row, or Enter or Space on it. Reaching a box with Tab is not a selection. Delete and the turning keys follow the same rule as numbers and arrows and say "키로 1번 박스를 바꾸려면 먼저 그 박스나 목록의 줄을 클릭하십시오.".
+- **Class chips with the mouse** work as before: they change the just-drawn box too, and the page now names the box.
+- **C in the area editor** also saves strokes that are not saved yet. On a confirmed photo it acts only when such strokes exist.
+- **A confirmation that fails to save** is not carried into a later edit (spec "저장하지 못한 확인은…").
+- **C right after a stroke.** C pressed in the moment a stroke or a polygon ends saves and confirms that area too. An earlier commit of this branch did nothing there, because the page had not drawn the new state yet (spec "다각형을 닫자마자…").
+- **100 %** means what the tool bar shows as 100 %, so 99.5 % and more.
+- **Strip of the area editor** shows the word 영역 instead of a number, because the page does not know how many areas other photos have. The number in the refusal is the count of connected painted regions of each kind.
+- **Rotated boxes.** The setting 방향 있음 was shown only while a confirmed photo had a rotated box. A photo with a freshly drawn box is no longer confirmed, so the setting would have disappeared. It now also shows while the selected box is rotated (`RotatedControls.tsx:112`).
+- **미확인만.** C opens the next unconfirmed photo at once. The line "현재 사진 확인됨" and the button "다음 미확인 사진" are therefore no longer reached by saving.
+
+## 4. Limits that need the server
+
+- **Photos with a batch of model proposals.** The server refuses `reviewed: true` from a box save there (409 `prelabel_confirmation_required`). An edit or an undo on such a photo still turns a confirmed photo back to 확인 전, so point 2 does not hold for it.
+- **Accepting a draft on a confirmed photo** still makes it 확인 전, because the server stores `reviewed: false` when a draft is accepted.
+
+Both limits stay. Since the second half the page says so in one line at that moment (section 10).
+
+## 5. Changed expectations of existing tests
+
+<!-- expect -->
+S244/S250: only C and 불량 없음 confirm. S247/S248: an added box is stored with Enter, and a key acts on a box only after the person selected it. S245: two presses on a reduced photo. No assertion about what the server stored was dropped: where a drawn mark counted as confirmed, the test now presses C and asserts the same as before. Most of these tests also check that the photo is 확인 전 until then; `label-drafts` and `label-timing` do not. The numbers are the old and the new line.
+
+### `web/e2e/apply.spec.ts`
+
+```diff
+@@ -120 +120 @@ S244/S250
+-  await expect(page.getByText('확인한 사진 11 / 14장')).toBeVisible();
++  await expect(page.getByText('확인한 사진 10 / 14장')).toBeVisible();
+@@ -121,0 +122,5 @@ S244/S250
++  await expect(page.getByText('아직 확인하지 않음', { exact: true })).toBeVisible();
++  // 저장은 확인이 아니다. C로 확인하면 다음 사진이 열리므로 돌아와 상태를 본다.
++  await page.keyboard.press('c');
++  await expect(page.getByText('확인한 사진 11 / 14장')).toBeVisible();
++  await page.keyboard.press('[');
+@@ -143 +148,5 @@ S244/S250
+-  await expect(page.getByText('저장했습니다.')).toBeVisible();
++  await expect(page.getByText(/^14번 사진은 영역이 저장되었고 확인 전입니다/)).toBeVisible();
++  await expect(page.getByText('확인한 사진 11 / 14장')).toBeVisible();
++  await page.getByRole('button', { name: '14번 사진 열기' }).click();
++  await ready(page);
++  await page.keyboard.press('c');
+```
+
+### `web/e2e/assist.spec.ts`
+
+```diff
+@@ -51 +51 @@ S247/S248
+-        await boxes.first().focus();
++        await boxes.first().click();
+```
+
+### `web/e2e/editor-history.spec.ts`
+
+```diff
+@@ -25,2 +25,4 @@ S247/S248
+-  await page.getByRole('button', { name: '+ 박스 추가', exact: true }).click();
+-  await page.getByRole('button', { name: '+ 박스 추가', exact: true }).click();
++  for (let i = 0; i < 2; i++) {
++    await page.getByRole('button', { name: '+ 박스 추가', exact: true }).click();
++    await page.keyboard.press('Enter');
++  }
+```
+
+### `web/e2e/editor-input.spec.ts`
+
+```diff
+@@ -16 +16 @@ S247/S248
+-/** 새 박스를 하나 그리고(키보드 박스) 고른 채로 둔다 */
++/** 새 박스를 하나 추가해 Enter로 저장하고, 클릭해 고른 채로 둔다 (방금 놓은 박스는 키로 바뀌지 않는다) */
+@@ -21,0 +22,3 @@ S247/S248
++  await page.keyboard.press('Enter');
++  await box.click();
++  await expect(box).toBeFocused();
+@@ -106,0 +110,4 @@ S245
++  // 줄여 본 사진이라 한 번 더 눌러야 기록한다.
++  await page.keyboard.press('Shift+N');
++  await expect(page.locator('.reduced-photo')).toContainText('줄여 보고 있습니다');
++  await expect(position(page)).toHaveText('16 / 24');
+@@ -111,0 +119,8 @@ S244/S250
++  // 박스를 그리고 떠난 15번 사진은 확인 전이고, 불량 없음으로 확인한 16번 사진만 확인됨이 되었다.
++  await expect(page.locator('.strip').getByRole('button', { name: /, 확인됨$/ })).toHaveCount(15);
++  const open = page.locator('.strip').getByRole('button', { name: /, 박스 1개, 확인 전$/ });
++  await expect(open).toHaveCount(1);
++  await open.click();
++  await expect(position(page)).toHaveText('15 / 24');
++  await expect(stage(page)).toHaveAttribute('aria-busy', 'false');
++  await page.keyboard.press('c');
+@@ -357 +372 @@ S244/S250
+-  // 편집기는 첫 미확인 사진에서 열린다. 저장하면 확인한 사진이 하나 는다.
++  // 편집기는 첫 미확인 사진에서 열린다. 획을 저장해도 확인한 사진의 수는 그대로다.
+@@ -376,0 +392,7 @@ S244/S250
++  await expect(page.locator('.toast')).toContainText('영역이 저장되었고 확인 전입니다');
++  expect(await reviewed()).toBe(before);
++  // 그 사진을 다시 열고 C를 눌러야 확인한 사진이 하나 는다.
++  await page.locator('.toast').getByRole('button').click();
++  await expect(pos).toHaveText(first);
++  await expect(mask).toHaveAttribute('aria-busy', 'false');
++  await page.keyboard.press('c');
+```
+
+### `web/e2e/oriented.spec.ts`
+
+```diff
+@@ -35 +35 @@ S247/S248
+-  await box.focus();
++  await box.click();
+```
+
+### `web/e2e/prelabel.spec.ts`
+
+```diff
+@@ -244,0 +245,2 @@ S245
++  await expect(page.locator('.reduced-photo')).toBeVisible();
++  await page.keyboard.press('Shift+N');
+```
+
+### `web/e2e-http/editor-history.spec.ts`
+
+```diff
+@@ -228,0 +229,7 @@ S244/S250
++  // 저장만으로는 확인한 사진이 되지 않는다. 확인하면 다음 사진이 열리므로 돌아온다.
++  await expect(examples).toContainText('지금은 0장입니다.');
++  await page.getByRole('button', { name: '사진 확인 완료', exact: true }).click();
++  await expect(page.locator('.nav-pos')).toHaveText('2 / 2');
++  await page.keyboard.press('[');
++  await expect(page.locator('.nav-pos')).toHaveText('1 / 2');
++  await expect(mask(page)).toHaveAttribute('aria-busy', 'false');
+@@ -256,0 +264 @@ S247/S248
++    await page.keyboard.press('Enter');
+@@ -260,0 +269,2 @@ S244/S250
++  await expect(examples).toContainText('지금은 0장입니다.');
++  await page.keyboard.press('c');
+@@ -323 +333 @@ S244/S250
+-test('마스크를 놓자마자 저장해도 마지막 획이 있는 상태로 확인된다', async ({ page }) => {
++test('마스크를 놓자마자 저장해도 마지막 획까지 저장되고, 확인은 C로 한다', async ({ page }) => {
+@@ -337,0 +348,4 @@ S244/S250
++  await expect.poll(async () => (await photosOf(id))[0]!.maskClasses).toEqual(['긁힘']);
++  await expect(page.locator('.save-line')).toContainText('저장됨');
++  expect((await photosOf(id)).some((p) => p.reviewed)).toBe(false);
++  await page.keyboard.press('c');
+@@ -341,2 +354,0 @@ S244/S250
+-  await expect(page.locator('.save-line')).toContainText('저장됨');
+-  await page.keyboard.press(']');
+@@ -388,0 +401,4 @@ S244/S250
++  await expect.poll(async () => (await photosOf(id))[0]!.maskClasses).toEqual(['긁힘']);
++  await expect(page.locator('.save-line')).toContainText('저장됨');
++  expect((await photosOf(id)).some((p) => p.reviewed)).toBe(false);
++  await page.keyboard.press('c');
+@@ -392 +407,0 @@ S244/S250
+-  await expect(page.locator('.save-line')).toContainText('저장됨');
+@@ -462 +477,5 @@ S244/S250
+-    await page.keyboard.press('Control+s');
++    // 확인한 사진만 내려받는다. C로 확인하면 다음 사진이 열리므로 돌아온다.
++    await page.keyboard.press('c');
++    await expect(page.locator('.nav-pos')).toHaveText('2 / 2');
++    await page.keyboard.press('[');
++    await expect(page.locator('.nav-pos')).toHaveText('1 / 2');
+@@ -533,0 +553 @@ S247/S248
++  await page.keyboard.press('Enter');
+@@ -549,0 +570 @@ S247/S248
++  await page.keyboard.press('Enter');
+@@ -573,0 +595 @@ S247/S248
++  await page.keyboard.press('Enter');
+@@ -578 +600,3 @@ S247/S248, S244/S250
+-  await expect.poll(async () => (await photosOf(id)).filter((p) => p.reviewed).length).toBe(1);
++  await page.keyboard.press('Enter');
++  const stored = async () => (await photosOf(id)).filter((p) => p.boxes?.length === 1).length;
++  await expect.poll(stored).toBe(1);
+@@ -581 +605 @@ S244/S250
+-  await expect.poll(async () => (await photosOf(id)).filter((p) => p.reviewed).length).toBe(2);
++  await expect.poll(stored).toBe(2);
+@@ -582,0 +607,9 @@ S244/S250
++  const checked = async () => (await photosOf(id)).filter((p) => p.reviewed).length;
++  expect(await checked()).toBe(0);
++  await page.keyboard.press('c');
++  await expect.poll(checked).toBe(1);
++  await page.getByRole('button', { name: new RegExp('^' + first!) }).click();
++  await expect(page.locator('.nav-pos')).toHaveText('1 / 2');
++  await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
++  await page.keyboard.press('c');
++  await expect.poll(checked).toBe(2);
+@@ -587,0 +621 @@ S247/S248
++  await page.keyboard.press('Enter');
+@@ -590 +624 @@ S244/S250
+-  const first = saved.find((p) => p.reviewed)!;
++  const first = saved.find((p) => p.boxes?.length)!;
+@@ -621,0 +656 @@ S247/S248
++    await page.keyboard.press('Enter');
+@@ -622,0 +658,2 @@ S247/S248
++    // 방금 추가한 박스는 클릭해 고른 뒤에 Delete로 지운다.
++    if (key === 'Delete') await page.locator('.stage button.box').click();
+@@ -669 +706 @@ S247/S248
+-    if (task === 'detection')
++    if (task === 'detection') {
+@@ -671 +708,2 @@ S247/S248
+-    else {
++      await page.keyboard.press('Enter');
++    } else {
+@@ -677,3 +715,3 @@ S244/S250
+-    await expect(page.locator('.strip .flag')).toHaveCount(0);
+-    await expect(page.getByText('현재 사진 확인됨', { exact: true })).toBeVisible();
+-    await next.click();
++    await expect(page.getByText('현재 사진 확인됨', { exact: true })).toHaveCount(0);
++    // 저장은 확인이 아니다. C로 확인하면 다음 미확인 사진이 열리고, 확인한 사진은 목록에서 빠진다.
++    await page.keyboard.press('c');
+@@ -680,0 +719 @@ S244/S250
++    await expect(page.locator('.strip .flag')).toHaveCount(0);
+@@ -739,2 +778,4 @@ S247/S248
+-    if (box) await addBox.click();
+-    else await page.keyboard.press('Control+s');
++    if (box) {
++      await addBox.click();
++      await page.keyboard.press('Enter');
++    } else await page.keyboard.press('Control+s');
+@@ -779,0 +821 @@ S247/S248
++  await page.keyboard.press('Enter');
+@@ -908,0 +951,5 @@ S244/S250
++  await expect
++    .poll(async () => (await photosOf(id)).filter((p) => p.maskClasses?.includes('긁힘')))
++    .toHaveLength(1);
++  expect((await photosOf(id)).some((p) => p.reviewed)).toBe(false);
++  await page.keyboard.press('c');
+```
+
+### `web/e2e-http/journey.spec.ts`
+
+```diff
+@@ -1122,0 +1123 @@ S247/S248
++  await stage.getByRole('button', { name: /긁힘 박스/ }).click();
+@@ -1177 +1178 @@ S247/S248
+-  await stage.getByRole('button', { name: /긁힘 박스/ }).focus();
++  await stage.getByRole('button', { name: /긁힘 박스/ }).click();
+```
+
+### `web/e2e-http/label-drafts.spec.ts`
+
+```diff
+@@ -235 +235 @@ S244/S250
+-  await page.keyboard.press('Control+s');
++  await page.keyboard.press('c');
+```
+
+### `web/e2e-http/label-timing.spec.ts`
+
+```diff
+@@ -136 +136 @@ S244/S250
+-    await expect.poll(() => reviewed(id, ids[i]!), { intervals: [50] }).toBe(true);
++    await confirmDetection(page, t, id, ids[i]!);
+@@ -361 +361 @@ S244/S250
+-  await page.keyboard.press('Control+s');
++  await page.keyboard.press('c');
+```
+
+### `web/e2e-http/oriented.spec.ts`
+
+```diff
+@@ -14,0 +15 @@ S244/S250
++  reviewed: boolean;
+@@ -90 +91 @@ S247/S248
+-  await box.focus();
++  await box.click();
+@@ -144,0 +146,4 @@ S244/S250
++  // 그린 것만으로는 확인되지 않는다. C로 확인해야 이 사진도 학습에 쓰인다.
++  expect((await list())[0]!.reviewed).toBe(false);
++  await page.keyboard.press('c');
++  await expect.poll(async () => (await list())[0]!.reviewed).toBe(true);
+```
+
+### `web/e2e-team/label-quality.spec.ts`
+
+```diff
+@@ -254,0 +255 @@ S247/S248
++    await labeller.keyboard.press('Enter');
+@@ -258,0 +260,3 @@ S244/S250
++    // 박스를 저장해도 맡은 확인은 끝나지 않는다. C로 확인하면 끝난다.
++    await expect(release).toBeVisible();
++    await labeller.keyboard.press('c');
+```
+<!-- /expect -->
+
+## 6. At the merge
+
+**For every later branch:** a spec that draws a box or paints an area and then needs a confirmed photo has to press C.
+
+### Files that waiting branches also change
+
+Compared with `git diff -U0` from the merge base of each branch and with `git merge-tree` against the local head of every waiting branch. Apart from generated files, one branch conflicts with this one: `fx-secondlabel-1`, in `MaskCanvas.tsx` and `SegmentationEditor.tsx` (below).
+
+| File | Branches | Overlap |
+| --- | --- | --- |
+| `web/e2e/prelabel.spec.ts` | `fx-proposals-1`, `fx-evalsplit-1` | `fx-proposals-1` changes line 243, directly above the two lines added here after line 244. Its version: `page.getByText('이 사진에는 채택한 사전 박스가 없습니다.', { exact: false })`. This branch keeps `page.getByText('이 사진에는 제안이 없습니다.', { exact: false })` and adds, after the first `Shift+N`, `await expect(page.locator('.reduced-photo')).toBeVisible();` and a second `Shift+N`. Take its sentence and both added lines. |
+| `web/e2e/oriented.spec.ts` | `fx-evalinput-1` (line 143) | none; line 35 here: `box.focus()` became `box.click()` |
+| `web/e2e/apply.spec.ts` | `ft-resultcounts-1`, `au-copy-1`, `fx-startfolders-1` | none |
+| `web/e2e-http/journey.spec.ts` | `ds-simple-1`, `ft-evalsheet-1`, `ft-resultcounts-1`, `ft-labelask-1`, `au-copy-1`, `fx-classboard-1`, `fx-secondlabel-1` | none |
+| `web/e2e-http/oriented.spec.ts` | `ds-simple-1`, `ft-evalsheet-1`, `ft-resultcounts-1`, `au-copy-1` | none |
+| `DetectionEditor.tsx` | `ft-labelask-1`, `fx-classboard-1`, `fx-secondlabel-1`, `fx-labelio-1` | merges clean; see below |
+| `SegmentationEditor.tsx` | `ds-simple-1`, `ft-evalsheet-1`, `ft-resultcounts-1`, `ft-labelask-1`, `au-copy-1`, `fx-classboard-1`, `fx-labelio-1`, `fx-secondlabel-1` | conflict with `fx-secondlabel-1` only |
+| `MaskCanvas.tsx` | `fx-secondlabel-1` | conflict in one line |
+| `web/src/screens/access/ReviewAssignment.tsx` | `ft-labelask-1`, `fx-classboard-1`, `fx-labelio-1`, `fx-secondlabel-1` | merges clean: one import and the block that showed `M.noLongerMine` |
+| `web/src/api/http/index.ts` (line 1074) | many | merges clean; no branch changes this line |
+| `backend/api/v2/detection.py` (lines 59-108) | `fx-evalsplit-1`, `ft-labelask-1`, `fx-classboard-1`, `fx-secondlabel-1`, `fx-labelio-1` | merges clean; no branch changes these lines |
+| `backend/api/v2/label_drafts.py` (`decide_label_drafts`, near line 974) | `rc-astra-1` | merges clean |
+| `web/e2e/label-drafts.spec.ts` | `au-copy-1`, `fx-proposals-1` | merges clean; one expected text here |
+
+Existing files changed here that no other branch changes: `useBoxEdits.ts`, `useMaskProposalHistory.ts`, `KeyHelp.tsx`, `RotatedControls.tsx` (all in `web/src/screens/data/`), `web/src/domain/mask.ts` and its test, `web/src/styles/editor.css`, `web/src/styles/editor-frame.css`, `AssistEditor.tsx`, `BoxExitGuard.tsx`, `RotatedParts.tsx`, `web/src/api/fake/labelDrafts.ts`, `backend/tests/test_api_v2_label_drafts.py`, and the specs `web/e2e/assist`, `web/e2e/editor-history`, `web/e2e/editor-input`, `web/e2e-http/editor-history`, `web/e2e-http/label-drafts`, `web/e2e-http/label-timing`, `web/e2e-team/label-quality`, `web/e2e-team/label-claim`, `web/e2e-http/assist`. The hunks are in `git diff d07536ddf`.
+
+### `fx-secondlabel-1`
+
+- `MaskCanvas.tsx`, `rememberKey`: `removed.framed ? undefined : tools.viewKey({ width, height })`.
+- `SegmentationEditor.tsx`, after `const drafts = …`: keep both blocks.
+- `SegmentationEditor.tsx`, `saveStrokes`: keep this branch's call of `send` and its toast. Its sentence `Q.savedOpen` belongs to the case `awaits` with painted areas; without `awaits` this branch's three cases stand.
+- `SegmentationEditor.tsx`, `markNoDefect`: first its `if (marksHeld) return toast(RM.decideFirst);`, then this branch's lines. Its guard `if (!checked) return;` goes into this branch's callback, which receives the stored mask: `if (!mask.reviewed) return;`. `confirmPhoto` (the key C) is new here and needs the same `marksHeld` line.
+- While a second-label request is open, C, 불량 없음, a number key and an arrow key must not answer it or change a mark by themselves. That has to be looked at when both branches are in.
+- Its `useSeenAtFullSize` and `useSecondPress` answer the same two questions as `useReducedPhoto` here. Both work side by side; one of them should go later.
+- `ClaimEnded.tsx` replaces the sentence `M.noLongerMine` also for its kinds of claim. For an expert or a second check it still shows the old sentence, because the cause cannot be read there.
+
+### `fx-proposals-1`: the panel's button, its key and the editor's C
+
+This replaces the earlier text of this report, which named a function that calls `review.confirm()`. **Do not take that function.**
+
+1. **C of the editor calls `review.confirmByKey()`, never `review.confirm()`.** Only the first knows that the panel is folded. With `confirm()`, C stores 불량 없음 without a word while the panel is folded. `null` as answer means: stay on the photo. The hook's own C and its notice then go, or one press confirms twice.
+2. **The two presses hold for the panel's button and for its key as well.** Give the hook `beforeNoDefect: () => reduced.pass()`. It is asked in the hook's `store()`, so the button, the key and the editor pass through one place. The hook is called above `useReducedPhoto`, so hand it over through a ref that is read at the press.
+3. **One act answers no question and confirms one photo only**, also for that button. `pass()` already refuses a held key, the second click of a double click and a press within the first second (`answers`, `web/src/components/useReducedPhoto.tsx`). Before storing, the same path has to ask `act.spent()` and then call `act.spend()` (`useOneConfirmPerAct`), as `confirmBoxes` and `markNoDefect` do.
+4. `settle` has to ask `unfinished()`, not only `addedOpen`: a box that is being drawn is not stored yet either.
+5. Its `proposal-boxes.spec.ts`, case (a), presses C once and stores a box with "+ 박스 추가". Both change: Enter after "+ 박스 추가", and the second press more than a second after the question.
+
+### `fx-stage-1`: "was this photo shown at 100 %?"
+
+The question is answered in one function, `useSeenAtFull` in `web/src/components/useReducedPhoto.tsx`. Its only caller is `useReducedPhoto`, which each editor calls once. It reads the number in `data-zoom` of `.zs-viewport`, never the text of `.zs-zoom`. After the merge, replace its reading by `stage.current.values().largestScaleBrowserPixels >= 1` together with `originalNotSeen === null`, and `toFull` by the stage's own way to go to 100 %. The callers stay as they are. The condition `originalNotSeen === null` matters: today 100 % counts while the original of a photo above 2,048 px is still loading. `partial()` in the same file (is a part of the photo outside the stage?) reads the sizes of `.zs-viewport` and its content and should take the stage's own frame.
+
+Letters the two editors bind, all inside the editors:
+
+| Editor | Keys |
+| --- | --- |
+| Both | `C`, `Shift+N`, `1`-`9`, `O`, `[`, `]`, `,`, `.`, and for drafts `A`, `Shift+A`, `X`, `F` |
+| Box editor | `H` (direction of a rotated box), `Enter` and `Esc` for an added box; with a batch of proposals `A`, `R`, `E`, `N`, `P`, `C` |
+| Area editor | `B`, `E`, `P`, `R`, `H` (tools), `G` (box to area), `Ctrl+S` |
+
+New in this branch are only `C` in the area editor, `Enter` for an added box, and Shift with a drag in the box editor.
+
+### Specs of other branches
+
+`web/e2e-team/label-correction.spec.ts` (`ft-labelask-1`, `fx-classboard-1`, `fx-secondlabel-1`) draws and may need C. Run it after the merge. A spec that expects a new box to be rotated, a brush of the old size, the brush after a change of photo, or "아직 확인하지 않음" / "확인함" in the area editor has to change.
+
+### Sentences that are no longer used
+
+- `web/src/messages.ts`: `prev` and `next` with arrows (lines 790 and 791) and `exportUnreviewed` (line 2289).
+- `web/src/messages.editor.ts`: `keys.classes` and `keys.maskSave`.
+
+The new sentences are in `web/src/messages.labeledit.ts`.
+
+### Manual pages to change
+
+Other branches change these files, so nothing was edited.
+
+- `docs/manual/quality.md:143` says that editing a box after accepting it saves the photo as confirmed. That is no longer true.
+- `docs/manual/quality.md:49` and `docs/manual/labelling-guide.md:47`: add that drawing does not confirm, that C does, and that 불량 없음 takes two presses on a reduced photo.
+- `docs/manual/quality.md:89-99` (keys): C, the number keys, and Enter and Esc for an added box.
+- `docs/manual/quality.md:112`: 저장 and `Ctrl+S` do not confirm.
+- `docs/manual/quality.md:218`: the question about a reduced photo on photos without a proposal.
+- New in the second half: Shift with a drag, the rectangle by two clicks, the tool and zoom that stay, upright as the first shape, and what happens to boxes of a removed kind.
+
+## 7. Left for later
+
+Other writers of `reviewed`, all unchanged:
+
+| Where | What it sets |
+| --- | --- |
+| `backend/api/v2/detection.py:73` (box save) | the value of the page |
+| `backend/api/v2/segmentation.py`, `put_mask` | the value of the page; false when the strokes leave the mask empty |
+| `backend/api/v2/segmentation.py`, `imported` | true for an imported LabelMe annotation |
+| `backend/api/v2/labelme.py:68` | true |
+| `backend/api/v2/routes.py:1092` (upload) | false; true for a folder taken as good and for a photo with a paired LabelMe file |
+| `backend/api/v2/routes.py:1503` (`_review_label`) | whether the label was confirmed |
+| `backend/api/v2/routes.py:3592` (index again) | false |
+| `backend/api/v2/prelabel.py:653, 659` | false on accept and add, true on confirm |
+| `backend/api/v2/label_drafts.py:977` | false on accept, also on a confirmed photo |
+| `backend/api/v2/smartlabel.py:295` | false on accept |
+| `backend/api/v2/label_quality.py:454` | false on reject |
+| `backend/api/v2/label_exchange.py:583-839` | the option of the import; false for incomplete rows |
+| `backend/assistant` (label import, photo edits) | the value in the request the person approved |
+
+Also seen:
+
+- 불량 없음 after "100%로 보기" is accepted although only the middle of a large photo was on the screen. That is the decision as written; it does not prove that the whole photo was looked at.
+- `web/e2e-http/label-timing.spec.ts` runs only on request. Its methods `pads-hand` and `seg-assist` fail on the base as well, because the spec draws before the photo has loaded.
+- `maskClasses` in the server's photo list keeps the kinds of a mask that was erased completely. The page therefore decides from `defectPixels`.
+
+- The photo list with its filters (`web/src/messages.photowork.ts`) still says 확인함. That is another screen.
+- In area projects a stored area has no field for its origin, so an accepted draft area cannot stay marked as a draft, and the counter of accepted drafts does not follow an undo there.
+- Boxes accepted from 보조 도구 carry no origin. That tool is used by a person for each box, so they count as drawn.
+- The origin of a box is stored and is not part of the server's answer to the page.
+- When another person has changed the same photo, unsaved boxes are still dropped with the message of the conflict, as before. Only boxes of a kind that is gone are carried over.
+- In a photo with a batch of proposals a box added by hand cannot be undone, and the confirmation ends the undo history. Both are older than this branch.
+- After C the next photo of the project opens without being taken over. The offer "다음 대기 사진 열기" is therefore seen when a person returns to the ended photo, at the last photo and when a claim ran out.
+
+## 8. What was run (first half)
+
+The head of the code is `dca96054d`; only this report comes after it.
+
+| What | Where | Commit | Result |
+| --- | --- | --- | --- |
+| Lint, format, type check, production build | development server | `dca96054d` | clean |
+| All unit tests of `web` | development server | `dca96054d` | 2,063 passed in 207 files |
+| Whole suite `web/e2e` | hosted, run 51429404162 | `dca96054d` | 496 passed, 53 skipped, 1 failed: `training-state.spec.ts` line 158, the known failure of the hosted machines |
+| `web/e2e-http`: label-confirm, label-drafts, assist | development server | `dca96054d` | 32 passed, 4 skipped |
+| `web/e2e-http`: editor-history, input-upgrade | development server | `dca96054d` | 37 passed |
+| `web/e2e-http`: apply, data-readiness, prelabel | development server | `dca96054d` | 13 passed |
+| `web/e2e-http`: region, review-state; lifecycle, folders | development server | `dca96054d` | 10 passed; 28 passed |
+| `web/e2e-http/journey.spec.ts`, the detection journey | development server | `dca96054d` | 1 passed |
+| `web/e2e-http/oriented.spec.ts`, with training | development server | the state just before `b0c1cbee1` | 1 passed; not repeated after `dca96054d` |
+| `web/e2e-team`: label-claim, label-quality, roles | development server | `b0c1cbee1` | 13 passed; not repeated after `dca96054d` |
+| `web/e2e-http/label-timing.spec.ts`, method `seg-hand` | development server | the content of `dca96054d` without its new test | 3 runs of 8 photos passed |
+
+An earlier hosted run of ten `web/e2e-http` specs (run 51417862321, commit `195fcb1e2`) had 97 passed and 5 failed. Four were expectations of the old behaviour, changed in section 5. The fifth is the journey "이상 영역 찾기", whose training never ends on the hosted machines; it was not run on the development server.
+
+The rest of `web/e2e-http` and `web/e2e-team` was not run. No backend test was run, because no server file changed.
+
+## 9. What was looked at (first half)
+
+Synthetic photos of 2400x1800, larger than the stage, on the development server at 1366x768 and 1920x1080. The captures are not in the repository. They were taken before the last two code changes (the rotated-box setting and C right after a stroke), which change no layout.
+
+- **Both editors, five photos.** Photo 1 was marked and confirmed with C. Photo 2 was marked and left without confirming: the leaving line appeared, the strip showed the number (or 영역) without a tick, and the button led back to it. Photo 3 was confirmed with 불량 없음 after the question and "100%로 보기", photo 4 with two presses, photo 5 with C. The strip and the count agreed at each step.
+- **Box editor.** The two sentences for the number key, the dashed box of "+ 박스 추가" with its explanation, the list of keys with C in the first row, and the sentence of a photo confirmed as 불량 없음.
+- **Bar 내가 맡은 확인.** After the first box it still read 내가 맡은 확인 with 맡기 해제. After C it said that the check of this photo had ended.
+- **Seen and left as it is.** The question about the reduced photo covers the lower left of the photo, where the other notices of the stage stand too. "100%로 보기" removes it.
+
+## 10. Second half
+
+Line numbers are those of the head of this branch. "Tools spec" is `web/e2e-http/label-tools.spec.ts`: it runs against a real server at 1366x768 and 1920x1080 and reads the stored values from the server.
+
+### The repair after the examination (commit `4b562f4e3`)
+
+A question about a reduced photo is answered only by a separate act: the key or button of the first press is released, and the question has stood for 1 second. One act confirms one photo only, so the second click of a double click (within 500 ms) or a held key does nothing on the next photo. Two quick clicks at different places (more than 24 px apart) are two acts, so a person who picks thumbnails and confirms them quickly loses no confirmation. Code: `web/src/components/personAct.ts`, `useReducedPhoto.tsx`. Proof: six tests in `label-confirm.spec.ts`, three for each editor, which fail with the rule switched off.
+
+### The points
+
+| Row | What a person gets | Where | Proof |
+| --- | --- | --- | --- |
+| S252 | A box from an accepted draft keeps `origin: "draft"` until a person changes position, size or kind. The counter of accepted drafts goes down with an undo and up again with a redo | `detection.py:59-108`, `label_drafts.py:974`; `api/http/index.ts:1074` | `test_accepted_draft_keeps_its_origin_until_a_person_changes_the_box`: through the route, accept, undo, accept again, edit |
+| S256 | The rectangle takes two clicks or a drag. After the first click the hint asks for the opposite corner | `MaskCanvas.tsx:586, 758` | tools spec "사각형은 두 번…" |
+| S257 | On a box whose shorter side is below 40 screen px the grips and the name stand outside; a drag inside moves it | `RotatedParts.tsx:22`; `editor.css:173` | tools spec "작은 박스 16 px", fitted and at 100 % |
+| S258 | Shift with a drag draws a new box anywhere. The first plain drag inside a box says so once for each opening of the editor; the key list has a row | `DetectionEditor.tsx:486, 550`; `KeyHelp.tsx` | tools spec "겹친 불량…" |
+| S259 | New boxes are upright unless more than half of the confirmed boxes are rotated. A person's choice holds for that account and project. The warning about a mixture stands under the choice of the shape | `boxShape.ts`; `personChoice.ts`; `DetectionEditor.tsx:157`; `RotatedControls.tsx:61` | unit tests; tools spec "새 박스는 축 정렬이고…" |
+| S261 | See "Kinds that change" below | `useBoxEdits.ts:162-300`; `boxKinds.ts`; `boxKeep.ts`; `KindGone.tsx` | unit tests; tools spec "이름이 바뀐 종류…", "없어진 종류…", "저장된 박스가 없던…" |
+| Own list (a) | Letter keys of the area editor act after a click on a tool, a slider or a check box. Text fields and dialogs keep their keys. Esc drops an open shape wherever the focus stands | `DetectionEditor.tsx:101` (`isTyping`); `MaskCanvas.tsx:611-644` | tools spec "영역 편집기의 도구…", "사각형은…" |
+| Own list (b) | C and 불량 없음 while the photo loads: "사진을 불러오는 중입니다. 사진이 나온 뒤 다시 누르십시오." | `DetectionEditor.tsx:664, 683`; `SegmentationEditor.tsx:397, 419` | tools spec "사진을 불러오는 동안…" |
+| Own list (c) | Both editors say 확인됨 and 확인 전 | `SegmentationEditor.tsx:474` | `label-confirm.spec.ts`, `apply.spec.ts` |
+| Limits of section 4 | See "Confirmed photos that open again" below | `DetectionEditor.tsx:342, 417`; `SegmentationEditor.tsx:164, 286, 371` | `web/e2e/prelabel.spec.ts` "사전 박스가 있는 확인한 사진은…"; tools spec "확인한 사진에서 초안을…" |
+| S270 | Tool and zoom stay from photo to photo while the area editor is open | `useMaskTools.ts:34-48`; `MaskCanvas.tsx:832` | tools spec "영역 편집기의 도구…" |
+| S271 | Choosing another tool says "마치지 않은 도형을 지웠습니다. 되돌리기를 누르면 이어서 그릴 수 있습니다." Undo brings tool and corners back and Enter closes the shape | `MaskCanvas.tsx:384, 475` | tools spec "사각형은…" |
+| S272 | The brush starts at 8 px and the last size is remembered | `useMaskTools.ts:11-22` | unit test; tools spec "영역 편집기의 도구…" |
+| S273 | Without the engine the help tool says so when it is chosen. Its text stands under the photo | `AssistEditor.tsx:71, 373` | tools spec "보조 도구가 없는…" |
+| S275 | A drag of less than 3 screen px says once for each photo why nothing was drawn | `DetectionEditor.tsx:577`; `MaskCanvas.tsx:555` | tools spec "너무 짧게…" |
+| S278 | The bar of an ended claim is seen only while its photo is open, names one cause and offers the next waiting photo beside "오늘로" | `ClaimEnded.tsx`; `openPhoto.ts` | `web/e2e-team/label-claim.spec.ts`, second test |
+
+Nothing of the ranks 1 to 3 is left out.
+
+### Numbers that were chosen
+
+- **40 px, small box.** A grip reaches 12 px inwards from each edge. Below 40 px less than 16 px would be left between two of them to take hold of the box.
+- **8 px, first brush.** In original pixels. The small defects of the task are 4 to 20 px wide, so one stroke covers most of them without covering much good surface. On a photo so small that 8 px is a large part of it the brush starts smaller, at least 3 px. The last size is remembered for the account and the project in this browser.
+- **3 px, shortest drag.** The box editor had this limit before and said nothing. The area editor now uses the same one.
+- **More than half**, for "most confirmed boxes are rotated". With half and half new boxes are upright.
+
+### Kinds that change while a person draws (S261)
+
+- **Renamed, and the page can know it:** a stored box has the new name in the place of the old one. The unsaved boxes take the new name and are saved, and the page says "종류 '긁힘'의 이름이 '스크래치'로 바뀌어…".
+- **Renamed, but no stored box shows it:** the list differs in one place only. That is a guess, so the page offers the new name and the person decides.
+- **Removed:** the box stays, a panel at the top of the side column names the kind and asks for another. C is refused with the reason. On another photo the save line has a button that leads back.
+- **Leaving:** the boxes are kept in this browser for the account and the project, also over a reload, and stand on the photo when it is opened again. The page says so and does not ask whether to discard them.
+- Until the kind is chosen nothing of that photo is saved, also not the other boxes, and the sentence says that.
+
+### Confirmed photos that open again
+
+The page says "3번 사진이 확인 전으로 바뀌었습니다. 내용을 보고 다시 확인하십시오." when
+
+- a photo with a batch of proposals is edited after its confirmation, or an undo leads back to a step that was confirmed. The server stores 확인 전 there, so the undo does not restore the confirmation;
+- an undo leads to a step before the confirmation, in both editors;
+- a draft or a proposal of 보조 도구 is accepted on a confirmed photo. The sentence then names the draft or the proposal as the reason.
+
+For the last deleted mark the page said it already: `L.emptiedConfirmed` for boxes and `S.emptyMask` for areas.
+
+### Behaviour chosen where the decision left room
+
+- **A new box is stored as rotated only** when the person chose 회전 박스 or most confirmed boxes are rotated. It then starts at 0° or −90° and is turned. Before, the page sent no word about the rotation of an upright box, and the server kept an old 0°; it now sends `rotated: null`.
+- **The zoom that stays and 불량 없음.** With S270 a photo can open at 100 % with only its middle in view. That zoom does not count as "seen at 100 %". The first press asks "사진의 일부만 보고 있습니다…" and offers "사진 전체 보기". Without this, S270 would have taken away the second press of S245.
+- **Buttons while the photo loads.** 사진 확인 완료 and 불량 없음 look unavailable and carry `aria-disabled`, but a press still says that the photo is loading.
+- **Zoom and photo size.** A photo of another size opens fitted, because the same zoom would show another part.
+- **Moving the photo** with the middle button or Space no longer drops an open outline.
+- **Shift on the round grip** of a rotated box still turns in steps of 15°, and while a proposal is edited Shift does not draw.
+- **Ended claim, other tasks.** For classification and for expert and second checks the old sentence stays, because the page cannot read one cause there.
+
+### Changed expectations of existing tests in this half
+
+| Spec | Old | New | Why |
+| --- | --- | --- | --- |
+| `web/e2e/apply.spec.ts` | `'아직 확인하지 않음'` twice, `'확인함'` once | `'확인 전'`, `'확인됨'` | one word in both editors |
+| `web/e2e/label-drafts.spec.ts` | `'아직 확인하지 않음'` | `'확인 전'` | same |
+| `web/e2e-http/label-confirm.spec.ts` | `'아직 확인하지 않음'` twice | `'확인 전'` | same |
+| `web/e2e-http/label-confirm.spec.ts`, 영역 g | the next photo opens fitted and asks about the reduced photo | it opens at 100 %, asks about the part in view, then fitted about the reduced photo | S270 |
+| `web/e2e-http/label-confirm.spec.ts`, 검출 g and 영역 g | second press at once | second press 1.1 s after the question | repair after the examination |
+| `web/e2e/editor-input.spec.ts`, `web/e2e/prelabel.spec.ts` | second `Shift+N` at once | after 1.1 s | same |
+| `web/e2e-team/label-quality.spec.ts` | `'확인이 끝났거나 맡은 사람이 바뀌었습니다.'` | `'이 사진의 확인이 끝났습니다.'` | S278 |
+| `web/e2e-team/label-claim.spec.ts` | the bar does not contain `'내가 맡은 확인'` | there is no bar, because C opened the next photo | S278 |
+| `web/e2e-http/assist.spec.ts`, "보조 도구를 기다리거나…" | the test server has no engine and the tool can be used until the first box | the test answers `label-drafts/engines` with `sam`; the assertions are unchanged | S273 |
+| `web/src/api/fake/labelDrafts.ts` (test data) | the fake server has no outline engine | it has `sam`, because its help tool always worked | S273 |
+| `web/e2e-http/journey.spec.ts`, detection journey | ten clicks on 불량 없음, each as soon as the count has changed | 0.6 s between them; the counts are unchanged | repair after the examination: two presses on one button within 0.5 s are a double click |
+| `web/e2e-http/label-timing.spec.ts` | a comment | a comment | S270 |
+
+### What was run in this half
+
+The last commit with code is `2903e5426`; only this report comes after it.
+
+| What | Where | Commit | Result |
+| --- | --- | --- | --- |
+| Lint, type check, unit tests, build | hosted, run 51458346497 | `2903e5426` | passed |
+| Whole suite `web/e2e` | hosted, run 51463311612 | `2903e5426` | 497 passed, 53 skipped, 1 failed: `training-state.spec.ts` line 158, the known failure of the hosted machines; six repeats passed on the development server at `1c23def43` |
+| `web/e2e-http`: label-tools, label-confirm, editor-history, label-drafts, assist, viewer, data-readiness, input-upgrade | hosted, run 51460496911 | `2903e5426` | 110 passed, 4 skipped |
+| `label-confirm.spec.ts`; `journey.spec.ts`, the detection journey | development server | the content of `2903e5426` | 31 passed; 1 passed |
+| Whole suite `web/e2e-team` | hosted, run 51455562169 | `21a1b4b73` | 79 passed, 2 skipped, 1 failed: `admin-setup.spec.ts` line 560, known (pretrained files are switched off there) |
+| `editor-history.spec.ts`; `oriented.spec.ts` with training | development server | after `21a1b4b73`, before the change of the double-click rule | 32 passed; 2 passed |
+| 18 specs of `web/e2e-http` | hosted, run 51448611065 | `1c23def43` | 157 passed, 4 skipped, 6 failed; see below |
+| Whole suite `web/e2e` | hosted, run 51447381230 | `524121281` | the same result as the last one |
+| `test_api_v2_label_drafts.py`; `test_api_v2_detection.py`; the tests of pre-labels, 보조 도구 and nested import | development server | `16c12e0d5`, the last commit with server code | 14, 21 and 20 passed |
+| `label-confirm.spec.ts` with the rule of the repair switched off | development server | `4b562f4e3` | its six new tests fail, as they should |
+
+The six failures of run 51448611065:
+
+- Three in `editor-history.spec.ts`: the confirm buttons looked ready while a photo was loading, and a press then only got the message. Repaired in the code with `aria-disabled`; the spec is unchanged and passes.
+- The detection journey: ten quick clicks on one button. The spec now waits 0.6 s between them. The search for the cause also showed that quick clicks at different places were counted as one act; that is repaired in the code.
+- `oriented.spec.ts` line 248, the place of a number in the chart of a training result. It depends on the model trained in the run and fails at the same assertion in hosted runs of other branches. It passed on the development server.
+- The journey "이상 영역 찾기": its training never ends on the hosted machines. It was not run on the development server.
+
+Not run: the other specs of `web/e2e-http`, the rest of the backend suite, and `web/e2e-team` after `21a1b4b73`. The code changed after that commit only in the double-click rule and the look of the two confirm buttons.
+
+### What was looked at in this half
+
+Synthetic photos of 2400x1800 on the development server, at 1366x768 and 1920x1080. The captures are not in the repository. Seen at both sizes: a small box fitted and at 100 %, a box inside a box, the lines about Shift, about a short drag, about a photo that opened again and about a dropped outline, the warning about a mixture, the panel of a removed kind on its photo and the save line on another one, the key list, the hint for the second corner, the question about a part of the photo, the help tool without its engine, and the bar of an ended claim.
+
+Changed after the look: the question about a part of the photo ran under the overview map and now stands beside it; the links of the claim bar stood 5 px above its text; Esc and Enter did not reach an outline that undo had brought back; the sentence about a removed kind counted one box although nothing of the photo was saved.
+
+Seen and left: on a very small box the name of a neighbouring box can cover one of its grips. The other three stay free, and arrow keys with Ctrl change the size too.

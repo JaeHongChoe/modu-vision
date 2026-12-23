@@ -1,4 +1,5 @@
 import { keys as K, type KeyRow } from '../../messages.editor';
+import { labelEditKeys as LK } from '../../messages.labeledit';
 import { shortcuts as SC } from '../../messages.workscreen';
 import { Button } from '../../components/Button';
 import { openShortcutSheet, useShortcuts, type ViewerMode } from '../../components/ShortcutSheet';
@@ -42,31 +43,36 @@ export function boxKeyRows(opts: {
   if (opts.viewOnly) return [K.photos, K.overlay];
   return [
     K.photos,
-    K.classes,
+    // 확인하는 두 키는 접히지 않는 윗줄에 둔다.
+    opts.proposals ? K.proposalConfirm : LK.confirm,
+    K.noDefect,
+    LK.classes,
     K.undo,
+    LK.over,
     K.move,
     K.resize,
     K.remove,
     K.escape,
-    K.noDefect,
+    LK.added,
     K.overlay,
     ...(opts.rotated ? [K.rotate] : []),
     ...(opts.rotated && opts.direction ? [K.head] : []),
-    ...(opts.proposals ? [K.proposalAccept, K.proposalNext, K.proposalConfirm] : []),
+    ...(opts.proposals ? [K.proposalAccept, K.proposalNext] : []),
   ];
 }
 
 export const maskKeyRows: readonly KeyRow[] = [
   K.photos,
+  LK.confirmMask,
+  K.noDefectMask,
   K.classesMask,
   K.undo,
   K.maskTools,
   K.maskBrush,
   K.maskCursor,
   K.escape,
-  K.noDefectMask,
   K.overlayMask,
-  K.maskSave,
+  LK.save,
 ];
 
 export const regionKeyRows: readonly KeyRow[] = [K.undo, K.move, K.resize, K.remove, K.escape];
