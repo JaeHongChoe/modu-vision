@@ -285,9 +285,16 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
   const changed = report !== null && !fresh;
   const mappingChanged =
     report && !sameOptions(report.options, { ...report.options, mapping: options.mapping });
+  // 모르는 이름의 답을 듣기 전에는 가져온 뒤의 이름표를 말할 수 없다.
+  const resultKnown = !invalid && !mappingChanged && !unknownNames.length;
   const emptyRecords = p?.emptyRecords ?? [];
   const omitted = p?.omittedPhotos ?? [];
-  const explained = new Set([...emptyRecords, ...omitted, ...(p?.boxesOutsideImage ?? [])]);
+  const explained = new Set([
+    ...emptyRecords,
+    ...omitted,
+    ...(p?.boxesOutsideImage ?? []),
+    ...(p?.confirmedEmpty ?? []),
+  ]);
   const missing = (p?.emptyLabels ?? []).filter((name) => !explained.has(name));
   const eligible = p?.eligiblePhotos ?? p?.photos ?? 0;
   const attachedCount =
@@ -591,7 +598,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                         <td>
                           {row.unknown && (
                             <KindChoice
-                              name={visibleSpelling(name)}
+                              name={name}
                               row={row}
                               kinds={baseline.current?.projectLabels ?? []}
                               busy={busy}
@@ -645,7 +652,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                 </p>
               )}
 
-              {!invalid && !mappingChanged && Object.keys(p.labelsPerClass).length > 0 && (
+              {resultKnown && Object.keys(p.labelsPerClass).length > 0 && (
                 <div>
                   <span className="flabel">{M.resultTitle}</span>
                   <ul className="exchange-result">
@@ -679,7 +686,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                   .filter(([s, e]) => s === e || s in (report?.options.mapping ?? {}))
                   .map(([s, e]) => (
                     <p key={s} className="small">
-                      {M.collision(visibleSpelling(s), e)}
+                      {M.collision(s === e ? e : visibleSpelling(s), e)}
                     </p>
                   ))}
               <FileWarning text={M.unmatched(p.unmatchedFiles.length)} files={p.unmatchedFiles} />

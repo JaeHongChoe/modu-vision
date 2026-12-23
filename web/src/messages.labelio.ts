@@ -25,11 +25,11 @@ export const labelIo = {
   // 표시가 없는 사진
   withoutMarks: (count: number) => `파일에 표시가 없는 사진은 모두 ${n(count)}장입니다.`,
   confirmedEmptyKept: (count: number) =>
-    `내보내기 전에 불량 없음으로 확인한 ${n(count)}장은 불량 없음 확인을 그대로 가져옵니다.`,
+    `그중 내보내기 전에 불량 없음으로 확인한 ${n(count)}장은 불량 없음 확인을 그대로 가져옵니다.`,
   confirmedEmptyDropped: (count: number) =>
     `확인된 불량 없음 ${n(count)}장은 미확인으로 가져옵니다.`,
   otherEmpty: (count: number) =>
-    `나머지 ${n(count)}장은 이미 있는 사진이거나 빼기로 한 사진이어서 바뀌는 것이 없습니다.`,
+    `그중 ${n(count)}장은 이미 있는 사진이거나 빼기로 한 사진이어서 바뀌는 것이 없습니다.`,
   sourceUnconfirmed: (count: number) =>
     `내보낼 때 확인하지 않았던 이름표 ${n(count)}장은 미확인으로 가져옵니다.`,
 

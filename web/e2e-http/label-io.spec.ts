@@ -243,6 +243,7 @@ test('프로젝트에 없는 이름은 있는 종류 옆에서 하나씩 묻고,
     await expect(alert).toContainText('이 프로젝트의 종류: 긁힘 큰 것');
     const start = report.getByRole('button', { name: '가져오기', exact: true });
     await expect(start).toBeDisabled();
+    await expect(report.getByText('가져온 뒤의 이름표')).toHaveCount(0);
     const same = report.getByRole('combobox', { name: 'big·scratch의 종류' });
     const fresh = report.getByRole('combobox', { name: '이물·검정의 종류' });
     await expect(same.getByRole('option')).toHaveText([

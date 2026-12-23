@@ -1,6 +1,6 @@
 import type { LabelImportOptions, LabelPreview } from '../../api';
 import { Button } from '../../components/Button';
-import { chooseKind, kindChoice, type MappingRow } from '../../domain/exchange';
+import { chooseKind, kindChoice, visibleSpelling, type MappingRow } from '../../domain/exchange';
 import { exchange as M } from '../../messages.site';
 import { labelIo as O } from '../../messages.labelio';
 import { FileRows } from './FileRows';
@@ -249,6 +249,7 @@ export function KindChoice({
   busy,
   onChange,
 }: {
+  /** 파일에 적힌 그대로의 이름. 빈칸을 바꿔 보이는 철자가 아니다 */
   name: string;
   row: MappingRow;
   kinds: string[];
@@ -258,7 +259,7 @@ export function KindChoice({
   return (
     <select
       className="select"
-      aria-label={O.kindOf(name)}
+      aria-label={O.kindOf(visibleSpelling(name))}
       value={kindChoice(row, kinds)}
       disabled={row.skip || busy}
       onChange={(e) => onChange(chooseKind(row, name, e.target.value))}
