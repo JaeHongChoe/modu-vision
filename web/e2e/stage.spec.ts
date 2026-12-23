@@ -381,9 +381,13 @@ test.describe('사진 칸이 내주는 함수와 값', () => {
     page,
   }) => {
     await openBench(page);
-    await page.evaluate(() => window.bench.mode('no-size'));
     const bar = page.getByRole('toolbar', { name: '사진 보기 도구' });
+    const height = (await rect(page, '.zs-toolbar')).bottom - (await rect(page, '.zs-toolbar')).top;
+    await page.evaluate(() => window.bench.mode('no-size'));
     await expect(bar.getByText('미리 보기입니다. 원본은 보지 못했습니다.')).toBeVisible();
+    // 이 문장이 나와도 막대가 높아지지 않아 사진이 내려앉지 않는다
+    const said = await rect(page, '.zs-toolbar');
+    expect(said.bottom - said.top).toBeCloseTo(height, 0);
     await expect(bar.locator('.zs-zoom')).toHaveText('맞춤');
     await expect(bar).not.toContainText('100%');
     await page.keyboard.press('Shift+0');

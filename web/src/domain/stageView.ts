@@ -183,7 +183,9 @@ export function overviewCorner(
     list.reduce<Corner | null>((a, b) => (a === null || room(b) > room(a) ? b : a), null);
   const free = best(CORNERS.filter((c) => !avoid.includes(c)));
   if (free && room(free) >= 1) return free;
-  return best(CORNERS) ?? current;
+  // 모두 막혔으면 있던 자리에 둔다. 다른 모서리가 뚜렷이 나을 때만 옮긴다 (가운데를 확대할 때 까닭 없이 뛰지 않게).
+  const other = best(CORNERS);
+  return other && room(other) > room(current) + 0.05 ? other : current;
 }
 
 /* ---------- 배율과 자리를 옮기는 함수 ---------- */

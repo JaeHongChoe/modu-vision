@@ -78,8 +78,13 @@
   color: var(--text-3);
   white-space: nowrap;
 }
+/* 전역 .warn(안내 상자)의 테두리와 안쪽 여백이 들어오면 막대가 높아져 사진이 내려앉는다 */
 .zs-status.warn {
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--review);
+  font-weight: 600;
 }
 /* 원본 크기를 아직 묻는 짧은 동안에는 번쩍이지 않게 하고, 답이 없으면 보인다 */
 .zs-status.original-not-seen {

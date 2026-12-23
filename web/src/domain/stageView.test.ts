@@ -149,6 +149,15 @@ describe('전체 사진 그림의 모서리', () => {
     }
   });
 
+  it('가운데를 확대하는 동안에는 모서리마다 형편이 같으므로 까닭 없이 뛰지 않습니다', () => {
+    for (let k = 1.02; k < 6; k *= 1.05) {
+      const scale = fitScale(SMALL, LOW) * k;
+      const v = viewAtScale(scale, null, fitView(SMALL, LOW), SMALL, LOW);
+      const size = overviewSize(SMALL, LOW);
+      expect(overviewCorner(v, SMALL, LOW, size, 'bottom-right'), `${k}`).toBe('bottom-right');
+    }
+  });
+
   it('안내가 놓인 모서리는 다른 자리가 있는 한 쓰지 않습니다', () => {
     const end = corner(BIG, LOW, 1, true, true);
     expect(overviewCorner(end, BIG, LOW, nav, 'bottom-right', ['bottom-left'])).toBe('top-right');
